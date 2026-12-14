@@ -2,19 +2,19 @@
 //
 // Drive an off-road buggy with a physics-driven bobble-head driver over endless
 // alpine ridges. Manage momentum and fuel on steep hills, collect coins & power-ups,
-// and visit the Garage to upgrade Engine, Tires, Fuel Tank, and Nitro Boost.
+// and visit the Garage & Shop for 6x8 mechanical upgrades, paints, hats, body kits,
+// wheel/exhaust styles, and single-run pre-run gear.
 //
 //   RIGHT / A      gas (ground) / pitch nose up (air)
 //   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
 //   UP             nitro boost (rechargeable; upgrade in Garage)
-//   B / DOWN       open Garage (on Title & Game Over)
+//   B / DOWN       open Garage & Shop (on Title & Game Over)
 //   START          pause / start / instant restart
 //   SELECT         toggle live physics telemetry overlay
 
 // --- begin import: constants.ember ---
-// RIDGE RUN - constants, structs, tuning parameters and game state.
-// Every physical constant lives here so you can tweak gravity, suspension,
-// engine torque, bobble-head springs, or fuel burn live while driving.
+// RIDGE RUN - constants, structs, tuning parameters, economy tables and state.
+// Every physical and progression constant lives here so tuning stays clean.
 
 // ---- palette (fixed 16-colour Ember Pocket palette) ----
 const VOID: i64 = 0;     // #0b0e14 deep ink / tires / outlines
@@ -63,27 +63,19 @@ const ANG_FULL: i64 = 1024;    // trig lookup resolution (1024 steps / circle)
 const ANG_CIRCLE: i64 = 16384; // physics angle scale (16 * ANG_FULL; 1 rad = 2608)
 const ANG_RAD: i64 = 2608;     // 16384 / (2 * pi)
 
-// ---- vehicle physics tuning (stock Lv1 defaults; upgrades scale in garage.ember) ----
+// ---- vehicle physics tuning (stock Lv1 baseline; upgrades scale in garage.ember) ----
 const SUBSTEPS: i64 = 2;           // 120 Hz physics (2 substeps per 60 Hz frame)
 const GRAV: i64 = 40;              // downward gravity per substep (FP / substep^2)
 const WHEEL_HALF: i64 = 9 * FP;    // half-wheelbase: rear at -9px, front at +9px
-const SUSP_REST: i64 = 6 * FP;     // extended suspension length below chassis COM
-const SUSP_MAX: i64 = 5 * FP;      // max spring compression before bump-stop
+const SUSP_REST: i64 = 6 * FP;     // base extended suspension length
+const SUSP_MAX: i64 = 5 * FP;      // base max spring compression
 const WHEEL_R: i64 = 4 * FP;       // tire radius (4px)
 const HEAD_LX: i64 = -1 * FP;      // driver base head local x
 const HEAD_LY: i64 = -10 * FP;     // driver base head local y (spring-mounted above torso)
 
-const K_SPRING: i64 = 16;          // spring stiffness (force per FP compression)
-const K_DAMP: i64 = 98;            // stock Lv1 damper strength (upgrades up to 140)
 const INV_I_DIV: i64 = 1350;       // rotational inertia divisor (lower = snappier pitch)
-
-const DRIVE_REAR: i64 = 18;        // stock Lv1 rear wheel thrust (must earn steep climbs!)
-const DRIVE_FRONT: i64 = 7;        // stock Lv1 front assist (AWD)
-const BRAKE_FORCE: i64 = 46;       // stock braking deceleration
 const REV_FORCE: i64 = 20;         // reverse thrust
-const MAX_SPEED: i64 = 1520;       // stock Lv1 top tangential speed (FP / substep)
 const MAX_REV: i64 = -920;         // top reverse speed (FP / substep)
-const AIR_TORQUE: i64 = 8;         // mid-air pitch torque (Gas=nose up, Brake=nose down)
 const MAX_ANGV: i64 = 320;         // angular velocity cap (angle units / substep)
 
 // ---- bobble-head 2nd-order spring-damper tuning (60 Hz) ----
@@ -94,41 +86,85 @@ const BOB_CY: i64 = 134;           // vertical damping (/1024)
 const BOB_MAX_X: i64 = 4608;       // max horizontal sway (+/- 4.5 px)
 const BOB_MAX_Y: i64 = 3584;       // max vertical bounce (+/- 3.5 px)
 
-// ---- gameplay & fuel tuning ----
-const FUEL_MAX: i64 = 10000;       // stock Lv1 tank capacity
-const FUEL_IDLE: i64 = 10;         // stock Lv1 idle fuel burn per frame
-const FUEL_GAS: i64 = 18;          // stock Lv1 extra fuel burn while holding gas
+// ---- gameplay & scoring tuning ----
 const FUEL_UPHILL: i64 = 6;        // extra burn per frame under steep uphill load
 const FUEL_LOW_PCT: i64 = 28;      // low-fuel warning threshold (%)
 const COIN_PTS: i64 = 25;
 const AIR_BONUS_PTS: i64 = 100;
 const FLIP_BONUS_PTS: i64 = 500;
-const FLIP_BONUS_COINS: i64 = 10;
-const AIR_BONUS_COINS: i64 = 3;
-const MILE_BONUS_COINS: i64 = 5;
 
-// ---- upgrade tables (Levels 1..5, indexed 0..4) ----
-const MAX_UPG_LV: i64 = 5;
-const UPG_COST_STD: i64[4] = [12, 30, 65, 115];
-const UPG_COST_BST: i64[4] = [15, 40, 80, 135];
+// ---- mechanical upgrade tables (6 stats x Levels 1..8, indexed 0..7) ----
+const MAX_UPG_LV: i64 = 8;
+const NUM_UPGS: i64 = 6;
+// 7 step costs (Lv1->2 .. Lv7->8): 3,485c std / 3,790c nitro => 21,215c total to max all 6
+const UPG_COST_STD: i64[7] = [25, 65, 145, 290, 540, 920, 1500];
+const UPG_COST_BST: i64[7] = [30, 75, 165, 320, 590, 990, 1620];
 
-const ENG_REAR_TBL: i64[5]  = [18, 22, 26, 30, 35];
-const ENG_FRONT_TBL: i64[5] = [7,  9,  11, 13, 16];
-const ENG_TOP_TBL: i64[5]   = [1520, 1760, 2000, 2240, 2480];
+// 1. ENGINE: drive torque + top speed
+const ENG_REAR_TBL: i64[8]  = [18, 21, 24, 27, 30, 33, 36, 40];
+const ENG_FRONT_TBL: i64[8] = [7,  8,  10, 11, 13, 15, 17, 19];
+const ENG_TOP_TBL: i64[8]   = [1500, 1660, 1820, 1980, 2150, 2320, 2490, 2680];
 
-const TIRE_GRIP_TBL: i64[5] = [76, 85, 94, 102, 110];
-const TIRE_DAMP_TBL: i64[5] = [98, 108, 118, 128, 140];
-const TIRE_BRK_TBL: i64[5]  = [46, 51, 56, 61, 66];
+// 2. TIRES: hill-climb slope traction + braking bite
+const TIRE_GRIP_TBL: i64[8] = [74, 80, 86, 92, 98, 104, 110, 116];
+const TIRE_BRK_TBL: i64[8]  = [44, 48, 52, 56, 60, 64, 68, 72];
 
-const FUEL_CAP_TBL: i64[5]  = [10000, 13000, 16200, 19600, 23200];
-const FUEL_IDLE_TBL: i64[5] = [10, 9, 8, 7, 6];
-const FUEL_GAS_TBL: i64[5]  = [18, 17, 16, 15, 14];
+// 3. SUSPENSION: spring stiffness, travel, damping & rough-landing soak
+const SUSP_K_TBL: i64[8]    = [15, 16, 17, 18, 19, 20, 21, 22];
+const SUSP_DAMP_TBL: i64[8] = [92, 100, 108, 116, 124, 132, 140, 150];
+const SUSP_REST_TBL: i64[8] = [6000, 6144, 6280, 6420, 6560, 6700, 6840, 7000];
+const SUSP_MAX_TBL: i64[8]  = [4900, 5120, 5300, 5480, 5660, 5840, 6020, 6200];
 
-const BST_CAP_TBL: i64[5]   = [320, 500, 700, 900, 1120];
-const BST_FORCE_TBL: i64[5] = [12, 17, 22, 27, 33];
-const BST_REGEN_TBL: i64[5] = [1, 2, 3, 4, 5];
+// 4. FUEL TANK: capacity & engine burn efficiency
+const FUEL_CAP_TBL: i64[8]  = [10000, 11800, 13800, 16000, 18400, 21000, 23800, 27000];
+const FUEL_IDLE_TBL: i64[8] = [10, 10, 9, 9, 8, 8, 7, 6];
+const FUEL_GAS_TBL: i64[8]  = [18, 17, 17, 16, 15, 15, 14, 13];
 
-// ---- save slots (backwards-safe: slots 0..1 unchanged, 2..6 default 0) ----
+// 5. NITRO JET: boost tank, thrust force & recharge rate
+const BST_CAP_TBL: i64[8]   = [300, 420, 560, 720, 900, 1100, 1320, 1560];
+const BST_FORCE_TBL: i64[8] = [11, 14, 17, 20, 24, 28, 32, 37];
+const BST_REGEN_TBL: i64[8] = [1, 1, 2, 2, 3, 4, 5, 6];
+
+// 6. STUNT GYRO: mid-air pitch torque, flip/air coin bonuses & passive coin pull
+const GYRO_TORQ_TBL: i64[8] = [8, 9, 10, 11, 12, 14, 16, 18];
+const GYRO_FLIP_TBL: i64[8] = [6, 7, 8, 10, 12, 14, 17, 20];
+const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
+const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
+
+// ---- garage shop tabs & cosmetic counts ----
+const TAB_TUNE: i64 = 0;
+const TAB_PAINT: i64 = 1;
+const TAB_HATS: i64 = 2;
+const TAB_STYLE: i64 = 3;
+const TAB_GEAR: i64 = 4;
+const NUM_TABS: i64 = 5;
+
+const NUM_PAINTS: i64 = 8;
+const NUM_HATS: i64 = 8;
+const NUM_STYLES: i64 = 8;
+const NUM_KITS: i64 = 4;
+const NUM_GEAR: i64 = 3;
+
+// Pre-run consumable gear bitmask flags (saved in SAV_RUN_GEAR, consumed on launch)
+const GEAR_SHIELD_BIT: i64 = 1;
+const GEAR_MAGNET_BIT: i64 = 2;
+const GEAR_FUEL_BIT: i64 = 4;
+
+// Cosmetic & gear prices (total permanent cosmetics = 15,520c)
+const PAINT_PRICE: i64[8] = [0, 80, 160, 280, 420, 620, 880, 1200];
+const HAT_PRICE: i64[8]   = [0, 100, 220, 360, 540, 780, 1100, 1500];
+const STYLE_PRICE: i64[8] = [0, 120, 240, 380, 560, 800, 1080, 1400];
+const KIT_PRICE: i64[4]   = [0, 350, 750, 1600];
+const GEAR_PRICE: i64[3]  = [60, 55, 45];
+
+// Paint livery color palettes (top highlight, main hull, belly, scarf, trim stripe)
+const PAINT_HI: i64[8]    = [BLAZE, FROST, FLAME, GLOW,  STEEL, SPARK, SPARK, GLOW];
+const PAINT_MID: i64[8]   = [FLAME, TIDE,  EMBER, TIDE,  NIGHT, FROST, AMBER, CINDER];
+const PAINT_LOW: i64[8]   = [CINDER, SLATE, VOID, DUSK,  VOID,  STEEL, EMBER, VOID];
+const PAINT_SCARF: i64[8] = [FLAME, TIDE,  BLAZE, AMBER, FLAME, TIDE,  GLOW,  AMBER];
+const PAINT_TRIM: i64[8]  = [AMBER, SPARK, AMBER, SPARK, FLAME, TIDE,  FLAME, GLOW];
+
+// ---- save slots (backwards-safe: slots 0..6 unchanged, 7..17 zero-defaulted) ----
 const SAV_BEST_M: i64 = 0;
 const SAV_BEST_SCORE: i64 = 1;
 const SAV_BANK: i64 = 2;
@@ -136,6 +172,17 @@ const SAV_LV_ENG: i64 = 3;
 const SAV_LV_TIRE: i64 = 4;
 const SAV_LV_FUEL: i64 = 5;
 const SAV_LV_BOOST: i64 = 6;
+const SAV_LV_SUSP: i64 = 7;
+const SAV_LV_GYRO: i64 = 8;
+const SAV_PAINT_OWN: i64 = 9;
+const SAV_PAINT_EQ: i64 = 10;
+const SAV_HAT_OWN: i64 = 11;
+const SAV_HAT_EQ: i64 = 12;
+const SAV_STYLE_OWN: i64 = 13;
+const SAV_STYLE_EQ: i64 = 14;
+const SAV_KIT_OWN: i64 = 15;
+const SAV_KIT_EQ: i64 = 16;
+const SAV_RUN_GEAR: i64 = 17;
 
 // ---- game modes & game-over reasons ----
 const M_TITLE: i64 = 0;
@@ -169,13 +216,28 @@ global g_t: i64 = 0;
 global g_paused: bool = false;
 global g_debug: bool = false;
 
-// ---- persistent progression & garage state ----
+// ---- persistent progression, cosmetics & garage UI state ----
 global g_bank: i64 = 0;
 global g_lv_eng: i64 = 1;
 global g_lv_tire: i64 = 1;
+global g_lv_susp: i64 = 1;
 global g_lv_fuel: i64 = 1;
 global g_lv_boost: i64 = 1;
+global g_lv_gyro: i64 = 1;
+
+global g_paint_own: i64 = 1;
+global g_paint_eq: i64 = 0;
+global g_hat_own: i64 = 1;
+global g_hat_eq: i64 = 0;
+global g_style_own: i64 = 1;
+global g_style_eq: i64 = 0;
+global g_kit_own: i64 = 1;
+global g_kit_eq: i64 = 0;
+global g_run_gear: i64 = 0;
+
+global g_garage_tab: i64 = 0;
 global g_garage_sel: i64 = 0;
+global g_garage_scroll: i64 = 0;
 global g_garage_from: i64 = 0;
 global g_garage_err: i64 = 0;
 global g_garage_flash: i64 = 0;
@@ -192,8 +254,8 @@ global g_rw_x: i64 = 0;        // rear wheel world hub x (FP)
 global g_rw_y: i64 = 0;        // rear wheel world hub y (FP)
 global g_fw_x: i64 = 0;        // front wheel world hub x (FP)
 global g_fw_y: i64 = 0;        // front wheel world hub y (FP)
-global g_rw_comp: i64 = 0;     // rear suspension compression (0..SUSP_MAX)
-global g_fw_comp: i64 = 0;     // front suspension compression (0..SUSP_MAX)
+global g_rw_comp: i64 = 0;     // rear suspension compression
+global g_fw_comp: i64 = 0;     // front suspension compression
 global g_rw_gnd: bool = false;
 global g_fw_gnd: bool = false;
 global g_rw_spin: i64 = 0;     // visual wheel rotation (0..1023)
@@ -303,22 +365,482 @@ global pt: Part[32] = [
     Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
 ];
 // --- end import: constants.ember ---
-// --- begin import: garage.ember ---
-// RIDGE RUN - persistent progression, upgrade stat tables, and Garage UI.
+// --- begin import: cosmetics.ember ---
+// RIDGE RUN - cosmetics catalog, live try-on helpers, and pixel renderers
+// for Paint liveries, spring-mounted Driver Hats, Body Kits, Wheels & Trails.
 
-// ---- save / load (backwards-safe: slots 2..6 default to 0 => bank 0, Lv1) ----
+// ---- active cosmetic index (live-preview hovered item in Garage bay!) ----
+fn active_paint() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_PAINT) {
+        return clamp_i64(g_garage_sel, 0, NUM_PAINTS - 1);
+    }
+    return clamp_i64(g_paint_eq, 0, NUM_PAINTS - 1);
+}
+
+fn active_hat() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_HATS) {
+        return clamp_i64(g_garage_sel, 0, NUM_HATS - 1);
+    }
+    return clamp_i64(g_hat_eq, 0, NUM_HATS - 1);
+}
+
+fn active_kit() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel < NUM_KITS) {
+        return clamp_i64(g_garage_sel, 0, NUM_KITS - 1);
+    }
+    return clamp_i64(g_kit_eq, 0, NUM_KITS - 1);
+}
+
+fn active_style() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel >= NUM_KITS) {
+        return clamp_i64(g_garage_sel - NUM_KITS, 0, NUM_STYLES - 1);
+    }
+    return clamp_i64(g_style_eq, 0, NUM_STYLES - 1);
+}
+
+// ---- bitmask ownership helpers ----
+fn has_bit(mask: i64, idx: i64) -> bool {
+    return (mask & (1 << idx)) != 0;
+}
+
+fn paint_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_paint_own, idx); }
+fn hat_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_hat_own, idx); }
+fn kit_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_kit_own, idx); }
+fn style_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_style_own, idx); }
+fn gear_armed(idx: i64) -> bool  { return has_bit(g_run_gear, idx); }
+
+// ---- shop item labels & descriptions ----
+fn draw_paint_name(idx: i64) {
+    if (idx == 0) { text("EMBER CLASSIC"); }
+    else if (idx == 1) { text("GLACIER BLUE"); }
+    else if (idx == 2) { text("CRIMSON FURY"); }
+    else if (idx == 3) { text("TIDE RUNNER"); }
+    else if (idx == 4) { text("OBSIDIAN"); }
+    else if (idx == 5) { text("FROST CHROME"); }
+    else if (idx == 6) { text("SUNBURST GOLD"); }
+    else { text("MAGMA ROYAL"); }
+}
+
+fn draw_paint_desc(idx: i64) {
+    if (idx == 0) { text("FACTORY ORANGE"); }
+    else if (idx == 1) { text("ALPINE ICE COAT"); }
+    else if (idx == 2) { text("DEEP SCARLET"); }
+    else if (idx == 3) { text("SURF & SUN TRIM"); }
+    else if (idx == 4) { text("STEALTH BLACK"); }
+    else if (idx == 5) { text("MIRROR SILVER"); }
+    else if (idx == 6) { text("CHAMPION GOLD"); }
+    else { text("VOLCANIC CROWN"); }
+}
+
+fn draw_hat_name(idx: i64) {
+    if (idx == 0) { text("RACE HELMET"); }
+    else if (idx == 1) { text("AVIATOR CAP"); }
+    else if (idx == 2) { text("COWBOY HAT"); }
+    else if (idx == 3) { text("VIKING HORNS"); }
+    else if (idx == 4) { text("TOP HAT"); }
+    else if (idx == 5) { text("FLAME MOHAWK"); }
+    else if (idx == 6) { text("ASTRO DOME"); }
+    else { text("GOLD CROWN"); }
+}
+
+fn draw_hat_desc(idx: i64) {
+    if (idx == 0) { text("STRIPED SHELL"); }
+    else if (idx == 1) { text("BOMBER GOGGLES"); }
+    else if (idx == 2) { text("RIDGE WRANGLER"); }
+    else if (idx == 3) { text("NORDIC STEEL"); }
+    else if (idx == 4) { text("CLASSY BOUNCE"); }
+    else if (idx == 5) { text("BLAZING SPIKES"); }
+    else if (idx == 6) { text("ORBITAL HELM"); }
+    else { text("KING OF PEAKS"); }
+}
+
+fn draw_kit_name(idx: i64) {
+    if (idx == 0) { text("STOCK BUGGY"); }
+    else if (idx == 1) { text("RALLY WING"); }
+    else if (idx == 2) { text("HEAVY CAGE"); }
+    else { text("AERO WEDGE"); }
+}
+
+fn draw_kit_desc(idx: i64) {
+    if (idx == 0) { text("CLASSIC FRAME"); }
+    else if (idx == 1) { text("REAR SPOILER"); }
+    else if (idx == 2) { text("ARMOR + LAMPS"); }
+    else { text("PRO RACE NOSE"); }
+}
+
+fn draw_style_name(idx: i64) {
+    if (idx == 0) { text("STOCK STEEL"); }
+    else if (idx == 1) { text("GOLD ALLOY"); }
+    else if (idx == 2) { text("SNOW SPIKE"); }
+    else if (idx == 3) { text("CYAN RIMS"); }
+    else if (idx == 4) { text("PLASMA JET"); }
+    else if (idx == 5) { text("STAR SPARK"); }
+    else if (idx == 6) { text("INFERNO FX"); }
+    else { text("FROST TRAIL"); }
+}
+
+fn draw_style_desc(idx: i64) {
+    if (idx == 0) { text("STD RIMS & PUFF"); }
+    else if (idx == 1) { text("GOLD RIM+TRAIL"); }
+    else if (idx == 2) { text("ICE LUGS+SNOW"); }
+    else if (idx == 3) { text("NEON CYAN GLOW"); }
+    else if (idx == 4) { text("ION JET STREAM"); }
+    else if (idx == 5) { text("STARLIGHT FX"); }
+    else if (idx == 6) { text("FIRE EXHAUST"); }
+    else { text("BLIZZARD COMET"); }
+}
+
+fn draw_gear_name(idx: i64) {
+    if (idx == 0) { text("START SHIELD"); }
+    else if (idx == 1) { text("START MAGNET"); }
+    else { text("RESERVE FUEL"); }
+}
+
+fn draw_gear_desc(idx: i64) {
+    if (idx == 0) { text("1 CRASH SAVE"); }
+    else if (idx == 1) { text("9S COIN PULL"); }
+    else { text("+25% OVERFILL"); }
+}
+
+// ---- local-to-head rotated pixel/line helpers (head tilts with bobble sway!) ----
+fn hx_pt(bx: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return bx + (lx * hca - ly * hsa) / FP;
+}
+
+fn hy_pt(by: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return by + (lx * hsa + ly * hca) / FP;
+}
+
+fn h_pset(bx: i64, by: i64, lx: i64, ly: i64, hca: i64, hsa: i64, c: i64) {
+    pset(hx_pt(bx, lx, ly, hca, hsa), hy_pt(by, lx, ly, hca, hsa), c);
+}
+
+fn h_line(bx: i64, by: i64, x0: i64, y0: i64, x1: i64, y1: i64, hca: i64, hsa: i64, c: i64) {
+    color(c);
+    line(
+        hx_pt(bx, x0, y0, hca, hsa), hy_pt(by, x0, y0, hca, hsa),
+        hx_pt(bx, x1, y1, hca, hsa), hy_pt(by, x1, y1, hca, hsa)
+    );
+}
+
+// Base helmet fill color tailored to each hat so every look is cohesive.
+fn hat_helmet_base_col(hat: i64) -> i64 {
+    if (hat == 1) { return CINDER; }
+    if (hat == 3) { return STEEL; }
+    if (hat == 4) { return MIST; }
+    if (hat == 5) { return DUSK; }
+    if (hat == 6) { return FROST; }
+    return FROST;
+}
+
+// Render the equipped/previewed Driver Hat riding on the spring-bobbling head!
+fn draw_driver_hat(bx: i64, by: i64, hca: i64, hsa: i64, paint_id: i64) {
+    let hat: i64 = active_hat();
+
+    if (hat == 0) {
+        // 0: Classic Race Helmet - painted racing stripe over crown
+        h_line(bx, by, -2, -3, 2, -2, hca, hsa, PAINT_SCARF[paint_id]);
+        h_pset(bx, by, -1, -2, hca, hsa, PAINT_TRIM[paint_id]);
+    } else if (hat == 1) {
+        // 1: Aviator Bomber Cap - warm leather crown, ear flap, amber goggle band
+        h_line(bx, by, -3, -2, 2, -2, hca, hsa, EMBER);
+        h_line(bx, by, -3, -1, 1, -1, hca, hsa, AMBER);
+        h_line(bx, by, -3, 0, -2, 3, hca, hsa, CINDER);
+        h_pset(bx, by, -2, 2, hca, hsa, EMBER);
+        h_pset(bx, by, 0, -3, hca, hsa, BLAZE);
+    } else if (hat == 2) {
+        // 2: Cowboy Hat - wide upturned brim + pinched ridge crown + gold band
+        h_line(bx, by, -6, -3, 6, -3, hca, hsa, EMBER);
+        h_pset(bx, by, -6, -4, hca, hsa, BLAZE);
+        h_pset(bx, by, 6, -4, hca, hsa, BLAZE);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, AMBER);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, BLAZE);
+        h_line(bx, by, -2, -6, 2, -6, hca, hsa, CINDER);
+        h_pset(bx, by, 0, -5, hca, hsa, CINDER);
+    } else if (hat == 3) {
+        // 3: Viking Horns - iron brow band + twin curved ivory horns
+        h_line(bx, by, -3, -2, 3, -2, hca, hsa, AMBER);
+        h_line(bx, by, -2, -3, 2, -3, hca, hsa, MIST);
+        // Rear horn curving back & up
+        h_line(bx, by, -3, -3, -5, -5, hca, hsa, FROST);
+        h_pset(bx, by, -5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        // Front horn curving forward & up
+        h_line(bx, by, 3, -3, 5, -5, hca, hsa, FROST);
+        h_pset(bx, by, 5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+    } else if (hat == 4) {
+        // 4: Dapper Top Hat - tall black stovepipe + crimson silk ribbon + brim
+        h_line(bx, by, -5, -3, 5, -3, hca, hsa, STEEL);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, FLAME);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, VOID);
+        h_line(bx, by, -3, -6, 3, -6, hca, hsa, NIGHT);
+        h_line(bx, by, -3, -7, 3, -7, hca, hsa, VOID);
+        h_line(bx, by, -2, -8, 2, -8, hca, hsa, NIGHT);
+        h_pset(bx, by, 2, -6, hca, hsa, STEEL);
+        h_pset(bx, by, 2, -7, hca, hsa, MIST);
+    } else if (hat == 5) {
+        // 5: Flame Mohawk - animated punk fire spikes!
+        let fl: i64 = (g_t / 4) % 2;
+        h_line(bx, by, -4, -3, 3, -3, hca, hsa, EMBER);
+        h_line(bx, by, -4, -4, 2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, -4, -5 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, -2, -6 + fl, hca, hsa, AMBER);
+        h_pset(bx, by, -1, -7 + fl, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -6 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, 1, -7 - fl, hca, hsa, SPARK);
+        h_pset(bx, by, 2, -5 + fl, hca, hsa, AMBER);
+    } else if (hat == 6) {
+        // 6: Astro Space Dome - glass bubble visor + blinking comms antenna
+        color(TIDE); circb(bx, by, 5);
+        h_pset(bx, by, -2, -3, hca, hsa, SPARK);
+        h_pset(bx, by, -1, -4, hca, hsa, SPARK);
+        h_line(bx, by, -2, -5, -3, -8, hca, hsa, MIST);
+        let blink: i64 = ((g_t / 10) % 2 == 0) ? GLOW : FLAME;
+        h_pset(bx, by, -3, -8, hca, hsa, blink);
+    } else {
+        // 7: Royal Gold Crown - gleaming 3-peak crown with jewel accents
+        h_line(bx, by, -4, -3, 4, -3, hca, hsa, AMBER);
+        h_line(bx, by, -4, -4, 4, -4, hca, hsa, GLOW);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 0, -6, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -7, hca, hsa, SPARK);
+        h_pset(bx, by, 3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, 0, -4, hca, hsa, TIDE);
+        h_pset(bx, by, 2, -4, hca, hsa, FLAME);
+    }
+}
+
+// ---- chassis local-to-screen helpers ----
+fn bx_pt(cx: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cx + (lx * ca - ly * sa) / FP;
+}
+
+fn by_pt(cy: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cy + (lx * sa + ly * ca) / FP;
+}
+
+fn b_line(cx: i64, cy: i64, x0: i64, y0: i64, x1: i64, y1: i64, ca: i64, sa: i64, c: i64) {
+    color(c);
+    line(
+        bx_pt(cx, x0, y0, ca, sa), by_pt(cy, x0, y0, ca, sa),
+        bx_pt(cx, x1, y1, ca, sa), by_pt(cy, x1, y1, ca, sa)
+    );
+}
+
+fn b_pset(cx: i64, cy: i64, lx: i64, ly: i64, ca: i64, sa: i64, c: i64) {
+    pset(bx_pt(cx, lx, ly, ca, sa), by_pt(cy, lx, ly, ca, sa), c);
+}
+
+// Render Chassis Body Kit frame elements & mechanical upgrade hardware!
+fn draw_body_kit_back(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let trim: i64 = PAINT_TRIM[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+
+    if (kit == 2) {
+        // 2: Heavy Roll-Bar Cage - reinforced double frame & roof lamp bar
+        b_line(cx, cy, -9, -1, -7, -11, ca, sa, MIST);
+        b_line(cx, cy, -8, -1, -6, -11, ca, sa, STEEL);
+        b_line(cx, cy, -7, -11, 6, -9, ca, sa, FROST);
+        b_line(cx, cy, 6, -9, 10, -1, ca, sa, MIST);
+        b_line(cx, cy, -1, -10, -1, -3, ca, sa, STEEL);
+        // Twin roof rally lamps
+        b_pset(cx, cy, 4, -10, ca, sa, AMBER);
+        b_pset(cx, cy, 5, -10, ca, sa, SPARK);
+        b_pset(cx, cy, 6, -10, ca, sa, SPARK);
+    } else {
+        // Standard roll cage behind driver
+        b_line(cx, cy, -7, -1, -5, -10, ca, sa, STEEL);
+        b_line(cx, cy, -5, -10, 5, -7, ca, sa, MIST);
+        b_line(cx, cy, 5, -7, 8, -1, ca, sa, MIST);
+    }
+
+    if (kit == 1) {
+        // 1: Rally Rear Wing - tall angled rear spoiler struts & foil blade
+        b_line(cx, cy, -10, -2, -13, -8, ca, sa, STEEL);
+        b_line(cx, cy, -9, -2, -11, -8, ca, sa, MIST);
+        b_line(cx, cy, -15, -8, -9, -7, ca, sa, hi);
+        b_line(cx, cy, -15, -9, -10, -8, ca, sa, trim);
+    } else if (kit == 3) {
+        // 3: Aero Wedge - low swept rear shark fin & fastback deck
+        b_line(cx, cy, -11, -2, -14, -7, ca, sa, hi);
+        b_line(cx, cy, -14, -7, -9, -5, ca, sa, trim);
+        b_line(cx, cy, -10, -3, -6, -7, ca, sa, MIST);
+    }
+}
+
+fn draw_body_kit_front(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let mid: i64 = PAINT_MID[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+    let trim: i64 = PAINT_TRIM[paint_id];
+
+    // Pin-stripe side accent so dark skins (Obsidian/Magma) pop crisply
+    b_line(cx, cy, -9, 0, 9, 0, ca, sa, trim);
+
+    if (kit == 1) {
+        // Rally front skid plate & mudflap accent
+        b_line(cx, cy, 10, 1, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 11, 0, 13, 1, ca, sa, FROST);
+    } else if (kit == 2) {
+        // Heavy Cage front bull-bar bumper + armored side rail
+        b_line(cx, cy, 11, -3, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 12, -2, 13, -1, ca, sa, FROST);
+        b_line(cx, cy, -9, 2, 10, 2, ca, sa, STEEL);
+    } else if (kit == 3) {
+        // Aero Wedge elongated race nose cone + rear diffuser
+        b_line(cx, cy, 10, -1, 15, 1, ca, sa, hi);
+        b_line(cx, cy, 10, 0, 15, 1, ca, sa, mid);
+        b_line(cx, cy, 10, 1, 14, 2, ca, sa, trim);
+        b_line(cx, cy, -12, 1, -10, 2, ca, sa, STEEL);
+    }
+
+    // Mechanical Engine upgrades: Lv3 scoop -> Lv5 blower -> Lv7 dual exhaust stacks
+    if (g_lv_eng >= 3) {
+        b_pset(cx, cy, 5, -4, ca, sa, MIST);
+        b_pset(cx, cy, 6, -4, ca, sa, SPARK);
+    }
+    if (g_lv_eng >= 5) {
+        b_line(cx, cy, 4, -5, 7, -5, ca, sa, FROST);
+        b_pset(cx, cy, 7, -4, ca, sa, AMBER);
+    }
+    if (g_lv_eng >= 7) {
+        b_line(cx, cy, -10, -4, -12, -6, ca, sa, MIST);
+        b_pset(cx, cy, -12, -6, ca, sa, BLAZE);
+    }
+
+    // Mechanical Nitro nozzle: Lv2+ single jet, Lv5+ twin flared thruster
+    if (g_lv_boost >= 2) {
+        b_pset(cx, cy, -12, 0, ca, sa, TIDE);
+    }
+    if (g_lv_boost >= 5) {
+        b_pset(cx, cy, -12, -1, ca, sa, SPARK);
+        b_pset(cx, cy, -13, 0, ca, sa, TIDE);
+    }
+}
+
+// Render Wheels styled by equipped STYLE + mechanical Tire tread cues!
+fn draw_styled_wheel(wx_px: i64, wy_px: i64, spin: i64) {
+    let st: i64 = active_style();
+
+    // Outer tire casing
+    color(VOID); circ(wx_px, wy_px, 4);
+
+    // Rim & hub colors by equipped wheel style
+    let mut rim_c: i64 = (g_lv_tire >= 4) ? MIST : STEEL;
+    let mut hub_c: i64 = (g_lv_tire >= 5) ? SPARK : FROST;
+    let mut lug_c: i64 = (g_lv_tire >= 3) ? FROST : MIST;
+    let mut lug2_c: i64 = FOG;
+
+    if (st == 1) { rim_c = AMBER; hub_c = SPARK; lug_c = GLOW; lug2_c = AMBER; }
+    else if (st == 2) { rim_c = FROST; hub_c = TIDE; lug_c = SPARK; lug2_c = FROST; }
+    else if (st == 3) { rim_c = TIDE; hub_c = SPARK; lug_c = FROST; lug2_c = TIDE; }
+    else if (st == 4) { rim_c = DUSK; hub_c = ((g_t / 6) % 2 == 0) ? SPARK : TIDE; lug_c = TIDE; lug2_c = STEEL; }
+    else if (st == 5) { rim_c = AMBER; hub_c = ((g_t / 5) % 2 == 0) ? SPARK : GLOW; lug_c = SPARK; lug2_c = TIDE; }
+    else if (st == 6) { rim_c = EMBER; hub_c = GLOW; lug_c = BLAZE; lug2_c = FLAME; }
+    else if (st == 7) { rim_c = MIST; hub_c = TIDE; lug_c = SPARK; lug2_c = TIDE; }
+
+    color(rim_c); circ(wx_px, wy_px, 2);
+    pset(wx_px, wy_px, hub_c);
+
+    let sx1: i64 = (cos_fp(spin) * 3) / FP;
+    let sy1: i64 = (sin_fp(spin) * 3) / FP;
+    pset(wx_px + sx1, wy_px + sy1, lug_c);
+    pset(wx_px - sx1, wy_px - sy1, lug_c);
+    pset(wx_px - sy1, wy_px + sx1, lug2_c);
+    pset(wx_px + sy1, wy_px - sx1, lug2_c);
+
+    // Snow Spikes (style 2) or Lv6+ heavy off-road cleats protrude at outer edge
+    if (st == 2 || g_lv_tire >= 6) {
+        let sx2: i64 = (cos_fp(spin) * 4) / FP;
+        let sy2: i64 = (sin_fp(spin) * 4) / FP;
+        let sp_c: i64 = (st == 2) ? SPARK : STEEL;
+        pset(wx_px + sx2, wy_px + sy2, sp_c);
+        pset(wx_px - sx2, wy_px - sy2, sp_c);
+    }
+}
+
+// Pick exhaust & nitro particle colors based on equipped STYLE.
+fn style_exhaust_col(boosting: bool, overdrive: bool) -> i64 {
+    let st: i64 = active_style();
+    let alt: bool = (g_t % 4 == 0);
+    let alt6: bool = (g_t % 6 == 0);
+
+    if (st == 1) { return boosting ? (alt ? SPARK : AMBER) : (alt6 ? GLOW : AMBER); }
+    if (st == 2) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : FROST); }
+    if (st == 3) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? TIDE : FROST); }
+    if (st == 4) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : TIDE); }
+    if (st == 5) { return ((g_t / 2) % 3 == 0) ? SPARK : (((g_t / 2) % 3 == 1) ? GLOW : TIDE); }
+    if (st == 6) { return boosting ? (alt ? GLOW : FLAME) : (alt6 ? BLAZE : EMBER); }
+    if (st == 7) { return boosting ? (alt ? SPARK : FROST) : (alt6 ? TIDE : FROST); }
+
+    if (boosting) { return alt ? SPARK : (overdrive ? AMBER : TIDE); }
+    return alt6 ? BLAZE : FOG;
+}
+
+// Emit live exhaust / nitro particles using equipped STYLE (called from physics.ember).
+fn emit_styled_exhaust(ca_end: i64, sa_end: i64, gas: bool, overdrive: bool) {
+    let st: i64 = active_style();
+    if (g_boosting && g_t % 2 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let bcol: i64 = style_exhaust_col(true, overdrive);
+        emit_part(ex, ey, g_vx - (ca_end * 7) / 10 - rnd(160), g_vy - (sa_end * 7) / 10 - rnd(140), 10 + rnd(8), bcol);
+        if (st >= 4) {
+            // High-tier exhaust trails emit an extra dramatic secondary spark!
+            let bcol2: i64 = (st == 6) ? GLOW : SPARK;
+            emit_part(ex, ey - FP, g_vx - (ca_end * 5) / 10 - rnd(180), g_vy - (sa_end * 5) / 10 - 80 - rnd(140), 8 + rnd(7), bcol2);
+        }
+        if (g_boost_cd == 0) {
+            sfx_boost();
+            g_boost_cd = 6;
+        }
+    } else if (gas && g_fuel > 0 && g_t % 3 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let ecol: i64 = style_exhaust_col(false, false);
+        emit_part(ex, ey, g_vx - ca_end / 3 - rnd(120), g_vy - sa_end / 3 - 140 - rnd(100), 10 + rnd(8), ecol);
+    }
+}
+// --- end import: cosmetics.ember ---
+// --- begin import: garage.ember ---
+// RIDGE RUN - persistent progression (slots 0..17), 6x8 upgrade stat tables,
+// and tabbed Garage / Cosmetics / Pre-Run Gear Shop UI.
+
+// ---- save / load (backwards-safe: slots 0..6 preserved, 7..17 zero-defaulted) ----
 fn load_progress() {
-    g_best_m = load(SAV_BEST_M);
-    g_best_score = load(SAV_BEST_SCORE);
-    g_bank = load(SAV_BANK);
-    if (g_best_m < 0) { g_best_m = 0; }
-    if (g_best_score < 0) { g_best_score = 0; }
-    if (g_bank < 0) { g_bank = 0; }
+    g_best_m = max_i64(0, load(SAV_BEST_M));
+    g_best_score = max_i64(0, load(SAV_BEST_SCORE));
+    g_bank = max_i64(0, load(SAV_BANK));
 
     g_lv_eng = clamp_i64(load(SAV_LV_ENG), 0, MAX_UPG_LV - 1) + 1;
     g_lv_tire = clamp_i64(load(SAV_LV_TIRE), 0, MAX_UPG_LV - 1) + 1;
     g_lv_fuel = clamp_i64(load(SAV_LV_FUEL), 0, MAX_UPG_LV - 1) + 1;
     g_lv_boost = clamp_i64(load(SAV_LV_BOOST), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_susp = clamp_i64(load(SAV_LV_SUSP), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_gyro = clamp_i64(load(SAV_LV_GYRO), 0, MAX_UPG_LV - 1) + 1;
+
+    g_paint_own = (load(SAV_PAINT_OWN) & 255) | 1;
+    g_paint_eq = clamp_i64(load(SAV_PAINT_EQ), 0, NUM_PAINTS - 1);
+    if (!paint_owned(g_paint_eq)) { g_paint_eq = 0; }
+
+    g_hat_own = (load(SAV_HAT_OWN) & 255) | 1;
+    g_hat_eq = clamp_i64(load(SAV_HAT_EQ), 0, NUM_HATS - 1);
+    if (!hat_owned(g_hat_eq)) { g_hat_eq = 0; }
+
+    g_style_own = (load(SAV_STYLE_OWN) & 255) | 1;
+    g_style_eq = clamp_i64(load(SAV_STYLE_EQ), 0, NUM_STYLES - 1);
+    if (!style_owned(g_style_eq)) { g_style_eq = 0; }
+
+    g_kit_own = (load(SAV_KIT_OWN) & 15) | 1;
+    g_kit_eq = clamp_i64(load(SAV_KIT_EQ), 0, NUM_KITS - 1);
+    if (!kit_owned(g_kit_eq)) { g_kit_eq = 0; }
+
+    g_run_gear = load(SAV_RUN_GEAR) & 7;
 }
 
 fn save_progress() {
@@ -329,6 +851,17 @@ fn save_progress() {
     save(SAV_LV_TIRE, g_lv_tire - 1);
     save(SAV_LV_FUEL, g_lv_fuel - 1);
     save(SAV_LV_BOOST, g_lv_boost - 1);
+    save(SAV_LV_SUSP, g_lv_susp - 1);
+    save(SAV_LV_GYRO, g_lv_gyro - 1);
+    save(SAV_PAINT_OWN, g_paint_own);
+    save(SAV_PAINT_EQ, g_paint_eq);
+    save(SAV_HAT_OWN, g_hat_own);
+    save(SAV_HAT_EQ, g_hat_eq);
+    save(SAV_STYLE_OWN, g_style_own);
+    save(SAV_STYLE_EQ, g_style_eq);
+    save(SAV_KIT_OWN, g_kit_own);
+    save(SAV_KIT_EQ, g_kit_eq);
+    save(SAV_RUN_GEAR, g_run_gear);
 }
 
 fn add_bank_coins(n: i64) {
@@ -338,72 +871,66 @@ fn add_bank_coins(n: i64) {
     save(SAV_BANK, g_bank);
 }
 
-// ---- current vehicle stats derived from upgrade levels ----
-fn cur_drive_rear() -> i64 {
-    return ENG_REAR_TBL[clamp_i64(g_lv_eng - 1, 0, 4)];
+// ---- current vehicle stats derived from 6 upgrade levels (Lv 1..8) ----
+fn cur_drive_rear() -> i64  { return ENG_REAR_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_drive_front() -> i64 { return ENG_FRONT_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_max_speed() -> i64   { return ENG_TOP_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_tire_grip() -> i64   { return TIRE_GRIP_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_brake() -> i64       { return TIRE_BRK_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_k() -> i64      { return SUSP_K_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_damp() -> i64        { return SUSP_DAMP_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_rest() -> i64   { return SUSP_REST_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_max() -> i64    { return SUSP_MAX_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_land_hard() -> i64   { return 840 + (g_lv_susp - 1) * 42; }
+fn cur_fuel_cap() -> i64    { return FUEL_CAP_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_idle() -> i64   { return FUEL_IDLE_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_gas() -> i64    { return FUEL_GAS_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_low() -> i64    { return (cur_fuel_cap() * FUEL_LOW_PCT) / 100; }
+fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_air_torque() -> i64  { return GYRO_TORQ_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_flip_coins() -> i64  { return GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_air_coins() -> i64   { return GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+
+// Distance milestone coin bonus scales up past 200m / 500m / 1000m to reward deep climbs!
+fn cur_mile_coins(meters: i64) -> i64 {
+    if (meters >= 1000) { return 30; }
+    if (meters >= 500) { return 18; }
+    if (meters >= 200) { return 10; }
+    return 5;
 }
 
-fn cur_drive_front() -> i64 {
-    return ENG_FRONT_TBL[clamp_i64(g_lv_eng - 1, 0, 4)];
-}
-
-fn cur_max_speed() -> i64 {
-    return ENG_TOP_TBL[clamp_i64(g_lv_eng - 1, 0, 4)];
-}
-
-fn cur_tire_grip() -> i64 {
-    return TIRE_GRIP_TBL[clamp_i64(g_lv_tire - 1, 0, 4)];
-}
-
-fn cur_damp() -> i64 {
-    return TIRE_DAMP_TBL[clamp_i64(g_lv_tire - 1, 0, 4)];
-}
-
-fn cur_brake() -> i64 {
-    return TIRE_BRK_TBL[clamp_i64(g_lv_tire - 1, 0, 4)];
-}
-
-fn cur_fuel_cap() -> i64 {
-    return FUEL_CAP_TBL[clamp_i64(g_lv_fuel - 1, 0, 4)];
-}
-
-fn cur_fuel_idle() -> i64 {
-    return FUEL_IDLE_TBL[clamp_i64(g_lv_fuel - 1, 0, 4)];
-}
-
-fn cur_fuel_gas() -> i64 {
-    return FUEL_GAS_TBL[clamp_i64(g_lv_fuel - 1, 0, 4)];
-}
-
-fn cur_fuel_low() -> i64 {
-    return (cur_fuel_cap() * FUEL_LOW_PCT) / 100;
-}
-
-fn cur_boost_cap() -> i64 {
-    return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, 4)];
-}
-
-fn cur_boost_force() -> i64 {
-    return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, 4)];
-}
-
-fn cur_boost_regen() -> i64 {
-    return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, 4)];
-}
-
-// ---- upgrade slot accessors (0=Engine, 1=Tires, 2=Fuel, 3=Boost) ----
+// ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
 fn upg_level(idx: i64) -> i64 {
     if (idx == 0) { return g_lv_eng; }
     if (idx == 1) { return g_lv_tire; }
-    if (idx == 2) { return g_lv_fuel; }
-    return g_lv_boost;
+    if (idx == 2) { return g_lv_susp; }
+    if (idx == 3) { return g_lv_fuel; }
+    if (idx == 4) { return g_lv_boost; }
+    return g_lv_gyro;
 }
 
 fn upg_cost(idx: i64) -> i64 {
     let lv: i64 = upg_level(idx);
     if (lv >= MAX_UPG_LV) { return 0; }
-    if (idx == 3) { return UPG_COST_BST[lv - 1]; }
-    return UPG_COST_STD[lv - 1];
+    return (idx == 4) ? UPG_COST_BST[lv - 1] : UPG_COST_STD[lv - 1];
+}
+
+fn tab_item_count(tab: i64) -> i64 {
+    if (tab == TAB_TUNE) { return NUM_UPGS; }
+    if (tab == TAB_PAINT) { return NUM_PAINTS; }
+    if (tab == TAB_HATS) { return NUM_HATS; }
+    if (tab == TAB_STYLE) { return NUM_KITS + NUM_STYLES; }
+    return NUM_GEAR;
+}
+
+fn sync_garage_scroll() {
+    let max_sc: i64 = max_i64(0, tab_item_count(g_garage_tab) - 4);
+    if (g_garage_sel < g_garage_scroll) { g_garage_scroll = g_garage_sel; }
+    else if (g_garage_sel >= g_garage_scroll + 4) { g_garage_scroll = g_garage_sel - 3; }
+    g_garage_scroll = clamp_i64(g_garage_scroll, 0, max_sc);
 }
 
 fn open_garage(from_mode: i64) {
@@ -412,215 +939,377 @@ fn open_garage(from_mode: i64) {
     g_t = 0;
     g_garage_err = 0;
     g_garage_flash = 0;
-    // Reset preview bobble-head with a cheerful bounce on entering the shop.
+    g_garage_sel = clamp_i64(g_garage_sel, 0, tab_item_count(g_garage_tab) - 1);
+    sync_garage_scroll();
     g_bob_x = 0;
-    g_bob_y = -1800;
+    g_bob_y = -1500;
     g_bob_vx = 360;
-    g_bob_vy = -220;
+    g_bob_vy = -180;
     sfx_ui_move();
     music_for_mode();
 }
 
-fn buy_upgrade(idx: i64) {
-    let lv: i64 = upg_level(idx);
-    let cost: i64 = upg_cost(idx);
-    if (lv >= MAX_UPG_LV || g_bank < cost) {
-        g_garage_err = 18;
-        sfx_deny();
+fn garage_confirm_fx(purchased: bool) {
+    save_progress();
+    g_garage_flash = purchased ? 24 : 14;
+    g_bob_vx = purchased ? -900 : -440;
+    g_bob_vy = purchased ? -1100 : -620;
+    if (purchased) { sfx_buy(); } else { sfx_equip(); }
+}
+
+fn garage_deny_fx() {
+    g_garage_err = 18;
+    sfx_deny();
+}
+
+fn activate_garage_item() {
+    let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_TUNE) {
+        let lv: i64 = upg_level(idx);
+        let cost: i64 = upg_cost(idx);
+        if (lv >= MAX_UPG_LV || g_bank < cost) { garage_deny_fx(); return; }
+        g_bank -= cost;
+        if (idx == 0) { g_lv_eng += 1; }
+        else if (idx == 1) { g_lv_tire += 1; }
+        else if (idx == 2) { g_lv_susp += 1; }
+        else if (idx == 3) { g_lv_fuel += 1; }
+        else if (idx == 4) { g_lv_boost += 1; }
+        else { g_lv_gyro += 1; }
+        garage_confirm_fx(true);
         return;
     }
-    g_bank -= cost;
-    if (idx == 0) { g_lv_eng += 1; }
-    else if (idx == 1) { g_lv_tire += 1; }
-    else if (idx == 2) { g_lv_fuel += 1; }
-    else { g_lv_boost += 1; }
-
-    save_progress();
-    g_garage_flash = 24;
-    // Kick the preview bobble-head excitedly!
-    g_bob_vx = -920;
-    g_bob_vy = -1280;
-    sfx_buy();
+    if (g_garage_tab == TAB_PAINT) {
+        if (paint_owned(idx)) { g_paint_eq = idx; garage_confirm_fx(false); return; }
+        if (g_bank < PAINT_PRICE[idx]) { garage_deny_fx(); return; }
+        g_bank -= PAINT_PRICE[idx];
+        g_paint_own |= (1 << idx);
+        g_paint_eq = idx;
+        garage_confirm_fx(true);
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        if (hat_owned(idx)) { g_hat_eq = idx; garage_confirm_fx(false); return; }
+        if (g_bank < HAT_PRICE[idx]) { garage_deny_fx(); return; }
+        g_bank -= HAT_PRICE[idx];
+        g_hat_own |= (1 << idx);
+        g_hat_eq = idx;
+        garage_confirm_fx(true);
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            if (kit_owned(idx)) { g_kit_eq = idx; garage_confirm_fx(false); return; }
+            if (g_bank < KIT_PRICE[idx]) { garage_deny_fx(); return; }
+            g_bank -= KIT_PRICE[idx];
+            g_kit_own |= (1 << idx);
+            g_kit_eq = idx;
+            garage_confirm_fx(true);
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            if (style_owned(si)) { g_style_eq = si; garage_confirm_fx(false); return; }
+            if (g_bank < STYLE_PRICE[si]) { garage_deny_fx(); return; }
+            g_bank -= STYLE_PRICE[si];
+            g_style_own |= (1 << si);
+            g_style_eq = si;
+            garage_confirm_fx(true);
+        }
+        return;
+    }
+    if (gear_armed(idx) || g_bank < GEAR_PRICE[idx]) { garage_deny_fx(); return; }
+    g_bank -= GEAR_PRICE[idx];
+    g_run_gear |= (1 << idx);
+    garage_confirm_fx(true);
 }
 
 fn tick_garage() {
     if (g_garage_err > 0) { g_garage_err -= 1; }
     if (g_garage_flash > 0) { g_garage_flash -= 1; }
 
-    // Drive the preview bobble-head spring-damper so it visibly bobbles in the shop!
+    // Drive preview bobble-head 2nd-order spring-damper live inside the shop bay!
     let ax_b: i64 = -(g_bob_x * BOB_K) / 1024 - (g_bob_vx * BOB_C) / 1024;
     let ay_b: i64 = -(g_bob_y * BOB_KY) / 1024 - (g_bob_vy * BOB_CY) / 1024;
     g_bob_vx += ax_b;
     g_bob_vy += ay_b;
     g_bob_x = clamp_i64(g_bob_x + g_bob_vx, -BOB_MAX_X, BOB_MAX_X);
-    g_bob_y = clamp_i64(g_bob_y + g_bob_vy, -BOB_MAX_Y, BOB_MAX_Y);
+    g_bob_y = clamp_i64(g_bob_y + g_bob_vy, -2400, 2400);
 
-    if (btnp(UP)) {
-        g_garage_sel = (g_garage_sel + 3) % 4;
-        g_bob_vx += 240;
-        sfx_ui_move();
+    let cnt: i64 = tab_item_count(g_garage_tab);
+    if (btnp(LEFT)) {
+        g_garage_tab = (g_garage_tab + NUM_TABS - 1) % NUM_TABS;
+        g_garage_sel = 0; g_garage_scroll = 0; g_bob_vx += 320; sfx_ui_move();
+    } else if (btnp(RIGHT)) {
+        g_garage_tab = (g_garage_tab + 1) % NUM_TABS;
+        g_garage_sel = 0; g_garage_scroll = 0; g_bob_vx -= 320; sfx_ui_move();
+    } else if (btnp(UP)) {
+        g_garage_sel = (g_garage_sel + cnt - 1) % cnt;
+        sync_garage_scroll(); g_bob_vx += 240; sfx_ui_move();
     } else if (btnp(DOWN)) {
-        g_garage_sel = (g_garage_sel + 1) % 4;
-        g_bob_vx -= 240;
-        sfx_ui_move();
+        g_garage_sel = (g_garage_sel + 1) % cnt;
+        sync_garage_scroll(); g_bob_vx -= 240; sfx_ui_move();
     } else if (btnp(BTN_A)) {
-        buy_upgrade(g_garage_sel);
+        activate_garage_item();
     } else if (btnp(START)) {
-        reset_run();
-        g_mode = M_PLAY;
-        g_t = 0;
-        music_for_mode();
-        play_jingle(0);
+        launch_play_run();
     } else if (btnp(BTN_B)) {
         sfx_ui_move();
-        if (g_garage_from == M_OVER) {
-            g_mode = M_OVER;
-            g_t = 30;
-        } else {
-            reset_run();
-            g_mode = M_TITLE;
-            g_t = 0;
-        }
+        if (g_garage_from == M_OVER) { g_mode = M_OVER; g_t = 30; }
+        else { reset_run(false); g_mode = M_TITLE; g_t = 0; }
         music_for_mode();
     }
 }
 
-// ---- Garage UI Renderer ----
-fn draw_upgrade_row(idx: i64, y: i64, label: u8[]) {
-    let sel: bool = (g_garage_sel == idx);
-    let lv: i64 = upg_level(idx);
-    let cost: i64 = upg_cost(idx);
-    let can_buy: bool = (lv < MAX_UPG_LV) && (g_bank >= cost);
+// ---- Garage Tabbed Shop Renderer ----
+fn draw_tab_pill(tab_id: i64, x: i64, w: i64, label: u8[]) {
+    let active: bool = (g_garage_tab == tab_id);
+    color(active ? SLATE : VOID); rect(x, 13, w, 10);
+    color(active ? AMBER : DUSK); rectb(x, 13, w, 10);
+    if (active) { color(GLOW); rect(x + 1, 13, w - 2, 1); }
+    color(active ? SPARK : FOG);
+    cursor(x + (w - textw(label)) / 2, 16);
+    text(label);
+}
 
-    // Row panel background & border
-    color(sel ? SLATE : NIGHT);
-    rect(6, y, 148, 14);
+fn draw_price_right(right_x: i64, y: i64, cost: i64, can_buy: bool, sel: bool) {
+    let pw: i64 = 5 * digits(cost);
+    spr(S_HUD_COIN, right_x - pw - 6, y, 0);
+    color(can_buy ? GLOW : ((sel && g_garage_err > 0) ? FLAME : FOG));
+    cursor(right_x - pw, y);
+    num(cost);
+}
+
+fn draw_cos_status(is_eq: bool, is_own: bool, cost: i64, y: i64, sel: bool) {
+    if (is_eq) { color(TIDE); cursor(134, y); text("EQ"); }
+    else if (is_own) { color(MIST); cursor(129, y); text("OWN"); }
+    else { draw_price_right(145, y, cost, g_bank >= cost, sel); }
+}
+
+fn draw_row_frame(y: i64, sel: bool) {
+    color(sel ? SLATE : NIGHT); rect(4, y, 146, 14);
     if (sel) {
         let bcol: i64 = (g_garage_err > 0 && (g_garage_err / 3) % 2 == 0) ? FLAME : ((g_garage_flash > 0) ? SPARK : AMBER);
-        color(bcol);
-        rectb(6, y, 148, 14);
+        color(bcol); rectb(4, y, 146, 14);
+        color(GLOW); cursor(7, y + 4); text(">");
     } else {
-        color(DUSK);
-        rectb(6, y, 148, 14);
+        color(DUSK); rectb(4, y, 146, 14);
     }
+}
 
-    // Cursor arrow + item name
-    if (sel) {
-        color(GLOW);
-        cursor(9, y + 4);
-        text(">");
-    }
-    color(sel ? FROST : MIST);
-    cursor(15, y + 4);
-    text(label);
+fn draw_tune_label(idx: i64) {
+    if (idx == 0) { text("ENGINE"); }
+    else if (idx == 1) { text("TIRES"); }
+    else if (idx == 2) { text("SUSP"); }
+    else if (idx == 3) { text("FUEL"); }
+    else if (idx == 4) { text("NITRO"); }
+    else { text("GYRO"); }
+}
 
-    // 5-pip level bar
-    for (let mut p: i64 = 0; p < MAX_UPG_LV; p += 1) {
-        let px: i64 = 66 + p * 9;
-        let filled: bool = p < lv;
-        if (filled) {
-            color((lv >= MAX_UPG_LV) ? TIDE : (sel ? BLAZE : AMBER));
-            rect(px, y + 4, 7, 6);
-            color(GLOW);
-            rect(px, y + 4, 7, 1);
-        } else {
-            color(VOID);
-            rect(px, y + 4, 7, 6);
-            color(STEEL);
-            rectb(px, y + 4, 7, 6);
+fn draw_shop_row(idx: i64, y: i64) {
+    let sel: bool = (g_garage_sel == idx);
+    draw_row_frame(y, sel);
+
+    if (g_garage_tab == TAB_TUNE) {
+        let lv: i64 = upg_level(idx);
+        let cost: i64 = upg_cost(idx);
+        color(sel ? FROST : MIST); cursor(13, y + 4); draw_tune_label(idx);
+        for (let mut p: i64 = 0; p < MAX_UPG_LV; p += 1) {
+            let px: i64 = 47 + p * 8;
+            if (p < lv) {
+                color((lv >= MAX_UPG_LV) ? TIDE : (sel ? BLAZE : AMBER)); rect(px, y + 4, 6, 6);
+                color(GLOW); rect(px, y + 4, 6, 1);
+            } else {
+                color(VOID); rect(px, y + 4, 6, 6);
+                color(STEEL); rectb(px, y + 4, 6, 6);
+            }
         }
+        if (lv >= MAX_UPG_LV) { color(TIDE); cursor(129, y + 4); text("MAX"); }
+        else { draw_price_right(145, y + 4, cost, g_bank >= cost, sel); }
+        return;
     }
+    if (g_garage_tab == TAB_PAINT) {
+        color(PAINT_HI[idx]);  rect(13, y + 4, 4, 6);
+        color(PAINT_MID[idx]); rect(17, y + 4, 5, 6);
+        color(PAINT_LOW[idx]); rect(22, y + 4, 4, 6);
+        color(STEEL);          rectb(12, y + 3, 15, 8);
+        color(sel ? FROST : MIST); cursor(30, y + 4); draw_paint_name(idx);
+        draw_cos_status(g_paint_eq == idx, paint_owned(idx), PAINT_PRICE[idx], y + 4, sel);
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        color(sel ? FROST : MIST); cursor(13, y + 4); draw_hat_name(idx);
+        draw_cos_status(g_hat_eq == idx, hat_owned(idx), HAT_PRICE[idx], y + 4, sel);
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            color(AMBER); cursor(13, y + 4); text("KIT");
+            color(sel ? FROST : MIST); cursor(29, y + 4); draw_kit_name(idx);
+            draw_cos_status(g_kit_eq == idx, kit_owned(idx), KIT_PRICE[idx], y + 4, sel);
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            color(TIDE); cursor(13, y + 4); text("FX");
+            color(sel ? FROST : MIST); cursor(29, y + 4); draw_style_name(si);
+            draw_cos_status(g_style_eq == si, style_owned(si), STYLE_PRICE[si], y + 4, sel);
+        }
+        return;
+    }
+    color(sel ? FROST : MIST); cursor(13, y + 4); draw_gear_name(idx);
+    if (gear_armed(idx)) { color(TIDE); cursor(119, y + 4); text("ARMED"); }
+    else { draw_price_right(145, y + 4, GEAR_PRICE[idx], g_bank >= GEAR_PRICE[idx], sel); }
+}
 
-    // Right-aligned price or MAX tag
-    if (lv >= MAX_UPG_LV) {
-        color(TIDE);
-        cursor(134, y + 4);
-        text("MAX");
-    } else {
-        spr(S_HUD_COIN, 120, y + 4, 0);
-        let ccol: i64 = can_buy ? GLOW : ((sel && g_garage_err > 0) ? FLAME : FOG);
-        color(ccol);
-        cursor(127, y + 4);
-        num(cost);
+fn draw_cos_bay_hint(is_eq: bool, is_own: bool, buy_tag: u8[]) {
+    color(is_eq ? TIDE : GLOW); cursor(73, 47);
+    if (is_eq) { text("EQUIPPED"); }
+    else if (is_own) { text("OWNED - A:EQUIP"); }
+    else { text(buy_tag); }
+}
+
+fn draw_bay_details() {
+    let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_TUNE) {
+        color(FROST); cursor(73, 29);
+        draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(MAX_UPG_LV);
+        color(MIST); cursor(73, 38);
+        if (idx == 0) { text("TORQUE & TOP SPD"); }
+        else if (idx == 1) { text("HILL GRIP & BRAKE"); }
+        else if (idx == 2) { text("SPRINGS & SOAK"); }
+        else if (idx == 3) { text("TANK & EFFICIENCY"); }
+        else if (idx == 4) { text("UP: NITRO THRUST"); }
+        else { text("AIR FLIP & PULL"); }
+
+        color(TIDE); cursor(73, 47);
+        if (idx == 0) { text("PWR "); num(cur_drive_rear() + cur_drive_front()); text(" TOP "); num(cur_max_speed() / 16); }
+        else if (idx == 1) { text("GRIP "); num(cur_tire_grip()); text(" BRK "); num(cur_brake()); }
+        else if (idx == 2) { text("DMP "); num(cur_damp()); text(" TRV "); num(cur_susp_max() / 100); }
+        else if (idx == 3) { text("CAP "); num(cur_fuel_cap() / 100); text("% BRN "); num(cur_fuel_gas()); }
+        else if (idx == 4) { text("JET+"); num(cur_boost_force()); text(" CAP "); num(cur_boost_cap() / 10); }
+        else { text("FLP+"); num(cur_flip_coins()); text("C PUL "); num(cur_gyro_pull()); }
+        return;
     }
+    if (g_garage_tab == TAB_PAINT) {
+        color(FROST); cursor(73, 29); draw_paint_name(idx);
+        color(MIST);  cursor(73, 38); draw_paint_desc(idx);
+        draw_cos_bay_hint(g_paint_eq == idx, paint_owned(idx), "PREVIEW  A:BUY");
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        color(FROST); cursor(73, 29); draw_hat_name(idx);
+        color(MIST);  cursor(73, 38); draw_hat_desc(idx);
+        draw_cos_bay_hint(g_hat_eq == idx, hat_owned(idx), "PREVIEW  A:BUY");
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            color(AMBER); cursor(73, 29); draw_kit_name(idx);
+            color(MIST);  cursor(73, 38); draw_kit_desc(idx);
+            draw_cos_bay_hint(g_kit_eq == idx, kit_owned(idx), "BODY KIT A:BUY");
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            color(TIDE); cursor(73, 29); draw_style_name(si);
+            color(MIST); cursor(73, 38); draw_style_desc(si);
+            draw_cos_bay_hint(g_style_eq == si, style_owned(si), "RIM+FX   A:BUY");
+        }
+        return;
+    }
+    color(FROST); cursor(73, 29); draw_gear_name(idx);
+    color(MIST);  cursor(73, 38); draw_gear_desc(idx);
+    color(gear_armed(idx) ? TIDE : AMBER); cursor(73, 47);
+    text(gear_armed(idx) ? "READY FOR RUN!" : "1-RUN  A:ARM");
 }
 
 fn draw_garage() {
     cls(VOID);
 
-    // Top bar: GARAGE title + persistent Bank coin readout
-    color(NIGHT); rect(0, 0, 160, 14);
-    color(STEEL); rect(0, 14, 160, 1);
-    color(AMBER); cursor(6, 4); text("GARAGE");
+    // Top header bar (y = 0..12)
+    color(NIGHT); rect(0, 0, 160, 12);
+    color(STEEL); rect(0, 12, 160, 1);
+    color(AMBER); cursor(5, 3); text("GARAGE");
+    let bw: i64 = 5 * digits(g_bank);
+    spr(S_HUD_COIN, 149 - bw, 3, 0);
+    color(GLOW); cursor(156 - bw, 3); num(g_bank);
 
-    let bw: i64 = 4 * digits(g_bank);
-    spr(S_HUD_COIN, 148 - bw, 4, 0);
-    color(GLOW); cursor(155 - bw, 4); num(g_bank);
+    // 5-Tab bar (y = 13..23)
+    draw_tab_pill(TAB_TUNE,  2,   30, "TUNE");
+    draw_tab_pill(TAB_PAINT, 33,  31, "PAINT");
+    draw_tab_pill(TAB_HATS,  65,  30, "HATS");
+    draw_tab_pill(TAB_STYLE, 96,  31, "STYLE");
+    draw_tab_pill(TAB_GEAR,  128, 30, "GEAR");
 
-    // Workshop showcase bay (y = 17..53)
-    color(NIGHT); rect(6, 17, 148, 36);
-    color(DUSK);  rect(7, 45, 146, 7);
-    color(STEEL); rect(7, 44, 146, 1);
-    color(STEEL); rectb(6, 17, 148, 36);
-
-    // Subtle bay lights
+    // Live Workshop Showcase Bay (y = 25..63)
+    color(NIGHT); rect(4, 25, 152, 38);
+    color(DUSK);  rect(5, 56, 150, 6);
+    color(STEEL); rect(5, 55, 150, 1);
+    color(STEEL); rectb(4, 25, 152, 38);
     for (let mut i: i64 = 0; i < 4; i += 1) {
-        let lx: i64 = 20 + i * 38;
         color((g_garage_flash > 0) ? SPARK : GLOW);
-        rect(lx, 18, 8, 2);
+        rect(16 + i * 38, 26, 8, 2);
     }
 
-    // Live preview buggy with upgrades + bobbing driver on the shop lift!
-    let idle_bob: i64 = (sin_fp((g_t * 14) % ANG_FULL) * 1) / FP;
-    let pv_cx: i64 = 46;
-    let pv_cy: i64 = 35 + idle_bob;
+    // Preview buggy with live paint, hat, body kit, rims & exhaust sparks!
+    let pv_cx: i64 = 40;
+    let pv_cy: i64 = 46 + (sin_fp((g_t * 14) % ANG_FULL) * 1) / FP;
     let pv_spin: i64 = (g_t * 6) % ANG_FULL;
-    draw_buggy_pose(pv_cx, pv_cy, pv_cx - 9, 41, pv_cx + 9, 41, 0, pv_spin, pv_spin, false);
+    draw_buggy_pose(pv_cx, pv_cy, pv_cx - 9, 51, pv_cx + 9, 51, 0, pv_spin, pv_spin, false);
 
-    // Sparkles around preview buggy right after purchasing
+    // Animated miniature exhaust/trail preview behind buggy nozzle
+    for (let mut e: i64 = 0; e < 3; e += 1) {
+        let ph: i64 = (g_t + e * 6) % 18;
+        let ex: i64 = pv_cx - 13 - ph;
+        let ey: i64 = pv_cy - (ph / 5) + ((e - 1) * (ph / 7));
+        if (ex > 6 && ey > 28 && ey < 55) {
+            let boost_pv: bool = (g_garage_tab == TAB_STYLE && g_garage_sel >= NUM_KITS) || active_style() >= 4;
+            pset(ex, ey, style_exhaust_col(boost_pv && (e == 0), false));
+        }
+    }
+
+    // Armed pre-run gear indicators inside the bay
+    if (gear_armed(0)) {
+        color(((g_t / 6) % 2 == 0) ? TIDE : SPARK);
+        circb(pv_cx - 1, pv_cy - 11, 7);
+    }
+    if (gear_armed(1)) { spr(S_MAGNET, 8, 29, 0); }
+    if (gear_armed(2)) { spr(S_FUEL, 12, 45, 0); }
+
+    // Purchase celebration sparkles
     if (g_garage_flash > 0) {
         for (let mut k: i64 = 0; k < 6; k += 1) {
             let ang: i64 = (k * 170 + g_t * 28) % ANG_FULL;
             let rad: i64 = 10 + (24 - g_garage_flash) / 2;
-            let sx: i64 = pv_cx + (cos_fp(ang) * rad) / FP;
-            let sy: i64 = pv_cy - 2 + (sin_fp(ang) * (rad / 2)) / FP;
-            pset(sx, sy, (k % 2 == 0) ? SPARK : GLOW);
+            pset(pv_cx + (cos_fp(ang) * rad) / FP, pv_cy - 2 + (sin_fp(ang) * (rad / 2)) / FP, (k % 2 == 0) ? SPARK : GLOW);
         }
     }
 
-    // Selected upgrade stats callout on right side of bay
-    color(FROST); cursor(78, 22);
-    if (g_garage_sel == 0) { text("ENGINE LV"); num(g_lv_eng); }
-    else if (g_garage_sel == 1) { text("TIRES  LV"); num(g_lv_tire); }
-    else if (g_garage_sel == 2) { text("TANK   LV"); num(g_lv_fuel); }
-    else { text("TURBO  LV"); num(g_lv_boost); }
+    draw_bay_details();
 
-    color(MIST); cursor(78, 31);
-    if (g_garage_sel == 0) { text("CLIMB TORQUE"); }
-    else if (g_garage_sel == 1) { text("GRIP & SHOCKS"); }
-    else if (g_garage_sel == 2) { text("MORE RANGE"); }
-    else { text("UP: NITRO JET"); }
+    // Scrollable 4-row shop list (y = 65..123)
+    let cnt: i64 = tab_item_count(g_garage_tab);
+    let vis: i64 = min_i64(4, cnt);
+    for (let mut r: i64 = 0; r < vis; r += 1) {
+        draw_shop_row(g_garage_scroll + r, 65 + r * 15);
+    }
+    if (g_garage_tab == TAB_GEAR) {
+        center_text("CONSUMED ON NEXT LAUNCH", 113, FOG, -1);
+    }
 
-    color(TIDE); cursor(78, 38);
-    if (g_garage_sel == 0) { text("PWR "); num(cur_drive_rear() + cur_drive_front()); text(" TOP "); num(cur_max_speed() / 16); }
-    else if (g_garage_sel == 1) { text("GRIP "); num(cur_tire_grip()); text("%"); }
-    else if (g_garage_sel == 2) { text("CAP "); num(cur_fuel_cap() / 100); text("%"); }
-    else { text("JET +"); num(cur_boost_force()); text(" CAP "); num(cur_boost_cap() / 10); }
+    // Scrollbar track & thumb when tab has > 4 items
+    if (cnt > 4) {
+        color(NIGHT); rect(153, 65, 3, 59);
+        color(DUSK);  rectb(152, 65, 5, 59);
+        let th: i64 = clamp_i64((57 * 4) / cnt, 10, 48);
+        let ty: i64 = 66 + ((57 - th) * g_garage_scroll) / (cnt - 4);
+        color(AMBER); rect(153, ty, 3, th);
+    }
 
-    // 4 upgrade cards
-    draw_upgrade_row(0, 56, "ENGINE");
-    draw_upgrade_row(1, 72, "TIRES");
-    draw_upgrade_row(2, 88, "FUEL");
-    draw_upgrade_row(3, 104, "BOOST");
-
-    // Bottom footer legend
-    color(NIGHT); rect(0, 122, 160, 22);
-    color(SLATE); rect(0, 122, 160, 1);
-    center_text("UP/DN:PICK  A:BUY  B:BACK", 126, MIST, -1);
-    center_text("START: HIT THE RIDGE!", 135, AMBER, -1);
+    // Bottom footer legend (y = 126..143)
+    color(NIGHT); rect(0, 126, 160, 18);
+    color(SLATE); rect(0, 126, 160, 1);
+    center_text("L/R:TAB  U/D:PICK  A:BUY/EQ", 129, MIST, -1);
+    center_text("B:BACK  START:HIT THE RIDGE", 136, AMBER, -1);
 }
+// --- end import: garage.ember ---
+// --- begin import: hud.ember ---
+// RIDGE RUN - title, pause, game-over overlays, floating popups, telemetry & HUD.
 
-// ---- Title, Pause & Game Over Overlays ----
 fn draw_title_overlay() {
     textscale(2);
     center_text("RIDGE RUN", 18, AMBER, CINDER);
@@ -630,15 +1319,16 @@ fn draw_title_overlay() {
     if ((g_t / 20) % 2 == 0) {
         center_text("A / START: DRIVE", 46, FROST, VOID);
     }
-    center_text("B / DOWN: GARAGE", 55, GLOW, VOID);
+    center_text("B / DOWN: GARAGE & SHOP", 55, GLOW, VOID);
 
     // Compact bank & best summary pill
     if (g_best_m > 0 || g_bank > 0) {
-        color(VOID);  rect(26, 65, 108, 11);
-        color(STEEL); rectb(26, 65, 108, 11);
-        color(MIST);  cursor(31, 68); text("BEST "); num(g_best_m); text("M");
-        spr(S_HUD_COIN, 90, 68, 0);
-        color(AMBER); cursor(97, 68); num(g_bank);
+        color(VOID);  rect(22, 65, 116, 11);
+        color(STEEL); rectb(22, 65, 116, 11);
+        color(MIST);  cursor(27, 68); text("BEST "); num(g_best_m); text("M");
+        let bw: i64 = 5 * digits(g_bank);
+        spr(S_HUD_COIN, 127 - bw, 68, 0);
+        color(AMBER); cursor(134 - bw, 68); num(g_bank);
     }
 
     // Bottom control legend
@@ -684,32 +1374,32 @@ fn draw_over_overlay() {
         if ((g_t / 18) % 2 == 0) {
             center_text("A / START: RIDE AGAIN", 98, FROST, -1);
         }
-        center_text("B / DOWN: GARAGE", 108, AMBER, -1);
+        center_text("B / DOWN: GARAGE & SHOP", 108, AMBER, -1);
     }
 }
 
-// ---- Popups, Telemetry & Active Gameplay HUD ----
+// ---- Floating popups & debug telemetry ----
 fn draw_popup() {
     if (g_pop_t <= 0) { return; }
     let cam_x_px: i64 = g_camx / FP;
     let cam_y_px: i64 = g_camy / FP;
     let rise: i64 = (44 - g_pop_t) / 3;
-    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 14, 6, 108);
-    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - rise, 22, 126);
+    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 18, 6, 96);
+    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - 6 - rise, 26, 124);
     let c: i64 = ((g_pop_t / 4) % 2 == 0) ? GLOW : SPARK;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         color((pass == 0) ? VOID : c);
         cursor(px + ((pass == 0) ? 1 : 0), py + ((pass == 0) ? 1 : 0));
         if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
         else if (g_pop_kind == 2) { text("+FUEL!"); }
-        else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); }
-        else if (g_pop_kind == 4) { text("BACKFLIP!"); }
-        else if (g_pop_kind == 5) { text("FRONTFLIP!"); }
+        else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 5) { text("FRONTFLIP +"); num(g_pop_val); text("C"); }
         else if (g_pop_kind == 6) { text("MAGNET!"); }
         else if (g_pop_kind == 7) { text("OVERDRIVE!"); }
         else if (g_pop_kind == 8) { text("SHIELD ON!"); }
         else if (g_pop_kind == 9) { text("SHIELD SAVE!"); }
-        else { num(g_pop_val); text("M +5C"); }
+        else { num(g_pop_val); text("M +"); num(cur_mile_coins(g_pop_val)); text("C"); }
     }
 }
 
@@ -724,22 +1414,25 @@ fn draw_debug() {
     text("V:"); num(g_vx / 16);
     text(" F:"); num(g_fuel / 100);
     text(" B:"); num(g_bob_x / 256); text(","); num(g_bob_y / 256);
-    text(" E"); num(g_lv_eng);
+    text(" G"); num(g_lv_gyro);
 }
 
+// ---- Active gameplay HUD ----
 fn draw_hud() {
     color(VOID); rect(0, 0, 160, 14);
     color(DUSK); rect(0, 14, 160, 1);
 
-    // Top-left: Fuel icon + bar (scaled to current tank cap)
+    // Top-left: Fuel icon + bar (gold sparkle when Reserve Fuel overfills > 100%)
     let fcap: i64 = cur_fuel_cap();
     let flow: i64 = cur_fuel_low();
     spr(S_HUD_FUEL, 3, 4, 0);
     color(NIGHT); rect(11, 4, 34, 6);
-    color(STEEL); rectb(11, 4, 34, 6);
+    color((g_fuel > fcap) ? AMBER : STEEL); rectb(11, 4, 34, 6);
     let fw: i64 = clamp_i64((g_fuel * 32) / fcap, 0, 32);
     let mut fc: i64 = TIDE;
-    if (g_fuel < flow) {
+    if (g_fuel > fcap) {
+        fc = ((g_t / 6) % 2 == 0) ? SPARK : GLOW;
+    } else if (g_fuel < flow) {
         fc = ((g_t / 6) % 2 == 0) ? FLAME : EMBER;
     } else if (g_fuel < fcap / 2) {
         fc = AMBER;
@@ -755,36 +1448,42 @@ fn draw_hud() {
     if (bw > 0) { color(bc); rect(55, 5, bw, 4); }
 
     // Center-right: Distance in meters
-    color(FROST); cursor(80, 4); num(g_dist_m); text("M");
+    color(FROST); cursor(79, 4); num(g_dist_m); text("M");
 
     // Run coins
-    spr(S_HUD_COIN, 108, 4, 0);
-    color(AMBER); cursor(115, 4); num(g_coins);
+    spr(S_HUD_COIN, 105, 4, 0);
+    color(AMBER); cursor(112, 4); num(g_coins);
 
     // Top-right: Score
-    let sw: i64 = 4 * digits(g_score);
-    color(GLOW); cursor(157 - sw, 4); num(g_score);
+    let sw: i64 = 5 * digits(g_score);
+    color(GLOW); cursor(156 - sw, 4); num(g_score);
 
     // Compact active power-up status pills below HUD bar
     let mut px: i64 = 3;
     if (g_mag_t > 0) {
-        color(VOID); rect(px, 16, 26, 7);
-        color(TIDE); rectb(px, 16, 26, 7);
-        color(FROST); cursor(px + 2, 17); text("MAG");
-        let mw: i64 = clamp_i64((g_mag_t * 10) / 360, 1, 10);
-        color(AMBER); rect(px + 15, 19, mw, 2);
-        px += 29;
+        color(VOID); rect(px, 16, 31, 9);
+        color(TIDE); rectb(px, 16, 31, 9);
+        color(FROST); cursor(px + 2, 18); text("MAG");
+        let mw: i64 = clamp_i64((g_mag_t * 10) / 540, 1, 10);
+        color(AMBER); rect(px + 18, 20, mw, 2);
+        px += 33;
     }
     if (g_turbo_t > 0) {
-        color(VOID); rect(px, 16, 28, 7);
-        color(AMBER); rectb(px, 16, 28, 7);
-        color(SPARK); cursor(px + 2, 17); text("TURBO");
+        color(VOID); rect(px, 16, 29, 9);
+        color(AMBER); rectb(px, 16, 29, 9);
+        color(SPARK); cursor(px + 2, 18); text("TURBO");
         px += 31;
     }
     if (g_shield) {
-        color(VOID); rect(px, 16, 26, 7);
-        color(SPARK); rectb(px, 16, 26, 7);
-        color(TIDE); cursor(px + 2, 17); text("SHLD");
+        color(VOID); rect(px, 16, 24, 9);
+        color(SPARK); rectb(px, 16, 24, 9);
+        color(TIDE); cursor(px + 2, 18); text("SHLD");
+        px += 26;
+    }
+    if (g_fuel > fcap) {
+        color(VOID); rect(px, 16, 24, 9);
+        color(GLOW); rectb(px, 16, 24, 9);
+        color(AMBER); cursor(px + 2, 18); text("+25F");
     }
 
     // Low-fuel blinking banner
@@ -792,10 +1491,10 @@ fn draw_hud() {
         center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 25, FLAME, VOID);
     }
 }
-// --- end import: garage.ember ---
+// --- end import: hud.ember ---
 // --- begin import: terrain.ember ---
 // RIDGE RUN - deterministic fixed-point trig, rolling alpine hill heightfield,
-// procedural fuel / coin / power-up spawning, and magnet pickup collection.
+// procedural fuel / coin / power-up spawning, and magnet + gyro coin collection.
 
 // Quarter-wave sine table: round(1024 * sin(k * pi / 128)) for k = 0..64.
 // Pure integer lookup keeps physics 100% deterministic across all platforms.
@@ -871,16 +1570,14 @@ fn terrain_y(wx: i64) -> i64 {
     }
 
     // Progressive alpine difficulty ramp (0..1024 over ~475m = 3800 px).
-    // Gentle early rollers let stock Lv1 build speed, then steeper faces arrive
-    // around 75m..200m+ where momentum and Engine/Tires upgrades really pay off.
     let d_px: i64 = wx / FP;
     let diff: i64 = clamp_i64((d_px * 1024) / 3800, 0, 1024);
 
     // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
-    let ph1: i64 = (wx * 5) / 1024;          // ~205 px primary rolling hills
-    let ph2: i64 = (wx * 9) / 1024 + 170;    // ~114 px steeper crests & kickers
-    let ph3: i64 = (wx * 2) / 1024 + 380;    // ~512 px broad mountain climbs
-    let ph4: i64 = (wx * 14) / 1024 + 90;    // ~73 px alpine moguls
+    let ph1: i64 = (wx * 5) / 1024;
+    let ph2: i64 = (wx * 9) / 1024 + 170;
+    let ph3: i64 = (wx * 2) / 1024 + 380;
+    let ph4: i64 = (wx * 14) / 1024 + 90;
 
     let a1: i64 = 11 + (diff * 19) / 1024;
     let a2: i64 = 5 + (diff * 11) / 1024;
@@ -950,8 +1647,8 @@ fn clear_pickups() {
         pk[i].kind = PK_NONE;
     }
     g_next_fuel_x = 350 * FP;
-    g_next_coin_x = 90 * FP;
-    g_next_pwr_x = 430 * FP;
+    g_next_coin_x = 110 * FP;
+    g_next_pwr_x = 460 * FP;
     g_pwr_seq = 0;
 }
 
@@ -977,8 +1674,7 @@ fn add_pickup(kind: i64, x: i64, y: i64) {
 fn spawn_ahead() {
     let horizon: i64 = g_camx + 210 * FP;
 
-    // Fuel canisters: reachable early (~52..60m), widening progressively with distance
-    // so missing cans or bogging down genuinely risks running dry without Fuel upgrades.
+    // Fuel canisters: reachable early (~52..60m), widening progressively with distance.
     while (g_next_fuel_x < horizon) {
         let fx: i64 = g_next_fuel_x;
         let fy: i64 = terrain_y(fx) - 8 * FP;
@@ -1002,12 +1698,14 @@ fn spawn_ahead() {
             g_pwr_seq += 1;
             add_pickup(pkind, px, terrain_y(px) - 11 * FP);
         }
-        g_next_pwr_x += (480 + rnd(150)) * FP;
+        g_next_pwr_x += (500 + rnd(160)) * FP;
     }
 
-    // Coin arcs of 4 coins hugging hilltops and slopes.
+    // Coin arcs: sparser early (3 coins) and richer past 200m / 500m / 1000m
+    // so pushing deeper into the alpine ridges pays noticeably better!
     while (g_next_coin_x < horizon) {
         let cx0: i64 = g_next_coin_x;
+        let dm: i64 = cx0 / (PX_PER_M * FP);
         let mut near_special: bool = false;
         for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
             let k: i64 = pk[i].kind;
@@ -1016,30 +1714,46 @@ fn spawn_ahead() {
             }
         }
         if (!near_special) {
+            let arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
             let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
-            for (let mut k: i64 = 0; k < 4; k += 1) {
+            for (let mut k: i64 = 0; k < arc_n; k += 1) {
                 let xk: i64 = cx0 + k * 14 * FP;
-                let lift: i64 = (k == 1 || k == 2) ? arc_lift : 9 * FP;
+                let mid_arc: bool = (k > 0) && (k < arc_n - 1);
+                let lift: i64 = mid_arc ? arc_lift : 9 * FP;
                 add_pickup(PK_COIN, xk, terrain_y(xk) - lift);
             }
         }
-        g_next_coin_x += (115 + rnd(55)) * FP;
+        let base_gap: i64 = (dm < 200) ? 148 : ((dm < 500) ? 132 : ((dm < 1000) ? 116 : 108));
+        let rand_gap: i64 = (dm < 200) ? 62 : 50;
+        g_next_coin_x += (base_gap + rnd(rand_gap)) * FP;
     }
 }
 
-// Collect fuel cans, coins, and power-ups; pull nearby coins when Magnet is active.
+// Collect fuel cans, coins, and power-ups; pull coins with Magnet or Stunt Gyro.
 fn check_pickups() {
+    let gyro_r: i64 = cur_gyro_pull();
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
         let k: i64 = pk[i].kind;
         if (k == PK_NONE) { continue; }
 
-        // Active Magnet pulls coins within 52px straight into the buggy!
-        if (k == PK_COIN && g_mag_t > 0) {
-            let mdx: i64 = g_cx - pk[i].x;
-            let mdy: i64 = g_cy - pk[i].y;
-            if (abs_i64(mdx) < 52 * FP && abs_i64(mdy) < 44 * FP) {
-                pk[i].x += clamp_i64(mdx / 4, -5 * FP, 5 * FP);
-                pk[i].y += clamp_i64(mdy / 4, -5 * FP, 5 * FP);
+        if (k == PK_COIN) {
+            if (g_mag_t > 0) {
+                let rad: i64 = (54 + gyro_r / 2) * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < rad && abs_i64(mdy) < rad) {
+                    pk[i].x += clamp_i64(mdx / 4, -5 * FP, 5 * FP);
+                    pk[i].y += clamp_i64(mdy / 4, -5 * FP, 5 * FP);
+                }
+            } else if (gyro_r > 0) {
+                // Passive magnetic pull from Stunt Gyro upgrade
+                let prad: i64 = gyro_r * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < prad && abs_i64(mdy) < prad) {
+                    pk[i].x += clamp_i64(mdx / 6, -3 * FP, 3 * FP);
+                    pk[i].y += clamp_i64(mdy / 6, -3 * FP, 3 * FP);
+                }
             }
         }
 
@@ -1057,7 +1771,7 @@ fn check_pickups() {
             let py: i64 = pk[i].y;
             pk[i].kind = PK_NONE;
             if (k == PK_FUEL) {
-                g_fuel = cur_fuel_cap();
+                if (g_fuel < cur_fuel_cap()) { g_fuel = cur_fuel_cap(); }
                 g_stall_frames = 0;
                 g_dry_frames = 0;
                 g_score += 50;
@@ -1139,6 +1853,11 @@ fn sfx_flip() {
 
 fn sfx_buy() {
     play_jingle(20);
+}
+
+fn sfx_equip() {
+    voice(1, 7);
+    tone(784, 1046, 55);
 }
 
 fn sfx_deny() {
@@ -1265,7 +1984,8 @@ fn music_for_mode() {
 // --- end import: audio.ember ---
 // --- begin import: physics.ember ---
 // RIDGE RUN - 2D gravity, two-wheel rigid-body vehicle physics,
-// upgrade-scaled traction/boost/fuel, and 2nd-order bobble-head spring-damper.
+// 6-stat upgrade-scaled traction/suspension/boost/gyro/fuel,
+// and 2nd-order bobble-head spring-damper.
 
 // Wrap angle to [-ANG_CIRCLE/2, +ANG_CIRCLE/2).
 fn wrap_angle(a: i64) -> i64 {
@@ -1280,8 +2000,9 @@ fn sync_vehicle_points() {
     let ai: i64 = g_ang / 16;
     let ca: i64 = cos_fp(ai);
     let sa: i64 = sin_fp(ai);
-    let r_len: i64 = SUSP_REST - g_rw_comp;
-    let f_len: i64 = SUSP_REST - g_fw_comp;
+    let rest: i64 = cur_susp_rest();
+    let r_len: i64 = rest - g_rw_comp;
+    let f_len: i64 = rest - g_fw_comp;
 
     g_rw_x = g_cx + (-WHEEL_HALF * ca - r_len * sa) / FP;
     g_rw_y = g_cy + (-WHEEL_HALF * sa + r_len * ca) / FP;
@@ -1315,7 +2036,7 @@ fn reset_bobble() {
 // Place the buggy cleanly on the starting pad at x = 0.
 fn init_vehicle() {
     g_cx = 12 * FP;
-    g_cy = terrain_y(g_cx) - (SUSP_REST + WHEEL_R - 2 * FP);
+    g_cy = terrain_y(g_cx) - (cur_susp_rest() + WHEEL_R - 2 * FP);
     g_vx = 0;
     g_vy = 0;
     g_ang = 0;
@@ -1354,8 +2075,6 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
     let a_ang: i64 = g_angv - g_prev_angv;
     let comp_jolt: i64 = ((g_rw_comp + g_fw_comp) - (g_prev_rw_comp + g_prev_fw_comp)) / 2;
 
-    // Inertial pseudo-forces: throttle pushes head back, braking pitches head forward,
-    // hard landings squash the neck spring downward, wheelies/flips whip horizontally.
     g_bob_vx -= clamp_i64(a_fwd * 6, -960, 960);
     g_bob_vx += clamp_i64((GRAV * sa) / 220, -240, 240);
     g_bob_vx += clamp_i64(a_ang * 4, -520, 520);
@@ -1397,10 +2116,10 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
 
 // Solve one wheel's terrain contact: spring-damper normal impulse, rotational
 // torque, bump-stop projection, and slope-aware tangential drive / brake traction.
-// Returns true if the wheel is touching the ground.
 fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on: bool) -> bool {
     let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
-    let ly: i64 = SUSP_REST;
+    let ly: i64 = cur_susp_rest();
+    let smax: i64 = cur_susp_max();
 
     let rx: i64 = (lx * ca - ly * sa) / FP;
     let ry: i64 = (lx * sa + ly * ca) / FP;
@@ -1415,7 +2134,7 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
         return false;
     }
 
-    let comp: i64 = clamp_i64(pen, 0, SUSP_MAX);
+    let comp: i64 = clamp_i64(pen, 0, smax);
     if (is_rear) { g_rw_comp = comp; } else { g_fw_comp = comp; }
 
     // Unit upward normal (nx, ny) and forward tangent (tx, tang_y).
@@ -1431,12 +2150,12 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     let vwy: i64 = g_vy + (g_angv * rx) / ANG_RAD;
     let vn: i64 = (vwx * nx + vwy * ny) / FP;
 
-    // Spring-damper normal force (damping scales with Tires/Suspension level).
-    let f_spring: i64 = (pen * K_SPRING) / FP;
+    // Spring-damper normal force (scales with dedicated Suspension upgrade!).
+    let f_spring: i64 = (pen * cur_susp_k()) / FP;
     let f_damp: i64 = (-vn * cur_damp()) / FP;
     let mut fn_mag: i64 = f_spring + f_damp;
     if (fn_mag < 0) { fn_mag = 0; }
-    if (fn_mag > 420) { fn_mag = 420; }
+    if (fn_mag > 440) { fn_mag = 440; }
 
     let fnx: i64 = (nx * fn_mag) / FP;
     let fny: i64 = (ny * fn_mag) / FP;
@@ -1448,12 +2167,14 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     let tau_n: i64 = rx_q * fny - ry_q * fnx;
     g_angv += tau_n / INV_I_DIV;
 
-    if (pen > SUSP_MAX) {
-        let excess: i64 = pen - SUSP_MAX;
+    if (pen > smax) {
+        let excess: i64 = pen - smax;
         g_cx += (nx * excess * 3) / (4 * FP);
         g_cy += (ny * excess * 3) / (4 * FP);
         if (vn < 0) {
-            let kill: i64 = (-vn * 5) / 8;
+            // Higher suspension absorbs hard bump-stop hits more smoothly
+            let soak_num: i64 = (g_lv_susp >= 5) ? 6 : 5;
+            let kill: i64 = (-vn * soak_num) / 8;
             g_vx += (nx * kill) / FP;
             g_vy += (ny * kill) / FP;
         }
@@ -1462,12 +2183,12 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     // Tangential speed along the slope.
     let vt: i64 = (vwx * tx + vwy * tang_y) / FP;
     let mut ft: i64 = 0;
-    let uphill: i64 = (tang_y < 0) ? -tang_y : 0; // 0 on flat, ~512 at 30 deg, ~724 at 45 deg
+    let uphill: i64 = (tang_y < 0) ? -tang_y : 0;
     let grip_lv: i64 = cur_tire_grip();
-    // Slope traction factor: stock tires slip more on steep climbs; upgraded tires bite hard.
+    // Slope traction factor: stock tires slip on steep climbs; upgraded tires bite hard.
     let mut grip_eff: i64 = 100;
     if (uphill > 140) {
-        grip_eff = clamp_i64(100 + ((grip_lv - 100) * uphill) / 680, 72, 114);
+        grip_eff = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
     }
 
     let top_spd: i64 = cur_max_speed() + (boost_on ? 440 : 0);
@@ -1486,7 +2207,6 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
             ft = (base * (headroom + 260)) / (top_spd + 260);
             ft = (ft * grip_eff) / 100;
 
-            // Gentle wheelie pitch kick when flat; eases off once nose is already up
             if (is_rear && ft > 10 && sa > -320) {
                 g_angv -= (boost_on ? 2 : 1);
             }
@@ -1499,7 +2219,6 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
             ft = -REV_FORCE;
         }
     } else {
-        // Natural rolling resistance while coasting
         ft = -vt / 48;
     }
 
@@ -1544,6 +2263,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         if (g_boost > cap_b) { g_boost = cap_b; }
     }
 
+    let air_t: i64 = cur_air_torque();
     for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
         // 1. Gravity
         g_vy += GRAV;
@@ -1559,10 +2279,10 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_rw_gnd = r_hit;
         g_fw_gnd = f_hit;
 
-        // 4. Mid-air pitch control & jet surge
+        // 4. Mid-air pitch control (scales with Stunt Gyro!) & jet surge
         if (!r_hit && !f_hit) {
-            if (gas) { g_angv -= AIR_TORQUE; }
-            if (brake) { g_angv += AIR_TORQUE; }
+            if (gas) { g_angv -= air_t; }
+            if (brake) { g_angv += air_t; }
             if (g_boosting) {
                 let air_jet: i64 = cur_boost_force() / 2;
                 g_vx += (ca * air_jet) / FP;
@@ -1611,7 +2331,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
     update_bobble(ca_end, sa_end, g_boosting);
     sync_vehicle_points();
 
-    // ---- Airborne tracking, landing bonuses & dust ----
+    // ---- Airborne tracking, Gyro-scaled stunt bonuses & dust ----
     let now_air: bool = !g_rw_gnd && !g_fw_gnd;
     if (now_air) {
         g_air_frames += 1;
@@ -1621,38 +2341,41 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         }
     } else {
         if (was_air && g_air_frames >= 16) {
-            let hard: bool = prev_vy > 860;
+            let hard: bool = prev_vy > cur_land_hard();
             sfx_land(hard);
             if (hard) {
-                g_shake = 5;
-                g_bob_vy += 680; // visible head squash on hard landing!
+                g_shake = (g_lv_susp >= 5) ? 3 : 5;
+                g_bob_vy += (g_lv_susp >= 5) ? 500 : 680;
             }
             burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, FOG, 380, 260);
             burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, FOG, 380, 260);
 
             let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
             if (g_air_rot <= -flip_thresh) {
+                let fc: i64 = cur_flip_coins();
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
-                add_bank_coins(FLIP_BONUS_COINS);
+                add_bank_coins(fc);
                 g_boost = clamp_i64(g_boost + 240, 0, cap_b);
-                trigger_pop(4, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
+                trigger_pop(4, fc, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
             } else if (g_air_rot >= flip_thresh) {
+                let fc: i64 = cur_flip_coins();
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
-                add_bank_coins(FLIP_BONUS_COINS);
+                add_bank_coins(fc);
                 g_boost = clamp_i64(g_boost + 240, 0, cap_b);
-                trigger_pop(5, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
+                trigger_pop(5, fc, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
             } else if (g_air_frames >= 36) {
+                let ac: i64 = cur_air_coins();
                 let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 36) / 10) * 25;
                 g_score += bonus;
-                add_bank_coins(AIR_BONUS_COINS);
+                add_bank_coins(ac);
                 g_boost = clamp_i64(g_boost + 100, 0, cap_b);
-                trigger_pop(3, bonus, g_cx, g_cy - 14 * FP);
+                trigger_pop(3, ac, g_cx, g_cy - 14 * FP);
                 sfx_air_bonus();
             }
         }
@@ -1660,21 +2383,8 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_air_rot = 0;
     }
 
-    // ---- Exhaust puffs, nitro flames & tire gravel spray ----
-    if (g_boosting && g_t % 2 == 0) {
-        let ex: i64 = g_cx + (-12 * ca_end);
-        let ey: i64 = g_cy + (-12 * sa_end);
-        let bcol: i64 = (g_t % 4 == 0) ? SPARK : (overdrive ? AMBER : TIDE);
-        emit_part(ex, ey, g_vx - (ca_end * 7) / 10 - rnd(160), g_vy - (sa_end * 7) / 10 - rnd(140), 10 + rnd(8), bcol);
-        if (g_boost_cd == 0) {
-            sfx_boost();
-            g_boost_cd = 6;
-        }
-    } else if (gas && g_fuel > 0 && g_t % 3 == 0) {
-        let ex: i64 = g_cx + (-12 * ca_end);
-        let ey: i64 = g_cy + (-12 * sa_end);
-        emit_part(ex, ey, g_vx - ca_end / 3 - rnd(120), g_vy - sa_end / 3 - 140 - rnd(100), 10 + rnd(8), (g_t % 6 == 0) ? BLAZE : FOG);
-    }
+    // ---- Cosmetic exhaust/nitro trails & tire gravel spray ----
+    emit_styled_exhaust(ca_end, sa_end, gas, overdrive);
     if (g_rw_gnd && ((abs_i64(g_vx) > 220 && g_t % 4 == 0) || (gas && g_fuel > 0 && abs_i64(g_vx) < 280 && g_t % 3 == 0))) {
         let dcol: i64 = (gas && abs_i64(g_vx) < 280) ? AMBER : STEEL;
         emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - 140 - rnd(160), -180 - rnd(160), 10 + rnd(8), dcol);
@@ -1689,7 +2399,6 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         let mut burn: i64 = cur_fuel_idle();
         if (gas) {
             burn += cur_fuel_gas();
-            // Steep uphill engine load burns extra fuel
             if (sa_end < -220 && (g_rw_gnd || g_fw_gnd)) {
                 burn += FUEL_UPHILL;
             }
@@ -1733,7 +2442,6 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
 
     if ((bonk || stuck_over) && g_invuln == 0) {
         if (g_shield) {
-            // Rollbar shield absorbs the wipeout and springs the buggy upright!
             g_shield = false;
             g_invuln = 55;
             g_flip_stuck = 0;
@@ -1755,14 +2463,14 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         }
     }
 
-    // ---- Distance, milestones & score updates ----
+    // ---- Distance, escalating 50m milestones & score updates ----
     let meters: i64 = g_cx / (PX_PER_M * FP);
     if (meters > g_dist_m) {
         g_score += (meters - g_dist_m) * 2;
         g_dist_m = meters;
         if (g_dist_m >= g_last_mile_m + 50) {
             g_last_mile_m += 50;
-            add_bank_coins(MILE_BONUS_COINS);
+            add_bank_coins(cur_mile_coins(g_last_mile_m));
             trigger_pop(10, g_last_mile_m, g_cx, g_cy - 16 * FP);
             sfx_air_bonus();
         }
@@ -1771,7 +2479,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
 // --- end import: physics.ember ---
 // --- begin import: render.ember ---
 // RIDGE RUN - sprites, parallax alpine backdrop, contoured terrain,
-// articulated buggy + physics bobble-head driver renderer, and HUD.
+// articulated buggy + physics bobble-head driver renderer with live cosmetics.
 
 fn load_sprites() {
     // S_FUEL: 9x10 red fuel canister with crisp white stripe and spout
@@ -1920,7 +2628,7 @@ fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
 }
 
 fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
-    let w: i64 = textw(s) + 4 * digits(v) + textw(suffix);
+    let w: i64 = textw(s) + 5 * digits(v) + textw(suffix);
     let x: i64 = (160 - w) / 2;
     color(col);
     cursor(x, y);
@@ -2033,7 +2741,7 @@ fn draw_terrain() {
         let msx: i64 = mx - cam_x_px;
         if (msx > -16 && msx < 172) {
             let msy: i64 = terrain_y(mx * FP) / FP - cam_y_px;
-            let bw: i64 = 4 * digits(m) + 7;
+            let bw: i64 = 5 * digits(m) + 8;
             let bx: i64 = msx - bw / 2;
             color(STEEL); rect(msx, msy - 12, 2, 12);
             color(VOID);  rect(bx, msy - 19, bw, 7);
@@ -2066,7 +2774,6 @@ fn draw_pickups() {
         } else if (k == PK_COIN) {
             spr(coin_spr, sx - 3, sy - 3, 0);
         } else {
-            // Subtle pulsing aura on special power-ups
             if ((g_t / 8) % 2 == 0) {
                 color((k == PK_TURBO) ? AMBER : TIDE);
                 circb(sx, sy, 6);
@@ -2078,49 +2785,37 @@ fn draw_pickups() {
     }
 }
 
-// ---- articulated 2-wheel buggy & physics bobble-head driver ----
-fn draw_buggy_wheel(wx_px: i64, wy_px: i64, spin: i64) {
-    color(VOID);  circ(wx_px, wy_px, 4);
-    color((g_lv_tire >= 3) ? AMBER : STEEL); circ(wx_px, wy_px, 2);
-    pset(wx_px, wy_px, (g_lv_tire >= 4) ? SPARK : FROST);
-
-    let sx1: i64 = (cos_fp(spin) * 3) / FP;
-    let sy1: i64 = (sin_fp(spin) * 3) / FP;
-    let lug: i64 = (g_lv_tire >= 3) ? FROST : MIST;
-    pset(wx_px + sx1, wy_px + sy1, lug);
-    pset(wx_px - sx1, wy_px - sy1, lug);
-    pset(wx_px - sy1, wy_px + sx1, FOG);
-    pset(wx_px + sy1, wy_px - sx1, FOG);
-}
-
-// Render the oversized expressive bobble-head driver on a flexing spring neck!
+// ---- oversized expressive bobble-head driver + equipped hat on spring neck ----
 fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool) {
+    let paint_id: i64 = active_paint();
+    let hat: i64 = active_hat();
+
     // Torso anchored in cockpit
     let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
     let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
     let col_x: i64 = cx + (-1 * ca + 6 * sa) / FP;
     let col_y: i64 = cy + (-1 * sa - 6 * ca) / FP;
 
-    // Bobble-head center from chassis-local spring offset (g_bob_x, g_bob_y)
+    // Bobble-head center from chassis-local 2nd-order spring offset
     let blx_px: i64 = (HEAD_LX + g_bob_x) / FP;
     let bly_px: i64 = (HEAD_LY + g_bob_y) / FP;
     let bx: i64 = cx + (blx_px * ca - bly_px * sa) / FP;
     let by: i64 = cy + (blx_px * sa + bly_px * ca) / FP;
 
-    // Fluttering alpine racing scarf trailing behind collar
+    // Fluttering alpine racing scarf colored to match equipped Paint livery
     let flut: i64 = (sin_fp((g_t * 36) % ANG_FULL) * 2) / FP;
     let sc1x: i64 = col_x + (-4 * ca - flut * sa) / FP;
     let sc1y: i64 = col_y + (-4 * sa + flut * ca) / FP;
     let sc2x: i64 = sc1x + (-3 * ca + (flut + 1) * sa) / FP;
     let sc2y: i64 = sc1y + (-3 * sa - (flut + 1) * ca) / FP;
-    color(FLAME); line(col_x, col_y, sc1x, sc1y);
-    color(AMBER); line(sc1x, sc1y, sc2x, sc2y);
+    color(PAINT_SCARF[paint_id]); line(col_x, col_y, sc1x, sc1y);
+    color(PAINT_TRIM[paint_id]);  line(sc1x, sc1y, sc2x, sc2y);
 
-    // Driver torso (TIDE racing jacket with AMBER shoulder accent)
-    color(TIDE);  circ(tx, ty, 2);
-    pset(tx, ty - 1, AMBER);
+    // Driver torso jacket
+    color(TIDE); circ(tx, ty, 2);
+    pset(tx, ty - 1, PAINT_TRIM[paint_id]);
 
-    // Coiled metallic spring neck connecting collar to bobble-head!
+    // Coiled metallic spring neck connecting collar to bobble-head
     let mx: i64 = (col_x + bx) / 2;
     let my: i64 = (col_y + by) / 2;
     let kink_x: i64 = mx + (ca / 512);
@@ -2128,28 +2823,24 @@ fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool
     color(STEEL); line(col_x, col_y, kink_x, kink_y);
     color(MIST);  line(kink_x, kink_y, bx, by);
 
-    // Oversized bobble-head (radius 4 = 9x9px silhouette, tilted slightly by sway!)
+    // Oversized bobble-head (tilts dynamically with spring sway!)
     let head_ai: i64 = ai + g_bob_x / 52;
     let hca: i64 = cos_fp(head_ai);
     let hsa: i64 = sin_fp(head_ai);
 
-    color(VOID);  circ(bx, by, 4);
-    color(FROST); circ(bx, by, 3);
+    color(VOID); circ(bx, by, 4);
+    color(hat_helmet_base_col(hat)); circ(bx, by, 3);
 
-    // Bold FLAME racing stripe over helmet crown
-    let st0x: i64 = bx + (-2 * hca + 3 * hsa) / FP;
-    let st0y: i64 = by + (-2 * hsa - 3 * hca) / FP;
-    let st1x: i64 = bx + (2 * hca + 2 * hsa) / FP;
-    let st1y: i64 = by + (2 * hsa - 2 * hca) / FP;
-    color(FLAME); line(st0x, st0y, st1x, st1y);
+    // Equipped/previewed Driver Hat riding & tilting on the bobble-head!
+    draw_driver_hat(bx, by, hca, hsa, paint_id);
 
     // Warm face chin + aviator goggles pointing forward
     let ch_x: i64 = bx + (2 * hca - 2 * hsa) / FP;
     let ch_y: i64 = by + (2 * hsa + 2 * hca) / FP;
     pset(ch_x, ch_y, BLAZE);
 
-    let gx: i64 = bx + (2 * hca + 0 * hsa) / FP;
-    let gy: i64 = by + (2 * hsa - 0 * hca) / FP;
+    let gx: i64 = bx + (2 * hca) / FP;
+    let gy: i64 = by + (2 * hsa) / FP;
     let gx2: i64 = bx + (3 * hca + 1 * hsa) / FP;
     let gy2: i64 = by + (3 * hsa - 1 * hca) / FP;
     let gog_c: i64 = (show_fx && g_boosting) ? SPARK : ((show_fx && g_fuel < cur_fuel_low() && (g_t / 8) % 2 == 0) ? FLAME : GLOW);
@@ -2162,11 +2853,11 @@ fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool
         pset(ch_x, ch_y, VOID);
     }
 
-    // Active Rollbar Shield glowing dome over the bobble-head
+    // Active Rollbar Shield glowing dome wrapping around head & hat
     if (show_fx && g_shield) {
         let sc: i64 = ((g_t / 6) % 2 == 0) ? TIDE : SPARK;
         color(sc);
-        circb(bx, by, 6);
+        circb(bx, by - 1, 7);
     }
 }
 
@@ -2175,6 +2866,7 @@ fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang
     let ai: i64 = ang / 16;
     let ca: i64 = cos_fp(ai);
     let sa: i64 = sin_fp(ai);
+    let paint_id: i64 = active_paint();
 
     // Active Coin Magnet aura ring
     if (show_fx && g_mag_t > 0 && (g_t / 4) % 2 == 0) {
@@ -2182,67 +2874,57 @@ fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang
         circb(cx, cy - 2, 16 + (g_t % 4));
     }
 
-    // 1. Suspension struts
+    // 1. Suspension struts (visibly upgrade with Suspension level!)
     let rm_x: i64 = cx + (-8 * ca - 1 * sa) / FP;
     let rm_y: i64 = cy + (-8 * sa + 1 * ca) / FP;
     let fm_x: i64 = cx + (8 * ca - 1 * sa) / FP;
     let fm_y: i64 = cy + (8 * sa + 1 * ca) / FP;
-    color((g_lv_tire >= 3) ? AMBER : MIST);
+    let strut_c: i64 = (g_lv_susp >= 6) ? TIDE : ((g_lv_susp >= 3) ? AMBER : MIST);
+    color(strut_c);
     line(rm_x, rm_y, rwx, rwy);
     line(fm_x, fm_y, fwx, fwy);
+    if (g_lv_susp >= 5) {
+        // Heavy coilover spring sheen
+        color(GLOW);
+        pset((rm_x + rwx) / 2, (rm_y + rwy) / 2, GLOW);
+        pset((fm_x + fwx) / 2, (fm_y + fwy) / 2, GLOW);
+    }
 
-    // 2. Roll cage behind driver
-    let rc_b_x: i64 = cx + (-7 * ca + 1 * sa) / FP;
-    let rc_b_y: i64 = cy + (-7 * sa - 1 * ca) / FP;
-    let rc_t_x: i64 = cx + (-5 * ca + 10 * sa) / FP;
-    let rc_t_y: i64 = cy + (-5 * sa - 10 * ca) / FP;
-    let rc_f_x: i64 = cx + (5 * ca + 7 * sa) / FP;
-    let rc_f_y: i64 = cy + (5 * sa - 7 * ca) / FP;
-    let rc_n_x: i64 = cx + (8 * ca + 1 * sa) / FP;
-    let rc_n_y: i64 = cy + (8 * sa - 1 * ca) / FP;
-    color(STEEL); line(rc_b_x, rc_b_y, rc_t_x, rc_t_y);
-    color(MIST);  line(rc_t_x, rc_t_y, rc_f_x, rc_f_y);
-    line(rc_f_x, rc_f_y, rc_n_x, rc_n_y);
+    // 2. Roll cage & rear Body Kit frame (Rally Wing / Heavy Cage / Aero Wedge)
+    draw_body_kit_back(cx, cy, ca, sa, paint_id);
 
-    // 3. Bobble-head driver on flexing spring neck
+    // 3. Bobble-head driver on flexing spring neck + equipped Hat
     draw_bobble_driver(cx, cy, ca, sa, ai, show_fx);
 
-    // 4. Layered chassis hull
+    // 4. Layered painted chassis hull
+    let hi_c: i64 = PAINT_HI[paint_id];
+    let mid_c: i64 = PAINT_MID[paint_id];
+    let low_c: i64 = PAINT_LOW[paint_id];
     for (let mut row: i64 = -3; row <= 2; row += 1) {
         let half_l: i64 = (row < -1) ? 8 : ((row == 2) ? 10 : 11);
         let x0: i64 = cx + (-half_l * ca - row * sa) / FP;
         let y0: i64 = cy + (-half_l * sa + row * ca) / FP;
         let x1: i64 = cx + (half_l * ca - row * sa) / FP;
         let y1: i64 = cy + (half_l * sa + row * ca) / FP;
-        if (row == 2) { color(CINDER); }
-        else if (row == -2 || row == -3) { color(BLAZE); }
-        else { color(FLAME); }
+        if (row == 2) { color(low_c); }
+        else if (row == -2 || row == -3) { color(hi_c); }
+        else { color(mid_c); }
         line(x0, y0, x1, y1);
         if (row >= -2 && row <= 1) {
             line(x0, y0 + 1, x1, y1 + 1);
         }
     }
 
-    // Engine Lv3+ chrome hood blower intake & Boost Lv2+ rear nitro nozzle
-    if (g_lv_eng >= 3) {
-        let scx: i64 = cx + (5 * ca + 4 * sa) / FP;
-        let scy: i64 = cy + (5 * sa - 4 * ca) / FP;
-        pset(scx, scy, MIST);
-        pset(scx + 1, scy, SPARK);
-    }
-    if (g_lv_boost >= 2) {
-        let nx: i64 = cx + (-12 * ca + 0 * sa) / FP;
-        let ny: i64 = cy + (-12 * sa - 0 * ca) / FP;
-        pset(nx, ny, TIDE);
-    }
+    // Front Body Kit aero/bumper + Engine/Nitro upgrade hardware + livery stripe
+    draw_body_kit_front(cx, cy, ca, sa, paint_id);
 
     // Headlight & tail light
     pset(cx + (11 * ca + 1 * sa) / FP, cy + (11 * sa - 1 * ca) / FP, SPARK);
     pset(cx + (-11 * ca + 1 * sa) / FP, cy + (-11 * sa - 1 * ca) / FP, EMBER);
 
-    // 5. Articulated wheels
-    draw_buggy_wheel(rwx, rwy, rspin);
-    draw_buggy_wheel(fwx, fwy, fspin);
+    // 5. Articulated styled wheels
+    draw_styled_wheel(rwx, rwy, rspin);
+    draw_styled_wheel(fwx, fwy, fspin);
 }
 
 fn draw_vehicle() {
@@ -2267,7 +2949,7 @@ fn draw_parts() {
 }
 // --- end import: render.ember ---
 
-fn reset_run() {
+fn reset_run(consume_gear: bool) {
     g_over_why = OVER_NONE;
     g_paused = false;
     g_fuel = cur_fuel_cap();
@@ -2284,12 +2966,32 @@ fn reset_run() {
     g_seq_i = -1;
 
     init_vehicle();
+
+    // Apply and consume armed Pre-Run Gear ONLY when launching an actual run.
+    if (consume_gear && g_run_gear != 0) {
+        if ((g_run_gear & GEAR_SHIELD_BIT) != 0) { g_shield = true; }
+        if ((g_run_gear & GEAR_MAGNET_BIT) != 0) { g_mag_t = 540; }
+        if ((g_run_gear & GEAR_FUEL_BIT) != 0) {
+            g_fuel = (cur_fuel_cap() * 125) / 100;
+        }
+        g_run_gear = 0;
+        save(SAV_RUN_GEAR, 0);
+    }
+
     g_camx = g_cx - 44 * FP;
     g_camy = g_cy - 86 * FP;
 
     clear_parts();
     clear_pickups();
     spawn_ahead();
+}
+
+fn launch_play_run() {
+    reset_run(true);
+    g_mode = M_PLAY;
+    g_t = 0;
+    music_for_mode();
+    play_jingle(0);
 }
 
 fn trigger_game_over(why: i64) {
@@ -2333,7 +3035,7 @@ fn update_camera() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
-    reset_run();
+    reset_run(false);
     g_mode = M_TITLE;
     g_t = 0;
     music_for_mode();
@@ -2352,7 +3054,7 @@ fn tick() {
     tick_jingle();
     g_t += 1;
 
-    // ---- GARAGE / UPGRADE SHOP ----
+    // ---- GARAGE / UPGRADE & COSMETICS SHOP ----
     if (g_mode == M_GARAGE) {
         tick_garage();
         camera(0, 0);
@@ -2368,7 +3070,7 @@ fn tick() {
         // Keep demo vehicle safely cruising without ever ending title mode.
         if (g_mode != M_TITLE) {
             g_mode = M_TITLE;
-            reset_run();
+            reset_run(false);
         }
         update_camera();
         spawn_ahead();
@@ -2383,11 +3085,7 @@ fn tick() {
         draw_title_overlay();
 
         if (btnp(BTN_A) || btnp(START)) {
-            reset_run();
-            g_mode = M_PLAY;
-            g_t = 0;
-            music_for_mode();
-            play_jingle(0);
+            launch_play_run();
         } else if (btnp(BTN_B) || btnp(DOWN)) {
             open_garage(M_TITLE);
         }
@@ -2421,11 +3119,7 @@ fn tick() {
         if (g_pop_t > 0) { g_pop_t -= 1; }
         if (g_t > 20) {
             if (btnp(BTN_A) || btnp(START)) {
-                reset_run();
-                g_mode = M_PLAY;
-                g_t = 0;
-                music_for_mode();
-                play_jingle(0);
+                launch_play_run();
                 return;
             } else if (btnp(BTN_B) || btnp(DOWN)) {
                 open_garage(M_OVER);

@@ -44,6 +44,11 @@ fn sfx_buy() {
     play_jingle(20);
 }
 
+fn sfx_equip() {
+    voice(1, 7);
+    tone(784, 1046, 55);
+}
+
 fn sfx_deny() {
     voice(2, 7);
     tone(190, 135, 90);
