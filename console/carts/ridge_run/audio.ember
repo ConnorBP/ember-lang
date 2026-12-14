@@ -1,12 +1,13 @@
 // RIDGE RUN - original chiptune music, engine hum and procedural SFX.
 
 // Short note jingles (Hz), terminated by -1:
-// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST
-const JINGLE: i64[20] = [
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY upgrade
+const JINGLE: i64[25] = [
     392, 523, 659, 784, -1,
     440, 587, 880, -1,
     523, 659, 784, 1046, -1,
-    587, 740, 880, 1175, 1480, -1
+    587, 740, 880, 1175, 1480, -1,
+    523, 659, 784, 1175, -1
 ];
 
 fn play_jingle(start: i64) {
@@ -39,6 +40,41 @@ fn sfx_flip() {
     play_jingle(9);
 }
 
+fn sfx_buy() {
+    play_jingle(20);
+}
+
+fn sfx_deny() {
+    voice(2, 7);
+    tone(190, 135, 90);
+}
+
+fn sfx_ui_move() {
+    voice(1, 5);
+    tone(660, 784, 30);
+}
+
+fn sfx_powerup() {
+    voice(1, 8);
+    tone(587, 1175, 110);
+    voice(0, 5);
+    tone(880, 1480, 95);
+}
+
+fn sfx_shield_save() {
+    voice(4, 9);
+    tone(320, 140, 110);
+    voice(1, 9);
+    tone(440, 988, 140);
+}
+
+fn sfx_boost() {
+    voice(4, 5);
+    tone(240, 140, 55);
+    voice(3, 5);
+    tone(180, 260, 50);
+}
+
 fn sfx_air_bonus() {
     voice(1, 7);
     tone(659, 988, 90);
@@ -68,21 +104,21 @@ fn sfx_pause() {
     tone(784, 440, 55);
 }
 
-// Subtle chiptune engine thrum whose pitch tracks RPM and throttle.
+// Subtle chiptune engine thrum whose pitch tracks RPM, engine level, and throttle.
 fn tick_engine_audio(gas: bool) {
     if (g_eng_cd > 0) { g_eng_cd -= 1; }
     if (g_fuel <= 0) { return; }
     if (g_eng_cd == 0) {
-        let base_hz: i64 = 58 + (g_rpm * 85) / 100;
-        let vol: i64 = gas ? 4 : 2;
+        let base_hz: i64 = 56 + (g_lv_eng - 1) * 5 + (g_rpm * 88) / 100;
+        let vol: i64 = (gas || g_boosting) ? 4 : 2;
         voice(3, vol);
-        tone(base_hz, base_hz + (gas ? 8 : -4), 48);
-        g_eng_cd = gas ? 4 : 7;
+        tone(base_hz, base_hz + ((gas || g_boosting) ? 9 : -4), 48);
+        g_eng_cd = (gas || g_boosting) ? 4 : 7;
     }
 
     // Low-fuel cockpit alarm beep.
     if (g_low_fuel_cd > 0) { g_low_fuel_cd -= 1; }
-    if (g_fuel > 0 && g_fuel < FUEL_LOW && g_low_fuel_cd == 0) {
+    if (g_fuel > 0 && g_fuel < cur_fuel_low() && g_low_fuel_cd == 0) {
         voice(0, 5);
         tone(880, 660, 45);
         g_low_fuel_cd = 28;
@@ -116,7 +152,7 @@ chords 0634
 // @tune drive end
 
 fn music_for_mode() {
-    if (g_mode == M_TITLE) {
+    if (g_mode == M_TITLE || g_mode == M_GARAGE) {
         tune_title();
     } else if (g_mode == M_PLAY) {
         tune_drive();

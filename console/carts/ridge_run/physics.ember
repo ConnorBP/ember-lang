@@ -1,13 +1,5 @@
-// RIDGE RUN - 2D gravity and two-wheel rigid-body vehicle physics.
-//
-// Each 60 Hz frame runs SUBSTEPS = 2 integration steps (120 Hz):
-//   1. Gravity accelerates the chassis downward.
-//   2. Rear and front wheel contact points are transformed from chassis
-//      local coordinates into world space and tested against terrain_y(x).
-//   3. Grounded wheels apply spring-damper normal forces plus torque (r x F),
-//      and tangential engine / brake / rolling forces along the slope.
-//   4. Airborne input applies pitch torque for leveling or full 360 flips.
-//   5. Driver helmet ground contact while inverted triggers a wipeout crash.
+// RIDGE RUN - 2D gravity, two-wheel rigid-body vehicle physics,
+// upgrade-scaled traction/boost/fuel, and 2nd-order bobble-head spring-damper.
 
 // Wrap angle to [-ANG_CIRCLE/2, +ANG_CIRCLE/2).
 fn wrap_angle(a: i64) -> i64 {
@@ -17,13 +9,11 @@ fn wrap_angle(a: i64) -> i64 {
     return r;
 }
 
-// Update derived world coordinates of wheels and driver helmet for rendering & collision.
+// Update derived world coordinates of wheels, base head, and bobble-head.
 fn sync_vehicle_points() {
     let ai: i64 = g_ang / 16;
     let ca: i64 = cos_fp(ai);
     let sa: i64 = sin_fp(ai);
-    // Local +X (forward): (ca, sa)
-    // Local +Y (down):    (-sa, ca)
     let r_len: i64 = SUSP_REST - g_rw_comp;
     let f_len: i64 = SUSP_REST - g_fw_comp;
 
@@ -33,8 +23,27 @@ fn sync_vehicle_points() {
     g_fw_x = g_cx + (WHEEL_HALF * ca - f_len * sa) / FP;
     g_fw_y = g_cy + (WHEEL_HALF * sa + f_len * ca) / FP;
 
+    // Base head position (used for fair upside-down bonk detection)
     g_hx = g_cx + (HEAD_LX * ca - HEAD_LY * sa) / FP;
     g_hy = g_cy + (HEAD_LX * sa + HEAD_LY * ca) / FP;
+
+    // Bobble-head world center = base head + chassis-local spring offset
+    let blx: i64 = HEAD_LX + g_bob_x;
+    let bly: i64 = HEAD_LY + g_bob_y;
+    g_bob_wx = g_cx + (blx * ca - bly * sa) / FP;
+    g_bob_wy = g_cy + (blx * sa + bly * ca) / FP;
+}
+
+fn reset_bobble() {
+    g_bob_x = 0;
+    g_bob_y = 0;
+    g_bob_vx = 0;
+    g_bob_vy = 0;
+    g_prev_vx = g_vx;
+    g_prev_vy = g_vy;
+    g_prev_angv = g_angv;
+    g_prev_rw_comp = g_rw_comp;
+    g_prev_fw_comp = g_fw_comp;
 }
 
 // Place the buggy cleanly on the starting pad at x = 0.
@@ -55,24 +64,83 @@ fn init_vehicle() {
     g_air_rot = 0;
     g_flip_stuck = 0;
     g_stall_frames = 0;
+    g_dry_frames = 0;
     g_rpm = 12;
+    g_boost = cur_boost_cap();
+    g_boosting = false;
+    g_boost_cd = 0;
+    g_mag_t = 0;
+    g_turbo_t = 0;
+    g_shield = false;
+    g_invuln = 0;
+    reset_bobble();
     sync_vehicle_points();
 }
 
+// 2nd-order underdamped spring-damper for the driver's oversized bobble-head.
+// Excited by chassis longitudinal accel (gas/brake), vertical landing jolts,
+// wheel suspension compression, angular whip (wheelies/flips), and gravity tilt.
+fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
+    let ax_w: i64 = g_vx - g_prev_vx;
+    let ay_w: i64 = g_vy - g_prev_vy;
+    let a_fwd: i64 = (ax_w * ca + ay_w * sa) / FP;
+    let a_down: i64 = (-ax_w * sa + ay_w * ca) / FP;
+    let a_ang: i64 = g_angv - g_prev_angv;
+    let comp_jolt: i64 = ((g_rw_comp + g_fw_comp) - (g_prev_rw_comp + g_prev_fw_comp)) / 2;
+
+    // Inertial pseudo-forces: throttle pushes head back, braking pitches head forward,
+    // hard landings squash the neck spring downward, wheelies/flips whip horizontally.
+    g_bob_vx -= clamp_i64(a_fwd * 6, -960, 960);
+    g_bob_vx += clamp_i64((GRAV * sa) / 220, -240, 240);
+    g_bob_vx += clamp_i64(a_ang * 4, -520, 520);
+    if (boost_kick) { g_bob_vx -= 160; }
+
+    g_bob_vy -= clamp_i64((a_down * 5) / 2, -1050, 1050);
+    g_bob_vy += clamp_i64(comp_jolt / 4, -540, 760);
+
+    // Semi-implicit Euler 2nd-order spring-damper integration
+    let fx: i64 = -(g_bob_x * BOB_K) / 1024 - (g_bob_vx * BOB_C) / 1024;
+    let fy: i64 = -(g_bob_y * BOB_KY) / 1024 - (g_bob_vy * BOB_CY) / 1024;
+    g_bob_vx = clamp_i64(g_bob_vx + fx, -2200, 2200);
+    g_bob_vy = clamp_i64(g_bob_vy + fy, -2200, 2200);
+    g_bob_x += g_bob_vx;
+    g_bob_y += g_bob_vy;
+
+    // Soft travel limits with bouncy neck-stop damping
+    if (g_bob_x > BOB_MAX_X) {
+        g_bob_x = BOB_MAX_X;
+        if (g_bob_vx > 0) { g_bob_vx = -g_bob_vx / 3; }
+    } else if (g_bob_x < -BOB_MAX_X) {
+        g_bob_x = -BOB_MAX_X;
+        if (g_bob_vx < 0) { g_bob_vx = -g_bob_vx / 3; }
+    }
+    if (g_bob_y > BOB_MAX_Y) {
+        g_bob_y = BOB_MAX_Y;
+        if (g_bob_vy > 0) { g_bob_vy = -g_bob_vy / 3; }
+    } else if (g_bob_y < -BOB_MAX_Y) {
+        g_bob_y = -BOB_MAX_Y;
+        if (g_bob_vy < 0) { g_bob_vy = -g_bob_vy / 3; }
+    }
+
+    g_prev_vx = g_vx;
+    g_prev_vy = g_vy;
+    g_prev_angv = g_angv;
+    g_prev_rw_comp = g_rw_comp;
+    g_prev_fw_comp = g_fw_comp;
+}
+
 // Solve one wheel's terrain contact: spring-damper normal impulse, rotational
-// torque, bump-stop projection, and tangential drive / brake traction.
+// torque, bump-stop projection, and slope-aware tangential drive / brake traction.
 // Returns true if the wheel is touching the ground.
-fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool {
+fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on: bool) -> bool {
     let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
     let ly: i64 = SUSP_REST;
 
-    // Wheel hub at full extension relative to chassis COM.
     let rx: i64 = (lx * ca - ly * sa) / FP;
     let ry: i64 = (lx * sa + ly * ca) / FP;
     let wx: i64 = g_cx + rx;
     let wy: i64 = g_cy + ry;
 
-    // Terrain height and upward normal (nx, ny) under the wheel.
     let ty: i64 = terrain_y(wx);
     let pen: i64 = (wy + WHEEL_R) - ty;
 
@@ -84,7 +152,7 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
     let comp: i64 = clamp_i64(pen, 0, SUSP_MAX);
     if (is_rear) { g_rw_comp = comp; } else { g_fw_comp = comp; }
 
-    // Compute unit upward normal (nx, ny) and forward tangent (tx, tang_y).
+    // Unit upward normal (nx, ny) and forward tangent (tx, tang_y).
     let dx_s: i64 = 256;
     let dy_s: i64 = terrain_dy_scaled(wx);
     let nlen: i64 = isqrt(dx_s * dx_s + dy_s * dy_s);
@@ -93,16 +161,13 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
     let tx: i64 = -ny;
     let tang_y: i64 = nx;
 
-    // Velocity of the wheel hub including chassis angular rotation (angv x r).
     let vwx: i64 = g_vx - (g_angv * ry) / ANG_RAD;
     let vwy: i64 = g_vy + (g_angv * rx) / ANG_RAD;
-
-    // Normal speed (positive = separating from terrain, negative = compressing).
     let vn: i64 = (vwx * nx + vwy * ny) / FP;
 
-    // Spring-damper normal force (pushes only outward along normal).
+    // Spring-damper normal force (damping scales with Tires/Suspension level).
     let f_spring: i64 = (pen * K_SPRING) / FP;
-    let f_damp: i64 = (-vn * K_DAMP) / FP;
+    let f_damp: i64 = (-vn * cur_damp()) / FP;
     let mut fn_mag: i64 = f_spring + f_damp;
     if (fn_mag < 0) { fn_mag = 0; }
     if (fn_mag > 420) { fn_mag = 420; }
@@ -110,7 +175,6 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
     let fnx: i64 = (nx * fn_mag) / FP;
     let fny: i64 = (ny * fn_mag) / FP;
 
-    // Apply normal impulse and torque r x F_normal.
     g_vx += fnx;
     g_vy += fny;
     let rx_q: i64 = rx / 16;
@@ -118,7 +182,6 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
     let tau_n: i64 = rx_q * fny - ry_q * fnx;
     g_angv += tau_n / INV_I_DIV;
 
-    // Hard bump-stop prevents deep terrain penetration after huge jumps.
     if (pen > SUSP_MAX) {
         let excess: i64 = pen - SUSP_MAX;
         g_cx += (nx * excess * 3) / (4 * FP);
@@ -133,38 +196,53 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
     // Tangential speed along the slope.
     let vt: i64 = (vwx * tx + vwy * tang_y) / FP;
     let mut ft: i64 = 0;
+    let uphill: i64 = (tang_y < 0) ? -tang_y : 0; // 0 on flat, ~512 at 30 deg, ~724 at 45 deg
+    let grip_lv: i64 = cur_tire_grip();
+    // Slope traction factor: stock tires slip more on steep climbs; upgraded tires bite hard.
+    let mut grip_eff: i64 = 100;
+    if (uphill > 140) {
+        grip_eff = clamp_i64(100 + ((grip_lv - 100) * uphill) / 680, 72, 114);
+    }
 
-    if (gas && g_fuel > 0) {
-        if (vt < MAX_SPEED) {
-            let base: i64 = is_rear ? DRIVE_REAR : DRIVE_FRONT;
-            // Taper drive smoothly as speed nears MAX_SPEED.
-            let headroom: i64 = clamp_i64(MAX_SPEED - vt, 0, MAX_SPEED);
-            ft = (base * (headroom + 500)) / (MAX_SPEED + 500);
-            if (is_rear) {
-                // Wheelie reaction torque on rear throttle (gentle, controllable).
-                g_angv -= 3;
+    let top_spd: i64 = cur_max_speed() + (boost_on ? 440 : 0);
+
+    if ((gas || boost_on) && g_fuel > 0) {
+        if (vt < top_spd) {
+            let mut base: i64 = 0;
+            if (gas) {
+                base = is_rear ? cur_drive_rear() : cur_drive_front();
+            }
+            if (boost_on) {
+                let bf: i64 = cur_boost_force();
+                base += is_rear ? (bf * 65) / 100 : (bf * 35) / 100;
+            }
+            let headroom: i64 = clamp_i64(top_spd - vt, 0, top_spd);
+            ft = (base * (headroom + 260)) / (top_spd + 260);
+            ft = (ft * grip_eff) / 100;
+
+            // Gentle wheelie pitch kick when flat; eases off once nose is already up
+            if (is_rear && ft > 10 && sa > -320) {
+                g_angv -= (boost_on ? 2 : 1);
             }
         }
     } else if (brake) {
         if (vt > 70) {
-            ft = -BRAKE_FORCE;
+            ft = -(cur_brake() * grip_eff) / 100;
             if (!is_rear) { g_angv += 3; }
         } else if (g_fuel > 0 && vt > MAX_REV) {
             ft = -REV_FORCE;
         }
     } else {
-        // Natural rolling resistance while coasting.
-        ft = -vt / 64;
+        // Natural rolling resistance while coasting
+        ft = -vt / 48;
     }
 
-    // Apply tangential traction force.
     let ftx: i64 = (tx * ft) / FP;
     let fty: i64 = (tang_y * ft) / FP;
     g_vx += ftx;
     g_vy += fty;
 
-    // Spin tire visuals from tangential ground speed + throttle slip.
-    let spin_delta: i64 = vt / 36 + ((gas && g_fuel > 0 && is_rear) ? 14 : 0);
+    let spin_delta: i64 = vt / 36 + (((gas || boost_on) && g_fuel > 0 && is_rear) ? (boost_on ? 22 : 14) : 0);
     if (is_rear) {
         g_rw_spin = (g_rw_spin + spin_delta) % ANG_FULL;
         if (g_rw_spin < 0) { g_rw_spin += ANG_FULL; }
@@ -177,9 +255,28 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool 
 }
 
 // Advance vehicle physics for one 60 Hz frame.
-fn update_vehicle(gas: bool, brake: bool) {
+fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
     let was_air: bool = !g_rw_gnd && !g_fw_gnd;
     let prev_vy: i64 = g_vy;
+
+    // ---- Power-up & boost timers ----
+    if (g_mag_t > 0) { g_mag_t -= 1; }
+    if (g_turbo_t > 0) { g_turbo_t -= 1; }
+    if (g_invuln > 0) { g_invuln -= 1; }
+    if (g_boost_cd > 0) { g_boost_cd -= 1; }
+
+    let cap_b: i64 = cur_boost_cap();
+    let overdrive: bool = g_turbo_t > 0;
+    let manual_boost: bool = boost_btn && g_fuel > 0 && g_boost >= 8;
+    g_boosting = (manual_boost || overdrive) && g_fuel > 0;
+
+    if (manual_boost && !overdrive) {
+        g_boost -= 8;
+        if (g_boost < 0) { g_boost = 0; }
+    } else if (!boost_btn && g_boost < cap_b) {
+        g_boost += cur_boost_regen();
+        if (g_boost > cap_b) { g_boost = cap_b; }
+    }
 
     for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
         // 1. Gravity
@@ -191,25 +288,27 @@ fn update_vehicle(gas: bool, brake: bool) {
         let sa: i64 = sin_fp(ai);
 
         // 3. Two-wheel spring-damper ground contact
-        let r_hit: bool = solve_wheel(true, ca, sa, gas, brake);
-        let f_hit: bool = solve_wheel(false, ca, sa, gas, brake);
+        let r_hit: bool = solve_wheel(true, ca, sa, gas, brake, g_boosting);
+        let f_hit: bool = solve_wheel(false, ca, sa, gas, brake, g_boosting);
         g_rw_gnd = r_hit;
         g_fw_gnd = f_hit;
 
-        // 4. Mid-air pitch control via wheel angular momentum:
-        //    Gas (Right/A) spins wheels forward -> nose UP (backflip)
-        //    Brake (Left/B) slows wheels -> nose DOWN (level out / frontflip)
+        // 4. Mid-air pitch control & jet surge
         if (!r_hit && !f_hit) {
             if (gas) { g_angv -= AIR_TORQUE; }
             if (brake) { g_angv += AIR_TORQUE; }
+            if (g_boosting) {
+                let air_jet: i64 = cur_boost_force() / 2;
+                g_vx += (ca * air_jet) / FP;
+                g_vy += (sa * air_jet) / FP;
+            }
             g_angv = (g_angv * 990) / 1000;
         } else {
-            // Grounded angular damping keeps suspension lively yet settled.
             g_angv = (g_angv * 968) / 1000;
         }
 
-        // Mild aerodynamic drag at very high speeds.
-        g_vx = (g_vx * 999) / 1000;
+        // Subtle aerodynamic drag
+        g_vx = (g_vx * 998) / 1000;
         g_vy = (g_vy * 999) / 1000;
         g_angv = clamp_i64(g_angv, -MAX_ANGV, MAX_ANGV);
 
@@ -221,61 +320,72 @@ fn update_vehicle(gas: bool, brake: bool) {
             g_air_rot += g_angv;
         }
 
-        // Keep chassis belly from clipping through sharp hill crests while upright.
+        // Keep chassis belly from clipping through sharp crests while upright
         let belly_y: i64 = terrain_y(g_cx);
         if (ca > 200 && g_cy + 4 * FP > belly_y) {
             g_cy = belly_y - 4 * FP;
             if (g_vy > 0) { g_vy = 0; }
         }
 
-        // Left start-gate barrier so player cannot reverse off the start pad.
+        // Start-gate barrier
         if (g_cx < -8 * FP) {
             g_cx = -8 * FP;
             if (g_vx < 0) { g_vx = 0; }
         }
     }
 
-    // Wrap angle cleanly once grounded so g_ang stays compact.
     if (g_rw_gnd || g_fw_gnd) {
         g_ang = wrap_angle(g_ang);
     }
 
+    // ---- Update bobble-head 2nd-order spring-damper ----
+    let ai_end: i64 = g_ang / 16;
+    let ca_end: i64 = cos_fp(ai_end);
+    let sa_end: i64 = sin_fp(ai_end);
+    update_bobble(ca_end, sa_end, g_boosting);
     sync_vehicle_points();
 
     // ---- Airborne tracking, landing bonuses & dust ----
     let now_air: bool = !g_rw_gnd && !g_fw_gnd;
     if (now_air) {
         g_air_frames += 1;
-        // Free-spin wheels gently in air when pressing gas.
         if (gas && g_fuel > 0) {
             g_rw_spin = (g_rw_spin + 28) % ANG_FULL;
             g_fw_spin = (g_fw_spin + 18) % ANG_FULL;
         }
     } else {
         if (was_air && g_air_frames >= 16) {
-            let hard: bool = prev_vy > 900;
+            let hard: bool = prev_vy > 860;
             sfx_land(hard);
-            if (hard) { g_shake = 5; }
+            if (hard) {
+                g_shake = 5;
+                g_bob_vy += 680; // visible head squash on hard landing!
+            }
             burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, FOG, 380, 260);
             burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, FOG, 380, 260);
 
-            // Check for clean full flip (>= ~285 degrees of airborne rotation).
             let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
             if (g_air_rot <= -flip_thresh) {
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
+                add_bank_coins(FLIP_BONUS_COINS);
+                g_boost = clamp_i64(g_boost + 240, 0, cap_b);
                 trigger_pop(4, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
             } else if (g_air_rot >= flip_thresh) {
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
+                add_bank_coins(FLIP_BONUS_COINS);
+                g_boost = clamp_i64(g_boost + 240, 0, cap_b);
                 trigger_pop(5, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
-            } else if (g_air_frames >= 38) {
-                let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 38) / 10) * 25;
+            } else if (g_air_frames >= 36) {
+                let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 36) / 10) * 25;
                 g_score += bonus;
+                add_bank_coins(AIR_BONUS_COINS);
+                g_boost = clamp_i64(g_boost + 100, 0, cap_b);
                 trigger_pop(3, bonus, g_cx, g_cy - 14 * FP);
                 sfx_air_bonus();
             }
@@ -284,66 +394,111 @@ fn update_vehicle(gas: bool, brake: bool) {
         g_air_rot = 0;
     }
 
-    // ---- Exhaust puffs & tire dirt spray ----
-    if (gas && g_fuel > 0 && g_t % 3 == 0) {
-        let ai: i64 = g_ang / 16;
-        let ca: i64 = cos_fp(ai);
-        let sa: i64 = sin_fp(ai);
-        let ex: i64 = g_cx + (-12 * ca - 0 * sa);
-        let ey: i64 = g_cy + (-12 * sa + 0 * ca);
-        emit_part(ex, ey, g_vx - ca / 3 - rnd(120), g_vy - sa / 3 - 140 - rnd(100), 10 + rnd(8), (g_t % 6 == 0) ? BLAZE : FOG);
+    // ---- Exhaust puffs, nitro flames & tire gravel spray ----
+    if (g_boosting && g_t % 2 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let bcol: i64 = (g_t % 4 == 0) ? SPARK : (overdrive ? AMBER : TIDE);
+        emit_part(ex, ey, g_vx - (ca_end * 7) / 10 - rnd(160), g_vy - (sa_end * 7) / 10 - rnd(140), 10 + rnd(8), bcol);
+        if (g_boost_cd == 0) {
+            sfx_boost();
+            g_boost_cd = 6;
+        }
+    } else if (gas && g_fuel > 0 && g_t % 3 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        emit_part(ex, ey, g_vx - ca_end / 3 - rnd(120), g_vy - sa_end / 3 - 140 - rnd(100), 10 + rnd(8), (g_t % 6 == 0) ? BLAZE : FOG);
     }
-    if (g_rw_gnd && abs_i64(g_vx) > 260 && g_t % 4 == 0) {
-        emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - rnd(160), -180 - rnd(160), 10 + rnd(8), STEEL);
+    if (g_rw_gnd && ((abs_i64(g_vx) > 220 && g_t % 4 == 0) || (gas && g_fuel > 0 && abs_i64(g_vx) < 280 && g_t % 3 == 0))) {
+        let dcol: i64 = (gas && abs_i64(g_vx) < 280) ? AMBER : STEEL;
+        emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - 140 - rnd(160), -180 - rnd(160), 10 + rnd(8), dcol);
     }
 
     // ---- Engine RPM smoothing ----
-    let target_rpm: i64 = (g_fuel <= 0) ? 0 : (gas ? clamp_i64(42 + abs_i64(g_vx) / 36, 42, 100) : clamp_i64(14 + abs_i64(g_vx) / 60, 12, 45));
+    let target_rpm: i64 = (g_fuel <= 0) ? 0 : (g_boosting ? 100 : (gas ? clamp_i64(44 + abs_i64(g_vx) / 30, 44, 96) : clamp_i64(14 + abs_i64(g_vx) / 56, 12, 44)));
     g_rpm = g_rpm + (target_rpm - g_rpm) / 4;
 
-    // ---- Fuel drain & out-of-fuel stall check ----
+    // ---- Fuel burn (idle + throttle + steep climb load) & out-of-fuel check ----
     if (g_fuel > 0) {
-        let burn: i64 = FUEL_IDLE + (gas ? FUEL_GAS : 0);
+        let mut burn: i64 = cur_fuel_idle();
+        if (gas) {
+            burn += cur_fuel_gas();
+            // Steep uphill engine load burns extra fuel
+            if (sa_end < -220 && (g_rw_gnd || g_fw_gnd)) {
+                burn += FUEL_UPHILL;
+            }
+        }
+        if (manual_boost && !overdrive) {
+            burn += 4;
+        }
         g_fuel -= burn;
         if (g_fuel < 0) { g_fuel = 0; }
         g_stall_frames = 0;
+        g_dry_frames = 0;
     } else {
-        if (abs_i64(g_vx) < 160 && (g_rw_gnd || g_fw_gnd)) {
+        g_dry_frames += 1;
+        if (abs_i64(g_vx) < 180 && (g_rw_gnd || g_fw_gnd)) {
             g_stall_frames += 1;
-            if (g_stall_frames >= 75) {
+            if (g_stall_frames >= 60) {
                 trigger_game_over(OVER_FUEL);
                 return;
             }
         } else {
             g_stall_frames = 0;
         }
-    }
-
-    // ---- Driver head-bonk / upside-down wipeout detection ----
-    let aw: i64 = abs_i64(wrap_angle(g_ang));
-    let inverted: bool = aw > (ANG_CIRCLE * 28) / 100; // > ~100 degrees tilt
-    let head_gnd: i64 = terrain_y(g_hx);
-    if (inverted && g_hy + 2 * FP >= head_gnd) {
-        burst_parts(g_hx, g_hy, 14, FLAME, 640, 560);
-        burst_parts(g_hx, g_hy, 8, GLOW, 520, 460);
-        trigger_game_over(OVER_FLIP);
-        return;
-    }
-    if (inverted && abs_i64(g_vx) < 140 && abs_i64(g_vy) < 140) {
-        g_flip_stuck += 1;
-        if (g_flip_stuck >= 24) {
-            burst_parts(g_hx, g_hy, 12, FLAME, 540, 460);
-            trigger_game_over(OVER_FLIP);
+        if (g_dry_frames >= 240) {
+            trigger_game_over(OVER_FUEL);
             return;
         }
+    }
+
+    // ---- Driver head-bonk / upside-down wipeout detection (with Shield Save!) ----
+    let aw: i64 = abs_i64(wrap_angle(g_ang));
+    let inverted: bool = aw > (ANG_CIRCLE * 28) / 100;
+    let head_gnd: i64 = terrain_y(g_hx);
+    let bonk: bool = inverted && (g_hy + 2 * FP >= head_gnd);
+    let mut stuck_over: bool = false;
+    if (inverted && abs_i64(g_vx) < 140 && abs_i64(g_vy) < 140) {
+        g_flip_stuck += 1;
+        if (g_flip_stuck >= 24) { stuck_over = true; }
     } else {
         g_flip_stuck = 0;
     }
 
-    // ---- Distance & score updates ----
+    if ((bonk || stuck_over) && g_invuln == 0) {
+        if (g_shield) {
+            // Rollbar shield absorbs the wipeout and springs the buggy upright!
+            g_shield = false;
+            g_invuln = 55;
+            g_flip_stuck = 0;
+            g_vy = -760;
+            g_cy -= 6 * FP;
+            let wa: i64 = wrap_angle(g_ang);
+            g_angv = (wa > 0) ? -220 : 220;
+            g_bob_vy = -1200;
+            g_shake = 7;
+            burst_parts(g_hx, g_hy, 14, TIDE, 620, 520);
+            burst_parts(g_hx, g_hy, 8, SPARK, 500, 440);
+            trigger_pop(9, 0, g_cx, g_cy - 14 * FP);
+            sfx_shield_save();
+        } else {
+            burst_parts(g_hx, g_hy, 14, FLAME, 640, 560);
+            burst_parts(g_hx, g_hy, 8, GLOW, 520, 460);
+            trigger_game_over(OVER_FLIP);
+            return;
+        }
+    }
+
+    // ---- Distance, milestones & score updates ----
     let meters: i64 = g_cx / (PX_PER_M * FP);
     if (meters > g_dist_m) {
         g_score += (meters - g_dist_m) * 2;
         g_dist_m = meters;
+        if (g_dist_m >= g_last_mile_m + 50) {
+            g_last_mile_m += 50;
+            add_bank_coins(MILE_BONUS_COINS);
+            trigger_pop(10, g_last_mile_m, g_cx, g_cy - 16 * FP);
+            sfx_air_bonus();
+        }
     }
 }
