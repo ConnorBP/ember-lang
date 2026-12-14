@@ -1,0 +1,179 @@
+// EMBER PINBALL - compact top HUD bar, status banners, title, bonus, and game over overlays.
+// ---- Screen-Space HUD (y = 0..11) & Status Banners ----
+fn draw_hud() {
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(g_multiball ? BLAZE : STEEL);
+    rect(0, HUD_H - 1, 160, 1);
+
+    // Score (left)
+    color(GLOW);
+    cursor(3, 3);
+    numz(g_score, 6);
+
+    // Multiplier pill (center-left)
+    let mcol: i64 = (g_mult >= 4) ? SPARK : ((g_mult >= 2) ? AMBER : MIST);
+    color(DUSK);
+    rect(44, 2, 16, 8);
+    color(mcol);
+    rectb(44, 2, 16, 8);
+    cursor(47, 3);
+    num(g_mult); text("X");
+
+    // Active Mode badge (center-right)
+    if (g_tilted) {
+        color(CINDER); rect(64, 2, 34, 8);
+        color(FLAME);  rectb(64, 2, 34, 8);
+        color(SPARK);  cursor(73, 3); text("TILT");
+    } else if (g_multiball) {
+        let fl: bool = (g_t / 4) % 2 == 0;
+        color(fl ? FLAME : EMBER); rect(64, 2, 34, 8);
+        color(SPARK);              rectb(64, 2, 34, 8);
+        color(SPARK);              cursor(67, 3); text("2X BALL");
+    } else if (g_save_t > 0) {
+        color(NIGHT); rect(64, 2, 34, 8);
+        color(TIDE);  rectb(64, 2, 34, 8);
+        color(FROST); cursor(71, 3); text("SAVE");
+    } else if (g_tilt_heat >= TILT_WARN_HEAT) {
+        color(CINDER); rect(64, 2, 34, 8);
+        color(AMBER);  rectb(64, 2, 34, 8);
+        color(SPARK);  cursor(71, 3); text("WARN");
+    } else {
+        color(FOG);
+        cursor(66, 3);
+        text("HI ");
+        num(g_hi1 / 100); text("H");
+    }
+
+    // Ball counter + mini steel ball icons (right)
+    color(FROST);
+    cursor(120, 3);
+    text("B"); num(g_ball_num); text("/"); num(g_ball_num + g_balls_left - 1);
+    let shown_balls: i64 = clamp_i64(g_balls_left, 0, 3);
+    for (let mut k: i64 = 0; k < shown_balls; k += 1) {
+        spr(S_HUD_BALL, 152 - k * 6, 3, 0);
+    }
+
+    // Dramatic center event banner (below HUD bar)
+    if (g_banner_t > 0 && g_mode == M_PLAY) {
+        let by: i64 = 15;
+        let bcol: i64 = (g_banner_id == 8 || g_banner_id == 7) ? FLAME : ((g_banner_id == 4 || g_banner_id == 5) ? TIDE : AMBER);
+        color(VOID); rect(24, by, 112, 11);
+        color(bcol); rectb(24, by, 112, 11);
+        let tc: i64 = ((g_t / 4) % 2 == 0) ? SPARK : GLOW;
+        if (g_banner_id == 1) { center_text("SKILL SHOT!", by + 3, tc, -1); }
+        else if (g_banner_id == 2) { center_text("BONUS MULTIPLIER UP!", by + 3, tc, -1); }
+        else if (g_banner_id == 3) { center_text("EMBER MULTIBALL!", by + 3, tc, -1); }
+        else if (g_banner_id == 4) { center_text("MAGMA BALL SAVED!", by + 3, tc, -1); }
+        else if (g_banner_id == 5) { center_text("KICKBACK LIT!", by + 3, tc, -1); }
+        else if (g_banner_id == 6) { center_text("EXTRA BALL AWARDED!", by + 3, tc, -1); }
+        else if (g_banner_id == 7) { center_text("DANGER - TILT WARN!", by + 3, FLAME, -1); }
+        else if (g_banner_id == 8) { center_text("TILT! FLIPPERS OFF", by + 3, FLAME, -1); }
+        else { center_text("FORGE JACKPOT!", by + 3, tc, -1); }
+    }
+}
+
+// ---- Overlays: Title, Pause, Bonus Tally, Game Over ----
+fn draw_title_overlay() {
+    // Framed volcanic title banner over the live animated pinball table
+    color(VOID);   rect(10, 14, 140, 44);
+    color(CINDER); rect(11, 15, 138, 28);
+    color(AMBER);  rectb(10, 14, 140, 44);
+    color(FLAME);  rectb(12, 16, 136, 40);
+
+    spr(S_FLAME, 15, 22, 0);
+    spr(S_FLAME, 138, 22, 0);
+
+    textscale(2);
+    center_text("EMBER", 18, AMBER, VOID);
+    textscale(1);
+    center_text("P I N B A L L", 32, SPARK, VOID);
+    center_text("FORGE TABLE", 46, GLOW, VOID);
+
+    // High score badge if a record exists
+    if (g_hi1 > 0) {
+        color(VOID);  rect(30, 62, 100, 11);
+        color(STEEL); rectb(30, 62, 100, 11);
+        color(MIST);  cursor(36, 65); text("HIGH ");
+        color(GLOW);  numz(g_hi1, 6);
+    }
+
+    // Pulsing Start Prompt
+    if ((g_t / 18) % 2 == 0) {
+        color(VOID);  rect(26, 102, 108, 12);
+        color(AMBER); rectb(26, 102, 108, 12);
+        center_text("A / START: PLAY", 106, SPARK, VOID);
+    }
+
+    // Compact controls footer
+    color(VOID);  rect(0, 124, 160, 20);
+    color(STEEL); rect(0, 124, 160, 1);
+    center_text("L/B:L-FLIP  R/A:R-FLIP", 127, FROST, -1);
+    center_text("DN/A:LAUNCH  UP:NUDGE", 135, AMBER, -1);
+}
+
+fn draw_pause_overlay() {
+    color(VOID);  rect(34, 48, 92, 38);
+    color(AMBER); rectb(34, 48, 92, 38);
+    textscale(2);
+    center_text("PAUSED", 54, FROST, NIGHT);
+    textscale(1);
+    center_text("START: RESUME", 71, GLOW, -1);
+    center_text("SELECT: QUIT", 79, FOG, -1);
+}
+
+fn draw_bonus_overlay() {
+    color(VOID);   rect(18, 38, 124, 62);
+    color(CINDER); rect(19, 39, 122, 14);
+    color(AMBER);  rectb(18, 38, 124, 62);
+
+    center_text("END OF BALL BONUS", 43, SPARK, VOID);
+
+    color(MIST);  cursor(28, 58); text("BASE BONUS");
+    color(FROST); cursor(104, 58); num(g_bonus);
+
+    color(MIST);  cursor(28, 67); text("MULTIPLIER");
+    color(AMBER); cursor(104, 67); text("X"); num(g_mult);
+
+    color(STEEL); rect(24, 76, 112, 1);
+
+    color(GLOW);  cursor(28, 81); text("TOTAL");
+    color(SPARK); cursor(96, 81); text("+"); num(g_bonus_shown);
+}
+
+fn draw_over_overlay() {
+    color(VOID);   rect(12, 18, 136, 110);
+    color(CINDER); rect(13, 19, 134, 18);
+    color(FLAME);  rectb(12, 18, 136, 110);
+
+    textscale(2);
+    center_text("GAME OVER", 22, AMBER, VOID);
+    textscale(1);
+
+    color(MIST);  cursor(22, 41); text("FINAL SCORE");
+    color(SPARK); cursor(94, 41); numz(g_score, 6);
+
+    if (g_new_hi && (g_t / 10) % 2 == 0) {
+        center_text("NEW HIGH SCORE!", 50, GLOW, -1);
+    }
+
+    // Top 3 Persistent High Scores Table
+    color(NIGHT); rect(20, 59, 120, 34);
+    color(STEEL); rectb(20, 59, 120, 34);
+    center_text("TOP FORGE SCORES", 62, AMBER, -1);
+
+    color(GLOW);  cursor(32, 70); text("#1"); cursor(84, 70); numz(g_hi1, 6);
+    color(FROST); cursor(32, 77); text("#2"); cursor(84, 77); numz(g_hi2, 6);
+    color(MIST);  cursor(32, 84); text("#3"); cursor(84, 84); numz(g_hi3, 6);
+
+    // Extra lifetime badges
+    color(FOG);
+    cursor(22, 97); text("BEST MULTI:"); color(AMBER); num(g_best_mb);
+    color(FOG);
+    cursor(88, 97); text("MAX:"); color(TIDE); num(g_best_mult); text("X");
+
+    if (g_t > 24 && (g_t / 16) % 2 == 0) {
+        center_text("A / START: PLAY AGAIN", 111, SPARK, -1);
+    }
+    center_text("B: TITLE SCREEN", 119, MIST, -1);
+}

@@ -1,0 +1,253 @@
+// EMBER PINBALL - "FORGE TABLE"
+// A tactile, sub-stepped 2D physics pinball table for the 160x144 Ember Pocket!
+//
+//   LEFT  / B      Left Flipper (+ cycle E-M-B lanes left)
+//   RIGHT / A      Right Flipper (+ cycle E-M-B lanes right)
+//   DOWN  / A      Hold & release Plunger when ball is in shooter lane
+//   UP / SELECT    Table Nudge (careful: repeated nudges trigger WARNING -> TILT!)
+//   START          Start / Pause / Instant Restart
+
+import "constants.ember";
+import "math.ember";
+import "table.ember";
+import "audio.ember";
+import "physics.ember";
+import "mechanics.ember";
+import "render.ember";
+import "ui.ember";
+
+// Advance to next ball or Game Over after ball drains / bonus finishes.
+fn advance_after_ball() {
+    g_balls_left -= 1;
+    if (g_balls_left <= 0) {
+        g_mode = M_OVER;
+        g_t = 0;
+        record_final_score(g_score);
+        music_for_mode();
+        return;
+    }
+    g_ball_num += 1;
+    g_mode = M_PLAY;
+    serve_next_ball();
+}
+
+// Smooth vertical ball-tracking camera across the 160x272 Forge Table.
+fn update_camera() {
+    let mut focus_y: i64 = 180 * FP;
+    let mut has_ball: bool = false;
+
+    // Track the lowest (most urgent!) active ball during 2-ball Multiball so the player
+    // never loses sight of a ball heading toward the flippers!
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1) {
+            if (!has_ball || balls[b].y > focus_y) {
+                focus_y = balls[b].y;
+                has_ball = true;
+            }
+        }
+    }
+
+    // Look slightly ahead of vertical velocity so fast shots & drops stay framed smoothly
+    let target_cam: i64 = clamp_i64(focus_y - (VIEW_H / 2 + 8) * FP, 0, CAM_MAX_Y * FP);
+    let diff: i64 = target_cam - g_cam_y;
+    // Faster pan downward toward flippers, silky tracking upward
+    let div: i64 = (diff > 0) ? 5 : 7;
+    g_cam_y += diff / div;
+    if (abs_i64(diff) < div) { g_cam_y = target_cam; }
+    g_cam_y = clamp_i64(g_cam_y, 0, CAM_MAX_Y * FP);
+}
+
+// Render the full Forge Table at current camera + screen shake + HUD.
+fn render_table_world(frozen: bool) {
+    let sx: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    let sy: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+
+    let cam_y_px: i64 = g_cam_y / FP;
+    let cam_top: i64 = max_i64(0, cam_y_px - 4);
+    let cam_bot: i64 = min_i64(TABLE_H, cam_y_px + VIEW_H + 4);
+
+    // Map world y = cam_y_px to screen y = HUD_H (12)
+    camera(sx, cam_y_px - HUD_H + sy);
+    draw_table_base(cam_top, cam_bot);
+    draw_table_features(cam_top, cam_bot);
+    draw_flipper(LFLIP_X, FLIP_Y, g_lflip_ang, 1);
+    draw_flipper(RFLIP_X, FLIP_Y, g_rflip_ang, -1);
+    draw_plunger(cam_bot);
+    draw_balls_and_fx();
+
+    camera(0, 0);
+}
+
+fn setup_title_demo() {
+    g_mode = M_TITLE;
+    g_t = 0;
+    g_paused = false;
+    g_tilted = false;
+    g_multiball = false;
+    g_mult = 2;
+    g_save_t = 0;
+    clear_fx();
+    reset_targets_and_lanes();
+    balls[0].active = 1;
+    balls[0].x = 64 * FP;
+    balls[0].y = 58 * FP;
+    balls[0].vx = 120;
+    balls[0].vy = 40;
+    balls[0].in_shooter = 0;
+    balls[0].locked_t = 0;
+    balls[0].trail_x = balls[0].x;
+    balls[0].trail_y = balls[0].y;
+    balls[0].hot = 0;
+    balls[1].active = 0;
+    g_cam_y = 24 * FP;
+    music_for_mode();
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_records();
+    init_table_geometry();
+    setup_title_demo();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    init_table_geometry();
+    g_cur_tune = 0;
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    g_t += 1;
+
+    // ---- TITLE SCREEN: Live Attract-Mode Pinball Action ----
+    if (g_mode == M_TITLE) {
+        // Simple smart attract AI flips when ball approaches flippers & auto-launches shooter!
+        let mut demo_l: bool = false;
+        let mut demo_r: bool = false;
+        let mut demo_p: bool = false;
+        if (balls[0].active == 1) {
+            let bx: i64 = balls[0].x / FP;
+            let by: i64 = balls[0].y / FP;
+            if (balls[0].in_shooter == 1) {
+                demo_p = (g_t % 40) < 28;
+            } else if (by >= 214 && by <= 248) {
+                if (bx < 73) { demo_l = true; }
+                if (bx >= 72) { demo_r = true; }
+            }
+        }
+        step_physics(demo_l, demo_r, demo_p, false);
+        update_fx();
+        // Gently showcase the upper forge & bumpers on title screen
+        let want_cam: i64 = clamp_i64(balls[0].y - 74 * FP, 10 * FP, CAM_MAX_Y * FP);
+        g_cam_y += (want_cam - g_cam_y) / 10;
+
+        render_table_world(false);
+        draw_title_overlay();
+
+        if (btnp(BTN_A) || btnp(START)) {
+            g_mode = M_PLAY;
+            g_t = 0;
+            reset_new_game();
+            sfx_start();
+        }
+        return;
+    }
+
+    // ---- ACTIVE GAMEPLAY ----
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
+            sfx_pause();
+        }
+        if (g_paused) {
+            if (btnp(SELECT)) {
+                music_pause(0);
+                setup_title_demo();
+                return;
+            }
+            render_table_world(true);
+            draw_hud();
+            draw_pause_overlay();
+            return;
+        }
+
+        let in_shoot: bool = any_ball_in_shooter();
+        let left_btn: bool = btn(LEFT) || btn(BTN_B);
+        let right_btn: bool = btn(RIGHT) || (!in_shoot && btn(BTN_A));
+        let plunge_btn: bool = btn(DOWN) || (in_shoot && btn(BTN_A));
+        let nudge_tap: bool = btnp(UP) || btnp(SELECT);
+
+        step_physics(left_btn, right_btn, plunge_btn, nudge_tap);
+        update_fx();
+        if (g_mode == M_PLAY) {
+            update_camera();
+        }
+
+        render_table_world(false);
+        draw_hud();
+        return;
+    }
+
+    // ---- END-OF-BALL BONUS TALLY ----
+    if (g_mode == M_BONUS) {
+        g_bonus_t += 1;
+        update_fx();
+        let target_total: i64 = g_bonus * g_mult;
+        let step_amt: i64 = max_i64(50, target_total / 28);
+        if (g_bonus_shown < target_total) {
+            if (g_bonus_t % 2 == 0) {
+                let add: i64 = min_i64(step_amt, target_total - g_bonus_shown);
+                g_bonus_shown += add;
+                g_score += add;
+                if (g_score > g_hi1) {
+                    g_hi1 = g_score;
+                    g_new_hi = true;
+                    save(SAV_HI1, g_hi1);
+                }
+                sfx_bonus_tick(g_bonus_t / 2);
+            }
+            if (btnp(BTN_A) || btnp(START)) {
+                let rem: i64 = target_total - g_bonus_shown;
+                g_bonus_shown = target_total;
+                g_score += rem;
+                if (g_score > g_hi1) {
+                    g_hi1 = g_score;
+                    g_new_hi = true;
+                    save(SAV_HI1, g_hi1);
+                }
+            }
+        } else if (g_bonus_t >= 78 || btnp(BTN_A) || btnp(START)) {
+            advance_after_ball();
+        }
+
+        render_table_world(false);
+        draw_hud();
+        draw_bonus_overlay();
+        return;
+    }
+
+    // ---- GAME OVER ----
+    update_fx();
+    render_table_world(false);
+    draw_hud();
+    draw_over_overlay();
+
+    if (g_t > 24) {
+        if (btnp(BTN_A) || btnp(START)) {
+            g_mode = M_PLAY;
+            g_t = 0;
+            reset_new_game();
+            sfx_start();
+        } else if (btnp(BTN_B)) {
+            setup_title_demo();
+        }
+    }
+}
