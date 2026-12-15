@@ -156,8 +156,27 @@ body {
 body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }   /* viewport-fit=cover: nothing sits under a notch or the home indicator */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .page { padding: 16px; max-width: 1272px; margin: 0 auto; }
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.top-brand { min-width: 0; }
 .top h1 { margin: 0; font: 800 28px/1.1 var(--sans); letter-spacing: .01em; }
-.top p { margin: 4px 0 16px; color: var(--muted); }
+.top p { margin: 4px 0 0; color: var(--muted); }
+.top-auth { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
+.auth-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: var(--body-hi); border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  font: 600 12px var(--mono); color: var(--text);
+}
+.auth-role {
+  font: 800 10px var(--sans); letter-spacing: .06em; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--muted);
+}
+.auth-role-admin { background: var(--accent); color: #fff8e7; }
+.auth-btn { text-decoration: none; display: inline-flex; align-items: center; }
+.auth-admin-link { border-color: var(--accent); }
+.auth-offline-note { font: 600 11px var(--mono); color: var(--muted); padding: 4px 8px; }
+.auth-provider-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.auth-provider-btn { width: 100%; justify-content: center; padding: 8px 12px; }
+.tb-publish { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .foot { margin: 28px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .noscript { padding: 12px; color: var(--accent); }
 button { font: inherit; color: inherit; }
@@ -1497,3 +1516,39 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
   .tm-btn, .tm-sel, .tm-in-name, .tm-in-num, .tm-in-glyph, .tm-in-lbl, .tm-chip { min-height: 40px; }
 }
 /* ---- Tilemap panel: end ---- */
+
+/* ---- Auth & Publish modal ---- */
+.ep-pub-card { width: min(560px, calc(100vw - 24px)); max-height: 88vh; overflow: auto; }
+.ep-pub-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ep-pub-head h3 { margin: 0; }
+.ep-pub-meta {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 10px; margin-bottom: 10px; border-radius: 6px;
+  background: var(--ed-bg); border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  font: 600 12px var(--mono); color: var(--muted);
+}
+.ep-pub-form { display: flex; flex-direction: column; gap: 8px; }
+.ep-pub-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 540px) { .ep-pub-row { grid-template-columns: 1fr; } }
+.ep-pub-field { display: flex; flex-direction: column; gap: 3px; }
+.ep-pub-label { font: 600 12px var(--sans); color: var(--text); }
+.ep-pub-hint { font: 400 11px var(--sans); color: var(--muted); }
+.ep-pub-icon-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ep-pub-icon-prev {
+  width: 48px; height: 48px; border-radius: 6px; image-rendering: pixelated; image-rendering: crisp-edges;
+  border: 1px solid color-mix(in srgb, var(--text) 24%, transparent); background: #0b0e14;
+}
+.ep-pub-feedback { margin: 4px 0 0; min-height: 1.2em; font: 600 12px var(--sans); }
+.ep-pub-err { margin: 4px 0; font: 600 12px var(--sans); color: var(--accent); }
+.ep-pub-warn {
+  margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; font: 600 12px var(--sans);
+  background: color-mix(in srgb, var(--stripe-2) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--stripe-2) 55%, transparent); color: var(--text);
+}
+.ep-pub-ok { margin: 4px 0; font: 600 12px var(--sans); color: #2a9d5c; }
+.ep-pub-actions { margin-top: 8px; flex-wrap: wrap; }
+.ep-pub-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ep-pub-table th, .ep-pub-table td {
+  text-align: left; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+}
+.ep-pub-table th { font: 700 11px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.mono { font-family: var(--mono); }

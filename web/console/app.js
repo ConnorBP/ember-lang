@@ -3034,6 +3034,21 @@
     audioWake.start();
     installFilesUi();
     if (!EMBED) installShareUi();
+    if (!EMBED && EP.AuthPublishUi && EP.AuthPublishUi.create) {
+      EP.AuthPublishUi.create({
+        authBar: $('authBar'),
+        publishBtn: $('btnPublish'),
+        apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
+        getProject: function () { return screenProject(); },
+        getCartMeta: function () {
+          const c = cartById(cartId);
+          return { id: cartId, title: c ? c.title : cartId };
+        },
+        getErrCount: function () { return errCount; },
+        onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
+        onLog: addLog,
+      });
+    }
     loadPrefs();
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
