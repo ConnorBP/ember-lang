@@ -1,0 +1,15 @@
+// valid_for_each_map — iterable() hook, map case: `for (k in m)` yields i64
+// keys in ascending sorted order (map_length + map_key_at).
+// expect: 215 (152535 % 256; keys -5,10,20,30 ascending)
+fn main() -> i64 {
+    let m: i64 = map_new();
+    map_set(m, 30, 3);
+    map_set(m, -5, 9);
+    map_set(m, 10, 1);
+    map_set(m, 20, 2);
+    let mut d: i64 = 0;
+    for (k in m) {
+        d = d * 100 + (k + 5);
+    }
+    return d % 256;
+}

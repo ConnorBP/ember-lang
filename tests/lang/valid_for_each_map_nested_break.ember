@@ -1,0 +1,17 @@
+// valid_for_each_map_nested_break — nested map loops with break/continue.
+// expect: 20
+fn main() -> i64 {
+    let a: i64 = map_new();
+    let b: i64 = map_new();
+    map_set(a, 1, 0); map_set(a, 2, 0); map_set(a, 3, 0);
+    map_set(b, 10, 0); map_set(b, 20, 0);
+    let mut s: i64 = 0;
+    for (x in a) {
+        if (x == 2) { continue; }
+        for (y in b) {
+            if (y == 20) { break; }
+            s = s + y;
+        }
+    }
+    return s;
+}

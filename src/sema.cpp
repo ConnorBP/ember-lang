@@ -3,6 +3,7 @@
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include <cassert>
+#include <mutex>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -17,6 +18,48 @@
 #include <cstdio>
 
 namespace ember {
+
+// ---- iterable() hook: host iterable registry (map pre-registered) ----------
+namespace {
+struct HostIterEntry { HostIterable d; Type tag; };  // tag: unique per-descriptor Var tag
+std::mutex& host_iter_mu() { static std::mutex m; return m; }
+std::vector<std::unique_ptr<HostIterEntry>>& host_iter_tab() {
+    static std::vector<std::unique_ptr<HostIterEntry>> t = [] {
+        std::vector<std::unique_ptr<HostIterEntry>> v;
+        auto e = std::make_unique<HostIterEntry>();
+        e->d = HostIterable{"map_new", "map_length", "map_key_at", Prim::I64};
+        e->tag = make_prim(Prim::I64);
+        v.push_back(std::move(e));
+        return v;
+    }();
+    return t;
+}
+const HostIterEntry* host_iter_by_tag(const Type* t) {
+    if (!t) return nullptr;
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (&e->tag == t) return e.get();
+    return nullptr;
+}
+const HostIterEntry* host_iter_by_ctor(const std::string& c) {
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (e->d.ctor_native == c) return e.get();
+    return nullptr;
+}
+} // namespace
+
+bool register_host_iterable(const HostIterable& d) {
+    if (d.ctor_native.empty() || d.len_native.empty() || d.get_native.empty()) return false;
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (e->d.ctor_native == d.ctor_native) { e->d = d; return true; }
+    auto e = std::make_unique<HostIterEntry>();
+    e->d = d; e->tag = make_prim(d.elem_prim);
+    host_iter_tab().push_back(std::move(e));
+    return true;
+}
+const HostIterable* find_host_iterable_by_ctor(const std::string& c) {
+    const HostIterEntry* e = host_iter_by_ctor(c);
+    return e ? &e->d : nullptr;
+}
 
 namespace {
 thread_local int sema_prepass_depth = 0;
@@ -1800,6 +1843,9 @@ struct Checker {
     // Returns nullptr when the expression is not a (possibly cast-wrapped)
     // array_new call with a compile-time-constant elem_size.
     const Type* infer_array_elem_ty_from_call(const CallExpr* c) {
+        if (c && c->is_native) {
+            if (const HostIterEntry* he = host_iter_by_ctor(c->native_binding_name)) return &he->tag;
+        }
         if (!c || !c->is_native || c->native_binding_name != "array_new") return nullptr;
         if (c->args.size() < 1) return nullptr;
         int64_t esz = 0;
@@ -5222,15 +5268,24 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // array<T> handle path: infer the element type, else reject.
             elem_ty = infer_iterable_array_elem_ty(*fe->iter);
             if (!elem_ty) {
-                err("for-each iterable must be a slice or array handle (got "
+                err("for-each iterable must be a slice, array handle, or map/host collection handle (got "
                     + iter_ty->to_string() + "); if this is an array handle, declare it from array_new so its element type is known",
                     fe->iter->loc.line, fe->iter->loc.col);
                 elem_ty = &type_i64();  // continue checking the body with a fallback
+            } else if (const HostIterEntry* he = host_iter_by_tag(elem_ty)) {
+                // Map / host collection: elem type from the descriptor; codegen
+                // lowers via the descriptor's len/get natives.
+                elem_ty = intern(make_prim(he->d.elem_prim));
+                fe->array_elem_ty = elem_ty;
+                fe->kind = he->d.ctor_native == "map_new" ? IterableKind::Map : IterableKind::Host;
+                fe->len_native = he->d.len_native;
+                fe->get_native = he->d.get_native;
             } else {
+                fe->kind = IterableKind::Array;
                 fe->array_elem_ty = elem_ty;  // codegen reads this for the array branch
             }
         } else {
-            err("for-each iterable must be a slice or array handle (got "
+            err("for-each iterable must be a slice, array handle, or map/host collection handle (got "
                 + (iter_ty ? iter_ty->to_string() : std::string("?")) + ")",
                 fe->iter->loc.line, fe->iter->loc.col);
             elem_ty = &type_i64();  // fallback so the body still type-checks

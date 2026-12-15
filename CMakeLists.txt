@@ -750,6 +750,11 @@ add_executable(for_each_array_test examples/for_each_array_test.cpp)
 target_link_libraries(for_each_array_test PRIVATE ember ember_frontend ember_ext_array)
 add_test(NAME for_each_array COMMAND for_each_array_test)
 
+# for_each_map_test: iterable() hook, map + host-collection cases.
+add_executable(for_each_map_test examples/for_each_map_test.cpp)
+target_link_libraries(for_each_map_test PRIVATE ember ember_frontend ember_ext_array ember_ext_map)
+add_test(NAME for_each_map COMMAND for_each_map_test)
+
 # ext_sync_test: cross-thread sync primitives (atomics, swap buffer, SPSC/MPSC/MPMC
 # queues) per docs/plan_SYNC_QUEUES.md. Tier-1 single-thread functional coverage
 # (each primitive through the full lex->parse->sema->codegen->JIT->call path) +

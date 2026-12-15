@@ -406,7 +406,7 @@ needed - pure host C++ against the v1 `NativeFn`/`TypeBuilder` API.
   ... }`, i32 variants) are unchanged (backward compat). Pinned by
   `examples/typed_enum_test.cpp` (ctest `typed_enum`) + `tests/lang/{valid_typed_enum,
   valid_typed_enum_match,valid_enum_from_constexpr,sema_invalid_int_to_enum}.ember`.
-- **`iterable()` hook** — **PARTIAL (array case shipped 2026-07-11).**
+- **`iterable()` hook** — **✓ SHIPPED (array 2026-07-11; map + host collections follow-on).** `for (k in map_handle)` yields i64 keys in ascending sorted order (`map_length` + new `map_key_at`); host collections register a `HostIterable` descriptor (`register_host_iterable`: ctor/len/get natives + elem prim) and lower through the same path (`IterableKind` Slice/Array/Map/Host on `ForEachStmt`). Pinned by ctest `for_each_map` + `tests/lang/valid_for_each_map*.ember`. Original array-era notes:
   General collection iteration for `for (x in collection)` beyond slices. The
   shipped for-each now covers two iterable kinds: slices T[] (ptr+len
   indexing) and array<T> handles (array_length + array_get_*). The hook
