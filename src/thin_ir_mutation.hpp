@@ -251,11 +251,21 @@ public:
                                       uint32_t instructions, uint32_t blocks,
                                       uint32_t rodata_bytes = 0);
 
+    // Allocate one fresh VReg without allocating a frame slot (e.g. when a pass
+    // relocates an existing frame region via allocate_frame_bytes and only needs
+    // fresh VReg identities). Pre-checks max_added_vregs and IR_MAX_VREGS.
+    MutationResult<VReg> allocate_vreg();
+
     // Record `count` instructions added directly by the pass (not via an
     // allocate method). Used after inserting instructions into blocks so the
     // added-instruction + growth-ratio accounting stays accurate. Returns
     // LimitExceeded if the count would exceed max_added_instructions.
     MutationResult<void> record_added_instructions(uint32_t count);
+
+    // Record `count` blocks inserted directly by the pass (e.g. cloned callee
+    // blocks during inlining) so added-block accounting stays accurate. Returns
+    // LimitExceeded if the count would exceed max_added_blocks.
+    MutationResult<void> record_added_blocks(uint32_t count);
 
     // True if commit() has been called.
     bool committed() const { return committed_; }

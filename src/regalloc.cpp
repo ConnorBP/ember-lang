@@ -24,6 +24,7 @@
 #include <cassert>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ember {
@@ -247,98 +248,215 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         ++flat;
     }
 
-    // ─── 1b. Block-locality (loop/CFG safety) ───
-    // The [first def, last use] intervals below are computed over the FLAT block
-    // order, which ignores CFG edges. That is only sound for a VReg whose every
-    // def and use sits in ONE block with a def before any use (straight-line
-    // code). A VReg that is live across a block boundary — e.g. one LICM/GVN
-    // hoisted into a loop preheader and used in the body — would have its
-    // register freed at the last textual use and reused by a later def in the
-    // loop body; the next iteration then reads the clobbered value (a wrong
-    // result, or an unchecked constant array index). Such VRegs stay on their
-    // frame-slot home, which is correct across any edge. Uses within one
-    // instruction are read before its def is written, so `v = v + 1` as the
-    // first reference counts as an upward-exposed use.
-    struct BlockUse { uint32_t block = 0; bool seen = false; bool multi_block = false; bool upward_use = false; };
-    std::unordered_map<VReg, BlockUse> block_use;
-    auto note_ref = [&](VReg v, uint32_t b, bool is_def) {
-        BlockUse& bu = block_use[v];
-        if (!bu.seen) {
-            bu.seen = true; bu.block = b;
-            if (!is_def) bu.upward_use = true;
-        } else if (bu.block != b) {
-            bu.multi_block = true;
+    // ─── 1b. CFG-aware liveness & block-locality (SSA-lite live intervals) ───
+    // Previously, linear-scan rejected EVERY multi-block VReg (e.g. SSA-promoted
+    // diamond joins, loop-carried phi VRegs, and LICM/GVN hoisted constants)
+    // because naive flat [first_def, last_use] ignores CFG back-edges.
+    //
+    // Now we compute exact backward CFG liveness (live_in[b], live_out[b]) over
+    // the function's basic blocks and build conservative, CFG-sound linear live
+    // intervals `[start, end]` covering EVERY block where a VReg is live!
+    // Specifically:
+    //   - Single-block VRegs (all defs & uses in one block, no upward-exposed
+    //     use) get their exact tight intra-block `[first_def, last_use]` range
+    //     (identical to before).
+    //   - Cross-block SSA VRegs (defined in block(s) with no live-in at entry
+    //     block 0) extend their interval to cover every block `b` where `v` is
+    //     in `live_in[b]` (covers `[block_start[b], ...]` through last ref or
+    //     `block_end[b]` if in `live_out[b]`), which automatically spans the
+    //     entire body of any loop carrying `v` across its back-edge!
+    //   - A multi-def VReg (such as a deconstructed SSA phi VReg whose edge
+    //     copies write the same VReg in multiple predecessors) is also safe to
+    //     hold in a callee-saved register as long as EVERY definition of `v` is
+    //     a scalar reg-candidate instruction (so every def writes the assigned
+    //     pool register via `pin_int_dst` / `mov R, rax`, never bypassing it!)
+    //     and `v` is NOT live-in at function entry block 0.
+    //   - Exception: any VReg defined by a non-candidate op anywhere in the
+    //     function (e.g. a LoadFrame whose value is homed in a local slot) is
+    //     disqualified so we never split a VReg across register and memory.
+    const size_t num_blocks = thf.blocks.size();
+    std::vector<uint32_t> blk_start(num_blocks, 0), blk_end(num_blocks, 0);
+    std::unordered_map<uint32_t, uint32_t> id_to_bi;
+    for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) id_to_bi[thf.blocks[bi].id] = bi;
+    {
+        uint32_t cur = 0;
+        for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+            blk_start[bi] = cur;
+            cur += uint32_t(thf.blocks[bi].instrs.size()) + 1;
+            blk_end[bi] = cur - 1;
+        }
+    }
+
+    // Build per-block use/def sets (upward-exposed uses before first def in
+    // the block) and CFG successors.
+    std::vector<std::unordered_set<VReg>> blk_use(num_blocks), blk_def(num_blocks);
+    std::vector<std::vector<uint32_t>> succs(num_blocks);
+    std::unordered_map<VReg, bool> all_defs_candidate;
+    std::unordered_map<VReg, bool> has_any_def;
+    std::unordered_map<VReg, int32_t> cand_frame_off;
+    for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+        const auto& blk = thf.blocks[bi];
+        for (const auto& in : blk.instrs) {
+            std::vector<VRegRef> refs;
+            collect_refs(in, refs);
+            for (const auto& r : refs) {
+                if (!r.is_def && !blk_def[bi].count(r.vreg)) blk_use[bi].insert(r.vreg);
+            }
+            for (const auto& r : refs) {
+                if (r.is_def) {
+                    blk_def[bi].insert(r.vreg);
+                    has_any_def[r.vreg] = true;
+                    const bool ok = is_reg_candidate(in);
+                    if (all_defs_candidate.find(r.vreg) == all_defs_candidate.end()) {
+                        all_defs_candidate[r.vreg] = ok;
+                        if (ok) cand_frame_off[r.vreg] = in.meta.frame_off;
+                    } else {
+                        if (!ok) all_defs_candidate[r.vreg] = false;
+                        // All defs of a register-candidate VReg must share a
+                        // consistent spill slot if evicted.
+                        else if (cand_frame_off[r.vreg] != in.meta.frame_off)
+                            all_defs_candidate[r.vreg] = false;
+                    }
+                }
+            }
+        }
+        {
+            std::vector<VRegRef> refs;
+            collect_refs_term(blk.term, refs);
+            for (const auto& r : refs) {
+                if (!r.is_def && !blk_def[bi].count(r.vreg)) blk_use[bi].insert(r.vreg);
+            }
+        }
+        auto add_succ = [&](uint32_t tid) {
+            auto it = id_to_bi.find(tid);
+            if (it != id_to_bi.end()) succs[bi].push_back(it->second);
+        };
+        if (blk.term.kind == TermKind::Jmp) add_succ(blk.term.target);
+        else if (blk.term.kind == TermKind::Branch) {
+            add_succ(blk.term.target);
+            if (blk.term.false_target != blk.term.target) add_succ(blk.term.false_target);
+        }
+    }
+
+    // Backward iterative liveness dataflow:
+    //   live_out[b] = union_{s in succs[b]} live_in[s]
+    //   live_in[b]  = blk_use[b] union (live_out[b] \ blk_def[b])
+    std::vector<std::unordered_set<VReg>> live_in(num_blocks), live_out(num_blocks);
+    bool liveness_changed = true;
+    while (liveness_changed) {
+        liveness_changed = false;
+        for (int bi = int(num_blocks) - 1; bi >= 0; --bi) {
+            std::unordered_set<VReg> new_out;
+            for (uint32_t s : succs[size_t(bi)]) {
+                for (VReg v : live_in[s]) new_out.insert(v);
+            }
+            std::unordered_set<VReg> new_in = blk_use[size_t(bi)];
+            for (VReg v : new_out) {
+                if (!blk_def[size_t(bi)].count(v)) new_in.insert(v);
+            }
+            if (new_out.size() != live_out[size_t(bi)].size() ||
+                new_in.size() != live_in[size_t(bi)].size()) {
+                live_out[size_t(bi)] = std::move(new_out);
+                live_in[size_t(bi)] = std::move(new_in);
+                liveness_changed = true;
+            }
+        }
+    }
+
+    // ─── 2. Compute CFG-sound live intervals ───
+    // Start with the direct def/use span, then expand every VReg across every
+    // block where it is live-in or live-out (so loop back-edges and cross-block
+    // phi edges are always covered without premature register reuse!).
+    std::unordered_map<VReg, LiveInterval> intervals;
+    auto extend_interval = [&](VReg v, uint32_t lo, uint32_t hi) {
+        auto it = intervals.find(v);
+        if (it == intervals.end()) {
+            intervals[v] = LiveInterval{v, lo, hi, 0};
+        } else {
+            if (lo < it->second.start) it->second.start = lo;
+            if (hi > it->second.end) it->second.end = hi;
         }
     };
     for (const auto& pos : positions) {
         std::vector<VRegRef> refs;
         if (pos.in) collect_refs(*pos.in, refs);
         else if (pos.term) collect_refs_term(*pos.term, refs);
-        for (const auto& r : refs) if (!r.is_def) note_ref(r.vreg, pos.block, false);
-        for (const auto& r : refs) if (r.is_def)  note_ref(r.vreg, pos.block, true);
+        for (const auto& r : refs) {
+            extend_interval(r.vreg, pos.flat, pos.flat);
+        }
+    }
+    for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+        for (VReg v : live_in[bi]) {
+            if (live_out[bi].count(v)) {
+                extend_interval(v, blk_start[bi], blk_end[bi]);
+            } else {
+                extend_interval(v, blk_start[bi], blk_start[bi]);
+            }
+        }
+        for (VReg v : live_out[bi]) {
+            extend_interval(v, blk_end[bi], blk_end[bi]);
+        }
     }
 
-    // ─── 2. Compute live intervals ───
-    // For each register-candidate VReg, find [first_def, last_use].
-    // first_def = the minimum flat position where the VReg is defined (dst).
-    // last_use = the maximum flat position where the VReg is used (src/arg/term).
-    // If a VReg is only defined (never used), its interval is [def, def] — it's
-    // dead but we still assign it (harmless; the emit will mov reg, rax and the
-    // register is freed at the next def).
-    //
-    // We also need the VReg's frame_off (from the producing instruction's
-    // meta.frame_off) for spill. A VReg defined in multiple blocks (a join)
-    // shares one frame slot (the lowering ensures this), so any def's
-    // meta.frame_off is the right spill slot.
-    std::unordered_map<VReg, LiveInterval> intervals;
-    for (const auto& pos : positions) {
-        std::vector<VRegRef> refs;
-        if (pos.in) collect_refs(*pos.in, refs);
-        else if (pos.term) collect_refs_term(*pos.term, refs);
-        for (const auto& r : refs) {
-            auto it = intervals.find(r.vreg);
-            if (it == intervals.end()) {
-                LiveInterval li;
-                li.vreg = r.vreg;
-                li.frame_off = 0;
-                if (r.is_def) {
-                    li.start = pos.flat;
-                    li.end = pos.flat;  // may grow with uses
-                } else {
-                    // use before def? (shouldn't happen for well-formed IR, but
-                    // be safe: start at this use so the interval covers it)
-                    li.start = pos.flat;
-                    li.end = pos.flat;
+    // Reject any VReg that is referenced inside an unreachable block or whose
+    // live_in[0] is set (undefined-at-entry). Also check whether any VReg is
+    // live across a `Move`/`Add` inside a loop: our interval already spans
+    // `[blk_start[bi], blk_end[bi]]` for every block where `v` is live_in and
+    // live_out. What if `v` is defined in block `bi` (not live_in[bi]), used in
+    // `bi`, AND ALSO in `live_out[bi]`? `live_out[bi]` extends to `blk_end[bi]`
+    // and the def in `bi` sets `start <= def`, so `[def, blk_end[bi]]` is
+    // covered! What if `v` is live_in[bi] and killed in `bi` by a later ref at
+    // `p`? `live_in[bi]` sets `start <= blk_start[bi]` and the ref at `p` sets
+    // `end >= p`, so `[blk_start[bi], p]` is covered! What if `v` is live_in[bi]
+    // and NOT ref'd in `bi`, only live_out[bi]? Both `blk_start[bi]` and
+    // `blk_end[bi]` are covered!
+    // One subtle case: in `b = ...; a = b`, `end == next.start` — notice the
+    // linear-scan expire check `(*it)->end < li.start` (strict `<`), so two
+    // intervals touching at the same instruction NEVER share a register (safe
+    // even for `dst = op src1 src2` where `src1` is read before `dst` is
+    // written!).
+    // Another subtle case: if a VReg `v` is defined ONLY in an unreachable
+    // block, skip it cleanly.
+    std::vector<uint8_t> blk_reachable(num_blocks, 0);
+    {
+        std::vector<uint32_t> wk{0};
+        blk_reachable[0] = 1;
+        while (!wk.empty()) {
+            uint32_t b = wk.back();
+            wk.pop_back();
+            for (uint32_t s : succs[b]) {
+                if (!blk_reachable[s]) {
+                    blk_reachable[s] = 1;
+                    wk.push_back(s);
                 }
-                intervals[r.vreg] = li;
-            } else {
-                LiveInterval& li = it->second;
-                if (r.is_def && pos.flat < li.start) li.start = pos.flat;
-                if (!r.is_def && pos.flat > li.end) li.end = pos.flat;
-                // also extend end if a def is after the current end (rare: the
-                // VReg is redefined — the new def is also a "use position" for
-                // the register, since the register is written here)
-                if (r.is_def && pos.flat > li.end) li.end = pos.flat;
             }
         }
     }
-
-    // Record the frame_off for each candidate VReg from its producing instr.
-    // Only VRegs that are reg candidates (is_reg_candidate) get into the
-    // allocation. Others are left out of the map (emit uses their frame slot).
-    std::vector<LiveInterval> candidates;
-    for (const auto& blk : thf.blocks) {
-        for (const auto& in : blk.instrs) {
-            if (!is_reg_candidate(in)) continue;
-            auto it = intervals.find(in.dst);
-            if (it == intervals.end()) continue;
-            it->second.frame_off = in.meta.frame_off;
+    std::unordered_set<VReg> unreachable_vregs;
+    for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
+        if (blk_reachable[bi]) continue;
+        for (const auto& in : thf.blocks[bi].instrs) {
+            std::vector<VRegRef> refs;
+            collect_refs(in, refs);
+            for (const auto& r : refs) unreachable_vregs.insert(r.vreg);
         }
+        std::vector<VRegRef> trefs;
+        collect_refs_term(thf.blocks[bi].term, trefs);
+        for (const auto& r : trefs) unreachable_vregs.insert(r.vreg);
     }
+
+    // Only VRegs whose EVERY definition is a scalar register candidate with a
+    // consistent spill slot (and NOT live-in at function entry block 0, and
+    // not touching unreachable blocks) enter linear scan.
+    std::vector<LiveInterval> candidates;
     for (auto& [v, li] : intervals) {
-        if (li.frame_off == 0) continue;
-        auto bu = block_use.find(v);
-        if (bu == block_use.end() || bu->second.multi_block || bu->second.upward_use) continue;
+        if (!has_any_def[v]) continue;
+        if (!all_defs_candidate[v]) continue;
+        if (live_in[0].count(v)) continue;  // never allocate an undefined-at-entry VReg
+        if (unreachable_vregs.count(v)) continue;
+        int32_t fo = cand_frame_off[v];
+        if (fo == 0) continue;
+        li.frame_off = fo;
         candidates.push_back(li);
     }
 
@@ -435,6 +553,13 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
             for (int32_t i = 0; i < pool; ++i)
                 if (int32_t(active_pool[i]) == a.reg_id) { reg_used[i] = true; break; }
     }
+
+    // Reserve spill/save-slot space carefully for promoted frame slots:
+    // Also check if any register-assigned VReg overlaps a promoted frame slot
+    // via its spill home (it doesn't, since `in_reg` VRegs never touch memory,
+    // and foreign excludes any producer meta.frame_off!). Note: `is_reg_candidate`
+    // excludes `LoadFrame`, so `frame_reg_map` only promotes residual mutable
+    // slots not already promoted by SSA.
 
     std::unordered_map<int32_t, int32_t> frame_accesses;
     std::unordered_map<int32_t, int32_t> frame_loads;

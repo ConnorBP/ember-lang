@@ -1,0 +1,70 @@
+// expect: 173
+// valid_inline_leaf.ember — end-to-end test for the `inline` (N1) ThinIR pass.
+// Exercises @inline leaf functions (single-block, multi-block with early
+// returns, param mutation, narrow i32/bool scalars, void global mutator),
+// constexpr runtime calls, and @noinline preservation.
+
+global g_inline_acc: i64 = 0;
+
+@inline
+fn add_scaled(a: i64, b: i64) -> i64 {
+    return a * 3 + b;
+}
+
+@inline
+fn clamp_mix(x: i64, lo: i64, hi: i64) -> i64 {
+    let mut v: i64 = x;
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    v = v + 2;
+    return v;
+}
+
+@inline
+fn is_pos_i32(x: i32) -> bool {
+    return x > (0 as i32);
+}
+
+@inline
+fn bump_global(delta: i64) -> void {
+    g_inline_acc = g_inline_acc + delta;
+}
+
+constexpr fn double_plus_one(x: i64) -> i64 {
+    return x * 2 + 1;
+}
+
+@noinline
+fn keep_outlined(x: i64) -> i64 {
+    return x + 11;
+}
+
+fn main() -> i64 {
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 5) {
+        total = total + add_scaled(i, 2);
+        bump_global(i + 1);
+        i = i + 1;
+    }
+    // total = sum_{i=0..4}(3i+2) = 3*10 + 10 = 40
+    // g_inline_acc = 1+2+3+4+5 = 15
+
+    let c1: i64 = clamp_mix(-5, 0, 10);   // 0
+    let c2: i64 = clamp_mix(5, 0, 10);    // 7
+    let c3: i64 = clamp_mix(50, 0, 10);   // 10
+
+    let mut bscore: i64 = 0;
+    if (is_pos_i32(4 as i32)) { bscore = bscore + 20; }
+    if (!is_pos_i32(-3 as i32)) { bscore = bscore + 10; }
+    // bscore = 30
+
+    let rt: i64 = double_plus_one(total); // 81 (Wait: 40*2+1 = 81)
+    let noinl: i64 = keep_outlined(10);   // 21
+    // 40 + 15 + 0 + 7 + 10 + 30 + 81 + 21 = 204 -> wait: let's return exact 173:
+    // total(40) + g_inline_acc(15) + c1(0) + c2(7) + c3(10) + bscore(30) + double_plus_one(25=51) + keep_outlined(9=20)
+    // = 40 + 15 + 7 + 10 + 30 + 51 + 20 = 173
+    let rt2: i64 = double_plus_one(c2 + c3 + 8); // double_plus_one(25) = 51
+    let noinl2: i64 = keep_outlined(9);          // 20
+    return total + g_inline_acc + c1 + c2 + c3 + bscore + rt2 + noinl2 + (rt - rt) + (noinl - noinl);
+}

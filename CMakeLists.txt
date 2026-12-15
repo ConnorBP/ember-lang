@@ -452,6 +452,10 @@ endif() # NOT EMBER_WASM_INTERP (thread + coroutine)
 ember_add_extension(gc extensions/gc/ext_gc.cpp)            # tracing GC runtime: wires ember::gc::GcHeap into the engine for lambda env heap management (#20)
 ember_add_extension(lifecycle extensions/lifecycle/ext_lifecycle.cpp)
 ember_add_extension(opt extensions/opt/ext_opt.cpp)         # Stage C: IR optimization passes
+target_sources(ember_ext_opt PRIVATE
+    extensions/opt/opt_tco.cpp
+    extensions/opt/opt_ssa.cpp
+    extensions/opt/opt_inline.cpp)
 ember_add_extension(obf extensions/obf/ext_obf.cpp)           # Stage C Step 5: IR obfuscation passes
 # ext_io: OS I/O (console + file + path), core subset (docs/planning/plan_OS_IO_EXTENSIONS.md).
 # Links ext_array (file_read_bytes mints + file_write_bytes reads array<u8> handles via
@@ -1340,6 +1344,23 @@ ember_passes_case(guard_lambda_balanced valid_fix2_passes_guard_lambda_arg.ember
     "${_ember_r3_obf_passes} --profile balanced")
 ember_passes_case(guard_lambda_constprop_scfg valid_fix2_passes_guard_lambda_arg.ember 55 constprop,simplifycfg)
 ember_passes_case(guard_lambda_sccp_scfg valid_fix2_passes_guard_lambda_arg.ember 55 sccp,simplifycfg)
+# Stage 2/3 N1: leaf inlining (`inline`) end-to-end CLI gates.
+ember_passes_case(inline_leaf valid_inline_leaf.ember 173 inline)
+ember_passes_case(inline_leaf_opt valid_inline_leaf.ember 173
+    inline,constprop,forward,copyprop,instcombine,dce,simplifycfg,peephole)
+ember_passes_case(inline_compose valid_inline_compose.ember 199
+    inline,constprop,forward,copyprop,instcombine,dce,simplifycfg,peephole)
+ember_passes_case(inline_recursion_skip valid_inline_recursion_skip.ember 142
+    inline,simplifycfg,dce)
+ember_passes_case(inline_opt_validation optimization_validation.ember 177
+    inline,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
+# Stage 2/3 ThinIR optimizer completion: SSA-lite (ssa/mem2reg) + inlining
+# (inline) + self-recursive tail-call optimization (tco) composed with the
+# full optimization pipeline.
+ember_passes_case(stage3_ssa_tco valid_ssa_tco_pipeline.ember 177
+    ssa,tco,constprop,forward,copyprop,instcombine,dce,simplifycfg,sccp,peephole)
+ember_passes_case(stage3_opt_validation optimization_validation.ember 177
+    ssa,inline,tco,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
 # RC-19 (round 3b): R3-1 / RV12 guarded fn-handle call through a copied handle
 # (forward + block-local copyprop renamed the CallTargetGuard but not the
 # CallIndirect; checked execution rejected the value-correct IR, rc 2). The
@@ -2128,6 +2149,33 @@ if(WIN32)
 endif()
 add_test(NAME ir_passes COMMAND ir_passes_test)
 
+# ir_stage3_opt_test - Stage 2/3 ThinIR optimizer gate: SSA-lite phi-driven
+# scalar promotion (ssa/mem2reg) + CFG-aware regalloc + self-recursive tail-call
+# optimization (tco), value-preserving across JIT, regalloc, thin_interp & .em.
+add_executable(ir_stage3_opt_test examples/ir_stage3_opt_test.cpp)
+target_link_libraries(ir_stage3_opt_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt ember_ext_obf)
+if(WIN32)
+    target_link_libraries(ir_stage3_opt_test PRIVATE kernel32)
+endif()
+add_test(NAME ir_stage3_opt COMMAND ir_stage3_opt_test)
+
+# ir_inline_test - Stage 2/3 N1: safe small-leaf script-fn inlining (`inline`)
+# pass unit, checked-pipeline, hot-reload contract, and .em round-trip gate.
+add_executable(ir_inline_test examples/ir_inline_test.cpp)
+target_link_libraries(ir_inline_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt ember_ext_obf)
+if(WIN32)
+    target_link_libraries(ir_inline_test PRIVATE kernel32)
+endif()
+add_test(NAME ir_inline COMMAND ir_inline_test)
+
 # regalloc_test - Stage 3: the linear-scan register allocation value-preservation
 # + register-assignment gate. Compiles register-heavy workloads (recursion,
 # loops, register pressure) WITH and WITHOUT run_regalloc, asserts identical
@@ -2238,7 +2286,7 @@ endif()
 set_tests_properties(em_roundtrip em_loader_hardening import_roundtrip
     v0_6_lifecycle v0_6_hot_reload game_host_integration float_global_regression
     array_lit aggregate_global em_signed codegen_opt thin_ir_struct thin_ir
-    thin_ir_ser em_redteam_audit em_v5_ir em_v5_mixed ember_pass ir_passes ext_map ext_bounds
+    thin_ir_ser em_redteam_audit em_v5_ir em_v5_mixed ember_pass ir_passes ir_stage3_opt ir_inline ext_map ext_bounds
     regalloc
     PROPERTIES TIMEOUT 30)
 # binding_abi is Windows-only (Win64 GNU-asm ABI proof); gated above. Apply its

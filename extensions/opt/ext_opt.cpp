@@ -4521,6 +4521,10 @@ void register_passes(EmberPassRegistry& reg) {
     reg.add<PeepholePass>("peephole");
     reg.add<BranchFoldingPass>("branch_folding");
     reg.add<TailCallPass>("tailcall");
+    reg.add<TailCallOptPass>("tco");
+    reg.add<SSAPromotePass>("ssa");
+    reg.add<SSAPromotePass>("mem2reg");
+    reg.add<InlinePass>("inline");
 }
 
 } // namespace ember::ext_opt

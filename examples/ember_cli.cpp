@@ -1094,6 +1094,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         ctx.pass_manager = &pass_pm;
         ctx.enable_ir_backend = true;
         ctx.enable_regalloc = true;  // regalloc runs once after the whole pass pipeline
+        // run_ember_file is a one-shot static compile (run/test/bench); live
+        // reload (`ember live`) uses compile_script and keeps this false.
+        ctx.inline_assume_static_module = true;
     }
 
     // ---- compile + finalize + publish each function ----

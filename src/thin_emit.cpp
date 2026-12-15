@@ -2636,6 +2636,31 @@ struct EmitCtx {
             emit_budget_check(cost, "budget exceeded at function entry");
         }
 
+        // Pre-seed vregs[] with every VReg's static home and type BEFORE the
+        // block walk so a VReg used in a block that precedes its defining
+        // block in layout order (e.g. a loop-header SSA phi VReg whose edge
+        // copies are emitted in a later block or trampoline block) resolves
+        // its frame slot and type cleanly instead of seeing an empty vregs[]
+        // entry on the first pass!
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+                const Type* ty = is_call_op(in.op) ? in.ret_type : in.meta.type;
+                auto& info = vregs[in.dst];
+                if (!info.type && ty) info.type = ty;
+                if (info.frame_off == 0) {
+                    if (auto pit = private_home.find(in.dst); pit != private_home.end())
+                        info.frame_off = pit->second;
+                    else if (auto sit = scalar_home_slot.find(in.dst); sit != scalar_home_slot.end())
+                        info.frame_off = sit->second;
+                    else if (in.meta.frame_off != 0 &&
+                             in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice &&
+                             in.op != ThinOp::FieldAddr)
+                        info.frame_off = in.meta.frame_off;
+                }
+            }
+        }
+
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];

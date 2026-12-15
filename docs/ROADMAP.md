@@ -928,29 +928,32 @@ here so the decision and its evidence have a tracked home.
     `src/thin_ir.{hpp,cpp}` (the IR + stable `ThinOp` serialization boundary) +
     `src/thin_lower.{hpp,cpp}` + `src/thin_emit.{hpp,cpp}`. This was the
     foundation for Stage B (`.em` IR serialization — the security property) and
-    Stage C (IR optimization passes over the `ThinFunction`). **Stage C has now
-    shipped** — see the Stage C entry below (composable pass system + 16 IR
-    optimization passes + 7 obfuscation passes). The FULL Stage 2 (carrying the
-    Stage 1 peephole/regalloc over as `ThinPass`es) and the residual Stage 3
-    (full SSA-lite rename with phi nodes) remain the still-future upgrade path,
-    gated on Stage
-    A's insufficiency or cross-block evidence. See
+    Stage C (IR optimization passes over the `ThinFunction`). **Stage C and
+    Stages 2/3 have now shipped** — see the Stage 3 and Stage C entries below
+    (composable pass system + 21 IR optimization passes including SSA-lite phi
+    promotion `ssa`/`mem2reg`, safe leaf inlining `inline`, and self-recursive
+    tail-call optimization `tco` + 7 obfuscation passes). See
     `spec/CODEGEN_OPTIMIZATION_DESIGN.md` §8 (Stage A status).
-  - **Stage 3** — **PARTIALLY SHIPPED.** The linear-scan register allocator
-    (`src/regalloc.{hpp,cpp}` — SSA-lite linear-scan over the `ThinFunction`,
-    scalar int/bool VRegs → Win64 callee-saved registers, spills to frame slots
-    under pressure, promotes hot loop-carried frame slots to registers) has
-    shipped behind `--passes` (`CodeGenCtx::enable_regalloc = true` with the
-    pass pipeline; runs after the optimization passes, pre-emit). Pinned by the
-    `regalloc` ctest target and the `ember_passes_unroll`/`_lsr`/`_sccp`
-    end-to-end exit-code gates (loop-carried accumulators survive the
-    frame-slot promotion). The residual TODO is the FULL SSA-lite rename with
-    phi nodes (COMPILER_PIPELINE §5's target) — the shipped regalloc computes
-    conservative `[first_def, last_use]` live intervals on the non-SSA IR
-    instead. Dep: Stage 2/Stage A insufficiency on a
-    spill-heavy workload (CODEGEN_SPEC §5 acceptance criteria become the test
-    surface). The intra-block passes (Stage C, shipped) cover most waste;
-    full SSA-lite rename is the cross-block upgrade.
+  - **Stage 3** — **SHIPPED.** Both halves of Stage 3 are now shipped:
+    1. **SSA-lite rename + phi-driven cross-block scalar promotion**
+       (`extensions/opt/opt_ssa.cpp`, registered as `ssa` / `mem2reg`): computes
+       dominator trees + iterated dominance frontiers over `ThinFunction` basic
+       blocks, promotes non-escaping scalar frame slots (`StoreFrame`/
+       `LoadFrame` without address escapes) into SSA-renamed VRegs with explicit
+       internal phi nodes, collapses trivial phis & propagates cross-block
+       copies, and cleanly deconstructs live phis into parallel edge copies
+       (with critical-edge splitting and cycle breaking) so output IR stays 100%
+       standard `ThinOp` for `emit_x64`, `emit_arm64`, `thin_interp`/WASM, and
+       `.em` serialization.
+    2. **CFG-aware linear-scan register allocator** (`src/regalloc.{hpp,cpp}`):
+       runs backward CFG liveness (`live_in`/`live_out`) to compute CFG-sound
+       cross-block live intervals (assigning callee-saved registers to SSA-
+       promoted diamond joins and loop-carried phi VRegs as well as single-block
+       scalars, spilling under pressure, and promoting residual hot loop-carried
+       frame slots). Runs after the optimization passes when
+       `CodeGenCtx::enable_regalloc = true` (`--passes`). Pinned by `regalloc`,
+       `ir_stage3_opt`, `ir_inline`, and the `ember_passes_fix_stage3_*`
+       end-to-end exit-code gates.
 
   - **Stage C — SHIPPED (steps 1-5 + subsequent pass batches, 2026-07-10 onward).** The
     composable IR pass system over the `ThinFunction`, wired into `CodeGenCtx`
@@ -962,55 +965,61 @@ here so the decision and its evidence have a tracked home.
     SubstitutionPass (MBA obfuscation, `extensions/obf/`). Subsequent batches
     expanded both sets: the four 2026-07-11 IR passes (store-to-load forwarding
     `forward`, copy propagation `copyprop`, instruction combining `instcombine`,
-    dead-store elimination `dse`), then `simplifycfg`, `bounds-elim`, `sccp`,
-    `lsr` (loop strength reduction), `unroll` (constant-trip-count loop
-    unrolling), `spill_elim` (dead spill elimination), `peephole`, and
-    `branch_folding` (the last two carrying the Stage 1 rewrites over as IR
-    passes); and the obfuscation set grew from `subst` to also include
-    `mba_expand`, `const_encode`, `opaque_pred`, `deadcode`, `str_encrypt`, and
-    `block_split`. The tree now carries **16 IR optimization passes** (`constprop`,
-    `dce`, `cse`, `licm`, `forward`, `copyprop`, `instcombine`, `dse`,
-    `simplifycfg`, `bounds-elim`, `sccp`, `lsr`, `unroll`, `spill_elim`,
-    `peephole`, `branch_folding` — `extensions/opt/ext_opt.cpp`) + **7 obfuscation
+    dead-store elimination `dse`), then `simplifycfg`, `gvn`, `bounds-elim`,
+    `sccp`, `lsr` (loop strength reduction), `unroll` (constant-trip-count loop
+    unrolling), `spill_elim` (dead spill elimination), `peephole`,
+    `branch_folding`, `tailcall`, and the Stage 2/3 completion passes
+    `ssa`/`mem2reg` (SSA-lite phi-driven scalar promotion), `inline` (N1 safe
+    small-leaf script-fn inlining), and `tco` (T1 architecture-neutral
+    self-recursive tail-call-to-loop optimization); and the obfuscation set grew
+    from `subst` to also include `mba_expand`, `const_encode`, `opaque_pred`,
+    `deadcode`, `str_encrypt`, and `block_split`. The tree now carries **21 IR
+    optimization passes** (`constprop`, `dce`, `cse`, `gvn`, `licm`, `forward`,
+    `copyprop`, `instcombine`, `dse`, `simplifycfg`, `bounds-elim`, `sccp`,
+    `lsr`, `unroll`, `spill_elim`, `peephole`, `branch_folding`, `tailcall`,
+    `tco`, `ssa`/`mem2reg`, `inline` — `extensions/opt/`) + **7 obfuscation
     passes** (`subst`, `mba_expand`, `const_encode`, `opaque_pred`, `deadcode`,
-    `str_encrypt`, `block_split` — `extensions/obf/ext_obf.cpp`) = **23 total**.
-    All 23 are registered and shipped; `str_encrypt` and `block_split` are
+    `str_encrypt`, `block_split` — `extensions/obf/ext_obf.cpp`) = **28 total**.
+    All 28 are registered and shipped; `str_encrypt` and `block_split` are
     value-preserving (pinned by `tests/lang/valid_obf_str_encrypt.ember` and
     `valid_obf_block_split.ember`, run with `--passes str_encrypt` /
     `--passes block_split`); the IR-backend `--passes` execution path is pinned
-    by the `ember_passes_unroll`/`_lsr`/`_sccp` end-to-end exit-code gates.
-    Pinned by `examples/ember_pass_test.cpp` (ctest target `ember_pass`) and
-    `examples/ir_passes_test.cpp` (ctest target `ir_passes`). Spec/design:
-    `spec/PASS_SYSTEM_DESIGN.md`. The still-future upgrade path is the
-    residual Stage 3 (full SSA-lite rename with phi nodes — the linear-scan
-    regalloc subset has shipped; see the Stage 3 entry above) and carrying the
-    remaining Stage 1 rewrites over as `ThinPass`es — gated on Stage A's
-    insufficiency or cross-block evidence.
+    by `ember_passes_unroll`/`_lsr`/`_sccp`, `ember_passes_fix_stage3_ssa_tco`,
+    and `ember_passes_fix_stage3_opt_validation` (exit `177` with
+    `ssa,inline,tco` composed across the full pipeline).
+    Pinned by `examples/ember_pass_test.cpp` (`ember_pass`),
+    `examples/ir_passes_test.cpp` (`ir_passes`),
+    `examples/ir_stage3_opt_test.cpp` (`ir_stage3_opt`), and
+    `examples/ir_inline_test.cpp` (`ir_inline`). Spec/design:
+    `spec/PASS_SYSTEM_DESIGN.md`.
 
   **Ordered optimization entries (research prediction, confirmed/reordered by
   the benchmark; build first):**
-  1. **R1 Register allocation** (per-block local → linear-scan) — fixes the
-     BinExpr per-expression spill + the CallExpr arg stash; the most-executed
-     spills. Gate: call_overhead/loop/slice/string are spill-bound (5-9x,
-     confirmed). Stage 1 → 3.
-  2. **R-loop LICM** (loop-invariant code motion) — fixes loop-invariant exprs
-     re-evaluated per iteration (the string_decrypt re-XOR-per-use is exactly
-     this). Gate: loop/string-decrypt workloads invariant-dominated (6x,
-     confirmed for string_decrypt). Stage 1 → 2.
-  3. **P1 Peephole** (redundant-guard trimming + `setcc;movzx`) — per-site byte
-     savings on the div/overflow/bounds/call-target guards. Gate: slice_bounds
-     safety-on is +54% (confirmed). Stage 1.
-  4. **I1 Instruction selection** (smart immediate forms) — `IntLit`→10-byte
-     `mov rax,imm64` always; cheaper forms for small imms. Stage 1.
-  5. **N1 Inlining** (small leaf script fns) — fixes call dispatch overhead;
-     hot-reload interaction (inline only `const`/`@noinline`-marked fns to keep
-     reload correct). Stage 2.
-  6. **T1 Tail-call optimization** — `fib`-style recursion stack/budget-bound.
-     Stage 2.
-  7. **C1/D1/B1/CSE1/R2/W9** — constant prop/folding (the missing folds: Div/
-     Mod, float, comparisons), dead-code/dead-store elim, branch folding,
-     block-local CSE, range propagation (bounds-check elision for induction
-     vars), max-simultaneously-live temp sizing. Stage 1-2, lower predicted win.
+  1. **R1 Register allocation** (per-block local → CFG-aware linear-scan) — **SHIPPED.**
+     Fixes the BinExpr per-expression spill + the CallExpr arg stash; handles
+     cross-block SSA phi VRegs via backward CFG liveness. Stage 1 → 3.
+  2. **R-loop LICM** (loop-invariant code motion) — **SHIPPED.** Fixes
+     loop-invariant exprs re-evaluated per iteration. Stage 1 → 2.
+  3. **P1 Peephole** (redundant-guard trimming + `setcc;movzx`) — **SHIPPED.**
+     Per-site byte savings on div/overflow/bounds/call-target guards. Stage 1 → 2.
+  4. **I1 Instruction selection** (smart immediate forms) — **SHIPPED.**
+     `IntLit`→10-byte `mov rax,imm64` rewritten to cheaper imm32 forms. Stage 1.
+  5. **N1 Inlining** (small leaf script fns, `inline` pass in
+     `extensions/opt/opt_inline.cpp`) — **SHIPPED.** Eliminates intra-module
+     `CallScript` dispatch overhead for small leaf scalar callees while
+     preserving hot-reload safety (inlines only `constexpr`, `@inline`-marked,
+     or static-module callees; never inlines `@noinline`, lambdas, coroutines,
+     or recursive/non-leaf callees). Stage 2.
+  6. **T1 Tail-call optimization** (`tco` self-recursion-to-loop IR pass in
+     `extensions/opt/opt_tco.cpp` + `tailcall` x64 sibling tail-JMP pass) —
+     **SHIPPED.** Turns direct self-recursive tail calls (`sum_tail`, `gcd`,
+     `fib_tail`, any arity) into O(1)-stack loops across x86-64, ARM64,
+     `thin_interp`/WASM, and `.em` serialization while preserving `BudgetCheck`
+     enforcement and leaving non-tail recursion and `defer`-guarded calls
+     intact. Stage 2.
+  7. **C1/D1/B1/CSE1/R2/W9** — **SHIPPED.** Constant prop/folding, DCE/DSE,
+     branch folding, CSE/GVN, bounds-check elision, SCCP, LSR, loop unrolling,
+     and dead spill elimination. Stage 1-2.
 
   See `spec/CODEGEN_OPTIMIZATION_DESIGN.md` §3 (per-path waste), §4
   (architecture), §5 (full prediction table) for the complete design; see

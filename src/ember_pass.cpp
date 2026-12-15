@@ -363,7 +363,7 @@ bool pass_may_remove_bounds_checks(const char* name) {
 }
 bool pass_may_remove_other_guards(const char* name) {
     const std::string n = name ? name : "";
-    return n == "simplifycfg";
+    return n == "simplifycfg" || n == "tco" || n == "inline";
 }
 
 // Returns true (and a diagnostic) when `after` regressed relative to `before`.

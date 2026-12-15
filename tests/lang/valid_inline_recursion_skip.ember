@@ -1,0 +1,33 @@
+// expect: 142
+// valid_inline_recursion_skip.ember — verifies `inline` safely skips
+// recursive and non-leaf functions while inlining eligible leaf helpers.
+
+@inline
+fn leaf_inc(x: i64) -> i64 {
+    return x + 1;
+}
+
+@noinline
+fn outlined_add(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+// Non-leaf (@inline calls @noinline): must NOT be inlined, must stay correct.
+@inline
+fn non_leaf_wrap(x: i64) -> i64 {
+    return outlined_add(x, 10);
+}
+
+// Direct self-recursion: must NOT be inlined, must stay correct.
+@inline
+fn fact(n: i64) -> i64 {
+    if (n <= 1) { return 1; }
+    return n * fact(n - 1);
+}
+
+fn main() -> i64 {
+    let a: i64 = fact(5);            // 120
+    let b: i64 = non_leaf_wrap(11);  // 21
+    let c: i64 = leaf_inc(0);        // 1
+    return a + b + c;                // 142
+}

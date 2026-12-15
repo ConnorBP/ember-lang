@@ -1,0 +1,33 @@
+// expect: 199
+// valid_inline_compose.ember — verifies `inline` composing with the full
+// scalar optimization pipeline (constprop, forward, copyprop, instcombine,
+// dce, simplifycfg, peephole) and regalloc.
+
+@inline
+fn poly(x: i64) -> i64 {
+    let a: i64 = x * 2;
+    let b: i64 = a + 5;
+    return b - 1;
+}
+
+@inline
+fn choose(flag: bool, a: i64, b: i64) -> i64 {
+    if (flag) { return a; }
+    return b;
+}
+
+fn main() -> i64 {
+    let mut sum: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 6) {
+        let p: i64 = poly(i);
+        // p = 2*i + 4 -> for i=0..5: 4, 6, 8, 10, 12, 14 (sum = 54)
+        sum = sum + choose((i % 2) == 0, p, p + 1);
+        // i=0:4, i=1:7, i=2:8, i=3:11, i=4:12, i=5:15 -> sum = 57
+        i = i + 1;
+    }
+    // Constant-argument inlined call that constprop+simplifycfg can collapse:
+    let k: i64 = poly(70); // 144 -> wait: 57 + 144 - 2 = 199
+    let c: i64 = choose(false, 999, k - 2); // 142
+    return sum + c; // 57 + 142 = 199
+}

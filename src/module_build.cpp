@@ -132,6 +132,17 @@ void compile_publish_module_checked_impl(
         }
     } staged_guard{staged};
 
+    // Expose the module's FuncDecl table to compile_func_checked for `inline`
+    // (N1) while preserving hot-reload safety (compile_impl_ still gates on
+    // `constexpr` / `@inline` / `ctx.inline_assume_static_module` and always
+    // honors `@noinline`). Restored on scope exit so `ctx` never dangles.
+    struct InlineFuncsGuard {
+        CodeGenCtx& c;
+        const std::vector<FuncDecl>* prev;
+        ~InlineFuncsGuard() { c.inline_funcs = prev; }
+    } inline_funcs_guard{ctx, ctx.inline_funcs};
+    if (!ctx.inline_funcs) ctx.inline_funcs = &funcs;
+
     // ── 1. COMPILE every FuncDecl with compile_func_checked ──
     for (const auto& fn : funcs) {
         CompileResult cr = compile_func_checked(fn, ctx);

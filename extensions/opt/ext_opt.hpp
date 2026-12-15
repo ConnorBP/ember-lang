@@ -214,6 +214,37 @@ struct TailCallPass : EmberPassInfoMixin<TailCallPass> {
     EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
 };
 
+// Stage 2/3 T1: Self-recursive tail-call optimization ("tco"). Rewrites
+// direct self-recursive tail CallScript + Return sites into parallel parameter
+// updates + an unconditional Jmp to a loop header right after function entry
+// (O(1) stack across x86-64, ARM64, thin_interp/WASM, and .em round-trips).
+struct TailCallOptPass : EmberPassInfoMixin<TailCallOptPass> {
+    static constexpr const char* pass_name = "tco";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
+};
+
+// Stage 3: SSA-lite rename + phi-driven cross-block scalar promotion ("ssa" /
+// "mem2reg"). Computes dominator tree + iterated dominance frontiers over
+// ThinFunction basic blocks, promotes non-escaping scalar frame slots into
+// SSA-renamed VRegs with explicit internal phi nodes, simplifies trivial phis
+// & propagates cross-block copies, and cleanly deconstructs live phis into
+// parallel edge copies (with critical-edge splitting & cycle breaking) so the
+// output remains 100% standard ThinIR for x64/ARM64/thin_interp/.em and feeds
+// tighter cross-block live intervals into run_regalloc().
+struct SSAPromotePass : EmberPassInfoMixin<SSAPromotePass> {
+    static constexpr const char* pass_name = "ssa";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
+};
+
+// Stage 2/3 N1: Safe small-leaf script-fn inlining ("inline"). Inlines small,
+// non-recursive leaf scalar script callees at intra-module CallScript sites
+// while honoring @noinline and hot-reload safety (@inline / constexpr /
+// inline_assume_static_module).
+struct InlinePass : EmberPassInfoMixin<InlinePass> {
+    static constexpr const char* pass_name = "inline";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
+};
+
 // Register all passes by name. Mirrors register_natives(NativeTable&).
 void register_passes(EmberPassRegistry& reg);
 

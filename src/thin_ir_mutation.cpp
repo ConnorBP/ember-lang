@@ -710,6 +710,29 @@ MutationResult<void> ThinIRMutation::reserve_site(uint32_t vregs, uint32_t frame
     return res;
 }
 
+MutationResult<VReg> ThinIRMutation::allocate_vreg() {
+    MutationResult<VReg> res;
+    if (committed_) {
+        res.error = {MutationStatus::NotCommitted, "allocate_vreg after commit"};
+        return res;
+    }
+    if (1 > limits_.max_added_vregs ||
+        added_vregs_ > limits_.max_added_vregs - 1) {
+        res.error = {MutationStatus::LimitExceeded, "max_added_vregs exceeded"};
+        return res;
+    }
+    if (next_vreg_ >= IR_MAX_VREGS) {
+        res.error = {MutationStatus::LimitExceeded, "hard VReg ceiling exceeded"};
+        return res;
+    }
+    VReg v = next_vreg_;
+    next_vreg_ += 1;
+    added_vregs_ += 1;
+    staged_change_ = true;
+    res.value = v;
+    return res;
+}
+
 MutationResult<void> ThinIRMutation::record_added_instructions(uint32_t count) {
     MutationResult<void> res;
     if (committed_) {
@@ -724,6 +747,24 @@ MutationResult<void> ThinIRMutation::record_added_instructions(uint32_t count) {
         return res;
     }
     added_instructions_ += count;
+    staged_change_ = true;
+    res.has_value = true;
+    return res;
+}
+
+MutationResult<void> ThinIRMutation::record_added_blocks(uint32_t count) {
+    MutationResult<void> res;
+    if (committed_) {
+        res.error = {MutationStatus::NotCommitted, "record_added_blocks after commit"};
+        return res;
+    }
+    if (count > limits_.max_added_blocks ||
+        added_blocks_ > limits_.max_added_blocks - count) {
+        res.error = {MutationStatus::LimitExceeded, "max_added_blocks exceeded"};
+        return res;
+    }
+    added_blocks_ += count;
+    staged_change_ = true;
     res.has_value = true;
     return res;
 }

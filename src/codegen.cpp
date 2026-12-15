@@ -6272,6 +6272,71 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                 // the passes) instead of always constructing a local manager.
                 EmberAnalysisManager local_am;
                 EmberAnalysisManager& am = ctx.analysis_manager ? *ctx.analysis_manager : local_am;
+                // Interprocedural callee resolver for `inline` (N1): lazily
+                // lowers eligible intra-module callees (raw pre-pass IR,
+                // cached per compile) while respecting `@noinline` and the
+                // hot-reload safety contract. Restored on scope exit before
+                // the cache is destroyed.
+                std::unordered_map<int32_t, std::optional<ThinFunction>> inline_callee_cache;
+                struct CalleeResolverGuard {
+                    EmberAnalysisManager* am_ptr = nullptr;
+                    std::function<const ThinFunction*(int32_t)> prev;
+                    ~CalleeResolverGuard() {
+                        if (am_ptr) am_ptr->callee_resolver = std::move(prev);
+                    }
+                } inline_resolver_guard;
+                if (ctx.pass_manager && ctx.inline_funcs && !am.callee_resolver) {
+                    inline_resolver_guard.am_ptr = &am;
+                    inline_resolver_guard.prev = std::move(am.callee_resolver);
+                    const std::vector<FuncDecl>* funcs = ctx.inline_funcs;
+                    const int32_t self_slot = f.slot;
+                    const bool assume_static = ctx.inline_assume_static_module;
+                    am.callee_resolver = [funcs, self_slot, assume_static, &ctx,
+                                          &inline_callee_cache](int32_t slot) -> const ThinFunction* {
+                        if (slot < 0 || slot == self_slot) return nullptr;
+                        auto cit = inline_callee_cache.find(slot);
+                        if (cit != inline_callee_cache.end()) {
+                            return cit->second ? &(*cit->second) : nullptr;
+                        }
+                        const FuncDecl* target = nullptr;
+                        for (const auto& cand : *funcs) {
+                            if (cand.slot == slot) { target = &cand; break; }
+                        }
+                        if (!target) {
+                            inline_callee_cache.emplace(slot, std::nullopt);
+                            return nullptr;
+                        }
+                        if (target->is_lambda || target->is_coroutine ||
+                            ir_backend_unavailable_reason(*target, ctx) != nullptr) {
+                            inline_callee_cache.emplace(slot, std::nullopt);
+                            return nullptr;
+                        }
+                        bool has_inline_ann = false;
+                        for (const auto& ann : target->annotations) {
+                            if (ann.name == "noinline") {
+                                inline_callee_cache.emplace(slot, std::nullopt);
+                                return nullptr;
+                            }
+                            if (ann.name == "inline") has_inline_ann = true;
+                        }
+                        if (!target->is_constexpr && !has_inline_ann && !assume_static) {
+                            inline_callee_cache.emplace(slot, std::nullopt);
+                            return nullptr;
+                        }
+                        CodeGenCtx callee_ctx = ctx;
+                        callee_ctx.pass_manager = nullptr;
+                        callee_ctx.analysis_manager = nullptr;
+                        callee_ctx.inline_funcs = nullptr;
+                        callee_ctx.enable_regalloc = false;
+                        ThinFunction lowered = lower_function(*target, callee_ctx);
+                        if (lowered.blocks.empty() || lowered.non_serializable) {
+                            inline_callee_cache.emplace(slot, std::nullopt);
+                            return nullptr;
+                        }
+                        auto [it, _] = inline_callee_cache.emplace(slot, std::move(lowered));
+                        return it->second ? &(*it->second) : nullptr;
+                    };
+                }
                 if (ctx.pass_manager) {
                     if (checked) {
                         CheckedRunOptions opts;

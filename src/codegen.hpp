@@ -311,6 +311,21 @@ struct CodeGenCtx {
     //   ctx.pass_manager = &pm;
     EmberPassManager* pass_manager = nullptr;
     EmberAnalysisManager* analysis_manager = nullptr;
+    // --- Stage 2/3 N1: safe small-leaf script-fn inlining (`inline` pass) ---
+    // When non-null, compile_func_checked / compile_func installs a lazy
+    // EmberAnalysisManager::callee_resolver that lowers intra-module callees
+    // on demand for `inline` (raw pre-pass IR, cached for the compile).
+    // Hot-reload safety contract: a callee is ONLY exposed when it is NOT
+    // `@noinline`, NOT a lambda, NOT a coroutine, NOT unavailable to the IR
+    // backend (obf/etc.), NOT self, AND either:
+    //   (a) declared `constexpr`, OR
+    //   (b) annotated `@inline`, OR
+    //   (c) `inline_assume_static_module` is true (host guarantees single-fn
+    //       hot reload will not replace callees in this module).
+    // Default: inline_funcs = nullptr, inline_assume_static_module = false
+    // (safe by default — hot-reload hosts never silently inline reloadable fns).
+    const std::vector<FuncDecl>* inline_funcs = nullptr;
+    bool inline_assume_static_module = false;
     // Red 5: when true, compile_func_checked populates CompileResult::
     // transformed with the post-pass ThinFunction (a deep copy of the IR as
     // it stood after the checked pass pipeline, before regalloc/emit). Default
