@@ -147,3 +147,25 @@ EC_API int ec_market_entry_slug_len(int idx);
 EC_API int ec_market_entry_kind(int idx);
 EC_API int ec_market_entry_official(int idx);
 EC_API int ec_market_entry_version_code(int idx);
+
+// ---- global leaderboards (market-synced carts, character-limited player IDs) ----
+EC_API void ec_lb_reset(void);
+EC_API void ec_lb_set_enabled(int enabled);
+EC_API int ec_lb_available(void);
+EC_API int ec_lb_set_cart(const char* slug, const char* cart_sha256, int version_code);
+EC_API void ec_lb_clear_cart(void);
+EC_API void ec_lb_set_status(int status);
+EC_API void ec_lb_set_my_rank(int rank);
+EC_API void ec_lb_clear_entries(void);
+EC_API int ec_lb_add_entry(int rank, const char* tag, int score);
+EC_API int ec_lb_take_request(void);
+EC_API const char* ec_lb_req_slug_ptr(void);
+EC_API int ec_lb_req_slug_len(void);
+EC_API const char* ec_lb_req_board_ptr(void);
+EC_API int ec_lb_req_board_len(void);
+EC_API const char* ec_lb_req_tag_ptr(void);
+EC_API int ec_lb_req_tag_len(void);
+EC_API int ec_lb_req_score(void);
+EC_API const char* ec_lb_req_sha256_ptr(void);
+EC_API int ec_lb_req_sha256_len(void);
+EC_API int ec_lb_req_version_code(void);

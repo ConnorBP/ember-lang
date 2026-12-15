@@ -1279,6 +1279,28 @@
     refreshChip();
   }
 
+  function syncLeaderboardCart(c, forceOriginal) {
+    if (!cartMarket) return;
+    if (!c || c.id === 'launcher' || c.user || c.preview) {
+      cartMarket.clearActiveCart();
+      return;
+    }
+    const unmodified = !!forceOriginal || isOriginalNow();
+    if (!unmodified) {
+      cartMarket.clearActiveCart();
+      return;
+    }
+    if (c.market && c.marketSlug) {
+      cartMarket.setActiveCart(c.marketSlug, c.marketSha256 || '', c.marketVersionCode || 0);
+      return;
+    }
+    if (hasOriginal(c) && cartMarket.hasMarketSlug(c.id)) {
+      cartMarket.setActiveCart(c.id, '', 0);
+      return;
+    }
+    cartMarket.clearActiveCart();
+  }
+
   function compile(mode) {
     if (!M || crashed) return;
     clearTimeout(compileTimer);
@@ -1289,6 +1311,7 @@
     const proj = currentProject();
     const src = proj.files[session.entry];
     lastCompiledSrc = editor.getValue();
+    syncLeaderboardCart(cartById(cartId), false);
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
     const r = ecLoad(proj, flags);
     if (!r) return;
@@ -1344,6 +1367,7 @@
     if (M && typeof M._ec_set_bootloader_mode === 'function') {
       safe(function () { M._ec_set_bootloader_mode(c.id === 'launcher' ? 1 : 0); });
     }
+    syncLeaderboardCart(c, heldBack.has(c.id));
     reportStored(stored);
     if (c.id === 'launcher' && cartMarket && isOriginalNow()) {
       const ovr = cartMarket.getBootloaderOverride();
@@ -1362,6 +1386,7 @@
     if (!r) return;
     if (r.rc === -1 && hasOriginal(c) && !isOriginalNow()) {
       const bad = r;
+      syncLeaderboardCart(c, true);
       r = ecLoad(origProject(c), 1);
       if (!r) return;
       loaded = true;
@@ -3100,8 +3125,10 @@
     if (myCarts) loadMyCarts();
     if (!EMBED && EP.CartMarket && typeof M._ec_market_reset === 'function') {
       const upsertMarketCart = function (rec, silent) {
+        let targetCart = null;
         if (EP.Saves && typeof EP.Saves.resolveMarketUpsert === 'function') {
-          EP.Saves.resolveMarketUpsert(carts, rec);
+          const res = EP.Saves.resolveMarketUpsert(carts, rec);
+          targetCart = res && res.cart ? res.cart : null;
         } else {
           const hit = carts.find(function (x) { return x.id === rec.id && !x.user; });
           if (hit && rec.official) {
@@ -3110,9 +3137,17 @@
             hit.official = true;
             hit.slug = rec.slug || hit.id;
             delete hit.origFiles;
+            targetCart = hit;
           } else if (!hit) {
-            carts.push({ id: rec.id, slug: rec.slug || rec.id, title: rec.title || rec.id.toUpperCase(), orig: rec.src, market: true, official: !!rec.official });
+            targetCart = { id: rec.id, slug: rec.slug || rec.id, title: rec.title || rec.id.toUpperCase(), orig: rec.src, market: true, official: !!rec.official };
+            carts.push(targetCart);
           }
+        }
+        if (targetCart) {
+          targetCart.market = true;
+          targetCart.marketSlug = rec.slug || targetCart.slug || targetCart.id;
+          targetCart.marketSha256 = rec.sha256 || '';
+          targetCart.marketVersionCode = rec.version_code || 0;
         }
         if (!silent) rebuildPicker();
       };

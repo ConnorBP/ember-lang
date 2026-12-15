@@ -12,6 +12,7 @@ const path = require('path');
 const M = require('./crypto.cjs');
 const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
 const { createAuthAdmin, constantTimeEqual } = require('./auth_admin.cjs');
+const { createLeaderboardStore } = require('./leaderboards.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
 const DEFAULT_SMALL_BODY_BYTES = 65536; // 64 KiB for JSON admin/telemetry requests
@@ -103,6 +104,14 @@ function createMarketServer(opts) {
     adminEmails: options.adminEmails,
     adminSubs: options.adminSubs,
     allowedOrigins: options.allowedOrigins,
+  });
+  const leaderboards = createLeaderboardStore({
+    dataDir: options.leaderboardsDir === null
+      ? null
+      : (options.leaderboardsDir || path.join(cartsRootCanon, '.leaderboards')),
+    rateLimitIpMax: options.lbRateLimitIpMax,
+    rateLimitTagMax: options.lbRateLimitTagMax,
+    rateLimitWindowMs: options.lbRateLimitWindowMs,
   });
 
   const rateBuckets = new Map(); // key -> [timestamps]
@@ -833,6 +842,17 @@ function createMarketServer(opts) {
       }
 
       return sendJson(req, res, 400, { ok: false, error: 'invalid cart route' });
+    }
+
+    if (pathname.startsWith('/api/v1/leaderboards/')) {
+      leaderboards.handleRequest(req, res, urlObj, {
+        sendJson,
+        readBoundedBody,
+        slugExists: (slug) => loadCatalog().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+      }).catch((err) => {
+        sendJson(res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
+      });
+      return;
     }
 
     if (pathname.startsWith('/api/v1/')) {

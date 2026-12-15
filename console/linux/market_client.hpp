@@ -4,6 +4,7 @@
 #pragma once
 
 #include "console_catalog.hpp"
+#include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "ember_console.hpp"
 
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -322,6 +324,211 @@ inline bool http_get_bounded(const MarketUrl& base, const std::string& rel_path,
     return http_get_loopback(base, rel_path, max_bytes, 8000, out);
 }
 
+inline bool http_post_json_loopback(const MarketUrl& base, const std::string& rel_path,
+                                    const std::string& json_body, size_t max_bytes,
+                                    int timeout_ms, std::vector<uint8_t>& out) {
+    out.clear();
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = nullptr;
+    if (getaddrinfo(base.host.c_str(), base.port.c_str(), &hints, &res) != 0 || !res) {
+        return false;
+    }
+
+    int fd = -1;
+    for (struct addrinfo* p = res; p != nullptr; p = p->ai_next) {
+        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd < 0) continue;
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        int rc = connect(fd, p->ai_addr, p->ai_addrlen);
+        if (rc == 0) break;
+        if (errno == EINPROGRESS) {
+            struct pollfd pfd{fd, POLLOUT, 0};
+            if (poll(&pfd, 1, timeout_ms) > 0) {
+                int err = 0;
+                socklen_t len = sizeof(err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) break;
+            }
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) return false;
+
+    const std::string full_path = base.base_path + rel_path;
+    const std::string host_hdr = (base.host.find(':') != std::string::npos)
+        ? ("[" + base.host + "]:" + base.port)
+        : (base.host + ":" + base.port);
+    const std::string req =
+        "POST " + full_path + " HTTP/1.1\r\n"
+        "Host: " + host_hdr + "\r\n"
+        "User-Agent: EmberPocket/1.2.0\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: " + std::to_string(json_body.size()) + "\r\n"
+        "Accept: application/json\r\n"
+        "Connection: close\r\n\r\n" + json_body;
+
+    size_t sent = 0;
+    while (sent < req.size()) {
+        struct pollfd pfd{fd, POLLOUT, 0};
+        if (poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
+        ssize_t n = send(fd, req.data() + sent, req.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) { close(fd); return false; }
+        sent += size_t(n);
+    }
+
+    std::string resp;
+    const size_t cap = max_bytes + 32768;
+    char buf[8192];
+    while (true) {
+        struct pollfd pfd{fd, POLLIN, 0};
+        int pr = poll(&pfd, 1, timeout_ms);
+        if (pr <= 0) { close(fd); return false; }
+        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        if (resp.size() + size_t(n) > cap) { close(fd); return false; }
+        resp.append(buf, size_t(n));
+    }
+    close(fd);
+
+    size_t hdr_end = resp.find("\r\n\r\n");
+    if (hdr_end == std::string::npos) return false;
+    std::string headers = resp.substr(0, hdr_end);
+    std::string body_raw = resp.substr(hdr_end + 4);
+
+    size_t line_end = headers.find("\r\n");
+    std::string status_line = (line_end == std::string::npos) ? headers : headers.substr(0, line_end);
+    size_t sp1 = status_line.find(' ');
+    if (sp1 == std::string::npos) return false;
+    int status = std::atoi(status_line.c_str() + sp1 + 1);
+    if (status < 200 || status >= 300) return false;
+
+    std::string hlow = headers;
+    for (char& c : hlow) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (hlow.find("transfer-encoding: chunked") != std::string::npos) {
+        return decode_chunked_body(body_raw, max_bytes, out);
+    }
+    if (body_raw.size() > max_bytes) return false;
+    out.assign(reinterpret_cast<const uint8_t*>(body_raw.data()),
+               reinterpret_cast<const uint8_t*>(body_raw.data() + body_raw.size()));
+    return true;
+}
+
+inline bool http_post_json_https_curl(const MarketUrl& base, const std::string& rel_path,
+                                      const std::string& json_body, size_t max_bytes,
+                                      std::vector<uint8_t>& out) {
+    out.clear();
+    int in_pipe[2];
+    int out_pipe[2];
+    if (pipe(in_pipe) != 0) return false;
+    if (pipe(out_pipe) != 0) {
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        return false;
+    }
+
+    const std::string url = base.raw_base + rel_path;
+    const std::string max_sz = std::to_string(max_bytes);
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        return false;
+    }
+    if (pid == 0) {
+        close(in_pipe[1]);
+        close(out_pipe[0]);
+        dup2(in_pipe[0], STDIN_FILENO);
+        dup2(out_pipe[1], STDOUT_FILENO);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        close(in_pipe[0]);
+        close(out_pipe[1]);
+        char* const argv[] = {
+            const_cast<char*>("curl"),
+            const_cast<char*>("-sS"),
+            const_cast<char*>("-f"),
+            const_cast<char*>("-X"),
+            const_cast<char*>("POST"),
+            const_cast<char*>("-H"),
+            const_cast<char*>("Content-Type: application/json"),
+            const_cast<char*>("--data-binary"),
+            const_cast<char*>("@-"),
+            const_cast<char*>("--proto"),
+            const_cast<char*>("=https"),
+            const_cast<char*>("--max-time"),
+            const_cast<char*>("15"),
+            const_cast<char*>("--connect-timeout"),
+            const_cast<char*>("8"),
+            const_cast<char*>("--max-filesize"),
+            const_cast<char*>(max_sz.c_str()),
+            const_cast<char*>("--"),
+            const_cast<char*>(url.c_str()),
+            nullptr
+        };
+        execvp("curl", argv);
+        _exit(127);
+    }
+
+    close(in_pipe[0]);
+    close(out_pipe[1]);
+
+    size_t written = 0;
+    while (written < json_body.size()) {
+        ssize_t n = write(in_pipe[1], json_body.data() + written, json_body.size() - written);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        written += size_t(n);
+    }
+    close(in_pipe[1]);
+
+    uint8_t buf[8192];
+    bool overflow = false;
+    while (true) {
+        ssize_t n = read(out_pipe[0], buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            overflow = true;
+            break;
+        }
+        if (n == 0) break;
+        if (out.size() + size_t(n) > max_bytes) {
+            overflow = true;
+            break;
+        }
+        out.insert(out.end(), buf, buf + n);
+    }
+    close(out_pipe[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (overflow || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+inline bool http_post_json_bounded(const MarketUrl& base, const std::string& rel_path,
+                                   const std::string& json_body, size_t max_bytes,
+                                   std::vector<uint8_t>& out) {
+    if (base.is_https) return http_post_json_https_curl(base, rel_path, json_body, max_bytes, out);
+    return http_post_json_loopback(base, rel_path, json_body, max_bytes, 8000, out);
+}
+
 // ------------------------------------------------------------------ Minimal strict JSON parser
 struct JsonVal {
     enum Type { Null, Bool, Int, Str, Arr, Obj } type = Null;
@@ -600,15 +807,35 @@ struct InstallResult {
     std::vector<uint8_t> icon_bytes;
 };
 
+struct LbNetEntry {
+    int rank = 0;
+    std::string tag;
+    int score = 0;
+};
+
+struct LbAsyncResult {
+    bool done = false;
+    bool ok = false;
+    bool is_submit = false;
+    uint64_t epoch = 0;
+    int my_rank = 0;
+    std::vector<LbNetEntry> entries;
+};
+
 class MarketHost {
 public:
-    ~MarketHost() { join_worker(); }
+    ~MarketHost() {
+        join_worker();
+        join_lb_worker();
+    }
 
     bool init(const std::string& url_str, const std::string& dev_pubkey_hex,
               const std::string& scripts_dir, bool sync_mode, bool quiet) {
         enabled_ = false;
         sync_mode_ = sync_mode;
         quiet_ = quiet;
+        ec_lb_reset();
+        ec_lb_set_enabled(0);
         if (url_str.empty()) return false;
         if (!parse_market_base_url(url_str, url_)) {
             std::fprintf(stderr, "warning: invalid --market-url '%s' (requires https:// or loopback http://)\n",
@@ -635,12 +862,48 @@ public:
         }
         ec_market_reset();
         ec_market_set_enabled(1);
+        ec_lb_reset();
+        ec_lb_set_enabled(1);
         enabled_ = true;
         return true;
     }
 
     bool enabled() const { return enabled_; }
     const std::string& install_dir() const { return install_dir_; }
+
+    void on_cart_changed() {
+        std::lock_guard<std::mutex> lk(lb_mtx_);
+        ++lb_epoch_;
+        pending_lb_ = LbAsyncResult{};
+    }
+
+    bool lookup_installed_market_slug(const std::string& slug, int& out_version_code) const {
+        out_version_code = 0;
+        if (!ember::console::lb_is_valid_game_slug(slug.c_str(), slug.size())) return false;
+        if (!install_dir_.empty()) {
+            const fs::path meta_path = fs::path(install_dir_) / ".market_meta.json";
+            std::ifstream in(meta_path, std::ios::binary);
+            if (in) {
+                std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                JsonVal root;
+                if (JsonParser(raw).parse(root) && root.type == JsonVal::Obj) {
+                    if (const JsonVal* rec = root.get(slug)) {
+                        if (rec->type == JsonVal::Obj) {
+                            out_version_code = rec->int_or("version_code", 1);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        for (const FetchedEntry& fe : cached_entries_) {
+            if (fe.kind == 0 && fe.slug == slug) {
+                out_version_code = fe.version_code;
+                return true;
+            }
+        }
+        return false;
+    }
 
     bool take_bootloader_reload() {
         if (!bootloader_reload_pending_) return false;
@@ -699,6 +962,9 @@ public:
                 });
             }
         }
+
+        // 4. Service global leaderboard fetch/submit requests without blocking render loop
+        poll_leaderboard();
     }
 
 private:
@@ -716,8 +982,154 @@ private:
     RefreshResult pending_refresh_;
     InstallResult pending_install_;
 
+    std::mutex lb_mtx_;
+    std::thread lb_worker_;
+    std::atomic<bool> lb_busy_{false};
+    uint64_t lb_epoch_ = 0;
+    LbAsyncResult pending_lb_;
+
     void join_worker() {
         if (worker_.joinable()) worker_.join();
+    }
+
+    void join_lb_worker() {
+        if (lb_worker_.joinable()) lb_worker_.join();
+    }
+
+    static bool parse_lb_entries_json(const JsonVal& root, std::vector<LbNetEntry>& out) {
+        out.clear();
+        const JsonVal* arr = root.get("entries");
+        if (!arr || arr->type != JsonVal::Arr) return false;
+        int idx = 0;
+        for (const JsonVal& item : arr->aval) {
+            if (item.type != JsonVal::Obj) continue;
+            LbNetEntry e;
+            e.rank = item.int_or("rank", idx + 1);
+            e.tag = item.str_or("tag");
+            e.score = item.int_or("score", 0);
+            std::string norm;
+            if (e.rank > 0 &&
+                ember::console::lb_validate_and_normalize_tag(e.tag.c_str(), e.tag.size(), norm) &&
+                ember::console::lb_is_valid_score(int64_t(e.score))) {
+                e.tag = std::move(norm);
+                out.push_back(std::move(e));
+                if (int(out.size()) >= ember::console::kLbMaxEntries) break;
+            }
+            ++idx;
+        }
+        return true;
+    }
+
+    static LbAsyncResult do_lb_work(const MarketUrl& u, int req_type, uint64_t epoch,
+                                    const std::string& slug, const std::string& board,
+                                    const std::string& tag, int score,
+                                    const std::string& sha256, int version_code) {
+        LbAsyncResult res;
+        res.done = true;
+        res.epoch = epoch;
+        res.is_submit = (req_type == ember::console::kLbReqSubmit);
+        if (!ember::console::lb_is_valid_game_slug(slug.c_str(), slug.size()) ||
+            !ember::console::lb_is_valid_board(board.c_str(), board.size())) {
+            return res;
+        }
+        std::vector<uint8_t> body;
+        if (!res.is_submit) {
+            const std::string path = "/leaderboards/" + slug + "?board=" + board + "&limit=20";
+            if (!http_get_bounded(u, path, 65536, body)) return res;
+        } else {
+            std::string norm_tag;
+            if (!ember::console::lb_validate_and_normalize_tag(tag.c_str(), tag.size(), norm_tag) ||
+                !ember::console::lb_is_valid_score(int64_t(score))) {
+                return res;
+            }
+            std::string payload = "{\"tag\":\"" + norm_tag + "\",\"score\":" + std::to_string(score) +
+                                  ",\"board\":\"" + board + "\"";
+            if (sha256.size() == 64) payload += ",\"cart_sha256\":\"" + sha256 + "\"";
+            if (version_code > 0) payload += ",\"version_code\":" + std::to_string(version_code);
+            payload += "}";
+            if (!http_post_json_bounded(u, "/leaderboards/" + slug, payload, 65536, body)) return res;
+        }
+        std::string text(reinterpret_cast<const char*>(body.data()), body.size());
+        JsonVal root;
+        if (!JsonParser(text).parse(root) || root.type != JsonVal::Obj || !root.bool_or("ok", false)) {
+            return res;
+        }
+        parse_lb_entries_json(root, res.entries);
+        if (res.is_submit) {
+            res.my_rank = root.int_or("rank", 0);
+        }
+        res.ok = true;
+        return res;
+    }
+
+    void apply_lb_result(const LbAsyncResult& r) {
+        uint64_t cur_epoch = 0;
+        {
+            std::lock_guard<std::mutex> lk(lb_mtx_);
+            cur_epoch = lb_epoch_;
+        }
+        if (r.epoch != cur_epoch) return;
+        if (!r.ok) {
+            ec_lb_set_status(ember::console::kLbStatusError);
+            return;
+        }
+        ec_lb_clear_entries();
+        for (const LbNetEntry& e : r.entries) {
+            ec_lb_add_entry(e.rank, e.tag.c_str(), e.score);
+        }
+        if (r.is_submit) {
+            ec_lb_set_my_rank(r.my_rank);
+        }
+        ec_lb_set_status(ember::console::kLbStatusReady);
+    }
+
+    void poll_leaderboard() {
+        LbAsyncResult done_res;
+        {
+            std::lock_guard<std::mutex> lk(lb_mtx_);
+            if (pending_lb_.done) {
+                done_res = std::move(pending_lb_);
+                pending_lb_ = LbAsyncResult{};
+            }
+        }
+        if (done_res.done) {
+            if (!lb_busy_.load() && lb_worker_.joinable()) lb_worker_.join();
+            apply_lb_result(done_res);
+        }
+
+        if (lb_busy_.load()) return;
+        if (lb_worker_.joinable()) lb_worker_.join();
+
+        const int req_type = ec_lb_take_request();
+        if (req_type != ember::console::kLbReqFetch && req_type != ember::console::kLbReqSubmit) return;
+
+        const std::string slug(ec_lb_req_slug_ptr(), size_t(ec_lb_req_slug_len()));
+        const std::string board(ec_lb_req_board_ptr(), size_t(ec_lb_req_board_len()));
+        const std::string tag(ec_lb_req_tag_ptr(), size_t(ec_lb_req_tag_len()));
+        const int score = ec_lb_req_score();
+        const std::string sha(ec_lb_req_sha256_ptr(), size_t(ec_lb_req_sha256_len()));
+        const int vc = ec_lb_req_version_code();
+        uint64_t epoch = 0;
+        {
+            std::lock_guard<std::mutex> lk(lb_mtx_);
+            epoch = lb_epoch_;
+        }
+
+        if (sync_mode_) {
+            LbAsyncResult r = do_lb_work(url_, req_type, epoch, slug, board, tag, score, sha, vc);
+            apply_lb_result(r);
+        } else {
+            lb_busy_.store(true);
+            MarketUrl u = url_;
+            lb_worker_ = std::thread([this, u, req_type, epoch, slug, board, tag, score, sha, vc]() {
+                LbAsyncResult r = do_lb_work(u, req_type, epoch, slug, board, tag, score, sha, vc);
+                {
+                    std::lock_guard<std::mutex> lk(lb_mtx_);
+                    pending_lb_ = std::move(r);
+                }
+                lb_busy_.store(false);
+            });
+        }
     }
 
     static RefreshResult do_refresh_work(const MarketUrl& u) {

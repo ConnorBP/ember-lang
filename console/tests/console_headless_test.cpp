@@ -405,7 +405,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[78] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[89] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -416,16 +416,18 @@ static void sec_shapes() {
         "runtime_version", "runtime_draw_version",
         "market_available", "market_state", "market_refresh", "market_count",
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
-        "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress"};
-    std::set<std::string> want(kConsole, kConsole + 78);
+        "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
+        "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank"};
+    std::set<std::string> want(kConsole, kConsole + 89);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 78 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 78 of 2.5, dynamic music kit, bootloader, and cart market");
+    check(cn.size() == 89 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 89 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 78 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 89 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 

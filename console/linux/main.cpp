@@ -259,6 +259,10 @@ struct CartSource {
     bool is_bootloader = false;
     bool from_disk_override = false;
     bool is_official_market = false;
+    bool from_embedded = false;
+    bool from_direct_file = false;
+    std::string market_slug;
+    int market_version_code = 0;
     std::string override_dir;
     std::string override_path;
     std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
@@ -319,6 +323,12 @@ bool find_embedded_cart(const std::string& name, CartSource& out) {
             out.id = cn;
             out.src.assign(sp, size_t(sl));
             out.is_bootloader = (cn == "launcher" || cn == "bootloader");
+            out.from_embedded = true;
+            if (!out.is_bootloader) {
+                const auto hm = ember::console::parse_cart_header_meta(out.src.data(), out.src.size());
+                out.market_slug = cn;
+                out.market_version_code = hm.version_code;
+            }
             return true;
         }
     }
@@ -450,7 +460,7 @@ bool resolve_cart_request(const std::string& req, const std::string& scripts_dir
                           const std::string& market_dir, CartSource& out, bool quiet) {
     if (req.empty()) return resolve_bootloader_cart(scripts_dir, market_dir, out, quiet);
 
-    // Direct .ember file path on disk.
+    // Direct .ember file path on disk (unlinked local draft; never market-synced).
     std::error_code ec;
     fs::path p(req);
     if (fs::is_regular_file(p, ec) && !ec) {
@@ -463,6 +473,7 @@ bool resolve_cart_request(const std::string& req, const std::string& scripts_dir
             std::error_code canon_ec;
             const fs::path abs_p = fs::weakly_canonical(p, canon_ec);
             out.script_path = (!canon_ec ? abs_p : p).string();
+            out.from_direct_file = true;
             return true;
         }
     }
@@ -474,7 +485,26 @@ bool resolve_cart_request(const std::string& req, const std::string& scripts_dir
     return false;
 }
 
-bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet) {
+void sync_cart_market_link(CartSource& cart, const ember::linux_market::MarketHost& market) {
+    if (cart.is_bootloader || cart.from_direct_file) {
+        cart.market_slug.clear();
+        cart.market_version_code = 0;
+        return;
+    }
+    int vc = 0;
+    if (market.lookup_installed_market_slug(cart.id, vc)) {
+        cart.market_slug = cart.id;
+        cart.market_version_code = vc;
+        return;
+    }
+    if (!cart.from_embedded) {
+        cart.market_slug.clear();
+        cart.market_version_code = 0;
+    }
+}
+
+bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,
+                         ember::linux_market::MarketHost* market = nullptr) {
     if (cart.src.size() > size_t(ember::console::kMaxSourceBytes)) {
         std::fprintf(stderr, "error: cart '%s' exceeds max source size (%zu bytes)\n",
                      cart.id.c_str(), cart.src.size());
@@ -493,6 +523,14 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         const auto hm = ember::console::parse_cart_header_meta(cart.src.data(), cart.src.size());
         if (hm.version_code > 0) ec_set_bootloader_version_code(hm.version_code);
     }
+    if (market) market->on_cart_changed();
+    if (!cart.is_bootloader && !cart.market_slug.empty()) {
+        const std::string sha = ember::console::sha256_hex(
+            reinterpret_cast<const uint8_t*>(cart.src.data()), cart.src.size());
+        ec_lb_set_cart(cart.market_slug.c_str(), sha.c_str(), cart.market_version_code);
+    } else {
+        ec_lb_clear_cart();
+    }
     load_cart_saves(saves_dir, cart);
     const int rc = ec_load(len, 1);  // FORCE_COLD
     if (rc != 0) {
@@ -507,14 +545,16 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     return true;
 }
 
-bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet, bool& watchdog_armed) {
+bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet, bool& watchdog_armed,
+                             ember::linux_market::MarketHost* market = nullptr) {
     watchdog_armed = false;
+    if (market) sync_cart_market_link(cart, *market);
     if (cart.is_bootloader && cart.from_disk_override && !cart.override_dir.empty()) {
         const fs::path wd = bootloader_watchdog_path(cart.override_dir);
         std::ofstream wf(wd, std::ios::binary | std::ios::trunc);
         if (wf) wf << "booting\n";
         watchdog_armed = true;
-        if (load_cart_into_core(cart, saves_dir, quiet)) {
+        if (load_cart_into_core(cart, saves_dir, quiet, market)) {
             return true;
         }
         quarantine_bootloader_override(cart.override_dir, cart.override_path, quiet);
@@ -524,9 +564,9 @@ bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, boo
             return false;
         }
         cart = std::move(fallback);
-        return load_cart_into_core(cart, saves_dir, quiet);
+        return load_cart_into_core(cart, saves_dir, quiet, market);
     }
-    return load_cart_into_core(cart, saves_dir, quiet);
+    return load_cart_into_core(cart, saves_dir, quiet, market);
 }
 
 void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed) {
@@ -1052,7 +1092,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 CartSource boot;
                 if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), boot, opt.quiet) && boot.is_bootloader) {
                     synth.clear_voices();
-                    if (load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed)) {
+                    if (load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                         current = std::move(boot);
                     }
                 } else {
@@ -1083,7 +1123,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     CartSource fallback;
                     if (find_embedded_cart("launcher", fallback) || find_embedded_cart("bootloader", fallback)) {
                         synth.clear_voices();
-                        if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet)) {
+                        if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet, &market)) {
                             current = std::move(fallback);
                             ++total_ticks;
                             continue;
@@ -1106,7 +1146,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 CartSource next_boot;
                 if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), next_boot, opt.quiet)) {
                     synth.clear_voices();
-                    if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed)) {
+                    if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                         current = std::move(next_boot);
                     }
                 }
@@ -1128,7 +1168,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                             std::printf("LAUNCH t=%d target=%s idx=%d\n", total_ticks, next.id.c_str(), idx);
                         }
                         synth.clear_voices();
-                        if (load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed)) {
+                        if (load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                             current = std::move(next);
                         }
                     }
@@ -1202,7 +1242,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 watchdog_armed = false;
                 CartSource fallback;
                 if (find_embedded_cart("launcher", fallback) || find_embedded_cart("bootloader", fallback)) {
-                    if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet)) {
+                    if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet, &market)) {
                         current = std::move(fallback);
                         completed_ticks = t + 1;
                         continue;
@@ -1220,7 +1260,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         if (market.take_bootloader_reload()) {
             CartSource next_boot;
             if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), next_boot, opt.quiet)) {
-                if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed)) {
+                if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                     current = std::move(next_boot);
                 }
             }
@@ -1245,7 +1285,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 if (!opt.quiet) {
                     std::printf("LAUNCH t=%d target=%s idx=%d\n", t, next.id.c_str(), idx);
                 }
-                if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed)) return 2;
+                if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
                 current = std::move(next);
             }
         }
@@ -1396,7 +1436,7 @@ int main(int argc, char** argv) {
     }
 
     bool watchdog_armed = false;
-    if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed)) return 2;
+    if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
 
 #ifdef EMBER_LINUX_SDL2
     if (!opt.headless) {

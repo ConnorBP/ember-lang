@@ -1,6 +1,7 @@
 // console_bootloader_test.cpp - unit tests for scoped cart catalog FS, BMP icon decoding,
 // and cart-launch handoff (both C ABI and Ember Pocket natives).
 #include "console_catalog.hpp"
+#include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ed25519_ember.hpp"
@@ -593,7 +594,6 @@ fn tick() { cls(0); runtime_draw_version(4, 4); }
     ec_set_bootloader_mode(0);
 }
 
-
 // Writes the current 160x144 frame as a PPM when EMBER_MKT_SHOT=<dir> is set (visual review aid, never in CI).
 void maybe_dump_frame(const char* name) {
     const char* dir = std::getenv("EMBER_MKT_SHOT");
@@ -868,12 +868,164 @@ void test_market_tile_and_linked_shipped() {
     ec_set_scripts_dir(nullptr);
 }
 
+void test_global_leaderboards() {
+    ec_lb_reset();
+    ec_set_bootloader_mode(0);
+
+    // 1. Pure tag, board, slug, and score validation
+    std::string norm;
+    check(lb_validate_and_normalize_tag("CONNOR", 6, norm) && norm == "CONNOR", "tag CONNOR accepted");
+    check(lb_validate_and_normalize_tag("connor", 6, norm) && norm == "CONNOR", "lowercase connor auto-uppercased");
+    check(lb_validate_and_normalize_tag("P1-ACE", 6, norm) && norm == "P1-ACE", "tag P1-ACE accepted");
+    check(lb_validate_and_normalize_tag("ACE_99", 6, norm) && norm == "ACE_99", "tag ACE_99 accepted");
+    check(lb_validate_and_normalize_tag("123", 3, norm) && norm == "123", "3-char tag accepted");
+    check(lb_validate_and_normalize_tag("12345678", 8, norm) && norm == "12345678", "8-char tag accepted");
+    check(!lb_validate_and_normalize_tag("AB", 2, norm), "2-char tag AB rejected");
+    check(!lb_validate_and_normalize_tag("ABCDEFGHI", 9, norm), "9-char tag ABCDEFGHI rejected");
+    check(!lb_validate_and_normalize_tag("bad!tag", 7, norm), "bad!tag with exclamation rejected");
+    check(!lb_validate_and_normalize_tag("A B", 3, norm), "tag with space rejected");
+    check(!lb_validate_and_normalize_tag("", 0, norm), "empty tag rejected");
+
+    check(lb_is_valid_board("main", 4), "board main valid");
+    check(lb_is_valid_board("hard_mode-1", 11), "board hard_mode-1 valid");
+    check(!lb_is_valid_board("MAIN", 4), "uppercase board rejected");
+    check(!lb_is_valid_board("../etc", 6), "traversal board rejected");
+    check(!lb_is_valid_board("12345678901234567", 17), "17-char board rejected");
+
+    check(lb_is_valid_game_slug("ember_spark", 11), "game slug ember_spark valid");
+    check(!lb_is_valid_game_slug("launcher", 8), "bootloader slug launcher rejected");
+    check(!lb_is_valid_game_slug("bootloader", 10), "bootloader slug bootloader rejected");
+    check(!lb_is_valid_game_slug("../bad", 6), "traversal slug rejected");
+
+    check(lb_is_valid_score(0) && lb_is_valid_score(2000000000LL) && lb_is_valid_score(-2000000000LL),
+          "bounded scores accepted");
+    check(!lb_is_valid_score(2000000001LL) && !lb_is_valid_score(-2000000001LL),
+          "out-of-range scores rejected");
+
+    // 2. Unlinked cart & offline fail-closed in Ember script
+    const std::string lb_probe = R"(
+global g_avail: i64 = -1;
+global g_sub_bad1: i64 = -1;
+global g_sub_bad2: i64 = -1;
+global g_sub_bad3: i64 = -1;
+global g_sub_ok: i64 = -1;
+global g_fetch_ok: i64 = -1;
+global g_status: i64 = -1;
+global g_cnt: i64 = -1;
+global g_r0: i64 = -1;
+global g_s0: i64 = -1;
+global g_c0: i64 = -1;
+global g_my_rank: i64 = -1;
+global g_draw_w: i64 = -1;
+
+@entry
+fn boot() -> i64 {
+    g_avail = lb_available();
+    g_sub_bad1 = lb_submit("AB", 100);
+    g_sub_bad2 = lb_submit("ABCDEFGHI", 100);
+    g_sub_bad3 = lb_submit("bad!tag", 100);
+    g_sub_ok = lb_submit("connor", 9500);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(0);
+    g_avail = lb_available();
+    g_status = lb_status();
+    g_cnt = lb_count();
+    g_r0 = lb_rank(0);
+    g_s0 = lb_score(0);
+    g_c0 = lb_name_char(0, 0);
+    g_my_rank = lb_my_rank();
+    g_draw_w = lb_draw_name(0, 8, 8);
+    if (btnp(4)) {
+        g_fetch_ok = lb_fetch("hard");
+    }
+}
+)";
+
+    // Case A: Offline (enabled=0), even with a linked slug -> lb_available() == 0
+    ec_lb_set_enabled(0);
+    check(ec_lb_set_cart("ember_spark", "", 100) == 1, "ec_lb_set_cart accepts valid game slug");
+    check(load_cart(lb_probe) == 0, "lb probe compiles offline");
+    int64_t v = -1;
+    check(debug::read_global_i64("g_avail", &v) && v == 0, "offline lb_available() == 0");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 0, "offline lb_submit() returns 0");
+    check(ec_lb_take_request() == kLbReqNone, "offline queues zero host requests");
+    check(ec_tick(16) == 0, "offline tick with lb_fetch does not trap");
+    check(ec_lb_take_request() == kLbReqNone, "offline lb_fetch queues zero host requests");
+
+    // Case B: Online (enabled=1), unlinked local draft -> lb_available() == 0
+    ec_lb_set_enabled(1);
+    ec_lb_clear_cart();
+    check(load_cart(lb_probe) == 0, "lb probe compiles as unlinked draft");
+    check(debug::read_global_i64("g_avail", &v) && v == 0, "unlinked draft lb_available() == 0");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 0, "unlinked draft lb_submit() returns 0");
+    check(ec_lb_take_request() == kLbReqNone, "unlinked draft queues zero host requests");
+
+    // Case C: Online + bootloader mode -> lb_available() == 0
+    ec_set_bootloader_mode(1);
+    check(ec_lb_set_cart("ember_spark", "", 100) == 1, "cart slug set");
+    check(ec_lb_available() == 0, "ec_lb_available() == 0 in bootloader mode");
+    ec_set_bootloader_mode(0);
+
+    // Case D: Online + linked market-synced cart -> full submit/fetch roundtrip
+    const std::string sha(64, 'a');
+    check(ec_lb_set_cart("ember_spark", sha.c_str(), 105) == 1, "linked ember_spark cart");
+    check(ec_lb_available() == 1, "ec_lb_available() == 1 for linked market cart");
+    check(load_cart(lb_probe) == 0, "lb probe compiles for linked cart");
+    check(debug::read_global_i64("g_avail", &v) && v == 1, "linked cart lb_available() == 1");
+    check(debug::read_global_i64("g_sub_bad1", &v) && v == 0, "lb_submit('AB') rejected");
+    check(debug::read_global_i64("g_sub_bad2", &v) && v == 0, "lb_submit('ABCDEFGHI') rejected");
+    check(debug::read_global_i64("g_sub_bad3", &v) && v == 0, "lb_submit('bad!tag') rejected");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 1, "lb_submit('connor', 9500) queued");
+
+    check(ec_lb_take_request() == kLbReqSubmit, "host takes pending submit request");
+    check(std::string(ec_lb_req_slug_ptr(), size_t(ec_lb_req_slug_len())) == "ember_spark", "req slug matches");
+    check(std::string(ec_lb_req_board_ptr(), size_t(ec_lb_req_board_len())) == "main", "req board defaults to main");
+    check(std::string(ec_lb_req_tag_ptr(), size_t(ec_lb_req_tag_len())) == "CONNOR", "req tag auto-uppercased");
+    check(ec_lb_req_score() == 9500, "req score matches 9500");
+    check(std::string(ec_lb_req_sha256_ptr(), size_t(ec_lb_req_sha256_len())) == sha, "req sha256 matches");
+    check(ec_lb_req_version_code() == 105, "req version_code matches 105");
+    check(ec_lb_take_request() == kLbReqNone, "taking request drains queue");
+
+    // Host pushes leaderboard response back into core
+    ec_lb_clear_entries();
+    check(ec_lb_add_entry(1, "P1-ACE", 12000) == 0, "host adds entry 0");
+    check(ec_lb_add_entry(2, "CONNOR", 9500) == 1, "host adds entry 1");
+    check(ec_lb_add_entry(3, "bad!", 5000) == -1, "host rejects invalid tag in ec_lb_add_entry");
+    ec_lb_set_my_rank(2);
+    ec_lb_set_status(kLbStatusReady);
+
+    check(ec_tick(16) == 0, "tick reads cached entries and triggers lb_fetch('hard')");
+    check(debug::read_global_i64("g_status", &v) && v == kLbStatusReady, "lb_status() == ready");
+    check(debug::read_global_i64("g_cnt", &v) && v == 2, "lb_count() == 2");
+    check(debug::read_global_i64("g_r0", &v) && v == 1, "lb_rank(0) == 1");
+    check(debug::read_global_i64("g_s0", &v) && v == 12000, "lb_score(0) == 12000");
+    check(debug::read_global_i64("g_c0", &v) && v == 'P', "lb_name_char(0, 0) == 'P'");
+    check(debug::read_global_i64("g_my_rank", &v) && v == 2, "lb_my_rank() == 2");
+    check(debug::read_global_i64("g_draw_w", &v) && v > 0, "lb_draw_name(0, 8, 8) draws pixels");
+    check(debug::read_global_i64("g_fetch_ok", &v) && v == 1, "lb_fetch('hard') queued");
+    check(ec_lb_take_request() == kLbReqFetch, "host takes pending fetch request");
+    check(std::string(ec_lb_req_board_ptr(), size_t(ec_lb_req_board_len())) == "hard", "fetch board is 'hard'");
+
+    // Switching cart clears previous leaderboard state
+    check(ec_lb_set_cart("star_hopper", "", 100) == 1, "switch to star_hopper");
+    check(lb_entry_count() == 0 && lb_get_my_rank() == 0 && lb_get_status() == kLbStatusIdle,
+          "switching cart clears cached leaderboard entries and rank");
+
+    // Clean up
+    ec_lb_reset();
+    ec_lb_set_enabled(0);
+}
+
 }  // namespace
 
 int main() {
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 78, "78 console natives registered");
+    check(debug::console_native_names().size() == 89, "89 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();
@@ -881,6 +1033,7 @@ int main() {
     test_market_crypto_isolation_and_ui();
     test_market_filter_cycling();
     test_market_tile_and_linked_shipped();
+    test_global_leaderboards();
     std::printf("console_bootloader_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
