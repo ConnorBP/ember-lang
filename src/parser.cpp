@@ -137,7 +137,39 @@ struct P {
             }
             break;
         }
+        case Tk::Star: {
+            // Tier 3 GC heap reference type `*T` (8-byte managed pointer to GcHeap object).
+            tds.bump(tk);
+            adv();
+            auto inner = parse_type();
+            t->prim = Prim::I64;
+            t->is_gc_ref = true;
+            t->elem = std::move(inner);
+            break;
+        }
         case Tk::Ident:
+            // Contextual `lambda fn(Args) -> Ret` type syntax (16-byte closure
+            // {slot, env_ptr}). Distinct from `fn(Args) -> Ret` (8-byte fn handle).
+            if (tk.text == "lambda" && peek(1).kind == Tk::Kw_fn) {
+                adv(); // 'lambda'
+                adv(); // 'fn'
+                t->prim = Prim::I64;
+                t->is_lambda = true;
+                t->has_recorded_sig = true;
+                expect(Tk::LParen, "'(' in lambda type");
+                if (!at(Tk::RParen)) {
+                    do {
+                        t->recorded_params.push_back(parse_type());
+                    } while (accept(Tk::Comma));
+                }
+                expect(Tk::RParen, "')'");
+                if (accept(Tk::Arrow)) {
+                    t->recorded_ret = parse_type();
+                } else {
+                    t->recorded_ret = std::make_shared<Type>(type_void());
+                }
+                break;
+            }
             // named struct type (resolved in sema) — prim=Void is the neutral
             // "named type" marker. Sema resolves it: prim=Void stays for
             // by-value structs (in the StructLayoutTable), prim=I64 for opaque
@@ -616,6 +648,16 @@ struct P {
             h->operand = std::move(e);
             return h;
         }
+        if (k==Tk::Star) {
+            // Tier 3 GC reference dereference: `*expr` (rvalue or lvalue).
+            Loc l = loc(peek());
+            adv();
+            ExprPtr e = parse_unary();
+            auto d = std::make_unique<DerefExpr>();
+            d->loc = l;
+            d->operand = std::move(e);
+            return d;
+        }
         // prefix ++/-- desugars to assign
         if (k==Tk::Inc || k==Tk::Dec) {
             adv();
@@ -868,6 +910,41 @@ struct P {
         case Tk::IntLit: { auto e=std::make_unique<IntLit>(); e->loc=loc(t); e->v=t.ivalue; adv(); return e; }
         case Tk::FloatLit: { auto e=std::make_unique<FloatLit>(); e->loc=loc(t); e->v=t.fvalue; e->is_f32=t.f32_suffix; adv(); return e; }
         case Tk::BoolLit: { auto e=std::make_unique<BoolLit>(); e->loc=loc(t); e->v=t.bvalue; adv(); return e; }
+        case Tk::Kw_null: { auto e=std::make_unique<NullLit>(); e->loc=loc(t); adv(); return e; }
+        case Tk::Kw_new: {
+            // Tier 3 script-visible GC heap allocation:
+            //   new Type { field: expr, ... }   (braced struct init)
+            //   new Type(arg0, arg1, ...)       (positional struct / scalar box init)
+            Loc l = loc(t);
+            adv();
+            auto ne = std::make_unique<NewExpr>();
+            ne->loc = l;
+            ne->alloc_ty = parse_type();
+            if (accept(Tk::LBrace)) {
+                ne->is_braced = true;
+                if (!at(Tk::RBrace)) {
+                    do {
+                        if (at(Tk::RBrace)) break;
+                        std::string fname = expect(Tk::Ident, "field name").text;
+                        expect(Tk::Colon, "':'");
+                        ExprPtr fval = parse_expr();
+                        ne->fields.emplace_back(std::move(fname), std::move(fval));
+                    } while (accept(Tk::Comma));
+                }
+                expect(Tk::RBrace, "'}'");
+            } else if (accept(Tk::LParen)) {
+                ne->is_braced = false;
+                if (!at(Tk::RParen)) {
+                    do {
+                        ne->args.push_back(parse_expr());
+                    } while (accept(Tk::Comma));
+                }
+                expect(Tk::RParen, "')'");
+            } else {
+                throw ParseError("expected '{' or '(' after type in 'new' expression", peek().line, peek().col);
+            }
+            return ne;
+        }
         case Tk::StringLit:
         case Tk::RawStringLit: { auto e=std::make_unique<StringLit>(); e->loc=loc(t); e->s=t.text; adv(); return e; }
         // F113: pass the token text by reference (toks is never modified
@@ -1063,6 +1140,7 @@ struct P {
         case Tk::Kw_let: case Tk::Kw_auto: case Tk::Kw_const:
             return parse_let_stmt(t);
         case Tk::Kw_defer: { adv(); auto s=std::make_unique<DeferStmt>(); s->loc=loc(t); s->expr=parse_expr(); expect(Tk::Semicolon,"';'"); return s; }
+        case Tk::Kw_delete: { adv(); auto s=std::make_unique<DeleteStmt>(); s->loc=loc(t); s->expr=parse_expr(); expect(Tk::Semicolon,"';'"); return s; }
         case Tk::Kw_static_assert: {
             auto sa = std::make_unique<StaticAssertStmt>(parse_static_assert());
             return sa;

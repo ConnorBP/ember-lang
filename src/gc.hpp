@@ -205,6 +205,20 @@ public:
     // True iff `p` points at the user bytes of a currently-live GC object.
     bool is_live(const void* p) const;
 
+    // Explicit early release (`delete p;`): zeroes the object's payload
+    // (breaking outgoing references / cycles immediately), sets the 4-byte
+    // deleted flag at `user - 8` to 1 (so JIT/interp derefs of any surviving
+    // alias trap cleanly with NullDeref instead of UAF), removes `p` from the
+    // live set (decrementing live_objects/live_bytes and incrementing
+    // freed_objects immediately), and parks the header as a zombie until
+    // collect() verifies no stack/global/extension root still holds `p`
+    // (then frees it). Safe and idempotent on null, non-GC, or already-deleted
+    // pointers (returns false on double-delete).
+    bool delete_object(void* p);
+
+    // Number of tombstoned (`delete_object`'d) objects awaiting final reclaim.
+    size_t zombie_count() const { return m_zombies.size(); }
+
     // Free ALL objects + clear roots + clear all trace-callback and barrier-
     // observer registrations (without touching any caller user_data). Test
     // teardown / full reset. After this, every previously-issued token is
@@ -223,7 +237,8 @@ private:
         void* user_data;
         GcBarrierObserver fn;
     };
-    std::unordered_set<void*> m_live;  // user-byte pointers
+    std::unordered_set<void*> m_live;     // user-byte pointers (live objects)
+    std::unordered_set<void*> m_zombies;  // explicitly deleted; freed once unrooted
     // Root slot -> registration count (O(1) add/remove; iteration order is
     // irrelevant to marking).
     std::unordered_map<void**, size_t> m_roots;

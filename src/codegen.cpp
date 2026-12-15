@@ -89,6 +89,7 @@ struct AstVisitor {
         if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { opt(es->expr); return; }
         if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { opt(rs->value); return; }
         if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { opt(ds->expr); return; }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { opt(dl->expr); return; }
         if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
             opt(is->cond); block(is->then_b); if (is->has_else) block(is->else_b); return;
         }
@@ -133,6 +134,12 @@ struct AstVisitor {
         if (auto* fx = dynamic_cast<const FieldExpr*>(&x)) { opt(fx->base); return; }
         if (auto* v = dynamic_cast<const ViewExpr*>(&x)) { opt(v->base); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&x)) { for (auto& kv : sl->fields) opt(kv.second); return; }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&x)) {
+            for (auto& kv : ne->fields) opt(kv.second);
+            for (auto& a : ne->args) opt(a);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&x)) { opt(d->operand); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&x)) { for (auto& el : al->elements) opt(el); return; }
     }
 };
@@ -348,6 +355,10 @@ struct CG {
     bool compiling_lambda = false;
     struct CaptureInfo { int32_t offset; const Type* ty; bool by_ref; };
     std::unordered_map<std::string, CaptureInfo> lambda_captures;
+    // Tier 3 GC by-ref shared mutable cells: names of locals/params in THIS
+    // function whose frame slot holds a GC cell pointer (`cell_ptr`, 8 bytes)
+    // instead of the value directly (active only when gc_active()).
+    std::unordered_set<std::string> byref_cell_locals;
     int32_t lambda_env_off = 0;  // frame slot offset of the __env param
     struct PendingNative {
         CompiledNativeBinding binding;
@@ -1190,11 +1201,21 @@ struct CG {
         int32_t off = -next_local_off;
         locals[n] = off;
         local_types[n] = t;
-        // Precise GC: a lambda-typed local/param is 16 bytes {slot, env_ptr};
-        // the env_ptr (second word at off+8) is a GC object pointer when the
-        // env is on the GC heap (use_gc_env). A no-capture lambda's env_ptr is
-        // null (safely ignored by the collector), so recording every lambda\n        // slot's env_ptr word is conservative + correct.
-        if (gc_active() && t && t->is_lambda) add_gc_ptr_slot(off + 8);
+        // Precise GC: record every GC-pointer byte offset inside this local
+        // (`*T`, `lambda` env_ptr, and recursively through structs/arrays) and
+        // zero-initialize each slot so an early collect never sees stale stack
+        // bytes. Uses only rax (preserves all incoming argument registers).
+        if (gc_active() && t) {
+            std::vector<int32_t> gc_offs;
+            collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
+            if (!gc_offs.empty()) {
+                mov_imm64(Reg::rax, 0);
+                for (int32_t go : gc_offs) {
+                    add_gc_ptr_slot(go);
+                    e.store_reg_mem(Reg::rbp, go, Reg::rax);
+                }
+            }
+        }
         return off;
     }
 
@@ -1215,6 +1236,7 @@ struct CG {
         if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { prescan_expr(*es->expr); return; }
         if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) prescan_expr(*rs->value); return; }
         if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { prescan_expr(*ds->expr); return; }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { makes_calls = true; max_args = std::max(max_args, 1); if (dl->expr) prescan_expr(*dl->expr); return; }
         if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
             walk_if(*is, [&](const Expr& e){ prescan_expr(e); }, [&](const Block& b){ prescan_block(b); });
             return;
@@ -1272,6 +1294,14 @@ struct CG {
         if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { prescan_expr(*c->operand); return; }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { prescan_expr(*t->cond); prescan_expr(*t->then_e); prescan_expr(*t->else_e); return; }
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { prescan_expr(*a->value); if (a->target) prescan_expr(*a->target); return; }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+            makes_calls = true;
+            max_args = std::max(max_args, 2);
+            for (auto& kv : ne->fields) if (kv.second) prescan_expr(*kv.second);
+            for (auto& a : ne->args) if (a) prescan_expr(*a);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) { if (d->operand) prescan_expr(*d->operand); return; }
     }
 
     // Pre-count the total frame bytes needed for compiler-hidden struct temp
@@ -1342,6 +1372,10 @@ struct CG {
             if (ys->value) count_struct_temps_expr(*ys->value, total);
             return;
         }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+            if (dl->expr) count_struct_temps_expr(*dl->expr, total);
+            return;
+        }
     }
     bool is_registered_struct_ty(const Type* t) const {
         return is_struct_value_type(t, ctx.structs);
@@ -1372,6 +1406,16 @@ struct CG {
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
         if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+            total += 8;  // 8-byte rooted GC slot for the newly allocated object
+            for (auto& kv : ne->fields) if (kv.second) count_struct_temps_expr(*kv.second, total);
+            for (auto& a : ne->args) if (a) count_struct_temps_expr(*a, total);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+            if (d->operand) count_struct_temps_expr(*d->operand, total);
+            return;
+        }
         // #20: a LambdaExpr allocs a __envtmp$N frame temp of env_size bytes
         // (rounded up to 8). Count it so the frame is sized to hold the env.
         // GC path (use_gc_env): the env itself lives on the GC heap; the frame
@@ -1411,6 +1455,7 @@ struct CG {
         if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_arr_temps_expr(*es->expr, total); return; }
         if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) count_arr_temps_expr(*rs->value, total); return; }
         if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_arr_temps_expr(*ds->expr, total); return; }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { if (dl->expr) count_arr_temps_expr(*dl->expr, total); return; }
         if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
             walk_if(*is, [&](const Expr& e){ count_arr_temps_expr(e, total); }, [&](const Block& b){ count_arr_temps_block(b, total); });
             return;
@@ -1667,7 +1712,7 @@ struct CG {
     // integer / bool / fn handle (8-byte slot). Never a two-word lambda or
     // slice, an aggregate, or a float (xmm convention).
     static bool pinnable_type(const Type* t) {
-        if (!t || t->is_slice || t->is_lambda || t->array_len > 0 || !t->struct_name.empty()) return false;
+        if (!t || t->is_slice || t->is_lambda || t->is_gc_ref || t->array_len > 0 || !t->struct_name.empty()) return false;
         return t->is_int() || t->is_bool() || t->is_fn_handle;
     }
     std::optional<std::string> find_pin_candidate(const Block& loop_body) {
@@ -1899,6 +1944,81 @@ struct CG {
         pending_natives.push_back(std::move(pending));
         aligned_call_reg(Reg::rax);
         e.add_reg_imm32(Reg::rsp, bf);
+    }
+
+    // Tier 3 GC: check that a GC heap pointer in `ptr_reg` is non-null AND not
+    // explicitly deleted (`*(uint32_t*)(ptr - 8) == 0`). Preserves `ptr_reg`;
+    // clobbers r10 only.
+    void emit_gc_deref_check(Reg ptr_reg) {
+        Label non_null = e.alloc_label();
+        Label live_ok = e.alloc_label();
+        e.cmp_reg_imm32(ptr_reg, 0);
+        e.jcc(Cond::ne, non_null);
+        emit_trap(int(TrapReason::NullDeref), "null pointer dereference");
+        e.bind(non_null);
+        const bool is_rax = (ptr_reg == Reg::rax);
+        if (is_rax) e.mov_reg_reg(Reg::r10, Reg::rax);
+        e.load_elem_to_rax(is_rax ? Reg::r10 : ptr_reg, -8, 4, false);
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, live_ok);
+        emit_trap(int(TrapReason::NullDeref), "use-after-free: access to deleted heap object");
+        e.bind(live_ok);
+        if (is_rax) e.mov_reg_reg(Reg::rax, Reg::r10);
+    }
+
+    // Tier 3 GC: allocate `size` bytes on the GcHeap with exact `ref_offs`.
+    void emit_gc_alloc_obj(int64_t size, const std::vector<uint32_t>& ref_offs) {
+        bool fits_mask = true;
+        uint64_t mask = 0;
+        for (uint32_t off : ref_offs) {
+            if ((off & 7u) != 0 || (off / 8u) >= 64u) { fits_mask = false; break; }
+            mask |= (1ull << (off / 8u));
+        }
+        if (fits_mask) {
+            const NativeSig* sig = native_named("__ember_gc_alloc_obj");
+            if (sig && sig->fn_ptr) {
+                const int32_t af = call_frame(32);
+                e.sub_reg_imm32(Reg::rsp, af);
+                mov_imm64(Reg::rcx, size);
+                mov_imm64(Reg::rdx, int64_t(mask));
+                emit_counted_named_native(sig->fn_ptr, "__ember_gc_alloc_obj", "gc object alloc");
+                e.add_reg_imm32(Reg::rsp, af);
+                return;
+            }
+        } else {
+            const NativeSig* sb = native_named("__ember_gc_ref_begin");
+            const NativeSig* sa = native_named("__ember_gc_ref_add");
+            const NativeSig* ss = native_named("__ember_gc_alloc_staged");
+            if (sb && sb->fn_ptr && sa && sa->fn_ptr && ss && ss->fn_ptr) {
+                const int32_t af = call_frame(32);
+                e.sub_reg_imm32(Reg::rsp, af);
+                emit_counted_named_native(sb->fn_ptr, "__ember_gc_ref_begin", "gc ref begin");
+                for (uint32_t off : ref_offs) {
+                    mov_imm64(Reg::rcx, int64_t(off));
+                    emit_counted_named_native(sa->fn_ptr, "__ember_gc_ref_add", "gc ref add");
+                }
+                mov_imm64(Reg::rcx, size);
+                emit_counted_named_native(ss->fn_ptr, "__ember_gc_alloc_staged", "gc staged alloc");
+                e.add_reg_imm32(Reg::rsp, af);
+                return;
+            }
+        }
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "gc object allocation requires the gc extension to be registered");
+    }
+
+    // Tier 3 GC: call `__ember_gc_delete_obj(ptr)` with ptr in rcx.
+    void emit_gc_delete_obj() {
+        const NativeSig* sig = native_named("__ember_gc_delete_obj");
+        if (sig && sig->fn_ptr) {
+            const int32_t af = call_frame(32);
+            e.sub_reg_imm32(Reg::rsp, af);
+            emit_counted_named_native(sig->fn_ptr, "__ember_gc_delete_obj", "gc object delete");
+            e.add_reg_imm32(Reg::rsp, af);
+        } else {
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "gc delete requires the gc extension to be registered");
+        }
     }
 
     void emit_gc_frame_record_prologue() {
@@ -2146,7 +2266,10 @@ struct CG {
         std::unordered_map<std::string, int32_t> locals_at_decl;
         std::unordered_map<std::string, const Type*> types_at_decl;
     };
-    struct CleanupScope { std::vector<size_t> reached_sites; };
+    struct CleanupScope {
+        std::vector<size_t> reached_sites;
+        std::vector<int32_t> gc_slots;
+    };
     std::vector<DeferSite> defer_sites;
     std::unordered_map<const DeferStmt*, size_t> defer_site_indices;
     std::vector<CleanupScope> cleanup_scopes;
@@ -2178,6 +2301,11 @@ struct CG {
         const auto& reached = cleanup_scopes[index].reached_sites;
         for (auto it = reached.rbegin(); it != reached.rend(); ++it)
             emit_defer_site(*it);
+        if (gc_active() && !cleanup_scopes[index].gc_slots.empty()) {
+            mov_imm64(Reg::rax, 0);
+            for (int32_t off : cleanup_scopes[index].gc_slots)
+                e.store_reg_mem(Reg::rbp, off, Reg::rax);
+        }
     }
     void emit_cleanups_to(size_t retained_depth) {
         for (size_t n = cleanup_scopes.size(); n > retained_depth; --n)
@@ -2594,8 +2722,11 @@ struct CG {
     // emit_place would materialize into a temp, dropping the store.
     static bool store_target_addressable(const Expr& ex) {
         if (dynamic_cast<const Ident*>(&ex)) return true;
-        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex))
+        if (dynamic_cast<const DerefExpr*>(&ex)) return true;
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) return true;
             return fl->base && store_target_addressable(*fl->base);
+        }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
             if (!ix->base) return false;
             if (ix->base->ty && ix->base->ty->is_slice) return true;
@@ -2609,6 +2740,7 @@ struct CG {
             if (is_capture_name(id->name)) return false;
             auto it = locals.find(id->name);
             if (it != locals.end()) {
+                if (gc_active() && byref_cell_locals.count(id->name)) return false;
                 auto tt = local_types.find(id->name);
                 p = Place{}; p.kind = Place::Rbp; p.disp = it->second;
                 p.ty = tt != local_types.end() ? tt->second : ex.ty;
@@ -2621,6 +2753,7 @@ struct CG {
             return true;
         }
         if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) return false;
             Place bp;
             if (!static_place(*fl->base, bp)) return false;
             return apply_field(bp, fl->field, p);
@@ -2684,8 +2817,33 @@ struct CG {
     }
     bool emit_place_impl(const Expr& ex, Place& p) {
         if (static_place(ex, p)) return true;
+        if (auto* id = dynamic_cast<const Ident*>(&ex)) {
+            if (gc_active() && byref_cell_locals.count(id->name)) {
+                auto it = locals.find(id->name);
+                if (it != locals.end()) {
+                    e.load_reg_mem(Reg::r11, Reg::rbp, it->second);
+                    p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = local_types[id->name];
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+            eval(*d->operand);
+            emit_gc_deref_check(Reg::rax);
+            e.mov_reg_reg(Reg::r11, Reg::rax);
+            p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = d->ty;
+            return true;
+        }
         if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
             Place bp;
+            if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
+                eval(*fl->base);
+                emit_gc_deref_check(Reg::rax);
+                e.mov_reg_reg(Reg::r11, Reg::rax);
+                bp = Place{}; bp.kind = Place::R11; bp.disp = 0; bp.ty = fl->base->ty->elem.get();
+                return apply_field(bp, fl->field, p);
+            }
             if (auto* call = dynamic_cast<const CallExpr*>(fl->base.get())) {
                 // `f(..).field`: give the struct result a real home first.
                 if (!is_registered_struct_ty(call->ty)) return false;
@@ -3123,6 +3281,88 @@ void CG::eval(const Expr& ex) {
         mov_imm64(Reg::rax, lit->v);
         return;
     }
+    if (dynamic_cast<const NullLit*>(&ex)) { mov_imm64(Reg::rax, 0); return; }
+    if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+        Place p;
+        if (emit_place(*d, p)) { load_place_value(p); return; }
+        cg_fail("cannot dereference expression");
+    }
+    if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+        const Type* aty = ne->alloc_ty.get();
+        int32_t obj_size = value_bytes(aty, ctx.structs);
+        if (obj_size < 1) obj_size = 8;
+        std::vector<int32_t> raw_offs;
+        collect_gc_ref_offsets(aty, 0, ctx.structs, raw_offs);
+        std::vector<uint32_t> ref_offs;
+        ref_offs.reserve(raw_offs.size());
+        for (int32_t o : raw_offs) if (o >= 0) ref_offs.push_back(uint32_t(o));
+
+        // Reserve a rooted GC slot BEFORE allocating so the object (and all
+        // already-stored fields) stay rooted if a nested `new` triggers collect.
+        std::string slot_name = "__newobj$" + std::to_string(temp_counter++);
+        int32_t obj_off = alloc_local(slot_name, &type_i64());
+        add_gc_ptr_slot(obj_off);
+        mov_imm64(Reg::rax, 0);
+        e.store_reg_mem(Reg::rbp, obj_off, Reg::rax);
+
+        emit_gc_alloc_obj(int64_t(obj_size), ref_offs);
+        e.store_reg_mem(Reg::rbp, obj_off, Reg::rax);
+
+        auto store_field_into_obj = [&](const Expr& val, const Type* ft, int32_t foff) {
+            if (is_aggregate_ty(ft)) {
+                int32_t tmp = materialize_aggregate(val, ft);
+                e.load_reg_mem(Reg::r11, Reg::rbp, obj_off);
+                copy_bytes(Reg::r11, foff, Reg::rbp, tmp, value_bytes(ft, ctx.structs));
+                release_temp(tmp);
+                return;
+            }
+            eval(val);
+            e.load_reg_mem(Reg::r11, Reg::rbp, obj_off);
+            if (ft && (ft->is_slice || ft->is_lambda)) {
+                e.store_reg_mem(Reg::r11, foff, Reg::rax);
+                e.store_reg_mem(Reg::r11, foff + 8, Reg::rdx);
+                if (ft->is_lambda) {
+                    e.mov_reg_reg(Reg::rcx, Reg::r11);
+                    e.mov_reg_reg(Reg::rax, Reg::rdx);
+                    emit_gc_write_barrier_call();
+                }
+            } else if (ft && ft->prim == Prim::F64) {
+                e.movsd_mem_xmm(Reg::r11, foff, Xmm::xmm0);
+            } else if (ft && ft->prim == Prim::F32) {
+                e.movss_mem_xmm(Reg::r11, foff, Xmm::xmm0);
+            } else {
+                const int32_t w = value_bytes(ft, ctx.structs);
+                normalize_rax(ft);
+                e.store_rax_elem(Reg::r11, foff, w);
+                if (ft && ft->is_gc_ref) {
+                    e.mov_reg_reg(Reg::rcx, Reg::r11);
+                    emit_gc_write_barrier_call();
+                }
+            }
+        };
+
+        if (is_registered_struct_ty(aty)) {
+            const StructLayout& layout = ctx.structs->at(aty->struct_name);
+            if (ne->is_braced) {
+                for (const auto& kv : ne->fields) {
+                    auto fit = layout.fields.find(kv.first);
+                    if (fit != layout.fields.end() && kv.second)
+                        store_field_into_obj(*kv.second, fit->second.ty, fit->second.offset);
+                }
+            } else if (!ne->args.empty()) {
+                for (size_t idx = 0; idx < ne->args.size() && idx < layout.field_names.size(); ++idx) {
+                    const auto& fld = layout.fields.at(layout.field_names[idx]);
+                    if (ne->args[idx]) store_field_into_obj(*ne->args[idx], fld.ty, fld.offset);
+                }
+            }
+        } else if (!ne->args.empty() && ne->args[0]) {
+            store_field_into_obj(*ne->args[0], aty, 0);
+        }
+        e.load_reg_mem(Reg::rax, Reg::rbp, obj_off);
+        mov_imm64(Reg::r11, 0);
+        e.store_reg_mem(Reg::rbp, obj_off, Reg::r11);
+        return;
+    }
     // #20 lambda expression: materialize the env (a frame temp holding the
     // captured values copied from the enclosing scope) + emit the 16-byte
     // lambda value {slot, env_ptr} as rax=slot, rdx=env_ptr (the slice ABI).
@@ -3146,25 +3386,23 @@ void CG::eval(const Expr& ex) {
             envptr_off = alloc_local(name, &type_i64());
             // Precise GC: envptr_off holds the heap env pointer (a GC object\n            // pointer) for this lambda's whole frame lifetime. Record it so the\n            // collector marks it as a root while the frame is live.
             add_gc_ptr_slot(envptr_off);
-            // Call __ember_gc_alloc_env(env_size) -> rax = heap env ptr.
-            // Win64: arg 0 in rcx, 32 bytes shadow space (keeps rsp%16==0).
-            // The depth check inside emit_counted_named_native clobbers eax
-            // but NOT rcx, so loading env_size into rcx first is safe.
-            const NativeSig* gsig = native_named("__ember_gc_alloc_env");
-            if (gsig && gsig->fn_ptr) {
-                const int32_t af = call_frame(32);
-                e.sub_reg_imm32(Reg::rsp, af);                 // shadow space (parity-aware)
-                mov_imm64(Reg::rcx, int64_t(le->env_size));  // arg 0 = env size
-                emit_counted_named_native(gsig->fn_ptr, "__ember_gc_alloc_env",
-                                          "gc lambda env alloc");
-                e.add_reg_imm32(Reg::rsp, af);                 // reclaim shadow space
+            mov_imm64(Reg::rax, 0);
+            e.store_reg_mem(Reg::rbp, envptr_off, Reg::rax);
+            if (!le->env_ref_offsets.empty()) {
+                emit_gc_alloc_obj(int64_t(le->env_size), le->env_ref_offsets);
             } else {
-                // No binding registered (the host did not call
-                // ext_gc::register_natives) -> trap loudly. A silent zero would
-                // miscompile (the lambda's env_ptr would be null + captures
-                // lost). This is a host-setup error, not a script error.
-                emit_trap(int(TrapReason::IllegalInstruction),
-                          "gc env alloc requires the gc extension to be registered");
+                const NativeSig* gsig = native_named("__ember_gc_alloc_env");
+                if (gsig && gsig->fn_ptr) {
+                    const int32_t af = call_frame(32);
+                    e.sub_reg_imm32(Reg::rsp, af);
+                    mov_imm64(Reg::rcx, int64_t(le->env_size));
+                    emit_counted_named_native(gsig->fn_ptr, "__ember_gc_alloc_env",
+                                              "gc lambda env alloc");
+                    e.add_reg_imm32(Reg::rsp, af);
+                } else {
+                    emit_trap(int(TrapReason::IllegalInstruction),
+                              "gc env alloc requires the gc extension to be registered");
+                }
             }
             // rax = heap env ptr. Spill it to the frame slot immediately (any
             // further capture load clobbers volatile regs).
@@ -3207,11 +3445,12 @@ void CG::eval(const Expr& ex) {
                         // pointer is always an i64); a by-ref float capture is
                         // degraded to by-value here too (the inner reads the
                         // float value, not a pointer).
-                        bool store_ptr = inner_by_ref && outer_by_ref && !(ct && ct->is_float());
+                        bool store_ptr = inner_by_ref && outer_by_ref;
                         if (store_ptr) {
                             // load the pointer from [rax + cap_env_off] -> rax
                             e.load_reg_mem(Reg::rax, Reg::rax, cap_env_off);
                             e.store_rax_elem(Reg::rcx, coff, 8);
+                            emit_gc_write_barrier_call();
                         } else if (outer_by_ref) {
                             // load ptr from [rax + cap_env_off], then value at [ptr]
                             e.load_reg_mem(Reg::rax, Reg::rax, cap_env_off);
@@ -3256,28 +3495,40 @@ void CG::eval(const Expr& ex) {
                 // visible + body writes mutate the original. The pointer is an
                 // i64 regardless of the capture's scalar type.
                 const bool by_ref = i < le->capture_by_ref.size() && le->capture_by_ref[i];
+                const bool is_cell = gc_active() && byref_cell_locals.count(cname) > 0;
                 if (by_ref) {
                     e.load_reg_mem(Reg::rcx, Reg::rbp, envptr_off);
-                    // lea rax, [rbp + cit->second]  (cit->second is negative)
-                    e.mov_reg_reg(Reg::rax, Reg::rbp);
-                    e.add_reg_imm32(Reg::rax, cit->second);
+                    if (is_cell) {
+                        // GC shared mutable cell: copy the heap cell_ptr directly!
+                        e.load_reg_mem(Reg::rax, Reg::rbp, cit->second);
+                    } else {
+                        e.mov_reg_reg(Reg::rax, Reg::rbp);
+                        e.add_reg_imm32(Reg::rax, cit->second);
+                    }
                     e.store_rax_elem(Reg::rcx, coff, 8);
+                    if (is_cell) emit_gc_write_barrier_call();
                 } else if (ct && ct->is_float()) {
-                    if (ct->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, cit->second);
-                    else e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, cit->second);
+                    if (is_cell) {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, cit->second);
+                        if (ct->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rax, 0);
+                        else e.movss_xmm_mem(Xmm::xmm0, Reg::rax, 0);
+                    } else {
+                        if (ct->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, cit->second);
+                        else e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, cit->second);
+                    }
                     e.load_reg_mem(Reg::rcx, Reg::rbp, envptr_off);
                     if (ct->prim == Prim::F64) e.movsd_mem_xmm(Reg::rcx, coff, Xmm::xmm0);
                     else { e.movss_mem_xmm(Reg::rcx, coff, Xmm::xmm0); }
                 } else {
-                    e.load_reg_mem(Reg::rax, Reg::rbp, cit->second);
+                    if (is_cell) {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, cit->second);
+                        e.load_reg_mem(Reg::rax, Reg::rax, 0);
+                    } else {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, cit->second);
+                    }
                     normalize_rax(ct);
                     e.load_reg_mem(Reg::rcx, Reg::rbp, envptr_off);
                     e.store_rax_elem(Reg::rcx, coff, 8);
-                    // c1 write barrier: the env (a GC-managed object, in rcx)
-                    // now references the captured value (in rax). For a scalar
-                    // capture the barrier no-ops (rax is not a live GC object);
-                    // for a future GC-object capture it records the edge. No-op
-                    // + zero-cost when GC is disabled (gc_active() false).
                     emit_gc_write_barrier_call();
                 }
             }
@@ -3486,6 +3737,13 @@ void CG::eval(const Expr& ex) {
         auto it = locals.find(id->name);
         if (it != locals.end()) {
             const Type* t = local_types[id->name];
+            if (gc_active() && byref_cell_locals.count(id->name)) {
+                e.load_reg_mem(Reg::rax, Reg::rbp, it->second);
+                if (t->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rax, 0);
+                else if (t->is_float()) e.movss_xmm_mem(Xmm::xmm0, Reg::rax, 0);
+                else { e.load_reg_mem(Reg::rax, Reg::rax, 0); normalize_rax(t); }
+                return;
+            }
             if (t->is_slice || t->is_lambda) {
                 // slice/lambda ABI: rax=word0 ([off]), rdx=word1 ([off+8]) -
                 // the two-register convention CallExpr/LetStmt/AssignExpr share.
@@ -4073,7 +4331,24 @@ void CG::eval(const Expr& ex) {
                 auto it = locals.find(id->name);
                 if (it != locals.end()) {
                     const Type* t = local_types[id->name];
-                    if (t->is_slice || t->is_lambda) {
+                    if (gc_active() && byref_cell_locals.count(id->name)) {
+                        e.load_reg_mem(Reg::r9, Reg::rbp, it->second);
+                        if (t->prim == Prim::F64) e.movsd_mem_xmm(Reg::r9, 0, Xmm::xmm0);
+                        else if (t->is_float()) e.movss_mem_xmm(Reg::r9, 0, Xmm::xmm0);
+                        else {
+                            normalize_rax(t);
+                            e.store_rax_elem(Reg::r9, 0, 8);
+                            if (t->is_gc_ref) {
+                                e.sub_reg_imm32(Reg::rsp, 16);
+                                e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+                                e.mov_reg_reg(Reg::rcx, Reg::r9);
+                                emit_gc_write_barrier_call();
+                                e.load_reg_mem(Reg::rax, Reg::rsp, 0);
+                                e.add_reg_imm32(Reg::rsp, 16);
+                            }
+                        }
+                        stored = true;
+                    } else if (t->is_slice || t->is_lambda) {
                         e.store_reg_mem(Reg::rbp, it->second, Reg::rax);
                         e.store_reg_mem(Reg::rbp, it->second + 8, Reg::rdx);
                     } else if (t->is_float()) store_xmm0_to_rbp(*this, it->second, t);
@@ -4111,6 +4386,18 @@ void CG::eval(const Expr& ex) {
                 else { e.load_reg_mem(Reg::rax, Reg::rsp, 0); if (two) e.load_reg_mem(Reg::rdx, Reg::rsp, 8); }
                 e.add_reg_imm32(Reg::rsp, 16);
                 store_place_value(p);
+                // Tier 3 GC write barrier when storing a GC ref / lambda into a heap object.
+                if (gc_active() && p.kind == Place::R11 && tt && (tt->is_gc_ref || tt->is_lambda)) {
+                    e.sub_reg_imm32(Reg::rsp, 16);
+                    e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+                    if (tt->is_lambda) e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
+                    e.mov_reg_reg(Reg::rcx, Reg::r11);
+                    if (tt->is_lambda) e.mov_reg_reg(Reg::rax, Reg::rdx);
+                    emit_gc_write_barrier_call();
+                    e.load_reg_mem(Reg::rax, Reg::rsp, 0);
+                    if (tt->is_lambda) e.load_reg_mem(Reg::rdx, Reg::rsp, 8);
+                    e.add_reg_imm32(Reg::rsp, 16);
+                }
             }
         }
         if (a->postfix) {
@@ -4388,6 +4675,7 @@ void CG::exec_block(const Block& b) {
     // one runtime cleanup scope exactly with this lexical Block.
     auto saved_locals = locals;
     auto saved_types = local_types;
+    auto saved_byref_cells = byref_cell_locals;
     CleanupScope scope;
     for (auto& s : b.stmts) {
         if (auto* ds = dynamic_cast<const DeferStmt*>(s.get())) {
@@ -4408,6 +4696,7 @@ void CG::exec_block(const Block& b) {
     cleanup_scopes.pop_back();
     locals = std::move(saved_locals);
     local_types = std::move(saved_types);
+    byref_cell_locals = std::move(saved_byref_cells);
 }
 
 void CG::exec_stmt(const Stmt& s) {
@@ -4417,12 +4706,45 @@ void CG::exec_stmt(const Stmt& s) {
     // before any dispatch so the tree-walker emits nothing for it.
     if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
     if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+        if (ls->is_byref_cell && gc_active()) {
+            const Type* t = ls->init ? ls->init->ty : ls->ty.get();
+            std::vector<uint32_t> cell_refs;
+            if (t && t->is_gc_ref) cell_refs.push_back(0);
+            int32_t off = alloc_local("__cell$" + std::to_string(temp_counter++), &type_i64());
+            add_gc_ptr_slot(off);
+            mov_imm64(Reg::rax, 0);
+            e.store_reg_mem(Reg::rbp, off, Reg::rax);
+            emit_gc_alloc_obj(8, cell_refs);
+            e.store_reg_mem(Reg::rbp, off, Reg::rax);
+            if (ls->init) {
+                eval(*ls->init);
+                e.load_reg_mem(Reg::r11, Reg::rbp, off);
+                if (t && t->prim == Prim::F64) e.movsd_mem_xmm(Reg::r11, 0, Xmm::xmm0);
+                else if (t && t->is_float()) e.movss_mem_xmm(Reg::r11, 0, Xmm::xmm0);
+                else {
+                    normalize_rax(t);
+                    e.store_rax_elem(Reg::r11, 0, 8);
+                    if (t && t->is_gc_ref) {
+                        e.mov_reg_reg(Reg::rcx, Reg::r11);
+                        emit_gc_write_barrier_call();
+                    }
+                }
+            }
+            locals[ls->name] = off;
+            local_types[ls->name] = t;
+            byref_cell_locals.insert(ls->name);
+            if (!cleanup_scopes.empty())
+                cleanup_scopes.back().gc_slots.push_back(off);
+            return;
+        }
         if (!ls->init) {
             // no initializer (parser only allows this for explicitly-typed
             // let/const): alloc the frame slot(s) and zero-fill them - e.g. a
             // fixed array later populated via indexed assignment.
             const Type* t = ls->ty.get();
             int32_t off = alloc_local(ls->name, t);
+            if (gc_active() && !cleanup_scopes.empty())
+                collect_gc_ref_offsets(t, off, ctx.structs, cleanup_scopes.back().gc_slots);
             int32_t remaining = local_width_bytes(t, ctx.structs);
             int32_t cur = off;
             mov_imm64(Reg::rax, 0);
@@ -4441,6 +4763,8 @@ void CG::exec_stmt(const Stmt& s) {
         auto bind_name = [&](int32_t off, const Type* t) {
             locals[ls->name] = off;
             local_types[ls->name] = t;
+            if (gc_active() && !cleanup_scopes.empty())
+                collect_gc_ref_offsets(t, off, ctx.structs, cleanup_scopes.back().gc_slots);
         };
         auto anon_slot = [&](const Type* t) {
             return alloc_local("__let$" + std::to_string(temp_counter++), t);
@@ -4526,6 +4850,28 @@ void CG::exec_stmt(const Stmt& s) {
             mov_imm64(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
         }
+        return;
+    }
+    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+        eval(*dl->expr);
+        e.sub_reg_imm32(Reg::rsp, 16);
+        e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+        if (store_target_addressable(*dl->expr)) {
+            if (auto* id = dynamic_cast<const Ident*>(dl->expr.get());
+                id && locals.count(id->name) && !(gc_active() && byref_cell_locals.count(id->name))) {
+                mov_imm64(Reg::rax, 0);
+                store_rax_to_rbp(*this, locals[id->name]);
+            } else {
+                Place p;
+                if (emit_place(*dl->expr, p)) {
+                    mov_imm64(Reg::rax, 0);
+                    store_place_value(p);
+                }
+            }
+        }
+        e.load_reg_mem(Reg::rcx, Reg::rsp, 0);
+        e.add_reg_imm32(Reg::rsp, 16);
+        emit_gc_delete_obj();
         return;
     }
     if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
@@ -6026,6 +6372,25 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             spill_word(param_word, off, nullptr);
         }
         param_word += wcount;
+    }
+    // Tier 3 GC by-ref shared mutable cells for parameters captured by `&`:
+    // now that all incoming arg registers are safely spilled to frame slots,
+    // box any `is_byref_cell` parameter into an 8-byte GC cell and replace its
+    // frame slot with the rooted `cell_ptr`.
+    if (cg.gc_active()) {
+        for (size_t i = 0; i < f.params.size(); ++i) {
+            if (!f.params[i].is_byref_cell) continue;
+            const Type* pt = f.params[i].ty.get();
+            int32_t off = cg.locals[f.params[i].name];
+            std::vector<uint32_t> cell_refs;
+            if (pt && pt->is_gc_ref) cell_refs.push_back(0);
+            cg.emit_gc_alloc_obj(8, cell_refs);  // rax = cell_ptr
+            cg.e.load_reg_mem(Reg::rcx, Reg::rbp, off);  // rcx = initial value bits
+            cg.e.store_reg_mem(Reg::rax, 0, Reg::rcx);   // [cell_ptr + 0] = initial value
+            cg.e.store_reg_mem(Reg::rbp, off, Reg::rax); // frame slot = cell_ptr
+            cg.add_gc_ptr_slot(off);
+            cg.byref_cell_locals.insert(f.params[i].name);
+        }
     }
 
     // Reserve one activation flag per textual site. Each owning Block resets

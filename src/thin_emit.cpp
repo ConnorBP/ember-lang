@@ -1115,6 +1115,13 @@ struct EmitCtx {
     }
     void emit_gc_frame_record_prologue() {
         if (!gc_active() || thf.frame.gc_rec_off == 0 || !gc_map) return;
+        // Zero all mapped GC pointer slots BEFORE linking the record so an
+        // early collect never observes stale stack bytes. Uses rax only
+        // (preserves all incoming Win64 & SysV argument registers).
+        if (!gc_map->offs.empty()) {
+            mov_imm64(Reg::rax, 0);
+            for (int32_t off : gc_map->offs) e.store_reg_mem(Reg::rbp, off, Reg::rax);
+        }
         emit_load_gc_head(Reg::rax);
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_off, Reg::rax);          // prev = head
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_base_off, Reg::rbp);     // frame_base = rbp
@@ -1246,6 +1253,7 @@ struct EmitCtx {
         case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
         case ThinOp::DepthCheck: case ThinOp::BudgetCheck: case ThinOp::CallTargetGuard:
         case ThinOp::TryCatch: case ThinOp::CatchCleanup: case ThinOp::CatchEntry: case ThinOp::Throw:
+        case ThinOp::GcDerefCheck:
             return false;
         default:
             return true;
@@ -1610,7 +1618,7 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw:
+            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
                 return nx.src1 == v && nx.src2 != v;
             default: return false;
             }
@@ -3202,6 +3210,25 @@ struct EmitCtx {
             if (in.meta.frame_off != 0) {
                 store_rax_to_rbp(e, in.meta.frame_off);
             }
+            rax_vreg = 0;
+            break;
+        }
+        case ThinOp::GcDerefCheck: {
+            // Tier 3 GC heap deref check: trap NullDeref if ptr == 0 or
+            // *(uint32_t*)(ptr - 8) != 0 (explicitly deleted object).
+            load_int_vreg(in.src1);  // rax = ptr
+            Label non_null = e.alloc_label();
+            Label live_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, 0);
+            e.jcc(Cond::ne, non_null);
+            emit_trap(int(TrapReason::NullDeref), "null pointer dereference");
+            e.bind(non_null);
+            e.mov_reg_reg(Reg::r10, Reg::rax);
+            e.load_elem_to_rax(Reg::r10, -8, 4, false);
+            e.cmp_reg_imm32(Reg::rax, 0);
+            e.jcc(Cond::e, live_ok);
+            emit_trap(int(TrapReason::NullDeref), "use-after-free: access to deleted heap object");
+            e.bind(live_ok);
             rax_vreg = 0;
             break;
         }

@@ -126,6 +126,9 @@ enum class TrapReason : uint8_t {
                           // last_trap == KeyedDispatchPadding and reports the
                           // call as trapped (ok=false, trapped=true, value 0)
                           // instead of returning the computed result.
+    NullDeref,            // Tier 3 GC heap: null pointer dereference or
+                          // use-after-free access to an explicitly deleted
+                          // GC heap object (`delete p;`).
 };
 
 struct context_t {
@@ -293,6 +296,7 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::BadCallTarget:      return "bad call target";
     case TrapReason::UnhandledThrow:     return "unhandled throw";
     case TrapReason::KeyedDispatchPadding: return "keyed dispatch padding";
+    case TrapReason::NullDeref:          return "null dereference";
     }
     return "unknown";
 }

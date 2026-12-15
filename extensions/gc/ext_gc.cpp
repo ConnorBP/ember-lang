@@ -73,6 +73,9 @@ struct GcRuntime {
     // ctx->gc_global_roots (the registry holds the host's descriptor).
     context_t* worker_ctx = nullptr;
     gc::GcTraceToken worker_cb_token = 0;
+    // Staging RefMap for __ember_gc_ref_begin / _add / _alloc_staged (used for
+    // objects with unaligned or >= 512-byte GC pointer offsets).
+    gc::RefMap staged_refmap;
 };
 
 // ---- host-attached contexts (worker reclamation registry, R5) ----
@@ -238,6 +241,7 @@ void gc_reset() {
     cur->frame_cb_token = 0;
     cur->precise_envs = false;
     cur->next_collect_at = cur->threshold;
+    cur->staged_refmap.ptr_byte_offsets.clear();
     cur->heap.clear();
 }
 
@@ -354,33 +358,42 @@ static void charge_collect_work(GcRuntime* r) {
 // Collect-then-alloc core shared by the host API and the JIT natives.
 //   script: called from JIT code (natives) — fail-safe rules apply.
 //   pin:    pin the new object (gc_new; or a script env with no visible roots).
-static int64_t alloc_impl(GcRuntime* r, int64_t size, bool script, bool pin) {
+static int64_t alloc_impl(GcRuntime* r, int64_t size, bool script, bool pin,
+                          const gc::RefMap& rm) {
     // Size cap on the int64 value, BEFORE the size_t conversion (size_t is
     // 32-bit on WASM: 2^32+16 would otherwise truncate to a 16-byte object).
     if (!r || size <= 0 || uint64_t(size) > uint64_t(gc::kMaxGcObjectBytes)) return 0;
-    // v1: lambda captures are scalars (i64/f64), so an env has no outgoing GC
-    // pointers -> refmap_none. See ext_gc.hpp WHAT REMAINS #2 for the
-    // capture-is-a-GC-object follow-up (sema-typed RefMap at alloc time).
     // Collect-then-alloc (see the comment above): close the auto-collect window
     // between alloc and the first rooted store. threshold == 0 disables auto.
+    // Include tombstoned zombies so tight `new`/`delete` loops stay O(1) bounded.
     // A script allocation skips the auto-collect once the metered budget is
     // exhausted (RC58): the allocation itself still proceeds.
+    const size_t total_objs = r->heap.stats().live_objects + r->heap.zombie_count();
     if (r->threshold > 0 &&
-        int64_t(r->heap.stats().live_objects) >= std::max(r->threshold, r->next_collect_at) &&
+        int64_t(total_objs) >= std::max(r->threshold, r->next_collect_at) &&
         (!script || (script_collect_allowed(r) && !collect_budget_exhausted(r)))) {
         r->heap.collect();
         after_collect(r);
         if (script) charge_collect_work(r);
     }
-    void* env = r->heap.alloc(size_t(size), gc::refmap_none());
-    if (!env) return 0;
-    if (pin && !pin_env(env)) {
-        // Cannot pin -> report allocation failure. The env was never published
+    void* obj = r->heap.alloc(size_t(size), rm);
+    if (!obj) return 0;
+    if (pin && !pin_env(obj)) {
+        // Cannot pin -> report allocation failure. The obj was never published
         // (no frame/global holds it), so leaving it unrooted is safe: a later
         // collect reclaims it.
         return 0;
     }
-    return int64_t(reinterpret_cast<uintptr_t>(env));
+    return int64_t(reinterpret_cast<uintptr_t>(obj));
+}
+
+static gc::RefMap refmap_from_mask(uint64_t mask) {
+    gc::RefMap rm;
+    if (mask == 0) return rm;
+    for (uint32_t bit = 0; bit < 64; ++bit) {
+        if ((mask >> bit) & 1ull) rm.ptr_byte_offsets.push_back(bit * 8u);
+    }
+    return rm;
 }
 
 int64_t gc_alloc_env(int64_t size) {
@@ -388,7 +401,20 @@ int64_t gc_alloc_env(int64_t size) {
     // global-root descriptor / explicit pin (gc_root_env). Returning here is
     // safe because the next collect is at the next alloc, by which point the
     // env is stored.
-    return alloc_impl(rt(), size, /*script=*/false, /*pin=*/false);
+    return alloc_impl(rt(), size, /*script=*/false, /*pin=*/false, gc::refmap_none());
+}
+
+int64_t gc_alloc_obj(int64_t size, const gc::RefMap& rm) {
+    return alloc_impl(rt(), size, /*script=*/false, /*pin=*/false, rm);
+}
+
+bool gc_delete_obj(int64_t ptr) {
+    GcRuntime* r = rt();
+    if (!r || ptr == 0) return false;
+    void* p = reinterpret_cast<void*>(uintptr_t(ptr));
+    // Unpin if it was pinned (e.g. unattached fail-safe or explicit pin).
+    unpin_env(p);
+    return r->heap.delete_object(p);
 }
 
 int64_t gc_collect() {
@@ -504,8 +530,11 @@ static bool walk_chain(gc::GcFrameRecord* head, gc::GcTraceVisitor& visitor) {
         const uintptr_t base = reinterpret_cast<uintptr_t>(rec->frame_base);
         for (int32_t off : rec->map->offs) {
             // The slot address is base + off (off is rbp-relative, negative).
-            void* const* slot = reinterpret_cast<void* const*>(base + intptr_t(off));
-            visitor.report(*slot);
+            // Use memcpy so packed-struct fields at arbitrary byte offsets are
+            // 100% UBSan-clean.
+            void* ptr = nullptr;
+            std::memcpy(&ptr, reinterpret_cast<const char*>(base) + intptr_t(off), sizeof(ptr));
+            visitor.report(ptr);
         }
     }
     return true;
@@ -539,8 +568,9 @@ static void walk_context_roots(context_t* ctx, const gc::GcGlobalRoots* groots,
     if (groots && !groots->empty()) {
         const uint64_t gbase = groots->base;
         for (int32_t off : groots->offs) {
-            void* const* slot = reinterpret_cast<void* const*>(uintptr_t(gbase) + intptr_t(off));
-            visitor.report(*slot);
+            void* ptr = nullptr;
+            std::memcpy(&ptr, reinterpret_cast<const char*>(uintptr_t(gbase)) + intptr_t(off), sizeof(ptr));
+            visitor.report(ptr);
         }
     }
 }
@@ -615,21 +645,62 @@ extern "C" {
 // CodeGenCtx::use_gc_env is set, then copies each capture into [ptr + offset]
 // and stores ptr as the lambda value's env_ptr half.
 static int64_t n_gc_alloc_env(int64_t size) {
-    // FAIL-SAFE: with no context attached on this thread (a thread_spawn
-    // worker, the --tick thread, `ember bench` before the host attaches), the
-    // collector cannot see this thread's frame chain, so an unpinned env would
-    // be swept by the next collect while its frame still holds it. Pin it
-    // (leak-until-reset instead of use-after-free). Exception (R5): an
-    // in-context worker on a HOST-ATTACHED context roots precisely through
-    // that context (sync_worker_attach / worker_roots_trace_cb), so its envs
-    // are reclaimed instead of accumulating until reset.
     GcRuntime* r = rt();
     if (!r) return 0;
     sync_worker_attach(r);
     const bool attached = r->attached_ctx != nullptr || r->worker_ctx != nullptr;
-    int64_t p = alloc_impl(r, size, /*script=*/true, /*pin=*/!attached);
+    int64_t p = alloc_impl(r, size, /*script=*/true, /*pin=*/!attached, gc::refmap_none());
     if (p && attached) r->precise_envs = true;
     return p;
+}
+
+// __ember_gc_alloc_obj(i64 size, i64 ref_mask) -> i64 ptr
+// Allocate a GC-managed object (`new T`, by-ref shared mutable cell, or
+// RefMap-bearing lambda env). Bit k of uint64_t(ref_mask) marks byte offset
+// k*8 as a GC pointer field.
+static int64_t n_gc_alloc_obj(int64_t size, int64_t ref_mask) {
+    GcRuntime* r = rt();
+    if (!r) return 0;
+    sync_worker_attach(r);
+    const bool attached = r->attached_ctx != nullptr || r->worker_ctx != nullptr;
+    gc::RefMap rm = refmap_from_mask(uint64_t(ref_mask));
+    int64_t p = alloc_impl(r, size, /*script=*/true, /*pin=*/!attached, rm);
+    if (p && attached) r->precise_envs = true;
+    return p;
+}
+
+// General RefMap staging natives for objects with unaligned or >= 512-byte
+// GC pointer offsets.
+static int64_t n_gc_ref_begin() {
+    GcRuntime* r = rt();
+    if (r) r->staged_refmap.ptr_byte_offsets.clear();
+    return 0;
+}
+
+static int64_t n_gc_ref_add(int64_t byte_off) {
+    GcRuntime* r = rt();
+    if (r && byte_off >= 0 && uint64_t(byte_off) <= uint64_t(gc::kMaxGcObjectBytes)) {
+        r->staged_refmap.ptr_byte_offsets.push_back(uint32_t(byte_off));
+    }
+    return 0;
+}
+
+static int64_t n_gc_alloc_staged(int64_t size) {
+    GcRuntime* r = rt();
+    if (!r) return 0;
+    sync_worker_attach(r);
+    const bool attached = r->attached_ctx != nullptr || r->worker_ctx != nullptr;
+    gc::RefMap rm;
+    rm.ptr_byte_offsets.swap(r->staged_refmap.ptr_byte_offsets);
+    int64_t p = alloc_impl(r, size, /*script=*/true, /*pin=*/!attached, rm);
+    if (p && attached) r->precise_envs = true;
+    return p;
+}
+
+// __ember_gc_delete_obj(i64 ptr) -> i64 ok
+// Explicit early release (`delete p;`). Safe and idempotent on null / double-delete.
+static int64_t n_gc_delete_obj(int64_t ptr) {
+    return gc_delete_obj(ptr) ? 1 : 0;
 }
 
 // __ember_gc_collect() -> i64 freed
@@ -679,7 +750,7 @@ static int64_t n_gc_new(int64_t size) {
     GcRuntime* r = rt();
     if (!r) return 0;
     sync_worker_attach(r);   // its auto-collect may then run precisely
-    return alloc_impl(r, size, /*script=*/true, /*pin=*/true);
+    return alloc_impl(r, size, /*script=*/true, /*pin=*/true, gc::refmap_none());
 }
 
 static int64_t n_gc_delete(int64_t ptr) {
@@ -711,6 +782,11 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     // internal (__ember_ prefix, mirroring __ember_coro_yield) so they do not
     // collide with user fns + are clearly engine-internal.
     b.add("__ember_gc_alloc_env", T, {T}, (void*)&n_gc_alloc_env);
+    b.add("__ember_gc_alloc_obj", T, {T, T}, (void*)&n_gc_alloc_obj);
+    b.add("__ember_gc_ref_begin", T, {}, (void*)&n_gc_ref_begin);
+    b.add("__ember_gc_ref_add",   T, {T}, (void*)&n_gc_ref_add);
+    b.add("__ember_gc_alloc_staged", T, {T}, (void*)&n_gc_alloc_staged);
+    b.add("__ember_gc_delete_obj", T, {T}, (void*)&n_gc_delete_obj);
     b.add("__ember_gc_collect",    T, {}, (void*)&n_gc_collect);
     b.add("__ember_gc_live",       T, {}, (void*)&n_gc_live);
     // Write barrier native (c1): generated code calls this when storing a GC

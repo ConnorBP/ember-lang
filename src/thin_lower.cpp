@@ -106,7 +106,13 @@ struct DeferSite {
     std::unordered_map<std::string, int32_t> locals_at_decl;
     std::unordered_map<std::string, const Type*> types_at_decl;
 };
-struct CleanupScope { std::vector<size_t> reached_sites; };
+struct CleanupScope {
+    std::vector<size_t> reached_sites;
+    // Tier 3 GC: frame offsets of GC-pointer slots owned by locals declared in
+    // this block, zeroed when the block exits so loop/block-scoped references
+    // become immediately unreachable before a subsequent `gc_collect()`.
+    std::vector<int32_t> gc_slots;
+};
 
 // Loop context for break/continue (mirrors CG::LoopCtx). is_switch = break-only.
 struct LoopCtx {
@@ -219,6 +225,27 @@ struct ThinLowerer {
     bool compiling_lambda = false;
     struct CaptureInfo { int32_t offset; const Type* ty; bool by_ref; };
     std::unordered_map<std::string, CaptureInfo> lambda_captures;
+    // Tier 3 GC by-ref shared mutable cells: names of locals/params in THIS
+    // function whose frame slot holds a GC cell pointer (`cell_ptr`, 8 bytes)
+    // instead of the value directly (active only when ctx.use_gc_env).
+    std::unordered_set<std::string> byref_cell_locals;
+    // GC-rooted expression temporaries (__newobj$, __newret$, __envptr$,
+    // __envptrt$, __addr$, __slhome$) cleared right after each statement
+    // completes so dead expression temps never falsely pin objects across a
+    // mid-function `gc_collect()`.
+    std::vector<int32_t> stmt_gc_temps;
+    void emit_zero_gc_slot(int32_t off, Loc loc) {
+        VReg z = new_vreg(&type_i64());
+        ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
+        zi.imm.i = 0; zi.meta.type = &type_i64(); zi.meta.width = 8;
+        ThinInstr& st = emit(ThinOp::StoreFrame, 0, z, 0, loc);
+        st.meta.frame_off = off; st.meta.type = &type_i64(); st.meta.width = 8;
+    }
+    void flush_stmt_gc_temps(Loc loc) {
+        if (!ctx.use_gc_env || stmt_gc_temps.empty()) return;
+        for (int32_t off : stmt_gc_temps) emit_zero_gc_slot(off, loc);
+        stmt_gc_temps.clear();
+    }
     int32_t lambda_env_off = 0;  // frame slot offset of the __env param
 
     ThinLowerer(const CodeGenCtx& c, const FuncDecl& fn) : ctx(c), f(fn) {
@@ -315,12 +342,13 @@ struct ThinLowerer {
         int32_t off = -next_local_off;
         locals[n] = off;
         local_types[n] = t;
-        // Precise GC: a lambda-typed local/param is 16 bytes {slot, env_ptr};
-        // the env_ptr (second word at off+8) is a GC object pointer when the
-        // env is on the GC heap (use_gc_env). A no-capture lambda's env_ptr is
-        // null (safely ignored), so recording every lambda slot's env_ptr word
-        // is conservative + correct. Matches the tree-walker's alloc_local hook.
-        if (ctx.use_gc_env && t && t->is_lambda) add_gc_ptr_slot(off + 8);
+        // Precise GC: record every GC-pointer byte offset inside this local
+        // (`*T`, `lambda` env_ptr, and recursively through structs/arrays).
+        if (ctx.use_gc_env && t) {
+            std::vector<int32_t> gc_offs;
+            collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
+            for (int32_t go : gc_offs) add_gc_ptr_slot(go);
+        }
         return off;
     }
     // Record a frame slot (rbp-relative ABSOLUTE negative offset) holding a GC
@@ -672,6 +700,16 @@ struct ThinLowerer {
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
         if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+            total += 8;  // 8-byte rooted GC slot for the newly allocated object
+            for (auto& kv : ne->fields) if (kv.second) count_struct_temps_expr(*kv.second, total);
+            for (auto& a : ne->args) if (a) count_struct_temps_expr(*a, total);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+            if (d->operand) count_struct_temps_expr(*d->operand, total);
+            return;
+        }
         // #20: a LambdaExpr allocs a __envtmp$N frame temp of env_size bytes
         // (rounded up to 8). Count it so the frame is sized to hold the env.
         // GC path (use_gc_env): the env itself lives on the GC heap; the frame
@@ -696,6 +734,7 @@ struct ThinLowerer {
         if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_arr_temps_expr(*es->expr, total); return; }
         if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) count_arr_temps_expr(*rs->value, total); return; }
         if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_arr_temps_expr(*ds->expr, total); return; }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { if (dl->expr) count_arr_temps_expr(*dl->expr, total); return; }
         if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ count_arr_temps_expr(e, total); }, [&](const Block& b){ count_arr_temps_block(b, total); });
             return;
@@ -1391,14 +1430,138 @@ struct ThinLowerer {
     // until something clobbers it (the emitters do not give IndexAddr results
     // a home). Park it in an 8-byte slot and reload, so the returned vreg is
     // frame-backed and survives later loads, calls and chunked copies.
-    VReg durable_addr(VReg a, Loc loc) {
+    VReg durable_addr(VReg a, Loc loc, bool is_gc_root = false) {
         int32_t slot = alloc_local("__addr$" + std::to_string(temp_counter++), &type_i64());
+        if (is_gc_root && ctx.use_gc_env) {
+            add_gc_ptr_slot(slot);
+            stmt_gc_temps.push_back(slot);
+        }
         ThinInstr& st = emit(ThinOp::StoreFrame, 0, a, 0, loc);
         st.meta.frame_off = slot; st.meta.type = &type_i64(); st.meta.width = 8;
         VReg d = new_vreg(&type_i64());
         ThinInstr& ld = emit(ThinOp::LoadFrame, d, 0, 0, loc);
         ld.meta.frame_off = slot; ld.meta.type = &type_i64(); ld.meta.width = 8;
         return d;
+    }
+
+    // Tier 3 GC helpers for ThinIR lowering (portable across x64, ARM64, interp).
+    void emit_gc_deref_check(VReg ptr_vreg, Loc loc) {
+        ThinInstr& chk = emit(ThinOp::GcDerefCheck, 0, ptr_vreg, 0, loc);
+        chk.meta.trap_reason = uint8_t(TrapReason::NullDeref);
+        chk.meta.type = &type_i64();
+        chk.meta.width = 8;
+    }
+
+    void emit_gc_write_barrier(VReg owner_vreg, VReg child_vreg, Loc loc) {
+        if (!ctx.use_gc_env) return;
+        const NativeSig* bsig = native_named("__ember_gc_write_barrier");
+        if (!bsig || !bsig->fn_ptr) return;
+        VReg res = new_vreg(&type_i64());
+        ThinInstr in;
+        in.op = ThinOp::CallNative;
+        in.loc = loc;
+        in.dst = res;
+        in.args = { owner_vreg, child_vreg };
+        in.arg_frame_offs = { -1, -1 };
+        in.arg_types = { &type_i64(), &type_i64() };
+        in.meta.native_name = "__ember_gc_write_barrier";
+        in.native_fn = bsig->fn_ptr;
+        in.ret_type = &type_i64();
+        in.meta.type = &type_i64();
+        in.meta.width = 8;
+        emit_depth_check(loc);
+        cur_block().instrs.push_back(std::move(in));
+    }
+
+    VReg emit_gc_alloc_obj(int64_t size, const std::vector<uint32_t>& ref_offs,
+                           const Type* res_ty, int32_t home_slot, Loc loc) {
+        bool fits_mask = true;
+        uint64_t mask = 0;
+        for (uint32_t off : ref_offs) {
+            if ((off & 7u) != 0 || (off / 8u) >= 64u) { fits_mask = false; break; }
+            mask |= (1ull << (off / 8u));
+        }
+        const Type* rty = res_ty ? res_ty : &type_i64();
+        if (fits_mask) {
+            const NativeSig* sig = native_named("__ember_gc_alloc_obj");
+            VReg sz = new_vreg(&type_i64());
+            ThinInstr& sz_in = emit(ThinOp::ConstInt, sz, 0, 0, loc);
+            sz_in.imm.i = size; sz_in.meta.type = &type_i64(); sz_in.meta.width = 8;
+            VReg mk = new_vreg(&type_i64());
+            ThinInstr& mk_in = emit(ThinOp::ConstInt, mk, 0, 0, loc);
+            mk_in.imm.i = int64_t(mask); mk_in.meta.type = &type_i64(); mk_in.meta.width = 8;
+            VReg dst = new_vreg(rty);
+            ThinInstr in;
+            in.op = ThinOp::CallNative;
+            in.loc = loc;
+            in.dst = dst;
+            in.args = { sz, mk };
+            in.arg_frame_offs = { -1, -1 };
+            in.arg_types = { &type_i64(), &type_i64() };
+            in.meta.native_name = "__ember_gc_alloc_obj";
+            in.native_fn = sig ? sig->fn_ptr : nullptr;
+            in.ret_type = rty;
+            in.meta.type = rty;
+            in.meta.width = 8;
+            in.meta.frame_off = home_slot;
+            emit_depth_check(loc);
+            cur_block().instrs.push_back(std::move(in));
+            return dst;
+        }
+        const NativeSig* sb = native_named("__ember_gc_ref_begin");
+        const NativeSig* sa = native_named("__ember_gc_ref_add");
+        const NativeSig* ss = native_named("__ember_gc_alloc_staged");
+        {
+            VReg tmp = new_vreg(&type_i64());
+            ThinInstr in;
+            in.op = ThinOp::CallNative; in.loc = loc; in.dst = tmp;
+            in.meta.native_name = "__ember_gc_ref_begin";
+            in.native_fn = sb ? sb->fn_ptr : nullptr;
+            in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
+            emit_depth_check(loc);
+            cur_block().instrs.push_back(std::move(in));
+        }
+        for (uint32_t off : ref_offs) {
+            VReg ov = new_vreg(&type_i64());
+            ThinInstr& oin = emit(ThinOp::ConstInt, ov, 0, 0, loc);
+            oin.imm.i = int64_t(off); oin.meta.type = &type_i64(); oin.meta.width = 8;
+            VReg tmp = new_vreg(&type_i64());
+            ThinInstr in;
+            in.op = ThinOp::CallNative; in.loc = loc; in.dst = tmp;
+            in.args = { ov }; in.arg_frame_offs = { -1 }; in.arg_types = { &type_i64() };
+            in.meta.native_name = "__ember_gc_ref_add";
+            in.native_fn = sa ? sa->fn_ptr : nullptr;
+            in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
+            emit_depth_check(loc);
+            cur_block().instrs.push_back(std::move(in));
+        }
+        VReg sz = new_vreg(&type_i64());
+        ThinInstr& sz_in = emit(ThinOp::ConstInt, sz, 0, 0, loc);
+        sz_in.imm.i = size; sz_in.meta.type = &type_i64(); sz_in.meta.width = 8;
+        VReg dst = new_vreg(rty);
+        ThinInstr in;
+        in.op = ThinOp::CallNative; in.loc = loc; in.dst = dst;
+        in.args = { sz }; in.arg_frame_offs = { -1 }; in.arg_types = { &type_i64() };
+        in.meta.native_name = "__ember_gc_alloc_staged";
+        in.native_fn = ss ? ss->fn_ptr : nullptr;
+        in.ret_type = rty; in.meta.type = rty; in.meta.width = 8;
+        in.meta.frame_off = home_slot;
+        emit_depth_check(loc);
+        cur_block().instrs.push_back(std::move(in));
+        return dst;
+    }
+
+    void emit_gc_delete_obj(VReg ptr_vreg, Loc loc) {
+        const NativeSig* sig = native_named("__ember_gc_delete_obj");
+        VReg res = new_vreg(&type_i64());
+        ThinInstr in;
+        in.op = ThinOp::CallNative; in.loc = loc; in.dst = res;
+        in.args = { ptr_vreg }; in.arg_frame_offs = { -1 }; in.arg_types = { &type_i64() };
+        in.meta.native_name = "__ember_gc_delete_obj";
+        in.native_fn = sig ? sig->fn_ptr : nullptr;
+        in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
+        emit_depth_check(loc);
+        cur_block().instrs.push_back(std::move(in));
     }
     // K4: give a slice/lambda pair a durable 16-byte frame home. A pair fresh
     // out of a call / MakeSlice / computed load lives only in the result
@@ -1414,6 +1577,7 @@ struct ThinLowerer {
             return v;
         }
         int32_t tmp = alloc_local("__slhome$" + std::to_string(temp_counter++), v.ty);
+        if (ctx.use_gc_env && v.ty && v.ty->is_lambda) stmt_gc_temps.push_back(tmp + 8);
         ThinInstr& st = emit(ThinOp::StoreFrame, 0, v.vreg, 0, loc);
         st.meta.frame_off = tmp; st.meta.type = v.ty; st.meta.width = 8;
         return load_scalar_local(tmp, v.ty, loc);
@@ -1585,6 +1749,10 @@ struct ThinLowerer {
         const auto& reached = cleanup_scopes[index].reached_sites;
         for (auto it = reached.rbegin(); it != reached.rend(); ++it)
             emit_defer_site(*it, loc);
+        if (ctx.use_gc_env && cur_block().term.kind == TermKind::None) {
+            for (int32_t off : cleanup_scopes[index].gc_slots)
+                emit_zero_gc_slot(off, loc);
+        }
     }
     // Tier 4: pop catch_depth by (active_try_depth - retained) before a
     // return/break/continue that exits one or more enclosing try handlers.
@@ -1670,6 +1838,9 @@ struct ThinLowerer {
                     break;
                 case ThinOp::StoreAddr:
                     if (in.src1 == 0 || in.src2 == 0) { bad(in, "operand VReg 0"); return; }
+                    break;
+                case ThinOp::GcDerefCheck:
+                    if (in.src1 == 0) { bad(in, "operand VReg 0"); return; }
                     break;
                 case ThinOp::CopyBytes: {
                     const bool glob = in.meta.base_kind == AbsFixup::GlobalsBase;
@@ -1963,6 +2134,37 @@ struct ThinLowerer {
         enter_block(0);
         emit_budget_check(block_cost(f.body), f.loc);
 
+        // Tier 3 GC by-ref shared mutable cells for parameters captured by `&`:
+        // box each `is_byref_cell` parameter into an 8-byte GC cell and replace
+        // its frame slot with the rooted `cell_ptr`.
+        if (ctx.use_gc_env) {
+            for (size_t i = 0; i < f.params.size(); ++i) {
+                if (!f.params[i].is_byref_cell) continue;
+                const Type* pt = f.params[i].ty.get();
+                int32_t off = locals[f.params[i].name];
+                LoweredValue init_val = load_scalar_local(off, pt, f.params[i].loc);
+                int32_t init_save = alloc_local("__pinit$" + std::to_string(temp_counter++), pt);
+                store_scalar_local(init_val, init_save, f.params[i].loc);
+                std::vector<uint32_t> cell_refs;
+                if (pt && pt->is_gc_ref) cell_refs.push_back(0);
+                int32_t home = alloc_local("__pcell$" + std::to_string(temp_counter++), &type_i64());
+                add_gc_ptr_slot(home);
+                VReg cp = emit_gc_alloc_obj(8, cell_refs, &type_i64(), home, f.params[i].loc);
+                ThinInstr& stp = emit(ThinOp::StoreFrame, 0, cp, 0, f.params[i].loc);
+                stp.meta.frame_off = off; stp.meta.type = &type_i64(); stp.meta.width = 8;
+                add_gc_ptr_slot(off);
+                LoweredValue saved_v = load_scalar_local(init_save, pt, f.params[i].loc);
+                VReg cp2 = new_vreg(&type_i64());
+                ThinInstr& lcp = emit(ThinOp::LoadFrame, cp2, 0, 0, f.params[i].loc);
+                lcp.meta.frame_off = off; lcp.meta.type = &type_i64(); lcp.meta.width = 8;
+                Place cp_place;
+                cp_place.kind = Place::Addr; cp_place.off = 0; cp_place.ty = pt; cp_place.addr = cp2;
+                store_place(cp_place, saved_v, f.params[i].loc);
+                emit_zero_gc_slot(home, f.params[i].loc);
+                byref_cell_locals.insert(f.params[i].name);
+            }
+        }
+
         // --- lower the body ---
         lower_block(f.body);
 
@@ -2130,6 +2332,7 @@ struct ThinLowerer {
             }
         };
         std::unordered_map<VReg, int32_t> vreg_pair_slot;
+        std::unordered_map<VReg, int32_t> gc_vreg_clear_slot;
         for (auto& blk : out.blocks) {
             for (auto& in : blk.instrs) {
                 if (const Type* pt = pair_home_type(in)) {
@@ -2144,7 +2347,10 @@ struct ThinLowerer {
                         }
                         slot = -slot32;
                         vreg_pair_slot[in.dst] = slot;
-                        if (pt->is_lambda) add_gc_ptr_slot(slot + 8);
+                        if (pt->is_lambda) {
+                            add_gc_ptr_slot(slot + 8);
+                            gc_vreg_clear_slot[in.dst] = slot + 8;
+                        }
                     } else {
                         slot = it->second;
                     }
@@ -2168,7 +2374,94 @@ struct ThinLowerer {
                         slot = it->second;  // reuse the same slot for this vreg
                     }
                     in.meta.frame_off = slot;
+                    if (ctx.use_gc_env) {
+                        const Type* dt = (in.dst < vreg_types.size()) ? vreg_types[in.dst] : nullptr;
+                        if (!dt) dt = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                                       in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule)
+                                      ? in.ret_type : in.meta.type;
+                        if (dt && dt->is_gc_ref) {
+                            add_gc_ptr_slot(slot);
+                            gc_vreg_clear_slot[in.dst] = slot;
+                        }
+                    }
                 }
+            }
+        }
+        // Precise GC liveness: clear single-block GC-rooted VReg spill slots
+        // right after their last use so dead expression temporaries never pin
+        // unreachable objects across a mid-function `gc_collect()`.
+        if (ctx.use_gc_env && !gc_vreg_clear_slot.empty()) {
+            std::unordered_map<VReg, int> def_blk;
+            std::unordered_map<VReg, bool> multi_blk;
+            auto note_blk = [&](VReg v, int bi) {
+                if (v == 0) return;
+                VReg key = gc_vreg_clear_slot.count(v) ? v
+                         : (v > 0 && gc_vreg_clear_slot.count(v - 1) ? v - 1 : 0);
+                if (key == 0) return;
+                auto it = def_blk.find(key);
+                if (it == def_blk.end()) def_blk[key] = bi;
+                else if (it->second != bi) multi_blk[key] = true;
+            };
+            for (int bi = 0; bi < int(out.blocks.size()); ++bi) {
+                const auto& blk = out.blocks[bi];
+                for (const auto& in : blk.instrs) {
+                    note_blk(in.dst, bi);
+                    if (!(in.op == ThinOp::CopyBytes && in.meta.base_kind == AbsFixup::GlobalsBase))
+                        note_blk(in.src1, bi);
+                    note_blk(in.src2, bi);
+                    for (VReg a : in.args) note_blk(a, bi);
+                }
+                if (blk.term.cond != 0) multi_blk[blk.term.cond] = true;
+                if (blk.term.ret != 0) {
+                    multi_blk[blk.term.ret] = true;
+                    if (blk.term.ret > 0) multi_blk[blk.term.ret - 1] = true;
+                }
+            }
+            for (int bi = 0; bi < int(out.blocks.size()); ++bi) {
+                auto& blk = out.blocks[bi];
+                std::unordered_map<VReg, size_t> last_pos;
+                auto touch = [&](VReg v, size_t idx) {
+                    if (v == 0) return;
+                    VReg key = gc_vreg_clear_slot.count(v) ? v
+                             : (v > 0 && gc_vreg_clear_slot.count(v - 1) ? v - 1 : 0);
+                    if (key == 0 || multi_blk[key]) return;
+                    auto it = def_blk.find(key);
+                    if (it != def_blk.end() && it->second == bi) last_pos[key] = idx;
+                };
+                for (size_t i = 0; i < blk.instrs.size(); ++i) {
+                    const auto& in = blk.instrs[i];
+                    touch(in.dst, i);
+                    if (!(in.op == ThinOp::CopyBytes && in.meta.base_kind == AbsFixup::GlobalsBase))
+                        touch(in.src1, i);
+                    touch(in.src2, i);
+                    for (VReg a : in.args) touch(a, i);
+                }
+                if (last_pos.empty()) continue;
+                std::unordered_map<size_t, std::vector<int32_t>> clears_at;
+                for (const auto& kv : last_pos) {
+                    clears_at[kv.second].push_back(gc_vreg_clear_slot.at(kv.first));
+                }
+                std::vector<ThinInstr> rebuilt;
+                rebuilt.reserve(blk.instrs.size() + last_pos.size() * 2);
+                for (size_t i = 0; i < blk.instrs.size(); ++i) {
+                    Loc iloc = blk.instrs[i].loc;
+                    rebuilt.push_back(std::move(blk.instrs[i]));
+                    auto cit = clears_at.find(i);
+                    if (cit != clears_at.end()) {
+                        for (int32_t off : cit->second) {
+                            VReg zv = new_vreg(&type_i64());
+                            ThinInstr ci;
+                            ci.op = ThinOp::ConstInt; ci.dst = zv; ci.loc = iloc;
+                            ci.imm.i = 0; ci.meta.type = &type_i64(); ci.meta.width = 8;
+                            rebuilt.push_back(std::move(ci));
+                            ThinInstr st;
+                            st.op = ThinOp::StoreFrame; st.src1 = zv; st.loc = iloc;
+                            st.meta.frame_off = off; st.meta.type = &type_i64(); st.meta.width = 8;
+                            rebuilt.push_back(std::move(st));
+                        }
+                    }
+                }
+                blk.instrs = std::move(rebuilt);
             }
         }
         // Always reconcile the frame size with the ACTUAL post-lowering extent
@@ -2361,8 +2654,18 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         if (compiling_lambda && lambda_captures.count(id->name) && !locals.count(id->name)) return false;
         auto it = locals.find(id->name);
         if (it != locals.end()) {
+            const Type* ty = local_type_of(id->name, e.ty);
+            if (ctx.use_gc_env && byref_cell_locals.count(id->name)) {
+                VReg cp = new_vreg(&type_i64());
+                ThinInstr& ld = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
+                p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = ty;
+                p.addr = durable ? durable_addr(cp, loc, /*is_gc_root=*/true) : cp;
+                p.durable = durable;
+                return true;
+            }
             p = Place{}; p.kind = Place::Frame; p.off = it->second;
-            p.ty = local_type_of(id->name, e.ty);
+            p.ty = ty;
             return true;
         }
         int32_t goff = 0; const Type* gt = nullptr;
@@ -2372,9 +2675,25 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         }
         return false;
     }
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+        LoweredValue ov = lower_expr(*d->operand);
+        if (ov.kind != LoweredValue::Scalar || ov.vreg == 0) return false;
+        VReg ptr = durable ? durable_addr(ov.vreg, loc, /*is_gc_root=*/true) : ov.vreg;
+        emit_gc_deref_check(ptr, loc);
+        p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = d->ty;
+        p.addr = ptr; p.durable = durable;
+        return true;
+    }
     if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
         Place b;
-        if (!resolve_place(*fl->base, b, durable, for_store)) {
+        if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref && fl->base->ty->elem) {
+            LoweredValue bv = lower_expr(*fl->base);
+            if (bv.kind != LoweredValue::Scalar || bv.vreg == 0) return false;
+            VReg ptr = durable ? durable_addr(bv.vreg, loc, /*is_gc_root=*/true) : bv.vreg;
+            emit_gc_deref_check(ptr, loc);
+            b = Place{}; b.kind = Place::Addr; b.off = 0; b.ty = fl->base->ty->elem.get();
+            b.addr = ptr; b.durable = durable;
+        } else if (!resolve_place(*fl->base, b, durable, for_store)) {
             if (non_serializable) return false;
             // R6: a store through an rvalue struct base has no storage to
             // write (sema checks only the outermost lvalue node).
@@ -2578,6 +2897,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
         }
         ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
         st.meta.frame_off = p.off; st.meta.type = t; st.meta.width = 8;
+        if (ctx.use_gc_env && t->is_lambda) emit_gc_write_barrier(p.addr, lv.vreg + 1, loc);
         return;
     }
     if (lv.kind != LoweredValue::Scalar || lv.vreg == 0) {
@@ -2608,6 +2928,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
     ThinInstr& st = emit(ThinOp::StoreAddr, 0, lv.vreg, p.addr, loc);
     st.meta.frame_off = p.off; st.meta.type = st_ty; st.meta.width = w;
     if (st_ty->is_float()) st.meta.is_f32 = (st_ty->prim == Prim::F32) ? 1 : 0;
+    if (ctx.use_gc_env && t->is_gc_ref) emit_gc_write_barrier(p.addr, lv.vreg, loc);
 }
 
 // ─────────────── lower_expr (mirrors CG::eval) ───────────────
@@ -2636,6 +2957,73 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         in.imm.i = lit->v ? 1 : 0; in.meta.type = ex.ty ? ex.ty : &type_bool();
         in.meta.width = 1;
         return { LoweredValue::Scalar, v, 0, ex.ty ? ex.ty : &type_bool() };
+    }
+    if (dynamic_cast<const NullLit*>(&ex)) {
+        const Type* nty = ex.ty ? ex.ty : &type_i64();
+        VReg v = new_vreg(nty);
+        ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
+        in.imm.i = 0; in.meta.type = nty; in.meta.width = 8;
+        return { LoweredValue::Scalar, v, 0, nty };
+    }
+    if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+        Place p;
+        if (resolve_place(*d, p, /*durable=*/is_by_value_aggregate(d->ty), /*for_store=*/false))
+            return read_place(p, loc);
+        fail("cannot dereference expression");
+        return { LoweredValue::Scalar, 0, 0, ex.ty };
+    }
+    if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+        const Type* aty = ne->alloc_ty.get();
+        int32_t obj_size = value_bytes(aty, ctx.structs);
+        if (obj_size < 1) obj_size = 8;
+        std::vector<int32_t> raw_offs;
+        collect_gc_ref_offsets(aty, 0, ctx.structs, raw_offs);
+        std::vector<uint32_t> ref_offs;
+        ref_offs.reserve(raw_offs.size());
+        for (int32_t o : raw_offs) if (o >= 0) ref_offs.push_back(uint32_t(o));
+
+        int32_t obj_off = alloc_local("__newobj$" + std::to_string(temp_counter++), &type_i64());
+        add_gc_ptr_slot(obj_off);
+        stmt_gc_temps.push_back(obj_off);
+        int32_t alloc_home = alloc_local("__newret$" + std::to_string(temp_counter++), &type_i64());
+        add_gc_ptr_slot(alloc_home);
+        stmt_gc_temps.push_back(alloc_home);
+        VReg obj_v = emit_gc_alloc_obj(int64_t(obj_size), ref_offs, ex.ty, alloc_home, loc);
+        ThinInstr& sp = emit(ThinOp::StoreFrame, 0, obj_v, 0, loc);
+        sp.meta.frame_off = obj_off; sp.meta.type = ex.ty ? ex.ty : &type_i64(); sp.meta.width = 8;
+
+        auto store_field = [&](const Expr& val, const Type* ft, int32_t foff) {
+            LoweredValue lv = lower_expr(val);
+            if (lv.kind == LoweredValue::Slice) lv = home_slice(lv, loc);
+            VReg base = new_vreg(ex.ty ? ex.ty : &type_i64());
+            ThinInstr& ld = emit(ThinOp::LoadFrame, base, 0, 0, loc);
+            ld.meta.frame_off = obj_off; ld.meta.type = ex.ty ? ex.ty : &type_i64(); ld.meta.width = 8;
+            Place fp;
+            fp.kind = Place::Addr; fp.off = foff; fp.ty = ft; fp.addr = base; fp.durable = true; fp.embedded = true;
+            store_place(fp, lv, loc);
+        };
+
+        if (is_registered_struct_ty(aty)) {
+            const StructLayout& layout = ctx.structs->at(aty->struct_name);
+            if (ne->is_braced) {
+                for (const auto& kv : ne->fields) {
+                    auto fit = layout.fields.find(kv.first);
+                    if (fit != layout.fields.end() && kv.second)
+                        store_field(*kv.second, fit->second.ty, fit->second.offset);
+                }
+            } else if (!ne->args.empty()) {
+                for (size_t idx = 0; idx < ne->args.size() && idx < layout.field_names.size(); ++idx) {
+                    const auto& fld = layout.fields.at(layout.field_names[idx]);
+                    if (ne->args[idx]) store_field(*ne->args[idx], fld.ty, fld.offset);
+                }
+            }
+        } else if (!ne->args.empty() && ne->args[0]) {
+            store_field(*ne->args[0], aty, 0);
+        }
+        VReg out_v = new_vreg(ex.ty ? ex.ty : &type_i64());
+        ThinInstr& out_ld = emit(ThinOp::LoadFrame, out_v, 0, 0, loc);
+        out_ld.meta.frame_off = obj_off; out_ld.meta.type = ex.ty ? ex.ty : &type_i64(); out_ld.meta.width = 8;
+        return { LoweredValue::Scalar, out_v, 0, ex.ty };
     }
     if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
         const uint32_t string_off = append_rodata(lit->baked_ptr, size_t(lit->baked_len));
@@ -2788,6 +3176,13 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         auto it = locals.find(id->name);
         if (it != locals.end()) {
             const Type* t = local_type_of(id->name, ex.ty);
+            if (ctx.use_gc_env && byref_cell_locals.count(id->name)) {
+                VReg cp = new_vreg(&type_i64());
+                ThinInstr& ld = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
+                Place p; p.kind = Place::Addr; p.off = 0; p.ty = t; p.addr = cp; p.durable = true;
+                return read_place(p, loc);
+            }
             // K3: a struct / fixed-array local is its frame slot (consumers
             // copy value_bytes from it), never an 8-byte scalar load.
             if (is_by_value_aggregate(t)) return { LoweredValue::Aggregate, 0, it->second, t };
@@ -3150,27 +3545,35 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // pointer) for this lambda's whole frame lifetime. Record it so the
             // collector marks it as a root while the frame is live.
             add_gc_ptr_slot(envptr_off);
-            // Call __ember_gc_alloc_env(env_size) -> env_ptr vreg.
-            const NativeSig* gsig = native_named("__ember_gc_alloc_env");
-            VReg env_ptr = new_vreg(&type_i64());
+            stmt_gc_temps.push_back(envptr_off);
             int32_t env_ptr_slot = alloc_local("__envptrt$" + std::to_string(temp_counter++), &type_i64());
-            ThinInstr in;
-            in.op = ThinOp::CallNative;
-            in.loc = loc;
-            in.dst = env_ptr;
-            VReg sz = new_vreg(&type_i64());
-            ThinInstr& sz_in = emit(ThinOp::ConstInt, sz, 0, 0, loc);
-            sz_in.imm.i = int64_t(le->env_size); sz_in.meta.type = &type_i64(); sz_in.meta.width = 8;
-            in.args.push_back(sz);
-            in.arg_frame_offs.push_back(-1);
-            in.arg_types.push_back(&type_i64());   // arg 0 = env size
-            in.meta.native_name = "__ember_gc_alloc_env";
-            in.native_fn = gsig ? gsig->fn_ptr : nullptr;
-            in.ret_type = &type_i64();
-            in.meta.type = &type_i64(); in.meta.width = 8;
-            in.meta.frame_off = env_ptr_slot;  // pin_int_dst stores the result here
-            emit_depth_check(loc);
-            cur_block().instrs.push_back(std::move(in));
+            add_gc_ptr_slot(env_ptr_slot);
+            stmt_gc_temps.push_back(env_ptr_slot);
+            VReg env_ptr = 0;
+            if (!le->env_ref_offsets.empty()) {
+                env_ptr = emit_gc_alloc_obj(int64_t(le->env_size), le->env_ref_offsets,
+                                            &type_i64(), env_ptr_slot, loc);
+            } else {
+                const NativeSig* gsig = native_named("__ember_gc_alloc_env");
+                env_ptr = new_vreg(&type_i64());
+                ThinInstr in;
+                in.op = ThinOp::CallNative;
+                in.loc = loc;
+                in.dst = env_ptr;
+                VReg sz = new_vreg(&type_i64());
+                ThinInstr& sz_in = emit(ThinOp::ConstInt, sz, 0, 0, loc);
+                sz_in.imm.i = int64_t(le->env_size); sz_in.meta.type = &type_i64(); sz_in.meta.width = 8;
+                in.args.push_back(sz);
+                in.arg_frame_offs.push_back(-1);
+                in.arg_types.push_back(&type_i64());
+                in.meta.native_name = "__ember_gc_alloc_env";
+                in.native_fn = gsig ? gsig->fn_ptr : nullptr;
+                in.ret_type = &type_i64();
+                in.meta.type = &type_i64(); in.meta.width = 8;
+                in.meta.frame_off = env_ptr_slot;
+                emit_depth_check(loc);
+                cur_block().instrs.push_back(std::move(in));
+            }
             // spill env_ptr to its frame slot immediately (further capture
             // loads clobber volatile regs).
             ThinInstr& sp = emit(ThinOp::StoreFrame, 0, env_ptr, 0, loc);
@@ -3184,33 +3587,46 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 auto cit = locals.find(cname);
                 if (cit != locals.end()) {
                     int32_t loff = cit->second;
+                    const bool is_cell = byref_cell_locals.count(cname) > 0;
                     if (inner_by_ref) {
-                        // store the ADDRESS of the frame slot into [envptr+coff].
-                        // FieldAddr(frame_off=0, field_off=loff) computes
-                        // x29 + loff WITHOUT spilling back to loff (the emit's
-                        // spill-back is gated on frame_off != 0, so the local's
-                        // storage is NOT corrupted). The result is left in x9
-                        // (not frame-backed); StoreAddr loads src2 (env_ptr)
-                        // first, which would clobber the address in x9, so spill
-                        // the address to a temp slot first (frame-backs it), then
-                        // StoreAddr recovers it from the slot.
-                        int32_t addr_spill = alloc_local("__capaddr$" + std::to_string(temp_counter++), &type_i64());
-                        VReg addr = new_vreg(&type_i64());
-                        ThinInstr& a = emit(ThinOp::FieldAddr, addr, 0, 0, loc);
-                        a.meta.frame_off = 0; a.meta.field_off = loff;
-                        a.meta.type = &type_i64(); a.meta.width = 8;
-                        ThinInstr& as = emit(ThinOp::StoreFrame, 0, addr, 0, loc);
-                        as.meta.frame_off = addr_spill; as.meta.type = &type_i64(); as.meta.width = 8;
-                        VReg ep2 = new_vreg(&type_i64());
-                        ThinInstr& epl = emit(ThinOp::LoadFrame, ep2, 0, 0, loc);
-                        epl.meta.frame_off = envptr_off; epl.meta.type = &type_i64(); epl.meta.width = 8;
-                        ThinInstr& s = emit(ThinOp::StoreAddr, 0, addr, ep2, loc);
-                        s.meta.frame_off = coff; s.meta.type = &type_i64(); s.meta.width = 8;
+                        if (is_cell) {
+                            VReg cp = new_vreg(&type_i64());
+                            ThinInstr& cpl = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                            cpl.meta.frame_off = loff; cpl.meta.type = &type_i64(); cpl.meta.width = 8;
+                            VReg ep2 = new_vreg(&type_i64());
+                            ThinInstr& epl = emit(ThinOp::LoadFrame, ep2, 0, 0, loc);
+                            epl.meta.frame_off = envptr_off; epl.meta.type = &type_i64(); epl.meta.width = 8;
+                            ThinInstr& s = emit(ThinOp::StoreAddr, 0, cp, ep2, loc);
+                            s.meta.frame_off = coff; s.meta.type = &type_i64(); s.meta.width = 8;
+                            emit_gc_write_barrier(ep2, cp, loc);
+                        } else {
+                            int32_t addr_spill = alloc_local("__capaddr$" + std::to_string(temp_counter++), &type_i64());
+                            VReg addr = new_vreg(&type_i64());
+                            ThinInstr& a = emit(ThinOp::FieldAddr, addr, 0, 0, loc);
+                            a.meta.frame_off = 0; a.meta.field_off = loff;
+                            a.meta.type = &type_i64(); a.meta.width = 8;
+                            ThinInstr& as = emit(ThinOp::StoreFrame, 0, addr, 0, loc);
+                            as.meta.frame_off = addr_spill; as.meta.type = &type_i64(); as.meta.width = 8;
+                            VReg ep2 = new_vreg(&type_i64());
+                            ThinInstr& epl = emit(ThinOp::LoadFrame, ep2, 0, 0, loc);
+                            epl.meta.frame_off = envptr_off; epl.meta.type = &type_i64(); epl.meta.width = 8;
+                            ThinInstr& s = emit(ThinOp::StoreAddr, 0, addr, ep2, loc);
+                            s.meta.frame_off = coff; s.meta.type = &type_i64(); s.meta.width = 8;
+                        }
                     } else if (ct && ct->is_float()) {
                         VReg fv = new_vreg(ct);
-                        ThinInstr& fl = emit(ThinOp::LoadFrame, fv, 0, 0, loc);
-                        fl.meta.frame_off = loff; fl.meta.type = ct; fl.meta.width = value_bytes(ct, ctx.structs);
-                        fl.meta.is_f32 = (ct->prim == Prim::F32) ? 1 : 0;
+                        if (is_cell) {
+                            VReg cp = new_vreg(&type_i64());
+                            ThinInstr& cpl = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                            cpl.meta.frame_off = loff; cpl.meta.type = &type_i64(); cpl.meta.width = 8;
+                            ThinInstr& fl = emit(ThinOp::LoadFrame, fv, cp, 0, loc);
+                            fl.meta.field_off = 0; fl.meta.type = ct; fl.meta.width = value_bytes(ct, ctx.structs);
+                            fl.meta.is_f32 = (ct->prim == Prim::F32) ? 1 : 0;
+                        } else {
+                            ThinInstr& fl = emit(ThinOp::LoadFrame, fv, 0, 0, loc);
+                            fl.meta.frame_off = loff; fl.meta.type = ct; fl.meta.width = value_bytes(ct, ctx.structs);
+                            fl.meta.is_f32 = (ct->prim == Prim::F32) ? 1 : 0;
+                        }
                         VReg ep2 = new_vreg(&type_i64());
                         ThinInstr& epl = emit(ThinOp::LoadFrame, ep2, 0, 0, loc);
                         epl.meta.frame_off = envptr_off; epl.meta.type = &type_i64(); epl.meta.width = 8;
@@ -3219,42 +3635,46 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                         s.meta.is_f32 = (ct->prim == Prim::F32) ? 1 : 0;
                     } else {
                         VReg vv = new_vreg(ct ? ct : &type_i64());
-                        ThinInstr& vl = emit(ThinOp::LoadFrame, vv, 0, 0, loc);
-                        vl.meta.frame_off = loff; vl.meta.type = ct ? ct : &type_i64();
-                        vl.meta.width = value_bytes(ct, ctx.structs);
+                        if (is_cell) {
+                            VReg cp = new_vreg(&type_i64());
+                            ThinInstr& cpl = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                            cpl.meta.frame_off = loff; cpl.meta.type = &type_i64(); cpl.meta.width = 8;
+                            ThinInstr& vl = emit(ThinOp::LoadFrame, vv, cp, 0, loc);
+                            vl.meta.field_off = 0; vl.meta.type = ct ? ct : &type_i64();
+                            vl.meta.width = value_bytes(ct, ctx.structs);
+                        } else {
+                            ThinInstr& vl = emit(ThinOp::LoadFrame, vv, 0, 0, loc);
+                            vl.meta.frame_off = loff; vl.meta.type = ct ? ct : &type_i64();
+                            vl.meta.width = value_bytes(ct, ctx.structs);
+                        }
                         VReg ep2 = new_vreg(&type_i64());
                         ThinInstr& epl = emit(ThinOp::LoadFrame, ep2, 0, 0, loc);
                         epl.meta.frame_off = envptr_off; epl.meta.type = &type_i64(); epl.meta.width = 8;
                         ThinInstr& s = emit(ThinOp::StoreAddr, 0, vv, ep2, loc);
                         s.meta.frame_off = coff; s.meta.type = ct ? ct : &type_i64(); s.meta.width = 8;
+                        if (ct && ct->is_gc_ref) emit_gc_write_barrier(ep2, vv, loc);
                     }
                     continue;
                 }
-                // #20 nested-lambda transitive capture: the value lives in THIS
-                // lambda's env (one of its own captures). Load it from
-                // [enclosing_env_ptr + cap_env_off] (the enclosing env_ptr is in
-                // [frame + lambda_env_off]) and store it into the new heap env.
                 auto lcit = compiling_lambda ? lambda_captures.find(cname)
                                              : lambda_captures.end();
                 if (lcit != lambda_captures.end()) {
                     int32_t cap_env_off = lcit->second.offset;
                     bool outer_by_ref = lcit->second.by_ref;
-                    bool store_ptr = inner_by_ref && outer_by_ref && !(ct && ct->is_float());
-                    // enclosing env_ptr -> vreg
+                    bool store_ptr = inner_by_ref && outer_by_ref;
                     VReg oenv = new_vreg(&type_i64());
                     ThinInstr& oel = emit(ThinOp::LoadFrame, oenv, 0, 0, loc);
                     oel.meta.frame_off = lambda_env_off; oel.meta.type = &type_i64(); oel.meta.width = 8;
-                    // new env ptr -> vreg (store base)
                     VReg nep = new_vreg(&type_i64());
                     ThinInstr& nepl = emit(ThinOp::LoadFrame, nep, 0, 0, loc);
                     nepl.meta.frame_off = envptr_off; nepl.meta.type = &type_i64(); nepl.meta.width = 8;
                     if (store_ptr) {
-                        // copy the POINTER: load ptr from [oenv + cap_env_off]
                         VReg ptr = new_vreg(&type_i64());
                         ThinInstr& pl = emit(ThinOp::LoadFrame, ptr, oenv, 0, loc);
                         pl.meta.field_off = cap_env_off; pl.meta.type = &type_i64(); pl.meta.width = 8;
                         ThinInstr& s = emit(ThinOp::StoreAddr, 0, ptr, nep, loc);
                         s.meta.frame_off = coff; s.meta.type = &type_i64(); s.meta.width = 8;
+                        emit_gc_write_barrier(nep, ptr, loc);
                     } else if (outer_by_ref) {
                         // load ptr from [oenv + cap_env_off], then value at [ptr]
                         VReg ptr = new_vreg(&type_i64());
@@ -3697,7 +4117,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // `a[f()] += 1` / `a[f()]++` call f() exactly once (TYPE_SYSTEM §11.2,
         // §11.3). A plain identifier has no side effects: keep its path.
         const bool place_target = dynamic_cast<const IndexExpr*>(a->target.get()) ||
-                                  dynamic_cast<const FieldExpr*>(a->target.get());
+                                  dynamic_cast<const FieldExpr*>(a->target.get()) ||
+                                  dynamic_cast<const DerefExpr*>(a->target.get());
         Place tplace;
         LoweredValue cur;
         if (place_target) {
@@ -3940,8 +4361,17 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
         }
         auto it = locals.find(id->name);
         if (it != locals.end()) {
+            const Type* ty = local_type_of(id->name, target.ty);
+            if (ctx.use_gc_env && byref_cell_locals.count(id->name)) {
+                VReg cp = new_vreg(&type_i64());
+                ThinInstr& ld = emit(ThinOp::LoadFrame, cp, 0, 0, loc);
+                ld.meta.frame_off = it->second; ld.meta.type = &type_i64(); ld.meta.width = 8;
+                Place p; p.kind = Place::Addr; p.off = 0; p.ty = ty; p.addr = cp; p.durable = true;
+                store_place(p, lv, loc);
+                return;
+            }
             Place p; p.kind = Place::Frame; p.off = it->second;
-            p.ty = local_type_of(id->name, target.ty);
+            p.ty = ty;
             store_place(p, lv, loc);  // aggregates: CopyBytes; scalars: 8-byte slot store
             return;
         }
@@ -3954,7 +4384,8 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
         fail("assignment to unresolved identifier '" + id->name + "'");
         return;
     }
-    if (dynamic_cast<const IndexExpr*>(&target) || dynamic_cast<const FieldExpr*>(&target)) {
+    if (dynamic_cast<const IndexExpr*>(&target) || dynamic_cast<const FieldExpr*>(&target) ||
+        dynamic_cast<const DerefExpr*>(&target)) {
         // The value was lowered BEFORE the target's index expression; a slice
         // pair still in the result registers would be clobbered by it (K4).
         LoweredValue v = (lv.kind == LoweredValue::Slice) ? home_slice(lv, loc) : lv;
@@ -4301,6 +4732,7 @@ void ThinLowerer::lower_block(const Block& b) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_block");
     auto saved_locals = locals;
     auto saved_types = local_types;
+    auto saved_byref_cells = byref_cell_locals;
     CleanupScope scope;
     for (auto& s : b.stmts) {
         if (auto* ds = dynamic_cast<const DeferStmt*>(s.get())) {
@@ -4319,7 +4751,11 @@ void ThinLowerer::lower_block(const Block& b) {
             st.meta.frame_off = defer_sites[site].flag_offset; st.meta.type = &type_i64(); st.meta.width = 8;
         }
     }
-    for (auto& s : b.stmts) lower_stmt(*s);
+    for (auto& s : b.stmts) {
+        lower_stmt(*s);
+        if (cur_block().term.kind == TermKind::None) flush_stmt_gc_temps(s->loc);
+        else stmt_gc_temps.clear();
+    }
     // The trailing cleanup runs on normal block fallthrough ONLY. If the block
     // already terminated (Return/Break/Continue/Trap), the terminator path ran
     // the cleanups via emit_cleanups_to — emitting again would overwrite the
@@ -4333,6 +4769,7 @@ void ThinLowerer::lower_block(const Block& b) {
     cleanup_scopes.pop_back();
     locals = std::move(saved_locals);
     local_types = std::move(saved_types);
+    byref_cell_locals = std::move(saved_byref_cells);
 }
 
 void ThinLowerer::lower_stmt(const Stmt& s) {
@@ -4345,6 +4782,33 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
 
     if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+        if (ls->is_byref_cell && ctx.use_gc_env) {
+            const Type* t = ls->init ? ls->init->ty : ls->ty.get();
+            std::vector<uint32_t> cell_refs;
+            if (t && t->is_gc_ref) cell_refs.push_back(0);
+            int32_t off = alloc_local("__cell$" + std::to_string(temp_counter++), &type_i64());
+            add_gc_ptr_slot(off);
+            int32_t home = alloc_local("__cellh$" + std::to_string(temp_counter++), &type_i64());
+            add_gc_ptr_slot(home);
+            VReg cp = emit_gc_alloc_obj(8, cell_refs, &type_i64(), home, loc);
+            ThinInstr& sp = emit(ThinOp::StoreFrame, 0, cp, 0, loc);
+            sp.meta.frame_off = off; sp.meta.type = &type_i64(); sp.meta.width = 8;
+            if (ls->init) {
+                LoweredValue iv = lower_expr(*ls->init);
+                VReg cp2 = new_vreg(&type_i64());
+                ThinInstr& ld = emit(ThinOp::LoadFrame, cp2, 0, 0, loc);
+                ld.meta.frame_off = off; ld.meta.type = &type_i64(); ld.meta.width = 8;
+                Place p; p.kind = Place::Addr; p.off = 0; p.ty = t; p.addr = cp2; p.durable = true;
+                store_place(p, iv, loc);
+            }
+            locals[ls->name] = off;
+            local_types[ls->name] = t;
+            byref_cell_locals.insert(ls->name);
+            if (!cleanup_scopes.empty())
+                cleanup_scopes.back().gc_slots.push_back(off);
+            emit_zero_gc_slot(home, loc);
+            return;
+        }
         // The new binding becomes visible only AFTER its initializer has been
         // lowered: in `let x = x + 1;` (inner scope) the initializer must read
         // the OUTER x. The slot is reserved under a hidden name first and the
@@ -4356,6 +4820,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         auto bind = [&](int32_t off, const Type* t) {
             locals[ls->name] = off;
             local_types[ls->name] = t;
+            if (ctx.use_gc_env && !cleanup_scopes.empty())
+                collect_gc_ref_offsets(t, off, ctx.structs, cleanup_scopes.back().gc_slots);
         };
         if (!ls->init) {
             // no initializer: alloc + zero-fill the slot. Every chunk is an
@@ -4526,6 +4992,26 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             ThinInstr& o = emit(ThinOp::ConstInt, one, 0, 0, loc); o.imm.i = 1; o.meta.type = &type_i64(); o.meta.width = 8;
             ThinInstr& st = emit(ThinOp::StoreFrame, 0, one, 0, loc);
             st.meta.frame_off = site.flag_offset; st.meta.type = &type_i64(); st.meta.width = 8;
+        }
+        return;
+    }
+    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+        LoweredValue pv = lower_expr(*dl->expr);
+        if (pv.kind == LoweredValue::Scalar && pv.vreg != 0) {
+            int32_t save_slot = alloc_local("__delptr$" + std::to_string(temp_counter++), &type_i64());
+            ThinInstr& sv = emit(ThinOp::StoreFrame, 0, pv.vreg, 0, loc);
+            sv.meta.frame_off = save_slot; sv.meta.type = &type_i64(); sv.meta.width = 8;
+            Place p;
+            if (resolve_place(*dl->expr, p, /*durable=*/false, /*for_store=*/true)) {
+                VReg z = new_vreg(dl->expr->ty ? dl->expr->ty : &type_i64());
+                ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
+                zi.imm.i = 0; zi.meta.type = dl->expr->ty ? dl->expr->ty : &type_i64(); zi.meta.width = 8;
+                store_place(p, { LoweredValue::Scalar, z, 0, dl->expr->ty }, loc);
+            }
+            VReg ptr = new_vreg(&type_i64());
+            ThinInstr& ld = emit(ThinOp::LoadFrame, ptr, 0, 0, loc);
+            ld.meta.frame_off = save_slot; ld.meta.type = &type_i64(); ld.meta.width = 8;
+            emit_gc_delete_obj(ptr, loc);
         }
         return;
     }

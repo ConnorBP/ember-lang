@@ -215,6 +215,16 @@ void gc_reset();
 // half). Returns 0 on allocation failure.
 int64_t gc_alloc_env(int64_t size);
 
+// Allocate `size` user bytes on the GcHeap with an explicit RefMap (used by
+// `new T{...}` / `new T(...)` and by GC lambda envs holding by-ref cells or
+// GC-ref captures). Not pinned: rooted via shadow stack / globals / extensions.
+int64_t gc_alloc_obj(int64_t size, const gc::RefMap& rm);
+
+// Explicit early release (`delete p;`): unpins if pinned, zeroes payload,
+// tombstones the object (double-delete & aliased-UAF safe). Returns true iff
+// `ptr` was live and is now deleted.
+bool gc_delete_obj(int64_t ptr);
+
 // Pin an already-allocated env (idempotent). Returns true if the env is pinned
 // after the call (false if ptr is not a live GC object).
 bool gc_root_env(int64_t ptr);

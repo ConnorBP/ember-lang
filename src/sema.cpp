@@ -81,7 +81,8 @@ static constexpr int64_t MAX_ARRAY_LEN = INT32_MAX / 8; // any elem <= 8 bytes
 // the struct layout size for a registered struct, 8 for a scalar/handle).
 // Used only for the per-local frame-budget check (V6-DoS).
 static int64_t frame_byte_width(const Type& t, const StructLayoutTable* structs) {
-    if (t.is_slice) return 16;
+    if (t.is_gc_ref) return 8;
+    if (t.is_slice || t.is_lambda) return 16;
     if (t.array_len > 0) {
         if (int64_t(t.array_len) > MAX_ARRAY_LEN || !t.elem) return INT64_MAX;
         int64_t eb = frame_byte_width(*t.elem, structs);
@@ -147,7 +148,8 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
         return true;
     };
     size_of = [&](const Type& t) -> int64_t {
-        if (t.is_slice) return 16;
+        if (t.is_gc_ref) return 8;     // managed GC reference: 8 bytes (allows recursive structs like `*Node`)
+        if (t.is_slice || t.is_lambda) return 16;
         if (t.array_len) {
             if (!t.elem || t.array_len > uint32_t(MAX_ARRAY_LEN)) return -1;
             int64_t es = size_of(*t.elem);
@@ -175,6 +177,42 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
     return out;
 }
 
+void collect_gc_ref_offsets(const Type* t, int32_t base_off,
+                            const StructLayoutTable* structs,
+                            std::vector<int32_t>& out, int depth) {
+    if (!t || depth > 64) return;
+    if (t->is_gc_ref) {
+        out.push_back(base_off);
+        return;
+    }
+    if (t->is_lambda) {
+        out.push_back(base_off + 8);
+        return;
+    }
+    if (t->is_slice) return;
+    if (t->array_len > 0 && t->elem) {
+        int64_t esz = frame_byte_width(*t->elem, structs);
+        if (esz <= 0) esz = 8;
+        for (uint32_t i = 0; i < t->array_len; ++i) {
+            int64_t next_off = int64_t(base_off) + int64_t(i) * esz;
+            if (next_off < INT32_MIN || next_off > INT32_MAX) break;
+            collect_gc_ref_offsets(t->elem.get(), int32_t(next_off), structs, out, depth + 1);
+        }
+        return;
+    }
+    if (!t->struct_name.empty() && t->prim == Prim::Void && structs) {
+        auto it = structs->find(t->struct_name);
+        if (it == structs->end()) return;
+        for (const auto& fname : it->second.field_names) {
+            auto fit = it->second.fields.find(fname);
+            if (fit == it->second.fields.end()) continue;
+            int64_t next_off = int64_t(base_off) + int64_t(fit->second.offset);
+            if (next_off < INT32_MIN || next_off > INT32_MAX) continue;
+            collect_gc_ref_offsets(fit->second.ty, int32_t(next_off), structs, out, depth + 1);
+        }
+    }
+}
+
 // ---- F19: structural struct-layout fingerprints for cross-module checks ----
 static void fp_mix(uint64_t& h, uint64_t v) {
     for (int i = 0; i < 8; ++i) { h ^= (v >> (8 * i)) & 0xFF; h *= 0x100000001b3ULL; }
@@ -200,6 +238,7 @@ static void fp_type(uint64_t& h, const Type* t, std::vector<const std::string*>&
     fp_mix(h, t->array_len);
     fp_mix(h, t->is_fn_handle);
     fp_mix(h, t->is_lambda);
+    fp_mix(h, t->is_gc_ref);
     fp_mix(h, t->has_recorded_sig);
     fp_mix(h, t->is_cross_module_handle);
     fp_mix_str(h, t->enum_name);
@@ -376,7 +415,7 @@ bool try_eval_const_i64(const Expr& e, int64_t& out) {
 // operand width, and an unsigned right shift needs a non-negative operand.
 // Anything else returns false and the index keeps its runtime check.
 static bool int_type_range(const Type* t, int64_t& lo, int64_t& hi) {
-    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda) return false;
+    if (!t || !t->is_int() || t->is_fn_handle || t->is_lambda || t->is_gc_ref) return false;
     switch (t->prim) {
     case Prim::I8:  lo = INT8_MIN;  hi = INT8_MAX;  return true;
     case Prim::I16: lo = INT16_MIN; hi = INT16_MAX; return true;
@@ -575,6 +614,7 @@ struct Checker {
     const OpOverloadTable* overloads = nullptr;
     const StructLayoutTable* structs = nullptr;
     const ModuleExportTable* module_exports = nullptr;  // v0.5 cross-module exports (mod::fn resolution)
+    bool gc_env_enabled = false;                        // Tier 3: SemaLimits::gc_env (--gc-env / use_gc_env)
 
     // scope stack for locals/params
     // array_elem_ty: the inferred element type (u8/f32/i64) when this Var holds
@@ -602,7 +642,11 @@ struct Checker {
         // lambdas can collect transitive captures). The body itself may only
         // reach such a name through an env capture; resolving it directly
         // would make lowering find no binding (stale-register call slots).
-        bool from_outer_frame = false; };
+        bool from_outer_frame = false;
+        // Tier 3 GC by-ref shared mutable cells: pointers back to the declaring
+        // LetStmt / Param so check_lambda can tag them `is_byref_cell = true`.
+        LetStmt* decl_let = nullptr;
+        Param* decl_param = nullptr; };
     std::vector<std::vector<Var>> scopes;
 
     // #20 nested-lambda capture: a snapshot of the ENCLOSING scope chain at
@@ -857,7 +901,7 @@ struct Checker {
     // but are nominal types.  Only actual, untagged integer types participate
     // in v1's integer compatibility rule.
     static bool is_plain_integer(const Type* t) {
-        return t && t->is_int() && !t->is_fn_handle && t->struct_name.empty() && t->enum_name.empty();
+        return t && t->is_int() && !t->is_fn_handle && !t->is_gc_ref && t->struct_name.empty() && t->enum_name.empty();
     }
     // Security audit K1/F3: a fn handle is Prim::I64 (so Type::is_int() is
     // true for it - the emitters rely on that for register class/width), but
@@ -867,7 +911,7 @@ struct Checker {
     // eligibility, param defaults) goes through is_num_int, which excludes
     // fn handles. Typed enums ARE numeric integers here (unlike
     // is_plain_integer, which also excludes them for the widening matrix).
-    static bool is_num_int(const Type* t) { return t && t->is_int() && !t->is_fn_handle && !t->is_lambda; }
+    static bool is_num_int(const Type* t) { return t && t->is_int() && !t->is_fn_handle && !t->is_lambda && !t->is_gc_ref; }
     static bool is_num_int(const std::shared_ptr<Type>& t) { return is_num_int(t.get()); }
     // K1: a "plain scalar" is an integer (including a typed enum), bool or
     // float value - never a fn handle, lambda, slice, fixed array, struct or
@@ -878,7 +922,7 @@ struct Checker {
     // struct-return pointer.
     static constexpr size_t MAX_BARE_FN_ARGS = 4;
     static bool is_plain_scalar(const Type* t) {
-        if (!t || t->is_fn_handle || t->is_lambda || t->is_slice || t->array_len > 0 ||
+        if (!t || t->is_fn_handle || t->is_lambda || t->is_gc_ref || t->is_slice || t->array_len > 0 ||
             !t->struct_name.empty())
             return false;
         return t->is_int() || t->is_bool() || t->is_float();
@@ -965,6 +1009,8 @@ struct Checker {
     static bool types_compatible(const Type* want, const Type* got) {
         if (!want || !got) return false;
         if (want->same(*got)) return true;
+        // Tier 3 GC refs: untyped `null` (is_gc_ref && !elem) flows into any `*T`.
+        if (want->is_gc_ref && got->is_gc_ref && !got->elem) return true;
         if ((want->is_lambda || want->is_fn_handle) && (got->is_lambda || got->is_fn_handle)) {
             // Security audit K1 (F5/F10/F17/F20): a lambda is a 16-byte
             // {slot, env_ptr} value and a fn handle an 8-byte slot. No
@@ -1259,6 +1305,7 @@ struct Checker {
 
     static bool contains_void(const Type* t) {
         if (!t) return true;
+        if (t->is_gc_ref) return t->elem ? contains_void(t->elem.get()) : false;
         if (t->is_slice || t->array_len) return !t->elem || contains_void(t->elem.get());
         return t->is_void();
     }
@@ -1303,6 +1350,7 @@ struct Checker {
     static constexpr int64_t VB_TOO_LARGE = INT64_MAX / 4;
     int64_t final_value_bytes(const Type* t, int depth = 0) const {
         if (!t || depth > 64) return -1;
+        if (t->is_gc_ref) return 8;
         if (t->is_slice || t->is_lambda) return 16;
         if (t->array_len > 0) {
             int64_t e = final_value_bytes(t->elem.get(), depth + 1);
@@ -1705,6 +1753,11 @@ struct Checker {
             lower_enum_access_expr(t->else_e);
         } else if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
             for (auto& kv : sl->fields) lower_enum_access_expr(kv.second);
+        } else if (auto* ne = dynamic_cast<NewExpr*>(slot.get())) {
+            for (auto& kv : ne->fields) lower_enum_access_expr(kv.second);
+            for (auto& a : ne->args) lower_enum_access_expr(a);
+        } else if (auto* d = dynamic_cast<DerefExpr*>(slot.get())) {
+            lower_enum_access_expr(d->operand);
         } else if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
             for (auto& el : al->elements) lower_enum_access_expr(el);
         }
@@ -1718,7 +1771,9 @@ struct Checker {
     void declare(const std::string& n, const Type* t, bool is_const,
                  bool local_array_view = false, Loc loc = {0, 0},
                  const Type* array_elem_ty = nullptr,
-                 bool lambda_has_by_ref_capture = false) {
+                 bool lambda_has_by_ref_capture = false,
+                 LetStmt* decl_let = nullptr,
+                 Param* decl_param = nullptr) {
         if (scopes.empty()) return;
         for (const auto& v : scopes.back()) {
             if (v.name == n) {
@@ -1730,7 +1785,8 @@ struct Checker {
         // in this fn is tainted from its declaration (compute_preseed_taint).
         if (preseed_taint && preseed_taint->count(n)) local_array_view = true;
         scopes.back().push_back({n, t, is_const, local_array_view, array_elem_ty,
-                                 false, 0, false, lambda_has_by_ref_capture});
+                                 false, 0, false, lambda_has_by_ref_capture,
+                                 false, decl_let, decl_param});
     }
 
     // A by-reference lambda env contains pointers into its creating frame.
@@ -1756,9 +1812,18 @@ struct Checker {
         return false;
     }
     void reject_by_ref_lambda_escape(const Expr& e) {
-        if (e.ty && e.ty->is_lambda && is_by_ref_capturing_lambda(e))
-            err("by-ref capture escapes creating frame — use by-value capture or GC env",
-                e.loc.line, e.loc.col);
+        if (!e.ty || !e.ty->is_lambda || !is_by_ref_capturing_lambda(e)) return;
+        // Tier 3 GC shared mutable cells: when GC environments are enabled
+        // (`--gc-env` / `SemaLimits::gc_env`), by-ref captures live in
+        // GcHeap-allocated cells traced from the lambda env's RefMap, so
+        // escaping their creating frame is memory-safe.
+        if (gc_env_enabled || (prog && prog->uses_gc_heap)) {
+            if (current_func) current_func->lambda_env_escapes = true;
+            if (prog) prog->uses_gc_heap = true;
+            return;
+        }
+        err("by-ref capture escapes creating frame — use by-value capture or GC env",
+            e.loc.line, e.loc.col);
     }
 
     // The default closure backend stores captured values in the creating
@@ -1766,12 +1831,18 @@ struct Checker {
     // dangling env_ptr if it is returned, stored globally, or handed to an API
     // that retains it.  Sema cannot know whether a particular host will later
     // select CodeGenCtx::use_gc_env, so preserve the GC-supported program but
-    // make every definite escape visible.  By-ref escapes remain hard errors:
-    // a GC-allocated environment still contains pointers into the dead frame.
+    // make every definite escape visible.  By-ref escapes remain hard errors
+    // unless GC environments are enabled (gc_env_enabled), in which case
+    // captured locals are boxed into GC-managed shared mutable cells.
     void report_lambda_env_escape(const Expr& e, const std::string& destination) {
         if (!e.ty || !e.ty->is_lambda) return;
         if (is_by_ref_capturing_lambda(e)) {
-            reject_by_ref_lambda_escape(e);
+            if (!gc_env_enabled && !(prog && prog->uses_gc_heap)) {
+                reject_by_ref_lambda_escape(e);
+                return;
+            }
+            if (current_func) current_func->lambda_env_escapes = true;
+            if (prog) prog->uses_gc_heap = true;
             return;
         }
         // K1-LAMBDA-ENV-UAR: without GC lambda environments the env is a
@@ -2332,6 +2403,7 @@ struct Checker {
         // A defer may carry an AssignExpr (defer g = s;) that stores at
         // block exit, or a retaining call.
         if (auto* ds = dynamic_cast<const DeferStmt*>(s)) { if (ds->expr) scan_expr_for_escapes(*ds->expr, out); return; }
+        if (auto* dl = dynamic_cast<const DeleteStmt*>(s)) { if (dl->expr) scan_expr_for_escapes(*dl->expr, out); return; }
         if (auto* is = dynamic_cast<const IfStmt*>(s)) {
             for_each_if_arm(*is, [&](const IfStmt& arm) {
                 if (arm.cond) scan_expr_for_escapes(*arm.cond, out);
@@ -2433,6 +2505,15 @@ struct Checker {
             for (const auto& kv : sl->fields) if (kv.second) scan_expr_for_escapes(*kv.second, out);
             return;
         }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+            for (const auto& kv : ne->fields) if (kv.second) scan_expr_for_escapes(*kv.second, out);
+            for (const auto& a : ne->args) if (a) scan_expr_for_escapes(*a, out);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+            if (d->operand) scan_expr_for_escapes(*d->operand, out);
+            return;
+        }
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
             for (const auto& el : al->elements) if (el) scan_expr_for_escapes(*el, out);
             return;
@@ -2524,6 +2605,12 @@ struct Checker {
             return;
         }
         if (auto* sl = dynamic_cast<const StructLit*>(&e)) { for (const auto& kv : sl->fields) if (kv.second) collect_ident_names(*kv.second, out); return; }
+        if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+            for (const auto& kv : ne->fields) if (kv.second) collect_ident_names(*kv.second, out);
+            for (const auto& a : ne->args) if (a) collect_ident_names(*a, out);
+            return;
+        }
+        if (auto* d = dynamic_cast<const DerefExpr*>(&e)) { if (d->operand) collect_ident_names(*d->operand, out); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) { for (const auto& el : al->elements) if (el) collect_ident_names(*el, out); return; }
     }
     PrepassGraph build_prepass_graph(const BorrowScan& scan, const PrepassEnv& env) const {
@@ -3162,20 +3249,16 @@ struct Checker {
 
     static bool is_lvalue(const Expr& e) {
         return dynamic_cast<const Ident*>(&e) || dynamic_cast<const IndexExpr*>(&e) ||
-               dynamic_cast<const FieldExpr*>(&e);
+               dynamic_cast<const FieldExpr*>(&e) || dynamic_cast<const DerefExpr*>(&e);
     }
-    // RC22: a FieldExpr / IndexExpr store target must be rooted in real
-    // storage. Peel field accesses and fixed-array element accesses (both
-    // address INTO their base value) down to the root: a named variable
-    // (local or global) is addressable; an element of a SLICE is addressable
-    // through the slice pointer, whatever expression produced the slice. Any
-    // other root - a struct / fixed-array RVALUE such as `(c ? a : b)[1]`,
-    // `(p = q).b`, `mk().a` or a cast - has no storage the store could land
-    // in (lowering fails closed on it; sema gives one clear diagnostic).
     static bool is_addressable_place(const Expr& target) {
         const Expr* r = &target;
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+            if (dynamic_cast<const DerefExpr*>(r)) return true;  // GC heap storage behind pointer
+            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+                if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) return true;  // heap struct field
+                r = fe->base.get(); continue;
+            }
             if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
                 const Type* bt = ix->base ? ix->base->ty : nullptr;
                 if (bt && bt->array_len > 0 && !bt->is_slice) { r = ix->base.get(); continue; }
@@ -3439,6 +3522,155 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lit->ty; return e.ty;
     }
     if (auto* lit = dynamic_cast<BoolLit*>(&e)) { e.ty = lit->ty = &type_bool(); return e.ty; }
+    if (auto* nl = dynamic_cast<NullLit*>(&e)) {
+        if (prog) prog->uses_gc_heap = true;
+        if (expected && expected->is_gc_ref) {
+            e.ty = nl->ty = expected;
+        } else {
+            e.ty = nl->ty = intern(make_gc_ref(nullptr));
+        }
+        return e.ty;
+    }
+    if (auto* ne = dynamic_cast<NewExpr*>(&e)) {
+        if (prog) prog->uses_gc_heap = true;
+        // Resolve named type inside alloc_ty (structs, typed enums, handles, nested `*T`).
+        std::function<void(Type&)> resolve_alloc = [&](Type& t) {
+            if (t.is_gc_ref && t.elem) { resolve_alloc(*t.elem); return; }
+            if ((t.is_slice || t.array_len > 0) && t.elem) { resolve_alloc(*t.elem); return; }
+            if (t.is_lambda || t.is_fn_handle) {
+                for (auto& p : t.recorded_params) if (p) resolve_alloc(*p);
+                if (t.recorded_ret) resolve_alloc(*t.recorded_ret);
+                return;
+            }
+            if (t.prim == Prim::Void && !t.struct_name.empty()) {
+                auto teit = typed_enum_backing.find(t.struct_name);
+                if (teit != typed_enum_backing.end()) {
+                    t.prim = teit->second;
+                    t.enum_name = t.struct_name;
+                    t.struct_name.clear();
+                    return;
+                }
+                if (!structs || structs->find(t.struct_name) == structs->end())
+                    t.prim = Prim::I64;
+            }
+        };
+        if (ne->alloc_ty) resolve_alloc(*ne->alloc_ty);
+        if (!ne->alloc_ty || contains_void(ne->alloc_ty.get())) {
+            err("'new' cannot allocate void type", ne->loc.line, ne->loc.col);
+            e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
+            return e.ty;
+        }
+        check_type_not_enum(ne->alloc_ty.get(), ne->loc);
+        const Type* aty = ne->alloc_ty.get();
+        const StructLayout* layout = is_registered_struct(aty) ? &structs->at(aty->struct_name) : nullptr;
+        if (ne->is_braced) {
+            if (!layout) {
+                err("braced 'new " + aty->to_string() + " { ... }' requires a struct type",
+                    ne->loc.line, ne->loc.col);
+            } else {
+                std::unordered_set<std::string> seen_fields;
+                for (auto& kv : ne->fields) {
+                    if (!seen_fields.insert(kv.first).second)
+                        err("duplicate field '" + kv.first + "' in 'new " + aty->struct_name + "'",
+                            kv.second->loc.line, kv.second->loc.col);
+                    auto fit = layout->fields.find(kv.first);
+                    if (fit == layout->fields.end()) {
+                        err("struct '" + aty->struct_name + "' has no field '" + kv.first + "'",
+                            kv.second->loc.line, kv.second->loc.col);
+                        continue;
+                    }
+                    const Type* want = fit->second.ty;
+                    const Type* got = check_value(kv.second, want, true);
+                    if (!types_compatible(want, got))
+                        err("field '" + kv.first + "' type mismatch in 'new " + aty->struct_name +
+                            "' (expected " + want->to_string() + ", got " + got->to_string() + ")" +
+                            fn_mismatch_hint(want, got),
+                            kv.second->loc.line, kv.second->loc.col);
+                    if (got && got->is_lambda)
+                        report_lambda_env_escape(*kv.second, "stored in heap object '" + aty->struct_name + "." + kv.first + "'");
+                    if (got && is_local_view_value(got, *kv.second))
+                        err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "." + kv.first + "'",
+                            kv.second->loc.line, kv.second->loc.col);
+                }
+                // Callable fields must be explicitly initialized (zero is slot-0).
+                for (const auto& fname : layout->field_names) {
+                    if (seen_fields.count(fname)) continue;
+                    auto fit = layout->fields.find(fname);
+                    if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
+                        err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
+                            ne->loc.line, ne->loc.col);
+                }
+            }
+        } else {
+            // Positional `new T(a0, a1, ...)` or `new T()`
+            if (layout) {
+                if (ne->args.empty()) {
+                    for (const auto& fname : layout->field_names) {
+                        auto fit = layout->fields.find(fname);
+                        if (fit != layout->fields.end() && type_contains_callable(fit->second.ty))
+                            err("callable field '" + fname + "' of 'new " + aty->struct_name + "' must be initialized",
+                                ne->loc.line, ne->loc.col);
+                    }
+                } else if (ne->args.size() != layout->field_names.size()) {
+                    err("'new " + aty->struct_name + "(...)' expects 0 or " +
+                        std::to_string(layout->field_names.size()) + " args, got " +
+                        std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
+                    for (auto& a : ne->args) check_expr(*a);
+                } else {
+                    for (size_t idx = 0; idx < ne->args.size(); ++idx) {
+                        const std::string& fname = layout->field_names[idx];
+                        const Type* want = layout->fields.at(fname).ty;
+                        const Type* got = check_value(ne->args[idx], want, true);
+                        if (!types_compatible(want, got))
+                            err("argument " + std::to_string(idx) + " ('" + fname + "') of 'new " +
+                                aty->struct_name + "' type mismatch (expected " + want->to_string() +
+                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                ne->args[idx]->loc.line, ne->args[idx]->loc.col);
+                        if (got && got->is_lambda)
+                            report_lambda_env_escape(*ne->args[idx], "stored in heap object '" + aty->struct_name + "." + fname + "'");
+                        if (got && is_local_view_value(got, *ne->args[idx]))
+                            err("cannot store a stack-derived slice into heap-allocated '" + aty->struct_name + "'",
+                                ne->args[idx]->loc.line, ne->args[idx]->loc.col);
+                    }
+                }
+            } else {
+                // Scalar / box / GC ref / lambda / fixed-array heap box
+                if (ne->args.empty()) {
+                    if (type_contains_callable(aty))
+                        err("'new " + aty->to_string() + "()' must provide an initial value for a callable type",
+                            ne->loc.line, ne->loc.col);
+                } else if (ne->args.size() == 1) {
+                    const Type* got = check_value(ne->args[0], aty, true);
+                    if (!types_compatible(aty, got))
+                        err("'new " + aty->to_string() + "(...)' initializer mismatch (expected " +
+                            aty->to_string() + ", got " + got->to_string() + ")" +
+                            fn_mismatch_hint(aty, got), ne->args[0]->loc.line, ne->args[0]->loc.col);
+                    if (got && got->is_lambda)
+                        report_lambda_env_escape(*ne->args[0], "stored in heap box");
+                    if (got && is_local_view_value(got, *ne->args[0]))
+                        err("cannot store a stack-derived slice into a heap box",
+                            ne->args[0]->loc.line, ne->args[0]->loc.col);
+                } else {
+                    err("'new " + aty->to_string() + "(...)' expects 0 or 1 initializer, got " +
+                        std::to_string(ne->args.size()), ne->loc.line, ne->loc.col);
+                    for (auto& a : ne->args) check_expr(*a);
+                }
+            }
+        }
+        e.ty = intern(make_gc_ref(std::make_shared<Type>(*aty)));
+        return e.ty;
+    }
+    if (auto* d = dynamic_cast<DerefExpr*>(&e)) {
+        const Type* bt = check_expr(*d->operand);
+        if (!bt || !bt->is_gc_ref || !bt->elem) {
+            err("cannot dereference non-pointer type '" + (bt ? bt->to_string() : std::string("?")) + "'",
+                d->loc.line, d->loc.col);
+            e.ty = intern(type_void());
+            return e.ty;
+        }
+        e.ty = intern(*bt->elem);
+        return e.ty;
+    }
     if (auto* lit = dynamic_cast<StringLit*>(&e)) {
         // string literal -> slice<u8> (rodata, docs/spec/MEMORY_AND_GC.md Section 6). Bake a
         // stable-address copy into the Program's rodata store so codegen can
@@ -3661,6 +3893,33 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // validates the handle is a registered slot before dispatch.
         if (c->indirect_target) {
             const Type* tt = check_expr(*c->indirect_target);
+            if (tt && tt->is_lambda) {
+                // Direct invocation of a lambda-producing expression, e.g. `(make_counter(1))()`.
+                c->lambda_target = std::move(c->indirect_target);
+                c->is_lambda_call = true;
+                size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+                if (nargs != tt->recorded_params.size()) {
+                    err("lambda call has " + std::to_string(nargs) +
+                        " arg(s) but the lambda takes " +
+                        std::to_string(tt->recorded_params.size()),
+                        c->loc.line, c->loc.col);
+                    e.ty = intern(type_void()); return e.ty;
+                }
+                size_t i = 0;
+                for (auto& a : c->args) {
+                    const Type* want = tt->recorded_params[i++].get();
+                    const Type* got = check_value(a, want);
+                    if (!types_compatible(want, got))
+                        err("lambda argument type mismatch (expected " + want->to_string() +
+                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            a->loc.line, a->loc.col);
+                    reject_fixed_array_call_arg(want, *a);
+                    reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
+                    reject_by_ref_lambda_escape(*a);
+                }
+                e.ty = intern(*tt->recorded_ret);
+                return e.ty;
+            }
             if (!tt || !tt->is_fn_handle) {
                 err("call target must be a function handle (fn), got '" +
                     (tt ? tt->to_string() : std::string("?")) + "'",
@@ -4031,6 +4290,77 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     e.ty = intern(type_i64());
                 }
                 return e.ty;
+            }
+            // Callable struct field call: `obj.field(args)` where `obj` is a
+            // struct or `*Struct` and `field` is a lambda/fn-handle field.
+            if (c->receiver) {
+                const Type* rty = check_expr(*c->receiver);
+                const Type* sty = (rty && rty->is_gc_ref && rty->elem) ? rty->elem.get() : rty;
+                const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
+                if (layout) {
+                    auto fit = layout->fields.find(c->name);
+                    if (fit != layout->fields.end() && fit->second.ty &&
+                        (fit->second.ty->is_lambda || fit->second.ty->is_fn_handle)) {
+                        const Type* fty = fit->second.ty;
+                        auto fe = std::make_unique<FieldExpr>();
+                        fe->loc = c->loc;
+                        fe->base = std::move(c->receiver);
+                        fe->field = c->name;
+                        fe->ty = fty;
+                        c->name.clear();
+                        if (fty->is_lambda) {
+                            c->lambda_target = std::move(fe);
+                            c->is_lambda_call = true;
+                            if (c->args.size() != fty->recorded_params.size()) {
+                                err("lambda call has " + std::to_string(c->args.size()) +
+                                    " arg(s) but the lambda takes " +
+                                    std::to_string(fty->recorded_params.size()),
+                                    c->loc.line, c->loc.col);
+                                e.ty = intern(type_void()); return e.ty;
+                            }
+                            for (size_t i = 0; i < c->args.size(); ++i) {
+                                const Type* want = fty->recorded_params[i].get();
+                                const Type* got = check_value(c->args[i], want);
+                                if (!types_compatible(want, got))
+                                    err("lambda argument type mismatch (expected " + want->to_string() +
+                                        ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                        c->args[i]->loc.line, c->args[i]->loc.col);
+                                reject_fixed_array_call_arg(want, *c->args[i]);
+                                reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
+                                reject_by_ref_lambda_escape(*c->args[i]);
+                            }
+                            e.ty = intern(*fty->recorded_ret);
+                            return e.ty;
+                        } else {
+                            c->indirect_target = std::move(fe);
+                            c->is_indirect = true;
+                            if (fty->has_recorded_sig) {
+                                if (c->args.size() != fty->recorded_params.size()) {
+                                    err("function handle call has " + std::to_string(c->args.size()) +
+                                        " arg(s) but the function takes " +
+                                        std::to_string(fty->recorded_params.size()),
+                                        c->loc.line, c->loc.col);
+                                    e.ty = intern(type_void()); return e.ty;
+                                }
+                                for (size_t i = 0; i < c->args.size(); ++i) {
+                                    const Type* want = fty->recorded_params[i].get();
+                                    const Type* got = check_value(c->args[i], want);
+                                    if (!types_compatible(want, got))
+                                        err("function handle argument type mismatch (expected " + want->to_string() +
+                                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                            c->args[i]->loc.line, c->args[i]->loc.col);
+                                    reject_fixed_array_call_arg(want, *c->args[i]);
+                                    reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
+                                }
+                                e.ty = intern(*fty->recorded_ret);
+                            } else {
+                                check_bare_fn_call_args(*c, "a bare `fn` handle");
+                                e.ty = intern(type_i64());
+                            }
+                            return e.ty;
+                        }
+                    }
+                }
             }
             err("unknown function '" + c->name + "'", c->loc.line, c->loc.col);
             e.ty = intern(type_void()); return e.ty;
@@ -4465,6 +4795,18 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             bool cmp_ok = types_compatible(lt, rt) ||
                           (lt && rt && lt->is_fn_handle && rt->is_fn_handle &&
                            types_compatible(rt, lt));
+            if (lt && rt && lt->is_gc_ref && rt->is_gc_ref) {
+                const bool eq_or_neq = (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq);
+                if (!eq_or_neq) {
+                    err("GC heap pointers support only '==' and '!=' comparisons", b->loc.line, b->loc.col);
+                    e.ty = &type_bool(); return e.ty;
+                }
+                cmp_ok = types_compatible(lt, rt) || types_compatible(rt, lt);
+                if (cmp_ok) {
+                    if (!lt->elem && rt->elem) b->lhs->ty = rt;
+                    else if (!rt->elem && lt->elem) b->rhs->ty = lt;
+                }
+            }
             if (!cmp_ok && lt && rt) {
                 if ((!lt->enum_name.empty() && is_plain_integer(rt)) ||
                     (!rt->enum_name.empty() && is_plain_integer(lt)))
@@ -4639,13 +4981,28 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // the target is a global.
             const Expr* root = a->target.get();
             bool through_slice = false;   // F7: does the store dereference a slice?
+            bool through_heap  = false;   // Tier 3: does the store write into a GC heap object?
             while (true) {
-                if (auto* fe = dynamic_cast<const FieldExpr*>(root)) { root = fe->base.get(); continue; }
+                if (auto* fe = dynamic_cast<const FieldExpr*>(root)) {
+                    if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) through_heap = true;
+                    root = fe->base.get(); continue;
+                }
+                if (auto* de = dynamic_cast<const DerefExpr*>(root)) {
+                    through_heap = true;
+                    root = de->operand.get(); continue;
+                }
                 if (auto* ix = dynamic_cast<const IndexExpr*>(root)) {
                     if (ix->base->ty && ix->base->ty->is_slice) through_slice = true;
                     root = ix->base.get(); continue;
                 }
                 break;
+            }
+            if (through_heap) {
+                if (is_local_view_value(rt, *a->value))
+                    err("cannot store a slice/view derived from a stack local into a heap object",
+                        a->loc.line, a->loc.col);
+                if (rt->is_lambda)
+                    report_lambda_env_escape(*a->value, "stored into a GC heap object");
             }
             // F7: storing a stack-backed slice through ANY slice writes into
             // memory whose lifetime this frame cannot see (a caller's array,
@@ -4796,8 +5153,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
         // FieldExpr for a method call; only a genuine field access lands here.
         const Type* bt = check_expr(*fl->base);
-        const StructLayout* layout = is_registered_struct(bt)   // F32: never an opaque handle
-            ? &structs->at(bt->struct_name) : nullptr;
+        // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
+        const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
+        const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
+            ? &structs->at(sty->struct_name) : nullptr;
         if (!layout) {
             err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
                 fl->loc.line, fl->loc.col);
@@ -4806,7 +5165,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         auto fit = layout->fields.find(fl->field);
         if (fit == layout->fields.end()) {
-            err("struct '" + bt->struct_name + "' has no field '" + fl->field + "'", fl->loc.line, fl->loc.col);
+            err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'", fl->loc.line, fl->loc.col);
             e.ty = intern(type_void());
             return e.ty;
         }
@@ -5026,7 +5385,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // let/const, never auto): declare at the stated type, default
             // zero-filled by codegen.
             account_local_frame_bytes(ls->name, ls->ty.get(), ls->loc);
-            declare(ls->name, intern(*ls->ty), ls->is_const, false, ls->loc);
+            declare(ls->name, intern(*ls->ty), ls->is_const, false, ls->loc, nullptr, false, ls, nullptr);
             return;
         }
         // Pass the declared type as `expected` (when there is one) so the
@@ -5062,8 +5421,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                                           : check_expr(*ls->init, nullptr, true);
         aggregate_cast_init = saved_aggregate_cast_init;
         const Type* decl_ty;
-        if (ls->is_auto) decl_ty = init_ty;
-        else {
+        if (ls->is_auto) {
+            decl_ty = init_ty;
+            if (decl_ty && decl_ty->is_gc_ref && !decl_ty->elem)
+                err("cannot infer pointer type from 'null'; add an explicit type annotation (e.g. let p: *T = null;)",
+                    ls->loc.line, ls->loc.col);
+        } else {
             decl_ty = expected_ty;
             if (!types_compatible(decl_ty, init_ty))
                 err("let type mismatch (" + decl_ty->to_string() + " = " + init_ty->to_string() + ")" +
@@ -5086,7 +5449,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         declare(ls->name, decl_ty, ls->is_const,
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
                 arr_elem, decl_ty && decl_ty->is_lambda &&
-                          is_by_ref_capturing_lambda(*ls->init));
+                          is_by_ref_capturing_lambda(*ls->init), ls, nullptr);
         return;
     }
     if (auto* sa = dynamic_cast<StaticAssertStmt*>(&s)) {
@@ -5184,6 +5547,14 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // ordinary left-to-right declaration-before-use and scope lookup are
         // sufficient. The expression result is discarded.
         check_expr(*ds->expr);
+        return;
+    }
+    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) {
+        if (prog) prog->uses_gc_heap = true;
+        const Type* dt = check_expr(*dl->expr);
+        if (!dt || !dt->is_gc_ref)
+            err("'delete' requires a GC heap pointer (*T), got '" +
+                (dt ? dt->to_string() : std::string("?")) + "'", dl->loc.line, dl->loc.col);
         return;
     }
     if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
@@ -5527,7 +5898,7 @@ void Checker::check_func(FuncDecl& f) {
     // return convention. The only restrictions live at call sites, not here:
     // check_struct_arg_shape (a by-value argument must be a bare local) and
     // the CallExpr/ReturnStmt position checks for struct-returning calls.
-    for (auto& p : f.params) declare(p.name, intern(*p.ty), false, false, p.loc);
+    for (auto& p : f.params) declare(p.name, intern(*p.ty), false, false, p.loc, nullptr, false, nullptr, &p);
     const Type* ret_ty = intern(*f.ret);
     bool returns = false;
     check_block(f.body, ret_ty, returns);
@@ -5758,6 +6129,17 @@ void Checker::validate_realtime_expr(const Expr& e) {
         for (const auto& field : sl->fields) validate_realtime_expr(*field.second);
         return;
     }
+    if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+        err("@realtime violation: 'new' heap allocation is not allowed in @realtime functions",
+            ne->loc.line, ne->loc.col);
+        for (const auto& kv : ne->fields) if (kv.second) validate_realtime_expr(*kv.second);
+        for (const auto& a : ne->args) if (a) validate_realtime_expr(*a);
+        return;
+    }
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+        if (d->operand) validate_realtime_expr(*d->operand);
+        return;
+    }
     if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
         for (const auto& element : al->elements) validate_realtime_expr(*element);
     }
@@ -5802,6 +6184,12 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
     }
     if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
         validate_realtime_expr(*ds->expr); return;
+    }
+    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+        err("@realtime violation: 'delete' is not allowed in @realtime functions",
+            dl->loc.line, dl->loc.col);
+        if (dl->expr) validate_realtime_expr(*dl->expr);
+        return;
     }
     if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) {
         validate_realtime_block(bs->block); return;
@@ -5969,6 +6357,15 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
         for (auto& kv : sl->fields) collect_captures_expr(*kv.second, lambda_scope_start, out);
         return;
     }
+    if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+        for (auto& kv : ne->fields) if (kv.second) collect_captures_expr(*kv.second, lambda_scope_start, out);
+        for (auto& a : ne->args) if (a) collect_captures_expr(*a, lambda_scope_start, out);
+        return;
+    }
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+        if (d->operand) collect_captures_expr(*d->operand, lambda_scope_start, out);
+        return;
+    }
     if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
         for (auto& el : al->elements) collect_captures_expr(*el, lambda_scope_start, out);
         return;
@@ -6024,6 +6421,10 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
     }
     if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
         collect_captures_expr(*ds->expr, lambda_scope_start, out);
+        return;
+    }
+    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+        if (dl->expr) collect_captures_expr(*dl->expr, lambda_scope_start, out);
         return;
     }
     if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
@@ -6212,6 +6613,19 @@ const Type* Checker::check_lambda(LambdaExpr& le) {
         bool by_ref = (std::find(le.ref_capture_names.begin(),
                                 le.ref_capture_names.end(), name)
                        != le.ref_capture_names.end());
+        if (by_ref) {
+            // Tag the declaring LetStmt / Param as a GC shared mutable cell
+            // so when use_gc_env is active, codegen/lowering heap-boxes it on
+            // the GcHeap and shares the cell pointer across all capturing
+            // closures (even after the creating frame returns).
+            if (Var* v = lookup_local_var(name)) {
+                if (v->decl_let) v->decl_let->is_byref_cell = true;
+                if (v->decl_param) v->decl_param->is_byref_cell = true;
+            }
+            le.env_ref_offsets.push_back(uint32_t(env_off));
+        } else if (vt->is_gc_ref) {
+            le.env_ref_offsets.push_back(uint32_t(env_off));
+        }
         cap_types.push_back(std::make_shared<Type>(*vt));
         cap_offsets.push_back(env_off);
         cap_by_ref.push_back(by_ref);
@@ -6386,6 +6800,7 @@ void Checker::upgrade_lambda_params_stmt(Stmt& s, std::unordered_set<std::string
     if (auto* es = dynamic_cast<ExprStmt*>(&s)) { upgrade_lambda_params_expr(*es->expr, lam_locals); return; }
     if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) { if (rs->value) upgrade_lambda_params_expr(*rs->value, lam_locals); return; }
     if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { upgrade_lambda_params_expr(*ds->expr, lam_locals); return; }
+    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { if (dl->expr) upgrade_lambda_params_expr(*dl->expr, lam_locals); return; }
     if (auto* is = dynamic_cast<IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](IfStmt& arm) {
             upgrade_lambda_params_expr(*arm.cond, lam_locals);
@@ -6503,6 +6918,12 @@ void Checker::upgrade_lambda_params_expr(Expr& e, const std::unordered_set<std::
     if (auto* ix = dynamic_cast<IndexExpr*>(&e)) { upgrade_lambda_params_expr(*ix->base, lam_locals); upgrade_lambda_params_expr(*ix->index, lam_locals); return; }
     if (auto* fl = dynamic_cast<FieldExpr*>(&e)) { upgrade_lambda_params_expr(*fl->base, lam_locals); return; }
     if (auto* sl = dynamic_cast<StructLit*>(&e)) { for (auto& kv : sl->fields) upgrade_lambda_params_expr(*kv.second, lam_locals); return; }
+    if (auto* ne = dynamic_cast<NewExpr*>(&e)) {
+        for (auto& kv : ne->fields) if (kv.second) upgrade_lambda_params_expr(*kv.second, lam_locals);
+        for (auto& a : ne->args) if (a) upgrade_lambda_params_expr(*a, lam_locals);
+        return;
+    }
+    if (auto* d = dynamic_cast<DerefExpr*>(&e)) { if (d->operand) upgrade_lambda_params_expr(*d->operand, lam_locals); return; }
     if (auto* al = dynamic_cast<ArrayLit*>(&e)) { for (auto& el : al->elements) upgrade_lambda_params_expr(*el, lam_locals); return; }
     // a nested LambdaExpr is checked on its own; its body's lambda-arg calls
     // are upgraded when THIS walk reaches the nested lambda's synthetic fn's
@@ -7071,6 +7492,11 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
         lower_constexpr_calls_expr(t->else_e);
     } else if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
         for (auto& kv : sl->fields) lower_constexpr_calls_expr(kv.second);
+    } else if (auto* ne = dynamic_cast<NewExpr*>(slot.get())) {
+        for (auto& kv : ne->fields) lower_constexpr_calls_expr(kv.second);
+        for (auto& a : ne->args) lower_constexpr_calls_expr(a);
+    } else if (auto* d = dynamic_cast<DerefExpr*>(slot.get())) {
+        lower_constexpr_calls_expr(d->operand);
     } else if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
         for (auto& el : al->elements) lower_constexpr_calls_expr(el);
     } else if (auto* fn = dynamic_cast<FnHandleExpr*>(slot.get())) {
@@ -7111,6 +7537,7 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
     if (dynamic_cast<ContinueStmt*>(&s)) return;
     if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { lower_constexpr_calls_block(bs->block); return; }
     if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { lower_constexpr_calls_expr(ds->expr); return; }
+    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { lower_constexpr_calls_expr(dl->expr); return; }
     if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
         if (fs->init) lower_constexpr_calls_stmt(*fs->init);
         if (fs->cond) lower_constexpr_calls_expr(fs->cond);
@@ -7191,6 +7618,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     if (dynamic_cast<ContinueStmt*>(&s)) return;
     if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { lower_enum_access_block(bs->block); return; }
     if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { lower_enum_access_expr(ds->expr); return; }
+    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { lower_enum_access_expr(dl->expr); return; }
     if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
         if (fs->init) lower_enum_access_stmt(*fs->init);
         if (fs->cond) lower_enum_access_expr(fs->cond);
@@ -7267,7 +7695,7 @@ static bool is_unsigned_64(const Type* ty) {
 }
 
 static bool is_foldable_scalar_type(const Type* t) {
-    return t && !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0 &&
+    return t && !t->is_slice && !t->is_lambda && !t->is_fn_handle && !t->is_gc_ref && t->array_len == 0 &&
            t->struct_name.empty() && (t->is_int() || t->is_float() || t->is_bool());
 }
 
@@ -7635,6 +8063,11 @@ struct ConstInitPass {
             for (auto& el : al->elements) ok = fold_slot(g, el, want->elem.get(), nullptr) && ok;
             return ok;
         }
+        if (want->is_gc_ref) {
+            if (dynamic_cast<NullLit*>(slot.get())) return true;
+            if (g.is_const) report(g, *slot, "must be 'null' for a const GC pointer global");
+            return false;
+        }
         const bool by_value_struct = want->prim == Prim::Void && !want->struct_name.empty();
         const bool opaque_handle = want->prim != Prim::Void && !want->struct_name.empty();
         if (g.is_const && !want->is_slice && !want->is_fn_handle && !want->is_lambda) {
@@ -7744,7 +8177,10 @@ SemaResult sema(Program& prog,
                 const ModuleExportTable* module_exports,
                 const SemaLimits* limits) {
     Checker c;
-    if (limits) c.br_budget_override = limits->borrow_retain_steps;
+    if (limits) {
+        c.br_budget_override = limits->borrow_retain_steps;
+        c.gc_env_enabled = limits->gc_env;
+    }
     c.natives = &natives;
     c.script_slots = &script_slots;
     c.perms = module_permissions;
@@ -7772,7 +8208,22 @@ SemaResult sema(Program& prog,
     // backing integer prim (struct_name cleared, enum_name set). This must
     // happen before any type checking.
     if (structs) {
-        auto resolve_type = [&](Type& t) {
+        std::function<void(Type&)> resolve_type = [&](Type& t) {
+            if (t.is_gc_ref) {
+                prog.uses_gc_heap = true;
+                if (t.elem) resolve_type(*t.elem);
+                return;
+            }
+            if ((t.is_slice || t.array_len > 0) && t.elem) {
+                resolve_type(*t.elem);
+                return;
+            }
+            if (t.is_lambda || t.is_fn_handle) {
+                if (t.is_lambda) prog.uses_gc_heap = true;
+                for (auto& p : t.recorded_params) if (p) resolve_type(*p);
+                if (t.recorded_ret) resolve_type(*t.recorded_ret);
+                return;
+            }
             if (t.prim == Prim::Void && !t.struct_name.empty()) {
                 auto teit = c.typed_enum_backing.find(t.struct_name);
                 if (teit != c.typed_enum_backing.end()) {

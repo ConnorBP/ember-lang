@@ -831,6 +831,22 @@ endif()
 add_test(NAME gc_full COMMAND gc_full_test)
 set_tests_properties(gc_full PROPERTIES TIMEOUT 60)
 
+# gc_codegen_integration_test - Tier 3 Tracing GC codegen integration:
+# script-visible `new`/`delete`/`*T`/`null`, precise shadow-stack & global root
+# scanning across recursion, cycle reclamation, double-delete & aliased-UAF trap
+# safety, and by-reference lambda captures via GC shared mutable cells (including
+# escaping inc/get closure factories) across both JIT and ThinInterp.
+add_executable(gc_codegen_integration_test examples/gc_codegen_integration_test.cpp)
+target_link_libraries(gc_codegen_integration_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string
+    ember_ext_array ember_ext_map ember_ext_math ember_ext_gc)
+if(WIN32)
+    target_link_libraries(gc_codegen_integration_test PRIVATE kernel32)
+endif()
+add_test(NAME gc_codegen_integration COMMAND gc_codegen_integration_test)
+set_tests_properties(gc_codegen_integration PROPERTIES TIMEOUT 60)
+
 # ext_bounds_test: runtime bounds-checking coverage for the array<T> and string
 # host-store extensions (D4+D5 from docs/audit/AUDIT_2026-07-11_DOCS_TESTS.md).
 # D4: array_get_u8/array_set_u8/array_get_i64/array_set_i64 index bounds

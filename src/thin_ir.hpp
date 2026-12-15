@@ -178,6 +178,10 @@ enum class ThinOp : uint16_t {
     //                  (TrapReason::UnhandledThrow). Opaque barrier; src1 is a
     //                  use for liveness.
     TryCatch, CatchCleanup, CatchEntry, Throw,
+    // Tier 3 GC heap deref guard: checks src1 != 0 and *(uint32_t*)(src1 - 8) == 0,
+    // trapping TrapReason::NullDeref on null or explicitly-deleted heap objects.
+    // Appended AFTER Throw to keep all serialized ThinOp IDs stable.
+    GcDerefCheck,
 };
 
 // Immediate payload. ConstInt uses i; ConstFloat uses f (with meta.is_f32 for

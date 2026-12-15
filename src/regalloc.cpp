@@ -110,6 +110,7 @@ bool is_reg_candidate(const ThinInstr& in) {
     if (ty->is_float()) return false;
     if (!ty->struct_name.empty()) return false;
     if (ty->is_fn_handle) return false;
+    if (ty->is_gc_ref) return false;
     // must be int/bool
     if (!ty->is_int() && ty->prim != Prim::Bool) return false;
     // must have a frame_off (spill slot) so we can evict it back to its slot.
@@ -126,9 +127,12 @@ struct VRegRef { VReg vreg; bool is_def; };
 
 void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
     if (in.op == ThinOp::CopyBytes) {
-        // CopyBytes' dst is a USE (the destination pointer, when non-zero) and
-        // its src1 is a side-selector sentinel, never a VReg operand.
+        // CopyBytes' dst is a USE (the destination pointer, when non-zero).
+        // When base_kind != GlobalsBase, src1 != 0 is also a USE (the source
+        // runtime pointer, e.g. dereferencing a `*Struct` GC heap ref).
         if (in.dst != 0) out.push_back({in.dst, false});
+        if (in.meta.base_kind != AbsFixup::GlobalsBase && in.src1 != 0)
+            out.push_back({in.src1, false});
         if (in.src2 != 0) out.push_back({in.src2, false});
         for (VReg a : in.args) if (a != 0) out.push_back({a, false});
         return;
@@ -166,7 +170,7 @@ bool op_is_exception_handler(ThinOp op) {
 }
 
 bool is_plain_int_type(const Type* ty) {
-    return ty && !ty->is_slice && !ty->is_lambda && !ty->is_float() &&
+    return ty && !ty->is_slice && !ty->is_lambda && !ty->is_gc_ref && !ty->is_float() &&
            ty->struct_name.empty() && !ty->is_fn_handle && ty->array_len == 0 &&
            (ty->is_int() || ty->prim == Prim::Bool);
 }

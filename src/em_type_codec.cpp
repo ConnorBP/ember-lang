@@ -142,6 +142,7 @@ bool validate_canonical_type(const Type& t, std::string* err, unsigned depth) {
     // emit_type). Say so, instead of the confusing derived-flag error
     // "recorded signature requires function handle".
     if (t.is_lambda) { if (err) *err = "em_type_codec: lambda types are not serializable (a lambda value carries a frame-local environment; the .em type encoding has no lambda form)"; return false; }
+    if (t.is_gc_ref) { if (err) *err = "em_type_codec: GC heap reference types (*T) are not serializable in .em"; return false; }
     // The writer derives flag bits from exactly these fields; a Type that does
     // not match the derivation would serialize a flag the loader would reject.
     const bool is_array  = t.array_len != 0;

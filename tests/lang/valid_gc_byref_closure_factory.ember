@@ -1,0 +1,42 @@
+// expect: 257
+// Tier 3 GC by-reference lambda capture via GC shared mutable cells:
+// escaping counter closure factory + two closures (`inc`/`get`) sharing one
+// captured mutable cell inside a heap `*Counter`, surviving `gc_collect()`
+// and fully reclaimed once dropped.
+struct Counter {
+    inc: lambda fn(i64) -> i64;
+    get: lambda fn() -> i64;
+}
+
+fn make_counter(start: i64) -> lambda fn() -> i64 {
+    let mut n: i64 = start;
+    return fn[&n]() -> i64 {
+        n += 1;
+        return n;
+    };
+}
+
+fn make_pair(init: i64) -> *Counter {
+    let mut count: i64 = init;
+    let inc = fn[&count](delta: i64) -> i64 { count += delta; return count; };
+    let get = fn[&count]() -> i64 { return count; };
+    return new Counter { inc: inc, get: get };
+}
+
+fn main() -> i64 {
+    let c1 = make_counter(0);
+    let c2 = make_counter(100);
+    let mut pair = make_pair(10);
+    gc_collect();
+    let r1 = c1() + c1() + c2() + c1();       // 1 + 2 + 101 + 3 = 107
+    let v0 = pair.get();                      // 10
+    let v1 = pair.inc(5);                     // 15
+    gc_collect();
+    let v2 = pair.get();                      // 15
+    let v3 = pair.inc(20);                    // 35
+    let v4 = pair.get();                      // 35
+    let v5 = pair.inc(5);                     // 40
+    pair = null;
+    gc_collect();
+    return r1 + v0 + v1 + v2 + v3 + v4 + v5;  // 107 + 150 = 257
+}

@@ -2059,6 +2059,19 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 }
                 break;
             }
+            case ThinOp::GcDerefCheck: {
+                int64_t p = ic.read_int_vreg(in.src1);
+                if (p == 0) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::NullDeref, "null pointer dereference");
+                }
+                uint32_t del = 0;
+                std::memcpy(&del, reinterpret_cast<const char*>(uintptr_t(p)) - 8, 4);
+                if (del != 0) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::NullDeref,
+                        "use-after-free: access to deleted heap object");
+                }
+                break;
+            }
             case ThinOp::Throw: {
                 if (!ic.ectx) {
                     EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,

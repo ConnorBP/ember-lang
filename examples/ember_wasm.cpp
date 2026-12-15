@@ -271,7 +271,7 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     m->ctx.use_context_reg = true;
     m->ctx.emit_budget_checks = true;
     m->ctx.emit_depth_checks = true;
-    m->ctx.use_gc_env = false;        // lambdas-as-stack-env (the interpreter handles it)
+    m->ctx.use_gc_env = m->prog.uses_gc_heap; // auto-enable when script uses new/delete/*T/GC cells
     m->ctx.gc_frame_head_ptr = nullptr;
     // Call-target provenance (TC91/F179, FX7): as ember_cli does, give the
     // lowering the module's registered-fn allowlist. With fn_slot_count == 0
@@ -451,10 +451,11 @@ int main(int argc, char** argv) {
     gc::GcGlobalRoots gc_global_roots;
     gc_global_roots.base = uint64_t(m->gb.base);
     for (const auto& g : m->prog.globals) {
-        if (g.ty && g.ty->is_lambda) {
+        if (g.ty) {
             auto oit = m->gb.offsets.find(g.name);
             if (oit != m->gb.offsets.end())
-                gc_global_roots.offs.push_back(int32_t(oit->second + 8));
+                collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &m->layouts,
+                                       gc_global_roots.offs);
         }
     }
     ext_gc::gc_init();

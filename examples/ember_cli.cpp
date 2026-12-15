@@ -864,9 +864,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
 
     SemaResult sr;
+    SemaLimits sema_limits;
+    sema_limits.gc_env = opts.gc_env;
     try {
         sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
-                  &overloads, &struct_layouts, &module_exports);
+                  &overloads, &struct_layouts, &module_exports, &sema_limits);
     } catch (const safety::DepthLimitExceeded& e) {
         std::fprintf(stderr, "ember: fatal: %s\n", e.what());
         do_cleanup(); return {2};
@@ -931,9 +933,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     ember::gc::GcGlobalRoots gc_global_roots;
     gc_global_roots.base = uint64_t(gb.base);
     for (const auto& g : pr.program.globals) {
-        if (g.ty && g.ty->is_lambda) {
-            auto oit = gb.offsets.find(g.name);
-            if (oit != gb.offsets.end()) gc_global_roots.offs.push_back(int32_t(oit->second + 8));
+        if (!g.ty) continue;
+        auto oit = gb.offsets.find(g.name);
+        if (oit != gb.offsets.end()) {
+            collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &struct_layouts,
+                                   gc_global_roots.offs);
         }
     }
 
@@ -1018,7 +1022,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // even if only some functions use GC envs.
         ember::ext_gc::gc_init();
     }
-    ctx.use_gc_env = opts.gc_env;
+    ctx.use_gc_env = opts.gc_env || pr.program.uses_gc_heap;
 
     // Stage C: --passes <spec>  +  Red 8: --profile <name> [--pass-seed <u64>]
     //

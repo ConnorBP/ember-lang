@@ -608,36 +608,17 @@ OOP/polymorphism (classes, interfaces, mixins, templates) was moved to the
 hard non-goals (ember is C-style procedural, not OOP). GC stays — it unlocks
 lambdas-with-capture and coroutines, not classes.
 
-- **Tracing GC** - **✓ CORE SHIPPED** (foundational infra); full script-visible
-  heap objects still TODO. A tracing mark-sweep GC core (`src/gc.{hpp,cpp}`,
-  `ember::gc::GcHeap`) has shipped as the foundational infrastructure for
-  lambdas-with-capture (#20) and coroutines (#21): `alloc`/`collect`/
-  `add_root`/`remove_root`, precise root scanning via `RefMap` (which byte
-  offsets hold GC pointers), mark-sweep over the reachable graph, cycle
-  collection, and stats. Pinned by `examples/gc_test.cpp` (ctest `gc_core`).
-  The core is **not yet wired into codegen/sema** — lambdas currently use a
-  frame-based env_ptr (by-value capture is a struct copy into a temp frame
-  slot), and coroutines use Windows fibers, so no script-visible heap object
-  requires tracing yet. The remaining TODO is the integration: root scanning
-  across JIT frames (needs frame-layout metadata retained per function —
-  `spec/CODEGEN_SPEC.md` Section 2 already specifies the frame layout in a
-  GC-friendly shape, so the metadata is derivable) + a write-barrier or
-  safepoint-based collection strategy. `spec/MEMORY_AND_GC.md` Section 8 has
-  the design rationale (the "v2 GC deferral" framing there is superseded by
-  the shipped core — see this section's MEMORY_AND_GC update).
-- **Lambdas with by-value capture** - **✓ SHIPPED** (#20, no GC needed).
-  A lambda (`fn(args){body}` with an optional capture list) is a 16-byte
-  pair `{fn_slot, env_ptr}`; by-value capture is a struct copy into a
-  compiler-hidden env temp frame slot (no GC — the env lives in the frame
-  for the lambda's lifetime). Sema sets `is_lambda`; a lambda-typed local is
-  called via a dedicated path that passes `env_ptr` as the hidden first arg.
-  Supports nested capture, lambda-as-argument, and no-capture lambdas.
-  Pinned by `tests/lang/valid_lambda.ember` + `valid_lambda_as_arg.ember` +
-  `valid_lambda_nested.ember` + `valid_lambda_no_capture.ember`.
-  **By-reference capture + `new`/`delete`** remain TODO (depend on the GC
-  integration above — by-ref capture needs GC for the captured refs'
-  lifetime; a `new`/`delete` script-visible heap needs the GC wired into
-  codegen). Dep: GC integration.
+- **Tracing GC, JIT Frame Root Scanning & Script-Visible `new`/`delete`** - **✓ SHIPPED**.
+  - **GC Core & Runtime (`src/gc.{hpp,cpp}`, `src/gc_roots.hpp`, `extensions/gc/ext_gc.{hpp,cpp}`):**
+    Tracing mark-sweep `GcHeap` with precise `RefMap` traversal (fast 64-bit bitmask path for aligned offsets `< 512B` plus staged `RefMap` builder for arbitrary/packed/unaligned offsets), cycle collection, explicit write barrier (`__ember_gc_write_barrier`), shadow-stack frame linking (`GcFrameRecord` in `context_t::gc_frame_head`), typed global root registration (`GcGlobalRoots`), and extension root scanning (array/map/coroutine/thread joiners). Pinned by `examples/gc_test.cpp` (`gc_core`), `examples/gc_integration_test.cpp` (`gc_integration`), and `examples/gc_full_test.cpp` (`gc_full`).
+  - **JIT Frame Root Scanning & Safepoint Collection:** Every JIT backend (Win64 x64 tree-walker `src/codegen.cpp`, Win64/Linux SysV x64 ThinIR `src/thin_emit.cpp`, macOS/Linux ARM64 ThinIR `src/thin_emit_arm64.cpp`) and ThinIR interpreter (`src/thin_interp.cpp`) links precise per-function `GcFrameMap` records into `context_t::gc_frame_head`, zero-initializes GC slots on frame entry, zeroes dead expression temps after each statement and block-scoped GC locals on scope exit (`CleanupScope`), excludes GC-ref locals/vregs from register-only promotion, and triggers budget-metered `gc_collect()` safely across recursive calls and mid-function allocations.
+  - **Script-Visible Heap Allocation (`new` / `delete` / `*T` / `null`):**
+    Typed GC heap references `*T` (`Type::is_gc_ref`), `null` literal, `new T { ... }` / `new T(...)` heap allocation (automatically enabling `use_gc_env` when used), `*p` dereference (rvalue and lvalue), `p.field` auto-deref (read and write with GC write barriers on pointer fields), `*T`/`null` equality comparisons, `@realtime` rejection for `new`/`delete`, and explicit `delete p;` with zeroed lvalue, safe double-delete / aliased-delete no-op, and tombstoned zombie header check (`[ptr - 8] != 0`) so null dereferences and aliased use-after-free cleanly trap with `TrapReason::NullDeref` with zero C++ UAF under ASan+UBSan.
+  - Pinned by `examples/gc_codegen_integration_test.cpp` (ctest `gc_codegen_integration`, JIT + ThinInterp parity) and `tests/lang/{valid_gc_new_delete,valid_gc_cycles,runtime_trap_gc_null_deref,runtime_trap_gc_uaf_delete}.ember`.
+- **Lambdas with By-Value & By-Reference Capture (`fn[&x]` / `lambda fn(...)`)** - **✓ SHIPPED** (#20 + Tier 3 GC cells).
+  - A lambda (`fn(args){body}` with optional `[x, &y]` capture list) is a 16-byte pair `{fn_slot, env_ptr}`. Without GC env, by-value capture uses a frame temp slot and escaping by-ref captures are strictly rejected by sema.
+  - With GC env active (`--gc-env` or automatically when script uses GC heap / by-ref escaping closures), by-ref captured locals and parameters (`LetStmt::is_byref_cell`, `Param::is_byref_cell`) are boxed into 8-byte GC-allocated shared mutable cells whose pointer is traced by the lambda environment's precise `RefMap` (and whose inner `*T` value is traced when capturing GC refs by ref). Multiple closures (e.g. `inc`/`get` stored in a `*Counter` struct) share the same mutable cell, mutate outer locals live, survive `gc_collect()` across escaping returns (`lambda fn(Args) -> Ret` type syntax), and are fully reclaimed once unreachable.
+  - Pinned by `tests/lang/valid_lambda*.ember`, `tests/lang/valid_gc_byref_closure_factory.ember`, and `examples/gc_codegen_integration_test.cpp` Part E.
 
 ## Tier 4 - concurrency + exceptions (was Tier 5)
 

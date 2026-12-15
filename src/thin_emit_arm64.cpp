@@ -1131,6 +1131,10 @@ struct EmitCtx {
     }
     void emit_gc_frame_record_prologue() {
         if (!gc_active() || thf.frame.gc_rec_off == 0 || !gc_map) return;
+        // Zero all mapped GC pointer slots BEFORE linking the record so an
+        // early collect never observes stale stack bytes (uses xzr + x10 only,
+        // preserving all incoming AAPCS64 argument registers x0-x7).
+        for (int32_t off : gc_map->offs) frame_store64(XReg::xzr, off);
         // prev = head  (store the current head into [x29 + gc_rec_off])
         emit_load_gc_head(XReg::x9);
         frame_store64(XReg::x9, thf.frame.gc_rec_off);
@@ -1597,7 +1601,7 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw:
+            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
                 return nx.src1 == v;
             default: return false;
             }
@@ -3098,6 +3102,21 @@ struct EmitCtx {
                 // frame_store64 range-checks the slot and uses x10 only.
                 frame_store64(XReg::x9, in.meta.frame_off);
             }
+            break;
+        }
+        case ThinOp::GcDerefCheck: {
+            // Tier 3 GC heap deref check: trap NullDeref if ptr == 0 or
+            // *(uint32_t*)(ptr - 8) != 0 (explicitly deleted object).
+            load_int_vreg(in.src1);  // x9 = ptr
+            Label non_null = e.alloc_label();
+            Label live_ok = e.alloc_label();
+            e.cbnz64(XReg::x9, non_null);
+            emit_trap(int(TrapReason::NullDeref), "null pointer dereference");
+            e.bind(non_null);
+            e.ldur32(XReg::x10, XReg::x9, -8);
+            e.cbz32(XReg::x10, live_ok);
+            emit_trap(int(TrapReason::NullDeref), "use-after-free: access to deleted heap object");
+            e.bind(live_ok);
             break;
         }
         case ThinOp::Throw: {

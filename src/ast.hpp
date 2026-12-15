@@ -66,12 +66,19 @@ struct Type {
     // storage code. A lambda-typed local is called via a dedicated call path
     // (sema sets is_lambda_call) that passes env_ptr as the hidden first arg.
     bool is_lambda = false;
+    // Tier 3 Tracing GC heap reference (`*T`): an 8-byte managed pointer to a
+    // GcHeap-allocated object of type `elem` (prim = Prim::I64 so GP register
+    // ABI & load/store width match 8-byte integers; sema excludes it from
+    // numeric integer operations and registers its frame/global slots in
+    // GcFrameMap / GcGlobalRoots). `elem == nullptr` represents an untyped
+    // `null` literal before adopting a concrete `*T`.
+    bool is_gc_ref = false;
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*
     bool is_float() const;          // f32/f64
     bool is_bool() const;
-    bool is_void() const { return prim == Prim::Void && struct_name.empty() && !is_slice && array_len==0; }
+    bool is_void() const { return prim == Prim::Void && struct_name.empty() && !is_slice && !is_gc_ref && !is_lambda && array_len==0; }
     bool is_struct() const { return !struct_name.empty(); }
     size_t byte_size() const;       // for sizeof / frame layout
     uint32_t align() const;
@@ -88,6 +95,7 @@ const Type& type_f32();
 const Type& type_f64();
 Type make_slice(std::shared_ptr<Type> elem);
 Type make_array(std::shared_ptr<Type> elem, uint32_t n);
+Type make_gc_ref(std::shared_ptr<Type> elem);
 Type make_struct(std::string name);
 Type make_prim(Prim p);
 
@@ -145,6 +153,7 @@ inline void teardown(Expr& self) noexcept {
 struct IntLit   : Expr { int64_t v; };
 struct FloatLit : Expr { double v; bool is_f32 = false; };
 struct BoolLit  : Expr { bool v; };
+struct NullLit  : Expr {};  // typed null GC reference (`null`, adopts `*T`)
 struct StringLit: Expr { std::string s;            // slice<u8> to host rodata
     // baked by sema: stable storage address + length (Program::rodata_store
     // owns the bytes so the pointer stays valid as long as the JIT'd code is
@@ -344,6 +353,25 @@ struct ArrayLit : Expr { std::vector<ExprPtr> elements;
 // at sema.cpp's SwitchStmt requires an IntLit by the time check_expr
 // returns, so the rewrite happens in sema, not as a codegen pre-pass).
 struct EnumAccessExpr : Expr { std::string enum_name; std::string variant; };
+// Tier 3 script-visible GC heap allocation: `new T { f: e, ... }` or `new T(a0, ...)`.
+// Returns `*T` (is_gc_ref=true, elem=T). Managed by GcHeap with precise RefMap.
+struct NewExpr : Expr {
+    std::shared_ptr<Type> alloc_ty;
+    bool is_braced = false;
+    std::vector<std::pair<std::string, ExprPtr>> fields;
+    std::vector<ExprPtr> args;
+    EMBER_AST_ITERATIVE_TEARDOWN(NewExpr)
+    void release_children(std::vector<ExprPtr>& o) override {
+        for (auto& f : fields) ast_detail::take(o, f.second);
+        for (auto& a : args) ast_detail::take(o, a);
+    }
+};
+// Dereference of a GC heap reference (`*expr`), usable as both rvalue and lvalue.
+struct DerefExpr : Expr {
+    ExprPtr operand;
+    EMBER_AST_ITERATIVE_TEARDOWN(DerefExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
+};
 // LambdaExpr is defined below (after Param) — it carries declared params.
 
 // statements
@@ -353,7 +381,8 @@ using StmtPtr = std::unique_ptr<Stmt>;
 struct Block { std::vector<StmtPtr> stmts; };
 
 struct ExprStmt : Stmt { ExprPtr expr; };
-struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool used_auto_kw = false; };
+struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool used_auto_kw = false; bool is_byref_cell = false; };
+struct DeleteStmt : Stmt { ExprPtr expr; };
 struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
     // An `else if` chain is stored as nested IfStmts (each else_b holds the
     // next arm), and the parser builds it iteratively, so the chain length is
@@ -478,7 +507,7 @@ struct DefaultValue {
     bool        b = false;       // Kind::Bool
     std::string s;                // Kind::String
 };
-struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; };
+struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };
 struct Annotation { std::string name; std::vector<std::string> args; };
 struct FieldDecl { std::string name; std::shared_ptr<Type> ty; };
 
@@ -513,6 +542,10 @@ struct LambdaExpr : Expr {
     // the env reachable; it does NOT extend the pointed-to local's lifetime.
     std::vector<std::string> ref_capture_names;       // names marked `&` in the capture list (parser)
     std::vector<bool> capture_by_ref;                 // per-capture by-ref flag, parallel to `captures` (sema)
+    // Byte offsets within the GC lambda env that hold GC pointers (by-ref
+    // shared mutable cell pointers + any captured `*T` values). Filled by sema
+    // so codegen allocates the env with a precise RefMap.
+    std::vector<uint32_t> env_ref_offsets;
 };
 
 struct FuncDecl {
@@ -661,6 +694,11 @@ struct Program {
     // slot at each use site. The host sets this before sema; 0 (the
     // default) leaves literals as plain bytes.
     uint8_t string_xor_key = 0;
+    // Set by sema whenever the program uses Tier 3 GC heap constructs
+    // (`new`, `delete`, `*T` GC refs, or GC-boxed by-ref lambda cells), so
+    // hosts like ember_cli automatically enable precise shadow-stack root
+    // scanning (`CodeGenCtx::use_gc_env`) without requiring `--gc-env`.
+    bool uses_gc_heap = false;
 };
 
 } // namespace ember

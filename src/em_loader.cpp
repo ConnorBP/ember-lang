@@ -546,7 +546,7 @@ bool call_site_matches(const ThinInstr& in, const EmSignature& callee, bool call
 // class a word-layout mismatch can only misread scalars, never forge a
 // pointer.
 bool ir_plain_scalar(const Type* t) {
-    return t && !t->is_slice && !t->is_lambda && t->array_len == 0 && t->struct_name.empty() &&
+    return t && !t->is_slice && !t->is_lambda && !t->is_gc_ref && t->array_len == 0 && t->struct_name.empty() &&
            !t->is_fn_handle && (t->is_int() || t->is_bool() || t->is_float());
 }
 
