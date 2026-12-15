@@ -1363,3 +1363,38 @@ design baseline in `docs/planning/plan_MUSIC_KIT.md`) beyond static loops and fi
      `lead` melody locked while regenerating `bass`/`arp`/`drums` or shifting harmonic
      color and tension.
 
+---
+
+## Last Ember ("Ember Run") Rare Power-Ups (TODO)
+
+Extends `console/carts/last_ember/` (and parity tests `console/tests/last_ember_storm_test.cjs` /
+`console/tests/last_ember_bots/storm_model.cjs`) with rare, high-impact collectible
+power-ups that reward bold runs without breaking core endless-runner challenge:
+
+1. **Slow Motion ("Time Ember")**
+   - Rare collectible that temporarily slows world scroll speed and all active hazard
+     motion (shards, hail, waves, wisps, icicles) for ~4–6 seconds while keeping player
+     jump/flare responsiveness crisp.
+   - Display a clear HUD countdown bar and subtle atmospheric tint/trail feedback, ramp
+     speed back smoothly when expiring so hits don't ambush the player, and optionally
+     dip music `tps` tempo once dynamic audio controls land.
+
+2. **Additional Rare Power-Ups**
+   - Each uses a distinct canonical sprite, shimmering aura pulse, and pickup chime:
+   - **Ash Shield**: absorbs one hazard hit without losing Heat (shatter sparks + brief
+     post-hit grace).
+   - **Flare Surge**: temporarily grants an extra mid-air flare / extended hang control
+     to thread dense storm waves.
+   - **Kindling Magnet / Overdrive**: draws nearby kindling in and temporarily boosts
+     score multiplier (`2X`).
+   - **Solar Pulse**: clears active on-screen hazards into ember sparks and bonus points.
+
+3. **Rarity, Golden Parity & Cross-Pollination**
+   - Keep spawn rates genuinely rare and gate drops behind Storm Tiers (`>= 20,000` pts)
+     or clean post-threshold hooks so `< 20,000` `golden.txt` hashes and `last_ember_storm_test.cjs`
+     golden identity stay 100% bit-identical.
+   - Mirror power-up timers cleanly in `storm_model.cjs` for headless solver verification,
+     and optionally bring a matching **Slow-Motion Hourglass** relic to `console/carts/cinder_run/`
+     alongside its existing Shield and Magnet relics.
+
+
