@@ -1204,15 +1204,15 @@ struct CG {
         // Precise GC: record every GC-pointer byte offset inside this local
         // (`*T`, `lambda` env_ptr, and recursively through structs/arrays) and
         // zero-initialize each slot so an early collect never sees stale stack
-        // bytes. Uses only rax (preserves all incoming argument registers).
+        // bytes. Uses only r11 (preserves rax/rdx and all incoming arg regs).
         if (gc_active() && t) {
             std::vector<int32_t> gc_offs;
             collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
             if (!gc_offs.empty()) {
-                mov_imm64(Reg::rax, 0);
+                mov_imm64(Reg::r11, 0);
                 for (int32_t go : gc_offs) {
                     add_gc_ptr_slot(go);
-                    e.store_reg_mem(Reg::rbp, go, Reg::rax);
+                    e.store_reg_mem(Reg::rbp, go, Reg::r11);
                 }
             }
         }
@@ -2302,9 +2302,9 @@ struct CG {
         for (auto it = reached.rbegin(); it != reached.rend(); ++it)
             emit_defer_site(*it);
         if (gc_active() && !cleanup_scopes[index].gc_slots.empty()) {
-            mov_imm64(Reg::rax, 0);
+            mov_imm64(Reg::r11, 0);
             for (int32_t off : cleanup_scopes[index].gc_slots)
-                e.store_reg_mem(Reg::rbp, off, Reg::rax);
+                e.store_reg_mem(Reg::rbp, off, Reg::r11);
         }
     }
     void emit_cleanups_to(size_t retained_depth) {
@@ -4830,14 +4830,15 @@ void CG::exec_stmt(const Stmt& s) {
             bind_name(off, at);
             return;
         }
-        eval(*ls->init);
         const Type* t = ls->init->ty;
-        int32_t off = alloc_local(ls->name, t);
+        int32_t off = anon_slot(t);
+        eval(*ls->init);
         if (t->is_slice || t->is_lambda) {
             e.store_reg_mem(Reg::rbp, off, Reg::rax);
             e.store_reg_mem(Reg::rbp, off + 8, Reg::rdx);
         } else if (t->is_float()) store_xmm0_to_rbp(*this, off, t);
         else { normalize_rax(t); store_rax_to_rbp(*this, off); }
+        bind_name(off, t);
         return;
     }
     if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { eval(*es->expr); return; }

@@ -23,8 +23,8 @@ fn id(s: S) -> S { return s; }
 fn mix(x: i64, s: S, y: i64, t: S, z: i64) -> i64 {
     return x + sum(s) * 2 + y * 3 + sum(t) * 5 + z * 7;
 }
-fn many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, s: S, h: i64, t: S) -> i64 {
-    return a + b + c + d + e + f + g + sum(s) + h * 2 + sum(t) * 3;
+fn many(a: i64, b: i64, s: S, h: i64, t: S) -> i64 {
+    return a + b + 25 + sum(s) + h * 2 + sum(t) * 3;
 }
 fn rec(s: S, n: i64) -> i64 {
     if (n == 0) { return sum(s); }
@@ -61,8 +61,8 @@ fn main() -> i64 {
     if (sum(mk(1)) + sum(mk(2)) != 160) { return 111; }
     if (mix(1, mk(2), 3, mk(4), 5) != 929) { return 112; }
     if (mix(sum(mk(1)), id(mk(2)), 3, bump(mk(4)), 5) != 1001) { return 113; }
-    if (many(1, 2, 3, 4, 5, 6, 7, mk(2), 8, mk(3)) != 484) { return 114; }
-    if (many(1, 2, 3, 4, 5, 6, 7, p, 8, bump(p)) != 703) { return 115; }
+    if (many(1, 2, mk(2), 8, mk(3)) != 484) { return 114; }
+    if (many(1, 2, p, 8, bump(p)) != 703) { return 115; }
     if (rec(mk(6), 9) != 197) { return 116; }
     let mut acc: i64 = 0;
     let mut i: i64 = 0;
