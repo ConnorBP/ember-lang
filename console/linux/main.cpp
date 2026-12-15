@@ -7,13 +7,15 @@
 //     Select+Start bootloader return / quit chord.
 //   - Headless mode (--headless --ticks N) with zero SDL2 dependency for CI and scripted tests.
 //   - Real scripts/ directory discovery (ec_set_scripts_dir), Ember bootloader default boot,
-//     seamless cart launch handoff (ec_take_pending_launch), and disk-backed saves matching
-//     the web ember-pocket-saves v1 JSON format.
+//     seamless cart launch handoff (ec_take_pending_launch), and per-cart binary .epsav saves
+//     stored next to disk scripts (or under <saves_dir>/builtin/ for embedded built-in carts)
+//     with transparent read migration from legacy .sav JSON files.
 
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
+#include "save_format.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -54,7 +56,6 @@ constexpr int kBtnMenuChord = kBtnStart | kBtnSelect;
 
 constexpr int kTargetFps = 60;
 constexpr int kChordHoldTicks = 24;   // ~0.4s hold of Select+Start (or Guide) to return to launcher / quit
-constexpr size_t kMaxSaveFileBytes = 65536;
 
 volatile std::sig_atomic_t g_quit_requested = 0;
 
@@ -102,7 +103,7 @@ void print_usage(const char* argv0) {
         "Ember Pocket Native Runtime\n"
         "Usage: %s [options]\n"
         "  --scripts-dir DIR    Directory of .ember carts and .bmp icons (default: ./scripts)\n"
-        "  --saves-dir DIR      Directory for per-cart .sav files (default: ~/.local/share/ember-pocket/saves)\n"
+        "  --saves-dir DIR      Directory for built-in .epsav and legacy .sav files (default: ~/.local/share/ember-pocket/saves)\n"
         "  --cart ID|FILE       Boot a specific cart id or .ember file (default: launcher)\n"
         "  --market-url URL     Cart Market API base URL (https://... or loopback http://...)\n"
         "  --market-pubkey HEX  Optional 64-hex dev Ed25519 pubkey for market signature trust\n"
@@ -175,18 +176,6 @@ bool path_strictly_within(const fs::path& root, const fs::path& child) {
         if (ci == child.end() || *ri != *ci) return false;
     }
     return ci != child.end();
-}
-
-bool is_valid_cart_id(const std::string& id) {
-    if (id.empty() || id.size() > 32) return false;
-    unsigned char c0 = static_cast<unsigned char>(id[0]);
-    if (!(c0 >= 'a' && c0 <= 'z')) return false;
-    for (size_t i = 1; i < id.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(id[i]);
-        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-        if (!ok) return false;
-    }
-    return true;
 }
 
 std::string sanitize_cart_id(const std::string& raw) {
@@ -263,143 +252,57 @@ std::vector<std::string> candidate_default_scripts_dirs(const char* argv0) {
     return dirs;
 }
 
-// Locate the start of the "slots" array for `cart_id` inside an ember-pocket-saves v1 JSON document.
-// Supports both single-cart .sav files and multi-cart exports copied directly from the Web PWA.
-size_t find_cart_slots_array(const std::string& text, const std::string& cart_id) {
-    const std::string id_needle = "\"" + cart_id + "\"";
-    size_t search_from = 0;
-    bool saw_any_id = false;
-    while (true) {
-        size_t id_key = text.find("\"id\"", search_from);
-        if (id_key == std::string::npos) break;
-        saw_any_id = true;
-        size_t colon = text.find(':', id_key + 4);
-        if (colon == std::string::npos) break;
-        size_t obj_end = text.find('}', colon);
-        size_t val_pos = colon + 1;
-        while (val_pos < text.size() && (text[val_pos] == ' ' || text[val_pos] == '\t' ||
-                                         text[val_pos] == '\n' || text[val_pos] == '\r')) {
-            ++val_pos;
-        }
-        if (val_pos + id_needle.size() <= text.size() &&
-            text.compare(val_pos, id_needle.size(), id_needle) == 0) {
-            size_t slots_pos = text.find("\"slots\"", val_pos + id_needle.size());
-            if (slots_pos != std::string::npos && (obj_end == std::string::npos || slots_pos < obj_end)) {
-                size_t bracket = text.find('[', slots_pos + 7);
-                if (bracket != std::string::npos && (obj_end == std::string::npos || bracket < obj_end)) {
-                    return bracket + 1;
-                }
-            }
-            return std::string::npos;
-        }
-        search_from = (obj_end != std::string::npos) ? (obj_end + 1) : (colon + 1);
-    }
-    if (saw_any_id) return std::string::npos;
-    size_t pos = text.find("\"slots\"");
-    if (pos == std::string::npos) return std::string::npos;
-    pos = text.find('[', pos + 7);
-    return (pos == std::string::npos) ? std::string::npos : (pos + 1);
-}
-
-// ---- Disk-backed saves matching web/console/saves.js ("ember-pocket-saves" v1 JSON) ----
-bool load_cart_saves(const std::string& saves_dir, const std::string& cart_id) {
-    int32_t* slots = ec_saves();
-    const int nslots = ec_save_count();
-    if (!slots || nslots <= 0) return false;
-    for (int i = 0; i < nslots; ++i) slots[i] = 0;
-
-    if (saves_dir.empty() || !is_valid_cart_id(cart_id)) return false;
-    fs::path path = fs::path(saves_dir) / (cart_id + ".sav");
-    std::string text;
-    if (!read_file_bytes(path, text, kMaxSaveFileBytes)) return false;
-
-    // Minimal strict parser for the "slots": [ ... ] integer array inside ember-pocket-saves JSON.
-    if (text.find("\"ember-pocket-saves\"") == std::string::npos) return false;
-    size_t pos = find_cart_slots_array(text, cart_id);
-    if (pos == std::string::npos) return false;
-
-    int idx = 0;
-    while (pos < text.size() && idx < nslots) {
-        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' ||
-                                     text[pos] == '\n' || text[pos] == '\r' || text[pos] == ',')) {
-            ++pos;
-        }
-        if (pos >= text.size() || text[pos] == ']') break;
-        const char* start = text.c_str() + pos;
-        char* end = nullptr;
-        errno = 0;
-        long long val = std::strtoll(start, &end, 10);
-        if (!end || end == start) break;
-        if (val < -2147483648LL) val = -2147483648LL;
-        if (val > 2147483647LL) val = 2147483647LL;
-        slots[idx++] = int32_t(val);
-        pos = size_t(end - text.c_str());
-    }
-    (void)ec_saves_dirty();  // clear dirty flag after loading from disk
-    return true;
-}
-
-bool save_cart_saves(const std::string& saves_dir, const std::string& cart_id) {
-    if (saves_dir.empty() || !is_valid_cart_id(cart_id)) return false;
-    const int32_t* slots = ec_saves();
-    const int nslots = ec_save_count();
-    if (!slots || nslots <= 0) return false;
-
-    int last_nonzero = -1;
-    for (int i = nslots - 1; i >= 0; --i) {
-        if (slots[i] != 0) {
-            last_nonzero = i;
-            break;
-        }
-    }
-
-    std::error_code ec;
-    fs::create_directories(saves_dir, ec);
-    if (ec) return false;
-
-    fs::path final_path = fs::path(saves_dir) / (cart_id + ".sav");
-    fs::path tmp_path = fs::path(saves_dir) / (cart_id + ".sav.tmp");
-
-    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-
-    out << "{\n"
-        << "  \"format\": \"ember-pocket-saves\",\n"
-        << "  \"version\": 1,\n"
-        << "  \"saved\": \"\",\n"
-        << "  \"carts\": [\n"
-        << "    { \"id\": \"" << cart_id << "\", \"title\": \"" << cart_id << "\", \"slots\": [";
-    for (int i = 0; i <= last_nonzero; ++i) {
-        if (i > 0) out << ", ";
-        out << slots[i];
-    }
-    out << "] }\n"
-        << "  ]\n"
-        << "}\n";
-    out.flush();
-    bool ok = !out.fail();
-    out.close();
-    if (!ok) {
-        fs::remove(tmp_path, ec);
-        return false;
-    }
-    fs::rename(tmp_path, final_path, ec);
-    if (ec) {
-        fs::remove(tmp_path, ec);
-        return false;
-    }
-    return true;
-}
-
 // ---- Cart lookup & loading ----
 struct CartSource {
     std::string id;
     std::string src;
     bool is_bootloader = false;
     bool from_disk_override = false;
+    bool is_official_market = false;
     std::string override_dir;
     std::string override_path;
+    std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
 };
+
+bool is_embedded_builtin_cart(const std::string& id) {
+    const int n = ec_cart_count();
+    for (int i = 0; i < n; ++i) {
+        const char* np = ec_cart_name_ptr(i);
+        const int nl = ec_cart_name_len(i);
+        if (np && nl > 0 && id.size() == size_t(nl) && std::memcmp(np, id.data(), size_t(nl)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ember::linux_save::SaveTarget make_save_target(const CartSource& cart, const std::string& saves_dir) {
+    ember::linux_save::SaveTarget t;
+    t.cart_id = cart.id;
+    t.script_path = cart.script_path;
+    t.saves_dir = saves_dir;
+    t.is_embedded_builtin = is_embedded_builtin_cart(cart.id);
+    t.is_official_market = cart.is_official_market;
+    t.allow_legacy_fallback = true;
+    return t;
+}
+
+// ---- Per-cart binary .epsav saves (sibling to disk scripts, builtin/ for embedded carts, legacy .sav migration) ----
+bool load_cart_saves(const std::string& saves_dir, const CartSource& cart) {
+    int32_t* slots = ec_saves();
+    const int nslots = ec_save_count();
+    if (!slots || nslots <= 0) return false;
+    const bool ok = ember::linux_save::load_save_slots(make_save_target(cart, saves_dir), slots, nslots);
+    (void)ec_saves_dirty();  // clear dirty flag after loading from disk
+    return ok;
+}
+
+bool save_cart_saves(const std::string& saves_dir, const CartSource& cart) {
+    const int32_t* slots = ec_saves();
+    const int nslots = ec_save_count();
+    if (!slots || nslots <= 0) return false;
+    return ember::linux_save::save_save_slots(make_save_target(cart, saves_dir), slots, nslots);
+}
 
 bool find_embedded_cart(const std::string& name, CartSource& out) {
     const int n = ec_cart_count();
@@ -412,6 +315,7 @@ bool find_embedded_cart(const std::string& name, CartSource& out) {
             const char* sp = ec_cart_src_ptr(i);
             const int sl = ec_cart_src_len(i);
             if (!sp || sl <= 0) return false;
+            out = CartSource{};
             out.id = cn;
             out.src.assign(sp, size_t(sl));
             out.is_bootloader = (cn == "launcher" || cn == "bootloader");
@@ -428,6 +332,7 @@ bool find_catalog_cart_by_index(int idx, CartSource& out) {
     const char* sp = ec_catalog_src_ptr(idx);
     const int sl = ec_catalog_src_len(idx);
     if (!np || nl <= 0 || !sp || sl <= 0) return false;
+    out = CartSource{};
     out.id.assign(np, size_t(nl));
     out.src.assign(sp, size_t(sl));
     out.is_bootloader = (out.id == "launcher" || out.id == "bootloader");
@@ -455,6 +360,8 @@ bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& na
         root / (name + ".ember"),
         root / name / "main.ember",
         root / name / (name + ".ember"),
+        root / name / "cart.ember",
+        root / "carts" / name / "cart.ember",
     };
     for (const fs::path& p : candidates) {
         std::error_code cand_ec;
@@ -464,12 +371,15 @@ bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& na
         if (fs::is_regular_file(canon, cand_ec) && !cand_ec) {
             std::string data;
             if (read_file_bytes(canon, data, size_t(ember::console::kMaxSourceBytes))) {
+                out = CartSource{};
                 out.id = sanitize_cart_id(name);
                 out.src = std::move(data);
                 out.is_bootloader = (name == "launcher" || name == "bootloader");
                 out.from_disk_override = out.is_bootloader;
+                out.is_official_market = ember::linux_market::is_market_cart_official(root, name);
                 out.override_dir = root.string();
                 out.override_path = canon.string();
+                out.script_path = canon.string();
                 return true;
             }
         }
@@ -546,9 +456,13 @@ bool resolve_cart_request(const std::string& req, const std::string& scripts_dir
     if (fs::is_regular_file(p, ec) && !ec) {
         std::string data;
         if (read_file_bytes(p, data, size_t(ember::console::kMaxSourceBytes))) {
+            out = CartSource{};
             out.id = sanitize_cart_id(p.stem().string());
             out.src = std::move(data);
             out.is_bootloader = (out.id == "launcher" || out.id == "bootloader");
+            std::error_code canon_ec;
+            const fs::path abs_p = fs::weakly_canonical(p, canon_ec);
+            out.script_path = (!canon_ec ? abs_p : p).string();
             return true;
         }
     }
@@ -579,7 +493,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         const auto hm = ember::console::parse_cart_header_meta(cart.src.data(), cart.src.size());
         if (hm.version_code > 0) ec_set_bootloader_version_code(hm.version_code);
     }
-    load_cart_saves(saves_dir, cart.id);
+    load_cart_saves(saves_dir, cart);
     const int rc = ec_load(len, 1);  // FORCE_COLD
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
@@ -1130,7 +1044,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 request_menu_return = false;
                 chord_ticks = 0;
                 wait_chord_release = true;
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current.id);
+                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
                 if (current.is_bootloader) {
                     running = false;
                     break;
@@ -1160,7 +1074,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music());
             }
             if (ec_saves_dirty()) {
-                save_cart_saves(opt.saves_dir, current.id);
+                save_cart_saves(opt.saves_dir, current);
             }
             if (trc != 0) {
                 if (watchdog_armed && current.is_bootloader && current.from_disk_override) {
@@ -1202,9 +1116,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 char name_buf[128] = {};
                 const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
                 if (idx >= 0) {
-                    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current.id);
+                    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
                     CartSource next;
                     if (find_scripts_dir_file(opt.scripts_dir, name_buf, next) ||
+                        (!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
+                         find_scripts_dir_file(market.install_dir(), name_buf, next)) ||
                         find_catalog_cart_by_index(idx, next) ||
                         resolve_cart_request(name_buf, opt.scripts_dir, market.install_dir(), next, opt.quiet)) {
                         ++launch_count;
@@ -1237,7 +1153,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (steps == 0) SDL_Delay(1);
     }
 
-    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current.id);
+    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         exit_code = 1;
@@ -1278,7 +1194,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         const int trc = ec_tick(held_buttons);
         flush_console_log(opt.quiet);
         if (ec_saves_dirty()) {
-            save_cart_saves(opt.saves_dir, current.id);
+            save_cart_saves(opt.saves_dir, current);
         }
         if (trc != 0) {
             if (watchdog_armed && current.is_bootloader && current.from_disk_override) {
@@ -1314,9 +1230,11 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             char name_buf[128] = {};
             const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
             if (idx >= 0) {
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current.id);
+                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
                 CartSource next;
                 if (!find_scripts_dir_file(opt.scripts_dir, name_buf, next) &&
+                    !(!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
+                      find_scripts_dir_file(market.install_dir(), name_buf, next)) &&
                     !find_catalog_cart_by_index(idx, next) &&
                     !resolve_cart_request(name_buf, opt.scripts_dir, market.install_dir(), next, opt.quiet)) {
                     std::fprintf(stderr, "error: pending launch '%s' (idx=%d) could not be resolved\n",
@@ -1334,7 +1252,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         completed_ticks = t + 1;
     }
 
-    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current.id);
+    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         return 1;

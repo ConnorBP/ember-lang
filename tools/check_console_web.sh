@@ -100,6 +100,8 @@ wave1_music_wasm_and_fast() {
   grep -q '^bundle_carts_test: PASS$' "$LOGDIR/bundle_carts.log" || { tail -20 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/saves_logic_test.cjs" "$ROOT" > "$LOGDIR/saves_logic.log" 2>&1 || { tail -40 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test failed"; sub_rc=1; }
   grep -q '^saves_logic_test: PASS$' "$LOGDIR/saves_logic.log" || { tail -20 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/saves_isolation_test.cjs" "$ROOT" > "$LOGDIR/saves_isolation.log" 2>&1 || { tail -40 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test failed"; sub_rc=1; }
+  grep -q '^saves_isolation_test: PASS$' "$LOGDIR/saves_isolation.log" || { tail -20 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   t0=$SECONDS

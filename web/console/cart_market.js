@@ -443,6 +443,7 @@
           return true;
         }
 
+        var isOfficial = typeof M._ec_market_entry_official === 'function' ? M._ec_market_entry_official(idx) === 1 : false;
         var id = sanitizeCartId(entry.slug);
         var rec = {
           id: id,
@@ -450,6 +451,7 @@
           title: entry.title || entry.slug,
           version: entry.version || '1.0.0',
           version_code: vc,
+          official: isOfficial,
           src: srcText,
           icon_b64: entry._iconBytes ? bytesToBase64(entry._iconBytes) : '',
         };

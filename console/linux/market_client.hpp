@@ -512,10 +512,28 @@ inline bool atomic_write_bytes(const fs::path& dest, const uint8_t* data, size_t
     return true;
 }
 
-inline void update_market_meta_json(const fs::path& dir, const std::string& slug,
-                                    const std::string& version, int version_code) {
+struct MarketMetaRecord {
+    std::string version = "1.0.0";
+    int version_code = 1;
+    bool official = false;
+};
+
+inline bool is_market_cart_official(const fs::path& dir, const std::string& slug) {
+    if (dir.empty() || slug.empty()) return false;
     const fs::path meta_path = dir / ".market_meta.json";
-    std::map<std::string, std::pair<std::string, int>> records;
+    std::ifstream in(meta_path, std::ios::binary);
+    if (!in) return false;
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    JsonVal root;
+    if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
+    const JsonVal* rec = root.get(slug);
+    return rec && rec->type == JsonVal::Obj && rec->bool_or("official", false);
+}
+
+inline void update_market_meta_json(const fs::path& dir, const std::string& slug,
+                                    const std::string& version, int version_code, bool official = false) {
+    const fs::path meta_path = dir / ".market_meta.json";
+    std::map<std::string, MarketMetaRecord> records;
     {
         std::ifstream in(meta_path, std::ios::binary);
         if (in) {
@@ -524,18 +542,23 @@ inline void update_market_meta_json(const fs::path& dir, const std::string& slug
             if (JsonParser(raw).parse(root) && root.type == JsonVal::Obj) {
                 for (const auto& kv : root.oval) {
                     if (kv.second.type == JsonVal::Obj) {
-                        records[kv.first] = {kv.second.str_or("version", "1.0.0"), kv.second.int_or("version_code", 1)};
+                        MarketMetaRecord mr;
+                        mr.version = kv.second.str_or("version", "1.0.0");
+                        mr.version_code = kv.second.int_or("version_code", 1);
+                        mr.official = kv.second.bool_or("official", false);
+                        records[kv.first] = std::move(mr);
                     }
                 }
             }
         }
     }
-    records[slug] = {version, version_code};
+    records[slug] = MarketMetaRecord{version, version_code, official};
     std::string out = "{\n";
     size_t i = 0;
     for (const auto& kv : records) {
-        out += "  \"" + kv.first + "\": { \"version\": \"" + kv.second.first +
-               "\", \"version_code\": " + std::to_string(kv.second.second) + " }";
+        out += "  \"" + kv.first + "\": { \"version\": \"" + kv.second.version +
+               "\", \"version_code\": " + std::to_string(kv.second.version_code) +
+               ", \"official\": " + (kv.second.official ? "true" : "false") + " }";
         if (++i < records.size()) out += ",";
         out += "\n";
     }
@@ -829,6 +852,7 @@ private:
         ec_market_set_progress(85);
         const int kind = ec_market_entry_kind(r.idx);
         const int vc = ec_market_entry_version_code(r.idx);
+        const bool is_official = (ec_market_entry_official(r.idx) == 1);
         const std::string slug(ec_market_entry_slug_ptr(r.idx), size_t(ec_market_entry_slug_len(r.idx)));
         const std::string title = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].title : slug;
         const std::string ver = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].version : "1.0.0";
@@ -843,7 +867,7 @@ private:
             const fs::path icon_dest = dest_dir / (slug + ".bmp");
             atomic_write_bytes(icon_dest, r.icon_bytes.data(), r.icon_bytes.size());
         }
-        update_market_meta_json(dest_dir, slug, ver, vc);
+        update_market_meta_json(dest_dir, slug, ver, vc, is_official);
 
         if (kind == 1) {
             ec_set_bootloader_version_code(vc);

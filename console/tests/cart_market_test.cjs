@@ -410,6 +410,8 @@ async function main() {
 
     // Install v1 of save-keeper & write save slot
     check(await mkt.install(idxSaveKeeper), 'EP.CartMarket installs save-keeper v1');
+    check(installedEvents.length >= 1 && installedEvents[installedEvents.length - 1].official === false,
+      'community cart install record reports official=false');
     const saveId = CartMarket.sanitizeCartId('save-keeper');
     check(saveId === 'save_keeper', 'hyphenated slug maps to valid save id save_keeper');
     store.set(ns + 'saves:' + saveId, JSON.stringify([777, 42]));

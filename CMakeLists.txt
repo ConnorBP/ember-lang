@@ -2501,6 +2501,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+
+            add_executable(linux_save_format_test console/tests/linux_save_format_test.cpp)
+            add_test(NAME linux_save_format COMMAND linux_save_format_test)
+            set_tests_properties(linux_save_format PROPERTIES TIMEOUT 30)
         endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
