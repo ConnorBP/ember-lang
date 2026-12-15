@@ -159,6 +159,8 @@ fn tick_title() {
     center_text("STEAMWORKS", 8, GLOW, -1);
     textscale(1);
     center_text("ALCHEMIST FLUID FORGE", 25, TIDE, VOID);
+    spr(S_HUD_DROP, 22, 24, 0);
+    spr(S_HUD_DROP, 131, 24, 0);
 
     // Compact menu card floating cleanly in upper-middle over rising steam
     draw_panel(30, 46, 100, 50, SLATE, STEEL);
@@ -447,13 +449,7 @@ fn tick_win(grand_finale: bool) {
 
     for (let mut s: i64 = 0; s < 3; s += 1) {
         let sx: i64 = 59 + s * 16;
-        color(s < g_last_stars ? AMBER : SLATE);
-        rect(sx, 73, 10, 9);
-        if (s < g_last_stars) {
-            color(GLOW);
-            rect(sx + 1, 74, 8, 3);
-            pset(sx + 4, 77, SPARK);
-        }
+        spr(s < g_last_stars ? S_STAR_ON : S_STAR_OFF, sx, 73, 0);
     }
 
     if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
@@ -468,6 +464,7 @@ fn tick_win(grand_finale: bool) {
 // ---- Ember Pocket Lifecycle Entrypoints ----
 @entry
 fn boot() -> i64 {
+    load_sprites();
     load_progress();
     enter_title();
     return 1;
@@ -475,6 +472,7 @@ fn boot() -> i64 {
 
 @on_reload
 fn reloaded() {
+    load_sprites();
     sync_music();
 }
 

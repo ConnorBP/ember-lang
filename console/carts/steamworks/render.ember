@@ -5,6 +5,45 @@
 const ROT_DX: i64[8] = [5, 4, 0, -4, -5, -4, 0, 4];
 const ROT_DY: i64[8] = [0, 4, 5, 4, 0, -4, -5, -4];
 
+fn load_sprites() {
+    // S_STAR_ON: 9x9 glowing gold completion star
+    sprite(r"""
+        ....e....
+        ...ede...
+        ...dcd...
+        eedcccdcc
+        .cdcccdc.
+        ..ccccc..
+        ..cbbbc..
+        .cb...bc.
+        .b.....b.
+    """, S_STAR_ON);
+
+    // S_STAR_OFF: 9x9 unlit slate completion star
+    sprite(r"""
+        ....4....
+        ...434...
+        ...333...
+        433222334
+        .3222223.
+        ..22222..
+        ..22122..
+        .21...12.
+        .1.....1.
+    """, S_STAR_OFF);
+
+    // S_HUD_DROP: 7x7 alchemical water-flame emblem
+    sprite(r"""
+        ...f...
+        ..f7f..
+        .f7ff7.
+        .ffaff.
+        f7abcf7
+        .fbcdf.
+        ..fff..
+    """, S_HUD_DROP);
+}
+
 fn digits_of(v: i64) -> i64 {
     let mut n: i64 = 1;
     let mut r: i64 = v < 0 ? -v : v;

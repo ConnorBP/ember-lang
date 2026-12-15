@@ -50,6 +50,11 @@ const SAV_BEST_M: i64 = 0;
 const SAV_BEST_SCORE: i64 = 1;
 const SAV_TOTAL_GEMS: i64 = 2;
 
+// ---- HUD sprite slots ----
+const S_HUD_GEM: i64 = 0;
+const S_HUD_SHIELD: i64 = 1;
+const S_HUD_MAGNET: i64 = 2;
+
 // ---- fixed-point & 3D perspective constants ----
 const FP: i64 = 256;
 const FOCAL: i64 = 96;        // perspective focal length

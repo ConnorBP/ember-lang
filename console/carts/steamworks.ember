@@ -91,6 +91,11 @@ const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const SAVE_MAGIC: i64 = 1398036273;
 
+// ---- HUD & overlay sprite slots ----
+const S_STAR_ON: i64 = 0;
+const S_STAR_OFF: i64 = 1;
+const S_HUD_DROP: i64 = 2;
+
 // ---- palette lookup tables for cell materials (base + top 1px bevel/glint) ----
 global g_pal: u8[16] = [
     0, 4, 8, 12, 2, 15, 12, 0,
@@ -1603,6 +1608,45 @@ fn draw_level_hint(lv: i64) {
 const ROT_DX: i64[8] = [5, 4, 0, -4, -5, -4, 0, 4];
 const ROT_DY: i64[8] = [0, 4, 5, 4, 0, -4, -5, -4];
 
+fn load_sprites() {
+    // S_STAR_ON: 9x9 glowing gold completion star
+    sprite(r"""
+        ....e....
+        ...ede...
+        ...dcd...
+        eedcccdcc
+        .cdcccdc.
+        ..ccccc..
+        ..cbbbc..
+        .cb...bc.
+        .b.....b.
+    """, S_STAR_ON);
+
+    // S_STAR_OFF: 9x9 unlit slate completion star
+    sprite(r"""
+        ....4....
+        ...434...
+        ...333...
+        433222334
+        .3222223.
+        ..22222..
+        ..22122..
+        .21...12.
+        .1.....1.
+    """, S_STAR_OFF);
+
+    // S_HUD_DROP: 7x7 alchemical water-flame emblem
+    sprite(r"""
+        ...f...
+        ..f7f..
+        .f7ff7.
+        .ffaff.
+        f7abcf7
+        .fbcdf.
+        ..fff..
+    """, S_HUD_DROP);
+}
+
 fn digits_of(v: i64) -> i64 {
     let mut n: i64 = 1;
     let mut r: i64 = v < 0 ? -v : v;
@@ -2119,6 +2163,8 @@ fn tick_title() {
     center_text("STEAMWORKS", 8, GLOW, -1);
     textscale(1);
     center_text("ALCHEMIST FLUID FORGE", 25, TIDE, VOID);
+    spr(S_HUD_DROP, 22, 24, 0);
+    spr(S_HUD_DROP, 131, 24, 0);
 
     // Compact menu card floating cleanly in upper-middle over rising steam
     draw_panel(30, 46, 100, 50, SLATE, STEEL);
@@ -2407,13 +2453,7 @@ fn tick_win(grand_finale: bool) {
 
     for (let mut s: i64 = 0; s < 3; s += 1) {
         let sx: i64 = 59 + s * 16;
-        color(s < g_last_stars ? AMBER : SLATE);
-        rect(sx, 73, 10, 9);
-        if (s < g_last_stars) {
-            color(GLOW);
-            rect(sx + 1, 74, 8, 3);
-            pset(sx + 4, 77, SPARK);
-        }
+        spr(s < g_last_stars ? S_STAR_ON : S_STAR_OFF, sx, 73, 0);
     }
 
     if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
@@ -2428,6 +2468,7 @@ fn tick_win(grand_finale: bool) {
 // ---- Ember Pocket Lifecycle Entrypoints ----
 @entry
 fn boot() -> i64 {
+    load_sprites();
     load_progress();
     enter_title();
     return 1;
@@ -2435,6 +2476,7 @@ fn boot() -> i64 {
 
 @on_reload
 fn reloaded() {
+    load_sprites();
     sync_music();
 }
 

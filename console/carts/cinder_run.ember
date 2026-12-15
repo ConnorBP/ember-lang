@@ -59,6 +59,11 @@ const SAV_BEST_M: i64 = 0;
 const SAV_BEST_SCORE: i64 = 1;
 const SAV_TOTAL_GEMS: i64 = 2;
 
+// ---- HUD sprite slots ----
+const S_HUD_GEM: i64 = 0;
+const S_HUD_SHIELD: i64 = 1;
+const S_HUD_MAGNET: i64 = 2;
+
 // ---- fixed-point & 3D perspective constants ----
 const FP: i64 = 256;
 const FOCAL: i64 = 96;        // perspective focal length
@@ -1791,6 +1796,37 @@ fn draw_scene() {
 // --- begin import: hud.ember ---
 // CINDER RUN - crisp HUD bar, zone banners, turn alert, title & game-over overlays.
 
+fn load_sprites() {
+    // S_HUD_GEM: 5x5 faceted volcanic ember-gem
+    sprite(r"""
+        ..b..
+        .dec.
+        beccb
+        .aca.
+        ..9..
+    """, S_HUD_GEM);
+
+    // S_HUD_SHIELD: 5x6 Aegis shield emblem
+    sprite(r"""
+        .fff.
+        f777f
+        f7f7f
+        ff7ff
+        .f7f.
+        ..f..
+    """, S_HUD_SHIELD);
+
+    // S_HUD_MAGNET: 5x6 vortex horseshoe magnet emblem
+    sprite(r"""
+        7...7
+        f...f
+        a...a
+        a...a
+        ab.ba
+        .ccc.
+    """, S_HUD_MAGNET);
+}
+
 fn digits(v: i64) -> i64 {
     let mut n: i64 = 1;
     let mut r: i64 = (v < 0) ? -v : v;
@@ -1852,9 +1888,7 @@ fn draw_hud() {
     // Right: Ember-gem icon + count.
     let gw: i64 = 4 * digits(g_gems);
     let gx: i64 = 156 - gw;
-    color(FLAME); rect(gx - 7, 3, 5, 5);
-    color(AMBER); rect(gx - 6, 4, 3, 3);
-    color(SPARK); pset(gx - 6, 4, SPARK);
+    spr(S_HUD_GEM, gx - 7, 3, 0);
     color(AMBER);
     cursor(gx, 3);
     num(g_gems);
@@ -1862,17 +1896,19 @@ fn draw_hud() {
     // Active Relic badges just under the top bar (left side).
     let mut bx: i64 = 3;
     if (g_shield) {
-        color(VOID);  rect(bx, 14, 28, 8);
-        color(TIDE);  rectb(bx, 14, 28, 8);
-        color(FROST); cursor(bx + 2, 16); text("SHIELD");
-        bx += 31;
+        color(VOID);  rect(bx, 14, 34, 8);
+        color(TIDE);  rectb(bx, 14, 34, 8);
+        spr(S_HUD_SHIELD, bx + 2, 15, 0);
+        color(FROST); cursor(bx + 8, 16); text("SHIELD");
+        bx += 37;
     }
     if (g_magnet_t > 0) {
         let bar_w: i64 = clamp_i64((g_magnet_t * 24) / 480, 1, 24);
-        color(VOID);  rect(bx, 14, 28, 8);
-        color(TIDE);  rect(bx + 2, 20, bar_w, 1);
-        color(GLOW);  cursor(bx + 2, 15); text("MAGNET");
-        bx += 31;
+        color(VOID);  rect(bx, 14, 34, 8);
+        color(TIDE);  rect(bx + 8, 20, bar_w, 1);
+        spr(S_HUD_MAGNET, bx + 2, 15, 0);
+        color(GLOW);  cursor(bx + 8, 15); text("MAGNET");
+        bx += 37;
     }
 
     // Combo multiplier badge on top right when chaining gems!
@@ -2122,6 +2158,7 @@ fn tick_demo_ai() {
 
 @entry
 fn boot() -> i64 {
+    load_sprites();
     load_progress();
     g_mode = M_TITLE;
     g_t = 0;
@@ -2133,6 +2170,7 @@ fn boot() -> i64 {
 
 @on_reload
 fn reloaded() {
+    load_sprites();
     g_music_tier = -1;
     sync_music();
 }

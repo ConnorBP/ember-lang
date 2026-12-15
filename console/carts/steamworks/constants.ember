@@ -76,6 +76,11 @@ const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const SAVE_MAGIC: i64 = 1398036273;
 
+// ---- HUD & overlay sprite slots ----
+const S_STAR_ON: i64 = 0;
+const S_STAR_OFF: i64 = 1;
+const S_HUD_DROP: i64 = 2;
+
 // ---- palette lookup tables for cell materials (base + top 1px bevel/glint) ----
 global g_pal: u8[16] = [
     0, 4, 8, 12, 2, 15, 12, 0,
