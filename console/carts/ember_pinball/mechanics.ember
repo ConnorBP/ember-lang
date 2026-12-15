@@ -61,8 +61,8 @@ fn update_plunger(pull_btn: bool) {
     } else if (g_plunge_held) {
         // Released! Launch straight UP the shooter lane into the upper arch!
         let power: i64 = clamp_i64(g_plunge_pull / FP, 3, PLUNGE_MAX_PULL);
-        // Velocity range: ~210 (short) to ~415 (full blast all around top arch!)
-        let launch_vy: i64 = -(195 + (power * 215) / PLUNGE_MAX_PULL + rnd(14));
+        // Velocity range: ~395 (short skill shot) to ~560 (full blast all around top arch!)
+        let launch_vy: i64 = -(360 + (power * 195) / PLUNGE_MAX_PULL + rnd(14));
         balls[sb].vy = launch_vy;
         balls[sb].vx = 0;
         g_plunge_pull = 0;
@@ -96,7 +96,7 @@ fn handle_drain(b: i64) {
         g_save_t = 0;
         spawn_ball_in_shooter(0);
         // Auto-launch rescued ball right back into action!
-        balls[0].vy = -(345 + rnd(35));
+        balls[0].vy = -(490 + rnd(45));
         g_skill_t = 150;
         show_banner(4, 70);
         add_pop(72 * FP, 224 * FP, 3, 0);
@@ -108,7 +108,7 @@ fn handle_drain(b: i64) {
     // Title demo mode -> just auto-relaunch cleanly
     if (g_mode == M_TITLE) {
         spawn_ball_in_shooter(0);
-        balls[0].vy = -(350 + rnd(40));
+        balls[0].vy = -(495 + rnd(45));
         return;
     }
 
@@ -190,11 +190,15 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
 
     update_plunger(plunge_btn);
 
-    // Save trail positions once per frame
+    // Save trail positions & apply gentle per-frame rolling drag once per frame
     for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
         if (balls[b].active == 1) {
             balls[b].trail_x = balls[b].x;
             balls[b].trail_y = balls[b].y;
+            if (balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
+                balls[b].vx -= balls[b].vx / 256;
+                balls[b].vy -= balls[b].vy / 256;
+            }
         }
     }
 
@@ -239,10 +243,8 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
             if (balls[b].active == 0 || balls[b].locked_t > 0) { continue; }
             if (balls[b].in_shooter == 1 && g_plunge_held) { continue; }
 
-            // Gravity + subtle air/playfield damping
+            // Gravity + velocity clamp
             balls[b].vy += GRAV_SUB;
-            balls[b].vx = (balls[b].vx * DAMP_NUM) / 2048;
-            balls[b].vy = (balls[b].vy * DAMP_NUM) / 2048;
             clamp_ball_speed(b);
 
             balls[b].x += balls[b].vx;
@@ -262,18 +264,22 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
                 }
             }
 
-            // Static walls & slingshots (AABB broadphase reject -> super fast!)
+            // Static walls & slingshots (SoA + Y-first AABB broadphase reject)
             let bx: i64 = balls[b].x;
             let by: i64 = balls[b].y;
             let r_pad: i64 = BALL_R + 128;
+            let by_hi: i64 = by + r_pad;
+            let by_lo: i64 = by - r_pad;
+            let bx_hi: i64 = bx + r_pad;
+            let bx_lo: i64 = bx - r_pad;
             for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
-                if (bx + r_pad < walls[w].minx || bx - r_pad > walls[w].maxx) { continue; }
-                if (by + r_pad < walls[w].miny || by - r_pad > walls[w].maxy) { continue; }
-                let wk: i64 = walls[w].kind;
+                if (by_hi < w_miny[w] || by_lo > w_maxy[w]) { continue; }
+                if (bx_hi < w_minx[w] || bx_lo > w_maxx[w]) { continue; }
+                let wk: i64 = w_kind[w];
                 if (wk == W_ONEWAY && balls[b].in_shooter == 1) { continue; }
 
                 let kick: i64 = ((wk == W_SLING_L || wk == W_SLING_R) && !g_tilted) ? SLING_KICK : 0;
-                let hit: i64 = collide_segment(b, walls[w].x1, walls[w].y1, walls[w].x2, walls[w].y2, 0, walls[w].rest, kick);
+                let hit: i64 = collide_segment(b, w_x1[w], w_y1[w], w_x2[w], w_y2[w], 0, w_rest[w], kick);
                 if (hit == 1 && kick > 0) {
                     if (wk == W_SLING_L) { g_sling_l_flash = 12; }
                     else { g_sling_r_flash = 12; }

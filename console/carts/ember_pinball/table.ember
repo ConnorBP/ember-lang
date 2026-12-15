@@ -8,23 +8,16 @@ fn add_wall(x1: i64, y1: i64, x2: i64, y2: i64, rest: i64, kind: i64) {
     let fy1: i64 = y1 * FP;
     let fx2: i64 = x2 * FP;
     let fy2: i64 = y2 * FP;
-    let dx: i64 = fx2 - fx1;
-    let dy: i64 = fy2 - fy1;
-    let dlen: i64 = isqrt(dx * dx + dy * dy);
-    let nx: i64 = (dlen > 0) ? (-dy * FP) / dlen : 0;
-    let ny: i64 = (dlen > 0) ? (dx * FP) / dlen : -FP;
-    walls[i].x1 = fx1;
-    walls[i].y1 = fy1;
-    walls[i].x2 = fx2;
-    walls[i].y2 = fy2;
-    walls[i].minx = min_i64(fx1, fx2);
-    walls[i].maxx = max_i64(fx1, fx2);
-    walls[i].miny = min_i64(fy1, fy2);
-    walls[i].maxy = max_i64(fy1, fy2);
-    walls[i].nx = nx;
-    walls[i].ny = ny;
-    walls[i].rest = rest;
-    walls[i].kind = kind;
+    w_x1[i] = fx1;
+    w_y1[i] = fy1;
+    w_x2[i] = fx2;
+    w_y2[i] = fy2;
+    w_minx[i] = min_i64(fx1, fx2);
+    w_maxx[i] = max_i64(fx1, fx2);
+    w_miny[i] = min_i64(fy1, fy2);
+    w_maxy[i] = max_i64(fy1, fy2);
+    w_rest[i] = rest;
+    w_kind[i] = kind;
 }
 
 fn init_target(arr_kind: i64, idx: i64, x1: i64, y1: i64, x2: i64, y2: i64) {

@@ -206,7 +206,7 @@ BIN_ABS="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 OUT6="$(cd "$EMPTY_CWD" && run_bin "$BIN_ABS" --headless --saves-dir "$SAVES_DIR2" --seed 42 --ticks 5)"
 echo "$OUT6"
 echo "$OUT6" | grep -q "BOOT launcher"
-echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9]"
+echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9][0-9]*"
 
 # 12. Verify repo console/carts/ resolves flat bundled carts over unbundled source directories.
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -287,7 +287,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=7"
+    echo "$OUT_PM" | grep -q "catalog=12"
 fi
 
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"

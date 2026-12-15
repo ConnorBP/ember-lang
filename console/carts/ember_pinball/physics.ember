@@ -84,6 +84,8 @@ fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest:
 
 // Collide ball `b` against left (side=0) or right (side=1) tapered rotating flipper.
 fn collide_flipper(b: i64, side: i64) {
+    let by: i64 = balls[b].y;
+    if (by < 204 * FP || by > 256 * FP) { return; }
     let px: i64 = (side == 0 ? LFLIP_X : RFLIP_X) * FP;
     let py: i64 = FLIP_Y * FP;
     let ang: i64 = (side == 0) ? g_lflip_ang : g_rflip_ang;
@@ -99,7 +101,6 @@ fn collide_flipper(b: i64, side: i64) {
 
     // Fast broadphase AABB around flipper
     let bx: i64 = balls[b].x;
-    let by: i64 = balls[b].y;
     let pad: i64 = BALL_R + FLIP_R_BASE + 128;
     if (bx < min_i64(px, tx) - pad || bx > max_i64(px, tx) + pad) { return; }
     if (by < min_i64(py, ty) - pad || by > max_i64(py, ty) + pad) { return; }
@@ -143,7 +144,7 @@ fn collide_flipper(b: i64, side: i64) {
     let mut vsx: i64 = 0;
     let mut vsy: i64 = 0;
     if (w != 0) {
-        let boost: i64 = (w < 0) ? 132 : 96;
+        let boost: i64 = (w < 0) ? 165 : 96;
         // Left:  r = (+r*ca, +r*sa) -> dr/da = (-r*sa, +r*ca)
         // Right: r = (-r*ca, +r*sa) -> dr/da = (+r*sa, +r*ca)
         vsx = (-dir * sa * r_fp * w * boost) / (FP * 163 * 100);
@@ -175,6 +176,7 @@ fn collide_flipper(b: i64, side: i64) {
 fn collide_bumpers(b: i64) {
     let bx: i64 = balls[b].x;
     let by: i64 = balls[b].y;
+    if (bx < 34 * FP || bx > 110 * FP || by < 70 * FP || by > 130 * FP) { return; }
     for (let mut i: i64 = 0; i < MAX_BUMPERS; i += 1) {
         let cx: i64 = bumpers[i].x * FP;
         let cy: i64 = bumpers[i].y * FP;
@@ -224,55 +226,63 @@ fn collide_bumpers(b: i64) {
 
 // Collide ball `b` against Right Drop Target Bank (4) and Left Forge Rune Targets (3).
 fn collide_targets(b: i64) {
-    // 1. Right Drop Target Bank -> clearing all 4 triggers 2-Ball Multiball (or Jackpot)!
-    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
-        if (drops[i].state == 0) { continue; }
-        let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
-        if (hit == 1 && !g_tilted) {
-            drops[i].state = 0;
-            drops[i].flash = 16;
-            let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
-            let my: i64 = (drops[i].y1 + drops[i].y2) / 2;
-            award_score(300 * g_mult, 150, mx - 12 * FP, my, true);
-            burst_sparks(mx, my, 8, GLOW, FLAME, 220);
-            g_shake = max_i64(g_shake, 3);
-            if (g_mode == M_PLAY) { sfx_drop_target(); }
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    if (by < 112 * FP || by > 173 * FP) { return; }
 
-            // Check if entire bank is cleared!
-            let mut rem: i64 = 0;
-            for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) { rem += drops[k].state; }
-            if (rem == 0) {
-                for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) {
-                    drops[k].state = 1;
-                    drops[k].flash = 20;
+    // 1. Right Drop Target Bank -> clearing all 4 triggers 2-Ball Multiball (or Jackpot)!
+    if (bx > 118 * FP) {
+        for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+            if (drops[i].state == 0) { continue; }
+            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
+            if (hit == 1 && !g_tilted) {
+                drops[i].state = 0;
+                drops[i].flash = 16;
+                let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
+                let my: i64 = (drops[i].y1 + drops[i].y2) / 2;
+                award_score(300 * g_mult, 150, mx - 12 * FP, my, true);
+                burst_sparks(mx, my, 8, GLOW, FLAME, 220);
+                g_shake = max_i64(g_shake, 3);
+                if (g_mode == M_PLAY) { sfx_drop_target(); }
+
+                // Check if entire bank is cleared!
+                let mut rem: i64 = 0;
+                for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) { rem += drops[k].state; }
+                if (rem == 0) {
+                    for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) {
+                        drops[k].state = 1;
+                        drops[k].flash = 20;
+                    }
+                    award_score(2000 * g_mult, 500, 108 * FP, 136 * FP, false);
+                    if (g_mode == M_PLAY) { trigger_multiball(); }
                 }
-                award_score(2000 * g_mult, 500, 108 * FP, 136 * FP, false);
-                if (g_mode == M_PLAY) { trigger_multiball(); }
             }
         }
     }
 
     // 2. Left Forge Rune Targets -> lighting all 3 activates Left Outlane Kickback!
-    for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
-        let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
-        if (hit == 1 && !g_tilted) {
-            let was: i64 = ltgts[j].state;
-            ltgts[j].state = 1;
-            ltgts[j].flash = 16;
-            let mx: i64 = (ltgts[j].x1 + ltgts[j].x2) / 2;
-            let my: i64 = (ltgts[j].y1 + ltgts[j].y2) / 2;
-            award_score((was == 0 ? 250 : 100) * g_mult, 100, mx + 8 * FP, my, true);
-            burst_sparks(mx, my, 6, TIDE, SPARK, 200);
-            if (g_mode == M_PLAY) { sfx_rune_target(j); }
+    if (bx < 24 * FP) {
+        for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
+            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
+            if (hit == 1 && !g_tilted) {
+                let was: i64 = ltgts[j].state;
+                ltgts[j].state = 1;
+                ltgts[j].flash = 16;
+                let mx: i64 = (ltgts[j].x1 + ltgts[j].x2) / 2;
+                let my: i64 = (ltgts[j].y1 + ltgts[j].y2) / 2;
+                award_score((was == 0 ? 250 : 100) * g_mult, 100, mx + 8 * FP, my, true);
+                burst_sparks(mx, my, 6, TIDE, SPARK, 200);
+                if (g_mode == M_PLAY) { sfx_rune_target(j); }
 
-            if (ltgts[0].state == 1 && ltgts[1].state == 1 && ltgts[2].state == 1) {
-                ltgts[0].state = 0; ltgts[1].state = 0; ltgts[2].state = 0;
-                g_kickback_lit = true;
-                g_kickback_flash = 24;
-                award_score(1500 * g_mult, 400, 32 * FP, 138 * FP, false);
-                add_pop(32 * FP, 138 * FP, 5, 0);
-                show_banner(5, 65);
-                if (g_mode == M_PLAY) { sfx_mult_up(); }
+                if (ltgts[0].state == 1 && ltgts[1].state == 1 && ltgts[2].state == 1) {
+                    ltgts[0].state = 0; ltgts[1].state = 0; ltgts[2].state = 0;
+                    g_kickback_lit = true;
+                    g_kickback_flash = 24;
+                    award_score(1500 * g_mult, 400, 32 * FP, 138 * FP, false);
+                    add_pop(32 * FP, 138 * FP, 5, 0);
+                    show_banner(5, 65);
+                    if (g_mode == M_PLAY) { sfx_mult_up(); }
+                }
             }
         }
     }

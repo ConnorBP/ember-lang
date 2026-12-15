@@ -163,7 +163,7 @@ $QEMU_CMD "$BOOT_TEST_BIN"
 echo "== [4/5] Running test_headless.sh under QEMU ($QEMU_CPU)"
 bash "$REPO_ROOT/console/linux/test_headless.sh" "$NATIVE_BIN"
 
-echo "== [5/5] Running test_live_run.sh (all 7 shipped carts + aarch64 PortMaster zip) under QEMU ($QEMU_CPU)"
+echo "== [5/5] Running test_live_run.sh (all 12 shipped carts + aarch64 PortMaster zip) under QEMU ($QEMU_CPU)"
 LIVE_ARGS=()
 if [ -n "$ARTIFACTS_DIR" ]; then
     LIVE_ARGS+=(--artifacts-dir "$ARTIFACTS_DIR")
@@ -174,14 +174,19 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
     trap 'rm -rf "$CMP_DIR"; cleanup' EXIT
-    for spec_pair in "homefire|10:2,11:0,16:16,17:0" "warmlings|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"; do
+    for spec_pair in \
+        "homefire|10:8,11:0,14:2,15:0,20:16,21:0" \
+        "warmlings|10:8,11:0,14:8,15:0,18:2,19:0,22:2,23:0,26:2,27:0,32:16,33:0" \
+        "cinder_run|10:2,11:0,16:16,17:0" \
+        "ember_pinball|10:2,11:0,14:2,15:0,20:16,21:0" \
+        "steamworks|10:8,11:0,14:8,15:0,18:2,19:0,22:2,23:0,28:16,29:0"; do
         cart="${spec_pair%%|*}"
         inp="${spec_pair#*|}"
         HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$REPO_ROOT/console/carts" \
-            --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks 45 --input "$inp")"
+            --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks 55 --input "$inp")"
         # shellcheck disable=SC2086
         ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" \
-            --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks 45 --input "$inp")"
+            --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
         HOST_FNV="$(echo "$HOST_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         ARM_FNV="$(echo "$ARM_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         if [ -z "$HOST_FNV" ] || [ "$HOST_FNV" != "$ARM_FNV" ]; then

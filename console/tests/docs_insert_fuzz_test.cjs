@@ -17,12 +17,17 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 // a function header, after a closing brace, or between the braces of data; a declaration for a caret in a function. A shipped cart has no lambda.
 const SHIPPED_REFUSALS = {
   'hello.ember': { call: 94, decl: 887 },
-  'last_ember.ember': { call: 2503, decl: 30098 },
+  'last_ember.ember': { call: 2521, decl: 31007 },
   'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
-  'ridge_run.ember': { call: 4782, decl: 60621 },
+  'ridge_run.ember': { call: 7263, decl: 84086 },
   'mosskeep.ember': { call: 5469, decl: 73616, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
+  'ember_pong.ember': { call: 2062, decl: 43945 },
+  'cinder_run.ember': { call: 5579, decl: 61602, callRefusal: 'put the caret inside a function to insert code' },
+  'ember_pinball.ember': { call: 4746, decl: 75312, callRefusal: 'put the caret inside a function to insert code' },
+  'blaze_maze.ember': { call: 2118, decl: 58481 },
+  'steamworks.ember': { call: 3884, decl: 62160 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
