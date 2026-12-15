@@ -1,0 +1,222 @@
+// ============================================================================
+// sprites.ember - Machinery pixel-art sprites and UI panel/text helpers
+// ============================================================================
+
+fn load_sprites() {
+    // S_STAR_ON: 9x9 glowing gold completion star
+    sprite(r"""
+        ....e....
+        ...ede...
+        ...dcd...
+        eedcccdcc
+        .cdcccdc.
+        ..ccccc..
+        ..cbbbc..
+        .cb...bc.
+        .b.....b.
+    """, S_STAR_ON);
+
+    // S_STAR_OFF: 9x9 unlit slate completion star
+    sprite(r"""
+        ....4....
+        ...434...
+        ...333...
+        433222334
+        .3222223.
+        ..22222..
+        ..22122..
+        .21...12.
+        .1.....1.
+    """, S_STAR_OFF);
+
+    // S_HUD_DROP: 7x7 alchemical water-flame emblem
+    sprite(r"""
+        ...f...
+        ..f7f..
+        .f7ff7.
+        .ffaff.
+        f7abcf7
+        .fbcdf.
+        ..fff..
+    """, S_HUD_DROP);
+
+    // S_SPOUT_W: 9x6 riveted brass/iron water pipe nozzle
+    sprite(r"""
+        ..34543..
+        .3455543.
+        4c44444c4
+        343333343
+        .3f7f7f3.
+        ..fffff..
+    """, S_SPOUT_W);
+
+    // S_SPOUT_L: 9x6 riveted iron forge lava nozzle
+    sprite(r"""
+        ..23432..
+        .2344432.
+        3a33333a3
+        232222232
+        .2abdba2.
+        ..ababa..
+    """, S_SPOUT_L);
+
+    // S_SPOUT_O: 9x6 riveted bronze oil nozzle
+    sprite(r"""
+        ..89c98..
+        .89ccc98.
+        9d98889d9
+        898888898
+        .8c9c9c8.
+        ..88c88..
+    """, S_SPOUT_O);
+
+    // S_VALVE_A_C: 7x7 cyan sluice valve hub (closed)
+    sprite(r"""
+        .0fff0.
+        0f7f7f0
+        ff2f2ff
+        fff7fff
+        ff2f2ff
+        0f2f2f0
+        .0f2f0.
+    """, S_VALVE_A_C);
+
+    // S_VALVE_A_O: 7x7 cyan sluice valve hub (open)
+    sprite(r"""
+        .07f70.
+        07efe70
+        7f0e0f7
+        feeeeef
+        7f0e0f7
+        07efe70
+        .07f70.
+    """, S_VALVE_A_O);
+
+    // S_VALVE_B_C: 7x7 amber sluice valve hub (closed)
+    sprite(r"""
+        .0ccc0.
+        0cdcdc0
+        cc8c8cc
+        cccdccc
+        cc8c8cc
+        0c8c8c0
+        .0c8c0.
+    """, S_VALVE_B_C);
+
+    // S_VALVE_B_O: 7x7 amber sluice valve hub (open)
+    sprite(r"""
+        .0dcd0.
+        0deded0
+        dc0e0cd
+        deeeeed
+        dc0e0cd
+        0deded0
+        .0dcd0.
+    """, S_VALVE_B_O);
+
+    // S_TURB_0..3: 13x13 4-frame spinning brass steam turbine with riveted rim
+    sprite(r"""
+        ....cdedc....
+        ..cd11711dc..
+        .ce1117111ec.
+        .d111161111d.
+        c11111611111c
+        c11111d11111c
+        e7766ded6677e
+        c11111d11111c
+        8111116111118
+        .81111611118.
+        .8e1117111e8.
+        ..881171188..
+        ....88e88....
+    """, S_TURB_0);
+
+    sprite(r"""
+        ....cdedc....
+        ..cd11171dc..
+        .ce1111711ec.
+        .d111116111d.
+        c17711611111c
+        c11661d11111c
+        e1111ded1111e
+        c11111d16611c
+        8111116117718
+        .81116111118.
+        .8e1171111e8.
+        ..881711188..
+        ....88e88....
+    """, S_TURB_1);
+
+    sprite(r"""
+        ....cdedc....
+        ..cd11111dc..
+        .ce7111117ec.
+        .d176111671d.
+        c11166166111c
+        c11111d11111c
+        e1111ded1111e
+        c11111d11111c
+        8111661661118
+        .81761116718.
+        .8e7111117e8.
+        ..881111188..
+        ....88e88....
+    """, S_TURB_2);
+
+    sprite(r"""
+        ....cdedc....
+        ..cd17111dc..
+        .ce1171111ec.
+        .d111611111d.
+        c11111611771c
+        c11111d16611c
+        e1111ded1111e
+        c11661d11111c
+        8177116111118
+        .81111161118.
+        .8e1111711e8.
+        ..881117188..
+        ....88e88....
+    """, S_TURB_3);
+
+    // S_GAUGE_CAP: 5x3 brass sight-glass cap
+    sprite(r"""
+        .cdc.
+        c8d8c
+        .888.
+    """, S_GAUGE_CAP);
+}
+
+fn digits_of(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v < 0 ? -v : v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, sh: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (sh >= 0) {
+        color(sh);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_panel(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(NIGHT);
+    rect(x + 1, y + 1, w - 2, h - 2);
+    color(outer);
+    rectb(x, y, w, h);
+    color(inner);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+    pset(x + 1, y + 1, AMBER);
+    pset(x + w - 2, y + 1, AMBER);
+    pset(x + 1, y + h - 2, AMBER);
+    pset(x + w - 2, y + h - 2, AMBER);
+}

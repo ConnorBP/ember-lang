@@ -88,10 +88,18 @@ const TURN_LEFT: i64 = 1;     // sharp left wing
 const TURN_RIGHT: i64 = 2;    // sharp right wing
 const TURN_BOTH: i64 = 3;     // T-junction (left or right)
 
-// ---- pool sizes ----
+// ---- pool sizes & 64-slot depth-sorted draw list ----
 const MAX_OBS: i64 = 12;
 const MAX_PK: i64 = 24;
 const MAX_PT: i64 = 28;
+const MAX_DL: i64 = 64;
+
+const ITEM_PILLAR: i64 = 1;
+const ITEM_OBS: i64 = 2;
+const ITEM_PK: i64 = 3;
+const ITEM_TURN_WALL: i64 = 4;
+const ITEM_OLD_WALL: i64 = 5;
+const ITEM_RUNNER: i64 = 6;
 
 // ---- structs ----
 // lane_mask bitfield: bit0 = left (-1), bit1 = center (0), bit2 = right (+1)
@@ -184,25 +192,35 @@ global g_slow_tps: i64 = 0;
 global g_threat: i64 = 0;      // 0..100 chasing sentinel proximity
 global g_threat_flash: i64 = 0;
 
-// ---- active temple turn junction state ----
+// ---- active temple turn junction & 90-degree yaw sweep state ----
 global g_turn_kind: i64 = 0;   // TURN_NONE / LEFT / RIGHT / BOTH
 global g_turn_z: i64 = 0;      // junction depth * FP
 global g_turn_dir: i64 = 0;    // direction of active banking (-1 left, +1 right)
 global g_turn_bank: i64 = 0;   // banking animation timer (0..18)
 global g_turn_cue: i64 = 0;    // 1 once turn warning beep fired
 global g_next_turn_z: i64 = 0; // scroll distance to next junction
+global g_turn_buf_dir: i64 = 0;  // latched early turn input (-1, 0, +1)
+global g_turn_anim: i64 = 0;     // 16 -> 0 smooth 90-degree camera yaw sweep
+global g_old_turn_kind: i64 = 0; // saved turn kind for off-screen wall whip
+global g_old_wall_z: i64 = 0;    // saved old wall Z * FP during turn sweep
+global g_yaw_pan: i64 = 0;       // ease-out lateral yaw pan in pixels
+global g_sky_yaw: i64 = 0;       // cumulative horizontal backdrop parallax yaw
+global g_perfect_turn: i64 = 0;  // golden speed-lines timer for Apex turns
 
 // ---- camera & juice ----
 global g_vp_x: i64 = 80;
-global g_vp_y: i64 = 54;
-global g_cam_y: i64 = 26;
-global g_bend: i64 = 0;        // subtle corridor curve (-140..+140)
+global g_vp_y: i64 = 52;
+global g_cam_y: i64 = 24;
+global g_vp_x_fp: i64 = 20480;   // 80 * FP
+global g_vp_y_fp: i64 = 13312;   // 52 * FP
+global g_cam_y_fp: i64 = 6144;   // 24 * FP
+global g_bend: i64 = 0;          // subtle corridor curve (-140..+140)
 global g_bend_target: i64 = 0;
 global g_shake: i64 = 0;
 global g_flash_t: i64 = 0;
 global g_flash_col: i64 = 14;
 global g_pop_t: i64 = 0;
-global g_pop_kind: i64 = 0;    // 1=turn, 2=shield, 3=magnet, 4=save, 5=stumble, 6=zone
+global g_pop_kind: i64 = 0;      // 1=turn, 2=shield, 3=magnet, 4=save, 5=stumble, 7=slow, 8=perfect
 global g_pop_val: i64 = 0;
 
 // ---- persistent records ----
@@ -211,13 +229,30 @@ global g_best_score: i64 = 0;
 global g_total_gems: i64 = 0;
 global g_new_best: bool = false;
 
-// ---- spawner cursors ----
+// ---- spawner cursors & music state ----
 global g_next_wave_z: i64 = 0;
 global g_wave_cnt: i64 = 0;
 global g_pt_i: i64 = 0;
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
 global g_music_tier: i64 = -1;
+global g_music_sec: i64 = 0;
+global g_arp_vol: i64 = 10;
+
+// ---- 64-slot depth-sorted draw list (always slice-bound before loops!) ----
+global dl_z: i64[64] = [
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0
+];
+
+global dl_key: i64[64] = [
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0
+];
 
 // ---- entity pools ----
 global obs: Obs[12] = [

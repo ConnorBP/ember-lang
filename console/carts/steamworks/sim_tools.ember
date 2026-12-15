@@ -1,0 +1,304 @@
+// ============================================================================
+// sim_tools.ember - Spouts, goals, sluice gates, and player tools
+// ============================================================================
+
+fn spouts_update(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[]) {
+    if (g_spout_n <= 0) { return; }
+    let sx_a: i64[] = sp_x[..];
+    let sy_a: i64[] = sp_y[..];
+    let sm_a: i64[] = sp_mat[..];
+    let sr_a: i64[] = sp_rate[..];
+    let srem: i64[] = sp_rem[..];
+    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
+        let rem: i64 = srem[i];
+        if (rem < 0) { continue; }
+        let rate: i64 = sr_a[i];
+        if ((g_tick + i * 3) % rate != 0) { continue; }
+        let sx: i64 = sx_a[i];
+        let sy: i64 = sy_a[i];
+        let idx: i64 = sy * GW + sx;
+        if ((g[idx] as i64) == 0) {
+            g[idx] = sm_a[i] as u8;
+            wake_nbrs(g, idx);
+            wake_rows(rl, rg, sy);
+            mark_fluid(fx0, fx1, sx, sy);
+            if (rem > 0) {
+                srem[i] = rem - 1 == 0 ? -1 : (rem - 1);
+            }
+        }
+    }
+}
+
+fn goals_update(g: u8[], rl: u8[], rg: u8[]) -> bool {
+    if (g_goal_n <= 0) { return false; }
+    let gkind: i64[] = gl_kind[..];
+    let gx_a: i64[] = gl_x[..];
+    let gy_a: i64[] = gl_y[..];
+    let gw_a: i64[] = gl_w[..];
+    let gh_a: i64[] = gl_h[..];
+    let gcur: i64[] = gl_cur[..];
+    let gtgt: i64[] = gl_tgt[..];
+    let gpct: i64[] = gl_pct[..];
+    let gmile: i64[] = gl_mile[..];
+    let gspin: i64[] = gl_spin[..];
+    let gvel: i64[] = gl_vel[..];
+
+    let mut all_ok: bool = true;
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gkind[i];
+        let x0: i64 = gx_a[i];
+        let y0: i64 = gy_a[i];
+        let w: i64 = gw_a[i];
+        let h: i64 = gh_a[i];
+        let tgt: i64 = gtgt[i];
+
+        if (kind == GOAL_STEAM) {
+            let mut absorbed: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == M_STEAM) {
+                        g[row + x] = 0;
+                        absorbed += 1;
+                    }
+                }
+            }
+            if (absorbed > 0) {
+                wake_rows(rl, rg, y0 + h);
+                gcur[i] = iclamp(gcur[i] + absorbed, 0, tgt + 12);
+                gvel[i] = iclamp(gvel[i] + absorbed * 3, 4, 24);
+                sfx_turbine(gvel[i]);
+            } else if (gvel[i] > 0 && (g_tick & 3) == 0) {
+                gvel[i] -= 1;
+            }
+            if (g_win_delay > 0) { gvel[i] = 24; }
+            gspin[i] = (gspin[i] + gvel[i]) % 360;
+        } else if ((g_tick & 3) == (i & 3)) {
+            let want: i64 = kind == GOAL_WATER ? M_WATER : M_LAVA;
+            let mut cnt: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == want) { cnt += 1; }
+                }
+            }
+            gcur[i] = cnt;
+        }
+
+        let pct: i64 = iclamp((gcur[i] * 100) / tgt, 0, 100);
+        gpct[i] = pct;
+        let mile: i64 = pct / 25;
+        if (mile > gmile[i]) {
+            gmile[i] = mile;
+            if (g_mode == MODE_PLAY && g_win_delay == 0) { sfx_meter(mile); }
+        }
+        if (pct < 100) { all_ok = false; }
+    }
+    return all_ok;
+}
+
+
+// ---- interactive player tools: Gates, Digging, Clay Plugs, Sandbox Brush ----
+fn gate_at(gx: i64, gy: i64) -> i64 {
+    if (g_gate_n <= 0) { return -1; }
+    let x_a: i64[] = gt_x[..];
+    let y_a: i64[] = gt_y[..];
+    let w_a: i64[] = gt_w[..];
+    let h_a: i64[] = gt_h[..];
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gx >= x_a[i] - 1 && gx <= x_a[i] + w_a[i] &&
+            gy >= y_a[i] - 1 && gy <= y_a[i] + h_a[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn apply_gate_cells(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], i: i64) {
+    let x0: i64 = gt_x[i];
+    let y0: i64 = gt_y[i];
+    let w: i64 = gt_w[i];
+    let h: i64 = gt_h[i];
+    let open: bool = gt_open[i] != 0;
+    let fill: u8 = (open ? 0 : gt_mat[i]) as u8;
+    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+        let row: i64 = y * GW;
+        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+            let cur: i64 = (g[row + x] as i64) & 15;
+            if (open) {
+                if (cur == M_GATE_A || cur == M_GATE_B) {
+                    g[row + x] = 0;
+                    wake_nbrs(g, row + x);
+                }
+            } else {
+                if (cur >= 10 && y + 1 < GH - 1 && (g[(y + 1) * GW + x] as i64) == 0) {
+                    g[(y + 1) * GW + x] = ((g[row + x] as i64) & 63) as u8;
+                    mark_fluid(fx0, fx1, x, y + 1);
+                }
+                g[row + x] = fill;
+                wake_nbrs(g, row + x);
+            }
+        }
+        wake_rows(rl, rg, y);
+        mark_fluid_span(fx0, fx1, x0, x0 + w - 1, y);
+    }
+    g_terrain_dirty = 1;
+}
+
+fn toggle_gate_group(mat: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let fx0: u8[] = g_fx0[..];
+    let fx1: u8[] = g_fx1[..];
+    let gm: i64[] = gt_mat[..];
+    let go: i64[] = gt_open[..];
+    let mut new_open: i64 = 1;
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gm[i] == mat) {
+            new_open = go[i] == 0 ? 1 : 0;
+            break;
+        }
+    }
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gm[i] == mat) {
+            go[i] = new_open;
+            apply_gate_cells(g, rl, rg, fx0, fx1, i);
+        }
+    }
+    sfx_valve(new_open != 0);
+    g_toast_kind = 1;
+    g_toast_t = 45;
+}
+
+fn tool_dig(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut dug: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        let mut row_dug: i64 = 0;
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_DIRT) {
+                g[idx] = 0;
+                wake_nbrs(g, idx);
+                dug += 1;
+                row_dug = 1;
+            } else if (m == M_CLAY) {
+                g[idx] = 0;
+                wake_nbrs(g, idx);
+                g_clay = iclamp(g_clay + 1, 0, g_clay_max);
+                dug += 1;
+                row_dug = 1;
+            }
+        }
+        if (row_dug != 0) { wake_rows(rl, rg, y); }
+    }
+    if (dug > 0) {
+        g_terrain_dirty = 1;
+        sfx_dig();
+        spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
+    }
+}
+
+fn tool_clay(cx: i64, cy: i64) {
+    if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return; }
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut placed: i64 = 0;
+    for (let mut dy: i64 = 0; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        let mut row_p: i64 = 0;
+        for (let mut dx: i64 = 0; dx <= 1; dx += 1) {
+            if (g_clay <= 0) { break; }
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1 || gate_at(x, y) >= 0) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_EMPTY || m >= M_WATER) {
+                g[idx] = M_CLAY as u8;
+                wake_nbrs(g, idx);
+                g_clay -= 1;
+                g_clay_used += 1;
+                placed += 1;
+                row_p = 1;
+            }
+        }
+        if (row_p != 0) { wake_rows(rl, rg, y); }
+    }
+    if (placed > 0) {
+        g_terrain_dirty = 1;
+        sfx_clay();
+        spawn_cell_sparks(cy * GW + cx, GLOW, AMBER);
+    }
+}
+
+fn tool_sandbox_paint(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let fx0: u8[] = g_fx0[..];
+    let fx1: u8[] = g_fx1[..];
+    let mut mat: i64 = M_WATER;
+    if (g_sb_brush == 1) { mat = M_LAVA; }
+    else if (g_sb_brush == 2) { mat = M_OIL; }
+    else if (g_sb_brush == 3) { mat = M_STEAM; }
+    else if (g_sb_brush == 4) { mat = M_DIRT; }
+    else if (g_sb_brush == 5) { mat = M_STONE; }
+    else if (g_sb_brush == 6) { mat = M_EMPTY; }
+
+    let mut changed: i64 = 0;
+    let mut static_chg: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        let mut row_chg: i64 = 0;
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let cur: i64 = (g[idx] as i64) & 15;
+            if (mat == M_EMPTY) {
+                if (cur != M_EMPTY) {
+                    if (cur < M_WATER) { static_chg = 1; }
+                    g[idx] = 0;
+                    wake_nbrs(g, idx);
+                    changed += 1;
+                    row_chg = 1;
+                }
+            } else if (mat < M_WATER) {
+                if (cur != mat) {
+                    g[idx] = mat as u8;
+                    wake_nbrs(g, idx);
+                    changed += 1;
+                    row_chg = 1;
+                    static_chg = 1;
+                }
+            } else {
+                if (cur == M_EMPTY && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
+                    g[idx] = mat as u8;
+                    wake_nbrs(g, idx);
+                    changed += 1;
+                    row_chg = 1;
+                }
+            }
+        }
+        if (row_chg != 0) {
+            wake_rows(rl, rg, y);
+            if (mat >= M_WATER) { mark_fluid_span(fx0, fx1, cx - 1, cx + 1, y); }
+        }
+    }
+    if (static_chg != 0) { g_terrain_dirty = 1; }
+    if (changed > 0) {
+        if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
+        else if (mat == M_STONE) { sfx_clay(); }
+    }
+}
