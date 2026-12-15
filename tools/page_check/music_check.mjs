@@ -47,6 +47,7 @@ const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
 const PORT = +(process.env.PORT || 9561), DBG = +(process.env.DBG || 9563);
 const shots = path.join(OUT, 'shots');
 fs.mkdirSync(shots, { recursive: true });
+const EXTRA_FLAGS = /headless-shell/.test(process.env.HS || '') ? [] : ['--headless=new'];
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown' };
 const srv = http.createServer((q, r) => {
@@ -89,7 +90,7 @@ function bareCart(src) {
     if (e < 0) throw new Error('a tune block has no end line');
     src = src.slice(0, b) + src.slice(e + 5);
   }
-  return src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+  return src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
 }
 async function seedBareDrafts(ev) {
   for (const id of ['last_ember', 'homefire', 'warmlings']) {
@@ -126,7 +127,7 @@ const STUB = `(function () {
 // q: the query switches of an options run ('&even=1', '&mfirst=1', both; plan_MUSIC_KIT 5.5 check 11); every section runs under it
 async function runModule(tag, hash, first, q) {
   q = q || '';
-  const g = await launch(path.join(OUT, '.profile'), DBG);
+  const g = await launch(path.join(OUT, '.profile'), DBG, EXTRA_FLAGS);
   const T = (s) => tag + ': ' + s;
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
@@ -156,6 +157,10 @@ async function runModule(tag, hash, first, q) {
     await click(r.cx, r.cy);
   };
   const mkSet = (label, v) => ev(`(function () { const c = ${mkField(label)}; if (!c) throw new Error('no field ${label}'); c.value = ${JSON.stringify(String(v))}; c.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const mkTab = async (prefix) => {
+    await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (!b) throw new Error('no tab ${prefix}'); b.click(); })()`);
+    await sleep(80);
+  };
   const lanes = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-lane-in'), function (i) { return i.value; })`);
   const playing = () => ev(`!!(${mkBtn('Stop')})`);
   const sheetsStill = () => wait("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length === 0", 6000);   // a taken rect is wrong while a sheet is still sliding in
@@ -187,7 +192,7 @@ async function runModule(tag, hash, first, q) {
     await g.nav(URL0 + '?first=1&embed=1');                     // an embedded page keeps nothing on unload, so it cannot write a file list over the drafts seeded next
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
     await seedBareDrafts(ev);
-    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + (extraUrl || '') + q + hash);
+    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + (extraUrl || '') + q + hash);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     await sleep(500);
     return ok;
@@ -232,8 +237,13 @@ async function runModule(tag, hash, first, q) {
       await mkOpen();
       await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       await sleep(400);
-      const a = await evj(`(function () { const r = document.getElementById('musicBody').getBoundingClientRect(); return { docW: document.documentElement.scrollWidth, vw: innerWidth, w: r.width, canvas: !!document.querySelector('#musicBody .mk-canvas') }; })()`);
+      const a = await evj(`(function () { const r = document.getElementById('musicBody').getBoundingClientRect();
+        const tabs = Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-tab'), function (b) { return b.textContent; });
+        return { docW: document.documentElement.scrollWidth, vw: innerWidth, w: r.width, canvas: !!document.querySelector('#musicBody .mk-canvas'),
+          zones: !!(document.querySelector('#musicBody .mk-topbar') && document.querySelector('#musicBody .mk-structbar') && document.querySelector('#musicBody .mk-stage') && document.querySelector('#musicBody .mk-mixer') && document.querySelector('#musicBody .mk-drawer')),
+          tabs: tabs }; })()`);
       check(a.canvas && a.docW <= a.vw, T('desktop width: the panel renders and the page does not scroll sideways (' + a.docW + ' <= ' + a.vw + ', panel ' + Math.round(a.w) + ' px)'));
+      check(a.zones && a.tabs.length === 4 && /^Compose/.test(a.tabs[0]) && /^Vary/.test(a.tabs[1]) && /^Live/.test(a.tabs[2]) && /^Text/.test(a.tabs[3]), T('4-zone Audio Editor mounts topbar, structbar, stage+mixer, and 4 workspace tabs (' + a.tabs.join(', ') + ')'));
       await ev("document.getElementById('musicPanel').scrollIntoView()"); await shot('desktop');
       await g.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
       await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -376,6 +386,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 8. round trip ------------------------------------------------------------------------------------------------------------------
     await sect('roundtrip', async () => {
       await mkOpen(); await sleep(200);
+      await mkTab('Text & Cart');
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this cart" lists the inserted block (' + JSON.stringify(items) + ')'));
       await ev("document.querySelector('#musicBody .mk-open').scrollIntoView({ block: 'center' })");
@@ -468,6 +479,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 10. Esc ------------------------------------------------------------------------------------------------------------------------
     await sect('esc', async () => {
       await mkOpen(); await sleep(200);
+      await mkTab('Text & Cart');
       await mkClick('Play');
       await wait('window.__plays.length > 0', 5000);
       const states = () => evj(`({ screen: !document.getElementById('screenPop').hidden, revert: !document.getElementById('confirmPop').hidden, keymap: !document.getElementById('keymap').hidden })`);
@@ -518,7 +530,7 @@ async function runModule(tag, hash, first, q) {
         const touch = (type, pts) => g.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id === undefined ? i : p.id, radiusX: 2, radiusY: 2, force: 1 })) });
         await ev("document.querySelector('#musicBody .mk-canvas').scrollIntoView({ block: 'center' })");
         await sleep(200);
-        const geo = await evj(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), r = c.getBoundingClientRect(), roll = document.querySelector('#musicBody .mk-roll'); roll.scrollLeft = 0; return { x: r.left, y: r.top, cw: 24, rh: 22, lbl: 56, hdr: 16, vw: innerWidth }; })()`);
+        const geo = await evj(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), r = c.getBoundingClientRect(), roll = document.querySelector('#musicBody .mk-roll'); roll.scrollLeft = 0; return { x: r.left, y: r.top, cw: 24, rh: 22, lbl: 56, hdr: 22, vw: innerWidth }; })()`);
         const cell = (step, row) => ({ x: geo.x + geo.lbl + step * geo.cw + geo.cw / 2, y: geo.y + geo.hdr + row * geo.rh + geo.rh / 2 });
         const l0 = await lanes();
         const p = cell(1, 5);                                  // lead degree 9 at step 2: inside the visible part of the roll
@@ -542,6 +554,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 12. preset seeds -------------------------------------------------------------------------------------------------------------------------
     await sect('presets', async () => {
       await mkOpen(); await sleep(200);
+      await mkTab('Compose & Generate');
       const got = [];
       for (let i = 0; i < 6; i++) {
         await mkClick('New seed');
@@ -611,6 +624,7 @@ async function runModule(tag, hash, first, q) {
     await sect('cartswitch', async () => {
       await pickCart('last_ember');
       await mkOpen(); await sleep(300);
+      await mkTab('Text & Cart');
       const list = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       const l1 = await list();
       check(l1.length === 1 && /^town - 4 bars/.test(l1[0]), T('cart switch: back on LAST EMBER the panel lists its tune (' + JSON.stringify(l1) + ')'));
@@ -632,6 +646,7 @@ async function runModule(tag, hash, first, q) {
       await installRecorder();
       await mkOpen();
       check(await wait('document.querySelector("#musicBody .mk-canvas")', 15000), T('cart switch: the panel opens after the reload'));
+      await mkTab('Text & Cart');
       // the boot opens the cart of a stuck draft; the Log's Restore link stays, so a restore after a pick of another cart switches carts through putInEditor
       check((await ev('EP.App.state.cartId')) === 'homefire', T('cart switch: the boot opened the cart of the stuck draft (HOMEFIRE)'));
       await pickCart('last_ember');
@@ -744,7 +759,7 @@ async function runModule(tag, hash, first, q) {
 // A music record is a record at or above ec_audio_music() in the window the page drains; the recorder below logs that split per drain.
 const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE'], ['warmlings', 'WARMLINGS']].filter(([id]) => fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8').includes('// @tune '));
 async function runGames(tag, hash) {
-  const g = await launch(path.join(OUT, '.profile'), DBG);
+  const g = await launch(path.join(OUT, '.profile'), DBG, EXTRA_FLAGS);
   const T = (x) => tag + ': ' + x;
   const ev = (e) => g.ev(e);
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
