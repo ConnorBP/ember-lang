@@ -475,7 +475,7 @@ target_link_libraries(ember_ext_io PUBLIC ember_ext_array ember_ext_string)
 # call_raw cannot invoke native bytes). See the thread/coroutine gate above.
 if(NOT EMBER_WASM_INTERP)
 ember_add_extension(call_raw extensions/call_raw/ext_call_raw.cpp)
-target_link_libraries(ember_ext_call_raw PUBLIC ember_ext_array)
+target_link_libraries(ember_ext_call_raw PUBLIC ember_ext_array ember_ext_string)
 endif() # NOT EMBER_WASM_INTERP (call_raw)
 # ext_audio: allocation-free raw access to host-owned f32/f64/i32 DSP buffers.
 # The six bindings are PERM_FFI-gated because scripts supply raw pointers.
@@ -488,18 +488,21 @@ ember_add_extension(audio extensions/audio/ext_audio.cpp)
 # file). Natively (EMBER_WASM_INTERP OFF) everything below builds unchanged.
 if(NOT EMBER_WASM_INTERP)
 
-# ---- optional VST3 SDK + Phase 3 Ember gain effect ----
-# The SDK is pinned as thirdparty/vst3sdk (git submodule, v3.8.0_build_66).
-# Keep its samples/GUI/host utilities out of Ember's normal build; only the SDK
-# libraries and our minimal combined IComponent/IAudioProcessor are built.
-option(EMBER_BUILD_VST3 "Build the Ember stereo gain VST3 plug-in" ON)
-if(EMBER_BUILD_VST3 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/vst3sdk/CMakeLists.txt")
-    set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SMTG_ENABLE_VSTGUI_SUPPORT OFF CACHE BOOL "" FORCE)
-    set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
-    set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)
-    add_subdirectory(thirdparty/vst3sdk EXCLUDE_FROM_ALL)
+# ---- VST3 audio plugin wrapper (self-contained MIT COM ABI + optional external SDK) ----
+option(EMBER_BUILD_VST3 "Build the Ember VST3 audio plugin wrapper" ON)
+set(EMBER_VST3_SDK_DIR "" CACHE PATH "Optional path to external Steinberg VST3 SDK")
+if(EMBER_BUILD_VST3)
+    # Static libs linked into the .vst3 shared library module must be PIC on POSIX.
+    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math
+        PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(EMBER_VST3_SDK_DIR AND EXISTS "${EMBER_VST3_SDK_DIR}/CMakeLists.txt")
+        set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(SMTG_ENABLE_VSTGUI_SUPPORT OFF CACHE BOOL "" FORCE)
+        set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
+        set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${EMBER_VST3_SDK_DIR}" "${CMAKE_BINARY_DIR}/vst3sdk_ext" EXCLUDE_FROM_ALL)
+    endif()
     add_subdirectory(examples/vst3_wrapper)
 endif()
 
@@ -677,22 +680,61 @@ add_executable(call_raw_test examples/call_raw_test.cpp)
 target_link_libraries(call_raw_test PRIVATE ember ember_frontend ember_ext_call_raw)
 add_test(NAME call_raw COMMAND call_raw_test)
 
-# VST3 Phase 2 headless DSP gate: compile the @realtime gain/delay scripts,
-# call them over host-owned stereo f32 buffers through ext_audio, compare to
-# C++ references, and prove block-partition invariance (1024/256/64/1).
+# @realtime sema contract gate: positive DAG helpers + all 8 rejection classes.
+add_executable(realtime_sema_test tests/realtime_sema_test.cpp)
+target_link_libraries(realtime_sema_test PRIVATE
+    ember ember_frontend
+    ember_ext_audio ember_ext_math ember_ext_array ember_ext_map
+    ember_ext_string ember_ext_io ember_ext_gc ember_ext_sync
+    ember_ext_thread ember_ext_coroutine ember_ext_call_raw)
+add_test(NAME realtime_sema COMMAND realtime_sema_test)
+set_tests_properties(realtime_sema PROPERTIES TIMEOUT 30)
+
+# VST3 headless DSP gate: legacy gain/delay + all 5 reference VST3 plugins +
+# 3-node AudioPipeline vs C++ references + 7-size block-partition invariance +
+# compile-check of all 13 *_vst.ember plugins.
 add_executable(vst_dsp_harness examples/vst_dsp_harness.cpp)
-target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio)
+if(TARGET ember_vst3_processor)
+    target_link_libraries(vst_dsp_harness PRIVATE ember_vst3_processor)
+else()
+    target_sources(vst_dsp_harness PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+    target_include_directories(vst_dsp_harness PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+    target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+endif()
 add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/delay_plugin.ember)
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/delay_plugin.ember
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
 set_tests_properties(vst_dsp_harness PROPERTIES TIMEOUT 60)
+
+if(TARGET ember_gain)
+    # Dynamically loads the built .vst3 shared module via dlopen/LoadLibrary and
+    # validates VST3 COM factory/component/processor/controller ABI end-to-end.
+    add_executable(vst3_abi_validator_test tests/vst3_abi_validator_test.cpp)
+    target_include_directories(vst3_abi_validator_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    target_compile_features(vst3_abi_validator_test PRIVATE cxx_std_17)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(vst3_abi_validator_test PRIVATE dl)
+    endif()
+    add_dependencies(vst3_abi_validator_test ember_gain)
+    add_test(NAME vst3_abi_validator COMMAND vst3_abi_validator_test
+        $<TARGET_FILE:ember_gain>
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    set_tests_properties(vst3_abi_validator PROPERTIES TIMEOUT 60)
+endif()
 
 if(TARGET vst3_stress_tests)
     add_test(NAME vst3_stress COMMAND vst3_stress_tests stress)
     add_test(NAME vst3_realtime_contract COMMAND vst3_stress_tests realtime)
+    add_test(NAME vst3_hot_reload_soak COMMAND vst3_stress_tests hotreload --reloads 1000)
     add_test(NAME vst3_fuzz COMMAND vst3_stress_tests fuzz)
     add_test(NAME vst3_soak COMMAND vst3_stress_tests soak --seconds 30)
-    set_tests_properties(vst3_stress vst3_realtime_contract vst3_fuzz PROPERTIES TIMEOUT 60)
+    set_tests_properties(vst3_stress vst3_realtime_contract vst3_hot_reload_soak vst3_fuzz PROPERTIES TIMEOUT 120)
     set_tests_properties(vst3_soak PROPERTIES TIMEOUT 60 LABELS soak)
 endif()
 

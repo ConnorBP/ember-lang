@@ -1,16 +1,16 @@
 #pragma once
 
-// A combined VST3 component/controller. SingleComponentEffect supplies the
-// IComponent, IAudioProcessor and IEditController plumbing; this class owns
-// one Ember JIT module per plug-in instance.
-#include "public.sdk/source/vst/vstsinglecomponenteffect.h"
-
-#include "ext_audio.hpp"
-#include "parser.hpp"
+// Combined VST3 component/processor/controller delegating DSP to an immutable
+// Ember ProcessPlan (single script or multi-node AudioPipeline) with lock-free
+// epoch-based background hot reload, multi-block f32/f64 crossfade, state
+// migration, and audio-thread safety guards.
+#include "vst3_abi.hpp"
+#include "audio_pipeline.hpp"
 
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -25,7 +25,35 @@ inline constexpr Steinberg::Vst::ParamID kParameter1Id = 1;
 inline constexpr Steinberg::Vst::ParamID kParameter2Id = 2;
 extern const Steinberg::FUID kProcessorUID;
 
-class EmberModule;
+// Wait-free SPSC ring used by the audio thread to hand retired ProcessPlans to
+// the background watcher thread for safe deferred reclamation.
+template <std::size_t Capacity>
+class RetiredPlanRing {
+public:
+    static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of two");
+
+    bool push(ProcessPlan* plan) noexcept {
+        const std::size_t head = head_.load(std::memory_order_relaxed);
+        const std::size_t next = (head + 1) & (Capacity - 1);
+        if (next == tail_.load(std::memory_order_acquire)) return false;
+        slots_[head] = plan;
+        head_.store(next, std::memory_order_release);
+        return true;
+    }
+
+    ProcessPlan* pop() noexcept {
+        const std::size_t tail = tail_.load(std::memory_order_relaxed);
+        if (tail == head_.load(std::memory_order_acquire)) return nullptr;
+        ProcessPlan* plan = slots_[tail];
+        tail_.store((tail + 1) & (Capacity - 1), std::memory_order_release);
+        return plan;
+    }
+
+private:
+    std::array<ProcessPlan*, Capacity> slots_ {};
+    std::atomic<std::size_t> head_ {0};
+    std::atomic<std::size_t> tail_ {0};
+};
 
 class EmberProcessor final : public Steinberg::Vst::SingleComponentEffect {
 public:
@@ -49,46 +77,90 @@ public:
     Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) override;
     Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) override;
 
+    // Diagnostics & deterministic test hooks (safe to call from control/test threads).
+    void triggerWatchNow() noexcept;
+    std::uint64_t reloadSuccessCount() const noexcept {
+        return reload_success_count_.load(std::memory_order_acquire);
+    }
+    std::uint64_t reloadFailureCount() const noexcept {
+        return reload_failure_count_.load(std::memory_order_acquire);
+    }
+    std::uint64_t reloadSwapCount() const noexcept {
+        return reload_swap_count_.load(std::memory_order_acquire);
+    }
+    std::uint64_t retiredDestroyedCount() const noexcept {
+        return retired_destroyed_count_.load(std::memory_order_acquire);
+    }
+    bool isCrossfadeActive() const noexcept {
+        return crossfade_pinned_plan_.load(std::memory_order_acquire) != nullptr;
+    }
+
 private:
-    bool loadEmberScript();
+    bool loadInitialPlan();
+    void configureParametersFromPlan(const ProcessPlan& plan);
     void startHotReload();
     void stopHotReload() noexcept;
     void watchScript();
-    std::shared_ptr<EmberModule> activatePendingModule() noexcept;
-    void reclaimRetiredModule();
+    std::string snapshotWatchedFiles(const std::vector<std::string>& files) const;
+    void retireFromAudioThread(ProcessPlan* plan) noexcept;
+    void maybeSwapPendingPlan() noexcept;
+    void reclaimRetiredPlans(bool forceAll);
     void refreshLatencyAndTail() noexcept;
     void bypass(Steinberg::Vst::ProcessData& data) const noexcept;
+    void allocateCrossfadeScratch(std::size_t maxFrames);
 
-    static constexpr std::size_t kParameterCount = 3;
     static constexpr std::size_t kMaxParameterChanges = 4096;
     static constexpr std::size_t kMaxEvents = 4096;
-    static constexpr std::size_t kMaxStateBytes = 16 * 1024 * 1024;
+    static constexpr std::size_t kStateScratchBytes = 1024 * 1024;
 
-    // A ProcessPlan (EmberModule) owns its immutable JIT code, globals, and
-    // private dispatch table. Access these shared_ptrs only through the C++11
-    // atomic shared_ptr free functions. Every caller takes an owning snapshot,
-    // so a watcher can retire a module without racing an audio-thread crossfade.
-    std::shared_ptr<EmberModule> current_;
-    std::shared_ptr<EmberModule> pending_;
-    std::shared_ptr<EmberModule> retired_;
+    // Lock-free atomic plan publication and epoch-based reclamation.
+    std::atomic<ProcessPlan*> active_plan_ {nullptr};
+    std::atomic<ProcessPlan*> pending_plan_ {nullptr};
+    std::atomic<ProcessPlan*> crossfade_pinned_plan_ {nullptr};
+    std::atomic<ProcessPlan*> ui_active_plan_ {nullptr};
+    std::atomic<bool> ui_state_busy_ {false};
+    std::atomic<std::uint64_t> global_epoch_ {1};
+    std::atomic<std::uint64_t> audio_pinned_epoch_ {0};
 
+    RetiredPlanRing<256> retired_ring_;
+    std::vector<ProcessPlan*> graveyard_; // owned strictly by watcher / terminate()
+
+    // Audio-thread-exclusive multi-block crossfade state.
+    ProcessPlan* crossfade_old_plan_ {nullptr};
+    std::size_t crossfade_pos_ {0};
+    std::size_t crossfade_len_ {0};
+    std::size_t crossfade_samples_ {64};
+    std::size_t crossfade_max_frames_ {0};
+    std::vector<float> crossfade_storage_f32_;
+    std::vector<double> crossfade_storage_f64_;
+    std::array<float*, 2> crossfade_channels_f32_ {{nullptr, nullptr}};
+    std::array<double*, 2> crossfade_channels_f64_ {{nullptr, nullptr}};
+
+    // Preallocated scratch buffers for zero-alloc save_state() migration.
+    std::vector<std::uint8_t> audio_state_scratch_;
+    std::vector<std::uint8_t> ui_state_scratch_;
+
+    // Background watcher thread state.
     std::thread watcher_;
     std::atomic<bool> stop_watcher_ {false};
+    std::atomic<std::uint64_t> watch_poke_ {0};
     std::mutex watcher_mutex_;
     std::condition_variable watcher_cv_;
     std::string script_path_;
-    std::string watched_source_;
+    std::vector<std::string> watched_files_;
+    std::string watched_snapshot_;
+    std::size_t watch_interval_ms_ {50};
+    std::size_t max_block_size_ {8192};
 
-    std::size_t crossfade_samples_ {64};
-    std::vector<float> crossfade_storage_;
-    std::array<float*, 2> crossfade_channels_ {{nullptr, nullptr}};
+    std::atomic<std::uint64_t> reload_success_count_ {0};
+    std::atomic<std::uint64_t> reload_failure_count_ {0};
+    std::atomic<std::uint64_t> reload_swap_count_ {0};
+    std::atomic<std::uint64_t> retired_destroyed_count_ {0};
 
-    // Legacy compatibility owner; normal module ownership lives in the atomic
-    // shared_ptr snapshots above.
-    std::unique_ptr<EmberModule> module_;
-    std::array<float, kParameterCount> parameter_values_ {{1.0f, 0.0f, 0.0f}};
-    std::array<float, kParameterCount> parameter_minimums_ {{0.0f, 0.0f, 0.0f}};
-    std::array<float, kParameterCount> parameter_maximums_ {{2.0f, 1.0f, 1.0f}};
+    // Preallocated parameter & event queues (zero allocation in process()).
+    std::array<float, kMaxPipelineParams> parameter_values_ {};
+    std::array<float, kMaxPipelineParams> parameter_minimums_ {};
+    std::array<float, kMaxPipelineParams> parameter_maximums_ {};
     std::size_t plugin_parameter_count_ {1};
     bool gain_profile_ {true};
     std::array<ember::ext_audio::ParameterChange, kMaxParameterChanges> parameter_changes_ {};

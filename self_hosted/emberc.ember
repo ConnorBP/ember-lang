@@ -39,8 +39,24 @@ fn ascii_byte(ch: i64) -> string {
     return string_substr(chars, ch - 32, 1);
 }
 
+fn bytes_to_source_range(bytes: i64, lo: i64, hi: i64) -> string {
+    let len: i64 = hi - lo;
+    if (len <= 0) { return ""; }
+    if (len <= 32) {
+        let mut chunk: string = "";
+        let mut i: i64 = lo;
+        while (i < hi) {
+            let ch: i64 = array_get_u8(bytes, i) as i64;
+            chunk = chunk + ascii_byte(ch);
+            i = i + 1;
+        }
+        return chunk;
+    }
+    let mid: i64 = lo + len / 2;
+    return bytes_to_source_range(bytes, lo, mid) + bytes_to_source_range(bytes, mid, hi);
+}
+
 fn bytes_to_source(bytes: i64) -> string {
-    let mut source: string = "";
     let n: i64 = array_length(bytes);
     let mut i: i64 = 0;
     while (i < n) {
@@ -48,10 +64,9 @@ fn bytes_to_source(bytes: i64) -> string {
         if (ch != 9 && ch != 10 && ch != 13) {
             if (ch < 32 || ch > 126) { return ""; }
         }
-        source = source + ascii_byte(ch);
         i = i + 1;
     }
-    return source;
+    return bytes_to_source_range(bytes, 0, n);
 }
 
 fn compile_file_and_run(path: string) -> i64 {

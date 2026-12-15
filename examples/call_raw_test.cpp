@@ -37,6 +37,8 @@
 #include "../src/jit_memory.hpp"
 #include "../src/binding_builder.hpp"   // PERM_FFI
 #include "../extensions/call_raw/ext_call_raw.hpp"
+#include "../extensions/array/ext_array.hpp"
+#include "../extensions/string/ext_string.hpp"
 
 #include <cstdio>
 #include <cstdint>
@@ -204,6 +206,80 @@ int main() {
                     rejected ? "" : (" (err=" + err + ")").c_str());
         if (!rejected) failures++;
         for (auto& cf : fns) if (cf.exec) free_executable(cf.exec);
+    }
+
+    // =====================================================================
+    // [4] array_data_ptr + native_symbol_addr + PERM_FFI gating.
+    // =====================================================================
+    {
+        std::unordered_map<std::string, NativeSig> natives;
+        ember::ext_call_raw::register_natives(natives);
+
+        auto it_ptr = natives.find("array_data_ptr");
+        auto it_sym = natives.find("native_symbol_addr");
+        bool registered = (it_ptr != natives.end() && it_sym != natives.end());
+        std::printf("[4a] array_data_ptr & native_symbol_addr registered : %s\n", passfail(registered));
+        if (!registered) {
+            failures++;
+        } else {
+            using PtrFn = int64_t(*)(int64_t);
+            using SymFn = int64_t(*)(int64_t);
+            PtrFn get_ptr = reinterpret_cast<PtrFn>(it_ptr->second.fn_ptr);
+            SymFn get_sym = reinterpret_cast<SymFn>(it_sym->second.fn_ptr);
+
+            // Invalid/empty array handle returns 0
+            bool ok_null = (get_ptr(0) == 0 && get_ptr(999999) == 0);
+            uint8_t buf[16] = {};
+            int64_t h = ember::ext_array::alloc_bytes(buf, 16);
+            int64_t raw_ptr = get_ptr(h);
+            bool ok_valid = (raw_ptr != 0);
+            if (ok_valid) {
+                int64_t magic = 0x123456789ABCDEF0LL;
+                std::memcpy(reinterpret_cast<void*>(raw_ptr), &magic, 8);
+                uint8_t* verify_data = nullptr;
+                int64_t verify_len = 0;
+                int64_t readback = 0;
+                if (ember::ext_array::get_bytes(h, &verify_data, &verify_len) && verify_len == 16) {
+                    std::memcpy(&readback, verify_data, 8);
+                }
+                ok_valid = (readback == magic);
+            }
+            std::printf("[4b] array_data_ptr null/RW round-trip : %s\n", passfail(ok_null && ok_valid));
+            if (!(ok_null && ok_valid)) failures++;
+
+            // Audited symbols resolve and execute; unknown symbols fail closed (0)
+            int64_t s_abs = ember::ext_string::alloc("abs_i64");
+            int64_t s_arr = ember::ext_string::alloc("array_new");
+            int64_t s_sqrt = ember::ext_string::alloc("sqrt_f64");
+            int64_t s_bad = ember::ext_string::alloc("system");
+            int64_t a_abs = get_sym(s_abs);
+            int64_t a_arr = get_sym(s_arr);
+            int64_t a_sqrt = get_sym(s_sqrt);
+            int64_t a_bad = get_sym(s_bad);
+            bool ok_sym = (a_abs != 0 && a_arr != 0 && a_sqrt != 0 && a_bad == 0 && get_sym(0) == 0);
+            if (ok_sym) {
+                auto abs_fn = reinterpret_cast<int64_t(*)(int64_t)>(a_abs);
+                auto sqrt_fn = reinterpret_cast<double(*)(double)>(a_sqrt);
+                ok_sym = (abs_fn(-42) == 42 && sqrt_fn(16.0) == 4.0);
+            }
+            std::printf("[4c] native_symbol_addr allowlist + fail-closed : %s\n", passfail(ok_sym));
+            if (!ok_sym) failures++;
+        }
+
+        // PERM_FFI gating for both new natives
+        std::vector<CompiledFn> fns1, fns2;
+        std::string err1, err2;
+        void* e1 = compile_one("fn f(h: i64) -> i64 { return array_data_ptr(h); }\n", 0, fns1, err1);
+        void* e2 = compile_one("fn f(s: string) -> i64 { return native_symbol_addr(s); }\n", 0, fns2, err2);
+        bool ok_gate = (e1 == nullptr && err1.rfind("sema", 0) == 0 &&
+                        e2 == nullptr && err2.rfind("sema", 0) == 0);
+        std::printf("[4d] sema rejects array_data_ptr/native_symbol_addr without PERM_FFI : %s\n",
+                    passfail(ok_gate));
+        if (!ok_gate) failures++;
+        for (auto& cf : fns1) if (cf.exec) free_executable(cf.exec);
+        for (auto& cf : fns2) if (cf.exec) free_executable(cf.exec);
+        ember::ext_array::reset();
+        ember::ext_string::reset();
     }
 
     ember::ext_call_raw::reset();  // stateless no-op, for symmetry

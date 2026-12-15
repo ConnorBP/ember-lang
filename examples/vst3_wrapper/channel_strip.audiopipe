@@ -1,0 +1,18 @@
+# channel_strip.audiopipe — 3-node Ember Typed AudioPipeline (gain -> filter -> delay)
+pipeline "Ember Channel Strip" version 1
+
+node gain gain_vst.ember
+node filter filter_vst.ember
+node delay delay_vst.ember
+
+connect INPUT -> gain
+connect gain -> filter
+connect filter -> delay
+connect delay -> OUTPUT
+
+param gain 0 0.85
+param filter 0 2400.0
+param filter 1 0.707
+param delay 0 64.0
+param delay 1 0.25
+param delay 2 0.35

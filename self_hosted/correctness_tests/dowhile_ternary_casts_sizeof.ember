@@ -1,0 +1,13 @@
+// Differential test: do-while, ternary ?:, as casts, sizeof, and offsetof.
+// expect: 42
+struct S { a: i64; b: f32; c: bool; }
+fn main() -> i64 {
+    let mut dw: i64 = 0;
+    do { dw += 5; } while (false);
+    let t: i64 = (dw == 5) ? (3.9 as i64) : 0;
+    let f: f64 = (2.5f as f64) + 1.5;
+    let sz: i64 = (sizeof(S) as i64) + (offsetof(S, b) as i64) + (sizeof(i64[1]) as i64);
+    let b: i64 = (dw > 0) ? 1 : 0;
+    // dw=5, t=3, f=4, sizeof(S)=13, offsetof(S,b)=8, sizeof(i64[1])=8, b=1 -> 42
+    return dw + t + (f as i64) + sz + b;
+}

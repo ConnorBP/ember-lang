@@ -1,0 +1,12 @@
+// Differential test: nested structs and arrays (struct containing array of structs).
+// expect: 42
+struct Pt { x: i64; y: i64; }
+struct Box { pts: Pt[2]; tag: i64; }
+fn main() -> i64 {
+    let arr: Pt[2] = [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }];
+    let mut b: Box = Box { pts: arr, tag: 5 };
+    b.pts[1].y = 30;
+    b.pts[0].x += b.tag;
+    // b.pts[0].x=6, b.pts[0].y=2, b.pts[1].x=3, b.pts[1].y=30 -> 41; +1 = 42
+    return b.pts[0].x + b.pts[0].y + b.pts[1].x + b.pts[1].y + 1;
+}

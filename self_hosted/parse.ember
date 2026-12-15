@@ -385,11 +385,12 @@ fn parse_type() -> i64 {
     }
 
     if (k == (Tok::Kw_fn as i64)) {
-        // fn type (function handle). prim=I64, is_fn_handle carried implicitly.
+        // fn type (function handle). prim=I64, f=2 marks is_fn_handle.
         p_adv();
         n = alloc_node(NK::Type as i64);
         if (p_err != 0) { return -1; }
         set_d(n, Prim::I64 as i64);
+        set_f(n, 2);
         // optional '(' params ')' '->' ret signature
         if (at(Tok::LParen as i64) == 1) {
             p_adv();
@@ -466,6 +467,7 @@ fn parse_type_suffix(n: i64) -> i64 {
 
 // helpers for type nodes (used by the test + future sema).
 fn type_is_slice(t: i64) -> i64 { return nk_f(t); }
+fn type_is_fn(t: i64) -> i64 { if (nk_f(t) == 2) { return 1; } return 0; }
 fn type_array_len(t: i64) -> i64 { return nk_e(t); }
 fn type_prim(t: i64) -> i64 { return nk_d(t); }
 fn type_elem(t: i64) -> i64 { return nk_a(t); }

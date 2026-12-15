@@ -1,0 +1,23 @@
+// Differential test: compound assignments (+=..>>=), prefix/postfix ++/--.
+// expect: 91
+fn main() -> i64 {
+    let mut x: i64 = 10;
+    x += 5;
+    x -= 3;
+    x *= 4;
+    x /= 6;
+    x %= 5;
+    x |= 8;
+    x &= 11;
+    x ^= 1;
+    x <<= 2;
+    x >>= 1;
+    let a: i64 = x++;
+    let b: i64 = ++x;
+    let c: i64 = x--;
+    let d: i64 = --x;
+    let mut f: f64 = 2.0;
+    f += 1.5;
+    f *= 2.0;
+    return a + b + c + d + (f as i64);
+}

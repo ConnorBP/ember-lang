@@ -92,8 +92,8 @@ global g_marks   : i64 = 0;   // array, stride 1 (scope-push marks)
 
 global FN_STRIDE     : i64 = 4;
 global STRUCT_STRIDE : i64 = 2;
-global GLOBAL_STRIDE : i64 = 2;
-global SCOPE_STRIDE  : i64 = 2;
+global GLOBAL_STRIDE : i64 = 3;
+global SCOPE_STRIDE  : i64 = 3;
 
 // the token array handle (copied from the parser's g_toks at sema() entry, so
 // name lookups can call tok_text without re-threading it through every call).
@@ -115,9 +115,10 @@ global s_cur_ret : i64 = 0;
 
 // Logical scope-mark depth and current loop nesting. The backing arrays cannot
 // shrink, so live stack depth must be tracked independently of physical size.
-global s_mark_len  : i64 = 0;
-global s_scope_len : i64 = 0;
-global s_loop_depth: i64 = 0;
+global s_mark_len    : i64 = 0;
+global s_scope_len   : i64 = 0;
+global s_loop_depth  : i64 = 0;
+global s_switch_depth: i64 = 0;
 
 // -----------------------------------------------------------------------------
 // init — allocate the symbol tables + canonical types. Called once at sema()
@@ -141,6 +142,7 @@ fn s_init() -> i64 {
     s_mark_len = 0;
     s_scope_len = 0;
     s_loop_depth = 0;
+    s_switch_depth = 0;
 
     // canonical primitive types: three Type nodes appended to g_nodes.
     TY_I64 = alloc_node(NK::Type as i64);
@@ -256,27 +258,60 @@ fn ty_array_len(t: i64) -> i64 { return nk_e(t); }
 // element type (the `a` slot) for array/slice types.
 fn ty_elem(t: i64) -> i64 { return nk_a(t); }
 
-// is this type the integer type i64? (v1 subset: only i64 is a "plain integer")
+// is this type a function-handle type (fn or fn(...) -> ...)?
+fn ty_is_fn(t: i64) -> i64 {
+    if (t < 0) { return 0; }
+    if (nk_kind(t) != (NK::Type as i64)) { return 0; }
+    if (nk_f(t) == 2) { return 1; }
+    return 0;
+}
+
+// is this type a fixed-size array T[N]?
+fn ty_is_array(t: i64) -> i64 {
+    if (t < 0) { return 0; }
+    if (nk_kind(t) != (NK::Type as i64)) { return 0; }
+    if (nk_f(t) == 1) { return 0; }
+    if (nk_e(t) > 0) { return 1; }
+    return 0;
+}
+
+// is this type a declared enum type?
+fn ty_is_enum(t: i64) -> i64 {
+    if (t < 0) { return 0; }
+    if (nk_kind(t) != (NK::Type as i64)) { return 0; }
+    if (nk_tok(t) < 0) { return 0; }
+    if (find_enum(tok_name(nk_tok(t))) >= 0) { return 1; }
+    return 0;
+}
+
+// is this type a declared struct type?
+fn ty_is_struct(t: i64) -> i64 {
+    if (t < 0) { return 0; }
+    if (nk_kind(t) != (NK::Type as i64)) { return 0; }
+    if (nk_tok(t) < 0) { return 0; }
+    if (find_struct(tok_name(nk_tok(t))) >= 0) { return 1; }
+    return 0;
+}
+
+// is this type the integer type i64?
 fn ty_is_i64(t: i64) -> i64 {
     if (t < 0) { return 0; }
     if (nk_kind(t) != (NK::Type as i64)) { return 0; }
     if (nk_d(t) != (Prim::I64 as i64)) { return 0; }
     if (nk_tok(t) >= 0) { return 0; }   // a named/handle type, not plain i64
-    if (nk_f(t) == 1) { return 0; }     // a slice, not a scalar (f=1 marks a slice; the
-                                        // parser's alloc_node defaults f to -1, so a
-                                        // plain scalar has f=-1, not 0)
+    if (nk_f(t) == 1 || nk_f(t) == 2) { return 0; } // slice or fn handle
+    if (nk_e(t) > 0) { return 0; }      // fixed array
     return 1;
 }
 
-// is this type a plain integer (any int width)? v1's binary-op check accepts
-// any integer primitive (i8/i16/i32/i64/u8/u16/u32/u64) for arithmetic; the
-// canonical test uses i64 but the rule generalizes.
+// is this type a plain integer (any int width)?
 fn ty_is_int(t: i64) -> i64 {
     if (t < 0) { return 0; }
     if (nk_kind(t) != (NK::Type as i64)) { return 0; }
     let p: i64 = nk_d(t);
     if (nk_tok(t) >= 0) { return 0; }
-    if (nk_f(t) == 1) { return 0; }   // f=1 marks a slice; scalars default to f=-1
+    if (nk_f(t) == 1 || nk_f(t) == 2) { return 0; }
+    if (nk_e(t) > 0) { return 0; }
     // Prim I8..U64 = 2..9
     if (p >= 2 && p <= 9) { return 1; }
     return 0;
@@ -288,6 +323,7 @@ fn ty_is_bool(t: i64) -> i64 {
     if (nk_kind(t) != (NK::Type as i64)) { return 0; }
     if (nk_d(t) != (Prim::Bool as i64)) { return 0; }
     if (nk_tok(t) >= 0) { return 0; }
+    if (nk_f(t) == 1 || nk_f(t) == 2 || nk_e(t) > 0) { return 0; }
     return 1;
 }
 
@@ -297,12 +333,13 @@ fn ty_is_void(t: i64) -> i64 {
     if (nk_kind(t) != (NK::Type as i64)) { return 0; }
     if (nk_d(t) != (Prim::Void as i64)) { return 0; }
     if (nk_tok(t) >= 0) { return 0; }
+    if (nk_f(t) == 1 || nk_f(t) == 2 || nk_e(t) > 0) { return 0; }
     return 1;
 }
 
 fn ty_is_string(t: i64) -> i64 {
     if (t < 0 || nk_kind(t) != (NK::Type as i64)) { return 0; }
-    if (nk_d(t) == 12 && nk_tok(t) < 0) { return 1; }
+    if (nk_d(t) == 12 && nk_tok(t) < 0 && nk_f(t) != 1 && nk_f(t) != 2 && nk_e(t) <= 0) { return 1; }
     return 0;
 }
 
@@ -312,24 +349,40 @@ fn ty_is_float(t: i64) -> i64 {
     if (nk_kind(t) != (NK::Type as i64)) { return 0; }
     let p: i64 = nk_d(t);
     if (nk_tok(t) >= 0) { return 0; }
-    if (nk_f(t) == 1) { return 0; }   // f=1 marks a slice; scalars default to f=-1
+    if (nk_f(t) == 1 || nk_f(t) == 2 || nk_e(t) > 0) { return 0; }
     if (p == 10 || p == 11) { return 1; }
     return 0;
 }
 
 // Structural type equality: two Type nodes are the same type iff their prim,
-// struct name, slice flag, array len, and element type all match. Canonical
-// primitives share one node index so the common case is a single `t1 == t2`.
+// struct name, slice/fn flag, array len, and element/signature types match.
 fn type_eq(t1: i64, t2: i64) -> i64 {
     if (t1 == t2) { return 1; }
     if (t1 < 0 || t2 < 0) { return 0; }
     if (nk_kind(t1) != (NK::Type as i64)) { return 0; }
     if (nk_kind(t2) != (NK::Type as i64)) { return 0; }
+    if (nk_f(t1) != nk_f(t2)) { return 0; }
+    if (nk_f(t1) == 2) {
+        // Function handle types: compare return type + param list (untyped `fn`
+        // has b < 0 and matches any fn signature for compatibility).
+        let r1: i64 = nk_b(t1);
+        let r2: i64 = nk_b(t2);
+        if (r1 < 0 || r2 < 0) { return 1; }
+        if (type_eq(r1, r2) == 0) { return 0; }
+        let mut p1: i64 = nk_a(t1);
+        let mut p2: i64 = nk_a(t2);
+        while (p1 >= 0 && p2 >= 0) {
+            if (type_eq(p1, p2) == 0) { return 0; }
+            p1 = nk_next(p1);
+            p2 = nk_next(p2);
+        }
+        if (p1 >= 0 || p2 >= 0) { return 0; }
+        return 1;
+    }
     if (nk_d(t1) != nk_d(t2)) { return 0; }
     // Avoid `!=` on string handles: the host overload path is reliable for
     // `==`, while direct handle inequality is identity-based in some builds.
     if ((tok_name(nk_tok(t1)) == tok_name(nk_tok(t2))) == false) { return 0; }
-    if (nk_f(t1) != nk_f(t2)) { return 0; }
     if (nk_e(t1) != nk_e(t2)) { return 0; }
     // element type for array/slice — recurse
     let e1: i64 = nk_a(t1);
@@ -339,49 +392,43 @@ fn type_eq(t1: i64, t2: i64) -> i64 {
     return type_eq(e1, e2);
 }
 
-// types_compatible: true iff `want` and `got` are the same type. v1 subset has
-// NO implicit conversions (the C++ sema widens ints / adapts literals; v1
-// keeps it strict so the test is a clean same-type check). One ergonomic
-// exception: an IntLit (untyped literal) is checked at the let/init site, not
-// here, so a `let x: i64 = 1` works (1 is an IntLit that resolves to i64).
 fn types_compatible(want: i64, got: i64) -> i64 {
-    return type_eq(want, got);
+    if (type_eq(want, got) == 1) { return 1; }
+    // Enum values are i64-backed and interoperate with i64 (matching existing
+    // self-hosted tests `let e: i64 = E::B;` and `let s: State = State::On;`).
+    if (ty_is_enum(want) == 1 && ty_is_i64(got) == 1) { return 1; }
+    if (ty_is_i64(want) == 1 && ty_is_enum(got) == 1) { return 1; }
+    return 0;
 }
 
-// a human-readable type name for error messages ("i64", "bool", "void", or the
-// struct name). v1 keeps it short; the canonical subset only needs the prims.
+// a human-readable type name for error messages
 fn ty_name(t: i64) -> string {
     if (t < 0) { return string_from_slice("?"); }
     if (nk_kind(t) != (NK::Type as i64)) { return string_from_slice("?"); }
+    if (nk_f(t) == 2) { return string_from_slice("fn"); }
+    if (nk_e(t) > 0) {
+        return ty_name(nk_a(t)) + string_from_slice("[") + int_to_str(nk_e(t)) + string_from_slice("]");
+    }
     let p: i64 = nk_d(t);
     if (nk_tok(t) >= 0) { return tok_name(nk_tok(t)); }
     if (p == (Prim::I64 as i64)) { return string_from_slice("i64"); }
     if (p == (Prim::Bool as i64)) { return string_from_slice("bool"); }
     if (p == (Prim::Void as i64)) { return string_from_slice("void"); }
     if (p == (Prim::I32 as i64)) { return string_from_slice("i32"); }
+    if (p == (Prim::U8 as i64))  { return string_from_slice("u8"); }
     if (p == (Prim::F32 as i64)) { return string_from_slice("f32"); }
     if (p == (Prim::F64 as i64)) { return string_from_slice("f64"); }
     if (p == 12) { return string_from_slice("string"); }
     return string_from_slice("?");
 }
 
-// -----------------------------------------------------------------------------
-// type resolution. resolve_type(t) verifies a Type node is well-formed: a
-// primitive prim, or a named struct that was declared. Returns the canonical
-// type (for i64/bool/void, the shared TY_* node; otherwise the node itself),
-// or TY_VOID + an error if the named struct is unknown.
-//
-// For the v1 subset, the only named types the test uses are primitives; struct
-// types are resolved by looking up g_structs. An unknown name is a type error.
-// -----------------------------------------------------------------------------
 fn resolve_type(t: i64) -> i64 {
     if (t < 0) { return serr(string_from_slice("missing type"), 0, 0); }
     if (nk_kind(t) != (NK::Type as i64)) {
         return serr(string_from_slice("expected a type"), node_line(t), node_col(t));
     }
     let p: i64 = nk_d(t);
-    // named struct/handle type: tok set, prim=Void (the parser's named-type
-    // marker). Look it up in the struct table.
+    // named struct/enum/handle type
     if (nk_tok(t) >= 0) {
         let nm: string = tok_name(nk_tok(t));
         if (nm == string_from_slice("string")) { return TY_STRING; }
@@ -390,13 +437,39 @@ fn resolve_type(t: i64) -> i64 {
                     node_line(t), node_col(t));
     }
     if (nk_f(t) == 1) { return unsupported(-310, string_from_slice("slice type"), t); }
-    if (nk_e(t) > 0 || nk_a(t) >= 0) { return unsupported(-310, string_from_slice("array type"), t); }
+    if (nk_f(t) == 2) {
+        // Function handle type: validate param types and return type if present.
+        let mut pt: i64 = nk_a(t);
+        while (pt >= 0) {
+            let rpt: i64 = resolve_type(pt);
+            if (s_err != 0) { return TY_VOID; }
+            if (ty_is_void(rpt) == 1) {
+                return serr(string_from_slice("fn type parameter cannot be void"), node_line(pt), node_col(pt));
+            }
+            pt = nk_next(pt);
+        }
+        if (nk_b(t) >= 0) {
+            let _rr: i64 = resolve_type(nk_b(t));
+            if (s_err != 0) { return TY_VOID; }
+        }
+        return t;
+    }
+    if (nk_e(t) > 0) {
+        // Fixed array type T[N]: validate element type.
+        let et: i64 = resolve_type(nk_a(t));
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_void(et) == 1) {
+            return serr(string_from_slice("array element type cannot be void"), node_line(t), node_col(t));
+        }
+        return t;
+    }
+    if (nk_a(t) >= 0) { return unsupported(-310, string_from_slice("array type"), t); }
     if (p == (Prim::I64 as i64)) { return TY_I64; }
     if (p == (Prim::Bool as i64)) { return TY_BOOL; }
     if (p == (Prim::Void as i64)) { return TY_VOID; }
     if (p == (Prim::F32 as i64)) { return TY_F32; }
     if (p == (Prim::F64 as i64)) { return TY_F64; }
-    return unsupported(-315, string_from_slice("non-i64 integer or function-handle type"), t);
+    return unsupported(-315, string_from_slice("non-i64 integer type"), t);
 }
 
 // -----------------------------------------------------------------------------
@@ -539,7 +612,7 @@ fn register_fn(fd: i64) -> i64 {
 
 // -----------------------------------------------------------------------------
 // global table. find_global(name) -> row, or -1.
-//   row layout (GLOBAL_STRIDE = 2): [ name_tok, type ]
+//   row layout (GLOBAL_STRIDE = 3): [ name_tok, type, is_const ]
 // -----------------------------------------------------------------------------
 fn find_global(name: string) -> i64 {
     let n: i64 = array_length(g_globals) / GLOBAL_STRIDE;
@@ -556,6 +629,10 @@ fn global_type(row: i64) -> i64 {
     return resolve_type(array_get_i64(g_globals, row * GLOBAL_STRIDE + 1));
 }
 
+fn global_is_const(row: i64) -> i64 {
+    return array_get_i64(g_globals, row * GLOBAL_STRIDE + 2);
+}
+
 fn register_global(gd: i64) -> i64 {
     let nm_tok: i64 = nk_tok(gd);
     let nm: string = tok_name(nm_tok);
@@ -563,9 +640,63 @@ fn register_global(gd: i64) -> i64 {
         return serr(string_from_slice("duplicate global declaration '") + nm + string_from_slice("'"),
                     node_line(gd), node_col(gd));
     }
+    let _gt: i64 = resolve_type(nk_a(gd));
+    if (s_err != 0) { return 0; }
     array_push_i64(g_globals, nm_tok);
     array_push_i64(g_globals, nk_a(gd));   // type node (resolved on read)
+    array_push_i64(g_globals, nk_d(gd));   // is_const (1 for const, 0 for global)
     return 0;
+}
+
+// -----------------------------------------------------------------------------
+// allowlisted host/external native signatures (matching ext_call_raw's audited
+// native_symbol_addr table). Returns a positive id (1..N) or -1 if unknown.
+// -----------------------------------------------------------------------------
+fn find_ext_native(name: string) -> i64 {
+    if (name == string_from_slice("abs_i64"))        { return 1; }
+    if (name == string_from_slice("min_i64"))        { return 2; }
+    if (name == string_from_slice("max_i64"))        { return 3; }
+    if (name == string_from_slice("clamp_i64"))      { return 4; }
+    if (name == string_from_slice("sqrt_f64"))       { return 5; }
+    if (name == string_from_slice("sin_f64"))        { return 6; }
+    if (name == string_from_slice("cos_f64"))        { return 7; }
+    if (name == string_from_slice("pow_f64"))        { return 8; }
+    if (name == string_from_slice("floor_f64"))      { return 9; }
+    if (name == string_from_slice("ceil_f64"))       { return 10; }
+    if (name == string_from_slice("abs_f64"))        { return 11; }
+    if (name == string_from_slice("array_new"))      { return 12; }
+    if (name == string_from_slice("array_length"))   { return 13; }
+    if (name == string_from_slice("array_resize"))   { return 14; }
+    if (name == string_from_slice("array_push_i64")) { return 15; }
+    if (name == string_from_slice("array_get_i64"))  { return 16; }
+    if (name == string_from_slice("array_set_i64"))  { return 17; }
+    if (name == string_from_slice("array_push_u8"))  { return 18; }
+    if (name == string_from_slice("array_get_u8"))   { return 19; }
+    if (name == string_from_slice("array_set_u8"))   { return 20; }
+    if (name == string_from_slice("array_pop_i64"))  { return 21; }
+    if (name == string_from_slice("array_pop_u8"))   { return 22; }
+    if (name == string_from_slice("array_clear"))    { return 23; }
+    return -1;
+}
+
+fn ext_native_param_count(id: i64) -> i64 {
+    if (id == 1 || id == 5 || id == 6 || id == 7 || id == 9 || id == 10 || id == 11) { return 1; }
+    if (id == 13 || id == 21 || id == 22 || id == 23) { return 1; }
+    if (id == 2 || id == 3 || id == 8 || id == 12 || id == 14 || id == 15 || id == 16 || id == 18 || id == 19) { return 2; }
+    if (id == 4 || id == 17 || id == 20) { return 3; }
+    return 0;
+}
+
+fn ext_native_param_type(id: i64, idx: i64) -> i64 {
+    let _i: i64 = idx;
+    if (id >= 5 && id <= 11) { return TY_F64; }
+    return TY_I64;
+}
+
+fn ext_native_ret_type(id: i64) -> i64 {
+    if (id >= 5 && id <= 11) { return TY_F64; }
+    if (id == 14 || id == 15 || id == 17 || id == 18 || id == 20 || id == 23) { return TY_VOID; }
+    return TY_I64;
 }
 
 // -----------------------------------------------------------------------------
@@ -595,7 +726,7 @@ fn pop_scope() -> i64 {
 // declare a local in the current (top) scope. Reports a redeclaration error if
 // the same name is already in the TOP scope (shadowing an enclosing scope is
 // allowed, matching the C++ sema's per-scope dedup).
-fn declare(name_tok: i64, t: i64) -> i64 {
+fn declare_var(name_tok: i64, t: i64, is_const: i64) -> i64 {
     let nm: string = tok_name(name_tok);
     // dedup against the current top scope: scan from the last mark to the end.
     let mut top_mark: i64 = 0;
@@ -610,19 +741,30 @@ fn declare(name_tok: i64, t: i64) -> i64 {
         }
         i = i + SCOPE_STRIDE;
     }
-    // append (name_tok, type) at s_scope_len. array_set_i64 does NOT grow the
-    // array (it silently drops writes past the end), so grow g_scope first when
-    // the logical length has reached the physical length. After a pop_scope the
-    // physical array is still big enough (we only lower s_scope_len, never
-    // shrink), so this resize only fires on the first declare past the high-
-    // water mark — and it overwrites any stale slot, so re-pushed scopes see
-    // fresh data (not leftover entries from a popped scope).
     if (array_length(g_scope) < s_scope_len + SCOPE_STRIDE) {
         array_resize(g_scope, s_scope_len + SCOPE_STRIDE);
     }
     array_set_i64(g_scope, s_scope_len, name_tok);
     array_set_i64(g_scope, s_scope_len + 1, t);
+    array_set_i64(g_scope, s_scope_len + 2, is_const);
     s_scope_len = s_scope_len + SCOPE_STRIDE;
+    return 0;
+}
+
+fn declare(name_tok: i64, t: i64) -> i64 {
+    return declare_var(name_tok, t, 0);
+}
+
+fn is_var_const(name: string) -> i64 {
+    let mut i: i64 = s_scope_len - SCOPE_STRIDE;
+    while (i >= 0) {
+        if (tok_name(array_get_i64(g_scope, i)) == name) {
+            return array_get_i64(g_scope, i + 2);
+        }
+        i = i - SCOPE_STRIDE;
+    }
+    let g: i64 = find_global(name);
+    if (g >= 0) { return global_is_const(g); }
     return 0;
 }
 
@@ -712,13 +854,19 @@ fn check_expr(e: i64) -> i64 {
         return TY_F64;
     }
     if (k == (NK::StringLit as i64)) { return TY_STRING; }
-    if (k == (NK::ArrayLit as i64)) { return unsupported(-310, string_from_slice("array literal"), e); }
+    if (k == (NK::ArrayLit as i64)) { return check_arraylit(e); }
     if (k == (NK::LambdaExpr as i64)) { return unsupported(-307, string_from_slice("lambda"), e); }
     if (k == (NK::StructLit as i64)) { return check_structlit(e); }
     if (k == (NK::FieldExpr as i64)) { return check_fieldexpr(e); }
-    if (k == (NK::IndexExpr as i64) || k == (NK::ViewExpr as i64)) {
-        return unsupported(-310, string_from_slice("array/slice expression"), e);
+    if (k == (NK::IndexExpr as i64)) { return check_indexexpr(e); }
+    if (k == (NK::ViewExpr as i64)) {
+        return unsupported(-310, string_from_slice("slice view expression"), e);
     }
+    if (k == (NK::CastExpr as i64)) { return check_castexpr(e); }
+    if (k == (NK::TernaryExpr as i64)) { return check_ternaryexpr(e); }
+    if (k == (NK::FnHandleExpr as i64)) { return check_fnhandleexpr(e); }
+    if (k == (NK::SizeofExpr as i64)) { return check_sizeofexpr(e); }
+    if (k == (NK::OffsetofExpr as i64)) { return check_offsetofexpr(e); }
     if (k == (NK::EnumAccess as i64)) {
         let ename: string = tok_name(nk_a(e));
         let row: i64 = find_enum(ename);
@@ -726,7 +874,10 @@ fn check_expr(e: i64) -> i64 {
         if (enum_variant_exists(row, nk_name(e)) == 0) {
             return serr(string_from_slice("unknown enum variant '") + nk_name(e) + string_from_slice("'"), node_line(e), node_col(e));
         }
-        return TY_I64;
+        let et: i64 = alloc_node(NK::Type as i64);
+        set_tok(et, array_get_i64(g_enums, row * 2));
+        set_d(et, Prim::Void as i64);
+        return et;
     }
     return unsupported(-313, string_from_slice("expression kind"), e);
 }
@@ -771,7 +922,7 @@ fn check_binop_result(op: i64, lt: i64, rt: i64, e: i64) -> i64 {
     if (op == (BinOp::Gt as i64)) { is_cmp = 1; }
     if (op == (BinOp::Ge as i64)) { is_cmp = 1; }
     if (is_cmp == 1) {
-        if (type_eq(lt, rt) == 0) {
+        if (types_compatible(lt, rt) == 0) {
             return serr(string_from_slice("comparison requires same-type operands (got ")
                         + ty_name(lt) + string_from_slice(" and ") + ty_name(rt) + string_from_slice(")"),
                         node_line(e), node_col(e));
@@ -852,10 +1003,75 @@ fn check_unaryexpr(e: i64) -> i64 {
 // check a call expression. Look up the fn, check the arg count + each arg's
 // type against the fn's param types, and return the fn's return type. v1
 // handles direct named calls only (no fn-handle / indirect / cross-module).
+fn check_indirect_call_args(e: i64, fn_ty: i64) -> i64 {
+    let mut nargs: i64 = 0;
+    let mut a: i64 = nk_a(e);
+    while (a >= 0) {
+        nargs = nargs + 1;
+        a = nk_next(a);
+    }
+    let ret_node: i64 = nk_b(fn_ty);
+    if (ret_node < 0) {
+        // Untyped bare `fn` handle: check each arg expr is valid, return i64.
+        a = nk_a(e);
+        while (a >= 0) {
+            let _at: i64 = check_expr(a);
+            if (s_err != 0) { return TY_VOID; }
+            a = nk_next(a);
+        }
+        return TY_I64;
+    }
+    // Count expected params
+    let mut nparams: i64 = 0;
+    let mut pt: i64 = nk_a(fn_ty);
+    while (pt >= 0) {
+        nparams = nparams + 1;
+        pt = nk_next(pt);
+    }
+    if (nargs != nparams) {
+        return serr(string_from_slice("indirect call expects ") + int_to_str(nparams)
+                    + string_from_slice(" args, got ") + int_to_str(nargs),
+                    node_line(e), node_col(e));
+    }
+    let mut ai: i64 = nk_a(e);
+    pt = nk_a(fn_ty);
+    let mut i: i64 = 0;
+    while (ai >= 0) {
+        let got: i64 = check_expr(ai);
+        if (s_err != 0) { return TY_VOID; }
+        let want: i64 = resolve_type(pt);
+        if (types_compatible(want, got) == 0) {
+            return serr(string_from_slice("indirect call arg ") + int_to_str(i + 1)
+                        + string_from_slice(": expected ") + ty_name(want)
+                        + string_from_slice(", got ") + ty_name(got),
+                        node_line(ai), node_col(ai));
+        }
+        ai = nk_next(ai);
+        pt = nk_next(pt);
+        i = i + 1;
+    }
+    return resolve_type(ret_node);
+}
+
 fn check_callexpr(e: i64) -> i64 {
+    if (nk_b(e) >= 0) {
+        return unsupported(-313, string_from_slice("method call"), e);
+    }
+    // Indirect call through an arbitrary expression: `(expr)(args)`
+    if (nk_tok(e) < 0 && nk_e(e) >= 0) {
+        let ft: i64 = check_expr(nk_e(e));
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_fn(ft) == 0) {
+            return serr(string_from_slice("indirect call target must have fn type"), node_line(e), node_col(e));
+        }
+        return check_indirect_call_args(e, ft);
+    }
+    // Cross-module call `mod::fn(args)` has both tok >= 0 and e >= 0
+    if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
+        return unsupported(-313, string_from_slice("cross-module call"), e);
+    }
     let nm: string = nk_name(e);
-    // Intrinsics implemented directly by the self-hosted emitter. Keeping
-    // them here avoids depending on the host compiler's NativeSig table.
+    // Intrinsics implemented directly by the self-hosted emitter.
     if (nm == string_from_slice("string_length")) {
         let a: i64 = nk_a(e);
         if (a < 0 || nk_next(a) >= 0 || ty_is_string(check_expr(a)) == 0) {
@@ -864,41 +1080,205 @@ fn check_callexpr(e: i64) -> i64 {
         return TY_I64;
     }
     let row: i64 = find_fn(nm);
-    if (row < 0) {
-        // not a declared fn. v1 has no natives / fn-handles in the subset, so
-        // an unknown name is a type error.
-        return serr(string_from_slice("unknown function '") + nm + string_from_slice("'"),
-                    node_line(e), node_col(e));
-    }
-    // count args (linked via nk_next from the call's `a` slot)
-    let mut nargs: i64 = 0;
-    let mut a: i64 = nk_a(e);
-    while (a >= 0) {
-        nargs = nargs + 1;
-        a = nk_next(a);
-    }
-    let nparams: i64 = fn_param_count(row);
-    if (nargs != nparams) {
-        return serr(string_from_slice("function '") + nm + string_from_slice("' expects ")
-                    + int_to_str(nparams) + string_from_slice(" args, got ") + int_to_str(nargs),
-                    node_line(e), node_col(e));
-    }
-    // check each arg's type against the corresponding param type
-    let mut ai: i64 = nk_a(e);
-    let mut i: i64 = 0;
-    while (ai >= 0) {
-        let got: i64 = check_expr(ai);
-        let want: i64 = fn_param_type(row, i);
-        if (types_compatible(want, got) == 0) {
-            return serr(string_from_slice("arg ") + int_to_str(i + 1) + string_from_slice(" of '") + nm
-                        + string_from_slice("': expected ") + ty_name(want) + string_from_slice(", got ")
-                        + ty_name(got),
-                        node_line(ai), node_col(ai));
+    if (row >= 0) {
+        let mut nargs: i64 = 0;
+        let mut a: i64 = nk_a(e);
+        while (a >= 0) {
+            nargs = nargs + 1;
+            a = nk_next(a);
         }
-        ai = nk_next(ai);
-        i = i + 1;
+        let nparams: i64 = fn_param_count(row);
+        if (nargs != nparams) {
+            return serr(string_from_slice("function '") + nm + string_from_slice("' expects ")
+                        + int_to_str(nparams) + string_from_slice(" args, got ") + int_to_str(nargs),
+                        node_line(e), node_col(e));
+        }
+        let mut ai: i64 = nk_a(e);
+        let mut i: i64 = 0;
+        while (ai >= 0) {
+            let got: i64 = check_expr(ai);
+            if (s_err != 0) { return TY_VOID; }
+            let want: i64 = fn_param_type(row, i);
+            if (types_compatible(want, got) == 0) {
+                return serr(string_from_slice("arg ") + int_to_str(i + 1) + string_from_slice(" of '") + nm
+                            + string_from_slice("': expected ") + ty_name(want) + string_from_slice(", got ")
+                            + ty_name(got),
+                            node_line(ai), node_col(ai));
+            }
+            ai = nk_next(ai);
+            i = i + 1;
+        }
+        return fn_ret_type(row);
     }
-    return fn_ret_type(row);
+    // Check allowlisted external host natives (linked pre-RX-seal via native_symbol_addr)
+    let ext_id: i64 = find_ext_native(nm);
+    if (ext_id >= 0) {
+        let mut nargs: i64 = 0;
+        let mut a: i64 = nk_a(e);
+        while (a >= 0) {
+            nargs = nargs + 1;
+            a = nk_next(a);
+        }
+        let nparams: i64 = ext_native_param_count(ext_id);
+        if (nargs != nparams) {
+            return serr(string_from_slice("native '") + nm + string_from_slice("' expects ")
+                        + int_to_str(nparams) + string_from_slice(" args, got ") + int_to_str(nargs),
+                        node_line(e), node_col(e));
+        }
+        let mut ai: i64 = nk_a(e);
+        let mut i: i64 = 0;
+        while (ai >= 0) {
+            let got: i64 = check_expr(ai);
+            if (s_err != 0) { return TY_VOID; }
+            let want: i64 = ext_native_param_type(ext_id, i);
+            if (types_compatible(want, got) == 0) {
+                return serr(string_from_slice("arg ") + int_to_str(i + 1) + string_from_slice(" of '") + nm
+                            + string_from_slice("': expected ") + ty_name(want) + string_from_slice(", got ")
+                            + ty_name(got),
+                            node_line(ai), node_col(ai));
+            }
+            ai = nk_next(ai);
+            i = i + 1;
+        }
+        return ext_native_ret_type(ext_id);
+    }
+    // Check indirect call through a local/param/global function handle variable
+    let vt: i64 = lookup_var(nm);
+    if (vt >= 0 && ty_is_fn(vt) == 1) {
+        return check_indirect_call_args(e, vt);
+    }
+    return serr(string_from_slice("unknown function '") + nm + string_from_slice("'"),
+                node_line(e), node_col(e));
+}
+
+fn check_arraylit(e: i64) -> i64 {
+    let first: i64 = nk_a(e);
+    if (first < 0) {
+        return serr(string_from_slice("empty array literal"), node_line(e), node_col(e));
+    }
+    let elem_ty: i64 = check_expr(first);
+    if (s_err != 0) { return TY_VOID; }
+    if (ty_is_void(elem_ty) == 1) {
+        return serr(string_from_slice("array literal element cannot be void"), node_line(first), node_col(first));
+    }
+    let mut count: i64 = 1;
+    let mut cur: i64 = nk_next(first);
+    while (cur >= 0) {
+        let ct: i64 = check_expr(cur);
+        if (s_err != 0) { return TY_VOID; }
+        if (types_compatible(elem_ty, ct) == 0) {
+            return serr(string_from_slice("array literal element type mismatch (expected ")
+                        + ty_name(elem_ty) + string_from_slice(", got ") + ty_name(ct) + string_from_slice(")"),
+                        node_line(cur), node_col(cur));
+        }
+        count = count + 1;
+        cur = nk_next(cur);
+    }
+    let arr_t: i64 = alloc_node(NK::Type as i64);
+    set_d(arr_t, Prim::Void as i64);
+    set_e(arr_t, count);
+    set_a(arr_t, elem_ty);
+    return arr_t;
+}
+
+fn check_castexpr(e: i64) -> i64 {
+    let ot: i64 = check_expr(nk_a(e));
+    if (s_err != 0) { return TY_VOID; }
+    let tt: i64 = resolve_type(nk_b(e));
+    if (s_err != 0) { return TY_VOID; }
+    let src_num: i64 = ty_is_int(ot) | ty_is_float(ot) | ty_is_enum(ot);
+    let dst_num: i64 = ty_is_int(tt) | ty_is_float(tt) | ty_is_enum(tt);
+    if (src_num == 1 && dst_num == 1) { return tt; }
+    if ((ty_is_int(ot) == 1 || ty_is_enum(ot) == 1) && ty_is_bool(tt) == 1) { return tt; }
+    if (ty_is_bool(ot) == 1 && (ty_is_int(tt) == 1 || ty_is_enum(tt) == 1)) { return tt; }
+    if (ty_is_bool(ot) == 1 && ty_is_bool(tt) == 1) { return tt; }
+    if (ty_is_fn(ot) == 1 && ty_is_i64(tt) == 1) { return tt; }
+    return serr(string_from_slice("invalid cast from ") + ty_name(ot)
+                + string_from_slice(" to ") + ty_name(tt),
+                node_line(e), node_col(e));
+}
+
+fn check_ternaryexpr(e: i64) -> i64 {
+    let ct: i64 = check_expr(nk_a(e));
+    if (s_err != 0) { return TY_VOID; }
+    if (ty_is_bool(ct) == 0) {
+        return serr(string_from_slice("ternary condition must be bool"), node_line(nk_a(e)), node_col(nk_a(e)));
+    }
+    let tt: i64 = check_expr(nk_b(e));
+    if (s_err != 0) { return TY_VOID; }
+    let et: i64 = check_expr(nk_c(e));
+    if (s_err != 0) { return TY_VOID; }
+    if (types_compatible(tt, et) == 0) {
+        return serr(string_from_slice("ternary branch type mismatch (") + ty_name(tt)
+                    + string_from_slice(" vs ") + ty_name(et) + string_from_slice(")"),
+                    node_line(e), node_col(e));
+    }
+    return tt;
+}
+
+fn clone_type_node(t: i64) -> i64 {
+    let c: i64 = alloc_node(NK::Type as i64);
+    set_tok(c, nk_tok(t));
+    set_a(c, nk_a(t));
+    set_b(c, nk_b(t));
+    set_d(c, nk_d(t));
+    set_e(c, nk_e(t));
+    set_f(c, nk_f(t));
+    return c;
+}
+
+fn check_fnhandleexpr(e: i64) -> i64 {
+    if (nk_e(e) >= 0) {
+        return unsupported(-313, string_from_slice("cross-module function handle"), e);
+    }
+    let nm: string = nk_name(e);
+    let row: i64 = find_fn(nm);
+    if (row < 0) {
+        return serr(string_from_slice("unknown function '") + nm + string_from_slice("' in '&'"),
+                    node_line(e), node_col(e));
+    }
+    let ft: i64 = alloc_node(NK::Type as i64);
+    set_d(ft, Prim::I64 as i64);
+    set_f(ft, 2);
+    set_b(ft, fn_ret_type(row));
+    let mut first_pt: i64 = -1;
+    let mut prev_pt: i64 = -1;
+    let mut p: i64 = array_get_i64(g_fns, row * FN_STRIDE + 2);
+    while (p >= 0) {
+        let rpt: i64 = resolve_type(nk_a(p));
+        let cp: i64 = clone_type_node(rpt);
+        if (first_pt < 0) { first_pt = cp; }
+        else { set_next(prev_pt, cp); }
+        prev_pt = cp;
+        p = nk_next(p);
+    }
+    if (first_pt >= 0) { set_a(ft, first_pt); }
+    return ft;
+}
+
+fn check_sizeofexpr(e: i64) -> i64 {
+    let _t: i64 = resolve_type(nk_a(e));
+    if (s_err != 0) { return TY_VOID; }
+    return TY_I64;
+}
+
+fn check_offsetofexpr(e: i64) -> i64 {
+    let t: i64 = resolve_type(nk_a(e));
+    if (s_err != 0) { return TY_VOID; }
+    let sname: string = ty_struct_name(t);
+    if (string_length(sname) == 0) {
+        return serr(string_from_slice("offsetof requires a struct type"), node_line(e), node_col(e));
+    }
+    let row: i64 = find_struct(sname);
+    if (row < 0) {
+        return serr(string_from_slice("unknown struct '") + sname + string_from_slice("' in offsetof"), node_line(e), node_col(e));
+    }
+    let fname: string = nk_name(e);
+    if (struct_field_type(row, fname) < 0) {
+        return serr(string_from_slice("struct '") + sname + string_from_slice("' has no field '") + fname + string_from_slice("'"),
+                    node_line(e), node_col(e));
+    }
+    return TY_I64;
 }
 
 fn check_structlit(e: i64) -> i64 {
@@ -912,7 +1292,7 @@ fn check_structlit(e: i64) -> i64 {
         if (init < 0) { return serr(string_from_slice("missing struct field '") + nk_name(field) + string_from_slice("'"), node_line(e), node_col(e)); }
         let want: i64 = resolve_type(nk_a(field));
         let got: i64 = check_expr(nk_a(init));
-        if (type_eq(want, got) == 0) { return serr(string_from_slice("struct field type mismatch"), node_line(init), node_col(init)); }
+        if (types_compatible(want, got) == 0) { return serr(string_from_slice("struct field type mismatch"), node_line(init), node_col(init)); }
         field = nk_next(field);
     }
     let t: i64 = alloc_node(NK::Type as i64);
@@ -991,6 +1371,19 @@ fn check_assignexpr(e: i64) -> i64 {
     if (is_lval == 0) {
         return serr(string_from_slice("assignment target is not an lvalue"),
                     node_line(e), node_col(e));
+    }
+
+    // Reject assignment to a `const` variable (local or global), including via
+    // field or index lvalues rooted at a const binding.
+    let mut root: i64 = target;
+    while (root >= 0 && (nk_kind(root) == (NK::FieldExpr as i64) || nk_kind(root) == (NK::IndexExpr as i64))) {
+        root = nk_a(root);
+    }
+    if (root >= 0 && nk_kind(root) == (NK::Ident as i64)) {
+        if (is_var_const(nk_name(root)) == 1) {
+            return serr(string_from_slice("cannot assign to const '") + nk_name(root) + string_from_slice("'"),
+                        node_line(e), node_col(e));
+        }
     }
 
     let lt: i64 = check_expr(target);
@@ -1095,8 +1488,8 @@ fn check_stmt(s: i64) -> i64 {
         return 0;
     }
     if (k == (NK::BreakStmt as i64)) {
-        if (s_loop_depth == 0) {
-            serr(string_from_slice("break outside a loop"), node_line(s), node_col(s));
+        if (s_loop_depth == 0 && s_switch_depth == 0) {
+            serr(string_from_slice("break outside a loop or switch"), node_line(s), node_col(s));
         }
         return 0;
     }
@@ -1109,16 +1502,67 @@ fn check_stmt(s: i64) -> i64 {
     if (k == (NK::ForStmt as i64)) {
         return check_for(s);
     }
+    if (k == (NK::DoWhileStmt as i64)) {
+        s_loop_depth = s_loop_depth + 1;
+        check_block(nk_a(s));
+        s_loop_depth = s_loop_depth - 1;
+        if (s_err != 0) { return 0; }
+        let cond: i64 = nk_b(s);
+        let ct: i64 = check_expr(cond);
+        if (ty_is_bool(ct) == 0) {
+            serr(string_from_slice("do-while condition must be bool"), node_line(cond), node_col(cond));
+        }
+        return 0;
+    }
 
     if (k == (NK::ForEachStmt as i64)) { unsupported(-311, string_from_slice("for-each"), s); return 0; }
-    if (k == (NK::SwitchStmt as i64)) { unsupported(-305, string_from_slice("switch"), s); return 0; }
+    if (k == (NK::SwitchStmt as i64)) {
+        let subject_ty: i64 = check_expr(nk_a(s));
+        if (s_err != 0) { return 0; }
+        if (ty_is_int(subject_ty) == 0 && ty_is_enum(subject_ty) == 0) {
+            serr(string_from_slice("switch subject must be an integer or enum"), node_line(nk_a(s)), node_col(nk_a(s)));
+            return 0;
+        }
+        let mut seen_default: i64 = 0;
+        s_switch_depth = s_switch_depth + 1;
+        let mut cnode: i64 = nk_b(s);
+        while (cnode >= 0) {
+            if (nk_d(cnode) == 1) {
+                if (seen_default == 1) {
+                    s_switch_depth = s_switch_depth - 1;
+                    serr(string_from_slice("duplicate default label in switch"), node_line(cnode), node_col(cnode));
+                    return 0;
+                }
+                seen_default = 1;
+            } else {
+                let cv: i64 = check_expr(nk_a(cnode));
+                if (s_err != 0) { s_switch_depth = s_switch_depth - 1; return 0; }
+                if (types_compatible(subject_ty, cv) == 0) {
+                    s_switch_depth = s_switch_depth - 1;
+                    serr(string_from_slice("switch case type mismatch"), node_line(cnode), node_col(cnode));
+                    return 0;
+                }
+            }
+            push_scope();
+            let mut cs: i64 = nk_b(cnode);
+            while (cs >= 0) {
+                check_stmt(cs);
+                if (s_err != 0) { pop_scope(); s_switch_depth = s_switch_depth - 1; return 0; }
+                cs = nk_next(cs);
+            }
+            pop_scope();
+            cnode = nk_next(cnode);
+        }
+        s_switch_depth = s_switch_depth - 1;
+        return 0;
+    }
     if (k == (NK::MatchStmt as i64)) {
         let subject_ty: i64 = check_expr(nk_a(s));
         let mut arm: i64 = nk_b(s);
         while (arm >= 0) {
             if (nk_d(arm) == 0) {
                 let pt: i64 = check_expr(nk_a(arm));
-                if (type_eq(subject_ty, pt) == 0) { serr(string_from_slice("match pattern type mismatch"), node_line(arm), node_col(arm)); return 0; }
+                if (types_compatible(subject_ty, pt) == 0) { serr(string_from_slice("match pattern type mismatch"), node_line(arm), node_col(arm)); return 0; }
             }
             if (nk_e(arm) >= 0 && ty_is_bool(check_expr(nk_e(arm))) == 0) { serr(string_from_slice("match guard must be bool"), node_line(arm), node_col(arm)); return 0; }
             check_block(nk_b(arm));
@@ -1156,13 +1600,16 @@ fn check_let(s: i64) -> i64 {
         }
     }
 
+    let mut is_const: i64 = 0;
+    if ((nk_d(s) & LF_CONST) != 0) { is_const = 1; }
+
     if (init < 0) {
         // no initializer: declare at the stated type (must have one)
         if (ty_node < 0) {
             serr(string_from_slice("let with no initializer needs a type"), node_line(s), node_col(s));
             return 0;
         }
-        declare(nm_tok, decl_ty);
+        declare_var(nm_tok, decl_ty, is_const);
         return 0;
     }
 
@@ -1177,14 +1624,14 @@ fn check_let(s: i64) -> i64 {
                  node_line(s), node_col(s));
             return 0;
         }
-        declare(nm_tok, decl_ty);
+        declare_var(nm_tok, decl_ty, is_const);
     } else {
         // auto: infer the type from the initializer
         if (ty_is_void(init_ty) == 1) {
             serr(string_from_slice("cannot infer type from a void initializer"), node_line(s), node_col(s));
             return 0;
         }
-        declare(nm_tok, init_ty);
+        declare_var(nm_tok, init_ty, is_const);
     }
     return 0;
 }
@@ -1306,7 +1753,7 @@ fn check_program(prog: i64) -> i64 {
         } else if (k == (NK::FnDecl as i64)) {
             register_fn(d);
         } else if (k == (NK::GlobalDecl as i64)) {
-            unsupported(-317, string_from_slice("global declaration"), d);
+            register_global(d);
         } else {
             unsupported(-316, string_from_slice("top-level declaration"), d);
         }

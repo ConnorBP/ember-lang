@@ -1,0 +1,19 @@
+// Differential test: mutable global scalars/structs/arrays + const global.
+// expect: 42
+const OFFSET: i64 = 10;
+global g_acc: i64 = 5;
+global g_arr: i64[3] = [1, 2, 3];
+struct Pt { x: i64; y: i64; }
+global g_pt: Pt = Pt { x: 4, y: 6 };
+
+fn bump(v: i64) -> void {
+    g_acc += v;
+    g_arr[1] += 10;
+    g_pt.x += 5;
+}
+
+fn main() -> i64 {
+    bump(OFFSET);
+    // g_acc=15, g_arr[1]=12, g_pt.x=9, g_pt.y=6 -> 15+12+9+6 = 42
+    return g_acc + g_arr[1] + g_pt.x + g_pt.y;
+}

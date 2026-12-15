@@ -1,0 +1,17 @@
+// Promoted from reject_struct_param_copy_out.ember: copying a multi-field struct
+// parameter into a local and reading its fields + returning a struct by value.
+// expect: 42
+struct P { a: i64; b: i64; c: i64; d: i64; }
+fn make_p(x: i64, y: i64) -> P {
+    return P { a: x, b: y, c: x + y, d: x * y };
+}
+fn f(x: P) -> i64 {
+    let y = x;
+    return y.b + y.c + y.d;
+}
+fn main() -> i64 {
+    let p: P = make_p(4, 6);
+    let q: P = make_p(1, 2);
+    // p = {4, 6, 10, 24} -> f(p) = 6 + 10 + 24 = 40; + q.b(2) = 42
+    return f(p) + q.b;
+}

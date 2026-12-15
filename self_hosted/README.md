@@ -21,43 +21,34 @@ compiler's runtime guards:
   divide fault on x64; on arm64 it silently yields a wrong value),
 - the bundled `ember_selfhost_preview` is built with FFI permission and the
   bundler's guards off, so the Ember-written lexer/parser themselves also run
-  unguarded over the input (and the byte-to-string conversion is quadratic in
-  the file size).
+  unguarded over the input.
 
 A recursing, looping or dividing program can therefore hang or crash the
 process running the preview. Only give it files you trust. Use `ember_cli`
 (the native compiler) for anything untrusted.
 
-## Supported subset
+## Supported subset (Win64 x64, Linux SysV x64, and macOS ARM64)
 
 - scalar types: `i64`, `bool`, `void`, `f32`, `f64`, and `string`
-- `let` / `let mut`, `if` / `else`, `while`, C-style `for`, and `return`
-- arithmetic, bitwise, comparison, and logical operators
-- string concatenation/equality/length and f-string interpolation of scalar
-  locals
-- flat struct literals, field reads, and whole-struct copies between locals of
-  the same struct type (struct-typed PARAMETERS only when the struct has a
-  single field: a param owns one 8-byte slot and a call passes one word per
-  argument, so a multi-field struct param is rejected with `-401`)
+- `global` and `const` declarations backed by a stable host RW data arena (`array_data_ptr`) with synthesized `__init_globals` initialization and `const` immutability checking
+- `let` / `let mut` / `const`, `if` / `else`, `while`, `do-while`, C-style `for`, `switch`/`case`/`default`, `match`, `break`, `continue`, and `return`
+- arithmetic, bitwise, comparison, logical, unary (`-` int & float, `!`, `~`), compound assignment (`+=`..`>>=`), prefix/postfix `++`/`--`, ternary `?:`, `as` casts, `sizeof`, and `offsetof`
+- string concatenation/equality/length and f-string interpolation of scalar locals
+- fixed arrays `T[N]`, array literals `[...]`, and unsigned bounds-checked indexing (`a[i]`, `a[i] = v`)
+- nested structs and general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`, `s.buf[i]`), pass-by-value multi-field struct parameters, and multi-field struct return values
 - enums and variant matching
-- direct calls with up to four scalar arguments
-- multiple functions, forward calls, and recursion
+- direct calls up to 8 arguments (stack spill args on Win64/SysV/ARM64), multiple functions, forward calls, and recursion
+- external host native dispatch (`abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `sqrt_f64`, `sin_f64`, `cos_f64`, `pow_f64`, `floor_f64`, `ceil_f64`, `abs_f64`, `array_*`) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`)
+- same-module function handles (`&fn`) and indirect calls (`f(args)`, `(expr)(args)`) via an in-buffer PC-relative dispatch thunk
 - an input entrypoint shaped as `fn main() -> i64`
-- ASCII input files (the preview converts `file_read_bytes` through the current
-  IO-extension byte surface)
+- ASCII input files (converted via balanced divide-and-conquer chunking in `emberc.ember`)
 
-Arrays, slices, switch, try/catch, lambdas, coroutines and `yield`, for-each,
-defer, function handles, cross-module calls, and other full-language features
-are outside this preview. The self-hosted sema rejects parsed out-of-subset
-syntax with a clear message and a stable `-3xx` result; codegen-level limits
-(for example a local that would not fit the reserved stack frame, a frame
-over 1 MiB, or a multi-field struct parameter) fail with `-4xx` instead of
-generating incorrect code.
+Slices (`T[]`), `try`/`catch`, lambdas, coroutines/`yield`, `for-each`, `defer`,
+annotations, and cross-module calls remain outside the preview subset and fail
+closed with stable `-3xx` / `-4xx` codes.
 
 `correctness_tests/` is the native-vs-self-hosted differential corpus. On
-Apple Silicon it runs as the `self_hosted_correctness` ctest through
-`correctness_tests/run_correctness.sh <ember_cli>` (8-bit exit codes); on
-Windows `correctness_tests/run_correctness_audit.ps1` covers the same corpus
-with full 64-bit results. Four `reject_*.ember` fixtures (`reject_float`,
-`reject_match`, `reject_string`, `reject_struct`) predate float/match/string/
-struct support and are stale: the POSIX runner reports them as SKIP.
+macOS ARM64 and Linux x64 it runs as the `self_hosted_correctness` ctest through
+`correctness_tests/run_correctness.sh <ember_cli>` (50 positive + 12 reject, 0 skipped);
+on Windows `correctness_tests/run_correctness_audit.ps1` covers the same corpus
+with full 64-bit results.

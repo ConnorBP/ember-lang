@@ -1,0 +1,25 @@
+// Differential test: switch/case/default with break and continue in enclosing loop.
+// expect: 42
+fn main() -> i64 {
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 4) {
+        i += 1;
+        switch (i) {
+            case 1:
+                acc += 2;
+                break;
+            case 2:
+                acc += 5;
+                break;
+            case 3:
+                continue;
+            default:
+                acc += 10;
+                break;
+        }
+        acc += 5;
+    }
+    // i=1: +2+5=7; i=2: +5+5=17; i=3: continue (17); i=4: +10+5=32; +10 = 42
+    return acc + 10;
+}

@@ -450,6 +450,22 @@ fn test_errors() -> i64 {
     return 0;
 }
 
+fn test_expanded_tokens() -> i64 {
+    let mut r: i64 = 0;
+    let arr: i64 = lex("+= -= *= /= %= &= |= ^= <<= >>= ++ -- sizeof offsetof switch case default do");
+    r = ck(lex_failed(), 0, 10001); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 0), Tok::PlusAssign as i64, 10002); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 8), Tok::ShlAssign as i64, 10003); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 9), Tok::ShrAssign as i64, 10004); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 10), Tok::Inc as i64, 10005); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 11), Tok::Dec as i64, 10006); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 12), Tok::Kw_sizeof as i64, 10007); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 13), Tok::Kw_offsetof as i64, 10008); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 14), Tok::Kw_switch as i64, 10009); if (r != 0) { return r; }
+    r = ck(tok_kind(arr, 17), Tok::Kw_do as i64, 10010); if (r != 0) { return r; }
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 // the driver. Runs every test; returns 0 on full success, or the first failing
 // check's code. The CLI exit code is this value mod 256; 0 == pass.
@@ -466,6 +482,7 @@ fn run_all_checks() -> i64 {
     r = test_struct();    if (r != 0) { return r; }
     r = test_self();      if (r != 0) { return r; }
     r = test_errors();    if (r != 0) { return r; }
+    r = test_expanded_tokens(); if (r != 0) { return r; }
 
     // every test passed. g_pass is the total number of individual checks that
     // passed (a sanity signal — return it encoded so a regression that passes

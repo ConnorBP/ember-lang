@@ -1,0 +1,14 @@
+// Promoted from reject_struct_param_assign.ember: multi-field struct param assignment
+// must isolate caller and callee locals (pass-by-value).
+// expect: 42
+struct P { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; }
+fn f(x: P, y: P) -> i64 {
+    let z: i64 = 42;
+    x = y;
+    return z;
+}
+fn main() -> i64 {
+    let p: P = P { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
+    let q: P = P { a: 9, b: 9, c: 9, d: 9, e: 9, f: 9, g: 9, h: 9 };
+    return f(q, p);
+}
