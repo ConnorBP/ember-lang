@@ -234,9 +234,12 @@ global pp_y: i64[4] = [0, 0, 0, 0];
 global pp_col: i64[4] = [14, 14, 14, 14];
 global pp_t: i64[4] = [0, 0, 0, 0];
 
-// ---- audio jingle state ----
+// ---- audio jingle & dynamic music state ----
 global g_sfx_i: i64 = -1;
 global g_sfx_t: i64 = 0;
+global g_mu_sec: i64 = -1;
+global g_mu_tps: i64 = -1;
+global g_mu_arp: i64 = -1;
 
 // ---- integer helpers ----
 fn iabs(v: i64) -> i64 { return v < 0 ? -v : v; }

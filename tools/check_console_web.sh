@@ -106,6 +106,10 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
   grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; sub_rc=1; }
   echo "ide_sprite_ui_test: $((SECONDS - t0)) s"
+  t0=$SECONDS
+  node "$ROOT/console/tests/ide_tilemap_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ide_tilemap.log" 2>&1 || { tail -40 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test failed"; sub_rc=1; }
+  grep -q '^ide_tilemap_test: PASS$' "$LOGDIR/ide_tilemap.log" || { tail -20 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test printed no PASS line"; sub_rc=1; }
+  echo "ide_tilemap_test: $((SECONDS - t0)) s"
   # music_kit_test (wasm EH): the pure sections plus the wasm module sections (plan_MUSIC_KIT 5.1, 5.2); time rows print only
   t_music=$SECONDS
   node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_kit.log" 2>&1 || { tail -40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) failed"; sub_rc=1; }

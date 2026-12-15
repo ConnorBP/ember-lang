@@ -157,8 +157,18 @@ fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
     text(suffix);
 }
 
-// ---- twilight sky, moon, stars, clouds and dual parallax mountains ----
+// ---- stage-aware sky, horizon and dual parallax backdrop ----
 fn draw_sky_and_mountains() {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        draw_sky_crater();
+        return;
+    }
+    if (stg == STG_BASALT) {
+        draw_sky_basalt();
+        return;
+    }
+
     cls(NIGHT);
     color(VOID);  rect(0, 0, 160, 14);
     color(DUSK);  rect(0, 56, 160, 28);
@@ -220,31 +230,22 @@ fn draw_sky_and_mountains() {
 fn draw_terrain() {
     let cam_x_px: i64 = g_camx / FP;
     let cam_y_px: i64 = g_camy / FP;
+    let stg: i64 = view_stage();
 
-    for (let mut sx: i64 = 0; sx < 160; sx += 2) {
-        let wx: i64 = (cam_x_px + sx) * FP;
-        let sy: i64 = terrain_y(wx) / FP - cam_y_px;
-        if (sy >= 144) { continue; }
-        let top: i64 = (sy < 0) ? 0 : sy;
+    // Sample every 4px and interpolate the 2px midpoint to halve heightfield cost!
+    let mut prev_sy: i64 = terrain_y_stg(stg, cam_x_px * FP) / FP - cam_y_px;
+    for (let mut sx: i64 = 0; sx < 160; sx += 4) {
+        let wx0: i64 = cam_x_px + sx;
+        let next_sy: i64 = terrain_y_stg(stg, (wx0 + 4) * FP) / FP - cam_y_px;
+        let mid_sy: i64 = (prev_sy + next_sy) / 2;
 
-        color(DUSK);  rect(sx, top, 2, 144 - top);
-        if (sy + 14 > 0) {
-            color(SLATE); rect(sx, sy + 2, 2, 12);
+        if (prev_sy < 144) {
+            draw_terrain_col(stg, sx, prev_sy, (prev_sy < 0) ? 0 : prev_sy, wx0);
         }
-        if (sy >= -2 && sy < 144) {
-            color(TIDE);  rect(sx, sy, 2, 2);
-            color(FROST); rect(sx, sy, 2, 1);
+        if (mid_sy < 144) {
+            draw_terrain_col(stg, sx + 2, mid_sy, (mid_sy < 0) ? 0 : mid_sy, wx0 + 2);
         }
-
-        let hash: i64 = abs_i64((cam_x_px + sx) * 31);
-        if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
-            pset(sx, sy + 7, STEEL);
-            pset(sx + 1, sy + 8, NIGHT);
-        }
-        if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
-            pset(sx, sy + 18, VOID);
-            pset(sx + 1, sy + 18, STEEL);
-        }
+        prev_sy = next_sy;
     }
 
     // Start flag & 50m milestone posts

@@ -57,7 +57,7 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
             sfx_ui();
         }
         if (g_paused) {
@@ -68,6 +68,9 @@ fn tick() {
             }
         } else {
             update_play_tick();
+            if (g_mode == M_PLAY) {
+                music_sync_duel();
+            }
         }
 
         let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;

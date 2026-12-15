@@ -1,0 +1,416 @@
+// ============================================================================
+// constants.ember - Palette, physics/upgrade tables, tile/entity IDs & globals
+// ============================================================================
+
+// ---- EP-16 Palette (92% cool maritime ramp, 8% warm beacons, FLAME warn) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const FLAME: i64 = 10;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- Buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- Screen & Tilemap Geometry (32x24 @ 10px = 320x240px) ----
+const SCR_W: i64 = 160;
+const SCR_H: i64 = 144;
+const HUD_H: i64 = 14;
+const VIEW_H: i64 = 130;
+const TILE_SZ: i64 = 10;
+const MAP_W: i64 = 32;
+const MAP_H: i64 = 24;
+const MAP_N: i64 = 768;
+const WORLD_W: i64 = 320;
+const WORLD_H: i64 = 240;
+const FP: i64 = 16;
+
+// ---- Game Modes ----
+const MODE_TITLE: i64 = 0;
+const MODE_HARBOUR: i64 = 1;
+const MODE_DIVE: i64 = 2;
+const MODE_SUMMARY: i64 = 3;
+const MODE_VICTORY: i64 = 4;
+
+// ---- Harbour Tabs ----
+const TAB_DIVE: i64 = 0;
+const TAB_DRYDOCK: i64 = 1;
+const TAB_RELICS: i64 = 2;
+
+// ---- Tile IDs (0..15) ----
+const T_WATER: i64 = 0;
+const T_ROCK: i64 = 1;
+const T_KELP: i64 = 2;
+const T_MASONRY: i64 = 3;
+const T_CRYSTAL: i64 = 4;
+const T_GATE: i64 = 5;
+const T_CRACKED: i64 = 6;
+const T_CURR_R: i64 = 7;
+const T_CURR_L: i64 = 8;
+const T_CURR_U: i64 = 9;
+const T_CURR_D: i64 = 10;
+const T_O2_DOME: i64 = 11;
+const T_PYLON: i64 = 12;
+const T_BELL: i64 = 13;
+const T_PORTAL_UP: i64 = 14;
+const T_PORTAL_DN: i64 = 15;
+
+// ---- Save Slots (0..8) ----
+const SAV_BEST_SCORE: i64 = 0;
+const SAV_MAGIC: i64 = 1;
+const SAV_PEARLS: i64 = 2;
+const SAV_UPGRADES: i64 = 3;
+const SAV_RELIC_MASK: i64 = 4;
+const SAV_ZONE_UNLOCK: i64 = 5;
+const SAV_BEST_DEPTH: i64 = 6;
+const SAV_DIVES: i64 = 7;
+const SAV_GATE_MASK: i64 = 8;
+const SAVE_MAGIC_VAL: i64 = 1414095921;
+
+// ---- Sprite Slots (0..39) ----
+const SPR_SUB_IDLE: i64 = 0;
+const SPR_SUB_THRUST: i64 = 1;
+const SPR_SUB_HIT: i64 = 2;
+const SPR_LIGHTHOUSE: i64 = 3;
+const SPR_CRANE: i64 = 4;
+const SPR_EEL_A: i64 = 5;
+const SPR_EEL_B: i64 = 6;
+const SPR_ANGLER: i64 = 7;
+const SPR_JELLY_A: i64 = 8;
+const SPR_JELLY_B: i64 = 9;
+const SPR_NAUTILUS: i64 = 10;
+const SPR_PEARL: i64 = 11;
+const SPR_TILE_ROCK: i64 = 12;
+const SPR_TILE_KELP: i64 = 13;
+const SPR_TILE_MASONRY: i64 = 14;
+const SPR_TILE_CRYSTAL: i64 = 15;
+const SPR_TILE_GATE: i64 = 16;
+const SPR_TILE_CRACKED: i64 = 17;
+const SPR_TILE_CURR_H: i64 = 18;
+const SPR_TILE_CURR_V: i64 = 19;
+const SPR_TILE_O2: i64 = 20;
+const SPR_TILE_PYLON: i64 = 21;
+const SPR_TILE_BELL: i64 = 22;
+const SPR_TILE_PORTAL_U: i64 = 23;
+const SPR_TILE_PORTAL_D: i64 = 24;
+const SPR_RELIC: i64 = 25;
+const SPR_BOSS_HEAD: i64 = 26;
+const SPR_BOSS_SEG: i64 = 27;
+const SPR_BOSS_NODE: i64 = 28;
+const SPR_HUD_HULL: i64 = 29;
+const SPR_HUD_PEARL: i64 = 30;
+const SPR_HUD_RELIC: i64 = 31;
+
+// ---- Entity Limits & Kinds ----
+const MAX_CREATURES: i64 = 8;
+const MAX_PICKUPS: i64 = 16;
+const MAX_PARTS: i64 = 20;
+const MAX_PYLONS: i64 = 4;
+const BOSS_SEGS: i64 = 7;
+const MAX_ORBS: i64 = 4;
+
+const CR_NONE: i64 = 0;
+const CR_EEL: i64 = 1;
+const CR_ANGLER: i64 = 2;
+const CR_JELLY: i64 = 3;
+const CR_NAUTILUS: i64 = 4;
+
+const PK_NONE: i64 = 0;
+const PK_PEARL: i64 = 1;
+const PK_RELIC: i64 = 2;
+
+// ---- Upgrade Tables (index 0..3 -> level 1..4) ----
+const HULL_MAX_HP: i64[4] = [4, 6, 8, 10];
+const HULL_SAFE_M: i64[4] = [220, 450, 760, 1100];
+const O2_MAX_VAL: i64[4] = [100, 145, 195, 250];
+const THRUST_MAX_V: i64[4] = [20, 24, 28, 33];
+const GRAPPLE_LEN: i64[4] = [36, 46, 56, 68];
+const SONAR_RAD: i64[4] = [66, 84, 104, 128];
+const SONAR_CD_TBL: i64[4] = [56, 46, 38, 30];
+const UPG_COST: i64[4] = [25, 60, 120, 0];
+
+// ---- Zone Tables (0..3) ----
+const ZONE_BACKLIGHT: i64[4] = [82, 62, 42, 26];
+const ZONE_DEPTH_MIN: i64[4] = [20, 150, 350, 650];
+const ZONE_DEPTH_SPAN: i64[4] = [130, 200, 300, 350];
+
+// ---- Core Lifecycle & Persistence Globals ----
+global g_tick: i64 = 0;
+global g_mode: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_paused: bool = false;
+global g_pause_cur: i64 = 0;
+global g_minimap: bool = false;
+global g_shake: i64 = 0;
+global g_toast_id: i64 = 0;
+global g_toast_t: i64 = 0;
+
+// ---- Persistent Career State ----
+global g_best_score: i64 = 0;
+global g_pearls: i64 = 0;
+global g_lv_hull: i64 = 1;
+global g_lv_o2: i64 = 1;
+global g_lv_thrust: i64 = 1;
+global g_lv_sonar: i64 = 1;
+global g_relic_mask: i64 = 0;
+global g_zone_unlock: i64 = 1;
+global g_best_depth: i64 = 0;
+global g_dives: i64 = 0;
+global g_gate_mask: i64 = 0;
+
+// ---- Harbour UI State ----
+global g_harb_tab: i64 = 0;
+global g_harb_cur: i64 = 0;
+global g_drop_zone: i64 = 0;
+
+// ---- Active Dive State ----
+global g_zone: i64 = 0;
+global g_dive_pearls: i64 = 0;
+global g_dive_relics: i64 = 0;
+global g_dive_score: i64 = 0;
+global g_dive_max_m: i64 = 0;
+global g_dive_extracted: bool = false;
+global g_zone_fade: i64 = 0;
+
+// ---- Camera & Active Tilemap Buffers ----
+global g_cam_x: i64 = 0;
+global g_cam_y: i64 = 0;
+global g_map: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+global g_ping_tile: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+global g_explored: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- Player Bathysphere State ----
+global p_x: i64 = 0;
+global p_y: i64 = 0;
+global p_vx: i64 = 0;
+global p_vy: i64 = 0;
+global p_face: i64 = 1;
+global p_aim_x: i64 = 1;
+global p_aim_y: i64 = 0;
+global p_hp: i64 = 4;
+global p_max_hp: i64 = 4;
+global p_o2: i64 = 1000;
+global p_max_o2: i64 = 1000;
+global p_invuln: i64 = 0;
+global p_crush_t: i64 = 0;
+global p_depth_m: i64 = 20;
+global p_in_curr: i64 = 0;
+global p_bell_hold: i64 = 0;
+global p_portal_cd: i64 = 0;
+
+// ---- Grapple / Lance State ----
+global g_grap_st: i64 = 0;
+global g_grap_x: i64 = 0;
+global g_grap_y: i64 = 0;
+global g_grap_dx: i64 = 0;
+global g_grap_dy: i64 = 0;
+global g_grap_d: i64 = 0;
+global g_grap_max: i64 = 36;
+global g_grap_pick: i64 = -1;
+
+// ---- Acoustic Sonar Ping State ----
+global g_sonar_on: bool = false;
+global g_sonar_x: i64 = 0;
+global g_sonar_y: i64 = 0;
+global g_sonar_r: i64 = 0;
+global g_sonar_max: i64 = 66;
+global g_sonar_cd: i64 = 0;
+global g_ping_decay_t: i64 = 0;
+global g_relic_dir_x: i64 = 0;
+global g_relic_dir_y: i64 = 0;
+global g_relic_dir_t: i64 = 0;
+
+// ---- Resonance Pylons ----
+global g_pylon_n: i64 = 0;
+global g_pylon_lit: i64 = 0;
+global g_pylon_tx: i64[4] = [0, 0, 0, 0];
+global g_pylon_ty: i64[4] = [0, 0, 0, 0];
+global g_pylon_on: i64[4] = [0, 0, 0, 0];
+
+// ---- Creatures (max 8) ----
+global g_cr_n: i64 = 0;
+global cr_kind: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_x: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_y: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hx: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hy: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_vx: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_vy: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hp: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_stun: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_glow: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_phase: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- Pickups (max 16: pearls + 4 relics per zone) ----
+global g_pk_n: i64 = 0;
+global pk_kind: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_x: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_y: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_id: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_glow: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- Particles (max 20) ----
+global pt_x: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_y: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vx: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vy: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_col: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_life: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_pt_next: i64 = 0;
+
+// ---- Pelagic Warden Leviathan Boss (Zone 3) ----
+global g_boss_state: i64 = 0;
+global g_boss_hp: i64 = 3;
+global g_boss_t: i64 = 0;
+global g_boss_glow: i64 = 0;
+global g_boss_weak_t: i64 = 0;
+global g_boss_hurt_t: i64 = 0;
+global g_boss_vx: i64 = 0;
+global g_boss_vy: i64 = 0;
+global g_boss_x: i64[7] = [0, 0, 0, 0, 0, 0, 0];
+global g_boss_y: i64[7] = [0, 0, 0, 0, 0, 0, 0];
+global g_orb_x: i64[4] = [0, 0, 0, 0];
+global g_orb_y: i64[4] = [0, 0, 0, 0];
+global g_orb_vx: i64[4] = [0, 0, 0, 0];
+global g_orb_vy: i64[4] = [0, 0, 0, 0];
+global g_orb_life: i64[4] = [0, 0, 0, 0];
+
+// ---- Small Math & Utility Helpers ----
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn iabs(v: i64) -> i64 {
+    return v < 0 ? -v : v;
+}
+
+fn count_bits16(mask: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (((mask >> i) & 1) != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn zone_relic_count(z: i64) -> i64 {
+    let mut n: i64 = 0;
+    let base: i64 = z * 4;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (((g_relic_mask >> (base + i)) & 1) != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn set_toast(id: i64, dur: i64) {
+    g_toast_id = id;
+    g_toast_t = dur;
+}
+
+fn spawn_part(x: i64, y: i64, vx: i64, vy: i64, col: i64, life: i64) {
+    let px: i64[] = pt_x[..];
+    let py: i64[] = pt_y[..];
+    let pvx: i64[] = pt_vx[..];
+    let pvy: i64[] = pt_vy[..];
+    let pc: i64[] = pt_col[..];
+    let pl: i64[] = pt_life[..];
+    let idx: i64 = g_pt_next;
+    g_pt_next = (g_pt_next + 1) % MAX_PARTS;
+    px[idx] = x * FP;
+    py[idx] = y * FP;
+    pvx[idx] = vx;
+    pvy[idx] = vy;
+    pc[idx] = col;
+    pl[idx] = life;
+}

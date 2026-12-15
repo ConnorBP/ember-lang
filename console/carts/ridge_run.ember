@@ -132,12 +132,31 @@ const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
 const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
 
 // ---- garage shop tabs & cosmetic counts ----
-const TAB_TUNE: i64 = 0;
-const TAB_PAINT: i64 = 1;
-const TAB_HATS: i64 = 2;
-const TAB_STYLE: i64 = 3;
-const TAB_GEAR: i64 = 4;
-const NUM_TABS: i64 = 5;
+const TAB_STAGE: i64 = 0;
+const TAB_TUNE: i64 = 1;
+const TAB_PAINT: i64 = 2;
+const TAB_HATS: i64 = 3;
+const TAB_STYLE: i64 = 4;
+const TAB_GEAR: i64 = 5;
+const NUM_TABS: i64 = 6;
+
+// ---- multi-stage definitions (Alpine Ridge, Low-Grav Crater, Basalt Bridge) ----
+const STG_ALPINE: i64 = 0;
+const STG_CRATER: i64 = 1;
+const STG_BASALT: i64 = 2;
+const NUM_STAGES: i64 = 3;
+
+const STAGE_PRICE: i64[3]     = [0, 600, 1800];
+const STAGE_MULT: i64[3]      = [1, 2, 3];
+const STAGE_GRAV: i64[3]      = [40, 22, 46];
+const STAGE_GRIP: i64[3]      = [100, 88, 118];
+const STAGE_TOP_ADD: i64[3]   = [0, 60, 160];
+const STAGE_DRIVE_PCT: i64[3] = [100, 96, 115];
+const STAGE_AIR_ADD: i64[3]   = [0, 2, 1];
+const STAGE_PART_GRAV: i64[3] = [28, 14, 32];
+const STAGE_C0: i64[3]        = [FROST, TIDE, BLAZE];
+const STAGE_C1: i64[3]        = [TIDE, STEEL, FLAME];
+const STAGE_C2: i64[3]        = [SLATE, NIGHT, CINDER];
 
 const NUM_PAINTS: i64 = 8;
 const NUM_HATS: i64 = 8;
@@ -183,6 +202,11 @@ const SAV_STYLE_EQ: i64 = 14;
 const SAV_KIT_OWN: i64 = 15;
 const SAV_KIT_EQ: i64 = 16;
 const SAV_RUN_GEAR: i64 = 17;
+const SAV_STAGE_OWN: i64 = 18;
+const SAV_STAGE_SEL: i64 = 19;
+const SAV_BEST_M_S0: i64 = 20;
+const SAV_BEST_M_S1: i64 = 21;
+const SAV_BEST_M_S2: i64 = 22;
 
 // ---- game modes & game-over reasons ----
 const M_TITLE: i64 = 0;
@@ -235,12 +259,20 @@ global g_kit_own: i64 = 1;
 global g_kit_eq: i64 = 0;
 global g_run_gear: i64 = 0;
 
-global g_garage_tab: i64 = 0;
+global g_garage_tab: i64 = 1;
 global g_garage_sel: i64 = 0;
 global g_garage_scroll: i64 = 0;
 global g_garage_from: i64 = 0;
 global g_garage_err: i64 = 0;
 global g_garage_flash: i64 = 0;
+
+// ---- multi-stage selection & unlock progression ----
+global g_stage: i64 = 0;
+global g_title_stage: i64 = 0;
+global g_stage_own: i64 = 1;
+global g_stage_best: i64[3] = [0, 0, 0];
+global g_title_err: i64 = 0;
+global g_title_unlock_t: i64 = 0;
 
 // ---- vehicle rigid-body state ----
 global g_cx: i64 = 0;          // chassis center of mass x (FP)
@@ -322,11 +354,17 @@ global g_pwr_seq: i64 = 0;
 global g_pk_i: i64 = 0;
 global g_pt_i: i64 = 0;
 
-// ---- audio sequencer / jingle state ----
+// ---- audio sequencer / jingle / dynamic music state ----
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
 global g_eng_cd: i64 = 0;
 global g_low_fuel_cd: i64 = 0;
+global g_mus_sec: i64 = -1;
+global g_mus_arp: i64 = -1;
+global g_mus_drm: i64 = -1;
+global g_mus_tps: i64 = 0;
+global g_mus_tps_cd: i64 = 0;
+global g_mus_title_stg: i64 = -1;
 
 // ---- entity pools ----
 global pk: Pickup[28] = [
@@ -807,6 +845,347 @@ fn emit_styled_exhaust(ca_end: i64, sa_end: i64, gas: bool, overdrive: bool) {
     }
 }
 // --- end import: cosmetics.ember ---
+// --- begin import: stages.ember ---
+// RIDGE RUN - multi-stage definitions, physics modifiers, stage-specific
+// terrain profiles, and rich atmospheric sky/horizon/terrain renderers.
+
+fn stage_owned(idx: i64) -> bool {
+    return idx == 0 || has_bit(g_stage_own, idx);
+}
+
+// Active stage being rendered/simulated (Title previews g_title_stage live!).
+fn view_stage() -> i64 {
+    if (g_mode == M_TITLE) {
+        return clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    }
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STAGE) {
+        return clamp_i64(g_garage_sel, 0, NUM_STAGES - 1);
+    }
+    return clamp_i64(g_stage, 0, NUM_STAGES - 1);
+}
+
+fn cur_stage_grav() -> i64      { return STAGE_GRAV[view_stage()]; }
+fn cur_stage_grip_pct() -> i64  { return STAGE_GRIP[view_stage()]; }
+fn cur_stage_top_add() -> i64   { return STAGE_TOP_ADD[view_stage()]; }
+fn cur_stage_drive_pct() -> i64 { return STAGE_DRIVE_PCT[view_stage()]; }
+fn cur_stage_air_add() -> i64   { return STAGE_AIR_ADD[view_stage()]; }
+fn cur_stage_part_grav() -> i64 { return STAGE_PART_GRAV[view_stage()]; }
+fn cur_stage_mult() -> i64      { return STAGE_MULT[clamp_i64(g_stage, 0, NUM_STAGES - 1)]; }
+
+fn stage_best_m(idx: i64) -> i64 {
+    return g_stage_best[clamp_i64(idx, 0, NUM_STAGES - 1)];
+}
+
+fn stage_gravel_col(spinning: bool) -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        return spinning ? TIDE : MIST;
+    }
+    if (stg == STG_BASALT) {
+        return spinning ? BLAZE : FLAME;
+    }
+    return spinning ? AMBER : STEEL;
+}
+
+fn stage_land_dust_col() -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) { return MIST; }
+    if (stg == STG_BASALT) { return BLAZE; }
+    return FOG;
+}
+
+// ---- stage labels & taglines ----
+fn draw_stage_name(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE RIDGE"); }
+    else if (idx == STG_CRATER) { text("LOW-GRAV CRATER"); }
+    else { text("BASALT BRIDGE"); }
+}
+
+fn draw_stage_short(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE"); }
+    else if (idx == STG_CRATER) { text("CRATER"); }
+    else { text("BASALT"); }
+}
+
+fn draw_stage_desc(idx: i64) {
+    if (idx == STG_ALPINE) { text("BALANCED CLIMB"); }
+    else if (idx == STG_CRATER) { text("LUNAR HANG-TIME"); }
+    else { text("VOLCANIC SPEED"); }
+}
+
+fn draw_stage_stats(idx: i64) {
+    if (idx == STG_ALPINE) { text("1X COINS  STD GRV"); }
+    else if (idx == STG_CRATER) { text("2X COINS  LOW GRV"); }
+    else { text("3X COINS  HI GRIP"); }
+}
+
+// ---- stage-specific procedural terrain heightfield (returns FP y <= 0 = higher) ----
+fn stage_terrain_y(stg: i64, wx: i64, diff: i64) -> i64 {
+    if (stg == STG_CRATER) {
+        // Low-Grav Crater: wide sweeping lunar basins + smooth high-launch crater lips.
+        let ph1: i64 = (wx * 4) / 1024 + 60;
+        let ph2: i64 = (wx * 7) / 1024 + 310;
+        let ph3: i64 = (wx * 2) / 1024 + 520;
+        let ph4: i64 = (wx * 11) / 1024 + 140;
+
+        let a1: i64 = 13 + (diff * 22) / 1024;
+        let a2: i64 = 6 + (diff * 12) / 1024;
+        let a3: i64 = 16 + (diff * 24) / 1024;
+        let a4: i64 = (diff * 5) / 1024;
+
+        // Crater rim shaping: accentuate peaks with gentle cosine lip
+        let s1: i64 = sin_fp(ph1);
+        let bowl: i64 = (s1 * s1) / 1024;
+        let rim: i64 = ((diff * 8) / 1024 + 5) * (bowl - 512) / 512;
+        return -(a1 * s1 + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4) + rim * 1024);
+    }
+
+    if (stg == STG_BASALT) {
+        // Basalt Bridge: steeper jagged volcanic ridges & exhilarating canyon drops.
+        let ph1: i64 = (wx * 6) / 1024 + 110;
+        let ph2: i64 = (wx * 11) / 1024 + 270;
+        let ph3: i64 = (wx * 3) / 1024 + 410;
+        let ph4: i64 = (wx * 17) / 1024 + 55;
+
+        let a1: i64 = 13 + (diff * 23) / 1024;
+        let a2: i64 = 7 + (diff * 13) / 1024;
+        let a3: i64 = 15 + (diff * 28) / 1024;
+        let a4: i64 = 2 + (diff * 7) / 1024;
+
+        return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    }
+
+    // Stage 0: Alpine Ridge (classic 4-harmonic rolling mountain profile)
+    let ph1: i64 = (wx * 5) / 1024;
+    let ph2: i64 = (wx * 9) / 1024 + 170;
+    let ph3: i64 = (wx * 2) / 1024 + 380;
+    let ph4: i64 = (wx * 14) / 1024 + 90;
+
+    let a1: i64 = 11 + (diff * 19) / 1024;
+    let a2: i64 = 5 + (diff * 11) / 1024;
+    let a3: i64 = 14 + (diff * 26) / 1024;
+    let a4: i64 = (diff * 6) / 1024;
+
+    return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+}
+
+// ---- Stage 2: Low-Grav Crater backdrop ----
+fn draw_sky_crater() {
+    cls(VOID);
+    color(NIGHT); rect(0, 68, 160, 28);
+    color(DUSK);  rect(0, 96, 160, 48);
+
+    // Subtle cosmic tide horizon band
+    color(TIDE);  rect(0, 72, 160, 1);
+
+    // Dense twinkling starfield across deep space sky
+    let sx_off: i64 = (g_camx / (FP * 20)) % 160;
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        let mut sx: i64 = (i * 23 + 7 - sx_off) % 160;
+        if (sx < 0) { sx += 160; }
+        let sy: i64 = 15 + (i * 19) % 52;
+        let tw: i64 = (g_t / 10 + i * 5) % 9;
+        let c: i64 = (tw == 0) ? SPARK : ((i % 4 == 0) ? TIDE : ((i % 2 == 0) ? FROST : MIST));
+        pset(sx, sy, c);
+    }
+
+    // Ringed gas planet / Earthrise in upper-right sky
+    color(DUSK);  circ(128, 34, 11);
+    color(TIDE);  circ(126, 33, 9);
+    color(FROST); circ(123, 30, 4);
+    color(VOID);  circ(132, 35, 9);
+    color(MIST);  line(113, 38, 143, 29);
+    color(SPARK); line(115, 39, 141, 30);
+
+    // Far obsidian crater ring walls
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 4 + 40) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 9 + 180) * 6) / FP;
+        let top: i64 = 72 - h1 - h2;
+        color(NIGHT); rect(x, top, 8, 144 - top);
+        color(TIDE);  rect(x, top, 8, 1);
+    }
+
+    // Mid lunar ridge silhouettes
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 130) * 10) / FP;
+        let h2: i64 = (sin_fp(wx * 15 + 20) * 5) / FP;
+        let top: i64 = 88 - h1 - h2;
+        color(DUSK);  rect(x, top, 6, 144 - top);
+        color(STEEL); rect(x, top, 6, 1);
+    }
+}
+
+// ---- Stage 3: Basalt Bridge volcanic canyon backdrop ----
+fn draw_sky_basalt() {
+    cls(VOID);
+    color(CINDER); rect(0, 44, 160, 30);
+    color(EMBER);  rect(0, 74, 160, 10);
+    color(FLAME);  rect(0, 84, 160, 10);
+    color(CINDER); rect(0, 94, 160, 30);
+
+    // Volcanic ash clouds illuminated from beneath
+    let cl_off: i64 = ((g_camx / (FP * 9)) + g_t / 5) % 80;
+    for (let mut i: i64 = -1; i < 3; i += 1) {
+        let cx: i64 = i * 80 - cl_off;
+        color(NIGHT);  rect(cx + 6, 32, 32, 5);
+        color(CINDER); rect(cx + 12, 36, 22, 2);
+        color(NIGHT);  rect(cx + 48, 25, 24, 4);
+    }
+
+    // Rising glowing ember sparks drifting upward across canyon sky
+    let ex_off: i64 = (g_camx / (FP * 8)) % 160;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let mut ex: i64 = (i * 31 + 9 - ex_off + (g_t / 4) * ((i % 2 == 0) ? 1 : -1)) % 160;
+        if (ex < 0) { ex += 160; }
+        let mut ey: i64 = (108 - ((g_t + i * 13) % 92));
+        if (ey < 16) { ey += 92; }
+        let c: i64 = ((g_t / 5 + i) % 3 == 0) ? GLOW : ((i % 2 == 0) ? BLAZE : FLAME);
+        pset(ex, ey, c);
+    }
+
+    // Far jagged caldera peaks
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 30) * 16) / FP;
+        let h2: i64 = (sin_fp(wx * 14 + 210) * 9) / FP;
+        let top: i64 = 66 - h1 - h2;
+        color(CINDER); rect(x, top, 8, 144 - top);
+        color(EMBER);  rect(x, top, 8, 2);
+    }
+
+    // Mid basalt canyon spires with fiery rim light
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 8 + 70) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 19 + 44) * 6) / FP;
+        let top: i64 = 82 - h1 - h2;
+        color(NIGHT);  rect(x, top, 6, 144 - top);
+        color(FLAME);  rect(x, top, 6, 1);
+    }
+
+    // Pulsing molten magma chasm glow along lower canyon floor (non-overlapping bands)
+    let pulse: i64 = (sin_fp((g_t * 14) % ANG_FULL) * 2) / FP;
+    let lava_y: i64 = 128 + pulse;
+    color(EMBER); rect(0, lava_y - 4, 160, 4);
+    color(FLAME); rect(0, lava_y, 160, 5);
+    color(BLAZE); rect(0, lava_y + 5, 160, 5);
+    if (lava_y + 10 < 144) {
+        color(AMBER); rect(0, lava_y + 10, 160, 144 - (lava_y + 10));
+    }
+}
+
+// ---- Stage-styled foreground terrain column renderer ----
+fn draw_terrain_col(stg: i64, sx: i64, sy: i64, top: i64, wx_px: i64) {
+    let hash: i64 = abs_i64(wx_px * 31);
+    if (stg == STG_CRATER) {
+        // Obsidian lunar regolith with bright frost/tide rim & crater pebbles
+        color(VOID);  rect(sx, top, 2, 144 - top);
+        if (sy + 14 > 0) {
+            color(NIGHT); rect(sx, sy + 2, 2, 14);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(STEEL); rect(sx, sy, 2, 2);
+            color(MIST);  rect(sx, sy, 2, 1);
+        }
+        if (hash % 17 == 0 && sy + 6 < 143 && sy + 6 >= 0) {
+            pset(sx, sy + 6, TIDE);
+            pset(sx + 1, sy + 7, DUSK);
+        }
+        if (hash % 23 == 0 && sy + 16 < 143 && sy + 16 >= 0) {
+            pset(sx, sy + 16, STEEL);
+            pset(sx + 1, sy + 16, NIGHT);
+        }
+        return;
+    }
+
+    if (stg == STG_BASALT) {
+        // Volcanic basalt bridge deck with pillars descending into pulsing magma chasm!
+        let is_pier: bool = (abs_i64(wx_px) % 36) < 6;
+        let deck_h: i64 = is_pier ? 144 : (22 + (hash % 8));
+        let bot: i64 = min_i64(144, sy + deck_h);
+        if (bot > top) {
+            color(VOID); rect(sx, top, 2, bot - top);
+        }
+        if (sy + 12 > 0) {
+            color(CINDER); rect(sx, sy + 2, 2, 10);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(EMBER); rect(sx, sy, 2, 2);
+            color(((wx_px / 6 + g_t / 8) % 3 == 0) ? AMBER : BLAZE);
+            rect(sx, sy, 2, 1);
+        }
+        if (hash % 13 == 0 && sy + 8 < 143 && sy + 8 >= 0) {
+            let glow_c: i64 = ((g_t / 6 + wx_px) % 2 == 0) ? BLAZE : FLAME;
+            pset(sx, sy + 8, glow_c);
+            pset(sx + 1, sy + 9, EMBER);
+        }
+        if (!is_pier && bot < 144 && bot > 0) {
+            // Molten under-glow along bridge arch bottom
+            color(EMBER); rect(sx, bot, 2, 2);
+            if (hash % 7 == 0 && bot + 2 < 144) {
+                pset(sx, bot + 2, FLAME);
+            }
+        }
+        return;
+    }
+
+    // Stage 0: Alpine Ridge (classic snowcap + slate/dusk strata)
+    color(DUSK);  rect(sx, top, 2, 144 - top);
+    if (sy + 14 > 0) {
+        color(SLATE); rect(sx, sy + 2, 2, 12);
+    }
+    if (sy >= -2 && sy < 144) {
+        color(TIDE);  rect(sx, sy, 2, 2);
+        color(FROST); rect(sx, sy, 2, 1);
+    }
+    if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
+        pset(sx, sy + 7, STEEL);
+        pset(sx + 1, sy + 8, NIGHT);
+    }
+    if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
+        pset(sx, sy + 18, VOID);
+        pset(sx + 1, sy + 18, STEEL);
+    }
+}
+
+// ---- Mini stage diorama inside the Garage showcase bay when TAB_STAGE is active ----
+fn draw_stage_bay_preview(stg: i64) {
+    // Mini sky & horizon inside left side of bay (x=6..69, y=27..61)
+    if (stg == STG_CRATER) {
+        color(VOID);  rect(6, 27, 63, 28);
+        color(TIDE);  circ(58, 34, 4);
+        color(VOID);  circ(60, 35, 4);
+        pset(14, 31, SPARK); pset(28, 34, TIDE); pset(44, 30, FROST); pset(20, 39, MIST);
+        color(NIGHT); rect(6, 48, 63, 13);
+        color(MIST);  rect(6, 54, 63, 1);
+        color(STEEL); rect(6, 55, 63, 6);
+    } else if (stg == STG_BASALT) {
+        color(VOID);   rect(6, 27, 63, 14);
+        color(CINDER); rect(6, 41, 63, 14);
+        color(FLAME);  rect(6, 57, 63, 4);
+        color(AMBER);  rect(6, 59, 63, 2);
+        color(NIGHT);  rect(6, 52, 63, 5);
+        color(BLAZE);  rect(6, 52, 63, 1);
+        pset(16, 36 - ((g_t / 4) % 8), GLOW);
+        pset(52, 42 - ((g_t / 3) % 10), BLAZE);
+    } else {
+        color(NIGHT); rect(6, 27, 63, 18);
+        color(DUSK);  rect(6, 45, 63, 10);
+        color(GLOW);  circ(58, 33, 3);
+        color(NIGHT); circ(60, 32, 3);
+        color(FROST); rect(6, 54, 63, 1);
+        color(TIDE);  rect(6, 55, 63, 1);
+        color(SLATE); rect(6, 56, 63, 5);
+    }
+}
+// --- end import: stages.ember ---
 // --- begin import: garage.ember ---
 // RIDGE RUN - persistent progression (slots 0..17), 6x8 upgrade stat tables,
 // and tabbed Garage / Cosmetics / Pre-Run Gear Shop UI.
@@ -841,6 +1220,14 @@ fn load_progress() {
     if (!kit_owned(g_kit_eq)) { g_kit_eq = 0; }
 
     g_run_gear = load(SAV_RUN_GEAR) & 7;
+
+    g_stage_own = (load(SAV_STAGE_OWN) & 7) | 1;
+    g_stage = clamp_i64(load(SAV_STAGE_SEL), 0, NUM_STAGES - 1);
+    if (!stage_owned(g_stage)) { g_stage = STG_ALPINE; }
+    g_stage_best[0] = max_i64(0, load(SAV_BEST_M_S0));
+    if (g_stage_best[0] == 0 && g_best_m > 0) { g_stage_best[0] = g_best_m; }
+    g_stage_best[1] = max_i64(0, load(SAV_BEST_M_S1));
+    g_stage_best[2] = max_i64(0, load(SAV_BEST_M_S2));
 }
 
 fn save_progress() {
@@ -862,6 +1249,11 @@ fn save_progress() {
     save(SAV_KIT_OWN, g_kit_own);
     save(SAV_KIT_EQ, g_kit_eq);
     save(SAV_RUN_GEAR, g_run_gear);
+    save(SAV_STAGE_OWN, g_stage_own);
+    save(SAV_STAGE_SEL, g_stage);
+    save(SAV_BEST_M_S0, g_stage_best[0]);
+    save(SAV_BEST_M_S1, g_stage_best[1]);
+    save(SAV_BEST_M_S2, g_stage_best[2]);
 }
 
 fn add_bank_coins(n: i64) {
@@ -890,16 +1282,25 @@ fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MA
 fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_air_torque() -> i64  { return GYRO_TORQ_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_flip_coins() -> i64  { return GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_air_coins() -> i64   { return GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_flip_coins() -> i64 {
+    let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    let bonus: i64 = (g_stage == STG_CRATER) ? 2 : 0;
+    return (base + bonus) * cur_stage_mult();
+}
+fn cur_air_coins() -> i64 {
+    let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    let bonus: i64 = (g_stage == STG_CRATER) ? 1 : 0;
+    return (base + bonus) * cur_stage_mult();
+}
 fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
 
-// Distance milestone coin bonus scales up past 200m / 500m / 1000m to reward deep climbs!
+// Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
 fn cur_mile_coins(meters: i64) -> i64 {
-    if (meters >= 1000) { return 30; }
-    if (meters >= 500) { return 18; }
-    if (meters >= 200) { return 10; }
-    return 5;
+    let mut base: i64 = 5;
+    if (meters >= 1000) { base = 30; }
+    else if (meters >= 500) { base = 18; }
+    else if (meters >= 200) { base = 10; }
+    return base * cur_stage_mult();
 }
 
 // ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
@@ -919,6 +1320,7 @@ fn upg_cost(idx: i64) -> i64 {
 }
 
 fn tab_item_count(tab: i64) -> i64 {
+    if (tab == TAB_STAGE) { return NUM_STAGES; }
     if (tab == TAB_TUNE) { return NUM_UPGS; }
     if (tab == TAB_PAINT) { return NUM_PAINTS; }
     if (tab == TAB_HATS) { return NUM_HATS; }
@@ -964,6 +1366,26 @@ fn garage_deny_fx() {
 
 fn activate_garage_item() {
     let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        if (stage_owned(idx)) {
+            g_stage = idx;
+            g_title_stage = idx;
+            garage_confirm_fx(false);
+            return;
+        }
+        let scost: i64 = STAGE_PRICE[idx];
+        if (g_bank < scost) { garage_deny_fx(); return; }
+        g_bank -= scost;
+        g_stage_own |= (1 << idx);
+        g_stage = idx;
+        g_title_stage = idx;
+        save_progress();
+        g_garage_flash = 28;
+        g_bob_vx = -960;
+        g_bob_vy = -1200;
+        sfx_stage_unlock();
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
@@ -1052,6 +1474,7 @@ fn tick_garage() {
         launch_play_run();
     } else if (btnp(BTN_B)) {
         sfx_ui_move();
+        g_title_stage = g_stage;
         if (g_garage_from == M_OVER) { g_mode = M_OVER; g_t = 30; }
         else { reset_run(false); g_mode = M_TITLE; g_t = 0; }
         music_for_mode();
@@ -1107,6 +1530,18 @@ fn draw_shop_row(idx: i64, y: i64) {
     let sel: bool = (g_garage_sel == idx);
     draw_row_frame(y, sel);
 
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); rect(13, y + 4, 3, 6);
+        color(STAGE_C1[idx]); rect(16, y + 4, 4, 6);
+        color(STAGE_C2[idx]); rect(20, y + 4, 3, 6);
+        color(STEEL); rectb(12, y + 3, 12, 8);
+        color(sel ? FROST : MIST); cursor(27, y + 4); draw_stage_name(idx);
+        let mult: i64 = STAGE_MULT[idx];
+        color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : FOG));
+        cursor(106, y + 4); num(mult); text("X");
+        draw_cos_status(g_stage == idx, stage_owned(idx), STAGE_PRICE[idx], y + 4, sel);
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
@@ -1166,6 +1601,24 @@ fn draw_cos_bay_hint(is_eq: bool, is_own: bool, buy_tag: u8[]) {
 
 fn draw_bay_details() {
     let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); cursor(73, 29); draw_stage_name(idx);
+        color(MIST); cursor(73, 38); draw_stage_stats(idx);
+        if (stage_owned(idx)) {
+            let sbm: i64 = stage_best_m(idx);
+            color((g_stage == idx) ? TIDE : GLOW); cursor(73, 47);
+            if (g_stage == idx) {
+                if (sbm > 0) { text("ACTIVE "); num(sbm); text("M"); }
+                else { text("ACTIVE STAGE"); }
+            } else {
+                text("OWNED  A:PICK");
+            }
+        } else {
+            color((g_bank >= STAGE_PRICE[idx]) ? GLOW : AMBER); cursor(73, 47);
+            text("LOCKED A:UNLOCK");
+        }
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         color(FROST); cursor(73, 29);
         draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(MAX_UPG_LV);
@@ -1228,17 +1681,22 @@ fn draw_garage() {
     spr(S_HUD_COIN, 149 - bw, 3, 0);
     color(GLOW); cursor(156 - bw, 3); num(g_bank);
 
-    // 5-Tab bar (y = 13..23)
-    draw_tab_pill(TAB_TUNE,  2,   30, "TUNE");
-    draw_tab_pill(TAB_PAINT, 33,  31, "PAINT");
-    draw_tab_pill(TAB_HATS,  65,  30, "HATS");
-    draw_tab_pill(TAB_STYLE, 96,  31, "STYLE");
-    draw_tab_pill(TAB_GEAR,  128, 30, "GEAR");
+    // 6-Tab bar (y = 13..23)
+    draw_tab_pill(TAB_STAGE, 1,   21, "MAP");
+    draw_tab_pill(TAB_TUNE,  23,  25, "TUNE");
+    draw_tab_pill(TAB_PAINT, 49,  29, "PAINT");
+    draw_tab_pill(TAB_HATS,  79,  25, "HATS");
+    draw_tab_pill(TAB_STYLE, 105, 29, "STYLE");
+    draw_tab_pill(TAB_GEAR,  135, 24, "GEAR");
 
     // Live Workshop Showcase Bay (y = 25..63)
     color(NIGHT); rect(4, 25, 152, 38);
-    color(DUSK);  rect(5, 56, 150, 6);
-    color(STEEL); rect(5, 55, 150, 1);
+    if (g_garage_tab == TAB_STAGE) {
+        draw_stage_bay_preview(clamp_i64(g_garage_sel, 0, NUM_STAGES - 1));
+    } else {
+        color(DUSK);  rect(5, 56, 150, 6);
+        color(STEEL); rect(5, 55, 150, 1);
+    }
     color(STEEL); rectb(4, 25, 152, 38);
     for (let mut i: i64 = 0; i < 4; i += 1) {
         color((g_garage_flash > 0) ? SPARK : GLOW);
@@ -1312,30 +1770,75 @@ fn draw_garage() {
 
 fn draw_title_overlay() {
     textscale(2);
-    center_text("RIDGE RUN", 18, AMBER, CINDER);
+    center_text("RIDGE RUN", 10, AMBER, CINDER);
     textscale(1);
-    center_text("ALPINE PHYSICS HILL CLIMB", 32, MIST, VOID);
+    center_text("MULTI-STAGE HILL CLIMB", 25, MIST, VOID);
 
-    if ((g_t / 20) % 2 == 0) {
-        center_text("A / START: DRIVE", 46, FROST, VOID);
-    }
-    center_text("B / DOWN: GARAGE & SHOP", 55, GLOW, VOID);
+    // Stage Selector Card (L/R to browse Alpine / Crater / Basalt)
+    let stg: i64 = clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    let owned: bool = stage_owned(stg);
+    let cost: i64 = STAGE_PRICE[stg];
+    let mult: i64 = STAGE_MULT[stg];
 
-    // Compact bank & best summary pill
-    if (g_best_m > 0 || g_bank > 0) {
-        color(VOID);  rect(22, 65, 116, 11);
-        color(STEEL); rectb(22, 65, 116, 11);
-        color(MIST);  cursor(27, 68); text("BEST "); num(g_best_m); text("M");
-        let bw: i64 = 5 * digits(g_bank);
-        spr(S_HUD_COIN, 127 - bw, 68, 0);
-        color(AMBER); cursor(134 - bw, 68); num(g_bank);
+    color(VOID); rect(8, 34, 144, 31);
+    let mut bcol: i64 = owned ? AMBER : STEEL;
+    if (g_title_err > 0 && (g_title_err / 3) % 2 == 0) { bcol = FLAME; }
+    else if (g_title_unlock_t > 0 && (g_title_unlock_t / 4) % 2 == 0) { bcol = SPARK; }
+    color(bcol); rectb(8, 34, 144, 31);
+
+    // Row 1: < [swatch] STAGE NAME   2X >
+    let arr_c: i64 = ((g_t / 16) % 2 == 0) ? GLOW : AMBER;
+    color(arr_c); cursor(12, 37); text("<");
+    color(arr_c); cursor(144, 37); text(">");
+    color(STAGE_C0[stg]); rect(20, 37, 3, 5);
+    color(STAGE_C1[stg]); rect(23, 37, 3, 5);
+    color(STAGE_C2[stg]); rect(26, 37, 3, 5);
+    color(STEEL); rectb(19, 36, 11, 7);
+    color(owned ? FROST : MIST); cursor(33, 37); draw_stage_name(stg);
+    let mcol: i64 = (mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST);
+    color(mcol); cursor(129, 37); num(mult); text("X");
+
+    // Row 2: stage physics descriptor + best distance OR unlock cost
+    color(FOG); cursor(20, 46); draw_stage_desc(stg);
+    if (owned) {
+        let sbm: i64 = stage_best_m(stg);
+        if (sbm > 0) {
+            let bw0: i64 = 5 * digits(sbm) + 15;
+            color(MIST); cursor(142 - bw0, 46); text("B:"); num(sbm); text("M");
+        }
+    } else {
+        let cw: i64 = 5 * digits(cost);
+        spr(S_HUD_COIN, 134 - cw, 46, 0);
+        color((g_bank >= cost) ? GLOW : FLAME);
+        cursor(141 - cw, 46); num(cost);
     }
+
+    // Row 3: action prompt (Drive / Unlock / Unlocked celebration)
+    if (g_title_unlock_t > 0) {
+        center_text("STAGE UNLOCKED!", 56, ((g_t / 4) % 2 == 0) ? SPARK : GLOW, -1);
+    } else if (!owned) {
+        if (g_bank >= cost) {
+            center_text("A / START: UNLOCK NOW!", 56, ((g_t / 14) % 2 == 0) ? GLOW : AMBER, -1);
+        } else {
+            center_text("LOCKED - EARN COINS!", 56, (g_title_err > 0) ? FLAME : FOG, -1);
+        }
+    } else if ((g_t / 20) % 2 == 0) {
+        center_text("A / START: DRIVE", 56, FROST, -1);
+    }
+
+    // Compact Garage & Bank bar
+    color(VOID);  rect(8, 67, 144, 11);
+    color(STEEL); rectb(8, 67, 144, 11);
+    color(GLOW);  cursor(13, 70); text("B/DN: GARAGE");
+    let bw: i64 = 5 * digits(g_bank);
+    spr(S_HUD_COIN, 140 - bw, 70, 0);
+    color(AMBER); cursor(147 - bw, 70); num(g_bank);
 
     // Bottom control legend
     color(VOID);  rect(0, 125, 160, 19);
     color(SLATE); rect(0, 125, 160, 1);
-    center_text("R/A:GAS  L/B:BRAKE  UP:NITRO", 128, MIST, -1);
-    center_text("MID-AIR: TILT FOR FLIPS", 136, FOG, -1);
+    center_text("L/R:STAGE  R/A:GAS  UP:NITRO", 128, MIST, -1);
+    center_text("L/B:BRAKE  MID-AIR:FLIP", 136, FOG, -1);
 }
 
 fn draw_pause_overlay() {
@@ -1348,33 +1851,38 @@ fn draw_pause_overlay() {
 }
 
 fn draw_over_overlay() {
-    color(VOID);   rect(14, 22, 132, 98);
-    color(STEEL);  rectb(14, 22, 132, 98);
-    color(CINDER); rect(15, 23, 130, 16);
+    color(VOID);   rect(14, 16, 132, 108);
+    color(STEEL);  rectb(14, 16, 132, 108);
+    color(CINDER); rect(15, 17, 130, 16);
 
     textscale(2);
     if (g_over_why == OVER_FUEL) {
-        center_text("OUT OF FUEL", 26, AMBER, VOID);
+        center_text("OUT OF FUEL", 20, AMBER, VOID);
     } else {
-        center_text("WIPEOUT!", 26, FLAME, VOID);
+        center_text("WIPEOUT!", 20, FLAME, VOID);
     }
     textscale(1);
 
-    center_label_num("DIST  ", g_dist_m, "M", 44, FROST);
-    center_label_num("SCORE ", g_score, "", 52, GLOW);
-    center_label_num("RUN  +", g_coins, " COINS", 60, AMBER);
-    center_label_num("BANK  ", g_bank, " COINS", 68, SPARK);
-    center_label_num("BEST  ", g_best_m, "M", 77, MIST);
+    let mult: i64 = cur_stage_mult();
+    color(STAGE_C0[g_stage]); cursor(22, 36); draw_stage_name(g_stage);
+    color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST));
+    cursor(128, 36); num(mult); text("X");
+
+    center_label_num("DIST  ", g_dist_m, "M", 46, FROST);
+    center_label_num("SCORE ", g_score, "", 54, GLOW);
+    center_label_num("RUN  +", g_coins, " COINS", 62, AMBER);
+    center_label_num("BANK  ", g_bank, " COINS", 70, SPARK);
+    center_label_num("STAGE BEST ", stage_best_m(g_stage), "M", 79, MIST);
 
     if (g_new_best && (g_t / 10) % 2 == 0) {
-        center_text("NEW BEST!", 86, GLOW, -1);
+        center_text("NEW BEST!", 89, GLOW, -1);
     }
 
     if (g_t > 20) {
         if ((g_t / 18) % 2 == 0) {
-            center_text("A / START: RIDE AGAIN", 98, FROST, -1);
+            center_text("A / START: RIDE AGAIN", 101, FROST, -1);
         }
-        center_text("B / DOWN: GARAGE & SHOP", 108, AMBER, -1);
+        center_text("B / DOWN: GARAGE & SHOP", 111, AMBER, -1);
     }
 }
 
@@ -1458,8 +1966,16 @@ fn draw_hud() {
     let sw: i64 = 5 * digits(g_score);
     color(GLOW); cursor(156 - sw, 4); num(g_score);
 
-    // Compact active power-up status pills below HUD bar
+    // Compact stage multiplier & active power-up status pills below HUD bar
     let mut px: i64 = 3;
+    let mult: i64 = cur_stage_mult();
+    if (mult > 1) {
+        let mc: i64 = (mult == 3) ? AMBER : TIDE;
+        color(VOID); rect(px, 16, 15, 9);
+        color(mc);   rectb(px, 16, 15, 9);
+        color(GLOW); cursor(px + 3, 18); num(mult); text("X");
+        px += 17;
+    }
     if (g_mag_t > 0) {
         color(VOID); rect(px, 16, 31, 9);
         color(TIDE); rectb(px, 16, 31, 9);
@@ -1558,9 +2074,9 @@ fn isqrt(n: i64) -> i64 {
     return x;
 }
 
-// Continuous rolling hill heightfield y(wx) in FP units.
+// Continuous rolling hill heightfield y(wx) in FP units for an explicit stage.
 // Negative y is higher altitude; y = 0 is the flat launch pad at x = 0.
-fn terrain_y(wx: i64) -> i64 {
+fn terrain_y_stg(stg: i64, wx: i64) -> i64 {
     if (wx <= 0) { return 0; }
 
     // Smooth fade-in over the first 64 pixels so the starting pad is level.
@@ -1569,23 +2085,15 @@ fn terrain_y(wx: i64) -> i64 {
         b0 = (wx * 1024) / (64 * FP);
     }
 
-    // Progressive alpine difficulty ramp (0..1024 over ~475m = 3800 px).
+    // Progressive difficulty ramp (0..1024 over ~475m = 3800 px), shaped per stage.
     let d_px: i64 = wx / FP;
     let diff: i64 = clamp_i64((d_px * 1024) / 3800, 0, 1024);
-
-    // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
-    let ph1: i64 = (wx * 5) / 1024;
-    let ph2: i64 = (wx * 9) / 1024 + 170;
-    let ph3: i64 = (wx * 2) / 1024 + 380;
-    let ph4: i64 = (wx * 14) / 1024 + 90;
-
-    let a1: i64 = 11 + (diff * 19) / 1024;
-    let a2: i64 = 5 + (diff * 11) / 1024;
-    let a3: i64 = 14 + (diff * 26) / 1024;
-    let a4: i64 = (diff * 6) / 1024;
-
-    let h: i64 = -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    let h: i64 = stage_terrain_y(stg, wx, diff);
     return (h * b0) / 1024;
+}
+
+fn terrain_y(wx: i64) -> i64 {
+    return terrain_y_stg(view_stage(), wx);
 }
 
 // Terrain slope dy over a 4-pixel span centered at wx (scaled by 1/16 for overflow safety).
@@ -1616,11 +2124,12 @@ fn burst_parts(x: i64, y: i64, n: i64, col: i64, spread: i64, up: i64) {
 }
 
 fn update_parts() {
+    let pgrav: i64 = cur_stage_part_grav();
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
         if (pt[i].life > 0) {
             pt[i].x += pt[i].vx;
             pt[i].y += pt[i].vy;
-            pt[i].vy += 28;
+            pt[i].vy += pgrav;
             pt[i].life -= 1;
         }
     }
@@ -1779,10 +2288,11 @@ fn check_pickups() {
                 trigger_pop(2, 0, px, py - 8 * FP);
                 sfx_fuel();
             } else if (k == PK_COIN) {
-                add_bank_coins(1);
-                g_score += COIN_PTS;
+                let mult: i64 = cur_stage_mult();
+                add_bank_coins(mult);
+                g_score += COIN_PTS * mult;
                 burst_parts(px, py, 6, AMBER, 420, 400);
-                trigger_pop(1, COIN_PTS, px, py - 6 * FP);
+                trigger_pop(1, COIN_PTS * mult, px, py - 6 * FP);
                 sfx_coin();
             } else if (k == PK_MAGNET) {
                 g_mag_t = 360;
@@ -1809,22 +2319,29 @@ fn check_pickups() {
 }
 // --- end import: terrain.ember ---
 // --- begin import: audio.ember ---
-// RIDGE RUN - original chiptune music, engine hum and procedural SFX.
+// RIDGE RUN - original chiptune music (multi-section dynamic drive theme),
+// reactive speed/nitro/fuel intensity layering, engine hum and procedural SFX.
 
 // Short note jingles (Hz), terminated by -1:
-// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY upgrade
-const JINGLE: i64[25] = [
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY, 25: STAGE UNLOCK
+const JINGLE: i64[32] = [
     392, 523, 659, 784, -1,
     440, 587, 880, -1,
     523, 659, 784, 1046, -1,
     587, 740, 880, 1175, 1480, -1,
-    523, 659, 784, 1175, -1
+    523, 659, 784, 1175, -1,
+    523, 659, 784, 1046, 1319, 1568, -1
 ];
 
 fn play_jingle(start: i64) {
     g_seq_i = start;
     g_seq_t = 0;
-    music_duck(280);
+}
+
+fn play_fanfare(start: i64, duck_ms: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(duck_ms);
 }
 
 fn tick_jingle() {
@@ -1853,6 +2370,10 @@ fn sfx_flip() {
 
 fn sfx_buy() {
     play_jingle(20);
+}
+
+fn sfx_stage_unlock() {
+    play_fanfare(25, 380);
 }
 
 fn sfx_equip() {
@@ -1957,7 +2478,7 @@ vary drums every 4 for 2 mode fill seed 5113
 // @tune title end
 
 // @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// Original energetic driving tune (G mixolydian, steady rally groove) with dynamic climb variation.
+// Multi-stage dynamic driving theme: main (Alpine), crater (Low-Grav), basalt (Volcanic).
 fn tune_drive() {
     music(r"""tune drive tps 6 key G mode mixolydian lead square 4
 lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
@@ -1968,15 +2489,110 @@ chords 0634
 vary lead every 4 for 4 mode motif seed 6203
 vary drums every 4 for 2 mode fill seed 6217
 vary bass every 8 for 4 mode drift seed 6229
+section crater tps 7 key D mode lydian lead triangle 6
+lead   4...7.9.b...9.7.|6...4.6.7...4...|7...9.b.d...b.9.|7.6.4.2.4...0...
+bass   r.......o...f...|r.......t...f...|r.......o...f...|r...f...o...r...
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2.4.6...
+chords 0134
+vary lead every 4 for 4 mode ornament seed 6311
+vary arp every 8 for 2 mode drift seed 6323
+vary drums every 4 for 2 mode fill seed 6337
+section basalt tps 5 key E mode phrygian lead saw 5
+lead   0.1.3.4.7.4.3.1.|3.4.5.7.8...7.4.|7.8.a.8.7.5.4.3.|4.3.1.0.4...0...
+bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.r.f.r.o.f.t.|r.f.o.f.t.f.r.o.
+arp    2...............|2...............|2.......3.......|2...............
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.4.5.1.2.6.|5.2.6.2.3.2.626.
+chords 0134
+vary lead every 4 for 2 mode motif seed 6421
+vary drums every 4 for 2 mode fill seed 6449
+vary bass every 8 for 4 mode drift seed 6469
     """);
 }
 // @tune drive end
 
+fn reset_dyn_music_cache() {
+    g_mus_sec = -1;
+    g_mus_arp = -1;
+    g_mus_drm = -1;
+    g_mus_tps = 0;
+    g_mus_tps_cd = 0;
+    g_mus_title_stg = -1;
+}
+
+// Shift Title theme color subtly as the player previews Alpine / Crater / Basalt.
+fn sync_title_music() {
+    let want: i64 = (g_mode == M_TITLE) ? clamp_i64(g_title_stage, 0, NUM_STAGES - 1) : STG_ALPINE;
+    if (want == g_mus_title_stg) { return; }
+    g_mus_title_stg = want;
+    if (want == STG_CRATER) {
+        music_transpose(2, 3);
+    } else if (want == STG_BASALT) {
+        music_transpose(-2, 2);
+    } else {
+        music_transpose(0, -1);
+    }
+}
+
+// Drive section, arp/drums intensity layers & smooth tempo from live vehicle state.
+fn sync_dynamic_music() {
+    if (g_mode != M_PLAY || g_paused) { return; }
+
+    let stg: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
+    if (stg != g_mus_sec) {
+        g_mus_sec = stg;
+        if (stg == STG_CRATER) {
+            music_section("crater", 0);
+        } else if (stg == STG_BASALT) {
+            music_section("basalt", 0);
+        } else {
+            music_section("main", 0);
+        }
+    }
+
+    let spd: i64 = abs_i64(g_vx);
+    let high_act: bool = g_boosting || g_turbo_t > 0 || spd >= 1100 || g_air_frames >= 22;
+    let mid_act: bool = spd >= 480 || g_air_frames >= 8;
+
+    let want_arp: i64 = high_act ? 15 : (mid_act ? 10 : 5);
+    if (want_arp != g_mus_arp) {
+        g_mus_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+
+    let want_drm: i64 = high_act ? 15 : ((spd >= 280 || g_air_frames >= 8) ? 12 : 8);
+    if (want_drm != g_mus_drm) {
+        g_mus_drm = want_drm;
+        music_lane(3, want_drm);
+    }
+
+    if (g_mus_tps_cd > 0) { g_mus_tps_cd -= 1; }
+    let base_tps: i64 = (stg == STG_CRATER) ? 7 : ((stg == STG_BASALT) ? 5 : 6);
+    let mut want_tps: i64 = 0;
+    if (g_turbo_t > 0) {
+        want_tps = max_i64(4, base_tps - 2);
+    } else if (g_boosting) {
+        want_tps = max_i64(4, base_tps - 1);
+    } else if (g_fuel == 0) {
+        want_tps = base_tps + 2;
+    } else if (g_fuel < cur_fuel_low()) {
+        want_tps = max_i64(4, base_tps - 1);
+    }
+    if (want_tps != g_mus_tps && g_mus_tps_cd == 0) {
+        g_mus_tps = want_tps;
+        g_mus_tps_cd = 10;
+        music_tempo(want_tps);
+    }
+}
+
 fn music_for_mode() {
+    reset_dyn_music_cache();
     if (g_mode == M_TITLE || g_mode == M_GARAGE) {
         tune_title();
+        sync_title_music();
     } else if (g_mode == M_PLAY) {
         tune_drive();
+        sync_dynamic_music();
     } else {
         music_stop();
     }
@@ -2076,7 +2692,7 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
     let comp_jolt: i64 = ((g_rw_comp + g_fw_comp) - (g_prev_rw_comp + g_prev_fw_comp)) / 2;
 
     g_bob_vx -= clamp_i64(a_fwd * 6, -960, 960);
-    g_bob_vx += clamp_i64((GRAV * sa) / 220, -240, 240);
+    g_bob_vx += clamp_i64((cur_stage_grav() * sa) / 220, -240, 240);
     g_bob_vx += clamp_i64(a_ang * 4, -520, 520);
     if (boost_kick) { g_bob_vx -= 160; }
 
@@ -2185,19 +2801,21 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     let mut ft: i64 = 0;
     let uphill: i64 = (tang_y < 0) ? -tang_y : 0;
     let grip_lv: i64 = cur_tire_grip();
-    // Slope traction factor: stock tires slip on steep climbs; upgraded tires bite hard.
-    let mut grip_eff: i64 = 100;
+    // Slope traction factor: stage traction x tire climb bite on steep hills.
+    let mut grip_eff: i64 = cur_stage_grip_pct();
     if (uphill > 140) {
-        grip_eff = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
+        let slope_eff: i64 = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
+        grip_eff = (grip_eff * slope_eff) / 100;
     }
 
-    let top_spd: i64 = cur_max_speed() + (boost_on ? 440 : 0);
+    let top_spd: i64 = cur_max_speed() + cur_stage_top_add() + (boost_on ? 440 : 0);
 
     if ((gas || boost_on) && g_fuel > 0) {
         if (vt < top_spd) {
             let mut base: i64 = 0;
             if (gas) {
                 base = is_rear ? cur_drive_rear() : cur_drive_front();
+                base = (base * cur_stage_drive_pct()) / 100;
             }
             if (boost_on) {
                 let bf: i64 = cur_boost_force();
@@ -2263,10 +2881,11 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         if (g_boost > cap_b) { g_boost = cap_b; }
     }
 
-    let air_t: i64 = cur_air_torque();
+    let air_t: i64 = cur_air_torque() + cur_stage_air_add();
+    let grav: i64 = cur_stage_grav();
     for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
-        // 1. Gravity
-        g_vy += GRAV;
+        // 1. Stage-scaled gravity (Alpine=40, Low-Grav Crater=22, Basalt Bridge=46)
+        g_vy += grav;
 
         // 2. Chassis orientation basis
         let ai: i64 = g_ang / 16;
@@ -2347,8 +2966,9 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
                 g_shake = (g_lv_susp >= 5) ? 3 : 5;
                 g_bob_vy += (g_lv_susp >= 5) ? 500 : 680;
             }
-            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, FOG, 380, 260);
-            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, FOG, 380, 260);
+            let lcol: i64 = stage_land_dust_col();
+            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, lcol, 380, 260);
+            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, lcol, 380, 260);
 
             let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
             if (g_air_rot <= -flip_thresh) {
@@ -2383,11 +3003,16 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_air_rot = 0;
     }
 
-    // ---- Cosmetic exhaust/nitro trails & tire gravel spray ----
+    // ---- Cosmetic exhaust/nitro trails, tire gravel spray & volcanic embers ----
     emit_styled_exhaust(ca_end, sa_end, gas, overdrive);
     if (g_rw_gnd && ((abs_i64(g_vx) > 220 && g_t % 4 == 0) || (gas && g_fuel > 0 && abs_i64(g_vx) < 280 && g_t % 3 == 0))) {
-        let dcol: i64 = (gas && abs_i64(g_vx) < 280) ? AMBER : STEEL;
+        let dcol: i64 = stage_gravel_col(gas && abs_i64(g_vx) < 280);
         emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - 140 - rnd(160), -180 - rnd(160), 10 + rnd(8), dcol);
+    }
+    if (view_stage() == STG_BASALT && g_t % 9 == 0) {
+        let ex_v: i64 = g_cx + (rnd(120) - 40) * FP;
+        let ey_v: i64 = terrain_y(ex_v) + 18 * FP;
+        emit_part(ex_v, ey_v, rnd(180) - 90, -480 - rnd(240), 18 + rnd(12), (g_t % 18 == 0) ? GLOW : BLAZE);
     }
 
     // ---- Engine RPM smoothing ----
@@ -2637,8 +3262,18 @@ fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
     text(suffix);
 }
 
-// ---- twilight sky, moon, stars, clouds and dual parallax mountains ----
+// ---- stage-aware sky, horizon and dual parallax backdrop ----
 fn draw_sky_and_mountains() {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        draw_sky_crater();
+        return;
+    }
+    if (stg == STG_BASALT) {
+        draw_sky_basalt();
+        return;
+    }
+
     cls(NIGHT);
     color(VOID);  rect(0, 0, 160, 14);
     color(DUSK);  rect(0, 56, 160, 28);
@@ -2700,31 +3335,22 @@ fn draw_sky_and_mountains() {
 fn draw_terrain() {
     let cam_x_px: i64 = g_camx / FP;
     let cam_y_px: i64 = g_camy / FP;
+    let stg: i64 = view_stage();
 
-    for (let mut sx: i64 = 0; sx < 160; sx += 2) {
-        let wx: i64 = (cam_x_px + sx) * FP;
-        let sy: i64 = terrain_y(wx) / FP - cam_y_px;
-        if (sy >= 144) { continue; }
-        let top: i64 = (sy < 0) ? 0 : sy;
+    // Sample every 4px and interpolate the 2px midpoint to halve heightfield cost!
+    let mut prev_sy: i64 = terrain_y_stg(stg, cam_x_px * FP) / FP - cam_y_px;
+    for (let mut sx: i64 = 0; sx < 160; sx += 4) {
+        let wx0: i64 = cam_x_px + sx;
+        let next_sy: i64 = terrain_y_stg(stg, (wx0 + 4) * FP) / FP - cam_y_px;
+        let mid_sy: i64 = (prev_sy + next_sy) / 2;
 
-        color(DUSK);  rect(sx, top, 2, 144 - top);
-        if (sy + 14 > 0) {
-            color(SLATE); rect(sx, sy + 2, 2, 12);
+        if (prev_sy < 144) {
+            draw_terrain_col(stg, sx, prev_sy, (prev_sy < 0) ? 0 : prev_sy, wx0);
         }
-        if (sy >= -2 && sy < 144) {
-            color(TIDE);  rect(sx, sy, 2, 2);
-            color(FROST); rect(sx, sy, 2, 1);
+        if (mid_sy < 144) {
+            draw_terrain_col(stg, sx + 2, mid_sy, (mid_sy < 0) ? 0 : mid_sy, wx0 + 2);
         }
-
-        let hash: i64 = abs_i64((cam_x_px + sx) * 31);
-        if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
-            pset(sx, sy + 7, STEEL);
-            pset(sx + 1, sy + 8, NIGHT);
-        }
-        if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
-            pset(sx, sy + 18, VOID);
-            pset(sx + 1, sy + 18, STEEL);
-        }
+        prev_sy = next_sy;
     }
 
     // Start flag & 50m milestone posts
@@ -3002,6 +3628,10 @@ fn trigger_game_over(why: i64) {
     g_shake = (why == OVER_FLIP) ? 10 : 4;
     music_for_mode();
 
+    if (g_dist_m > g_stage_best[g_stage]) {
+        g_stage_best[g_stage] = g_dist_m;
+        g_new_best = true;
+    }
     if (g_dist_m > g_best_m) {
         g_best_m = g_dist_m;
         g_new_best = true;
@@ -3018,7 +3648,7 @@ fn trigger_game_over(why: i64) {
         sfx_out_of_fuel();
     }
     if (g_new_best && g_dist_m >= 25) {
-        play_jingle(14);
+        play_fanfare(14, 300);
     }
 }
 
@@ -3035,6 +3665,7 @@ fn update_camera() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
+    g_title_stage = g_stage;
     reset_run(false);
     g_mode = M_TITLE;
     g_t = 0;
@@ -3062,8 +3693,27 @@ fn tick() {
         return;
     }
 
-    // ---- TITLE MODE: scenic attract ride across the hills ----
+    // ---- TITLE MODE: scenic attract ride across the previewed stage ----
     if (g_mode == M_TITLE) {
+        if (g_title_err > 0) { g_title_err -= 1; }
+        if (g_title_unlock_t > 0) { g_title_unlock_t -= 1; }
+
+        if (btnp(LEFT)) {
+            g_title_stage = (g_title_stage + NUM_STAGES - 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        } else if (btnp(RIGHT)) {
+            g_title_stage = (g_title_stage + 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        }
+
         let demo_gas: bool = g_vx < 720;
         g_fuel = cur_fuel_cap();
         update_vehicle(demo_gas, false, false);
@@ -3085,8 +3735,30 @@ fn tick() {
         draw_title_overlay();
 
         if (btnp(BTN_A) || btnp(START)) {
-            launch_play_run();
+            if (stage_owned(g_title_stage)) {
+                g_stage = g_title_stage;
+                save(SAV_STAGE_SEL, g_stage);
+                launch_play_run();
+            } else {
+                let scost: i64 = STAGE_PRICE[g_title_stage];
+                if (g_bank >= scost) {
+                    g_bank -= scost;
+                    g_stage_own |= (1 << g_title_stage);
+                    g_stage = g_title_stage;
+                    save_progress();
+                    g_title_unlock_t = 48;
+                    g_title_err = 0;
+                    sfx_stage_unlock();
+                } else {
+                    g_title_err = 24;
+                    sfx_deny();
+                }
+            }
         } else if (btnp(BTN_B) || btnp(DOWN)) {
+            if (!stage_owned(g_title_stage)) {
+                g_garage_tab = TAB_STAGE;
+                g_garage_sel = g_title_stage;
+            }
             open_garage(M_TITLE);
         }
         return;
@@ -3096,7 +3768,11 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) {
+                music_pause(1);
+            } else {
+                music_pause(0);
+            }
             sfx_pause();
         }
         if (!g_paused) {
@@ -3109,6 +3785,7 @@ fn tick() {
                 spawn_ahead();
                 check_pickups();
                 tick_engine_audio(gas);
+                sync_dynamic_music();
             }
             update_parts();
             if (g_pop_t > 0) { g_pop_t -= 1; }

@@ -1,0 +1,464 @@
+// ============================================================================
+// sprites.ember - Cool maritime pixel-art sprites for TIDEWATCH
+// ============================================================================
+
+fn load_sprites_actors() {
+    // 0: SPR_SUB_IDLE (12x10) - riveted steel bathysphere facing right
+    sprite(r"""
+        ....4555....
+        ...456664...
+        ..3456cc54..
+        .3456cdde54.
+        34565cdec547
+        34565cccc547
+        .3455555543.
+        ..23444432..
+        ...23..32...
+        ............
+    """, SPR_SUB_IDLE);
+
+    // 1: SPR_SUB_THRUST (12x10) - bathysphere with cyan propeller wake
+    sprite(r"""
+        ....4555....
+        ...456664...
+        ..3456cc54..
+        7f456cdde54.
+        f7565cdec547
+        7f565cccc547
+        .3455555543.
+        ..23444432..
+        ...23..32...
+        ............
+    """, SPR_SUB_THRUST);
+
+    // 2: SPR_SUB_HIT (12x10) - warning damage flash frame
+    sprite(r"""
+        ....a77a....
+        ...a7777a...
+        ..a777ee7a..
+        .a777eeee7a.
+        a7777eeee77a
+        a7777777777a
+        .a77777777a.
+        ..aa7777aa..
+        ...aa..aa...
+        ............
+    """, SPR_SUB_HIT);
+
+    // 3: SPR_LIGHTHOUSE (12x22) - Tidewatch Point lighthouse tower
+    sprite(r"""
+        .....44.....
+        ....4554....
+        ...346643...
+        ...3cdec3...
+        ...3deed3...
+        ...3cdec3...
+        ..34555543..
+        ...466664...
+        ...456654...
+        ...345543...
+        ...367763...
+        ...367763...
+        ..34555543..
+        ..34555543..
+        ..36777763..
+        ..36777763..
+        ..34555543..
+        ..34555543..
+        .2345555432.
+        .2344224432.
+        223342243322
+        122333333221
+    """, SPR_LIGHTHOUSE);
+
+    // 4: SPR_CRANE (14x14) - harbour salvage gantry crane
+    sprite(r"""
+        ...45555555554
+        ..453344334454
+        ..45..34..34..
+        ..45......34..
+        ..45......c...
+        ..45......c...
+        ..45..........
+        ..45..........
+        ..45..........
+        ..45..........
+        .3453.........
+        .3453.........
+        234532........
+        123321........
+    """, SPR_CRANE);
+
+    // 5: SPR_EEL_A (12x8) - Razor-Eel frame A
+    sprite(r"""
+        ........45..
+        ..34...4567.
+        .3454.456c6.
+        34565456555f
+        .2345654332.
+        ....2332....
+        ............
+        ............
+    """, SPR_EEL_A);
+
+    // 6: SPR_EEL_B (12x8) - Razor-Eel frame B
+    sprite(r"""
+        ............
+        ..34....45..
+        34564..4567.
+        .23456456c6f
+        ...23456555.
+        ......2332..
+        ............
+        ............
+    """, SPR_EEL_B);
+
+    // 7: SPR_ANGLER (12x10) - Lantern Angler predator
+    sprite(r"""
+        ........7cd.
+        .......5.de.
+        ..234435....
+        .23455432...
+        2345665432..
+        23455576432.
+        2344757543..
+        .233444332..
+        ..2233322...
+        ............
+    """, SPR_ANGLER);
+
+    // 8: SPR_JELLY_A (10x10) - Shock Jelly relaxed
+    sprite(r"""
+        ...ffff...
+        ..f7777f..
+        .f7f77f7f.
+        .ff7777ff.
+        ..ffffff..
+        ..f.7f.f..
+        .f..f..f..
+        ..f.f.f...
+        .f..7..f..
+        ....f.....
+    """, SPR_JELLY_A);
+
+    // 9: SPR_JELLY_B (10x10) - Shock Jelly electric discharge
+    sprite(r"""
+        ..77ff77..
+        .7f7ee7f7.
+        7f7e77e7f7
+        7ff7ee7ff7
+        .7ffffff7.
+        ..7f77f7..
+        .7.f77f.7.
+        7..7..7..7
+        ...f..f...
+        ..........
+    """, SPR_JELLY_B);
+
+    // 10: SPR_NAUTILUS (10x10) - armored spiral Nautilus Sentinel
+    sprite(r"""
+        ..345543..
+        .34677643.
+        3465445643
+        3574334753
+        3574354653
+        3465445543
+        .3456654f.
+        ..3444ff7.
+        ..23..f.f.
+        ..........
+    """, SPR_NAUTILUS);
+
+    // 11: SPR_PEARL (6x6) - luminous salvage pearl
+    sprite(r"""
+        ..77..
+        .7ee7.
+        7eddc7
+        7ddcc7
+        .7cc7.
+        ..44..
+    """, SPR_PEARL);
+}
+
+fn load_sprites_tiles() {
+    // 12: SPR_TILE_ROCK (10x10) - deep sea basalt shelf
+    sprite(r"""
+        2344433432
+        3454323443
+        3433222343
+        2332212332
+        3322343223
+        3432454233
+        2332343222
+        2221222122
+        2322212232
+        1221111221
+    """, SPR_TILE_ROCK);
+
+    // 13: SPR_TILE_KELP (10x10) - swaying cyan kelp stalks
+    sprite(r"""
+        ..f....f..
+        .f7...f7..
+        ..f..f7...
+        ..f7.f....
+        ...f.f7...
+        ..f7..f...
+        ..f..f7...
+        .f7..f....
+        ..f...f...
+        ..3...3...
+    """, SPR_TILE_KELP);
+
+    // 14: SPR_TILE_MASONRY (10x10) - drowned astrolabe stonework
+    sprite(r"""
+        4555534555
+        4333424334
+        4343424344
+        4333424334
+        2222222222
+        4553455553
+        4342433342
+        434243f342
+        4332433342
+        2222222222
+    """, SPR_TILE_MASONRY);
+
+    // 15: SPR_TILE_CRYSTAL (10x10) - cuttable brine crystal barrier
+    sprite(r"""
+        ...7..7...
+        ..f7.f7f..
+        .f77f777f.
+        .f7f77f7f.
+        f77f77f77f
+        f7f7777f7f
+        .f77f777f.
+        ..ff77ff..
+        ..3f77f3..
+        ...3ff3...
+    """, SPR_TILE_CRYSTAL);
+
+    // 16: SPR_TILE_GATE (10x10) - acoustic sluice gate
+    sprite(r"""
+        4555555554
+        43c4334c34
+        43d4334d34
+        43c4334c34
+        4555cc5554
+        4555dd5554
+        43c4334c34
+        43d4334d34
+        43c4334c34
+        4555555554
+    """, SPR_TILE_GATE);
+
+    // 17: SPR_TILE_CRACKED (10x10) - secret fractured wall
+    sprite(r"""
+        2344433432
+        3454323443
+        3431222343
+        2312212332
+        3321343223
+        3432154233
+        2332313222
+        2221221122
+        2322212132
+        1221111221
+    """, SPR_TILE_CRACKED);
+
+    // 18: SPR_TILE_CURR_H (10x10) - horizontal current flow chevrons
+    sprite(r"""
+        ..........
+        ..f....f..
+        ...f....f.
+        ....7....7
+        ...f....f.
+        ..f....f..
+        ..........
+        ....f.....
+        .....f....
+        ....f.....
+    """, SPR_TILE_CURR_H);
+
+    // 19: SPR_TILE_CURR_V (10x10) - vertical current flow chevrons
+    sprite(r"""
+        ..........
+        ....7.....
+        ...f.f....
+        ..f...f...
+        ..........
+        ....7.....
+        ...f.f....
+        ..f...f...
+        ..........
+        ..........
+    """, SPR_TILE_CURR_V);
+
+    // 20: SPR_TILE_O2 (10x10) - pressurized O2 bubble dome
+    sprite(r"""
+        ...ffff...
+        ..f7777f..
+        .f77..77f.
+        .f7.7..7f.
+        f7..77..7f
+        f7......7f
+        f77....77f
+        4555555554
+        3444ff4443
+        2333333332
+    """, SPR_TILE_O2);
+
+    // 21: SPR_TILE_PYLON (10x10) - Acoustic Resonance Pylon
+    sprite(r"""
+        ....cd....
+        ...cdec...
+        ...cdec...
+        ....44....
+        ...4554...
+        ...45f4...
+        ...4554...
+        ..345543..
+        ..344443..
+        .23333332.
+    """, SPR_TILE_PYLON);
+
+    // 22: SPR_TILE_BELL (10x10) - Fast-Drop Dive Bell Beacon
+    sprite(r"""
+        ....44....
+        ...4554...
+        ..456654..
+        .456dd654.
+        .45deed54.
+        .456dd654.
+        .34555543.
+        .34f..f43.
+        ..3....3..
+        ..4....4..
+    """, SPR_TILE_BELL);
+
+    // 23: SPR_TILE_PORTAL_U (10x10) - upward trench ascent shaft
+    sprite(r"""
+        ....77....
+        ...7ff7...
+        ..7f..f7..
+        .7f.77.f7.
+        ..f.ff.f..
+        ....ff....
+        ...f..f...
+        ..f....f..
+        ..........
+        ..........
+    """, SPR_TILE_PORTAL_U);
+
+    // 24: SPR_TILE_PORTAL_D (10x10) - downward abyssal drop
+    sprite(r"""
+        ..........
+        ..........
+        ..f....f..
+        ...f..f...
+        ....ff....
+        ..f.ff.f..
+        .7f.77.f7.
+        ..7f..f7..
+        ...7ff7...
+        ....77....
+    """, SPR_TILE_PORTAL_D);
+}
+
+fn load_sprites_boss_hud() {
+    // 25: SPR_RELIC (8x8) - golden sunken astrolabe relic
+    sprite(r"""
+        ...cc...
+        ..cdde..
+        .cd77dc.
+        cd7ee7dc
+        cd7ee7dc
+        .cd77dc.
+        ..cddc..
+        ...cc...
+    """, SPR_RELIC);
+
+    // 26: SPR_BOSS_HEAD (16x14) - Pelagic Warden Leviathan head
+    sprite(r"""
+        .....345543.....
+        ...3456776543...
+        ..345654456543..
+        .34565433456543.
+        3456543ff3456543
+        34554cdffdc45543
+        34554deffed45543
+        2345544334455432
+        .23456544565432.
+        ..234555555432..
+        ...237.77.732...
+        ....27....72....
+        .....7....7.....
+        ................
+    """, SPR_BOSS_HEAD);
+
+    // 27: SPR_BOSS_SEG (12x12) - armored Leviathan body segment
+    sprite(r"""
+        ....4554....
+        ..34566543..
+        .3456ff6543.
+        3456f77f6543
+        3456f77f6543
+        34555ff55543
+        345544445543
+        234554455432
+        .2345555432.
+        ..23444432..
+        ...233332...
+        ............
+    """, SPR_BOSS_SEG);
+
+    // 28: SPR_BOSS_NODE (12x12) - exposed glowing Leviathan weak-node
+    sprite(r"""
+        ....acca....
+        ..acdeedca..
+        .acde77edca.
+        acde7ee7edca
+        acde7ee7edca
+        acde7777edca
+        acdeeddeedca
+        .acddccddca.
+        ..acccccca..
+        ...aaaaaa...
+        ............
+        ............
+    """, SPR_BOSS_NODE);
+
+    // 29: SPR_HUD_HULL (6x6) - riveted hull plate pip
+    sprite(r"""
+        .4554.
+        467764
+        476674
+        465564
+        454454
+        .3443.
+    """, SPR_HUD_HULL);
+
+    // 30: SPR_HUD_PEARL (5x5) - tiny HUD pearl icon
+    sprite(r"""
+        .777.
+        7eed7
+        7ddc7
+        7cc47
+        .444.
+    """, SPR_HUD_PEARL);
+
+    // 31: SPR_HUD_RELIC (6x6) - tiny HUD relic crest
+    sprite(r"""
+        ..cc..
+        .cdde.
+        cd77dc
+        cd77dc
+        .cddc.
+        ..cc..
+    """, SPR_HUD_RELIC);
+}
+
+fn load_sprites() {
+    load_sprites_actors();
+    load_sprites_tiles();
+    load_sprites_boss_hud();
+}

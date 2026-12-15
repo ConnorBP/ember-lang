@@ -1,0 +1,339 @@
+// RIDGE RUN - multi-stage definitions, physics modifiers, stage-specific
+// terrain profiles, and rich atmospheric sky/horizon/terrain renderers.
+
+fn stage_owned(idx: i64) -> bool {
+    return idx == 0 || has_bit(g_stage_own, idx);
+}
+
+// Active stage being rendered/simulated (Title previews g_title_stage live!).
+fn view_stage() -> i64 {
+    if (g_mode == M_TITLE) {
+        return clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    }
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STAGE) {
+        return clamp_i64(g_garage_sel, 0, NUM_STAGES - 1);
+    }
+    return clamp_i64(g_stage, 0, NUM_STAGES - 1);
+}
+
+fn cur_stage_grav() -> i64      { return STAGE_GRAV[view_stage()]; }
+fn cur_stage_grip_pct() -> i64  { return STAGE_GRIP[view_stage()]; }
+fn cur_stage_top_add() -> i64   { return STAGE_TOP_ADD[view_stage()]; }
+fn cur_stage_drive_pct() -> i64 { return STAGE_DRIVE_PCT[view_stage()]; }
+fn cur_stage_air_add() -> i64   { return STAGE_AIR_ADD[view_stage()]; }
+fn cur_stage_part_grav() -> i64 { return STAGE_PART_GRAV[view_stage()]; }
+fn cur_stage_mult() -> i64      { return STAGE_MULT[clamp_i64(g_stage, 0, NUM_STAGES - 1)]; }
+
+fn stage_best_m(idx: i64) -> i64 {
+    return g_stage_best[clamp_i64(idx, 0, NUM_STAGES - 1)];
+}
+
+fn stage_gravel_col(spinning: bool) -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        return spinning ? TIDE : MIST;
+    }
+    if (stg == STG_BASALT) {
+        return spinning ? BLAZE : FLAME;
+    }
+    return spinning ? AMBER : STEEL;
+}
+
+fn stage_land_dust_col() -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) { return MIST; }
+    if (stg == STG_BASALT) { return BLAZE; }
+    return FOG;
+}
+
+// ---- stage labels & taglines ----
+fn draw_stage_name(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE RIDGE"); }
+    else if (idx == STG_CRATER) { text("LOW-GRAV CRATER"); }
+    else { text("BASALT BRIDGE"); }
+}
+
+fn draw_stage_short(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE"); }
+    else if (idx == STG_CRATER) { text("CRATER"); }
+    else { text("BASALT"); }
+}
+
+fn draw_stage_desc(idx: i64) {
+    if (idx == STG_ALPINE) { text("BALANCED CLIMB"); }
+    else if (idx == STG_CRATER) { text("LUNAR HANG-TIME"); }
+    else { text("VOLCANIC SPEED"); }
+}
+
+fn draw_stage_stats(idx: i64) {
+    if (idx == STG_ALPINE) { text("1X COINS  STD GRV"); }
+    else if (idx == STG_CRATER) { text("2X COINS  LOW GRV"); }
+    else { text("3X COINS  HI GRIP"); }
+}
+
+// ---- stage-specific procedural terrain heightfield (returns FP y <= 0 = higher) ----
+fn stage_terrain_y(stg: i64, wx: i64, diff: i64) -> i64 {
+    if (stg == STG_CRATER) {
+        // Low-Grav Crater: wide sweeping lunar basins + smooth high-launch crater lips.
+        let ph1: i64 = (wx * 4) / 1024 + 60;
+        let ph2: i64 = (wx * 7) / 1024 + 310;
+        let ph3: i64 = (wx * 2) / 1024 + 520;
+        let ph4: i64 = (wx * 11) / 1024 + 140;
+
+        let a1: i64 = 13 + (diff * 22) / 1024;
+        let a2: i64 = 6 + (diff * 12) / 1024;
+        let a3: i64 = 16 + (diff * 24) / 1024;
+        let a4: i64 = (diff * 5) / 1024;
+
+        // Crater rim shaping: accentuate peaks with gentle cosine lip
+        let s1: i64 = sin_fp(ph1);
+        let bowl: i64 = (s1 * s1) / 1024;
+        let rim: i64 = ((diff * 8) / 1024 + 5) * (bowl - 512) / 512;
+        return -(a1 * s1 + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4) + rim * 1024);
+    }
+
+    if (stg == STG_BASALT) {
+        // Basalt Bridge: steeper jagged volcanic ridges & exhilarating canyon drops.
+        let ph1: i64 = (wx * 6) / 1024 + 110;
+        let ph2: i64 = (wx * 11) / 1024 + 270;
+        let ph3: i64 = (wx * 3) / 1024 + 410;
+        let ph4: i64 = (wx * 17) / 1024 + 55;
+
+        let a1: i64 = 13 + (diff * 23) / 1024;
+        let a2: i64 = 7 + (diff * 13) / 1024;
+        let a3: i64 = 15 + (diff * 28) / 1024;
+        let a4: i64 = 2 + (diff * 7) / 1024;
+
+        return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    }
+
+    // Stage 0: Alpine Ridge (classic 4-harmonic rolling mountain profile)
+    let ph1: i64 = (wx * 5) / 1024;
+    let ph2: i64 = (wx * 9) / 1024 + 170;
+    let ph3: i64 = (wx * 2) / 1024 + 380;
+    let ph4: i64 = (wx * 14) / 1024 + 90;
+
+    let a1: i64 = 11 + (diff * 19) / 1024;
+    let a2: i64 = 5 + (diff * 11) / 1024;
+    let a3: i64 = 14 + (diff * 26) / 1024;
+    let a4: i64 = (diff * 6) / 1024;
+
+    return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+}
+
+// ---- Stage 2: Low-Grav Crater backdrop ----
+fn draw_sky_crater() {
+    cls(VOID);
+    color(NIGHT); rect(0, 68, 160, 28);
+    color(DUSK);  rect(0, 96, 160, 48);
+
+    // Subtle cosmic tide horizon band
+    color(TIDE);  rect(0, 72, 160, 1);
+
+    // Dense twinkling starfield across deep space sky
+    let sx_off: i64 = (g_camx / (FP * 20)) % 160;
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        let mut sx: i64 = (i * 23 + 7 - sx_off) % 160;
+        if (sx < 0) { sx += 160; }
+        let sy: i64 = 15 + (i * 19) % 52;
+        let tw: i64 = (g_t / 10 + i * 5) % 9;
+        let c: i64 = (tw == 0) ? SPARK : ((i % 4 == 0) ? TIDE : ((i % 2 == 0) ? FROST : MIST));
+        pset(sx, sy, c);
+    }
+
+    // Ringed gas planet / Earthrise in upper-right sky
+    color(DUSK);  circ(128, 34, 11);
+    color(TIDE);  circ(126, 33, 9);
+    color(FROST); circ(123, 30, 4);
+    color(VOID);  circ(132, 35, 9);
+    color(MIST);  line(113, 38, 143, 29);
+    color(SPARK); line(115, 39, 141, 30);
+
+    // Far obsidian crater ring walls
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 4 + 40) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 9 + 180) * 6) / FP;
+        let top: i64 = 72 - h1 - h2;
+        color(NIGHT); rect(x, top, 8, 144 - top);
+        color(TIDE);  rect(x, top, 8, 1);
+    }
+
+    // Mid lunar ridge silhouettes
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 130) * 10) / FP;
+        let h2: i64 = (sin_fp(wx * 15 + 20) * 5) / FP;
+        let top: i64 = 88 - h1 - h2;
+        color(DUSK);  rect(x, top, 6, 144 - top);
+        color(STEEL); rect(x, top, 6, 1);
+    }
+}
+
+// ---- Stage 3: Basalt Bridge volcanic canyon backdrop ----
+fn draw_sky_basalt() {
+    cls(VOID);
+    color(CINDER); rect(0, 44, 160, 30);
+    color(EMBER);  rect(0, 74, 160, 10);
+    color(FLAME);  rect(0, 84, 160, 10);
+    color(CINDER); rect(0, 94, 160, 30);
+
+    // Volcanic ash clouds illuminated from beneath
+    let cl_off: i64 = ((g_camx / (FP * 9)) + g_t / 5) % 80;
+    for (let mut i: i64 = -1; i < 3; i += 1) {
+        let cx: i64 = i * 80 - cl_off;
+        color(NIGHT);  rect(cx + 6, 32, 32, 5);
+        color(CINDER); rect(cx + 12, 36, 22, 2);
+        color(NIGHT);  rect(cx + 48, 25, 24, 4);
+    }
+
+    // Rising glowing ember sparks drifting upward across canyon sky
+    let ex_off: i64 = (g_camx / (FP * 8)) % 160;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let mut ex: i64 = (i * 31 + 9 - ex_off + (g_t / 4) * ((i % 2 == 0) ? 1 : -1)) % 160;
+        if (ex < 0) { ex += 160; }
+        let mut ey: i64 = (108 - ((g_t + i * 13) % 92));
+        if (ey < 16) { ey += 92; }
+        let c: i64 = ((g_t / 5 + i) % 3 == 0) ? GLOW : ((i % 2 == 0) ? BLAZE : FLAME);
+        pset(ex, ey, c);
+    }
+
+    // Far jagged caldera peaks
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 30) * 16) / FP;
+        let h2: i64 = (sin_fp(wx * 14 + 210) * 9) / FP;
+        let top: i64 = 66 - h1 - h2;
+        color(CINDER); rect(x, top, 8, 144 - top);
+        color(EMBER);  rect(x, top, 8, 2);
+    }
+
+    // Mid basalt canyon spires with fiery rim light
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 8 + 70) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 19 + 44) * 6) / FP;
+        let top: i64 = 82 - h1 - h2;
+        color(NIGHT);  rect(x, top, 6, 144 - top);
+        color(FLAME);  rect(x, top, 6, 1);
+    }
+
+    // Pulsing molten magma chasm glow along lower canyon floor (non-overlapping bands)
+    let pulse: i64 = (sin_fp((g_t * 14) % ANG_FULL) * 2) / FP;
+    let lava_y: i64 = 128 + pulse;
+    color(EMBER); rect(0, lava_y - 4, 160, 4);
+    color(FLAME); rect(0, lava_y, 160, 5);
+    color(BLAZE); rect(0, lava_y + 5, 160, 5);
+    if (lava_y + 10 < 144) {
+        color(AMBER); rect(0, lava_y + 10, 160, 144 - (lava_y + 10));
+    }
+}
+
+// ---- Stage-styled foreground terrain column renderer ----
+fn draw_terrain_col(stg: i64, sx: i64, sy: i64, top: i64, wx_px: i64) {
+    let hash: i64 = abs_i64(wx_px * 31);
+    if (stg == STG_CRATER) {
+        // Obsidian lunar regolith with bright frost/tide rim & crater pebbles
+        color(VOID);  rect(sx, top, 2, 144 - top);
+        if (sy + 14 > 0) {
+            color(NIGHT); rect(sx, sy + 2, 2, 14);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(STEEL); rect(sx, sy, 2, 2);
+            color(MIST);  rect(sx, sy, 2, 1);
+        }
+        if (hash % 17 == 0 && sy + 6 < 143 && sy + 6 >= 0) {
+            pset(sx, sy + 6, TIDE);
+            pset(sx + 1, sy + 7, DUSK);
+        }
+        if (hash % 23 == 0 && sy + 16 < 143 && sy + 16 >= 0) {
+            pset(sx, sy + 16, STEEL);
+            pset(sx + 1, sy + 16, NIGHT);
+        }
+        return;
+    }
+
+    if (stg == STG_BASALT) {
+        // Volcanic basalt bridge deck with pillars descending into pulsing magma chasm!
+        let is_pier: bool = (abs_i64(wx_px) % 36) < 6;
+        let deck_h: i64 = is_pier ? 144 : (22 + (hash % 8));
+        let bot: i64 = min_i64(144, sy + deck_h);
+        if (bot > top) {
+            color(VOID); rect(sx, top, 2, bot - top);
+        }
+        if (sy + 12 > 0) {
+            color(CINDER); rect(sx, sy + 2, 2, 10);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(EMBER); rect(sx, sy, 2, 2);
+            color(((wx_px / 6 + g_t / 8) % 3 == 0) ? AMBER : BLAZE);
+            rect(sx, sy, 2, 1);
+        }
+        if (hash % 13 == 0 && sy + 8 < 143 && sy + 8 >= 0) {
+            let glow_c: i64 = ((g_t / 6 + wx_px) % 2 == 0) ? BLAZE : FLAME;
+            pset(sx, sy + 8, glow_c);
+            pset(sx + 1, sy + 9, EMBER);
+        }
+        if (!is_pier && bot < 144 && bot > 0) {
+            // Molten under-glow along bridge arch bottom
+            color(EMBER); rect(sx, bot, 2, 2);
+            if (hash % 7 == 0 && bot + 2 < 144) {
+                pset(sx, bot + 2, FLAME);
+            }
+        }
+        return;
+    }
+
+    // Stage 0: Alpine Ridge (classic snowcap + slate/dusk strata)
+    color(DUSK);  rect(sx, top, 2, 144 - top);
+    if (sy + 14 > 0) {
+        color(SLATE); rect(sx, sy + 2, 2, 12);
+    }
+    if (sy >= -2 && sy < 144) {
+        color(TIDE);  rect(sx, sy, 2, 2);
+        color(FROST); rect(sx, sy, 2, 1);
+    }
+    if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
+        pset(sx, sy + 7, STEEL);
+        pset(sx + 1, sy + 8, NIGHT);
+    }
+    if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
+        pset(sx, sy + 18, VOID);
+        pset(sx + 1, sy + 18, STEEL);
+    }
+}
+
+// ---- Mini stage diorama inside the Garage showcase bay when TAB_STAGE is active ----
+fn draw_stage_bay_preview(stg: i64) {
+    // Mini sky & horizon inside left side of bay (x=6..69, y=27..61)
+    if (stg == STG_CRATER) {
+        color(VOID);  rect(6, 27, 63, 28);
+        color(TIDE);  circ(58, 34, 4);
+        color(VOID);  circ(60, 35, 4);
+        pset(14, 31, SPARK); pset(28, 34, TIDE); pset(44, 30, FROST); pset(20, 39, MIST);
+        color(NIGHT); rect(6, 48, 63, 13);
+        color(MIST);  rect(6, 54, 63, 1);
+        color(STEEL); rect(6, 55, 63, 6);
+    } else if (stg == STG_BASALT) {
+        color(VOID);   rect(6, 27, 63, 14);
+        color(CINDER); rect(6, 41, 63, 14);
+        color(FLAME);  rect(6, 57, 63, 4);
+        color(AMBER);  rect(6, 59, 63, 2);
+        color(NIGHT);  rect(6, 52, 63, 5);
+        color(BLAZE);  rect(6, 52, 63, 1);
+        pset(16, 36 - ((g_t / 4) % 8), GLOW);
+        pset(52, 42 - ((g_t / 3) % 10), BLAZE);
+    } else {
+        color(NIGHT); rect(6, 27, 63, 18);
+        color(DUSK);  rect(6, 45, 63, 10);
+        color(GLOW);  circ(58, 33, 3);
+        color(NIGHT); circ(60, 32, 3);
+        color(FROST); rect(6, 54, 63, 1);
+        color(TIDE);  rect(6, 55, 63, 1);
+        color(SLATE); rect(6, 56, 63, 5);
+    }
+}

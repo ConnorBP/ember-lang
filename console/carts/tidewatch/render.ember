@@ -1,0 +1,473 @@
+// ============================================================================
+// render.ember - Backlight/light() sonar pipeline, culled tiles, HUD & minimap
+// ============================================================================
+
+fn draw_toast() {
+    if (g_toast_t <= 0) { return; }
+    light(100);
+    camera(0, 0);
+    ui_box(18, 124, 124, 15, VOID, TIDE);
+    if (g_toast_id == 1) { ui_center_text("SUNKEN RELIC RECOVERED!", 129, GLOW, -1); }
+    else if (g_toast_id == 2) { ui_center_text("RESONANCE PYLON TUNED!", 129, AMBER, -1); }
+    else if (g_toast_id == 3) { ui_center_text("SLUICE GATE UNSEALED!", 129, SPARK, -1); }
+    else if (g_toast_id == 4) { ui_center_text("WEAK NODE EXPOSED! USE A", 129, AMBER, -1); }
+    else if (g_toast_id == 5) { ui_center_text("SECRET CAVERN BREACHED!", 129, TIDE, -1); }
+    else if (g_toast_id == 6) { ui_center_text("PELAGIC WARDEN VANQUISHED!", 129, GLOW, -1); }
+    else if (g_toast_id == 7) { ui_center_text("NODE SHATTERED! PING B!", 129, FROST, -1); }
+    else if (g_toast_id == 8) { ui_center_text("NEED MORE PEARLS!", 129, FLAME, -1); }
+    else if (g_toast_id == 9) { ui_center_text("UPGRADE INSTALLED!", 129, TIDE, -1); }
+    else { ui_center_text("DESCEND TO UNLOCK SECTOR", 129, MIST, -1); }
+}
+
+fn draw_tile_one(t: i64, wx: i64, wy: i64, ping: i64) {
+    if (t == T_ROCK) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_ROCK, wx, wy, 0);
+        if (ping > 0) { color(TIDE); rectb(wx, wy, 10, 10); }
+    } else if (t == T_KELP) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_KELP, wx, wy, ((g_tick / 20 + wx) & 1));
+    } else if (t == T_MASONRY) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_MASONRY, wx, wy, 0);
+        if (ping > 0) { color(FROST); rectb(wx, wy, 10, 10); }
+    } else if (t == T_CRYSTAL) {
+        light(ping > 0 ? 98 : 68);
+        spr(SPR_TILE_CRYSTAL, wx, wy, 0);
+    } else if (t == T_GATE) {
+        light(ping > 0 ? 98 : 74);
+        spr(SPR_TILE_GATE, wx, wy, 0);
+    } else if (t == T_CRACKED) {
+        light(ping > 0 ? 98 : -1);
+        spr(SPR_TILE_CRACKED, wx, wy, 0);
+        if (ping > 0) {
+            color(((g_tick / 6) & 1) == 0 ? AMBER : GLOW);
+            line(wx + 2, wy + 2, wx + 7, wy + 7);
+            rectb(wx, wy, 10, 10);
+        }
+    } else if (t == T_CURR_R || t == T_CURR_L) {
+        light(ping > 0 ? 95 : 70);
+        let sh: i64 = (g_tick / 4) % 4;
+        let ox: i64 = (t == T_CURR_R) ? sh : -sh;
+        spr(SPR_TILE_CURR_H, wx + ox, wy, (t == T_CURR_L) ? 1 : 0);
+    } else if (t == T_CURR_U || t == T_CURR_D) {
+        light(ping > 0 ? 95 : 70);
+        let sh: i64 = (g_tick / 4) % 4;
+        let oy: i64 = (t == T_CURR_D) ? sh : -sh;
+        spr(SPR_TILE_CURR_V, wx, wy + oy, (t == T_CURR_D) ? 2 : 0);
+    } else if (t == T_O2_DOME) {
+        light(94);
+        spr(SPR_TILE_O2, wx, wy, 0);
+    } else if (t == T_PYLON) {
+        light(96);
+        spr(SPR_TILE_PYLON, wx, wy, 0);
+    } else if (t == T_BELL) {
+        light(100);
+        spr(SPR_TILE_BELL, wx, wy, 0);
+    } else if (t == T_PORTAL_UP) {
+        light(94);
+        spr(SPR_TILE_PORTAL_U, wx, wy, 0);
+    } else if (t == T_PORTAL_DN) {
+        light(94);
+        spr(SPR_TILE_PORTAL_D, wx, wy, 0);
+    }
+}
+
+fn draw_headlamp_cone() {
+    let sx: i64 = p_x / FP + 5;
+    let sy: i64 = p_y / FP + 4;
+    let dx: i64 = (p_aim_x == 0 && p_aim_y == 0) ? p_face : p_aim_x;
+    let dy: i64 = p_aim_y;
+    light(88);
+    color(DUSK);
+    circ(sx + dx * 16, sy + dy * 14, 10);
+    circ(sx + dx * 28, sy + dy * 24, 14);
+    color(SLATE);
+    line(sx + dx * 5, sy + dy * 4, sx + dx * 24, sy + dy * 20);
+}
+
+fn draw_world_entities() {
+    // Resonance Pylon halo when already tuned
+    let ptx: i64[] = g_pylon_tx[..];
+    let pty: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    light(100);
+    for (let mut i: i64 = 0; i < g_pylon_n; i += 1) {
+        if (pon[i] != 0) {
+            color(((g_tick / 10) & 1) == 0 ? GLOW : TIDE);
+            circb(ptx[i] * TILE_SZ + 5, pty[i] * TILE_SZ + 3, 5 + ((g_tick / 8) & 1));
+        }
+    }
+
+    // Pickups (Pearls & Sunken Relics)
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    let bob: i64 = ((g_tick / 14) & 1);
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        let k: i64 = pk[i];
+        if (k == PK_NONE) { continue; }
+        let x: i64 = px[i];
+        let y: i64 = py[i] + bob;
+        if (x < g_cam_x - 12 || x > g_cam_x + SCR_W + 12 || y < g_cam_y - 12 || y > g_cam_y + VIEW_H + 12) {
+            continue;
+        }
+        light(100);
+        if (k == PK_PEARL) {
+            spr(SPR_PEARL, x, y, 0);
+        } else {
+            spr(SPR_RELIC, x - 1, y - 1, 0);
+            if (((g_tick / 12 + i) & 1) == 0) {
+                color(GLOW);
+                circb(x + 3, y + 3, 6);
+            }
+        }
+        if (pgl[i] > 0) {
+            color(SPARK);
+            circb(x + 3, y + 3, 7 + ((g_tick / 5) & 1));
+        }
+    }
+
+    // Fauna (4 distinct species with bioluminescence / stealth)
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let cvx: i64[] = cr_vx[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        let k: i64 = ck[i];
+        if (k == CR_NONE) { continue; }
+        let x: i64 = cx[i] / FP;
+        let y: i64 = cy[i] / FP;
+        if (x < g_cam_x - 16 || x > g_cam_x + SCR_W + 16 || y < g_cam_y - 16 || y > g_cam_y + VIEW_H + 16) {
+            continue;
+        }
+        let fl: i64 = cvx[i] < 0 ? 1 : 0;
+        if (k == CR_EEL) {
+            light(cgl[i] > 0 ? 96 : -1);
+            spr(((cph[i] / 8) & 1) == 0 ? SPR_EEL_A : SPR_EEL_B, x, y, fl);
+        } else if (k == CR_ANGLER) {
+            // Cloaked in gloom except glowing AMBER lure unless sonar-pinged!
+            if (cgl[i] > 0 || g_zone == 0) {
+                light(96);
+                spr(SPR_ANGLER, x, y, fl);
+            }
+            light(100);
+            let lx: i64 = fl == 0 ? (x + 10) : (x + 1);
+            color(((g_tick / 8) & 1) == 0 ? AMBER : GLOW);
+            circ(lx, y + 1, 1);
+        } else if (k == CR_JELLY) {
+            let shock: bool = (cph[i] % 96) >= 64;
+            light(shock ? 100 : 90);
+            spr(shock ? SPR_JELLY_B : SPR_JELLY_A, x, y, 0);
+            if (shock) {
+                color(((g_tick / 3) & 1) == 0 ? FROST : TIDE);
+                circb(x + 5, y + 5, 8);
+            }
+        } else if (k == CR_NAUTILUS) {
+            light(cgl[i] > 0 ? 96 : -1);
+            spr(SPR_NAUTILUS, x, y, fl);
+        }
+        if (cst[i] > 0) {
+            light(100);
+            color(FROST);
+            pset(x + 2, y - 2, FROST);
+            pset(x + 8, y - 2, TIDE);
+        }
+    }
+
+    // Pelagic Warden Leviathan (Zone 3)
+    if (g_zone == 3 && g_boss_state == 1) {
+        let bx: i64[] = g_boss_x[..];
+        let by: i64[] = g_boss_y[..];
+        let wn: i64 = boss_weak_seg();
+        let lit: bool = g_boss_glow > 0 || g_boss_hurt_t > 0;
+        for (let mut i: i64 = BOSS_SEGS - 1; i >= 0; i -= 1) {
+            let sx: i64 = bx[i] / FP;
+            let sy: i64 = by[i] / FP;
+            if (i == wn && g_boss_weak_t > 0) {
+                light(100);
+                spr(SPR_BOSS_NODE, sx, sy, 0);
+                color(((g_tick / 4) & 1) == 0 ? FLAME : SPARK);
+                circb(sx + 6, sy + 6, 8);
+            } else if (i == 0) {
+                light(lit ? 96 : -1);
+                spr(SPR_BOSS_HEAD, sx - 2, sy - 1, g_boss_vx < 0 ? 1 : 0);
+                light(100);
+                pset(sx + 4, sy + 5, AMBER);
+                pset(sx + 9, sy + 5, AMBER);
+            } else {
+                light(lit ? 92 : -1);
+                spr(SPR_BOSS_SEG, sx, sy, 0);
+                light(86);
+                pset(sx + 6, sy + 3, TIDE);
+            }
+        }
+        // Abyssal Orbs
+        let ox: i64[] = g_orb_x[..];
+        let oy: i64[] = g_orb_y[..];
+        let ol: i64[] = g_orb_life[..];
+        light(100);
+        for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+            if (ol[i] <= 0) { continue; }
+            color(TIDE);
+            circ(ox[i] / FP, oy[i] / FP, 3);
+            color(FROST);
+            pset(ox[i] / FP, oy[i] / FP, FROST);
+        }
+    }
+
+    // Retractable Grapple / Cutting Lance
+    if (g_grap_st != 0) {
+        light(100);
+        color(MIST);
+        line(p_x / FP + 5, p_y / FP + 4, g_grap_x, g_grap_y);
+        color(SPARK);
+        circ(g_grap_x, g_grap_y, 2);
+    }
+
+    // Bathysphere Player
+    let px_s: i64 = p_x / FP;
+    let py_s: i64 = p_y / FP;
+    let moving: bool = iabs(p_vx) + iabs(p_vy) > 4;
+    let mut sub_spr: i64 = moving ? SPR_SUB_THRUST : SPR_SUB_IDLE;
+    if (p_invuln > 0 && ((p_invuln / 4) & 1) == 0) { sub_spr = SPR_SUB_HIT; }
+    light(98);
+    spr(sub_spr, px_s, py_s, p_face < 0 ? 1 : 0);
+
+    // Dive Bell extraction hold ring
+    if (p_bell_hold > 0) {
+        light(100);
+        color(GLOW);
+        circb(px_s + 5, py_s + 4, 6 + p_bell_hold / 3);
+    }
+
+    // Expanding 360-deg Sonar Ping Wavefront
+    if (g_sonar_on) {
+        light(100);
+        color(FROST);
+        circb(g_sonar_x, g_sonar_y, g_sonar_r);
+        if (g_sonar_r > 5) {
+            color(TIDE);
+            circb(g_sonar_x, g_sonar_y, g_sonar_r - 3);
+        }
+    }
+
+    // Particles
+    let pp_x: i64[] = pt_x[..];
+    let pp_y: i64[] = pt_y[..];
+    let pp_c: i64[] = pt_col[..];
+    let pp_l: i64[] = pt_life[..];
+    light(100);
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pp_l[i] <= 0) { continue; }
+        pset(pp_x[i] / FP, pp_y[i] / FP, pp_c[i]);
+    }
+}
+
+fn draw_dive_hud() {
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(0, 0, SCR_W, HUD_H);
+    color(STEEL);
+    line(0, HUD_H - 1, SCR_W - 1, HUD_H - 1);
+
+    // Hull bar
+    let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+    let hull_warn: bool = (p_hp <= 1 || p_depth_m > safe_m) && ((g_tick / 8) & 1) == 0;
+    spr(SPR_HUD_HULL, 2, 4, 0);
+    color(NIGHT);
+    rect(10, 4, 28, 5);
+    color(hull_warn ? FLAME : FROST);
+    rect(10, 4, (p_hp * 28) / p_max_hp, 5);
+    color(STEEL);
+    rectb(10, 4, 28, 5);
+
+    // O2 bar
+    let o2_low: bool = p_o2 * 4 < p_max_o2;
+    let o2_col: i64 = (o2_low && ((g_tick / 6) & 1) == 0) ? FLAME : TIDE;
+    color(o2_low ? FLAME : MIST);
+    cursor(42, 4);
+    text("O2");
+    color(NIGHT);
+    rect(52, 4, 30, 5);
+    color(o2_col);
+    rect(52, 4, (p_o2 * 30) / p_max_o2, 5);
+    color(STEEL);
+    rectb(52, 4, 30, 5);
+
+    // Depth meter (flashes FLAME if over crush depth)
+    let depth_col: i64 = (p_depth_m > safe_m && ((g_tick / 8) & 1) == 0) ? FLAME : MIST;
+    color(depth_col);
+    cursor(86, 4);
+    num(p_depth_m);
+    text("M");
+
+    // Dive pearls
+    spr(SPR_HUD_PEARL, 114, 4, 0);
+    color(GLOW);
+    cursor(121, 4);
+    num(g_dive_pearls);
+
+    // Pinged Relic Bearing Compass Chevron
+    if (g_relic_dir_t > 0) {
+        color(((g_tick / 10) & 1) == 0 ? AMBER : SPARK);
+        cursor(148, 4);
+        if (iabs(g_relic_dir_x) >= iabs(g_relic_dir_y)) {
+            if (g_relic_dir_x > 0) { text(">>"); } else { text("<<"); }
+        } else {
+            if (g_relic_dir_y > 0) { text("vv"); } else { text("^^"); }
+        }
+    } else if (g_sonar_cd <= 0) {
+        color(TIDE);
+        cursor(146, 4);
+        text("B*");
+    }
+
+    // Leviathan Boss HUD bar in Zone 3
+    if (g_zone == 3 && g_boss_state == 1) {
+        ui_box(22, 128, 116, 13, VOID, g_boss_weak_t > 0 ? AMBER : STEEL);
+        color(FROST);
+        cursor(27, 132);
+        text("WARDEN");
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            color(i < g_boss_hp ? (g_boss_weak_t > 0 ? AMBER : TIDE) : NIGHT);
+            rect(58 + i * 14, 132, 11, 5);
+            color(STEEL);
+            rectb(58 + i * 14, 132, 11, 5);
+        }
+        color(g_boss_weak_t > 0 ? SPARK : FOG);
+        cursor(104, 132);
+        if (g_boss_weak_t > 0) { text("A:HIT"); } else { text("B:PNG"); }
+    }
+}
+
+fn draw_minimap() {
+    camera(0, 0);
+    light(100);
+    ui_box(24, 20, 112, 108, VOID, TIDE);
+    draw_zone_name(g_zone, 30, 25, FROST);
+    color(MIST);
+    cursor(94, 25);
+    text("R ");
+    num(zone_relic_count(g_zone));
+    text("/4");
+
+    let m: u8[] = g_map[..];
+    let ex: u8[] = g_explored[..];
+    let ox: i64 = 32;
+    let oy: i64 = 35;
+    for (let mut ty: i64 = 0; ty < MAP_H; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let py: i64 = oy + ty * 3;
+        for (let mut tx: i64 = 0; tx < MAP_W; tx += 1) {
+            let idx: i64 = row + tx;
+            if (ex[idx] == 0) { continue; }
+            let t: i64 = m[idx] as i64;
+            let mut c: i64 = NIGHT;
+            if (t == T_ROCK || t == T_MASONRY || t == T_CRACKED) { c = SLATE; }
+            else if (t == T_CRYSTAL) { c = FROST; }
+            else if (t == T_GATE || t == T_PYLON) { c = AMBER; }
+            else if (t == T_O2_DOME || t == T_PORTAL_UP || t == T_PORTAL_DN) { c = TIDE; }
+            else if (t == T_BELL) { c = GLOW; }
+            color(c);
+            rect(ox + tx * 3, py, 3, 3);
+        }
+    }
+
+    // Pinged relics on minimap
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_RELIC && pgl[i] > 0) {
+            color(AMBER);
+            rect(ox + (px[i] / TILE_SZ) * 3, oy + (py[i] / TILE_SZ) * 3, 3, 3);
+        }
+    }
+
+    // Player blip
+    let ptx: i64 = iclamp((p_x / FP + 5) / TILE_SZ, 0, MAP_W - 1);
+    let pty: i64 = iclamp((p_y / FP + 4) / TILE_SZ, 0, MAP_H - 1);
+    color(((g_tick / 8) & 1) == 0 ? SPARK : FROST);
+    rect(ox + ptx * 3, oy + pty * 3, 3, 3);
+
+    color(FOG);
+    cursor(30, 111);
+    text("SAFE ");
+    num(HULL_SAFE_M[g_lv_hull - 1]);
+    text("M  SEL:CLOSE");
+}
+
+fn draw_pause_modal() {
+    camera(0, 0);
+    light(100);
+    ui_box(34, 48, 92, 52, VOID, TIDE);
+    ui_center_text("PAUSED", 55, FROST, -1);
+    color(g_pause_cur == 0 ? SPARK : MIST);
+    cursor(46, 69);
+    text(g_pause_cur == 0 ? "> RESUME DIVE" : "  RESUME DIVE");
+    color(g_pause_cur == 1 ? SPARK : MIST);
+    cursor(46, 81);
+    text(g_pause_cur == 1 ? "> SURFACE HARBOUR" : "  SURFACE HARBOUR");
+}
+
+fn render_dive() {
+    backlight(ZONE_BACKLIGHT[g_zone]);
+    camera(0, 0);
+    light(-1);
+    cls(VOID);
+
+    // Subtle cool water depth backdrop
+    color(g_zone == 0 ? DUSK : NIGHT);
+    rect(0, HUD_H, SCR_W, g_zone == 3 ? 28 : 54);
+    if (g_zone == 0) {
+        // Dappled shallow sunbeams
+        color(SLATE);
+        let shift: i64 = (g_cam_x / 3) % 44;
+        for (let mut bx: i64 = -shift; bx < SCR_W; bx += 44) {
+            line(bx + 12, HUD_H, bx, HUD_H + 58);
+            line(bx + 15, HUD_H, bx + 3, HUD_H + 58);
+        }
+    }
+
+    let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    camera(g_cam_x + sx, g_cam_y - HUD_H + sy);
+
+    // Directional headlamp illumination pool
+    draw_headlamp_cone();
+
+    // Culled tilemap pass (local slice bindings outside loop!)
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let tx0: i64 = iclamp(g_cam_x / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((g_cam_x + SCR_W) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp(g_cam_y / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((g_cam_y + VIEW_H) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let wy: i64 = ty * TILE_SZ;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            let idx: i64 = row + tx;
+            let t: i64 = m[idx] as i64;
+            if (t == T_WATER) { continue; }
+            draw_tile_one(t, tx * TILE_SZ, wy, pt[idx] as i64);
+        }
+    }
+
+    draw_world_entities();
+    draw_dive_hud();
+    draw_toast();
+
+    if (g_minimap) {
+        draw_minimap();
+    } else if (g_paused) {
+        draw_pause_modal();
+    }
+}

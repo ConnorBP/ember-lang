@@ -1,0 +1,216 @@
+// ============================================================================
+// TIDEWATCH: ABYSSAL SALVAGE - Cool-palette deep-sea explorer for Ember Pocket
+// ============================================================================
+// Explore 4 interconnected abyssal sectors in a riveted bathysphere, emit
+// 360-deg acoustic sonar pings to reveal dark caverns and tune resonance
+// locks, reel sunken relics with your cutting grapple, upgrade at Tidewatch
+// Drydock, and vanquish the Pelagic Warden Leviathan in the Hadal Vault.
+//
+//   D-PAD   8-way buoyant bathysphere thrust / navigate Drydock & Cabinet
+//   A       Fire Retractable Grapple & Cutting Lance / confirm upgrade
+//   B       Emit 360-deg Acoustic Sonar Ping / hold at Dive Bell to extract
+//   START   Start / Pause Dive (Resume or Surface to Harbour)
+//   SELECT  Toggle Tactical Bathymetry Minimap
+// ============================================================================
+
+import "constants.ember";
+import "sprites.ember";
+import "audio.ember";
+import "zones.ember";
+import "creatures.ember";
+import "player.ember";
+import "harbour.ember";
+import "render.ember";
+
+// ---- Save / Load Persistence (slots 0..8) ----
+fn load_progress() {
+    if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
+        g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
+        g_pearls = iclamp(load(SAV_PEARLS), 0, 999999);
+        let upg: i64 = load(SAV_UPGRADES);
+        g_lv_hull = iclamp(upg & 15, 1, 4);
+        g_lv_o2 = iclamp((upg >> 4) & 15, 1, 4);
+        g_lv_thrust = iclamp((upg >> 8) & 15, 1, 4);
+        g_lv_sonar = iclamp((upg >> 12) & 15, 1, 4);
+        g_relic_mask = load(SAV_RELIC_MASK) & 65535;
+        g_zone_unlock = load(SAV_ZONE_UNLOCK) | 1;
+        g_best_depth = iclamp(load(SAV_BEST_DEPTH), 0, 1000);
+        g_dives = iclamp(load(SAV_DIVES), 0, 99999);
+        g_gate_mask = load(SAV_GATE_MASK);
+    } else {
+        g_best_score = 0;
+        g_pearls = 0;
+        g_lv_hull = 1;
+        g_lv_o2 = 1;
+        g_lv_thrust = 1;
+        g_lv_sonar = 1;
+        g_relic_mask = 0;
+        g_zone_unlock = 1;
+        g_best_depth = 0;
+        g_dives = 0;
+        g_gate_mask = 0;
+    }
+}
+
+fn save_progress() {
+    let upg: i64 = (g_lv_hull & 15) | ((g_lv_o2 & 15) << 4) | ((g_lv_thrust & 15) << 8) | ((g_lv_sonar & 15) << 12);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_MAGIC, SAVE_MAGIC_VAL);
+    save(SAV_PEARLS, g_pearls);
+    save(SAV_UPGRADES, upg);
+    save(SAV_RELIC_MASK, g_relic_mask);
+    save(SAV_ZONE_UNLOCK, g_zone_unlock);
+    save(SAV_BEST_DEPTH, g_best_depth);
+    save(SAV_DIVES, g_dives);
+    save(SAV_GATE_MASK, g_gate_mask);
+}
+
+fn commit_score_live() {
+    if (g_dive_score > g_best_score) {
+        g_best_score = g_dive_score;
+        save(SAV_BEST_SCORE, g_best_score);
+    }
+}
+
+// ---- Dive Transitions ----
+fn start_dive(zone_id: i64) {
+    g_dives += 1;
+    player_init_dive();
+    zone_enter(zone_id, false);
+    g_mode = MODE_DIVE;
+    g_mode_t = 0;
+    g_paused = false;
+    g_minimap = false;
+    save_progress();
+    music_enter_dive();
+    sync_dive_music();
+    sfx_confirm();
+}
+
+fn dive_finish(extracted: bool) {
+    g_dive_extracted = extracted;
+    if (extracted) {
+        g_dive_score += g_dive_max_m + g_dive_pearls * 2;
+        g_pearls += g_dive_pearls;
+    } else {
+        let kept: i64 = g_dive_pearls / 2;
+        g_dive_pearls = kept;
+        g_pearls += kept;
+    }
+    commit_score_live();
+    save_progress();
+    g_paused = false;
+    g_minimap = false;
+    g_mode_t = 0;
+    if (g_zone == 3 && g_boss_state == 2) {
+        g_mode = MODE_VICTORY;
+        music_enter_harbour();
+    } else {
+        g_mode = MODE_SUMMARY;
+        if (extracted) {
+            sfx_bell();
+            music_enter_harbour();
+        } else {
+            sfx_surface_fail();
+        }
+    }
+}
+
+fn tick_pause() {
+    if (btnp(UP) || btnp(DOWN)) {
+        g_pause_cur = 1 - g_pause_cur;
+        sfx_cursor();
+    }
+    if (btnp(START) || btnp(BTN_B)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cursor();
+        return;
+    }
+    if (btnp(BTN_A)) {
+        if (g_pause_cur == 0) {
+            g_paused = false;
+            music_pause(0);
+            sfx_confirm();
+        } else {
+            music_pause(0);
+            dive_finish(true);
+        }
+    }
+}
+
+// ---- Ember Pocket Lifecycle Entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_progress();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_paused = false;
+    g_minimap = false;
+    music_enter_harbour();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    g_mus_track = 0;
+    if (g_mode == MODE_DIVE) {
+        music_enter_dive();
+        sync_dive_music();
+    } else {
+        music_enter_harbour();
+    }
+}
+
+@on_tick
+fn tick() {
+    g_tick += 1;
+    g_mode_t += 1;
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_toast_t > 0) { g_toast_t -= 1; }
+    if (g_zone_fade > 0) { g_zone_fade -= 1; }
+    sfx_tick();
+
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+        draw_title_diorama();
+    } else if (g_mode == MODE_HARBOUR) {
+        tick_harbour();
+        draw_harbour();
+    } else if (g_mode == MODE_DIVE) {
+        if (g_minimap) {
+            if (btnp(SELECT) || btnp(BTN_B)) {
+                g_minimap = false;
+                sfx_cursor();
+            }
+        } else if (g_paused) {
+            tick_pause();
+        } else {
+            if (btnp(SELECT)) {
+                g_minimap = true;
+                sfx_cursor();
+            } else if (btnp(START)) {
+                g_paused = true;
+                g_pause_cur = 0;
+                music_pause(1);
+                sfx_cursor();
+            } else {
+                player_update();
+                if (g_mode == MODE_DIVE) {
+                    creatures_update();
+                    sync_dive_music();
+                }
+            }
+        }
+        if (g_mode == MODE_DIVE) {
+            render_dive();
+        } else {
+            draw_summary();
+        }
+    } else {
+        tick_summary();
+        draw_summary();
+    }
+}

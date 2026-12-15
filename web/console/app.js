@@ -138,13 +138,14 @@
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
-    musicPanel: $('musicPanel'), musicBody: $('musicBody'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
+    musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
   };
 
   // ---- app state ----------------------------------------------------------------------------------------
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
   const inApp = function () { return !!phone && phone.active(); };
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
@@ -1304,6 +1305,7 @@
     savesOnCartLoad();
     const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
     if (musicHook) musicHook.onCartSwitch();
+    if (tilemapHook) tilemapHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
     reportStored(stored);
@@ -1914,6 +1916,79 @@
     return { musicHost: musicHost, onCartSwitch: onCartSwitch, onRunPause: onRunPause, ui: function () { return musicUI; }, held: function () { return musicHeld; } };
   }
   // ---- Music panel hook: end ----
+  // ---- Tilemap panel hook: begin ----
+  function installTilemapHook(env) {
+    // Everything the hook touches comes through env so tests can run this block in an isolated vm context.
+    // env = { EP, el: {tilemapPanel, tilemapBody, btnMap}, doc, isEmbed, loadScript(src) -> Promise, editor,
+    //         getCartId(), getActivePath(), addLog(m, cls), palette(), otherFiles(), openFile(path, then),
+    //         jumpTo(line), compileNow(), openPhonePanel() -> bool }
+    var EP = env.EP, el = env.el;
+    var tilemapUI = null, loading = false, pendingCaret = false;
+    var tilemapHost = {
+      readOnly: function () { return env.editor.ext.ta.readOnly; },
+      cartId: function () { return env.getCartId(); },
+      activePath: function () { return env.getActivePath ? env.getActivePath() : 'main.ember'; },
+      log: function (m) { env.addLog(m, 'warn'); },
+      palette: env.palette,
+      otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); },
+      jumpTo: function (line) { if (env.jumpTo) env.jumpTo(line); },
+      compileNow: function () { if (env.compileNow) env.compileNow(); }
+    };
+    function ensureLoaded() {
+      if (tilemapUI) {
+        tilemapUI.show();
+        if (pendingCaret) { pendingCaret = false; tilemapUI.selectAtCaret(); }
+        return;
+      }
+      if (loading) return;
+      loading = true;
+      env.loadScript('ide_tilemap.js').then(function () { return env.loadScript('ide_tilemap_ui.js'); }).then(function () {
+        tilemapUI = EP.TilemapUI.mount(el.tilemapBody, env.editor.ext, tilemapHost);
+        if (el.tilemapPanel.open) {
+          tilemapUI.show();
+          if (pendingCaret) { pendingCaret = false; tilemapUI.selectAtCaret(); }
+        }
+      }).catch(function (e) {
+        loading = false;
+        el.tilemapBody.textContent = 'The Map editor could not load: ' + String((e && e.message) || e);
+      });
+    }
+    function openFromTrigger() {
+      if (env.isEmbed) return;
+      pendingCaret = true;
+      if (env.openPhonePanel && env.openPhonePanel()) {
+        el.tilemapPanel.open = true;
+      } else {
+        el.tilemapPanel.open = true;
+        if (el.tilemapPanel.scrollIntoView) el.tilemapPanel.scrollIntoView({ block: 'nearest' });
+      }
+      ensureLoaded();
+    }
+    el.tilemapPanel.addEventListener('toggle', function () {
+      if (!el.tilemapPanel.open) { if (tilemapUI) tilemapUI.hide(); return; }
+      ensureLoaded();
+    });
+    if (el.btnMap) {
+      el.btnMap.addEventListener('click', openFromTrigger);
+    }
+    if (env.doc) {
+      env.doc.addEventListener('keydown', function (ev) {
+        if (!ev.altKey || ev.ctrlKey || ev.metaKey || env.isEmbed) return;
+        var k = String(ev.key || '').toLowerCase();
+        if (ev.code === 'KeyM' || k === 'm') {
+          ev.preventDefault();
+          openFromTrigger();
+        }
+      });
+    }
+    function onCartSwitch() {
+      if (!tilemapUI) return;
+      tilemapUI.onCartSwitch();
+    }
+    return { tilemapHost: tilemapHost, onCartSwitch: onCartSwitch, open: openFromTrigger, ui: function () { return tilemapUI; } };
+  }
+  // ---- Tilemap panel hook: end ----
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
@@ -2878,6 +2953,13 @@
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); } });
+    tilemapHook = installTilemapHook({ EP: EP, el: el, doc: document, isEmbed: !!EMBED, loadScript: loadScript,
+      editor: editor, getCartId: function () { return cartId; }, getActivePath: function () { return session.active; },
+      addLog: addLog, palette: palette, compileNow: compileNow,
+      otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
+      openFile: function (path, then) { switchTo(path); then(); },
+      jumpTo: function (line) { openAt(session.active, line, 0); },
+      openPhonePanel: function () { return inApp() ? phone.open('tilemap') : false; } });
     editor.ext.ta.addEventListener('keydown', function (ev) {
       if (!lockedCart() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Enter') refusePreviewEdit();

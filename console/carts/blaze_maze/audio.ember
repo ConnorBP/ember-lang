@@ -6,6 +6,15 @@ global g_sfx_seq: i64 = -1;
 global g_sfx_t: i64 = 0;
 global g_sfx_wave: i64 = 1;
 global g_munch_alt: i64 = 0;
+global g_mu_sec: i64 = -1;
+global g_mu_tps: i64 = -1;
+global g_mu_arp: i64 = -1;
+
+fn music_reset_dyn() {
+    g_mu_sec = -1;
+    g_mu_tps = -1;
+    g_mu_arp = -1;
+}
 
 // Frequency jingle sequences (-1 terminates):
 //   0: ready start jingle (4 notes)
@@ -86,6 +95,7 @@ fn sfx_ready() {
 
 fn sfx_douse() {
     music_stop();
+    music_reset_dyn();
     voice(4, 12);
     tone(1900, 260, 260);
     sfx_play_seq(28, 2);
@@ -93,6 +103,7 @@ fn sfx_douse() {
 
 fn sfx_clear() {
     music_stop();
+    music_reset_dyn();
     sfx_play_seq(20, 0);
 }
 
@@ -113,7 +124,7 @@ vary drums every 4 for 2 mode fill seed 1733
 // @tune title end
 
 // @tune maze begin  gen=1 mood=upbeat seed=28 rolls=0.0.0.0.0
-// A minor pentatonic, 150 bpm, 8 bars, lead square vol 6. Call tune_maze(); to play it.
+// A minor pentatonic, 150 bpm, 8 bars, lead square vol 6 (with solar section). Call tune_maze(); to play it.
 fn tune_maze() {
     music(r"""tune maze tps 6 key A mode minor_pentatonic lead square 6
 lead   0.2.4.2.7.6.4.--|2.4.6.4.2.0.2.--|4.6.7.9.7.6.4.2.|4.2.0.--2.4.----|7.9.a.9.7.6.4.--|6.7.9.7.6.4.2.--|0.2.4.6.7.9.7.6.|4.2.0.2.0...----
@@ -125,14 +136,7 @@ vary lead every 8 for 4 mode motif seed 2801
 vary bass every 8 for 4 mode drift seed 2819
 vary arp every 8 for 4 mode ornament seed 2833
 vary drums every 6 for 2 mode fill seed 2843
-    """);
-}
-// @tune maze end
-
-// @tune solar begin  gen=1 mood=tense seed=39 rolls=0.0.0.0.0
-// D lydian, 225 bpm, 8 bars, lead saw vol 7. Call tune_solar(); to play it.
-fn tune_solar() {
-    music(r"""tune solar tps 4 key D mode lydian lead saw 7
+section solar tps 4 key D mode lydian lead saw 7
 lead   7.9.b.c.b.9.7.9.|b.c.d.c.b.9.7.--|4.6.7.9.b.9.7.6.|7.9.b.d.c...----|c.b.9.7.9.b.c.d.|e.d.c.b.9.7.9.--|7.9.b.c.d.c.b.9.|b.9.7.9.7...----
 bass   r.o.r.o.f.o.r.o.|r.o.t.o.f.o.r.o.|r.o.r.o.f.o.t.o.|r.f.o.f.r.o.r.--|r.o.r.o.f.o.r.o.|r.o.f.o.t.o.r.o.|r.o.r.o.f.o.r.o.|r.o.f.o.r.o.r.--
 arp    2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......
@@ -142,4 +146,30 @@ vary lead every 4 for 4 mode scramble seed 3907
 vary drums every 4 for 2 mode fill seed 3917
     """);
 }
-// @tune solar end
+// @tune maze end
+
+fn music_sync_maze() {
+    if (g_mode != M_PLAY) { return; }
+    let want_sec: i64 = (g_solar_t > 0) ? 1 : 0;
+    let low_pellets: bool = (g_coals_total > 0) && (g_coals_left * 4 <= g_coals_total);
+    if (want_sec != g_mu_sec) {
+        if (want_sec == 1) {
+            music_section("solar", 0);
+        } else if (g_mu_sec == 1) {
+            music_section("main", 1);
+        } else {
+            music_section("main", 0);
+        }
+        g_mu_sec = want_sec;
+    }
+    let want_tps: i64 = (want_sec == 0 && low_pellets) ? 5 : 0;
+    if (want_tps != g_mu_tps) {
+        g_mu_tps = want_tps;
+        music_tempo(want_tps);
+    }
+    let want_arp: i64 = (want_sec == 1 || low_pellets) ? 15 : 10;
+    if (want_arp != g_mu_arp) {
+        g_mu_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+}

@@ -225,8 +225,13 @@ global g_drain_cd: i64 = 0;
 // Audio jingle & music state
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
-global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table, 3=multiball
+global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table
 global g_plunge_snd_cd: i64 = 0;
+global g_mu_sec: i64 = -1;
+global g_mu_tr: i64 = -99;
+global g_mu_tps: i64 = -1;
+global g_mu_arp: i64 = -1;
+global g_mu_drm: i64 = -1;
 
 // Entity pools
 global g_wall_n: i64 = 0;

@@ -1521,5 +1521,37 @@ silky perspective scaling, cinematic 90-degree corner turns, and beat-locked mus
      Sentinel proximity.
 
 
+### Ridge Run Multi-Stage Expansion & Arcade Dynamic Audio — ✓ SHIPPED
+
+- **Ridge Run (`console/carts/ridge_run/`)**: Added 3 unlockable stages (*Alpine Ridge* `1x`,
+  *Low-Grav Crater* `2x` at 600c, *Basalt Bridge* `3x` at 1800c) in `stages.ember` with distinct
+  gravity/grip/drag physics, terrain generators, backdrops, stage selector UI, and dynamic
+  `music_section`/`music_lane`/`music_tempo`/`music_transpose` scaling during Nitro Overdrive,
+  low fuel, and air-time combos.
+- **Arcade Cart Dynamic Audio**: Adopted bar-quantized `music_section` swaps and reactive
+  `music_tempo`/`music_transpose`/`music_lane` scaling across `blaze_maze` (`section solar` +
+  low-pellet urgency), `ember_pinball` (`section multiball` + 1X–6X multiplier climb), and
+  `ember_pong` (`section clutch` Match Point + rally intensity).
+
+
+### Web IDE Visual Tilemap Editor — ✓ SHIPPED
+
+- Added a lazy-loaded `#btnMap` (`Alt+M`) + `#tilemapPanel` visual tilemap editor
+  (`web/console/ide_tilemap.js`, `web/console/ide_tilemap_ui.js`, `console/tests/ide_tilemap_test.cjs`)
+  supporting 3 zero-VM-change tilemap shapes: canonical `// @map` fenced blocks, row-loader
+  functions (`Mosskeep`/`Blaze Maze`), and raw string/grid arrays, with brush/fill/line/rect/pick
+  tools, grid resize, tile legend editing, and lossless source round-tripping.
+
+
+### Tidewatch: Abyssal Salvage (Flagship Non-Volcanic Cart) — ✓ SHIPPED
+
+- Built a cool slate/mist/tide deep-sea submarine salvage & exploration handheld cart
+  (`console/carts/tidewatch/`, 9 modular `.ember` files + 24x24 `icon.bmp`), featuring 4 `32x24`
+  depth sectors authored as canonical `// @map` blocks, `backlight()`/`light()` headlamp and
+  sonar lighting, a 4-bay Drydock upgrade shop, 16-Relic Cabinet, 3-phase Pelagic Warden
+  Leviathan boss fight, multi-session saves, and `@tune harbour` + 4-section `@tune dive`
+  dynamic music.
+
+
 
 

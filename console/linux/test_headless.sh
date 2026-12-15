@@ -287,7 +287,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=12"
+    echo "$OUT_PM" | grep -q "catalog=13"
 fi
 
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"
