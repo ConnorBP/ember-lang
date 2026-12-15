@@ -1,0 +1,321 @@
+// EMBER PINBALL - nudge/tilt, plunger, drain handling, and 5-substep update loop.
+// Handle Table Nudge (UP or SELECT) & Tilt Escalation.
+fn apply_nudge(dir_x: i64) {
+    if (g_tilted || g_tilt_cd > 0 || any_ball_in_shooter()) { return; }
+    g_tilt_cd = 12;
+    g_tilt_heat += TILT_NUDGE_ADD;
+    g_shake = 6;
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
+            balls[b].vx += dir_x * 68 + (rnd(25) - 12);
+            balls[b].vy -= 92;
+            clamp_ball_speed(b);
+        }
+    }
+    if (g_tilt_heat >= TILT_TRIP_HEAT) {
+        g_tilted = true;
+        g_save_t = 0;
+        g_bonus = 0;
+        show_banner(8, 120);
+        g_shake = 10;
+        if (g_mode == M_PLAY) { sfx_tilt(); }
+    } else if (g_tilt_heat >= TILT_WARN_HEAT) {
+        show_banner(7, 55);
+        if (g_mode == M_PLAY) { sfx_tilt_warn(); }
+    } else {
+        if (g_mode == M_PLAY) { sfx_nudge(); }
+    }
+}
+
+// Handle Plunger compression (hold DOWN or A while ball sits in shooter lane) & release launch.
+fn update_plunger(pull_btn: bool) {
+    let mut sb: i64 = -1;
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 1) {
+            sb = b;
+            break;
+        }
+    }
+    if (sb < 0) {
+        g_plunge_pull = 0;
+        g_plunge_held = false;
+        return;
+    }
+
+    let rest_y: i64 = (PLUNGE_REST_Y - BALL_R_PX) * FP;
+    let on_plunger: bool = balls[sb].y >= rest_y - 3 * FP && abs_i64(balls[sb].vy) < 40;
+
+    if (pull_btn && on_plunger) {
+        g_plunge_held = true;
+        if (g_plunge_pull < PLUNGE_MAX_PULL * FP) {
+            g_plunge_pull = min_i64(g_plunge_pull + 128, PLUNGE_MAX_PULL * FP);
+            if (g_plunge_snd_cd == 0 && g_mode == M_PLAY) {
+                sfx_plunge_tick(g_plunge_pull / FP);
+                g_plunge_snd_cd = 4;
+            }
+        }
+        balls[sb].x = SHOOT_X * FP;
+        balls[sb].y = (PLUNGE_REST_Y - BALL_R_PX) * FP + g_plunge_pull;
+        balls[sb].vx = 0;
+        balls[sb].vy = 0;
+    } else if (g_plunge_held) {
+        // Released! Launch straight UP the shooter lane into the upper arch!
+        let power: i64 = clamp_i64(g_plunge_pull / FP, 3, PLUNGE_MAX_PULL);
+        // Velocity range: ~395 (short skill shot) to ~560 (full blast all around top arch!)
+        let launch_vy: i64 = -(360 + (power * 195) / PLUNGE_MAX_PULL + rnd(14));
+        balls[sb].vy = launch_vy;
+        balls[sb].vx = 0;
+        g_plunge_pull = 0;
+        g_plunge_held = false;
+        g_skill_t = 180;
+        if (g_save_t < BALL_SAVE_FRAMES && !g_tilted) {
+            g_save_t = BALL_SAVE_FRAMES;
+        }
+        burst_sparks(SHOOT_X * FP, PLUNGE_REST_Y * FP, 7, AMBER, SPARK, 180);
+        if (g_mode == M_PLAY) { sfx_plunge_launch(power); }
+    } else {
+        if (g_plunge_pull > 0) {
+            g_plunge_pull = max_i64(0, g_plunge_pull - 512);
+        }
+    }
+}
+
+// Handle a ball draining below y = 264.
+fn handle_drain(b: i64) {
+    balls[b].active = 0;
+
+    // If Multiball still has another ball on the table, continue without losing a ball!
+    if (active_ball_count() > 0) {
+        g_multiball = false;
+        if (g_mode == M_PLAY) { music_for_mode(); }
+        return;
+    }
+
+    // Ball Save active -> instant Magma Shield rescue!
+    if (g_save_t > 0 && !g_tilted && g_mode == M_PLAY) {
+        g_save_t = 0;
+        spawn_ball_in_shooter(0);
+        // Auto-launch rescued ball right back into action!
+        balls[0].vy = -(490 + rnd(45));
+        g_skill_t = 150;
+        show_banner(4, 70);
+        add_pop(72 * FP, 224 * FP, 3, 0);
+        burst_sparks(72 * FP, 250 * FP, 14, TIDE, SPARK, 260);
+        sfx_ball_save();
+        return;
+    }
+
+    // Title demo mode -> just auto-relaunch cleanly
+    if (g_mode == M_TITLE) {
+        spawn_ball_in_shooter(0);
+        balls[0].vy = -(495 + rnd(45));
+        return;
+    }
+
+    // Real ball drain in M_PLAY
+    sfx_drain();
+    g_shake = 6;
+    if (g_tilted || g_bonus <= 0) {
+        advance_after_ball();
+    } else {
+        g_mode = M_BONUS;
+        g_bonus_shown = 0;
+        g_bonus_t = 0;
+    }
+}
+
+// Main per-frame physics update: timers, flippers, plunger, 5 substeps, spinner, drain.
+fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bool) {
+    // Cooldowns & animations
+    if (g_plunge_snd_cd > 0) { g_plunge_snd_cd -= 1; }
+    if (g_tilt_cd > 0) { g_tilt_cd -= 1; }
+    if (g_tilt_heat > 0 && (g_t % 3 == 0)) { g_tilt_heat -= 1; }
+    if (g_skill_t > 0) { g_skill_t -= 1; }
+    if (g_save_t > 0 && !any_ball_in_shooter()) { g_save_t -= 1; }
+    if (g_sling_l_flash > 0) { g_sling_l_flash -= 1; }
+    if (g_sling_r_flash > 0) { g_sling_r_flash -= 1; }
+    if (g_crucible_cd > 0) { g_crucible_cd -= 1; }
+    if (g_crucible_flash > 0) { g_crucible_flash -= 1; }
+    if (g_kickback_flash > 0) { g_kickback_flash -= 1; }
+    if (g_spinner_cd > 0) { g_spinner_cd -= 1; }
+    if (g_flash_bg > 0) { g_flash_bg -= 1; }
+    if (g_banner_t > 0) { g_banner_t -= 1; }
+    if (g_bump_combo_t > 0) {
+        g_bump_combo_t -= 1;
+        if (g_bump_combo_t == 0) { g_bump_combo = 0; }
+    }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (g_lane_cd[i] > 0) { g_lane_cd[i] -= 1; }
+        if (bumpers[i].flash > 0) { bumpers[i].flash -= 1; }
+        if (bumpers[i].ring > 0) {
+            bumpers[i].ring += 1;
+            if (bumpers[i].ring > 11) { bumpers[i].ring = 0; }
+        }
+        if (ltgts[i].flash > 0) { ltgts[i].flash -= 1; }
+    }
+    for (let mut j: i64 = 0; j < MAX_DROPS; j += 1) {
+        if (drops[j].flash > 0) { drops[j].flash -= 1; }
+    }
+
+    // Spinner spin-down & scoring ticks
+    if (g_spinner_vel > 0) {
+        let old_half: i64 = g_spinner_ang / 512;
+        g_spinner_ang += g_spinner_vel;
+        let new_half: i64 = g_spinner_ang / 512;
+        if (new_half != old_half && !g_tilted) {
+            award_score(50 * g_mult, 25, 16 * FP, 80 * FP, false);
+            if (g_mode == M_PLAY) { sfx_spinner(g_spinner_vel); }
+        }
+        g_spinner_vel = max_i64(0, g_spinner_vel - 18);
+    }
+
+    // Flipper controls (disabled on TILT) + classic lane-change + clack SFX
+    let lf: bool = left_btn && !g_tilted;
+    let rf: bool = right_btn && !g_tilted;
+    if (lf && !g_lflip_was) {
+        cycle_lanes(-1);
+        if (g_mode == M_PLAY) { sfx_flipper(true); }
+    }
+    if (rf && !g_rflip_was) {
+        cycle_lanes(1);
+        if (g_mode == M_PLAY) { sfx_flipper(true); }
+    }
+    g_lflip_was = lf;
+    g_rflip_was = rf;
+
+    if (nudge_tap && g_mode == M_PLAY) {
+        let dir_x: i64 = lf ? 1 : (rf ? -1 : 0);
+        apply_nudge(dir_x);
+    }
+
+    update_plunger(plunge_btn);
+
+    // Save trail positions & apply gentle per-frame rolling drag once per frame
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1) {
+            balls[b].trail_x = balls[b].x;
+            balls[b].trail_y = balls[b].y;
+            if (balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
+                balls[b].vx -= balls[b].vx / 256;
+                balls[b].vy -= balls[b].vy / 256;
+            }
+        }
+    }
+
+    // Crucible saucer hold & dramatic eject
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].locked_t > 0) {
+            balls[b].locked_t -= 1;
+            if (balls[b].locked_t == 0) {
+                balls[b].vx = 235 + rnd(45);
+                balls[b].vy = 115 + rnd(35);
+                g_shake = 5;
+                burst_sparks(28 * FP, 114 * FP, 10, SPARK, BLAZE, 260);
+                if (g_mode == M_PLAY) { sfx_crucible_eject(); }
+            }
+        }
+    }
+
+    // ---- 5-SUBSTEP COLLISION & KINEMATICS LOOP ----
+    let l_sub_step: i64 = FLIP_UP_STEP / SUBSTEPS + 1;
+    let dn_sub_step: i64 = FLIP_DN_STEP / SUBSTEPS + 1;
+
+    for (let mut sub: i64 = 0; sub < SUBSTEPS; sub += 1) {
+        // Advance flipper angles smoothly per substep so blades never sweep through a ball
+        let old_la: i64 = g_lflip_ang;
+        if (lf) {
+            g_lflip_ang = max_i64(FLIP_ANG_UP, g_lflip_ang - l_sub_step);
+        } else {
+            g_lflip_ang = min_i64(FLIP_ANG_DOWN, g_lflip_ang + dn_sub_step);
+        }
+        g_lflip_w = g_lflip_ang - old_la;
+
+        let old_ra: i64 = g_rflip_ang;
+        if (rf) {
+            g_rflip_ang = max_i64(FLIP_ANG_UP, g_rflip_ang - l_sub_step);
+        } else {
+            g_rflip_ang = min_i64(FLIP_ANG_DOWN, g_rflip_ang + dn_sub_step);
+        }
+        g_rflip_w = g_rflip_ang - old_ra;
+
+        // Integrate & collide each active ball
+        for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+            if (balls[b].active == 0 || balls[b].locked_t > 0) { continue; }
+            if (balls[b].in_shooter == 1 && g_plunge_held) { continue; }
+
+            // Gravity + velocity clamp
+            balls[b].vy += GRAV_SUB;
+            clamp_ball_speed(b);
+
+            balls[b].x += balls[b].vx;
+            balls[b].y += balls[b].vy;
+
+            // Plunger floor collision while ball is in shooter lane
+            if (balls[b].in_shooter == 1) {
+                let floor_y: i64 = (PLUNGE_REST_Y - BALL_R_PX) * FP + g_plunge_pull;
+                if (balls[b].x > SHOOT_DIV_X * FP && balls[b].y > floor_y) {
+                    balls[b].y = floor_y;
+                    if (balls[b].vy > 0) { balls[b].vy = -balls[b].vy / 4; }
+                    if (abs_i64(balls[b].vy) < 16) { balls[b].vy = 0; }
+                }
+                // Once ball clears the top arch into main playfield, shut one-way gate!
+                if (balls[b].x < 134 * FP) {
+                    balls[b].in_shooter = 0;
+                }
+            }
+
+            // Static walls & slingshots (SoA + Y-first AABB broadphase reject)
+            let bx: i64 = balls[b].x;
+            let by: i64 = balls[b].y;
+            let r_pad: i64 = BALL_R + 128;
+            let by_hi: i64 = by + r_pad;
+            let by_lo: i64 = by - r_pad;
+            let bx_hi: i64 = bx + r_pad;
+            let bx_lo: i64 = bx - r_pad;
+            for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+                if (by_hi < w_miny[w] || by_lo > w_maxy[w]) { continue; }
+                if (bx_hi < w_minx[w] || bx_lo > w_maxx[w]) { continue; }
+                let wk: i64 = w_kind[w];
+                if (wk == W_ONEWAY && balls[b].in_shooter == 1) { continue; }
+
+                let kick: i64 = ((wk == W_SLING_L || wk == W_SLING_R) && !g_tilted) ? SLING_KICK : 0;
+                let hit: i64 = collide_segment(b, w_x1[w], w_y1[w], w_x2[w], w_y2[w], 0, w_rest[w], kick);
+                if (hit == 1 && kick > 0) {
+                    if (wk == W_SLING_L) { g_sling_l_flash = 12; }
+                    else { g_sling_r_flash = 12; }
+                    g_shake = max_i64(g_shake, 3);
+                    award_score(75 * g_mult, 25, balls[b].x, balls[b].y - 6 * FP, true);
+                    burst_sparks(balls[b].x, balls[b].y, 6, GLOW, BLAZE, 220);
+                    if (g_mode == M_PLAY) { sfx_slingshot(); }
+                }
+            }
+
+            // Interactive playfield elements
+            collide_bumpers(b);
+            collide_targets(b);
+            collide_flipper(b, 0);
+            collide_flipper(b, 1);
+            check_sensors(b);
+
+            // Hard safety containment inside cabinet bounds (zero escape guarantee)
+            let min_bx: i64 = (6 + BALL_R_PX) * FP;
+            let max_bx: i64 = (153 - BALL_R_PX) * FP;
+            let min_by: i64 = (6 + BALL_R_PX) * FP;
+            if (balls[b].x < min_bx) { balls[b].x = min_bx; if (balls[b].vx < 0) { balls[b].vx = -balls[b].vx / 2; } }
+            if (balls[b].x > max_bx) { balls[b].x = max_bx; if (balls[b].vx > 0) { balls[b].vx = -balls[b].vx / 2; } }
+            if (balls[b].y < min_by) { balls[b].y = min_by; if (balls[b].vy < 0) { balls[b].vy = -balls[b].vy / 2; } }
+
+            clamp_ball_speed(b);
+        }
+
+        collide_ball_pair();
+    }
+
+    // Drain check (after substeps)
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 0 && balls[b].y > 266 * FP) {
+            handle_drain(b);
+            if (g_mode != M_PLAY && g_mode != M_TITLE) { break; }
+        }
+    }
+}

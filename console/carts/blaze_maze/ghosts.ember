@@ -1,0 +1,307 @@
+// ============================================================================
+// ghosts.ember - 4 Water Ghosts AI (TIDAL, MIST, SURGE, DRIP) & collisions
+// ============================================================================
+
+const GH_SCAT_TX: i64[4] = [17, 1, 17, 1];
+const GH_SCAT_TY: i64[4] = [1, 1, 14, 14];
+const GH_HOME_TX: i64[4] = [9, 9, 8, 10];
+const GH_HOME_TY: i64[4] = [7, 7, 7, 7];
+
+global gh_x: i64[4]     = [0, 0, 0, 0];
+global gh_y: i64[4]     = [0, 0, 0, 0];
+global gh_dir: i64[4]   = [2, 3, 3, 3];
+global gh_mode: i64[4]  = [2, 0, 0, 0];
+global gh_pen_t: i64[4] = [0, 0, 0, 0];
+global gh_ltx: i64[4]   = [-1, -1, -1, -1];
+global gh_lty: i64[4]   = [-1, -1, -1, -1];
+
+fn reset_actors() {
+    g_px = PLR_SPAWN_TX * TILE_FP;
+    g_py = PLR_SPAWN_TY * TILE_FP;
+    g_pdir = DIR_LEFT;
+    g_pwant = DIR_NONE;
+    g_pwant_t = 0;
+    g_pmoving = false;
+    g_solar_t = 0;
+    g_combo = 0;
+    g_dash_t = 0;
+    g_hit_freeze = 0;
+
+    g_wave_idx = 0;
+    g_wave_mode = GM_SCATTER;
+    g_wave_t = max_i64(240, 420 - (g_stage - 1) * 35);
+
+    let rel_scale: i64 = max_i64(40, 100 - (g_stage - 1) * 14);
+
+    // 0: TIDAL starts right outside Fountain Pen gate
+    gh_x[0] = PEN_EXIT_TX * TILE_FP;
+    gh_y[0] = PEN_EXIT_TY * TILE_FP;
+    gh_dir[0] = DIR_LEFT;
+    gh_mode[0] = GM_SCATTER;
+    gh_pen_t[0] = 0;
+
+    // 1: MIST leaves Fountain Pen quickly
+    gh_x[1] = 9 * TILE_FP;
+    gh_y[1] = 7 * TILE_FP;
+    gh_dir[1] = DIR_UP;
+    gh_mode[1] = GM_PEN;
+    gh_pen_t[1] = (55 * rel_scale) / 100;
+
+    // 2: SURGE leaves second
+    gh_x[2] = 8 * TILE_FP;
+    gh_y[2] = 7 * TILE_FP;
+    gh_dir[2] = DIR_UP;
+    gh_mode[2] = GM_PEN;
+    gh_pen_t[2] = (170 * rel_scale) / 100;
+
+    // 3: DRIP leaves third
+    gh_x[3] = 10 * TILE_FP;
+    gh_y[3] = 7 * TILE_FP;
+    gh_dir[3] = DIR_UP;
+    gh_mode[3] = GM_PEN;
+    gh_pen_t[3] = (300 * rel_scale) / 100;
+
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        gh_ltx[i] = -1;
+        gh_lty[i] = -1;
+    }
+}
+
+fn ghosts_frighten_all() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let gm: i64 = gh_mode[i];
+        if (gm == GM_SCATTER || gm == GM_CHASE || gm == GM_FRIGHT) {
+            gh_mode[i] = GM_FRIGHT;
+            gh_dir[i] = OPP_DIR[gh_dir[i]];
+            gh_ltx[i] = -1;
+            gh_lty[i] = -1;
+        }
+    }
+}
+
+fn ghost_target_x(i: i64, gm: i64) -> i64 {
+    if (gm == GM_EATEN) { return PEN_EXIT_TX; }
+    if (gm == GM_SCATTER) { return GH_SCAT_TX[i]; }
+    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+    if (i == G_TIDAL) { return ptx; }
+    if (i == G_MIST) { return ptx + DX[g_pdir] * 4; }
+    if (i == G_SURGE) {
+        let ax: i64 = ptx + DX[g_pdir] * 2;
+        let t0x: i64 = maze_wrap_x(fp_to_tile(gh_x[0]));
+        return ax * 2 - t0x;
+    }
+    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+    let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
+    let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
+    let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
+    return d2 > 36 ? ptx : GH_SCAT_TX[i];
+}
+
+fn ghost_target_y(i: i64, gm: i64) -> i64 {
+    if (gm == GM_EATEN) { return PEN_EXIT_TY; }
+    if (gm == GM_SCATTER) { return GH_SCAT_TY[i]; }
+    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+    if (i == G_TIDAL) { return pty; }
+    if (i == G_MIST) { return pty + DY[g_pdir] * 4; }
+    if (i == G_SURGE) {
+        let ay: i64 = pty + DY[g_pdir] * 2;
+        let t0y: i64 = clamp_i64(fp_to_tile(gh_y[0]), 0, MAZE_H - 1);
+        return ay * 2 - t0y;
+    }
+    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+    let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
+    let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
+    let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
+    return d2 > 36 ? pty : GH_SCAT_TY[i];
+}
+
+fn ghost_choose_dir(i: i64, tx: i64, ty: i64) -> i64 {
+    let opp: i64 = OPP_DIR[gh_dir[i]];
+    let gm: i64 = gh_mode[i];
+
+    if (gm == GM_FRIGHT) {
+        let mut cnt: i64 = 0;
+        let mut pick: i64 = opp;
+        for (let mut k: i64 = 0; k < 4; k += 1) {
+            let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
+            if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
+                cnt += 1;
+                if (rnd(cnt) == 0) { pick = d; }
+            }
+        }
+        return pick;
+    }
+
+    let tgx: i64 = ghost_target_x(i, gm);
+    let tgy: i64 = ghost_target_y(i, gm);
+    let mut best_d: i64 = opp;
+    let mut best_dist: i64 = 999999;
+
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
+        if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
+            let nx: i64 = tx + DX[d];
+            let ny: i64 = ty + DY[d];
+            let dist: i64 = (nx - tgx) * (nx - tgx) + (ny - tgy) * (ny - tgy);
+            if (dist < best_dist) {
+                best_dist = dist;
+                best_d = d;
+            }
+        }
+    }
+    return best_d;
+}
+
+fn ghosts_update() {
+    if (g_solar_t > 0) {
+        g_solar_t -= 1;
+        if (g_solar_t == 0) {
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                if (gh_mode[i] == GM_FRIGHT) {
+                    gh_mode[i] = g_wave_mode;
+                }
+            }
+            tune_maze();
+        }
+    } else {
+        g_wave_t -= 1;
+        if (g_wave_t <= 0) {
+            g_wave_idx += 1;
+            if (g_wave_mode == GM_SCATTER) {
+                g_wave_mode = GM_CHASE;
+                g_wave_t = g_wave_idx >= 7 ? 999999 : 1200;
+            } else {
+                g_wave_mode = GM_SCATTER;
+                g_wave_t = g_wave_idx >= 4 ? 300 : 420;
+            }
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                let gm: i64 = gh_mode[i];
+                if (gm == GM_SCATTER || gm == GM_CHASE) {
+                    gh_mode[i] = g_wave_mode;
+                    gh_dir[i] = OPP_DIR[gh_dir[i]];
+                    gh_ltx[i] = -1;
+                    gh_lty[i] = -1;
+                }
+            }
+        }
+    }
+
+    let base_spd: i64 = BASE_GHOST_SPD + min_i64(64, (g_stage - 1) * 14);
+
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let gm: i64 = gh_mode[i];
+        if (gm == GM_PEN) {
+            let hy: i64 = GH_HOME_TY[i] * TILE_FP;
+            let bob: i64 = ((frame() + i * 11) % 32 < 16) ? -32 : 32;
+            gh_y[i] = clamp_i64(gh_y[i] + bob, hy - 384, hy + 384);
+            gh_pen_t[i] -= 1;
+            if (gh_pen_t[i] <= 0) {
+                gh_mode[i] = GM_EXIT;
+            }
+        } else if (gm == GM_EXIT) {
+            let mid_x: i64 = PEN_EXIT_TX * TILE_FP;
+            let top_y: i64 = PEN_EXIT_TY * TILE_FP;
+            if (abs_i64(gh_x[i] - mid_x) > 160) {
+                gh_x[i] += gh_x[i] < mid_x ? 160 : -160;
+            } else {
+                gh_x[i] = mid_x;
+                gh_y[i] -= 176;
+                if (gh_y[i] <= top_y) {
+                    gh_y[i] = top_y;
+                    gh_dir[i] = (i % 2 == 0) ? DIR_LEFT : DIR_RIGHT;
+                    gh_mode[i] = (g_solar_t > 0 && gh_pen_t[i] >= 0) ? GM_FRIGHT : g_wave_mode;
+                    gh_pen_t[i] = 0;
+                    gh_ltx[i] = -1;
+                    gh_lty[i] = -1;
+                }
+            }
+        } else {
+            if (gm == GM_EATEN) {
+                let ex_x: i64 = PEN_EXIT_TX * TILE_FP;
+                let ex_y: i64 = PEN_EXIT_TY * TILE_FP;
+                let pen_y: i64 = PEN_MID_TY * TILE_FP;
+                if (abs_i64(gh_x[i] - ex_x) <= 512 && gh_y[i] >= ex_y && gh_y[i] < pen_y) {
+                    gh_x[i] = ex_x;
+                    gh_y[i] += 280;
+                    if (gh_y[i] >= pen_y) {
+                        gh_y[i] = pen_y;
+                        gh_mode[i] = GM_EXIT;
+                        gh_pen_t[i] = -1;
+                        emit_steam_burst(MAZE_X + PEN_MID_TX * TILE_PX + 4, MAZE_Y + PEN_MID_TY * TILE_PX + 4);
+                    }
+                    continue;
+                }
+            }
+
+            let gx: i64 = gh_x[i];
+            let gy: i64 = gh_y[i];
+            let tx: i64 = maze_wrap_x(fp_to_tile(gx));
+            let ty: i64 = clamp_i64(fp_to_tile(gy), 0, MAZE_H - 1);
+            let cx: i64 = tx * TILE_FP;
+            let cy: i64 = ty * TILE_FP;
+
+            let mut spd: i64 = base_spd;
+            if (gm == GM_EATEN) { spd = EATEN_SPD; }
+            else if (gm == GM_FRIGHT) { spd = FRIGHT_SPD; }
+            else if (maze_is_tunnel(tx, ty)) { spd = 160; }
+
+            let snap: i64 = spd / 2 + 80;
+            let mut cur_x: i64 = gx;
+            let mut cur_y: i64 = gy;
+            let mut d: i64 = gh_dir[i];
+            if ((tx != gh_ltx[i] || ty != gh_lty[i]) &&
+                abs_i64(gx - cx) <= snap && abs_i64(gy - cy) <= snap) {
+                cur_x = cx;
+                cur_y = cy;
+                gh_ltx[i] = tx;
+                gh_lty[i] = ty;
+                d = ghost_choose_dir(i, tx, ty);
+                gh_dir[i] = d;
+            }
+
+            if (DX[d] != 0) {
+                gh_x[i] = wrap_x_fp(cur_x + DX[d] * spd);
+                gh_y[i] = cur_y;
+            } else {
+                gh_x[i] = cur_x;
+                gh_y[i] = clamp_i64(cur_y + DY[d] * spd, TILE_FP, (MAZE_H - 2) * TILE_FP);
+            }
+        }
+
+        // Player-vs-Water-Ghost collision check
+        let cm: i64 = gh_mode[i];
+        if (g_mode == M_PLAY && cm != GM_PEN && cm != GM_EXIT && cm != GM_EATEN) {
+            let mut dx: i64 = abs_i64(g_px - gh_x[i]);
+            if (dx > WRAP_W_FP / 2) { dx = WRAP_W_FP - dx; }
+            let dy: i64 = abs_i64(g_py - gh_y[i]);
+            if (dx < 1344 && dy < 1344) {
+                if (cm == GM_FRIGHT) {
+                    let c: i64 = g_combo > 3 ? 3 : g_combo;
+                    let pts: i64 = 200 << c;
+                    g_combo += 1;
+                    add_score(pts);
+                    gh_mode[i] = GM_EATEN;
+                    gh_ltx[i] = -1;
+                    gh_lty[i] = -1;
+                    g_hit_freeze = 18;
+                    g_shake = 5;
+                    sfx_boil(c);
+                    let sx: i64 = MAZE_X + gh_x[i] / FP + 4;
+                    let sy: i64 = MAZE_Y + gh_y[i] / FP + 4;
+                    emit_steam_burst(sx, sy);
+                    popup_spawn(sx, sy - 4, pts, GLOW);
+                } else {
+                    g_mode = M_DIE;
+                    g_mode_t = 0;
+                    g_solar_t = 0;
+                    g_shake = 8;
+                    sfx_douse();
+                    let sx: i64 = MAZE_X + g_px / FP + 4;
+                    let sy: i64 = MAZE_Y + g_py / FP + 4;
+                    emit_steam_burst(sx, sy);
+                    return;
+                }
+            }
+        }
+    }
+}

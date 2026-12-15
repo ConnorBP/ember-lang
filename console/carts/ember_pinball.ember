@@ -1,0 +1,2764 @@
+// EMBER PINBALL - "FORGE TABLE"
+// A tactile, sub-stepped 2D physics pinball table for the 160x144 Ember Pocket!
+//
+//   LEFT  / B      Left Flipper (+ cycle E-M-B lanes left)
+//   RIGHT / A      Right Flipper (+ cycle E-M-B lanes right)
+//   DOWN  / A      Hold & release Plunger when ball is in shooter lane
+//   UP / SELECT    Table Nudge (careful: repeated nudges trigger WARNING -> TILT!)
+//   START          Start / Pause / Instant Restart
+
+// --- begin import: constants.ember ---
+// EMBER PINBALL - constants, palette, physics tuning, structs, and global state.
+
+// ---- palette (fixed 16-colour Ember Pocket palette) ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / playfield recess / shadows
+const NIGHT: i64 = 1;    // #151b27 dark obsidian cabinet / playfield floor
+const DUSK: i64 = 2;     // #212a3a dark iron plate / bevel shadow
+const SLATE: i64 = 3;    // #323e53 steel rails / mid cabinet
+const STEEL: i64 = 4;    // #4b5a70 brushed metal / guide walls
+const FOG: i64 = 5;      // #71819a dull chrome / dim text
+const MIST: i64 = 6;     // #a5b2c4 bright chrome / flippers / ball body
+const FROST: i64 = 7;    // #dde5ee specular chrome / bright HUD text
+const CINDER: i64 = 8;   // #3e1316 deep forge glow / dark lava bed
+const EMBER: i64 = 9;    // #8e1d19 red forge ring / warning / bumper rim
+const FLAME: i64 = 10;   // #d4401c bright magma / active bumper / tilt
+const BLAZE: i64 = 11;   // #f47b1b orange glow / slingshot / sparks
+const AMBER: i64 = 12;   // #ffb53d gold trim / bonus / lit lanes
+const GLOW: i64 = 13;    // #ffe38b hot gold / lit targets / score
+const SPARK: i64 = 14;   // #fff8e7 white-hot flash / specular shine
+const TIDE: i64 = 15;    // #4b9bc9 cool steel-blue / ball save / kickback
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_BALL: i64 = 0;
+const S_BALL_HOT: i64 = 1;
+const S_HUD_BALL: i64 = 2;
+const S_FLAME: i64 = 3;
+const S_STAR: i64 = 4;
+
+// ---- fixed-point & trig units ----
+const FP: i64 = 256;          // 1 px = 256 sub-pixels
+const ANG_FULL: i64 = 1024;   // 1024 steps = 360 degrees (1 deg ~= 2.844)
+
+// ---- virtual table geometry (160 x 272, 12px HUD bar -> 132px viewport) ----
+const TABLE_W: i64 = 160;
+const TABLE_H: i64 = 272;
+const HUD_H: i64 = 12;
+const VIEW_H: i64 = 132;
+const CAM_MAX_Y: i64 = 140;   // TABLE_H - VIEW_H
+
+const BALL_R_PX: i64 = 4;
+const BALL_R: i64 = 4 * FP;   // 1024 sub-pixels
+const MAX_BALLS: i64 = 2;
+
+// Shooter lane & plunger coordinates (pixels)
+const SHOOT_X: i64 = 146;
+const SHOOT_DIV_X: i64 = 139;
+const PLUNGE_REST_Y: i64 = 248;
+const PLUNGE_MAX_PULL: i64 = 16;
+
+// Flipper pivots, length, and angle bounds (in ANG_FULL: 1024 = 360 deg)
+// Angle 0 = pointing right (+x); +80 (~28 deg) down-right; -86 (~-30 deg) up-right.
+const LFLIP_X: i64 = 46;
+const RFLIP_X: i64 = 99;
+const FLIP_Y: i64 = 234;
+const FLIP_LEN: i64 = 22;
+const FLIP_R_BASE: i64 = 3 * FP;
+const FLIP_R_TIP: i64 = 2 * FP;
+const FLIP_ANG_DOWN: i64 = 80;     // +28.1 deg below horizontal
+const FLIP_ANG_UP: i64 = -86;      // -30.2 deg above horizontal
+const FLIP_UP_STEP: i64 = 42;      // angular speed per frame raising (~4 frames full sweep)
+const FLIP_DN_STEP: i64 = 28;      // angular speed per frame lowering (~6 frames return)
+
+// ---- sub-stepped physics tuning ----
+const SUBSTEPS: i64 = 4;           // 240 Hz collision solver -> zero tunneling
+const GRAV_SUB: i64 = 2;           // downward accel per substep (~1.0s full-table drop)
+const MAX_SPD_SUB: i64 = 560;      // ~2.19 px/substep (< half ball radius -> zero tunneling)
+const BUMPER_KICK: i64 = 310;      // strong radial pop kick (FP/substep)
+const SLING_KICK: i64 = 285;       // snappy angled slingshot kick (FP/substep)
+const KICKBACK_VY: i64 = -440;     // left outlane kickback rescue velocity
+
+// ---- gameplay & scoring rules ----
+const BALLS_PER_GAME: i64 = 3;
+const EXTRA_BALL_SCORE: i64 = 25000;
+const BALL_SAVE_FRAMES: i64 = 480;     // 8 seconds grace after launch or multiball
+const TILT_WARN_HEAT: i64 = 68;
+const TILT_TRIP_HEAT: i64 = 104;
+const TILT_NUDGE_ADD: i64 = 38;
+
+// ---- game modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_BONUS: i64 = 2;
+const M_OVER: i64 = 3;
+
+// ---- save slots ----
+const SAV_HI1: i64 = 0;
+const SAV_HI2: i64 = 1;
+const SAV_HI3: i64 = 2;
+const SAV_BEST_MB: i64 = 3;
+const SAV_BEST_MULT: i64 = 4;
+
+// ---- table element limits ----
+const MAX_WALLS: i64 = 40;
+const MAX_BUMPERS: i64 = 3;
+const MAX_DROPS: i64 = 4;
+const MAX_LTGTS: i64 = 3;
+const MAX_PARTS: i64 = 32;
+const MAX_POPS: i64 = 8;
+
+// Wall types
+const W_SOLID: i64 = 0;       // standard steel/rubber wall
+const W_SLING_L: i64 = 1;     // active left slingshot face
+const W_SLING_R: i64 = 2;     // active right slingshot face
+const W_ONEWAY: i64 = 3;      // top shooter gate (blocks return into shooter lane)
+
+// ---- structs ----
+struct Ball {
+    active: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    in_shooter: i64;
+    locked_t: i64;        // > 0 when paused inside Crucible saucer
+    trail_x: i64;
+    trail_y: i64;
+    hot: i64;             // 1 for golden multiball ember orb
+}
+
+struct Bumper {
+    x: i64;
+    y: i64;
+    r: i64;               // px
+    flash: i64;
+    ring: i64;
+    hits: i64;
+}
+
+struct Target {
+    x1: i64;
+    y1: i64;
+    x2: i64;
+    y2: i64;
+    nx: i64;
+    ny: i64;
+    state: i64;           // drop: 1=up, 0=down; standup: 1=lit, 0=unlit
+    flash: i64;
+}
+
+struct Pop {
+    x: i64;
+    y: i64;
+    life: i64;
+    kind: i64;            // 0=num, 1=MULT, 2=MULTI!, 3=SAVE!, 4=SKILL!, 5=KICK!, 6=JACKPOT, 7=EXTRA!
+    val: i64;
+}
+
+// ---- global game state ----
+global g_mode: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+
+global g_score: i64 = 0;
+global g_ball_num: i64 = 1;
+global g_balls_left: i64 = 3;
+global g_mult: i64 = 1;
+global g_bonus: i64 = 0;
+global g_bonus_shown: i64 = 0;
+global g_bonus_t: i64 = 0;
+global g_extra_earned: bool = false;
+global g_multiball: bool = false;
+global g_mb_count: i64 = 0;
+global g_new_hi: bool = false;
+
+// Persistent leaderboard / stats
+global g_hi1: i64 = 0;
+global g_hi2: i64 = 0;
+global g_hi3: i64 = 0;
+global g_best_mb: i64 = 0;
+global g_best_mult: i64 = 1;
+
+// Camera & screen juice
+global g_cam_y: i64 = 140 * FP;
+global g_shake: i64 = 0;
+global g_flash_bg: i64 = 0;
+global g_banner_t: i64 = 0;
+global g_banner_id: i64 = 0;   // 1=SKILL, 2=MULT UP, 3=MULTIBALL, 4=BALL SAVED, 5=KICKBACK, 6=EXTRA BALL, 7=WARN, 8=TILT, 9=JACKPOT
+
+// Plunger, flippers, slingshots, spinner, lanes, crucible, kickback, save, tilt
+global g_plunge_pull: i64 = 0;     // 0..PLUNGE_MAX_PULL*FP
+global g_plunge_held: bool = false;
+global g_skill_t: i64 = 0;         // skill-shot window after launch
+global g_skill_lane: i64 = 1;      // blinking target lane (0..2)
+
+global g_lflip_ang: i64 = 80;
+global g_rflip_ang: i64 = 80;
+global g_lflip_w: i64 = 0;         // angular vel per substep
+global g_rflip_w: i64 = 0;
+global g_lflip_was: bool = false;
+global g_rflip_was: bool = false;
+
+global g_sling_l_flash: i64 = 0;
+global g_sling_r_flash: i64 = 0;
+
+global g_lane_lit: i64[3] = [0, 0, 0];
+global g_lane_cd: i64[3] = [0, 0, 0];
+
+global g_spinner_vel: i64 = 0;
+global g_spinner_ang: i64 = 0;
+global g_spinner_cd: i64 = 0;
+
+global g_crucible_cd: i64 = 0;
+global g_crucible_flash: i64 = 0;
+
+global g_kickback_lit: bool = true;
+global g_kickback_flash: i64 = 0;
+global g_save_t: i64 = 0;
+
+global g_tilt_heat: i64 = 0;
+global g_tilt_cd: i64 = 0;
+global g_tilted: bool = false;
+global g_bump_combo: i64 = 0;
+global g_bump_combo_t: i64 = 0;
+global g_drain_cd: i64 = 0;
+
+// Audio jingle & music state
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table, 3=multiball
+global g_plunge_snd_cd: i64 = 0;
+
+// Entity pools
+global g_wall_n: i64 = 0;
+global g_pt_i: i64 = 0;
+global g_pop_i: i64 = 0;
+
+global balls: Ball[2] = [
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 },
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 }
+];
+
+// Structure-of-Arrays wall pool (avoids copying a 40-element struct array per field read)
+global w_x1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_x2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_minx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_miny: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxy: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_rest: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_kind: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+global bumpers: Bumper[3] = [
+    Bumper { x: 50, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },
+    Bumper { x: 94, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },
+    Bumper { x: 72, y: 114, r: 10, flash: 0, ring: 0, hits: 0 }
+];
+
+global drops: Target[4] = [
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 }
+];
+
+global ltgts: Target[3] = [
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 }
+];
+
+// Structure-of-Arrays particle pool
+global pt_x: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_y: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vx: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vy: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_life: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_col: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+global pops: Pop[8] = [
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }
+];
+// --- end import: constants.ember ---
+// --- begin import: math.ember ---
+// EMBER PINBALL - deterministic fixed-point math, particles, popups, and Top-3 save persistence.
+
+// Quarter-wave sine table: round(256 * sin(k * pi / 128)) for k = 0..64.
+const SIN_Q: i64[65] = [
+    0, 6, 13, 19, 25, 31, 38, 44, 50,
+    56, 62, 68, 74, 80, 86, 92, 98,
+    104, 109, 115, 121, 126, 132, 137, 142,
+    147, 153, 158, 162, 167, 172, 177, 181,
+    185, 190, 194, 198, 202, 206, 209, 213,
+    216, 220, 223, 226, 229, 231, 234, 237,
+    239, 241, 243, 245, 247, 248, 250, 251,
+    252, 253, 254, 255, 255, 256, 256, 256
+];
+
+fn abs_i64(v: i64) -> i64 {
+    return (v < 0) ? -v : v;
+}
+
+fn min_i64(a: i64, b: i64) -> i64 {
+    return (a < b) ? a : b;
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    return (a > b) ? a : b;
+}
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+// Fixed-point sine for angle a in ANG_FULL (1024 steps = 360 deg). Returns -256..+256.
+fn sin_fp(a: i64) -> i64 {
+    let mut u: i64 = a % ANG_FULL;
+    if (u < 0) { u += ANG_FULL; }
+    let mut q: i64 = 0;
+    let mut neg: bool = false;
+    if (u < 256) {
+        q = u;
+    } else if (u < 512) {
+        q = 512 - u;
+    } else if (u < 768) {
+        q = u - 512;
+        neg = true;
+    } else {
+        q = 1024 - u;
+        neg = true;
+    }
+    let idx: i64 = q / 4;
+    let rem: i64 = q % 4;
+    let mut val: i64 = 256;
+    if (idx < 64) {
+        let a0: i64 = SIN_Q[idx];
+        let a1: i64 = SIN_Q[idx + 1];
+        val = a0 + ((a1 - a0) * rem) / 4;
+    }
+    return neg ? -val : val;
+}
+
+fn cos_fp(a: i64) -> i64 {
+    return sin_fp(a + 256);
+}
+
+// Fast exact integer square root (handles up to 62-bit positive values safely).
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 16777216) { x = 4096; }
+    else if (x > 65536) { x = 256; }
+    else if (x > 256) { x = 32; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut it: i64 = 0;
+    while (y != x && it < 20) {
+        if (y > x && it > 2) { break; }
+        x = y;
+        if (x <= 0) { return 0; }
+        y = (x + n / x) / 2;
+        it += 1;
+    }
+    // Guarantee x*x <= n < (x+1)*(x+1)
+    while (x * x > n) { x -= 1; }
+    return x;
+}
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = abs_i64(v);
+    let mut d: i64 = 1;
+    while (n >= 10) {
+        n /= 10;
+        d += 1;
+    }
+    return d;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let w: i64 = textw(s);
+    let x: i64 = (160 - w) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- particles & floating score popups ----
+fn clear_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        pt_life[i] = 0;
+    }
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        pops[j].life = 0;
+    }
+}
+
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_i;
+    g_pt_i = (g_pt_i + 1) % MAX_PARTS;
+    pt_x[i] = x;
+    pt_y[i] = y;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn burst_sparks(x: i64, y: i64, n: i64, col1: i64, col2: i64, spd: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let ang: i64 = rnd(ANG_FULL);
+        let mag: i64 = spd / 2 + rnd(spd);
+        let vx: i64 = (cos_fp(ang) * mag) / FP;
+        let vy: i64 = (sin_fp(ang) * mag) / FP;
+        emit_part(x, y, vx, vy, 12 + rnd(12), (i % 2 == 0) ? col1 : col2);
+    }
+}
+
+fn update_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += 12;
+            pt_vx[i] = (pt_vx[i] * 15) / 16;
+            pt_life[i] -= 1;
+        }
+    }
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        if (pops[j].life > 0) {
+            pops[j].y -= 64;
+            pops[j].life -= 1;
+        }
+    }
+}
+
+fn add_pop(x: i64, y: i64, kind: i64, val: i64) {
+    let i: i64 = g_pop_i;
+    g_pop_i = (g_pop_i + 1) % MAX_POPS;
+    pops[i].x = clamp_i64(x, 16 * FP, 124 * FP);
+    pops[i].y = clamp_i64(y, 18 * FP, 240 * FP);
+    pops[i].life = 36;
+    pops[i].kind = kind;
+    pops[i].val = val;
+}
+
+fn show_banner(id: i64, dur: i64) {
+    g_banner_id = id;
+    g_banner_t = dur;
+}
+
+// ---- Top 3 High Score & Record Save Persistence ----
+fn load_records() {
+    g_hi1 = load(SAV_HI1);
+    g_hi2 = load(SAV_HI2);
+    g_hi3 = load(SAV_HI3);
+    g_best_mb = load(SAV_BEST_MB);
+    g_best_mult = load(SAV_BEST_MULT);
+    if (g_hi1 < 0) { g_hi1 = 0; }
+    if (g_hi2 < 0) { g_hi2 = 0; }
+    if (g_hi3 < 0) { g_hi3 = 0; }
+    if (g_best_mb < 0) { g_best_mb = 0; }
+    if (g_best_mult < 1) { g_best_mult = 1; }
+}
+
+fn save_records() {
+    save(SAV_HI1, g_hi1);
+    save(SAV_HI2, g_hi2);
+    save(SAV_HI3, g_hi3);
+    save(SAV_BEST_MB, g_best_mb);
+    save(SAV_BEST_MULT, g_best_mult);
+}
+
+fn record_final_score(sc: i64) {
+    if (sc <= 0) { return; }
+    if (sc > g_hi1) {
+        g_hi3 = g_hi2;
+        g_hi2 = g_hi1;
+        g_hi1 = sc;
+        g_new_hi = true;
+    } else if (sc > g_hi2 && sc != g_hi1) {
+        g_hi3 = g_hi2;
+        g_hi2 = sc;
+    } else if (sc > g_hi3 && sc != g_hi1 && sc != g_hi2) {
+        g_hi3 = sc;
+    }
+    if (g_mb_count > g_best_mb) { g_best_mb = g_mb_count; }
+    if (g_mult > g_best_mult) { g_best_mult = g_mult; }
+    save_records();
+}
+// --- end import: math.ember ---
+// --- begin import: table.ember ---
+// EMBER PINBALL - Forge Table wall geometry, interactive elements, and scoring logic.
+
+fn add_wall(x1: i64, y1: i64, x2: i64, y2: i64, rest: i64, kind: i64) {
+    if (g_wall_n >= MAX_WALLS) { return; }
+    let i: i64 = g_wall_n;
+    g_wall_n += 1;
+    let fx1: i64 = x1 * FP;
+    let fy1: i64 = y1 * FP;
+    let fx2: i64 = x2 * FP;
+    let fy2: i64 = y2 * FP;
+    w_x1[i] = fx1;
+    w_y1[i] = fy1;
+    w_x2[i] = fx2;
+    w_y2[i] = fy2;
+    w_minx[i] = min_i64(fx1, fx2);
+    w_maxx[i] = max_i64(fx1, fx2);
+    w_miny[i] = min_i64(fy1, fy2);
+    w_maxy[i] = max_i64(fy1, fy2);
+    w_rest[i] = rest;
+    w_kind[i] = kind;
+}
+
+fn init_target(arr_kind: i64, idx: i64, x1: i64, y1: i64, x2: i64, y2: i64) {
+    let fx1: i64 = x1 * FP;
+    let fy1: i64 = y1 * FP;
+    let fx2: i64 = x2 * FP;
+    let fy2: i64 = y2 * FP;
+    let dx: i64 = fx2 - fx1;
+    let dy: i64 = fy2 - fy1;
+    let dlen: i64 = isqrt(dx * dx + dy * dy);
+    let nx: i64 = (dlen > 0) ? (-dy * FP) / dlen : -FP;
+    let ny: i64 = (dlen > 0) ? (dx * FP) / dlen : 0;
+    if (arr_kind == 0) {
+        drops[idx].x1 = fx1; drops[idx].y1 = fy1;
+        drops[idx].x2 = fx2; drops[idx].y2 = fy2;
+        drops[idx].nx = nx;  drops[idx].ny = ny;
+        drops[idx].state = 1; drops[idx].flash = 0;
+    } else {
+        ltgts[idx].x1 = fx1; ltgts[idx].y1 = fy1;
+        ltgts[idx].x2 = fx2; ltgts[idx].y2 = fy2;
+        ltgts[idx].nx = nx;  ltgts[idx].ny = ny;
+        ltgts[idx].state = 0; ltgts[idx].flash = 0;
+    }
+}
+
+const ARCH_X: i64[13] = [6, 9, 16, 28, 43, 60, 80, 99, 116, 131, 143, 150, 153];
+const ARCH_Y: i64[13] = [56, 43, 31, 21, 13, 8, 6, 8, 13, 21, 31, 43, 56];
+
+// Construct all static Forge Table rails, smooth top arch, guides, and slingshots.
+fn init_table_geometry() {
+    g_wall_n = 0;
+
+    // 1. Smooth 12-segment outer top arch from left wall (6, 56) over apex (80, 6) to right wall (153, 56).
+    // Center (79.5, 56), Rx = 73.5, Ry = 50 -> exact vertical tangents at both sides!
+    for (let mut k: i64 = 0; k < 12; k += 1) {
+        add_wall(ARCH_X[k], ARCH_Y[k], ARCH_X[k + 1], ARCH_Y[k + 1], 160, W_SOLID);
+    }
+
+    // 2. Outer side walls & shooter lane boundaries
+    add_wall(6, 56, 6, 226, 150, W_SOLID);           // Left outer cabinet wall
+    add_wall(153, 56, 153, 266, 140, W_SOLID);       // Right outer shooter wall
+    add_wall(139, 58, 139, 266, 150, W_SOLID);       // Inner playfield / shooter divider
+    add_wall(139, 266, 153, 266, 90, W_SOLID);       // Shooter floor safety stop
+
+    // 3. One-way gate at top of shooter lane: lets launched balls exit UP into arch,
+    //    blocks active balls from ever re-entering the shooter lane!
+    add_wall(139, 58, 148, 36, 160, W_ONEWAY);
+
+    // 4. Lower drain funnels (guide outlane balls cleanly toward center drain)
+    add_wall(6, 226, 42, 258, 120, W_SOLID);         // Left outlane apron
+    add_wall(139, 226, 103, 258, 120, W_SOLID);      // Right outlane apron
+
+    // 5. Left & Right Inlane/Outlane Dividers + Flipper Feed Guides
+    add_wall(20, 188, 20, 218, 140, W_SOLID);        // Left inlane vertical wall
+    add_wall(20, 218, 46, 234, 110, W_SOLID);        // Left flipper feed rail
+    add_wall(125, 188, 125, 218, 140, W_SOLID);      // Right inlane vertical wall
+    add_wall(125, 218, 99, 234, 110, W_SOLID);       // Right flipper feed rail
+
+    // 6. Left Slingshot triangle: active rubber (32,182)-(48,216), passive back/bottom
+    add_wall(32, 182, 48, 216, 180, W_SLING_L);      // Active kicker face
+    add_wall(32, 182, 32, 208, 130, W_SOLID);        // Left side facing inlane
+    add_wall(32, 208, 48, 216, 130, W_SOLID);        // Bottom facing flipper guide
+
+    // 7. Right Slingshot triangle: active rubber (113,182)-(97,216), passive back/bottom
+    add_wall(113, 182, 97, 216, 180, W_SLING_R);     // Active kicker face
+    add_wall(113, 182, 113, 208, 130, W_SOLID);      // Right side facing inlane
+    add_wall(113, 208, 97, 216, 130, W_SOLID);       // Bottom facing flipper guide
+
+    // 8. Upper Rollover Lane Divider Fins (E - M - B lanes: x=46..60, 64..78, 82..96)
+    add_wall(44, 34, 44, 54, 150, W_SOLID);
+    add_wall(62, 34, 62, 54, 150, W_SOLID);
+    add_wall(80, 34, 80, 54, 150, W_SOLID);
+    add_wall(98, 34, 98, 54, 150, W_SOLID);
+
+    // 9. Left Orbit inner guide rail (channels spinner shots cleanly!)
+    add_wall(24, 64, 24, 102, 150, W_SOLID);
+    add_wall(24, 64, 34, 48, 150, W_SOLID);
+
+    // 10. Upper-right guide fin (channels right orbit & protects top-right arch flow)
+    add_wall(118, 60, 124, 78, 150, W_SOLID);
+    add_wall(118, 60, 108, 46, 150, W_SOLID);
+
+    // 11. Subtle mid-wall angled cheeks to keep balls active & prevent dead stalls
+    add_wall(6, 166, 12, 178, 160, W_SOLID);         // Left lower cheek
+    add_wall(139, 172, 132, 182, 160, W_SOLID);      // Right lower cheek
+
+    // 12. 3 Forge Pop Bumpers
+    bumpers[0].x = 50;  bumpers[0].y = 86;  bumpers[0].r = 10;
+    bumpers[1].x = 94;  bumpers[1].y = 86;  bumpers[1].r = 10;
+    bumpers[2].x = 72;  bumpers[2].y = 114; bumpers[2].r = 10;
+
+    // 13. Right Drop Target Bank (4 targets along mid-right diagonal, facing left flipper!)
+    init_target(0, 0, 134, 120, 132, 129);
+    init_target(0, 1, 132, 132, 130, 141);
+    init_target(0, 2, 130, 144, 128, 153);
+    init_target(0, 3, 128, 156, 126, 165);
+
+    // 14. Left Forge Rune Targets (3 standups on mid-left wall, relight Kickback!)
+    init_target(1, 0, 10, 124, 12, 133);
+    init_target(1, 1, 12, 136, 14, 145);
+    init_target(1, 2, 14, 148, 16, 157);
+}
+
+fn reset_targets_and_lanes() {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_lane_lit[i] = 0;
+        g_lane_cd[i] = 0;
+        bumpers[i].flash = 0;
+        bumpers[i].ring = 0;
+        bumpers[i].hits = 0;
+        ltgts[i].state = 0;
+        ltgts[i].flash = 0;
+    }
+    for (let mut j: i64 = 0; j < MAX_DROPS; j += 1) {
+        drops[j].state = 1;
+        drops[j].flash = 0;
+    }
+}
+
+fn spawn_ball_in_shooter(slot: i64) {
+    balls[slot].active = 1;
+    balls[slot].x = SHOOT_X * FP;
+    balls[slot].y = (PLUNGE_REST_Y - BALL_R_PX) * FP;
+    balls[slot].vx = 0;
+    balls[slot].vy = 0;
+    balls[slot].in_shooter = 1;
+    balls[slot].locked_t = 0;
+    balls[slot].trail_x = balls[slot].x;
+    balls[slot].trail_y = balls[slot].y;
+    balls[slot].hot = 0;
+}
+
+fn active_ball_count() -> i64 {
+    return balls[0].active + balls[1].active;
+}
+
+fn any_ball_in_shooter() -> bool {
+    if (balls[0].active == 1 && balls[0].in_shooter == 1) { return true; }
+    if (balls[1].active == 1 && balls[1].in_shooter == 1) { return true; }
+    return false;
+}
+
+fn serve_next_ball() {
+    balls[0].active = 0;
+    balls[1].active = 0;
+    spawn_ball_in_shooter(0);
+    g_multiball = false;
+    g_plunge_pull = 0;
+    g_plunge_held = false;
+    g_skill_t = 0;
+    g_skill_lane = rnd(3);
+    g_mult = 1;
+    g_bonus = 0;
+    g_tilted = false;
+    g_tilt_heat = 0;
+    g_tilt_cd = 0;
+    g_kickback_lit = true;
+    g_kickback_flash = 0;
+    g_save_t = 0;
+    g_bump_combo = 0;
+    g_bump_combo_t = 0;
+    g_spinner_vel = 0;
+    g_crucible_cd = 0;
+    g_drain_cd = 0;
+    g_lflip_ang = FLIP_ANG_DOWN;
+    g_rflip_ang = FLIP_ANG_DOWN;
+    g_lflip_w = 0;
+    g_rflip_w = 0;
+    g_cam_y = CAM_MAX_Y * FP;
+    if (g_mode == M_PLAY) {
+        music_for_mode();
+    }
+}
+
+fn reset_new_game() {
+    g_score = 0;
+    g_ball_num = 1;
+    g_balls_left = BALLS_PER_GAME;
+    g_extra_earned = false;
+    g_mb_count = 0;
+    g_new_hi = false;
+    g_paused = false;
+    g_shake = 0;
+    g_flash_bg = 0;
+    g_banner_t = 0;
+    g_seq_i = -1;
+    clear_fx();
+    reset_targets_and_lanes();
+    serve_next_ball();
+}
+
+// Award score (respects TILT and updates Extra Ball & live High Score persistence).
+fn award_score(pts: i64, bonus_add: i64, wx: i64, wy: i64, show_pop: bool) {
+    if (g_tilted || g_mode != M_PLAY) { return; }
+    g_score += pts;
+    g_bonus += bonus_add;
+    if (show_pop && pts > 0) {
+        add_pop(wx, wy, 0, pts);
+    }
+    // Check Extra Ball milestone
+    if (!g_extra_earned && g_score >= EXTRA_BALL_SCORE) {
+        g_extra_earned = true;
+        g_balls_left += 1;
+        show_banner(6, 75);
+        add_pop(72 * FP, 140 * FP, 7, 0);
+        sfx_extra_ball();
+    }
+    // Persist new #1 High Score live so progress is never lost
+    if (g_score > g_hi1) {
+        g_hi1 = g_score;
+        g_new_hi = true;
+        save(SAV_HI1, g_hi1);
+    }
+}
+
+// Trigger 2-Ball Ember Multiball: launches a glowing hot 2nd orb from the Crucible!
+fn trigger_multiball() {
+    if (g_tilted) { return; }
+    let mut slot: i64 = -1;
+    if (balls[0].active == 0) { slot = 0; }
+    else if (balls[1].active == 0) { slot = 1; }
+    if (slot < 0) {
+        // Already 2 balls in play -> JACKPOT!
+        let jp: i64 = 5000 * g_mult;
+        award_score(jp, 1000, 72 * FP, 120 * FP, false);
+        add_pop(72 * FP, 120 * FP, 6, jp);
+        show_banner(9, 75);
+        g_shake = 8;
+        g_flash_bg = 12;
+        burst_sparks(72 * FP, 120 * FP, 16, SPARK, AMBER, 320);
+        sfx_multiball();
+        return;
+    }
+    balls[slot].active = 1;
+    balls[slot].x = 28 * FP;
+    balls[slot].y = 114 * FP;
+    balls[slot].vx = 210 + rnd(50);
+    balls[slot].vy = -220 - rnd(40);
+    balls[slot].in_shooter = 0;
+    balls[slot].locked_t = 0;
+    balls[slot].trail_x = balls[slot].x;
+    balls[slot].trail_y = balls[slot].y;
+    balls[slot].hot = 1;
+    g_multiball = true;
+    g_mb_count += 1;
+    if (g_mb_count > g_best_mb) {
+        g_best_mb = g_mb_count;
+        save(SAV_BEST_MB, g_best_mb);
+    }
+    g_save_t = BALL_SAVE_FRAMES;
+    g_shake = 9;
+    g_flash_bg = 14;
+    show_banner(3, 85);
+    add_pop(72 * FP, 118 * FP, 2, 0);
+    burst_sparks(28 * FP, 114 * FP, 16, SPARK, FLAME, 300);
+    sfx_multiball();
+    music_for_mode();
+}
+
+// Rotate E-M-B rollover lamps on flipper press (classic pinball lane change!).
+fn cycle_lanes(dir: i64) {
+    if (g_tilted) { return; }
+    let a: i64 = g_lane_lit[0];
+    let b: i64 = g_lane_lit[1];
+    let c: i64 = g_lane_lit[2];
+    if (dir > 0) {
+        g_lane_lit[0] = c;
+        g_lane_lit[1] = a;
+        g_lane_lit[2] = b;
+    } else {
+        g_lane_lit[0] = b;
+        g_lane_lit[1] = c;
+        g_lane_lit[2] = a;
+    }
+}
+// --- end import: table.ember ---
+// --- begin import: audio.ember ---
+// EMBER PINBALL - energetic arcade pinball music (with vary lines) and tactile mechanical SFX.
+
+// Short note jingles (Hz), terminated by -1:
+//  0: start game    5: mult up    10: multiball fanfare    17: extra ball    23: ball save
+const PIN_JINGLE: i64[28] = [
+    440, 554, 659, 880, -1,
+    523, 659, 784, 1046, -1,
+    587, 740, 880, 1175, 880, 1480, -1,
+    523, 659, 784, 1046, 1318, -1,
+    392, 523, 784, 1046, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(280);
+}
+
+fn tick_audio() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = PIN_JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 65);
+    g_seq_i += 1;
+    g_seq_t = 3;
+}
+
+// Crisp solenoid clack when snapping a flipper up
+fn sfx_flipper(up: bool) {
+    voice(4, 6);
+    tone(up ? 280 : 180, 95, 22);
+    voice(0, 4);
+    tone(up ? 190 : 130, 110, 18);
+}
+
+fn sfx_plunge_tick(pull: i64) {
+    let hz: i64 = 180 + pull * 18;
+    voice(2, 4);
+    tone(hz, hz + 40, 18);
+}
+
+fn sfx_plunge_launch(power: i64) {
+    let hi: i64 = 320 + power * 28;
+    voice(3, 8);
+    tone(140, hi, 110);
+    voice(4, 6);
+    tone(420, 160, 55);
+}
+
+// Rising-pitch pop bumper thump!
+fn sfx_bumper(combo: i64) {
+    let base: i64 = 240 + combo * 44;
+    voice(2, 10);
+    tone(base, base + 190, 58);
+    voice(4, 6);
+    tone(360, 120, 26);
+}
+
+// Snappy rubber slingshot kick
+fn sfx_slingshot() {
+    voice(1, 8);
+    tone(520, 220, 48);
+    voice(4, 5);
+    tone(700, 260, 22);
+}
+
+// Metallic drop target clank
+fn sfx_drop_target() {
+    voice(0, 8);
+    tone(660, 880, 55);
+    voice(4, 7);
+    tone(920, 320, 32);
+}
+
+fn sfx_rune_target(idx: i64) {
+    let hz: i64 = 523 + idx * 130;
+    voice(1, 7);
+    tone(hz, hz + 140, 55);
+}
+
+fn sfx_rollover(lane: i64) {
+    let hz: i64 = 587 + lane * 110;
+    voice(1, 6);
+    tone(hz, hz + 80, 45);
+}
+
+fn sfx_spinner(vel: i64) {
+    let hz: i64 = clamp_i64(680 + vel / 2, 680, 1580);
+    voice(1, 4);
+    tone(hz, hz + 60, 16);
+}
+
+fn sfx_crucible_catch() {
+    voice(2, 8);
+    tone(440, 220, 120);
+}
+
+fn sfx_crucible_eject() {
+    voice(3, 9);
+    tone(180, 620, 95);
+    voice(4, 7);
+    tone(360, 110, 45);
+}
+
+fn sfx_kickback() {
+    voice(3, 10);
+    tone(220, 880, 125);
+    voice(4, 8);
+    tone(520, 140, 60);
+}
+
+fn sfx_ball_clack() {
+    voice(4, 5);
+    tone(1400, 900, 14);
+}
+
+fn sfx_nudge() {
+    voice(4, 8);
+    tone(130, 55, 55);
+}
+
+fn sfx_tilt_warn() {
+    voice(3, 9);
+    tone(240, 180, 140);
+    music_duck(200);
+}
+
+fn sfx_tilt() {
+    music_stop();
+    g_cur_tune = 0;
+    voice(3, 11);
+    tone(180, 65, 360);
+    voice(4, 8);
+    tone(120, 50, 240);
+}
+
+fn sfx_drain() {
+    voice(2, 9);
+    tone(310, 82, 290);
+    music_duck(320);
+}
+
+fn sfx_bonus_tick(step: i64) {
+    let hz: i64 = clamp_i64(440 + step * 36, 440, 1320);
+    voice(1, 6);
+    tone(hz, hz + 30, 32);
+}
+
+fn sfx_mult_up() {
+    play_jingle(5);
+}
+
+fn sfx_multiball() {
+    play_jingle(10);
+}
+
+fn sfx_extra_ball() {
+    play_jingle(17);
+}
+
+fn sfx_ball_save() {
+    play_jingle(23);
+}
+
+fn sfx_start() {
+    play_jingle(0);
+}
+
+fn sfx_pause() {
+    voice(1, 6);
+    tone(784, 440, 55);
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Punchy arcade attract groove (D mixolydian, 112 bpm, pulse lead) with organic variation.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
+lead   0.2.4.7.6.4.2.4.|5.7.9.7.6...4...|7.9.a.9.7.6.4.2.|4.2.0.2.0.......
+bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.o.f.--
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2.4.1...|1...4...2...4...|1...4...2.4.62..
+chords 0630
+vary lead every 4 for 4 mode ornament seed 7103
+vary drums every 4 for 2 mode fill seed 7117
+    """);
+}
+// @tune title end
+
+// @tune forge_table begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Driving volcanic arcade pinball groove (E dorian, 128 bpm, square lead) with motif/fill/drift.
+fn tune_forge_table() {
+    music(r"""tune forge_table tps 7 key E mode dorian lead square 4
+lead   0.3.4.7.6.4.3.0.|2.4.6.7.9...7...|a.9.7.6.7.6.4.3.|4.3.2.0.2...----
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.t.f.|r.r.o.r.r.r.f.r.|r.r.f.t.r.o.f.--
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.624.
+chords 0623
+vary lead every 4 for 4 mode motif seed 8209
+vary drums every 4 for 2 mode fill seed 8219
+vary bass every 8 for 4 mode drift seed 8231
+    """);
+}
+// @tune forge_table end
+
+// @tune multiball begin  gen=1 mood=tense seed=3 rolls=0.0.0.0.0
+// High-octane 2-Ball Ember Multiball hype theme (A minor, 180 bpm, saw lead)!
+fn tune_multiball() {
+    music(r"""tune multiball tps 5 key A mode minor lead saw 5
+lead   0.3.4.7.9.7.4.3.|7.9.a.c.a.9.7.4.|c.a.9.7.9.7.4.3.|4.7.9.a.c...----
+bass   r.o.r.o.r.f.r.o.|r.o.r.o.r.f.t.o.|r.o.r.o.r.f.r.o.|r.f.o.f.r.o.f.t.
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.6.|5.4.2.4.5.1.2.6.|5.4.2.4.5.4.2.6.|5.2.5.2.6.2.6262
+chords 0534
+vary lead every 4 for 4 mode scramble seed 9301
+vary drums every 4 for 2 mode fill seed 9311
+vary arp every 4 for 2 mode ornament seed 9323
+    """);
+}
+// @tune multiball end
+
+fn music_for_mode() {
+    let mut want: i64 = 0;
+    if (g_mode == M_TITLE) {
+        want = 1;
+    } else if (g_mode == M_PLAY && !g_tilted) {
+        want = g_multiball ? 3 : 2;
+    } else {
+        want = 0;
+    }
+    if (want == g_cur_tune) { return; }
+    g_cur_tune = want;
+    if (want == 1) { tune_title(); }
+    else if (want == 2) { tune_forge_table(); }
+    else if (want == 3) { tune_multiball(); }
+    else { music_stop(); }
+}
+// --- end import: audio.ember ---
+// --- begin import: physics.ember ---
+// EMBER PINBALL - 5-substep fixed-point 2D pinball physics engine.
+// Handles wall segments (AABB broadphase), rotating tapered flippers with lever-arm
+// velocity transfer, pop bumpers, slingshots, drop/rune targets, rollover lanes,
+// spinner gate, crucible saucer, ball-ball multiball impacts, plunger, nudge & tilt.
+
+// Helper: clamp ball velocity magnitude to MAX_SPD_SUB (FP/substep).
+fn clamp_ball_speed(b: i64) {
+    let vx: i64 = balls[b].vx;
+    let vy: i64 = balls[b].vy;
+    let sp2: i64 = vx * vx + vy * vy;
+    let max2: i64 = MAX_SPD_SUB * MAX_SPD_SUB;
+    if (sp2 > max2) {
+        let sp: i64 = isqrt(sp2);
+        if (sp > 0) {
+            balls[b].vx = (vx * MAX_SPD_SUB) / sp;
+            balls[b].vy = (vy * MAX_SPD_SUB) / sp;
+        }
+    }
+}
+
+// Collide ball `b` against line segment (x1,y1)-(x2,y2) with radius `seg_r` (0 for thin walls).
+// Returns 1 if collision resolved, 0 otherwise.
+fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, kick: i64) -> i64 {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    let hit_r: i64 = BALL_R + seg_r;
+
+    let abx: i64 = x2 - x1;
+    let aby: i64 = y2 - y1;
+    let ab2: i64 = abx * abx + aby * aby;
+    let mut cx: i64 = x1;
+    let mut cy: i64 = y1;
+    if (ab2 > 0) {
+        let apx: i64 = bx - x1;
+        let apy: i64 = by - y1;
+        let dot: i64 = apx * abx + apy * aby;
+        if (dot <= 0) {
+            cx = x1; cy = y1;
+        } else if (dot >= ab2) {
+            cx = x2; cy = y2;
+        } else {
+            // Parameter t in [0..FP]
+            let t_fp: i64 = (dot * FP) / ab2;
+            cx = x1 + (abx * t_fp) / FP;
+            cy = y1 + (aby * t_fp) / FP;
+        }
+    }
+
+    let dx: i64 = bx - cx;
+    let dy: i64 = by - cy;
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= hit_r * hit_r) { return 0; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = 0;
+    let mut ny: i64 = -FP;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+
+    // Push ball cleanly outside segment
+    let pen: i64 = hit_r - dist + 2;
+    balls[b].x += (nx * pen) / FP;
+    balls[b].y += (ny * pen) / FP;
+
+    let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+    if (vn < 0) {
+        let imp: i64 = -((FP + rest) * vn) / FP;
+        balls[b].vx += (nx * imp) / FP;
+        balls[b].vy += (ny * imp) / FP;
+    }
+    if (kick > 0) {
+        // Active kicker (slingshot / target kick)
+        let new_vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+        if (new_vn < kick) {
+            let add: i64 = kick - new_vn;
+            balls[b].vx += (nx * add) / FP;
+            balls[b].vy += (ny * add) / FP;
+        }
+    }
+    return 1;
+}
+
+// Collide ball `b` against left (side=0) or right (side=1) tapered rotating flipper.
+fn collide_flipper(b: i64, side: i64) {
+    let by: i64 = balls[b].y;
+    if (by < 204 * FP || by > 256 * FP) { return; }
+    let px: i64 = (side == 0 ? LFLIP_X : RFLIP_X) * FP;
+    let py: i64 = FLIP_Y * FP;
+    let ang: i64 = (side == 0) ? g_lflip_ang : g_rflip_ang;
+    let w: i64 = (side == 0) ? g_lflip_w : g_rflip_w;
+
+    let ca: i64 = cos_fp(ang);
+    let sa: i64 = sin_fp(ang);
+    let dir: i64 = (side == 0) ? 1 : -1;
+    let len_fp: i64 = FLIP_LEN * FP;
+
+    let tx: i64 = px + (dir * len_fp * ca) / FP;
+    let ty: i64 = py + (len_fp * sa) / FP;
+
+    // Fast broadphase AABB around flipper
+    let bx: i64 = balls[b].x;
+    let pad: i64 = BALL_R + FLIP_R_BASE + 128;
+    if (bx < min_i64(px, tx) - pad || bx > max_i64(px, tx) + pad) { return; }
+    if (by < min_i64(py, ty) - pad || by > max_i64(py, ty) + pad) { return; }
+
+    let abx: i64 = tx - px;
+    let aby: i64 = ty - py;
+    let ab2: i64 = abx * abx + aby * aby;
+    let apx: i64 = bx - px;
+    let apy: i64 = by - py;
+    let mut u_fp: i64 = 0;
+    if (ab2 > 0) {
+        u_fp = clamp_i64(((apx * abx + apy * aby) * FP) / ab2, 0, FP);
+    }
+
+    let qx: i64 = px + (abx * u_fp) / FP;
+    let qy: i64 = py + (aby * u_fp) / FP;
+    let flip_r: i64 = FLIP_R_BASE + ((FLIP_R_TIP - FLIP_R_BASE) * u_fp) / FP;
+    let hit_r: i64 = BALL_R + flip_r;
+
+    let dx: i64 = bx - qx;
+    let dy: i64 = by - qy;
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= hit_r * hit_r) { return; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = 0;
+    let mut ny: i64 = -FP;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+
+    // Separate ball cleanly from blade
+    let pen: i64 = hit_r - dist + 4;
+    balls[b].x += (nx * pen) / FP;
+    balls[b].y += (ny * pen) / FP;
+
+    // Surface velocity of flipper contact point Q due to angular sweep w (ANG_FULL / substep)
+    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; 1.25x snap boost when swinging up!
+    let r_fp: i64 = (len_fp * u_fp) / FP;
+    let mut vsx: i64 = 0;
+    let mut vsy: i64 = 0;
+    if (w != 0) {
+        let boost: i64 = (w < 0) ? 165 : 96;
+        // Left:  r = (+r*ca, +r*sa) -> dr/da = (-r*sa, +r*ca)
+        // Right: r = (-r*ca, +r*sa) -> dr/da = (+r*sa, +r*ca)
+        vsx = (-dir * sa * r_fp * w * boost) / (FP * 163 * 100);
+        vsy = (ca * r_fp * w * boost) / (FP * 163 * 100);
+    }
+
+    let rvx: i64 = balls[b].vx - vsx;
+    let rvy: i64 = balls[b].vy - vsy;
+    let rvn: i64 = (rvx * nx + rvy * ny) / FP;
+    if (rvn < 0) {
+        // Soft restitution when cradling (w==0), crisp lively transfer when swinging up (w<0)
+        let rest: i64 = (w < 0) ? 140 : 72;
+        let imp: i64 = -((FP + rest) * rvn) / FP;
+        balls[b].vx += (nx * imp) / FP;
+        balls[b].vy += (ny * imp) / FP;
+
+        // Slight spin/carry along blade tangent when striking hard
+        if (w < 0 && u_fp > 40) {
+            balls[b].vx += vsx / 5;
+            balls[b].vy += vsy / 5;
+            if (g_mode == M_PLAY && abs_i64(rvn) > 85) {
+                burst_sparks(qx, qy, 4, SPARK, AMBER, 160);
+            }
+        }
+    }
+}
+
+// Collide ball `b` against the 3 Forge Pop Bumpers.
+fn collide_bumpers(b: i64) {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    if (bx < 34 * FP || bx > 110 * FP || by < 70 * FP || by > 130 * FP) { return; }
+    for (let mut i: i64 = 0; i < MAX_BUMPERS; i += 1) {
+        let cx: i64 = bumpers[i].x * FP;
+        let cy: i64 = bumpers[i].y * FP;
+        let hit_r: i64 = BALL_R + bumpers[i].r * FP;
+        let dx: i64 = bx - cx;
+        let dy: i64 = by - cy;
+        if (abs_i64(dx) >= hit_r || abs_i64(dy) >= hit_r) { continue; }
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 >= hit_r * hit_r) { continue; }
+
+        let dist: i64 = isqrt(d2);
+        let mut nx: i64 = 0;
+        let mut ny: i64 = -FP;
+        if (dist > 0) {
+            nx = (dx * FP) / dist;
+            ny = (dy * FP) / dist;
+        }
+        let pen: i64 = hit_r - dist + 4;
+        balls[b].x += (nx * pen) / FP;
+        balls[b].y += (ny * pen) / FP;
+
+        if (g_tilted) {
+            let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+            if (vn < 0) {
+                let imp: i64 = -((FP + 140) * vn) / FP;
+                balls[b].vx += (nx * imp) / FP;
+                balls[b].vy += (ny * imp) / FP;
+            }
+        } else {
+            // Energetic radial pop + tiny jitter so balls never loop infinitely
+            let jit: i64 = rnd(25) - 12;
+            balls[b].vx = (nx * BUMPER_KICK) / FP + jit;
+            balls[b].vy = (ny * BUMPER_KICK) / FP;
+            bumpers[i].flash = 14;
+            bumpers[i].ring = 1;
+            bumpers[i].hits += 1;
+            g_bump_combo = min_i64(g_bump_combo + 1, 10);
+            g_bump_combo_t = 70;
+            g_shake = max_i64(g_shake, 3);
+            let pts: i64 = (g_multiball ? 250 : 100) * g_mult;
+            award_score(pts, 50, cx, cy - 8 * FP, true);
+            burst_sparks(cx + (nx * bumpers[i].r), cy + (ny * bumpers[i].r), 7, SPARK, BLAZE, 240);
+            if (g_mode == M_PLAY) { sfx_bumper(g_bump_combo); }
+        }
+    }
+}
+
+// Collide ball `b` against Right Drop Target Bank (4) and Left Forge Rune Targets (3).
+fn collide_targets(b: i64) {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    if (by < 112 * FP || by > 173 * FP) { return; }
+
+    // 1. Right Drop Target Bank -> clearing all 4 triggers 2-Ball Multiball (or Jackpot)!
+    if (bx > 118 * FP) {
+        for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+            if (drops[i].state == 0) { continue; }
+            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
+            if (hit == 1 && !g_tilted) {
+                drops[i].state = 0;
+                drops[i].flash = 16;
+                let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
+                let my: i64 = (drops[i].y1 + drops[i].y2) / 2;
+                award_score(300 * g_mult, 150, mx - 12 * FP, my, true);
+                burst_sparks(mx, my, 8, GLOW, FLAME, 220);
+                g_shake = max_i64(g_shake, 3);
+                if (g_mode == M_PLAY) { sfx_drop_target(); }
+
+                // Check if entire bank is cleared!
+                let mut rem: i64 = 0;
+                for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) { rem += drops[k].state; }
+                if (rem == 0) {
+                    for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) {
+                        drops[k].state = 1;
+                        drops[k].flash = 20;
+                    }
+                    award_score(2000 * g_mult, 500, 108 * FP, 136 * FP, false);
+                    if (g_mode == M_PLAY) { trigger_multiball(); }
+                }
+            }
+        }
+    }
+
+    // 2. Left Forge Rune Targets -> lighting all 3 activates Left Outlane Kickback!
+    if (bx < 24 * FP) {
+        for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
+            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
+            if (hit == 1 && !g_tilted) {
+                let was: i64 = ltgts[j].state;
+                ltgts[j].state = 1;
+                ltgts[j].flash = 16;
+                let mx: i64 = (ltgts[j].x1 + ltgts[j].x2) / 2;
+                let my: i64 = (ltgts[j].y1 + ltgts[j].y2) / 2;
+                award_score((was == 0 ? 250 : 100) * g_mult, 100, mx + 8 * FP, my, true);
+                burst_sparks(mx, my, 6, TIDE, SPARK, 200);
+                if (g_mode == M_PLAY) { sfx_rune_target(j); }
+
+                if (ltgts[0].state == 1 && ltgts[1].state == 1 && ltgts[2].state == 1) {
+                    ltgts[0].state = 0; ltgts[1].state = 0; ltgts[2].state = 0;
+                    g_kickback_lit = true;
+                    g_kickback_flash = 24;
+                    award_score(1500 * g_mult, 400, 32 * FP, 138 * FP, false);
+                    add_pop(32 * FP, 138 * FP, 5, 0);
+                    show_banner(5, 65);
+                    if (g_mode == M_PLAY) { sfx_mult_up(); }
+                }
+            }
+        }
+    }
+}
+
+// Check interactive playfield sensors: E-M-B rollovers, Left Spinner, Crucible Saucer, Kickback.
+fn check_sensors(b: i64) {
+    let bx: i64 = balls[b].x / FP;
+    let by: i64 = balls[b].y / FP;
+
+    // 1. Top E-M-B Rollover Lanes (y = 38..50, x centers 53, 71, 89)
+    if (by >= 38 && by <= 50 && !g_tilted) {
+        let mut lane: i64 = -1;
+        if (bx >= 46 && bx <= 60) { lane = 0; }
+        else if (bx >= 64 && bx <= 78) { lane = 1; }
+        else if (bx >= 82 && bx <= 96) { lane = 2; }
+        if (lane >= 0 && g_lane_cd[lane] == 0) {
+            g_lane_cd[lane] = 28;
+            let lx: i64 = (53 + lane * 18) * FP;
+            // Skill shot check right after plunge!
+            if (g_skill_t > 0 && lane == g_skill_lane) {
+                g_skill_t = 0;
+                award_score(1500 * g_mult, 500, lx, 40 * FP, false);
+                add_pop(lx, 40 * FP, 4, 1500 * g_mult);
+                show_banner(1, 65);
+                burst_sparks(lx, 44 * FP, 12, SPARK, GLOW, 260);
+                if (g_mode == M_PLAY) { sfx_mult_up(); }
+            } else {
+                award_score(150 * g_mult, 75, lx, 40 * FP, true);
+                burst_sparks(lx, 44 * FP, 5, AMBER, GLOW, 150);
+                if (g_mode == M_PLAY) { sfx_rollover(lane); }
+            }
+            g_lane_lit[lane] = 1;
+
+            // All 3 E-M-B lit -> Multiplier Up (up to 5X)!
+            if (g_lane_lit[0] == 1 && g_lane_lit[1] == 1 && g_lane_lit[2] == 1) {
+                g_lane_lit[0] = 0; g_lane_lit[1] = 0; g_lane_lit[2] = 0;
+                if (g_mult < 5) { g_mult += 1; }
+                if (g_mult > g_best_mult) {
+                    g_best_mult = g_mult;
+                    save(SAV_BEST_MULT, g_best_mult);
+                }
+                award_score(1000 * g_mult, 500, 72 * FP, 36 * FP, false);
+                add_pop(72 * FP, 36 * FP, 1, g_mult);
+                show_banner(2, 70);
+                g_flash_bg = 10;
+                burst_sparks(72 * FP, 44 * FP, 14, SPARK, AMBER, 260);
+                if (g_mode == M_PLAY) { sfx_mult_up(); }
+            }
+        }
+    }
+
+    // 2. Left Orbit Forge Spinner (x = 7..23, y = 80..88)
+    if (bx >= 7 && bx <= 23 && by >= 80 && by <= 88 && g_spinner_cd == 0 && !g_tilted) {
+        let spd: i64 = abs_i64(balls[b].vy);
+        if (spd > 50) {
+            g_spinner_cd = 18;
+            let spin_add: i64 = clamp_i64(spd * 3, 240, 1400);
+            g_spinner_vel = min_i64(g_spinner_vel + spin_add, 1800);
+            burst_sparks(15 * FP, 84 * FP, 5, GLOW, SPARK, 180);
+        }
+    }
+
+    // 3. Magma Crucible Saucer Pocket at (28, 114)
+    if (g_crucible_cd == 0 && balls[b].locked_t == 0 && !g_tilted) {
+        let dx: i64 = balls[b].x - 28 * FP;
+        let dy: i64 = balls[b].y - 114 * FP;
+        if (dx * dx + dy * dy < (5 * FP) * (5 * FP)) {
+            balls[b].x = 28 * FP;
+            balls[b].y = 114 * FP;
+            balls[b].vx = 0;
+            balls[b].vy = 0;
+            balls[b].locked_t = 26;
+            g_crucible_cd = 55;
+            g_crucible_flash = 26;
+            award_score(500 * g_mult, 250, 28 * FP, 108 * FP, true);
+            burst_sparks(28 * FP, 114 * FP, 10, FLAME, GLOW, 200);
+            if (g_mode == M_PLAY) { sfx_crucible_catch(); }
+        }
+    }
+
+    // 4. Left Outlane Kickback Rescue (x = 7..19, y = 212..224)
+    if (g_kickback_lit && !g_tilted && bx >= 7 && bx <= 19 && by >= 212 && by <= 224 && balls[b].vy > 0) {
+        g_kickback_lit = false;
+        g_kickback_flash = 20;
+        balls[b].y = 212 * FP;
+        balls[b].vy = KICKBACK_VY;
+        balls[b].vx = 35 + rnd(30);
+        g_shake = 6;
+        award_score(500 * g_mult, 150, 14 * FP, 208 * FP, true);
+        add_pop(22 * FP, 204 * FP, 5, 0);
+        burst_sparks(13 * FP, 218 * FP, 12, TIDE, SPARK, 280);
+        if (g_mode == M_PLAY) { sfx_kickback(); }
+    }
+}
+
+// Collide ball 0 against ball 1 during 2-Ball Multiball (elastic equal-mass impact).
+fn collide_ball_pair() {
+    if (balls[0].active == 0 || balls[1].active == 0) { return; }
+    if (balls[0].locked_t > 0 || balls[1].locked_t > 0) { return; }
+    let min_d: i64 = BALL_R * 2;
+    let dx: i64 = balls[1].x - balls[0].x;
+    let dy: i64 = balls[1].y - balls[0].y;
+    if (abs_i64(dx) >= min_d || abs_i64(dy) >= min_d) { return; }
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= min_d * min_d) { return; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = FP;
+    let mut ny: i64 = 0;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+    let half_pen: i64 = (min_d - dist) / 2 + 2;
+    balls[0].x -= (nx * half_pen) / FP;
+    balls[0].y -= (ny * half_pen) / FP;
+    balls[1].x += (nx * half_pen) / FP;
+    balls[1].y += (ny * half_pen) / FP;
+
+    let rvx: i64 = balls[1].vx - balls[0].vx;
+    let rvy: i64 = balls[1].vy - balls[0].vy;
+    let vn: i64 = (rvx * nx + rvy * ny) / FP;
+    if (vn < 0) {
+        let imp: i64 = -(220 * vn) / FP;
+        balls[0].vx -= (nx * imp) / FP;
+        balls[0].vy -= (ny * imp) / FP;
+        balls[1].vx += (nx * imp) / FP;
+        balls[1].vy += (ny * imp) / FP;
+        if (g_mode == M_PLAY && abs_i64(vn) > 70) {
+            let mx: i64 = (balls[0].x + balls[1].x) / 2;
+            let my: i64 = (balls[0].y + balls[1].y) / 2;
+            burst_sparks(mx, my, 5, SPARK, GLOW, 180);
+            sfx_ball_clack();
+        }
+    }
+}
+// --- end import: physics.ember ---
+// --- begin import: mechanics.ember ---
+// EMBER PINBALL - nudge/tilt, plunger, drain handling, and 5-substep update loop.
+// Handle Table Nudge (UP or SELECT) & Tilt Escalation.
+fn apply_nudge(dir_x: i64) {
+    if (g_tilted || g_tilt_cd > 0 || any_ball_in_shooter()) { return; }
+    g_tilt_cd = 12;
+    g_tilt_heat += TILT_NUDGE_ADD;
+    g_shake = 6;
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
+            balls[b].vx += dir_x * 68 + (rnd(25) - 12);
+            balls[b].vy -= 92;
+            clamp_ball_speed(b);
+        }
+    }
+    if (g_tilt_heat >= TILT_TRIP_HEAT) {
+        g_tilted = true;
+        g_save_t = 0;
+        g_bonus = 0;
+        show_banner(8, 120);
+        g_shake = 10;
+        if (g_mode == M_PLAY) { sfx_tilt(); }
+    } else if (g_tilt_heat >= TILT_WARN_HEAT) {
+        show_banner(7, 55);
+        if (g_mode == M_PLAY) { sfx_tilt_warn(); }
+    } else {
+        if (g_mode == M_PLAY) { sfx_nudge(); }
+    }
+}
+
+// Handle Plunger compression (hold DOWN or A while ball sits in shooter lane) & release launch.
+fn update_plunger(pull_btn: bool) {
+    let mut sb: i64 = -1;
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 1) {
+            sb = b;
+            break;
+        }
+    }
+    if (sb < 0) {
+        g_plunge_pull = 0;
+        g_plunge_held = false;
+        return;
+    }
+
+    let rest_y: i64 = (PLUNGE_REST_Y - BALL_R_PX) * FP;
+    let on_plunger: bool = balls[sb].y >= rest_y - 3 * FP && abs_i64(balls[sb].vy) < 40;
+
+    if (pull_btn && on_plunger) {
+        g_plunge_held = true;
+        if (g_plunge_pull < PLUNGE_MAX_PULL * FP) {
+            g_plunge_pull = min_i64(g_plunge_pull + 128, PLUNGE_MAX_PULL * FP);
+            if (g_plunge_snd_cd == 0 && g_mode == M_PLAY) {
+                sfx_plunge_tick(g_plunge_pull / FP);
+                g_plunge_snd_cd = 4;
+            }
+        }
+        balls[sb].x = SHOOT_X * FP;
+        balls[sb].y = (PLUNGE_REST_Y - BALL_R_PX) * FP + g_plunge_pull;
+        balls[sb].vx = 0;
+        balls[sb].vy = 0;
+    } else if (g_plunge_held) {
+        // Released! Launch straight UP the shooter lane into the upper arch!
+        let power: i64 = clamp_i64(g_plunge_pull / FP, 3, PLUNGE_MAX_PULL);
+        // Velocity range: ~395 (short skill shot) to ~560 (full blast all around top arch!)
+        let launch_vy: i64 = -(360 + (power * 195) / PLUNGE_MAX_PULL + rnd(14));
+        balls[sb].vy = launch_vy;
+        balls[sb].vx = 0;
+        g_plunge_pull = 0;
+        g_plunge_held = false;
+        g_skill_t = 180;
+        if (g_save_t < BALL_SAVE_FRAMES && !g_tilted) {
+            g_save_t = BALL_SAVE_FRAMES;
+        }
+        burst_sparks(SHOOT_X * FP, PLUNGE_REST_Y * FP, 7, AMBER, SPARK, 180);
+        if (g_mode == M_PLAY) { sfx_plunge_launch(power); }
+    } else {
+        if (g_plunge_pull > 0) {
+            g_plunge_pull = max_i64(0, g_plunge_pull - 512);
+        }
+    }
+}
+
+// Handle a ball draining below y = 264.
+fn handle_drain(b: i64) {
+    balls[b].active = 0;
+
+    // If Multiball still has another ball on the table, continue without losing a ball!
+    if (active_ball_count() > 0) {
+        g_multiball = false;
+        if (g_mode == M_PLAY) { music_for_mode(); }
+        return;
+    }
+
+    // Ball Save active -> instant Magma Shield rescue!
+    if (g_save_t > 0 && !g_tilted && g_mode == M_PLAY) {
+        g_save_t = 0;
+        spawn_ball_in_shooter(0);
+        // Auto-launch rescued ball right back into action!
+        balls[0].vy = -(490 + rnd(45));
+        g_skill_t = 150;
+        show_banner(4, 70);
+        add_pop(72 * FP, 224 * FP, 3, 0);
+        burst_sparks(72 * FP, 250 * FP, 14, TIDE, SPARK, 260);
+        sfx_ball_save();
+        return;
+    }
+
+    // Title demo mode -> just auto-relaunch cleanly
+    if (g_mode == M_TITLE) {
+        spawn_ball_in_shooter(0);
+        balls[0].vy = -(495 + rnd(45));
+        return;
+    }
+
+    // Real ball drain in M_PLAY
+    sfx_drain();
+    g_shake = 6;
+    if (g_tilted || g_bonus <= 0) {
+        advance_after_ball();
+    } else {
+        g_mode = M_BONUS;
+        g_bonus_shown = 0;
+        g_bonus_t = 0;
+    }
+}
+
+// Main per-frame physics update: timers, flippers, plunger, 5 substeps, spinner, drain.
+fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bool) {
+    // Cooldowns & animations
+    if (g_plunge_snd_cd > 0) { g_plunge_snd_cd -= 1; }
+    if (g_tilt_cd > 0) { g_tilt_cd -= 1; }
+    if (g_tilt_heat > 0 && (g_t % 3 == 0)) { g_tilt_heat -= 1; }
+    if (g_skill_t > 0) { g_skill_t -= 1; }
+    if (g_save_t > 0 && !any_ball_in_shooter()) { g_save_t -= 1; }
+    if (g_sling_l_flash > 0) { g_sling_l_flash -= 1; }
+    if (g_sling_r_flash > 0) { g_sling_r_flash -= 1; }
+    if (g_crucible_cd > 0) { g_crucible_cd -= 1; }
+    if (g_crucible_flash > 0) { g_crucible_flash -= 1; }
+    if (g_kickback_flash > 0) { g_kickback_flash -= 1; }
+    if (g_spinner_cd > 0) { g_spinner_cd -= 1; }
+    if (g_flash_bg > 0) { g_flash_bg -= 1; }
+    if (g_banner_t > 0) { g_banner_t -= 1; }
+    if (g_bump_combo_t > 0) {
+        g_bump_combo_t -= 1;
+        if (g_bump_combo_t == 0) { g_bump_combo = 0; }
+    }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (g_lane_cd[i] > 0) { g_lane_cd[i] -= 1; }
+        if (bumpers[i].flash > 0) { bumpers[i].flash -= 1; }
+        if (bumpers[i].ring > 0) {
+            bumpers[i].ring += 1;
+            if (bumpers[i].ring > 11) { bumpers[i].ring = 0; }
+        }
+        if (ltgts[i].flash > 0) { ltgts[i].flash -= 1; }
+    }
+    for (let mut j: i64 = 0; j < MAX_DROPS; j += 1) {
+        if (drops[j].flash > 0) { drops[j].flash -= 1; }
+    }
+
+    // Spinner spin-down & scoring ticks
+    if (g_spinner_vel > 0) {
+        let old_half: i64 = g_spinner_ang / 512;
+        g_spinner_ang += g_spinner_vel;
+        let new_half: i64 = g_spinner_ang / 512;
+        if (new_half != old_half && !g_tilted) {
+            award_score(50 * g_mult, 25, 16 * FP, 80 * FP, false);
+            if (g_mode == M_PLAY) { sfx_spinner(g_spinner_vel); }
+        }
+        g_spinner_vel = max_i64(0, g_spinner_vel - 18);
+    }
+
+    // Flipper controls (disabled on TILT) + classic lane-change + clack SFX
+    let lf: bool = left_btn && !g_tilted;
+    let rf: bool = right_btn && !g_tilted;
+    if (lf && !g_lflip_was) {
+        cycle_lanes(-1);
+        if (g_mode == M_PLAY) { sfx_flipper(true); }
+    }
+    if (rf && !g_rflip_was) {
+        cycle_lanes(1);
+        if (g_mode == M_PLAY) { sfx_flipper(true); }
+    }
+    g_lflip_was = lf;
+    g_rflip_was = rf;
+
+    if (nudge_tap && g_mode == M_PLAY) {
+        let dir_x: i64 = lf ? 1 : (rf ? -1 : 0);
+        apply_nudge(dir_x);
+    }
+
+    update_plunger(plunge_btn);
+
+    // Save trail positions & apply gentle per-frame rolling drag once per frame
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1) {
+            balls[b].trail_x = balls[b].x;
+            balls[b].trail_y = balls[b].y;
+            if (balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
+                balls[b].vx -= balls[b].vx / 256;
+                balls[b].vy -= balls[b].vy / 256;
+            }
+        }
+    }
+
+    // Crucible saucer hold & dramatic eject
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].locked_t > 0) {
+            balls[b].locked_t -= 1;
+            if (balls[b].locked_t == 0) {
+                balls[b].vx = 235 + rnd(45);
+                balls[b].vy = 115 + rnd(35);
+                g_shake = 5;
+                burst_sparks(28 * FP, 114 * FP, 10, SPARK, BLAZE, 260);
+                if (g_mode == M_PLAY) { sfx_crucible_eject(); }
+            }
+        }
+    }
+
+    // ---- 5-SUBSTEP COLLISION & KINEMATICS LOOP ----
+    let l_sub_step: i64 = FLIP_UP_STEP / SUBSTEPS + 1;
+    let dn_sub_step: i64 = FLIP_DN_STEP / SUBSTEPS + 1;
+
+    for (let mut sub: i64 = 0; sub < SUBSTEPS; sub += 1) {
+        // Advance flipper angles smoothly per substep so blades never sweep through a ball
+        let old_la: i64 = g_lflip_ang;
+        if (lf) {
+            g_lflip_ang = max_i64(FLIP_ANG_UP, g_lflip_ang - l_sub_step);
+        } else {
+            g_lflip_ang = min_i64(FLIP_ANG_DOWN, g_lflip_ang + dn_sub_step);
+        }
+        g_lflip_w = g_lflip_ang - old_la;
+
+        let old_ra: i64 = g_rflip_ang;
+        if (rf) {
+            g_rflip_ang = max_i64(FLIP_ANG_UP, g_rflip_ang - l_sub_step);
+        } else {
+            g_rflip_ang = min_i64(FLIP_ANG_DOWN, g_rflip_ang + dn_sub_step);
+        }
+        g_rflip_w = g_rflip_ang - old_ra;
+
+        // Integrate & collide each active ball
+        for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+            if (balls[b].active == 0 || balls[b].locked_t > 0) { continue; }
+            if (balls[b].in_shooter == 1 && g_plunge_held) { continue; }
+
+            // Gravity + velocity clamp
+            balls[b].vy += GRAV_SUB;
+            clamp_ball_speed(b);
+
+            balls[b].x += balls[b].vx;
+            balls[b].y += balls[b].vy;
+
+            // Plunger floor collision while ball is in shooter lane
+            if (balls[b].in_shooter == 1) {
+                let floor_y: i64 = (PLUNGE_REST_Y - BALL_R_PX) * FP + g_plunge_pull;
+                if (balls[b].x > SHOOT_DIV_X * FP && balls[b].y > floor_y) {
+                    balls[b].y = floor_y;
+                    if (balls[b].vy > 0) { balls[b].vy = -balls[b].vy / 4; }
+                    if (abs_i64(balls[b].vy) < 16) { balls[b].vy = 0; }
+                }
+                // Once ball clears the top arch into main playfield, shut one-way gate!
+                if (balls[b].x < 134 * FP) {
+                    balls[b].in_shooter = 0;
+                }
+            }
+
+            // Static walls & slingshots (SoA + Y-first AABB broadphase reject)
+            let bx: i64 = balls[b].x;
+            let by: i64 = balls[b].y;
+            let r_pad: i64 = BALL_R + 128;
+            let by_hi: i64 = by + r_pad;
+            let by_lo: i64 = by - r_pad;
+            let bx_hi: i64 = bx + r_pad;
+            let bx_lo: i64 = bx - r_pad;
+            for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+                if (by_hi < w_miny[w] || by_lo > w_maxy[w]) { continue; }
+                if (bx_hi < w_minx[w] || bx_lo > w_maxx[w]) { continue; }
+                let wk: i64 = w_kind[w];
+                if (wk == W_ONEWAY && balls[b].in_shooter == 1) { continue; }
+
+                let kick: i64 = ((wk == W_SLING_L || wk == W_SLING_R) && !g_tilted) ? SLING_KICK : 0;
+                let hit: i64 = collide_segment(b, w_x1[w], w_y1[w], w_x2[w], w_y2[w], 0, w_rest[w], kick);
+                if (hit == 1 && kick > 0) {
+                    if (wk == W_SLING_L) { g_sling_l_flash = 12; }
+                    else { g_sling_r_flash = 12; }
+                    g_shake = max_i64(g_shake, 3);
+                    award_score(75 * g_mult, 25, balls[b].x, balls[b].y - 6 * FP, true);
+                    burst_sparks(balls[b].x, balls[b].y, 6, GLOW, BLAZE, 220);
+                    if (g_mode == M_PLAY) { sfx_slingshot(); }
+                }
+            }
+
+            // Interactive playfield elements
+            collide_bumpers(b);
+            collide_targets(b);
+            collide_flipper(b, 0);
+            collide_flipper(b, 1);
+            check_sensors(b);
+
+            // Hard safety containment inside cabinet bounds (zero escape guarantee)
+            let min_bx: i64 = (6 + BALL_R_PX) * FP;
+            let max_bx: i64 = (153 - BALL_R_PX) * FP;
+            let min_by: i64 = (6 + BALL_R_PX) * FP;
+            if (balls[b].x < min_bx) { balls[b].x = min_bx; if (balls[b].vx < 0) { balls[b].vx = -balls[b].vx / 2; } }
+            if (balls[b].x > max_bx) { balls[b].x = max_bx; if (balls[b].vx > 0) { balls[b].vx = -balls[b].vx / 2; } }
+            if (balls[b].y < min_by) { balls[b].y = min_by; if (balls[b].vy < 0) { balls[b].vy = -balls[b].vy / 2; } }
+
+            clamp_ball_speed(b);
+        }
+
+        collide_ball_pair();
+    }
+
+    // Drain check (after substeps)
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1 && balls[b].in_shooter == 0 && balls[b].y > 266 * FP) {
+            handle_drain(b);
+            if (g_mode != M_PLAY && g_mode != M_TITLE) { break; }
+        }
+    }
+}
+// --- end import: mechanics.ember ---
+// --- begin import: render.ember ---
+// EMBER PINBALL - sprites, Forge Table renderer, animated elements, HUD, and overlays.
+
+fn load_sprites() {
+    // S_BALL: 9x9 glossy chrome steel pinball with crisp specular glint
+    sprite(r"""
+        ..00000..
+        .0567760.
+        0567ee760
+        0467e7650
+        045666540
+        034555430
+        033444330
+        .0233320.
+        ..00000..
+    """, S_BALL);
+
+    // S_BALL_HOT: 9x9 blazing molten gold multiball ember orb
+    sprite(r"""
+        ..00000..
+        .0bcdec0.
+        0bcdeedc0
+        0abdedcb0
+        09abccba0
+        099abba90
+        0899aa980
+        .0899980.
+        ..00000..
+    """, S_BALL_HOT);
+
+    // S_HUD_BALL: 5x5 mini steel ball icon for HUD
+    sprite(r"""
+        .000.
+        06e70
+        05650
+        03430
+        .000.
+    """, S_HUD_BALL);
+
+    // S_FLAME: 7x8 mini volcanic flame badge
+    sprite(r"""
+        ...a...
+        ..aba..
+        .abca..
+        .acdea.
+        abcdeba
+        abccba.
+        .9aa9..
+        ..88...
+    """, S_FLAME);
+
+    // S_STAR: 7x7 bright bonus star emblem
+    sprite(r"""
+        ...e...
+        ..dcd..
+        edeeede
+        .ccdcc.
+        ..cbc..
+        .cb.bc.
+        .......
+    """, S_STAR);
+}
+
+const LAMP_XS: i64[4] = [56, 66, 78, 88];
+const LAMP_YS: i64[4] = [170, 162, 162, 170];
+const FIN_XS: i64[4] = [44, 62, 80, 98];
+
+// Helper: draw thick line segment (3-pixel width) for steel rails & flippers
+fn draw_thick_line(x1: i64, y1: i64, x2: i64, y2: i64, col: i64) {
+    color(col);
+    line(x1, y1, x2, y2);
+    if (abs_i64(x2 - x1) >= abs_i64(y2 - y1)) {
+        line(x1, y1 - 1, x2, y2 - 1);
+        line(x1, y1 + 1, x2, y2 + 1);
+    } else {
+        line(x1 - 1, y1, x2 - 1, y2);
+        line(x1 + 1, y1, x2 + 1, y2);
+    }
+}
+
+// Draw volcanic Forge Table backdrop, inlaid artwork, and cabinet rails.
+fn draw_table_base(cam_top: i64, cam_bot: i64) {
+    let mb_pulse: bool = g_multiball && ((g_t / 6) % 2 == 0);
+    let flash_on: bool = g_flash_bg > 0 && ((g_flash_bg / 2) % 2 == 0);
+
+    // Outer cabinet wood/iron frame + deep obsidian playfield
+    color(VOID);
+    rect(0, cam_top, 160, cam_bot - cam_top + 2);
+
+    let bg_col: i64 = flash_on ? CINDER : (mb_pulse ? CINDER : NIGHT);
+    color(bg_col);
+    rect(6, max_i64(6, cam_top), 147, min_i64(264, cam_bot) - max_i64(6, cam_top) + 1);
+
+    // Decorative cabinet side trim with metallic rivets
+    color(DUSK);
+    rect(1, cam_top, 4, cam_bot - cam_top + 2);
+    rect(155, cam_top, 4, cam_bot - cam_top + 2);
+    color(STEEL);
+    rect(5, max_i64(54, cam_top), 1, min_i64(268, cam_bot) - max_i64(54, cam_top) + 1);
+    rect(154, max_i64(54, cam_top), 1, min_i64(268, cam_bot) - max_i64(54, cam_top) + 1);
+    for (let mut ry: i64 = 24; ry < 264; ry += 24) {
+        if (ry >= cam_top - 2 && ry <= cam_bot + 2) {
+            pset(3, ry, g_tilted ? SLATE : AMBER);
+            pset(156, ry, g_tilted ? SLATE : AMBER);
+        }
+    }
+
+    // Shooter lane recessed iron track
+    if (cam_bot >= 54) {
+        let sy0: i64 = max_i64(56, cam_top);
+        let sy1: i64 = min_i64(266, cam_bot);
+        if (sy1 > sy0) {
+            color(VOID);
+            rect(140, sy0, 13, sy1 - sy0);
+            color(DUSK);
+            rect(145, sy0, 3, sy1 - sy0);
+        }
+    }
+
+    // Upper Forge Lava Basin inlay beneath bumpers (y = 66..134)
+    if (cam_top <= 136 && cam_bot >= 64) {
+        color(g_tilted ? DUSK : CINDER);
+        circ(72, 98, 34);
+        color(g_tilted ? SLATE : EMBER);
+        circb(72, 98, 34);
+        circb(72, 98, 22);
+        // Subtle molten diagonal veins radiating from forge core
+        color(g_tilted ? DUSK : EMBER);
+        line(44, 72, 100, 124);
+        line(100, 72, 44, 124);
+        color(NIGHT);
+        circ(72, 98, 12);
+    }
+
+    // Center Forge Emblem Medallion & Multiplier Lamp Array (y = 142..204)
+    if (cam_top <= 206 && cam_bot >= 140) {
+        // Diamond forge shield inlay
+        color(DUSK);
+        line(72, 144, 96, 170);
+        line(96, 170, 72, 196);
+        line(72, 196, 48, 170);
+        line(48, 170, 72, 144);
+        color(g_tilted ? SLATE : CINDER);
+        circ(72, 170, 18);
+        color(g_tilted ? STEEL : EMBER);
+        circb(72, 170, 18);
+
+        // Multiplier 2X / 3X / 4X / 5X progress lamps inside medallion
+        for (let mut m: i64 = 0; m < 4; m += 1) {
+            let need: i64 = m + 2;
+            let lit: bool = !g_tilted && g_mult >= need;
+            color(lit ? ((g_mult == need && (g_t / 6) % 2 == 0) ? SPARK : AMBER) : VOID);
+            circ(LAMP_XS[m], LAMP_YS[m], 4);
+            color(lit ? GLOW : STEEL);
+            circb(LAMP_XS[m], LAMP_YS[m], 4);
+            color(lit ? VOID : FOG);
+            cursor(LAMP_XS[m] - 1, LAMP_YS[m] - 2);
+            num(need);
+        }
+
+        // "FORGE" / "MULTI" status jewel in lower medallion
+        let mcol: i64 = g_tilted ? DUSK : (g_multiball ? ((g_t / 4) % 2 == 0 ? SPARK : FLAME) : BLAZE);
+        color(mcol);
+        cursor(61, 175);
+        text(g_multiball ? "MULTI!" : "FORGE");
+
+        // Directional playfield chevrons pointing to Spinner (top-left) & Drop Targets (right)
+        let pulse_a: bool = !g_tilted && ((g_t / 10) % 2 == 0);
+        color(pulse_a ? AMBER : EMBER);
+        // Pointing up-left toward Spinner / Crucible
+        line(42, 144, 34, 134); line(34, 134, 40, 134); line(34, 134, 34, 140);
+        // Pointing right toward Drop Target Bank (MULTIBALL)
+        line(100, 144, 114, 144); line(114, 144, 110, 140); line(114, 144, 110, 148);
+        color(pulse_a ? GLOW : FLAME);
+        cursor(99, 135);
+        text("LOCK");
+    }
+
+    // Drain trough glowing lava grate at bottom (y = 256..270)
+    if (cam_bot >= 246) {
+        color(VOID);
+        rect(42, 256, 61, 16);
+        color(g_tilted ? DUSK : CINDER);
+        rect(45, 262, 55, 8);
+        color(g_tilted ? SLATE : EMBER);
+        for (let mut gx: i64 = 48; gx <= 96; gx += 8) {
+            rect(gx, 263, 4, 5);
+        }
+        // Ball Save ("SAVE") glowing shield pill centered between flippers at (72, 252)
+        let save_on: bool = g_save_t > 0 && !g_tilted;
+        let save_blink: bool = save_on && (g_save_t > 120 || ((g_t / 4) % 2 == 0));
+        color(save_blink ? TIDE : VOID);
+        rect(61, 248, 23, 9);
+        color(save_blink ? SPARK : STEEL);
+        rectb(61, 248, 23, 9);
+        color(save_blink ? SPARK : FOG);
+        cursor(65, 250);
+        text("SAVE");
+    }
+
+    // Draw all static steel walls & arch rails
+    let cam_top_fp: i64 = (cam_top - 4) * FP;
+    let cam_bot_fp: i64 = (cam_bot + 4) * FP;
+    for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+        if (w_maxy[w] < cam_top_fp || w_miny[w] > cam_bot_fp) { continue; }
+        let wk: i64 = w_kind[w];
+        if (wk == W_SLING_L || wk == W_SLING_R) { continue; }
+        let x1: i64 = w_x1[w] / FP;
+        let y1: i64 = w_y1[w] / FP;
+        let x2: i64 = w_x2[w] / FP;
+        let y2: i64 = w_y2[w] / FP;
+        if (wk == W_ONEWAY) {
+            // Dashed metallic one-way gate flap at top of shooter lane
+            color(any_ball_in_shooter() ? AMBER : STEEL);
+            line(x1, y1, x2, y2);
+            continue;
+        }
+        color(STEEL);
+        line(x1, y1, x2, y2);
+        // Bright chrome highlight edge
+        color(MIST);
+        if (abs_i64(x2 - x1) >= abs_i64(y2 - y1)) {
+            line(x1, y1 - 1, x2, y2 - 1);
+        } else {
+            line(x1 + 1, y1, x2 + 1, y2);
+        }
+    }
+}
+
+// Draw interactive upper/mid/lower table elements (lanes, spinner, crucible, bumpers, targets, slingshots).
+fn draw_table_features(cam_top: i64, cam_bot: i64) {
+    // 1. E-M-B Top Rollover Lanes (y = 32..56)
+    if (cam_top <= 60 && cam_bot >= 28) {
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            let cx: i64 = 53 + i * 18;
+            let lit: bool = !g_tilted && (g_lane_lit[i] == 1);
+            let is_skill: bool = !g_tilted && g_skill_t > 0 && i == g_skill_lane && ((g_t / 4) % 2 == 0);
+            let bg: i64 = is_skill ? SPARK : (lit ? AMBER : VOID);
+            color(bg);
+            circ(cx, 44, 5);
+            color(lit || is_skill ? SPARK : STEEL);
+            circb(cx, 44, 5);
+            color(lit || is_skill ? VOID : FOG);
+            cursor(cx - 1, 42);
+            if (i == 0) { text("E"); }
+            else if (i == 1) { text("M"); }
+            else { text("B"); }
+        }
+        // Rounded guide fin endcaps
+        for (let mut f: i64 = 0; f < 4; f += 1) {
+            color(MIST);
+            circ(FIN_XS[f], 34, 2);
+            circ(FIN_XS[f], 54, 2);
+            color(FROST);
+            pset(FIN_XS[f], 33, FROST);
+        }
+    }
+
+    // 2. Left Orbit Forge Spinner (x = 7..23, y = 84)
+    if (cam_top <= 96 && cam_bot >= 72) {
+        let spin_w: i64 = max_i64(1, (abs_i64(cos_fp(g_spinner_ang)) * 7) / FP);
+        color(STEEL);
+        rect(7, 83, 17, 2);
+        let blade_c: i64 = (g_spinner_vel > 200) ? SPARK : ((g_spinner_vel > 0) ? GLOW : AMBER);
+        color(g_tilted ? SLATE : blade_c);
+        rect(8, 84 - spin_w / 2, 15, max_i64(2, spin_w));
+        color(FROST);
+        pset(7, 84, FROST);
+        pset(23, 84, FROST);
+    }
+
+    // 3. Magma Crucible Saucer Pocket at (28, 114)
+    if (cam_top <= 126 && cam_bot >= 102) {
+        let hot: bool = !g_tilted && (g_crucible_flash > 0 || (g_t / 8) % 2 == 0);
+        color(VOID);
+        circ(28, 114, 7);
+        color(g_tilted ? DUSK : (g_crucible_flash > 0 ? BLAZE : EMBER));
+        circ(28, 114, 5);
+        color(hot ? GLOW : FLAME);
+        circb(28, 114, 7);
+        // Swirling ember speck inside crucible
+        if (!g_tilted) {
+            let sa: i64 = (g_t * 28) % ANG_FULL;
+            let sx: i64 = 28 + (cos_fp(sa) * 3) / FP;
+            let sy: i64 = 114 + (sin_fp(sa) * 3) / FP;
+            pset(sx, sy, SPARK);
+        }
+    }
+
+    // 4. 3 Forge Pop Bumpers (with impact shockwave rings!)
+    if (cam_top <= 132 && cam_bot >= 68) {
+        for (let mut i: i64 = 0; i < MAX_BUMPERS; i += 1) {
+            let bx: i64 = bumpers[i].x;
+            let by: i64 = bumpers[i].y;
+            let br: i64 = bumpers[i].r;
+            let fl: bool = bumpers[i].flash > 0;
+
+            // Expanding shockwave ring on bumper hit
+            if (bumpers[i].ring > 0) {
+                let rr: i64 = br + bumpers[i].ring;
+                color((bumpers[i].ring < 5) ? SPARK : AMBER);
+                circb(bx, by, rr);
+            }
+            // Drop shadow + layered anvil cap
+            color(VOID);
+            circ(bx + 1, by + 2, br);
+            color(g_tilted ? DUSK : (fl ? SPARK : EMBER));
+            circ(bx, by, br);
+            color(g_tilted ? SLATE : (fl ? GLOW : FLAME));
+            circ(bx, by, br - 2);
+            color(g_tilted ? STEEL : (fl ? SPARK : AMBER));
+            circ(bx, by, br - 5);
+            color(g_tilted ? FOG : SPARK);
+            circb(bx, by, br);
+            // Center anvil bolt glint
+            pset(bx - 1, by - 1, SPARK);
+            pset(bx, by, fl ? FLAME : SPARK);
+        }
+    }
+
+    // 5. Right Drop Target Bank (4 targets -> MULTIBALL)
+    if (cam_top <= 172 && cam_bot >= 114) {
+        for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+            let x1: i64 = drops[i].x1 / FP;
+            let y1: i64 = drops[i].y1 / FP;
+            let x2: i64 = drops[i].x2 / FP;
+            let y2: i64 = drops[i].y2 / FP;
+            if (drops[i].state == 1) {
+                let c1: i64 = (drops[i].flash > 0) ? SPARK : (g_tilted ? SLATE : BLAZE);
+                draw_thick_line(x1, y1, x2, y2, c1);
+                color(g_tilted ? FOG : GLOW);
+                line(x1 - 1, y1, x2 - 1, y2);
+            } else {
+                // Knocked down slot indicator
+                color(DUSK);
+                line(x1 + 1, y1, x2 + 1, y2);
+                color(g_tilted ? DUSK : EMBER);
+                pset((x1 + x2) / 2 + 2, (y1 + y2) / 2, g_tilted ? DUSK : AMBER);
+            }
+        }
+    }
+
+    // 6. Left Forge Rune Targets (3 standups -> KICKBACK)
+    if (cam_top <= 165 && cam_bot >= 118) {
+        for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
+            let x1: i64 = ltgts[j].x1 / FP;
+            let y1: i64 = ltgts[j].y1 / FP;
+            let x2: i64 = ltgts[j].x2 / FP;
+            let y2: i64 = ltgts[j].y2 / FP;
+            let lit: bool = !g_tilted && ltgts[j].state == 1;
+            let fl: bool = ltgts[j].flash > 0;
+            draw_thick_line(x1, y1, x2, y2, fl ? SPARK : (lit ? TIDE : STEEL));
+            color(lit || fl ? SPARK : MIST);
+            line(x1 + 1, y1, x2 + 1, y2);
+        }
+    }
+
+    // 7. Left & Right Triangle Slingshots (y = 180..220)
+    if (cam_top <= 224 && cam_bot >= 178) {
+        // Left Slingshot fill + active glowing kicker band
+        let lfl: bool = g_sling_l_flash > 0;
+        color(lfl ? EMBER : DUSK);
+        for (let mut k: i64 = 0; k <= 24; k += 2) {
+            let ry: i64 = 184 + k;
+            let rx: i64 = 33 + (k * 14) / 24;
+            line(33, ry, rx, ry);
+        }
+        color(STEEL);
+        line(32, 182, 32, 208);
+        line(32, 208, 48, 216);
+        draw_thick_line(32, 182, 48, 216, g_tilted ? SLATE : (lfl ? SPARK : BLAZE));
+        color(lfl ? SPARK : GLOW);
+        line(33, 182, 49, 216);
+        // Corner bumper posts
+        color(MIST);
+        circ(32, 182, 2); circ(32, 208, 2); circ(48, 216, 2);
+
+        // Right Slingshot fill + active glowing kicker band
+        let rfl: bool = g_sling_r_flash > 0;
+        color(rfl ? EMBER : DUSK);
+        for (let mut k: i64 = 0; k <= 24; k += 2) {
+            let ry: i64 = 184 + k;
+            let rx: i64 = 112 - (k * 14) / 24;
+            line(rx, ry, 112, ry);
+        }
+        color(STEEL);
+        line(113, 182, 113, 208);
+        line(113, 208, 97, 216);
+        draw_thick_line(113, 182, 97, 216, g_tilted ? SLATE : (rfl ? SPARK : BLAZE));
+        color(rfl ? SPARK : GLOW);
+        line(112, 182, 96, 216);
+        color(MIST);
+        circ(113, 182, 2); circ(113, 208, 2); circ(97, 216, 2);
+    }
+
+    // 8. Left Outlane Kickback Piston & Lamp (x = 7..19, y = 216..226)
+    if (cam_bot >= 210) {
+        let kb_on: bool = (g_kickback_lit || g_kickback_flash > 0) && !g_tilted;
+        let kb_c: i64 = (g_kickback_flash > 0) ? SPARK : (kb_on ? ((g_t / 8) % 2 == 0 ? TIDE : FROST) : DUSK);
+        color(kb_c);
+        rect(9, 221, 9, 4);
+        color(kb_on ? SPARK : STEEL);
+        rect(11, 219, 5, 2);
+        if (kb_on) {
+            color(TIDE);
+            cursor(9, 211);
+            text("KB");
+        }
+    }
+}
+
+// Draw Left & Right tapered metallic flippers with pivot rivets & fiery rubber trim.
+fn draw_flipper(px: i64, py: i64, ang: i64, dir: i64) {
+    let ca: i64 = cos_fp(ang);
+    let sa: i64 = sin_fp(ang);
+    let tx: i64 = px + (dir * FLIP_LEN * ca) / FP;
+    let ty: i64 = py + (FLIP_LEN * sa) / FP;
+
+    // Drop shadow
+    color(VOID);
+    line(px, py + 2, tx, ty + 2);
+    circ(px, py + 2, 3);
+    circ(tx, ty + 2, 2);
+
+    // Tapered chrome-and-ember blade (3 layered circles + thick body)
+    let mx: i64 = (px + tx) / 2;
+    let my: i64 = (py + ty) / 2;
+    let body_c: i64 = g_tilted ? SLATE : MIST;
+    let edge_c: i64 = g_tilted ? DUSK : FLAME;
+    draw_thick_line(px, py, tx, ty, edge_c);
+    color(body_c);
+    circ(px, py, 3);
+    circ(mx, my, 2);
+    circ(tx, ty, 2);
+    line(px, py, tx, ty);
+    color(g_tilted ? FOG : FROST);
+    line(px, py - 1, tx, ty - 1);
+
+    // Pivot brass cap
+    color(g_tilted ? DUSK : AMBER);
+    circ(px, py, 2);
+    pset(px, py, SPARK);
+}
+
+// Draw coiled spring plunger + power tension bar in the right shooter lane.
+fn draw_plunger(cam_bot: i64) {
+    if (cam_bot < 236) { return; }
+    let pull_px: i64 = g_plunge_pull / FP;
+    let head_y: i64 = PLUNGE_REST_Y + pull_px;
+
+    // Coiled zigzag steel spring between head_y+3 and y=267
+    color(STEEL);
+    let sp_top: i64 = head_y + 3;
+    let sp_bot: i64 = 266;
+    let coils: i64 = 5;
+    let mut prev_x: i64 = SHOOT_X;
+    let mut prev_y: i64 = sp_top;
+    for (let mut k: i64 = 1; k <= coils; k += 1) {
+        let ny: i64 = sp_top + ((sp_bot - sp_top) * k) / coils;
+        let nx: i64 = (k % 2 == 1) ? (SHOOT_X - 3) : (SHOOT_X + 3);
+        line(prev_x, prev_y, nx, ny);
+        prev_x = nx;
+        prev_y = ny;
+    }
+    line(prev_x, prev_y, SHOOT_X, sp_bot);
+
+    // Plunger striker plate
+    color(pull_px > 10 ? FLAME : (pull_px > 0 ? AMBER : MIST));
+    rect(SHOOT_X - 4, head_y, 9, 3);
+    color(SPARK);
+    rect(SHOOT_X - 3, head_y, 7, 1);
+
+    // Vertical tension power meter beside shooter wall when charging
+    if (pull_px > 0) {
+        let h: i64 = clamp_i64((pull_px * 26) / PLUNGE_MAX_PULL, 2, 26);
+        color(VOID);
+        rect(155, 236, 4, 28);
+        let pc: i64 = (pull_px >= 13) ? SPARK : ((pull_px >= 9) ? FLAME : ((pull_px >= 5) ? AMBER : TIDE));
+        color(pc);
+        rect(156, 263 - h, 2, h);
+    }
+
+    // Subtle "PULL" cue while waiting to launch in play mode
+    if (g_mode == M_PLAY && any_ball_in_shooter() && pull_px == 0 && (g_t / 16) % 2 == 0) {
+        color(VOID);
+        rect(112, 238, 25, 9);
+        color(AMBER);
+        rectb(112, 238, 25, 9);
+        color(SPARK);
+        cursor(115, 240);
+        text("HOLD");
+        // Down arrow beside plunger
+        color(AMBER);
+        line(146, 255, 146, 263);
+        line(144, 260, 146, 263);
+        line(148, 260, 146, 263);
+    }
+}
+
+// Draw active pinballs (with subtle speed trail), sparks, and floating popups.
+fn draw_balls_and_fx() {
+    // Sparks
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let life: i64 = pt_life[i];
+        if (life > 0) {
+            let px: i64 = pt_x[i] / FP;
+            let py: i64 = pt_y[i] / FP;
+            let col: i64 = pt_col[i];
+            pset(px, py, col);
+            if (life > 10) {
+                pset(px + 1, py, col);
+            }
+        }
+    }
+
+    // Active pinballs
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 0) { continue; }
+        let bx: i64 = balls[b].x / FP;
+        let by: i64 = balls[b].y / FP;
+        let tx: i64 = balls[b].trail_x / FP;
+        let ty: i64 = balls[b].trail_y / FP;
+        // Speed afterimage trail when moving fast
+        if (abs_i64(bx - tx) + abs_i64(by - ty) >= 3) {
+            color(balls[b].hot == 1 ? BLAZE : STEEL);
+            circ(tx, ty, 2);
+        }
+        // Subtle drop shadow + crisp 9x9 sprite
+        color(VOID);
+        circ(bx + 1, by + 2, 3);
+        spr(balls[b].hot == 1 ? S_BALL_HOT : S_BALL, bx - 4, by - 4, 0);
+    }
+
+    // Floating score / status popups
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        if (pops[j].life <= 0) { continue; }
+        let px: i64 = pops[j].x / FP - 10;
+        let py: i64 = pops[j].y / FP;
+        let col: i64 = ((pops[j].life / 3) % 2 == 0) ? SPARK : GLOW;
+        for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+            color(pass == 0 ? VOID : col);
+            cursor(px + (pass == 0 ? 1 : 0), py + (pass == 0 ? 1 : 0));
+            if (pops[j].kind == 0) { text("+"); num(pops[j].val); }
+            else if (pops[j].kind == 1) { num(pops[j].val); text("X MULT!"); }
+            else if (pops[j].kind == 2) { text("MULTIBALL!"); }
+            else if (pops[j].kind == 3) { text("SAVED!"); }
+            else if (pops[j].kind == 4) { text("SKILL +"); num(pops[j].val); }
+            else if (pops[j].kind == 5) { text("KICKBACK!"); }
+            else if (pops[j].kind == 6) { text("JACKPOT!"); }
+            else { text("EXTRA BALL!"); }
+        }
+    }
+}
+// --- end import: render.ember ---
+// --- begin import: ui.ember ---
+// EMBER PINBALL - compact top HUD bar, status banners, title, bonus, and game over overlays.
+// ---- Screen-Space HUD (y = 0..11) & Status Banners ----
+fn draw_hud() {
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(g_multiball ? BLAZE : STEEL);
+    rect(0, HUD_H - 1, 160, 1);
+
+    // Score (left)
+    color(GLOW);
+    cursor(3, 3);
+    numz(g_score, 6);
+
+    // Multiplier pill (center-left)
+    let mcol: i64 = (g_mult >= 4) ? SPARK : ((g_mult >= 2) ? AMBER : MIST);
+    color(DUSK);
+    rect(44, 2, 16, 8);
+    color(mcol);
+    rectb(44, 2, 16, 8);
+    cursor(47, 3);
+    num(g_mult); text("X");
+
+    // Active Mode badge (center-right)
+    if (g_tilted) {
+        color(CINDER); rect(64, 2, 34, 8);
+        color(FLAME);  rectb(64, 2, 34, 8);
+        color(SPARK);  cursor(73, 3); text("TILT");
+    } else if (g_multiball) {
+        let fl: bool = (g_t / 4) % 2 == 0;
+        color(fl ? FLAME : EMBER); rect(64, 2, 34, 8);
+        color(SPARK);              rectb(64, 2, 34, 8);
+        color(SPARK);              cursor(67, 3); text("2X BALL");
+    } else if (g_save_t > 0) {
+        color(NIGHT); rect(64, 2, 34, 8);
+        color(TIDE);  rectb(64, 2, 34, 8);
+        color(FROST); cursor(71, 3); text("SAVE");
+    } else if (g_tilt_heat >= TILT_WARN_HEAT) {
+        color(CINDER); rect(64, 2, 34, 8);
+        color(AMBER);  rectb(64, 2, 34, 8);
+        color(SPARK);  cursor(71, 3); text("WARN");
+    } else {
+        color(FOG);
+        cursor(66, 3);
+        text("HI ");
+        num(g_hi1 / 100); text("H");
+    }
+
+    // Ball counter + mini steel ball icons (right)
+    color(FROST);
+    cursor(120, 3);
+    text("B"); num(g_ball_num); text("/"); num(g_ball_num + g_balls_left - 1);
+    let shown_balls: i64 = clamp_i64(g_balls_left, 0, 3);
+    for (let mut k: i64 = 0; k < shown_balls; k += 1) {
+        spr(S_HUD_BALL, 152 - k * 6, 3, 0);
+    }
+
+    // Dramatic center event banner (below HUD bar)
+    if (g_banner_t > 0 && g_mode == M_PLAY) {
+        let by: i64 = 15;
+        let bcol: i64 = (g_banner_id == 8 || g_banner_id == 7) ? FLAME : ((g_banner_id == 4 || g_banner_id == 5) ? TIDE : AMBER);
+        color(VOID); rect(24, by, 112, 11);
+        color(bcol); rectb(24, by, 112, 11);
+        let tc: i64 = ((g_t / 4) % 2 == 0) ? SPARK : GLOW;
+        if (g_banner_id == 1) { center_text("SKILL SHOT!", by + 3, tc, -1); }
+        else if (g_banner_id == 2) { center_text("BONUS MULTIPLIER UP!", by + 3, tc, -1); }
+        else if (g_banner_id == 3) { center_text("EMBER MULTIBALL!", by + 3, tc, -1); }
+        else if (g_banner_id == 4) { center_text("MAGMA BALL SAVED!", by + 3, tc, -1); }
+        else if (g_banner_id == 5) { center_text("KICKBACK LIT!", by + 3, tc, -1); }
+        else if (g_banner_id == 6) { center_text("EXTRA BALL AWARDED!", by + 3, tc, -1); }
+        else if (g_banner_id == 7) { center_text("DANGER - TILT WARN!", by + 3, FLAME, -1); }
+        else if (g_banner_id == 8) { center_text("TILT! FLIPPERS OFF", by + 3, FLAME, -1); }
+        else { center_text("FORGE JACKPOT!", by + 3, tc, -1); }
+    }
+}
+
+// ---- Overlays: Title, Pause, Bonus Tally, Game Over ----
+fn draw_title_overlay() {
+    // Framed volcanic title banner over the live animated pinball table
+    color(VOID);   rect(10, 14, 140, 44);
+    color(CINDER); rect(11, 15, 138, 28);
+    color(AMBER);  rectb(10, 14, 140, 44);
+    color(FLAME);  rectb(12, 16, 136, 40);
+
+    spr(S_FLAME, 15, 22, 0);
+    spr(S_FLAME, 138, 22, 0);
+
+    textscale(2);
+    center_text("EMBER", 18, AMBER, VOID);
+    textscale(1);
+    center_text("P I N B A L L", 32, SPARK, VOID);
+    center_text("FORGE TABLE", 46, GLOW, VOID);
+
+    // High score badge if a record exists
+    if (g_hi1 > 0) {
+        color(VOID);  rect(30, 62, 100, 11);
+        color(STEEL); rectb(30, 62, 100, 11);
+        color(MIST);  cursor(36, 65); text("HIGH ");
+        color(GLOW);  numz(g_hi1, 6);
+    }
+
+    // Pulsing Start Prompt
+    if ((g_t / 18) % 2 == 0) {
+        color(VOID);  rect(26, 102, 108, 12);
+        color(AMBER); rectb(26, 102, 108, 12);
+        center_text("A / START: PLAY", 106, SPARK, VOID);
+    }
+
+    // Compact controls footer
+    color(VOID);  rect(0, 124, 160, 20);
+    color(STEEL); rect(0, 124, 160, 1);
+    center_text("L/B:L-FLIP  R/A:R-FLIP", 127, FROST, -1);
+    center_text("DN/A:LAUNCH  UP:NUDGE", 135, AMBER, -1);
+}
+
+fn draw_pause_overlay() {
+    color(VOID);  rect(34, 48, 92, 38);
+    color(AMBER); rectb(34, 48, 92, 38);
+    textscale(2);
+    center_text("PAUSED", 54, FROST, NIGHT);
+    textscale(1);
+    center_text("START: RESUME", 71, GLOW, -1);
+    center_text("SELECT: QUIT", 79, FOG, -1);
+}
+
+fn draw_bonus_overlay() {
+    color(VOID);   rect(18, 38, 124, 62);
+    color(CINDER); rect(19, 39, 122, 14);
+    color(AMBER);  rectb(18, 38, 124, 62);
+
+    center_text("END OF BALL BONUS", 43, SPARK, VOID);
+
+    color(MIST);  cursor(28, 58); text("BASE BONUS");
+    color(FROST); cursor(104, 58); num(g_bonus);
+
+    color(MIST);  cursor(28, 67); text("MULTIPLIER");
+    color(AMBER); cursor(104, 67); text("X"); num(g_mult);
+
+    color(STEEL); rect(24, 76, 112, 1);
+
+    color(GLOW);  cursor(28, 81); text("TOTAL");
+    color(SPARK); cursor(96, 81); text("+"); num(g_bonus_shown);
+}
+
+fn draw_over_overlay() {
+    color(VOID);   rect(12, 18, 136, 110);
+    color(CINDER); rect(13, 19, 134, 18);
+    color(FLAME);  rectb(12, 18, 136, 110);
+
+    textscale(2);
+    center_text("GAME OVER", 22, AMBER, VOID);
+    textscale(1);
+
+    color(MIST);  cursor(22, 41); text("FINAL SCORE");
+    color(SPARK); cursor(94, 41); numz(g_score, 6);
+
+    if (g_new_hi && (g_t / 10) % 2 == 0) {
+        center_text("NEW HIGH SCORE!", 50, GLOW, -1);
+    }
+
+    // Top 3 Persistent High Scores Table
+    color(NIGHT); rect(20, 59, 120, 34);
+    color(STEEL); rectb(20, 59, 120, 34);
+    center_text("TOP FORGE SCORES", 62, AMBER, -1);
+
+    color(GLOW);  cursor(32, 70); text("#1"); cursor(84, 70); numz(g_hi1, 6);
+    color(FROST); cursor(32, 77); text("#2"); cursor(84, 77); numz(g_hi2, 6);
+    color(MIST);  cursor(32, 84); text("#3"); cursor(84, 84); numz(g_hi3, 6);
+
+    // Extra lifetime badges
+    color(FOG);
+    cursor(22, 97); text("BEST MULTI:"); color(AMBER); num(g_best_mb);
+    color(FOG);
+    cursor(88, 97); text("MAX:"); color(TIDE); num(g_best_mult); text("X");
+
+    if (g_t > 24 && (g_t / 16) % 2 == 0) {
+        center_text("A / START: PLAY AGAIN", 111, SPARK, -1);
+    }
+    center_text("B: TITLE SCREEN", 119, MIST, -1);
+}
+// --- end import: ui.ember ---
+
+// Advance to next ball or Game Over after ball drains / bonus finishes.
+fn advance_after_ball() {
+    g_balls_left -= 1;
+    if (g_balls_left <= 0) {
+        g_mode = M_OVER;
+        g_t = 0;
+        record_final_score(g_score);
+        music_for_mode();
+        return;
+    }
+    g_ball_num += 1;
+    g_mode = M_PLAY;
+    serve_next_ball();
+}
+
+// Smooth vertical ball-tracking camera across the 160x272 Forge Table.
+fn update_camera() {
+    let mut focus_y: i64 = 180 * FP;
+    let mut has_ball: bool = false;
+
+    // Track the lowest (most urgent!) active ball during 2-ball Multiball so the player
+    // never loses sight of a ball heading toward the flippers!
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1) {
+            if (!has_ball || balls[b].y > focus_y) {
+                focus_y = balls[b].y;
+                has_ball = true;
+            }
+        }
+    }
+
+    // Look slightly ahead of vertical velocity so fast shots & drops stay framed smoothly
+    let target_cam: i64 = clamp_i64(focus_y - (VIEW_H / 2 + 8) * FP, 0, CAM_MAX_Y * FP);
+    let diff: i64 = target_cam - g_cam_y;
+    // Faster pan downward toward flippers, silky tracking upward
+    let div: i64 = (diff > 0) ? 5 : 7;
+    g_cam_y += diff / div;
+    if (abs_i64(diff) < div) { g_cam_y = target_cam; }
+    g_cam_y = clamp_i64(g_cam_y, 0, CAM_MAX_Y * FP);
+}
+
+// Render the full Forge Table at current camera + screen shake + HUD.
+fn render_table_world(frozen: bool) {
+    let sx: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    let sy: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+
+    let cam_y_px: i64 = g_cam_y / FP;
+    let cam_top: i64 = max_i64(0, cam_y_px - 4);
+    let cam_bot: i64 = min_i64(TABLE_H, cam_y_px + VIEW_H + 4);
+
+    // Map world y = cam_y_px to screen y = HUD_H (12)
+    camera(sx, cam_y_px - HUD_H + sy);
+    draw_table_base(cam_top, cam_bot);
+    draw_table_features(cam_top, cam_bot);
+    draw_flipper(LFLIP_X, FLIP_Y, g_lflip_ang, 1);
+    draw_flipper(RFLIP_X, FLIP_Y, g_rflip_ang, -1);
+    draw_plunger(cam_bot);
+    draw_balls_and_fx();
+
+    camera(0, 0);
+}
+
+fn setup_title_demo() {
+    g_mode = M_TITLE;
+    g_t = 0;
+    g_paused = false;
+    g_tilted = false;
+    g_multiball = false;
+    g_mult = 2;
+    g_save_t = 0;
+    clear_fx();
+    reset_targets_and_lanes();
+    balls[0].active = 1;
+    balls[0].x = 64 * FP;
+    balls[0].y = 58 * FP;
+    balls[0].vx = 120;
+    balls[0].vy = 40;
+    balls[0].in_shooter = 0;
+    balls[0].locked_t = 0;
+    balls[0].trail_x = balls[0].x;
+    balls[0].trail_y = balls[0].y;
+    balls[0].hot = 0;
+    balls[1].active = 0;
+    g_cam_y = 24 * FP;
+    music_for_mode();
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_records();
+    init_table_geometry();
+    setup_title_demo();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    init_table_geometry();
+    g_cur_tune = 0;
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    g_t += 1;
+
+    // ---- TITLE SCREEN: Live Attract-Mode Pinball Action ----
+    if (g_mode == M_TITLE) {
+        // Simple smart attract AI flips when ball approaches flippers & auto-launches shooter!
+        let mut demo_l: bool = false;
+        let mut demo_r: bool = false;
+        let mut demo_p: bool = false;
+        if (balls[0].active == 1) {
+            let bx: i64 = balls[0].x / FP;
+            let by: i64 = balls[0].y / FP;
+            if (balls[0].in_shooter == 1) {
+                demo_p = (g_t % 40) < 28;
+            } else if (by >= 214 && by <= 248) {
+                if (bx < 73) { demo_l = true; }
+                if (bx >= 72) { demo_r = true; }
+            }
+        }
+        step_physics(demo_l, demo_r, demo_p, false);
+        update_fx();
+        // Gently showcase the upper forge & bumpers on title screen
+        let want_cam: i64 = clamp_i64(balls[0].y - 74 * FP, 10 * FP, CAM_MAX_Y * FP);
+        g_cam_y += (want_cam - g_cam_y) / 10;
+
+        render_table_world(false);
+        draw_title_overlay();
+
+        if (btnp(BTN_A) || btnp(START)) {
+            g_mode = M_PLAY;
+            g_t = 0;
+            reset_new_game();
+            sfx_start();
+        }
+        return;
+    }
+
+    // ---- ACTIVE GAMEPLAY ----
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
+            sfx_pause();
+        }
+        if (g_paused) {
+            if (btnp(SELECT)) {
+                music_pause(0);
+                setup_title_demo();
+                return;
+            }
+            render_table_world(true);
+            draw_hud();
+            draw_pause_overlay();
+            return;
+        }
+
+        let in_shoot: bool = any_ball_in_shooter();
+        let left_btn: bool = btn(LEFT) || btn(BTN_B);
+        let right_btn: bool = btn(RIGHT) || (!in_shoot && btn(BTN_A));
+        let plunge_btn: bool = btn(DOWN) || (in_shoot && btn(BTN_A));
+        let nudge_tap: bool = btnp(UP) || btnp(SELECT);
+
+        step_physics(left_btn, right_btn, plunge_btn, nudge_tap);
+        update_fx();
+        if (g_mode == M_PLAY) {
+            update_camera();
+        }
+
+        render_table_world(false);
+        draw_hud();
+        return;
+    }
+
+    // ---- END-OF-BALL BONUS TALLY ----
+    if (g_mode == M_BONUS) {
+        g_bonus_t += 1;
+        update_fx();
+        let target_total: i64 = g_bonus * g_mult;
+        let step_amt: i64 = max_i64(50, target_total / 28);
+        if (g_bonus_shown < target_total) {
+            if (g_bonus_t % 2 == 0) {
+                let add: i64 = min_i64(step_amt, target_total - g_bonus_shown);
+                g_bonus_shown += add;
+                g_score += add;
+                if (g_score > g_hi1) {
+                    g_hi1 = g_score;
+                    g_new_hi = true;
+                    save(SAV_HI1, g_hi1);
+                }
+                sfx_bonus_tick(g_bonus_t / 2);
+            }
+            if (btnp(BTN_A) || btnp(START)) {
+                let rem: i64 = target_total - g_bonus_shown;
+                g_bonus_shown = target_total;
+                g_score += rem;
+                if (g_score > g_hi1) {
+                    g_hi1 = g_score;
+                    g_new_hi = true;
+                    save(SAV_HI1, g_hi1);
+                }
+            }
+        } else if (g_bonus_t >= 78 || btnp(BTN_A) || btnp(START)) {
+            advance_after_ball();
+        }
+
+        render_table_world(false);
+        draw_hud();
+        draw_bonus_overlay();
+        return;
+    }
+
+    // ---- GAME OVER ----
+    update_fx();
+    render_table_world(false);
+    draw_hud();
+    draw_over_overlay();
+
+    if (g_t > 24) {
+        if (btnp(BTN_A) || btnp(START)) {
+            g_mode = M_PLAY;
+            g_t = 0;
+            reset_new_game();
+            sfx_start();
+        } else if (btnp(BTN_B)) {
+            setup_title_demo();
+        }
+    }
+}

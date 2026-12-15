@@ -151,9 +151,9 @@ const PIN_GAMES = {
 };
 // pinned by the game commits (G1: LAST EMBER; G2: HOMEFIRE): the whole window of the same runs with the music in, K = 1, 2, 4
 const PIN_GAME_MUSIC = {
-  'std@1': '44de3da3:12980',
-  'std@2': 'e69356a0:12980',
-  'std@4': '355988d3:12980',
+  'std@1': '75deb89b:13062',
+  'std@2': '3828054e:13062',
+  'std@4': '02982bbf:13062',
   'home@1': '41c86693:6989',
   'home@2': 'a0f203f4:6995',
   'home@4': '20ddfe74:6992'

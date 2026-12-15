@@ -1,0 +1,497 @@
+// ============================================================================
+// STEAMWORKS - Real-Time Pixel Fluid-Simulation Puzzle Game for Ember Pocket
+// ============================================================================
+// Carve sandstone channels, operate mechanical sluice valves, place clay dams,
+// solidify molten lava into obsidian bridges, ignite floating oil boilers, and
+// harness rising steam turbines across 10 hand-crafted alchemy chambers + Lab!
+//
+//   D-PAD   Move Alchemist Cursor
+//   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
+//   B       Place Clay Plug (Sandbox: Cycle Fluid/Material Brush)
+//   SELECT  Instant Chamber Reset
+//   START   Pause / Level Select / Sandbox Menu
+// ============================================================================
+
+import "constants.ember";
+import "audio.ember";
+import "sim.ember";
+import "levels_a.ember";
+import "levels_b.ember";
+import "render.ember";
+
+// ---- Save persistence (highest unlocked level + stars per level) ----
+fn load_progress() {
+    if (load(0) == SAVE_MAGIC) {
+        g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            g_stars[i] = iclamp(load(2 + i), 0, 3);
+        }
+    } else {
+        g_unlocked = 1;
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            g_stars[i] = 0;
+        }
+    }
+}
+
+fn save_progress() {
+    save(0, SAVE_MAGIC);
+    save(1, g_unlocked);
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        save(2 + i, g_stars[i]);
+    }
+}
+
+fn total_stars() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        s += g_stars[i];
+    }
+    return s;
+}
+
+fn sync_music() {
+    if (g_mode == MODE_TITLE || g_mode == MODE_SELECT) {
+        tune_title();
+    } else if (g_mode == MODE_SANDBOX) {
+        tune_sandbox();
+    } else if (g_mode == MODE_PLAY || g_mode == MODE_WIN) {
+        tune_workshop();
+    } else {
+        music_stop();
+    }
+}
+
+fn draw_load_splash() {
+    cls(VOID);
+    draw_hud();
+    draw_toast_banner();
+}
+
+fn start_puzzle(lv: i64) {
+    level_load(lv);
+    g_mode = MODE_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    sync_music();
+    sfx_confirm();
+    draw_load_splash();
+}
+
+fn start_sandbox() {
+    build_sandbox();
+    g_mode = MODE_SANDBOX;
+    g_mode_t = 0;
+    g_paused = false;
+    g_toast_t = 0;
+    sync_music();
+    sfx_confirm();
+    draw_load_splash();
+}
+
+fn enter_title() {
+    build_title_diorama();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_paused = false;
+    sync_music();
+}
+
+// ---- Smooth D-PAD cursor control ----
+fn update_cursor_input() {
+    let mut dx: i64 = 0;
+    let mut dy: i64 = 0;
+    if (btnp(LEFT)) { dx = -1; g_move_cd = 7; }
+    else if (btnp(RIGHT)) { dx = 1; g_move_cd = 7; }
+    if (btnp(UP)) { dy = -1; g_move_cd = 7; }
+    else if (btnp(DOWN)) { dy = 1; g_move_cd = 7; }
+
+    if (dx == 0 && dy == 0) {
+        if (g_move_cd > 0) {
+            g_move_cd -= 1;
+        } else {
+            if (btn(LEFT)) { dx = -1; }
+            else if (btn(RIGHT)) { dx = 1; }
+            if (btn(UP)) { dy = -1; }
+            else if (btn(DOWN)) { dy = 1; }
+            if (dx != 0 || dy != 0) { g_move_cd = 2; }
+        }
+    }
+
+    g_cx = iclamp(g_cx + dx, 2, GW - 3);
+    g_cy = iclamp(g_cy + dy, 2, GH - 3);
+    g_hover_gate = gate_at(g_cx, g_cy);
+}
+
+// ---- Title Screen with Live Fluid-Reaction Diorama ----
+fn tick_title() {
+    if (btnp(UP)) {
+        g_title_sel = (g_title_sel + 2) % 3;
+        sfx_cursor();
+    } else if (btnp(DOWN)) {
+        g_title_sel = (g_title_sel + 1) % 3;
+        sfx_cursor();
+    } else if (btnp(BTN_A) || btnp(START)) {
+        if (g_title_sel == 0) {
+            start_puzzle(g_unlocked - 1);
+            return;
+        } else if (g_title_sel == 1) {
+            g_sel_lv = g_unlocked - 1;
+            g_mode = MODE_SELECT;
+            g_mode_t = 0;
+            sfx_confirm();
+            return;
+        } else {
+            start_sandbox();
+            return;
+        }
+    }
+
+    maintain_title_diorama();
+    sim_step();
+    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(false, false);
+
+    // Ornate top header banner so the live cauldron reaction stays visible!
+    draw_panel(16, 4, 128, 36, STEEL, AMBER);
+    textscale(2);
+    center_text("STEAMWORKS", 9, CINDER, VOID);
+    center_text("STEAMWORKS", 8, GLOW, -1);
+    textscale(1);
+    center_text("ALCHEMIST FLUID FORGE", 25, TIDE, VOID);
+    spr(S_HUD_DROP, 22, 24, 0);
+    spr(S_HUD_DROP, 131, 24, 0);
+
+    // Compact menu card floating cleanly in upper-middle over rising steam
+    draw_panel(30, 46, 100, 50, SLATE, STEEL);
+
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let ry: i64 = 53 + i * 11;
+        let sel: bool = g_title_sel == i;
+        if (sel) {
+            color(DUSK);
+            rect(34, ry - 2, 92, 9);
+            color(AMBER);
+            cursor(37, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(46, ry);
+        if (i == 0) {
+            text("PLAY LV ");
+            num(g_unlocked);
+        } else if (i == 1) {
+            text("LEVEL SELECT");
+        } else {
+            text("SANDBOX LAB");
+        }
+    }
+
+    let st: i64 = total_stars();
+    if (st > 0) {
+        color(GLOW);
+        cursor(52, 87);
+        text("STARS ");
+        num(st);
+        text("/30");
+    } else {
+        center_text("10 PUZZLES + SANDBOX", 87, FOG, -1);
+    }
+}
+
+// ---- Level Select Screen (2x5 Grid of Chambers + Stars + Sandbox) ----
+fn tick_select() {
+    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + 9) % 10; sfx_cursor(); }
+    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % 10; sfx_cursor(); }
+    else if (btnp(UP) || btnp(DOWN)) { g_sel_lv = (g_sel_lv + 5) % 10; sfx_cursor(); }
+    else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
+    else if (btnp(BTN_A) || btnp(START)) {
+        if ((g_sel_lv + 1) <= g_unlocked) {
+            start_puzzle(g_sel_lv);
+            return;
+        } else {
+            sfx_no_clay();
+        }
+    }
+
+    maintain_title_diorama();
+    sim_step();
+    render_world(false, false);
+
+    draw_panel(10, 8, 140, 128, STEEL, AMBER);
+    center_text("SELECT CHAMBER", 14, GLOW, VOID);
+
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        let col: i64 = i % 5;
+        let row: i64 = i / 5;
+        let bx: i64 = 17 + col * 26;
+        let by: i64 = 28 + row * 34;
+        let open: bool = (i + 1) <= g_unlocked;
+        let sel: bool = g_sel_lv == i;
+
+        color(sel ? DUSK : NIGHT);
+        rect(bx, by, 23, 28);
+        color(sel ? SPARK : (open ? STEEL : SLATE));
+        rectb(bx, by, 23, 28);
+
+        color(open ? (sel ? GLOW : FROST) : FOG);
+        cursor(bx + (i == 9 ? 5 : 8), by + 5);
+        num(i + 1);
+
+        if (open) {
+            let st: i64 = g_stars[i];
+            for (let mut s: i64 = 0; s < 3; s += 1) {
+                color(s < st ? AMBER : SLATE);
+                rect(bx + 4 + s * 6, by + 18, 3, 3);
+                if (s < st) { pset(bx + 4 + s * 6, by + 18, GLOW); }
+            }
+        } else {
+            color(SLATE);
+            rect(bx + 8, by + 17, 7, 5);
+        }
+    }
+
+    color(TIDE);
+    cursor(24, 102);
+    draw_level_title(g_sel_lv);
+
+    if ((g_sel_lv + 1) <= g_unlocked) {
+        center_text("A:ENTER   B:TITLE", 116, SPARK, -1);
+    } else {
+        center_text("LOCKED - SOLVE PRIOR", 116, FLAME, -1);
+    }
+}
+
+// ---- Pause Menu Overlay ----
+fn tick_pause_menu() {
+    if (btnp(START) || btnp(BTN_B)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cursor();
+        render_world(true, true);
+        return;
+    } else if (btnp(UP)) {
+        g_pause_sel = (g_pause_sel + 3) % 4;
+        sfx_cursor();
+    } else if (btnp(DOWN)) {
+        g_pause_sel = (g_pause_sel + 1) % 4;
+        sfx_cursor();
+    } else if (btnp(BTN_A)) {
+        g_paused = false;
+        music_pause(0);
+        if (g_pause_sel == 0) {
+            sfx_cursor();
+            render_world(true, true);
+            return;
+        } else if (g_pause_sel == 1) {
+            if (g_mode == MODE_SANDBOX) { build_sandbox(); }
+            else { level_load(g_lv); }
+            sfx_reset();
+            draw_load_splash();
+            return;
+        } else if (g_pause_sel == 2) {
+            if (g_mode == MODE_SANDBOX) {
+                g_sel_lv = g_unlocked - 1;
+                g_mode = MODE_SELECT;
+                sync_music();
+                sfx_confirm();
+            } else {
+                start_sandbox();
+            }
+            return;
+        } else {
+            enter_title();
+            return;
+        }
+    }
+
+    render_world(false, true);
+    draw_panel(34, 38, 92, 74, STEEL, AMBER);
+    center_text("PAUSED", 44, GLOW, VOID);
+
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let ry: i64 = 57 + i * 11;
+        let sel: bool = g_pause_sel == i;
+        if (sel) {
+            color(DUSK);
+            rect(38, ry - 2, 84, 9);
+            color(AMBER);
+            cursor(41, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(49, ry);
+        if (i == 0) { text("RESUME"); }
+        else if (i == 1) { text("RESET LEVEL"); }
+        else if (i == 2) {
+            if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
+            else { text("SANDBOX LAB"); }
+        }
+        else { text("TITLE SCREEN"); }
+    }
+}
+
+// ---- Puzzle Gameplay & Sandbox Gameplay ----
+fn complete_current_level() {
+    let mut stars: i64 = 1;
+    if (g_lv_t <= 1500) { stars = 2; }
+    if (g_lv_t <= 800) { stars = 3; }
+    g_last_stars = stars;
+    if (stars > g_stars[g_lv]) {
+        g_stars[g_lv] = stars;
+    }
+    if (g_lv + 2 > g_unlocked && g_lv + 1 < NUM_LEVELS) {
+        g_unlocked = g_lv + 2;
+    }
+    save_progress();
+
+    if (g_lv == NUM_LEVELS - 1) {
+        g_mode = MODE_ALL_DONE;
+        g_mode_t = 0;
+        sfx_all_done();
+    } else {
+        g_mode = MODE_WIN;
+        g_mode_t = 0;
+        sfx_win();
+    }
+}
+
+fn tick_play() {
+    if (btnp(START)) {
+        g_paused = true;
+        g_pause_sel = 0;
+        music_pause(1);
+        sfx_cursor();
+        render_world(false, true);
+        return;
+    }
+    if (btnp(SELECT)) {
+        if (g_mode == MODE_SANDBOX) {
+            build_sandbox();
+        } else {
+            level_load(g_lv);
+        }
+        g_toast_kind = 2;
+        g_toast_t = 45;
+        sfx_reset();
+        draw_load_splash();
+        return;
+    }
+
+    if (g_toast_t > 0) { g_toast_t -= 1; }
+    g_lv_t += 1;
+
+    update_cursor_input();
+
+    if (g_mode == MODE_SANDBOX) {
+        if (btnp(BTN_B)) {
+            g_sb_brush = (g_sb_brush + 1) % 7;
+            sfx_cursor();
+        }
+        if (btn(BTN_A)) {
+            tool_sandbox_paint(g_cx, g_cy);
+        }
+    } else {
+        // Smart Context A: Toggle Sluice Gate on press, or Dig Sandstone Dirt while held!
+        if (btnp(BTN_A) && g_hover_gate >= 0) {
+            toggle_gate_group(gt_mat[g_hover_gate]);
+        } else if (btn(BTN_A) && g_hover_gate < 0) {
+            tool_dig(g_cx, g_cy);
+        }
+        // B: Place Clay Plugs (or toggle gate if pressed right on a gate with 0 clay)
+        if (btnp(BTN_B) && g_hover_gate >= 0 && g_clay <= 0) {
+            toggle_gate_group(gt_mat[g_hover_gate]);
+        } else if (btn(BTN_B)) {
+            tool_clay(g_cx, g_cy);
+        }
+    }
+
+    sim_step();
+    let solved: bool = goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(true, true);
+
+    if (g_mode == MODE_PLAY && solved) {
+        complete_current_level();
+    }
+}
+
+fn tick_win(grand_finale: bool) {
+    if (g_mode_t > 20) {
+        if (btnp(BTN_A) || btnp(START)) {
+            if (grand_finale) { start_sandbox(); }
+            else { start_puzzle(g_lv + 1); }
+            return;
+        } else if (btnp(BTN_B)) {
+            enter_title();
+            return;
+        } else if (btnp(SELECT)) {
+            start_puzzle(g_lv);
+            return;
+        }
+    }
+
+    sim_step();
+    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(false, true);
+
+    draw_panel(22, 34, 116, 80, AMBER, GLOW);
+    textscale(2);
+    if (grand_finale) {
+        center_text("MASTER!", 42, GLOW, CINDER);
+    } else {
+        center_text("SOLVED!", 42, GLOW, CINDER);
+    }
+    textscale(1);
+
+    color(TIDE);
+    cursor(34, 60);
+    draw_level_title(g_lv);
+
+    for (let mut s: i64 = 0; s < 3; s += 1) {
+        let sx: i64 = 59 + s * 16;
+        spr(s < g_last_stars ? S_STAR_ON : S_STAR_OFF, sx, 73, 0);
+    }
+
+    if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
+        if (grand_finale) {
+            center_text("A:SANDBOX   B:TITLE", 94, SPARK, -1);
+        } else {
+            center_text("PRESS A NEXT LEVEL", 94, SPARK, -1);
+        }
+    }
+}
+
+// ---- Ember Pocket Lifecycle Entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_progress();
+    enter_title();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    sync_music();
+}
+
+@on_tick
+fn tick() {
+    g_tick += 1;
+    g_mode_t += 1;
+    sfx_tick();
+
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+    } else if (g_mode == MODE_SELECT) {
+        tick_select();
+    } else if (g_mode == MODE_PLAY || g_mode == MODE_SANDBOX) {
+        if (g_paused) { tick_pause_menu(); }
+        else { tick_play(); }
+    } else if (g_mode == MODE_WIN) {
+        tick_win(false);
+    } else {
+        tick_win(true);
+    }
+}

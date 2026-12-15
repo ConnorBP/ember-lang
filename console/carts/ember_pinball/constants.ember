@@ -1,0 +1,285 @@
+// EMBER PINBALL - constants, palette, physics tuning, structs, and global state.
+
+// ---- palette (fixed 16-colour Ember Pocket palette) ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / playfield recess / shadows
+const NIGHT: i64 = 1;    // #151b27 dark obsidian cabinet / playfield floor
+const DUSK: i64 = 2;     // #212a3a dark iron plate / bevel shadow
+const SLATE: i64 = 3;    // #323e53 steel rails / mid cabinet
+const STEEL: i64 = 4;    // #4b5a70 brushed metal / guide walls
+const FOG: i64 = 5;      // #71819a dull chrome / dim text
+const MIST: i64 = 6;     // #a5b2c4 bright chrome / flippers / ball body
+const FROST: i64 = 7;    // #dde5ee specular chrome / bright HUD text
+const CINDER: i64 = 8;   // #3e1316 deep forge glow / dark lava bed
+const EMBER: i64 = 9;    // #8e1d19 red forge ring / warning / bumper rim
+const FLAME: i64 = 10;   // #d4401c bright magma / active bumper / tilt
+const BLAZE: i64 = 11;   // #f47b1b orange glow / slingshot / sparks
+const AMBER: i64 = 12;   // #ffb53d gold trim / bonus / lit lanes
+const GLOW: i64 = 13;    // #ffe38b hot gold / lit targets / score
+const SPARK: i64 = 14;   // #fff8e7 white-hot flash / specular shine
+const TIDE: i64 = 15;    // #4b9bc9 cool steel-blue / ball save / kickback
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_BALL: i64 = 0;
+const S_BALL_HOT: i64 = 1;
+const S_HUD_BALL: i64 = 2;
+const S_FLAME: i64 = 3;
+const S_STAR: i64 = 4;
+
+// ---- fixed-point & trig units ----
+const FP: i64 = 256;          // 1 px = 256 sub-pixels
+const ANG_FULL: i64 = 1024;   // 1024 steps = 360 degrees (1 deg ~= 2.844)
+
+// ---- virtual table geometry (160 x 272, 12px HUD bar -> 132px viewport) ----
+const TABLE_W: i64 = 160;
+const TABLE_H: i64 = 272;
+const HUD_H: i64 = 12;
+const VIEW_H: i64 = 132;
+const CAM_MAX_Y: i64 = 140;   // TABLE_H - VIEW_H
+
+const BALL_R_PX: i64 = 4;
+const BALL_R: i64 = 4 * FP;   // 1024 sub-pixels
+const MAX_BALLS: i64 = 2;
+
+// Shooter lane & plunger coordinates (pixels)
+const SHOOT_X: i64 = 146;
+const SHOOT_DIV_X: i64 = 139;
+const PLUNGE_REST_Y: i64 = 248;
+const PLUNGE_MAX_PULL: i64 = 16;
+
+// Flipper pivots, length, and angle bounds (in ANG_FULL: 1024 = 360 deg)
+// Angle 0 = pointing right (+x); +80 (~28 deg) down-right; -86 (~-30 deg) up-right.
+const LFLIP_X: i64 = 46;
+const RFLIP_X: i64 = 99;
+const FLIP_Y: i64 = 234;
+const FLIP_LEN: i64 = 22;
+const FLIP_R_BASE: i64 = 3 * FP;
+const FLIP_R_TIP: i64 = 2 * FP;
+const FLIP_ANG_DOWN: i64 = 80;     // +28.1 deg below horizontal
+const FLIP_ANG_UP: i64 = -86;      // -30.2 deg above horizontal
+const FLIP_UP_STEP: i64 = 42;      // angular speed per frame raising (~4 frames full sweep)
+const FLIP_DN_STEP: i64 = 28;      // angular speed per frame lowering (~6 frames return)
+
+// ---- sub-stepped physics tuning ----
+const SUBSTEPS: i64 = 4;           // 240 Hz collision solver -> zero tunneling
+const GRAV_SUB: i64 = 2;           // downward accel per substep (~1.0s full-table drop)
+const MAX_SPD_SUB: i64 = 560;      // ~2.19 px/substep (< half ball radius -> zero tunneling)
+const BUMPER_KICK: i64 = 310;      // strong radial pop kick (FP/substep)
+const SLING_KICK: i64 = 285;       // snappy angled slingshot kick (FP/substep)
+const KICKBACK_VY: i64 = -440;     // left outlane kickback rescue velocity
+
+// ---- gameplay & scoring rules ----
+const BALLS_PER_GAME: i64 = 3;
+const EXTRA_BALL_SCORE: i64 = 25000;
+const BALL_SAVE_FRAMES: i64 = 480;     // 8 seconds grace after launch or multiball
+const TILT_WARN_HEAT: i64 = 68;
+const TILT_TRIP_HEAT: i64 = 104;
+const TILT_NUDGE_ADD: i64 = 38;
+
+// ---- game modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_BONUS: i64 = 2;
+const M_OVER: i64 = 3;
+
+// ---- save slots ----
+const SAV_HI1: i64 = 0;
+const SAV_HI2: i64 = 1;
+const SAV_HI3: i64 = 2;
+const SAV_BEST_MB: i64 = 3;
+const SAV_BEST_MULT: i64 = 4;
+
+// ---- table element limits ----
+const MAX_WALLS: i64 = 40;
+const MAX_BUMPERS: i64 = 3;
+const MAX_DROPS: i64 = 4;
+const MAX_LTGTS: i64 = 3;
+const MAX_PARTS: i64 = 32;
+const MAX_POPS: i64 = 8;
+
+// Wall types
+const W_SOLID: i64 = 0;       // standard steel/rubber wall
+const W_SLING_L: i64 = 1;     // active left slingshot face
+const W_SLING_R: i64 = 2;     // active right slingshot face
+const W_ONEWAY: i64 = 3;      // top shooter gate (blocks return into shooter lane)
+
+// ---- structs ----
+struct Ball {
+    active: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    in_shooter: i64;
+    locked_t: i64;        // > 0 when paused inside Crucible saucer
+    trail_x: i64;
+    trail_y: i64;
+    hot: i64;             // 1 for golden multiball ember orb
+}
+
+struct Bumper {
+    x: i64;
+    y: i64;
+    r: i64;               // px
+    flash: i64;
+    ring: i64;
+    hits: i64;
+}
+
+struct Target {
+    x1: i64;
+    y1: i64;
+    x2: i64;
+    y2: i64;
+    nx: i64;
+    ny: i64;
+    state: i64;           // drop: 1=up, 0=down; standup: 1=lit, 0=unlit
+    flash: i64;
+}
+
+struct Pop {
+    x: i64;
+    y: i64;
+    life: i64;
+    kind: i64;            // 0=num, 1=MULT, 2=MULTI!, 3=SAVE!, 4=SKILL!, 5=KICK!, 6=JACKPOT, 7=EXTRA!
+    val: i64;
+}
+
+// ---- global game state ----
+global g_mode: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+
+global g_score: i64 = 0;
+global g_ball_num: i64 = 1;
+global g_balls_left: i64 = 3;
+global g_mult: i64 = 1;
+global g_bonus: i64 = 0;
+global g_bonus_shown: i64 = 0;
+global g_bonus_t: i64 = 0;
+global g_extra_earned: bool = false;
+global g_multiball: bool = false;
+global g_mb_count: i64 = 0;
+global g_new_hi: bool = false;
+
+// Persistent leaderboard / stats
+global g_hi1: i64 = 0;
+global g_hi2: i64 = 0;
+global g_hi3: i64 = 0;
+global g_best_mb: i64 = 0;
+global g_best_mult: i64 = 1;
+
+// Camera & screen juice
+global g_cam_y: i64 = 140 * FP;
+global g_shake: i64 = 0;
+global g_flash_bg: i64 = 0;
+global g_banner_t: i64 = 0;
+global g_banner_id: i64 = 0;   // 1=SKILL, 2=MULT UP, 3=MULTIBALL, 4=BALL SAVED, 5=KICKBACK, 6=EXTRA BALL, 7=WARN, 8=TILT, 9=JACKPOT
+
+// Plunger, flippers, slingshots, spinner, lanes, crucible, kickback, save, tilt
+global g_plunge_pull: i64 = 0;     // 0..PLUNGE_MAX_PULL*FP
+global g_plunge_held: bool = false;
+global g_skill_t: i64 = 0;         // skill-shot window after launch
+global g_skill_lane: i64 = 1;      // blinking target lane (0..2)
+
+global g_lflip_ang: i64 = 80;
+global g_rflip_ang: i64 = 80;
+global g_lflip_w: i64 = 0;         // angular vel per substep
+global g_rflip_w: i64 = 0;
+global g_lflip_was: bool = false;
+global g_rflip_was: bool = false;
+
+global g_sling_l_flash: i64 = 0;
+global g_sling_r_flash: i64 = 0;
+
+global g_lane_lit: i64[3] = [0, 0, 0];
+global g_lane_cd: i64[3] = [0, 0, 0];
+
+global g_spinner_vel: i64 = 0;
+global g_spinner_ang: i64 = 0;
+global g_spinner_cd: i64 = 0;
+
+global g_crucible_cd: i64 = 0;
+global g_crucible_flash: i64 = 0;
+
+global g_kickback_lit: bool = true;
+global g_kickback_flash: i64 = 0;
+global g_save_t: i64 = 0;
+
+global g_tilt_heat: i64 = 0;
+global g_tilt_cd: i64 = 0;
+global g_tilted: bool = false;
+global g_bump_combo: i64 = 0;
+global g_bump_combo_t: i64 = 0;
+global g_drain_cd: i64 = 0;
+
+// Audio jingle & music state
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table, 3=multiball
+global g_plunge_snd_cd: i64 = 0;
+
+// Entity pools
+global g_wall_n: i64 = 0;
+global g_pt_i: i64 = 0;
+global g_pop_i: i64 = 0;
+
+global balls: Ball[2] = [
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 },
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 }
+];
+
+// Structure-of-Arrays wall pool (avoids copying a 40-element struct array per field read)
+global w_x1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_x2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_minx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_miny: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxy: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_rest: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_kind: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+global bumpers: Bumper[3] = [
+    Bumper { x: 50, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },
+    Bumper { x: 94, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },
+    Bumper { x: 72, y: 114, r: 10, flash: 0, ring: 0, hits: 0 }
+];
+
+global drops: Target[4] = [
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 1, flash: 0 }
+];
+
+global ltgts: Target[3] = [
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 },
+    Target { x1: 0, y1: 0, x2: 0, y2: 0, nx: 0, ny: 0, state: 0, flash: 0 }
+];
+
+// Structure-of-Arrays particle pool
+global pt_x: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_y: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vx: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vy: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_life: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_col: i64[32] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+global pops: Pop[8] = [
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 },
+    Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }, Pop { x: 0, y: 0, life: 0, kind: 0, val: 0 }
+];

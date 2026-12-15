@@ -1,0 +1,183 @@
+// RIDGE RUN - title, pause, game-over overlays, floating popups, telemetry & HUD.
+
+fn draw_title_overlay() {
+    textscale(2);
+    center_text("RIDGE RUN", 18, AMBER, CINDER);
+    textscale(1);
+    center_text("ALPINE PHYSICS HILL CLIMB", 32, MIST, VOID);
+
+    if ((g_t / 20) % 2 == 0) {
+        center_text("A / START: DRIVE", 46, FROST, VOID);
+    }
+    center_text("B / DOWN: GARAGE & SHOP", 55, GLOW, VOID);
+
+    // Compact bank & best summary pill
+    if (g_best_m > 0 || g_bank > 0) {
+        color(VOID);  rect(22, 65, 116, 11);
+        color(STEEL); rectb(22, 65, 116, 11);
+        color(MIST);  cursor(27, 68); text("BEST "); num(g_best_m); text("M");
+        let bw: i64 = 5 * digits(g_bank);
+        spr(S_HUD_COIN, 127 - bw, 68, 0);
+        color(AMBER); cursor(134 - bw, 68); num(g_bank);
+    }
+
+    // Bottom control legend
+    color(VOID);  rect(0, 125, 160, 19);
+    color(SLATE); rect(0, 125, 160, 1);
+    center_text("R/A:GAS  L/B:BRAKE  UP:NITRO", 128, MIST, -1);
+    center_text("MID-AIR: TILT FOR FLIPS", 136, FOG, -1);
+}
+
+fn draw_pause_overlay() {
+    color(VOID); rect(40, 52, 80, 32);
+    color(MIST); rectb(40, 52, 80, 32);
+    textscale(2);
+    center_text("PAUSED", 58, FROST, NIGHT);
+    textscale(1);
+    center_text("START: RESUME", 74, FOG, -1);
+}
+
+fn draw_over_overlay() {
+    color(VOID);   rect(14, 22, 132, 98);
+    color(STEEL);  rectb(14, 22, 132, 98);
+    color(CINDER); rect(15, 23, 130, 16);
+
+    textscale(2);
+    if (g_over_why == OVER_FUEL) {
+        center_text("OUT OF FUEL", 26, AMBER, VOID);
+    } else {
+        center_text("WIPEOUT!", 26, FLAME, VOID);
+    }
+    textscale(1);
+
+    center_label_num("DIST  ", g_dist_m, "M", 44, FROST);
+    center_label_num("SCORE ", g_score, "", 52, GLOW);
+    center_label_num("RUN  +", g_coins, " COINS", 60, AMBER);
+    center_label_num("BANK  ", g_bank, " COINS", 68, SPARK);
+    center_label_num("BEST  ", g_best_m, "M", 77, MIST);
+
+    if (g_new_best && (g_t / 10) % 2 == 0) {
+        center_text("NEW BEST!", 86, GLOW, -1);
+    }
+
+    if (g_t > 20) {
+        if ((g_t / 18) % 2 == 0) {
+            center_text("A / START: RIDE AGAIN", 98, FROST, -1);
+        }
+        center_text("B / DOWN: GARAGE & SHOP", 108, AMBER, -1);
+    }
+}
+
+// ---- Floating popups & debug telemetry ----
+fn draw_popup() {
+    if (g_pop_t <= 0) { return; }
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let rise: i64 = (44 - g_pop_t) / 3;
+    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 18, 6, 96);
+    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - 6 - rise, 26, 124);
+    let c: i64 = ((g_pop_t / 4) % 2 == 0) ? GLOW : SPARK;
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        color((pass == 0) ? VOID : c);
+        cursor(px + ((pass == 0) ? 1 : 0), py + ((pass == 0) ? 1 : 0));
+        if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
+        else if (g_pop_kind == 2) { text("+FUEL!"); }
+        else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 5) { text("FRONTFLIP +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 6) { text("MAGNET!"); }
+        else if (g_pop_kind == 7) { text("OVERDRIVE!"); }
+        else if (g_pop_kind == 8) { text("SHIELD ON!"); }
+        else if (g_pop_kind == 9) { text("SHIELD SAVE!"); }
+        else { num(g_pop_val); text("M +"); num(cur_mile_coins(g_pop_val)); text("C"); }
+    }
+}
+
+fn draw_debug() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    color(g_rw_gnd ? GLOW : EMBER); circb(g_rw_x / FP - cam_x_px, g_rw_y / FP - cam_y_px, 5);
+    color(g_fw_gnd ? GLOW : EMBER); circb(g_fw_x / FP - cam_x_px, g_fw_y / FP - cam_y_px, 5);
+
+    color(VOID); rect(2, 134, 156, 8);
+    color(MIST); cursor(4, 135);
+    text("V:"); num(g_vx / 16);
+    text(" F:"); num(g_fuel / 100);
+    text(" B:"); num(g_bob_x / 256); text(","); num(g_bob_y / 256);
+    text(" G"); num(g_lv_gyro);
+}
+
+// ---- Active gameplay HUD ----
+fn draw_hud() {
+    color(VOID); rect(0, 0, 160, 14);
+    color(DUSK); rect(0, 14, 160, 1);
+
+    // Top-left: Fuel icon + bar (gold sparkle when Reserve Fuel overfills > 100%)
+    let fcap: i64 = cur_fuel_cap();
+    let flow: i64 = cur_fuel_low();
+    spr(S_HUD_FUEL, 3, 4, 0);
+    color(NIGHT); rect(11, 4, 34, 6);
+    color((g_fuel > fcap) ? AMBER : STEEL); rectb(11, 4, 34, 6);
+    let fw: i64 = clamp_i64((g_fuel * 32) / fcap, 0, 32);
+    let mut fc: i64 = TIDE;
+    if (g_fuel > fcap) {
+        fc = ((g_t / 6) % 2 == 0) ? SPARK : GLOW;
+    } else if (g_fuel < flow) {
+        fc = ((g_t / 6) % 2 == 0) ? FLAME : EMBER;
+    } else if (g_fuel < fcap / 2) {
+        fc = AMBER;
+    }
+    if (fw > 0) { color(fc); rect(12, 5, fw, 4); }
+
+    // Boost icon + bar right beside fuel
+    spr(S_HUD_BOOST, 48, 4, 0);
+    color(NIGHT); rect(54, 4, 22, 6);
+    color(STEEL); rectb(54, 4, 22, 6);
+    let bw: i64 = clamp_i64((g_boost * 20) / cur_boost_cap(), 0, 20);
+    let bc: i64 = (g_turbo_t > 0) ? ((g_t / 4) % 2 == 0 ? SPARK : AMBER) : (g_boosting ? GLOW : TIDE);
+    if (bw > 0) { color(bc); rect(55, 5, bw, 4); }
+
+    // Center-right: Distance in meters
+    color(FROST); cursor(79, 4); num(g_dist_m); text("M");
+
+    // Run coins
+    spr(S_HUD_COIN, 105, 4, 0);
+    color(AMBER); cursor(112, 4); num(g_coins);
+
+    // Top-right: Score
+    let sw: i64 = 5 * digits(g_score);
+    color(GLOW); cursor(156 - sw, 4); num(g_score);
+
+    // Compact active power-up status pills below HUD bar
+    let mut px: i64 = 3;
+    if (g_mag_t > 0) {
+        color(VOID); rect(px, 16, 31, 9);
+        color(TIDE); rectb(px, 16, 31, 9);
+        color(FROST); cursor(px + 2, 18); text("MAG");
+        let mw: i64 = clamp_i64((g_mag_t * 10) / 540, 1, 10);
+        color(AMBER); rect(px + 18, 20, mw, 2);
+        px += 33;
+    }
+    if (g_turbo_t > 0) {
+        color(VOID); rect(px, 16, 29, 9);
+        color(AMBER); rectb(px, 16, 29, 9);
+        color(SPARK); cursor(px + 2, 18); text("TURBO");
+        px += 31;
+    }
+    if (g_shield) {
+        color(VOID); rect(px, 16, 24, 9);
+        color(SPARK); rectb(px, 16, 24, 9);
+        color(TIDE); cursor(px + 2, 18); text("SHLD");
+        px += 26;
+    }
+    if (g_fuel > fcap) {
+        color(VOID); rect(px, 16, 24, 9);
+        color(GLOW); rectb(px, 16, 24, 9);
+        color(AMBER); cursor(px + 2, 18); text("+25F");
+    }
+
+    // Low-fuel blinking banner
+    if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
+        center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 25, FLAME, VOID);
+    }
+}

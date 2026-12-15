@@ -1,0 +1,132 @@
+// EMBER PONG - procedural arcade SFX, jingles, and vary-driven synth soundtrack.
+
+// Note jingles (Hz, -1 terminates):
+//   0: power-up chime   5: P1 goal   10: opp goal   14: match victory   21: match loss
+const EP_JINGLE: i64[27] = [
+    523, 659, 784, 1046, -1,
+    440, 554, 659, 880, -1,
+    330, 262, 196, -1,
+    523, 659, 784, 1046, 1318, 1568, -1,
+    392, 349, 311, 262, 196, -1
+];
+
+fn play_jingle(start: i64, duck_ms: i64) {
+    g_sfx_i = start;
+    g_sfx_t = 0;
+    if (duck_ms > 0) { music_duck(duck_ms); }
+}
+
+fn tick_audio() {
+    if (g_sfx_i < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = EP_JINGLE[g_sfx_i];
+    if (hz < 0) { g_sfx_i = -1; return; }
+    voice(1, 9);
+    tone(hz, hz, 72);
+    g_sfx_i += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_ui() {
+    voice(0, 6);
+    tone(620, 880, 32);
+}
+
+fn sfx_serve() {
+    voice(1, 7);
+    tone(360, 540, 65);
+}
+
+fn sfx_paddle(rally: i64, smash: bool) {
+    let base: i64 = iclamp(280 + rally * 28, 280, 960);
+    if (smash) {
+        voice(4, 12);
+        tone(220, 60, 120);
+        voice(0, 11);
+        tone(base + 140, base + 420, 105);
+        music_duck(220);
+    } else {
+        voice(0, 8);
+        tone(base, base + 55, 45);
+    }
+}
+
+fn sfx_wall(heat: i64) {
+    let f: i64 = 420 + heat * 65;
+    voice(2, 7);
+    tone(f, f - 40, 36);
+}
+
+fn sfx_dash() {
+    voice(1, 6);
+    tone(310, 680, 58);
+}
+
+fn sfx_powerup() {
+    play_jingle(0, 260);
+}
+
+fn sfx_shield_save() {
+    voice(1, 10);
+    tone(740, 1180, 95);
+    voice(4, 7);
+    tone(480, 180, 65);
+}
+
+fn sfx_goal(p1_scored: bool) {
+    voice(4, 11);
+    tone(160, 48, 170);
+    if (p1_scored) {
+        play_jingle(5, 360);
+    } else {
+        play_jingle(10, 340);
+    }
+}
+
+fn sfx_match_end(p1_won: bool) {
+    music_stop();
+    if (p1_won) {
+        play_jingle(14, 0);
+    } else {
+        play_jingle(21, 0);
+    }
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Upbeat arcade-synth title theme for EMBER PONG (E mixolydian, 128 bpm, pulse lead) with procedural vary.
+fn tune_title() {
+    music(r"""tune title tps 7 key E mode mixolydian lead pulse 6
+lead   0...2.4.7.--4.2.|4...6.7.9.--7.6.|5...4.2.4.--2.0.|2...4.5.4...----|7...6.4.7.--9.7.|6...4.2.4.--6.4.|2...4.6.7.--6.4.|2...1.0.0...----
+bass   r...--r.o...f.--|r...--r.o...t.--|r...--r.f...o.--|r...t.f.o...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...f.--|r...f.t.r...----
+arp    3...----3...----|3...----4...----|3...----3...----|----3...--------|3...----3...----|3...----2...----|3...----3...----|----3...--------
+drums  5...4.2.1.4.2.4.|5...4.2.1.1.2.4.|5...4.2.1.4.2.4.|5...4.2.1.4.2.62|5.4.4.2.1.4.2.4.|5.4.4.2.1.1.2.4.|5.4.4.2.1.4.2.4.|5.4.4.2.1.2.624.
+chords 06340534
+vary lead every 4 for 2 mode motif seed 5101
+vary arp every 4 for 2 mode ornament seed 5113
+vary drums every 4 for 1 mode fill seed 5129
+    """);
+}
+// @tune title end
+
+// @tune duel begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// High-tempo volcanic arcade rally theme for EMBER PONG (A minor, 150 bpm, square lead) with procedural vary.
+fn tune_duel() {
+    music(r"""tune duel tps 6 key A mode minor lead square 5
+lead   0.2.4...7.6.4.2.|3.4.6...4.3.2.--|4.6.7...9.7.6.4.|6.4.3.2.4...----|7.9.a...9.7.6.4.|5.7.9...7.5.4.--|6.7.9.7.6.4.3.2.|4.3.2.1.0...----
+bass   r.r.o.r.f.r.o.f.|r.r.o.r.t.r.f.t.|r.r.o.r.f.r.o.f.|r.t.f.o.f.t.r.--|r.r.o.r.f.r.o.f.|r.r.t.r.f.r.o.t.|r.r.f.r.o.r.f.t.|r.f.o.f.t.f.r.--
+arp    2.......2.......|2.......3.......|2.......2.......|3.......--------|2.......2.......|2.......3.......|2.......2.......|3.......--------
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.6262|5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.624.
+chords 05340624
+vary lead every 4 for 2 mode motif seed 6203
+vary bass every 4 for 2 mode drift seed 6217
+vary drums every 4 for 1 mode fill seed 6231
+vary arp every 8 for 2 mode ornament seed 6247
+    """);
+}
+// @tune duel end
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_duel(); }
+    else { music_stop(); }
+}

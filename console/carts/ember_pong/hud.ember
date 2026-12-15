@@ -1,0 +1,292 @@
+// EMBER PONG - HUD, title screen, pause overlay & match-end screen.
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (SCR_W - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_frame_box(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64, stud: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(NIGHT);
+    rect(x + 2, y + 2, w - 4, h - 4);
+    color(outer);
+    rectb(x, y, w, h);
+    color(inner);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+    pset(x + 1, y + 1, stud);
+    pset(x + w - 2, y + 1, stud);
+    pset(x + 1, y + h - 2, stud);
+    pset(x + w - 2, y + h - 2, stud);
+}
+
+// ---- top HUD & bottom status strip ----
+fn draw_hud() {
+    color(VOID);
+    rect(0, 0, SCR_W, HUD_H);
+    color(NIGHT);
+    rect(0, 1, SCR_W, HUD_H - 2);
+    color(SLATE);
+    line(0, HUD_H - 1, SCR_W - 1, HUD_H - 1);
+
+    // Left player label + 7 score pips + Smash charge meter
+    color(TIDE);
+    cursor(3, 2);
+    text("P1");
+    for (let mut i: i64 = 0; i < WIN_SCORE; i += 1) {
+        color(i < g_score0 ? FROST : DUSK);
+        rect(14 + i * 3, 3, 2, 3);
+    }
+    let fill0: i64 = ((SMASH_CD_MAX - p_cd[0]) * 30) / SMASH_CD_MAX;
+    color(VOID);
+    rect(3, 9, 32, 4);
+    color(p_cd[0] == 0 ? (((g_t / 8) % 2 == 0) ? SPARK : TIDE) : STEEL);
+    if (fill0 > 0) { rect(4, 10, fill0, 2); }
+    color(p_cd[0] == 0 ? FROST : SLATE);
+    rectb(3, 9, 32, 4);
+
+    // Big 2x P1 score
+    textscale(2);
+    color(VOID);
+    cursor(40, 3);
+    num(g_score0);
+    color(FROST);
+    cursor(39, 2);
+    num(g_score0);
+    textscale(1);
+
+    // Center rally & heat gauge pill
+    color(VOID);
+    rect(52, 1, 56, 13);
+    color(g_heat >= 3 ? AMBER : (g_heat >= 1 ? EMBER : SLATE));
+    rectb(52, 1, 56, 13);
+
+    let lbl_c: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? GLOW : (g_heat == 1 ? AMBER : MIST));
+    color(lbl_c);
+    cursor(57, 3);
+    if (g_heat >= 3) { text("COMET "); }
+    else { text("RALLY "); }
+    numz(g_rally, 2);
+
+    let hfill: i64 = iclamp(g_rally * 4, 0, 46);
+    color(NIGHT);
+    rect(57, 10, 46, 2);
+    if (hfill > 0) {
+        let hc: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? FLAME : (g_heat == 1 ? BLAZE : TIDE));
+        color(hc);
+        rect(57, 10, hfill, 2);
+    }
+
+    // Big 2x P2/AI score
+    textscale(2);
+    color(VOID);
+    cursor(114, 3);
+    num(g_score1);
+    color(AMBER);
+    cursor(113, 2);
+    num(g_score1);
+    textscale(1);
+
+    // Right player label + 7 score pips + Smash charge meter
+    for (let mut i: i64 = 0; i < WIN_SCORE; i += 1) {
+        color(i < g_score1 ? BLAZE : DUSK);
+        rect(125 + i * 3, 3, 2, 3);
+    }
+    color(FLAME);
+    cursor(149, 2);
+    if (g_opt == OPT_2P) { text("P2"); }
+    else { text("AI"); }
+
+    let fill1: i64 = ((SMASH_CD_MAX - p_cd[1]) * 30) / SMASH_CD_MAX;
+    color(VOID);
+    rect(125, 9, 32, 4);
+    color(p_cd[1] == 0 ? (((g_t / 8) % 2 == 0) ? GLOW : BLAZE) : CINDER);
+    if (fill1 > 0) { rect(126, 10, fill1, 2); }
+    color(p_cd[1] == 0 ? AMBER : SLATE);
+    rectb(125, 9, 32, 4);
+
+    // Bottom status strip (y = 136..143)
+    color(VOID);
+    rect(0, 136, SCR_W, 8);
+    color(NIGHT);
+    rect(0, 137, SCR_W, 7);
+
+    color(FOG);
+    cursor(3, 138);
+    if (g_opt == OPT_SPARK) { text("1P SPARK"); }
+    else if (g_opt == OPT_FLAME) { text("1P FLAME"); }
+    else if (g_opt == OPT_INFERNO) { text("1P INFERNO"); }
+    else { text("2P LOCAL"); }
+
+    if (g_state == ST_SERVE) {
+        center_text("A: SMASH DASH", 138, GLOW, -1);
+    } else if (p_wide_t[0] > 0) {
+        center_text("P1 WIDE ACTIVE", 138, TIDE, -1);
+    } else if (p_shield[0] > 0) {
+        center_text("P1 SHIELD UP", 138, FROST, -1);
+    } else if (b_act[1] != 0) {
+        center_text("PHANTOM SPLIT!", 138, AMBER, -1);
+    } else {
+        center_text("FIRST TO 7", 138, STEEL, -1);
+    }
+
+    color(AMBER);
+    cursor(120, 138);
+    text("BEST ");
+    numz(g_best_rally, 2);
+}
+
+// ---- title screen (drawn over live AI vs AI court rally) ----
+fn draw_title_screen() {
+    draw_court();
+    draw_shields();
+    draw_powerup();
+    draw_paddle(0);
+    draw_paddle(1);
+    draw_balls();
+    draw_fx();
+
+    color(VOID);
+    rect(0, 0, SCR_W, 15);
+    color(EMBER);
+    line(0, 15, SCR_W - 1, 15);
+    spr(S_FLAME_SM, 4, 4, 0);
+    spr(S_FLAME_SM, 151, 4, 0);
+    center_text("VOLCANIC ARCADE DUEL", 5, AMBER, VOID);
+
+    draw_frame_box(26, 22, 108, 84, FLAME, EMBER, SPARK);
+
+    textscale(2);
+    center_text("EMBER", 28, CINDER, VOID);
+    center_text("EMBER", 27, BLAZE, -1);
+    center_text("EMBER", 26, SPARK, -1);
+    center_text("PONG", 42, CINDER, VOID);
+    center_text("PONG", 41, AMBER, -1);
+    center_text("PONG", 40, GLOW, -1);
+    textscale(1);
+
+    color(EMBER);
+    rect(36, 56, 88, 1);
+    color(AMBER);
+    rect(76, 55, 8, 3);
+    pset(79, 56, SPARK);
+    pset(80, 56, SPARK);
+
+    color(VOID);
+    rect(34, 62, 92, 13);
+    color(g_opt == OPT_2P ? TIDE : BLAZE);
+    rectb(34, 62, 92, 13);
+
+    let arr_c: i64 = ((g_t / 14) % 2 == 0) ? SPARK : AMBER;
+    color(arr_c);
+    cursor(38, 66);
+    text("<");
+    cursor(119, 66);
+    text(">");
+
+    if (g_opt == OPT_SPARK) { center_text("1P VS SPARK", 66, GLOW, -1); }
+    else if (g_opt == OPT_FLAME) { center_text("1P VS FLAME", 66, BLAZE, -1); }
+    else if (g_opt == OPT_INFERNO) { center_text("1P VS INFERNO", 66, FLAME, -1); }
+    else { center_text("2P LOCAL DUEL", 66, FROST, -1); }
+
+    let cta_c: i64 = ((g_t / 16) % 2 == 0) ? SPARK : AMBER;
+    center_text("PRESS A OR START", 81, cta_c, VOID);
+
+    if (g_opt == OPT_2P) {
+        center_text("P1 UP/DN+L  P2 A/B+R", 94, MIST, -1);
+    } else {
+        center_text("UP/DN MOVE  A SMASH", 94, MIST, -1);
+    }
+
+    color(VOID);
+    rect(0, 128, SCR_W, 16);
+    color(SLATE);
+    line(0, 128, SCR_W - 1, 128);
+
+    color(FROST);
+    cursor(5, 134);
+    text("WINS:");
+    num(g_career_wins);
+
+    color(GLOW);
+    cursor(50, 134);
+    text("RLY:");
+    num(g_best_rally);
+
+    color(g_max_tier >= 3 ? SPARK : (g_max_tier >= 2 ? AMBER : (g_max_tier == 1 ? TIDE : FOG)));
+    cursor(95, 134);
+    if (g_max_tier >= 3) { text("MAX:INFERNO"); }
+    else if (g_max_tier == 2) { text("MAX:FLAME"); }
+    else if (g_max_tier == 1) { text("MAX:SPARK"); }
+    else { text("FIRST TO 7"); }
+}
+
+// ---- pause & match-end overlays ----
+fn draw_pause_overlay() {
+    draw_frame_box(34, 46, 92, 52, AMBER, SLATE, SPARK);
+    textscale(2);
+    center_text("PAUSED", 53, FROST, VOID);
+    textscale(1);
+    color(GLOW);
+    cursor(52, 74);
+    text("START : RESUME");
+    color(MIST);
+    cursor(52, 84);
+    text("B     : TITLE");
+}
+
+fn draw_end_overlay() {
+    let p1_won: bool = (g_winner == 0);
+    draw_frame_box(20, 28, 120, 92, p1_won ? AMBER : FLAME, p1_won ? TIDE : EMBER, SPARK);
+
+    textscale(2);
+    if (g_opt == OPT_2P) {
+        center_text(p1_won ? "P1 WINS" : "P2 WINS", 35, p1_won ? FROST : AMBER, VOID);
+    } else {
+        center_text(p1_won ? "VICTORY" : "DEFEAT", 35, p1_won ? GLOW : FLAME, CINDER);
+    }
+    textscale(1);
+
+    color(SPARK);
+    cursor(56, 55);
+    text("SCORE ");
+    num(g_score0);
+    text(" - ");
+    num(g_score1);
+
+    color(AMBER);
+    cursor(42, 67);
+    text("MATCH RALLY ");
+    numz(g_match_best_rally, 2);
+
+    color(TIDE);
+    cursor(42, 77);
+    text("BEST RALLY  ");
+    numz(g_best_rally, 2);
+
+    if (g_opt != OPT_2P) {
+        color(g_new_record ? SPARK : MIST);
+        cursor(42, 87);
+        if (g_new_record) {
+            text("NEW RECORD! W:");
+            num(g_career_wins);
+        } else {
+            text("STREAK ");
+            num(g_streak);
+            text("  WINS ");
+            num(g_career_wins);
+        }
+    }
+
+    if (g_t > 24) {
+        let cta_c: i64 = ((g_t / 16) % 2 == 0) ? SPARK : AMBER;
+        center_text("A:REMATCH  B:TITLE", 104, cta_c, VOID);
+    }
+}

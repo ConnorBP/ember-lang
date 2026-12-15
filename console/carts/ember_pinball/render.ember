@@ -1,0 +1,552 @@
+// EMBER PINBALL - sprites, Forge Table renderer, animated elements, HUD, and overlays.
+
+fn load_sprites() {
+    // S_BALL: 9x9 glossy chrome steel pinball with crisp specular glint
+    sprite(r"""
+        ..00000..
+        .0567760.
+        0567ee760
+        0467e7650
+        045666540
+        034555430
+        033444330
+        .0233320.
+        ..00000..
+    """, S_BALL);
+
+    // S_BALL_HOT: 9x9 blazing molten gold multiball ember orb
+    sprite(r"""
+        ..00000..
+        .0bcdec0.
+        0bcdeedc0
+        0abdedcb0
+        09abccba0
+        099abba90
+        0899aa980
+        .0899980.
+        ..00000..
+    """, S_BALL_HOT);
+
+    // S_HUD_BALL: 5x5 mini steel ball icon for HUD
+    sprite(r"""
+        .000.
+        06e70
+        05650
+        03430
+        .000.
+    """, S_HUD_BALL);
+
+    // S_FLAME: 7x8 mini volcanic flame badge
+    sprite(r"""
+        ...a...
+        ..aba..
+        .abca..
+        .acdea.
+        abcdeba
+        abccba.
+        .9aa9..
+        ..88...
+    """, S_FLAME);
+
+    // S_STAR: 7x7 bright bonus star emblem
+    sprite(r"""
+        ...e...
+        ..dcd..
+        edeeede
+        .ccdcc.
+        ..cbc..
+        .cb.bc.
+        .......
+    """, S_STAR);
+}
+
+const LAMP_XS: i64[4] = [56, 66, 78, 88];
+const LAMP_YS: i64[4] = [170, 162, 162, 170];
+const FIN_XS: i64[4] = [44, 62, 80, 98];
+
+// Helper: draw thick line segment (3-pixel width) for steel rails & flippers
+fn draw_thick_line(x1: i64, y1: i64, x2: i64, y2: i64, col: i64) {
+    color(col);
+    line(x1, y1, x2, y2);
+    if (abs_i64(x2 - x1) >= abs_i64(y2 - y1)) {
+        line(x1, y1 - 1, x2, y2 - 1);
+        line(x1, y1 + 1, x2, y2 + 1);
+    } else {
+        line(x1 - 1, y1, x2 - 1, y2);
+        line(x1 + 1, y1, x2 + 1, y2);
+    }
+}
+
+// Draw volcanic Forge Table backdrop, inlaid artwork, and cabinet rails.
+fn draw_table_base(cam_top: i64, cam_bot: i64) {
+    let mb_pulse: bool = g_multiball && ((g_t / 6) % 2 == 0);
+    let flash_on: bool = g_flash_bg > 0 && ((g_flash_bg / 2) % 2 == 0);
+
+    // Outer cabinet wood/iron frame + deep obsidian playfield
+    color(VOID);
+    rect(0, cam_top, 160, cam_bot - cam_top + 2);
+
+    let bg_col: i64 = flash_on ? CINDER : (mb_pulse ? CINDER : NIGHT);
+    color(bg_col);
+    rect(6, max_i64(6, cam_top), 147, min_i64(264, cam_bot) - max_i64(6, cam_top) + 1);
+
+    // Decorative cabinet side trim with metallic rivets
+    color(DUSK);
+    rect(1, cam_top, 4, cam_bot - cam_top + 2);
+    rect(155, cam_top, 4, cam_bot - cam_top + 2);
+    color(STEEL);
+    rect(5, max_i64(54, cam_top), 1, min_i64(268, cam_bot) - max_i64(54, cam_top) + 1);
+    rect(154, max_i64(54, cam_top), 1, min_i64(268, cam_bot) - max_i64(54, cam_top) + 1);
+    for (let mut ry: i64 = 24; ry < 264; ry += 24) {
+        if (ry >= cam_top - 2 && ry <= cam_bot + 2) {
+            pset(3, ry, g_tilted ? SLATE : AMBER);
+            pset(156, ry, g_tilted ? SLATE : AMBER);
+        }
+    }
+
+    // Shooter lane recessed iron track
+    if (cam_bot >= 54) {
+        let sy0: i64 = max_i64(56, cam_top);
+        let sy1: i64 = min_i64(266, cam_bot);
+        if (sy1 > sy0) {
+            color(VOID);
+            rect(140, sy0, 13, sy1 - sy0);
+            color(DUSK);
+            rect(145, sy0, 3, sy1 - sy0);
+        }
+    }
+
+    // Upper Forge Lava Basin inlay beneath bumpers (y = 66..134)
+    if (cam_top <= 136 && cam_bot >= 64) {
+        color(g_tilted ? DUSK : CINDER);
+        circ(72, 98, 34);
+        color(g_tilted ? SLATE : EMBER);
+        circb(72, 98, 34);
+        circb(72, 98, 22);
+        // Subtle molten diagonal veins radiating from forge core
+        color(g_tilted ? DUSK : EMBER);
+        line(44, 72, 100, 124);
+        line(100, 72, 44, 124);
+        color(NIGHT);
+        circ(72, 98, 12);
+    }
+
+    // Center Forge Emblem Medallion & Multiplier Lamp Array (y = 142..204)
+    if (cam_top <= 206 && cam_bot >= 140) {
+        // Diamond forge shield inlay
+        color(DUSK);
+        line(72, 144, 96, 170);
+        line(96, 170, 72, 196);
+        line(72, 196, 48, 170);
+        line(48, 170, 72, 144);
+        color(g_tilted ? SLATE : CINDER);
+        circ(72, 170, 18);
+        color(g_tilted ? STEEL : EMBER);
+        circb(72, 170, 18);
+
+        // Multiplier 2X / 3X / 4X / 5X progress lamps inside medallion
+        for (let mut m: i64 = 0; m < 4; m += 1) {
+            let need: i64 = m + 2;
+            let lit: bool = !g_tilted && g_mult >= need;
+            color(lit ? ((g_mult == need && (g_t / 6) % 2 == 0) ? SPARK : AMBER) : VOID);
+            circ(LAMP_XS[m], LAMP_YS[m], 4);
+            color(lit ? GLOW : STEEL);
+            circb(LAMP_XS[m], LAMP_YS[m], 4);
+            color(lit ? VOID : FOG);
+            cursor(LAMP_XS[m] - 1, LAMP_YS[m] - 2);
+            num(need);
+        }
+
+        // "FORGE" / "MULTI" status jewel in lower medallion
+        let mcol: i64 = g_tilted ? DUSK : (g_multiball ? ((g_t / 4) % 2 == 0 ? SPARK : FLAME) : BLAZE);
+        color(mcol);
+        cursor(61, 175);
+        text(g_multiball ? "MULTI!" : "FORGE");
+
+        // Directional playfield chevrons pointing to Spinner (top-left) & Drop Targets (right)
+        let pulse_a: bool = !g_tilted && ((g_t / 10) % 2 == 0);
+        color(pulse_a ? AMBER : EMBER);
+        // Pointing up-left toward Spinner / Crucible
+        line(42, 144, 34, 134); line(34, 134, 40, 134); line(34, 134, 34, 140);
+        // Pointing right toward Drop Target Bank (MULTIBALL)
+        line(100, 144, 114, 144); line(114, 144, 110, 140); line(114, 144, 110, 148);
+        color(pulse_a ? GLOW : FLAME);
+        cursor(99, 135);
+        text("LOCK");
+    }
+
+    // Drain trough glowing lava grate at bottom (y = 256..270)
+    if (cam_bot >= 246) {
+        color(VOID);
+        rect(42, 256, 61, 16);
+        color(g_tilted ? DUSK : CINDER);
+        rect(45, 262, 55, 8);
+        color(g_tilted ? SLATE : EMBER);
+        for (let mut gx: i64 = 48; gx <= 96; gx += 8) {
+            rect(gx, 263, 4, 5);
+        }
+        // Ball Save ("SAVE") glowing shield pill centered between flippers at (72, 252)
+        let save_on: bool = g_save_t > 0 && !g_tilted;
+        let save_blink: bool = save_on && (g_save_t > 120 || ((g_t / 4) % 2 == 0));
+        color(save_blink ? TIDE : VOID);
+        rect(61, 248, 23, 9);
+        color(save_blink ? SPARK : STEEL);
+        rectb(61, 248, 23, 9);
+        color(save_blink ? SPARK : FOG);
+        cursor(65, 250);
+        text("SAVE");
+    }
+
+    // Draw all static steel walls & arch rails
+    let cam_top_fp: i64 = (cam_top - 4) * FP;
+    let cam_bot_fp: i64 = (cam_bot + 4) * FP;
+    for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+        if (w_maxy[w] < cam_top_fp || w_miny[w] > cam_bot_fp) { continue; }
+        let wk: i64 = w_kind[w];
+        if (wk == W_SLING_L || wk == W_SLING_R) { continue; }
+        let x1: i64 = w_x1[w] / FP;
+        let y1: i64 = w_y1[w] / FP;
+        let x2: i64 = w_x2[w] / FP;
+        let y2: i64 = w_y2[w] / FP;
+        if (wk == W_ONEWAY) {
+            // Dashed metallic one-way gate flap at top of shooter lane
+            color(any_ball_in_shooter() ? AMBER : STEEL);
+            line(x1, y1, x2, y2);
+            continue;
+        }
+        color(STEEL);
+        line(x1, y1, x2, y2);
+        // Bright chrome highlight edge
+        color(MIST);
+        if (abs_i64(x2 - x1) >= abs_i64(y2 - y1)) {
+            line(x1, y1 - 1, x2, y2 - 1);
+        } else {
+            line(x1 + 1, y1, x2 + 1, y2);
+        }
+    }
+}
+
+// Draw interactive upper/mid/lower table elements (lanes, spinner, crucible, bumpers, targets, slingshots).
+fn draw_table_features(cam_top: i64, cam_bot: i64) {
+    // 1. E-M-B Top Rollover Lanes (y = 32..56)
+    if (cam_top <= 60 && cam_bot >= 28) {
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            let cx: i64 = 53 + i * 18;
+            let lit: bool = !g_tilted && (g_lane_lit[i] == 1);
+            let is_skill: bool = !g_tilted && g_skill_t > 0 && i == g_skill_lane && ((g_t / 4) % 2 == 0);
+            let bg: i64 = is_skill ? SPARK : (lit ? AMBER : VOID);
+            color(bg);
+            circ(cx, 44, 5);
+            color(lit || is_skill ? SPARK : STEEL);
+            circb(cx, 44, 5);
+            color(lit || is_skill ? VOID : FOG);
+            cursor(cx - 1, 42);
+            if (i == 0) { text("E"); }
+            else if (i == 1) { text("M"); }
+            else { text("B"); }
+        }
+        // Rounded guide fin endcaps
+        for (let mut f: i64 = 0; f < 4; f += 1) {
+            color(MIST);
+            circ(FIN_XS[f], 34, 2);
+            circ(FIN_XS[f], 54, 2);
+            color(FROST);
+            pset(FIN_XS[f], 33, FROST);
+        }
+    }
+
+    // 2. Left Orbit Forge Spinner (x = 7..23, y = 84)
+    if (cam_top <= 96 && cam_bot >= 72) {
+        let spin_w: i64 = max_i64(1, (abs_i64(cos_fp(g_spinner_ang)) * 7) / FP);
+        color(STEEL);
+        rect(7, 83, 17, 2);
+        let blade_c: i64 = (g_spinner_vel > 200) ? SPARK : ((g_spinner_vel > 0) ? GLOW : AMBER);
+        color(g_tilted ? SLATE : blade_c);
+        rect(8, 84 - spin_w / 2, 15, max_i64(2, spin_w));
+        color(FROST);
+        pset(7, 84, FROST);
+        pset(23, 84, FROST);
+    }
+
+    // 3. Magma Crucible Saucer Pocket at (28, 114)
+    if (cam_top <= 126 && cam_bot >= 102) {
+        let hot: bool = !g_tilted && (g_crucible_flash > 0 || (g_t / 8) % 2 == 0);
+        color(VOID);
+        circ(28, 114, 7);
+        color(g_tilted ? DUSK : (g_crucible_flash > 0 ? BLAZE : EMBER));
+        circ(28, 114, 5);
+        color(hot ? GLOW : FLAME);
+        circb(28, 114, 7);
+        // Swirling ember speck inside crucible
+        if (!g_tilted) {
+            let sa: i64 = (g_t * 28) % ANG_FULL;
+            let sx: i64 = 28 + (cos_fp(sa) * 3) / FP;
+            let sy: i64 = 114 + (sin_fp(sa) * 3) / FP;
+            pset(sx, sy, SPARK);
+        }
+    }
+
+    // 4. 3 Forge Pop Bumpers (with impact shockwave rings!)
+    if (cam_top <= 132 && cam_bot >= 68) {
+        for (let mut i: i64 = 0; i < MAX_BUMPERS; i += 1) {
+            let bx: i64 = bumpers[i].x;
+            let by: i64 = bumpers[i].y;
+            let br: i64 = bumpers[i].r;
+            let fl: bool = bumpers[i].flash > 0;
+
+            // Expanding shockwave ring on bumper hit
+            if (bumpers[i].ring > 0) {
+                let rr: i64 = br + bumpers[i].ring;
+                color((bumpers[i].ring < 5) ? SPARK : AMBER);
+                circb(bx, by, rr);
+            }
+            // Drop shadow + layered anvil cap
+            color(VOID);
+            circ(bx + 1, by + 2, br);
+            color(g_tilted ? DUSK : (fl ? SPARK : EMBER));
+            circ(bx, by, br);
+            color(g_tilted ? SLATE : (fl ? GLOW : FLAME));
+            circ(bx, by, br - 2);
+            color(g_tilted ? STEEL : (fl ? SPARK : AMBER));
+            circ(bx, by, br - 5);
+            color(g_tilted ? FOG : SPARK);
+            circb(bx, by, br);
+            // Center anvil bolt glint
+            pset(bx - 1, by - 1, SPARK);
+            pset(bx, by, fl ? FLAME : SPARK);
+        }
+    }
+
+    // 5. Right Drop Target Bank (4 targets -> MULTIBALL)
+    if (cam_top <= 172 && cam_bot >= 114) {
+        for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+            let x1: i64 = drops[i].x1 / FP;
+            let y1: i64 = drops[i].y1 / FP;
+            let x2: i64 = drops[i].x2 / FP;
+            let y2: i64 = drops[i].y2 / FP;
+            if (drops[i].state == 1) {
+                let c1: i64 = (drops[i].flash > 0) ? SPARK : (g_tilted ? SLATE : BLAZE);
+                draw_thick_line(x1, y1, x2, y2, c1);
+                color(g_tilted ? FOG : GLOW);
+                line(x1 - 1, y1, x2 - 1, y2);
+            } else {
+                // Knocked down slot indicator
+                color(DUSK);
+                line(x1 + 1, y1, x2 + 1, y2);
+                color(g_tilted ? DUSK : EMBER);
+                pset((x1 + x2) / 2 + 2, (y1 + y2) / 2, g_tilted ? DUSK : AMBER);
+            }
+        }
+    }
+
+    // 6. Left Forge Rune Targets (3 standups -> KICKBACK)
+    if (cam_top <= 165 && cam_bot >= 118) {
+        for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
+            let x1: i64 = ltgts[j].x1 / FP;
+            let y1: i64 = ltgts[j].y1 / FP;
+            let x2: i64 = ltgts[j].x2 / FP;
+            let y2: i64 = ltgts[j].y2 / FP;
+            let lit: bool = !g_tilted && ltgts[j].state == 1;
+            let fl: bool = ltgts[j].flash > 0;
+            draw_thick_line(x1, y1, x2, y2, fl ? SPARK : (lit ? TIDE : STEEL));
+            color(lit || fl ? SPARK : MIST);
+            line(x1 + 1, y1, x2 + 1, y2);
+        }
+    }
+
+    // 7. Left & Right Triangle Slingshots (y = 180..220)
+    if (cam_top <= 224 && cam_bot >= 178) {
+        // Left Slingshot fill + active glowing kicker band
+        let lfl: bool = g_sling_l_flash > 0;
+        color(lfl ? EMBER : DUSK);
+        for (let mut k: i64 = 0; k <= 24; k += 2) {
+            let ry: i64 = 184 + k;
+            let rx: i64 = 33 + (k * 14) / 24;
+            line(33, ry, rx, ry);
+        }
+        color(STEEL);
+        line(32, 182, 32, 208);
+        line(32, 208, 48, 216);
+        draw_thick_line(32, 182, 48, 216, g_tilted ? SLATE : (lfl ? SPARK : BLAZE));
+        color(lfl ? SPARK : GLOW);
+        line(33, 182, 49, 216);
+        // Corner bumper posts
+        color(MIST);
+        circ(32, 182, 2); circ(32, 208, 2); circ(48, 216, 2);
+
+        // Right Slingshot fill + active glowing kicker band
+        let rfl: bool = g_sling_r_flash > 0;
+        color(rfl ? EMBER : DUSK);
+        for (let mut k: i64 = 0; k <= 24; k += 2) {
+            let ry: i64 = 184 + k;
+            let rx: i64 = 112 - (k * 14) / 24;
+            line(rx, ry, 112, ry);
+        }
+        color(STEEL);
+        line(113, 182, 113, 208);
+        line(113, 208, 97, 216);
+        draw_thick_line(113, 182, 97, 216, g_tilted ? SLATE : (rfl ? SPARK : BLAZE));
+        color(rfl ? SPARK : GLOW);
+        line(112, 182, 96, 216);
+        color(MIST);
+        circ(113, 182, 2); circ(113, 208, 2); circ(97, 216, 2);
+    }
+
+    // 8. Left Outlane Kickback Piston & Lamp (x = 7..19, y = 216..226)
+    if (cam_bot >= 210) {
+        let kb_on: bool = (g_kickback_lit || g_kickback_flash > 0) && !g_tilted;
+        let kb_c: i64 = (g_kickback_flash > 0) ? SPARK : (kb_on ? ((g_t / 8) % 2 == 0 ? TIDE : FROST) : DUSK);
+        color(kb_c);
+        rect(9, 221, 9, 4);
+        color(kb_on ? SPARK : STEEL);
+        rect(11, 219, 5, 2);
+        if (kb_on) {
+            color(TIDE);
+            cursor(9, 211);
+            text("KB");
+        }
+    }
+}
+
+// Draw Left & Right tapered metallic flippers with pivot rivets & fiery rubber trim.
+fn draw_flipper(px: i64, py: i64, ang: i64, dir: i64) {
+    let ca: i64 = cos_fp(ang);
+    let sa: i64 = sin_fp(ang);
+    let tx: i64 = px + (dir * FLIP_LEN * ca) / FP;
+    let ty: i64 = py + (FLIP_LEN * sa) / FP;
+
+    // Drop shadow
+    color(VOID);
+    line(px, py + 2, tx, ty + 2);
+    circ(px, py + 2, 3);
+    circ(tx, ty + 2, 2);
+
+    // Tapered chrome-and-ember blade (3 layered circles + thick body)
+    let mx: i64 = (px + tx) / 2;
+    let my: i64 = (py + ty) / 2;
+    let body_c: i64 = g_tilted ? SLATE : MIST;
+    let edge_c: i64 = g_tilted ? DUSK : FLAME;
+    draw_thick_line(px, py, tx, ty, edge_c);
+    color(body_c);
+    circ(px, py, 3);
+    circ(mx, my, 2);
+    circ(tx, ty, 2);
+    line(px, py, tx, ty);
+    color(g_tilted ? FOG : FROST);
+    line(px, py - 1, tx, ty - 1);
+
+    // Pivot brass cap
+    color(g_tilted ? DUSK : AMBER);
+    circ(px, py, 2);
+    pset(px, py, SPARK);
+}
+
+// Draw coiled spring plunger + power tension bar in the right shooter lane.
+fn draw_plunger(cam_bot: i64) {
+    if (cam_bot < 236) { return; }
+    let pull_px: i64 = g_plunge_pull / FP;
+    let head_y: i64 = PLUNGE_REST_Y + pull_px;
+
+    // Coiled zigzag steel spring between head_y+3 and y=267
+    color(STEEL);
+    let sp_top: i64 = head_y + 3;
+    let sp_bot: i64 = 266;
+    let coils: i64 = 5;
+    let mut prev_x: i64 = SHOOT_X;
+    let mut prev_y: i64 = sp_top;
+    for (let mut k: i64 = 1; k <= coils; k += 1) {
+        let ny: i64 = sp_top + ((sp_bot - sp_top) * k) / coils;
+        let nx: i64 = (k % 2 == 1) ? (SHOOT_X - 3) : (SHOOT_X + 3);
+        line(prev_x, prev_y, nx, ny);
+        prev_x = nx;
+        prev_y = ny;
+    }
+    line(prev_x, prev_y, SHOOT_X, sp_bot);
+
+    // Plunger striker plate
+    color(pull_px > 10 ? FLAME : (pull_px > 0 ? AMBER : MIST));
+    rect(SHOOT_X - 4, head_y, 9, 3);
+    color(SPARK);
+    rect(SHOOT_X - 3, head_y, 7, 1);
+
+    // Vertical tension power meter beside shooter wall when charging
+    if (pull_px > 0) {
+        let h: i64 = clamp_i64((pull_px * 26) / PLUNGE_MAX_PULL, 2, 26);
+        color(VOID);
+        rect(155, 236, 4, 28);
+        let pc: i64 = (pull_px >= 13) ? SPARK : ((pull_px >= 9) ? FLAME : ((pull_px >= 5) ? AMBER : TIDE));
+        color(pc);
+        rect(156, 263 - h, 2, h);
+    }
+
+    // Subtle "PULL" cue while waiting to launch in play mode
+    if (g_mode == M_PLAY && any_ball_in_shooter() && pull_px == 0 && (g_t / 16) % 2 == 0) {
+        color(VOID);
+        rect(112, 238, 25, 9);
+        color(AMBER);
+        rectb(112, 238, 25, 9);
+        color(SPARK);
+        cursor(115, 240);
+        text("HOLD");
+        // Down arrow beside plunger
+        color(AMBER);
+        line(146, 255, 146, 263);
+        line(144, 260, 146, 263);
+        line(148, 260, 146, 263);
+    }
+}
+
+// Draw active pinballs (with subtle speed trail), sparks, and floating popups.
+fn draw_balls_and_fx() {
+    // Sparks
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let life: i64 = pt_life[i];
+        if (life > 0) {
+            let px: i64 = pt_x[i] / FP;
+            let py: i64 = pt_y[i] / FP;
+            let col: i64 = pt_col[i];
+            pset(px, py, col);
+            if (life > 10) {
+                pset(px + 1, py, col);
+            }
+        }
+    }
+
+    // Active pinballs
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 0) { continue; }
+        let bx: i64 = balls[b].x / FP;
+        let by: i64 = balls[b].y / FP;
+        let tx: i64 = balls[b].trail_x / FP;
+        let ty: i64 = balls[b].trail_y / FP;
+        // Speed afterimage trail when moving fast
+        if (abs_i64(bx - tx) + abs_i64(by - ty) >= 3) {
+            color(balls[b].hot == 1 ? BLAZE : STEEL);
+            circ(tx, ty, 2);
+        }
+        // Subtle drop shadow + crisp 9x9 sprite
+        color(VOID);
+        circ(bx + 1, by + 2, 3);
+        spr(balls[b].hot == 1 ? S_BALL_HOT : S_BALL, bx - 4, by - 4, 0);
+    }
+
+    // Floating score / status popups
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        if (pops[j].life <= 0) { continue; }
+        let px: i64 = pops[j].x / FP - 10;
+        let py: i64 = pops[j].y / FP;
+        let col: i64 = ((pops[j].life / 3) % 2 == 0) ? SPARK : GLOW;
+        for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+            color(pass == 0 ? VOID : col);
+            cursor(px + (pass == 0 ? 1 : 0), py + (pass == 0 ? 1 : 0));
+            if (pops[j].kind == 0) { text("+"); num(pops[j].val); }
+            else if (pops[j].kind == 1) { num(pops[j].val); text("X MULT!"); }
+            else if (pops[j].kind == 2) { text("MULTIBALL!"); }
+            else if (pops[j].kind == 3) { text("SAVED!"); }
+            else if (pops[j].kind == 4) { text("SKILL +"); num(pops[j].val); }
+            else if (pops[j].kind == 5) { text("KICKBACK!"); }
+            else if (pops[j].kind == 6) { text("JACKPOT!"); }
+            else { text("EXTRA BALL!"); }
+        }
+    }
+}

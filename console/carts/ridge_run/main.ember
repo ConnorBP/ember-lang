@@ -2,23 +2,26 @@
 //
 // Drive an off-road buggy with a physics-driven bobble-head driver over endless
 // alpine ridges. Manage momentum and fuel on steep hills, collect coins & power-ups,
-// and visit the Garage to upgrade Engine, Tires, Fuel Tank, and Nitro Boost.
+// and visit the Garage & Shop for 6x8 mechanical upgrades, paints, hats, body kits,
+// wheel/exhaust styles, and single-run pre-run gear.
 //
 //   RIGHT / A      gas (ground) / pitch nose up (air)
 //   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
 //   UP             nitro boost (rechargeable; upgrade in Garage)
-//   B / DOWN       open Garage (on Title & Game Over)
+//   B / DOWN       open Garage & Shop (on Title & Game Over)
 //   START          pause / start / instant restart
 //   SELECT         toggle live physics telemetry overlay
 
 import "constants.ember";
+import "cosmetics.ember";
 import "garage.ember";
+import "hud.ember";
 import "terrain.ember";
 import "audio.ember";
 import "physics.ember";
 import "render.ember";
 
-fn reset_run() {
+fn reset_run(consume_gear: bool) {
     g_over_why = OVER_NONE;
     g_paused = false;
     g_fuel = cur_fuel_cap();
@@ -35,12 +38,32 @@ fn reset_run() {
     g_seq_i = -1;
 
     init_vehicle();
+
+    // Apply and consume armed Pre-Run Gear ONLY when launching an actual run.
+    if (consume_gear && g_run_gear != 0) {
+        if ((g_run_gear & GEAR_SHIELD_BIT) != 0) { g_shield = true; }
+        if ((g_run_gear & GEAR_MAGNET_BIT) != 0) { g_mag_t = 540; }
+        if ((g_run_gear & GEAR_FUEL_BIT) != 0) {
+            g_fuel = (cur_fuel_cap() * 125) / 100;
+        }
+        g_run_gear = 0;
+        save(SAV_RUN_GEAR, 0);
+    }
+
     g_camx = g_cx - 44 * FP;
     g_camy = g_cy - 86 * FP;
 
     clear_parts();
     clear_pickups();
     spawn_ahead();
+}
+
+fn launch_play_run() {
+    reset_run(true);
+    g_mode = M_PLAY;
+    g_t = 0;
+    music_for_mode();
+    play_jingle(0);
 }
 
 fn trigger_game_over(why: i64) {
@@ -84,7 +107,7 @@ fn update_camera() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
-    reset_run();
+    reset_run(false);
     g_mode = M_TITLE;
     g_t = 0;
     music_for_mode();
@@ -103,7 +126,7 @@ fn tick() {
     tick_jingle();
     g_t += 1;
 
-    // ---- GARAGE / UPGRADE SHOP ----
+    // ---- GARAGE / UPGRADE & COSMETICS SHOP ----
     if (g_mode == M_GARAGE) {
         tick_garage();
         camera(0, 0);
@@ -119,7 +142,7 @@ fn tick() {
         // Keep demo vehicle safely cruising without ever ending title mode.
         if (g_mode != M_TITLE) {
             g_mode = M_TITLE;
-            reset_run();
+            reset_run(false);
         }
         update_camera();
         spawn_ahead();
@@ -134,11 +157,7 @@ fn tick() {
         draw_title_overlay();
 
         if (btnp(BTN_A) || btnp(START)) {
-            reset_run();
-            g_mode = M_PLAY;
-            g_t = 0;
-            music_for_mode();
-            play_jingle(0);
+            launch_play_run();
         } else if (btnp(BTN_B) || btnp(DOWN)) {
             open_garage(M_TITLE);
         }
@@ -172,11 +191,7 @@ fn tick() {
         if (g_pop_t > 0) { g_pop_t -= 1; }
         if (g_t > 20) {
             if (btnp(BTN_A) || btnp(START)) {
-                reset_run();
-                g_mode = M_PLAY;
-                g_t = 0;
-                music_for_mode();
-                play_jingle(0);
+                launch_play_run();
                 return;
             } else if (btnp(BTN_B) || btnp(DOWN)) {
                 open_garage(M_OVER);

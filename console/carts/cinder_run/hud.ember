@@ -1,0 +1,270 @@
+// CINDER RUN - crisp HUD bar, zone banners, turn alert, title & game-over overlays.
+
+fn load_sprites() {
+    // S_HUD_GEM: 5x5 faceted volcanic ember-gem
+    sprite(r"""
+        ..b..
+        .dec.
+        beccb
+        .aca.
+        ..9..
+    """, S_HUD_GEM);
+
+    // S_HUD_SHIELD: 5x6 Aegis shield emblem
+    sprite(r"""
+        .fff.
+        f777f
+        f7f7f
+        ff7ff
+        .f7f.
+        ..f..
+    """, S_HUD_SHIELD);
+
+    // S_HUD_MAGNET: 5x6 vortex horseshoe magnet emblem
+    sprite(r"""
+        7...7
+        f...f
+        a...a
+        a...a
+        ab.ba
+        .ccc.
+    """, S_HUD_MAGNET);
+}
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = (v < 0) ? -v : v;
+    while (r >= 10) {
+        r = r / 10;
+        n += 1;
+    }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn center_num_row(prefix: u8[], val: i64, suffix: u8[], y: i64, col: i64) {
+    let w: i64 = textw(prefix) + 4 * digits(val) + textw(suffix);
+    let x: i64 = (160 - w) / 2;
+    color(VOID);
+    cursor(x + 1, y + 1);
+    text(prefix); num(val); text(suffix);
+    color(col);
+    cursor(x, y);
+    text(prefix); num(val); text(suffix);
+}
+
+fn draw_zone_name(z: i64, y: i64, col: i64) {
+    if (z == Z_RUINS)      { center_text("OUTER RUINS", y, col, VOID); }
+    else if (z == Z_CRYPT) { center_text("TORCH CRYPT", y, col, VOID); }
+    else if (z == Z_MAGMA) { center_text("MAGMA BRIDGE", y, col, VOID); }
+    else                   { center_text("OBSIDIAN VAULT", y, col, VOID); }
+}
+
+// ---- compact gameplay HUD bar & floating turn/zone/event callouts ----
+fn draw_hud() {
+    // Sleek dark top header bar (12px tall, never blocks 3D horizon).
+    color(VOID);  rect(0, 0, 160, 12);
+    color(DUSK);  rect(0, 11, 160, 1);
+
+    // Left: Distance in meters.
+    color(FROST);
+    cursor(3, 3);
+    num(g_dist_m);
+    text("M");
+
+    // Center: Score.
+    let sw: i64 = 4 * digits(g_score);
+    color(GLOW);
+    cursor(80 - sw / 2, 3);
+    num(g_score);
+
+    // Right: Ember-gem icon + count.
+    let gw: i64 = 4 * digits(g_gems);
+    let gx: i64 = 156 - gw;
+    spr(S_HUD_GEM, gx - 7, 3, 0);
+    color(AMBER);
+    cursor(gx, 3);
+    num(g_gems);
+
+    // Active Relic badges just under the top bar (left side).
+    let mut bx: i64 = 3;
+    if (g_shield) {
+        color(VOID);  rect(bx, 14, 34, 8);
+        color(TIDE);  rectb(bx, 14, 34, 8);
+        spr(S_HUD_SHIELD, bx + 2, 15, 0);
+        color(FROST); cursor(bx + 8, 16); text("SHIELD");
+        bx += 37;
+    }
+    if (g_magnet_t > 0) {
+        let bar_w: i64 = clamp_i64((g_magnet_t * 24) / 480, 1, 24);
+        color(VOID);  rect(bx, 14, 34, 8);
+        color(TIDE);  rect(bx + 8, 20, bar_w, 1);
+        spr(S_HUD_MAGNET, bx + 2, 15, 0);
+        color(GLOW);  cursor(bx + 8, 15); text("MAGNET");
+        bx += 37;
+    }
+
+    // Combo multiplier badge on top right when chaining gems!
+    if (g_combo >= 3) {
+        let mult: i64 = 1 + clamp_i64(g_combo / 5, 0, 4);
+        color(CINDER); rect(126, 14, 31, 8);
+        color(AMBER);  rectb(126, 14, 31, 8);
+        color(SPARK);  cursor(129, 16); text("X"); num(mult); text(" "); num(g_combo);
+    }
+
+    // Approaching Temple Turn bold HUD banner when turn is within range!
+    if (g_turn_kind != TURN_NONE) {
+        let tz: i64 = g_turn_z / FP;
+        if (tz < 155 && tz > -10) {
+            let ready: bool = (tz <= 46);
+            let pulse: bool = ((g_t / 4) % 2 == 0);
+            let bg: i64 = ready ? (pulse ? EMBER : CINDER) : VOID;
+            let fg: i64 = ready ? (pulse ? SPARK : GLOW) : AMBER;
+            color(bg); rect(38, 24, 84, 11);
+            color(fg); rectb(38, 24, 84, 11);
+            if (g_turn_kind == TURN_LEFT) {
+                center_text("<<< TURN LEFT", 27, fg, VOID);
+            } else if (g_turn_kind == TURN_RIGHT) {
+                center_text("TURN RIGHT >>>", 27, fg, VOID);
+            } else {
+                center_text("<< TURN L/R >>", 27, fg, VOID);
+            }
+        }
+    }
+
+    // Zone transition banner!
+    if (g_zone_banner_t > 0 && g_turn_kind == TURN_NONE) {
+        color(VOID);  rect(34, 24, 92, 13);
+        color(BLAZE); rectb(34, 24, 92, 13);
+        draw_zone_name(g_zone, 28, GLOW);
+    }
+
+    // Floating event popup (TURN BONUS / SHIELD / MAGNET / SAVED / STUMBLE!).
+    if (g_pop_t > 0) {
+        let py: i64 = 42 - (44 - g_pop_t) / 4;
+        if (g_pop_kind == 1) {
+            center_num_row("TURN +", g_pop_val, "!", py, SPARK);
+        } else if (g_pop_kind == 2) {
+            center_text("AEGIS SHIELD!", py, FROST, VOID);
+        } else if (g_pop_kind == 3) {
+            center_text("GEM MAGNET!", py, GLOW, VOID);
+        } else if (g_pop_kind == 4) {
+            center_text("SHIELD SAVED!", py, TIDE, VOID);
+        } else if (g_pop_kind == 5) {
+            center_text("STUMBLE! SENTINEL NEAR!", py, BLAZE, VOID);
+        }
+    }
+
+    // Brief subtle hit/turn flash frame border.
+    if (g_flash_t > 0) {
+        color(g_flash_col);
+        rectb(0, 12, 160, 132);
+    }
+
+    // Sentinel danger pulse edge warning at bottom when close!
+    if (g_threat > 36 && (g_t / 6) % 2 == 0) {
+        color(FLAME);
+        rect(0, 141, 160, 3);
+    }
+
+    // Optional compact telemetry overlay toggled with SELECT.
+    if (g_debug) {
+        color(VOID); rect(2, 132, 92, 10);
+        color(MIST); cursor(4, 135);
+        text("Z"); num(g_zone);
+        text(" S"); num(g_speed);
+        text(" T"); num(g_threat);
+    }
+}
+
+// ---- Title Screen Overlay (rendered over the LIVE 3D attract-mode runner!) ----
+fn draw_title_overlay() {
+    // Dramatic framed banner tucked neatly at top so the entire 3D temple & runner shine!
+    color(VOID);   rect(14, 5, 132, 31);
+    color(CINDER); rect(15, 6, 130, 29);
+    color(VOID);   rect(17, 8, 126, 25);
+    color(AMBER);  rectb(14, 5, 132, 31);
+    color(BLAZE);  rectb(16, 7, 128, 27);
+
+    // Big bold 2x title lettering.
+    textscale(2);
+    let tw: i64 = textw("CINDER RUN");
+    let tx: i64 = (160 - tw) / 2;
+    color(EMBER); cursor(tx + 1, 12); text("CINDER RUN");
+    color(GLOW);  cursor(tx, 11);     text("CINDER RUN");
+    textscale(1);
+
+    center_text("VOLCANIC TEMPLE ESCAPE", 26, BLAZE, VOID);
+
+    // Sleek compact bottom prompt strip (leaves runner & 3D floor completely visible!).
+    color(VOID);  rect(6, 122, 148, 19);
+    color(STEEL); rectb(6, 122, 148, 19);
+
+    if ((g_t / 18) % 2 == 0) {
+        center_text("PRESS A OR START TO RUN", 125, SPARK, VOID);
+    } else {
+        center_text("PRESS A OR START TO RUN", 125, GLOW, VOID);
+    }
+    center_text("L/R:TURN  A/UP:JUMP  B/DN:SLIDE", 133, MIST, VOID);
+
+    // Best stats strip if player has recorded a run.
+    if (g_best_m > 0 || g_best_score > 0) {
+        color(VOID); rect(44, 38, 72, 9);
+        color(DUSK); rectb(44, 38, 72, 9);
+        center_num_row("BEST ", g_best_m, "M", 40, AMBER);
+    }
+}
+
+fn draw_pause_overlay() {
+    color(VOID);  rect(34, 54, 92, 34);
+    color(AMBER); rectb(34, 54, 92, 34);
+    center_text("PAUSED", 61, SPARK, VOID);
+    center_text("START TO RESUME", 74, MIST, VOID);
+}
+
+fn draw_over_overlay() {
+    color(VOID);   rect(16, 22, 128, 98);
+    color(CINDER); rect(18, 24, 124, 16);
+    color(FLAME);  rectb(16, 22, 128, 98);
+
+    if (g_over_why == OVER_GAP) {
+        center_text("FELL INTO LAVA!", 29, GLOW, VOID);
+    } else if (g_over_why == OVER_TURN) {
+        center_text("MISSED TEMPLE TURN!", 29, GLOW, VOID);
+    } else if (g_over_why == OVER_SENTINEL) {
+        center_text("CAUGHT BY SENTINEL!", 29, GLOW, VOID);
+    } else {
+        center_text("TEMPLE CRASH!", 29, GLOW, VOID);
+    }
+
+    if (g_new_best) {
+        center_text("* NEW RECORD! *", 44, SPARK, VOID);
+    } else {
+        draw_zone_name(g_zone, 44, MIST);
+    }
+
+    center_num_row("DISTANCE  ", g_dist_m, "M", 56, FROST);
+    center_num_row("SCORE     ", g_score, "", 65, GLOW);
+    center_num_row("GEMS      ", g_gems, "", 74, AMBER);
+
+    color(DUSK); rect(24, 83, 112, 1);
+    center_num_row("BEST ", g_best_m, "M", 88, MIST);
+    center_num_row("TOTAL GEMS ", g_total_gems, "", 96, FOG);
+
+    if (g_t > 18 && (g_t / 16) % 2 == 0) {
+        center_text("A / START: RUN AGAIN", 109, SPARK, VOID);
+    } else {
+        center_text("A / START: RUN AGAIN", 109, AMBER, VOID);
+    }
+}

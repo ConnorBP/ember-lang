@@ -1,0 +1,388 @@
+// CINDER RUN - runner movement, jump/slide/turn physics, collisions, sentinel & saves.
+
+fn load_progress() {
+    g_best_m = load(SAV_BEST_M);
+    g_best_score = load(SAV_BEST_SCORE);
+    g_total_gems = load(SAV_TOTAL_GEMS);
+    if (g_best_m < 0) { g_best_m = 0; }
+    if (g_best_score < 0) { g_best_score = 0; }
+    if (g_total_gems < 0) { g_total_gems = 0; }
+}
+
+fn save_progress() {
+    save(SAV_BEST_M, g_best_m);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_TOTAL_GEMS, g_total_gems);
+}
+
+fn show_popup(kind: i64, val: i64) {
+    g_pop_kind = kind;
+    g_pop_val = val;
+    g_pop_t = 44;
+}
+
+fn zone_for_dist(m: i64) -> i64 {
+    if (m >= 1050) { return Z_VAULT; }
+    if (m >= 650)  { return Z_MAGMA; }
+    if (m >= 300)  { return Z_CRYPT; }
+    return Z_RUINS;
+}
+
+fn target_speed() -> i64 {
+    // Base speed accelerates smoothly with distance, capped for playable 60fps clarity.
+    let ramp: i64 = clamp_i64((g_dist_m * 3) / 10, 0, 310);
+    let boost: i64 = (g_boost_t > 0) ? 140 : 0;
+    return 490 + ramp + boost;
+}
+
+fn trigger_game_over(why: i64) {
+    if (g_mode == M_OVER) { return; }
+    g_mode = M_OVER;
+    g_over_why = why;
+    g_t = 0;
+    g_shake = 12;
+    g_flash_t = 8;
+    g_flash_col = (why == OVER_GAP) ? BLAZE : FLAME;
+    sfx_crash();
+    burst_parts(80 + g_px / (FP * 2), 110, 16, FLAME, GLOW);
+
+    if (g_dist_m > g_best_m) {
+        g_best_m = g_dist_m;
+        g_new_best = true;
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+    }
+    g_total_gems += g_gems;
+    save_progress();
+    sync_music();
+    if (g_new_best && g_dist_m >= 40) {
+        play_jingle(20);
+    }
+}
+
+// Absorb a fatal hit if Shield is active; returns true if saved.
+fn try_shield_save() -> bool {
+    if (!g_shield) { return false; }
+    g_shield = false;
+    g_invuln_t = 48;
+    g_shake = 8;
+    g_flash_t = 7;
+    g_flash_col = TIDE;
+    sfx_shield_break();
+    show_popup(4, 0);
+    burst_parts(80 + g_px / (FP * 2), 106, 14, TIDE, SPARK);
+    return true;
+}
+
+// Minor stumble: brings the Volcanic Sentinel surging up behind you!
+// Stumbling again while Sentinel is close ends the run.
+fn trigger_stumble() {
+    if (g_invuln_t > 0) { return; }
+    if (g_mode != M_PLAY) { return; }
+    if (g_threat > 36) {
+        if (try_shield_save()) {
+            g_threat = 0;
+            return;
+        }
+        g_threat = 100;
+        trigger_game_over(OVER_SENTINEL);
+        return;
+    }
+    g_threat = 88;
+    g_threat_flash = 16;
+    g_stumble_t = 22;
+    g_shake = 7;
+    g_combo = 0;
+    g_speed = clamp_i64(g_speed - 110, 420, 900);
+    sfx_stumble();
+    show_popup(5, 0);
+    burst_parts(80 + g_px / (FP * 2), 116, 10, BLAZE, EMBER);
+}
+
+fn do_jump() {
+    g_vy = 510;
+    g_slide_t = 0;
+    g_jump_buf = 0;
+    if (g_mode == M_PLAY) { sfx_jump(); }
+    burst_parts(80 + g_px / (FP * 2), 118, 5, FOG, AMBER);
+}
+
+fn do_slide() {
+    g_slide_t = 34;
+    g_slide_buf = 0;
+    if (g_py > 0) {
+        // Snappy fast-fall slam right into a slide!
+        g_vy = -520;
+    }
+    if (g_mode == M_PLAY) { sfx_slide(); }
+    burst_parts(80 + g_px / (FP * 2), 118, 6, BLAZE, SPARK);
+}
+
+fn handle_turn_input(dir: i64) -> bool {
+    if (g_turn_kind == TURN_NONE) { return false; }
+    let tz: i64 = g_turn_z / FP;
+    if (tz > 46 || tz < -14) { return false; }
+
+    let can_left: bool = (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH);
+    let can_right: bool = (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH);
+    if ((dir < 0 && can_left) || (dir > 0 && can_right)) {
+        complete_turn(dir);
+        if (g_mode == M_PLAY) {
+            let bonus: i64 = 150 + g_zone * 50;
+            g_score += bonus;
+            sfx_turn_ok();
+            show_popup(1, bonus);
+        }
+        g_flash_t = 5;
+        g_flash_col = GLOW;
+        burst_parts(80, 106, 12, GLOW, BLAZE);
+        return true;
+    }
+    return false;
+}
+
+fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
+    // Handle Left / Right: turn in junction window or switch lanes smoothly.
+    if (in_left) {
+        if (!handle_turn_input(-1)) {
+            if (g_lane > -1) {
+                g_lane -= 1;
+                g_lean = -FP;
+                if (g_mode == M_PLAY) { sfx_dodge(); }
+            } else if (g_mode == M_PLAY && g_stumble_t == 0 && g_turn_kind == TURN_NONE) {
+                // Scraping edge curb nudges runner slightly without unfair instant death.
+                g_shake = 2;
+            }
+        }
+    }
+    if (in_right) {
+        if (!handle_turn_input(1)) {
+            if (g_lane < 1) {
+                g_lane += 1;
+                g_lean = FP;
+                if (g_mode == M_PLAY) { sfx_dodge(); }
+            } else if (g_mode == M_PLAY && g_stumble_t == 0 && g_turn_kind == TURN_NONE) {
+                g_shake = 2;
+            }
+        }
+    }
+
+    // Input buffers for ultra-crisp jump & slide response.
+    if (in_jump)  { g_jump_buf = 7; }
+    if (in_slide) { g_slide_buf = 7; }
+    if (g_jump_buf > 0)  { g_jump_buf -= 1; }
+    if (g_slide_buf > 0) { g_slide_buf -= 1; }
+
+    if (g_jump_buf > 0 && g_py <= 2 * FP) {
+        do_jump();
+    }
+    if (g_slide_buf > 0) {
+        if (g_py > 0) {
+            do_slide();
+        } else if (g_slide_t <= 10) {
+            do_slide();
+        }
+    }
+
+    // Smooth lateral lane interpolation & lean decay.
+    let target_px: i64 = g_lane * LANE_W * FP;
+    g_px += (target_px - g_px) / 4;
+    if (abs_i64(target_px - g_px) < 12) { g_px = target_px; }
+    g_lean = (g_lean * 7) / 10;
+
+    // Vertical jump / gravity physics.
+    let was_air: bool = g_py > 0;
+    if (g_py > 0 || g_vy != 0) {
+        g_py += g_vy;
+        g_vy -= 36;
+        if (g_py <= 0) {
+            g_py = 0;
+            g_vy = 0;
+            if (was_air && g_mode == M_PLAY) { sfx_land(); }
+        }
+    }
+
+    // Slide timer + stone-scrape sparks!
+    if (g_slide_t > 0) {
+        g_slide_t -= 1;
+        if (g_py == 0 && g_t % 3 == 0) {
+            let sx: i64 = 80 + g_px / (FP * 2);
+            spawn_part(sx + rnd(7) - 3, 118, (rnd(7) - 3) * 38, -(80 + rnd(70)), 10, (rnd(2) == 0) ? GLOW : BLAZE);
+        }
+    }
+
+    // Timers, speed progression, distance & zone updates.
+    if (g_stumble_t > 0) { g_stumble_t -= 1; }
+    if (g_invuln_t > 0)  { g_invuln_t -= 1; }
+    if (g_boost_t > 0)   { g_boost_t -= 1; }
+    if (g_magnet_t > 0)  { g_magnet_t -= 1; }
+    if (g_turn_bank > 0) { g_turn_bank -= 1; }
+    if (g_flash_t > 0)   { g_flash_t -= 1; }
+    if (g_pop_t > 0)     { g_pop_t -= 1; }
+    if (g_threat_flash > 0) { g_threat_flash -= 1; }
+    if (g_zone_banner_t > 0) { g_zone_banner_t -= 1; }
+
+    if (g_combo_t > 0) {
+        g_combo_t -= 1;
+        if (g_combo_t == 0) { g_combo = 0; }
+    }
+
+    // Volcanic Sentinel recedes slowly when you run cleanly.
+    if (g_threat > 0 && g_t % 5 == 0) {
+        g_threat -= 1;
+    }
+
+    let tgt_spd: i64 = target_speed();
+    g_speed += (tgt_spd - g_speed) / 16;
+
+    // Distance and score ticks (only in M_PLAY).
+    if (g_mode == M_PLAY) {
+        let new_m: i64 = g_scroll / (6 * FP);
+        if (new_m > g_dist_m) {
+            g_score += (new_m - g_dist_m) * 2;
+            g_dist_m = new_m;
+            let nz: i64 = zone_for_dist(g_dist_m);
+            if (nz != g_zone) {
+                g_zone = nz;
+                g_zone_banner_t = 110;
+                sfx_zone_up();
+                sync_music();
+            }
+        }
+    }
+
+    // Update dynamic 3D vanishing point & camera height.
+    let bank_shift: i64 = (g_turn_bank > 0) ? (g_turn_dir * g_turn_bank * 3) : 0;
+    let bob: i64 = (g_py == 0 && g_slide_t == 0) ? (sin32(g_t * 3) / 60) : 0;
+    let target_vpx: i64 = 80 - (g_px / (FP * 3)) + bank_shift + (g_bend / 10);
+    let target_vpy: i64 = 52 + (g_py / (FP * 6)) + ((g_slide_t > 0 && g_py == 0) ? 6 : 0) + bob;
+    let target_camy: i64 = 24 + (g_py / (FP * 4)) - ((g_slide_t > 0 && g_py == 0) ? 2 : 0);
+
+    g_vp_x += (target_vpx - g_vp_x) / 3;
+    g_vp_y += (target_vpy - g_vp_y) / 3;
+    g_cam_y += (target_camy - g_cam_y) / 3;
+}
+
+fn check_collisions() {
+    if (g_mode != M_PLAY) { return; }
+
+    // 1. Check missed Temple Turn junction!
+    if (g_turn_kind != TURN_NONE) {
+        let tz: i64 = g_turn_z / FP;
+        if (tz < -12) {
+            if (try_shield_save()) {
+                let auto_dir: i64 = (g_turn_kind == TURN_LEFT) ? -1 : 1;
+                complete_turn(auto_dir);
+            } else {
+                trigger_game_over(OVER_TURN);
+                return;
+            }
+        }
+    }
+
+    // Runner lane occupancy (uses current smooth position so lane switches feel fair).
+    let lane_idx: i64 = clamp_i64((g_px + (LANE_W * FP) / 2 + LANE_W * FP) / (LANE_W * FP), 0, 2);
+    let lane_bit: i64 = 1 << lane_idx;
+    let airborne: bool = g_py > 5 * FP;
+    let sliding: bool = (g_slide_t > 0 && g_py <= 2 * FP);
+
+    // 2. Check Obstacles.
+    for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
+        let k: i64 = obs[i].kind;
+        if (k == OBS_NONE || obs[i].hit != 0) { continue; }
+        let z0: i64 = obs[i].z / FP;
+        let z1: i64 = z0 + obs[i].len;
+
+        if (k == OBS_GAP) {
+            // Player falls into lava trench if grounded inside the inner gap span.
+            if (z0 <= -3 && z1 >= 5 && (obs[i].mask & lane_bit) != 0) {
+                if (g_py < 3 * FP) {
+                    obs[i].hit = 1;
+                    if (g_invuln_t > 0) { continue; }
+                    if (try_shield_save()) {
+                        g_vy = 480;
+                        continue;
+                    }
+                    trigger_game_over(OVER_GAP);
+                    return;
+                }
+            }
+        } else if (z0 <= 4 && z0 >= -9) {
+            if ((obs[i].mask & lane_bit) == 0) { continue; }
+            if (k == OBS_LOW) {
+                if (!airborne) {
+                    obs[i].hit = 1;
+                    if (g_invuln_t > 0) { continue; }
+                    if (!try_shield_save()) {
+                        trigger_game_over(OVER_OBSTACLE);
+                        return;
+                    }
+                }
+            } else if (k == OBS_HIGH) {
+                if (!sliding) {
+                    obs[i].hit = 1;
+                    if (g_invuln_t > 0) { continue; }
+                    if (!try_shield_save()) {
+                        trigger_game_over(OVER_OBSTACLE);
+                        return;
+                    }
+                }
+            } else if (k == OBS_PILLAR) {
+                obs[i].hit = 1;
+                if (g_invuln_t > 0) { continue; }
+                // Grazing the edge mid-lane-switch causes a thrilling stumble instead of instant death!
+                let lane_center: i64 = (lane_idx - 1) * LANE_W * FP;
+                if (abs_i64(g_px - lane_center) > (LANE_W * FP * 2) / 5) {
+                    trigger_stumble();
+                    if (g_mode != M_PLAY) { return; }
+                } else if (!try_shield_save()) {
+                    trigger_game_over(OVER_OBSTACLE);
+                    return;
+                }
+            } else if (k == OBS_SNAG) {
+                if (!airborne) {
+                    obs[i].hit = 1;
+                    trigger_stumble();
+                    if (g_mode != M_PLAY) { return; }
+                }
+            }
+        }
+    }
+
+    // 3. Check Pickups (Ember-Gems, Shield, Magnet).
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+        let pz: i64 = pk[i].z / FP;
+        if (pz > 10 || pz < -12) { continue; }
+        let dx: i64 = abs_i64(pk[i].wx - g_px);
+        let dy: i64 = abs_i64(pk[i].wy - (g_py + 4 * FP));
+        let grab_x: i64 = (g_magnet_t > 0 && k == PK_GEM) ? (18 * FP) : (9 * FP);
+        if (dx <= grab_x && dy <= 11 * FP) {
+            pk[i].kind = PK_NONE;
+            if (k == PK_GEM) {
+                g_gems += 1;
+                g_combo += 1;
+                g_combo_t = 70;
+                let mult: i64 = 1 + clamp_i64(g_combo / 5, 0, 4);
+                g_score += 20 * mult;
+                sfx_gem(g_combo);
+                burst_parts(80 + g_px / (FP * 2), 104 - (g_py / FP) * 2, 4, GLOW, AMBER);
+            } else if (k == PK_SHIELD) {
+                g_shield = true;
+                g_score += 100;
+                sfx_relic();
+                show_popup(2, 0);
+                burst_parts(80 + g_px / (FP * 2), 104, 10, TIDE, SPARK);
+            } else if (k == PK_MAGNET) {
+                g_magnet_t = 480;
+                g_score += 100;
+                sfx_relic();
+                show_popup(3, 0);
+                burst_parts(80 + g_px / (FP * 2), 104, 10, TIDE, GLOW);
+            }
+        }
+    }
+}

@@ -1,0 +1,264 @@
+// ============================================================================
+// BLAZE MAZE - Fireball vs Water Ghosts arcade maze game for Ember Pocket
+// ============================================================================
+// Blaze through 4 symmetrical volcanic stone mazes, devouring glowing coals
+// and Solar Orbs to superheat and boil away 4 distinct Water Ghosts!
+//
+//   D-PAD   Move (with smooth corner-turn buffering & side wrap tunnels)
+//   A/START Start / Pause / Restart
+// ============================================================================
+
+import "constants.ember";
+import "sprites_walls.ember";
+import "sprites_cast.ember";
+import "audio.ember";
+import "mazes.ember";
+import "entities.ember";
+import "ghosts.ember";
+import "render.ember";
+
+// ---- Animated Title Attract Screen ----
+fn draw_title_border() {
+    // Framed volcanic brick border around screen edges
+    for (let mut tx: i64 = 0; tx < 20; tx += 1) {
+        spr(S_WALL_BASE + 10, tx * 8, 0, 0);
+        spr(S_WALL_BASE + 10, tx * 8, 136, 0);
+    }
+    for (let mut ty: i64 = 1; ty < 17; ty += 1) {
+        spr(S_WALL_BASE + 5, 0, ty * 8, 0);
+        spr(S_WALL_BASE + 5, 152, ty * 8, 0);
+    }
+    spr(S_WALL_BASE + 6, 0, 0, 0);
+    spr(S_WALL_BASE + 12, 152, 0, 0);
+    spr(S_WALL_BASE + 3, 0, 136, 0);
+    spr(S_WALL_BASE + 9, 152, 136, 0);
+}
+
+fn draw_title_parade(t: i64) {
+    // Mini volcanic corridor strip with live Fireball vs 4 Water Ghosts chase!
+    let cy: i64 = 48;
+    color(NIGHT);
+    rect(10, cy, 140, 22);
+    color(EMBER);
+    rect(10, cy, 140, 1);
+    color(CINDER);
+    rect(10, cy + 21, 140, 1);
+
+    // 260-tick loop: 0..129 = Water Ghosts chase Fireball toward Solar Orb;
+    // 130..259 = Superheated White-Hot Sunburst chases Boiling Ghosts back!
+    let p: i64 = t % 260;
+    let f: i64 = frame();
+    let af: i64 = (f / 6) % 2;
+
+    if (p < 130) {
+        let px: i64 = 14 + (p * 116) / 130;
+        // Glowing coals ahead of fireball + Solar Orb waiting at right
+        for (let mut cx: i64 = 24; cx < 126; cx += 10) {
+            if (cx > px + 6) {
+                color(AMBER);
+                rect(cx, cy + 10, 2, 2);
+                pset(cx, cy + 10, GLOW);
+            }
+        }
+        spr(((f / 8) % 2 == 0) ? S_ORB_A : S_ORB_B, 132, cy + 7, 0);
+
+        // Fireball blazing right
+        spr(S_PLR_R0 + ((f / 4) % 3), px, cy + 6, 0);
+        // 4 Water Ghosts chasing behind
+        for (let mut g: i64 = 0; g < 4; g += 1) {
+            let gx: i64 = px - 16 - g * 13;
+            if (gx > 10 && gx < 140) {
+                spr(S_G0_A + g * 2 + af, gx, cy + 6, 0);
+            }
+        }
+    } else {
+        let q: i64 = p - 130;
+        let sx: i64 = 132 - (q * 118) / 130;
+        // White-Hot Sunburst blazing left!
+        spr(((f / 4) % 2 == 0) ? S_PLR_SUN0 : S_PLR_SUN1, sx, cy + 6, 0);
+        // 4 Boiling Water Ghosts fleeing left!
+        for (let mut g: i64 = 0; g < 4; g += 1) {
+            let gx: i64 = sx - 16 - g * 13;
+            if (gx > 10 && gx < 140) {
+                let flash: bool = q > 90 && ((f / 5) % 2 == 0);
+                if (flash) { pal(TIDE, AMBER); pal(FROST, SPARK); }
+                spr(S_GFR_A + ((f / 4) % 2), gx, cy + 6, 0);
+                if (flash) { palreset(); }
+            }
+        }
+    }
+}
+
+fn tick_title() {
+    if (btnp(BTN_A) || btnp(BTN_START)) {
+        start_new_game();
+        render_game();
+        return;
+    }
+
+    cls(VOID);
+    camera(0, 0);
+    draw_title_border();
+
+    // Subtle rising volcanic ember motes in background
+    let t: i64 = g_mode_t;
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        let ex: i64 = 12 + ((i * 29 + (t / 4)) % 136);
+        let ey: i64 = 132 - ((t / 2 + i * 19) % 120);
+        pset(ex, ey, (i % 2 == 0) ? EMBER : CINDER);
+    }
+
+    // Bold flame-layered arcade title
+    textscale(2);
+    center_txt("BLAZE MAZE", 13, CINDER, VOID);
+    center_txt("BLAZE MAZE", 12, FLAME, -1);
+    center_txt("BLAZE MAZE", 11, AMBER, -1);
+    textscale(1);
+    center_txt("FIREBALL VS WATER GHOSTS", 30, TIDE, VOID);
+
+    // Decorative flame-gold rule
+    color(EMBER);
+    rect(24, 39, 112, 1);
+    color(GLOW);
+    rect(72, 38, 16, 3);
+    color(SPARK);
+    rect(76, 39, 8, 1);
+
+    // Live chase parade diorama
+    draw_title_parade(t);
+
+    // 4 Water Ghost Cast Roster (2x2 clean grid)
+    let af: i64 = (frame() / 8) % 2;
+    spr(S_G0_A + af, 16, 75, 0);
+    color(TIDE);  cursor(29, 78); text("TIDAL");
+    spr(S_G1_A + af, 84, 75, 0);
+    color(MIST);  cursor(97, 78); text("MIST");
+
+    spr(S_G2_A + af, 16, 89, 0);
+    color(FOG);   cursor(29, 92); text("SURGE");
+    spr(S_G3_A + af, 84, 89, 0);
+    color(FROST); cursor(97, 92); text("DRIP");
+
+    // Blinking prompt + persistent High Score & Best Stage
+    if ((t / 18) % 2 == 0) {
+        center_txt("PRESS A OR START", 107, SPARK, VOID);
+    }
+
+    color(AMBER);
+    cursor(18, 119);
+    text("HI ");
+    color(GLOW);
+    numz(g_hi, 6);
+    color(TIDE);
+    cursor(88, 119);
+    text("TOP STG ");
+    color(FROST);
+    num(g_best_stage > 0 ? g_best_stage : 1);
+
+    center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
+}
+
+// ---- Lifecycle entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_all_sprites();
+    maze_prebake_all();
+    let saved_hi: i64 = load(SAVE_HI_SCORE);
+    let saved_st: i64 = load(SAVE_BEST_STAGE);
+    g_hi = saved_hi > 0 ? saved_hi : 0;
+    g_best_stage = saved_st > 0 ? saved_st : 0;
+    g_mode = M_TITLE;
+    g_mode_t = 0;
+    tune_title();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_all_sprites();
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) {
+        if (g_solar_t > 0) { tune_solar(); } else { tune_maze(); }
+    }
+}
+
+@on_tick
+fn tick() {
+    sfx_tick();
+    g_mode_t += 1;
+
+    if (g_mode == M_TITLE) {
+        tick_title();
+        return;
+    }
+
+    if (g_mode == M_READY) {
+        fx_update();
+        render_game();
+        if (g_mode_t >= 72) {
+            g_mode = M_PLAY;
+            g_mode_t = 0;
+            tune_maze();
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(BTN_START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            voice(1, 6);
+            tone(740, 520, 45);
+        }
+        if (!g_paused) {
+            fx_update();
+            if (g_hit_freeze > 0) {
+                g_hit_freeze -= 1;
+            } else {
+                player_update();
+                if (g_mode == M_PLAY) {
+                    ghosts_update();
+                }
+            }
+        }
+        render_game();
+        return;
+    }
+
+    if (g_mode == M_DIE) {
+        fx_update();
+        render_game();
+        if (g_mode_t >= 68) {
+            g_lives -= 1;
+            if (g_lives <= 0) {
+                commit_progress();
+                g_mode = M_OVER;
+                g_mode_t = 0;
+            } else {
+                reset_actors();
+                g_mode = M_READY;
+                g_mode_t = 0;
+                sfx_ready();
+            }
+        }
+        return;
+    }
+
+    if (g_mode == M_CLEAR) {
+        if (g_mode_t >= 84) {
+            begin_stage(g_stage + 1);
+            render_game();
+            return;
+        }
+        fx_update();
+        render_game();
+        return;
+    }
+
+    // M_OVER
+    fx_update();
+    render_game();
+    if (g_mode_t > 24 && (btnp(BTN_A) || btnp(BTN_START))) {
+        start_new_game();
+    }
+}

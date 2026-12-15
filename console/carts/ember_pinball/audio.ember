@@ -1,0 +1,238 @@
+// EMBER PINBALL - energetic arcade pinball music (with vary lines) and tactile mechanical SFX.
+
+// Short note jingles (Hz), terminated by -1:
+//  0: start game    5: mult up    10: multiball fanfare    17: extra ball    23: ball save
+const PIN_JINGLE: i64[28] = [
+    440, 554, 659, 880, -1,
+    523, 659, 784, 1046, -1,
+    587, 740, 880, 1175, 880, 1480, -1,
+    523, 659, 784, 1046, 1318, -1,
+    392, 523, 784, 1046, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(280);
+}
+
+fn tick_audio() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = PIN_JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 65);
+    g_seq_i += 1;
+    g_seq_t = 3;
+}
+
+// Crisp solenoid clack when snapping a flipper up
+fn sfx_flipper(up: bool) {
+    voice(4, 6);
+    tone(up ? 280 : 180, 95, 22);
+    voice(0, 4);
+    tone(up ? 190 : 130, 110, 18);
+}
+
+fn sfx_plunge_tick(pull: i64) {
+    let hz: i64 = 180 + pull * 18;
+    voice(2, 4);
+    tone(hz, hz + 40, 18);
+}
+
+fn sfx_plunge_launch(power: i64) {
+    let hi: i64 = 320 + power * 28;
+    voice(3, 8);
+    tone(140, hi, 110);
+    voice(4, 6);
+    tone(420, 160, 55);
+}
+
+// Rising-pitch pop bumper thump!
+fn sfx_bumper(combo: i64) {
+    let base: i64 = 240 + combo * 44;
+    voice(2, 10);
+    tone(base, base + 190, 58);
+    voice(4, 6);
+    tone(360, 120, 26);
+}
+
+// Snappy rubber slingshot kick
+fn sfx_slingshot() {
+    voice(1, 8);
+    tone(520, 220, 48);
+    voice(4, 5);
+    tone(700, 260, 22);
+}
+
+// Metallic drop target clank
+fn sfx_drop_target() {
+    voice(0, 8);
+    tone(660, 880, 55);
+    voice(4, 7);
+    tone(920, 320, 32);
+}
+
+fn sfx_rune_target(idx: i64) {
+    let hz: i64 = 523 + idx * 130;
+    voice(1, 7);
+    tone(hz, hz + 140, 55);
+}
+
+fn sfx_rollover(lane: i64) {
+    let hz: i64 = 587 + lane * 110;
+    voice(1, 6);
+    tone(hz, hz + 80, 45);
+}
+
+fn sfx_spinner(vel: i64) {
+    let hz: i64 = clamp_i64(680 + vel / 2, 680, 1580);
+    voice(1, 4);
+    tone(hz, hz + 60, 16);
+}
+
+fn sfx_crucible_catch() {
+    voice(2, 8);
+    tone(440, 220, 120);
+}
+
+fn sfx_crucible_eject() {
+    voice(3, 9);
+    tone(180, 620, 95);
+    voice(4, 7);
+    tone(360, 110, 45);
+}
+
+fn sfx_kickback() {
+    voice(3, 10);
+    tone(220, 880, 125);
+    voice(4, 8);
+    tone(520, 140, 60);
+}
+
+fn sfx_ball_clack() {
+    voice(4, 5);
+    tone(1400, 900, 14);
+}
+
+fn sfx_nudge() {
+    voice(4, 8);
+    tone(130, 55, 55);
+}
+
+fn sfx_tilt_warn() {
+    voice(3, 9);
+    tone(240, 180, 140);
+    music_duck(200);
+}
+
+fn sfx_tilt() {
+    music_stop();
+    g_cur_tune = 0;
+    voice(3, 11);
+    tone(180, 65, 360);
+    voice(4, 8);
+    tone(120, 50, 240);
+}
+
+fn sfx_drain() {
+    voice(2, 9);
+    tone(310, 82, 290);
+    music_duck(320);
+}
+
+fn sfx_bonus_tick(step: i64) {
+    let hz: i64 = clamp_i64(440 + step * 36, 440, 1320);
+    voice(1, 6);
+    tone(hz, hz + 30, 32);
+}
+
+fn sfx_mult_up() {
+    play_jingle(5);
+}
+
+fn sfx_multiball() {
+    play_jingle(10);
+}
+
+fn sfx_extra_ball() {
+    play_jingle(17);
+}
+
+fn sfx_ball_save() {
+    play_jingle(23);
+}
+
+fn sfx_start() {
+    play_jingle(0);
+}
+
+fn sfx_pause() {
+    voice(1, 6);
+    tone(784, 440, 55);
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Punchy arcade attract groove (D mixolydian, 112 bpm, pulse lead) with organic variation.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
+lead   0.2.4.7.6.4.2.4.|5.7.9.7.6...4...|7.9.a.9.7.6.4.2.|4.2.0.2.0.......
+bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.o.f.--
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2.4.1...|1...4...2...4...|1...4...2.4.62..
+chords 0630
+vary lead every 4 for 4 mode ornament seed 7103
+vary drums every 4 for 2 mode fill seed 7117
+    """);
+}
+// @tune title end
+
+// @tune forge_table begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Driving volcanic arcade pinball groove (E dorian, 128 bpm, square lead) with motif/fill/drift.
+fn tune_forge_table() {
+    music(r"""tune forge_table tps 7 key E mode dorian lead square 4
+lead   0.3.4.7.6.4.3.0.|2.4.6.7.9...7...|a.9.7.6.7.6.4.3.|4.3.2.0.2...----
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.t.f.|r.r.o.r.r.r.f.r.|r.r.f.t.r.o.f.--
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.624.
+chords 0623
+vary lead every 4 for 4 mode motif seed 8209
+vary drums every 4 for 2 mode fill seed 8219
+vary bass every 8 for 4 mode drift seed 8231
+    """);
+}
+// @tune forge_table end
+
+// @tune multiball begin  gen=1 mood=tense seed=3 rolls=0.0.0.0.0
+// High-octane 2-Ball Ember Multiball hype theme (A minor, 180 bpm, saw lead)!
+fn tune_multiball() {
+    music(r"""tune multiball tps 5 key A mode minor lead saw 5
+lead   0.3.4.7.9.7.4.3.|7.9.a.c.a.9.7.4.|c.a.9.7.9.7.4.3.|4.7.9.a.c...----
+bass   r.o.r.o.r.f.r.o.|r.o.r.o.r.f.t.o.|r.o.r.o.r.f.r.o.|r.f.o.f.r.o.f.t.
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.6.|5.4.2.4.5.1.2.6.|5.4.2.4.5.4.2.6.|5.2.5.2.6.2.6262
+chords 0534
+vary lead every 4 for 4 mode scramble seed 9301
+vary drums every 4 for 2 mode fill seed 9311
+vary arp every 4 for 2 mode ornament seed 9323
+    """);
+}
+// @tune multiball end
+
+fn music_for_mode() {
+    let mut want: i64 = 0;
+    if (g_mode == M_TITLE) {
+        want = 1;
+    } else if (g_mode == M_PLAY && !g_tilted) {
+        want = g_multiball ? 3 : 2;
+    } else {
+        want = 0;
+    }
+    if (want == g_cur_tune) { return; }
+    g_cur_tune = want;
+    if (want == 1) { tune_title(); }
+    else if (want == 2) { tune_forge_table(); }
+    else if (want == 3) { tune_multiball(); }
+    else { music_stop(); }
+}

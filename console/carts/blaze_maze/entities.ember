@@ -1,0 +1,336 @@
+// ============================================================================
+// entities.ember - Core state, Fireball player movement, scoring & particles
+// ============================================================================
+
+// ---- Core game state ----
+global g_mode: i64        = 0;
+global g_mode_t: i64      = 0;
+global g_paused: bool     = false;
+global g_score: i64       = 0;
+global g_hi: i64          = 0;
+global g_stage: i64       = 1;
+global g_best_stage: i64  = 0;
+global g_lives: i64       = 3;
+global g_extra_done: bool = false;
+global g_new_hi: bool     = false;
+
+// ---- Player state ----
+global g_px: i64       = 0;
+global g_py: i64       = 0;
+global g_pdir: i64     = DIR_LEFT;
+global g_pwant: i64    = DIR_NONE;
+global g_pwant_t: i64  = 0;
+global g_pmoving: bool = false;
+global g_chomp_t: i64  = 0;
+
+// ---- Timers & arcade events ----
+global g_solar_t: i64    = 0;
+global g_solar_max: i64  = 420;
+global g_combo: i64      = 0;
+global g_dash_t: i64     = 0;
+global g_hit_freeze: i64 = 0;
+global g_shake: i64      = 0;
+
+// ---- Scatter/Chase wave scheduler ----
+global g_wave_idx: i64  = 0;
+global g_wave_t: i64    = 420;
+global g_wave_mode: i64 = GM_SCATTER;
+
+// ---- Bonus pickup (Magma Pepper / Phoenix Feather) ----
+global g_bonus_active: bool = false;
+global g_bonus_t: i64       = 0;
+global g_bonus_kind: i64    = 0; // 0=Magma Pepper, 1=Phoenix Feather
+global g_bonus_spawns: i64  = 0;
+
+// ---- Particles & floating popups (flat SoA arrays for blazing VM speed) ----
+global g_pi: i64 = 0;
+global p_x: i64[24]    = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_y: i64[24]    = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_vx: i64[24]   = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_vy: i64[24]   = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_life: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_max: i64[24]  = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1];
+global p_col: i64[24]  = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global p_kind: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+global pop_x: i64[6]    = [0, 0, 0, 0, 0, 0];
+global pop_y: i64[6]    = [0, 0, 0, 0, 0, 0];
+global pop_val: i64[6]  = [0, 0, 0, 0, 0, 0];
+global pop_life: i64[6] = [0, 0, 0, 0, 0, 0];
+global pop_col: i64[6]  = [0, 0, 0, 0, 0, 0];
+
+fn fp_to_tile(v: i64) -> i64 {
+    let adj: i64 = v + 1024;
+    if (adj < 0) { return -1; }
+    return adj / TILE_FP;
+}
+
+fn wrap_x_fp(x: i64) -> i64 {
+    if (x < -1024) { return x + WRAP_W_FP; }
+    if (x >= WRAP_W_FP - 1024) { return x - WRAP_W_FP; }
+    return x;
+}
+
+// ---- Particles & floating score popups ----
+fn part_clear_all() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { p_life[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) { pop_life[i] = 0; }
+}
+
+fn part_emit(sx: i64, sy: i64, vx: i64, vy: i64, life: i64, col: i64, kind: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    p_x[i] = sx * FP;
+    p_y[i] = sy * FP;
+    p_vx[i] = vx;
+    p_vy[i] = vy;
+    p_life[i] = life;
+    p_max[i] = life > 0 ? life : 1;
+    p_col[i] = col;
+    p_kind[i] = kind;
+}
+
+fn emit_steam_burst(sx: i64, sy: i64) {
+    part_emit(sx, sy - 2, -40, -140, 28, FROST, 1);
+    part_emit(sx + 2, sy, 50, -160, 24, MIST, 1);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let vx: i64 = (rnd(9) - 4) * 55;
+        let vy: i64 = -80 - rnd(140);
+        let c: i64 = (i % 3 == 0) ? FROST : ((i % 3 == 1) ? TIDE : SPARK);
+        part_emit(sx + rnd(5) - 2, sy + rnd(5) - 2, vx, vy, 16 + rnd(14), c, 0);
+    }
+}
+
+fn emit_ember_burst(sx: i64, sy: i64, n: i64, hot: bool) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = (rnd(9) - 4) * 65;
+        let vy: i64 = (rnd(9) - 4) * 65;
+        let c: i64 = hot ? ((i % 2 == 0) ? SPARK : GLOW) : ((i % 3 == 0) ? AMBER : ((i % 3 == 1) ? BLAZE : FLAME));
+        part_emit(sx, sy, vx, vy, 14 + rnd(12), c, (i % 3 == 0) ? 2 : 0);
+    }
+}
+
+fn popup_spawn(sx: i64, sy: i64, val: i64, col: i64) {
+    let mut slot: i64 = 0;
+    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
+        if (pop_life[i] <= 0) { slot = i; break; }
+    }
+    pop_x[slot] = clamp_i64(sx, 14, 144);
+    pop_y[slot] = clamp_i64(sy, HUD_H + 8, 134);
+    pop_val[slot] = val;
+    pop_life[slot] = 46;
+    pop_col[slot] = col;
+}
+
+fn fx_update() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let lf: i64 = p_life[i];
+        if (lf > 0) {
+            p_x[i] += p_vx[i];
+            p_y[i] += p_vy[i];
+            if (p_kind[i] == 1) { p_vy[i] -= 6; }
+            p_life[i] = lf - 1;
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
+        let pl: i64 = pop_life[i];
+        if (pl > 0) {
+            if (pl % 3 == 0) { pop_y[i] -= 1; }
+            pop_life[i] = pl - 1;
+        }
+    }
+    if (g_shake > 0) { g_shake -= 1; }
+}
+
+// ---- Scoring & persistence ----
+fn add_score(pts: i64) {
+    g_score += pts;
+    if (g_score > g_hi) {
+        g_hi = g_score;
+        g_new_hi = true;
+        save(SAVE_HI_SCORE, g_hi);
+    }
+    if (!g_extra_done && g_score >= EXTRA_LIFE_PTS) {
+        g_extra_done = true;
+        if (g_lives < MAX_LIVES) { g_lives += 1; }
+        sfx_extra_life();
+        popup_spawn(MAZE_X + g_px / FP + 4, MAZE_Y + g_py / FP - 2, 1000, SPARK);
+    }
+}
+
+fn commit_progress() {
+    if (g_score > g_hi) {
+        g_hi = g_score;
+        g_new_hi = true;
+        save(SAVE_HI_SCORE, g_hi);
+    }
+    if (g_stage > g_best_stage) {
+        g_best_stage = g_stage;
+        save(SAVE_BEST_STAGE, g_best_stage);
+    }
+}
+
+fn begin_stage(stage: i64) {
+    g_stage = stage;
+    commit_progress();
+    maze_load_stage(stage);
+    g_solar_max = max_i64(180, 420 - (stage - 1) * 45);
+    g_bonus_active = false;
+    g_bonus_t = 0;
+    g_bonus_spawns = 0;
+    g_bonus_kind = (stage - 1) % 2;
+    part_clear_all();
+    reset_actors();
+    g_mode = M_READY;
+    g_mode_t = 0;
+    music_stop();
+    sfx_ready();
+}
+
+fn start_new_game() {
+    g_score = 0;
+    g_lives = 3;
+    g_extra_done = false;
+    g_new_hi = false;
+    g_paused = false;
+    begin_stage(1);
+}
+
+// ---- Player input, corner-turn buffering & movement ----
+fn player_update() {
+    let mut pressed: i64 = DIR_NONE;
+    if (btnp(BTN_RIGHT)) { pressed = DIR_RIGHT; }
+    else if (btnp(BTN_LEFT)) { pressed = DIR_LEFT; }
+    else if (btnp(BTN_UP)) { pressed = DIR_UP; }
+    else if (btnp(BTN_DOWN)) { pressed = DIR_DOWN; }
+
+    if (pressed != DIR_NONE) {
+        g_pwant = pressed;
+        g_pwant_t = 24;
+    } else {
+        if (btn(BTN_RIGHT)) { g_pwant = DIR_RIGHT; g_pwant_t = 12; }
+        else if (btn(BTN_LEFT)) { g_pwant = DIR_LEFT; g_pwant_t = 12; }
+        else if (btn(BTN_UP)) { g_pwant = DIR_UP; g_pwant_t = 12; }
+        else if (btn(BTN_DOWN)) { g_pwant = DIR_DOWN; g_pwant_t = 12; }
+        else if (g_pwant_t > 0) { g_pwant_t -= 1; if (g_pwant_t == 0) { g_pwant = DIR_NONE; } }
+    }
+
+    let tx: i64 = maze_wrap_x(fp_to_tile(g_px));
+    let ty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+    let cx: i64 = tx * TILE_FP;
+    let cy: i64 = ty * TILE_FP;
+
+    // Instant 180 reversal OR smooth corner-snap within CORNER_TOL
+    if (g_pwant != DIR_NONE && g_pwant != g_pdir) {
+        if (g_pwant == OPP_DIR[g_pdir]) {
+            g_pdir = g_pwant;
+        } else {
+            let ex: i64 = abs_i64(g_px - cx);
+            let ey: i64 = abs_i64(g_py - cy);
+            if (ex <= CORNER_TOL && ey <= CORNER_TOL && maze_walkable_plr(tx + DX[g_pwant], ty + DY[g_pwant])) {
+                if (DX[g_pwant] != 0) { g_py = cy; } else { g_px = cx; }
+                g_pdir = g_pwant;
+            }
+        }
+    }
+
+    let mut spd: i64 = BASE_PLR_SPD + min_i64(48, (g_stage - 1) * 10);
+    if (g_solar_t > 0) { spd += 34; }
+    if (g_dash_t > 0) { spd += 68; g_dash_t -= 1; }
+
+    let can_fwd: bool = maze_walkable_plr(tx + DX[g_pdir], ty + DY[g_pdir]);
+    let nx: i64 = g_px + DX[g_pdir] * spd;
+    let ny: i64 = g_py + DY[g_pdir] * spd;
+
+    g_pmoving = true;
+    if (g_pdir == DIR_RIGHT) {
+        if (!can_fwd && nx > cx) { g_px = cx; g_pmoving = false; }
+        else { g_px = wrap_x_fp(nx); }
+    } else if (g_pdir == DIR_LEFT) {
+        if (!can_fwd && nx < cx) { g_px = cx; g_pmoving = false; }
+        else { g_px = wrap_x_fp(nx); }
+    } else if (g_pdir == DIR_DOWN) {
+        if (!can_fwd && ny > cy) { g_py = cy; g_pmoving = false; }
+        else { g_py = ny; }
+    } else if (g_pdir == DIR_UP) {
+        if (!can_fwd && ny < cy) { g_py = cy; g_pmoving = false; }
+        else { g_py = ny; }
+    }
+
+    // Directional fire-trail ember sparks
+    if (g_pmoving) {
+        g_chomp_t += 1;
+        let emit_rate: i64 = (g_solar_t > 0 || g_dash_t > 0) ? 2 : 5;
+        if (frame() % emit_rate == 0) {
+            let sx: i64 = MAZE_X + g_px / FP + 4 - DX[g_pdir] * 4;
+            let sy: i64 = MAZE_Y + g_py / FP + 4 - DY[g_pdir] * 4;
+            let tc: i64 = g_solar_t > 0 ? SPARK : (g_dash_t > 0 ? GLOW : ((frame() % 2 == 0) ? AMBER : FLAME));
+            part_emit(sx + rnd(3) - 1, sy + rnd(3) - 1, -DX[g_pdir] * 40 + rnd(30) - 15, -DY[g_pdir] * 40 - 20, 11 + rnd(6), tc, 0);
+        }
+    }
+
+    // Eat coal or Solar Orb at current tile
+    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+    let tile: i64 = maze_tile(ptx, pty);
+    if (tile == T_COAL) {
+        maze_set_tile(ptx, pty, T_EMPTY);
+        g_coals_left -= 1;
+        add_score(10);
+        sfx_munch();
+        let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
+        let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
+        part_emit(sx, sy, (rnd(5) - 2) * 35, -50 - rnd(40), 10, GLOW, 0);
+    } else if (tile == T_ORB) {
+        maze_set_tile(ptx, pty, T_EMPTY);
+        g_coals_left -= 1;
+        add_score(50);
+        g_solar_t = g_solar_max;
+        g_combo = 0;
+        g_shake = 4;
+        sfx_solar();
+        tune_solar();
+        let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
+        let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
+        emit_ember_burst(sx, sy, 12, true);
+        ghosts_frighten_all();
+    }
+
+    // Periodic Bonus Pickup spawning (at 30% and 70% coals cleared)
+    let eaten: i64 = g_coals_total - g_coals_left;
+    if (!g_bonus_active && g_bonus_spawns == 0 && eaten * 10 >= g_coals_total * 3) {
+        g_bonus_active = true;
+        g_bonus_t = 600;
+        g_bonus_spawns = 1;
+    } else if (!g_bonus_active && g_bonus_spawns == 1 && eaten * 10 >= g_coals_total * 7) {
+        g_bonus_active = true;
+        g_bonus_t = 600;
+        g_bonus_spawns = 2;
+        g_bonus_kind = 1 - g_bonus_kind;
+    }
+
+    if (g_bonus_active) {
+        g_bonus_t -= 1;
+        if (g_bonus_t <= 0) {
+            g_bonus_active = false;
+        } else if (abs_i64(g_px - BONUS_TX * TILE_FP) < 1280 && abs_i64(g_py - BONUS_TY * TILE_FP) < 1280) {
+            g_bonus_active = false;
+            let bpts: i64 = g_bonus_kind == 0 ? min_i64(1500, 300 * g_stage) : min_i64(2500, 500 * g_stage);
+            add_score(bpts);
+            g_dash_t = g_bonus_kind == 0 ? 180 : 210;
+            sfx_bonus();
+            let bsx: i64 = MAZE_X + BONUS_TX * TILE_PX + 4;
+            let bsy: i64 = MAZE_Y + BONUS_TY * TILE_PX + 4;
+            emit_ember_burst(bsx, bsy, 12, false);
+            popup_spawn(bsx, bsy - 2, bpts, AMBER);
+        }
+    }
+
+    if (g_coals_left <= 0) {
+        g_mode = M_CLEAR;
+        g_mode_t = 0;
+        g_solar_t = 0;
+        commit_progress();
+        sfx_clear();
+    }
+}

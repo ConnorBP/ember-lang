@@ -1327,3 +1327,39 @@ testing.
 Dep: f32/f64 support (shipped), hot reload (shipped), native binding (shipped),
 standalone exe bundler (shipped). New: `@realtime` validation, typed audio
 pipeline model, VST3 SDK vendoring.
+
+---
+
+## Ember Pocket Dynamic Audio & Procedural Music (TODO)
+
+Extends the Ember Pocket sequencer (`console/core/console_music.inc`), shared tune
+language (`web/console/music_kit.js`), and Music panel (`web/console/ide_music.js`;
+design baseline in `docs/planning/plan_MUSIC_KIT.md`) beyond static loops and fixed
+`vary` cadences:
+
+1. **Game-State-Driven Dynamic Audio Control**
+   - Expose runtime natives so cart code can modulate music smoothly from gameplay state
+     (e.g., entering stormy areas, boss/danger pressure, biome shifts, low fuel/health)
+     without restarting playback from bar 0.
+   - Support per-lane mute/unmute and gain scaling (`lead`, `bass`, `arp`, `drums`),
+     dynamic tempo/intensity scaling (`tps` / density), runtime `vary` enable/mode/seed
+     controls, and bar-quantized transition cues/stingers.
+
+2. **Flexible Section & Piano-Roll Swapping**
+   - Support named multi-section tunes and/or per-lane alternate piano rolls (e.g.,
+     `intro`, `calm`, `storm`, `bridge`, `climax`) that can swap in and out seamlessly on
+     bar or phrase boundaries.
+   - Support both declarative section schedules (e.g., cycle/return-after-N-bars rules)
+     and dynamic cart state triggers while preserving bar/beat phase and groove across
+     swaps.
+
+3. **Live Transposition, Key/Mode Shifting & Generator Re-Targeting**
+   - Transpose existing piano rolls onto different root `key` signatures (semitone/key
+     shift) and remap scale degrees across `mode` scales (e.g., `major` -> `dorian`,
+     `phrygian`, or `minor` for stormier/tenser zones) both via runtime natives and live
+     in the Music IDE panel without manually rewriting the roll.
+   - Re-apply or re-target generator settings (`mood`, `seed`, `rolls`, `tps`, `lead`
+     timbre, `vary` rules) onto an existing piano roll — e.g., keeping a hand-edited
+     `lead` melody locked while regenerating `bass`/`arp`/`drums` or shifting harmonic
+     color and tension.
+

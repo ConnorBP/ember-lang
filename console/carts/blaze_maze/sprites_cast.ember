@@ -1,0 +1,409 @@
+// ============================================================================
+// sprites_cast.ember - Fireball, 4 Water Ghosts, Boiling, Mist & Bonus sprites
+// ============================================================================
+
+fn load_player_sprites() {
+    // S_PLR_R0 (10x10) - lively Fireball facing right, frame 0
+    sprite(r"""
+        ...ab.....
+        ..abcc....
+        .abccdc...
+        abcdd0ec..
+        abcde0edc.
+        .bcdeeedc.
+        .abccddcb.
+        ..abccba..
+        ...abba...
+        ..........
+    """, S_PLR_R0);
+
+    // S_PLR_R1 (10x10) - lively Fireball facing right, frame 1 (flicker)
+    sprite(r"""
+        ..a.bc....
+        .abccdc...
+        .bcdd0ec..
+        abcde0edc.
+        .bcdeeedc.
+        abccdddc..
+        ..abccba..
+        ..a.bba...
+        ..........
+        ..........
+    """, S_PLR_R1);
+
+    // S_PLR_R2 (10x10) - lively Fireball facing right, frame 2 (chomp flare)
+    sprite(r"""
+        ....ab....
+        ..abccc...
+        .abccdd...
+        abcdd0ec..
+        abcde0dc..
+        abccdd....
+        .abccddc..
+        ..abccba..
+        ...abba...
+        ..........
+    """, S_PLR_R2);
+
+    // S_PLR_U0 (10x10) - Fireball blazing upward, frame 0
+    sprite(r"""
+        ...abba...
+        ..bcddcb..
+        .bc0de0cb.
+        .bc0ee0cb.
+        .bcdeedcb.
+        ..bcddcb..
+        ..abccba..
+        ..a.bb.a..
+        ...a..a...
+        ..........
+    """, S_PLR_U0);
+
+    // S_PLR_U1 (10x10) - Fireball blazing upward, frame 1
+    sprite(r"""
+        ..ab..ba..
+        ..bcddcb..
+        .bc0de0cb.
+        .bc0ee0cb.
+        .bcdeedcb.
+        ..bcddcb..
+        .a.bccb.a.
+        ...a.ba...
+        ....a.....
+        ..........
+    """, S_PLR_U1);
+
+    // S_PLR_D0 (10x10) - Fireball blazing downward, frame 0
+    sprite(r"""
+        ...a..a...
+        ..a.bb.a..
+        ..abccba..
+        ..bcddcb..
+        .bcdeedcb.
+        .bc0ee0cb.
+        .bc0de0cb.
+        ..bcddcb..
+        ...abba...
+        ..........
+    """, S_PLR_D0);
+
+    // S_PLR_D1 (10x10) - Fireball blazing downward, frame 1
+    sprite(r"""
+        ....a.....
+        ...a.ba...
+        .a.bccb.a.
+        ..bcddcb..
+        .bcdeedcb.
+        .bc0ee0cb.
+        .bc0de0cb.
+        ..bcddcb..
+        ..ab..ba..
+        ..........
+    """, S_PLR_D1);
+
+    // S_PLR_SUN0 (10x10) - White-Hot Sunburst superheated form A
+    sprite(r"""
+        ....ee....
+        .c.cdde.c.
+        ..cdeedc..
+        .cdeeeedc.
+        edee0e0ede
+        edeeeeeeed
+        .cdeeeedc.
+        ..cdeedc..
+        .c.eddc.c.
+        ....ee....
+    """, S_PLR_SUN0);
+
+    // S_PLR_SUN1 (10x10) - White-Hot Sunburst superheated form B
+    sprite(r"""
+        .b..dd..b.
+        ..cdeedc..
+        b.deeeed.b
+        .dee0e0ed.
+        ddeeeeeedd
+        ddeeeeeedd
+        .deeeeeed.
+        b.deeeed.b
+        ..cdeedc..
+        .b..dd..b.
+    """, S_PLR_SUN1);
+
+    // S_PLR_DIE0 (10x10) - Douse fizzle frame 0 (steam + ember)
+    sprite(r"""
+        ..67..76..
+        .67ff7f76.
+        .7faabaf7.
+        ..abccba..
+        .6fabbaf6.
+        .7f9aa9f7.
+        ..6f99f6..
+        ...6776...
+        ..........
+        ..........
+    """, S_PLR_DIE0);
+
+    // S_PLR_DIE1 (10x10) - Douse fizzle frame 1 (rising steam)
+    sprite(r"""
+        .76....67.
+        67..77..76
+        ...6ff6...
+        ..6f99f6..
+        ..7f89f7..
+        ...6ff6...
+        ....66....
+        ..........
+        ..........
+        ..........
+    """, S_PLR_DIE1);
+
+    // S_PLR_DIE2 (10x10) - Douse fizzle frame 2 (dissipated vapor)
+    sprite(r"""
+        7........7
+        .6..77..6.
+        ...7..7...
+        ....66....
+        ..........
+        ..........
+        ..........
+        ..........
+        ..........
+        ..........
+    """, S_PLR_DIE2);
+}
+
+fn load_ghost_sprites() {
+    // S_G0_A / B (10x10) - TIDAL (Deep Blue direct chaser, wave-crest crown)
+    sprite(r"""
+        ..37733...
+        .3f7fff3..
+        .3fffff3..
+        3f70f70f3.
+        3f70f70f3.
+        3fffffff3.
+        34fffff43.
+        343fff343.
+        34.3f3.43.
+        ...3.3....
+    """, S_G0_A);
+
+    sprite(r"""
+        ...33773..
+        ..3fff7f3.
+        ..3fffff3.
+        .3f07f07f3
+        .3f07f07f3
+        .3fffffff3
+        .34fffff43
+        .343fff343
+        .3.43f34.3
+        ....3.3...
+    """, S_G0_B);
+
+    // S_G1_A / B (10x10) - MIST (Cyan/Light Blue billowing cloud ambusher)
+    sprite(r"""
+        ..f7777f..
+        .f766667f.
+        f76666667f
+        f67066706f
+        f67066706f
+        f66666666f
+        ff66ff66ff
+        .ff6ff6ff.
+        ..f.ff.f..
+        ..........
+    """, S_G1_A);
+
+    sprite(r"""
+        ...f77f...
+        .ff7667ff.
+        f76666667f
+        f60766076f
+        f60766076f
+        f66666666f
+        ff66ff66ff
+        f.ff66ff.f
+        ...f..f...
+        ..........
+    """, S_G1_B);
+
+    // S_G2_A / B (10x10) - SURGE (Teal/Seafoam finned whirlpool flanker)
+    sprite(r"""
+        ....47....
+        ..45f754..
+        .45ffff54.
+        45f70f7054
+        45f70f7054
+        455ffff554
+        .45f55f54.
+        4545ff5454
+        4..4554..4
+        ..........
+    """, S_G2_A);
+
+    sprite(r"""
+        ....74....
+        ..457f54..
+        .45ffff54.
+        4507f07f54
+        4507f07f54
+        455ffff554
+        .45f55f54.
+        .454ff454.
+        ..4.55.4..
+        ..........
+    """, S_G2_B);
+
+    // S_G3_A / B (10x10) - DRIP (Ice/White-Blue crowned teardrop patroller)
+    sprite(r"""
+        ....f7....
+        ...f77f...
+        ..f7777f..
+        .f767767f.
+        f77077077f
+        f77077077f
+        f77677677f
+        f67766776f
+        .f67..76f.
+        ..f....f..
+    """, S_G3_A);
+
+    sprite(r"""
+        ....7f....
+        ...f77f...
+        ..f7777f..
+        .f767767f.
+        f70777707f
+        f70777707f
+        f77677677f
+        .f677776f.
+        .f.6776.f.
+        ....ff....
+    """, S_G3_B);
+
+    // S_GFR_A / B (10x10) - Frightened Boiling/Bubbling Droplet
+    sprite(r"""
+        .7..77..7.
+        ..4ffff4..
+        .4f6776f4.
+        4f60ff06f4
+        4ffffffff4
+        4ff7007ff4
+        4f6f77f6f4
+        .4f4ff4f4.
+        ..4.44.4..
+        ..........
+    """, S_GFR_A);
+
+    sprite(r"""
+        ..7....7..
+        .74ffff47.
+        .4f7667f4.
+        4f60ff06f4
+        4ffffffff4
+        4f70ff07f4
+        4f6f77f6f4
+        4.4f44f4.4
+        ...4..4...
+        ..........
+    """, S_GFR_B);
+
+    // S_GMIST_A / B (10x10) - Evaporated Mist Core rushing back to fountain
+    sprite(r"""
+        ..........
+        ...6776...
+        ..770707..
+        .67707076.
+        ..677776..
+        ...f66f...
+        ....ff....
+        ..........
+        ..........
+        ..........
+    """, S_GMIST_A);
+
+    sprite(r"""
+        ..........
+        ...7667...
+        ..670707..
+        .76707077.
+        ..766667..
+        ...6ff6...
+        ...f..f...
+        ..........
+        ..........
+        ..........
+    """, S_GMIST_B);
+}
+
+fn load_pickup_sprites() {
+    // S_PEPPER (10x10) - glowing Magma Pepper bonus pickup
+    sprite(r"""
+        ......ff..
+        .....f7f..
+        ....9af...
+        ...9abca..
+        ..9abddba.
+        ..9abedba.
+        ..9abcb9..
+        ...9aa9...
+        ....99....
+        ..........
+    """, S_PEPPER);
+
+    // S_FEATHER (10x10) - radiant Phoenix Feather bonus pickup
+    sprite(r"""
+        ......ee..
+        .....edde.
+        ....cdedc.
+        ...bcddcb.
+        ..abcddba.
+        ..9abcc9..
+        ...9ab9...
+        ..c.99....
+        .c........
+        ..........
+    """, S_FEATHER);
+
+    // S_LIFE (7x7) - crisp mini-flame life icon for HUD
+    sprite(r"""
+        ...b...
+        ..bcb..
+        .bcdcb.
+        .bdeeb.
+        .bcddb.
+        ..bcc..
+        ...a...
+    """, S_LIFE);
+
+    // S_STEAM_A (8x8) - rising steam puff A
+    sprite(r"""
+        ..77....
+        .7667.7.
+        76ff6767
+        .6ff666.
+        ..6676..
+        ...66...
+        ........
+        ........
+    """, S_STEAM_A);
+
+    // S_STEAM_B (8x8) - rising steam puff B
+    sprite(r"""
+        .7..77..
+        767.767.
+        .7..66..
+        ..67....
+        ..6.....
+        ........
+        ........
+        ........
+    """, S_STEAM_B);
+}
+
+fn load_all_sprites() {
+    load_env_sprites();
+    load_player_sprites();
+    load_ghost_sprites();
+    load_pickup_sprites();
+}

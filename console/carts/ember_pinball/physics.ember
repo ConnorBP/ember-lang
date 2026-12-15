@@ -1,0 +1,422 @@
+// EMBER PINBALL - 5-substep fixed-point 2D pinball physics engine.
+// Handles wall segments (AABB broadphase), rotating tapered flippers with lever-arm
+// velocity transfer, pop bumpers, slingshots, drop/rune targets, rollover lanes,
+// spinner gate, crucible saucer, ball-ball multiball impacts, plunger, nudge & tilt.
+
+// Helper: clamp ball velocity magnitude to MAX_SPD_SUB (FP/substep).
+fn clamp_ball_speed(b: i64) {
+    let vx: i64 = balls[b].vx;
+    let vy: i64 = balls[b].vy;
+    let sp2: i64 = vx * vx + vy * vy;
+    let max2: i64 = MAX_SPD_SUB * MAX_SPD_SUB;
+    if (sp2 > max2) {
+        let sp: i64 = isqrt(sp2);
+        if (sp > 0) {
+            balls[b].vx = (vx * MAX_SPD_SUB) / sp;
+            balls[b].vy = (vy * MAX_SPD_SUB) / sp;
+        }
+    }
+}
+
+// Collide ball `b` against line segment (x1,y1)-(x2,y2) with radius `seg_r` (0 for thin walls).
+// Returns 1 if collision resolved, 0 otherwise.
+fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, kick: i64) -> i64 {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    let hit_r: i64 = BALL_R + seg_r;
+
+    let abx: i64 = x2 - x1;
+    let aby: i64 = y2 - y1;
+    let ab2: i64 = abx * abx + aby * aby;
+    let mut cx: i64 = x1;
+    let mut cy: i64 = y1;
+    if (ab2 > 0) {
+        let apx: i64 = bx - x1;
+        let apy: i64 = by - y1;
+        let dot: i64 = apx * abx + apy * aby;
+        if (dot <= 0) {
+            cx = x1; cy = y1;
+        } else if (dot >= ab2) {
+            cx = x2; cy = y2;
+        } else {
+            // Parameter t in [0..FP]
+            let t_fp: i64 = (dot * FP) / ab2;
+            cx = x1 + (abx * t_fp) / FP;
+            cy = y1 + (aby * t_fp) / FP;
+        }
+    }
+
+    let dx: i64 = bx - cx;
+    let dy: i64 = by - cy;
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= hit_r * hit_r) { return 0; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = 0;
+    let mut ny: i64 = -FP;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+
+    // Push ball cleanly outside segment
+    let pen: i64 = hit_r - dist + 2;
+    balls[b].x += (nx * pen) / FP;
+    balls[b].y += (ny * pen) / FP;
+
+    let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+    if (vn < 0) {
+        let imp: i64 = -((FP + rest) * vn) / FP;
+        balls[b].vx += (nx * imp) / FP;
+        balls[b].vy += (ny * imp) / FP;
+    }
+    if (kick > 0) {
+        // Active kicker (slingshot / target kick)
+        let new_vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+        if (new_vn < kick) {
+            let add: i64 = kick - new_vn;
+            balls[b].vx += (nx * add) / FP;
+            balls[b].vy += (ny * add) / FP;
+        }
+    }
+    return 1;
+}
+
+// Collide ball `b` against left (side=0) or right (side=1) tapered rotating flipper.
+fn collide_flipper(b: i64, side: i64) {
+    let by: i64 = balls[b].y;
+    if (by < 204 * FP || by > 256 * FP) { return; }
+    let px: i64 = (side == 0 ? LFLIP_X : RFLIP_X) * FP;
+    let py: i64 = FLIP_Y * FP;
+    let ang: i64 = (side == 0) ? g_lflip_ang : g_rflip_ang;
+    let w: i64 = (side == 0) ? g_lflip_w : g_rflip_w;
+
+    let ca: i64 = cos_fp(ang);
+    let sa: i64 = sin_fp(ang);
+    let dir: i64 = (side == 0) ? 1 : -1;
+    let len_fp: i64 = FLIP_LEN * FP;
+
+    let tx: i64 = px + (dir * len_fp * ca) / FP;
+    let ty: i64 = py + (len_fp * sa) / FP;
+
+    // Fast broadphase AABB around flipper
+    let bx: i64 = balls[b].x;
+    let pad: i64 = BALL_R + FLIP_R_BASE + 128;
+    if (bx < min_i64(px, tx) - pad || bx > max_i64(px, tx) + pad) { return; }
+    if (by < min_i64(py, ty) - pad || by > max_i64(py, ty) + pad) { return; }
+
+    let abx: i64 = tx - px;
+    let aby: i64 = ty - py;
+    let ab2: i64 = abx * abx + aby * aby;
+    let apx: i64 = bx - px;
+    let apy: i64 = by - py;
+    let mut u_fp: i64 = 0;
+    if (ab2 > 0) {
+        u_fp = clamp_i64(((apx * abx + apy * aby) * FP) / ab2, 0, FP);
+    }
+
+    let qx: i64 = px + (abx * u_fp) / FP;
+    let qy: i64 = py + (aby * u_fp) / FP;
+    let flip_r: i64 = FLIP_R_BASE + ((FLIP_R_TIP - FLIP_R_BASE) * u_fp) / FP;
+    let hit_r: i64 = BALL_R + flip_r;
+
+    let dx: i64 = bx - qx;
+    let dy: i64 = by - qy;
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= hit_r * hit_r) { return; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = 0;
+    let mut ny: i64 = -FP;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+
+    // Separate ball cleanly from blade
+    let pen: i64 = hit_r - dist + 4;
+    balls[b].x += (nx * pen) / FP;
+    balls[b].y += (ny * pen) / FP;
+
+    // Surface velocity of flipper contact point Q due to angular sweep w (ANG_FULL / substep)
+    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; 1.25x snap boost when swinging up!
+    let r_fp: i64 = (len_fp * u_fp) / FP;
+    let mut vsx: i64 = 0;
+    let mut vsy: i64 = 0;
+    if (w != 0) {
+        let boost: i64 = (w < 0) ? 165 : 96;
+        // Left:  r = (+r*ca, +r*sa) -> dr/da = (-r*sa, +r*ca)
+        // Right: r = (-r*ca, +r*sa) -> dr/da = (+r*sa, +r*ca)
+        vsx = (-dir * sa * r_fp * w * boost) / (FP * 163 * 100);
+        vsy = (ca * r_fp * w * boost) / (FP * 163 * 100);
+    }
+
+    let rvx: i64 = balls[b].vx - vsx;
+    let rvy: i64 = balls[b].vy - vsy;
+    let rvn: i64 = (rvx * nx + rvy * ny) / FP;
+    if (rvn < 0) {
+        // Soft restitution when cradling (w==0), crisp lively transfer when swinging up (w<0)
+        let rest: i64 = (w < 0) ? 140 : 72;
+        let imp: i64 = -((FP + rest) * rvn) / FP;
+        balls[b].vx += (nx * imp) / FP;
+        balls[b].vy += (ny * imp) / FP;
+
+        // Slight spin/carry along blade tangent when striking hard
+        if (w < 0 && u_fp > 40) {
+            balls[b].vx += vsx / 5;
+            balls[b].vy += vsy / 5;
+            if (g_mode == M_PLAY && abs_i64(rvn) > 85) {
+                burst_sparks(qx, qy, 4, SPARK, AMBER, 160);
+            }
+        }
+    }
+}
+
+// Collide ball `b` against the 3 Forge Pop Bumpers.
+fn collide_bumpers(b: i64) {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    if (bx < 34 * FP || bx > 110 * FP || by < 70 * FP || by > 130 * FP) { return; }
+    for (let mut i: i64 = 0; i < MAX_BUMPERS; i += 1) {
+        let cx: i64 = bumpers[i].x * FP;
+        let cy: i64 = bumpers[i].y * FP;
+        let hit_r: i64 = BALL_R + bumpers[i].r * FP;
+        let dx: i64 = bx - cx;
+        let dy: i64 = by - cy;
+        if (abs_i64(dx) >= hit_r || abs_i64(dy) >= hit_r) { continue; }
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 >= hit_r * hit_r) { continue; }
+
+        let dist: i64 = isqrt(d2);
+        let mut nx: i64 = 0;
+        let mut ny: i64 = -FP;
+        if (dist > 0) {
+            nx = (dx * FP) / dist;
+            ny = (dy * FP) / dist;
+        }
+        let pen: i64 = hit_r - dist + 4;
+        balls[b].x += (nx * pen) / FP;
+        balls[b].y += (ny * pen) / FP;
+
+        if (g_tilted) {
+            let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
+            if (vn < 0) {
+                let imp: i64 = -((FP + 140) * vn) / FP;
+                balls[b].vx += (nx * imp) / FP;
+                balls[b].vy += (ny * imp) / FP;
+            }
+        } else {
+            // Energetic radial pop + tiny jitter so balls never loop infinitely
+            let jit: i64 = rnd(25) - 12;
+            balls[b].vx = (nx * BUMPER_KICK) / FP + jit;
+            balls[b].vy = (ny * BUMPER_KICK) / FP;
+            bumpers[i].flash = 14;
+            bumpers[i].ring = 1;
+            bumpers[i].hits += 1;
+            g_bump_combo = min_i64(g_bump_combo + 1, 10);
+            g_bump_combo_t = 70;
+            g_shake = max_i64(g_shake, 3);
+            let pts: i64 = (g_multiball ? 250 : 100) * g_mult;
+            award_score(pts, 50, cx, cy - 8 * FP, true);
+            burst_sparks(cx + (nx * bumpers[i].r), cy + (ny * bumpers[i].r), 7, SPARK, BLAZE, 240);
+            if (g_mode == M_PLAY) { sfx_bumper(g_bump_combo); }
+        }
+    }
+}
+
+// Collide ball `b` against Right Drop Target Bank (4) and Left Forge Rune Targets (3).
+fn collide_targets(b: i64) {
+    let bx: i64 = balls[b].x;
+    let by: i64 = balls[b].y;
+    if (by < 112 * FP || by > 173 * FP) { return; }
+
+    // 1. Right Drop Target Bank -> clearing all 4 triggers 2-Ball Multiball (or Jackpot)!
+    if (bx > 118 * FP) {
+        for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+            if (drops[i].state == 0) { continue; }
+            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
+            if (hit == 1 && !g_tilted) {
+                drops[i].state = 0;
+                drops[i].flash = 16;
+                let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
+                let my: i64 = (drops[i].y1 + drops[i].y2) / 2;
+                award_score(300 * g_mult, 150, mx - 12 * FP, my, true);
+                burst_sparks(mx, my, 8, GLOW, FLAME, 220);
+                g_shake = max_i64(g_shake, 3);
+                if (g_mode == M_PLAY) { sfx_drop_target(); }
+
+                // Check if entire bank is cleared!
+                let mut rem: i64 = 0;
+                for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) { rem += drops[k].state; }
+                if (rem == 0) {
+                    for (let mut k: i64 = 0; k < MAX_DROPS; k += 1) {
+                        drops[k].state = 1;
+                        drops[k].flash = 20;
+                    }
+                    award_score(2000 * g_mult, 500, 108 * FP, 136 * FP, false);
+                    if (g_mode == M_PLAY) { trigger_multiball(); }
+                }
+            }
+        }
+    }
+
+    // 2. Left Forge Rune Targets -> lighting all 3 activates Left Outlane Kickback!
+    if (bx < 24 * FP) {
+        for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
+            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
+            if (hit == 1 && !g_tilted) {
+                let was: i64 = ltgts[j].state;
+                ltgts[j].state = 1;
+                ltgts[j].flash = 16;
+                let mx: i64 = (ltgts[j].x1 + ltgts[j].x2) / 2;
+                let my: i64 = (ltgts[j].y1 + ltgts[j].y2) / 2;
+                award_score((was == 0 ? 250 : 100) * g_mult, 100, mx + 8 * FP, my, true);
+                burst_sparks(mx, my, 6, TIDE, SPARK, 200);
+                if (g_mode == M_PLAY) { sfx_rune_target(j); }
+
+                if (ltgts[0].state == 1 && ltgts[1].state == 1 && ltgts[2].state == 1) {
+                    ltgts[0].state = 0; ltgts[1].state = 0; ltgts[2].state = 0;
+                    g_kickback_lit = true;
+                    g_kickback_flash = 24;
+                    award_score(1500 * g_mult, 400, 32 * FP, 138 * FP, false);
+                    add_pop(32 * FP, 138 * FP, 5, 0);
+                    show_banner(5, 65);
+                    if (g_mode == M_PLAY) { sfx_mult_up(); }
+                }
+            }
+        }
+    }
+}
+
+// Check interactive playfield sensors: E-M-B rollovers, Left Spinner, Crucible Saucer, Kickback.
+fn check_sensors(b: i64) {
+    let bx: i64 = balls[b].x / FP;
+    let by: i64 = balls[b].y / FP;
+
+    // 1. Top E-M-B Rollover Lanes (y = 38..50, x centers 53, 71, 89)
+    if (by >= 38 && by <= 50 && !g_tilted) {
+        let mut lane: i64 = -1;
+        if (bx >= 46 && bx <= 60) { lane = 0; }
+        else if (bx >= 64 && bx <= 78) { lane = 1; }
+        else if (bx >= 82 && bx <= 96) { lane = 2; }
+        if (lane >= 0 && g_lane_cd[lane] == 0) {
+            g_lane_cd[lane] = 28;
+            let lx: i64 = (53 + lane * 18) * FP;
+            // Skill shot check right after plunge!
+            if (g_skill_t > 0 && lane == g_skill_lane) {
+                g_skill_t = 0;
+                award_score(1500 * g_mult, 500, lx, 40 * FP, false);
+                add_pop(lx, 40 * FP, 4, 1500 * g_mult);
+                show_banner(1, 65);
+                burst_sparks(lx, 44 * FP, 12, SPARK, GLOW, 260);
+                if (g_mode == M_PLAY) { sfx_mult_up(); }
+            } else {
+                award_score(150 * g_mult, 75, lx, 40 * FP, true);
+                burst_sparks(lx, 44 * FP, 5, AMBER, GLOW, 150);
+                if (g_mode == M_PLAY) { sfx_rollover(lane); }
+            }
+            g_lane_lit[lane] = 1;
+
+            // All 3 E-M-B lit -> Multiplier Up (up to 5X)!
+            if (g_lane_lit[0] == 1 && g_lane_lit[1] == 1 && g_lane_lit[2] == 1) {
+                g_lane_lit[0] = 0; g_lane_lit[1] = 0; g_lane_lit[2] = 0;
+                if (g_mult < 5) { g_mult += 1; }
+                if (g_mult > g_best_mult) {
+                    g_best_mult = g_mult;
+                    save(SAV_BEST_MULT, g_best_mult);
+                }
+                award_score(1000 * g_mult, 500, 72 * FP, 36 * FP, false);
+                add_pop(72 * FP, 36 * FP, 1, g_mult);
+                show_banner(2, 70);
+                g_flash_bg = 10;
+                burst_sparks(72 * FP, 44 * FP, 14, SPARK, AMBER, 260);
+                if (g_mode == M_PLAY) { sfx_mult_up(); }
+            }
+        }
+    }
+
+    // 2. Left Orbit Forge Spinner (x = 7..23, y = 80..88)
+    if (bx >= 7 && bx <= 23 && by >= 80 && by <= 88 && g_spinner_cd == 0 && !g_tilted) {
+        let spd: i64 = abs_i64(balls[b].vy);
+        if (spd > 50) {
+            g_spinner_cd = 18;
+            let spin_add: i64 = clamp_i64(spd * 3, 240, 1400);
+            g_spinner_vel = min_i64(g_spinner_vel + spin_add, 1800);
+            burst_sparks(15 * FP, 84 * FP, 5, GLOW, SPARK, 180);
+        }
+    }
+
+    // 3. Magma Crucible Saucer Pocket at (28, 114)
+    if (g_crucible_cd == 0 && balls[b].locked_t == 0 && !g_tilted) {
+        let dx: i64 = balls[b].x - 28 * FP;
+        let dy: i64 = balls[b].y - 114 * FP;
+        if (dx * dx + dy * dy < (5 * FP) * (5 * FP)) {
+            balls[b].x = 28 * FP;
+            balls[b].y = 114 * FP;
+            balls[b].vx = 0;
+            balls[b].vy = 0;
+            balls[b].locked_t = 26;
+            g_crucible_cd = 55;
+            g_crucible_flash = 26;
+            award_score(500 * g_mult, 250, 28 * FP, 108 * FP, true);
+            burst_sparks(28 * FP, 114 * FP, 10, FLAME, GLOW, 200);
+            if (g_mode == M_PLAY) { sfx_crucible_catch(); }
+        }
+    }
+
+    // 4. Left Outlane Kickback Rescue (x = 7..19, y = 212..224)
+    if (g_kickback_lit && !g_tilted && bx >= 7 && bx <= 19 && by >= 212 && by <= 224 && balls[b].vy > 0) {
+        g_kickback_lit = false;
+        g_kickback_flash = 20;
+        balls[b].y = 212 * FP;
+        balls[b].vy = KICKBACK_VY;
+        balls[b].vx = 35 + rnd(30);
+        g_shake = 6;
+        award_score(500 * g_mult, 150, 14 * FP, 208 * FP, true);
+        add_pop(22 * FP, 204 * FP, 5, 0);
+        burst_sparks(13 * FP, 218 * FP, 12, TIDE, SPARK, 280);
+        if (g_mode == M_PLAY) { sfx_kickback(); }
+    }
+}
+
+// Collide ball 0 against ball 1 during 2-Ball Multiball (elastic equal-mass impact).
+fn collide_ball_pair() {
+    if (balls[0].active == 0 || balls[1].active == 0) { return; }
+    if (balls[0].locked_t > 0 || balls[1].locked_t > 0) { return; }
+    let min_d: i64 = BALL_R * 2;
+    let dx: i64 = balls[1].x - balls[0].x;
+    let dy: i64 = balls[1].y - balls[0].y;
+    if (abs_i64(dx) >= min_d || abs_i64(dy) >= min_d) { return; }
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 >= min_d * min_d) { return; }
+
+    let dist: i64 = isqrt(d2);
+    let mut nx: i64 = FP;
+    let mut ny: i64 = 0;
+    if (dist > 0) {
+        nx = (dx * FP) / dist;
+        ny = (dy * FP) / dist;
+    }
+    let half_pen: i64 = (min_d - dist) / 2 + 2;
+    balls[0].x -= (nx * half_pen) / FP;
+    balls[0].y -= (ny * half_pen) / FP;
+    balls[1].x += (nx * half_pen) / FP;
+    balls[1].y += (ny * half_pen) / FP;
+
+    let rvx: i64 = balls[1].vx - balls[0].vx;
+    let rvy: i64 = balls[1].vy - balls[0].vy;
+    let vn: i64 = (rvx * nx + rvy * ny) / FP;
+    if (vn < 0) {
+        let imp: i64 = -(220 * vn) / FP;
+        balls[0].vx -= (nx * imp) / FP;
+        balls[0].vy -= (ny * imp) / FP;
+        balls[1].vx += (nx * imp) / FP;
+        balls[1].vy += (ny * imp) / FP;
+        if (g_mode == M_PLAY && abs_i64(vn) > 70) {
+            let mx: i64 = (balls[0].x + balls[1].x) / 2;
+            let my: i64 = (balls[0].y + balls[1].y) / 2;
+            burst_sparks(mx, my, 5, SPARK, GLOW, 180);
+            sfx_ball_clack();
+        }
+    }
+}

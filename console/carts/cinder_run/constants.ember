@@ -1,0 +1,257 @@
+// CINDER RUN - constants, palette, perspective tables, structs and game state.
+
+// ---- 16-color Ember Pocket palette ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / outline / far fog
+const NIGHT: i64 = 1;    // #151b27 dark stone / deep shadow
+const DUSK: i64 = 2;     // #212a3a mid-far stone / shadow wall
+const SLATE: i64 = 3;    // #323e53 temple stone floor / pillar face
+const STEEL: i64 = 4;    // #4b5a70 near stone highlight / trim
+const FOG: i64 = 5;      // #71819a carved bevel / dust / dim HUD
+const MIST: i64 = 6;     // #a5b2c4 stone glint / runner scarf / border
+const FROST: i64 = 7;    // #dde5ee crisp HUD text / bright edge
+const CINDER: i64 = 8;   // #3e1316 deep volcanic glow / dark crypt
+const EMBER: i64 = 9;    // #8e1d19 dark lava / crimson trim
+const FLAME: i64 = 10;   // #d4401c molten lava / runner cloak / fire
+const BLAZE: i64 = 11;   // #f47b1b bright lava / torches / warnings
+const AMBER: i64 = 12;   // #ffb53d ember-gems / torch core / combo
+const GLOW: i64 = 13;    // #ffe38b gem shine / glowing sigils / gold
+const SPARK: i64 = 14;   // #fff8e7 pure highlight / hit flash
+const TIDE: i64 = 15;    // #4b9bc9 mystic shield & magnet aura
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- game modes & game-over causes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+
+const OVER_NONE: i64 = 0;
+const OVER_OBSTACLE: i64 = 1;
+const OVER_GAP: i64 = 2;
+const OVER_TURN: i64 = 3;
+const OVER_SENTINEL: i64 = 4;
+
+// ---- temple zones (by distance in meters) ----
+const Z_RUINS: i64 = 0;    // 0..299m   Outer Ruins
+const Z_CRYPT: i64 = 1;    // 300..649m Torch Crypt
+const Z_MAGMA: i64 = 2;    // 650..1049m Magma Bridge
+const Z_VAULT: i64 = 3;    // 1050m+    Obsidian Vault
+
+// ---- save slots ----
+const SAV_BEST_M: i64 = 0;
+const SAV_BEST_SCORE: i64 = 1;
+const SAV_TOTAL_GEMS: i64 = 2;
+
+// ---- HUD sprite slots ----
+const S_HUD_GEM: i64 = 0;
+const S_HUD_SHIELD: i64 = 1;
+const S_HUD_MAGNET: i64 = 2;
+
+// ---- fixed-point & 3D perspective constants ----
+const FP: i64 = 256;
+const FOCAL: i64 = 96;        // perspective focal length
+const Z_CAM: i64 = 36;        // camera offset behind player plane (z=0)
+const Z_FAR: i64 = 240;       // horizon clipping distance (world units)
+const ROAD_HW: i64 = 20;      // causeway half-width in world units
+const LANE_W: i64 = 13;       // lane center offset (-13, 0, +13)
+const PILLAR_X: i64 = 28;     // flanking pillar world X
+const PILLAR_H: i64 = 44;     // temple pillar & ceiling height
+const PILLAR_STEP: i64 = 44;  // Z spacing between temple pillars
+
+// ---- obstacle & pickup kinds ----
+const OBS_NONE: i64 = 0;
+const OBS_GAP: i64 = 1;       // crumbling lava trench across causeway (jump)
+const OBS_LOW: i64 = 2;       // low trip-fire bar / fallen stone (jump)
+const OBS_HIGH: i64 = 3;      // low hanging flame lintel beam (slide under)
+const OBS_PILLAR: i64 = 4;    // tall solid obsidian obelisk (dodge lane)
+const OBS_SNAG: i64 = 5;      // cracked root/ember snag (stumble hazard)
+
+const PK_NONE: i64 = 0;
+const PK_GEM: i64 = 1;        // 3D ember-gem / coin
+const PK_SHIELD: i64 = 2;     // Aegis shield relic
+const PK_MAGNET: i64 = 3;     // Vortex gem-magnet relic
+
+// ---- turn junction kinds ----
+const TURN_NONE: i64 = 0;
+const TURN_LEFT: i64 = 1;     // sharp left wing
+const TURN_RIGHT: i64 = 2;    // sharp right wing
+const TURN_BOTH: i64 = 3;     // T-junction (left or right)
+
+// ---- pool sizes ----
+const MAX_OBS: i64 = 12;
+const MAX_PK: i64 = 24;
+const MAX_PT: i64 = 28;
+
+// ---- structs ----
+// lane_mask bitfield: bit0 = left (-1), bit1 = center (0), bit2 = right (+1)
+struct Obs {
+    kind: i64;
+    z: i64;        // fixed-point Z * FP (player at z=0)
+    len: i64;      // length along Z (world units, used for gaps)
+    mask: i64;     // occupied lanes bitmask (1..7)
+    hit: i64;      // 1 if already triggered
+}
+
+struct Pickup {
+    kind: i64;
+    lane: i64;     // -1, 0, +1 (or FP x offset during magnet pull)
+    wx: i64;       // world X * FP (tracks magnet pull smoothly)
+    wy: i64;       // world Y * FP (height above floor for jump arcs)
+    z: i64;        // world Z * FP
+}
+
+struct Part {
+    x: i64;        // screen X * FP
+    y: i64;        // screen Y * FP
+    vx: i64;
+    vy: i64;
+    life: i64;
+    col: i64;
+}
+
+// ---- sine table (32 steps = full circle, amplitude 100) ----
+const SIN32: i64[32] = [
+      0,  20,  38,  56,  71,  83,  92,  98,
+    100,  98,  92,  83,  71,  56,  38,  20,
+      0, -20, -38, -56, -71, -83, -92, -98,
+   -100, -98, -92, -83, -71, -56, -38, -20
+];
+
+fn sin32(idx: i64) -> i64 {
+    let mut k: i64 = idx % 32;
+    if (k < 0) { k += 32; }
+    return SIN32[k];
+}
+
+fn abs_i64(v: i64) -> i64 {
+    return (v < 0) ? -v : v;
+}
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+// ---- core game state ----
+global g_mode: i64 = 0;
+global g_over_why: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+// ---- runner & physics state ----
+global g_lane: i64 = 0;        // target lane: -1, 0, +1
+global g_px: i64 = 0;          // smooth runner world X * FP
+global g_py: i64 = 0;          // runner height above causeway * FP (0 = grounded)
+global g_vy: i64 = 0;          // vertical velocity * FP / frame
+global g_slide_t: i64 = 0;     // slide frames remaining
+global g_jump_buf: i64 = 0;    // buffered jump input frames
+global g_slide_buf: i64 = 0;   // buffered slide input frames
+global g_stumble_t: i64 = 0;   // stumble wobble frames
+global g_invuln_t: i64 = 0;    // brief post-shield-save invulnerability frames
+global g_lean: i64 = 0;        // visual banking lean * FP
+
+// ---- speed, distance & progression ----
+global g_speed: i64 = 480;     // forward world Z speed (FP units / frame)
+global g_boost_t: i64 = 0;     // post-turn burst speed frames
+global g_scroll: i64 = 0;      // total forward world scroll (FP)
+global g_dist_m: i64 = 0;      // distance in meters
+global g_zone: i64 = 0;        // current zone 0..3
+global g_zone_banner_t: i64 = 0;
+global g_score: i64 = 0;
+global g_gems: i64 = 0;
+global g_combo: i64 = 0;       // consecutive gem pickup chain
+global g_combo_t: i64 = 0;     // combo decay timer
+global g_turns_taken: i64 = 0;
+
+// ---- relics & chasing sentinel ----
+global g_shield: bool = false;
+global g_magnet_t: i64 = 0;
+global g_threat: i64 = 0;      // 0..100 chasing sentinel proximity
+global g_threat_flash: i64 = 0;
+
+// ---- active temple turn junction state ----
+global g_turn_kind: i64 = 0;   // TURN_NONE / LEFT / RIGHT / BOTH
+global g_turn_z: i64 = 0;      // junction depth * FP
+global g_turn_dir: i64 = 0;    // direction of active banking (-1 left, +1 right)
+global g_turn_bank: i64 = 0;   // banking animation timer (0..18)
+global g_turn_cue: i64 = 0;    // 1 once turn warning beep fired
+global g_next_turn_z: i64 = 0; // scroll distance to next junction
+
+// ---- camera & juice ----
+global g_vp_x: i64 = 80;
+global g_vp_y: i64 = 54;
+global g_cam_y: i64 = 26;
+global g_bend: i64 = 0;        // subtle corridor curve (-140..+140)
+global g_bend_target: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash_t: i64 = 0;
+global g_flash_col: i64 = 14;
+global g_pop_t: i64 = 0;
+global g_pop_kind: i64 = 0;    // 1=turn, 2=shield, 3=magnet, 4=save, 5=stumble, 6=zone
+global g_pop_val: i64 = 0;
+
+// ---- persistent records ----
+global g_best_m: i64 = 0;
+global g_best_score: i64 = 0;
+global g_total_gems: i64 = 0;
+global g_new_best: bool = false;
+
+// ---- spawner cursors ----
+global g_next_wave_z: i64 = 0;
+global g_wave_cnt: i64 = 0;
+global g_pt_i: i64 = 0;
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_music_tier: i64 = -1;
+
+// ---- entity pools ----
+global obs: Obs[12] = [
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 },
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 },
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 },
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 },
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 },
+    Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }, Obs { kind: 0, z: 0, len: 0, mask: 0, hit: 0 }
+];
+
+global pk: Pickup[24] = [
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 },
+    Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }, Pickup { kind: 0, lane: 0, wx: 0, wy: 0, z: 0 }
+];
+
+global pt: Part[28] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];

@@ -1,5 +1,5 @@
 // RIDGE RUN - deterministic fixed-point trig, rolling alpine hill heightfield,
-// procedural fuel / coin / power-up spawning, and magnet pickup collection.
+// procedural fuel / coin / power-up spawning, and magnet + gyro coin collection.
 
 // Quarter-wave sine table: round(1024 * sin(k * pi / 128)) for k = 0..64.
 // Pure integer lookup keeps physics 100% deterministic across all platforms.
@@ -75,16 +75,14 @@ fn terrain_y(wx: i64) -> i64 {
     }
 
     // Progressive alpine difficulty ramp (0..1024 over ~475m = 3800 px).
-    // Gentle early rollers let stock Lv1 build speed, then steeper faces arrive
-    // around 75m..200m+ where momentum and Engine/Tires upgrades really pay off.
     let d_px: i64 = wx / FP;
     let diff: i64 = clamp_i64((d_px * 1024) / 3800, 0, 1024);
 
     // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
-    let ph1: i64 = (wx * 5) / 1024;          // ~205 px primary rolling hills
-    let ph2: i64 = (wx * 9) / 1024 + 170;    // ~114 px steeper crests & kickers
-    let ph3: i64 = (wx * 2) / 1024 + 380;    // ~512 px broad mountain climbs
-    let ph4: i64 = (wx * 14) / 1024 + 90;    // ~73 px alpine moguls
+    let ph1: i64 = (wx * 5) / 1024;
+    let ph2: i64 = (wx * 9) / 1024 + 170;
+    let ph3: i64 = (wx * 2) / 1024 + 380;
+    let ph4: i64 = (wx * 14) / 1024 + 90;
 
     let a1: i64 = 11 + (diff * 19) / 1024;
     let a2: i64 = 5 + (diff * 11) / 1024;
@@ -154,8 +152,8 @@ fn clear_pickups() {
         pk[i].kind = PK_NONE;
     }
     g_next_fuel_x = 350 * FP;
-    g_next_coin_x = 90 * FP;
-    g_next_pwr_x = 430 * FP;
+    g_next_coin_x = 110 * FP;
+    g_next_pwr_x = 460 * FP;
     g_pwr_seq = 0;
 }
 
@@ -181,8 +179,7 @@ fn add_pickup(kind: i64, x: i64, y: i64) {
 fn spawn_ahead() {
     let horizon: i64 = g_camx + 210 * FP;
 
-    // Fuel canisters: reachable early (~52..60m), widening progressively with distance
-    // so missing cans or bogging down genuinely risks running dry without Fuel upgrades.
+    // Fuel canisters: reachable early (~52..60m), widening progressively with distance.
     while (g_next_fuel_x < horizon) {
         let fx: i64 = g_next_fuel_x;
         let fy: i64 = terrain_y(fx) - 8 * FP;
@@ -206,12 +203,14 @@ fn spawn_ahead() {
             g_pwr_seq += 1;
             add_pickup(pkind, px, terrain_y(px) - 11 * FP);
         }
-        g_next_pwr_x += (480 + rnd(150)) * FP;
+        g_next_pwr_x += (500 + rnd(160)) * FP;
     }
 
-    // Coin arcs of 4 coins hugging hilltops and slopes.
+    // Coin arcs: sparser early (3 coins) and richer past 200m / 500m / 1000m
+    // so pushing deeper into the alpine ridges pays noticeably better!
     while (g_next_coin_x < horizon) {
         let cx0: i64 = g_next_coin_x;
+        let dm: i64 = cx0 / (PX_PER_M * FP);
         let mut near_special: bool = false;
         for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
             let k: i64 = pk[i].kind;
@@ -220,30 +219,46 @@ fn spawn_ahead() {
             }
         }
         if (!near_special) {
+            let arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
             let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
-            for (let mut k: i64 = 0; k < 4; k += 1) {
+            for (let mut k: i64 = 0; k < arc_n; k += 1) {
                 let xk: i64 = cx0 + k * 14 * FP;
-                let lift: i64 = (k == 1 || k == 2) ? arc_lift : 9 * FP;
+                let mid_arc: bool = (k > 0) && (k < arc_n - 1);
+                let lift: i64 = mid_arc ? arc_lift : 9 * FP;
                 add_pickup(PK_COIN, xk, terrain_y(xk) - lift);
             }
         }
-        g_next_coin_x += (115 + rnd(55)) * FP;
+        let base_gap: i64 = (dm < 200) ? 148 : ((dm < 500) ? 132 : ((dm < 1000) ? 116 : 108));
+        let rand_gap: i64 = (dm < 200) ? 62 : 50;
+        g_next_coin_x += (base_gap + rnd(rand_gap)) * FP;
     }
 }
 
-// Collect fuel cans, coins, and power-ups; pull nearby coins when Magnet is active.
+// Collect fuel cans, coins, and power-ups; pull coins with Magnet or Stunt Gyro.
 fn check_pickups() {
+    let gyro_r: i64 = cur_gyro_pull();
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
         let k: i64 = pk[i].kind;
         if (k == PK_NONE) { continue; }
 
-        // Active Magnet pulls coins within 52px straight into the buggy!
-        if (k == PK_COIN && g_mag_t > 0) {
-            let mdx: i64 = g_cx - pk[i].x;
-            let mdy: i64 = g_cy - pk[i].y;
-            if (abs_i64(mdx) < 52 * FP && abs_i64(mdy) < 44 * FP) {
-                pk[i].x += clamp_i64(mdx / 4, -5 * FP, 5 * FP);
-                pk[i].y += clamp_i64(mdy / 4, -5 * FP, 5 * FP);
+        if (k == PK_COIN) {
+            if (g_mag_t > 0) {
+                let rad: i64 = (54 + gyro_r / 2) * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < rad && abs_i64(mdy) < rad) {
+                    pk[i].x += clamp_i64(mdx / 4, -5 * FP, 5 * FP);
+                    pk[i].y += clamp_i64(mdy / 4, -5 * FP, 5 * FP);
+                }
+            } else if (gyro_r > 0) {
+                // Passive magnetic pull from Stunt Gyro upgrade
+                let prad: i64 = gyro_r * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < prad && abs_i64(mdy) < prad) {
+                    pk[i].x += clamp_i64(mdx / 6, -3 * FP, 3 * FP);
+                    pk[i].y += clamp_i64(mdy / 6, -3 * FP, 3 * FP);
+                }
             }
         }
 
@@ -261,7 +276,7 @@ fn check_pickups() {
             let py: i64 = pk[i].y;
             pk[i].kind = PK_NONE;
             if (k == PK_FUEL) {
-                g_fuel = cur_fuel_cap();
+                if (g_fuel < cur_fuel_cap()) { g_fuel = cur_fuel_cap(); }
                 g_stall_frames = 0;
                 g_dry_frames = 0;
                 g_score += 50;

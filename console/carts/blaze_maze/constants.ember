@@ -1,0 +1,155 @@
+// ============================================================================
+// constants.ember - Palette, layout, sprite IDs, tuning & structs for BLAZE MAZE
+// ============================================================================
+
+// ---- Fixed 16-color Ember Pocket palette ----
+const VOID: i64   = 0;   // #0b0e14 deep black-blue
+const NIGHT: i64  = 1;   // #151b27 obsidian navy
+const DUSK: i64   = 2;   // #212a3a dark basalt
+const SLATE: i64  = 3;   // #323e53 deep water slate
+const STEEL: i64  = 4;   // #4b5a70 ocean steel
+const FOG: i64    = 5;   // #71819a seafoam gray-blue
+const MIST: i64   = 6;   // #a5b2c4 pale mist blue
+const FROST: i64  = 7;   // #dde5ee ice white-blue
+const CINDER: i64 = 8;   // #3e1316 deep volcanic maroon
+const EMBER: i64  = 9;   // #8e1d19 crimson ember
+const FLAME: i64  = 10;  // #d4401c fiery orange-red
+const BLAZE: i64  = 11;  // #f47b1b vivid blaze orange
+const AMBER: i64  = 12;  // #ffb53d golden amber
+const GLOW: i64   = 13;  // #ffe38b luminous yellow
+const SPARK: i64  = 14;  // #fff8e7 white-hot spark
+const TIDE: i64   = 15;  // #4b9bc9 vibrant ocean cyan
+
+// ---- Input buttons ----
+const BTN_LEFT: i64   = 0;
+const BTN_RIGHT: i64  = 1;
+const BTN_UP: i64     = 2;
+const BTN_DOWN: i64   = 3;
+const BTN_A: i64      = 4;
+const BTN_B: i64      = 5;
+const BTN_START: i64  = 6;
+const BTN_SELECT: i64 = 7;
+
+// ---- Directions (0=R, 1=D, 2=L, 3=U) ----
+const DIR_NONE: i64  = -1;
+const DIR_RIGHT: i64 = 0;
+const DIR_DOWN: i64  = 1;
+const DIR_LEFT: i64  = 2;
+const DIR_UP: i64    = 3;
+
+const DX: i64[4] = [1, 0, -1, 0];
+const DY: i64[4] = [0, 1, 0, -1];
+const OPP_DIR: i64[4] = [2, 3, 0, 1];
+
+// ---- Screen & Maze geometry (19x16 tiles of 8x8 px = 152x128) ----
+const HUD_H: i64    = 12;
+const MAZE_X: i64   = 4;
+const MAZE_Y: i64   = 14;
+const MAZE_W: i64   = 19;
+const MAZE_H: i64   = 16;
+const MAZE_N: i64   = 304;
+const TILE_PX: i64  = 8;
+const FP: i64       = 256;
+const TILE_FP: i64  = 2048;   // TILE_PX * FP
+const WRAP_W_FP: i64 = 38912; // MAZE_W * TILE_FP
+
+// ---- Tile types ----
+const T_EMPTY: i64  = 0;
+const T_WALL: i64   = 1;
+const T_COAL: i64   = 2;
+const T_ORB: i64    = 3;
+const T_GATE: i64   = 4;
+const T_FOUNT: i64  = 5;
+
+// ---- Game modes ----
+const M_TITLE: i64 = 0;
+const M_READY: i64 = 1;
+const M_PLAY: i64  = 2;
+const M_DIE: i64   = 3;
+const M_CLEAR: i64 = 4;
+const M_OVER: i64  = 5;
+
+// ---- Ghost modes ----
+const GM_PEN: i64     = 0;
+const GM_EXIT: i64    = 1;
+const GM_SCATTER: i64 = 2;
+const GM_CHASE: i64   = 3;
+const GM_FRIGHT: i64  = 4;
+const GM_EATEN: i64   = 5;
+
+// ---- Ghost IDs ----
+const G_TIDAL: i64 = 0;  // Deep Blue direct chaser
+const G_MIST: i64  = 1;  // Cyan ambusher (4 tiles ahead)
+const G_SURGE: i64 = 2;  // Teal/Seafoam vector flanker
+const G_DRIP: i64  = 3;  // Ice/White-Blue shy patroller
+
+// ---- Key maze coordinates ----
+const PLR_SPAWN_TX: i64   = 9;
+const PLR_SPAWN_TY: i64   = 11;
+const GATE_TX: i64        = 9;
+const GATE_TY: i64        = 6;
+const PEN_EXIT_TX: i64    = 9;
+const PEN_EXIT_TY: i64    = 5;
+const PEN_MID_TX: i64     = 9;
+const PEN_MID_TY: i64     = 7;
+const BONUS_TX: i64       = 9;
+const BONUS_TY: i64       = 9;
+
+// ---- Tuning constants ----
+const BASE_PLR_SPD: i64   = 264;  // ~1.03 px/tick
+const BASE_GHOST_SPD: i64 = 236;  // ~0.92 px/tick
+const FRIGHT_SPD: i64     = 148;  // ~0.58 px/tick
+const EATEN_SPD: i64      = 512;  // 2.00 px/tick rushing back to fountain
+const CORNER_TOL: i64     = 768;  // 3 px generous arcade corner-snap tolerance
+const EXTRA_LIFE_PTS: i64 = 10000;
+const MAX_LIVES: i64      = 5;
+const MAX_PARTS: i64      = 24;
+const MAX_POPUPS: i64     = 6;
+
+// ---- Save slots ----
+const SAVE_HI_SCORE: i64   = 0;
+const SAVE_BEST_STAGE: i64 = 1;
+
+// ---- Sprite slots (0..59) ----
+const S_PLR_R0: i64   = 0;
+const S_PLR_R1: i64   = 1;
+const S_PLR_R2: i64   = 2;
+const S_PLR_U0: i64   = 3;
+const S_PLR_U1: i64   = 4;
+const S_PLR_D0: i64   = 5;
+const S_PLR_D1: i64   = 6;
+const S_PLR_SUN0: i64 = 7;
+const S_PLR_SUN1: i64 = 8;
+const S_PLR_DIE0: i64 = 9;
+const S_PLR_DIE1: i64 = 10;
+const S_PLR_DIE2: i64 = 11;
+
+const S_G0_A: i64     = 12; // TIDAL
+const S_G0_B: i64     = 13;
+const S_G1_A: i64     = 14; // MIST
+const S_G1_B: i64     = 15;
+const S_G2_A: i64     = 16; // SURGE
+const S_G2_B: i64     = 17;
+const S_G3_A: i64     = 18; // DRIP
+const S_G3_B: i64     = 19;
+const S_GFR_A: i64    = 20; // Frightened Boiling Droplet
+const S_GFR_B: i64    = 21;
+const S_GMIST_A: i64  = 22; // Evaporated Mist Core
+const S_GMIST_B: i64  = 23;
+
+const S_ORB_A: i64    = 24;
+const S_ORB_B: i64    = 25;
+const S_PEPPER: i64   = 26;
+const S_FEATHER: i64  = 27;
+const S_FOUNT_A: i64  = 28;
+const S_FOUNT_B: i64  = 29;
+const S_GATE: i64     = 30;
+const S_LIFE: i64     = 31;
+const S_STEAM_A: i64  = 32;
+const S_STEAM_B: i64  = 33;
+const S_PORTAL: i64   = 34;
+
+// Auto-tiled volcanic stone brick walls (16 masks: 36..51) + coal sprites
+const S_WALL_BASE: i64 = 36;
+const S_COAL_A: i64    = 52;
+const S_COAL_B: i64    = 53;

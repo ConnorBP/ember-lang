@@ -1,0 +1,2501 @@
+// ============================================================================
+// STEAMWORKS - Real-Time Pixel Fluid-Simulation Puzzle Game for Ember Pocket
+// ============================================================================
+// Carve sandstone channels, operate mechanical sluice valves, place clay dams,
+// solidify molten lava into obsidian bridges, ignite floating oil boilers, and
+// harness rising steam turbines across 10 hand-crafted alchemy chambers + Lab!
+//
+//   D-PAD   Move Alchemist Cursor
+//   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
+//   B       Place Clay Plug (Sandbox: Cycle Fluid/Material Brush)
+//   SELECT  Instant Chamber Reset
+//   START   Pause / Level Select / Sandbox Menu
+// ============================================================================
+
+// --- begin import: constants.ember ---
+// ============================================================================
+// constants.ember - Palette, grid dimensions, materials, and shared state
+// ============================================================================
+
+// ---- fixed 16-color Ember Pocket palette ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- playfield geometry (52x42 @ 3x3px = 156x126 + 16px HUD + 2px frame) ----
+const GW: i64 = 52;
+const GH: i64 = 42;
+const GN: i64 = 2184;
+const CS: i64 = 3;
+const PLAY_X: i64 = 2;
+const PLAY_Y: i64 = 17;
+const HUD_H: i64 = 16;
+
+// ---- cell material IDs (low 4 bits; bit 4 = step parity tag) ----
+// Static cells < 10 (never tagged); dynamic fluids/gases >= 10.
+const M_EMPTY: i64 = 0;
+const M_STONE: i64 = 1;
+const M_DIRT: i64 = 2;
+const M_CLAY: i64 = 3;
+const M_OBSIDIAN: i64 = 4;
+const M_GATE_A: i64 = 5;
+const M_GATE_B: i64 = 6;
+const M_WATER: i64 = 10;
+const M_LAVA: i64 = 11;
+const M_OIL: i64 = 12;
+const M_STEAM: i64 = 13;
+const M_FIRE: i64 = 14;
+
+// ---- game modes ----
+const MODE_TITLE: i64 = 0;
+const MODE_SELECT: i64 = 1;
+const MODE_PLAY: i64 = 2;
+const MODE_WIN: i64 = 3;
+const MODE_SANDBOX: i64 = 4;
+const MODE_ALL_DONE: i64 = 5;
+
+// ---- goal types ----
+const GOAL_NONE: i64 = 0;
+const GOAL_WATER: i64 = 1;
+const GOAL_STEAM: i64 = 2;
+const GOAL_LAVA: i64 = 3;
+
+// ---- capacities & save layout ----
+const NUM_LEVELS: i64 = 10;
+const MAX_SPOUTS: i64 = 4;
+const MAX_GATES: i64 = 4;
+const MAX_GOALS: i64 = 3;
+const MAX_PARTS: i64 = 16;
+const SAVE_MAGIC: i64 = 1398036273;
+
+// ---- HUD & overlay sprite slots ----
+const S_STAR_ON: i64 = 0;
+const S_STAR_OFF: i64 = 1;
+const S_HUD_DROP: i64 = 2;
+
+// ---- palette lookup tables for cell materials (base + top 1px bevel/glint) ----
+global g_pal: u8[16] = [
+    0, 4, 8, 12, 2, 15, 12, 0,
+    0, 0, 15, 10, 8, 6, 11, 14
+];
+global g_hi: u8[16] = [
+    0, 5, 9, 13, 3, 7, 13, 0,
+    0, 0, 7, 11, 12, 7, 13, 14
+];
+
+// ---- cellular automata grid (2184 bytes = 52 * 42) ----
+global g_grid: u8[2184] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- active row flags (for fast sleep/wake simulation) ----
+global g_row_l: u8[42] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+global g_row_g: u8[42] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- spouts (pipes emitting fluid) ----
+global g_spout_n: i64 = 0;
+global sp_x: i64[4] = [0, 0, 0, 0];
+global sp_y: i64[4] = [0, 0, 0, 0];
+global sp_mat: i64[4] = [0, 0, 0, 0];
+global sp_rate: i64[4] = [4, 4, 4, 4];
+global sp_rem: i64[4] = [0, 0, 0, 0];    // 0 = infinite, >0 = remaining drops
+
+// ---- mechanical sluice gates ----
+global g_gate_n: i64 = 0;
+global gt_x: i64[4] = [0, 0, 0, 0];
+global gt_y: i64[4] = [0, 0, 0, 0];
+global gt_w: i64[4] = [0, 0, 0, 0];
+global gt_h: i64[4] = [0, 0, 0, 0];
+global gt_mat: i64[4] = [5, 5, 5, 5];    // M_GATE_A or M_GATE_B
+global gt_open: i64[4] = [0, 0, 0, 0];   // 0 = closed, 1 = open
+
+// ---- puzzle goal zones (Water Basin, Steam Turbine, Lava Crucible) ----
+global g_goal_n: i64 = 0;
+global gl_kind: i64[3] = [0, 0, 0];
+global gl_x: i64[3] = [0, 0, 0];
+global gl_y: i64[3] = [0, 0, 0];
+global gl_w: i64[3] = [0, 0, 0];
+global gl_h: i64[3] = [0, 0, 0];
+global gl_cur: i64[3] = [0, 0, 0];
+global gl_tgt: i64[3] = [1, 1, 1];
+global gl_pct: i64[3] = [0, 0, 0];
+global gl_mile: i64[3] = [0, 0, 0];      // milestone 0..4 for meter tick SFX
+global gl_spin: i64[3] = [0, 0, 0];      // turbine blade rotation angle
+global gl_vel: i64[3] = [0, 0, 0];       // turbine spin speed
+
+// ---- lightweight spark/splash particles ----
+global pt_x: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_y: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vx: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vy: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_life: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_col: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_pt_idx: i64 = 0;
+
+// ---- core game & UI state ----
+global g_mode: i64 = 0;
+global g_tick: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_lv: i64 = 0;
+global g_lv_t: i64 = 0;
+global g_unlocked: i64 = 1;
+global g_stars: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_last_stars: i64 = 0;
+global g_clay: i64 = 0;
+global g_clay_max: i64 = 0;
+global g_clay_used: i64 = 0;
+global g_paused: bool = false;
+global g_pause_sel: i64 = 0;
+global g_title_sel: i64 = 0;
+global g_sel_lv: i64 = 0;
+global g_sb_brush: i64 = 0;              // 0=WATER 1=LAVA 2=OIL 3=STEAM 4=DIRT 5=STONE 6=ERASE
+global g_toast_t: i64 = 0;
+global g_toast_kind: i64 = 0;            // 0=level banner 1=valve 2=reset 3=no clay 4=sandbox brush
+
+// ---- tactile cursor (grid coordinates, fixed-point x4 for smooth hold) ----
+global g_cx: i64 = 26;
+global g_cy: i64 = 20;
+global g_move_cd: i64 = 0;
+global g_hover_gate: i64 = -1;
+global g_reactions: i64 = 0;             // reaction counter this tick (for SFX)
+global g_sim_steps: i64 = 0;             // active non-interior cells stepped this tick
+
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn iabs(v: i64) -> i64 {
+    return v < 0 ? -v : v;
+}
+// --- end import: constants.ember ---
+// --- begin import: audio.ember ---
+// ============================================================================
+// audio.ember - Clockwork-alchemy music (with vary) and tactile SFX
+// ============================================================================
+
+global g_sfx_seq: i64 = -1;
+global g_sfx_t: i64 = 0;
+global g_cd_dig: i64 = 0;
+global g_cd_clay: i64 = 0;
+global g_cd_sizzle: i64 = 0;
+global g_cd_turb: i64 = 0;
+global g_cd_fire: i64 = 0;
+
+// Frequency sequence table (Hz), -1 terminates:
+//   0: puzzle solved chime    7: all puzzles complete fanfare    16: milestone blip
+const SW_SEQ: i64[20] = [
+    523, 659, 784, 1046, 1318, -1, 0,
+    440, 554, 659, 880, 1108, 1318, 1760, -1, 0,
+    660, 880, -1, 0
+];
+
+fn sfx_play_seq(start: i64) {
+    g_sfx_seq = start;
+    g_sfx_t = 0;
+    music_duck(300);
+}
+
+fn sfx_tick() {
+    if (g_cd_dig > 0) { g_cd_dig -= 1; }
+    if (g_cd_clay > 0) { g_cd_clay -= 1; }
+    if (g_cd_sizzle > 0) { g_cd_sizzle -= 1; }
+    if (g_cd_turb > 0) { g_cd_turb -= 1; }
+    if (g_cd_fire > 0) { g_cd_fire -= 1; }
+
+    if (g_sfx_seq < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = SW_SEQ[g_sfx_seq];
+    if (hz < 0) { g_sfx_seq = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 80);
+    g_sfx_seq += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_cursor() {
+    voice(1, 5);
+    tone(620, 740, 24);
+}
+
+fn sfx_confirm() {
+    voice(1, 7);
+    tone(523, 784, 65);
+}
+
+fn sfx_dig() {
+    if (g_cd_dig > 0) { return; }
+    g_cd_dig = 4;
+    voice(4, 6);
+    tone(290 + rnd(90), 115, 28);
+}
+
+fn sfx_clay() {
+    if (g_cd_clay > 0) { return; }
+    g_cd_clay = 5;
+    voice(2, 8);
+    tone(185, 110, 38);
+}
+
+fn sfx_no_clay() {
+    if (g_cd_clay > 0) { return; }
+    g_cd_clay = 12;
+    voice(0, 5);
+    tone(140, 100, 50);
+}
+
+fn sfx_valve(opened: bool) {
+    voice(0, 8);
+    if (opened) {
+        tone(260, 540, 60);
+    } else {
+        tone(480, 210, 60);
+    }
+}
+
+fn sfx_sizzle() {
+    if (g_cd_sizzle > 0) { return; }
+    g_cd_sizzle = 9;
+    voice(4, 5);
+    tone(2600 + rnd(800), 880, 48);
+}
+
+fn sfx_ignite() {
+    if (g_cd_fire > 0) { return; }
+    g_cd_fire = 10;
+    voice(4, 7);
+    tone(720, 220, 68);
+}
+
+fn sfx_turbine(spin_vel: i64) {
+    if (g_cd_turb > 0) { return; }
+    g_cd_turb = 14;
+    let base: i64 = 200 + iclamp(spin_vel * 8, 0, 260);
+    voice(2, 5);
+    tone(base, base + 55, 52);
+}
+
+fn sfx_meter(mile: i64) {
+    let hz: i64 = 440 + mile * 110;
+    voice(1, 7);
+    tone(hz, hz + 80, 55);
+}
+
+fn sfx_reset() {
+    voice(1, 6);
+    tone(520, 260, 85);
+}
+
+fn sfx_win() {
+    sfx_play_seq(0);
+}
+
+fn sfx_all_done() {
+    music_stop();
+    sfx_play_seq(7);
+}
+
+// @tune title begin  gen=1 mood=wistful seed=11 rolls=0.0.0.0.0
+// Clockwork-alchemy title theme (E dorian, 100 bpm, triangle lead) with gentle procedural variation.
+fn tune_title() {
+    music(r"""tune title tps 9 key E mode dorian lead triangle 7
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.2...----|4...6.7.9...7.6.|5...7.6.4...----|6...4.3.2...0.2.|4...2.0.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...t...----|r.......o...f.--|r.......f...t.--|r.....t.f...o.--|r...f...r...----
+arp    --------3...----|3...----3...----|----4...----3...|--------3...----|4...----3...----|----3...----2...|3...----3...----|4...------------
+drums  1.......4.......|1.......4...2...|1...4...1...4...|1.......4...2.4.|1...4...1...4...|1.......4...2...|1...4...1...4.2.|1.......4...2...
+chords 03540620
+vary lead every 4 for 2 mode ornament seed 5101
+vary arp every 4 for 2 mode drift seed 5113
+vary bass every 8 for 4 mode drift seed 5129
+    """);
+}
+// @tune title end
+
+// @tune workshop begin  gen=1 mood=upbeat seed=22 rolls=0.0.0.0.0
+// Clever clockwork puzzle workshop groove (D dorian, 112 bpm, pulse lead) with motif/ornament/fill variation.
+fn tune_workshop() {
+    music(r"""tune workshop tps 8 key D mode dorian lead pulse 6
+lead   0.2.4.--6.4.2.--|3.4.6.--4.3.1.--|2.4.7.--6.4.2.4.|5...4.3.2...----|7.6.4.--6.7.9.--|8.7.5.--4.5.7.--|6.4.3.--2.4.6.4.|2.3.4.2.0...----
+bass   r...--r.f...o.--|r...--r.t...f.--|r...--r.f...o.f.|r...f...t...r.--|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...t.--|r...f...r.t.r.--
+arp    3...----3...----|3...----2...----|3...----4...----|----3...----3...|3...----4...----|3...----3...----|4...----3...----|3...----2...----
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.4.2.62|5...4.2.1.4.4.2.|5...4.2.1.1.4.2.|5.4.4.2.1.4.4.2.|5.4.2.4.1.2.624.
+chords 03640524
+vary arp every 4 for 2 mode ornament seed 6203
+vary lead every 8 for 2 mode motif seed 6217
+vary drums every 4 for 1 mode fill seed 6229
+vary bass every 8 for 2 mode drift seed 6247
+    """);
+}
+// @tune workshop end
+
+// @tune sandbox begin  gen=1 mood=upbeat seed=33 rolls=0.0.0.0.0
+// Playful bubbling alchemist sandbox theme (G mixolydian, 112 bpm, square lead) with lively variation.
+fn tune_sandbox() {
+    music(r"""tune sandbox tps 8 key G mode mixolydian lead square 6
+lead   0.4.2.4.7.--6.4.|5.4.2.0.2...----|4.6.7.9.7.--6.4.|5.7.6.4.4...----|9.7.6.7.4.--2.4.|5.6.4.2.0...----|2.4.6.7.6.4.2.4.|4...2.0.0...----
+bass   r...o...f...r.--|r...t...f...o.--|r...o...f...t.--|r...f...t...r.--|r...o...f...o.--|r...t...f...r.--|r...f...o...t.--|r...o...f...r.--
+arp    4...----3...----|----3...4...----|4...----4...----|3...----3...----|4...----3...----|3...----4...----|4...----3...----|----4...--------
+drums  5...2.4.1.4.2.4.|5...2.4.1...2.4.|5.4.2.4.1.4.2.4.|5...2.4.1.2.6.4.|5.4.2.4.1.4.2.4.|5...2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.624.
+chords 04560340
+vary lead every 4 for 2 mode motif seed 7307
+vary arp every 4 for 2 mode ornament seed 7321
+vary drums every 4 for 2 mode fill seed 7333
+    """);
+}
+// @tune sandbox end
+// --- end import: audio.ember ---
+// --- begin import: sim.ember ---
+// ============================================================================
+// sim.ember - Real-time cellular automata fluid physics, tools, gates & goals
+// ============================================================================
+
+fn emit_pt(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_idx;
+    g_pt_idx = (i + 1) & 15;
+    pt_x[i] = px * 16;
+    pt_y[i] = py * 16;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn spawn_cell_sparks(idx: i64, col1: i64, col2: i64) {
+    let gx: i64 = idx % GW;
+    let gy: i64 = idx / GW;
+    let px: i64 = PLAY_X + gx * CS + 1;
+    let py: i64 = PLAY_Y + gy * CS + 1;
+    emit_pt(px, py, rnd(25) - 12, -10 - rnd(16), 10 + rnd(8), col1);
+    emit_pt(px, py, rnd(25) - 12, -6 - rnd(14), 8 + rnd(8), col2);
+}
+
+fn wake_liq(rl: u8[], y: i64) {
+    let y0: i64 = y > 1 ? (y - 1) : 1;
+    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
+    for (let mut r: i64 = y0; r <= y1; r += 1) { rl[r] = 1; }
+}
+
+fn wake_gas(rg: u8[], y: i64) {
+    let y0: i64 = y > 1 ? (y - 1) : 1;
+    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
+    for (let mut r: i64 = y0; r <= y1; r += 1) { rg[r] = 1; }
+}
+
+fn wake_rows(rl: u8[], rg: u8[], y: i64) {
+    wake_liq(rl, y);
+    wake_gas(rg, y);
+}
+
+fn clear_wake_rows(rl: u8[], rg: u8[]) {
+    for (let mut r: i64 = 0; r < GH; r += 1) {
+        rl[r] = 0;
+        rg[r] = 0;
+    }
+}
+
+// Convert Water at w_idx + Lava at l_idx -> Obsidian at l_idx + Steam burst!
+fn react_water_lava(g: u8[], rl: u8[], rg: u8[], w_idx: i64, l_idx: i64, tag: i64) {
+    g[l_idx] = M_OBSIDIAN as u8;
+    g[w_idx] = (M_STEAM | tag) as u8;
+    let up_w: i64 = w_idx - GW;
+    if (up_w > GW && (g[up_w] as i64) == 0) {
+        g[up_w] = (M_STEAM | tag) as u8;
+    } else {
+        let up_l: i64 = l_idx - GW;
+        if (up_l > GW && (g[up_l] as i64) == 0) {
+            g[up_l] = (M_STEAM | tag) as u8;
+        }
+    }
+    wake_rows(rl, rg, w_idx / GW);
+    wake_rows(rl, rg, l_idx / GW);
+    g_reactions += 1;
+    if ((g_reactions & 3) == 1) {
+        spawn_cell_sparks(w_idx, FROST, SPARK);
+    }
+}
+
+fn ignite_oil(g: u8[], rl: u8[], rg: u8[], o_idx: i64, tag: i64) {
+    g[o_idx] = (M_FIRE | tag) as u8;
+    let up: i64 = o_idx - GW;
+    if (up > GW && (g[up] as i64) == 0) {
+        g[up] = (M_FIRE | tag) as u8;
+    }
+    wake_rows(rl, rg, o_idx / GW);
+    sfx_ignite();
+    if (rnd(3) == 0) {
+        spawn_cell_sparks(o_idx, BLAZE, GLOW);
+    }
+}
+
+// Split per-material physics into small dedicated functions so Ember's per-call
+// static body charge only charges the active material's own compact rules!
+fn do_water_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
+    if (((g[b] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, b, tag); return 1; }
+    if (((g[s1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, s1, tag); return 1; }
+    if (((g[o1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, o1, tag); return 1; }
+    if (((g[idx - GW] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, idx - GW, tag); return 1; }
+    return 0;
+}
+
+fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_WATER | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    let um: i64 = (g[idx - GW] as i64) & 15;
+
+    if (g_reactions < 8 && (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA)) {
+        return do_water_react(g, rl, rg, idx, b, s1, o1, tag);
+    }
+
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if (bm == M_OIL || bm == M_STEAM) { g[b] = nv; g[idx] = (bm | tag) as u8; return 1; }
+
+    let bd1: i64 = b + dir;
+    let bd1m: i64 = (g[bd1] as i64) & 15;
+    if (bd1m == 0) { g[bd1] = nv; g[idx] = 0; return 1; }
+    if (bd1m == M_OIL) { g[bd1] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+
+    if (sm1 == 0) {
+        if ((g[s1 + dir] as i64) == 0) { g[s1 + dir] = nv; } else { g[s1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    if (sm2 == 0) {
+        if ((g[o1 - dir] as i64) == 0) { g[o1 - dir] = nv; } else { g[o1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    g[idx] = M_WATER as u8;
+    return 0;
+}
+
+fn do_lava_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
+    let bm: i64 = (g[b] as i64) & 15;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    if (g_reactions < 8) {
+        if (bm == M_WATER) { react_water_lava(g, rl, rg, b, idx, tag); return 1; }
+        if (sm1 == M_WATER) { react_water_lava(g, rl, rg, s1, idx, tag); return 1; }
+        if (sm2 == M_WATER) { react_water_lava(g, rl, rg, o1, idx, tag); return 1; }
+        if (((g[idx - GW] as i64) & 15) == M_WATER) { react_water_lava(g, rl, rg, idx - GW, idx, tag); return 1; }
+    }
+    if (bm == M_OIL) { ignite_oil(g, rl, rg, b, tag); }
+    if (sm1 == M_OIL) { ignite_oil(g, rl, rg, s1, tag); }
+    if (sm2 == M_OIL) { ignite_oil(g, rl, rg, o1, tag); }
+    return 0;
+}
+
+fn step_lava(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_LAVA | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    let um: i64 = (g[idx - GW] as i64) & 15;
+
+    if (bm == M_WATER || sm1 == M_WATER || sm2 == M_WATER || um == M_WATER ||
+        bm == M_OIL || sm1 == M_OIL || sm2 == M_OIL) {
+        if (do_lava_react(g, rl, rg, idx, b, s1, o1, tag) != 0) { return 1; }
+    }
+
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if (bm == M_STEAM) { g[b] = nv; g[idx] = (M_STEAM | tag) as u8; return 1; }
+    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+
+    if ((g_tick & 1) == 0) {
+        if (sm1 == 0) { g[s1] = nv; g[idx] = 0; return 1; }
+        if (sm2 == 0) { g[o1] = nv; g[idx] = 0; return 1; }
+    } else if (sm1 == 0 || sm2 == 0) {
+        g[idx] = M_LAVA as u8;
+        return 1;
+    }
+    g[idx] = M_LAVA as u8;
+    return 0;
+}
+
+fn step_oil(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_OIL | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[idx + dir] as i64) & 15;
+    let sm2: i64 = (g[idx - dir] as i64) & 15;
+
+    if (bm == M_LAVA || bm == M_FIRE || sm1 == M_LAVA || sm1 == M_FIRE || sm2 == M_LAVA || sm2 == M_FIRE) {
+        ignite_oil(g, rl, rg, idx, tag);
+        return 1;
+    }
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+    if ((g[idx + dir] as i64) == 0) { g[idx + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[idx - dir] as i64) == 0) { g[idx - dir] = nv; g[idx] = 0; return 1; }
+    g[idx] = M_OIL as u8;
+    return 0;
+}
+
+fn step_steam(g: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_STEAM | tag) as u8;
+    let a: i64 = idx - GW;
+    if ((g[a] as i64) == 0) { g[a] = nv; g[idx] = 0; return 1; }
+    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
+    let s1: i64 = idx + dir;
+    if ((g[s1] as i64) == 0) {
+        if ((g[s1 + dir] as i64) == 0) { g[s1 + dir] = nv; } else { g[s1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    if ((g[idx - dir] as i64) == 0) { g[idx - dir] = nv; g[idx] = 0; return 1; }
+    if (idx < GW * 3 && rnd(180) == 0) { g[idx] = 0; return 1; }
+    g[idx] = M_STEAM as u8;
+    return 0;
+}
+
+fn step_fire(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_FIRE | tag) as u8;
+    let a: i64 = idx - GW;
+    let n0: i64 = idx + GW;
+    if (((g[n0] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, n0, tag); }
+    if (((g[idx + dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx + dir, tag); }
+    if (((g[idx - dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx - dir, tag); }
+    if (((g[a] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, a, tag); }
+
+    if (((g[n0] as i64) & 15) == M_WATER) {
+        g[n0] = (M_STEAM | tag) as u8;
+        g[idx] = (M_STEAM | tag) as u8;
+        wake_rows(rl, rg, n0 / GW);
+        g_reactions += 1;
+        return 1;
+    }
+    if (((g[a] as i64) & 15) == M_WATER) {
+        g[a] = (M_STEAM | tag) as u8;
+        g[idx] = (M_STEAM | tag) as u8;
+        wake_rows(rl, rg, a / GW);
+        g_reactions += 1;
+        return 1;
+    }
+    if (rnd(16) == 0) { g[idx] = 0; return 1; }
+    if ((g[a] as i64) == 0) { g[a] = nv; g[idx] = 0; return 1; }
+    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
+    g[idx] = M_FIRE as u8;
+    return 1;
+}
+
+fn check_interior(g: u8[], idx: i64, m: i64) -> bool {
+    if (((g[idx + 1] as i64) & 15) != m) { return false; }
+    if (((g[idx - 1] as i64) & 15) != m) { return false; }
+    if (((g[idx - GW] as i64) & 15) != m) { return false; }
+    return true;
+}
+
+fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, c: i64, dir: i64, tag: i64) -> i64 {
+    let m: i64 = c & 15;
+    if (m > M_OIL) { return 0; }
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    // Ultra-fast free-fall path for waterfalls & pouring spouts
+    if (bc == 0) {
+        g[b] = (m | tag) as u8;
+        g[idx] = 0;
+        return 1;
+    }
+    if ((bc & 15) == m) {
+        if (check_interior(g, idx, m)) {
+            g[idx] = m as u8;
+            return 0;
+        }
+    }
+    g_sim_steps += 1;
+    if (m == M_WATER) { return step_water(g, rl, rg, idx, dir, tag); }
+    if (m == M_LAVA) { return step_lava(g, rl, rg, idx, dir, tag); }
+    return step_oil(g, rl, rg, idx, dir, tag);
+}
+
+fn dispatch_gas(g: u8[], rl: u8[], rg: u8[], idx: i64, c: i64, dir: i64, tag: i64) -> i64 {
+    let m: i64 = c & 15;
+    if (m == M_STEAM) {
+        let a: i64 = idx - GW;
+        if ((g[a] as i64) == 0) {
+            g[a] = (M_STEAM | tag) as u8;
+            g[idx] = 0;
+            return 1;
+        }
+        return step_steam(g, idx, dir, tag);
+    }
+    if (m == M_FIRE) { return step_fire(g, rl, rg, idx, dir, tag); }
+    return 0;
+}
+
+fn sim_row_liq(g: u8[], rl: u8[], rg: u8[], y: i64, dir: i64, tag: i64) -> i64 {
+    if (g_sim_steps >= 75) {
+        let x0: i64 = 1 + (g_tick & 1);
+        let mut idx: i64 = y * GW + x0;
+        for (let mut x: i64 = x0; x < GW - 1; x += 2) {
+            let c: i64 = g[idx] as i64;
+            if (c >= 10 && (c & 48) != tag) { dispatch_liq(g, rl, rg, idx, c, dir, tag); }
+            idx += 2;
+        }
+        return 1;
+    }
+    let mut idx: i64 = y * GW + (dir == 1 ? 1 : GW - 2);
+    let mut moved: i64 = 0;
+    for (let mut k: i64 = 1; k < GW - 1; k += 1) {
+        let c: i64 = g[idx] as i64;
+        if (c >= 10 && (c & 48) != tag) { moved |= dispatch_liq(g, rl, rg, idx, c, dir, tag); }
+        idx += dir;
+    }
+    return moved;
+}
+
+fn sim_row_gas(g: u8[], rl: u8[], rg: u8[], y: i64, dir: i64, tag: i64) -> i64 {
+    let mut idx: i64 = y * GW + (dir == 1 ? 1 : GW - 2);
+    let mut moved: i64 = 0;
+    for (let mut k: i64 = 1; k < GW - 1; k += 1) {
+        let c: i64 = g[idx] as i64;
+        if (c >= 13 && (c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, c, dir, tag); }
+        idx += dir;
+    }
+    return moved;
+}
+
+fn spouts_update(g: u8[], rl: u8[], rg: u8[]) {
+    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
+        let rem: i64 = sp_rem[i];
+        if (rem < 0) { continue; }
+        let rate: i64 = sp_rate[i];
+        if ((g_tick + i * 3) % rate != 0) { continue; }
+        let sx: i64 = sp_x[i];
+        let sy: i64 = sp_y[i];
+        let idx: i64 = sy * GW + sx;
+        if ((g[idx] as i64) == 0) {
+            g[idx] = sp_mat[i] as u8;
+            wake_rows(rl, rg, sy);
+            if (rem > 0) {
+                sp_rem[i] = rem - 1 == 0 ? -1 : (rem - 1);
+            }
+        }
+    }
+}
+
+fn goals_update(g: u8[], rl: u8[], rg: u8[]) -> bool {
+    if (g_goal_n <= 0) { return false; }
+    let mut all_ok: bool = true;
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gl_kind[i];
+        let x0: i64 = gl_x[i];
+        let y0: i64 = gl_y[i];
+        let w: i64 = gl_w[i];
+        let h: i64 = gl_h[i];
+        let tgt: i64 = gl_tgt[i];
+
+        if (kind == GOAL_STEAM) {
+            let mut absorbed: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == M_STEAM) {
+                        g[row + x] = 0;
+                        absorbed += 1;
+                    }
+                }
+            }
+            if (absorbed > 0) {
+                wake_rows(rl, rg, y0 + h);
+                gl_cur[i] = iclamp(gl_cur[i] + absorbed, 0, tgt + 12);
+                gl_vel[i] = iclamp(gl_vel[i] + absorbed * 3, 4, 24);
+                sfx_turbine(gl_vel[i]);
+            } else if (gl_vel[i] > 0 && (g_tick & 3) == 0) {
+                gl_vel[i] -= 1;
+            }
+            gl_spin[i] = (gl_spin[i] + gl_vel[i]) % 360;
+        } else if ((g_tick & 3) == (i & 3)) {
+            let want: i64 = kind == GOAL_WATER ? M_WATER : M_LAVA;
+            let mut cnt: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == want) { cnt += 1; }
+                }
+            }
+            gl_cur[i] = cnt;
+        }
+
+        let pct: i64 = iclamp((gl_cur[i] * 100) / tgt, 0, 100);
+        gl_pct[i] = pct;
+        let mile: i64 = pct / 25;
+        if (mile > gl_mile[i]) {
+            gl_mile[i] = mile;
+            if (g_mode == MODE_PLAY) { sfx_meter(mile); }
+        }
+        if (pct < 100) { all_ok = false; }
+    }
+    return all_ok;
+}
+
+fn particles_update() {
+    let pl: i64[] = pt_life[..];
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let lf: i64 = pl[i];
+        if (lf > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += 2;
+            pl[i] = lf - 1;
+        }
+    }
+}
+
+fn sim_step() {
+    g_reactions = 0;
+    g_sim_steps = 0;
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+
+    spouts_update(g, rl, rg);
+
+    let tag: i64 = ((g_tick & 1) == 0) ? 16 : 32;
+    for (let mut y: i64 = GH - 2; y >= 1; y -= 1) {
+        if ((rl[y] as i64) != 0) {
+            let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
+            let moved: i64 = sim_row_liq(g, rl, rg, y, dir, tag);
+            if (moved == 0) { rl[y] = 0; } else { wake_liq(rl, y); }
+        }
+    }
+
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        if ((rg[y] as i64) != 0) {
+            let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
+            let moved: i64 = sim_row_gas(g, rl, rg, y, dir, tag);
+            if (moved == 0) { rg[y] = 0; } else { wake_gas(rg, y); }
+        }
+    }
+
+    if (g_reactions > 0) { sfx_sizzle(); }
+    particles_update();
+}
+
+// ---- interactive player tools: Gates, Digging, Clay Plugs, Sandbox Brush ----
+fn gate_at(gx: i64, gy: i64) -> i64 {
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gx >= gt_x[i] - 1 && gx <= gt_x[i] + gt_w[i] &&
+            gy >= gt_y[i] - 1 && gy <= gt_y[i] + gt_h[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn apply_gate_cells(g: u8[], rl: u8[], rg: u8[], i: i64) {
+    let x0: i64 = gt_x[i];
+    let y0: i64 = gt_y[i];
+    let w: i64 = gt_w[i];
+    let h: i64 = gt_h[i];
+    let open: bool = gt_open[i] != 0;
+    let fill: u8 = (open ? 0 : gt_mat[i]) as u8;
+    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+        let row: i64 = y * GW;
+        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+            let cur: i64 = (g[row + x] as i64) & 15;
+            if (open) {
+                if (cur == M_GATE_A || cur == M_GATE_B) { g[row + x] = 0; }
+            } else {
+                if (cur >= 10 && y + 1 < GH - 1 && (g[(y + 1) * GW + x] as i64) == 0) {
+                    g[(y + 1) * GW + x] = g[row + x];
+                }
+                g[row + x] = fill;
+            }
+        }
+        wake_rows(rl, rg, y);
+    }
+}
+
+fn toggle_gate_group(mat: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut new_open: i64 = 1;
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gt_mat[i] == mat) {
+            new_open = gt_open[i] == 0 ? 1 : 0;
+            break;
+        }
+    }
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gt_mat[i] == mat) {
+            gt_open[i] = new_open;
+            apply_gate_cells(g, rl, rg, i);
+        }
+    }
+    sfx_valve(new_open != 0);
+    g_toast_kind = 1;
+    g_toast_t = 50;
+}
+
+fn tool_dig(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut dug: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_DIRT) {
+                g[idx] = 0;
+                dug += 1;
+            } else if (m == M_CLAY) {
+                g[idx] = 0;
+                g_clay = iclamp(g_clay + 1, 0, g_clay_max);
+                dug += 1;
+            }
+        }
+        if (dug > 0) { wake_rows(rl, rg, y); }
+    }
+    if (dug > 0) {
+        sfx_dig();
+        spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
+    }
+}
+
+fn tool_clay(cx: i64, cy: i64) {
+    if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return; }
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut placed: i64 = 0;
+    for (let mut dy: i64 = 0; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = 0; dx <= 1; dx += 1) {
+            if (g_clay <= 0) { break; }
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1 || gate_at(x, y) >= 0) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_EMPTY || m >= M_WATER) {
+                g[idx] = M_CLAY as u8;
+                g_clay -= 1;
+                g_clay_used += 1;
+                placed += 1;
+            }
+        }
+        if (placed > 0) { wake_rows(rl, rg, y); }
+    }
+    if (placed > 0) { sfx_clay(); spawn_cell_sparks(cy * GW + cx, GLOW, AMBER); }
+}
+
+fn tool_sandbox_paint(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut mat: i64 = M_WATER;
+    if (g_sb_brush == 1) { mat = M_LAVA; }
+    else if (g_sb_brush == 2) { mat = M_OIL; }
+    else if (g_sb_brush == 3) { mat = M_STEAM; }
+    else if (g_sb_brush == 4) { mat = M_DIRT; }
+    else if (g_sb_brush == 5) { mat = M_STONE; }
+    else if (g_sb_brush == 6) { mat = M_EMPTY; }
+
+    let mut changed: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let cur: i64 = (g[idx] as i64) & 15;
+            if (mat == M_EMPTY) {
+                if (cur != M_EMPTY) { g[idx] = 0; changed += 1; }
+            } else if (mat < M_WATER) {
+                if (cur != mat) { g[idx] = mat as u8; changed += 1; }
+            } else {
+                if (cur == M_EMPTY && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
+                    g[idx] = mat as u8;
+                    changed += 1;
+                }
+            }
+        }
+        if (changed > 0) { wake_rows(rl, rg, y); }
+    }
+    if (changed > 0) {
+        if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
+        else if (mat == M_STONE) { sfx_clay(); }
+    }
+}
+// --- end import: sim.ember ---
+// --- begin import: levels_a.ember ---
+// ============================================================================
+// levels_a.ember - Level geometry primitives, diorama, sandbox, and Levels 1-5
+// ============================================================================
+
+fn lv_reset_base(clay_budget: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+
+    for (let mut y: i64 = 0; y < GH; y += 1) {
+        let row: i64 = y * GW;
+        for (let mut x: i64 = 0; x < GW; x += 1) {
+            if (x == 0 || x == GW - 1 || y == 0 || y == GH - 1) {
+                g[row + x] = M_STONE as u8;
+            } else {
+                g[row + x] = 0;
+            }
+        }
+    }
+
+    g_spout_n = 0;
+    g_gate_n = 0;
+    g_goal_n = 0;
+    g_clay = clay_budget;
+    g_clay_max = clay_budget + 16;
+    g_clay_used = 0;
+    g_lv_t = 0;
+    g_hover_gate = -1;
+
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        pt_life[i] = 0;
+    }
+    clear_wake_rows(rl, rg);
+}
+
+fn lv_fill(x0: i64, y0: i64, w: i64, h: i64, mat: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let xa: i64 = iclamp(x0, 0, GW - 1);
+    let xb: i64 = iclamp(x0 + w - 1, 0, GW - 1);
+    let ya: i64 = iclamp(y0, 0, GH - 1);
+    let yb: i64 = iclamp(y0 + h - 1, 0, GH - 1);
+    let mv: u8 = mat as u8;
+    for (let mut y: i64 = ya; y <= yb; y += 1) {
+        let row: i64 = y * GW;
+        for (let mut x: i64 = xa; x <= xb; x += 1) {
+            g[row + x] = mv;
+        }
+        if (mat >= M_WATER && mat <= M_OIL) { wake_liq(rl, y); }
+        else if (mat >= M_STEAM) { wake_gas(rg, y); }
+    }
+}
+
+// Thick diagonal wall/ramp so diagonal CA steps never leak through corners
+fn lv_slope(x0: i64, y0: i64, x1: i64, y1: i64, thick: i64, mat: i64) {
+    let steps: i64 = iabs(x1 - x0) > iabs(y1 - y0) ? iabs(x1 - x0) : iabs(y1 - y0);
+    if (steps == 0) {
+        lv_fill(x0, y0, 1, thick, mat);
+        return;
+    }
+    for (let mut s: i64 = 0; s <= steps; s += 1) {
+        let x: i64 = x0 + ((x1 - x0) * s) / steps;
+        let y: i64 = y0 + ((y1 - y0) * s) / steps;
+        lv_fill(x, y, 2, thick, mat);
+    }
+}
+
+fn lv_spout(x: i64, y: i64, mat: i64, rate: i64, rem: i64) {
+    if (g_spout_n >= MAX_SPOUTS) { return; }
+    let i: i64 = g_spout_n;
+    g_spout_n += 1;
+    sp_x[i] = x;
+    sp_y[i] = y;
+    sp_mat[i] = mat;
+    sp_rate[i] = rate;
+    sp_rem[i] = rem;
+    lv_fill(x, y, 1, 1, M_EMPTY);
+}
+
+fn lv_gate(x: i64, y: i64, w: i64, h: i64, mat: i64, open: i64) {
+    if (g_gate_n >= MAX_GATES) { return; }
+    let i: i64 = g_gate_n;
+    g_gate_n += 1;
+    gt_x[i] = x;
+    gt_y[i] = y;
+    gt_w[i] = w;
+    gt_h[i] = h;
+    gt_mat[i] = mat;
+    gt_open[i] = open;
+    apply_gate_cells(g_grid[..], g_row_l[..], g_row_g[..], i);
+}
+
+// Builds a stone U-basin around [x0..x0+w-1, y0..y0+h-1] and adds liquid goal
+fn lv_basin(kind: i64, x0: i64, y0: i64, w: i64, h: i64, tgt: i64) {
+    lv_fill(x0 - 2, y0, 2, h + 2, M_STONE);
+    lv_fill(x0 + w, y0, 2, h + 2, M_STONE);
+    lv_fill(x0 - 2, y0 + h, w + 4, 2, M_STONE);
+    lv_fill(x0, y0, w, h, M_EMPTY);
+
+    if (g_goal_n >= MAX_GOALS) { return; }
+    let i: i64 = g_goal_n;
+    g_goal_n += 1;
+    gl_kind[i] = kind;
+    gl_x[i] = x0;
+    gl_y[i] = y0;
+    gl_w[i] = w;
+    gl_h[i] = h;
+    gl_cur[i] = 0;
+    gl_tgt[i] = tgt;
+    gl_pct[i] = 0;
+    gl_mile[i] = 0;
+    gl_spin[i] = 0;
+    gl_vel[i] = 0;
+}
+
+// Mounts a spinning Steam Turbine intake box near ceiling
+fn lv_turbine(x0: i64, y0: i64, w: i64, h: i64, tgt: i64) {
+    lv_fill(x0 - 2, y0 - 1, 2, h + 2, M_STONE);
+    lv_fill(x0 + w, y0 - 1, 2, h + 2, M_STONE);
+    lv_fill(x0, y0, w, h, M_EMPTY);
+
+    if (g_goal_n >= MAX_GOALS) { return; }
+    let i: i64 = g_goal_n;
+    g_goal_n += 1;
+    gl_kind[i] = GOAL_STEAM;
+    gl_x[i] = x0;
+    gl_y[i] = y0;
+    gl_w[i] = w;
+    gl_h[i] = h;
+    gl_cur[i] = 0;
+    gl_tgt[i] = tgt;
+    gl_pct[i] = 0;
+    gl_mile[i] = 0;
+    gl_spin[i] = 0;
+    gl_vel[i] = 5;
+}
+
+// ---- Live Title Screen Diorama (Water + Lava -> Obsidian + Rising Steam!) ----
+fn build_title_diorama() {
+    lv_reset_base(0);
+    // Twin upper stone aqueduct ledges pouring toward central forge bowl
+    lv_slope(1, 14, 15, 22, 3, M_STONE);
+    lv_slope(50, 14, 35, 22, 3, M_STONE);
+
+    // Central reaction cauldron at bottom
+    lv_fill(13, 30, 3, 11, M_STONE);
+    lv_fill(36, 30, 3, 11, M_STONE);
+    lv_fill(13, 39, 26, 2, M_STONE);
+
+    // Pre-seed glowing lava bed, water cascade & active rising steam plume
+    lv_fill(16, 34, 20, 5, M_LAVA);
+    lv_fill(18, 30, 8, 3, M_WATER);
+    lv_fill(22, 16, 8, 4, M_STEAM);
+    lv_fill(6, 10, 6, 4, M_WATER);
+    lv_fill(40, 10, 6, 4, M_LAVA);
+
+    // Overhead decorative turbine spinning in the rising steam plume
+    lv_turbine(21, 2, 10, 4, 9999);
+
+    // Continuous spouts
+    lv_spout(5, 4, M_WATER, 2, 0);
+    lv_spout(46, 4, M_LAVA, 3, 0);
+}
+
+// Periodically clear excess obsidian in title cauldron so reaction runs forever
+fn maintain_title_diorama() {
+    if (g_mode_t % 180 == 0) {
+        lv_fill(16, 31, 20, 4, M_EMPTY);
+        lv_fill(16, 35, 20, 4, M_LAVA);
+        for (let mut r: i64 = 29; r <= 39; r += 1) {
+            wake_liq(g_row_l[..], r);
+        }
+    }
+}
+
+// ---- Freeplay Sandbox Laboratory ----
+fn build_sandbox() {
+    lv_reset_base(0);
+    // Fun multi-shelf alchemist testbench with overhead turbine + two catch bowls
+    lv_turbine(21, 2, 10, 4, 9999);
+    lv_slope(6, 16, 17, 21, 2, M_STONE);
+    lv_slope(44, 16, 33, 21, 2, M_STONE);
+    lv_fill(18, 25, 16, 3, M_DIRT);
+
+    // Left & right test basins
+    lv_fill(3, 33, 2, 8, M_STONE);
+    lv_fill(17, 33, 2, 8, M_STONE);
+    lv_fill(33, 33, 2, 8, M_STONE);
+    lv_fill(47, 33, 2, 8, M_STONE);
+
+    // Starter samples of Water & Lava
+    lv_fill(5, 35, 12, 5, M_WATER);
+    lv_fill(35, 35, 12, 5, M_LAVA);
+
+    g_cx = 26;
+    g_cy = 16;
+    g_sb_brush = 0;
+}
+
+// ---- Level 1: FIRST FLOW (Carve Dirt to guide Water into Basin) ----
+fn build_lv1() {
+    lv_reset_base(0);
+    // Upper-left Water Reservoir
+    lv_fill(1, 16, 14, 3, M_STONE);
+    lv_fill(15, 1, 3, 8, M_STONE);
+    lv_fill(2, 5, 13, 11, M_WATER);
+    lv_spout(6, 3, M_WATER, 4, 35);
+
+    // Thick sandstone barrier & stepped aqueduct ramp to Basin
+    lv_slope(14, 17, 34, 29, 4, M_STONE);
+    lv_fill(15, 9, 8, 9, M_DIRT);
+    lv_fill(25, 18, 7, 7, M_DIRT);
+
+    // Lower-right Water Basin (capacity 12x7=84, target 55)
+    lv_basin(GOAL_WATER, 35, 31, 12, 7, 55);
+    lv_fill(1, 20, 32, 21, M_STONE);
+    // Re-carve ramp & dirt pocket above solid foundation
+    lv_fill(15, 9, 8, 8, M_DIRT);
+    lv_fill(23, 16, 11, 6, M_EMPTY);
+    lv_fill(25, 18, 6, 5, M_DIRT);
+    lv_slope(14, 17, 34, 30, 4, M_STONE);
+
+    g_cx = 17;
+    g_cy = 13;
+}
+
+// ---- Level 2: PRESSURE RISING (Drip Water on Lava -> Steam Turbine) ----
+fn build_lv2() {
+    lv_reset_base(0);
+    // Overhead Steam Turbine + sloped stone collector hood
+    lv_turbine(23, 2, 10, 4, 32);
+    lv_slope(14, 12, 21, 5, 3, M_STONE);
+    lv_slope(34, 5, 49, 14, 3, M_STONE);
+
+    // Upper-left Water Reservoir sealed by Sandstone Dirt floor plug
+    lv_fill(13, 1, 3, 13, M_STONE);
+    lv_fill(1, 16, 8, 3, M_STONE);
+    lv_fill(9, 16, 5, 3, M_DIRT);
+    lv_fill(2, 4, 11, 12, M_WATER);
+    lv_spout(5, 2, M_WATER, 4, 45);
+
+    // Wide lower molten Lava Cauldron
+    lv_fill(1, 19, 11, 22, M_STONE);
+    lv_fill(12, 31, 3, 10, M_STONE);
+    lv_fill(47, 15, 4, 26, M_STONE);
+    lv_fill(15, 39, 32, 2, M_STONE);
+    lv_fill(15, 32, 32, 7, M_LAVA);
+    lv_spout(45, 28, M_LAVA, 5, 50);
+
+    g_cx = 11;
+    g_cy = 17;
+}
+
+// ---- Level 3: OBSIDIAN BRIDGE (Drop Lava into pit, then freeze Water bridge!) ----
+fn build_lv3() {
+    lv_reset_base(0);
+    // Left Water Reservoir (130 cells - cannot fill 154-cell pit alone!)
+    lv_fill(15, 1, 3, 11, M_STONE);
+    lv_fill(15, 12, 3, 5, M_DIRT);
+    lv_fill(1, 17, 17, 24, M_STONE);
+    lv_fill(2, 6, 13, 11, M_WATER);
+
+    // Gentle stone approach down to chasm lip at (22, 25)
+    lv_fill(18, 25, 5, 16, M_STONE);
+    lv_slope(16, 17, 21, 24, 3, M_STONE);
+
+    // Upper Lava Pocket directly over chasm (154 cells = exact pit volume!)
+    // Side vents at y=3..5 allow rising Steam to escape cleanly!
+    lv_fill(21, 6, 2, 12, M_STONE);
+    lv_fill(34, 6, 2, 12, M_STONE);
+    lv_fill(23, 16, 11, 2, M_DIRT);
+    lv_fill(23, 3, 11, 13, M_LAVA);
+
+    // Central Chasm x=23..33, y=25..38 (11 * 14 = 154 cells)
+    lv_fill(23, 39, 11, 2, M_STONE);
+    lv_fill(34, 25, 3, 16, M_STONE);
+
+    // Right Water Basin just beyond chasm lip (x=37..48, y=31..38)
+    lv_basin(GOAL_WATER, 37, 31, 11, 7, 55);
+    lv_slope(34, 25, 37, 30, 3, M_STONE);
+
+    g_cx = 28;
+    g_cy = 17;
+}
+
+// ---- Level 4: TWIN VALVES (Split Water with Gate A & Gate B) ----
+fn build_lv4() {
+    lv_reset_base(0);
+    // Top-center Water Reservoir with Gate A (left bottom) and Gate B (right wall)
+    lv_fill(16, 1, 2, 15, M_STONE);
+    lv_fill(33, 1, 2, 8, M_STONE);
+    lv_fill(23, 13, 12, 28, M_STONE);
+    lv_fill(18, 4, 15, 9, M_WATER);
+    lv_spout(25, 2, M_WATER, 3, 140);
+
+    lv_gate(18, 13, 5, 2, M_GATE_A, 0);
+    lv_gate(33, 9, 2, 4, M_GATE_B, 0);
+
+    // Left Chamber: Stone aqueduct into Water Basin
+    lv_slope(21, 17, 14, 27, 3, M_STONE);
+    lv_basin(GOAL_WATER, 3, 31, 12, 7, 55);
+
+    // Right Chamber: Clean vertical chimney straight into top-right Steam Turbine!
+    lv_turbine(38, 2, 10, 4, 22);
+    lv_slope(35, 8, 37, 5, 2, M_STONE);
+    lv_fill(35, 32, 15, 7, M_LAVA);
+    lv_fill(35, 39, 15, 2, M_STONE);
+    lv_spout(49, 16, M_LAVA, 4, 60);
+
+    g_cx = 20;
+    g_cy = 14;
+}
+
+// ---- Level 5: LAVA SIPHON (Use Clay Plugs B to bridge Lava over Water Basin!) ----
+fn build_lv5() {
+    lv_reset_base(20);
+    // Upper-left Lava Reservoir behind Gate A
+    lv_fill(1, 12, 13, 3, M_STONE);
+    lv_fill(12, 1, 2, 8, M_STONE);
+    lv_fill(2, 4, 10, 8, M_LAVA);
+    lv_spout(6, 2, M_LAVA, 4, 55);
+    lv_gate(12, 8, 2, 4, M_GATE_A, 0);
+
+    // Stone aqueduct heading right toward Crucible — WITH A 4-CELL GAP (x=21..24, y=18..19)!
+    lv_slope(13, 13, 20, 18, 3, M_STONE);
+    // Gap at x=21..24, y=18..20 drops directly into Water Basin below if unsealed!
+    lv_slope(25, 19, 36, 28, 3, M_STONE);
+
+    // Lower-left clean Water Reservoir behind Dirt plug -> feeds Water Basin
+    lv_fill(1, 16, 2, 25, M_STONE);
+    lv_fill(1, 29, 13, 12, M_STONE);
+    lv_fill(11, 16, 2, 9, M_STONE);
+    lv_fill(11, 25, 3, 4, M_DIRT);
+    lv_fill(3, 18, 8, 11, M_WATER);
+
+    // Lower-center Water Basin (directly under the gap!)
+    lv_basin(GOAL_WATER, 15, 31, 11, 7, 52);
+
+    // Lower-right Lava Crucible
+    lv_basin(GOAL_LAVA, 37, 31, 11, 7, 52);
+
+    g_cx = 22;
+    g_cy = 18;
+}
+// --- end import: levels_a.ember ---
+// --- begin import: levels_b.ember ---
+// ============================================================================
+// levels_b.ember - Puzzles 6-10, level dispatcher, and banner labels
+// ============================================================================
+
+// ---- Level 6: ALCHEMIST'S FLUE (Seal side chimney leak with Clay & carve Dirt cap!) ----
+fn build_lv6() {
+    lv_reset_base(16);
+    // Overhead Steam Turbine directly atop central vertical chimney (x=22..33)
+    lv_turbine(23, 2, 10, 4, 22);
+
+    // Chimney walls: right wall solid, left wall has a 4-row leak (y=11..14) into left attic!
+    lv_fill(20, 5, 2, 6, M_STONE);
+    // Side leak at x=20..21, y=11..14 vents Steam out into left chamber unless sealed with Clay!
+    lv_fill(20, 15, 2, 6, M_STONE);
+    lv_fill(34, 5, 2, 20, M_STONE);
+
+    // Thick Sandstone Dirt blockage inside chimney (x=22..33, y=7..10) that player must carve!
+    lv_fill(22, 7, 12, 4, M_DIRT);
+
+    // Elevated left Water Reservoir (y=9..18) pouring cleanly down into chimney!
+    lv_fill(1, 7, 17, 2, M_STONE);
+    lv_fill(17, 7, 2, 8, M_STONE);
+    lv_fill(1, 19, 19, 22, M_STONE);
+    lv_fill(17, 15, 5, 4, M_DIRT);
+    lv_fill(2, 9, 15, 10, M_WATER);
+    lv_spout(5, 9, M_WATER, 3, 90);
+
+    // Bottom Lava Furnace directly beneath chimney + continuous Lava drip spout
+    lv_fill(34, 25, 17, 16, M_STONE);
+    lv_fill(20, 39, 14, 2, M_STONE);
+    lv_fill(20, 32, 14, 7, M_LAVA);
+    lv_spout(32, 13, 11, 3, 0);
+
+    g_cx = 20;
+    g_cy = 12;
+}
+
+// ---- Level 7: OBSIDIAN DAM (Weld a narrow drain shut with Water+Lava!) ----
+fn build_lv7() {
+    lv_reset_base(0);
+    // Top-center Lava Reservoir behind Gate B (Amber)
+    lv_fill(18, 1, 2, 14, M_STONE);
+    lv_fill(30, 1, 2, 14, M_STONE);
+    lv_fill(20, 3, 10, 10, M_LAVA);
+    lv_spout(25, 2, M_LAVA, 3, 115);
+    lv_gate(22, 13, 6, 2, M_GATE_B, 0);
+
+    // Central junction chamber leading either down a 3-cell Waste Throat or over a Weir!
+    lv_fill(18, 15, 3, 9, M_STONE);
+    lv_fill(21, 27, 3, 5, M_EMPTY);
+    // Waste Throat at x=21..23, y=25..29 drops into deep waste cavern below!
+    lv_fill(1, 26, 20, 3, M_STONE);
+    lv_fill(24, 23, 4, 7, M_STONE);
+    // Deep empty waste sump x=2..31, y=30..39 swallows Lava unless throat is plugged!
+    lv_fill(32, 25, 3, 16, M_STONE);
+
+    // Small pressurized Water Pocket on left behind Gate A (Cyan) aimed at throat!
+    lv_fill(6, 15, 2, 11, M_STONE);
+    lv_fill(6, 15, 12, 2, M_STONE);
+    lv_fill(8, 17, 10, 8, M_WATER);
+    lv_gate(18, 22, 3, 4, M_GATE_A, 0);
+
+    // Right overflow chute over y=22 weir into Lava Crucible
+    lv_slope(27, 23, 35, 29, 3, M_STONE);
+    lv_basin(GOAL_LAVA, 37, 31, 11, 7, 45);
+
+    g_cx = 19;
+    g_cy = 23;
+}
+
+// ---- Level 8: OIL & FIRE (Float Oil on Water, ignite to boil Steam, then drain!) ----
+fn build_lv8() {
+    lv_reset_base(0);
+    // Overhead Steam Turbine & stone boiler hood
+    lv_turbine(19, 2, 10, 4, 22);
+    lv_slope(13, 11, 17, 5, 2, M_STONE);
+    lv_slope(31, 5, 36, 12, 2, M_STONE);
+
+    // Central Water Boiler Tank (pre-filled with Water, right Dirt drain plug)
+    lv_fill(13, 19, 2, 12, M_STONE);
+    lv_fill(13, 29, 22, 12, M_STONE);
+    lv_fill(33, 19, 3, 5, M_STONE);
+    lv_fill(33, 24, 3, 5, M_DIRT);
+    lv_fill(15, 21, 18, 8, M_WATER);
+
+    // Upper-left Oil Tank behind Gate A (pours floating Oil across Water surface!)
+    lv_fill(1, 15, 12, 3, M_STONE);
+    lv_fill(11, 6, 2, 6, M_STONE);
+    lv_fill(2, 8, 9, 7, M_OIL);
+    lv_spout(5, 7, M_OIL, 4, 25);
+    lv_gate(11, 12, 2, 3, M_GATE_A, 0);
+
+    // Lower-left Lava Spark Chamber behind Gate B (ignites floating Oil slick!)
+    lv_fill(1, 25, 12, 16, M_STONE);
+    lv_fill(2, 19, 8, 6, M_LAVA);
+    lv_gate(10, 18, 3, 3, M_GATE_B, 0);
+
+    // Lower-right Water Basin receiving clean remaining Water once Dirt plug is dug
+    lv_slope(34, 29, 37, 31, 2, M_STONE);
+    lv_basin(GOAL_WATER, 38, 31, 10, 7, 48);
+
+    g_cx = 11;
+    g_cy = 13;
+}
+
+// ---- Level 9: TRIPLE FORGE (Water Basin + Steam Turbine + Lava Crucible!) ----
+fn build_lv9() {
+    lv_reset_base(16);
+    // Center Crown Steam Turbine + Chimney (with a 3-cell leak on left chimney wall y=7..9!)
+    lv_turbine(21, 2, 10, 4, 22);
+    lv_fill(17, 5, 3, 2, M_STONE);
+    // Leak at x=17..19, y=7..9 lets Steam escape unless plugged with Clay!
+    lv_fill(17, 10, 3, 2, M_STONE);
+    lv_fill(17, 15, 3, 14, M_STONE);
+    lv_fill(32, 5, 3, 7, M_STONE);
+    lv_fill(32, 15, 3, 14, M_STONE);
+
+    // Upper-left Water Wing: Dirt floor to Basin + Gate A into Central Reactor
+    lv_fill(15, 1, 2, 11, M_STONE);
+    lv_fill(1, 15, 4, 2, M_STONE);
+    lv_fill(5, 15, 5, 2, M_DIRT);
+    lv_fill(10, 15, 7, 2, M_STONE);
+    lv_fill(2, 4, 13, 11, M_WATER);
+    lv_spout(5, 2, M_WATER, 3, 0);
+    lv_gate(15, 12, 5, 3, M_GATE_A, 0);
+
+    // Upper-right Lava Wing: Dirt floor to Crucible + Gate B into Central Reactor
+    lv_fill(35, 1, 2, 11, M_STONE);
+    lv_fill(35, 15, 7, 2, M_STONE);
+    lv_fill(42, 15, 5, 2, M_DIRT);
+    lv_fill(47, 15, 4, 2, M_STONE);
+    lv_fill(37, 4, 13, 11, M_LAVA);
+    lv_spout(46, 2, M_LAVA, 3, 0);
+    lv_gate(32, 12, 5, 3, M_GATE_B, 0);
+
+    // Lower-left Water Basin, Central Reactor Cauldron, Lower-right Lava Crucible
+    lv_basin(GOAL_WATER, 3, 31, 11, 7, 48);
+    lv_fill(16, 28, 3, 13, M_STONE);
+    lv_fill(33, 28, 3, 13, M_STONE);
+    lv_fill(19, 35, 14, 4, M_LAVA);
+    lv_fill(19, 39, 14, 2, M_STONE);
+    lv_basin(GOAL_LAVA, 38, 31, 11, 7, 48);
+
+    g_cx = 18;
+    g_cy = 8;
+}
+
+// ---- Level 10: GRAND ALCHEMY (Masterpiece Finale combining all mechanics!) ----
+fn build_lv10() {
+    lv_reset_base(18);
+    // 1) Top-Center Oil-over-Water Steam Boiler + Turbine + Gate B Lava Igniter
+    lv_turbine(21, 2, 10, 4, 18);
+    lv_fill(17, 5, 2, 12, M_STONE);
+    lv_fill(33, 5, 2, 4, M_STONE);
+    lv_fill(33, 12, 2, 5, M_STONE);
+    lv_fill(17, 16, 18, 2, M_STONE);
+    lv_fill(19, 12, 14, 4, M_WATER);
+    lv_fill(19, 10, 14, 2, M_OIL);
+    lv_spout(21, 8, M_OIL, 4, 20);
+    lv_fill(35, 12, 9, 2, M_STONE);
+    lv_fill(42, 4, 2, 10, M_STONE);
+    lv_fill(35, 6, 7, 6, M_LAVA);
+    lv_gate(33, 9, 2, 3, M_GATE_B, 0);
+
+    // 2) Left Wing: Lava Reservoir -> Dirt plug (x=11..13) -> broken ramp (plug x=8..10!) -> Crucible
+    lv_fill(14, 1, 2, 21, M_STONE);
+    lv_fill(1, 13, 10, 2, M_STONE);
+    lv_fill(11, 13, 3, 2, M_DIRT);
+    lv_fill(2, 4, 12, 9, M_LAVA);
+    lv_spout(5, 2, M_LAVA, 2, 75);
+    lv_fill(11, 19, 4, 2, M_STONE);
+    // Gap at x=8..10, y=19..20 drops into waste sump unless bridged with Clay!
+    lv_slope(7, 20, 4, 25, 2, M_STONE);
+    lv_basin(GOAL_LAVA, 3, 31, 10, 7, 42);
+
+    // 3) Mid-Center Elevated Water Tank (floor y=25) -> Gate A -> Molten Pit Bridge -> Water Basin!
+    lv_fill(16, 18, 2, 23, M_STONE);
+    lv_fill(18, 25, 10, 16, M_STONE);
+    lv_fill(26, 18, 2, 3, M_STONE);
+    lv_fill(18, 19, 8, 6, M_WATER);
+    lv_spout(21, 18, M_WATER, 2, 120);
+    lv_gate(26, 21, 2, 4, M_GATE_A, 0);
+
+    // Molten Lava Pit x=28..35, y=27..35 right before Water Basin!
+    lv_fill(28, 36, 8, 5, M_STONE);
+    lv_fill(36, 27, 2, 14, M_STONE);
+    lv_fill(28, 27, 8, 9, M_LAVA);
+
+    // Lower-right Water Basin
+    lv_basin(GOAL_WATER, 39, 31, 10, 7, 42);
+    lv_slope(36, 27, 39, 30, 2, M_STONE);
+
+    g_cx = 9;
+    g_cy = 19;
+}
+
+fn level_load(idx: i64) {
+    g_lv = iclamp(idx, 0, NUM_LEVELS - 1);
+    if (g_lv == 0) { build_lv1(); }
+    else if (g_lv == 1) { build_lv2(); }
+    else if (g_lv == 2) { build_lv3(); }
+    else if (g_lv == 3) { build_lv4(); }
+    else if (g_lv == 4) { build_lv5(); }
+    else if (g_lv == 5) { build_lv6(); }
+    else if (g_lv == 6) { build_lv7(); }
+    else if (g_lv == 7) { build_lv8(); }
+    else if (g_lv == 8) { build_lv9(); }
+    else { build_lv10(); }
+    g_toast_kind = 0;
+    g_toast_t = 150;
+}
+
+fn draw_level_title(lv: i64) {
+    if (lv == 0) { text("1: FIRST FLOW"); }
+    else if (lv == 1) { text("2: PRESSURE RISING"); }
+    else if (lv == 2) { text("3: OBSIDIAN BRIDGE"); }
+    else if (lv == 3) { text("4: TWIN VALVES"); }
+    else if (lv == 4) { text("5: LAVA SIPHON"); }
+    else if (lv == 5) { text("6: ALCHEMIST FLUE"); }
+    else if (lv == 6) { text("7: OBSIDIAN DAM"); }
+    else if (lv == 7) { text("8: OIL AND FIRE"); }
+    else if (lv == 8) { text("9: TRIPLE FORGE"); }
+    else { text("10: GRAND ALCHEMY"); }
+}
+
+fn draw_level_hint(lv: i64) {
+    if (lv == 0) { text("HOLD A TO DIG DIRT TO BASIN"); }
+    else if (lv == 1) { text("DRIP WATER ON LAVA FOR STEAM"); }
+    else if (lv == 2) { text("DROP LAVA FIRST THEN WATER"); }
+    else if (lv == 3) { text("TAP A ON GATES TO SPLIT FLOW"); }
+    else if (lv == 4) { text("HOLD B FOR CLAY BRIDGE"); }
+    else if (lv == 5) { text("PLUG LEAK WITH B & DIG FLUE"); }
+    else if (lv == 6) { text("FREEZE LAVA THROAT WITH H2O"); }
+    else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
+    else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
+    else { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
+}
+// --- end import: levels_b.ember ---
+// --- begin import: render.ember ---
+// ============================================================================
+// render.ember - Fast RLE shaded fluid renderer, turbines, gauges, HUD & UI
+// ============================================================================
+
+const ROT_DX: i64[8] = [5, 4, 0, -4, -5, -4, 0, 4];
+const ROT_DY: i64[8] = [0, 4, 5, 4, 0, -4, -5, -4];
+
+fn load_sprites() {
+    // S_STAR_ON: 9x9 glowing gold completion star
+    sprite(r"""
+        ....e....
+        ...ede...
+        ...dcd...
+        eedcccdcc
+        .cdcccdc.
+        ..ccccc..
+        ..cbbbc..
+        .cb...bc.
+        .b.....b.
+    """, S_STAR_ON);
+
+    // S_STAR_OFF: 9x9 unlit slate completion star
+    sprite(r"""
+        ....4....
+        ...434...
+        ...333...
+        433222334
+        .3222223.
+        ..22222..
+        ..22122..
+        .21...12.
+        .1.....1.
+    """, S_STAR_OFF);
+
+    // S_HUD_DROP: 7x7 alchemical water-flame emblem
+    sprite(r"""
+        ...f...
+        ..f7f..
+        .f7ff7.
+        .ffaff.
+        f7abcf7
+        .fbcdf.
+        ..fff..
+    """, S_HUD_DROP);
+}
+
+fn digits_of(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v < 0 ? -v : v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, sh: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (sh >= 0) {
+        color(sh);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_panel(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(NIGHT);
+    rect(x + 1, y + 1, w - 2, h - 2);
+    color(outer);
+    rectb(x, y, w, h);
+    color(inner);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+    pset(x + 1, y + 1, AMBER);
+    pset(x + w - 2, y + 1, AMBER);
+    pset(x + 1, y + h - 2, AMBER);
+    pset(x + w - 2, y + h - 2, AMBER);
+}
+
+fn emit_run(pal: u8[], hi: u8[], m: i64, x0: i64, x1: i64, y: i64, py: i64) {
+    if (m == 0) { return; }
+    let px: i64 = PLAY_X + x0 * CS;
+    let pw: i64 = (x1 - x0) * CS;
+    color(pal[m] as i64);
+    rect(px, py, pw, CS);
+    if (m != M_WATER && ((y & 1) == 0 || m >= M_CLAY)) {
+        color(hi[m] as i64);
+        rect(px, py, pw, 1);
+    }
+}
+
+fn draw_row_runs(g: u8[], pal: u8[], hi: u8[], y: i64) {
+    let row: i64 = y * GW;
+    let py: i64 = PLAY_Y + y * CS;
+    let mut m0: i64 = (g[row + 1] as i64) & 15;
+    let mut x0: i64 = 1;
+    for (let mut x: i64 = 2; x < GW - 1; x += 1) {
+        let m: i64 = (g[row + x] as i64) & 15;
+        if (m != m0) {
+            emit_run(pal, hi, m0, x0, x, y, py);
+            m0 = m;
+            x0 = x;
+        }
+    }
+    emit_run(pal, hi, m0, x0, GW - 1, y, py);
+}
+
+fn draw_chamber_backdrop() {
+    cls(VOID);
+    // Subtle dark masonry girders in background so empty space feels like an alchemy hall
+    color(NIGHT);
+    rect(PLAY_X, 38, 156, 2);
+    rect(PLAY_X, 68, 156, 2);
+    rect(PLAY_X, 98, 156, 2);
+    rect(PLAY_X, 128, 156, 2);
+    rect(40, PLAY_Y, 2, 126);
+    rect(80, PLAY_Y, 2, 126);
+    rect(120, PLAY_Y, 2, 126);
+
+    // Outer 2px riveted iron frame around playfield
+    color(DUSK);
+    rectb(0, HUD_H, 160, 144 - HUD_H);
+    color(SLATE);
+    rectb(1, HUD_H + 1, 158, 142 - HUD_H);
+}
+
+fn draw_fixtures() {
+    // 1) Fluid Spouts (riveted brass/iron nozzle collars)
+    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
+        let px: i64 = PLAY_X + sp_x[i] * CS;
+        let py: i64 = PLAY_Y + sp_y[i] * CS;
+        let mat: i64 = sp_mat[i];
+        let rim: i64 = mat == M_WATER ? TIDE : (mat == M_LAVA ? BLAZE : AMBER);
+        color(SLATE);
+        rect(px - 2, py - 3, CS + 4, 3);
+        color(rim);
+        rect(px - 1, py - 1, CS + 2, 1);
+        pset(px - 2, py - 2, FOG);
+        pset(px + CS + 1, py - 2, FOG);
+    }
+
+    // 2) Mechanical Sluice Gates (tracks + valve wheel indicator)
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        let px: i64 = PLAY_X + gt_x[i] * CS;
+        let py: i64 = PLAY_Y + gt_y[i] * CS;
+        let pw: i64 = gt_w[i] * CS;
+        let ph: i64 = gt_h[i] * CS;
+        let is_a: bool = gt_mat[i] == M_GATE_A;
+        let col_main: i64 = is_a ? TIDE : AMBER;
+        let col_hi: i64 = is_a ? FROST : GLOW;
+
+        if (gt_open[i] != 0) {
+            color(is_a ? DUSK : CINDER);
+            rectb(px, py, pw, ph);
+        }
+        // Valve hub pin on corner of gate
+        color(VOID);
+        rect(px - 2, py - 2, 5, 5);
+        color(col_main);
+        rectb(px - 2, py - 2, 5, 5);
+        pset(px, py, gt_open[i] != 0 ? SPARK : col_hi);
+    }
+
+    // 3) Goals: Water Basins, Lava Crucibles, and Spinning Steam Turbines!
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gl_kind[i];
+        let px: i64 = PLAY_X + gl_x[i] * CS;
+        let py: i64 = PLAY_Y + gl_y[i] * CS;
+        let pw: i64 = gl_w[i] * CS;
+        let ph: i64 = gl_h[i] * CS;
+        let pct: i64 = gl_pct[i];
+        let done: bool = pct >= 100;
+
+        if (kind == GOAL_STEAM) {
+            // Brass & steel turbine wheel centered in intake hood
+            let cx: i64 = px + pw / 2;
+            let cy: i64 = py + ph / 2 + 1;
+            color(NIGHT);
+            circ(cx, cy, 6);
+            color(done ? GLOW : AMBER);
+            circb(cx, cy, 6);
+
+            let phase: i64 = (gl_spin[i] / 12) & 7;
+            let bcol: i64 = done ? SPARK : FROST;
+            color(bcol);
+            for (let mut b: i64 = 0; b < 4; b += 1) {
+                let k: i64 = (phase + b * 2) & 7;
+                line(cx, cy, cx + ROT_DX[k], cy + ROT_DY[k]);
+            }
+            pset(cx, cy, done ? GLOW : FLAME);
+
+            if (g_mode == MODE_PLAY) {
+                color(done ? GLOW : FROST);
+                cursor(cx - 6, py + ph + 2);
+                num(pct);
+                text("%");
+            }
+        } else {
+            // Basin / Crucible fill-level markers on inner rim + % readout
+            let is_w: bool = kind == GOAL_WATER;
+            let mcol: i64 = done ? GLOW : (is_w ? FROST : AMBER);
+            let cap: i64 = gl_w[i] * gl_h[i];
+            let fill_h: i64 = iclamp((gl_tgt[i] * ph) / (cap > 0 ? cap : 1), 3, ph - 2);
+            let ty: i64 = py + ph - fill_h;
+
+            // Target fill ticks on left & right walls
+            color(mcol);
+            rect(px - 2, ty, 3, 1);
+            rect(px + pw - 1, ty, 3, 1);
+
+            // Label strip embedded cleanly on stone floor under bowl
+            color(VOID);
+            rect(px + 2, py + ph + 1, pw - 4, 5);
+            color(done ? GLOW : (is_w ? TIDE : BLAZE));
+            cursor(px + (pw / 2) - 6, py + ph + 1);
+            num(pct);
+            text("%");
+        }
+    }
+}
+
+fn draw_particles() {
+    let pl: i64[] = pt_life[..];
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pl[i] > 0) {
+            pset(pt_x[i] / 16, pt_y[i] / 16, pt_col[i]);
+        }
+    }
+}
+
+fn draw_cursor() {
+    let px: i64 = PLAY_X + (g_cx - 1) * CS;
+    let py: i64 = PLAY_Y + (g_cy - 1) * CS;
+    let sz: i64 = CS * 3;
+    let pulse: bool = ((g_tick / 8) & 1) == 0;
+
+    if (g_mode == MODE_PLAY && g_hover_gate >= 0) {
+        let gi: i64 = g_hover_gate;
+        let gx: i64 = PLAY_X + gt_x[gi] * CS - 2;
+        let gy: i64 = PLAY_Y + gt_y[gi] * CS - 2;
+        let gw: i64 = gt_w[gi] * CS + 4;
+        let gh: i64 = gt_h[gi] * CS + 4;
+        color(pulse ? SPARK : GLOW);
+        rectb(gx, gy, gw, gh);
+        return;
+    }
+
+    let c: i64 = g_mode == MODE_SANDBOX ? (pulse ? SPARK : FROST) : (pulse ? GLOW : AMBER);
+    color(c);
+    // Crisp 4-corner reticle brackets around 3x3 brush
+    rect(px, py, 3, 1);
+    rect(px, py, 1, 3);
+    rect(px + sz - 3, py, 3, 1);
+    rect(px + sz - 1, py, 1, 3);
+    rect(px, py + sz - 1, 3, 1);
+    rect(px, py + sz - 3, 1, 3);
+    rect(px + sz - 3, py + sz - 1, 3, 1);
+    rect(px + sz - 1, py + sz - 3, 1, 3);
+    pset(PLAY_X + g_cx * CS + 1, PLAY_Y + g_cy * CS + 1, SPARK);
+}
+
+fn draw_hud() {
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(NIGHT);
+    rect(0, 1, 160, HUD_H - 3);
+    color(STEEL);
+    rect(0, HUD_H - 2, 160, 1);
+    color(SLATE);
+    rect(0, HUD_H - 1, 160, 1);
+
+    if (g_mode == MODE_SANDBOX) {
+        // Sandbox Lab HUD: 7 material swatches + brush name
+        color(AMBER);
+        cursor(3, 5);
+        text("LAB");
+
+        for (let mut b: i64 = 0; b < 7; b += 1) {
+            let bx: i64 = 22 + b * 11;
+            let mut scol: i64 = TIDE;
+            if (b == 1) { scol = FLAME; }
+            else if (b == 2) { scol = CINDER; }
+            else if (b == 3) { scol = FROST; }
+            else if (b == 4) { scol = EMBER; }
+            else if (b == 5) { scol = STEEL; }
+            else if (b == 6) { scol = NIGHT; }
+            color(scol);
+            rect(bx, 4, 8, 7);
+            color(b == g_sb_brush ? SPARK : SLATE);
+            rectb(bx - 1, 3, 10, 9);
+        }
+
+        color(SPARK);
+        cursor(103, 5);
+        if (g_sb_brush == 0) { text("B:WATER"); }
+        else if (g_sb_brush == 1) { text("B:LAVA"); }
+        else if (g_sb_brush == 2) { text("B:OIL"); }
+        else if (g_sb_brush == 3) { text("B:STEAM"); }
+        else if (g_sb_brush == 4) { text("B:DIRT"); }
+        else if (g_sb_brush == 5) { text("B:STONE"); }
+        else { text("B:ERASE"); }
+        return;
+    }
+
+    // Puzzle HUD: Level badge | Goal progress bars | Tool / Clay Plug counter
+    color(DUSK);
+    rect(2, 3, 21, 9);
+    color(STEEL);
+    rectb(2, 3, 21, 9);
+    color(GLOW);
+    cursor(5, 5);
+    text("L");
+    num(g_lv + 1);
+
+    // Goal meters (1 to 3 goals cleanly spaced across x=26..116)
+    let gw: i64 = g_goal_n <= 1 ? 74 : (g_goal_n == 2 ? 42 : 28);
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let gx: i64 = 26 + i * (gw + 3);
+        let kind: i64 = gl_kind[i];
+        let pct: i64 = gl_pct[i];
+        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM ? MIST : FLAME);
+        let tcol: i64 = pct >= 100 ? GLOW : FROST;
+
+        color(VOID);
+        rect(gx, 3, gw, 9);
+        let fill: i64 = ((gw - 2) * pct) / 100;
+        if (fill > 0) {
+            color(fcol);
+            rect(gx + 1, 4, fill, 7);
+        }
+        color(pct >= 100 ? AMBER : SLATE);
+        rectb(gx, 3, gw, 9);
+
+        color(tcol);
+        cursor(gx + 2, 5);
+        if (g_goal_n <= 2) {
+            if (kind == GOAL_WATER) { text("W:"); }
+            else if (kind == GOAL_STEAM) { text("S:"); }
+            else { text("L:"); }
+        }
+        num(pct);
+        if (g_goal_n <= 2) { text("%"); }
+    }
+
+    // Right side: Context prompt (Valve / Clay budget / Dig)
+    if (g_hover_gate >= 0) {
+        color(SPARK);
+        cursor(120, 5);
+        text("A:VALVE");
+    } else if (g_clay_max > 16) {
+        color(AMBER);
+        rect(119, 4, 5, 7);
+        color(GLOW);
+        rect(119, 4, 5, 2);
+        color(g_clay > 0 ? GLOW : FOG);
+        cursor(126, 5);
+        text("B:");
+        num(g_clay);
+    } else {
+        color(FROST);
+        cursor(124, 5);
+        text("A:DIG");
+    }
+}
+
+fn draw_toast_banner() {
+    if (g_toast_t <= 0) { return; }
+    let y: i64 = 128;
+    color(VOID);
+    rect(12, y, 136, 14);
+    color(STEEL);
+    rectb(12, y, 136, 14);
+    pset(13, y + 1, AMBER);
+    pset(146, y + 1, AMBER);
+
+    if (g_toast_kind == 0) {
+        if (g_toast_t > 85) {
+            color(GLOW);
+            cursor(22, y + 5);
+            draw_level_title(g_lv);
+        } else {
+            color(FROST);
+            cursor(20, y + 5);
+            draw_level_hint(g_lv);
+        }
+    } else if (g_toast_kind == 1) {
+        center_text("SLUICE VALVE TOGGLED", y + 5, FROST, -1);
+    } else if (g_toast_kind == 2) {
+        center_text("CHAMBER RESET", y + 5, AMBER, -1);
+    } else if (g_toast_kind == 3) {
+        center_text("NO CLAY PLUGS LEFT!", y + 5, FLAME, -1);
+    }
+}
+
+fn render_world(show_cursor: bool, show_hud: bool) {
+    draw_chamber_backdrop();
+    // Draw permanent outer stone ring (y=0, y=GH-1, x=0, x=GW-1) with 4 rects
+    color(STEEL);
+    rect(PLAY_X, PLAY_Y, GW * CS, CS);
+    rect(PLAY_X, PLAY_Y + (GH - 1) * CS, GW * CS, CS);
+    rect(PLAY_X, PLAY_Y, CS, GH * CS);
+    rect(PLAY_X + (GW - 1) * CS, PLAY_Y, CS, GH * CS);
+    color(FOG);
+    rect(PLAY_X, PLAY_Y, GW * CS, 1);
+
+    let g: u8[] = g_grid[..];
+    let pal: u8[] = g_pal[..];
+    let hi: u8[] = g_hi[..];
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        draw_row_runs(g, pal, hi, y);
+    }
+    draw_fixtures();
+    draw_particles();
+    if (show_cursor) { draw_cursor(); }
+    if (show_hud) {
+        draw_hud();
+        draw_toast_banner();
+    }
+}
+// --- end import: render.ember ---
+
+// ---- Save persistence (highest unlocked level + stars per level) ----
+fn load_progress() {
+    if (load(0) == SAVE_MAGIC) {
+        g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            g_stars[i] = iclamp(load(2 + i), 0, 3);
+        }
+    } else {
+        g_unlocked = 1;
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            g_stars[i] = 0;
+        }
+    }
+}
+
+fn save_progress() {
+    save(0, SAVE_MAGIC);
+    save(1, g_unlocked);
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        save(2 + i, g_stars[i]);
+    }
+}
+
+fn total_stars() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        s += g_stars[i];
+    }
+    return s;
+}
+
+fn sync_music() {
+    if (g_mode == MODE_TITLE || g_mode == MODE_SELECT) {
+        tune_title();
+    } else if (g_mode == MODE_SANDBOX) {
+        tune_sandbox();
+    } else if (g_mode == MODE_PLAY || g_mode == MODE_WIN) {
+        tune_workshop();
+    } else {
+        music_stop();
+    }
+}
+
+fn draw_load_splash() {
+    cls(VOID);
+    draw_hud();
+    draw_toast_banner();
+}
+
+fn start_puzzle(lv: i64) {
+    level_load(lv);
+    g_mode = MODE_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    sync_music();
+    sfx_confirm();
+    draw_load_splash();
+}
+
+fn start_sandbox() {
+    build_sandbox();
+    g_mode = MODE_SANDBOX;
+    g_mode_t = 0;
+    g_paused = false;
+    g_toast_t = 0;
+    sync_music();
+    sfx_confirm();
+    draw_load_splash();
+}
+
+fn enter_title() {
+    build_title_diorama();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_paused = false;
+    sync_music();
+}
+
+// ---- Smooth D-PAD cursor control ----
+fn update_cursor_input() {
+    let mut dx: i64 = 0;
+    let mut dy: i64 = 0;
+    if (btnp(LEFT)) { dx = -1; g_move_cd = 7; }
+    else if (btnp(RIGHT)) { dx = 1; g_move_cd = 7; }
+    if (btnp(UP)) { dy = -1; g_move_cd = 7; }
+    else if (btnp(DOWN)) { dy = 1; g_move_cd = 7; }
+
+    if (dx == 0 && dy == 0) {
+        if (g_move_cd > 0) {
+            g_move_cd -= 1;
+        } else {
+            if (btn(LEFT)) { dx = -1; }
+            else if (btn(RIGHT)) { dx = 1; }
+            if (btn(UP)) { dy = -1; }
+            else if (btn(DOWN)) { dy = 1; }
+            if (dx != 0 || dy != 0) { g_move_cd = 2; }
+        }
+    }
+
+    g_cx = iclamp(g_cx + dx, 2, GW - 3);
+    g_cy = iclamp(g_cy + dy, 2, GH - 3);
+    g_hover_gate = gate_at(g_cx, g_cy);
+}
+
+// ---- Title Screen with Live Fluid-Reaction Diorama ----
+fn tick_title() {
+    if (btnp(UP)) {
+        g_title_sel = (g_title_sel + 2) % 3;
+        sfx_cursor();
+    } else if (btnp(DOWN)) {
+        g_title_sel = (g_title_sel + 1) % 3;
+        sfx_cursor();
+    } else if (btnp(BTN_A) || btnp(START)) {
+        if (g_title_sel == 0) {
+            start_puzzle(g_unlocked - 1);
+            return;
+        } else if (g_title_sel == 1) {
+            g_sel_lv = g_unlocked - 1;
+            g_mode = MODE_SELECT;
+            g_mode_t = 0;
+            sfx_confirm();
+            return;
+        } else {
+            start_sandbox();
+            return;
+        }
+    }
+
+    maintain_title_diorama();
+    sim_step();
+    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(false, false);
+
+    // Ornate top header banner so the live cauldron reaction stays visible!
+    draw_panel(16, 4, 128, 36, STEEL, AMBER);
+    textscale(2);
+    center_text("STEAMWORKS", 9, CINDER, VOID);
+    center_text("STEAMWORKS", 8, GLOW, -1);
+    textscale(1);
+    center_text("ALCHEMIST FLUID FORGE", 25, TIDE, VOID);
+    spr(S_HUD_DROP, 22, 24, 0);
+    spr(S_HUD_DROP, 131, 24, 0);
+
+    // Compact menu card floating cleanly in upper-middle over rising steam
+    draw_panel(30, 46, 100, 50, SLATE, STEEL);
+
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let ry: i64 = 53 + i * 11;
+        let sel: bool = g_title_sel == i;
+        if (sel) {
+            color(DUSK);
+            rect(34, ry - 2, 92, 9);
+            color(AMBER);
+            cursor(37, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(46, ry);
+        if (i == 0) {
+            text("PLAY LV ");
+            num(g_unlocked);
+        } else if (i == 1) {
+            text("LEVEL SELECT");
+        } else {
+            text("SANDBOX LAB");
+        }
+    }
+
+    let st: i64 = total_stars();
+    if (st > 0) {
+        color(GLOW);
+        cursor(52, 87);
+        text("STARS ");
+        num(st);
+        text("/30");
+    } else {
+        center_text("10 PUZZLES + SANDBOX", 87, FOG, -1);
+    }
+}
+
+// ---- Level Select Screen (2x5 Grid of Chambers + Stars + Sandbox) ----
+fn tick_select() {
+    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + 9) % 10; sfx_cursor(); }
+    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % 10; sfx_cursor(); }
+    else if (btnp(UP) || btnp(DOWN)) { g_sel_lv = (g_sel_lv + 5) % 10; sfx_cursor(); }
+    else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
+    else if (btnp(BTN_A) || btnp(START)) {
+        if ((g_sel_lv + 1) <= g_unlocked) {
+            start_puzzle(g_sel_lv);
+            return;
+        } else {
+            sfx_no_clay();
+        }
+    }
+
+    maintain_title_diorama();
+    sim_step();
+    render_world(false, false);
+
+    draw_panel(10, 8, 140, 128, STEEL, AMBER);
+    center_text("SELECT CHAMBER", 14, GLOW, VOID);
+
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        let col: i64 = i % 5;
+        let row: i64 = i / 5;
+        let bx: i64 = 17 + col * 26;
+        let by: i64 = 28 + row * 34;
+        let open: bool = (i + 1) <= g_unlocked;
+        let sel: bool = g_sel_lv == i;
+
+        color(sel ? DUSK : NIGHT);
+        rect(bx, by, 23, 28);
+        color(sel ? SPARK : (open ? STEEL : SLATE));
+        rectb(bx, by, 23, 28);
+
+        color(open ? (sel ? GLOW : FROST) : FOG);
+        cursor(bx + (i == 9 ? 5 : 8), by + 5);
+        num(i + 1);
+
+        if (open) {
+            let st: i64 = g_stars[i];
+            for (let mut s: i64 = 0; s < 3; s += 1) {
+                color(s < st ? AMBER : SLATE);
+                rect(bx + 4 + s * 6, by + 18, 3, 3);
+                if (s < st) { pset(bx + 4 + s * 6, by + 18, GLOW); }
+            }
+        } else {
+            color(SLATE);
+            rect(bx + 8, by + 17, 7, 5);
+        }
+    }
+
+    color(TIDE);
+    cursor(24, 102);
+    draw_level_title(g_sel_lv);
+
+    if ((g_sel_lv + 1) <= g_unlocked) {
+        center_text("A:ENTER   B:TITLE", 116, SPARK, -1);
+    } else {
+        center_text("LOCKED - SOLVE PRIOR", 116, FLAME, -1);
+    }
+}
+
+// ---- Pause Menu Overlay ----
+fn tick_pause_menu() {
+    if (btnp(START) || btnp(BTN_B)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cursor();
+        render_world(true, true);
+        return;
+    } else if (btnp(UP)) {
+        g_pause_sel = (g_pause_sel + 3) % 4;
+        sfx_cursor();
+    } else if (btnp(DOWN)) {
+        g_pause_sel = (g_pause_sel + 1) % 4;
+        sfx_cursor();
+    } else if (btnp(BTN_A)) {
+        g_paused = false;
+        music_pause(0);
+        if (g_pause_sel == 0) {
+            sfx_cursor();
+            render_world(true, true);
+            return;
+        } else if (g_pause_sel == 1) {
+            if (g_mode == MODE_SANDBOX) { build_sandbox(); }
+            else { level_load(g_lv); }
+            sfx_reset();
+            draw_load_splash();
+            return;
+        } else if (g_pause_sel == 2) {
+            if (g_mode == MODE_SANDBOX) {
+                g_sel_lv = g_unlocked - 1;
+                g_mode = MODE_SELECT;
+                sync_music();
+                sfx_confirm();
+            } else {
+                start_sandbox();
+            }
+            return;
+        } else {
+            enter_title();
+            return;
+        }
+    }
+
+    render_world(false, true);
+    draw_panel(34, 38, 92, 74, STEEL, AMBER);
+    center_text("PAUSED", 44, GLOW, VOID);
+
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let ry: i64 = 57 + i * 11;
+        let sel: bool = g_pause_sel == i;
+        if (sel) {
+            color(DUSK);
+            rect(38, ry - 2, 84, 9);
+            color(AMBER);
+            cursor(41, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(49, ry);
+        if (i == 0) { text("RESUME"); }
+        else if (i == 1) { text("RESET LEVEL"); }
+        else if (i == 2) {
+            if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
+            else { text("SANDBOX LAB"); }
+        }
+        else { text("TITLE SCREEN"); }
+    }
+}
+
+// ---- Puzzle Gameplay & Sandbox Gameplay ----
+fn complete_current_level() {
+    let mut stars: i64 = 1;
+    if (g_lv_t <= 1500) { stars = 2; }
+    if (g_lv_t <= 800) { stars = 3; }
+    g_last_stars = stars;
+    if (stars > g_stars[g_lv]) {
+        g_stars[g_lv] = stars;
+    }
+    if (g_lv + 2 > g_unlocked && g_lv + 1 < NUM_LEVELS) {
+        g_unlocked = g_lv + 2;
+    }
+    save_progress();
+
+    if (g_lv == NUM_LEVELS - 1) {
+        g_mode = MODE_ALL_DONE;
+        g_mode_t = 0;
+        sfx_all_done();
+    } else {
+        g_mode = MODE_WIN;
+        g_mode_t = 0;
+        sfx_win();
+    }
+}
+
+fn tick_play() {
+    if (btnp(START)) {
+        g_paused = true;
+        g_pause_sel = 0;
+        music_pause(1);
+        sfx_cursor();
+        render_world(false, true);
+        return;
+    }
+    if (btnp(SELECT)) {
+        if (g_mode == MODE_SANDBOX) {
+            build_sandbox();
+        } else {
+            level_load(g_lv);
+        }
+        g_toast_kind = 2;
+        g_toast_t = 45;
+        sfx_reset();
+        draw_load_splash();
+        return;
+    }
+
+    if (g_toast_t > 0) { g_toast_t -= 1; }
+    g_lv_t += 1;
+
+    update_cursor_input();
+
+    if (g_mode == MODE_SANDBOX) {
+        if (btnp(BTN_B)) {
+            g_sb_brush = (g_sb_brush + 1) % 7;
+            sfx_cursor();
+        }
+        if (btn(BTN_A)) {
+            tool_sandbox_paint(g_cx, g_cy);
+        }
+    } else {
+        // Smart Context A: Toggle Sluice Gate on press, or Dig Sandstone Dirt while held!
+        if (btnp(BTN_A) && g_hover_gate >= 0) {
+            toggle_gate_group(gt_mat[g_hover_gate]);
+        } else if (btn(BTN_A) && g_hover_gate < 0) {
+            tool_dig(g_cx, g_cy);
+        }
+        // B: Place Clay Plugs (or toggle gate if pressed right on a gate with 0 clay)
+        if (btnp(BTN_B) && g_hover_gate >= 0 && g_clay <= 0) {
+            toggle_gate_group(gt_mat[g_hover_gate]);
+        } else if (btn(BTN_B)) {
+            tool_clay(g_cx, g_cy);
+        }
+    }
+
+    sim_step();
+    let solved: bool = goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(true, true);
+
+    if (g_mode == MODE_PLAY && solved) {
+        complete_current_level();
+    }
+}
+
+fn tick_win(grand_finale: bool) {
+    if (g_mode_t > 20) {
+        if (btnp(BTN_A) || btnp(START)) {
+            if (grand_finale) { start_sandbox(); }
+            else { start_puzzle(g_lv + 1); }
+            return;
+        } else if (btnp(BTN_B)) {
+            enter_title();
+            return;
+        } else if (btnp(SELECT)) {
+            start_puzzle(g_lv);
+            return;
+        }
+    }
+
+    sim_step();
+    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    render_world(false, true);
+
+    draw_panel(22, 34, 116, 80, AMBER, GLOW);
+    textscale(2);
+    if (grand_finale) {
+        center_text("MASTER!", 42, GLOW, CINDER);
+    } else {
+        center_text("SOLVED!", 42, GLOW, CINDER);
+    }
+    textscale(1);
+
+    color(TIDE);
+    cursor(34, 60);
+    draw_level_title(g_lv);
+
+    for (let mut s: i64 = 0; s < 3; s += 1) {
+        let sx: i64 = 59 + s * 16;
+        spr(s < g_last_stars ? S_STAR_ON : S_STAR_OFF, sx, 73, 0);
+    }
+
+    if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
+        if (grand_finale) {
+            center_text("A:SANDBOX   B:TITLE", 94, SPARK, -1);
+        } else {
+            center_text("PRESS A NEXT LEVEL", 94, SPARK, -1);
+        }
+    }
+}
+
+// ---- Ember Pocket Lifecycle Entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_progress();
+    enter_title();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    sync_music();
+}
+
+@on_tick
+fn tick() {
+    g_tick += 1;
+    g_mode_t += 1;
+    sfx_tick();
+
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+    } else if (g_mode == MODE_SELECT) {
+        tick_select();
+    } else if (g_mode == MODE_PLAY || g_mode == MODE_SANDBOX) {
+        if (g_paused) { tick_pause_menu(); }
+        else { tick_play(); }
+    } else if (g_mode == MODE_WIN) {
+        tick_win(false);
+    } else {
+        tick_win(true);
+    }
+}

@@ -1,0 +1,211 @@
+// EMBER PINBALL - deterministic fixed-point math, particles, popups, and Top-3 save persistence.
+
+// Quarter-wave sine table: round(256 * sin(k * pi / 128)) for k = 0..64.
+const SIN_Q: i64[65] = [
+    0, 6, 13, 19, 25, 31, 38, 44, 50,
+    56, 62, 68, 74, 80, 86, 92, 98,
+    104, 109, 115, 121, 126, 132, 137, 142,
+    147, 153, 158, 162, 167, 172, 177, 181,
+    185, 190, 194, 198, 202, 206, 209, 213,
+    216, 220, 223, 226, 229, 231, 234, 237,
+    239, 241, 243, 245, 247, 248, 250, 251,
+    252, 253, 254, 255, 255, 256, 256, 256
+];
+
+fn abs_i64(v: i64) -> i64 {
+    return (v < 0) ? -v : v;
+}
+
+fn min_i64(a: i64, b: i64) -> i64 {
+    return (a < b) ? a : b;
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    return (a > b) ? a : b;
+}
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+// Fixed-point sine for angle a in ANG_FULL (1024 steps = 360 deg). Returns -256..+256.
+fn sin_fp(a: i64) -> i64 {
+    let mut u: i64 = a % ANG_FULL;
+    if (u < 0) { u += ANG_FULL; }
+    let mut q: i64 = 0;
+    let mut neg: bool = false;
+    if (u < 256) {
+        q = u;
+    } else if (u < 512) {
+        q = 512 - u;
+    } else if (u < 768) {
+        q = u - 512;
+        neg = true;
+    } else {
+        q = 1024 - u;
+        neg = true;
+    }
+    let idx: i64 = q / 4;
+    let rem: i64 = q % 4;
+    let mut val: i64 = 256;
+    if (idx < 64) {
+        let a0: i64 = SIN_Q[idx];
+        let a1: i64 = SIN_Q[idx + 1];
+        val = a0 + ((a1 - a0) * rem) / 4;
+    }
+    return neg ? -val : val;
+}
+
+fn cos_fp(a: i64) -> i64 {
+    return sin_fp(a + 256);
+}
+
+// Fast exact integer square root (handles up to 62-bit positive values safely).
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 16777216) { x = 4096; }
+    else if (x > 65536) { x = 256; }
+    else if (x > 256) { x = 32; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut it: i64 = 0;
+    while (y != x && it < 20) {
+        if (y > x && it > 2) { break; }
+        x = y;
+        if (x <= 0) { return 0; }
+        y = (x + n / x) / 2;
+        it += 1;
+    }
+    // Guarantee x*x <= n < (x+1)*(x+1)
+    while (x * x > n) { x -= 1; }
+    return x;
+}
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = abs_i64(v);
+    let mut d: i64 = 1;
+    while (n >= 10) {
+        n /= 10;
+        d += 1;
+    }
+    return d;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let w: i64 = textw(s);
+    let x: i64 = (160 - w) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- particles & floating score popups ----
+fn clear_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        pt_life[i] = 0;
+    }
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        pops[j].life = 0;
+    }
+}
+
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_i;
+    g_pt_i = (g_pt_i + 1) % MAX_PARTS;
+    pt_x[i] = x;
+    pt_y[i] = y;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn burst_sparks(x: i64, y: i64, n: i64, col1: i64, col2: i64, spd: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let ang: i64 = rnd(ANG_FULL);
+        let mag: i64 = spd / 2 + rnd(spd);
+        let vx: i64 = (cos_fp(ang) * mag) / FP;
+        let vy: i64 = (sin_fp(ang) * mag) / FP;
+        emit_part(x, y, vx, vy, 12 + rnd(12), (i % 2 == 0) ? col1 : col2);
+    }
+}
+
+fn update_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += 12;
+            pt_vx[i] = (pt_vx[i] * 15) / 16;
+            pt_life[i] -= 1;
+        }
+    }
+    for (let mut j: i64 = 0; j < MAX_POPS; j += 1) {
+        if (pops[j].life > 0) {
+            pops[j].y -= 64;
+            pops[j].life -= 1;
+        }
+    }
+}
+
+fn add_pop(x: i64, y: i64, kind: i64, val: i64) {
+    let i: i64 = g_pop_i;
+    g_pop_i = (g_pop_i + 1) % MAX_POPS;
+    pops[i].x = clamp_i64(x, 16 * FP, 124 * FP);
+    pops[i].y = clamp_i64(y, 18 * FP, 240 * FP);
+    pops[i].life = 36;
+    pops[i].kind = kind;
+    pops[i].val = val;
+}
+
+fn show_banner(id: i64, dur: i64) {
+    g_banner_id = id;
+    g_banner_t = dur;
+}
+
+// ---- Top 3 High Score & Record Save Persistence ----
+fn load_records() {
+    g_hi1 = load(SAV_HI1);
+    g_hi2 = load(SAV_HI2);
+    g_hi3 = load(SAV_HI3);
+    g_best_mb = load(SAV_BEST_MB);
+    g_best_mult = load(SAV_BEST_MULT);
+    if (g_hi1 < 0) { g_hi1 = 0; }
+    if (g_hi2 < 0) { g_hi2 = 0; }
+    if (g_hi3 < 0) { g_hi3 = 0; }
+    if (g_best_mb < 0) { g_best_mb = 0; }
+    if (g_best_mult < 1) { g_best_mult = 1; }
+}
+
+fn save_records() {
+    save(SAV_HI1, g_hi1);
+    save(SAV_HI2, g_hi2);
+    save(SAV_HI3, g_hi3);
+    save(SAV_BEST_MB, g_best_mb);
+    save(SAV_BEST_MULT, g_best_mult);
+}
+
+fn record_final_score(sc: i64) {
+    if (sc <= 0) { return; }
+    if (sc > g_hi1) {
+        g_hi3 = g_hi2;
+        g_hi2 = g_hi1;
+        g_hi1 = sc;
+        g_new_hi = true;
+    } else if (sc > g_hi2 && sc != g_hi1) {
+        g_hi3 = g_hi2;
+        g_hi2 = sc;
+    } else if (sc > g_hi3 && sc != g_hi1 && sc != g_hi2) {
+        g_hi3 = sc;
+    }
+    if (g_mb_count > g_best_mb) { g_best_mb = g_mb_count; }
+    if (g_mult > g_best_mult) { g_best_mult = g_mult; }
+    save_records();
+}
