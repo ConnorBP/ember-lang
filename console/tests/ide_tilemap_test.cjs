@@ -189,16 +189,18 @@ section('3-shape scanner and real carts');
   eq(bmRe.length, 4, 'blaze_maze re-scan still finds 4 maps');
   check(TM.equal(bmRe[0].grid, bmMutGrid), 'blaze_maze edit round-trips losslessly');
 
-  // Optional Tidewatch (if present in repo)
-  const twPath = path.join(CARTS, 'tidewatch.ember');
-  if (fs.existsSync(twPath)) {
-    const twSrc = fs.readFileSync(twPath, 'utf8');
-    const twBlocks = TM.scanAll(twSrc);
-    check(twBlocks.length >= 1, 'tidewatch.ember has @map blocks (' + twBlocks.length + ')');
-    if (twBlocks.length) {
-      const twMut = TM.paint(twBlocks[0].grid, [[1, 1]], twBlocks[0].legend[0].ch);
-      const twWb = TM.writeBack(twSrc, twBlocks[0], twMut);
-      check(!twWb || !twWb.error, 'tidewatch writeBack clean');
+  // Tidewatch & Sunward canonical @map carts
+  for (const [fname, minMaps] of [['tidewatch.ember', 4], ['sunward.ember', 8]]) {
+    const p = path.join(CARTS, fname);
+    if (fs.existsSync(p)) {
+      const src = fs.readFileSync(p, 'utf8');
+      const blocks = TM.scanAll(src);
+      check(blocks.length >= minMaps, fname + ' has @map blocks (' + blocks.length + ')');
+      if (blocks.length) {
+        const mut = TM.paint(blocks[0].grid, [[1, 1]], blocks[0].legend[0].ch);
+        const wb = TM.writeBack(src, blocks[0], mut);
+        check(!wb || !wb.error, fname + ' writeBack clean');
+      }
     }
   }
 

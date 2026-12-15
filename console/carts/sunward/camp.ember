@@ -1,0 +1,470 @@
+// ============================================================================
+// camp.ember - Sunlit Title Diorama, 3-Tab Sky-Camp & Stage Summary
+// ============================================================================
+
+fn draw_stage_name(st: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (st == 0) { text("S1 SUN GATE"); }
+    else if (st == 1) { text("S2 WHISPER PINES"); }
+    else if (st == 2) { text("S3 TORRENT FORD"); }
+    else if (st == 3) { text("S4 WIND CRAGS"); }
+    else if (st == 4) { text("S5 CLOISTER"); }
+    else if (st == 5) { text("S6 TWIN BEACONS"); }
+    else if (st == 6) { text("S7 BRASS CAUSEWAY"); }
+    else { text("S8 ECLIPSE SPIRE"); }
+}
+
+fn draw_upg_name(idx: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (idx == 0) { text("WARDEN: BRACE +1HP"); }
+    else if (idx == 1) { text("WARDEN: RAM CHARGE"); }
+    else if (idx == 2) { text("LANCER: PATHFINDER"); }
+    else if (idx == 3) { text("LANCER: PINCER +1D"); }
+    else if (idx == 4) { text("MORTAR: SAFE CORE"); }
+    else if (idx == 5) { text("MORTAR: SUNBURST"); }
+    else if (idx == 6) { text("ARCANE: TORRENT"); }
+    else if (idx == 7) { text("ARCANE: TAILWIND"); }
+    else if (idx == 8) { text("SQUAD: 4TH SLOT"); }
+    else if (idx == 9) { text("GRID: BEACON +1HP"); }
+    else { text("CORE: CHRONOS +1"); }
+}
+
+fn draw_upg_desc(idx: i64, x: i64, y: i64) {
+    color(C_MIST);
+    cursor(x, y);
+    if (idx == 0) { text("PUSH IMMUNE +1 MAX HP"); }
+    else if (idx == 1) { text("+1 DMG AFTER 2+ MOVE"); }
+    else if (idx == 2) { text("MV 5 & FREE FORESTS"); }
+    else if (idx == 3) { text("+1 FLANK PULL DMG"); }
+    else if (idx == 4) { text("0 ALLY CENTER DMG"); }
+    else if (idx == 5) { text("+1 MORTAR CENTER DMG"); }
+    else if (idx == 6) { text("+1 BEAM DMG ON RIVER"); }
+    else if (idx == 7) { text("+1 MV TO ADJ ALLIES"); }
+    else if (idx == 8) { text("DEPLOY ARCANIST ALL"); }
+    else if (idx == 9) { text("+1 SHARED BEACON HP"); }
+    else { text("2 REWINDS PER STAGE"); }
+}
+
+// ---- Title Screen (Sunlit Highland Citadel Diorama) ----
+
+fn tick_title() {
+    g_mode_t += 1;
+    if (btnp(BTN_UP) || btnp(BTN_DOWN)) {
+        g_title_sel = 1 - g_title_sel;
+        sfx_cursor();
+    }
+    if (btnp(BTN_A) || btnp(BTN_START)) {
+        sfx_select();
+        if (g_title_sel == 0) {
+            g_mode = MODE_CAMP;
+            g_camp_tab = 0;
+            g_camp_sel = iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1);
+            load_stage_map(g_camp_sel);
+            sync_camp_music();
+        } else {
+            start_stage(iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1), true);
+        }
+    }
+}
+
+fn draw_title() {
+    backlight(96);
+    light(-1);
+    cls(C_TIDE);
+
+    // Highland sunlit sky bands & cloud-sea
+    color(C_SLATE);
+    rect(0, 0, 160, 36);
+    color(C_TIDE);
+    rect(0, 36, 160, 52);
+    // Drifting highland clouds
+    let drift: i64 = (g_mode_t / 6) % 160;
+    color(C_FROST);
+    rect((drift + 10) % 160, 40, 24, 4);
+    rect((drift + 95) % 160, 48, 30, 4);
+    color(C_FROST);
+    rect(0, 88, 160, 56);
+    color(C_MIST);
+    rect(0, 96, 160, 48);
+
+    // Distant sunlit limestone peaks
+    color(C_FOG);
+    rect(8, 66, 36, 30);
+    rect(16, 56, 20, 10);
+    rect(112, 62, 42, 34);
+    rect(122, 52, 22, 10);
+
+    // Central Citadel Terrace
+    color(C_SLATE);
+    rect(34, 76, 92, 24);
+    color(C_MIST);
+    rect(38, 72, 84, 6);
+    color(C_FROST);
+    rect(40, 70, 80, 3);
+
+    // Glowing Helio-Beacon Tower + Sunbeams
+    light(100);
+    color(C_GLOW);
+    circ(80, 54, 14 + ((g_mode_t / 16) & 1));
+    color(C_SPARK);
+    circ(80, 54, 8);
+    spr(SPR_BEACON_BIG, 72, 51, 0);
+
+    // Vanguard silhouettes on parapet
+    let bob: i64 = (g_mode_t / 20) & 1;
+    spr(bob == 0 ? SPR_WARDEN : SPR_WARDEN_B, 50, 59, 0);
+    spr(bob == 0 ? SPR_LANCER : SPR_LANCER_B, 98, 59, 1);
+
+    // Title Banner (centered over crisp twilight-slate header)
+    textscale(2);
+    color(C_VOID);
+    cursor(46, 9);
+    text("SUNWARD");
+    color(C_SPARK);
+    cursor(45, 8);
+    text("SUNWARD");
+    textscale(1);
+
+    color(C_VOID);
+    cursor(43, 27);
+    text("CITADEL TACTICS");
+    color(C_AMBER);
+    cursor(42, 26);
+    text("CITADEL TACTICS");
+
+    // Menu Panel
+    color(C_VOID);
+    rect(26, 98, 108, 30);
+    color(C_AMBER);
+    rectb(26, 98, 108, 30);
+
+    color(g_title_sel == 0 ? C_GLOW : C_MIST);
+    cursor(38, 104);
+    text(g_title_sel == 0 ? "> SKY-CAMP" : "  SKY-CAMP");
+
+    color(g_title_sel == 1 ? C_GLOW : C_MIST);
+    cursor(38, 115);
+    text(g_title_sel == 1 ? "> QUICK SORTIE" : "  QUICK SORTIE");
+
+    // Footer Best Score & Medals
+    color(C_NIGHT);
+    rect(0, 132, 160, 12);
+    color(C_GLOW);
+    cursor(6, 135);
+    text("BEST:");
+    num(g_best_score);
+    cursor(94, 135);
+    text("MEDALS:");
+    num(count_medals());
+    text("/24");
+}
+
+// ---- Sky-Camp Hub (WAR MAP / ARMORY / CHRONICLE) ----
+
+fn tick_camp() {
+    g_mode_t += 1;
+    if (btnp(BTN_LEFT) || btnp(BTN_SELECT)) {
+        g_camp_tab = (g_camp_tab + 2) % 3;
+        g_camp_sel = g_camp_tab == 0 ? iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1) : 0;
+        g_camp_scroll = 0;
+        if (g_camp_tab == 0) { load_stage_map(g_camp_sel); }
+        sync_camp_music();
+        sfx_cursor();
+    } else if (btnp(BTN_RIGHT)) {
+        g_camp_tab = (g_camp_tab + 1) % 3;
+        g_camp_sel = g_camp_tab == 0 ? iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1) : 0;
+        g_camp_scroll = 0;
+        if (g_camp_tab == 0) { load_stage_map(g_camp_sel); }
+        sync_camp_music();
+        sfx_cursor();
+    }
+
+    if (btnp(BTN_B)) {
+        g_mode = MODE_TITLE;
+        sfx_cancel();
+        return;
+    }
+
+    if (g_camp_tab == 0) {
+        if (btnp(BTN_UP) && g_camp_sel > 0) {
+            g_camp_sel -= 1;
+            load_stage_map(g_camp_sel);
+            sfx_cursor();
+        } else if (btnp(BTN_DOWN) && g_camp_sel < MAX_STAGES - 1) {
+            g_camp_sel += 1;
+            load_stage_map(g_camp_sel);
+            sfx_cursor();
+        } else if (btnp(BTN_A) || btnp(BTN_START)) {
+            if (g_camp_sel < g_stage_unlock) {
+                sfx_select();
+                start_stage(g_camp_sel, true);
+            } else {
+                sfx_cancel();
+            }
+        }
+    } else if (g_camp_tab == 1) {
+        if (btnp(BTN_UP) && g_camp_sel > 0) {
+            g_camp_sel -= 1;
+            if (g_camp_sel < g_camp_scroll) { g_camp_scroll = g_camp_sel; }
+            sfx_cursor();
+        } else if (btnp(BTN_DOWN) && g_camp_sel < MAX_UPG - 1) {
+            g_camp_sel += 1;
+            if (g_camp_sel >= g_camp_scroll + 6) { g_camp_scroll = g_camp_sel - 5; }
+            sfx_cursor();
+        } else if (btnp(BTN_A)) {
+            let cost: i64 = UPG_COST[g_camp_sel];
+            if (!has_upg(g_camp_sel) && g_crests >= cost) {
+                g_crests -= cost;
+                g_upg_mask = g_upg_mask | (1 << g_camp_sel);
+                save_progress();
+                sfx_upgrade();
+            } else {
+                sfx_cancel();
+            }
+        }
+    }
+}
+
+fn draw_camp_minimap(ox: i64, oy: i64) {
+    let m: u8[] = g_map[..];
+    color(C_VOID);
+    rect(ox - 1, oy - 1, 42, 34);
+    let mut ty: i64 = 0;
+    while (ty < MAP_H) {
+        let mut tx: i64 = 0;
+        while (tx < MAP_W) {
+            let t: i64 = m[map_idx(tx, ty)] as i64;
+            let mut col: i64 = C_MIST;
+            if (t == T_FOREST) { col = C_TIDE; }
+            else if (t == T_RIDGE) { col = C_STEEL; }
+            else if (t == T_RUINS) { col = C_FROST; }
+            else if (t == T_RIVER) { col = C_TIDE; }
+            else if (t == T_CHASM) { col = C_VOID; }
+            else if (t == T_BRIDGE) { col = C_AMBER; }
+            else if (t == T_BEACON) { col = C_GLOW; }
+            else if (t == T_PARAPET) { col = C_SLATE; }
+            color(col);
+            rect(ox + tx * 4, oy + ty * 4, 4, 4);
+            tx += 1;
+        }
+        ty += 1;
+    }
+    color(C_AMBER);
+    rectb(ox - 1, oy - 1, 42, 34);
+}
+
+fn draw_camp() {
+    backlight(92);
+    light(-1);
+    cls(C_NIGHT);
+    light(100);
+
+    // Top Tab Bar
+    color(C_SLATE);
+    rect(0, 0, 160, 14);
+    color(g_camp_tab == 0 ? C_GLOW : C_MIST);
+    cursor(5, 4);
+    text(g_camp_tab == 0 ? "[MAP]" : " MAP ");
+    color(g_camp_tab == 1 ? C_GLOW : C_MIST);
+    cursor(40, 4);
+    text(g_camp_tab == 1 ? "[ARMORY]" : " ARMORY ");
+    color(g_camp_tab == 2 ? C_GLOW : C_MIST);
+    cursor(90, 4);
+    text(g_camp_tab == 2 ? "[CODEX]" : " CODEX ");
+
+    // Sun-Crest counter
+    spr(SPR_CREST, 134, 3, 0);
+    color(C_SPARK);
+    cursor(144, 4);
+    num(g_crests);
+
+    if (g_camp_tab == 0) {
+        // WAR MAP: Left list of 8 stages + Right live map preview
+        let mut s: i64 = 0;
+        while (s < MAX_STAGES) {
+            let y: i64 = 20 + s * 13;
+            let locked: bool = s >= g_stage_unlock;
+            if (s == g_camp_sel) {
+                color(C_DUSK);
+                rect(3, y - 2, 102, 11);
+                color(C_AMBER);
+                rectb(3, y - 2, 102, 11);
+            }
+            let col: i64 = locked ? C_STEEL : (s == g_camp_sel ? C_SPARK : C_FROST);
+            draw_stage_name(s, 7, y, col);
+            // 3 medal pips
+            let mut mb: i64 = 0;
+            while (mb < 3) {
+                let got: bool = ((g_medal_mask >> (s * 3 + mb)) & 1) != 0;
+                color(got ? C_GLOW : C_SLATE);
+                rect(88 + mb * 5, y + 1, 3, 4);
+                mb += 1;
+            }
+            s += 1;
+        }
+        draw_camp_minimap(112, 22);
+        color(C_GLOW);
+        cursor(112, 62);
+        text("MEDALS");
+        let b0: bool = ((g_medal_mask >> (g_camp_sel * 3)) & 1) != 0;
+        let b1: bool = ((g_medal_mask >> (g_camp_sel * 3 + 1)) & 1) != 0;
+        let b2: bool = ((g_medal_mask >> (g_camp_sel * 3 + 2)) & 1) != 0;
+        color(b0 ? C_GLOW : C_FOG);
+        cursor(112, 72);
+        text("* CLEAR");
+        color(b1 ? C_GLOW : C_FOG);
+        cursor(112, 81);
+        text("* 0 GRID");
+        color(b2 ? C_GLOW : C_FOG);
+        cursor(112, 90);
+        text("* STYLE");
+
+        color(C_VOID);
+        rect(0, 128, 160, 16);
+        color(C_AMBER);
+        cursor(6, 133);
+        if (g_camp_sel < g_stage_unlock) {
+            text("A:LAUNCH  L/R:TABS  B:TITLE");
+        } else {
+            text("CLEAR PRIOR STAGE TO UNLOCK");
+        }
+    } else if (g_camp_tab == 1) {
+        // ARMORY: 6 visible upgrade rows
+        let mut r: i64 = 0;
+        while (r < 6) {
+            let idx: i64 = g_camp_scroll + r;
+            if (idx >= MAX_UPG) { break; }
+            let y: i64 = 20 + r * 15;
+            let owned: bool = has_upg(idx);
+            if (idx == g_camp_sel) {
+                color(C_DUSK);
+                rect(4, y - 2, 152, 13);
+                color(C_AMBER);
+                rectb(4, y - 2, 152, 13);
+            }
+            let col: i64 = owned ? C_TIDE : (idx == g_camp_sel ? C_SPARK : C_FROST);
+            draw_upg_name(idx, 8, y + 1, col);
+            cursor(122, y + 1);
+            if (owned) {
+                color(C_TIDE);
+                text("OWNED");
+            } else {
+                color(g_crests >= UPG_COST[idx] ? C_GLOW : C_FLAME);
+                num(UPG_COST[idx]);
+                text(" CR");
+            }
+            r += 1;
+        }
+        color(C_VOID);
+        rect(0, 114, 160, 30);
+        color(C_AMBER);
+        line(0, 114, 159, 114);
+        draw_upg_desc(g_camp_sel, 8, 119);
+        color(C_GLOW);
+        cursor(8, 132);
+        text("A:PURCHASE  L/R:TABS  B:BACK");
+    } else {
+        // CHRONICLE & CODEX
+        color(C_GLOW);
+        cursor(8, 20);
+        text("SUNWARD CAMPAIGN RECORD");
+        color(C_FROST);
+        cursor(8, 32);
+        text("BEST SCORE: ");
+        num(g_best_score);
+        cursor(8, 42);
+        text("VICTORIES:  ");
+        num(g_stat_wins);
+        cursor(8, 52);
+        text("RING-OUTS:  ");
+        num(g_stat_ringouts);
+        cursor(8, 62);
+        text("FRIEND-KO:  ");
+        num(g_stat_ff);
+
+        color(C_AMBER);
+        cursor(8, 76);
+        text("TERRAIN TACTICS:");
+        color(C_MIST);
+        cursor(8, 86);
+        text("FOREST: -1 DMG TAKEN");
+        cursor(8, 95);
+        text("RIDGE:  +1 DMG & +1 RNG");
+        cursor(8, 104);
+        text("RIVER:  +1 DMG TAKEN");
+        cursor(8, 113);
+        text("CHASM:  PUSH = INSTANT KO!");
+        cursor(8, 122);
+        text("RUINS:  SLAM = +1D & BREAK");
+
+        color(C_GLOW);
+        cursor(8, 134);
+        text("L/R:TABS   B:TITLE");
+    }
+}
+
+// ---- Victory / Defeat Summary ----
+
+fn tick_summary() {
+    g_mode_t += 1;
+    if (g_mode_t < 15) { return; }
+    if (btnp(BTN_A) || btnp(BTN_START) || btnp(BTN_B)) {
+        sfx_select();
+        g_mode = MODE_CAMP;
+        g_camp_tab = 0;
+        g_camp_sel = iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1);
+        load_stage_map(g_camp_sel);
+        music_enter_camp();
+        sync_camp_music();
+    }
+}
+
+fn draw_summary() {
+    backlight(90);
+    light(-1);
+    cls(C_NIGHT);
+    light(100);
+
+    let win: bool = g_mode == MODE_VICTORY;
+    color(win ? C_AMBER : C_EMBER);
+    rect(12, 12, 136, 120);
+    color(C_VOID);
+    rect(14, 14, 132, 116);
+
+    textscale(2);
+    color(win ? C_SPARK : C_FLAME);
+    cursor(win ? 28 : 34, 22);
+    text(win ? "VICTORY" : "DEFEAT");
+    textscale(1);
+
+    draw_stage_name(g_stage, 26, 44, C_GLOW);
+
+    color(C_FROST);
+    cursor(26, 58);
+    text("SCORE:     ");
+    num(g_stage_score);
+    cursor(26, 68);
+    text("KILLS:     ");
+    num(g_stage_kills);
+    cursor(26, 78);
+    text("RING-OUTS: ");
+    num(g_stage_ringouts);
+    cursor(26, 88);
+    text("BEACON HP: ");
+    num(g_beacon_hp);
+    text("/");
+    num(g_beacon_max);
+
+    if (win) {
+        color(C_GLOW);
+        cursor(26, 102);
+        text("NEW CRESTS: +");
+        num(g_stage_medals_new);
+    }
+
+    color(C_TIDE);
+    cursor(32, 118);
+    text("PRESS A FOR SKY-CAMP");
+}

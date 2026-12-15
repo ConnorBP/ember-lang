@@ -1810,7 +1810,8 @@ async function moduleSections(modPath) {
         continue;
       }
       let muted = music, count = 0;
-      muted = muted.replace(/music\(r"""tune /g, () => { count++; return 'music(r"""tunx '; });
+      muted = muted.replace(/\bmusic\(r"""tune /g, () => { count++; return 'music(r"""tunx '; });
+      muted = muted.replace(/\b(music_queue|music_cue)\(\s*r"""tune /g, (m0) => m0.slice(0, -5) + 'tunx ');
       assert(count === blocks.length && muted.length === music.length, name + ': the muted copy changed ' + count + ' of ' + blocks.length + ' tune texts or its length');
       // bare: the tune blocks, the tune_<name>(); statements and the music-native call statements removed
       let bare = music;
@@ -1862,7 +1863,16 @@ async function moduleSections(modPath) {
           const tr = run(traced, inputs);
           wantStream = modelStream(tr);
           for (let t = 0; t < TICKS; t++) if (tr.cartRecs[t].join('|') !== mu.cartRecs[t].join('|') || tr.musicRecs[t].join('|') !== mu.musicRecs[t].join('|')) throw new Error(name + ' (' + pn + '): the traced copy differs from the cart at tick ' + (t + 1));
-          for (const l of tr.logs) { const m1 = /^M (tune|stop|pause|duck|tempo|lane|trans|vary|sec|queue|cue)\b/.exec(l); if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1; const m2 = /^M tune (\S+)$/.exec(l); if (m2) called.add(m2[1]); }
+          for (const l of tr.logs) {
+            const m1 = /^M (tune|stop|pause|duck|tempo|lane|trans|vary|sec|queue|cue)\b/.exec(l);
+            if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1;
+            const m2 = /^M tune (\S+)$/.exec(l);
+            if (m2) called.add(traceTables.tuneText[m2[1]] !== undefined ? traceTables.tuneText[m2[1]] : m2[1]);
+            const m3 = /^M queue (\d+)$/.exec(l);
+            if (m3 && traceTables.queueTexts[+m3[1]] !== undefined) called.add(traceTables.queueTexts[+m3[1]]);
+            const m4 = /^M cue (\d+)$/.exec(l);
+            if (m4 && traceTables.cueTexts[+m4[1]] !== undefined) called.add(traceTables.cueTexts[+m4[1]]);
+          }
         }
         const expectLines = hasOwn ? called.size : blocks.length;
         eq(mt.logs.filter((l) => l.startsWith('music: ')), expectLines ? Array(mt.logs.filter((l) => l.startsWith('music: ')).length).fill("music: line 1: the first line must start with 'tune <name>'") : [], name + ' (' + pn + '): the muted copy logs only the line-1 rejection');

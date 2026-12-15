@@ -1,0 +1,490 @@
+// ============================================================================
+// sprites.ember - Sunlit Highland Citadel pixel art for SUNWARD
+// ============================================================================
+// Daylight Tabletop Palette:
+//   0 VOID (outlines/chasm), 2 DUSK, 3 SLATE, 4 STEEL, 5 FOG, 6 MIST, 7 FROST
+//   8 CINDER (bronze), 9 EMBER (automata core), 10 FLAME (telegraph),
+//   12 AMBER (brass), 13 GLOW (sunlit gold), 14 SPARK, 15 TIDE (cerulean/sage)
+
+fn load_sprites_tiles() {
+    // 16: SPR_T_PLAINS (14x14) - sunlit limestone flagstones & golden grass flecks
+    sprite(r"""
+        66666666666665
+        67766666666665
+        676666d6666665
+        66666666666665
+        6666666666d665
+        66666666666665
+        66666655666665
+        66666666666665
+        66d66666666665
+        66666666666665
+        66666666676665
+        66666666666665
+        66666666666665
+        55555555555554
+    """, SPR_T_PLAINS);
+
+    // 17: SPR_T_FOREST (14x14) - alpine sage-pine canopy (TIDE + GLOW over SLATE)
+    sprite(r"""
+        66666f36666665
+        6666fdf3666665
+        666fdfdf366665
+        66f3fdf3f36665
+        6663f3f3366665
+        66f3fdfdf36665
+        6fdf3fdf3f3665
+        6633fdfdf33665
+        6663f3f3f36665
+        66f333f333f665
+        66633888336665
+        666668c8666665
+        66665333566665
+        55555555555554
+    """, SPR_T_FOREST);
+
+    // 18: SPR_T_RIDGE (14x14) - stepped highland limestone crag (high ground)
+    sprite(r"""
+        66665777566665
+        66657777756665
+        66577667775665
+        65776666677565
+        65666446666565
+        57764444677755
+        57664554666755
+        56644554466655
+        56443443446655
+        54433443344655
+        44333333334444
+        43334444333344
+        33344444433334
+        44444444444443
+    """, SPR_T_RIDGE);
+
+    // 19: SPR_T_RUINS (14x14) - destructible carved ashlar pillar
+    sprite(r"""
+        66600000000665
+        66077777776065
+        66076666665065
+        66076544565065
+        66066433465065
+        66066544565065
+        66076666665065
+        66076555665065
+        66066545665065
+        66066666654065
+        66055555544065
+        66044444443065
+        66600000000665
+        55555555555554
+    """, SPR_T_RUINS);
+
+    // 20: SPR_T_RIVER (14x14) - cerulean alpine torrent with whitecaps
+    sprite(r"""
+        5ffffffffffff5
+        ffff77ffffffff
+        fff77fffffff7f
+        fffffffffff77f
+        ff33ffffffff3f
+        ffffffffffffff
+        ffffff77ffffff
+        fffff77fffffff
+        fffffffff33fff
+        f77fffffffffff
+        77fffffffff77f
+        ffff33ffff77ff
+        ffffffffffffff
+        4ffffffffffff4
+    """, SPR_T_RIVER);
+
+    // 21: SPR_T_CHASM (14x14) - bottomless cloud-sea abyss (Ring-Out KO)
+    sprite(r"""
+        33333333333333
+        32222222222223
+        21111111111112
+        21000000000012
+        20000000000002
+        20000011000002
+        20000000000002
+        20001000000002
+        20000000010002
+        20000000000002
+        20000000000002
+        21000000000012
+        21100000000112
+        22111111111122
+    """, SPR_T_CHASM);
+
+    // 22: SPR_T_BRIDGE (14x14) - burnished brass & timber sky-causeway
+    sprite(r"""
+        00000000000000
+        cccccccccccccc
+        8dddddddddddd8
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8cccccccccccc8
+        88888888888888
+        00000000000000
+    """, SPR_T_BRIDGE);
+
+    // 23: SPR_T_BEACON (14x14) - Helio-Beacon sanctuary tower
+    sprite(r"""
+        66666000066665
+        66660cddc06665
+        6660cdeedc0665
+        6660deeeed0665
+        6660cdeedc0665
+        66660cddc06665
+        66600777700665
+        660776cc677065
+        660766dd665065
+        660766cc665065
+        66066555565065
+        60777666655505
+        60444444444405
+        55000000000054
+    """, SPR_T_BEACON);
+
+    // 24: SPR_T_PARAPET (14x14) - indestructible bastion battlement wall
+    sprite(r"""
+        00000000000000
+        07770777707770
+        06660666606660
+        05550555505550
+        04444444444440
+        05555555555550
+        04434444434440
+        04434444434440
+        03333333333330
+        04444434444440
+        03333333333330
+        03323333323330
+        02222222222220
+        00000000000000
+    """, SPR_T_PARAPET);
+}
+
+fn load_sprites_vanguard() {
+    // 0: SPR_WARDEN (12x12) - Aegis Warden (tower shield + cerulean crest)
+    sprite(r"""
+        ....0000....
+        ...0ffff0...
+        ..0f7777f0..
+        ..07077070..
+        .0077777700.
+        0cd0ffff0770
+        0cd0f77f0770
+        0cd0ffff0770
+        0cc07777000.
+        .00033330...
+        ...030030...
+        ...00..00...
+    """, SPR_WARDEN);
+
+    // 25: SPR_WARDEN_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        ....0000....
+        ...0ffff0...
+        ..0f7777f0..
+        ..07077070..
+        .0077777700.
+        0cd0ffff0770
+        0cd0f77f0770
+        0cd0ffff0770
+        0cc07777000.
+        ...030030...
+        ...00..00...
+    """, SPR_WARDEN_B);
+
+    // 1: SPR_LANCER (12x12) - Gale Lancer (plumed helm + long lance)
+    sprite(r"""
+        .........00.
+        ...0000.0e0.
+        ..0ffdf0070.
+        ..07077070..
+        ...077770...
+        ..0fffff70..
+        .0f77ff700..
+        ..0077770...
+        ...0f00f0...
+        ..030..030..
+        ..00....00..
+        ............
+    """, SPR_LANCER);
+
+    // 26: SPR_LANCER_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        .........00.
+        ...0000.0e0.
+        ..0ffdf0070.
+        ..07077070..
+        ...077770...
+        ..0fffff70..
+        .0f77ff700..
+        ..0077770...
+        ...0f00f0...
+        ..030..030..
+        ..00....00..
+    """, SPR_LANCER_B);
+
+    // 2: SPR_MORTAR (12x12) - Sunbow Artillery (brass solar mortar cannon)
+    sprite(r"""
+        ......000...
+        .....0cdd0..
+        ....0ccde0..
+        ...0ccc00...
+        ..0fffc0....
+        .0f777ff0...
+        .077cc770...
+        0033333300..
+        04c4444c40..
+        0343333430..
+        .00....00...
+        ............
+    """, SPR_MORTAR);
+
+    // 27: SPR_MORTAR_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        ......000...
+        .....0cdd0..
+        ....0ccde0..
+        ...0ccc00...
+        ..0fffc0....
+        .0f777ff0...
+        .077cc770...
+        0033333300..
+        04c4444c40..
+        .00....00...
+        ............
+    """, SPR_MORTAR_B);
+
+    // 3: SPR_ARCANIST (12x12) - Astrolabe Arcanist (hovering ringed sage)
+    sprite(r"""
+        ....0000....
+        ...0cddc0...
+        ..0c0ee0c0..
+        ...0f77f0...
+        ..0ffffff0..
+        .0f7ffff7f0.
+        .007ffff700.
+        ...0ffff0...
+        ..0c0ff0c0..
+        ...00dd00...
+        ....0000....
+        ............
+    """, SPR_ARCANIST);
+
+    // 28: SPR_ARCANIST_B (12x12) - hovering bob frame
+    sprite(r"""
+        ...0cddc0...
+        ..0c0ee0c0..
+        ...0f77f0...
+        ..0ffffff0..
+        .0f7ffff7f0.
+        .007ffff700.
+        ...0ffff0...
+        ..0c0ff0c0..
+        ...00dd00...
+        ....0000....
+        ............
+        ............
+    """, SPR_ARCANIST_B);
+}
+
+fn load_sprites_automata() {
+    // 4: SPR_HALBERD (12x12) - Clockwork Halberdier (bronze/iron + crimson core)
+    sprite(r"""
+        .00.........
+        0760..0000..
+        060..088880.
+        .00.089a980.
+        ..0.0888880.
+        ..008822880.
+        ..028999980.
+        ..0.082280..
+        ..0..02020..
+        ..0..02020..
+        .....00.00..
+        ............
+    """, SPR_HALBERD);
+
+    // 5: SPR_BOMBARD (12x12) - Brass Bombard (wheeled siege lobber)
+    sprite(r"""
+        ...0000.....
+        ..089980....
+        .089aa980...
+        ..0888880...
+        ...0288820..
+        ..02899820..
+        .0222222220.
+        .0828228280.
+        .0222222220.
+        ..00....00..
+        ............
+        ............
+    """, SPR_BOMBARD);
+
+    // 6: SPR_JUGGER (12x12) - Iron Juggernaut (heavy bull-charger)
+    sprite(r"""
+        .00......00.
+        070.0000.070
+        080088880080
+        .08889a9880.
+        088289a98280
+        082288888220
+        082899999820
+        088822222880
+        .0228888220.
+        ..020..020..
+        ..00....00..
+        ............
+    """, SPR_JUGGER);
+
+    // 7: SPR_SNIPER (12x12) - Aether Sniper (tall lens rail-automaton)
+    sprite(r"""
+        ....0000....
+        ...028820...
+        ...089a80...
+        000008800...
+        0a98822880..
+        000002280...
+        ....08880...
+        ....02820...
+        ...020020...
+        ...02..20...
+        ...00..00...
+        ............
+    """, SPR_SNIPER);
+
+    // 8: SPR_SPIRE (12x12) - Bell-Warden Spire (aegis bell totem)
+    sprite(r"""
+        ....0000....
+        ...08cc80...
+        ..089aa980..
+        ..08899880..
+        .0288998820.
+        .0282882820.
+        .0282992820.
+        022888888220
+        088888888880
+        .0000000000.
+        ............
+        ............
+    """, SPR_SPIRE);
+
+    // 9: SPR_BOSS (12x12) - Eclipse Colossus (crowned bronze monolith)
+    sprite(r"""
+        00..0000..00
+        0c00899800c0
+        08889aa98880
+        0828aeea8280
+        08289aa98280
+        088888888880
+        028982289820
+        028889988820
+        022888888220
+        .0282002820.
+        .0220..0220.
+        ..00....00..
+    """, SPR_BOSS);
+}
+
+fn load_sprites_ui() {
+    // 10: SPR_CREST (8x8) - Sun-Crest medal currency
+    sprite(r"""
+        ..0dd0..
+        .0deed0.
+        0decced0
+        0dceecd0
+        0dceecd0
+        0decced0
+        .0deed0.
+        ..0cc0..
+    """, SPR_CREST);
+
+    // 11: SPR_SHIELD_IC (6x6) - Aegis Shield icon
+    sprite(r"""
+        0ffff0
+        0f77f0
+        0ffff0
+        .0ff0.
+        ..00..
+        ......
+    """, SPR_SHIELD_IC);
+
+    // 12: SPR_SKULL (8x8) - Lethal KO marker
+    sprite(r"""
+        ..0000..
+        .077770.
+        07077070
+        07777770
+        .070070.
+        ..0770..
+        ..0000..
+        ........
+    """, SPR_SKULL);
+
+    // 13: SPR_MEDAL (8x8) - Sun-Crest Stage Medal
+    sprite(r"""
+        .00..00.
+        .0f00f0.
+        ..0dd0..
+        .0deed0.
+        .0dccd0.
+        ..0cc0..
+        ...00...
+        ........
+    """, SPR_MEDAL);
+
+    // 14: SPR_BEACON_BIG (16x20) - Title diorama Helio-Beacon citadel tower
+    sprite(r"""
+        ......0000......
+        .....0cddc0.....
+        ....0cdeedc0....
+        ....0deeeed0....
+        ....0cdeedc0....
+        .....0cddc0.....
+        ....00777700....
+        ...0776cc6770...
+        ...0766dd6650...
+        ...0766cc6650...
+        ...0765555650...
+        ..077667766550..
+        ..076667766550..
+        ..076655556550..
+        ..066654456550..
+        .07776544555440.
+        .06666544554440.
+        0777766555444440
+        0444444444444440
+        0000000000000000
+    """, SPR_BEACON_BIG);
+
+    // 15: SPR_BANNER_SUN (8x8) - Sunward emblem
+    sprite(r"""
+        ...dd...
+        .d.ee.d.
+        ..deed..
+        deeeeeed
+        deeeeeed
+        ..deed..
+        .d.ee.d.
+        ...dd...
+    """, SPR_BANNER_SUN);
+}
+
+fn load_all_sprites() {
+    load_sprites_tiles();
+    load_sprites_vanguard();
+    load_sprites_automata();
+    load_sprites_ui();
+}
