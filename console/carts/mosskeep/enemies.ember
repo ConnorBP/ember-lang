@@ -1,0 +1,441 @@
+// ============================================================================
+// enemies.ember - 6 dungeon archetypes, projectiles, and heart drops
+// ============================================================================
+
+const MAX_ENEMIES: i64 = 6;
+const MAX_PROJS: i64 = 12;
+const MAX_DROPS: i64 = 4;
+
+const ET_GOLEM: i64 = 0;
+const ET_TURRET: i64 = 1;
+const ET_STALKER: i64 = 2;
+const ET_CHARGER: i64 = 3;
+const ET_WRAITH: i64 = 4;
+const ET_SHIELD: i64 = 5;
+
+struct Enemy {
+    active: i64;
+    kind: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    hp: i64;
+    max_hp: i64;
+    dir: i64;
+    axis: i64;
+    lo: i64;
+    hi: i64;
+    stun: i64;
+    timer: i64;
+    state: i64;
+    flash: i64;
+}
+
+struct Proj {
+    active: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+    kind: i64;
+}
+
+struct Drop {
+    active: i64;
+    x: i64;
+    y: i64;
+    timer: i64;
+}
+
+global enemies: Enemy[6] = [
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 }
+];
+
+global projs: Proj[12] = [
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }
+];
+
+global drops: Drop[4] = [
+    Drop { active: 0, x: 0, y: 0, timer: 0 }, Drop { active: 0, x: 0, y: 0, timer: 0 },
+    Drop { active: 0, x: 0, y: 0, timer: 0 }, Drop { active: 0, x: 0, y: 0, timer: 0 }
+];
+
+fn enemies_overlaps_rect(rx: i64, ry: i64, rw: i64, rh: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        let ex: i64 = enemies[i].x / FP;
+        let ey: i64 = enemies[i].y / FP;
+        if (rx < ex + 8 && rx + rw > ex && ry < ey + 8 && ry + rh > ey) { return true; }
+    }
+    return false;
+}
+
+fn spawn_enemy(slot: i64, kind: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i64, spd: i64) {
+    let mut hp: i64 = 2;
+    if (kind == ET_CHARGER || kind == ET_SHIELD) { hp = 3; }
+    enemies[slot].active = 1;
+    enemies[slot].kind = kind;
+    enemies[slot].x = (tx * TILE_PX + 2) * FP;
+    enemies[slot].y = (ty * TILE_PX + 2) * FP;
+    enemies[slot].axis = axis;
+    enemies[slot].lo = lo_tile * TILE_PX + 2;
+    enemies[slot].hi = hi_tile * TILE_PX + 2;
+    enemies[slot].vx = axis == 0 ? spd : 0;
+    enemies[slot].vy = axis == 1 ? spd : 0;
+    enemies[slot].hp = hp;
+    enemies[slot].max_hp = hp;
+    enemies[slot].dir = axis == 0 ? (spd < 0 ? DIR_LEFT : DIR_RIGHT) : (spd < 0 ? DIR_UP : DIR_DOWN);
+    enemies[slot].stun = 0;
+    enemies[slot].timer = slot * 17;
+    enemies[slot].state = 0;
+    enemies[slot].flash = 0;
+}
+
+fn setup_room_enemies(room: i64) {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) { enemies[i].active = 0; }
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) { projs[i].active = 0; }
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) { drops[i].active = 0; }
+
+    if (room == 0) {
+        spawn_enemy(0, ET_GOLEM, 13, 6, 1, 6, 11, 170);
+        spawn_enemy(1, ET_GOLEM, 17, 10, 1, 6, 11, -185);
+        spawn_enemy(2, ET_STALKER, 12, 13, 0, 9, 15, 175);
+    } else if (room == 1) {
+        spawn_enemy(0, ET_GOLEM, 5, 5, 0, 2, 9, 175);
+        spawn_enemy(1, ET_STALKER, 14, 9, 0, 12, 19, 195);
+        spawn_enemy(2, ET_TURRET, 9, 14, 0, 9, 9, 0);
+        spawn_enemy(3, ET_SHIELD, 15, 7, 1, 6, 9, 155);
+    } else if (room == 2) {
+        spawn_enemy(0, ET_GOLEM, 4, 4, 0, 2, 5, 175);
+        spawn_enemy(1, ET_CHARGER, 12, 7, 1, 6, 10, 140);
+        spawn_enemy(2, ET_STALKER, 19, 8, 1, 6, 10, 200);
+        spawn_enemy(3, ET_TURRET, 19, 15, 0, 19, 19, 0);
+    } else if (room == 3) {
+        spawn_enemy(0, ET_TURRET, 2, 2, 0, 2, 2, 0);
+        spawn_enemy(1, ET_TURRET, 2, 15, 0, 2, 2, 0);
+        spawn_enemy(2, ET_SHIELD, 14, 8, 1, 6, 10, 155);
+        spawn_enemy(3, ET_WRAITH, 13, 10, 0, 11, 16, 140);
+        spawn_enemy(4, ET_CHARGER, 20, 10, 1, 6, 13, 145);
+    } else if (room == 4) {
+        spawn_enemy(0, ET_CHARGER, 14, 3, 0, 11, 16, 150);
+        spawn_enemy(1, ET_SHIELD, 12, 8, 1, 6, 10, 160);
+        spawn_enemy(2, ET_WRAITH, 15, 8, 0, 10, 16, 150);
+        spawn_enemy(3, ET_TURRET, 15, 13, 0, 15, 15, 0);
+        spawn_enemy(4, ET_STALKER, 20, 8, 1, 6, 10, 210);
+    } else {
+        boss_setup_room();
+    }
+}
+
+fn spawn_proj(cx: i64, cy: i64, vx: i64, vy: i64, kind: i64) {
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) {
+        if (projs[i].active == 0) {
+            projs[i].active = 1;
+            projs[i].x = cx * FP;
+            projs[i].y = cy * FP;
+            projs[i].vx = vx;
+            projs[i].vy = vy;
+            projs[i].life = 110;
+            projs[i].kind = kind;
+            return;
+        }
+    }
+}
+
+fn spawn_proj_toward(cx: i64, cy: i64, tx: i64, ty: i64, spd: i64, kind: i64) {
+    let dx: i64 = tx - cx;
+    let dy: i64 = ty - cy;
+    let adx: i64 = dx < 0 ? -dx : dx;
+    let ady: i64 = dy < 0 ? -dy : dy;
+    let m: i64 = adx > ady ? adx : ady;
+    if (m <= 0) { return; }
+    spawn_proj(cx, cy, (dx * spd) / m, (dy * spd) / m, kind);
+}
+
+fn spawn_heart_drop(cx: i64, cy: i64) {
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+        if (drops[i].active == 0) {
+            drops[i].active = 1;
+            drops[i].x = cx - 3;
+            drops[i].y = cy - 3;
+            drops[i].timer = 420;
+            return;
+        }
+    }
+}
+
+fn update_drops() {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+        if (drops[i].active == 0) { continue; }
+        drops[i].timer -= 1;
+        if (drops[i].timer <= 0) { drops[i].active = 0; continue; }
+        if (px < drops[i].x + 7 && px + PLR_W > drops[i].x && py < drops[i].y + 7 && py + PLR_H > drops[i].y) {
+            drops[i].active = 0;
+            if (g_hp < g_max_hp) { g_hp += 1; }
+            g_score += 50;
+            sfx_heal();
+            spark_burst(drops[i].x + 3, drops[i].y + 3, 6, FLAME);
+        }
+    }
+}
+
+fn update_projs() {
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) {
+        if (projs[i].active == 0) { continue; }
+        projs[i].x += projs[i].vx;
+        projs[i].y += projs[i].vy;
+        projs[i].life -= 1;
+        let bx: i64 = projs[i].x / FP;
+        let by: i64 = projs[i].y / FP;
+        if (projs[i].life <= 0 || bx < 0 || by < 0 || bx >= tm_map_w_px() || by >= tm_map_h_px()) {
+            projs[i].active = 0;
+            continue;
+        }
+        let t: i64 = tm_get(tm_px_to_tx(bx), tm_px_to_ty(by));
+        if (puzzles_block_at_px(bx - 1, by - 1, 2, 2) >= 0 || puzzles_bolt_stops_tile(t)) {
+            spark_burst(bx, by, 4, projs[i].kind == 0 ? FLAME : TIDE);
+            projs[i].active = 0;
+            continue;
+        }
+        if (g_dash_t > 0 && g_has_ward != 0) { continue; }
+        if (pcx - bx > -6 && pcx - bx < 6 && pcy - by > -6 && pcy - by < 6) {
+            projs[i].active = 0;
+            damage_player(bx, by);
+        }
+    }
+}
+
+fn damage_enemy(i: i64, dmg: i64) {
+    enemies[i].hp -= dmg;
+    enemies[i].flash = 10;
+    let ex: i64 = enemies[i].x / FP + 4;
+    let ey: i64 = enemies[i].y / FP + 4;
+    if (enemies[i].hp <= 0) {
+        enemies[i].active = 0;
+        let pts: i64 = (enemies[i].kind == ET_CHARGER || enemies[i].kind == ET_SHIELD) ? 220 : 140;
+        g_score += pts;
+        spark_burst(ex, ey, 12, AMBER);
+        sfx_enemy_die();
+        if (g_hp < g_max_hp && rnd(100) < 55) { spawn_heart_drop(ex, ey); }
+    } else {
+        spark_burst(ex, ey, 6, SPARK);
+        sfx_stun();
+    }
+}
+
+fn enemies_hit_by_bolt(bx: i64, by: i64, bvx: i64, bvy: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].kind == ET_WRAITH && (enemies[i].state == 1 || enemies[i].state == 2)) { continue; }
+        let ex: i64 = enemies[i].x / FP + 4;
+        let ey: i64 = enemies[i].y / FP + 4;
+        if (bx - ex > -7 && bx - ex < 7 && by - ey > -7 && by - ey < 7) {
+            if (enemies[i].stun == 0 && (enemies[i].kind == ET_SHIELD || enemies[i].kind == ET_CHARGER)) {
+                let mut blocked: bool = false;
+                let ed: i64 = enemies[i].dir;
+                if (ed == DIR_LEFT && bvx > 0) { blocked = true; }
+                else if (ed == DIR_RIGHT && bvx < 0) { blocked = true; }
+                else if (ed == DIR_UP && bvy > 0) { blocked = true; }
+                else if (ed == DIR_DOWN && bvy < 0) { blocked = true; }
+                if (enemies[i].kind == ET_CHARGER) { blocked = true; }
+                if (blocked) {
+                    sfx_shield_clink();
+                    spark_burst(bx, by, 5, FROST);
+                    return true;
+                }
+            }
+            damage_enemy(i, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn enemy_try_move(i: i64, next_x_fp: i64, next_y_fp: i64) -> i64 {
+    let ox: i64 = enemies[i].x / FP;
+    let oy: i64 = enemies[i].y / FP;
+    let dx: i64 = next_x_fp / FP - ox;
+    let dy: i64 = next_y_fp / FP - oy;
+    let mv: TmMove = tm_move_and_slide(ox, oy, 8, 8, dx, dy);
+    let mut hit: i64 = mv.hit;
+    if (puzzles_block_at_px(mv.x, mv.y, 8, 8) >= 0 || tm_box_has_flag(mv.x, mv.y, 8, 8, TM_HAZARD)) {
+        if (dx != 0) { hit |= (dx > 0 ? TM_HIT_RIGHT : TM_HIT_LEFT); }
+        if (dy != 0) { hit |= (dy > 0 ? TM_HIT_BOTTOM : TM_HIT_TOP); }
+        enemies[i].x = ox * FP;
+        enemies[i].y = oy * FP;
+        return hit;
+    }
+    let hx: bool = (hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
+    let hy: bool = (hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
+    enemies[i].x = hx ? mv.x * FP : next_x_fp;
+    enemies[i].y = hy ? mv.y * FP : next_y_fp;
+    return hit;
+}
+
+fn enemies_dir_from_vel(vx: i64, vy: i64) -> i64 {
+    let avx: i64 = vx < 0 ? -vx : vx;
+    let avy: i64 = vy < 0 ? -vy : vy;
+    if (avx >= avy) { return vx >= 0 ? DIR_RIGHT : DIR_LEFT; }
+    return vy >= 0 ? DIR_DOWN : DIR_UP;
+}
+
+fn wraith_blink(i: i64, pcx: i64, pcy: i64) {
+    for (let mut tries: i64 = 0; tries < 10; tries += 1) {
+        let offx: i64 = (rnd(7) - 3) * TILE_PX;
+        let offy: i64 = (rnd(7) - 3) * TILE_PX;
+        let tx: i64 = tm_px_to_tx(pcx + offx);
+        let ty: i64 = tm_px_to_ty(pcy + offy);
+        if (!tm_in_bounds(tx, ty)) { continue; }
+        let t: i64 = tm_get(tx, ty);
+        if (t != T_FLOOR && t != T_MOSS) { continue; }
+        let wx: i64 = tx * TILE_PX + 2;
+        let wy: i64 = ty * TILE_PX + 2;
+        let ddx: i64 = wx + 4 - pcx;
+        let ddy: i64 = wy + 4 - pcy;
+        if (ddx * ddx + ddy * ddy < 900) { continue; }
+        if (puzzles_block_at_px(wx, wy, 8, 8) >= 0) { continue; }
+        enemies[i].x = wx * FP;
+        enemies[i].y = wy * FP;
+        return;
+    }
+}
+
+fn update_enemies() {
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].flash > 0) { enemies[i].flash -= 1; }
+        if (enemies[i].stun > 0) {
+            enemies[i].stun -= 1;
+            continue;
+        }
+        enemies[i].timer += 1;
+        let kind: i64 = enemies[i].kind;
+        let ecx: i64 = enemies[i].x / FP + 4;
+        let ecy: i64 = enemies[i].y / FP + 4;
+        let dx_p: i64 = pcx - ecx;
+        let dy_p: i64 = pcy - ecy;
+        let d2: i64 = dx_p * dx_p + dy_p * dy_p;
+
+        if (kind == ET_TURRET) {
+            let cyc: i64 = enemies[i].timer % 110;
+            enemies[i].state = cyc >= 76 ? 1 : 0;
+            if (cyc == 104 && d2 <= 22500) {
+                let adx: i64 = dx_p < 0 ? -dx_p : dx_p;
+                let ady: i64 = dy_p < 0 ? -dy_p : dy_p;
+                if (adx >= ady) { spawn_proj(ecx, ecy, dx_p >= 0 ? 480 : -480, 0, 0); }
+                else { spawn_proj(ecx, ecy, 0, dy_p >= 0 ? 480 : -480, 0); }
+                sfx_flare();
+            }
+        } else if (kind == ET_CHARGER) {
+            if (enemies[i].state == 0) {
+                let hit: i64 = enemy_try_move(i, enemies[i].x + enemies[i].vx, enemies[i].y + enemies[i].vy);
+                if (hit != 0) { enemies[i].vx = -enemies[i].vx; enemies[i].vy = -enemies[i].vy; }
+                if (enemies[i].axis == 0) {
+                    if (enemies[i].x / FP <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+                    else if (enemies[i].x / FP >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+                } else {
+                    if (enemies[i].y / FP <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+                    else if (enemies[i].y / FP >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+                }
+                enemies[i].dir = enemies_dir_from_vel(enemies[i].vx, enemies[i].vy);
+                if (d2 <= 12100 && ((dy_p > -11 && dy_p < 11) || (dx_p > -11 && dx_p < 11))) {
+                    enemies[i].state = 1;
+                    enemies[i].timer = 26;
+                    let adx: i64 = dx_p < 0 ? -dx_p : dx_p;
+                    let ady: i64 = dy_p < 0 ? -dy_p : dy_p;
+                    if (adx >= ady) { enemies[i].vx = dx_p >= 0 ? 640 : -640; enemies[i].vy = 0; }
+                    else { enemies[i].vx = 0; enemies[i].vy = dy_p >= 0 ? 640 : -640; }
+                    enemies[i].dir = enemies_dir_from_vel(enemies[i].vx, enemies[i].vy);
+                }
+            } else if (enemies[i].state == 1) {
+                enemies[i].timer -= 1;
+                if (enemies[i].timer <= 0) { enemies[i].state = 2; enemies[i].timer = 55; sfx_dash(); }
+            } else {
+                let hit: i64 = enemy_try_move(i, enemies[i].x + enemies[i].vx, enemies[i].y + enemies[i].vy);
+                if (hit != 0) {
+                    enemies[i].state = 0;
+                    enemies[i].stun = 85;
+                    enemies[i].vx = enemies[i].axis == 0 ? 140 : 0;
+                    enemies[i].vy = enemies[i].axis == 1 ? 140 : 0;
+                    g_shake = 5;
+                    sfx_crack();
+                    spark_burst(ecx, ecy, 10, AMBER);
+                } else {
+                    enemies[i].timer -= 1;
+                    if (enemies[i].timer <= 0) {
+                        enemies[i].state = 0;
+                        enemies[i].vx = enemies[i].axis == 0 ? 140 : 0;
+                        enemies[i].vy = enemies[i].axis == 1 ? 140 : 0;
+                    }
+                }
+            }
+        } else if (kind == ET_WRAITH) {
+            let cyc: i64 = enemies[i].timer % 160;
+            if (cyc == 85) { enemies[i].state = 1; spark_burst(ecx, ecy, 6, TIDE); }
+            else if (cyc == 100) { enemies[i].state = 2; wraith_blink(i, pcx, pcy); }
+            else if (cyc == 124) {
+                enemies[i].state = 3;
+                spawn_proj_toward(enemies[i].x / FP + 4, enemies[i].y / FP + 4, pcx, pcy, 440, 1);
+                sfx_flare();
+            } else if (cyc < 85) {
+                enemies[i].state = 0;
+            }
+            if (enemies[i].state == 0 && (cyc & 1) == 0) {
+                enemy_try_move(i, enemies[i].x + (dx_p > 0 ? 160 : -160), enemies[i].y + (dy_p > 0 ? 160 : -160));
+            }
+        } else {
+            // ET_GOLEM, ET_STALKER, ET_SHIELD
+            let mut sx: i64 = enemies[i].vx;
+            let mut sy: i64 = enemies[i].vy;
+            if (kind == ET_STALKER && d2 <= 7056) {
+                let spd: i64 = (enemies[i].timer % 80) > 62 ? 290 : 195;
+                sx = dx_p > 4 ? spd : (dx_p < -4 ? -spd : 0);
+                sy = dy_p > 4 ? spd : (dy_p < -4 ? -spd : 0);
+            } else if (kind == ET_SHIELD && d2 <= 6400) {
+                sx = dx_p > 5 ? 125 : (dx_p < -5 ? -125 : 0);
+                sy = dy_p > 5 ? 125 : (dy_p < -5 ? -125 : 0);
+            }
+            let hit: i64 = enemy_try_move(i, enemies[i].x + sx, enemies[i].y + sy);
+            if (hit != 0 && kind != ET_STALKER) {
+                if ((hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) { enemies[i].vx = -enemies[i].vx; }
+                if ((hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) { enemies[i].vy = -enemies[i].vy; }
+            }
+            if (kind != ET_STALKER || d2 > 7056) {
+                if (enemies[i].axis == 0) {
+                    if (enemies[i].x / FP <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+                    else if (enemies[i].x / FP >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+                } else {
+                    if (enemies[i].y / FP <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+                    else if (enemies[i].y / FP >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+                }
+            }
+            enemies[i].dir = enemies_dir_from_vel(sx, sy);
+        }
+
+        if (kind == ET_WRAITH && (enemies[i].state == 1 || enemies[i].state == 2)) { continue; }
+        let fx: i64 = enemies[i].x / FP + 4;
+        let fy: i64 = enemies[i].y / FP + 4;
+        if (pcx - fx > -8 && pcx - fx < 8 && pcy - fy > -8 && pcy - fy < 8) {
+            damage_player(fx, fy);
+        }
+    }
+}

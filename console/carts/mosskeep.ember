@@ -1,16 +1,15 @@
 // ============================================================================
-// MOSSKEEP - Top-down tile-based ruin explorer for Ember Pocket
+// MOSSKEEP: THE SUNKEN WATCH - Expanded dungeon explorer for Ember Pocket
 // ============================================================================
-// Built on the standalone, reusable tilemap.ember engine.
+// Explore six flooded chambers of an ancient keep, read carved lore steles,
+// push runic monoliths onto heavy plates, ignite cold ritual braziers across
+// lava moats, smash secret cracked walls, defeat six guardian constructs and
+// Warden Vael, and rekindle the Tide-Hearth Altar.
 //
-// Explore three scrolling chambers of an ancient tide-moss keep, trigger
-// floor switches to lift iron gates, collect keys and luminous relics,
-// dodge patrolling stone constructs, and awaken the Heart Sanctum altar.
-//
-//   D-PAD   Move (8-way smooth slide collision)
-//   A       Lantern Dash & Construct Stun Pulse
-//   B       Lantern Guide (points toward next room objective)
-//   START   Start / Pause / Restart
+//   D-PAD   Move & push blocks (8-way smooth slide collision)
+//   A       Lantern Dash, Stun Pulse & Solar Lance Bolt (when unlocked)
+//   B       Read Lore Stele / Guide Wisp / Hold B to reset chamber blocks
+//   START   Start / Pause / Skip Prologue
 //   SELECT  Toggle tilemap debug overlay
 // ============================================================================
 
@@ -139,6 +138,16 @@ fn tm_hex_tile(ch: i64) -> i64 {
 }
 
 // ---- setup and tile metadata ----
+fn tm_init_fast(w: i64, h: i64, tile_px: i64) {
+    TM_W = w;
+    TM_H = h;
+    TM_TILE = tile_px;
+    tm_cam_x_fp = 0;
+    tm_cam_y_fp = 0;
+    tm_cam_x = 0;
+    tm_cam_y = 0;
+}
+
 fn tm_init(w: i64, h: i64, tile_px: i64) {
     let mut cw: i64 = tm_clamp(w, 1, TM_MAX_W);
     let mut ch: i64 = tm_clamp(h, 1, TM_MAX_H);
@@ -229,7 +238,10 @@ fn tm_load_row(ty: i64, row: u8[], len: i64) {
     let n: i64 = len < TM_W ? len : TM_W;
     let base: i64 = ty * TM_W;
     for (let mut tx: i64 = 0; tx < n; tx += 1) {
-        tm_cells[base + tx] = tm_hex_tile(row[tx] as i64) as u8;
+        let ch: i64 = row[tx] as i64;
+        if (ch <= 57) { tm_cells[base + tx] = (ch - 48) as u8; }
+        else if (ch >= 97) { tm_cells[base + tx] = (ch - 87) as u8; }
+        else { tm_cells[base + tx] = (ch - 55) as u8; }
     }
 }
 
@@ -508,6 +520,14 @@ const T_PORTAL: i64 = 12;
 const T_ALTAR: i64 = 13;
 const T_PILLAR: i64 = 14;
 const T_BRIDGE: i64 = 15;
+const T_PLATE: i64 = 16;
+const T_UBRAZ: i64 = 17;
+const T_SPIKE_CYC: i64 = 18;
+const T_CRACK: i64 = 19;
+const T_STELE: i64 = 20;
+const T_HEAL: i64 = 21;
+const T_HEAL_USED: i64 = 22;
+const T_SEAL: i64 = 23;
 
 // ---- sprite slots (0..63) ----
 const S_FLOOR: i64 = 0;
@@ -556,47 +576,49 @@ const S_WALL_TOP_M: i64 = 39;
 const S_LAVA_C: i64 = 40;
 const S_BRAZ_C: i64 = 41;
 const S_PORTAL_C: i64 = 42;
+const S_PLATE_OFF: i64 = 43;
+const S_PLATE_ON: i64 = 44;
+const S_BLOCK: i64 = 45;
 
-// Room-themed enemy guardian slots (loaded in sprites_art.ember)
+// Room-themed enemy guardian & extra slots (loaded in sprites_art/sprites_extra.ember)
 const S_CINDER_0: i64 = 46;
 const S_CINDER_1: i64 = 47;
 const S_WRAITH_0: i64 = 48;
 const S_WRAITH_1: i64 = 49;
+const S_UBRAZ: i64 = 50;
+const S_CRACK: i64 = 51;
+const S_STELE: i64 = 52;
+const S_HEAL_ON: i64 = 53;
+const S_SPIKE_OFF: i64 = 54;
+const S_SEAL: i64 = 55;
+const S_TURRET_0: i64 = 56;
+const S_TURRET_1: i64 = 57;
+const S_CHARGER_0: i64 = 58;
+const S_CHARGER_1: i64 = 59;
+const S_SHIELD_0: i64 = 60;
+const S_SHIELD_1: i64 = 61;
+const S_BOSS_0: i64 = 62;
+const S_BOSS_1: i64 = 63;
+
+const TM_DEF_FLAGS: i64[24] = [
+    TM_NONE, TM_NONE, TM_SOLID, TM_SOLID, TM_HAZARD, TM_HAZARD,
+    TM_SOLID, TM_NONE, TM_SOLID | TM_INTERACT, TM_TRIGGER, TM_NONE, TM_SOLID,
+    TM_TRIGGER, TM_TRIGGER | TM_INTERACT, TM_SOLID, TM_NONE, TM_NONE,
+    TM_SOLID | TM_INTERACT, TM_NONE, TM_SOLID | TM_INTERACT,
+    TM_SOLID | TM_INTERACT, TM_TRIGGER, TM_NONE, TM_SOLID
+];
+const TM_DEF_SPRS: i64[24] = [
+    S_FLOOR, S_MOSS, S_WALL, S_MOSS_WALL, S_LAVA_A, S_SPIKES,
+    S_GATE_CL, S_GATE_OP, S_DOOR, S_SW_OFF, S_SW_ON, S_BRAZ_A,
+    S_PORTAL_A, S_ALTAR, S_PILLAR, S_BRIDGE, S_PLATE_OFF,
+    S_UBRAZ, S_SPIKE_OFF, S_CRACK, S_STELE, S_HEAL_ON, S_HEAL_ON, S_SEAL
+];
 
 fn configure_tilemap_defs() {
-    tm_set_flags(T_FLOOR, TM_NONE);
-    tm_set_flags(T_MOSS, TM_NONE);
-    tm_set_flags(T_WALL, TM_SOLID);
-    tm_set_flags(T_MOSS_WALL, TM_SOLID);
-    tm_set_flags(T_LAVA, TM_HAZARD);
-    tm_set_flags(T_SPIKES, TM_HAZARD);
-    tm_set_flags(T_GATE_CL, TM_SOLID);
-    tm_set_flags(T_GATE_OP, TM_NONE);
-    tm_set_flags(T_DOOR, TM_SOLID | TM_INTERACT);
-    tm_set_flags(T_SW_OFF, TM_TRIGGER);
-    tm_set_flags(T_SW_ON, TM_NONE);
-    tm_set_flags(T_BRAZIER, TM_SOLID);
-    tm_set_flags(T_PORTAL, TM_TRIGGER);
-    tm_set_flags(T_ALTAR, TM_TRIGGER | TM_INTERACT);
-    tm_set_flags(T_PILLAR, TM_SOLID);
-    tm_set_flags(T_BRIDGE, TM_NONE);
-
-    tm_set_sprite(T_FLOOR, S_FLOOR);
-    tm_set_sprite(T_MOSS, S_MOSS);
-    tm_set_sprite(T_WALL, S_WALL);
-    tm_set_sprite(T_MOSS_WALL, S_MOSS_WALL);
-    tm_set_sprite(T_LAVA, S_LAVA_A);
-    tm_set_sprite(T_SPIKES, S_SPIKES);
-    tm_set_sprite(T_GATE_CL, S_GATE_CL);
-    tm_set_sprite(T_GATE_OP, S_GATE_OP);
-    tm_set_sprite(T_DOOR, S_DOOR);
-    tm_set_sprite(T_SW_OFF, S_SW_OFF);
-    tm_set_sprite(T_SW_ON, S_SW_ON);
-    tm_set_sprite(T_BRAZIER, S_BRAZ_A);
-    tm_set_sprite(T_PORTAL, S_PORTAL_A);
-    tm_set_sprite(T_ALTAR, S_ALTAR);
-    tm_set_sprite(T_PILLAR, S_PILLAR);
-    tm_set_sprite(T_BRIDGE, S_BRIDGE);
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        tm_set_flags(i, TM_DEF_FLAGS[i]);
+        tm_set_sprite(i, TM_DEF_SPRS[i]);
+    }
 }
 
 // Tilemap draw hook invoked by tilemap.ember's tm_draw_visible()
@@ -607,16 +629,22 @@ fn tm_draw_tile(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64) {
 
     // Fast division-free tile illumination (pre-baked lightmap + dynamic lantern pool)
     let mut lv: i64 = g_room_lit[idx] as i64;
-    if (lv > LIT_AMBIENT + 8) {
-        lv += (((g_lit_f5 + tx * 3 + ty) % 3) - 1) * 2;
+    if (lv > g_lit_amb + 8) {
+        lv += (((g_lit_f5 + tx * 3 + ty) & 3) - 1);
     }
     if (g_lit_has_plr != 0) {
-        let dx: i64 = wx + 6 > g_lit_pcx ? wx + 6 - g_lit_pcx : g_lit_pcx - wx - 6;
-        let dy: i64 = wy + 6 > g_lit_pcy ? wy + 6 - g_lit_pcy : g_lit_pcy - wy - 6;
-        let dist: i64 = (dx > dy ? dx : dy) + ((dx < dy ? dx : dy) >> 1);
-        if (dist < g_lit_rad) {
-            let plv: i64 = 100 - ((dist * 7) >> 3);
-            if (plv > lv) { lv = plv; }
+        let dx0: i64 = wx + 6 - g_lit_pcx;
+        if (dx0 > -g_lit_rad && dx0 < g_lit_rad) {
+            let dy0: i64 = wy + 6 - g_lit_pcy;
+            if (dy0 > -g_lit_rad && dy0 < g_lit_rad) {
+                let dx: i64 = dx0 < 0 ? -dx0 : dx0;
+                let dy: i64 = dy0 < 0 ? -dy0 : dy0;
+                let dist: i64 = (dx > dy ? dx : dy) + ((dx < dy ? dx : dy) >> 1);
+                if (dist < g_lit_rad) {
+                    let plv: i64 = 100 - ((dist * 7) >> 3);
+                    if (plv > lv) { lv = plv; }
+                }
+            }
         }
     }
     if (lv > 100) { lv = 100; }
@@ -654,65 +682,7 @@ fn tm_draw_tile(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64) {
         }
         return;
     }
-    if (tile == T_LAVA) {
-        let phase: i64 = (g_lit_lava + tx + ty) % 3;
-        light(94 + ((g_lit_f5 + tx) & 1) * 6);
-        spr(phase == 0 ? S_LAVA_A : (phase == 1 ? S_LAVA_B : S_LAVA_C), wx, wy, 0);
-        light(lv);
-        if ((m & 2) != 0) {
-            color(SLATE); rect(wx, wy, 12, 1);
-            color(DUSK); rect(wx, wy + 1, 12, 1);
-            color(VOID); rect(wx, wy + 2, 12, 1);
-        }
-        if ((m & 4) != 0) { color(DUSK); rect(wx, wy, 1, 12); color(VOID); rect(wx + 1, wy, 1, 12); }
-        if ((m & 8) != 0) { color(VOID); rect(wx + 10, wy, 1, 12); color(DUSK); rect(wx + 11, wy, 1, 12); }
-        if ((m & 16) != 0) { color(STEEL); rect(wx, wy + 11, 12, 1); }
-        return;
-    }
-    if (tile == T_BRIDGE) {
-        spr(S_BRIDGE, wx, wy, 0);
-        if ((m & 2) != 0) {
-            color(MIST); rect(wx, wy, 12, 1);
-            color(STEEL); rect(wx, wy + 1, 12, 1);
-            color(DUSK); rect(wx, wy + 2, 12, 1);
-        }
-        if ((m & 16) != 0) {
-            color(FOG); rect(wx, wy + 9, 12, 1);
-            color(SLATE); rect(wx, wy + 10, 12, 1);
-            color(VOID); rect(wx, wy + 11, 12, 1);
-        }
-        return;
-    }
-    if (tile == T_BRAZIER) {
-        let phase: i64 = (g_lit_braz + tx + ty) % 3;
-        light(100);
-        spr(phase == 0 ? S_BRAZ_A : (phase == 1 ? S_BRAZ_B : S_BRAZ_C), wx, wy, 0);
-        return;
-    }
-    if (tile == T_PORTAL) {
-        light(100);
-        spr(g_lit_port == 0 ? S_PORTAL_A : (g_lit_port == 1 ? S_PORTAL_B : S_PORTAL_C), wx, wy, 0);
-        return;
-    }
-    if (tile == T_ALTAR) {
-        light(100);
-        spr(S_ALTAR, wx, wy, 0);
-        let p: i64 = (g_lit_f5 >> 1) % 3;
-        pset(wx + 5, wy + 3, p == 0 ? SPARK : GLOW);
-        pset(wx + 6, wy + 3, p == 1 ? SPARK : GLOW);
-        return;
-    }
-    if (tile == T_SW_ON || tile == T_SW_OFF) {
-        light(tile == T_SW_ON ? 98 : (lv > 82 ? lv : 82));
-        tm_draw_default(tile, wx, wy);
-        if ((m & 2) != 0) { color(VOID); rect(wx, wy, 12, 2); }
-        return;
-    }
-    tm_draw_default(tile, wx, wy);
-    if ((m & 2) != 0 && (tile == T_SPIKES || tile == T_GATE_OP)) {
-        color(VOID);
-        rect(wx, wy, 12, 2);
-    }
+    tm_draw_tile_extra(tile, tx, ty, wx, wy, m, lv);
 }
 
 fn load_sprites() {
@@ -1482,24 +1452,331 @@ fn load_entity_sprites() {
         ..030..
         ...0...
     """, S_HUD_REL);
+
+    load_extra_sprites();
 }
 // --- end import: sprites_art.ember ---
+// --- begin import: sprites_extra.ember ---
+// ============================================================================
+// MOSSKEEP - Extra dungeon tiles, traps, objects, enemies, and Warden Vael art
+// ============================================================================
+
+fn load_extra_sprites() {
+    // 43: S_PLATE_OFF (12x12) - heavy sunken pressure plate (unlit)
+    sprite(r"""
+        122222222221
+        255555555552
+        243333333342
+        232229922232
+        232291192232
+        232912219232
+        232912219232
+        232291192232
+        232229922232
+        232222222232
+        222222222222
+        111111111111
+    """, S_PLATE_OFF);
+
+    // 44: S_PLATE_ON (12x12) - heavy sunken pressure plate (depressed + glowing)
+    sprite(r"""
+        111111111111
+        102222222201
+        123ffffff321
+        12f77ee77f21
+        12f7e11e7f21
+        12fe1ff1ef21
+        12fe1ff1ef21
+        12f7e11e7f21
+        12f77ee77f21
+        123ffffff321
+        102222222201
+        111111111111
+    """, S_PLATE_ON);
+
+    // 45: S_BLOCK (12x12) - movable runic push-block monolith
+    sprite(r"""
+        000000000000
+        066666666650
+        055444444540
+        05433ff33430
+        0543f77f3430
+        0543fefe3430
+        0543f77f3430
+        05433ff33430
+        043333333320
+        032222222220
+        021111111110
+        000000000000
+    """, S_BLOCK);
+
+    // 50: S_UBRAZ (12x12) - unlit cold ritual iron brazier
+    sprite(r"""
+        111111111111
+        111111111111
+        111111111111
+        111111111111
+        111222222111
+        156544445651
+        143433334341
+        114322223411
+        111432234111
+        114543345411
+        112322223211
+        110000000011
+    """, S_UBRAZ);
+
+    // 51: S_CRACK (12x12) - fractured stone wall concealing secret passage
+    sprite(r"""
+        566066666665
+        455054455554
+        344006344443
+        222202122222
+        444306444443
+        433003436032
+        332032130022
+        110011000111
+        340644404314
+        330143303213
+        220122200212
+        110011110101
+    """, S_CRACK);
+
+    // 52: S_STELE (12x12) - ancient lore keeper carved stone stele
+    sprite(r"""
+        110000000011
+        106777777601
+        105655556501
+        1043f77f3401
+        10427ee72401
+        1042ffff2401
+        10323f632301
+        1032f77f2301
+        13f322223f31
+        1ff632236ff1
+        133322223331
+        100000000001
+    """, S_STELE);
+
+    // 53: S_HEAL_ON (12x12) - glowing hearth spring basin
+    sprite(r"""
+        110000000011
+        105666666501
+        1043f7ef3401
+        103f7cc7f301
+        103feccdf301
+        103fcddcf301
+        1043f77f3401
+        105433334501
+        104332233401
+        103322223301
+        102222222201
+        110000000011
+    """, S_HEAL_ON);
+
+    // 54: S_SPIKE_OFF (12x12) - retracted iron spike pit grating
+    sprite(r"""
+        233333333332
+        310041104113
+        310021102113
+        311111111113
+        310041104113
+        322222222223
+        310041104113
+        310021102113
+        311111111113
+        310041104113
+        311111111113
+        222222222222
+    """, S_SPIKE_OFF);
+
+    // 55: S_SEAL (12x12) - sanctum runic ward barrier
+    sprite(r"""
+        116f7ee7f611
+        1056f77f6501
+        112f7117f211
+        112fe11ef211
+        112f7117f211
+        112ef77fe211
+        112ef77fe211
+        112f7117f211
+        112fe11ef211
+        112f7117f211
+        1056f77f6501
+        116f7ee7f611
+    """, S_SEAL);
+
+    // 56: S_TURRET_0 (12x12) - carved spore-ember obelisk turret (idle)
+    sprite(r"""
+        ....0000....
+        ...056650...
+        ..04433440..
+        .0432222340.
+        .032f77f230.
+        .0327337230.
+        .032f77f230.
+        .0432222340.
+        ..03322330..
+        ..02233220..
+        .0332222330.
+        ..00000000..
+    """, S_TURRET_0);
+
+    // 57: S_TURRET_1 (12x12) - carved ember obelisk turret (charged)
+    sprite(r"""
+        ....0000....
+        ...067760...
+        ..054aa4450.
+        .0542bb2240.
+        .042bdde240.
+        .042deed240.
+        .042bdde240.
+        .0432bb2340.
+        ..033aa330..
+        ..02233220..
+        .0332222330.
+        ..00000000..
+    """, S_TURRET_1);
+
+    // 58: S_CHARGER_0 (14x14) - horned obsidian charger construct frame A
+    sprite(r"""
+        060........060
+        0760..00..0670
+        06500344300560
+        .043222222340.
+        .032111111230.
+        03210aa0aa0230
+        03210de0ed0230
+        03211111111230
+        043229aa922340
+        .0322abdc2230.
+        ..0222222220..
+        ..0330..0330..
+        ..0890..0980..
+        ...00....00...
+    """, S_CHARGER_0);
+
+    // 59: S_CHARGER_1 (14x14) - horned obsidian charger construct frame B
+    sprite(r"""
+        ..............
+        060........060
+        0760..00..0670
+        06500344300560
+        .043222222340.
+        03210bb0bb0230
+        03210ee0ee0230
+        03211111111230
+        04322abcd22340
+        .03229aa92230.
+        ..0222222220..
+        ...03300330...
+        ...08900980...
+        ....00..00....
+    """, S_CHARGER_1);
+
+    // 60: S_SHIELD_0 (14x14) - Aegis Sentinel construct frame A
+    sprite(r"""
+        .....0000.....
+        ....0567650...
+        ...044333440..
+        ..03320002330.
+        .0677f0c0e230.
+        067ff703333340
+        06f7ef03acca40
+        06ffef03bdeb40
+        06f77f03333340
+        056ff60332230.
+        .045540330330.
+        ..00000220220.
+        .......00.00..
+        ..............
+    """, S_SHIELD_0);
+
+    // 61: S_SHIELD_1 (14x14) - Aegis Sentinel construct frame B
+    sprite(r"""
+        ..............
+        .....0000.....
+        ....0567650...
+        ...044333440..
+        ..03320002330.
+        .0677f0e0c230.
+        067ff703333340
+        06f7ef03bdeb40
+        06ffef03acca40
+        06f77f03333340
+        056ff60332230.
+        .045540.0330..
+        ..0000..0220..
+        .........00...
+    """, S_SHIELD_1);
+
+    // 62: S_BOSS_0 (20x20) - Warden Vael, The Tide-Bound (frame A)
+    sprite(r"""
+        ..00............00..
+        .07f0...0000...0f70.
+        .0f60..067760..06f0.
+        ..0340056ff6500430..
+        ..0544433333344450..
+        .065332222222233560.
+        06f43200c00c00234f60
+        05332200e00e00223350
+        05322222222222222350
+        04322039acca93022340
+        .032043abcdef340230.
+        .000053acdeca350000.
+        065004339bb933400560
+        0540.0332222330.0450
+        0430.0322ff2230.0340
+        .00...023ff320...00.
+        ......02233220......
+        .......012210.......
+        ........0110........
+        .........00.........
+    """, S_BOSS_0);
+
+    // 63: S_BOSS_1 (20x20) - Warden Vael, The Tide-Bound (frame B)
+    sprite(r"""
+        ....................
+        ..00............00..
+        .0ef0...0000...0fe0.
+        .0760..0f77f0..0670.
+        ..0440056ee6500440..
+        ..0544433333344450..
+        .06f332222222233f60.
+        05f43200d00d00234f50
+        04332200e00e00223340
+        04322222222222222340
+        0650203abcdef3020560
+        0540043bcffcb3400450
+        0430.539adde935.0340
+        .00..0433bb3340..00.
+        .....0332772330.....
+        .....0223ff3220.....
+        ......022ff220......
+        .......013310.......
+        ........0220........
+        .........00.........
+    """, S_BOSS_1);
+}
+// --- end import: sprites_extra.ember ---
 // --- begin import: audio.ember ---
 // ============================================================================
-// audio.ember - Procedural SFX and original music cues for MOSSKEEP
+// audio.ember - Procedural SFX and multi-section dynamic music for MOSSKEEP
 // ============================================================================
 
 global g_sfx_seq: i64 = -1;
 global g_sfx_t: i64 = 0;
 
 // Note frequency tables (Hz), -1 terminates a jingle:
-//   0: key pickup    6: relic chime    10: gate open    15: victory fanfare
-const MK_SEQ: i64[23] = [
-    587, 740, 880, 1175, -1,
-    0,
+//   0: key pickup    6: relic chime    10: gate open    15: victory
+//   22: upgrade fanfare   29: Warden Vael roar
+const MK_SEQ: i64[34] = [
+    587, 740, 880, 1175, -1, 0,
     784, 1046, 1318, -1,
     196, 247, 294, 392, -1,
-    523, 659, 784, 1046, 1318, 1568, -1, 0
+    523, 659, 784, 1046, 1318, 1568, -1,
+    440, 587, 740, 880, 1175, 1480, -1,
+    220, 196, 165, 131, -1
 ];
 
 fn sfx_play_seq(start: i64) {
@@ -1519,62 +1796,30 @@ fn sfx_tick() {
     g_sfx_t = 4;
 }
 
-fn sfx_step() {
-    voice(4, 2);
-    tone(140, 90, 18);
-}
-
-fn sfx_dash() {
-    voice(2, 7);
-    tone(320, 740, 85);
-}
-
-fn sfx_stun() {
-    voice(1, 8);
-    tone(920, 460, 110);
-}
-
-fn sfx_flare() {
-    voice(0, 5);
-    tone(660, 880, 70);
-}
-
-fn sfx_switch() {
-    voice(0, 8);
-    tone(220, 440, 90);
-    sfx_play_seq(10);
-}
-
-fn sfx_door_unlock() {
-    voice(0, 9);
-    tone(330, 660, 110);
-    music_duck(260);
-}
-
-fn sfx_locked_bump() {
-    voice(0, 6);
-    tone(140, 110, 60);
-}
-
-fn sfx_portal() {
-    voice(1, 8);
-    tone(392, 784, 140);
-    music_duck(200);
-}
-
-fn sfx_key() {
-    sfx_play_seq(0);
-}
-
-fn sfx_relic() {
-    sfx_play_seq(6);
-}
-
-fn sfx_hurt() {
-    voice(4, 11);
-    tone(210, 65, 160);
-    music_duck(260);
-}
+fn sfx_step() { voice(4, 2); tone(140, 90, 18); }
+fn sfx_dash() { voice(2, 7); tone(320, 740, 85); }
+fn sfx_stun() { voice(1, 8); tone(920, 460, 110); }
+fn sfx_flare() { voice(0, 5); tone(660, 880, 70); }
+fn sfx_push() { voice(4, 5); tone(120, 85, 55); }
+fn sfx_plate() { voice(1, 8); tone(392, 587, 85); }
+fn sfx_brazier() { voice(2, 8); tone(294, 784, 110); }
+fn sfx_crack() { voice(4, 10); tone(180, 55, 140); }
+fn sfx_bolt() { voice(1, 6); tone(740, 370, 60); }
+fn sfx_shield_clink() { voice(1, 7); tone(1180, 880, 50); }
+fn sfx_enemy_die() { voice(4, 8); tone(340, 110, 120); }
+fn sfx_stele() { voice(0, 7); tone(440, 660, 85); }
+fn sfx_heal() { voice(0, 8); tone(523, 1046, 130); music_duck(200); }
+fn sfx_switch() { voice(0, 8); tone(220, 440, 90); sfx_play_seq(10); }
+fn sfx_door_unlock() { voice(0, 9); tone(330, 660, 110); music_duck(260); }
+fn sfx_locked_bump() { voice(0, 6); tone(140, 110, 60); }
+fn sfx_portal() { voice(1, 8); tone(392, 784, 140); music_duck(200); }
+fn sfx_key() { sfx_play_seq(0); }
+fn sfx_relic() { sfx_play_seq(6); }
+fn sfx_upgrade() { sfx_play_seq(22); }
+fn sfx_boss_roar() { sfx_play_seq(29); }
+fn sfx_boss_hit() { voice(4, 11); tone(280, 95, 150); music_duck(220); }
+fn sfx_boss_die() { voice(4, 12); tone(420, 55, 380); music_duck(500); }
+fn sfx_hurt() { voice(4, 11); tone(210, 65, 160); music_duck(260); }
 
 fn sfx_victory() {
     music_stop();
@@ -1604,7 +1849,7 @@ vary bass every 8 for 4 mode drift seed 3127
 // @tune title end
 
 // @tune explore begin  gen=1 mood=wistful seed=2 rolls=0.0.0.0.0
-// Atmospheric 8-bar dungeon exploration theme (D dorian, 112 bpm, pulse lead) with motif/fill/drift variation.
+// Dynamic 4-section dungeon theme (main, depths, boss, sanctum) controlled by chamber & boss state.
 fn tune_explore() {
     music(r"""tune explore tps 8 key D mode dorian lead pulse 6
 lead   0...2.4.7.--6.4.|3...4.3.1.--0.1.|2...4.6.4.--2.4.|4.....6.4...----|7...6.7.9.--7.6.|5...7.5.3.--4.5.|6...8.6.4.3.1.--|4.3.2.1.4...----
@@ -1616,192 +1861,91 @@ vary lead every 8 for 4 mode motif seed 4201
 vary bass every 8 for 4 mode drift seed 4211
 vary drums every 6 for 2 mode fill seed 4229
 vary arp every 8 for 4 mode ornament seed 4241
+section depths tps 7 key D mode phrygian lead pulse 6
+lead   4...3.2.0.--2.3.|5...4.2.1.--0.--|7...5.4.2.--4.5.|6...4.3.2...----
+bass   r...r...f...o.--|r...r...t...f.--|r...f...o...t.--|r...o...f...r.--
+arp    3.......3.......|3.......2.......|4.......3.......|3.......2.......
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0156
+vary lead every 4 for 2 mode motif seed 4301
+vary drums every 4 for 1 mode fill seed 4319
+section boss tps 6 key D mode phrygian lead saw 7
+lead   0.2.4.7.9.7.4.2.|3.5.7.9.a.9.7.5.|7.9.a.c.a.9.7.4.|6.4.2.0.4...6.2.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0165
+vary lead every 4 for 2 mode scramble seed 4409
+vary drums every 4 for 2 mode fill seed 4421
+section sanctum tps 10 key D mode lydian lead triangle 6
+lead   0.....2.4...6.--|7.....6.4...----|2.....4.6...8.--|7.....4.2...0.--
+bass   r.......f.......|r.......o.......|r.......t.......|r.......f.......
+arp    --------3.......|--------4.......|--------3.......|--------2.......
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4.....4.
+chords 0425
+vary lead every 4 for 2 mode ornament seed 4507
     """);
 }
 // @tune explore end
+
+fn music_sync_state(room: i64, boss_state: i64, boss_hp: i64) {
+    if (room == 0) {
+        music_section("main", 1);
+        music_transpose(0, -1);
+        music_tempo(0);
+        music_lane(3, 12);
+    } else if (room == 1) {
+        music_section("main", 1);
+        music_transpose(-2, 5);
+        music_tempo(9);
+        music_lane(3, 10);
+    } else if (room == 2) {
+        music_section("depths", 1);
+        music_transpose(0, -1);
+        music_tempo(7);
+        music_lane(3, 15);
+    } else if (room == 3) {
+        music_section("depths", 1);
+        music_transpose(3, 1);
+        music_tempo(8);
+        music_lane(3, 11);
+    } else if (room == 4) {
+        music_section("depths", 1);
+        music_transpose(-1, 5);
+        music_tempo(6);
+        music_lane(3, 15);
+    } else if (boss_state == 3) {
+        music_section("sanctum", 1);
+        music_transpose(0, 0);
+        music_tempo(10);
+        music_lane(3, 0);
+    } else {
+        music_section("boss", 1);
+        music_lane(3, 15);
+        if (boss_hp <= 3) {
+            music_transpose(4, 5);
+            music_tempo(5);
+        } else if (boss_hp <= 6) {
+            music_transpose(2, -1);
+            music_tempo(6);
+        } else {
+            music_transpose(0, -1);
+            music_tempo(6);
+        }
+    }
+}
 // --- end import: audio.ember ---
 // --- begin import: maps.ember ---
 // ============================================================================
-// maps.ember - Three interconnected 24x18 rooms for MOSSKEEP
+// maps.ember - Six interconnected 24x18 chambers for MOSSKEEP: THE SUNKEN WATCH
 // ============================================================================
-// Every room is 24x18 tiles (288x216 px) -- larger than the 160x132 viewport
-// so tilemap.ember smoothly scrolls in both axes. Maps are loaded via
-// tm_load_row() using readable hex tile codes (0..f).
 
-const ROOM_COUNT: i64 = 3;
+const ROOM_COUNT: i64 = 6;
 const ROOM_W: i64 = 24;
 const ROOM_H: i64 = 18;
 const TILE_PX: i64 = 12;
-const RELICS_PER_ROOM: i64 = 3;
-const TOTAL_RELICS: i64 = 9;
-
-// Persistent per-room puzzle & pickup state
-global rm_sw_done: i64[3] = [0, 0, 0];     // 1 once room floor switch pressed
-global rm_door_open: i64[3] = [0, 0, 0];   // 1 once room locked door unlocked
-global rm_key_taken: i64[3] = [0, 0, 0];   // 1 once room key collected
-global rm_rel_mask: i64[3] = [0, 0, 0];    // bitmask of 3 relics per room
-
-// Room item tile coordinates (3 rooms)
-const RM_KEY_TX: i64[3] = [12, 19, 11];
-const RM_KEY_TY: i64[3] = [2, 14, 2];
-
-const RM_SW_TX: i64[3] = [12, 4, 10];
-const RM_SW_TY: i64[3] = [15, 2, 15];
-
-const RM_DOOR_TX: i64[3] = [21, 21, 18];
-const RM_DOOR_TY: i64[3] = [8, 8, 8];
-
-// Up to 2 gate tiles per room (x2 = -1 if only one gate)
-const RM_GATE1_TX: i64[3] = [12, 19, 10];
-const RM_GATE1_TY: i64[3] = [5, 11, 5];
-const RM_GATE2_TX: i64[3] = [-1, 20, 11];
-const RM_GATE2_TY: i64[3] = [-1, 11, 5];
-
-// Relic coordinates (3 per room, indexed room * 3 + i)
-const RM_REL_TX: i64[9] = [4, 14, 21, 12, 21, 5, 4, 20, 20];
-const RM_REL_TY: i64[9] = [2, 16, 2, 2, 2, 15, 2, 2, 15];
-
-// Room exit portals (west returns to room-1, east advances to room+1)
-const RM_WEST_TX: i64[3] = [-1, 1, 1];
-const RM_WEST_TY: i64[3] = [-1, 8, 8];
-const RM_EAST_TX: i64[3] = [22, 22, -1];
-const RM_EAST_TY: i64[3] = [8, 8, -1];
-
-fn maps_reset_state() {
-    for (let mut i: i64 = 0; i < ROOM_COUNT; i += 1) {
-        rm_sw_done[i] = 0;
-        rm_door_open[i] = 0;
-        rm_key_taken[i] = 0;
-        rm_rel_mask[i] = 0;
-    }
-}
-
-fn maps_count_relics() -> i64 {
-    let mut total: i64 = 0;
-    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
-        let m: i64 = rm_rel_mask[r];
-        if ((m & 1) != 0) { total += 1; }
-        if ((m & 2) != 0) { total += 1; }
-        if ((m & 4) != 0) { total += 1; }
-    }
-    return total;
-}
-
-fn maps_draw_room_name(room: i64) -> i64 {
-    if (room == 0) { return text("SUNKEN COURTYARD"); }
-    if (room == 1) { return text("EMBER AQUEDUCT"); }
-    return text("HEART SANCTUM");
-}
-
-fn maps_load_room0() {
-    tm_load_row(0,  "322322232222322232222323", ROOM_W);
-    tm_load_row(1,  "310010012100000120100013", ROOM_W);
-    tm_load_row(2,  "20b000b0200b0b00200b0002", ROOM_W);
-    tm_load_row(3,  "200010002010001020005002", ROOM_W);
-    tm_load_row(4,  "210000002000000020000012", ROOM_W);
-    tm_load_row(5,  "222002222222622222200222", ROOM_W);
-    tm_load_row(6,  "210000100440000001000002", ROOM_W);
-    tm_load_row(7,  "200e000004400000000e0222", ROOM_W);
-    tm_load_row(8,  "200000000ff00000000008c2", ROOM_W);
-    tm_load_row(9,  "200000010ff0000000000222", ROOM_W);
-    tm_load_row(10, "200e000004400000000e0002", ROOM_W);
-    tm_load_row(11, "210000000440000001000002", ROOM_W);
-    tm_load_row(12, "222002222220022222200222", ROOM_W);
-    tm_load_row(13, "200000012000000020000012", ROOM_W);
-    tm_load_row(14, "20b0100020500050200b0002", ROOM_W);
-    tm_load_row(15, "200000b02000900020100002", ROOM_W);
-    tm_load_row(16, "310000012100001020000113", ROOM_W);
-    tm_load_row(17, "323222322223222232232223", ROOM_W);
-}
-
-fn maps_load_room1() {
-    tm_load_row(0,  "322322232223222322232223", ROOM_W);
-    tm_load_row(1,  "310000144000100440000113", ROOM_W);
-    tm_load_row(2,  "20b0900440b000b4400b0002", ROOM_W);
-    tm_load_row(3,  "2000000ff000000ff0000002", ROOM_W);
-    tm_load_row(4,  "21005004400e000440050012", ROOM_W);
-    tm_load_row(5,  "222002244220022442200222", ROOM_W);
-    tm_load_row(6,  "200000044000000440000002", ROOM_W);
-    tm_load_row(7,  "222000044010010440000222", ROOM_W);
-    tm_load_row(8,  "2c00000ff000000ff00008c2", ROOM_W);
-    tm_load_row(9,  "2220000ff000000ff0000222", ROOM_W);
-    tm_load_row(10, "20000004400e000440000002", ROOM_W);
-    tm_load_row(11, "222002244220022442266222", ROOM_W);
-    tm_load_row(12, "200000044000000440000002", ROOM_W);
-    tm_load_row(13, "200500044005000440100102", ROOM_W);
-    tm_load_row(14, "2000000ff000000440b00b02", ROOM_W);
-    tm_load_row(15, "20b000044000000440000002", ROOM_W);
-    tm_load_row(16, "310001044100010440100113", ROOM_W);
-    tm_load_row(17, "323222322223222322232223", ROOM_W);
-}
-
-fn maps_load_room2() {
-    tm_load_row(0,  "322322232223222322232223", ROOM_W);
-    tm_load_row(1,  "310001020001002001000113", ROOM_W);
-    tm_load_row(2,  "20b000020b00b020000b0002", ROOM_W);
-    tm_load_row(3,  "200e00020500502000e00002", ROOM_W);
-    tm_load_row(4,  "210000020000002000000012", ROOM_W);
-    tm_load_row(5,  "200004422266222440000002", ROOM_W);
-    tm_load_row(6,  "200004400000000ff0222222", ROOM_W);
-    tm_load_row(7,  "22200440e0000e0440210012", ROOM_W);
-    tm_load_row(8,  "2c000ff00000000ff0800db2", ROOM_W);
-    tm_load_row(9,  "22200ff00000000ff0200012", ROOM_W);
-    tm_load_row(10, "20000440e0000e0440210012", ROOM_W);
-    tm_load_row(11, "200004400000000ff0222222", ROOM_W);
-    tm_load_row(12, "200004422200222440000002", ROOM_W);
-    tm_load_row(13, "210000020000002000000012", ROOM_W);
-    tm_load_row(14, "200e00020500502000e00002", ROOM_W);
-    tm_load_row(15, "20b0000200900020000b0002", ROOM_W);
-    tm_load_row(16, "310001021000012001000113", ROOM_W);
-    tm_load_row(17, "323222322223222322232223", ROOM_W);
-}
-
-fn maps_apply_persistent_tiles(room: i64) {
-    if (rm_sw_done[room] != 0) {
-        tm_set(RM_SW_TX[room], RM_SW_TY[room], T_SW_ON);
-        tm_set(RM_GATE1_TX[room], RM_GATE1_TY[room], T_GATE_OP);
-        if (RM_GATE2_TX[room] >= 0) {
-            tm_set(RM_GATE2_TX[room], RM_GATE2_TY[room], T_GATE_OP);
-        }
-    }
-    if (rm_door_open[room] != 0) {
-        tm_set(RM_DOOR_TX[room], RM_DOOR_TY[room], T_FLOOR);
-    }
-}
-
-fn maps_load(room: i64) {
-    tm_init(ROOM_W, ROOM_H, TILE_PX);
-    if (room == 0) { maps_load_room0(); }
-    else if (room == 1) { maps_load_room1(); }
-    else { maps_load_room2(); }
-    maps_apply_persistent_tiles(room);
-}
-// --- end import: maps.ember ---
-// --- begin import: entities.ember ---
-// ============================================================================
-// entities.ember - Player, stone constructs, pickups, puzzles, and particles
-// ============================================================================
-
-const FP: i64 = 256;
-const HUD_H: i64 = 12;
-const VIEW_W: i64 = 160;
-const VIEW_H: i64 = 132;
-
-const PLR_W: i64 = 8;
-const PLR_H: i64 = 8;
-const PLR_MAX_HP: i64 = 5;
-const WALK_SPD: i64 = 384;     // 1.5 px/tick
-const DIAG_SPD: i64 = 272;     // ~1.06 px/tick per axis
-const DASH_SPD: i64 = 896;     // 3.5 px/tick burst
-
-const MAX_ENEMIES: i64 = 4;
-const MAX_PARTS: i64 = 24;
-
-// Facing directions
-const DIR_DOWN: i64 = 0;
-const DIR_UP: i64 = 1;
-const DIR_LEFT: i64 = 2;
-const DIR_RIGHT: i64 = 3;
+const RELICS_PER_ROOM: i64 = 2;
+const TOTAL_RELICS: i64 = 12;
 
 // Toast message IDs
 const MSG_NONE: i64 = 0;
@@ -1812,130 +1956,875 @@ const MSG_DOOR_UNLOCK: i64 = 4;
 const MSG_DOOR_LOCKED: i64 = 5;
 const MSG_RELIC: i64 = 6;
 const MSG_STUN: i64 = 7;
+const MSG_PLATE: i64 = 8;
+const MSG_BRAZIER: i64 = 9;
+const MSG_BGATE: i64 = 10;
+const MSG_SECRET: i64 = 11;
+const MSG_LANCE: i64 = 12;
+const MSG_WARD: i64 = 13;
+const MSG_HEAL: i64 = 14;
+const MSG_RESET_BLK: i64 = 15;
+const MSG_SEAL_BREAK: i64 = 16;
+const MSG_BOSS_STAGGER: i64 = 17;
+const MSG_BEAM: i64 = 18;
 
-struct Enemy {
-    active: i64;
-    x: i64;       // fixed point (px * FP)
-    y: i64;
-    vx: i64;
-    vy: i64;
-    axis: i64;    // 0 = horizontal patrol, 1 = vertical patrol
-    lo: i64;      // patrol min px
-    hi: i64;      // patrol max px
-    stun: i64;    // stun timer ticks
+const RM_AMBIENT: i64[6] = [58, 50, 54, 46, 44, 48];
+
+// Persistent per-room puzzle, exploration, and pickup state
+global rm_sw_done: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_plate_done: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_braz_done: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_braz_mask: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_crack_done: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_heal_used: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_stele_read: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_door_open: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_key_taken: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_rel_mask: i64[6] = [0, 0, 0, 0, 0, 0];
+global rm_upg_taken: i64[6] = [0, 0, 0, 0, 0, 0];
+global g_boss_defeated: i64 = 0;
+
+// Room interactable & pickup tile coordinates (-1 when absent)
+const RM_KEY_TX: i64[6] = [12, 14, 20, 19, 20, -1];
+const RM_KEY_TY: i64[6] = [2, 2, 14, 14, 14, -1];
+
+const RM_DOOR_TX: i64[6] = [21, 21, 21, 21, 21, -1];
+const RM_DOOR_TY: i64[6] = [8, 8, 8, 8, 8, -1];
+
+const RM_SW_TX: i64[6] = [12, -1, 2, -1, 11, -1];
+const RM_SW_TY: i64[6] = [15, -1, 15, -1, 2, -1];
+const RM_SGATE1_TX: i64[6] = [12, -1, 11, -1, 11, -1];
+const RM_SGATE1_TY: i64[6] = [5, -1, 11, -1, 11, -1];
+const RM_SGATE2_TX: i64[6] = [-1, -1, -1, -1, -1, -1];
+const RM_SGATE2_TY: i64[6] = [-1, -1, -1, -1, -1, -1];
+
+// Push-block start tiles & heavy pressure plates (up to 2 per room, indexed r*2 + i)
+const RM_BLK_CNT: i64[6] = [1, 2, 0, 2, 1, 0];
+const RM_BLK_TX: i64[12] = [19, -1, 4, 7, -1, -1, 5, 5, 10, -1, -1, -1];
+const RM_BLK_TY: i64[12] = [14, -1, 3, 3, -1, -1, 6, 11, 14, -1, -1, -1];
+const RM_PLATE_TX: i64[12] = [21, -1, 2, 9, -1, -1, 8, 8, 14, -1, -1, -1];
+const RM_PLATE_TY: i64[12] = [14, -1, 3, 3, -1, -1, 2, 15, 14, -1, -1, -1];
+const RM_PGATE1_TX: i64[6] = [20, 11, -1, 10, 19, -1];
+const RM_PGATE1_TY: i64[6] = [5, 8, -1, 8, 11, -1];
+const RM_PGATE2_TX: i64[6] = [-1, -1, -1, -1, -1, -1];
+const RM_PGATE2_TY: i64[6] = [-1, -1, -1, -1, -1, -1];
+
+// Unlit ritual braziers (up to 4 per room, indexed r*4 + i)
+const RM_UBRAZ_CNT: i64[6] = [0, 1, 3, 4, 2, 4];
+const RM_UBRAZ_TX: i64[24] = [
+    -1, -1, -1, -1,
+    19, -1, -1, -1,
+    4, 11, 4, -1,
+    11, 15, 11, 15,
+    13, 13, -1, -1,
+    7, 16, 7, 16
+];
+const RM_UBRAZ_TY: i64[24] = [
+    -1, -1, -1, -1,
+    3, -1, -1, -1,
+    2, 2, 15, -1,
+    3, 3, 13, 13,
+    6, 11, -1, -1,
+    4, 4, 13, 13
+];
+const RM_BGATE1_TX: i64[6] = [-1, 14, 19, 17, 19, -1];
+const RM_BGATE1_TY: i64[6] = [-1, 5, 11, 7, 5, -1];
+const RM_BGATE2_TX: i64[6] = [-1, -1, 20, 17, -1, -1];
+const RM_BGATE2_TY: i64[6] = [-1, -1, 11, 9, -1, -1];
+
+// Secret cracked walls (up to 2 per room)
+const RM_CRACK1_TX: i64[6] = [4, 19, 19, 13, 6, 5];
+const RM_CRACK1_TY: i64[6] = [5, 11, 4, 14, 2, 2];
+const RM_CRACK2_TX: i64[6] = [-1, -1, -1, -1, -1, 5];
+const RM_CRACK2_TY: i64[6] = [-1, -1, -1, -1, -1, 15];
+
+// Carved Lore Steles & Hearth Healing Basins (1 each per room)
+const RM_STELE_TX: i64[6] = [5, 4, 4, 3, 4, 4];
+const RM_STELE_TY: i64[6] = [7, 7, 7, 7, 7, 7];
+const RM_HEAL_TX: i64[6] = [19, 8, 11, 13, 21, 2];
+const RM_HEAL_TY: i64[6] = [2, 15, 15, 2, 3, 10];
+
+// Hearth-Shards / Relics (2 per room, indexed r*2 + i) & Lantern Upgrades
+const RM_REL_TX: i64[12] = [3, 21, 3, 21, 13, 21, 13, 21, 3, 20, 2, 2];
+const RM_REL_TY: i64[12] = [2, 2, 15, 14, 15, 2, 16, 2, 2, 2, 2, 15];
+const RM_UPG_TX: i64[6] = [-1, 15, -1, 19, -1, -1];
+const RM_UPG_TY: i64[6] = [-1, 14, -1, 3, -1, -1];
+
+// West / East chamber portals
+const RM_WEST_TX: i64[6] = [-1, 1, 1, 1, 1, 1];
+const RM_WEST_TY: i64[6] = [-1, 8, 8, 8, 8, 8];
+const RM_EAST_TX: i64[6] = [22, 22, 22, 22, 22, -1];
+const RM_EAST_TY: i64[6] = [8, 8, 8, 8, 8, -1];
+
+fn maps_reset_state() {
+    for (let mut i: i64 = 0; i < ROOM_COUNT; i += 1) {
+        rm_sw_done[i] = 0;
+        rm_plate_done[i] = 0;
+        rm_braz_done[i] = 0;
+        rm_braz_mask[i] = 0;
+        rm_crack_done[i] = 0;
+        rm_heal_used[i] = 0;
+        rm_stele_read[i] = 0;
+        rm_door_open[i] = 0;
+        rm_key_taken[i] = 0;
+        rm_rel_mask[i] = 0;
+        rm_upg_taken[i] = 0;
+    }
+    g_boss_defeated = 0;
 }
 
-struct Spark {
+fn maps_count_relics() -> i64 {
+    let mut total: i64 = 0;
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        let m: i64 = rm_rel_mask[r];
+        if ((m & 1) != 0) { total += 1; }
+        if ((m & 2) != 0) { total += 1; }
+    }
+    return total;
+}
+
+fn maps_count_steles() -> i64 {
+    let mut total: i64 = 0;
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        if (rm_stele_read[r] != 0) { total += 1; }
+    }
+    return total;
+}
+
+fn maps_draw_room_name(room: i64) -> i64 {
+    if (room == 0) { return text("SUNKEN COURTYARD"); }
+    if (room == 1) { return text("FLOODED CLOISTER"); }
+    if (room == 2) { return text("EMBER AQUEDUCT"); }
+    if (room == 3) { return text("MIRROR ARCHIVE"); }
+    if (room == 4) { return text("WARDEN'S DESCENT"); }
+    return text("HEART SANCTUM");
+}
+
+fn maps_load_room0() {
+    tm_load_row(0,  "322322232222322232222323", ROOM_W);
+    tm_load_row(1,  "310010022100000120100013", ROOM_W);
+    tm_load_row(2,  "20000002200b0b00200l0002", ROOM_W);
+    tm_load_row(3,  "200010022010001020005002", ROOM_W);
+    tm_load_row(4,  "210000022000000020000012", ROOM_W);
+    tm_load_row(5,  "2222j2222222622222226222", ROOM_W);
+    tm_load_row(6,  "210000100440000001000002", ROOM_W);
+    tm_load_row(7,  "200e0k0004400000000e0222", ROOM_W);
+    tm_load_row(8,  "200000000ff00000000008c2", ROOM_W);
+    tm_load_row(9,  "200000010ff0000000000222", ROOM_W);
+    tm_load_row(10, "200e000004400000000e0002", ROOM_W);
+    tm_load_row(11, "210000000440000001000002", ROOM_W);
+    tm_load_row(12, "222002222220022222200222", ROOM_W);
+    tm_load_row(13, "200000012000000020000012", ROOM_W);
+    tm_load_row(14, "20b010002050005020000g02", ROOM_W);
+    tm_load_row(15, "200000b02000900020100002", ROOM_W);
+    tm_load_row(16, "310000012100001020000113", ROOM_W);
+    tm_load_row(17, "323222322223222232232223", ROOM_W);
+}
+
+fn maps_load_room1() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000100012001002222223", ROOM_W);
+    tm_load_row(2,  "2000000000020b0b02000002", ROOM_W);
+    tm_load_row(3,  "20g000000g020000020h0002", ROOM_W);
+    tm_load_row(4,  "210000000012000004444442", ROOM_W);
+    tm_load_row(5,  "200000000002226224444442", ROOM_W);
+    tm_load_row(6,  "22222002222200e000000e02", ROOM_W);
+    tm_load_row(7,  "2000k0000002000000000222", ROOM_W);
+    tm_load_row(8,  "2c00000000060000000008c2", ROOM_W);
+    tm_load_row(9,  "222200000002000000000222", ROOM_W);
+    tm_load_row(10, "20000000000200b000000b02", ROOM_W);
+    tm_load_row(11, "2222ii2222222000222j2222", ROOM_W);
+    tm_load_row(12, "200000000002000002000002", ROOM_W);
+    tm_load_row(13, "20b00000b00200000200b002", ROOM_W);
+    tm_load_row(14, "200000000002000002000002", ROOM_W);
+    tm_load_row(15, "20000000l0020b00b2000002", ROOM_W);
+    tm_load_row(16, "310000000012100012000113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room2() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000144000100440000013", ROOM_W);
+    tm_load_row(2,  "20b0h00440bh00b4400b0002", ROOM_W);
+    tm_load_row(3,  "200000044000000440000002", ROOM_W);
+    tm_load_row(4,  "21000004400e0004422j2222", ROOM_W);
+    tm_load_row(5,  "222002244220022442200002", ROOM_W);
+    tm_load_row(6,  "200000044000000440000002", ROOM_W);
+    tm_load_row(7,  "2200k0044000000440000222", ROOM_W);
+    tm_load_row(8,  "2c00000ff00000iff00008c2", ROOM_W);
+    tm_load_row(9,  "2200000ff00000iff0000222", ROOM_W);
+    tm_load_row(10, "20000004400e000440000002", ROOM_W);
+    tm_load_row(11, "222002244226222442266222", ROOM_W);
+    tm_load_row(12, "200000044000000442000002", ROOM_W);
+    tm_load_row(13, "200500044000000442100102", ROOM_W);
+    tm_load_row(14, "200000044000000442b00b02", ROOM_W);
+    tm_load_row(15, "2090h004400l000442000002", ROOM_W);
+    tm_load_row(16, "310001044100010442100113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room3() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000000120000002000013", ROOM_W);
+    tm_load_row(2,  "20000000g0200l0002002002", ROOM_W);
+    tm_load_row(3,  "20000000002h000h02002i02", ROOM_W);
+    tm_load_row(4,  "200000000020000002000002", ROOM_W);
+    tm_load_row(5,  "200e000e00200e00020b00b2", ROOM_W);
+    tm_load_row(6,  "200000000020000002000002", ROOM_W);
+    tm_load_row(7,  "200k00000020000006000222", ROOM_W);
+    tm_load_row(8,  "2c00000000600000020008c2", ROOM_W);
+    tm_load_row(9,  "222000000020000006000222", ROOM_W);
+    tm_load_row(10, "200000000020000002000002", ROOM_W);
+    tm_load_row(11, "2000000000200e0002000002", ROOM_W);
+    tm_load_row(12, "200e000e002000000200e002", ROOM_W);
+    tm_load_row(13, "20000000002h000h02000002", ROOM_W);
+    tm_load_row(14, "2000000000222j222200b002", ROOM_W);
+    tm_load_row(15, "20000000g020000002000002", ROOM_W);
+    tm_load_row(16, "310000000120000002000113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room4() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000200400000002000013", ROOM_W);
+    tm_load_row(2,  "200000j00409000002000002", ROOM_W);
+    tm_load_row(3,  "20b000200fi00000020b0l02", ROOM_W);
+    tm_load_row(4,  "200000200400000002000002", ROOM_W);
+    tm_load_row(5,  "222222200422200222262222", ROOM_W);
+    tm_load_row(6,  "2000000000000h0000000002", ROOM_W);
+    tm_load_row(7,  "2000k0000000000000000222", ROOM_W);
+    tm_load_row(8,  "2c00000000000000000008c2", ROOM_W);
+    tm_load_row(9,  "222000000000000000000222", ROOM_W);
+    tm_load_row(10, "200000000000000000000002", ROOM_W);
+    tm_load_row(11, "200e000222262h2222262222", ROOM_W);
+    tm_load_row(12, "200000020000000002000002", ROOM_W);
+    tm_load_row(13, "20b000020000i000020b0b02", ROOM_W);
+    tm_load_row(14, "20000002000000g002000002", ROOM_W);
+    tm_load_row(15, "200000020000i00002000002", ROOM_W);
+    tm_load_row(16, "310000021000000102000113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room5() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310012000010000010222213", ROOM_W);
+    tm_load_row(2,  "20000j000000000000200002", ROOM_W);
+    tm_load_row(3,  "20b002000000000000222222", ROOM_W);
+    tm_load_row(4,  "2000020h00000000h0244442", ROOM_W);
+    tm_load_row(5,  "222222000000000000244442", ROOM_W);
+    tm_load_row(6,  "200002000e0000e000200002", ROOM_W);
+    tm_load_row(7,  "2000k0000000000000n0b002", ROOM_W);
+    tm_load_row(8,  "2c0000000000000000n00d02", ROOM_W);
+    tm_load_row(9,  "220000000000000000n0b002", ROOM_W);
+    tm_load_row(10, "20l002000000000000200002", ROOM_W);
+    tm_load_row(11, "200002000e0000e000244442", ROOM_W);
+    tm_load_row(12, "222222000000000000244442", ROOM_W);
+    tm_load_row(13, "2000020h00000000h0222222", ROOM_W);
+    tm_load_row(14, "20b002000000000000200002", ROOM_W);
+    tm_load_row(15, "20000j000000000000200002", ROOM_W);
+    tm_load_row(16, "310012000010000010222213", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_open_gate_pair(gx1: i64, gy1: i64, gx2: i64, gy2: i64) {
+    if (gx1 >= 0) { tm_set(gx1, gy1, T_GATE_OP); }
+    if (gx2 >= 0) { tm_set(gx2, gy2, T_GATE_OP); }
+}
+
+fn maps_apply_persistent_tiles(room: i64) {
+    if (rm_sw_done[room] != 0) {
+        if (RM_SW_TX[room] >= 0) { tm_set(RM_SW_TX[room], RM_SW_TY[room], T_SW_ON); }
+        maps_open_gate_pair(RM_SGATE1_TX[room], RM_SGATE1_TY[room], RM_SGATE2_TX[room], RM_SGATE2_TY[room]);
+    }
+    if (rm_plate_done[room] != 0) {
+        maps_open_gate_pair(RM_PGATE1_TX[room], RM_PGATE1_TY[room], RM_PGATE2_TX[room], RM_PGATE2_TY[room]);
+    }
+    let ucnt: i64 = RM_UBRAZ_CNT[room];
+    for (let mut i: i64 = 0; i < ucnt; i += 1) {
+        if ((rm_braz_mask[room] & (1 << i)) != 0 || (room == 5 && g_boss_defeated != 0)) {
+            tm_set(RM_UBRAZ_TX[room * 4 + i], RM_UBRAZ_TY[room * 4 + i], T_BRAZIER);
+        }
+    }
+    if (rm_braz_done[room] != 0) {
+        maps_open_gate_pair(RM_BGATE1_TX[room], RM_BGATE1_TY[room], RM_BGATE2_TX[room], RM_BGATE2_TY[room]);
+    }
+    if ((rm_crack_done[room] & 1) != 0 && RM_CRACK1_TX[room] >= 0) {
+        tm_set(RM_CRACK1_TX[room], RM_CRACK1_TY[room], T_FLOOR);
+    }
+    if ((rm_crack_done[room] & 2) != 0 && RM_CRACK2_TX[room] >= 0) {
+        tm_set(RM_CRACK2_TX[room], RM_CRACK2_TY[room], T_FLOOR);
+    }
+    if (rm_heal_used[room] != 0 && RM_HEAL_TX[room] >= 0) {
+        tm_set(RM_HEAL_TX[room], RM_HEAL_TY[room], T_HEAL_USED);
+    }
+    if (rm_door_open[room] != 0 && RM_DOOR_TX[room] >= 0) {
+        tm_set(RM_DOOR_TX[room], RM_DOOR_TY[room], T_FLOOR);
+    }
+    if (room == 5 && g_boss_defeated != 0) {
+        tm_set(18, 7, T_FLOOR);
+        tm_set(18, 8, T_FLOOR);
+        tm_set(18, 9, T_FLOOR);
+    }
+}
+
+fn maps_load(room: i64) {
+    tm_init_fast(ROOM_W, ROOM_H, TILE_PX);
+    if (room == 0) { maps_load_room0(); }
+    else if (room == 1) { maps_load_room1(); }
+    else if (room == 2) { maps_load_room2(); }
+    else if (room == 3) { maps_load_room3(); }
+    else if (room == 4) { maps_load_room4(); }
+    else { maps_load_room5(); }
+    maps_apply_persistent_tiles(room);
+}
+// --- end import: maps.ember ---
+// --- begin import: lore.ember ---
+// ============================================================================
+// lore.ember - Backstory prologue, carved stone steles, and ending epilogue
+// ============================================================================
+
+fn draw_prologue(t: i64) {
+    cls(VOID);
+    backlight(100);
+    light(100);
+    camera(0, 0);
+
+    // Subtle starry subterranean vignette border
+    draw_frame_box(6, 12, 148, 120, STEEL, TIDE, AMBER);
+    let bfr: i64 = (t / 8) % 3;
+    let bsid: i64 = bfr == 0 ? S_BRAZ_A : (bfr == 1 ? S_BRAZ_B : S_BRAZ_C);
+    pal(NIGHT, VOID);
+    spr(bsid, 14, 18, 0);
+    spr(bsid, 134, 18, 0);
+    palreset();
+
+    center_text("THE SUNKEN WATCH", 21, GLOW, VOID);
+    color(SLATE);
+    rect(30, 31, 100, 1);
+
+    if (t > 12) {
+        center_text("THREE CENTURIES AGO, THE HEARTH", 40, FROST, -1);
+        center_text("OF MOSSKEEP GREW COLD BENEATH", 49, FROST, -1);
+    }
+    if (t > 44) {
+        center_text("THE RISING TIDES. WARDEN VAEL", 61, MIST, -1);
+        center_text("SEALED SIX CHAMBERS IN STONE.", 70, MIST, -1);
+    }
+    if (t > 76) {
+        center_text("NOW THE LAST LANTERN WAKES.", 84, AMBER, -1);
+        center_text("DESCEND, BRAM. REKINDLE ALL.", 93, SPARK, -1);
+    }
+
+    let fr: i64 = (t / 12) % 2;
+    spr(S_PLR_D0 + fr, 74, 104, 0);
+
+    if (t > 24 && (t / 18) % 2 == 0) {
+        center_text("A OR START TO ENTER", 121, TIDE, -1);
+    }
+}
+
+fn draw_stele_modal(room: i64, tick_t: i64) {
+    camera(0, 0);
+    light(100);
+    draw_frame_box(8, 24, 144, 96, TIDE, STEEL, SPARK);
+    spr(S_STELE, 15, 30, 0);
+
+    if (room == 0) {
+        center_text("I. THE OUTER WATCH", 33, GLOW, -1);
+        center_text("WE BUILT OVER WARM VENT-STONE.", 49, FROST, -1);
+        center_text("WHEN FLOODWATERS CAME, TWELVE", 59, MIST, -1);
+        center_text("HEARTH SHARDS SCATTERED WIDE.", 69, MIST, -1);
+        center_text("PULSE CRACKS. WEIGHT THE PLATES.", 81, AMBER, -1);
+    } else if (room == 1) {
+        center_text("II. FLOODED CLOISTER", 33, GLOW, -1);
+        center_text("THE LANCE-BEARERS KEPT SUNFIRE", 49, FROST, -1);
+        center_text("ALIVE ACROSS FLOODED ARCHES.", 59, MIST, -1);
+        center_text("CAST YOUR SOLAR LANCE OVER", 69, AMBER, -1);
+        center_text("LAVA TO WAKE COLD BRAZIERS.", 81, AMBER, -1);
+    } else if (room == 2) {
+        center_text("III. EMBER AQUEDUCT", 33, GLOW, -1);
+        center_text("STEAM MADDENED IRON CHARGERS!", 49, FROST, -1);
+        center_text("THEIR HORNS DEFLECT FRONT FIRE.", 59, MIST, -1);
+        center_text("BAIT THEIR BULL-RUSH INTO", 69, AMBER, -1);
+        center_text("STONE WALLS TO EXPOSE THE CORE.", 81, AMBER, -1);
+    } else if (room == 3) {
+        center_text("IV. MIRROR ARCHIVE", 33, GLOW, -1);
+        center_text("ANCIENT MONOLITHS GLIDE UPON", 49, FROST, -1);
+        center_text("SUNKEN TRACKS. SCHOLARS ONCE", 59, MIST, -1);
+        center_text("PUSHED HEAVY BLOCKS AS SHIELDS", 69, AMBER, -1);
+        center_text("AGAINST OBELISK BOLT FIRE.", 81, AMBER, -1);
+    } else if (room == 4) {
+        center_text("V. WARDEN'S DESCENT", 33, GLOW, -1);
+        center_text("VAEL SEALED THE DEEP GATE,", 49, FROST, -1);
+        center_text("DREADING WHAT SLEEPS IN ASH.", 59, MIST, -1);
+        center_text("STUN GUARDIANS WITH PULSE,", 69, AMBER, -1);
+        center_text("OR FLANK SHIELDED SENTINELS.", 81, AMBER, -1);
+    } else {
+        center_text("VI. HEART SANCTUM", 33, GLOW, -1);
+        center_text("TWO KEYS PIERCE VAEL'S SHELL:", 49, FROST, -1);
+        center_text("LURE HIS CHARGE INTO PILLARS,", 59, AMBER, -1);
+        center_text("OR LIGHT ALL FOUR BRAZIERS TO", 69, AMBER, -1);
+        center_text("CALL DOWN THE HEARTH BEAM!", 81, SPARK, -1);
+    }
+
+    if ((tick_t / 16) % 2 == 0) {
+        center_text("PRESS A / B TO CONTINUE", 104, TIDE, -1);
+    }
+}
+
+fn draw_victory_rank_banner(rel: i64, steles: i64, y: i64) {
+    if (rel == TOTAL_RELICS && steles == ROOM_COUNT) {
+        center_text("RANK: HIGH SUN-BEARER", y, GLOW, -1);
+    } else if (rel >= 8) {
+        center_text("RANK: WATCH WARDEN", y, TIDE, -1);
+    } else {
+        center_text("RANK: LANTERN KEEPER", y, MIST, -1);
+    }
+}
+// --- end import: lore.ember ---
+// --- begin import: puzzles.ember ---
+// ============================================================================
+// puzzles.ember - Push-blocks, plates, ritual braziers, spikes, secret walls,
+//                 and player Solar Lance Ember Bolts
+// ============================================================================
+
+const MAX_BLOCKS: i64 = 2;
+const MAX_PBOLTS: i64 = 3;
+
+struct PushBlock {
+    active: i64;
+    tx: i64;
+    ty: i64;
+    px_fp: i64;
+    py_fp: i64;
+    start_tx: i64;
+    start_ty: i64;
+    moving: i64;
+    vx: i64;
+    vy: i64;
+    slide_t: i64;
+    on_plate: i64;
+}
+
+struct PBolt {
+    active: i64;
     x: i64;
     y: i64;
     vx: i64;
     vy: i64;
     life: i64;
-    col: i64;
 }
 
-// ---- player & world state ----
-global g_room: i64 = 0;
-global g_px: i64 = 0;         // player hitbox top-left (fixed point)
-global g_py: i64 = 0;
-global g_dir: i64 = 3;        // facing right at start
-global g_moving: bool = false;
-global g_step_t: i64 = 0;
-global g_hp: i64 = 5;
-global g_keys: i64 = 0;
-global g_score: i64 = 0;
-global g_inv: i64 = 0;        // invulnerability ticks
-global g_dash_t: i64 = 0;     // active dash ticks
-global g_dash_cd: i64 = 0;    // dash cooldown ticks
-global g_dash_vx: i64 = 0;
-global g_dash_vy: i64 = 0;
-global g_pulse_t: i64 = 0;    // lantern stun ring visual ticks
-global g_flare_t: i64 = 0;    // lantern guide glint ticks
-global g_shake: i64 = 0;
-global g_bump_cd: i64 = 0;
-global g_trans_t: i64 = 0;    // room transition curtain ticks
-global g_trans_room: i64 = 0;
-global g_trans_spawn: i64 = 0; // 0 = west spawn, 1 = east spawn
-global g_msg_id: i64 = 0;
-global g_msg_t: i64 = 0;
-global g_won: bool = false;
-global g_dead: bool = false;
-global g_pi: i64 = 0;
-
-global enemies: Enemy[4] = [
-    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
-    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
-    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
-    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 }
+global blocks: PushBlock[2] = [
+    PushBlock { active: 0, tx: 0, ty: 0, px_fp: 0, py_fp: 0, start_tx: 0, start_ty: 0, moving: 0, vx: 0, vy: 0, slide_t: 0, on_plate: 0 },
+    PushBlock { active: 0, tx: 0, ty: 0, px_fp: 0, py_fp: 0, start_tx: 0, start_ty: 0, moving: 0, vx: 0, vy: 0, slide_t: 0, on_plate: 0 }
 ];
 
-global sparks: Spark[24] = [
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
-    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+global pbolts: PBolt[3] = [
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 },
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 },
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 }
 ];
 
-// ---- particles ----
-fn spark_emit(wx: i64, wy: i64, vx: i64, vy: i64, life: i64, col: i64) {
-    let i: i64 = g_pi;
-    g_pi = (g_pi + 1) % MAX_PARTS;
-    sparks[i].x = wx * FP;
-    sparks[i].y = wy * FP;
-    sparks[i].vx = vx;
-    sparks[i].vy = vy;
-    sparks[i].life = life;
-    sparks[i].col = col;
+fn puzzles_spike_phase() -> i64 {
+    let m: i64 = frame() % 150;
+    if (m < 70) { return 0; }
+    if (m < 95) { return 1; }
+    return 2;
 }
 
-fn spark_burst(wx: i64, wy: i64, count: i64, col: i64) {
-    for (let mut i: i64 = 0; i < count; i += 1) {
-        spark_emit(wx, wy, rnd(320) - 160, rnd(320) - 160, 12 + rnd(14), col);
+fn puzzles_plate_is_lit(tx: i64, ty: i64) -> bool {
+    if (rm_plate_done[g_room] != 0) { return true; }
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active != 0 && blocks[i].moving == 0 && blocks[i].tx == tx && blocks[i].ty == ty) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn puzzles_clear_bolts() {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        pbolts[i].active = 0;
     }
 }
 
-fn sparks_clear() {
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { sparks[i].life = 0; }
+fn puzzles_setup_room(room: i64) {
+    puzzles_clear_bolts();
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        blocks[i].active = 0;
+        blocks[i].moving = 0;
+        blocks[i].on_plate = 0;
+    }
+    let cnt: i64 = RM_BLK_CNT[room];
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        let idx: i64 = room * 2 + i;
+        let stx: i64 = RM_BLK_TX[idx];
+        let sty: i64 = RM_BLK_TY[idx];
+        let mut bx: i64 = stx;
+        let mut by: i64 = sty;
+        let mut lit: i64 = 0;
+        if (rm_plate_done[room] != 0 && RM_PLATE_TX[idx] >= 0) {
+            bx = RM_PLATE_TX[idx];
+            by = RM_PLATE_TY[idx];
+            lit = 1;
+        }
+        blocks[i].active = 1;
+        blocks[i].start_tx = stx;
+        blocks[i].start_ty = sty;
+        blocks[i].tx = bx;
+        blocks[i].ty = by;
+        blocks[i].px_fp = (bx * TILE_PX) * FP;
+        blocks[i].py_fp = (by * TILE_PX) * FP;
+        blocks[i].moving = 0;
+        blocks[i].vx = 0;
+        blocks[i].vy = 0;
+        blocks[i].slide_t = 0;
+        blocks[i].on_plate = lit;
+    }
 }
 
-fn sparks_update() {
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        if (sparks[i].life > 0) {
-            sparks[i].x += sparks[i].vx;
-            sparks[i].y += sparks[i].vy;
-            sparks[i].life -= 1;
+fn puzzles_block_at_px(rx: i64, ry: i64, rw: i64, rh: i64) -> i64 {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active == 0) { continue; }
+        let bx: i64 = blocks[i].px_fp / FP;
+        let by: i64 = blocks[i].py_fp / FP;
+        if (rx < bx + TILE_PX && rx + rw > bx && ry < by + TILE_PX && ry + rh > by) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn puzzles_box_hits_spike_cyc(rx: i64, ry: i64, rw: i64, rh: i64) -> bool {
+    if (puzzles_spike_phase() != 2) { return false; }
+    let tx0: i64 = tm_px_to_tx(rx);
+    let tx1: i64 = tm_px_to_tx(rx + rw - 1);
+    let ty0: i64 = tm_px_to_ty(ry);
+    let ty1: i64 = tm_px_to_ty(ry + rh - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            if (tm_get(tx, ty) == T_SPIKE_CYC) { return true; }
+        }
+    }
+    return false;
+}
+
+fn puzzles_check_all_plates() {
+    if (rm_plate_done[g_room] != 0) { return; }
+    let cnt: i64 = RM_BLK_CNT[g_room];
+    if (cnt <= 0) { return; }
+    let mut lit: i64 = 0;
+    for (let mut p: i64 = 0; p < cnt; p += 1) {
+        let ptx: i64 = RM_PLATE_TX[g_room * 2 + p];
+        let pty: i64 = RM_PLATE_TY[g_room * 2 + p];
+        if (puzzles_plate_is_lit(ptx, pty)) { lit += 1; }
+    }
+    if (lit == cnt) {
+        rm_plate_done[g_room] = 1;
+        let g1x: i64 = RM_PGATE1_TX[g_room];
+        let g1y: i64 = RM_PGATE1_TY[g_room];
+        let g2x: i64 = RM_PGATE2_TX[g_room];
+        let g2y: i64 = RM_PGATE2_TY[g_room];
+        maps_open_gate_pair(g1x, g1y, g2x, g2y);
+        if (g1x >= 0) { lightmap_patch_open(g1x, g1y); spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 12, FROST); }
+        if (g2x >= 0) { lightmap_patch_open(g2x, g2y); spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 12, FROST); }
+        g_score += 250;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_PLATE, 95);
+    }
+}
+
+fn puzzles_tile_walkable_for_block(t: i64) -> bool {
+    return t == T_FLOOR || t == T_MOSS || t == T_BRIDGE || t == T_PLATE
+        || t == T_GATE_OP || t == T_SW_ON || t == T_HEAL_USED;
+}
+
+fn puzzles_can_block_enter(ntx: i64, nty: i64, skip_idx: i64) -> bool {
+    if (!tm_in_bounds(ntx, nty)) { return false; }
+    let t: i64 = tm_get(ntx, nty);
+    if (!puzzles_tile_walkable_for_block(t)) { return false; }
+    let wx: i64 = ntx * TILE_PX;
+    let wy: i64 = nty * TILE_PX;
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (i == skip_idx || blocks[i].active == 0) { continue; }
+        if (blocks[i].tx == ntx && blocks[i].ty == nty) { return false; }
+    }
+    if (enemies_overlaps_rect(wx, wy, TILE_PX, TILE_PX)) { return false; }
+    return true;
+}
+
+fn puzzles_try_push(bidx: i64, dx: i64, dy: i64) -> bool {
+    if (bidx < 0 || bidx >= MAX_BLOCKS || blocks[bidx].active == 0 || blocks[bidx].moving != 0) {
+        return false;
+    }
+    let sx: i64 = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    let sy: i64 = sx == 0 ? (dy > 0 ? 1 : (dy < 0 ? -1 : 0)) : 0;
+    if (sx == 0 && sy == 0) { return false; }
+    let ntx: i64 = blocks[bidx].tx + sx;
+    let nty: i64 = blocks[bidx].ty + sy;
+    if (!puzzles_can_block_enter(ntx, nty, bidx)) { return false; }
+
+    blocks[bidx].tx = ntx;
+    blocks[bidx].ty = nty;
+    blocks[bidx].moving = 1;
+    blocks[bidx].vx = sx * 384;    // 384 * 8 = 3072 = 12 * 256 exact!
+    blocks[bidx].vy = sy * 384;
+    blocks[bidx].slide_t = 8;
+    blocks[bidx].on_plate = 0;
+    sfx_push();
+    return true;
+}
+
+fn puzzles_update_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active == 0 || blocks[i].moving == 0) { continue; }
+        blocks[i].px_fp += blocks[i].vx;
+        blocks[i].py_fp += blocks[i].vy;
+        blocks[i].slide_t -= 1;
+        if (blocks[i].slide_t <= 0) {
+            blocks[i].moving = 0;
+            blocks[i].px_fp = (blocks[i].tx * TILE_PX) * FP;
+            blocks[i].py_fp = (blocks[i].ty * TILE_PX) * FP;
+            if (tm_get(blocks[i].tx, blocks[i].ty) == T_PLATE) {
+                blocks[i].on_plate = 1;
+                sfx_plate();
+                spark_burst(blocks[i].tx * TILE_PX + 6, blocks[i].ty * TILE_PX + 6, 10, FROST);
+                puzzles_check_all_plates();
+            }
         }
     }
 }
 
-fn sparks_draw() {
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        if (sparks[i].life > 0) {
-            let sx: i64 = sparks[i].x / FP;
-            let sy: i64 = sparks[i].y / FP;
-            pset(sx, sy, sparks[i].col);
-            if (sparks[i].life > 10) { pset(sx + 1, sy, sparks[i].col); }
+fn puzzles_reset_blocks() {
+    let cnt: i64 = RM_BLK_CNT[g_room];
+    if (cnt <= 0 || rm_plate_done[g_room] != 0) { return; }
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        let sx: i64 = blocks[i].start_tx;
+        let sy: i64 = blocks[i].start_ty;
+        blocks[i].tx = sx;
+        blocks[i].ty = sy;
+        blocks[i].px_fp = (sx * TILE_PX) * FP;
+        blocks[i].py_fp = (sy * TILE_PX) * FP;
+        blocks[i].moving = 0;
+        blocks[i].slide_t = 0;
+        blocks[i].on_plate = tm_get(sx, sy) == T_PLATE ? 1 : 0;
+        spark_burst(sx * TILE_PX + 6, sy * TILE_PX + 6, 8, TIDE);
+    }
+    // Keep player unobstructed if standing on a reset block spawn
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    if (puzzles_block_at_px(px, py, PLR_W, PLR_H) >= 0) {
+        let mut stx: i64 = 2;
+        let mut sty: i64 = 8;
+        if (g_room == 3) { stx = 2; sty = 8; }
+        g_px = (stx * TILE_PX + 2) * FP;
+        g_py = (sty * TILE_PX + 2) * FP;
+    }
+    sfx_plate();
+    show_toast(MSG_RESET_BLK, 70);
+}
+
+fn puzzles_ignite_tile(tx: i64, ty: i64) -> bool {
+    if (tm_get(tx, ty) != T_UBRAZ) { return false; }
+    tm_set(tx, ty, T_BRAZIER);
+    spark_burst(tx * TILE_PX + 6, ty * TILE_PX + 6, 12, AMBER);
+    sfx_brazier();
+    lightmap_patch_brazier(tx, ty);
+    g_score += 100;
+
+    let cnt: i64 = RM_UBRAZ_CNT[g_room];
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        if (RM_UBRAZ_TX[g_room * 4 + i] == tx && RM_UBRAZ_TY[g_room * 4 + i] == ty) {
+            rm_braz_mask[g_room] |= (1 << i);
+        }
+    }
+    let full_mask: i64 = (1 << cnt) - 1;
+    if (g_room == 5) {
+        if (g_boss_state == 2 && rm_braz_mask[5] == full_mask) {
+            boss_hearth_beam();
+        } else {
+            show_toast(MSG_BRAZIER, 65);
+        }
+        return true;
+    }
+    if (cnt > 0 && rm_braz_mask[g_room] == full_mask && rm_braz_done[g_room] == 0) {
+        rm_braz_done[g_room] = 1;
+        let g1x: i64 = RM_BGATE1_TX[g_room];
+        let g1y: i64 = RM_BGATE1_TY[g_room];
+        let g2x: i64 = RM_BGATE2_TX[g_room];
+        let g2y: i64 = RM_BGATE2_TY[g_room];
+        maps_open_gate_pair(g1x, g1y, g2x, g2y);
+        if (g1x >= 0) { lightmap_patch_open(g1x, g1y); spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 12, AMBER); }
+        if (g2x >= 0) { lightmap_patch_open(g2x, g2y); spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 12, AMBER); }
+        g_score += 250;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_BGATE, 95);
+    } else {
+        show_toast(MSG_BRAZIER, 65);
+    }
+    return true;
+}
+
+fn puzzles_crack_tile(tx: i64, ty: i64) -> bool {
+    if (tm_get(tx, ty) != T_CRACK) { return false; }
+    tm_set(tx, ty, T_FLOOR);
+    if (tx == RM_CRACK1_TX[g_room] && ty == RM_CRACK1_TY[g_room]) {
+        rm_crack_done[g_room] |= 1;
+    } else {
+        rm_crack_done[g_room] |= 2;
+    }
+    spark_burst(tx * TILE_PX + 6, ty * TILE_PX + 6, 14, AMBER);
+    lightmap_patch_open(tx, ty);
+    g_shake = 7;
+    g_score += 200;
+    sfx_crack();
+    show_toast(MSG_SECRET, 95);
+    return true;
+}
+
+fn puzzles_spawn_bolt(cx: i64, cy: i64, dir: i64) {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        if (pbolts[i].active == 0) {
+            pbolts[i].active = 1;
+            pbolts[i].x = cx * FP;
+            pbolts[i].y = cy * FP;
+            pbolts[i].vx = dir == DIR_LEFT ? -820 : (dir == DIR_RIGHT ? 820 : 0);
+            pbolts[i].vy = dir == DIR_UP ? -820 : (dir == DIR_DOWN ? 820 : 0);
+            pbolts[i].life = 70;
+            sfx_bolt();
+            return;
         }
     }
 }
 
-// ---- toast notification ----
-fn show_toast(msg_id: i64, ticks: i64) {
-    g_msg_id = msg_id;
-    g_msg_t = ticks;
+fn puzzles_bolt_stops_tile(t: i64) -> bool {
+    return t == T_WALL || t == T_MOSS_WALL || t == T_GATE_CL || t == T_DOOR
+        || t == T_PILLAR || t == T_STELE || t == T_SEAL || t == T_BRAZIER;
 }
 
-// ---- room setup & enemy spawning ----
-fn spawn_enemy(slot: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i64, spd: i64) {
+fn puzzles_update_bolts() {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        if (pbolts[i].active == 0) { continue; }
+        pbolts[i].x += pbolts[i].vx;
+        pbolts[i].y += pbolts[i].vy;
+        pbolts[i].life -= 1;
+        let bx: i64 = pbolts[i].x / FP;
+        let by: i64 = pbolts[i].y / FP;
+        if (pbolts[i].life <= 0 || bx < 0 || by < 0 || bx >= tm_map_w_px() || by >= tm_map_h_px()) {
+            pbolts[i].active = 0;
+            continue;
+        }
+        let tx: i64 = tm_px_to_tx(bx);
+        let ty: i64 = tm_px_to_ty(by);
+        let t: i64 = tm_get(tx, ty);
+        if (puzzles_ignite_tile(tx, ty) || puzzles_crack_tile(tx, ty)) {
+            pbolts[i].active = 0;
+            continue;
+        }
+        if (puzzles_block_at_px(bx - 2, by - 2, 4, 4) >= 0 || puzzles_bolt_stops_tile(t)) {
+            spark_burst(bx, by, 5, AMBER);
+            pbolts[i].active = 0;
+            continue;
+        }
+        if (enemies_hit_by_bolt(bx, by, pbolts[i].vx, pbolts[i].vy) || boss_hit_by_bolt(bx, by)) {
+            pbolts[i].active = 0;
+        }
+    }
+}
+// --- end import: puzzles.ember ---
+// --- begin import: enemies.ember ---
+// ============================================================================
+// enemies.ember - 6 dungeon archetypes, projectiles, and heart drops
+// ============================================================================
+
+const MAX_ENEMIES: i64 = 6;
+const MAX_PROJS: i64 = 12;
+const MAX_DROPS: i64 = 4;
+
+const ET_GOLEM: i64 = 0;
+const ET_TURRET: i64 = 1;
+const ET_STALKER: i64 = 2;
+const ET_CHARGER: i64 = 3;
+const ET_WRAITH: i64 = 4;
+const ET_SHIELD: i64 = 5;
+
+struct Enemy {
+    active: i64;
+    kind: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    hp: i64;
+    max_hp: i64;
+    dir: i64;
+    axis: i64;
+    lo: i64;
+    hi: i64;
+    stun: i64;
+    timer: i64;
+    state: i64;
+    flash: i64;
+}
+
+struct Proj {
+    active: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+    kind: i64;
+}
+
+struct Drop {
+    active: i64;
+    x: i64;
+    y: i64;
+    timer: i64;
+}
+
+global enemies: Enemy[6] = [
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 },
+    Enemy { active: 0, kind: 0, x: 0, y: 0, vx: 0, vy: 0, hp: 0, max_hp: 0, dir: 0, axis: 0, lo: 0, hi: 0, stun: 0, timer: 0, state: 0, flash: 0 }
+];
+
+global projs: Proj[12] = [
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 },
+    Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }, Proj { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, kind: 0 }
+];
+
+global drops: Drop[4] = [
+    Drop { active: 0, x: 0, y: 0, timer: 0 }, Drop { active: 0, x: 0, y: 0, timer: 0 },
+    Drop { active: 0, x: 0, y: 0, timer: 0 }, Drop { active: 0, x: 0, y: 0, timer: 0 }
+];
+
+fn enemies_overlaps_rect(rx: i64, ry: i64, rw: i64, rh: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        let ex: i64 = enemies[i].x / FP;
+        let ey: i64 = enemies[i].y / FP;
+        if (rx < ex + 8 && rx + rw > ex && ry < ey + 8 && ry + rh > ey) { return true; }
+    }
+    return false;
+}
+
+fn spawn_enemy(slot: i64, kind: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i64, spd: i64) {
+    let mut hp: i64 = 2;
+    if (kind == ET_CHARGER || kind == ET_SHIELD) { hp = 3; }
     enemies[slot].active = 1;
+    enemies[slot].kind = kind;
     enemies[slot].x = (tx * TILE_PX + 2) * FP;
     enemies[slot].y = (ty * TILE_PX + 2) * FP;
     enemies[slot].axis = axis;
@@ -1943,424 +2832,622 @@ fn spawn_enemy(slot: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i6
     enemies[slot].hi = hi_tile * TILE_PX + 2;
     enemies[slot].vx = axis == 0 ? spd : 0;
     enemies[slot].vy = axis == 1 ? spd : 0;
+    enemies[slot].hp = hp;
+    enemies[slot].max_hp = hp;
+    enemies[slot].dir = axis == 0 ? (spd < 0 ? DIR_LEFT : DIR_RIGHT) : (spd < 0 ? DIR_UP : DIR_DOWN);
     enemies[slot].stun = 0;
+    enemies[slot].timer = slot * 17;
+    enemies[slot].state = 0;
+    enemies[slot].flash = 0;
 }
 
 fn setup_room_enemies(room: i64) {
     for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) { enemies[i].active = 0; }
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) { projs[i].active = 0; }
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) { drops[i].active = 0; }
+
     if (room == 0) {
-        spawn_enemy(0, 13, 6, 1, 6, 11, 170);
-        spawn_enemy(1, 17, 10, 1, 6, 11, -185);
+        spawn_enemy(0, ET_GOLEM, 13, 6, 1, 6, 11, 170);
+        spawn_enemy(1, ET_GOLEM, 17, 10, 1, 6, 11, -185);
+        spawn_enemy(2, ET_STALKER, 12, 13, 0, 9, 15, 175);
     } else if (room == 1) {
-        spawn_enemy(0, 11, 6, 1, 6, 9, 195);
-        spawn_enemy(1, 18, 10, 1, 6, 10, -210);
-        spawn_enemy(2, 10, 15, 0, 10, 13, 180);
+        spawn_enemy(0, ET_GOLEM, 5, 5, 0, 2, 9, 175);
+        spawn_enemy(1, ET_STALKER, 14, 9, 0, 12, 19, 195);
+        spawn_enemy(2, ET_TURRET, 9, 14, 0, 9, 9, 0);
+        spawn_enemy(3, ET_SHIELD, 15, 7, 1, 6, 9, 155);
+    } else if (room == 2) {
+        spawn_enemy(0, ET_GOLEM, 4, 4, 0, 2, 5, 175);
+        spawn_enemy(1, ET_CHARGER, 12, 7, 1, 6, 10, 140);
+        spawn_enemy(2, ET_STALKER, 19, 8, 1, 6, 10, 200);
+        spawn_enemy(3, ET_TURRET, 19, 15, 0, 19, 19, 0);
+    } else if (room == 3) {
+        spawn_enemy(0, ET_TURRET, 2, 2, 0, 2, 2, 0);
+        spawn_enemy(1, ET_TURRET, 2, 15, 0, 2, 2, 0);
+        spawn_enemy(2, ET_SHIELD, 14, 8, 1, 6, 10, 155);
+        spawn_enemy(3, ET_WRAITH, 13, 10, 0, 11, 16, 140);
+        spawn_enemy(4, ET_CHARGER, 20, 10, 1, 6, 13, 145);
+    } else if (room == 4) {
+        spawn_enemy(0, ET_CHARGER, 14, 3, 0, 11, 16, 150);
+        spawn_enemy(1, ET_SHIELD, 12, 8, 1, 6, 10, 160);
+        spawn_enemy(2, ET_WRAITH, 15, 8, 0, 10, 16, 150);
+        spawn_enemy(3, ET_TURRET, 15, 13, 0, 15, 15, 0);
+        spawn_enemy(4, ET_STALKER, 20, 8, 1, 6, 10, 210);
     } else {
-        spawn_enemy(0, 10, 6, 0, 8, 13, 220);
-        spawn_enemy(1, 11, 11, 0, 8, 13, -220);
-        spawn_enemy(2, 13, 7, 1, 6, 11, 200);
+        boss_setup_room();
     }
 }
 
-fn enter_room(room: i64, from_east: i64) {
-    g_room = room;
-    maps_load(room);
-    setup_room_enemies(room);
-    sparks_clear();
-
-    let mut stx: i64 = 2;
-    let mut sty: i64 = 8;
-    if (from_east != 0) {
-        stx = 20;
-        sty = 8;
-        g_dir = DIR_LEFT;
-    } else {
-        stx = 2;
-        sty = 8;
-        g_dir = DIR_RIGHT;
-    }
-    g_px = (stx * TILE_PX + 2) * FP;
-    g_py = (sty * TILE_PX + 2) * FP;
-    g_dash_t = 0;
-    tm_cam_snap(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H);
-    show_toast(MSG_ROOM, 110);
-}
-
-fn entities_reset_game() {
-    maps_reset_state();
-    g_hp = PLR_MAX_HP;
-    g_keys = 0;
-    g_score = 0;
-    g_inv = 0;
-    g_dash_t = 0;
-    g_dash_cd = 0;
-    g_pulse_t = 0;
-    g_flare_t = 0;
-    g_shake = 0;
-    g_bump_cd = 0;
-    g_trans_t = 0;
-    g_won = false;
-    g_dead = false;
-    enter_room(0, 0);
-}
-
-// ---- hurt & knockback ----
-fn damage_player(src_x: i64, src_y: i64) {
-    if (g_inv > 0 || g_dead || g_won) { return; }
-    g_hp -= 1;
-    g_inv = 55;
-    g_shake = 8;
-    sfx_hurt();
-    let cx: i64 = g_px / FP + PLR_W / 2;
-    let cy: i64 = g_py / FP + PLR_H / 2;
-    spark_burst(cx, cy, 10, FLAME);
-
-    // Gentle knockback away from danger source using tilemap slide collision
-    let mut kx: i64 = 0;
-    let mut ky: i64 = 0;
-    if (cx < src_x) { kx = -6; } else if (cx > src_x) { kx = 6; }
-    if (cy < src_y) { ky = -6; } else if (cy > src_y) { ky = 6; }
-    let mv: TmMove = tm_move_and_slide(g_px / FP, g_py / FP, PLR_W, PLR_H, kx, ky);
-    g_px = mv.x * FP;
-    g_py = mv.y * FP;
-
-    if (g_hp <= 0) {
-        g_hp = 0;
-        g_dead = true;
-        sfx_gameover();
-    }
-}
-
-// ---- door unlocking (walk into door or press A/B next to door) ----
-fn try_unlock_adjacent_door() {
-    if (rm_door_open[g_room] != 0) { return; }
-    let dtx: i64 = RM_DOOR_TX[g_room];
-    let dty: i64 = RM_DOOR_TY[g_room];
-    let dx: i64 = (g_px / FP + PLR_W / 2) - (dtx * TILE_PX + TILE_PX / 2);
-    let dy: i64 = (g_py / FP + PLR_H / 2) - (dty * TILE_PX + TILE_PX / 2);
-    if (dx > -15 && dx < 15 && dy > -15 && dy < 15) {
-        if (g_keys > 0) {
-            g_keys -= 1;
-            rm_door_open[g_room] = 1;
-            tm_set(dtx, dty, T_FLOOR);
-            g_score += 200;
-            g_shake = 5;
-            sfx_door_unlock();
-            spark_burst(dtx * TILE_PX + 6, dty * TILE_PX + 6, 12, AMBER);
-            show_toast(MSG_DOOR_UNLOCK, 95);
-        } else if (g_bump_cd <= 0) {
-            g_bump_cd = 40;
-            sfx_locked_bump();
-            show_toast(MSG_DOOR_LOCKED, 80);
+fn spawn_proj(cx: i64, cy: i64, vx: i64, vy: i64, kind: i64) {
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) {
+        if (projs[i].active == 0) {
+            projs[i].active = 1;
+            projs[i].x = cx * FP;
+            projs[i].y = cy * FP;
+            projs[i].vx = vx;
+            projs[i].vy = vy;
+            projs[i].life = 110;
+            projs[i].kind = kind;
+            return;
         }
     }
 }
 
-// ---- lantern pulse dash & enemy stun ----
-fn trigger_dash_pulse() {
-    if (g_dash_cd > 0) { return; }
-    g_dash_t = 8;
-    g_dash_cd = 42;
-    g_pulse_t = 16;
-    g_dash_vx = 0;
-    g_dash_vy = 0;
-    if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
-    else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
-    else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
-    else { g_dash_vy = DASH_SPD; }
+fn spawn_proj_toward(cx: i64, cy: i64, tx: i64, ty: i64, spd: i64, kind: i64) {
+    let dx: i64 = tx - cx;
+    let dy: i64 = ty - cy;
+    let adx: i64 = dx < 0 ? -dx : dx;
+    let ady: i64 = dy < 0 ? -dy : dy;
+    let m: i64 = adx > ady ? adx : ady;
+    if (m <= 0) { return; }
+    spawn_proj(cx, cy, (dx * spd) / m, (dy * spd) / m, kind);
+}
 
-    sfx_dash();
-    let cx: i64 = g_px / FP + PLR_W / 2;
-    let cy: i64 = g_py / FP + PLR_H / 2;
-    spark_burst(cx, cy, 8, GLOW);
-
-    // Stun any stone construct within lantern pulse radius (32 px)
-    let mut stunned_any: bool = false;
-    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
-        if (enemies[i].active == 0) { continue; }
-        let ex: i64 = enemies[i].x / FP + 4;
-        let ey: i64 = enemies[i].y / FP + 4;
-        let ddx: i64 = ex - cx;
-        let ddy: i64 = ey - cy;
-        if (ddx * ddx + ddy * ddy <= 1024) {
-            enemies[i].stun = 95;
-            spark_burst(ex, ey, 8, TIDE);
-            stunned_any = true;
+fn spawn_heart_drop(cx: i64, cy: i64) {
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+        if (drops[i].active == 0) {
+            drops[i].active = 1;
+            drops[i].x = cx - 3;
+            drops[i].y = cy - 3;
+            drops[i].timer = 420;
+            return;
         }
-    }
-    if (stunned_any) {
-        sfx_stun();
-        show_toast(MSG_STUN, 65);
     }
 }
 
-// ---- tile triggers, hazards, and pickups ----
-fn check_world_interactions() {
+fn update_drops() {
     let px: i64 = g_px / FP;
     let py: i64 = g_py / FP;
-    let cx: i64 = px + PLR_W / 2;
-    let cy: i64 = py + PLR_H / 2;
-    let tx: i64 = tm_px_to_tx(cx);
-    let ty: i64 = tm_px_to_ty(cy);
-
-    // 1. Key pickup
-    if (rm_key_taken[g_room] == 0) {
-        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 6;
-        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 6;
-        if (cx - kx > -9 && cx - kx < 9 && cy - ky > -9 && cy - ky < 9) {
-            rm_key_taken[g_room] = 1;
-            g_keys += 1;
-            g_score += 250;
-            sfx_key();
-            spark_burst(kx, ky, 12, AMBER);
-            show_toast(MSG_KEY, 95);
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+        if (drops[i].active == 0) { continue; }
+        drops[i].timer -= 1;
+        if (drops[i].timer <= 0) { drops[i].active = 0; continue; }
+        if (px < drops[i].x + 7 && px + PLR_W > drops[i].x && py < drops[i].y + 7 && py + PLR_H > drops[i].y) {
+            drops[i].active = 0;
+            if (g_hp < g_max_hp) { g_hp += 1; }
+            g_score += 50;
+            sfx_heal();
+            spark_burst(drops[i].x + 3, drops[i].y + 3, 6, FLAME);
         }
-    }
-
-    // 2. Relic pickups (3 per room)
-    for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
-        let bit: i64 = 1 << i;
-        if ((rm_rel_mask[g_room] & bit) != 0) { continue; }
-        let idx: i64 = g_room * RELICS_PER_ROOM + i;
-        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 6;
-        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 6;
-        if (cx - rx > -9 && cx - rx < 9 && cy - ry > -9 && cy - ry < 9) {
-            rm_rel_mask[g_room] |= bit;
-            g_score += 300;
-            sfx_relic();
-            spark_burst(rx, ry, 10, TIDE);
-            show_toast(MSG_RELIC, 85);
-        }
-    }
-
-    // 3. Floor switch trigger -> opens iron gate(s)
-    let tile: i64 = tm_get(tx, ty);
-    if (tile == T_SW_OFF && rm_sw_done[g_room] == 0) {
-        rm_sw_done[g_room] = 1;
-        tm_set(tx, ty, T_SW_ON);
-        let g1x: i64 = RM_GATE1_TX[g_room];
-        let g1y: i64 = RM_GATE1_TY[g_room];
-        tm_set(g1x, g1y, T_GATE_OP);
-        spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 10, FROST);
-        if (RM_GATE2_TX[g_room] >= 0) {
-            let g2x: i64 = RM_GATE2_TX[g_room];
-            let g2y: i64 = RM_GATE2_TY[g_room];
-            tm_set(g2x, g2y, T_GATE_OP);
-            spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 10, FROST);
-        }
-        g_score += 150;
-        g_shake = 6;
-        sfx_switch();
-        show_toast(MSG_SWITCH, 95);
-    }
-
-    // 4. Room portal transition
-    if (tile == T_PORTAL && g_trans_t == 0) {
-        if (tx == RM_EAST_TX[g_room] && ty == RM_EAST_TY[g_room] && g_room + 1 < ROOM_COUNT) {
-            g_trans_t = 18;
-            g_trans_room = g_room + 1;
-            g_trans_spawn = 0;
-            sfx_portal();
-            return;
-        }
-        if (tx == RM_WEST_TX[g_room] && ty == RM_WEST_TY[g_room] && g_room > 0) {
-            g_trans_t = 18;
-            g_trans_room = g_room - 1;
-            g_trans_spawn = 1;
-            sfx_portal();
-            return;
-        }
-    }
-
-    // 5. Sanctuary Altar victory trigger (Room 2)
-    if (tile == T_ALTAR && !g_won) {
-        g_won = true;
-        g_score += 1000 + g_hp * 150 + maps_count_relics() * 200;
-        spark_burst(cx, cy, 18, GLOW);
-        sfx_victory();
-        return;
-    }
-
-    // 6. Hazard tiles (ember lava & iron spikes) - shrunk inner foot box for fair feel
-    if (g_dash_t == 0 && tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)) {
-        damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
     }
 }
 
-// ---- stone construct patrol & collision ----
+fn update_projs() {
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) {
+        if (projs[i].active == 0) { continue; }
+        projs[i].x += projs[i].vx;
+        projs[i].y += projs[i].vy;
+        projs[i].life -= 1;
+        let bx: i64 = projs[i].x / FP;
+        let by: i64 = projs[i].y / FP;
+        if (projs[i].life <= 0 || bx < 0 || by < 0 || bx >= tm_map_w_px() || by >= tm_map_h_px()) {
+            projs[i].active = 0;
+            continue;
+        }
+        let t: i64 = tm_get(tm_px_to_tx(bx), tm_px_to_ty(by));
+        if (puzzles_block_at_px(bx - 1, by - 1, 2, 2) >= 0 || puzzles_bolt_stops_tile(t)) {
+            spark_burst(bx, by, 4, projs[i].kind == 0 ? FLAME : TIDE);
+            projs[i].active = 0;
+            continue;
+        }
+        if (g_dash_t > 0 && g_has_ward != 0) { continue; }
+        if (pcx - bx > -6 && pcx - bx < 6 && pcy - by > -6 && pcy - by < 6) {
+            projs[i].active = 0;
+            damage_player(bx, by);
+        }
+    }
+}
+
+fn damage_enemy(i: i64, dmg: i64) {
+    enemies[i].hp -= dmg;
+    enemies[i].flash = 10;
+    let ex: i64 = enemies[i].x / FP + 4;
+    let ey: i64 = enemies[i].y / FP + 4;
+    if (enemies[i].hp <= 0) {
+        enemies[i].active = 0;
+        let pts: i64 = (enemies[i].kind == ET_CHARGER || enemies[i].kind == ET_SHIELD) ? 220 : 140;
+        g_score += pts;
+        spark_burst(ex, ey, 12, AMBER);
+        sfx_enemy_die();
+        if (g_hp < g_max_hp && rnd(100) < 55) { spawn_heart_drop(ex, ey); }
+    } else {
+        spark_burst(ex, ey, 6, SPARK);
+        sfx_stun();
+    }
+}
+
+fn enemies_hit_by_bolt(bx: i64, by: i64, bvx: i64, bvy: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].kind == ET_WRAITH && (enemies[i].state == 1 || enemies[i].state == 2)) { continue; }
+        let ex: i64 = enemies[i].x / FP + 4;
+        let ey: i64 = enemies[i].y / FP + 4;
+        if (bx - ex > -7 && bx - ex < 7 && by - ey > -7 && by - ey < 7) {
+            if (enemies[i].stun == 0 && (enemies[i].kind == ET_SHIELD || enemies[i].kind == ET_CHARGER)) {
+                let mut blocked: bool = false;
+                let ed: i64 = enemies[i].dir;
+                if (ed == DIR_LEFT && bvx > 0) { blocked = true; }
+                else if (ed == DIR_RIGHT && bvx < 0) { blocked = true; }
+                else if (ed == DIR_UP && bvy > 0) { blocked = true; }
+                else if (ed == DIR_DOWN && bvy < 0) { blocked = true; }
+                if (enemies[i].kind == ET_CHARGER) { blocked = true; }
+                if (blocked) {
+                    sfx_shield_clink();
+                    spark_burst(bx, by, 5, FROST);
+                    return true;
+                }
+            }
+            damage_enemy(i, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn enemy_try_move(i: i64, next_x_fp: i64, next_y_fp: i64) -> i64 {
+    let ox: i64 = enemies[i].x / FP;
+    let oy: i64 = enemies[i].y / FP;
+    let dx: i64 = next_x_fp / FP - ox;
+    let dy: i64 = next_y_fp / FP - oy;
+    let mv: TmMove = tm_move_and_slide(ox, oy, 8, 8, dx, dy);
+    let mut hit: i64 = mv.hit;
+    if (puzzles_block_at_px(mv.x, mv.y, 8, 8) >= 0 || tm_box_has_flag(mv.x, mv.y, 8, 8, TM_HAZARD)) {
+        if (dx != 0) { hit |= (dx > 0 ? TM_HIT_RIGHT : TM_HIT_LEFT); }
+        if (dy != 0) { hit |= (dy > 0 ? TM_HIT_BOTTOM : TM_HIT_TOP); }
+        enemies[i].x = ox * FP;
+        enemies[i].y = oy * FP;
+        return hit;
+    }
+    let hx: bool = (hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
+    let hy: bool = (hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
+    enemies[i].x = hx ? mv.x * FP : next_x_fp;
+    enemies[i].y = hy ? mv.y * FP : next_y_fp;
+    return hit;
+}
+
+fn enemies_dir_from_vel(vx: i64, vy: i64) -> i64 {
+    let avx: i64 = vx < 0 ? -vx : vx;
+    let avy: i64 = vy < 0 ? -vy : vy;
+    if (avx >= avy) { return vx >= 0 ? DIR_RIGHT : DIR_LEFT; }
+    return vy >= 0 ? DIR_DOWN : DIR_UP;
+}
+
+fn wraith_blink(i: i64, pcx: i64, pcy: i64) {
+    for (let mut tries: i64 = 0; tries < 10; tries += 1) {
+        let offx: i64 = (rnd(7) - 3) * TILE_PX;
+        let offy: i64 = (rnd(7) - 3) * TILE_PX;
+        let tx: i64 = tm_px_to_tx(pcx + offx);
+        let ty: i64 = tm_px_to_ty(pcy + offy);
+        if (!tm_in_bounds(tx, ty)) { continue; }
+        let t: i64 = tm_get(tx, ty);
+        if (t != T_FLOOR && t != T_MOSS) { continue; }
+        let wx: i64 = tx * TILE_PX + 2;
+        let wy: i64 = ty * TILE_PX + 2;
+        let ddx: i64 = wx + 4 - pcx;
+        let ddy: i64 = wy + 4 - pcy;
+        if (ddx * ddx + ddy * ddy < 900) { continue; }
+        if (puzzles_block_at_px(wx, wy, 8, 8) >= 0) { continue; }
+        enemies[i].x = wx * FP;
+        enemies[i].y = wy * FP;
+        return;
+    }
+}
+
 fn update_enemies() {
     let pcx: i64 = g_px / FP + PLR_W / 2;
     let pcy: i64 = g_py / FP + PLR_H / 2;
 
     for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
         if (enemies[i].active == 0) { continue; }
+        if (enemies[i].flash > 0) { enemies[i].flash -= 1; }
         if (enemies[i].stun > 0) {
             enemies[i].stun -= 1;
             continue;
         }
-        let ox: i64 = enemies[i].x / FP;
-        let oy: i64 = enemies[i].y / FP;
-        enemies[i].x += enemies[i].vx;
-        enemies[i].y += enemies[i].vy;
-        let dx: i64 = enemies[i].x / FP - ox;
-        let dy: i64 = enemies[i].y / FP - oy;
-
-        if (dx != 0 || dy != 0) {
-            let mv: TmMove = tm_move_and_slide(ox, oy, 8, 8, dx, dy);
-            if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
-                enemies[i].x = mv.x * FP;
-                enemies[i].vx = -enemies[i].vx;
-            }
-            if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
-                enemies[i].y = mv.y * FP;
-                enemies[i].vy = -enemies[i].vy;
-            }
-        }
-
-        // Patrol range turnaround
-        if (enemies[i].axis == 0) {
-            let cur_x: i64 = enemies[i].x / FP;
-            if (cur_x <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
-            else if (cur_x >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
-        } else {
-            let cur_y: i64 = enemies[i].y / FP;
-            if (cur_y <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
-            else if (cur_y >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
-        }
-
-        // Player contact check
+        enemies[i].timer += 1;
+        let kind: i64 = enemies[i].kind;
         let ecx: i64 = enemies[i].x / FP + 4;
         let ecy: i64 = enemies[i].y / FP + 4;
-        if (pcx - ecx > -8 && pcx - ecx < 8 && pcy - ecy > -8 && pcy - ecy < 8) {
-            damage_player(ecx, ecy);
+        let dx_p: i64 = pcx - ecx;
+        let dy_p: i64 = pcy - ecy;
+        let d2: i64 = dx_p * dx_p + dy_p * dy_p;
+
+        if (kind == ET_TURRET) {
+            let cyc: i64 = enemies[i].timer % 110;
+            enemies[i].state = cyc >= 76 ? 1 : 0;
+            if (cyc == 104 && d2 <= 22500) {
+                let adx: i64 = dx_p < 0 ? -dx_p : dx_p;
+                let ady: i64 = dy_p < 0 ? -dy_p : dy_p;
+                if (adx >= ady) { spawn_proj(ecx, ecy, dx_p >= 0 ? 480 : -480, 0, 0); }
+                else { spawn_proj(ecx, ecy, 0, dy_p >= 0 ? 480 : -480, 0); }
+                sfx_flare();
+            }
+        } else if (kind == ET_CHARGER) {
+            if (enemies[i].state == 0) {
+                let hit: i64 = enemy_try_move(i, enemies[i].x + enemies[i].vx, enemies[i].y + enemies[i].vy);
+                if (hit != 0) { enemies[i].vx = -enemies[i].vx; enemies[i].vy = -enemies[i].vy; }
+                if (enemies[i].axis == 0) {
+                    if (enemies[i].x / FP <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+                    else if (enemies[i].x / FP >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+                } else {
+                    if (enemies[i].y / FP <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+                    else if (enemies[i].y / FP >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+                }
+                enemies[i].dir = enemies_dir_from_vel(enemies[i].vx, enemies[i].vy);
+                if (d2 <= 12100 && ((dy_p > -11 && dy_p < 11) || (dx_p > -11 && dx_p < 11))) {
+                    enemies[i].state = 1;
+                    enemies[i].timer = 26;
+                    let adx: i64 = dx_p < 0 ? -dx_p : dx_p;
+                    let ady: i64 = dy_p < 0 ? -dy_p : dy_p;
+                    if (adx >= ady) { enemies[i].vx = dx_p >= 0 ? 640 : -640; enemies[i].vy = 0; }
+                    else { enemies[i].vx = 0; enemies[i].vy = dy_p >= 0 ? 640 : -640; }
+                    enemies[i].dir = enemies_dir_from_vel(enemies[i].vx, enemies[i].vy);
+                }
+            } else if (enemies[i].state == 1) {
+                enemies[i].timer -= 1;
+                if (enemies[i].timer <= 0) { enemies[i].state = 2; enemies[i].timer = 55; sfx_dash(); }
+            } else {
+                let hit: i64 = enemy_try_move(i, enemies[i].x + enemies[i].vx, enemies[i].y + enemies[i].vy);
+                if (hit != 0) {
+                    enemies[i].state = 0;
+                    enemies[i].stun = 85;
+                    enemies[i].vx = enemies[i].axis == 0 ? 140 : 0;
+                    enemies[i].vy = enemies[i].axis == 1 ? 140 : 0;
+                    g_shake = 5;
+                    sfx_crack();
+                    spark_burst(ecx, ecy, 10, AMBER);
+                } else {
+                    enemies[i].timer -= 1;
+                    if (enemies[i].timer <= 0) {
+                        enemies[i].state = 0;
+                        enemies[i].vx = enemies[i].axis == 0 ? 140 : 0;
+                        enemies[i].vy = enemies[i].axis == 1 ? 140 : 0;
+                    }
+                }
+            }
+        } else if (kind == ET_WRAITH) {
+            let cyc: i64 = enemies[i].timer % 160;
+            if (cyc == 85) { enemies[i].state = 1; spark_burst(ecx, ecy, 6, TIDE); }
+            else if (cyc == 100) { enemies[i].state = 2; wraith_blink(i, pcx, pcy); }
+            else if (cyc == 124) {
+                enemies[i].state = 3;
+                spawn_proj_toward(enemies[i].x / FP + 4, enemies[i].y / FP + 4, pcx, pcy, 440, 1);
+                sfx_flare();
+            } else if (cyc < 85) {
+                enemies[i].state = 0;
+            }
+            if (enemies[i].state == 0 && (cyc & 1) == 0) {
+                enemy_try_move(i, enemies[i].x + (dx_p > 0 ? 160 : -160), enemies[i].y + (dy_p > 0 ? 160 : -160));
+            }
+        } else {
+            // ET_GOLEM, ET_STALKER, ET_SHIELD
+            let mut sx: i64 = enemies[i].vx;
+            let mut sy: i64 = enemies[i].vy;
+            if (kind == ET_STALKER && d2 <= 7056) {
+                let spd: i64 = (enemies[i].timer % 80) > 62 ? 290 : 195;
+                sx = dx_p > 4 ? spd : (dx_p < -4 ? -spd : 0);
+                sy = dy_p > 4 ? spd : (dy_p < -4 ? -spd : 0);
+            } else if (kind == ET_SHIELD && d2 <= 6400) {
+                sx = dx_p > 5 ? 125 : (dx_p < -5 ? -125 : 0);
+                sy = dy_p > 5 ? 125 : (dy_p < -5 ? -125 : 0);
+            }
+            let hit: i64 = enemy_try_move(i, enemies[i].x + sx, enemies[i].y + sy);
+            if (hit != 0 && kind != ET_STALKER) {
+                if ((hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) { enemies[i].vx = -enemies[i].vx; }
+                if ((hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) { enemies[i].vy = -enemies[i].vy; }
+            }
+            if (kind != ET_STALKER || d2 > 7056) {
+                if (enemies[i].axis == 0) {
+                    if (enemies[i].x / FP <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+                    else if (enemies[i].x / FP >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+                } else {
+                    if (enemies[i].y / FP <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+                    else if (enemies[i].y / FP >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+                }
+            }
+            enemies[i].dir = enemies_dir_from_vel(sx, sy);
+        }
+
+        if (kind == ET_WRAITH && (enemies[i].state == 1 || enemies[i].state == 2)) { continue; }
+        let fx: i64 = enemies[i].x / FP + 4;
+        let fy: i64 = enemies[i].y / FP + 4;
+        if (pcx - fx > -8 && pcx - fx < 8 && pcy - fy > -8 && pcy - fy < 8) {
+            damage_player(fx, fy);
         }
     }
 }
+// --- end import: enemies.ember ---
+// --- begin import: boss.ember ---
+// ============================================================================
+// boss.ember - Warden Vael (The Tide-Bound) multi-phase sanctum boss encounter
+// ============================================================================
 
-// ---- main entity update tick ----
-fn entities_update() {
-    sparks_update();
-    if (g_inv > 0) { g_inv -= 1; }
-    if (g_dash_cd > 0) { g_dash_cd -= 1; }
-    if (g_pulse_t > 0) { g_pulse_t -= 1; }
-    if (g_flare_t > 0) { g_flare_t -= 1; }
-    if (g_shake > 0) { g_shake -= 1; }
-    if (g_bump_cd > 0) { g_bump_cd -= 1; }
-    if (g_msg_t > 0) { g_msg_t -= 1; }
+const BOSS_DORMANT: i64 = 0;
+const BOSS_INTRO: i64 = 1;
+const BOSS_ACTIVE: i64 = 2;
+const BOSS_DEFEATED: i64 = 3;
 
-    // Room transition curtain
-    if (g_trans_t > 0) {
-        g_trans_t -= 1;
-        if (g_trans_t == 9) {
-            enter_room(g_trans_room, g_trans_spawn);
+global g_boss_state: i64 = 0;
+global g_boss_hp: i64 = 9;
+global g_boss_x: i64 = 0;
+global g_boss_y: i64 = 0;
+global g_boss_vx: i64 = 0;
+global g_boss_vy: i64 = 0;
+global g_boss_phase: i64 = 0;
+global g_boss_act: i64 = 0;
+global g_boss_t: i64 = 0;
+global g_boss_inv: i64 = 0;
+global g_boss_beam_t: i64 = 0;
+
+fn boss_setup_room() {
+    if (g_boss_defeated != 0) {
+        g_boss_state = BOSS_DEFEATED;
+        g_boss_hp = 0;
+        return;
+    }
+    g_boss_state = BOSS_DORMANT;
+    g_boss_hp = 9;
+    g_boss_x = (12 * TILE_PX - 2) * FP;
+    g_boss_y = (8 * TILE_PX - 2) * FP;
+    g_boss_vx = 0;
+    g_boss_vy = 0;
+    g_boss_phase = 0;
+    g_boss_act = 0;
+    g_boss_t = 40;
+    g_boss_inv = 0;
+    g_boss_beam_t = 0;
+}
+
+fn boss_take_damage(dmg: i64) {
+    if (g_boss_state != BOSS_ACTIVE || g_boss_inv > 0) { return; }
+    g_boss_hp -= dmg;
+    if (g_boss_hp < 0) { g_boss_hp = 0; }
+    g_boss_inv = 26;
+    g_shake = 7;
+    let bcx: i64 = g_boss_x / FP + 8;
+    let bcy: i64 = g_boss_y / FP + 8;
+    spark_burst(bcx, bcy, 14, SPARK);
+    sfx_boss_hit();
+
+    if (g_boss_hp <= 0) {
+        g_boss_state = BOSS_DEFEATED;
+        g_boss_defeated = 1;
+        for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) { projs[i].active = 0; }
+        tm_set(18, 7, T_FLOOR);
+        tm_set(18, 8, T_FLOOR);
+        tm_set(18, 9, T_FLOOR);
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            tm_set(RM_UBRAZ_TX[20 + i], RM_UBRAZ_TY[20 + i], T_BRAZIER);
+        }
+        rm_braz_mask[5] = 15;
+        lightmap_patch_boss_win();
+        g_score += 1500;
+        g_shake = 10;
+        sfx_boss_die();
+        show_toast(MSG_SEAL_BREAK, 110);
+        music_sync_state(5, BOSS_DEFEATED, 0);
+        return;
+    }
+
+    let nph: i64 = g_boss_hp <= 3 ? 2 : (g_boss_hp <= 6 ? 1 : 0);
+    if (nph != g_boss_phase) {
+        g_boss_phase = nph;
+        music_sync_state(5, BOSS_ACTIVE, g_boss_hp);
+    }
+}
+
+fn boss_hearth_beam() {
+    g_boss_beam_t = 28;
+    g_boss_act = 4;
+    g_boss_t = 85;
+    boss_take_damage(2);
+    if (g_boss_state == BOSS_ACTIVE) {
+        // Quench 2 alternating Sanctum braziers so beam can be re-triggered
+        tm_set(RM_UBRAZ_TX[21], RM_UBRAZ_TY[21], T_UBRAZ);
+        tm_set(RM_UBRAZ_TX[22], RM_UBRAZ_TY[22], T_UBRAZ);
+        rm_braz_mask[5] = 9;
+        show_toast(MSG_BEAM, 85);
+    }
+}
+
+fn boss_hit_by_bolt(bx: i64, by: i64) -> bool {
+    if (g_room != 5 || g_boss_state != BOSS_ACTIVE) { return false; }
+    let bcx: i64 = g_boss_x / FP + 8;
+    let bcy: i64 = g_boss_y / FP + 8;
+    if (bx - bcx > -10 && bx - bcx < 10 && by - bcy > -10 && by - bcy < 10) {
+        if (g_boss_act == 4) {
+            boss_take_damage(1);
+        } else {
+            sfx_shield_clink();
+            spark_burst(bx, by, 5, FROST);
+        }
+        return true;
+    }
+    return false;
+}
+
+fn update_boss() {
+    if (g_room != 5 || g_boss_state == BOSS_DEFEATED) { return; }
+    if (g_boss_inv > 0) { g_boss_inv -= 1; }
+    if (g_boss_beam_t > 0) { g_boss_beam_t -= 1; }
+
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+
+    if (g_boss_state == BOSS_DORMANT) {
+        if (pcx >= 78) {
+            g_boss_state = BOSS_INTRO;
+            g_boss_t = 36;
+            sfx_boss_roar();
+            music_sync_state(5, BOSS_ACTIVE, g_boss_hp);
+        }
+        return;
+    }
+    if (g_boss_state == BOSS_INTRO) {
+        g_boss_t -= 1;
+        if ((g_boss_t % 6) == 0) { g_shake = 2; }
+        if (g_boss_t <= 0) {
+            g_boss_state = BOSS_ACTIVE;
+            g_boss_act = 0;
+            g_boss_t = 65;
         }
         return;
     }
 
-    // Input -> velocity
-    let mut ix: i64 = 0;
-    let mut iy: i64 = 0;
-    if (btn(LEFT)) { ix -= 1; }
-    if (btn(RIGHT)) { ix += 1; }
-    if (btn(UP)) { iy -= 1; }
-    if (btn(DOWN)) { iy += 1; }
+    let ox: i64 = g_boss_x / FP;
+    let oy: i64 = g_boss_y / FP;
+    let bcx: i64 = ox + 8;
+    let bcy: i64 = oy + 8;
+    g_boss_t -= 1;
 
-    if (ix < 0) { g_dir = DIR_LEFT; }
-    else if (ix > 0) { g_dir = DIR_RIGHT; }
-    else if (iy < 0) { g_dir = DIR_UP; }
-    else if (iy > 0) { g_dir = DIR_DOWN; }
+    if (g_boss_act == 0) {
+        let spd: i64 = 160 + g_boss_phase * 40;
+        let tx_vx: i64 = pcx > bcx + 12 ? spd : (pcx < bcx - 12 ? -spd : 0);
+        let tx_vy: i64 = pcy > bcy + 12 ? spd : (pcy < bcy - 12 ? -spd : 0);
+        let nx: i64 = g_boss_x + tx_vx;
+        let ny: i64 = g_boss_y + tx_vy;
+        let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
+        let hx: bool = (mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
+        let hy: bool = (mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
+        if (nx / FP < 72) { g_boss_x = 72 * FP; }
+        else { g_boss_x = hx ? mv.x * FP : nx; }
+        g_boss_y = hy ? mv.y * FP : ny;
 
-    if (btnp(BTN_A)) {
-        try_unlock_adjacent_door();
-        trigger_dash_pulse();
-    }
-    if (btnp(BTN_B)) {
-        try_unlock_adjacent_door();
-        g_flare_t = 45;
-        sfx_flare();
-    }
-
-    let mut vx: i64 = 0;
-    let mut vy: i64 = 0;
-    if (g_dash_t > 0) {
-        g_dash_t -= 1;
-        vx = g_dash_vx;
-        vy = g_dash_vy;
-        if (g_dash_t % 2 == 0) {
-            spark_emit(g_px / FP + 4, g_py / FP + 4, 0, -24, 9, AMBER);
+        if (g_boss_t == 32) { spawn_proj_toward(bcx, bcy, pcx, pcy, 440, 1); sfx_flare(); }
+        if (g_boss_t <= 0) {
+            if (rnd(100) < 55) { g_boss_act = 2; g_boss_t = 32 - g_boss_phase * 3; }
+            else { g_boss_act = 1; g_boss_t = 22; }
         }
-    } else if (ix != 0 || iy != 0) {
-        let spd: i64 = (ix != 0 && iy != 0) ? DIAG_SPD : WALK_SPD;
-        vx = ix * spd;
-        vy = iy * spd;
-    }
-
-    g_moving = (vx != 0 || vy != 0);
-    if (g_moving) {
-        let old_x: i64 = g_px / FP;
-        let old_y: i64 = g_py / FP;
-        let next_x_fp: i64 = g_px + vx;
-        let next_y_fp: i64 = g_py + vy;
-        let dx: i64 = next_x_fp / FP - old_x;
-        let dy: i64 = next_y_fp / FP - old_y;
-
-        let mv: TmMove = tm_move_and_slide(old_x, old_y, PLR_W, PLR_H, dx, dy);
-        // Preserve sub-pixel fraction on unobstructed axes; snap cleanly on collision
-        if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
-            g_px = mv.x * FP;
-            try_unlock_adjacent_door();
+    } else if (g_boss_act == 1) {
+        if (g_boss_t == 8) {
+            let s: i64 = 380 + g_boss_phase * 40;
+            spawn_proj(bcx, bcy, s, 0, 1); spawn_proj(bcx, bcy, -s, 0, 1);
+            spawn_proj(bcx, bcy, 0, s, 1); spawn_proj(bcx, bcy, 0, -s, 1);
+            if (g_boss_phase >= 1) {
+                let d: i64 = (s * 7) / 10;
+                spawn_proj(bcx, bcy, d, d, 1); spawn_proj(bcx, bcy, -d, -d, 1);
+            }
+            if (g_boss_phase >= 2) {
+                let d: i64 = (s * 7) / 10;
+                spawn_proj(bcx, bcy, -d, d, 1); spawn_proj(bcx, bcy, d, -d, 1);
+            }
+            sfx_boss_roar();
+        }
+        if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 65 - g_boss_phase * 12; }
+    } else if (g_boss_act == 2) {
+        if (g_boss_t <= 0) {
+            let spd: i64 = 520 + g_boss_phase * 80;
+            let dx: i64 = pcx - bcx;
+            let dy: i64 = pcy - bcy;
+            let adx: i64 = dx < 0 ? -dx : dx;
+            let ady: i64 = dy < 0 ? -dy : dy;
+            let m: i64 = adx > ady ? adx : ady;
+            if (m > 0) { g_boss_vx = (dx * spd) / m; g_boss_vy = (dy * spd) / m; }
+            else { g_boss_vx = -spd; g_boss_vy = 0; }
+            g_boss_act = 3;
+            g_boss_t = 55;
+            sfx_dash();
+        }
+    } else if (g_boss_act == 3) {
+        let nx: i64 = g_boss_x + g_boss_vx;
+        let ny: i64 = g_boss_y + g_boss_vy;
+        let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
+        let hit_west: bool = mv.x < 72;
+        if (mv.hit != 0 || hit_west) {
+            g_boss_x = ((hit_west ? 72 : mv.x) * FP);
+            g_boss_y = mv.y * FP;
+            g_boss_act = 4;
+            g_boss_t = 90;
+            g_shake = 7;
+            sfx_crack();
+            spark_burst(bcx, bcy, 12, AMBER);
+            show_toast(MSG_BOSS_STAGGER, 60);
         } else {
-            g_px = next_x_fp;
-        }
-        if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
-            g_py = mv.y * FP;
-            try_unlock_adjacent_door();
-        } else {
-            g_py = next_y_fp;
-        }
-
-        g_step_t += 1;
-        if (g_step_t >= 14 && g_dash_t == 0) {
-            g_step_t = 0;
-            sfx_step();
+            g_boss_x = nx;
+            g_boss_y = ny;
+            if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 50; }
         }
     } else {
-        g_step_t = 10;
+        // ACT 4: STAGGER
+        if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 55 - g_boss_phase * 10; }
     }
 
-    check_world_interactions();
-    if (!g_won && !g_dead) {
-        update_enemies();
+    let fx: i64 = g_boss_x / FP + 8;
+    let fy: i64 = g_boss_y / FP + 8;
+    if (pcx - fx > -11 && pcx - fx < 11 && pcy - fy > -11 && pcy - fy < 11) {
+        damage_player(fx, fy);
     }
-
-    // Smooth tilemap camera tracking player center
-    tm_cam_follow(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H, 2);
 }
-// --- end import: entities.ember ---
-// --- begin import: entities_draw.ember ---
+// --- end import: boss.ember ---
+// --- begin import: lighting.ember ---
 // ============================================================================
-// MOSSKEEP - Atmospheric lighting, entity, pickup, and lantern guide rendering
+// lighting.ember - Pre-baked 6-chamber lightmaps and O(1) dynamic patchers
 // ============================================================================
 
 const LIT_AMBIENT: i64 = 54;
-const IS_WALL_LUT: u8[16] = [0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0];
-const IS_SHAD_LUT: u8[16] = [0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+const IS_WALL_LUT: u8[32] = [
+    0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+const IS_SHAD_LUT: u8[32] = [
+    0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+    0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0
+];
 
 global g_lit_off: i64 = 0;
+global g_lit_amb: i64 = 58;
 global g_lit_f: i64 = 0;
 global g_lit_f5: i64 = 0;
 global g_lit_lava: i64 = 0;
 global g_lit_braz: i64 = 0;
 global g_lit_port: i64 = 0;
+global g_lit_spike_ph: i64 = 0;
 global g_lit_has_plr: i64 = 0;
 global g_lit_pcx: i64 = 0;
 global g_lit_pcy: i64 = 0;
 global g_lit_rad: i64 = 52;
-global g_lit_sw_seen: i64[3] = [0, 0, 0];
-global g_lit_dr_seen: i64[3] = [0, 0, 0];
 
-// Pre-baked lightmap & edge-metadata for all 3 rooms (3 * 432 = 1296 bytes each)
-global g_room_lit: u8[1296] = [
+// Pre-baked lightmap & edge-metadata for all 6 chambers (6 * 432 = 2592 bytes each)
+global g_room_lit: u8[2592] = [
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
     54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
     54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
     54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
@@ -2381,7 +3468,25 @@ global g_room_lit: u8[1296] = [
     54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54
 ];
 
-global g_room_meta: u8[1296] = [
+global g_room_meta: u8[2592] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
@@ -2419,122 +3524,926 @@ fn light_stamp(base: i64, sx: i64, sy: i64, rad: i64, peak: i64, step: i64) {
     }
 }
 
+fn lightmap_bake_wall(idx: i64, tx: i64, ty: i64, t: i64, tn: i64) -> i64 {
+    let ts: i64 = ty < 17 ? (tm_cells[idx + 24] as i64) : 2;
+    let tw: i64 = tx > 0 ? (tm_cells[idx - 1] as i64) : 2;
+    let te: i64 = tx < 23 ? (tm_cells[idx + 1] as i64) : 2;
+    let mut m: i64 = 0;
+    if (IS_WALL_LUT[ts] != 0 && t != T_CRACK) { m |= 1; }
+    if (IS_WALL_LUT[tn] == 0) { m |= 2; }
+    if (IS_WALL_LUT[tw] == 0) { m |= 4; }
+    if (IS_WALL_LUT[te] == 0) { m |= 8; }
+    if (((tx + ty) & 3) == 1) { m |= 32; }
+    return m;
+}
+
+fn lightmap_bake_lava(base: i64, idx: i64, tx: i64, ty: i64, tn: i64) -> i64 {
+    let ts: i64 = ty < 17 ? (tm_cells[idx + 24] as i64) : 2;
+    let tw: i64 = tx > 0 ? (tm_cells[idx - 1] as i64) : 2;
+    let te: i64 = tx < 23 ? (tm_cells[idx + 1] as i64) : 2;
+    let bi: i64 = base + idx;
+    let mut m: i64 = 0;
+    if (tn != T_LAVA && tn != T_BRIDGE) { m |= 2; }
+    if (tw != T_LAVA && tw != T_BRIDGE) { m |= 4; }
+    if (te != T_LAVA && te != T_BRIDGE) { m |= 8; }
+    if (ts != T_LAVA && ts != T_BRIDGE) { m |= 16; }
+    if ((g_room_lit[bi] as i64) < 90) { g_room_lit[bi] = 90; }
+    if (ty > 0 && (g_room_lit[bi - 24] as i64) < 76) { g_room_lit[bi - 24] = 76; }
+    if (ty < 17 && (g_room_lit[bi + 24] as i64) < 76) { g_room_lit[bi + 24] = 76; }
+    if (tx > 0 && (g_room_lit[bi - 1] as i64) < 76) { g_room_lit[bi - 1] = 76; }
+    if (tx < 23 && (g_room_lit[bi + 1] as i64) < 76) { g_room_lit[bi + 1] = 76; }
+    return m;
+}
+
+fn lightmap_bake_feat(base: i64, idx: i64, tx: i64, ty: i64, t: i64, tn: i64) -> i64 {
+    if (t == T_BRIDGE) {
+        let ts: i64 = ty < 17 ? (tm_cells[idx + 24] as i64) : 2;
+        let mut m: i64 = 0;
+        if (tn != T_BRIDGE) { m |= 2; }
+        if (ts != T_BRIDGE) { m |= 16; }
+        return m;
+    }
+    if (t == T_BRAZIER) { light_stamp(base, tx, ty, 2, 100, 10); }
+    else if (t == T_ALTAR) { light_stamp(base, tx, ty, 3, 100, 7); }
+    else if (t == T_PORTAL) { light_stamp(base, tx, ty, 2, 98, 10); }
+    else if (t == T_SW_OFF || t == T_SW_ON || t == T_STELE) { light_stamp(base, tx, ty, 1, 88, 12); }
+    else if (t == T_HEAL || t == T_SEAL) { light_stamp(base, tx, ty, 2, 94, 11); }
+    return IS_SHAD_LUT[tn] != 0 ? 2 : 0;
+}
+
+fn lightmap_bake_other(base: i64, idx: i64, tx: i64, ty: i64, t: i64, tn: i64) -> i64 {
+    if (t == T_WALL || t == T_MOSS_WALL || t == T_CRACK) {
+        return lightmap_bake_wall(idx, tx, ty, t, tn);
+    }
+    if (t == T_LAVA) {
+        return lightmap_bake_lava(base, idx, tx, ty, tn);
+    }
+    return lightmap_bake_feat(base, idx, tx, ty, t, tn);
+}
+
 fn lightmap_bake_room(room: i64) {
     let base: i64 = room * 432;
-    for (let mut i: i64 = 0; i < 432; i += 1) { g_room_lit[base + i] = LIT_AMBIENT as u8; }
+    let amb: i64 = RM_AMBIENT[room];
+    for (let mut i: i64 = 0; i < 432; i += 1) { g_room_lit[base + i] = amb as u8; }
     for (let mut ty: i64 = 0; ty < 18; ty += 1) {
         let row: i64 = ty * 24;
         for (let mut tx: i64 = 0; tx < 24; tx += 1) {
             let idx: i64 = row + tx;
-            let bi: i64 = base + idx;
             let t: i64 = tm_cells[idx] as i64;
             let tn: i64 = ty > 0 ? (tm_cells[idx - 24] as i64) : 2;
-            let ts: i64 = ty < 17 ? (tm_cells[idx + 24] as i64) : 2;
-            let tw: i64 = tx > 0 ? (tm_cells[idx - 1] as i64) : 2;
-            let te: i64 = tx < 23 ? (tm_cells[idx + 1] as i64) : 2;
-            let h: i64 = (tx * 37 + ty * 17 + (tx * ty) * 7) & 63;
             let mut m: i64 = 0;
-
-            if (t == T_WALL || t == T_MOSS_WALL) {
-                if (IS_WALL_LUT[ts] != 0) { m |= 1; }
-                if (IS_WALL_LUT[tn] == 0) { m |= 2; }
-                if (IS_WALL_LUT[tw] == 0) { m |= 4; }
-                if (IS_WALL_LUT[te] == 0) { m |= 8; }
-                if (h % 3 == 1) { m |= 32; }
-            } else if (t == T_LAVA) {
-                if (tn != T_LAVA && tn != T_BRIDGE) { m |= 2; }
-                if (tw != T_LAVA && tw != T_BRIDGE) { m |= 4; }
-                if (te != T_LAVA && te != T_BRIDGE) { m |= 8; }
-                if (ts != T_LAVA && ts != T_BRIDGE) { m |= 16; }
-                if ((g_room_lit[bi] as i64) < 90) { g_room_lit[bi] = 90; }
-                if (ty > 0 && (g_room_lit[bi - 24] as i64) < 76) { g_room_lit[bi - 24] = 76; }
-                if (ty < 17 && (g_room_lit[bi + 24] as i64) < 76) { g_room_lit[bi + 24] = 76; }
-                if (tx > 0 && (g_room_lit[bi - 1] as i64) < 76) { g_room_lit[bi - 1] = 76; }
-                if (tx < 23 && (g_room_lit[bi + 1] as i64) < 76) { g_room_lit[bi + 1] = 76; }
-            } else if (t == T_BRIDGE) {
-                if (tn != T_BRIDGE) { m |= 2; }
-                if (ts != T_BRIDGE) { m |= 16; }
+            if (t == T_FLOOR) {
+                if (IS_SHAD_LUT[tn] != 0) { m = 2; }
+                let h: i64 = (tx * 5 + ty * 13) & 31;
+                if ((h & 7) == 0) { m |= 32; }
+                else if (h == 3 || h == 19) { m |= 64; }
+                else if (h == 11) { m |= 96; }
+            } else if (t == T_MOSS) {
+                if (IS_SHAD_LUT[tn] != 0) { m = 2; }
+                if (((tx + ty) & 1) != 0) { m |= 32; }
             } else {
-                if (ty > 0 && IS_SHAD_LUT[tn] != 0) { m |= 2; }
-                if (t == T_FLOOR) {
-                    if (h % 7 == 0) { m |= 32; }
-                    else if (h % 11 == 3) { m |= 64; }
-                    else if (h == 19 || h == 47) { m |= 96; }
-                } else if (t == T_MOSS) {
-                    if ((h & 1) != 0) { m |= 32; }
-                } else if (t == T_BRAZIER) {
-                    light_stamp(base, tx, ty, 3, 100, 7);
-                } else if (t == T_ALTAR) {
-                    light_stamp(base, tx, ty, 4, 100, 5);
-                } else if (t == T_PORTAL) {
-                    light_stamp(base, tx, ty, 3, 98, 7);
-                } else if (t == T_SW_OFF) {
-                    light_stamp(base, tx, ty, 1, 80, 10);
-                }
+                m = lightmap_bake_other(base, idx, tx, ty, t, tn);
             }
-            g_room_meta[bi] = m as u8;
+            g_room_meta[base + idx] = m as u8;
         }
+    }
+}
+
+fn tm_draw_tile_extra(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64, m: i64, lv: i64) {
+    if (tile == T_CRACK) {
+        let slv: i64 = lv > 70 ? lv : 70;
+        light(slv);
+        spr(S_CRACK, wx, wy, 0);
+        if ((m & 4) != 0) { color(FOG); rect(wx, wy + 1, 1, 10); }
+        if ((m & 8) != 0) { color(DUSK); rect(wx + 11, wy + 1, 1, 10); }
+        if (((g_lit_f5 + tx + ty) % 6) == 0) { pset(wx + 4, wy + 5, AMBER); }
+        return;
+    }
+    if (tile == T_LAVA) {
+        let phase: i64 = (g_lit_lava + tx + ty) % 3;
+        light(94 + ((g_lit_f5 + tx) & 1) * 6);
+        spr(phase == 0 ? S_LAVA_A : (phase == 1 ? S_LAVA_B : S_LAVA_C), wx, wy, 0);
+        light(lv);
+        if ((m & 2) != 0) {
+            color(SLATE); rect(wx, wy, 12, 1);
+            color(DUSK); rect(wx, wy + 1, 12, 1);
+            color(VOID); rect(wx, wy + 2, 12, 1);
+        }
+        if ((m & 4) != 0) { color(DUSK); rect(wx, wy, 1, 12); color(VOID); rect(wx + 1, wy, 1, 12); }
+        if ((m & 8) != 0) { color(VOID); rect(wx + 10, wy, 1, 12); color(DUSK); rect(wx + 11, wy, 1, 12); }
+        if ((m & 16) != 0) { color(STEEL); rect(wx, wy + 11, 12, 1); }
+        return;
+    }
+    if (tile == T_BRIDGE) {
+        spr(S_BRIDGE, wx, wy, 0);
+        if ((m & 2) != 0) {
+            color(MIST); rect(wx, wy, 12, 1);
+            color(STEEL); rect(wx, wy + 1, 12, 1);
+            color(DUSK); rect(wx, wy + 2, 12, 1);
+        }
+        if ((m & 16) != 0) {
+            color(FOG); rect(wx, wy + 9, 12, 1);
+            color(SLATE); rect(wx, wy + 10, 12, 1);
+            color(VOID); rect(wx, wy + 11, 12, 1);
+        }
+        return;
+    }
+    if (tile == T_PLATE) {
+        let lit: bool = puzzles_plate_is_lit(tx, ty);
+        light(lit ? 98 : (lv > 72 ? lv : 72));
+        spr(lit ? S_PLATE_ON : S_PLATE_OFF, wx, wy, 0);
+        if ((m & 2) != 0) { color(VOID); rect(wx, wy, 12, 2); }
+        return;
+    }
+    if (tile == T_SPIKE_CYC) {
+        let ph: i64 = g_lit_spike_ph;
+        if (ph == 2) {
+            light(lv > 80 ? lv : 80);
+            spr(S_SPIKES, wx, wy, 0);
+        } else {
+            spr(S_SPIKE_OFF, wx, wy, 0);
+            if (ph == 1 && (g_lit_f5 & 1) == 0) {
+                light(95);
+                pset(wx + 4, wy + 2, AMBER); pset(wx + 8, wy + 2, AMBER);
+                pset(wx + 4, wy + 7, AMBER); pset(wx + 8, wy + 7, AMBER);
+            }
+        }
+        if ((m & 2) != 0) { color(VOID); rect(wx, wy, 12, 2); }
+        return;
+    }
+    if (tile == T_UBRAZ) {
+        light(lv > 76 ? lv : 76);
+        spr(S_UBRAZ, wx, wy, 0);
+        if ((g_lit_f5 + tx) % 4 == 0) { pset(wx + 5, wy + 4, EMBER); }
+        return;
+    }
+    if (tile == T_STELE) {
+        light(92);
+        spr(S_STELE, wx, wy, 0);
+        pset(wx + 5, wy + 4, (g_lit_f5 & 1) == 0 ? SPARK : FROST);
+        return;
+    }
+    if (tile == T_HEAL) {
+        light(98);
+        spr(S_HEAL_ON, wx, wy, 0);
+        let p: i64 = (g_lit_f5 + tx) % 3;
+        pset(wx + 5 + (p & 1), wy + 3, p == 0 ? SPARK : GLOW);
+        return;
+    }
+    if (tile == T_HEAL_USED) {
+        light(lv > 68 ? lv : 68);
+        pal(GLOW, SLATE); pal(AMBER, DUSK); pal(SPARK, STEEL); pal(FLAME, NIGHT); pal(BLAZE, NIGHT);
+        spr(S_HEAL_ON, wx, wy, 0);
+        palreset();
+        return;
+    }
+    if (tile == T_SEAL) {
+        light(98);
+        spr(S_SEAL, wx, wy, 0);
+        let sy: i64 = 2 + (g_lit_f % 8);
+        pset(wx + 4, wy + sy, SPARK);
+        pset(wx + 7, wy + ((sy + 4) % 8) + 2, FROST);
+        return;
+    }
+    if (tile == T_BRAZIER) {
+        let phase: i64 = (g_lit_braz + tx + ty) % 3;
+        light(100);
+        spr(phase == 0 ? S_BRAZ_A : (phase == 1 ? S_BRAZ_B : S_BRAZ_C), wx, wy, 0);
+        return;
+    }
+    if (tile == T_PORTAL) {
+        light(100);
+        spr(g_lit_port == 0 ? S_PORTAL_A : (g_lit_port == 1 ? S_PORTAL_B : S_PORTAL_C), wx, wy, 0);
+        return;
+    }
+    if (tile == T_ALTAR) {
+        light(100);
+        spr(S_ALTAR, wx, wy, 0);
+        let p: i64 = (g_lit_f5 >> 1) % 3;
+        pset(wx + 5, wy + 3, p == 0 ? SPARK : GLOW);
+        pset(wx + 6, wy + 3, p == 1 ? SPARK : GLOW);
+        return;
+    }
+    if (tile == T_SW_ON || tile == T_SW_OFF) {
+        light(tile == T_SW_ON ? 98 : (lv > 82 ? lv : 82));
+        tm_draw_default(tile, wx, wy);
+        if ((m & 2) != 0) { color(VOID); rect(wx, wy, 12, 2); }
+        return;
+    }
+    tm_draw_default(tile, wx, wy);
+    if ((m & 2) != 0 && (tile == T_SPIKES || tile == T_GATE_OP)) {
+        color(VOID);
+        rect(wx, wy, 12, 2);
     }
 }
 
 fn lightmap_bake_all() {
-    for (let mut r: i64 = 2; r >= 0; r -= 1) {
+    for (let mut r: i64 = ROOM_COUNT - 1; r >= 0; r -= 1) {
         maps_load(r);
         lightmap_bake_room(r);
-        g_lit_sw_seen[r] = 0;
-        g_lit_dr_seen[r] = 0;
+    }
+    g_lit_off = 0;
+    g_lit_amb = RM_AMBIENT[0];
+}
+
+fn lightmap_patch_open(tx: i64, ty: i64) {
+    if (tx < 0 || tx >= 24 || ty < 0 || ty >= 18) { return; }
+    let idx: i64 = ty * 24 + tx;
+    let bi: i64 = g_lit_off + idx;
+    let tn: i64 = ty > 0 ? (tm_cells[idx - 24] as i64) : 2;
+    g_room_meta[bi] = (IS_SHAD_LUT[tn] != 0 ? 2 : 0) as u8;
+    if (ty < 17) {
+        g_room_meta[bi + 24] = ((g_room_meta[bi + 24] as i64) & 253) as u8;
+    }
+}
+
+fn lightmap_patch_brazier(tx: i64, ty: i64) {
+    if (tx < 0 || tx >= 24 || ty < 0 || ty >= 18) { return; }
+    light_stamp(g_lit_off, tx, ty, 2, 100, 10);
+}
+
+fn lightmap_patch_boss_win() {
+    g_lit_amb = 92;
+    let base: i64 = 5 * 432;
+    for (let mut i: i64 = 0; i < 432; i += 1) {
+        if ((g_room_lit[base + i] as i64) < 92) { g_room_lit[base + i] = 92 as u8; }
+    }
+    lightmap_patch_open(18, 7);
+    lightmap_patch_open(18, 8);
+    lightmap_patch_open(18, 9);
+}
+
+fn lightmap_restore_shadow(base: i64, tx: i64, ty: i64) {
+    if (tx < 0 || tx >= 24 || ty < 0 || ty >= 17) { return; }
+    let below: i64 = base + (ty + 1) * 24 + tx;
+    g_room_meta[below] = ((g_room_meta[below] as i64) | 2) as u8;
+}
+
+fn lightmap_reset_mutable() {
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        let base: i64 = r * 432;
+        if (rm_sw_done[r] != 0) {
+            lightmap_restore_shadow(base, RM_SGATE1_TX[r], RM_SGATE1_TY[r]);
+            lightmap_restore_shadow(base, RM_SGATE2_TX[r], RM_SGATE2_TY[r]);
+        }
+        if (rm_plate_done[r] != 0) {
+            lightmap_restore_shadow(base, RM_PGATE1_TX[r], RM_PGATE1_TY[r]);
+            lightmap_restore_shadow(base, RM_PGATE2_TX[r], RM_PGATE2_TY[r]);
+        }
+        if (rm_braz_done[r] != 0) {
+            lightmap_restore_shadow(base, RM_BGATE1_TX[r], RM_BGATE1_TY[r]);
+            lightmap_restore_shadow(base, RM_BGATE2_TX[r], RM_BGATE2_TY[r]);
+        }
+        if (rm_door_open[r] != 0) {
+            lightmap_restore_shadow(base, RM_DOOR_TX[r], RM_DOOR_TY[r]);
+        }
+        if ((rm_crack_done[r] & 1) != 0) {
+            lightmap_restore_shadow(base, RM_CRACK1_TX[r], RM_CRACK1_TY[r]);
+        }
+        if ((rm_crack_done[r] & 2) != 0) {
+            lightmap_restore_shadow(base, RM_CRACK2_TX[r], RM_CRACK2_TY[r]);
+        }
+    }
+    if (g_boss_defeated != 0) {
+        let b5: i64 = 5 * 432;
+        let amb5: i64 = RM_AMBIENT[5];
+        for (let mut i: i64 = 0; i < 432; i += 1) { g_room_lit[b5 + i] = amb5 as u8; }
+        light_stamp(b5, 1, 8, 2, 98, 10);
+        light_stamp(b5, 21, 8, 3, 100, 7);
+        light_stamp(b5, 2, 3, 2, 100, 10);
+        light_stamp(b5, 2, 14, 2, 100, 10);
+        light_stamp(b5, 20, 7, 2, 100, 10);
+        light_stamp(b5, 20, 9, 2, 100, 10);
+        light_stamp(b5, 2, 10, 2, 94, 11);
+        light_stamp(b5, 4, 7, 1, 88, 12);
+        lightmap_restore_shadow(b5, 18, 7);
+        lightmap_restore_shadow(b5, 18, 8);
+        lightmap_restore_shadow(b5, 18, 9);
     }
 }
 
 fn lightmap_sync() {
-    let r: i64 = g_room;
-    let base: i64 = r * 432;
-    g_lit_off = base;
-
-    // Fast O(1) incremental patch when switch or door changes in the current room
-    if (rm_sw_done[r] != g_lit_sw_seen[r]) {
-        g_lit_sw_seen[r] = rm_sw_done[r];
-        let g1i: i64 = base + (RM_GATE1_TY[r] + 1) * 24 + RM_GATE1_TX[r];
-        if (rm_sw_done[r] != 0) {
-            light_stamp(base, RM_SW_TX[r], RM_SW_TY[r], 2, 92, 9);
-            g_room_meta[g1i] = ((g_room_meta[g1i] as i64) & 253) as u8;
-            if (RM_GATE2_TX[r] >= 0) {
-                let g2i: i64 = base + (RM_GATE2_TY[r] + 1) * 24 + RM_GATE2_TX[r];
-                g_room_meta[g2i] = ((g_room_meta[g2i] as i64) & 253) as u8;
-            }
-        } else {
-            g_room_meta[g1i] = ((g_room_meta[g1i] as i64) | 2) as u8;
-            if (RM_GATE2_TX[r] >= 0) {
-                let g2i: i64 = base + (RM_GATE2_TY[r] + 1) * 24 + RM_GATE2_TX[r];
-                g_room_meta[g2i] = ((g_room_meta[g2i] as i64) | 2) as u8;
-            }
-        }
-    }
-    if (rm_door_open[r] != g_lit_dr_seen[r]) {
-        g_lit_dr_seen[r] = rm_door_open[r];
-        let dtx: i64 = RM_DOOR_TX[r];
-        let dty: i64 = RM_DOOR_TY[r];
-        let di: i64 = base + dty * 24 + dtx;
-        if (rm_door_open[r] != 0) {
-            g_room_meta[di] = (IS_SHAD_LUT[tm_cells[(dty - 1) * 24 + dtx] as i64] != 0 ? 2 : 0) as u8;
-            g_room_meta[di + 24] = ((g_room_meta[di + 24] as i64) & 253) as u8;
-        } else {
-            g_room_meta[di] = 0;
-            g_room_meta[di + 24] = ((g_room_meta[di + 24] as i64) | 2) as u8;
-        }
-    }
-
+    g_lit_off = g_room * 432;
+    g_lit_amb = (g_room == 5 && g_boss_defeated != 0) ? 92 : RM_AMBIENT[g_room];
     let f: i64 = frame();
     g_lit_f = f;
     g_lit_f5 = f / 5;
     g_lit_lava = (f / 11) % 3;
     g_lit_braz = (f / 6) % 3;
     g_lit_port = (f / 8) % 3;
+    g_lit_spike_ph = puzzles_spike_phase();
     g_lit_has_plr = g_mode != M_TITLE ? 1 : 0;
     g_lit_pcx = g_px / FP + PLR_W / 2;
     g_lit_pcy = g_py / FP + PLR_H / 2;
     let pulse_boost: i64 = g_pulse_t > 0 ? (16 - g_pulse_t) * 3 : 0;
-    g_lit_rad = 52 + pulse_boost + ((f / 6) & 1) * 3;
+    let ward_boost: i64 = g_has_ward != 0 ? 14 : 0;
+    g_lit_rad = 52 + ward_boost + pulse_boost + ((f / 6) & 1) * 3;
+}
+// --- end import: lighting.ember ---
+// --- begin import: entities.ember ---
+// ============================================================================
+// entities.ember - Player controller, lantern upgrades, puzzles, and room flow
+// ============================================================================
+
+const FP: i64 = 256;
+const HUD_H: i64 = 12;
+const VIEW_W: i64 = 160;
+const VIEW_H: i64 = 132;
+
+const PLR_W: i64 = 8;
+const PLR_H: i64 = 8;
+const PLR_BASE_HP: i64 = 5;
+const WALK_SPD: i64 = 384;     // 1.5 px/tick
+const DIAG_SPD: i64 = 272;     // ~1.06 px/tick per axis
+const DASH_SPD: i64 = 896;     // 3.5 px/tick burst
+
+// Facing directions
+const DIR_DOWN: i64 = 0;
+const DIR_UP: i64 = 1;
+const DIR_LEFT: i64 = 2;
+const DIR_RIGHT: i64 = 3;
+
+// ---- player & world state ----
+global g_room: i64 = 0;
+global g_px: i64 = 0;
+global g_py: i64 = 0;
+global g_dir: i64 = 3;
+global g_moving: bool = false;
+global g_step_t: i64 = 0;
+global g_hp: i64 = 5;
+global g_max_hp: i64 = 5;
+global g_keys: i64 = 0;
+global g_score: i64 = 0;
+global g_inv: i64 = 0;
+global g_dash_t: i64 = 0;
+global g_dash_cd: i64 = 0;
+global g_dash_vx: i64 = 0;
+global g_dash_vy: i64 = 0;
+global g_pulse_t: i64 = 0;
+global g_flare_t: i64 = 0;
+global g_shake: i64 = 0;
+global g_bump_cd: i64 = 0;
+global g_trans_t: i64 = 0;
+global g_trans_room: i64 = 0;
+global g_trans_spawn: i64 = 0;
+global g_msg_id: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_won: bool = false;
+global g_dead: bool = false;
+
+global g_has_lance: i64 = 0;
+global g_has_ward: i64 = 0;
+global g_stele_open: i64 = -1;
+global g_stele_guard: i64 = 0;
+global g_reset_hold: i64 = 0;
+global g_push_t: i64 = 0;
+global g_push_blk: i64 = -1;
+global g_push_dir: i64 = -1;
+global g_play_ticks: i64 = 0;
+
+fn show_toast(msg_id: i64, ticks: i64) {
+    g_msg_id = msg_id;
+    g_msg_t = ticks;
+}
+
+fn enter_room(room: i64, from_east: i64) {
+    g_room = room;
+    g_lit_off = room * 432;
+    g_lit_amb = (room == 5 && g_boss_defeated != 0) ? 92 : RM_AMBIENT[room];
+    maps_load(room);
+    puzzles_setup_room(room);
+    setup_room_enemies(room);
+    sparks_clear();
+    g_push_t = 0;
+    g_reset_hold = 0;
+
+    let mut stx: i64 = 2;
+    if (from_east != 0) {
+        stx = 20;
+        g_dir = DIR_LEFT;
+    } else {
+        stx = 2;
+        g_dir = DIR_RIGHT;
+    }
+    g_px = (stx * TILE_PX + 2) * FP;
+    g_py = (8 * TILE_PX + 2) * FP;
+    g_dash_t = 0;
+    tm_cam_snap(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H);
+    music_sync_state(room, g_boss_state, g_boss_hp);
+    show_toast(MSG_ROOM, 110);
+}
+
+fn entities_reset_game() {
+    lightmap_reset_mutable();
+    maps_reset_state();
+    g_max_hp = PLR_BASE_HP;
+    g_hp = PLR_BASE_HP;
+    g_keys = 0;
+    g_score = 0;
+    g_inv = 0;
+    g_dash_t = 0;
+    g_dash_cd = 0;
+    g_pulse_t = 0;
+    g_flare_t = 0;
+    g_shake = 0;
+    g_bump_cd = 0;
+    g_trans_t = 0;
+    g_has_lance = 0;
+    g_has_ward = 0;
+    g_stele_open = -1;
+    g_stele_guard = 0;
+    g_reset_hold = 0;
+    g_play_ticks = 0;
+    g_won = false;
+    g_dead = false;
+    g_boss_state = BOSS_DORMANT;
+    g_boss_hp = 9;
+    enter_room(0, 0);
+}
+
+fn damage_player(src_x: i64, src_y: i64) {
+    if (g_inv > 0 || g_dead || g_won) { return; }
+    g_hp -= 1;
+    g_inv = 55;
+    g_shake = 8;
+    sfx_hurt();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 10, FLAME);
+
+    let mut kx: i64 = 0;
+    let mut ky: i64 = 0;
+    if (cx < src_x) { kx = -6; } else if (cx > src_x) { kx = 6; }
+    if (cy < src_y) { ky = -6; } else if (cy > src_y) { ky = 6; }
+    let ox: i64 = g_px / FP;
+    let oy: i64 = g_py / FP;
+    let mv: TmMove = tm_move_and_slide(ox, oy, PLR_W, PLR_H, kx, ky);
+    if (puzzles_block_at_px(mv.x, mv.y, PLR_W, PLR_H) < 0) {
+        g_px = mv.x * FP;
+        g_py = mv.y * FP;
+    }
+
+    if (g_hp <= 0) {
+        g_hp = 0;
+        g_dead = true;
+        sfx_gameover();
+    }
+}
+
+fn player_near_stele() -> bool {
+    let stx: i64 = RM_STELE_TX[g_room];
+    let sty: i64 = RM_STELE_TY[g_room];
+    if (stx < 0) { return false; }
+    let dx: i64 = (g_px / FP + PLR_W / 2) - (stx * TILE_PX + 6);
+    let dy: i64 = (g_py / FP + PLR_H / 2) - (sty * TILE_PX + 6);
+    return dx > -17 && dx < 17 && dy > -17 && dy < 17;
+}
+
+fn try_unlock_adjacent_door() {
+    let dtx: i64 = RM_DOOR_TX[g_room];
+    let dty: i64 = RM_DOOR_TY[g_room];
+    if (dtx < 0 || rm_door_open[g_room] != 0) { return; }
+    let dx: i64 = (g_px / FP + PLR_W / 2) - (dtx * TILE_PX + 6);
+    let dy: i64 = (g_py / FP + PLR_H / 2) - (dty * TILE_PX + 6);
+    if (dx > -15 && dx < 15 && dy > -15 && dy < 15) {
+        if (g_keys > 0) {
+            g_keys -= 1;
+            rm_door_open[g_room] = 1;
+            tm_set(dtx, dty, T_FLOOR);
+            lightmap_patch_open(dtx, dty);
+            g_score += 200;
+            g_shake = 5;
+            sfx_door_unlock();
+            spark_burst(dtx * TILE_PX + 6, dty * TILE_PX + 6, 12, AMBER);
+            show_toast(MSG_DOOR_UNLOCK, 95);
+        } else if (g_bump_cd <= 0) {
+            g_bump_cd = 40;
+            sfx_locked_bump();
+            show_toast(MSG_DOOR_LOCKED, 80);
+        }
+    }
+}
+
+fn trigger_dash_pulse() {
+    if (g_dash_cd > 0) { return; }
+    g_dash_t = 8;
+    g_dash_cd = 42;
+    g_pulse_t = 16;
+    g_dash_vx = 0;
+    g_dash_vy = 0;
+    if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
+    else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
+    else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
+    else { g_dash_vy = DASH_SPD; }
+
+    sfx_dash();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 8, g_has_ward != 0 ? FROST : GLOW);
+    if (g_has_lance != 0) { puzzles_spawn_bolt(cx, cy, g_dir); }
+
+    let rad2: i64 = g_has_ward != 0 ? 1764 : 1024;
+    let mut stunned_any: bool = false;
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].kind == ET_WRAITH && (enemies[i].state == 1 || enemies[i].state == 2)) { continue; }
+        let ex: i64 = enemies[i].x / FP + 4;
+        let ey: i64 = enemies[i].y / FP + 4;
+        let ddx: i64 = ex - cx;
+        let ddy: i64 = ey - cy;
+        if (ddx * ddx + ddy * ddy <= rad2) {
+            if (enemies[i].stun > 0) {
+                damage_enemy(i, 1);
+                enemies[i].stun = 60;
+            } else {
+                enemies[i].stun = enemies[i].kind == ET_CHARGER ? 45 : 95;
+                if (enemies[i].kind == ET_CHARGER) { enemies[i].state = 0; }
+                spark_burst(ex, ey, 8, TIDE);
+                stunned_any = true;
+            }
+        }
+    }
+    if (g_room == 5 && g_boss_state == BOSS_ACTIVE && g_boss_act == 4) {
+        let bx: i64 = g_boss_x / FP + 8;
+        let by: i64 = g_boss_y / FP + 8;
+        let ddx: i64 = bx - cx;
+        let ddy: i64 = by - cy;
+        if (ddx * ddx + ddy * ddy <= (g_has_ward != 0 ? 2500 : 1600)) {
+            boss_take_damage(1);
+        }
+    }
+    if (stunned_any) {
+        sfx_stun();
+        show_toast(MSG_STUN, 65);
+    }
+
+    // Ignite nearby unlit braziers or shatter nearby cracked walls
+    let ptx: i64 = tm_px_to_tx(cx);
+    let pty: i64 = tm_px_to_ty(cy);
+    for (let mut ty: i64 = pty - 2; ty <= pty + 2; ty += 1) {
+        for (let mut tx: i64 = ptx - 2; tx <= ptx + 2; tx += 1) {
+            let ddx: i64 = (tx * TILE_PX + 6) - cx;
+            let ddy: i64 = (ty * TILE_PX + 6) - cy;
+            if (ddx * ddx + ddy * ddy <= 484) {
+                puzzles_ignite_tile(tx, ty);
+                puzzles_crack_tile(tx, ty);
+            }
+        }
+    }
+}
+
+fn check_world_interactions() {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    let cx: i64 = px + PLR_W / 2;
+    let cy: i64 = py + PLR_H / 2;
+    let tx: i64 = tm_px_to_tx(cx);
+    let ty: i64 = tm_px_to_ty(cy);
+
+    // 1. Key pickup
+    if (RM_KEY_TX[g_room] >= 0 && rm_key_taken[g_room] == 0) {
+        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 6;
+        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 6;
+        if (cx - kx > -9 && cx - kx < 9 && cy - ky > -9 && cy - ky < 9) {
+            rm_key_taken[g_room] = 1;
+            g_keys += 1;
+            g_score += 250;
+            sfx_key();
+            spark_burst(kx, ky, 12, AMBER);
+            show_toast(MSG_KEY, 95);
+        }
+    }
+
+    // 2. Hearth-Shard / Relic pickups (2 per room)
+    for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
+        let bit: i64 = 1 << i;
+        if ((rm_rel_mask[g_room] & bit) != 0) { continue; }
+        let idx: i64 = g_room * RELICS_PER_ROOM + i;
+        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 6;
+        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 6;
+        if (cx - rx > -9 && cx - rx < 9 && cy - ry > -9 && cy - ry < 9) {
+            rm_rel_mask[g_room] |= bit;
+            g_score += 300;
+            sfx_relic();
+            spark_burst(rx, ry, 10, TIDE);
+            show_toast(MSG_RELIC, 85);
+        }
+    }
+
+    // 3. Permanent Lantern Upgrades (Room 1 Solar Lance, Room 3 Tide-Ward Mantle)
+    if (RM_UPG_TX[g_room] >= 0 && rm_upg_taken[g_room] == 0) {
+        let ux: i64 = RM_UPG_TX[g_room] * TILE_PX + 6;
+        let uy: i64 = RM_UPG_TY[g_room] * TILE_PX + 6;
+        if (cx - ux > -10 && cx - ux < 10 && cy - uy > -10 && cy - uy < 10) {
+            rm_upg_taken[g_room] = 1;
+            g_score += 400;
+            sfx_upgrade();
+            spark_burst(ux, uy, 16, SPARK);
+            if (g_room == 1) {
+                g_has_lance = 1;
+                show_toast(MSG_LANCE, 110);
+            } else {
+                g_has_ward = 1;
+                g_max_hp = 6;
+                g_hp = g_hp + 2 > g_max_hp ? g_max_hp : g_hp + 2;
+                show_toast(MSG_WARD, 110);
+            }
+        }
+    }
+
+    // 4. Hearth Healing Basin
+    let tile: i64 = tm_get(tx, ty);
+    if (tile == T_HEAL && rm_heal_used[g_room] == 0) {
+        rm_heal_used[g_room] = 1;
+        tm_set(tx, ty, T_HEAL_USED);
+        g_hp = g_hp + 2 > g_max_hp ? g_max_hp : g_hp + 2;
+        sfx_heal();
+        spark_burst(cx, cy, 12, GLOW);
+        show_toast(MSG_HEAL, 85);
+    }
+
+    // 5. Floor switch trigger -> opens switch gate
+    if (tile == T_SW_OFF && rm_sw_done[g_room] == 0) {
+        rm_sw_done[g_room] = 1;
+        tm_set(tx, ty, T_SW_ON);
+        let g1x: i64 = RM_SGATE1_TX[g_room];
+        let g1y: i64 = RM_SGATE1_TY[g_room];
+        let g2x: i64 = RM_SGATE2_TX[g_room];
+        let g2y: i64 = RM_SGATE2_TY[g_room];
+        maps_open_gate_pair(g1x, g1y, g2x, g2y);
+        if (g1x >= 0) { lightmap_patch_open(g1x, g1y); spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 10, FROST); }
+        if (g2x >= 0) { lightmap_patch_open(g2x, g2y); }
+        g_score += 150;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_SWITCH, 95);
+    }
+
+    // 6. Chamber portal transition
+    if (tile == T_PORTAL && g_trans_t == 0) {
+        if (tx == RM_EAST_TX[g_room] && ty == RM_EAST_TY[g_room] && g_room + 1 < ROOM_COUNT) {
+            g_trans_t = 18;
+            g_trans_room = g_room + 1;
+            g_trans_spawn = 0;
+            sfx_portal();
+            return;
+        }
+        if (tx == RM_WEST_TX[g_room] && ty == RM_WEST_TY[g_room] && g_room > 0) {
+            g_trans_t = 18;
+            g_trans_room = g_room - 1;
+            g_trans_spawn = 1;
+            sfx_portal();
+            return;
+        }
+    }
+
+    // 7. Sanctuary Altar victory trigger (Room 5)
+    if (tile == T_ALTAR && !g_won) {
+        g_won = true;
+        g_score += 1000 + g_hp * 150 + maps_count_relics() * 200 + maps_count_steles() * 75;
+        save(2, 1);
+        spark_burst(cx, cy, 18, GLOW);
+        sfx_victory();
+        return;
+    }
+
+    // 8. Hazard tiles (lava, permanent spikes, active timed spikes)
+    if (g_dash_t == 0 && (tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)
+        || puzzles_box_hits_spike_cyc(px + 2, py + 2, PLR_W - 4, PLR_H - 4))) {
+        damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
+    }
+}
+
+fn entities_update() {
+    sparks_update();
+    if (g_inv > 0) { g_inv -= 1; }
+    if (g_dash_cd > 0) { g_dash_cd -= 1; }
+    if (g_pulse_t > 0) { g_pulse_t -= 1; }
+    if (g_flare_t > 0) { g_flare_t -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_bump_cd > 0) { g_bump_cd -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+
+    // Pause world updates while reading a Carved Lore Stele
+    if (g_stele_open >= 0) {
+        if (g_stele_guard > 0) { g_stele_guard -= 1; }
+        else if (btnp(BTN_A) || btnp(BTN_B) || btnp(START)) {
+            g_stele_open = -1;
+            sfx_flare();
+        }
+        return;
+    }
+
+    g_play_ticks += 1;
+
+    if (g_trans_t > 0) {
+        g_trans_t -= 1;
+        if (g_trans_t == 9) { enter_room(g_trans_room, g_trans_spawn); }
+        return;
+    }
+
+    let mut ix: i64 = 0;
+    let mut iy: i64 = 0;
+    if (btn(LEFT)) { ix -= 1; }
+    if (btn(RIGHT)) { ix += 1; }
+    if (btn(UP)) { iy -= 1; }
+    if (btn(DOWN)) { iy += 1; }
+
+    if (ix < 0) { g_dir = DIR_LEFT; }
+    else if (ix > 0) { g_dir = DIR_RIGHT; }
+    else if (iy < 0) { g_dir = DIR_UP; }
+    else if (iy > 0) { g_dir = DIR_DOWN; }
+
+    if (btnp(BTN_A)) {
+        try_unlock_adjacent_door();
+        trigger_dash_pulse();
+    }
+    if (btnp(BTN_B)) {
+        try_unlock_adjacent_door();
+        if (player_near_stele()) {
+            g_stele_open = g_room;
+            g_stele_guard = 12;
+            if (rm_stele_read[g_room] == 0) {
+                rm_stele_read[g_room] = 1;
+                g_score += 100;
+            }
+            sfx_stele();
+            return;
+        }
+        g_flare_t = 45;
+        sfx_flare();
+    }
+    if (btn(BTN_B) && RM_BLK_CNT[g_room] > 0 && rm_plate_done[g_room] == 0) {
+        g_reset_hold += 1;
+        if (g_reset_hold >= 45) {
+            g_reset_hold = 0;
+            puzzles_reset_blocks();
+        }
+    } else {
+        g_reset_hold = 0;
+    }
+
+    let mut vx: i64 = 0;
+    let mut vy: i64 = 0;
+    if (g_dash_t > 0) {
+        g_dash_t -= 1;
+        vx = g_dash_vx;
+        vy = g_dash_vy;
+        if (g_dash_t % 2 == 0) {
+            spark_emit(g_px / FP + 4, g_py / FP + 4, 0, -24, 9, g_has_ward != 0 ? FROST : AMBER);
+        }
+    } else if (ix != 0 || iy != 0) {
+        let spd: i64 = (ix != 0 && iy != 0) ? DIAG_SPD : WALK_SPD;
+        vx = ix * spd;
+        vy = iy * spd;
+    }
+
+    g_moving = (vx != 0 || vy != 0);
+    let mut hit_blk: i64 = -1;
+    let mut push_dx: i64 = 0;
+    let mut push_dy: i64 = 0;
+
+    if (g_moving) {
+        let old_x: i64 = g_px / FP;
+        let old_y: i64 = g_py / FP;
+        let next_x_fp: i64 = g_px + vx;
+        let next_y_fp: i64 = g_py + vy;
+        let dx: i64 = next_x_fp / FP - old_x;
+        let dy: i64 = next_y_fp / FP - old_y;
+
+        let mv: TmMove = tm_move_and_slide(old_x, old_y, PLR_W, PLR_H, dx, dy);
+        let hx: bool = (mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
+        let hy: bool = (mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
+        let tx_px: i64 = hx ? mv.x : next_x_fp / FP;
+        let bx_idx: i64 = puzzles_block_at_px(tx_px, old_y, PLR_W, PLR_H);
+        if (hx) { g_px = mv.x * FP; try_unlock_adjacent_door(); }
+        else if (bx_idx >= 0) { g_px = old_x * FP; hit_blk = bx_idx; push_dx = ix; }
+        else { g_px = next_x_fp; }
+
+        let cur_x: i64 = g_px / FP;
+        let ty_px: i64 = hy ? mv.y : next_y_fp / FP;
+        let by_idx: i64 = puzzles_block_at_px(cur_x, ty_px, PLR_W, PLR_H);
+        if (hy) { g_py = mv.y * FP; try_unlock_adjacent_door(); }
+        else if (by_idx >= 0) { g_py = old_y * FP; hit_blk = by_idx; if (push_dx == 0) { push_dy = iy; } }
+        else { g_py = next_y_fp; }
+
+        g_step_t += 1;
+        if (g_step_t >= 14 && g_dash_t == 0) { g_step_t = 0; sfx_step(); }
+    } else {
+        g_step_t = 10;
+    }
+
+    if (g_dash_t == 0 && hit_blk >= 0 && (push_dx != 0 || push_dy != 0)) {
+        if (g_push_blk == hit_blk) { g_push_t += 1; }
+        else { g_push_blk = hit_blk; g_push_t = 1; }
+        if (g_push_t >= 9) {
+            puzzles_try_push(hit_blk, push_dx, push_dy);
+            g_push_t = 0;
+        }
+    } else {
+        g_push_t = 0;
+        g_push_blk = -1;
+    }
+
+    puzzles_update_blocks();
+    puzzles_update_bolts();
+    update_drops();
+    check_world_interactions();
+    if (!g_won && !g_dead) {
+        update_projs();
+        update_enemies();
+        update_boss();
+    }
+
+    tm_cam_follow(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H, 2);
+}
+// --- end import: entities.ember ---
+// --- begin import: entities_draw.ember ---
+// ============================================================================
+// entities_draw.ember - Single-room dynamic lighting, puzzles, enemies, boss
+// ============================================================================
+
+const MAX_PARTS: i64 = 24;
+
+struct Spark {
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+    col: i64;
+}
+
+global g_pi: i64 = 0;
+global sparks: Spark[24] = [
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+
+fn spark_emit(wx: i64, wy: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    sparks[i].x = wx * FP; sparks[i].y = wy * FP;
+    sparks[i].vx = vx; sparks[i].vy = vy;
+    sparks[i].life = life; sparks[i].col = col;
+}
+
+fn spark_burst(wx: i64, wy: i64, count: i64, col: i64) {
+    for (let mut i: i64 = 0; i < count; i += 1) {
+        spark_emit(wx, wy, rnd(320) - 160, rnd(320) - 160, 12 + rnd(14), col);
+    }
+}
+
+fn sparks_clear() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { sparks[i].life = 0; }
+}
+
+fn sparks_update() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            sparks[i].x += sparks[i].vx; sparks[i].y += sparks[i].vy; sparks[i].life -= 1;
+        }
+    }
+}
+
+fn sparks_draw() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            let sx: i64 = sparks[i].x / FP; let sy: i64 = sparks[i].y / FP;
+            pset(sx, sy, sparks[i].col);
+            if (sparks[i].life > 10) { pset(sx + 1, sy, sparks[i].col); }
+        }
+    }
+}
+
+fn draw_blocks() {
+    light(100);
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active == 0) { continue; }
+        let bx: i64 = blocks[i].px_fp / FP;
+        let by: i64 = blocks[i].py_fp / FP;
+        color(VOID);
+        rect(bx + 1, by + 11, 10, 2);
+        if (blocks[i].on_plate != 0) {
+            pal(STEEL, FROST);
+            pal(SLATE, TIDE);
+        }
+        spr(S_BLOCK, bx, by, 0);
+        if (blocks[i].on_plate != 0) {
+            palreset();
+            pset(bx + 5, by + 5, SPARK);
+        }
+    }
 }
 
 fn draw_pickups() {
@@ -2543,8 +4452,7 @@ fn draw_pickups() {
     let glint: i64 = (f / 8) % 4;
     light(100);
 
-    // Room key
-    if (rm_key_taken[g_room] == 0) {
+    if (RM_KEY_TX[g_room] >= 0 && rm_key_taken[g_room] == 0) {
         let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 1;
         let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + bob;
         color(VOID);
@@ -2554,7 +4462,6 @@ fn draw_pickups() {
         else if (glint == 2) { pset(kx + 8, ky + 7, GLOW); }
     }
 
-    // Room relics
     for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
         if ((rm_rel_mask[g_room] & (1 << i)) != 0) { continue; }
         let idx: i64 = g_room * RELICS_PER_ROOM + i;
@@ -2570,19 +4477,48 @@ fn draw_pickups() {
         else if (p == 1) { pset(rx + 8, ry + 2, FROST); }
         else if (p == 2) { pset(rx + 8, ry + 7, TIDE); }
     }
+
+    if (RM_UPG_TX[g_room] >= 0 && rm_upg_taken[g_room] == 0) {
+        let ux: i64 = RM_UPG_TX[g_room] * TILE_PX + 1;
+        let uby: i64 = RM_UPG_TY[g_room] * TILE_PX;
+        let uy: i64 = uby + bob;
+        color(VOID);
+        rect(ux + 1, uby + 10, 8, 2);
+        color(g_room == 1 ? AMBER : TIDE);
+        circb(ux + 5, uby + 6, 6 + (glint & 1));
+        if (g_room == 1) {
+            pal(TIDE, AMBER);
+            pal(FROST, SPARK);
+            pal(MIST, GLOW);
+            pal(SLATE, EMBER);
+        }
+        spr(S_RELIC, ux, uy, 0);
+        palreset();
+    }
+
+    for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
+        if (drops[i].active == 0) { continue; }
+        if (drops[i].timer < 90 && ((f / 4) & 1) == 0) { continue; }
+        spr(S_HEART_ON, drops[i].x, drops[i].y + bob, 0);
+    }
 }
 
 fn draw_enemies() {
     let f: i64 = g_lit_f;
     let fr: i64 = (f / 10) % 2;
-    let base_spr: i64 = g_room == 0 ? S_GOLEM_0 : (g_room == 1 ? S_CINDER_0 : S_WRAITH_0);
     for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
         if (enemies[i].active == 0) { continue; }
+        let kind: i64 = enemies[i].kind;
         let ex: i64 = enemies[i].x / FP;
         let ey: i64 = enemies[i].y / FP;
-        let sx: i64 = ex - 3;
-        let sy: i64 = ey - 5;
-        let stunned: bool = enemies[i].stun > 0;
+        if (kind == ET_WRAITH && enemies[i].state == 1) { continue; }
+        if (kind == ET_WRAITH && enemies[i].state == 2) {
+            light(100);
+            color(((f / 4) & 1) == 0 ? TIDE : FROST);
+            circb(ex + 4, ey + 4, 5 + (f & 1));
+            continue;
+        }
+
         let tx: i64 = tm_px_to_tx(ex + 4);
         let ty: i64 = tm_px_to_ty(ey + 4);
         let mut lv: i64 = 84;
@@ -2592,65 +4528,154 @@ fn draw_enemies() {
         }
         light(lv);
 
+        let stunned: bool = enemies[i].stun > 0;
+        let sx: i64 = kind == ET_TURRET ? ex - 2 : ex - 3;
+        let sy: i64 = kind == ET_TURRET ? ey - 2 : ey - 5;
         color(VOID);
-        rect(sx + 2, sy + 12, 10, 2);
+        rect(sx + 2, sy + 12, kind == ET_TURRET ? 8 : 10, 2);
 
-        if (stunned) {
+        if (enemies[i].flash > 0 && ((enemies[i].flash / 2) & 1) == 0) {
+            pal(SLATE, SPARK);
+            pal(STEEL, FROST);
+            light(100);
+        } else if (stunned) {
             pal(FLAME, TIDE);
             pal(BLAZE, FROST);
             pal(AMBER, MIST);
             pal(GLOW, SPARK);
             pal(EMBER, SLATE);
             light(100);
+        } else if (kind == ET_CHARGER && enemies[i].state == 1) {
+            pal(STEEL, FLAME);
+            pal(AMBER, SPARK);
+            light(100);
         }
-        spr(base_spr + fr, sx, sy, 0);
+
+        let mut sid: i64 = S_GOLEM_0 + fr;
+        let mut fl: i64 = 0;
+        if (kind == ET_TURRET) { sid = enemies[i].state == 1 ? S_TURRET_1 : S_TURRET_0; }
+        else if (kind == ET_STALKER) { sid = S_CINDER_0 + fr; }
+        else if (kind == ET_CHARGER) { sid = S_CHARGER_0 + fr; }
+        else if (kind == ET_WRAITH) { sid = S_WRAITH_0 + fr; }
+        else if (kind == ET_SHIELD) {
+            sid = S_SHIELD_0 + fr;
+            fl = enemies[i].dir == DIR_RIGHT ? 1 : 0;
+        }
+        spr(sid, sx, sy, fl);
+        palreset();
+
         if (stunned) {
-            palreset();
-            if ((f / 4) % 2 == 0) {
-                color(FROST);
-                circb(sx + 7, sy + 6, 8);
-            }
-            let a: i64 = (f / 5 + i * 2) % 4;
-            let ox: i64 = a == 0 ? 3 : (a == 1 ? 10 : (a == 2 ? 11 : 2));
-            let oy: i64 = (a & 1) == 0 ? 0 : 1;
-            pset(sx + ox, sy - 1 + oy, SPARK);
-            pset(sx + 13 - ox, sy - oy, TIDE);
+            if ((f / 4) % 2 == 0) { color(FROST); circb(ex + 4, ey + 4, 8); }
         }
+        if (enemies[i].hp < enemies[i].max_hp) {
+            light(100);
+            color(VOID);
+            rect(ex, sy - 3, enemies[i].max_hp * 3 + 1, 3);
+            for (let mut p: i64 = 0; p < enemies[i].hp; p += 1) {
+                color(FLAME);
+                rect(ex + 1 + p * 3, sy - 2, 2, 1);
+            }
+        }
+    }
+}
+
+fn draw_boss() {
+    if (g_room != 5 || g_boss_state == BOSS_DEFEATED) { return; }
+    let f: i64 = g_lit_f;
+    let bx: i64 = g_boss_x / FP;
+    let by: i64 = g_boss_y / FP;
+    let bcx: i64 = bx + 8;
+    let bcy: i64 = by + 8;
+    light(100);
+
+    if (g_boss_beam_t > 0) {
+        let col: i64 = (g_boss_beam_t & 1) == 0 ? SPARK : GLOW;
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            color(col);
+            line(RM_UBRAZ_TX[20 + i] * TILE_PX + 6, RM_UBRAZ_TY[20 + i] * TILE_PX + 6, bcx, bcy);
+        }
+        color(SPARK);
+        circb(bcx, bcy, 14 + (g_boss_beam_t & 3));
+    }
+
+    if (g_boss_inv > 0 && (g_boss_inv & 2) == 0) { return; }
+
+    color(VOID);
+    rect(bx + 1, by + 15, 14, 3);
+    if (g_boss_act == 2) {
+        color(((f / 3) & 1) == 0 ? FLAME : SPARK);
+        circb(bcx, bcy, 13);
+    } else if (g_boss_act == 4) {
+        pal(AMBER, TIDE);
+        pal(BLAZE, FROST);
+        pal(STEEL, MIST);
+        color(FROST);
+        circb(bcx, bcy, 12 + ((f / 4) & 1));
+    } else if (g_boss_phase == 2) {
+        pal(TIDE, FLAME);
+        pal(FROST, SPARK);
+    }
+    let fr: i64 = (f / 11) % 2;
+    spr(S_BOSS_0 + fr, bx - 2, by - 3, 0);
+    palreset();
+}
+
+fn draw_projs() {
+    light(100);
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        if (pbolts[i].active == 0) { continue; }
+        let x: i64 = pbolts[i].x / FP;
+        let y: i64 = pbolts[i].y / FP;
+        color(AMBER);
+        circ(x, y, 2);
+        pset(x, y, SPARK);
+    }
+    for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) {
+        if (projs[i].active == 0) { continue; }
+        let x: i64 = projs[i].x / FP;
+        let y: i64 = projs[i].y / FP;
+        color(projs[i].kind == 0 ? FLAME : TIDE);
+        circ(x, y, 2);
+        pset(x, y, projs[i].kind == 0 ? GLOW : FROST);
     }
 }
 
 fn draw_flare_guide() {
     if (g_flare_t <= 0) { return; }
     light(100);
-    let mut tx: i64 = RM_DOOR_TX[g_room];
-    let mut ty: i64 = RM_DOOR_TY[g_room];
-    if (rm_sw_done[g_room] == 0) {
+    let mut tx: i64 = RM_EAST_TX[g_room];
+    let mut ty: i64 = RM_EAST_TY[g_room];
+    if (RM_BLK_CNT[g_room] > 0 && rm_plate_done[g_room] == 0) {
+        tx = RM_PLATE_TX[g_room * 2]; ty = RM_PLATE_TY[g_room * 2];
+    } else if (g_room < 5 && RM_UBRAZ_CNT[g_room] > 0 && rm_braz_done[g_room] == 0) {
+        for (let mut i: i64 = 0; i < RM_UBRAZ_CNT[g_room]; i += 1) {
+            if ((rm_braz_mask[g_room] & (1 << i)) == 0) {
+                tx = RM_UBRAZ_TX[g_room * 4 + i]; ty = RM_UBRAZ_TY[g_room * 4 + i];
+                break;
+            }
+        }
+    } else if (RM_SW_TX[g_room] >= 0 && rm_sw_done[g_room] == 0) {
         tx = RM_SW_TX[g_room]; ty = RM_SW_TY[g_room];
-    } else if (rm_key_taken[g_room] == 0) {
+    } else if (RM_KEY_TX[g_room] >= 0 && rm_key_taken[g_room] == 0) {
         tx = RM_KEY_TX[g_room]; ty = RM_KEY_TY[g_room];
-    } else if (rm_door_open[g_room] != 0) {
-        if (g_room < 2) { tx = RM_EAST_TX[g_room]; ty = RM_EAST_TY[g_room]; }
-        else { tx = 21; ty = 8; }
+    } else if (RM_DOOR_TX[g_room] >= 0 && rm_door_open[g_room] == 0) {
+        tx = RM_DOOR_TX[g_room]; ty = RM_DOOR_TY[g_room];
+    } else if (g_room == 5) {
+        tx = 21; ty = 8;
     }
+
     let pcx: i64 = g_px / FP + PLR_W / 2;
     let pcy: i64 = g_py / FP + PLR_H / 2;
-    let tcx: i64 = tx * TILE_PX + 6;
-    let tcy: i64 = ty * TILE_PX + 6;
-    let dx: i64 = tcx - pcx;
-    let dy: i64 = tcy - pcy;
+    let dx: i64 = tx * TILE_PX + 6 - pcx;
+    let dy: i64 = ty * TILE_PX + 6 - pcy;
     let adx: i64 = dx < 0 ? -dx : dx;
     let ady: i64 = dy < 0 ? -dy : dy;
     let m: i64 = adx > ady ? adx : ady;
     if (m > 0) {
         let gx: i64 = pcx + (dx * 17) / m;
         let gy: i64 = pcy + (dy * 17) / m;
-        let tx1: i64 = pcx + (dx * 13) / m;
-        let ty1: i64 = pcy + (dy * 13) / m;
-        let tx2: i64 = pcx + (dx * 10) / m;
-        let ty2: i64 = pcy + (dy * 10) / m;
-        pset(tx2, ty2, BLAZE);
         color(AMBER);
-        circ(tx1, ty1, 1);
+        circ(pcx + (dx * 13) / m, pcy + (dy * 13) / m, 1);
         color((g_flare_t / 4) % 2 == 0 ? GLOW : AMBER);
         circ(gx, gy, 2);
         pset(gx, gy, SPARK);
@@ -2665,56 +4690,58 @@ fn draw_player() {
     let sy: i64 = py - 5;
     light(100);
 
-    // Double-ring lantern stun shockwave
     if (g_pulse_t > 0) {
-        let r: i64 = 5 + (16 - g_pulse_t) * 2;
-        color(g_pulse_t > 8 ? SPARK : GLOW);
+        let r: i64 = 5 + (16 - g_pulse_t) * (g_has_ward != 0 ? 3 : 2);
+        color(g_has_ward != 0 ? FROST : (g_pulse_t > 8 ? SPARK : GLOW));
         circb(px + 4, py + 4, r);
-        if (r > 7) {
-            color(AMBER);
-            circb(px + 4, py + 4, r - 3);
-        }
+        if (r > 7) { color(g_has_ward != 0 ? TIDE : AMBER); circb(px + 4, py + 4, r - 3); }
+    }
+    if (g_reset_hold > 6) {
+        color((g_reset_hold & 2) == 0 ? TIDE : FROST);
+        circb(px + 4, py + 4, 7 + (g_reset_hold / 7));
     }
 
     if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }
 
     let fr: i64 = g_moving ? ((f / 7) % 2) : 0;
-    let mut sid: i64 = S_PLR_D0;
+    let mut sid: i64 = S_PLR_D0 + fr;
     let mut fl: i64 = 0;
-    if (g_dir == DIR_DOWN) { sid = S_PLR_D0 + fr; }
-    else if (g_dir == DIR_UP) { sid = S_PLR_U0 + fr; }
+    if (g_dir == DIR_UP) { sid = S_PLR_U0 + fr; }
     else if (g_dir == DIR_RIGHT) { sid = S_PLR_R0 + fr; }
-    else { sid = S_PLR_R0 + fr; fl = 1; }
+    else if (g_dir == DIR_LEFT) { sid = S_PLR_R0 + fr; fl = 1; }
 
-    // Golden lantern afterimage trail while dashing
     if (g_dash_t > 0) {
         let gx: i64 = sx - (g_dash_vx / 220);
         let gy: i64 = sy - (g_dash_vy / 220);
-        pal(TIDE, AMBER);
-        pal(SLATE, EMBER);
-        pal(FROST, SPARK);
-        pal(MIST, GLOW);
+        pal(TIDE, AMBER); pal(SLATE, EMBER); pal(FROST, SPARK); pal(MIST, GLOW);
         spr(sid, gx, gy, fl);
         palreset();
     }
 
-    // Grounded oval shadow
     color(VOID);
     rect(sx + 2, sy + 12, 8, 2);
     spr(sid, sx, sy, fl);
 
-    // Flickering lantern glow spark near held lantern
     if ((f / 5) % 2 == 0) {
         let lx: i64 = g_dir == DIR_LEFT ? sx - 1 : (g_dir == DIR_UP ? sx : sx + 11);
-        let ly: i64 = sy + 7 + fr;
-        pset(lx, ly, GLOW);
+        pset(lx, sy + 7 + fr, g_has_lance != 0 ? SPARK : GLOW);
+    }
+    if (player_near_stele() && g_stele_open < 0) {
+        let rx: i64 = RM_STELE_TX[g_room] * TILE_PX - 6;
+        let ry: i64 = RM_STELE_TY[g_room] * TILE_PX - 10;
+        color(VOID); rect(rx, ry, 26, 9);
+        color(TIDE); rectb(rx, ry, 26, 9);
+        color(SPARK); cursor(rx + 2, ry + 2); text("B:READ");
     }
 }
 
 fn entities_draw() {
+    draw_blocks();
     draw_pickups();
     draw_enemies();
+    draw_boss();
     draw_player();
+    draw_projs();
     draw_flare_guide();
     light(100);
     sparks_draw();
@@ -2722,15 +4749,17 @@ fn entities_draw() {
 // --- end import: entities_draw.ember ---
 
 const M_TITLE: i64 = 0;
-const M_PLAY: i64 = 1;
-const M_VICTORY: i64 = 2;
-const M_OVER: i64 = 3;
+const M_INTRO: i64 = 1;
+const M_PLAY: i64 = 2;
+const M_VICTORY: i64 = 3;
+const M_OVER: i64 = 4;
 
 global g_mode: i64 = 0;
 global g_mode_t: i64 = 0;
 global g_paused: bool = false;
 global g_debug: bool = false;
 global g_best: i64 = 0;
+global g_cleared: i64 = 0;
 global g_new_best: bool = false;
 
 fn digits(v: i64) -> i64 {
@@ -2762,12 +4791,13 @@ fn center_label_num(s: u8[], v: i64, y: i64, col: i64) {
 }
 
 fn music_for_mode() {
-    if (g_mode == M_TITLE) { tune_title(); }
-    else if (g_mode == M_PLAY) { tune_explore(); }
+    if (g_mode == M_TITLE || g_mode == M_INTRO) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_explore(); music_sync_state(g_room, g_boss_state, g_boss_hp); }
     else { music_stop(); }
 }
 
-fn start_new_game() {
+fn enter_play_from_intro() {
+    tm_set_view_y_off(HUD_H);
     entities_reset_game();
     g_mode = M_PLAY;
     g_mode_t = 0;
@@ -2777,12 +4807,19 @@ fn start_new_game() {
     sfx_portal();
 }
 
+fn start_prologue_or_play() {
+    g_mode = M_INTRO;
+    g_mode_t = 0;
+    sfx_portal();
+}
+
 fn commit_best_score() {
     if (g_score > g_best) {
         g_best = g_score;
         g_new_best = true;
         save(0, g_best);
     }
+    g_cleared = load(2);
 }
 
 // ---- HUD & overlays ----
@@ -2811,97 +4848,129 @@ fn draw_hud() {
     color(FOG);
     rect(0, HUD_H - 1, 160, 1);
 
-    // Hearts (5 max)
-    for (let mut i: i64 = 0; i < PLR_MAX_HP; i += 1) {
-        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 3 + i * 8, 2, 0);
+    // Hearts (5 base, 6 with Tide-Ward Mantle)
+    for (let mut i: i64 = 0; i < g_max_hp; i += 1) {
+        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 2 + i * 7, 2, 0);
     }
 
     // Subtle divider
     color(DUSK);
-    rect(44, 2, 1, 7);
+    rect(45, 2, 1, 7);
 
     // Keys
     spr(S_HUD_KEY, 47, 2, 0);
     color(g_keys > 0 ? GLOW : FOG);
-    cursor(56, 3);
+    cursor(55, 3);
     text("X");
     num(g_keys);
 
-    // Relics (N/9)
+    // Relics (N/12)
     let rel: i64 = maps_count_relics();
-    spr(S_HUD_REL, 71, 2, 0);
+    spr(S_HUD_REL, 66, 2, 0);
     color(rel == TOTAL_RELICS ? GLOW : FROST);
-    cursor(80, 3);
+    cursor(74, 3);
     num(rel);
     text("/");
     num(TOTAL_RELICS);
 
-    // Dash pulse charge bar
+    // Dash / Solar Lance charge bar
     color(VOID);
-    rect(101, 2, 22, 7);
+    rect(98, 2, 22, 7);
     let ready: i64 = 42 - g_dash_cd;
     let fill: i64 = (ready * 18) / 42;
     if (fill > 0) {
-        let bar_col: i64 = g_dash_cd == 0 ? (((frame() / 12) % 2 == 0) ? AMBER : GLOW) : TIDE;
+        let bar_col: i64 = g_dash_cd == 0 ? (((frame() / 12) % 2 == 0) ? (g_has_lance != 0 ? SPARK : AMBER) : GLOW) : TIDE;
         color(bar_col);
-        rect(103, 4, fill, 3);
+        rect(100, 4, fill, 3);
         if (g_dash_cd == 0) {
             color(SPARK);
-            rect(103, 4, fill, 1);
+            rect(100, 4, fill, 1);
         }
     }
-    color(g_dash_cd == 0 ? AMBER : STEEL);
-    rectb(102, 3, 20, 5);
+    color(g_dash_cd == 0 ? (g_has_lance != 0 ? SPARK : AMBER) : STEEL);
+    rectb(99, 3, 20, 5);
 
-    // Room badge (RM1/3)
+    // Chamber badge (CH1/6)
     color(DUSK);
-    rect(128, 2, 29, 7);
-    color(STEEL);
-    rectb(128, 2, 29, 7);
+    rect(123, 2, 35, 7);
+    color(g_has_ward != 0 ? TIDE : STEEL);
+    rectb(123, 2, 35, 7);
     color(FROST);
-    cursor(133, 3);
-    text("RM");
+    cursor(128, 3);
+    text("CH");
     num(g_room + 1);
-    text("/3");
+    text("/6");
+}
+
+fn draw_boss_hud() {
+    if (g_room != 5 || (g_boss_state != BOSS_INTRO && g_boss_state != BOSS_ACTIVE)) { return; }
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(24, 130, 112, 11);
+    color(EMBER);
+    rectb(24, 130, 112, 11);
+    color(FROST);
+    cursor(29, 133);
+    text("VAEL");
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let sx: i64 = 51 + i * 9;
+        color(VOID);
+        rect(sx, 133, 7, 5);
+        if (i < g_boss_hp) {
+            color(g_boss_act == 4 ? TIDE : (g_boss_phase == 2 ? FLAME : AMBER));
+            rect(sx + 1, 134, 5, 3);
+            color(g_boss_act == 4 ? FROST : SPARK);
+            rect(sx + 1, 134, 5, 1);
+        } else {
+            color(DUSK);
+            rect(sx + 1, 134, 5, 3);
+        }
+    }
 }
 
 fn draw_toast() {
     if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
     camera(0, 0);
     light(100);
-    let y: i64 = 127;
+    let boss_bar: bool = g_room == 5 && (g_boss_state == BOSS_INTRO || g_boss_state == BOSS_ACTIVE);
+    let y: i64 = boss_bar ? 115 : 127;
     color(VOID);
-    rect(20, y, 120, 13);
+    rect(16, y, 128, 13);
     color(STEEL);
-    rectb(20, y, 120, 13);
+    rectb(16, y, 128, 13);
     color(DUSK);
-    rectb(21, y + 1, 118, 11);
-    pset(21, y + 1, AMBER);
-    pset(138, y + 1, AMBER);
-    pset(21, y + 11, AMBER);
-    pset(138, y + 11, AMBER);
+    rectb(17, y + 1, 126, 11);
+    pset(17, y + 1, AMBER);
+    pset(142, y + 1, AMBER);
+    pset(17, y + 11, AMBER);
+    pset(142, y + 11, AMBER);
 
+    let ty: i64 = y + 4;
     if (g_msg_id == MSG_ROOM) {
         let mut x: i64 = 48;
-        if (g_room == 0) { x = 48; }
-        else if (g_room == 1) { x = 52; }
-        else { x = 54; }
+        if (g_room == 2 || g_room == 3) { x = 52; }
+        else if (g_room == 5) { x = 54; }
         color(FROST);
-        cursor(x, y + 4);
+        cursor(x, ty);
         maps_draw_room_name(g_room);
-    } else if (g_msg_id == MSG_SWITCH) {
-        center_text("IRON GATE OPENED!", y + 4, TIDE, -1);
-    } else if (g_msg_id == MSG_KEY) {
-        center_text("KEEP KEY FOUND!", y + 4, GLOW, -1);
-    } else if (g_msg_id == MSG_DOOR_UNLOCK) {
-        center_text("DOOR UNLOCKED!", y + 4, AMBER, -1);
-    } else if (g_msg_id == MSG_DOOR_LOCKED) {
-        center_text("LOCKED - FIND KEY", y + 4, FLAME, -1);
-    } else if (g_msg_id == MSG_RELIC) {
-        center_text("RELIC COLLECTED!", y + 4, FROST, -1);
-    } else if (g_msg_id == MSG_STUN) {
-        center_text("CONSTRUCT STUNNED!", y + 4, TIDE, -1);
-    }
+    } else if (g_msg_id == MSG_SWITCH) { center_text("IRON GATE OPENED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_KEY) { center_text("KEEP KEY FOUND!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_DOOR_UNLOCK) { center_text("DOOR UNLOCKED!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_DOOR_LOCKED) { center_text("LOCKED - FIND KEY", ty, FLAME, -1); }
+    else if (g_msg_id == MSG_RELIC) { center_text("HEARTH SHARD FOUND!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_STUN) { center_text("CONSTRUCT STUNNED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_PLATE) { center_text("SEAL GATE OPENED!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_BRAZIER) { center_text("RITUAL BRAZIER LIT!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_BGATE) { center_text("BRAZIER SEAL OPEN!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_SECRET) { center_text("SECRET PASSAGE!", ty, SPARK, -1); }
+    else if (g_msg_id == MSG_LANCE) { center_text("SOLAR LANCE GAINED!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_WARD) { center_text("TIDE-WARD MANTLE!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_HEAL) { center_text("HEARTH RESTORED!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_RESET_BLK) { center_text("BLOCKS RESET", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_SEAL_BREAK) { center_text("THE SEAL SHATTERS!", ty, SPARK, -1); }
+    else if (g_msg_id == MSG_BOSS_STAGGER) { center_text("VAEL STAGGERED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_BEAM) { center_text("HEARTH BEAM!", ty, GLOW, -1); }
 }
 
 fn draw_debug_overlay() {
@@ -2918,16 +4987,6 @@ fn draw_debug_overlay() {
     }
     color(SPARK);
     rectb(g_px / FP, g_py / FP, PLR_W, PLR_H);
-
-    camera(0, 0);
-    color(VOID);
-    rect(2, 14, 72, 9);
-    color(GLOW);
-    cursor(4, 16);
-    text("C:");
-    num(tm_cam_x);
-    text(",");
-    num(tm_cam_y);
 }
 
 fn draw_transition_curtain() {
@@ -2940,9 +4999,8 @@ fn draw_transition_curtain() {
     rect(0, 144 - h, 160, h);
 }
 
-// ---- Title, Victory, Game Over screens ----
+// ---- Title, Intro, Victory, Game Over screens ----
 fn tick_title() {
-    // Gentle camera pan over the Sunken Courtyard using tilemap.ember
     let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
     let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
     backlight(62);
@@ -2953,67 +5011,54 @@ fn tick_title() {
     cls(VOID);
     tm_draw_visible(160, 144);
 
-    // Ornate carved stone-and-gold title card
     camera(0, 0);
     light(100);
-    draw_frame_box(14, 12, 132, 120, FOG, TIDE, AMBER);
-    // Creeping tide-moss accents on top corners of frame
-    pset(18, 12, TIDE); pset(19, 12, FROST); pset(20, 12, TIDE); pset(19, 13, TIDE);
-    pset(139, 12, TIDE); pset(140, 12, FROST); pset(141, 12, TIDE); pset(140, 13, TIDE);
+    draw_frame_box(12, 10, 136, 124, FOG, TIDE, AMBER);
+    pset(16, 10, TIDE); pset(17, 10, FROST); pset(18, 10, TIDE); pset(17, 11, TIDE);
+    pset(141, 10, TIDE); pset(142, 10, FROST); pset(143, 10, TIDE); pset(142, 11, TIDE);
 
-    // Decorative flickering braziers framing title
     let bfr: i64 = (g_mode_t / 8) % 3;
     let bsid_l: i64 = bfr == 0 ? S_BRAZ_A : (bfr == 1 ? S_BRAZ_B : S_BRAZ_C);
     let bsid_r: i64 = bfr == 0 ? S_BRAZ_B : (bfr == 1 ? S_BRAZ_C : S_BRAZ_A);
     pal(NIGHT, VOID);
-    spr(bsid_l, 22, 20, 0);
-    spr(bsid_r, 126, 20, 0);
+    spr(bsid_l, 20, 18, 0);
+    spr(bsid_r, 128, 18, 0);
     palreset();
 
     textscale(2);
-    center_text("MOSSKEEP", 22, SLATE, VOID);
-    center_text("MOSSKEEP", 21, TIDE, -1);
-    center_text("MOSSKEEP", 20, FROST, -1);
+    center_text("MOSSKEEP", 20, SLATE, VOID);
+    center_text("MOSSKEEP", 19, TIDE, -1);
+    center_text("MOSSKEEP", 18, FROST, -1);
     textscale(1);
 
-    // Ornate divider rule with golden diamond
     color(STEEL);
-    rect(34, 35, 92, 1);
+    rect(30, 33, 100, 1);
     color(AMBER);
-    rect(78, 34, 4, 3);
-    pset(79, 35, SPARK);
-    pset(80, 35, GLOW);
+    rect(78, 32, 4, 3);
+    pset(79, 33, SPARK);
+    pset(80, 33, GLOW);
 
-    center_text("RUINS OF THE TIDE KEEP", 40, AMBER, VOID);
+    center_text("THE SUNKEN WATCH", 38, AMBER, VOID);
 
-    // Mini dungeon pedestal diorama (hero + relic + key)
+    // Diorama pedestal featuring Bram, Shard, Key, and Vael sigil
     color(NIGHT);
-    rect(38, 50, 84, 32);
+    rect(34, 48, 92, 34);
     color(DUSK);
-    rect(38, 76, 84, 6);
+    rect(34, 76, 92, 6);
     color(STEEL);
-    rect(38, 75, 84, 1);
+    rect(34, 75, 92, 1);
     color(SLATE);
-    rectb(38, 50, 84, 32);
+    rectb(34, 48, 92, 34);
 
     let fr: i64 = (g_mode_t / 12) % 2;
     let bob: i64 = ((g_mode_t / 14) % 2) == 0 ? 0 : -1;
-    // Soft floor shadows on pedestal
     color(VOID);
-    rect(56, 77, 16, 2);
-    rect(87, 77, 8, 1);
-    rect(101, 77, 8, 1);
-    spr(S_PLR_D0 + fr, 52, 52, 4);
-    spr(S_RELIC, 86, 61 + bob, 0);
-    spr(S_KEY, 100, 61 - bob, 0);
-    // Gentle lantern & crystal glints
-    if ((g_mode_t / 10) % 2 == 0) {
-        pset(77, 65, SPARK);
-        pset(85, 60, FROST);
-    } else {
-        pset(76, 64, GLOW);
-        pset(109, 62, GLOW);
-    }
+    rect(46, 77, 14, 2);
+    rect(74, 77, 8, 1);
+    rect(96, 77, 16, 2);
+    spr(S_PLR_D0 + fr, 44, 53, 0);
+    spr(S_RELIC, 73, 61 + bob, 0);
+    spr(S_BOSS_0 + fr, 94, 52 + bob, 0);
 
     if ((g_mode_t / 20) % 2 == 0) {
         center_text("PRESS A OR START", 89, SPARK, VOID);
@@ -3021,49 +5066,85 @@ fn tick_title() {
     if (g_best > 0) {
         center_label_num("BEST SCORE ", g_best, 99, GLOW);
     } else {
-        center_text("3 CHAMBERS  9 RELICS", 99, MIST, -1);
+        center_text("6 CHAMBERS  12 SHARDS", 99, MIST, -1);
     }
-    center_text("DPAD MOVE   A DASH/STUN", 111, FOG, -1);
-    center_text("B GUIDE     START PAUSE", 119, FOG, -1);
+    if (g_cleared != 0) {
+        center_text("* SANCTUM RESTORED *", 109, AMBER, -1);
+    } else {
+        center_text("DPAD MOVE   A DASH/BOLT", 110, FOG, -1);
+    }
+    center_text("B LORE/WISP  START PAUSE", 119, FOG, -1);
 
     if (btnp(BTN_A) || btnp(START)) {
-        tm_set_view_y_off(HUD_H);
-        start_new_game();
+        start_prologue_or_play();
     }
+}
+
+fn draw_pause_panel() {
+    camera(0, 0);
+    light(100);
+    draw_frame_box(16, 30, 128, 84, FOG, TIDE, AMBER);
+    textscale(2);
+    center_text("PAUSED", 36, FROST, VOID);
+    textscale(1);
+
+    color(AMBER);
+    let mut nx: i64 = 48;
+    if (g_room == 2 || g_room == 3) { nx = 52; }
+    else if (g_room == 5) { nx = 54; }
+    cursor(nx, 54);
+    maps_draw_room_name(g_room);
+
+    let rel: i64 = maps_count_relics();
+    let st: i64 = maps_count_steles();
+    color(TIDE);
+    cursor(38, 66);
+    text("SHARDS:"); num(rel); text("/"); num(TOTAL_RELICS);
+    text("  LORE:"); num(st); text("/6");
+
+    color(g_has_lance != 0 ? GLOW : FOG);
+    cursor(46, 76);
+    text(g_has_lance != 0 ? "LANCE:ON " : "LANCE:-- ");
+    color(g_has_ward != 0 ? FROST : FOG);
+    text(g_has_ward != 0 ? "WARD:ON" : "WARD:--");
+
+    center_text("HOLD B: RESET BLOCKS", 89, MIST, -1);
+    center_text("START: RESUME", 100, SPARK, -1);
 }
 
 fn draw_end_panel(victory: bool) {
     camera(0, 0);
     light(100);
-    draw_frame_box(16, 30, 128, 84, victory ? AMBER : FLAME, victory ? TIDE : EMBER, SPARK);
+    draw_frame_box(12, 22, 136, 100, victory ? AMBER : FLAME, victory ? TIDE : EMBER, SPARK);
 
     textscale(2);
     if (victory) {
-        center_text("SANCTUM", 38, GLOW, CINDER);
+        center_text("SANCTUM", 29, GLOW, CINDER);
         textscale(1);
-        center_text("MOSSKEEP RESTORED!", 54, FROST, -1);
+        center_text("THE WATCH REKINDLES!", 46, FROST, -1);
+        draw_victory_rank_banner(maps_count_relics(), maps_count_steles(), 56);
     } else {
-        center_text("FALLEN", 38, FLAME, CINDER);
+        center_text("FALLEN", 29, FLAME, CINDER);
         textscale(1);
-        center_text("THE KEEP CLAIMS YOU", 54, MIST, -1);
+        center_text("THE KEEP CLAIMS YOU", 46, MIST, -1);
+        center_text("RISE AGAIN, BRAM", 56, AMBER, -1);
     }
 
-    center_label_num("SCORE  ", g_score, 67, SPARK);
+    center_label_num("SCORE  ", g_score, 68, SPARK);
     let rel: i64 = maps_count_relics();
+    let st: i64 = maps_count_steles();
     color(TIDE);
-    cursor(54, 76);
-    text("RELICS ");
-    num(rel);
-    text("/");
-    num(TOTAL_RELICS);
-    center_label_num("BEST   ", g_best, 85, g_new_best ? GLOW : FOG);
+    cursor(32, 78);
+    text("SHARDS "); num(rel); text("/"); num(TOTAL_RELICS);
+    text("  LORE "); num(st); text("/6");
+    center_label_num("BEST   ", g_best, 89, g_new_best ? GLOW : FOG);
 
     if (g_mode_t > 30) {
         if ((g_mode_t / 20) % 2 == 0) {
-            center_text("PRESS A TO PLAY AGAIN", 99, FROST, -1);
+            center_text("PRESS A TO PLAY AGAIN", 105, FROST, -1);
         }
         if (btnp(BTN_A) || btnp(START)) {
-            start_new_game();
+            enter_play_from_intro();
         }
     }
 }
@@ -3074,7 +5155,7 @@ fn boot() -> i64 {
     load_sprites();
     configure_tilemap_defs();
     g_best = load(0);
-    maps_load(0);
+    g_cleared = load(2);
     lightmap_bake_all();
     lightmap_sync();
     tm_set_view_y_off(0);
@@ -3104,10 +5185,18 @@ fn tick() {
         return;
     }
 
+    if (g_mode == M_INTRO) {
+        draw_prologue(g_mode_t);
+        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 260) {
+            enter_play_from_intro();
+        }
+        return;
+    }
+
     if (g_mode == M_PLAY) {
-        if (btnp(START)) {
+        if (btnp(START) && g_stele_open < 0) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
             voice(1, 6);
             tone(740, 520, 50);
         }
@@ -3127,32 +5216,30 @@ fn tick() {
         sparks_update();
     }
 
-    // Render active tilemap + entities with atmospheric torchlight & lantern pools
-    backlight(LIT_AMBIENT);
+    backlight(g_lit_amb);
     lightmap_sync();
     let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     tm_set_view_y_off(HUD_H);
-    light(LIT_AMBIENT);
+    light(g_lit_amb);
     cls(VOID);
-    tm_cam_apply(sx, sy);
-    tm_draw_visible(VIEW_W, VIEW_H);
-    entities_draw();
-    if (g_debug) { light(100); draw_debug_overlay(); }
+    if (g_trans_t != 9) {
+        tm_cam_apply(sx, sy);
+        tm_draw_visible(VIEW_W, VIEW_H);
+        entities_draw();
+        if (g_debug) { light(100); draw_debug_overlay(); }
+    }
     light(100);
     draw_transition_curtain();
     draw_hud();
 
     if (g_mode == M_PLAY) {
+        draw_boss_hud();
         draw_toast();
-        if (g_paused) {
-            camera(0, 0);
-            light(100);
-            draw_frame_box(42, 54, 76, 36, FOG, TIDE, AMBER);
-            textscale(2);
-            center_text("PAUSED", 62, FROST, VOID);
-            textscale(1);
-            center_text("START RESUME", 78, MIST, -1);
+        if (g_stele_open >= 0) {
+            draw_stele_modal(g_stele_open, g_mode_t);
+        } else if (g_paused) {
+            draw_pause_panel();
         }
     } else if (g_mode == M_VICTORY) {
         draw_end_panel(true);

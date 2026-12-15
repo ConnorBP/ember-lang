@@ -1,18 +1,20 @@
 // ============================================================================
-// audio.ember - Procedural SFX and original music cues for MOSSKEEP
+// audio.ember - Procedural SFX and multi-section dynamic music for MOSSKEEP
 // ============================================================================
 
 global g_sfx_seq: i64 = -1;
 global g_sfx_t: i64 = 0;
 
 // Note frequency tables (Hz), -1 terminates a jingle:
-//   0: key pickup    6: relic chime    10: gate open    15: victory fanfare
-const MK_SEQ: i64[23] = [
-    587, 740, 880, 1175, -1,
-    0,
+//   0: key pickup    6: relic chime    10: gate open    15: victory
+//   22: upgrade fanfare   29: Warden Vael roar
+const MK_SEQ: i64[34] = [
+    587, 740, 880, 1175, -1, 0,
     784, 1046, 1318, -1,
     196, 247, 294, 392, -1,
-    523, 659, 784, 1046, 1318, 1568, -1, 0
+    523, 659, 784, 1046, 1318, 1568, -1,
+    440, 587, 740, 880, 1175, 1480, -1,
+    220, 196, 165, 131, -1
 ];
 
 fn sfx_play_seq(start: i64) {
@@ -32,62 +34,30 @@ fn sfx_tick() {
     g_sfx_t = 4;
 }
 
-fn sfx_step() {
-    voice(4, 2);
-    tone(140, 90, 18);
-}
-
-fn sfx_dash() {
-    voice(2, 7);
-    tone(320, 740, 85);
-}
-
-fn sfx_stun() {
-    voice(1, 8);
-    tone(920, 460, 110);
-}
-
-fn sfx_flare() {
-    voice(0, 5);
-    tone(660, 880, 70);
-}
-
-fn sfx_switch() {
-    voice(0, 8);
-    tone(220, 440, 90);
-    sfx_play_seq(10);
-}
-
-fn sfx_door_unlock() {
-    voice(0, 9);
-    tone(330, 660, 110);
-    music_duck(260);
-}
-
-fn sfx_locked_bump() {
-    voice(0, 6);
-    tone(140, 110, 60);
-}
-
-fn sfx_portal() {
-    voice(1, 8);
-    tone(392, 784, 140);
-    music_duck(200);
-}
-
-fn sfx_key() {
-    sfx_play_seq(0);
-}
-
-fn sfx_relic() {
-    sfx_play_seq(6);
-}
-
-fn sfx_hurt() {
-    voice(4, 11);
-    tone(210, 65, 160);
-    music_duck(260);
-}
+fn sfx_step() { voice(4, 2); tone(140, 90, 18); }
+fn sfx_dash() { voice(2, 7); tone(320, 740, 85); }
+fn sfx_stun() { voice(1, 8); tone(920, 460, 110); }
+fn sfx_flare() { voice(0, 5); tone(660, 880, 70); }
+fn sfx_push() { voice(4, 5); tone(120, 85, 55); }
+fn sfx_plate() { voice(1, 8); tone(392, 587, 85); }
+fn sfx_brazier() { voice(2, 8); tone(294, 784, 110); }
+fn sfx_crack() { voice(4, 10); tone(180, 55, 140); }
+fn sfx_bolt() { voice(1, 6); tone(740, 370, 60); }
+fn sfx_shield_clink() { voice(1, 7); tone(1180, 880, 50); }
+fn sfx_enemy_die() { voice(4, 8); tone(340, 110, 120); }
+fn sfx_stele() { voice(0, 7); tone(440, 660, 85); }
+fn sfx_heal() { voice(0, 8); tone(523, 1046, 130); music_duck(200); }
+fn sfx_switch() { voice(0, 8); tone(220, 440, 90); sfx_play_seq(10); }
+fn sfx_door_unlock() { voice(0, 9); tone(330, 660, 110); music_duck(260); }
+fn sfx_locked_bump() { voice(0, 6); tone(140, 110, 60); }
+fn sfx_portal() { voice(1, 8); tone(392, 784, 140); music_duck(200); }
+fn sfx_key() { sfx_play_seq(0); }
+fn sfx_relic() { sfx_play_seq(6); }
+fn sfx_upgrade() { sfx_play_seq(22); }
+fn sfx_boss_roar() { sfx_play_seq(29); }
+fn sfx_boss_hit() { voice(4, 11); tone(280, 95, 150); music_duck(220); }
+fn sfx_boss_die() { voice(4, 12); tone(420, 55, 380); music_duck(500); }
+fn sfx_hurt() { voice(4, 11); tone(210, 65, 160); music_duck(260); }
 
 fn sfx_victory() {
     music_stop();
@@ -117,7 +87,7 @@ vary bass every 8 for 4 mode drift seed 3127
 // @tune title end
 
 // @tune explore begin  gen=1 mood=wistful seed=2 rolls=0.0.0.0.0
-// Atmospheric 8-bar dungeon exploration theme (D dorian, 112 bpm, pulse lead) with motif/fill/drift variation.
+// Dynamic 4-section dungeon theme (main, depths, boss, sanctum) controlled by chamber & boss state.
 fn tune_explore() {
     music(r"""tune explore tps 8 key D mode dorian lead pulse 6
 lead   0...2.4.7.--6.4.|3...4.3.1.--0.1.|2...4.6.4.--2.4.|4.....6.4...----|7...6.7.9.--7.6.|5...7.5.3.--4.5.|6...8.6.4.3.1.--|4.3.2.1.4...----
@@ -129,6 +99,76 @@ vary lead every 8 for 4 mode motif seed 4201
 vary bass every 8 for 4 mode drift seed 4211
 vary drums every 6 for 2 mode fill seed 4229
 vary arp every 8 for 4 mode ornament seed 4241
+section depths tps 7 key D mode phrygian lead pulse 6
+lead   4...3.2.0.--2.3.|5...4.2.1.--0.--|7...5.4.2.--4.5.|6...4.3.2...----
+bass   r...r...f...o.--|r...r...t...f.--|r...f...o...t.--|r...o...f...r.--
+arp    3.......3.......|3.......2.......|4.......3.......|3.......2.......
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0156
+vary lead every 4 for 2 mode motif seed 4301
+vary drums every 4 for 1 mode fill seed 4319
+section boss tps 6 key D mode phrygian lead saw 7
+lead   0.2.4.7.9.7.4.2.|3.5.7.9.a.9.7.5.|7.9.a.c.a.9.7.4.|6.4.2.0.4...6.2.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0165
+vary lead every 4 for 2 mode scramble seed 4409
+vary drums every 4 for 2 mode fill seed 4421
+section sanctum tps 10 key D mode lydian lead triangle 6
+lead   0.....2.4...6.--|7.....6.4...----|2.....4.6...8.--|7.....4.2...0.--
+bass   r.......f.......|r.......o.......|r.......t.......|r.......f.......
+arp    --------3.......|--------4.......|--------3.......|--------2.......
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4.....4.
+chords 0425
+vary lead every 4 for 2 mode ornament seed 4507
     """);
 }
 // @tune explore end
+
+fn music_sync_state(room: i64, boss_state: i64, boss_hp: i64) {
+    if (room == 0) {
+        music_section("main", 1);
+        music_transpose(0, -1);
+        music_tempo(0);
+        music_lane(3, 12);
+    } else if (room == 1) {
+        music_section("main", 1);
+        music_transpose(-2, 5);
+        music_tempo(9);
+        music_lane(3, 10);
+    } else if (room == 2) {
+        music_section("depths", 1);
+        music_transpose(0, -1);
+        music_tempo(7);
+        music_lane(3, 15);
+    } else if (room == 3) {
+        music_section("depths", 1);
+        music_transpose(3, 1);
+        music_tempo(8);
+        music_lane(3, 11);
+    } else if (room == 4) {
+        music_section("depths", 1);
+        music_transpose(-1, 5);
+        music_tempo(6);
+        music_lane(3, 15);
+    } else if (boss_state == 3) {
+        music_section("sanctum", 1);
+        music_transpose(0, 0);
+        music_tempo(10);
+        music_lane(3, 0);
+    } else {
+        music_section("boss", 1);
+        music_lane(3, 15);
+        if (boss_hp <= 3) {
+            music_transpose(4, 5);
+            music_tempo(5);
+        } else if (boss_hp <= 6) {
+            music_transpose(2, -1);
+            music_tempo(6);
+        } else {
+            music_transpose(0, -1);
+            music_tempo(6);
+        }
+    }
+}
