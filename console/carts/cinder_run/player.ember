@@ -35,9 +35,17 @@ fn target_speed() -> i64 {
     return 490 + ramp + boost;
 }
 
+fn slow_scale_cr(t: i64) -> i64 {
+    if (t <= 0) { return 16; }
+    if (t > 60) { return 9; }
+    return 16 - (t * 7) / 60;
+}
+
 fn trigger_game_over(why: i64) {
     if (g_mode == M_OVER) { return; }
     g_mode = M_OVER;
+    g_slow_t = 0;
+    g_slow_tps = 0;
     g_over_why = why;
     g_t = 0;
     g_shake = 12;
@@ -218,6 +226,8 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
     if (g_invuln_t > 0)  { g_invuln_t -= 1; }
     if (g_boost_t > 0)   { g_boost_t -= 1; }
     if (g_magnet_t > 0)  { g_magnet_t -= 1; }
+    if (g_slow_t > 0)    { g_slow_t -= 1; }
+    if (g_mode == M_PLAY) { sync_slow_audio(); }
     if (g_turn_bank > 0) { g_turn_bank -= 1; }
     if (g_flash_t > 0)   { g_flash_t -= 1; }
     if (g_pop_t > 0)     { g_pop_t -= 1; }
@@ -382,6 +392,13 @@ fn check_collisions() {
                 sfx_relic();
                 show_popup(3, 0);
                 burst_parts(80 + g_px / (FP * 2), 104, 10, TIDE, GLOW);
+            } else if (k == PK_SLOW) {
+                g_slow_t = SLOW_DUR;
+                g_score += 125;
+                sfx_relic();
+                show_popup(7, 0);
+                burst_parts(80 + g_px / (FP * 2), 104, 12, FROST, TIDE);
+                sync_slow_audio();
             }
         }
     }

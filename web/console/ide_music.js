@@ -42,13 +42,16 @@
     var codeUndoAt = -1, codeRedoAt = -1;              // editor version right after the last insert, or after undoing it
     var tool = 'note';
     var mutes = [false, false, false, false];
+    var locks = [false, false, false, false, false];
+    var activeSection = 'main';
+    var SEC_POOL = ['storm', 'bridge', 'alt', 'climax', 'verse', 'chorus', 'intro', 'outro', 'sec2', 'sec3', 'sec4'];
     var cursor = { step: 0, row: 0 };
     var blocks = [], elsewhere = [];   // the tunes of the file in the editor, then those of the other files
     var openedFrom = null, nameTouched = false, lastCart = null, seenVersion = null;
     var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, cartAtStart = null, playStep = -1;
     var cw = 14, rh = 12, dpr = 1, drawnStep = -2;
     var ctl = {};                  // controls by name
-    var laneIn = [], laneMsg = [], laneBtn = [], muteBox = [];
+    var laneIn = [], laneMsg = [], laneBtn = [], muteBox = [], lockBox = [];
 
     // ---- small helpers ----------------------------------------------------------------------------------------
     function on(t, ty, fn, o) { t.addEventListener(ty, fn, o); listeners.push({ t: t, ty: ty, fn: fn, o: o }); }
@@ -101,13 +104,15 @@
     function isTextInput(t) {
       return !!t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && (t.type === 'text' || t.type === 'number')));
     }
+    function curView() { return M.getSectionTune(tune, activeSection); }
     // the player clamps tps to 2..30 (plan 2.1); the meter and the info line do the same, so a hand-edited
     // block with a huge tps cannot stall the page
-    function effTps() { var t = Math.floor(+tune.tps); return t >= 2 && t <= 30 ? t : (t > 30 ? 30 : 2); }
-    function bars() { return Math.max(1, Math.min(8, tune.chords.length)); }
+    function effTps() { var vt = curView(); var t = Math.floor(+vt.tps); return t >= 2 && t <= 30 ? t : (t > 30 ? 30 : 2); }
+    function bars() { return Math.max(1, Math.min(8, curView().chords.length)); }
     function noteName(d) {
-      if (!M.MODES[tune.mode]) return '?';
-      return M.KEYS[(tune.key + M.deg(tune.mode, d)) % 12] || '?';
+      var vt = curView();
+      if (!M.MODES[vt.mode]) return '?';
+      return M.KEYS[(vt.key + M.deg(vt.mode, d)) % 12] || '?';
     }
     function roman(mode, c) {
       if (!M.MODES[mode]) return ROMAN[c] || '?';
@@ -126,6 +131,8 @@
     function tuneText(t) {
       var s = [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv].join('|');
       if (t.vary && t.vary.length) s += '|' + JSON.stringify(t.vary);
+      if (t.sections && t.sections.length) s += '|' + JSON.stringify(t.sections);
+      if (t.order && t.order.length) s += '|' + JSON.stringify(t.order);
       return s;
     }
     function setResult(msg) { ctl.result.textContent = msg || ''; }
@@ -189,6 +196,19 @@
     ctl.result = h('p', 'mk-note mk-result'); ctl.result.setAttribute('role', 'status');
     notes.appendChild(ctl.sound); notes.appendChild(ctl.result);
 
+    var row2Dyn = h('div', 'mk-row mk-dyn');
+    root.appendChild(row2Dyn);
+    ctl.trDown = button(row2Dyn, 'Key -1');
+    ctl.trUp = button(row2Dyn, 'Key +1');
+    ctl.snap = button(row2Dyn, 'Snap scale');
+    ctl.retarget = button(row2Dyn, 'Retarget');
+    ctl.section = select(row2Dyn, 'Section', [['main', 'main']]);
+    ctl.addSec = button(row2Dyn, '+ Section');
+    ctl.delSec = button(row2Dyn, 'Del section');
+    ctl.order = h('input', 'mk-order'); ctl.order.type = 'text';
+    ctl.order.setAttribute('autocomplete', 'off'); ctl.order.setAttribute('spellcheck', 'false');
+    field(row2Dyn, 'Order', ctl.order);
+
     var row3 = h('div', 'mk-row mk-tools');
     root.appendChild(row3);
     var toolBox = h('div', 'mk-toolbox'); toolBox.setAttribute('role', 'radiogroup'); toolBox.setAttribute('aria-label', 'Roll tool');
@@ -235,6 +255,12 @@
           muteBox[lane] = mb;
           on(mb, 'change', function () { mutes[lane] = mb.checked; });
         }
+        var ll = h('label', 'mk-chk'), lb = h('input'); lb.type = 'checkbox'; lb.checked = locks[lane];
+        lb.setAttribute('aria-label', 'Lock ' + LANE_TITLES[lane]);
+        ll.appendChild(lb); ll.appendChild(h('span', '', 'Lock'));
+        r.appendChild(ll);
+        lockBox[lane] = lb;
+        on(lb, 'change', function () { locks[lane] = lb.checked; });
         var msg = h('p', 'mk-note mk-err mk-lane-msg');
         r.appendChild(msg);
         lanes.appendChild(r);
@@ -261,24 +287,39 @@
     function named() { var t = M.revoice(tune, {}); t.name = ctl.name.value; t.id = t.name; return t; }
 
     function setControlsFromTune(t) {
-      ensureOption(ctl.key, t.key, 'key ' + t.key + ' (invalid)');
-      ensureOption(ctl.mode, t.mode, 'mode ' + t.mode + ' (invalid)');
-      ensureOption(ctl.lw, t.lw, 'wave ' + t.lw + ' (invalid)');
-      ctl.key.value = String(t.key);
-      ctl.mode.value = String(t.mode);
+      var names = M.sectionNames ? M.sectionNames(t) : ['main'];
+      if (names.indexOf(activeSection) < 0) activeSection = 'main';
+      var vt = M.getSectionTune ? M.getSectionTune(t, activeSection) : t;
+      ensureOption(ctl.key, vt.key, 'key ' + vt.key + ' (invalid)');
+      ensureOption(ctl.mode, vt.mode, 'mode ' + vt.mode + ' (invalid)');
+      ensureOption(ctl.lw, vt.lw, 'wave ' + vt.lw + ' (invalid)');
+      ctl.key.value = String(vt.key);
+      ctl.mode.value = String(vt.mode);
       ctl.mood.value = t.mood;
-      ensureOption(ctl.tps, t.tps, M.bpm(t.tps) + ' bpm (' + t.tps + ' ticks)');
-      ctl.tps.value = String(t.tps);
-      var nb = t.chords.length;
+      ensureOption(ctl.tps, vt.tps, M.bpm(vt.tps) + ' bpm (' + vt.tps + ' ticks)');
+      ctl.tps.value = String(vt.tps);
+      var nb = vt.chords.length;
       ensureOption(ctl.bars, nb, String(nb));
       ctl.bars.value = String(nb);
       ctl.seed.value = String(t.seed);
       ctl.seed.setAttribute('aria-invalid', 'false');
-      ctl.drums.checked = /[1-7]/.test(t.drums);
-      ctl.arp.checked = /[234]/.test(t.arp);
-      ctl.lw.value = String(t.lw);
-      ctl.lv.value = String(t.lv);
-      ctl.lvOut.textContent = String(t.lv);
+      ctl.drums.checked = /[1-7]/.test(vt.drums);
+      ctl.arp.checked = /[234]/.test(vt.arp);
+      ctl.lw.value = String(vt.lw);
+      ctl.lv.value = String(vt.lv);
+      ctl.lvOut.textContent = String(vt.lv);
+      refreshDynControls(t);
+    }
+    function refreshDynControls(t) {
+      var names = M.sectionNames ? M.sectionNames(t) : ['main'];
+      if (names.indexOf(activeSection) < 0) activeSection = 'main';
+      clear(ctl.section);
+      for (var k = 0; k < names.length; k++) addOption(ctl.section, names[k], names[k]);
+      ctl.section.value = activeSection;
+      ctl.delSec.disabled = (activeSection === 'main');
+      ctl.addSec.disabled = !!(t.sections && t.sections.length >= 4);
+      ctl.order.value = M.formatOrder ? M.formatOrder(t) : '';
+      ctl.order.setAttribute('aria-invalid', 'false');
     }
     function readParams(extra) {
       var seed = +ctl.seed.value;
@@ -297,9 +338,25 @@
       undo.push(t);
       refreshAll(skipLane === undefined ? -1 : skipLane);
     }
+    function commitSec(nextSec, skipLane) {
+      var full = M.setSectionTune ? M.setSectionTune(tune, activeSection, nextSec) : nextSec;
+      setTune(full, skipLane);
+    }
     function generate(extra) {
       var p = readParams(extra);
       if (p.bars !== 1 && p.bars !== 2 && p.bars !== 4 && p.bars !== 8) { setResult('Generate needs 1, 2, 4 or 8 bars.'); return; }
+      var anyLock = locks[0] || locks[1] || locks[2] || locks[3] || locks[4];
+      var vt = curView();
+      if (anyLock && M.canReroll(vt) && p.bars === vt.chords.length && !(extra && extra.ignoreLocks)) {
+        var lock = { lead: locks[0], bass: locks[1], arp: locks[2], drums: locks[3], chords: locks[4] };
+        var nextSec = M.retargetTune(vt, Object.assign({}, p, { lock: lock }));
+        var full = M.setSectionTune(tune, activeSection, nextSec);
+        full.mood = p.mood; full.seed = p.seed;
+        setTune(full);
+        setControlsFromTune(tune);
+        return;
+      }
+      activeSection = 'main';
       setTune(M.generate(p));
       setControlsFromTune(tune);
     }
@@ -307,25 +364,28 @@
 
     // ---- refresh the pieces -----------------------------------------------------------------------------------
     function refreshLanes(skip) {
-      var errs = tuneErrors(), pm = [];
+      var errs = tuneErrors(), pm = [], vt = curView();
       for (var q = 0; q < errs.length; q++) if (typeof errs[q].lane === 'string') pm.push(errs[q].msg);
       ctl.paramMsg.textContent = pm.join('. ');
       for (var l = 0; l < 5; l++) {
-        if (l !== skip) laneIn[l].value = l === 3 ? tune.drums.replace(/0/g, '.') : tune[['lead', 'bass', 'arp', 'drums', 'chords'][l]];
+        if (l !== skip) laneIn[l].value = l === 3 ? vt.drums.replace(/0/g, '.') : vt[['lead', 'bass', 'arp', 'drums', 'chords'][l]];
         var e = null;
-        for (var k = 0; k < errs.length; k++) if (errs[k].lane === l) { e = errs[k]; break; }
+        if (activeSection === 'main') {
+          for (var k = 0; k < errs.length; k++) if (errs[k].lane === l) { e = errs[k]; break; }
+        }
         showLaneError(l, e);
-        laneBtn[l].disabled = !M.canReroll(tune);
+        laneBtn[l].disabled = !M.canReroll(vt);
       }
+      refreshDynControls(tune);
     }
     function showLaneError(l, e) {
       laneIn[l].setAttribute('aria-invalid', e ? 'true' : 'false');
       laneMsg[l].textContent = e ? e.msg : '';
     }
     function refreshChords() {
-      var nb = bars(), key = nb + ':' + tune.mode, b;
+      var vt = curView(), nb = bars(), key = activeSection + ':' + nb + ':' + vt.mode, b;
       if (key === chordKey) {                            // same shape: only set the values, so a focused select keeps focus
-        for (b = 0; b < nb; b++) { var cv = tune.chords.charCodeAt(b) - 48; chordSels[b].value = String(cv >= 0 && cv <= 6 ? cv : 0); }
+        for (b = 0; b < nb; b++) { var cv = vt.chords.charCodeAt(b) - 48; chordSels[b].value = String(cv >= 0 && cv <= 6 ? cv : 0); }
         return;
       }
       chordKey = key; chordSels = [];
@@ -333,8 +393,8 @@
       clear(ctl.chords);
       for (b = 0; b < nb; b++) {
         (function (bar) {
-          var s = h('select'), c = tune.chords.charCodeAt(bar) - 48;
-          for (var d = 0; d < 7; d++) addOption(s, d, roman(tune.mode, d));
+          var s = h('select'), c = vt.chords.charCodeAt(bar) - 48;
+          for (var d = 0; d < 7; d++) addOption(s, d, roman(vt.mode, d));
           s.value = String(c >= 0 && c <= 6 ? c : 0);
           s.setAttribute('aria-label', 'Chord of bar ' + (bar + 1));
           var lab = h('label', 'mk-f mk-chord');
@@ -342,19 +402,20 @@
           lab.appendChild(s);
           ctl.chords.appendChild(lab);
           chordSels.push(s);
-          onList(chordL, s, 'change', function () { setTune(M.setChord(tune, bar, +s.value)); });
+          onList(chordL, s, 'change', function () { commitSec(M.setChord(curView(), bar, +s.value)); });
         })(b);
       }
     }
     function updateMeter() {
-      var nb = bars(), et = effTps(), ticks = nb * 16 * et;
-      var sim = et === tune.tps ? tune : Object.assign({}, tune, { tps: et });
+      var vt = curView(), nb = bars(), et = effTps(), ticks = nb * 16 * et;
+      var sim = et === vt.tps ? vt : Object.assign({}, vt, { tps: et });
       var v = M.voices(M.simulate(sim, ticks)).max;
       var warn = v > VOICE_LIMIT;
       ctl.meter.textContent = 'Voices: ' + v + ' of ' + VOICE_LIMIT + (warn ? ' (too many)' : '');
       ctl.meter.className = 'mk-meter' + (warn ? ' mk-meter-warn' : '');
-      var varyTag = (tune.vary && tune.vary.length) ? ', vary ' + tune.vary.length : '';
-      ctl.info.textContent = M.bpm(et) + ' bpm, loop ' + (ticks / 60).toFixed(1) + ' s' + varyTag;
+      var varyTag = (vt.vary && vt.vary.length) ? ', vary ' + vt.vary.length : '';
+      var secTag = (tune.sections && tune.sections.length) ? ', ' + (tune.sections.length + 1) + ' sec' : '';
+      ctl.info.textContent = M.bpm(et) + ' bpm, loop ' + (ticks / 60).toFixed(1) + ' s' + varyTag + secTag;
       ctl.fit.disabled = !warn;
     }
     function tuneElsewhere(name) {
@@ -454,7 +515,7 @@
         stop();
         var undoAt = codeUndoAt, redoAt = codeRedoAt;     // Open changes neither the code nor its tune text: the code-undo window stays
         undo = M.makeUndo(UNDO_LIMIT);                 // the tool's undo history starts again with the opened tune
-        openedFrom = name; nameTouched = true;
+        openedFrom = name; nameTouched = true; activeSection = 'main';
         ctl.name.value = name;
         ctl.name.setAttribute('aria-invalid', 'false'); ctl.nameMsg.textContent = '';
         ctl.preset.value = '';
@@ -479,31 +540,33 @@
       customPreset();
       var ch = {};
       ch[which] = +ctl[which].value;
-      setTune(M.revoice(tune, ch));
+      commitSec(M.revoice(curView(), ch));
     }
     function onLaneText(lane) {
-      var cand = M.setRow(tune, lane, laneIn[lane].value);
-      var ce = M.validate(cand), mine = null, k;
-      for (k = 0; k < ce.length; k++) if (ce[k].lane === lane) { mine = ce[k]; break; }
+      var cand = M.setRow(curView(), lane, laneIn[lane].value);
+      var full = M.setSectionTune ? M.setSectionTune(tune, activeSection, cand) : cand;
+      var ce = M.validate(full), mine = null, k;
+      if (activeSection === 'main') for (k = 0; k < ce.length; k++) if (ce[k].lane === lane) { mine = ce[k]; break; }
       var curBad = tuneErrors().length > 0;
-      if (!ce.length || (curBad && !mine)) {
-        setTune(cand, lane);
+      if (!ce.length || (curBad && !mine && activeSection === 'main')) {
+        setTune(full, lane);
         return;
       }
       showLaneError(lane, mine || ce[0]);
     }
     function onReroll(lane) {
-      if (!M.canReroll(tune)) { setResult('Re-roll works on tunes of 1, 2, 4 or 8 bars.'); return; }
-      setTune(M.reroll(tune, lane));
+      var vt = curView();
+      if (!M.canReroll(vt)) { setResult('Re-roll works on tunes of 1, 2, 4 or 8 bars.'); return; }
+      commitSec(M.reroll(vt, lane));
     }
     function rowInfo(r) {
       if (r < LEAD_ROWS) return { name: 'lead', deg: LEAD_ROWS - 1 - r };
       return { name: ROW_NAMES[r - LEAD_ROWS], deg: 0 };
     }
     function rollEdit(step, r, tl) {
-      var info = rowInfo(r);
-      var t = M.editCell(tune, { row: info.name, step: step, deg: info.deg }, tl);
-      if (tuneText(t) !== tuneText(tune)) setTune(t);
+      var info = rowInfo(r), vt = curView();
+      var nextSec = M.editCell(vt, { row: info.name, step: step, deg: info.deg }, tl);
+      if (tuneText(nextSec) !== tuneText(vt)) commitSec(nextSec);
     }
     function onUndo(redo) {
       if (typeof ext.version === 'number' && (redo ? codeRedoAt : codeUndoAt) === ext.version) {
@@ -546,12 +609,12 @@
       }
       return out;
     }
-    function leadCells() { return sustain(tune.lead, function (c) { var d = degOf(c); return d >= 0 ? d : null; }, bars() * 16); }
-    function bassCells() { return sustain(tune.bass, function (c) { return BASS_NAMES[c] ? c : null; }, bars() * 16); }
+    function leadCells() { return sustain(curView().lead, function (c) { var d = degOf(c); return d >= 0 ? d : null; }, bars() * 16); }
+    function bassCells() { return sustain(curView().bass, function (c) { return BASS_NAMES[c] ? c : null; }, bars() * 16); }
     function arpCells() {
-      var n = bars() * 16, out = [], ar = 0;
+      var vt = curView(), n = bars() * 16, out = [], ar = 0;
       for (var s = 0; s < n; s++) {
-        var ch = rowChar(tune.arp, s);
+        var ch = rowChar(vt.arp, s);
         if (ch === '-') ar = 0;
         var onset = ch >= '2' && ch <= '4';
         if (onset) ar = +ch;
@@ -559,11 +622,11 @@
       }
       return out;
     }
-    function drawBits(s) { var c = rowChar(tune.drums, s); return c >= '1' && c <= '7' ? +c : 0; }
+    function drawBits(s) { var c = rowChar(curView().drums, s); return c >= '1' && c <= '7' ? +c : 0; }
 
     function draw() {
       if (!visible || !cx || destroyed) return;
-      var nb = bars(), n = nb * 16, W = LBL_W + n * cw, H = HDR_H + ROLL_ROWS * rh;
+      var vt = curView(), nb = bars(), n = nb * 16, W = LBL_W + n * cw, H = HDR_H + ROLL_ROWS * rh;
       var cs = win.getComputedStyle ? win.getComputedStyle(canvas) : null;
       var TX = tok(cs, '--text', 'gray'), AC = tok(cs, '--accent', 'orangered'), BG = tok(cs, '--ed-bg', 'black');
       var MONO = tok(cs, '--mono', 'monospace');
@@ -589,7 +652,7 @@
       cx.globalAlpha = 1;
       cx.fillStyle = BG; cx.fillRect(0, 0, W, H);
       cx.font = '9px ' + MONO; cx.textBaseline = 'middle';
-      var mask = M.MODES[tune.mode] ? M.MODES[tune.mode].mask : 127, r, s;
+      var mask = M.MODES[vt.mode] ? M.MODES[vt.mode].mask : 127, r, s;
       // row backgrounds, labels
       for (r = 0; r < ROLL_ROWS; r++) {
         var y = HDR_H + r * rh;
@@ -615,8 +678,8 @@
       // chord numerals
       cx.globalAlpha = 1; cx.fillStyle = TX; cx.font = '10px ' + MONO;
       for (var b = 0; b < nb; b++) {
-        var c = tune.chords.charCodeAt(b) - 48;
-        cx.fillText(c >= 0 && c <= 6 ? roman(tune.mode, c) : '?', LBL_W + b * 16 * cw + 3, HDR_H / 2);
+        var c = vt.chords.charCodeAt(b) - 48;
+        cx.fillText(c >= 0 && c <= 6 ? roman(vt.mode, c) : '?', LBL_W + b * 16 * cw + 3, HDR_H / 2);
       }
       cx.font = '9px ' + MONO;
       // notes
@@ -731,8 +794,9 @@
         out.push(e[0], e[1], e[2], e[3], e[4]);
       }
       if (out.length) host.audio.play(new Int32Array(out));
+      var playingSec = (P.dyn && P.dyn.curSec > 0 && tune.sections && tune.sections[P.dyn.curSec - 1]) ? tune.sections[P.dyn.curSec - 1].name : 'main';
       var n = bars() * 16;
-      playStep = (P.state.s + n - 1) % n;
+      playStep = playingSec === activeSection ? (P.state.s + n - 1) % n : -1;
     }
     function loop(now) {
       raf = 0;
@@ -823,9 +887,75 @@
       } else fallback();
     }
     function doFit() {
-      var r = M.fitVoices(tune);
-      if (r.removed > 0) setTune(r.tune);
+      var vt = curView();
+      var r = M.fitVoices(vt);
+      if (r.removed > 0) commitSec(r.tune);
       setResult(r.ok ? (r.removed ? 'Fit voices removed ' + r.removed + (r.removed === 1 ? ' event.' : ' events.') : 'Already within ' + VOICE_LIMIT + ' voices.') : r.msg);
+    }
+    function transposeBy(delta) {
+      customPreset();
+      var nt = M.transposeTune(tune, delta);
+      setTune(nt);
+      setControlsFromTune(tune);
+      setResult('Transposed to key ' + M.KEYS[curView().key] + '.');
+    }
+    function doSnapScale() {
+      customPreset();
+      var secArg = activeSection === 'main' ? null : activeSection;
+      var nt = M.remapMode(tune, +ctl.mode.value, { snap: true, section: secArg });
+      setTune(nt);
+      setControlsFromTune(tune);
+      setResult('Snapped lead notes to ' + M.MODES[curView().mode].label + '.');
+    }
+    function doRetarget() {
+      customPreset();
+      var vt = curView();
+      if (!M.canReroll(vt)) { setResult('Retarget works on tunes of 1, 2, 4 or 8 bars.'); return; }
+      var lock = { lead: locks[0], bass: locks[1], arp: locks[2], drums: locks[3], chords: locks[4] };
+      if (!locks[0] && !locks[1] && !locks[2] && !locks[3] && !locks[4]) lock.lead = true;
+      var params = readParams({ lock: lock });
+      var nextSec = M.retargetTune(vt, params);
+      var full = M.setSectionTune(tune, activeSection, nextSec);
+      full.mood = params.mood; full.seed = params.seed;
+      setTune(full);
+      setControlsFromTune(tune);
+      var kept = [];
+      for (var l = 0; l < 5; l++) if (lock[M.LANES ? M.LANES[l] : ['lead', 'bass', 'arp', 'drums', 'chords'][l]]) kept.push(['lead', 'bass', 'arp', 'drums', 'chords'][l]);
+      setResult('Retargeted unlocked lanes (kept ' + kept.join(', ') + ').');
+    }
+    function doAddSection() {
+      if (tune.sections && tune.sections.length >= 4) { setResult('At most 4 alternate sections are supported.'); return; }
+      var used = {};
+      M.sectionNames(tune).forEach(function (nm) { used[nm] = true; });
+      var pick = null;
+      for (var i2 = 0; i2 < SEC_POOL.length; i2++) if (!used[SEC_POOL[i2]]) { pick = SEC_POOL[i2]; break; }
+      if (!pick) { setResult('No free section name left.'); return; }
+      var nt = M.addSection(tune, pick, { from: activeSection });
+      activeSection = pick;
+      setTune(nt);
+      setControlsFromTune(tune);
+      setResult('Added section ' + pick + '.');
+    }
+    function doDelSection() {
+      if (activeSection === 'main') return;
+      var rem = activeSection;
+      var nt = M.removeSection(tune, rem);
+      activeSection = 'main';
+      setTune(nt);
+      setControlsFromTune(tune);
+      setResult('Removed section ' + rem + '.');
+    }
+    function onOrderChange() {
+      var r = M.parseOrderSpec(ctl.order.value, tune);
+      if (r.error) {
+        ctl.order.setAttribute('aria-invalid', 'true');
+        setResult(r.error);
+        return;
+      }
+      var nt = M.revoice(tune, {});
+      if (r.order && r.order.length) nt.order = r.order; else delete nt.order;
+      setTune(nt);
+      setResult(r.order ? 'Updated section order.' : 'Cleared section order.');
     }
 
     // ---- wire the controls ------------------------------------------------------------------------------------
@@ -839,12 +969,24 @@
       ctl.tps.value = String(pr.tps); ctl.bars.value = String(pr.bars);
       ctl.drums.checked = pr.drums; ctl.arp.checked = pr.arp;
       ctl.lw.value = String(mood.wave); ctl.lv.value = String(mood.vol); ctl.lvOut.textContent = String(mood.vol);
-      generate();
+      generate({ ignoreLocks: true });
     });
     ['key', 'mode', 'tps', 'lw'].forEach(function (n) { on(ctl[n], 'change', function () { onRevoice(n); }); });
     on(ctl.lv, 'input', function () { ctl.lvOut.textContent = ctl.lv.value; });
     on(ctl.lv, 'change', function () { onRevoice('lv'); });
     ['mood', 'bars', 'drums', 'arp'].forEach(function (n) { on(ctl[n], 'change', function () { customPreset(); generate(); }); });
+    on(ctl.trDown, 'click', function () { transposeBy(-1); });
+    on(ctl.trUp, 'click', function () { transposeBy(1); });
+    on(ctl.snap, 'click', doSnapScale);
+    on(ctl.retarget, 'click', doRetarget);
+    on(ctl.section, 'change', function () {
+      activeSection = ctl.section.value || 'main';
+      setControlsFromTune(tune);
+      refreshAll(-1);
+    });
+    on(ctl.addSec, 'click', doAddSection);
+    on(ctl.delSec, 'click', doDelSection);
+    on(ctl.order, 'change', onOrderChange);
     on(ctl.seed, 'change', function () {
       var v = +ctl.seed.value, okv = ctl.seed.value !== '' && v >= 0 && v <= 999999 && Math.floor(v) === v;
       ctl.seed.setAttribute('aria-invalid', okv ? 'false' : 'true');

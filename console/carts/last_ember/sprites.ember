@@ -173,5 +173,50 @@ fn load_sprites() {
         4fffffff66..
         44ffffffff6.
     """, S_WAVE);
+    sprite(r"""
+        7fffff7
+        .f7e7f.
+        ..fdd..
+        ...d...
+        ..dcd..
+        .fcddf.
+        7fffff7
+    """, S_PU_SLOW);
+    sprite(r"""
+        .7fff7.
+        7f777f7
+        7f7e7f7
+        7ff7ff7
+        .7f7f7.
+        ..7f7..
+        ...7...
+    """, S_PU_SHIELD);
+    sprite(r"""
+        ..b.b..
+        .bdcdb.
+        adcecea
+        bdcecdb
+        .bdcdb.
+        ..aba..
+        ...a...
+    """, S_PU_SURGE);
+    sprite(r"""
+        7f...f7
+        aa...aa
+        aa...aa
+        ab...ba
+        .bc.cb.
+        ..ccc..
+        ..ddd..
+    """, S_PU_MAGNET);
+    sprite(r"""
+        ...e...
+        .b.d.b.
+        ..dcd..
+        edcecde
+        ..dcd..
+        .b.d.b.
+        ...e...
+    """, S_PU_PULSE);
 }
 

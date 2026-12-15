@@ -860,6 +860,8 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .mk-none { color: var(--muted); }
 .mk-copy { display: block; width: 100%; box-sizing: border-box; height: 7em; margin: 6px 0; font: 400 16px var(--mono); background: var(--ed-bg); color: var(--ed-text); }
 .mk-copy[hidden] { display: none; }
+.mk-dyn { align-items: flex-end; }
+.mk-order { width: 140px; min-width: 90px; font: 400 13px var(--mono); }
 @media (pointer: coarse) {
   .mk select, .mk input[type=text], .mk input[type=number], .mk-btn, .mk-chk { min-height: 44px; }
   .mk select, .mk input[type=text], .mk input[type=number] { font-size: 16px; }      /* no page zoom when focused on a phone */

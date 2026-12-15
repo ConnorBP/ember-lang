@@ -191,8 +191,28 @@ fn draw_debug() {
     rectb(PX + 1, top, 6, g_py / FP - top);
 }
 
+fn slow_scale(sl: i64) -> i64 {
+    if (sl <= 0) { return 16; }
+    if (sl > 60) { return 8; }
+    return 16 - (sl * 8) / 60;
+}
+
+fn eff_speed() -> i64 { return (g_speed * slow_scale(g_slow)) / 16; }
+
+fn pu_gap() -> i64 { return (PU_GAP_BASE + rnd(PU_GAP_RND)) * FP; }
+
 fn hurt() {
     if (g_inv > 0) { return; }
+    if (g_shield > 0) {
+        g_shield = 0;
+        g_inv = 48;
+        g_shake = 6;
+        burst(PX + 4, g_py / FP - 5, 10, FROST, 320);
+        voice(1, 9); tone(659, 1318, 120);
+        voice(4, 8); tone(900, 220, 140);
+        g_pu_pop = 50; g_pu_pop_kind = 6;
+        return;
+    }
     g_heat -= 1;
     g_shake = 8; g_hflash = 2;
     burst(PX + 4, g_py / FP - 4, 6, MIST, 320);
@@ -210,58 +230,71 @@ fn hurt() {
     g_inv = 48;               // short grace period: a pile-up cannot kill you twice
 }
 
-fn update_hazards() {
-    let top: i64 = g_py / FP - flame_h() + 2;
+fn update_hazards(spd: i64, haz_step: bool) {
+    let fh: i64 = flame_h();
+    let top: i64 = g_py / FP - fh + 2;
     let bot: i64 = g_py / FP;
     for (let mut i: i64 = 0; i < MAXH; i += 1) {
         let k: i64 = hz[i].kind;
         if (k != K_NONE) {
-            hz[i].x -= g_speed;
-            hz[i].t += 1;
-            if (k == K_DROP) {
-                hz[i].vy += 10;
-                hz[i].y += hz[i].vy + 160;
-                if (hz[i].y >= (GY - 7) * FP) {
-                    // splash: the drop becomes a little puddle
-                    burst(hz[i].x / FP + 2, GY - 1, 5, TIDE, 300);
-                    hz[i].kind = K_PUDDLE; hz[i].y = GY * FP; hz[i].w = 8;
-                    voice(4, 3); tone(900, 500, 40);
+            hz[i].x -= spd;
+            if (k == K_KINDLE && g_magnet > 0) {
+                let tx: i64 = (PX + 4) * FP;
+                let ty: i64 = g_py - (fh * FP) / 2;
+                let dx: i64 = tx - hz[i].x;
+                let dy: i64 = ty - hz[i].y;
+                if (dx > -76 * FP && dx < 20 * FP) {
+                    hz[i].x += dx / 6;
+                    hz[i].y += dy / 5;
                 }
-            } else if (k == K_FLAKE) {
-                hz[i].x -= 96;
-                let ph: i64 = hz[i].t % 64;
-                let bob: i64 = ph < 32 ? ph : 64 - ph;
-                hz[i].y += (bob - 16) * 3;
-            } else if (k == K_KINDLE) {
-                hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
-            } else if (k == K_HAIL) {
-                hz[i].x -= 64;
-                hz[i].vy += 36;
-                hz[i].y += hz[i].vy;
-                if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
-            } else if (k == K_WISP) {
-                hz[i].x -= WISP_EXTRA;
-                let ph: i64 = (hz[i].t + hz[i].w) % 40;
-                let wave: i64 = ph < 20 ? ph : 40 - ph;
-                hz[i].y += (wave - 10) * 64;
-            } else if (k == K_ICICLE) {
-                if (hz[i].t > hz[i].w) {
-                    hz[i].vy += ICICLE_GRAV;
-                    hz[i].y += hz[i].vy;
-                    if (hz[i].y >= (GY - 9) * FP) {
-                        burst(hz[i].x / FP + 2, GY - 1, 5, FROST, 260);
-                        hz[i].kind = K_NONE;
-                        voice(4, 3); tone(1400, 700, 45);
+            }
+            if (haz_step) {
+                hz[i].t += 1;
+                if (k == K_DROP) {
+                    hz[i].vy += 10;
+                    hz[i].y += hz[i].vy + 160;
+                    if (hz[i].y >= (GY - 7) * FP) {
+                        // splash: the drop becomes a little puddle
+                        burst(hz[i].x / FP + 2, GY - 1, 5, TIDE, 300);
+                        hz[i].kind = K_PUDDLE; hz[i].y = GY * FP; hz[i].w = 8;
+                        voice(4, 3); tone(900, 500, 40);
                     }
+                } else if (k == K_FLAKE) {
+                    hz[i].x -= 96;
+                    let ph: i64 = hz[i].t % 64;
+                    let bob: i64 = ph < 32 ? ph : 64 - ph;
+                    hz[i].y += (bob - 16) * 3;
+                } else if (k == K_KINDLE) {
+                    hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
+                } else if (k == K_HAIL) {
+                    hz[i].x -= 64;
+                    hz[i].vy += 36;
+                    hz[i].y += hz[i].vy;
+                    if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
+                } else if (k == K_WISP) {
+                    hz[i].x -= WISP_EXTRA;
+                    let ph: i64 = (hz[i].t + hz[i].w) % 40;
+                    let wave: i64 = ph < 20 ? ph : 40 - ph;
+                    hz[i].y += (wave - 10) * 64;
+                } else if (k == K_ICICLE) {
+                    if (hz[i].t > hz[i].w) {
+                        hz[i].vy += ICICLE_GRAV;
+                        hz[i].y += hz[i].vy;
+                        if (hz[i].y >= (GY - 9) * FP) {
+                            burst(hz[i].x / FP + 2, GY - 1, 5, FROST, 260);
+                            hz[i].kind = K_NONE;
+                            voice(4, 3); tone(1400, 700, 45);
+                        }
+                    }
+                } else if (k == K_WAVE) {
+                    hz[i].x -= WAVE_EXTRA;
                 }
-            } else if (k == K_WAVE) {
-                hz[i].x -= WAVE_EXTRA;
             }
             if (hz[i].kind == K_NONE || hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
             else if (g_mode == M_PLAY && haz_box_hit(i, PX + 1, top, PX + 7, bot)) {
                 if (hz[i].kind == K_KINDLE) {
                     hz[i].kind = K_NONE;
-                    g_pop_v = 25 * g_heat; g_pop = 45;
+                    g_pop_v = 25 * g_heat * (g_magnet > 0 ? 2 : 1); g_pop = 45;
                     g_score += g_pop_v;
                     if (g_heat < 3) { g_heat += 1; }
                     burst(PX + 4, top, 8, GLOW, 384);
@@ -272,6 +305,85 @@ fn update_hazards() {
             }
         }
     }
+}
+
+fn spawn_powerup() {
+    let mut k: i64 = 1 + rnd(5);
+    if (k == PU_SHIELD && g_shield > 0) {
+        k = 1 + rnd(5);
+    }
+    pu.kind = k;
+    pu.x = 164 * FP;
+    pu.y = (74 + rnd(26)) * FP;
+    pu.t = 0;
+}
+
+fn apply_powerup(k: i64) {
+    if (k == PU_SLOW) {
+        g_slow = SLOW_DUR; g_slow_acc = 0;
+        g_pu_pop = 54; g_pu_pop_kind = PU_SLOW;
+        burst(PX + 4, g_py / FP - 6, 10, FROST, 300);
+        play_seq(14);
+    } else if (k == PU_SHIELD) {
+        g_shield = 1;
+        g_pu_pop = 54; g_pu_pop_kind = PU_SHIELD;
+        burst(PX + 4, g_py / FP - 6, 10, TIDE, 300);
+        play_seq(14);
+    } else if (k == PU_SURGE) {
+        g_surge = SURGE_DUR;
+        if (!g_ground) { g_flared = false; g_flares_left = 2; }
+        g_pu_pop = 54; g_pu_pop_kind = PU_SURGE;
+        burst(PX + 4, g_py / FP - 6, 10, BLAZE, 320);
+        play_seq(14);
+    } else if (k == PU_MAGNET) {
+        g_magnet = MAGNET_DUR;
+        g_pu_pop = 54; g_pu_pop_kind = PU_MAGNET;
+        burst(PX + 4, g_py / FP - 6, 10, GLOW, 320);
+        play_seq(14);
+    } else if (k == PU_PULSE) {
+        let mut cleared: i64 = 0;
+        for (let mut i: i64 = 0; i < MAXH; i += 1) {
+            if (hz[i].kind != K_NONE && hz[i].kind != K_KINDLE) {
+                burst(hz[i].x / FP + 3, hz[i].y / FP + 3, 4, GLOW, 260);
+                hz[i].kind = K_NONE;
+                cleared += 1;
+            }
+        }
+        let bonus: i64 = (cleared > 0 ? cleared * 50 : 75) * g_heat * (g_magnet > 0 ? 2 : 1);
+        g_score += bonus; g_pop_v = bonus; g_pop = 45;
+        g_pulse_fx = 18; g_shake = 6;
+        g_pu_pop = 54; g_pu_pop_kind = PU_PULSE;
+        voice(2, 10); tone(880, 220, 180);
+        play_seq(14);
+    }
+}
+
+fn update_powerup(spd: i64) {
+    if (pu.kind == PU_NONE) { return; }
+    pu.x -= spd;
+    pu.t += 1;
+    pu.y += ((pu.t / 6) % 2 == 0) ? 20 : -20;
+    if (pu.x < -24 * FP) { pu.kind = PU_NONE; return; }
+    let x: i64 = pu.x / FP;
+    let y: i64 = pu.y / FP;
+    let top: i64 = g_py / FP - flame_h() + 2;
+    let bot: i64 = g_py / FP;
+    if (PX + 1 < x + 8 && PX + 7 > x - 1 && top < y + 8 && bot > y - 1) {
+        let k: i64 = pu.kind;
+        pu.kind = PU_NONE;
+        apply_powerup(k);
+    }
+}
+
+fn draw_powerup() {
+    if (pu.kind == PU_NONE) { return; }
+    let x: i64 = pu.x / FP;
+    let y: i64 = pu.y / FP;
+    let r: i64 = 5 + (pu.t / 6) % 2;
+    let c: i64 = pu.kind == PU_SLOW ? FROST : (pu.kind == PU_SHIELD ? TIDE : (pu.kind == PU_SURGE ? BLAZE : (pu.kind == PU_MAGNET ? GLOW : SPARK)));
+    color(c);
+    circb(x + 3, y + 3, r);
+    spr(S_PU_SLOW + pu.kind - 1, x, y, 0);
 }
 
 fn draw_hazards() {

@@ -20,12 +20,29 @@ struct Sprite {
 // sequencer's position. The whole struct is value-reset by device_reset.
 constexpr int kMaxTuneBars = 8;
 constexpr int kTuneRow = kMaxTuneBars * 17 - 1;   // 135
+constexpr int kMaxAltSections = 4;
+constexpr int kMaxTuneSections = 5;   // 0 ("main") + up to 4 named sections
+constexpr int kMaxTuneOrder = 16;
 struct VaryRule {
     uint8_t every = 0;      // 0 = inactive, 1..64 bars
     uint8_t for_bars = 0;   // 0 = perpetual variation every X bars; 1..64 = vary for Y bars then return
     uint8_t mode = 0;       // 0=scramble, 1=motif, 2=ornament, 3=fill, 4=drift
     uint8_t has_seed = 0;   // 1 if explicit seed was given
     uint16_t seed = 0;      // 0..9999 (resolved from FNV-1a(name) % 10000 when !has_seed)
+};
+struct TuneSection {
+    char name[16] = {};
+    int name_len = 0;
+    int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    uint8_t row[4][kTuneRow] = {};
+    int len[4] = {0, 0, 0, 0};
+    uint8_t chords[kMaxTuneBars] = {};
+    VaryRule vary[4];
+    bool has_vary = false;
+};
+struct OrderEntry {
+    uint8_t sec = 0;    // 0 = main, 1..4 = alt[sec - 1]
+    uint8_t bars = 0;   // 0 = section's own bars, 1..64 = override bars
 };
 struct Tune {
     char name[24];
@@ -36,6 +53,10 @@ struct Tune {
     uint8_t chords[kMaxTuneBars];
     VaryRule vary[4];           // optional per-lane variation rules (lead, bass, arp, drums)
     bool has_vary = false;
+    TuneSection alt[kMaxAltSections];
+    int alt_n = 0;
+    OrderEntry order[kMaxTuneOrder];
+    int order_n = 0;
 };
 struct Music {
     bool on = false, paused = false;
@@ -46,6 +67,22 @@ struct Music {
     int vary_b = -1;                      // bar-in-loop index (0..7) for which vary_buf was generated
     uint8_t vary_buf[4][16] = {};         // active 16-step variation buffer for the current bar
     bool vary_active[4] = {false, false, false, false};
+    int lane_vol[4] = {15, 15, 15, 15};   // per-lane gain 0..15 (15 = full)
+    int tps_ovr = 0;                      // 0 = section default; 2..30 = live tempo override
+    int key_shift = 0;                    // -24..+24 semitone transpose
+    int mode_ovr = -1;                    // -1 = section default; 0..7 = live mode remap
+    VaryRule vary_ovr[4];
+    bool vary_ovr_set[4] = {false, false, false, false};
+    int cur_sec = 0;                      // 0 = main, 1..alt_n = alt[cur_sec - 1]
+    int pending_sec = -1;                 // bar-quantized target section index (-1 = none)
+    bool manual_sec = false;              // true when music_section selected an explicit section
+    int order_idx = 0;
+    int sec_bars_done = 0;
+    bool has_queued = false;
+    Tune queued_tune;
+    bool cue_active = false, cue_pending = false, cue_had_main = false, cue_done = false;
+    Tune cue_tune;
+    int cue_s = 0, cue_k = 0, cue_ar = 0, cue_a0 = 0, cue_a1 = 0, cue_a2 = 0;
     uint32_t ring_h[4] = {0, 0, 0, 0};    // the bad-text ring: FNV-1a 32 and length of the last 4 rejected texts
     int32_t ring_len[4] = {0, 0, 0, 0};
     int ring_fill = 0;                    // filled entries, 0..4
@@ -113,7 +150,7 @@ void device_log_clear();
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
 extern const uint8_t kPaletteRGBA[64];
 
-// Registers the 55 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 62 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

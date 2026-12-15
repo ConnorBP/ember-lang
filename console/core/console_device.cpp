@@ -851,6 +851,13 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "cart_draw_icon", &n_cart_draw_icon, I, {I, I, I});   // 53
     reg(m, "cart_launch", &n_cart_launch, I, {I});               // 54
     reg(m, "cart_launch_name", &n_cart_launch_name, I, {U8S});   // 55
+    reg(m, "music_lane", &n_music_lane, V, {I, I});              // 56
+    reg(m, "music_tempo", &n_music_tempo, V, {I});               // 57
+    reg(m, "music_transpose", &n_music_transpose, V, {I, I});    // 58
+    reg(m, "music_vary", &n_music_vary, V, {I, I, I, I});        // 59
+    reg(m, "music_section", &n_music_section, I, {U8S, I});      // 60
+    reg(m, "music_queue", &n_music_queue, I, {U8S});             // 61
+    reg(m, "music_cue", &n_music_cue, I, {U8S, I});              // 62
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

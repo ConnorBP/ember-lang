@@ -138,6 +138,15 @@ fn draw_pickup(idx: i64) {
         color(VOID);  rect(sx - pr / 2, sy - pr, pr, pr);
         color(GLOW);  rect(sx - pr, sy - pr, pr / 2 + 1, 2);
         color(FLAME); rect(sx + pr / 2, sy - pr, pr / 2 + 1, 2);
+    } else if (k == PK_SLOW) {
+        let pr: i64 = clamp_i64(r + 1, 2, 7);
+        color(VOID);  rect(sx - pr - 1, sy - pr - 1, pr * 2 + 2, pr * 2 + 2);
+        color(TIDE);  rect(sx - pr, sy - pr, pr * 2, 2);
+        color(TIDE);  rect(sx - pr, sy + pr - 2, pr * 2, 2);
+        color(FROST); rectb(sx - pr, sy - pr, pr * 2, pr * 2);
+        color(GLOW);  rect(sx - 1, sy - pr + 2, 2, pr - 1);
+        color(AMBER); rect(sx - pr + 2, sy + 1, pr * 2 - 4, pr - 2);
+        if ((g_t / 4) % 2 == 0) { pset(sx - pr + 1, sy - pr + 1, SPARK); }
     }
 }
 
@@ -258,6 +267,12 @@ fn draw_runner() {
         let oy: i64 = (sin32(ang + 8) * 6) / 100;
         color(GLOW); rect(sx + ox - 1, sy - 12 + oy, 2, 2);
         color(TIDE); rect(sx - ox - 1, sy - 12 - oy, 2, 2);
+    }
+    if (g_slow_t > 0) {
+        let ang2: i64 = g_t * 3;
+        let tx: i64 = (sin32(ang2) * 10) / 100;
+        pset(sx + tx - 1, sy - 10, FROST);
+        pset(sx - tx + 1, sy - 15, TIDE);
     }
 }
 

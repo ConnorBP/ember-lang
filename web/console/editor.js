@@ -56,7 +56,14 @@
     ['music_pause', 'music_pause(on: i64)', 'freeze (1) or resume (0) the music'],
     ['music_volume', 'music_volume(v: i64)', 'music loudness 0..15; effects unchanged'],
     ['music_duck', 'music_duck(ms: i64)', 'rest the arpeggio and drums for ms'],
-    ['music_pos', 'music_pos() -> i64', 'the step played last, or -1']
+    ['music_pos', 'music_pos() -> i64', 'the step played last, or -1'],
+    ['music_lane', 'music_lane(lane: i64, vol: i64)', 'scale/mute lane 0..3 (-1 all) to vol 0..15 (-1 reset)'],
+    ['music_tempo', 'music_tempo(tps: i64)', 'live ticks per step 2..30 (0 restores tune default)'],
+    ['music_transpose', 'music_transpose(semi: i64, mode: i64)', 'shift pitch -24..24 semitones; remap mode 0..7 (-1 default)'],
+    ['music_vary', 'music_vary(lane: i64, every: i64, for_bars: i64, mode_seed: i64)', 'override vary for lane 0..3 (every 0 off, -1 reset; mode 0..4 or ((seed+1)<<3)|mode)'],
+    ['music_section', 'music_section(name: u8[], quantized: i64) -> i64', 'switch section ("main", named, or "" order); 1 quantized bar swap'],
+    ['music_queue', 'music_queue(tune: u8[]) -> i64', 'queue a tune text to start cleanly on next bar boundary'],
+    ['music_cue', 'music_cue(tune: u8[], quantized: i64) -> i64', 'play a one-shot stinger tune and resume main tune cleanly']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

@@ -29,6 +29,16 @@ fn load_sprites() {
         ab.ba
         .ccc.
     """, S_HUD_MAGNET);
+
+    // S_HUD_SLOW: 5x6 Chrono Hourglass slow-motion emblem
+    sprite(r"""
+        77777
+        .f7f.
+        ..c..
+        .fcf.
+        7ccc7
+        77777
+    """, S_HUD_SLOW);
 }
 
 fn digits(v: i64) -> i64 {
@@ -104,7 +114,7 @@ fn draw_hud() {
         color(TIDE);  rectb(bx, 14, 34, 8);
         spr(S_HUD_SHIELD, bx + 2, 15, 0);
         color(FROST); cursor(bx + 8, 16); text("SHIELD");
-        bx += 37;
+        bx += 36;
     }
     if (g_magnet_t > 0) {
         let bar_w: i64 = clamp_i64((g_magnet_t * 24) / 480, 1, 24);
@@ -112,7 +122,14 @@ fn draw_hud() {
         color(TIDE);  rect(bx + 8, 20, bar_w, 1);
         spr(S_HUD_MAGNET, bx + 2, 15, 0);
         color(GLOW);  cursor(bx + 8, 15); text("MAGNET");
-        bx += 37;
+        bx += 36;
+    }
+    if (g_slow_t > 0) {
+        let bar_w: i64 = clamp_i64((g_slow_t * 24) / SLOW_DUR, 1, 24);
+        color(VOID);  rect(bx, 14, 34, 9);
+        color(TIDE);  rect(bx + 8, 21, bar_w, 1);
+        spr(S_HUD_SLOW, bx + 2, 15, 0);
+        color(FROST); cursor(bx + 8, 15); text("SLOW");
     }
 
     // Combo multiplier badge on top right when chaining gems!
@@ -163,12 +180,17 @@ fn draw_hud() {
             center_text("SHIELD SAVED!", py, TIDE, VOID);
         } else if (g_pop_kind == 5) {
             center_text("STUMBLE! SENTINEL NEAR!", py, BLAZE, VOID);
+        } else if (g_pop_kind == 7) {
+            center_text("TIME RELIC!", py, FROST, VOID);
         }
     }
 
-    // Brief subtle hit/turn flash frame border.
+    // Brief subtle hit/turn flash frame border, or frost time-dilation rim.
     if (g_flash_t > 0) {
         color(g_flash_col);
+        rectb(0, 12, 160, 132);
+    } else if (g_slow_t > 0) {
+        color((g_slow_t > 45 || (g_slow_t / 4) % 2 == 0) ? TIDE : FROST);
         rectb(0, 12, 160, 132);
     }
 

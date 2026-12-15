@@ -136,6 +136,114 @@ function patch(src, from, to) {
   check(Math.max(...stormScores[GATED_HABIT]) < GATED_CAP, `${GATED_HABIT} does not reach ${GATED_CAP} on the storm cart: best ${Math.max(...stormScores[GATED_HABIT])}`);
   lap('cruise');
 
+  console.log('5. rare storm power-ups (Time Ember, Ash Shield, Flare Surge, Kindling Magnet, Solar Pulse)');
+  {
+    const mkCart = (puKind, withKindle, firstGapPx) => {
+      const gp = firstGapPx ?? 1;
+      let src = patch(newCart, '    g_score = 0; g_sacc = 0;', '    g_score = 60000; g_sacc = 0;');
+      src = patch(src, 'g_speed = SPEED_START; g_dist = 0;', 'g_speed = 900; g_dist = 0;');
+      src = patch(src, 'if (g_pu_next <= 0) { g_pu_next = PU_GAP_BASE * FP; }', `if (g_pu_next <= 0) { g_pu_next = ${gp} * FP; }`);
+      src = patch(src, 'let mut k: i64 = 1 + rnd(5);', `let mut k: i64 = ${puKind}; rnd(5);`);
+      src = patch(src, 'pu.y = (74 + rnd(26)) * FP;', 'pu.y = 112 * FP; rnd(26);');
+      src = patch(src, 'fn pu_gap() -> i64 { return (PU_GAP_BASE + rnd(PU_GAP_RND)) * FP; }', 'fn pu_gap() -> i64 { return 999999 * FP; }');
+      if (withKindle) {
+        src = patch(src, 'g_kindle_next = 600 * FP;', 'g_kindle_next = 120 * FP;');
+        src = patch(src, 'add_haz(K_KINDLE, 164, 80 + rnd(22), 5);', 'add_haz(K_KINDLE, 164, 84, 5); rnd(22);');
+      }
+      return src;
+    };
+    const drive = (src, ticks, actFn) => {
+      let s = R.begin(C, src, 1);
+      const r = R.newResult(1, 'pu');
+      s = R.play(C, s, (x) => (actFn ? actFn(x, r.ticks) : 0), { ext, maxTicks: ticks }, r, 1e12);
+      return { s, r };
+    };
+    // (a) Time Ember slow motion: activates 320, halves scroll (hz move slower), ramps smoothly back over last 60 frames
+    {
+      const src = mkCart(ext.PU_SLOW, false, 1);
+      const solver = B.makeSolver({ react: 0 });
+      let sawSlow = false, sawHalfRate = false, sawRamp = false;
+      let prevSlow = 0, prevHazX = null;
+      const { r } = drive(src, 420, (x) => {
+        if (x.pu && x.pu.slow === ext.SLOW_DUR) sawSlow = true;
+        if (x.pu && x.pu.slow > 60 && prevSlow > 60) {
+          const h = x.hz.find((z) => z.kind !== 0 && z.kind !== 5);
+          if (h && prevHazX !== null && prevHazX - h.x < Math.trunc(x.speed * 3 / 4)) sawHalfRate = true;
+          prevHazX = h ? h.x : null;
+        } else prevHazX = null;
+        if (x.pu && x.pu.slow > 0 && x.pu.slow < 55 && prevSlow > x.pu.slow) {
+          const sc = ext.slowScale(x.pu.slow);
+          if (sc > 8 && sc < 16) sawRamp = true;
+        }
+        prevSlow = (x.pu && x.pu.slow) || 0;
+        return (sawSlow || prevSlow > 0) ? solver.act(x, ext) : 0;
+      });
+      check(r.modelErrors === 0 && !r.died, `PU_SLOW modelErrors ${r.modelErrors} died=${r.died} ${JSON.stringify(r.firstError)}`);
+      check(sawSlow && sawHalfRate && sawRamp, `PU_SLOW sawSlow=${sawSlow} sawHalfRate=${sawHalfRate} sawRamp=${sawRamp}`);
+    }
+    // (b) Ash Shield absorbs 1 hit without losing heat
+    {
+      const src = mkCart(ext.PU_SHIELD, false, 1);
+      let gotShield = false, absorbed = false;
+      const { r } = drive(src, 350, (x) => {
+        if (x.pu && x.pu.shield === 1) gotShield = true;
+        if (gotShield && x.pu && x.pu.shield === 0 && x.inv === 48 && x.heat === 3) absorbed = true;
+        return 0;
+      });
+      check(r.modelErrors === 0, `PU_SHIELD modelErrors ${r.modelErrors} ${JSON.stringify(r.firstError)}`);
+      check(gotShield && absorbed, `PU_SHIELD gotShield=${gotShield} absorbed=${absorbed}`);
+    }
+    // (c) Flare Surge grants 2 mid-air flares on one jump
+    {
+      const src = patch(mkCart(ext.PU_SURGE, false, 1), '    if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }', '    if (g_next <= 0) { g_next = 4000 * FP; }');
+      let tStart = -1, twoFlaresOk = false;
+      let flareCount = 0;
+      const { r } = drive(src, 220, (x, tk) => {
+        if (x.pu && x.pu.surge > 0) {
+          if (tStart < 0) tStart = tk;
+          const dt = tk - tStart;
+          if (dt === 1) return 16;          // ground jump
+          if (dt === 3 || dt === 7) return 0; // release edge between presses
+          if (dt === 5) { flareCount++; return 16; }  // 1st mid-air flare
+          if (dt === 9) { flareCount++; if (!x.flared && x.pu.flaresLeft === 1) twoFlaresOk = true; return 16; } // 2nd mid-air flare!
+        }
+        return 0;
+      });
+      check(r.modelErrors === 0, `PU_SURGE modelErrors ${r.modelErrors} ${JSON.stringify(r.firstError)}`);
+      check(flareCount === 2 && twoFlaresOk, `PU_SURGE flareCount=${flareCount} twoFlaresOk=${twoFlaresOk}`);
+    }
+    // (d) Kindling Magnet pulls kindling & gives 2X score
+    {
+      const src = patch(mkCart(ext.PU_MAGNET, true, 1), '    if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }', '    if (g_next <= 0) { g_next = 4000 * FP; }');
+      let sawMag = false, jumpedDelta = 0;
+      const { s, r } = drive(src, 260, (x) => {
+        if (x.pu && x.pu.magnet > 0) sawMag = true;
+        if (x.pu && x.pu.magnet > 0) {
+          const kin = x.hz.find((z) => z.kind === 5);
+          if (kin && kin.x < 70 * 256 && kin.y > 84 * 256) jumpedDelta += 1;
+        }
+        return 0;
+      });
+      check(r.modelErrors === 0, `PU_MAGNET modelErrors ${r.modelErrors} ${JSON.stringify(r.firstError)}`);
+      check(sawMag && jumpedDelta > 0 && s.score > 60200, `PU_MAGNET sawMag=${sawMag} pulled=${jumpedDelta} score=${s.score}`);
+    }
+    // (e) Solar Pulse clears active hazards
+    {
+      const src = mkCart(ext.PU_PULSE, false, 60);
+      let prevHz = 0, clearedOnPulse = false, prevScore = 60000;
+      const { r } = drive(src, 200, (x) => {
+        const active = x.hz.filter((z) => z.kind !== 0 && z.kind !== 5).length;
+        if (prevHz > 0 && active === 0 && x.score - prevScore >= 150) clearedOnPulse = true;
+        prevHz = active;
+        prevScore = x.score;
+        return 0;
+      });
+      check(r.modelErrors === 0, `PU_PULSE modelErrors ${r.modelErrors} ${JSON.stringify(r.firstError)}`);
+      check(clearedOnPulse, `PU_PULSE cleared active hazards (${clearedOnPulse})`);
+    }
+    lap('powerups');
+  }
+
   if (failures.length) { console.log(`last_ember_storm_test: FAIL (${failures.length})`); process.exit(1); }
   console.log('last_ember_storm_test: PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

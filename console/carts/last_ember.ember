@@ -70,6 +70,24 @@ const S_HAIL: i64 = 13;
 const S_WISP: i64 = 14;
 const S_ICICLE: i64 = 15;
 const S_WAVE: i64 = 16;
+const S_PU_SLOW: i64 = 17;
+const S_PU_SHIELD: i64 = 18;
+const S_PU_SURGE: i64 = 19;
+const S_PU_MAGNET: i64 = 20;
+const S_PU_PULSE: i64 = 21;
+
+// storm power-ups (appear only in storm tiers >= 20,000 points)
+const PU_NONE: i64 = 0;
+const PU_SLOW: i64 = 1;       // Time Ember: temporary slow motion
+const PU_SHIELD: i64 = 2;     // Ash Shield: absorbs 1 hazard hit
+const PU_SURGE: i64 = 3;      // Flare Surge: 2 mid-air flares + extended hang
+const PU_MAGNET: i64 = 4;     // Kindling Magnet: pulls kindling + 2X score
+const PU_PULSE: i64 = 5;      // Solar Pulse: clears active hazards + bonus
+const SLOW_DUR: i64 = 320;
+const SURGE_DUR: i64 = 360;
+const MAGNET_DUR: i64 = 420;
+const PU_GAP_BASE: i64 = 2400;
+const PU_GAP_RND: i64 = 1400;
 
 // ---- tuning: change these while the game runs ----
 const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
@@ -117,6 +135,7 @@ const M_OVER: i64 = 2;
 
 struct Haz { kind: i64; x: i64; y: i64; vy: i64; w: i64; t: i64; }
 struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+struct Powerup { kind: i64; x: i64; y: i64; t: i64; }
 
 global g_mode: i64 = 0;
 global g_t: i64 = 0;          // frames in the current mode
@@ -152,10 +171,26 @@ global g_bolt_next: i64 = 700;
 global g_tier: i64 = 0;       // storm tier 0..4
 global g_banner: i64 = 0;     // tier name frames left
 
+// rare storm power-ups & dynamic storm audio state (all 0 while g_tier == 0)
+global pu: Powerup = Powerup { kind: 0, x: 0, y: 0, t: 0 };
+global g_pu_next: i64 = 0;
+global g_slow: i64 = 0;
+global g_slow_acc: i64 = 0;
+global g_slow_tps: i64 = 0;
+global g_storm_sec: i64 = 0;
+global g_storm_tr: i64 = 0;
+global g_shield: i64 = 0;
+global g_surge: i64 = 0;
+global g_flares_left: i64 = 0;
+global g_magnet: i64 = 0;
+global g_pulse_fx: i64 = 0;
+global g_pu_pop: i64 = 0;
+global g_pu_pop_kind: i64 = 0;
+
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
-// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8
-const SEQ: i64[14] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1];
+// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8, POWERUP at 14
+const SEQ: i64[19] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1, 659, 880, 1175, 1760, -1];
 
 global hz: Haz[8] = [
     Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
@@ -354,6 +389,51 @@ fn load_sprites() {
         4fffffff66..
         44ffffffff6.
     """, S_WAVE);
+    sprite(r"""
+        7fffff7
+        .f7e7f.
+        ..fdd..
+        ...d...
+        ..dcd..
+        .fcddf.
+        7fffff7
+    """, S_PU_SLOW);
+    sprite(r"""
+        .7fff7.
+        7f777f7
+        7f7e7f7
+        7ff7ff7
+        .7f7f7.
+        ..7f7..
+        ...7...
+    """, S_PU_SHIELD);
+    sprite(r"""
+        ..b.b..
+        .bdcdb.
+        adcecea
+        bdcecdb
+        .bdcdb.
+        ..aba..
+        ...a...
+    """, S_PU_SURGE);
+    sprite(r"""
+        7f...f7
+        aa...aa
+        aa...aa
+        ab...ba
+        .bc.cb.
+        ..ccc..
+        ..ddd..
+    """, S_PU_MAGNET);
+    sprite(r"""
+        ...e...
+        .b.d.b.
+        ..dcd..
+        edcecde
+        ..dcd..
+        .b.d.b.
+        ...e...
+    """, S_PU_PULSE);
 }
 
 // --- end import: sprites.ember ---
@@ -521,6 +601,19 @@ fn draw_world() {
             pset(((i * 29 + 160) - (g % 160) + 160) % 160, GY + 1 + (i % 2), (g_tier >= 3 && i % 2 == 0) ? FROST : MIST);
         }
     }
+    if (g_slow > 0) {
+        let sc: i64 = (g_slow > 40 || (g_slow / 4) % 2 == 0) ? TIDE : FROST;
+        color(sc);
+        rect(0, 12, 160, 1);
+        rect(0, GY - 1, 160, 1);
+        rect(0, 12, 1, GY - 12);
+        rect(159, 12, 1, GY - 12);
+    }
+    if (g_pulse_fx > 0) {
+        let r_p: i64 = 8 + (18 - g_pulse_fx) * 8;
+        color(g_pulse_fx > 12 ? SPARK : (g_pulse_fx > 6 ? GLOW : AMBER));
+        circb(PX + 4, g_py / FP - 6, r_p);
+    }
 }
 
 // ------------------------------------------------------------ player
@@ -542,6 +635,21 @@ fn draw_player() {
     if (g_fx > 0) {
         color(g_fx > 3 ? GLOW : AMBER);
         circb(PX + 4, g_py / FP - flame_h() / 2, 3 + (6 - g_fx) * 2);
+        if (g_surge > 0) {
+            color(SPARK);
+            circb(PX + 4, g_py / FP - flame_h() / 2, 5 + (6 - g_fx) * 2);
+        }
+    }
+    if (g_shield > 0) {
+        color((frame() / 4) % 2 == 0 ? TIDE : FROST);
+        circb(PX + 4, g_py / FP - flame_h() / 2, 7);
+    }
+    if (g_magnet > 0) {
+        let ph: i64 = (frame() / 3) % 4;
+        let ox: i64 = (ph == 0) ? 7 : ((ph == 2) ? -7 : 0);
+        let oy: i64 = (ph == 1) ? -5 : ((ph == 3) ? 5 : 0);
+        pset(PX + 4 + ox, g_py / FP - flame_h() / 2 + oy, GLOW);
+        pset(PX + 4 - ox, g_py / FP - flame_h() / 2 - oy, AMBER);
     }
     if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }   // hit flicker
     let fr: i64 = (frame() / 6) % 2;
@@ -566,22 +674,29 @@ fn update_player() {
     if (g_ground) {
         if (jump_pressed()) {
             g_vy = -JUMP_V; g_ground = false; g_flared = false;
+            g_flares_left = g_surge > 0 ? 2 : 0;
             voice(0, 7); tone(330, 660, 90);
         }
     } else {
         if (jump_pressed() && !g_flared) {
-            g_vy = -FLARE_V; g_flared = true; g_fx = 6;
+            g_vy = -FLARE_V; g_fx = 6;
+            if (g_surge > 0 && g_flares_left > 1) {
+                g_flares_left -= 1;
+            } else {
+                g_flared = true;
+                g_flares_left = 0;
+            }
             burst(PX + 4, g_py / FP - 2, 8, GLOW, 256);
             voice(2, 9); tone(520, 1040, 110);
         }
         let mut grav: i64 = 56;
-        if (g_vy < 0 && jump_held()) { grav = 33; }        // floaty while held
+        if (g_vy < 0 && jump_held()) { grav = g_surge > 0 ? 26 : 33; } // floaty while held
         if (g_vy < -358 && !jump_held()) { g_vy = -358; }  // released early: short hop
         if (btn(DOWN)) { grav = 120; }                      // drop fast
         g_vy += grav;
         g_py += g_vy;
         if (g_py >= GY * FP) {
-            g_py = GY * FP; g_vy = 0; g_ground = true;
+            g_py = GY * FP; g_vy = 0; g_ground = true; g_flares_left = 0;
             voice(4, 4); tone(180, 120, 30);
             g_land = 5;
             burst(PX + 4, GY - 1, 3, FOG, 128);
@@ -792,8 +907,28 @@ fn draw_debug() {
     rectb(PX + 1, top, 6, g_py / FP - top);
 }
 
+fn slow_scale(sl: i64) -> i64 {
+    if (sl <= 0) { return 16; }
+    if (sl > 60) { return 8; }
+    return 16 - (sl * 8) / 60;
+}
+
+fn eff_speed() -> i64 { return (g_speed * slow_scale(g_slow)) / 16; }
+
+fn pu_gap() -> i64 { return (PU_GAP_BASE + rnd(PU_GAP_RND)) * FP; }
+
 fn hurt() {
     if (g_inv > 0) { return; }
+    if (g_shield > 0) {
+        g_shield = 0;
+        g_inv = 48;
+        g_shake = 6;
+        burst(PX + 4, g_py / FP - 5, 10, FROST, 320);
+        voice(1, 9); tone(659, 1318, 120);
+        voice(4, 8); tone(900, 220, 140);
+        g_pu_pop = 50; g_pu_pop_kind = 6;
+        return;
+    }
     g_heat -= 1;
     g_shake = 8; g_hflash = 2;
     burst(PX + 4, g_py / FP - 4, 6, MIST, 320);
@@ -811,58 +946,71 @@ fn hurt() {
     g_inv = 48;               // short grace period: a pile-up cannot kill you twice
 }
 
-fn update_hazards() {
-    let top: i64 = g_py / FP - flame_h() + 2;
+fn update_hazards(spd: i64, haz_step: bool) {
+    let fh: i64 = flame_h();
+    let top: i64 = g_py / FP - fh + 2;
     let bot: i64 = g_py / FP;
     for (let mut i: i64 = 0; i < MAXH; i += 1) {
         let k: i64 = hz[i].kind;
         if (k != K_NONE) {
-            hz[i].x -= g_speed;
-            hz[i].t += 1;
-            if (k == K_DROP) {
-                hz[i].vy += 10;
-                hz[i].y += hz[i].vy + 160;
-                if (hz[i].y >= (GY - 7) * FP) {
-                    // splash: the drop becomes a little puddle
-                    burst(hz[i].x / FP + 2, GY - 1, 5, TIDE, 300);
-                    hz[i].kind = K_PUDDLE; hz[i].y = GY * FP; hz[i].w = 8;
-                    voice(4, 3); tone(900, 500, 40);
+            hz[i].x -= spd;
+            if (k == K_KINDLE && g_magnet > 0) {
+                let tx: i64 = (PX + 4) * FP;
+                let ty: i64 = g_py - (fh * FP) / 2;
+                let dx: i64 = tx - hz[i].x;
+                let dy: i64 = ty - hz[i].y;
+                if (dx > -76 * FP && dx < 20 * FP) {
+                    hz[i].x += dx / 6;
+                    hz[i].y += dy / 5;
                 }
-            } else if (k == K_FLAKE) {
-                hz[i].x -= 96;
-                let ph: i64 = hz[i].t % 64;
-                let bob: i64 = ph < 32 ? ph : 64 - ph;
-                hz[i].y += (bob - 16) * 3;
-            } else if (k == K_KINDLE) {
-                hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
-            } else if (k == K_HAIL) {
-                hz[i].x -= 64;
-                hz[i].vy += 36;
-                hz[i].y += hz[i].vy;
-                if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
-            } else if (k == K_WISP) {
-                hz[i].x -= WISP_EXTRA;
-                let ph: i64 = (hz[i].t + hz[i].w) % 40;
-                let wave: i64 = ph < 20 ? ph : 40 - ph;
-                hz[i].y += (wave - 10) * 64;
-            } else if (k == K_ICICLE) {
-                if (hz[i].t > hz[i].w) {
-                    hz[i].vy += ICICLE_GRAV;
-                    hz[i].y += hz[i].vy;
-                    if (hz[i].y >= (GY - 9) * FP) {
-                        burst(hz[i].x / FP + 2, GY - 1, 5, FROST, 260);
-                        hz[i].kind = K_NONE;
-                        voice(4, 3); tone(1400, 700, 45);
+            }
+            if (haz_step) {
+                hz[i].t += 1;
+                if (k == K_DROP) {
+                    hz[i].vy += 10;
+                    hz[i].y += hz[i].vy + 160;
+                    if (hz[i].y >= (GY - 7) * FP) {
+                        // splash: the drop becomes a little puddle
+                        burst(hz[i].x / FP + 2, GY - 1, 5, TIDE, 300);
+                        hz[i].kind = K_PUDDLE; hz[i].y = GY * FP; hz[i].w = 8;
+                        voice(4, 3); tone(900, 500, 40);
                     }
+                } else if (k == K_FLAKE) {
+                    hz[i].x -= 96;
+                    let ph: i64 = hz[i].t % 64;
+                    let bob: i64 = ph < 32 ? ph : 64 - ph;
+                    hz[i].y += (bob - 16) * 3;
+                } else if (k == K_KINDLE) {
+                    hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
+                } else if (k == K_HAIL) {
+                    hz[i].x -= 64;
+                    hz[i].vy += 36;
+                    hz[i].y += hz[i].vy;
+                    if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
+                } else if (k == K_WISP) {
+                    hz[i].x -= WISP_EXTRA;
+                    let ph: i64 = (hz[i].t + hz[i].w) % 40;
+                    let wave: i64 = ph < 20 ? ph : 40 - ph;
+                    hz[i].y += (wave - 10) * 64;
+                } else if (k == K_ICICLE) {
+                    if (hz[i].t > hz[i].w) {
+                        hz[i].vy += ICICLE_GRAV;
+                        hz[i].y += hz[i].vy;
+                        if (hz[i].y >= (GY - 9) * FP) {
+                            burst(hz[i].x / FP + 2, GY - 1, 5, FROST, 260);
+                            hz[i].kind = K_NONE;
+                            voice(4, 3); tone(1400, 700, 45);
+                        }
+                    }
+                } else if (k == K_WAVE) {
+                    hz[i].x -= WAVE_EXTRA;
                 }
-            } else if (k == K_WAVE) {
-                hz[i].x -= WAVE_EXTRA;
             }
             if (hz[i].kind == K_NONE || hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
             else if (g_mode == M_PLAY && haz_box_hit(i, PX + 1, top, PX + 7, bot)) {
                 if (hz[i].kind == K_KINDLE) {
                     hz[i].kind = K_NONE;
-                    g_pop_v = 25 * g_heat; g_pop = 45;
+                    g_pop_v = 25 * g_heat * (g_magnet > 0 ? 2 : 1); g_pop = 45;
                     g_score += g_pop_v;
                     if (g_heat < 3) { g_heat += 1; }
                     burst(PX + 4, top, 8, GLOW, 384);
@@ -873,6 +1021,85 @@ fn update_hazards() {
             }
         }
     }
+}
+
+fn spawn_powerup() {
+    let mut k: i64 = 1 + rnd(5);
+    if (k == PU_SHIELD && g_shield > 0) {
+        k = 1 + rnd(5);
+    }
+    pu.kind = k;
+    pu.x = 164 * FP;
+    pu.y = (74 + rnd(26)) * FP;
+    pu.t = 0;
+}
+
+fn apply_powerup(k: i64) {
+    if (k == PU_SLOW) {
+        g_slow = SLOW_DUR; g_slow_acc = 0;
+        g_pu_pop = 54; g_pu_pop_kind = PU_SLOW;
+        burst(PX + 4, g_py / FP - 6, 10, FROST, 300);
+        play_seq(14);
+    } else if (k == PU_SHIELD) {
+        g_shield = 1;
+        g_pu_pop = 54; g_pu_pop_kind = PU_SHIELD;
+        burst(PX + 4, g_py / FP - 6, 10, TIDE, 300);
+        play_seq(14);
+    } else if (k == PU_SURGE) {
+        g_surge = SURGE_DUR;
+        if (!g_ground) { g_flared = false; g_flares_left = 2; }
+        g_pu_pop = 54; g_pu_pop_kind = PU_SURGE;
+        burst(PX + 4, g_py / FP - 6, 10, BLAZE, 320);
+        play_seq(14);
+    } else if (k == PU_MAGNET) {
+        g_magnet = MAGNET_DUR;
+        g_pu_pop = 54; g_pu_pop_kind = PU_MAGNET;
+        burst(PX + 4, g_py / FP - 6, 10, GLOW, 320);
+        play_seq(14);
+    } else if (k == PU_PULSE) {
+        let mut cleared: i64 = 0;
+        for (let mut i: i64 = 0; i < MAXH; i += 1) {
+            if (hz[i].kind != K_NONE && hz[i].kind != K_KINDLE) {
+                burst(hz[i].x / FP + 3, hz[i].y / FP + 3, 4, GLOW, 260);
+                hz[i].kind = K_NONE;
+                cleared += 1;
+            }
+        }
+        let bonus: i64 = (cleared > 0 ? cleared * 50 : 75) * g_heat * (g_magnet > 0 ? 2 : 1);
+        g_score += bonus; g_pop_v = bonus; g_pop = 45;
+        g_pulse_fx = 18; g_shake = 6;
+        g_pu_pop = 54; g_pu_pop_kind = PU_PULSE;
+        voice(2, 10); tone(880, 220, 180);
+        play_seq(14);
+    }
+}
+
+fn update_powerup(spd: i64) {
+    if (pu.kind == PU_NONE) { return; }
+    pu.x -= spd;
+    pu.t += 1;
+    pu.y += ((pu.t / 6) % 2 == 0) ? 20 : -20;
+    if (pu.x < -24 * FP) { pu.kind = PU_NONE; return; }
+    let x: i64 = pu.x / FP;
+    let y: i64 = pu.y / FP;
+    let top: i64 = g_py / FP - flame_h() + 2;
+    let bot: i64 = g_py / FP;
+    if (PX + 1 < x + 8 && PX + 7 > x - 1 && top < y + 8 && bot > y - 1) {
+        let k: i64 = pu.kind;
+        pu.kind = PU_NONE;
+        apply_powerup(k);
+    }
+}
+
+fn draw_powerup() {
+    if (pu.kind == PU_NONE) { return; }
+    let x: i64 = pu.x / FP;
+    let y: i64 = pu.y / FP;
+    let r: i64 = 5 + (pu.t / 6) % 2;
+    let c: i64 = pu.kind == PU_SLOW ? FROST : (pu.kind == PU_SHIELD ? TIDE : (pu.kind == PU_SURGE ? BLAZE : (pu.kind == PU_MAGNET ? GLOW : SPARK)));
+    color(c);
+    circb(x + 3, y + 3, r);
+    spr(S_PU_SLOW + pu.kind - 1, x, y, 0);
 }
 
 fn draw_hazards() {
@@ -949,6 +1176,43 @@ fn draw_hud() {
         rect(2 + i * 5, 11, 3, 4);
         if (i < g_heat) { pset(3 + i * 5, 10, GLOW); }
     }
+    if (g_shield > 0) {
+        color(TIDE); rect(19, 11, 3, 4);
+        color(FROST); pset(20, 10, FROST); pset(20, 12, SPARK);
+    }
+    let mut bar_y: i64 = 17;
+    if (g_slow > 0) {
+        let bw: i64 = (g_slow * 24) / SLOW_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(FROST); cursor(3, bar_y + 1); text("SL");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(TIDE); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+        bar_y += 7;
+    }
+    if (g_surge > 0) {
+        let bw: i64 = (g_surge * 24) / SURGE_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(BLAZE); cursor(3, bar_y + 1); text("FL");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(AMBER); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+        bar_y += 7;
+    }
+    if (g_magnet > 0) {
+        let bw: i64 = (g_magnet * 24) / MAGNET_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(GLOW); cursor(3, bar_y + 1); text("2X");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(GLOW); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+    }
+    if (g_mode == M_PLAY && g_pu_pop > 0) {
+        let py: i64 = 18 - (54 - g_pu_pop) / 8;
+        if (g_pu_pop_kind == PU_SLOW) { center_text("TIME EMBER!", py, FROST, VOID); }
+        else if (g_pu_pop_kind == PU_SHIELD) { center_text("ASH SHIELD!", py, TIDE, VOID); }
+        else if (g_pu_pop_kind == PU_SURGE) { center_text("FLARE SURGE!", py, BLAZE, VOID); }
+        else if (g_pu_pop_kind == PU_MAGNET) { center_text("2X MAGNET!", py, GLOW, VOID); }
+        else if (g_pu_pop_kind == PU_PULSE) { center_text("SOLAR PULSE!", py, SPARK, VOID); }
+        else if (g_pu_pop_kind == 6) { center_text("SHIELD SAVED!", py, FROST, VOID); }
+    }
     if (g_tier > 0) {
         let tc: i64 = g_tier == 1 ? FOG : (g_tier == 2 ? MIST : (g_tier == 3 ? TIDE : FROST));
         if (g_tier == 1) { center_text("GALE", 3, tc, VOID); }
@@ -988,34 +1252,92 @@ fn reset_run() {
     g_speed = SPEED_START; g_dist = 0; g_next = 140 * FP; g_kindle_next = 600 * FP;
     g_score = 0; g_sacc = 0; g_newbest = false; g_shake = 0;
     g_tier = 0; g_banner = 0;
+    pu.kind = PU_NONE; pu.x = 0; pu.y = 0; pu.t = 0;
+    g_pu_next = 0; g_slow = 0; g_slow_acc = 0; g_slow_tps = 0;
+    g_storm_sec = 0; g_storm_tr = 0; g_shield = 0; g_surge = 0;
+    g_flares_left = 0; g_magnet = 0; g_pulse_fx = 0;
+    g_pu_pop = 0; g_pu_pop_kind = 0;
+}
+
+fn sync_storm_audio() {
+    if (g_mode != M_PLAY || g_tier <= 0) { return; }
+    let want_sec: i64 = (g_tier >= 3) ? 1 : 0;
+    if (want_sec != g_storm_sec) {
+        g_storm_sec = want_sec;
+        if (want_sec == 1) { music_section("tempest", 1); }
+        else { music_section("main", 1); }
+    }
+    let want_tr: i64 = (g_tier == 2) ? 1 : ((g_tier >= 4) ? 2 : 0);
+    if (want_tr != g_storm_tr) {
+        g_storm_tr = want_tr;
+        music_transpose(want_tr, -1);
+    }
+    let base_tps: i64 = (g_storm_sec == 1) ? 5 : 6;
+    let want_tps: i64 = (g_slow > 0) ? ((base_tps * 16) / slow_scale(g_slow)) : 0;
+    if (want_tps != g_slow_tps) {
+        g_slow_tps = want_tps;
+        music_tempo(want_tps);
+    }
 }
 
 fn update_play() {
-    g_dist += g_speed;
-    g_hills += g_speed / 4;
+    let spd0: i64 = eff_speed();
+    g_dist += spd0;
+    g_hills += spd0 / 4;
     let tier: i64 = storm_tier();
-    if (tier != g_tier) { g_tier = tier; if (tier > 0) { storm_rises(); music_scene(); } }
+    if (tier != g_tier) {
+        g_tier = tier;
+        if (tier > 0) {
+            storm_rises();
+            if (g_pu_next <= 0) { g_pu_next = PU_GAP_BASE * FP; }
+            music_scene();
+        }
+    }
     if (g_banner > 0) { g_banner -= 1; }
     let cap: i64 = speed_cap();
     if (g_t % RAMP_EVERY == 0 && g_speed < cap) { g_speed += 1; }
     if (g_speed > cap) { g_speed = cap; }     // lowering the cap takes effect at once
     if (g_pop > 0) { g_pop -= 1; }
-    g_sacc += g_speed;
+    let sc: i64 = slow_scale(g_slow);
+    let spd: i64 = (g_speed * sc) / 16;
+    let mut haz_step: bool = true;
+    if (sc < 16) {
+        g_slow_acc += sc;
+        if (g_slow_acc >= 16) { g_slow_acc -= 16; haz_step = true; }
+        else { haz_step = false; }
+    } else {
+        g_slow_acc = 0;
+    }
+    g_sacc += spd;
     while (g_sacc >= 4 * FP) {
         g_sacc -= 4 * FP;
         let before: i64 = g_score / 500;
-        g_score += g_heat;
+        g_score += g_heat * (g_magnet > 0 ? 2 : 1);
         if (g_score / 500 != before) { voice(1, 6); tone(1568, 1568, 40); }
     }
-    g_next -= g_speed;
+    g_next -= spd;
     if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }
-    g_kindle_next -= g_speed;
+    g_kindle_next -= spd;
     if (g_kindle_next <= 0) {
         add_haz(K_KINDLE, 164, 80 + rnd(22), 5);
         g_kindle_next = kindle_gap();
     }
+    if (g_tier > 0 && pu.kind == PU_NONE) {
+        g_pu_next -= spd;
+        if (g_pu_next <= 0) {
+            spawn_powerup();
+            g_pu_next = pu_gap();
+        }
+    }
     update_player();
-    update_hazards();
+    update_hazards(spd, haz_step);
+    if (g_slow > 0) { g_slow -= 1; }
+    if (g_surge > 0) { g_surge -= 1; }
+    if (g_magnet > 0) { g_magnet -= 1; }
+    if (g_pulse_fx > 0) { g_pulse_fx -= 1; }
+    if (g_pu_pop > 0) { g_pu_pop -= 1; }
+    if (g_tier > 0 || pu.kind != PU_NONE) { update_powerup(spd); }
+    if (g_tier > 0) { sync_storm_audio(); }
 }
 
 // @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
@@ -1063,6 +1385,10 @@ vary lead every 4 for 2 mode motif seed 3307
 vary bass every 4 for 2 mode drift seed 3313
 vary arp every 4 for 2 mode drift seed 3319
 vary drums every 5 for 1 mode fill seed 3329
+section tempest tps 5 key E mode phrygian lead saw 6
+lead   7.9.b..9c.b.9.7.|8.a.c..aa.8.5.4.|9.b.a..8b.9.7.4.|8.a.c..a8.5.4.2.
+arp    4...............|4...............|3...............|3...............
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.1.2.6.1.2.624.
     """);
 }
 // @tune storm end
@@ -1071,7 +1397,13 @@ vary drums every 5 for 1 mode fill seed 3329
 fn music_scene() {
     if (g_mode == M_TITLE) { tune_title(); }
     else if (g_mode == M_PLAY) {
-        if (g_tier > 0) { tune_storm(); } else { tune_play(); }
+        if (g_tier > 0) {
+            tune_storm();
+            g_storm_sec = 0; g_storm_tr = 0; g_slow_tps = 0;
+            sync_storm_audio();
+        } else {
+            tune_play();
+        }
     }
     else { music_stop(); }
 }
@@ -1158,6 +1490,7 @@ fn tick() {
     draw_world();
     if (g_mode == M_PLAY && g_banner > 0 && (g_banner > 40 || (g_banner / 5) % 2 == 0)) { draw_banner(); }   // under the hazards
     draw_hazards();
+    draw_powerup();
     if (g_mode == M_PLAY) { draw_player(); } else { spr(S_COAL, PX, GY - 6, 0); }
     draw_parts();
     if (g_mode == M_PLAY && g_pop > 0) {

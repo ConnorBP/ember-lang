@@ -63,22 +63,36 @@ function makeNaive(opt = {}) {
 function project(s, H, cfg, ext) {
   const hz = s.hz.map((h) => ({ ...h }));
   let speed = s.speed, t = s.t;
+  let slow = (s.pu && s.pu.slow) || 0;
+  let slowAcc = (s.pu && s.pu.slowAcc) || 0;
   const frames = [];
   let lastNeeded = 0, lastKindle = 0;
   for (let f = 1; f <= H; f++) {
+    const sc = (ext && ext.slowScale) ? ext.slowScale(slow) : 16;
     speed = Mo.nextSpeed(speed, t, cfg.cap, cfg.rampEvery, ext, s.score + Math.floor((f - 1) * s.heat * speed / 1024));
+    const spd = Mo.div(speed * sc, 16);
+    let hazStep = true;
+    if (sc < 16) {
+      slowAcc += sc;
+      if (slowAcc >= 16) { slowAcc -= 16; hazStep = true; }
+      else hazStep = false;
+    } else {
+      slowAcc = 0;
+    }
     t += 1;
     const dmg = [], kin = [];
     for (let i = 0; i < hz.length; i++) {
       const h = hz[i];
       if (h.kind === K_NONE) continue;
-      if (!Mo.stepHaz(h, speed, ext)) continue;
+      const alive = (ext && ext.stepHazEx) ? ext.stepHazEx(h, spd, hazStep, 0, s.py, Mo.flameH(s.heat)) : Mo.stepHaz(h, spd, ext);
+      if (!alive) continue;
       const b = Mo.hazBox(h, ext);
       if (b[2] > PX0 - 1 && b[0] < PX1 + 1) {
         if (h.kind === K_KINDLE) kin.push({ i, b }); else dmg.push(b);
       }
       if (b[2] > PX0 - 1) { if (h.kind === K_KINDLE) lastKindle = f; else lastNeeded = f; }
     }
+    if (slow > 0) slow -= 1;
     frames.push({ dmg, kin });
   }
   return { frames, lastNeeded, lastKindle };
@@ -87,24 +101,27 @@ function project(s, H, cfg, ext) {
 // Depth-first over per-frame inputs, memoised on a bucketed state (pixel height, vy/32, flags, invulnerable
 // frames, heat, hits): a bucket that failed at a frame is not tried again. Every plan returned is an exact
 // trajectory; the buckets only prune near-duplicates, so the search can miss a needle-thin escape.
-function dfsPlan(s, prevHeld, frames, H, wantKindle, allowHits, budget) {
+function dfsPlan(s, prevHeld, frames, H, wantKindle, allowHits, budget, ext) {
   const dead = [];
   for (let f = 0; f <= H + 1; f++) dead.push(new Set());
   const seq = new Array(H);
   let nodes = 0, out = false;
   let kinMask = 0;
+  const surge0 = (s.pu && s.pu.surge) || 0;
+  const flares0 = (s.pu && s.pu.flaresLeft) || 0;
   function dfs(f, py, vy, fl, inv, heat, hits, got) {
     if (f > H) return !wantKindle || got;
     if (++nodes > budget) { out = true; return false; }
-    const key = (((((Mo.div(py, FP) * 256 + ((vy >> 5) + 128)) * 8 + fl) * 64 + Math.min(inv, 63)) * 4 + heat) * 4 + hits) * 2 + (got ? 1 : 0);
+    const key = (((((Mo.div(py, FP) * 256 + ((vy >> 5) + 128)) * 32 + fl) * 64 + Math.min(inv, 63)) * 4 + heat) * 4 + hits) * 2 + (got ? 1 : 0);
     if (dead[f].has(key)) return false;
-    const ground = (fl & 1) !== 0, prevH = (fl & 4) !== 0;
+    const ground = (fl & 1) !== 0, prevH = (fl & 4) !== 0, flaresL = (fl >> 3) & 3;
+    const surgeNow = f <= surge0;
     const order = ground ? (wantKindle ? ORD_GROUND_K : ORD_GROUND) : (prevH ? ORD_AIR_HELD : ORD_AIR);
     const fr = frames[f - 1];
     for (const ai of order) {
       const held = ai === 1 || ai === 3, down = ai >= 2;
-      const q = { py, vy, ground, flared: (fl & 2) !== 0, prevHeld: prevH, inv };
-      Mo.stepPlayer(q, held, down);
+      const q = { py, vy, ground, flared: (fl & 2) !== 0, prevHeld: prevH, inv, surge: surgeNow, flaresLeft: flaresL };
+      if (ext && ext.stepPlayerEx) ext.stepPlayerEx(q, held, down); else Mo.stepPlayer(q, held, down);
       let h2 = heat, hl = hits, g2 = got, ok = true;
       const top = Mo.div(q.py, FP) - Mo.flameH(heat) + 2, bot = Mo.div(q.py, FP);
       let took = 0;
@@ -119,7 +136,7 @@ function dfsPlan(s, prevHeld, frames, H, wantKindle, allowHits, budget) {
       }
       if (!ok) continue;
       const ph = q.ground || !q.flared ? q.prevHeld : false;
-      const nfl = (q.ground ? 1 : 0) | (q.flared ? 2 : 0) | (ph ? 4 : 0);
+      const nfl = (q.ground ? 1 : 0) | (q.flared ? 2 : 0) | (ph ? 4 : 0) | ((q.flaresLeft & 3) << 3);
       seq[f - 1] = (held ? A : 0) | (down ? DOWN : 0);
       kinMask |= took;
       if (dfs(f + 1, q.py, q.vy, nfl, q.inv, h2, hl, g2)) return true;
@@ -129,7 +146,7 @@ function dfsPlan(s, prevHeld, frames, H, wantKindle, allowHits, budget) {
     dead[f].add(key);
     return false;
   }
-  const fl0 = (s.ground ? 1 : 0) | (s.flared ? 2 : 0) | (prevHeld ? 4 : 0);
+  const fl0 = (s.ground ? 1 : 0) | (s.flared ? 2 : 0) | (prevHeld ? 4 : 0) | ((flares0 & 3) << 3);
   const ok = dfs(1, s.py, s.vy, fl0, s.inv, s.heat, 0, false);
   return { seq: ok ? seq : null, nodes, out };
 }
@@ -154,16 +171,17 @@ function makeSolver(cfg = {}) {
   const stats = { replans: 0, plannedHits: 0, nodes: 0, maxNodes: 0, noPlan: 0, budgetOuts: 0 };
 
   function search(s, prevHeld, ext) {
-    const proj = project(s, C.horizon, C, ext);
+    const H_cap = (s.pu && s.pu.slow > 0) ? Math.max(C.horizon, 160) : C.horizon;
+    const proj = project(s, H_cap, C, ext);
     const run = (wantKindle, allowHits, budget) => {
-      const H = Math.min(C.horizon, Math.max(proj.lastNeeded, wantKindle ? proj.lastKindle : 0) + 2);
-      const r = dfsPlan(s, prevHeld, proj.frames, H, wantKindle, allowHits, budget);
+      const H = Math.min(H_cap, Math.max(proj.lastNeeded, wantKindle ? proj.lastKindle : 0) + 2);
+      const r = dfsPlan(s, prevHeld, proj.frames, H, wantKindle, allowHits, budget, ext);
       stats.nodes += r.nodes; stats.maxNodes = Math.max(stats.maxNodes, r.nodes);
       if (r.out) stats.budgetOuts += 1;
       return r.seq;
     };
     let p = null;
-    if (proj.lastKindle > 0) p = run(true, 0, C.kindleBudget);
+    if (proj.lastKindle > 0 && (s.heat < 3 || s.score < 20000) && !(s.pu && s.pu.magnet > 0)) p = run(true, 0, C.kindleBudget);
     if (!p) p = run(false, 0, C.budget);
     for (let k = 1; k <= 2 && !p; k++) { p = run(false, k, C.budget); if (p) stats.plannedHits += 1; }
     return p;
@@ -174,11 +192,13 @@ function makeSolver(cfg = {}) {
     if (plan.length === 0) return false;
     const proj = project(s, plan.length, C, ext);
     if (proj.lastNeeded >= plan.length) return false;
-    const q = { py: s.py, vy: s.vy, ground: s.ground, flared: s.flared, prevHeld, inv: s.inv };
+    const surge0 = (s.pu && s.pu.surge) || 0;
+    const q = { py: s.py, vy: s.vy, ground: s.ground, flared: s.flared, prevHeld, inv: s.inv, surge: surge0 > 0, flaresLeft: (s.pu && s.pu.flaresLeft) || 0 };
     const heat = s.heat;
     for (let f = 1; f <= plan.length; f++) {
+      q.surge = f <= surge0;
       const m = plan[f - 1];
-      Mo.stepPlayer(q, (m & A) !== 0, (m & DOWN) !== 0);
+      if (ext && ext.stepPlayerEx) ext.stepPlayerEx(q, (m & A) !== 0, (m & DOWN) !== 0); else Mo.stepPlayer(q, (m & A) !== 0, (m & DOWN) !== 0);
       const top = Mo.div(q.py, FP) - Mo.flameH(heat) + 2, bot = Mo.div(q.py, FP);
       for (const b of proj.frames[f - 1].dmg) if (q.inv === 0 && Mo.hits(b, PX0, top, PX1, bot)) return false;
     }
@@ -191,8 +211,10 @@ function makeSolver(cfg = {}) {
     name: 'solver',
     stats,
     act(s0, ext) {
-      const s = { ...s0, hz: s0.hz.map((h) => (onScreen(h, s0.speed, C.react, ext) ? h : { ...h, kind: K_NONE })) };
-      const ids = s.hz.map((h) => h.kind).join(',');
+      const spdEff = (s0.pu && ext && ext.slowScale) ? Mo.div(s0.speed * ext.slowScale(s0.pu.slow), 16) : s0.speed;
+      const s = { ...s0, hz: s0.hz.map((h) => (onScreen(h, spdEff, C.react, ext) ? h : { ...h, kind: K_NONE })) };
+      const puSig = s0.pu ? `|${s0.pu.slow > 0 ? 1 : 0},${s0.pu.surge > 0 ? 1 : 0},${s0.pu.shield}` : '';
+      const ids = s.hz.map((h) => h.kind).join(',') + puSig;
       if (ids !== known || !planStillGood(s, prevHeld, ext)) {
         stats.replans += 1;
         const p = search(s, prevHeld, ext);

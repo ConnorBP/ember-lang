@@ -54,6 +54,7 @@ const SAV_TOTAL_GEMS: i64 = 2;
 const S_HUD_GEM: i64 = 0;
 const S_HUD_SHIELD: i64 = 1;
 const S_HUD_MAGNET: i64 = 2;
+const S_HUD_SLOW: i64 = 3;
 
 // ---- fixed-point & 3D perspective constants ----
 const FP: i64 = 256;
@@ -78,6 +79,8 @@ const PK_NONE: i64 = 0;
 const PK_GEM: i64 = 1;        // 3D ember-gem / coin
 const PK_SHIELD: i64 = 2;     // Aegis shield relic
 const PK_MAGNET: i64 = 3;     // Vortex gem-magnet relic
+const PK_SLOW: i64 = 4;       // Chrono Hourglass slow-motion relic
+const SLOW_DUR: i64 = 300;    // 5s duration at 60fps
 
 // ---- turn junction kinds ----
 const TURN_NONE: i64 = 0;
@@ -176,6 +179,8 @@ global g_turns_taken: i64 = 0;
 // ---- relics & chasing sentinel ----
 global g_shield: bool = false;
 global g_magnet_t: i64 = 0;
+global g_slow_t: i64 = 0;
+global g_slow_tps: i64 = 0;
 global g_threat: i64 = 0;      // 0..100 chasing sentinel proximity
 global g_threat_flash: i64 = 0;
 

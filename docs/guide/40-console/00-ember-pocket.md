@@ -312,6 +312,13 @@ A button number outside 0..7 is simply false.
 | `music_volume(v: i64)` | music loudness 0..15 (15 is full, 0 is silent); your own `tone` and `beep` calls are not touched |
 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
 | `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
+| `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..3` (`lead`/`bass`/`arp`/`drums`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
+| `music_tempo(tps: i64)` | override ticks per step (`2..30`) dynamically at runtime; `0` restores the active section's default tempo |
+| `music_transpose(semi: i64, mode: i64)` | shift key signature live by `-24..24` semitones and optionally remap scale degrees to `mode` `0..7` (`-1` keeps the tune's mode) |
+| `music_vary(lane: i64, every: i64, for_bars: i64, mode_seed: i64)` | override variation on lane `0..3` at runtime (`every` `0` turns off, `-1` clears override; `mode_seed` `0..4` or `((seed+1)<<3)\|mode`) |
+| `music_section(name: u8[], quantized: i64) -> i64` | switch to `"main"` or a named `section` (`""` resumes `order`); `quantized != 0` switches on the next bar boundary, `0` preserves beat phase immediately |
+| `music_queue(tune: u8[]) -> i64` | parse a tune text and seamlessly swap to it on the next bar boundary (`1` queued, `0` rejected) |
+| `music_cue(tune: u8[], quantized: i64) -> i64` | play a one-shot stinger tune once (immediately or on next bar) and cleanly resume the underlying tune afterward |
 
 ### Other
 
@@ -575,8 +582,9 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
   will do.
 - The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
   sounds can cut each other this way. Ducking, below, makes room.
-- Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`
-  or `music_pos`. The console's own functions are found first, so yours would be shadowed or the cart would
+- Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`,
+  `music_pos`, `music_lane`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
+  `music_cue`. The console's own functions are found first, so yours would be shadowed or the cart would
   fail to compile.
 - A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The
   music that was playing keeps playing.
@@ -650,6 +658,12 @@ pentatonic notes; you can still place the other two by hand.
 
 A tune can be up to 4,096 bytes. The Log line for a bad text says what is wrong, for example
 `music: lead: the row has 4 characters, need 16 for 1 bar`.
+
+**Multi-section tunes, variation & dynamic state.** Inside a tune text (after the `tune` header), you can also add:
+
+- `vary LANE every X [for Y] [mode M] [seed S]` — automatically varies `lead`, `bass`, `arp` or `drums` (`mode` = `scramble`, `motif`, `ornament`, `fill`, `drift`) every `X` bars (and returns to the written piano roll after `Y` bars when `Y > 0`).
+- `section SNAME [tps N] [key K] [mode M] [lead W V]` — starts an alternate section (up to 4 per tune, max 16 chars, lowercase letters/digits/`_`, not `"main"`). Any omitted lane or `chords` inherits from `main`.
+- `order SEC[:BARS] ...` — cycles through sections automatically on bar boundaries (e.g. `order main:4 storm:2`). Use `music_section("storm", 1)` to switch from gameplay state or `music_section("", 1)` to resume `order`.
 
 ## 8. Random numbers, time and saves
 

@@ -126,6 +126,13 @@ fn spawn_turn_junction(z_world: i64) {
     spawn_lane_gems(0, z_world - 56, 3, 14);
 }
 
+fn pick_relic() -> i64 {
+    let r: i64 = rnd(5);
+    if (r == 0) { return PK_SLOW; }
+    if (r <= 2) { return PK_SHIELD; }
+    return PK_MAGNET;
+}
+
 // Spawn a fair, readable obstacle wave at z_world (usually ~225).
 fn spawn_wave(z_world: i64) {
     g_wave_cnt += 1;
@@ -156,7 +163,7 @@ fn spawn_wave(z_world: i64) {
             let mask: i64 = 7 - (1 << (free_l + 1));
             add_obs(OBS_LOW, z_world, 10, mask);
             if (drop_relic) {
-                add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, free_l, 5, z_world);
+                add_pk(pick_relic(), free_l, 5, z_world);
             } else {
                 spawn_lane_gems(free_l, z_world - 16, 4, 11);
             }
@@ -175,7 +182,7 @@ fn spawn_wave(z_world: i64) {
         }
         add_obs(OBS_PILLAR, z_world, 14, mask);
         if (drop_relic) {
-            add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, open_lane, 5, z_world + 4);
+            add_pk(pick_relic(), open_lane, 5, z_world + 4);
         } else if (rnd(2) == 0) {
             spawn_lane_gems(open_lane, z_world - 20, 4, 12);
         } else {
@@ -190,7 +197,7 @@ fn spawn_wave(z_world: i64) {
         add_obs(OBS_SNAG, z_world, 10, 1 << (snag_lane + 1));
         add_obs(OBS_PILLAR, z_world + 6, 14, 1 << (pil_lane + 1));
         if (drop_relic) {
-            add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, safe_lane, 5, z_world);
+            add_pk(pick_relic(), safe_lane, 5, z_world);
         } else {
             spawn_lane_gems(safe_lane, z_world - 14, 3, 12);
         }
@@ -198,7 +205,7 @@ fn spawn_wave(z_world: i64) {
 }
 
 fn update_world() {
-    let dz: i64 = g_speed;
+    let dz: i64 = (g_speed * slow_scale_cr(g_slow_t)) / 16;
     g_scroll += dz;
 
     // Advance obstacles and cull behind camera.
