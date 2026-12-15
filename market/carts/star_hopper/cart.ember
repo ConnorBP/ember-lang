@@ -1,0 +1,27 @@
+// @cart.title: Star Hopper
+// @cart.author: Community
+// @cart.tag: ACTION
+// @cart.version: 1.0.0
+// @cart.version_code: 100
+// @cart.min_runtime_version: 10000
+
+global y: i64 = 100;
+global vy: i64 = 0;
+global t: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    t += 1;
+    if (btnp(4) && y >= 112) { vy = -6; beep(660, 45); }
+    y += vy;
+    if (y < 112) { vy += 1; } else { y = 112; vy = 0; }
+    cls(0);
+    color(15); cursor(6, 6); text("STAR HOPPER");
+    color(3); rect(0, 120, 160, 24);
+    color(14); rect(32, y, 8, 8);
+}

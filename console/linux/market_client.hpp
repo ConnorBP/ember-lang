@@ -1,0 +1,874 @@
+// console/linux/market_client.hpp - Zero-extra-dependency POSIX/Linux Cart Market host bridge.
+// Uses bounded POSIX TCP HTTP/1.1 for http://127.0.0.1|localhost|[::1] and safe fork()+execvp("curl")
+// for https:// URLs (zero libcurl/libssl link dependencies; cross-compiles cleanly to ARM64 RK3326).
+#pragma once
+
+#include "console_catalog.hpp"
+#include "console_market.hpp"
+#include "ember_console.hpp"
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace ember::linux_market {
+
+namespace fs = std::filesystem;
+
+struct MarketUrl {
+    bool is_https = false;
+    std::string host;
+    std::string port;
+    std::string base_path;  // no trailing slash, e.g. "/api/v1"
+    std::string raw_base;
+};
+
+inline bool parse_market_base_url(const std::string& raw, MarketUrl& out) {
+    out = MarketUrl{};
+    if (raw.empty() || raw.size() > 512) return false;
+    for (unsigned char c : raw) {
+        if (c <= 0x20 || c >= 0x7F) return false;
+    }
+    if (raw.find("..") != std::string::npos || raw.find('@') != std::string::npos ||
+        raw.find('?') != std::string::npos || raw.find('#') != std::string::npos) {
+        return false;
+    }
+
+    size_t pos = 0;
+    if (raw.compare(0, 8, "https://") == 0) {
+        out.is_https = true;
+        out.port = "443";
+        pos = 8;
+    } else if (raw.compare(0, 7, "http://") == 0) {
+        out.is_https = false;
+        out.port = "80";
+        pos = 7;
+    } else {
+        return false;
+    }
+
+    size_t slash = raw.find('/', pos);
+    std::string authority = (slash == std::string::npos) ? raw.substr(pos) : raw.substr(pos, slash - pos);
+    std::string path = (slash == std::string::npos) ? "" : raw.substr(slash);
+    while (!path.empty() && path.back() == '/') path.pop_back();
+
+    if (authority.empty()) return false;
+    if (authority[0] == '[') {
+        size_t rb = authority.find(']');
+        if (rb == std::string::npos) return false;
+        out.host = authority.substr(1, rb - 1);
+        if (rb + 1 < authority.size()) {
+            if (authority[rb + 1] != ':') return false;
+            out.port = authority.substr(rb + 2);
+        }
+    } else {
+        size_t colon = authority.rfind(':');
+        if (colon != std::string::npos) {
+            out.host = authority.substr(0, colon);
+            out.port = authority.substr(colon + 1);
+        } else {
+            out.host = authority;
+        }
+    }
+
+    if (out.host.empty() || out.port.empty()) return false;
+    for (char c : out.port) {
+        if (c < '0' || c > '9') return false;
+    }
+
+    // Security policy: plain http:// is strictly limited to loopback hosts.
+    if (!out.is_https) {
+        if (out.host != "127.0.0.1" && out.host != "localhost" && out.host != "::1") {
+            return false;
+        }
+    }
+
+    out.base_path = path;
+    out.raw_base = (out.is_https ? "https://" : "http://") + authority + path;
+    return true;
+}
+
+inline bool parse_hex32(const std::string& hex, uint8_t out[32]) {
+    if (hex.size() != 64) return false;
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (int i = 0; i < 32; ++i) {
+        int hi = nib(hex[size_t(i * 2)]);
+        int lo = nib(hex[size_t(i * 2 + 1)]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = uint8_t((hi << 4) | lo);
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------ HTTP transport
+inline bool decode_chunked_body(const std::string& raw, size_t max_bytes, std::vector<uint8_t>& out) {
+    out.clear();
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t crlf = raw.find("\r\n", pos);
+        if (crlf == std::string::npos) return false;
+        std::string hex_line = raw.substr(pos, crlf - pos);
+        size_t semi = hex_line.find(';');
+        if (semi != std::string::npos) hex_line.resize(semi);
+        char* end = nullptr;
+        unsigned long chunk_sz = std::strtoul(hex_line.c_str(), &end, 16);
+        if (!end || end == hex_line.c_str()) return false;
+        pos = crlf + 2;
+        if (chunk_sz == 0) return true;
+        if (chunk_sz > max_bytes || out.size() + chunk_sz > max_bytes) return false;
+        if (pos + chunk_sz + 2 > raw.size()) return false;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(raw.data() + pos);
+        out.insert(out.end(), p, p + chunk_sz);
+        pos += chunk_sz + 2;
+    }
+    return false;
+}
+
+inline bool http_get_loopback(const MarketUrl& base, const std::string& rel_path,
+                              size_t max_bytes, int timeout_ms, std::vector<uint8_t>& out) {
+    out.clear();
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = nullptr;
+    if (getaddrinfo(base.host.c_str(), base.port.c_str(), &hints, &res) != 0 || !res) {
+        return false;
+    }
+
+    int fd = -1;
+    for (struct addrinfo* p = res; p != nullptr; p = p->ai_next) {
+        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd < 0) continue;
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        int rc = connect(fd, p->ai_addr, p->ai_addrlen);
+        if (rc == 0) break;
+        if (errno == EINPROGRESS) {
+            struct pollfd pfd{fd, POLLOUT, 0};
+            if (poll(&pfd, 1, timeout_ms) > 0) {
+                int err = 0;
+                socklen_t len = sizeof(err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) break;
+            }
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) return false;
+
+    const std::string full_path = base.base_path + rel_path;
+    const std::string host_hdr = (base.host.find(':') != std::string::npos)
+        ? ("[" + base.host + "]:" + base.port)
+        : (base.host + ":" + base.port);
+    const std::string req =
+        "GET " + full_path + " HTTP/1.1\r\n"
+        "Host: " + host_hdr + "\r\n"
+        "User-Agent: EmberPocket/1.2.0\r\n"
+        "Accept: */*\r\n"
+        "Connection: close\r\n\r\n";
+
+    size_t sent = 0;
+    while (sent < req.size()) {
+        struct pollfd pfd{fd, POLLOUT, 0};
+        if (poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
+        ssize_t n = send(fd, req.data() + sent, req.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) { close(fd); return false; }
+        sent += size_t(n);
+    }
+
+    std::string resp;
+    const size_t cap = max_bytes + 32768;
+    char buf[8192];
+    while (true) {
+        struct pollfd pfd{fd, POLLIN, 0};
+        int pr = poll(&pfd, 1, timeout_ms);
+        if (pr <= 0) { close(fd); return false; }
+        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        if (resp.size() + size_t(n) > cap) { close(fd); return false; }
+        resp.append(buf, size_t(n));
+    }
+    close(fd);
+
+    size_t hdr_end = resp.find("\r\n\r\n");
+    if (hdr_end == std::string::npos) return false;
+    std::string headers = resp.substr(0, hdr_end);
+    std::string body_raw = resp.substr(hdr_end + 4);
+
+    // Check HTTP 200 status line
+    size_t line_end = headers.find("\r\n");
+    std::string status_line = (line_end == std::string::npos) ? headers : headers.substr(0, line_end);
+    size_t sp1 = status_line.find(' ');
+    if (sp1 == std::string::npos) return false;
+    int status = std::atoi(status_line.c_str() + sp1 + 1);
+    if (status != 200) return false;
+
+    // Lowercase header copy for transfer-encoding check
+    std::string hlow = headers;
+    for (char& c : hlow) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (hlow.find("transfer-encoding: chunked") != std::string::npos) {
+        return decode_chunked_body(body_raw, max_bytes, out);
+    }
+    if (body_raw.size() > max_bytes) return false;
+    out.assign(reinterpret_cast<const uint8_t*>(body_raw.data()),
+               reinterpret_cast<const uint8_t*>(body_raw.data() + body_raw.size()));
+    return true;
+}
+
+inline bool http_get_https_curl(const MarketUrl& base, const std::string& rel_path,
+                                size_t max_bytes, std::vector<uint8_t>& out) {
+    out.clear();
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return false;
+
+    const std::string url = base.raw_base + rel_path;
+    const std::string max_sz = std::to_string(max_bytes);
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        close(pipefd[1]);
+        char* const argv[] = {
+            const_cast<char*>("curl"),
+            const_cast<char*>("-sS"),
+            const_cast<char*>("-f"),
+            const_cast<char*>("--proto"),
+            const_cast<char*>("=https"),
+            const_cast<char*>("--max-time"),
+            const_cast<char*>("15"),
+            const_cast<char*>("--connect-timeout"),
+            const_cast<char*>("8"),
+            const_cast<char*>("--max-filesize"),
+            const_cast<char*>(max_sz.c_str()),
+            const_cast<char*>("--"),
+            const_cast<char*>(url.c_str()),
+            nullptr
+        };
+        execvp("curl", argv);
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    uint8_t buf[8192];
+    bool overflow = false;
+    while (true) {
+        ssize_t n = read(pipefd[0], buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            overflow = true;
+            break;
+        }
+        if (n == 0) break;
+        if (out.size() + size_t(n) > max_bytes) {
+            overflow = true;
+            break;
+        }
+        out.insert(out.end(), buf, buf + n);
+    }
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (overflow || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+inline bool http_get_bounded(const MarketUrl& base, const std::string& rel_path,
+                             size_t max_bytes, std::vector<uint8_t>& out) {
+    if (base.is_https) return http_get_https_curl(base, rel_path, max_bytes, out);
+    return http_get_loopback(base, rel_path, max_bytes, 8000, out);
+}
+
+// ------------------------------------------------------------------ Minimal strict JSON parser
+struct JsonVal {
+    enum Type { Null, Bool, Int, Str, Arr, Obj } type = Null;
+    bool bval = false;
+    int64_t ival = 0;
+    std::string sval;
+    std::vector<JsonVal> aval;
+    std::map<std::string, JsonVal> oval;
+
+    const JsonVal* get(const std::string& key) const {
+        if (type != Obj) return nullptr;
+        auto it = oval.find(key);
+        return it == oval.end() ? nullptr : &it->second;
+    }
+    std::string str_or(const std::string& key, const std::string& def = "") const {
+        const JsonVal* v = get(key);
+        return (v && v->type == Str) ? v->sval : def;
+    }
+    int int_or(const std::string& key, int def = 0) const {
+        const JsonVal* v = get(key);
+        return (v && v->type == Int) ? int(v->ival) : def;
+    }
+    bool bool_or(const std::string& key, bool def = false) const {
+        const JsonVal* v = get(key);
+        return (v && v->type == Bool) ? v->bval : def;
+    }
+};
+
+class JsonParser {
+public:
+    explicit JsonParser(const std::string& s) : s_(s) {}
+    bool parse(JsonVal& out) {
+        skip_ws();
+        if (!parse_val(out, 0)) return false;
+        skip_ws();
+        return pos_ == s_.size();
+    }
+
+private:
+    const std::string& s_;
+    size_t pos_ = 0;
+
+    void skip_ws() {
+        while (pos_ < s_.size() && (s_[pos_] == ' ' || s_[pos_] == '\t' || s_[pos_] == '\n' || s_[pos_] == '\r')) {
+            ++pos_;
+        }
+    }
+
+    bool parse_str(std::string& out) {
+        if (pos_ >= s_.size() || s_[pos_] != '"') return false;
+        ++pos_;
+        out.clear();
+        while (pos_ < s_.size()) {
+            char c = s_[pos_++];
+            if (c == '"') return true;
+            if (c == '\\') {
+                if (pos_ >= s_.size()) return false;
+                char e = s_[pos_++];
+                switch (e) {
+                    case '"': out.push_back('"'); break;
+                    case '\\': out.push_back('\\'); break;
+                    case '/': out.push_back('/'); break;
+                    case 'b': out.push_back('\b'); break;
+                    case 'f': out.push_back('\f'); break;
+                    case 'n': out.push_back('\n'); break;
+                    case 'r': out.push_back('\r'); break;
+                    case 't': out.push_back('\t'); break;
+                    case 'u': {
+                        if (pos_ + 4 > s_.size()) return false;
+                        unsigned code = 0;
+                        for (int i = 0; i < 4; ++i) {
+                            char h = s_[pos_++];
+                            code <<= 4;
+                            if (h >= '0' && h <= '9') code |= unsigned(h - '0');
+                            else if (h >= 'a' && h <= 'f') code |= unsigned(h - 'a' + 10);
+                            else if (h >= 'A' && h <= 'F') code |= unsigned(h - 'A' + 10);
+                            else return false;
+                        }
+                        if (code >= 0x20 && code <= 0x7E) out.push_back(char(code));
+                        else out.push_back('?');
+                        break;
+                    }
+                    default: return false;
+                }
+            } else {
+                out.push_back(c);
+            }
+        }
+        return false;
+    }
+
+    bool parse_val(JsonVal& out, int depth) {
+        if (depth > 32) return false;
+        skip_ws();
+        if (pos_ >= s_.size()) return false;
+        char c = s_[pos_];
+        if (c == '"') {
+            out.type = JsonVal::Str;
+            return parse_str(out.sval);
+        }
+        if (c == '{') {
+            ++pos_;
+            out.type = JsonVal::Obj;
+            skip_ws();
+            if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return true; }
+            while (pos_ < s_.size()) {
+                skip_ws();
+                std::string key;
+                if (!parse_str(key)) return false;
+                skip_ws();
+                if (pos_ >= s_.size() || s_[pos_] != ':') return false;
+                ++pos_;
+                JsonVal val;
+                if (!parse_val(val, depth + 1)) return false;
+                out.oval[std::move(key)] = std::move(val);
+                skip_ws();
+                if (pos_ < s_.size() && s_[pos_] == ',') { ++pos_; continue; }
+                if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return true; }
+                return false;
+            }
+            return false;
+        }
+        if (c == '[') {
+            ++pos_;
+            out.type = JsonVal::Arr;
+            skip_ws();
+            if (pos_ < s_.size() && s_[pos_] == ']') { ++pos_; return true; }
+            while (pos_ < s_.size()) {
+                JsonVal item;
+                if (!parse_val(item, depth + 1)) return false;
+                out.aval.push_back(std::move(item));
+                skip_ws();
+                if (pos_ < s_.size() && s_[pos_] == ',') { ++pos_; continue; }
+                if (pos_ < s_.size() && s_[pos_] == ']') { ++pos_; return true; }
+                return false;
+            }
+            return false;
+        }
+        if (s_.compare(pos_, 4, "true") == 0) { pos_ += 4; out.type = JsonVal::Bool; out.bval = true; return true; }
+        if (s_.compare(pos_, 5, "false") == 0) { pos_ += 5; out.type = JsonVal::Bool; out.bval = false; return true; }
+        if (s_.compare(pos_, 4, "null") == 0) { pos_ += 4; out.type = JsonVal::Null; return true; }
+        if (c == '-' || (c >= '0' && c <= '9')) {
+            size_t start = pos_;
+            if (s_[pos_] == '-') ++pos_;
+            if (pos_ >= s_.size() || !std::isdigit(static_cast<unsigned char>(s_[pos_]))) return false;
+            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+            // Consume optional fractional/exponent part safely
+            if (pos_ < s_.size() && s_[pos_] == '.') {
+                ++pos_;
+                while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+            }
+            if (pos_ < s_.size() && (s_[pos_] == 'e' || s_[pos_] == 'E')) {
+                ++pos_;
+                if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) ++pos_;
+                while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+            }
+            out.type = JsonVal::Int;
+            out.ival = std::strtoll(s_.substr(start, pos_ - start).c_str(), nullptr, 10);
+            return true;
+        }
+        return false;
+    }
+};
+
+// ------------------------------------------------------------------ Atomic file helpers
+inline bool atomic_write_bytes(const fs::path& dest, const uint8_t* data, size_t len) {
+    std::error_code ec;
+    fs::create_directories(dest.parent_path(), ec);
+    if (ec) return false;
+    fs::path tmp = dest;
+    tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        if (len > 0) f.write(reinterpret_cast<const char*>(data), std::streamsize(len));
+        f.flush();
+        if (!f) {
+            f.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, dest, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+inline void update_market_meta_json(const fs::path& dir, const std::string& slug,
+                                    const std::string& version, int version_code) {
+    const fs::path meta_path = dir / ".market_meta.json";
+    std::map<std::string, std::pair<std::string, int>> records;
+    {
+        std::ifstream in(meta_path, std::ios::binary);
+        if (in) {
+            std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            JsonVal root;
+            if (JsonParser(raw).parse(root) && root.type == JsonVal::Obj) {
+                for (const auto& kv : root.oval) {
+                    if (kv.second.type == JsonVal::Obj) {
+                        records[kv.first] = {kv.second.str_or("version", "1.0.0"), kv.second.int_or("version_code", 1)};
+                    }
+                }
+            }
+        }
+    }
+    records[slug] = {version, version_code};
+    std::string out = "{\n";
+    size_t i = 0;
+    for (const auto& kv : records) {
+        out += "  \"" + kv.first + "\": { \"version\": \"" + kv.second.first +
+               "\", \"version_code\": " + std::to_string(kv.second.second) + " }";
+        if (++i < records.size()) out += ",";
+        out += "\n";
+    }
+    out += "}\n";
+    atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
+}
+
+// ------------------------------------------------------------------ MarketHost
+struct FetchedEntry {
+    int kind = 0;
+    std::string slug;
+    std::string title;
+    std::string author;
+    std::string tag;
+    std::string version;
+    int version_code = 0;
+    int min_runtime_version = 10000;
+    int size_bytes = 0;
+    std::string sha256;
+    std::string icon_sha256;
+    std::string pubkey;
+    std::string signature;
+    bool has_icon = false;
+    std::vector<uint8_t> icon_bytes;
+};
+
+struct RefreshResult {
+    bool done = false;
+    int err = 0;
+    int latest_runtime = ember::console::kRuntimeVersion;
+    std::vector<FetchedEntry> entries;
+};
+
+struct InstallResult {
+    bool done = false;
+    int idx = -1;
+    int err = 0;
+    std::vector<uint8_t> src_bytes;
+    std::vector<uint8_t> icon_bytes;
+};
+
+class MarketHost {
+public:
+    ~MarketHost() { join_worker(); }
+
+    bool init(const std::string& url_str, const std::string& dev_pubkey_hex,
+              const std::string& scripts_dir, bool sync_mode, bool quiet) {
+        enabled_ = false;
+        sync_mode_ = sync_mode;
+        quiet_ = quiet;
+        if (url_str.empty()) return false;
+        if (!parse_market_base_url(url_str, url_)) {
+            std::fprintf(stderr, "warning: invalid --market-url '%s' (requires https:// or loopback http://)\n",
+                         url_str.c_str());
+            return false;
+        }
+        if (!dev_pubkey_hex.empty()) {
+            uint8_t pub[32];
+            if (!parse_hex32(dev_pubkey_hex, pub)) {
+                std::fprintf(stderr, "warning: invalid --market-pubkey (expected 64 hex chars)\n");
+                return false;
+            }
+            ec_market_set_dev_pubkey(pub);
+        }
+        use_scripts_dir_ = !scripts_dir.empty();
+        if (use_scripts_dir_) {
+            install_dir_ = scripts_dir;
+        } else {
+            const char* xdg = std::getenv("XDG_DATA_HOME");
+            const char* home = std::getenv("HOME");
+            if (xdg && *xdg) install_dir_ = (fs::path(xdg) / "ember-pocket" / "market_carts").string();
+            else if (home && *home) install_dir_ = (fs::path(home) / ".local" / "share" / "ember-pocket" / "market_carts").string();
+            else install_dir_ = "./market_carts";
+        }
+        ec_market_reset();
+        ec_market_set_enabled(1);
+        enabled_ = true;
+        return true;
+    }
+
+    bool enabled() const { return enabled_; }
+    const std::string& install_dir() const { return install_dir_; }
+
+    bool take_bootloader_reload() {
+        if (!bootloader_reload_pending_) return false;
+        bootloader_reload_pending_ = false;
+        return true;
+    }
+
+    void poll() {
+        if (!enabled_) return;
+
+        // 1. Apply completed background results on the main thread
+        apply_async_results();
+
+        // 2. Check for new refresh request from bootloader cart
+        if (ec_market_take_refresh_request()) {
+            if (sync_mode_) {
+                RefreshResult r = do_refresh_work(url_);
+                apply_refresh(r);
+            } else {
+                join_worker();
+                MarketUrl u = url_;
+                worker_ = std::thread([this, u]() {
+                    RefreshResult r = do_refresh_work(u);
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    pending_refresh_ = std::move(r);
+                });
+            }
+        }
+
+        // 3. Check for new install request from bootloader cart
+        const int inst_idx = ec_market_take_install_request();
+        if (inst_idx >= 0) {
+            const char* sp = ec_market_entry_slug_ptr(inst_idx);
+            const int sl = ec_market_entry_slug_len(inst_idx);
+            if (!sp || sl <= 0) {
+                ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrBadJson);
+                return;
+            }
+            std::string slug(sp, size_t(sl));
+            bool want_icon = false;
+            if (size_t(inst_idx) < cached_entries_.size()) {
+                want_icon = cached_entries_[size_t(inst_idx)].has_icon;
+            }
+            if (sync_mode_) {
+                ec_market_set_progress(25);
+                InstallResult r = do_install_work(url_, inst_idx, slug, want_icon);
+                apply_install(r);
+            } else {
+                join_worker();
+                ec_market_set_progress(20);
+                MarketUrl u = url_;
+                worker_ = std::thread([this, u, inst_idx, slug, want_icon]() {
+                    InstallResult r = do_install_work(u, inst_idx, slug, want_icon);
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    pending_install_ = std::move(r);
+                });
+            }
+        }
+    }
+
+private:
+    bool enabled_ = false;
+    bool sync_mode_ = false;
+    bool quiet_ = false;
+    bool use_scripts_dir_ = false;
+    bool bootloader_reload_pending_ = false;
+    MarketUrl url_;
+    std::string install_dir_;
+    std::vector<FetchedEntry> cached_entries_;
+
+    std::mutex mtx_;
+    std::thread worker_;
+    RefreshResult pending_refresh_;
+    InstallResult pending_install_;
+
+    void join_worker() {
+        if (worker_.joinable()) worker_.join();
+    }
+
+    static RefreshResult do_refresh_work(const MarketUrl& u) {
+        RefreshResult res;
+        res.done = true;
+        std::vector<uint8_t> body;
+        if (!http_get_bounded(u, "/index.json", 512 * 1024, body)) {
+            res.err = ember::console::kMarketErrNetwork;
+            return res;
+        }
+        std::string text(reinterpret_cast<const char*>(body.data()), body.size());
+        JsonVal root;
+        if (!JsonParser(text).parse(root) || root.type != JsonVal::Obj) {
+            res.err = ember::console::kMarketErrBadJson;
+            return res;
+        }
+        if (const JsonVal* rt = root.get("latest_runtime")) {
+            int vc = rt->int_or("version_code", ember::console::kRuntimeVersion);
+            if (vc > 0) res.latest_runtime = vc;
+        }
+        const JsonVal* arr = root.get("carts");
+        if (!arr || arr->type != JsonVal::Arr) {
+            res.err = ember::console::kMarketErrBadJson;
+            return res;
+        }
+        for (const JsonVal& item : arr->aval) {
+            if (item.type != JsonVal::Obj) continue;
+            FetchedEntry fe;
+            fe.kind = (item.str_or("kind", "game") == "bootloader") ? 1 : 0;
+            fe.slug = item.str_or("slug");
+            fe.title = item.str_or("title");
+            fe.author = item.str_or("author", "Community");
+            fe.tag = item.str_or("tag", fe.kind == 1 ? "SYSTEM" : "GAME");
+            fe.version = item.str_or("version", "1.0.0");
+            fe.version_code = item.int_or("version_code", 0);
+            fe.min_runtime_version = item.int_or("min_runtime_version", 10000);
+            fe.size_bytes = item.int_or("size_bytes", 0);
+            fe.sha256 = item.str_or("sha256");
+            fe.icon_sha256 = item.str_or("icon_sha256", "none");
+            fe.pubkey = item.str_or("pubkey");
+            fe.signature = item.str_or("signature");
+            fe.has_icon = item.bool_or("has_icon", false);
+            if (!ember::console::is_safe_cart_name(fe.slug.c_str(), fe.slug.size())) continue;
+            if (fe.has_icon) {
+                std::vector<uint8_t> ibuf;
+                if (http_get_bounded(u, "/carts/" + fe.slug + "/icon.bmp", ember::console::kMaxBmpBytes, ibuf)) {
+                    fe.icon_bytes = std::move(ibuf);
+                }
+            }
+            res.entries.push_back(std::move(fe));
+            if (res.entries.size() >= size_t(ember::console::kMaxMarketEntries)) break;
+        }
+        return res;
+    }
+
+    static InstallResult do_install_work(const MarketUrl& u, int idx, const std::string& slug, bool want_icon) {
+        InstallResult res;
+        res.done = true;
+        res.idx = idx;
+        if (!ember::console::is_safe_cart_name(slug.c_str(), slug.size())) {
+            res.err = ember::console::kMarketErrBadJson;
+            return res;
+        }
+        if (!http_get_bounded(u, "/carts/" + slug + "/cart.ember", size_t(ember::console::kMaxSourceBytes), res.src_bytes)) {
+            res.err = ember::console::kMarketErrNetwork;
+            return res;
+        }
+        if (want_icon) {
+            http_get_bounded(u, "/carts/" + slug + "/icon.bmp", ember::console::kMaxBmpBytes, res.icon_bytes);
+        }
+        return res;
+    }
+
+    void apply_async_results() {
+        RefreshResult rr;
+        InstallResult ir;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (pending_refresh_.done) {
+                rr = std::move(pending_refresh_);
+                pending_refresh_ = RefreshResult{};
+            }
+            if (pending_install_.done) {
+                ir = std::move(pending_install_);
+                pending_install_ = InstallResult{};
+            }
+        }
+        if (rr.done) apply_refresh(rr);
+        if (ir.done) apply_install(ir);
+    }
+
+    void apply_refresh(const RefreshResult& r) {
+        if (r.err != 0) {
+            ec_market_set_state(ember::console::kMarketError, r.err);
+            return;
+        }
+        ec_market_clear_entries();
+        cached_entries_.clear();
+        ec_market_set_latest_runtime(r.latest_runtime);
+        for (const FetchedEntry& fe : r.entries) {
+            const int idx = ec_market_add_entry(
+                fe.kind, fe.slug.c_str(), fe.title.c_str(), fe.author.c_str(),
+                fe.tag.c_str(), fe.version.c_str(), fe.version_code,
+                fe.min_runtime_version, fe.size_bytes, fe.sha256.c_str(),
+                fe.icon_sha256.c_str(), fe.pubkey.c_str(), fe.signature.c_str());
+            if (idx >= 0) {
+                if (!fe.icon_bytes.empty()) {
+                    ec_market_set_entry_icon(idx, fe.icon_bytes.data(), int(fe.icon_bytes.size()));
+                }
+                cached_entries_.push_back(fe);
+            }
+        }
+        ec_market_set_state(ember::console::kMarketReady, 0);
+        if (!quiet_) {
+            std::printf("MARKET REFRESH count=%d latest_rt=%d\n", ec_market_entry_count(), r.latest_runtime);
+        }
+    }
+
+    void apply_install(const InstallResult& r) {
+        if (r.err != 0) {
+            ec_market_set_state(ember::console::kMarketError, r.err);
+            return;
+        }
+        ec_market_set_progress(60);
+        const int vrc = ec_market_verify_download(
+            r.idx, reinterpret_cast<const char*>(r.src_bytes.data()), int(r.src_bytes.size()));
+        if (vrc != 0) {
+            if (!quiet_) std::fprintf(stderr, "MARKET REJECT idx=%d err=%d\n", r.idx, vrc);
+            ec_market_set_state(ember::console::kMarketError, vrc);
+            return;
+        }
+        ec_market_set_progress(85);
+        const int kind = ec_market_entry_kind(r.idx);
+        const int vc = ec_market_entry_version_code(r.idx);
+        const std::string slug(ec_market_entry_slug_ptr(r.idx), size_t(ec_market_entry_slug_len(r.idx)));
+        const std::string title = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].title : slug;
+        const std::string ver = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].version : "1.0.0";
+
+        const fs::path dest_dir(install_dir_);
+        const fs::path cart_dest = dest_dir / (slug + ".ember");
+        if (!atomic_write_bytes(cart_dest, r.src_bytes.data(), r.src_bytes.size())) {
+            ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
+            return;
+        }
+        if (kind == 0 && !r.icon_bytes.empty()) {
+            const fs::path icon_dest = dest_dir / (slug + ".bmp");
+            atomic_write_bytes(icon_dest, r.icon_bytes.data(), r.icon_bytes.size());
+        }
+        update_market_meta_json(dest_dir, slug, ver, vc);
+
+        if (kind == 1) {
+            ec_set_bootloader_version_code(vc);
+            bootloader_reload_pending_ = true;
+            if (!quiet_) {
+                std::printf("MARKET INSTALL_BOOTLOADER slug=%s vc=%d\n", slug.c_str(), vc);
+            }
+        } else {
+            if (use_scripts_dir_) {
+                ec_set_scripts_dir(install_dir_.c_str());
+            } else {
+                const uint8_t* ip = r.icon_bytes.empty() ? nullptr : r.icon_bytes.data();
+                const int il = int(r.icon_bytes.size());
+                ec_catalog_upsert_cart(slug.c_str(), title.c_str(),
+                                       reinterpret_cast<const char*>(r.src_bytes.data()),
+                                       int(r.src_bytes.size()), vc, ip, il);
+            }
+            if (!quiet_) {
+                std::printf("MARKET INSTALL slug=%s vc=%d bytes=%zu\n",
+                            slug.c_str(), vc, r.src_bytes.size());
+            }
+        }
+        ec_market_set_progress(100);
+        ec_market_set_state(ember::console::kMarketReady, 0);
+    }
+};
+
+}  // namespace ember::linux_market

@@ -12,6 +12,14 @@ constexpr int kMaxCatalogCarts = 256;
 constexpr int kMaxBmpDim = 48;
 constexpr size_t kMaxBmpBytes = 262144;   // 256 KiB cap for icon BMPs
 
+// Pinned official Ember Pocket Ed25519 release public key (32 bytes, private key held offline).
+inline constexpr uint8_t kOfficialReleasePubKey[32] = {
+    0xa6, 0xa6, 0x70, 0x77, 0x47, 0x6a, 0x05, 0x83,
+    0x32, 0xad, 0x81, 0xd2, 0xe7, 0xd6, 0xe4, 0x0c,
+    0xa5, 0xb1, 0xb6, 0xa2, 0x25, 0xdf, 0x6d, 0x4f,
+    0xb3, 0x30, 0xc9, 0xb0, 0x52, 0xd6, 0x2a, 0xcf,
+};
+
 struct DecodedIcon {
     int w = 0;
     int h = 0;
@@ -22,6 +30,9 @@ struct DecodedIcon {
 struct CatalogEntry {
     std::string name;     // cart id (e.g. "last_ember")
     std::string title;    // display title (e.g. "Last Ember")
+    std::string version = "1.0.0";
+    int version_code = 100;
+    int min_runtime_version = 10000;
     bool from_host = false;
     int embedded_index = -1;
     std::string host_src_path;   // canonical path to .ember file (host mode only)
@@ -32,6 +43,15 @@ struct CatalogEntry {
     bool has_icon = false;
     DecodedIcon icon;
 };
+
+struct CartHeaderMeta {
+    std::string version;
+    int version_code = 0;
+    int min_runtime_version = 0;
+};
+
+// Scans the first 32 lines of Ember source for // @cart.version:, // @cart.version_code:, // @cart.min_runtime_version:.
+CartHeaderMeta parse_cart_header_meta(const char* src, size_t len);
 
 // Validates a cart identifier (strictly [A-Za-z0-9_-], 1..64 bytes, no NUL/slashes/dots).
 bool is_safe_cart_name(const char* p, size_t len);
@@ -50,6 +70,9 @@ const CatalogEntry* catalog_at(int idx);
 int catalog_find_by_name(const char* name, size_t len);
 const std::string& catalog_source(int idx);
 int catalog_register_icon(const char* name, const uint8_t* bmp_data, size_t bmp_len);
+int catalog_upsert_cart(const char* name, const char* title, const char* src, size_t src_len,
+                        int version_code, const uint8_t* icon_bmp, size_t icon_len);
+int catalog_cart_version_code(int idx);
 
 // Scoped read-only file read confined strictly to catalog entry `idx`'s directory.
 bool catalog_read_scoped_file(int idx, const char* rel_filename, size_t len,

@@ -1,7 +1,9 @@
 // console_bootloader_test.cpp - unit tests for scoped cart catalog FS, BMP icon decoding,
 // and cart-launch handoff (both C ABI and Ember Pocket natives).
 #include "console_catalog.hpp"
+#include "console_market.hpp"
 #include "console_internal.hpp"
+#include "ed25519_ember.hpp"
 #include "ember_console.hpp"
 
 #include <climits>
@@ -394,16 +396,212 @@ fn tick() {}
     fs::remove_all(base, ec);
 }
 
+std::string to_hex_str(const uint8_t* data, size_t len) {
+    static constexpr char kHex[16] = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+    std::string out(len * 2, '0');
+    for (size_t i = 0; i < len; ++i) {
+        out[i * 2 + 0] = kHex[(data[i] >> 4) & 0xFu];
+        out[i * 2 + 1] = kHex[data[i] & 0xFu];
+    }
+    return out;
+}
+
+void test_market_crypto_isolation_and_ui() {
+    // 1. FIPS 180-4 SHA-256 NIST test vectors
+    check(sha256_hex(reinterpret_cast<const uint8_t*>(""), 0) ==
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "SHA-256 empty string matches NIST vector");
+    check(sha256_hex(reinterpret_cast<const uint8_t*>("abc"), 3) ==
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "SHA-256 'abc' matches NIST vector");
+
+    // 2. Runtime version constants & C ABI
+    check(ec_runtime_version() == 10200, "ec_runtime_version is 10200");
+    check(std::string(ec_runtime_version_ptr(), size_t(ec_runtime_version_len())) == "1.2.0",
+          "ec_runtime_version_ptr is 1.2.0");
+
+    // 3. Deterministic Ed25519 dev keypair for signing
+    std::array<uint8_t, 32> seed{};
+    for (size_t i = 0; i < 32; ++i) seed[i] = uint8_t(i + 1);
+    ember::ed25519::PubKey pub{};
+    ember::ed25519::PrivKey priv{};
+    ember::ed25519::keypair_from_seed(seed, pub, priv);
+    const std::string pub_hex = to_hex_str(pub.data(), 32);
+
+    ec_market_reset();
+    ec_market_set_enabled(1);
+    ec_market_set_dev_pubkey(pub.data());
+    ec_set_bootloader_mode(0);
+
+    const std::string good_cart =
+        "// @cart.version: 1.0.0\n// @cart.version_code: 100\n"
+        "@entry\nfn boot() -> i64 { return 1; }\n"
+        "@on_tick\nfn tick() { cls(3); }\n";
+    const std::string good_sha = sha256_hex(reinterpret_cast<const uint8_t*>(good_cart.data()), good_cart.size());
+    auto icon24 = make_bmp24(24, 24, 15);
+    const std::string icon_sha = sha256_hex(icon24.data(), icon24.size());
+
+    // Sign official game release
+    const std::string payload = market_canonical_payload(0, "market_demo", "1.0.0", 100, 10000, good_sha, icon_sha);
+    ember::ed25519::Sig sig{};
+    check(ember::ed25519::sign(reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), pub, priv, sig),
+          "ed25519::sign succeeds");
+    const std::string sig_hex = to_hex_str(sig.data(), 64);
+
+    const int idx0 = ec_market_add_entry(
+        0, "market_demo", "Market Demo", "Official", "ARCADE", "1.0.0", 100, 10000,
+        int(good_cart.size()), good_sha.c_str(), icon_sha.c_str(), pub_hex.c_str(), sig_hex.c_str());
+    check(idx0 == 0, "ec_market_add_entry accepts valid official game");
+    check(ec_market_entry_official(idx0) == 1, "official signature verified in C++");
+    check(ec_market_set_entry_icon(idx0, icon24.data(), int(icon24.size())) == 1,
+          "ec_market_set_entry_icon accepts valid 24x24 BMP with matching sha256");
+
+    // Tampered icon rejected
+    auto bad_icon = icon24;
+    bad_icon[60] ^= 0x55;
+    check(ec_market_set_entry_icon(idx0, bad_icon.data(), int(bad_icon.size())) == 0,
+          "ec_market_set_entry_icon rejects tampered BMP");
+
+    // Tampered signature -> official_verified == 0
+    std::string bad_sig = sig_hex;
+    bad_sig[0] = (bad_sig[0] == 'a') ? 'b' : 'a';
+    const int idx1 = ec_market_add_entry(
+        0, "community_cart", "Community Cart", "Bob", "PUZZLE", "1.0.0", 100, 10500,
+        int(good_cart.size()), good_sha.c_str(), "none", pub_hex.c_str(), bad_sig.c_str());
+    check(idx1 == 1 && ec_market_entry_official(idx1) == 0,
+          "tampered signature yields official_verified == 0");
+
+    // Unsigned bootloader entry rejected
+    const int bad_boot = ec_market_add_entry(
+        1, "launcher", "Bootloader", "Bad", "SYSTEM", "1.3.0", 130, 10200,
+        int(good_cart.size()), good_sha.c_str(), "none", "", "");
+    check(bad_boot == -1, "unsigned kind=1 bootloader entry rejected");
+
+    // Signed bootloader entry accepted (v1.3.0, vc=130 > 120)
+    const std::string boot_payload = market_canonical_payload(1, "launcher", "1.3.0", 130, 10200, good_sha, "none");
+    ember::ed25519::Sig boot_sig{};
+    check(ember::ed25519::sign(reinterpret_cast<const uint8_t*>(boot_payload.data()), boot_payload.size(), pub, priv, boot_sig),
+          "bootloader sign succeeds");
+    const std::string boot_sig_hex = to_hex_str(boot_sig.data(), 64);
+    const int idx_boot = ec_market_add_entry(
+        1, "launcher", "Bootloader", "Ember", "SYSTEM", "1.3.0", 130, 10200,
+        int(good_cart.size()), good_sha.c_str(), "none", pub_hex.c_str(), boot_sig_hex.c_str());
+    check(idx_boot == 2 && ec_market_entry_official(idx_boot) == 1 && ec_market_entry_kind(idx_boot) == 1,
+          "signed official bootloader entry accepted");
+
+    // 4. Download verification gate: SHA-256, compile check, min_runtime, anti-rollback
+    check(ec_market_verify_download(idx0, good_cart.data(), int(good_cart.size())) == kMarketErrNone,
+          "ec_market_verify_download passes valid cart");
+    const std::string wrong_cart = good_cart + "\n// tampered\n";
+    check(ec_market_verify_download(idx0, wrong_cart.data(), int(wrong_cart.size())) == kMarketErrHashMismatch,
+          "ec_market_verify_download rejects SHA-256 mismatch");
+    check(ec_market_verify_download(idx1, good_cart.data(), int(good_cart.size())) == kMarketErrNeedsNewerRuntime,
+          "ec_market_verify_download rejects min_runtime_version > runtime_version");
+
+    // Broken Ember syntax with matching SHA-256 must fail dry-run compile check
+    const std::string broken_src = "fn broken( { !!! invalid syntax";
+    const std::string broken_sha = sha256_hex(reinterpret_cast<const uint8_t*>(broken_src.data()), broken_src.size());
+    const int idx_broken = ec_market_add_entry(
+        0, "broken_cart", "Broken", "Bob", "TEST", "1.0.0", 100, 10000,
+        int(broken_src.size()), broken_sha.c_str(), "none", "", "");
+    check(idx_broken == 3, "broken_cart entry registered");
+    check(ec_market_verify_download(idx_broken, broken_src.data(), int(broken_src.size())) == kMarketErrCompileFailed,
+          "ec_market_verify_download rejects syntax-broken cart via dry-run compile");
+
+    // Bootloader anti-rollback check
+    ec_set_bootloader_version_code(130);
+    check(ec_market_verify_download(idx_boot, good_cart.data(), int(good_cart.size())) == kMarketErrAntiRollback,
+          "ec_market_verify_download enforces anti-rollback on bootloader update");
+    ec_set_bootloader_version_code(120);
+    check(ec_market_verify_download(idx_boot, good_cart.data(), int(good_cart.size())) == kMarketErrNone,
+          "ec_market_verify_download accepts newer signed bootloader update");
+
+    // 5. Strict non-bootloader game isolation
+    ec_set_bootloader_mode(0);
+    const std::string game_probe = R"(
+global g_rt: i64 = 0;
+global g_avail: i64 = -1;
+global g_cnt: i64 = -1;
+global g_ref: i64 = -1;
+global g_inst: i64 = -1;
+@entry
+fn boot() -> i64 {
+    g_rt = runtime_version();
+    g_avail = market_available();
+    g_cnt = market_count();
+    g_ref = market_refresh();
+    g_inst = market_install(0);
+    return 1;
+}
+@on_tick
+fn tick() { cls(0); runtime_draw_version(4, 4); }
+)";
+    check(load_cart(game_probe) == 0, "non-bootloader probe cart loads");
+    int64_t rt = 0, av = -1, cnt = -1, ref = -1, inst = -1;
+    check(debug::read_global_i64("g_rt", &rt) && rt == 10200, "runtime_version returns 10200 in games");
+    check(debug::read_global_i64("g_avail", &av) && av == 0, "market_available is 0 in non-bootloader mode");
+    check(debug::read_global_i64("g_cnt", &cnt) && cnt == 0, "market_count is 0 in non-bootloader mode");
+    check(debug::read_global_i64("g_ref", &ref) && ref == 0, "market_refresh is 0 in non-bootloader mode");
+    check(debug::read_global_i64("g_inst", &inst) && inst == 0, "market_install is 0 in non-bootloader mode");
+    check(ec_market_take_refresh_request() == 0 && ec_market_take_install_request() == -1,
+          "non-bootloader game queues zero host market requests");
+
+    // 6. Bootloader mode + catalog upsert ([GET] -> [PLAY] -> [UPD])
+    ec_set_bootloader_mode(1);
+    ec_market_set_latest_runtime(10300);
+    check(market_installed_status(idx0) == 0, "uninstalled cart status is 0 ([GET])");
+    check(ec_catalog_upsert_cart("market_demo", "Market Demo", good_cart.data(), int(good_cart.size()),
+                                 100, icon24.data(), int(icon24.size())) == 1,
+          "ec_catalog_upsert_cart installs market cart into catalog");
+    check(market_installed_status(idx0) == 1, "installed current cart status is 1 ([PLAY])");
+    check(ec_catalog_upsert_cart("market_demo", "Market Demo", good_cart.data(), int(good_cart.size()),
+                                 50, nullptr, 0) == 1,
+          "ec_catalog_upsert_cart updates local version_code to 50");
+    check(market_installed_status(idx0) == 2, "outdated installed cart status is 2 ([UPD])");
+
+    // 7. Headless render of embedded launcher.ember in LIBRARY vs MARKET tab
+    std::string launcher_src;
+    for (int i = 0; i < ec_cart_count(); ++i) {
+        std::string nm(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+        if (nm == "launcher") {
+            launcher_src.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+            break;
+        }
+    }
+    check(!launcher_src.empty(), "embedded launcher cart found");
+    ec_set_scripts_dir(nullptr);
+    ec_set_bootloader_mode(1);
+    ec_market_set_enabled(1);
+    ec_market_set_state(kMarketReady, 0);
+    check(load_cart(launcher_src) == 0, "launcher.ember compiles and loads");
+    check(ec_tick(0) == 0, "launcher tick 1 (LIBRARY) succeeds");
+    const int lib_hash = ec_stat(3);
+    // Tap SELECT (bit 7 = 128) and release to toggle to MARKET tab
+    check(ec_tick(128) == 0 && ec_tick(0) == 0, "SELECT tap toggles launcher to MARKET tab");
+    check(ec_market_take_refresh_request() == 1, "entering MARKET tab requests initial refresh");
+    ec_market_set_state(kMarketReady, 0);
+    check(ec_tick(0) == 0, "launcher renders MARKET tab with entries and icons");
+    const int mkt_hash = ec_stat(3);
+    check(mkt_hash != lib_hash, "MARKET tab renders distinct UI from LIBRARY tab");
+
+    // Clean up dev pubkey & state
+    ec_market_set_dev_pubkey(nullptr);
+    ec_market_reset();
+    ec_market_set_enabled(0);
+    ec_set_bootloader_mode(0);
+}
+
 }  // namespace
 
 int main() {
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 62, "62 console natives registered");
+    check(debug::console_native_names().size() == 78, "78 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();
     test_host_scripts_dir_and_sandbox();
+    test_market_crypto_isolation_and_ui();
     std::printf("console_bootloader_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

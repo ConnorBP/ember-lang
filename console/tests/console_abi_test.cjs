@@ -538,6 +538,57 @@ async function main() {
     check(handoff.rc === 0 && M._ec_tick(0) === 0, 'launcher: launched cart boots and ticks cleanly');
   }
 
+  // ---- runtime version & WASM Ed25519 market ABI cross-verification ----
+  {
+    const MC = require(path.join(repo, 'tools', 'market', 'crypto.cjs'));
+    check(typeof M._ec_runtime_version === 'function' && M._ec_runtime_version() === 10200,
+      'ec_runtime_version() returns 10200');
+    check(M.UTF8ToString(M._ec_runtime_version_ptr(), M._ec_runtime_version_len()) === '1.2.0',
+      'ec_runtime_version_ptr() returns 1.2.0');
+    check(typeof M._ec_market_buffer === 'function' && typeof M._ec_market_add_entry === 'function' &&
+      typeof M._ec_market_verify_download === 'function',
+      'cart market ABI functions are exported');
+
+    const kp = MC.ed25519KeypairFromSeed('0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20');
+    const pubBytes = Buffer.from(kp.pubkeyHex, 'hex');
+    const pubPtr = M._ec_market_buffer(32);
+    M.HEAPU8.set(pubBytes, pubPtr);
+    M._ec_market_reset();
+    M._ec_market_set_dev_pubkey(pubPtr);
+
+    const demoSrc = '// @cart.version: 1.0.0\n// @cart.version_code: 100\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(0); }\n';
+    const demoSha = MC.sha256Hex(demoSrc);
+    const meta = {
+      kind: 'game', slug: 'abi_sig_demo', version: '1.0.0', version_code: 100,
+      min_runtime_version: 10000, sha256: demoSha, icon_sha256: 'none'
+    };
+    const signed = MC.signCartMeta(meta, kp.seedHex);
+    const enc = new TextEncoder();
+    const strs = [meta.slug, 'ABI Sig Demo', 'NodeSigner', 'ARCADE', meta.version, meta.sha256, 'none', signed.pubkey, signed.signature];
+    const bufs = strs.map((s) => enc.encode(s));
+    const total = bufs.reduce((a, b) => a + b.length + 1, 0);
+    const base = M._ec_market_buffer(total);
+    let off = 0;
+    const ptrs = bufs.map((b) => {
+      const p = base + off;
+      M.HEAPU8.set(b, p);
+      M.HEAPU8[p + b.length] = 0;
+      off += b.length + 1;
+      return p;
+    });
+    const idx = M._ec_market_add_entry(0, ptrs[0], ptrs[1], ptrs[2], ptrs[3], ptrs[4], 100, 10000, Buffer.byteLength(demoSrc), ptrs[5], ptrs[6], ptrs[7], ptrs[8]);
+    check(idx === 0 && M._ec_market_entry_official(idx) === 1,
+      'WASM ember::ed25519::verify accepts Node crypto.sign(null, ...) Ed25519 signature');
+
+    const srcBytes = enc.encode(demoSrc);
+    const sp = M._ec_market_buffer(srcBytes.length);
+    M.HEAPU8.set(srcBytes, sp);
+    check(M._ec_market_verify_download(idx, sp, srcBytes.length) === 0,
+      'WASM ec_market_verify_download passes valid signed cart');
+    M._ec_market_set_dev_pubkey(0);
+    M._ec_market_reset();
+  }
+
   // ---- pure ASCII module files ----
   const files = [modulePath];
   for (const f of ['ember_console.js', 'ember_console_js.js']) {

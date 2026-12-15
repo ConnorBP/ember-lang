@@ -158,6 +158,9 @@ wave1_music_wasm_and_fast() {
   # the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
   node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
   grep -q '^pwa_site_test: PASS' "$LOGDIR/pwa_site.log" || { tail -20 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test printed no PASS line"; sub_rc=1; }
+  # cart_market_test: Market API, Ed25519 signing, static index, Pages Function adapter, server.cjs security, and WASM EP.CartMarket integration
+  node "$ROOT/console/tests/cart_market_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_market.log" 2>&1 || { tail -40 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test failed"; sub_rc=1; }
+  grep -q '^cart_market_test: PASS$' "$LOGDIR/cart_market.log" || { tail -20 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test printed no PASS line"; sub_rc=1; }
   # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
   t_ls=$SECONDS
   node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }

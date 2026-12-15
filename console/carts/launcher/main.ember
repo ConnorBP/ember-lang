@@ -1,10 +1,14 @@
-// EMBER POCKET BOOTLOADER - Native game launcher cart.
+// @cart.version: 1.2.0
+// @cart.version_code: 120
+// EMBER POCKET BOOTLOADER - Native game launcher & Cart Market cart.
 // Dynamically discovers every cart and BMP icon exposed by the runtime catalog.
-//   D-PAD        move cursor across game grid
-//   A / START    launch selected cart
+//   D-PAD        move cursor across game grid / market list
+//   A / START    launch or install selected cart
+//   SELECT       toggle Library / Market when online market host is enabled
 
 import "sprites.ember";
 import "menu.ember";
+import "market.ember";
 
 @entry
 fn boot() -> i64 {
