@@ -464,6 +464,10 @@ exactly this layout:
 the palette as it is, not the screen's look. The Screen button (Off, Crisp, Soft LCD, Warm glow) and the
 backlight change how the game appears, never what the editor shows.
 
+**Visual tilemaps.** To paint and round-trip ASCII tilemaps directly in your cart (with live sprite tile
+previews, a `160x144` screen viewport guide, and zero VM changes), open the **Map** panel (`Alt+M`); see
+[Visual Tilemap Editor](11-tilemap-editor.md).
+
 ## 5. Text and the font
 
 The font is 3 x 5 pixels per glyph in a 4 x 6 cell, ASCII 32 to 126. Lowercase draws as uppercase and bytes

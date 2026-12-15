@@ -1626,6 +1626,141 @@ async function moduleSections(modPath) {
     return '(' + checkedTicks + ' ticks exact core/model parity + transforms + section round-trip)';
   });
 
+  // Shared tracing & music_model.cjs replay helpers for shipped_carts and trace_queue_cue_parity
+  const decodeStrLit = (s) => s.replace(/\\(n|r|t|\\|")/g, (_, c) => (c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c));
+  const traceCartMusic = (src, blocks, label) => {
+    const tuneText = {}, queueTexts = [], cueTexts = [];
+    for (const b of blocks) {
+      const mt = /music\(r"""([\s\S]*?)"""\)/.exec(src.slice(b.start, b.end));
+      assert(mt, label + ': block ' + b.name + ' has no music call');
+      tuneText[b.name] = mt[1];
+    }
+    let traced = src;
+    traced = traced.replace(/\btune_([a-z][a-z0-9_]*)\(\);/g, (m0, n1) => m0 + ' trace("M tune ' + n1 + '");');
+    traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
+    traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
+    traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
+    traced = traced.replace(/\bmusic_tempo\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M tempo"); tracen(' + a + '); ' + m0);
+    traced = traced.replace(/\bmusic_lane\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M lane"); tracen(' + a + '); tracen(' + b + '); ' + m0);
+    traced = traced.replace(/\bmusic_transpose\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M trans"); tracen(' + a + '); tracen(' + b + '); ' + m0);
+    traced = traced.replace(/\bmusic_vary\(((?:[^(),]|\([^()]*\))*),((?:[^(),]|\([^()]*\))*),((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b, c, d) => 'trace("M vary"); tracen(' + a + '); tracen(' + b + '); tracen(' + c + '); tracen(' + d + '); ' + m0);
+    traced = traced.replace(/\bmusic_section\("([^"]*)",((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M sec ' + a + '"); tracen(' + b + '); ' + m0);
+    traced = traced.replace(/\bmusic_queue\(\s*r"""([\s\S]*?)"""\s*\);/g, (m0, body) => {
+      const id = queueTexts.push(body) - 1;
+      return 'trace("M queue ' + id + '"); ' + m0;
+    });
+    traced = traced.replace(/\bmusic_queue\(\s*"((?:[^"\\]|\\.)*)"\s*\);/g, (m0, body) => {
+      const id = queueTexts.push(decodeStrLit(body)) - 1;
+      return 'trace("M queue ' + id + '"); ' + m0;
+    });
+    traced = traced.replace(/\bmusic_cue\(\s*r"""([\s\S]*?)"""\s*,((?:[^()]|\([^()]*\))*)\);/g, (m0, body, q) => {
+      const id = cueTexts.push(body) - 1;
+      return 'trace("M cue ' + id + '"); tracen(' + q + '); ' + m0;
+    });
+    traced = traced.replace(/\bmusic_cue\(\s*"((?:[^"\\]|\\.)*)"\s*,((?:[^()]|\([^()]*\))*)\);/g, (m0, body, q) => {
+      const id = cueTexts.push(decodeStrLit(body)) - 1;
+      return 'trace("M cue ' + id + '"); tracen(' + q + '); ' + m0;
+    });
+    return { traced, tuneText, queueTexts, cueTexts };
+  };
+  const replayModelStream = (tr, tables, ticks, label) => {
+    const model = MODEL.createModel(M), out = [];
+    const feed = (lines) => {
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i]; let mm;
+        if ((mm = /^M tune (\S+)$/.exec(l))) { assert(tables.tuneText[mm[1]] !== undefined, label + ': a call of tune ' + mm[1] + ', which has no block'); model.music(tables.tuneText[mm[1]]); }
+        else if (l === 'M stop') model.stop();
+        else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
+        else if (l === 'M duck') { assert(/^-?\d+$/.test(lines[i + 1] || ''), label + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
+        else if (l === 'M tempo') { model.tempo(+lines[++i]); }
+        else if (l === 'M lane') { model.lane(+lines[i + 1], +lines[i + 2]); i += 2; }
+        else if (l === 'M trans') { model.transpose(+lines[i + 1], +lines[i + 2]); i += 2; }
+        else if (l === 'M vary') { model.vary(+lines[i + 1], +lines[i + 2], +lines[i + 3], +lines[i + 4]); i += 4; }
+        else if ((mm = /^M sec (.*)$/.exec(l))) { model.section(mm[1], +lines[++i]); }
+        else if ((mm = /^M queue (\d+)$/.exec(l))) { assert(tables.queueTexts[+mm[1]] !== undefined, label + ': missing queued tune #' + mm[1]); model.queue(tables.queueTexts[+mm[1]]); }
+        else if ((mm = /^M cue (\d+)$/.exec(l))) { assert(tables.cueTexts[+mm[1]] !== undefined, label + ': missing cue tune #' + mm[1]); assert(/^-?\d+$/.test(lines[i + 1] || ''), label + ': cue line missing quantized arg'); model.cue(tables.cueTexts[+mm[1]], +lines[++i]); }
+      }
+    };
+    feed(tr.tl[0] || []);
+    for (let t = 1; t <= ticks; t++) { feed(tr.tl[t] || []); out.push(model.tick(t).map((e) => e.slice(0, 5).join(',')).join('|')); }
+    return out;
+  };
+
+  // ---- trace_queue_cue_parity ----------------------------------------------------------------------------------
+  await asection(tag('trace_queue_cue_parity'), async () => {
+    const baseText =
+      'tune base tps 4 key D mode dorian lead pulse 8\n' +
+      'lead   0...2.4.6...4.2.\n' +
+      'bass   r.......f...o.--\n' +
+      'drums  5...4.2.1...4.2.\n' +
+      'chords 0\n';
+    const cueBarText =
+      'tune sting_bar tps 4 key C mode major lead triangle 11\n' +
+      'lead   0.2.4.7.9...----\n' +
+      'chords 0\n';
+    const cueNowText =
+      'tune sting_now tps 4 key G mode minor lead saw 10\n' +
+      'lead   7.5.3.0.--------\n' +
+      'chords 0\n';
+    const queuedText =
+      'tune next_area tps 5 key E mode phrygian lead square 9\n' +
+      'lead   0.1.3.4.7.4.3.1.\n' +
+      'bass   r...f...r...o...\n' +
+      'drums  1.4.2.4.5.1.2.6.\n' +
+      'chords 0\n';
+    const cartSrc =
+      '// @tune base begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0\n' +
+      'fn tune_base() {\n' +
+      '    music(' + rawLit(baseText) + ');\n' +
+      '}\n' +
+      '// @tune base end\n' +
+      'fn play_bar_cue() {\n' +
+      '    music_cue(' + rawLit(cueBarText) + ', 1);\n' +
+      '}\n' +
+      'fn queue_next_area() {\n' +
+      '    music_queue(' + rawLit(queuedText) + ');\n' +
+      '}\n' +
+      '@entry fn boot() -> i64 {\n' +
+      '    tune_base();\n' +
+      '    return 1;\n' +
+      '}\n' +
+      '@on_tick fn tick() {\n' +
+      '    cls(0);\n' +
+      '    if (frame() == 40) { play_bar_cue(); }\n' +
+      '    if (frame() == 160) { music_cue(' + rawLit(cueNowText) + ', 0); }\n' +
+      '    if (frame() == 260) { queue_next_area(); }\n' +
+      '    if (frame() == 350) { music_vary(0, 1, 1, 17); }\n' +
+      '}\n';
+    const TICKS = 440;
+    const blocks = M.findBlocks(cartSrc);
+    assert(blocks.length === 1 && blocks[0].name === 'base', 'trace_queue_cue_parity: expected 1 @tune block');
+    const tables = traceCartMusic(cartSrc, blocks, 'trace_queue_cue_parity');
+    assert(tables.cueTexts.length === 2 && tables.queueTexts.length === 1, 'trace_queue_cue_parity: captured 2 cues and 1 queue');
+    const runCart = (text) => {
+      R.fresh();
+      const lr = R.load(text, 1);
+      assert(lr.rc === 0 && lr.diag.length === 0, 'trace_queue_cue_parity load failed: ' + JSON.stringify(lr.diag.slice(0, 3)));
+      const musicRecs = [], logs = R.takeLog(), tl = { 0: logs.slice() }, all = logs.slice();
+      for (let t = 1; t <= TICKS; t++) {
+        assert(M2._ec_tick(0) === 0, 'trace_queue_cue_parity trap at tick ' + t);
+        musicRecs.push(R.audio().music);
+        const l = R.takeLog();
+        if (l.length) { tl[t] = l; for (const x of l) all.push(x); }
+      }
+      return { musicRecs, tl, logs: all };
+    };
+    const mu = runCart(cartSrc), tr = runCart(tables.traced);
+    const wantStream = replayModelStream(tr, tables, TICKS, 'trace_queue_cue_parity');
+    for (let t = 0; t < TICKS; t++) {
+      assert(tr.musicRecs[t].join('|') === mu.musicRecs[t].join('|'), 'trace_queue_cue_parity: traced differs at tick ' + (t + 1));
+      assert(mu.musicRecs[t].join('|') === wantStream[t], 'trace_queue_cue_parity: tick ' + (t + 1) + ' core ' + mu.musicRecs[t].join('|') + ' != model ' + wantStream[t]);
+    }
+    const saw = {};
+    for (const l of tr.logs) { const m1 = /^M (tune|cue|queue|vary)\b/.exec(l); if (m1) saw[m1[1]] = (saw[m1[1]] || 0) + 1; }
+    assert(saw.tune === 1 && saw.cue === 2 && saw.queue === 1 && saw.vary === 1, 'trace_queue_cue_parity: trace counts ' + JSON.stringify(saw));
+    return '(' + TICKS + ' ticks 0-diff parity; traced ' + JSON.stringify(saw) + ')';
+  });
+
   // ---- shipped_carts -------------------------------------------------------------------------------------------
   await asection(tag('shipped_carts'), async () => {
     const n = M2._ec_cart_count(), notes = [];
@@ -1693,17 +1828,8 @@ async function moduleSections(modPath) {
         assert(bl && /^\s*\(\s*r"""tune /.test(music.slice(t.e, t.e + 40)) && /(^|\n)\s*$/.test(music.slice(bl.start, t.s).split('\n').pop() || '') , name + ': music( outside a tune block, or not as a statement, at ' + t.s);
       }
       // the traced copy: every music call also writes a log line, so the lifecycle model can be fed the calls the cart really made
-      let traced = music;
-      traced = traced.replace(/\btune_([a-z][a-z0-9_]*)\(\);/g, (m0, n1) => m0 + ' trace("M tune ' + n1 + '");');
-      traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
-      traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
-      traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
-      traced = traced.replace(/\bmusic_tempo\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M tempo"); tracen(' + a + '); ' + m0);
-      traced = traced.replace(/\bmusic_lane\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M lane"); tracen(' + a + '); tracen(' + b + '); ' + m0);
-      traced = traced.replace(/\bmusic_transpose\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M trans"); tracen(' + a + '); tracen(' + b + '); ' + m0);
-      traced = traced.replace(/\bmusic_section\("([^"]*)",((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M sec ' + a + '"); tracen(' + b + '); ' + m0);
-      const tuneText = {};
-      for (const b of blocks) { const mt = /music\(r"""([\s\S]*?)"""\)/.exec(music.slice(b.start, b.end)); assert(mt, name + ': block ' + b.name + ' has no music call'); tuneText[b.name] = mt[1]; }
+      const traceTables = traceCartMusic(music, blocks, name);
+      const traced = traceTables.traced;
       const run = (text, inputs) => {
         R.fresh();
         const lr = R.load(text, 1);
@@ -1725,25 +1851,7 @@ async function moduleSections(modPath) {
       // a cart with its own music is driven through its scenes (the title, play, a pause, game over, a restart): the games' own scripts
       const passes = [['scripted input', hasOwn && GAME_SCRIPT[name] ? scriptMask(GAME_SCRIPT[name], TICKS) : scripted(TICKS)]].concat(fallback ? [] : [['no input', null]]);
       // the lifecycle model fed with the calls the traced copy logged on each tick (the natives of a tick run first, then the sequencer)
-      const modelStream = (tr) => {
-        const model = MODEL.createModel(M), out = [];
-        const feed = (lines) => {
-          for (let i = 0; i < lines.length; i++) {
-            const l = lines[i]; let mm;
-            if ((mm = /^M tune (\S+)$/.exec(l))) { assert(tuneText[mm[1]] !== undefined, name + ': a call of tune ' + mm[1] + ', which has no block'); model.music(tuneText[mm[1]]); }
-            else if (l === 'M stop') model.stop();
-            else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
-            else if (l === 'M duck') { assert(/^-?\d+$/.test(lines[i + 1] || ''), name + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
-            else if (l === 'M tempo') { model.tempo(+lines[++i]); }
-            else if (l === 'M lane') { model.lane(+lines[i + 1], +lines[i + 2]); i += 2; }
-            else if (l === 'M trans') { model.transpose(+lines[i + 1], +lines[i + 2]); i += 2; }
-            else if ((mm = /^M sec (.*)$/.exec(l))) { model.section(mm[1], +lines[++i]); }
-          }
-        };
-        feed(tr.tl[0] || []);
-        for (let t = 1; t <= TICKS; t++) { feed(tr.tl[t] || []); out.push(model.tick(t).map((e) => e.slice(0, 5).join(',')).join('|')); }
-        return out;
-      };
+      const modelStream = (tr) => replayModelStream(tr, traceTables, TICKS, name);
       const kinds = {};
       let own = 0;
       for (const [pn, inputs] of passes) {
@@ -1754,7 +1862,7 @@ async function moduleSections(modPath) {
           const tr = run(traced, inputs);
           wantStream = modelStream(tr);
           for (let t = 0; t < TICKS; t++) if (tr.cartRecs[t].join('|') !== mu.cartRecs[t].join('|') || tr.musicRecs[t].join('|') !== mu.musicRecs[t].join('|')) throw new Error(name + ' (' + pn + '): the traced copy differs from the cart at tick ' + (t + 1));
-          for (const l of tr.logs) { const m1 = /^M (tune|stop|pause|duck)\b/.exec(l); if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1; const m2 = /^M tune (\S+)$/.exec(l); if (m2) called.add(m2[1]); }
+          for (const l of tr.logs) { const m1 = /^M (tune|stop|pause|duck|tempo|lane|trans|vary|sec|queue|cue)\b/.exec(l); if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1; const m2 = /^M tune (\S+)$/.exec(l); if (m2) called.add(m2[1]); }
         }
         const expectLines = hasOwn ? called.size : blocks.length;
         eq(mt.logs.filter((l) => l.startsWith('music: ')), expectLines ? Array(mt.logs.filter((l) => l.startsWith('music: ')).length).fill("music: line 1: the first line must start with 'tune <name>'") : [], name + ' (' + pn + '): the muted copy logs only the line-1 rejection');

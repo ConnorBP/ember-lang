@@ -1040,7 +1040,8 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 }
 @container (max-width: 419px) {
   .mk-chords-wrap { padding-left: 0; }
-  .mk-stage-body { flex-direction: column; gap: 4px; }
+  .mk-stage-body { flex-direction: column; align-items: stretch; gap: 4px; }
+  .mk-roll-col { width: 100%; max-width: 100%; }
   .mk-mixer {
     flex: 0 0 auto; width: 100%; display: flex; flex-direction: row; overflow-x: auto;
     border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 6px;
@@ -1051,7 +1052,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 }
 @media (pointer: coarse) {
   .mk select, .mk input[type=text], .mk input[type=number], .mk-btn, .mk-chk, .mk-tab { min-height: 44px; }
-  .mk .mk-xs, .mk .mk-sm { min-height: 36px; min-width: 36px; }
+  .mk .mk-xs, .mk .mk-sm { min-height: 44px; min-width: 44px; }
   .mk select, .mk input[type=text], .mk input[type=number] { font-size: 16px; }      /* no page zoom when focused on a phone */
   .mk-chk input { width: 26px; height: 26px; }
   .mk-chord select { min-height: 44px; }
