@@ -106,6 +106,15 @@ void build_embedded_catalog(CatalogState& s) {
         CatalogEntry e;
         e.name.assign(ec.name, nlen);
         e.title = format_title(e.name);
+        e.version = "1.0.0";
+        e.version_code = 100;
+        e.min_runtime_version = 10000;
+        if (ec.src && ec.len > 0) {
+            const CartHeaderMeta hm = parse_cart_header_meta(ec.src, size_t(ec.len));
+            if (!hm.version.empty()) e.version = hm.version;
+            if (hm.version_code > 0) e.version_code = hm.version_code;
+            if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+        }
         e.from_host = false;
         e.embedded_index = i;
         if (ec.icon && ec.icon_len > 0) {
@@ -185,9 +194,104 @@ bool try_load_host_icon(const fs::path& scope_root, const fs::path& candidate, D
     if (!read_regular_file_bounded(canon, kMaxBmpBytes, bytes)) return false;
     return decode_bmp_to_palette(bytes.data(), bytes.size(), out, kMaxBmpDim);
 }
+
+// Parse optional version_code for `stem` from <scripts>/.market_meta.json or <stem>.meta.json.
+int read_meta_version_code_from_json(const std::string& json, const std::string& slug) {
+    const std::string needle = "\"" + slug + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return 0;
+    size_t vc = json.find("\"version_code\"", pos + needle.size());
+    size_t brace_end = json.find('}', pos + needle.size());
+    if (vc == std::string::npos || (brace_end != std::string::npos && vc > brace_end)) return 0;
+    size_t colon = json.find(':', vc + 14);
+    if (colon == std::string::npos) return 0;
+    size_t p = colon + 1;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\n' || json[p] == '\r')) ++p;
+    int val = 0;
+    while (p < json.size() && json[p] >= '0' && json[p] <= '9') {
+        if (val > 200000000) return 0;
+        val = val * 10 + (json[p] - '0');
+        ++p;
+    }
+    return val;
+}
+
+void populate_host_version(const fs::path& src_canon, const std::string& market_meta_json, CatalogEntry& e) {
+    e.version = "1.0.0";
+    e.version_code = 1;
+    e.min_runtime_version = 10000;
+    // Read first 4096 bytes of source to parse // @cart.* headers without loading full source eagerly.
+    std::ifstream f(src_canon, std::ios::binary);
+    if (f) {
+        char head[4096];
+        f.read(head, sizeof head);
+        const std::streamsize got = f.gcount();
+        if (got > 0) {
+            const CartHeaderMeta hm = parse_cart_header_meta(head, size_t(got));
+            if (!hm.version.empty()) e.version = hm.version;
+            if (hm.version_code > 0) e.version_code = hm.version_code;
+            if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+        }
+    }
+    if (!market_meta_json.empty()) {
+        const int mv = read_meta_version_code_from_json(market_meta_json, e.name);
+        if (mv > e.version_code) e.version_code = mv;
+    }
+}
 #endif
 
 }  // namespace
+
+// ------------------------------------------------------------------ @cart.* header parser
+CartHeaderMeta parse_cart_header_meta(const char* src, size_t len) {
+    CartHeaderMeta out;
+    if (!src || len == 0) return out;
+    size_t pos = 0;
+    int line_no = 0;
+    while (pos < len && line_no < 32) {
+        size_t eol = pos;
+        while (eol < len && src[eol] != '\n' && src[eol] != '\r') ++eol;
+        size_t p = pos;
+        while (p < eol && (src[p] == ' ' || src[p] == '\t')) ++p;
+        if (p + 8 < eol && src[p] == '/' && src[p + 1] == '/') {
+            p += 2;
+            while (p < eol && (src[p] == ' ' || src[p] == '\t')) ++p;
+            if (p + 6 < eol && std::memcmp(src + p, "@cart.", 6) == 0) {
+                p += 6;
+                size_t kstart = p;
+                while (p < eol && src[p] != ':' && src[p] != ' ' && src[p] != '\t') ++p;
+                const std::string key(src + kstart, p - kstart);
+                while (p < eol && (src[p] == ' ' || src[p] == '\t')) ++p;
+                if (p < eol && src[p] == ':') {
+                    ++p;
+                    while (p < eol && (src[p] == ' ' || src[p] == '\t')) ++p;
+                    size_t vend = eol;
+                    while (vend > p && (src[vend - 1] == ' ' || src[vend - 1] == '\t')) --vend;
+                    const std::string val(src + p, vend - p);
+                    if (key == "version" && val.size() <= 16) {
+                        out.version = val;
+                    } else if (key == "version_code" || key == "min_runtime_version") {
+                        int v = 0;
+                        bool ok = !val.empty();
+                        for (char c : val) {
+                            if (c < '0' || c > '9' || v > 200000000) { ok = false; break; }
+                            v = v * 10 + (c - '0');
+                        }
+                        if (ok && v > 0) {
+                            if (key == "version_code") out.version_code = v;
+                            else out.min_runtime_version = v;
+                        }
+                    }
+                }
+            }
+        }
+        pos = eol;
+        if (pos < len && src[pos] == '\r') ++pos;
+        if (pos < len && src[pos] == '\n') ++pos;
+        ++line_no;
+    }
+    return out;
+}
 
 // ------------------------------------------------------------------ validation
 bool is_safe_cart_name(const char* p, size_t len) {
@@ -336,6 +440,19 @@ int catalog_set_scripts_dir(const char* path) {
     const fs::path root = fs::canonical(fs::path(path), ec);
     if (ec || !fs::is_directory(root, ec) || ec) return 0;
 
+    std::string market_meta_json;
+    {
+        std::vector<uint8_t> mb;
+        const fs::path mp = root / ".market_meta.json";
+        std::error_code mec;
+        if (fs::exists(mp, mec) && !mec) {
+            const fs::path mc = fs::canonical(mp, mec);
+            if (!mec && path_strictly_within(root, mc) && read_regular_file_bounded(mc, 262144, mb)) {
+                market_meta_json.assign(reinterpret_cast<const char*>(mb.data()), mb.size());
+            }
+        }
+    }
+
     std::unordered_map<std::string, CatalogEntry> found;
     for (const fs::directory_entry& de : fs::directory_iterator(root, ec)) {
         if (ec) break;
@@ -359,6 +476,7 @@ int catalog_set_scripts_dir(const char* path) {
             e.host_src_path = entry_canon.string();
             e.host_dir_path = root.string();
             e.is_dir_cart = false;
+            populate_host_version(entry_canon, market_meta_json, e);
 
             DecodedIcon dec;
             if (try_load_host_icon(root, root / (stem + ".bmp"), dec) ||
@@ -392,6 +510,7 @@ int catalog_set_scripts_dir(const char* path) {
             e.host_src_path = src_canon.string();
             e.host_dir_path = entry_canon.string();
             e.is_dir_cart = true;
+            populate_host_version(src_canon, market_meta_json, e);
 
             DecodedIcon dec;
             if (try_load_host_icon(entry_canon, entry_canon / "icon.bmp", dec) ||
@@ -498,6 +617,80 @@ int catalog_register_icon(const char* name, const uint8_t* bmp_data, size_t bmp_
         }
     }
     return 1;
+}
+
+int catalog_upsert_cart(const char* name, const char* title, const char* src, size_t src_len,
+                        int version_code, const uint8_t* icon_bmp, size_t icon_len) {
+    ensure_initialized();
+    if (!name || !src || src_len == 0 || src_len > size_t(kMaxSourceBytes)) return 0;
+    const size_t nlen = std::strlen(name);
+    if (!is_safe_cart_name(name, nlen)) return 0;
+    if (is_bootloader_id(name)) return 0;
+
+    DecodedIcon dec;
+    bool has_dec = false;
+    if (icon_bmp && icon_len > 0) {
+        if (decode_bmp_to_palette(icon_bmp, icon_len, dec, kMaxBmpDim)) {
+            has_dec = true;
+        }
+    }
+
+    CatalogState& s = state();
+    std::string key(name, nlen);
+    std::string ttl = (title && title[0] != '\0') ? std::string(title) : format_title(key);
+    const CartHeaderMeta hm = parse_cart_header_meta(src, src_len);
+    const int vc = version_code > 0 ? version_code : (hm.version_code > 0 ? hm.version_code : 1);
+
+    if (has_dec) {
+        s.registered_icons[key] = dec;
+    }
+
+    for (CatalogEntry& e : s.entries) {
+        if (e.name == key) {
+            e.title = ttl;
+            e.from_host = false;
+            e.embedded_index = -1;
+            e.src_cache.assign(src, src_len);
+            e.src_loaded = true;
+            e.version = hm.version.empty() ? "1.0.0" : hm.version;
+            e.version_code = vc;
+            if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+            if (has_dec) {
+                e.has_icon = true;
+                e.icon = dec;
+            }
+            return 1;
+        }
+    }
+
+    if (int(s.entries.size()) >= kMaxCatalogCarts) return 0;
+    CatalogEntry e;
+    e.name = key;
+    e.title = ttl;
+    e.from_host = false;
+    e.embedded_index = -1;
+    e.src_cache.assign(src, src_len);
+    e.src_loaded = true;
+    e.version = hm.version.empty() ? "1.0.0" : hm.version;
+    e.version_code = vc;
+    e.min_runtime_version = hm.min_runtime_version > 0 ? hm.min_runtime_version : 10000;
+    if (has_dec) {
+        e.has_icon = true;
+        e.icon = std::move(dec);
+    } else {
+        auto it = s.registered_icons.find(key);
+        if (it != s.registered_icons.end() && it->second.valid()) {
+            e.has_icon = true;
+            e.icon = it->second;
+        }
+    }
+    s.entries.push_back(std::move(e));
+    return 1;
+}
+
+int catalog_cart_version_code(int idx) {
+    const CatalogEntry* e = catalog_at(idx);
+    return e ? e->version_code : 0;
 }
 
 bool catalog_read_scoped_file(int idx, const char* rel_filename, size_t len,

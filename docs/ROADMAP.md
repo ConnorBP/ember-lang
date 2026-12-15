@@ -1566,5 +1566,26 @@ silky perspective scaling, cinematic 90-degree corner turns, and beat-locked mus
   with `music_queue()` and bar-quantized `music_cue()` stingers.
 
 
+### Cart Market API, Signed Official Releases & Bootloader Self-Update — ✓ SHIPPED
+
+- **Market API, Signing & Deployment (`tools/market/`, `functions/api/v1/[[route]].js`, `market/carts/`)**:
+  Versioned HTTP JSON API (`/api/v1/index.json`, `/api/v1/carts`, `/api/v1/carts/<slug>.json`,
+  `cart.ember`, `icon.bmp`, `POST /api/v1/carts`) with RFC 8032 Ed25519 canonical signing
+  (`ember-market-sig-v1`), SHA-256 integrity, anti-rollback (`409`), anti-hijack (`403`),
+  unsigned-bootloader rejection (`403`), static catalog builder, zero-dep Node reference
+  server, and Cloudflare Pages Functions adapter.
+- **Core Crypto, Runtime Version & Host Bridges (`console/core/console_market.{hpp,cpp}`, `console/linux/market_client.hpp`, `web/console/cart_market.js`)**:
+  In-core FIPS 180-4 SHA-256 + `ember::ed25519::verify` + non-destructive dry-run compile
+  gate, `runtime_version()` / `runtime_draw_version()` (`1.2.0` / `10200`), strict bootloader-mode
+  `market_*` isolation, zero-new-deps native Linux/ARM64 HTTP/HTTPS client with `launcher.booting`
+  crash-watchdog fallback to embedded `launcher`, and Web `EP.CartMarket` integration with
+  save-preserving cart updates.
+- **Bootloader Market Browser (`console/carts/launcher/market.ember`)**:
+  Chord-safe `LIB`/`MKT` mode switcher (`SELECT` when `market_available() != 0`, pixel-identical
+  offline default), `24x24` icons, `[GET]`/`[UPD]`/`[PLAY]`/`[OK]`/`[INST]`/`[RT!]` badges,
+  `OFC`/`SYS`/`COM` trust indicators, progress bar, newer-runtime alert banner, and one-press
+  Install & Launch.
+
+
 
 

@@ -35,6 +35,9 @@ out=${1:-_site}
 # the Docs Insert fuzz takes longer than a Pages build may; the console-docs-insert-fuzz job in ci.yml gates every push and pull request
 CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1 bash "$root/tools/check_console_web.sh" "$root"
 bash "$root/tools/stage_console_site.sh" "$root" "$out"
+if [ -d "$root/market/carts" ]; then
+  node "$root/tools/market/build_index.cjs" --carts-dir "$root/market/carts" --out "$out/api/v1"
+fi
 
 cat > "$out/_headers" <<'HEADERS'
 /*
@@ -53,5 +56,8 @@ cat > "$out/_headers" <<'HEADERS'
   ! Content-Type
   Content-Type: application/manifest+json
   Cache-Control: public, max-age=0, must-revalidate
+/api/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-store
 HEADERS
 echo "built the site in $out (with _headers)"

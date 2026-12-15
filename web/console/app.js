@@ -147,6 +147,8 @@
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
+  let cartMarket = null;
+  let bootWatchdogArmed = false;
   const inApp = function () { return !!phone && phone.active(); };
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
   // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files
@@ -292,8 +294,10 @@
     const idx = safe(function () { return M._ec_take_pending_launch(0, 0); });
     if (idx === ABORT || idx < 0) return false;
     const target = safe(function () { return M.UTF8ToString(M._ec_pending_launch_ptr(), M._ec_pending_launch_len()); });
-    if (target === ABORT || !target || !cartById(target)) return false;
-    coldLoadCart(target);
+    if (target === ABORT || !target) return false;
+    const hit = cartById(target) || (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(target)));
+    if (!hit) return false;
+    coldLoadCart(hit.id);
     rebuildPicker();
     return true;
   }
@@ -1308,7 +1312,24 @@
     if (tilemapHook) tilemapHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
+    bootWatchdogArmed = false;
+    if (M && typeof M._ec_set_bootloader_mode === 'function') {
+      safe(function () { M._ec_set_bootloader_mode(c.id === 'launcher' ? 1 : 0); });
+    }
     reportStored(stored);
+    if (c.id === 'launcher' && cartMarket && isOriginalNow()) {
+      const ovr = cartMarket.getBootloaderOverride();
+      if (ovr && ovr.src) {
+        cartMarket.armBootloaderWatchdog();
+        const ovrRes = ecLoad(EP.CartFiles.project('launcher', ovr.src), 1);
+        if (ovrRes && ovrRes.rc === 0) {
+          bootWatchdogArmed = true;
+          handleLoad(ovrRes, 'boot');
+          return;
+        }
+        cartMarket.quarantineBootloaderOverride('override failed to boot');
+      }
+    }
     let r = ecLoad(heldBack.delete(c.id) ? origProject(c) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
     if (!r) return;
     if (r.rc === -1 && hasOriginal(c) && !isOriginalNow()) {
@@ -1784,7 +1805,18 @@
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
+          if (bootWatchdogArmed) {
+            bootWatchdogArmed = false;
+            if (rc !== 0 && cartId === 'launcher' && cartMarket) {
+              cartMarket.quarantineBootloaderOverride('override trapped on tick 1');
+              coldLoadCart('launcher');
+              acc = 0;
+              break;
+            }
+            if (cartMarket) cartMarket.clearBootloaderWatchdog();
+          }
           afterCall(true);
+          if (cartMarket) cartMarket.poll();
           if (consumePendingLaunch()) { acc = 0; break; }
           if (rc === 1) onTrap();
           else if (rc === 2) { idle = true; refreshChip(); }
@@ -3019,6 +3051,30 @@
     });
     if (rv === ABORT) return;
     if (myCarts) loadMyCarts();
+    if (!EMBED && EP.CartMarket && typeof M._ec_market_reset === 'function') {
+      const upsertMarketCart = function (rec, silent) {
+        const hit = carts.find(function (x) { return x.id === rec.id; });
+        if (hit) {
+          hit.title = rec.title || hit.title;
+          hit.orig = rec.src;
+          delete hit.origFiles;
+        } else {
+          carts.push({ id: rec.id, title: rec.title || rec.id.toUpperCase(), orig: rec.src, market: true });
+        }
+        if (!silent) rebuildPicker();
+      };
+      cartMarket = EP.CartMarket.create({
+        M: M,
+        store: store,
+        ns: NS,
+        onInstallCart: upsertMarketCart,
+        onInstallBootloader: function () {
+          if (cartId === 'launcher') coldLoadCart('launcher');
+        },
+        onLog: addLog,
+      });
+      cartMarket.restoreInstalled();
+    }
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.
     if (carts.some(function (c) { return c.id === 'launcher'; })) prefs.cart = 'launcher';

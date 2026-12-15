@@ -64,4 +64,13 @@ fn load_sprites() {
         ded
         .c.
     """, 3);
+
+    // Slot 4: 5x5 verified official star badge
+    sprite(r"""
+        ..d..
+        .ded.
+        ddedd
+        .dcd.
+        .c.c.
+    """, 4);
 }

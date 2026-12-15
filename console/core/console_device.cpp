@@ -8,6 +8,7 @@
 // arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras, where px
 // counts the on-screen pixels a draw touches).
 #include "console_catalog.hpp"
+#include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
 
@@ -745,6 +746,157 @@ int64_t n_cart_launch_name(uint8_t* p, int64_t len) {
     return int64_t(catalog_request_launch_name(reinterpret_cast<const char*>(p), size_t(len)));
 }
 
+// ---- runtime version & bootloader-only cart market natives ----
+int64_t draw_ascii_at(const std::string& text, int64_t x, int64_t y) {
+    Work wk;
+    g_dev.cur_x = clampi(x, -4096, 4096);
+    g_dev.cur_y = clampi(y, -4096, 4096);
+    g_dev.cur_x0 = g_dev.cur_x;
+    const int64_t len = int64_t(text.size());
+    wk.extra = len >> 2;
+    const int s = g_dev.tscale;
+    for (int64_t i = 0; i < len; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(text[size_t(i)]);
+        if (ch == '\n') {
+            g_dev.cur_x = g_dev.cur_x0;
+            g_dev.cur_y += 6 * s;
+            continue;
+        }
+        if (i < kTextMax) glyph(ch, g_dev.cur_x, g_dev.cur_y);
+        g_dev.cur_x += 4 * s;
+        keep_cursor();
+    }
+    keep_cursor();
+    return g_dev.cur_x;
+}
+
+int64_t n_runtime_version() {
+    return int64_t(kRuntimeVersion);
+}
+
+int64_t n_runtime_draw_version(int64_t x, int64_t y) {
+    std::string label = "v";
+    label += kRuntimeVersionStr;
+    return draw_ascii_at(label, x, y);
+}
+
+int64_t n_market_available() {
+    return (market_is_bootloader_mode() && market_is_enabled()) ? 1 : 0;
+}
+
+int64_t n_market_state() {
+    if (!market_is_bootloader_mode()) return 0;
+    return int64_t(market_get_state());
+}
+
+int64_t n_market_refresh() {
+    if (!market_is_bootloader_mode()) return 0;
+    return int64_t(market_request_refresh());
+}
+
+int64_t n_market_count() {
+    if (!market_is_bootloader_mode()) return 0;
+    return int64_t(market_entry_count());
+}
+
+int64_t n_market_draw_name(int64_t idx, int64_t x, int64_t y) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e) return 0;
+    return draw_ascii_at(e->title, x, y);
+}
+
+int64_t n_market_draw_author(int64_t idx, int64_t x, int64_t y) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e) return 0;
+    return draw_ascii_at(e->author, x, y);
+}
+
+int64_t n_market_draw_tag(int64_t idx, int64_t x, int64_t y) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e) return 0;
+    return draw_ascii_at(e->tag, x, y);
+}
+
+int64_t n_market_draw_version(int64_t idx, int64_t x, int64_t y) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e) return 0;
+    std::string label = "v";
+    label += e->version;
+    return draw_ascii_at(label, x, y);
+}
+
+int64_t n_market_icon(int64_t idx, int64_t slot) {
+    Work wk;
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX || slot < 0 || slot >= kMaxSprites) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e || !e->has_icon || !e->icon.valid()) return 0;
+    if (e->icon.w > kMaxSpriteDim || e->icon.h > kMaxSpriteDim) return 0;
+    Sprite s;
+    s.w = e->icon.w;
+    s.h = e->icon.h;
+    std::memset(s.px, 255, sizeof s.px);
+    for (int y = 0; y < s.h; ++y) {
+        std::memcpy(s.px + y * kMaxSpriteDim, e->icon.px.data() + size_t(y) * size_t(s.w), size_t(s.w));
+    }
+    g_dev.bank[int(slot)] = s;
+    g_dev.zmap_on[int(slot)] = false;
+    wk.extra = int64_t(s.w * s.h) >> 3;
+    return 1;
+}
+
+int64_t n_market_installed(int64_t idx) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    return int64_t(market_installed_status(int(idx)));
+}
+
+int64_t n_market_info(int64_t idx, int64_t field) {
+    if (!market_is_bootloader_mode()) return 0;
+    if (idx == -1) {
+        switch (field) {
+            case 0: return int64_t(market_get_latest_runtime());
+            case 1: return int64_t(market_get_last_error());
+            case 2: return int64_t(market_get_last_installed_idx());
+            default: return 0;
+        }
+    }
+    if (idx < 0 || idx > INT32_MAX) return 0;
+    const MarketEntry* e = market_entry_at(int(idx));
+    if (!e) return 0;
+    switch (field) {
+        case 0: return int64_t(e->size_bytes);
+        case 1: return int64_t(e->version_code);
+        case 2: return int64_t(market_installed_version_code(int(idx)));
+        case 3: return int64_t(e->min_runtime_version);
+        case 4: return e->official_verified ? 1 : 0;
+        case 5: return int64_t(e->kind);
+        case 6: {
+            const int s = g_dev.tscale;
+            const int64_t chars = int64_t(e->title.size());
+            return chars > 0 ? chars * 4 * s - s : 0;
+        }
+        default: return 0;
+    }
+}
+
+int64_t n_market_install(int64_t idx) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    return int64_t(market_request_install(int(idx)));
+}
+
+int64_t n_market_launch(int64_t idx) {
+    if (!market_is_bootloader_mode() || idx < 0 || idx > INT32_MAX) return 0;
+    return int64_t(market_request_launch(int(idx)));
+}
+
+int64_t n_market_progress() {
+    if (!market_is_bootloader_mode()) return 0;
+    return int64_t(market_get_progress());
+}
+
 }  // namespace
 
 #include "console_music.inc"
@@ -858,6 +1010,22 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "music_section", &n_music_section, I, {U8S, I});      // 60
     reg(m, "music_queue", &n_music_queue, I, {U8S});             // 61
     reg(m, "music_cue", &n_music_cue, I, {U8S, I});              // 62
+    reg(m, "runtime_version", &n_runtime_version, I, {});        // 63
+    reg(m, "runtime_draw_version", &n_runtime_draw_version, I, {I, I}); // 64
+    reg(m, "market_available", &n_market_available, I, {});      // 65
+    reg(m, "market_state", &n_market_state, I, {});              // 66
+    reg(m, "market_refresh", &n_market_refresh, I, {});          // 67
+    reg(m, "market_count", &n_market_count, I, {});              // 68
+    reg(m, "market_draw_name", &n_market_draw_name, I, {I, I, I});       // 69
+    reg(m, "market_draw_author", &n_market_draw_author, I, {I, I, I});   // 70
+    reg(m, "market_draw_tag", &n_market_draw_tag, I, {I, I, I});         // 71
+    reg(m, "market_draw_version", &n_market_draw_version, I, {I, I, I}); // 72
+    reg(m, "market_icon", &n_market_icon, I, {I, I});            // 73
+    reg(m, "market_installed", &n_market_installed, I, {I});     // 74
+    reg(m, "market_info", &n_market_info, I, {I, I});            // 75
+    reg(m, "market_install", &n_market_install, I, {I});         // 76
+    reg(m, "market_launch", &n_market_launch, I, {I});           // 77
+    reg(m, "market_progress", &n_market_progress, I, {});        // 78
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

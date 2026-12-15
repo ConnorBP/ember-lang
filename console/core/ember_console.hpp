@@ -13,9 +13,19 @@
 #define EC_API extern "C"
 #endif
 
+#define EMBER_POCKET_VERSION_MAJOR 1
+#define EMBER_POCKET_VERSION_MINOR 2
+#define EMBER_POCKET_VERSION_PATCH 0
+
 namespace ember::console {
 
 // ---- 2.1 constants ----
+constexpr int kRuntimeVersionMajor = EMBER_POCKET_VERSION_MAJOR;
+constexpr int kRuntimeVersionMinor = EMBER_POCKET_VERSION_MINOR;
+constexpr int kRuntimeVersionPatch = EMBER_POCKET_VERSION_PATCH;
+constexpr int kRuntimeVersion = kRuntimeVersionMajor * 10000 + kRuntimeVersionMinor * 100 + kRuntimeVersionPatch;
+constexpr const char* kRuntimeVersionStr = "1.2.0";
+
 constexpr int kScreenW = 160;
 constexpr int kScreenH = 144;
 constexpr int kFbBytes = kScreenW * kScreenH;     // 23,040
@@ -102,3 +112,38 @@ EC_API int ec_has_pending_launch(void);
 EC_API int ec_take_pending_launch(char* name_buf, int buf_cap);
 EC_API const char* ec_pending_launch_ptr(void);
 EC_API int ec_pending_launch_len(void);
+
+// ---- runtime version, bootloader mode, catalog upsert & cart market ABI ----
+EC_API int ec_runtime_version(void);
+EC_API const char* ec_runtime_version_ptr(void);
+EC_API int ec_runtime_version_len(void);
+EC_API void ec_set_bootloader_mode(int enabled);
+EC_API int ec_bootloader_mode(void);
+EC_API int ec_bootloader_version_code(void);
+EC_API void ec_set_bootloader_version_code(int version_code);
+EC_API int ec_catalog_upsert_cart(const char* name, const char* title, const char* src, int src_len,
+                                  int version_code, const uint8_t* icon_bmp, int icon_len);
+EC_API int ec_catalog_cart_version_code(int i);
+
+EC_API uint8_t* ec_market_buffer(int len);
+EC_API void ec_market_reset(void);
+EC_API void ec_market_set_enabled(int enabled);
+EC_API void ec_market_set_state(int state, int err_code);
+EC_API void ec_market_set_progress(int pct);
+EC_API void ec_market_set_latest_runtime(int version_code);
+EC_API void ec_market_clear_entries(void);
+EC_API int ec_market_set_dev_pubkey(const uint8_t* pub32);
+EC_API int ec_market_add_entry(int kind, const char* slug, const char* title, const char* author,
+                               const char* tag, const char* version, int version_code,
+                               int min_runtime_version, int size_bytes, const char* sha256_hex,
+                               const char* icon_sha256_hex, const char* pubkey_hex, const char* sig_hex);
+EC_API int ec_market_set_entry_icon(int idx, const uint8_t* bmp_data, int bmp_len);
+EC_API int ec_market_verify_download(int idx, const char* src, int len);
+EC_API int ec_market_take_refresh_request(void);
+EC_API int ec_market_take_install_request(void);
+EC_API int ec_market_entry_count(void);
+EC_API const char* ec_market_entry_slug_ptr(int idx);
+EC_API int ec_market_entry_slug_len(int idx);
+EC_API int ec_market_entry_kind(int idx);
+EC_API int ec_market_entry_official(int idx);
+EC_API int ec_market_entry_version_code(int idx);

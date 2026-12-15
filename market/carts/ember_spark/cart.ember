@@ -1,0 +1,40 @@
+// @cart.title: Ember Spark
+// @cart.author: Community
+// @cart.tag: ARCADE
+// @cart.version: 1.0.0
+// @cart.version_code: 100
+// @cart.min_runtime_version: 10000
+
+global px: i64 = 76;
+global sx: i64 = 80;
+global sy: i64 = 20;
+global score: i64 = 0;
+global best: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    best = load(0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    if (btn(0) && px > 8) { px -= 2; }
+    if (btn(1) && px < 140) { px += 2; }
+    sy += 2;
+    if (sy >= 120 && sy <= 128 && sx >= px - 6 && sx <= px + 14) {
+        score += 1;
+        if (score > best) { best = score; save(0, best); }
+        beep(880, 40);
+        sy = 16;
+        sx = 16 + rnd(128);
+    } else if (sy > 138) {
+        sy = 16;
+        sx = 16 + rnd(128);
+    }
+    cls(1);
+    color(14); cursor(6, 6); text("EMBER SPARK");
+    color(12); cursor(104, 6); text("HI:"); num(best);
+    color(13); circ(sx, sy, 3);
+    color(11); rect(px, 124, 16, 4);
+}

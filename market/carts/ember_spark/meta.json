@@ -1,0 +1,22 @@
+{
+  "kind": "game",
+  "slug": "ember_spark",
+  "title": "Ember Spark",
+  "author": "Community",
+  "tag": "ARCADE",
+  "summary": "Catch rising embers and keep the forge bright.",
+  "changelog": "Initial market release.",
+  "version": "1.0.0",
+  "version_code": 100,
+  "min_runtime_version": 10000,
+  "size_bytes": 930,
+  "sha256": "083dc71abf62e10e96f285c5b0ace464955509c69ae4248b3c7361454d8c6e3c",
+  "has_icon": true,
+  "icon_size_bytes": 1782,
+  "icon_sha256": "d705a415bdf2bead28b744884304f2d79c003dce28b5691ae7b00f1e2dec9a22",
+  "official": false,
+  "pubkey": "",
+  "signature": "",
+  "cart_url": "carts/ember_spark/cart.ember",
+  "icon_url": "carts/ember_spark/icon.bmp"
+}
