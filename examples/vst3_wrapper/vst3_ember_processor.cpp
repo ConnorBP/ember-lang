@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <sstream>
+#include <string_view>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__SSE__)
 #include <xmmintrin.h>
@@ -91,22 +93,25 @@ std::string configuredScriptPath() {
 #endif
 }
 
+std::size_t parseEnvSize(const char* name, std::size_t fallback,
+                         std::size_t lo, std::size_t hi) {
+    const char* configured = std::getenv(name);
+    if (!configured || !*configured) return fallback;
+    std::string_view sv(configured);
+    unsigned long long value = 0;
+    const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    if (res.ec != std::errc{} || res.ptr != sv.data() + sv.size()) return fallback;
+    return static_cast<std::size_t>(std::clamp<unsigned long long>(value, lo, hi));
+}
+
 std::size_t configuredCrossfadeSamples() {
-    const char* configured = std::getenv("EMBER_VST3_CROSSFADE_SAMPLES");
-    if (!configured || !*configured) return kDefaultCrossfadeSamples;
-    char* end = nullptr;
-    const unsigned long long value = std::strtoull(configured, &end, 10);
-    if (!end || end == configured || *end != '\0') return kDefaultCrossfadeSamples;
-    return static_cast<std::size_t>(std::min<unsigned long long>(value, kMaxCrossfadeSamples));
+    return parseEnvSize("EMBER_VST3_CROSSFADE_SAMPLES",
+                        kDefaultCrossfadeSamples, 0, kMaxCrossfadeSamples);
 }
 
 std::size_t configuredWatchIntervalMs() {
-    const char* configured = std::getenv("EMBER_VST3_WATCH_INTERVAL_MS");
-    if (!configured || !*configured) return kDefaultWatchIntervalMs;
-    char* end = nullptr;
-    const unsigned long long value = std::strtoull(configured, &end, 10);
-    if (!end || end == configured || *end != '\0') return kDefaultWatchIntervalMs;
-    return static_cast<std::size_t>(std::clamp<unsigned long long>(value, 1ULL, 5000ULL));
+    return parseEnvSize("EMBER_VST3_WATCH_INTERVAL_MS",
+                        kDefaultWatchIntervalMs, 1, 5000);
 }
 
 bool isQuietHotReload() {
