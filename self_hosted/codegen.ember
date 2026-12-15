@@ -320,8 +320,12 @@ fn cg_arm_pop(r: i64) -> i64 {
     return cg_arm_insn(0xF8400400 | ((0x010) << 12) | ((31) << 5) | (r & 31));
 }
 
-// mov xN, xM  = orr xN, xzr, xM  -> 0xAA0103E0 for mov x0,x1.
+// mov xN, xM  = orr xN, xzr, xM  (or add xN, xM, #0 when either operand is SP=31,
+// since ORR encodes reg 31 as XZR=0 rather than SP!).
 fn cg_arm_mov_reg_reg(dst: i64, src: i64) -> i64 {
+    if (dst == 31 || src == 31) {
+        return cg_arm_insn(0x91000000 | ((src & 31) << 5) | (dst & 31));
+    }
     return cg_arm_insn(0xAA000000 | ((src & 31) << 16) | ((31) << 5) | (dst & 31));
 }
 
@@ -445,23 +449,22 @@ fn cg_arm_cset(dst: i64, cc: i64) -> i64 {
 }
 
 // 64-bit load/store with a signed displacement from a base reg.
-// In [-256,255]: ldur/stur (unscaled, imm9). Else materialize x10 = base+disp
-// then ldr/str [x10, 0]. x10 (R11) is a scratch never used as the dst/src in
-// these call sites (always RAX/ARG regs from RBP/RSP).
+// In [-256,255]: ldur/stur (unscaled, imm9). Else materialize x16 (IP0) = base+disp
+// then ldr/str [x16, 0]. x16/x17 are dedicated intra-procedure scratch regs never
+// allocated to any logical register (safe even when base/dst/src is R10/R11).
 fn cg_arm_load_reg_mem(dst: i64, base: i64, disp: i64) -> i64 {
     if (disp >= -256 && disp <= 255) {
         return cg_arm_insn(0xF8400000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (dst & 31));
     }
-    // x10 = base + disp (materialize)
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xF9400000 | (0 << 10) | ((R11 & 31) << 5) | (dst & 31));  // ldr xD, [x10]
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xF9400000 | (0 << 10) | ((16) << 5) | (dst & 31));  // ldr xD, [x16]
 }
 fn cg_arm_store_reg_mem(base: i64, disp: i64, src: i64) -> i64 {
     if (disp >= -256 && disp <= 255) {
         return cg_arm_insn(0xF8000000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (src & 31));
     }
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xF9000000 | (0 << 10) | ((R11 & 31) << 5) | (src & 31));  // str xS, [x10]
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xF9000000 | (0 << 10) | ((16) << 5) | (src & 31));  // str xS, [x16]
 }
 
 // dst = base + disp (disp any int). Used for out-of-ldur-range frame slots and lea.
@@ -477,7 +480,7 @@ fn cg_arm_materialize_addr(dst: i64, base: i64, disp: i64) -> i64 {
     }
     // large displacement: keep base intact even when dst == base; if base==SP(31),
     // materialize SP via SP-aware ADD #0 first because register-add treats 31 as XZR.
-    let tmp: i64 = R10;
+    let tmp: i64 = 17;
     if (base == 31) {
         cg_arm_insn(0x91000000 | (0 << 10) | ((31) << 5) | (dst & 31));
         cg_arm_mov_reg_imm64(tmp, disp);
@@ -569,23 +572,23 @@ fn cg_arm_fcmp_f32(a: i64, b: i64) -> i64 { return cg_arm_insn(0x1E202000 | ((b 
 // f32: ldur 0xBC400000 / stur 0xBC000000. Out-of-range materializes x10 = base+disp.
 fn cg_arm_load_float_f64(dst: i64, base: i64, disp: i64) -> i64 {
     if (disp >= -256 && disp <= 255) { return cg_arm_insn(0xFC400000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (dst & 31)); }
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xFD400000 | (0 << 10) | ((R11 & 31) << 5) | (dst & 31));
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xFD400000 | (0 << 10) | ((16) << 5) | (dst & 31));
 }
 fn cg_arm_store_float_f64(src: i64, base: i64, disp: i64) -> i64 {
     if (disp >= -256 && disp <= 255) { return cg_arm_insn(0xFC000000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (src & 31)); }
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xFD000000 | (0 << 10) | ((R11 & 31) << 5) | (src & 31));
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xFD000000 | (0 << 10) | ((16) << 5) | (src & 31));
 }
 fn cg_arm_load_float_f32(dst: i64, base: i64, disp: i64) -> i64 {
     if (disp >= -256 && disp <= 255) { return cg_arm_insn(0xBC400000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (dst & 31)); }
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xBD400000 | (0 << 10) | ((R11 & 31) << 5) | (dst & 31));
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xBD400000 | (0 << 10) | ((16) << 5) | (dst & 31));
 }
 fn cg_arm_store_float_f32(src: i64, base: i64, disp: i64) -> i64 {
     if (disp >= -256 && disp <= 255) { return cg_arm_insn(0xBC000000 | ((disp & 0x1FF) << 12) | ((base & 31) << 5) | (src & 31)); }
-    cg_arm_materialize_addr(R11, base, disp);
-    return cg_arm_insn(0xBD000000 | (0 << 10) | ((R11 & 31) << 5) | (src & 31));
+    cg_arm_materialize_addr(16, base, disp);
+    return cg_arm_insn(0xBD000000 | (0 << 10) | ((16) << 5) | (src & 31));
 }
 
 // fmov GPR <-> FPR (bit-cast): f64  x->d 0x9E670000 | (n<<5) | d ; d->x 0x9E660000
