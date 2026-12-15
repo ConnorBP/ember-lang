@@ -118,9 +118,10 @@ global COND_A  : i64 = 0x7;   // above (unsigned)
 // (rcx/rdx/r8/r9 on x64; x0-x3 on arm64) — split from RCX/RDX/R8/R9 so the
 // ARM64 rhs-scratch (x1=RCX) is distinct from the first arg (x0=ARG0).
 // -----------------------------------------------------------------------------
-global cg_target : i64 = 0;        // 0 = x64, 1 = arm64 (set by cg_set_target)
-global CG_TARGET_X64   : i64 = 0;
-global CG_TARGET_ARM64 : i64 = 1;
+global cg_target : i64 = 0;        // 0 = x64 Win64, 1 = arm64, 2 = x64 SysV
+global CG_TARGET_X64      : i64 = 0;
+global CG_TARGET_ARM64    : i64 = 1;
+global CG_TARGET_X64_SYSV : i64 = 2;
 global ARG0 : i64 = 1;   // first int arg reg (rcx on x64, x0 on arm64)
 global ARG1 : i64 = 2;   // second int arg reg (rdx on x64, x1 on arm64)
 global ARG2 : i64 = 8;   // third int arg reg (r8 on x64, x2 on arm64)
@@ -236,7 +237,11 @@ fn cg_setup_target_regs() -> i64 {
         RSP = 4;  RBP = 5;  RSI = 6;  RDI = 7;
         R8 = 8;   R9 = 9;   R10 = 10; R11 = 11;
         R12 = 12; R13 = 13; R14 = 14; R15 = 15;
-        ARG0 = 1; ARG1 = 2; ARG2 = 8; ARG3 = 9;
+        if (cg_target == CG_TARGET_X64_SYSV) {
+            ARG0 = 7; ARG1 = 6; ARG2 = 2; ARG3 = 1;   // SysV: rdi, rsi, rdx, rcx
+        } else {
+            ARG0 = 1; ARG1 = 2; ARG2 = 8; ARG3 = 9;   // Win64: rcx, rdx, r8, r9
+        }
         COND_E  = 0x4; COND_NE = 0x5; COND_L  = 0xC; COND_GE = 0xD;
         COND_LE = 0xE; COND_G  = 0xF; COND_B  = 0x2; COND_AE = 0x3;
         COND_BE = 0x6; COND_A  = 0x7;
@@ -1713,7 +1718,7 @@ fn cg_eval_callexpr(e: i64) -> i64 {
     // arm64 (AAPCS64): x0-x3 (ARG0-3), NO shadow space.
     //   call_frame = round16(argc*8), minimum 0.
     let mut call_frame: i64 = 0;
-    if (cg_target == CG_TARGET_ARM64) {
+    if (cg_target == CG_TARGET_ARM64 || cg_target == CG_TARGET_X64_SYSV) {
         call_frame = cg_round16(argc * 8);
     } else {
         call_frame = argc * 8 + 32;
@@ -2120,7 +2125,8 @@ fn cg_compile_func(fd: i64) -> i64 {
     array_set_i64(arg_regs, 3, ARG3);
 
     let mut pi: i64 = 0;
-    let mut fp_idx: i64 = 0;   // arm64 independent FP arg stream (v0-v7)
+    let mut gp_idx: i64 = 0;   // arm64 / SysV independent GP arg stream
+    let mut fp_idx: i64 = 0;   // arm64 / SysV independent FP arg stream
     p = nk_a(fd);
     while (p >= 0) {
         let pt: i64 = resolve_type(nk_a(p));
@@ -2139,15 +2145,22 @@ fn cg_compile_func(fd: i64) -> i64 {
             }
         }
         let off: i64 = cg_alloc_local_t(nk_tok(p), pt, 1);
-        if (pi < 4) {
-            let reg: i64 = array_get_i64(arg_regs, pi);
+        if (cg_target == CG_TARGET_ARM64 || cg_target == CG_TARGET_X64_SYSV) {
             if (ty_is_float(pt) == 1) {
-                // x64: xmm{pi} (parallel stream). arm64: v{fp_idx} (independent).
-                let mut freg: i64 = pi;
-                if (cg_target == CG_TARGET_ARM64) { freg = fp_idx; fp_idx = fp_idx + 1; }
-                cg_store_float(off, freg, cg_float_is64_type(pt));
+                if (fp_idx < 8) { cg_store_float(off, fp_idx, cg_float_is64_type(pt)); }
+                fp_idx = fp_idx + 1;
             } else {
-                cg_store_reg_mem(RBP, off, reg);
+                if (gp_idx < 4) { cg_store_reg_mem(RBP, off, array_get_i64(arg_regs, gp_idx)); }
+                gp_idx = gp_idx + 1;
+            }
+        } else {
+            if (pi < 4) {
+                let reg: i64 = array_get_i64(arg_regs, pi);
+                if (ty_is_float(pt) == 1) {
+                    cg_store_float(off, pi, cg_float_is64_type(pt));
+                } else {
+                    cg_store_reg_mem(RBP, off, reg);
+                }
             }
         }
         pi = pi + 1;

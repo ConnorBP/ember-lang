@@ -63,6 +63,14 @@ static constexpr bool kIsArm64 =
     false
 #endif
     ;
+static constexpr bool kIsThinIrOnly =
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || \
+    (!defined(_WIN32) && defined(__x86_64__))
+    true
+#else
+    false
+#endif
+    ;
 
 struct M {
     std::vector<CompiledFn> fns;
@@ -278,11 +286,11 @@ int main() {
             // tree-walker transform that does NOT run on the IR path
             // (emit_arm64) — both paths produce identical ARM64 bytes. The
             // ARM64 evidence is cr.backend == IRBackend + the correct value.
-            if (!kIsArm64) {
+            if (!kIsThinIrOnly) {
                 ck(bo != bn, "[C1] regalloc bytes DIFFER (push/pop -> mov r12/rax)");
             } else {
                 ck(bn_be == CompileBackend::IRBackend,
-                   "[C1] regalloc-on used CompileBackend::IRBackend (ARM64: regalloc is x86-only, IR backend is the path)");
+                   "[C1] regalloc-on used CompileBackend::IRBackend (ThinIR-only target: local regalloc is tree-walker-only)");
             }
         }
     }

@@ -1030,10 +1030,10 @@ here so the decision and its evidence have a tracked home.
 
 ## Platform support (current + TODO)
 
-**Current:** Windows x64 + macOS Apple Silicon (ARM64). The JIT emits native
-machine code — x86-64 (MinGW g++ + Ninja, Win64 calling convention) and
-AArch64 (Apple Clang + Ninja, AAPCS64). The tree-walker codegen is x64-only;
-the ThinIR backend serves both targets (`emit_x64` / `emit_arm64`). See
+**Current:** Windows x64 + macOS Apple Silicon (ARM64) + Linux x86-64 (SysV AMD64). The JIT emits native
+machine code — x86-64 (Win64 and Linux System V AMD64 calling conventions) and
+AArch64 (Apple Clang + Ninja, AAPCS64). The tree-walker codegen is Win64-only;
+the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm64`). See
 `docs/spec/CODEGEN_SPEC.md` (x86-64) + `docs/spec/CODEGEN_SPEC_ARM64.md` (ARM64).
 
 **Shipped platform ports:**
@@ -1049,16 +1049,14 @@ the ThinIR backend serves both targets (`emit_x64` / `emit_arm64`). See
   — full language parity + self-hosted ARM64 codegen + coroutines.
   Implementation record: `docs/planning/MACOS_ARM64_PROGRESS.md`; plan:
   `docs/planning/plan_MACOS_ARM64.md`.
+- **Linux x86-64 (SysV AMD64) — ✓ SHIPPED** — ThinIR-only (`emit_x64` SysV mode),
+  full psABI §3.2.3 struct classification (`sysv_x64_classify.cpp`), `mmap`/`mprotect`
+  W^X, `-fcf-protection=branch` (CET-IBT), `r14 = context_t*`, host thunks in
+  `src/linux_x64_thunks.S`, native coroutines via `src/linux_x64_ctx_switch.S`,
+  unkeyed cross-module fn handles, and `CG_TARGET_X64_SYSV = 2` in `self_hosted/codegen.ember`.
+  **154/154 CTest, 612/612 lang_suite**, ASan+UBSan clean, `GNU_STACK RW`.
 
 **TODO (platform ports):**
-- **Linux x64** — port the JIT memory (alloc_executable_rw / seal_executable
-  uses VirtualProtect on Windows; needs mmap/mprotect on Linux), the ABI
-  (System V vs Win64 calling convention differences: arg registers, struct
-  passing, shadow space), and the OS-specific bits (fibers → a portable
-  context switch, GetModuleFileName → /proc/self/exe, etc.). The ThinIR
-  backend makes this cheaper than it once looked: `emit_x64` already exists;
-  the SysV ABI differences (no shadow space, 6 GP/8 FP arg regs, struct-by-
-  value in regs) are the real work.
 - **Intel macOS (`x86_64-apple-darwin`, SysV ABI)** — different ABI (SysV, not
   Win64) on a same-ish ISA; YAGNI for now. Add later if ever needed.
 - **Windows ARM64 (`arm64-windows`)** — different ABI again from AAPCS64; not

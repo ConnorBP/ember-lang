@@ -752,7 +752,8 @@ static bool test_low_findings() {
 // match the host's: the x86 IR emitter is Win64-only, so only Windows-x64 and
 // AArch64 hosts run loaded code here (other hosts still run every structural
 // load/reject check).
-#if defined(_WIN32) || defined(__aarch64__) || defined(_M_ARM64)
+#if defined(_WIN32) || defined(__aarch64__) || defined(_M_ARM64) || \
+    (defined(__linux__) && defined(__x86_64__))
 #define REDTEAM_CAN_EXEC 1
 #else
 #define REDTEAM_CAN_EXEC 0
@@ -2229,12 +2230,17 @@ static bool test_r5_index_stride() {
 // R11 (F190): the x86-64 emitters generate Win64-convention code even on a
 // SysV host; the .em target-ABI hash must not claim `cc=sysv-x64` for it.
 static bool test_r11_abi_stamp() {
-    std::printf("R11: target-ABI hash does not stamp Win64-convention code as SysV\n");
-#if !defined(_WIN32) && defined(__x86_64__)
+    std::printf("R11: target-ABI hash stamps Linux x64 as sysv-x64/x64-v2 (distinct from x64-v1)\n");
+#if defined(__linux__) && defined(__x86_64__)
+    const uint32_t old_v1 = static_cast<uint32_t>(em_fnv1a64(
+        "arch=x86_64;ptr=64;os=linux;cc=sysv-x64;code=x64-v1;type=ember-type-v1;reloc=em-v2"));
+    const uint32_t sysv_v2 = static_cast<uint32_t>(em_fnv1a64(
+        "arch=x86_64;ptr=64;os=linux;cc=sysv-x64;code=x64-v2;type=ember-type-v1;reloc=em-v2"));
+    check(EM_TARGET_ABI_HASH != old_v1 && EM_TARGET_ABI_HASH == sysv_v2,
+          "Linux x86-64 SysV JIT stamps cc=sysv-x64;code=x64-v2 (distinct from x64-v1)");
+#elif !defined(_WIN32) && defined(__x86_64__)
 #if defined(__APPLE__)
 #define R11_OS "os=darwin;"
-#elif defined(__linux__)
-#define R11_OS "os=linux;"
 #else
 #define R11_OS "os=unknown;"
 #endif
@@ -2244,7 +2250,7 @@ static bool test_r11_abi_stamp() {
         "arch=x86_64;ptr=64;" R11_OS "cc=unsupported-win64-on-sysv;code=x64-v1;type=ember-type-v1;reloc=em-v2"));
 #undef R11_OS
     check(EM_TARGET_ABI_HASH != sysv && EM_TARGET_ABI_HASH == honest,
-          "SysV x86-64 build stamps cc=unsupported-win64-on-sysv (not cc=sysv-x64)");
+          "Non-Linux SysV x86-64 build stamps cc=unsupported-win64-on-sysv (not cc=sysv-x64)");
 #else
     check(true, "(not a SysV x86-64 build: stamp unchanged)");
 #endif

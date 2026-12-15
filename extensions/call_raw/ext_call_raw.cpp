@@ -114,6 +114,8 @@ static void n_free_executable_ptr(int64_t ptr) {
 static int64_t n_native_target_arch() {
 #if defined(__aarch64__) || defined(_M_ARM64)
     return 1;
+#elif defined(__linux__) && defined(__x86_64__)
+    return 2;
 #else
     return 0;
 #endif

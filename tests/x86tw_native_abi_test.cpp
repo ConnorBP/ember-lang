@@ -182,7 +182,17 @@ static TwProgram* compile(const std::string& src, const ember::NativeTable& tab,
         ctx.module_handle_records_count = 0;
     }
     for (auto& fn : pr.program.funcs) {
-        CompiledFn cf = compile_func(fn, ctx);
+        CompiledFn cf;
+#if defined(_WIN32)
+        cf = compile_func(fn, ctx);
+#else
+        std::string tw_err;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &tw_err)) {
+            std::printf("compile_tree_walker_emit_only failed for %s: %s\n", fn.name.c_str(), tw_err.c_str());
+            for (auto& d : p->fns) if (d.exec) free_executable(d.exec);
+            delete p; return nullptr;
+        }
+#endif
         if (o.main_bytes && fn.name == "main") *o.main_bytes = cf.bytes;
         if (!finalize(cf)) {
             std::printf("compile/finalize failed for %s\n", fn.name.c_str());

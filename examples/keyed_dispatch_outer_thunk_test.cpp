@@ -497,7 +497,7 @@ int main() {
         auto m = compile_identity("fn main() -> i64 { return 7; }\n");
         ck(m != nullptr, "compile main=7 for edge-route-word test");
         if (m) {
-            for (uint64_t w : {0ULL, UINT64_MAX}) {
+            for (uint64_t w : {uint64_t(0), UINT64_MAX}) {
                 std::array<uint8_t,32> mat{};
                 // Pack the route word into the material so the adapter folds to
                 // a word that depends on it (the exact value isn't asserted;

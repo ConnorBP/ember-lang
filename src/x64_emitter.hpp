@@ -101,10 +101,18 @@ public:
         const int32_t residue = int32_t(rsp_mod16_);
         return ((minimum_bytes - residue + 15) & ~15) + residue;
     }
+    int32_t sysv_call_frame_size(int32_t minimum_bytes) const {
+        if (minimum_bytes < 0) minimum_bytes = 0;
+        const int32_t residue = int32_t(rsp_mod16_);
+        return ((minimum_bytes - residue + 15) & ~15) + residue;
+    }
     void require_win64_call_alignment() const {
         if (rsp_mod16_ != 0)
             throw std::logic_error("ember: x64 emitter call site is not 16-byte aligned");
     }
+    void endbr64() { bytes({0xF3, 0x0F, 0x1E, 0xFA}); }
+    void xor_eax_eax() { bytes({0x31, 0xC0}); }
+    void mov_eax_imm32(uint32_t v) { byte(0xB8); imm32(int32_t(v)); }
     // --- label/patch system (docs/spec/CODEGEN_SPEC.md Section 4) ---
     // Two-pass: branches emit a rel32 placeholder + record a fixup;
     // resolve_fixups() backpatches once all labels are bound.

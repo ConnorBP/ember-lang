@@ -103,8 +103,9 @@ using namespace ember;
 // IR path ran is cr.backend == CompileBackend::IRBackend + non-empty ThinIR
 // + correct value, NOT byte-inequality. The x86 byte-inequality assertion is
 // retained under `if (!kIsArm64)`.
-static constexpr bool kIsArm64 =
-#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+static constexpr bool kIsThinIrOnly =
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || \
+    (!defined(_WIN32) && defined(__x86_64__))
     true
 #else
     false
@@ -624,7 +625,7 @@ int main() {
             // tree-walker is x86-only + hard-errors), so BOTH flags-off and
             // flags-on use emit_arm64 → identical bytes. The ARM64 evidence
             // is cr.backend == IRBackend (the IR path ran) + correct value.
-            if (!kIsArm64) {
+            if (!kIsThinIrOnly) {
                 // Raw byte comparison is confounded by baked dispatch/globals
                 // bases (each compile() makes fresh tables at different
                 // addresses). So we compare the BYTE LENGTHS + a structural
@@ -717,7 +718,7 @@ int main() {
         // compiled exec page is corrupt -> crashes on call/destruction), so
         // compile + execute via the tree-walker (ir_on=false) on x86. D9.3/D9.4
         // (lower_function, ir_on=true) prove for-each lowers to ThinIR universally.
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || (!defined(_WIN32) && defined(__x86_64__))
         auto m = compile(src, /*ir_on=*/true, false, false);
 #else
         auto m = compile(src, /*ir_on=*/false, false, false);
@@ -777,19 +778,15 @@ int main() {
         // On ARM64 the IR path (emit_arm64) handles match; on x86 the IR-backend
         // emit_x64 of match ThinIR has a gap (corrupt exec page), so compile via
         // the tree-walker (ir_on=false) on x86. D9.7/D9.8 prove the lowering.
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || (!defined(_WIN32) && defined(__x86_64__))
         auto m = compile(src, /*ir_on=*/true, false, false);
 #else
         auto m = compile(src, /*ir_on=*/false, false, false);
 #endif
         ck(m != nullptr, "[D9.5] match compile succeeded");
         if (m) {
-            // EXECUTION: on ARM64 the IR path (emit_arm64) handles match;
-            // on x86 the IR-backend emit_x64 of match ThinIR has a gap, so
-            // verify via the tree-walker (ir_on=false). D9.7/D9.8 prove the
-            // lowering-to-ThinIR universally.
             int64_t r = -1;
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || (!defined(_WIN32) && defined(__x86_64__))
             r = call0_i64(*m, "main");
 #else
             auto mtw = compile(src, /*ir_on=*/false, false, false);
