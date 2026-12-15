@@ -325,8 +325,9 @@ const GcStats& GcHeap::collect() {
         for (uint32_t i = 0; i < hdr->ref_count; ++i) {
             uint32_t off = hdr->ref_offsets()[i];
             if (off + 8 > hdr->size) continue;
-            void* child;
-            std::memcpy(&child, static_cast<char*>(obj) + off, 8);
+            uint64_t raw = 0;
+            std::memcpy(&raw, static_cast<char*>(obj) + off, sizeof(raw));
+            void* child = reinterpret_cast<void*>(static_cast<uintptr_t>(raw));
             if (!child) continue;
             if (is_live(child)) {
                 mark_and_push(child, worklist);
