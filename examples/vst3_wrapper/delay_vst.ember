@@ -1,30 +1,157 @@
-// delay_vst.ember — VST3 delay effect with feedback
-// Parameters: 0=Delay (samples, 1-44100), 1=Feedback (0.0-0.95), 2=Mix (0.0-1.0)
-// State: circular delay buffer + write position (preserved across hot reloads)
+// delay_vst.ember — VST3 stereo circular delay effect with feedback.
+// Parameters: 0=Delay (samples, 1-96000), 1=Feedback (0.0-0.99), 2=Mix (0.0-1.0)
+// Persistent zero-initialized stereo circular buffers + write cursor preserved
+// across blocks and across live hot reloads via save_state()/load_state().
 
+global delay_l: f32[96000] = delay_l;
+global delay_r: f32[96000] = delay_r;
+global delay_pos: i64 = 0;
+
+@plugin("Ember Stereo Delay", "Ember", "1.0.0", "Fx")
+@param(0, "Delay", 1.0, 96000.0, 128.0, "samples")
+@param(1, "Feedback", 0.0, 0.99, 0.35, "")
+@param(2, "Mix", 0.0, 1.0, 0.5, "")
 @realtime
 fn process_f32(ctx: i64, frames: i64) -> void {
-    let delay_samples: i64 = audio_get_parameter(ctx, 0) as i64;
-    let feedback: f32 = audio_get_parameter(ctx, 1);
-    let mix: f32 = audio_get_parameter(ctx, 2);
+    let mut delay_param: f32 = audio_get_parameter(ctx, 0);
+    let mut feedback: f32 = audio_get_parameter(ctx, 1);
+    let mut mix: f32 = audio_get_parameter(ctx, 2);
     let channels: i64 = audio_get_num_input_channels(ctx);
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut change_index: i64 = 0;
+
     let mut i: i64 = 0;
     while (i < frames) {
-        let mut ch: i64 = 0;
+        while (change_index < changes && audio_get_param_change_offset(ctx, change_index) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, change_index);
+            if (pid == 0) { delay_param = audio_get_param_change_value(ctx, change_index); }
+            else if (pid == 1) { feedback = audio_get_param_change_value(ctx, change_index); }
+            else if (pid == 2) { mix = audio_get_param_change_value(ctx, change_index); }
+            change_index = change_index + 1;
+        }
+
+        let mut delay_samples: i64 = delay_param as i64;
+        if (delay_samples < 1) { delay_samples = 1; }
+        if (delay_samples >= 96000) { delay_samples = 95999; }
+        let mut fb: f32 = feedback;
+        if (fb < 0.0) { fb = 0.0; }
+        if (fb > 0.99) { fb = 0.99; }
+        let mut wet_mix: f32 = mix;
+        if (wet_mix < 0.0) { wet_mix = 0.0; }
+        if (wet_mix > 1.0) { wet_mix = 1.0; }
+        let dry_mix: f32 = 1.0 - wet_mix;
+
+        let mut read_pos: i64 = delay_pos - delay_samples;
+        if (read_pos < 0) { read_pos = read_pos + 96000; }
+
+        if (channels > 0) {
+            let in_l: f32 = audio_load_sample(ctx, 0, i);
+            let del_l: f32 = delay_l[read_pos];
+            delay_l[delay_pos] = in_l + del_l * fb;
+            audio_store_sample(ctx, 0, i, in_l * dry_mix + del_l * wet_mix);
+        }
+        if (channels > 1) {
+            let in_r: f32 = audio_load_sample(ctx, 1, i);
+            let del_r: f32 = delay_r[read_pos];
+            delay_r[delay_pos] = in_r + del_r * fb;
+            audio_store_sample(ctx, 1, i, in_r * dry_mix + del_r * wet_mix);
+        }
+        let mut ch: i64 = 2;
         while (ch < channels) {
-            let input: f32 = audio_load_sample(ctx, ch, i);
-            // Simple one-sample delay for this example (full delay line needs state)
-            let delayed: f32 = input * feedback;
-            let output: f32 = input * mix + delayed * (1.0 - mix);
-            audio_store_sample(ctx, ch, i, output);
+            let passthrough: f32 = audio_load_sample(ctx, ch, i);
+            audio_store_sample(ctx, ch, i, passthrough);
             ch = ch + 1;
         }
+
+        delay_pos = delay_pos + 1;
+        if (delay_pos >= 96000) { delay_pos = 0; }
+        i = i + 1;
+    }
+}
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void {
+    let mut delay_param: f32 = audio_get_parameter(ctx, 0);
+    let mut feedback: f32 = audio_get_parameter(ctx, 1);
+    let mut mix: f32 = audio_get_parameter(ctx, 2);
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut change_index: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (change_index < changes && audio_get_param_change_offset(ctx, change_index) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, change_index);
+            if (pid == 0) { delay_param = audio_get_param_change_value(ctx, change_index); }
+            else if (pid == 1) { feedback = audio_get_param_change_value(ctx, change_index); }
+            else if (pid == 2) { mix = audio_get_param_change_value(ctx, change_index); }
+            change_index = change_index + 1;
+        }
+
+        let mut delay_samples: i64 = delay_param as i64;
+        if (delay_samples < 1) { delay_samples = 1; }
+        if (delay_samples >= 96000) { delay_samples = 95999; }
+        let mut fb: f32 = feedback;
+        if (fb < 0.0) { fb = 0.0; }
+        if (fb > 0.99) { fb = 0.99; }
+        let mut wet_mix: f32 = mix;
+        if (wet_mix < 0.0) { wet_mix = 0.0; }
+        if (wet_mix > 1.0) { wet_mix = 1.0; }
+        let dry_mix: f32 = 1.0 - wet_mix;
+
+        let mut read_pos: i64 = delay_pos - delay_samples;
+        if (read_pos < 0) { read_pos = read_pos + 96000; }
+
+        if (channels > 0) {
+            let in_l: f32 = audio_load_sample_f64(ctx, 0, i) as f32;
+            let del_l: f32 = delay_l[read_pos];
+            delay_l[delay_pos] = in_l + del_l * fb;
+            audio_store_sample_f64(ctx, 0, i, (in_l * dry_mix + del_l * wet_mix) as f64);
+        }
+        if (channels > 1) {
+            let in_r: f32 = audio_load_sample_f64(ctx, 1, i) as f32;
+            let del_r: f32 = delay_r[read_pos];
+            delay_r[delay_pos] = in_r + del_r * fb;
+            audio_store_sample_f64(ctx, 1, i, (in_r * dry_mix + del_r * wet_mix) as f64);
+        }
+
+        delay_pos = delay_pos + 1;
+        if (delay_pos >= 96000) { delay_pos = 0; }
         i = i + 1;
     }
 }
 
 fn get_latency() -> i64 { return 0; }
-fn get_tail() -> i64 { return 44100; }
+fn get_tail() -> i64 { return 96000; }
 
-fn save_state() -> i64 { return 0; }
-fn load_state(state: i64) -> void { return; }
+fn save_state() -> i64 {
+    // 8 bytes delay_pos + 96000*4 delay_l + 96000*4 delay_r = 768008 bytes
+    let buf: i64 = audio_state_buffer(768008);
+    if (buf == 0) { return 0; }
+    store_i64(buf, 0, delay_pos);
+    let data_ptr: i64 = buf + 8;
+    let mut i: i64 = 0;
+    while (i < 96000) {
+        store_f32(data_ptr, i, delay_l[i]);
+        store_f32(data_ptr, 96000 + i, delay_r[i]);
+        i = i + 1;
+    }
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 768008) { return; }
+    let saved_pos: i64 = load_i64(ptr, 0);
+    if (saved_pos >= 0 && saved_pos < 96000) {
+        delay_pos = saved_pos;
+    } else {
+        delay_pos = 0;
+    }
+    let data_ptr: i64 = ptr + 8;
+    let mut i: i64 = 0;
+    while (i < 96000) {
+        delay_l[i] = load_f32(data_ptr, i);
+        delay_r[i] = load_f32(data_ptr, 96000 + i);
+        i = i + 1;
+    }
+}

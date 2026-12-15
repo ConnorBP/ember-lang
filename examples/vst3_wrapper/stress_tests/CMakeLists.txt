@@ -1,7 +1,11 @@
 add_executable(vst3_stress_tests vst3_stress_tests.cpp)
-target_link_libraries(vst3_stress_tests PRIVATE ember_vst3_processor sdk_hosting)
+target_link_libraries(vst3_stress_tests PRIVATE ember_vst3_processor)
+if(EMBER_VST3_USE_EXTERNAL AND TARGET sdk_hosting)
+    target_link_libraries(vst3_stress_tests PRIVATE sdk_hosting)
+endif()
 target_compile_features(vst3_stress_tests PRIVATE cxx_std_17)
 if(WIN32)
     target_link_libraries(vst3_stress_tests PRIVATE psapi)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(vst3_stress_tests PRIVATE dl pthread)
 endif()
-

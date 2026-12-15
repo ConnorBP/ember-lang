@@ -1,0 +1,8 @@
+// Promoted from reject_five_args.ember: 5..8 call arguments including weighted order.
+// expect: 204
+fn wsum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a*1 + b*2 + c*3 + d*4 + e*5 + f*6 + g*7 + h*8;
+}
+fn main() -> i64 {
+    return wsum8(1, 2, 3, 4, 5, 6, 7, 8);
+}

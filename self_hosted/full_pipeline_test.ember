@@ -303,6 +303,103 @@ fn test_enum_match() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
+// Bugfix #1 + #2: Float assignment clobber + complete cg_expr_type (calls,
+// unary float neg, casts, indexing, ternary).
+// ---------------------------------------------------------------------------
+fn test_float_assign_and_expr_types() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn half(x: f64) -> f64 { return x / 2.0; } fn main() -> i64 { let mut x: f64 = 10.0; x = half(x) + (-1.5); x = x * 2.0; let mut y: f32 = 1.5f; y = y + 2.5f; let z: f64 = (x > 5.0) ? x : 0.0; return (z as i64) + (y as i64); }"));
+    // half(10.0) = 5.0; 5.0 - 1.5 = 3.5; * 2.0 = 7.0; y = 4.0f; 7 + 4 = 11
+    return ck(r1, 11, 1250);
+}
+
+// ---------------------------------------------------------------------------
+// Globals & const declarations (RW backing arena via array_data_ptr).
+// ---------------------------------------------------------------------------
+fn test_globals_and_const() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("const BASE: i64 = 10; global g_sum: i64 = 5; global g_flt: f64 = 2.5; struct Pair { x: i64; y: i64; } global g_p: Pair = Pair { x: 3, y: 4 }; fn bump(d: i64) -> void { g_sum += d; g_p.x += 1; } fn main() -> i64 { bump(BASE); g_flt = g_flt + 1.5; return g_sum + g_p.x + g_p.y + (g_flt as i64); }"));
+    // g_sum = 15, g_p.x = 4, g_p.y = 4, g_flt = 4.0 -> 27
+    let c1: i64 = ck(r1, 27, 1260); if (c1 != 0) { return c1; }
+    // Reassigning const must fail cleanly
+    let r2: i64 = compile_and_run(string_from_slice("const C: i64 = 5; fn main() -> i64 { C = 6; return C; }"));
+    return ck_neg(r2, 1261);
+}
+
+// ---------------------------------------------------------------------------
+// Fixed arrays T[N], array literals, indexing, and nested struct/array lvalues.
+// ---------------------------------------------------------------------------
+fn test_fixed_arrays_and_nested_lvalues() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("global g_arr: i64[4] = [1, 2, 3, 4]; struct Pt { x: i64; y: i64; } struct Box { pts: Pt[2]; tag: i64; } fn main() -> i64 { let mut a: i64[3] = [10, 20, 30]; a[1] = 25; g_arr[2] += 7; let mut b: Box = Box { pts: [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }], tag: 5 }; b.pts[1].y = 40; b.pts[0].x += b.tag; return a[0] + a[1] + g_arr[2] + b.pts[0].x + b.pts[1].y; }"));
+    // 10 + 25 + 10 + 6 + 40 = 91
+    return ck(r1, 91, 1270);
+}
+
+// ---------------------------------------------------------------------------
+// Compound assignments (all 10 ops + float +=/*= + prefix/postfix ++/--)
+// ---------------------------------------------------------------------------
+fn test_compound_and_incdec() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn main() -> i64 { let mut x: i64 = 10; x += 5; x -= 3; x *= 4; x /= 6; x %= 5; x |= 8; x &= 11; x ^= 1; x <<= 2; x >>= 1; let a: i64 = x++; let b: i64 = ++x; let c: i64 = x--; let d: i64 = --x; let mut f: f64 = 2.0; f += 1.5; f *= 2.0; return a + b + c + d + (f as i64); }"));
+    // 10 -> 15 -> 12 -> 48 -> 8 -> 3 -> 11 -> 11 -> 10 -> 40 -> 20
+    // a=20 (x=21), b=22 (x=22), c=22 (x=21), d=20 (x=20); f=7.0 -> 20+22+22+20+7 = 91
+    return ck(r1, 91, 1280);
+}
+
+// ---------------------------------------------------------------------------
+// Switch (fallthrough, break, default, nested inside loop with continue),
+// do-while, ternary ?:, as casts, sizeof/offsetof.
+// ---------------------------------------------------------------------------
+fn test_switch_dowhile_ternary_casts_sizeof() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("struct S { a: i64; b: f32; c: bool; } fn main() -> i64 { let mut acc: i64 = 0; let mut i: i64 = 0; while (i < 5) { i += 1; switch (i) { case 1: acc += 1; case 2: acc += 2; break; case 3: continue; default: acc += 10; break; } acc += 100; } let mut dw: i64 = 0; do { dw += 7; } while (false); let t: i64 = (dw == 7) ? (3.9 as i64) : 0; let f: f64 = (2.5f as f64) + 1.5; let sz: i64 = sizeof(S) + offsetof(S, b) + sizeof(i64[2]); return acc + dw + t + (f as i64) + sz; }"));
+    // i=1: case1(+1)->fallthrough case2(+2)->break -> +100 => 103
+    // i=2: case2(+2)->break -> +100 => 205
+    // i=3: case3 -> continue (skips +100!) => 205
+    // i=4: default(+10)->break -> +100 => 315
+    // i=5: default(+10)->break -> +100 => 425
+    // dw = 7, t = 3, f = 4.0 (4), sizeof(S)=8+4+1=13, offsetof(S,b)=8, sizeof(i64[2])=16 -> sz=37
+    // total = 425 + 7 + 3 + 4 + 37 = 476
+    return ck(r1, 476, 1290);
+}
+
+// ---------------------------------------------------------------------------
+// Multi-field struct params (pass-by-value isolation) & multi-word struct returns.
+// ---------------------------------------------------------------------------
+fn test_struct_params_and_returns() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("struct P { a: i64; b: i64; c: i64; d: i64; } fn make_p(x: i64, y: i64) -> P { return P { a: x, b: y, c: x + y, d: x * y }; } fn mutate(x: P, y: P) -> i64 { let z: i64 = 42; x = y; return z + x.b; } fn main() -> i64 { let p: P = make_p(2, 5); let q: P = make_p(9, 10); let m: i64 = mutate(q, p); return m + q.b + make_p(3, 4).d; }"));
+    // p = {2,5,7,10}, q = {9,10,19,90}; mutate returns 42 + 5 = 47; q.b stays 10; make_p(3,4).d = 12 -> 47 + 10 + 12 = 69
+    return ck(r1, 69, 1300);
+}
+
+// ---------------------------------------------------------------------------
+// >4 call arguments (up to 8 args, including weighted order & mixed int/float).
+// ---------------------------------------------------------------------------
+fn test_eight_args_and_mixed_abi() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn wsum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 { return a*1 + b*2 + c*3 + d*4 + e*5 + f*6 + g*7 + h*8; } fn mix(a: i64, x: f64, b: i64, y: f64, c: i64, z: f64) -> i64 { return a + b + c + ((x + y + z) as i64); } fn main() -> i64 { return wsum8(1,2,3,4,5,6,7,8) + mix(1, 2.5, 3, 4.5, 5, 1.0); }"));
+    // wsum8 = 1+4+9+16+25+36+49+64 = 204; mix = 9 + 8 = 17 -> 221
+    return ck(r1, 221, 1310);
+}
+
+// ---------------------------------------------------------------------------
+// External native dispatch via cg_ext_fixups + cg_link_externals (math & array).
+// Also tests calling sqrt_f64/pow_f64 inside a binary expr (16-byte stack align!).
+// ---------------------------------------------------------------------------
+fn test_external_native_dispatch() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn main() -> i64 { let m: i64 = abs_i64(-15) + min_i64(9, 4) + max_i64(3, 8) + clamp_i64(50, 0, 10); let d: f64 = 1.0 + sqrt_f64(16.0) + pow_f64(2.0, 3.0) + cos_f64(0.0) + sin_f64(0.0); let arr: i64 = array_new(8, 0); array_push_i64(arr, 11); array_push_i64(arr, 22); array_set_i64(arr, 0, 100); let len: i64 = array_length(arr); let av: i64 = array_get_i64(arr, 0) + array_get_i64(arr, 1) + len; return m + (d as i64) + av; }"));
+    // m = 15 + 4 + 8 + 10 = 37
+    // d = 1.0 + 4.0 + 8.0 + 1.0 + 0.0 = 14.0
+    // av = 100 + 22 + 2 = 124
+    // total = 37 + 14 + 124 = 175
+    return ck(r1, 175, 1320);
+}
+
+// ---------------------------------------------------------------------------
+// Indirect function handles (&fn, local/param/global/array storage, indirect calls).
+// ---------------------------------------------------------------------------
+fn test_indirect_fn_handles() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn add(a: i64, b: i64) -> i64 { return a + b; } fn mul(a: i64, b: i64) -> i64 { return a * b; } global g_op: fn(i64, i64) -> i64 = &mul; fn apply(f: fn(i64, i64) -> i64, x: i64, y: i64) -> i64 { return f(x, y); } fn pick(flag: bool) -> fn(i64, i64) -> i64 { if (flag) { return &add; } return &mul; } fn main() -> i64 { let ops = [&add, &mul]; let r1: i64 = apply(ops[0], 10, 5); let r2: i64 = g_op(3, 4); let r3: i64 = (pick(true))(20, 2); return r1 + r2 + r3; }"));
+    // r1 = 15, r2 = 12, r3 = 22 -> 49
+    return ck(r1, 49, 1330);
+}
+
+// ---------------------------------------------------------------------------
 // Test N1 (negative) — a sema error: returning bool from an i64 fn.
 //   fn main() -> i64 { return true; }
 // compile_and_run must return a NEGATIVE code (the sema stage fails), not 0
@@ -361,6 +458,17 @@ fn run_all_checks() -> i64 {
     r = test_floats();               if (r != 0) { return r; }
     r = test_struct_values();        if (r != 0) { return r; }
     r = test_enum_match();           if (r != 0) { return r; }
+
+    // new expanded subset + bugfix native execution checks
+    r = test_float_assign_and_expr_types();       if (r != 0) { return r; }
+    r = test_globals_and_const();                 if (r != 0) { return r; }
+    r = test_fixed_arrays_and_nested_lvalues();   if (r != 0) { return r; }
+    r = test_compound_and_incdec();               if (r != 0) { return r; }
+    r = test_switch_dowhile_ternary_casts_sizeof(); if (r != 0) { return r; }
+    r = test_struct_params_and_returns();         if (r != 0) { return r; }
+    r = test_eight_args_and_mixed_abi();          if (r != 0) { return r; }
+    r = test_external_native_dispatch();          if (r != 0) { return r; }
+    r = test_indirect_fn_handles();               if (r != 0) { return r; }
 
     // negative (error-path) checks
     r = test_neg_sema_error();  if (r != 0) { return r; }

@@ -24,7 +24,7 @@ cd "$(dirname "$0")/../.." || exit 2
 
 TESTS=self_hosted/correctness_tests
 RUN_TIMEOUT=120
-STALE_REJECTS=" reject_float.ember reject_match.ember reject_string.ember reject_struct.ember "
+STALE_REJECTS=""
 
 # Portable `timeout SECONDS CMD...` (macOS has no GNU timeout by default).
 if command -v gtimeout >/dev/null 2>&1; then

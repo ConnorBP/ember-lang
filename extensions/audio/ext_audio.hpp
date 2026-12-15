@@ -61,9 +61,28 @@ struct AudioContext {
     std::int64_t output_events_ptr {0};
 };
 
-// Register typed AudioContext accessors and the legacy raw f32/f64/i32 buffer
-// helpers. All bindings are PERM_FFI-gated because Ember i64 values carry raw
-// host pointers. Typed accessors bounds-check channel, frame, and event indices.
+// Descriptor returned by script save_state() via audio_state_commit().
+struct StateBufferDescriptor {
+    std::int64_t data {0};
+    std::int64_t size {0};
+};
+
+// Installs a host-preallocated scratch buffer on the calling thread for
+// allocation-free save_state() serialization (restores previous buffer on exit).
+class ScopedStateScratch {
+public:
+    ScopedStateScratch(void* buffer, std::size_t capacity) noexcept;
+    ~ScopedStateScratch() noexcept;
+    ScopedStateScratch(const ScopedStateScratch&) = delete;
+    ScopedStateScratch& operator=(const ScopedStateScratch&) = delete;
+private:
+    void* prev_buffer_ {nullptr};
+    std::size_t prev_capacity_ {0};
+};
+
+// Register typed AudioContext accessors and the legacy raw f32/f64/i32/i64
+// buffer helpers. All bindings are PERM_FFI-gated because Ember i64 values
+// carry raw host pointers. Typed accessors bounds-check indices.
 void register_natives(std::unordered_map<std::string, NativeSig>& natives);
 
 } // namespace ember::ext_audio

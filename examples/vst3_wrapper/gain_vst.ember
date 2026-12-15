@@ -1,3 +1,6 @@
+// gain_vst.ember — stereo f32/f64 gain plugin with sample-accurate automation.
+@plugin("Ember Gain", "Ember", "1.0.0", "Fx")
+@param(0, "Gain", 0.0, 2.0, 1.0, "")
 @realtime
 fn process_f32(ctx: i64, frames: i64) -> void {
     let mut gain: f32 = audio_get_parameter(ctx, 0);
@@ -22,20 +25,31 @@ fn process_f32(ctx: i64, frames: i64) -> void {
     }
 }
 
+@realtime
 fn process_f64(ctx: i64, frames: i64) -> void {
-    let gain: f64 = audio_get_parameter(ctx, 0) as f64;
+    let mut gain: f64 = audio_get_parameter(ctx, 0) as f64;
     let channels: i64 = audio_get_num_input_channels(ctx);
-    let mut ch: i64 = 0;
-    while (ch < channels) {
-        let mut i: i64 = 0;
-        while (i < frames) {
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut change_index: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (change_index < changes && audio_get_param_change_offset(ctx, change_index) <= i) {
+            if (audio_get_param_change_id(ctx, change_index) == 0) {
+                gain = audio_get_param_change_value(ctx, change_index) as f64;
+            }
+            change_index = change_index + 1;
+        }
+        let mut ch: i64 = 0;
+        while (ch < channels) {
             let sample: f64 = audio_load_sample_f64(ctx, ch, i);
             audio_store_sample_f64(ctx, ch, i, sample * gain);
-            i = i + 1;
+            ch = ch + 1;
         }
-        ch = ch + 1;
+        i = i + 1;
     }
 }
 
 fn get_latency() -> i64 { return 0; }
 fn get_tail() -> i64 { return 0; }
+fn save_state() -> i64 { return 0; }
+fn load_state(ptr: i64, len: i64) -> void { return; }

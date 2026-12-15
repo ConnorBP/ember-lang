@@ -1,0 +1,11 @@
+// Differential test: match statement with value patterns and wildcard.
+// expect: 42
+fn main() -> i64 {
+    let x: i64 = 2;
+    match (x) {
+        1 => { return 1; },
+        2 => { return 42; },
+        _ => { return 0; }
+    }
+    return 0;
+}

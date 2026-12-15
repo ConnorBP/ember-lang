@@ -17,6 +17,17 @@
 //   free_executable_ptr(ptr: i64) -> void
 //       Release a page make_executable minted.
 //
+//   native_target_arch() -> i64
+//       Return the host machine ABI id (0 = Win64 x64, 1 = ARM64, 2 = Linux SysV x64).
+//
+//   array_data_ptr(arr_handle: i64) -> i64
+//       Return the raw RW backing data pointer of an array<T> handle (0 if
+//       invalid/empty). Used by self-hosted codegen for stable globals storage.
+//
+//   native_symbol_addr(name: string) -> i64
+//       Look up an allowlisted C-ABI runtime helper by name (math/array) and
+//       return its function pointer as i64 (0 if unknown).
+//
 // The end-to-end self-hosting flow is: the ember-written codegen produces x64
 // bytes in an array<u8>; make_executable copies them to an RX page; call_raw
 // invokes the entry point; free_executable_ptr releases the page. Without

@@ -35,13 +35,17 @@
 // Stateless (no host slot vector); reset() is a no-op (the executable pages
 // are owned by the caller via free_executable_ptr, not by this extension).
 #include "ext_call_raw.hpp"
-#include "ast.hpp"              // type_i64, type_void
-#include "binding_builder.hpp"  // BindingBuilder, PERM_FFI
-#include "ext_array.hpp"        // ext_array::get_bytes
-#include "jit_memory.hpp"       // alloc_executable, free_executable
+#include "ast.hpp"                  // type_i64, type_void, bind_handle
+#include "binding_builder.hpp"      // BindingBuilder, PERM_FFI
+#include "ext_array.hpp"            // ext_array::get_bytes, register_natives
+#include "../string/ext_string.hpp" // ext_string::slot
+#include "jit_memory.hpp"           // alloc_executable, free_executable
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace ember;  // BindingBuilder, type_* singletons
@@ -121,19 +125,106 @@ static int64_t n_native_target_arch() {
 #endif
 }
 
-// Register the three natives, all PERM_FFI-gated (raw execution is a security
+// array_data_ptr(arr_handle: i64) -> i64
+// Returns the raw RW backing data pointer of an ext_array handle (0 on invalid
+// or empty handle). Used by self-hosted codegen to back globals in stable RW
+// host memory (since make_executable seals the code buffer RX).
+static int64_t n_array_data_ptr(int64_t arr_handle) {
+    uint8_t* data = nullptr;
+    int64_t  len  = 0;
+    if (!ext_array::get_bytes(arr_handle, &data, &len) || !data || len <= 0) {
+        return 0;
+    }
+    return reinterpret_cast<int64_t>(data);
+}
+
+// Audited C-ABI math helpers exposed via native_symbol_addr(). Each matches
+// the platform's standard C calling convention (Win64 / Linux SysV x64 /
+// AAPCS64) 1:1 so self-hosted compiled code can call them directly.
+extern "C" {
+    static int64_t sh_abs_i64(int64_t v) {
+        return v < 0 ? static_cast<int64_t>(uint64_t(0) - static_cast<uint64_t>(v)) : v;
+    }
+    static int64_t sh_min_i64(int64_t a, int64_t b) { return a < b ? a : b; }
+    static int64_t sh_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }
+    static int64_t sh_clamp_i64(int64_t v, int64_t lo, int64_t hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+    static double sh_sqrt_f64(double v) { return std::sqrt(v); }
+    static double sh_sin_f64(double v)  { return std::sin(v); }
+    static double sh_cos_f64(double v)  { return std::cos(v); }
+    static double sh_pow_f64(double b, double e) { return std::pow(b, e); }
+    static double sh_floor_f64(double v) { return std::floor(v); }
+    static double sh_ceil_f64(double v)  { return std::ceil(v); }
+    static double sh_abs_f64(double v)   { return std::fabs(v); }
+}
+
+static const std::unordered_map<std::string, void*>& audited_native_symbols() {
+    static const std::unordered_map<std::string, void*> table = []() {
+        std::unordered_map<std::string, void*> m;
+        // Audited math helpers
+        m["abs_i64"]   = (void*)&sh_abs_i64;
+        m["min_i64"]   = (void*)&sh_min_i64;
+        m["max_i64"]   = (void*)&sh_max_i64;
+        m["clamp_i64"] = (void*)&sh_clamp_i64;
+        m["sqrt_f64"]  = (void*)&sh_sqrt_f64;
+        m["sin_f64"]   = (void*)&sh_sin_f64;
+        m["cos_f64"]   = (void*)&sh_cos_f64;
+        m["pow_f64"]   = (void*)&sh_pow_f64;
+        m["floor_f64"] = (void*)&sh_floor_f64;
+        m["ceil_f64"]  = (void*)&sh_ceil_f64;
+        m["abs_f64"]   = (void*)&sh_abs_f64;
+
+        // Audited ext_array helpers (sharing the live host ext_array store)
+        std::unordered_map<std::string, NativeSig> arr_sigs;
+        ext_array::register_natives(arr_sigs);
+        static const char* kAllowedArray[] = {
+            "array_new", "array_length", "array_resize",
+            "array_push_i64", "array_get_i64", "array_set_i64",
+            "array_push_u8", "array_get_u8", "array_set_u8",
+            "array_pop_i64", "array_pop_u8", "array_clear"
+        };
+        for (const char* name : kAllowedArray) {
+            auto it = arr_sigs.find(name);
+            if (it != arr_sigs.end() && it->second.fn_ptr) {
+                m[name] = it->second.fn_ptr;
+            }
+        }
+        return m;
+    }();
+    return table;
+}
+
+// native_symbol_addr(name: string) -> i64
+// Looks up an explicit, audited static table of C-ABI runtime helpers and
+// returns the function pointer as an i64 (0 if unknown or invalid handle).
+static int64_t n_native_symbol_addr(int64_t name_handle) {
+    const std::string* name = ext_string::slot(name_handle);
+    if (!name || name->empty()) return 0;
+    const auto& tbl = audited_native_symbols();
+    auto it = tbl.find(*name);
+    if (it == tbl.end()) return 0;
+    return reinterpret_cast<int64_t>(it->second);
+}
+
+// Register the natives, all PERM_FFI-gated (raw execution is a security
 // surface — a script that can mint + call executable pages can branch to
 // arbitrary host code). Mirrors ext_io/ext_array's BindingBuilder shape.
 void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
+    const auto Str = bind_handle("string");
     b.add("call_raw",            type_i64(), {type_i64(), type_i64()},
           (void*)&n_call_raw,            PERM_FFI);
     b.add("make_executable",     type_i64(), {type_i64()},
           (void*)&n_make_executable,     PERM_FFI);
     b.add("free_executable_ptr", type_void(), {type_i64()},
           (void*)&n_free_executable_ptr, PERM_FFI);
-    b.add("native_target_arch",    type_i64(), {},
-          (void*)&n_native_target_arch,    PERM_FFI);
+    b.add("native_target_arch",  type_i64(), {},
+          (void*)&n_native_target_arch,  PERM_FFI);
+    b.add("array_data_ptr",      type_i64(), {type_i64()},
+          (void*)&n_array_data_ptr,      PERM_FFI);
+    b.add("native_symbol_addr",  type_i64(), {Str},
+          (void*)&n_native_symbol_addr,  PERM_FFI);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
 }

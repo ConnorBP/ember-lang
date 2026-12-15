@@ -1,0 +1,8 @@
+// Differential test: struct literal, field read, and field write.
+// expect: 42
+struct Pair { x: i64; y: i64; }
+fn main() -> i64 {
+    let mut p: Pair = Pair { x: 10, y: 22 };
+    p.x = 20;
+    return p.x + p.y;
+}

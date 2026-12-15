@@ -1,0 +1,4 @@
+// Boundary rejection: assigning to a const global must be rejected by sema.
+// selfhost-reject: negative
+const LIMIT: i64 = 10;
+fn main() -> i64 { LIMIT = 20; return LIMIT; }

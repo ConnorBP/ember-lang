@@ -3,10 +3,17 @@
 #include "ast.hpp"
 #include "binding_builder.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace ember::ext_audio {
 namespace {
+
+thread_local void* g_state_scratch_ptr = nullptr;
+thread_local std::size_t g_state_scratch_cap = 0;
+thread_local StateBufferDescriptor g_state_desc {0, 0};
+alignas(8) thread_local std::uint8_t g_fallback_state_scratch[8192];
 
 const AudioContext* audio_context(int64_t ptr) {
     return reinterpret_cast<const AudioContext*>(ptr);
@@ -201,7 +208,47 @@ void n_store_i32(int64_t ptr, int64_t index, int32_t value) {
     reinterpret_cast<int32_t*>(ptr)[index] = value;
 }
 
+int64_t n_load_i64(int64_t ptr, int64_t index) {
+    int64_t val = 0;
+    std::memcpy(&val, reinterpret_cast<const uint8_t*>(ptr) + index * 8, sizeof(val));
+    return val;
+}
+
+void n_store_i64(int64_t ptr, int64_t index, int64_t value) {
+    std::memcpy(reinterpret_cast<uint8_t*>(ptr) + index * 8, &value, sizeof(value));
+}
+
+int64_t n_audio_state_buffer(int64_t byte_len) {
+    void* buf = g_state_scratch_ptr ? g_state_scratch_ptr : static_cast<void*>(g_fallback_state_scratch);
+    const std::size_t cap = g_state_scratch_ptr ? g_state_scratch_cap : sizeof(g_fallback_state_scratch);
+    if (byte_len <= 0 || static_cast<std::size_t>(byte_len) > cap) {
+        g_state_desc = {0, 0};
+        return 0;
+    }
+    g_state_desc.data = reinterpret_cast<int64_t>(buf);
+    g_state_desc.size = byte_len;
+    return g_state_desc.data;
+}
+
+int64_t n_audio_state_commit() {
+    if (!g_state_desc.data || g_state_desc.size <= 0) return 0;
+    return reinterpret_cast<int64_t>(&g_state_desc);
+}
+
 } // namespace
+
+ScopedStateScratch::ScopedStateScratch(void* buffer, std::size_t capacity) noexcept
+    : prev_buffer_(g_state_scratch_ptr), prev_capacity_(g_state_scratch_cap) {
+    g_state_scratch_ptr = buffer;
+    g_state_scratch_cap = capacity;
+    g_state_desc = {0, 0};
+}
+
+ScopedStateScratch::~ScopedStateScratch() noexcept {
+    g_state_scratch_ptr = prev_buffer_;
+    g_state_scratch_cap = prev_capacity_;
+    g_state_desc = {0, 0};
+}
 
 void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
     BindingBuilder builder;
@@ -269,6 +316,14 @@ void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
                 reinterpret_cast<void*>(&n_load_i32), PERM_FFI);
     builder.add("store_i32", type_void(), {i64, i64, i32},
                 reinterpret_cast<void*>(&n_store_i32), PERM_FFI);
+    builder.add("load_i64",  i64, {i64, i64},
+                reinterpret_cast<void*>(&n_load_i64), PERM_FFI);
+    builder.add("store_i64", type_void(), {i64, i64, i64},
+                reinterpret_cast<void*>(&n_store_i64), PERM_FFI);
+    builder.add("audio_state_buffer", i64, {i64},
+                reinterpret_cast<void*>(&n_audio_state_buffer), PERM_FFI);
+    builder.add("audio_state_commit", i64, {},
+                reinterpret_cast<void*>(&n_audio_state_commit), PERM_FFI);
 
     NativeTable table = builder.build();
     for (auto& item : table.natives) {

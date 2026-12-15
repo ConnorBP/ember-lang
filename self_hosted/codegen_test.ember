@@ -579,6 +579,37 @@ fn test_expanded_features() -> i64 {
     if (codegen_failed() != 0 || array_length(b3) == 0) { return 22003; }
     let b4: i64 = codegen("enum E { A, B } fn main() -> i64 { let e: i64 = E::B; match (e) { E::B => { return 1; }, _ => { return 0; } } return 0; }");
     if (codegen_failed() != 0 || array_length(b4) == 0) { return 22004; }
+
+    // Cross-target emission check: compile complex expanded program across ALL 3 ABIs:
+    //   CG_TARGET_X64 (Win64), CG_TARGET_X64_SYSV (Linux x64), CG_TARGET_ARM64 (macOS ARM64)
+    let multi_src: string = string_from_slice("global G: i64 = 10; struct P { x: i64; y: f64; } fn inc(a: i64) -> i64 { return a + 1; } fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 { return a+b+c+d+e+f+g+h; } fn main() -> i64 { let mut arr: i64[3] = [1, 2, 3]; arr[1] += 4; let mut p: P = P { x: 2, y: 3.5 }; p.y = p.y + 0.5; let fh: fn(i64) -> i64 = &inc; let mut r: i64 = fh(G) + arr[1] + (p.y as i64) + abs_i64(-3) + sum8(1,2,3,4,5,6,7,8); switch (r) { case 0: r = 1; break; default: r += 2; break; } return r; }");
+
+    // 1. Win64 x64
+    let bw: i64 = codegen_for_target(multi_src, 0x10000, CG_TARGET_X64);
+    if (codegen_failed() != 0 || array_length(bw) == 0) { return 22010; }
+    if (cg_ext_fixup_count() != 1) { return 22011; }
+    if (cg_ext_fixup_kind(0) != CG_FIXUP_ABS64) { return 22012; }
+    if (cg_find_bytes2(bw, 0x0F, 0x0B) != 1) { return 22013; } // ud2 bounds-check trap
+
+    // 2. Linux SysV x64
+    let bs: i64 = codegen_for_target(multi_src, 0x10000, CG_TARGET_X64_SYSV);
+    if (codegen_failed() != 0 || array_length(bs) == 0) { return 22020; }
+    if (cg_ext_fixup_count() != 1) { return 22021; }
+    if (cg_ext_fixup_kind(0) != CG_FIXUP_ABS64) { return 22022; }
+    if (cg_find_bytes2(bs, 0x0F, 0x0B) != 1) { return 22023; }
+
+    // 3. macOS ARM64
+    let ba: i64 = codegen_for_target(multi_src, 0x10000, CG_TARGET_ARM64);
+    if (codegen_failed() != 0 || array_length(ba) == 0) { return 22030; }
+    let ra: i64 = cg_check_arm64_structure(ba, 22040); if (ra != 0) { return ra; }
+    if (cg_ext_fixup_count() != 1) { return 22031; }
+    if (cg_ext_fixup_kind(0) != CG_FIXUP_ARM64_MOV64) { return 22032; }
+    // brk #1 = 0xD4200020 (LE: 20 00 20 D4) bounds-check trap
+    if (cg_find_bytes4(ba, 0x20, 0x00, 0x20, 0xD4) != 1) { return 22033; }
+
+    // Restore host target
+    cg_set_target(cg_detect_target());
+    g_pass = g_pass + 1;
     return 0;
 }
 

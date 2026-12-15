@@ -1,0 +1,12 @@
+// Differential test: float arithmetic, assignment, unary neg, and float-returning calls.
+// expect: 42
+fn half(x: f64) -> f64 { return x / 2.0; }
+fn main() -> i64 {
+    let mut x: f64 = 10.0;
+    x = half(x) + (-1.5);
+    x = x * 2.0;
+    let mut y: f32 = 1.5f;
+    y = y + 2.5f;
+    if (x == 7.0 && y == 4.0f) { return 42; }
+    return 0;
+}

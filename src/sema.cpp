@@ -3250,10 +3250,22 @@ struct Checker {
     // @realtime contract validation runs after ordinary type checking has
     // resolved every CallExpr. It is intentionally conservative for native
     // calls: only the explicitly-audited pure/math/buffer surface is allowed.
+    // Direct calls between @realtime functions in the same module are allowed
+    // provided the resulting @realtime call graph is acyclic (a DAG).
+    struct RtCallEdge {
+        size_t callee_idx;
+        Loc loc;
+    };
+    bool rt_precheck_pass = false;
+    size_t rt_current_func_idx = SIZE_MAX;
+    std::unordered_map<int, size_t> rt_slot_to_func_idx;
+    std::unordered_map<size_t, std::vector<RtCallEdge>> rt_call_edges;
+
     void validate_realtime(FuncDecl& f);
     void validate_realtime_block(const Block& b);
     void validate_realtime_stmt(const Stmt& s);
     void validate_realtime_expr(const Expr& e);
+    void validate_realtime_cycles();
     // Tier 1 static_assert: fold cond + resolve (true -> elided, false ->
     // compile error with msg, non-const -> compile error). Shared by the
     // in-body check_stmt path and the top-level prog.static_asserts pass so
@@ -5491,12 +5503,20 @@ void Checker::check_func(FuncDecl& f) {
     const bool is_realtime = std::any_of(
         f.annotations.begin(), f.annotations.end(),
         [](const Annotation& a) { return a.name == "realtime"; });
+    size_t fn_idx = SIZE_MAX;
+    if (prog && !prog->funcs.empty() &&
+        &f >= prog->funcs.data() && &f < prog->funcs.data() + prog->funcs.size()) {
+        fn_idx = static_cast<size_t>(&f - prog->funcs.data());
+    }
     const size_t realtime_error_start = errs.size();
     if (is_realtime) {
         // Walk the source body before ordinary type checking as well, so a
         // forbidden but unavailable native (for example a host that did not
         // register gc_alloc) still gets the required realtime diagnostic.
+        rt_precheck_pass = true;
+        rt_current_func_idx = fn_idx;
         validate_realtime(f);
+        rt_precheck_pass = false;
     }
 
     // Struct-by-value params/returns are supported (shipped; see
@@ -5520,7 +5540,11 @@ void Checker::check_func(FuncDecl& f) {
                                       return e.msg.compare(0, 20, "@realtime violation:") == 0;
                                   }),
                    errs.end());
+        if (fn_idx != SIZE_MAX) rt_call_edges[fn_idx].clear();
+        rt_precheck_pass = false;
+        rt_current_func_idx = fn_idx;
         validate_realtime(f);
+        rt_current_func_idx = SIZE_MAX;
     }
     if (!ret_ty->is_void() && !returns) {
         // find end of function for the error loc
@@ -5535,6 +5559,12 @@ void Checker::check_func(FuncDecl& f) {
 
 namespace {
 
+bool is_realtime_func(const FuncDecl& f) {
+    return std::any_of(
+        f.annotations.begin(), f.annotations.end(),
+        [](const Annotation& a) { return a.name == "realtime"; });
+}
+
 bool realtime_name_has_prefix(const std::string& name, const char* prefix) {
     return name.compare(0, std::strlen(prefix), prefix) == 0;
 }
@@ -5547,6 +5577,8 @@ bool realtime_name_has_prefix(const std::string& name, const char* prefix) {
 const char* realtime_forbidden_call_reason(const std::string& name) {
     if (name == "new" || name == "delete" || name == "gc_alloc" ||
         name == "gc_collect" || name == "gc_set_threshold" ||
+        name == "array_new" || name == "map_new" || name == "map_set" ||
+        realtime_name_has_prefix(name, "array_push") ||
         realtime_name_has_prefix(name, "gc_") ||
         realtime_name_has_prefix(name, "__ember_gc_"))
         return "GC/heap allocation";
@@ -5562,11 +5594,18 @@ const char* realtime_forbidden_call_reason(const std::string& name) {
     if (name == "thread_create" || name == "thread_join" ||
         realtime_name_has_prefix(name, "thread_") ||
         realtime_name_has_prefix(name, "mutex_") ||
+        realtime_name_has_prefix(name, "lock_") ||
+        realtime_name_has_prefix(name, "rwlock_") ||
+        realtime_name_has_prefix(name, "cond_") ||
+        realtime_name_has_prefix(name, "semaphore_") ||
+        realtime_name_has_prefix(name, "coroutine_") ||
+        realtime_name_has_prefix(name, "sync_") ||
         realtime_name_has_prefix(name, "channel_"))
         return "thread or synchronization operation";
 
     if (name == "call_raw" || name == "make_executable" ||
-        name == "free_executable" || name == "free_executable_ptr")
+        name == "free_executable" || name == "free_executable_ptr" ||
+        name == "native_symbol_addr" || name == "array_data_ptr")
         return "FFI/executable-memory operation";
 
     return nullptr;
@@ -5577,13 +5616,20 @@ bool realtime_safe_native(const std::string& name) {
         // Audio-plane raw buffer access: FFI-gated for capability security,
         // but allocation-free and explicitly realtime-safe once granted.
         "load_f32", "store_f32", "load_f64", "store_f64",
-        "load_i32", "store_i32",
+        "load_i32", "store_i32", "load_i64", "store_i64",
         "audio_get_sample_rate", "audio_get_block_size",
         "audio_get_num_input_channels", "audio_get_num_output_channels",
-        "audio_load_sample", "audio_store_sample", "audio_get_parameter",
+        "audio_load_sample", "audio_store_sample",
+        "audio_load_sample_f64", "audio_store_sample_f64",
+        "audio_get_parameter",
         "audio_is_playing", "audio_get_bpm", "audio_get_ppq",
         "audio_get_param_change_count", "audio_get_param_change_id",
         "audio_get_param_change_offset", "audio_get_param_change_value",
+        "audio_get_event_count", "audio_get_event_type",
+        "audio_get_event_channel", "audio_get_event_note",
+        "audio_get_event_velocity", "audio_get_event_offset",
+        "audio_add_event",
+        "audio_state_buffer", "audio_state_commit",
         // Host-provided preallocated DSP state accessors used by the headless
         // delay reference (same allocation-free contract as audio buffers).
         "delay_buffer", "delay_size",
@@ -5630,10 +5676,19 @@ void Checker::validate_realtime_expr(const Expr& e) {
                    !call->module_alias.empty()) {
             err("@realtime violation: indirect or cross-module call cannot be proven realtime-safe "
                 "(forbidden in realtime functions)", call->loc.line, call->loc.col);
-        } else if (!call->is_native && call->script_slot >= 0) {
-            err("@realtime violation: script call '" + call->name +
-                "' cannot be proven realtime-safe (forbidden in realtime functions)",
-                call->loc.line, call->loc.col);
+        } else if (!rt_precheck_pass && !call->is_native && call->script_slot >= 0) {
+            auto sit = rt_slot_to_func_idx.find(call->script_slot);
+            if (prog && sit != rt_slot_to_func_idx.end() &&
+                sit->second < prog->funcs.size() &&
+                is_realtime_func(prog->funcs[sit->second])) {
+                if (rt_current_func_idx != SIZE_MAX) {
+                    rt_call_edges[rt_current_func_idx].push_back({sit->second, call->loc});
+                }
+            } else {
+                err("@realtime violation: script call '" + call->name +
+                    "' targets non-@realtime function (forbidden in realtime functions)",
+                    call->loc.line, call->loc.col);
+            }
         }
         if (call->receiver) validate_realtime_expr(*call->receiver);
         if (call->indirect_target) validate_realtime_expr(*call->indirect_target);
@@ -5648,6 +5703,9 @@ void Checker::validate_realtime_expr(const Expr& e) {
                                         [](bool v) { return v; });
         if (by_ref) {
             err("@realtime violation: lambda with by-reference capture "
+                "(forbidden in realtime functions)", lambda->loc.line, lambda->loc.col);
+        } else if (!lambda->captures.empty()) {
+            err("@realtime violation: capturing lambda allocates GC environment "
                 "(forbidden in realtime functions)", lambda->loc.line, lambda->loc.col);
         }
         return; // the synthetic lambda body is checked as its own function
@@ -5781,6 +5839,8 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         return;
     }
     if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
+        err("@realtime violation: yield/coroutine suspension (forbidden in realtime functions)",
+            ys->loc.line, ys->loc.col);
         if (ys->value) validate_realtime_expr(*ys->value);
     }
 }
@@ -5792,6 +5852,37 @@ void Checker::validate_realtime_block(const Block& b) {
 
 void Checker::validate_realtime(FuncDecl& f) {
     validate_realtime_block(f.body);
+}
+
+void Checker::validate_realtime_cycles() {
+    if (!prog || rt_call_edges.empty()) return;
+    const size_t n = prog->funcs.size();
+    // 0 = unvisited, 1 = visiting (active on DFS stack), 2 = finished (acyclic)
+    std::vector<uint8_t> color(n, 0);
+    std::function<void(size_t)> dfs = [&](size_t u) {
+        color[u] = 1;
+        auto it = rt_call_edges.find(u);
+        if (it != rt_call_edges.end()) {
+            for (const auto& edge : it->second) {
+                const size_t v = edge.callee_idx;
+                if (v >= n) continue;
+                if (color[v] == 1) {
+                    err("@realtime violation: unbounded recursion in realtime call graph ('" +
+                        prog->funcs[u].name + "' -> '" + prog->funcs[v].name +
+                        "') (forbidden in realtime functions)",
+                        edge.loc.line, edge.loc.col);
+                } else if (color[v] == 0) {
+                    dfs(v);
+                }
+            }
+        }
+        color[u] = 2;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (color[i] == 0 && is_realtime_func(prog->funcs[i])) {
+            dfs(i);
+        }
+    }
 }
 
 // ============================================================================
@@ -7976,6 +8067,19 @@ SemaResult sema(Program& prog,
     // (the fn whose body holds the LambdaExpr). Checking lambda fns after all
     // their enclosing fns ensures lf->lambda_captures is populated before
     // check_lambda_func binds them.
+    // Build slot -> FuncDecl index map for @realtime DAG helper verification.
+    for (size_t i = 0; i < prog.funcs.size(); ++i) {
+        const auto& fn = prog.funcs[i];
+        if (fn.is_lambda) continue;
+        int slot = fn.slot;
+        if (slot < 0) {
+            const std::string key = fn.ns.empty() ? fn.name : (fn.ns + "::" + fn.name);
+            auto sit = script_slots.find(key);
+            if (sit != script_slots.end()) slot = sit->second;
+        }
+        if (slot >= 0) c.rt_slot_to_func_idx[slot] = i;
+    }
+
     try {
     for (auto& f : prog.funcs) {
         if (!f.is_lambda) c.check_func(f);
@@ -8008,6 +8112,7 @@ SemaResult sema(Program& prog,
     for (size_t i = 0; i < prog.funcs.size(); ++i) {
         if (prog.funcs[i].is_lambda && !done[i]) c.check_func(prog.funcs[i]);
     }
+    c.validate_realtime_cycles();
     } catch (const SemaError& se) {
         c.err(se.msg, se.line, se.col);
     }

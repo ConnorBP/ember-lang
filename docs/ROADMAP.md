@@ -103,20 +103,24 @@ passing test):**
   `free_executable_ptr(ptr)` (releases the page). This is the gap the
   `plan_SELF_HOSTING.md` Stage 4 entry identified; it is now closed.
 
-**Current state — a SUBSET, not the full language.** The self-hosted
-compiler handles a deliberate v1 subset of ember: i64/bool/void params +
-returns, let (typed + auto), if/while/for, return, arithmetic + bitwise +
-comparison + logical binary ops, unary `-`/`!`/`~`, calls to i64→i64 fns (up
-to 4 Win64-register args), int/bool literals, identifiers. Struct/enum/
-field-access/indexing/slice type-checking, lambdas, coroutines, the IR
-backend, and the full native/overload surface are NOT yet ported — expanding
-the self-hosted compiler to the full language is the ongoing work. The
-codegen also emits call targets as a placeholder `mov rax, 0; call rax` (the
-fn entry address the host fills at JIT time); `make_executable` copies bytes
-verbatim without patching placeholders, so the end-to-end demo uses a single
-self-contained fn (no calls) whose bytes are directly executable. Closing
-that (a self-hosted dispatch-table patch, or a self-hosted linker) is part of
-the subset→full expansion.
+**Current state — expanded self-hosted subset (3-ABI: Win64 x64, Linux SysV x64, macOS ARM64).**
+The self-hosted compiler (`self_hosted/lex.ember`, `parse.ember`, `sema.ember`,
+`codegen.ember`, `full_pipeline.ember`, `emberc.ember`) compiles and natively
+executes: `i64`/`bool`/`void`/`f32`/`f64`/`string`; `global` & `const`
+declarations (backed by a stable host RW buffer via `array_data_ptr` +
+synthesized `__init_globals`); `let`/`let mut`/`const`; `if`/`else`, `while`,
+`do-while`, C-style `for`, `switch`/`case`/`default`, `match`, `break`/`continue`,
+`return`; all arithmetic/bitwise/comparison/logical/unary/compound-assign
+(`+=`..`>>=`) and `++`/`--` ops, ternary `?:`, `as` casts, `sizeof`/`offsetof`;
+fixed arrays `T[N]`, array literals, bounds-checked indexing; nested structs,
+general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`), multi-field struct params &
+returns; enums; direct calls up to 8 arguments (with stack spill args),
+forward calls & recursion; allowlisted external host native calls (`math` +
+`ext_array`) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` +
+`native_symbol_addr`); and same-module `&fn` handles + indirect calls via an
+in-buffer PC-relative dispatch thunk. Remaining full-language features (slices
+`T[]`, lambdas with capture, coroutines, `try`/`catch`, `defer`, `for-each`,
+annotations, IR backend) fail closed with stable `-3xx` codes.
 
 **The path to full self-hosting** (each step is a TODO below or in the tiers;
 steps marked ✓ are done):
@@ -1290,7 +1294,7 @@ separate sub-registration functions, still future).
   `ember_bundle.exe` + `ember_stub_main.exe` runtime stub are shipped and
   tested (7 ctest tests). Release packaging script at `scripts/package_release.sh`.
 
-### Family D — VST3 audio plugin wrapper (TODO, full plan at `docs/planning/plan_VST3_EMBER_WRAPPER.md`)
+### Family D — VST3 audio plugin wrapper — ✓ SHIPPED (plan at `docs/planning/plan_VST3_EMBER_WRAPPER.md`)
 
 A VST3 plugin wrapper that lets users write audio plugins **fully in ember**.
 The C++ wrapper IS the VST3 plugin (loaded by DAWs), delegating DSP to
