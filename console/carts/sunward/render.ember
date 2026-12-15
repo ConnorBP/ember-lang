@@ -1,0 +1,542 @@
+// ============================================================================
+// render.ember - Daylight tabletop renderer, telegraphs, HUD & overlays
+// ============================================================================
+
+fn draw_unit_name(cls: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (cls == U_WARDEN) { text("WARDEN"); }
+    else if (cls == U_LANCER) { text("LANCER"); }
+    else if (cls == U_MORTAR) { text("MORTAR"); }
+    else if (cls == U_ARCANIST) { text("ARCANIST"); }
+    else if (cls == U_HALBERD) { text("HALBERD"); }
+    else if (cls == U_BOMBARD) { text("BOMBARD"); }
+    else if (cls == U_JUGGER) { text("JUGGER"); }
+    else if (cls == U_SNIPER) { text("SNIPER"); }
+    else if (cls == U_SPIRE) { text("SPIRE"); }
+    else { text("COLOSSUS"); }
+}
+
+fn draw_tile_tag(t: i64, x: i64, y: i64) {
+    color(C_MIST);
+    cursor(x, y);
+    if (t == T_PLAINS) { text("[PLAINS]"); }
+    else if (t == T_FOREST) { text("[FOREST -1D]"); }
+    else if (t == T_RIDGE) { text("[RIDGE +1D]"); }
+    else if (t == T_RUINS) { text("[RUINS WALL]"); }
+    else if (t == T_RIVER) { text("[RIVER +1D]"); }
+    else if (t == T_CHASM) { text("[CHASM: KO]"); }
+    else if (t == T_BRIDGE) { text("[BRIDGE]"); }
+    else if (t == T_BEACON) { text("[BEACON]"); }
+    else { text("[PARAPET]"); }
+}
+
+fn draw_board_tiles() {
+    let m: u8[] = g_map[..];
+    let mut ty: i64 = 0;
+    while (ty < MAP_H) {
+        let wy: i64 = BOARD_Y + ty * TILE_SZ;
+        let mut tx: i64 = 0;
+        while (tx < MAP_W) {
+            let wx: i64 = BOARD_X + tx * TILE_SZ;
+            let t: i64 = m[map_idx(tx, ty)] as i64;
+            if (t == T_BEACON) { light(100); }
+            else { light(-1); }
+            spr(SPR_T_PLAINS + t, wx, wy, 0);
+            // Subtle daylight checkerboard bevel on plains
+            if (t == T_PLAINS && ((tx + ty) & 1) == 1) {
+                pset(wx + 1, wy + 1, C_FROST);
+                pset(wx + 12, wy + 12, C_STEEL);
+            }
+            if (t == T_BEACON && g_beacon_sh > 0) {
+                color(C_TIDE);
+                rectb(wx + 1, wy + 1, 12, 12);
+            }
+            tx += 1;
+        }
+        ty += 1;
+    }
+    light(100);
+}
+
+fn draw_move_and_aim_overlays() {
+    if (g_state == ST_MOVE) {
+        let r: u8[] = g_reach[..];
+        color(C_TIDE);
+        let mut ty: i64 = 0;
+        while (ty < MAP_H) {
+            let mut tx: i64 = 0;
+            while (tx < MAP_W) {
+                if (r[map_idx(tx, ty)] != 0) {
+                    let wx: i64 = BOARD_X + tx * TILE_SZ;
+                    let wy: i64 = BOARD_Y + ty * TILE_SZ;
+                    rectb(wx, wy, TILE_SZ, TILE_SZ);
+                }
+                tx += 1;
+            }
+            ty += 1;
+        }
+    } else if (g_state == ST_AIM) {
+        let am: u8[] = g_aim_map[..];
+        color(C_AMBER);
+        let mut ty: i64 = 0;
+        while (ty < MAP_H) {
+            let mut tx: i64 = 0;
+            while (tx < MAP_W) {
+                if (am[map_idx(tx, ty)] != 0) {
+                    let wx: i64 = BOARD_X + tx * TILE_SZ;
+                    let wy: i64 = BOARD_Y + ty * TILE_SZ;
+                    rectb(wx, wy, TILE_SZ, TILE_SZ);
+                }
+                tx += 1;
+            }
+            ty += 1;
+        }
+        // Live blinking Push / Slam / KO ghosts from preview_action()
+        if (pv_valid && ((frame() / 8) & 1) == 0) {
+            let mut i: i64 = 0;
+            while (i < pv_push_n) {
+                let x0: i64 = BOARD_X + pv_px[i] * TILE_SZ + 7;
+                let y0: i64 = BOARD_Y + pv_py[i] * TILE_SZ + 7;
+                let nx: i64 = pv_px[i] + pv_pdx[i];
+                let ny: i64 = pv_py[i] + pv_pdy[i];
+                let x1: i64 = BOARD_X + nx * TILE_SZ + 7;
+                let y1: i64 = BOARD_Y + ny * TILE_SZ + 7;
+                color(pv_pko[i] != 0 ? C_FLAME : C_AMBER);
+                line(x0, y0, x1, y1);
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 2, BOARD_Y + ny * TILE_SZ + 2, 10, 10);
+                }
+                if (pv_pko[i] != 0) {
+                    spr(SPR_SKULL, BOARD_X + pv_px[i] * TILE_SZ + 3, BOARD_Y + pv_py[i] * TILE_SZ + 2, 0);
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
+fn draw_telegraphs() {
+    let pulse: bool = ((frame() / 12) & 1) == 0;
+    let m: u8[] = g_map[..];
+    let mut u: i64 = ALLY_SLOTS;
+    while (u < MAX_UNITS) {
+        if (u_alive[u] == 0 || u_intent[u] == INT_NONE) { u += 1; continue; }
+        let kind: i64 = u_intent[u];
+        let ux: i64 = u_x[u];
+        let uy: i64 = u_y[u];
+        let x0: i64 = BOARD_X + ux * TILE_SZ + 7;
+        let y0: i64 = BOARD_Y + uy * TILE_SZ + 7;
+        color(u == g_active_en ? C_SPARK : C_FLAME);
+
+        if (kind == INT_MELEE || kind == INT_LOB || kind == INT_METEOR) {
+            if (in_bounds(u_tx[u], u_ty[u])) {
+                let wx: i64 = BOARD_X + u_tx[u] * TILE_SZ;
+                let wy: i64 = BOARD_Y + u_ty[u] * TILE_SZ;
+                line(x0, y0, wx + 7, wy + 7);
+                if (pulse) { rectb(wx + 1, wy + 1, 12, 12); }
+                else { rectb(wx + 2, wy + 2, 10, 10); }
+            }
+        } else if (kind == INT_CHARGE || kind == INT_SNIPE) {
+            let max_s: i64 = kind == INT_CHARGE ? 3 : 5;
+            let mut ex: i64 = ux;
+            let mut ey: i64 = uy;
+            let mut s: i64 = 1;
+            while (s <= max_s) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                ex = nx;
+                ey = ny;
+                let t: i64 = m[map_idx(nx, ny)] as i64;
+                if (t == T_PARAPET || t == T_RUINS || t == T_BEACON) { break; }
+                if (kind == INT_SNIPE && tile_occupied(nx, ny) >= 0) { break; }
+                s += 1;
+            }
+            line(x0, y0, BOARD_X + ex * TILE_SZ + 7, BOARD_Y + ey * TILE_SZ + 7);
+            if (pulse) {
+                rectb(BOARD_X + ex * TILE_SZ + 2, BOARD_Y + ey * TILE_SZ + 2, 10, 10);
+            }
+        } else if (kind == INT_SHOCK) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = ux + DIR_X[d];
+                let ny: i64 = uy + DIR_Y[d];
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 2, BOARD_Y + ny * TILE_SZ + 2, 10, 10);
+                }
+                d += 1;
+            }
+        } else if (kind == INT_CLEAVE) {
+            let mut k: i64 = -1;
+            while (k <= 1) {
+                let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+                let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 1, BOARD_Y + ny * TILE_SZ + 1, 12, 12);
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+}
+
+fn draw_units() {
+    let bob: i64 = (frame() / 22) & 1;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] == 0) { i += 1; continue; }
+        let wx: i64 = BOARD_X + u_x[i] * TILE_SZ + u_vx[i];
+        let wy: i64 = BOARD_Y + u_y[i] * TILE_SZ + u_vy[i];
+        let cls: i64 = u_cls[i];
+
+        if (i == g_sel_u || i == g_active_en) { light(100); }
+        else if (u_team[i] == 0 && u_acted[i] == 0) { light(100); }
+        else { light(-1); }
+
+        if (u_flash[i] > 0 && (u_flash[i] & 1) == 0) {
+            pal(C_CINDER, C_SPARK);
+            pal(C_EMBER, C_SPARK);
+            pal(C_TIDE, C_SPARK);
+        } else if (u_team[i] == 0 && u_acted[i] != 0) {
+            pal(C_TIDE, C_STEEL);
+            pal(C_FROST, C_FOG);
+            pal(C_AMBER, C_STEEL);
+        }
+
+        let mut sid: i64 = cls;
+        if (u_team[i] == 0 && u_acted[i] == 0 && bob == 1) {
+            sid = SPR_WARDEN_B + cls;
+        }
+        spr(sid, wx + 1, wy + 1, 0);
+        palreset();
+
+        // Micro 2x2 HP & Shield pips at bottom of tile
+        light(100);
+        let mut p: i64 = 0;
+        let show_hp: i64 = imin(5, u_hp[i]);
+        while (p < show_hp) {
+            color(u_team[i] == 0 ? C_TIDE : C_FLAME);
+            rect(wx + 2 + p * 2, wy + 11, 1, 2);
+            p += 1;
+        }
+        if (u_hp[i] > 5) {
+            color(C_GLOW);
+            rect(wx + 2, wy + 9, imin(5, u_hp[i] - 5) * 2, 1);
+        }
+        if (u_shield[i] > 0) {
+            color(C_SPARK);
+            rect(wx + 10, wy + 1, 3, 3);
+        }
+        i += 1;
+    }
+}
+
+fn draw_cursor_and_fx() {
+    light(100);
+    // Animated cursor brackets
+    let cx: i64 = BOARD_X + g_cx * TILE_SZ;
+    let cy: i64 = BOARD_Y + g_cy * TILE_SZ;
+    color(((frame() / 10) & 1) == 0 ? C_SPARK : C_GLOW);
+    line(cx, cy, cx + 3, cy);
+    line(cx, cy, cx, cy + 3);
+    line(cx + 13, cy, cx + 10, cy);
+    line(cx + 13, cy, cx + 13, cy + 3);
+    line(cx, cy + 13, cx + 3, cy + 13);
+    line(cx, cy + 13, cx, cy + 10);
+    line(cx + 13, cy + 13, cx + 10, cy + 13);
+    line(cx + 13, cy + 13, cx + 13, cy + 10);
+
+    // Particles
+    let mut i: i64 = 0;
+    while (i < MAX_PART) {
+        if (pt_t[i] > 0) {
+            pset(pt_x[i], pt_y[i], pt_c[i]);
+        }
+        i += 1;
+    }
+
+    // Floating Popups
+    i = 0;
+    while (i < MAX_POP) {
+        if (pop_t[i] > 0) {
+            let px: i64 = iclamp(pop_x[i], 4, 128);
+            let py: i64 = iclamp(pop_y[i], 14, 118);
+            let k: i64 = pop_kind[i];
+            color(C_VOID);
+            cursor(px + 1, py + 1);
+            if (k == 0) { text("-"); num(pop_val[i]); }
+            else if (k == 1) { text("SLAM!"); }
+            else if (k == 2) { text("KO!"); }
+            else if (k == 3) { text("RING OUT!"); }
+            else if (k == 4) { text("SHIELD"); }
+            else { text("CRACK!"); }
+
+            color(k == 4 ? C_TIDE : (k == 3 ? C_SPARK : C_GLOW));
+            cursor(px, py);
+            if (k == 0) { text("-"); num(pop_val[i]); }
+            else if (k == 1) { text("SLAM!"); }
+            else if (k == 2) { text("KO!"); }
+            else if (k == 3) { text("RING OUT!"); }
+            else if (k == 4) { text("SHIELD"); }
+            else { text("CRACK!"); }
+        }
+        i += 1;
+    }
+}
+
+fn draw_hud_and_pillars() {
+    light(100);
+    // Top HUD (y=0..12)
+    color(C_VOID);
+    rect(0, 0, 160, 13);
+    color(C_SLATE);
+    line(0, 12, 159, 12);
+
+    color(g_phase == 0 ? C_SPARK : C_FLAME);
+    cursor(3, 3);
+    if (g_phase == 0) {
+        text("T");
+        num(g_turn);
+        text("/");
+        num(MAX_TURNS);
+    } else {
+        text("ENEMY");
+    }
+
+    // Shared Beacon Grid Bar
+    color(C_AMBER);
+    cursor(34, 3);
+    text("B:");
+    let mut b: i64 = 0;
+    while (b < g_beacon_max) {
+        color(b < g_beacon_hp ? C_GLOW : C_DUSK);
+        rect(45 + b * 6, 3, 4, 6);
+        b += 1;
+    }
+    if (g_beacon_sh > 0) {
+        color(C_TIDE);
+        rect(45 + g_beacon_max * 6, 3, 3, 6);
+    }
+
+    // Ready Vanguard Pips
+    let mut a: i64 = 0;
+    while (a < ALLY_SLOTS) {
+        if (u_alive[a] != 0) {
+            color(u_acted[a] == 0 ? C_TIDE : C_SLATE);
+            rect(86 + a * 6, 4, 4, 4);
+        }
+        a += 1;
+    }
+
+    // Score & Stage ID
+    color(C_FROST);
+    cursor(116, 3);
+    text("S");
+    num(g_stage + 1);
+    color(C_GLOW);
+    cursor(132, 3);
+    num(g_stage_score);
+
+    // Side Pillars (x=0..9 and x=150..159)
+    color(C_NIGHT);
+    rect(0, 13, 10, 112);
+    rect(150, 13, 10, 112);
+    color(C_SLATE);
+    line(9, 13, 9, 124);
+    line(150, 13, 150, 124);
+
+    // Left Pillar: Chronos Rewind pip + Beacon Shield indicator
+    color(g_chronos_left > 0 ? C_TIDE : C_DUSK);
+    rect(2, 18, 5, 5);
+    cursor(3, 25);
+    color(g_chronos_left > 0 ? C_SPARK : C_STEEL);
+    num(g_chronos_left);
+
+    // Right Pillar: Enemy Resolution Order (#1..#8)
+    let mut e: i64 = ALLY_SLOTS;
+    let mut row: i64 = 0;
+    while (e < MAX_UNITS) {
+        if (u_alive[e] != 0) {
+            let py: i64 = 18 + row * 12;
+            color(e == g_active_en ? C_SPARK : (u_intent[e] != INT_NONE ? C_FLAME : C_FOG));
+            cursor(153, py);
+            num(u_order[e]);
+            row += 1;
+        }
+        e += 1;
+    }
+}
+
+fn draw_inspector() {
+    light(100);
+    color(C_VOID);
+    rect(0, 125, 160, 19);
+    color(C_AMBER);
+    line(0, 125, 159, 125);
+
+    let occ: i64 = tile_occupied(g_cx, g_cy);
+    let tile: i64 = g_map[map_idx(g_cx, g_cy)] as i64;
+
+    // Line 1 (y=127): Hovered Unit or Terrain
+    if (occ >= 0) {
+        draw_unit_name(u_cls[occ], 3, 127, u_team[occ] == 0 ? C_TIDE : C_AMBER);
+        color(C_FROST);
+        cursor(42, 127);
+        num(u_hp[occ]);
+        text("/");
+        num(u_maxhp[occ]);
+        if (u_team[occ] == 1 && u_order[occ] > 0) {
+            color(C_FLAME);
+            cursor(66, 127);
+            text("#");
+            num(u_order[occ]);
+        }
+        draw_tile_tag(tile, 86, 127);
+    } else {
+        draw_tile_tag(tile, 3, 127);
+        if (g_danger[map_idx(g_cx, g_cy)] > 0) {
+            color(C_FLAME);
+            cursor(82, 127);
+            text("THREAT: ");
+            num(g_danger[map_idx(g_cx, g_cy)] as i64);
+            text("D");
+        }
+    }
+
+    // Line 2 (y=135): Dry-run Aim Outcome or Controls
+    cursor(3, 136);
+    if (g_state == ST_AIM) {
+        if (!pv_valid) {
+            color(C_FOG);
+            text("AIM TARGET  B:UNDO MOVE");
+        } else if (pv_wait) {
+            color(C_MIST);
+            text("A:WAIT HERE  B:UNDO MOVE");
+        } else if (pv_ringout) {
+            color(C_SPARK);
+            text("PUSH->CHASM: RING-OUT KO!");
+        } else {
+            color(pv_ko ? C_FLAME : C_GLOW);
+            text("A:FIRE ");
+            num(pv_dmg);
+            text("D");
+            if (pv_coll > 0) { text(" +SLAM(+1)"); }
+            if (pv_flank) { text(" FLANK!"); }
+            if (pv_beacon_sh) { text(" +SHLD"); }
+            if (pv_ko) { text(" KO!"); }
+        }
+    } else if (g_state == ST_MOVE) {
+        color(C_TIDE);
+        text("A:MOVE HERE  B:CANCEL");
+    } else {
+        color(C_MIST);
+        text("A:ACT START:MENU SEL:ORD");
+    }
+}
+
+fn draw_overlays() {
+    light(100);
+    // SELECT Order & Threat Overlay
+    if (g_order_ov) {
+        let dg: u8[] = g_danger[..];
+        let mut i: i64 = 0;
+        while (i < MAP_N) {
+            if (dg[i] > 0) {
+                let wx: i64 = BOARD_X + (i % MAP_W) * TILE_SZ;
+                let wy: i64 = BOARD_Y + (i / MAP_W) * TILE_SZ;
+                color(C_FLAME);
+                rectb(wx + 1, wy + 1, 12, 12);
+                cursor(wx + 4, wy + 4);
+                num(dg[i] as i64);
+            }
+            i += 1;
+        }
+        let mut e: i64 = ALLY_SLOTS;
+        while (e < MAX_UNITS) {
+            if (u_alive[e] != 0) {
+                let wx: i64 = BOARD_X + u_x[e] * TILE_SZ;
+                let wy: i64 = BOARD_Y + u_y[e] * TILE_SZ;
+                color(C_VOID);
+                rect(wx, wy, 9, 8);
+                color(C_SPARK);
+                cursor(wx + 1, wy + 1);
+                text("#");
+                num(u_order[e]);
+            }
+            e += 1;
+        }
+    }
+
+    // Sliding Parchment Turn Banner
+    if (g_banner_t > 0) {
+        color(C_VOID);
+        rect(16, 56, 128, 22);
+        color(C_AMBER);
+        rectb(16, 56, 128, 22);
+        color(C_SPARK);
+        cursor(34, 64);
+        if (g_banner_kind == 0) { text("PLAYER PHASE"); }
+        else if (g_banner_kind == 1) { text("ENEMY PHASE"); }
+        else if (g_banner_kind == 2) { text("REINFORCEMENTS!"); }
+        else { text("ECLIPSE PHASE 2!"); }
+    }
+
+    // Pause / Turn Menu Overlay
+    if (g_paused) {
+        color(C_VOID);
+        rect(28, 34, 104, 66);
+        color(C_AMBER);
+        rectb(28, 34, 104, 66);
+        color(C_GLOW);
+        cursor(52, 40);
+        text("TACTICS MENU");
+
+        color(g_pause_sel == 0 ? C_SPARK : C_MIST);
+        cursor(38, 52);
+        text(g_pause_sel == 0 ? "> RESUME" : "  RESUME");
+
+        color(g_pause_sel == 1 ? C_SPARK : C_MIST);
+        cursor(38, 63);
+        text(g_pause_sel == 1 ? "> END TURN" : "  END TURN");
+
+        color(g_pause_sel == 2 ? (g_chronos_left > 0 ? C_TIDE : C_STEEL) : C_MIST);
+        cursor(38, 74);
+        text(g_pause_sel == 2 ? "> CHRONOS (" : "  CHRONOS (");
+        num(g_chronos_left);
+        text(")");
+
+        color(g_pause_sel == 3 ? C_FLAME : C_MIST);
+        cursor(38, 85);
+        text(g_pause_sel == 3 ? "> RETREAT" : "  RETREAT");
+    }
+}
+
+fn draw_battle() {
+    // Perceptual backlight architecture (HUD stays light(100))
+    if (g_stage == 7) { backlight(66); }
+    else if (g_phase == 1) { backlight(76); }
+    else { backlight(94); }
+
+    light(-1);
+    cls(C_NIGHT);
+
+    let mut sx: i64 = 0;
+    let mut sy: i64 = 0;
+    if (g_shake_t > 0) {
+        sx = (g_shake_t & 1) == 0 ? 1 : -1;
+        sy = ((g_shake_t >> 1) & 1) == 0 ? 1 : -1;
+    }
+    camera(sx, sy);
+    draw_board_tiles();
+    draw_move_and_aim_overlays();
+    draw_telegraphs();
+    draw_units();
+    draw_cursor_and_fx();
+    camera(0, 0);
+
+    draw_hud_and_pillars();
+    draw_inspector();
+    draw_overlays();
+}

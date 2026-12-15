@@ -6136,7 +6136,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "launcher"
     };
     sec_nomodule();
     sec_shapes();

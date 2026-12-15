@@ -29,6 +29,7 @@ const SHIPPED_REFUSALS = {
   'blaze_maze.ember': { call: 2146, decl: 59592 },
   'steamworks.ember': { call: 6064, decl: 88185 },
   'tidewatch.ember': { call: 2792, decl: 91081 },
+  'sunward.ember': { call: 3625, decl: 104955 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
