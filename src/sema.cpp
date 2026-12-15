@@ -5685,9 +5685,9 @@ void Checker::validate_realtime_expr(const Expr& e) {
                     rt_call_edges[rt_current_func_idx].push_back({sit->second, call->loc});
                 }
             } else {
-                err("@realtime violation: script call '" + call->name +
+                errs.push_back({"@realtime violation: script call '" + call->name +
                     "' targets non-@realtime function (forbidden in realtime functions)",
-                    call->loc.line, call->loc.col);
+                    call->loc.line, call->loc.col});
             }
         }
         if (call->receiver) validate_realtime_expr(*call->receiver);
@@ -5705,8 +5705,8 @@ void Checker::validate_realtime_expr(const Expr& e) {
             err("@realtime violation: lambda with by-reference capture "
                 "(forbidden in realtime functions)", lambda->loc.line, lambda->loc.col);
         } else if (!lambda->captures.empty()) {
-            err("@realtime violation: capturing lambda allocates GC environment "
-                "(forbidden in realtime functions)", lambda->loc.line, lambda->loc.col);
+            errs.push_back({"@realtime violation: capturing lambda allocates GC environment "
+                "(forbidden in realtime functions)", lambda->loc.line, lambda->loc.col});
         }
         return; // the synthetic lambda body is checked as its own function
     }
@@ -5839,8 +5839,8 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         return;
     }
     if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
-        err("@realtime violation: yield/coroutine suspension (forbidden in realtime functions)",
-            ys->loc.line, ys->loc.col);
+        errs.push_back({"@realtime violation: yield/coroutine suspension (forbidden in realtime functions)",
+            ys->loc.line, ys->loc.col});
         if (ys->value) validate_realtime_expr(*ys->value);
     }
 }
@@ -5867,10 +5867,10 @@ void Checker::validate_realtime_cycles() {
                 const size_t v = edge.callee_idx;
                 if (v >= n) continue;
                 if (color[v] == 1) {
-                    err("@realtime violation: unbounded recursion in realtime call graph ('" +
+                    errs.push_back({"@realtime violation: unbounded recursion in realtime call graph ('" +
                         prog->funcs[u].name + "' -> '" + prog->funcs[v].name +
                         "') (forbidden in realtime functions)",
-                        edge.loc.line, edge.loc.col);
+                        edge.loc.line, edge.loc.col});
                 } else if (color[v] == 0) {
                     dfs(v);
                 }

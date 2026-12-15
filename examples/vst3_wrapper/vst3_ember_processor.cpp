@@ -96,7 +96,7 @@ std::size_t configuredCrossfadeSamples() {
     if (!configured || !*configured) return kDefaultCrossfadeSamples;
     char* end = nullptr;
     const unsigned long long value = std::strtoull(configured, &end, 10);
-    if (end == configured || *end != '\0') return kDefaultCrossfadeSamples;
+    if (!end || end == configured || *end != '\0') return kDefaultCrossfadeSamples;
     return static_cast<std::size_t>(std::min<unsigned long long>(value, kMaxCrossfadeSamples));
 }
 
@@ -105,7 +105,7 @@ std::size_t configuredWatchIntervalMs() {
     if (!configured || !*configured) return kDefaultWatchIntervalMs;
     char* end = nullptr;
     const unsigned long long value = std::strtoull(configured, &end, 10);
-    if (end == configured || *end != '\0') return kDefaultWatchIntervalMs;
+    if (!end || end == configured || *end != '\0') return kDefaultWatchIntervalMs;
     return static_cast<std::size_t>(std::clamp<unsigned long long>(value, 1ULL, 5000ULL));
 }
 

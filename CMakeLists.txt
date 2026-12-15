@@ -696,16 +696,19 @@ set_tests_properties(realtime_sema PROPERTIES TIMEOUT 30)
 add_executable(vst_dsp_harness examples/vst_dsp_harness.cpp)
 if(TARGET ember_vst3_processor)
     target_link_libraries(vst_dsp_harness PRIVATE ember_vst3_processor)
-    add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/delay_plugin.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
 else()
+    target_sources(vst_dsp_harness PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+    target_include_directories(vst_dsp_harness PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
     target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
-    add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/delay_plugin.ember)
 endif()
+add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/delay_plugin.ember
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
 set_tests_properties(vst_dsp_harness PROPERTIES TIMEOUT 60)
 
 if(TARGET ember_gain)
