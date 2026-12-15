@@ -9,6 +9,9 @@
   var MAX_SOURCE_BYTES = 1048576;
   var MAX_ICON_BYTES = 262144;
   var MAX_INDEX_BYTES = 524288;
+  var MAX_LB_BYTES = 65536;
+  var LB_MIN_SCORE = -2000000000;
+  var LB_MAX_SCORE = 2000000000;
 
   var ERR_NETWORK = 1;
   var ERR_BAD_JSON = 2;
@@ -19,6 +22,20 @@
 
   function isValidSlug(slug) {
     return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug);
+  }
+
+  function isValidLeaderboardSlug(slug) {
+    return isValidSlug(slug) && slug !== 'launcher' && slug !== 'bootloader';
+  }
+
+  function normalizePlayerTag(raw) {
+    if (typeof raw !== 'string' || raw.length < 3 || raw.length > 8) return null;
+    var up = raw.toUpperCase();
+    return /^[A-Z0-9_-]{3,8}$/.test(up) ? up : null;
+  }
+
+  function isValidBoard(board) {
+    return typeof board === 'string' && /^[a-z0-9_-]{1,16}$/.test(board);
   }
 
   function sanitizeCartId(slug) {
@@ -222,6 +239,8 @@
     var K_BOOT_WATCHDOG = ns + 'bootloader:booting';
 
     var busy = false;
+    var lbBusy = false;
+    var lbEpoch = 0;
     var entriesCache = [];
     var enabled = false;
 
@@ -240,6 +259,12 @@
         enabled = true;
       } else {
         M._ec_market_set_enabled(0);
+      }
+    }
+    if (M && typeof M._ec_lb_reset === 'function') {
+      M._ec_lb_reset();
+      if (typeof M._ec_lb_set_enabled === 'function') {
+        M._ec_lb_set_enabled(enabled ? 1 : 0);
       }
     }
 
@@ -443,6 +468,7 @@
           return true;
         }
 
+        var isOfficial = typeof M._ec_market_entry_official === 'function' ? M._ec_market_entry_official(idx) === 1 : false;
         var id = sanitizeCartId(entry.slug);
         var rec = {
           id: id,
@@ -450,6 +476,8 @@
           title: entry.title || entry.slug,
           version: entry.version || '1.0.0',
           version_code: vc,
+          official: isOfficial,
+          sha256: entry.sha256 || '',
           src: srcText,
           icon_b64: entry._iconBytes ? bytesToBase64(entry._iconBytes) : '',
         };
@@ -472,16 +500,171 @@
       }
     }
 
+    function setActiveCart(slug, sha256Hex, versionCode) {
+      lbEpoch++;
+      if (!M || typeof M._ec_lb_set_cart !== 'function') return false;
+      if (!isValidLeaderboardSlug(slug)) {
+        if (typeof M._ec_lb_clear_cart === 'function') M._ec_lb_clear_cart();
+        return false;
+      }
+      var ptrs = packCStringArgs(M, [slug, isValidHex(sha256Hex, 32) ? sha256Hex : '']);
+      if (!ptrs) {
+        if (typeof M._ec_lb_clear_cart === 'function') M._ec_lb_clear_cart();
+        return false;
+      }
+      return M._ec_lb_set_cart(ptrs[0], ptrs[1], (versionCode | 0)) === 1;
+    }
+
+    function clearActiveCart() {
+      lbEpoch++;
+      if (M && typeof M._ec_lb_clear_cart === 'function') M._ec_lb_clear_cart();
+    }
+
+    function hasMarketSlug(slug) {
+      if (!isValidLeaderboardSlug(slug)) return false;
+      for (var i = 0; i < entriesCache.length; i++) {
+        if (entriesCache[i] && entriesCache[i].slug === slug && entriesCache[i].kind !== 'bootloader') return true;
+      }
+      var map = readInstalledMap();
+      return !!map[slug];
+    }
+
+    function pushLbEntries(entries) {
+      if (!M || typeof M._ec_lb_clear_entries !== 'function' || typeof M._ec_lb_add_entry !== 'function') return;
+      M._ec_lb_clear_entries();
+      if (!Array.isArray(entries)) return;
+      var maxN = Math.min(entries.length, 50);
+      for (var i = 0; i < maxN; i++) {
+        var e = entries[i];
+        if (!e || typeof e !== 'object') continue;
+        var normTag = normalizePlayerTag(e.tag);
+        if (!normTag) continue;
+        var rank = Number(e.rank);
+        var score = Number(e.score);
+        if (!Number.isInteger(rank) || rank <= 0) rank = i + 1;
+        if (!Number.isInteger(score) || score < LB_MIN_SCORE || score > LB_MAX_SCORE) continue;
+        var ptrs = packCStringArgs(M, [normTag]);
+        if (!ptrs) break;
+        M._ec_lb_add_entry(rank | 0, ptrs[0], score | 0);
+      }
+    }
+
+    async function lbFetch(slug, board) {
+      if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {
+        if (M && typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+        return false;
+      }
+      var b = isValidBoard(board) ? board : 'main';
+      var myEpoch = lbEpoch;
+      lbBusy = true;
+      if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(1);
+      try {
+        var raw = await fetchBounded(
+          fetchFn,
+          baseUrl + '/leaderboards/' + slug + '?board=' + encodeURIComponent(b) + '&limit=20',
+          MAX_LB_BYTES,
+          null
+        );
+        if (myEpoch !== lbEpoch) return false;
+        var doc = JSON.parse(dec.decode(raw));
+        if (!doc || !doc.ok || !Array.isArray(doc.entries)) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          return false;
+        }
+        pushLbEntries(doc.entries);
+        if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
+        return true;
+      } catch (e) {
+        if (myEpoch === lbEpoch && typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+        return false;
+      } finally {
+        lbBusy = false;
+      }
+    }
+
+    async function lbSubmit(slug, board, tag, score, cartSha256, versionCode) {
+      if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {
+        if (M && typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+        return false;
+      }
+      var normTag = normalizePlayerTag(tag);
+      var b = isValidBoard(board) ? board : 'main';
+      if (!normTag || !Number.isInteger(score) || score < LB_MIN_SCORE || score > LB_MAX_SCORE) {
+        if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+        return false;
+      }
+      var myEpoch = lbEpoch;
+      lbBusy = true;
+      if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(1);
+      try {
+        var bodyObj = { tag: normTag, score: score, board: b };
+        if (isValidHex(cartSha256, 32)) bodyObj.cart_sha256 = cartSha256;
+        if (Number.isInteger(versionCode) && versionCode > 0) bodyObj.version_code = versionCode;
+        var resp = await fetchFn(baseUrl + '/leaderboards/' + slug, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj),
+        });
+        if (myEpoch !== lbEpoch) return false;
+        if (!resp || !resp.ok) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          return false;
+        }
+        var ab = await resp.arrayBuffer();
+        if (myEpoch !== lbEpoch) return false;
+        if (ab.byteLength > MAX_LB_BYTES) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          return false;
+        }
+        var doc = JSON.parse(dec.decode(new Uint8Array(ab)));
+        if (!doc || !doc.ok) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          return false;
+        }
+        if (Array.isArray(doc.entries)) pushLbEntries(doc.entries);
+        if (typeof M._ec_lb_set_my_rank === 'function') {
+          M._ec_lb_set_my_rank((Number.isInteger(doc.rank) && doc.rank > 0) ? (doc.rank | 0) : 0);
+        }
+        if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
+        return true;
+      } catch (e) {
+        if (myEpoch === lbEpoch && typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+        return false;
+      } finally {
+        lbBusy = false;
+      }
+    }
+
+    function pollLeaderboard() {
+      if (!enabled || !M || lbBusy || typeof M._ec_lb_take_request !== 'function') return null;
+      var reqType = M._ec_lb_take_request();
+      if (reqType !== 1 && reqType !== 2) return null;
+      var slug = M.UTF8ToString(M._ec_lb_req_slug_ptr(), M._ec_lb_req_slug_len());
+      var board = M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) || 'main';
+      if (reqType === 1) {
+        return lbFetch(slug, board);
+      }
+      var tag = M.UTF8ToString(M._ec_lb_req_tag_ptr(), M._ec_lb_req_tag_len());
+      var score = M._ec_lb_req_score();
+      var sha = (typeof M._ec_lb_req_sha256_ptr === 'function')
+        ? M.UTF8ToString(M._ec_lb_req_sha256_ptr(), M._ec_lb_req_sha256_len())
+        : '';
+      var vc = (typeof M._ec_lb_req_version_code === 'function') ? M._ec_lb_req_version_code() : 0;
+      return lbSubmit(slug, board, tag, score, sha, vc);
+    }
+
     function poll() {
-      if (!enabled || !M || busy) return;
-      if (M._ec_market_take_refresh_request && M._ec_market_take_refresh_request() === 1) {
-        refresh();
-        return;
+      if (!enabled || !M) return;
+      if (!busy) {
+        if (M._ec_market_take_refresh_request && M._ec_market_take_refresh_request() === 1) {
+          refresh();
+        } else if (M._ec_market_take_install_request) {
+          var idx = M._ec_market_take_install_request();
+          if (idx >= 0) install(idx);
+        }
       }
-      if (M._ec_market_take_install_request) {
-        var idx = M._ec_market_take_install_request();
-        if (idx >= 0) install(idx);
-      }
+      pollLeaderboard();
     }
 
     return {
@@ -495,6 +678,12 @@
       quarantineBootloaderOverride: quarantineBootloaderOverride,
       refresh: refresh,
       install: install,
+      setActiveCart: setActiveCart,
+      clearActiveCart: clearActiveCart,
+      hasMarketSlug: hasMarketSlug,
+      lbFetch: lbFetch,
+      lbSubmit: lbSubmit,
+      pollLeaderboard: pollLeaderboard,
       poll: poll,
     };
   }
@@ -504,6 +693,9 @@
     MAX_SOURCE_BYTES: MAX_SOURCE_BYTES,
     MAX_ICON_BYTES: MAX_ICON_BYTES,
     isValidSlug: isValidSlug,
+    isValidLeaderboardSlug: isValidLeaderboardSlug,
+    normalizePlayerTag: normalizePlayerTag,
+    isValidBoard: isValidBoard,
     sanitizeCartId: sanitizeCartId,
     isAllowedMarketUrl: isAllowedMarketUrl,
     resolveBaseUrl: resolveBaseUrl,

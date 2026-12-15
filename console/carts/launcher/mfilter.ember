@@ -1,0 +1,85 @@
+// Ember Pocket Bootloader - Cart Market category filter + version helpers.
+// Filter 0 ALL, 1 OFFICIAL, 2 UPDATES, 3 INSTALLED. g_m_sel / g_m_scroll index the FILTERED list;
+// mkt_nth() maps a filtered position back to the real market index used by every market_* native.
+
+global g_m_filter: i64 = 0;
+
+fn mkt_match(idx: i64, f: i64) -> bool {
+    if (f == 0) { return true; }
+    if (f == 1) { return market_info(idx, 4) != 0; }
+    let mut inst: i64 = market_installed(idx);
+    if (f == 2) { return inst == 2; }
+    return inst >= 1;
+}
+
+// Number of entries that pass filter f (total = market_count()).
+fn mkt_vcount(total: i64, f: i64) -> i64 {
+    if (f == 0) { return total; }
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < total) {
+        if (mkt_match(i, f)) { n += 1; }
+        i += 1;
+    }
+    return n;
+}
+
+// Real market index of the n-th entry that passes filter f, or -1.
+fn mkt_nth(total: i64, f: i64, n: i64) -> i64 {
+    if (n < 0) { return -1; }
+    if (f == 0) { return n < total ? n : -1; }
+    let mut seen: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < total) {
+        if (mkt_match(i, f)) {
+            if (seen == n) { return i; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn mkt_filter_cycle(dir: i64) {
+    g_m_filter = (g_m_filter + 4 + dir) % 4;
+    g_m_sel = 0;
+    g_m_scroll = 0;
+}
+
+fn digits_of(n: i64) -> i64 {
+    if (n >= 100) { return 3; }
+    if (n >= 10) { return 2; }
+    return 1;
+}
+
+// Cart version codes: 3-digit scheme (MAJOR*100 + MINOR*10 + PATCH, 1.2.0 -> 120) below 1000,
+// otherwise the wide scheme (MAJOR*10000 + MINOR*100 + PATCH).
+fn vc_major(vc: i64) -> i64 {
+    if (vc >= 1000) { return vc / 10000; }
+    return vc / 100;
+}
+
+fn vc_minor(vc: i64) -> i64 {
+    if (vc >= 1000) { return (vc / 100) % 100; }
+    return (vc / 10) % 10;
+}
+
+fn vc_patch(vc: i64) -> i64 {
+    if (vc >= 1000) { return vc % 100; }
+    return vc % 10;
+}
+
+// Pixel width (4px glyphs) of the text drawn by draw_vcode().
+fn vcode_width(vc: i64) -> i64 {
+    return (3 + digits_of(vc_major(vc)) + digits_of(vc_minor(vc)) + digits_of(vc_patch(vc))) * 4;
+}
+
+fn draw_vcode(vc: i64, x: i64, y: i64) {
+    cursor(x, y);
+    text("v");
+    num(vc_major(vc));
+    text(".");
+    num(vc_minor(vc));
+    text(".");
+    num(vc_patch(vc));
+}

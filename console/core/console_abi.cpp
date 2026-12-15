@@ -3,6 +3,7 @@
 // native tests drive the exact ABI the page uses.
 #include "console_carts.hpp"
 #include "console_catalog.hpp"
+#include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
@@ -241,4 +242,69 @@ EC_API int ec_market_entry_official(int idx) {
 EC_API int ec_market_entry_version_code(int idx) {
     const auto* e = ember::console::market_entry_at(idx);
     return e ? e->version_code : 0;
+}
+
+EC_API void ec_lb_reset(void) {
+    ember::console::lb_reset();
+}
+EC_API void ec_lb_set_enabled(int enabled) {
+    ember::console::lb_set_enabled(enabled != 0);
+}
+EC_API int ec_lb_available(void) {
+    return ember::console::lb_is_available() ? 1 : 0;
+}
+EC_API int ec_lb_set_cart(const char* slug, const char* cart_sha256, int version_code) {
+    return ember::console::lb_set_cart(slug, cart_sha256, version_code);
+}
+EC_API void ec_lb_clear_cart(void) {
+    ember::console::lb_clear_cart();
+}
+EC_API void ec_lb_set_status(int status) {
+    ember::console::lb_set_status(status);
+}
+EC_API void ec_lb_set_my_rank(int rank) {
+    ember::console::lb_set_my_rank(rank);
+}
+EC_API void ec_lb_clear_entries(void) {
+    ember::console::lb_clear_entries();
+}
+EC_API int ec_lb_add_entry(int rank, const char* tag, int score) {
+    return ember::console::lb_add_entry(rank, tag, int64_t(score));
+}
+EC_API int ec_lb_take_request(void) {
+    return ember::console::lb_take_request();
+}
+EC_API const char* ec_lb_req_slug_ptr(void) {
+    const auto& r = ember::console::lb_last_taken_request();
+    return r.slug.empty() ? kEmpty : r.slug.c_str();
+}
+EC_API int ec_lb_req_slug_len(void) {
+    return int(ember::console::lb_last_taken_request().slug.size());
+}
+EC_API const char* ec_lb_req_board_ptr(void) {
+    const auto& r = ember::console::lb_last_taken_request();
+    return r.board.empty() ? kEmpty : r.board.c_str();
+}
+EC_API int ec_lb_req_board_len(void) {
+    return int(ember::console::lb_last_taken_request().board.size());
+}
+EC_API const char* ec_lb_req_tag_ptr(void) {
+    const auto& r = ember::console::lb_last_taken_request();
+    return r.tag.empty() ? kEmpty : r.tag.c_str();
+}
+EC_API int ec_lb_req_tag_len(void) {
+    return int(ember::console::lb_last_taken_request().tag.size());
+}
+EC_API int ec_lb_req_score(void) {
+    return int(ember::console::lb_last_taken_request().score);
+}
+EC_API const char* ec_lb_req_sha256_ptr(void) {
+    const auto& r = ember::console::lb_last_taken_request();
+    return r.cart_sha256.empty() ? kEmpty : r.cart_sha256.c_str();
+}
+EC_API int ec_lb_req_sha256_len(void) {
+    return int(ember::console::lb_last_taken_request().cart_sha256.size());
+}
+EC_API int ec_lb_req_version_code(void) {
+    return ember::console::lb_last_taken_request().version_code;
 }

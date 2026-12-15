@@ -406,6 +406,20 @@ int market_add_entry(int kind, const char* slug, const char* title, const char* 
 
     e.official_verified = verify_official_signature(s, e, e.sha256_hex);
 
+    // Pre-loaded official shipped carts linked in the catalog verify as official at their compiled-in baseline hash.
+    if (!e.official_verified && e.kind == 0) {
+        const char* bsrc = nullptr;
+        size_t blen = 0;
+        int bvc = 0;
+        if (catalog_builtin_baseline(e.slug.c_str(), e.slug.size(), &bsrc, &blen, &bvc) &&
+            bsrc && blen > 0 && e.version_code == bvc) {
+            const std::string bsha = sha256_hex(reinterpret_cast<const uint8_t*>(bsrc), blen);
+            if (ct_equal_str(bsha, e.sha256_hex)) {
+                e.official_verified = true;
+            }
+        }
+    }
+
     // Bootloader entries MUST carry a valid official signature to enter the catalog.
     if (e.kind == 1 && !e.official_verified) return -1;
 
@@ -471,6 +485,18 @@ int market_verify_download(int idx, const char* src, size_t len) {
             s.last_error = kMarketErrAntiRollback;
             return kMarketErrAntiRollback;
         }
+    } else if (catalog_is_builtin_cart(e.slug.c_str(), e.slug.size())) {
+        // Updates over a pre-loaded official cart MUST carry a valid official Ed25519 signature and higher version_code.
+        const int cidx = catalog_find_by_name(e.slug.c_str(), e.slug.size());
+        const int local_vc = cidx >= 0 ? catalog_cart_version_code(cidx) : 0;
+        if (!verify_official_signature(s, e, got_sha)) {
+            s.last_error = kMarketErrBadSig;
+            return kMarketErrBadSig;
+        }
+        if (local_vc > 0 && e.version_code <= local_vc) {
+            s.last_error = kMarketErrAntiRollback;
+            return kMarketErrAntiRollback;
+        }
     } else if (e.official_verified) {
         if (!verify_official_signature(s, e, got_sha)) {
             s.last_error = kMarketErrBadSig;
@@ -518,6 +544,10 @@ int market_installed_status(int idx) {
     const int cidx = catalog_find_by_name(e.slug.c_str(), e.slug.size());
     if (cidx < 0) return 0;
     const int local_vc = catalog_cart_version_code(cidx);
+    // Unsigned community entries must never advertise an update over a pre-loaded official cart.
+    if (catalog_is_builtin_cart(e.slug.c_str(), e.slug.size()) && !e.official_verified) {
+        return 1;
+    }
     return (e.version_code > local_vc) ? 2 : 1;
 }
 
@@ -553,6 +583,17 @@ int market_request_install(int idx) {
             return 0;
         }
         if (e.version_code <= s.bootloader_version_code) {
+            s.last_error = kMarketErrAntiRollback;
+            return 0;
+        }
+    } else if (catalog_is_builtin_cart(e.slug.c_str(), e.slug.size())) {
+        const int cidx = catalog_find_by_name(e.slug.c_str(), e.slug.size());
+        const int local_vc = cidx >= 0 ? catalog_cart_version_code(cidx) : 0;
+        if (!e.official_verified) {
+            s.last_error = kMarketErrBadSig;
+            return 0;
+        }
+        if (local_vc > 0 && e.version_code <= local_vc) {
             s.last_error = kMarketErrAntiRollback;
             return 0;
         }

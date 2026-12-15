@@ -11,8 +11,11 @@
 <body>
 <div class="page">
   <header class="top">
-    <h1>Ember Pocket</h1>
-    <p>A 160x144 handheld you program in ember, live.</p>
+    <div class="top-brand">
+      <h1>Ember Pocket</h1>
+      <p>A 160x144 handheld you program in ember, live.</p>
+    </div>
+    <div class="top-auth" id="authBar" aria-label="Account"></div>
   </header>
 
   <main class="grid" id="grid">
@@ -156,6 +159,7 @@
           <button type="button" class="tb-btn tb-toggle" id="btnShare" aria-haspopup="dialog" aria-expanded="false" aria-controls="sharePop"><span class="share-size" aria-hidden="true">Copy</span><span class="share-label">Share</span></button>
           <div class="pop share-pop" id="sharePop" hidden role="group" aria-label="Share this cart"></div>
         </span>
+        <button type="button" class="tb-btn tb-publish" id="btnPublish" aria-haspopup="dialog">Publish</button>
         <span class="tb-revert">
           <button type="button" class="tb-btn" id="btnRevert" aria-label="Revert to original">Revert</button>
           <div class="pop" id="confirmPop" hidden role="alertdialog" aria-label="Confirm revert">
@@ -336,6 +340,7 @@
 <script src="phone_shell.js"></script>
 <script src="embed.js"></script>
 <script src="cart_market.js"></script>
+<script src="auth_publish_ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
