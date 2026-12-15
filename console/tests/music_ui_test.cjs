@@ -175,11 +175,11 @@ section('generate_fills_the_roll', () => {
   eq(sel(P, 'Seed').value, '123456', 'seed field');
   assert(cv.fills.length > 0 && n0 > 0, 'roll redrawn');
   // the roll shows one lead cell per lead onset: count onset-width lead cells
-  const drawn = lastDraw(cv).filter((f) => f.alpha === 1 && f.w === 13 && f.h === 10 && f.y < 16 + 15 * 12).map((f) => f.x + ',' + f.y).sort();
+  const drawn = lastDraw(cv).filter((f) => f.alpha === 1 && f.w === 13 && f.h === 10 && f.y < 22 + 15 * 12).map((f) => f.x + ',' + f.y).sort();
   const wantCells = [];
   for (let st = 0; st < 64; st++) {
     const ch = t1.lead.charAt(st + Math.floor(st / 16)), d = /[0-9]/.test(ch) ? +ch : (/[a-e]/.test(ch) ? ch.charCodeAt(0) - 87 : -1);
-    if (d >= 0) wantCells.push((56 + st * 14 + 1) + ',' + (16 + (14 - d) * 12 + 1));
+    if (d >= 0) wantCells.push((56 + st * 14 + 1) + ',' + (22 + (14 - d) * 12 + 1));
   }
   assert(wantCells.length > 4, 'the generated lead has notes');
   eq(drawn, wantCells.sort(), 'the lead cells of the roll sit at the generated step and degree');
@@ -379,7 +379,7 @@ section('audition_matches_the_twin', () => {
   assert(got.length >= 40, 'enough events to mean something (' + got.length / 5 + ')');
   assert(P.rec.played.length < ticks, 'one play call per tick with events');
   // the cursor
-  assert(canvas(P)._ctx.fills.some((f) => f.alpha === 0.25 && f.h === 20 * 12), 'a play cursor column is drawn');
+  assert(canvas(P)._ctx.fills.some((f) => f.alpha === 0.25 && f.h === 25 * 12), 'a play cursor column is drawn');
   click(P, btn(P, 'Stop'));
   eq(P.rec.hold, [true, false], 'hold(false) on Stop');
   eq(P.dom.pendingFrames(), 0, 'no frame after Stop');
@@ -540,7 +540,7 @@ section('roll_edits_and_keys', () => {
   const P = page(), M = P.M;
   P.mount().show();
   const t0 = HEARTH(M, 1), cv = canvas(P);
-  const pt = (step, r) => ({ clientX: 56 + step * 14 + 3, clientY: 16 + r * 12 + 3, pointerType: 'mouse' });
+  const pt = (step, r) => ({ clientX: 56 + step * 14 + 3, clientY: 22 + r * 12 + 3, pointerType: 'mouse' });
   // click: lead degree 4 at step 2 (row 10)
   P.dom.fire(cv, 'pointerdown', pt(2, 10)); P.dom.fire(cv, 'pointerup', pt(2, 10));
   const e1 = M.editCell(t0, { row: 'lead', step: 2, deg: 4 }, 'note');
@@ -555,12 +555,12 @@ section('roll_edits_and_keys', () => {
   P.dom.fire(cv, 'pointerdown', pt(3, 0)); P.dom.fire(cv, 'pointerup', pt(3, 0));
   const e2 = M.editCell(e1, { row: 'lead', step: 3, deg: 14 }, 'hold');
   eq(laneRows(P), rowsOf(e2), 'Hold tool');
-  // drums toggle on the kick row (row 17) with the Note tool
+  // drums toggle on the kick row (row 22) with the Note tool
   const noteR = P.dom.findAll(P.root, (e) => e.tagName === 'INPUT' && e.type === 'radio' && e.value === 'note')[0];
   noteR.checked = true; P.dom.fire(noteR, 'change', {});
-  P.dom.fire(cv, 'pointerdown', pt(4, 17)); P.dom.fire(cv, 'pointerup', pt(4, 17));
+  P.dom.fire(cv, 'pointerdown', pt(4, 22)); P.dom.fire(cv, 'pointerup', pt(4, 22));
   eq(laneRows(P), rowsOf(M.editCell(e2, { row: 'kick', step: 4, deg: 0 }, 'note')), 'kick toggled');
-  // keyboard: the cursor is on step 4, row 17 (the kick row) after the click above
+  // keyboard: the cursor is on step 4, row 22 (the kick row) after the click above
   const k = (key) => P.dom.fire(cv, 'keydown', { key: key });
   const live = P.dom.byClass(P.root, 'mk-live')[0];
   eq(k('ArrowRight').defaultPrevented, true, 'arrow handled');
@@ -574,7 +574,7 @@ section('roll_edits_and_keys', () => {
   eq(laneRows(P), rowsOf(e4), 'Delete clears the kick bit');
   eq(live.textContent, 'bar 1 step 5, kick, off', 'live text after Delete');
   // Enter at the top-left cell (step 0, lead degree 14)
-  for (let i = 0; i < 20; i++) { k('ArrowLeft'); k('ArrowUp'); }
+  for (let i = 0; i < 25; i++) { k('ArrowLeft'); k('ArrowUp'); }
   k('Enter');
   const e5 = M.editCell(e4, { row: 'lead', step: 0, deg: 14 }, 'note');
   eq(laneRows(P), rowsOf(e5), 'Enter applies the Note tool at the cursor');
@@ -966,7 +966,7 @@ section('palette_and_theme', () => {
       eq(P.root.className, 'mk', 'class mk added once');
       P.ui.destroy(); P.mount(); eq(P.root.className, 'mk', 'class mk once after a remount'); P.ui.destroy();
     }
-    // (6) sound note clears when sound unlocks; right button does not edit
+    // (6) sound note clears when sound unlocks; right button erases and suppresses contextmenu
     {
       const P = page(); P.state.running = false; P.mount().show();
       click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
@@ -974,10 +974,14 @@ section('palette_and_theme', () => {
       P.state.running = true; P.dom.frame(40);
       eq(soundText(P), '', 'note cleared once sound runs');
       P.ui.stop();
-      const cv = canvas(P); const before = P.ta.value;
+      const cv = canvas(P);
       const lead0 = lane(P, 0).value;
-      P.dom.fire(cv, 'pointerdown', { clientX: 70, clientY: 20, button: 2 }); P.dom.fire(cv, 'pointerup', { clientX: 70, clientY: 20, button: 2 });
-      eq(lane(P, 0).value, lead0, 'right click does not edit');
+      assert(lead0.charAt(0) !== '-', 'step 0 has a lead note before right-click erase');
+      const rpt = { clientX: 56 + 3, clientY: 22 + 10 * 12 + 3, button: 2, pointerType: 'mouse' };
+      const cmEv = P.dom.fire(cv, 'contextmenu', rpt);
+      eq(cmEv.defaultPrevented, true, 'contextmenu is defaultPrevented on the roll');
+      P.dom.fire(cv, 'pointerdown', rpt); P.dom.fire(cv, 'pointerup', rpt);
+      eq(lane(P, 0).value.charAt(0), '-', 'right click erases the occupied note');
       P.ui.destroy();
     }
     // (7) the keyboard cursor scrolls into view; undo restarts on Open
@@ -1057,6 +1061,210 @@ section('palette_and_theme', () => {
     eq(sel(P, 'Section').value, 'main', 'Del section removes alt section and returns to main');
     P.ui.destroy();
     return '(transpose, lock+retarget, snap scale, add/order/insert/del section)';
+  });
+
+  section('roll_drag_sustain_and_subrows', () => {
+    const P = page(), M = P.M;
+    P.mount().show();
+    const cv = canvas(P);
+    const pt = (step, r, extra) => Object.assign({ clientX: 56 + step * 14 + 3, clientY: 22 + r * 12 + 3, pointerType: 'mouse', button: 0 }, extra || {});
+    // Direct 1-click placement on Bass sub-rows: o(15), f(16), t(17), r(18)
+    for (const [step, r, ch] of [[1, 15, 'o'], [2, 16, 'f'], [3, 17, 't'], [4, 18, 'r']]) {
+      P.dom.fire(cv, 'pointerdown', pt(step, r));
+      P.dom.fire(cv, 'pointerup', pt(step, r));
+      eq(lane(P, 1).value.charAt(step), ch, 'bass sub-row ' + r + ' places ' + ch);
+    }
+    // Direct 1-click placement on Arp sub-rows: 2(19), 3(20), 4(21) and click-toggle to '-'
+    P.dom.fire(cv, 'pointerdown', pt(2, 19)); P.dom.fire(cv, 'pointerup', pt(2, 19));
+    eq(lane(P, 2).value.charAt(2), '2', 'arp sub-row 19 places 2');
+    P.dom.fire(cv, 'pointerdown', pt(2, 19)); P.dom.fire(cv, 'pointerup', pt(2, 19));
+    eq(lane(P, 2).value.charAt(2), '-', 'clicking active arp onset toggles to -');
+    P.dom.fire(cv, 'pointerdown', pt(4, 21)); P.dom.fire(cv, 'pointerup', pt(4, 21));
+    eq(lane(P, 2).value.charAt(4), '4', 'arp sub-row 21 places 4');
+
+    // Drag-to-sustain on Lead (row 7 = degree 7, steps 4..7) coalesced into 1 undo step
+    const beforeDrag = lane(P, 0).value;
+    P.dom.fire(cv, 'pointerdown', pt(4, 7));
+    P.dom.fire(cv, 'pointermove', pt(5, 7));
+    P.dom.fire(cv, 'pointermove', pt(6, 7));
+    P.dom.fire(cv, 'pointermove', pt(7, 7));
+    P.dom.fire(cv, 'pointerup', pt(7, 7));
+    eq(lane(P, 0).value.slice(4, 8), '7...', 'drag-sustain paints onset plus holds');
+    P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true });
+    eq(lane(P, 0).value, beforeDrag, 'single Ctrl+Z undoes the entire drag gesture');
+
+    // Drum latch-painting on kick row 22 (steps 0..3 ON, then 1..2 OFF)
+    const beforeDrum = lane(P, 3).value;
+    P.dom.fire(cv, 'pointerdown', pt(0, 22));
+    P.dom.fire(cv, 'pointermove', pt(1, 22));
+    P.dom.fire(cv, 'pointermove', pt(2, 22));
+    P.dom.fire(cv, 'pointermove', pt(3, 22));
+    P.dom.fire(cv, 'pointerup', pt(3, 22));
+    eq(lane(P, 3).value.slice(0, 4), '1111', 'drum latch-paint turns steps ON');
+    P.dom.fire(cv, 'pointerdown', pt(1, 22));
+    P.dom.fire(cv, 'pointermove', pt(2, 22));
+    P.dom.fire(cv, 'pointerup', pt(2, 22));
+    eq(lane(P, 3).value.slice(0, 4), '1..1', 'drum latch-paint over ON cells clears them');
+    P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true });
+    P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true });
+    eq(lane(P, 3).value, beforeDrum, 'two undos revert both latch gestures');
+
+    // Right-click drag-erase on Lead steps 0..2
+    P.dom.fire(cv, 'pointerdown', pt(0, 7, { button: 2 }));
+    P.dom.fire(cv, 'pointermove', pt(2, 7, { button: 2 }));
+    P.dom.fire(cv, 'pointerup', pt(2, 7, { button: 2 }));
+    eq(lane(P, 0).value.slice(0, 3), '---', 'right-click drag erases span');
+
+    // Chord-tone tinting toggle changes canvas background tint fills
+    cv._ctx.reset();
+    setCheck(P, 'Chord tones', false);
+    const offTints = lastDraw(cv._ctx).filter((f) => f.alpha === 0.08).length;
+    cv._ctx.reset();
+    setCheck(P, 'Chord tones', true);
+    const onTints = lastDraw(cv._ctx).filter((f) => f.alpha === 0.08).length;
+    assert(offTints === 0 && onTints > 0, 'chord-tone tinting draws per-bar triad rows (' + onTints + ')');
+
+    // Double bars preserves existing notes instead of wiping
+    const lead4 = lane(P, 0).value;
+    click(P, btn(P, 'Double bars'));
+    eq(sel(P, 'Bars').value, '8', 'Double bars grows 4 -> 8');
+    eq(lane(P, 0).value, lead4 + '|' + lead4, 'Double bars duplicates notes intact');
+    P.ui.destroy();
+    eq(P.dom.listenerCount(), 0, 'listenerCount zero after destroy');
+    return '(bass o/f/t/r, arp 2/3/4, drag-sustain 1-undo, drum latch, right-erase, chord tint, double bars)';
+  });
+
+  section('sections_order_and_inheritance', () => {
+    const P = page(), M = P.M;
+    P.mount().show();
+    click(P, btn(P, '+ Section'));
+    eq(sel(P, 'Section').value, 'storm', 'added storm section');
+    // Rename storm -> boss via inline Rename UI
+    click(P, btn(P, 'Rename'));
+    const renIn = P.dom.byClass(P.root, 'mk-ren-in')[0];
+    renIn.value = 'boss';
+    click(P, btn(P, 'OK'));
+    eq(sel(P, 'Section').value, 'boss', 'renamed section to boss');
+    assert(/boss:/.test(sel(P, 'Order').value), 'renameSection updated order atomically: ' + sel(P, 'Order').value);
+
+    // Override Tempo on boss -> pill shows * and [= main] reset button reverts it
+    const mainTps = 10;
+    setSel(P, 'Tempo', 6);
+    const pills = P.dom.byClass(P.root, 'mk-sec-pill');
+    assert(pills.some((b) => b.textContent === 'boss *'), 'overridden section pill carries *');
+    const resetTps = P.dom.find(P.root, (e) => e.tagName === 'BUTTON' && e.textContent === 'Tempo [= main]');
+    assert(resetTps, 'Tempo [= main] reset button is shown');
+    click(P, resetTps);
+    eq(+sel(P, 'Tempo').value, mainTps, 'Tempo [= main] restores main tempo');
+
+    // Interactive order strip: set main:1 boss:1, add step, remove step
+    const ordIn = sel(P, 'Order');
+    ordIn.value = 'main:1 boss:1';
+    P.dom.fire(ordIn, 'change', {});
+    eq(P.dom.byClass(P.root, 'mk-ord-pill').length, 2, 'two order pills rendered');
+    click(P, btn(P, '+ Step'));
+    eq(P.dom.byClass(P.root, 'mk-ord-pill').length, 3, '+ Step adds an arrangement pill');
+    const delStep3 = P.dom.find(P.root, (e) => e.tagName === 'BUTTON' && e.getAttribute('aria-label') === 'Remove step 3');
+    click(P, delStep3);
+    eq(P.dom.byClass(P.root, 'mk-ord-pill').length, 2, 'x removes arrangement pill');
+
+    // Full-song audition playhead advances from main into boss and Follow tracks activeSection
+    setSel(P, 'Section', 'main');
+    click(P, btn(P, 'Play'));
+    let t = 0; P.dom.frame(t);
+    for (let f = 0; f < 220; f++) { t += 17; P.dom.frame(t); }
+    assert(sel(P, 'Section').value === 'boss', 'Play Song + Follow tracked transition into boss');
+    assert(P.dom.byClass(P.root, 'mk-ord-active').length === 1, 'active order pill is highlighted during Play Song');
+    P.ui.stop();
+    P.ui.destroy();
+    eq(P.dom.listenerCount(), 0, 'listenerCount zero after section/order rebuilds and destroy');
+    return '(pill tabs, renameSection, sectionDiff reset, order pills, full-song follow)';
+  });
+
+  section('vary_cards_and_live_overlay', () => {
+    const P = page(), M = P.M;
+    P.mount().show();
+    // Switch to Vary Rules tab and configure Lead vary every 1 for 1 mode fill
+    const varyTab = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('role') === 'tab' && /^Vary Rules/.test(e.textContent));
+    click(P, varyTab);
+    const enLead = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Enable vary Lead');
+    const evLead = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Vary Lead every bars');
+    const foLead = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Vary Lead for bars');
+    const mdLead = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Vary Lead mode');
+    enLead.checked = true; P.dom.fire(enLead, 'change', {});
+    evLead.value = '1'; P.dom.fire(evLead, 'change', {});
+    foLead.value = '1'; P.dom.fire(foLead, 'change', {});
+    mdLead.value = '3'; P.dom.fire(mdLead, 'change', {});
+    eq(varyTab.textContent, 'Vary Rules (1)', 'Vary tab badge shows 1 active rule');
+    assert(P.dom.byClass(P.root, 'mk-vbar-mut').length === 4, '8-bar cycle strip marks 4 varied bars for every 1 for 1');
+    assert(P.dom.byClass(P.root, 'mk-vary-doc')[0].textContent === M.VARY_DOCS.fill[0], 'VARY_DOCS copy matches Lead + fill');
+
+    // Audition into bar 1 (barCount === 1 -> varyGen === 1 -> live vary active!)
+    click(P, btn(P, 'Play'));
+    let t = 0; P.dom.frame(t);
+    for (let f = 0; f < 170; f++) { t += 17; P.dom.frame(t); }
+    const badges = P.dom.byClass(P.root, 'mk-vary-live');
+    assert(badges.length > 0, 'mixer VARY * badge lights up during active varied bar');
+    // Canvas rendered accent top bars (h === 2, alpha === 1) for varied notes
+    const fills = lastDraw(canvas(P)._ctx);
+    assert(fills.some((f) => f.h === 2 && f.alpha === 1), 'canvas draws live varied note highlight bars');
+    P.ui.stop();
+    P.ui.destroy();
+    eq(P.dom.listenerCount(), 0, 'listenerCount zero after destroy');
+    return '(vary rule card, 8-bar strip, VARY_DOCS, live varyState overlay & badge)';
+  });
+
+  section('live_sandbox_and_snippet', () => {
+    const M0 = page().M;
+    const cueBlk = M0.print(M0.generate({ name: 'fanfare', bars: 1, tps: 6, seed: 3 }));
+    const P = page({ src: SRC_PLAIN + '\n' + cueBlk }), M = P.M;
+    P.mount().show();
+    click(P, btn(P, '+ Section'));
+    setSel(P, 'Section', 'main');
+    const sbTab = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('role') === 'tab' && /^Live Sandbox/.test(e.textContent));
+    click(P, sbTab);
+
+    // Live pitch & mode override -> snippet updates without altering written tune
+    const k0 = +sel(P, 'Key').value;
+    const semiIn = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Live transpose semitones');
+    semiIn.value = '2'; P.dom.fire(semiIn, 'input', {});
+    const sbMode = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Live mode override');
+    sbMode.value = '5'; P.dom.fire(sbMode, 'change', {});
+    eq(+sel(P, 'Key').value, k0, 'live transpose does not mutate written key');
+    const snip = P.dom.byClass(P.root, 'mk-snippet')[0];
+    assert(/music_transpose\(2, 5\);/.test(snip.textContent), 'snippet shows music_transpose(2, 5): ' + snip.textContent);
+
+    // Bake into Roll writes key + 2 and mode 5, resets live shift
+    click(P, btn(P, 'Bake into Roll'));
+    eq(+sel(P, 'Key').value, (k0 + 2) % 12, 'Bake into Roll transposes written key');
+    eq(+sel(P, 'Mode').value, 5, 'Bake into Roll remaps written mode');
+    eq(semiIn.value, '0', 'Bake resets live semitone slider');
+
+    // Live tempo, laneVol, quantized section jump, duck, cue, and Copy Snippet
+    const sbTps = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Live tempo ticks per step');
+    sbTps.value = '6'; P.dom.fire(sbTps, 'input', {});
+    const sbVol3 = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Sandbox Drums volume');
+    sbVol3.value = '0'; P.dom.fire(sbVol3, 'input', {});
+    assert(/music_tempo\(6\);/.test(snip.textContent) && /music_lane\(3, 0\);/.test(snip.textContent), 'snippet includes tempo and laneVol: ' + snip.textContent);
+    click(P, btn(P, 'Copy Snippet'));
+    eq(P.copied[P.copied.length - 1], snip.textContent, 'Copy Snippet copies exact live snippet');
+
+    // Audition + quantized section jump shows QUEUED badge + Duck 400ms + Trigger Cue
+    click(P, btn(P, 'Play'));
+    P.dom.frame(0); P.dom.frame(17);
+    const stormJump = P.dom.find(P.root, (e) => e.tagName === 'BUTTON' && e.textContent === 'storm' && e.parentNode && e.parentNode.className.indexOf('mk-sb-secs') >= 0);
+    click(P, stormJump);
+    eq(P.dom.byClass(P.root, 'mk-queued')[0].hidden, false, 'QUEUED badge appears on quantized section jump');
+    click(P, btn(P, 'Duck 400ms'));
+    assert(/Ducked/.test(resultText(P)), 'Duck 400ms confirms ducking');
+    click(P, btn(P, 'Trigger Cue'));
+    assert(/Triggered cue fanfare/.test(resultText(P)), 'Trigger Cue queues cart stinger');
+    click(P, btn(P, 'Reset Live State'));
+    assert(/Live state matches written tune/.test(snip.textContent), 'Reset Live State clears snippet');
+    P.ui.stop();
+    P.ui.destroy();
+    eq(P.dom.listenerCount(), 0, 'listenerCount zero after destroy');
+    return '(transpose+bake, tempo, laneVol, quantized section, duck, cue, Copy Snippet, reset)';
   });
 
   // the hook block of app.js, the fenced Music panel rules of console.css, the panel file, the fake DOM and this file: ASCII, no forbidden API
