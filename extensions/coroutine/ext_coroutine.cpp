@@ -21,7 +21,8 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__))
+#define EMBER_CORO_POSIX_CTX 1
 #include <sys/mman.h>       // mmap/munmap for the coroutine stack
 #include <unistd.h>         // sysconf
 #include <cstddef>
@@ -49,10 +50,9 @@ static void*                g_dispatch_base = nullptr;
 static int64_t              g_slot_count    = 0;
 #if defined(_WIN32)
 static void*                g_main_fiber    = nullptr;
-#elif defined(__APPLE__)
-// Phase 8: no fiber conversion on Darwin — the main thread's context is just
-// the callee-saved regs saved on the first resume. g_initialized gates the
-// natives (coroutine_init sets it).
+#elif defined(EMBER_CORO_POSIX_CTX)
+// No fiber conversion on POSIX ctx-switch targets — the main thread's context
+// is saved on the first resume. g_initialized gates the natives.
 static bool                 g_initialized   = false;
 #endif
 
@@ -219,19 +219,10 @@ static void coro_enter_fresh(Coroutine* co, context_t* ctx) {
 // Defined in src/darwin_arm64_ctx_switch.S. Saves `from`'s callee-saved GP
 // regs + SP + LR, loads `to`'s, and `ret`s into `to`'s saved LR (the resume
 // PC). See CoroCtx in runtime_extension_state.hpp for the layout.
-#if defined(__APPLE__)
+#if defined(EMBER_CORO_POSIX_CTX)
 extern "C" void ember_ctx_switch(CoroCtx* from, CoroCtx* to) noexcept;
-#endif
 
-#if defined(__APPLE__)
-// The first ember_ctx_switch into a fresh coroutine `ret`s into this C
-// trampoline (its LR was set to this address at create time). It runs the
-// JIT'd entry on the coroutine's private stack; on return it marks the
-// coroutine done and switches back to whoever resumed it. A trap inside the
-// entry longjmps to the setjmp checkpoint here (mirrors the Windows fiber
-// trampoline). `co` is reached via the thread-local g_current_coro (set by
-// n_coroutine_next before the switch) — the switch itself passes no args.
-extern "C" void coro_trampoline_darwin() {
+extern "C" void coro_trampoline_posix() {
     Coroutine* co = g_current_coro;
     context_t* ctx = co->ctx;
 
@@ -239,22 +230,16 @@ extern "C" void coro_trampoline_darwin() {
     save_state(ctx, saved);
     coro_enter_fresh(co, ctx);
 
-    int64_t result  = 0;
-    bool    trapped = false;
-    int     reason  = 0;
+    volatile int64_t result  = 0;
+    volatile bool    trapped = false;
+    volatile int     reason  = 0;
 
     ctx->has_checkpoint = true;
-    // EMBER_SETJMP resolves to setjmp on Darwin (context.hpp). The JIT'd trap
-    // stub longjmps here on a recoverable trap; the checkpoint frame lives on
-    // the coroutine's private stack, so the longjmp restores this frame's SP.
     if (EMBER_SETJMP(ctx->checkpoint)) {
         trapped = true;
         reason  = int(ctx->last_trap);
         ctx->has_checkpoint = false;
     } else {
-        // Two-word thunk with a zero 2nd word: a body declared with more
-        // integer params than the one arg reads 0 / the arg, never the
-        // thunk's leftover context_t* (K5 info leak, R7).
         result = ember_call_i64_i64(co->entry, ctx, co->arg, 0);
         ctx->has_checkpoint = false;
     }
@@ -266,10 +251,6 @@ extern "C" void coro_trampoline_darwin() {
     co->trap_reason  = reason;
     co->done         = true;
 
-    // Switch back to whoever resumed us (the main thread or an outer coroutine).
-    // caller_ctx was saved by the resume's ember_ctx_switch; restoring it lands
-    // back in n_coroutine_next right after its switch. After this we never
-    // resume the trampoline (co->done), so std::terminate guards the tail.
     g_current_coro = co->caller_coro;
     ember_ctx_switch(&co->coro_ctx, &co->caller_ctx);
     std::terminate();
@@ -341,10 +322,7 @@ static int64_t n_coro_yield(int64_t value) {
     co->running = false;
 #if defined(_WIN32)
     SwitchToFiber(co->caller_fiber);
-#elif defined(__APPLE__)
-    // Save THIS coroutine's state into coro_ctx and restore whoever resumed us
-    // (caller_ctx) — `ret` lands back in the caller's n_coroutine_next. The
-    // saved LR in coro_ctx resumes right here on the next coroutine_next.
+#elif defined(EMBER_CORO_POSIX_CTX)
     ember_ctx_switch(&co->coro_ctx, &co->caller_ctx);
 #endif
     // Resumed (n_coroutine_next already unparked us and re-pointed the bridge
@@ -361,7 +339,7 @@ static void retire_finished(Coroutine* co) {
     co->gc_bridge.prev = nullptr;
 #if defined(_WIN32)
     if (co->fiber) { DeleteFiber(co->fiber); co->fiber = nullptr; }
-#elif defined(__APPLE__)
+#elif defined(EMBER_CORO_POSIX_CTX)
     if (co->stack && co->stack_size) {
         munmap(co->stack, co->stack_size);
         co->stack = nullptr;
@@ -389,7 +367,7 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
     if (!g_ctx || !g_dispatch_base || g_slot_count <= 0) return 0;
 #if defined(_WIN32)
     if (!g_main_fiber || !IsThreadAFiber()) return 0;
-#elif defined(__APPLE__)
+#elif defined(EMBER_CORO_POSIX_CTX)
     if (!g_initialized) return 0;
 #endif
     if (g_live_coros >= kMaxLiveCoroutines) return 0;
@@ -448,20 +426,10 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
                                coro_trampoline, raw);
     if (!raw->fiber) return fail_slot();
     raw->depth_budget = depth_budget_for(kCoroStackBytes);
-#elif defined(__APPLE__)
-    // Allocate a 16-byte-aligned private stack (mmap; a data stack, NOT MAP_JIT).
-    // The initial SP is the 16-aligned TOP (stack grows down). The initial
-    // ctx LR (regs[11]) = the trampoline, so the first ember_ctx_switch `ret`s
-    // into coro_trampoline_darwin with SP = stack top. All other regs start
-    // zero — the trampoline does not read callee-saved regs before it sets its
-    // own frame. x18 is intentionally left untouched (Apple platform reg).
+#elif defined(EMBER_CORO_POSIX_CTX)
     size_t page = size_t(sysconf(_SC_PAGESIZE));
     size_t sz = kCoroStackBytes;
-    if (sz % page) sz = (sz / page + 1) * page;   // round up to a page
-    // A PROT_NONE guard region below the stack (stack grows down): running
-    // off the bottom faults instead of silently writing into the adjacent
-    // mapping. A backstop only — the depth clamp keeps script frames above
-    // the native reserve (Windows fibers get a guard page from the OS).
+    if (sz % page) sz = (sz / page + 1) * page;
     size_t guard_bytes = kCoroGuardBytes;
     if (guard_bytes % page) guard_bytes = (guard_bytes / page + 1) * page;
     const size_t usable = sz;
@@ -476,12 +444,23 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
     raw->stack      = stk;
     raw->stack_size = sz;
     raw->depth_budget = depth_budget_for(usable);
-    int64_t top = int64_t(static_cast<char*>(stk) + sz);
-    top &= ~int64_t(15);   // 16-byte align (AAPCS64 SP at the switch point)
-    raw->coro_ctx   = CoroCtx{};   // zero every register slot (incl. d8..d15)
+    uintptr_t top = reinterpret_cast<uintptr_t>(static_cast<char*>(stk) + sz);
+    top &= ~uintptr_t(15);   // 16-byte align
+    raw->coro_ctx   = CoroCtx{};
     raw->caller_ctx = CoroCtx{};
-    raw->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&coro_trampoline_darwin);
-    raw->coro_ctx.sp       = top;
+#if defined(__APPLE__)
+    raw->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&coro_trampoline_posix);
+    raw->coro_ctx.sp       = static_cast<int64_t>(top);
+#elif defined(__linux__) && defined(__x86_64__)
+    // SysV AMD64: C++ function entry requires %rsp % 16 == 8 (simulating `call`).
+    top -= 8;
+    *reinterpret_cast<uint64_t*>(top) = 0;  // clean backtrace terminator
+    raw->coro_ctx.rsp   = static_cast<uint64_t>(top);
+    raw->coro_ctx.rbp   = 0;
+    raw->coro_ctx.rip   = reinterpret_cast<uint64_t>(&coro_trampoline_posix);
+    raw->coro_ctx.mxcsr = 0x1F80u;          // default SSE control word
+    raw->coro_ctx.fcw   = 0x037Fu;          // default x87 FPU control word
+#endif
 #endif
     ++g_live_coros;
     return idx;
@@ -496,7 +475,7 @@ static int64_t n_coroutine_next(int64_t handle) {
     std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
 #if defined(_WIN32)
     if (!g_ctx || !g_main_fiber || !IsThreadAFiber()) return 0;
-#elif defined(__APPLE__)
+#elif defined(EMBER_CORO_POSIX_CTX)
     if (!g_ctx || !g_initialized) return 0;
 #endif
     Coroutine* co = raw_slot(handle);
@@ -530,11 +509,7 @@ static int64_t n_coroutine_next(int64_t handle) {
 #if defined(_WIN32)
     co->caller_fiber = GetCurrentFiber();
     SwitchToFiber(co->fiber);
-#elif defined(__APPLE__)
-    // Save the CURRENT context (the main thread or an outer coroutine) into
-    // co->caller_ctx and switch into co->coro_ctx. On the first resume this
-    // `ret`s into coro_trampoline_darwin (its LR); on a later resume it
-    // `ret`s to the instruction right after the matching yield's switch.
+#elif defined(EMBER_CORO_POSIX_CTX)
     ember_ctx_switch(&co->caller_ctx, &co->coro_ctx);
 #endif
 
@@ -594,10 +569,7 @@ bool coroutine_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_cou
     } else {
         g_main_fiber = GetCurrentFiber();
     }
-#elif defined(__APPLE__)
-    // Phase 8: no fiber conversion on Darwin. The main thread's context is
-    // simply the callee-saved regs saved on the first ember_ctx_switch in
-    // n_coroutine_next (into co->caller_ctx). Just mark the store ready.
+#elif defined(EMBER_CORO_POSIX_CTX)
     g_initialized = true;
 #endif
     return true;
@@ -616,7 +588,7 @@ void coroutine_reset() {
                 DeleteFiber(c->fiber);
                 c->fiber = nullptr;
             }
-#elif defined(__APPLE__)
+#elif defined(EMBER_CORO_POSIX_CTX)
             if (c->stack && c->stack_size) {
                 munmap(c->stack, c->stack_size);
                 c->stack = nullptr;

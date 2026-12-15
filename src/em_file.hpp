@@ -259,11 +259,11 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 #endif
 #if defined(_WIN64) && (defined(_M_X64) || defined(__x86_64__))
 #define EMBER_EM_CC "cc=win64-x64;"
+#elif defined(__linux__) && defined(__x86_64__)
+// Linux x86-64 native ThinIR emitter (SysV AMD64 ABI).
+#define EMBER_EM_CC "cc=sysv-x64;"
 #elif !defined(_WIN32) && defined(__x86_64__)
-// F190: the x86-64 emitters generate Win64-convention code (natives are
-// called with the Win64 argument registers) even on SysV hosts, where that
-// convention is unsupported. Do not stamp the code as SysV: a real SysV
-// emitter must get its own tag (cc=sysv-x64 + code=x64-v2) when it lands.
+// Non-Linux SysV x86-64 (e.g. macOS x86-64): no native SysV thunks.
 #define EMBER_EM_CC "cc=unsupported-win64-on-sysv;"
 #elif !defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__))
 #define EMBER_EM_CC "cc=aapcs64;"
@@ -272,10 +272,13 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 #else
 #define EMBER_EM_CC "cc=unknown;"
 #endif
-// The codegen tag: x64-v1 for the x86-64 tree-walker/ThinIR emit, arm64-v1 for
-// the ARM64 ThinIR emit (plan_MACOS_ARM64.md). A .em written on one codegen
-// carries a distinct tag so a cross-codegen load is rejected by the ABI hash.
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+// The codegen tag: x64-v1 for the Win64 x86-64 tree-walker/ThinIR emit,
+// x64-v2 for the SysV x86-64 ThinIR emit, arm64-v1 for the ARM64 ThinIR emit
+// (plan_MACOS_ARM64.md). A .em written on one codegen carries a distinct tag
+// so a cross-codegen load is rejected by the ABI hash.
+#if defined(__linux__) && defined(__x86_64__)
+#define EMBER_EM_CODE "code=x64-v2;"
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #define EMBER_EM_CODE "code=x64-v1;"
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #define EMBER_EM_CODE "code=arm64-v1;"

@@ -29,12 +29,25 @@ void X64Emitter::resolve_fixups() {
     pending.clear();
 }
 
+namespace {
+#if defined(__linux__) && defined(__x86_64__)
+constexpr Reg kEngineArg0 = Reg::rdi;
+constexpr Reg kEngineArg1 = Reg::rsi;
+#else
+constexpr Reg kEngineArg0 = Reg::rcx;
+constexpr Reg kEngineArg1 = Reg::rdx;
+#endif
+} // namespace
+
 CompiledFn compile_add_i64() {
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);   // mov rbp, rsp
-    e.mov_reg_reg(Reg::rax, Reg::rcx);   // mov rax, rcx  (a)
-    e.add_reg_reg(Reg::rax, Reg::rdx);   // add rax, rdx  (b)
+    e.mov_reg_reg(Reg::rax, kEngineArg0); // a
+    e.add_reg_reg(Reg::rax, kEngineArg1); // b
     e.mov_reg_reg(Reg::rsp, Reg::rbp);   // mov rsp, rbp
     e.pop(Reg::rbp);
     e.ret();
@@ -43,10 +56,13 @@ CompiledFn compile_add_i64() {
 
 CompiledFn compile_sub_i64() {
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
-    e.mov_reg_reg(Reg::rax, Reg::rcx);
-    e.sub_reg_reg(Reg::rax, Reg::rdx);
+    e.mov_reg_reg(Reg::rax, kEngineArg0);
+    e.sub_reg_reg(Reg::rax, kEngineArg1);
     e.mov_reg_reg(Reg::rsp, Reg::rbp);
     e.pop(Reg::rbp);
     e.ret();
@@ -55,10 +71,13 @@ CompiledFn compile_sub_i64() {
 
 CompiledFn compile_mul_i64() {
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
-    e.mov_reg_reg(Reg::rax, Reg::rcx);
-    e.imul_reg_reg(Reg::rax, Reg::rdx);
+    e.mov_reg_reg(Reg::rax, kEngineArg0);
+    e.imul_reg_reg(Reg::rax, kEngineArg1);
     e.mov_reg_reg(Reg::rsp, Reg::rbp);
     e.pop(Reg::rbp);
     e.ret();
@@ -67,6 +86,9 @@ CompiledFn compile_mul_i64() {
 
 CompiledFn compile_ret_const(int64_t imm) {
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
     e.mov_reg_imm64(Reg::rax, imm);
@@ -78,19 +100,20 @@ CompiledFn compile_ret_const(int64_t imm) {
 
 CompiledFn compile_max_i64() {
     // fn max(a: i64, b: i64) -> i64 { if (a > b) return a; return b; }
-    // a=rcx, b=rdx. cmp rcx, rdx; jle .else; mov rax, rcx; jmp .end;
-    // .else: mov rax, rdx; .end: <epilogue>
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
-    e.cmp_reg_reg(Reg::rcx, Reg::rdx);
+    e.cmp_reg_reg(kEngineArg0, kEngineArg1);
     Label else_l = e.alloc_label();
     Label end_l  = e.alloc_label();
     e.jcc(Cond::le, else_l);          // if a <= b, go to else (return b)
-    e.mov_reg_reg(Reg::rax, Reg::rcx); // return a
+    e.mov_reg_reg(Reg::rax, kEngineArg0); // return a
     e.jmp(end_l);
     e.bind(else_l);
-    e.mov_reg_reg(Reg::rax, Reg::rdx); // return b
+    e.mov_reg_reg(Reg::rax, kEngineArg1); // return b
     e.bind(end_l);
     e.mov_reg_reg(Reg::rsp, Reg::rbp);
     e.pop(Reg::rbp);
@@ -101,47 +124,31 @@ CompiledFn compile_max_i64() {
 
 CompiledFn compile_fib_i64(int64_t table_base, uint32_t slot) {
     // fn fib(n: i64) -> i64 { if (n <= 1) return n; return fib(n-1)+fib(n-2); }
-    // n=rcx. Callee-saved rbx=n, r12=fib(n-1).
-    //
-    // prologue: push rbp; mov rbp,rsp; push rbx; push r12
-    // cmp rcx, 1; jle .base
-    // push rbx; push r12
-    // mov rbx, rcx              ; rbx = n
-    // ; fib(n-1): rcx = n-1
-    // mov rcx, rbx; sub rcx, 1
-    // mov r11, table_base
-    // call [r11 + slot*8]
-    // mov r12, rax              ; save fib(n-1)
-    // ; fib(n-2): rcx = n-2
-    // mov rcx, rbx; sub rcx, 2
-    // mov r11, table_base
-    // call [r11 + slot*8]
-    // add rax, r12              ; rax = fib(n-1) + fib(n-2)
-    // pop r12; pop rbx
-    // jmp .ret
-    // .base: mov rax, rcx        ; return n
-    // .ret: pop r12; pop rbx; mov rsp,rbp; pop rbp; ret
+    // Callee-saved rbx=n, r12=fib(n-1).
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
     // (use rbx/r12 as callee-saved across the recursive calls)
-    e.cmp_reg_imm32(Reg::rcx, 1);
+    e.cmp_reg_imm32(kEngineArg0, 1);
     Label base_l = e.alloc_label();
     Label ret_l  = e.alloc_label();
     e.jcc(Cond::le, base_l);
     // n > 1 path
     e.push(Reg::rbx);
     e.push(Reg::r12);
-    e.mov_reg_reg(Reg::rbx, Reg::rcx);       // rbx = n
+    e.mov_reg_reg(Reg::rbx, kEngineArg0);    // rbx = n
     // fib(n-1)
-    e.mov_reg_reg(Reg::rcx, Reg::rbx);
-    e.sub_reg_imm32(Reg::rcx, 1);
+    e.mov_reg_reg(kEngineArg0, Reg::rbx);
+    e.sub_reg_imm32(kEngineArg0, 1);
     e.mov_reg_imm64(Reg::r11, table_base);
     e.call_mem(Reg::r11, int32_t(slot * 8));
     e.mov_reg_reg(Reg::r12, Reg::rax);       // r12 = fib(n-1)
     // fib(n-2)
-    e.mov_reg_reg(Reg::rcx, Reg::rbx);
-    e.sub_reg_imm32(Reg::rcx, 2);
+    e.mov_reg_reg(kEngineArg0, Reg::rbx);
+    e.sub_reg_imm32(kEngineArg0, 2);
     e.mov_reg_imm64(Reg::r11, table_base);
     e.call_mem(Reg::r11, int32_t(slot * 8));
     e.add_reg_reg(Reg::rax, Reg::r12);       // rax = fib(n-2) + fib(n-1)
@@ -150,7 +157,7 @@ CompiledFn compile_fib_i64(int64_t table_base, uint32_t slot) {
     e.jmp(ret_l);
     // base case
     e.bind(base_l);
-    e.mov_reg_reg(Reg::rax, Reg::rcx);       // return n
+    e.mov_reg_reg(Reg::rax, kEngineArg0);    // return n
     e.bind(ret_l);
     e.mov_reg_reg(Reg::rsp, Reg::rbp);
     e.pop(Reg::rbp);
@@ -198,21 +205,24 @@ int64_t call_i64_i64(void* entry) {
 
 CompiledFn compile_native_passthrough_2arg(void* native_fn) {
     // fn(p: i64, a: i64) -> i64 { return native(p, a); }
-    // Win64: p=rcx, a=rdx, return=rax. The native also expects (i64,i64)
-    // in rcx/rdx - both already in place from the wrapper's own args, so
-    // just mov the native ptr into rax and call.
-    //
-    // docs/spec/CODEGEN_SPEC.md Section 1/Section 2: must reserve 32 bytes of shadow space below
-    // the call (even though native takes <=4 args) - the C++-compiled
-    // callee may spill rcx/rdx into it. Without this, the spills corrupt
-    // our frame (observed crash).
+    // Win64: p=rcx, a=rdx, 32B shadow space.
+    // SysV:  p=rdi, a=rsi, 0 shadow space, %rsp 16B aligned after push rbp.
     X64Emitter e;
+#if defined(__linux__) && defined(__x86_64__)
+    e.endbr64();
+#endif
     e.push(Reg::rbp);
     e.mov_reg_reg(Reg::rbp, Reg::rsp);
-    e.sub_reg_imm32(Reg::rsp, 32);             // shadow space
+#if defined(__linux__) && defined(__x86_64__)
+    e.mov_reg_imm64(Reg::r11, int64_t(native_fn));
+    e.xor_eax_eax();                            // %al = 0 (no XMM args)
+    e.call_reg(Reg::r11);
+#else
+    e.sub_reg_imm32(Reg::rsp, 32);              // shadow space
     e.mov_reg_imm64(Reg::rax, int64_t(native_fn));
     e.call_reg(Reg::rax);
-    e.mov_reg_reg(Reg::rsp, Reg::rbp);          // restore (drops shadow space)
+#endif
+    e.mov_reg_reg(Reg::rsp, Reg::rbp);          // restore
     e.pop(Reg::rbp);
     e.ret();
     return CompiledFn{"native_call2", std::move(e.code), nullptr, nullptr};
@@ -1362,10 +1372,12 @@ namespace {
 } // namespace
 
 // ─── B1 host->JIT thunks (raw, no checkpoint) ───
-// On Apple ARM64 the thunks are out-of-line AAPCS64 assembly in
-// src/darwin_arm64_thunks.S (install x19 = context_t*, marshal the script arg
-// into x0, blr the entry, restore x19, return x0). plan_MACOS_ARM64.md Phase 4.
-#if defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
+// On Apple ARM64 (src/darwin_arm64_thunks.S) and Linux x86-64
+// (src/linux_x64_thunks.S), the thunks are out-of-line assembly: install
+// context_t* (x19 / r14), marshal script args, scrub unused arg regs, call the
+// JIT entry, restore callee-saved regs, and return i64 (x0 / rax).
+#if (defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))) || \
+    (defined(__linux__) && defined(__x86_64__))
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);

@@ -10,6 +10,7 @@
 #include "engine.hpp"        // Red 5: CompiledFn (complete type for CompileResult::compiled)
 #include "thin_ir.hpp"        // Red 5: ThinFunction for CompileResult::transformed
 #include "ember_pass.hpp"    // Red 5: PassRunReport / CheckedRunOptions for compile_func_checked
+#include "dispatch_abi.hpp"  // TargetArch, kDefaultTargetArch
 #include <functional>
 #include <optional>
 #include <string>
@@ -341,6 +342,11 @@ struct CodeGenCtx {
     // use_gc_env = the frame record is still linked but the head lives only in
     // a local (collection would not see stack roots) — hosts should set one.
     void** gc_frame_head_ptr = nullptr;
+
+    // Target ABI for emit_x64 (X64_Win64 on Windows, X64_SysV on Linux x86-64).
+    // Defaults to kDefaultTargetArch; emit-only tests can override to inspect
+    // either Win64 or SysV byte sequences on any host.
+    TargetArch target_arch = kDefaultTargetArch;
 };
 
 // Compile one function. Returns the JIT'd bytes + (after finalize) entry.

@@ -5666,10 +5666,10 @@ std::vector<uint8_t> build_exported_fn_allowlist(
 // emit_arm64 handles all three, so the gate is x86-only. This restores the
 // pre-Phase-6d x86 behavior (tree-walker fallback for these constructs) while
 // keeping the ARM64 ThinIR path. Recursively walks the function body.
-#if !defined(__aarch64__) && !defined(_M_ARM64)
+#if !defined(__aarch64__) && !defined(_M_ARM64) && !(defined(__linux__) && defined(__x86_64__))
 // F71: driven by the exhaustive AstVisitor, so a for-each / match / defer
 // nested in ANY statement kind (try/catch bodies included, and any future
-// block-bearing statement) forces the tree-walker fallback.
+// block-bearing statement) forces the tree-walker fallback on Win64.
 static bool x86_ir_cannot_emit_func(const FuncDecl& f) {
     bool cannot = false;
     AstVisitor v;
@@ -5690,11 +5690,9 @@ static const char* ir_backend_unavailable_reason(const FuncDecl& f,
     }
     if (ctx.obf.mba || ctx.obf.opaque || ctx.obf.keyed)
         return "IR backend unavailable: ctx obf flags set";
-#if !defined(__aarch64__) && !defined(_M_ARM64)
-    // x86 IR backend (emit_x64) cannot yet emit for-each / match / defer
-    // (lowered to ThinIR in Phase 6d for ARM64 emit_arm64; emit_x64 has gaps
-    // — the optimization_validation --passes gate segfaults on Windows). Fall
-    // back to the tree-walker on x86; ARM64 emit_arm64 handles all three.
+#if !defined(__aarch64__) && !defined(_M_ARM64) && !(defined(__linux__) && defined(__x86_64__))
+    // Win64 x86 IR backend falls back to the tree-walker for for-each / match /
+    // defer; ARM64 emit_arm64 and Linux SysV x64 ThinIR emit_x64 handle all three.
     if (x86_ir_cannot_emit_func(f))
         return "IR backend unavailable (x86): function uses for-each/match/defer, "
                "which emit_x64 does not yet support (use the tree-walker; ARM64 "
@@ -6244,10 +6242,10 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
         // function — independent of whether a pass manager is present. A null
         // pass_manager simply means "lower -> (no passes) -> regalloc -> emit"
         // through the IR backend (backend == IRBackend).
-        // On ARM64 the tree-walker is x86-only (it would emit unrunnable x86),
-        // so the IR backend is the SOLE codegen path: force it on regardless of
-        // ctx.enable_ir_backend. plan_MACOS_ARM64.md Phase 4.
-#if defined(__aarch64__) || defined(_M_ARM64)
+        // On ARM64 and Linux x86-64 (SysV), the tree-walker is Win64-only, so
+        // the ThinIR backend is the SOLE codegen path: force it on regardless
+        // of ctx.enable_ir_backend.
+#if defined(__aarch64__) || defined(_M_ARM64) || (defined(__linux__) && defined(__x86_64__))
         const bool ir_enabled_eff = true;
 #else
         const bool ir_enabled_eff = ctx.enable_ir_backend;
@@ -6444,24 +6442,22 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
         }
         // Fallback: the tree-walker (IR backend disabled, unavailable for this
         // function, or lowering produced no blocks). backend == TreeWalker.
-        const char* fb = ctx.enable_ir_backend ? ir_backend_unavailable_reason(f, ctx) : nullptr;
-#if defined(__aarch64__) || defined(_M_ARM64)
-        // ARM64 has NO tree-walker fallback (it is x86-only). A function that
-        // the IR backend cannot lower (e.g. an obf @obf_keyed fn, or a
-        // construct the ARM64 emit doesn't support yet) is a HARD compile
-        // error on arm64 — never silently emit x86. plan_MACOS_ARM64.md.
+        const char* fb = ir_enabled_eff ? ir_backend_unavailable_reason(f, ctx) : nullptr;
+#if defined(__aarch64__) || defined(_M_ARM64) || (defined(__linux__) && defined(__x86_64__))
+        // ARM64 and Linux x86-64 (SysV) are ThinIR-only: the Win64 tree-walker
+        // fallback is unavailable here. Fail closed cleanly.
         if (cr.stage_trace.empty()) {
             stage(CompileStage::Lowering, /*reached=*/false, /*ok=*/false,
-                  fb ? ("ARM64 IR backend unavailable: " + std::string(fb))
-                     : "ARM64 IR backend disabled/unavailable (no x86 tree-walker fallback)");
+                  fb ? ("ThinIR backend unavailable: " + std::string(fb))
+                     : "ThinIR backend disabled/unavailable (tree-walker codegen is Win64-only)");
         }
         cr.ok_ = false;
-        cr.reason = fb ? ("ARM64: IR backend unavailable for this function: " + std::string(fb))
+        cr.reason = fb ? ("ThinIR-only target: IR backend unavailable for this function: " + std::string(fb))
                        : !lowering_reason.empty()
-                           ? ("ARM64: " + lowering_reason + " (no x86 tree-walker fallback)")
-                           : "ARM64: IR backend produced no blocks and there is no x86 tree-walker fallback";
+                           ? ("ThinIR-only target: " + lowering_reason + " (tree-walker codegen is Win64-only)")
+                           : "ThinIR-only target: IR backend produced no blocks (tree-walker codegen is Win64-only)";
         cr.compiled = CompiledFn{};
-        stage(CompileStage::Emission, /*reached=*/false, /*ok=*/false, "skipped: no arm64 fallback");
+        stage(CompileStage::Emission, /*reached=*/false, /*ok=*/false, "skipped: no tree-walker fallback");
         stage(CompileStage::FinalizationEligible, /*reached=*/false, /*ok=*/false, "skipped");
         return cr;
 #else

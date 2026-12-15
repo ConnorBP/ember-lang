@@ -16,6 +16,7 @@
 #include "module_layout.hpp"  // Red 6: ember_resolve_keyed_dispatch (keyed call lowering)
 #include "peephole.hpp"   // PeepholeGuardedRegions, make_stage1_pipeline, PeepholeCtx
 #include "x64_emitter.hpp"
+#include "sysv_x64_classify.hpp"
 #include "thin_ir.hpp"
 #include "regalloc.hpp"   // RegAllocResult (Stage 3 regalloc map)
 #include "ast.hpp"
@@ -136,6 +137,9 @@ static void store_xmm0_to_global(X64Emitter& e, int32_t off, const Type* t) {
 #endif
 static double EMBER_THIN_WIN64_ABI ember_thin_fmod_f64(double a, double b) { return std::fmod(a, b); }
 static float  EMBER_THIN_WIN64_ABI ember_thin_fmod_f32(float a, float b)   { return std::fmod(a, b); }
+// Native host-ABI fmod helpers used by SysV x86-64 emit mode (xmm0, xmm1 -> xmm0).
+static double ember_thin_fmod_sysv_f64(double a, double b) { return std::fmod(a, b); }
+static float  ember_thin_fmod_sysv_f32(float a, float b)   { return std::fmod(a, b); }
 
 // ─── the emit context ───
 
@@ -143,6 +147,7 @@ struct EmitCtx {
     X64Emitter e;
     const ThinFunction& thf;
     const CodeGenCtx& ctx;
+    const bool is_sysv;
     const RegAllocResult* ra;  // Stage 3: the regalloc map (thf.ra), or &thf.ra
 
     // VReg -> storage info. A VReg may be frame-backed (frame_off != 0) and/or
@@ -207,7 +212,8 @@ struct EmitCtx {
     int32_t gc_rec_map_off = 0;
     bool gc_active() const { return ctx.use_gc_env; }
 
-    EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {}
+    EmitCtx(const ThinFunction& f, const CodeGenCtx& c)
+        : thf(f), ctx(c), is_sysv(c.target_arch == TargetArch::X64_SysV), ra(&f.ra) {}
 
     // Every literal `mov r64, imm64` goes through here so its instruction
     // START is recorded: the Stage-1 SmartImm peephole may rewrite ONLY at
@@ -339,24 +345,32 @@ struct EmitCtx {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
-            const int32_t call_frame = e.win64_call_frame_size(32);
-            e.sub_reg_imm32(Reg::rsp, call_frame);
-            if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
-            else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
-            mov_imm64(Reg::rdx, int64_t(reason_ord));
-            mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
-            mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
-            e.require_win64_call_alignment();
-            e.call_reg(Reg::rax);
-            // The trap stub never returns (it unwinds to the host). If a
-            // (mis)configured stub DID return, fail closed here instead of
-            // falling through into whatever code is laid out after the trap
-            // (several callers bind an unrelated continuation right after
-            // emit_trap, e.g. the keyed-resolve identity path). The `add`
-            // below is dead; it only keeps the emitter's rsp-parity tracker
-            // balanced for the code that follows.
-            e.byte(0x0F); e.byte(0x0B); // ud2
-            e.add_reg_imm32(Reg::rsp, call_frame);
+            if (is_sysv) {
+                const int32_t call_frame = e.sysv_call_frame_size(0);
+                if (call_frame > 0) e.sub_reg_imm32(Reg::rsp, call_frame);
+                if (ctx.use_context_reg) e.mov_reg_reg(Reg::rdi, Reg::r14);
+                else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
+                mov_imm64(Reg::rsi, int64_t(reason_ord));
+                mov_imm64(Reg::rdx, int64_t(reinterpret_cast<uintptr_t>(detail)));
+                mov_imm64(Reg::r11, int64_t(ctx.trap_stub));
+                e.xor_eax_eax();
+                e.require_win64_call_alignment();
+                e.call_reg(Reg::r11);
+                e.byte(0x0F); e.byte(0x0B); // ud2
+                if (call_frame > 0) e.add_reg_imm32(Reg::rsp, call_frame);
+            } else {
+                const int32_t call_frame = e.win64_call_frame_size(32);
+                e.sub_reg_imm32(Reg::rsp, call_frame);
+                if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
+                else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
+                mov_imm64(Reg::rdx, int64_t(reason_ord));
+                mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
+                mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
+                e.require_win64_call_alignment();
+                e.call_reg(Reg::rax);
+                e.byte(0x0F); e.byte(0x0B); // ud2
+                e.add_reg_imm32(Reg::rsp, call_frame);
+            }
         } else {
             e.byte(0x0F); e.byte(0x0B); // ud2
         }
@@ -475,7 +489,7 @@ struct EmitCtx {
         // value fails the range check and traps (the non-keyed x86 IR dispatch
         // has no cross-module path; the keyed path without records would hand
         // it to the same-module resolver as a logical slot).
-        const bool cross_aware = keyed_cross_handle_dispatch();
+        const bool cross_aware = keyed_cross_handle_dispatch() || unkeyed_cross_handle_dispatch();
         Label cross_skip{};
         if (cross_aware) {
             cross_skip = e.alloc_label();
@@ -532,6 +546,69 @@ struct EmitCtx {
     bool keyed_cross_handle_dispatch() const {
         return keyed_same_module() && ctx.module_dispatch_records_base != 0 &&
                ctx.module_handle_records_base != 0;
+    }
+    // Unkeyed cross-module fn handles (`&mod::fn`, bit 63 set) on Linux SysV
+    // x86-64 (ThinIR-only, mirroring emit_arm64): validate against
+    // ModuleHandleRecord ({dispatch_base[0], allowlist_base[8], slot_count[16]}).
+    bool unkeyed_cross_handle_dispatch() const {
+        return is_sysv && !keyed_same_module() && ctx.module_handle_records_base != 0;
+    }
+    // Resolve an intra- or cross-module indirect handle stored at [rsp + handle_off]
+    // into r11 BEFORE call arg registers are loaded. Clobbers rax, rcx, r10, r11.
+    void emit_unkeyed_indirect_resolve_thin(int32_t handle_off) {
+        if (non_serializable_reason.empty())
+            non_serializable_reason = "cross-module handle records table is process-local";
+        e.load_reg_mem(Reg::rax, Reg::rsp, handle_off);
+        Label cross = e.alloc_label();
+        Label after = e.alloc_label();
+        Label xtrap = e.alloc_label();
+        e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F); // bt rax, 63
+        e.jcc(Cond::b, cross);                                                // bit 63 set -> cross
+
+        // Intra-module path: r11 = [dispatch_base + rax * 8]
+        e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
+        e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);
+        e.load_reg_mem(Reg::r11, Reg::r11, 0);
+        e.jmp(after);
+
+        // Cross-module path:
+        //   r10 = slot   = handle & 0xFFFFFFFF
+        //   rax = mod_id = (handle >> 32) & 0x7FFFFFFF
+        e.bind(cross);
+        e.byte(0x41); e.byte(0x89); e.byte(0xC2);                             // mov r10d, eax (zero-ext)
+        e.byte(0x48); e.byte(0xC1); e.byte(0xE8); e.byte(0x20);               // shr rax, 32
+        e.byte(0x25); e.imm32(0x7FFFFFFF);                                    // and eax, 0x7FFFFFFF
+        mov_imm64(Reg::rcx, ctx.module_handle_records_count);
+        e.cmp_reg_reg(Reg::rax, Reg::rcx);
+        e.jcc(Cond::ae, xtrap);                                               // mod_id >= count -> trap
+        // r11 = module_handle_records_base + mod_id * 24 (sizeof(ModuleHandleRecord) == 24)
+        e.byte(0x48); e.byte(0x6B); e.byte(0xC0); e.byte(0x18);               // imul rax, rax, 24
+        mov_imm64(Reg::r11, ctx.module_handle_records_base);
+        e.add_reg_reg(Reg::r11, Reg::rax);
+        // ModuleHandleRecord: [0]=dispatch_base, [8]=allowlist_base, [16]=slot_count
+        e.load_reg_mem(Reg::rax, Reg::r11, 16);                               // rax = slot_count
+        e.cmp_reg_reg(Reg::r10, Reg::rax);
+        e.jcc(Cond::ae, xtrap);                                               // slot >= slot_count -> trap
+        e.load_reg_mem(Reg::rax, Reg::r11, 8);                                // rax = allowlist_base
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, xtrap);                                                // null allowlist -> trap
+        e.mov_reg_reg(Reg::rcx, Reg::r10);
+        e.byte(0x48); e.byte(0xC1); e.byte(0xE9); e.byte(0x03);               // shr rcx, 3
+        e.add_reg_reg(Reg::rax, Reg::rcx);
+        e.byte(0x0F); e.byte(0xB6); e.byte(0x00);                             // movzx eax, byte ptr [rax]
+        e.mov_reg_reg(Reg::rcx, Reg::r10);
+        e.byte(0x48); e.byte(0x83); e.byte(0xE1); e.byte(0x07);               // and rcx, 7
+        e.byte(0x0F); e.byte(0xA3); e.byte(0xC8);                             // bt eax, ecx
+        e.jcc(Cond::ae, xtrap);                                               // bit clear -> trap
+        e.load_reg_mem(Reg::r11, Reg::r11, 0);                                // r11 = dispatch_base
+        e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::r10, 3);
+        e.load_reg_mem(Reg::r11, Reg::r11, 0);                                // r11 = callee entry
+        e.jmp(after);
+
+        e.bind(xtrap);
+        emit_trap(int(TrapReason::BadCallTarget),
+                  "cross-module call-target provenance: handle is not a registered function in the target module");
+        e.bind(after);
     }
     // Red 7: whether the caller is keyed (has a keyed_dispatch descriptor).
     bool keyed_caller() const {
@@ -1662,6 +1739,7 @@ struct EmitCtx {
     }
 
     void emit_prologue() {
+        if (is_sysv) e.endbr64();
         e.push(Reg::rbp);
         e.mov_reg_reg(Reg::rbp, Reg::rsp);
         const int32_t frame = frame_size_eff();
@@ -1732,6 +1810,97 @@ struct EmitCtx {
 
     // ─── param spill (mirrors compile_func's word-indexed spill_word) ───
     void emit_param_spills() {
+        if (is_sysv) {
+            static const Reg sysv_gp_regs[6] = {Reg::rdi, Reg::rsi, Reg::rdx, Reg::rcx, Reg::r8, Reg::r9};
+            static const Xmm sysv_fp_regs[8] = {
+                Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3,
+                Xmm::xmm4, Xmm::xmm5, Xmm::xmm6, Xmm::xmm7
+            };
+            SysVRegState state;
+            if (thf.frame.returns_struct_by_ptr) {
+                if (thf.frame.struct_ret_ptr_offset != 0)
+                    e.store_reg_mem(Reg::rbp, thf.frame.struct_ret_ptr_offset, Reg::rdi);
+                state.gp_used = 1;
+            }
+            for (const auto& p : thf.frame.params) {
+                const Type* pt = p.ty;
+                if (pt == nullptr) continue;  // skip __struct_ret_ptr sentinel
+                SysVArgClass cls = classify_sysv_arg(pt, structs(), state);
+                const bool is_struct = is_registered_struct(pt, structs());
+                switch (cls.kind) {
+                case SysVArgClass::Kind::ZeroSize:
+                    break;
+                case SysVArgClass::Kind::Memory: {
+                    const int32_t src_off = 16 + cls.stack_offset;
+                    if (is_struct) {
+                        if (cls.byte_size > 0)
+                            copy_bytes(Reg::rbp, p.off, Reg::rbp, src_off, cls.byte_size);
+                    } else if (pt->is_float()) {
+                        // Use xmm8 (not an arg reg) so unspilled xmm0..xmm7 survive.
+                        if (pt->prim == Prim::F64) {
+                            e.movsd_xmm_mem(Xmm::xmm8, Reg::rbp, src_off);
+                            e.movsd_mem_xmm(Reg::rbp, p.off, Xmm::xmm8);
+                        } else {
+                            e.movss_xmm_mem(Xmm::xmm8, Reg::rbp, src_off);
+                            e.movss_mem_xmm(Reg::rbp, p.off, Xmm::xmm8);
+                        }
+                    } else {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, src_off);
+                        e.store_reg_mem(Reg::rbp, p.off, Reg::rax);
+                    }
+                    break;
+                }
+                case SysVArgClass::Kind::PairWords: {
+                    for (int w = 0; w < 2; ++w) {
+                        if (cls.pair[w].in_reg) {
+                            e.store_reg_mem(Reg::rbp, p.off + w * 8, sysv_gp_regs[cls.pair[w].reg_index]);
+                        } else {
+                            e.load_reg_mem(Reg::rax, Reg::rbp, 16 + cls.pair[w].stack_offset);
+                            e.store_reg_mem(Reg::rbp, p.off + w * 8, Reg::rax);
+                        }
+                    }
+                    break;
+                }
+                case SysVArgClass::Kind::DirectRegs: {
+                    for (const auto& s : cls.slots) {
+                        const int32_t dst_off = p.off + s.byte_offset;
+                        if (s.kind == SysVSlot::Kind::GpReg) {
+                            if (is_struct && s.byte_width < 8) {
+                                e.mov_reg_reg(Reg::rax, sysv_gp_regs[s.reg_index]);
+                                store_rax_bytes(Reg::rbp, dst_off, s.byte_width);
+                            } else {
+                                e.store_reg_mem(Reg::rbp, dst_off, sysv_gp_regs[s.reg_index]);
+                            }
+                        } else {
+                            if (s.byte_width == 4) {
+                                e.movss_mem_xmm(Reg::rbp, dst_off, sysv_fp_regs[s.reg_index]);
+                            } else if (s.byte_width == 8) {
+                                e.movsd_mem_xmm(Reg::rbp, dst_off, sysv_fp_regs[s.reg_index]);
+                            } else {
+                                // Defensive fallback for unusual partial SSE width: movq rax, xmmN
+                                const uint8_t xr = uint8_t(sysv_fp_regs[s.reg_index]);
+                                e.byte(0x66);
+                                e.byte(uint8_t(0x48 | ((xr & 8) ? 4 : 0)));
+                                e.byte(0x0F); e.byte(0x7E);
+                                e.byte(uint8_t(0xC0 | ((xr & 7) << 3))); // movq rax, xmmN
+                                store_rax_bytes(Reg::rbp, dst_off, s.byte_width);
+                            }
+                        }
+                    }
+                    break;
+                }
+                }
+            }
+            if (ra && ra->enabled) {
+                for (const auto& [off, reg_id] : ra->frame_reg_map) {
+                    load_rbp_to_rax(e, off);
+                    e.mov_reg_reg(Reg(reg_id), Reg::rax);
+                }
+            }
+            rax_vreg = 0;
+            xmm0_vreg = 0;
+            return;
+        }
         static const Reg int_arg_regs[4] = {Reg::rcx, Reg::rdx, Reg::r8, Reg::r9};
         static const Xmm flt_arg_regs[4] = {Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3};
 
@@ -1991,9 +2160,183 @@ struct EmitCtx {
         last_call_stash_size = S0;
     }
 
+    void emit_sysv_call_arg_stash(const ThinInstr& in, std::vector<CallArg>& ops,
+                                  bool ret_struct, VReg hidden_dest_vreg,
+                                  int32_t hidden_dest_off, bool is_indirect) {
+        static const Reg sysv_gp_regs[6] = {Reg::rdi, Reg::rsi, Reg::rdx, Reg::rcx, Reg::r8, Reg::r9};
+        static const Xmm sysv_fp_regs[8] = {
+            Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3,
+            Xmm::xmm4, Xmm::xmm5, Xmm::xmm6, Xmm::xmm7
+        };
+
+        // Determine whether a hidden return pointer is passed in %rdi:
+        //   - Script calls (CallScript/CallIndirect/CallCrossModule): always when ret_struct.
+        //   - CallNative: only when classify_sysv_return says IndirectRdi (>16B or unaligned MEMORY).
+        bool pass_hidden_rdi = ret_struct;
+        if (in.op == ThinOp::CallNative && ret_struct) {
+            SysVRetClass rcls = classify_sysv_return(in.ret_type, structs());
+            pass_hidden_rdi = (rcls.kind == SysVRetClass::Kind::IndirectRdi);
+        }
+
+        // Dry-run SysV classification to partition register args vs outgoing stack args.
+        SysVRegState state;
+        if (pass_hidden_rdi) state.gp_used = 1;  // %rdi reserved for hidden dest ptr
+        std::vector<SysVArgClass> arg_classes;
+        arg_classes.reserve(ops.size());
+        for (const auto& op : ops) {
+            if (op.is_struct) {
+                const int32_t sz = registered_struct_size(op.ty);
+                if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
+                    (int64_t(sz) + 7) / 8 > op.words)
+                    throw std::runtime_error("emit_x64: struct argument of unknown layout");
+            }
+            arg_classes.push_back(classify_sysv_arg(op.ty, structs(), state));
+        }
+
+        // Stack layout below rsp at the call:
+        //   [rsp + 0 .. stack_args_bytes)        outgoing SysV stack args
+        //   [rsp + handle_off]                   8B indirect handle slot (if is_indirect)
+        //   [rsp + hidden_stage_off]             8B hidden return ptr staging (if pass_hidden_rdi)
+        //   [rsp + stage_off[i] .. +8/16)        register-bound arg staging slots
+        int32_t cursor = state.stack_bytes;
+        int32_t handle_off = 0;
+        if (is_indirect) {
+            handle_off = cursor;
+            cursor += 8;
+        }
+        int32_t hidden_stage_off = 0;
+        if (pass_hidden_rdi) {
+            hidden_stage_off = cursor;
+            cursor += 8;
+        }
+        std::vector<int32_t> stage_off(ops.size(), -1);
+        for (size_t i = 0; i < ops.size(); ++i) {
+            const auto& cls = arg_classes[i];
+            if (cls.kind == SysVArgClass::Kind::DirectRegs) {
+                stage_off[i] = cursor;
+                int32_t sz8 = ((cls.byte_size + 7) / 8) * 8;
+                if (sz8 < 8) sz8 = 8;
+                cursor += sz8;
+            } else if (cls.kind == SysVArgClass::Kind::PairWords &&
+                       (cls.pair[0].in_reg || cls.pair[1].in_reg)) {
+                stage_off[i] = cursor;
+                cursor += 16;
+            }
+        }
+
+        const int32_t total = e.sysv_call_frame_size(cursor);
+        if (total > 0) sub_rsp_stash(total);
+
+        // Save validated indirect handle (currently in rax) immediately.
+        if (is_indirect) {
+            e.store_reg_mem(Reg::rsp, handle_off, Reg::rax);
+        }
+
+        // Stage hidden return pointer if needed.
+        if (pass_hidden_rdi) {
+            if (hidden_dest_vreg != 0) load_int_vreg(hidden_dest_vreg);
+            else e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off);
+            e.store_reg_mem(Reg::rsp, hidden_stage_off, Reg::rax);
+            rax_vreg = 0;
+        }
+
+        // Evaluate every operand into its outgoing stack slot (Memory) or staging slot (DirectRegs/PairWords).
+        for (size_t i = 0; i < ops.size(); ++i) {
+            const auto& op = ops[i];
+            const auto& cls = arg_classes[i];
+            switch (cls.kind) {
+            case SysVArgClass::Kind::ZeroSize:
+                break;
+            case SysVArgClass::Kind::Memory: {
+                if (op.is_struct) {
+                    const int32_t sz = registered_struct_size(op.ty);
+                    if (sz > 0) copy_bytes(Reg::rsp, cls.stack_offset, Reg::rbp, op.struct_frame_off, sz);
+                    rax_vreg = 0;
+                } else if (op.ty && op.ty->is_float()) {
+                    load_float_vreg(op.vreg);
+                    if (op.ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, cls.stack_offset, Xmm::xmm0);
+                    else e.movss_mem_xmm(Reg::rsp, cls.stack_offset, Xmm::xmm0);
+                } else {
+                    load_int_vreg(op.vreg);
+                    e.store_reg_mem(Reg::rsp, cls.stack_offset, Reg::rax);
+                }
+                break;
+            }
+            case SysVArgClass::Kind::PairWords: {
+                load_pair_arg(op.vreg, op.vreg2);
+                const int32_t dst0 = cls.pair[0].in_reg ? stage_off[i] : cls.pair[0].stack_offset;
+                const int32_t dst1 = cls.pair[1].in_reg ? (stage_off[i] + 8) : cls.pair[1].stack_offset;
+                e.store_reg_mem(Reg::rsp, dst0, Reg::rax);
+                e.store_reg_mem(Reg::rsp, dst1, Reg::rdx);
+                break;
+            }
+            case SysVArgClass::Kind::DirectRegs: {
+                const int32_t soff = stage_off[i];
+                if (op.is_struct) {
+                    const int32_t sz = registered_struct_size(op.ty);
+                    const int32_t sz8 = ((sz + 7) / 8) * 8;
+                    e.xor_eax_eax();
+                    for (int32_t o = 0; o < sz8; o += 8) e.store_reg_mem(Reg::rsp, soff + o, Reg::rax);
+                    if (sz > 0) copy_bytes(Reg::rsp, soff, Reg::rbp, op.struct_frame_off, sz);
+                    rax_vreg = 0;
+                } else if (op.ty && op.ty->is_float()) {
+                    load_float_vreg(op.vreg);
+                    if (op.ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, soff, Xmm::xmm0);
+                    else e.movss_mem_xmm(Reg::rsp, soff, Xmm::xmm0);
+                } else {
+                    load_int_vreg(op.vreg);
+                    e.store_reg_mem(Reg::rsp, soff, Reg::rax);
+                }
+                break;
+            }
+            }
+        }
+
+        // For unkeyed cross-module indirect calls, resolve target into r11 BEFORE
+        // loading SysV arg registers (resolution uses rcx/r10/rax; r11 survives).
+        if (is_indirect && unkeyed_cross_handle_dispatch()) {
+            emit_unkeyed_indirect_resolve_thin(handle_off);
+        }
+
+        // Reload all register-bound arguments into SysV GP/FP registers.
+        if (pass_hidden_rdi) {
+            e.load_reg_mem(Reg::rdi, Reg::rsp, hidden_stage_off);
+        }
+        for (size_t i = 0; i < ops.size(); ++i) {
+            const auto& cls = arg_classes[i];
+            if (cls.kind == SysVArgClass::Kind::PairWords) {
+                for (int w = 0; w < 2; ++w) {
+                    if (cls.pair[w].in_reg) {
+                        e.load_reg_mem(sysv_gp_regs[cls.pair[w].reg_index], Reg::rsp, stage_off[i] + w * 8);
+                    }
+                }
+            } else if (cls.kind == SysVArgClass::Kind::DirectRegs) {
+                for (const auto& s : cls.slots) {
+                    const int32_t src = stage_off[i] + s.byte_offset;
+                    if (s.kind == SysVSlot::Kind::GpReg) {
+                        e.load_reg_mem(sysv_gp_regs[s.reg_index], Reg::rsp, src);
+                    } else {
+                        if (s.byte_width == 4) e.movss_xmm_mem(sysv_fp_regs[s.reg_index], Reg::rsp, src);
+                        else e.movsd_xmm_mem(sysv_fp_regs[s.reg_index], Reg::rsp, src);
+                    }
+                }
+            }
+        }
+
+        rax_vreg = 0;
+        xmm0_vreg = 0;
+        last_call_total = total;
+        last_call_stash_size = handle_off;
+        last_call_sysv_fp_used = state.fp_used;
+    }
+
     void emit_call_arg_stash(const ThinInstr& in, std::vector<CallArg>& ops,
                              bool ret_struct, VReg hidden_dest_vreg,
                              int32_t hidden_dest_off, bool is_indirect) {
+        if (is_sysv) {
+            emit_sysv_call_arg_stash(in, ops, ret_struct, hidden_dest_vreg, hidden_dest_off, is_indirect);
+            return;
+        }
         if (in.op == ThinOp::CallNative) {
             emit_native_arg_stash(in, ops, ret_struct, hidden_dest_vreg, hidden_dest_off);
             return;
@@ -2132,6 +2475,7 @@ struct EmitCtx {
     }
     int32_t last_call_total = 0;
     int32_t last_call_stash_size = 0;
+    uint8_t last_call_sysv_fp_used = 0;
 
     // Emit a native call: mov_reg_native + call + depth leave. The depth CHECK
     // is emitted as a separate DepthCheck ThinInstr before the call instr (by
@@ -2139,34 +2483,34 @@ struct EmitCtx {
     // depth_check again here would double-increment the depth counter (a leak
     // that overflows the call-depth limit on deep recursion like fib(15)).
     void emit_native_call(const ThinInstr& in) {
-        // mov rax, native (relocatable); record pending native binding
+        // On SysV, load target into r11 and set %al = fp_used (0..8) so variadic
+        // C functions never see a garbage low byte from a pointer in %rax.
+        const Reg target_reg = is_sysv ? Reg::r11 : Reg::rax;
         const std::string& name = in.meta.native_name;
-        // Stage B rebind: a deserialized / hand-built ThinFunction carries no
-        // JIT-time native_fn ptr (the serializer drops it; the design always
-        // intended emit to rebind by name from the host table — see the
-        // native_fn comment in thin_ir.hpp). resolve_native_ptr looks up the
-        // binding in ctx.natives by native_name and returns its fn_ptr, so a
-        // deserialized module's CallNative sites get a real target. Without
-        // this the JIT-time fill below writes 0 and the call jumps to nullptr.
         void* target = in.native_fn;
         if (!target && !name.empty()) target = resolve_native_ptr(name);
-        if (name.empty() || !in.ret_type || in.arg_types.empty()) {
+        bool missing_arg_types = !in.args.empty() && in.arg_types.empty();
+        for (const Type* t : in.arg_types) if (!t) { missing_arg_types = true; break; }
+        if (name.empty() || !in.ret_type || missing_arg_types) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "native call has no complete symbolic NativeSig binding";
-            mov_imm64(Reg::rax, int64_t(target));
+            mov_imm64(target_reg, int64_t(target));
         } else {
-            e.mov_reg_native(Reg::rax, name);
+            e.mov_reg_native(target_reg, name);
             PendingNative pn;
             pn.binding.code_offset = e.native_fixups().back().code_offset;
             pn.binding.name = name;
             pn.binding.ret = *in.ret_type;
-            // arg_types is vector<const Type*>; CompiledNativeBinding.params
-            // is vector<Type>. Copy the Type values.
             for (const Type* t : in.arg_types) pn.binding.params.push_back(*t);
             pn.target = target;
             pending_natives.push_back(std::move(pn));
         }
-        e.call_reg(Reg::rax);
+        if (is_sysv) {
+            if (last_call_sysv_fp_used == 0) e.xor_eax_eax();
+            else e.mov_eax_imm32(uint32_t(last_call_sysv_fp_used));
+            e.require_win64_call_alignment();
+        }
+        e.call_reg(target_reg);
         emit_depth_leave();
     }
     // Emit a script call: dispatch table + call + depth leave. (Depth check is
@@ -2216,7 +2560,7 @@ struct EmitCtx {
     // depth leave. (Depth check is the separate DepthCheck ThinInstr.) The
     // handle was stashed at [rsp+stash_size] by emit_call_arg_stash.
     void emit_indirect_call() {
-        if (keyed_same_module()) {
+        if (keyed_same_module() || unkeyed_cross_handle_dispatch()) {
             e.call_reg(Reg::r11);
             emit_depth_leave();
             return;
@@ -3458,14 +3802,26 @@ struct EmitCtx {
                 e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1);
                 e.movss_xmm_xmm(Xmm::xmm1, Xmm::xmm2);
             }
-            const int32_t call_frame = e.win64_call_frame_size(32);
-            e.sub_reg_imm32(Reg::rsp, call_frame);
-            mov_imm64(Reg::rax, f64
-                ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f64))
-                : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f32)));
-            e.require_win64_call_alignment();
-            e.call_reg(Reg::rax);
-            e.add_reg_imm32(Reg::rsp, call_frame);
+            if (is_sysv) {
+                const int32_t call_frame = e.sysv_call_frame_size(0);
+                if (call_frame > 0) e.sub_reg_imm32(Reg::rsp, call_frame);
+                mov_imm64(Reg::r11, f64
+                    ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_sysv_f64))
+                    : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_sysv_f32)));
+                e.mov_eax_imm32(2);
+                e.require_win64_call_alignment();
+                e.call_reg(Reg::r11);
+                if (call_frame > 0) e.add_reg_imm32(Reg::rsp, call_frame);
+            } else {
+                const int32_t call_frame = e.win64_call_frame_size(32);
+                e.sub_reg_imm32(Reg::rsp, call_frame);
+                mov_imm64(Reg::rax, f64
+                    ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f64))
+                    : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f32)));
+                e.require_win64_call_alignment();
+                e.call_reg(Reg::rax);
+                e.add_reg_imm32(Reg::rsp, call_frame);
+            }
             if (non_serializable_reason.empty())
                 non_serializable_reason = "float % calls a process-local fmod helper";
             rax_vreg = 0;
@@ -3730,19 +4086,60 @@ struct EmitCtx {
         }
 
         // add rsp, total (balance the sub rsp from the stash)
-        e.add_reg_imm32(Reg::rsp, last_call_total);
+        if (last_call_total > 0) e.add_reg_imm32(Reg::rsp, last_call_total);
 
-        // Any call clobbers rax / xmm0 (Win64 ABI); reset the register tracking
+        // Any call clobbers rax / xmm0; reset the register tracking
         // so a subsequent load_int_vreg does not take the stale-rax shortcut.
         rax_vreg = 0;
         xmm0_vreg = 0;
 
         // Record the result
         if (ret_struct) {
-            // struct-by-ptr: the callee wrote through the hidden ptr; no register result.
-            // The dst is a frame slot (meta.frame_off); no VReg to record.
-            // rax may hold the hidden ptr (for native struct returns) or garbage.
-            if (native_struct_ret_in_rax(in)) {
+            if (is_sysv && in.op == ThinOp::CallNative) {
+                SysVRetClass rcls = classify_sysv_return(in.ret_type, structs());
+                if (rcls.kind == SysVRetClass::Kind::DirectRegs) {
+                    // Save GP return regs before load_int_vreg(hidden_dest_vreg)
+                    // (which only clobbers rax; r8/r9/xmm0/xmm1 survive).
+                    e.mov_reg_reg(Reg::r8, Reg::rax);
+                    e.mov_reg_reg(Reg::r9, Reg::rdx);
+                    Reg dest_base = Reg::rbp;
+                    int32_t dest_off = hidden_dest_off;
+                    if (hidden_dest_vreg != 0) {
+                        load_int_vreg(hidden_dest_vreg);
+                        e.mov_reg_reg(Reg::r11, Reg::rax);
+                        dest_base = Reg::r11;
+                        dest_off = 0;
+                    }
+                    for (const auto& s : rcls.slots) {
+                        const int32_t off = dest_off + s.byte_offset;
+                        if (s.kind == SysVSlot::Kind::GpReg) {
+                            const Reg src_r = (s.reg_index == 0) ? Reg::r8 : Reg::r9;
+                            if (s.byte_width == 8) {
+                                e.store_reg_mem(dest_base, off, src_r);
+                            } else {
+                                e.mov_reg_reg(Reg::rax, src_r);
+                                store_rax_bytes(dest_base, off, s.byte_width);
+                            }
+                        } else {
+                            const Xmm src_x = (s.reg_index == 0) ? Xmm::xmm0 : Xmm::xmm1;
+                            if (s.byte_width == 4) {
+                                e.movss_mem_xmm(dest_base, off, src_x);
+                            } else if (s.byte_width == 8) {
+                                e.movsd_mem_xmm(dest_base, off, src_x);
+                            } else {
+                                const uint8_t xr = uint8_t(src_x);
+                                e.byte(0x66);
+                                e.byte(uint8_t(0x48 | ((xr & 8) ? 4 : 0)));
+                                e.byte(0x0F); e.byte(0x7E);
+                                e.byte(uint8_t(0xC0 | ((xr & 7) << 3))); // movq rax, xmmN
+                                store_rax_bytes(dest_base, off, s.byte_width);
+                            }
+                        }
+                    }
+                    rax_vreg = 0;
+                    xmm0_vreg = 0;
+                }
+            } else if (!is_sysv && native_struct_ret_in_rax(in)) {
                 // Win64: a 1/2/4/8-byte aggregate result comes back in RAX (no
                 // hidden pointer was passed): store exactly its bytes into the
                 // destination the lowering allocated.
@@ -3830,7 +4227,7 @@ struct EmitCtx {
                             /*hidden_dest_off=*/0, /*is_indirect=*/false);
         // Balance the temporary stash allocation (the JMP never returns, so the
         // matching add rsp must precede it). rsp is now back at the frame base.
-        e.add_reg_imm32(Reg::rsp, last_call_total);
+        if (last_call_total > 0) e.add_reg_imm32(Reg::rsp, last_call_total);
         // The stash/resolve clobbered rax (and rcx/rdx/r8 for keyed); the args
         // now live in the ABI registers. Reset the result-register tracking so
         // no later materialization takes a stale-rax shortcut (there is no

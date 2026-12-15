@@ -197,7 +197,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     // Exception handlers: skip allocation entirely (see op_is_exception_handler).
     // Functions that can be unwound through (calls / throw): drop rsi/rdi from
     // the pool (see op_may_unwind_or_call).
-    bool may_unwind = false;
+    [[maybe_unused]] bool may_unwind = false;
     for (const auto& blk : thf.blocks) {
         for (const auto& in : blk.instrs) {
             if (op_is_exception_handler(in.op)) return;  // ra.enabled stays false
@@ -215,7 +215,13 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         const Reg* base_pool = exclude_r15 ? KEYED_REG_POOL : REG_POOL;
         const int32_t base_size = exclude_r15 ? KEYED_POOL_SIZE : POOL_SIZE;
         for (int32_t i = 0; i < base_size; ++i) {
+#if defined(__linux__) && defined(__x86_64__)
+            // On SysV AMD64 (Linux), rsi and rdi are caller-saved argument
+            // registers and must never be allocated across calls/traps.
+            if (base_pool[i] == Reg::rsi || base_pool[i] == Reg::rdi) continue;
+#else
             if (may_unwind && (base_pool[i] == Reg::rsi || base_pool[i] == Reg::rdi)) continue;
+#endif
             active_pool[active_pool_size++] = base_pool[i];
         }
     }

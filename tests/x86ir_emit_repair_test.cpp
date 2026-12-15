@@ -122,10 +122,12 @@ static bool lower_fn(const char* src, const std::string& name, ThinFunction& out
     return false;
 }
 
-// The prologue is `push rbp; mov rbp,rsp; sub rsp, imm32` (55 48 89 E5 48 81 EC imm32).
+// The prologue is optional `endbr64` (F3 0F 1E FA) + `push rbp; mov rbp,rsp; sub rsp, imm32` (55 48 89 E5 48 81 EC imm32).
 static int64_t prologue_frame(const std::vector<uint8_t>& b) {
-    if (b.size() < 11 || b[0] != 0x55 || b[4] != 0x48 || b[5] != 0x81 || b[6] != 0xEC) return -1;
-    return int64_t(uint32_t(b[7]) | (uint32_t(b[8]) << 8) | (uint32_t(b[9]) << 16) | (uint32_t(b[10]) << 24));
+    size_t o = 0;
+    if (b.size() >= 4 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E && b[3] == 0xFA) o = 4;
+    if (b.size() < o + 11 || b[o] != 0x55 || b[o + 4] != 0x48 || b[o + 5] != 0x81 || b[o + 6] != 0xEC) return -1;
+    return int64_t(uint32_t(b[o + 7]) | (uint32_t(b[o + 8]) << 8) | (uint32_t(b[o + 9]) << 16) | (uint32_t(b[o + 10]) << 24));
 }
 static bool contains(const std::vector<uint8_t>& b, const std::vector<uint8_t>& pat) {
     if (pat.size() > b.size()) return false;
@@ -247,12 +249,16 @@ int main() {
     // ── [R6] ud2 after the trap-stub call ──
     {
         CodeGenCtx ctx;
+        ctx.target_arch = TargetArch::X64_Win64;
         ctx.trap_stub = reinterpret_cast<void*>(uintptr_t(0x1000));
         ctx.trap_ctx = reinterpret_cast<void*>(uintptr_t(0x2000));
         ThinFunction f = one_block(32, &type_i64());
         f.blocks[0].term.kind = TermKind::Trap;
         CompiledFn cf = emit_x64(f, ctx);
-        ck(contains(cf.bytes, {0xFF, 0xD0, 0x0F, 0x0B}), "[R6] `call rax; ud2` at the trap-stub call");
+        ck(contains(cf.bytes, {0xFF, 0xD0, 0x0F, 0x0B}), "[R6] `call rax; ud2` at the Win64 trap-stub call");
+        ctx.target_arch = TargetArch::X64_SysV;
+        CompiledFn cfs = emit_x64(f, ctx);
+        ck(contains(cfs.bytes, {0x41, 0xFF, 0xD3, 0x0F, 0x0B}), "[R6] `call r11; ud2` at the SysV trap-stub call");
     }
     // ── [R8] bool zero-extension ──
     {
@@ -479,7 +485,7 @@ int main() {
         StructLayout huge; huge.size = 6000;
         lay["H"] = huge;
         static Type hv; hv.prim = Prim::Void; hv.struct_name = "H";
-        CodeGenCtx sctx; sctx.structs = &lay;
+        CodeGenCtx sctx; sctx.structs = &lay; sctx.target_arch = TargetArch::X64_Win64;
         ThinFunction f = frame_fn(6016);
         ThinInstr call = ins(ThinOp::CallScript, 0, 0, 0, 0, nullptr);
         call.meta.slot = 0; call.ret_type = nullptr;
@@ -511,7 +517,7 @@ int main() {
         //  before lowering the next, its Types live in that Program.)
         StructLayoutTable play;
         ThinFunction pdeep, pmain;
-        CodeGenCtx pctx; pctx.structs = &play;
+        CodeGenCtx pctx; pctx.structs = &play; pctx.target_arch = TargetArch::X64_Win64;
         ck(lower_fn(probe_src, "deep", pdeep, play), "[TC43] lower the probe program's deep()");
         CompiledFn cdeep = emit_x64(pdeep, pctx);
         ck(contains(cdeep.bytes, {0x55, 0x48, 0x89, 0xE5,
@@ -609,6 +615,7 @@ int main() {
         KeyedDispatchCodegen kd; kd.runtime_key = RuntimeKeyLocation::R15; kd.module_record = &rec;
         auto base_ctx = [&] {
             CodeGenCtx c;
+            c.target_arch = TargetArch::X64_Win64;
             c.fn_slot_count = 4; c.fn_allowlist_base = int64_t(reinterpret_cast<uintptr_t>(allow));
             c.module_handle_records_base = 0x50000; c.module_handle_records_count = 1;
             c.module_dispatch_records_base = 0x60000;

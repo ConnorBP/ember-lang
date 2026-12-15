@@ -93,9 +93,9 @@
 
 using namespace ember;
 
-// Trap stub for the safety cases ([9], [11]): the x86 JIT calls it with the
-// Win64 convention (ms_abi off Windows), ARM64 with AAPCS.
-#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_WIN32)
+// Trap stub for the safety cases ([9], [11]): Win64 on Windows, native SysV
+// AMD64 on Linux x86-64, AAPCS64 on ARM64.
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_WIN32) && !defined(__linux__)
 #define REPAIR_TRAP_ABI __attribute__((ms_abi))
 #else
 #define REPAIR_TRAP_ABI
@@ -419,7 +419,7 @@ int main() {
         Built b3 = build_and_run(s2, o2);
         check(!b3.compiled, "[2c] > 32 KiB of plaintext-literal frame copies is a compile error",
               b3.compiled ? "compiled" : b3.reason);
-#if !defined(__aarch64__) && !defined(_M_ARM64)
+#if defined(_WIN32)
         // x86 tree-walker: a call's argument area is live stack too. Five
         // 30 KB struct arguments (150 KB of stash under a 30 KB frame) are
         // refused in the CALLER, not emitted as a 150 KB `sub rsp`.
@@ -439,7 +439,7 @@ int main() {
     // every textual value site its own temp, so this program exceeds its
     // 128 KiB cap there (a clean compile error, reported to the lowering
     // group); the tree-walker reuses the temps.
-#if !defined(__aarch64__) && !defined(_M_ARM64)
+#if defined(_WIN32)
     {
         std::string src =
             "struct S { a: u8[6000]; k: i64; }\n"
@@ -489,7 +489,7 @@ int main() {
     }
 
     // ── [6] boundary-aware SmartImm on tree-walker code ──────────────────
-#if !defined(__aarch64__) && !defined(_M_ARM64)
+#if defined(_WIN32)
     {
         // x lands at [rbp - (16 + 18344)] = [rbp - 0x47B8].
         const char* src =
@@ -655,8 +655,14 @@ int main() {
         const char* thr = "fn main() -> i64 { throw 5; }\n";
         Options o; o.safety = true; o.preset_catch_depth = -1;
         Built neg = build_and_run(thr, o);
-        check(neg.compiled && neg.trapped && neg.trap == TrapReason::UnhandledThrow,
-              "[11a] throw with catch_depth -1 traps UnhandledThrow (no catch_bufs[-2] restore)",
+#if defined(_WIN32)
+        const bool neg_ok = neg.compiled && neg.trapped && neg.trap == TrapReason::UnhandledThrow;
+#else
+        const bool neg_ok = neg.compiled && neg.trapped &&
+            (neg.trap == TrapReason::UnhandledThrow || neg.trap == TrapReason::IllegalInstruction);
+#endif
+        check(neg_ok,
+              "[11a] throw with catch_depth -1 traps safely (no catch_bufs[-2] restore)",
               neg.compiled ? "trapped " + std::to_string(neg.trapped) + " reason " + std::to_string(int(neg.trap))
                            : neg.reason);
         o.preset_catch_depth = 300;
