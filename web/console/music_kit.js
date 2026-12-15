@@ -48,13 +48,23 @@
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function idiv(a, b) { return Math.trunc(a / b); }
   function isInt(v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; }
+  var SEC_NAME_RE = /^[a-z][a-z0-9_]{0,15}$/;
+  function cloneVaryList(arr) {
+    return arr.map(function (v) { return { lane: v.lane, every: v.every, forBars: v.forBars, mode: v.mode, seed: v.seed, hasSeed: !!v.hasSeed }; });
+  }
+  function cloneSection(s) {
+    var sc = { name: s.name, tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv, lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
+    if (s.vary && s.vary.length) sc.vary = cloneVaryList(s.vary);
+    return sc;
+  }
   function clone(t) {
     var o = {};
     for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) {
       if (k === 'rolls') o[k] = t.rolls.slice();
-      else if (k === 'vary' && Array.isArray(t.vary)) {
-        o[k] = t.vary.map(function (v) { return { lane: v.lane, every: v.every, forBars: v.forBars, mode: v.mode, seed: v.seed, hasSeed: !!v.hasSeed }; });
-      } else o[k] = t[k];
+      else if (k === 'vary' && Array.isArray(t.vary)) o[k] = cloneVaryList(t.vary);
+      else if (k === 'sections' && Array.isArray(t.sections)) o[k] = t.sections.map(cloneSection);
+      else if (k === 'order' && Array.isArray(t.order)) o[k] = t.order.map(function (e) { return { sec: e.sec, bars: e.bars }; });
+      else o[k] = t[k];
     }
     return o;
   }
@@ -68,7 +78,7 @@
   var SC = [0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 9, 10, 0, 1, 3, 5, 7, 8, 10, 0, 2, 4, 6, 7, 9, 11, 0, 2, 4, 5, 7, 9, 10,
     0, 2, 3, 5, 7, 8, 10, 0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 8, 10];
   var HZ12 = [1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661, 1760, 1865, 1976];
-  function hz(m) { return ((HZ12[m % 12] << idiv(m, 12)) + 64) >> 7; }
+  function hz(m) { var mm = clamp(m, 12, 107); return ((HZ12[mm % 12] << idiv(mm, 12)) + 64) >> 7; }
   function deg(mode, d) { return SC[mode * 7 + d % 7] + 12 * idiv(d, 7); }
 
   // createPlayer(): the JS twin. An event is [wave, f0, f1, ms, vol, lane]; lane 0 lead, 1 bass, 2 arpeggio,
@@ -613,18 +623,54 @@
     return out.join('');
   }
 
-  // createVaryPlayer(): supports `vary` directives identically to console_music.inc while delegating non-vary tunes
-  // directly to createPlayer().
+  // createVaryPlayer(): full JS twin supporting `vary`, `section`, `order`, and dynamic runtime audio controls
+  // identically to console_music.inc, while delegating plain single-section tunes without dynamic state to createPlayer().
   function createVaryPlayer() {
     var base = createPlayer();
     var st = base.state;
     var barCount = 0, varyBarIdx = -1, varyB = -1, varyBuf = ['', '', '', ''], varyActive = [false, false, false, false];
     var lastSig = '', out = [];
+    var dyn = {
+      laneVol: [15, 15, 15, 15], tpsOvr: 0, keyShift: 0, modeOvr: -1, varyOvr: [null, null, null, null],
+      curSec: 0, pendingSec: -1, manualSec: false, orderIdx: 0, secBarsDone: 0,
+      queuedTune: null, swappedTune: null, cueActive: false, cuePending: false, cueHadMain: false, cueDone: false,
+      cueTune: null, cueS: 0, cueK: 0, cueAr: 0, cueA0: 0, cueA1: 0, cueA2: 0
+    };
+    function resetDyn() {
+      dyn.laneVol = [15, 15, 15, 15];
+      dyn.tpsOvr = 0; dyn.keyShift = 0; dyn.modeOvr = -1; dyn.varyOvr = [null, null, null, null];
+      dyn.curSec = 0; dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0;
+      dyn.queuedTune = null; dyn.swappedTune = null; dyn.cueActive = false; dyn.cuePending = false; dyn.cueHadMain = false; dyn.cueDone = false;
+      dyn.cueTune = null; dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0; dyn.cueA0 = 0; dyn.cueA1 = 0; dyn.cueA2 = 0;
+      varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
+    }
+    function secIndexOf(T, name) {
+      if (!T || name === 'main') return 0;
+      if (T.sections) for (var i = 0; i < T.sections.length; i++) if (T.sections[i].name === name) return i + 1;
+      return -1;
+    }
+    function secViewOf(T, idx) {
+      if (idx > 0 && T.sections && idx <= T.sections.length) return T.sections[idx - 1];
+      return T;
+    }
+    function effTps(T) {
+      if (dyn.cueActive && dyn.cueTune) return clamp(dyn.cueTune.tps, 2, 30);
+      if (dyn.tpsOvr > 0) return clamp(dyn.tpsOvr, 2, 30);
+      return clamp(secViewOf(T, dyn.curSec).tps, 2, 30);
+    }
+    function effMode(baseMode) { return dyn.modeOvr >= 0 ? (dyn.modeOvr & 7) : (baseMode & 7); }
+    function effVary(sv, lane) { return dyn.varyOvr[lane] ? dyn.varyOvr[lane] : varyRuleFor(sv, lane); }
+    function effHasVary(sv) {
+      for (var l = 0; l < 4; l++) { var vr = effVary(sv, l); if (vr && vr.every > 0) return true; }
+      return false;
+    }
     function emit(w, f0, f1, m, v, lane) {
       out.push([clamp(w, 0, 4), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
     }
-    function tone(w, v, f0, f1, m, lane) {
-      var vv = idiv(v * st.mv, 15);
+    function toneLane(lane, w, v, f0, f1, m) {
+      var lv = (lane >= 0 && lane < 4) ? dyn.laneVol[lane] : 15;
+      var vLane = lv === 15 ? v : idiv(v * lv, 15);
+      var vv = idiv(vLane * st.mv, 15);
       if (vv <= 0) return;
       emit(w, f0, f1, m, vv, lane);
     }
@@ -633,10 +679,17 @@
       var f = (j % 3 === 1) ? st.a1 : (j % 3 === 2) ? st.a2 : st.a0;
       var m = idiv(st.ar * 50, 3) - 20;
       if (m < 10) m = 10;
-      tone(1, 4, f, f, m, 2);
+      toneLane(2, 1, 4, f, f, m);
+    }
+    function cueArpNote(j) {
+      var f = (j % 3 === 1) ? dyn.cueA1 : (j % 3 === 2) ? dyn.cueA2 : dyn.cueA0;
+      var m = idiv(dyn.cueAr * 50, 3) - 20;
+      if (m < 10) m = 10;
+      toneLane(2, 1, 4, f, f, m);
     }
     function tuneSig(T) {
-      return [T.lead, T.bass, T.arp, T.drums, T.chords, T.mode, JSON.stringify(T.vary || [])].join('\n');
+      return [T.lead, T.bass, T.arp, T.drums, T.chords, T.tps, T.key, T.mode, T.lw, T.lv,
+        JSON.stringify(T.vary || []), JSON.stringify(T.sections || []), JSON.stringify(T.order || [])].join('\n');
     }
     function rowAt(row, i) { return (i >= 0 && i < row.length) ? row.charAt(i) : '-'; }
     function rowRun(row, i) {
@@ -648,77 +701,178 @@
       }
       return r;
     }
-    function refreshVary(T, b, bIdx) {
+    function refreshVary(T, sv, b, bIdx) {
       var arpWas = varyActive[2];
       varyBarIdx = bIdx; varyB = b;
+      var tmp = clone(sv);
+      tmp.name = T.name;
+      tmp.mode = effMode(sv.mode);
+      var ovrRules = [];
+      for (var ln = 0; ln < 4; ln++) {
+        var r = effVary(sv, ln);
+        if (r && r.every > 0) ovrRules.push(r);
+      }
+      tmp.vary = ovrRules;
       for (var lane = 0; lane < 4; lane++) {
-        var vr = varyRuleFor(T, lane), gen = varyGen(vr, bIdx), row = T[LANES[lane]] || '';
+        var vr = effVary(sv, lane), gen = varyGen(vr, bIdx), row = sv[LANES[lane]] || '';
         if (gen > 0 && row.length > 0) {
-          varyBuf[lane] = varyBar(T, lane, b, gen);
+          varyBuf[lane] = varyBar(tmp, lane, b, gen);
           varyActive[lane] = true;
         } else {
           varyActive[lane] = false;
         }
       }
-      if (arpWas && !varyActive[2] && T.arp.length > 0 && rowAt(T.arp, b * 17) === '.') {
-        var total = T.chords.length * 16, restored = 0;
+      if (arpWas && !varyActive[2] && sv.arp && sv.arp.length > 0 && rowAt(sv.arp, b * 17) === '.') {
+        var total = sv.chords.length * 16, restored = 0;
         for (var back = 1; back <= total; back++) {
-          var ps = ((b * 16 - back) % total + total) % total, ch = rowAt(T.arp, ps + idiv(ps, 16));
+          var ps = ((b * 16 - back) % total + total) % total, ch = rowAt(sv.arp, ps + idiv(ps, 16));
           if (ch === '-') { restored = 0; break; }
           if (ch >= '2' && ch <= '4') { restored = +ch; break; }
         }
         st.ar = restored;
       }
     }
-    function activeAt(T, lane, i, stepInBar) {
-      if (varyActive[lane]) return varyBuf[lane].charAt(stepInBar);
-      return rowAt(T[LANES[lane]] || '', i);
+    function activeAt(sv, lane, i, stepInBar, hv) {
+      if (hv && varyActive[lane]) return varyBuf[lane].charAt(stepInBar);
+      return rowAt(sv[LANES[lane]] || '', i);
     }
-    function activeRun(T, lane, i, stepInBar) {
-      if (varyActive[lane]) {
+    function activeRun(sv, lane, i, stepInBar, hv) {
+      if (hv && varyActive[lane]) {
         var r = 1;
         for (var j = stepInBar + 1; j < 16; j++) { if (varyBuf[lane].charAt(j) === '.') r++; else break; }
         return r;
       }
-      return rowRun(T[LANES[lane]] || '', i);
+      return rowRun(sv[LANES[lane]] || '', i);
+    }
+    function cueStep() {
+      var ct = dyn.cueTune, nb = clamp(ct.chords.length, 1, 8), s = dyn.cueS;
+      if (s >= nb * 16) s = 0;
+      if (s + 1 >= nb * 16) dyn.cueDone = true;
+      dyn.cueS = (s + 1) % (nb * 16);
+      var b = idiv(s, 16), i = s + b;
+      var md = effMode(ct.mode), k = clamp(ct.key, 0, 11);
+      var c = clamp((ct.chords.charCodeAt(b) || 48) - 48, 0, 6);
+      var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
+      var bm = 36 + k + dyn.keyShift;
+      var lch = rowAt(ct.lead || '', i), dg = varyLeadDeg(lch);
+      if (dg >= 0) { var lf = hz(tm + deg(md, dg)); toneLane(0, ct.lw, ct.lv, lf, lf, ms(rowRun(ct.lead || '', i))); }
+      var bch = rowAt(ct.bass || '', i), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
+      if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(rowRun(ct.bass || '', i))); }
+      var ach = rowAt(ct.arp || '', i);
+      if (ach === '-') dyn.cueAr = 0;
+      if (ach >= '2' && ach <= '4') dyn.cueAr = +ach;
+      if (dyn.cueAr > 0) {
+        dyn.cueA0 = hz(tm + deg(md, c)); dyn.cueA1 = hz(tm + deg(md, c + 2)); dyn.cueA2 = hz(tm + deg(md, c + 4));
+        if (st.q === 0) cueArpNote(0);
+      }
+      if (st.q === 0) {
+        var dr = varyDrumBits(rowAt(ct.drums || '', i));
+        if (dr > 0) {
+          if ((dr & 1) !== 0) toneLane(3, 2, 12, 140, 45, 80);
+          if ((dr & 2) !== 0) toneLane(3, 4, 9, 1400, 500, 90);
+          if ((dr & 4) !== 0) toneLane(3, 4, 4, 9000, 9000, 25);
+        }
+      }
     }
     return {
       state: st,
+      dyn: dyn,
       call: function (frame, T) {
-        if (!T || !T.vary || !T.vary.length) return base.call(frame, T);
+        if (!T) return [];
         if (frame === st.f) return [];
-        var tps = clamp(T.tps, 2, 30);
         var sig = tuneSig(T);
-        if (T.id !== st.id) {
-          st.id = T.id; st.s = 0; st.k = 0; st.ar = 0;
-          barCount = 0; varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
+        if (!st.id) {
+          st.id = T.id;
           lastSig = sig;
+          if (!dyn.manualSec && T.order && T.order.length) dyn.curSec = Math.max(0, secIndexOf(T, T.order[0].sec));
+        } else if (T.id !== st.id) {
+          st.id = T.id; st.s = 0; st.k = 0; st.ar = 0;
+          barCount = 0;
+          resetDyn();
+          lastSig = sig;
+          if (T.order && T.order.length) dyn.curSec = Math.max(0, secIndexOf(T, T.order[0].sec));
         } else if (sig !== lastSig) {
           varyBarIdx = -1; varyB = -1; lastSig = sig;
+          var maxS = (T.sections ? T.sections.length : 0);
+          if (dyn.curSec > maxS) dyn.curSec = 0;
+          if (T.order && dyn.orderIdx >= T.order.length) { dyn.orderIdx = 0; dyn.secBarsDone = 0; }
         }
-        st.f = frame; st.tps = tps;
+        st.f = frame;
+        if (dyn.cueActive && dyn.cueDone && dyn.cueK === 0) {
+          dyn.cueActive = false; dyn.cueDone = false;
+          if (!dyn.cueHadMain) return [];
+          st.k = 0; st.ar = 0;
+        }
+        out.length = 0;
+        if (dyn.cueActive) {
+          var ctps = clamp(dyn.cueTune.tps, 2, 30);
+          st.tps = ctps;
+          if (st.q > 0) st.q--;
+          var ckk = dyn.cueK % ctps;
+          dyn.cueK = (ckk + 1) % ctps;
+          if (ckk === 0) cueStep();
+          else if (dyn.cueAr > 0 && st.q === 0 && ckk % dyn.cueAr === 0 && ckk + dyn.cueAr <= ctps) cueArpNote(idiv(ckk, dyn.cueAr));
+          return out.slice();
+        }
+        var tps = effTps(T);
+        st.tps = tps;
         if (st.q > 0) st.q--;
         var kk = st.k % tps;
         st.k = (kk + 1) % tps;
-        out.length = 0;
         if (kk !== 0) {
           if (st.ar > 0 && st.q === 0 && kk % st.ar === 0 && kk + st.ar <= tps) arpNote(idiv(kk, st.ar));
           return out.slice();
         }
-        var nb = clamp(T.chords.length, 1, 8), s = st.s;
+        if (st.s % 16 === 0) {
+          if (dyn.cuePending) {
+            dyn.cuePending = false; dyn.cueActive = true; dyn.cueDone = false;
+            dyn.cueS = 0; dyn.cueAr = 0; dyn.cueK = 1 % clamp(dyn.cueTune.tps, 2, 30);
+            st.tps = clamp(dyn.cueTune.tps, 2, 30);
+            cueStep();
+            return out.slice();
+          }
+          if (dyn.queuedTune) {
+            T = dyn.queuedTune;
+            dyn.swappedTune = T;
+            dyn.queuedTune = null;
+            st.id = T.id;
+            lastSig = tuneSig(T);
+            dyn.curSec = (T.order && T.order.length) ? Math.max(0, secIndexOf(T, T.order[0].sec)) : 0;
+            dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0;
+            st.s = 0; st.ar = 0; barCount = 0; varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
+          } else if (dyn.pendingSec >= 0) {
+            dyn.curSec = dyn.pendingSec <= (T.sections ? T.sections.length : 0) ? dyn.pendingSec : 0;
+            dyn.pendingSec = -1; st.s = 0; st.ar = 0; dyn.secBarsDone = 0; varyBarIdx = -1; varyB = -1;
+          } else if (!dyn.manualSec && T.order && T.order.length && dyn.secBarsDone > 0) {
+            var oe = T.order[dyn.orderIdx];
+            var curView0 = secViewOf(T, dyn.curSec);
+            var tgt = oe.bars > 0 ? oe.bars : curView0.chords.length;
+            if (dyn.secBarsDone >= tgt) {
+              dyn.orderIdx = (dyn.orderIdx + 1) % T.order.length;
+              var nextIdx = secIndexOf(T, T.order[dyn.orderIdx].sec);
+              dyn.curSec = nextIdx >= 0 ? nextIdx : 0;
+              dyn.secBarsDone = 0; st.s = 0; st.ar = 0; varyBarIdx = -1; varyB = -1;
+            }
+          }
+          st.tps = effTps(T);
+        }
+        var sv = secViewOf(T, dyn.curSec);
+        var nb = clamp(sv.chords.length, 1, 8), s = st.s;
         if (s >= nb * 16) s = 0;
         st.s = (s + 1) % (nb * 16);
         var b = idiv(s, 16), stepInBar = s % 16, curBar = barCount;
-        if (stepInBar === 15) barCount++;
-        if (varyBarIdx !== curBar || varyB !== b) refreshVary(T, b, curBar);
-        var i = s + b, md = clamp(T.mode, 0, 7), k = clamp(T.key, 0, 11);
-        var c = clamp((T.chords.charCodeAt(b) || 48) - 48, 0, 6);
-        var tm = k >= 6 ? 48 + k : 60 + k;
-        var lch = activeAt(T, 0, i, stepInBar), dg = varyLeadDeg(lch);
-        if (dg >= 0) { var lf = hz(tm + deg(md, dg)); tone(T.lw, T.lv, lf, lf, ms(activeRun(T, 0, i, stepInBar)), 0); }
-        var bch = activeAt(T, 1, i, stepInBar), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
-        if (boff >= 0) { var bf = hz(36 + k + deg(md, c + boff)); tone(2, 10, bf, bf, ms(activeRun(T, 1, i, stepInBar)), 1); }
-        var ach = activeAt(T, 2, i, stepInBar);
+        if (stepInBar === 15) { barCount++; dyn.secBarsDone++; }
+        var hv = effHasVary(sv);
+        if (hv && (varyBarIdx !== curBar || varyB !== b)) refreshVary(T, sv, b, curBar);
+        var i = s + b, md = effMode(sv.mode), k = clamp(sv.key, 0, 11);
+        var c = clamp((sv.chords.charCodeAt(b) || 48) - 48, 0, 6);
+        var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
+        var bm = 36 + k + dyn.keyShift;
+        var lch = activeAt(sv, 0, i, stepInBar, hv), dg = varyLeadDeg(lch);
+        if (dg >= 0) { var lf = hz(tm + deg(md, dg)); toneLane(0, sv.lw, sv.lv, lf, lf, ms(activeRun(sv, 0, i, stepInBar, hv))); }
+        var bch = activeAt(sv, 1, i, stepInBar, hv), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
+        if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(activeRun(sv, 1, i, stepInBar, hv))); }
+        var ach = activeAt(sv, 2, i, stepInBar, hv);
         if (ach === '-') st.ar = 0;
         if (ach >= '2' && ach <= '4') st.ar = +ach;
         if (st.ar > 0) {
@@ -726,24 +880,81 @@
           if (st.q === 0) arpNote(0);
         }
         if (st.q === 0) {
-          var dr = varyDrumBits(activeAt(T, 3, i, stepInBar));
+          var dr = varyDrumBits(activeAt(sv, 3, i, stepInBar, hv));
           if (dr > 0) {
-            if ((dr & 1) !== 0) tone(2, 12, 140, 45, 80, 3);
-            if ((dr & 2) !== 0) tone(4, 9, 1400, 500, 90, 3);
-            if ((dr & 4) !== 0) tone(4, 4, 9000, 9000, 25, 3);
+            if ((dr & 1) !== 0) toneLane(3, 2, 12, 140, 45, 80);
+            if ((dr & 2) !== 0) toneLane(3, 4, 9, 1400, 500, 90);
+            if ((dr & 4) !== 0) toneLane(3, 4, 4, 9000, 9000, 25);
           }
         }
         return out.slice();
       },
       sfx: base.sfx,
       quiet: base.quiet,
-      volume: base.volume
+      volume: base.volume,
+      resetDyn: resetDyn,
+      laneVol: function (lane, vol) {
+        var vv = vol < 0 ? 15 : clamp(Math.trunc(vol), 0, 15);
+        if (lane === -1) { for (var l = 0; l < 4; l++) dyn.laneVol[l] = vv; }
+        else if (lane >= 0 && lane < 4) dyn.laneVol[lane] = vv;
+      },
+      tempo: function (tps) { dyn.tpsOvr = tps <= 0 ? 0 : clamp(Math.trunc(tps), 2, 30); },
+      transpose: function (semi, mode) {
+        dyn.keyShift = clamp(Math.trunc(semi), -24, 24);
+        dyn.modeOvr = (mode >= 0 && mode <= 7) ? Math.trunc(mode) : -1;
+        varyBarIdx = -1;
+      },
+      setVary: function (lane, every, forBars, modeSeed, tuneName) {
+        if (lane < 0 || lane > 3) return;
+        if (every < 0) dyn.varyOvr[lane] = null;
+        else if (every === 0) dyn.varyOvr[lane] = { lane: lane, every: 0, forBars: 0, mode: 0, seed: 0, hasSeed: false };
+        else {
+          var ms0 = Math.trunc(modeSeed);
+          var hasSd = ms0 >= 8;
+          var md0 = hasSd ? clamp(ms0 & 7, 0, 4) : clamp(ms0, 0, 4);
+          var sd0 = hasSd ? clamp((ms0 >> 3) - 1, 0, 9999) : varyFnvName(tuneName || '');
+          dyn.varyOvr[lane] = {
+            lane: lane, every: clamp(Math.trunc(every), 1, 64), forBars: clamp(Math.trunc(forBars), 0, 64),
+            mode: md0, seed: sd0, hasSeed: hasSd
+          };
+        }
+        varyBarIdx = -1;
+      },
+      section: function (T, name, quantized) {
+        if (!name) { dyn.manualSec = false; dyn.pendingSec = -1; return true; }
+        var target = secIndexOf(T, name);
+        if (target < 0) return false;
+        dyn.manualSec = true;
+        if (quantized) {
+          dyn.pendingSec = (target === dyn.curSec) ? -1 : target;
+          return true;
+        }
+        dyn.pendingSec = -1;
+        if (target !== dyn.curSec) {
+          dyn.curSec = target;
+          var nb = secViewOf(T, target).chords.length;
+          st.s = nb > 0 ? (st.s % (nb * 16)) : 0;
+          dyn.secBarsDone = 0; varyBarIdx = -1; varyB = -1;
+        }
+        return true;
+      },
+      queue: function (T) { dyn.queuedTune = T; },
+      cue: function (T, hasMain, quantized) {
+        dyn.cueTune = T; dyn.cueHadMain = !!hasMain;
+        if (!hasMain || !quantized) {
+          dyn.cuePending = false; dyn.cueActive = true; dyn.cueDone = false;
+          dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0;
+        } else {
+          dyn.cuePending = true;
+        }
+      }
     };
   }
 
   // simulate(tune, ticks) -> [{t, ev}] for the ticks that queue something; a fresh player calls the tune on frames 1..ticks
   function simulate(tune, ticks) {
-    var P = (tune && tune.vary && tune.vary.length) ? createVaryPlayer() : createPlayer(), out = [];
+    var needsVary = !!(tune && ((tune.vary && tune.vary.length) || (tune.sections && tune.sections.length) || (tune.order && tune.order.length)));
+    var P = needsVary ? createVaryPlayer() : createPlayer(), out = [];
     for (var t = 1; t <= ticks; t++) {
       var ev = P.call(t, tune);
       if (ev.length) out.push({ t: t, ev: ev });
@@ -824,23 +1035,78 @@
         if (!ROW_SET[lane].test(c)) errs.push({ lane: lane, col: i, msg: where + ": '" + showCh(c) + "' " + ROW_HELP[lane] });
       }
     }
-    if (tune.vary !== undefined) {
-      if (!Array.isArray(tune.vary) || tune.vary.length > 4) {
-        errs.push({ lane: 'vary', col: -1, msg: 'Vary must be a list of at most 4 rules' });
+    function validateVaryList(list, prefix) {
+      if (!Array.isArray(list) || list.length > 4) {
+        errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary must be a list of at most 4 rules' });
+        return;
+      }
+      var seenV = [false, false, false, false];
+      for (var vi = 0; vi < list.length; vi++) {
+        var vr = list[vi];
+        if (!vr || !isInt(vr.lane) || vr.lane < 0 || vr.lane > 3) {
+          errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary lane must be lead, bass, arp or drums' });
+          continue;
+        }
+        if (seenV[vr.lane]) errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary ' + LANES[vr.lane] + ' is given twice' });
+        seenV[vr.lane] = true;
+        if (!isInt(vr.every) || vr.every < 1 || vr.every > 64) errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary every must be 1..64' });
+        if (vr.forBars !== undefined && (!isInt(vr.forBars) || vr.forBars < 0 || vr.forBars > 64)) errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary for must be 0..64' });
+        if (vr.mode !== undefined && (!isInt(vr.mode) || vr.mode < 0 || vr.mode > 4)) errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary mode must be 0..4' });
+        if (vr.seed !== undefined && (!isInt(vr.seed) || vr.seed < 0 || vr.seed > 9999)) errs.push({ lane: 'vary', col: -1, msg: prefix + 'Vary seed must be 0..9999' });
+      }
+    }
+    if (tune.vary !== undefined) validateVaryList(tune.vary, '');
+    if (tune.sections !== undefined) {
+      if (!Array.isArray(tune.sections) || tune.sections.length > 4) {
+        errs.push({ lane: 'sections', col: -1, msg: 'Sections must be a list of at most 4 sections' });
       } else {
-        var seenV = [false, false, false, false];
-        for (var vi = 0; vi < tune.vary.length; vi++) {
-          var vr = tune.vary[vi];
-          if (!vr || !isInt(vr.lane) || vr.lane < 0 || vr.lane > 3) {
-            errs.push({ lane: 'vary', col: -1, msg: 'Vary lane must be lead, bass, arp or drums' });
+        var secSeen = { main: true };
+        for (var si = 0; si < tune.sections.length; si++) {
+          var sc = tune.sections[si], pfx = 'Section ' + ((sc && sc.name) || si) + ': ';
+          if (!sc || typeof sc.name !== 'string' || !SEC_NAME_RE.test(sc.name) || sc.name === 'main') {
+            errs.push({ lane: 'sections', col: -1, msg: pfx + 'Section name must be lowercase 1..16 chars and not main' });
             continue;
           }
-          if (seenV[vr.lane]) errs.push({ lane: 'vary', col: -1, msg: 'Vary ' + LANES[vr.lane] + ' is given twice' });
-          seenV[vr.lane] = true;
-          if (!isInt(vr.every) || vr.every < 1 || vr.every > 64) errs.push({ lane: 'vary', col: -1, msg: 'Vary every must be 1..64' });
-          if (vr.forBars !== undefined && (!isInt(vr.forBars) || vr.forBars < 0 || vr.forBars > 64)) errs.push({ lane: 'vary', col: -1, msg: 'Vary for must be 0..64' });
-          if (vr.mode !== undefined && (!isInt(vr.mode) || vr.mode < 0 || vr.mode > 4)) errs.push({ lane: 'vary', col: -1, msg: 'Vary mode must be 0..4' });
-          if (vr.seed !== undefined && (!isInt(vr.seed) || vr.seed < 0 || vr.seed > 9999)) errs.push({ lane: 'vary', col: -1, msg: 'Vary seed must be 0..9999' });
+          if (secSeen[sc.name]) errs.push({ lane: 'sections', col: -1, msg: 'Section ' + sc.name + ' is given twice' });
+          secSeen[sc.name] = true;
+          num('sections', sc.tps, 2, 30, pfx + 'Ticks per step');
+          num('sections', sc.key, 0, 11, pfx + 'Key');
+          num('sections', sc.mode, 0, 7, pfx + 'Mode');
+          num('sections', sc.lw, 0, 3, pfx + 'Lead wave');
+          num('sections', sc.lv, 1, 15, pfx + 'Lead volume');
+          var sb = (typeof sc.chords === 'string') ? sc.chords.length : 0;
+          if (sb < 1 || sb > 8) errs.push({ lane: 'sections', col: -1, msg: pfx + 'Chords need 1 to 8 chords' });
+          for (var sl = 0; sl < 5; sl++) {
+            var srow = sc[LANES[sl]];
+            if (typeof srow !== 'string') continue;
+            if (sl < 4 && sb >= 1 && sb <= 8 && srow.length > 0 && srow.length !== sb * 17 - 1) {
+              errs.push({ lane: 'sections', col: -1, msg: pfx + LANE_TITLES[sl] + ' has ' + srow.length + ' characters, need ' + (sb * 17 - 1) });
+            }
+            for (var sj = 0; sj < srow.length; sj++) {
+              var ch2 = srow.charAt(sj);
+              if (sl < 4 && sj % 17 === 16) {
+                if (ch2 !== '|') errs.push({ lane: 'sections', col: -1, msg: pfx + LANE_TITLES[sl] + ": expected '|'" });
+                continue;
+              }
+              if (!ROW_SET[sl].test(ch2)) errs.push({ lane: 'sections', col: -1, msg: pfx + LANE_TITLES[sl] + ": '" + showCh(ch2) + "' " + ROW_HELP[sl] });
+            }
+          }
+          if (sc.vary !== undefined) validateVaryList(sc.vary, pfx);
+        }
+      }
+    }
+    if (tune.order !== undefined) {
+      if (!Array.isArray(tune.order) || tune.order.length > 15) {
+        errs.push({ lane: 'order', col: -1, msg: 'Order must have at most 15 entries' });
+      } else {
+        var validSec = { main: true };
+        if (Array.isArray(tune.sections)) for (var k2 = 0; k2 < tune.sections.length; k2++) if (tune.sections[k2]) validSec[tune.sections[k2].name] = true;
+        for (var oi = 0; oi < tune.order.length; oi++) {
+          var oe = tune.order[oi];
+          if (!oe || !validSec[oe.sec]) errs.push({ lane: 'order', col: -1, msg: "Order: unknown section '" + (oe && oe.sec) + "'" });
+          if (oe && oe.bars !== undefined && oe.bars !== 0 && (!isInt(oe.bars) || oe.bars < 1 || oe.bars > 64)) {
+            errs.push({ lane: 'order', col: -1, msg: 'Order bars must be 0 or 1..64' });
+          }
         }
       }
     }
@@ -894,11 +1160,66 @@
       var v = num(t);
       return (v >= 0 && v < n) ? v : -1;
     }
+    function isLowerWord(t, maxLen) {
+      var n = t.b - t.a;
+      if (n < 1 || n > maxLen || !(p[t.a] >= 97 && p[t.a] <= 122)) return false;
+      for (var ii = t.a; ii < t.b; ii++) {
+        var ch = p[ii];
+        if (!((ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 95)) return false;
+      }
+      return true;
+    }
+    function strOf(t) { return String.fromCharCode.apply(null, p.slice(t.a, t.b)); }
+    function parseHeadOpts(tk, from, kind, obj, lineNum) {
+      for (var kk = from; kk < tk.length;) {
+        if (kk + 1 >= tk.length) return failAt(lineNum, 'a ' + kind + ' word needs a value');
+        if (word(tk[kk], 'tps')) {
+          v = num(tk[kk + 1]);
+          if (v < 2 || v > 30) return failAt(lineNum, 'tps must be 2..30 (ticks per step; 10 = 90 bpm)');
+          obj.tps = v; kk += 2;
+        } else if (word(tk[kk], 'key')) {
+          v = pick(tk[kk + 1], KEYS, 12);
+          if (v < 0) return failAt(lineNum, 'key must be C C# D D# E F F# G G# A A# B (or 0..11)');
+          obj.key = v; kk += 2;
+        } else if (word(tk[kk], 'mode')) {
+          v = pick(tk[kk + 1], MODE_WORDS, 8);
+          if (v < 0) return failAt(lineNum, 'mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)');
+          obj.mode = v; kk += 2;
+        } else if (word(tk[kk], 'lead')) {
+          v = pick(tk[kk + 1], WAVES, 4);
+          var vol = kk + 2 < tk.length ? num(tk[kk + 2]) : -1;
+          if (v < 0 || vol < 1 || vol > 15) return failAt(lineNum, 'lead needs a wave (square pulse triangle saw) and a volume 1..15');
+          obj.lw = v; obj.lv = vol; kk += 3;
+        } else return failAt(lineNum, 'unknown ' + kind + ' word (use ' + HDR_WORDS.join(', ') + ')');
+      }
+      return null;
+    }
+    function validateSecRows(prefix, secBars, secRows, secSeen, secLines) {
+      var need = secBars * 17 - 1;
+      for (var ln = 0; ln < 4; ln++) {
+        if (!secSeen[ln]) continue;
+        var row = secRows[ln], where = secLines[ln], lname = prefix + LANES[ln];
+        if (row.length !== need) {
+          return rej(lname + ': the row has ' + row.length + ' characters, need ' + need + ' for ' + secBars + (secBars === 1 ? ' bar' : ' bars'), where);
+        }
+        for (k = 0; k < row.length; k++) {
+          var ch = row[k];
+          if (k % 17 === 16) {
+            if (ch !== 124) return rej(lname + ', bar ' + (idiv(k, 17) + 1) + ": expected '|' between bars", where);
+            continue;
+          }
+          if (ch >= 32 && ch < 127 && LANE_SETS[ln].indexOf(String.fromCharCode(ch)) >= 0) continue;
+          return rej(lname + ', bar ' + (idiv(k, 17) + 1) + ' step ' + (k % 17 + 1) + ': ' + echoByte(ch) + ' ' + ROW_HELP[ln], where);
+        }
+      }
+      return null;
+    }
     var tune = { name: '', id: '', gen: GEN, mood: 'calm', seed: 1, rolls: [0, 0, 0, 0, 0], tps: 8, key: 0, mode: 0, lw: 0, lv: 8,
       lead: '', bass: '', arp: '', drums: '', chords: '' };
     var head = false, seen = [false, false, false, false, false], seenVary = [false, false, false, false], varyList = [];
-    var rows = [null, null, null, null, null], line = 0, i = 0, k, v;
-    var laneLine = [0, 0, 0, 0, 0], bars = 0;
+    var rows = [null, null, null, null, null], laneLine = [0, 0, 0, 0, 0], bars = 0;
+    var altList = [], curAlt = null, seenOrder = false, orderLine = 0, rawOrder = [];
+    var line = 0, i = 0, k, v, hErr;
     while (i < len) {
       var e = i;
       while (e < len && p[e] !== 10) e++;
@@ -918,43 +1239,58 @@
       if (nt === 0) continue;
       if (!head) {
         if (!word(tk[0], 'tune')) return failAt(line, "the first line must start with 'tune <name>'");
-        if (nt < 2 || tk[1].b - tk[1].a > 24 || !(p[tk[1].a] >= 97 && p[tk[1].a] <= 122)) return failAt(line, BAD_NAME);
-        for (k = tk[1].a; k < tk[1].b; k++) {
-          var c = p[k];
-          if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95)) return failAt(line, BAD_NAME);
-        }
-        tune.name = String.fromCharCode.apply(null, p.slice(tk[1].a, tk[1].b));
+        if (nt < 2 || !isLowerWord(tk[1], 24)) return failAt(line, BAD_NAME);
+        tune.name = strOf(tk[1]);
         tune.id = tune.name;
-        for (k = 2; k < nt;) {
-          if (k + 1 >= nt) return failAt(line, 'a header word needs a value');
-          if (word(tk[k], 'tps')) {
-            v = num(tk[k + 1]);
-            if (v < 2 || v > 30) return failAt(line, 'tps must be 2..30 (ticks per step; 10 = 90 bpm)');
-            tune.tps = v; k += 2;
-          } else if (word(tk[k], 'key')) {
-            v = pick(tk[k + 1], KEYS, 12);
-            if (v < 0) return failAt(line, 'key must be C C# D D# E F F# G G# A A# B (or 0..11)');
-            tune.key = v; k += 2;
-          } else if (word(tk[k], 'mode')) {
-            v = pick(tk[k + 1], MODE_WORDS, 8);
-            if (v < 0) return failAt(line, 'mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)');
-            tune.mode = v; k += 2;
-          } else if (word(tk[k], 'lead')) {
-            v = pick(tk[k + 1], WAVES, 4);
-            var vol = k + 2 < nt ? num(tk[k + 2]) : -1;
-            if (v < 0 || vol < 1 || vol > 15) return failAt(line, 'lead needs a wave (square pulse triangle saw) and a volume 1..15');
-            tune.lw = v; tune.lv = vol; k += 3;
-          } else return failAt(line, 'unknown header word (use ' + HDR_WORDS.join(', ') + ')');
-        }
+        if ((hErr = parseHeadOpts(tk, 2, 'header', tune, line))) return hErr;
         head = true;
         continue;
       }
+      if (word(tk[0], 'section')) {
+        if (nt < 2 || !isLowerWord(tk[1], 16)) return failAt(line, 'section name must be a lowercase letter then up to 15 letters, digits or _');
+        if (word(tk[1], 'main')) return failAt(line, "section name 'main' is reserved");
+        var sname = strOf(tk[1]);
+        for (k = 0; k < altList.length; k++) if (altList[k].sec.name === sname) return failAt(line, 'section ' + sname + ' is given twice');
+        if (altList.length >= 4) return failAt(line, 'too many sections (max 4)');
+        var scObj = { name: sname, tps: tune.tps, key: tune.key, mode: tune.mode, lw: tune.lw, lv: tune.lv,
+          lead: '', bass: '', arp: '', drums: '', chords: '' };
+        if ((hErr = parseHeadOpts(tk, 2, 'section', scObj, line))) return hErr;
+        curAlt = { sec: scObj, seen: [false, false, false, false, false], seenVary: [false, false, false, false],
+          vary: [], rows: [null, null, null, null, null], laneLine: [0, 0, 0, 0, 0], bars: 1 };
+        altList.push(curAlt);
+        continue;
+      }
+      if (word(tk[0], 'order')) {
+        if (seenOrder) return failAt(line, 'order is given twice');
+        if (nt < 2) return failAt(line, 'order needs at least one section name');
+        seenOrder = true; orderLine = line;
+        for (k = 1; k < nt; k++) {
+          if (rawOrder.length >= 16) return failAt(line, 'order has too many entries');
+          var et = tk[k], colon = -1;
+          for (var qi = et.a; qi < et.b; qi++) if (p[qi] === 58) { colon = qi; break; }
+          var nmTok = { a: et.a, b: colon >= 0 ? colon : et.b };
+          if (!isLowerWord(nmTok, 16)) return failAt(line, 'order: invalid section name');
+          var ob = 0;
+          if (colon >= 0) {
+            ob = num({ a: colon + 1, b: et.b });
+            if (ob < 1 || ob > 64) return failAt(line, 'order bars must be 1..64');
+          }
+          rawOrder.push({ sec: strOf(nmTok), bars: ob });
+        }
+        continue;
+      }
+      var tSeen = curAlt ? curAlt.seen : seen;
+      var tSeenVary = curAlt ? curAlt.seenVary : seenVary;
+      var tVary = curAlt ? curAlt.vary : varyList;
+      var tRows = curAlt ? curAlt.rows : rows;
+      var tLines = curAlt ? curAlt.laneLine : laneLine;
+
       if (word(tk[0], 'vary')) {
         if (nt < 2) return failAt(line, 'vary lane must be lead, bass, arp or drums');
         var vl = -1;
         for (k = 0; k < 4; k++) if (word(tk[1], LANES[k])) vl = k;
         if (vl < 0) return failAt(line, 'vary lane must be lead, bass, arp or drums');
-        if (seenVary[vl]) return failAt(line, 'vary ' + LANES[vl] + ' is given twice');
+        if (tSeenVary[vl]) return failAt(line, 'vary ' + LANES[vl] + ' is given twice');
         var vr = { lane: vl, every: 0, forBars: 0, mode: 0, seed: 0, hasSeed: false };
         var hasEvery = false;
         for (k = 2; k < nt;) {
@@ -979,51 +1315,65 @@
         }
         if (!hasEvery) return failAt(line, "vary needs 'every <1..64>'");
         if (!vr.hasSeed) vr.seed = varyFnvName(tune.name);
-        seenVary[vl] = true;
-        varyList.push(vr);
+        tSeenVary[vl] = true;
+        tVary.push(vr);
         continue;
       }
       var lane = -1;
       for (k = 0; k < 5; k++) if (word(tk[0], LANES[k])) lane = k;
       if (lane < 0) return failAt(line, 'a line must start with lead, bass, arp, drums or chords');
-      if (seen[lane]) return failAt(line, LANES[lane] + ' is given twice');
+      if (tSeen[lane]) return failAt(line, LANES[lane] + ' is given twice');
       if (nt !== 2) return failAt(line, LANES[lane] + ' needs one row with no spaces');
-      seen[lane] = true; laneLine[lane] = line;
+      tSeen[lane] = true; tLines[lane] = line;
       var r = tk[1], rn = r.b - r.a;
       if (lane === 4) {
         if (rn < 1 || rn > 8) return failAt(line, 'chords needs 1 to 8 digits, one per bar');
         for (k = 0; k < rn; k++) {
           if (p[r.a + k] < 48 || p[r.a + k] > 54) return failAt(line, 'chords: bar ' + (k + 1) + ': ' + echoByte(p[r.a + k]) + ' is not a chord (use 0-6)');
         }
-        bars = rn;
-        rows[4] = p.slice(r.a, r.b);
+        if (curAlt) curAlt.bars = rn; else bars = rn;
+        tRows[4] = p.slice(r.a, r.b);
         continue;
       }
       if (rn > 135) return failAt(line, LANES[lane] + ': the row is longer than 8 bars');
-      rows[lane] = p.slice(r.a, r.b);
+      tRows[lane] = p.slice(r.a, r.b);
     }
     if (!head) return rej('empty tune');
     if (!seen[4]) return rej('chords is missing (one digit 0-6 per bar)');
-    var need = bars * 17 - 1;
-    for (var ln = 0; ln < 4; ln++) {
-      if (!seen[ln]) continue;
-      var row = rows[ln], where = laneLine[ln];
-      if (row.length !== need) {
-        return rej(LANES[ln] + ': the row has ' + row.length + ' characters, need ' + need + ' for ' + bars + (bars === 1 ? ' bar' : ' bars'), where);
-      }
-      for (k = 0; k < row.length; k++) {
-        var ch = row[k];
-        if (k % 17 === 16) {
-          if (ch !== 124) return rej(LANES[ln] + ', bar ' + (idiv(k, 17) + 1) + ": expected '|' between bars", where);
-          continue;
-        }
-        if (ch >= 32 && ch < 127 && LANE_SETS[ln].indexOf(String.fromCharCode(ch)) >= 0) continue;
-        return rej(LANES[ln] + ', bar ' + (idiv(k, 17) + 1) + ' step ' + (k % 17 + 1) + ': ' + echoByte(ch) + ' ' + ROW_HELP[ln], where);
-      }
-    }
+    if ((hErr = validateSecRows('', bars, rows, seen, laneLine))) return hErr;
     for (k = 0; k < 4; k++) if (seen[k]) tune[LANES[k]] = String.fromCharCode.apply(null, rows[k]);
     tune.chords = String.fromCharCode.apply(null, rows[4]);
     if (varyList.length) tune.vary = varyList;
+    if (altList.length) {
+      var outSections = [];
+      for (var ai = 0; ai < altList.length; ai++) {
+        var ao = altList[ai], asc = ao.sec;
+        if (!ao.seen[4]) { ao.bars = bars; asc.chords = tune.chords; }
+        else asc.chords = String.fromCharCode.apply(null, ao.rows[4]);
+        if ((hErr = validateSecRows('section ' + asc.name + ' ', ao.bars, ao.rows, ao.seen, ao.laneLine))) return hErr;
+        for (k = 0; k < 4; k++) {
+          if (ao.seen[k]) asc[LANES[k]] = String.fromCharCode.apply(null, ao.rows[k]);
+          else if (ao.bars === bars && seen[k]) {
+            asc[LANES[k]] = tune[LANES[k]];
+            if (!ao.seenVary[k] && seenVary[k]) {
+              var baseVr = varyRuleFor(tune, k);
+              if (baseVr) ao.vary.push({ lane: k, every: baseVr.every, forBars: baseVr.forBars, mode: baseVr.mode, seed: baseVr.seed, hasSeed: baseVr.hasSeed });
+            }
+          }
+        }
+        if (ao.vary.length) asc.vary = ao.vary;
+        outSections.push(asc);
+      }
+      tune.sections = outSections;
+    }
+    if (seenOrder) {
+      var validMap = { main: true };
+      if (tune.sections) for (k = 0; k < tune.sections.length; k++) validMap[tune.sections[k].name] = true;
+      for (k = 0; k < rawOrder.length; k++) {
+        if (!validMap[rawOrder[k].sec]) return failAt(orderLine, "order: unknown section '" + rawOrder[k].sec + "'");
+      }
+      tune.order = rawOrder;
+    }
     return { tune: tune, error: null, errLine: 0 };
   }
 
@@ -1032,22 +1382,42 @@
     var errs = validate(tune);
     if (errs.length) throw new Error('invalid tune: ' + errs[0].msg);
   }
-  // printText(tune) -> the six text lines of 2.2 (the header with all four words, five padded lanes), each ending in LF
-  function printText(tune) {
-    checked(tune);
-    var out = 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
-      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + '\n' +
-      'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
-      'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n';
-    if (tune.vary && tune.vary.length) {
-      for (var i = 0; i < tune.vary.length; i++) {
-        var vr = tune.vary[i];
+  function printVaryLines(list) {
+    var out = '';
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var vr = list[i];
         out += 'vary ' + LANES[vr.lane] + ' every ' + vr.every;
         if (vr.forBars > 0) out += ' for ' + vr.forBars;
         if (vr.mode > 0) out += ' mode ' + VARY_MODES[vr.mode];
         if (vr.hasSeed) out += ' seed ' + vr.seed;
         out += '\n';
       }
+    }
+    return out;
+  }
+  // printText(tune) -> the tune text lines (plus any sections and order), each ending in LF
+  function printText(tune) {
+    checked(tune);
+    var out = 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
+      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + '\n' +
+      'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
+      'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n' +
+      printVaryLines(tune.vary);
+    if (tune.sections && tune.sections.length) {
+      for (var si = 0; si < tune.sections.length; si++) {
+        var sc = tune.sections[si];
+        out += 'section ' + sc.name + ' tps ' + sc.tps + ' key ' + KEYS[sc.key] + ' mode ' + MODES[sc.mode].word +
+          ' lead ' + WAVES[sc.lw] + ' ' + sc.lv + '\n';
+        if (sc.lead) out += 'lead   ' + sc.lead + '\n';
+        if (sc.bass) out += 'bass   ' + sc.bass + '\n';
+        if (sc.arp) out += 'arp    ' + sc.arp + '\n';
+        if (sc.drums) out += 'drums  ' + sc.drums.replace(/0/g, '.') + '\n';
+        out += 'chords ' + sc.chords + '\n' + printVaryLines(sc.vary);
+      }
+    }
+    if (tune.order && tune.order.length) {
+      out += 'order  ' + tune.order.map(function (e) { return e.bars > 0 ? (e.sec + ':' + e.bars) : e.sec; }).join(' ') + '\n';
     }
     return out;
   }
@@ -1190,7 +1560,10 @@
 
   // ---- insert planning (2.8) ---------------------------------------------------------------------------------
   var TUNE_CALL_RE = /^tune_[a-z][a-z0-9_]*$/;
-  var MUSIC_NATIVES = { music: 1, music_stop: 1, music_pause: 1, music_volume: 1, music_duck: 1, music_pos: 1 };
+  var MUSIC_NATIVES = {
+    music: 1, music_stop: 1, music_pause: 1, music_volume: 1, music_duck: 1, music_pos: 1,
+    music_lane: 1, music_tempo: 1, music_transpose: 1, music_vary: 1, music_section: 1, music_queue: 1, music_cue: 1
+  };
   function topDecls(src, sym) {
     var toks = sym.toks, byOff = {}, decls = [], i;
     for (i = 0; i < toks.length; i++) if (toks[i].k === 'id') byOff[toks[i].s] = i;
@@ -1652,6 +2025,169 @@
     return t;
   }
 
+  // ---- transposition, mode remapping, generator re-targeting & multi-section helpers ----
+  function transposeTune(tune, semitones) {
+    var t = clone(tune), st = Math.trunc(semitones || 0);
+    t.key = ((t.key + st) % 12 + 12) % 12;
+    if (t.sections) {
+      for (var i = 0; i < t.sections.length; i++) t.sections[i].key = ((t.sections[i].key + st) % 12 + 12) % 12;
+    }
+    return t;
+  }
+  function snapLeadRowToMode(row, mode, prefDir) {
+    if (!row) return row;
+    var out = '';
+    for (var i = 0; i < row.length; i++) {
+      var ch = row.charAt(i), d = varyLeadDeg(ch);
+      out += d >= 0 ? varyDegChar(varySnapScale(mode, d, prefDir)) : ch;
+    }
+    return out;
+  }
+  function remapMode(tune, newMode, opts) {
+    opts = opts || {};
+    var md = clamp(Math.trunc(newMode), 0, 7);
+    var pref = opts.preferDown ? -1 : 1, doSnap = opts.snap !== false;
+    var t = clone(tune);
+    if (!opts.section || opts.section === 'main' || opts.allSections) {
+      t.mode = md;
+      if (doSnap) t.lead = snapLeadRowToMode(t.lead, md, pref);
+    }
+    if (t.sections) {
+      for (var i = 0; i < t.sections.length; i++) {
+        var sc = t.sections[i];
+        if (opts.allSections || opts.section === sc.name) {
+          sc.mode = md;
+          if (doSnap) sc.lead = snapLeadRowToMode(sc.lead, md, pref);
+        }
+      }
+    }
+    return t;
+  }
+  function retargetTune(tune, p) {
+    p = p || {};
+    if (!canReroll(tune)) throw new RangeError('retarget needs a tune of 1, 2, 4 or 8 bars');
+    var t = clone(tune), bars = t.chords.length;
+    var lock = p.lock || { lead: true };
+    if (p.mood !== undefined) t.mood = MOODS[moodIndex(p.mood)].name;
+    var mood = moodIndex(t.mood);
+    if (p.seed !== undefined) t.seed = p.seed;
+    if (p.rolls && p.rolls.length === 5) t.rolls = p.rolls.slice();
+    if (p.tps !== undefined) t.tps = clamp(p.tps, 2, 30);
+    if (p.key !== undefined) t.key = clamp(p.key, 0, 11);
+    if (p.mode !== undefined) t.mode = clamp(p.mode, 0, 7);
+    if (p.lw !== undefined) t.lw = clamp(p.lw, 0, 3);
+    if (p.lv !== undefined) t.lv = clamp(p.lv, 1, 15);
+    if (p.vary !== undefined) {
+      if (p.vary && p.vary.length) t.vary = cloneVaryList(p.vary); else delete t.vary;
+    }
+    var chords;
+    if (!lock.chords) {
+      chords = buildChords(mood, t.mode, bars, t.rolls, t.seed);
+      t.chords = chords.join('');
+    } else {
+      chords = [];
+      for (var i = 0; i < bars; i++) chords.push(clamp(t.chords.charCodeAt(i) - 48, 0, 6));
+    }
+    if (!lock.lead) t.lead = buildLead(mood, t.mode, bars, chords, t.seed, t.rolls[0]);
+    if (!lock.bass) t.bass = buildBass(mood, bars, t.seed, t.rolls[1]);
+    if (!lock.arp) t.arp = buildArp(mood, bars, t.lead, p.arp === undefined ? /[234]/.test(t.arp) : !!p.arp);
+    if (!lock.drums) t.drums = buildDrums(mood, bars, t.seed, t.rolls[3], p.drums === undefined ? /[1-7]/.test(t.drums) : !!p.drums);
+    var savedArp = lock.arp ? t.arp : null, savedDrums = lock.drums ? t.drums : null;
+    if (p.fit !== false) t = fitVoices(t).tune;
+    if (savedArp !== null) t.arp = savedArp;
+    if (savedDrums !== null) t.drums = savedDrums;
+    return t;
+  }
+
+  function sectionNames(tune) {
+    var out = ['main'];
+    if (tune && tune.sections) for (var i = 0; i < tune.sections.length; i++) out.push(tune.sections[i].name);
+    return out;
+  }
+  function getSectionTune(tune, name) {
+    var t = clone(tune);
+    if (!name || name === 'main') { delete t.sections; delete t.order; return t; }
+    if (t.sections) {
+      for (var i = 0; i < t.sections.length; i++) {
+        if (t.sections[i].name === name) {
+          var s = t.sections[i];
+          var view = { name: t.name, id: t.id, gen: t.gen, mood: t.mood, seed: t.seed, rolls: t.rolls.slice(),
+            tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv,
+            lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
+          if (s.vary && s.vary.length) view.vary = cloneVaryList(s.vary);
+          return view;
+        }
+      }
+    }
+    delete t.sections; delete t.order;
+    return t;
+  }
+  function setSectionTune(tune, name, secTune) {
+    var t = clone(tune);
+    if (!name || name === 'main') {
+      t.tps = secTune.tps; t.key = secTune.key; t.mode = secTune.mode; t.lw = secTune.lw; t.lv = secTune.lv;
+      t.lead = secTune.lead; t.bass = secTune.bass; t.arp = secTune.arp; t.drums = secTune.drums; t.chords = secTune.chords;
+      if (secTune.vary && secTune.vary.length) t.vary = cloneVaryList(secTune.vary); else delete t.vary;
+      return t;
+    }
+    if (!t.sections) t.sections = [];
+    var idx = -1;
+    for (var i = 0; i < t.sections.length; i++) if (t.sections[i].name === name) { idx = i; break; }
+    if (idx < 0) return t;
+    var entry = { name: name, tps: secTune.tps, key: secTune.key, mode: secTune.mode, lw: secTune.lw, lv: secTune.lv,
+      lead: secTune.lead, bass: secTune.bass, arp: secTune.arp, drums: secTune.drums, chords: secTune.chords };
+    if (secTune.vary && secTune.vary.length) entry.vary = cloneVaryList(secTune.vary);
+    t.sections[idx] = entry;
+    return t;
+  }
+  function addSection(tune, name, opts) {
+    opts = opts || {};
+    var t = clone(tune);
+    if (!t.sections) t.sections = [];
+    if (t.sections.length >= 4) throw new RangeError('max 4 sections');
+    if (!SEC_NAME_RE.test(name) || name === 'main') throw new RangeError('invalid section name');
+    for (var i = 0; i < t.sections.length; i++) if (t.sections[i].name === name) throw new RangeError('duplicate section');
+    var src = (opts.from && opts.from !== 'main') ? getSectionTune(t, opts.from) : t;
+    var entry = { name: name, tps: opts.tps !== undefined ? opts.tps : src.tps, key: opts.key !== undefined ? opts.key : src.key,
+      mode: opts.mode !== undefined ? opts.mode : src.mode, lw: opts.lw !== undefined ? opts.lw : src.lw, lv: opts.lv !== undefined ? opts.lv : src.lv,
+      lead: src.lead, bass: src.bass, arp: src.arp, drums: src.drums, chords: src.chords };
+    if (src.vary && src.vary.length) entry.vary = cloneVaryList(src.vary);
+    t.sections.push(entry);
+    if (!t.order || !t.order.length) t.order = [{ sec: 'main', bars: t.chords.length }, { sec: name, bars: entry.chords.length }];
+    return t;
+  }
+  function removeSection(tune, name) {
+    var t = clone(tune);
+    if (!t.sections || !name || name === 'main') return t;
+    t.sections = t.sections.filter(function (s) { return s.name !== name; });
+    if (!t.sections.length) delete t.sections;
+    if (t.order) {
+      t.order = t.order.filter(function (e) { return e.sec !== name; });
+      if (!t.order.length) delete t.order;
+    }
+    return t;
+  }
+  function formatOrder(tune) {
+    if (!tune || !tune.order || !tune.order.length) return '';
+    return tune.order.map(function (e) { return e.bars > 0 ? (e.sec + ':' + e.bars) : e.sec; }).join(' ');
+  }
+  function parseOrderSpec(spec, tune) {
+    var s = String(spec || '').trim();
+    if (!s) return { order: null, error: '' };
+    var parts = s.split(/\s+/), valid = { main: true }, out = [];
+    if (tune && tune.sections) for (var i = 0; i < tune.sections.length; i++) valid[tune.sections[i].name] = true;
+    if (parts.length > 15) return { order: null, error: 'Order must have at most 15 entries' };
+    for (var k = 0; k < parts.length; k++) {
+      var m = /^([a-z][a-z0-9_]{0,15})(?::(\d{1,4}))?$/.exec(parts[k]);
+      if (!m) return { order: null, error: "Invalid order entry '" + parts[k] + "'" };
+      if (!valid[m[1]]) return { order: null, error: "Unknown section '" + m[1] + "'" };
+      var b = m[2] !== undefined ? +m[2] : 0;
+      if (m[2] !== undefined && (b < 1 || b > 64)) return { order: null, error: 'Order bars must be 1..64' };
+      out.push({ sec: m[1], bars: b });
+    }
+    return { order: out, error: '' };
+  }
+
   // ---- pure roll edits (4.4) ---------------------------------------------------------------------------------
   function replaceAt(row, idx, c) {
     while (row.length <= idx) row += '.';
@@ -1709,6 +2245,9 @@
   EP.Music = {
     GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, VARY_MODES: VARY_MODES, PRESETS: PRESETS,
     generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, fitVoices: fitVoices, validate: validate,
+    transposeTune: transposeTune, remapMode: remapMode, retargetTune: retargetTune,
+    sectionNames: sectionNames, getSectionTune: getSectionTune, setSectionTune: setSectionTune,
+    addSection: addSection, removeSection: removeSection, formatOrder: formatOrder, parseOrderSpec: parseOrderSpec,
     printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
     createPlayer: createPlayer, createVaryPlayer: createVaryPlayer, varyGen: varyGen, varyBar: varyBar,
     simulate: simulate, voices: voices, editCell: editCell, setChord: setChord, setRow: setRow,

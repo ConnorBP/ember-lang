@@ -160,6 +160,19 @@ fn draw_world() {
             pset(((i * 29 + 160) - (g % 160) + 160) % 160, GY + 1 + (i % 2), (g_tier >= 3 && i % 2 == 0) ? FROST : MIST);
         }
     }
+    if (g_slow > 0) {
+        let sc: i64 = (g_slow > 40 || (g_slow / 4) % 2 == 0) ? TIDE : FROST;
+        color(sc);
+        rect(0, 12, 160, 1);
+        rect(0, GY - 1, 160, 1);
+        rect(0, 12, 1, GY - 12);
+        rect(159, 12, 1, GY - 12);
+    }
+    if (g_pulse_fx > 0) {
+        let r_p: i64 = 8 + (18 - g_pulse_fx) * 8;
+        color(g_pulse_fx > 12 ? SPARK : (g_pulse_fx > 6 ? GLOW : AMBER));
+        circb(PX + 4, g_py / FP - 6, r_p);
+    }
 }
 
 // ------------------------------------------------------------ player
@@ -181,6 +194,21 @@ fn draw_player() {
     if (g_fx > 0) {
         color(g_fx > 3 ? GLOW : AMBER);
         circb(PX + 4, g_py / FP - flame_h() / 2, 3 + (6 - g_fx) * 2);
+        if (g_surge > 0) {
+            color(SPARK);
+            circb(PX + 4, g_py / FP - flame_h() / 2, 5 + (6 - g_fx) * 2);
+        }
+    }
+    if (g_shield > 0) {
+        color((frame() / 4) % 2 == 0 ? TIDE : FROST);
+        circb(PX + 4, g_py / FP - flame_h() / 2, 7);
+    }
+    if (g_magnet > 0) {
+        let ph: i64 = (frame() / 3) % 4;
+        let ox: i64 = (ph == 0) ? 7 : ((ph == 2) ? -7 : 0);
+        let oy: i64 = (ph == 1) ? -5 : ((ph == 3) ? 5 : 0);
+        pset(PX + 4 + ox, g_py / FP - flame_h() / 2 + oy, GLOW);
+        pset(PX + 4 - ox, g_py / FP - flame_h() / 2 - oy, AMBER);
     }
     if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }   // hit flicker
     let fr: i64 = (frame() / 6) % 2;
@@ -205,22 +233,29 @@ fn update_player() {
     if (g_ground) {
         if (jump_pressed()) {
             g_vy = -JUMP_V; g_ground = false; g_flared = false;
+            g_flares_left = g_surge > 0 ? 2 : 0;
             voice(0, 7); tone(330, 660, 90);
         }
     } else {
         if (jump_pressed() && !g_flared) {
-            g_vy = -FLARE_V; g_flared = true; g_fx = 6;
+            g_vy = -FLARE_V; g_fx = 6;
+            if (g_surge > 0 && g_flares_left > 1) {
+                g_flares_left -= 1;
+            } else {
+                g_flared = true;
+                g_flares_left = 0;
+            }
             burst(PX + 4, g_py / FP - 2, 8, GLOW, 256);
             voice(2, 9); tone(520, 1040, 110);
         }
         let mut grav: i64 = 56;
-        if (g_vy < 0 && jump_held()) { grav = 33; }        // floaty while held
+        if (g_vy < 0 && jump_held()) { grav = g_surge > 0 ? 26 : 33; } // floaty while held
         if (g_vy < -358 && !jump_held()) { g_vy = -358; }  // released early: short hop
         if (btn(DOWN)) { grav = 120; }                      // drop fast
         g_vy += grav;
         g_py += g_vy;
         if (g_py >= GY * FP) {
-            g_py = GY * FP; g_vy = 0; g_ground = true;
+            g_py = GY * FP; g_vy = 0; g_ground = true; g_flares_left = 0;
             voice(4, 4); tone(180, 120, 30);
             g_land = 5;
             burst(PX + 4, GY - 1, 3, FOG, 128);

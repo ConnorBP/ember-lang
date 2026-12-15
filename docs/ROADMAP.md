@@ -1330,12 +1330,11 @@ pipeline model, VST3 SDK vendoring.
 
 ---
 
-## Ember Pocket Dynamic Audio & Procedural Music (TODO)
+## Ember Pocket Dynamic Audio & Procedural Music — ✓ SHIPPED
 
-Extends the Ember Pocket sequencer (`console/core/console_music.inc`), shared tune
-language (`web/console/music_kit.js`), and Music panel (`web/console/ide_music.js`;
-design baseline in `docs/planning/plan_MUSIC_KIT.md`) beyond static loops and fixed
-`vary` cadences:
+Shipped in `console/core/console_music.inc` / `console_device.cpp`, `web/console/music_kit.js`,
+and `web/console/ide_music.js` (62 console natives total) with full C++/JS twin parity,
+extending the sequencer beyond static loops and fixed `vary` cadences:
 
 1. **Game-State-Driven Dynamic Audio Control**
    - Expose runtime natives so cart code can modulate music smoothly from gameplay state
@@ -1365,11 +1364,13 @@ design baseline in `docs/planning/plan_MUSIC_KIT.md`) beyond static loops and fi
 
 ---
 
-## Last Ember ("Ember Run") Rare Power-Ups (TODO)
+## Last Ember ("Ember Run") Rare Power-Ups — ✓ SHIPPED
 
-Extends `console/carts/last_ember/` (and parity tests `console/tests/last_ember_storm_test.cjs` /
-`console/tests/last_ember_bots/storm_model.cjs`) with rare, high-impact collectible
-power-ups that reward bold runs without breaking core endless-runner challenge:
+Shipped in `console/carts/last_ember/` (with Storm-Tier dynamic audio integration via
+`tune_storm` `section tempest`, `music_section`, `music_transpose`, and `music_tempo`),
+mirrored 1:1 in `console/tests/last_ember_bots/storm_model.cjs` / `last_ember_storm_test.cjs`
+with bit-identical `< 20,000` `golden.txt` parity, plus a **Chrono Hourglass** Slow-Motion
+relic shipped in `console/carts/cinder_run/`:
 
 1. **Slow Motion ("Time Ember")**
    - Rare collectible that temporarily slows world scroll speed and all active hazard

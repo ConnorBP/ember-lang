@@ -46,12 +46,48 @@ function createModel(kit) {
     m.P.quiet(Math.trunc(clamp(Math.trunc(ms), 0, 10000) * 3 / 50) + 1);
   };
   m.pos = function () { return m.on ? m.last : -1; };
+  m.lane = function (lane, vol) { if (m.P && m.P.laneVol) m.P.laneVol(lane, vol); };
+  m.tempo = function (tps) { if (m.P && m.P.tempo) m.P.tempo(tps); };
+  m.transpose = function (semi, mode) { if (m.P && m.P.transpose) m.P.transpose(semi, mode); };
+  m.vary = function (lane, ev, fb, ms) { if (m.P && m.P.setVary) m.P.setVary(lane, ev, fb, ms, m.T ? m.T.name : ''); };
+  m.section = function (name, q) { return (m.on && m.P && m.P.section) ? (m.P.section(m.T, name, q !== 0) ? 1 : 0) : 0; };
+  m.queue = function (text) {
+    if (!m.on) return m.music(text);
+    const r = kit.parseText(text);
+    if (r.error) return 0;
+    if (m.P && m.P.queue) m.P.queue(r.tune);
+    return 1;
+  };
+  m.cue = function (text, q) {
+    const r = kit.parseText(text);
+    if (r.error) return 0;
+    const had = m.on;
+    if (!m.on) {
+      m.P = kit.createVaryPlayer ? kit.createVaryPlayer() : kit.createPlayer();
+      m.P.volume(m.mv);
+      m.T = r.tune;
+      m.on = true;
+    }
+    m.paused = false;
+    if (m.P && m.P.cue) m.P.cue(r.tune, had, q !== 0);
+    return 1;
+  };
   m.tick = function (frame) {
     if (!m.on || m.paused) return [];
+    const wasCue = !!(m.P && m.P.dyn && m.P.dyn.cueActive);
     const ev = m.P.call(frame, m.T);
+    if (m.P.dyn && m.P.dyn.swappedTune) {
+      m.T = m.P.dyn.swappedTune;
+      m.P.dyn.swappedTune = null;
+    }
+    if (wasCue && m.P.dyn && !m.P.dyn.cueActive && !m.P.dyn.cueHadMain) {
+      m.stop();
+      return [];
+    }
     // a step was played on this call exactly when the twin's tick counter reads 1 (it is (k + 1) % tps after a call)
-    if (m.P.state.k === 1) {
-      const n = m.T.chords.length * 16, s = m.P.state.s;
+    if (m.P.state.k === 1 && !(m.P.dyn && m.P.dyn.cueActive)) {
+      const sv = (m.P.dyn && m.P.dyn.curSec > 0 && m.T.sections && m.T.sections[m.P.dyn.curSec - 1]) ? m.T.sections[m.P.dyn.curSec - 1] : m.T;
+      const n = sv.chords.length * 16, s = m.P.state.s;
       m.last = s === 0 ? n - 1 : s - 1;
     }
     return ev.map((e) => e.slice(0, 5));

@@ -63,16 +63,16 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     assert(threw, 'a distance that reaches before the start');
   });
 
-  for (const name of ['hello', 'last_ember', 'homefire']) {
+  for (const name of ['hello', 'launcher', 'last_ember', 'homefire']) {
     await test('round trip: ' + name + ' as z and as p', async () => {
       const p = proj({ 'main.ember': cart(name) }, name.toUpperCase());
       for (const d of [deflate, null]) {
         const e = await S.encode(p, d);
         eq(e.codec, d ? 'z' : 'p', 'codec');
         const r = S.decodeHash(e.fragment);
-        if (name === 'homefire') {
+        if (name === 'homefire' || (name === 'last_ember' && !d)) {
           assert(!r.ok && r.reason.indexOf('too long') >= 0, 'a link past the reader cap is refused with a reason');
-          assert(S.tier((BASE + e.fragment).length) === 'big', 'homefire is too big for a link');
+          assert(S.tier((BASE + e.fragment).length) === 'big', name + ' is too big for a link');
           continue;
         }
         assert(r.ok, 'decodes: ' + r.reason);

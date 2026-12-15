@@ -18,6 +18,43 @@ fn draw_hud() {
         rect(2 + i * 5, 11, 3, 4);
         if (i < g_heat) { pset(3 + i * 5, 10, GLOW); }
     }
+    if (g_shield > 0) {
+        color(TIDE); rect(19, 11, 3, 4);
+        color(FROST); pset(20, 10, FROST); pset(20, 12, SPARK);
+    }
+    let mut bar_y: i64 = 17;
+    if (g_slow > 0) {
+        let bw: i64 = (g_slow * 24) / SLOW_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(FROST); cursor(3, bar_y + 1); text("SL");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(TIDE); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+        bar_y += 7;
+    }
+    if (g_surge > 0) {
+        let bw: i64 = (g_surge * 24) / SURGE_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(BLAZE); cursor(3, bar_y + 1); text("FL");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(AMBER); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+        bar_y += 7;
+    }
+    if (g_magnet > 0) {
+        let bw: i64 = (g_magnet * 24) / MAGNET_DUR;
+        color(VOID); rect(2, bar_y, 44, 6);
+        color(GLOW); cursor(3, bar_y + 1); text("2X");
+        color(DUSK); rect(13, bar_y + 2, 26, 2);
+        color(GLOW); rect(13, bar_y + 2, bw > 0 ? bw : 1, 2);
+    }
+    if (g_mode == M_PLAY && g_pu_pop > 0) {
+        let py: i64 = 18 - (54 - g_pu_pop) / 8;
+        if (g_pu_pop_kind == PU_SLOW) { center_text("TIME EMBER!", py, FROST, VOID); }
+        else if (g_pu_pop_kind == PU_SHIELD) { center_text("ASH SHIELD!", py, TIDE, VOID); }
+        else if (g_pu_pop_kind == PU_SURGE) { center_text("FLARE SURGE!", py, BLAZE, VOID); }
+        else if (g_pu_pop_kind == PU_MAGNET) { center_text("2X MAGNET!", py, GLOW, VOID); }
+        else if (g_pu_pop_kind == PU_PULSE) { center_text("SOLAR PULSE!", py, SPARK, VOID); }
+        else if (g_pu_pop_kind == 6) { center_text("SHIELD SAVED!", py, FROST, VOID); }
+    }
     if (g_tier > 0) {
         let tc: i64 = g_tier == 1 ? FOG : (g_tier == 2 ? MIST : (g_tier == 3 ? TIDE : FROST));
         if (g_tier == 1) { center_text("GALE", 3, tc, VOID); }
@@ -57,34 +94,92 @@ fn reset_run() {
     g_speed = SPEED_START; g_dist = 0; g_next = 140 * FP; g_kindle_next = 600 * FP;
     g_score = 0; g_sacc = 0; g_newbest = false; g_shake = 0;
     g_tier = 0; g_banner = 0;
+    pu.kind = PU_NONE; pu.x = 0; pu.y = 0; pu.t = 0;
+    g_pu_next = 0; g_slow = 0; g_slow_acc = 0; g_slow_tps = 0;
+    g_storm_sec = 0; g_storm_tr = 0; g_shield = 0; g_surge = 0;
+    g_flares_left = 0; g_magnet = 0; g_pulse_fx = 0;
+    g_pu_pop = 0; g_pu_pop_kind = 0;
+}
+
+fn sync_storm_audio() {
+    if (g_mode != M_PLAY || g_tier <= 0) { return; }
+    let want_sec: i64 = (g_tier >= 3) ? 1 : 0;
+    if (want_sec != g_storm_sec) {
+        g_storm_sec = want_sec;
+        if (want_sec == 1) { music_section("tempest", 1); }
+        else { music_section("main", 1); }
+    }
+    let want_tr: i64 = (g_tier == 2) ? 1 : ((g_tier >= 4) ? 2 : 0);
+    if (want_tr != g_storm_tr) {
+        g_storm_tr = want_tr;
+        music_transpose(want_tr, -1);
+    }
+    let base_tps: i64 = (g_storm_sec == 1) ? 5 : 6;
+    let want_tps: i64 = (g_slow > 0) ? ((base_tps * 16) / slow_scale(g_slow)) : 0;
+    if (want_tps != g_slow_tps) {
+        g_slow_tps = want_tps;
+        music_tempo(want_tps);
+    }
 }
 
 fn update_play() {
-    g_dist += g_speed;
-    g_hills += g_speed / 4;
+    let spd0: i64 = eff_speed();
+    g_dist += spd0;
+    g_hills += spd0 / 4;
     let tier: i64 = storm_tier();
-    if (tier != g_tier) { g_tier = tier; if (tier > 0) { storm_rises(); music_scene(); } }
+    if (tier != g_tier) {
+        g_tier = tier;
+        if (tier > 0) {
+            storm_rises();
+            if (g_pu_next <= 0) { g_pu_next = PU_GAP_BASE * FP; }
+            music_scene();
+        }
+    }
     if (g_banner > 0) { g_banner -= 1; }
     let cap: i64 = speed_cap();
     if (g_t % RAMP_EVERY == 0 && g_speed < cap) { g_speed += 1; }
     if (g_speed > cap) { g_speed = cap; }     // lowering the cap takes effect at once
     if (g_pop > 0) { g_pop -= 1; }
-    g_sacc += g_speed;
+    let sc: i64 = slow_scale(g_slow);
+    let spd: i64 = (g_speed * sc) / 16;
+    let mut haz_step: bool = true;
+    if (sc < 16) {
+        g_slow_acc += sc;
+        if (g_slow_acc >= 16) { g_slow_acc -= 16; haz_step = true; }
+        else { haz_step = false; }
+    } else {
+        g_slow_acc = 0;
+    }
+    g_sacc += spd;
     while (g_sacc >= 4 * FP) {
         g_sacc -= 4 * FP;
         let before: i64 = g_score / 500;
-        g_score += g_heat;
+        g_score += g_heat * (g_magnet > 0 ? 2 : 1);
         if (g_score / 500 != before) { voice(1, 6); tone(1568, 1568, 40); }
     }
-    g_next -= g_speed;
+    g_next -= spd;
     if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }
-    g_kindle_next -= g_speed;
+    g_kindle_next -= spd;
     if (g_kindle_next <= 0) {
         add_haz(K_KINDLE, 164, 80 + rnd(22), 5);
         g_kindle_next = kindle_gap();
     }
+    if (g_tier > 0 && pu.kind == PU_NONE) {
+        g_pu_next -= spd;
+        if (g_pu_next <= 0) {
+            spawn_powerup();
+            g_pu_next = pu_gap();
+        }
+    }
     update_player();
-    update_hazards();
+    update_hazards(spd, haz_step);
+    if (g_slow > 0) { g_slow -= 1; }
+    if (g_surge > 0) { g_surge -= 1; }
+    if (g_magnet > 0) { g_magnet -= 1; }
+    if (g_pulse_fx > 0) { g_pulse_fx -= 1; }
+    if (g_pu_pop > 0) { g_pu_pop -= 1; }
+    if (g_tier > 0 || pu.kind != PU_NONE) { update_powerup(spd); }
+    if (g_tier > 0) { sync_storm_audio(); }
 }
 
 // @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
@@ -132,6 +227,10 @@ vary lead every 4 for 2 mode motif seed 3307
 vary bass every 4 for 2 mode drift seed 3313
 vary arp every 4 for 2 mode drift seed 3319
 vary drums every 5 for 1 mode fill seed 3329
+section tempest tps 5 key E mode phrygian lead saw 6
+lead   7.9.b..9c.b.9.7.|8.a.c..aa.8.5.4.|9.b.a..8b.9.7.4.|8.a.c..a8.5.4.2.
+arp    4...............|4...............|3...............|3...............
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.1.2.6.1.2.624.
     """);
 }
 // @tune storm end
@@ -140,7 +239,13 @@ vary drums every 5 for 1 mode fill seed 3329
 fn music_scene() {
     if (g_mode == M_TITLE) { tune_title(); }
     else if (g_mode == M_PLAY) {
-        if (g_tier > 0) { tune_storm(); } else { tune_play(); }
+        if (g_tier > 0) {
+            tune_storm();
+            g_storm_sec = 0; g_storm_tr = 0; g_slow_tps = 0;
+            sync_storm_audio();
+        } else {
+            tune_play();
+        }
     }
     else { music_stop(); }
 }
@@ -227,6 +332,7 @@ fn tick() {
     draw_world();
     if (g_mode == M_PLAY && g_banner > 0 && (g_banner > 40 || (g_banner / 5) % 2 == 0)) { draw_banner(); }   // under the hazards
     draw_hazards();
+    draw_powerup();
     if (g_mode == M_PLAY) { draw_player(); } else { spr(S_COAL, PX, GY - 6, 0); }
     draw_parts();
     if (g_mode == M_PLAY && g_pop > 0) {

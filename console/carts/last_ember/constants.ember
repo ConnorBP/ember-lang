@@ -44,6 +44,24 @@ const S_HAIL: i64 = 13;
 const S_WISP: i64 = 14;
 const S_ICICLE: i64 = 15;
 const S_WAVE: i64 = 16;
+const S_PU_SLOW: i64 = 17;
+const S_PU_SHIELD: i64 = 18;
+const S_PU_SURGE: i64 = 19;
+const S_PU_MAGNET: i64 = 20;
+const S_PU_PULSE: i64 = 21;
+
+// storm power-ups (appear only in storm tiers >= 20,000 points)
+const PU_NONE: i64 = 0;
+const PU_SLOW: i64 = 1;       // Time Ember: temporary slow motion
+const PU_SHIELD: i64 = 2;     // Ash Shield: absorbs 1 hazard hit
+const PU_SURGE: i64 = 3;      // Flare Surge: 2 mid-air flares + extended hang
+const PU_MAGNET: i64 = 4;     // Kindling Magnet: pulls kindling + 2X score
+const PU_PULSE: i64 = 5;      // Solar Pulse: clears active hazards + bonus
+const SLOW_DUR: i64 = 320;
+const SURGE_DUR: i64 = 360;
+const MAGNET_DUR: i64 = 420;
+const PU_GAP_BASE: i64 = 2400;
+const PU_GAP_RND: i64 = 1400;
 
 // ---- tuning: change these while the game runs ----
 const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
@@ -91,6 +109,7 @@ const M_OVER: i64 = 2;
 
 struct Haz { kind: i64; x: i64; y: i64; vy: i64; w: i64; t: i64; }
 struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+struct Powerup { kind: i64; x: i64; y: i64; t: i64; }
 
 global g_mode: i64 = 0;
 global g_t: i64 = 0;          // frames in the current mode
@@ -126,10 +145,26 @@ global g_bolt_next: i64 = 700;
 global g_tier: i64 = 0;       // storm tier 0..4
 global g_banner: i64 = 0;     // tier name frames left
 
+// rare storm power-ups & dynamic storm audio state (all 0 while g_tier == 0)
+global pu: Powerup = Powerup { kind: 0, x: 0, y: 0, t: 0 };
+global g_pu_next: i64 = 0;
+global g_slow: i64 = 0;
+global g_slow_acc: i64 = 0;
+global g_slow_tps: i64 = 0;
+global g_storm_sec: i64 = 0;
+global g_storm_tr: i64 = 0;
+global g_shield: i64 = 0;
+global g_surge: i64 = 0;
+global g_flares_left: i64 = 0;
+global g_magnet: i64 = 0;
+global g_pulse_fx: i64 = 0;
+global g_pu_pop: i64 = 0;
+global g_pu_pop_kind: i64 = 0;
+
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
-// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8
-const SEQ: i64[14] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1];
+// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8, POWERUP at 14
+const SEQ: i64[19] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1, 659, 880, 1175, 1760, -1];
 
 global hz: Haz[8] = [
     Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },

@@ -63,6 +63,7 @@ const SAV_TOTAL_GEMS: i64 = 2;
 const S_HUD_GEM: i64 = 0;
 const S_HUD_SHIELD: i64 = 1;
 const S_HUD_MAGNET: i64 = 2;
+const S_HUD_SLOW: i64 = 3;
 
 // ---- fixed-point & 3D perspective constants ----
 const FP: i64 = 256;
@@ -87,6 +88,8 @@ const PK_NONE: i64 = 0;
 const PK_GEM: i64 = 1;        // 3D ember-gem / coin
 const PK_SHIELD: i64 = 2;     // Aegis shield relic
 const PK_MAGNET: i64 = 3;     // Vortex gem-magnet relic
+const PK_SLOW: i64 = 4;       // Chrono Hourglass slow-motion relic
+const SLOW_DUR: i64 = 300;    // 5s duration at 60fps
 
 // ---- turn junction kinds ----
 const TURN_NONE: i64 = 0;
@@ -185,6 +188,8 @@ global g_turns_taken: i64 = 0;
 // ---- relics & chasing sentinel ----
 global g_shield: bool = false;
 global g_magnet_t: i64 = 0;
+global g_slow_t: i64 = 0;
+global g_slow_tps: i64 = 0;
 global g_threat: i64 = 0;      // 0..100 chasing sentinel proximity
 global g_threat_flash: i64 = 0;
 
@@ -426,6 +431,20 @@ vary bass every 8 for 2 mode fill seed 7349
 }
 // @tune vault end
 
+fn sync_slow_audio() {
+    let base: i64 = (g_music_tier == 1) ? 6 : ((g_music_tier == 2) ? 5 : 0);
+    if (g_mode == M_PLAY && g_slow_t > 0 && base > 0) {
+        let want: i64 = (base * 16) / slow_scale_cr(g_slow_t);
+        if (want != g_slow_tps) {
+            g_slow_tps = want;
+            music_tempo(want);
+        }
+    } else if (g_slow_tps != 0) {
+        g_slow_tps = 0;
+        music_tempo(0);
+    }
+}
+
 fn sync_music() {
     let mut want: i64 = 0;
     if (g_mode == M_TITLE || g_mode == M_OVER) {
@@ -435,8 +454,12 @@ fn sync_music() {
     } else {
         want = 1;
     }
-    if (want == g_music_tier) { return; }
+    if (want == g_music_tier) {
+        sync_slow_audio();
+        return;
+    }
     g_music_tier = want;
+    g_slow_tps = 0;
     if (want == 0) {
         tune_title();
     } else if (want == 1) {
@@ -444,6 +467,7 @@ fn sync_music() {
     } else {
         tune_vault();
     }
+    sync_slow_audio();
 }
 // --- end import: audio.ember ---
 // --- begin import: world.ember ---
@@ -575,6 +599,13 @@ fn spawn_turn_junction(z_world: i64) {
     spawn_lane_gems(0, z_world - 56, 3, 14);
 }
 
+fn pick_relic() -> i64 {
+    let r: i64 = rnd(5);
+    if (r == 0) { return PK_SLOW; }
+    if (r <= 2) { return PK_SHIELD; }
+    return PK_MAGNET;
+}
+
 // Spawn a fair, readable obstacle wave at z_world (usually ~225).
 fn spawn_wave(z_world: i64) {
     g_wave_cnt += 1;
@@ -605,7 +636,7 @@ fn spawn_wave(z_world: i64) {
             let mask: i64 = 7 - (1 << (free_l + 1));
             add_obs(OBS_LOW, z_world, 10, mask);
             if (drop_relic) {
-                add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, free_l, 5, z_world);
+                add_pk(pick_relic(), free_l, 5, z_world);
             } else {
                 spawn_lane_gems(free_l, z_world - 16, 4, 11);
             }
@@ -624,7 +655,7 @@ fn spawn_wave(z_world: i64) {
         }
         add_obs(OBS_PILLAR, z_world, 14, mask);
         if (drop_relic) {
-            add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, open_lane, 5, z_world + 4);
+            add_pk(pick_relic(), open_lane, 5, z_world + 4);
         } else if (rnd(2) == 0) {
             spawn_lane_gems(open_lane, z_world - 20, 4, 12);
         } else {
@@ -639,7 +670,7 @@ fn spawn_wave(z_world: i64) {
         add_obs(OBS_SNAG, z_world, 10, 1 << (snag_lane + 1));
         add_obs(OBS_PILLAR, z_world + 6, 14, 1 << (pil_lane + 1));
         if (drop_relic) {
-            add_pk((rnd(2) == 0) ? PK_SHIELD : PK_MAGNET, safe_lane, 5, z_world);
+            add_pk(pick_relic(), safe_lane, 5, z_world);
         } else {
             spawn_lane_gems(safe_lane, z_world - 14, 3, 12);
         }
@@ -647,7 +678,7 @@ fn spawn_wave(z_world: i64) {
 }
 
 fn update_world() {
-    let dz: i64 = g_speed;
+    let dz: i64 = (g_speed * slow_scale_cr(g_slow_t)) / 16;
     g_scroll += dz;
 
     // Advance obstacles and cull behind camera.
@@ -769,9 +800,17 @@ fn target_speed() -> i64 {
     return 490 + ramp + boost;
 }
 
+fn slow_scale_cr(t: i64) -> i64 {
+    if (t <= 0) { return 16; }
+    if (t > 60) { return 9; }
+    return 16 - (t * 7) / 60;
+}
+
 fn trigger_game_over(why: i64) {
     if (g_mode == M_OVER) { return; }
     g_mode = M_OVER;
+    g_slow_t = 0;
+    g_slow_tps = 0;
     g_over_why = why;
     g_t = 0;
     g_shake = 12;
@@ -952,6 +991,8 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
     if (g_invuln_t > 0)  { g_invuln_t -= 1; }
     if (g_boost_t > 0)   { g_boost_t -= 1; }
     if (g_magnet_t > 0)  { g_magnet_t -= 1; }
+    if (g_slow_t > 0)    { g_slow_t -= 1; }
+    if (g_mode == M_PLAY) { sync_slow_audio(); }
     if (g_turn_bank > 0) { g_turn_bank -= 1; }
     if (g_flash_t > 0)   { g_flash_t -= 1; }
     if (g_pop_t > 0)     { g_pop_t -= 1; }
@@ -1116,6 +1157,13 @@ fn check_collisions() {
                 sfx_relic();
                 show_popup(3, 0);
                 burst_parts(80 + g_px / (FP * 2), 104, 10, TIDE, GLOW);
+            } else if (k == PK_SLOW) {
+                g_slow_t = SLOW_DUR;
+                g_score += 125;
+                sfx_relic();
+                show_popup(7, 0);
+                burst_parts(80 + g_px / (FP * 2), 104, 12, FROST, TIDE);
+                sync_slow_audio();
             }
         }
     }
@@ -1623,6 +1671,15 @@ fn draw_pickup(idx: i64) {
         color(VOID);  rect(sx - pr / 2, sy - pr, pr, pr);
         color(GLOW);  rect(sx - pr, sy - pr, pr / 2 + 1, 2);
         color(FLAME); rect(sx + pr / 2, sy - pr, pr / 2 + 1, 2);
+    } else if (k == PK_SLOW) {
+        let pr: i64 = clamp_i64(r + 1, 2, 7);
+        color(VOID);  rect(sx - pr - 1, sy - pr - 1, pr * 2 + 2, pr * 2 + 2);
+        color(TIDE);  rect(sx - pr, sy - pr, pr * 2, 2);
+        color(TIDE);  rect(sx - pr, sy + pr - 2, pr * 2, 2);
+        color(FROST); rectb(sx - pr, sy - pr, pr * 2, pr * 2);
+        color(GLOW);  rect(sx - 1, sy - pr + 2, 2, pr - 1);
+        color(AMBER); rect(sx - pr + 2, sy + 1, pr * 2 - 4, pr - 2);
+        if ((g_t / 4) % 2 == 0) { pset(sx - pr + 1, sy - pr + 1, SPARK); }
     }
 }
 
@@ -1744,6 +1801,12 @@ fn draw_runner() {
         color(GLOW); rect(sx + ox - 1, sy - 12 + oy, 2, 2);
         color(TIDE); rect(sx - ox - 1, sy - 12 - oy, 2, 2);
     }
+    if (g_slow_t > 0) {
+        let ang2: i64 = g_t * 3;
+        let tx: i64 = (sin32(ang2) * 10) / 100;
+        pset(sx + tx - 1, sy - 10, FROST);
+        pset(sx - tx + 1, sy - 15, TIDE);
+    }
 }
 
 // ---- chasing Volcanic Sentinel / rolling magma beast looming behind runner ----
@@ -1825,6 +1888,16 @@ fn load_sprites() {
         ab.ba
         .ccc.
     """, S_HUD_MAGNET);
+
+    // S_HUD_SLOW: 5x6 Chrono Hourglass slow-motion emblem
+    sprite(r"""
+        77777
+        .f7f.
+        ..c..
+        .fcf.
+        7ccc7
+        77777
+    """, S_HUD_SLOW);
 }
 
 fn digits(v: i64) -> i64 {
@@ -1900,7 +1973,7 @@ fn draw_hud() {
         color(TIDE);  rectb(bx, 14, 34, 8);
         spr(S_HUD_SHIELD, bx + 2, 15, 0);
         color(FROST); cursor(bx + 8, 16); text("SHIELD");
-        bx += 37;
+        bx += 36;
     }
     if (g_magnet_t > 0) {
         let bar_w: i64 = clamp_i64((g_magnet_t * 24) / 480, 1, 24);
@@ -1908,7 +1981,14 @@ fn draw_hud() {
         color(TIDE);  rect(bx + 8, 20, bar_w, 1);
         spr(S_HUD_MAGNET, bx + 2, 15, 0);
         color(GLOW);  cursor(bx + 8, 15); text("MAGNET");
-        bx += 37;
+        bx += 36;
+    }
+    if (g_slow_t > 0) {
+        let bar_w: i64 = clamp_i64((g_slow_t * 24) / SLOW_DUR, 1, 24);
+        color(VOID);  rect(bx, 14, 34, 9);
+        color(TIDE);  rect(bx + 8, 21, bar_w, 1);
+        spr(S_HUD_SLOW, bx + 2, 15, 0);
+        color(FROST); cursor(bx + 8, 15); text("SLOW");
     }
 
     // Combo multiplier badge on top right when chaining gems!
@@ -1959,12 +2039,17 @@ fn draw_hud() {
             center_text("SHIELD SAVED!", py, TIDE, VOID);
         } else if (g_pop_kind == 5) {
             center_text("STUMBLE! SENTINEL NEAR!", py, BLAZE, VOID);
+        } else if (g_pop_kind == 7) {
+            center_text("TIME RELIC!", py, FROST, VOID);
         }
     }
 
-    // Brief subtle hit/turn flash frame border.
+    // Brief subtle hit/turn flash frame border, or frost time-dilation rim.
     if (g_flash_t > 0) {
         color(g_flash_col);
+        rectb(0, 12, 160, 132);
+    } else if (g_slow_t > 0) {
+        color((g_slow_t > 45 || (g_slow_t / 4) % 2 == 0) ? TIDE : FROST);
         rectb(0, 12, 160, 132);
     }
 
@@ -2094,6 +2179,8 @@ fn reset_run() {
 
     g_shield = false;
     g_magnet_t = 0;
+    g_slow_t = 0;
+    g_slow_tps = 0;
     g_threat = 0;
     g_threat_flash = 0;
 

@@ -158,6 +158,20 @@ vary bass every 8 for 2 mode fill seed 7349
 }
 // @tune vault end
 
+fn sync_slow_audio() {
+    let base: i64 = (g_music_tier == 1) ? 6 : ((g_music_tier == 2) ? 5 : 0);
+    if (g_mode == M_PLAY && g_slow_t > 0 && base > 0) {
+        let want: i64 = (base * 16) / slow_scale_cr(g_slow_t);
+        if (want != g_slow_tps) {
+            g_slow_tps = want;
+            music_tempo(want);
+        }
+    } else if (g_slow_tps != 0) {
+        g_slow_tps = 0;
+        music_tempo(0);
+    }
+}
+
 fn sync_music() {
     let mut want: i64 = 0;
     if (g_mode == M_TITLE || g_mode == M_OVER) {
@@ -167,8 +181,12 @@ fn sync_music() {
     } else {
         want = 1;
     }
-    if (want == g_music_tier) { return; }
+    if (want == g_music_tier) {
+        sync_slow_audio();
+        return;
+    }
     g_music_tier = want;
+    g_slow_tps = 0;
     if (want == 0) {
         tune_title();
     } else if (want == 1) {
@@ -176,4 +194,5 @@ fn sync_music() {
     } else {
         tune_vault();
     }
+    sync_slow_audio();
 }

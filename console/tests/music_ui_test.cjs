@@ -1011,6 +1011,54 @@ section('palette_and_theme', () => {
     return '(cart switch, Open click, tps 30, rejected blocks, names, sound note, right click, cursor scroll, undo, glyphs)';
   });
 
+  section('dynamic_transpose_retarget_sections', () => {
+    const P = page();
+    P.mount().show();
+    const k0 = +sel(P, 'Key').value;
+    click(P, btn(P, 'Key +1'));
+    eq(+sel(P, 'Key').value, (k0 + 1) % 12, 'Key +1 transposes up 1 semitone');
+    click(P, btn(P, 'Key -1'));
+    eq(+sel(P, 'Key').value, k0, 'Key -1 restores original key');
+
+    // Lock Lead + Retarget with new Mood keeps custom lead melody intact
+    const custom4 = ['7...9...a...c...', '5...7...9...a...', '4...5...7...9...', '2...4...5...7...'].join('|');
+    const lockLead = P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Lock Lead');
+    assert(lockLead, 'Lock Lead checkbox exists');
+    lockLead.checked = true;
+    P.dom.fire(lockLead, 'change', {});
+    lane(P, 0).value = custom4;
+    P.dom.fire(lane(P, 0), 'input', {});
+    setSel(P, 'Mood', 'tense');
+    eq(lane(P, 0).value, custom4, 'Mood change preserves locked lead melody');
+    click(P, btn(P, 'Retarget'));
+    eq(lane(P, 0).value, custom4, 'Retarget preserves locked lead melody');
+    lockLead.checked = false;
+    P.dom.fire(lockLead, 'change', {});
+    click(P, btn(P, 'Retarget'));
+    eq(lane(P, 0).value, custom4, 'Retarget with no locks checked still defaults to locking lead');
+
+    // Snap scale fits lead degrees into selected mode
+    lane(P, 0).value = ['0.1.3.5.7.9.b.d.', '0...............', '0...............', '0...............'].join('|');
+    P.dom.fire(lane(P, 0), 'input', {});
+    setSel(P, 'Mode', 7);
+    click(P, btn(P, 'Snap scale'));
+    assert(!/[158c]/.test(lane(P, 0).value), 'Snap scale maps lead onto minor_pentatonic degrees');
+
+    // Multi-section workflow: + Section, switch, Order edit, Insert into code, Del section
+    click(P, btn(P, '+ Section'));
+    eq(sel(P, 'Section').value, 'storm', '+ Section creates storm and selects it');
+    setSel(P, 'Tempo', 6);
+    const ordIn = sel(P, 'Order');
+    ordIn.value = 'main:2 storm:2';
+    P.dom.fire(ordIn, 'change', {});
+    click(P, btn(P, 'Insert into code'));
+    assert(/section storm /.test(P.ta.value) && /order\s+main:2 storm:2/.test(P.ta.value), 'inserted code carries section and order lines');
+    click(P, btn(P, 'Del section'));
+    eq(sel(P, 'Section').value, 'main', 'Del section removes alt section and returns to main');
+    P.ui.destroy();
+    return '(transpose, lock+retarget, snap scale, add/order/insert/del section)';
+  });
+
   // the hook block of app.js, the fenced Music panel rules of console.css, the panel file, the fake DOM and this file: ASCII, no forbidden API
   section('source_hygiene', () => {
     const js = path.join(WEB, 'ide_music.js');

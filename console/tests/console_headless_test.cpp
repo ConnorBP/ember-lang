@@ -405,22 +405,23 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[55] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[62] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
         "music_volume", "music_duck", "music_pos",
         "cart_count", "cart_draw_name", "cart_name_w", "cart_has_icon", "cart_load_icon", "cart_draw_icon",
-        "cart_launch", "cart_launch_name"};
-    std::set<std::string> want(kConsole, kConsole + 55);
+        "cart_launch", "cart_launch_name",
+        "music_lane", "music_tempo", "music_transpose", "music_vary", "music_section", "music_queue", "music_cue"};
+    std::set<std::string> want(kConsole, kConsole + 62);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 55 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 55 of 2.5, music kit, and bootloader");
+    check(cn.size() == 62 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 62 of 2.5, dynamic music kit, and bootloader");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 55 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 62 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -5732,10 +5733,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
                 if (i > 0 && id_char(src[i - 1])) { ++i; continue; }
                 size_t open = std::string::npos;
                 if (src.compare(i, 5, "tune_") == 0) { size_t j = i + 5; while (j < src.size() && id_char(src[j])) ++j; if (j < src.size() && src[j] == '(') open = j; }
-                else if (src.compare(i, 11, "music_stop(") == 0) open = i + 10;
-                else if (src.compare(i, 12, "music_pause(") == 0) open = i + 11;
-                else if (src.compare(i, 13, "music_volume(") == 0) open = i + 12;
-                else if (src.compare(i, 11, "music_duck(") == 0) open = i + 10;
+                else if (src.compare(i, 6, "music_") == 0) { size_t j = i + 6; while (j < src.size() && id_char(src[j])) ++j; if (j < src.size() && src[j] == '(' && src.compare(i, 10, "music_pos(") != 0) open = j; }
                 if (open == std::string::npos) { ++i; continue; }
                 int depth = 0; size_t j = open;
                 for (; j < src.size(); ++j) { if (src[j] == '(') ++depth; else if (src[j] == ')' && --depth == 0) break; }
@@ -5780,7 +5778,10 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             const std::string bare_src = own ? strip_music(*g.src) : *g.src;
             if (own) {
                 bool clean = true;
-                for (const char* w : {"music(", "music_stop(", "music_pause(", "music_volume(", "music_duck(", "music_pos(", "tune_", "@tune"}) clean = clean && bare_src.find(w) == std::string::npos;
+                for (const char* w : {"music(", "music_stop(", "music_pause(", "music_volume(", "music_duck(", "music_pos(",
+                                      "music_lane(", "music_tempo(", "music_transpose(", "music_vary(", "music_section(",
+                                      "music_queue(", "music_cue(", "tune_", "@tune"})
+                    clean = clean && bare_src.find(w) == std::string::npos;
                 check(clean, nm + ": the bare copy holds no tune block, tune call or music native call");
             }
             const Trace bare = run(bare_src, g.mask, n), muted = run(own ? mute_all(*g.src) : with_music(*g.src, true), g.mask, n), live = run(own ? *g.src : with_music(*g.src, false), g.mask, n);
@@ -5950,6 +5951,107 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             for (int k = 0; k < 128; ++k) restarted_clean = restarted_clean && mu_same_window(t_restart, 150 + k, t_plain, 1 + k);
             check(restarted_clean, "vary stop+restart: resets bar_count so bars 0..1 play written piano roll");
         }
+    }
+    // ---- 9. dynamic audio controls, multi-section tunes, order, transpose/mode, queue & stinger cues
+    {
+        const std::string base1 =
+            "tune dyn tps 4 key C mode major lead square 8\n"
+            "lead   0...2.4.7...4...\n"
+            "bass   r.......f.......\n"
+            "arp    4...............\n"
+            "drums  1...2...1...4...\n"
+            "chords 0\n";
+        const std::string multi = base1 +
+            "section storm tps 4 key C mode phrygian lead saw 10\n"
+            "lead   7...b.9.7...5...\n"
+            "chords 1\n"
+            "order main:1 storm:1\n";
+        const std::string storm_only =
+            "tune storm_ref tps 4 key C mode phrygian lead saw 10\n"
+            "lead   7...b.9.7...5...\n"
+            "bass   r.......f.......\n"
+            "arp    4...............\n"
+            "drums  1...2...1...4...\n"
+            "chords 1\n";
+
+        // 9a. section/order parse rejections
+        const struct { const char* what; std::string text; const char* err; } scases[] = {
+            {"reserved main", base1 + "section main\n", "line 7: section name 'main' is reserved"},
+            {"duplicate section", base1 + "section alt\nsection alt\n", "line 8: section alt is given twice"},
+            {"too many sections", base1 + "section a\nsection b\nsection c\nsection d\nsection e\n", "line 11: too many sections (max 4)"},
+            {"unknown order sec", base1 + "order main missing\n", "line 7: order: unknown section 'missing'"},
+            {"bad order bars", base1 + "order main:0\n", "line 7: order bars must be 1..64"},
+        };
+        for (const auto& sc : scases) {
+            cold_start_defaults();
+            load("@entry\nfn boot() -> i64 {\n    save(0, music(" + mu_lit(sc.text) + "));\n    return 1;\n}\n@on_tick\nfn tick() { }\n", 1);
+            const auto ml = mu_log();
+            const std::string want = std::string("music: ") + sc.err;
+            check(!ml.empty() && ml[0] == want && ec_saves()[0] == 0,
+                  std::string("dyn parse '") + sc.what + "': rejected with '" + want + "'");
+        }
+
+        auto same_range = [&](const MuTape& a, int from_a, const MuTape& b, int from_b, int len) {
+            for (int k = 0; k < len; ++k) if (!mu_same_window(a, from_a + k, b, from_b + k)) return false;
+            return true;
+        };
+
+        // 9b. order cycling + inherited omitted lanes (bass/arp/drums inherited cleanly into section storm)
+        const MuTape t_base = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n", "", {}), 128);
+        const MuTape t_storm_ref = mu_run(mu_cart("    " + mu_call(storm_only.c_str()) + "\n", "", {}), 64);
+        const MuTape t_multi = mu_run(mu_cart("    " + mu_call(multi.c_str()) + "\n", "", {}), 192);
+        check(same_range(t_multi, 1, t_base, 1, 64), "order: bar 0 plays main");
+        check(same_range(t_multi, 65, t_storm_ref, 1, 64), "order: bar 1 switches cleanly to storm (inheriting bass/arp/drums)");
+        check(same_range(t_multi, 129, t_base, 1, 64), "order: bar 2 loops cleanly back to main");
+
+        // 9c. music_section quantized vs immediate, and returning to order
+        const MuTape t_sec = mu_run(mu_cart("    " + mu_call(multi.c_str()) + "\n", "",
+            {{10, "music_section(\"main\", 1);"}, {130, "music_section(\"storm\", 1);"}}), 256);
+        check(same_range(t_sec, 1, t_base, 1, 128), "music_section('main', 1) locks main past order bar 1");
+        check(!same_range(t_sec, 129, t_storm_ref, 1, 64), "music_section('storm', 1) at tick 130 waits until bar boundary");
+        check(same_range(t_sec, 193, t_storm_ref, 1, 64), "music_section('storm', 1) at tick 130 switches on next bar boundary (tick 193)");
+        const MuTape t_sec_imm = mu_run(mu_cart("    " + mu_call(multi.c_str()) + "\n", "",
+            {{10, "music_section(\"main\", 0);"}, {17, "music_section(\"storm\", 0);"}}), 64);
+        check(same_range(t_sec_imm, 17, t_storm_ref, 17, 48), "music_section('storm', 0) preserves beat phase on immediate switch");
+
+        // 9d. music_lane mute/scale, music_tempo, music_transpose
+        const MuTape t_mute_lead = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n    music_lane(0, 0);\n", "", {}), 64);
+        check(mu_count(t_mute_lead, 1, 64) < mu_count(t_base, 1, 64) && mu_count(t_mute_lead, 1, 64) > 0, "music_lane(0, 0) mutes lead while bass/arp/drums play on");
+        const MuTape t_slow = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n    music_tempo(8);\n", "", {{65, "music_tempo(0);"}}), 128);
+        check(mu_count(t_slow, 1, 32) < mu_count(t_base, 1, 32), "music_tempo(8) halves step rate relative to tps 4");
+        const std::string trans_ref =
+            "tune dyn tps 4 key D mode dorian lead square 8\n"
+            "lead   0...2.4.7...4...\n"
+            "bass   r.......f.......\n"
+            "arp    4...............\n"
+            "drums  1...2...1...4...\n"
+            "chords 0\n";
+        const MuTape t_tr_ref = mu_run(mu_cart("    " + mu_call(trans_ref.c_str()) + "\n", "", {}), 64);
+        const MuTape t_tr_dyn = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n    music_transpose(2, 1);\n", "", {}), 64);
+        check(mu_hash(t_tr_dyn) == mu_hash(t_tr_ref), "music_transpose(2, 1) matches C->D (+2 semi) dorian bit-for-bit");
+
+        // 9e. music_vary runtime control (mode_seed = ((42 + 1) << 3) | 0 = 344)
+        const std::string v_ref = base1 + "vary lead every 1 for 1 mode scramble seed 42\n";
+        const MuTape t_dv_ref = mu_run(mu_cart("    " + mu_call(v_ref.c_str()) + "\n", "", {}), 128);
+        const MuTape t_dv = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n    music_vary(0, 1, 1, 344);\n", "", {{129, "music_vary(0, 0, 0, 0);"}}), 192);
+        check(same_range(t_dv, 1, t_base, 1, 64), "music_vary: bar 0 matches plain");
+        check(same_range(t_dv, 65, t_dv_ref, 65, 64) && !same_range(t_dv, 65, t_base, 1, 64), "music_vary: bar 1 matches static scramble seed 42");
+        check(same_range(t_dv, 129, t_base, 1, 64), "music_vary(0, 0, ...) returns cleanly to plain on next bar");
+
+        // 9f. music_queue bar-quantized transition & music_cue one-shot stinger resume
+        const std::string cue1 =
+            "tune stinger tps 4 key C mode major lead triangle 12\n"
+            "lead   7.9.c.e.c.......\n"
+            "chords 0\n";
+        const MuTape t_q = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n", "", {{20, "music_queue(" + mu_lit(storm_only) + ");"}}), 128);
+        check(same_range(t_q, 1, t_base, 1, 64) && same_range(t_q, 65, t_storm_ref, 1, 64),
+              "music_queue switches cleanly on bar boundary (tick 65)");
+        const MuTape t_c = mu_run(mu_cart("    " + mu_call(base1.c_str()) + "\n", "", {{20, "music_cue(" + mu_lit(cue1) + ", 1);"}}), 192);
+        check(same_range(t_c, 1, t_base, 1, 64), "music_cue quantized: waits through bar 0");
+        check(!same_range(t_c, 65, t_base, 1, 64), "music_cue quantized: plays stinger during bar 1");
+        check(same_range(t_c, 129, t_base, 1, 64), "music_cue quantized: resumes main cleanly on bar 2");
+        const MuTape t_c_alone = mu_run(mu_cart("", "", {{10, "music_cue(" + mu_lit(cue1) + ", 0);"}}), 120);
+        check(mu_count(t_c_alone, 10, 73) > 0 && mu_count(t_c_alone, 74, 120) == 0, "music_cue standalone stops after stinger completes");
     }
     std::printf("music: section 36 took %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - mu_t0).count());
 }

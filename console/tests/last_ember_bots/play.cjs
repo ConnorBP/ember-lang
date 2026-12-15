@@ -8,21 +8,43 @@ const B = require('./bots.cjs');
 const { FP, PX, K_NONE, K_KINDLE, A, DOWN } = Mo;
 
 function predict(s, mask, ext, cfg) {
-  const p = { py: s.py, vy: s.vy, ground: s.ground, flared: s.flared, prevHeld: s._prevHeld, inv: s.inv };
+  const pu = s.pu ? { ...s.pu } : { kind: 0, x: 0, y: 0, t: 0, next: 0, slow: 0, slowAcc: 0, shield: 0, surge: 0, flaresLeft: 0, magnet: 0 };
+  const p = { py: s.py, vy: s.vy, ground: s.ground, flared: s.flared, prevHeld: s._prevHeld, inv: s.inv, surge: pu.surge > 0, flaresLeft: pu.flaresLeft };
   const speed = Mo.nextSpeed(s.speed, s.t, cfg.cap, cfg.rampEvery, ext, s.score);
-  Mo.stepPlayer(p, (mask & A) !== 0, (mask & DOWN) !== 0);
+  const sc = (ext && ext.slowScale) ? ext.slowScale(pu.slow) : 16;
+  const spd = Mo.div(speed * sc, 16);
+  let hazStep = true;
+  if (sc < 16) {
+    pu.slowAcc += sc;
+    if (pu.slowAcc >= 16) { pu.slowAcc -= 16; hazStep = true; }
+    else hazStep = false;
+  } else {
+    pu.slowAcc = 0;
+  }
+  if (ext && ext.stepPlayerEx) ext.stepPlayerEx(p, (mask & A) !== 0, (mask & DOWN) !== 0);
+  else Mo.stepPlayer(p, (mask & A) !== 0, (mask & DOWN) !== 0);
   let heat = s.heat, picked = 0;
-  const top = Mo.div(p.py, FP) - Mo.flameH(s.heat) + 2, bot = Mo.div(p.py, FP);
+  const fh = Mo.flameH(s.heat);
+  const top = Mo.div(p.py, FP) - fh + 2, bot = Mo.div(p.py, FP);
   const hz = s.hz.map((h) => ({ ...h }));
   for (const h of hz) {
     if (h.kind === K_NONE) continue;
-    if (!Mo.stepHaz(h, speed, ext)) continue;
+    const alive = (ext && ext.stepHazEx) ? ext.stepHazEx(h, spd, hazStep, pu.magnet, p.py, fh) : Mo.stepHaz(h, spd, ext);
+    if (!alive) continue;
     if (Mo.hits(Mo.hazBox(h, ext), PX + 1, top, PX + 7, bot)) {
       if (h.kind === K_KINDLE) { h.kind = K_NONE; picked += 1; if (heat < 3) heat += 1; }
-      else if (p.inv === 0) { heat -= 1; p.inv = 48; }
+      else if (p.inv === 0) {
+        if (pu.shield > 0) { pu.shield = 0; p.inv = 48; }
+        else { heat -= 1; if (heat > 0) p.inv = 48; }
+      }
     }
   }
-  return { p, heat, hz, speed, picked };
+  if (pu.slow > 0) pu.slow -= 1;
+  if (pu.surge > 0) pu.surge -= 1;
+  if (pu.magnet > 0) pu.magnet -= 1;
+  if (ext && ext.stepPowerup) ext.stepPowerup(pu, spd, p, heat, hz);
+  pu.flaresLeft = p.flaresLeft;
+  return { p, heat, hz, speed, picked, pu };
 }
 
 function compare(pred, s, prev) {
@@ -36,6 +58,15 @@ function compare(pred, s, prev) {
     if (prev.hz[i].kind === K_NONE) continue;
     const a = pred.hz[i], b = s.hz[i];
     if (a.kind !== b.kind || (a.kind !== K_NONE && (a.x !== b.x || a.y !== b.y || a.w !== b.w))) bad.push('hz' + i + ' ' + JSON.stringify(a) + ' vs ' + JSON.stringify(b));
+  }
+  if (s.pu) {
+    const a = pred.pu, b = s.pu;
+    if (a.slow !== b.slow || a.slowAcc !== b.slowAcc || a.shield !== b.shield || a.surge !== b.surge || a.flaresLeft !== b.flaresLeft || a.magnet !== b.magnet) {
+      bad.push('pu ' + JSON.stringify({ slow: a.slow, slowAcc: a.slowAcc, shield: a.shield, surge: a.surge, flaresLeft: a.flaresLeft, magnet: a.magnet }) + ' vs ' + JSON.stringify({ slow: b.slow, slowAcc: b.slowAcc, shield: b.shield, surge: b.surge, flaresLeft: b.flaresLeft, magnet: b.magnet }));
+    }
+    if (prev.pu && prev.pu.kind !== 0 && (a.kind !== b.kind || (a.kind !== 0 && (a.x !== b.x || a.y !== b.y)))) {
+      bad.push('puOrb ' + JSON.stringify({ kind: a.kind, x: a.x, y: a.y }) + ' vs ' + JSON.stringify({ kind: b.kind, x: b.x, y: b.y }));
+    }
   }
   return bad;
 }

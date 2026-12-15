@@ -42,6 +42,8 @@ fn reset_run() {
 
     g_shield = false;
     g_magnet_t = 0;
+    g_slow_t = 0;
+    g_slow_tps = 0;
     g_threat = 0;
     g_threat_flash = 0;
 

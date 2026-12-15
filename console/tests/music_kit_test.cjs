@@ -673,7 +673,7 @@ section('insert', () => {
       r = plan(src, 0, T, START);
       assert(r.ok && r.kase === 3 && r.msg === UNSAFE, cart + ': with its own music the insert takes case 3 and says so: ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
       for (const b of M.findBlocks(src).slice().reverse()) src = src.slice(0, b.start) + src.slice(b.end);
-      src = src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+      src = src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
     }
     r = plan(src, 0, T, START);
     assert(r.ok && r.kase === 2, cart + ': ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
@@ -1552,6 +1552,80 @@ async function moduleSections(modPath) {
     return '(8 bars -> 2 bars at step 100 -> failed compile -> block deleted -> comment keeps it -> @on_reload tune -> pause across a swap; every tick equals the model; stats kept=' + M2._ec_stat(7) + ' added=' + M2._ec_stat(8) + ' reset=' + M2._ec_stat(9) + ')';
   });
 
+  // ---- dynamic_audio_and_sections (pure JS + C++ core vs model tick-by-tick parity) ----------------------------
+  await asection(tag('dynamic_audio_and_sections'), async () => {
+    // 1. pure transforms: transposeTune, remapMode, retargetTune (with locked lead), section/order round-trip
+    const base = M.generate(M.presetParams(0, { name: 'dyn_js' }));
+    const tr = M.transposeTune(base, 3);
+    eq(tr.key, (base.key + 3) % 12, 'transposeTune shifts key +3');
+    eq(tr.lead, base.lead, 'transposeTune leaves scale-degree roll intact');
+    const rm = M.remapMode(Object.assign({}, base, { lead: '0.1.3.5.7.9.b.d.' }), 7, { snap: true });
+    eq(rm.mode, 7, 'remapMode updates mode to minor_pentatonic (7)');
+    assert(!/[158c]/.test(rm.lead), 'remapMode snaps degrees out of minor_pentatonic scale: ' + rm.lead);
+    const customLead = '7...9...a...c...';
+    const base1 = M.generate({ name: 'rt_test', mood: 'calm', bars: 1, seed: 1, key: 0, mode: 0 });
+    const edited = M.setRow(base1, 0, customLead);
+    const ret = M.retargetTune(edited, { mood: 'tense', seed: 9, tps: 6, mode: 2, drums: true, arp: false, lock: { lead: true } });
+    eq(ret.lead, customLead, 'retargetTune keeps locked lead melody intact');
+    assert(ret.bass !== edited.bass || ret.drums !== edited.drums, 'retargetTune regenerates unlocked accompaniment');
+    let ms = M.addSection(base1, 'storm', { from: 'main' });
+    ms = M.setSectionTune(ms, 'storm', M.revoice(M.getSectionTune(ms, 'storm'), { mode: 2, tps: 5 }));
+    const txt = M.printText(ms);
+    const reparsed = M.parseText(txt);
+    assert(!reparsed.error && reparsed.tune.sections && reparsed.tune.sections.length === 1 && reparsed.tune.sections[0].name === 'storm', 'multi-section round-trip parses cleanly');
+    const mBadSec = M.parseText('tune a\nchords 0\nsection main\n');
+    eq(mBadSec.error, "line 3: section name 'main' is reserved", 'reserved main section name rejected identically to core');
+
+    // 2. tick-by-tick parity between core (WASM/wasm2js) and MODEL across sections, order, queue, cue, transpose, tempo, lane, vary
+    const multiText =
+      'tune dpair tps 4 key C mode major lead square 8\n' +
+      'lead   0...2.4.7...4...\n' +
+      'bass   r.......f.......\n' +
+      'arp    4...............\n' +
+      'drums  1...2...1...4...\n' +
+      'chords 0\n' +
+      'section storm tps 4 key E mode phrygian lead saw 10\n' +
+      'lead   7...b.9.7...5...\n' +
+      'chords 1\n' +
+      'order  main:1 storm:1\n';
+    const nextText =
+      'tune qnext tps 5 key G mode dorian lead triangle 9\n' +
+      'lead   0.4.7.9.7.4.2.0.\n' +
+      'bass   r...f...r...o...\n' +
+      'drums  1.4.2.4.1.4.2.6.\n' +
+      'chords 0\n';
+    const cueText =
+      'tune cue1 tps 4 key C mode major lead triangle 12\n' +
+      'lead   7.9.c.e.c.......\n' +
+      'chords 0\n';
+    const body =
+      '    if (frame() == 10) { music_lane(3, 0); }\n' +
+      '    if (frame() == 40) { music_lane(3, 15); music_transpose(2, 1); }\n' +
+      '    if (frame() == 80) { music_section("main", 1); music_tempo(6); }\n' +
+      '    if (frame() == 140) { music_tempo(0); music_transpose(0, -1); music_vary(0, 1, 1, 344); }\n' +
+      '    if (frame() == 220) { music_cue(' + rawLit(cueText) + ', 1); }\n' +
+      '    if (frame() == 320) { music_queue(' + rawLit(nextText) + '); }\n';
+    R.fresh();
+    const lr = R.load(entryCart('    ' + callMusic(multiText), body), 1);
+    assert(lr.rc === 0 && lr.diag.length === 0, 'dynamic audio parity cart loads: ' + JSON.stringify(lr.diag));
+    const mod = MODEL.createModel(M);
+    assert(mod.music(multiText) === 1, 'model accepts multi-section tune');
+    let checkedTicks = 0;
+    for (let t = 1; t <= 420; t++) {
+      if (t === 10) mod.lane(3, 0);
+      if (t === 40) { mod.lane(3, 15); mod.transpose(2, 1); }
+      if (t === 80) { mod.section('main', 1); mod.tempo(6); }
+      if (t === 140) { mod.tempo(0); mod.transpose(0, -1); mod.vary(0, 1, 1, 344); }
+      if (t === 220) mod.cue(cueText, 1);
+      if (t === 320) mod.queue(nextText);
+      tick(M2, R);
+      const a = R.audio().music.join('|'), want = mod.tick(t).map((e) => e.join(',')).join('|');
+      assert(a === want, 'dynamic parity tick ' + t + ': core ' + a + ' != model ' + want);
+      checkedTicks++;
+    }
+    return '(' + checkedTicks + ' ticks exact core/model parity + transforms + section round-trip)';
+  });
+
   // ---- shipped_carts -------------------------------------------------------------------------------------------
   await asection(tag('shipped_carts'), async () => {
     const n = M2._ec_cart_count(), notes = [];
@@ -1601,8 +1675,9 @@ async function moduleSections(modPath) {
       // bare: the tune blocks, the tune_<name>(); statements and the music-native call statements removed
       let bare = music;
       for (const b of M.findBlocks(bare).slice().reverse()) bare = bare.slice(0, b.start) + bare.slice(b.end);
-      bare = bare.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
-      assert(!/\btune_[a-z]|\bmusic_(?:stop|pause|volume|duck)\(|\bmusic\(/.test(bare.replace(/\/\/[^\n]*/g, '')), name + ': the bare copy still holds a tune call or a music native');
+      bare = bare.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '')
+        .replace(/\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+      assert(!/\btune_[a-z]|\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\(|\bmusic\(/.test(bare.replace(/\/\/[^\n]*/g, '')), name + ': the bare copy still holds a tune call or a music native');
       // the comparison is valid only if the cart never branches on music() or music_pos(): no music_pos token, and music( only inside a tune block
       const toks = EPX.Sym.index(music).toks || [];
       assert(toks.length > 0, name + ': the symbol index holds no tokens');
@@ -1618,6 +1693,10 @@ async function moduleSections(modPath) {
       traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
       traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
       traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
+      traced = traced.replace(/\bmusic_tempo\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M tempo"); tracen(' + a + '); ' + m0);
+      traced = traced.replace(/\bmusic_lane\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M lane"); tracen(' + a + '); tracen(' + b + '); ' + m0);
+      traced = traced.replace(/\bmusic_transpose\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M trans"); tracen(' + a + '); tracen(' + b + '); ' + m0);
+      traced = traced.replace(/\bmusic_section\("([^"]*)",((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M sec ' + a + '"); tracen(' + b + '); ' + m0);
       const tuneText = {};
       for (const b of blocks) { const mt = /music\(r"""([\s\S]*?)"""\)/.exec(music.slice(b.start, b.end)); assert(mt, name + ': block ' + b.name + ' has no music call'); tuneText[b.name] = mt[1]; }
       const run = (text, inputs) => {
@@ -1649,7 +1728,11 @@ async function moduleSections(modPath) {
             if ((mm = /^M tune (\S+)$/.exec(l))) { assert(tuneText[mm[1]] !== undefined, name + ': a call of tune ' + mm[1] + ', which has no block'); model.music(tuneText[mm[1]]); }
             else if (l === 'M stop') model.stop();
             else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
-            else if (l === 'M duck') { assert(/^\d+$/.test(lines[i + 1] || ''), name + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
+            else if (l === 'M duck') { assert(/^-?\d+$/.test(lines[i + 1] || ''), name + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
+            else if (l === 'M tempo') { model.tempo(+lines[++i]); }
+            else if (l === 'M lane') { model.lane(+lines[i + 1], +lines[i + 2]); i += 2; }
+            else if (l === 'M trans') { model.transpose(+lines[i + 1], +lines[i + 2]); i += 2; }
+            else if ((mm = /^M sec (.*)$/.exec(l))) { model.section(mm[1], +lines[++i]); }
           }
         };
         feed(tr.tl[0] || []);
