@@ -55,6 +55,7 @@
 #include "../src/module_linker.hpp"  // v0.5 live modules (link_em_file, build_*_exports)
 #include "../src/module_build.hpp"   // Red 9: compile_publish_module_checked (the required --profile/--passes host boundary)
 #include "../src/hot_reload.hpp"    // Family C: `ember live` (HotReloadDomain + ExecutionGuard)
+#include "../src/module_search_path.hpp"  // bare-name `link` module search path
 #include "../src/em_loader.hpp"      // v0.5 live modules (LoadedModule, for linked .em modules)
 #include "../src/em_file.hpp"        // v0.5 --emit-em (EmModule/EmFunctionRecord)
 #include "../src/em_writer.hpp"       // v0.5 --emit-em (write_em_file)
@@ -372,6 +373,8 @@ static void usage(FILE* out) {
         "  --allow-raw-em     let a script's `link \"x.em\"` load RAW native code (v1-v4 /\n"
         "                     v5 is_ir=0); implies --allow-unsigned-em\n"
         "  --link-any-path    let a script's `link` path leave the script's directory\n"
+        "  --module-path DIR  search DIR for foo.em to resolve bare `link \"foo\";` (repeatable,\n"
+        "                     in order; names limited to [A-Za-z0-9_-]; .em policy still applies)\n"
         "  --deny-raw-em      also refuse raw native .em for --load-em / pipe modules\n"
         "                     (operator-chosen; allowed by default: emit-em writes raw\n"
         "                     code for a --passes/--profile build or a module whose IR\n"
@@ -580,6 +583,28 @@ struct CliEmPolicy {
     bool deny_raw_operator = false;            // --deny-raw-em
 };
 static CliEmPolicy g_em_policy;
+static ember::ModuleSearchPath g_module_paths;   // --module-path (repeatable)
+
+// Bare-name `link "foo";` that is not already registered: search the
+// --module-path dirs for foo.em. Returns 0 = nothing to load (registered, or
+// no search path configured: v0.5 host-driven behaviour), 1 = *path set (load
+// it through link_em_file), -1 = error in *err.
+static int resolve_bare_link(const ember::ModuleRegistry& reg, const std::string& name,
+                             std::string& path, std::string* err) {
+    if (reg.find_by_name(name) != UINT32_MAX) return 0;
+    if (g_module_paths.module_paths().empty()) {
+        // Still vet the name so a hostile spelling fails closed.
+        return 0;
+    }
+    if (!ember::ModuleSearchPath::valid_bare_name(name, err)) return -1;
+    if (!g_module_paths.resolve(name, path, err)) return -1;
+    if (!g_em_policy.allow_unsigned_script_links) {
+        *err = "unsigned .em script links are disabled by default "
+               "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)";
+        return -1;
+    }
+    return 1;
+}
 
 // F124: the CLI enters loaded .em code only through ember_call_* with a live
 // context_t + trap checkpoint (--load-em, pipe stages) or from JIT code that
@@ -856,9 +881,25 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             uint32_t id = registry.find_by_name(ld.alias);
             add_exports(module_exports, ld.alias, build_em_exports(linked_ems.back(), id));
         } else {
-            uint32_t id = registry.find_by_name(ld.target);
-            if (id != UINT32_MAX) {
-                // already registered by a prior link; leave deferred.
+            std::string path, perr;
+            int rr = resolve_bare_link(registry, ld.target, path, &perr);
+            if (rr < 0) {
+                std::fprintf(stderr, "ember: link '%s' rejected: %s\n", ld.target.c_str(), perr.c_str());
+                do_cleanup(); return {2};
+            }
+            if (rr == 1) {
+                ember::ModuleSearchPath::Guard g(g_module_paths, ld.target);
+                if (!g.ok()) { std::fprintf(stderr, "ember: link '%s' rejected: circular link\n", ld.target.c_str()); do_cleanup(); return {2}; }
+                linked_ems.emplace_back();
+                std::string lerr;
+                EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
+                                                       g_em_policy.allow_raw_script_links);
+                if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
+                    std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
+                    do_cleanup(); return {2};
+                }
+                uint32_t id = registry.find_by_name(ld.alias);
+                add_exports(module_exports, ld.alias, build_em_exports(linked_ems.back(), id));
             }
         }
     }
@@ -2331,6 +2372,22 @@ static std::unique_ptr<CompiledScript> compile_script(
             }
             uint32_t id = cs->registry->find_by_name(ld.alias);
             add_exports(module_exports, ld.alias, build_em_exports(cs->linked_ems.back(), id));
+        } else {
+            std::string path, perr;
+            int rr = resolve_bare_link(*cs->registry, ld.target, path, &perr);
+            if (rr < 0) { err = "link '" + ld.target + "' rejected: " + perr; return nullptr; }
+            if (rr == 1) {
+                ember::ModuleSearchPath::Guard g(g_module_paths, ld.target);
+                if (!g.ok()) { err = "link '" + ld.target + "' rejected: circular link"; return nullptr; }
+                cs->linked_ems.emplace_back();
+                std::string lerr;
+                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links);
+                if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
+                    err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
+                }
+                uint32_t id = cs->registry->find_by_name(ld.alias);
+                add_exports(module_exports, ld.alias, build_em_exports(cs->linked_ems.back(), id));
+            }
         }
     }
 
@@ -2977,6 +3034,10 @@ static int cli_main(int argc, char** argv) {
             // native code is strictly more privileged than unsigned IR.
             g_em_policy.allow_raw_script_links = true;
             g_em_policy.allow_unsigned_script_links = true;
+        } else if (a == "--module-path") {
+            // Search dir for bare-name `link "foo";` (<dir>/foo.em); repeatable.
+            if (++i >= argc) { std::fprintf(stderr, "ember: --module-path needs a directory\n"); return 2; }
+            g_module_paths.add_module_path(argv[i]);
         } else if (a == "--link-any-path") {
             // Let a script's `link` path leave the script's directory tree.
             g_em_policy.link_any_path = true;
