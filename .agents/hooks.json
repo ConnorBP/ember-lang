@@ -1,0 +1,11 @@
+{
+  "continue-open-todos": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/check_todos_on_stop.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
