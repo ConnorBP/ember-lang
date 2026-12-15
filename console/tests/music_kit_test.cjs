@@ -1651,6 +1651,7 @@ async function moduleSections(modPath) {
     const WARM_TAPS = [[30, 64], [60, 16], [95, 16], [400, 16], [430, 2], [460, 16], [490, 4], [520, 16], [550, 64], [610, 64], [640, 8], [670, 16], [700, 1], [730, 16]];   // the pinned `warm` script of plan_CART3 6.5: title, lane, goal card, the board, a pause
     const GAME_SCRIPT = { last_ember: '30:64,31:0,200:64,201:0,320:64,321:0,700:16,701:0', homefire: HOME_TAPS.map(([t, m]) => t + ':' + m + ',' + (t + 1) + ':0').join(','), warmlings: WARM_TAPS.map(([t, m]) => t + ':' + m + ',' + (t + 1) + ':0').join(',') };
     const TICKS = 1300;
+    const FALLBACK_CARTS = new Set(['hello', 'last_ember', 'cinder_run', 'launcher']);
     for (let i = 0; i < n; i++) {
       const name = R.cartName(i), src = R.cartSrc(i);
       const plan = M.planInsert(src, 0, hearth, { start: true, sym: EPX.Sym.index(src) });
@@ -1669,6 +1670,10 @@ async function moduleSections(modPath) {
       const music = hasOwn ? src : apply(src, plan);
       const blocks = M.findBlocks(music);
       assert(blocks.length >= 1, name + ': the music copy holds no tune block');
+      if (fallback && !FALLBACK_CARTS.has(name)) {
+        notes.push(name + ' (plan checked; full run on wasm)');
+        continue;
+      }
       let muted = music, count = 0;
       muted = muted.replace(/music\(r"""tune /g, () => { count++; return 'music(r"""tunx '; });
       assert(count === blocks.length && muted.length === music.length, name + ': the muted copy changed ' + count + ' of ' + blocks.length + ' tune texts or its length');
