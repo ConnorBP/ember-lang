@@ -60,7 +60,7 @@ fn sfx_boss_die() { voice(4, 12); tone(420, 55, 380); music_duck(500); }
 fn sfx_hurt() { voice(4, 11); tone(210, 65, 160); music_duck(260); }
 
 fn sfx_victory() {
-    music_stop();
+    music_duck(450);
     sfx_play_seq(15);
 }
 
@@ -153,12 +153,17 @@ fn music_sync_state(room: i64, boss_state: i64, boss_hp: i64) {
         music_tempo(6);
         music_lane(3, 15);
     } else if (boss_state == 3) {
-        music_section("sanctum", 1);
-        music_transpose(0, 0);
+        music_section("sanctum", 0);
+        music_transpose(0, -1);
         music_tempo(10);
+        music_lane(3, 8);
+    } else if (boss_state == 0) {
+        music_section("depths", 1);
+        music_transpose(-2, 5);
+        music_tempo(8);
         music_lane(3, 0);
     } else {
-        music_section("boss", 1);
+        music_section("boss", 0);
         music_lane(3, 15);
         if (boss_hp <= 3) {
             music_transpose(4, 5);

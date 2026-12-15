@@ -247,17 +247,18 @@ fn enemies_hit_by_bolt(bx: i64, by: i64, bvx: i64, bvy: i64) -> bool {
         let ey: i64 = enemies[i].y / FP + 4;
         if (bx - ex > -7 && bx - ex < 7 && by - ey > -7 && by - ey < 7) {
             if (enemies[i].stun == 0 && (enemies[i].kind == ET_SHIELD || enemies[i].kind == ET_CHARGER)) {
-                let mut blocked: bool = false;
-                let ed: i64 = enemies[i].dir;
-                if (ed == DIR_LEFT && bvx > 0) { blocked = true; }
-                else if (ed == DIR_RIGHT && bvx < 0) { blocked = true; }
-                else if (ed == DIR_UP && bvy > 0) { blocked = true; }
-                else if (ed == DIR_DOWN && bvy < 0) { blocked = true; }
-                if (enemies[i].kind == ET_CHARGER) { blocked = true; }
-                if (blocked) {
-                    sfx_shield_clink();
-                    spark_burst(bx, by, 5, FROST);
-                    return true;
+                if (enemies[i].kind == ET_SHIELD || enemies[i].kind == ET_CHARGER) {
+                    let mut blocked: bool = false;
+                    let ed: i64 = enemies[i].dir;
+                    if (ed == DIR_LEFT && bvx > 0) { blocked = true; }
+                    else if (ed == DIR_RIGHT && bvx < 0) { blocked = true; }
+                    else if (ed == DIR_UP && bvy > 0) { blocked = true; }
+                    else if (ed == DIR_DOWN && bvy < 0) { blocked = true; }
+                    if (blocked) {
+                        sfx_shield_clink();
+                        spark_burst(bx, by, 5, FROST);
+                        return true;
+                    }
                 }
             }
             damage_enemy(i, 1);
@@ -310,6 +311,18 @@ fn wraith_blink(i: i64, pcx: i64, pcy: i64) {
         let ddy: i64 = wy + 4 - pcy;
         if (ddx * ddx + ddy * ddy < 900) { continue; }
         if (puzzles_block_at_px(wx, wy, 8, 8) >= 0) { continue; }
+        let mut los_ok: bool = true;
+        for (let mut s: i64 = 1; s <= 4; s += 1) {
+            let sx: i64 = pcx + ((wx + 4 - pcx) * s) / 5;
+            let sy: i64 = pcy + ((wy + 4 - pcy) * s) / 5;
+            let mx: i64 = tm_px_to_tx(sx);
+            let my: i64 = tm_px_to_ty(sy);
+            if (!tm_in_bounds(mx, my) || tm_has_flag(mx, my, TM_SOLID)) {
+                los_ok = false;
+                break;
+            }
+        }
+        if (!los_ok) { continue; }
         enemies[i].x = wx * FP;
         enemies[i].y = wy * FP;
         return;
