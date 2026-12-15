@@ -109,18 +109,25 @@ The self-hosted compiler (`self_hosted/lex.ember`, `parse.ember`, `sema.ember`,
 executes: `i64`/`bool`/`void`/`f32`/`f64`/`string`; `global` & `const`
 declarations (backed by a stable host RW buffer via `array_data_ptr` +
 synthesized `__init_globals`); `let`/`let mut`/`const`; `if`/`else`, `while`,
-`do-while`, C-style `for`, `switch`/`case`/`default`, `match`, `break`/`continue`,
-`return`; all arithmetic/bitwise/comparison/logical/unary/compound-assign
-(`+=`..`>>=`) and `++`/`--` ops, ternary `?:`, `as` casts, `sizeof`/`offsetof`;
-fixed arrays `T[N]`, array literals, bounds-checked indexing; nested structs,
-general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`), multi-field struct params &
-returns; enums; direct calls up to 8 arguments (with stack spill args),
-forward calls & recursion; allowlisted external host native calls (`math` +
-`ext_array`) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` +
-`native_symbol_addr`); and same-module `&fn` handles + indirect calls via an
-in-buffer PC-relative dispatch thunk. Remaining full-language features (slices
-`T[]`, lambdas with capture, coroutines, `try`/`catch`, `defer`, `for-each`,
-annotations, IR backend) fail closed with stable `-3xx` codes.
+`do-while`, C-style `for`, `for-each` over slices (`for (x in s)`),
+`switch`/`case`/`default`, `match`, `defer` (LIFO cleanups across block exit,
+`return`, `break`, `continue`, and `throw`), `try`/`catch`/`throw` (frame-chained
+handler stack with PC-relative landing pads via `lea rip` / ARM64 `adr` + `br`),
+`break`/`continue`, `return`; all arithmetic/bitwise/comparison/logical/unary/
+compound-assign (`+=`..`>>=`) and `++`/`--` ops, ternary `?:`, `as` casts,
+`sizeof`/`offsetof`; fixed arrays `T[N]`, slices `T[]` (`arr[..]` 16-byte
+`{ptr, len}` fat pointers, bounds-checked indexing/writes, `len(s)`/`.len`,
+slice params & non-local slice returns with local-escape rejection), array
+literals; nested structs, general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`,
+`s[i]`), multi-field struct params & returns; enums; direct calls up to 8
+arguments (with stack spill args), forward calls & recursion; allowlisted
+external host native calls (`math` + `ext_array`) via pre-RX-seal relocation
+(`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`); and unified
+16-byte `{fn_id, env_ptr}` function handles (`&fn`) plus non-capturing and
+by-value capturing lambdas (`fn [x, y](args) -> ret { body }`, including nested
+captures) via the in-buffer PC-relative dispatch thunk. Remaining full-language
+features (by-ref lambda capture `[&x]`, coroutines/`yield`, annotations,
+cross-module calls, IR backend) fail closed with stable `-3xx` codes.
 
 **The path to full self-hosting** (each step is a TODO below or in the tiers;
 steps marked ✓ are done):
@@ -130,20 +137,19 @@ steps marked ✓ are done):
 2. **String + I/O maturity** (io extension shipped; string extension shipped)
    — a compiler reads/writes files and manipulates strings heavily.
 3. **Map extension** (shipped) — symbol tables, AST node pools.
-4. **Lambdas with capture** (Tier 3/GC) — a real compiler uses closures for
-   visitor patterns, scope chains, error accumulators.
+4. **Lambdas with capture** ✓ by-value capture shipped in both native and
+   self-hosted compiler (by-ref capture remains gated on GC integration).
 5. **The ember-written ember lexer/parser/sema** ✓ shipped 2026-07-11 —
    all three stages ported to ember (`self_hosted/lex.ember`,
    `parse.ember`, `sema.ember`), each validated against the C++ reference.
 6. **The ember-written ember codegen** ✓ shipped 2026-07-11 — emits x86-64
-   from ember (`self_hosted/codegen.ember`) + the `call_raw`/
+   and ARM64 from ember (`self_hosted/codegen.ember`) + the `call_raw`/
    `make_executable` execution natives. **The self-hosting milestone is
    reached**: `full_pipeline.ember` compiles + runs ember end-to-end.
-7. **Subset → full language** (ongoing) — expand the self-hosted compiler
-   from the v1 subset to ember's full surface (struct/enum/field-access/
-   indexing/slices, lambdas, the IR backend, the native/overload table),
-   + a self-hosted dispatch/linker so multi-fn programs execute end-to-end.
-   This is the work that turns the milestone into a bootstrap.
+7. **Subset → full language** (ongoing) — slices `T[]`, `for-each`, `defer`,
+   `try`/`catch`/`throw`, and non-capturing + by-value capturing lambdas are
+   now shipped across all 3 ABIs; remaining surface is by-ref captures,
+   coroutines/`yield`, annotations, cross-module linking, and the IR backend.
 
 This is a multi-month effort, not a single feature. Every language feature
 shipped (constexpr, lambdas, GC, the standard addons) is a step toward it,

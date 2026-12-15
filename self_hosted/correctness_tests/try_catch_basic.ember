@@ -1,0 +1,51 @@
+// Differential test: try/catch/throw -- normal non-throwing path, return from try,
+// nested try/catch, cross-frame throw, and re-throw inside catch.
+// expect: 200
+fn deep_throw(v: i64) -> i64 {
+    throw v * 2;
+}
+
+fn try_early_return(flag: bool) -> i64 {
+    let mut res: i64 = 0;
+    try {
+        if (flag) { return 50; }
+        throw 7;
+    } catch (e) {
+        res = e + 1;
+    }
+    return res;
+}
+
+fn main() -> i64 {
+    // 1. Normal non-throwing path + return inside try
+    let r1: i64 = try_early_return(true);  // 50
+    let r2: i64 = try_early_return(false); // 8
+
+    // 2. Nested try/catch with independent throws
+    let mut r3: i64 = 0;
+    try {
+        try {
+            throw 11;
+        } catch (inner) {
+            r3 = inner;
+        }
+        throw 33;
+    } catch (outer) {
+        r3 = r3 + outer; // 44
+    }
+
+    // 3. Cross-frame throw + re-throw from inner catch to outer catch
+    let mut r4: i64 = 0;
+    try {
+        try {
+            deep_throw(21); // throws 42
+        } catch (e1) {
+            throw e1 + 56;  // re-throws 98
+        }
+    } catch (e2) {
+        r4 = e2;            // 98
+    }
+
+    // 50 + 8 + 44 + 98 = 200
+    return r1 + r2 + r3 + r4;
+}

@@ -1,0 +1,52 @@
+// Differential test: defer statements execute in LIFO order across normal block
+// exit, nested blocks, early return, break, and continue.
+// expect: 0
+global trace: i64 = 0;
+
+fn mark(v: i64) -> i64 {
+    trace = trace * 10 + v;
+    return 0;
+}
+
+fn lifo_return() -> i64 {
+    trace = 0;
+    defer mark(1);
+    defer mark(2);
+    defer mark(3);
+    return 77;
+}
+
+fn lifo_nested() -> i64 {
+    trace = 0;
+    defer mark(1);
+    {
+        defer mark(2);
+        defer mark(3);
+    }
+    if (trace != 32) { return 1; }
+    return 0;
+}
+
+fn lifo_loop_break_continue() -> i64 {
+    trace = 0;
+    let mut i: i64 = 1;
+    while (i < 6) {
+        let cur: i64 = i;
+        defer mark(cur);
+        if (i == 2) {
+            i = i + 1;
+            continue;
+        }
+        if (i == 4) { break; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let r: i64 = lifo_return();
+    if (r != 77 || trace != 321) { return 1; }
+    if (lifo_nested() != 0 || trace != 321) { return 2; }
+    if (lifo_loop_break_continue() != 0 || trace != 1234) { return 3; }
+    return 0;
+}

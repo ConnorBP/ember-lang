@@ -320,16 +320,30 @@ fn test_expanded_features() -> i64 {
     if (sema("fn f() -> i64 { return abs_i64(1, 2); }") != 1) { return 30914; }
     // - wrong arg type on indirect fn handle must fail
     if (sema("fn inc(x: i64) -> i64 { return x + 1; } fn f() -> i64 { let h: fn(i64) -> i64 = &inc; return h(true); }") != 1) { return 30915; }
+    // - slices, view, indexing, .len, len(), global slice return
+    r = sema("global G: i64[2] = [1, 2]; fn gs() -> i64[] { return G[..]; } fn f(s: i64[]) -> i64 { return s[0] + s.len + len(s); } fn main() -> i64 { let a: i64[2] = [3, 4]; return f(a[..]) + f(gs()); }"); if (r != 0) { return 30916; }
+    // - for-each over slice
+    r = sema("fn main() -> i64 { let a: i64[2] = [1, 2]; let mut s: i64 = 0; for (x in a[..]) { s = s + x; } return s; }"); if (r != 0) { return 30917; }
+    // - defer statement
+    r = sema("fn main() -> i64 { let mut x: i64 = 0; { defer x = x + 1; } return x; }"); if (r != 0) { return 30918; }
+    // - non-capturing & by-value capturing lambdas (implicit & explicit [c])
+    r = sema("fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); } fn main() -> i64 { let c: i64 = 5; let f = fn[c](x: i64) -> i64 { return x + c; }; return apply(f, 10); }"); if (r != 0) { return 30919; }
+    // - try/catch/throw
+    r = sema("fn main() -> i64 { try { throw 42; } catch (e) { return e; } return 0; }"); if (r != 0) { return 30920; }
+    // - semantic rejections for new features
+    if (sema("fn bad() -> i64[] { let a: i64[2] = [1, 2]; return a[..]; }") != 1) { return 30921; }
+    if (sema("fn f(s: i64[]) -> i64 { s.len = 5; return 0; }") != 1) { return 30922; }
+    if (sema("fn f() -> i64 { let a: i64 = 0; for (x in a) { return x; } return 0; }") != 1) { return 30923; }
+    if (sema("fn f() -> i64 { try { throw true; } catch (e) { return e; } return 0; }") != 1) { return 30924; }
+    if (sema("fn mk(c: i64) -> fn(i64) -> i64 { return fn(x: i64) -> i64 { return x + c; }; }") != 1) { return 30925; }
     g_pass = g_pass + 1;
     return 0;
 }
 
 fn test_unsupported_features() -> i64 {
     let mut r: i64 = 0;
-    r = reject("fn f() -> i64 { try { return 1; } catch (e) { return 0; } }", -306, 31051); if (r != 0) { return r; }
-    r = reject("fn f() -> i64 { let x = fn() -> i64 { return 1; }; return 0; }", -307, 31061); if (r != 0) { return r; }
+    r = reject("fn f() -> i64 { let mut x: i64 = 1; let g = fn[&x]() -> i64 { return x; }; return g(); }", -307, 31061); if (r != 0) { return r; }
     r = reject("fn f() -> i64 { yield 1; return 0; }", -308, 31071); if (r != 0) { return r; }
-    r = reject("fn f(a: i64[]) -> i64 { return 0; }", -310, 31101); if (r != 0) { return r; }
     r = reject("@realtime fn f() -> i64 { return 0; }", -318, 31111); if (r != 0) { return r; }
     return 0;
 }

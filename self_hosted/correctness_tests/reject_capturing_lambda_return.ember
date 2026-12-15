@@ -1,0 +1,4 @@
+// Boundary rejection: returning a capturing lambda whose env lives on the stack must fail closed.
+// selfhost-reject: negative
+fn make_adder(c: i64) -> fn(i64) -> i64 { return fn(x: i64) -> i64 { return x + c; }; }
+fn main() -> i64 { let f = make_adder(5); return f(10); }

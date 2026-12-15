@@ -707,8 +707,31 @@ fn parse_primary() -> i64 {
         return n;
     }
     if (k == (Tok::Kw_fn as i64)) {
-        // lambda: fn(params) -> ret { body }
-        p_adv();  // 'fn'
+        // lambda: fn [captures](params) -> ret { body }
+        let fn_tok: i64 = p_adv();  // 'fn'
+        let mut first_cap: i64 = -1;
+        let mut prev_cap: i64 = -1;
+        let mut has_byref: i64 = 0;
+        if (accept(Tok::LBracket as i64) == 1) {
+            if (at(Tok::RBracket as i64) == 0) {
+                let mut cgo: i64 = 1;
+                while (cgo == 1) {
+                    let is_ref: i64 = accept(Tok::Amp as i64);
+                    if (is_ref == 1) { has_byref = 1; }
+                    let ctok: i64 = expect(Tok::Ident as i64, string_from_slice("expected capture name in lambda capture list"));
+                    if (p_err != 0) { return -1; }
+                    let cn: i64 = alloc_node(NK::Ident as i64);
+                    if (p_err != 0) { return -1; }
+                    set_tok(cn, ctok);
+                    set_d(cn, is_ref);
+                    if (first_cap < 0) { first_cap = cn; }
+                    else { set_next(prev_cap, cn); }
+                    prev_cap = cn;
+                    if (accept(Tok::Comma as i64) == 0) { cgo = 0; }
+                }
+            }
+            if (expect(Tok::RBracket as i64, string_from_slice("expected ']' to close lambda capture list")) < 0) { return -1; }
+        }
         if (expect(Tok::LParen as i64, string_from_slice("expected '(' after 'fn'")) < 0) { return -1; }
         let mut first_p: i64 = -1;
         let mut prev_p: i64 = -1;
@@ -737,9 +760,12 @@ fn parse_primary() -> i64 {
         if (p_err != 0) { return -1; }
         let le: i64 = alloc_node(NK::LambdaExpr as i64);
         if (p_err != 0) { return -1; }
+        set_tok(le, fn_tok);
         if (first_p >= 0) { set_a(le, first_p); }
         set_b(le, ret);
         set_c(le, body);
+        set_d(le, has_byref);
+        if (first_cap >= 0) { set_e(le, first_cap); }
         return le;
     }
 

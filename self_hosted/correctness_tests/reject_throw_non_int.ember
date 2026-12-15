@@ -1,0 +1,3 @@
+// Boundary rejection: throw requires an integer value (bool must be rejected).
+// selfhost-reject: negative
+fn main() -> i64 { try { throw true; } catch (e) { return e; } return 0; }
