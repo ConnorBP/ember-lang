@@ -11,7 +11,7 @@
 
   var PREFIX = 'my_', MAX_CARTS = 48;
   var FROM = ['new', 'copy', 'import', 'link'];
-  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves-stamp|prev|bad:files|bad:fstuck):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
+  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
 
   function isText(v) { return typeof v === 'string'; }
 

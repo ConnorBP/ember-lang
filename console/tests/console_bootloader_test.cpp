@@ -1,12 +1,15 @@
 // console_bootloader_test.cpp - unit tests for scoped cart catalog FS, BMP icon decoding,
 // and cart-launch handoff (both C ABI and Ember Pocket natives).
 #include "console_catalog.hpp"
+#include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ed25519_ember.hpp"
 #include "ember_console.hpp"
 
+#include <array>
 #include <climits>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -591,17 +594,446 @@ fn tick() { cls(0); runtime_draw_version(4, 4); }
     ec_set_bootloader_mode(0);
 }
 
+// Writes the current 160x144 frame as a PPM when EMBER_MKT_SHOT=<dir> is set (visual review aid, never in CI).
+void maybe_dump_frame(const char* name) {
+    const char* dir = std::getenv("EMBER_MKT_SHOT");
+    if (!dir || !*dir) return;
+    const int w = ec_width(), h = ec_height();
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* pal = ec_palette_rgba();
+    std::ofstream out(std::string(dir) + "/" + name + ".ppm", std::ios::binary);
+    out << "P6\n" << w << " " << h << "\n255\n";
+    for (int i = 0; i < w * h; ++i) out.write(reinterpret_cast<const char*>(pal + fb[i] * 4), 3);
+}
+
+// Bootloader MKT tab: LEFT/RIGHT cycle ALL / OFFICIAL / UPDATES / INSTALLED and the filtered position maps back to the real market index.
+void test_market_filter_cycling() {
+    std::array<uint8_t, 32> seed{};
+    for (size_t i = 0; i < 32; ++i) seed[i] = uint8_t(i + 7);
+    ember::ed25519::PubKey pub{};
+    ember::ed25519::PrivKey priv{};
+    ember::ed25519::keypair_from_seed(seed, pub, priv);
+    const std::string pub_hex = to_hex_str(pub.data(), 32);
+
+    ec_set_scripts_dir(nullptr);
+    ec_set_bootloader_mode(1);
+    ec_set_bootloader_version_code(120);
+    ec_market_reset();
+    ec_market_set_enabled(1);
+    ec_market_set_dev_pubkey(pub.data());
+
+    const std::string cart =
+        "// @cart.version: 1.1.0\n// @cart.version_code: 110\n"
+        "@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(3); }\n";
+    const std::string sha = sha256_hex(reinterpret_cast<const uint8_t*>(cart.data()), cart.size());
+    const auto icon_a = make_bmp24(24, 24, 12);
+    const auto icon_b = make_bmp24(24, 24, 13);
+    const std::string icon_a_sha = sha256_hex(icon_a.data(), icon_a.size());
+    const std::string icon_b_sha = sha256_hex(icon_b.data(), icon_b.size());
+
+    auto add = [&](int kind, const char* slug, const char* title, const char* author, const char* tag, const char* ver,
+                   int vc, int min_rt, bool official, const std::string& icon_sha) {
+        std::string pk, sg;
+        if (official) {
+            const std::string payload = market_canonical_payload(kind, slug, ver, vc, min_rt, sha, icon_sha);
+            ember::ed25519::Sig sig{};
+            check(ember::ed25519::sign(reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), pub, priv, sig),
+                  "filter test: ed25519::sign succeeds");
+            pk = pub_hex;
+            sg = to_hex_str(sig.data(), 64);
+        }
+        return ec_market_add_entry(kind, slug, title, author, tag, ver, vc, min_rt, int(cart.size()),
+                                   sha.c_str(), icon_sha.c_str(), pk.c_str(), sg.c_str());
+    };
+    const int e0 = add(0, "star_hopper", "Star Hopper", "Community", "ACTION", "1.0.0", 100, 10000, false, "none");
+    const int e1 = add(0, "glacier_slide", "Glacier Slide", "Ember Team", "PUZZLE", "1.1.0", 110, 10000, true, icon_a_sha);
+    const int e2 = add(0, "ember_spark", "Ember Spark", "Ember Team", "ARCADE", "1.0.0", 100, 10000, true, icon_b_sha);
+    const int e3 = add(1, "launcher", "Ember Bootloader", "Ember Team", "SYSTEM", "1.3.0", 130, 10200, true, "none");
+    check(e0 == 0 && e1 == 1 && e2 == 2 && e3 == 3, "filter test: four market entries added");
+    ec_market_set_entry_icon(e1, icon_a.data(), int(icon_a.size()));
+    ec_market_set_entry_icon(e2, icon_b.data(), int(icon_b.size()));
+    ec_catalog_upsert_cart("glacier_slide", "Glacier Slide", cart.data(), int(cart.size()), 100, nullptr, 0);   // installed v1.0.0: [UPD]
+    ec_catalog_upsert_cart("ember_spark", "Ember Spark", cart.data(), int(cart.size()), 100, nullptr, 0);       // installed current: [PLAY]
+    check(market_installed_status(e1) == 2 && market_installed_status(e2) == 1 && market_installed_status(e0) == 0 &&
+          market_installed_status(e3) == 2, "filter test: statuses are UPD, PLAY, GET, bootloader update");
+
+    std::string launcher_src;
+    for (int i = 0; i < ec_cart_count(); ++i) {
+        std::string nm(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+        if (nm == "launcher") { launcher_src.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i))); break; }
+    }
+    check(load_cart(launcher_src) == 0, "filter test: launcher loads");
+    ec_tick(0);
+    ec_tick(128);
+    ec_tick(0);                                      // SELECT tap: MKT tab
+    ec_market_take_refresh_request();
+    ec_market_set_state(kMarketReady, 0);
+    auto filter = [&]() { int64_t v = -1; debug::read_global_i64("g_m_filter", &v); return int(v); };
+    auto sel = [&]() { int64_t v = -1; debug::read_global_i64("g_m_sel", &v); return int(v); };
+    auto press = [&](int mask) { ec_tick(mask); ec_tick(0); };
+    ec_tick(0);
+    check(filter() == 0, "filter test: MKT tab opens on ALL");
+    maybe_dump_frame("filter_all");
+
+    // Bit masks: LEFT=1 (bit 0), RIGHT=2 (bit 1), UP=4 (bit 2), DOWN=8 (bit 3), A=16 (bit 4)
+    press(2);
+    check(filter() == 1, "RIGHT cycles to OFFICIAL");
+    maybe_dump_frame("filter_official");
+    press(2);
+    check(filter() == 2, "RIGHT cycles to UPDATES");
+    maybe_dump_frame("filter_updates");
+    press(2);
+    check(filter() == 3, "RIGHT cycles to INSTALLED");
+    maybe_dump_frame("filter_installed");
+    press(2);
+    check(filter() == 0, "RIGHT wraps INSTALLED back to ALL");
+    press(1);
+    check(filter() == 3, "LEFT wraps ALL back to INSTALLED");
+
+    // UPDATES lists only glacier_slide (real index 1); A queues exactly that install
+    press(1);
+    check(filter() == 2 && sel() == 0, "LEFT from INSTALLED reaches UPDATES with the cursor reset");
+    ec_market_take_install_request();
+    press(16);
+    check(ec_market_take_install_request() == e1, "A on the first UPDATES row installs the real market index of the update");
+    ec_market_set_state(kMarketReady, 0);
+
+    // OFFICIAL lists indices 1,2,3: DOWN twice reaches the bootloader (kind 1 -> index 3)
+    press(1);
+    press(1);
+    check(filter() == 0, "two LEFTs return to ALL");
+    press(2);
+    check(filter() == 1, "RIGHT to OFFICIAL again");
+    press(8);
+    press(8);
+    check(sel() == 2, "DOWN moves through the filtered list");
+    press(16);
+    check(ec_market_take_install_request() == e3, "A on the third OFFICIAL row installs the bootloader entry (real index 3)");
+    ec_market_set_state(kMarketReady, 0);
+
+    // UP/DOWN no longer cycle the filter and LEFT/RIGHT no longer move the cursor
+    check(filter() == 1 && sel() == 2, "UP/DOWN keep the filter; cursor stays inside the filtered list");
+
+    // Empty filter: with nothing installed the INSTALLED view is empty and helpful, and A is inert
+    ec_market_clear_entries();
+    ec_market_set_state(kMarketReady, 0);
+    ec_tick(0);
+    maybe_dump_frame("market_empty");
+    ec_market_set_state(kMarketError, kMarketErrNetwork);
+    ec_tick(0);
+    maybe_dump_frame("market_offline");
+
+    ec_market_set_dev_pubkey(nullptr);
+    ec_market_reset();
+    ec_market_set_enabled(0);
+    ec_set_bootloader_mode(0);
+}
+
+// Tests: (1) MARKET tile at slot 0 in LIB when online, hidden when offline;
+//        (2) Pre-loaded shipped carts linked to official market entries (baseline + signed update + hijack rejection).
+void test_market_tile_and_linked_shipped() {
+    std::string launcher_src;
+    for (int i = 0; i < ec_cart_count(); ++i) {
+        std::string nm(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+        if (nm == "launcher") { launcher_src.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i))); break; }
+    }
+    check(!launcher_src.empty(), "market tile test: launcher embedded");
+
+    auto tab_of = [&]() { int64_t v = -1; debug::read_global_i64("g_tab", &v); return int(v); };
+    auto gsel_of = [&]() { int64_t v = -1; debug::read_global_i64("g_sel", &v); return int(v); };
+    auto press = [&](int mask) { ec_tick(mask); ec_tick(0); };
+
+    // 1. Offline (market_available == 0): slot 0 is the first game cart (NOT market tile)
+    ec_set_scripts_dir(nullptr);
+    ec_set_bootloader_mode(1);
+    ec_market_reset();
+    ec_market_set_enabled(0);
+    catalog_clear_pending_launch();
+    check(load_cart(launcher_src) == 0, "market tile test: offline launcher loads");
+    ec_tick(0);
+    const int offline_hash = ec_stat(3);
+    press(16);  // A on slot 0 launches first embedded cart directly
+    char name_buf[64] = {};
+    const int launched_offline = ec_take_pending_launch(name_buf, int(sizeof name_buf));
+    check(launched_offline == 0 && tab_of() == 0, "offline slot 0 launches cart 0 and never opens MKT");
+
+    // 2. Online (market_available != 0): slot 0 is MARKET tile; A opens MKT; B returns to LIB; RIGHT+A launches cart 0
+    ec_set_scripts_dir(nullptr);
+    ec_set_bootloader_mode(1);
+    ec_market_reset();
+    ec_market_set_enabled(1);
+    ec_market_set_state(kMarketReady, 0);
+    catalog_clear_pending_launch();
+    check(load_cart(launcher_src) == 0, "market tile test: online launcher loads");
+    ec_tick(0);
+    const int online_lib_hash = ec_stat(3);
+    check(online_lib_hash != offline_hash, "online LIB renders distinct Market storefront tile at slot 0");
+    maybe_dump_frame("lib_market_tile");
+
+    check(gsel_of() == 0 && tab_of() == 0, "online LIB starts focused on slot 0 (MARKET tile)");
+    press(16);  // A on slot 0 opens MKT tab and requests initial refresh
+    check(tab_of() == 1, "pressing A on slot 0 opens MKT tab");
+    check(ec_market_take_refresh_request() == 1, "opening MKT via slot 0 queues catalog refresh");
+    check(ec_has_pending_launch() == 0, "opening MKT via slot 0 does not launch a cart");
+    ec_market_set_state(kMarketReady, 0);
+
+    press(32);  // B (bit 5 = 32) returns from MKT to LIB grid
+    check(tab_of() == 0, "pressing B in MKT returns to LIB grid");
+
+    press(2);   // RIGHT (bit 1 = 2) moves from slot 0 (MARKET) to slot 1 (cart 0)
+    check(gsel_of() == 1, "RIGHT moves from MARKET tile to first game cart (slot 1)");
+    press(16);  // A launches cart 0
+    char name_buf2[64] = {};
+    const int launched_online = ec_take_pending_launch(name_buf2, int(sizeof name_buf2));
+    check(launched_online == 0 && std::string(name_buf2) == std::string(name_buf),
+          "slot 1 in online LIB launches the exact same first cart as slot 0 offline");
+
+    // 3. Linked pre-loaded shipped carts (baseline + hijack rejection + signed official update)
+    const char* bsrc = nullptr;
+    size_t blen = 0;
+    int bvc = 0;
+    check(catalog_is_builtin_cart("last_ember", 10), "last_ember recognized as pre-loaded built-in cart");
+    check(!catalog_is_builtin_cart("ember_spark", 11), "community cart not treated as built-in");
+    check(catalog_builtin_baseline("last_ember", 10, &bsrc, &blen, &bvc) && bsrc && blen > 0 && bvc == 100,
+          "last_ember built-in baseline reports version_code 100");
+
+    std::array<uint8_t, 32> seed{};
+    for (size_t i = 0; i < 32; ++i) seed[i] = uint8_t(i + 21);
+    ember::ed25519::PubKey pub{};
+    ember::ed25519::PrivKey priv{};
+    ember::ed25519::keypair_from_seed(seed, pub, priv);
+    const std::string pub_hex = to_hex_str(pub.data(), 32);
+
+    ec_set_scripts_dir(nullptr);
+    ec_market_reset();
+    ec_market_set_enabled(1);
+    ec_market_set_dev_pubkey(pub.data());
+
+    const std::string bsha = sha256_hex(reinterpret_cast<const uint8_t*>(bsrc), blen);
+    // 3a. Linked official baseline (exact compiled-in sha256 at vc 100) verifies as official & [PLAY]
+    const int idx_base = ec_market_add_entry(
+        0, "last_ember", "Last Ember", "Ember Team", "ACTION", "1.0.0", 100, 10000,
+        int(blen), bsha.c_str(), "none", "", "");
+    check(idx_base == 0 && ec_market_entry_official(idx_base) == 1,
+          "linked baseline entry for last_ember verifies as official via compiled-in sha256");
+    check(market_installed_status(idx_base) == 1 && market_installed_version_code(idx_base) == 100,
+          "linked baseline entry reports installed [PLAY] at version_code 100");
+
+    // 3b. Unsigned spoof trying to bump last_ember to vc 200 is rejected
+    const std::string spoof_cart =
+        "// @cart.version: 2.0.0\n// @cart.version_code: 200\n"
+        "@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(9); }\n";
+    const std::string spoof_sha = sha256_hex(reinterpret_cast<const uint8_t*>(spoof_cart.data()), spoof_cart.size());
+    const int idx_spoof = ec_market_add_entry(
+        0, "last_ember", "Fake Last Ember", "Mallory", "ACTION", "2.0.0", 200, 10000,
+        int(spoof_cart.size()), spoof_sha.c_str(), "none", "", "");
+    check(idx_spoof == 1 && ec_market_entry_official(idx_spoof) == 0,
+          "unsigned last_ember v2.0.0 is NOT marked official");
+    check(market_installed_status(idx_spoof) == 1,
+          "unsigned spoof does NOT advertise [UPD] over pre-loaded official cart");
+    check(market_request_install(idx_spoof) == 0,
+          "market_request_install refuses unsigned override of pre-loaded cart");
+    check(ec_market_verify_download(idx_spoof, spoof_cart.data(), int(spoof_cart.size())) == kMarketErrBadSig,
+          "ec_market_verify_download rejects unsigned override of pre-loaded cart with kMarketErrBadSig");
+
+    // 3c. Signed official v1.1.0 (vc 110) update for last_ember advertises [UPD] and verifies cleanly
+    const std::string upd_cart =
+        "// @cart.version: 1.1.0\n// @cart.version_code: 110\n"
+        "@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(2); }\n";
+    const std::string upd_sha = sha256_hex(reinterpret_cast<const uint8_t*>(upd_cart.data()), upd_cart.size());
+    const std::string upd_payload = market_canonical_payload(0, "last_ember", "1.1.0", 110, 10000, upd_sha, "none");
+    ember::ed25519::Sig upd_sig{};
+    check(ember::ed25519::sign(reinterpret_cast<const uint8_t*>(upd_payload.data()), upd_payload.size(), pub, priv, upd_sig),
+          "sign official last_ember v1.1.0 update");
+    const std::string upd_sig_hex = to_hex_str(upd_sig.data(), 64);
+    const int idx_upd = ec_market_add_entry(
+        0, "last_ember", "Last Ember", "Ember Team", "ACTION", "1.1.0", 110, 10000,
+        int(upd_cart.size()), upd_sha.c_str(), "none", pub_hex.c_str(), upd_sig_hex.c_str());
+    check(idx_upd == 2 && ec_market_entry_official(idx_upd) == 1,
+          "signed official last_ember v1.1.0 verifies as official");
+    check(market_installed_status(idx_upd) == 2,
+          "signed official last_ember v1.1.0 advertises [UPD] over baseline vc 100");
+    check(ec_market_verify_download(idx_upd, upd_cart.data(), int(upd_cart.size())) == kMarketErrNone,
+          "ec_market_verify_download accepts signed official last_ember v1.1.0 update");
+    check(ec_catalog_upsert_cart("last_ember", "Last Ember", upd_cart.data(), int(upd_cart.size()),
+                                 110, nullptr, 0) == 1,
+          "upserting signed last_ember v1.1.0 succeeds");
+    check(market_installed_status(idx_upd) == 1 && market_installed_version_code(idx_upd) == 110,
+          "after update last_ember reports [PLAY] at version_code 110");
+
+    ec_market_set_dev_pubkey(nullptr);
+    ec_market_reset();
+    ec_market_set_enabled(0);
+    ec_set_bootloader_mode(0);
+    ec_set_scripts_dir(nullptr);
+}
+
+void test_global_leaderboards() {
+    ec_lb_reset();
+    ec_set_bootloader_mode(0);
+
+    // 1. Pure tag, board, slug, and score validation
+    std::string norm;
+    check(lb_validate_and_normalize_tag("CONNOR", 6, norm) && norm == "CONNOR", "tag CONNOR accepted");
+    check(lb_validate_and_normalize_tag("connor", 6, norm) && norm == "CONNOR", "lowercase connor auto-uppercased");
+    check(lb_validate_and_normalize_tag("P1-ACE", 6, norm) && norm == "P1-ACE", "tag P1-ACE accepted");
+    check(lb_validate_and_normalize_tag("ACE_99", 6, norm) && norm == "ACE_99", "tag ACE_99 accepted");
+    check(lb_validate_and_normalize_tag("123", 3, norm) && norm == "123", "3-char tag accepted");
+    check(lb_validate_and_normalize_tag("12345678", 8, norm) && norm == "12345678", "8-char tag accepted");
+    check(!lb_validate_and_normalize_tag("AB", 2, norm), "2-char tag AB rejected");
+    check(!lb_validate_and_normalize_tag("ABCDEFGHI", 9, norm), "9-char tag ABCDEFGHI rejected");
+    check(!lb_validate_and_normalize_tag("bad!tag", 7, norm), "bad!tag with exclamation rejected");
+    check(!lb_validate_and_normalize_tag("A B", 3, norm), "tag with space rejected");
+    check(!lb_validate_and_normalize_tag("", 0, norm), "empty tag rejected");
+
+    check(lb_is_valid_board("main", 4), "board main valid");
+    check(lb_is_valid_board("hard_mode-1", 11), "board hard_mode-1 valid");
+    check(!lb_is_valid_board("MAIN", 4), "uppercase board rejected");
+    check(!lb_is_valid_board("../etc", 6), "traversal board rejected");
+    check(!lb_is_valid_board("12345678901234567", 17), "17-char board rejected");
+
+    check(lb_is_valid_game_slug("ember_spark", 11), "game slug ember_spark valid");
+    check(!lb_is_valid_game_slug("launcher", 8), "bootloader slug launcher rejected");
+    check(!lb_is_valid_game_slug("bootloader", 10), "bootloader slug bootloader rejected");
+    check(!lb_is_valid_game_slug("../bad", 6), "traversal slug rejected");
+
+    check(lb_is_valid_score(0) && lb_is_valid_score(2000000000LL) && lb_is_valid_score(-2000000000LL),
+          "bounded scores accepted");
+    check(!lb_is_valid_score(2000000001LL) && !lb_is_valid_score(-2000000001LL),
+          "out-of-range scores rejected");
+
+    // 2. Unlinked cart & offline fail-closed in Ember script
+    const std::string lb_probe = R"(
+global g_avail: i64 = -1;
+global g_sub_bad1: i64 = -1;
+global g_sub_bad2: i64 = -1;
+global g_sub_bad3: i64 = -1;
+global g_sub_ok: i64 = -1;
+global g_fetch_ok: i64 = -1;
+global g_status: i64 = -1;
+global g_cnt: i64 = -1;
+global g_r0: i64 = -1;
+global g_s0: i64 = -1;
+global g_c0: i64 = -1;
+global g_my_rank: i64 = -1;
+global g_draw_w: i64 = -1;
+
+@entry
+fn boot() -> i64 {
+    g_avail = lb_available();
+    g_sub_bad1 = lb_submit("AB", 100);
+    g_sub_bad2 = lb_submit("ABCDEFGHI", 100);
+    g_sub_bad3 = lb_submit("bad!tag", 100);
+    g_sub_ok = lb_submit("connor", 9500);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(0);
+    g_avail = lb_available();
+    g_status = lb_status();
+    g_cnt = lb_count();
+    g_r0 = lb_rank(0);
+    g_s0 = lb_score(0);
+    g_c0 = lb_name_char(0, 0);
+    g_my_rank = lb_my_rank();
+    g_draw_w = lb_draw_name(0, 8, 8);
+    if (btnp(4)) {
+        g_fetch_ok = lb_fetch("hard");
+    }
+}
+)";
+
+    // Case A: Offline (enabled=0), even with a linked slug -> lb_available() == 0
+    ec_lb_set_enabled(0);
+    check(ec_lb_set_cart("ember_spark", "", 100) == 1, "ec_lb_set_cart accepts valid game slug");
+    check(load_cart(lb_probe) == 0, "lb probe compiles offline");
+    int64_t v = -1;
+    check(debug::read_global_i64("g_avail", &v) && v == 0, "offline lb_available() == 0");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 0, "offline lb_submit() returns 0");
+    check(ec_lb_take_request() == kLbReqNone, "offline queues zero host requests");
+    check(ec_tick(16) == 0, "offline tick with lb_fetch does not trap");
+    check(ec_lb_take_request() == kLbReqNone, "offline lb_fetch queues zero host requests");
+
+    // Case B: Online (enabled=1), unlinked local draft -> lb_available() == 0
+    ec_lb_set_enabled(1);
+    ec_lb_clear_cart();
+    check(load_cart(lb_probe) == 0, "lb probe compiles as unlinked draft");
+    check(debug::read_global_i64("g_avail", &v) && v == 0, "unlinked draft lb_available() == 0");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 0, "unlinked draft lb_submit() returns 0");
+    check(ec_lb_take_request() == kLbReqNone, "unlinked draft queues zero host requests");
+
+    // Case C: Online + bootloader mode -> lb_available() == 0
+    ec_set_bootloader_mode(1);
+    check(ec_lb_set_cart("ember_spark", "", 100) == 1, "cart slug set");
+    check(ec_lb_available() == 0, "ec_lb_available() == 0 in bootloader mode");
+    ec_set_bootloader_mode(0);
+
+    // Case D: Online + linked market-synced cart -> full submit/fetch roundtrip
+    const std::string sha(64, 'a');
+    check(ec_lb_set_cart("ember_spark", sha.c_str(), 105) == 1, "linked ember_spark cart");
+    check(ec_lb_available() == 1, "ec_lb_available() == 1 for linked market cart");
+    check(load_cart(lb_probe) == 0, "lb probe compiles for linked cart");
+    check(debug::read_global_i64("g_avail", &v) && v == 1, "linked cart lb_available() == 1");
+    check(debug::read_global_i64("g_sub_bad1", &v) && v == 0, "lb_submit('AB') rejected");
+    check(debug::read_global_i64("g_sub_bad2", &v) && v == 0, "lb_submit('ABCDEFGHI') rejected");
+    check(debug::read_global_i64("g_sub_bad3", &v) && v == 0, "lb_submit('bad!tag') rejected");
+    check(debug::read_global_i64("g_sub_ok", &v) && v == 1, "lb_submit('connor', 9500) queued");
+
+    check(ec_lb_take_request() == kLbReqSubmit, "host takes pending submit request");
+    check(std::string(ec_lb_req_slug_ptr(), size_t(ec_lb_req_slug_len())) == "ember_spark", "req slug matches");
+    check(std::string(ec_lb_req_board_ptr(), size_t(ec_lb_req_board_len())) == "main", "req board defaults to main");
+    check(std::string(ec_lb_req_tag_ptr(), size_t(ec_lb_req_tag_len())) == "CONNOR", "req tag auto-uppercased");
+    check(ec_lb_req_score() == 9500, "req score matches 9500");
+    check(std::string(ec_lb_req_sha256_ptr(), size_t(ec_lb_req_sha256_len())) == sha, "req sha256 matches");
+    check(ec_lb_req_version_code() == 105, "req version_code matches 105");
+    check(ec_lb_take_request() == kLbReqNone, "taking request drains queue");
+
+    // Host pushes leaderboard response back into core
+    ec_lb_clear_entries();
+    check(ec_lb_add_entry(1, "P1-ACE", 12000) == 0, "host adds entry 0");
+    check(ec_lb_add_entry(2, "CONNOR", 9500) == 1, "host adds entry 1");
+    check(ec_lb_add_entry(3, "bad!", 5000) == -1, "host rejects invalid tag in ec_lb_add_entry");
+    ec_lb_set_my_rank(2);
+    ec_lb_set_status(kLbStatusReady);
+
+    check(ec_tick(16) == 0, "tick reads cached entries and triggers lb_fetch('hard')");
+    check(debug::read_global_i64("g_status", &v) && v == kLbStatusReady, "lb_status() == ready");
+    check(debug::read_global_i64("g_cnt", &v) && v == 2, "lb_count() == 2");
+    check(debug::read_global_i64("g_r0", &v) && v == 1, "lb_rank(0) == 1");
+    check(debug::read_global_i64("g_s0", &v) && v == 12000, "lb_score(0) == 12000");
+    check(debug::read_global_i64("g_c0", &v) && v == 'P', "lb_name_char(0, 0) == 'P'");
+    check(debug::read_global_i64("g_my_rank", &v) && v == 2, "lb_my_rank() == 2");
+    check(debug::read_global_i64("g_draw_w", &v) && v > 0, "lb_draw_name(0, 8, 8) draws pixels");
+    check(debug::read_global_i64("g_fetch_ok", &v) && v == 1, "lb_fetch('hard') queued");
+    check(ec_lb_take_request() == kLbReqFetch, "host takes pending fetch request");
+    check(std::string(ec_lb_req_board_ptr(), size_t(ec_lb_req_board_len())) == "hard", "fetch board is 'hard'");
+
+    // Switching cart clears previous leaderboard state
+    check(ec_lb_set_cart("star_hopper", "", 100) == 1, "switch to star_hopper");
+    check(lb_entry_count() == 0 && lb_get_my_rank() == 0 && lb_get_status() == kLbStatusIdle,
+          "switching cart clears cached leaderboard entries and rank");
+
+    // Clean up
+    ec_lb_reset();
+    ec_lb_set_enabled(0);
+}
+
 }  // namespace
 
 int main() {
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 78, "78 console natives registered");
+    check(debug::console_native_names().size() == 89, "89 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();
     test_host_scripts_dir_and_sandbox();
     test_market_crypto_isolation_and_ui();
+    test_market_filter_cycling();
+    test_market_tile_and_linked_shipped();
+    test_global_leaderboards();
     std::printf("console_bootloader_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

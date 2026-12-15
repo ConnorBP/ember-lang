@@ -21,7 +21,7 @@ grep -q 'stale embed' "$ROOT/console/tests/console_abi_test.cjs" || {
 # ---- static gates for the page files (docs/planning/plan_CART2_LIFESIM.md 4.E.12); they run before the module checks ----
 # The generated modules are excluded from the JS lists; the dev mock and bench are covered.
 JSFILES=()
-for f in "$ROOT"/web/console/*.js "$ROOT"/web/console/dev/*.js; do
+for f in "$ROOT"/web/console/*.js "$ROOT"/web/console/dev/*.js "$ROOT"/web/console/admin/*.js; do
   [ -f "$f" ] || continue
   case "$(basename "$f")" in ember_console.js|ember_console_js.js) continue ;; esac
   JSFILES+=("$f")
@@ -31,7 +31,7 @@ for f in "${JSFILES[@]}"; do
   node --check "$f" > "$LOGDIR/check.out" 2>&1 || { cat "$LOGDIR/check.out"; echo "::error::node --check failed on ${f#$ROOT/}"; rc=1; }
 done
 # RC 4.B.13: page files are pure ASCII
-for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html"; do
+for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html" "$ROOT/web/console/admin/index.html" "$ROOT/web/console/admin/admin.css"; do
   [ -f "$f" ] || { echo "::error::${f#$ROOT/} is missing"; rc=1; continue; }
   n="$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$f" | wc -c | tr -d ' ')"
   [ "$n" = 0 ] || { echo "::error::${f#$ROOT/} holds $n non-ASCII or control bytes (page files are ASCII only, RC 4.B.13)"; rc=1; }
@@ -100,6 +100,8 @@ wave1_music_wasm_and_fast() {
   grep -q '^bundle_carts_test: PASS$' "$LOGDIR/bundle_carts.log" || { tail -20 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/saves_logic_test.cjs" "$ROOT" > "$LOGDIR/saves_logic.log" 2>&1 || { tail -40 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test failed"; sub_rc=1; }
   grep -q '^saves_logic_test: PASS$' "$LOGDIR/saves_logic.log" || { tail -20 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/saves_isolation_test.cjs" "$ROOT" > "$LOGDIR/saves_isolation.log" 2>&1 || { tail -40 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test failed"; sub_rc=1; }
+  grep -q '^saves_isolation_test: PASS$' "$LOGDIR/saves_isolation.log" || { tail -20 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   t0=$SECONDS
@@ -161,6 +163,12 @@ wave1_music_wasm_and_fast() {
   # cart_market_test: Market API, Ed25519 signing, static index, Pages Function adapter, server.cjs security, and WASM EP.CartMarket integration
   node "$ROOT/console/tests/cart_market_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_market.log" 2>&1 || { tail -40 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test failed"; sub_rc=1; }
   grep -q '^cart_market_test: PASS$' "$LOGDIR/cart_market.log" || { tail -20 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test printed no PASS line"; sub_rc=1; }
+  # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
+  node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { tail -40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
+  grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { tail -20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }
+  # leaderboard_test: Global Leaderboards (character-limited player IDs, server.cjs + Pages Function parity, EP.CartMarket bridge)
+  node "$ROOT/console/tests/leaderboard_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/leaderboard.log" 2>&1 || { tail -40 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test failed"; sub_rc=1; }
+  grep -q '^leaderboard_test: PASS$' "$LOGDIR/leaderboard.log" || { tail -20 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test printed no PASS line"; sub_rc=1; }
   # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
   t_ls=$SECONDS
   node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }

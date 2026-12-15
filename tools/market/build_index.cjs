@@ -9,6 +9,97 @@ const fs = require('fs');
 const path = require('path');
 const M = require('./crypto.cjs');
 
+const SHIPPED_CART_META = {
+  last_ember: { title: 'Last Ember', tag: 'ACTION', summary: 'Keep the flame alive through the storm in an endless runner.' },
+  homefire: { title: 'Homefire', tag: 'RPG', summary: 'Tend a cozy cottage, craft furniture, and care for Wick.' },
+  warmlings: { title: 'Warmlings', tag: 'PUZZLE', summary: 'Swap and merge puzzle with fifty cozy houses across five streets.' },
+  ridge_run: { title: 'Ridge Run', tag: 'ACTION', summary: 'Dash across mountain ridges and outrun the rising ash.' },
+  mosskeep: { title: 'Mosskeep', tag: 'RPG', summary: 'Explore mossy ruins, solve switches, and unlock ancient keeps.' },
+  iron_crater: { title: 'Iron Crater', tag: 'ARCADE', summary: 'Defend the crater rim against waves of descending meteors.' },
+  ember_pong: { title: 'Ember Pong', tag: 'ARCADE', summary: 'Fast-paced fiery paddle rally with power-ups and dynamic audio.' },
+  cinder_run: { title: 'Cinder Run', tag: 'ACTION', summary: 'Sprint through vaulted cavern arches and leap molten gaps.' },
+  ember_pinball: { title: 'Ember Pinball', tag: 'ARCADE', summary: 'Forge-themed pinball table with bumpers, multiball, and ramps.' },
+  blaze_maze: { title: 'Blaze Maze', tag: 'ARCADE', summary: 'Outmaneuver ember wisps and clear every glowing pellet.' },
+  steamworks: { title: 'Steamworks', tag: 'PUZZLE', summary: 'Route steam pressure and align brass pipes under tight par.' },
+  tidewatch: { title: 'Tidewatch', tag: 'RPG', summary: 'Tend the coastal lighthouse and guide ships through squalls.' },
+  sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
+  hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
+};
+
+function sortMarketItems(entries) {
+  // Deterministic order: bootloader first, then official (non-preloaded updates before preloaded), then alphabetical by slug.
+  entries.sort((a, b) => {
+    const ak = a.entry.kind === 'bootloader' ? 0 : 1;
+    const bk = b.entry.kind === 'bootloader' ? 0 : 1;
+    if (ak !== bk) return ak - bk;
+    if (a.entry.official !== b.entry.official) return a.entry.official ? -1 : 1;
+    return a.entry.slug < b.entry.slug ? -1 : (a.entry.slug > b.entry.slug ? 1 : 0);
+  });
+  return entries;
+}
+
+function loadShippedCartsFromDir(shippedDir) {
+  const entries = [];
+  if (!shippedDir || !fs.existsSync(shippedDir)) return entries;
+  const rootCanon = fs.realpathSync(shippedDir);
+  for (const slug of Object.keys(SHIPPED_CART_META)) {
+    const meta = SHIPPED_CART_META[slug];
+    const cartPath = path.join(rootCanon, slug + '.ember');
+    if (!fs.existsSync(cartPath)) continue;
+    const sourceBuf = fs.readFileSync(cartPath);
+    const srcCheck = M.validateCartSource(sourceBuf);
+    if (!srcCheck.ok) {
+      throw new Error('invalid shipped cart "' + slug + '": ' + srcCheck.error);
+    }
+    const headers = M.parseCartHeaders(sourceBuf.toString('utf8'));
+    const dirIcon = path.join(rootCanon, slug, 'icon.bmp');
+    const flatIcon = path.join(rootCanon, slug + '.bmp');
+    const iconPath = fs.existsSync(dirIcon) ? dirIcon : (fs.existsSync(flatIcon) ? flatIcon : null);
+    let iconBuf = null;
+    let iconSha = 'none';
+    if (iconPath) {
+      iconBuf = fs.readFileSync(iconPath);
+      const bmpCheck = M.validateBmp24x24(iconBuf);
+      if (!bmpCheck.ok) {
+        throw new Error('invalid shipped cart icon "' + slug + '": ' + bmpCheck.error);
+      }
+      iconSha = bmpCheck.sha256;
+    }
+    const version = (headers.version && M.isValidSemver(headers.version)) ? headers.version : '1.0.0';
+    const versionCode = (headers.version_code && M.isPositiveInt(headers.version_code)) ? headers.version_code : 100;
+    const minRuntime = (headers.min_runtime_version && M.isPositiveInt(headers.min_runtime_version))
+      ? headers.min_runtime_version : 10000;
+    entries.push({
+      entry: {
+        kind: 'game',
+        slug,
+        title: meta.title,
+        author: 'Ember Team',
+        tag: meta.tag,
+        summary: meta.summary,
+        changelog: 'Pre-loaded official Ember Pocket cart.',
+        version,
+        version_code: versionCode,
+        min_runtime_version: minRuntime,
+        size_bytes: srcCheck.buf.length,
+        sha256: srcCheck.sha256,
+        has_icon: !!iconBuf,
+        icon_size_bytes: iconBuf ? iconBuf.length : 0,
+        icon_sha256: iconSha,
+        official: true,
+        preloaded: true,
+        pubkey: '',
+        signature: '',
+        cart_url: 'carts/' + slug + '/cart.ember',
+        icon_url: iconBuf ? ('carts/' + slug + '/icon.bmp') : '',
+      },
+      sourceBuf,
+      iconBuf,
+    });
+  }
+  return sortMarketItems(entries);
+}
+
 function loadCatalogFromDir(cartsDir, officialPubKeys) {
   const entries = [];
   if (!fs.existsSync(cartsDir)) return entries;
@@ -44,15 +135,27 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
     entries.push({ entry: check.entry, sourceBuf, iconBuf });
   }
 
-  // Deterministic order: bootloader first, then official, then alphabetical by slug.
-  entries.sort((a, b) => {
-    const ak = a.entry.kind === 'bootloader' ? 0 : 1;
-    const bk = b.entry.kind === 'bootloader' ? 0 : 1;
-    if (ak !== bk) return ak - bk;
-    if (a.entry.official !== b.entry.official) return a.entry.official ? -1 : 1;
-    return a.entry.slug < b.entry.slug ? -1 : (a.entry.slug > b.entry.slug ? 1 : 0);
-  });
-  return entries;
+  return sortMarketItems(entries);
+}
+
+function mergeCatalogEntries(marketItems, shippedItems) {
+  const bySlug = new Map();
+  for (const item of shippedItems) {
+    bySlug.set(item.entry.slug, item);
+  }
+  for (const item of marketItems) {
+    const existing = bySlug.get(item.entry.slug);
+    if (existing && existing.entry.preloaded) {
+      if (!item.entry.official) {
+        throw new Error('unsigned market cart "' + item.entry.slug + '" cannot override pre-loaded official cart');
+      }
+      if (item.entry.version_code < existing.entry.version_code) {
+        throw new Error('market cart "' + item.entry.slug + '" version_code cannot be lower than pre-loaded baseline');
+      }
+    }
+    bySlug.set(item.entry.slug, item);
+  }
+  return sortMarketItems(Array.from(bySlug.values()));
 }
 
 function buildEnvelope(carts, officialPubKeys, latestRuntime, generatedAt) {
@@ -80,7 +183,16 @@ function buildIndex(opts) {
   const cartsDir = path.resolve(opts.cartsDir);
   const outDir = path.resolve(opts.outDir);
   const officialPubKeys = opts.officialPubKeys || M.OFFICIAL_PUBKEYS;
-  const loaded = loadCatalogFromDir(cartsDir, officialPubKeys);
+  const marketLoaded = loadCatalogFromDir(cartsDir, officialPubKeys);
+  let shippedLoaded = [];
+  if (opts.includeShipped !== false) {
+    const defaultShipped = path.resolve(cartsDir, '..', '..', 'console', 'carts');
+    const shippedDir = opts.shippedDir ? path.resolve(opts.shippedDir) : defaultShipped;
+    if (fs.existsSync(path.join(shippedDir, 'last_ember.ember'))) {
+      shippedLoaded = loadShippedCartsFromDir(shippedDir);
+    }
+  }
+  const loaded = mergeCatalogEntries(marketLoaded, shippedLoaded);
   const carts = loaded.map((x) => x.entry);
   const env = buildEnvelope(carts, officialPubKeys, opts.latestRuntime, opts.generatedAt);
 
@@ -107,11 +219,19 @@ function buildIndex(opts) {
 }
 
 function parseArgs(argv) {
-  const out = { cartsDir: 'market/carts', outDir: '_site/api/v1', officialPubKeys: null };
+  const out = {
+    cartsDir: 'market/carts',
+    outDir: '_site/api/v1',
+    shippedDir: null,
+    includeShipped: true,
+    officialPubKeys: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--carts-dir') out.cartsDir = argv[++i];
     else if (a === '--out') out.outDir = argv[++i];
+    else if (a === '--shipped-dir') out.shippedDir = argv[++i];
+    else if (a === '--no-shipped') out.includeShipped = false;
     else if (a === '--pubkey') {
       if (!out.officialPubKeys) out.officialPubKeys = M.OFFICIAL_PUBKEYS.slice();
       out.officialPubKeys.push(argv[++i]);
@@ -125,7 +245,10 @@ if (require.main === module) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {
-      console.log('usage: node tools/market/build_index.cjs --carts-dir market/carts --out <dir>/api/v1 [--pubkey <hex>]');
+      console.log(
+        'usage: node tools/market/build_index.cjs --carts-dir market/carts --out <dir>/api/v1 ' +
+        '[--shipped-dir console/carts | --no-shipped] [--pubkey <hex>]'
+      );
       process.exit(0);
     }
     const env = buildIndex(args);
@@ -136,4 +259,11 @@ if (require.main === module) {
   }
 }
 
-module.exports = { loadCatalogFromDir, buildEnvelope, buildIndex };
+module.exports = {
+  SHIPPED_CART_META,
+  loadShippedCartsFromDir,
+  loadCatalogFromDir,
+  mergeCatalogEntries,
+  buildEnvelope,
+  buildIndex,
+};

@@ -13,7 +13,7 @@ hot-swaps the new code into the running game without a page reload.
 This page is for people writing carts. Four carts ship with the console: `HELLO` (a short starter),
 `LAST EMBER` (a complete endless runner you can remix), `HOMEFIRE` (a cosy house-and-pet game you can remix) and
 `WARMLINGS` (a swap-and-merge puzzle with friends who live on the board, which you can remix).
-Pick any of them in the toolbar.
+Pick any of them in the toolbar, or browse and publish community carts via the Bootloader `MKT` tab and **Share > Publish to Market** (see [Cart Market & Signing Guide](12-cart-market.md)).
 
 **Install it as an app.** The published site is a Progressive Web App. Chrome, Edge and other browsers offer Install in the
 address bar or the menu, and on an iPhone or iPad Share > Add to Home Screen does the same. The installed app opens in its own
@@ -331,6 +331,8 @@ A button number outside 0..7 is simply false.
 | `load(slot: i64) -> i64` | read a slot; 0 for slots outside 0..63 |
 | `trace(s: u8[])` | add a line to the log panel |
 | `tracen(v: i64)` | add a number as a line to the log panel |
+| `runtime_version() -> i64` | console runtime version code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `10200` for `1.2.0`) |
+| `runtime_draw_version(x: i64, y: i64) -> i64` | draw the current runtime version string (`v1.2.0`) at `(x, y)` |
 
 ### `ext_math`
 

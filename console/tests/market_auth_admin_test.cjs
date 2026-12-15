@@ -1,0 +1,636 @@
+#!/usr/bin/env node
+// console/tests/market_auth_admin_test.cjs <REPO>
+// Comprehensive test suite for Secure SSO Auth (OAuth2/OIDC+PKCE), HMAC-SHA256 sessions,
+// double-submit CSRF, open-redirect guards, authenticated publishing & ownership, bans,
+// telemetry/stats, Admin API RBAC & audit log, parity between tools/market/server.cjs and
+// functions/api/v1/[[route]].js, and Web AuthPublishUi helpers.
+// Prints `market_auth_admin_test: PASS` or exits 1. Pure 7-bit ASCII.
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+const args = process.argv.slice(2);
+if (args.length < 1) {
+  console.error('usage: market_auth_admin_test.cjs <REPO>');
+  process.exit(2);
+}
+const ROOT = path.resolve(args[0]);
+
+const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
+const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
+const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
+
+let checks = 0;
+let failures = 0;
+function check(ok, msg) {
+  checks++;
+  if (!ok) {
+    failures++;
+    console.log('FAIL ' + msg);
+  }
+}
+
+function makeBmp24(w, h) {
+  const rowBytes = Math.floor((w * 24 + 31) / 32) * 4;
+  const pixBytes = rowBytes * h;
+  const buf = Buffer.alloc(54 + pixBytes, 0);
+  buf[0] = 0x42; buf[1] = 0x4d;
+  buf.writeUInt32LE(54 + pixBytes, 2);
+  buf.writeUInt32LE(54, 10);
+  buf.writeUInt32LE(40, 14);
+  buf.writeInt32LE(w, 18);
+  buf.writeInt32LE(h, 22);
+  buf.writeUInt16LE(1, 26);
+  buf.writeUInt16LE(24, 28);
+  buf.writeUInt32LE(0, 30);
+  return buf;
+}
+
+function httpReq(port, method, urlPath, body, headers) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      method,
+      path: urlPath,
+      headers: headers || {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        let json = null;
+        try { json = JSON.parse(buf.toString('utf8')); } catch (e) { /* non-json */ }
+        resolve({ status: res.statusCode, headers: res.headers, buf, text: buf.toString('utf8'), json });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function extractCookies(setCookieHeader) {
+  const list = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : (setCookieHeader ? [setCookieHeader] : []);
+  const map = {};
+  for (const line of list) {
+    const first = String(line).split(';')[0];
+    const eq = first.indexOf('=');
+    if (eq > 0) map[first.slice(0, eq).trim()] = first.slice(eq + 1).trim();
+  }
+  return { list, map };
+}
+
+function cookieHeaderFrom(map) {
+  return Object.entries(map).filter(([, v]) => v !== '').map(([k, v]) => k + '=' + v).join('; ');
+}
+
+function getSetCookiesFromHeaders(headers) {
+  if (typeof headers.getSetCookie === 'function') return headers.getSetCookie();
+  const raw = headers.get('set-cookie');
+  return raw ? [raw] : [];
+}
+
+function sha256B64url(str) {
+  return crypto.createHash('sha256').update(str, 'utf8').digest('base64')
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+const SAMPLE_SRC = '// @cart.title: Alpha Quest\n// @cart.version: 1.0.0\n// @cart.version_code: 10000\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n';
+
+async function runNodeServerTests(scratch) {
+  console.log('-- 2. Node server.cjs SSO/PKCE, CSRF, Ownership, Bans, Telemetry & Admin API');
+
+  // 2a. Verify dev auth is disabled by default
+  const defSrv = createMarketServer({
+    cartsDir: path.join(scratch, 'def_carts'),
+    env: {},
+  });
+  await new Promise((r) => defSrv.listen(0, '127.0.0.1', r));
+  const defPort = defSrv.address().port;
+  try {
+    const prov = await httpReq(defPort, 'GET', '/api/v1/auth/providers');
+    check(prov.status === 200 && prov.json.dev_auth_enabled === false && prov.json.providers.length === 0,
+      'Node default config has dev auth disabled and no unconfigured providers');
+    const devLogin = await httpReq(defPort, 'GET', '/api/v1/auth/login?provider=dev');
+    check(devLogin.status === 400, 'Node rejects dev login when EMBER_ALLOW_DEV_AUTH is not set');
+  } finally {
+    await new Promise((r) => defSrv.close(r));
+  }
+
+  // 2b. Full server with GitHub OAuth mock + Admin email bootstrap + staticWebDir
+  const pendingProfiles = {
+    'code_alice': { sub: '101', handle: 'alice', name: 'Alice Dev', email: 'alice@example.com' },
+    'code_bob': { sub: '202', handle: 'bob', name: 'Bob Dev', email: 'bob@example.com' },
+    'code_admin': { sub: '999', handle: 'boss', name: 'Boss Admin', email: 'boss@ember.dev' },
+  };
+  let lastPkceVerifier = '';
+
+  const srv = createMarketServer({
+    cartsDir: path.join(scratch, 'node_carts'),
+    staticWebDir: path.join(ROOT, 'web', 'console'),
+    sessionSecret: 'test-session-secret-32-bytes-minimum-key',
+    rateLimitMax: 50,
+    rateLimitWindowMs: 60000,
+    env: {
+      EMBER_OAUTH_GITHUB_CLIENT_ID: 'gh-client-1',
+      EMBER_OAUTH_GITHUB_CLIENT_SECRET: 'gh-secret-1',
+      EMBER_ADMIN_EMAILS: 'boss@ember.dev',
+    },
+    oauthExchange: async ({ provider, code, code_verifier }) => {
+      lastPkceVerifier = code_verifier;
+      if (provider !== 'github' || !pendingProfiles[code]) throw new Error('unknown test code');
+      return pendingProfiles[code];
+    },
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+
+  // Seed a leaderboard entry for moderation testing
+  srv._authAdmin.state.leaderboards['alpha_game'] = [
+    { id: 'entry_1', score: 999999, player: 'cheater' },
+    { id: 'entry_2', score: 1200, player: 'legit' },
+  ];
+
+  async function ssoLoginAs(codeKey, returnTo) {
+    const q = '/api/v1/auth/login?provider=github' + (returnTo ? ('&return_to=' + encodeURIComponent(returnTo)) : '');
+    const loginRes = await httpReq(port, 'GET', q);
+    check(loginRes.status === 302, 'login returns 302 redirect for ' + codeKey);
+    const loc = new URL(loginRes.headers.location);
+    const state = loc.searchParams.get('state');
+    const challenge = loc.searchParams.get('code_challenge');
+    check(loc.searchParams.get('code_challenge_method') === 'S256' && !!challenge && !!state,
+      'login redirect includes PKCE S256 challenge and state for ' + codeKey);
+    const c1 = extractCookies(loginRes.headers['set-cookie']);
+    check(c1.list.some((s) => s.includes('HttpOnly') && s.includes('SameSite=Lax') && s.startsWith('ember_oauth_state=')),
+      'login sets HttpOnly SameSite=Lax signed oauth state cookie');
+
+    const cbRes = await httpReq(port, 'GET', '/api/v1/auth/callback?code=' + codeKey + '&state=' + encodeURIComponent(state), null, {
+      Cookie: cookieHeaderFrom(c1.map),
+    });
+    check(cbRes.status === 302, 'callback succeeds with 302 for ' + codeKey);
+    check(sha256B64url(lastPkceVerifier) === challenge, 'PKCE code_verifier hashes to sent code_challenge');
+    const c2 = extractCookies(cbRes.headers['set-cookie']);
+    check(c2.list.some((s) => s.startsWith('ember_session=') && s.includes('HttpOnly') && s.includes('SameSite=Lax')),
+      'callback issues HttpOnly SameSite=Lax session cookie');
+
+    const meRes = await httpReq(port, 'GET', '/api/v1/auth/me', null, {
+      Cookie: cookieHeaderFrom(c2.map),
+    });
+    check(meRes.status === 200 && meRes.json.authenticated === true && !!meRes.json.csrf_token,
+      '/auth/me returns authenticated user + csrf_token for ' + codeKey);
+
+    return {
+      cookies: c2.map,
+      cookieHdr: cookieHeaderFrom(c2.map),
+      csrf: meRes.json.csrf_token,
+      user: meRes.json.user,
+      state,
+      oauthCookie: cookieHeaderFrom(c1.map),
+      redirectLocation: cbRes.headers.location,
+    };
+  }
+
+  try {
+    // Static Admin Panel served at /admin/
+    const adminPage = await httpReq(port, 'GET', '/admin/');
+    check(adminPage.status === 200 && adminPage.text.includes('Ember Market Admin') && adminPage.text.includes('admin.js'),
+      'server.cjs serves standalone admin panel at /admin/');
+
+    // Open-redirect rejection
+    for (const badRet of ['https://evil.com', '//evil.com', '/\\evil.com', '/foo/../bar', 'javascript:alert(1)']) {
+      const r = await httpReq(port, 'GET', '/api/v1/auth/login?provider=github&return_to=' + encodeURIComponent(badRet));
+      check(r.status === 400, 'open-redirect rejected for return_to=' + badRet);
+    }
+
+    // OAuth state validation failures
+    const noCookieCb = await httpReq(port, 'GET', '/api/v1/auth/callback?code=code_alice&state=fake_state');
+    check(noCookieCb.status === 400, 'callback without oauth state cookie rejected (400)');
+
+    // Alice signs in with safe return_to
+    const alice = await ssoLoginAs('code_alice', '/admin/?tab=overview');
+    check(alice.redirectLocation === '/admin/?tab=overview' && alice.user.role === 'author',
+      'Alice redirects to safe return_to and gets author role');
+
+    // Replay of same OAuth state must fail (single-use)
+    const replayCb = await httpReq(port, 'GET', '/api/v1/auth/callback?code=code_alice&state=' + encodeURIComponent(alice.state), null, {
+      Cookie: alice.oauthCookie,
+    });
+    check(replayCb.status === 400, 'replaying used OAuth state is rejected (400)');
+
+    // HMAC session tamper rejection
+    const tamperedCookie = 'ember_session=' + alice.cookies.ember_session.slice(0, -1) +
+      (alice.cookies.ember_session.endsWith('A') ? 'B' : 'A');
+    const tamperMe = await httpReq(port, 'GET', '/api/v1/auth/me', null, { Cookie: tamperedCookie });
+    check(tamperMe.status === 200 && tamperMe.json.authenticated === false, 'tampered HMAC session rejected by /auth/me');
+    const tamperPost = await httpReq(port, 'POST', '/api/v1/carts', '{}', {
+      'Content-Type': 'application/json',
+      Cookie: tamperedCookie,
+      'X-CSRF-Token': alice.csrf,
+    });
+    check(tamperPost.status === 401, 'tampered HMAC session rejected with 401 on POST /carts');
+
+    // CSRF enforcement on POST /carts & POST /auth/logout
+    const cartV1 = JSON.stringify({
+      kind: 'game', slug: 'alpha_game', title: 'Alpha Game', author: 'alice', tag: 'ACTION',
+      summary: 'Test cart', version: '1.0.0', version_code: 10000, source: SAMPLE_SRC,
+      sha256: MC.sha256Hex(SAMPLE_SRC),
+    });
+    const noCsrfPost = await httpReq(port, 'POST', '/api/v1/carts', cartV1, {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+    });
+    check(noCsrfPost.status === 403, 'POST /carts without X-CSRF-Token rejected (403)');
+    const badCsrfPost = await httpReq(port, 'POST', '/api/v1/carts', cartV1, {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+      'X-CSRF-Token': 'wrong-csrf-token',
+    });
+    check(badCsrfPost.status === 403, 'POST /carts with wrong X-CSRF-Token rejected (403)');
+    const noCsrfLogout = await httpReq(port, 'POST', '/api/v1/auth/logout', '', {
+      Cookie: alice.cookieHdr,
+    });
+    check(noCsrfLogout.status === 403, 'POST /auth/logout without X-CSRF-Token rejected (403)');
+
+    // Valid authenticated publish by Alice
+    const pub1 = await httpReq(port, 'POST', '/api/v1/carts', cartV1, {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+      'X-CSRF-Token': alice.csrf,
+    });
+    check(pub1.status === 201 && pub1.json.cart.owner_id === alice.user.id && pub1.json.cart.owner_handle === 'alice',
+      'Alice publishes alpha_game v1.0.0 (201) with owner_id bound');
+
+    // Non-admin cannot set official: true or kind: bootloader
+    const tryOfficial = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify({
+      kind: 'game', slug: 'fake_off', title: 'Fake Official', author: 'alice', tag: 'GAME',
+      official: true, version: '1.0.0', version_code: 10000, source: SAMPLE_SRC, sha256: MC.sha256Hex(SAMPLE_SRC),
+    }), {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+      'X-CSRF-Token': alice.csrf,
+    });
+    check(tryOfficial.status === 403, 'non-admin claiming official=true rejected (403)');
+
+    // GET /api/v1/my-carts
+    const myUnauth = await httpReq(port, 'GET', '/api/v1/my-carts');
+    check(myUnauth.status === 401, 'unauthenticated /my-carts returns 401');
+    const myAlice = await httpReq(port, 'GET', '/api/v1/my-carts', null, { Cookie: alice.cookieHdr });
+    check(myAlice.status === 200 && myAlice.json.carts.length === 1 && myAlice.json.carts[0].slug === 'alpha_game',
+      'Alice /my-carts returns her published cart');
+
+    // User B cannot overwrite User A's slug!
+    const bob = await ssoLoginAs('code_bob', '/');
+    const cartV2 = JSON.stringify({
+      kind: 'game', slug: 'alpha_game', title: 'Hijacked', author: 'bob', tag: 'ACTION',
+      version: '2.0.0', version_code: 20000, source: SAMPLE_SRC + '// v2\n',
+      sha256: MC.sha256Hex(SAMPLE_SRC + '// v2\n'),
+    });
+    const bobHijack = await httpReq(port, 'POST', '/api/v1/carts', cartV2, {
+      'Content-Type': 'application/json',
+      Cookie: bob.cookieHdr,
+      'X-CSRF-Token': bob.csrf,
+    });
+    check(bobHijack.status === 403, 'User B (bob) cannot overwrite User A (alice) cart slug (403)');
+
+    // Alice can update her own cart to v1.1.0, and rollback is rejected (409)
+    const aliceV11 = JSON.stringify({
+      kind: 'game', slug: 'alpha_game', title: 'Alpha Game', author: 'alice', tag: 'ACTION',
+      version: '1.1.0', version_code: 10100, source: SAMPLE_SRC + '// v1.1\n',
+      sha256: MC.sha256Hex(SAMPLE_SRC + '// v1.1\n'),
+    });
+    const pub2 = await httpReq(port, 'POST', '/api/v1/carts', aliceV11, {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+      'X-CSRF-Token': alice.csrf,
+    });
+    check(pub2.status === 200 && pub2.json.cart.version_code === 10100, 'Alice updates her own cart to v1.1.0 (200)');
+    const rollback = await httpReq(port, 'POST', '/api/v1/carts', aliceV11, {
+      'Content-Type': 'application/json',
+      Cookie: alice.cookieHdr,
+      'X-CSRF-Token': alice.csrf,
+    });
+    check(rollback.status === 409, 'monotonic version_code rejects duplicate version_code (409)');
+
+    // Telemetry: cart download + POST /telemetry/install
+    const dl = await httpReq(port, 'GET', '/api/v1/carts/alpha_game/cart.ember', null, {
+      'X-Ember-Runtime': 'web-1.2.0',
+    });
+    check(dl.status === 200, 'downloading active cart.ember succeeds');
+    const tel = await httpReq(port, 'POST', '/api/v1/telemetry/install',
+      JSON.stringify({ slug: 'alpha_game', runtime_version: 'desktop-1.2.0' }),
+      { 'Content-Type': 'application/json' }
+    );
+    check(tel.status === 200 && tel.json.ok === true, 'POST /telemetry/install succeeds');
+
+    // Admin RBAC: unauthenticated -> 401, author -> 403
+    check((await httpReq(port, 'GET', '/api/v1/admin/stats')).status === 401, 'unauth /admin/stats -> 401');
+    check((await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: alice.cookieHdr })).status === 403,
+      'non-admin /admin/stats -> 403');
+    check((await httpReq(port, 'GET', '/api/v1/admin/users', null, { Cookie: alice.cookieHdr })).status === 403,
+      'non-admin /admin/users -> 403');
+    check((await httpReq(port, 'PATCH', '/api/v1/admin/carts/alpha_game', '{"featured":true}', {
+      'Content-Type': 'application/json', Cookie: alice.cookieHdr, 'X-CSRF-Token': alice.csrf,
+    })).status === 403, 'non-admin PATCH /admin/carts -> 403');
+
+    // Admin login via EMBER_ADMIN_EMAILS bootstrap
+    const admin = await ssoLoginAs('code_admin', '/admin/');
+    check(admin.user.role === 'admin', 'admin bootstrap email grants role=admin');
+
+    const statsRes = await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: admin.cookieHdr });
+    check(statsRes.status === 200 && statsRes.json.stats.total_installs >= 2 &&
+      statsRes.json.stats.runtime_versions['web-1.2.0'] >= 1 &&
+      statsRes.json.stats.runtime_versions['desktop-1.2.0'] >= 1 &&
+      statsRes.json.stats.total_users === 3 &&
+      statsRes.json.stats.recent_audit.length > 0,
+      'admin /stats returns accurate installs, runtime breakdown, user counts & audit log');
+
+    // Admin PATCH requires CSRF
+    const adminNoCsrf = await httpReq(port, 'PATCH', '/api/v1/admin/carts/alpha_game', '{"featured":true}', {
+      'Content-Type': 'application/json', Cookie: admin.cookieHdr,
+    });
+    check(adminNoCsrf.status === 403, 'admin PATCH without X-CSRF-Token rejected (403)');
+
+    // Admin feature + delist + restore
+    const featRes = await httpReq(port, 'PATCH', '/api/v1/admin/carts/alpha_game',
+      JSON.stringify({ featured: true, status: 'delisted' }),
+      { 'Content-Type': 'application/json', Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf }
+    );
+    check(featRes.status === 200 && featRes.json.cart.featured === true && featRes.json.cart.status === 'delisted',
+      'admin features and delists alpha_game');
+
+    const pubCat = await httpReq(port, 'GET', '/api/v1/carts');
+    check(!pubCat.json.carts.some((c) => c.slug === 'alpha_game'), 'delisted cart hidden from public catalog');
+    const delistedDl = await httpReq(port, 'GET', '/api/v1/carts/alpha_game/cart.ember');
+    check(delistedDl.status === 404, 'delisted cart download returns 404');
+    const admCat = await httpReq(port, 'GET', '/api/v1/admin/carts', null, { Cookie: admin.cookieHdr });
+    check(admCat.json.carts.some((c) => c.slug === 'alpha_game' && c.status === 'delisted'),
+      'delisted cart remains visible in /admin/carts');
+
+    // Restore cart
+    await httpReq(port, 'PATCH', '/api/v1/admin/carts/alpha_game', '{"status":"active"}', {
+      'Content-Type': 'application/json', Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf,
+    });
+    const pubCat2 = await httpReq(port, 'GET', '/api/v1/carts');
+    check(pubCat2.json.carts.some((c) => c.slug === 'alpha_game'), 'restored cart returns to public catalog');
+
+    // Admin self-protection (cannot self-demote or self-ban)
+    const selfDemote = await httpReq(port, 'PATCH', '/api/v1/admin/users/' + encodeURIComponent(admin.user.id),
+      '{"role":"author"}',
+      { 'Content-Type': 'application/json', Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf }
+    );
+    check(selfDemote.status === 400, 'admin cannot demote self (400)');
+    const selfBan = await httpReq(port, 'PATCH', '/api/v1/admin/users/' + encodeURIComponent(admin.user.id),
+      '{"banned":true}',
+      { 'Content-Type': 'application/json', Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf }
+    );
+    check(selfBan.status === 400, 'admin cannot ban self (400)');
+
+    // Admin bans Bob -> revokes Bob's sessions & blocks Bob's re-login and publishing
+    const banBob = await httpReq(port, 'PATCH', '/api/v1/admin/users/' + encodeURIComponent(bob.user.id),
+      '{"banned":true}',
+      { 'Content-Type': 'application/json', Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf }
+    );
+    check(banBob.status === 200 && banBob.json.user.banned === true, 'admin bans Bob');
+    const bobMeAfter = await httpReq(port, 'GET', '/api/v1/auth/me', null, { Cookie: bob.cookieHdr });
+    check(bobMeAfter.status === 200 && bobMeAfter.json.authenticated === false, 'banned user sessions are revoked');
+    const bobPostAfter = await httpReq(port, 'POST', '/api/v1/carts', cartV2, {
+      'Content-Type': 'application/json', Cookie: bob.cookieHdr, 'X-CSRF-Token': bob.csrf,
+    });
+    check(bobPostAfter.status === 401 || bobPostAfter.status === 403, 'banned user rejected on publish');
+
+    // Leaderboard entry moderation
+    const lbDel = await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/entry_1', '', {
+      Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf,
+    });
+    check(lbDel.status === 200 && lbDel.json.removed === true, 'admin deletes leaderboard entry');
+
+    // Admin cart delete
+    const delCart = await httpReq(port, 'DELETE', '/api/v1/admin/carts/alpha_game', '', {
+      Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf,
+    });
+    check(delCart.status === 200 && delCart.json.deleted === 'alpha_game', 'admin deletes alpha_game');
+
+    // Logout revokes admin session
+    const logoutRes = await httpReq(port, 'POST', '/api/v1/auth/logout', '', {
+      Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf,
+    });
+    check(logoutRes.status === 200 && logoutRes.json.ok === true, 'admin logout succeeds with CSRF token');
+    const afterLogout = await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: admin.cookieHdr });
+    check(afterLogout.status === 401, 'revoked session rejected with 401 after logout');
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+}
+
+async function runCfPagesParityTests() {
+  console.log('-- 3. Cloudflare Pages Functions (functions/api/v1/[[route]].js) parity');
+  const cfMod = await import(pathToFileURL(path.join(ROOT, 'functions', 'api', 'v1', '[[route]].js')).href);
+
+  const kvMap = new Map();
+  const mockKv = {
+    get: async (k, type) => {
+      if (!kvMap.has(k)) return null;
+      const v = kvMap.get(k);
+      if (type === 'json') return JSON.parse(v);
+      if (type === 'arrayBuffer') return v;
+      return v;
+    },
+    put: async (k, v) => { kvMap.set(k, v); },
+    delete: async (k) => { kvMap.delete(k); },
+  };
+
+  kvMap.set('lb:cf_game', JSON.stringify([{ id: 'score_99', score: 999 }]));
+
+  const profiles = {
+    'gh_u1': { sub: 'u1', handle: 'cf_alice', name: 'CF Alice', email: 'cf_alice@example.com' },
+    'gh_u2': { sub: 'u2', handle: 'cf_bob', name: 'CF Bob', email: 'cf_bob@example.com' },
+    'gh_adm': { sub: 'adm', handle: 'cf_admin', name: 'CF Admin', email: 'cf_admin@ember.dev' },
+  };
+  const env = {
+    EMBER_MARKET_KV: mockKv,
+    EMBER_SESSION_SECRET: 'cf-test-secret-key-at-least-32-chars!!',
+    EMBER_OAUTH_GITHUB_CLIENT_ID: 'cf-gh-id',
+    EMBER_OAUTH_GITHUB_CLIENT_SECRET: 'cf-gh-sec',
+    EMBER_ADMIN_EMAILS: 'cf_admin@ember.dev',
+    __OAUTH_EXCHANGE: async ({ code }) => profiles[code],
+  };
+
+  const call = (method, p, body, headers) => cfMod.onRequest({
+    request: new Request('https://ember.segfault.site' + p, {
+      method,
+      headers: headers || {},
+      body: body !== undefined ? body : undefined,
+    }),
+    env,
+  });
+
+  // Dev auth disabled by default
+  const prov = await call('GET', '/api/v1/auth/providers');
+  const provJson = await prov.json();
+  check(prov.status === 200 && provJson.dev_auth_enabled === false && provJson.providers.some((p) => p.id === 'github'),
+    'CF Functions /auth/providers lists GitHub and disables dev auth by default');
+
+  // Open-redirect rejection
+  const badRedir = await call('GET', '/api/v1/auth/login?provider=github&return_to=' + encodeURIComponent('//evil.test'));
+  check(badRedir.status === 400, 'CF Functions rejects open redirect //evil.test');
+
+  async function cfLogin(codeKey, returnTo) {
+    const r1 = await call('GET', '/api/v1/auth/login?provider=github&return_to=' + encodeURIComponent(returnTo || '/'));
+    check(r1.status === 302, 'CF login redirects for ' + codeKey);
+    const sc1 = extractCookies(getSetCookiesFromHeaders(r1.headers));
+    check(sc1.list.some((s) => s.includes('Secure') && s.includes('HttpOnly') && s.includes('SameSite=Lax')),
+      'CF HTTPS login sets Secure + HttpOnly + SameSite=Lax oauth cookie');
+    const st = new URL(r1.headers.get('location')).searchParams.get('state');
+    const r2 = await call('GET', '/api/v1/auth/callback?code=' + codeKey + '&state=' + encodeURIComponent(st), undefined, {
+      cookie: cookieHeaderFrom(sc1.map),
+    });
+    check(r2.status === 302, 'CF callback redirects for ' + codeKey);
+    const sc2 = extractCookies(getSetCookiesFromHeaders(r2.headers));
+    check(sc2.list.some((s) => s.startsWith('ember_session=') && s.includes('Secure') && s.includes('HttpOnly')),
+      'CF HTTPS callback sets Secure + HttpOnly session cookie');
+    const cookieHdr = cookieHeaderFrom(sc2.map);
+    const me = await (await call('GET', '/api/v1/auth/me', undefined, { cookie: cookieHdr })).json();
+    return { cookieHdr, csrf: me.csrf_token, user: me.user, sessionRaw: sc2.map.ember_session };
+  }
+
+  const u1 = await cfLogin('gh_u1', '/');
+  const u2 = await cfLogin('gh_u2', '/');
+  const adm = await cfLogin('gh_adm', '/admin/');
+  check(u1.user.role === 'author' && adm.user.role === 'admin', 'CF Functions assigns author vs admin roles accurately');
+
+  // Session tamper rejected
+  const badSess = 'ember_session=' + u1.sessionRaw.slice(0, -1) + (u1.sessionRaw.endsWith('x') ? 'y' : 'x');
+  const badMe = await (await call('GET', '/api/v1/auth/me', undefined, { cookie: badSess })).json();
+  check(badMe.authenticated === false, 'CF Functions rejects tampered HMAC session');
+
+  // CSRF rejected
+  const cfCart = JSON.stringify({
+    kind: 'game', slug: 'cf_game', title: 'CF Game', author: 'cf_alice', tag: 'PUZZLE',
+    version: '1.0.0', version_code: 10000, source: SAMPLE_SRC, sha256: MC.sha256Hex(SAMPLE_SRC),
+  });
+  check((await call('POST', '/api/v1/carts', cfCart, { 'content-type': 'application/json', cookie: u1.cookieHdr })).status === 403,
+    'CF Functions rejects POST /carts without X-CSRF-Token');
+
+  // Author U1 publishes cf_game
+  const p1 = await call('POST', '/api/v1/carts', cfCart, {
+    'content-type': 'application/json', cookie: u1.cookieHdr, 'x-csrf-token': u1.csrf, 'cf-connecting-ip': '10.0.0.5',
+  });
+  check(p1.status === 201, 'CF Functions publishes cf_game for u1 (201)');
+
+  // Author U2 cannot overwrite U1's cart
+  const cfCartV2 = JSON.stringify({
+    kind: 'game', slug: 'cf_game', title: 'CF Hijack', author: 'cf_bob', tag: 'PUZZLE',
+    version: '2.0.0', version_code: 20000, source: SAMPLE_SRC + '// hijack\n',
+    sha256: MC.sha256Hex(SAMPLE_SRC + '// hijack\n'),
+  });
+  const p2 = await call('POST', '/api/v1/carts', cfCartV2, {
+    'content-type': 'application/json', cookie: u2.cookieHdr, 'x-csrf-token': u2.csrf, 'cf-connecting-ip': '10.0.0.6',
+  });
+  check(p2.status === 403, 'CF Functions enforces slug ownership (u2 cannot overwrite u1)');
+
+  // Download increments install stats & runtime breakdown
+  const dl = await call('GET', '/api/v1/carts/cf_game/cart.ember', undefined, { 'x-ember-runtime': 'web-1.2.0' });
+  check(dl.status === 200, 'CF Functions serves cart.ember and tracks telemetry');
+
+  // Non-admin blocked from /admin/*
+  check((await call('GET', '/api/v1/admin/stats', undefined, { cookie: u1.cookieHdr })).status === 403,
+    'CF Functions blocks non-admin on /admin/stats (403)');
+
+  // Admin stats, delist, ban, self-protection, leaderboard delete, logout
+  const st = await (await call('GET', '/api/v1/admin/stats', undefined, { cookie: adm.cookieHdr })).json();
+  check(st.ok && st.stats.total_installs === 1 && st.stats.runtime_versions['web-1.2.0'] === 1 && st.stats.storage.mode === 'cloudflare-kv',
+    'CF Functions /admin/stats returns accurate telemetry & KV mode');
+
+  const delist = await call('PATCH', '/api/v1/admin/carts/cf_game', JSON.stringify({ status: 'delisted', featured: true }), {
+    'content-type': 'application/json', cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
+  });
+  check(delist.status === 200, 'CF Functions admin delists cf_game');
+  const pubIdx = await (await call('GET', '/api/v1/index.json')).json();
+  check(!pubIdx.carts.some((c) => c.slug === 'cf_game'), 'CF Functions hides delisted cart from /index.json');
+
+  check((await call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(adm.user.id), '{"banned":true}', {
+    'content-type': 'application/json', cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
+  })).status === 400, 'CF Functions blocks admin self-ban (400)');
+
+  check((await call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(u2.user.id), '{"banned":true}', {
+    'content-type': 'application/json', cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
+  })).status === 200, 'CF Functions admin bans u2');
+  const u2Me = await (await call('GET', '/api/v1/auth/me', undefined, { cookie: u2.cookieHdr })).json();
+  check(u2Me.authenticated === false, 'CF Functions revokes banned user sessions');
+
+  const lbRes = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/score_99', undefined, {
+    cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
+  })).json();
+  check(lbRes.ok && lbRes.removed === true, 'CF Functions admin deletes leaderboard entry');
+
+  check((await call('POST', '/api/v1/auth/logout', undefined, {
+    cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
+  })).status === 200, 'CF Functions logout revokes session');
+  check((await call('GET', '/api/v1/admin/stats', undefined, { cookie: adm.cookieHdr })).status === 401,
+    'CF Functions rejects revoked admin session after logout');
+}
+
+async function main() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'market_auth_admin_test-'));
+  process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  console.log('-- 1. AuthPublishUi pure helpers & static hygiene');
+  check(AuthPublishUi.isValidSlug('ember_quest-1') && !AuthPublishUi.isValidSlug('Bad Slug') && !AuthPublishUi.isValidSlug('../x'),
+    'AuthPublishUi.isValidSlug validates slugs');
+  check(AuthPublishUi.parseVersionCode('1.2.3') === 10203 && AuthPublishUi.parseVersionCode('bad') === 0,
+    'AuthPublishUi.parseVersionCode computes monotonic version_code');
+  check(AuthPublishUi.safeReturnTo({ pathname: '/admin/', search: '?tab=stats' }) === '/admin/?tab=stats',
+    'AuthPublishUi.safeReturnTo preserves safe relative path');
+  check(AuthPublishUi.safeReturnTo({ pathname: '//evil.com', search: '' }) === '/',
+    'AuthPublishUi.safeReturnTo neutralizes protocol-relative URL');
+  const bmp24 = makeBmp24(24, 24);
+  const bmp16 = makeBmp24(16, 16);
+  check(AuthPublishUi.validateBmp24x24(bmp24).ok && !AuthPublishUi.validateBmp24x24(bmp16).ok,
+    'AuthPublishUi.validateBmp24x24 accepts 24x24 and rejects 16x16');
+  const shaJs = await AuthPublishUi.sha256Hex(new Uint8Array(Buffer.from(SAMPLE_SRC, 'utf8')));
+  check(shaJs === MC.sha256Hex(SAMPLE_SRC), 'AuthPublishUi.sha256Hex matches Node crypto SHA-256');
+  check(AuthPublishUi.validatePublishForm({
+    slug: 'launcher', title: 'X', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
+  }, 100) !== null, 'AuthPublishUi rejects reserved bootloader slug');
+  check(AuthPublishUi.validatePublishForm({
+    slug: 'cool_game', title: 'Cool', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: 'Hi', changelog: 'Init',
+  }, 100) === null, 'AuthPublishUi accepts valid publish form');
+
+  // Verify pure 7-bit ASCII and zero innerHTML/forbidden APIs in new web files
+  const newWebFiles = [
+    path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'),
+    path.join(ROOT, 'web', 'console', 'admin', 'index.html'),
+    path.join(ROOT, 'web', 'console', 'admin', 'admin.css'),
+    path.join(ROOT, 'web', 'console', 'admin', 'admin.js'),
+  ];
+  for (const fp of newWebFiles) {
+    const raw = fs.readFileSync(fp);
+    const badByte = raw.some((b) => b > 126 || (b < 32 && b !== 9 && b !== 10 && b !== 13));
+    check(!badByte, path.relative(ROOT, fp) + ' is pure 7-bit ASCII');
+    if (fp.endsWith('.js')) {
+      const txt = raw.toString('utf8');
+      check(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|\balert\(|\bconfirm\(|\bprompt\(/.test(txt),
+        path.relative(ROOT, fp) + ' has zero innerHTML or forbidden DOM APIs');
+    }
+  }
+
+  await runNodeServerTests(scratch);
+  await runCfPagesParityTests();
+
+  console.log(checks + ' checks, ' + failures + ' failed');
+  console.log('market_auth_admin_test: ' + (failures ? 'FAIL' : 'PASS'));
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error('FAIL exception: ' + (e && e.stack ? e.stack : String(e)));
+  process.exit(1);
+});

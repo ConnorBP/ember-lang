@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // tools/market/server.cjs - Zero-dependency Node HTTP reference server for Ember Pocket Cart Market API v1.
-// Implements GET/POST/OPTIONS /api/v1/* with Ed25519 verification, SHA-256 checks, 24x24 BMP validation,
-// anti-rollback (409), anti-hijack (403), unsigned bootloader rejection (403), body cap (413),
-// path traversal guards (400), CORS, and per-IP rate limiting (429).
+// Implements SSO OAuth2/OIDC+PKCE auth (/api/v1/auth/*), authenticated publishing (/api/v1/carts, /api/v1/my-carts),
+// telemetry (/api/v1/telemetry/install), and Admin Panel API (/api/v1/admin/*) with Ed25519 verification,
+// SHA-256 checks, 24x24 BMP validation, anti-rollback (409), anti-hijack/ownership (403), CSRF protection,
+// unsigned bootloader rejection (403), body cap (413), path traversal guards (400), CORS, and rate limiting (429).
 'use strict';
 
 const fs = require('fs');
@@ -10,8 +11,11 @@ const http = require('http');
 const path = require('path');
 const M = require('./crypto.cjs');
 const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
+const { createAuthAdmin, constantTimeEqual } = require('./auth_admin.cjs');
+const { createLeaderboardStore } = require('./leaderboards.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
+const DEFAULT_SMALL_BODY_BYTES = 65536; // 64 KiB for JSON admin/telemetry requests
 const DEFAULT_SOCKET_TIMEOUT_MS = 15000;
 const DEFAULT_RATE_MAX = 10;
 const DEFAULT_RATE_WINDOW_MS = 60000;
@@ -27,34 +31,6 @@ const MIME_BY_EXT = {
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
 };
-
-function baseHeaders(extra) {
-  return Object.assign({
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Publish-Token',
-    'X-Content-Type-Options': 'nosniff',
-  }, extra || {});
-}
-
-function sendJson(res, status, obj) {
-  const body = Buffer.from(JSON.stringify(obj) + '\n', 'utf8');
-  res.writeHead(status, baseHeaders({
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': String(body.length),
-    'Cache-Control': 'no-store',
-  }));
-  res.end(body);
-}
-
-function sendBytes(res, status, buf, contentType) {
-  res.writeHead(status, baseHeaders({
-    'Content-Type': contentType,
-    'Content-Length': String(buf.length),
-    'Cache-Control': 'no-store',
-  }));
-  res.end(buf);
-}
 
 function atomicWriteFile(destPath, data) {
   const dir = path.dirname(destPath);
@@ -114,19 +90,84 @@ function createMarketServer(opts) {
   const rateMax = options.rateLimitMax === undefined ? DEFAULT_RATE_MAX : options.rateLimitMax;
   const rateWindowMs = options.rateLimitWindowMs || DEFAULT_RATE_WINDOW_MS;
   const socketTimeoutMs = options.socketTimeoutMs || DEFAULT_SOCKET_TIMEOUT_MS;
+  const requireAuth = options.requireAuth !== undefined
+    ? !!options.requireAuth
+    : (String((options.env || process.env).EMBER_REQUIRE_AUTH || '') === '1');
 
-  const rateBuckets = new Map(); // ip -> [timestamps]
+  const aa = createAuthAdmin({
+    env: options.env || process.env,
+    statePath: options.statePath !== undefined ? options.statePath : path.join(cartsRootCanon, '.market_state.json'),
+    sessionSecret: options.sessionSecret,
+    fetchFn: options.fetchFn,
+    oauthExchange: options.oauthExchange,
+    allowDevAuth: options.allowDevAuth,
+    adminEmails: options.adminEmails,
+    adminSubs: options.adminSubs,
+    allowedOrigins: options.allowedOrigins,
+  });
+  const leaderboards = createLeaderboardStore({
+    dataDir: options.leaderboardsDir === null
+      ? null
+      : (options.leaderboardsDir || path.join(cartsRootCanon, '.leaderboards')),
+    rateLimitIpMax: options.lbRateLimitIpMax,
+    rateLimitTagMax: options.lbRateLimitTagMax,
+    rateLimitWindowMs: options.lbRateLimitWindowMs,
+  });
 
-  function checkRateLimit(ip) {
+  const rateBuckets = new Map(); // key -> [timestamps]
+
+  function baseHeaders(req, extra) {
+    const allowedOrigin = aa.isOriginAllowed(req);
+    const hdrs = {
+      'Access-Control-Allow-Origin': allowedOrigin || '*',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Publish-Token, X-CSRF-Token, X-Ember-Runtime',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (allowedOrigin) {
+      hdrs['Access-Control-Allow-Credentials'] = 'true';
+      hdrs['Vary'] = 'Origin';
+    }
+    return Object.assign(hdrs, extra || {});
+  }
+
+  function sendJson(req, res, status, obj, extraHeaders) {
+    const body = Buffer.from(JSON.stringify(obj) + '\n', 'utf8');
+    res.writeHead(status, baseHeaders(req, Object.assign({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': String(body.length),
+      'Cache-Control': 'no-store',
+    }, extraHeaders || {})));
+    res.end(body);
+  }
+
+  function sendBytes(req, res, status, buf, contentType) {
+    res.writeHead(status, baseHeaders(req, {
+      'Content-Type': contentType,
+      'Content-Length': String(buf.length),
+      'Cache-Control': 'no-store',
+    }));
+    res.end(buf);
+  }
+
+  function sendRedirect(req, res, location, cookies) {
+    const extra = { Location: location, 'Cache-Control': 'no-store' };
+    if (cookies && cookies.length) extra['Set-Cookie'] = cookies;
+    res.writeHead(302, baseHeaders(req, extra));
+    res.end();
+  }
+
+  function checkRateLimitKey(key) {
     if (rateMax <= 0) return true;
     const now = Date.now();
-    const list = (rateBuckets.get(ip) || []).filter((t) => now - t < rateWindowMs);
+    const list = (rateBuckets.get(key) || []).filter((t) => now - t < rateWindowMs);
     if (list.length >= rateMax) {
-      rateBuckets.set(ip, list);
+      rateBuckets.set(key, list);
+      aa.recordRateLimitRejection();
       return false;
     }
     list.push(now);
-    rateBuckets.set(ip, list);
+    rateBuckets.set(key, list);
     return true;
   }
 
@@ -142,93 +183,185 @@ function createMarketServer(opts) {
     return target;
   }
 
-  function loadCatalog() {
-    return loadCatalogFromDir(cartsRootCanon, officialPubKeys);
-  }
-
   function readAuthMeta(slugDir) {
     const p = path.join(slugDir, '.publish_auth.json');
     if (!fs.existsSync(p)) return {};
     try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return {}; }
   }
 
+  function enrichCartEntry(entry) {
+    const slugDir = safeSlugDir(entry.slug);
+    const authMeta = (slugDir && fs.existsSync(slugDir)) ? readAuthMeta(slugDir) : {};
+    const ovr = aa.getCartOverride(entry.slug);
+    const status = ovr.status || 'active';
+    const featured = !!ovr.featured;
+    const ownerId = ovr.owner_id || authMeta.owner_id || '';
+    const ownerHandle = ovr.owner_handle || authMeta.owner_handle || '';
+    const installs = (aa.state.stats.cart_installs && aa.state.stats.cart_installs[entry.slug]) || 0;
+    return Object.assign({}, entry, {
+      status,
+      featured,
+      installs,
+      owner_id: ownerId,
+      owner_handle: ownerHandle,
+      signed: !!(entry.pubkey && entry.signature),
+      updated_at: ovr.updated_at || authMeta.updated_at || '',
+    });
+  }
+
+  function loadCatalogAll() {
+    const loaded = loadCatalogFromDir(cartsRootCanon, officialPubKeys);
+    return loaded
+      .filter((x) => !aa.isCartDeleted(x.entry.slug))
+      .map((x) => Object.assign({}, x, { entry: enrichCartEntry(x.entry) }));
+  }
+
+  function loadCatalogPublic() {
+    return loadCatalogAll().filter((x) => x.entry.status === 'active');
+  }
+
   function serveStatic(req, res, pathname) {
-    if (!staticWebDir) return sendJson(res, 404, { ok: false, error: 'not found' });
+    if (!staticWebDir) return sendJson(req, res, 404, { ok: false, error: 'not found' });
     let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    if (rel === 'admin' || rel === 'admin/') rel = 'admin/index.html';
+    else if (rel.endsWith('/')) rel += 'index.html';
     if (rel.includes('\0') || rel.includes('..') || rel.includes('\\')) {
-      return sendJson(res, 400, { ok: false, error: 'bad path' });
+      return sendJson(req, res, 400, { ok: false, error: 'bad path' });
     }
     const candidate = path.resolve(staticWebDir, rel);
     if (candidate !== staticWebDir && !candidate.startsWith(staticWebDir + path.sep)) {
-      return sendJson(res, 400, { ok: false, error: 'bad path' });
+      return sendJson(req, res, 400, { ok: false, error: 'bad path' });
     }
     if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
-      return sendJson(res, 404, { ok: false, error: 'not found' });
+      return sendJson(req, res, 404, { ok: false, error: 'not found' });
     }
     const real = fs.realpathSync(candidate);
     if (!real.startsWith(staticWebDir + path.sep)) {
-      return sendJson(res, 403, { ok: false, error: 'forbidden' });
+      return sendJson(req, res, 403, { ok: false, error: 'forbidden' });
     }
     const ext = path.extname(real).toLowerCase();
     const buf = fs.readFileSync(real);
-    res.writeHead(200, baseHeaders({
+    res.writeHead(200, baseHeaders(req, {
       'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
       'Content-Length': String(buf.length),
     }));
     res.end(buf);
   }
 
+  function requireAdmin(req, res, requireCsrf) {
+    const auth = aa.authenticateRequest(req);
+    if (!auth.authenticated || !auth.user) {
+      sendJson(req, res, 401, { ok: false, error: 'authentication required' });
+      return null;
+    }
+    if (auth.user.banned) {
+      sendJson(req, res, 403, { ok: false, error: 'account is banned' });
+      return null;
+    }
+    if (auth.user.role !== 'admin') {
+      sendJson(req, res, 403, { ok: false, error: 'admin access required' });
+      return null;
+    }
+    if (requireCsrf && !aa.verifyCsrf(req, auth)) {
+      sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
+      return null;
+    }
+    return auth;
+  }
+
+  async function readJsonSmall(req) {
+    const buf = await readBoundedBody(req, DEFAULT_SMALL_BODY_BYTES);
+    if (!buf.length) return {};
+    return JSON.parse(buf.toString('utf8'));
+  }
+
   async function handlePostCart(req, res) {
     const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-    if (!checkRateLimit(ip)) {
-      return sendJson(res, 429, { ok: false, error: 'rate limit exceeded' });
+    const auth = aa.authenticateRequest(req);
+    if (auth.hasCookie && !auth.authenticated) {
+      return sendJson(req, res, 401, { ok: false, error: auth.error || 'invalid session' });
+    }
+    if (auth.authenticated) {
+      if (!aa.verifyCsrf(req, auth)) {
+        return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
+      }
+      if (auth.user.banned) {
+        return sendJson(req, res, 403, { ok: false, error: 'user is banned' });
+      }
+    }
+
+    if (!checkRateLimitKey('ip:' + ip)) {
+      return sendJson(req, res, 429, { ok: false, error: 'rate limit exceeded' });
+    }
+    if (auth.authenticated && !checkRateLimitKey('user:' + auth.user.id)) {
+      return sendJson(req, res, 429, { ok: false, error: 'user rate limit exceeded' });
     }
 
     let bodyBuf;
     try {
       bodyBuf = await readBoundedBody(req, maxBodyBytes);
     } catch (e) {
-      return sendJson(res, e.status || 400, { ok: false, error: e.message || 'bad body' });
+      return sendJson(req, res, e.status || 400, { ok: false, error: e.message || 'bad body' });
     }
 
     let payload;
     try {
       payload = JSON.parse(bodyBuf.toString('utf8'));
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: 'invalid JSON body' });
+      return sendJson(req, res, 400, { ok: false, error: 'invalid JSON body' });
     }
 
     if (!payload || typeof payload !== 'object' || typeof payload.source !== 'string') {
-      return sendJson(res, 400, { ok: false, error: 'missing cart source string' });
+      return sendJson(req, res, 400, { ok: false, error: 'missing cart source string' });
+    }
+
+    const pubTokenHeader = typeof req.headers['x-publish-token'] === 'string' ? req.headers['x-publish-token'] : '';
+    const pubTokenHash = pubTokenHeader ? M.sha256Hex(pubTokenHeader) : '';
+
+    if (requireAuth && !auth.authenticated && !pubTokenHeader && !(payload.pubkey && payload.signature)) {
+      return sendJson(req, res, 401, { ok: false, error: 'authentication required to publish' });
     }
 
     const sourceBuf = Buffer.from(payload.source, 'utf8');
     let iconBuf = null;
     if (payload.icon_bmp_base64 !== undefined && payload.icon_bmp_base64 !== null && payload.icon_bmp_base64 !== '') {
       if (typeof payload.icon_bmp_base64 !== 'string') {
-        return sendJson(res, 400, { ok: false, error: 'icon_bmp_base64 must be a base64 string' });
+        return sendJson(req, res, 400, { ok: false, error: 'icon_bmp_base64 must be a base64 string' });
       }
       iconBuf = Buffer.from(payload.icon_bmp_base64, 'base64');
     }
 
-    const check = M.validateAndNormalizeEntry(payload, sourceBuf, iconBuf, officialPubKeys);
+    // Default author from authenticated user if omitted
+    const normalizedRaw = Object.assign({}, payload);
+    if (!normalizedRaw.author && auth.authenticated) {
+      normalizedRaw.author = auth.user.handle;
+    }
+
+    const check = M.validateAndNormalizeEntry(normalizedRaw, sourceBuf, iconBuf, officialPubKeys);
     if (!check.ok) {
-      return sendJson(res, check.status || 400, { ok: false, error: check.error });
+      return sendJson(req, res, check.status || 400, { ok: false, error: check.error });
     }
 
     const entry = check.entry;
+    // Enforce admin role for official flag or bootloader releases when submitted via session
+    if (payload.official === true) {
+      if (!entry.official || (auth.authenticated && auth.user.role !== 'admin')) {
+        return sendJson(req, res, 403, { ok: false, error: 'official carts require admin role and valid official Ed25519 signature' });
+      }
+    }
+    if (entry.kind === 'bootloader' && auth.authenticated && auth.user.role !== 'admin') {
+      return sendJson(req, res, 403, { ok: false, error: 'bootloader releases require admin role and official signature' });
+    }
+
     const slugDir = safeSlugDir(entry.slug);
     if (!slugDir) {
-      return sendJson(res, 400, { ok: false, error: 'invalid slug path' });
+      return sendJson(req, res, 400, { ok: false, error: 'invalid slug path' });
     }
 
     const metaPath = path.join(slugDir, 'meta.json');
-    const pubTokenHeader = typeof req.headers['x-publish-token'] === 'string' ? req.headers['x-publish-token'] : '';
-    const pubTokenHash = pubTokenHeader ? M.sha256Hex(pubTokenHeader) : '';
-
     let isUpdate = false;
     let existingAuth = {};
-    if (fs.existsSync(metaPath)) {
+    if (fs.existsSync(metaPath) && !aa.isCartDeleted(entry.slug)) {
       isUpdate = true;
       const existingRaw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
       const existingCheck = M.validateAndNormalizeEntry(
@@ -241,25 +374,33 @@ function createMarketServer(opts) {
       existingAuth = readAuthMeta(slugDir);
 
       if (entry.version_code <= existing.version_code) {
-        return sendJson(res, 409, {
+        return sendJson(req, res, 409, {
           ok: false,
           error: 'version_code must be strictly greater than existing (' + existing.version_code + ')',
         });
       }
 
-      // Anti-hijack enforcement
+      const isAdminSession = auth.authenticated && auth.user.role === 'admin';
+
+      // Anti-hijack & author ownership enforcement
       if (existing.official) {
-        if (!entry.official) {
-          return sendJson(res, 403, { ok: false, error: 'official cart can only be updated with an official signature' });
+        if (!entry.official || (auth.authenticated && !isAdminSession)) {
+          return sendJson(req, res, 403, { ok: false, error: 'official cart can only be updated with an official signature' });
+        }
+      } else if (existingAuth.owner_id) {
+        const isOwner = auth.authenticated && auth.user.id === existingAuth.owner_id;
+        if (!isOwner && !isAdminSession && !entry.official) {
+          return sendJson(req, res, 403, { ok: false, error: 'cart slug is owned by another author' });
         }
       } else if (existing.pubkey) {
         const sameKey = check.sigVerified && entry.pubkey === existing.pubkey;
-        if (!sameKey && !entry.official) {
-          return sendJson(res, 403, { ok: false, error: 'cart update must be signed by original author key or official key' });
+        if (!sameKey && !entry.official && !isAdminSession) {
+          return sendJson(req, res, 403, { ok: false, error: 'cart update must be signed by original author key or official key' });
         }
       } else if (existingAuth.publish_token_sha256) {
-        if (pubTokenHash !== existingAuth.publish_token_sha256 && !entry.official) {
-          return sendJson(res, 403, { ok: false, error: 'invalid X-Publish-Token for existing cart' });
+        const tokenMatches = pubTokenHash && constantTimeEqual(pubTokenHash, existingAuth.publish_token_sha256);
+        if (!tokenMatches && !entry.official && !isAdminSession) {
+          return sendJson(req, res, 403, { ok: false, error: 'invalid X-Publish-Token for existing cart' });
         }
       }
     }
@@ -273,51 +414,380 @@ function createMarketServer(opts) {
     }
     atomicWriteFile(metaPath, JSON.stringify(entry, null, 2) + '\n');
 
-    if (!isUpdate && pubTokenHash) {
-      atomicWriteFile(
-        path.join(slugDir, '.publish_auth.json'),
-        JSON.stringify({ publish_token_sha256: pubTokenHash }, null, 2) + '\n'
-      );
+    const nowIso = new Date().toISOString();
+    const newAuthMeta = Object.assign({}, existingAuth, { updated_at: nowIso });
+    if (!isUpdate) {
+      newAuthMeta.published_at = nowIso;
+      if (pubTokenHash) newAuthMeta.publish_token_sha256 = pubTokenHash;
+      if (auth.authenticated) {
+        newAuthMeta.owner_id = auth.user.id;
+        newAuthMeta.owner_handle = auth.user.handle;
+      }
+    } else if (!newAuthMeta.owner_id && auth.authenticated) {
+      newAuthMeta.owner_id = auth.user.id;
+      newAuthMeta.owner_handle = auth.user.handle;
+    }
+    if (Object.keys(newAuthMeta).length) {
+      atomicWriteFile(path.join(slugDir, '.publish_auth.json'), JSON.stringify(newAuthMeta, null, 2) + '\n');
     }
 
-    return sendJson(res, isUpdate ? 200 : 201, { ok: true, cart: entry });
+    aa.unmarkCartDeleted(entry.slug);
+    const prevOvr = aa.getCartOverride(entry.slug);
+    aa.setCartOverride(entry.slug, {
+      status: prevOvr.status || 'active',
+      featured: !!prevOvr.featured,
+      owner_id: newAuthMeta.owner_id || prevOvr.owner_id || '',
+      owner_handle: newAuthMeta.owner_handle || prevOvr.owner_handle || '',
+    });
+
+    aa.recordPublish(auth.authenticated ? auth.user : null, entry.slug, entry.version);
+    const enriched = enrichCartEntry(entry);
+    return sendJson(req, res, isUpdate ? 200 : 201, { ok: true, cart: enriched });
+  }
+
+  async function handleAdminRoute(req, res, urlObj) {
+    const pathname = urlObj.pathname;
+    const isWrite = req.method !== 'GET';
+    const auth = requireAdmin(req, res, isWrite);
+    if (!auth) return;
+
+    if (pathname === '/api/v1/admin/stats') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const allCarts = loadCatalogAll().map((x) => x.entry);
+      const users = Object.values(aa.state.users);
+      const activeSessUserIds = new Set(Object.values(aa.state.sessions).map((s) => s && s.user_id).filter(Boolean));
+      const topCarts = allCarts
+        .slice()
+        .sort((a, b) => (b.installs || 0) - (a.installs || 0))
+        .slice(0, 10)
+        .map((c) => ({ slug: c.slug, title: c.title, installs: c.installs || 0, official: !!c.official, status: c.status }));
+
+      return sendJson(req, res, 200, {
+        ok: true,
+        stats: {
+          total_carts: allCarts.length,
+          active_carts: allCarts.filter((c) => c.status === 'active').length,
+          delisted_carts: allCarts.filter((c) => c.status === 'delisted').length,
+          pending_carts: allCarts.filter((c) => c.status === 'pending').length,
+          official_carts: allCarts.filter((c) => c.official).length,
+          community_carts: allCarts.filter((c) => !c.official).length,
+          featured_carts: allCarts.filter((c) => c.featured).length,
+          total_installs: aa.state.stats.total_installs || 0,
+          total_publishes: aa.state.stats.total_publishes || 0,
+          total_users: users.length,
+          active_users: activeSessUserIds.size,
+          banned_users: users.filter((u) => u.banned).length,
+          admin_users: users.filter((u) => u.role === 'admin').length,
+          rate_limit_rejections: aa.state.stats.rate_limit_rejections || 0,
+          runtime_versions: Object.assign({}, aa.state.stats.runtime_versions || {}),
+          top_carts: topCarts,
+          recent_audit: (aa.state.stats.audit_log || []).slice(0, 50),
+          providers: aa.getConfiguredProviders(),
+          storage: {
+            mode: 'node-fs',
+            kv_bound: true,
+            healthy: true,
+          },
+        },
+      });
+    }
+
+    if (pathname === '/api/v1/admin/carts') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const allCarts = loadCatalogAll().map((x) => x.entry);
+      return sendJson(req, res, 200, { ok: true, carts: allCarts });
+    }
+
+    if (pathname.startsWith('/api/v1/admin/carts/')) {
+      const slug = pathname.slice('/api/v1/admin/carts/'.length);
+      if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+      const allCarts = loadCatalogAll();
+      const hit = allCarts.find((x) => x.entry.slug === slug);
+
+      if (req.method === 'DELETE') {
+        if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+        const slugDir = safeSlugDir(slug);
+        if (slugDir && fs.existsSync(slugDir)) {
+          fs.rmSync(slugDir, { recursive: true, force: true });
+        }
+        aa.markCartDeleted(slug);
+        aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
+        return sendJson(req, res, 200, { ok: true, deleted: slug });
+      }
+
+      if (req.method === 'PATCH') {
+        if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+        let body;
+        try { body = await readJsonSmall(req); } catch (e) {
+          return sendJson(req, res, e.status || 400, { ok: false, error: 'invalid JSON body' });
+        }
+        if (body.action === 'delete') {
+          const slugDir = safeSlugDir(slug);
+          if (slugDir && fs.existsSync(slugDir)) fs.rmSync(slugDir, { recursive: true, force: true });
+          aa.markCartDeleted(slug);
+          aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
+          return sendJson(req, res, 200, { ok: true, deleted: slug });
+        }
+        const patch = {};
+        const changes = [];
+        if (body.status !== undefined) {
+          if (!['active', 'delisted', 'pending'].includes(body.status)) {
+            return sendJson(req, res, 400, { ok: false, error: 'invalid status' });
+          }
+          patch.status = body.status;
+          changes.push('status=' + body.status);
+        }
+        if (body.featured !== undefined) {
+          if (typeof body.featured !== 'boolean') {
+            return sendJson(req, res, 400, { ok: false, error: 'featured must be boolean' });
+          }
+          patch.featured = body.featured;
+          changes.push('featured=' + String(body.featured));
+        }
+        if (!changes.length) {
+          return sendJson(req, res, 400, { ok: false, error: 'no valid fields to update' });
+        }
+        aa.setCartOverride(slug, patch);
+        aa.appendAudit(auth.user, 'admin.cart.update', slug, changes.join(', '));
+        const updated = enrichCartEntry(hit.entry);
+        return sendJson(req, res, 200, { ok: true, cart: updated });
+      }
+
+      return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+    }
+
+    if (pathname === '/api/v1/admin/users') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const allCarts = loadCatalogAll().map((x) => x.entry);
+      const countByOwner = {};
+      for (const c of allCarts) {
+        if (c.owner_id) countByOwner[c.owner_id] = (countByOwner[c.owner_id] || 0) + 1;
+      }
+      const users = Object.values(aa.state.users).map((u) => ({
+        id: u.id,
+        handle: u.handle,
+        display_name: u.display_name,
+        email: u.email || '',
+        provider: u.provider,
+        role: u.role,
+        banned: !!u.banned,
+        cart_count: countByOwner[u.id] || 0,
+        created_at: u.created_at,
+        last_login_at: u.last_login_at,
+      }));
+      return sendJson(req, res, 200, { ok: true, users });
+    }
+
+    if (pathname.startsWith('/api/v1/admin/users/')) {
+      if (req.method !== 'PATCH') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      let targetId;
+      try { targetId = decodeURIComponent(pathname.slice('/api/v1/admin/users/'.length)); } catch (e) {
+        return sendJson(req, res, 400, { ok: false, error: 'invalid user id' });
+      }
+      const target = aa.state.users[targetId];
+      if (!target) return sendJson(req, res, 404, { ok: false, error: 'user not found' });
+
+      let body;
+      try { body = await readJsonSmall(req); } catch (e) {
+        return sendJson(req, res, e.status || 400, { ok: false, error: 'invalid JSON body' });
+      }
+
+      const changes = [];
+      if (body.role !== undefined) {
+        if (body.role !== 'admin' && body.role !== 'author') {
+          return sendJson(req, res, 400, { ok: false, error: 'role must be admin or author' });
+        }
+        if (target.id === auth.user.id && body.role !== 'admin') {
+          return sendJson(req, res, 400, { ok: false, error: 'cannot demote yourself' });
+        }
+        target.role = body.role;
+        changes.push('role=' + body.role);
+      }
+      if (body.banned !== undefined) {
+        if (typeof body.banned !== 'boolean') {
+          return sendJson(req, res, 400, { ok: false, error: 'banned must be boolean' });
+        }
+        if (target.id === auth.user.id && body.banned === true) {
+          return sendJson(req, res, 400, { ok: false, error: 'cannot ban yourself' });
+        }
+        target.banned = body.banned;
+        if (body.banned) aa.revokeUserSessions(target.id);
+        changes.push('banned=' + String(body.banned));
+      }
+      if (!changes.length) {
+        return sendJson(req, res, 400, { ok: false, error: 'no valid fields to update' });
+      }
+      aa.saveState();
+      aa.appendAudit(auth.user, 'admin.user.update', target.id, changes.join(', '));
+      return sendJson(req, res, 200, {
+        ok: true,
+        user: {
+          id: target.id,
+          handle: target.handle,
+          display_name: target.display_name,
+          email: target.email || '',
+          provider: target.provider,
+          role: target.role,
+          banned: !!target.banned,
+        },
+      });
+    }
+
+    if (pathname.startsWith('/api/v1/admin/leaderboards/')) {
+      if (req.method !== 'DELETE') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const rest = pathname.slice('/api/v1/admin/leaderboards/'.length);
+      const parts = rest.split('/');
+      if (parts.length !== 2 || !M.isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
+        return sendJson(req, res, 400, { ok: false, error: 'invalid leaderboard target' });
+      }
+      const removed = aa.deleteLeaderboardEntry(parts[0], parts[1]);
+      aa.appendAudit(auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
+      return sendJson(req, res, 200, { ok: true, slug: parts[0], entry_id: parts[1], removed });
+    }
+
+    return sendJson(req, res, 404, { ok: false, error: 'unknown admin endpoint' });
   }
 
   const server = http.createServer((req, res) => {
     const rawUrl = req.url || '/';
-    // Reject raw path-traversal encodings before URL normalization collapses them
-    if (rawUrl.includes('..') || rawUrl.includes('%2e') || rawUrl.includes('%2E') ||
-        rawUrl.includes('%2f') || rawUrl.includes('%2F') || rawUrl.includes('%5c') ||
-        rawUrl.includes('%5C') || rawUrl.includes('%00') || rawUrl.includes('\0') ||
-        rawUrl.includes('\\')) {
-      return sendJson(res, 400, { ok: false, error: 'invalid request path' });
+    const qPos = rawUrl.indexOf('?');
+    const rawPath = qPos >= 0 ? rawUrl.slice(0, qPos) : rawUrl;
+    // Reject raw path-traversal encodings in path before URL normalization collapses them
+    if (rawPath.includes('..') || rawPath.includes('%2e') || rawPath.includes('%2E') ||
+        rawPath.includes('%2f') || rawPath.includes('%2F') || rawPath.includes('%5c') ||
+        rawPath.includes('%5C') || rawPath.includes('%00') || rawPath.includes('\0') ||
+        rawPath.includes('\\')) {
+      return sendJson(req, res, 400, { ok: false, error: 'invalid request path' });
     }
 
     let urlObj;
     try {
       urlObj = new URL(rawUrl, 'http://localhost');
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: 'malformed URL' });
+      return sendJson(req, res, 400, { ok: false, error: 'malformed URL' });
     }
     const pathname = urlObj.pathname;
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, baseHeaders());
+      res.writeHead(204, baseHeaders(req));
       return res.end();
     }
 
+    // ---- Auth routes (/api/v1/auth/*) ----
+    if (pathname === '/api/v1/auth/providers') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      return sendJson(req, res, 200, {
+        ok: true,
+        providers: aa.getConfiguredProviders(),
+        dev_auth_enabled: aa.allowDevAuth,
+      });
+    }
+
+    if (pathname === '/api/v1/auth/login') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const r = aa.buildLoginRedirect(req, urlObj);
+      if (!r.ok) return sendJson(req, res, r.status || 400, { ok: false, error: r.error });
+      return sendRedirect(req, res, r.location, r.cookies);
+    }
+
+    if (pathname === '/api/v1/auth/callback') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      aa.handleCallback(req, urlObj).then((r) => {
+        if (!r.ok) return sendJson(req, res, r.status || 400, { ok: false, error: r.error });
+        return sendRedirect(req, res, r.location, r.cookies);
+      }).catch((err) => {
+        sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'auth callback error' });
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/auth/me') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const auth = aa.authenticateRequest(req);
+      if (!auth.authenticated || !auth.user || auth.user.banned) {
+        return sendJson(req, res, 200, { ok: true, authenticated: false, user: null, csrf_token: null });
+      }
+      return sendJson(req, res, 200, {
+        ok: true,
+        authenticated: true,
+        user: aa.publicUser(auth.user),
+        csrf_token: auth.session.csrf_token,
+      });
+    }
+
+    if (pathname === '/api/v1/auth/logout') {
+      if (req.method !== 'POST') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const auth = aa.authenticateRequest(req);
+      if (auth.authenticated) {
+        if (!aa.verifyCsrf(req, auth)) {
+          return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
+        }
+        aa.revokeSession(auth.session.sid);
+        aa.appendAudit(auth.user, 'auth.logout', auth.user.id, '');
+      }
+      return sendJson(req, res, 200, { ok: true }, {
+        'Set-Cookie': aa.clearSessionCookies(aa.isSecureRequest(req)),
+      });
+    }
+
+    // ---- My Carts (/api/v1/my-carts) ----
+    if (pathname === '/api/v1/my-carts') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const auth = aa.authenticateRequest(req);
+      if (!auth.authenticated || !auth.user) {
+        return sendJson(req, res, 401, { ok: false, error: 'authentication required' });
+      }
+      if (auth.user.banned) {
+        return sendJson(req, res, 403, { ok: false, error: 'account is banned' });
+      }
+      const mine = loadCatalogAll()
+        .map((x) => x.entry)
+        .filter((c) => c.owner_id === auth.user.id);
+      return sendJson(req, res, 200, { ok: true, carts: mine });
+    }
+
+    // ---- Telemetry (/api/v1/telemetry/install) ----
+    if (pathname === '/api/v1/telemetry/install') {
+      if (req.method !== 'POST') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+      if (!checkRateLimitKey('tel:' + ip)) {
+        return sendJson(req, res, 429, { ok: false, error: 'rate limit exceeded' });
+      }
+      readJsonSmall(req).then((body) => {
+        if (!body || !M.isValidSlug(body.slug)) {
+          return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+        }
+        const rt = body.runtime_version || req.headers['x-ember-runtime'] || '';
+        aa.recordInstall(body.slug, rt);
+        return sendJson(req, res, 200, { ok: true });
+      }).catch((e) => {
+        sendJson(req, res, e.status || 400, { ok: false, error: 'invalid JSON body' });
+      });
+      return;
+    }
+
+    // ---- Admin routes (/api/v1/admin/*) ----
+    if (pathname.startsWith('/api/v1/admin/')) {
+      handleAdminRoute(req, res, urlObj).catch((err) => {
+        sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'admin error' });
+      });
+      return;
+    }
+
+    // ---- Public Catalog & Publish (/api/v1/index.json, /api/v1/carts) ----
     if (pathname === '/api/v1/index.json' || pathname === '/api/v1/carts') {
       if (req.method === 'POST' && pathname === '/api/v1/carts') {
         handlePostCart(req, res).catch((err) => {
-          sendJson(res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
+          sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
         });
         return;
       }
       if (req.method !== 'GET') {
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       }
       try {
-        let carts = loadCatalog().map((x) => x.entry);
+        aa.recordRuntime(req);
+        let carts = loadCatalogPublic().map((x) => x.entry);
         const tag = urlObj.searchParams.get('tag');
         const kind = urlObj.searchParams.get('kind');
         const q = urlObj.searchParams.get('q');
@@ -332,53 +802,71 @@ function createMarketServer(opts) {
             c.summary.toLowerCase().includes(ql)
           );
         }
-        return sendJson(res, 200, buildEnvelope(carts, officialPubKeys, latestRuntime));
+        return sendJson(req, res, 200, buildEnvelope(carts, officialPubKeys, latestRuntime));
       } catch (e) {
-        return sendJson(res, 500, { ok: false, error: e.message });
+        return sendJson(req, res, 500, { ok: false, error: e.message });
       }
     }
 
     if (pathname.startsWith('/api/v1/carts/')) {
       if (req.method !== 'GET') {
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+        return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       }
       const rest = pathname.slice('/api/v1/carts/'.length);
 
       if (rest.endsWith('.json') && !rest.includes('/')) {
         const slug = rest.slice(0, -5);
-        if (!M.isValidSlug(slug)) return sendJson(res, 400, { ok: false, error: 'invalid slug' });
-        const hit = loadCatalog().find((x) => x.entry.slug === slug);
-        if (!hit) return sendJson(res, 404, { ok: false, error: 'cart not found' });
-        return sendJson(res, 200, { ok: true, cart: hit.entry });
+        if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+        const hit = loadCatalogPublic().find((x) => x.entry.slug === slug);
+        if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+        return sendJson(req, res, 200, { ok: true, cart: hit.entry });
       }
 
       const parts = rest.split('/');
       if (parts.length === 2 && (parts[1] === 'cart.ember' || parts[1] === 'icon.bmp')) {
         const slug = parts[0];
-        if (!M.isValidSlug(slug)) return sendJson(res, 400, { ok: false, error: 'invalid slug' });
+        if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+        if (aa.isCartDeleted(slug) || (aa.getCartOverride(slug).status || 'active') !== 'active') {
+          return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+        }
         const slugDir = safeSlugDir(slug);
-        if (!slugDir || !fs.existsSync(slugDir)) return sendJson(res, 404, { ok: false, error: 'cart not found' });
+        if (!slugDir || !fs.existsSync(slugDir)) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
         const filePath = path.join(slugDir, parts[1]);
-        if (!fs.existsSync(filePath)) return sendJson(res, 404, { ok: false, error: 'asset not found' });
+        if (!fs.existsSync(filePath)) return sendJson(req, res, 404, { ok: false, error: 'asset not found' });
         const buf = fs.readFileSync(filePath);
+        if (parts[1] === 'cart.ember') {
+          aa.recordInstall(slug, req.headers['x-ember-runtime'] || '');
+        }
         const ctype = parts[1] === 'icon.bmp' ? 'image/bmp' : 'text/plain; charset=utf-8';
-        return sendBytes(res, 200, buf, ctype);
+        return sendBytes(req, res, 200, buf, ctype);
       }
 
-      return sendJson(res, 400, { ok: false, error: 'invalid cart route' });
+      return sendJson(req, res, 400, { ok: false, error: 'invalid cart route' });
+    }
+
+    if (pathname.startsWith('/api/v1/leaderboards/')) {
+      leaderboards.handleRequest(req, res, urlObj, {
+        sendJson: (r, status, obj) => sendJson(req, r, status, obj),
+        readBoundedBody,
+        slugExists: (slug) => loadCatalogPublic().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+      }).catch((err) => {
+        sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
+      });
+      return;
     }
 
     if (pathname.startsWith('/api/v1/')) {
-      return sendJson(res, 404, { ok: false, error: 'unknown market endpoint' });
+      return sendJson(req, res, 404, { ok: false, error: 'unknown market endpoint' });
     }
 
     if (req.method === 'GET') {
       return serveStatic(req, res, pathname);
     }
-    return sendJson(res, 404, { ok: false, error: 'not found' });
+    return sendJson(req, res, 404, { ok: false, error: 'not found' });
   });
 
   server.setTimeout(socketTimeoutMs);
+  server._authAdmin = aa;
   return server;
 }
 

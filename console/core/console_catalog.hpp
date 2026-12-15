@@ -73,6 +73,9 @@ int catalog_register_icon(const char* name, const uint8_t* bmp_data, size_t bmp_
 int catalog_upsert_cart(const char* name, const char* title, const char* src, size_t src_len,
                         int version_code, const uint8_t* icon_bmp, size_t icon_len);
 int catalog_cart_version_code(int idx);
+bool catalog_is_builtin_cart(const char* name, size_t len);
+bool catalog_builtin_baseline(const char* name, size_t len,
+                              const char** out_src, size_t* out_src_len, int* out_version_code);
 
 // Scoped read-only file read confined strictly to catalog entry `idx`'s directory.
 bool catalog_read_scoped_file(int idx, const char* rel_filename, size_t len,

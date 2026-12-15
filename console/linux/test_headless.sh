@@ -122,10 +122,31 @@ echo "$OUT1" | grep -q "BOOT demo_game"
 echo "$OUT1" | grep -q "SAVE_WRITTEN"
 echo "$OUT1" | grep -q "DONE cart=demo_game ticks=40 launches=1"
 
-# Verify save file on disk matches ember-pocket-saves v1 JSON format.
-test -f "$SAVES_DIR/demo_game.sav"
-grep -q '"ember-pocket-saves"' "$SAVES_DIR/demo_game.sav"
-grep -q '1337' "$SAVES_DIR/demo_game.sav"
+# Verify binary .epsav save file is created right next to demo_game.ember (276 bytes, EPSV magic, valid CRC32).
+test -f "$SCRIPTS_DIR/demo_game.epsav"
+test ! -f "$SAVES_DIR/demo_game.sav"
+EPSAV_SZ="$(wc -c < "$SCRIPTS_DIR/demo_game.epsav" | tr -d ' ')"
+if [ "$EPSAV_SZ" != "276" ]; then
+    echo "error: expected 276-byte .epsav file, got $EPSAV_SZ bytes" >&2
+    exit 1
+fi
+if [ "$(head -c 4 "$SCRIPTS_DIR/demo_game.epsav")" != "EPSV" ]; then
+    echo "error: .epsav missing EPSV magic header" >&2
+    exit 1
+fi
+if command -v python3 >/dev/null 2>&1; then
+    python3 - "$SCRIPTS_DIR/demo_game.epsav" <<'PY'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert len(data) == 276
+magic, ver, flags, nslots, reserved, crc = struct.unpack("<4sHHIII", data[:20])
+assert magic == b"EPSV" and ver == 1 and flags == 0 and nslots == 64 and reserved == 0
+calc = zlib.crc32(data[:16] + data[20:]) & 0xFFFFFFFF
+assert calc == crc, f"crc mismatch: {calc:#x} != {crc:#x}"
+slots = struct.unpack("<64i", data[20:])
+assert slots[0] == 1337 and slots[1] == 0, f"unexpected slots: {slots[:4]}"
+PY
+fi
 
 # Verify PPM output exists and has P6 header (480x432 at 3x scale).
 test -s "$TMP_DIR/frame1.ppm"
@@ -139,11 +160,13 @@ echo "$OUT2"
 echo "$OUT2" | grep -q "BOOT demo_game"
 echo "$OUT2" | grep -q "SAVE_LOADED"
 
-# 6. Verify deterministic frame hash across identical runs.
+# 6. Verify deterministic frame hash across identical runs (use clean scripts copy so .epsav starts empty).
 HASH1="$(echo "$OUT1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 SAVES_DIR2="$TMP_DIR/saves2"
-mkdir -p "$SAVES_DIR2"
-OUT3="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
+SCRIPTS_DIR2="$TMP_DIR/scripts2"
+mkdir -p "$SAVES_DIR2" "$SCRIPTS_DIR2"
+cp "$SCRIPTS_DIR/demo_game.bmp" "$SCRIPTS_DIR/launcher.ember" "$SCRIPTS_DIR/demo_game.ember" "$SCRIPTS_DIR2/"
+OUT3="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR2" --saves-dir "$SAVES_DIR2" \
     --seed 42 --ticks 40 --input "10:16,11:0")"
 HASH3="$(echo "$OUT3" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 if [ -z "$HASH1" ] || [ "$HASH1" != "$HASH3" ]; then
@@ -157,9 +180,11 @@ echo "$OUT4"
 echo "$OUT4" | grep -q "BOOT hello"
 echo "$OUT4" | grep -q "DONE cart=hello ticks=20"
 
-# 8. Verify multi-cart Web PWA ember-pocket-saves v1 JSON loads the matching cart id.
+# 8. Verify multi-cart Web PWA legacy ember-pocket-saves v1 JSON transparently migrates when .epsav is absent.
 SAVES_MULTI="$TMP_DIR/saves_multi"
-mkdir -p "$SAVES_MULTI"
+SCRIPTS_LEGACY="$TMP_DIR/scripts_legacy"
+mkdir -p "$SAVES_MULTI" "$SCRIPTS_LEGACY"
+cp "$SCRIPTS_DIR/demo_game.ember" "$SCRIPTS_LEGACY/"
 cat > "$SAVES_MULTI/demo_game.sav" << 'EOF'
 {
   "format": "ember-pocket-saves",
@@ -171,7 +196,7 @@ cat > "$SAVES_MULTI/demo_game.sav" << 'EOF'
   ]
 }
 EOF
-OUT5="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_MULTI" \
+OUT5="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_LEGACY" --saves-dir "$SAVES_MULTI" \
     --cart demo_game --seed 42 --ticks 10)"
 echo "$OUT5"
 echo "$OUT5" | grep -q "SAVE_LOADED"

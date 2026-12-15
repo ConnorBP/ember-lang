@@ -116,6 +116,32 @@ if bad:
         print('::error::unstamped or missing script/style reference in the staged index.html: ' + b)
     sys.exit(1)
 print('stamped ' + str(count) + ' script/style references with v=' + stamp, file=sys.stderr)
+
+# Also stamp standalone subpages (e.g. admin/index.html) when present so their local scripts/styles match the build stamp.
+admin_index = os.path.join(site, 'admin', 'index.html')
+if os.path.isfile(admin_index):
+    ahtml = open(admin_index, encoding='utf-8').read()
+    for offset, raw, name, value in sorted(Refs(ahtml).found, reverse=True):
+        if local(value):
+            attr = re.compile(r'(?<![\w-])(' + name + r'\s*=\s*)(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)', re.I)
+            stamped = attr.sub(lambda m: m.group(1) + '"' + value + '?v=' + stamp + '"', raw, count=1)
+            ahtml = ahtml[:offset] + stamped + ahtml[offset + len(raw):]
+    ahtml = re.sub(r'(<meta\s+charset\b[^>]*>)', lambda m: m.group(1) + '\n<meta name="ember-build" content="' + stamp + '">', ahtml, count=1, flags=re.I)
+    open(admin_index, 'w', encoding='utf-8').write(ahtml)
+    achecked = Refs(open(admin_index, encoding='utf-8').read())
+    abad = []
+    for _, _, _, value in achecked.found:
+        if not local(value):
+            continue
+        path, _, query = value.partition('?')
+        if query != 'v=' + stamp or not os.path.isfile(os.path.join(site, 'admin', path)):
+            abad.append(value)
+    if achecked.meta_build != [stamp]:
+        abad.append('(build stamp meta missing)')
+    if abad:
+        for b in abad:
+            print('::error::unstamped or missing script/style reference in the staged admin/index.html: ' + b)
+        sys.exit(1)
 PY
 
 # The service worker's version is the stamp, its precache list every staged file but the fallback module.
@@ -126,18 +152,25 @@ python3 - "$out" <<'PY'
 import os, re, sys
 from urllib.parse import urlparse
 site = os.path.abspath(sys.argv[1])
-html = open(os.path.join(site, 'index.html'), encoding='utf-8').read()
 missing = [m for m in ('ember_console.js', 'ember_console_js.js') if not os.path.isfile(os.path.join(site, m))]
-for ref in re.findall(r'(?:src|href)\s*=\s*["\']([^"\']*)["\']', html, re.I):
-    u = urlparse(ref)
-    if ref.startswith('/') and not ref.startswith('//'):
-        missing.append(ref + ' (root-absolute; breaks subpath hosting)')
+for page_rel in ('index.html', 'admin/index.html'):
+    page_path = os.path.join(site, page_rel)
+    if not os.path.isfile(page_path):
         continue
-    if not ref or u.scheme or u.netloc or ref.startswith('#') or not u.path:
-        continue
-    p = os.path.normpath(os.path.join(site, u.path))
-    if not ((p + os.sep).startswith(site + os.sep) and os.path.isfile(p)):
-        missing.append(ref + ' (outside the site or missing)')
+    page_dir = os.path.dirname(page_path)
+    phtml = open(page_path, encoding='utf-8').read()
+    for ref in re.findall(r'(?:src|href)\s*=\s*["\']([^"\']*)["\']', phtml, re.I):
+        u = urlparse(ref)
+        if ref.startswith('/') and not ref.startswith('//'):
+            missing.append(page_rel + ': ' + ref + ' (root-absolute; breaks subpath hosting)')
+            continue
+        if not ref or u.scheme or u.netloc or ref.startswith('#') or not u.path:
+            continue
+        p = os.path.normpath(os.path.join(page_dir, u.path))
+        inside = (p == site) or (p + os.sep).startswith(site + os.sep)
+        ok_target = os.path.isfile(p) or (u.path.endswith('/') and os.path.isfile(os.path.join(p, 'index.html')))
+        if not (inside and ok_target):
+            missing.append(page_rel + ': ' + ref + ' (outside the site or missing)')
 if missing:
     for m in missing:
         print('::error::missing from the staged site: ' + m)

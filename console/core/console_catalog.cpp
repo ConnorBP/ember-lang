@@ -218,7 +218,12 @@ int read_meta_version_code_from_json(const std::string& json, const std::string&
 
 void populate_host_version(const fs::path& src_canon, const std::string& market_meta_json, CatalogEntry& e) {
     e.version = "1.0.0";
-    e.version_code = 1;
+    int builtin_vc = 0;
+    if (catalog_builtin_baseline(e.name.c_str(), e.name.size(), nullptr, nullptr, &builtin_vc)) {
+        e.version_code = builtin_vc;
+    } else {
+        e.version_code = 1;
+    }
     e.min_runtime_version = 10000;
     // Read first 4096 bytes of source to parse // @cart.* headers without loading full source eagerly.
     std::ifstream f(src_canon, std::ios::binary);
@@ -691,6 +696,31 @@ int catalog_upsert_cart(const char* name, const char* title, const char* src, si
 int catalog_cart_version_code(int idx) {
     const CatalogEntry* e = catalog_at(idx);
     return e ? e->version_code : 0;
+}
+
+bool catalog_builtin_baseline(const char* name, size_t len,
+                              const char** out_src, size_t* out_src_len, int* out_version_code) {
+    if (!name || len == 0) return false;
+    for (int i = 0; i < kEmbeddedCartCount; ++i) {
+        const EmbeddedCart& ec = kEmbeddedCarts[i];
+        if (!ec.name || is_bootloader_id(ec.name)) continue;
+        if (std::strlen(ec.name) == len && std::memcmp(ec.name, name, len) == 0) {
+            int vc = 100;
+            if (ec.src && ec.len > 0) {
+                const CartHeaderMeta hm = parse_cart_header_meta(ec.src, size_t(ec.len));
+                if (hm.version_code > 0) vc = hm.version_code;
+            }
+            if (out_src) *out_src = ec.src;
+            if (out_src_len) *out_src_len = ec.len > 0 ? size_t(ec.len) : 0;
+            if (out_version_code) *out_version_code = vc;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool catalog_is_builtin_cart(const char* name, size_t len) {
+    return catalog_builtin_baseline(name, len, nullptr, nullptr, nullptr);
 }
 
 bool catalog_read_scoped_file(int idx, const char* rel_filename, size_t len,

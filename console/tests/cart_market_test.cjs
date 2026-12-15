@@ -21,7 +21,7 @@ const ROOT = path.resolve(args[0]);
 const WASM_PATH = path.resolve(args[1] || path.join(ROOT, 'web', 'console', 'ember_console.js'));
 
 const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
-const { buildIndex } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
+const { buildIndex, SHIPPED_CART_META } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
 
@@ -142,8 +142,49 @@ async function main() {
     outDir: staticOut,
     officialPubKeys: [MC.OFFICIAL_PUBKEY_HEX, officialKp.pubkeyHex],
   });
-  check(built.format === 'ember-pocket-market' && built.api_version === 1 && built.carts.length >= 2,
-    'build_index emits valid static index from seeded market/carts');
+  check(built.format === 'ember-pocket-market' && built.api_version === 1 && built.carts.length >= 16,
+    'build_index emits valid static index with linked pre-loaded official carts and seeded market/carts');
+  const shippedSlugs = Object.keys(SHIPPED_CART_META);
+  check(shippedSlugs.length === 14, 'SHIPPED_CART_META defines all 14 pre-loaded shipped carts');
+  for (const s of shippedSlugs) {
+    const sc = built.carts.find((c) => c.slug === s);
+    check(!!sc && sc.official === true && sc.preloaded === true && sc.version_code === 100 && sc.has_icon === true,
+      'linked official shipped cart ' + s + ' emitted at baseline version_code 100 with icon');
+  }
+  // Signed official update in market/carts supersedes pre-loaded baseline; unsigned override is rejected
+  const ovrDir = path.join(scratch, 'shipped_ovr_carts');
+  fs.mkdirSync(path.join(ovrDir, 'last_ember'), { recursive: true });
+  const leUpdSrc = '// @cart.version: 1.1.0\n// @cart.version_code: 110\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(2); }\n';
+  fs.writeFileSync(path.join(ovrDir, 'last_ember', 'cart.ember'), leUpdSrc, 'utf8');
+  const leUnsignedMeta = {
+    kind: 'game', slug: 'last_ember', title: 'Fake Last Ember', author: 'Mallory', tag: 'ACTION',
+    summary: 'Spoof', changelog: 'Bad', version: '1.1.0', version_code: 110, min_runtime_version: 10000,
+    sha256: MC.sha256Hex(leUpdSrc),
+  };
+  fs.writeFileSync(path.join(ovrDir, 'last_ember', 'meta.json'), JSON.stringify(leUnsignedMeta, null, 2), 'utf8');
+  let unsignedThrew = false;
+  try {
+    buildIndex({
+      cartsDir: ovrDir,
+      shippedDir: path.join(ROOT, 'console', 'carts'),
+      outDir: path.join(scratch, 'ovr_bad_out'),
+      officialPubKeys: [MC.OFFICIAL_PUBKEY_HEX, officialKp.pubkeyHex],
+    });
+  } catch (e) { unsignedThrew = true; }
+  check(unsignedThrew, 'build_index rejects unsigned cart colliding with pre-loaded shipped slug');
+
+  const leSignedBase = Object.assign({}, leUnsignedMeta, { title: 'Last Ember', author: 'Ember Team' });
+  const leSignedMeta = Object.assign({}, leSignedBase, MC.signCartMeta(leSignedBase, officialKp.seedHex));
+  fs.writeFileSync(path.join(ovrDir, 'last_ember', 'meta.json'), JSON.stringify(leSignedMeta, null, 2), 'utf8');
+  const ovrBuilt = buildIndex({
+    cartsDir: ovrDir,
+    shippedDir: path.join(ROOT, 'console', 'carts'),
+    outDir: path.join(scratch, 'ovr_good_out'),
+    officialPubKeys: [MC.OFFICIAL_PUBKEY_HEX, officialKp.pubkeyHex],
+  });
+  const leEntry = ovrBuilt.carts.find((c) => c.slug === 'last_ember');
+  check(!!leEntry && leEntry.official === true && leEntry.version_code === 110 && leEntry.version === '1.1.0',
+    'build_index lets signed official v1.1.0 update supersede pre-loaded last_ember baseline');
   for (const c of built.carts) {
     check(fs.existsSync(path.join(staticOut, 'carts', c.slug + '.json')), 'static carts/' + c.slug + '.json exists');
     check(fs.existsSync(path.join(staticOut, 'carts', c.slug, 'cart.ember')), 'static carts/' + c.slug + '/cart.ember exists');
@@ -369,6 +410,8 @@ async function main() {
 
     // Install v1 of save-keeper & write save slot
     check(await mkt.install(idxSaveKeeper), 'EP.CartMarket installs save-keeper v1');
+    check(installedEvents.length >= 1 && installedEvents[installedEvents.length - 1].official === false,
+      'community cart install record reports official=false');
     const saveId = CartMarket.sanitizeCartId('save-keeper');
     check(saveId === 'save_keeper', 'hyphenated slug maps to valid save id save_keeper');
     store.set(ns + 'saves:' + saveId, JSON.stringify([777, 42]));

@@ -82,6 +82,34 @@ fn load_sprites() {
         .dcd.
         .c.c.
     """, 4);
+
+    // Slot 5: 24x24 Cart Market storefront icon (first tile in LIB when online)
+    sprite(r"""
+        ..ffffffffffffffffffff..
+        .f22222222222222222222f.
+        f2bbb777bbb777bbb777bb2f
+        f2bbb777bbb777bbb777bb2f
+        f2ccc777ccc777ccc777cc2f
+        f2ccceeeccceeeccceeecc2f
+        f2b.b7.7b.b7.7b.b7.7b.2f
+        f2111111111111111111112f
+        f2133333333333333333312f
+        f2131111111111111111312f
+        f213111111cd11111111312f
+        f21311111bcde1111111312f
+        f2131111abdeeb111111312f
+        f21311119bcdd9111111312f
+        f213111119aa91111111312f
+        f2131111111111111111312f
+        f2133333333333333333312f
+        f211111111ff11111111112f
+        f21111111ffff1111111112f
+        f2111111ffffff111111112f
+        f211111111ff11111111112f
+        f2222222222222222222222f
+        .f22222222222222222222f.
+        ..ffffffffffffffffffff..
+    """, 5);
 }
 // --- end import: sprites.ember ---
 // --- begin import: menu.ember ---
@@ -198,39 +226,45 @@ fn clamp_selection(count: i64) {
     if (g_scroll_row < 0) { g_scroll_row = 0; }
 }
 
-fn handle_input(count: i64) {
+fn handle_input(count: i64, mkt_on: i64) {
+    let mut offset: i64 = (mkt_on != 0) ? 1 : 0;
+    let mut total: i64 = count + offset;
     if (!btn(0) && !btn(1) && !btn(2) && !btn(3)) {
         g_hold_dir = -1;
         g_hold_t = 0;
     }
-    if (count <= 0) { return; }
+    if (total <= 0) { return; }
 
     let mut prev: i64 = g_sel;
     if (dir_triggered(0)) {
         if (g_sel > 0) { g_sel -= 1; }
-        else { g_sel = count - 1; }
+        else { g_sel = total - 1; }
     } else if (dir_triggered(1)) {
-        if (g_sel + 1 < count) { g_sel += 1; }
+        if (g_sel + 1 < total) { g_sel += 1; }
         else { g_sel = 0; }
     } else if (dir_triggered(2)) {
         if (g_sel >= 4) { g_sel -= 4; }
         else { sfx_bump(); }
     } else if (dir_triggered(3)) {
-        if (g_sel + 4 < count) { g_sel += 4; }
-        else if (g_sel / 4 < (count - 1) / 4) { g_sel = count - 1; }
+        if (g_sel + 4 < total) { g_sel += 4; }
+        else if (g_sel / 4 < (total - 1) / 4) { g_sel = total - 1; }
         else { sfx_bump(); }
     }
 
     if (g_sel != prev) {
         sfx_move();
     }
-    clamp_selection(count);
+    clamp_selection(total);
 
-    // A (4) or START (6) launches the selected cart immediately
-    if (btnp(4) || btnp(6)) {
+    // A (4) or START (6, without SELECT chord) opens Market (slot 0) or launches selected cart
+    if (btnp(4) || (btnp(6) && !btn(7))) {
         g_launch_flash = 8;
         sfx_launch();
-        cart_launch(g_sel);
+        if (mkt_on != 0 && g_sel == 0) {
+            market_open_tab();
+        } else {
+            cart_launch(g_sel - offset);
+        }
     }
 }
 
@@ -282,7 +316,8 @@ fn draw_header(count: i64) {
     }
 }
 
-fn draw_card(idx: i64, x: i64, y: i64, selected: bool) {
+fn draw_card(slot: i64, x: i64, y: i64, selected: bool, mkt_on: i64) {
+    let mut is_mkt: bool = (mkt_on != 0 && slot == 0);
     let mut lift: i64 = 0;
     if (selected) {
         if ((g_tick / 14) % 2 == 0) { lift = -1; }
@@ -292,13 +327,13 @@ fn draw_card(idx: i64, x: i64, y: i64, selected: bool) {
         // Bright card fill
         color(2);
         rect(x, y + lift, 32, 32);
-        // Animated golden border
-        let mut bcol: i64 = 12;
+        // Animated golden (or sky-amber for Market) border
+        let mut bcol: i64 = is_mkt ? 15 : 12;
         if ((g_tick / 8) % 2 == 1) { bcol = 13; }
         if (g_launch_flash > 0) { bcol = 14; }
         color(bcol);
         rectb(x - 1, y - 1 + lift, 34, 34);
-        color(11);
+        color(is_mkt ? 12 : 11);
         rectb(x, y + lift, 32, 32);
         // Corner sparks
         pset(x - 1, y - 1 + lift, 14);
@@ -310,22 +345,28 @@ fn draw_card(idx: i64, x: i64, y: i64, selected: bool) {
         rect(x + 1, y + 1, 32, 32);
         color(1);
         rect(x, y, 32, 32);
-        color(3);
+        color(is_mkt ? 15 : 3);
         rectb(x, y, 32, 32);
     }
 
-    // Draw 24x24 BMP icon (or fallback sprite 1)
+    // Draw 24x24 Market storefront sprite (slot 0 when online) or cart BMP icon (fallback sprite 1)
     let mut ix: i64 = x + 4;
     let mut iy: i64 = y + 4 + lift;
-    if (cart_has_icon(idx)) {
-        cart_draw_icon(idx, ix, iy);
+    if (is_mkt) {
+        spr(5, ix, iy, 0);
     } else {
-        spr(1, ix, iy, 0);
+        let mut idx: i64 = slot - ((mkt_on != 0) ? 1 : 0);
+        if (cart_has_icon(idx)) {
+            cart_draw_icon(idx, ix, iy);
+        } else {
+            spr(1, ix, iy, 0);
+        }
     }
 }
 
-fn draw_grid(count: i64) {
-    if (count <= 0) {
+fn draw_grid(count: i64, mkt_on: i64) {
+    let mut total: i64 = count + ((mkt_on != 0) ? 1 : 0);
+    if (total <= 0) {
         color(2);
         rect(16, 48, 128, 36);
         color(4);
@@ -344,11 +385,11 @@ fn draw_grid(count: i64) {
         let mut row_idx: i64 = g_scroll_row + r;
         let mut c: i64 = 0;
         while (c < 4) {
-            let mut idx: i64 = row_idx * 4 + c;
-            if (idx < count) {
+            let mut slot: i64 = row_idx * 4 + c;
+            if (slot < total) {
                 let mut cx: i64 = 10 + c * 36;
                 let mut cy: i64 = 30 + r * 38;
-                draw_card(idx, cx, cy, idx == g_sel);
+                draw_card(slot, cx, cy, slot == g_sel, mkt_on);
             }
             c += 1;
         }
@@ -356,7 +397,7 @@ fn draw_grid(count: i64) {
     }
 
     // Scroll arrows and vertical row indicator pips if catalog spans > 2 rows
-    let mut total_rows: i64 = (count + 3) / 4;
+    let mut total_rows: i64 = (total + 3) / 4;
     if (total_rows > 2) {
         let mut blink: i64 = (g_tick / 16) % 2;
         if (g_scroll_row > 0) {
@@ -381,31 +422,42 @@ fn draw_grid(count: i64) {
     }
 }
 
-fn draw_selected_banner(count: i64) {
+fn draw_selected_banner(count: i64, mkt_on: i64) {
     color(1);
     rect(6, 107, 148, 21);
     color(3);
     rectb(6, 107, 148, 21);
 
-    if (count <= 0) { return; }
+    let mut offset: i64 = (mkt_on != 0) ? 1 : 0;
+    let mut total: i64 = count + offset;
+    if (total <= 0) { return; }
 
+    let mut is_mkt: bool = (mkt_on != 0 && g_sel == 0);
     // Accent bar on left of banner
-    color(11);
+    color(is_mkt ? 15 : 11);
     rect(7, 108, 2, 19);
 
-    // Centered game title via cart_draw_name
     textscale(1);
-    let mut tw: i64 = cart_name_w(g_sel);
+    let mut tw: i64 = is_mkt ? textw("CART MARKET") : cart_name_w(g_sel - offset);
     let mut tx: i64 = 80 - tw / 2;
     if (tx < 14) { tx = 14; }
 
-    color(0);
-    cursor(tx + 1, 112);
-    cart_draw_name(g_sel);
-
-    color(14);
-    cursor(tx, 111);
-    cart_draw_name(g_sel);
+    if (is_mkt) {
+        color(0);
+        cursor(tx + 1, 112);
+        text("CART MARKET");
+        color(15);
+        cursor(tx, 111);
+        text("CART MARKET");
+    } else {
+        let mut cidx: i64 = g_sel - offset;
+        color(0);
+        cursor(tx + 1, 112);
+        cart_draw_name(cidx);
+        color(14);
+        cursor(tx, 111);
+        cart_draw_name(cidx);
+    }
 
     // Animated selection arrow next to title
     let mut arrow_off: i64 = (g_tick / 10) % 2;
@@ -417,8 +469,13 @@ fn draw_selected_banner(count: i64) {
     let mut sub_col: i64 = 12;
     if ((g_tick / 18) % 2 == 1) { sub_col = 13; }
     color(sub_col);
-    cursor(48, 120);
-    text("PRESS A TO PLAY");
+    if (is_mkt) {
+        cursor(42, 120);
+        text("PRESS A TO BROWSE");
+    } else {
+        cursor(48, 120);
+        text("PRESS A TO PLAY");
+    }
 }
 
 fn draw_footer(mkt_on: i64) {
@@ -479,14 +536,15 @@ fn menu_tick() {
 
     if (mkt_on == 0 || g_tab == 0) {
         let mut count: i64 = cart_count();
-        clamp_selection(count);
-        handle_input(count);
+        let mut total: i64 = count + ((mkt_on != 0) ? 1 : 0);
+        clamp_selection(total);
+        handle_input(count, mkt_on);
 
         cls(0);
         draw_particles();
-        draw_header(count);
-        draw_grid(count);
-        draw_selected_banner(count);
+        draw_header(total);
+        draw_grid(count, mkt_on);
+        draw_selected_banner(count, mkt_on);
         draw_footer(mkt_on);
         return;
     }
@@ -494,6 +552,93 @@ fn menu_tick() {
     market_ui_tick();
 }
 // --- end import: menu.ember ---
+// --- begin import: mfilter.ember ---
+// Ember Pocket Bootloader - Cart Market category filter + version helpers.
+// Filter 0 ALL, 1 OFFICIAL, 2 UPDATES, 3 INSTALLED. g_m_sel / g_m_scroll index the FILTERED list;
+// mkt_nth() maps a filtered position back to the real market index used by every market_* native.
+
+global g_m_filter: i64 = 0;
+
+fn mkt_match(idx: i64, f: i64) -> bool {
+    if (f == 0) { return true; }
+    if (f == 1) { return market_info(idx, 4) != 0; }
+    let mut inst: i64 = market_installed(idx);
+    if (f == 2) { return inst == 2; }
+    return inst >= 1;
+}
+
+// Number of entries that pass filter f (total = market_count()).
+fn mkt_vcount(total: i64, f: i64) -> i64 {
+    if (f == 0) { return total; }
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < total) {
+        if (mkt_match(i, f)) { n += 1; }
+        i += 1;
+    }
+    return n;
+}
+
+// Real market index of the n-th entry that passes filter f, or -1.
+fn mkt_nth(total: i64, f: i64, n: i64) -> i64 {
+    if (n < 0) { return -1; }
+    if (f == 0) { return n < total ? n : -1; }
+    let mut seen: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < total) {
+        if (mkt_match(i, f)) {
+            if (seen == n) { return i; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn mkt_filter_cycle(dir: i64) {
+    g_m_filter = (g_m_filter + 4 + dir) % 4;
+    g_m_sel = 0;
+    g_m_scroll = 0;
+}
+
+fn digits_of(n: i64) -> i64 {
+    if (n >= 100) { return 3; }
+    if (n >= 10) { return 2; }
+    return 1;
+}
+
+// Cart version codes: 3-digit scheme (MAJOR*100 + MINOR*10 + PATCH, 1.2.0 -> 120) below 1000,
+// otherwise the wide scheme (MAJOR*10000 + MINOR*100 + PATCH).
+fn vc_major(vc: i64) -> i64 {
+    if (vc >= 1000) { return vc / 10000; }
+    return vc / 100;
+}
+
+fn vc_minor(vc: i64) -> i64 {
+    if (vc >= 1000) { return (vc / 100) % 100; }
+    return (vc / 10) % 10;
+}
+
+fn vc_patch(vc: i64) -> i64 {
+    if (vc >= 1000) { return vc % 100; }
+    return vc % 10;
+}
+
+// Pixel width (4px glyphs) of the text drawn by draw_vcode().
+fn vcode_width(vc: i64) -> i64 {
+    return (3 + digits_of(vc_major(vc)) + digits_of(vc_minor(vc)) + digits_of(vc_patch(vc))) * 4;
+}
+
+fn draw_vcode(vc: i64, x: i64, y: i64) {
+    cursor(x, y);
+    text("v");
+    num(vc_major(vc));
+    text(".");
+    num(vc_minor(vc));
+    text(".");
+    num(vc_patch(vc));
+}
+// --- end import: mfilter.ember ---
 // --- begin import: market.ember ---
 // Ember Pocket Bootloader - Cart Market browser tab (active only when market_available() != 0).
 
@@ -515,6 +660,7 @@ fn market_ui_boot() {
     g_m_scroll = 0;
     g_inst_idx = -1;
     g_auto_launch_idx = -1;
+    g_m_filter = 0;
 }
 
 fn clamp_market_selection(mcount: i64) {
@@ -528,6 +674,15 @@ fn clamp_market_selection(mcount: i64) {
     if (g_m_sel < g_m_scroll) { g_m_scroll = g_m_sel; }
     if (g_m_sel > g_m_scroll + 1) { g_m_scroll = g_m_sel - 1; }
     if (g_m_scroll < 0) { g_m_scroll = 0; }
+}
+
+fn market_open_tab() {
+    g_tab = 1;
+    let mut st: i64 = market_state();
+    if (g_mkt_fetched == 0 || st == 3) {
+        g_mkt_fetched = 1;
+        market_refresh();
+    }
 }
 
 // Chord-safe SELECT tap-release switcher: never fires if START touches SELECT.
@@ -547,11 +702,11 @@ fn handle_tab_switch(mkt_on: i64) {
         return;
     }
     if (g_sel_btn_t > 0 && g_sel_btn_t < 22 && g_sel_btn_cancel == 0) {
-        g_tab = 1 - g_tab;
         sfx_move();
-        if (g_tab == 1 && g_mkt_fetched == 0) {
-            g_mkt_fetched = 1;
-            market_refresh();
+        if (g_tab == 0) {
+            market_open_tab();
+        } else {
+            g_tab = 0;
         }
     }
     g_sel_btn_t = 0;
@@ -585,48 +740,72 @@ fn handle_market_input(mcount: i64) {
         g_inst_idx = -1;
     }
 
-    // B (5) refreshes / retries market catalog
-    if (btnp(5) && st != 1 && st != 4) {
-        g_mkt_fetched = 1;
+    // B (5) returns to the LIB grid (except while an install is actively writing)
+    if (btnp(5) && st != 4) {
+        g_tab = 0;
         sfx_move();
-        market_refresh();
         return;
+    }
+
+    // When offline/error or catalog empty, A or START retries / syncs the catalog
+    if ((st == 3 || mcount <= 0) && st != 1 && st != 4) {
+        if (btnp(4) || (btnp(6) && !btn(7))) {
+            g_mkt_fetched = 1;
+            sfx_move();
+            market_refresh();
+            return;
+        }
     }
 
     if (mcount <= 0) { return; }
 
+    // LEFT (0) / RIGHT (1) cycle ALL / OFFICIAL / UPDATES / INSTALLED
+    if (btnp(0)) {
+        mkt_filter_cycle(-1);
+        sfx_move();
+    } else if (btnp(1)) {
+        mkt_filter_cycle(1);
+        sfx_move();
+    }
+    let mut vcount: i64 = mkt_vcount(mcount, g_m_filter);
+    clamp_market_selection(vcount);
+    if (vcount <= 0) { return; }
+
+    // UP (2) / DOWN (3) move through the filtered list
     let mut prev: i64 = g_m_sel;
-    if (dir_triggered(2) || dir_triggered(0)) {
+    if (dir_triggered(2)) {
         if (g_m_sel > 0) { g_m_sel -= 1; }
         else { sfx_bump(); }
-    } else if (dir_triggered(3) || dir_triggered(1)) {
-        if (g_m_sel + 1 < mcount) { g_m_sel += 1; }
+    } else if (dir_triggered(3)) {
+        if (g_m_sel + 1 < vcount) { g_m_sel += 1; }
         else { sfx_bump(); }
     }
     if (g_m_sel != prev) {
         sfx_move();
     }
-    clamp_market_selection(mcount);
+    clamp_market_selection(vcount);
 
     if (st == 1 || st == 4) { return; }
+    let mut ridx: i64 = mkt_nth(mcount, g_m_filter, g_m_sel);
+    if (ridx < 0) { return; }
 
     let mut press_a: bool = btnp(4);
     let mut press_start: bool = btnp(6) && !btn(7);
     if (!press_a && !press_start) { return; }
 
-    let mut min_rt: i64 = market_info(g_m_sel, 3);
+    let mut min_rt: i64 = market_info(ridx, 3);
     if (min_rt > runtime_version()) {
         sfx_bump();
         return;
     }
 
-    let mut inst: i64 = market_installed(g_m_sel);
-    let mut kind: i64 = market_info(g_m_sel, 5);
+    let mut inst: i64 = market_installed(ridx);
+    let mut kind: i64 = market_info(ridx, 5);
     if (inst == 1) {
         if (kind == 0) {
             g_launch_flash = 8;
             sfx_launch();
-            market_launch(g_m_sel);
+            market_launch(ridx);
         } else {
             sfx_bump();
         }
@@ -634,10 +813,10 @@ fn handle_market_input(mcount: i64) {
     }
 
     // [GET] (0) or [UPD] (2): A installs, START installs & launches immediately
-    if (market_install(g_m_sel) != 0) {
-        g_inst_idx = g_m_sel;
+    if (market_install(ridx) != 0) {
+        g_inst_idx = ridx;
         if (press_start && kind == 0) {
-            g_auto_launch_idx = g_m_sel;
+            g_auto_launch_idx = ridx;
         } else {
             g_auto_launch_idx = -1;
         }
@@ -647,7 +826,29 @@ fn handle_market_input(mcount: i64) {
     }
 }
 
-fn draw_market_header(mcount: i64) {
+fn draw_filter_pill() {
+    let mut f: i64 = g_m_filter;
+    let mut bcol: i64 = 4;
+    if (f == 1) { bcol = 13; }
+    else if (f == 2) { bcol = ((g_tick / 10) % 2 == 0) ? 15 : 13; }
+    else if (f == 3) { bcol = 12; }
+    color(2);
+    rect(54, 5, 58, 12);
+    color(bcol);
+    rectb(54, 5, 58, 12);
+    color(12);
+    cursor(57, 8);
+    text("<");
+    cursor(106, 8);
+    text(">");
+    color(f == 0 ? 6 : 15);
+    if (f == 0) { cursor(78, 8); text("ALL"); }
+    else if (f == 1) { cursor(68, 8); text("OFFICIAL"); }
+    else if (f == 2) { cursor(70, 8); text("UPDATES"); }
+    else { cursor(66, 8); text("INSTALLED"); }
+}
+
+fn draw_market_header(vcount: i64) {
     color(1);
     rect(0, 0, 160, 23);
 
@@ -678,29 +879,20 @@ fn draw_market_header(mcount: i64) {
     cursor(33, 8);
     text("MKT");
 
-    // Runtime version or pulsing NEW RT! alert
-    let mut latest_rt: i64 = market_info(-1, 0);
-    if (latest_rt > runtime_version()) {
-        let mut alert_c: i64 = ((g_tick / 10) % 2 == 0) ? 10 : 13;
-        color(alert_c);
-        cursor(56, 8);
-        text("NEW RT!");
-    } else {
-        color(5);
-        runtime_draw_version(56, 8);
-    }
+    // Active category filter pill (LEFT / RIGHT)
+    draw_filter_pill();
 
-    // Selection count pill
+    // Selection count pill (position within the filtered list)
     color(2);
     rect(116, 5, 39, 12);
     color(4);
     rectb(116, 5, 39, 12);
     color(15);
     cursor(120, 8);
-    if (mcount > 0) {
+    if (vcount > 0) {
         num(g_m_sel + 1);
         text("/");
-        num(mcount);
+        num(vcount);
     } else {
         text("0/0");
     }
@@ -740,7 +932,7 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
     color(selected ? 14 : 7);
     market_draw_name(idx, x + 32, y + 4);
 
-    // Right-aligned status badge pill
+    // Right-aligned status badge pill: [GET] [PLAY] [UPD] [BOOT] [OK] [RT!] [INST]
     let mut st: i64 = market_state();
     let mut inst: i64 = market_installed(idx);
     let mut min_rt: i64 = market_info(idx, 3);
@@ -760,6 +952,12 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
         color(0);
         cursor(bx - 2, by + 2);
         text("[INST]");
+    } else if (kind == 1 && inst != 1) {
+        color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+        rect(bx - 4, by, 29, 9);
+        color(0);
+        cursor(bx - 2, by + 2);
+        text("[BOOT]");
     } else if (inst == 2) {
         color(((g_tick / 10) % 2 == 0) ? 15 : 13);
         rect(bx, by, 25, 9);
@@ -781,47 +979,58 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
         text("[GET]");
     }
 
-    // Trust badge + tag + version
+    // Row 2: trust badge + tag + size
     let mut official: i64 = market_info(idx, 4);
     let mut tx: i64 = x + 32;
     if (kind == 1) {
         spr(4, tx, y + 13, 0);
         color(15);
         cursor(tx + 6, y + 13);
-        text("SYS");
+        text("[SYSTEM]");
     } else if (official != 0) {
         spr(4, tx, y + 13, 0);
         color(13);
         cursor(tx + 6, y + 13);
-        text("OFC");
+        text("[VERIFIED]");
+        color(6);
+        market_draw_tag(idx, x + 82, y + 13);
     } else {
         color(5);
         cursor(tx, y + 13);
-        text("COM");
+        text("[COMM]");
+        color(6);
+        market_draw_tag(idx, x + 62, y + 13);
     }
-
-    color(6);
-    market_draw_tag(idx, x + 56, y + 13);
-    color(12);
-    market_draw_version(idx, x + 104, y + 13);
-
-    // Author + size KB
-    color(5);
-    cursor(x + 32, y + 22);
-    text("BY ");
-    color(6);
-    market_draw_author(idx, x + 44, y + 22);
 
     let mut sz: i64 = market_info(idx, 0);
     let mut kb: i64 = (sz + 1023) / 1024;
     if (kb < 1) { kb = 1; }
     color(5);
-    cursor(x + 122, y + 22);
+    cursor(x + 144 - (digits_of(kb) + 2) * 4, y + 13);
     num(kb);
     text("KB");
+
+    // Row 3: "v1.0.0 -> v1.1.0" when an update is waiting, else version + author
+    let mut ivc: i64 = market_info(idx, 2);
+    if (inst == 2 && ivc > 0) {
+        color(5);
+        draw_vcode(ivc, x + 32, y + 22);
+        color(12);
+        text(" -> ");
+        color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+        market_draw_version(idx, x + 32 + vcode_width(ivc) + 16, y + 22);
+    } else {
+        color(12);
+        market_draw_version(idx, x + 32, y + 22);
+        color(5);
+        cursor(x + 60, y + 22);
+        text("BY ");
+        color(6);
+        market_draw_author(idx, x + 72, y + 22);
+    }
 }
 
-fn draw_market_banner(mcount: i64) {
+fn draw_market_banner(mcount: i64, vcount: i64) {
     color(1);
     rect(6, 97, 148, 33);
     color(3);
@@ -876,7 +1085,8 @@ fn draw_market_banner(mcount: i64) {
         else { text("MARKET ERROR"); }
         color(12);
         cursor(12, 116);
-        text("PRESS B TO RETRY");
+        if (err == 1) { text("A:RETRY   B:LIBRARY"); }
+        else { text("A:RETRY   B:LIBRARY"); }
         return;
     }
 
@@ -889,10 +1099,15 @@ fn draw_market_banner(mcount: i64) {
         color(6);
         cursor(12, 102);
         text("NO MARKET CARTS LISTED");
+    } else if (vcount <= 0) {
+        color(6);
+        cursor(12, 102);
+        text("NOTHING MATCHES THIS FILTER");
     } else {
-        let mut inst: i64 = market_installed(g_m_sel);
-        let mut min_rt: i64 = market_info(g_m_sel, 3);
-        let mut kind: i64 = market_info(g_m_sel, 5);
+        let mut ridx: i64 = mkt_nth(mcount, g_m_filter, g_m_sel);
+        let mut inst: i64 = market_installed(ridx);
+        let mut min_rt: i64 = market_info(ridx, 3);
+        let mut kind: i64 = market_info(ridx, 5);
         if (min_rt > runtime_version()) {
             color(10);
             cursor(12, 102);
@@ -902,6 +1117,11 @@ fn draw_market_banner(mcount: i64) {
             cursor(12, 102);
             if (kind == 1) { text("BOOTLOADER UP TO DATE"); }
             else { text("READY! A/START TO PLAY"); }
+        } else if (inst == 2) {
+            color(15);
+            cursor(12, 102);
+            if (kind == 1) { text("A:INSTALL SIGNED UPDATE"); }
+            else { text("A:UPDATE  START:UPD+PLAY"); }
         } else {
             color(13);
             cursor(12, 102);
@@ -911,44 +1131,56 @@ fn draw_market_banner(mcount: i64) {
     }
     color(5);
     cursor(12, 116);
-    text("B:REFRESH  SEL:LIBRARY");
+    if (mcount > 0) { text("<>:FILTER  B:LIBRARY"); }
+    else { text("A:SYNC     B:LIBRARY"); }
 }
 
-fn draw_market_list(mcount: i64) {
+fn draw_empty_box(l1: i64, l2: i64) {
+    color(2);
+    rect(16, 44, 128, 34);
+    color(4);
+    rectb(16, 44, 128, 34);
+    color(12);
+    if (l1 == 0) { cursor(30, 54); text("CART MARKET EMPTY"); }
+    else if (l1 == 1) { cursor(28, 54); text("NO OFFICIAL CARTS YET"); }
+    else if (l1 == 2) { cursor(28, 54); text("ALL CARTS UP TO DATE!"); }
+    else if (l1 == 3) { cursor(28, 54); text("NOTHING INSTALLED YET"); }
+    else { cursor(34, 54); text("YOU ARE OFFLINE"); }
+    color(6);
+    if (l2 == 0) { cursor(34, 65); text("PRESS A TO SYNC"); }
+    else if (l2 == 1) { cursor(22, 65); text("<> CHANGE THE FILTER"); }
+    else { cursor(22, 65); text("CONNECT, THEN PRESS A"); }
+}
+
+fn draw_market_list(mcount: i64, vcount: i64) {
     if (mcount <= 0) {
         let mut st: i64 = market_state();
-        if (st != 1) {
-            color(2);
-            rect(16, 44, 128, 34);
-            color(4);
-            rectb(16, 44, 128, 34);
-            color(12);
-            cursor(30, 54);
-            text("CART MARKET EMPTY");
-            color(6);
-            cursor(34, 65);
-            text("PRESS B TO SYNC");
-        }
+        if (st == 3 && market_info(-1, 1) == 1) { draw_empty_box(4, 2); }
+        else if (st != 1) { draw_empty_box(0, 0); }
+        return;
+    }
+    if (vcount <= 0) {
+        draw_empty_box(g_m_filter, 1);
         return;
     }
 
     let mut r: i64 = 0;
     while (r < 2) {
-        let mut idx: i64 = g_m_scroll + r;
-        if (idx < mcount) {
-            draw_market_card(idx, r, idx == g_m_sel);
+        let mut pos: i64 = g_m_scroll + r;
+        if (pos < vcount) {
+            draw_market_card(mkt_nth(mcount, g_m_filter, pos), r, pos == g_m_sel);
         }
         r += 1;
     }
 
-    if (mcount > 2) {
+    if (vcount > 2) {
         let mut blink: i64 = (g_tick / 16) % 2;
         if (g_m_scroll > 0) {
             color(blink == 0 ? 15 : 13);
             cursor(155, 26);
             text("^");
         }
-        if (g_m_scroll + 2 < mcount) {
+        if (g_m_scroll + 2 < vcount) {
             color(blink == 0 ? 15 : 13);
             cursor(155, 86);
             text("v");
@@ -965,29 +1197,44 @@ fn draw_market_footer() {
     textscale(1);
     color(15);
     cursor(8, 136);
-    text("SEL");
+    text("B");
     color(6);
     text(":LIB ");
     color(12);
-    text("B");
+    text("<>");
     color(6);
-    text(":SYNC ");
+    text(":FLT ");
     color(13);
     text("START");
     color(6);
     text(":GO");
+
+    // Runtime version, or a pulsing alert when the market lists a newer runtime
+    if (market_info(-1, 0) > runtime_version()) {
+        color(((g_tick / 10) % 2 == 0) ? 10 : 13);
+        cursor(126, 136);
+        text("NEW RT!");
+    } else {
+        color(5);
+        runtime_draw_version(130, 136);
+    }
 }
 
 fn market_ui_tick() {
     let mut mcount: i64 = market_count();
-    clamp_market_selection(mcount);
+    if (mcount <= 0) { g_m_filter = 0; }
+    clamp_market_selection(mkt_vcount(mcount, g_m_filter));
     handle_market_input(mcount);
+
+    let mut vcount: i64 = mkt_vcount(market_count(), g_m_filter);
+    mcount = market_count();
+    clamp_market_selection(vcount);
 
     cls(0);
     draw_particles();
-    draw_market_header(mcount);
-    draw_market_list(mcount);
-    draw_market_banner(mcount);
+    draw_market_header(vcount);
+    draw_market_list(mcount, vcount);
+    draw_market_banner(mcount, vcount);
     draw_market_footer();
 }
 // --- end import: market.ember ---
