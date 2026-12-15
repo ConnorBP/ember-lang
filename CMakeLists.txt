@@ -1577,6 +1577,12 @@ add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
 
+# slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
+# inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
+add_executable(slice_escape_stage2_test tests/slice_escape_stage2_test.cpp)
+target_link_libraries(slice_escape_stage2_test PRIVATE ember ember_frontend)
+add_test(NAME slice_escape_stage2 COMMAND slice_escape_stage2_test)
+
 add_executable(fix_lower_failclosed_test tests/fix_lower_failclosed_test.cpp)
 target_link_libraries(fix_lower_failclosed_test PRIVATE ember ember_frontend ember_ed25519)
 add_test(NAME fix_lower_failclosed COMMAND fix_lower_failclosed_test)

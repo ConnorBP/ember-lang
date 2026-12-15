@@ -1,0 +1,10 @@
+// sema_valid_local_slice_scriptfn_identity_let.ember — C5 valid synchronous
+// pattern: `let x = identity(local[..]); use(x);` inside the same frame.
+fn identity(s: i64[]) -> i64[] { return s; }
+fn total(s: i64[]) -> i64 { let mut t: i64 = 0; for (v in s) { t = t + v; } return t; }
+fn ok() -> i64 {
+    let a: i64[3];
+    a[0] = 1; a[1] = 2; a[2] = 3;
+    let x: i64[] = identity(a[..]);
+    return total(x) + x[0];
+}

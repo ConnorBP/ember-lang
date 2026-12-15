@@ -1,0 +1,15 @@
+// expect-error: the callee retains the pointer
+// sema_invalid_local_slice_scriptfn_multihop_retain.ember — C5 reject via a
+// THREE-hop transitive retain (slice-escape safety Stage 2). Only `h3` stores
+// its slice param to a global; h1 -> h2 -> h3 merely forward it. The
+// call-graph fixpoint marks every hop's param as retained, so passing a
+// stack-backed slice to the outermost `h1` is rejected at the call site.
+global g: u8[] = [0];
+fn h3(s: u8[]) { g = s; }
+fn h2(s: u8[]) { h3(s); }
+fn h1(s: u8[]) { h2(s); }
+fn bad() {
+    let a: u8[2];
+    a[0] = 1; a[1] = 2;
+    h1(a[..]);
+}

@@ -798,7 +798,7 @@ here so the decision and its evidence have a tracked home.
   probe that demonstrated the old heap-residency leak.
 
 - **Slice-of-stack-local escape safety — STAGE 1 DONE (2026-07-10), STAGE 2
-  TODO.** A stack-backed slice (a `ViewExpr` over a fixed array, or an
+  DONE.** A stack-backed slice (a `ViewExpr` over a fixed array, or an
   encrypted `StringLit` temp) could escape its frame — returned, stored to a
   global, stored into a global struct's field — and dangle. `is_local_array_view`
   guarded only 2 of 5 escape categories, and `StringLit`-derived slices were
@@ -809,18 +809,24 @@ here so the decision and its evidence have a tracked home.
   `IndexExpr` target to its root base and rejects when the root is a global
   (closes C2b for BOTH classes, incl. nested `go.inner.data = a[..]`); (3)
   updated the C1/C2a error messages from "local fixed array" to "stack local".
-  **Stage 2 (deferred): C3 (stack-backed slice passed to a native that may
-  retain the ptr) and C5 (stack-backed slice passed to a script fn / fn-handle
-  / cross-module call that may retain it) are NOT yet guarded** — a blanket
-  reject there would break the legitimate synchronous pattern
-  `return_slice_defer(return_values[..])` (a fn that returns its slice arg for
-  the caller to read within the caller's own frame). Closing C3/C5 needs a real
-  borrow/escape analysis: propagate the localview bit through a call's return
-  value, reject only at the actual escape point (return/store of the
-  propagated result), and add a `borrows`/`retains` annotation to `NativeSig`
-  so C3 can distinguish copying natives (`string_from_slice`) from retaining
-  ones. No shipped native retains a slice ptr today, so C3 is "accidentally
-  safe"; C5 (a retaining script fn) is the residual live hole. See
+  **Stage 2 (SHIPPED, commit b6afea3 + regression pass): C3 and C5 are closed.**
+  C3: `NativeSig::retains` (default false = copying/borrowing; `retains=true`
+  opt-in) — a stack-backed slice passed to a retaining native is a sema error.
+  C5: a call-graph fixpoint (`compute_borrow_retain`) computes per-fn
+  `borrowed_params` (param flows to the return) and `retained_params` (stored
+  to a global/global field, passed to a retaining native, or passed on to
+  another script fn's retained param, transitively, incl. mutual recursion).
+  A retained param rejects a stack-backed arg at the call site; a borrowed
+  param does not — `is_local_array_view` tags the call RESULT as stack-backed,
+  so `let r = id(a[..]); r[0]` still compiles while `return id(a[..])` and
+  `g = id(a[..])` are rejected at the real escape point. Fn-handle and
+  cross-module calls (callee body invisible) fail closed for stack-backed
+  slice args. Tests: `slice_escape_stage2` CTest
+  (`tests/slice_escape_stage2_test.cpp`: retaining vs borrowing native,
+  direct/3-hop/mutual-recursion/native-transitive retain, identity return,
+  sync `let`, fn-handle, cross-module) + `tests/lang/sema_*local_slice*`
+  fixtures (fixtures that stored to `global g: u8[] = ""` were fixed to a
+  legal `[0]` initializer so they fail for the intended rule). See
   `../demo/SLICE_ESCAPE_SAFETY_INVESTIGATION.md` (the 5-category escape matrix,
   probe evidence, and the full fix design) and `../demo/STRING_CONST_MODE_
   INVESTIGATION.md` (which established that the const-mode classification is
