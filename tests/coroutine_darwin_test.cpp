@@ -122,9 +122,13 @@ static std::unique_ptr<M> compile(const std::string& src) {
             std::printf("FAIL: lower_function gave empty blocks for %s\n", fn.name.c_str());
             return nullptr;
         }
+#if defined(__aarch64__) || defined(_M_ARM64)
         CompiledFn cf = emit_arm64(thf, ctx);
+#else
+        CompiledFn cf = emit_x64(thf, ctx);
+#endif
         if (cf.bytes.empty()) {
-            std::printf("FAIL: emit_arm64 gave empty bytes for %s\n", fn.name.c_str());
+            std::printf("FAIL: emit gave empty bytes for %s\n", fn.name.c_str());
             return nullptr;
         }
         if (!finalize(cf)) {

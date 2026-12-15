@@ -110,6 +110,7 @@ enum class TargetArch : uint8_t {
     X64_Win64    = 0,   // Windows x86-64 calling convention
     Arm64_Darwin = 1,   // Apple Silicon ARM64 (AAPCS64 + Apple platform rules)
                         // — plan_MACOS_ARM64.md. Excludes arm64e (PAC) for now.
+    X64_SysV     = 2,   // Linux x86-64 (SysV AMD64 ABI)
 };
 
 // ─── Calling mode (affects register reservation + entry sequence) ───
@@ -229,9 +230,13 @@ struct AbiParam {
 // fingerprints). X64_Win64 v1; Arm64_Darwin v1 (AAPCS64 + Apple platform rules).
 inline constexpr uint32_t kWin64ConventionVersion = 1;
 inline constexpr uint32_t kArm64DarwinConventionVersion = 1;
+inline constexpr uint32_t kX64SysVConventionVersion = 1;
 #if defined(__aarch64__) || defined(_M_ARM64)
 inline constexpr TargetArch kDefaultTargetArch = TargetArch::Arm64_Darwin;
 inline constexpr uint32_t kDefaultConventionVersion = kArm64DarwinConventionVersion;
+#elif defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
+inline constexpr TargetArch kDefaultTargetArch = TargetArch::X64_SysV;
+inline constexpr uint32_t kDefaultConventionVersion = kX64SysVConventionVersion;
 #else
 inline constexpr TargetArch kDefaultTargetArch = TargetArch::X64_Win64;
 inline constexpr uint32_t kDefaultConventionVersion = kWin64ConventionVersion;

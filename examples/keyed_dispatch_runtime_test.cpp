@@ -693,7 +693,7 @@ int main() {
         // arbitrary route words without any stored expected key (no expected-key
         // gate). This is implicit keyed control-flow, not authentication.
         bool always_resolves = true;
-        for (uint64_t w : {0ULL, UINT64_MAX, 0xDEADBEEFCAFEBABEULL, fx.route_word, fx2.route_word}) {
+        for (uint64_t w : {uint64_t(0), UINT64_MAX, uint64_t(0xDEADBEEFCAFEBABEULL), fx.route_word, fx2.route_word}) {
             for (uint32_t s = 0; s < fx.plan.logical_slot_count; ++s) {
                 void* entry = ember_resolve_keyed_dispatch(&fx.rec, s, w);
                 if (!entry) always_resolves = false;

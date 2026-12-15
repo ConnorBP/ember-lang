@@ -48,39 +48,14 @@ set(EMBER_WASM_EH "js" CACHE STRING "WASM exception handling: js or wasm")
 set_property(CACHE EMBER_WASM_EH PROPERTY STRINGS js wasm)
 option(EMBER_CONSOLE_WASM2JS "Build the console web module as pure JS (wasm2js); needs EMBER_WASM_EH=js" OFF)
 
-# ---- Execution hosts (F190 / TC68) ----
-# Scripts execute on Win64 x86-64 (the x86 JIT and its natives use the Win64
-# calling convention), Apple ARM64 (the AArch64 backend) and WASM (the
-# interpreter). On a SysV x86-64 host such as Linux, engine.cpp's ember_call_*
-# entry points fail closed (they throw), so every target builds but every
-# JIT-executing test fails there: only the frontend, the .em loader and the
-# interpreter-only targets are meaningful (the CI sanitizer-linux job builds
-# exactly those). EMBER_REQUIRE_JIT_HOST=ON turns this warning into an error.
+# ---- Execution hosts (F190 / TC68 + Linux x86-64 SysV JIT) ----
+# Scripts execute natively on Win64 x86-64, Apple ARM64 (AAPCS64), Linux x86-64
+# (SysV AMD64 ThinIR-only), and WASM (ThinIR interpreter).
 option(EMBER_REQUIRE_JIT_HOST "Fail configuration on a host that cannot execute JIT code" OFF)
-if(NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT APPLE
-   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    set(_ember_jit_host_msg
-        "ember: ${CMAKE_SYSTEM_NAME} x86-64 cannot execute JIT code (SysV host, Win64-convention JIT): "
-        "ember_call_* throw, so ember_cli run/test and every JIT-executing ctest fail here. "
-        "Frontend, .em loader and interpreter targets still work.")
-    if(EMBER_REQUIRE_JIT_HOST)
-        message(FATAL_ERROR ${_ember_jit_host_msg})
-    else()
-        message(WARNING ${_ember_jit_host_msg})
-    endif()
-endif()
 
-# ---- Apple AArch64 target (CM-emit_arm64, round 3b) ----
-# The AArch64-only pieces (the Darwin host->JIT thunks and coroutine context
-# switch .S files, and the tests that execute AArch64 code or use AArch64
-# register variables) follow the architecture the compiler TARGETS, not the
-# host: an x86_64 macOS build configured on Apple Silicon
-# (-DCMAKE_OSX_ARCHITECTURES=x86_64, the Rosetta mirror) still reports
-# CMAKE_SYSTEM_PROCESSOR = arm64, so a CMAKE_SYSTEM_PROCESSOR test added
-# AArch64 assembly to an x86_64 build and failed to compile
-# tests/emit_arm64_test.cpp. A compile probe sees the real target (it honours
-# CMAKE_OSX_ARCHITECTURES and -arch flags); a universal (multi-arch) build is
-# not AArch64-only and gets the portable paths.
+# ---- Apple AArch64 & Linux x86-64 target probes ----
+# Target-probed via check_cxx_source_compiles so cross-compiles and multi-arch
+# builds never misdetect based on CMAKE_SYSTEM_PROCESSOR alone.
 set(EMBER_APPLE_ARM64 OFF)
 if(APPLE AND NOT EMBER_WASM_INTERP)
     include(CheckCXXSourceCompiles)
@@ -96,6 +71,24 @@ int main() { return 0; }" EMBER_TARGET_IS_AARCH64)
     if(EMBER_TARGET_IS_AARCH64)
         set(EMBER_APPLE_ARM64 ON)
     endif()
+endif()
+
+set(EMBER_LINUX_X64 OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EMBER_WASM_INTERP)
+    include(CheckCXXSourceCompiles)
+    unset(EMBER_TARGET_IS_LINUX_X64 CACHE)
+    check_cxx_source_compiles("
+#if !defined(__linux__) || !defined(__x86_64__)
+#error \"not a Linux x86-64 target\"
+#endif
+int main() { return 0; }" EMBER_TARGET_IS_LINUX_X64)
+    if(EMBER_TARGET_IS_LINUX_X64)
+        set(EMBER_LINUX_X64 ON)
+    endif()
+endif()
+
+if(EMBER_REQUIRE_JIT_HOST AND NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT EMBER_APPLE_ARM64 AND NOT EMBER_LINUX_X64)
+    message(FATAL_ERROR "ember: ${CMAKE_SYSTEM_NAME} (${CMAKE_SYSTEM_PROCESSOR}) is not a supported native JIT host")
 endif()
 
 if(MSVC)
@@ -128,7 +121,14 @@ if(EMBER_HAS_STACK_CLASH_PROTECTION AND NOT EMSCRIPTEN)
     add_compile_options(-fstack-clash-protection)
 endif()
 if(EMBER_HAS_CF_PROTECTION)
-    add_compile_options(-fcf-protection)
+    if(EMBER_LINUX_X64)
+        # Keep Intel CET IBT (endbr64) while disabling SHSTK (shadow stack) so
+        # user-space coroutine stack switching and in-JIT Throw unwinding work
+        # cleanly on CET-enabled Linux kernels.
+        add_compile_options(-fcf-protection=branch)
+    else()
+        add_compile_options(-fcf-protection)
+    endif()
 endif()
 # _FORTIFY_SOURCE requires optimization, so gate on Release/RelWithDebInfo
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -261,6 +261,9 @@ endif()
 if(EMBER_APPLE_ARM64)
     target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S PROPERTIES LANGUAGE ASM)
+elseif(EMBER_LINUX_X64)
+    target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_thunks.S)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_thunks.S PROPERTIES LANGUAGE ASM)
 endif()
 
 # ---- frontend lib: lexer, types, parser, sema, codegen ----
@@ -352,6 +355,7 @@ list(APPEND EMBER_FRONTEND_SOURCES
     src/module_build.cpp
     src/keyed_hot_reload.cpp
     src/aapcs64_classify.cpp
+    src/sysv_x64_classify.cpp
 )
 # (No sources are excluded under EMBER_WASM_INTERP — see comment above. The
 # EMBER_WASM_INTERP macro gates the platform/engine/jit_memory stubs, not the
@@ -433,6 +437,12 @@ elseif(EMBER_APPLE_ARM64)
     target_link_libraries(ember_ext_coroutine PUBLIC ember_frontend)
     target_sources(ember_ext_coroutine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_ctx_switch.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_ctx_switch.S PROPERTIES LANGUAGE ASM)
+elseif(EMBER_LINUX_X64)
+    add_library(ember_ext_coroutine STATIC extensions/coroutine/ext_coroutine.cpp)
+    target_include_directories(ember_ext_coroutine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extensions/coroutine)
+    target_link_libraries(ember_ext_coroutine PUBLIC ember_frontend)
+    target_sources(ember_ext_coroutine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_ctx_switch.S)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/linux_x64_ctx_switch.S PROPERTIES LANGUAGE ASM)
 else()
     add_library(ember_ext_coroutine STATIC extensions/coroutine/ext_coroutine_stub.cpp)
     target_include_directories(ember_ext_coroutine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extensions/coroutine)
@@ -623,6 +633,29 @@ if(APPLE)
     add_test(NAME x18_avoidance COMMAND x18_avoidance_test)
     set_tests_properties(x18_avoidance PROPERTIES TIMEOUT 30)
   endif() # EMBER_APPLE_ARM64
+endif()
+
+if(NOT EMBER_WASM_INTERP)
+    # SysV AMD64 psABI §3.2.3 aggregate classifier unit tests (pure logic, no JIT).
+    add_executable(sysv_x64_classify_test tests/sysv_x64_classify_test.cpp src/sysv_x64_classify.cpp)
+    target_link_libraries(sysv_x64_classify_test PRIVATE ember_frontend ember ember_ed25519)
+    add_test(NAME sysv_x64_classify COMMAND sysv_x64_classify_test)
+    set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
+endif()
+
+if(EMBER_LINUX_X64)
+    # End-to-end native execution gate for emit_x64 in SysV AMD64 mode.
+    add_executable(emit_x64_sysv_test tests/emit_x64_sysv_test.cpp)
+    target_link_libraries(emit_x64_sysv_test PRIVATE ember ember_frontend ember_ed25519)
+    add_test(NAME emit_x64_sysv COMMAND emit_x64_sysv_test)
+    set_tests_properties(emit_x64_sysv PROPERTIES TIMEOUT 30)
+
+    # Linux x86-64 cooperative coroutines (src/linux_x64_ctx_switch.S + ext_coroutine).
+    add_executable(coroutine_linux_test tests/coroutine_darwin_test.cpp)
+    target_link_libraries(coroutine_linux_test PRIVATE
+        ember ember_frontend ember_ed25519 ember_ext_coroutine)
+    add_test(NAME coroutine_linux COMMAND coroutine_linux_test)
+    set_tests_properties(coroutine_linux PROPERTIES TIMEOUT 30)
 endif()
 
 # ext_runtime_test: runtime coverage for the relocated extensions (RESTRUCTURE_PLAN.md Section 6).
@@ -1186,7 +1219,7 @@ ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 4
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
 # trap there); Linux cannot execute JIT code.
-if(WIN32 OR APPLE)
+if(WIN32 OR APPLE OR EMBER_LINUX_X64)
     ember_passes_case(x86ir_call_target_guard_cse valid_fix_ci_x86ir_call_target_guard.ember 238 cse)
     ember_passes_case(x86ir_call_target_guard_gvn valid_fix_ci_x86ir_call_target_guard.ember 238 gvn)
 endif()
@@ -1568,7 +1601,7 @@ endif()
 #    passes --gc-env, so this is their only gate.
 #  - self_hosted_correctness: native vs self-hosted (emberc.ember) differential
 #    corpus + subset/struct-param rejections (F153).
-if(EMBER_APPLE_ARM64)
+if(EMBER_APPLE_ARM64 OR EMBER_LINUX_X64)
     add_executable(conc_fix_regression_test tests/conc_fix_regression_test.cpp)
     target_link_libraries(conc_fix_regression_test PRIVATE
         ember_ext_gc ember_ext_coroutine ember_ext_thread ember_frontend ember ember_ed25519)
@@ -2090,7 +2123,7 @@ target_link_libraries(em_v6_keyed PRIVATE ember ember_frontend)
 if(WIN32)
     target_link_libraries(em_v6_keyed PRIVATE kernel32)
 endif()
-if(WIN32 OR APPLE)
+if(WIN32 OR APPLE OR EMBER_LINUX_X64)
     add_test(NAME em_v6_keyed COMMAND em_v6_keyed)
     set_tests_properties(em_v6_keyed PROPERTIES TIMEOUT 120)
 endif()

@@ -327,6 +327,27 @@ struct CoroCtx {
 static_assert(offsetof(CoroCtx, sp) == 96, "CoroCtx::sp offset must match ctx_switch.S");
 static_assert(offsetof(CoroCtx, fregs) == 112, "CoroCtx::fregs offset must match ctx_switch.S");
 static_assert(sizeof(CoroCtx) == 176, "CoroCtx size must match ctx_switch.S");
+#elif defined(__linux__) && defined(__x86_64__)
+// Linux x86-64 (SysV AMD64) coroutine context-switch save area.
+// Offsets are hard-coded in src/linux_x64_ctx_switch.S.
+struct CoroCtx {
+    uint64_t rbx;   // [0]
+    uint64_t rbp;   // [8]
+    uint64_t r12;   // [16]
+    uint64_t r13;   // [24]
+    uint64_t r14;   // [32]
+    uint64_t r15;   // [40]
+    uint64_t rsp;   // [48]
+    uint64_t rip;   // [56]
+    uint32_t mxcsr; // [64]
+    uint16_t fcw;   // [68]
+    uint16_t pad;   // [70]
+};
+static_assert(offsetof(CoroCtx, rsp)   == 48, "CoroCtx::rsp offset must match linux_x64_ctx_switch.S");
+static_assert(offsetof(CoroCtx, rip)   == 56, "CoroCtx::rip offset must match linux_x64_ctx_switch.S");
+static_assert(offsetof(CoroCtx, mxcsr) == 64, "CoroCtx::mxcsr offset must match linux_x64_ctx_switch.S");
+static_assert(offsetof(CoroCtx, fcw)   == 68, "CoroCtx::fcw offset must match linux_x64_ctx_switch.S");
+static_assert(sizeof(CoroCtx) == 72, "CoroCtx size must match linux_x64_ctx_switch.S");
 #endif
 
 // ─── Per-runtime coroutine state (§6.7, replaces ext_coroutine globals) ────
@@ -358,13 +379,8 @@ struct CoroutineRuntimeState {
         Coroutine* caller_coro = nullptr;
         bool      in_use       = false;
         bool      running      = false;     // between resume and yield/finish
-#if defined(__APPLE__)
-        // Phase 8 (plan_MACOS_ARM64.md): Darwin ARM64 cooperative context switch.
-        // `coro_ctx` is THIS coroutine's saved callee-saved regs + SP/LR (the
-        // point to resume on the next coroutine_next). `caller_ctx` is whoever
-        // resumed us (the main thread or an outer coroutine) — saved by the
-        // resume's ember_ctx_switch and restored by yield/return. `stack`/
-        // `stack_size` are the mmap'd private stack (16-aligned top = initial SP).
+#if defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__))
+        // Cooperative context switch (Darwin ARM64 / Linux x86-64).
         CoroCtx   coro_ctx     {};
         CoroCtx   caller_ctx   {};
         void*     stack        = nullptr;
