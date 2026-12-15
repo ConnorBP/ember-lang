@@ -846,11 +846,11 @@ function createMarketServer(opts) {
 
     if (pathname.startsWith('/api/v1/leaderboards/')) {
       leaderboards.handleRequest(req, res, urlObj, {
-        sendJson,
+        sendJson: (r, status, obj) => sendJson(req, r, status, obj),
         readBoundedBody,
-        slugExists: (slug) => loadCatalog().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+        slugExists: (slug) => loadCatalogPublic().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
       }).catch((err) => {
-        sendJson(res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
+        sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
       });
       return;
     }

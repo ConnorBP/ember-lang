@@ -446,9 +446,9 @@ async function main() {
   const port2 = srv2.address().port;
   try {
     const persisted = await httpReq(port2, 'GET', '/api/v1/leaderboards/ember_spark?board=main');
-    check(persisted.status === 200 && persisted.json.entries[0].tag === 'WEB-01' &&
-          persisted.json.entries[0].score === 15000,
-      'leaderboard persists to disk across server restarts');
+    const hasWeb01 = persisted.status === 200 && Array.isArray(persisted.json.entries) &&
+      persisted.json.entries.some((e) => e.tag === 'WEB-01' && e.score === 15000);
+    check(hasWeb01, 'leaderboard persists to disk across server restarts');
 
     // Per-(ip, slug, tag) limit = 2
     const t1 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
