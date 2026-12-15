@@ -550,6 +550,10 @@ struct FuncDecl {
     Loc loc;
     int slot = -1;                 // sema-assigned dispatch slot
     std::string ns;               // namespace prefix ("" = top-level; "Foo" = inside namespace Foo)
+    // Lexical namespace (parser-stamped). Equals `ns` for a declared fn; for a lifted
+    // lambda body (`ns` is empty so its synthetic name stays a bare key) it is the
+    // namespace the lambda was written in. Used only to resolve bare GLOBAL names.
+    std::string lex_ns;
     // F1 visibility (docs/spec/SPEC_AUDIT_2026-07-10.md F1): is this fn part of
     // the module's EXPORTED surface (published to the .em name table / the JIT
     // export table, callable cross-module via `mod::fn()`), or a module-private
@@ -624,6 +628,10 @@ struct GlobalDecl {
     Loc loc;
     bool is_const = false;
     std::string ns;               // namespace prefix ("" = top-level)
+    // Canonical key of this global everywhere (sema globals map, host globals
+    // layout / GlobalsBlock maps, load-time initializer, .em/IR lowering):
+    // `Ns::name` for a global inside `namespace Ns`, bare `name` at top level.
+    std::string key() const { return ns.empty() ? name : ns + "::" + name; }
 };
 
 // v0.5 live-module link declaration (docs/MODULES.md §6). `link "foo.em" as foo;`

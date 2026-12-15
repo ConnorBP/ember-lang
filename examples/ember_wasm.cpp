@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
     gc_global_roots.base = uint64_t(m->gb.base);
     for (const auto& g : m->prog.globals) {
         if (g.ty && g.ty->is_lambda) {
-            auto oit = m->gb.offsets.find(g.name);
+            auto oit = m->gb.offsets.find(g.key());
             if (oit != m->gb.offsets.end())
                 gc_global_roots.offs.push_back(int32_t(oit->second + 8));
         }

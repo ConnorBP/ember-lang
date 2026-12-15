@@ -341,12 +341,16 @@ struct P {
     // Flattens the namespace body into the Program's existing vectors,
     // stamping each member's `ns` field with the namespace name. Sema
     // resolves `Name::member` against the qualified names.
+    std::string cur_ns_;   // lexical namespace while parsing a namespace body ("" = top-level)
     void parse_namespace() {
         expect(Tk::Kw_namespace, "'namespace'");
         auto name = expect(Tk::Ident, "namespace name").text;
         expect(Tk::LBrace, "'{' after namespace name");
         prog.namespaces.push_back({name, {peek().line, peek().col}});
         std::string prefix = name;
+        struct NsScope { std::string& slot; std::string saved; ~NsScope() { slot = saved; } }
+            ns_scope{cur_ns_, cur_ns_};
+        cur_ns_ = prefix;
         while (!at(Tk::RBrace) && !at(Tk::Eof)) {
             // collect annotations (namespaces can contain @on_tick fns etc.)
             std::vector<Annotation> anns;
@@ -993,6 +997,7 @@ struct P {
             lf.loc = {l, c};
             lf.is_exported = false;
             lf.is_lambda = true;
+            lf.lex_ns = cur_ns_;
             prog.funcs.push_back(std::move(lf));
             auto le = std::make_unique<LambdaExpr>();
             le->loc = {l, c};

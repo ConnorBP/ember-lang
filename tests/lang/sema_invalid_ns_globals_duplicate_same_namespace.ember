@@ -1,0 +1,10 @@
+// invalid: two globals of the same name in the SAME namespace are still a
+// duplicate declaration, even though the same name in another namespace is fine.
+namespace A {
+    global v: i64 = 1;
+    global v: i32 = 2;
+}
+namespace B {
+    global v: i64 = 3;
+}
+fn main() -> i64 { return A::v; }

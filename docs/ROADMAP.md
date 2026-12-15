@@ -737,15 +737,21 @@ lambdas-with-capture and coroutines, not classes.
   inside a namespace is callable intra-namespace by bare name and cross-
   namespace by qualified name. Pinned by `tests/lang/valid_namespaces.ember` +
   `valid_namespaces_intra_call.ember` + `valid_namespaces_two_ns.ember`.
-  **Limit (security repair 2026-12):** global NAMES must be unique across
-  namespaces (`namespace A { global v }` + top-level `global v` is a sema
-  error). Sema's globals map, every host's globals-block layout and the
-  load-time initializer key a global by its bare name (the qualified name is
-  an alias of that entry), so two same-named globals collapsed onto one slot -
-  typed as one and laid out as the other (out-of-block writes when their sizes
-  differ). Lifting this needs the whole pipeline (hosts' layout helpers,
-  `globals.hpp`, lowering) keyed by qualified name. Functions are unaffected
-  (they are keyed by qualified name everywhere).
+  **Globals are keyed by qualified name** (lifted 2026-12; was a security-repair
+  limit): a global is `Ns::name` inside `namespace Ns` and bare `name` at top
+  level, in sema's globals map, every host's globals-block layout
+  (`compute_host_globals_layout` / `register_host_globals`, `GlobalDecl::key()`),
+  the load-time initializer and the lowering. `namespace A { global v }`,
+  `namespace B { global v }` and a top-level `global v` are three distinct
+  globals with distinct, non-overlapping slots (any mix of scalar / struct /
+  array types and sizes). A bare `v` inside `namespace A` (including inside a
+  lambda written there) resolves to `A::v`, else to the top-level `v`;
+  `B::v` always names exactly `B::v`. Two globals of the same qualified name
+  (same namespace, or two top-level) are still a sema error. A host reading
+  or seeding a namespaced global uses its qualified name (`"A::v"`) - the old
+  bare-name alias is gone. Pinned by `tests/lang/valid_ns_globals_*.ember`,
+  `sema_invalid_ns_globals_duplicate_*.ember`, and the
+  `ember_passes_fix_ns_globals_*` / `ns_globals_em_*` CTests.
 - **Preprocessor** - deliberately never; `engine.define(name,value)`
   (`planning/DESIGN.md` Section 8) + `const`/`constexpr` cover the legitimate
   compile-time-conditional needs without C-preprocessor footguns.

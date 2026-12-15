@@ -1255,6 +1255,28 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+# Namespace-qualified global layout: same-named globals in namespace A / B / top level
+# (different types + sizes) each get their own slot under the IR backend too.
+foreach(spec dce licm cse,gvn)
+    string(REPLACE "," "_" spec_id "${spec}")
+    ember_passes_case(ns_globals_distinct_${spec_id} valid_ns_globals_same_name_distinct_types.ember 213 "${spec}")
+    ember_passes_case(ns_globals_shadow_${spec_id} valid_ns_globals_shadow_toplevel.ember 77 "${spec}")
+    ember_passes_case(ns_globals_k6_${spec_id} valid_ns_globals_k6_size_mismatch.ember 106 "${spec}")
+    ember_passes_case(ns_globals_lambda_${spec_id} valid_ns_globals_lambda_bare.ember 62 "${spec}")
+    ember_passes_case(ns_globals_const_slices_${spec_id} valid_ns_globals_const_and_slices.ember 147 "${spec}")
+endforeach()
+# Qualified globals survive the .em (v5 IR) round trip: emit-em, then run --load-em.
+foreach(t "valid_ns_globals_same_name_distinct_types;213" "valid_ns_globals_shadow_toplevel;77"
+          "valid_ns_globals_k6_size_mismatch;106" "valid_ns_globals_const_and_slices;147")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    add_test(NAME ns_globals_em_${t_name}
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ns_globals_${t_name}.em -DEXPECT=${t_exp}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
+    set_tests_properties(ns_globals_em_${t_name} PROPERTIES TIMEOUT 60)
+endforeach()
 ember_passes_case(x86ir_tail_gc valid_fix_x86ir_tail_gc.ember 3 "tailcall --gc-env")
 ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_bounds.ember 70 licm
     "bounds check")

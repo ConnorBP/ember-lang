@@ -276,33 +276,15 @@ fn main() -> i64 {
 
 ### 7. The same global name in two namespaces
 
-Diagnostic:
-
-- `global 'b::count' has the same name as global 'a::count'; globals in different namespaces must still have distinct names`
-
-Why: The compiler and every host key a global by its bare name, so two namespaced globals with the same bare name would collapse onto one slot of the globals block. Give them distinct names.
-
-Before (rejected):
+Superseded: this restriction was lifted. Globals are keyed by their qualified name (`a::count`, bare `count` at top level), so the same name in different namespaces (or alongside a top-level global) is accepted and each gets its own slot:
 
 ```
 namespace a { global count: i64 = 1; fn get() -> i64 { return count; } }
 namespace b { global count: i64 = 2; fn get() -> i64 { return count; } }
-fn main() -> i64 { return a::get() + b::get(); }
+fn main() -> i64 { return a::get() + b::get(); }   // exits 3
 ```
 
-```
-$ ember_cli run main.ember
-ember: sema errors (1):
-  line 2: global 'b::count' has the same name as global 'a::count'; globals in different namespaces must still have distinct names; rename one (for example a_count and b_count) or keep per-module state in one struct global with accessor functions
-```
-
-After (compiles, exits 3):
-
-```
-namespace a { global a_count: i64 = 1; fn get() -> i64 { return a_count; } }
-namespace b { global b_count: i64 = 2; fn get() -> i64 { return b_count; } }
-fn main() -> i64 { return a::get() + b::get(); }
-```
+Still rejected: two globals with the same qualified name (`duplicate global declaration 'a::count'`). Hosts that look a namespaced global up by name must use the qualified key (`"a::count"`); the bare-name alias no longer exists.
 
 ### 8. Host-called functions take no parameters
 

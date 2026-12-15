@@ -1115,12 +1115,6 @@ static void test_migration_hints() {
          "fn install(k: i64) { CB = fn(x: i64) -> i64 { return x + k; }; }",
          "assignment type mismatch (fn(i64) -> i64 = lambda fn(i64) -> i64)",
          "pass &f of a named function here, or make every use of this slot a lambda"},
-        {"g: same global name in two namespaces",
-         "namespace a { global count: i64 = 1; }\nnamespace b { global count: i64 = 2; }\n"
-         "fn main() -> i64 { return 0; }",
-         "globals in different namespaces must still have distinct names",
-         "rename one (for example a_count and b_count) or keep per-module state in one struct global "
-         "with accessor functions"},
         {"h: @entry with a parameter", "@entry fn main(seed: i64) -> i64 { return seed; }",
          "cannot be called by the host",
          "annotated host functions take no parameters; keep state in a global and read host data "
@@ -1149,6 +1143,23 @@ static void test_migration_hints() {
         const bool hint = has_error(r, rule.hint);
         if (!(text && hint)) for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
         check(!r.ok && text && hint, (std::string("hint ") + rule.what + ": original text and fix").c_str());
+    }
+    // g (was: "same global name in two namespaces" rejected): globals are keyed by
+    // QUALIFIED name now, so the same bare name in distinct namespaces / top level
+    // is accepted; a duplicate within ONE namespace (or two top-level globals) is
+    // still a sema error.
+    {
+        const SemaResult ok = run("namespace a { global count: i64 = 1; }\nnamespace b { global count: i32 = 2; }\n"
+                                  "global count: f64 = 3.0;\nfn main() -> i64 { return a::count + (b::count as i64); }");
+        if (!ok.ok) for (const auto& e : ok.errors) std::printf("    err: %s\n", e.msg.c_str());
+        check(ok.ok, "g: the same global name in two namespaces + top level is accepted");
+        const SemaResult dn = run("namespace a { global count: i64 = 1; global count: i64 = 2; }\n"
+                                  "fn main() -> i64 { return 0; }");
+        check(!dn.ok && has_error(dn, "duplicate global declaration 'a::count'"),
+              "g: a duplicate global inside ONE namespace is still rejected");
+        const SemaResult dt = run("global count: i64 = 1;\nglobal count: i64 = 2;\nfn main() -> i64 { return 0; }");
+        check(!dt.ok && has_error(dt, "duplicate global declaration 'count'"),
+              "g: two top-level globals of one name are still rejected");
     }
     // i: a host-map name with no declaration (the host's slot map names it).
     {

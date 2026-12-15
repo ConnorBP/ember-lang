@@ -1,0 +1,16 @@
+// expect: 106
+// Regression for the K6 aliasing hole (was a sema error): `Ns::g` (8 bytes) and
+// a top-level `g` (64-byte array) share a bare name but are distinct globals with
+// distinct slots. Writing Ns::g never lands in g, and g's last element sits
+// inside the block, past every other slot (no out-of-block write).
+namespace Ns { global g: i64 = 5; }
+global g: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global tail: i64 = 1;
+fn main() -> i64 {
+    Ns::g = 100;
+    g[0] = 11;
+    g[7] = 22;
+    if (tail != 1) { return 1; }
+    if (Ns::g != 100) { return 2; }
+    return Ns::g + (g[7] - g[0]) - 5;   // 100 + 11 - 5
+}

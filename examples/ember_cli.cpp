@@ -973,7 +973,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     gc_global_roots.base = uint64_t(gb.base);
     for (const auto& g : pr.program.globals) {
         if (g.ty && g.ty->is_lambda) {
-            auto oit = gb.offsets.find(g.name);
+            auto oit = gb.offsets.find(g.key());
             if (oit != gb.offsets.end()) gc_global_roots.offs.push_back(int32_t(oit->second + 8));
         }
     }
