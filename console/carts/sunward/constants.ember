@@ -20,11 +20,11 @@ const C_GLOW: i64   = 13;
 const C_SPARK: i64  = 14;
 const C_TIDE: i64   = 15;
 
-// Buttons
-const BTN_UP: i64     = 0;
-const BTN_DOWN: i64   = 1;
-const BTN_LEFT: i64   = 2;
-const BTN_RIGHT: i64  = 3;
+// Buttons (Ember Pocket ABI: 0=Left, 1=Right, 2=Up, 3=Down)
+const BTN_LEFT: i64   = 0;
+const BTN_RIGHT: i64  = 1;
+const BTN_UP: i64     = 2;
+const BTN_DOWN: i64   = 3;
 const BTN_A: i64      = 4;
 const BTN_B: i64      = 5;
 const BTN_START: i64  = 6;
