@@ -1,0 +1,11 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// sema_invalid_local_slice_scriptfn_identity_return.ember — C5 reject:
+// `return identity(local[..])`. `identity` only RETURNS its param (borrow, not
+// retain), so the call is accepted, but the call RESULT is itself stack-backed
+// and the caller's return guard fires.
+fn identity(s: u8[]) -> u8[] { return s; }
+fn bad() -> u8[] {
+    let a: u8[2];
+    a[0] = 1; a[1] = 2;
+    return identity(a[..]);
+}

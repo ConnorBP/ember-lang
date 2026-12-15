@@ -64,7 +64,11 @@
   const NS = MOCK ? 'ember-pocket:v1:mock:' : 'ember-pocket:v1:';
   const K_PREFS = NS + 'prefs';
   const keyDraft = function (id) { return NS + 'draft:' + id; };
-  const keySaves = function (id) { return NS + 'saves:' + id; };
+  const saveRef = function (idOrCart) { return typeof idOrCart === 'string' ? (cartById(idOrCart) || idOrCart) : idOrCart; };
+  const keySaves = function (idOrCart) {
+    const ref = saveRef(idOrCart);
+    return EP.Saves ? EP.Saves.saveKey(NS, ref) : (NS + 'saves:' + (typeof ref === 'string' ? ref : ref.id));
+  };
   const K_COMPILING = NS + 'compiling';
   const keyStuck = function (id) { return NS + 'stuck:' + id; };
   const keyPrev = function (id) { return NS + 'prev:' + id; };
@@ -295,7 +299,9 @@
     if (idx === ABORT || idx < 0) return false;
     const target = safe(function () { return M.UTF8ToString(M._ec_pending_launch_ptr(), M._ec_pending_launch_len()); });
     if (target === ABORT || !target) return false;
-    const hit = cartById(target) || (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(target)));
+    const hit = cartById(target) ||
+      (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(target))) ||
+      carts.find(function (x) { return x.slug && x.slug === target; });
     if (!hit) return false;
     coldLoadCart(hit.id);
     rebuildPicker();
@@ -306,6 +312,7 @@
   // n = slots in the running module; an older 8-slot module has no ec_save_count.
   function saveCount() { return (typeof M._ec_save_count === 'function') ? (M._ec_save_count() | 0) : 8; }
   function storedSaves(id) {               // the parsed JSON array, or [] (never null)
+    if (EP.Saves) return EP.Saves.readSlots(store, NS, saveRef(id));
     let a = null;
     try { a = JSON.parse(store.get(keySaves(id)) || 'null'); } catch (e) { a = null; }
     return Array.isArray(a) ? a : [];
@@ -325,7 +332,10 @@
   // Pure parts live in saves.js (EP.Saves). Storage only through store; the heap is never written back to storage here.
   const SF = EP.Saves || null;
   const K_SAVES_PREV = NS + 'saves-prev';            // a save file of what the last import, clear or put-back replaced
-  const keyStamp = function (id) { return NS + 'saves-stamp:' + id; };   // a new token whenever the panel replaces a cart's saves
+  const keyStamp = function (idOrCart) {
+    const ref = saveRef(idOrCart);
+    return SF ? SF.stampKey(NS, ref) : (NS + 'saves-stamp:' + (typeof ref === 'string' ? ref : ref.id));
+  };   // a new token whenever the panel replaces a cart's saves
   let savesStamp = null;          // keyStamp(cartId) as it was when storage last went into the module
   let staleQueued = false;
   function noteSavesLoaded() { savesStamp = store.get(keyStamp(cartId)); }
@@ -355,6 +365,12 @@
   function changeWords(c) { return c === 'import' ? 'the import' : c === 'clear' ? 'clearing' : c === 'put-back' ? 'putting back' : c === 'replace' ? 'the replacement' : 'the last change'; }
   function prevFile() { const r = SF.read(store.get(K_SAVES_PREV) || ''); return r.ok && r.file.carts.length ? r.file : null; }
 
+  function saveDescriptor(c) {
+    const d = { id: c.id, title: c.title, origin: SF ? SF.cartOrigin(c) : 'official' };
+    if (c.slug) d.slug = c.slug;
+    return d;
+  }
+  function saveCatalog() { return carts.map(saveDescriptor); }
   function refreshSavesUi() {
     if (!SAVES_UI || savesDead) return;            // savesDead: boot() wrote the did-not-start line; keep it
     try {
@@ -371,8 +387,11 @@
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
-      const names = pf ? pf.carts.filter(function (c) { return carts.some(function (x) { return x.id === c.id; }); })
-        .map(function (c) { return titleOf(c.id); }) : [];
+      const cat = pf ? saveCatalog() : [];
+      const names = pf ? pf.carts.map(function (fc) {
+        const sc = cat.find(function (x) { return SF.matchCart(fc, x); });
+        return sc ? sc.title : '';
+      }).filter(function (t) { return !!t; }) : [];
       sv.prevRow.hidden = !names.length;
       if (names.length) {
         const when = SF.stamp(pf.saved);
@@ -440,7 +459,12 @@
   // each cart's whole array and a new stamp, then the running cart restarts if it is listed. The heap is never written
   // back first: the module's slots are older than the new ones.
   function applySaves(list, change) {
-    const before = list.filter(function (r) { return r.id !== PREVIEW_ID; }).map(function (r) { return { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id) }; });
+    const before = list.filter(function (r) { return r.id !== PREVIEW_ID; }).map(function (r) {
+      const c = cartById(r.id);
+      const row = { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id), origin: SF ? SF.cartOrigin(c || r.id) : 'official' };
+      if (c && c.slug) row.slug = c.slug;
+      return row;
+    });
     if (before.length) store.set(K_SAVES_PREV, SF.build(before, { saved: new Date().toISOString(), change: change }, { keepBlank: true }).text);
     list.forEach(function (r) {
       store.set(keySaves(r.id), JSON.stringify(SF.clean(r.slots)));
@@ -498,12 +522,16 @@
 
   // ---- export, import, text (storage only; the heap is never written back here) ----
   function savesText() {
-    return SF.build(carts.map(function (c) { return { id: c.id, title: c.title, slots: slotsOf(c.id) }; }), { saved: new Date().toISOString() });
+    return SF.build(carts.map(function (c) {
+      const row = { id: c.id, title: c.title, slots: slotsOf(c.id), origin: SF.cartOrigin(c) };
+      if (c.slug) row.slug = c.slug;
+      return row;
+    }), { saved: new Date().toISOString() });
   }
   function importSaves(text, name, back) {
     const r = SF.read(text);
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
-    const p = SF.plan(r.file, carts, slotsOf);
+    const p = SF.plan(r.file, saveCatalog(), slotsOf);
     const extra = (p.same.length ? ' Already the same here: ' + SF.joinAnd(p.same.map(titleOf)) + '.' : '') +
       (p.unknown.length ? ' Skipped carts this page does not have: ' + p.unknown.join(', ') + '.' : '');
     if (!p.rows.length) {
@@ -651,7 +679,7 @@
     sv.prev.addEventListener('click', function () {
       const pf = prevFile();
       if (!pf) { refreshSavesUi(); return; }
-      const p = SF.plan(pf, carts, slotsOf);
+      const p = SF.plan(pf, saveCatalog(), slotsOf);
       if (!p.rows.length) { say('Nothing to put back: the saves here already match the previous saves.'); return; }
       const when = SF.stamp(pf.saved);
       openAsk('Put back the saves from before ' + changeWords(pf.change) + (when ? ' on ' + when : '') + '? ' +
@@ -1251,6 +1279,28 @@
     refreshChip();
   }
 
+  function syncLeaderboardCart(c, forceOriginal) {
+    if (!cartMarket) return;
+    if (!c || c.id === 'launcher' || c.user || c.preview) {
+      cartMarket.clearActiveCart();
+      return;
+    }
+    const unmodified = !!forceOriginal || isOriginalNow();
+    if (!unmodified) {
+      cartMarket.clearActiveCart();
+      return;
+    }
+    if (c.market && c.marketSlug) {
+      cartMarket.setActiveCart(c.marketSlug, c.marketSha256 || '', c.marketVersionCode || 0);
+      return;
+    }
+    if (hasOriginal(c) && cartMarket.hasMarketSlug(c.id)) {
+      cartMarket.setActiveCart(c.id, '', 0);
+      return;
+    }
+    cartMarket.clearActiveCart();
+  }
+
   function compile(mode) {
     if (!M || crashed) return;
     clearTimeout(compileTimer);
@@ -1261,6 +1311,7 @@
     const proj = currentProject();
     const src = proj.files[session.entry];
     lastCompiledSrc = editor.getValue();
+    syncLeaderboardCart(cartById(cartId), false);
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
     const r = ecLoad(proj, flags);
     if (!r) return;
@@ -1316,6 +1367,7 @@
     if (M && typeof M._ec_set_bootloader_mode === 'function') {
       safe(function () { M._ec_set_bootloader_mode(c.id === 'launcher' ? 1 : 0); });
     }
+    syncLeaderboardCart(c, heldBack.has(c.id));
     reportStored(stored);
     if (c.id === 'launcher' && cartMarket && isOriginalNow()) {
       const ovr = cartMarket.getBootloaderOverride();
@@ -1334,6 +1386,7 @@
     if (!r) return;
     if (r.rc === -1 && hasOriginal(c) && !isOriginalNow()) {
       const bad = r;
+      syncLeaderboardCart(c, true);
       r = ecLoad(origProject(c), 1);
       if (!r) return;
       loaded = true;
@@ -2688,7 +2741,8 @@
   function createUserCart(spec) {
     const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
     if (carts.filter(function (c) { return c.user; }).length >= EP.MyCarts.MAX_CARTS) { say2(TOO_MANY, 'err'); return null; }
-    const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(keySaves(id), spec.saves), store.durable(keySaves(id))));
+    const localSaveKey = keySaves({ id: id, user: true });
+    const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(localSaveKey, spec.saves), store.durable(localSaveKey)));
     if (!ok || !myCarts.add({ id: id, title: spec.title, from: spec.from, at: Date.now() })) {
       forgetKeys(id);
       say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
@@ -2703,7 +2757,10 @@
     if (id === cartId && M && !crashed && savesFresh()) safe(function () { persistSaves(); });
     const slots = slotsOf(id);
     if (!SAVES_UI || !slots.length) return;
-    store.set(K_SAVES_PREV, SF.build([{ id: id, title: titleOf(id), slots: slots }], { saved: new Date().toISOString(), change: 'replace' }, { keepBlank: true }).text);
+    const c = cartById(id);
+    const row = { id: id, title: titleOf(id), slots: slots, origin: SF ? SF.cartOrigin(c || id) : 'official' };
+    if (c && c.slug) row.slug = c.slug;
+    store.set(K_SAVES_PREV, SF.build([row], { saved: new Date().toISOString(), change: 'replace' }, { keepBlank: true }).text);
     refreshSavesUi();
   }
   // the status line's way back to the project a Replace kept
@@ -3002,6 +3059,21 @@
     audioWake.start();
     installFilesUi();
     if (!EMBED) installShareUi();
+    if (!EMBED && EP.AuthPublishUi && EP.AuthPublishUi.create) {
+      EP.AuthPublishUi.create({
+        authBar: $('authBar'),
+        publishBtn: $('btnPublish'),
+        apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
+        getProject: function () { return screenProject(); },
+        getCartMeta: function () {
+          const c = cartById(cartId);
+          return { id: cartId, title: c ? c.title : cartId };
+        },
+        getErrCount: function () { return errCount; },
+        onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
+        onLog: addLog,
+      });
+    }
     loadPrefs();
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
@@ -3053,13 +3125,29 @@
     if (myCarts) loadMyCarts();
     if (!EMBED && EP.CartMarket && typeof M._ec_market_reset === 'function') {
       const upsertMarketCart = function (rec, silent) {
-        const hit = carts.find(function (x) { return x.id === rec.id; });
-        if (hit) {
-          hit.title = rec.title || hit.title;
-          hit.orig = rec.src;
-          delete hit.origFiles;
+        let targetCart = null;
+        if (EP.Saves && typeof EP.Saves.resolveMarketUpsert === 'function') {
+          const res = EP.Saves.resolveMarketUpsert(carts, rec);
+          targetCart = res && res.cart ? res.cart : null;
         } else {
-          carts.push({ id: rec.id, title: rec.title || rec.id.toUpperCase(), orig: rec.src, market: true });
+          const hit = carts.find(function (x) { return x.id === rec.id && !x.user; });
+          if (hit && rec.official) {
+            hit.title = rec.title || hit.title;
+            hit.orig = rec.src;
+            hit.official = true;
+            hit.slug = rec.slug || hit.id;
+            delete hit.origFiles;
+            targetCart = hit;
+          } else if (!hit) {
+            targetCart = { id: rec.id, slug: rec.slug || rec.id, title: rec.title || rec.id.toUpperCase(), orig: rec.src, market: true, official: !!rec.official };
+            carts.push(targetCart);
+          }
+        }
+        if (targetCart) {
+          targetCart.market = true;
+          targetCart.marketSlug = rec.slug || targetCart.slug || targetCart.id;
+          targetCart.marketSha256 = rec.sha256 || '';
+          targetCart.marketVersionCode = rec.version_code || 0;
         }
         if (!silent) rebuildPicker();
       };

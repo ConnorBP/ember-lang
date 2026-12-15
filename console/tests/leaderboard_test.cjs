@@ -1,0 +1,599 @@
+#!/usr/bin/env node
+// console/tests/leaderboard_test.cjs <REPO> [ember_console.js]
+// End-to-end test suite for Global Leaderboards (market-synced scripts, character-limited IDs):
+// - tools/market/leaderboards.cjs validation, best-score upsert, top-50 cap, dual rate-limiting
+// - tools/market/server.cjs GET/POST /api/v1/leaderboards/:slug
+// - functions/api/v1/leaderboards/[[route]].js Cloudflare Pages Function parity
+// - web/console/cart_market.js host bridge (offline/unlinked fail-closed + live roundtrip)
+// Prints `leaderboard_test: PASS` or exits 1. Pure 7-bit ASCII.
+'use strict';
+
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+const args = process.argv.slice(2);
+if (args.length < 1) {
+  console.error('usage: leaderboard_test.cjs <REPO> [ember_console.js]');
+  process.exit(2);
+}
+const ROOT = path.resolve(args[0]);
+const WASM_PATH = args[1] ? path.resolve(args[1]) : null;
+
+const LB = require(path.join(ROOT, 'tools', 'market', 'leaderboards.cjs'));
+const { buildIndex } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
+const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
+const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
+
+let checks = 0;
+let failures = 0;
+function check(ok, msg) {
+  checks++;
+  if (!ok) {
+    failures++;
+    console.log('FAIL ' + msg);
+  }
+}
+
+function httpReq(port, method, urlPath, body, headers) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      method,
+      path: urlPath,
+      headers: headers || {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        let json = null;
+        try { json = JSON.parse(buf.toString('utf8')); } catch (e) { /* non-json */ }
+        resolve({ status: res.statusCode, headers: res.headers, buf, text: buf.toString('utf8'), json });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function copyDirSync(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const de of fs.readdirSync(src, { withFileTypes: true })) {
+    const sp = path.join(src, de.name);
+    const dp = path.join(dst, de.name);
+    if (de.isDirectory()) copyDirSync(sp, dp);
+    else fs.copyFileSync(sp, dp);
+  }
+}
+
+function makeMockWasmModule() {
+  const heap = new Uint8Array(65536);
+  const dec = new TextDecoder();
+  const enc = new TextEncoder();
+  let heapCursor = 16;
+
+  function allocString(s) {
+    const u8 = enc.encode(s);
+    if (heapCursor + u8.length + 1 >= heap.length) heapCursor = 16;
+    const ptr = heapCursor;
+    heap.set(u8, ptr);
+    heap[ptr + u8.length] = 0;
+    heapCursor += u8.length + 1;
+    return { ptr, len: u8.length };
+  }
+
+  function readCStr(ptr) {
+    let end = ptr;
+    while (end < heap.length && heap[end] !== 0) end++;
+    return dec.decode(heap.subarray(ptr, end));
+  }
+
+  const st = {
+    enabled: false,
+    slug: '',
+    sha256: '',
+    versionCode: 0,
+    status: 0,
+    myRank: 0,
+    entries: [],
+    pending: null,
+    taken: null,
+  };
+
+  return {
+    HEAPU8: heap,
+    UTF8ToString: (ptr, len) => dec.decode(heap.subarray(ptr, ptr + len)),
+    _state: st,
+    _ec_market_buffer: (len) => {
+      if (len < 0 || len + 32 >= heap.length) return 0;
+      return 32768;
+    },
+    _ec_market_reset: () => {},
+    _ec_market_set_enabled: () => {},
+    _ec_lb_reset: () => {
+      st.slug = '';
+      st.sha256 = '';
+      st.versionCode = 0;
+      st.status = 0;
+      st.myRank = 0;
+      st.entries = [];
+      st.pending = null;
+      st.taken = null;
+    },
+    _ec_lb_set_enabled: (en) => { st.enabled = !!en; },
+    _ec_lb_available: () => (st.enabled && st.slug ? 1 : 0),
+    _ec_lb_set_cart: (slugPtr, shaPtr, vc) => {
+      const slug = readCStr(slugPtr);
+      if (!LB.isValidLeaderboardSlug(slug)) {
+        st.slug = '';
+        return 0;
+      }
+      st.slug = slug;
+      st.sha256 = readCStr(shaPtr);
+      st.versionCode = vc | 0;
+      st.entries = [];
+      st.myRank = 0;
+      st.status = 0;
+      st.pending = null;
+      return 1;
+    },
+    _ec_lb_clear_cart: () => {
+      st.slug = '';
+      st.sha256 = '';
+      st.versionCode = 0;
+      st.entries = [];
+      st.myRank = 0;
+      st.status = 0;
+      st.pending = null;
+    },
+    _ec_lb_set_status: (s) => { st.status = s | 0; },
+    _ec_lb_set_my_rank: (r) => { st.myRank = r | 0; },
+    _ec_lb_clear_entries: () => { st.entries = []; },
+    _ec_lb_add_entry: (rank, tagPtr, score) => {
+      const tag = LB.normalizePlayerTag(readCStr(tagPtr));
+      if (!tag || rank <= 0) return -1;
+      st.entries.push({ rank: rank | 0, tag, score: score | 0 });
+      return st.entries.length - 1;
+    },
+    _queueFetch: (board) => {
+      if (!st.enabled || !st.slug) return 0;
+      st.status = 1;
+      st.pending = { type: 1, slug: st.slug, board: board || 'main', tag: '', score: 0, sha256: st.sha256, vc: st.versionCode };
+      return 1;
+    },
+    _queueSubmit: (board, tag, score) => {
+      if (!st.enabled || !st.slug) return 0;
+      const norm = LB.normalizePlayerTag(tag);
+      if (!norm) return 0;
+      st.status = 1;
+      st.pending = { type: 2, slug: st.slug, board: board || 'main', tag: norm, score: score | 0, sha256: st.sha256, vc: st.versionCode };
+      return 1;
+    },
+    _ec_lb_take_request: () => {
+      if (!st.pending) return 0;
+      const p = st.pending;
+      st.pending = null;
+      st.taken = {
+        type: p.type,
+        slug: allocString(p.slug),
+        board: allocString(p.board),
+        tag: allocString(p.tag),
+        score: p.score,
+        sha: allocString(p.sha256),
+        vc: p.vc,
+      };
+      return p.type;
+    },
+    _ec_lb_req_slug_ptr: () => (st.taken ? st.taken.slug.ptr : 0),
+    _ec_lb_req_slug_len: () => (st.taken ? st.taken.slug.len : 0),
+    _ec_lb_req_board_ptr: () => (st.taken ? st.taken.board.ptr : 0),
+    _ec_lb_req_board_len: () => (st.taken ? st.taken.board.len : 0),
+    _ec_lb_req_tag_ptr: () => (st.taken ? st.taken.tag.ptr : 0),
+    _ec_lb_req_tag_len: () => (st.taken ? st.taken.tag.len : 0),
+    _ec_lb_req_score: () => (st.taken ? st.taken.score : 0),
+    _ec_lb_req_sha256_ptr: () => (st.taken ? st.taken.sha.ptr : 0),
+    _ec_lb_req_sha256_len: () => (st.taken ? st.taken.sha.len : 0),
+    _ec_lb_req_version_code: () => (st.taken ? st.taken.vc : 0),
+  };
+}
+
+async function main() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'leaderboard_test-'));
+  process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  // ---- 1. Strict Player ID, Board, Score, Sorting & Top-50 Cap ----
+  console.log('-- 1. Character-limited IDs, board/score validation, sorting & top-50 cap');
+  check(LB.normalizePlayerTag('AB') === null, '2-char tag AB rejected');
+  check(LB.normalizePlayerTag('ABCDEFGHI') === null, '9-char tag ABCDEFGHI rejected');
+  check(LB.normalizePlayerTag('bad!tag') === null, 'tag with ! rejected');
+  check(LB.normalizePlayerTag('A B') === null, 'tag with space rejected');
+  check(LB.normalizePlayerTag('a\x00bc') === null, 'tag with NUL rejected');
+  check(LB.normalizePlayerTag('CONNOR') === 'CONNOR', 'CONNOR accepted');
+  check(LB.normalizePlayerTag('connor') === 'CONNOR', 'connor auto-uppercased to CONNOR');
+  check(LB.normalizePlayerTag('P1-ACE') === 'P1-ACE', 'P1-ACE accepted');
+  check(LB.normalizePlayerTag('ACE_99') === 'ACE_99', 'ACE_99 accepted');
+  check(LB.normalizePlayerTag('123') === '123', '3-char tag accepted');
+  check(LB.normalizePlayerTag('12345678') === '12345678', '8-char tag accepted');
+
+  check(LB.normalizeBoard(undefined) === 'main', 'omitted board defaults to main');
+  check(LB.normalizeBoard('') === 'main', 'empty board defaults to main');
+  check(LB.normalizeBoard('hard-1') === 'hard-1', 'lowercase board hard-1 accepted');
+  check(LB.normalizeBoard('UPPER') === null, 'uppercase board rejected');
+  check(LB.normalizeBoard('../etc') === null, 'traversal board rejected');
+  check(LB.normalizeBoard('a'.repeat(17)) === null, '17-char board rejected');
+
+  check(LB.validateScore(0) === 0, 'score 0 accepted');
+  check(LB.validateScore(-2000000000) === -2000000000, 'min score accepted');
+  check(LB.validateScore(2000000000) === 2000000000, 'max score accepted');
+  check(LB.validateScore(2000000001) === null, 'overflow score rejected');
+  check(LB.validateScore(-2000000001) === null, 'underflow score rejected');
+  check(LB.validateScore(12.5) === null, 'float score rejected');
+  check(LB.validateScore('100') === null, 'string score rejected');
+
+  // Top-50 cap & best-score upsert
+  let rows = [];
+  for (let i = 1; i <= 60; i++) {
+    const tag = 'P' + String(i).padStart(3, '0');
+    const up = LB.upsertLeaderboardEntry(rows, {
+      tag,
+      score: i * 100,
+      higherIsBetter: true,
+      nowIso: '2026-12-15T00:00:' + String(i % 60).padStart(2, '0') + 'Z',
+    });
+    rows = up.entries;
+  }
+  check(rows.length === 50, 'leaderboard caps at top 50 entries');
+  check(rows[0].tag === 'P060' && rows[0].score === 6000 && rows[0].rank === 1, 'rank 1 is highest score (6000)');
+  check(rows[49].tag === 'P011' && rows[49].score === 1100 && rows[49].rank === 50, 'rank 50 is 50th highest (1100)');
+
+  // Lower submission for existing player keeps best score
+  const keepBest = LB.upsertLeaderboardEntry(rows, {
+    tag: 'P060',
+    score: 1234,
+    higherIsBetter: true,
+    nowIso: '2026-12-15T01:00:00Z',
+  });
+  check(keepBest.improved === false && keepBest.bestScore === 6000 && keepBest.rank === 1,
+    'lower score does not overwrite player best score');
+
+  // ---- 2. Live Node server.cjs Leaderboard API & Rate Limits ----
+  console.log('-- 2. Live server.cjs GET/POST /api/v1/leaderboards/:slug');
+  const cartsDir = path.join(scratch, 'carts');
+  copyDirSync(path.join(ROOT, 'market', 'carts'), cartsDir);
+
+  const server = createMarketServer({
+    cartsDir,
+    lbRateLimitIpMax: 30,
+    lbRateLimitTagMax: 10,
+    lbRateLimitWindowMs: 60000,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    // CORS preflight
+    const opt = await httpReq(port, 'OPTIONS', '/api/v1/leaderboards/ember_spark');
+    check(opt.status === 204 && opt.headers['access-control-allow-origin'] === '*',
+      'OPTIONS /api/v1/leaderboards/:slug returns 204 + CORS');
+
+    // Empty board GET on valid market slug
+    const g0 = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark');
+    check(g0.status === 200 && g0.json.ok === true && g0.json.board === 'main' && g0.json.entries.length === 0,
+      'GET valid market slug starts empty');
+
+    // Unknown slug & bootloader slug & path traversal rejected
+    check((await httpReq(port, 'GET', '/api/v1/leaderboards/unregistered_draft')).status === 404,
+      'GET unknown slug returns 404');
+    check((await httpReq(port, 'POST', '/api/v1/leaderboards/unregistered_draft',
+      JSON.stringify({ tag: 'CONNOR', score: 100 }), { 'Content-Type': 'application/json' })).status === 404,
+      'POST unknown slug returns 404');
+    check((await httpReq(port, 'GET', '/api/v1/leaderboards/launcher')).status === 400,
+      'GET reserved bootloader slug returns 400');
+    check((await httpReq(port, 'GET', '/api/v1/leaderboards/..%2fetc')).status === 400,
+      'path traversal returns 400');
+
+    // Invalid tags rejected with 400
+    for (const badTag of ['AB', 'ABCDEFGHI', 'bad!tag', 'A B', '']) {
+      const r = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+        JSON.stringify({ tag: badTag, score: 500 }), { 'Content-Type': 'application/json' });
+      check(r.status === 400, 'POST rejects invalid tag "' + badTag + '" with 400');
+    }
+
+    // Oversized body rejected with 413
+    const big = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      '{"tag":"CONNOR","score":1,"pad":"' + 'x'.repeat(5000) + '"}', { 'Content-Type': 'application/json' });
+    check(big.status === 413, 'oversized leaderboard POST rejected with 413');
+
+    // Valid submits + best-score upsert + sorting
+    const s1 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'connor', score: 5000 }), { 'Content-Type': 'application/json' });
+    check(s1.status === 200 && s1.json.ok === true && s1.json.tag === 'CONNOR' &&
+          s1.json.rank === 1 && s1.json.best_score === 5000,
+      'POST connor 5000 uppercases to CONNOR and ranks #1');
+
+    const s2 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'CONNOR', score: 3000 }), { 'Content-Type': 'application/json' });
+    check(s2.status === 200 && s2.json.best_score === 5000 && s2.json.improved === false,
+      'lower score keeps CONNOR best_score 5000');
+
+    const s3 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'P1-ACE', score: 9500 }), { 'Content-Type': 'application/json' });
+    check(s3.status === 200 && s3.json.rank === 1 && s3.json.entries.length === 2 &&
+          s3.json.entries[0].tag === 'P1-ACE' && s3.json.entries[1].tag === 'CONNOR',
+      'P1-ACE 9500 takes rank #1 above CONNOR 5000');
+
+    const s4 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'CONNOR', score: 12000 }), { 'Content-Type': 'application/json' });
+    check(s4.status === 200 && s4.json.rank === 1 && s4.json.best_score === 12000 && s4.json.improved === true,
+      'CONNOR 12000 beats P1-ACE and climbs to rank #1');
+
+    // Custom ascending board (speedrun)
+    const sp1 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'ACE_99', score: 420, board: 'speedrun', higher_is_better: false }),
+      { 'Content-Type': 'application/json' });
+    const sp2 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'CONNOR', score: 380, board: 'speedrun', higher_is_better: false }),
+      { 'Content-Type': 'application/json' });
+    check(sp1.status === 200 && sp2.status === 200 && sp2.json.rank === 1 &&
+          sp2.json.entries[0].tag === 'CONNOR' && sp2.json.entries[1].tag === 'ACE_99',
+      'speedrun board with higher_is_better=false sorts ascending');
+
+    // GET limit parameter
+    const gLim = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=main&limit=1');
+    check(gLim.status === 200 && gLim.json.entries.length === 1 && gLim.json.entries[0].tag === 'CONNOR',
+      'GET ?limit=1 returns top 1 entry');
+
+    // ---- 3. Web EP.CartMarket Host Bridge (Offline / Unlinked / Live Roundtrip) ----
+    console.log('-- 3. EP.CartMarket leaderboard host bridge');
+    // 3a. Offline (baseUrl null) -> fail-closed
+    const mockOff = makeMockWasmModule();
+    const mktOff = CartMarket.create({ M: mockOff, fetchFn: null, baseUrl: null });
+    mktOff.setActiveCart('ember_spark', '', 100);
+    check(mockOff._ec_lb_available() === 0, 'offline EP.CartMarket leaves lb_available() == 0');
+
+    // 3b. Online + unlinked local draft -> fail-closed
+    const mockOn = makeMockWasmModule();
+    const mktOn = CartMarket.create({
+      M: mockOn,
+      fetchFn: globalThis.fetch.bind(globalThis),
+      baseUrl: 'http://127.0.0.1:' + port + '/api/v1',
+    });
+    check(mockOn._ec_lb_available() === 0, 'online unlinked cart has lb_available() == 0');
+    check(mktOn.setActiveCart('launcher', '', 100) === false && mockOn._ec_lb_available() === 0,
+      'bootloader slug cannot be linked to leaderboards');
+
+    // 3c. Online + linked market-synced cart -> submit & fetch roundtrip
+    check(mktOn.setActiveCart('ember_spark', 'a'.repeat(64), 100) === true && mockOn._ec_lb_available() === 1,
+      'linked ember_spark cart enables lb_available() == 1');
+    check(mockOn._queueSubmit('main', 'web-01', 15000) === 1, 'mock cart queues submit');
+    const pSub = mktOn.pollLeaderboard();
+    check(pSub !== null && (await pSub) === true, 'EP.CartMarket services queued submit against live server');
+    check(mockOn._state.status === 2 && mockOn._state.myRank === 1 &&
+          mockOn._state.entries[0].tag === 'WEB-01' && mockOn._state.entries[0].score === 15000,
+      'submit response updates status=ready, my_rank=1, and top entries');
+
+    check(mockOn._queueFetch('speedrun') === 1, 'mock cart queues fetch for speedrun board');
+    const pFetch = mktOn.pollLeaderboard();
+    check(pFetch !== null && (await pFetch) === true, 'EP.CartMarket services queued fetch');
+    check(mockOn._state.status === 2 && mockOn._state.entries.length === 2 &&
+          mockOn._state.entries[0].tag === 'CONNOR' && mockOn._state.entries[0].score === 380,
+      'fetch response populates speedrun board entries');
+
+    // Switching cart clears active leaderboard state
+    mktOn.clearActiveCart();
+    check(mockOn._ec_lb_available() === 0 && mockOn._state.entries.length === 0,
+      'clearActiveCart resets lb_available() == 0 and clears cached entries');
+
+    // 3d. Optional real WASM integration when WASM module exports _ec_lb_set_enabled
+    if (WASM_PATH && fs.existsSync(WASM_PATH)) {
+      const factory = require(WASM_PATH);
+      const M = await factory();
+      if (typeof M._ec_lb_set_enabled === 'function') {
+        console.log('-- 3d. Live WASM Ember cart leaderboard roundtrip');
+        const mktW = CartMarket.create({
+          M,
+          fetchFn: globalThis.fetch.bind(globalThis),
+          baseUrl: 'http://127.0.0.1:' + port + '/api/v1',
+        });
+        const cartSrc = [
+          'global g_step: i64 = 0;',
+          '@entry fn boot() -> i64 { return 1; }',
+          '@on_tick fn tick() {',
+          '  cls(0);',
+          '  if (g_step == 0 && lb_available() == 1) {',
+          '    let ok: i64 = lb_submit("wasm-p1", 18000);',
+          '    if (ok == 1) { g_step = 1; }',
+          '  } else if (g_step == 1 && lb_status() == 2) {',
+          '    if (lb_my_rank() == 1 && lb_count() >= 1 && lb_score(0) == 18000) {',
+          '      trace("WASM_LB_OK");',
+          '      g_step = 2;',
+          '    }',
+          '  }',
+          '}',
+        ].join('\n');
+        const srcU8 = new TextEncoder().encode(cartSrc);
+        M._ec_set_bootloader_mode(0);
+        mktW.setActiveCart('ember_spark', '', 100);
+        const sp = M._ec_src_buffer(srcU8.length);
+        M.HEAPU8.set(srcU8, sp);
+        check(M._ec_load(srcU8.length, 1) === 0, 'WASM leaderboard cart compiles and loads');
+        check(M._ec_tick(0) === 0, 'WASM tick 1 queues lb_submit');
+        const pw = mktW.pollLeaderboard();
+        check(pw !== null && (await pw) === true, 'EP.CartMarket services WASM lb_submit');
+        check(M._ec_tick(0) === 0, 'WASM tick 2 reads lb_my_rank/lb_count/lb_score');
+        const logStr = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+        check(logStr.includes('WASM_LB_OK'), 'WASM cart verified rank=1 and score=18000');
+      }
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  // ---- 4. Persistence Across Restart + Dual Rate-Limit Rejection ----
+  console.log('-- 4. Persistence & dual rate-limit (per-tag and per-IP)');
+  const srv2 = createMarketServer({
+    cartsDir,
+    lbRateLimitIpMax: 3,
+    lbRateLimitTagMax: 2,
+    lbRateLimitWindowMs: 60000,
+  });
+  await new Promise((resolve) => srv2.listen(0, '127.0.0.1', resolve));
+  const port2 = srv2.address().port;
+  try {
+    const persisted = await httpReq(port2, 'GET', '/api/v1/leaderboards/ember_spark?board=main');
+    const hasWeb01 = persisted.status === 200 && Array.isArray(persisted.json.entries) &&
+      persisted.json.entries.some((e) => e.tag === 'WEB-01' && e.score === 15000);
+    check(hasWeb01, 'leaderboard persists to disk across server restarts');
+
+    // Per-(ip, slug, tag) limit = 2
+    const t1 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'RL_TAG', score: 100 }), { 'Content-Type': 'application/json' });
+    const t2 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'RL_TAG', score: 200 }), { 'Content-Type': 'application/json' });
+    const t3 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'RL_TAG', score: 300 }), { 'Content-Type': 'application/json' });
+    check(t1.status === 200 && t2.status === 200 && t3.status === 429,
+      'per-(ip, slug, tag) rate limiter rejects 3rd submit with 429');
+
+    // Per-IP limit = 3 (already used 2 tokens above -> 1 more succeeds, next fails with 429)
+    const ip3 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'OTHER1', score: 100 }), { 'Content-Type': 'application/json' });
+    const ip4 = await httpReq(port2, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'OTHER2', score: 100 }), { 'Content-Type': 'application/json' });
+    check(ip3.status === 200 && ip4.status === 429,
+      'per-IP rate limiter rejects 4th submit with 429');
+  } finally {
+    await new Promise((resolve) => srv2.close(resolve));
+  }
+
+  // ---- 5. Cloudflare Pages Function Parity (functions/api/v1/leaderboards/[[route]].js) ----
+  console.log('-- 5. Cloudflare Pages Function parity');
+  const staticOut = path.join(scratch, 'static_api');
+  buildIndex({ cartsDir: path.join(ROOT, 'market', 'carts'), outDir: staticOut });
+  const cfLb = await import(pathToFileURL(path.join(ROOT, 'functions', 'api', 'v1', 'leaderboards', '[[route]].js')).href);
+  const mockAssets = {
+    fetch: async (req) => {
+      const u = new URL(req.url);
+      const rel = u.pathname.replace(/^\/api\/v1\//, '');
+      const fp = path.join(staticOut, rel);
+      if (!fs.existsSync(fp)) return new Response('not found', { status: 404 });
+      return new Response(fs.readFileSync(fp), { status: 200 });
+    },
+  };
+
+  // Unbound KV: GET valid slug -> 200 empty, GET unknown -> 404, POST -> 503
+  const cfRoGet = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark'),
+    env: { ASSETS: mockAssets },
+  });
+  check(cfRoGet.status === 200 && (await cfRoGet.json()).entries.length === 0,
+    'CF Function GET returns 200 empty when KV unbound');
+  const cfRoUnk = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/unknown_draft'),
+    env: { ASSETS: mockAssets },
+  });
+  check(cfRoUnk.status === 404, 'CF Function GET unknown slug returns 404');
+  const cfRoPost = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      body: JSON.stringify({ tag: 'CONNOR', score: 100 }),
+    }),
+    env: { ASSETS: mockAssets },
+  });
+  check(cfRoPost.status === 503, 'CF Function POST returns 503 when KV unbound');
+
+  // Bound mock KV: validation, upsert, ranking, and dual rate-limit parity
+  const kvMap = new Map();
+  const mockKv = {
+    get: async (k, type) => {
+      if (!kvMap.has(k)) return null;
+      const v = kvMap.get(k);
+      return type === 'json' ? JSON.parse(v) : v;
+    },
+    put: async (k, v) => { kvMap.set(k, v); },
+  };
+  const cfEnv = {
+    ASSETS: mockAssets,
+    EMBER_MARKET_KV: mockKv,
+    EMBER_LB_RATE_IP_MAX: '5',
+    EMBER_LB_RATE_TAG_MAX: '2',
+  };
+
+  const cfBadTag = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({ tag: 'bad!tag', score: 100 }),
+    }),
+    env: cfEnv,
+  });
+  check(cfBadTag.status === 400, 'CF Function rejects bad!tag with 400');
+
+  const cfSub1 = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({ tag: 'connor', score: 7000 }),
+    }),
+    env: cfEnv,
+  });
+  const cfSub1Json = await cfSub1.json();
+  check(cfSub1.status === 200 && cfSub1Json.tag === 'CONNOR' && cfSub1Json.rank === 1 && cfSub1Json.best_score === 7000,
+    'CF Function POST connor 7000 succeeds and normalizes tag');
+
+  const cfSub2 = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({ tag: 'P1-ACE', score: 9000 }),
+    }),
+    env: cfEnv,
+  });
+  const cfSub2Json = await cfSub2.json();
+  check(cfSub2.status === 200 && cfSub2Json.rank === 1 && cfSub2Json.entries[1].tag === 'CONNOR',
+    'CF Function ranks P1-ACE 9000 above CONNOR 7000');
+
+  // Hit per-tag rate limit (tag CONNOR already used 1 -> 2nd succeeds -> 3rd returns 429)
+  const cfSub3 = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({ tag: 'CONNOR', score: 8500 }),
+    }),
+    env: cfEnv,
+  });
+  const cfSub4 = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({ tag: 'CONNOR', score: 9999 }),
+    }),
+    env: cfEnv,
+  });
+  check(cfSub3.status === 200 && cfSub4.status === 429,
+    'CF Function enforces per-(ip, slug, tag) rate limit (429)');
+
+  const cfGet = await cfLb.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark?board=main&limit=20'),
+    env: cfEnv,
+  });
+  const cfGetJson = await cfGet.json();
+  check(cfGet.status === 200 && cfGetJson.entries.length === 2 &&
+        cfGetJson.entries[0].tag === 'P1-ACE' && cfGetJson.entries[0].score === 9000 &&
+        cfGetJson.entries[1].tag === 'CONNOR' && cfGetJson.entries[1].score === 8500,
+    'CF Function GET returns sorted best scores matching server.cjs');
+
+  console.log(checks + ' checks, ' + failures + ' failed');
+  console.log('leaderboard_test: ' + (failures ? 'FAIL' : 'PASS'));
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error('FAIL exception: ' + (e && e.stack ? e.stack : String(e)));
+  process.exit(1);
+});

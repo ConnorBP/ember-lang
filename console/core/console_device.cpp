@@ -8,6 +8,7 @@
 // arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras, where px
 // counts the on-screen pixels a draw touches).
 #include "console_catalog.hpp"
+#include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
@@ -897,6 +898,71 @@ int64_t n_market_progress() {
     return int64_t(market_get_progress());
 }
 
+// ------------------------------------------------------------------ global leaderboards (market-synced carts)
+int64_t n_lb_available() {
+    return lb_is_available() ? 1 : 0;
+}
+
+int64_t n_lb_status() {
+    if (!lb_is_available()) return 0;
+    return int64_t(lb_get_status());
+}
+
+int64_t n_lb_board(uint8_t* p, int64_t len) {
+    if (len < 0) return 0;
+    if (len == 0) return int64_t(lb_set_board("", 0));
+    if (!p) return 0;
+    return int64_t(lb_set_board(reinterpret_cast<const char*>(p), size_t(len)));
+}
+
+int64_t n_lb_fetch(uint8_t* p, int64_t len) {
+    if (!lb_is_available() || len < 0) return 0;
+    if (len == 0) return int64_t(lb_request_fetch("", 0));
+    if (!p) return 0;
+    return int64_t(lb_request_fetch(reinterpret_cast<const char*>(p), size_t(len)));
+}
+
+int64_t n_lb_submit(uint8_t* p, int64_t len, int64_t score) {
+    if (!lb_is_available() || !p || len <= 0) return 0;
+    return int64_t(lb_request_submit(reinterpret_cast<const char*>(p), size_t(len), score));
+}
+
+int64_t n_lb_count() {
+    if (!lb_is_available()) return 0;
+    return int64_t(lb_entry_count());
+}
+
+int64_t n_lb_rank(int64_t idx) {
+    if (!lb_is_available() || idx < 0 || idx > INT32_MAX) return 0;
+    const LbEntry* e = lb_entry_at(int(idx));
+    return e ? int64_t(e->rank) : 0;
+}
+
+int64_t n_lb_score(int64_t idx) {
+    if (!lb_is_available() || idx < 0 || idx > INT32_MAX) return 0;
+    const LbEntry* e = lb_entry_at(int(idx));
+    return e ? e->score : 0;
+}
+
+int64_t n_lb_draw_name(int64_t idx, int64_t x, int64_t y) {
+    if (!lb_is_available() || idx < 0 || idx > INT32_MAX) return 0;
+    const LbEntry* e = lb_entry_at(int(idx));
+    if (!e) return 0;
+    return draw_ascii_at(e->tag, x, y);
+}
+
+int64_t n_lb_name_char(int64_t idx, int64_t pos) {
+    if (!lb_is_available() || idx < 0 || idx > INT32_MAX || pos < 0) return 0;
+    const LbEntry* e = lb_entry_at(int(idx));
+    if (!e || size_t(pos) >= e->tag.size()) return 0;
+    return int64_t(static_cast<unsigned char>(e->tag[size_t(pos)]));
+}
+
+int64_t n_lb_my_rank() {
+    if (!lb_is_available()) return 0;
+    return int64_t(lb_get_my_rank());
+}
+
 }  // namespace
 
 #include "console_music.inc"
@@ -1026,6 +1092,17 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "market_install", &n_market_install, I, {I});         // 76
     reg(m, "market_launch", &n_market_launch, I, {I});           // 77
     reg(m, "market_progress", &n_market_progress, I, {});        // 78
+    reg(m, "lb_available", &n_lb_available, I, {});              // 79
+    reg(m, "lb_status", &n_lb_status, I, {});                    // 80
+    reg(m, "lb_board", &n_lb_board, I, {U8S});                   // 81
+    reg(m, "lb_fetch", &n_lb_fetch, I, {U8S});                   // 82
+    reg(m, "lb_submit", &n_lb_submit, I, {U8S, I});              // 83
+    reg(m, "lb_count", &n_lb_count, I, {});                      // 84
+    reg(m, "lb_rank", &n_lb_rank, I, {I});                       // 85
+    reg(m, "lb_score", &n_lb_score, I, {I});                     // 86
+    reg(m, "lb_draw_name", &n_lb_draw_name, I, {I, I, I});       // 87
+    reg(m, "lb_name_char", &n_lb_name_char, I, {I, I});          // 88
+    reg(m, "lb_my_rank", &n_lb_my_rank, I, {});                  // 89
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

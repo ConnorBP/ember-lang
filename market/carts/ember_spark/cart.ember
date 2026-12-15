@@ -1,40 +1,279 @@
 // @cart.title: Ember Spark
 // @cart.author: Community
 // @cart.tag: ARCADE
-// @cart.version: 1.0.0
-// @cart.version_code: 100
+// @cart.version: 1.1.0
+// @cart.version_code: 110
 // @cart.min_runtime_version: 10000
+// Catch embers and gold sparks, dodge ash. 0=L 1=R 4=A 5=B 6=START.
 
-global px: i64 = 76;
-global sx: i64 = 80;
-global sy: i64 = 20;
-global score: i64 = 0;
-global best: i64 = 0;
+global mode:i64=0;
+global pau:i64=0;
+global tk:i64=0;
+global px:i64=640;
+global pv:i64=0;
+global sc:i64=0;
+global hi:i64=0;
+global ht:i64=65;
+global cb:i64=0;
+global lv:i64=1;
+global sp:i64=24;
+global shk:i64=0;
+global pop:i64=0;
+global nb:i64=0;
+global qn:i64=0;
+global ms:i64=0;
+global mt:i64=0;
+global ml:i64=0;
+// 6 objs: x, y*16, vy, kind (1 ember, 2 gold, 3 ash)
+global o:i64[24]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+// 10 sparks: x*16, y*16, vx, vy, life, col
+global q:i64[60]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+fn art() {
+  sprite(r"""
+...9....
+..a9....
+..aba...
+.abcb...
+.bcdcb..
+.bdedb..
+..cdc...
+...b....
+""", 0);
+  sprite(r"""
+...e...
+...d...
+..ded..
+edeeede
+..ded..
+...d...
+...e...
+""", 1);
+  sprite(r"""
+..343..
+.34543.
+3454430
+3443330
+.33300.
+..000..
+""", 2);
+}
+
+// @tune forge begin  gen=1 mood=upbeat seed=7 rolls=0.0.0.0.0
+fn tune_forge() {
+  music(r"""tune forge tps 8 key D mode dorian lead pulse 6
+lead   0...2...4...2...|5...4...2...0...|3...5...7...5...|4...2...0.2.4.--
+bass   r...r...f...r...|r...r...t...f...|r...r...f...r...|r...f...o...f...
+arp    3...............|3...............|4...............|3...............
+drums  1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4.1.2...2.22
+chords 0534
+vary lead every 4 for 2 mode ornament seed 11
+section blaze tps 6 key E mode dorian lead saw 6
+lead   0.2.4.7.9.7.4.2.|5.4.2.4.5.7.9.7.|3.5.7.9.7.5.4.2.|4.2.0.2.4.7.9.-.
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.5.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.2222
+""");
+}
+// @tune forge end
+
+fn mult() -> i64 { return min_i64(5, 1 + cb / 6); }
+
+fn burst(x:i64, y:i64, c1:i64, c2:i64, n:i64) {
+  for (let mut i:i64=0; i<n; i+=1) {
+    let s:i64 = (qn % 10) * 6;
+    qn += 1;
+    q[s]=x*16; q[s+1]=y*16; q[s+2]=rnd(41)-20;
+    q[s+3]=-8-rnd(24); q[s+4]=14+rnd(10); q[s+5]=rnd(2)==0?c1:c2;
+  }
+}
+
+fn go_play() {
+  mode=1; pau=0; tk=0; px=640; pv=0; sc=0; ht=65; cb=0; lv=1;
+  sp=24; shk=0; pop=0; nb=0; ms=0; mt=0; ml=0;
+  for (let mut i:i64=0; i<24; i+=4) { o[i+3]=0; }
+  for (let mut i:i64=4; i<60; i+=6) { q[i]=0; }
+  tune_forge();
+  music_section("main",0); music_tempo(0);
+  music_transpose(0,-1); music_lane(-1,-1); music_pause(0);
+  voice(0,8); tone(330,660,110);
+}
+
+fn go_over() {
+  mode=2; tk=0; shk=14; nb=0;
+  music_stop(); voice(3,9); tone(420,75,480);
+  if (sc > hi) { hi=sc; nb=1; save(0,hi); }
+}
+
+fn spawn() {
+  for (let mut i:i64=0; i<24; i+=4) {
+    if (o[i+3]==0) {
+      let r:i64 = rnd(100);
+      let ash:i64 = min_i64(8 + lv * 3, 36);
+      o[i+3] = r < ash ? 3 : (r < ash + 10 ? 2 : 1);
+      o[i]=12+rnd(136); o[i+1]=-96; o[i+2]=12+lv*2+rnd(6);
+      return;
+    }
+  }
+}
+
+fn grab(i:i64) {
+  let k:i64 = o[i+3]; let x:i64 = o[i]; o[i+3]=0;
+  if (k==1) {
+    cb+=1; sc+=mult(); ht=min_i64(100,ht+5);
+    let c:i64 = min_i64(cb,14);
+    voice(1,8); tone(500+c*36, 740+c*40, 55);
+    burst(x,122,11,13,5);
+  } else if (k==2) {
+    cb+=2; sc+=5*mult(); ht=min_i64(100,ht+16);
+    music_duck(220); voice(0,9); tone(880,1760,110);
+    burst(x,122,13,14,10); pop=-32;
+  } else {
+    cb=0; ht-=24; shk=12;
+    voice(4,11); tone(480,70,210); burst(x,122,4,5,8);
+  }
+  let nl:i64 = min_i64(12, 1 + sc / 25);
+  if (nl > lv) { lv=nl; pop=42; music_duck(350); voice(0,9); tone(523,1047,180); }
+}
+
+fn step_play() {
+  let d:bool = btn(4) || btn(5);
+  let vm:i64 = d ? 36 : 22;
+  if (btn(0)) { pv-=5; } else if (btn(1)) { pv+=5; }
+  else if (pv>0) { pv=max_i64(0,pv-4); } else if (pv<0) { pv=min_i64(0,pv+4); }
+  pv = clamp_i64(pv,-vm,vm);
+  px = clamp_i64(px+pv, 112, 1168);
+  if (d && abs_i64(pv)>24 && tk%3==0) { burst(px/8,126,10,12,1); }
+  sp-=1;
+  if (sp<=0) { spawn(); sp = max_i64(13, 44-lv*3) + rnd(10); }
+  for (let mut i:i64=0; i<24; i+=4) {
+    if (o[i+3]!=0) {
+      o[i+1]+=o[i+2];
+      let y:i64 = o[i+1]/16;
+      if (y>=116 && y<=126 && abs_i64(o[i]-px/8)<=14) { grab(i); }
+      else if (y>=135) {
+        if (o[i+3]!=3) { cb=0; ht-=10; voice(2,9); tone(210,105,140); burst(o[i],134,9,10,3); }
+        o[i+3]=0;
+      }
+    }
+  }
+  if (tk%22==0) { ht -= 1 + lv / 5; }
+  if (ht<=0) { ht=0; go_over(); }
+}
+
+fn sync_mu() {
+  let ws:i64 = cb>=8 ? 1 : 0;
+  if (ws!=ms) { ms=ws; music_section(ws==1?"blaze":"main",1); }
+  let wt:i64 = lv>=8 ? 5 : (lv>=4 ? 6 : 0);
+  if (wt!=mt) { mt=wt; music_tempo(wt); }
+  let lo:i64 = ht<25 ? 1 : 0;
+  if (lo!=ml) { ml=lo; music_transpose(lo==1?-3:0,-1); music_lane(3,lo==1?5:15); }
+}
+
+fn draw_bg() {
+  cls(1); color(2);
+  for (let mut r:i64=0; r<10; r+=1) {
+    rect(0, 18+r*12, 160, 1);
+    for (let mut c:i64=0; c<9; c+=1) { rect((r%2)*10+c*20, 19+r*12, 1, 11); }
+  }
+  let hc:i64 = ht>66 ? 12 : (ht>33 ? 11 : 9);
+  if (ht>50) { color(8); rect(0,126,160,8); }
+  color(3); rect(0,134,160,10); color(hc); rect(0,134,160,2);
+}
+
+fn draw_pan() {
+  let x:i64 = px/8;
+  color(4); rect(x-10,128,20,3);
+  color(6); rect(x-12,124,24,4);
+  color(7); rect(x-12,124,24,1);
+  color(3); rect(x-15,124,3,2); rect(x+12,124,3,2);
+  if (cb>=6) {
+    let fl:i64 = (frame()/3)%3;
+    color(cb>=15?14:12); rect(x-4,121-fl,8,3+fl);
+  }
+}
+
+fn draw_play() {
+  draw_bg();
+  for (let mut i:i64=0; i<24; i+=4) {
+    let k:i64 = o[i+3];
+    if (k!=0) { spr(k-1, o[i]-4, o[i+1]/16-4, (k==1 && (frame()/6+i)%2==0)?1:0); }
+  }
+  draw_pan();
+  for (let mut i:i64=0; i<60; i+=6) {
+    if (q[i+4]>0) { color(q[i+5]); rect(q[i]/16, q[i+1]/16, 2, 2); }
+  }
+  color(0); rect(0,0,160,14);
+  color(3); rect(0,14,160,1); rect(3,16,154,5);
+  color(7); cursor(3,4); text("SC "); num(sc);
+  color(5); cursor(68,4); text("HI "); num(max_i64(hi,sc));
+  color(12); cursor(124,4); text("LV "); num(lv);
+  color(ht>66?12:(ht>33?11:(frame()%16<8?10:9)));
+  rect(4,17,ht*152/100,3);
+  if (mult()>1) { color(14); cursor(3,23); text("X"); num(mult()); }
+  if (cb>=3) { color(13); cursor(15,23); num(cb); text(" CHAIN"); }
+  if (pop!=0) {
+    color(14); cursor(pop>0?58:54,60);
+    if (pop>0) { text("LEVEL "); num(lv); pop-=1; } else { text("GOLD SPARK!"); pop+=1; }
+  }
+  if (pau==1) {
+    color(0); rect(40,56,80,22); color(12); rectb(40,56,80,22);
+    color(7); cursor(68,64); text("PAUSED");
+  }
+}
+
+fn draw_title() {
+  draw_bg();
+  let b:i64 = (frame()/8)%2;
+  textscale(2);
+  color(8); cursor(38,29+b); text("EMBER SPARK");
+  color(12); cursor(37,28+b); text("EMBER SPARK");
+  textscale(1);
+  spr(0,32,54,(frame()/8)%2); spr(1,76,54,0); spr(2,120,55,0);
+  color(11); cursor(26,65); text("EMBER");
+  color(14); cursor(72,65); text("GOLD");
+  color(5); cursor(118,65); text("ASH");
+  if (frame()%40<26) { color(13); cursor(58,82); text("PRESS START"); }
+  color(7); cursor(44,96); text("L/R MOVE  A/B DASH");
+  color(12); cursor(62,108); text("BEST "); num(hi);
+  px=640; draw_pan();
+}
+
+fn draw_over() {
+  draw_play();
+  color(0); rect(24,38,112,68); color(9); rectb(24,38,112,68);
+  color(12); textscale(2); cursor(49,44); text("FIRE OUT");
+  textscale(1);
+  color(7); cursor(44,66); text("SCORE "); num(sc);
+  color(5); cursor(44,76); text("BEST  "); num(hi);
+  if (nb==1 && frame()%20<12) { color(14); cursor(58,86); text("NEW BEST!"); }
+  if (tk>45 && frame()%40<26) { color(13); cursor(56,96); text("START: RETRY"); }
+}
 
 @entry
 fn boot() -> i64 {
-    best = load(0);
-    return 1;
+  hi = load(0); art(); tune_forge();
+  music_lane(3,0); music_lane(2,0);
+  return 1;
 }
+
+@on_reload
+fn reloaded() { art(); if (mode==1) { tune_forge(); } }
 
 @on_tick
 fn tick() {
-    if (btn(0) && px > 8) { px -= 2; }
-    if (btn(1) && px < 140) { px += 2; }
-    sy += 2;
-    if (sy >= 120 && sy <= 128 && sx >= px - 6 && sx <= px + 14) {
-        score += 1;
-        if (score > best) { best = score; save(0, best); }
-        beep(880, 40);
-        sy = 16;
-        sx = 16 + rnd(128);
-    } else if (sy > 138) {
-        sy = 16;
-        sx = 16 + rnd(128);
-    }
-    cls(1);
-    color(14); cursor(6, 6); text("EMBER SPARK");
-    color(12); cursor(104, 6); text("HI:"); num(best);
-    color(13); circ(sx, sy, 3);
-    color(11); rect(px, 124, 16, 4);
+  tk += 1;
+  for (let mut i:i64=0; i<60; i+=6) {
+    if (q[i+4]>0) { q[i+4]-=1; q[i]+=q[i+2]; q[i+1]+=q[i+3]; q[i+3]+=1; }
+  }
+  if (mode==0) {
+    if (btnp(6) || btnp(4)) { go_play(); }
+    draw_title();
+  } else if (mode==1) {
+    if (btnp(6)) { pau=1-pau; music_pause(pau); }
+    if (pau==0) { step_play(); sync_mu(); }
+    draw_play();
+  } else {
+    if (tk>45 && (btnp(6) || btnp(4))) { go_play(); }
+    draw_over();
+  }
+  if (shk>0) { shk-=1; camera(rnd(5)-2, rnd(5)-2); } else { camera(0,0); }
 }

@@ -1,0 +1,5 @@
+// sema_invalid_for_each_int_literal — a bare integer is not iterable.
+fn main() -> i64 {
+    for (x in 42) { return x; }
+    return 0;
+}

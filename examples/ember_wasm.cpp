@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
     gc_global_roots.base = uint64_t(m->gb.base);
     for (const auto& g : m->prog.globals) {
         if (g.ty) {
-            auto oit = m->gb.offsets.find(g.name);
+            auto oit = m->gb.offsets.find(g.key());
             if (oit != m->gb.offsets.end())
                 collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &m->layouts,
                                        gc_global_roots.offs);

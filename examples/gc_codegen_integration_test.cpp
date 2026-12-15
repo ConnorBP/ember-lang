@@ -118,7 +118,7 @@ static bool compile_gci(const std::string& src, GciModule& m, bool enable_ir = t
     m.global_roots.base = uint64_t(m.gb.base);
     for (const auto& g : pr.program.globals) {
         if (!g.ty) continue;
-        auto oit = m.gb.offsets.find(g.name);
+        auto oit = m.gb.offsets.find(g.key());
         if (oit != m.gb.offsets.end()) {
             collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &layouts, m.global_roots.offs);
         }
@@ -268,7 +268,7 @@ static RunOut run_interp(const std::string& src, int64_t threshold = 1024) {
     global_roots.base = uint64_t(gb.base);
     for (const auto& g : pr.program.globals) {
         if (!g.ty) continue;
-        auto oit = gb.offsets.find(g.name);
+        auto oit = gb.offsets.find(g.key());
         if (oit != gb.offsets.end())
             collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &layouts, global_roots.offs);
     }

@@ -2,10 +2,139 @@
  * save files; app.js owns storage, the download, the file picker, the pasted text and the Saves panel. ASCII only. */
 (function () {
   'use strict';
-  var EP = (window.EP = window.EP || {});
+  var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
   var FORMAT = 'ember-pocket-saves', VERSION = 1, MAX_CHARS = 65536, MAX_SLOTS = 64, MAX_CARTS = 64;
   var ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
+  var SLUG_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+  var ORIGINS = ['official', 'market', 'local'];
+  var PREVIEW_ID = '#link';
   var TOO_BIG = 'it is too big to be a save file (over 64 KB)';
+
+  function validOrigin(o) { return typeof o === 'string' && ORIGINS.indexOf(o) >= 0 ? o : ''; }
+  function sanitizeId(raw) {
+    var s = String(raw || '').toLowerCase().replace(/-/g, '_').replace(/[^a-z0-9_]/g, '');
+    if (!s) return 'cart';
+    if (!/^[a-z]/.test(s)) s = 'c' + s;
+    return s.slice(0, 32);
+  }
+  function cartOrigin(cart) {
+    if (!cart) return 'official';
+    if (typeof cart === 'string') {
+      if (cart === PREVIEW_ID) return 'preview';
+      if (cart.indexOf('my_') === 0) return 'local';
+      return 'official';
+    }
+    if (cart.preview || cart.id === PREVIEW_ID) return 'preview';
+    var explicit = validOrigin(cart.origin);
+    if (explicit) return explicit;
+    if (cart.user) return 'local';
+    if (cart.market && !cart.official) return 'market';
+    return 'official';
+  }
+  function marketSaveSlug(cart) {
+    if (cart && typeof cart === 'object' && typeof cart.slug === 'string' && SLUG_RE.test(cart.slug)) return cart.slug;
+    var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : 'cart');
+    return SLUG_RE.test(id) ? id : sanitizeId(id);
+  }
+  function saveKey(ns, cart) {
+    var prefix = ns || '';
+    var orig = cartOrigin(cart);
+    var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : '');
+    if (orig === 'preview') return prefix + 'saves:' + PREVIEW_ID;
+    if (orig === 'market') return prefix + 'saves:market:' + marketSaveSlug(cart);
+    if (orig === 'local') return prefix + 'saves:local:' + id;
+    return prefix + 'saves:official:' + id;
+  }
+  function legacySaveKey(ns, cart) {
+    var prefix = ns || '';
+    var orig = cartOrigin(cart);
+    if (orig === 'preview' || orig === 'market') return null;
+    var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : '');
+    return id ? prefix + 'saves:' + id : null;
+  }
+  function stampKey(ns, cart) {
+    var prefix = ns || '';
+    var orig = cartOrigin(cart);
+    var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : '');
+    if (orig === 'preview') return prefix + 'saves-stamp:' + PREVIEW_ID;
+    if (orig === 'market') return prefix + 'saves-stamp:market:' + marketSaveSlug(cart);
+    if (orig === 'local') return prefix + 'saves-stamp:local:' + id;
+    return prefix + 'saves-stamp:official:' + id;
+  }
+  function readSlots(store, ns, cart) {
+    if (!store) return [];
+    var raw = store.get(saveKey(ns, cart));
+    if (raw === null) {
+      var leg = legacySaveKey(ns, cart);
+      if (leg) raw = store.get(leg);
+    }
+    var a = null;
+    try { a = JSON.parse(raw || 'null'); } catch (e) { a = null; }
+    return Array.isArray(a) ? a : [];
+  }
+  function writeSlots(store, ns, cart, slots) {
+    if (!store) return;
+    store.set(saveKey(ns, cart), JSON.stringify(slots));
+  }
+  function uniquePrefixedId(prefix, base, taken) {
+    var stem = prefix + base.slice(0, Math.max(1, 32 - prefix.length));
+    if (!taken[stem]) return stem;
+    var n = 2;
+    while (n < 1000) {
+      var tail = '_' + n;
+      var cand = prefix + base.slice(0, Math.max(1, 32 - prefix.length - tail.length)).replace(/_+$/, '') + tail;
+      if (!taken[cand]) return cand;
+      n++;
+    }
+    return stem;
+  }
+  // Upserts a Market cart record into carts[] without ever allowing an unofficial community cart to overwrite
+  // a built-in/official/user cart. Official signed releases update their linked built-in cart in place.
+  function resolveMarketUpsert(carts, rec) {
+    var list = Array.isArray(carts) ? carts : [];
+    var isOfficial = !!(rec && rec.official);
+    var baseId = sanitizeId((rec && rec.id) || (rec && rec.slug) || 'cart');
+    var slug = (rec && typeof rec.slug === 'string' && SLUG_RE.test(rec.slug)) ? rec.slug : baseId;
+    var title = (rec && rec.title) || baseId.toUpperCase();
+    var src = (rec && rec.src) || '';
+    var i, x, taken = Object.create(null);
+    for (i = 0; i < list.length; i++) if (list[i] && list[i].id) taken[list[i].id] = true;
+
+    if (isOfficial) {
+      for (i = 0; i < list.length; i++) {
+        x = list[i];
+        if (!x || x.user || x.preview) continue;
+        if ((!x.market || x.official) && (x.id === baseId || (x.slug && x.slug === slug))) {
+          x.title = title || x.title;
+          x.orig = src;
+          x.official = true;
+          x.slug = slug;
+          delete x.origFiles;
+          return { cart: x, created: false };
+        }
+      }
+      var offId = taken[baseId] || baseId.indexOf('my_') === 0 ? uniquePrefixedId('off_', baseId, taken) : baseId;
+      var offCart = { id: offId, slug: slug, title: title, orig: src, market: true, official: true };
+      list.push(offCart);
+      return { cart: offCart, created: true };
+    }
+
+    // Community (non-official) Market cart: update existing community install for the same slug if present.
+    for (i = 0; i < list.length; i++) {
+      x = list[i];
+      if (x && !x.user && !x.preview && x.market && !x.official && (x.slug === slug || x.id === baseId)) {
+        x.title = title || x.title;
+        x.orig = src;
+        x.slug = slug;
+        delete x.origFiles;
+        return { cart: x, created: false };
+      }
+    }
+    var mktId = (taken[baseId] || baseId.indexOf('my_') === 0) ? uniquePrefixedId('mkt_', baseId, taken) : baseId;
+    var mktCart = { id: mktId, slug: slug, title: title, orig: src, market: true, official: false };
+    list.push(mktCart);
+    return { cart: mktCart, created: true };
+  }
 
   function trimZeros(a) { var n = a.length; while (n > 0 && a[n - 1] === 0) n--; return a.slice(0, n); }
   // a stored array exactly as writeSaves hands it to the cart (a[i] | 0): at most 64 entries, trailing zeros cut
@@ -24,16 +153,24 @@
   }
   function printable(s) { return typeof s === 'string' ? s.slice(0, 64).replace(/[^\x20-\x7e]/g, '?') : ''; }
 
-  // list: [{ id, title, slots }] in page order; meta: { saved, change } (change is written only in the page's own copy of
+  // list: [{ id, title, slots, origin?, slug? }] in page order; meta: { saved, change } (change is written only in the page's own copy of
   // replaced saves); opts.keepBlank keeps carts with nothing saved (that copy). Returns { text, ids, titles }.
   function build(list, meta, opts) {
-    var keep = !!(opts && opts.keepBlank), rows = [], ids = [], titles = [];
+    var keep = !!(opts && opts.keepBlank), rows = [], ids = [], titles = [], seen = Object.create(null);
     for (var i = 0; i < list.length && ids.length < MAX_CARTS; i++) {
       var c = list[i], s = clean(c.slots), id = String(c.id);
-      if (!ID_RE.test(id) || ids.indexOf(id) >= 0 || (!keep && !s.length)) continue;
+      var orig = validOrigin(c.origin);
+      var dedup = (orig ? orig + ':' : '') + id;
+      if (!ID_RE.test(id) || seen[dedup] || (!keep && !s.length)) continue;
+      seen[dedup] = true;
       var t = printable(c.title) || id;
       ids.push(id); titles.push(t);
-      rows.push('    { "id": ' + JSON.stringify(id) + ', "title": ' + JSON.stringify(t) + ', "slots": [' + s.join(', ') + '] }');
+      var extra = '';
+      if (orig) extra += ', "origin": ' + JSON.stringify(orig);
+      if (orig === 'market' && typeof c.slug === 'string' && SLUG_RE.test(c.slug) && c.slug !== id) {
+        extra += ', "slug": ' + JSON.stringify(c.slug);
+      }
+      rows.push('    { "id": ' + JSON.stringify(id) + extra + ', "title": ' + JSON.stringify(t) + ', "slots": [' + s.join(', ') + '] }');
     }
     var change = printable(meta && meta.change);
     var text = '{\n  "format": "' + FORMAT + '",\n  "version": ' + VERSION + ',\n' +
@@ -44,7 +181,7 @@
   }
 
   function fail(m) { return { ok: false, error: m, file: null }; }
-  // text -> { ok, error, file: { version, saved, change, carts: [{ id, slots }] } }; all or nothing
+  // text -> { ok, error, file: { version, saved, change, carts: [{ id, slots, origin?, slug? }] } }; all or nothing
   function read(text) {
     if (typeof text !== 'string') return fail('it is not text');
     if (text.length > MAX_CHARS) return fail(TOO_BIG);
@@ -57,13 +194,15 @@
     if (v > VERSION) return fail('it was made by a newer Ember Pocket (save format ' + v + '); this page reads format ' + VERSION);
     if (!Array.isArray(o.carts)) return fail('it has no list of carts');
     if (o.carts.length > MAX_CARTS) return fail('it lists more than ' + MAX_CARTS + ' carts');
-    var carts = [], seen = [];
+    var carts = [], seen = Object.create(null);
     for (var i = 0; i < o.carts.length; i++) {
       var c = o.carts[i], n = i + 1;
       if (!c || typeof c !== 'object' || Array.isArray(c)) return fail('cart entry ' + n + ' is not an object');
       if (typeof c.id !== 'string' || !ID_RE.test(c.id)) return fail('cart entry ' + n + ' has a bad cart id');
-      if (seen.indexOf(c.id) >= 0) return fail('it lists ' + c.id + ' twice');
-      seen.push(c.id);
+      var orig = validOrigin(c.origin);
+      var dedup = (orig ? orig + ':' : '') + c.id;
+      if (seen[dedup]) return fail('it lists ' + c.id + ' twice');
+      seen[dedup] = true;
       var s = c.slots;
       if (!Array.isArray(s)) return fail(c.id + ': its slots are not a list');
       if (s.length > MAX_SLOTS) return fail(c.id + ': more than ' + MAX_SLOTS + ' slots');
@@ -71,20 +210,44 @@
         var x = s[j];
         if (typeof x !== 'number' || Math.floor(x) !== x || x < -2147483648 || x > 2147483647) return fail(c.id + ': slot ' + j + ' is not a 32-bit whole number');
       }
-      carts.push({ id: c.id, slots: clean(s) });
+      var entry = { id: c.id, slots: clean(s) };
+      if (orig) entry.origin = orig;
+      if (typeof c.slug === 'string' && SLUG_RE.test(c.slug)) entry.slug = c.slug;
+      carts.push(entry);
     }
     return { ok: true, error: '', file: { version: v, saved: printable(o.saved), change: printable(o.change), carts: carts } };
   }
 
-  // file: read().file; shipped: [{ id, title }] in page order; have(id): that cart's stored slots.
+  function matchCart(fc, sc) {
+    if (!fc || !sc) return false;
+    var fOrig = validOrigin(fc.origin);
+    var sOrig = validOrigin(sc.origin) || cartOrigin(sc);
+    if (fOrig) {
+      if (fOrig !== sOrig) return false;
+      if (fc.id === sc.id) return true;
+      if (fOrig === 'market') {
+        var fSlug = fc.slug || fc.id;
+        var sSlug = sc.slug || sc.id;
+        if (fSlug && sSlug && fSlug === sSlug) return true;
+      }
+      return false;
+    }
+    // Legacy v1 file entry without origin: match by exact id (never cross-match market slug).
+    return fc.id === sc.id;
+  }
+
+  // file: read().file; shipped: [{ id, title, origin?, slug? }] in page order; have(id): that cart's stored slots.
   // rows (page order): carts whose slots would change, { id, title, slots, was, replaces, clears };
   // same: shipped ids whose slots already match; unknown: ids the page does not ship (file order).
   function plan(file, shipped, have) {
-    var rows = [], sameIds = [], unknown = [], ids = shipped.map(function (c) { return c.id; });
-    file.carts.forEach(function (c) { if (ids.indexOf(c.id) < 0) unknown.push(c.id); });
+    var rows = [], sameIds = [], unknown = [];
+    file.carts.forEach(function (fc) {
+      var found = shipped.some(function (sc) { return matchCart(fc, sc); });
+      if (!found) unknown.push(fc.origin ? fc.origin + ':' + fc.id : fc.id);
+    });
     shipped.forEach(function (sc) {
       var fc = null;
-      file.carts.forEach(function (c) { if (c.id === sc.id) fc = c; });
+      file.carts.forEach(function (c) { if (!fc && matchCart(c, sc)) fc = c; });
       if (!fc) return;
       var was = clean(have(sc.id));
       if (same(was, fc.slots)) { sameIds.push(sc.id); return; }
@@ -108,6 +271,9 @@
   }
 
   EP.Saves = { FORMAT: FORMAT, VERSION: VERSION, MAX_CHARS: MAX_CHARS, MAX_SLOTS: MAX_SLOTS, MAX_CARTS: MAX_CARTS, ID_RE: ID_RE,
-    TOO_BIG: TOO_BIG, clean: clean, isBlank: isBlank, same: same, build: build, read: read, plan: plan, joinAnd: joinAnd,
+    SLUG_RE: SLUG_RE, ORIGINS: ORIGINS, TOO_BIG: TOO_BIG, cartOrigin: cartOrigin, saveKey: saveKey, legacySaveKey: legacySaveKey,
+    stampKey: stampKey, readSlots: readSlots, writeSlots: writeSlots, resolveMarketUpsert: resolveMarketUpsert, matchCart: matchCart,
+    clean: clean, isBlank: isBlank, same: same, build: build, read: read, plan: plan, joinAnd: joinAnd,
     fileName: fileName, stamp: stamp };
+  if (typeof module === 'object' && module && module.exports) module.exports = EP.Saves;
 })();

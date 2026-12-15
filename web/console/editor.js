@@ -78,10 +78,18 @@
     ['ceil', 'ceil(x: f32) -> f32', 'round up'],
     ['abs', 'abs(x: f32) -> f32', 'absolute value'],
     ['round', 'round(x: f32) -> f32', 'round to the nearest whole number'],
+    ['pow', 'pow(x: f32, y: f32) -> f32', 'x to the power y'],
+    ['fmod', 'fmod(x: f32, y: f32) -> f32', 'remainder of x / y'],
+    ['min_f32', 'min_f32(a: f32, b: f32) -> f32', 'the smaller of two f32 numbers'],
+    ['max_f32', 'max_f32(a: f32, b: f32) -> f32', 'the larger of two f32 numbers'],
+    ['clamp_f32', 'clamp_f32(x: f32, lo: f32, hi: f32) -> f32', 'x limited to lo..hi'],
+    ['lerp_f32', 'lerp_f32(a: f32, b: f32, t: f32) -> f32', 'linear interpolation from a to b'],
     ['sqrt_f64', 'sqrt_f64(x: f64) -> f64', 'square root'],
     ['sin_f64', 'sin_f64(x: f64) -> f64', 'sine (radians)'],
     ['cos_f64', 'cos_f64(x: f64) -> f64', 'cosine (radians)'],
     ['tan_f64', 'tan_f64(x: f64) -> f64', 'tangent (radians)'],
+    ['asin_f64', 'asin_f64(x: f64) -> f64', 'arc sine'],
+    ['acos_f64', 'acos_f64(x: f64) -> f64', 'arc cosine'],
     ['atan_f64', 'atan_f64(x: f64) -> f64', 'arc tangent'],
     ['atan2_f64', 'atan2_f64(y: f64, x: f64) -> f64', 'angle of the point (x, y)'],
     ['exp_f64', 'exp_f64(x: f64) -> f64', 'e to the power x'],
@@ -95,13 +103,16 @@
     ['abs_f64', 'abs_f64(x: f64) -> f64', 'absolute value'],
     ['pow_f64', 'pow_f64(x: f64, y: f64) -> f64', 'x to the power y'],
     ['fmod_f64', 'fmod_f64(x: f64, y: f64) -> f64', 'remainder of x / y'],
+    ['hypot_f64', 'hypot_f64(x: f64, y: f64) -> f64', 'Euclidean distance sqrt(x*x + y*y)'],
     ['min_f64', 'min_f64(a: f64, b: f64) -> f64', 'the smaller of two numbers'],
     ['max_f64', 'max_f64(a: f64, b: f64) -> f64', 'the larger of two numbers'],
     ['clamp_f64', 'clamp_f64(x: f64, lo: f64, hi: f64) -> f64', 'x limited to lo..hi'],
+    ['lerp_f64', 'lerp_f64(a: f64, b: f64, t: f64) -> f64', 'linear interpolation from a to b'],
     ['abs_i64', 'abs_i64(x: i64) -> i64', 'absolute value'],
     ['min_i64', 'min_i64(a: i64, b: i64) -> i64', 'the smaller of two integers'],
     ['max_i64', 'max_i64(a: i64, b: i64) -> i64', 'the larger of two integers'],
-    ['clamp_i64', 'clamp_i64(x: i64, lo: i64, hi: i64) -> i64', 'x limited to lo..hi']
+    ['clamp_i64', 'clamp_i64(x: i64, lo: i64, hi: i64) -> i64', 'x limited to lo..hi'],
+    ['sign_i64', 'sign_i64(x: i64) -> i64', 'sign of an integer (-1, 0, or 1)']
   ];
 
   const NATIVE_BY_NAME = {};

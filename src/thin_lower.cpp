@@ -5319,17 +5319,19 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         if (fe->array_elem_ty) {
             // ---- array-handle for-each ----
             const Type* elem_ty = fe->array_elem_ty;
-            const char* get_name =
+            const bool generic_iter = !fe->len_native.empty();  // Map/Host descriptor natives
+            const char* get_name = generic_iter ? fe->get_native.c_str() :
                 (elem_ty->prim == Prim::U8)  ? "array_get_u8"  :
                 (elem_ty->prim == Prim::F32) ? "array_get_f32" :
                 /* I64 default */              "array_get_i64";
+            const char* len_name_n = generic_iter ? fe->len_native.c_str() : "array_length";
             // Look up the native fn ptrs from ctx.natives (the array extension
             // registers array_length + array_get_* together). The emit resolves
             // by name too (resolve_native_ptr), so a null fn_ptr is tolerable;
             // stamping it avoids a name lookup at emit time.
             void* len_fn = nullptr; void* get_fn = nullptr;
             if (ctx.natives) {
-                auto lk = ctx.natives->find("array_length");
+                auto lk = ctx.natives->find(len_name_n);
                 if (lk != ctx.natives->end()) len_fn = lk->second.fn_ptr;
                 auto gk = ctx.natives->find(get_name);
                 if (gk != ctx.natives->end()) get_fn = gk->second.fn_ptr;
@@ -5360,7 +5362,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 in.args.push_back(h);
                 in.arg_frame_offs.push_back(-1);
                 in.arg_types.push_back(&type_i64());
-                in.meta.native_name = "array_length";
+                in.meta.native_name = len_name_n;
                 in.native_fn = len_fn;
                 in.ret_type = &type_i64();
                 in.meta.type = &type_i64(); in.meta.width = 8;

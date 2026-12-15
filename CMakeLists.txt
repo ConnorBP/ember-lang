@@ -754,6 +754,11 @@ add_executable(for_each_array_test examples/for_each_array_test.cpp)
 target_link_libraries(for_each_array_test PRIVATE ember ember_frontend ember_ext_array)
 add_test(NAME for_each_array COMMAND for_each_array_test)
 
+# for_each_map_test: iterable() hook, map + host-collection cases.
+add_executable(for_each_map_test examples/for_each_map_test.cpp)
+target_link_libraries(for_each_map_test PRIVATE ember ember_frontend ember_ext_array ember_ext_map)
+add_test(NAME for_each_map COMMAND for_each_map_test)
+
 # ext_sync_test: cross-thread sync primitives (atomics, swap buffer, SPSC/MPSC/MPMC
 # queues) per docs/plan_SYNC_QUEUES.md. Tier-1 single-thread functional coverage
 # (each primitive through the full lex->parse->sema->codegen->JIT->call path) +
@@ -1270,6 +1275,28 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+# Namespace-qualified global layout: same-named globals in namespace A / B / top level
+# (different types + sizes) each get their own slot under the IR backend too.
+foreach(spec dce licm cse,gvn)
+    string(REPLACE "," "_" spec_id "${spec}")
+    ember_passes_case(ns_globals_distinct_${spec_id} valid_ns_globals_same_name_distinct_types.ember 213 "${spec}")
+    ember_passes_case(ns_globals_shadow_${spec_id} valid_ns_globals_shadow_toplevel.ember 77 "${spec}")
+    ember_passes_case(ns_globals_k6_${spec_id} valid_ns_globals_k6_size_mismatch.ember 106 "${spec}")
+    ember_passes_case(ns_globals_lambda_${spec_id} valid_ns_globals_lambda_bare.ember 62 "${spec}")
+    ember_passes_case(ns_globals_const_slices_${spec_id} valid_ns_globals_const_and_slices.ember 147 "${spec}")
+endforeach()
+# Qualified globals survive the .em (v5 IR) round trip: emit-em, then run --load-em.
+foreach(t "valid_ns_globals_same_name_distinct_types;213" "valid_ns_globals_shadow_toplevel;77"
+          "valid_ns_globals_k6_size_mismatch;106" "valid_ns_globals_const_and_slices;147")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    add_test(NAME ns_globals_em_${t_name}
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ns_globals_${t_name}.em -DEXPECT=${t_exp}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
+    set_tests_properties(ns_globals_em_${t_name} PROPERTIES TIMEOUT 60)
+endforeach()
 ember_passes_case(x86ir_tail_gc valid_fix_x86ir_tail_gc.ember 3 "tailcall --gc-env")
 ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_bounds.ember 70 licm
     "bounds check")
@@ -1616,6 +1643,12 @@ set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
 add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
+
+# slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
+# inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
+add_executable(slice_escape_stage2_test tests/slice_escape_stage2_test.cpp)
+target_link_libraries(slice_escape_stage2_test PRIVATE ember ember_frontend)
+add_test(NAME slice_escape_stage2 COMMAND slice_escape_stage2_test)
 
 add_executable(fix_lower_failclosed_test tests/fix_lower_failclosed_test.cpp)
 target_link_libraries(fix_lower_failclosed_test PRIVATE ember ember_frontend ember_ed25519)
@@ -2510,6 +2543,7 @@ enable_testing()
 if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
     add_library(ember_console_core STATIC
         console/core/console_catalog.cpp
+        console/core/console_leaderboard.cpp
         console/core/console_market.cpp
         console/core/console_device.cpp
         console/core/console_runtime.cpp)
@@ -2589,6 +2623,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+
+            add_executable(linux_save_format_test console/tests/linux_save_format_test.cpp)
+            add_test(NAME linux_save_format COMMAND linux_save_format_test)
+            set_tests_properties(linux_save_format PROPERTIES TIMEOUT 30)
         endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
@@ -2601,7 +2639,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")
@@ -2634,3 +2672,22 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
         endif()
     endif()
 endif() # EMBER_WASM_INTERP OR APPLE (Ember Pocket console)
+
+if(NOT EMBER_WASM_INTERP)
+    # ext_addons_test: Tier 0 standard-addons expansion (string replace/trim/
+    # starts_with/ends_with/case/repeat/pad/format_i64/format_f64 + broader math).
+    add_executable(ext_addons_test examples/ext_addons_test.cpp)
+    target_link_libraries(ext_addons_test PRIVATE ember ember_frontend ember_ext_string ember_ext_math)
+    if(WIN32)
+        target_link_libraries(ext_addons_test PRIVATE kernel32)
+    endif()
+    add_test(NAME ext_addons COMMAND ext_addons_test)
+
+    # Bare-name `link "foo";` module search path (--module-path). POSIX (popen).
+    if(NOT WIN32)
+        add_executable(module_search_path_test tests/module_search_path_test.cpp)
+        add_dependencies(module_search_path_test ember_cli)
+        add_test(NAME module_search_path COMMAND module_search_path_test $<TARGET_FILE:ember_cli>)
+        set_tests_properties(module_search_path PROPERTIES TIMEOUT 120)
+    endif()
+endif()

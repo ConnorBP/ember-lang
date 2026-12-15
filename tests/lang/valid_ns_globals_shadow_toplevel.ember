@@ -1,0 +1,32 @@
+// expect: 77
+// Bare lookup inside `namespace A`: A::v wins over a top-level `v`; a name with
+// no A:: version (`only_top`) falls back to the top-level global. A local named
+// like a global still shadows it; qualified access always picks one exactly.
+global v: i64 = 1;
+global only_top: i64 = 40;
+
+namespace A {
+    global v: i64 = 2;
+    fn read_bare() -> i64 { return v; }              // A::v
+    fn read_top_fallback() -> i64 { return only_top; } // falls back to top-level
+    fn write_bare(n: i64) { v = n; }                 // writes A::v
+    fn local_shadow() -> i64 { let v: i64 = 9; return v; }
+}
+namespace B {
+    global v: i64 = 3;
+    fn read_bare() -> i64 { return v; }              // B::v
+}
+
+fn main() -> i64 {
+    if (v != 1) { return 1; }
+    if (A::read_bare() != 2) { return 2; }
+    if (B::read_bare() != 3) { return 3; }
+    if (A::read_top_fallback() != 40) { return 4; }
+    A::write_bare(20);
+    if (A::v != 20 || v != 1 || B::v != 3) { return 5; }
+    if (A::local_shadow() != 9 || A::v != 20) { return 6; }
+    v = 6;
+    B::v = 8;
+    if (v != 6 || A::v != 20 || B::v != 8 || B::read_bare() != 8) { return 8; }
+    return v + A::v + B::v + 43;                     // 6 + 20 + 8 + 43
+}

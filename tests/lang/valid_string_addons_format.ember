@@ -1,0 +1,14 @@
+// valid_string_addons_format — string_format_i64 / string_format_f64.
+// expect: 1
+fn main() -> i64 {
+    if (string_format_i64(255, 16, 0, false) != string_from_slice("ff")) { return 0; }
+    if (string_format_i64(255, 16, 4, true) != string_from_slice("00ff")) { return 0; }
+    if (string_format_i64(5, 2, 8, true) != string_from_slice("00000101")) { return 0; }
+    if (string_format_i64(-42, 10, 6, true) != string_from_slice("-00042")) { return 0; }
+    if (string_format_i64(42, 10, 5, false) != string_from_slice("   42")) { return 0; }
+    if (string_format_f64(3.14159, 2) != string_from_slice("3.14")) { return 0; }
+    if (string_format_f64(1.0, 0) != string_from_slice("1")) { return 0; }
+    if (string_format_f64(-1.5, 3) != string_from_slice("-1.500")) { return 0; }
+    if (string_format_f64(1.0, 50) != string_from_slice("1.000000000000")) { return 0; }
+    return 1;
+}

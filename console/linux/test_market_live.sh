@@ -99,7 +99,13 @@ s.serve_forever()
         --market-url "http://127.0.0.1:$PORT" --ticks 20 --input "1:128,3:0,6:64,8:0" \
         --dump-ppm "$WORK/mkt.ppm" > "$WORK/run1.log"
     grep -q "MARKET INSTALL slug=demo-cart vc=100" "$WORK/run1.log"
-    grep -q "4242" "$SAVES_DIR/demo_cart.sav"
+    python3 - "$SCRIPTS_DIR/demo-cart.epsav" <<'PY'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert len(data) == 276 and data[:4] == b"EPSV"
+assert (zlib.crc32(data[:16] + data[20:]) & 0xFFFFFFFF) == struct.unpack("<I", data[16:20])[0]
+assert struct.unpack("<64i", data[20:])[0] == 4242
+PY
     echo "test_market_live (python fallback): PASS"
     exit 0
 fi
@@ -250,9 +256,15 @@ echo "== [2/6] One-press START Install & Instant Launch + save slot write"
     --ticks 20 --input "1:128,3:0,6:64,8:0" > "$WORK/step2.log"
 grep -q "MARKET INSTALL slug=demo-cart vc=100" "$WORK/step2.log"
 grep -q "LAUNCH .*target=demo_cart" "$WORK/step2.log"
-[ -f "$SCRIPTS_DIR/demo-cart.ember" ] && [ -f "$SCRIPTS_DIR/demo-cart.bmp" ]
-grep -q "4242" "$SAVES_DIR/demo_cart.sav"
-echo "  PASS: Installed demo-cart v1, launched, and wrote save slot 0=4242"
+[ -f "$SCRIPTS_DIR/demo-cart.ember" ] && [ -f "$SCRIPTS_DIR/demo-cart.bmp" ] && [ -f "$SCRIPTS_DIR/demo-cart.epsav" ]
+python3 - "$SCRIPTS_DIR/demo-cart.epsav" <<'PY'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert len(data) == 276 and data[:4] == b"EPSV"
+assert (zlib.crc32(data[:16] + data[20:]) & 0xFFFFFFFF) == struct.unpack("<I", data[16:20])[0]
+assert struct.unpack("<64i", data[20:])[0] == 4242
+PY
+echo "  PASS: Installed demo-cart v1, launched, and wrote sibling .epsav slot 0=4242"
 
 echo "== [3/6] Publish v2 update & verify save slot preserved across update"
 publish_cart v2
@@ -261,8 +273,15 @@ publish_cart v2
     --ticks 20 --input "1:128,3:0,6:64,8:0" > "$WORK/step3.log"
 grep -q "MARKET INSTALL slug=demo-cart vc=200" "$WORK/step3.log"
 grep -q "DEMO V2" "$SCRIPTS_DIR/demo-cart.ember"
-grep -q "4242, 4243" "$SAVES_DIR/demo_cart.sav"
-echo "  PASS: Upgraded to demo-cart v2 while preserving save slot 0=4242 -> slot 1=4243"
+python3 - "$SCRIPTS_DIR/demo-cart.epsav" <<'PY'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert len(data) == 276 and data[:4] == b"EPSV"
+assert (zlib.crc32(data[:16] + data[20:]) & 0xFFFFFFFF) == struct.unpack("<I", data[16:20])[0]
+slots = struct.unpack("<64i", data[20:])
+assert slots[0] == 4242 and slots[1] == 4243, f"expected [4242, 4243], got {slots[:4]}"
+PY
+echo "  PASS: Upgraded to demo-cart v2 while preserving sibling .epsav slot 0=4242 -> slot 1=4243"
 
 echo "== [4/6] Tampered hash on server rejected without modifying installed cart"
 publish_cart v3

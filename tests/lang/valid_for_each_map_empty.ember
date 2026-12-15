@@ -1,0 +1,8 @@
+// valid_for_each_map_empty — empty map: the body never runs.
+// expect: 0
+fn main() -> i64 {
+    let m: i64 = map_new();
+    let mut n: i64 = 0;
+    for (k in m) { n = n + 1; }
+    return n;
+}

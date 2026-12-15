@@ -1,0 +1,51 @@
+// expect: 213
+// Same-named globals in namespace A, namespace B and at top level, each with a
+// DIFFERENT type/size (scalar i64 / struct / fixed array / i32 / i8 array), are
+// keyed by qualified name: each gets its own non-overlapping slot, with its
+// own initializer. Writes to one never disturb another (the guard globals
+// before/after catch any out-of-slot write).
+struct S32 { a: i64; b: i64; c: i64; d: i64; }
+
+global lo_guard: i64 = 1000;
+
+namespace A {
+    global x: i64 = 10;
+    global arr: i32[4] = [1, 2, 3, 4];
+    fn get() -> i64 { return x; }                 // bare x -> A::x
+    fn bump() { x = x + 5; arr[3] = arr[3] + 1; }
+}
+namespace B {
+    global x: S32 = S32 { a: 20, b: 21, c: 22, d: 23 };
+    global arr: i64[2] = [5, 6];
+    fn sum() -> i64 { return x.a + x.d; }         // bare x -> B::x (struct)
+    fn scribble() { x.a = 200; x.d = 230; arr[1] = 60; }
+}
+global x: i32 = 7;                                  // top level
+global arr: i8[3] = [1, 2, 3];
+global hi_guard: i64 = 2000;
+
+fn main() -> i64 {
+    // initial values, each through its own key
+    if (A::x != 10) { return 1; }
+    if (B::x.b != 21) { return 2; }
+    if (x != 7) { return 3; }
+    if (A::arr[2] != 3 || B::arr[0] != 5 || arr[1] != 2) { return 4; }
+    // independent writes: top-level, A, B
+    x = 100;
+    A::bump();
+    B::scribble();
+    if (lo_guard != 1000 || hi_guard != 2000) { return 5; }
+    if (x != 100) { return 6; }
+    if (A::get() != 15) { return 7; }
+    if (A::arr[3] != 5 || A::arr[0] != 1) { return 8; }
+    if (B::sum() != 430 || B::x.b != 21 || B::x.c != 22) { return 9; }
+    if (B::arr[0] != 5 || B::arr[1] != 60) { return 10; }
+    if (arr[0] != 1 || arr[1] != 2 || arr[2] != 3) { return 11; }
+    // explicit qualified stores
+    A::x = 3;
+    B::x.b = 7;
+    arr[2] = 9;
+    if (A::get() != 3 || B::x.b != 7 || arr[2] != 9 || x != 100) { return 12; }
+    // final checksum: 3 + 7 + 100 + 15(A::arr sum=1+2+3+5=11) ... fixed value below
+    return A::x + B::x.b + (x as i64) + ((A::arr[0] + A::arr[1] + A::arr[2] + A::arr[3]) as i64) + 92;
+}

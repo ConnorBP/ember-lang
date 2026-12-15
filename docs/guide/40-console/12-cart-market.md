@@ -1,0 +1,156 @@
+# Cart Market & Signing Guide
+
+The Ember Pocket **Cart Market** lets players browse, install, and update carts straight from the Bootloader (`MKT` tab) without leaving the handheld. Every downloaded cart is verified in C++/WASM before it touches storage: SHA-256 content hashes, 24x24 BMP icon checks, anti-rollback version checks, dry-run compilation, and Ed25519 signatures for official carts and bootloader updates.
+
+## 1. Browsing & Installing in the Bootloader (`MKT` tab)
+
+When the console runs on a host with a Market endpoint (default `/api/v1`, or `?market=https://...` / `http://localhost:...`), the Bootloader displays a **CART MARKET** storefront tile as the very first selectable icon (`slot 0`) in the `LIB` grid (hidden when offline/embedded).
+
+| Input | Action |
+|---|---|
+| `A` on **CART MARKET** tile (or `SELECT`) | Enter the `MKT` Cart Market browser |
+| `B` (or `SELECT`) in `MKT` | Return to the `LIB` game grid |
+| `LEFT` / `RIGHT` in `MKT` | Cycle the header filter pill: `ALL`, `OFFICIAL`, `UPDATES`, `INSTALLED` |
+| `UP` / `DOWN` in `MKT` | Move cursor through the filtered list |
+| `A` in `MKT` | Install or update the selected cart, launch if current, or retry/sync when offline |
+| `START` in `MKT` | Install/update and immediately launch the cart |
+
+### Badges & Status Indicators
+
+- **Action pill (top right of each card):**
+  - `[GET]` — not installed yet.
+  - `[PLAY]` — installed and up to date (`A` or `START` launches it).
+  - `[UPD]` — a newer `version_code` is available; row 3 shows `v1.0.0 -> v1.1.0`.
+  - `[BOOT]` — signed official bootloader update ready to install (`[OK]` when current).
+  - `[INST]` — download, hash verification, and dry-run compile in progress.
+  - `[RT!]` — cart requires a newer Ember Pocket runtime (`min_runtime_version > runtime_version()`).
+- **Trust badge (row 2):**
+  - `[VERIFIED]` (with star) — Ed25519 signature verified against a trusted official public key.
+  - `[SYSTEM]` — signed official bootloader release (`kind: "bootloader"`).
+  - `[COMM]` — community cart (hash-verified and dry-run compiled, unsigned).
+
+Installed market carts are saved under their slug, appear immediately in `LIB`, and keep their 64 save slots across updates.
+
+### Linked Pre-Loaded Official Carts
+
+All 14 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `[VERIFIED]` / `[PLAY]`; if the Market ships a signed official release with `version_code > 100`, the Bootloader shows `[UPD]` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
+
+## 2. Cart Headers, Versioning & `runtime_version()`
+
+Put `@cart.*` comment headers at the top of `cart.ember` (read by the catalog and the Web IDE exporter):
+
+```ember
+// @cart.title: Ember Spark
+// @cart.author: Community
+// @cart.tag: ARCADE
+// @cart.version: 1.1.0
+// @cart.version_code: 110
+// @cart.min_runtime_version: 10000
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(1);
+    color(12);
+    runtime_draw_version(4, 4);
+    if (runtime_version() >= 10200) {
+        color(14);
+        cursor(4, 14);
+        text("RUNTIME READY");
+    }
+}
+```
+
+- `version`: semantic version `MAJOR.MINOR.PATCH` (each component `0..99`).
+- `version_code`: strictly increasing positive integer (conventionally `MAJOR * 100 + MINOR * 10 + PATCH` for `<= 9.9.9`, e.g. `1.1.0 -> 110`). The Market rejects downgrades or duplicate `version_code` values (`HTTP 409`) and the client blocks older versions during verification.
+- `min_runtime_version`: minimum console runtime code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `1.2.0` is `10200`).
+- **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Bootloader `MKT` tab, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the footer flashes `NEW RT!` and the banner prompts the player to update the runtime.
+- **Sandbox isolation:** All `market_*` natives only operate in Bootloader mode. Inside a normal game cart, `market_available()`, `market_count()`, `market_refresh()`, and `market_install()` return `0` and cannot trigger network or storage actions.
+
+## 3. Ed25519 Official Signing (`tools/market/sign_cart.cjs`)
+
+Official carts (`official: true`) and all bootloader releases carry an Ed25519 signature over the canonical UTF-8 payload:
+
+```text
+ember-market-sig-v1
+kind:<game|bootloader>
+slug:<slug>
+version:<MAJOR.MINOR.PATCH>
+version_code:<int>
+min_runtime_version:<int>
+sha256:<64-char-hex-of-cart.ember>
+icon_sha256:<64-char-hex-of-icon.bmp-or-none>
+```
+
+Use `tools/market/sign_cart.cjs` (Node built-in crypto, zero external packages) to manage keys and sign releases:
+
+```bash
+# Generate a new Ed25519 keypair (keep the 32-byte seed private!)
+node tools/market/sign_cart.cjs --keygen
+
+# Sign a cart's meta.json against its exact cart.ember and optional 24x24 BMP icon
+node tools/market/sign_cart.cjs --sign \
+  --meta market/carts/ember_spark/meta.json \
+  --cart market/carts/ember_spark/cart.ember \
+  --icon market/carts/ember_spark/icon.bmp \
+  --seed @/path/to/official_seed.hex
+
+# Verify a signed meta.json offline
+node tools/market/sign_cart.cjs --verify \
+  --meta market/carts/ember_spark/meta.json \
+  --cart market/carts/ember_spark/cart.ember \
+  --icon market/carts/ember_spark/icon.bmp
+```
+
+Icons must be uncompressed 24x24 24-bit (or 32-bit/8-bit) BMP files; magenta (`#FF00FF`) is color-key transparent. Every icon download is verified against `icon_sha256` before decoding.
+
+## 4. Signed Bootloader Self-Updates & Watchdog Fallback
+
+The Bootloader itself (`console/carts/launcher.ember`) can be updated over the Cart Market:
+
+1. Bootloader releases must use `kind: "bootloader"`, `slug: "launcher"`, a strictly higher `version_code`, and a valid Ed25519 signature from a compiled-in official public key. Unsigned or third-party bootloader entries are rejected at both the server (`HTTP 403`) and inside C++/WASM.
+2. Before saving the override (`ember-pocket:v1:bootloader:override`), the console hashes the download and dry-run compiles it.
+3. **Watchdog fallback:** Before cold-loading a bootloader override, `EP.CartMarket` sets a watchdog flag (`ember-pocket:v1:bootloader:booting = "1"`). Once the new bootloader boots cleanly, the flag is cleared. If the override crashes, traps, or hangs before completing boot, the next load detects the armed watchdog, quarantines the override, logs a warning, and transparently falls back to the built-in launcher cart.
+
+## 5. Publishing from the Web IDE
+
+Use the **Publish to Market** dialog in the Web IDE toolbar:
+
+1. Sign in (when publishing to a live Market backend) and fill in **Slug**, **Title**, **Author**, **Tag** (`ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `TACTICS`, `DEMO`), **Version**, and **Summary** (plus optional **Changelog** and 24x24 BMP icon).
+2. The IDE bundles multi-file projects into one `.ember` file, computes the SHA-256 hash locally, and validates metadata before submitting.
+3. Publish directly via `POST /api/v1/carts`, or export a static catalog entry (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`) for a pull request and rebuild the index:
+
+```bash
+node tools/market/build_index.cjs --carts-dir market/carts --out _site/api/v1
+```
+
+## 6. Self-Hosting & Cloudflare Pages Functions
+
+### Static Catalog Builder
+
+`tools/market/build_index.cjs` scans `market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`, validates every hash, BMP, and signature, and emits static `/api/v1/` files (`index.json`, `carts.json`, `carts/<slug>.json`, `carts/<slug>/cart.ember`, `carts/<slug>/icon.bmp`). `tools/stage_console_site.sh` runs this automatically when staging the site.
+
+### Local / Self-Hosted Node Server
+
+`tools/market/server.cjs` is a zero-dependency Node HTTP server implementing the full read/write v1 API (`GET /api/v1/index.json`, `GET /api/v1/carts/<slug>/cart.ember`, `POST /api/v1/carts`) with body caps (1.5 MiB), path-traversal guards, anti-rollback, publish-token / author-key anti-hijack, CORS, and per-IP rate limiting:
+
+```bash
+node tools/market/server.cjs \
+  --host 127.0.0.1 --port 8787 \
+  --carts-dir market/carts \
+  --static-web web/console
+```
+
+Point any Ember Pocket instance at a local or custom server via `?market=http://127.0.0.1:8787/api/v1` (or any `https://` endpoint).
+
+### Cloudflare Pages Functions
+
+`functions/api/v1/[[route]].js` deploys directly on Cloudflare Pages:
+
+- **Static read-only mode (default):** merges and serves the staged `/api/v1/` static assets from `env.ASSETS` with zero extra bindings.
+- **Dynamic publish mode:** bind a KV namespace named `EMBER_MARKET_KV` to enable `POST /api/v1/carts` uploads, per-slug publish-token checks, and per-IP rate limiting (10 publishes / 60s), merged live on top of static assets.
+- **Additional official keys:** optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.

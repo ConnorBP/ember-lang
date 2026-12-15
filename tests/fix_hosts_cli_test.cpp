@@ -263,7 +263,9 @@ static void unit_generated_bodies() {
     check(!host_signature_ok(af, HostThunk::Void), "R8: an annotated coroutine body is refused");
 }
 
-// R1/R13: namespaced globals that share a bare name.
+// R1/R13 (lifted): globals are keyed by their QUALIFIED name (`Ns::x`, bare `x`
+// at top level), so same-named globals in different namespaces get distinct,
+// non-overlapping slots; only a true duplicate qualified key fails the layout.
 static void unit_ns_globals() {
     const Type i64 = prim(Prim::I64);
     {
@@ -271,26 +273,89 @@ static void unit_ns_globals() {
         p.globals.push_back(global("x", arr(i64, 1000)));
         GlobalDecl g = global("x", arr(i64, 1)); g.ns = "Ns";
         p.globals.push_back(std::move(g));
-        StructLayoutTable st; HostGlobalsLayout L; std::string err;
-        check(!compute_host_globals_layout(p, st, L, &err) &&
-              err.find("more than once") != std::string::npos,
-              "R1: a bare name shared by x and Ns::x fails the layout (was: aliased, out-of-block)");
+        StructLayoutTable st; HostGlobalsLayout L; GlobalsBlock gb; std::string err;
+        const bool ok = compute_host_globals_layout(p, st, L, &err) &&
+                        register_host_globals(p, L, gb, &err);
+        check(ok && gb.offsets.at("x") == 0 && gb.sizes.at("x") == 8000 &&
+              gb.offsets.at("Ns::x") == 8000 && gb.sizes.at("Ns::x") == 8 &&
+              L.total_size == 8008 && gb.index.at("x") == 0 && gb.index.at("Ns::x") == 1,
+              "R1: x and Ns::x get distinct, non-overlapping slots (was: aliased, out-of-block)");
     }
     {
-        Program p;  // distinct bare names: bare + qualified keys, same slot
+        Program p;  // a bare `v` is not an alias of Ns::v any more
         p.globals.push_back(global("a", i64));
         GlobalDecl g = global("v", arr(i64, 4)); g.ns = "Ns";
         p.globals.push_back(std::move(g));
         StructLayoutTable st; HostGlobalsLayout L; GlobalsBlock gb; std::string err;
         const bool ok = compute_host_globals_layout(p, st, L, &err) &&
                         register_host_globals(p, L, gb, &err);
-        check(ok && gb.offsets.at("v") == 8 && gb.offsets.at("Ns::v") == 8 &&
-              gb.sizes.at("Ns::v") == 32 && gb.index.at("Ns::v") == 1 && gb.offsets.at("a") == 0 &&
-              !gb.offsets.count("Ns::a"),
-              "R13: register_host_globals keys v and Ns::v to the same slot, a only bare");
+        check(ok && gb.offsets.at("Ns::v") == 8 && gb.sizes.at("Ns::v") == 32 &&
+              gb.index.at("Ns::v") == 1 && gb.offsets.at("a") == 0 &&
+              !gb.offsets.count("v") && !gb.offsets.count("Ns::a"),
+              "R13: register_host_globals keys a namespaced global only by its qualified name");
         GlobalsBlock again = gb;
         check(!register_host_globals(p, L, again, &err) && err.find("already registered") != std::string::npos,
               "R13: register_host_globals never overwrites an existing key");
+    }
+    {
+        Program p;  // a true duplicate qualified key still fails closed
+        GlobalDecl g1 = global("x", i64); g1.ns = "Ns";
+        GlobalDecl g2 = global("x", i64); g2.ns = "Ns";
+        p.globals.push_back(std::move(g1)); p.globals.push_back(std::move(g2));
+        StructLayoutTable st; HostGlobalsLayout L; std::string err;
+        check(!compute_host_globals_layout(p, st, L, &err) && err.find("more than once") != std::string::npos,
+              "R1: a duplicate Ns::x fails the layout");
+    }
+    {
+        // Same-named slice globals in A, B, and top-level get distinct headers
+        // AND distinct backing_offsets, and eval_global_initializers bakes each
+        // into its own backing region without aliasing.
+        auto make_slice_lit = [](std::initializer_list<int64_t> vals) {
+            auto al = std::make_unique<ArrayLit>();
+            for (int64_t v : vals) {
+                auto lit = std::make_unique<IntLit>();
+                lit->v = v;
+                al->elements.push_back(std::move(lit));
+            }
+            return al;
+        };
+        Type sl_i64; sl_i64.is_slice = true; sl_i64.elem = std::make_shared<Type>(i64);
+        Type i32 = prim(Prim::I32);
+        Type sl_i32; sl_i32.is_slice = true; sl_i32.elem = std::make_shared<Type>(i32);
+        Program p;
+        GlobalDecl g0 = global("s", sl_i64); g0.init = make_slice_lit({11, 22});
+        GlobalDecl g1 = global("s", sl_i32); g1.ns = "A"; g1.init = make_slice_lit({33, 44, 55});
+        GlobalDecl g2 = global("s", sl_i64); g2.ns = "B"; g2.init = make_slice_lit({66});
+        p.globals.push_back(std::move(g0));
+        p.globals.push_back(std::move(g1));
+        p.globals.push_back(std::move(g2));
+        StructLayoutTable st; HostGlobalsLayout L; GlobalsBlock gb; std::string err;
+        const bool ok = compute_host_globals_layout(p, st, L, &err) &&
+                        register_host_globals(p, L, gb, &err);
+        std::vector<uint8_t> bytes(size_t(L.total_size), 0);
+        GlobalInitCtx gic{bytes, gb.index, gb.types};
+        gic.offsets = &gb.offsets; gic.sizes = &gb.sizes;
+        gic.backing_offsets = &L.backing_offsets; gic.structs = &st;
+        const size_t baked = ok ? eval_global_initializers(p, gic) : 0;
+        auto read_u64 = [&](size_t off) {
+            uint64_t v = 0; std::memcpy(&v, bytes.data() + off, 8); return v;
+        };
+        auto read_i32 = [&](size_t off) {
+            int32_t v = 0; std::memcpy(&v, bytes.data() + off, 4); return v;
+        };
+        const bool headers_ok = ok && baked == 3 &&
+            L.backing_offsets.at("s") != L.backing_offsets.at("A::s") &&
+            L.backing_offsets.at("A::s") != L.backing_offsets.at("B::s") &&
+            read_u64(gb.offsets.at("s") + 8) == 2 &&
+            read_u64(gb.offsets.at("A::s") + 8) == 3 &&
+            read_u64(gb.offsets.at("B::s") + 8) == 1 &&
+            read_u64(L.backing_offsets.at("s")) == 11 &&
+            read_u64(L.backing_offsets.at("s") + 8) == 22 &&
+            read_i32(L.backing_offsets.at("A::s")) == 33 &&
+            read_i32(L.backing_offsets.at("A::s") + 8) == 55 &&
+            read_u64(L.backing_offsets.at("B::s")) == 66;
+        check(headers_ok,
+              "R1: same-named slice globals (s, A::s, B::s) get distinct headers & backings");
     }
 }
 
