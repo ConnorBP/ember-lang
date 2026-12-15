@@ -97,10 +97,18 @@ const TURN_LEFT: i64 = 1;     // sharp left wing
 const TURN_RIGHT: i64 = 2;    // sharp right wing
 const TURN_BOTH: i64 = 3;     // T-junction (left or right)
 
-// ---- pool sizes ----
+// ---- pool sizes & 64-slot depth-sorted draw list ----
 const MAX_OBS: i64 = 12;
 const MAX_PK: i64 = 24;
 const MAX_PT: i64 = 28;
+const MAX_DL: i64 = 64;
+
+const ITEM_PILLAR: i64 = 1;
+const ITEM_OBS: i64 = 2;
+const ITEM_PK: i64 = 3;
+const ITEM_TURN_WALL: i64 = 4;
+const ITEM_OLD_WALL: i64 = 5;
+const ITEM_RUNNER: i64 = 6;
 
 // ---- structs ----
 // lane_mask bitfield: bit0 = left (-1), bit1 = center (0), bit2 = right (+1)
@@ -193,25 +201,35 @@ global g_slow_tps: i64 = 0;
 global g_threat: i64 = 0;      // 0..100 chasing sentinel proximity
 global g_threat_flash: i64 = 0;
 
-// ---- active temple turn junction state ----
+// ---- active temple turn junction & 90-degree yaw sweep state ----
 global g_turn_kind: i64 = 0;   // TURN_NONE / LEFT / RIGHT / BOTH
 global g_turn_z: i64 = 0;      // junction depth * FP
 global g_turn_dir: i64 = 0;    // direction of active banking (-1 left, +1 right)
 global g_turn_bank: i64 = 0;   // banking animation timer (0..18)
 global g_turn_cue: i64 = 0;    // 1 once turn warning beep fired
 global g_next_turn_z: i64 = 0; // scroll distance to next junction
+global g_turn_buf_dir: i64 = 0;  // latched early turn input (-1, 0, +1)
+global g_turn_anim: i64 = 0;     // 16 -> 0 smooth 90-degree camera yaw sweep
+global g_old_turn_kind: i64 = 0; // saved turn kind for off-screen wall whip
+global g_old_wall_z: i64 = 0;    // saved old wall Z * FP during turn sweep
+global g_yaw_pan: i64 = 0;       // ease-out lateral yaw pan in pixels
+global g_sky_yaw: i64 = 0;       // cumulative horizontal backdrop parallax yaw
+global g_perfect_turn: i64 = 0;  // golden speed-lines timer for Apex turns
 
 // ---- camera & juice ----
 global g_vp_x: i64 = 80;
-global g_vp_y: i64 = 54;
-global g_cam_y: i64 = 26;
-global g_bend: i64 = 0;        // subtle corridor curve (-140..+140)
+global g_vp_y: i64 = 52;
+global g_cam_y: i64 = 24;
+global g_vp_x_fp: i64 = 20480;   // 80 * FP
+global g_vp_y_fp: i64 = 13312;   // 52 * FP
+global g_cam_y_fp: i64 = 6144;   // 24 * FP
+global g_bend: i64 = 0;          // subtle corridor curve (-140..+140)
 global g_bend_target: i64 = 0;
 global g_shake: i64 = 0;
 global g_flash_t: i64 = 0;
 global g_flash_col: i64 = 14;
 global g_pop_t: i64 = 0;
-global g_pop_kind: i64 = 0;    // 1=turn, 2=shield, 3=magnet, 4=save, 5=stumble, 6=zone
+global g_pop_kind: i64 = 0;      // 1=turn, 2=shield, 3=magnet, 4=save, 5=stumble, 7=slow, 8=perfect
 global g_pop_val: i64 = 0;
 
 // ---- persistent records ----
@@ -220,13 +238,30 @@ global g_best_score: i64 = 0;
 global g_total_gems: i64 = 0;
 global g_new_best: bool = false;
 
-// ---- spawner cursors ----
+// ---- spawner cursors & music state ----
 global g_next_wave_z: i64 = 0;
 global g_wave_cnt: i64 = 0;
 global g_pt_i: i64 = 0;
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
 global g_music_tier: i64 = -1;
+global g_music_sec: i64 = 0;
+global g_arp_vol: i64 = 10;
+
+// ---- 64-slot depth-sorted draw list (always slice-bound before loops!) ----
+global dl_z: i64[64] = [
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0
+];
+
+global dl_key: i64[64] = [
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0
+];
 
 // ---- entity pools ----
 global obs: Obs[12] = [
@@ -271,22 +306,18 @@ global pt: Part[28] = [
 ];
 // --- end import: constants.ember ---
 // --- begin import: audio.ember ---
-// CINDER RUN - driving percussive temple-chase chiptune (with vary) and crisp SFX.
+// CINDER RUN - driving percussive temple-chase chiptune (with sections & vary) and crisp SFX.
 
-// Short note jingles (Hz), terminated by -1:
-// 0: START run, 5: TURN bonus, 10: RELIC pickup, 15: ZONE up, 20: NEW BEST
-const CR_SEQ: i64[26] = [
+// Short note jingles (Hz), terminated by -1 (ZERO ducking - never interrupts the beat!):
+// 0: START run, 5: NEW BEST
+const CR_SEQ: i64[11] = [
     294, 440, 587, 880, -1,
-    587, 784, 1175, 1318, -1,
-    523, 659, 880, 1318, -1,
-    440, 554, 659, 880, -1,
     587, 740, 880, 1175, 1480, -1
 ];
 
 fn play_jingle(start: i64) {
     g_seq_i = start;
     g_seq_t = 0;
-    music_duck(240);
 }
 
 fn tick_jingle() {
@@ -294,36 +325,36 @@ fn tick_jingle() {
     if (g_seq_t > 0) { g_seq_t -= 1; return; }
     let hz: i64 = CR_SEQ[g_seq_i];
     if (hz < 0) { g_seq_i = -1; return; }
-    voice(1, 8);
-    tone(hz, hz + 12, 55);
+    voice(1, 7);
+    tone(hz, hz + 12, 48);
     g_seq_i += 1;
     g_seq_t = 3;
 }
 
 fn sfx_dodge() {
     voice(4, 5);
-    tone(520, 260, 42);
+    tone(520, 260, 40);
     voice(2, 5);
-    tone(220, 340, 38);
+    tone(220, 340, 36);
 }
 
 fn sfx_jump() {
     voice(1, 7);
-    tone(260, 620, 85);
+    tone(260, 620, 82);
     voice(4, 3);
-    tone(320, 180, 35);
+    tone(320, 180, 34);
 }
 
 fn sfx_slide() {
     voice(4, 7);
-    tone(680, 220, 110);
+    tone(680, 220, 105);
     voice(3, 4);
-    tone(190, 95, 95);
+    tone(190, 95, 90);
 }
 
 fn sfx_land() {
     voice(4, 4);
-    tone(130, 55, 34);
+    tone(130, 55, 32);
 }
 
 // Ascending combo pitch chime for ember-gems.
@@ -331,42 +362,58 @@ fn sfx_gem(combo: i64) {
     let step: i64 = clamp_i64(combo, 0, 12);
     let base: i64 = 740 + step * 58;
     voice(1, 7);
-    tone(base, base + 220, 52);
+    tone(base, base + 220, 50);
 }
 
 fn sfx_turn_warn() {
     voice(0, 6);
-    tone(587, 880, 60);
+    tone(587, 880, 55);
 }
 
-fn sfx_turn_ok() {
-    play_jingle(5);
+fn sfx_turn_lock() {
+    voice(2, 5);
+    tone(440, 659, 32);
+}
+
+// Crisp, punchy, ZERO-ducking turn whoosh + harmonized E5 -> A5 kinetic chime
+// (fits both E phrygian and A phrygian without ever dropping a beat!).
+fn sfx_turn_ok(perfect: bool) {
     voice(4, 6);
-    tone(420, 160, 80);
+    tone(460, 165, 76);
+    voice(1, 7);
+    tone(659, 880, perfect ? 92 : 72);
+    if (perfect) {
+        voice(2, 6);
+        tone(880, 1318, 68);
+    }
 }
 
 fn sfx_relic() {
-    play_jingle(10);
+    voice(1, 8);
+    tone(659, 1318, 95);
+    voice(2, 6);
+    tone(880, 1175, 70);
 }
 
 fn sfx_zone_up() {
-    play_jingle(15);
+    voice(1, 7);
+    tone(440, 880, 110);
+    voice(2, 6);
+    tone(659, 1318, 90);
 }
 
 fn sfx_stumble() {
-    voice(4, 11);
-    tone(190, 55, 190);
-    voice(3, 10);
-    tone(115, 48, 220);
-    music_duck(280);
+    voice(4, 10);
+    tone(190, 55, 160);
+    voice(3, 9);
+    tone(115, 48, 180);
 }
 
 fn sfx_shield_break() {
-    voice(4, 10);
-    tone(880, 190, 140);
-    voice(1, 9);
-    tone(659, 1318, 120);
-    music_duck(260);
+    voice(4, 9);
+    tone(880, 190, 125);
+    voice(1, 8);
+    tone(659, 1318, 105);
 }
 
 fn sfx_crash() {
@@ -399,7 +446,7 @@ vary arp every 8 for 2 mode drift seed 7129
 // @tune title end
 
 // @tune chase begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
-// Driving percussive temple-chase theme (E phrygian, 150 bpm, square lead) with motif/fill/drift vary.
+// Driving percussive temple-chase theme (E phrygian, 150 bpm) with bar-quantized Magma/Vault section.
 fn tune_chase() {
     music(r"""tune chase tps 6 key E mode phrygian lead square 6
 lead   0.0.1.3.4.3.1.0.|1.3.4.7.4...3.1.|4.4.5.7.8.7.5.4.|7.5.4.3.1.0.1.3.|7.7.8.a.8.7.5.4.|5.7.8.7.4...3.1.|3.4.5.4.3.1.0.1.|4.3.1.0.0...----
@@ -410,14 +457,7 @@ chords 01063410
 vary lead every 4 for 2 mode motif seed 7207
 vary drums every 4 for 1 mode fill seed 7219
 vary arp every 8 for 2 mode drift seed 7237
-    """);
-}
-// @tune chase end
-
-// @tune vault begin  gen=1 mood=tense seed=3 rolls=0.0.0.0.0
-// High-speed Magma Bridge & Obsidian Vault pursuit (A phrygian, 180 bpm, saw lead) with intense vary.
-fn tune_vault() {
-    music(r"""tune vault tps 5 key A mode phrygian lead saw 6
+section vault tps 5 key A mode phrygian lead saw 6
 lead   0.1.3.4.7.4.3.1.|0.3.4.7.8.7.4.3.|4.5.7.8.a.8.7.5.|7.8.a.b.a.8.7.4.|a.8.7.5.7.5.4.3.|4.5.7.4.3.1.0.1.|3.4.7.8.7.4.3.1.|4.3.1.0.4...----
 bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.f.o.r.f.o.f.|r.t.f.t.r.f.o.r.|r.o.r.f.r.o.f.t.|r.t.r.f.r.o.f.r.|r.o.r.f.r.t.f.r.|r.f.o.f.r.t.r.--
 arp    2...............|2...............|2...............|2.......3.......|2...............|2...............|2.......3.......|2.......--------
@@ -429,10 +469,10 @@ vary arp every 8 for 2 mode drift seed 7333
 vary bass every 8 for 2 mode fill seed 7349
     """);
 }
-// @tune vault end
+// @tune chase end
 
 fn sync_slow_audio() {
-    let base: i64 = (g_music_tier == 1) ? 6 : ((g_music_tier == 2) ? 5 : 0);
+    let base: i64 = (g_music_tier == 1) ? ((g_music_sec == 1) ? 5 : 6) : 0;
     if (g_mode == M_PLAY && g_slow_t > 0 && base > 0) {
         let want: i64 = (base * 16) / slow_scale_cr(g_slow_t);
         if (want != g_slow_tps) {
@@ -445,27 +485,54 @@ fn sync_slow_audio() {
     }
 }
 
-fn sync_music() {
-    let mut want: i64 = 0;
-    if (g_mode == M_TITLE || g_mode == M_OVER) {
-        want = 0;
-    } else if (g_zone >= Z_MAGMA) {
-        want = 2;
-    } else {
-        want = 1;
+fn sync_music_dyn() {
+    if (g_mode != M_PLAY || g_music_tier != 1) { return; }
+
+    // Bar-quantized switch into high-intensity Magma/Vault section at 650m+!
+    let want_sec: i64 = (g_zone >= Z_MAGMA) ? 1 : 0;
+    if (want_sec != g_music_sec) {
+        g_music_sec = want_sec;
+        if (want_sec == 1) {
+            music_section("vault", 1);
+        } else {
+            music_section("main", 1);
+        }
     }
+
+    // Subtle reactive arp lane swell during high combo (>= 5) or Sentinel danger (> 30).
+    let high_energy: bool = (g_combo >= 5 || g_threat > 30);
+    let want_arp: i64 = high_energy ? 15 : 10;
+    if (want_arp != g_arp_vol) {
+        g_arp_vol = want_arp;
+        if (high_energy) {
+            music_lane(2, 15);
+        } else {
+            music_lane(2, 10);
+        }
+    }
+
+    sync_slow_audio();
+}
+
+fn sync_music() {
+    let want: i64 = (g_mode == M_PLAY) ? 1 : 0;
     if (want == g_music_tier) {
-        sync_slow_audio();
+        sync_music_dyn();
         return;
     }
     g_music_tier = want;
+    g_music_sec = 0;
     g_slow_tps = 0;
+    g_arp_vol = 10;
     if (want == 0) {
         tune_title();
-    } else if (want == 1) {
-        tune_chase();
     } else {
-        tune_vault();
+        tune_chase();
+        music_lane(2, 10);
+        if (g_zone >= Z_MAGMA) {
+            g_music_sec = 1;
+            music_section("vault", 1);
+        }
     }
     sync_slow_audio();
 }
@@ -474,39 +541,49 @@ fn sync_music() {
 // CINDER RUN - procedural corridor waves, ember-gem arcs, temple turns & particles.
 
 fn clear_world() {
+    let o: Obs[] = obs[..];
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        obs[i].kind = OBS_NONE;
-        obs[i].z = 0;
-        obs[i].len = 0;
-        obs[i].mask = 0;
-        obs[i].hit = 0;
+        o[i].kind = OBS_NONE;
+        o[i].z = 0;
+        o[i].len = 0;
+        o[i].mask = 0;
+        o[i].hit = 0;
     }
+    let p: Pickup[] = pk[..];
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-        pk[i].kind = PK_NONE;
-        pk[i].lane = 0;
-        pk[i].wx = 0;
-        pk[i].wy = 0;
-        pk[i].z = 0;
+        p[i].kind = PK_NONE;
+        p[i].lane = 0;
+        p[i].wx = 0;
+        p[i].wy = 0;
+        p[i].z = 0;
     }
+    let pts: Part[] = pt[..];
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
-        pt[i].life = 0;
+        pts[i].life = 0;
     }
     g_turn_kind = TURN_NONE;
     g_turn_z = 0;
     g_turn_cue = 0;
     g_turn_bank = 0;
     g_turn_dir = 0;
+    g_turn_buf_dir = 0;
+    g_turn_anim = 0;
+    g_old_turn_kind = TURN_NONE;
+    g_old_wall_z = 0;
+    g_yaw_pan = 0;
+    g_perfect_turn = 0;
 }
 
 fn spawn_part(sx: i64, sy: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let pts: Part[] = pt[..];
     let i: i64 = g_pt_i;
     g_pt_i = (g_pt_i + 1) % MAX_PT;
-    pt[i].x = sx * FP;
-    pt[i].y = sy * FP;
-    pt[i].vx = vx;
-    pt[i].vy = vy;
-    pt[i].life = life;
-    pt[i].col = col;
+    pts[i].x = sx * FP;
+    pts[i].y = sy * FP;
+    pts[i].vx = vx;
+    pts[i].vy = vy;
+    pts[i].life = life;
+    pts[i].col = col;
 }
 
 fn burst_parts(sx: i64, sy: i64, count: i64, col_a: i64, col_b: i64) {
@@ -519,12 +596,13 @@ fn burst_parts(sx: i64, sy: i64, count: i64, col_a: i64, col_b: i64) {
 }
 
 fn update_parts() {
+    let pts: Part[] = pt[..];
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
-        if (pt[i].life <= 0) { continue; }
-        pt[i].x += pt[i].vx;
-        pt[i].y += pt[i].vy;
-        pt[i].vy += 26;
-        pt[i].life -= 1;
+        if (pts[i].life <= 0) { continue; }
+        pts[i].x += pts[i].vx;
+        pts[i].y += pts[i].vy;
+        pts[i].vy += 26;
+        pts[i].life -= 1;
     }
     // Ambient rising volcanic embers from the lava chasms.
     if (g_t % 4 == 0) {
@@ -535,26 +613,28 @@ fn update_parts() {
 }
 
 fn add_obs(kind: i64, z_world: i64, len: i64, mask: i64) {
+    let o: Obs[] = obs[..];
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        if (obs[i].kind == OBS_NONE) {
-            obs[i].kind = kind;
-            obs[i].z = z_world * FP;
-            obs[i].len = len;
-            obs[i].mask = mask;
-            obs[i].hit = 0;
+        if (o[i].kind == OBS_NONE) {
+            o[i].kind = kind;
+            o[i].z = z_world * FP;
+            o[i].len = len;
+            o[i].mask = mask;
+            o[i].hit = 0;
             return;
         }
     }
 }
 
 fn add_pk(kind: i64, lane: i64, wy_world: i64, z_world: i64) {
+    let p: Pickup[] = pk[..];
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-        if (pk[i].kind == PK_NONE) {
-            pk[i].kind = kind;
-            pk[i].lane = lane;
-            pk[i].wx = lane * LANE_W * FP;
-            pk[i].wy = wy_world * FP;
-            pk[i].z = z_world * FP;
+        if (p[i].kind == PK_NONE) {
+            p[i].kind = kind;
+            p[i].lane = lane;
+            p[i].wx = lane * LANE_W * FP;
+            p[i].wy = wy_world * FP;
+            p[i].z = z_world * FP;
             return;
         }
     }
@@ -569,7 +649,7 @@ fn spawn_jump_arc(lane: i64, z_center: i64) {
     add_pk(PK_GEM, lane, 4,  z_center + 24);
 }
 
-// Spawn a flat 4-gem trail along a lane (great for slide tunnels or dodges).
+// Spawn a flat gem trail along a lane (great for slide tunnels or dodges).
 fn spawn_lane_gems(lane: i64, z_start: i64, count: i64, step: i64) {
     for (let mut k: i64 = 0; k < count; k += 1) {
         add_pk(PK_GEM, lane, 3, z_start + k * step);
@@ -583,7 +663,7 @@ fn spawn_diag_gems(from_lane: i64, to_lane: i64, z_start: i64) {
     add_pk(PK_GEM, to_lane,   3, z_start + 32);
 }
 
-// Spawn a temple wing turn junction ahead and clear any conflicting obstacles beyond it.
+// Spawn a temple wing turn junction ahead.
 fn spawn_turn_junction(z_world: i64) {
     let r: i64 = rnd(3);
     if (r == 0) {
@@ -595,6 +675,7 @@ fn spawn_turn_junction(z_world: i64) {
     }
     g_turn_z = z_world * FP;
     g_turn_cue = 0;
+    g_turn_buf_dir = 0;
     // Lead-in center gem line guiding into the junction.
     spawn_lane_gems(0, z_world - 56, 3, 14);
 }
@@ -606,27 +687,22 @@ fn pick_relic() -> i64 {
     return PK_MAGNET;
 }
 
-// Spawn a fair, readable obstacle wave at z_world (usually ~225).
+// Spawn a fair, readable obstacle wave emerging cleanly out of Z_FAR.
 fn spawn_wave(z_world: i64) {
     g_wave_cnt += 1;
     let roll: i64 = rnd(100);
-
-    // Every ~7th wave consider placing a Shield or Magnet relic in a clear lane.
     let drop_relic: bool = (g_wave_cnt % 7 == 0) && (g_mode == M_PLAY);
 
     if (roll < 20) {
-        // Full-width crumbling lava trench (jump over) + glowing gem jump arc!
         let gap_len: i64 = 24 + g_zone * 2;
         add_obs(OBS_GAP, z_world, gap_len, 7);
         let gem_lane: i64 = rnd(3) - 1;
         spawn_jump_arc(gem_lane, z_world + gap_len / 2);
     } else if (roll < 38) {
-        // Full-width low flame lintel beam (slide under!) + low gem trail.
         add_obs(OBS_HIGH, z_world, 12, 7);
         let gem_lane: i64 = rnd(3) - 1;
         spawn_lane_gems(gem_lane, z_world - 18, 4, 12);
     } else if (roll < 56) {
-        // Low trip-fire bar / fallen stone across all 3 lanes (jump) or 2 lanes.
         let full: bool = (rnd(2) == 0);
         if (full) {
             add_obs(OBS_LOW, z_world, 10, 7);
@@ -642,14 +718,11 @@ fn spawn_wave(z_world: i64) {
             }
         }
     } else if (roll < 82) {
-        // Solid obsidian obelisk(s): always leave at least 1 open lane!
         let open_lane: i64 = rnd(3) - 1;
         let mut mask: i64 = 0;
         if (g_zone >= Z_CRYPT || rnd(3) != 0) {
-            // 2 pillars blocking two lanes
             mask = 7 - (1 << (open_lane + 1));
         } else {
-            // Single center or side pillar
             let blk: i64 = (open_lane == 0) ? 1 : 0;
             mask = 1 << (blk + 1);
         }
@@ -663,7 +736,6 @@ fn spawn_wave(z_world: i64) {
             spawn_diag_gems(from_l, open_lane, z_world - 34);
         }
     } else {
-        // Ember root snag (stumble hazard) paired with an obelisk in another lane!
         let snag_lane: i64 = rnd(3) - 1;
         let safe_lane: i64 = (snag_lane == 0) ? (rnd(2) == 0 ? -1 : 1) : 0;
         let pil_lane: i64 = -(snag_lane + safe_lane);
@@ -681,84 +753,114 @@ fn update_world() {
     let dz: i64 = (g_speed * slow_scale_cr(g_slow_t)) / 16;
     g_scroll += dz;
 
-    // Advance obstacles and cull behind camera.
+    // Advance obstacles and cull behind near camera plane (-30 * FP).
+    let o: Obs[] = obs[..];
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        if (obs[i].kind == OBS_NONE) { continue; }
-        obs[i].z -= dz;
-        if (obs[i].z < -(obs[i].len + 28) * FP) {
-            obs[i].kind = OBS_NONE;
+        if (o[i].kind == OBS_NONE) { continue; }
+        o[i].z -= dz;
+        if (o[i].z < -(o[i].len + 34) * FP) {
+            o[i].kind = OBS_NONE;
         }
     }
 
-    // Advance pickups and cull behind camera.
+    // Advance pickups and cull behind near camera plane.
+    let p: Pickup[] = pk[..];
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-        if (pk[i].kind == PK_NONE) { continue; }
-        pk[i].z -= dz;
-        // Magnet pulls ember-gems toward the runner!
-        if (g_magnet_t > 0 && pk[i].kind == PK_GEM && pk[i].z < 110 * FP && pk[i].z > -8 * FP) {
-            pk[i].wx += (g_px - pk[i].wx) / 4;
-            pk[i].wy += ((g_py + 4 * FP) - pk[i].wy) / 4;
+        if (p[i].kind == PK_NONE) { continue; }
+        p[i].z -= dz;
+        if (g_magnet_t > 0 && p[i].kind == PK_GEM && p[i].z < 110 * FP && p[i].z > -12 * FP) {
+            p[i].wx += (g_px - p[i].wx) / 4;
+            p[i].wy += ((g_py + 4 * FP) - p[i].wy) / 4;
         }
-        if (pk[i].z < -18 * FP) {
-            pk[i].kind = PK_NONE;
+        if (p[i].z < -30 * FP) {
+            p[i].kind = PK_NONE;
         }
     }
 
     // Advance active turn junction.
     if (g_turn_kind != TURN_NONE) {
         g_turn_z -= dz;
-        // Fire audio cue as turn enters mid-distance!
         if (g_turn_cue == 0 && g_turn_z < 145 * FP) {
             g_turn_cue = 1;
             if (g_mode == M_PLAY) { sfx_turn_warn(); }
         }
     }
 
-    // Smooth corridor bend sway (adds exhilarating 3D sweeping curves between turns).
-    if (g_t % 110 == 0 && g_turn_kind == TURN_NONE) {
+    // Advance smooth 16-frame 90-degree corner yaw sweep!
+    if (g_turn_anim > 0) {
+        g_turn_anim -= 1;
+        let rem: i64 = g_turn_anim;
+        let ease: i64 = 256 - rem * rem;
+        g_yaw_pan = (-g_turn_dir * ease * 155) / 256;
+        g_sky_yaw += g_turn_dir * ((rem + 2) / 2);
+        g_old_wall_z -= dz / 2;
+        if (g_turn_anim % 2 == 0) {
+            let sx: i64 = 80 + g_px / (FP * 2);
+            let svx: i64 = -g_turn_dir * (170 + rnd(130));
+            let svy: i64 = -(70 + rnd(90));
+            let sc: i64 = (g_perfect_turn > 0) ? SPARK : ((rnd(2) == 0) ? GLOW : BLAZE);
+            spawn_part(sx, 116, svx, svy, 11 + rnd(6), sc);
+        }
+        if (g_turn_anim == 0) {
+            g_old_turn_kind = TURN_NONE;
+            g_yaw_pan = 0;
+        }
+    }
+
+    // Smooth corridor bend sway (unwinds briskly out of a 90-degree turn).
+    if (g_t % 110 == 0 && g_turn_kind == TURN_NONE && g_turn_anim == 0) {
         g_bend_target = (rnd(5) - 2) * 32;
     }
     if (g_turn_kind != TURN_NONE) {
-        if (g_turn_kind == TURN_LEFT) { g_bend_target = -55; }
-        else if (g_turn_kind == TURN_RIGHT) { g_bend_target = 55; }
+        if (g_turn_kind == TURN_LEFT) { g_bend_target = -52; }
+        else if (g_turn_kind == TURN_RIGHT) { g_bend_target = 52; }
         else { g_bend_target = 0; }
     }
-    g_bend += (g_bend_target - g_bend) / 18;
+    let bend_div: i64 = (g_turn_anim > 0) ? 9 : 18;
+    g_bend += (g_bend_target - g_bend) / bend_div;
 
-    // Spawn upcoming temple turn or obstacle wave.
+    // Spawn upcoming temple turn or obstacle wave right at Z_FAR shadow mouth.
     if (g_turn_kind == TURN_NONE) {
         if (g_scroll >= g_next_turn_z) {
-            spawn_turn_junction(230);
-            g_next_wave_z = g_scroll + 165 * FP;
+            spawn_turn_junction(238);
+            g_next_wave_z = g_scroll + 170 * FP;
             g_next_turn_z = g_scroll + (560 + rnd(260)) * FP;
-        } else if (g_scroll >= g_next_wave_z) {
-            spawn_wave(228);
+        } else if (g_scroll >= g_next_wave_z && g_scroll + 95 * FP < g_next_turn_z) {
+            spawn_wave(236);
             let base_gap: i64 = clamp_i64(116 - g_zone * 10, 82, 116);
             g_next_wave_z = g_scroll + (base_gap + rnd(30)) * FP;
         }
     }
 }
 
-// Called when a temple turn succeeds: clears old wing obstacles and opens fresh corridor!
-fn complete_turn(dir: i64) {
+// Called when a temple turn succeeds: saves old wall for 16-frame yaw sweep & opens new wing!
+fn complete_turn(dir: i64, perfect: bool) {
+    g_old_turn_kind = g_turn_kind;
+    g_old_wall_z = g_turn_z + 20 * FP;
     g_turn_kind = TURN_NONE;
+    g_turn_buf_dir = 0;
     g_turn_dir = dir;
+    g_turn_anim = 16;
     g_turn_bank = 16;
-    g_bend = dir * 130;
+    g_yaw_pan = 0;
+    g_bend = dir * 136;
     g_bend_target = 0;
-    g_boost_t = 34;
+    g_lean = dir * FP;
+    g_boost_t = perfect ? 44 : 32;
     g_turns_taken += 1;
 
-    // Clear anything from the old hallway ahead of z = -10.
+    // Clear anything from the old hallway ahead of z = 6 * FP.
+    let o: Obs[] = obs[..];
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        obs[i].kind = OBS_NONE;
+        o[i].kind = OBS_NONE;
     }
+    let p: Pickup[] = pk[..];
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-        if (pk[i].z > 6 * FP) { pk[i].kind = PK_NONE; }
+        if (p[i].z > 6 * FP) { p[i].kind = PK_NONE; }
     }
-    // Reward lane gems right inside the newly entered temple wing!
-    spawn_lane_gems(g_lane, 70, 5, 14);
-    g_next_wave_z = g_scroll + 95 * FP;
+    // Spawn fresh wing gems smoothly ahead (z >= 108) so nothing pops in your face mid-turn!
+    spawn_lane_gems(g_lane, 108, 5, 14);
+    g_next_wave_z = g_scroll + 135 * FP;
     g_next_turn_z = g_scroll + (520 + rnd(260)) * FP;
 }
 // --- end import: world.ember ---
@@ -794,9 +896,8 @@ fn zone_for_dist(m: i64) -> i64 {
 }
 
 fn target_speed() -> i64 {
-    // Base speed accelerates smoothly with distance, capped for playable 60fps clarity.
     let ramp: i64 = clamp_i64((g_dist_m * 3) / 10, 0, 310);
-    let boost: i64 = (g_boost_t > 0) ? 140 : 0;
+    let boost: i64 = (g_boost_t > 0) ? ((g_perfect_turn > 0) ? 175 : 135) : 0;
     return 490 + ramp + boost;
 }
 
@@ -831,7 +932,7 @@ fn trigger_game_over(why: i64) {
     save_progress();
     sync_music();
     if (g_new_best && g_dist_m >= 40) {
-        play_jingle(20);
+        play_jingle(5);
     }
 }
 
@@ -850,7 +951,6 @@ fn try_shield_save() -> bool {
 }
 
 // Minor stumble: brings the Volcanic Sentinel surging up behind you!
-// Stumbling again while Sentinel is close ends the run.
 fn trigger_stumble() {
     if (g_invuln_t > 0) { return; }
     if (g_mode != M_PLAY) { return; }
@@ -893,31 +993,63 @@ fn do_slide() {
     burst_parts(80 + g_px / (FP * 2), 118, 6, BLAZE, SPARK);
 }
 
+fn execute_turn(dir: i64, perfect: bool) {
+    complete_turn(dir, perfect);
+    if (g_mode == M_PLAY) {
+        if (perfect) {
+            let bonus: i64 = 300 + g_zone * 50;
+            g_score += bonus;
+            g_combo += 2;
+            g_combo_t = 90;
+            g_threat = clamp_i64(g_threat - 20, 0, 100);
+            g_perfect_turn = 28;
+            sfx_turn_ok(true);
+            show_popup(8, bonus);
+            g_flash_t = 6;
+            g_flash_col = SPARK;
+            burst_parts(80, 104, 16, SPARK, GLOW);
+        } else {
+            let bonus: i64 = 150 + g_zone * 50;
+            g_score += bonus;
+            sfx_turn_ok(false);
+            show_popup(1, bonus);
+            g_flash_t = 4;
+            g_flash_col = GLOW;
+            burst_parts(80, 106, 12, GLOW, BLAZE);
+        }
+    } else {
+        g_flash_t = 4;
+        g_flash_col = GLOW;
+        burst_parts(80, 106, 10, GLOW, BLAZE);
+    }
+}
+
 fn handle_turn_input(dir: i64) -> bool {
     if (g_turn_kind == TURN_NONE) { return false; }
     let tz: i64 = g_turn_z / FP;
-    if (tz > 46 || tz < -14) { return false; }
-
     let can_left: bool = (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH);
     let can_right: bool = (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH);
-    if ((dir < 0 && can_left) || (dir > 0 && can_right)) {
-        complete_turn(dir);
-        if (g_mode == M_PLAY) {
-            let bonus: i64 = 150 + g_zone * 50;
-            g_score += bonus;
-            sfx_turn_ok();
-            show_popup(1, bonus);
-        }
-        g_flash_t = 5;
-        g_flash_col = GLOW;
-        burst_parts(80, 106, 12, GLOW, BLAZE);
+    let valid: bool = (dir < 0 && can_left) || (dir > 0 && can_right);
+    if (!valid) { return false; }
+
+    // Apex sweet-spot or late turn window [-14 .. 18]: execute immediately!
+    if (tz <= 18 && tz >= -14) {
+        let is_perfect: bool = (tz >= -4 && tz <= 18 && g_turn_buf_dir == 0);
+        execute_turn(dir, is_perfect);
+        return true;
+    }
+
+    // Early turn input buffer [19 .. 80]: latch cleanly instead of curb-bumping or turning too early!
+    if (tz >= 19 && tz <= 80) {
+        g_turn_buf_dir = dir;
+        if (g_mode == M_PLAY) { sfx_turn_lock(); }
         return true;
     }
     return false;
 }
 
 fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
-    // Handle Left / Right: turn in junction window or switch lanes smoothly.
+    // Handle Left / Right: turn/buffer in junction window or switch lanes smoothly.
     if (in_left) {
         if (!handle_turn_input(-1)) {
             if (g_lane > -1) {
@@ -925,7 +1057,6 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
                 g_lean = -FP;
                 if (g_mode == M_PLAY) { sfx_dodge(); }
             } else if (g_mode == M_PLAY && g_stumble_t == 0 && g_turn_kind == TURN_NONE) {
-                // Scraping edge curb nudges runner slightly without unfair instant death.
                 g_shake = 2;
             }
         }
@@ -940,6 +1071,13 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
                 g_shake = 2;
             }
         }
+    }
+
+    // Execute buffered early turn automatically the instant we hit the archway mouth (tz <= 18)!
+    if (g_turn_kind != TURN_NONE && g_turn_buf_dir != 0 && g_turn_z <= 18 * FP) {
+        let bdir: i64 = g_turn_buf_dir;
+        g_turn_buf_dir = 0;
+        execute_turn(bdir, false);
     }
 
     // Input buffers for ultra-crisp jump & slide response.
@@ -987,15 +1125,15 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
     }
 
     // Timers, speed progression, distance & zone updates.
-    if (g_stumble_t > 0) { g_stumble_t -= 1; }
-    if (g_invuln_t > 0)  { g_invuln_t -= 1; }
-    if (g_boost_t > 0)   { g_boost_t -= 1; }
-    if (g_magnet_t > 0)  { g_magnet_t -= 1; }
-    if (g_slow_t > 0)    { g_slow_t -= 1; }
-    if (g_mode == M_PLAY) { sync_slow_audio(); }
-    if (g_turn_bank > 0) { g_turn_bank -= 1; }
-    if (g_flash_t > 0)   { g_flash_t -= 1; }
-    if (g_pop_t > 0)     { g_pop_t -= 1; }
+    if (g_stumble_t > 0)    { g_stumble_t -= 1; }
+    if (g_invuln_t > 0)     { g_invuln_t -= 1; }
+    if (g_boost_t > 0)      { g_boost_t -= 1; }
+    if (g_magnet_t > 0)     { g_magnet_t -= 1; }
+    if (g_slow_t > 0)       { g_slow_t -= 1; }
+    if (g_turn_bank > 0)    { g_turn_bank -= 1; }
+    if (g_perfect_turn > 0) { g_perfect_turn -= 1; }
+    if (g_flash_t > 0)      { g_flash_t -= 1; }
+    if (g_pop_t > 0)        { g_pop_t -= 1; }
     if (g_threat_flash > 0) { g_threat_flash -= 1; }
     if (g_zone_banner_t > 0) { g_zone_banner_t -= 1; }
 
@@ -1023,21 +1161,25 @@ fn update_player(in_left: bool, in_right: bool, in_jump: bool, in_slide: bool) {
                 g_zone = nz;
                 g_zone_banner_t = 110;
                 sfx_zone_up();
-                sync_music();
             }
         }
+        sync_music_dyn();
     }
 
-    // Update dynamic 3D vanishing point & camera height.
-    let bank_shift: i64 = (g_turn_bank > 0) ? (g_turn_dir * g_turn_bank * 3) : 0;
-    let bob: i64 = (g_py == 0 && g_slide_t == 0) ? (sin32(g_t * 3) / 60) : 0;
-    let target_vpx: i64 = 80 - (g_px / (FP * 3)) + bank_shift + (g_bend / 10);
-    let target_vpy: i64 = 52 + (g_py / (FP * 6)) + ((g_slide_t > 0 && g_py == 0) ? 6 : 0) + bob;
-    let target_camy: i64 = 24 + (g_py / (FP * 4)) - ((g_slide_t > 0 && g_py == 0) ? 2 : 0);
+    // Update smooth fixed-point 3D vanishing point & camera height (drops to 12 on slide!).
+    let bank_shift: i64 = (g_turn_anim > 0) ? (g_turn_dir * g_turn_anim * 2) : 0;
+    let sliding_gnd: bool = (g_slide_t > 0 && g_py == 0);
+    let bob_fp: i64 = (g_py == 0 && g_slide_t == 0) ? (sin32(g_t * 3) * 4) : 0;
+    let target_vpx_fp: i64 = (80 + bank_shift) * FP - (g_px / 3) + (g_bend * FP) / 10;
+    let target_vpy_fp: i64 = (52 + (sliding_gnd ? 6 : 0)) * FP + (g_py / 6) + bob_fp;
+    let target_camy_fp: i64 = (24 - (sliding_gnd ? 12 : 0)) * FP + (g_py / 4);
 
-    g_vp_x += (target_vpx - g_vp_x) / 3;
-    g_vp_y += (target_vpy - g_vp_y) / 3;
-    g_cam_y += (target_camy - g_cam_y) / 3;
+    g_vp_x_fp += (target_vpx_fp - g_vp_x_fp) / 3;
+    g_vp_y_fp += (target_vpy_fp - g_vp_y_fp) / 3;
+    g_cam_y_fp += (target_camy_fp - g_cam_y_fp) / 3;
+    g_vp_x = (g_vp_x_fp + 128) >> 8;
+    g_vp_y = (g_vp_y_fp + 128) >> 8;
+    g_cam_y = (g_cam_y_fp + 128) >> 8;
 }
 
 fn check_collisions() {
@@ -1049,7 +1191,7 @@ fn check_collisions() {
         if (tz < -12) {
             if (try_shield_save()) {
                 let auto_dir: i64 = (g_turn_kind == TURN_LEFT) ? -1 : 1;
-                complete_turn(auto_dir);
+                complete_turn(auto_dir, false);
             } else {
                 trigger_game_over(OVER_TURN);
                 return;
@@ -1063,18 +1205,18 @@ fn check_collisions() {
     let airborne: bool = g_py > 5 * FP;
     let sliding: bool = (g_slide_t > 0 && g_py <= 2 * FP);
 
-    // 2. Check Obstacles.
+    // 2. Check Obstacles (slice-bound!).
+    let o: Obs[] = obs[..];
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        let k: i64 = obs[i].kind;
-        if (k == OBS_NONE || obs[i].hit != 0) { continue; }
-        let z0: i64 = obs[i].z / FP;
-        let z1: i64 = z0 + obs[i].len;
+        let k: i64 = o[i].kind;
+        if (k == OBS_NONE || o[i].hit != 0) { continue; }
+        let z0: i64 = o[i].z / FP;
+        let z1: i64 = z0 + o[i].len;
 
         if (k == OBS_GAP) {
-            // Player falls into lava trench if grounded inside the inner gap span.
-            if (z0 <= -3 && z1 >= 5 && (obs[i].mask & lane_bit) != 0) {
+            if (z0 <= -3 && z1 >= 5 && (o[i].mask & lane_bit) != 0) {
                 if (g_py < 3 * FP) {
-                    obs[i].hit = 1;
+                    o[i].hit = 1;
                     if (g_invuln_t > 0) { continue; }
                     if (try_shield_save()) {
                         g_vy = 480;
@@ -1085,10 +1227,10 @@ fn check_collisions() {
                 }
             }
         } else if (z0 <= 4 && z0 >= -9) {
-            if ((obs[i].mask & lane_bit) == 0) { continue; }
+            if ((o[i].mask & lane_bit) == 0) { continue; }
             if (k == OBS_LOW) {
                 if (!airborne) {
-                    obs[i].hit = 1;
+                    o[i].hit = 1;
                     if (g_invuln_t > 0) { continue; }
                     if (!try_shield_save()) {
                         trigger_game_over(OVER_OBSTACLE);
@@ -1097,7 +1239,7 @@ fn check_collisions() {
                 }
             } else if (k == OBS_HIGH) {
                 if (!sliding) {
-                    obs[i].hit = 1;
+                    o[i].hit = 1;
                     if (g_invuln_t > 0) { continue; }
                     if (!try_shield_save()) {
                         trigger_game_over(OVER_OBSTACLE);
@@ -1105,9 +1247,8 @@ fn check_collisions() {
                     }
                 }
             } else if (k == OBS_PILLAR) {
-                obs[i].hit = 1;
+                o[i].hit = 1;
                 if (g_invuln_t > 0) { continue; }
-                // Grazing the edge mid-lane-switch causes a thrilling stumble instead of instant death!
                 let lane_center: i64 = (lane_idx - 1) * LANE_W * FP;
                 if (abs_i64(g_px - lane_center) > (LANE_W * FP * 2) / 5) {
                     trigger_stumble();
@@ -1118,7 +1259,7 @@ fn check_collisions() {
                 }
             } else if (k == OBS_SNAG) {
                 if (!airborne) {
-                    obs[i].hit = 1;
+                    o[i].hit = 1;
                     trigger_stumble();
                     if (g_mode != M_PLAY) { return; }
                 }
@@ -1126,17 +1267,18 @@ fn check_collisions() {
         }
     }
 
-    // 3. Check Pickups (Ember-Gems, Shield, Magnet).
+    // 3. Check Pickups (slice-bound!).
+    let p: Pickup[] = pk[..];
     for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-        let k: i64 = pk[i].kind;
+        let k: i64 = p[i].kind;
         if (k == PK_NONE) { continue; }
-        let pz: i64 = pk[i].z / FP;
+        let pz: i64 = p[i].z / FP;
         if (pz > 10 || pz < -12) { continue; }
-        let dx: i64 = abs_i64(pk[i].wx - g_px);
-        let dy: i64 = abs_i64(pk[i].wy - (g_py + 4 * FP));
+        let dx: i64 = abs_i64(p[i].wx - g_px);
+        let dy: i64 = abs_i64(p[i].wy - (g_py + 4 * FP));
         let grab_x: i64 = (g_magnet_t > 0 && k == PK_GEM) ? (18 * FP) : (9 * FP);
         if (dx <= grab_x && dy <= 11 * FP) {
-            pk[i].kind = PK_NONE;
+            p[i].kind = PK_NONE;
             if (k == PK_GEM) {
                 g_gems += 1;
                 g_combo += 1;
@@ -1170,86 +1312,116 @@ fn check_collisions() {
 }
 // --- end import: player.ember ---
 // --- begin import: render.ember ---
-// CINDER RUN - 60fps pseudo-3D perspective corridor engine: backdrop, molten lava
-// chasm, perspective scanline stone causeway, flanking temple pillars & turn walls.
+// CINDER RUN - 60fps fixed-point pseudo-3D perspective engine: backdrop with 90-deg
+// sky yaw parallax, hardware lighting, bounded turn wings, chevron runes, tapered torches & turn walls.
 
-// ---- perspective projection helpers ----
-fn proj_bend(wz: i64) -> i64 {
-    if (wz <= 0) { return 0; }
-    let zc: i64 = (wz > Z_FAR) ? Z_FAR : wz;
+// ---- fixed-point sub-pixel perspective projection helpers ----
+fn fp_to_px(v_fp: i64) -> i64 {
+    return (v_fp + 128) >> 8;
+}
+
+fn proj_bend_fp(z_fp: i64) -> i64 {
+    if (z_fp <= 0) { return 0; }
+    let zc_fp: i64 = (z_fp > Z_FAR * FP) ? (Z_FAR * FP) : z_fp;
+    let zc: i64 = zc_fp >> 4;
     return (g_bend * zc * zc) / 65536;
 }
 
-fn proj_x(wx_fp: i64, wz: i64) -> i64 {
-    let mut dz: i64 = wz + Z_CAM;
-    if (dz < 14) { dz = 14; }
+fn proj_scale_fp(z_fp: i64) -> i64 {
+    let mut dz_fp: i64 = z_fp + Z_CAM * FP;
+    if (dz_fp < 6 * FP) { dz_fp = 6 * FP; }
+    return (FOCAL * FP * FP) / dz_fp;
+}
+
+fn proj_x_fp(wx_fp: i64, z_fp: i64) -> i64 {
+    let mut dz_fp: i64 = z_fp + Z_CAM * FP;
+    if (dz_fp < 6 * FP) { dz_fp = 6 * FP; }
     let cam_x_fp: i64 = (g_px * 7) / 10;
-    return g_vp_x + (((wx_fp - cam_x_fp) * FOCAL) / (dz * FP)) + proj_bend(wz);
+    return g_vp_x_fp + (((wx_fp - cam_x_fp) * FOCAL * FP) / dz_fp) + proj_bend_fp(z_fp);
 }
 
-fn proj_y(wy_fp: i64, wz: i64) -> i64 {
-    let mut dz: i64 = wz + Z_CAM;
-    if (dz < 14) { dz = 14; }
-    return g_vp_y + (((g_cam_y * FP - wy_fp) * FOCAL) / (dz * FP));
+fn proj_y_fp(wy_fp: i64, z_fp: i64) -> i64 {
+    let mut dz_fp: i64 = z_fp + Z_CAM * FP;
+    if (dz_fp < 6 * FP) { dz_fp = 6 * FP; }
+    return g_vp_y_fp + (((g_cam_y_fp - wy_fp) * FOCAL * FP) / dz_fp);
 }
 
-// ---- zone-aware sky / cavern ceiling and glowing lava chasm backdrop ----
+fn wrap160(v: i64) -> i64 {
+    let mut r: i64 = v % 160;
+    if (r < 0) { r += 160; }
+    return r;
+}
+
+// ---- zone-aware sky / cavern ceiling (with 90-deg g_sky_yaw parallax) & lava chasm ----
 fn draw_backdrop() {
     let vp_y: i64 = g_vp_y;
     let vp_x: i64 = g_vp_x;
+    let yaw: i64 = g_sky_yaw;
 
-    // 1. Upper cavern ceiling / volcanic sky by Zone.
+    // 1. Recessed cavern ceiling / volcanic sky at light(72).
+    light(72);
     if (g_zone == Z_RUINS) {
         cls(NIGHT);
         color(VOID);   rect(0, 0, 160, 18);
         color(DUSK);   rect(0, vp_y - 16, 160, 16);
         color(CINDER); rect(0, vp_y - 5, 160, 10);
-        // Silhouetted volcanic peaks & temple spires on the horizon.
+        // Parallax-scrolling volcanic peaks & temple spires.
         for (let mut x: i64 = 0; x < 160; x += 16) {
-            let h: i64 = 7 + abs_i64(sin32((x + vp_x) / 6)) / 9;
+            let h: i64 = 7 + abs_i64(sin32((x + vp_x + yaw) / 6)) / 9;
             color(VOID); rect(x, vp_y - h, 16, h + 4);
         }
-        // Distant glowing caldera glow behind vanishing point.
-        color(EMBER); circ(vp_x, vp_y - 4, 15);
-        color(FLAME); circ(vp_x, vp_y - 2, 10);
-        color(BLAZE); circ(vp_x, vp_y, 6);
+        // Distant glowing caldera parallax-shifted with sky yaw.
+        let cal_x: i64 = wrap160(vp_x - (yaw / 2));
+        light(100);
+        color(EMBER); circ(cal_x, vp_y - 4, 14);
+        color(FLAME); circ(cal_x, vp_y - 2, 9);
+        color(BLAZE); circ(cal_x, vp_y, 5);
     } else if (g_zone == Z_CRYPT) {
         cls(VOID);
         color(CINDER); rect(0, vp_y - 26, 160, 32);
         color(NIGHT);  rect(0, 0, 160, vp_y - 22);
         color(EMBER);  rect(0, vp_y - 4, 160, 10);
-        // Receding ceiling vault ribs converging to vanishing point.
+        // Receding ceiling vault ribs parallax-shifted by sky yaw.
+        let r_off: i64 = (yaw % 40) - 20;
         color(DUSK);
-        line(0, 0, vp_x - 8, vp_y - 6);
-        line(159, 0, vp_x + 8, vp_y - 6);
-        line(38, 0, vp_x - 4, vp_y - 8);
-        line(122, 0, vp_x + 4, vp_y - 8);
+        line(wrap160(0 - r_off), 0, vp_x - 8, vp_y - 6);
+        line(wrap160(159 - r_off), 0, vp_x + 8, vp_y - 6);
+        line(wrap160(40 - r_off), 0, vp_x - 4, vp_y - 8);
+        line(wrap160(120 - r_off), 0, vp_x + 4, vp_y - 8);
     } else if (g_zone == Z_MAGMA) {
         cls(CINDER);
         color(VOID);   rect(0, 0, 160, 14);
         color(EMBER);  rect(0, vp_y - 22, 160, 26);
         color(FLAME);  rect(0, vp_y - 8, 160, 14);
-        // Distant magma waterfalls flanking the horizon!
+        // Parallax-scrolling magma waterfalls flanking the horizon!
         let wf_off: i64 = (g_t * 2) % 8;
+        let wf1: i64 = wrap160(18 - yaw);
+        let wf2: i64 = wrap160(138 - yaw);
+        light(100);
         color(BLAZE);
-        rect(16, vp_y - 24, 5, 30);
-        rect(138, vp_y - 28, 6, 34);
+        rect(wf1, vp_y - 24, 5, 30);
+        rect(wf2, vp_y - 28, 6, 34);
         color(AMBER);
-        rect(18, vp_y - 24 + wf_off, 2, 10);
-        rect(140, vp_y - 22 + wf_off, 2, 12);
+        rect(wf1 + 2, vp_y - 24 + wf_off, 2, 10);
+        rect(wf2 + 2, vp_y - 22 + wf_off, 2, 12);
     } else {
         // Z_VAULT: Obsidian Vault - dark ink sanctum with cyan/gold runes.
         cls(VOID);
         color(NIGHT);  rect(0, vp_y - 24, 160, 28);
         color(CINDER); rect(0, vp_y - 6, 160, 12);
+        let vx1: i64 = wrap160(10 - (yaw % 48));
+        let vx2: i64 = wrap160(150 - (yaw % 48));
+        light(100);
         color(TIDE);
-        line(0, 4, vp_x - 6, vp_y - 5);
-        line(159, 4, vp_x + 6, vp_y - 5);
-        color(EMBER); circ(vp_x, vp_y, 11);
-        color(AMBER); circ(vp_x, vp_y, 5);
+        line(vx1, 4, vp_x - 6, vp_y - 5);
+        line(vx2, 4, vp_x + 6, vp_y - 5);
+        let core_x: i64 = wrap160(vp_x - (yaw / 2));
+        color(EMBER); circ(core_x, vp_y, 11);
+        color(AMBER); circ(core_x, vp_y, 5);
     }
 
-    // 2. Molten lava chasm below horizon (animated perspective lava bands).
+    // 2. Molten lava chasm below horizon (emissive glow at light(100)).
+    light(100);
     let lav_top: i64 = vp_y + 4;
     let band_h: i64 = 6;
     let mut y: i64 = lav_top;
@@ -1268,8 +1440,7 @@ fn draw_backdrop() {
         color(lc);
         rect(0, y, 160, band_h);
 
-        // Animated glowing magma river streaks along left & right chasms.
-        let wave: i64 = ((g_t + k * 7) % 24);
+        let wave: i64 = (g_t + k * 7) % 24;
         if (wave < 10 && y > vp_y + 12) {
             let hc: i64 = (g_zone == Z_VAULT) ? FLAME : (near ? AMBER : BLAZE);
             color(hc);
@@ -1281,73 +1452,128 @@ fn draw_backdrop() {
         k += 1;
     }
 
-    // Dark tunnel vanishing portal focal glow.
+    // Widened dark sanctuary vanishing portal so distant objects emerge smoothly from shadow.
+    light(72);
+    let portal_x: i64 = vp_x + fp_to_px(proj_bend_fp(Z_FAR * FP));
     color(VOID);
-    rect(vp_x - 9 + proj_bend(Z_FAR), vp_y - 7, 18, 16);
+    rect(portal_x - 13, vp_y - 9, 26, 20);
+    light(-1);
 }
 
-// ---- perspective scanline stone causeway with live lava gaps & turn wings ----
+// ---- glowing chevron floor runes leading into an approaching turn mouth ----
+fn draw_turn_chevrons() {
+    if (g_turn_kind == TURN_NONE) { return; }
+    let t_left: bool = (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH);
+    let t_right: bool = (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH);
+    let phase: i64 = (g_t / 4) % 3;
+
+    light(100);
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let cz_fp: i64 = g_turn_z - (16 + k * 16) * FP;
+        if (cz_fp < -14 * FP || cz_fp > (Z_FAR - 10) * FP) { continue; }
+        let s_fp: i64 = proj_scale_fp(cz_fp);
+        let cx_fp: i64 = proj_x_fp(0, cz_fp);
+        let cy: i64 = fp_to_px(proj_y_fp(0, cz_fp));
+        if (cy < g_vp_y + 6 || cy > 142) { continue; }
+        let w: i64 = clamp_i64((10 * s_fp + 128) >> 8, 2, 24);
+        let h: i64 = clamp_i64((2 * s_fp + 128) >> 8, 1, 4);
+        let lit: bool = ((2 - k) == phase) || (g_turn_buf_dir != 0);
+        let col: i64 = lit ? SPARK : ((g_turn_z <= 18 * FP) ? GLOW : AMBER);
+        let cx: i64 = fp_to_px(cx_fp);
+
+        color(col);
+        if (t_left && !t_right) {
+            // Crisp left-pointing chevron arrow (tip at left, wings swept right)
+            rect(cx - w / 2 - h, cy, w + h, h);
+            rect(cx - w / 2, cy - h, h + 1, h);
+            rect(cx - w / 2, cy + h, h + 1, h);
+        } else if (t_right && !t_left) {
+            // Crisp right-pointing chevron arrow (tip at right, wings swept left)
+            rect(cx - w / 2, cy, w + h, h);
+            rect(cx + w / 2 - h, cy - h, h + 1, h);
+            rect(cx + w / 2 - h, cy + h, h + 1, h);
+        } else {
+            // T-junction double chevron (<-->)
+            rect(cx - w / 2 - h, cy, w + h * 2, h);
+            rect(cx - w / 2, cy - h, h + 1, h);
+            rect(cx - w / 2, cy + h, h + 1, h);
+            rect(cx + w / 2 - h, cy - h, h + 1, h);
+            rect(cx + w / 2 - h, cy + h, h + 1, h);
+        }
+    }
+    light(-1);
+}
+
+// ---- perspective scanline stone causeway with live lava gaps & bounded turn wings ----
 fn draw_floor() {
     let vp_y: i64 = g_vp_y;
-    let vp_x: i64 = g_vp_x;
-    let cam_y: i64 = g_cam_y;
+    let vp_x_fp: i64 = g_vp_x_fp;
+    let cam_y_fp: i64 = g_cam_y_fp;
     let cam_x_fp: i64 = (g_px * 7) / 10;
 
-    // Pre-cache up to 2 active lava gaps so the scanline loop has zero inner loops!
-    let mut g0_lo: i64 = -999;
-    let mut g0_hi: i64 = -999;
-    let mut g1_lo: i64 = -999;
-    let mut g1_hi: i64 = -999;
+    // Pre-cache up to 2 active lava gaps using slice-bound obs!
+    let o: Obs[] = obs[..];
+    let mut g0_lo: i64 = -999999;
+    let mut g0_hi: i64 = -999999;
+    let mut g1_lo: i64 = -999999;
+    let mut g1_hi: i64 = -999999;
     for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-        if (obs[i].kind == OBS_GAP) {
-            let a: i64 = obs[i].z / FP;
-            let b: i64 = a + obs[i].len;
-            if (g0_lo == -999) { g0_lo = a; g0_hi = b; }
-            else if (g1_lo == -999) { g1_lo = a; g1_hi = b; }
+        if (o[i].kind == OBS_GAP) {
+            let a: i64 = o[i].z;
+            let b: i64 = a + o[i].len * FP;
+            if (b < -24 * FP) { continue; }
+            if (g0_lo == -999999) { g0_lo = a; g0_hi = b; }
+            else if (g1_lo == -999999) { g1_lo = a; g1_hi = b; }
         }
     }
 
     let has_turn: bool = (g_turn_kind != TURN_NONE);
-    let turn_z: i64 = g_turn_z / FP;
+    let turn_z_fp: i64 = g_turn_z;
     let turn_left: bool = (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH);
     let turn_right: bool = (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH);
+    let wing_ext_fp: i64 = (ROAD_HW + 90) * FP;
 
+    light(-1);
     let y_start: i64 = clamp_i64(vp_y + 8, 14, 140);
     let mut y: i64 = y_start;
     while (y < 144) {
         let step_h: i64 = (y < 96) ? 2 : 3;
-        let dy: i64 = y - vp_y;
-        if (dy < 7) { y += step_h; continue; }
-        let dz: i64 = (cam_y * FOCAL) / dy;
-        let wz: i64 = dz - Z_CAM;
-        if (wz > Z_FAR) { y += step_h; continue; }
+        let dy_fp: i64 = y * FP - g_vp_y_fp;
+        if (dy_fp < 7 * FP) { y += step_h; continue; }
+        let dz_fp: i64 = (cam_y_fp * FOCAL * FP) / dy_fp;
+        let wz_fp: i64 = dz_fp - Z_CAM * FP;
+        if (wz_fp > Z_FAR * FP) { y += step_h; continue; }
 
-        // Stop forward floor behind a temple turn back wall.
-        if (has_turn && wz > turn_z + 20) { y += step_h; continue; }
+        // Stop forward floor behind an active temple turn back wall.
+        if (has_turn && wz_fp > turn_z_fp + 20 * FP) { y += step_h; continue; }
 
-        let cx: i64 = vp_x - ((cam_x_fp * FOCAL) / (dz * FP)) + proj_bend(wz);
-        let hw: i64 = (ROAD_HW * FOCAL) / dz;
-        let mut xL: i64 = cx - hw;
-        let mut xR: i64 = cx + hw;
+        let bend_fp: i64 = proj_bend_fp(wz_fp);
+        let cx_fp: i64 = vp_x_fp - ((cam_x_fp * FOCAL * FP) / dz_fp) + bend_fp;
+        let hw_fp: i64 = (ROAD_HW * FP * FOCAL * FP) / dz_fp;
+        let cx: i64 = fp_to_px(cx_fp);
+        let hw: i64 = fp_to_px(hw_fp);
+        let mut xL: i64 = fp_to_px(cx_fp - hw_fp);
+        let mut xR: i64 = fp_to_px(cx_fp + hw_fp);
 
-        // Expand stone floor into the open 90-degree temple turn wing!
-        let in_turn_wing: bool = has_turn && (wz >= turn_z - 16) && (wz <= turn_z + 20);
+        // Expand stone floor into the open 90-deg wing bounded to projected +-(ROAD_HW+90)!
+        let in_turn_wing: bool = has_turn && (wz_fp >= turn_z_fp - 16 * FP) && (wz_fp <= turn_z_fp + 20 * FP);
         if (in_turn_wing) {
-            if (turn_left)  { xL = 0; }
-            if (turn_right) { xR = 160; }
+            let ext_px: i64 = fp_to_px((wing_ext_fp * FOCAL * FP) / dz_fp);
+            if (turn_left)  { xL = clamp_i64(cx - ext_px, 0, xL); }
+            if (turn_right) { xR = clamp_i64(cx + ext_px, xR, 160); }
         }
 
-        // Check if this scanline lies inside a crumbling lava trench gap.
-        let in_gap0: bool = (wz >= g0_lo && wz <= g0_hi);
-        let in_gap1: bool = (wz >= g1_lo && wz <= g1_hi);
+        // Crumbling lava trench gap.
+        let in_gap0: bool = (wz_fp >= g0_lo && wz_fp <= g0_hi);
+        let in_gap1: bool = (wz_fp >= g1_lo && wz_fp <= g1_hi);
         if ((in_gap0 || in_gap1) && !in_turn_wing) {
-            let near_lip: bool = (in_gap0 && (wz - g0_lo <= 2 || g0_hi - wz <= 2)) ||
-                                 (in_gap1 && (wz - g1_lo <= 2 || g1_hi - wz <= 2));
+            let near_lip: bool = (in_gap0 && (wz_fp - g0_lo <= 2 * FP || g0_hi - wz_fp <= 2 * FP)) ||
+                                 (in_gap1 && (wz_fp - g1_lo <= 2 * FP || g1_hi - wz_fp <= 2 * FP));
+            light(100);
             if (near_lip) {
                 color(CINDER); rect(xL, y, xR - xL, step_h);
                 color(BLAZE);  rect(xL + 2, y, (xR - xL) - 4, 1);
             } else {
-                // Molten glowing lava trench right under the broken causeway!
                 let pulse: bool = ((y + g_t) / 4) % 2 == 0;
                 color(pulse ? FLAME : EMBER); rect(xL, y, xR - xL, step_h);
                 if (hw > 10) {
@@ -1355,41 +1581,41 @@ fn draw_floor() {
                     rect(cx - hw / 2, y, hw, 1);
                 }
             }
+            light(-1);
             y += step_h;
             continue;
         }
 
-        // Depth-shaded alternating perspective stone floor bands.
-        let stripe: i64 = ((wz * FP + g_scroll) / (18 * FP)) & 1;
+        let wz: i64 = wz_fp >> 8;
+        let stripe: i64 = ((wz_fp + g_scroll) / (18 * FP)) & 1;
         let mut floor_c: i64 = SLATE;
         let mut curb_c: i64 = STEEL;
         let mut line_c: i64 = DUSK;
 
         if (g_zone == Z_VAULT) {
-            floor_c = (wz > 130) ? VOID : ((wz > 55) ? (stripe == 0 ? NIGHT : DUSK) : (stripe == 0 ? DUSK : NIGHT));
-            curb_c  = (wz > 120) ? CINDER : ((stripe == 0) ? EMBER : TIDE);
-            line_c  = (wz > 90) ? CINDER : AMBER;
+            floor_c = (wz > 180) ? VOID : ((wz > 100) ? NIGHT : (stripe == 0 ? DUSK : NIGHT));
+            curb_c  = (wz > 160) ? CINDER : ((stripe == 0) ? EMBER : TIDE);
+            line_c  = (wz > 110) ? CINDER : AMBER;
         } else if (g_zone == Z_MAGMA) {
-            floor_c = (wz > 135) ? CINDER : ((wz > 55) ? (stripe == 0 ? DUSK : CINDER) : (stripe == 0 ? SLATE : DUSK));
-            curb_c  = (wz > 125) ? EMBER : ((stripe == 0) ? BLAZE : STEEL);
-            line_c  = (wz > 100) ? NIGHT : EMBER;
+            floor_c = (wz > 180) ? VOID : ((wz > 115) ? CINDER : ((wz > 55) ? (stripe == 0 ? DUSK : CINDER) : (stripe == 0 ? SLATE : DUSK)));
+            curb_c  = (wz > 150) ? EMBER : ((stripe == 0) ? BLAZE : STEEL);
+            line_c  = (wz > 110) ? NIGHT : EMBER;
         } else if (g_zone == Z_CRYPT) {
-            floor_c = (wz > 135) ? NIGHT : ((wz > 55) ? (stripe == 0 ? DUSK : NIGHT) : (stripe == 0 ? SLATE : DUSK));
-            curb_c  = (wz > 120) ? DUSK : ((stripe == 0) ? FOG : STEEL);
-            line_c  = (wz > 95) ? VOID : NIGHT;
+            floor_c = (wz > 185) ? VOID : ((wz > 120) ? NIGHT : ((wz > 55) ? (stripe == 0 ? DUSK : NIGHT) : (stripe == 0 ? SLATE : DUSK)));
+            curb_c  = (wz > 140) ? DUSK : ((stripe == 0) ? FOG : STEEL);
+            line_c  = (wz > 100) ? VOID : NIGHT;
         } else {
-            floor_c = (wz > 140) ? NIGHT : ((wz > 60) ? (stripe == 0 ? DUSK : SLATE) : (stripe == 0 ? SLATE : STEEL));
-            curb_c  = (wz > 130) ? SLATE : ((stripe == 0) ? FOG : STEEL);
-            line_c  = (wz > 110) ? NIGHT : DUSK;
+            floor_c = (wz > 185) ? VOID : ((wz > 125) ? NIGHT : ((wz > 60) ? (stripe == 0 ? DUSK : SLATE) : (stripe == 0 ? SLATE : STEEL)));
+            curb_c  = (wz > 145) ? DUSK : ((stripe == 0) ? FOG : STEEL);
+            line_c  = (wz > 115) ? NIGHT : DUSK;
         }
 
         if (in_turn_wing) {
-            floor_c = (stripe == 0) ? STEEL : SLATE;
+            floor_c = (wz > 175) ? DUSK : ((stripe == 0) ? STEEL : SLATE);
         }
 
         let rw: i64 = xR - xL;
         if (rw > 0) {
-            // Dark outer cliff drop-edge into lava chasm.
             if (hw > 10 && !in_turn_wing) {
                 color(VOID);
                 rect(xL - 2, y, rw + 4, step_h);
@@ -1397,13 +1623,11 @@ fn draw_floor() {
             color(floor_c);
             rect(xL, y, rw, step_h);
 
-            // Raised carved stone curbs on corridor outer edges.
             let cw: i64 = clamp_i64(hw / 9, 1, 6);
             color(curb_c);
             if (!in_turn_wing || !turn_left)  { rect(xL, y, cw, step_h); }
             if (!in_turn_wing || !turn_right) { rect(xR - cw, y, cw, step_h); }
 
-            // Crisp perspective lane dividers (splits road into 3 clear lanes).
             if (hw >= 9 && !in_turn_wing) {
                 let l1: i64 = cx - hw / 3;
                 let l2: i64 = cx + hw / 3;
@@ -1415,330 +1639,573 @@ fn draw_floor() {
         }
         y += step_h;
     }
+
+    draw_turn_chevrons();
 }
 
-// ---- flanking temple pillars, flickering torches & overhead stone arches ----
-fn draw_pillar_pair(wz: i64, with_arch: bool) {
-    if (wz < -10 || wz > Z_FAR - 10) { return; }
-    let mut dz: i64 = wz + Z_CAM;
-    if (dz < 14) { dz = 14; }
+// ---- tapered wall torch brazier (smoothly scales from 1px ember at Z_FAR, zero pop!) ----
+fn draw_torch_brazier(x_anchor: i64, dir_in: i64, y_mount: i64, s_fp: i64, flick: i64) {
+    let bw: i64 = clamp_i64((2 * s_fp + 128) >> 8, 1, 7);
+    let bh: i64 = clamp_i64((2 * s_fp + 128) >> 8, 1, 4);
+    let bx: i64 = (dir_in > 0) ? x_anchor : (x_anchor - bw);
 
-    let xL: i64 = proj_x(-PILLAR_X * FP, wz);
-    let xR: i64 = proj_x(PILLAR_X * FP, wz);
-    let y_bot: i64 = proj_y(-8 * FP, wz);
-    let y_top: i64 = proj_y(PILLAR_H * FP, wz);
-    let pw: i64 = clamp_i64((5 * FOCAL) / dz, 2, 16);
-    let ph: i64 = y_bot - y_top;
-    if (ph <= 2) { return; }
+    // Iron sconce bracket & brazier cup.
+    light(-1);
+    color(VOID);  rect(bx, y_mount, bw, bh);
+    if (bw >= 2) {
+        color(STEEL); rect(bx, y_mount, bw, 1);
+    }
 
-    // Depth-shaded stone column palette.
-    let col_body: i64 = (wz > 145) ? NIGHT : ((wz > 75) ? DUSK : ((g_zone == Z_VAULT) ? NIGHT : SLATE));
-    let col_hi: i64   = (wz > 145) ? DUSK  : ((wz > 75) ? SLATE : ((g_zone == Z_VAULT) ? TIDE : STEEL));
-    let col_edge: i64 = (wz > 110) ? VOID  : ((g_zone == Z_VAULT) ? EMBER : FOG);
+    // Tapered teardrop flame tongue (emissive glow at light(100)).
+    let fw: i64 = clamp_i64((3 * s_fp + 128) >> 8, 1, 7);
+    let fh: i64 = clamp_i64((6 * s_fp + 128) >> 8, 1, 14);
+    let fx_mid: i64 = (dir_in > 0) ? (x_anchor + bw - 1) : (x_anchor - bw);
+    let f_top: i64 = y_mount - fh - ((flick == 0 && fh >= 4) ? 1 : 0);
 
-    // Left temple pillar.
+    light(100);
+    if (fw <= 1) {
+        color((flick == 1) ? AMBER : BLAZE);
+        rect(fx_mid, y_mount - fh, 1, fh);
+    } else {
+        // Wide flame base
+        let x0: i64 = fx_mid - fw / 2;
+        let base_h: i64 = clamp_i64(fh / 2, 1, 7);
+        color(FLAME);
+        rect(x0, y_mount - base_h, fw, base_h);
+        // Mid tapered flame body
+        let mw: i64 = clamp_i64(fw - 1, 1, 6);
+        let mid_h: i64 = clamp_i64((fh * 2) / 3, 1, 10);
+        color((flick == 2) ? AMBER : BLAZE);
+        rect(fx_mid - mw / 2, y_mount - mid_h, mw, mid_h);
+        // Narrow flickering tip + bright core
+        let tw: i64 = clamp_i64(fw / 2, 1, 3);
+        color((flick == 1) ? SPARK : GLOW);
+        rect(fx_mid - tw / 2, f_top, tw, clamp_i64(fh - base_h + 1, 1, 8));
+    }
+    light(-1);
+}
+
+// ---- flanking temple pillars, tapered wall torches & overhead stone arches ----
+fn draw_pillar_pair(z_fp: i64, with_arch: bool, seed: i64) {
+    if (z_fp < -30 * FP || z_fp > Z_FAR * FP) { return; }
+    let s_fp: i64 = proj_scale_fp(z_fp);
+    let wz: i64 = z_fp >> 8;
+
+    let xL_fp: i64 = proj_x_fp(-PILLAR_X * FP, z_fp);
+    let xR_fp: i64 = proj_x_fp(PILLAR_X * FP, z_fp);
+    let xL: i64 = fp_to_px(xL_fp);
+    let xR: i64 = fp_to_px(xR_fp);
+
+    let y_bot: i64 = fp_to_px(proj_y_fp(-8 * FP, z_fp));
+    let ph: i64 = clamp_i64(((PILLAR_H + 8) * s_fp + 128) >> 8, 2, 180);
+    let y_top: i64 = y_bot - ph;
+    let pw: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 24);
+
+    // Smooth 4-band depth-shaded stone column palette (emerges cleanly from Z_FAR).
+    let mut col_body: i64 = SLATE;
+    let mut col_hi: i64 = STEEL;
+    let mut col_edge: i64 = FOG;
+    if (wz > 205) {
+        col_body = VOID; col_hi = NIGHT; col_edge = VOID;
+    } else if (wz > 150) {
+        col_body = NIGHT; col_hi = DUSK; col_edge = NIGHT;
+    } else if (wz > 80) {
+        col_body = DUSK; col_hi = SLATE; col_edge = DUSK;
+    } else if (g_zone == Z_VAULT) {
+        col_body = NIGHT; col_hi = TIDE; col_edge = EMBER;
+    }
+
+    light(-1);
+    let hi_w: i64 = (pw >= 4) ? 2 : 1;
+    // Left pillar
     color(col_body); rect(xL - pw, y_top, pw, ph);
-    color(col_hi);   rect(xL - 2, y_top, 2, ph);
-    if (pw >= 5) {
-        color(VOID); rect(xL - pw, y_top, 1, ph);
-    }
+    color(col_hi);   rect(xL - hi_w, y_top, hi_w, ph);
+    if (pw >= 5) { color(VOID); rect(xL - pw, y_top, 1, ph); }
 
-    // Right temple pillar.
+    // Right pillar
     color(col_body); rect(xR, y_top, pw, ph);
-    color(col_hi);   rect(xR, y_top, 2, ph);
-    if (pw >= 5) {
-        color(VOID); rect(xR + pw - 1, y_top, 1, ph);
-    }
+    color(col_hi);   rect(xR, y_top, hi_w, ph);
+    if (pw >= 5) { color(VOID); rect(xR + pw - 1, y_top, 1, ph); }
 
     // Overhead carved stone arch spanning both pillars.
     if (with_arch && xR > xL) {
-        let ah: i64 = clamp_i64((6 * FOCAL) / dz, 2, 14);
+        let ah: i64 = clamp_i64((6 * s_fp + 128) >> 8, 1, 20);
         color(col_body); rect(xL - pw, y_top - ah / 2, (xR - xL) + pw * 2, ah);
         color(col_edge); rect(xL, y_top + ah / 2 - 1, xR - xL, 1);
         if (ah >= 5) {
             let midx: i64 = (xL + xR) / 2;
             color(col_hi); rect(midx - ah / 2, y_top - ah / 2, ah, ah + 2);
+            light(100);
             color(EMBER);  rect(midx - 1, y_top - 1, 2, 2);
+            light(-1);
         }
     }
 
-    // Flickering wall torch sconces on inner faces of pillars!
-    if (wz < 170 && wz > -4) {
-        let ty: i64 = proj_y(21 * FP, wz);
-        let tr: i64 = clamp_i64((3 * FOCAL) / dz, 1, 5);
-        let flick: i64 = ((g_t + wz) / 3) % 3;
-        let fy: i64 = ty - tr - (flick == 0 ? 1 : 0);
-        color(VOID);
-        rect(xL, ty, tr + 1, 2);
-        rect(xR - tr - 1, ty, tr + 1, 2);
-        color(FLAME);
-        circ(xL + tr, fy, tr);
-        circ(xR - tr, fy, tr);
-        color((flick == 1) ? SPARK : AMBER);
-        circ(xL + tr, fy, (tr > 2) ? tr - 1 : 1);
-        circ(xR - tr, fy, (tr > 2) ? tr - 1 : 1);
+    // Tapered wall torch braziers visible smoothly all the way from Z_FAR!
+    if (z_fp < (Z_FAR - 4) * FP && z_fp > -22 * FP) {
+        let ty: i64 = fp_to_px(proj_y_fp(21 * FP, z_fp));
+        let flick: i64 = ((g_t + seed * 5) / 3) % 3;
+        draw_torch_brazier(xL, 1, ty, s_fp, flick);
+        draw_torch_brazier(xR, -1, ty, s_fp, (flick + 1) % 3);
     }
 }
 
-// ---- turn junction dead-end wall with giant glowing arrow sigil ----
-fn draw_turn_wall() {
-    let wz: i64 = g_turn_z / FP + 20;
-    if (wz < 4 || wz > Z_FAR) { return; }
-    let mut dz: i64 = wz + Z_CAM;
-    if (dz < 16) { dz = 16; }
+// ---- grounded dead-end temple masonry wall + corner jamb pillars + glowing arrow ----
+fn draw_turn_wall_at(wall_z_fp: i64, tkind: i64, pan_px: i64, is_active: bool) {
+    if (wall_z_fp < -26 * FP || wall_z_fp > Z_FAR * FP) { return; }
+    let s_fp: i64 = proj_scale_fp(wall_z_fp);
+    let cx_fp: i64 = proj_x_fp(0, wall_z_fp);
+    let y_flr: i64 = fp_to_px(proj_y_fp(0, wall_z_fp));
 
-    let xL: i64 = proj_x(-(ROAD_HW + 14) * FP, wz);
-    let xR: i64 = proj_x((ROAD_HW + 14) * FP, wz);
-    let y_bot: i64 = proj_y(0, wz);
-    let y_top: i64 = proj_y(PILLAR_H * FP, wz);
-    let w: i64 = xR - xL;
-    let h: i64 = y_bot - y_top;
-    if (w < 6 || h < 6) { return; }
+    let full_w: i64 = ROAD_HW * 2 + 28;
+    let w: i64 = clamp_i64((full_w * s_fp + 128) >> 8, 4, 240);
+    let h: i64 = clamp_i64((PILLAR_H * s_fp + 128) >> 8, 4, 160);
+    let xL: i64 = ((cx_fp - (w << 7) + 128) >> 8) + pan_px;
+    let y_top: i64 = y_flr - h;
+    let wz: i64 = wall_z_fp >> 8;
 
-    // Solid carved stone temple wall blocking straight ahead.
-    color(DUSK);   rect(xL, y_top, w, h);
-    color(SLATE);  rect(xL + 2, y_top + 2, w - 4, h - 4);
-    color(VOID);   rectb(xL, y_top, w, h);
-
-    // Glowing obsidian signboard plaque in center of wall.
-    let cx: i64 = (xL + xR) / 2;
-    let cy: i64 = (y_top + y_bot) / 2;
-    let aw: i64 = clamp_i64(w / 3, 4, 24);
-    let ah: i64 = clamp_i64(h / 5, 3, 12);
-    let pulse: bool = ((g_t / 5) % 2 == 0);
-    let sig_c: i64 = pulse ? SPARK : GLOW;
-    let rim_c: i64 = pulse ? AMBER : BLAZE;
-
-    color(CINDER); rect(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
-    color(rim_c);  rectb(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
-
-    // Bold directional arrow sigil: LEFT (<--), RIGHT (-->), or T-JUNCTION (<-->).
-    color(sig_c);
-    let shaft_h: i64 = clamp_i64(ah / 2, 2, 5);
-    rect(cx - aw + 2, cy - shaft_h / 2, aw * 2 - 4, shaft_h);
-    if (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH) {
-        let ax: i64 = cx - aw + 2;
-        for (let mut s: i64 = 0; s < ah; s += 1) {
-            rect(ax + s, cy - s, 2, s * 2 + 1);
-        }
+    // Grounded recessed masonry wall (light(72) depth shading).
+    light(72);
+    let wall_c: i64 = (wz > 190) ? VOID : ((wz > 130) ? NIGHT : DUSK);
+    let stone_c: i64 = (wz > 190) ? NIGHT : ((wz > 130) ? DUSK : SLATE);
+    color(wall_c);  rect(xL, y_top, w, h);
+    if (w > 6 && h > 6) {
+        color(stone_c); rect(xL + 2, y_top + 2, w - 4, h - 4);
+        // Horizontal masonry stone courses.
+        color(VOID);
+        rect(xL + 1, y_top + h / 3, w - 2, 1);
+        rect(xL + 1, y_top + (h * 2) / 3, w - 2, 1);
     }
-    if (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH) {
-        let ax: i64 = cx + aw - 3;
-        for (let mut s: i64 = 0; s < ah; s += 1) {
-            rect(ax - s, cy - s, 2, s * 2 + 1);
+    light(-1);
+    color(VOID); rectb(xL, y_top, w, h + 3);
+    // Grounded foundation plinth extending +3px past y_flr to seal floor scanline steps.
+    color(DUSK);  rect(xL, y_flr, w, 3);
+    color(STEEL); rect(xL, y_flr - 2, w, 2);
+
+    // Carved side corner jamb pillars framing the open wing(s).
+    let jp_w: i64 = clamp_i64((5 * s_fp + 128) >> 8, 2, 14);
+    let open_l: bool = (tkind == TURN_LEFT || tkind == TURN_BOTH);
+    let open_r: bool = (tkind == TURN_RIGHT || tkind == TURN_BOTH);
+    if (open_l) {
+        color(SLATE); rect(xL, y_top - 2, jp_w, h + 5);
+        color(STEEL); rect(xL + jp_w - 1, y_top - 2, 1, h + 5);
+        color(VOID);  rectb(xL, y_top - 2, jp_w, h + 5);
+    }
+    if (open_r) {
+        color(SLATE); rect(xL + w - jp_w, y_top - 2, jp_w, h + 5);
+        color(STEEL); rect(xL + w - jp_w, y_top - 2, 1, h + 5);
+        color(VOID);  rectb(xL + w - jp_w, y_top - 2, jp_w, h + 5);
+    }
+
+    // Giant glowing directional arrow plaque (emissive light(100)).
+    if (w >= 10 && h >= 8) {
+        let cx: i64 = xL + w / 2;
+        let cy: i64 = y_top + h / 2;
+        let aw: i64 = clamp_i64(w / 3, 3, 26);
+        let ah: i64 = clamp_i64(h / 5, 2, 12);
+        let apex: bool = is_active && (g_turn_z <= 18 * FP);
+        let pulse: bool = ((g_t / 4) % 2 == 0);
+        let sig_c: i64 = (apex || pulse) ? SPARK : GLOW;
+        let rim_c: i64 = (is_active && g_turn_buf_dir != 0) ? TIDE : (pulse ? AMBER : BLAZE);
+
+        light(100);
+        color(CINDER); rect(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
+        color(rim_c);  rectb(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
+        color(sig_c);
+        let shaft_h: i64 = clamp_i64(ah / 2, 2, 5);
+        rect(cx - aw + 2, cy - shaft_h / 2, aw * 2 - 4, shaft_h);
+        if (open_l) {
+            let ax: i64 = cx - aw + 2;
+            for (let mut s: i64 = 0; s < ah; s += 1) {
+                rect(ax + s, cy - s, 2, s * 2 + 1);
+            }
         }
+        if (open_r) {
+            let ax: i64 = cx + aw - 3;
+            for (let mut s: i64 = 0; s < ah; s += 1) {
+                rect(ax - s, cy - s, 2, s * 2 + 1);
+            }
+        }
+        light(-1);
     }
 }
 // --- end import: render.ember ---
 // --- begin import: entities.ember ---
-// CINDER RUN - depth-sorted 3D obstacles, ember-gems, relics, runner & sentinel.
+// CINDER RUN - 64-slot slice-bound depth-sorted 3D objects, faceted gems,
+// raised 5-spike overhead beams, runner, sentinel & glowing sparks.
 
-// ---- draw one 3D obstacle scaled accurately by perspective depth ----
-fn draw_obs(idx: i64) {
-    let k: i64 = obs[idx].kind;
+// ---- draw one 3D obstacle with continuous fixed-point 1px width & grounded height ----
+fn draw_obs(o: Obs[], idx: i64) {
+    let k: i64 = o[idx].kind;
     if (k == OBS_NONE || k == OBS_GAP) { return; }
-    let wz: i64 = obs[idx].z / FP;
-    if (wz < -6 || wz > Z_FAR - 8) { return; }
+    let z_fp: i64 = o[idx].z;
+    if (z_fp < -30 * FP || z_fp > Z_FAR * FP) { return; }
 
-    let mask: i64 = obs[idx].mask;
-    let y_flr: i64 = proj_y(0, wz);
+    let s_fp: i64 = proj_scale_fp(z_fp);
+    let wz: i64 = z_fp >> 8;
+    let mask: i64 = o[idx].mask;
+    let y_flr: i64 = fp_to_px(proj_y_fp(0, z_fp));
 
     if (k == OBS_HIGH) {
-        // Low-hanging carved flame lintel beam across the corridor: SLIDE UNDER!
-        let xL: i64 = proj_x(-ROAD_HW * FP, wz);
-        let xR: i64 = proj_x(ROAD_HW * FP, wz);
-        let y_top: i64 = proj_y(21 * FP, wz);
-        let y_bot: i64 = proj_y(11 * FP, wz);
-        let bw: i64 = xR - xL;
-        let bh: i64 = y_bot - y_top;
-        if (bw < 4 || bh < 2) { return; }
+        // Raised overhead flame lintel (wy_bot=14, wy_top=30): rushes OVER camera on slide!
+        let cx_fp: i64 = proj_x_fp(0, z_fp);
+        let bw: i64 = clamp_i64((ROAD_HW * 2 * s_fp + 128) >> 8, 2, 240);
+        let xL: i64 = (cx_fp - (bw << 7) + 128) >> 8;
+        let xR: i64 = xL + bw;
+        let y_bot: i64 = fp_to_px(proj_y_fp(14 * FP, z_fp));
+        let bh: i64 = clamp_i64((16 * s_fp + 128) >> 8, 2, 140);
+        let y_top: i64 = y_bot - bh;
 
-        // Side support columns anchoring beam outside causeway.
-        let post_w: i64 = clamp_i64(bw / 14, 2, 6);
-        color(DUSK);
-        rect(xL - post_w, y_top, post_w, y_flr - y_top);
-        rect(xR, y_top, post_w, y_flr - y_top);
-        color(STEEL);
-        rect(xL - 1, y_top, 1, y_flr - y_top);
-        rect(xR, y_top, 1, y_flr - y_top);
+        let post_w: i64 = clamp_i64((3 * s_fp + 128) >> 8, 1, 10);
+        let body_c: i64 = (wz > 200) ? NIGHT : ((wz > 130) ? DUSK : SLATE);
+        let top_c: i64  = (wz > 200) ? DUSK  : ((wz > 130) ? SLATE : FOG);
+        let post_c: i64 = (wz > 180) ? NIGHT : DUSK;
 
-        // Sleek carved stone lintel beam with warning crimson rune band!
-        color(SLATE);  rect(xL, y_top, bw, bh);
-        color(FOG);    rect(xL, y_top, bw, (bh > 5) ? 2 : 1);
-        if (bh >= 6) {
-            color(CINDER); rect(xL + 2, y_top + bh / 2 - 1, bw - 4, 2);
-            color(AMBER);  rect(xL + bw / 3, y_top + bh / 2 - 1, bw / 3, 2);
+        light(-1);
+        // Side support columns anchored to floor.
+        let post_h: i64 = y_flr - y_top;
+        if (post_h > 0) {
+            color(post_c);
+            rect(xL - post_w, y_top, post_w, post_h);
+            rect(xR, y_top, post_w, post_h);
+            color(STEEL);
+            rect(xL - 1, y_top, 1, post_h);
+            rect(xR, y_top, 1, post_h);
         }
-        color(VOID);   rectb(xL, y_top, bw, bh);
 
-        // Blazing downward flame barrier teeth along bottom edge!
-        color(EMBER);  rect(xL + 1, y_bot - 2, bw - 2, 2);
-        let teeth: i64 = clamp_i64(bw / 11, 3, 8);
-        let step: i64 = bw / teeth;
-        let fl: i64 = (g_t / 3) % 2;
-        for (let mut t: i64 = 0; t < teeth; t += 1) {
-            let fx: i64 = xL + t * step + 1;
-            let fh: i64 = clamp_i64(bh / 2 + ((t + fl) % 2) * 2, 2, 6);
-            color(FLAME); rect(fx, y_bot, (step > 3) ? step - 2 : 2, fh);
-            color(GLOW);  rect(fx + 1, y_bot, 1, (fh > 2) ? fh - 2 : 1);
+        // Carved stone lintel beam with proportional inner rune band scaling with bh!
+        color(body_c); rect(xL, y_top, bw, bh);
+        color(top_c);  rect(xL, y_top, bw, clamp_i64(bh / 6, 1, 4));
+        if (bh >= 4 && bw >= 6) {
+            let band_h: i64 = clamp_i64(bh / 4, 1, 8);
+            let band_y: i64 = y_top + (bh - band_h) / 2;
+            color(CINDER); rect(xL + 2, band_y, bw - 4, band_h);
+            light(100);
+            color(AMBER);  rect(xL + bw / 4, band_y, bw / 2, band_h);
+            light(-1);
         }
+        color(VOID); rectb(xL, y_top, bw, bh);
+
+        // Fixed count of 5 proportional flame spikes evenly spaced across xL..xR!
+        light(100);
+        let rim_h: i64 = clamp_i64(bh / 7, 1, 3);
+        color(EMBER); rect(xL + 1, y_bot - rim_h, (bw > 2) ? (bw - 2) : 1, rim_h);
+        let fl: i64 = (g_t / 3) & 1;
+        for (let mut t: i64 = 0; t < 5; t += 1) {
+            let fx0: i64 = xL + (t * bw) / 5;
+            let fx1: i64 = xL + ((t + 1) * bw) / 5;
+            let slot_w: i64 = fx1 - fx0;
+            let sw: i64 = (slot_w > 2) ? (slot_w - 1) : 1;
+            let sx: i64 = fx0 + (slot_w - sw) / 2;
+            let sp_world: i64 = 4 + (((t + fl) & 1) * 2);
+            let fh: i64 = clamp_i64((sp_world * s_fp + 128) >> 8, 1, 22);
+            color(FLAME); rect(sx, y_bot, sw, fh);
+            let inner_w: i64 = clamp_i64(sw / 2, 1, sw);
+            let inner_h: i64 = clamp_i64((fh * 2) / 3, 1, fh);
+            color((fl == 0) ? GLOW : AMBER);
+            rect(sx + (sw - inner_w) / 2, y_bot, inner_w, inner_h);
+        }
+        light(-1);
         return;
     }
 
-    // Lane-based obstacles (OBS_LOW, OBS_PILLAR, OBS_SNAG).
+    // Lane-based obstacles (OBS_LOW, OBS_PILLAR, OBS_SNAG) with 1px continuous width.
     for (let mut lane: i64 = -1; lane <= 1; lane += 1) {
         if ((mask & (1 << (lane + 1))) == 0) { continue; }
-        let x0: i64 = proj_x((lane * LANE_W - 6) * FP, wz);
-        let x1: i64 = proj_x((lane * LANE_W + 6) * FP, wz);
-        let w: i64 = clamp_i64(x1 - x0, 3, 64);
+        let cx_fp: i64 = proj_x_fp(lane * LANE_W * FP, z_fp);
+        let w: i64 = clamp_i64((12 * s_fp + 128) >> 8, 1, 140);
+        let x0: i64 = (cx_fp - (w << 7) + 128) >> 8;
 
         if (k == OBS_LOW) {
-            // Low trip-fire barrier / fallen scorched log: JUMP OVER!
-            let y_top: i64 = proj_y(8 * FP, wz);
-            let h: i64 = clamp_i64(y_flr - y_top, 2, 26);
-            color(CINDER); rect(x0, y_top, w, h);
-            color(EMBER);  rect(x0 + 1, y_top + 1, (w > 2) ? w - 2 : 1, (h > 2) ? h - 2 : 1);
-            let flick: i64 = (g_t / 3 + lane) % 2;
-            color(BLAZE);  rect(x0, y_top - 2 + flick, w, 2);
-            color(GLOW);   rect(x0 + w / 4, y_top - 1, w / 2, 1);
-            color(VOID);   rect(x0, y_flr - 1, w, 2);
+            let h: i64 = clamp_i64((8 * s_fp + 128) >> 8, 1, 64);
+            let y_top: i64 = y_flr - h;
+            let base_c: i64 = (wz > 190) ? VOID : CINDER;
+            let mid_c: i64  = (wz > 190) ? CINDER : EMBER;
+            light(-1);
+            color(base_c); rect(x0, y_top, w, h);
+            if (w >= 3 && h >= 3) {
+                color(mid_c); rect(x0 + 1, y_top + 1, w - 2, h - 2);
+            }
+            color(VOID); rect(x0, y_flr - 1, w, 2);
+            light(100);
+            let flick: i64 = ((g_t / 3) + lane) & 1;
+            let fh: i64 = clamp_i64((2 * s_fp + 128) >> 8, 1, 6);
+            color(BLAZE); rect(x0, y_top - fh + flick, w, fh);
+            if (w >= 4) {
+                color(GLOW); rect(x0 + w / 4, y_top - fh / 2, w / 2, 1);
+            }
+            light(-1);
         } else if (k == OBS_PILLAR) {
-            // Solid Obsidian Obelisk (floor to ceiling): DODGE LANE!
-            let y_top: i64 = proj_y(34 * FP, wz);
-            let h: i64 = clamp_i64(y_flr - y_top, 4, 96);
-            let col_main: i64 = (wz > 130) ? VOID : CINDER;
-            let col_side: i64 = (wz > 130) ? NIGHT : EMBER;
+            let h: i64 = clamp_i64((34 * s_fp + 128) >> 8, 2, 160);
+            let y_top: i64 = y_flr - h;
+            let mut col_main: i64 = CINDER;
+            let mut col_side: i64 = EMBER;
+            let mut col_cap: i64 = STEEL;
+            if (wz > 205) {
+                col_main = VOID; col_side = NIGHT; col_cap = DUSK;
+            } else if (wz > 145) {
+                col_main = NIGHT; col_side = CINDER; col_cap = SLATE;
+            } else if (wz > 80) {
+                col_main = CINDER; col_side = EMBER; col_cap = STEEL;
+            }
+            light(-1);
             color(col_main); rect(x0, y_top, w, h);
-            color(col_side); rect(x0, y_top, (w > 5) ? 3 : 1, h);
-            color(STEEL);    rect(x0, y_top, w, 2);
+            let side_w: i64 = clamp_i64(w / 4, 1, 5);
+            color(col_side); rect(x0, y_top, side_w, h);
+            color(col_cap);  rect(x0, y_top, w, clamp_i64(h / 14, 1, 3));
             color(VOID);     rectb(x0, y_top, w, h);
-            if (w >= 6 && h >= 14) {
-                let rx: i64 = x0 + w / 2 - 1;
-                color(FLAME); rect(rx, y_top + h / 4, 2, h / 2);
-                color(AMBER); rect(rx, y_top + h / 3, 2, h / 5);
+            if (w >= 5 && h >= 10) {
+                let rw: i64 = clamp_i64(w / 5, 1, 4);
+                let rx: i64 = x0 + (w - rw) / 2;
+                light(100);
+                color(FLAME); rect(rx, y_top + h / 4, rw, h / 2);
+                color(AMBER); rect(rx, y_top + h / 3, rw, h / 5);
+                light(-1);
             }
         } else if (k == OBS_SNAG) {
-            // Cracked Ember Root / Snag (causes stumble on hit).
-            let y_top: i64 = proj_y(5 * FP, wz);
-            let h: i64 = clamp_i64(y_flr - y_top, 2, 16);
-            color(VOID);   rect(x0 + 1, y_top, (w > 2) ? w - 2 : 2, h);
-            color(FLAME);  rect(x0 + 2, y_top + 1, (w > 4) ? w - 4 : 1, (h > 2) ? h - 2 : 1);
-            color(AMBER);  rect(x0 + w / 3, y_top, w / 3, 1);
+            let h: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 40);
+            let y_top: i64 = y_flr - h;
+            light(-1);
+            color(VOID); rect(x0, y_top, w, h);
+            light(100);
+            if (w >= 3 && h >= 2) {
+                color(FLAME); rect(x0 + 1, y_top + 1, w - 2, h - 1);
+            }
+            color(AMBER); rect(x0 + w / 3, y_top, clamp_i64(w / 3, 1, w), 1);
+            light(-1);
         }
     }
 }
 
-// ---- draw 3D ember-gems & Shield/Magnet relics ----
-fn draw_pickup(idx: i64) {
-    let k: i64 = pk[idx].kind;
+// ---- draw faceted diamond ember-gems & clean aspect-locked relics ----
+fn draw_pickup(p: Pickup[], idx: i64) {
+    let k: i64 = p[idx].kind;
     if (k == PK_NONE) { return; }
-    let wz: i64 = pk[idx].z / FP;
-    if (wz < -6 || wz > Z_FAR - 10) { return; }
-    let mut dz: i64 = wz + Z_CAM;
-    if (dz < 16) { dz = 16; }
+    let z_fp: i64 = p[idx].z;
+    if (z_fp < -30 * FP || z_fp > Z_FAR * FP) { return; }
 
+    let s_fp: i64 = proj_scale_fp(z_fp);
     let bob_fp: i64 = (sin32(g_t * 2 + idx * 5) * FP) / 100;
-    let sx: i64 = proj_x(pk[idx].wx, wz);
-    let sy: i64 = proj_y(pk[idx].wy + bob_fp, wz);
-    let sy_flr: i64 = proj_y(0, wz);
-    let r: i64 = clamp_i64((4 * FOCAL) / dz, 1, 7);
+    let cx_fp: i64 = proj_x_fp(p[idx].wx, z_fp);
+    let cy_fp: i64 = proj_y_fp(p[idx].wy + bob_fp, z_fp);
+    let sx: i64 = fp_to_px(cx_fp);
+    let sy: i64 = fp_to_px(cy_fp);
+    let sy_flr: i64 = fp_to_px(proj_y_fp(0, z_fp));
+    let r: i64 = clamp_i64((4 * s_fp + 128) >> 8, 1, 10);
 
-    // Ground contact shadow under floating gem so jump height is crystal clear!
+    // Ground contact shadow centered cleanly under floating pickup.
     if (r >= 2 && sy_flr < 143 && sy_flr > sy + 1) {
+        let sh_w: i64 = clamp_i64((r * 3) / 2, 2, 14);
+        let sh_x: i64 = (cx_fp - (sh_w << 7) + 128) >> 8;
+        light(-1);
         color(VOID);
-        rect(sx - r + 1, sy_flr, r * 2 - 2, 1);
+        rect(sh_x, sy_flr, sh_w, 1);
     }
 
+    light(100);
     if (k == PK_GEM) {
-        let spin: i64 = ((g_t / 4 + idx) % 4);
-        let rw: i64 = (spin == 1 || spin == 3) ? clamp_i64((r * 2) / 3, 1, r) : r;
-        color(FLAME); rect(sx - rw, sy - r, rw * 2 + 1, r * 2 + 1);
-        color(AMBER); rect(sx - rw + 1, sy - r + 1, (rw > 1) ? rw * 2 - 1 : 1, (r > 1) ? r * 2 - 1 : 1);
-        color((spin == 0) ? SPARK : GLOW);
-        rect(sx - (rw / 2), sy - (r / 2), 1, (r > 2) ? 2 : 1);
+        // Faceted diamond crystal scaling smoothly from 1px sparkle to gleaming gem!
+        let spin_s: i64 = abs_i64(sin32(g_t * 2 + idx * 5));
+        let rw: i64 = clamp_i64((r * (55 + (spin_s * 45) / 100) + 50) / 100, 1, r);
+
+        if (r == 1) {
+            color((spin_s > 60) ? SPARK : AMBER);
+            rect(sx, sy - 1, 1, 2);
+        } else if (r == 2) {
+            color(FLAME); rect(sx, sy - 2, 1, 5);
+            color(AMBER); rect(sx - 1, sy - 1, 3, 3);
+            color((spin_s > 70) ? SPARK : GLOW); pset(sx, sy - 1, (spin_s > 70) ? SPARK : GLOW);
+        } else {
+            // Tapered 5-band faceted diamond silhouette.
+            let mid_w: i64 = rw * 2 + 1;
+            let sh_w: i64 = clamp_i64(rw + 1, 2, mid_w);
+            let tip_h: i64 = clamp_i64(r / 3, 1, 3);
+            let mid_h: i64 = clamp_i64(r / 2, 1, 4);
+            // Outer diamond contour (FLAME)
+            color(FLAME);
+            rect(sx - 1, sy - r, 3, 1);
+            rect(sx - sh_w / 2, sy - r + tip_h, sh_w, r - tip_h);
+            rect(sx - rw, sy - mid_h / 2, mid_w, mid_h);
+            rect(sx - sh_w / 2, sy, sh_w, r - tip_h);
+            rect(sx - 1, sy + r - 1, 3, 1);
+            // Inner upper-bright & lower-warm crystal facets
+            let iw: i64 = clamp_i64(mid_w - 2, 1, mid_w);
+            let ih: i64 = clamp_i64(r - 1, 1, r);
+            color(AMBER); rect(sx - iw / 2, sy - ih / 2, iw, ih);
+            color(GLOW);  rect(sx - iw / 2, sy - ih / 2, clamp_i64(iw, 1, mid_w), clamp_i64(ih / 2, 1, ih));
+            // Smooth spinning specular glint
+            let gx_off: i64 = ((spin_s - 50) * rw) / 100;
+            color(SPARK);
+            rect(sx - gx_off / 2, sy - r / 2, 1, clamp_i64(r / 3, 1, 3));
+        }
     } else if (k == PK_SHIELD) {
-        let pr: i64 = clamp_i64(r + 1, 2, 8);
-        color(VOID);  circ(sx, sy, pr + 1);
-        color(TIDE);  circ(sx, sy, pr);
-        color(FROST); circ(sx, sy, (pr > 2) ? pr - 2 : 1);
-        if ((g_t / 4) % 2 == 0) {
-            pset(sx - 1, sy - 1, SPARK);
+        // Aspect-locked kite-shield relic silhouette.
+        let pr: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 10);
+        let sw: i64 = pr * 2;
+        let x0: i64 = (cx_fp - (sw << 7) + 128) >> 8;
+        let y0: i64 = sy - pr;
+        color(VOID);  rect(x0 - 1, y0 - 1, sw + 2, pr + 2);
+        color(TIDE);  rect(x0, y0, sw, pr);
+        if (pr >= 2) {
+            let bw: i64 = clamp_i64(sw - 2, 2, sw);
+            color(TIDE);  rect(x0 + (sw - bw) / 2, sy, bw, clamp_i64(pr / 2 + 1, 1, pr));
+            color(TIDE);  rect(sx - 1, sy + pr / 2, 2, clamp_i64(pr - pr / 2, 1, pr));
+            color(FROST); rect(x0 + 2, y0 + 2, clamp_i64(sw - 4, 1, sw), clamp_i64(pr - 1, 1, pr));
         }
+        if ((g_t / 4) % 2 == 0) { pset(sx - 1, y0 + 2, SPARK); }
     } else if (k == PK_MAGNET) {
-        let pr: i64 = clamp_i64(r + 1, 2, 8);
-        color(VOID);  rect(sx - pr - 1, sy - pr - 1, pr * 2 + 2, pr * 2 + 2);
-        color(TIDE);  rect(sx - pr, sy - pr, pr * 2, pr * 2);
-        color(VOID);  rect(sx - pr / 2, sy - pr, pr, pr);
-        color(GLOW);  rect(sx - pr, sy - pr, pr / 2 + 1, 2);
-        color(FLAME); rect(sx + pr / 2, sy - pr, pr / 2 + 1, 2);
+        // Aspect-locked horseshoe magnet silhouette.
+        let pr: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 10);
+        let sw: i64 = pr * 2;
+        let x0: i64 = (cx_fp - (sw << 7) + 128) >> 8;
+        let y0: i64 = sy - pr;
+        let arm: i64 = clamp_i64(pr / 2 + 1, 1, pr);
+        color(VOID);  rect(x0 - 1, y0 - 1, sw + 2, sw + 2);
+        color(TIDE);  rect(x0, y0, sw, sw);
+        if (pr >= 2) {
+            color(VOID);  rect(x0 + arm, y0, clamp_i64(sw - arm * 2, 1, sw), pr + 1);
+            color(GLOW);  rect(x0, y0, arm, clamp_i64(pr / 2, 1, 3));
+            color(FLAME); rect(x0 + sw - arm, y0, arm, clamp_i64(pr / 2, 1, 3));
+        }
     } else if (k == PK_SLOW) {
-        let pr: i64 = clamp_i64(r + 1, 2, 7);
-        color(VOID);  rect(sx - pr - 1, sy - pr - 1, pr * 2 + 2, pr * 2 + 2);
-        color(TIDE);  rect(sx - pr, sy - pr, pr * 2, 2);
-        color(TIDE);  rect(sx - pr, sy + pr - 2, pr * 2, 2);
-        color(FROST); rectb(sx - pr, sy - pr, pr * 2, pr * 2);
-        color(GLOW);  rect(sx - 1, sy - pr + 2, 2, pr - 1);
-        color(AMBER); rect(sx - pr + 2, sy + 1, pr * 2 - 4, pr - 2);
-        if ((g_t / 4) % 2 == 0) { pset(sx - pr + 1, sy - pr + 1, SPARK); }
+        // Aspect-locked Chrono Hourglass silhouette.
+        let pr: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 9);
+        let sw: i64 = pr * 2;
+        let x0: i64 = (cx_fp - (sw << 7) + 128) >> 8;
+        let y0: i64 = sy - pr;
+        color(VOID);  rect(x0 - 1, y0 - 1, sw + 2, sw + 2);
+        color(FROST); rect(x0, y0, sw, clamp_i64(pr / 3, 1, 2));
+        color(FROST); rect(x0, y0 + sw - clamp_i64(pr / 3, 1, 2), sw, clamp_i64(pr / 3, 1, 2));
+        if (pr >= 2) {
+            color(TIDE);  rect(x0 + 1, y0 + 2, clamp_i64(sw - 2, 1, sw), clamp_i64(pr - 2, 1, pr));
+            color(TIDE);  rect(x0 + 1, sy + 1, clamp_i64(sw - 2, 1, sw), clamp_i64(pr - 2, 1, pr));
+            color(GLOW);  rect(sx - 1, sy - 1, 2, 3);
+            color(AMBER); rect(x0 + 2, sy + 2, clamp_i64(sw - 4, 1, sw), clamp_i64(pr - 3, 1, pr));
+        }
+        if ((g_t / 4) % 2 == 0) { pset(x0 + 1, y0 + 1, SPARK); }
     }
+    light(-1);
 }
 
-// ---- depth-sorted 3D world geometry (back-to-front in 6 slices) ----
+// ---- 64-slot slice-bound back-to-front depth-sorted draw list ----
 fn draw_3d_objects() {
-    let scroll_mod: i64 = (g_scroll / FP) % PILLAR_STEP;
-    let base_idx: i64 = (g_scroll / FP) / PILLAR_STEP;
+    let dz: i64[] = dl_z[..];
+    let dk: i64[] = dl_key[..];
+    let o: Obs[] = obs[..];
+    let p: Pickup[] = pk[..];
+
+    let mut n: i64 = 0;
     let has_turn: bool = (g_turn_kind != TURN_NONE);
-    let wall_z: i64 = g_turn_z / FP + 20;
-    let mut wall_drawn: bool = false;
+    let wall_z_fp: i64 = g_turn_z + 20 * FP;
 
-    for (let mut k: i64 = 5; k >= 0; k -= 1) {
-        let pz: i64 = k * PILLAR_STEP - scroll_mod + 10;
-        let z_hi: i64 = pz + PILLAR_STEP / 2;
-        let z_lo: i64 = (k == 0) ? -14 : (pz - PILLAR_STEP / 2);
+    // 1. Up to 7 flanking temple pillar pairs using sub-pixel g_scroll % (PILLAR_STEP * FP).
+    let step_fp: i64 = PILLAR_STEP * FP;
+    let mut scroll_mod_fp: i64 = g_scroll % step_fp;
+    if (scroll_mod_fp < 0) { scroll_mod_fp += step_fp; }
+    let base_idx: i64 = g_scroll / step_fp;
+    for (let mut k: i64 = 0; k < 7; k += 1) {
+        let pz_fp: i64 = k * step_fp - scroll_mod_fp - 16 * FP;
+        if (pz_fp < -30 * FP || pz_fp > Z_FAR * FP) { continue; }
+        if (has_turn && pz_fp > g_turn_z - 16 * FP) { continue; }
+        let p_num: i64 = base_idx + k;
+        let arch: i64 = ((g_zone == Z_CRYPT || g_zone == Z_VAULT) || ((p_num & 1) == 0)) ? 1 : 0;
+        let packed: i64 = (arch << 7) | (p_num & 127);
+        dz[n] = pz_fp;
+        dk[n] = (ITEM_PILLAR << 8) | packed;
+        n += 1;
+    }
 
-        if (has_turn && !wall_drawn && wall_z <= z_hi && wall_z > z_lo) {
-            draw_turn_wall();
-            wall_drawn = true;
-        }
+    // 2. Active obstacles (excluding OBS_GAP, rendered in floor).
+    for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
+        let k: i64 = o[i].kind;
+        if (k == OBS_NONE || k == OBS_GAP) { continue; }
+        let oz_fp: i64 = o[i].z;
+        if (oz_fp < -30 * FP || oz_fp > Z_FAR * FP) { continue; }
+        if (has_turn && oz_fp > wall_z_fp) { continue; }
+        dz[n] = oz_fp;
+        dk[n] = (ITEM_OBS << 8) | i;
+        n += 1;
+    }
 
-        if (!has_turn || pz < wall_z) {
-            let p_num: i64 = base_idx + k;
-            let arch: bool = (g_zone == Z_CRYPT || g_zone == Z_VAULT) ? true : ((p_num % 2) == 0);
-            draw_pillar_pair(pz, arch);
-        }
+    // 3. Active pickups.
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        if (p[i].kind == PK_NONE) { continue; }
+        let pz_fp: i64 = p[i].z;
+        if (pz_fp < -30 * FP || pz_fp > Z_FAR * FP) { continue; }
+        if (has_turn && pz_fp > wall_z_fp) { continue; }
+        dz[n] = pz_fp;
+        dk[n] = (ITEM_PK << 8) | i;
+        n += 1;
+    }
 
-        for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-            if (obs[i].kind == OBS_NONE) { continue; }
-            let oz: i64 = obs[i].z / FP;
-            if (oz <= z_hi && oz > z_lo) {
-                draw_obs(i);
-            }
-        }
+    // 4. Approaching turn dead-end wall & corner arch.
+    if (has_turn && wall_z_fp >= -26 * FP && wall_z_fp <= Z_FAR * FP) {
+        dz[n] = wall_z_fp;
+        dk[n] = (ITEM_TURN_WALL << 8);
+        n += 1;
+    }
 
-        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
-            if (pk[i].kind == PK_NONE) { continue; }
-            let qz: i64 = pk[i].z / FP;
-            if (qz <= z_hi && qz > z_lo) {
-                draw_pickup(i);
-            }
+    // 5. Sweeping old turn wall during the 16-frame 90-degree turn yaw animation!
+    if (g_turn_anim > 0 && g_old_turn_kind != TURN_NONE) {
+        if (g_old_wall_z >= -26 * FP && g_old_wall_z <= Z_FAR * FP) {
+            dz[n] = g_old_wall_z;
+            dk[n] = (ITEM_OLD_WALL << 8);
+            n += 1;
         }
     }
 
-    if (has_turn && !wall_drawn && wall_z > 0) {
-        draw_turn_wall();
+    // 6. Runner at z_fp = 0 so foreground objects (wz_fp < 0) occlude cleanly in front!
+    dz[n] = 0;
+    dk[n] = (ITEM_RUNNER << 8);
+    n += 1;
+
+    // Insertion-sort descending by dz[i] (back-to-front painter's order, slice-bound!).
+    for (let mut i: i64 = 1; i < n; i += 1) {
+        let kz: i64 = dz[i];
+        let kk: i64 = dk[i];
+        let mut j: i64 = i - 1;
+        while (j >= 0 && dz[j] < kz) {
+            dz[j + 1] = dz[j];
+            dk[j + 1] = dk[j];
+            j -= 1;
+        }
+        dz[j + 1] = kz;
+        dk[j + 1] = kk;
+    }
+
+    // Dispatch strictly back-to-front!
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let key: i64 = dk[i];
+        let kind: i64 = key >> 8;
+        let idx: i64 = key & 255;
+        if (kind == ITEM_PILLAR) {
+            draw_pillar_pair(dz[i], (idx >> 7) != 0, idx & 127);
+        } else if (kind == ITEM_OBS) {
+            draw_obs(o, idx);
+        } else if (kind == ITEM_PK) {
+            draw_pickup(p, idx);
+        } else if (kind == ITEM_TURN_WALL) {
+            draw_turn_wall_at(dz[i], g_turn_kind, 0, true);
+        } else if (kind == ITEM_OLD_WALL) {
+            draw_turn_wall_at(dz[i], g_old_turn_kind, g_yaw_pan, false);
+        } else if (kind == ITEM_RUNNER) {
+            draw_runner();
+        }
     }
 }
 
-// ---- 3rd-person animated explorer runner (run / jump / slide / shield) ----
+// ---- 3rd-person animated explorer runner (run / jump / slide / bank / shield) ----
 fn draw_runner() {
     if (g_invuln_t > 0 && (g_invuln_t / 3) % 2 == 0) { return; }
 
     let wobble: i64 = (g_stumble_t > 0) ? ((g_stumble_t % 4 < 2) ? -2 : 2) : 0;
-    let lean_px: i64 = (g_lean * 4) / FP;
-    let sx: i64 = proj_x(g_px, 0) + wobble;
-    let sy_flr: i64 = proj_y(0, 0);
-    let sy: i64 = proj_y(g_py, 0);
+    let turn_lean: i64 = (g_turn_anim > 0) ? ((g_turn_dir * g_turn_anim) / 4) : 0;
+    let lean_px: i64 = clamp_i64((g_lean * 4) / FP + turn_lean, -5, 5);
+    let sx: i64 = fp_to_px(proj_x_fp(g_px, 0)) + wobble;
+    let sy_flr: i64 = fp_to_px(proj_y_fp(0, 0));
+    let sy: i64 = fp_to_px(proj_y_fp(g_py, 0));
 
+    light(-1);
     let sh_w: i64 = clamp_i64(10 - (g_py / (FP * 3)), 4, 10);
     color(VOID);
     rect(sx - sh_w, sy_flr - 1, sh_w * 2, 3);
@@ -1790,36 +2257,43 @@ fn draw_runner() {
     if (g_shield) {
         let rr: i64 = sliding ? 11 : 14;
         let cy: i64 = sliding ? (sy - 5) : (sy - 12);
+        light(100);
         color((g_t / 4) % 2 == 0 ? TIDE : FROST);
         circb(sx, cy, rr);
+        light(-1);
     }
-
     if (g_magnet_t > 0) {
         let ang: i64 = g_t * 2;
         let ox: i64 = (sin32(ang) * 12) / 100;
         let oy: i64 = (sin32(ang + 8) * 6) / 100;
+        light(100);
         color(GLOW); rect(sx + ox - 1, sy - 12 + oy, 2, 2);
         color(TIDE); rect(sx - ox - 1, sy - 12 - oy, 2, 2);
+        light(-1);
     }
     if (g_slow_t > 0) {
         let ang2: i64 = g_t * 3;
         let tx: i64 = (sin32(ang2) * 10) / 100;
+        light(100);
         pset(sx + tx - 1, sy - 10, FROST);
         pset(sx - tx + 1, sy - 15, TIDE);
+        light(-1);
     }
 }
 
-// ---- chasing Volcanic Sentinel / rolling magma beast looming behind runner ----
+// ---- chasing Volcanic Sentinel looming behind runner ----
 fn draw_sentinel() {
     if (g_threat <= 0) { return; }
     let rise: i64 = (g_threat * 24) / 100;
     let cy: i64 = 152 - rise + (sin32(g_t * 4) / 50);
-    let cx: i64 = proj_x(g_px, 0) + (sin32(g_t * 2) / 25);
+    let cx: i64 = fp_to_px(proj_x_fp(g_px, 0)) + (sin32(g_t * 2) / 25);
     let r: i64 = 14 + (g_threat / 14);
 
+    light(-1);
     color(VOID);   circ(cx, cy, r + 2);
     color(CINDER); circ(cx, cy, r);
     color(EMBER);  circ(cx, cy + 2, r - 3);
+    light(100);
     color(FLAME);
     rect(cx - r + 4, cy - 3, r * 2 - 8, 2);
     rect(cx - 2, cy - r + 3, 4, r);
@@ -1829,31 +2303,35 @@ fn draw_sentinel() {
     rect(cx + 3, cy - 6, 4, 3);
     pset(cx - 6, cy - 5, BLAZE);
     pset(cx + 4, cy - 5, BLAZE);
+    light(-1);
 }
 
-// ---- screen-space ember & spark particles ----
+// ---- screen-space ember & spark particles (slice-bound, emissive light(100)) ----
 fn draw_parts() {
+    let pts: Part[] = pt[..];
+    light(100);
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
-        if (pt[i].life <= 0) { continue; }
-        let px: i64 = pt[i].x / FP;
-        let py: i64 = pt[i].y / FP;
+        if (pts[i].life <= 0) { continue; }
+        let px: i64 = pts[i].x / FP;
+        let py: i64 = pts[i].y / FP;
         if (px < 0 || px >= 160 || py < 0 || py >= 144) { continue; }
-        color(pt[i].col);
-        if (pt[i].life > 8) {
+        color(pts[i].col);
+        if (pts[i].life > 8) {
             rect(px, py, 2, 2);
         } else {
-            pset(px, py, pt[i].col);
+            pset(px, py, pts[i].col);
         }
     }
+    light(-1);
 }
 
 fn draw_scene() {
     draw_backdrop();
     draw_floor();
     draw_3d_objects();
-    draw_runner();
     draw_sentinel();
     draw_parts();
+    light(-1);
 }
 // --- end import: entities.ember ---
 // --- begin import: hud.ember ---
@@ -1942,6 +2420,21 @@ fn draw_zone_name(z: i64, y: i64, col: i64) {
 
 // ---- compact gameplay HUD bar & floating turn/zone/event callouts ----
 fn draw_hud() {
+    light(-1);
+    // Golden edge speed-lines burst during PERFECT TURN mastery!
+    if (g_perfect_turn > 0) {
+        light(100);
+        let len: i64 = clamp_i64(g_perfect_turn / 2, 3, 14);
+        for (let mut k: i64 = 0; k < 5; k += 1) {
+            let ly: i64 = 20 + k * 24 + ((g_t * 3 + k * 7) % 10);
+            let lc: i64 = ((k + g_t) % 2 == 0) ? SPARK : GLOW;
+            color(lc);
+            rect(0, ly, len, 1);
+            rect(160 - len, ly + 4, len, 1);
+        }
+        light(-1);
+    }
+
     // Sleek dark top header bar (12px tall, never blocks 3D horizon).
     color(VOID);  rect(0, 0, 160, 12);
     color(DUSK);  rect(0, 11, 160, 1);
@@ -2003,13 +2496,20 @@ fn draw_hud() {
     if (g_turn_kind != TURN_NONE) {
         let tz: i64 = g_turn_z / FP;
         if (tz < 155 && tz > -10) {
-            let ready: bool = (tz <= 46);
+            let apex: bool = (tz <= 18);
+            let locked: bool = (g_turn_buf_dir != 0);
             let pulse: bool = ((g_t / 4) % 2 == 0);
-            let bg: i64 = ready ? (pulse ? EMBER : CINDER) : VOID;
-            let fg: i64 = ready ? (pulse ? SPARK : GLOW) : AMBER;
+            let bg: i64 = apex ? (pulse ? EMBER : CINDER) : (locked ? NIGHT : VOID);
+            let fg: i64 = locked ? (pulse ? FROST : TIDE) : (apex ? (pulse ? SPARK : GLOW) : AMBER);
             color(bg); rect(38, 24, 84, 11);
             color(fg); rectb(38, 24, 84, 11);
-            if (g_turn_kind == TURN_LEFT) {
+            if (locked) {
+                if (g_turn_buf_dir < 0) {
+                    center_text("<<< TURN LOCKED", 27, fg, VOID);
+                } else {
+                    center_text("TURN LOCKED >>>", 27, fg, VOID);
+                }
+            } else if (g_turn_kind == TURN_LEFT) {
                 center_text("<<< TURN LEFT", 27, fg, VOID);
             } else if (g_turn_kind == TURN_RIGHT) {
                 center_text("TURN RIGHT >>>", 27, fg, VOID);
@@ -2026,11 +2526,13 @@ fn draw_hud() {
         draw_zone_name(g_zone, 28, GLOW);
     }
 
-    // Floating event popup (TURN BONUS / SHIELD / MAGNET / SAVED / STUMBLE!).
+    // Floating event popup (TURN / PERFECT TURN / SHIELD / MAGNET / SAVED / STUMBLE / SLOW).
     if (g_pop_t > 0) {
         let py: i64 = 42 - (44 - g_pop_t) / 4;
         if (g_pop_kind == 1) {
-            center_num_row("TURN +", g_pop_val, "!", py, SPARK);
+            center_num_row("TURN +", g_pop_val, "!", py, GLOW);
+        } else if (g_pop_kind == 8) {
+            center_num_row("PERFECT TURN +", g_pop_val, "!", py, ((g_t / 3) % 2 == 0) ? SPARK : GLOW);
         } else if (g_pop_kind == 2) {
             center_text("AEGIS SHIELD!", py, FROST, VOID);
         } else if (g_pop_kind == 3) {
@@ -2187,6 +2689,10 @@ fn reset_run() {
     g_vp_x = 80;
     g_vp_y = 52;
     g_cam_y = 24;
+    g_vp_x_fp = 80 * FP;
+    g_vp_y_fp = 52 * FP;
+    g_cam_y_fp = 24 * FP;
+    g_sky_yaw = 0;
     g_bend = 0;
     g_bend_target = 0;
     g_shake = 0;
@@ -2194,6 +2700,8 @@ fn reset_run() {
     g_pop_t = 0;
     g_new_best = false;
     g_seq_i = -1;
+    g_music_sec = 0;
+    g_arp_vol = 10;
 
     clear_world();
     g_wave_cnt = 0;
@@ -2214,26 +2722,27 @@ fn tick_demo_ai() {
 
     if (g_turn_kind != TURN_NONE) {
         let tz: i64 = g_turn_z / FP;
-        if (tz < 24 && tz > -4) {
+        if (tz <= 18 && tz > -4) {
             if (g_turn_kind == TURN_LEFT) { ai_l = true; }
             else { ai_r = true; }
         }
     } else {
         let my_bit: i64 = 1 << (g_lane + 1);
+        let o: Obs[] = obs[..];
         for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-            let k: i64 = obs[i].kind;
+            let k: i64 = o[i].kind;
             if (k == OBS_NONE) { continue; }
-            let oz: i64 = obs[i].z / FP;
+            let oz: i64 = o[i].z / FP;
             if (oz > 42 || oz < 6) { continue; }
-            if ((obs[i].mask & my_bit) == 0) { continue; }
+            if ((o[i].mask & my_bit) == 0) { continue; }
             if (k == OBS_GAP || k == OBS_LOW || k == OBS_SNAG) {
                 ai_j = true;
             } else if (k == OBS_HIGH) {
                 ai_s = true;
             } else if (k == OBS_PILLAR) {
-                if (g_lane > -1 && (obs[i].mask & (1 << g_lane)) == 0) {
+                if (g_lane > -1 && (o[i].mask & (1 << g_lane)) == 0) {
                     ai_l = true;
-                } else if (g_lane < 1 && (obs[i].mask & (1 << (g_lane + 2))) == 0) {
+                } else if (g_lane < 1 && (o[i].mask & (1 << (g_lane + 2))) == 0) {
                     ai_r = true;
                 }
             }
@@ -2292,7 +2801,11 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) {
+                music_pause(1);
+            } else {
+                music_pause(0);
+            }
             sfx_pause();
         }
         if (!g_paused) {

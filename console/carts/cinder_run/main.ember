@@ -50,6 +50,10 @@ fn reset_run() {
     g_vp_x = 80;
     g_vp_y = 52;
     g_cam_y = 24;
+    g_vp_x_fp = 80 * FP;
+    g_vp_y_fp = 52 * FP;
+    g_cam_y_fp = 24 * FP;
+    g_sky_yaw = 0;
     g_bend = 0;
     g_bend_target = 0;
     g_shake = 0;
@@ -57,6 +61,8 @@ fn reset_run() {
     g_pop_t = 0;
     g_new_best = false;
     g_seq_i = -1;
+    g_music_sec = 0;
+    g_arp_vol = 10;
 
     clear_world();
     g_wave_cnt = 0;
@@ -77,26 +83,27 @@ fn tick_demo_ai() {
 
     if (g_turn_kind != TURN_NONE) {
         let tz: i64 = g_turn_z / FP;
-        if (tz < 24 && tz > -4) {
+        if (tz <= 18 && tz > -4) {
             if (g_turn_kind == TURN_LEFT) { ai_l = true; }
             else { ai_r = true; }
         }
     } else {
         let my_bit: i64 = 1 << (g_lane + 1);
+        let o: Obs[] = obs[..];
         for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
-            let k: i64 = obs[i].kind;
+            let k: i64 = o[i].kind;
             if (k == OBS_NONE) { continue; }
-            let oz: i64 = obs[i].z / FP;
+            let oz: i64 = o[i].z / FP;
             if (oz > 42 || oz < 6) { continue; }
-            if ((obs[i].mask & my_bit) == 0) { continue; }
+            if ((o[i].mask & my_bit) == 0) { continue; }
             if (k == OBS_GAP || k == OBS_LOW || k == OBS_SNAG) {
                 ai_j = true;
             } else if (k == OBS_HIGH) {
                 ai_s = true;
             } else if (k == OBS_PILLAR) {
-                if (g_lane > -1 && (obs[i].mask & (1 << g_lane)) == 0) {
+                if (g_lane > -1 && (o[i].mask & (1 << g_lane)) == 0) {
                     ai_l = true;
-                } else if (g_lane < 1 && (obs[i].mask & (1 << (g_lane + 2))) == 0) {
+                } else if (g_lane < 1 && (o[i].mask & (1 << (g_lane + 2))) == 0) {
                     ai_r = true;
                 }
             }
@@ -155,7 +162,11 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) {
+                music_pause(1);
+            } else {
+                music_pause(0);
+            }
             sfx_pause();
         }
         if (!g_paused) {

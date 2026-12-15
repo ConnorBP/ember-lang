@@ -1,5 +1,5 @@
 // ============================================================================
-// levels_b.ember - Puzzles 6-10, level dispatcher, and banner labels
+// levels_b.ember - Puzzles 6-10, level dispatcher, star rating & banner labels
 // ============================================================================
 
 // ---- Level 6: ALCHEMIST'S FLUE (Seal side chimney leak with Clay & carve Dirt cap!) ----
@@ -22,14 +22,14 @@ fn build_lv6() {
     lv_fill(17, 7, 2, 8, M_STONE);
     lv_fill(1, 19, 19, 22, M_STONE);
     lv_fill(17, 15, 5, 4, M_DIRT);
-    lv_fill(2, 9, 15, 10, M_WATER);
+    lv_fill(1, 9, 16, 10, M_WATER);
     lv_spout(5, 9, M_WATER, 3, 90);
 
-    // Bottom Lava Furnace directly beneath chimney + continuous Lava drip spout
+    // Bottom Lava Furnace directly beneath chimney + capped Lava spout (rem=45 prevents obsidian softlock)
     lv_fill(34, 25, 17, 16, M_STONE);
     lv_fill(20, 39, 14, 2, M_STONE);
     lv_fill(20, 32, 14, 7, M_LAVA);
-    lv_spout(32, 13, 11, 3, 0);
+    lv_spout(32, 13, M_LAVA, 3, 45);
 
     g_cx = 20;
     g_cy = 12;
@@ -38,9 +38,11 @@ fn build_lv6() {
 // ---- Level 7: OBSIDIAN DAM (Weld a narrow drain shut with Water+Lava!) ----
 fn build_lv7() {
     lv_reset_base(0);
-    // Top-center Lava Reservoir behind Gate B (Amber)
+    // Top-center Lava Reservoir behind Gate B (Amber) with sealed stone shoulders!
     lv_fill(18, 1, 2, 14, M_STONE);
     lv_fill(30, 1, 2, 14, M_STONE);
+    lv_fill(20, 13, 2, 2, M_STONE);
+    lv_fill(28, 13, 2, 2, M_STONE);
     lv_fill(20, 3, 10, 10, M_LAVA);
     lv_spout(25, 2, M_LAVA, 3, 115);
     lv_gate(22, 13, 6, 2, M_GATE_B, 0);
@@ -77,7 +79,8 @@ fn build_lv8() {
     lv_slope(31, 5, 36, 12, 2, M_STONE);
 
     // Central Water Boiler Tank (pre-filled with Water, right Dirt drain plug)
-    lv_fill(13, 19, 2, 12, M_STONE);
+    // Left wall starts at y=20 so Gate B lava (y=18..19) pours cleanly onto floating Oil!
+    lv_fill(13, 20, 2, 11, M_STONE);
     lv_fill(13, 29, 22, 12, M_STONE);
     lv_fill(33, 19, 3, 5, M_STONE);
     lv_fill(33, 24, 3, 5, M_DIRT);
@@ -86,14 +89,15 @@ fn build_lv8() {
     // Upper-left Oil Tank behind Gate A (pours floating Oil across Water surface!)
     lv_fill(1, 15, 12, 3, M_STONE);
     lv_fill(11, 6, 2, 6, M_STONE);
-    lv_fill(2, 8, 9, 7, M_OIL);
+    lv_fill(1, 8, 10, 7, M_OIL);
     lv_spout(5, 7, M_OIL, 4, 25);
     lv_gate(11, 12, 2, 3, M_GATE_A, 0);
 
-    // Lower-left Lava Spark Chamber behind Gate B (ignites floating Oil slick!)
+    // Lower-left Lava Spark Chamber sealed below Gate B (x=10..12, y=20..24)
     lv_fill(1, 25, 12, 16, M_STONE);
-    lv_fill(2, 19, 8, 6, M_LAVA);
-    lv_gate(10, 18, 3, 3, M_GATE_B, 0);
+    lv_fill(10, 20, 3, 5, M_STONE);
+    lv_fill(1, 18, 9, 7, M_LAVA);
+    lv_gate(10, 18, 3, 2, M_GATE_B, 0);
 
     // Lower-right Water Basin receiving clean remaining Water once Dirt plug is dug
     lv_slope(34, 29, 37, 31, 2, M_STONE);
@@ -120,7 +124,7 @@ fn build_lv9() {
     lv_fill(1, 15, 4, 2, M_STONE);
     lv_fill(5, 15, 5, 2, M_DIRT);
     lv_fill(10, 15, 7, 2, M_STONE);
-    lv_fill(2, 4, 13, 11, M_WATER);
+    lv_fill(1, 4, 14, 11, M_WATER);
     lv_spout(5, 2, M_WATER, 3, 0);
     lv_gate(15, 12, 5, 3, M_GATE_A, 0);
 
@@ -129,7 +133,7 @@ fn build_lv9() {
     lv_fill(35, 15, 7, 2, M_STONE);
     lv_fill(42, 15, 5, 2, M_DIRT);
     lv_fill(47, 15, 4, 2, M_STONE);
-    lv_fill(37, 4, 13, 11, M_LAVA);
+    lv_fill(37, 4, 14, 11, M_LAVA);
     lv_spout(46, 2, M_LAVA, 3, 0);
     lv_gate(32, 12, 5, 3, M_GATE_B, 0);
 
@@ -166,7 +170,7 @@ fn build_lv10() {
     lv_fill(14, 1, 2, 21, M_STONE);
     lv_fill(1, 13, 10, 2, M_STONE);
     lv_fill(11, 13, 3, 2, M_DIRT);
-    lv_fill(2, 4, 12, 9, M_LAVA);
+    lv_fill(1, 4, 13, 9, M_LAVA);
     lv_spout(5, 2, M_LAVA, 2, 75);
     lv_fill(11, 19, 4, 2, M_STONE);
     // Gap at x=8..10, y=19..20 drops into waste sump unless bridged with Clay!
@@ -207,7 +211,20 @@ fn level_load(idx: i64) {
     else if (g_lv == 8) { build_lv9(); }
     else { build_lv10(); }
     g_toast_kind = 0;
-    g_toast_t = 150;
+    g_toast_t = 90;
+}
+
+// 3-star mastery combines time par + sparing Clay Plug usage
+fn calc_stars() -> i64 {
+    let par3: i64 = 900 + g_lv * 90;
+    let par2: i64 = 1800 + g_lv * 150;
+    let budget: i64 = g_clay_max - 16;
+    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
+    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
+    let mut stars: i64 = 1;
+    if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
+    if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
+    return stars;
 }
 
 fn draw_level_title(lv: i64) {

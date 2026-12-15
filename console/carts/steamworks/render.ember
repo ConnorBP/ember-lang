@@ -1,401 +1,385 @@
 // ============================================================================
-// render.ember - Fast RLE shaded fluid renderer, turbines, gauges, HUD & UI
+// render.ember - 2D merged static terrain cache, bounded lit fluids & backdrop
 // ============================================================================
 
-const ROT_DX: i64[8] = [5, 4, 0, -4, -5, -4, 0, 4];
-const ROT_DY: i64[8] = [0, 4, 5, 4, 0, -4, -5, -4];
-
-fn load_sprites() {
-    // S_STAR_ON: 9x9 glowing gold completion star
-    sprite(r"""
-        ....e....
-        ...ede...
-        ...dcd...
-        eedcccdcc
-        .cdcccdc.
-        ..ccccc..
-        ..cbbbc..
-        .cb...bc.
-        .b.....b.
-    """, S_STAR_ON);
-
-    // S_STAR_OFF: 9x9 unlit slate completion star
-    sprite(r"""
-        ....4....
-        ...434...
-        ...333...
-        433222334
-        .3222223.
-        ..22222..
-        ..22122..
-        .21...12.
-        .1.....1.
-    """, S_STAR_OFF);
-
-    // S_HUD_DROP: 7x7 alchemical water-flame emblem
-    sprite(r"""
-        ...f...
-        ..f7f..
-        .f7ff7.
-        .ffaff.
-        f7abcf7
-        .fbcdf.
-        ..fff..
-    """, S_HUD_DROP);
-}
-
-fn digits_of(v: i64) -> i64 {
-    let mut n: i64 = 1;
-    let mut r: i64 = v < 0 ? -v : v;
-    while (r >= 10) { r = r / 10; n += 1; }
-    return n;
-}
-
-fn center_text(s: u8[], y: i64, col: i64, sh: i64) {
-    let x: i64 = (160 - textw(s)) / 2;
-    if (sh >= 0) {
-        color(sh);
-        cursor(x + 1, y + 1);
-        text(s);
-    }
-    color(col);
-    cursor(x, y);
-    text(s);
-}
-
-fn draw_panel(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64) {
-    color(VOID);
-    rect(x, y, w, h);
-    color(NIGHT);
-    rect(x + 1, y + 1, w - 2, h - 2);
-    color(outer);
-    rectb(x, y, w, h);
-    color(inner);
-    rectb(x + 2, y + 2, w - 4, h - 4);
-    pset(x + 1, y + 1, AMBER);
-    pset(x + w - 2, y + 1, AMBER);
-    pset(x + 1, y + h - 2, AMBER);
-    pset(x + w - 2, y + h - 2, AMBER);
-}
-
-fn emit_run(pal: u8[], hi: u8[], m: i64, x0: i64, x1: i64, y: i64, py: i64) {
-    if (m == 0) { return; }
-    let px: i64 = PLAY_X + x0 * CS;
-    let pw: i64 = (x1 - x0) * CS;
-    color(pal[m] as i64);
-    rect(px, py, pw, CS);
-    if (m != M_WATER && ((y & 1) == 0 || m >= M_CLAY)) {
-        color(hi[m] as i64);
-        rect(px, py, pw, 1);
-    }
-}
-
-fn draw_row_runs(g: u8[], pal: u8[], hi: u8[], y: i64) {
-    let row: i64 = y * GW;
-    let py: i64 = PLAY_Y + y * CS;
-    let mut m0: i64 = (g[row + 1] as i64) & 15;
-    let mut x0: i64 = 1;
-    for (let mut x: i64 = 2; x < GW - 1; x += 1) {
-        let m: i64 = (g[row + x] as i64) & 15;
-        if (m != m0) {
-            emit_run(pal, hi, m0, x0, x, y, py);
-            m0 = m;
-            x0 = x;
+fn try_merge_span(sx: u8[], sy: u8[], sw: u8[], sh: u8[], sm: u8[], sf: u8[], p0: i64, p1: i64, x0: i64, y: i64, w: i64, v: i64) -> bool {
+    for (let mut k: i64 = p0; k < p1; k += 1) {
+        if ((sx[k] as i64) == x0 && (sw[k] as i64) == w && (sm[k] as i64) == v &&
+            (sf[k] as i64) == 0 && (sy[k] as i64) + (sh[k] as i64) == y) {
+            sh[k] = ((sh[k] as i64) + 1) as u8;
+            return true;
         }
     }
-    emit_run(pal, hi, m0, x0, GW - 1, y, py);
+    return false;
+}
+
+fn scan_static_span(g: u8[], sx: u8[], sy: u8[], sw: u8[], sh: u8[], sm: u8[], sf: u8[], row: i64, y: i64, x0: i64, v: i64, p0: i64, p1: i64) -> i64 {
+    let mut fl: i64 = 0;
+    if (((g[row - GW + x0] as i64) & 15) != v) { fl = 1; }
+    if ((g[row + GW + x0] as i64) == 0) { fl |= 2; }
+
+    let mut x: i64 = x0 + 1;
+    while (x < GW - 1) {
+        if ((g[row + x] as i64) != v) { break; }
+        let mut nf: i64 = 0;
+        if (((g[row - GW + x] as i64) & 15) != v) { nf = 1; }
+        if ((g[row + GW + x] as i64) == 0) { nf |= 2; }
+        if (nf != fl) { break; }
+        x += 1;
+    }
+
+    let w: i64 = x - x0;
+    if (fl == 0 && p0 < p1 && try_merge_span(sx, sy, sw, sh, sm, sf, p0, p1, x0, y, w, v)) {
+        return x;
+    }
+    let n: i64 = sr_n;
+    if (n < MAX_SPANS) {
+        sx[n] = x0 as u8;
+        sy[n] = y as u8;
+        sw[n] = w as u8;
+        sh[n] = 1 as u8;
+        sm[n] = v as u8;
+        sf[n] = fl as u8;
+        sr_n = n + 1;
+    } else {
+        sr_n = MAX_SPANS;
+    }
+    return x;
+}
+
+fn rebuild_terrain_spans() {
+    let g: u8[] = g_grid[..];
+    let sx: u8[] = sr_x[..];
+    let sy: u8[] = sr_y[..];
+    let sw: u8[] = sr_w[..];
+    let sh: u8[] = sr_h[..];
+    let sm: u8[] = sr_m[..];
+    let sf: u8[] = sr_flags[..];
+
+    sr_n = 0;
+    let mut prev0: i64 = 0;
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        let row: i64 = y * GW;
+        let row_n0: i64 = sr_n;
+        let mut x: i64 = 1;
+        while (x < GW - 1) {
+            let v: i64 = g[row + x] as i64;
+            if (v >= 1 && v < 10) {
+                x = scan_static_span(g, sx, sy, sw, sh, sm, sf, row, y, x, v, prev0, row_n0);
+                if (sr_n >= MAX_SPANS) { g_terrain_dirty = 0; return; }
+            } else {
+                x += 1;
+            }
+        }
+        prev0 = row_n0;
+    }
+    g_terrain_dirty = 0;
+}
+
+fn draw_stone_detail(px: i64, py: i64, pw: i64, ph: i64, y: i64, fl: i64) {
+    color(SLATE);
+    if (ph >= 6) { rect(px, py + ph / 2, pw, 1); }
+    let stg: i64 = (y & 1) * 3;
+    if (pw >= 12) { rect(px + 6 + stg, py, 1, ph); }
+    if (pw >= 30) { rect(px + 21 + stg, py, 1, ph); }
+    if ((fl & 1) != 0) { color(FOG); rect(px, py, pw, 1); }
+    if ((fl & 2) != 0) { color(NIGHT); rect(px, py + ph, pw, 1); }
+}
+
+fn draw_dirt_span(px: i64, py: i64, pw: i64, ph: i64, x0: i64, y: i64, fl: i64) {
+    color(CINDER);
+    rect(px, py, pw, ph);
+    color(EMBER);
+    rect(px, py, pw, ph > 1 ? ph - 1 : 1);
+    pset(px + 1 + ((x0 + y) & 1), py + 1, AMBER);
+    if (pw >= 9) { pset(px + pw - 3, py + ph - 1, VOID); }
+    if (ph >= 9) { pset(px + pw / 2, py + ph / 2, CINDER); }
+    if ((fl & 1) != 0) { color(AMBER); rect(px, py, pw, 1); }
+    if ((fl & 2) != 0) { color(VOID); rect(px, py + ph, pw, 1); }
+}
+
+fn draw_clay_span(px: i64, py: i64, pw: i64, ph: i64, fl: i64) {
+    color(AMBER);
+    rect(px, py, pw, ph);
+    if ((fl & 1) != 0) { color(GLOW); rect(px, py, pw, 1); }
+    if ((fl & 2) != 0) { color(EMBER); rect(px, py + ph - 1, pw, 1); }
+    pset(px + 1, py + 1, SPARK);
+}
+
+fn draw_obs_span(px: i64, py: i64, pw: i64, ph: i64, fl: i64) {
+    color(NIGHT);
+    rect(px, py, pw, ph);
+    color(DUSK);
+    rect(px, py + 1, pw, 1);
+    if ((fl & 1) != 0) {
+        color(TIDE);
+        rect(px, py, pw, 1);
+        pset(px + 1, py, FROST);
+    }
+    if ((fl & 2) != 0) { color(VOID); rect(px, py + ph, pw, 1); }
+}
+
+fn draw_gate_span(px: i64, py: i64, pw: i64, ph: i64, m: i64, fl: i64) {
+    if (m == M_GATE_A) {
+        color(TIDE);
+        rect(px, py, pw, ph);
+        color(DUSK);
+        rect(px, py + ph - 1, pw, 1);
+        if ((fl & 1) != 0) { color(FROST); rect(px, py, pw, 1); }
+    } else {
+        color(AMBER);
+        rect(px, py, pw, ph);
+        color(CINDER);
+        rect(px, py + ph - 1, pw, 1);
+        if ((fl & 1) != 0) { color(GLOW); rect(px, py, pw, 1); }
+    }
+}
+
+fn draw_other_span(px: i64, py: i64, pw: i64, ph: i64, x0: i64, y: i64, m: i64, fl: i64) {
+    if (m == M_DIRT) { draw_dirt_span(px, py, pw, ph, x0, y, fl); }
+    else if (m == M_CLAY) { draw_clay_span(px, py, pw, ph, fl); }
+    else if (m == M_OBSIDIAN) { draw_obs_span(px, py, pw, ph, fl); }
+    else { draw_gate_span(px, py, pw, ph, m, fl); }
+}
+
+fn draw_terrain_fallback(g: u8[]) {
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        let row: i64 = y * GW;
+        let mut x: i64 = 1;
+        while (x < GW - 1) {
+            let v: i64 = g[row + x] as i64;
+            if (v >= 1 && v < 10) {
+                let mut fl: i64 = 0;
+                if (((g[row - GW + x] as i64) & 15) != v) { fl = 1; }
+                if ((g[row + GW + x] as i64) == 0) { fl |= 2; }
+                let x0: i64 = x;
+                x += 1;
+                while (x < GW - 1 && (g[row + x] as i64) == v) { x += 1; }
+                let px: i64 = PLAY_X + x0 * CS;
+                let py: i64 = PLAY_Y + y * CS;
+                let pw: i64 = (x - x0) * CS;
+                if (v == M_STONE) {
+                    color(STEEL);
+                    rect(px, py, pw, CS);
+                    if (fl != 0 || pw >= 12) { draw_stone_detail(px, py, pw, CS, y, fl); }
+                } else {
+                    draw_other_span(px, py, pw, CS, x0, y, v, fl);
+                }
+            } else {
+                x += 1;
+            }
+        }
+    }
+}
+
+fn draw_terrain(g: u8[]) {
+    if (g_terrain_dirty != 0) { rebuild_terrain_spans(); }
+    if (sr_n >= MAX_SPANS) { draw_terrain_fallback(g); return; }
+    let sx: u8[] = sr_x[..];
+    let sy: u8[] = sr_y[..];
+    let sw: u8[] = sr_w[..];
+    let sh: u8[] = sr_h[..];
+    let sm: u8[] = sr_m[..];
+    let sf: u8[] = sr_flags[..];
+    let n: i64 = sr_n;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let x0: i64 = sx[i] as i64;
+        let y: i64 = sy[i] as i64;
+        let px: i64 = PLAY_X + x0 * CS;
+        let py: i64 = PLAY_Y + y * CS;
+        let pw: i64 = (sw[i] as i64) * CS;
+        let ph: i64 = (sh[i] as i64) * CS;
+        let m: i64 = sm[i] as i64;
+        let fl: i64 = sf[i] as i64;
+        if (m == M_STONE) {
+            color(STEEL);
+            rect(px, py, pw, ph);
+            if (fl != 0 || pw >= 12 || ph >= 6) { draw_stone_detail(px, py, pw, ph, y, fl); }
+        } else {
+            draw_other_span(px, py, pw, ph, x0, y, m, fl);
+        }
+    }
+}
+
+fn emit_water_run(px: i64, py: i64, pw: i64, y: i64, te: i64) {
+    color(TIDE);
+    rect(px, py, pw, CS);
+    if (te != 0) {
+        color(FROST);
+        rect(px, py, pw, 1);
+        pset(px + ((g_tick / 4 + y * 5) % pw), py, SPARK);
+        if (pw >= 12) { pset(px + ((g_tick / 4 + y * 5 + pw / 2) % pw), py, SPARK); }
+    } else if (pw >= 9 && (((y + (g_tick / 16)) & 3) == 0)) {
+        pset(px + ((g_tick / 6 + y * 3) % pw), py + 1, FROST);
+    }
+}
+
+fn emit_lava_run(px: i64, py: i64, pw: i64, x0: i64, y: i64, te: i64) {
+    light(100);
+    color(FLAME);
+    rect(px, py, pw, CS);
+    if (te != 0) {
+        color(BLAZE);
+        rect(px, py, pw, 2);
+        color(AMBER);
+        rect(px, py, pw, 1);
+        let lx: i64 = px + ((g_tick / 5 + y * 7) % pw);
+        color(GLOW);
+        rect(lx, py, pw > 4 ? 2 : 1, 1);
+        if (((g_tick / 8 + x0) & 1) == 0) { pset(lx, py, SPARK); }
+    } else {
+        let bx: i64 = px + ((g_tick / 7 + y * 5) % pw);
+        pset(bx, py + 1, BLAZE);
+        if (pw >= 12) { pset(px + ((g_tick / 7 + y * 5 + pw / 2) % pw), py + 1, AMBER); }
+    }
+    light(-1);
+}
+
+fn emit_oil_run(px: i64, py: i64, pw: i64, y: i64, te: i64) {
+    color(VOID);
+    rect(px, py, pw, CS);
+    color(CINDER);
+    rect(px, py + 1, pw, 1);
+    if (te != 0) {
+        color(AMBER);
+        rect(px, py, pw, 1);
+        pset(px + ((g_tick / 6 + y * 3) % pw), py, GLOW);
+    }
+}
+
+fn emit_steam_run(px: i64, py: i64, pw: i64, x0: i64, y: i64) {
+    let sh: i64 = (x0 + y + (g_tick / 4)) & 1;
+    color(sh == 0 ? FOG : MIST);
+    rect(px, py, pw, 2);
+    color(MIST);
+    rect(px + sh, py + 1, pw > 1 ? pw - 1 : 1, 2);
+    pset(px + (pw / 2), py, FROST);
+}
+
+fn emit_fire_run(px: i64, py: i64, pw: i64, x0: i64) {
+    light(100);
+    color(BLAZE);
+    rect(px, py + 1, pw, 2);
+    color(GLOW);
+    rect(px, py, pw, 2);
+    pset(px + ((g_tick + x0) % pw), py, SPARK);
+    light(-1);
+}
+
+fn emit_other_fluid(m: i64, px: i64, py: i64, pw: i64, x0: i64, y: i64, te: i64) {
+    if (m == M_OIL) { emit_oil_run(px, py, pw, y, te); }
+    else if (m == M_STEAM) { emit_steam_run(px, py, pw, x0, y); }
+    else { emit_fire_run(px, py, pw, x0); }
+}
+
+fn tighten_fx_row(rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, min_x: i64, max_x: i64) {
+    if (min_x > max_x) {
+        fx0[y] = GW as u8;
+        fx1[y] = 0;
+    } else if ((rl[y] as i64) != 0 || (rg[y] as i64) != 0) {
+        fx0[y] = (min_x > 2 ? (min_x - 2) : 1) as u8;
+        fx1[y] = (max_x < GW - 3 ? (max_x + 2) : (GW - 2)) as u8;
+    } else {
+        fx0[y] = min_x as u8;
+        fx1[y] = max_x as u8;
+    }
+}
+
+fn draw_fluid_run(g: u8[], row: i64, y: i64, py: i64, rx0: i64, x1: i64, m: i64) -> i64 {
+    let mut x: i64 = rx0 + 1;
+    while (x <= x1 && ((g[row + x] as i64) & 15) == m) { x += 1; }
+    let te: i64 = (g[row - GW + rx0] as i64) == 0 ? 1 : 0;
+    let px: i64 = PLAY_X + rx0 * CS;
+    let pw: i64 = (x - rx0) * CS;
+    if (m == M_WATER) { emit_water_run(px, py, pw, y, te); }
+    else if (m == M_LAVA) { emit_lava_run(px, py, pw, rx0, y, te); }
+    else { emit_other_fluid(m, px, py, pw, rx0, y, te); }
+    return x;
+}
+
+fn draw_fluid_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, x0: i64, x1: i64) {
+    let row: i64 = y * GW;
+    let py: i64 = PLAY_Y + y * CS;
+    let mut min_x: i64 = GW;
+    let mut max_x: i64 = 0;
+    let mut x: i64 = x0;
+
+    while (x <= x1) {
+        let m: i64 = (g[row + x] as i64) & 15;
+        if (m >= 10) {
+            if (x < min_x) { min_x = x; }
+            x = draw_fluid_run(g, row, y, py, x, x1, m);
+            if (x - 1 > max_x) { max_x = x - 1; }
+        } else {
+            x += 1;
+        }
+    }
+
+    tighten_fx_row(rl, rg, fx0, fx1, y, min_x, max_x);
 }
 
 fn draw_chamber_backdrop() {
+    light(62);
     cls(VOID);
-    // Subtle dark masonry girders in background so empty space feels like an alchemy hall
+    // Dark recessed stone alchemy workshop wall
     color(NIGHT);
-    rect(PLAY_X, 38, 156, 2);
-    rect(PLAY_X, 68, 156, 2);
-    rect(PLAY_X, 98, 156, 2);
-    rect(PLAY_X, 128, 156, 2);
-    rect(40, PLAY_Y, 2, 126);
-    rect(80, PLAY_Y, 2, 126);
-    rect(120, PLAY_Y, 2, 126);
+    rect(PLAY_X, PLAY_Y, 156, 126);
 
+    // Three recessed vaulted masonry niches
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let nx: i64 = 12 + k * 50;
+        color(VOID);
+        rect(nx + 4, 24, 28, 3);
+        rect(nx + 2, 27, 32, 3);
+        rect(nx, 30, 36, 106);
+        color(DUSK);
+        rect(nx + 4, 23, 28, 1);
+        rect(nx + 2, 26, 2, 1);
+        rect(nx + 32, 26, 2, 1);
+        rect(nx - 1, 30, 1, 106);
+        rect(nx + 36, 30, 1, 106);
+    }
+
+    // Two vertical iron steam conduits between vaulted alcoves
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        let px: i64 = 53 + p * 50;
+        color(DUSK);
+        rect(px, PLAY_Y, 4, 126);
+        color(SLATE);
+        rect(px + 1, PLAY_Y, 1, 126);
+        color(STEEL);
+        rect(px - 1, 36, 6, 2);
+        rect(px - 1, 74, 6, 2);
+        rect(px - 1, 112, 6, 2);
+    }
+
+    // Two riveted horizontal iron cross-girders
+    color(DUSK);
+    rect(PLAY_X, 55, 156, 3);
+    rect(PLAY_X, 101, 156, 3);
+    color(SLATE);
+    rect(PLAY_X, 55, 156, 1);
+    rect(PLAY_X, 101, 156, 1);
+    for (let mut rx: i64 = 8; rx < 154; rx += 16) {
+        pset(rx, 56, VOID);
+        pset(rx, 102, VOID);
+    }
+
+    light(-1);
     // Outer 2px riveted iron frame around playfield
     color(DUSK);
     rectb(0, HUD_H, 160, 144 - HUD_H);
     color(SLATE);
     rectb(1, HUD_H + 1, 158, 142 - HUD_H);
-}
-
-fn draw_fixtures() {
-    // 1) Fluid Spouts (riveted brass/iron nozzle collars)
-    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
-        let px: i64 = PLAY_X + sp_x[i] * CS;
-        let py: i64 = PLAY_Y + sp_y[i] * CS;
-        let mat: i64 = sp_mat[i];
-        let rim: i64 = mat == M_WATER ? TIDE : (mat == M_LAVA ? BLAZE : AMBER);
-        color(SLATE);
-        rect(px - 2, py - 3, CS + 4, 3);
-        color(rim);
-        rect(px - 1, py - 1, CS + 2, 1);
-        pset(px - 2, py - 2, FOG);
-        pset(px + CS + 1, py - 2, FOG);
-    }
-
-    // 2) Mechanical Sluice Gates (tracks + valve wheel indicator)
-    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
-        let px: i64 = PLAY_X + gt_x[i] * CS;
-        let py: i64 = PLAY_Y + gt_y[i] * CS;
-        let pw: i64 = gt_w[i] * CS;
-        let ph: i64 = gt_h[i] * CS;
-        let is_a: bool = gt_mat[i] == M_GATE_A;
-        let col_main: i64 = is_a ? TIDE : AMBER;
-        let col_hi: i64 = is_a ? FROST : GLOW;
-
-        if (gt_open[i] != 0) {
-            color(is_a ? DUSK : CINDER);
-            rectb(px, py, pw, ph);
-        }
-        // Valve hub pin on corner of gate
-        color(VOID);
-        rect(px - 2, py - 2, 5, 5);
-        color(col_main);
-        rectb(px - 2, py - 2, 5, 5);
-        pset(px, py, gt_open[i] != 0 ? SPARK : col_hi);
-    }
-
-    // 3) Goals: Water Basins, Lava Crucibles, and Spinning Steam Turbines!
-    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
-        let kind: i64 = gl_kind[i];
-        let px: i64 = PLAY_X + gl_x[i] * CS;
-        let py: i64 = PLAY_Y + gl_y[i] * CS;
-        let pw: i64 = gl_w[i] * CS;
-        let ph: i64 = gl_h[i] * CS;
-        let pct: i64 = gl_pct[i];
-        let done: bool = pct >= 100;
-
-        if (kind == GOAL_STEAM) {
-            // Brass & steel turbine wheel centered in intake hood
-            let cx: i64 = px + pw / 2;
-            let cy: i64 = py + ph / 2 + 1;
-            color(NIGHT);
-            circ(cx, cy, 6);
-            color(done ? GLOW : AMBER);
-            circb(cx, cy, 6);
-
-            let phase: i64 = (gl_spin[i] / 12) & 7;
-            let bcol: i64 = done ? SPARK : FROST;
-            color(bcol);
-            for (let mut b: i64 = 0; b < 4; b += 1) {
-                let k: i64 = (phase + b * 2) & 7;
-                line(cx, cy, cx + ROT_DX[k], cy + ROT_DY[k]);
-            }
-            pset(cx, cy, done ? GLOW : FLAME);
-
-            if (g_mode == MODE_PLAY) {
-                color(done ? GLOW : FROST);
-                cursor(cx - 6, py + ph + 2);
-                num(pct);
-                text("%");
-            }
-        } else {
-            // Basin / Crucible fill-level markers on inner rim + % readout
-            let is_w: bool = kind == GOAL_WATER;
-            let mcol: i64 = done ? GLOW : (is_w ? FROST : AMBER);
-            let cap: i64 = gl_w[i] * gl_h[i];
-            let fill_h: i64 = iclamp((gl_tgt[i] * ph) / (cap > 0 ? cap : 1), 3, ph - 2);
-            let ty: i64 = py + ph - fill_h;
-
-            // Target fill ticks on left & right walls
-            color(mcol);
-            rect(px - 2, ty, 3, 1);
-            rect(px + pw - 1, ty, 3, 1);
-
-            // Label strip embedded cleanly on stone floor under bowl
-            color(VOID);
-            rect(px + 2, py + ph + 1, pw - 4, 5);
-            color(done ? GLOW : (is_w ? TIDE : BLAZE));
-            cursor(px + (pw / 2) - 6, py + ph + 1);
-            num(pct);
-            text("%");
-        }
-    }
-}
-
-fn draw_particles() {
-    let pl: i64[] = pt_life[..];
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        if (pl[i] > 0) {
-            pset(pt_x[i] / 16, pt_y[i] / 16, pt_col[i]);
-        }
-    }
-}
-
-fn draw_cursor() {
-    let px: i64 = PLAY_X + (g_cx - 1) * CS;
-    let py: i64 = PLAY_Y + (g_cy - 1) * CS;
-    let sz: i64 = CS * 3;
-    let pulse: bool = ((g_tick / 8) & 1) == 0;
-
-    if (g_mode == MODE_PLAY && g_hover_gate >= 0) {
-        let gi: i64 = g_hover_gate;
-        let gx: i64 = PLAY_X + gt_x[gi] * CS - 2;
-        let gy: i64 = PLAY_Y + gt_y[gi] * CS - 2;
-        let gw: i64 = gt_w[gi] * CS + 4;
-        let gh: i64 = gt_h[gi] * CS + 4;
-        color(pulse ? SPARK : GLOW);
-        rectb(gx, gy, gw, gh);
-        return;
-    }
-
-    let c: i64 = g_mode == MODE_SANDBOX ? (pulse ? SPARK : FROST) : (pulse ? GLOW : AMBER);
-    color(c);
-    // Crisp 4-corner reticle brackets around 3x3 brush
-    rect(px, py, 3, 1);
-    rect(px, py, 1, 3);
-    rect(px + sz - 3, py, 3, 1);
-    rect(px + sz - 1, py, 1, 3);
-    rect(px, py + sz - 1, 3, 1);
-    rect(px, py + sz - 3, 1, 3);
-    rect(px + sz - 3, py + sz - 1, 3, 1);
-    rect(px + sz - 1, py + sz - 3, 1, 3);
-    pset(PLAY_X + g_cx * CS + 1, PLAY_Y + g_cy * CS + 1, SPARK);
-}
-
-fn draw_hud() {
-    color(VOID);
-    rect(0, 0, 160, HUD_H);
-    color(NIGHT);
-    rect(0, 1, 160, HUD_H - 3);
-    color(STEEL);
-    rect(0, HUD_H - 2, 160, 1);
-    color(SLATE);
-    rect(0, HUD_H - 1, 160, 1);
-
-    if (g_mode == MODE_SANDBOX) {
-        // Sandbox Lab HUD: 7 material swatches + brush name
-        color(AMBER);
-        cursor(3, 5);
-        text("LAB");
-
-        for (let mut b: i64 = 0; b < 7; b += 1) {
-            let bx: i64 = 22 + b * 11;
-            let mut scol: i64 = TIDE;
-            if (b == 1) { scol = FLAME; }
-            else if (b == 2) { scol = CINDER; }
-            else if (b == 3) { scol = FROST; }
-            else if (b == 4) { scol = EMBER; }
-            else if (b == 5) { scol = STEEL; }
-            else if (b == 6) { scol = NIGHT; }
-            color(scol);
-            rect(bx, 4, 8, 7);
-            color(b == g_sb_brush ? SPARK : SLATE);
-            rectb(bx - 1, 3, 10, 9);
-        }
-
-        color(SPARK);
-        cursor(103, 5);
-        if (g_sb_brush == 0) { text("B:WATER"); }
-        else if (g_sb_brush == 1) { text("B:LAVA"); }
-        else if (g_sb_brush == 2) { text("B:OIL"); }
-        else if (g_sb_brush == 3) { text("B:STEAM"); }
-        else if (g_sb_brush == 4) { text("B:DIRT"); }
-        else if (g_sb_brush == 5) { text("B:STONE"); }
-        else { text("B:ERASE"); }
-        return;
-    }
-
-    // Puzzle HUD: Level badge | Goal progress bars | Tool / Clay Plug counter
-    color(DUSK);
-    rect(2, 3, 21, 9);
-    color(STEEL);
-    rectb(2, 3, 21, 9);
-    color(GLOW);
-    cursor(5, 5);
-    text("L");
-    num(g_lv + 1);
-
-    // Goal meters (1 to 3 goals cleanly spaced across x=26..116)
-    let gw: i64 = g_goal_n <= 1 ? 74 : (g_goal_n == 2 ? 42 : 28);
-    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
-        let gx: i64 = 26 + i * (gw + 3);
-        let kind: i64 = gl_kind[i];
-        let pct: i64 = gl_pct[i];
-        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM ? MIST : FLAME);
-        let tcol: i64 = pct >= 100 ? GLOW : FROST;
-
-        color(VOID);
-        rect(gx, 3, gw, 9);
-        let fill: i64 = ((gw - 2) * pct) / 100;
-        if (fill > 0) {
-            color(fcol);
-            rect(gx + 1, 4, fill, 7);
-        }
-        color(pct >= 100 ? AMBER : SLATE);
-        rectb(gx, 3, gw, 9);
-
-        color(tcol);
-        cursor(gx + 2, 5);
-        if (g_goal_n <= 2) {
-            if (kind == GOAL_WATER) { text("W:"); }
-            else if (kind == GOAL_STEAM) { text("S:"); }
-            else { text("L:"); }
-        }
-        num(pct);
-        if (g_goal_n <= 2) { text("%"); }
-    }
-
-    // Right side: Context prompt (Valve / Clay budget / Dig)
-    if (g_hover_gate >= 0) {
-        color(SPARK);
-        cursor(120, 5);
-        text("A:VALVE");
-    } else if (g_clay_max > 16) {
-        color(AMBER);
-        rect(119, 4, 5, 7);
-        color(GLOW);
-        rect(119, 4, 5, 2);
-        color(g_clay > 0 ? GLOW : FOG);
-        cursor(126, 5);
-        text("B:");
-        num(g_clay);
-    } else {
-        color(FROST);
-        cursor(124, 5);
-        text("A:DIG");
-    }
-}
-
-fn draw_toast_banner() {
-    if (g_toast_t <= 0) { return; }
-    let y: i64 = 128;
-    color(VOID);
-    rect(12, y, 136, 14);
-    color(STEEL);
-    rectb(12, y, 136, 14);
-    pset(13, y + 1, AMBER);
-    pset(146, y + 1, AMBER);
-
-    if (g_toast_kind == 0) {
-        if (g_toast_t > 85) {
-            color(GLOW);
-            cursor(22, y + 5);
-            draw_level_title(g_lv);
-        } else {
-            color(FROST);
-            cursor(20, y + 5);
-            draw_level_hint(g_lv);
-        }
-    } else if (g_toast_kind == 1) {
-        center_text("SLUICE VALVE TOGGLED", y + 5, FROST, -1);
-    } else if (g_toast_kind == 2) {
-        center_text("CHAMBER RESET", y + 5, AMBER, -1);
-    } else if (g_toast_kind == 3) {
-        center_text("NO CLAY PLUGS LEFT!", y + 5, FLAME, -1);
-    }
+    pset(1, HUD_H + 1, AMBER);
+    pset(158, HUD_H + 1, AMBER);
+    pset(1, 142, AMBER);
+    pset(158, 142, AMBER);
 }
 
 fn render_world(show_cursor: bool, show_hud: bool) {
     draw_chamber_backdrop();
-    // Draw permanent outer stone ring (y=0, y=GH-1, x=0, x=GW-1) with 4 rects
+    // Permanent outer stone ring (y=0, y=GH-1, x=0, x=GW-1)
     color(STEEL);
     rect(PLAY_X, PLAY_Y, GW * CS, CS);
     rect(PLAY_X, PLAY_Y + (GH - 1) * CS, GW * CS, CS);
@@ -405,14 +389,25 @@ fn render_world(show_cursor: bool, show_hud: bool) {
     rect(PLAY_X, PLAY_Y, GW * CS, 1);
 
     let g: u8[] = g_grid[..];
-    let pal: u8[] = g_pal[..];
-    let hi: u8[] = g_hi[..];
+    draw_terrain(g);
+
+    // Draw dynamic fluids ONLY on occupied rows [fx0[y]..fx1[y]]
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let fx0: u8[] = g_fx0[..];
+    let fx1: u8[] = g_fx1[..];
     for (let mut y: i64 = 1; y < GH - 1; y += 1) {
-        draw_row_runs(g, pal, hi, y);
+        let x0: i64 = fx0[y] as i64;
+        let x1: i64 = fx1[y] as i64;
+        if (x0 <= x1) {
+            draw_fluid_row(g, rl, rg, fx0, fx1, y, x0, x1);
+        }
     }
+
     draw_fixtures();
     draw_particles();
     if (show_cursor) { draw_cursor(); }
+    light(-1);
     if (show_hud) {
         draw_hud();
         draw_toast_banner();

@@ -1451,4 +1451,75 @@ diverse enemy encounters, a multi-phase boss, and dynamic state-driven music:
      `music_lane` directly from chamber progression, boss phase HP, and Sanctum victory.
 
 
+### Steamworks: Round-Start Fixes, Optimization, Visual & Gameplay Overhaul — ✓ SHIPPED
+
+Upgrade `console/carts/steamworks/` from a flat striped prototype into a rock-solid,
+silky-smooth, visually rich alchemist fluid-forge puzzle game:
+
+1. **Zero Round-Start Breakage**
+   - Latch `BTN_A`/`BTN_B` release across all entry paths (`start_puzzle`, `start_sandbox`,
+     `SELECT` reset, Pause resume/reset/unpause) so menu taps never dig dams or dump clay on
+     frame 1.
+   - Audit and seal all 10 chambers so zero fluid leaks or slumps on idle round start
+     (fixing Lv1 crack, Lv2 right water wall & hood, Lv3 upper lava walls & chasm volume,
+     Lv4 cauldron/turbine walls, Lv6 infinite lava spout softlock, Lv7 Gate B stone
+     shoulders, Lv8 under-gate stone containment & oil ignition).
+   - Remove the black-frame `draw_load_splash()` flash and move the level title toast to a
+     non-blocking slim top ribbon so lower basins stay visible.
+
+2. **3x–4x Simulation & Rendering Optimization**
+   - Cache static terrain horizontal spans (`u8[1024]` with prebaked top-bevel/shadow flags
+     and dirty-bit invalidation on all grid mutations) and separate awake sim flags
+     (`rl`/`rg`) from occupied dynamic fluid bounds (`fx0..fx1`) auto-tightened per frame.
+   - Bind all hot arrays to local slices outside loops to avoid ThinIR aggregate copy costs,
+     fix CA steam-swap gas-row wakeups, and remove the choppy `g_sim_steps >= 75` throttle.
+
+3. **Flagship Visuals & Tactile Gameplay**
+   - Workshop masonry backdrop with recessed arches, iron conduits, and emissive `light()`.
+   - Staggered ashlar stone blocks, pebbled sandstone dirt, molded clay, glossy obsidian,
+     animated water surface meniscus/shimmer, convective molten lava glow, and detailed
+     machinery sprites (pipe nozzles, brass valves, multi-frame turbines, sight-glass basins).
+   - Snappier cursor repeat (`cd 5 -> 1`), live tool footprint preview (`3x3` dig vs `2x2`
+     clay + linked-valve highlight), 3-cell head-pressure water leveling, 35-frame victory
+     celebration beat, and clay/time 3-star HUD mastery.
+
+
+### Cinder Run: Perspective Scaling, Corner-Turn & Groove-Locked Audio Overhaul — ✓ SHIPPED
+
+Overhaul `console/carts/cinder_run/` (`Ember Run` 3D volcanic temple runner) to deliver
+silky perspective scaling, cinematic 90-degree corner turns, and beat-locked music:
+
+1. **Continuous Fixed-Point Perspective Scaling & Anti-Pop**
+   - Replace the oscillating 6-slice draw loop with a 64-slot slice-bound back-to-front
+     depth-sorted draw list including `ITEM_RUNNER` at `z_fp = 0` for true foreground occlusion.
+   - Project all pillars (`g_scroll % (PILLAR_STEP * FP)`), obstacles, pickups, and turn
+     geometry in full `z_fp` fixed-point precision using unified `s_fp`, continuous 1px width
+     centering (`x0 = (cx_fp - (w_px << 7) + 128) >> 8`), floor-anchored heights, and
+     fixed-count proportional features (no threshold/teeth count jumping).
+   - Raise `OBS_HIGH` lintels (`wy = 14..30`) + lower slide camera height (`~12`) and clip at
+     `dz_fp < 6 * FP` (`wz_fp < -30 * FP`) so overhead beams and jump-arc gems rush cleanly
+     past the camera without mid-screen vanish pops.
+   - Upgrade silhouettes: faceted diamond ember-gems, tapered torch braziers from `Z_FAR`,
+     emissive `light()` glow on lava/torches/gems/chevrons, and clean horizon portal fade.
+
+2. **Cinematic 90-Degree Corner Turns**
+   - Add an early turn input buffer (`tz in [19..80]`) that pivots cleanly at the archway
+     mouth (`tz <= 18`), plus an **Apex Turn** (`tz in [-4..18]`, `PERFECT TURN +300!`,
+     pushes Sentinel back) reward.
+   - Execute a smooth 16-frame 90-degree yaw/pan sweep: old dead-end wall & corner pillars
+     whip smoothly off-screen opposite the turn while backdrop peaks, ceiling ribs, and
+     caldera glow parallax-pan, and the new curved wing unwinds smoothly straight ahead.
+   - Bound approaching turn wing floor scanlines to `proj_x(±(ROAD_HW + 90)*FP, wz)` with
+     recessed side archways and glowing chevron floor runes.
+
+3. **Beat-Locked Audio & Reactive Music Intensity**
+   - Remove `music_duck()` and polymetric 4-tick jingles from `sfx_turn_ok()` (and mid-run
+     relic/zone/stumble/shield accents), replacing turn feedback with a crisp harmonized
+     `E5 -> A5` (`659 -> 880 Hz`) whoosh-chime that never drops drums or skips a beat.
+   - Transition smoothly from `chase` to `vault` at `650m` on a bar boundary via
+     `music_section("vault", 1)` and drive reactive `music_lane()` intensity from combo and
+     Sentinel proximity.
+
+
+
 

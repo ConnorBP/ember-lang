@@ -1,0 +1,358 @@
+// ============================================================================
+// render_ui.ember - Machinery fixtures, particles, cursor, HUD & toast ribbon
+// ============================================================================
+
+fn draw_fixtures() {
+    // 1) Riveted brass/iron pipe nozzle spouts
+    if (g_spout_n > 0) {
+        let sx_a: i64[] = sp_x[..];
+        let sy_a: i64[] = sp_y[..];
+        let sm_a: i64[] = sp_mat[..];
+        for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
+            let px: i64 = PLAY_X + sx_a[i] * CS - 3;
+            let py: i64 = PLAY_Y + sy_a[i] * CS - 5;
+            let mat: i64 = sm_a[i];
+            let sid: i64 = mat == M_WATER ? S_SPOUT_W : (mat == M_LAVA ? S_SPOUT_L : S_SPOUT_O);
+            if (mat == M_LAVA) { light(100); }
+            spr(sid, px, py, 0);
+            if (mat == M_LAVA) { light(-1); }
+        }
+    }
+
+    // 2) Mechanical Sluice Gates + valve wheel sprites
+    if (g_gate_n > 0) {
+        let gx_a: i64[] = gt_x[..];
+        let gy_a: i64[] = gt_y[..];
+        let gw_a: i64[] = gt_w[..];
+        let gh_a: i64[] = gt_h[..];
+        let gm_a: i64[] = gt_mat[..];
+        let go_a: i64[] = gt_open[..];
+        for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+            let px: i64 = PLAY_X + gx_a[i] * CS;
+            let py: i64 = PLAY_Y + gy_a[i] * CS;
+            let pw: i64 = gw_a[i] * CS;
+            let ph: i64 = gh_a[i] * CS;
+            let is_a: bool = gm_a[i] == M_GATE_A;
+            let open: bool = go_a[i] != 0;
+
+            if (open) {
+                color(is_a ? DUSK : CINDER);
+                rectb(px, py, pw, ph);
+            }
+            let vid: i64 = is_a ? (open ? S_VALVE_A_O : S_VALVE_A_C) : (open ? S_VALVE_B_O : S_VALVE_B_C);
+            if (open) { light(100); }
+            spr(vid, px - 3, py - 3, 0);
+            if (open) { light(-1); }
+        }
+    }
+
+    // 3) Goals: Multi-frame Spinning Brass Steam Turbines & Sight-Glass Basins!
+    if (g_goal_n > 0) {
+        let gkind: i64[] = gl_kind[..];
+        let gx_a: i64[] = gl_x[..];
+        let gy_a: i64[] = gl_y[..];
+        let gw_a: i64[] = gl_w[..];
+        let gh_a: i64[] = gl_h[..];
+        let gtgt: i64[] = gl_tgt[..];
+        let gpct: i64[] = gl_pct[..];
+        let gspin: i64[] = gl_spin[..];
+        let gvel: i64[] = gl_vel[..];
+        let celeb: bool = g_win_delay > 0 && ((g_win_delay / 3) & 1) == 0;
+
+        for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+            let kind: i64 = gkind[i];
+            let px: i64 = PLAY_X + gx_a[i] * CS;
+            let py: i64 = PLAY_Y + gy_a[i] * CS;
+            let pw: i64 = gw_a[i] * CS;
+            let ph: i64 = gh_a[i] * CS;
+            let pct: i64 = gpct[i];
+            let done: bool = pct >= 100;
+
+            if (kind == GOAL_STEAM) {
+                let cx: i64 = px + pw / 2;
+                let cy: i64 = py + ph / 2 + 1;
+                let frm: i64 = (gspin[i] / 12) & 3;
+                if (done || gvel[i] > 8 || celeb) { light(100); }
+                spr(S_TURB_0 + frm, cx - 6, cy - 6, 0);
+                if (done || celeb) {
+                    color(celeb ? SPARK : GLOW);
+                    circb(cx, cy, 7);
+                }
+                light(-1);
+
+                if (g_mode == MODE_PLAY) {
+                    color(done ? GLOW : FROST);
+                    cursor(cx - 6, py + ph + 2);
+                    num(pct);
+                    text("%");
+                }
+            } else {
+                let is_w: bool = kind == GOAL_WATER;
+                let cap: i64 = gw_a[i] * gh_a[i];
+                let fill_h: i64 = iclamp((gtgt[i] * ph) / (cap > 0 ? cap : 1), 3, ph - 2);
+                let ty: i64 = py + ph - fill_h;
+
+                // Sight-glass vertical gauge embedded in left stone rim
+                let gx: i64 = px - 5;
+                color(VOID);
+                rect(gx, py + 1, 3, ph - 2);
+                let gh_cur: i64 = ((ph - 4) * pct) / 100;
+                if (gh_cur > 0) {
+                    if (!is_w || done || celeb) { light(100); }
+                    color(celeb ? SPARK : (done ? GLOW : (is_w ? TIDE : BLAZE)));
+                    rect(gx + 1, py + ph - 2 - gh_cur, 1, gh_cur);
+                    light(-1);
+                }
+                spr(S_GAUGE_CAP, gx - 1, py - 1, 0);
+                spr(S_GAUGE_CAP, gx - 1, py + ph - 1, 0);
+
+                // Target fill ticks on inner basin walls
+                if (done || celeb) { light(100); }
+                color(celeb ? SPARK : (done ? GLOW : (is_w ? FROST : AMBER)));
+                rect(px - 2, ty, 3, 1);
+                rect(px + pw - 1, ty, 3, 1);
+                if (celeb) {
+                    rectb(px - 1, py - 1, pw + 2, ph + 2);
+                }
+                light(-1);
+
+                // Clean % readout embedded on stone floor under bowl
+                color(VOID);
+                rect(px + 2, py + ph + 1, pw - 4, 5);
+                color(done ? GLOW : (is_w ? TIDE : BLAZE));
+                cursor(px + (pw / 2) - 6, py + ph + 1);
+                num(pct);
+                text("%");
+            }
+        }
+    }
+}
+
+fn draw_particles() {
+    let px: i64[] = pt_x[..];
+    let py: i64[] = pt_y[..];
+    let pl: i64[] = pt_life[..];
+    let pc: i64[] = pt_col[..];
+    light(100);
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pl[i] > 0) {
+            pset(px[i] / 16, py[i] / 16, pc[i]);
+        }
+    }
+    light(-1);
+}
+
+fn draw_cursor() {
+    let pulse: bool = ((g_tick / 8) & 1) == 0;
+    light(100);
+
+    // Highlight ALL linked gates of hovered gate's color
+    if (g_mode == MODE_PLAY && g_hover_gate >= 0) {
+        let want: i64 = gt_mat[g_hover_gate];
+        let gx_a: i64[] = gt_x[..];
+        let gy_a: i64[] = gt_y[..];
+        let gw_a: i64[] = gt_w[..];
+        let gh_a: i64[] = gt_h[..];
+        let gm_a: i64[] = gt_mat[..];
+        color(pulse ? SPARK : (want == M_GATE_A ? FROST : GLOW));
+        for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+            if (gm_a[i] == want) {
+                rectb(PLAY_X + gx_a[i] * CS - 2, PLAY_Y + gy_a[i] * CS - 2, gw_a[i] * CS + 4, gh_a[i] * CS + 4);
+            }
+        }
+        light(-1);
+        return;
+    }
+
+    // Exact 2x2 Clay footprint preview when placing clay with B
+    if (g_mode == MODE_PLAY && g_clay > 0 && btn(BTN_B) && g_arm_b) {
+        let bx: i64 = PLAY_X + g_cx * CS;
+        let by: i64 = PLAY_Y + g_cy * CS;
+        let bsz: i64 = CS * 2;
+        color(pulse ? SPARK : GLOW);
+        rectb(bx, by, bsz, bsz);
+        pset(bx + 1, by + 1, AMBER);
+        pset(bx + bsz - 2, by + bsz - 2, AMBER);
+        light(-1);
+        return;
+    }
+
+    // Exact 3x3 Dig / Sandbox Paint footprint reticle
+    let px: i64 = PLAY_X + (g_cx - 1) * CS;
+    let py: i64 = PLAY_Y + (g_cy - 1) * CS;
+    let sz: i64 = CS * 3;
+    let mut c: i64 = pulse ? GLOW : AMBER;
+    if (g_mode == MODE_SANDBOX) {
+        if (g_sb_brush == 0) { c = pulse ? FROST : TIDE; }
+        else if (g_sb_brush == 1) { c = pulse ? GLOW : BLAZE; }
+        else if (g_sb_brush == 2) { c = pulse ? AMBER : CINDER; }
+        else if (g_sb_brush == 3) { c = pulse ? SPARK : FROST; }
+        else if (g_sb_brush == 4) { c = pulse ? AMBER : EMBER; }
+        else if (g_sb_brush == 5) { c = pulse ? FOG : STEEL; }
+        else { c = pulse ? SPARK : FLAME; }
+    } else {
+        let g: u8[] = g_grid[..];
+        let cm: i64 = (g[g_cy * GW + g_cx] as i64) & 15;
+        if (cm == M_DIRT || cm == M_CLAY) { c = pulse ? SPARK : GLOW; }
+    }
+    color(c);
+    rect(px, py, 3, 1);
+    rect(px, py, 1, 3);
+    rect(px + sz - 3, py, 3, 1);
+    rect(px + sz - 1, py, 1, 3);
+    rect(px, py + sz - 1, 3, 1);
+    rect(px, py + sz - 3, 1, 3);
+    rect(px + sz - 3, py + sz - 1, 3, 1);
+    rect(px + sz - 1, py + sz - 3, 1, 3);
+    // Subtle 2x2 clay corner tick when clay is available
+    if (g_mode == MODE_PLAY && g_clay > 0) {
+        pset(PLAY_X + (g_cx + 2) * CS - 1, PLAY_Y + (g_cy + 2) * CS - 1, AMBER);
+    }
+    pset(PLAY_X + g_cx * CS + 1, PLAY_Y + g_cy * CS + 1, SPARK);
+    light(-1);
+}
+
+fn draw_hud() {
+    light(-1);
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(NIGHT);
+    rect(0, 1, 160, HUD_H - 3);
+    color(STEEL);
+    rect(0, HUD_H - 2, 160, 1);
+    color(SLATE);
+    rect(0, HUD_H - 1, 160, 1);
+
+    if (g_mode == MODE_SANDBOX) {
+        color(AMBER);
+        cursor(3, 5);
+        text("LAB");
+        for (let mut b: i64 = 0; b < 7; b += 1) {
+            let bx: i64 = 20 + b * 11;
+            let mut scol: i64 = TIDE;
+            if (b == 1) { scol = FLAME; }
+            else if (b == 2) { scol = CINDER; }
+            else if (b == 3) { scol = FROST; }
+            else if (b == 4) { scol = EMBER; }
+            else if (b == 5) { scol = STEEL; }
+            else if (b == 6) { scol = NIGHT; }
+            color(scol);
+            rect(bx, 4, 8, 7);
+            color(b == g_sb_brush ? SPARK : SLATE);
+            rectb(bx - 1, 3, 10, 9);
+        }
+        color(SPARK);
+        cursor(101, 5);
+        if (g_sb_brush == 0) { text("B:WATER"); }
+        else if (g_sb_brush == 1) { text("B:LAVA"); }
+        else if (g_sb_brush == 2) { text("B:OIL"); }
+        else if (g_sb_brush == 3) { text("B:STEAM"); }
+        else if (g_sb_brush == 4) { text("B:DIRT"); }
+        else if (g_sb_brush == 5) { text("B:STONE"); }
+        else { text("B:ERASE"); }
+        return;
+    }
+
+    // Puzzle HUD: Level badge | Live 3-star pips | Goal meters | Tool/Clay readout
+    color(DUSK);
+    rect(2, 3, 19, 9);
+    color(STEEL);
+    rectb(2, 3, 19, 9);
+    color(GLOW);
+    cursor(4, 5);
+    text("L");
+    num(g_lv + 1);
+
+    // Live 3-star mastery pips (time + clay par)
+    let live_st: i64 = calc_stars();
+    for (let mut s: i64 = 0; s < 3; s += 1) {
+        let sx: i64 = 23 + s * 4;
+        color(s < live_st ? AMBER : SLATE);
+        rect(sx, 6, 3, 3);
+        if (s < live_st) { pset(sx + 1, 6, SPARK); }
+    }
+
+    // Goal progress meters (x=37..116)
+    let gw: i64 = g_goal_n <= 1 ? 78 : (g_goal_n == 2 ? 38 : 25);
+    let gkind: i64[] = gl_kind[..];
+    let gpct: i64[] = gl_pct[..];
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let gx: i64 = 37 + i * (gw + 2);
+        let kind: i64 = gkind[i];
+        let pct: i64 = gpct[i];
+        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM ? MIST : FLAME);
+        let tcol: i64 = pct >= 100 ? GLOW : FROST;
+
+        color(VOID);
+        rect(gx, 3, gw, 9);
+        let fill: i64 = ((gw - 2) * pct) / 100;
+        if (fill > 0) {
+            color(fcol);
+            rect(gx + 1, 4, fill, 7);
+        }
+        color(pct >= 100 ? AMBER : SLATE);
+        rectb(gx, 3, gw, 9);
+
+        color(tcol);
+        cursor(gx + 2, 5);
+        if (g_goal_n <= 2) {
+            if (kind == GOAL_WATER) { text("W:"); }
+            else if (kind == GOAL_STEAM) { text("S:"); }
+            else { text("L:"); }
+        }
+        num(pct);
+        if (g_goal_n == 1) { text("%"); }
+    }
+
+    // Right side context prompt
+    if (g_hover_gate >= 0) {
+        color(SPARK);
+        cursor(119, 5);
+        text("A:VALVE");
+    } else if (g_clay_max > 16) {
+        color(AMBER);
+        rect(119, 4, 5, 7);
+        color(GLOW);
+        rect(119, 4, 5, 2);
+        color(g_clay > 0 ? GLOW : FOG);
+        cursor(126, 5);
+        text("B:");
+        num(g_clay);
+    } else {
+        color(FROST);
+        cursor(124, 5);
+        text("A:DIG");
+    }
+}
+
+fn draw_toast_banner() {
+    if (g_toast_t <= 0) { return; }
+    light(-1);
+    // Slim non-blocking top ribbon (y=18..28) so lower goal basins are NEVER covered!
+    let y: i64 = 18;
+    color(VOID);
+    rect(10, y, 140, 11);
+    color(STEEL);
+    rectb(10, y, 140, 11);
+    pset(11, y + 1, AMBER);
+    pset(148, y + 1, AMBER);
+
+    if (g_toast_kind == 0) {
+        if (g_toast_t > 45) {
+            color(GLOW);
+            cursor(18, y + 3);
+            draw_level_title(g_lv);
+        } else {
+            color(FROST);
+            cursor(16, y + 3);
+            draw_level_hint(g_lv);
+        }
+    } else if (g_toast_kind == 1) {
+        center_text("SLUICE VALVE TOGGLED", y + 3, FROST, -1);
+    } else if (g_toast_kind == 2) {
+        center_text("CHAMBER RESET", y + 3, AMBER, -1);
+    } else if (g_toast_kind == 3) {
+        center_text("NO CLAY PLUGS LEFT!", y + 3, FLAME, -1);
+    }
+}
+

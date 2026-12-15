@@ -1,19 +1,15 @@
-// CINDER RUN - driving percussive temple-chase chiptune (with vary) and crisp SFX.
+// CINDER RUN - driving percussive temple-chase chiptune (with sections & vary) and crisp SFX.
 
-// Short note jingles (Hz), terminated by -1:
-// 0: START run, 5: TURN bonus, 10: RELIC pickup, 15: ZONE up, 20: NEW BEST
-const CR_SEQ: i64[26] = [
+// Short note jingles (Hz), terminated by -1 (ZERO ducking - never interrupts the beat!):
+// 0: START run, 5: NEW BEST
+const CR_SEQ: i64[11] = [
     294, 440, 587, 880, -1,
-    587, 784, 1175, 1318, -1,
-    523, 659, 880, 1318, -1,
-    440, 554, 659, 880, -1,
     587, 740, 880, 1175, 1480, -1
 ];
 
 fn play_jingle(start: i64) {
     g_seq_i = start;
     g_seq_t = 0;
-    music_duck(240);
 }
 
 fn tick_jingle() {
@@ -21,36 +17,36 @@ fn tick_jingle() {
     if (g_seq_t > 0) { g_seq_t -= 1; return; }
     let hz: i64 = CR_SEQ[g_seq_i];
     if (hz < 0) { g_seq_i = -1; return; }
-    voice(1, 8);
-    tone(hz, hz + 12, 55);
+    voice(1, 7);
+    tone(hz, hz + 12, 48);
     g_seq_i += 1;
     g_seq_t = 3;
 }
 
 fn sfx_dodge() {
     voice(4, 5);
-    tone(520, 260, 42);
+    tone(520, 260, 40);
     voice(2, 5);
-    tone(220, 340, 38);
+    tone(220, 340, 36);
 }
 
 fn sfx_jump() {
     voice(1, 7);
-    tone(260, 620, 85);
+    tone(260, 620, 82);
     voice(4, 3);
-    tone(320, 180, 35);
+    tone(320, 180, 34);
 }
 
 fn sfx_slide() {
     voice(4, 7);
-    tone(680, 220, 110);
+    tone(680, 220, 105);
     voice(3, 4);
-    tone(190, 95, 95);
+    tone(190, 95, 90);
 }
 
 fn sfx_land() {
     voice(4, 4);
-    tone(130, 55, 34);
+    tone(130, 55, 32);
 }
 
 // Ascending combo pitch chime for ember-gems.
@@ -58,42 +54,58 @@ fn sfx_gem(combo: i64) {
     let step: i64 = clamp_i64(combo, 0, 12);
     let base: i64 = 740 + step * 58;
     voice(1, 7);
-    tone(base, base + 220, 52);
+    tone(base, base + 220, 50);
 }
 
 fn sfx_turn_warn() {
     voice(0, 6);
-    tone(587, 880, 60);
+    tone(587, 880, 55);
 }
 
-fn sfx_turn_ok() {
-    play_jingle(5);
+fn sfx_turn_lock() {
+    voice(2, 5);
+    tone(440, 659, 32);
+}
+
+// Crisp, punchy, ZERO-ducking turn whoosh + harmonized E5 -> A5 kinetic chime
+// (fits both E phrygian and A phrygian without ever dropping a beat!).
+fn sfx_turn_ok(perfect: bool) {
     voice(4, 6);
-    tone(420, 160, 80);
+    tone(460, 165, 76);
+    voice(1, 7);
+    tone(659, 880, perfect ? 92 : 72);
+    if (perfect) {
+        voice(2, 6);
+        tone(880, 1318, 68);
+    }
 }
 
 fn sfx_relic() {
-    play_jingle(10);
+    voice(1, 8);
+    tone(659, 1318, 95);
+    voice(2, 6);
+    tone(880, 1175, 70);
 }
 
 fn sfx_zone_up() {
-    play_jingle(15);
+    voice(1, 7);
+    tone(440, 880, 110);
+    voice(2, 6);
+    tone(659, 1318, 90);
 }
 
 fn sfx_stumble() {
-    voice(4, 11);
-    tone(190, 55, 190);
-    voice(3, 10);
-    tone(115, 48, 220);
-    music_duck(280);
+    voice(4, 10);
+    tone(190, 55, 160);
+    voice(3, 9);
+    tone(115, 48, 180);
 }
 
 fn sfx_shield_break() {
-    voice(4, 10);
-    tone(880, 190, 140);
-    voice(1, 9);
-    tone(659, 1318, 120);
-    music_duck(260);
+    voice(4, 9);
+    tone(880, 190, 125);
+    voice(1, 8);
+    tone(659, 1318, 105);
 }
 
 fn sfx_crash() {
@@ -126,7 +138,7 @@ vary arp every 8 for 2 mode drift seed 7129
 // @tune title end
 
 // @tune chase begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
-// Driving percussive temple-chase theme (E phrygian, 150 bpm, square lead) with motif/fill/drift vary.
+// Driving percussive temple-chase theme (E phrygian, 150 bpm) with bar-quantized Magma/Vault section.
 fn tune_chase() {
     music(r"""tune chase tps 6 key E mode phrygian lead square 6
 lead   0.0.1.3.4.3.1.0.|1.3.4.7.4...3.1.|4.4.5.7.8.7.5.4.|7.5.4.3.1.0.1.3.|7.7.8.a.8.7.5.4.|5.7.8.7.4...3.1.|3.4.5.4.3.1.0.1.|4.3.1.0.0...----
@@ -137,14 +149,7 @@ chords 01063410
 vary lead every 4 for 2 mode motif seed 7207
 vary drums every 4 for 1 mode fill seed 7219
 vary arp every 8 for 2 mode drift seed 7237
-    """);
-}
-// @tune chase end
-
-// @tune vault begin  gen=1 mood=tense seed=3 rolls=0.0.0.0.0
-// High-speed Magma Bridge & Obsidian Vault pursuit (A phrygian, 180 bpm, saw lead) with intense vary.
-fn tune_vault() {
-    music(r"""tune vault tps 5 key A mode phrygian lead saw 6
+section vault tps 5 key A mode phrygian lead saw 6
 lead   0.1.3.4.7.4.3.1.|0.3.4.7.8.7.4.3.|4.5.7.8.a.8.7.5.|7.8.a.b.a.8.7.4.|a.8.7.5.7.5.4.3.|4.5.7.4.3.1.0.1.|3.4.7.8.7.4.3.1.|4.3.1.0.4...----
 bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.f.o.r.f.o.f.|r.t.f.t.r.f.o.r.|r.o.r.f.r.o.f.t.|r.t.r.f.r.o.f.r.|r.o.r.f.r.t.f.r.|r.f.o.f.r.t.r.--
 arp    2...............|2...............|2...............|2.......3.......|2...............|2...............|2.......3.......|2.......--------
@@ -156,10 +161,10 @@ vary arp every 8 for 2 mode drift seed 7333
 vary bass every 8 for 2 mode fill seed 7349
     """);
 }
-// @tune vault end
+// @tune chase end
 
 fn sync_slow_audio() {
-    let base: i64 = (g_music_tier == 1) ? 6 : ((g_music_tier == 2) ? 5 : 0);
+    let base: i64 = (g_music_tier == 1) ? ((g_music_sec == 1) ? 5 : 6) : 0;
     if (g_mode == M_PLAY && g_slow_t > 0 && base > 0) {
         let want: i64 = (base * 16) / slow_scale_cr(g_slow_t);
         if (want != g_slow_tps) {
@@ -172,27 +177,54 @@ fn sync_slow_audio() {
     }
 }
 
-fn sync_music() {
-    let mut want: i64 = 0;
-    if (g_mode == M_TITLE || g_mode == M_OVER) {
-        want = 0;
-    } else if (g_zone >= Z_MAGMA) {
-        want = 2;
-    } else {
-        want = 1;
+fn sync_music_dyn() {
+    if (g_mode != M_PLAY || g_music_tier != 1) { return; }
+
+    // Bar-quantized switch into high-intensity Magma/Vault section at 650m+!
+    let want_sec: i64 = (g_zone >= Z_MAGMA) ? 1 : 0;
+    if (want_sec != g_music_sec) {
+        g_music_sec = want_sec;
+        if (want_sec == 1) {
+            music_section("vault", 1);
+        } else {
+            music_section("main", 1);
+        }
     }
+
+    // Subtle reactive arp lane swell during high combo (>= 5) or Sentinel danger (> 30).
+    let high_energy: bool = (g_combo >= 5 || g_threat > 30);
+    let want_arp: i64 = high_energy ? 15 : 10;
+    if (want_arp != g_arp_vol) {
+        g_arp_vol = want_arp;
+        if (high_energy) {
+            music_lane(2, 15);
+        } else {
+            music_lane(2, 10);
+        }
+    }
+
+    sync_slow_audio();
+}
+
+fn sync_music() {
+    let want: i64 = (g_mode == M_PLAY) ? 1 : 0;
     if (want == g_music_tier) {
-        sync_slow_audio();
+        sync_music_dyn();
         return;
     }
     g_music_tier = want;
+    g_music_sec = 0;
     g_slow_tps = 0;
+    g_arp_vol = 10;
     if (want == 0) {
         tune_title();
-    } else if (want == 1) {
-        tune_chase();
     } else {
-        tune_vault();
+        tune_chase();
+        music_lane(2, 10);
+        if (g_zone >= Z_MAGMA) {
+            g_music_sec = 1;
+            music_section("vault", 1);
+        }
     }
     sync_slow_audio();
 }

@@ -83,6 +83,21 @@ fn draw_zone_name(z: i64, y: i64, col: i64) {
 
 // ---- compact gameplay HUD bar & floating turn/zone/event callouts ----
 fn draw_hud() {
+    light(-1);
+    // Golden edge speed-lines burst during PERFECT TURN mastery!
+    if (g_perfect_turn > 0) {
+        light(100);
+        let len: i64 = clamp_i64(g_perfect_turn / 2, 3, 14);
+        for (let mut k: i64 = 0; k < 5; k += 1) {
+            let ly: i64 = 20 + k * 24 + ((g_t * 3 + k * 7) % 10);
+            let lc: i64 = ((k + g_t) % 2 == 0) ? SPARK : GLOW;
+            color(lc);
+            rect(0, ly, len, 1);
+            rect(160 - len, ly + 4, len, 1);
+        }
+        light(-1);
+    }
+
     // Sleek dark top header bar (12px tall, never blocks 3D horizon).
     color(VOID);  rect(0, 0, 160, 12);
     color(DUSK);  rect(0, 11, 160, 1);
@@ -144,13 +159,20 @@ fn draw_hud() {
     if (g_turn_kind != TURN_NONE) {
         let tz: i64 = g_turn_z / FP;
         if (tz < 155 && tz > -10) {
-            let ready: bool = (tz <= 46);
+            let apex: bool = (tz <= 18);
+            let locked: bool = (g_turn_buf_dir != 0);
             let pulse: bool = ((g_t / 4) % 2 == 0);
-            let bg: i64 = ready ? (pulse ? EMBER : CINDER) : VOID;
-            let fg: i64 = ready ? (pulse ? SPARK : GLOW) : AMBER;
+            let bg: i64 = apex ? (pulse ? EMBER : CINDER) : (locked ? NIGHT : VOID);
+            let fg: i64 = locked ? (pulse ? FROST : TIDE) : (apex ? (pulse ? SPARK : GLOW) : AMBER);
             color(bg); rect(38, 24, 84, 11);
             color(fg); rectb(38, 24, 84, 11);
-            if (g_turn_kind == TURN_LEFT) {
+            if (locked) {
+                if (g_turn_buf_dir < 0) {
+                    center_text("<<< TURN LOCKED", 27, fg, VOID);
+                } else {
+                    center_text("TURN LOCKED >>>", 27, fg, VOID);
+                }
+            } else if (g_turn_kind == TURN_LEFT) {
                 center_text("<<< TURN LEFT", 27, fg, VOID);
             } else if (g_turn_kind == TURN_RIGHT) {
                 center_text("TURN RIGHT >>>", 27, fg, VOID);
@@ -167,11 +189,13 @@ fn draw_hud() {
         draw_zone_name(g_zone, 28, GLOW);
     }
 
-    // Floating event popup (TURN BONUS / SHIELD / MAGNET / SAVED / STUMBLE!).
+    // Floating event popup (TURN / PERFECT TURN / SHIELD / MAGNET / SAVED / STUMBLE / SLOW).
     if (g_pop_t > 0) {
         let py: i64 = 42 - (44 - g_pop_t) / 4;
         if (g_pop_kind == 1) {
-            center_num_row("TURN +", g_pop_val, "!", py, SPARK);
+            center_num_row("TURN +", g_pop_val, "!", py, GLOW);
+        } else if (g_pop_kind == 8) {
+            center_num_row("PERFECT TURN +", g_pop_val, "!", py, ((g_t / 3) % 2 == 0) ? SPARK : GLOW);
         } else if (g_pop_kind == 2) {
             center_text("AEGIS SHIELD!", py, FROST, VOID);
         } else if (g_pop_kind == 3) {
