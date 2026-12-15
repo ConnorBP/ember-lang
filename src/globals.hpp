@@ -355,22 +355,23 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
     size_t baked = 0;
     for (const auto& g : prog.globals) {
         if (!g.init) continue;                       // no initializer -> leave zero
+        const std::string gk = g.key();              // canonical qualified key (Ns::g / bare g)
         // resolve the per-global byte offset. Typed offsets (c3) for aggregate
         // globals; fall back to the legacy flat index*8 when the host hasn't
         // wired offsets (scalar-only hosts keep working — offset == index*8).
         size_t offset = 0;
         bool have_typed = false;
         if (gic.offsets) {
-            auto oit = gic.offsets->find(g.name);
+            auto oit = gic.offsets->find(gk);
             if (oit != gic.offsets->end()) { offset = oit->second; have_typed = true; }
         }
         if (!have_typed) {
-            auto iit = gic.index.find(g.name);
+            auto iit = gic.index.find(gk);
             if (iit == gic.index.end()) continue;    // host didn't register this global
             offset = size_t(iit->second) * 8;
         }
         const Type* t = nullptr;
-        auto tit = gic.types.find(g.name);
+        auto tit = gic.types.find(gk);
         if (tit != gic.types.end()) t = tit->second;
         // F47/K6: never write past the block. The global's own extent must
         // fit; aggregate writes are additionally bounds-checked per element.
@@ -451,7 +452,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                 if (t->is_slice && gic.backing_offsets) {
                     // slice global: fold the backing elements into the backing
                     // region, then seed {ptr = backing_offset (RELATIVE), len}.
-                    auto bit = gic.backing_offsets->find(g.name);
+                    auto bit = gic.backing_offsets->find(gk);
                     if (bit != gic.backing_offsets->end()) {
                         size_t back_off = bit->second;
                         if (auto* al = dynamic_cast<const ArrayLit*>(g.init.get())) {

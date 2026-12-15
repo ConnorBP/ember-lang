@@ -1,3 +1,4 @@
+// expect-error: the callee retains the pointer
 // sema_invalid_local_slice_scriptfn_global_retain.ember — C5 reject
 // (slice-escape safety Stage 2). A stack-backed slice (a ViewExpr over a
 // fixed array) is passed to a script fn that RETAINS its slice arg by
@@ -11,7 +12,7 @@
 //
 // This is the "stored to a global via a fn call" escape path, distinct from
 // the return-via-borrow path (sema_invalid_local_slice_scriptfn_return_escape).
-global g: u8[] = "";
+global g: u8[] = [0];
 fn store_to_global(s: u8[]) { g = s; }
 fn bad() -> i64 {
     let a: u8[2];

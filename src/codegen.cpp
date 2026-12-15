@@ -4706,11 +4706,14 @@ void CG::exec_stmt(const Stmt& s) {
             // len = array_length(h);  i = 0;
             // while (i < len) { x = array_get_*(h, i); body; i = i + 1; }
             const Type* elem_ty = fe->array_elem_ty;
-            const char* get_name =
+            // Map/Host kinds carry their own len/get native names (descriptor).
+            const bool generic_iter = !fe->len_native.empty();
+            const char* get_name = generic_iter ? fe->get_native.c_str() :
                 (elem_ty->prim == Prim::U8)  ? "array_get_u8"  :
                 (elem_ty->prim == Prim::F32) ? "array_get_f32" :
                 /* I64 default */              "array_get_i64";
-            const NativeSig* len_sig = native_named("array_length");
+            const char* len_name_n = generic_iter ? fe->len_native.c_str() : "array_length";
+            const NativeSig* len_sig = native_named(len_name_n);
             const NativeSig* get_sig = native_named(get_name);
             // The array extension registers array_new/array_length/array_get_*
             // together, so if sema tagged this handle (array_new resolved),
@@ -4740,7 +4743,7 @@ void CG::exec_stmt(const Stmt& s) {
             const int32_t lf = call_frame(32);
             e.sub_reg_imm32(Reg::rsp, lf);
             e.load_reg_mem(Reg::rcx, Reg::rbp, h_off);
-            emit_counted_named_native(len_sig->fn_ptr, "array_length", "for-each array_length");
+            emit_counted_named_native(len_sig->fn_ptr, len_name_n, "for-each array_length");
             e.add_reg_imm32(Reg::rsp, lf);
             e.store_reg_mem(Reg::rbp, len_off, Reg::rax);
             // i = 0.

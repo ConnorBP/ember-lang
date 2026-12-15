@@ -1,0 +1,10 @@
+// expect-error: the callee's body is not visible
+// sema_invalid_local_slice_fn_handle_call.ember — C5 fail-closed: a stack-backed
+// slice passed through a typed fn-handle call. The target is unknown at the
+// call site, so it may retain the pointer; sema rejects.
+fn take(x: u8[]) -> i64 { return 0; }
+fn bad() -> i64 {
+    let a: u8[2];
+    let h = &take;
+    return h(a[..]);
+}

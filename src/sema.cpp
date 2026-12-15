@@ -3,6 +3,7 @@
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include <cassert>
+#include <mutex>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -17,6 +18,48 @@
 #include <cstdio>
 
 namespace ember {
+
+// ---- iterable() hook: host iterable registry (map pre-registered) ----------
+namespace {
+struct HostIterEntry { HostIterable d; Type tag; };  // tag: unique per-descriptor Var tag
+std::mutex& host_iter_mu() { static std::mutex m; return m; }
+std::vector<std::unique_ptr<HostIterEntry>>& host_iter_tab() {
+    static std::vector<std::unique_ptr<HostIterEntry>> t = [] {
+        std::vector<std::unique_ptr<HostIterEntry>> v;
+        auto e = std::make_unique<HostIterEntry>();
+        e->d = HostIterable{"map_new", "map_length", "map_key_at", Prim::I64};
+        e->tag = make_prim(Prim::I64);
+        v.push_back(std::move(e));
+        return v;
+    }();
+    return t;
+}
+const HostIterEntry* host_iter_by_tag(const Type* t) {
+    if (!t) return nullptr;
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (&e->tag == t) return e.get();
+    return nullptr;
+}
+const HostIterEntry* host_iter_by_ctor(const std::string& c) {
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (e->d.ctor_native == c) return e.get();
+    return nullptr;
+}
+} // namespace
+
+bool register_host_iterable(const HostIterable& d) {
+    if (d.ctor_native.empty() || d.len_native.empty() || d.get_native.empty()) return false;
+    std::lock_guard<std::mutex> l(host_iter_mu());
+    for (auto& e : host_iter_tab()) if (e->d.ctor_native == d.ctor_native) { e->d = d; return true; }
+    auto e = std::make_unique<HostIterEntry>();
+    e->d = d; e->tag = make_prim(d.elem_prim);
+    host_iter_tab().push_back(std::move(e));
+    return true;
+}
+const HostIterable* find_host_iterable_by_ctor(const std::string& c) {
+    const HostIterEntry* e = host_iter_by_ctor(c);
+    return e ? &e->d : nullptr;
+}
 
 namespace {
 thread_local int sema_prepass_depth = 0;
@@ -769,8 +812,8 @@ struct Checker {
 
     const Type* lookup_var(const std::string& n) {
         if (const Var* v = lookup_local_var(n)) return v->ty;
-        auto it = globals.find(n);
-        if (it != globals.end()) return it->second.ty;
+        const std::string gk = global_key_in(n, current_gns);
+        if (!gk.empty()) return globals.find(gk)->second.ty;
         return nullptr;
     }
 
@@ -815,6 +858,31 @@ struct Checker {
     // before check_expr rewrites `N::f(...)` / in-namespace bare calls to
     // their qualified names, so they resolve call targets with this context.
     std::string prepass_ns;
+    // Namespace used to resolve BARE global names (a global is keyed by its
+    // qualified name `Ns::v`; bare `v` in namespace Ns means `Ns::v`, falling
+    // back to a top-level `v`). Differs from *_ns only for lambda bodies,
+    // whose FuncDecl::ns is empty but which are lexically inside a namespace.
+    std::string prepass_gns;
+    std::string current_gns;
+    static const std::string& gns_of(const FuncDecl& f) { return f.ns.empty() ? f.lex_ns : f.ns; }
+    // Canonical globals-map key for the name `n` seen from namespace `ns`:
+    // an already-qualified `Ns::v` (or a top-level `v`) is its own key; a bare
+    // name inside a namespace resolves to `ns::n` first, then to top-level `n`.
+    // Returns "" when no such global exists.
+    std::string global_key_in(const std::string& n, const std::string& ns) const {
+        if (n.find("::") == std::string::npos && !ns.empty()) {
+            std::string q = ns + "::" + n;
+            if (globals.count(q)) return q;
+        }
+        return globals.count(n) ? n : std::string();
+    }
+    const GlobalVar* find_global_in(const std::string& n, const std::string& ns) const {
+        const std::string k = global_key_in(n, ns);
+        return k.empty() ? nullptr : &globals.find(k)->second;
+    }
+    bool is_global_in(const std::string& n, const std::string& ns) const {
+        return !global_key_in(n, ns).empty();
+    }
     // Resolve a direct same-module script call to its qualified script_slots
     // key, mirroring check_expr's order exactly: `Ns::f` through a namespace
     // alias; otherwise a native wins, then a top-level script fn, then
@@ -1573,24 +1641,10 @@ struct Checker {
             }
         }
         std::unordered_set<std::string> global_names;
-        std::unordered_map<std::string, std::string> global_bare_owner;   // bare name -> qualified
         for (auto& g : prog->globals) {
-            std::string gkey = g.ns.empty() ? g.name : (g.ns + "::" + g.name);
+            std::string gkey = g.key();
             if (!global_names.insert(gkey).second)
                 err("duplicate global declaration '" + gkey + "'", g.loc.line, g.loc.col);
-            // K6 (namespaced globals): sema's globals map, every host's
-            // globals-block layout (offsets/sizes/index) and the load-time
-            // initializer all key a global by its BARE name (the qualified
-            // `Ns::g` is only an alias of that entry). Two globals sharing a
-            // bare name across namespaces therefore collapse onto one slot -
-            // typed as one, laid out as the other (out-of-block writes when
-            // the types differ in size). Reject until the whole pipeline is
-            // keyed by qualified name.
-            else if (auto [it, fresh] = global_bare_owner.emplace(g.name, gkey); !fresh)
-                err("global '" + gkey + "' has the same name as global '" + it->second +
-                    "'; globals in different namespaces must still have distinct names; rename one "
-                    "(for example a_count and b_count) or keep per-module state in one struct global "
-                    "with accessor functions", g.loc.line, g.loc.col);
             if (contains_void(g.ty.get()))
                 err("global '" + g.name + "' cannot have void type", g.loc.line, g.loc.col);
             // Aggregate globals (struct / fixed-array / slice) are accepted in
@@ -1800,6 +1854,9 @@ struct Checker {
     // Returns nullptr when the expression is not a (possibly cast-wrapped)
     // array_new call with a compile-time-constant elem_size.
     const Type* infer_array_elem_ty_from_call(const CallExpr* c) {
+        if (c && c->is_native) {
+            if (const HostIterEntry* he = host_iter_by_ctor(c->native_binding_name)) return &he->tag;
+        }
         if (!c || !c->is_native || c->native_binding_name != "array_new") return nullptr;
         if (c->args.size() < 1) return nullptr;
         int64_t esz = 0;
@@ -2028,7 +2085,7 @@ struct Checker {
         if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
             return !view_base_in_globals(
                 *vw->base, [](const Expr& x) { return x.ty; },
-                [this](const std::string& n) { return !lookup_local_var(n) && globals.count(n) != 0; });
+                [this](const std::string& n) { return !lookup_local_var(n) && is_global_in(n, current_gns); });
         // A slice-typed ArrayLit materializes into a compiler frame temp
         // (alloc_arr_temp + MakeSlice): `return [1,2,3];` would dangle.
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
@@ -2171,8 +2228,8 @@ struct Checker {
                 auto it = env.types.find(id->name);
                 return it != env.types.end() ? it->second : nullptr;
             }
-            auto g = globals.find(id->name);
-            return g != globals.end() ? g->second.ty : nullptr;
+            const std::string gk = global_key_in(id->name, prepass_gns);
+            return !gk.empty() ? globals.find(gk)->second.ty : nullptr;
         }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
             br_tick(br_name_units(fe->field.size()));
@@ -2470,7 +2527,7 @@ struct Checker {
         }
         auto* id = dynamic_cast<const Ident*>(r);
         if (!id) return true;
-        if (globals.count(id->name)) return true;
+        if (is_global_in(id->name, prepass_gns)) return true;
         return false;
     }
     PrepassEnv build_prepass_env(const FuncDecl& f, const BorrowScan& scan) const {
@@ -2798,7 +2855,7 @@ struct Checker {
         std::vector<std::vector<size_t>> callees(n);
         for (size_t k = 0; k < n; ++k) {
             const BorrowRetainInfo& fi = infos[k];
-            prepass_ns = fi.f->ns;
+            prepass_ns = fi.f->ns; prepass_gns = gns_of(*fi.f);
             for (const CallExpr* c : fi.scan.script_calls) {
                 if (call_body_is_opaque(*c, fi.f->ns)) continue;
                 auto it = script_sigs.find(resolve_script_call_key(*c, fi.f->ns));
@@ -2858,7 +2915,7 @@ struct Checker {
         PrepassDeps deps;
         struct MeterReset {
             Checker* c;
-            ~MeterReset() { c->prepass_deps = nullptr; c->br_limit = UINT64_MAX; c->prepass_ns.clear(); }
+            ~MeterReset() { c->prepass_deps = nullptr; c->br_limit = UINT64_MAX; c->prepass_ns.clear(); c->prepass_gns.clear(); }
         } meter_reset{this};
         br_steps = 0;
         br_limit = budget;
@@ -2920,7 +2977,7 @@ struct Checker {
         }
         br_steps_spent = br_steps;
         br_limit = UINT64_MAX;
-        prepass_ns.clear();
+        prepass_ns.clear(); prepass_gns.clear();
     }
     // One analysis of one fn (a worklist step of compute_borrow_retain): grow
     // its borrowed_params / retained_params from its body and the current
@@ -2928,7 +2985,7 @@ struct Checker {
     // step (br_tick); the expression walks charge per node.
     void analyze_borrow_retain(BorrowRetainInfo& fi) {
         FuncDecl& f = *fi.f;
-        prepass_ns = f.ns;
+        prepass_ns = f.ns; prepass_gns = gns_of(f);
         ScriptSig& sig = *fi.sig;
         for (size_t i = 0; i < f.params.size(); ++i) {
             br_tick(br_name_units(f.params[i].name.size()));
@@ -3022,7 +3079,7 @@ struct Checker {
             return !view_base_in_globals(
                 *vw->base, [&](const Expr& x) { return prepass_path_type(x, env); },
                 [&](const std::string& n) {
-                    return !env.locals.count(n) && !env.captures.count(n) && globals.count(n) != 0;
+                    return !env.locals.count(n) && !env.captures.count(n) && is_global_in(n, prepass_gns);
                 });
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
             if (!want || want->is_slice) return true;          // frame-temp backed slice literal
@@ -3073,14 +3130,14 @@ struct Checker {
         BorrowScan scan;
         scan_body_for_escapes(f.body, scan);
         PrepassEnv env = build_prepass_env(f, scan);
-        const std::string saved_ns = prepass_ns;
-        prepass_ns = f.ns;
+        const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
+        prepass_ns = f.ns; prepass_gns = gns_of(f);
         std::unordered_set<std::string> T;
         const PrepassGraph graph = build_prepass_graph(scan, env);
         run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
             return prepass_may_local_view(*b.value, T, env, b.want);
         }, [](const PrepassBinding&) {});
-        prepass_ns = saved_ns;
+        prepass_ns = saved_ns; prepass_gns = saved_gns;
         return T;
     }
     const std::unordered_set<std::string>* preseed_taint = nullptr;
@@ -3510,6 +3567,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         const Type* t = lookup_var(id->name);
         if (!t) { err("undefined name '" + id->name + "'", id->loc.line, id->loc.col); e.ty = intern(type_void()); return e.ty; }
+        // Globals are keyed by QUALIFIED name everywhere downstream (codegen,
+        // thin lowering, host layouts): canonicalize a global reference in
+        // place (`v` inside namespace A -> `A::v`). A local keeps its name.
+        if (!lookup_local_var(id->name)) {
+            const std::string gk = global_key_in(id->name, current_gns);
+            if (!gk.empty()) id->name = gk;
+        }
         e.ty = t; return t;
     }
     // v1.0 Tier 2 (docs/planning/plan_FUNCTION_REFS.md §4.2): `&fn_name` takes a function handle.
@@ -4589,8 +4653,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     err("cannot assign to const variable '" + tid->name + "'",
                         a->loc.line, a->loc.col);
             } else {
-                auto gi = globals.find(tid->name);
-                if (gi != globals.end() && gi->second.is_const)
+                const GlobalVar* gi = find_global_in(tid->name, current_gns);
+                if (gi && gi->is_const)
                     err("cannot assign to const global '" + tid->name + "'",
                         a->loc.line, a->loc.col);
             }
@@ -4614,11 +4678,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     v->lambda_has_by_ref_capture =
                         v->lambda_has_by_ref_capture || by_ref_lambda;
             } else {
-                auto gi = globals.find(tid->name);
-                if (gi != globals.end() && local_view)
+                const GlobalVar* gi = find_global_in(tid->name, current_gns);
+                if (gi && local_view)
                     err("cannot store a slice/view derived from a stack local in a global",
                         a->loc.line, a->loc.col);
-                if (gi != globals.end() && rt && rt->is_lambda)
+                if (gi && rt && rt->is_lambda)
                     report_lambda_env_escape(*a->value, "stored in global '" + tid->name + "'");
             }
         } else if (rt && (type_contains_slice(rt) || rt->is_lambda)) {
@@ -4671,8 +4735,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             rv->local_array_view = true;
                     }
                 } else {
-                    auto gi = globals.find(rid->name);
-                    if (gi != globals.end()) {
+                    const GlobalVar* gi = find_global_in(rid->name, current_gns);
+                    if (gi) {
                         if (is_local_view_value(rt, *a->value))
                             err("cannot store a slice/view derived from a stack local into a "
                                 "field/element of a global '" + rid->name + "'",
@@ -5222,15 +5286,24 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // array<T> handle path: infer the element type, else reject.
             elem_ty = infer_iterable_array_elem_ty(*fe->iter);
             if (!elem_ty) {
-                err("for-each iterable must be a slice or array handle (got "
+                err("for-each iterable must be a slice, array handle, or map/host collection handle (got "
                     + iter_ty->to_string() + "); if this is an array handle, declare it from array_new so its element type is known",
                     fe->iter->loc.line, fe->iter->loc.col);
                 elem_ty = &type_i64();  // continue checking the body with a fallback
+            } else if (const HostIterEntry* he = host_iter_by_tag(elem_ty)) {
+                // Map / host collection: elem type from the descriptor; codegen
+                // lowers via the descriptor's len/get natives.
+                elem_ty = intern(make_prim(he->d.elem_prim));
+                fe->array_elem_ty = elem_ty;
+                fe->kind = he->d.ctor_native == "map_new" ? IterableKind::Map : IterableKind::Host;
+                fe->len_native = he->d.len_native;
+                fe->get_native = he->d.get_native;
             } else {
+                fe->kind = IterableKind::Array;
                 fe->array_elem_ty = elem_ty;  // codegen reads this for the array branch
             }
         } else {
-            err("for-each iterable must be a slice or array handle (got "
+            err("for-each iterable must be a slice, array handle, or map/host collection handle (got "
                 + (iter_ty ? iter_ty->to_string() : std::string("?")) + ")",
                 fe->iter->loc.line, fe->iter->loc.col);
             elem_ty = &type_i64();  // fallback so the body still type-checks
@@ -5479,6 +5552,7 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
 void Checker::check_func(FuncDecl& f) {
     frame_bytes_total = 0;
     frame_budget_reported = false;
+    current_gns = gns_of(f);
     current_ns = f.ns;  // Tier 1: track the current namespace for bare-call resolution
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
@@ -5645,7 +5719,9 @@ bool realtime_safe_native(const std::string& name) {
         "pow_f64", "abs_i64", "atan_f64", "atan2_f64", "exp_f64",
         "log_f64", "log2_f64", "log10_f64", "fmod_f64", "round_f64",
         "trunc_f64", "min_f64", "max_f64", "clamp_f64", "min_i64",
-        "max_i64", "clamp_i64"
+        "max_i64", "clamp_i64", "asin_f64", "acos_f64", "hypot_f64",
+        "lerp_f64", "sign_i64", "pow", "fmod", "min_f32", "max_f32",
+        "clamp_f32", "lerp_f32"
     };
     if (safe.count(name) != 0) return true;
 
@@ -6357,11 +6433,11 @@ void Checker::upgrade_lambda_param_types() {
             std::unordered_set<std::string> lam_locals;  // this fn's lambda-valued names
             for (auto& p : fn.params)
                 if (p.ty && p.ty->is_lambda) lam_locals.insert(p.name);
-            prepass_ns = fn.ns;
+            prepass_ns = fn.ns; prepass_gns = gns_of(fn);
             upgrade_lambda_params_block(fn.body, lam_locals);
         }
     } while (lambda_upgrade_changed);
-    prepass_ns.clear();
+    prepass_ns.clear(); prepass_gns.clear();
 }
 void Checker::upgrade_lambda_params_block(Block& b, std::unordered_set<std::string>& lam_locals) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::upgrade_lambda_params_block");
@@ -7459,7 +7535,16 @@ struct ConstFolder {
 struct ConstInitPass {
     Checker& c;
     Program& prog;
-    std::unordered_map<std::string, size_t> by_name;   // bare and Ns::name -> index in prog.globals
+    std::unordered_map<std::string, size_t> by_name;   // canonical key (Ns::name / top-level name) -> index in prog.globals
+    std::string scan_ns;                               // namespace of the global whose initializer is being scanned
+    // Resolve `n` as seen from scan_ns: Ns::n first, then top-level n (qualified names are keys).
+    std::unordered_map<std::string, size_t>::const_iterator find_dep(const std::string& n) const {
+        if (!scan_ns.empty() && n.find("::") == std::string::npos) {
+            auto q = by_name.find(scan_ns + "::" + n);
+            if (q != by_name.end()) return q;
+        }
+        return by_name.find(n);
+    }
     std::vector<uint8_t> state;                        // 0 unvisited, 1 on the stack, 2 done
     std::vector<bool> failed;
     std::vector<std::optional<ConstValue>> value;
@@ -7474,8 +7559,7 @@ struct ConstInitPass {
     ConstInitPass(Checker& checker, Program& p) : c(checker), prog(p) {
         for (size_t i = 0; i < prog.globals.size(); ++i) {
             const GlobalDecl& g = prog.globals[i];
-            by_name.emplace(g.name, i);
-            if (!g.ns.empty()) by_name[g.ns + "::" + g.name] = i;
+            by_name.emplace(g.key(), i);
         }
         state.assign(prog.globals.size(), 0);
         failed.assign(prog.globals.size(), false);
@@ -7484,7 +7568,7 @@ struct ConstInitPass {
     }
 
     const Type* declared_type(const GlobalDecl& g) const {
-        auto it = c.globals.find(g.ns.empty() ? g.name : g.ns + "::" + g.name);
+        auto it = c.globals.find(g.key());
         return it != c.globals.end() ? it->second.ty : nullptr;
     }
 
@@ -7509,7 +7593,7 @@ struct ConstInitPass {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::collect_names");
         if (is_leaf_literal(e)) return;
         if (auto* id = dynamic_cast<Ident*>(&e)) {
-            auto it = by_name.find(id->name);
+            auto it = find_dep(id->name);
             if (it != by_name.end()) deps.push_back(it->second);
             return;
         }
@@ -7525,7 +7609,7 @@ struct ConstInitPass {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
         if (is_leaf_literal(*slot)) return;
         if (auto* id = dynamic_cast<Ident*>(slot.get())) {
-            auto it = by_name.find(id->name);
+            auto it = find_dep(id->name);
             if (it == by_name.end() || !prog.globals[it->second].is_const) return;
             if (failed[it->second]) { blocked = true; return; }
             if (!value[it->second]) return;
@@ -7661,11 +7745,12 @@ struct ConstInitPass {
         GlobalDecl& g = prog.globals[idx];
         if (!g.init) return;
         const Type* want = declared_type(g);
-        c.prepass_ns = g.ns;
+        c.prepass_ns = g.ns; c.prepass_gns = g.ns;
+        scan_ns = g.ns;
         bool changed = false, blocked = false;
         substitute(g.init, changed, blocked);
         if (changed && !blocked && !retrying) c.lower_constexpr_calls_expr(g.init);
-        c.prepass_ns.clear();
+        c.prepass_ns.clear(); c.prepass_gns.clear();
         if (blocked) { failed[idx] = true; return; }
         std::optional<ConstValue> leaf;
         if (!fold_slot(g, g.init, want, &leaf)) { failed[idx] = g.is_const; return; }
@@ -7686,6 +7771,7 @@ struct ConstInitPass {
             state[idx] = 1;
             VisitFrame f;
             f.idx = idx;
+            scan_ns = prog.globals[idx].ns;
             if (prog.globals[idx].init) collect_names(*prog.globals[idx].init, f.deps);
             frames.push_back(std::move(f));
         };
@@ -7694,8 +7780,8 @@ struct ConstInitPass {
             size_t from = 0;
             while (from < frames.size() && frames[from].idx != idx) ++from;
             std::string path;
-            for (size_t k = from; k < frames.size(); ++k) path += prog.globals[frames[k].idx].name + " -> ";
-            path += prog.globals[idx].name;
+            for (size_t k = from; k < frames.size(); ++k) path += prog.globals[frames[k].idx].key() + " -> ";
+            path += prog.globals[idx].key();
             const GlobalDecl& head = prog.globals[idx];
             if (retrying) c.err("const '" + head.name + "' depends on itself: " + path, head.loc.line, head.loc.col);
             for (size_t k = from; k < frames.size(); ++k) failed[frames[k].idx] = true;
@@ -7849,9 +7935,10 @@ SemaResult sema(Program& prog,
     }
     // register globals (stable type pointers via intern)
     for (auto& g : prog.globals) {
-        if (!c.globals.count(g.name)) c.globals[g.name] = {c.intern(*g.ty), g.is_const};
-        // Tier 1 namespaces: also register the qualified name (Ns::global).
-        if (!g.ns.empty()) c.globals[g.ns + "::" + g.name] = {c.intern(*g.ty), g.is_const};
+        // Keyed ONLY by the canonical qualified name (`Ns::g`, or bare `g` at
+        // top level): same-named globals in different namespaces are distinct
+        // entries. Bare-name lookups go through Checker::global_key_in.
+        if (!c.globals.count(g.key())) c.globals[g.key()] = {c.intern(*g.ty), g.is_const};
     }
     // Tier 1 enums (docs/planning/plan_ENUMS.md Section 4): pass 1.5 resolve variant values
     // + build the (enum,variant)->i32 table and the enum_names set; pass 1.6
@@ -7883,19 +7970,19 @@ SemaResult sema(Program& prog,
     // non-constexpr fn bodies, so ConstInitPass sees folded constexpr bodies
     // and gets the shared step budget before heavy runtime-body folds run.
     for (auto& g : prog.globals) {
-        c.prepass_ns = g.ns;
+        c.prepass_ns = g.ns; c.prepass_gns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
     }
-    c.prepass_ns.clear();
+    c.prepass_ns.clear(); c.prepass_gns.clear();
     for (auto& sa : prog.static_asserts) {
         if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
         if (!f.is_constexpr) continue;
-        c.prepass_ns = f.ns;
+        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
-    c.prepass_ns.clear();
+    c.prepass_ns.clear(); c.prepass_gns.clear();
     // register script function signatures (pass 2 of docs/spec/COMPILER_PIPELINE.md Section 4:
     // all signatures resolved before any body is checked, so forward calls work)
     for (auto& f : prog.funcs) {
@@ -7978,15 +8065,16 @@ SemaResult sema(Program& prog,
     // for the duration of this check (mirrors LetStmt's own setting, c2/c3).
     for (auto& g : prog.globals) {
         if (!g.init) continue;
-        const Type* want = c.globals[g.ns.empty() ? g.name : g.ns + "::" + g.name].ty;
+        const Type* want = c.globals[g.key()].ty;
         const Expr* saved_aggregate_cast_init = c.aggregate_cast_init;
         c.aggregate_cast_init = g.init.get();
         c.global_init_structlits.clear();
         c.collect_global_init_structlits(*g.init);   // TS2
-        const std::string saved_ns = c.current_ns;
+        const std::string saved_ns = c.current_ns, saved_gns = c.current_gns;
+        c.current_gns = g.ns;
         c.current_ns = g.ns;
         const Type* got = c.check_value(g.init, want);
-        c.current_ns = saved_ns;
+        c.current_ns = saved_ns; c.current_gns = saved_gns;
         c.global_init_structlits.clear();
         c.aggregate_cast_init = saved_aggregate_cast_init;
         if (got && got->is_lambda)
@@ -8024,10 +8112,10 @@ SemaResult sema(Program& prog,
     // const-from-const global initializers finish folding.
     for (auto& f : prog.funcs) {
         if (f.is_constexpr) continue;
-        c.prepass_ns = f.ns;
+        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
-    c.prepass_ns.clear();
+    c.prepass_ns.clear(); c.prepass_gns.clear();
     // K6: cap the total globals-block size. Hosts allocate the block from the
     // declared layout; an unbounded declaration (`global g: i64[268435455]`
     // times many globals, or a huge slice literal) must be a compile error,
@@ -8037,7 +8125,7 @@ SemaResult sema(Program& prog,
         int64_t total = 0;
         bool over = false;
         for (auto& g : prog.globals) {
-            auto git = c.globals.find(g.ns.empty() ? g.name : g.ns + "::" + g.name);
+            auto git = c.globals.find(g.key());
             const Type* t = git != c.globals.end() ? git->second.ty : nullptr;
             int64_t sz = c.final_value_bytes(t);
             if (sz < 0) sz = 8;                    // unknown (no struct table): a handle-sized slot
@@ -8123,6 +8211,8 @@ SemaResult sema(Program& prog,
     // reference a global or call a fn — the constexpr-call pre-pass already
     // folded constexpr calls to IntLits, but a non-constexpr fn call or a
     // global reference still needs check_expr's name resolution to succeed).
+    c.current_ns.clear();
+    c.current_gns.clear();
     for (auto& sa : prog.static_asserts) {
         c.check_static_assert(sa);
     }

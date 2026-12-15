@@ -1,0 +1,21 @@
+// valid_math_addons — new f64/f32/i64 math natives with real assertions.
+// expect: 1
+fn main() -> i64 {
+    if (hypot_f64(3.0, 4.0) != 5.0) { return 0; }
+    if (lerp_f64(0.0, 10.0, 0.25) != 2.5) { return 0; }
+    if (asin_f64(0.0) != 0.0) { return 0; }
+    if (acos_f64(1.0) != 0.0) { return 0; }
+    if (sign_i64(-9) != -1) { return 0; }
+    if (sign_i64(0) != 0) { return 0; }
+    if (sign_i64(77) != 1) { return 0; }
+    if (min_f32(1.0, 2.0) != 1.0) { return 0; }
+    if (max_f32(1.0, 2.0) != 2.0) { return 0; }
+    if (clamp_f32(9.0, 0.0, 1.0) != 1.0) { return 0; }
+    if (lerp_f32(0.0, 4.0, 0.5) != 2.0) { return 0; }
+    if (pow(2.0, 3.0) != 8.0) { return 0; }
+    if (fmod(7.0, 4.0) != 3.0) { return 0; }
+    if (clamp_i64(50, 0, 10) != 10) { return 0; }
+    if (min_i64(-1, 1) != -1) { return 0; }
+    if (max_i64(-1, 1) != 1) { return 0; }
+    return 1;
+}

@@ -57,6 +57,19 @@ extern "C" {
     static float n_ceil(float v) { return std::ceil(v); }
     static float n_abs(float v) { return std::fabs(v); }
     static float n_round(float v) { return std::roundf(v); }
+
+    // Tier 0 expansion: remaining f64 / f32 / i64 helpers.
+    static double n_asin_f64(double v) { return std::asin(v); }
+    static double n_acos_f64(double v) { return std::acos(v); }
+    static double n_hypot_f64(double a, double b) { return std::hypot(a, b); }
+    static double n_lerp_f64(double a, double b, double t) { return a + (b - a) * t; }
+    static int64_t n_sign_i64(int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); }
+    static float n_pow(float b, float e) { return std::pow(b, e); }
+    static float n_fmod(float a, float b) { return std::fmod(a, b); }
+    static float n_min_f32(float a, float b) { return a < b ? a : b; }
+    static float n_max_f32(float a, float b) { return a > b ? a : b; }
+    static float n_clamp_f32(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    static float n_lerp_f32(float a, float b, float t) { return a + (b - a) * t; }
 }
 
 // Registered surface is byte-identical to the old I/H/add lambda form
@@ -102,6 +115,17 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("ceil",     type_f32(), {type_f32()}, (void*)&n_ceil);
     b.add("abs",      type_f32(), {type_f32()}, (void*)&n_abs);
     b.add("round",    type_f32(), {type_f32()}, (void*)&n_round);
+    b.add("asin_f64", type_f64(), {type_f64()}, (void*)&n_asin_f64);
+    b.add("acos_f64", type_f64(), {type_f64()}, (void*)&n_acos_f64);
+    b.add("hypot_f64",type_f64(), {type_f64(),type_f64()}, (void*)&n_hypot_f64);
+    b.add("lerp_f64", type_f64(), {type_f64(),type_f64(),type_f64()}, (void*)&n_lerp_f64);
+    b.add("sign_i64", type_i64(), {type_i64()}, (void*)&n_sign_i64);
+    b.add("pow",      type_f32(), {type_f32(),type_f32()}, (void*)&n_pow);
+    b.add("fmod",     type_f32(), {type_f32(),type_f32()}, (void*)&n_fmod);
+    b.add("min_f32",  type_f32(), {type_f32(),type_f32()}, (void*)&n_min_f32);
+    b.add("max_f32",  type_f32(), {type_f32(),type_f32()}, (void*)&n_max_f32);
+    b.add("clamp_f32",type_f32(), {type_f32(),type_f32(),type_f32()}, (void*)&n_clamp_f32);
+    b.add("lerp_f32", type_f32(), {type_f32(),type_f32(),type_f32()}, (void*)&n_lerp_f32);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
 }

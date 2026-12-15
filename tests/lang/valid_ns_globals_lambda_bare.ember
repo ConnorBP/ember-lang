@@ -1,0 +1,19 @@
+// expect: 62
+// A lambda written inside `namespace A` resolves a bare global name lexically:
+// `v` is A::v (not the top-level v, not B::v), for reads and writes.
+global v: i64 = 1;
+namespace A {
+    global v: i64 = 2;
+    fn run() -> i64 {
+        let f = fn(k: i64) -> i64 { v = v + 20; return v + k; };   // A::v
+        return f(10);                                              // 22 + 10
+    }
+}
+namespace B {
+    global v: i64 = 3;
+}
+fn main() -> i64 {
+    let r = A::run();                      // 32, A::v == 22
+    if (v != 1 || B::v != 3 || A::v != 22) { return 1; }
+    return r + A::v + 8;                   // 32 + 22 + 8
+}

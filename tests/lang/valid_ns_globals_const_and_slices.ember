@@ -1,0 +1,43 @@
+// expect: 147
+// Same-named `const` globals and same-named slice globals (with distinct element
+// types and backing lengths) across namespace A, namespace B and top level.
+// Exercises ConstInitPass intra-namespace resolution, backing_offsets keyed by
+// qualified name, and independent slice backing mutations.
+const K: i64 = 100;
+global s: i64[] = [1, 2];
+
+namespace A {
+    const K: i64 = 10;
+    const derived: i64 = K + 5;                   // bare K -> A::K (10), so 15
+    global s: i32[] = [3, 4, 5, 6];
+    fn read_k() -> i64 { return K + derived; }    // 10 + 15 = 25
+    fn sum_s() -> i64 { return (s[0] + s[1] + s[2] + s[3]) as i64; } // 18
+}
+namespace B {
+    const K: i64 = 20;
+    const derived: i64 = K * 2;                   // bare K -> B::K (20), so 40
+    global s: i8[] = [7, 8, 9];
+    fn read_k() -> i64 { return K + derived; }    // 20 + 40 = 60
+    fn sum_s() -> i64 { return (s[0] + s[1] + s[2]) as i64; } // 24
+}
+
+// Top-level const initializer using bare K (100) + qualified A::derived + B::derived.
+const TOTAL_CONST: i64 = K + A::derived + B::derived; // 100 + 15 + 40 = 155
+
+fn main() -> i64 {
+    if (K != 100 || A::K != 10 || B::K != 20) { return 1; }
+    if (A::derived != 15 || B::derived != 40 || TOTAL_CONST != 155) { return 2; }
+    let mut c0: i64 = 0; for (x in s) { c0 = c0 + 1; }
+    let mut c1: i64 = 0; for (x in A::s) { c1 = c1 + 1; }
+    let mut c2: i64 = 0; for (x in B::s) { c2 = c2 + 1; }
+    if (c0 != 2 || c1 != 4 || c2 != 3) { return 3; }
+    // Mutate each slice independently; verify zero aliasing across backings.
+    s[0] = 10;
+    A::s[3] = 16;
+    B::s[2] = 19;
+    if (s[0] != 10 || s[1] != 2) { return 4; }
+    if (A::s[0] != 3 || A::s[3] != 16) { return 5; }
+    if (B::s[0] != 7 || B::s[2] != 19) { return 6; }
+    // 10+2 (12) + (3+4+5+16=28) + (7+8+19=34) + A::read_k(25) + B::read_k(60) - 12 = 147
+    return (s[0] + s[1]) + A::sum_s() + B::sum_s() + A::read_k() + B::read_k() - 12;
+}

@@ -1303,7 +1303,7 @@ section('editor tables');
   eq(saveRow[2], 'store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)', 'the save row text (4.E.2)');
   eq(Editor.NATIVES.find((r) => r[0] === 'load')[2], 'read a saved slot', 'the load row is unchanged');
   Editor.NATIVES.concat(Editor.MATH).forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'row shape: ' + r[0]));
-  eq(Editor.MATH.length, 36, 'MATH has 36 rows');
+  eq(Editor.MATH.length, 47, 'MATH has 47 rows');
   const cpp = path.join(REPO, 'extensions', 'math', 'ext_math.cpp');
   if (fs.existsSync(cpp)) {
     const src = fs.readFileSync(cpp, 'utf8'), reg = {};

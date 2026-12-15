@@ -309,7 +309,7 @@ inline bool compute_host_globals_layout(const Program& prog, const StructLayoutT
     for (const auto& g : prog.globals) {
         uint64_t sz = 0;
         if (!host_value_bytes_checked(g.ty.get(), &structs, cap, sz))
-            return fail(g.name, "type is too large");
+            return fail(g.key(), "type is too large");
         // TC6/K6: a slot is never smaller than the extent globals.hpp's
         // initializer writes for it (global_value_bytes, the rule its
         // per-global bounds checks use), so an initializer can never spill
@@ -320,19 +320,17 @@ inline bool compute_host_globals_layout(const Program& prog, const StructLayoutT
             if (uint64_t(gv) > sz) sz = uint64_t(gv);
         }
         cur = align8(cur);
-        if (sz > cap || cur > cap - sz) return fail(g.name, "globals block too large");
+        if (sz > cap || cur > cap - sz) return fail(g.key(), "globals block too large");
         // The layout (and globals.hpp's initializer, and every host's
-        // GlobalsBlock) is keyed by the BARE name, so two globals sharing a
-        // bare name (`x` and `Ns::x`) would collapse onto one slot: typed and
-        // bounds-checked as one, placed at the other's offset (out-of-block
-        // reads/writes). sema rejects this; fail closed here too, before
-        // anything is allocated, so no host depends on that alone.
-        if (out.offsets.count(g.name))
-            return fail(g.ns.empty() ? g.name : g.ns + "::" + g.name,
-                        "is declared more than once (a namespaced global shares a bare "
-                        "name with another global)");
-        out.offsets[g.name] = uint32_t(cur);
-        out.sizes[g.name] = uint32_t(sz);
+        // GlobalsBlock) is keyed by the CANONICAL qualified name (`Ns::x`, or
+        // bare `x` at top level), so same-named globals in different
+        // namespaces get distinct slots. Only a true duplicate qualified key
+        // can collide; sema rejects that, and we fail closed here too before
+        // anything is allocated so no host depends on sema alone.
+        if (out.offsets.count(g.key()))
+            return fail(g.key(), "is declared more than once");
+        out.offsets[g.key()] = uint32_t(cur);
+        out.sizes[g.key()] = uint32_t(sz);
         cur += sz;
     }
     // Pass 2: backing regions for slice globals with an ArrayLit initializer
@@ -343,18 +341,18 @@ inline bool compute_host_globals_layout(const Program& prog, const StructLayoutT
         if (!al) continue;
         uint64_t elem_sz = 0;
         if (!host_value_bytes_checked(g.ty->elem.get(), &structs, cap, elem_sz))
-            return fail(g.name, "slice element type is too large");
+            return fail(g.key(), "slice element type is too large");
         {   // TC6: the initializer folds the backing at global_value_bytes(elem) strides
             const size_t gv = global_value_bytes(g.ty->elem.get(), &structs);
             if (uint64_t(gv) > elem_sz) elem_sz = uint64_t(gv);
         }
         if (elem_sz == 0) elem_sz = 8;
         const uint64_t count = al->elements.size();
-        if (count > cap / elem_sz) return fail(g.name, "slice initializer too large");
+        if (count > cap / elem_sz) return fail(g.key(), "slice initializer too large");
         const uint64_t bytes = count * elem_sz;
         cur = align8(cur);
-        if (cur > cap - bytes) return fail(g.name, "globals block too large");
-        out.backing_offsets[g.name] = uint32_t(cur);
+        if (cur > cap - bytes) return fail(g.key(), "globals block too large");
+        out.backing_offsets[g.key()] = uint32_t(cur);
         cur += bytes;
     }
     out.total_size = cur;
@@ -374,9 +372,9 @@ inline bool register_host_globals(const Program& prog, const HostGlobalsLayout& 
                                   Block& gb, std::string* err = nullptr) {
     uint32_t gi = 0;
     for (const auto& g : prog.globals) {
-        const std::string qn = g.ns.empty() ? g.name : g.ns + "::" + g.name;
-        const auto oit = layout.offsets.find(g.name);
-        const auto sit = layout.sizes.find(g.name);
+        const std::string qn = g.key();
+        const auto oit = layout.offsets.find(qn);
+        const auto sit = layout.sizes.find(qn);
         if (oit == layout.offsets.end() || sit == layout.sizes.end()) {
             if (err) *err = "global '" + qn + "' has no slot in the globals layout";
             return false;
@@ -394,8 +392,7 @@ inline bool register_host_globals(const Program& prog, const HostGlobalsLayout& 
             gb.sizes[key] = sit->second;
             return true;
         };
-        if (!put(g.name)) return false;
-        if (!g.ns.empty() && !put(qn)) return false;
+        if (!put(qn)) return false;
     }
     return true;
 }

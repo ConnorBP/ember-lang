@@ -1,0 +1,21 @@
+// valid_string_addons_manip — replace/trim/starts_with/ends_with/case/repeat/pad.
+// expect: 1
+fn main() -> i64 {
+    let s: string = string_from_slice("  Hello, World  ");
+    let t: string = string_trim(s);
+    if (t != string_from_slice("Hello, World")) { return 0; }
+    if (string_to_upper(t) != string_from_slice("HELLO, WORLD")) { return 0; }
+    if (string_to_lower(t) != string_from_slice("hello, world")) { return 0; }
+    if (string_replace(t, string_from_slice("o"), string_from_slice("00")) != string_from_slice("Hell00, W00rld")) { return 0; }
+    if (string_replace(t, string_from_slice(""), string_from_slice("x")) != t) { return 0; }
+    if (!string_starts_with(t, string_from_slice("Hello"))) { return 0; }
+    if (string_starts_with(t, string_from_slice("World"))) { return 0; }
+    if (!string_ends_with(t, string_from_slice("World"))) { return 0; }
+    if (string_ends_with(t, string_from_slice("Hello"))) { return 0; }
+    if (string_repeat(string_from_slice("ab"), 3) != string_from_slice("ababab")) { return 0; }
+    if (string_length(string_repeat(string_from_slice("ab"), -2)) != 0) { return 0; }
+    if (string_pad_left(string_from_slice("7"), 3, 48) != string_from_slice("007")) { return 0; }
+    if (string_pad_right(string_from_slice("7"), 3, 46) != string_from_slice("7..")) { return 0; }
+    if (string_pad_left(string_from_slice("abcd"), 2, 48) != string_from_slice("abcd")) { return 0; }
+    return 1;
+}

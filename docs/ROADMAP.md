@@ -286,14 +286,22 @@ actually writable (`planning/GAP_ANALYSIS.md` Section 3):
   side `unordered_map<i64,i64>`. API: map_new, map_set, map_get, map_contains,
   map_length, map_remove, map_clear. K and V are i64 (v1 convention; typed
   keys/values are a v2 concern).
-- **`string`** ✓ limited v1 API — opaque nominal handle with construction,
+- **`string`** ✓ shipped — opaque nominal handle with construction,
   from-slice/scalar conversion, length/character access, identity, concat,
-  equality, find, substr. ✓ find/substr shipped 2026-07-11; general format
-  natives are a TODO. F-strings lower
-  through `__fstring_to_string` to `string_from_*`/identity; no `__fmt` exists.
-- **`math`** ✓ limited v1 API — f32 `sqrt`/`sin`/`cos`/`tan`; f64 `sqrt_f64`/
-  `sin_f64`/`cos_f64`/`tan_f64`/`floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64` +
-  `abs_i64` shipped 2026-07-11; broader math still deferred.
+  equality, find, substr, plus general formatting & manipulation natives
+  (`string_replace`, `string_trim`, `string_starts_with`, `string_ends_with`,
+  `string_to_upper`, `string_to_lower`, `string_repeat`, `string_pad_left`,
+  `string_pad_right`, `string_format_i64`, `string_format_f64`; pinned by
+  `ext_addons` + `valid_string_addons_{manip,format}`). F-strings lower
+  through `__fstring_to_string` to `string_from_*`/identity.
+- **`math`** ✓ shipped — full f32 (`sqrt`/`sin`/`cos`/`tan`/`floor`/`ceil`/
+  `round`/`abs`/`pow`/`atan2`/`exp`/`log`/`fmod`/`min_f32`/`max_f32`/
+  `clamp_f32`/`lerp_f32`), f64 (`sqrt_f64`/`sin_f64`/`cos_f64`/`tan_f64`/
+  `asin_f64`/`acos_f64`/`atan_f64`/`atan2_f64`/`exp_f64`/`log_f64`/`log2_f64`/
+  `log10_f64`/`fmod_f64`/`floor_f64`/`ceil_f64`/`round_f64`/`trunc_f64`/
+  `abs_f64`/`pow_f64`/`hypot_f64`/`min_f64`/`max_f64`/`clamp_f64`/`lerp_f64`),
+  and i64 (`abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64`), all in the
+  `@realtime`-safe allowlist (pinned by `ext_addons` + `valid_math_addons`).
 - **`vec2/vec3/vec4`, `quat`, `mat4`** ✓ opaque nominal handles with
   constructors/accessors and registered overloads. `sync` ✓ provides atomics,
   swap buffers, and SPSC/MPSC/MPMC queues; `lifecycle` ✓ provides dynamic
@@ -406,7 +414,7 @@ needed - pure host C++ against the v1 `NativeFn`/`TypeBuilder` API.
   ... }`, i32 variants) are unchanged (backward compat). Pinned by
   `examples/typed_enum_test.cpp` (ctest `typed_enum`) + `tests/lang/{valid_typed_enum,
   valid_typed_enum_match,valid_enum_from_constexpr,sema_invalid_int_to_enum}.ember`.
-- **`iterable()` hook** — **PARTIAL (array case shipped 2026-07-11).**
+- **`iterable()` hook** — **✓ SHIPPED (array 2026-07-11; map + host collections follow-on).** `for (k in map_handle)` yields i64 keys in ascending sorted order (`map_length` + new `map_key_at`); host collections register a `HostIterable` descriptor (`register_host_iterable`: ctor/len/get natives + elem prim) and lower through the same path (`IterableKind` Slice/Array/Map/Host on `ForEachStmt`). Pinned by ctest `for_each_map` + `tests/lang/valid_for_each_map*.ember`. Original array-era notes:
   General collection iteration for `for (x in collection)` beyond slices. The
   shipped for-each now covers two iterable kinds: slices T[] (ptr+len
   indexing) and array<T> handles (array_length + array_get_*). The hook
@@ -728,7 +736,7 @@ lambdas-with-capture and coroutines, not classes.
 
 ## Tier 6 - language ecosystem (never strictly required)
 
-- **Modules / live `link`** ✓ shipped in v0.5 — bidirectional script↔`.em` cross-module linking. `link "foo.em" as foo;` loads+registers a pre-compiled `.em` (or `link "foo" as foo;` links to an already-registered module); `foo::bar(args)` is the cross-module call. The runtime half (ModuleRegistry + kind-2 reloc) was built earlier; v0.5 added the source half (grammar, sema resolution, codegen emission, a linker/loader, an `--emit-em` pre-compile CLI mode). See `MODULES.md` (now implemented, not just a design sketch) + `examples/v0_5_live_modules_test.cpp`. The *textual* `import "path";` (parse-time source merge into one module) is unchanged and remains the one-file-bundle mechanism. Open: the `link` to an already-registered module (bare-name form) is host-driven in v0.5 (a host pre-registers); a future linker could resolve bare-name links against a module search path.
+- **Modules / live `link`** ✓ shipped in v0.5 — bidirectional script↔`.em` cross-module linking. `link "foo.em" as foo;` loads+registers a pre-compiled `.em` (or `link "foo" as foo;` links to an already-registered module); `foo::bar(args)` is the cross-module call. The runtime half (ModuleRegistry + kind-2 reloc) was built earlier; v0.5 added the source half (grammar, sema resolution, codegen emission, a linker/loader, an `--emit-em` pre-compile CLI mode). See `MODULES.md` (now implemented, not just a design sketch) + `examples/v0_5_live_modules_test.cpp`. The *textual* `import "path";` (parse-time source merge into one module) is unchanged and remains the one-file-bundle mechanism. Bare-name `link \"foo\";` now also resolves against an explicit module search path: `ember_cli --module-path DIR` (repeatable, ordered; `ember::ModuleSearchPath` in `src/module_search_path.hpp`). An already-registered module wins; otherwise `<dir>/foo.em` is loaded through the same hardened `.em` loader + unsigned/raw policy. Names are limited to `[A-Za-z0-9_-]` (no separators, `..`, `:`, NUL), the resolved file must stay inside its search dir, and cyclic links fail closed. Pinned by `tests/module_search_path_test.cpp`.
 - **Namespaces** - **✓ SHIPPED** (Tier 6). `namespace Name { fn... global...
   struct... enum... }` is a naming prefix — its members are qualified as
   `Name::member`. The parser flattens a namespace decl into the `Program`'s
@@ -737,15 +745,21 @@ lambdas-with-capture and coroutines, not classes.
   inside a namespace is callable intra-namespace by bare name and cross-
   namespace by qualified name. Pinned by `tests/lang/valid_namespaces.ember` +
   `valid_namespaces_intra_call.ember` + `valid_namespaces_two_ns.ember`.
-  **Limit (security repair 2026-12):** global NAMES must be unique across
-  namespaces (`namespace A { global v }` + top-level `global v` is a sema
-  error). Sema's globals map, every host's globals-block layout and the
-  load-time initializer key a global by its bare name (the qualified name is
-  an alias of that entry), so two same-named globals collapsed onto one slot -
-  typed as one and laid out as the other (out-of-block writes when their sizes
-  differ). Lifting this needs the whole pipeline (hosts' layout helpers,
-  `globals.hpp`, lowering) keyed by qualified name. Functions are unaffected
-  (they are keyed by qualified name everywhere).
+  **Globals are keyed by qualified name** (lifted 2026-12; was a security-repair
+  limit): a global is `Ns::name` inside `namespace Ns` and bare `name` at top
+  level, in sema's globals map, every host's globals-block layout
+  (`compute_host_globals_layout` / `register_host_globals`, `GlobalDecl::key()`),
+  the load-time initializer and the lowering. `namespace A { global v }`,
+  `namespace B { global v }` and a top-level `global v` are three distinct
+  globals with distinct, non-overlapping slots (any mix of scalar / struct /
+  array types and sizes). A bare `v` inside `namespace A` (including inside a
+  lambda written there) resolves to `A::v`, else to the top-level `v`;
+  `B::v` always names exactly `B::v`. Two globals of the same qualified name
+  (same namespace, or two top-level) are still a sema error. A host reading
+  or seeding a namespaced global uses its qualified name (`"A::v"`) - the old
+  bare-name alias is gone. Pinned by `tests/lang/valid_ns_globals_*.ember`,
+  `sema_invalid_ns_globals_duplicate_*.ember`, and the
+  `ember_passes_fix_ns_globals_*` / `ns_globals_em_*` CTests.
 - **Preprocessor** - deliberately never; `engine.define(name,value)`
   (`planning/DESIGN.md` Section 8) + `const`/`constexpr` cover the legitimate
   compile-time-conditional needs without C-preprocessor footguns.
@@ -798,7 +812,7 @@ here so the decision and its evidence have a tracked home.
   probe that demonstrated the old heap-residency leak.
 
 - **Slice-of-stack-local escape safety — STAGE 1 DONE (2026-07-10), STAGE 2
-  TODO.** A stack-backed slice (a `ViewExpr` over a fixed array, or an
+  DONE.** A stack-backed slice (a `ViewExpr` over a fixed array, or an
   encrypted `StringLit` temp) could escape its frame — returned, stored to a
   global, stored into a global struct's field — and dangle. `is_local_array_view`
   guarded only 2 of 5 escape categories, and `StringLit`-derived slices were
@@ -809,18 +823,24 @@ here so the decision and its evidence have a tracked home.
   `IndexExpr` target to its root base and rejects when the root is a global
   (closes C2b for BOTH classes, incl. nested `go.inner.data = a[..]`); (3)
   updated the C1/C2a error messages from "local fixed array" to "stack local".
-  **Stage 2 (deferred): C3 (stack-backed slice passed to a native that may
-  retain the ptr) and C5 (stack-backed slice passed to a script fn / fn-handle
-  / cross-module call that may retain it) are NOT yet guarded** — a blanket
-  reject there would break the legitimate synchronous pattern
-  `return_slice_defer(return_values[..])` (a fn that returns its slice arg for
-  the caller to read within the caller's own frame). Closing C3/C5 needs a real
-  borrow/escape analysis: propagate the localview bit through a call's return
-  value, reject only at the actual escape point (return/store of the
-  propagated result), and add a `borrows`/`retains` annotation to `NativeSig`
-  so C3 can distinguish copying natives (`string_from_slice`) from retaining
-  ones. No shipped native retains a slice ptr today, so C3 is "accidentally
-  safe"; C5 (a retaining script fn) is the residual live hole. See
+  **Stage 2 (SHIPPED, commit b6afea3 + regression pass): C3 and C5 are closed.**
+  C3: `NativeSig::retains` (default false = copying/borrowing; `retains=true`
+  opt-in) — a stack-backed slice passed to a retaining native is a sema error.
+  C5: a call-graph fixpoint (`compute_borrow_retain`) computes per-fn
+  `borrowed_params` (param flows to the return) and `retained_params` (stored
+  to a global/global field, passed to a retaining native, or passed on to
+  another script fn's retained param, transitively, incl. mutual recursion).
+  A retained param rejects a stack-backed arg at the call site; a borrowed
+  param does not — `is_local_array_view` tags the call RESULT as stack-backed,
+  so `let r = id(a[..]); r[0]` still compiles while `return id(a[..])` and
+  `g = id(a[..])` are rejected at the real escape point. Fn-handle and
+  cross-module calls (callee body invisible) fail closed for stack-backed
+  slice args. Tests: `slice_escape_stage2` CTest
+  (`tests/slice_escape_stage2_test.cpp`: retaining vs borrowing native,
+  direct/3-hop/mutual-recursion/native-transitive retain, identity return,
+  sync `let`, fn-handle, cross-module) + `tests/lang/sema_*local_slice*`
+  fixtures (fixtures that stored to `global g: u8[] = ""` were fixed to a
+  legal `[0]` initializer so they fail for the intended rule). See
   `../demo/SLICE_ESCAPE_SAFETY_INVESTIGATION.md` (the 5-category escape matrix,
   probe evidence, and the full fix design) and `../demo/STRING_CONST_MODE_
   INVESTIGATION.md` (which established that the const-mode classification is

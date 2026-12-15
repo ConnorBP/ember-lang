@@ -295,6 +295,167 @@ extern "C" {
         catch (const std::length_error&) { return 0; }
     }
 
+    // ---- Tier 0 general manipulation / formatting natives ----
+    // Every native holds g_store_mutex, builds the COMPLETE result in a local
+    // std::string, and only then calls str_new (push_back may reallocate
+    // g_strings, so no slot pointer is used after that call). Invalid handles
+    // or results larger than MAX_STRING_BYTES yield handle 0 (same contract as
+    // string_concat). Case/whitespace handling is ASCII-only (locale-free).
+    static bool ascii_space(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+    }
+    static int64_t n_string_replace(int64_t a, int64_t f, int64_t t) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); auto* from = str_slot(f); auto* to = str_slot(t);
+        if (!x || !from || !to) return 0;
+        try {
+            if (from->empty()) return str_new(std::string(*x));  // nothing to match
+            const uint8_t* xd = reinterpret_cast<const uint8_t*>(x->data());
+            const uint8_t* fd = reinterpret_cast<const uint8_t*>(from->data());
+            const size_t xn = x->size(), fn = from->size(), tn = to->size();
+            // Pass 1: count matches (non-overlapping, left to right) so the
+            // output size is known and capped BEFORE any allocation.
+            uint64_t count = 0; size_t pos = 0;
+            while (pos <= xn) {
+                size_t r = two_way_find(xd + pos, xn - pos, fd, fn);
+                if (r == SIZE_MAX) break;
+                ++count; pos += r + fn;
+            }
+            uint64_t out = uint64_t(xn) - count * uint64_t(fn);
+            if (tn != 0 && count > (uint64_t(MAX_STRING_BYTES) + 1) / tn) return 0;
+            out += count * uint64_t(tn);
+            if (out > uint64_t(MAX_STRING_BYTES)) return 0;
+            std::string res; res.reserve(size_t(out));
+            pos = 0;
+            for (uint64_t i = 0; i < count; ++i) {
+                size_t r = two_way_find(xd + pos, xn - pos, fd, fn);
+                res.append(*x, pos, r);
+                res += *to;
+                pos += r + fn;
+            }
+            res.append(*x, pos, std::string::npos);
+            return str_new(std::move(res));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    static int64_t n_string_trim(int64_t a) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); if (!x) return 0;
+        size_t b = 0, e = x->size();
+        while (b < e && ascii_space((*x)[b])) ++b;
+        while (e > b && ascii_space((*x)[e - 1])) --e;
+        try { return str_new(x->substr(b, e - b)); }
+        catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    static int64_t n_string_starts_with(int64_t a, int64_t p) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); auto* y = str_slot(p);
+        if (!x || !y || y->size() > x->size()) return 0;
+        return std::memcmp(x->data(), y->data(), y->size()) == 0 ? 1 : 0;
+    }
+    static int64_t n_string_ends_with(int64_t a, int64_t p) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); auto* y = str_slot(p);
+        if (!x || !y || y->size() > x->size()) return 0;
+        return std::memcmp(x->data() + (x->size() - y->size()), y->data(), y->size()) == 0 ? 1 : 0;
+    }
+    static int64_t n_string_to_upper(int64_t a) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); if (!x) return 0;
+        try {
+            std::string r(*x);
+            for (char& c : r) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+            return str_new(std::move(r));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    static int64_t n_string_to_lower(int64_t a) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); if (!x) return 0;
+        try {
+            std::string r(*x);
+            for (char& c : r) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+            return str_new(std::move(r));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    // count <= 0 or empty s -> ""; result larger than the string cap -> 0.
+    static int64_t n_string_repeat(int64_t a, int64_t count) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); if (!x) return 0;
+        try {
+            if (count <= 0 || x->empty()) return str_new(std::string());
+            if (uint64_t(count) > uint64_t(MAX_STRING_BYTES) / x->size()) return 0;
+            std::string r; r.reserve(x->size() * size_t(count));
+            for (int64_t i = 0; i < count; ++i) r += *x;
+            return str_new(std::move(r));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    // Pad to `width` BYTES with the low byte of `ch`; never truncates.
+    static int64_t pad_impl(int64_t a, int64_t width, int64_t ch, bool left) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* x = str_slot(a); if (!x) return 0;
+        try {
+            if (width <= 0 || uint64_t(width) <= uint64_t(x->size())) return str_new(std::string(*x));
+            if (uint64_t(width) > uint64_t(MAX_STRING_BYTES)) return 0;
+            const size_t fill = size_t(width) - x->size();
+            const char c = char(uint8_t(uint64_t(ch) & 0xFFu));
+            std::string r;
+            r.reserve(size_t(width));
+            if (left) { r.assign(fill, c); r += *x; }
+            else      { r = *x; r.append(fill, c); }
+            return str_new(std::move(r));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    static int64_t n_string_pad_left(int64_t a, int64_t w, int64_t ch)  { return pad_impl(a, w, ch, true); }
+    static int64_t n_string_pad_right(int64_t a, int64_t w, int64_t ch) { return pad_impl(a, w, ch, false); }
+    // Integer formatting: base 2/8/10/16 (anything else -> 0). Hex digits are
+    // lowercase. Negative values print '-' + magnitude (computed unsigned, so
+    // INT64_MIN is safe). Result is left-padded to `width`: with '0' (after
+    // the sign) when zero_pad, else with spaces. Width <= 0 means no padding.
+    static int64_t n_string_format_i64(int64_t v, int64_t base, int64_t width, int64_t zero_pad) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        if (base != 2 && base != 8 && base != 10 && base != 16) return 0;
+        if (width > int64_t(MAX_STRING_BYTES)) return 0;
+        const bool neg = v < 0;
+        uint64_t u = neg ? uint64_t(0) - uint64_t(v) : uint64_t(v);
+        char tmp[72]; size_t n = 0;
+        do { tmp[n++] = "0123456789abcdef"[u % uint64_t(base)]; u /= uint64_t(base); } while (u != 0);
+        try {
+            std::string digits;
+            digits.reserve(n);
+            while (n > 0) digits += tmp[--n];
+            const size_t body = digits.size() + (neg ? 1 : 0);
+            const size_t fill = (width > 0 && uint64_t(width) > body) ? size_t(width) - body : 0;
+            std::string r;
+            r.reserve(body + fill);
+            if (zero_pad != 0) { if (neg) r += '-'; r.append(fill, '0'); }
+            else               { r.append(fill, ' '); if (neg) r += '-'; }
+            r += digits;
+            return str_new(std::move(r));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    // Fixed-point formatting with decimals clamped to 0..12. NaN -> "nan",
+    // +/-Inf -> "inf"/"-inf" (platform-independent). Constant "%.*f" format.
+    static int64_t n_string_format_f64(double v, int64_t decimals) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        const int prec = decimals < 0 ? 0 : (decimals > 12 ? 12 : int(decimals));
+        try {
+            if (v != v) return str_new(std::string("nan"));
+            if (v > 1.7976931348623157e308)  return str_new(std::string("inf"));
+            if (v < -1.7976931348623157e308) return str_new(std::string("-inf"));
+            char buf[400];  // max 309 integer digits + '.' + 12 decimals + sign + NUL
+            const int n = std::snprintf(buf, sizeof buf, "%.*f", prec, v);
+            if (n < 0 || size_t(n) >= sizeof buf) return 0;
+            return str_new(std::string(buf, size_t(n)));
+        } catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+
     // ---- printf-style format functions (2026-07-11) ----
     // fmt1(fmt, a) / fmt2(fmt, a, b) / fmt3(fmt, a, b, c) / fmt4(fmt, a, b, c, d)
     // Format specifiers: %d (decimal i64), %x (hex i64), %c (char from i64),
@@ -384,6 +545,17 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("string_identity",   bind_handle("string"), {bind_handle("string")}, (void*)&n_string_identity);
     b.add("string_find",      type_i64(), {bind_handle("string"),bind_handle("string")}, (void*)&n_string_find);
     b.add("string_substr",    bind_handle("string"), {bind_handle("string"),type_i64(),type_i64()}, (void*)&n_string_substr);
+    b.add("string_replace",   bind_handle("string"), {bind_handle("string"),bind_handle("string"),bind_handle("string")}, (void*)&n_string_replace);
+    b.add("string_trim",      bind_handle("string"), {bind_handle("string")}, (void*)&n_string_trim);
+    b.add("string_starts_with", type_bool(), {bind_handle("string"),bind_handle("string")}, (void*)&n_string_starts_with);
+    b.add("string_ends_with",   type_bool(), {bind_handle("string"),bind_handle("string")}, (void*)&n_string_ends_with);
+    b.add("string_to_upper",  bind_handle("string"), {bind_handle("string")}, (void*)&n_string_to_upper);
+    b.add("string_to_lower",  bind_handle("string"), {bind_handle("string")}, (void*)&n_string_to_lower);
+    b.add("string_repeat",    bind_handle("string"), {bind_handle("string"),type_i64()}, (void*)&n_string_repeat);
+    b.add("string_pad_left",  bind_handle("string"), {bind_handle("string"),type_i64(),type_i64()}, (void*)&n_string_pad_left);
+    b.add("string_pad_right", bind_handle("string"), {bind_handle("string"),type_i64(),type_i64()}, (void*)&n_string_pad_right);
+    b.add("string_format_i64", bind_handle("string"), {type_i64(),type_i64(),type_i64(),type_bool()}, (void*)&n_string_format_i64);
+    b.add("string_format_f64", bind_handle("string"), {type_f64(),type_i64()}, (void*)&n_string_format_f64);
     // printf-style format functions (2026-07-11)
     b.add("fmt1",  bind_handle("string"), {bind_handle("string"),type_i64()}, (void*)&n_fmt1);
     b.add("fmt2",  bind_handle("string"), {bind_handle("string"),type_i64(),type_i64()}, (void*)&n_fmt2);

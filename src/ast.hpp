@@ -393,7 +393,33 @@ struct DoWhileStmt:Stmt { Block body; ExprPtr cond; };
 // comes from iter->ty->elem. Future iterables (map, host collections)
 // register through the same hook surface (see sema.cpp's ForEachStmt check +
 // the array_elem_ty inference); only the array case is implemented now.
-struct ForEachStmt: Stmt { std::string var; ExprPtr iter; Block body; const Type* array_elem_ty = nullptr; };
+//
+// Generalized hook (map + host collections): sema classifies the iterable into
+// an IterableKind. Slice = ptr+len indexing. Array = array_length/array_get_*.
+// Map and Host are lowered by codegen/thin_lower exactly like Array but with
+// the descriptor's natives: `len_native(h)` and `get_native(h, i)` (i in
+// [0,len)). Map yields i64 keys in ascending (sorted) key order via
+// map_length/map_key_at. Host collections register a HostIterable descriptor
+// (register_host_iterable) naming their constructor native (the provenance
+// anchor sema uses to prove a handle is of that type), length native, element
+// getter native, and element primitive type. For Map/Host, array_elem_ty is
+// also set to the element type so frame-size/cost code treats them uniformly.
+enum class IterableKind { Slice, Array, Map, Host };
+struct HostIterable {
+    std::string ctor_native;   // e.g. "map_new": a call to this mints the handle
+    std::string len_native;    // i64 len(handle)
+    std::string get_native;    // elem get(handle, i64 index)
+    Prim elem_prim = Prim::I64;
+};
+// Register a host iterable (process-wide, idempotent per ctor_native). The map
+// descriptor is pre-registered. Returns false if ctor_native is empty.
+bool register_host_iterable(const HostIterable& d);
+// Lookup by constructor native name; nullptr if none.
+const HostIterable* find_host_iterable_by_ctor(const std::string& ctor_native);
+struct ForEachStmt: Stmt { std::string var; ExprPtr iter; Block body; const Type* array_elem_ty = nullptr;
+    IterableKind kind = IterableKind::Slice;
+    // len_native/get_native: set for Map/Host kinds (empty otherwise)
+    std::string len_native, get_native; };
 struct ReturnStmt:Stmt { ExprPtr value; };          // nullptr = void return
 struct BreakStmt: Stmt {};
 struct ContinueStmt:Stmt {};
@@ -524,6 +550,10 @@ struct FuncDecl {
     Loc loc;
     int slot = -1;                 // sema-assigned dispatch slot
     std::string ns;               // namespace prefix ("" = top-level; "Foo" = inside namespace Foo)
+    // Lexical namespace (parser-stamped). Equals `ns` for a declared fn; for a lifted
+    // lambda body (`ns` is empty so its synthetic name stays a bare key) it is the
+    // namespace the lambda was written in. Used only to resolve bare GLOBAL names.
+    std::string lex_ns;
     // F1 visibility (docs/spec/SPEC_AUDIT_2026-07-10.md F1): is this fn part of
     // the module's EXPORTED surface (published to the .em name table / the JIT
     // export table, callable cross-module via `mod::fn()`), or a module-private
@@ -598,6 +628,10 @@ struct GlobalDecl {
     Loc loc;
     bool is_const = false;
     std::string ns;               // namespace prefix ("" = top-level)
+    // Canonical key of this global everywhere (sema globals map, host globals
+    // layout / GlobalsBlock maps, load-time initializer, .em/IR lowering):
+    // `Ns::name` for a global inside `namespace Ns`, bare `name` at top level.
+    std::string key() const { return ns.empty() ? name : ns + "::" + name; }
 };
 
 // v0.5 live-module link declaration (docs/MODULES.md §6). `link "foo.em" as foo;`

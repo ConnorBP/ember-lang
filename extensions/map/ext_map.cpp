@@ -7,6 +7,7 @@
 #include "../gc/ext_gc.hpp"     // c1 GC trace-callback + write-barrier facade
 
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -18,6 +19,11 @@ namespace {
 
 struct MapSlot {
     std::unordered_map<int64_t, int64_t> entries;
+    // Sorted-key snapshot for deterministic iteration (map_key_at). Rebuilt
+    // lazily when the key SET changes (insert of a new key / remove / clear);
+    // value updates keep it valid. Guarded by g_store_mutex.
+    std::vector<int64_t> sorted_keys;
+    bool keys_dirty = true;
 };
 
 std::vector<MapSlot> g_maps;
@@ -111,6 +117,7 @@ extern "C" {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = map_slot(h);
         if (s) {
+            if (s->entries.find(k) == s->entries.end()) s->keys_dirty = true;
             s->entries[k] = v;
             // c1: the key AND value are i64 candidates for a managed pointer
             // (insertion or replacement). Register the trace callback (idempotent)
@@ -145,15 +152,33 @@ extern "C" {
         auto* s = map_slot(h);
         return s ? int64_t(s->entries.size()) : 0;
     }
+    // map_key_at(h, i): the i-th smallest key (ascending signed order), the
+    // deterministic iteration primitive behind `for (k in map)`. 0 when h is
+    // invalid or i is out of range [0, map_length). Amortized O(1) per call
+    // (sorted snapshot rebuilt only after the key set changes).
+    static int64_t n_map_key_at(int64_t h, int64_t i) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto* s = map_slot(h);
+        if (!s) return 0;
+        if (s->keys_dirty) {
+            s->sorted_keys.clear();
+            s->sorted_keys.reserve(s->entries.size());
+            for (const auto& kv : s->entries) s->sorted_keys.push_back(kv.first);
+            std::sort(s->sorted_keys.begin(), s->sorted_keys.end());
+            s->keys_dirty = false;
+        }
+        if (i < 0 || i >= int64_t(s->sorted_keys.size())) return 0;
+        return s->sorted_keys[size_t(i)];
+    }
     static void n_map_remove(int64_t h, int64_t k) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = map_slot(h);
-        if (s) s->entries.erase(k);
+        if (s && s->entries.erase(k)) s->keys_dirty = true;
     }
     static void n_map_clear(int64_t h) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = map_slot(h);
-        if (s) s->entries.clear();
+        if (s) { s->entries.clear(); s->keys_dirty = true; }
     }
 }
 
@@ -166,6 +191,7 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("map_get",      type_i64(),  {type_i64(),type_i64()},      (void*)&n_map_get);
     b.add("map_contains", type_i64(),  {type_i64(),type_i64()},      (void*)&n_map_contains);
     b.add("map_length",   type_i64(),  {type_i64()},                 (void*)&n_map_length);
+    b.add("map_key_at",   type_i64(),  {type_i64(),type_i64()},      (void*)&n_map_key_at);
     b.add("map_remove",   type_void(), {type_i64(),type_i64()},      (void*)&n_map_remove);
     b.add("map_clear",    type_void(), {type_i64()},                 (void*)&n_map_clear);
     NativeTable t = b.build();
