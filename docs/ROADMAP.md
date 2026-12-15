@@ -286,14 +286,22 @@ actually writable (`planning/GAP_ANALYSIS.md` Section 3):
   side `unordered_map<i64,i64>`. API: map_new, map_set, map_get, map_contains,
   map_length, map_remove, map_clear. K and V are i64 (v1 convention; typed
   keys/values are a v2 concern).
-- **`string`** ✓ limited v1 API — opaque nominal handle with construction,
+- **`string`** ✓ shipped — opaque nominal handle with construction,
   from-slice/scalar conversion, length/character access, identity, concat,
-  equality, find, substr. ✓ find/substr shipped 2026-07-11; general format
-  natives are a TODO. F-strings lower
-  through `__fstring_to_string` to `string_from_*`/identity; no `__fmt` exists.
-- **`math`** ✓ limited v1 API — f32 `sqrt`/`sin`/`cos`/`tan`; f64 `sqrt_f64`/
-  `sin_f64`/`cos_f64`/`tan_f64`/`floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64` +
-  `abs_i64` shipped 2026-07-11; broader math still deferred.
+  equality, find, substr, plus general formatting & manipulation natives
+  (`string_replace`, `string_trim`, `string_starts_with`, `string_ends_with`,
+  `string_to_upper`, `string_to_lower`, `string_repeat`, `string_pad_left`,
+  `string_pad_right`, `string_format_i64`, `string_format_f64`; pinned by
+  `ext_addons` + `valid_string_addons_{manip,format}`). F-strings lower
+  through `__fstring_to_string` to `string_from_*`/identity.
+- **`math`** ✓ shipped — full f32 (`sqrt`/`sin`/`cos`/`tan`/`floor`/`ceil`/
+  `round`/`abs`/`pow`/`atan2`/`exp`/`log`/`fmod`/`min_f32`/`max_f32`/
+  `clamp_f32`/`lerp_f32`), f64 (`sqrt_f64`/`sin_f64`/`cos_f64`/`tan_f64`/
+  `asin_f64`/`acos_f64`/`atan_f64`/`atan2_f64`/`exp_f64`/`log_f64`/`log2_f64`/
+  `log10_f64`/`fmod_f64`/`floor_f64`/`ceil_f64`/`round_f64`/`trunc_f64`/
+  `abs_f64`/`pow_f64`/`hypot_f64`/`min_f64`/`max_f64`/`clamp_f64`/`lerp_f64`),
+  and i64 (`abs_i64`/`min_i64`/`max_i64`/`clamp_i64`/`sign_i64`), all in the
+  `@realtime`-safe allowlist (pinned by `ext_addons` + `valid_math_addons`).
 - **`vec2/vec3/vec4`, `quat`, `mat4`** ✓ opaque nominal handles with
   constructors/accessors and registered overloads. `sync` ✓ provides atomics,
   swap buffers, and SPSC/MPSC/MPMC queues; `lifecycle` ✓ provides dynamic
