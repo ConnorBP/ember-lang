@@ -1,0 +1,219 @@
+# Dynamic Audio & Music
+
+Ember Pocket ships with a built-in 5-voice chiptune synthesizer and a programmable dynamic music engine.
+Every tune lives as plain text inside your `.ember` cart -- no WAV or MP3 files are needed -- and can
+adapt live to gameplay state (weather, boss phases, speed boosts, slow motion, combos, or quiet safe rooms).
+
+For quick setup and the full native summary table, see also [Ember Pocket](00-ember-pocket.md).
+
+## 1. Two Layers: Sound Effects vs. Music
+
+Your cart can play sound in two independent ways that share the same 8-note polyphonic synth:
+
+- **Sound effects (`voice`, `tone`, `beep`)** fire one-shot tones directly from your game logic.
+- **Background music (`music` and `music_*`)** runs a 4-lane step sequencer after `@on_tick` every frame
+  without changing your cart's current `voice` setting.
+
+| Wave | ID | Character |
+|---|---|---|
+| Square | `0` | crisp retro lead, menu clicks, jump chirps |
+| Pulse (25%) | `1` | bright nasal chiptune melody, gem pickups |
+| Triangle | `2` | warm bass, soft chimes, clockwork melodies |
+| Sawtooth | `3` | gritty synth lead, alarms, engine rumble |
+| Noise | `4` | drums, explosions, footsteps, water splashes |
+
+```ember
+fn sfx_pickup() {
+    voice(1, 8);
+    tone(660, 990, 70);
+}
+```
+
+## 2. Writing a Tune (`music`)
+
+A tune is a raw string (`r"""..."""`) passed to `music(...)`. Put it inside a helper function wrapped in
+`// @tune NAME begin` and `// @tune NAME end` so the **Music** editor panel can open and round-trip it:
+
+```ember
+// @tune theme begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+fn tune_theme() {
+    music(r"""tune theme tps 8 key D mode dorian lead pulse 7
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...------------
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..
+chords 0354
+    """);
+}
+// @tune theme end
+```
+
+### Header settings
+
+The first line always starts with `tune NAME` (lowercase letter, then up to 23 lowercase letters, digits
+or `_`). Remaining settings can appear in any order:
+
+| Setting | Values | Default | Notes |
+|---|---|---|---|
+| `tps N` | `2..30` | `8` | ticks per 16th-note step at 60 Hz (`bpm = 900 / tps`, so `tps 6` = 150 bpm, `tps 10` = 90 bpm) |
+| `key K` | `C C# D D# E F F# G G# A A# B` or `0..11` | `C` | root note of the scale |
+| `mode M` | `major` (`0`), `dorian` (`1`), `phrygian` (`2`), `lydian` (`3`), `mixolydian` (`4`), `minor` (`5`), `pentatonic` (`6`), `minor_pentatonic` (`7`) | `major` | scale intervals for `lead`, `bass` and `arp` |
+| `lead W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` | `square 8` | timbre and loudness of the `lead` lane |
+
+### Lane notation
+
+Each bar has **16 steps** separated by `|` between bars (1 to 8 bars total, determined by `chords`).
+Omitting a lane leaves it silent.
+
+| Lane | Characters |
+|---|---|
+| `lead` | `0`-`9`, `a`-`e` trigger a note on that scale degree (`0` = root, `7` = octave up); `.` sustains; `-` rests |
+| `bass` | `r` root, `t` third, `f` fifth, `o` octave of the current bar's chord; `.` sustains; `-` rests |
+| `arp` | `2`, `3`, or `4` cycles the bar's chord notes every 2, 3, or 4 ticks until `-`; `.` continues |
+| `drums` | bitmask `1` kick + `2` snare + `4` hi-hat (`3` = kick+snare, `5` = kick+hat, `6` = snare+hat, `7` = all); `.` rests |
+| `chords` | one scale-degree digit `0..6` per bar (required; sets bar count) |
+
+**Rules to remember:**
+- Call `tune_NAME()` when a scene starts and in `@on_reload`, **never** every tick inside `@on_tick`.
+- Calling `music()` with the **same** tune name keeps the current playhead and applies updated rows;
+  calling it with a **different** tune name restarts cleanly from step 0.
+- A tune string can be up to 4,096 bytes. Invalid syntax logs one `music:` error line and leaves the
+  current tune playing.
+
+## 3. Procedural Variation (`vary`)
+
+Add one or more `vary` lines inside a tune (or inside a `section`) to make loops evolve automatically
+and optionally return to the written piano roll after a set number of bars:
+
+```
+vary LANE every X [for Y] [mode M] [seed S]
+```
+
+- `LANE`: `lead`, `bass`, `arp`, or `drums`.
+- `every X`: trigger variation every `X` bars (`1..64`).
+- `for Y`: stay varied for `Y` bars (`0..64`) before returning to the written piano roll (`0` or omitted = vary continuously).
+- `mode M`: variation algorithm (`0..4`):
+  - `scramble` (`0`): shuffles note order and rhythmic accents within the scale.
+  - `motif` (`1`): transposes and echoes melodic phrases by scale steps.
+  - `ornament` (`2`): adds neighbor tones, passing notes, and grace hits.
+  - `fill` (`3`): turns end-of-phrase bars into energetic drum fills or bass runs.
+  - `drift` (`4`): gently shifts arpeggio/melody contour for ambient movement.
+- `seed S`: deterministic seed (`0..9999`) so every run hears the same crafted variations.
+
+```ember
+fn tune_cavern() {
+    music(r"""tune cavern tps 8 key E mode dorian lead triangle 7
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...------------
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..
+chords 0354
+vary lead every 4 for 2 mode motif seed 4201
+vary drums every 4 for 1 mode fill seed 4219
+    """);
+}
+```
+
+You can also toggle or override variation at runtime with `music_vary(lane, every, for_bars, mode_seed)`:
+- `every = 0` disables variation on that lane (`0=lead`, `1=bass`, `2=arp`, `3=drums`).
+- `every = -1` clears the runtime override and restores the tune's written `vary` directive.
+- `mode_seed` is `0..4` for mode alone, or `((seed + 1) << 3) | mode` to set both seed and mode.
+
+## 4. Multi-Section Tunes (`section` and `order`)
+
+Instead of writing separate tunes that restart abruptly when gameplay intensity changes, define up to **4
+named alternate sections** inside a single tune. Any lane or `chords` omitted from a section inherits
+automatically from `main` (along with its `vary` rules).
+
+```ember
+fn tune_journey() {
+    music(r"""tune journey tps 8 key D mode dorian lead pulse 7
+lead   0...2.4.6...4.2.|3...4.6.4...----
+bass   r.......f...o.--|r.......t...f.--
+arp    3...----3...----|3...----2...----
+drums  1...4...2...4...|1...4...2...4.1.
+chords 03
+section storm tps 6 key D mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|4.3.1.0.1.3.4.--
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.3.2.624.
+chords 01
+order main:4 storm:2
+    """);
+}
+```
+
+- `section NAME [tps N] [key K] [mode M] [lead W V]` defines an alternate section (lowercase name up to 16 chars, not `"main"`).
+- `order SEC[:BARS] ...` arranges sections automatically on bar boundaries (e.g. 4 bars of `main`, then 2 bars of `storm`, repeating).
+- Calling `music_section("storm", 1)` pins playback to `"storm"` starting cleanly on the **next bar boundary** (`quantized = 1`), or switches immediately keeping the current step phase (`quantized = 0`).
+- Calling `music_section("", 1)` returns control to the tune's `order` schedule.
+
+## 5. Runtime Game-State Control
+
+Every dynamic music native applies live without restarting the beat. All runtime overrides reset cleanly
+when you start a different tune with `music()` or call `music_stop()`.
+
+| Native | Purpose |
+|---|---|
+| `music_lane(lane, vol)` | Set volume `0..15` on lane `0` (lead), `1` (bass), `2` (arp), `3` (drums), or `-1` (all). Pass `vol = -1` to reset to `15`. |
+| `music_tempo(tps)` | Override ticks-per-step (`2..30`) live; `0` restores the section's default `tps`. |
+| `music_transpose(semi, mode)` | Transpose live by `-24..24` semitones and optionally remap scale to `mode` `0..7` (`-1` keeps the tune's mode). |
+| `music_vary(lane, every, for_bars, mode_seed)` | Enable, change, disable (`every = 0`), or restore (`every = -1`) procedural variation on a lane. |
+| `music_section(name, quantized) -> i64` | Switch to `"main"` or a named section (`""` resumes `order`). `quantized != 0` waits for the next bar; returns `1` if found. |
+| `music_queue(tune) -> i64` | Queue another full tune string to begin seamlessly on the next bar boundary (`1` if parsed). |
+| `music_cue(tune, quantized) -> i64` | Play a one-shot stinger tune (immediately or on next bar) and automatically resume the main tune afterward. |
+| `music_duck(ms)` | Temporarily silence `arp` and `drums` for `ms` milliseconds (`0..10000`) so a dramatic SFX stands out. |
+| `music_volume(v)` | Master music volume `0..15` (does not affect `voice`/`tone`/`beep`). |
+| `music_pause(on)` | Freeze (`1`) or resume (`0`) playback in place. |
+| `music_pos() -> i64` | Current step index (`0 .. bars*16 - 1`), or `-1` when stopped. |
+
+### Recipe: Stormy area, slow motion, and danger mixing
+
+```ember
+fn apply_music_state(in_storm: bool, slow_mo: bool, danger: bool) {
+    if (in_storm) {
+        music_section("storm", 1);
+        music_transpose(0, 2);      // shift scale to phrygian
+    } else {
+        music_section("main", 1);
+        music_transpose(0, -1);     // restore tune mode
+    }
+
+    if (slow_mo) {
+        music_tempo(12);            // stretch tempo during slow motion
+    } else {
+        music_tempo(0);             // restore default section tempo
+    }
+
+    if (danger) {
+        music_lane(2, 15);          // swell arpeggio at high danger
+        music_lane(3, 15);          // full drums
+    } else {
+        music_lane(2, 9);           // calmer arpeggio
+        music_lane(3, 12);
+    }
+}
+```
+
+### Recipe: Bar-quantized victory stinger (`music_cue`)
+
+```ember
+fn play_level_clear_stinger() {
+    music_cue(r"""tune fanfare tps 6 key C mode major lead pulse 9
+lead   0.2.4.7.9...----|
+bass   r...f...o...----|
+chords 0
+    """, 1);
+}
+```
+
+## 6. Best Practices for Smooth Groove
+
+- **Save `music_duck()` for big moments** (game over, boss defeat, dramatic hits). Calling `music_duck()` on
+  frequent gameplay actions like jumping, collecting coins, or turning corners mutes the drums and makes
+  the groove feel like it skipped a beat. Use a short crisp `tone()` without ducking instead.
+- **Avoid calling `music()` inside `@on_tick` every frame.** Track your active scene/tier in a global and
+  only call `tune_*()`, `music_section()`, or `music_tempo()` when state actually changes.
+- **Use `music_section(..., 1)` for gameplay transitions.** Switching sections on bar boundaries keeps the
+  beat locked when moving between calm exploration, stormy zones, and boss arenas.
+- **Use the Web IDE Music panel** to audition piano rolls, test `vary` and section switches live, re-roll
+  individual unlocked lanes, transpose/re-target mood onto existing rolls, and insert clean `@tune` blocks.

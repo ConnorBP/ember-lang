@@ -642,7 +642,7 @@
       dyn.curSec = 0; dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0;
       dyn.queuedTune = null; dyn.swappedTune = null; dyn.cueActive = false; dyn.cuePending = false; dyn.cueHadMain = false; dyn.cueDone = false;
       dyn.cueTune = null; dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0; dyn.cueA0 = 0; dyn.cueA1 = 0; dyn.cueA2 = 0;
-      varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
+      varyBarIdx = -1; varyB = -1; varyBuf = ['', '', '', '']; varyActive = [false, false, false, false];
     }
     function secIndexOf(T, name) {
       if (!T || name === 'main') return 0;
@@ -864,6 +864,7 @@
         if (stepInBar === 15) { barCount++; dyn.secBarsDone++; }
         var hv = effHasVary(sv);
         if (hv && (varyBarIdx !== curBar || varyB !== b)) refreshVary(T, sv, b, curBar);
+        else if (!hv) { varyBarIdx = curBar; varyB = b; varyActive = [false, false, false, false]; varyBuf = ['', '', '', '']; }
         var i = s + b, md = effMode(sv.mode), k = clamp(sv.key, 0, 11);
         var c = clamp((sv.chords.charCodeAt(b) || 48) - 48, 0, 6);
         var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
@@ -891,6 +892,23 @@
       },
       sfx: base.sfx,
       quiet: base.quiet,
+      duck: function (ms) {
+        var n = idiv(clamp(Math.trunc(ms || 0), 0, 10000) * 3, 50) + 1;
+        if (n > st.q) st.q = n;
+      },
+      varyState: function () {
+        return {
+          barCount: varyBarIdx >= 0 ? varyBarIdx : barCount,
+          bar: varyB >= 0 ? varyB : 0,
+          active: varyActive.slice(),
+          rows: [
+            varyActive[0] ? varyBuf[0] : '',
+            varyActive[1] ? varyBuf[1] : '',
+            varyActive[2] ? varyBuf[2] : '',
+            varyActive[3] ? varyBuf[3] : ''
+          ]
+        };
+      },
       volume: base.volume,
       resetDyn: resetDyn,
       laneVol: function (lane, vol) {
@@ -2188,6 +2206,228 @@
     return { order: out, error: '' };
   }
 
+  // ---- vary docs, vary rules, section rename/diff/reset, bar resize & live snippet helpers -------------------
+  var VARY_DOCS_LIST = [
+    [
+      'Shuffles note pitches or 4-step beat cells while anchoring strong beats to chord tones.',
+      'Permutes bass chord degrees across active hits while often keeping beat 1 root.',
+      'Cycles arpeggio speeds and occasionally chops beat 3 or beat 4.',
+      'Permutes 4-step drum cells or flips off-beat hats and kicks.'
+    ],
+    [
+      'Transposes, inverts, or reverses the melodic motif inside the scale.',
+      'Shifts, mirrors, or reverses bass degrees while anchoring beat 1.',
+      'Varies arpeggio speed pattern on half-bar or beat-4 boundaries.',
+      'Rearranges beat cells, swaps snare/hat accents, or adds 8th-note hats.'
+    ],
+    [
+      'Adds passing scale notes, neighbor tones, and octave hops into sustained holds.',
+      'Adds walking pickup notes on weak beats during bass holds.',
+      'Sparks brief arpeggio rate bursts on beat 2 or beat 4.',
+      'Adds ghost snare and hi-hat hits on off-beats.'
+    ],
+    [
+      'Writes an ascending or descending turnaround run across beats 3 and 4.',
+      'Plays an octave-bounce or scalar turnaround walk into the next bar.',
+      'Triggers a fast arpeggio burst or dramatic mute drop on beat 4.',
+      'Energetic snare/kick turnaround fill on beat 4.'
+    ],
+    [
+      'Gradually walks lead notes step-by-step and tweaks rhythm each cycle.',
+      'Slowly nudges one non-downbeat bass note per cycle.',
+      'Cycles the primary arpeggio speed one step each pass.',
+      'Toggles one off-beat drum hit each cycle for an evolving groove.'
+    ]
+  ];
+  var VARY_DOCS = {
+    0: VARY_DOCS_LIST[0], 1: VARY_DOCS_LIST[1], 2: VARY_DOCS_LIST[2], 3: VARY_DOCS_LIST[3], 4: VARY_DOCS_LIST[4],
+    scramble: VARY_DOCS_LIST[0], motif: VARY_DOCS_LIST[1], ornament: VARY_DOCS_LIST[2], fill: VARY_DOCS_LIST[3], drift: VARY_DOCS_LIST[4]
+  };
+
+  function setVaryRule(tune, lane, ruleOrNull, sectionName) {
+    if (!isInt(lane) || lane < 0 || lane > 3) throw new RangeError('lane must be 0..3');
+    var t = clone(tune), target = t;
+    if (sectionName && sectionName !== 'main' && t.sections) {
+      target = null;
+      for (var i = 0; i < t.sections.length; i++) if (t.sections[i].name === sectionName) { target = t.sections[i]; break; }
+      if (!target) return t;
+    }
+    var list = Array.isArray(target.vary) ? cloneVaryList(target.vary) : [];
+    list = list.filter(function (v) { return v.lane !== lane; });
+    if (ruleOrNull && ruleOrNull.every > 0) {
+      var hasSd = !!ruleOrNull.hasSeed;
+      list.push({
+        lane: lane,
+        every: clamp(Math.trunc(ruleOrNull.every), 1, 64),
+        forBars: clamp(Math.trunc(ruleOrNull.forBars || 0), 0, 64),
+        mode: clamp(Math.trunc(ruleOrNull.mode || 0), 0, 4),
+        seed: hasSd ? clamp(Math.trunc(ruleOrNull.seed || 0), 0, 9999) : varyFnvName(t.name || ''),
+        hasSeed: hasSd
+      });
+      list.sort(function (a, b) { return a.lane - b.lane; });
+    }
+    if (list.length) target.vary = list; else delete target.vary;
+    return t;
+  }
+
+  function renameSection(tune, oldName, newName) {
+    if (!oldName || oldName === 'main') throw new RangeError('cannot rename main');
+    if (!SEC_NAME_RE.test(newName) || newName === 'main') throw new RangeError('invalid section name');
+    var t = clone(tune);
+    if (!t.sections) throw new RangeError('section not found');
+    var idx = -1;
+    for (var i = 0; i < t.sections.length; i++) {
+      if (t.sections[i].name === oldName) idx = i;
+      else if (t.sections[i].name === newName) throw new RangeError('duplicate section');
+    }
+    if (idx < 0) throw new RangeError('section not found');
+    if (oldName === newName) return t;
+    t.sections[idx].name = newName;
+    if (t.order) {
+      for (var j = 0; j < t.order.length; j++) if (t.order[j].sec === oldName) t.order[j].sec = newName;
+    }
+    return t;
+  }
+
+  function varySig(list) {
+    if (!list || !list.length) return '';
+    return list.slice().sort(function (a, b) { return a.lane - b.lane; }).map(function (v) {
+      return [v.lane, v.every, v.forBars || 0, v.mode || 0, v.hasSeed ? v.seed : -1].join(':');
+    }).join(',');
+  }
+
+  function sectionDiff(tune, secName) {
+    var empty = { tps: false, key: false, mode: false, lw: false, lv: false, lead: false, bass: false, arp: false, drums: false, chords: false, vary: false, any: false };
+    if (!tune || !secName || secName === 'main' || !tune.sections) return empty;
+    var sc = null;
+    for (var i = 0; i < tune.sections.length; i++) if (tune.sections[i].name === secName) { sc = tune.sections[i]; break; }
+    if (!sc) return empty;
+    var d = {
+      tps: sc.tps !== tune.tps,
+      key: sc.key !== tune.key,
+      mode: sc.mode !== tune.mode,
+      lw: sc.lw !== tune.lw,
+      lv: sc.lv !== tune.lv,
+      lead: sc.lead !== tune.lead,
+      bass: sc.bass !== tune.bass,
+      arp: sc.arp !== tune.arp,
+      drums: (sc.drums || '').replace(/0/g, '.') !== (tune.drums || '').replace(/0/g, '.'),
+      chords: sc.chords !== tune.chords,
+      vary: varySig(sc.vary) !== varySig(tune.vary),
+      any: false
+    };
+    d.any = d.tps || d.key || d.mode || d.lw || d.lv || d.lead || d.bass || d.arp || d.drums || d.chords || d.vary;
+    return d;
+  }
+
+  function fitLaneBars(row, targetBars, padCh) {
+    var parts = row ? row.split('|') : [];
+    if (!parts.length) {
+      var blank = '';
+      for (var k = 0; k < 16; k++) blank += padCh;
+      parts = [blank];
+    }
+    var out = [];
+    for (var b = 0; b < targetBars; b++) {
+      var seg = parts[b % parts.length] || '';
+      while (seg.length < 16) seg += padCh;
+      out.push(seg.slice(0, 16));
+    }
+    return out.join('|');
+  }
+
+  function resetSectionField(tune, secName, field) {
+    if (!tune || !secName || secName === 'main' || !tune.sections) return clone(tune);
+    var t = clone(tune), sc = null;
+    for (var i = 0; i < t.sections.length; i++) if (t.sections[i].name === secName) { sc = t.sections[i]; break; }
+    if (!sc) return t;
+    var targetBars = clamp(sc.chords.length, 1, 8);
+    if (field === 'all') {
+      sc.tps = t.tps; sc.key = t.key; sc.mode = t.mode; sc.lw = t.lw; sc.lv = t.lv;
+      sc.lead = t.lead; sc.bass = t.bass; sc.arp = t.arp; sc.drums = t.drums; sc.chords = t.chords;
+      if (t.vary && t.vary.length) sc.vary = cloneVaryList(t.vary); else delete sc.vary;
+      return t;
+    }
+    if (field === 'tps' || field === 'key' || field === 'mode' || field === 'lw' || field === 'lv') {
+      sc[field] = t[field];
+    } else if (field === 'lead' || field === 'bass' || field === 'arp' || field === 'drums') {
+      sc[field] = t.chords.length === targetBars ? t[field] : fitLaneBars(t[field], targetBars, field === 'drums' ? '.' : '-');
+    } else if (field === 'chords') {
+      sc.chords = t.chords;
+      var mb = clamp(t.chords.length, 1, 8);
+      if (mb !== targetBars) {
+        sc.lead = fitLaneBars(sc.lead, mb, '-');
+        sc.bass = fitLaneBars(sc.bass, mb, '-');
+        sc.arp = fitLaneBars(sc.arp, mb, '.');
+        sc.drums = fitLaneBars(sc.drums, mb, '.');
+      }
+    } else if (field === 'vary') {
+      if (t.vary && t.vary.length) sc.vary = cloneVaryList(t.vary); else delete sc.vary;
+    }
+    return t;
+  }
+
+  function resizeBars(tune, newBars, sectionName) {
+    var nb = clamp(Math.trunc(newBars || 1), 1, 8);
+    var t = clone(tune), target = t;
+    if (sectionName && sectionName !== 'main' && t.sections) {
+      target = null;
+      for (var i = 0; i < t.sections.length; i++) if (t.sections[i].name === sectionName) { target = t.sections[i]; break; }
+      if (!target) return t;
+    }
+    var oldCh = target.chords || '0', ob = Math.max(1, oldCh.length), nextCh = '';
+    for (var b = 0; b < nb; b++) nextCh += oldCh.charAt(b % ob);
+    target.chords = nextCh;
+    target.lead = fitLaneBars(target.lead, nb, '-');
+    target.bass = fitLaneBars(target.bass, nb, '-');
+    target.arp = fitLaneBars(target.arp, nb, '.');
+    target.drums = fitLaneBars(target.drums, nb, '.');
+    return t;
+  }
+
+  function formatLiveSnippet(dynState, tune) {
+    if (!dynState) return '// Live state matches written tune';
+    var lines = [];
+    if (dynState.manualSec) {
+      var sname = dynState.secName || '';
+      if (!sname && tune) {
+        var idx = dynState.pendingSec >= 0 ? dynState.pendingSec : dynState.curSec;
+        sname = (idx > 0 && tune.sections && tune.sections[idx - 1]) ? tune.sections[idx - 1].name : 'main';
+      }
+      if (sname) lines.push('music_section("' + sname + '", ' + (dynState.quantized === false ? 0 : 1) + ');');
+    }
+    var semi = Math.trunc(dynState.keyShift || 0);
+    var md = (dynState.modeOvr !== undefined && dynState.modeOvr >= 0 && dynState.modeOvr <= 7) ? Math.trunc(dynState.modeOvr) : -1;
+    if (semi !== 0 || md >= 0) lines.push('music_transpose(' + semi + ', ' + md + ');');
+    var tps = Math.trunc(dynState.tpsOvr || 0);
+    if (tps > 0) lines.push('music_tempo(' + clamp(tps, 2, 30) + ');');
+    if (Array.isArray(dynState.laneVol) && dynState.laneVol.length === 4) {
+      var v0 = clamp(Math.trunc(dynState.laneVol[0]), 0, 15);
+      var allEq = true;
+      for (var l = 1; l < 4; l++) if (clamp(Math.trunc(dynState.laneVol[l]), 0, 15) !== v0) allEq = false;
+      if (allEq && v0 < 15) {
+        lines.push('music_lane(-1, ' + v0 + ');');
+      } else {
+        for (var l2 = 0; l2 < 4; l2++) {
+          var vl = clamp(Math.trunc(dynState.laneVol[l2]), 0, 15);
+          if (vl < 15) lines.push('music_lane(' + l2 + ', ' + vl + ');');
+        }
+      }
+    }
+    if (Array.isArray(dynState.varyOvr)) {
+      for (var vi = 0; vi < 4; vi++) {
+        var vr = dynState.varyOvr[vi];
+        if (!vr) continue;
+        if (vr.every === 0) lines.push('music_vary(' + vi + ', 0, 0, 0);');
+        else if (vr.every > 0) {
+          var ms0 = vr.hasSeed ? (((clamp(vr.seed || 0, 0, 9999) + 1) << 3) | clamp(vr.mode || 0, 0, 4)) : clamp(vr.mode || 0, 0, 4);
+          lines.push('music_vary(' + vi + ', ' + vr.every + ', ' + (vr.forBars || 0) + ', ' + ms0 + ');');
+        }
+      }
+    }
+    return lines.length ? lines.join('\n') : '// Live state matches written tune';
+  }
+
   // ---- pure roll edits (4.4) ---------------------------------------------------------------------------------
   function replaceAt(row, idx, c) {
     while (row.length <= idx) row += '.';
@@ -2203,7 +2443,14 @@
     else if (lane === 1 || lane === 2) {
       if (tool === 'hold') out = '.';
       else if (tool === 'erase') out = '-';
-      else {
+      else if (cell.val !== undefined) {
+        if (lane === 1 && (cell.val === 'r' || cell.val === 't' || cell.val === 'f' || cell.val === 'o')) out = cell.val;
+        else if (lane === 2 && (cell.val === '2' || cell.val === '3' || cell.val === '4')) out = (c === cell.val ? '-' : cell.val);
+        else {
+          var cyc0 = lane === 1 ? '-rtfo' : '.234-', p0 = cyc0.indexOf(c);
+          out = p0 < 0 ? (lane === 1 ? 'r' : '2') : cyc0.charAt((p0 + 1) % cyc0.length);
+        }
+      } else {
         var cyc = lane === 1 ? '-rtfo' : '.234-', p = cyc.indexOf(c);
         out = p < 0 ? (lane === 1 ? 'r' : '2') : cyc.charAt((p + 1) % cyc.length);
       }
@@ -2213,6 +2460,78 @@
       out = v ? String(v) : '.';
     }
     t[LANES[lane]] = replaceAt(row, idx, out);
+    return t;
+  }
+  function paintSpan(tune, span, mode) {
+    var t = clone(tune), maxStep = Math.max(1, (t.chords ? t.chords.length : 1) * 16) - 1;
+    var s0 = clamp(Math.trunc(span.startStep || 0), 0, maxStep);
+    var s1 = clamp(Math.trunc(span.endStep === undefined ? s0 : span.endStep), 0, maxStep);
+    var name = span.row;
+    var lane = name === 'lead' ? 0 : name === 'bass' ? 1 : name === 'arp' ? 2 : 3;
+    var row = t[LANES[lane]], s, idx, ch;
+    function put(step, c) {
+      var ii = step + idiv(step, 16);
+      if (ii < row.length && row.charAt(ii) === '|') return;
+      row = replaceAt(row, ii, c);
+    }
+    var lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+    if (mode === 'erase') {
+      for (s = lo; s <= hi; s++) {
+        if (lane < 3) put(s, '-');
+        else {
+          idx = s + idiv(s, 16); ch = idx < row.length ? row.charAt(idx) : '.';
+          var eb = name === 'kick' ? 1 : name === 'snare' ? 2 : 4, ev = (ch >= '1' && ch <= '7') ? +ch : 0;
+          ev &= ~eb;
+          put(s, ev ? String(ev) : '.');
+        }
+      }
+    } else if (mode === 'hold') {
+      if (lane < 3) for (s = lo; s <= hi; s++) put(s, '.');
+    } else if (mode === 'latch' && lane === 3) {
+      var lb = name === 'kick' ? 1 : name === 'snare' ? 2 : 4;
+      for (s = lo; s <= hi; s++) {
+        idx = s + idiv(s, 16); ch = idx < row.length ? row.charAt(idx) : '.';
+        var lv0 = (ch >= '1' && ch <= '7') ? +ch : 0;
+        if (span.latchVal) lv0 |= lb; else lv0 &= ~lb;
+        put(s, lv0 ? String(lv0) : '.');
+      }
+    } else if (mode === 'repeat') {
+      var rc = lane === 0 ? degChar(clamp(span.deg || 0, 0, 14)) : (lane === 1 ? (span.val || 'r') : (lane === 2 ? (span.val || '3') : '.'));
+      for (s = lo; s <= hi; s++) {
+        if (lane < 3) put(s, rc);
+        else {
+          idx = s + idiv(s, 16); ch = idx < row.length ? row.charAt(idx) : '.';
+          var rb = name === 'kick' ? 1 : name === 'snare' ? 2 : 4, rv = (ch >= '1' && ch <= '7') ? +ch : 0;
+          if (span.latchVal === false) rv &= ~rb; else rv |= rb;
+          put(s, rv ? String(rv) : '.');
+        }
+      }
+    } else {
+      // 'sustain': onset at s0, '.' holds up to min(s1, s0 + 15)
+      if (lane === 0) {
+        put(s0, degChar(clamp(span.deg || 0, 0, 14)));
+        var endL = Math.min(s1, s0 + 15, maxStep);
+        for (s = s0 + 1; s <= endL; s++) put(s, '.');
+      } else if (lane === 1) {
+        var bv = (span.val === 'r' || span.val === 't' || span.val === 'f' || span.val === 'o') ? span.val : 'r';
+        put(s0, bv);
+        var endB = Math.min(s1, s0 + 15, maxStep);
+        for (s = s0 + 1; s <= endB; s++) put(s, '.');
+      } else if (lane === 2) {
+        var av = (span.val === '2' || span.val === '3' || span.val === '4') ? span.val : '3';
+        put(s0, av);
+        for (s = s0 + 1; s <= Math.min(s1, maxStep); s++) put(s, '.');
+      } else {
+        var db = name === 'kick' ? 1 : name === 'snare' ? 2 : 4;
+        for (s = lo; s <= hi; s++) {
+          idx = s + idiv(s, 16); ch = idx < row.length ? row.charAt(idx) : '.';
+          var dv = (ch >= '1' && ch <= '7') ? +ch : 0;
+          if (span.latchVal === false) dv &= ~db; else dv |= db;
+          put(s, dv ? String(dv) : '.');
+        }
+      }
+    }
+    t[LANES[lane]] = row;
     return t;
   }
   function setChord(tune, bar, d) {
@@ -2243,14 +2562,16 @@
   }
 
   EP.Music = {
-    GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, VARY_MODES: VARY_MODES, PRESETS: PRESETS,
+    GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, VARY_MODES: VARY_MODES, VARY_DOCS: VARY_DOCS, PRESETS: PRESETS,
     generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, fitVoices: fitVoices, validate: validate,
     transposeTune: transposeTune, remapMode: remapMode, retargetTune: retargetTune,
     sectionNames: sectionNames, getSectionTune: getSectionTune, setSectionTune: setSectionTune,
-    addSection: addSection, removeSection: removeSection, formatOrder: formatOrder, parseOrderSpec: parseOrderSpec,
+    addSection: addSection, removeSection: removeSection, renameSection: renameSection, sectionDiff: sectionDiff, resetSectionField: resetSectionField,
+    resizeBars: resizeBars, setVaryRule: setVaryRule, formatLiveSnippet: formatLiveSnippet,
+    formatOrder: formatOrder, parseOrderSpec: parseOrderSpec,
     printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
     createPlayer: createPlayer, createVaryPlayer: createVaryPlayer, varyGen: varyGen, varyBar: varyBar,
-    simulate: simulate, voices: voices, editCell: editCell, setChord: setChord, setRow: setRow,
+    simulate: simulate, voices: voices, editCell: editCell, paintSpan: paintSpan, setChord: setChord, setRow: setRow,
     makeUndo: makeUndo, hz: hz, deg: deg, bpm: bpm, presetParams: presetParams
   };
 })();

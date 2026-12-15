@@ -115,19 +115,32 @@ const TOPICS = {
   "@entry": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
   "@on_tick": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
   "@on_reload": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
-  "@event": "10-language/20-declarations.md#doc-built-in-annotations"
+  "@event": "10-language/20-declarations.md#doc-built-in-annotations",
+  "music": "40-console/10-dynamic-audio.md#doc-2-writing-a-tune-music",
+  "music_lane": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_tempo": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_transpose": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_vary": "40-console/10-dynamic-audio.md#doc-3-procedural-variation-vary",
+  "music_section": "40-console/10-dynamic-audio.md#doc-4-multi-section-tunes-section-and-order",
+  "music_queue": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_cue": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_duck": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control"
 };
 
 // SECTIONS: the guide's navigation, in order. The console pages come first; what the console does not run sits in the last
 // section, which the Docs panel folds. Every page must be named here exactly once.
 const SECTIONS = [
-  { name: 'Ember Pocket', pages: ['40-console/00-ember-pocket.md'] },
+  { name: 'Ember Pocket', pages: ['40-console/00-ember-pocket.md', '40-console/10-dynamic-audio.md'] },
   { name: 'Language', pages: ['10-language/10-types.md', '10-language/20-declarations.md', '10-language/30-statements.md', '10-language/40-expressions-operators.md', '10-language/50-gotchas.md'] },
   { name: 'Examples', pages: ['30-examples/10-fibonacci.md', '30-examples/50-bubble-sort.md'] },
   { name: 'Ember outside the console', folded: true, pages: ['00-index.md', '01-getting-started.md', '20-api/00-overview.md', '20-api/10-io-debug.md', '20-api/20-assertions.md', '20-api/30-strings.md', '20-api/40-math-vectors.md', '20-api/50-arrays.md', '30-examples/20-vector-math.md'] }
 ];
 // TITLES: a page title the first heading does not give (the heading is the title otherwise)
-const TITLES = { '30-examples/10-fibonacci.md': 'Fibonacci', '40-console/00-ember-pocket.md': 'Ember Pocket' };
+const TITLES = {
+  '30-examples/10-fibonacci.md': 'Fibonacci',
+  '40-console/00-ember-pocket.md': 'Ember Pocket',
+  '40-console/10-dynamic-audio.md': 'Dynamic Audio & Music'
+};
 
 // ---- helpers -------------------------------------------------------------------------------------------------------
 function fnv32(s) {
