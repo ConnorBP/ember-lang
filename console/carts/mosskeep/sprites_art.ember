@@ -536,4 +536,6 @@ fn load_entity_sprites() {
         ..030..
         ...0...
     """, S_HUD_REL);
+
+    load_extra_sprites();
 }

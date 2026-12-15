@@ -1,0 +1,351 @@
+// ============================================================================
+// puzzles.ember - Push-blocks, plates, ritual braziers, spikes, secret walls,
+//                 and player Solar Lance Ember Bolts
+// ============================================================================
+
+const MAX_BLOCKS: i64 = 2;
+const MAX_PBOLTS: i64 = 3;
+
+struct PushBlock {
+    active: i64;
+    tx: i64;
+    ty: i64;
+    px_fp: i64;
+    py_fp: i64;
+    start_tx: i64;
+    start_ty: i64;
+    moving: i64;
+    vx: i64;
+    vy: i64;
+    slide_t: i64;
+    on_plate: i64;
+}
+
+struct PBolt {
+    active: i64;
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+}
+
+global blocks: PushBlock[2] = [
+    PushBlock { active: 0, tx: 0, ty: 0, px_fp: 0, py_fp: 0, start_tx: 0, start_ty: 0, moving: 0, vx: 0, vy: 0, slide_t: 0, on_plate: 0 },
+    PushBlock { active: 0, tx: 0, ty: 0, px_fp: 0, py_fp: 0, start_tx: 0, start_ty: 0, moving: 0, vx: 0, vy: 0, slide_t: 0, on_plate: 0 }
+];
+
+global pbolts: PBolt[3] = [
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 },
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 },
+    PBolt { active: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0 }
+];
+
+fn puzzles_spike_phase() -> i64 {
+    let m: i64 = frame() % 150;
+    if (m < 70) { return 0; }
+    if (m < 95) { return 1; }
+    return 2;
+}
+
+fn puzzles_plate_is_lit(tx: i64, ty: i64) -> bool {
+    if (rm_plate_done[g_room] != 0) { return true; }
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active != 0 && blocks[i].moving == 0 && blocks[i].tx == tx && blocks[i].ty == ty) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn puzzles_clear_bolts() {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        pbolts[i].active = 0;
+    }
+}
+
+fn puzzles_setup_room(room: i64) {
+    puzzles_clear_bolts();
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        blocks[i].active = 0;
+        blocks[i].moving = 0;
+        blocks[i].on_plate = 0;
+    }
+    let cnt: i64 = RM_BLK_CNT[room];
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        let idx: i64 = room * 2 + i;
+        let stx: i64 = RM_BLK_TX[idx];
+        let sty: i64 = RM_BLK_TY[idx];
+        let mut bx: i64 = stx;
+        let mut by: i64 = sty;
+        let mut lit: i64 = 0;
+        if (rm_plate_done[room] != 0 && RM_PLATE_TX[idx] >= 0) {
+            bx = RM_PLATE_TX[idx];
+            by = RM_PLATE_TY[idx];
+            lit = 1;
+        }
+        blocks[i].active = 1;
+        blocks[i].start_tx = stx;
+        blocks[i].start_ty = sty;
+        blocks[i].tx = bx;
+        blocks[i].ty = by;
+        blocks[i].px_fp = (bx * TILE_PX) * FP;
+        blocks[i].py_fp = (by * TILE_PX) * FP;
+        blocks[i].moving = 0;
+        blocks[i].vx = 0;
+        blocks[i].vy = 0;
+        blocks[i].slide_t = 0;
+        blocks[i].on_plate = lit;
+    }
+}
+
+fn puzzles_block_at_px(rx: i64, ry: i64, rw: i64, rh: i64) -> i64 {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active == 0) { continue; }
+        let bx: i64 = blocks[i].px_fp / FP;
+        let by: i64 = blocks[i].py_fp / FP;
+        if (rx < bx + TILE_PX && rx + rw > bx && ry < by + TILE_PX && ry + rh > by) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn puzzles_box_hits_spike_cyc(rx: i64, ry: i64, rw: i64, rh: i64) -> bool {
+    if (puzzles_spike_phase() != 2) { return false; }
+    let tx0: i64 = tm_px_to_tx(rx);
+    let tx1: i64 = tm_px_to_tx(rx + rw - 1);
+    let ty0: i64 = tm_px_to_ty(ry);
+    let ty1: i64 = tm_px_to_ty(ry + rh - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            if (tm_get(tx, ty) == T_SPIKE_CYC) { return true; }
+        }
+    }
+    return false;
+}
+
+fn puzzles_check_all_plates() {
+    if (rm_plate_done[g_room] != 0) { return; }
+    let cnt: i64 = RM_BLK_CNT[g_room];
+    if (cnt <= 0) { return; }
+    let mut lit: i64 = 0;
+    for (let mut p: i64 = 0; p < cnt; p += 1) {
+        let ptx: i64 = RM_PLATE_TX[g_room * 2 + p];
+        let pty: i64 = RM_PLATE_TY[g_room * 2 + p];
+        if (puzzles_plate_is_lit(ptx, pty)) { lit += 1; }
+    }
+    if (lit == cnt) {
+        rm_plate_done[g_room] = 1;
+        let g1x: i64 = RM_PGATE1_TX[g_room];
+        let g1y: i64 = RM_PGATE1_TY[g_room];
+        let g2x: i64 = RM_PGATE2_TX[g_room];
+        let g2y: i64 = RM_PGATE2_TY[g_room];
+        maps_open_gate_pair(g1x, g1y, g2x, g2y);
+        if (g1x >= 0) { lightmap_patch_open(g1x, g1y); spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 12, FROST); }
+        if (g2x >= 0) { lightmap_patch_open(g2x, g2y); spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 12, FROST); }
+        g_score += 250;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_PLATE, 95);
+    }
+}
+
+fn puzzles_tile_walkable_for_block(t: i64) -> bool {
+    return t == T_FLOOR || t == T_MOSS || t == T_BRIDGE || t == T_PLATE
+        || t == T_GATE_OP || t == T_SW_ON || t == T_HEAL_USED;
+}
+
+fn puzzles_can_block_enter(ntx: i64, nty: i64, skip_idx: i64) -> bool {
+    if (!tm_in_bounds(ntx, nty)) { return false; }
+    let t: i64 = tm_get(ntx, nty);
+    if (!puzzles_tile_walkable_for_block(t)) { return false; }
+    let wx: i64 = ntx * TILE_PX;
+    let wy: i64 = nty * TILE_PX;
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (i == skip_idx || blocks[i].active == 0) { continue; }
+        if (blocks[i].tx == ntx && blocks[i].ty == nty) { return false; }
+    }
+    if (enemies_overlaps_rect(wx, wy, TILE_PX, TILE_PX)) { return false; }
+    return true;
+}
+
+fn puzzles_try_push(bidx: i64, dx: i64, dy: i64) -> bool {
+    if (bidx < 0 || bidx >= MAX_BLOCKS || blocks[bidx].active == 0 || blocks[bidx].moving != 0) {
+        return false;
+    }
+    let sx: i64 = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    let sy: i64 = sx == 0 ? (dy > 0 ? 1 : (dy < 0 ? -1 : 0)) : 0;
+    if (sx == 0 && sy == 0) { return false; }
+    let ntx: i64 = blocks[bidx].tx + sx;
+    let nty: i64 = blocks[bidx].ty + sy;
+    if (!puzzles_can_block_enter(ntx, nty, bidx)) { return false; }
+
+    blocks[bidx].tx = ntx;
+    blocks[bidx].ty = nty;
+    blocks[bidx].moving = 1;
+    blocks[bidx].vx = sx * 384;    // 384 * 8 = 3072 = 12 * 256 exact!
+    blocks[bidx].vy = sy * 384;
+    blocks[bidx].slide_t = 8;
+    blocks[bidx].on_plate = 0;
+    sfx_push();
+    return true;
+}
+
+fn puzzles_update_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (blocks[i].active == 0 || blocks[i].moving == 0) { continue; }
+        blocks[i].px_fp += blocks[i].vx;
+        blocks[i].py_fp += blocks[i].vy;
+        blocks[i].slide_t -= 1;
+        if (blocks[i].slide_t <= 0) {
+            blocks[i].moving = 0;
+            blocks[i].px_fp = (blocks[i].tx * TILE_PX) * FP;
+            blocks[i].py_fp = (blocks[i].ty * TILE_PX) * FP;
+            if (tm_get(blocks[i].tx, blocks[i].ty) == T_PLATE) {
+                blocks[i].on_plate = 1;
+                sfx_plate();
+                spark_burst(blocks[i].tx * TILE_PX + 6, blocks[i].ty * TILE_PX + 6, 10, FROST);
+                puzzles_check_all_plates();
+            }
+        }
+    }
+}
+
+fn puzzles_reset_blocks() {
+    let cnt: i64 = RM_BLK_CNT[g_room];
+    if (cnt <= 0 || rm_plate_done[g_room] != 0) { return; }
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        let sx: i64 = blocks[i].start_tx;
+        let sy: i64 = blocks[i].start_ty;
+        blocks[i].tx = sx;
+        blocks[i].ty = sy;
+        blocks[i].px_fp = (sx * TILE_PX) * FP;
+        blocks[i].py_fp = (sy * TILE_PX) * FP;
+        blocks[i].moving = 0;
+        blocks[i].slide_t = 0;
+        blocks[i].on_plate = tm_get(sx, sy) == T_PLATE ? 1 : 0;
+        spark_burst(sx * TILE_PX + 6, sy * TILE_PX + 6, 8, TIDE);
+    }
+    // Keep player unobstructed if standing on a reset block spawn
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    if (puzzles_block_at_px(px, py, PLR_W, PLR_H) >= 0) {
+        let mut stx: i64 = 2;
+        let mut sty: i64 = 8;
+        if (g_room == 3) { stx = 2; sty = 8; }
+        g_px = (stx * TILE_PX + 2) * FP;
+        g_py = (sty * TILE_PX + 2) * FP;
+    }
+    sfx_plate();
+    show_toast(MSG_RESET_BLK, 70);
+}
+
+fn puzzles_ignite_tile(tx: i64, ty: i64) -> bool {
+    if (tm_get(tx, ty) != T_UBRAZ) { return false; }
+    tm_set(tx, ty, T_BRAZIER);
+    spark_burst(tx * TILE_PX + 6, ty * TILE_PX + 6, 12, AMBER);
+    sfx_brazier();
+    lightmap_patch_brazier(tx, ty);
+    g_score += 100;
+
+    let cnt: i64 = RM_UBRAZ_CNT[g_room];
+    for (let mut i: i64 = 0; i < cnt; i += 1) {
+        if (RM_UBRAZ_TX[g_room * 4 + i] == tx && RM_UBRAZ_TY[g_room * 4 + i] == ty) {
+            rm_braz_mask[g_room] |= (1 << i);
+        }
+    }
+    let full_mask: i64 = (1 << cnt) - 1;
+    if (g_room == 5) {
+        if (g_boss_state == 2 && rm_braz_mask[5] == full_mask) {
+            boss_hearth_beam();
+        } else {
+            show_toast(MSG_BRAZIER, 65);
+        }
+        return true;
+    }
+    if (cnt > 0 && rm_braz_mask[g_room] == full_mask && rm_braz_done[g_room] == 0) {
+        rm_braz_done[g_room] = 1;
+        let g1x: i64 = RM_BGATE1_TX[g_room];
+        let g1y: i64 = RM_BGATE1_TY[g_room];
+        let g2x: i64 = RM_BGATE2_TX[g_room];
+        let g2y: i64 = RM_BGATE2_TY[g_room];
+        maps_open_gate_pair(g1x, g1y, g2x, g2y);
+        if (g1x >= 0) { lightmap_patch_open(g1x, g1y); spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 12, AMBER); }
+        if (g2x >= 0) { lightmap_patch_open(g2x, g2y); spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 12, AMBER); }
+        g_score += 250;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_BGATE, 95);
+    } else {
+        show_toast(MSG_BRAZIER, 65);
+    }
+    return true;
+}
+
+fn puzzles_crack_tile(tx: i64, ty: i64) -> bool {
+    if (tm_get(tx, ty) != T_CRACK) { return false; }
+    tm_set(tx, ty, T_FLOOR);
+    if (tx == RM_CRACK1_TX[g_room] && ty == RM_CRACK1_TY[g_room]) {
+        rm_crack_done[g_room] |= 1;
+    } else {
+        rm_crack_done[g_room] |= 2;
+    }
+    spark_burst(tx * TILE_PX + 6, ty * TILE_PX + 6, 14, AMBER);
+    lightmap_patch_open(tx, ty);
+    g_shake = 7;
+    g_score += 200;
+    sfx_crack();
+    show_toast(MSG_SECRET, 95);
+    return true;
+}
+
+fn puzzles_spawn_bolt(cx: i64, cy: i64, dir: i64) {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        if (pbolts[i].active == 0) {
+            pbolts[i].active = 1;
+            pbolts[i].x = cx * FP;
+            pbolts[i].y = cy * FP;
+            pbolts[i].vx = dir == DIR_LEFT ? -820 : (dir == DIR_RIGHT ? 820 : 0);
+            pbolts[i].vy = dir == DIR_UP ? -820 : (dir == DIR_DOWN ? 820 : 0);
+            pbolts[i].life = 70;
+            sfx_bolt();
+            return;
+        }
+    }
+}
+
+fn puzzles_bolt_stops_tile(t: i64) -> bool {
+    return t == T_WALL || t == T_MOSS_WALL || t == T_GATE_CL || t == T_DOOR
+        || t == T_PILLAR || t == T_STELE || t == T_SEAL || t == T_BRAZIER;
+}
+
+fn puzzles_update_bolts() {
+    for (let mut i: i64 = 0; i < MAX_PBOLTS; i += 1) {
+        if (pbolts[i].active == 0) { continue; }
+        pbolts[i].x += pbolts[i].vx;
+        pbolts[i].y += pbolts[i].vy;
+        pbolts[i].life -= 1;
+        let bx: i64 = pbolts[i].x / FP;
+        let by: i64 = pbolts[i].y / FP;
+        if (pbolts[i].life <= 0 || bx < 0 || by < 0 || bx >= tm_map_w_px() || by >= tm_map_h_px()) {
+            pbolts[i].active = 0;
+            continue;
+        }
+        let tx: i64 = tm_px_to_tx(bx);
+        let ty: i64 = tm_px_to_ty(by);
+        let t: i64 = tm_get(tx, ty);
+        if (puzzles_ignite_tile(tx, ty) || puzzles_crack_tile(tx, ty)) {
+            pbolts[i].active = 0;
+            continue;
+        }
+        if (puzzles_block_at_px(bx - 2, by - 2, 4, 4) >= 0 || puzzles_bolt_stops_tile(t)) {
+            spark_burst(bx, by, 5, AMBER);
+            pbolts[i].active = 0;
+            continue;
+        }
+        if (enemies_hit_by_bolt(bx, by, pbolts[i].vx, pbolts[i].vy) || boss_hit_by_bolt(bx, by)) {
+            pbolts[i].active = 0;
+        }
+    }
+}

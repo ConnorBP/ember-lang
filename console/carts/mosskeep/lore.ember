@@ -1,0 +1,102 @@
+// ============================================================================
+// lore.ember - Backstory prologue, carved stone steles, and ending epilogue
+// ============================================================================
+
+fn draw_prologue(t: i64) {
+    cls(VOID);
+    backlight(100);
+    light(100);
+    camera(0, 0);
+
+    // Subtle starry subterranean vignette border
+    draw_frame_box(6, 12, 148, 120, STEEL, TIDE, AMBER);
+    let bfr: i64 = (t / 8) % 3;
+    let bsid: i64 = bfr == 0 ? S_BRAZ_A : (bfr == 1 ? S_BRAZ_B : S_BRAZ_C);
+    pal(NIGHT, VOID);
+    spr(bsid, 14, 18, 0);
+    spr(bsid, 134, 18, 0);
+    palreset();
+
+    center_text("THE SUNKEN WATCH", 21, GLOW, VOID);
+    color(SLATE);
+    rect(30, 31, 100, 1);
+
+    if (t > 12) {
+        center_text("THREE CENTURIES AGO, THE HEARTH", 40, FROST, -1);
+        center_text("OF MOSSKEEP GREW COLD BENEATH", 49, FROST, -1);
+    }
+    if (t > 44) {
+        center_text("THE RISING TIDES. WARDEN VAEL", 61, MIST, -1);
+        center_text("SEALED SIX CHAMBERS IN STONE.", 70, MIST, -1);
+    }
+    if (t > 76) {
+        center_text("NOW THE LAST LANTERN WAKES.", 84, AMBER, -1);
+        center_text("DESCEND, BRAM. REKINDLE ALL.", 93, SPARK, -1);
+    }
+
+    let fr: i64 = (t / 12) % 2;
+    spr(S_PLR_D0 + fr, 74, 104, 0);
+
+    if (t > 24 && (t / 18) % 2 == 0) {
+        center_text("A OR START TO ENTER", 121, TIDE, -1);
+    }
+}
+
+fn draw_stele_modal(room: i64, tick_t: i64) {
+    camera(0, 0);
+    light(100);
+    draw_frame_box(8, 24, 144, 96, TIDE, STEEL, SPARK);
+    spr(S_STELE, 15, 30, 0);
+
+    if (room == 0) {
+        center_text("I. THE OUTER WATCH", 33, GLOW, -1);
+        center_text("WE BUILT OVER WARM VENT-STONE.", 49, FROST, -1);
+        center_text("WHEN FLOODWATERS CAME, TWELVE", 59, MIST, -1);
+        center_text("HEARTH SHARDS SCATTERED WIDE.", 69, MIST, -1);
+        center_text("PULSE CRACKS. WEIGHT THE PLATES.", 81, AMBER, -1);
+    } else if (room == 1) {
+        center_text("II. FLOODED CLOISTER", 33, GLOW, -1);
+        center_text("THE LANCE-BEARERS KEPT SUNFIRE", 49, FROST, -1);
+        center_text("ALIVE ACROSS FLOODED ARCHES.", 59, MIST, -1);
+        center_text("CAST YOUR SOLAR LANCE OVER", 69, AMBER, -1);
+        center_text("LAVA TO WAKE COLD BRAZIERS.", 81, AMBER, -1);
+    } else if (room == 2) {
+        center_text("III. EMBER AQUEDUCT", 33, GLOW, -1);
+        center_text("STEAM MADDENED IRON CHARGERS!", 49, FROST, -1);
+        center_text("THEIR HORNS DEFLECT FRONT FIRE.", 59, MIST, -1);
+        center_text("BAIT THEIR BULL-RUSH INTO", 69, AMBER, -1);
+        center_text("STONE WALLS TO EXPOSE THE CORE.", 81, AMBER, -1);
+    } else if (room == 3) {
+        center_text("IV. MIRROR ARCHIVE", 33, GLOW, -1);
+        center_text("ANCIENT MONOLITHS GLIDE UPON", 49, FROST, -1);
+        center_text("SUNKEN TRACKS. SCHOLARS ONCE", 59, MIST, -1);
+        center_text("PUSHED HEAVY BLOCKS AS SHIELDS", 69, AMBER, -1);
+        center_text("AGAINST OBELISK BOLT FIRE.", 81, AMBER, -1);
+    } else if (room == 4) {
+        center_text("V. WARDEN'S DESCENT", 33, GLOW, -1);
+        center_text("VAEL SEALED THE DEEP GATE,", 49, FROST, -1);
+        center_text("DREADING WHAT SLEEPS IN ASH.", 59, MIST, -1);
+        center_text("STUN GUARDIANS WITH PULSE,", 69, AMBER, -1);
+        center_text("OR FLANK SHIELDED SENTINELS.", 81, AMBER, -1);
+    } else {
+        center_text("VI. HEART SANCTUM", 33, GLOW, -1);
+        center_text("TWO KEYS PIERCE VAEL'S SHELL:", 49, FROST, -1);
+        center_text("LURE HIS CHARGE INTO PILLARS,", 59, AMBER, -1);
+        center_text("OR LIGHT ALL FOUR BRAZIERS TO", 69, AMBER, -1);
+        center_text("CALL DOWN THE HEARTH BEAM!", 81, SPARK, -1);
+    }
+
+    if ((tick_t / 16) % 2 == 0) {
+        center_text("PRESS A / B TO CONTINUE", 104, TIDE, -1);
+    }
+}
+
+fn draw_victory_rank_banner(rel: i64, steles: i64, y: i64) {
+    if (rel == TOTAL_RELICS && steles == ROOM_COUNT) {
+        center_text("RANK: HIGH SUN-BEARER", y, GLOW, -1);
+    } else if (rel >= 8) {
+        center_text("RANK: WATCH WARDEN", y, TIDE, -1);
+    } else {
+        center_text("RANK: LANTERN KEEPER", y, MIST, -1);
+    }
+}

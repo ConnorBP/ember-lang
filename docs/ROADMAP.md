@@ -1398,4 +1398,57 @@ relic shipped in `console/carts/cinder_run/`:
      and optionally bring a matching **Slow-Motion Hourglass** relic to `console/carts/cinder_run/`
      alongside its existing Shield and Magnet relics.
 
+---
+
+## Mosskeep: The Sunken Watch — Depth, Puzzles, Enemies & Lore Overhaul — ✓ SHIPPED
+
+Major dungeon-crawler expansion for `console/carts/mosskeep/` adding cohesive lore,
+six interconnected chambers, multi-layered puzzles, upgradeable lantern abilities,
+diverse enemy encounters, a multi-phase boss, and dynamic state-driven music:
+
+1. **Theme & Backstory ("The Sunken Watch")**
+   - Cast the protagonist as **Bram, the Last Lantern-Bearer**, descending into the
+     flooded ruins of **Mosskeep** to rekindle the Tide-Hearth Altar sealed by **Warden
+     Vael, the Tide-Bound**.
+   - Add a skippable 3-beat atmospheric prologue (`draw_prologue`), **6 Carved Lore
+     Steles** (one per chamber with pause-and-read modal cards revealing the fall of the
+     Watch), and a dynamic rank/epilogue screen (`SUN-BEARER` for 12/12 shards,
+     `WARDEN` for 8+, else `KEEPER`).
+
+2. **Six Interconnected 24x18 Chambers**
+   - Expand from 3 to 6 handcrafted chambers (`Sunken Courtyard`, `Flooded Cloister`,
+     `Ember Aqueduct`, `Mirror Archive`, `Warden's Descent`, `Heart Sanctum`), each
+     preserving single-room 432-byte baked lightmaps + dynamic player lantern pools.
+   - Distribute **12 Hearth-Shards (Relics)** (2 per chamber, including cracked-wall
+     secrets) and **Hearth Healing Basins** (`+2 HP` once per chamber).
+
+3. **Deep Puzzles & Permanent Lantern Progression**
+   - **Runic Push-Blocks & Heavy Pressure Plates**: multi-tile glided blocks triggering
+     dedicated seal gates, with hold-`B` safe block reset (`reset_hold`) and turret/bolt
+     shielding.
+   - **Unlit Ritual Braziers**: ignited at close range via Lantern Pulse or at range via
+     the **Solar Lance** Ember Bolt (opening brazier gates and empowering the boss arena).
+   - **Timed Retractable Spikes** (`SAFE` / `WARN` / `ACTIVE` 150-tick cycle) and
+     **Cracked Secret Walls** concealing hidden relics.
+   - Two permanent progression relics: **Solar Lance** (Room 1, ranged Ember Bolt on
+     `A`) and **Tide-Ward Mantle** (Room 3, `+1` Max HP, wider stun pulse, full dash
+     i-frames).
+
+4. **Six Enemy Archetypes & Multi-Phase Boss (`Warden Vael`)**
+   - Expand enemy roster to **Moss Golem** (`2 HP` patrol/LoS chase), **Ember Turret**
+     (`2 HP` stationary telegraphed projectile obelisk blocked by walls/push-blocks),
+     **Cinder Stalker** (`2 HP` aggressive pursuer with lunge bursts), **Obsidian
+     Charger** (`3 HP` frontal-armored bull-rammer that self-staggers on wall impact),
+     **Tide Wraith** (`2 HP` blink-teleporting mage with telegraph rings and twin bolts),
+     and **Aegis Sentinel** (`3 HP` shield bearer vulnerable to Lantern Pulse / flanking).
+   - Culminate in **Warden Vael** (`9 HP`, 3 escalating phases): Crag Charge wall/pillar
+     self-stagger counterplay and 4-Brazier **Hearth Convergence Beam** synergy (`2 HP`
+     burst + stagger), shattering the Sanctum Seal to reveal the Tide-Hearth Altar.
+
+5. **Dynamic Game-State Music**
+   - Upgrade `tune_explore` with multi-section composition (`main`, `depths`, `boss`,
+     `sanctum`) and drive `music_section`, `music_transpose`, `music_tempo`, and
+     `music_lane` directly from chamber progression, boss phase HP, and Sanctum victory.
+
+
 

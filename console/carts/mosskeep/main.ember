@@ -1,37 +1,44 @@
 // ============================================================================
-// MOSSKEEP - Top-down tile-based ruin explorer for Ember Pocket
+// MOSSKEEP: THE SUNKEN WATCH - Expanded dungeon explorer for Ember Pocket
 // ============================================================================
-// Built on the standalone, reusable tilemap.ember engine.
+// Explore six flooded chambers of an ancient keep, read carved lore steles,
+// push runic monoliths onto heavy plates, ignite cold ritual braziers across
+// lava moats, smash secret cracked walls, defeat six guardian constructs and
+// Warden Vael, and rekindle the Tide-Hearth Altar.
 //
-// Explore three scrolling chambers of an ancient tide-moss keep, trigger
-// floor switches to lift iron gates, collect keys and luminous relics,
-// dodge patrolling stone constructs, and awaken the Heart Sanctum altar.
-//
-//   D-PAD   Move (8-way smooth slide collision)
-//   A       Lantern Dash & Construct Stun Pulse
-//   B       Lantern Guide (points toward next room objective)
-//   START   Start / Pause / Restart
+//   D-PAD   Move & push blocks (8-way smooth slide collision)
+//   A       Lantern Dash, Stun Pulse & Solar Lance Bolt (when unlocked)
+//   B       Read Lore Stele / Guide Wisp / Hold B to reset chamber blocks
+//   START   Start / Pause / Skip Prologue
 //   SELECT  Toggle tilemap debug overlay
 // ============================================================================
 
 import "tilemap.ember";
 import "tiles_art.ember";
 import "sprites_art.ember";
+import "sprites_extra.ember";
 import "audio.ember";
 import "maps.ember";
+import "lore.ember";
+import "puzzles.ember";
+import "enemies.ember";
+import "boss.ember";
+import "lighting.ember";
 import "entities.ember";
 import "entities_draw.ember";
 
 const M_TITLE: i64 = 0;
-const M_PLAY: i64 = 1;
-const M_VICTORY: i64 = 2;
-const M_OVER: i64 = 3;
+const M_INTRO: i64 = 1;
+const M_PLAY: i64 = 2;
+const M_VICTORY: i64 = 3;
+const M_OVER: i64 = 4;
 
 global g_mode: i64 = 0;
 global g_mode_t: i64 = 0;
 global g_paused: bool = false;
 global g_debug: bool = false;
 global g_best: i64 = 0;
+global g_cleared: i64 = 0;
 global g_new_best: bool = false;
 
 fn digits(v: i64) -> i64 {
@@ -63,12 +70,13 @@ fn center_label_num(s: u8[], v: i64, y: i64, col: i64) {
 }
 
 fn music_for_mode() {
-    if (g_mode == M_TITLE) { tune_title(); }
-    else if (g_mode == M_PLAY) { tune_explore(); }
+    if (g_mode == M_TITLE || g_mode == M_INTRO) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_explore(); music_sync_state(g_room, g_boss_state, g_boss_hp); }
     else { music_stop(); }
 }
 
-fn start_new_game() {
+fn enter_play_from_intro() {
+    tm_set_view_y_off(HUD_H);
     entities_reset_game();
     g_mode = M_PLAY;
     g_mode_t = 0;
@@ -78,12 +86,19 @@ fn start_new_game() {
     sfx_portal();
 }
 
+fn start_prologue_or_play() {
+    g_mode = M_INTRO;
+    g_mode_t = 0;
+    sfx_portal();
+}
+
 fn commit_best_score() {
     if (g_score > g_best) {
         g_best = g_score;
         g_new_best = true;
         save(0, g_best);
     }
+    g_cleared = load(2);
 }
 
 // ---- HUD & overlays ----
@@ -112,97 +127,129 @@ fn draw_hud() {
     color(FOG);
     rect(0, HUD_H - 1, 160, 1);
 
-    // Hearts (5 max)
-    for (let mut i: i64 = 0; i < PLR_MAX_HP; i += 1) {
-        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 3 + i * 8, 2, 0);
+    // Hearts (5 base, 6 with Tide-Ward Mantle)
+    for (let mut i: i64 = 0; i < g_max_hp; i += 1) {
+        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 2 + i * 7, 2, 0);
     }
 
     // Subtle divider
     color(DUSK);
-    rect(44, 2, 1, 7);
+    rect(45, 2, 1, 7);
 
     // Keys
     spr(S_HUD_KEY, 47, 2, 0);
     color(g_keys > 0 ? GLOW : FOG);
-    cursor(56, 3);
+    cursor(55, 3);
     text("X");
     num(g_keys);
 
-    // Relics (N/9)
+    // Relics (N/12)
     let rel: i64 = maps_count_relics();
-    spr(S_HUD_REL, 71, 2, 0);
+    spr(S_HUD_REL, 66, 2, 0);
     color(rel == TOTAL_RELICS ? GLOW : FROST);
-    cursor(80, 3);
+    cursor(74, 3);
     num(rel);
     text("/");
     num(TOTAL_RELICS);
 
-    // Dash pulse charge bar
+    // Dash / Solar Lance charge bar
     color(VOID);
-    rect(101, 2, 22, 7);
+    rect(98, 2, 22, 7);
     let ready: i64 = 42 - g_dash_cd;
     let fill: i64 = (ready * 18) / 42;
     if (fill > 0) {
-        let bar_col: i64 = g_dash_cd == 0 ? (((frame() / 12) % 2 == 0) ? AMBER : GLOW) : TIDE;
+        let bar_col: i64 = g_dash_cd == 0 ? (((frame() / 12) % 2 == 0) ? (g_has_lance != 0 ? SPARK : AMBER) : GLOW) : TIDE;
         color(bar_col);
-        rect(103, 4, fill, 3);
+        rect(100, 4, fill, 3);
         if (g_dash_cd == 0) {
             color(SPARK);
-            rect(103, 4, fill, 1);
+            rect(100, 4, fill, 1);
         }
     }
-    color(g_dash_cd == 0 ? AMBER : STEEL);
-    rectb(102, 3, 20, 5);
+    color(g_dash_cd == 0 ? (g_has_lance != 0 ? SPARK : AMBER) : STEEL);
+    rectb(99, 3, 20, 5);
 
-    // Room badge (RM1/3)
+    // Chamber badge (CH1/6)
     color(DUSK);
-    rect(128, 2, 29, 7);
-    color(STEEL);
-    rectb(128, 2, 29, 7);
+    rect(123, 2, 35, 7);
+    color(g_has_ward != 0 ? TIDE : STEEL);
+    rectb(123, 2, 35, 7);
     color(FROST);
-    cursor(133, 3);
-    text("RM");
+    cursor(128, 3);
+    text("CH");
     num(g_room + 1);
-    text("/3");
+    text("/6");
+}
+
+fn draw_boss_hud() {
+    if (g_room != 5 || (g_boss_state != BOSS_INTRO && g_boss_state != BOSS_ACTIVE)) { return; }
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(24, 130, 112, 11);
+    color(EMBER);
+    rectb(24, 130, 112, 11);
+    color(FROST);
+    cursor(29, 133);
+    text("VAEL");
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let sx: i64 = 51 + i * 9;
+        color(VOID);
+        rect(sx, 133, 7, 5);
+        if (i < g_boss_hp) {
+            color(g_boss_act == 4 ? TIDE : (g_boss_phase == 2 ? FLAME : AMBER));
+            rect(sx + 1, 134, 5, 3);
+            color(g_boss_act == 4 ? FROST : SPARK);
+            rect(sx + 1, 134, 5, 1);
+        } else {
+            color(DUSK);
+            rect(sx + 1, 134, 5, 3);
+        }
+    }
 }
 
 fn draw_toast() {
     if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
     camera(0, 0);
     light(100);
-    let y: i64 = 127;
+    let boss_bar: bool = g_room == 5 && (g_boss_state == BOSS_INTRO || g_boss_state == BOSS_ACTIVE);
+    let y: i64 = boss_bar ? 115 : 127;
     color(VOID);
-    rect(20, y, 120, 13);
+    rect(16, y, 128, 13);
     color(STEEL);
-    rectb(20, y, 120, 13);
+    rectb(16, y, 128, 13);
     color(DUSK);
-    rectb(21, y + 1, 118, 11);
-    pset(21, y + 1, AMBER);
-    pset(138, y + 1, AMBER);
-    pset(21, y + 11, AMBER);
-    pset(138, y + 11, AMBER);
+    rectb(17, y + 1, 126, 11);
+    pset(17, y + 1, AMBER);
+    pset(142, y + 1, AMBER);
+    pset(17, y + 11, AMBER);
+    pset(142, y + 11, AMBER);
 
+    let ty: i64 = y + 4;
     if (g_msg_id == MSG_ROOM) {
         let mut x: i64 = 48;
-        if (g_room == 0) { x = 48; }
-        else if (g_room == 1) { x = 52; }
-        else { x = 54; }
+        if (g_room == 2 || g_room == 3) { x = 52; }
+        else if (g_room == 5) { x = 54; }
         color(FROST);
-        cursor(x, y + 4);
+        cursor(x, ty);
         maps_draw_room_name(g_room);
-    } else if (g_msg_id == MSG_SWITCH) {
-        center_text("IRON GATE OPENED!", y + 4, TIDE, -1);
-    } else if (g_msg_id == MSG_KEY) {
-        center_text("KEEP KEY FOUND!", y + 4, GLOW, -1);
-    } else if (g_msg_id == MSG_DOOR_UNLOCK) {
-        center_text("DOOR UNLOCKED!", y + 4, AMBER, -1);
-    } else if (g_msg_id == MSG_DOOR_LOCKED) {
-        center_text("LOCKED - FIND KEY", y + 4, FLAME, -1);
-    } else if (g_msg_id == MSG_RELIC) {
-        center_text("RELIC COLLECTED!", y + 4, FROST, -1);
-    } else if (g_msg_id == MSG_STUN) {
-        center_text("CONSTRUCT STUNNED!", y + 4, TIDE, -1);
-    }
+    } else if (g_msg_id == MSG_SWITCH) { center_text("IRON GATE OPENED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_KEY) { center_text("KEEP KEY FOUND!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_DOOR_UNLOCK) { center_text("DOOR UNLOCKED!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_DOOR_LOCKED) { center_text("LOCKED - FIND KEY", ty, FLAME, -1); }
+    else if (g_msg_id == MSG_RELIC) { center_text("HEARTH SHARD FOUND!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_STUN) { center_text("CONSTRUCT STUNNED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_PLATE) { center_text("SEAL GATE OPENED!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_BRAZIER) { center_text("RITUAL BRAZIER LIT!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_BGATE) { center_text("BRAZIER SEAL OPEN!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_SECRET) { center_text("SECRET PASSAGE!", ty, SPARK, -1); }
+    else if (g_msg_id == MSG_LANCE) { center_text("SOLAR LANCE GAINED!", ty, AMBER, -1); }
+    else if (g_msg_id == MSG_WARD) { center_text("TIDE-WARD MANTLE!", ty, FROST, -1); }
+    else if (g_msg_id == MSG_HEAL) { center_text("HEARTH RESTORED!", ty, GLOW, -1); }
+    else if (g_msg_id == MSG_RESET_BLK) { center_text("BLOCKS RESET", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_SEAL_BREAK) { center_text("THE SEAL SHATTERS!", ty, SPARK, -1); }
+    else if (g_msg_id == MSG_BOSS_STAGGER) { center_text("VAEL STAGGERED!", ty, TIDE, -1); }
+    else if (g_msg_id == MSG_BEAM) { center_text("HEARTH BEAM!", ty, GLOW, -1); }
 }
 
 fn draw_debug_overlay() {
@@ -219,16 +266,6 @@ fn draw_debug_overlay() {
     }
     color(SPARK);
     rectb(g_px / FP, g_py / FP, PLR_W, PLR_H);
-
-    camera(0, 0);
-    color(VOID);
-    rect(2, 14, 72, 9);
-    color(GLOW);
-    cursor(4, 16);
-    text("C:");
-    num(tm_cam_x);
-    text(",");
-    num(tm_cam_y);
 }
 
 fn draw_transition_curtain() {
@@ -241,9 +278,8 @@ fn draw_transition_curtain() {
     rect(0, 144 - h, 160, h);
 }
 
-// ---- Title, Victory, Game Over screens ----
+// ---- Title, Intro, Victory, Game Over screens ----
 fn tick_title() {
-    // Gentle camera pan over the Sunken Courtyard using tilemap.ember
     let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
     let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
     backlight(62);
@@ -254,67 +290,54 @@ fn tick_title() {
     cls(VOID);
     tm_draw_visible(160, 144);
 
-    // Ornate carved stone-and-gold title card
     camera(0, 0);
     light(100);
-    draw_frame_box(14, 12, 132, 120, FOG, TIDE, AMBER);
-    // Creeping tide-moss accents on top corners of frame
-    pset(18, 12, TIDE); pset(19, 12, FROST); pset(20, 12, TIDE); pset(19, 13, TIDE);
-    pset(139, 12, TIDE); pset(140, 12, FROST); pset(141, 12, TIDE); pset(140, 13, TIDE);
+    draw_frame_box(12, 10, 136, 124, FOG, TIDE, AMBER);
+    pset(16, 10, TIDE); pset(17, 10, FROST); pset(18, 10, TIDE); pset(17, 11, TIDE);
+    pset(141, 10, TIDE); pset(142, 10, FROST); pset(143, 10, TIDE); pset(142, 11, TIDE);
 
-    // Decorative flickering braziers framing title
     let bfr: i64 = (g_mode_t / 8) % 3;
     let bsid_l: i64 = bfr == 0 ? S_BRAZ_A : (bfr == 1 ? S_BRAZ_B : S_BRAZ_C);
     let bsid_r: i64 = bfr == 0 ? S_BRAZ_B : (bfr == 1 ? S_BRAZ_C : S_BRAZ_A);
     pal(NIGHT, VOID);
-    spr(bsid_l, 22, 20, 0);
-    spr(bsid_r, 126, 20, 0);
+    spr(bsid_l, 20, 18, 0);
+    spr(bsid_r, 128, 18, 0);
     palreset();
 
     textscale(2);
-    center_text("MOSSKEEP", 22, SLATE, VOID);
-    center_text("MOSSKEEP", 21, TIDE, -1);
-    center_text("MOSSKEEP", 20, FROST, -1);
+    center_text("MOSSKEEP", 20, SLATE, VOID);
+    center_text("MOSSKEEP", 19, TIDE, -1);
+    center_text("MOSSKEEP", 18, FROST, -1);
     textscale(1);
 
-    // Ornate divider rule with golden diamond
     color(STEEL);
-    rect(34, 35, 92, 1);
+    rect(30, 33, 100, 1);
     color(AMBER);
-    rect(78, 34, 4, 3);
-    pset(79, 35, SPARK);
-    pset(80, 35, GLOW);
+    rect(78, 32, 4, 3);
+    pset(79, 33, SPARK);
+    pset(80, 33, GLOW);
 
-    center_text("RUINS OF THE TIDE KEEP", 40, AMBER, VOID);
+    center_text("THE SUNKEN WATCH", 38, AMBER, VOID);
 
-    // Mini dungeon pedestal diorama (hero + relic + key)
+    // Diorama pedestal featuring Bram, Shard, Key, and Vael sigil
     color(NIGHT);
-    rect(38, 50, 84, 32);
+    rect(34, 48, 92, 34);
     color(DUSK);
-    rect(38, 76, 84, 6);
+    rect(34, 76, 92, 6);
     color(STEEL);
-    rect(38, 75, 84, 1);
+    rect(34, 75, 92, 1);
     color(SLATE);
-    rectb(38, 50, 84, 32);
+    rectb(34, 48, 92, 34);
 
     let fr: i64 = (g_mode_t / 12) % 2;
     let bob: i64 = ((g_mode_t / 14) % 2) == 0 ? 0 : -1;
-    // Soft floor shadows on pedestal
     color(VOID);
-    rect(56, 77, 16, 2);
-    rect(87, 77, 8, 1);
-    rect(101, 77, 8, 1);
-    spr(S_PLR_D0 + fr, 52, 52, 4);
-    spr(S_RELIC, 86, 61 + bob, 0);
-    spr(S_KEY, 100, 61 - bob, 0);
-    // Gentle lantern & crystal glints
-    if ((g_mode_t / 10) % 2 == 0) {
-        pset(77, 65, SPARK);
-        pset(85, 60, FROST);
-    } else {
-        pset(76, 64, GLOW);
-        pset(109, 62, GLOW);
-    }
+    rect(46, 77, 14, 2);
+    rect(74, 77, 8, 1);
+    rect(96, 77, 16, 2);
+    spr(S_PLR_D0 + fr, 44, 53, 0);
+    spr(S_RELIC, 73, 61 + bob, 0);
+    spr(S_BOSS_0 + fr, 94, 52 + bob, 0);
 
     if ((g_mode_t / 20) % 2 == 0) {
         center_text("PRESS A OR START", 89, SPARK, VOID);
@@ -322,49 +345,85 @@ fn tick_title() {
     if (g_best > 0) {
         center_label_num("BEST SCORE ", g_best, 99, GLOW);
     } else {
-        center_text("3 CHAMBERS  9 RELICS", 99, MIST, -1);
+        center_text("6 CHAMBERS  12 SHARDS", 99, MIST, -1);
     }
-    center_text("DPAD MOVE   A DASH/STUN", 111, FOG, -1);
-    center_text("B GUIDE     START PAUSE", 119, FOG, -1);
+    if (g_cleared != 0) {
+        center_text("* SANCTUM RESTORED *", 109, AMBER, -1);
+    } else {
+        center_text("DPAD MOVE   A DASH/BOLT", 110, FOG, -1);
+    }
+    center_text("B LORE/WISP  START PAUSE", 119, FOG, -1);
 
     if (btnp(BTN_A) || btnp(START)) {
-        tm_set_view_y_off(HUD_H);
-        start_new_game();
+        start_prologue_or_play();
     }
+}
+
+fn draw_pause_panel() {
+    camera(0, 0);
+    light(100);
+    draw_frame_box(16, 30, 128, 84, FOG, TIDE, AMBER);
+    textscale(2);
+    center_text("PAUSED", 36, FROST, VOID);
+    textscale(1);
+
+    color(AMBER);
+    let mut nx: i64 = 48;
+    if (g_room == 2 || g_room == 3) { nx = 52; }
+    else if (g_room == 5) { nx = 54; }
+    cursor(nx, 54);
+    maps_draw_room_name(g_room);
+
+    let rel: i64 = maps_count_relics();
+    let st: i64 = maps_count_steles();
+    color(TIDE);
+    cursor(38, 66);
+    text("SHARDS:"); num(rel); text("/"); num(TOTAL_RELICS);
+    text("  LORE:"); num(st); text("/6");
+
+    color(g_has_lance != 0 ? GLOW : FOG);
+    cursor(46, 76);
+    text(g_has_lance != 0 ? "LANCE:ON " : "LANCE:-- ");
+    color(g_has_ward != 0 ? FROST : FOG);
+    text(g_has_ward != 0 ? "WARD:ON" : "WARD:--");
+
+    center_text("HOLD B: RESET BLOCKS", 89, MIST, -1);
+    center_text("START: RESUME", 100, SPARK, -1);
 }
 
 fn draw_end_panel(victory: bool) {
     camera(0, 0);
     light(100);
-    draw_frame_box(16, 30, 128, 84, victory ? AMBER : FLAME, victory ? TIDE : EMBER, SPARK);
+    draw_frame_box(12, 22, 136, 100, victory ? AMBER : FLAME, victory ? TIDE : EMBER, SPARK);
 
     textscale(2);
     if (victory) {
-        center_text("SANCTUM", 38, GLOW, CINDER);
+        center_text("SANCTUM", 29, GLOW, CINDER);
         textscale(1);
-        center_text("MOSSKEEP RESTORED!", 54, FROST, -1);
+        center_text("THE WATCH REKINDLES!", 46, FROST, -1);
+        draw_victory_rank_banner(maps_count_relics(), maps_count_steles(), 56);
     } else {
-        center_text("FALLEN", 38, FLAME, CINDER);
+        center_text("FALLEN", 29, FLAME, CINDER);
         textscale(1);
-        center_text("THE KEEP CLAIMS YOU", 54, MIST, -1);
+        center_text("THE KEEP CLAIMS YOU", 46, MIST, -1);
+        center_text("RISE AGAIN, BRAM", 56, AMBER, -1);
     }
 
-    center_label_num("SCORE  ", g_score, 67, SPARK);
+    center_label_num("SCORE  ", g_score, 68, SPARK);
     let rel: i64 = maps_count_relics();
+    let st: i64 = maps_count_steles();
     color(TIDE);
-    cursor(54, 76);
-    text("RELICS ");
-    num(rel);
-    text("/");
-    num(TOTAL_RELICS);
-    center_label_num("BEST   ", g_best, 85, g_new_best ? GLOW : FOG);
+    cursor(32, 78);
+    text("SHARDS "); num(rel); text("/"); num(TOTAL_RELICS);
+    text("  LORE "); num(st); text("/6");
+    center_label_num("BEST   ", g_best, 89, g_new_best ? GLOW : FOG);
 
     if (g_mode_t > 30) {
         if ((g_mode_t / 20) % 2 == 0) {
-            center_text("PRESS A TO PLAY AGAIN", 99, FROST, -1);
+            center_text("PRESS A TO PLAY AGAIN", 105, FROST, -1);
         }
         if (btnp(BTN_A) || btnp(START)) {
-            start_new_game();
+            enter_play_from_intro();
         }
     }
 }
@@ -375,7 +434,7 @@ fn boot() -> i64 {
     load_sprites();
     configure_tilemap_defs();
     g_best = load(0);
-    maps_load(0);
+    g_cleared = load(2);
     lightmap_bake_all();
     lightmap_sync();
     tm_set_view_y_off(0);
@@ -405,10 +464,18 @@ fn tick() {
         return;
     }
 
+    if (g_mode == M_INTRO) {
+        draw_prologue(g_mode_t);
+        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 260) {
+            enter_play_from_intro();
+        }
+        return;
+    }
+
     if (g_mode == M_PLAY) {
-        if (btnp(START)) {
+        if (btnp(START) && g_stele_open < 0) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
             voice(1, 6);
             tone(740, 520, 50);
         }
@@ -428,32 +495,30 @@ fn tick() {
         sparks_update();
     }
 
-    // Render active tilemap + entities with atmospheric torchlight & lantern pools
-    backlight(LIT_AMBIENT);
+    backlight(g_lit_amb);
     lightmap_sync();
     let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     tm_set_view_y_off(HUD_H);
-    light(LIT_AMBIENT);
+    light(g_lit_amb);
     cls(VOID);
-    tm_cam_apply(sx, sy);
-    tm_draw_visible(VIEW_W, VIEW_H);
-    entities_draw();
-    if (g_debug) { light(100); draw_debug_overlay(); }
+    if (g_trans_t != 9) {
+        tm_cam_apply(sx, sy);
+        tm_draw_visible(VIEW_W, VIEW_H);
+        entities_draw();
+        if (g_debug) { light(100); draw_debug_overlay(); }
+    }
     light(100);
     draw_transition_curtain();
     draw_hud();
 
     if (g_mode == M_PLAY) {
+        draw_boss_hud();
         draw_toast();
-        if (g_paused) {
-            camera(0, 0);
-            light(100);
-            draw_frame_box(42, 54, 76, 36, FOG, TIDE, AMBER);
-            textscale(2);
-            center_text("PAUSED", 62, FROST, VOID);
-            textscale(1);
-            center_text("START RESUME", 78, MIST, -1);
+        if (g_stele_open >= 0) {
+            draw_stele_modal(g_stele_open, g_mode_t);
+        } else if (g_paused) {
+            draw_pause_panel();
         }
     } else if (g_mode == M_VICTORY) {
         draw_end_panel(true);

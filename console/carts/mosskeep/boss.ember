@@ -1,0 +1,220 @@
+// ============================================================================
+// boss.ember - Warden Vael (The Tide-Bound) multi-phase sanctum boss encounter
+// ============================================================================
+
+const BOSS_DORMANT: i64 = 0;
+const BOSS_INTRO: i64 = 1;
+const BOSS_ACTIVE: i64 = 2;
+const BOSS_DEFEATED: i64 = 3;
+
+global g_boss_state: i64 = 0;
+global g_boss_hp: i64 = 9;
+global g_boss_x: i64 = 0;
+global g_boss_y: i64 = 0;
+global g_boss_vx: i64 = 0;
+global g_boss_vy: i64 = 0;
+global g_boss_phase: i64 = 0;
+global g_boss_act: i64 = 0;
+global g_boss_t: i64 = 0;
+global g_boss_inv: i64 = 0;
+global g_boss_beam_t: i64 = 0;
+
+fn boss_setup_room() {
+    if (g_boss_defeated != 0) {
+        g_boss_state = BOSS_DEFEATED;
+        g_boss_hp = 0;
+        return;
+    }
+    g_boss_state = BOSS_DORMANT;
+    g_boss_hp = 9;
+    g_boss_x = (12 * TILE_PX - 2) * FP;
+    g_boss_y = (8 * TILE_PX - 2) * FP;
+    g_boss_vx = 0;
+    g_boss_vy = 0;
+    g_boss_phase = 0;
+    g_boss_act = 0;
+    g_boss_t = 40;
+    g_boss_inv = 0;
+    g_boss_beam_t = 0;
+}
+
+fn boss_take_damage(dmg: i64) {
+    if (g_boss_state != BOSS_ACTIVE || g_boss_inv > 0) { return; }
+    g_boss_hp -= dmg;
+    if (g_boss_hp < 0) { g_boss_hp = 0; }
+    g_boss_inv = 26;
+    g_shake = 7;
+    let bcx: i64 = g_boss_x / FP + 8;
+    let bcy: i64 = g_boss_y / FP + 8;
+    spark_burst(bcx, bcy, 14, SPARK);
+    sfx_boss_hit();
+
+    if (g_boss_hp <= 0) {
+        g_boss_state = BOSS_DEFEATED;
+        g_boss_defeated = 1;
+        for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) { projs[i].active = 0; }
+        tm_set(18, 7, T_FLOOR);
+        tm_set(18, 8, T_FLOOR);
+        tm_set(18, 9, T_FLOOR);
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            tm_set(RM_UBRAZ_TX[20 + i], RM_UBRAZ_TY[20 + i], T_BRAZIER);
+        }
+        rm_braz_mask[5] = 15;
+        lightmap_patch_boss_win();
+        g_score += 1500;
+        g_shake = 10;
+        sfx_boss_die();
+        show_toast(MSG_SEAL_BREAK, 110);
+        music_sync_state(5, BOSS_DEFEATED, 0);
+        return;
+    }
+
+    let nph: i64 = g_boss_hp <= 3 ? 2 : (g_boss_hp <= 6 ? 1 : 0);
+    if (nph != g_boss_phase) {
+        g_boss_phase = nph;
+        music_sync_state(5, BOSS_ACTIVE, g_boss_hp);
+    }
+}
+
+fn boss_hearth_beam() {
+    g_boss_beam_t = 28;
+    g_boss_act = 4;
+    g_boss_t = 85;
+    boss_take_damage(2);
+    if (g_boss_state == BOSS_ACTIVE) {
+        // Quench 2 alternating Sanctum braziers so beam can be re-triggered
+        tm_set(RM_UBRAZ_TX[21], RM_UBRAZ_TY[21], T_UBRAZ);
+        tm_set(RM_UBRAZ_TX[22], RM_UBRAZ_TY[22], T_UBRAZ);
+        rm_braz_mask[5] = 9;
+        show_toast(MSG_BEAM, 85);
+    }
+}
+
+fn boss_hit_by_bolt(bx: i64, by: i64) -> bool {
+    if (g_room != 5 || g_boss_state != BOSS_ACTIVE) { return false; }
+    let bcx: i64 = g_boss_x / FP + 8;
+    let bcy: i64 = g_boss_y / FP + 8;
+    if (bx - bcx > -10 && bx - bcx < 10 && by - bcy > -10 && by - bcy < 10) {
+        if (g_boss_act == 4) {
+            boss_take_damage(1);
+        } else {
+            sfx_shield_clink();
+            spark_burst(bx, by, 5, FROST);
+        }
+        return true;
+    }
+    return false;
+}
+
+fn update_boss() {
+    if (g_room != 5 || g_boss_state == BOSS_DEFEATED) { return; }
+    if (g_boss_inv > 0) { g_boss_inv -= 1; }
+    if (g_boss_beam_t > 0) { g_boss_beam_t -= 1; }
+
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+
+    if (g_boss_state == BOSS_DORMANT) {
+        if (pcx >= 78) {
+            g_boss_state = BOSS_INTRO;
+            g_boss_t = 36;
+            sfx_boss_roar();
+            music_sync_state(5, BOSS_ACTIVE, g_boss_hp);
+        }
+        return;
+    }
+    if (g_boss_state == BOSS_INTRO) {
+        g_boss_t -= 1;
+        if ((g_boss_t % 6) == 0) { g_shake = 2; }
+        if (g_boss_t <= 0) {
+            g_boss_state = BOSS_ACTIVE;
+            g_boss_act = 0;
+            g_boss_t = 65;
+        }
+        return;
+    }
+
+    let ox: i64 = g_boss_x / FP;
+    let oy: i64 = g_boss_y / FP;
+    let bcx: i64 = ox + 8;
+    let bcy: i64 = oy + 8;
+    g_boss_t -= 1;
+
+    if (g_boss_act == 0) {
+        let spd: i64 = 160 + g_boss_phase * 40;
+        let tx_vx: i64 = pcx > bcx + 12 ? spd : (pcx < bcx - 12 ? -spd : 0);
+        let tx_vy: i64 = pcy > bcy + 12 ? spd : (pcy < bcy - 12 ? -spd : 0);
+        let nx: i64 = g_boss_x + tx_vx;
+        let ny: i64 = g_boss_y + tx_vy;
+        let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
+        let hx: bool = (mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
+        let hy: bool = (mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
+        if (nx / FP < 72) { g_boss_x = 72 * FP; }
+        else { g_boss_x = hx ? mv.x * FP : nx; }
+        g_boss_y = hy ? mv.y * FP : ny;
+
+        if (g_boss_t == 32) { spawn_proj_toward(bcx, bcy, pcx, pcy, 440, 1); sfx_flare(); }
+        if (g_boss_t <= 0) {
+            if (rnd(100) < 55) { g_boss_act = 2; g_boss_t = 32 - g_boss_phase * 3; }
+            else { g_boss_act = 1; g_boss_t = 22; }
+        }
+    } else if (g_boss_act == 1) {
+        if (g_boss_t == 8) {
+            let s: i64 = 380 + g_boss_phase * 40;
+            spawn_proj(bcx, bcy, s, 0, 1); spawn_proj(bcx, bcy, -s, 0, 1);
+            spawn_proj(bcx, bcy, 0, s, 1); spawn_proj(bcx, bcy, 0, -s, 1);
+            if (g_boss_phase >= 1) {
+                let d: i64 = (s * 7) / 10;
+                spawn_proj(bcx, bcy, d, d, 1); spawn_proj(bcx, bcy, -d, -d, 1);
+            }
+            if (g_boss_phase >= 2) {
+                let d: i64 = (s * 7) / 10;
+                spawn_proj(bcx, bcy, -d, d, 1); spawn_proj(bcx, bcy, d, -d, 1);
+            }
+            sfx_boss_roar();
+        }
+        if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 65 - g_boss_phase * 12; }
+    } else if (g_boss_act == 2) {
+        if (g_boss_t <= 0) {
+            let spd: i64 = 520 + g_boss_phase * 80;
+            let dx: i64 = pcx - bcx;
+            let dy: i64 = pcy - bcy;
+            let adx: i64 = dx < 0 ? -dx : dx;
+            let ady: i64 = dy < 0 ? -dy : dy;
+            let m: i64 = adx > ady ? adx : ady;
+            if (m > 0) { g_boss_vx = (dx * spd) / m; g_boss_vy = (dy * spd) / m; }
+            else { g_boss_vx = -spd; g_boss_vy = 0; }
+            g_boss_act = 3;
+            g_boss_t = 55;
+            sfx_dash();
+        }
+    } else if (g_boss_act == 3) {
+        let nx: i64 = g_boss_x + g_boss_vx;
+        let ny: i64 = g_boss_y + g_boss_vy;
+        let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
+        let hit_west: bool = mv.x < 72;
+        if (mv.hit != 0 || hit_west) {
+            g_boss_x = ((hit_west ? 72 : mv.x) * FP);
+            g_boss_y = mv.y * FP;
+            g_boss_act = 4;
+            g_boss_t = 90;
+            g_shake = 7;
+            sfx_crack();
+            spark_burst(bcx, bcy, 12, AMBER);
+            show_toast(MSG_BOSS_STAGGER, 60);
+        } else {
+            g_boss_x = nx;
+            g_boss_y = ny;
+            if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 50; }
+        }
+    } else {
+        // ACT 4: STAGGER
+        if (g_boss_t <= 0) { g_boss_act = 0; g_boss_t = 55 - g_boss_phase * 10; }
+    }
+
+    let fx: i64 = g_boss_x / FP + 8;
+    let fy: i64 = g_boss_y / FP + 8;
+    if (pcx - fx > -11 && pcx - fx < 11 && pcy - fy > -11 && pcy - fy < 11) {
+        damage_player(fx, fy);
+    }
+}

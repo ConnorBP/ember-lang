@@ -470,8 +470,9 @@ async function pureChecks() {
     check(S.insertPlan(good, 0, hl, idx, bl, bl[0], 4, 4, 1, 255, { where: 'with' }).options, 'a plain sprite(...); statement is an anchor block');
     for (const name of Object.keys(CART)) {
       const t = CART[name], h2 = fullLex(t), i2 = EP.Sym.indexFor(t), b2 = S.scanAll(t, i2.toks);
+      const id = S._x.lowestFreeId(S.usedIds(b2, i2)) >= 0 ? null : 0;
       let n = 0;
-      for (const b of b2) { const p = S.insertPlan(t, 0, h2, i2, b2, b, 8, 8, null, 255, { where: 'after' }); if (p.options && p.options[0].line === lineOfOff(t, b.call[1]) + 1) n++; }
+      for (const b of b2) { const p = S.insertPlan(t, 0, h2, i2, b2, b, 8, 8, id, 255, { where: 'after' }); if (p.options && p.options[0].line === lineOfOff(t, b.call[1]) + 1) n++; }
       check(n === b2.length, name + ': every block of the shipped cart is an anchor block (' + n + ' of ' + b2.length + ')');
     }
   }

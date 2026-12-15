@@ -122,6 +122,16 @@ fn tm_hex_tile(ch: i64) -> i64 {
 }
 
 // ---- setup and tile metadata ----
+fn tm_init_fast(w: i64, h: i64, tile_px: i64) {
+    TM_W = w;
+    TM_H = h;
+    TM_TILE = tile_px;
+    tm_cam_x_fp = 0;
+    tm_cam_y_fp = 0;
+    tm_cam_x = 0;
+    tm_cam_y = 0;
+}
+
 fn tm_init(w: i64, h: i64, tile_px: i64) {
     let mut cw: i64 = tm_clamp(w, 1, TM_MAX_W);
     let mut ch: i64 = tm_clamp(h, 1, TM_MAX_H);
@@ -212,7 +222,10 @@ fn tm_load_row(ty: i64, row: u8[], len: i64) {
     let n: i64 = len < TM_W ? len : TM_W;
     let base: i64 = ty * TM_W;
     for (let mut tx: i64 = 0; tx < n; tx += 1) {
-        tm_cells[base + tx] = tm_hex_tile(row[tx] as i64) as u8;
+        let ch: i64 = row[tx] as i64;
+        if (ch <= 57) { tm_cells[base + tx] = (ch - 48) as u8; }
+        else if (ch >= 97) { tm_cells[base + tx] = (ch - 87) as u8; }
+        else { tm_cells[base + tx] = (ch - 55) as u8; }
     }
 }
 
