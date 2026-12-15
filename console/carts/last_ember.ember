@@ -1289,7 +1289,7 @@ fn update_play() {
         g_tier = tier;
         if (tier > 0) {
             storm_rises();
-            if (g_pu_next <= 0) { g_pu_next = PU_GAP_BASE * FP; }
+            if (g_pu_next <= 0) { g_pu_next = 600 * FP; }
             music_scene();
         }
     }

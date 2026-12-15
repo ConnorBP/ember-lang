@@ -142,7 +142,7 @@ function patch(src, from, to) {
       const gp = firstGapPx ?? 1;
       let src = patch(newCart, '    g_score = 0; g_sacc = 0;', '    g_score = 60000; g_sacc = 0;');
       src = patch(src, 'g_speed = SPEED_START; g_dist = 0;', 'g_speed = 900; g_dist = 0;');
-      src = patch(src, 'if (g_pu_next <= 0) { g_pu_next = PU_GAP_BASE * FP; }', `if (g_pu_next <= 0) { g_pu_next = ${gp} * FP; }`);
+      src = patch(src, 'if (g_pu_next <= 0) { g_pu_next = 600 * FP; }', `if (g_pu_next <= 0) { g_pu_next = ${gp} * FP; }`);
       src = patch(src, 'let mut k: i64 = 1 + rnd(5);', `let mut k: i64 = ${puKind}; rnd(5);`);
       src = patch(src, 'pu.y = (74 + rnd(26)) * FP;', 'pu.y = 112 * FP; rnd(26);');
       src = patch(src, 'fn pu_gap() -> i64 { return (PU_GAP_BASE + rnd(PU_GAP_RND)) * FP; }', 'fn pu_gap() -> i64 { return 999999 * FP; }');

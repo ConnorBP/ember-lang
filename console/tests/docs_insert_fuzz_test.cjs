@@ -17,11 +17,11 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 // a function header, after a closing brace, or between the braces of data; a declaration for a caret in a function. A shipped cart has no lambda.
 const SHIPPED_REFUSALS = {
   'hello.ember': { call: 94, decl: 887 },
-  'last_ember.ember': { call: 2809, decl: 40656 },
+  'last_ember.ember': { call: 2809, decl: 40648 },
   'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
   'ridge_run.ember': { call: 7263, decl: 84086 },
-  'mosskeep.ember': { call: 10640, decl: 136606, callRefusal: 'put the caret inside a function to insert code' },
+  'mosskeep.ember': { call: 10799, decl: 140393, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
   'ember_pong.ember': { call: 2062, decl: 43945 },
   'cinder_run.ember': { call: 5681, decl: 64701, callRefusal: 'put the caret inside a function to insert code' },

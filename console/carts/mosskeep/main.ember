@@ -72,12 +72,24 @@ fn center_label_num(s: u8[], v: i64, y: i64, col: i64) {
 fn music_for_mode() {
     if (g_mode == M_TITLE || g_mode == M_INTRO) { tune_title(); }
     else if (g_mode == M_PLAY) { tune_explore(); music_sync_state(g_room, g_boss_state, g_boss_hp); }
+    else if (g_mode == M_VICTORY) { tune_explore(); music_sync_state(5, 3, 0); }
     else { music_stop(); }
 }
 
 fn enter_play_from_intro() {
     tm_set_view_y_off(HUD_H);
     entities_reset_game();
+    g_mode = M_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    g_new_best = false;
+    music_for_mode();
+    sfx_portal();
+}
+
+fn retry_current_chamber() {
+    tm_set_view_y_off(HUD_H);
+    entities_retry_chamber();
     g_mode = M_PLAY;
     g_mode_t = 0;
     g_paused = false;
@@ -419,11 +431,15 @@ fn draw_end_panel(victory: bool) {
     center_label_num("BEST   ", g_best, 89, g_new_best ? GLOW : FOG);
 
     if (g_mode_t > 30) {
-        if ((g_mode_t / 20) % 2 == 0) {
-            center_text("PRESS A TO PLAY AGAIN", 105, FROST, -1);
-        }
-        if (btnp(BTN_A) || btnp(START)) {
-            enter_play_from_intro();
+        if (victory) {
+            if ((g_mode_t / 20) % 2 == 0) {
+                center_text("PRESS A TO PLAY AGAIN", 105, FROST, -1);
+            }
+        } else {
+            if ((g_mode_t / 20) % 2 == 0) {
+                center_text("PRESS A: RETRY CHAMBER", 101, FROST, -1);
+            }
+            center_text("PRESS B: NEW RUN", 111, MIST, -1);
         }
     }
 }
@@ -493,6 +509,25 @@ fn tick() {
         }
     } else {
         sparks_update();
+        if (g_mode_t > 30) {
+            if (g_mode == M_VICTORY) {
+                if (btnp(BTN_A) || btnp(START)) {
+                    enter_play_from_intro();
+                    cls(VOID);
+                    return;
+                }
+            } else {
+                if (btnp(BTN_A) || btnp(START)) {
+                    retry_current_chamber();
+                    cls(VOID);
+                    return;
+                } else if (btnp(BTN_B)) {
+                    enter_play_from_intro();
+                    cls(VOID);
+                    return;
+                }
+            }
+        }
     }
 
     backlight(g_lit_amb);

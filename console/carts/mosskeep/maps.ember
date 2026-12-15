@@ -227,9 +227,9 @@ fn maps_load_room2() {
 
 fn maps_load_room3() {
     tm_load_row(0,  "322322232223222322232223", ROOM_W);
-    tm_load_row(1,  "310000000120000002000013", ROOM_W);
+    tm_load_row(1,  "310000000120000002002013", ROOM_W);
     tm_load_row(2,  "20000000g0200l0002002002", ROOM_W);
-    tm_load_row(3,  "20000000002h000h02002i02", ROOM_W);
+    tm_load_row(3,  "20000000002h000h02002i22", ROOM_W);
     tm_load_row(4,  "200000000020000002000002", ROOM_W);
     tm_load_row(5,  "200e000e00200e00020b00b2", ROOM_W);
     tm_load_row(6,  "200000000020000002000002", ROOM_W);
@@ -252,7 +252,7 @@ fn maps_load_room4() {
     tm_load_row(2,  "200000j00409000002000002", ROOM_W);
     tm_load_row(3,  "20b000200fi00000020b0l02", ROOM_W);
     tm_load_row(4,  "200000200400000002000002", ROOM_W);
-    tm_load_row(5,  "222222200422200222262222", ROOM_W);
+    tm_load_row(5,  "222222200422222222262222", ROOM_W);
     tm_load_row(6,  "2000000000000h0000000002", ROOM_W);
     tm_load_row(7,  "2000k0000000000000000222", ROOM_W);
     tm_load_row(8,  "2c00000000000000000008c2", ROOM_W);

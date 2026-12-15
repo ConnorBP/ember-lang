@@ -65,6 +65,7 @@ fn show_toast(msg_id: i64, ticks: i64) {
 
 fn enter_room(room: i64, from_east: i64) {
     g_room = room;
+    lightmap_ensure_clean(room);
     g_lit_off = room * 432;
     g_lit_amb = (room == 5 && g_boss_defeated != 0) ? 92 : RM_AMBIENT[room];
     maps_load(room);
@@ -116,6 +117,36 @@ fn entities_reset_game() {
     g_boss_state = BOSS_DORMANT;
     g_boss_hp = 9;
     enter_room(0, 0);
+}
+
+fn entities_retry_chamber() {
+    if (g_room == 5 && g_boss_defeated == 0) {
+        rm_braz_mask[5] = 0;
+        lightmap_mark_room_reset(5);
+        g_boss_state = BOSS_DORMANT;
+        g_boss_hp = 9;
+        g_boss_phase = 0;
+        g_boss_inv = 0;
+        g_boss_beam_t = 0;
+    }
+    g_hp = g_max_hp;
+    g_inv = 45;
+    g_dash_t = 0;
+    g_dash_cd = 0;
+    g_pulse_t = 0;
+    g_flare_t = 0;
+    g_shake = 0;
+    g_bump_cd = 0;
+    g_trans_t = 0;
+    g_stele_open = -1;
+    g_stele_guard = 0;
+    g_reset_hold = 0;
+    g_dead = false;
+    enter_room(g_room, 0);
+    if (g_room == 5 && g_boss_defeated == 0) {
+        if ((rm_crack_done[5] & 1) != 0) { lightmap_patch_open(5, 2); }
+        if ((rm_crack_done[5] & 2) != 0) { lightmap_patch_open(5, 15); }
+    }
 }
 
 fn damage_player(src_x: i64, src_y: i64) {
@@ -181,22 +212,30 @@ fn try_unlock_adjacent_door() {
     }
 }
 
-fn trigger_dash_pulse() {
+fn trigger_dash_pulse(ix: i64, iy: i64) {
     if (g_dash_cd > 0) { return; }
-    g_dash_t = 8;
-    g_dash_cd = 42;
-    g_pulse_t = 16;
+    let stationary_lance: bool = g_has_lance != 0 && ix == 0 && iy == 0;
     g_dash_vx = 0;
     g_dash_vy = 0;
-    if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
-    else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
-    else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
-    else { g_dash_vy = DASH_SPD; }
+    if (stationary_lance) {
+        g_dash_t = 0;
+        g_dash_cd = 20;
+        g_pulse_t = 12;
+        sfx_bolt();
+    } else {
+        g_dash_t = 8;
+        g_dash_cd = 42;
+        g_pulse_t = 16;
+        if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
+        else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
+        else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
+        else { g_dash_vy = DASH_SPD; }
+        sfx_dash();
+    }
 
-    sfx_dash();
     let cx: i64 = g_px / FP + PLR_W / 2;
     let cy: i64 = g_py / FP + PLR_H / 2;
-    spark_burst(cx, cy, 8, g_has_ward != 0 ? FROST : GLOW);
+    spark_burst(cx, cy, stationary_lance ? 5 : 8, g_has_ward != 0 ? FROST : GLOW);
     if (g_has_lance != 0) { puzzles_spawn_bolt(cx, cy, g_dir); }
 
     let rad2: i64 = g_has_ward != 0 ? 1764 : 1024;
@@ -214,7 +253,11 @@ fn trigger_dash_pulse() {
                 enemies[i].stun = 60;
             } else {
                 enemies[i].stun = enemies[i].kind == ET_CHARGER ? 45 : 95;
-                if (enemies[i].kind == ET_CHARGER) { enemies[i].state = 0; }
+                if (enemies[i].kind == ET_CHARGER) {
+                    enemies[i].state = 0;
+                    enemies[i].vx = enemies[i].axis == 0 ? 140 : 0;
+                    enemies[i].vy = enemies[i].axis == 1 ? 140 : 0;
+                }
                 spark_burst(ex, ey, 8, TIDE);
                 stunned_any = true;
             }
@@ -413,7 +456,7 @@ fn entities_update() {
 
     if (btnp(BTN_A)) {
         try_unlock_adjacent_door();
-        trigger_dash_pulse();
+        trigger_dash_pulse(ix, iy);
     }
     if (btnp(BTN_B)) {
         try_unlock_adjacent_door();

@@ -53,6 +53,9 @@ fn boss_take_damage(dmg: i64) {
         g_boss_state = BOSS_DEFEATED;
         g_boss_defeated = 1;
         for (let mut i: i64 = 0; i < MAX_PROJS; i += 1) { projs[i].active = 0; }
+        tm_set(5, 7, T_FLOOR);
+        tm_set(5, 8, T_FLOOR);
+        tm_set(5, 9, T_FLOOR);
         tm_set(18, 7, T_FLOOR);
         tm_set(18, 8, T_FLOOR);
         tm_set(18, 9, T_FLOOR);
@@ -80,6 +83,7 @@ fn boss_hearth_beam() {
     g_boss_beam_t = 28;
     g_boss_act = 4;
     g_boss_t = 85;
+    g_boss_inv = 0;
     boss_take_damage(2);
     if (g_boss_state == BOSS_ACTIVE) {
         // Quench 2 alternating Sanctum braziers so beam can be re-triggered
@@ -115,9 +119,13 @@ fn update_boss() {
     let pcy: i64 = g_py / FP + PLR_H / 2;
 
     if (g_boss_state == BOSS_DORMANT) {
-        if (pcx >= 78) {
+        if (pcx >= 80) {
             g_boss_state = BOSS_INTRO;
             g_boss_t = 36;
+            tm_set(5, 7, T_SEAL);
+            tm_set(5, 8, T_SEAL);
+            tm_set(5, 9, T_SEAL);
+            spark_burst(66, 96, 10, FROST);
             sfx_boss_roar();
             music_sync_state(5, BOSS_ACTIVE, g_boss_hp);
         }
@@ -130,6 +138,9 @@ fn update_boss() {
             g_boss_state = BOSS_ACTIVE;
             g_boss_act = 0;
             g_boss_t = 65;
+            if (rm_braz_mask[5] == 15) {
+                boss_hearth_beam();
+            }
         }
         return;
     }
@@ -149,14 +160,13 @@ fn update_boss() {
         let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
         let hx: bool = (mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0;
         let hy: bool = (mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0;
-        if (nx / FP < 72) { g_boss_x = 72 * FP; }
-        else { g_boss_x = hx ? mv.x * FP : nx; }
+        g_boss_x = hx ? mv.x * FP : nx;
         g_boss_y = hy ? mv.y * FP : ny;
 
         if (g_boss_t == 32) { spawn_proj_toward(bcx, bcy, pcx, pcy, 440, 1); sfx_flare(); }
         if (g_boss_t <= 0) {
             if (rnd(100) < 55) { g_boss_act = 2; g_boss_t = 32 - g_boss_phase * 3; }
-            else { g_boss_act = 1; g_boss_t = 22; }
+            else { g_boss_act = 1; g_boss_t = 28; }
         }
     } else if (g_boss_act == 1) {
         if (g_boss_t == 8) {
@@ -192,9 +202,8 @@ fn update_boss() {
         let nx: i64 = g_boss_x + g_boss_vx;
         let ny: i64 = g_boss_y + g_boss_vy;
         let mv: TmMove = tm_move_and_slide(ox, oy, 16, 16, nx / FP - ox, ny / FP - oy);
-        let hit_west: bool = mv.x < 72;
-        if (mv.hit != 0 || hit_west) {
-            g_boss_x = ((hit_west ? 72 : mv.x) * FP);
+        if (mv.hit != 0) {
+            g_boss_x = mv.x * FP;
             g_boss_y = mv.y * FP;
             g_boss_act = 4;
             g_boss_t = 90;

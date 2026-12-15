@@ -202,6 +202,14 @@ fn draw_enemies() {
         }
         spr(sid, sx, sy, fl);
         palreset();
+        if (kind == ET_SHIELD && !stunned) {
+            let sd: i64 = enemies[i].dir;
+            color(FROST);
+            if (sd == DIR_LEFT) { rect(ex - 2, ey + 1, 2, 6); }
+            else if (sd == DIR_RIGHT) { rect(ex + 8, ey + 1, 2, 6); }
+            else if (sd == DIR_UP) { rect(ex + 1, ey - 2, 6, 2); }
+            else { rect(ex + 1, ey + 8, 6, 2); }
+        }
 
         if (stunned) {
             if ((f / 4) % 2 == 0) { color(FROST); circb(ex + 4, ey + 4, 8); }
@@ -244,6 +252,11 @@ fn draw_boss() {
     if (g_boss_act == 2) {
         color(((f / 3) & 1) == 0 ? FLAME : SPARK);
         circb(bcx, bcy, 13);
+    } else if (g_boss_act == 1 && g_boss_t > 8) {
+        color(((f / 2) & 1) == 0 ? TIDE : SPARK);
+        circb(bcx, bcy, 9 + (g_boss_t / 4));
+        pal(STEEL, TIDE);
+        pal(TIDE, SPARK);
     } else if (g_boss_act == 4) {
         pal(AMBER, TIDE);
         pal(BLAZE, FROST);
@@ -284,9 +297,34 @@ fn draw_flare_guide() {
     light(100);
     let mut tx: i64 = RM_EAST_TX[g_room];
     let mut ty: i64 = RM_EAST_TY[g_room];
-    if (RM_BLK_CNT[g_room] > 0 && rm_plate_done[g_room] == 0) {
-        tx = RM_PLATE_TX[g_room * 2]; ty = RM_PLATE_TY[g_room * 2];
-    } else if (g_room < 5 && RM_UBRAZ_CNT[g_room] > 0 && rm_braz_done[g_room] == 0) {
+    if (g_room == 5) {
+        if (g_boss_state == BOSS_DEFEATED) {
+            tx = 21; ty = 8;
+        } else if (g_boss_state == BOSS_ACTIVE) {
+            tx = 12; ty = 8;
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                if ((rm_braz_mask[5] & (1 << i)) == 0) {
+                    tx = RM_UBRAZ_TX[20 + i]; ty = RM_UBRAZ_TY[20 + i];
+                    break;
+                }
+            }
+        } else {
+            tx = 12; ty = 8;
+        }
+    } else if (g_room == 1 && g_has_lance == 0) {
+        tx = RM_UPG_TX[1]; ty = RM_UPG_TY[1];
+    } else if (g_room == 4 && RM_SW_TX[4] >= 0 && rm_sw_done[4] == 0) {
+        tx = RM_SW_TX[4]; ty = RM_SW_TY[4];
+    } else if (RM_BLK_CNT[g_room] > 0 && rm_plate_done[g_room] == 0) {
+        for (let mut i: i64 = 0; i < RM_BLK_CNT[g_room]; i += 1) {
+            let ptx: i64 = RM_PLATE_TX[g_room * 2 + i];
+            let pty: i64 = RM_PLATE_TY[g_room * 2 + i];
+            if (!puzzles_plate_is_lit(ptx, pty)) {
+                tx = ptx; ty = pty;
+                break;
+            }
+        }
+    } else if (RM_UBRAZ_CNT[g_room] > 0 && rm_braz_done[g_room] == 0) {
         for (let mut i: i64 = 0; i < RM_UBRAZ_CNT[g_room]; i += 1) {
             if ((rm_braz_mask[g_room] & (1 << i)) == 0) {
                 tx = RM_UBRAZ_TX[g_room * 4 + i]; ty = RM_UBRAZ_TY[g_room * 4 + i];
@@ -299,8 +337,6 @@ fn draw_flare_guide() {
         tx = RM_KEY_TX[g_room]; ty = RM_KEY_TY[g_room];
     } else if (RM_DOOR_TX[g_room] >= 0 && rm_door_open[g_room] == 0) {
         tx = RM_DOOR_TX[g_room]; ty = RM_DOOR_TY[g_room];
-    } else if (g_room == 5) {
-        tx = 21; ty = 8;
     }
 
     let pcx: i64 = g_px / FP + PLR_W / 2;
