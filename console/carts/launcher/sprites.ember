@@ -73,4 +73,32 @@ fn load_sprites() {
         .dcd.
         .c.c.
     """, 4);
+
+    // Slot 5: 24x24 Cart Market storefront icon (first tile in LIB when online)
+    sprite(r"""
+        ..ffffffffffffffffffff..
+        .f22222222222222222222f.
+        f2bbb777bbb777bbb777bb2f
+        f2bbb777bbb777bbb777bb2f
+        f2ccc777ccc777ccc777cc2f
+        f2ccceeeccceeeccceeecc2f
+        f2b.b7.7b.b7.7b.b7.7b.2f
+        f2111111111111111111112f
+        f2133333333333333333312f
+        f2131111111111111111312f
+        f213111111cd11111111312f
+        f21311111bcde1111111312f
+        f2131111abdeeb111111312f
+        f21311119bcdd9111111312f
+        f213111119aa91111111312f
+        f2131111111111111111312f
+        f2133333333333333333312f
+        f211111111ff11111111112f
+        f21111111ffff1111111112f
+        f2111111ffffff111111112f
+        f211111111ff11111111112f
+        f2222222222222222222222f
+        .f22222222222222222222f.
+        ..ffffffffffffffffffff..
+    """, 5);
 }
