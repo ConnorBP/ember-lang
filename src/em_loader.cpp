@@ -1798,7 +1798,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         std::unordered_map<std::string, int> slot_map;
         for (const auto& pf : parsed.functions)
             slot_map[pf.name] = int(pf.slot_index);
-        StructLayoutTable empty_structs;
+        StructLayoutTable loaded_structs;
         // Which dispatch slots will hold a published function. For v5 only the
         // function slots are published (the rest stay nullptr); for v6 every
         // physical slot is published (functions or the padding trap stub) and
@@ -1831,7 +1831,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         ictx.globals_base  = reinterpret_cast<int64_t>(staged.globals.data());
         ictx.natives = natives;
         ictx.script_slots = &slot_map;
-        ictx.structs = &empty_structs;
+        ictx.structs = &loaded_structs;
         ictx.enable_ir_backend = true;  // emit_x64 is the IR-path emitter
         // Never strip serialized budget/depth guard instructions while
         // re-emitting v5 IR. safe_defaults() only turns the guard EMISSION on;
@@ -2114,6 +2114,56 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             // the capture environment; it is never a host entry.
             if (ir_lambda_body(thf) || synthetic_lambda_name(pf.name))
                 staged.lambda_body_slots.push_back(pf.slot_index);
+
+            // F-struct (blob v4): merge this function's validated struct layouts
+            // into the module-wide StructLayoutTable used by load-time re-emit.
+            // If two functions define the same struct name, require identical
+            // ABI layout (size, alignment, ordered field names/offsets/types).
+            for (const auto& tsl : thf.struct_layouts) {
+                auto existing = loaded_structs.find(tsl.name);
+                if (existing != loaded_structs.end()) {
+                    const StructLayout& cur_sl = existing->second;
+                    bool same = (cur_sl.size == tsl.size &&
+                                 cur_sl.alignment == tsl.alignment &&
+                                 cur_sl.field_names.size() == tsl.fields.size());
+                    for (size_t i = 0; same && i < tsl.fields.size(); ++i) {
+                        const auto& fn = cur_sl.field_names[i];
+                        const auto& tf = tsl.fields[i];
+                        auto fit = cur_sl.fields.find(fn);
+                        same = (fn == tf.name && fit != cur_sl.fields.end() &&
+                                fit->second.offset == tf.offset &&
+                                fit->second.ty != nullptr && tf.ty != nullptr &&
+                                canonical_type_same(*fit->second.ty, *tf.ty));
+                    }
+                    if (!same) {
+                        set_error(err, "em_loader: v5 IR: conflicting struct layout for \"" +
+                                       tsl.name + "\" in \"" + pf.name + "\"");
+                        return false;
+                    }
+                    continue;
+                }
+                StructLayout sl;
+                sl.size = tsl.size;
+                sl.alignment = tsl.alignment;
+                sl.field_names.reserve(tsl.fields.size());
+                // Deep-clone field Types into sl.owned_field_types so loaded_structs
+                // stays valid after Phase 3 clears ir_fns[fi] per function.
+                std::function<std::shared_ptr<Type>(const Type*)> clone_ty =
+                    [&](const Type* t) -> std::shared_ptr<Type> {
+                        if (!t) return nullptr;
+                        auto cp = std::make_shared<Type>(*t);
+                        if (t->elem) cp->elem = clone_ty(t->elem.get());
+                        return cp;
+                    };
+                for (const auto& tf : tsl.fields) {
+                    auto owned = clone_ty(tf.ty);
+                    const Type* ty_ptr = owned.get();
+                    sl.owned_field_types.push_back(std::move(owned));
+                    sl.field_names.push_back(tf.name);
+                    sl.fields[tf.name] = StructFieldLayout{ty_ptr, tf.offset};
+                }
+                loaded_structs.emplace(tsl.name, std::move(sl));
+            }
         }
 
         // Phase 2 — R2 (XK-IR-CALL-LAYOUT): every CallScript must pass exactly

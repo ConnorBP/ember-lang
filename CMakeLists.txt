@@ -1257,6 +1257,14 @@ ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_
 # stash; RV7 empty registered struct passed by value).
 ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
 ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
+# under the full optimization pipeline via the real ember_cli --passes path.
+ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+ember_passes_case(fstruct_abi_s24 valid_fstruct_abi_s24.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+ember_passes_case(fstruct_abi_s64 valid_fstruct_abi_s64.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
@@ -1827,6 +1835,22 @@ add_test(NAME thin_ir COMMAND thin_ir_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 add_executable(thin_ir_struct_test examples/thin_ir_struct_test.cpp)
 target_link_libraries(thin_ir_struct_test PRIVATE ember)
 add_test(NAME thin_ir_struct COMMAND thin_ir_struct_test)
+
+# thin_ir_struct_abi_test - F-struct: cross-ABI struct-by-value end-to-end gate
+# (0B..64B structs, int/float/mixed/odd/nested, struct_by_value==120, full
+# --passes optimization pipeline + regalloc, .em v5 IR blob v4 roundtrip, and
+# fail-closed v5 security validation incl. StructLitInit combined-offset check).
+add_executable(thin_ir_struct_abi_test examples/thin_ir_struct_abi_test.cpp)
+target_link_libraries(thin_ir_struct_abi_test PRIVATE
+    ember ember_frontend
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt)
+if(WIN32)
+    target_link_libraries(thin_ir_struct_abi_test PRIVATE kernel32)
+endif()
+add_test(NAME thin_ir_struct_abi COMMAND thin_ir_struct_abi_test)
+set_tests_properties(thin_ir_struct_abi PROPERTIES TIMEOUT 60)
 
 # keyed_dispatch_math - Red 1 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §14.3): the versioned reference affine dispatch permutation's property/

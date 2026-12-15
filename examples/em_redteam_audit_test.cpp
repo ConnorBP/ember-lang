@@ -1525,6 +1525,7 @@ static bool test_f188_ir_count_precheck() {
         for (int i = 0; i < 5; ++i) u32(0);               // frame plan i32s
         u8(0); u16(0); u16(0);                            // ret-by-ptr, params, nfixups
         u32(0); u32(0); u32(0); u32(0);                   // v3 gc fields
+        u16(0);                                           // v4 struct_layouts
         u32(0);                                           // rodata_len
         return b;
     };

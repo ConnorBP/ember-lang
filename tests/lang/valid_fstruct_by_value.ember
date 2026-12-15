@@ -1,0 +1,17 @@
+// expect: 120
+// F-struct regression: the bench_codegen_paths `struct_by_value` workload
+// (12-byte struct returned and passed by value in a 20-iteration loop).
+// Must return 120 (NOT 1640) both with default compilation and --passes.
+struct P { a: i32; b: i32; c: i32; }
+fn mkp(a: i32, b: i32, c: i32) -> P { let p: P = P { a: a, b: b, c: c }; return p; }
+fn sump(p: P) -> i64 { return (p.a as i64) + (p.b as i64) + (p.c as i64); }
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 20) {
+        let r: i64 = sump(mkp(1, 2, 3));
+        s = s + r;
+        i = i + 1;
+    }
+    return s;
+}

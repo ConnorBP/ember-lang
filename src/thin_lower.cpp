@@ -2235,6 +2235,54 @@ struct ThinLowerer {
             out.blocks.clear();
             return out;
         }
+        // F-struct (blob v4): capture the transitive closure of every by-value
+        // struct layout referenced by this function so IR serialization,
+        // validation, regalloc, and .em load-time re-emit have exact ABI
+        // layouts without needing the frontend Program.
+        if (ctx.structs && !ctx.structs->empty()) {
+            std::unordered_set<std::string> seen;
+            std::vector<std::string> names;
+            std::function<void(const Type*)> collect_ty = [&](const Type* t) {
+                if (!t) return;
+                if (t->elem) collect_ty(t->elem.get());
+                if (t->prim == Prim::Void && !t->struct_name.empty() &&
+                    !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0) {
+                    auto sit = ctx.structs->find(t->struct_name);
+                    if (sit != ctx.structs->end() && seen.insert(t->struct_name).second) {
+                        names.push_back(t->struct_name);
+                        for (const auto& fn : sit->second.field_names) {
+                            auto fit = sit->second.fields.find(fn);
+                            if (fit != sit->second.fields.end()) collect_ty(fit->second.ty);
+                        }
+                    }
+                }
+            };
+            collect_ty(out.ret_type);
+            for (const auto& p : out.frame.params) collect_ty(p.ty);
+            for (const auto& blk : out.blocks) {
+                for (const auto& in : blk.instrs) {
+                    collect_ty(in.meta.type);
+                    collect_ty(in.ret_type);
+                    for (const Type* at : in.arg_types) collect_ty(at);
+                }
+            }
+            std::sort(names.begin(), names.end());
+            out.struct_layouts.reserve(names.size());
+            for (const auto& sname : names) {
+                const StructLayout& sl = ctx.structs->at(sname);
+                ThinStructLayout tsl;
+                tsl.name = sname;
+                tsl.size = sl.size;
+                tsl.alignment = sl.alignment;
+                tsl.fields.reserve(sl.field_names.size());
+                for (const auto& fn : sl.field_names) {
+                    auto fit = sl.fields.find(fn);
+                    if (fit == sl.fields.end()) continue;
+                    tsl.fields.push_back({fn, fit->second.offset, fit->second.ty});
+                }
+                out.struct_layouts.push_back(std::move(tsl));
+            }
+        }
         out.non_serializable = non_serializable;
         out.non_serializable_reason = non_serializable_reason;
         return out;

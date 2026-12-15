@@ -329,6 +329,7 @@ struct EmitCtx {
             e.store_rax_elem(dst_base, dst_off + done, chunk);
             done += chunk;
         }
+        if (total_bytes > 0) rax_vreg = 0;
     }
     void store_rax_bytes(Reg base, int32_t off, int32_t nbytes) {
         int32_t done = 0;
@@ -2400,7 +2401,14 @@ struct EmitCtx {
                 if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
                     (int64_t(sz) + 7) / 8 > op.words)
                     throw std::runtime_error("emit_x64: struct argument of unknown layout");
-                if (sz > 0) copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                if (sz > 0) {
+                    if ((sz & 7) != 0) {
+                        e.xor_eax_eax();
+                        e.store_reg_mem(Reg::rsp, off + (sz & ~7), Reg::rax);
+                        rax_vreg = 0;
+                    }
+                    copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                }
             } else if (op.words == 2) {
                 // slice: materialize {rax=ptr, rdx=len}, store both
                 load_pair_arg(op.vreg, op.vreg2);

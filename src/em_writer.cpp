@@ -425,7 +425,7 @@ bool preflight_v6_metadata(const EmModule& mod, std::string* err) {
     for (const auto& f : mod.functions) {
         if (!f.ir_blob.empty()) {
             const uint16_t bv = ir_blob_version(f.ir_blob);
-            if (bv != IR_BLOB_VERSION) { if (err) *err = "em_writer: v6 IR function \"" + f.name + "\" carries blob version " + std::to_string(bv) + " (require blob v2)"; return false; }
+            if (bv != IR_BLOB_VERSION) { if (err) *err = "em_writer: v6 IR function \"" + f.name + "\" carries blob version " + std::to_string(bv) + " (require blob v" + std::to_string(IR_BLOB_VERSION) + ")"; return false; }
         }
     }
     return true;

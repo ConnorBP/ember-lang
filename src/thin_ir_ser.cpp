@@ -8,9 +8,11 @@
 
 #include <cstdint>  // int64_t for overflow-safe span arithmetic
 #include <cstring>   // memcpy for f64 raw bytes
+#include <functional>
 #include <limits>
 #include <sstream>   // put_type bridges emit_type(ostream&) -> bytes
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -247,6 +249,9 @@ bool fn_has_lambda_type(const ThinFunction& thf) {
     if (type_has_lambda(thf.ret_type)) return true;
     for (const auto& p : thf.frame.params)
         if (type_has_lambda(p.ty)) return true;
+    for (const auto& sl : thf.struct_layouts)
+        for (const auto& fld : sl.fields)
+            if (type_has_lambda(fld.ty)) return true;
     for (const auto& b : thf.blocks)
         for (const auto& in : b.instrs) {
             if (type_has_lambda(in.meta.type) || type_has_lambda(in.ret_type)) return true;
@@ -336,6 +341,28 @@ bool serialize_thin_function(const ThinFunction& thf, std::vector<uint8_t>& out,
     put_i32(out, thf.frame.gc_rec_off);
     put_i32(out, thf.frame.gc_rec_base_off);
     put_i32(out, thf.frame.gc_rec_map_off);
+
+    // v4: ABI-complete by-value struct layouts referenced by this function.
+    if (thf.struct_layouts.size() > IR_MAX_STRUCT_LAYOUTS) {
+        if (err) *err = "thin_ir_ser: limit: struct_layouts count exceeds IR_MAX_STRUCT_LAYOUTS";
+        return false;
+    }
+    put_u16(out, static_cast<uint16_t>(thf.struct_layouts.size()));
+    for (const auto& sl : thf.struct_layouts) {
+        if (!ser_name(out, sl.name, err, "struct layout name")) return false;
+        put_i32(out, sl.size);
+        put_u32(out, sl.alignment);
+        if (sl.fields.size() > IR_MAX_STRUCT_FIELDS) {
+            if (err) *err = "thin_ir_ser: limit: struct field count exceeds IR_MAX_STRUCT_FIELDS";
+            return false;
+        }
+        put_u16(out, static_cast<uint16_t>(sl.fields.size()));
+        for (const auto& fld : sl.fields) {
+            if (!ser_name(out, fld.name, err, "struct field name")) return false;
+            put_i32(out, fld.offset);
+            ser_type(out, fld.ty);
+        }
+    }
 
     // Rodata
     put_u32(out, static_cast<uint32_t>(thf.rodata.size()));
@@ -451,9 +478,9 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         return false;
     }
     // Accept v1 (legacy: no data_temp_off), v2 (data_temp_off; no precise-GC
-    // frame-plan fields), and v3 (current: precise-GC frame-plan fields after
-    // native_fixup_names). Unknown future versions are rejected (fail-closed).
-    if (version != 1 && version != 2 && version != IR_BLOB_VERSION) {
+    // frame-plan fields), v3 (+ precise-GC frame-plan fields), and v4 (current:
+    // + struct_layouts). Unknown future versions are rejected (fail-closed).
+    if (version != 1 && version != 2 && version != 3 && version != IR_BLOB_VERSION) {
         if (err) *err = "thin_ir_ser: unsupported IR blob version " + std::to_string(version);
         return false;
     }
@@ -563,6 +590,50 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         out.frame.gc_rec_off = 0;
         out.frame.gc_rec_base_off = 0;
         out.frame.gc_rec_map_off = 0;
+    }
+
+    // v4: ABI-complete by-value struct layouts. Legacy v1/v2/v3 blobs carry none.
+    out.struct_layouts.clear();
+    if (version >= 4) {
+        uint16_t num_structs = 0;
+        if (!read_u16(cur, end, num_structs)) {
+            if (err) *err = "thin_ir_ser: truncated num_struct_layouts";
+            return false;
+        }
+        if (num_structs > IR_MAX_STRUCT_LAYOUTS) {
+            if (err) *err = "thin_ir_ser: limit: num_struct_layouts exceeds IR_MAX_STRUCT_LAYOUTS";
+            return false;
+        }
+        if (!count_fits(cur, end, num_structs, 12u)) {
+            if (err) *err = "thin_ir_ser: limit: struct_layouts cannot fit in blob";
+            return false;
+        }
+        out.struct_layouts.reserve(num_structs);
+        for (uint16_t si = 0; si < num_structs; ++si) {
+            ThinStructLayout sl;
+            if (!read_name(cur, end, sl.name, MAX_NAME_SIZE, err, "struct layout name")) return false;
+            if (!read_i32(cur, end, sl.size)) { if (err) *err = "thin_ir_ser: truncated struct size"; return false; }
+            if (!read_u32(cur, end, sl.alignment)) { if (err) *err = "thin_ir_ser: truncated struct alignment"; return false; }
+            uint16_t num_fields = 0;
+            if (!read_u16(cur, end, num_fields)) { if (err) *err = "thin_ir_ser: truncated struct num_fields"; return false; }
+            if (num_fields > IR_MAX_STRUCT_FIELDS) {
+                if (err) *err = "thin_ir_ser: limit: struct field count exceeds IR_MAX_STRUCT_FIELDS";
+                return false;
+            }
+            if (!count_fits(cur, end, num_fields, 7u)) {
+                if (err) *err = "thin_ir_ser: limit: struct fields cannot fit in blob";
+                return false;
+            }
+            sl.fields.reserve(num_fields);
+            for (uint16_t fi = 0; fi < num_fields; ++fi) {
+                ThinStructField fld;
+                if (!read_name(cur, end, fld.name, MAX_NAME_SIZE, err, "struct field name")) return false;
+                if (!read_i32(cur, end, fld.offset)) { if (err) *err = "thin_ir_ser: truncated struct field offset"; return false; }
+                if (!read_type(cur, end, out.owned_types, fld.ty, err, "struct field type")) return false;
+                sl.fields.push_back(std::move(fld));
+            }
+            out.struct_layouts.push_back(std::move(sl));
+        }
     }
 
     // Rodata
@@ -1133,6 +1204,147 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         if (err) *err = "thin_ir_ser: validate: entry block id != 0";
         return false;
     }
+    // F-struct (blob v4): validate carried by-value struct layouts BEFORE any
+    // frame-span check uses them. Enforce unique names, bounded size/alignment,
+    // acyclic nested struct graph, and every field fitting within [0, size].
+    std::unordered_map<std::string, const ThinStructLayout*> sl_map;
+    if (!thf.struct_layouts.empty()) {
+        if (thf.struct_layouts.size() > IR_MAX_STRUCT_LAYOUTS) {
+            if (err) *err = "thin_ir_ser: validate: too many struct_layouts";
+            return false;
+        }
+        sl_map.reserve(thf.struct_layouts.size());
+        for (const auto& sl : thf.struct_layouts) {
+            if (sl.name.empty()) {
+                if (err) *err = "thin_ir_ser: validate: struct_layout has empty name";
+                return false;
+            }
+            if (!sl_map.emplace(sl.name, &sl).second) {
+                if (err) *err = "thin_ir_ser: validate: duplicate struct_layout '" + sl.name + "'";
+                return false;
+            }
+            if (sl.size < 0 || sl.size > int32_t(1u << 17)) {
+                if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' size out of range";
+                return false;
+            }
+            if (sl.alignment < 1u || sl.alignment > 64u || (sl.alignment & (sl.alignment - 1u)) != 0u) {
+                if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' alignment invalid";
+                return false;
+            }
+            if (sl.fields.size() > IR_MAX_STRUCT_FIELDS) {
+                if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' too many fields";
+                return false;
+            }
+            std::unordered_set<std::string> seen_fields;
+            for (const auto& fld : sl.fields) {
+                if (fld.name.empty() || !seen_fields.insert(fld.name).second) {
+                    if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' has empty/duplicate field name";
+                    return false;
+                }
+                if (!fld.ty) {
+                    if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' field '" + fld.name + "' has null type";
+                    return false;
+                }
+                if (fld.offset < 0) {
+                    if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' field '" + fld.name + "' has negative offset";
+                    return false;
+                }
+            }
+        }
+        // Acyclic check across nested by-value struct fields / fixed arrays.
+        std::unordered_map<std::string, uint8_t> color; // 1=visiting, 2=done
+        auto is_byval_st = [](const Type* t) -> bool {
+            return t && t->prim == Prim::Void && !t->struct_name.empty() &&
+                   !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0;
+        };
+        std::function<bool(const Type*, int)> check_ty_acyclic;
+        std::function<bool(const std::string&)> check_struct_acyclic;
+        check_ty_acyclic = [&](const Type* t, int depth) -> bool {
+            if (!t) return true;
+            if (depth > 64) {
+                if (err) *err = "thin_ir_ser: validate: struct field type nesting exceeds depth limit";
+                return false;
+            }
+            if (t->array_len > 0) return check_ty_acyclic(t->elem.get(), depth + 1);
+            if (is_byval_st(t)) return check_struct_acyclic(t->struct_name);
+            return true;
+        };
+        check_struct_acyclic = [&](const std::string& sname) -> bool {
+            auto it = sl_map.find(sname);
+            if (it == sl_map.end()) {
+                if (err) *err = "thin_ir_ser: validate: struct field references undeclared struct '" + sname + "'";
+                return false;
+            }
+            uint8_t& c = color[sname];
+            if (c == 2) return true;
+            if (c == 1) {
+                if (err) *err = "thin_ir_ser: validate: cyclic struct_layout '" + sname + "'";
+                return false;
+            }
+            c = 1;
+            for (const auto& fld : it->second->fields) {
+                if (!check_ty_acyclic(fld.ty, 0)) return false;
+            }
+            c = 2;
+            return true;
+        };
+        for (const auto& sl : thf.struct_layouts) {
+            if (!check_struct_acyclic(sl.name)) return false;
+        }
+        // Check every field fits within [0, sl.size].
+        std::function<int64_t(const Type*, int)> field_bytes = [&](const Type* t, int depth) -> int64_t {
+            if (!t || depth > 64) return 8;
+            if (t->is_slice || t->is_lambda) return 16;
+            if (t->array_len > 0) {
+                const int64_t e = field_bytes(t->elem.get(), depth + 1);
+                const int64_t cap = int64_t(1) << 40;
+                if (e > 0 && int64_t(t->array_len) > cap / e) return cap;
+                return int64_t(t->array_len) * e;
+            }
+            if (is_byval_st(t)) {
+                auto it = sl_map.find(t->struct_name);
+                if (it != sl_map.end()) return int64_t(it->second->size);
+            }
+            switch (t->prim) {
+            case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+            case Prim::I16: case Prim::U16: return 2;
+            case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+            default: return 8;
+            }
+        };
+        for (const auto& sl : thf.struct_layouts) {
+            for (const auto& fld : sl.fields) {
+                const int64_t fsz = field_bytes(fld.ty, 0);
+                if (int64_t(fld.offset) + fsz > int64_t(sl.size)) {
+                    if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' field '" +
+                                   fld.name + "' extends past struct size";
+                    return false;
+                }
+            }
+        }
+    }
+    auto lookup_struct_size = [&](const Type* t, int64_t& out_sz) -> bool {
+        if (!t || t->prim != Prim::Void || t->struct_name.empty() ||
+            t->is_slice || t->is_lambda || t->is_fn_handle || t->array_len != 0)
+            return false;
+        auto it = sl_map.find(t->struct_name);
+        if (it == sl_map.end()) return false;
+        out_sz = int64_t(it->second->size);
+        return true;
+    };
+    std::function<int64_t(const Type*, int)> struct_aware_value_bytes = [&](const Type* t, int depth) -> int64_t {
+        if (!t || depth > 64) return 8;
+        if (t->is_slice || t->is_lambda) return 16;
+        if (t->array_len > 0) {
+            const int64_t e = struct_aware_value_bytes(t->elem.get(), depth + 1);
+            const int64_t cap = int64_t(1) << 40;
+            if (e > 0 && int64_t(t->array_len) > cap / e) return cap;
+            return int64_t(t->array_len) * e;
+        }
+        int64_t ssz = 0;
+        if (lookup_struct_size(t, ssz)) return ssz;
+        return load_time_value_bytes(t, depth);
+    };
     // Frame plan sanity (P7) + full-span validation (Finding C,
     // EM_FORMAT_RED_TEAM_2026-07-11). frame_size in a reasonable range; every
     // rbp-relative frame-plan write offset's FULL span stays within the frame
@@ -1223,6 +1435,28 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
     for (size_t i = 0; i < thf.frame.params.size(); ++i) {
         const auto& p = thf.frame.params[i];
         if (p.ty == nullptr) continue;  // __struct_ret_ptr sentinel
+        int64_t ssz = 0;
+        if (lookup_struct_size(p.ty, ssz)) {
+            // Blob v4 struct-by-value param: emit_param_spills writes exact
+            // `ssz` bytes at [p.off, p.off + ssz) (last word byte-trimmed).
+            if (ssz == 0) {
+                if (p.nwords != 0 || p.off >= 0 || p.off < -thf.frame.frame_size) {
+                    if (err) *err = "thin_ir_ser: validate: empty struct param " + std::to_string(i) +
+                                   " out of range";
+                    return false;
+                }
+                continue;
+            }
+            const int64_t nwords_span = int64_t(p.nwords) * 8;
+            const int64_t bound_span = (nwords_span > ssz) ? nwords_span : ssz;
+            if (!frame_ok(int64_t(p.off), bound_span, ssz)) {
+                if (err) *err = "thin_ir_ser: validate: struct param " + std::to_string(i) +
+                               " offset out of range (off=" + std::to_string(p.off) +
+                               ", size=" + std::to_string(ssz) + ")" + save_note();
+                return false;
+            }
+            continue;
+        }
         int64_t type_span = (p.ty->is_slice) ? int64_t(16) : int64_t(8);
         int64_t nwords_span = int64_t(p.nwords) * 8;  // overflow-safe (int32*8)
         int64_t span = (nwords_span > type_span) ? nwords_span : type_span;
@@ -1692,10 +1926,44 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                 int32_t afo = in.arg_frame_offs[ai];
                 if (afo == -1) continue;  // -1 = not a frame arg
                 const Type* aty = (ai < in.arg_types.size()) ? in.arg_types[ai] : nullptr;
-                int64_t sp = load_time_param_spill_span(aty);
-                if (ai == 0 && (in.args.empty() || in.args[0] == 0) && in.ret_type &&
-                    in.ret_type->array_len > 0)
-                    sp = std::max(sp, load_time_param_spill_span(in.ret_type));
+                int64_t ssz = 0;
+                const bool is_sret_slot = (ai == 0 && (in.args.empty() || in.args[0] == 0) &&
+                                           in.ret_type != nullptr);
+                if (is_sret_slot && lookup_struct_size(in.ret_type, ssz)) {
+                    if (ssz == 0) {
+                        if (afo >= 0 || afo < -thf.frame.frame_size) {
+                            if (err) *err = "thin_ir_ser: validate: arg_frame_off 0 out of frame bounds";
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!frame_ok(int64_t(afo), ssz, ssz)) {
+                        if (err) *err = "thin_ir_ser: validate: arg_frame_off 0 out of frame bounds" + save_note();
+                        return false;
+                    }
+                    continue;
+                }
+                if (lookup_struct_size(aty, ssz)) {
+                    if (ssz == 0) {
+                        if (afo >= 0 || afo < -thf.frame.frame_size) {
+                            if (err) *err = "thin_ir_ser: validate: arg_frame_off " +
+                                           std::to_string(ai) + " out of frame bounds";
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!frame_ok(int64_t(afo), ssz, ssz)) {
+                        if (err) *err = "thin_ir_ser: validate: arg_frame_off " +
+                                       std::to_string(ai) + " out of frame bounds" + save_note();
+                        return false;
+                    }
+                    continue;
+                }
+                int64_t sp = (aty && aty->array_len > 0)
+                    ? std::max<int64_t>(struct_aware_value_bytes(aty, 0), 8)
+                    : load_time_param_spill_span(aty);
+                if (is_sret_slot && in.ret_type->array_len > 0)
+                    sp = std::max(sp, std::max<int64_t>(struct_aware_value_bytes(in.ret_type, 0), 8));
                 if (!frame_ok(int64_t(afo), sp)) {
                     if (err) *err = "thin_ir_ser: validate: arg_frame_off " +
                                    std::to_string(ai) + " out of frame bounds" + save_note();

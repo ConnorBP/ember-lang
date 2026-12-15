@@ -1,0 +1,77 @@
+// expect: 42
+// F-struct ABI matrix: struct S = i64/i64/i64/i64/i64/i64/i64/i64 (s64).
+// F-struct cross-ABI struct-by-value regression fixture.
+struct S { f0: i64; f1: i64; f2: i64; f3: i64; f4: i64; f5: i64; f6: i64; f7: i64; }
+struct W { x: S; k: i64; y: S; }
+fn mk(a: i64) -> S {
+    let p: S = S { f0: ((a * 3 + 1) % 100 + 1) as i64, f1: ((a * 3 + 2) % 100 + 1) as i64, f2: ((a * 3 + 3) % 100 + 1) as i64, f3: ((a * 3 + 4) % 100 + 1) as i64, f4: ((a * 3 + 5) % 100 + 1) as i64, f5: ((a * 3 + 6) % 100 + 1) as i64, f6: ((a * 3 + 7) % 100 + 1) as i64, f7: ((a * 3 + 8) % 100 + 1) as i64 };
+    return p;
+}
+fn sum(s: S) -> i64 { return (s.f0 as i64) + (s.f1 as i64) + (s.f2 as i64) + (s.f3 as i64) + (s.f4 as i64) + (s.f5 as i64) + (s.f6 as i64) + (s.f7 as i64); }
+fn mutate(s: S) -> i64 {
+    let mut t: S = s;
+    t.f0 = 77 as i64;
+    t.f7 = 55 as i64;
+    return sum(t);
+}
+fn bump(s: S) -> S {
+    let mut t: S = s;
+    t.f0 = ((t.f0 as i64) + 1) as i64;
+    return t;
+}
+fn id(s: S) -> S { return s; }
+fn mix(x: i64, s: S, y: i64, t: S, z: i64) -> i64 {
+    return x + sum(s) * 2 + y * 3 + sum(t) * 5 + z * 7;
+}
+fn many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, s: S, h: i64, t: S) -> i64 {
+    return a + b + c + d + e + f + g + sum(s) + h * 2 + sum(t) * 3;
+}
+fn rec(s: S, n: i64) -> i64 {
+    if (n == 0) { return sum(s); }
+    return rec(bump(s), n - 1);
+}
+fn wsum(w: W) -> i64 {
+    let a: S = w.x;
+    let b: S = w.y;
+    return sum(a) + w.k * 1000 + sum(b) * 10;
+}
+fn wmk(n: i64) -> W {
+    let a: S = mk(n);
+    let b: S = mk(n + 1);
+    let w: W = W { x: a, k: n, y: b };
+    return w;
+}
+fn main() -> i64 {
+    if (sum(mk(3)) != 116) { return 101; }
+    let p: S = mk(5);
+    if (sum(p) != 164) { return 102; }
+    if (mutate(p) != 255) { return 103; }
+    if (sum(p) != 164) { return 104; }
+    if (p.f0 as i64 != 17) { return 105; }
+    if (sum(bump(bump(bump(mk(1))))) != 71) { return 106; }
+    if (sum(id(mk(4))) != 140) { return 107; }
+    let mut q: S = mk(7);
+    let r: S = mk(8);
+    q = r;
+    q.f0 = 66 as i64;
+    if (sum(r) != 236) { return 108; }
+    if (sum(q) != 276) { return 109; }
+    q = bump(q);
+    if (sum(q) != 277) { return 110; }
+    if (sum(mk(1)) + sum(mk(2)) != 160) { return 111; }
+    if (mix(1, mk(2), 3, mk(4), 5) != 929) { return 112; }
+    if (mix(sum(mk(1)), id(mk(2)), 3, bump(mk(4)), 5) != 1001) { return 113; }
+    if (many(1, 2, 3, 4, 5, 6, 7, mk(2), 8, mk(3)) != 484) { return 114; }
+    if (many(1, 2, 3, 4, 5, 6, 7, p, 8, bump(p)) != 703) { return 115; }
+    if (rec(mk(6), 9) != 197) { return 116; }
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 20) { acc = acc + sum(bump(mk(i))); i = i + 1; }
+    if (acc != 5460) { return 117; }
+    let w: W = wmk(2);
+    if (wsum(w) != 3252) { return 118; }
+    if (wsum(wmk(5)) != 7044) { return 119; }
+    let wy: S = w.y;
+    if (sum(wy) != 116) { return 120; }
+    return 42;
+}

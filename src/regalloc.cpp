@@ -454,6 +454,27 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     auto pair_or_scalar_span = [](const Type* ty) -> int64_t {
         return (ty && (ty->is_slice || ty->is_lambda)) ? 16 : 8;
     };
+    std::unordered_map<std::string, int32_t> struct_sizes;
+    struct_sizes.reserve(thf.struct_layouts.size());
+    for (const auto& sl : thf.struct_layouts) struct_sizes[sl.name] = sl.size;
+    auto is_byval_struct = [](const Type* ty) -> bool {
+        return ty && ty->prim == Prim::Void && !ty->struct_name.empty() &&
+               !ty->is_slice && !ty->is_lambda && !ty->is_fn_handle && ty->array_len == 0;
+    };
+    auto agg_arg_span = [&](const Type* ty, int32_t afo) -> int64_t {
+        if (!ty) return 8;
+        if (is_byval_struct(ty)) {
+            auto it = struct_sizes.find(ty->struct_name);
+            if (it != struct_sizes.end()) return std::max<int64_t>(it->second, 8);
+            // Unknown layout (e.g. hand-built IR): conservatively protect all
+            // slots from afo up to rbp so no struct field can be promoted.
+            return afo < 0 ? -int64_t(afo) : 8;
+        }
+        if (ty->array_len > 0) {
+            return afo < 0 ? -int64_t(afo) : 8;
+        }
+        return pair_or_scalar_span(ty);
+    };
     for (const auto& blk : thf.blocks) {
         for (const auto& in : blk.instrs) {
             const bool plain_load = in.op == ThinOp::LoadFrame && in.src1 == 0 &&
@@ -481,6 +502,10 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
                 }
                 break;
             case ThinOp::FieldAddr:
+                // Address-taking op: protect from base to rbp conservatively.
+                if (in.meta.frame_off < 0) add_foreign(in.meta.frame_off, -int64_t(in.meta.frame_off));
+                else add_foreign(in.meta.frame_off, 8);
+                break;
             case ThinOp::StructLitInit:
             case ThinOp::ArrayLitInit:
                 add_foreign(in.meta.frame_off, 8);
@@ -493,8 +518,16 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
                 break;
             case ThinOp::CallNative: case ThinOp::CallScript:
             case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
-                for (int32_t afo : in.arg_frame_offs)
-                    if (afo != -1 && afo != 0) add_foreign(afo, 8);
+                for (size_t ai = 0; ai < in.arg_frame_offs.size(); ++ai) {
+                    const int32_t afo = in.arg_frame_offs[ai];
+                    if (afo == -1 || afo == 0) continue;
+                    const bool is_sret = (ai == 0 && (in.args.empty() || in.args[0] == 0) &&
+                                          (is_byval_struct(in.ret_type) ||
+                                           (in.ret_type && in.ret_type->array_len > 0)));
+                    const Type* aty = is_sret ? in.ret_type
+                                              : (ai < in.arg_types.size() ? in.arg_types[ai] : nullptr);
+                    add_foreign(afo, agg_arg_span(aty, afo));
+                }
                 if (in.meta.frame_off != 0) add_foreign(in.meta.frame_off, 16);
                 break;
             default:

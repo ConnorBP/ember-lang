@@ -517,10 +517,7 @@ static std::vector<PathBench> make_paths() {
             "fn mkp(a: i32, b: i32, c: i32) -> P { let p: P = P { a: a, b: b, c: c }; return p; }\n"
             "fn sump(p: P) -> i64 { return (p.a as i64) + (p.b as i64) + (p.c as i64); }\n"
             "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { let r: i64 = sump(mkp(1, 2, 3)); s = s + r; i = i + 1; } return s; }\n",
-            // n=20: a larger inner loop (>=~25) triggers a known struct-by-value-
-            // in-loop codegen corruption (see findings note in BENCHMARK_SYSTEM_DESIGN.md);
-            // both ember and the baseline use the SAME n so the comparison is fair.
-            "bench_struct_by_value", "hidden-pointer ABI temp copy; struct-by-value arg + return", true, 2000, 50, 0, 20, true, false},
+            "bench_struct_by_value", "hidden-pointer ABI temp copy; struct-by-value arg + return", true, 2000, 50, 0, 20, true, true},
         // ── IR-pass workloads (Stage C): each exercises one optimization pass's ──
         // ── eliminable pattern. These are the workloads the pass system gates on. ──
         {"cse_redundant",
@@ -593,9 +590,10 @@ int main(int argc, char** argv) {
                         "              7-pass pipeline (constprop,forward,copyprop,instcombine,\n"
                         "              dce,licm,dse) + Stage 3 regalloc; report nopass vs passes.\n"
                         "  --selftest  assert make_paths() IR eligibility (ir_safe flags) without\n"
-                        "              loading the baseline DLL; exit 0 if the 3 Stage A IR-backend\n"
-                        "              gap paths are ir_safe=false and the 7 scalar/CF paths are\n"
-                        "              ir_safe=true, else exit 1. (F-irsafe-contradiction pin.)\n");
+                        "              loading the baseline DLL; exit 0 if the 2 remaining Stage A\n"
+                        "              gap paths (slice_bounds, string_decrypt) are ir_safe=false and\n"
+                        "              the 8 eligible paths (incl. struct_by_value) are ir_safe=true,\n"
+                        "              else exit 1.\n");
             return 0;
         }
         if (a.rfind("--", 0) == 0) continue;   // ignore unknown flags
@@ -604,19 +602,18 @@ int main(int argc, char** argv) {
     if (!dll) dll = "bench/baseline_paths.dll";
 
     // ---- --selftest: fast IR-eligibility assertion (no DLL load, no timing) ----
-    // Pins the F-irsafe-contradiction contract: the 3 Stage A IR-backend gap
-    // paths (slice_bounds, string_decrypt, struct_by_value) must have
-    // ir_safe=false so --passes skips them; the 7 scalar/CF paths must have
+    // Pins the IR-eligibility contract: the 2 remaining Stage A gap paths
+    // (slice_bounds, string_decrypt) have ir_safe=false so --passes skips them;
+    // the 8 eligible paths (7 scalar/CF + struct_by_value after F-struct) have
     // ir_safe=true so --passes runs them. Runs WITHOUT LoadLibraryA so it is a
     // fast focused CTest (sub-second) independent of the g++ -O2 baseline DLL.
     if (selftest_flag) {
         auto sp = make_paths();
         int fail = 0;
-        // is this name one of the 3 Stage A IR-backend gap paths?
+        // is this name one of the 2 remaining Stage A IR-backend gap paths?
         auto is_gap = [](const char* n) {
             return strcmp(n, "slice_bounds") == 0
-                || strcmp(n, "string_decrypt") == 0
-                || strcmp(n, "struct_by_value") == 0;
+                || strcmp(n, "string_decrypt") == 0;
         };
         for (const auto& p : sp) {
             if (is_gap(p.name) && p.ir_safe) {
@@ -624,7 +621,7 @@ int main(int argc, char** argv) {
                 ++fail;
             }
             if (!is_gap(p.name) && !p.ir_safe) {
-                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false but is a scalar/CF path (expected true)\n", p.name);
+                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false but is an IR-eligible path (expected true)\n", p.name);
                 ++fail;
             }
         }
@@ -633,7 +630,7 @@ int main(int argc, char** argv) {
             ++fail;
         }
         if (fail == 0) {
-            std::printf("SELFTEST PASS: 10 paths; 3 IR-backend gaps (slice_bounds, string_decrypt, struct_by_value) ir_safe=false; 7 scalar/CF paths ir_safe=true\n");
+            std::printf("SELFTEST PASS: 10 paths; 2 IR-backend gaps (slice_bounds, string_decrypt) ir_safe=false; 8 eligible paths (incl. struct_by_value) ir_safe=true\n");
             return 0;
         }
         std::fprintf(stderr, "SELFTEST FAIL: %d assertion(s) failed\n", fail);

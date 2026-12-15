@@ -435,6 +435,23 @@ struct RegAllocResult {
     int32_t num_regs = 0;
 };
 
+// Compact, ABI-complete layout descriptor for a by-value struct type referenced
+// by a ThinFunction. Populated by lower_function from CodeGenCtx::structs and
+// serialized in ThinIR blob v4 so v5/v6 .em loaders can validate full struct
+// frame spans and re-emit cross-ABI struct-by-value code (Win64 / SysV AMD64 /
+// AAPCS64) without requiring frontend Program/AST access.
+struct ThinStructField {
+    std::string name;
+    int32_t offset = 0;
+    const Type* ty = nullptr;
+};
+struct ThinStructLayout {
+    std::string name;
+    int32_t size = 0;
+    uint32_t alignment = 1;
+    std::vector<ThinStructField> fields;   // declaration order
+};
+
 // One lowered function. blocks[0] is the entry block. rodata holds the
 // function-local string-literal bytes (forwarded to CompiledFn::rodata).
 // abs_fixups is populated by the EMIT (c3), not the lowering (c2) — c3 records
@@ -463,6 +480,12 @@ struct ThinFunction {
     // / emit_x64 / dump — the thin_ir_struct ctest builds a ThinFunction by
     // hand and stays green unchanged.
     std::vector<std::shared_ptr<Type>> owned_types;
+    // F-struct (blob v4): ABI-complete layouts of every by-value struct type
+    // referenced by this function (params, ret_type, call args/returns, field
+    // accesses), closed transitively over nested struct fields and fixed-array
+    // elements, sorted by struct name. Empty for functions that reference no
+    // by-value structs (zero overhead for scalar code).
+    std::vector<ThinStructLayout> struct_layouts;
     // Stage B: the max VReg+1 declared in the ir_blob header. The deserializer
     // stores it here so validate_thin_function can check every VReg reference
     // against the DECLARED bound (not a recomputed one — recomputing from the

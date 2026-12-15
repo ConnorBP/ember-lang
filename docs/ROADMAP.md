@@ -232,14 +232,14 @@ format hardening pass + several fixes. The full commit log (oldest → newest):
     proof a span-crossing `frame_off` ir_blob is rejected BEFORE any
     executable page is allocated. **Verification:** `cmake --build buildt -j 8`
     → 0; `ctest --timeout 120` → 70/70 PASS (no regressions);
-    `optimization_validation --passes ...` → exit 177. **Residual
-    limitation (not claimed broader than implemented):** the
-    `StructLitInit`/`ArrayLitInit` combined-offset (`frame_off + field_off`)
-    full-span check is included for defense-in-depth, but those ops only
-    appear in `non_serializable` (`is_ir = 0`) functions that never reach
-    `validate_thin_function` at load time under the secure default, so that
-    combined-offset path is not directly test-exercised beyond the existing
-    suite. The protected `ThinOp` enum / `em_file.hpp` format comments /
+    `optimization_validation --passes ...` → exit 177. **F-struct follow-up
+    (shipped):** with ThinIR blob v4 (`ThinFunction::struct_layouts`) enabling
+    v5 `is_ir = 1` struct serialization & load-time re-emit, the
+    `StructLitInit` combined-offset (`frame_off + field_off`) full-span check
+    is now directly test-exercised at the loader boundary in
+    `examples/thin_ir_struct_abi_test.cpp` (P4e/P4f: crossing `[rbp+0]` and
+    overlapping `rbx_save_offset` rejected before any executable page is
+    allocated). The protected `ThinOp` enum / `em_file.hpp` format comments /
     `thirdparty/` were NOT modified. Commit: see git log (`3a2a804`,
     `235b8a6`).
 - **Self-hosting Stage 1 — lexer** (`ac7425f`) — `self_hosted/lex.ember`
@@ -858,23 +858,38 @@ here so the decision and its evidence have a tracked home.
   struct_by_value **3.00x**. So the SSA-lite IR + linear-scan regalloc is
   benchmark-PROVEN warranted on 5 of 6 paths, not speculative.
 
-  **Passes-benchmark eligibility (F-irsafe-contradiction, fixed 2026-07-13).**
-  The `bench_codegen_paths --passes` run (IR backend + 7-pass pipeline + Stage 3
-  regalloc) now excludes the three Stage A IR-backend gap paths — `slice_bounds`,
-  `string_decrypt`, and `struct_by_value` — until their IR-backend support is
-  valid. `PathBench::ir_safe` is `false` for those three (enforced by the
-  `bench_codegen_paths_selftest` CTest, which asserts the flag contract without
-  loading the baseline DLL), so `--passes` prints `[passes] skipped —
-  ir_safe=false` for each and emits `cfg=passes` rows for only the seven
-  scalar/control-flow paths (14 passes-rows = 7 paths × 2 safety). This removes
-  the live `struct_by_value` `MISMATCH (ember=1640 g++-O2=120)` from the
-  `--passes` path (0 MISMATCH lines) and stops inflating `slice_bounds` to a
-  spurious worst-case passes/g++-O2 ratio. **The underlying struct-by-value
-  IR-backend ABI gap (F-struct — the >8-byte hidden-pointer-ABI divergence in
-  `thin_lower`/`thin_emit` that makes `struct_by_value cfg=passes` return 1640
-  instead of 120) remains PENDING** — the eligibility fix contains and hides it
-  by skipping `--passes` on that path; it is NOT resolved. The real fix is the
-  IR-backend struct-by-value ABI support tracked as a separate large TODO.
+  **Passes-benchmark eligibility & ThinIR Struct-by-Value ABI (F-struct — SHIPPED).**
+  The `bench_codegen_paths --passes` run (IR backend + pass pipeline + Stage 3
+  regalloc) previously excluded three Stage A IR-backend gap paths (`slice_bounds`,
+  `string_decrypt`, `struct_by_value`), hiding the F-struct `MISMATCH (ember=1640
+  g++-O2=120)`. **F-struct is now SHIPPED** across all three native ABIs (Win64
+  x64, Linux SysV AMD64 via `src/sysv_x64_classify.cpp`, and ARM64 AAPCS64 via
+  `src/aapcs64_classify.cpp`), the full `--passes` optimization + regalloc
+  pipeline, and `.em` v5/v6 IR serialization:
+  - **ThinIR blob v4 (`IR_BLOB_VERSION = 4`)**: `ThinFunction::struct_layouts`
+    carries the transitive closure of referenced by-value `ThinStructLayout`
+    descriptors from `lower_function` through `thin_ir_ser` (backward-compatible
+    with v1/v2/v3 blobs) into `em_loader`, where `validate_thin_function`
+    validates acyclic layouts, field bounds, full struct param / `arg_frame_offs`
+    spans, and `StructLitInit` combined offsets before any executable page is
+    allocated, and `em_loader` reconstructs `StructLayoutTable` for load-time
+    re-emit (`is_ir = 1`, 0 raw fallback).
+  - **Cross-ABI emitter, regalloc & optimizer hardening**: `thin_emit.cpp`
+    resets `rax_vreg` inside `copy_bytes` and zero-pads Win64 partial tail words;
+    `thin_emit_arm64.cpp` handles AAPCS64 `CallNative` register-returned structs
+    (`<= 16B` in `x0`/`x1`, HFAs in `v0..v3`) and caller-owned stack copies for
+    `> 16B` indirect native struct args; `regalloc.cpp` marks full struct spans
+    in `arg_frame_offs` and `FieldAddr` as foreign; `ext_opt.cpp` fixes
+    `call_reads_frame_off` when `ret_type` is an opaque handle (`string`, etc.).
+  - **Eligibility lifted & verified**: `bench/bench_codegen_paths.cpp` flips
+    `struct_by_value` to `ir_safe = true` (leaving only `slice_bounds` and
+    `string_decrypt` as `ir_safe = false`); `examples/thin_ir_test.cpp` re-enables
+    `[2k]` structs and `runtime_struct_reassign_{single,loop,multi}.ember`;
+    `examples/thin_ir_struct_abi_test.cpp` (`thin_ir_struct_abi` CTest, 81
+    checks) + `ember_passes_fix_fstruct_{by_value,abi_s24,abi_s64}` pin
+    `struct_by_value == 120` (and `N=100 == 600`) plus 0B–64B int/float/mixed/
+    odd/nested structs across no-passes, full `--passes`, and strict v5 `.em`
+    roundtrip, plus fail-closed negative security checks.
 
   **Recommended architecture (staged, no flag-day rewrite):**
   - **Stage 1** — DONE (2026-07-10). A peephole + per-basic-block local register
