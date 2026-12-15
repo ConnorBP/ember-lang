@@ -176,9 +176,13 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_all_sprites();
-    if (g_mode == M_TITLE) { tune_title(); }
-    else if (g_mode == M_PLAY) {
-        if (g_solar_t > 0) { tune_solar(); } else { tune_maze(); }
+    if (g_mode == M_TITLE) {
+        music_reset_dyn();
+        tune_title();
+    } else if (g_mode == M_PLAY) {
+        tune_maze();
+        music_reset_dyn();
+        music_sync_maze();
     }
 }
 
@@ -199,6 +203,8 @@ fn tick() {
             g_mode = M_PLAY;
             g_mode_t = 0;
             tune_maze();
+            music_reset_dyn();
+            music_sync_maze();
         }
         return;
     }
@@ -206,7 +212,7 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(BTN_START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
             voice(1, 6);
             tone(740, 520, 45);
         }
@@ -219,6 +225,9 @@ fn tick() {
                 if (g_mode == M_PLAY) {
                     ghosts_update();
                 }
+            }
+            if (g_mode == M_PLAY) {
+                music_sync_maze();
             }
         }
         render_game();

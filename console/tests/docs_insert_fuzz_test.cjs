@@ -20,14 +20,15 @@ const SHIPPED_REFUSALS = {
   'last_ember.ember': { call: 2809, decl: 40648 },
   'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
-  'ridge_run.ember': { call: 7263, decl: 84086 },
+  'ridge_run.ember': { call: 8204, decl: 105843 },
   'mosskeep.ember': { call: 10799, decl: 140393, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
-  'ember_pong.ember': { call: 2062, decl: 43945 },
+  'ember_pong.ember': { call: 2108, decl: 45995 },
   'cinder_run.ember': { call: 6099, decl: 82662, callRefusal: 'put the caret inside a function to insert code' },
-  'ember_pinball.ember': { call: 4746, decl: 75312, callRefusal: 'put the caret inside a function to insert code' },
-  'blaze_maze.ember': { call: 2118, decl: 58481 },
+  'ember_pinball.ember': { call: 4771, decl: 77301, callRefusal: 'put the caret inside a function to insert code' },
+  'blaze_maze.ember': { call: 2146, decl: 59592 },
   'steamworks.ember': { call: 6064, decl: 88185 },
+  'tidewatch.ember': { call: 2792, decl: 91081 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

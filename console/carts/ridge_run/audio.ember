@@ -1,19 +1,26 @@
-// RIDGE RUN - original chiptune music, engine hum and procedural SFX.
+// RIDGE RUN - original chiptune music (multi-section dynamic drive theme),
+// reactive speed/nitro/fuel intensity layering, engine hum and procedural SFX.
 
 // Short note jingles (Hz), terminated by -1:
-// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY upgrade
-const JINGLE: i64[25] = [
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY, 25: STAGE UNLOCK
+const JINGLE: i64[32] = [
     392, 523, 659, 784, -1,
     440, 587, 880, -1,
     523, 659, 784, 1046, -1,
     587, 740, 880, 1175, 1480, -1,
-    523, 659, 784, 1175, -1
+    523, 659, 784, 1175, -1,
+    523, 659, 784, 1046, 1319, 1568, -1
 ];
 
 fn play_jingle(start: i64) {
     g_seq_i = start;
     g_seq_t = 0;
-    music_duck(280);
+}
+
+fn play_fanfare(start: i64, duck_ms: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(duck_ms);
 }
 
 fn tick_jingle() {
@@ -42,6 +49,10 @@ fn sfx_flip() {
 
 fn sfx_buy() {
     play_jingle(20);
+}
+
+fn sfx_stage_unlock() {
+    play_fanfare(25, 380);
 }
 
 fn sfx_equip() {
@@ -146,7 +157,7 @@ vary drums every 4 for 2 mode fill seed 5113
 // @tune title end
 
 // @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// Original energetic driving tune (G mixolydian, steady rally groove) with dynamic climb variation.
+// Multi-stage dynamic driving theme: main (Alpine), crater (Low-Grav), basalt (Volcanic).
 fn tune_drive() {
     music(r"""tune drive tps 6 key G mode mixolydian lead square 4
 lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
@@ -157,15 +168,110 @@ chords 0634
 vary lead every 4 for 4 mode motif seed 6203
 vary drums every 4 for 2 mode fill seed 6217
 vary bass every 8 for 4 mode drift seed 6229
+section crater tps 7 key D mode lydian lead triangle 6
+lead   4...7.9.b...9.7.|6...4.6.7...4...|7...9.b.d...b.9.|7.6.4.2.4...0...
+bass   r.......o...f...|r.......t...f...|r.......o...f...|r...f...o...r...
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2.4.6...
+chords 0134
+vary lead every 4 for 4 mode ornament seed 6311
+vary arp every 8 for 2 mode drift seed 6323
+vary drums every 4 for 2 mode fill seed 6337
+section basalt tps 5 key E mode phrygian lead saw 5
+lead   0.1.3.4.7.4.3.1.|3.4.5.7.8...7.4.|7.8.a.8.7.5.4.3.|4.3.1.0.4...0...
+bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.r.f.r.o.f.t.|r.f.o.f.t.f.r.o.
+arp    2...............|2...............|2.......3.......|2...............
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.4.5.1.2.6.|5.2.6.2.3.2.626.
+chords 0134
+vary lead every 4 for 2 mode motif seed 6421
+vary drums every 4 for 2 mode fill seed 6449
+vary bass every 8 for 4 mode drift seed 6469
     """);
 }
 // @tune drive end
 
+fn reset_dyn_music_cache() {
+    g_mus_sec = -1;
+    g_mus_arp = -1;
+    g_mus_drm = -1;
+    g_mus_tps = 0;
+    g_mus_tps_cd = 0;
+    g_mus_title_stg = -1;
+}
+
+// Shift Title theme color subtly as the player previews Alpine / Crater / Basalt.
+fn sync_title_music() {
+    let want: i64 = (g_mode == M_TITLE) ? clamp_i64(g_title_stage, 0, NUM_STAGES - 1) : STG_ALPINE;
+    if (want == g_mus_title_stg) { return; }
+    g_mus_title_stg = want;
+    if (want == STG_CRATER) {
+        music_transpose(2, 3);
+    } else if (want == STG_BASALT) {
+        music_transpose(-2, 2);
+    } else {
+        music_transpose(0, -1);
+    }
+}
+
+// Drive section, arp/drums intensity layers & smooth tempo from live vehicle state.
+fn sync_dynamic_music() {
+    if (g_mode != M_PLAY || g_paused) { return; }
+
+    let stg: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
+    if (stg != g_mus_sec) {
+        g_mus_sec = stg;
+        if (stg == STG_CRATER) {
+            music_section("crater", 0);
+        } else if (stg == STG_BASALT) {
+            music_section("basalt", 0);
+        } else {
+            music_section("main", 0);
+        }
+    }
+
+    let spd: i64 = abs_i64(g_vx);
+    let high_act: bool = g_boosting || g_turbo_t > 0 || spd >= 1100 || g_air_frames >= 22;
+    let mid_act: bool = spd >= 480 || g_air_frames >= 8;
+
+    let want_arp: i64 = high_act ? 15 : (mid_act ? 10 : 5);
+    if (want_arp != g_mus_arp) {
+        g_mus_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+
+    let want_drm: i64 = high_act ? 15 : ((spd >= 280 || g_air_frames >= 8) ? 12 : 8);
+    if (want_drm != g_mus_drm) {
+        g_mus_drm = want_drm;
+        music_lane(3, want_drm);
+    }
+
+    if (g_mus_tps_cd > 0) { g_mus_tps_cd -= 1; }
+    let base_tps: i64 = (stg == STG_CRATER) ? 7 : ((stg == STG_BASALT) ? 5 : 6);
+    let mut want_tps: i64 = 0;
+    if (g_turbo_t > 0) {
+        want_tps = max_i64(4, base_tps - 2);
+    } else if (g_boosting) {
+        want_tps = max_i64(4, base_tps - 1);
+    } else if (g_fuel == 0) {
+        want_tps = base_tps + 2;
+    } else if (g_fuel < cur_fuel_low()) {
+        want_tps = max_i64(4, base_tps - 1);
+    }
+    if (want_tps != g_mus_tps && g_mus_tps_cd == 0) {
+        g_mus_tps = want_tps;
+        g_mus_tps_cd = 10;
+        music_tempo(want_tps);
+    }
+}
+
 fn music_for_mode() {
+    reset_dyn_music_cache();
     if (g_mode == M_TITLE || g_mode == M_GARAGE) {
         tune_title();
+        sync_title_music();
     } else if (g_mode == M_PLAY) {
         tune_drive();
+        sync_dynamic_music();
     } else {
         music_stop();
     }

@@ -117,12 +117,31 @@ const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
 const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
 
 // ---- garage shop tabs & cosmetic counts ----
-const TAB_TUNE: i64 = 0;
-const TAB_PAINT: i64 = 1;
-const TAB_HATS: i64 = 2;
-const TAB_STYLE: i64 = 3;
-const TAB_GEAR: i64 = 4;
-const NUM_TABS: i64 = 5;
+const TAB_STAGE: i64 = 0;
+const TAB_TUNE: i64 = 1;
+const TAB_PAINT: i64 = 2;
+const TAB_HATS: i64 = 3;
+const TAB_STYLE: i64 = 4;
+const TAB_GEAR: i64 = 5;
+const NUM_TABS: i64 = 6;
+
+// ---- multi-stage definitions (Alpine Ridge, Low-Grav Crater, Basalt Bridge) ----
+const STG_ALPINE: i64 = 0;
+const STG_CRATER: i64 = 1;
+const STG_BASALT: i64 = 2;
+const NUM_STAGES: i64 = 3;
+
+const STAGE_PRICE: i64[3]     = [0, 600, 1800];
+const STAGE_MULT: i64[3]      = [1, 2, 3];
+const STAGE_GRAV: i64[3]      = [40, 22, 46];
+const STAGE_GRIP: i64[3]      = [100, 88, 118];
+const STAGE_TOP_ADD: i64[3]   = [0, 60, 160];
+const STAGE_DRIVE_PCT: i64[3] = [100, 96, 115];
+const STAGE_AIR_ADD: i64[3]   = [0, 2, 1];
+const STAGE_PART_GRAV: i64[3] = [28, 14, 32];
+const STAGE_C0: i64[3]        = [FROST, TIDE, BLAZE];
+const STAGE_C1: i64[3]        = [TIDE, STEEL, FLAME];
+const STAGE_C2: i64[3]        = [SLATE, NIGHT, CINDER];
 
 const NUM_PAINTS: i64 = 8;
 const NUM_HATS: i64 = 8;
@@ -168,6 +187,11 @@ const SAV_STYLE_EQ: i64 = 14;
 const SAV_KIT_OWN: i64 = 15;
 const SAV_KIT_EQ: i64 = 16;
 const SAV_RUN_GEAR: i64 = 17;
+const SAV_STAGE_OWN: i64 = 18;
+const SAV_STAGE_SEL: i64 = 19;
+const SAV_BEST_M_S0: i64 = 20;
+const SAV_BEST_M_S1: i64 = 21;
+const SAV_BEST_M_S2: i64 = 22;
 
 // ---- game modes & game-over reasons ----
 const M_TITLE: i64 = 0;
@@ -220,12 +244,20 @@ global g_kit_own: i64 = 1;
 global g_kit_eq: i64 = 0;
 global g_run_gear: i64 = 0;
 
-global g_garage_tab: i64 = 0;
+global g_garage_tab: i64 = 1;
 global g_garage_sel: i64 = 0;
 global g_garage_scroll: i64 = 0;
 global g_garage_from: i64 = 0;
 global g_garage_err: i64 = 0;
 global g_garage_flash: i64 = 0;
+
+// ---- multi-stage selection & unlock progression ----
+global g_stage: i64 = 0;
+global g_title_stage: i64 = 0;
+global g_stage_own: i64 = 1;
+global g_stage_best: i64[3] = [0, 0, 0];
+global g_title_err: i64 = 0;
+global g_title_unlock_t: i64 = 0;
 
 // ---- vehicle rigid-body state ----
 global g_cx: i64 = 0;          // chassis center of mass x (FP)
@@ -307,11 +339,17 @@ global g_pwr_seq: i64 = 0;
 global g_pk_i: i64 = 0;
 global g_pt_i: i64 = 0;
 
-// ---- audio sequencer / jingle state ----
+// ---- audio sequencer / jingle / dynamic music state ----
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
 global g_eng_cd: i64 = 0;
 global g_low_fuel_cd: i64 = 0;
+global g_mus_sec: i64 = -1;
+global g_mus_arp: i64 = -1;
+global g_mus_drm: i64 = -1;
+global g_mus_tps: i64 = 0;
+global g_mus_tps_cd: i64 = 0;
+global g_mus_title_stg: i64 = -1;
 
 // ---- entity pools ----
 global pk: Pickup[28] = [

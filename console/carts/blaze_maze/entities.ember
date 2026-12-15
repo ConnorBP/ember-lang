@@ -184,6 +184,7 @@ fn begin_stage(stage: i64) {
     g_mode = M_READY;
     g_mode_t = 0;
     music_stop();
+    music_reset_dyn();
     sfx_ready();
 }
 
@@ -289,7 +290,7 @@ fn player_update() {
         g_combo = 0;
         g_shake = 4;
         sfx_solar();
-        tune_solar();
+        music_sync_maze();
         let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
         let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
         emit_ember_burst(sx, sy, 12, true);

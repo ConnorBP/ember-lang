@@ -161,7 +161,7 @@ fn ghosts_update() {
                     gh_mode[i] = g_wave_mode;
                 }
             }
-            tune_maze();
+            music_sync_maze();
         }
     } else {
         g_wave_t -= 1;

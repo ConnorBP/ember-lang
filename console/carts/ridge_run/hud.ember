@@ -2,30 +2,75 @@
 
 fn draw_title_overlay() {
     textscale(2);
-    center_text("RIDGE RUN", 18, AMBER, CINDER);
+    center_text("RIDGE RUN", 10, AMBER, CINDER);
     textscale(1);
-    center_text("ALPINE PHYSICS HILL CLIMB", 32, MIST, VOID);
+    center_text("MULTI-STAGE HILL CLIMB", 25, MIST, VOID);
 
-    if ((g_t / 20) % 2 == 0) {
-        center_text("A / START: DRIVE", 46, FROST, VOID);
-    }
-    center_text("B / DOWN: GARAGE & SHOP", 55, GLOW, VOID);
+    // Stage Selector Card (L/R to browse Alpine / Crater / Basalt)
+    let stg: i64 = clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    let owned: bool = stage_owned(stg);
+    let cost: i64 = STAGE_PRICE[stg];
+    let mult: i64 = STAGE_MULT[stg];
 
-    // Compact bank & best summary pill
-    if (g_best_m > 0 || g_bank > 0) {
-        color(VOID);  rect(22, 65, 116, 11);
-        color(STEEL); rectb(22, 65, 116, 11);
-        color(MIST);  cursor(27, 68); text("BEST "); num(g_best_m); text("M");
-        let bw: i64 = 5 * digits(g_bank);
-        spr(S_HUD_COIN, 127 - bw, 68, 0);
-        color(AMBER); cursor(134 - bw, 68); num(g_bank);
+    color(VOID); rect(8, 34, 144, 31);
+    let mut bcol: i64 = owned ? AMBER : STEEL;
+    if (g_title_err > 0 && (g_title_err / 3) % 2 == 0) { bcol = FLAME; }
+    else if (g_title_unlock_t > 0 && (g_title_unlock_t / 4) % 2 == 0) { bcol = SPARK; }
+    color(bcol); rectb(8, 34, 144, 31);
+
+    // Row 1: < [swatch] STAGE NAME   2X >
+    let arr_c: i64 = ((g_t / 16) % 2 == 0) ? GLOW : AMBER;
+    color(arr_c); cursor(12, 37); text("<");
+    color(arr_c); cursor(144, 37); text(">");
+    color(STAGE_C0[stg]); rect(20, 37, 3, 5);
+    color(STAGE_C1[stg]); rect(23, 37, 3, 5);
+    color(STAGE_C2[stg]); rect(26, 37, 3, 5);
+    color(STEEL); rectb(19, 36, 11, 7);
+    color(owned ? FROST : MIST); cursor(33, 37); draw_stage_name(stg);
+    let mcol: i64 = (mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST);
+    color(mcol); cursor(129, 37); num(mult); text("X");
+
+    // Row 2: stage physics descriptor + best distance OR unlock cost
+    color(FOG); cursor(20, 46); draw_stage_desc(stg);
+    if (owned) {
+        let sbm: i64 = stage_best_m(stg);
+        if (sbm > 0) {
+            let bw0: i64 = 5 * digits(sbm) + 15;
+            color(MIST); cursor(142 - bw0, 46); text("B:"); num(sbm); text("M");
+        }
+    } else {
+        let cw: i64 = 5 * digits(cost);
+        spr(S_HUD_COIN, 134 - cw, 46, 0);
+        color((g_bank >= cost) ? GLOW : FLAME);
+        cursor(141 - cw, 46); num(cost);
     }
+
+    // Row 3: action prompt (Drive / Unlock / Unlocked celebration)
+    if (g_title_unlock_t > 0) {
+        center_text("STAGE UNLOCKED!", 56, ((g_t / 4) % 2 == 0) ? SPARK : GLOW, -1);
+    } else if (!owned) {
+        if (g_bank >= cost) {
+            center_text("A / START: UNLOCK NOW!", 56, ((g_t / 14) % 2 == 0) ? GLOW : AMBER, -1);
+        } else {
+            center_text("LOCKED - EARN COINS!", 56, (g_title_err > 0) ? FLAME : FOG, -1);
+        }
+    } else if ((g_t / 20) % 2 == 0) {
+        center_text("A / START: DRIVE", 56, FROST, -1);
+    }
+
+    // Compact Garage & Bank bar
+    color(VOID);  rect(8, 67, 144, 11);
+    color(STEEL); rectb(8, 67, 144, 11);
+    color(GLOW);  cursor(13, 70); text("B/DN: GARAGE");
+    let bw: i64 = 5 * digits(g_bank);
+    spr(S_HUD_COIN, 140 - bw, 70, 0);
+    color(AMBER); cursor(147 - bw, 70); num(g_bank);
 
     // Bottom control legend
     color(VOID);  rect(0, 125, 160, 19);
     color(SLATE); rect(0, 125, 160, 1);
-    center_text("R/A:GAS  L/B:BRAKE  UP:NITRO", 128, MIST, -1);
-    center_text("MID-AIR: TILT FOR FLIPS", 136, FOG, -1);
+    center_text("L/R:STAGE  R/A:GAS  UP:NITRO", 128, MIST, -1);
+    center_text("L/B:BRAKE  MID-AIR:FLIP", 136, FOG, -1);
 }
 
 fn draw_pause_overlay() {
@@ -38,33 +83,38 @@ fn draw_pause_overlay() {
 }
 
 fn draw_over_overlay() {
-    color(VOID);   rect(14, 22, 132, 98);
-    color(STEEL);  rectb(14, 22, 132, 98);
-    color(CINDER); rect(15, 23, 130, 16);
+    color(VOID);   rect(14, 16, 132, 108);
+    color(STEEL);  rectb(14, 16, 132, 108);
+    color(CINDER); rect(15, 17, 130, 16);
 
     textscale(2);
     if (g_over_why == OVER_FUEL) {
-        center_text("OUT OF FUEL", 26, AMBER, VOID);
+        center_text("OUT OF FUEL", 20, AMBER, VOID);
     } else {
-        center_text("WIPEOUT!", 26, FLAME, VOID);
+        center_text("WIPEOUT!", 20, FLAME, VOID);
     }
     textscale(1);
 
-    center_label_num("DIST  ", g_dist_m, "M", 44, FROST);
-    center_label_num("SCORE ", g_score, "", 52, GLOW);
-    center_label_num("RUN  +", g_coins, " COINS", 60, AMBER);
-    center_label_num("BANK  ", g_bank, " COINS", 68, SPARK);
-    center_label_num("BEST  ", g_best_m, "M", 77, MIST);
+    let mult: i64 = cur_stage_mult();
+    color(STAGE_C0[g_stage]); cursor(22, 36); draw_stage_name(g_stage);
+    color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST));
+    cursor(128, 36); num(mult); text("X");
+
+    center_label_num("DIST  ", g_dist_m, "M", 46, FROST);
+    center_label_num("SCORE ", g_score, "", 54, GLOW);
+    center_label_num("RUN  +", g_coins, " COINS", 62, AMBER);
+    center_label_num("BANK  ", g_bank, " COINS", 70, SPARK);
+    center_label_num("STAGE BEST ", stage_best_m(g_stage), "M", 79, MIST);
 
     if (g_new_best && (g_t / 10) % 2 == 0) {
-        center_text("NEW BEST!", 86, GLOW, -1);
+        center_text("NEW BEST!", 89, GLOW, -1);
     }
 
     if (g_t > 20) {
         if ((g_t / 18) % 2 == 0) {
-            center_text("A / START: RIDE AGAIN", 98, FROST, -1);
+            center_text("A / START: RIDE AGAIN", 101, FROST, -1);
         }
-        center_text("B / DOWN: GARAGE & SHOP", 108, AMBER, -1);
+        center_text("B / DOWN: GARAGE & SHOP", 111, AMBER, -1);
     }
 }
 
@@ -148,8 +198,16 @@ fn draw_hud() {
     let sw: i64 = 5 * digits(g_score);
     color(GLOW); cursor(156 - sw, 4); num(g_score);
 
-    // Compact active power-up status pills below HUD bar
+    // Compact stage multiplier & active power-up status pills below HUD bar
     let mut px: i64 = 3;
+    let mult: i64 = cur_stage_mult();
+    if (mult > 1) {
+        let mc: i64 = (mult == 3) ? AMBER : TIDE;
+        color(VOID); rect(px, 16, 15, 9);
+        color(mc);   rectb(px, 16, 15, 9);
+        color(GLOW); cursor(px + 3, 18); num(mult); text("X");
+        px += 17;
+    }
     if (g_mag_t > 0) {
         color(VOID); rect(px, 16, 31, 9);
         color(TIDE); rectb(px, 16, 31, 9);

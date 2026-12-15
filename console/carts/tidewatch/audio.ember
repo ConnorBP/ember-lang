@@ -1,0 +1,302 @@
+// ============================================================================
+// audio.ember - Maritime SFX, @tune harbour, 4-section @tune dive & sync
+// ============================================================================
+
+global g_sfx_seq: i64 = -1;
+global g_sfx_t: i64 = 0;
+global g_cd_creak: i64 = 0;
+global g_cd_o2: i64 = 0;
+
+// Cached music state so music_* natives fire ONLY on actual transitions.
+global g_mus_track: i64 = 0;
+global g_mus_sec: i64 = -1;
+global g_mus_l2: i64 = -1;
+global g_mus_l3: i64 = -1;
+global g_mus_tempo: i64 = -1;
+global g_mus_trans: i64 = 99;
+
+// Melodic jingle sequences (Hz), -1 terminates:
+//   0: relic fanfare      6: gate open      11: upgrade chime
+//  17: dive bell extract 23: leviathan victory
+const TW_SEQ: i64[32] = [
+    523, 659, 784, 1046, 1318, -1,
+    392, 494, 587, 784, -1,
+    440, 554, 659, 880, 1108, -1,
+    330, 440, 523, 659, 784, -1,
+    523, 659, 784, 1046, 1175, 1318, 1568, -1, 0
+];
+
+fn sfx_play_seq(start: i64) {
+    g_sfx_seq = start;
+    g_sfx_t = 0;
+    music_duck(300);
+}
+
+fn sfx_tick() {
+    if (g_cd_creak > 0) { g_cd_creak -= 1; }
+    if (g_cd_o2 > 0) { g_cd_o2 -= 1; }
+    if (g_sfx_seq < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = TW_SEQ[g_sfx_seq];
+    if (hz < 0) { g_sfx_seq = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 75);
+    g_sfx_seq += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_cursor() {
+    voice(1, 5);
+    tone(520, 640, 22);
+}
+
+fn sfx_confirm() {
+    voice(1, 7);
+    tone(440, 660, 55);
+}
+
+fn sfx_sonar() {
+    voice(1, 9);
+    tone(1180, 740, 130);
+}
+
+fn sfx_grapple() {
+    voice(2, 7);
+    tone(360, 190, 48);
+}
+
+fn sfx_reel() {
+    voice(1, 6);
+    tone(480, 720, 42);
+}
+
+fn sfx_pearl() {
+    voice(1, 8);
+    tone(784, 1175, 65);
+}
+
+fn sfx_crystal() {
+    voice(4, 8);
+    tone(1400, 420, 90);
+}
+
+fn sfx_pylon(n: i64) {
+    let hz: i64 = 440 + n * 130;
+    voice(1, 9);
+    tone(hz, hz + 120, 120);
+    music_duck(300);
+}
+
+fn sfx_gate() {
+    sfx_play_seq(6);
+}
+
+fn sfx_relic() {
+    sfx_play_seq(0);
+}
+
+fn sfx_upgrade() {
+    sfx_play_seq(11);
+}
+
+fn sfx_bell() {
+    sfx_play_seq(17);
+}
+
+fn sfx_victory() {
+    sfx_play_seq(23);
+}
+
+fn sfx_o2() {
+    if (g_cd_o2 > 0) { return; }
+    g_cd_o2 = 16;
+    voice(1, 5);
+    tone(560, 860, 45);
+}
+
+fn sfx_creak() {
+    if (g_cd_creak > 0) { return; }
+    g_cd_creak = 48;
+    voice(2, 7);
+    tone(135, 82, 110);
+}
+
+fn sfx_hurt() {
+    voice(4, 10);
+    tone(240, 70, 150);
+    music_duck(300);
+}
+
+fn sfx_boss_hit() {
+    voice(4, 11);
+    tone(320, 95, 160);
+    music_duck(300);
+}
+
+fn sfx_boss_die() {
+    voice(4, 12);
+    tone(480, 58, 360);
+    music_duck(300);
+}
+
+fn sfx_surface_fail() {
+    music_stop();
+    g_mus_track = 0;
+    g_mus_sec = -1;
+    voice(2, 8);
+    tone(260, 95, 320);
+}
+
+// @tune harbour begin  gen=1 mood=wistful seed=41 rolls=0.0.0.0.0
+// Cool maritime lighthouse bell theme (F lydian, triangle 6, gentle variation).
+fn tune_harbour() {
+    music(r"""tune harbour tps 9 key F mode lydian lead triangle 6
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.2...----|4...6.7.9...7.6.|5...7.6.4...----|6...4.3.2...0.2.|4...2.0.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...t...----|r.......o...f.--|r.......f...t.--|r.....t.f...o.--|r...f...r...----
+arp    --------3...----|3...----3...----|----4...----3...|--------3...----|4...----3...----|----3...----2...|3...----3...----|4...------------
+drums  1.......4.......|1.......4.....4.|1...4...1...4...|1.......4...2...|1...4...1...4...|1.......4.....4.|1...4...1...4...|1.......4.......
+chords 04250620
+vary lead every 4 for 2 mode ornament seed 6101
+vary arp every 4 for 2 mode drift seed 6113
+    """);
+}
+// @tune harbour end
+
+// @tune dive begin  gen=1 mood=wistful seed=42 rolls=0.0.0.0.0
+// 4-section abyssal exploration score: main (Kelp Shelf), depths, abyss, danger.
+fn tune_dive() {
+    music(r"""tune dive tps 8 key C mode dorian lead triangle 6
+lead   0...2.4.6.--4.2.|3...4.6.4.--2.0.|2...4.7.6.--4.2.|4.....6.4...----|7...6.4.6.--7.9.|5...7.6.4.--3.4.|6...4.3.2.--0.2.|4.3.2.0.2...----
+bass   r...--r.f...o.--|r...--r.f...t.--|r...--r.f...o.--|r...f...t...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...t.--|r...f...r...----
+arp    --------3...----|--------3...----|3...----3...----|----4.......----|3...----3...----|3...----2...----|3...----3...----|----3...--------
+drums  5...4...1...4.2.|5...4...1.1.4.2.|5...4...1...4.2.|5...4...1.4.2.4.|5.4.4...1...4.2.|5.4.4...1.1.4.2.|5.4.4...1...4.2.|5.4.2.4.1.2.4...
+chords 06240364
+vary lead every 8 for 4 mode motif seed 7103
+vary bass every 8 for 4 mode drift seed 7117
+vary arp every 8 for 4 mode ornament seed 7129
+section depths tps 9 key C mode minor lead pulse 6
+lead   4...3.2.0.--2.3.|5...4.2.1.--0.--|7...5.4.2.--4.5.|6...4.3.2...----
+bass   r...r...f...o.--|r...r...t...f.--|r...f...o...t.--|r...o...f...r.--
+arp    3.......3.......|3.......2.......|4.......3.......|3.......2.......
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0534
+vary lead every 4 for 2 mode motif seed 7207
+vary drums every 4 for 1 mode fill seed 7219
+section abyss tps 11 key C mode phrygian lead triangle 5
+lead   0.....1.3...----|4.....3.1...0.--|7.....6.4...3.--|1.....3.0...----
+bass   r.......f.......|r.......t.......|r.......o.......|r.......f.......
+arp    --------2.......|--------3.......|--------2.......|--------2.......
+drums  1.......4.......|1.......4.....4.|1.......4.......|1.......4...2...
+chords 0156
+vary lead every 4 for 2 mode ornament seed 7309
+vary arp every 4 for 2 mode drift seed 7321
+section danger tps 6 key C mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|3.4.7.8.7.4.3.1.|7.8.a.c.a.8.7.4.|6.4.3.1.4...3.1.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0165
+vary lead every 4 for 2 mode scramble seed 7411
+vary drums every 4 for 2 mode fill seed 7423
+    """);
+}
+// @tune dive end
+
+fn music_reset_cache() {
+    g_mus_sec = -1;
+    g_mus_l2 = -1;
+    g_mus_l3 = -1;
+    g_mus_tempo = -1;
+    g_mus_trans = 99;
+}
+
+fn music_enter_harbour() {
+    if (g_mus_track != 1) {
+        g_mus_track = 1;
+        music_reset_cache();
+        tune_harbour();
+    }
+}
+
+fn music_enter_dive() {
+    if (g_mus_track != 2) {
+        g_mus_track = 2;
+        music_reset_cache();
+        tune_dive();
+    }
+}
+
+fn sync_dive_music() {
+    if (g_mus_track != 2) { return; }
+
+    let low_o2: bool = p_o2 * 4 < p_max_o2;
+    let boss_active: bool = g_zone == 3 && g_boss_state == 1;
+    let boss_p3: bool = boss_active && g_boss_hp <= 1;
+
+    // 0:main, 1:depths, 2:abyss, 3:danger
+    let mut want_sec: i64 = 0;
+    let mut immediate: i64 = 1;
+    if (boss_active || low_o2) {
+        want_sec = 3;
+        immediate = 0;
+    } else if (g_zone == 3) {
+        want_sec = 2;
+    } else if (g_zone >= 1) {
+        want_sec = 1;
+    }
+
+    if (want_sec != g_mus_sec) {
+        g_mus_sec = want_sec;
+        if (want_sec == 0) {
+            music_section("main", 1);
+        } else if (want_sec == 1) {
+            music_section("depths", 1);
+        } else if (want_sec == 2) {
+            music_section("abyss", 1);
+        } else {
+            if (immediate == 0) {
+                music_section("danger", 0);
+            } else {
+                music_section("danger", 1);
+            }
+        }
+    }
+
+    // Lane 2 (arp) scales with swim speed / currents
+    let spd: i64 = iabs(p_vx) + iabs(p_vy);
+    let mut want_l2: i64 = 7;
+    if (p_in_curr != 0 || spd > 22) { want_l2 = 13; }
+    else if (spd > 8) { want_l2 = 10; }
+    if (want_l2 != g_mus_l2) {
+        g_mus_l2 = want_l2;
+        music_lane(2, want_l2);
+    }
+
+    // Lane 3 (drums) scales with threat / boss proximity
+    let mut want_l3: i64 = 8;
+    if (boss_active || low_o2) { want_l3 = 15; }
+    else if (g_zone == 2) { want_l3 = 12; }
+    else if (g_zone == 1) { want_l3 = 10; }
+    if (want_l3 != g_mus_l3) {
+        g_mus_l3 = want_l3;
+        music_lane(3, want_l3);
+    }
+
+    // Tempo surges under <25% O2 or Leviathan Phase 3
+    let mut want_tempo: i64 = 0;
+    if (boss_p3) { want_tempo = 5; }
+    else if (low_o2) { want_tempo = 6; }
+    if (want_tempo != g_mus_tempo) {
+        g_mus_tempo = want_tempo;
+        music_tempo(want_tempo);
+    }
+
+    // Depth-band transposition: 0 -> -2 -> +2
+    let mut want_trans: i64 = 0;
+    if (g_zone == 1 || g_zone == 2) { want_trans = -2; }
+    else if (g_zone == 3) { want_trans = 2; }
+    if (want_trans != g_mus_trans) {
+        g_mus_trans = want_trans;
+        music_transpose(want_trans, -1);
+    }
+}

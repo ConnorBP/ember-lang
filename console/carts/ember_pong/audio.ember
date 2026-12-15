@@ -83,8 +83,15 @@ fn sfx_goal(p1_scored: bool) {
     }
 }
 
+fn music_reset_dyn() {
+    g_mu_sec = -1;
+    g_mu_tps = -1;
+    g_mu_arp = -1;
+}
+
 fn sfx_match_end(p1_won: bool) {
     music_stop();
+    music_reset_dyn();
     if (p1_won) {
         play_jingle(14, 0);
     } else {
@@ -109,7 +116,7 @@ vary drums every 4 for 1 mode fill seed 5129
 // @tune title end
 
 // @tune duel begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// High-tempo volcanic arcade rally theme for EMBER PONG (A minor, 150 bpm, square lead) with procedural vary.
+// High-tempo volcanic arcade rally theme for EMBER PONG (A minor, 150 bpm, square lead) with clutch section.
 fn tune_duel() {
     music(r"""tune duel tps 6 key A mode minor lead square 5
 lead   0.2.4...7.6.4.2.|3.4.6...4.3.2.--|4.6.7...9.7.6.4.|6.4.3.2.4...----|7.9.a...9.7.6.4.|5.7.9...7.5.4.--|6.7.9.7.6.4.3.2.|4.3.2.1.0...----
@@ -121,12 +128,61 @@ vary lead every 4 for 2 mode motif seed 6203
 vary bass every 4 for 2 mode drift seed 6217
 vary drums every 4 for 1 mode fill seed 6231
 vary arp every 8 for 2 mode ornament seed 6247
+section clutch tps 5 key D mode phrygian lead saw 6
+lead   0.1.3.4.7.6.4.3.|4.6.7.9.7.6.4.--|7.9.a.c.a.9.7.6.|7.6.4.3.4...----|a.c.d.c.a.9.7.6.|7.9.a.9.7.6.4.--|4.6.7.9.a.9.7.4.|3.1.0.1.0...----
+bass   r.o.r.o.f.o.r.o.|r.o.t.o.f.o.r.o.|r.o.r.o.f.o.t.o.|r.f.o.f.r.o.r.--|r.o.r.o.f.o.r.o.|r.o.f.o.t.o.r.o.|r.o.r.o.f.o.r.o.|r.o.f.o.r.o.r.--
+arp    2.......3.......|2.......4.......|2.......3.......|4.......2.......|2.......3.......|2.......4.......|2.......3.......|4.......--------
+drums  5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.6.2.6.5.2.6262|5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.2.6.2.5.2.6262
+chords 01450164
+vary lead every 4 for 2 mode scramble seed 6301
+vary drums every 4 for 1 mode fill seed 6317
     """);
 }
 // @tune duel end
 
+fn music_sync_duel() {
+    if (g_mode != M_PLAY) { return; }
+    let match_pt: bool = (g_score0 >= WIN_SCORE - 1) || (g_score1 >= WIN_SCORE - 1);
+    let want_sec: i64 = match_pt ? 1 : 0;
+    if (want_sec != g_mu_sec) {
+        if (want_sec == 1) {
+            music_section("clutch", 1);
+        } else {
+            music_section("main", 0);
+        }
+        g_mu_sec = want_sec;
+    }
+    let eff_rally: i64 = (g_state == ST_RALLY) ? g_rally : 0;
+    let mut want_tps: i64 = 0;
+    if (want_sec == 1) {
+        want_tps = (eff_rally >= 6) ? 4 : 0;
+    } else {
+        if (eff_rally >= 10) { want_tps = 4; }
+        else if (eff_rally >= 5) { want_tps = 5; }
+        else { want_tps = 0; }
+    }
+    if (want_tps != g_mu_tps) {
+        g_mu_tps = want_tps;
+        music_tempo(want_tps);
+    }
+    let mut want_arp: i64 = 8;
+    if (eff_rally >= 10) { want_arp = 15; }
+    else if (eff_rally >= 6) { want_arp = 13; }
+    else if (eff_rally >= 3) { want_arp = 11; }
+    if (want_arp != g_mu_arp) {
+        g_mu_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+}
+
 fn music_for_mode() {
-    if (g_mode == M_TITLE) { tune_title(); }
-    else if (g_mode == M_PLAY) { tune_duel(); }
-    else { music_stop(); }
+    music_reset_dyn();
+    if (g_mode == M_TITLE) {
+        tune_title();
+    } else if (g_mode == M_PLAY) {
+        tune_duel();
+        music_sync_duel();
+    } else {
+        music_stop();
+    }
 }

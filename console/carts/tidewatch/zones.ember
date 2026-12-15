@@ -1,0 +1,405 @@
+// ============================================================================
+// zones.ember - Four 32x24 @map sectors, AABB tilemap collision & spawners
+// ============================================================================
+
+fn zone_char_to_tile(ch: i64) -> i64 {
+    if (ch == 46) { return T_WATER; }     // '.'
+    if (ch == 35) { return T_ROCK; }      // '#'
+    if (ch == 75) { return T_KELP; }      // 'K'
+    if (ch == 66) { return T_MASONRY; }   // 'B'
+    if (ch == 67) { return T_CRYSTAL; }   // 'C'
+    if (ch == 71) { return T_GATE; }      // 'G'
+    if (ch == 83) { return T_CRACKED; }   // 'S'
+    if (ch == 62) { return T_CURR_R; }    // '>'
+    if (ch == 60) { return T_CURR_L; }    // '<'
+    if (ch == 94) { return T_CURR_U; }    // '^'
+    if (ch == 118) { return T_CURR_D; }   // 'v'
+    if (ch == 79) { return T_O2_DOME; }   // 'O'
+    if (ch == 80) { return T_PYLON; }     // 'P'
+    if (ch == 68) { return T_BELL; }      // 'D'
+    if (ch == 85) { return T_PORTAL_UP; } // 'U'
+    if (ch == 69) { return T_PORTAL_DN; } // 'E'
+    return T_WATER;
+}
+
+fn zone_decode_raw(raw: u8[]) {
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let ex: u8[] = g_explored[..];
+    let px: i64[] = g_pylon_tx[..];
+    let py: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    g_pylon_n = 0;
+    g_pylon_lit = 0;
+    let gate_open: bool = ((g_gate_mask >> g_zone) & 1) != 0;
+    let secret_open: bool = ((g_gate_mask >> (4 + g_zone)) & 1) != 0;
+    let crys_open: bool = ((g_gate_mask >> (8 + g_zone)) & 1) != 0;
+
+    let mut idx: i64 = 0;
+    for (ch in raw) {
+        let c: i64 = ch as i64;
+        if (c == 10 || c == 13 || c == 32 || c == 9) { continue; }
+        if (idx >= MAP_N) { break; }
+        let mut t: i64 = zone_char_to_tile(c);
+        if (t == T_GATE && gate_open) { t = T_WATER; }
+        if (t == T_CRACKED && secret_open) { t = T_WATER; }
+        if (t == T_CRYSTAL && crys_open) { t = T_WATER; }
+        if (t == T_PYLON && g_pylon_n < MAX_PYLONS) {
+            px[g_pylon_n] = idx % MAP_W;
+            py[g_pylon_n] = idx / MAP_W;
+            pon[g_pylon_n] = gate_open ? 1 : 0;
+            if (gate_open) { g_pylon_lit += 1; }
+            g_pylon_n += 1;
+        }
+        m[idx] = t as u8;
+        pt[idx] = 0;
+        ex[idx] = 0;
+        idx += 1;
+    }
+    while (idx < MAP_N) {
+        m[idx] = T_ROCK as u8;
+        pt[idx] = 0;
+        ex[idx] = 0;
+        idx += 1;
+    }
+}
+
+// @map kelp_shelf 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_kelp_shelf() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D....K...K..........K.......#
+#.......K...K...####...K..K....#
+#...K...........#..#......K....#
+#...K..>>>>.....#..#...........#
+#...............S..#....BBBB...#
+#......####.....####....B..B...#
+#..K...#..#.............B..B...#
+#..K...#..#...K....K....B..C...#
+#......#..#...K....K....BBBB...#
+####...#..#....................#
+#..#........O...........K......#
+#..#...K........####....K..#...#
+#..#...K........#..#.......#...#
+#..#.......<<...#..#.......#...#
+#..####.........#..#....####...#
+#...............#..#...........#
+#....BBBBBBB....#..#....K..K...#
+#....B.....B....####....K..K...#
+#....B..O..B...................#
+#....B.....B........####.......#
+#....BBB.BBB........#..#....K..#
+#...................#..#....E..#
+############################EE##
+""";
+    zone_decode_raw(raw);
+}
+// @map kelp_shelf end
+
+// @map sunken_locks 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_sunken_locks() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D......B........B...........#
+#.........B..>>>>..B.....P.....#
+#..BBBB...B........B...........#
+#..B..B...BBBB..BBBB....BBBB...#
+#..B..S.................B..B...#
+#..BBBB.......O.........B..B...#
+#.......................B..B...#
+#......BBBBBB....BBBB...BBBB...#
+#..P...B....B....B.............#
+#......B....B....B...vvv.......#
+#......B..O.B....B.............#
+#......BB..BB....BBBBBBBBB.....#
+#..............................#
+#....<<<<...........>>>>.......#
+#..............................#
+#...BBBB....BBBB....BBBBGGGB...#
+#...B.......B..B....B......B...#
+#...B..C....B..B....B..O...B...#
+#...B.......B..B....B......B...#
+#...BBBB....B..B....B......B...#
+#...........B..B....B..E...B...#
+#.....P.....B..B....B..E...B...#
+#######################EE#######
+""";
+    zone_decode_raw(raw);
+}
+// @map sunken_locks end
+
+// @map thermal_rift 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_thermal_rift() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D..........#................#
+#.............#....^...........#
+#....####..C..#....^....###....#
+#....#........#....^....#.#....#
+#....#...P....#.........#.S....#
+#....#........####..#####.#....#
+#....####..O..............#....#
+#.........................#....#
+#..^^^..........####......#....#
+#..^^^....####..#..#...........#
+#.........#..#..#..#....O......#
+####..C...#..#..#..#...........#
+#.........#..#..####....####...#
+#.........#..#..........#..#...#
+#....O....#..#....vvv...#..#...#
+#.........####....vvv...#..#...#
+#.......................#..#...#
+#...####....BBBBGGGB....####...#
+#...#..#....B......B...........#
+#...#..#....B..O...B.....P.....#
+#...#..#....B......B...........#
+#...........B..E...B...........#
+###############EE###############
+""";
+    zone_decode_raw(raw);
+}
+// @map thermal_rift end
+
+// @map hadal_vault 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_hadal_vault() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D........BBBBBBBB...........#
+#...........B......B...........#
+#....O......B..O...B......O....#
+#...........BB....BB...........#
+#..####..................####..#
+#..#..S..................C..#..#
+#..#..#..................#..#..#
+#..####..................####..#
+#..............................#
+#...P......................P...#
+#..............................#
+#..............................#
+#..............................#
+#...........B....B.............#
+#..............................#
+#..####..................####..#
+#..#..#.......O..........#..#..#
+#..####..................####..#
+#...........BBBGGGBB...........#
+#...........B......B...........#
+#...........B......B...........#
+#...........B......B...........#
+################################
+""";
+    zone_decode_raw(raw);
+}
+// @map hadal_vault end
+
+// ---- Tile Queries & Collision ----
+fn tile_is_solid(t: i64) -> bool {
+    return t == T_ROCK || t == T_MASONRY || t == T_CRYSTAL || t == T_GATE || t == T_CRACKED || t == T_PYLON;
+}
+
+fn map_get(tx: i64, ty: i64) -> i64 {
+    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) { return T_ROCK; }
+    return g_map[ty * MAP_W + tx] as i64;
+}
+
+fn map_set(tx: i64, ty: i64, v: i64) {
+    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) { return; }
+    g_map[ty * MAP_W + tx] = v as u8;
+}
+
+fn box_hits_solid(px: i64, py: i64, w: i64, h: i64) -> bool {
+    let m: u8[] = g_map[..];
+    let x0: i64 = px / TILE_SZ;
+    let y0: i64 = py / TILE_SZ;
+    let x1: i64 = (px + w - 1) / TILE_SZ;
+    let y1: i64 = (py + h - 1) / TILE_SZ;
+    for (let mut ty: i64 = y0; ty <= y1; ty += 1) {
+        if (ty < 0 || ty >= MAP_H) { return true; }
+        let row: i64 = ty * MAP_W;
+        for (let mut tx: i64 = x0; tx <= x1; tx += 1) {
+            if (tx < 0 || tx >= MAP_W) { return true; }
+            if (tile_is_solid(m[row + tx] as i64)) { return true; }
+        }
+    }
+    return false;
+}
+
+fn mark_explored_near(cx: i64, cy: i64, rad: i64) {
+    let ex: u8[] = g_explored[..];
+    let tx0: i64 = iclamp((cx - rad) / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((cx + rad) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp((cy - rad) / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((cy + rad) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            ex[row + tx] = 1;
+        }
+    }
+}
+
+fn camera_update(snap: bool) {
+    let tx: i64 = iclamp((p_x / FP) + 5 - SCR_W / 2, 0, WORLD_W - SCR_W);
+    let ty: i64 = iclamp((p_y / FP) + 4 - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+    if (snap) {
+        g_cam_x = tx;
+        g_cam_y = ty;
+    } else {
+        g_cam_x += (tx - g_cam_x) / 4;
+        g_cam_y += (ty - g_cam_y) / 4;
+        g_cam_x = iclamp(g_cam_x, 0, WORLD_W - SCR_W);
+        g_cam_y = iclamp(g_cam_y, 0, WORLD_H - VIEW_H);
+    }
+}
+
+// ---- Spawner Helpers ----
+fn add_creature(kind: i64, tx: i64, ty: i64, vx: i64, vy: i64) {
+    if (g_cr_n >= MAX_CREATURES) { return; }
+    let i: i64 = g_cr_n;
+    g_cr_n += 1;
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let chx: i64[] = cr_hx[..];
+    let chy: i64[] = cr_hy[..];
+    let cvx: i64[] = cr_vx[..];
+    let cvy: i64[] = cr_vy[..];
+    let chp: i64[] = cr_hp[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+    ck[i] = kind;
+    cx[i] = (tx * TILE_SZ + 2) * FP;
+    cy[i] = (ty * TILE_SZ + 2) * FP;
+    chx[i] = cx[i];
+    chy[i] = cy[i];
+    cvx[i] = vx;
+    cvy[i] = vy;
+    chp[i] = (kind == CR_NAUTILUS) ? 2 : 1;
+    cst[i] = 0;
+    cgl[i] = 0;
+    cph[i] = i * 29;
+}
+
+fn add_pickup(kind: i64, tx: i64, ty: i64, id: i64) {
+    if (g_pk_n >= MAX_PICKUPS) { return; }
+    if (kind == PK_RELIC && ((g_relic_mask >> id) & 1) != 0) { return; }
+    let i: i64 = g_pk_n;
+    g_pk_n += 1;
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pid: i64[] = pk_id[..];
+    let pgl: i64[] = pk_glow[..];
+    pk[i] = kind;
+    px[i] = tx * TILE_SZ + 2;
+    py[i] = ty * TILE_SZ + 2;
+    pid[i] = id;
+    pgl[i] = 0;
+}
+
+fn zone_spawn_entities(z: i64) {
+    g_cr_n = 0;
+    g_pk_n = 0;
+    g_boss_state = 0;
+
+    if (z == 0) {
+        // Zone 0: Kelp Shelf - 4 Razor-Eels, 8 Pearls, Relics 0..3
+        add_creature(CR_EEL, 12, 4, 14, 0);
+        add_creature(CR_EEL, 22, 12, -14, 0);
+        add_creature(CR_EEL, 8, 16, 15, 0);
+        add_creature(CR_EEL, 26, 18, -14, 0);
+        add_pickup(PK_PEARL, 9, 2, 10);
+        add_pickup(PK_PEARL, 20, 4, 10);
+        add_pickup(PK_PEARL, 5, 11, 10);
+        add_pickup(PK_PEARL, 15, 13, 10);
+        add_pickup(PK_PEARL, 28, 11, 10);
+        add_pickup(PK_PEARL, 12, 20, 10);
+        add_pickup(PK_PEARL, 25, 20, 10);
+        add_pickup(PK_RELIC, 17, 4, 0);
+        add_pickup(PK_RELIC, 25, 7, 1);
+        add_pickup(PK_RELIC, 7, 19, 2);
+        add_pickup(PK_RELIC, 2, 12, 3);
+    } else if (z == 1) {
+        // Zone 1: Sunken Locks - 2 Eels, 3 Anglers, Pearls, Relics 4..7
+        add_creature(CR_EEL, 15, 7, 15, 0);
+        add_creature(CR_ANGLER, 25, 7, -8, 0);
+        add_creature(CR_ANGLER, 11, 14, 8, 0);
+        add_creature(CR_EEL, 18, 15, -16, 0);
+        add_creature(CR_ANGLER, 5, 21, 9, 0);
+        add_pickup(PK_PEARL, 14, 2, 15);
+        add_pickup(PK_PEARL, 28, 4, 15);
+        add_pickup(PK_PEARL, 19, 10, 15);
+        add_pickup(PK_PEARL, 8, 14, 15);
+        add_pickup(PK_PEARL, 26, 14, 15);
+        add_pickup(PK_PEARL, 15, 21, 15);
+        add_pickup(PK_RELIC, 4, 5, 4);
+        add_pickup(PK_RELIC, 9, 10, 5);
+        add_pickup(PK_RELIC, 5, 19, 6);
+        add_pickup(PK_RELIC, 24, 19, 7);
+    } else if (z == 2) {
+        // Zone 2: Thermal Rift - 3 Jellies, 2 Nautilus, 1 Angler, Relics 8..11
+        add_creature(CR_JELLY, 17, 4, 0, 8);
+        add_creature(CR_NAUTILUS, 11, 9, 12, 0);
+        add_creature(CR_JELLY, 22, 13, 0, 9);
+        add_creature(CR_NAUTILUS, 7, 15, 13, 0);
+        add_creature(CR_ANGLER, 27, 17, -10, 0);
+        add_creature(CR_JELLY, 16, 16, 0, 8);
+        add_pickup(PK_PEARL, 10, 2, 20);
+        add_pickup(PK_PEARL, 21, 3, 20);
+        add_pickup(PK_PEARL, 18, 8, 20);
+        add_pickup(PK_PEARL, 28, 11, 20);
+        add_pickup(PK_PEARL, 6, 17, 20);
+        add_pickup(PK_PEARL, 25, 22, 20);
+        add_pickup(PK_RELIC, 25, 4, 8);
+        add_pickup(PK_RELIC, 7, 5, 9);
+        add_pickup(PK_RELIC, 2, 14, 10);
+        add_pickup(PK_RELIC, 15, 20, 11);
+    } else {
+        // Zone 3: Hadal Vault - Pelagic Warden Leviathan + Relics 12..15
+        add_creature(CR_JELLY, 8, 12, 0, 8);
+        add_creature(CR_JELLY, 23, 12, 0, 8);
+        add_pickup(PK_PEARL, 9, 3, 25);
+        add_pickup(PK_PEARL, 22, 3, 25);
+        add_pickup(PK_PEARL, 9, 18, 25);
+        add_pickup(PK_PEARL, 22, 18, 25);
+        add_pickup(PK_RELIC, 4, 7, 12);
+        add_pickup(PK_RELIC, 27, 7, 13);
+        add_pickup(PK_RELIC, 15, 2, 14);
+        add_pickup(PK_RELIC, 15, 21, 15);
+        if (((g_zone_unlock >> 4) & 1) == 0) {
+            boss_init();
+        }
+    }
+}
+
+fn zone_enter(z: i64, from_below: bool) {
+    g_zone = iclamp(z, 0, 3);
+    g_zone_unlock = g_zone_unlock | (1 << g_zone);
+    if (g_zone == 0) { load_map_kelp_shelf(); }
+    else if (g_zone == 1) { load_map_sunken_locks(); }
+    else if (g_zone == 2) { load_map_thermal_rift(); }
+    else { load_map_hadal_vault(); }
+
+    zone_spawn_entities(g_zone);
+
+    if (from_below) {
+        if (g_zone == 0) { p_x = 27 * TILE_SZ * FP; p_y = 21 * TILE_SZ * FP; }
+        else if (g_zone == 1) { p_x = 23 * TILE_SZ * FP; p_y = 20 * TILE_SZ * FP; }
+        else { p_x = 15 * TILE_SZ * FP; p_y = 20 * TILE_SZ * FP; }
+    } else {
+        p_x = 4 * TILE_SZ * FP;
+        p_y = 2 * TILE_SZ * FP;
+    }
+    p_vx = 0;
+    p_vy = 0;
+    p_portal_cd = 28;
+    p_bell_hold = 0;
+    g_grap_st = 0;
+    g_grap_pick = -1;
+    g_sonar_on = false;
+    g_relic_dir_t = 0;
+    g_zone_fade = 14;
+    mark_explored_near(p_x / FP, p_y / FP, 36);
+    camera_update(true);
+}

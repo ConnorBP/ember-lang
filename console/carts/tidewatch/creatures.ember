@@ -1,0 +1,293 @@
+// ============================================================================
+// creatures.ember - 4 Fauna AIs, Pickups, Particles & Pelagic Warden Leviathan
+// ============================================================================
+
+fn boss_init() {
+    g_boss_state = 1;
+    g_boss_hp = 3;
+    g_boss_t = 0;
+    g_boss_glow = 0;
+    g_boss_weak_t = 0;
+    g_boss_hurt_t = 0;
+    g_boss_vx = 14;
+    g_boss_vy = 6;
+    let bx: i64[] = g_boss_x[..];
+    let by: i64[] = g_boss_y[..];
+    for (let mut i: i64 = 0; i < BOSS_SEGS; i += 1) {
+        bx[i] = (160 - i * 10) * FP;
+        by[i] = 122 * FP;
+    }
+    let ol: i64[] = g_orb_life[..];
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        ol[i] = 0;
+    }
+}
+
+fn boss_weak_seg() -> i64 {
+    if (g_boss_hp >= 3) { return 2; }
+    if (g_boss_hp == 2) { return 4; }
+    return 0;
+}
+
+fn boss_take_hit() {
+    if (g_boss_hurt_t > 0 || g_boss_state != 1) { return; }
+    g_boss_hp -= 1;
+    g_boss_hurt_t = 40;
+    g_boss_weak_t = 0;
+    g_boss_glow = 150;
+    g_shake = 10;
+    let wn: i64 = boss_weak_seg();
+    let ex: i64 = g_boss_x[wn] / FP + 6;
+    let ey: i64 = g_boss_y[wn] / FP + 6;
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        spawn_part(ex, ey, rnd(28) - 14, rnd(28) - 14, AMBER, 26);
+    }
+    if (g_boss_hp <= 0) {
+        g_boss_state = 2;
+        g_zone_unlock = g_zone_unlock | 16;
+        g_dive_pearls += 250;
+        g_dive_score += 1500;
+        commit_score_live();
+        unlock_zone_gates();
+        sfx_boss_die();
+        sfx_victory();
+        set_toast(6, 150);
+    } else {
+        sfx_boss_hit();
+        set_toast(7, 90);
+    }
+}
+
+fn boss_spawn_orb(sx: i64, sy: i64, vx: i64, vy: i64) {
+    let ox: i64[] = g_orb_x[..];
+    let oy: i64[] = g_orb_y[..];
+    let ovx: i64[] = g_orb_vx[..];
+    let ovy: i64[] = g_orb_vy[..];
+    let ol: i64[] = g_orb_life[..];
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        if (ol[i] <= 0) {
+            ox[i] = sx;
+            oy[i] = sy;
+            ovx[i] = vx;
+            ovy[i] = vy;
+            ol[i] = 135;
+            return;
+        }
+    }
+}
+
+fn boss_update() {
+    if (g_boss_state != 1) { return; }
+    g_boss_t += 1;
+    if (g_boss_glow > 0) { g_boss_glow -= 1; }
+    if (g_boss_weak_t > 0) { g_boss_weak_t -= 1; }
+    if (g_boss_hurt_t > 0) { g_boss_hurt_t -= 1; }
+
+    let bx: i64[] = g_boss_x[..];
+    let by: i64[] = g_boss_y[..];
+
+    // Phase-scaled movement steering around the Hadal Vault central arena
+    let phase: i64 = 4 - g_boss_hp;
+    let spd: i64 = 12 + phase * 4;
+    let mut tx: i64 = 160 * FP;
+    let mut ty: i64 = 126 * FP;
+    let cyc: i64 = (g_boss_t / 48) & 3;
+    if (phase == 1) {
+        if (cyc == 0) { tx = 95 * FP; ty = 104 * FP; }
+        else if (cyc == 1) { tx = 225 * FP; ty = 104 * FP; }
+        else if (cyc == 2) { tx = 225 * FP; ty = 148 * FP; }
+        else { tx = 95 * FP; ty = 148 * FP; }
+    } else {
+        if ((g_boss_t & 127) < 68) {
+            tx = p_x;
+            ty = iclamp(p_y, 76 * FP, 174 * FP);
+        } else {
+            tx = (cyc == 0 || cyc == 3) ? 84 * FP : 236 * FP;
+            ty = (cyc < 2) ? 98 * FP : 156 * FP;
+        }
+    }
+
+    let dx: i64 = tx - bx[0];
+    let dy: i64 = ty - by[0];
+    if (dx > 16) { g_boss_vx += 2; } else if (dx < -16) { g_boss_vx -= 2; }
+    if (dy > 16) { g_boss_vy += 2; } else if (dy < -16) { g_boss_vy -= 2; }
+    g_boss_vx = iclamp(g_boss_vx, -spd, spd);
+    g_boss_vy = iclamp(g_boss_vy, -spd, spd);
+    bx[0] = iclamp(bx[0] + g_boss_vx, 42 * FP, 268 * FP);
+    by[0] = iclamp(by[0] + g_boss_vy, 82 * FP, 174 * FP);
+
+    // Articulated trailing spine follows smoothly at fixed spacing
+    for (let mut i: i64 = 1; i < BOSS_SEGS; i += 1) {
+        let sx: i64 = bx[i - 1] - bx[i];
+        let sy: i64 = by[i - 1] - by[i];
+        if (iabs(sx) + iabs(sy) > 12 * FP) {
+            bx[i] += sx / 4;
+            by[i] += sy / 4;
+        }
+    }
+
+    // Phase 2 & 3 fire slow abyssal orbs toward player
+    let fire_int: i64 = (phase >= 3) ? 72 : 108;
+    if (phase >= 2 && (g_boss_t % fire_int) == 0) {
+        let pdx: i64 = p_x - bx[0];
+        let pdy: i64 = p_y - by[0];
+        let ovx: i64 = (pdx > 20) ? 14 : ((pdx < -20) ? -14 : 0);
+        let ovy: i64 = (pdy > 20) ? 14 : ((pdy < -20) ? -14 : 0);
+        boss_spawn_orb(bx[0], by[0], ovx, ovy);
+    }
+
+    // Update abyssal orbs & check contact
+    let ox: i64[] = g_orb_x[..];
+    let oy: i64[] = g_orb_y[..];
+    let ovx: i64[] = g_orb_vx[..];
+    let ovy: i64[] = g_orb_vy[..];
+    let ol: i64[] = g_orb_life[..];
+    let px_c: i64 = p_x / FP + 5;
+    let py_c: i64 = p_y / FP + 4;
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        if (ol[i] <= 0) { continue; }
+        ol[i] -= 1;
+        ox[i] += ovx[i];
+        oy[i] += ovy[i];
+        let ex: i64 = ox[i] / FP;
+        let ey: i64 = oy[i] / FP;
+        if (tile_is_solid(map_get(ex / TILE_SZ, ey / TILE_SZ))) {
+            ol[i] = 0;
+            continue;
+        }
+        if (iabs(px_c - ex) <= 7 && iabs(py_c - ey) <= 7) {
+            ol[i] = 0;
+            player_hurt(1, ovx[i], ovy[i]);
+        }
+    }
+
+    // Head / spine collision with bathysphere
+    for (let mut i: i64 = 0; i < BOSS_SEGS; i += 1) {
+        let ex: i64 = bx[i] / FP + 6;
+        let ey: i64 = by[i] / FP + 6;
+        if (iabs(px_c - ex) <= 9 && iabs(py_c - ey) <= 9) {
+            let kx: i64 = (px_c >= ex) ? 16 : -16;
+            let ky: i64 = (py_c >= ey) ? 12 : -12;
+            player_hurt(1, kx, ky);
+            break;
+        }
+    }
+}
+
+fn creatures_update() {
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let chx: i64[] = cr_hx[..];
+    let chy: i64[] = cr_hy[..];
+    let cvx: i64[] = cr_vx[..];
+    let cvy: i64[] = cr_vy[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+
+    let px_c: i64 = p_x / FP + 5;
+    let py_c: i64 = p_y / FP + 4;
+
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        let k: i64 = ck[i];
+        if (k == CR_NONE) { continue; }
+        cph[i] += 1;
+        if (cgl[i] > 0) { cgl[i] -= 1; }
+        if (cst[i] > 0) {
+            cst[i] -= 1;
+            continue;
+        }
+
+        let ex: i64 = cx[i] / FP + 5;
+        let ey: i64 = cy[i] / FP + 5;
+        let dx_p: i64 = px_c - ex;
+        let dy_p: i64 = py_c - ey;
+
+        if (k == CR_EEL) {
+            // Razor-Eel: agile horizontal patrol + lunge when player aligns ahead
+            let mut vx: i64 = cvx[i];
+            if (iabs(dy_p) < 14 && iabs(dx_p) < 52) {
+                vx = (dx_p > 0) ? 22 : -22;
+            }
+            let wy: i64 = (((cph[i] / 8) & 3) < 2) ? 3 : -3;
+            let nx: i64 = cx[i] + vx;
+            let ny: i64 = cy[i] + wy;
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 10, 7) && iabs(nx - chx[i]) < 66 * FP) {
+                cx[i] = nx;
+            } else {
+                cvx[i] = -cvx[i];
+            }
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 10, 7)) {
+                cy[i] = ny;
+            }
+        } else if (k == CR_ANGLER) {
+            // Lantern Angler: lurks quietly, lunges if player enters lure range
+            let mut vx: i64 = cvx[i];
+            let mut vy: i64 = 0;
+            if (iabs(dx_p) < 42 && iabs(dy_p) < 34) {
+                vx = (dx_p > 0) ? 15 : -15;
+                vy = (dy_p > 0) ? 10 : -10;
+            } else if (iabs(cx[i] - chx[i]) > 44 * FP) {
+                cvx[i] = -cvx[i];
+                vx = cvx[i];
+            }
+            let nx: i64 = cx[i] + vx;
+            let ny: i64 = cy[i] + vy;
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 10, 8)) { cx[i] = nx; } else { cvx[i] = -cvx[i]; }
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 10, 8)) { cy[i] = ny; }
+        } else if (k == CR_JELLY) {
+            // Shock Jelly: rhythmic vertical drift + periodic electric discharge
+            let ny: i64 = cy[i] + cvy[i];
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 9, 9) && iabs(ny - chy[i]) < 42 * FP) {
+                cy[i] = ny;
+            } else {
+                cvy[i] = -cvy[i];
+            }
+        } else if (k == CR_NAUTILUS) {
+            // Nautilus Sentinel: armored steady patrol bouncing between walls
+            let nx: i64 = cx[i] + cvx[i];
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 9, 9)) {
+                cx[i] = nx;
+            } else {
+                cvx[i] = -cvx[i];
+            }
+        }
+
+        // Player contact hazard check
+        let ex2: i64 = cx[i] / FP + 5;
+        let ey2: i64 = cy[i] / FP + 5;
+        let shock_on: bool = (k == CR_JELLY) && ((cph[i] % 96) >= 64);
+        let hit_rad: i64 = shock_on ? 12 : 8;
+        if (iabs(px_c - ex2) <= hit_rad && iabs(py_c - ey2) <= hit_rad) {
+            if (k != CR_JELLY || shock_on || (iabs(px_c - ex2) <= 6 && iabs(py_c - ey2) <= 6)) {
+                let kx: i64 = (px_c >= ex2) ? 16 : -16;
+                let ky: i64 = (py_c >= ey2) ? 12 : -12;
+                player_hurt(1, kx, ky);
+            }
+        }
+    }
+
+    // Decay pickup sonar glow
+    let pgl: i64[] = pk_glow[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pgl[i] > 0) { pgl[i] -= 1; }
+    }
+
+    // Update particles
+    let ptx: i64[] = pt_x[..];
+    let pty: i64[] = pt_y[..];
+    let ptvx: i64[] = pt_vx[..];
+    let ptvy: i64[] = pt_vy[..];
+    let ptl: i64[] = pt_life[..];
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (ptl[i] <= 0) { continue; }
+        ptl[i] -= 1;
+        ptx[i] += ptvx[i];
+        pty[i] += ptvy[i];
+    }
+
+    if (g_zone == 3) {
+        boss_update();
+    }
+}

@@ -1,0 +1,533 @@
+// ============================================================================
+// harbour.ember - Tidewatch Dock diorama, Drydock Shop, Fast-Drop & Relics
+// ============================================================================
+
+fn ui_center_text(s: u8[], y: i64, col: i64, shad: i64) {
+    let x: i64 = (SCR_W - textw(s)) / 2;
+    if (shad >= 0) {
+        color(shad);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn ui_box(x: i64, y: i64, w: i64, h: i64, bg: i64, border: i64) {
+    color(bg);
+    rect(x, y, w, h);
+    color(border);
+    rectb(x, y, w, h);
+    pset(x + 1, y + 1, FOG);
+    pset(x + w - 2, y + 1, FOG);
+    pset(x + 1, y + h - 2, FOG);
+    pset(x + w - 2, y + h - 2, FOG);
+}
+
+fn draw_zone_name(z: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (z == 0) { text("KELP SHELF"); }
+    else if (z == 1) { text("SUNKEN LOCKS"); }
+    else if (z == 2) { text("THERMAL RIFT"); }
+    else { text("HADAL VAULT"); }
+}
+
+fn draw_relic_name(id: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (id == 0) { text("BRASS COMPASS"); }
+    else if (id == 1) { text("SCHOONER BELL"); }
+    else if (id == 2) { text("KELP SEXTANT"); }
+    else if (id == 3) { text("TIDAL LOCKET"); }
+    else if (id == 4) { text("SUNKEN ASTROLABE"); }
+    else if (id == 5) { text("SLUICE KEYSTONE"); }
+    else if (id == 6) { text("BRONZE TUNING FORK"); }
+    else if (id == 7) { text("LOCKMASTER SEAL"); }
+    else if (id == 8) { text("BRINE PRISM"); }
+    else if (id == 9) { text("FROST BAROMETER"); }
+    else if (id == 10) { text("NAUTILUS CHALICE"); }
+    else if (id == 11) { text("RIFT CHRONOMETER"); }
+    else if (id == 12) { text("HADAL LANTERN"); }
+    else if (id == 13) { text("TRENCH MONOLITH"); }
+    else if (id == 14) { text("WARDEN FANG"); }
+    else { text("ABYSSAL CROWN"); }
+}
+
+// ---- Mode 0: Animated Tidewatch Dock Lighthouse Diorama ----
+fn draw_title_diorama() {
+    backlight(96);
+    camera(0, 0);
+    light(-1);
+    cls(VOID);
+
+    // Overcast cool maritime sky bands
+    color(NIGHT);
+    rect(0, 0, SCR_W, 56);
+    color(DUSK);
+    rect(0, 56, SCR_W, 32);
+    color(SLATE);
+    rect(0, 84, SCR_W, 4);
+
+    // Subtle mist clouds & faint stars
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let sx: i64 = (i * 37 + 11) % SCR_W;
+        let sy: i64 = (i * 19 + 5) % 44;
+        pset(sx, sy, ((g_tick / 20 + i) & 3) == 0 ? FROST : FOG);
+    }
+    let drift: i64 = (g_tick / 5) % SCR_W;
+    color(SLATE);
+    rect((drift + 10) % SCR_W, 44, 34, 4);
+    rect((drift + 92) % SCR_W, 50, 42, 3);
+
+    // Sweeping warm lighthouse beam (hardware light(96))
+    let ph: i64 = g_tick % 160;
+    let sweep: i64 = ph < 80 ? ph : (160 - ph);
+    let beam_x: i64 = 48 + sweep + sweep / 3;
+    let beam_y: i64 = 52 + (sweep / 7);
+    light(96);
+    for (let mut dy: i64 = -7; dy <= 7; dy += 1) {
+        let edge: bool = iabs(dy) >= 5;
+        color(edge ? AMBER : GLOW);
+        line(26, 69, beam_x - iabs(dy) * 2, beam_y + dy);
+    }
+
+    // Rocky headland & Lighthouse tower
+    light(-1);
+    color(DUSK);
+    rect(0, 84, 42, 16);
+    color(SLATE);
+    rect(4, 82, 34, 6);
+    spr(SPR_LIGHTHOUSE, 18, 65, 0);
+    light(100);
+    color(SPARK);
+    rect(22, 68, 4, 3);
+
+    // Steel pier & salvage crane on right
+    light(-1);
+    color(DUSK);
+    rect(104, 86, 56, 5);
+    color(STEEL);
+    rect(104, 85, 56, 2);
+    for (let mut px: i64 = 108; px < 158; px += 12) {
+        color(SLATE);
+        rect(px, 90, 3, 18);
+    }
+    spr(SPR_CRANE, 114, 72, 0);
+
+    // Rippling dark ocean tide
+    color(NIGHT);
+    rect(0, 88, SCR_W, 56);
+    color(VOID);
+    rect(0, 118, SCR_W, 26);
+    for (let mut row: i64 = 0; row < 5; row += 1) {
+        let wy: i64 = 91 + row * 9;
+        let wx0: i64 = ((g_tick / (2 + row)) + row * 23) % 32;
+        for (let mut x: i64 = -wx0; x < SCR_W; x += 28) {
+            color(row < 2 ? TIDE : DUSK);
+            rect(x, wy, 10 - row, 1);
+        }
+    }
+    // Warm lighthouse shimmer on water
+    light(92);
+    color(AMBER);
+    rect(22 + sweep / 2, 92, 16, 1);
+    color(GLOW);
+    rect(26 + sweep / 2, 96, 10, 1);
+
+    // Bobbing bathysphere suspended from crane
+    let bob: i64 = ((g_tick / 16) & 3);
+    let by: i64 = 98 + (bob == 1 ? 1 : (bob == 3 ? -1 : 0));
+    light(-1);
+    color(FOG);
+    line(124, 77, 124, by + 1);
+    light(96);
+    spr(SPR_SUB_IDLE, 118, by, 1);
+    // Gentle rising bubbles
+    let bub_y: i64 = 114 - ((g_tick / 3) % 24);
+    light(100);
+    pset(112, bub_y, TIDE);
+    pset(132, 116 - (((g_tick + 12) / 3) % 24), FROST);
+
+    // Title Banner & Prompt
+    light(100);
+    textscale(2);
+    ui_center_text("TIDEWATCH", 12, FROST, VOID);
+    textscale(1);
+    ui_center_text("ABYSSAL SALVAGE", 26, TIDE, VOID);
+
+    if (g_best_score > 0) {
+        color(MIST);
+        cursor(42, 122);
+        text("BEST ");
+        num(g_best_score);
+        text("  ");
+        num(count_bits16(g_relic_mask));
+        text("/16");
+    }
+
+    let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
+    ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+}
+
+fn tick_title() {
+    if (btnp(BTN_A) || btnp(START)) {
+        sfx_confirm();
+        g_mode = MODE_HARBOUR;
+        g_mode_t = 0;
+        g_harb_tab = TAB_DIVE;
+        g_harb_cur = g_drop_zone;
+    }
+}
+
+// ---- Mode 1: Tidewatch Harbour (Fast-Drop / Drydock / Relic Cabinet) ----
+fn drydock_get_lv(bay: i64) -> i64 {
+    if (bay == 0) { return g_lv_hull; }
+    if (bay == 1) { return g_lv_o2; }
+    if (bay == 2) { return g_lv_thrust; }
+    return g_lv_sonar;
+}
+
+fn drydock_buy(bay: i64) {
+    let lv: i64 = drydock_get_lv(bay);
+    if (lv >= 4) { sfx_creak(); return; }
+    let cost: i64 = UPG_COST[lv - 1];
+    if (g_pearls < cost) {
+        sfx_creak();
+        set_toast(8, 60);
+        return;
+    }
+    g_pearls -= cost;
+    if (bay == 0) { g_lv_hull += 1; }
+    else if (bay == 1) { g_lv_o2 += 1; }
+    else if (bay == 2) { g_lv_thrust += 1; }
+    else { g_lv_sonar += 1; }
+    save_progress();
+    sfx_upgrade();
+    set_toast(9, 75);
+}
+
+fn tick_harbour() {
+    // Switch tabs with LEFT/RIGHT (except inside 4x4 Relic Cabinet grid)
+    if (g_harb_tab != TAB_RELICS) {
+        if (btnp(LEFT)) {
+            g_harb_tab = (g_harb_tab + 2) % 3;
+            g_harb_cur = (g_harb_tab == TAB_DIVE) ? g_drop_zone : 0;
+            sfx_cursor();
+        } else if (btnp(RIGHT)) {
+            g_harb_tab = (g_harb_tab + 1) % 3;
+            g_harb_cur = (g_harb_tab == TAB_DIVE) ? g_drop_zone : 0;
+            sfx_cursor();
+        }
+    } else {
+        if (btnp(SELECT)) {
+            g_harb_tab = TAB_DIVE;
+            g_harb_cur = g_drop_zone;
+            sfx_cursor();
+        } else if (btnp(LEFT)) {
+            if ((g_harb_cur & 3) == 0) { g_harb_tab = TAB_DRYDOCK; g_harb_cur = 0; }
+            else { g_harb_cur -= 1; }
+            sfx_cursor();
+        } else if (btnp(RIGHT)) {
+            if ((g_harb_cur & 3) == 3) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; }
+            else { g_harb_cur += 1; }
+            sfx_cursor();
+        }
+    }
+
+    if (g_harb_tab == TAB_DIVE) {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
+        if (btnp(BTN_A) || btnp(START)) {
+            if (((g_zone_unlock >> g_harb_cur) & 1) != 0) {
+                g_drop_zone = g_harb_cur;
+                start_dive(g_drop_zone);
+            } else {
+                sfx_creak();
+                set_toast(10, 60);
+            }
+        }
+        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); }
+    } else if (g_harb_tab == TAB_DRYDOCK) {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
+        if (btnp(BTN_A)) { drydock_buy(g_harb_cur); }
+        if (btnp(START)) { start_dive(g_drop_zone); }
+        if (btnp(BTN_B)) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; sfx_cursor(); }
+    } else {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 12) & 15; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 4) & 15; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; sfx_cursor(); }
+        if (btnp(START)) { start_dive(g_drop_zone); }
+    }
+}
+
+fn draw_harbour_tabs() {
+    color(NIGHT);
+    rect(0, 0, SCR_W, 14);
+    color(STEEL);
+    line(0, 14, SCR_W - 1, 14);
+
+    // 3 Tabs
+    color(g_harb_tab == TAB_DIVE ? TIDE : DUSK);
+    rect(3, 2, 26, 10);
+    color(g_harb_tab == TAB_DIVE ? VOID : MIST);
+    cursor(8, 5);
+    text("DIVE");
+
+    color(g_harb_tab == TAB_DRYDOCK ? TIDE : DUSK);
+    rect(31, 2, 34, 10);
+    color(g_harb_tab == TAB_DRYDOCK ? VOID : MIST);
+    cursor(34, 5);
+    text("DRYDOCK");
+
+    color(g_harb_tab == TAB_RELICS ? TIDE : DUSK);
+    rect(67, 2, 30, 10);
+    color(g_harb_tab == TAB_RELICS ? VOID : MIST);
+    cursor(70, 5);
+    text("RELICS");
+
+    // Banked Pearls & Relic Count
+    spr(SPR_HUD_PEARL, 104, 4, 0);
+    color(GLOW);
+    cursor(111, 5);
+    num(g_pearls);
+
+    spr(SPR_HUD_RELIC, 134, 4, 0);
+    color(AMBER);
+    cursor(142, 5);
+    num(count_bits16(g_relic_mask));
+}
+
+fn draw_harbour() {
+    backlight(96);
+    camera(0, 0);
+    light(100);
+    cls(VOID);
+    draw_harbour_tabs();
+
+    if (g_harb_tab == TAB_DIVE) {
+        ui_center_text("FAST-DROP DIVE BELL", 19, FROST, -1);
+        let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+        for (let mut z: i64 = 0; z < 4; z += 1) {
+            let y: i64 = 29 + z * 24;
+            let sel: bool = g_harb_cur == z;
+            let unl: bool = ((g_zone_unlock >> z) & 1) != 0;
+            ui_box(6, y, 148, 21, sel ? DUSK : NIGHT, sel ? TIDE : SLATE);
+            if (sel) {
+                color(SPARK);
+                cursor(10, y + 4);
+                text(">");
+            }
+            if (unl) {
+                draw_zone_name(z, 17, y + 4, sel ? FROST : MIST);
+                color(FOG);
+                cursor(17, y + 12);
+                num(ZONE_DEPTH_MIN[z]);
+                text("-");
+                num(ZONE_DEPTH_MIN[z] + ZONE_DEPTH_SPAN[z]);
+                text("M");
+                let rcnt: i64 = zone_relic_count(z);
+                color(rcnt == 4 ? AMBER : MIST);
+                cursor(86, y + 4);
+                text("REL ");
+                num(rcnt);
+                text("/4");
+                let max_z: i64 = ZONE_DEPTH_MIN[z] + ZONE_DEPTH_SPAN[z];
+                color(safe_m >= max_z ? TIDE : FLAME);
+                cursor(86, y + 12);
+                if (safe_m >= max_z) { text("HULL OK"); } else { text("CRUSH!"); }
+            } else {
+                color(STEEL);
+                cursor(17, y + 8);
+                text("LOCKED - DESCEND TO FIND");
+            }
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("A:PLUNGE  L/R:TABS  B:TITLE");
+    } else if (g_harb_tab == TAB_DRYDOCK) {
+        ui_center_text("TIDEWATCH DRYDOCK", 19, FROST, -1);
+        for (let mut b: i64 = 0; b < 4; b += 1) {
+            let y: i64 = 29 + b * 24;
+            let sel: bool = g_harb_cur == b;
+            let lv: i64 = drydock_get_lv(b);
+            ui_box(6, y, 148, 21, sel ? DUSK : NIGHT, sel ? TIDE : SLATE);
+            if (sel) {
+                color(SPARK);
+                cursor(10, y + 4);
+                text(">");
+            }
+            color(sel ? FROST : MIST);
+            cursor(17, y + 4);
+            if (b == 0) { text("HULL RATING"); }
+            else if (b == 1) { text("O2 BALLAST"); }
+            else if (b == 2) { text("TURBO THRUST"); }
+            else { text("SONAR ARRAY"); }
+
+            // 4 upgrade tier pips
+            for (let mut k: i64 = 0; k < 4; k += 1) {
+                color(k < lv ? TIDE : VOID);
+                rect(17 + k * 10, y + 12, 8, 4);
+                color(STEEL);
+                rectb(17 + k * 10, y + 12, 8, 4);
+            }
+
+            // Stat + Cost
+            color(FOG);
+            cursor(64, y + 12);
+            if (b == 0) { num(HULL_SAFE_M[lv - 1]); text(" M"); }
+            else if (b == 1) { num(O2_MAX_VAL[lv - 1]); text(" O2"); }
+            else if (b == 2) { num(GRAPPLE_LEN[lv - 1]); text(" PX"); }
+            else { num(SONAR_RAD[lv - 1]); text(" PX"); }
+
+            if (lv < 4) {
+                let cost: i64 = UPG_COST[lv - 1];
+                color(g_pearls >= cost ? GLOW : FOG);
+                cursor(114, y + 4);
+                num(cost);
+                text("P");
+            } else {
+                color(AMBER);
+                cursor(116, y + 4);
+                text("MAX");
+            }
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("A:INSTALL  START:DIVE  L/R:TAB");
+    } else {
+        ui_center_text("SUNKEN RELIC CABINET", 19, FROST, -1);
+        for (let mut i: i64 = 0; i < 16; i += 1) {
+            let col: i64 = i & 3;
+            let row: i64 = i / 4;
+            let sx: i64 = 12 + col * 18;
+            let sy: i64 = 30 + row * 18;
+            let sel: bool = g_harb_cur == i;
+            let got: bool = ((g_relic_mask >> i) & 1) != 0;
+            color(sel ? DUSK : NIGHT);
+            rect(sx, sy, 15, 15);
+            color(sel ? SPARK : (got ? AMBER : SLATE));
+            rectb(sx, sy, 15, 15);
+            if (got) {
+                spr(SPR_RELIC, sx + 3, sy + 3, 0);
+            } else {
+                color(STEEL);
+                cursor(sx + 6, sy + 5);
+                text("?");
+            }
+        }
+
+        // Right-hand career ledger
+        ui_box(88, 30, 66, 70, NIGHT, SLATE);
+        color(TIDE);
+        cursor(93, 35);
+        text("CAREER LOG");
+        color(MIST);
+        cursor(93, 46);
+        text("BEST ");
+        num(g_best_score);
+        cursor(93, 56);
+        text("MAXM ");
+        num(g_best_depth);
+        cursor(93, 66);
+        text("DIVES ");
+        num(g_dives);
+        cursor(93, 78);
+        if (((g_zone_unlock >> 4) & 1) != 0) {
+            color(AMBER);
+            text("WARDEN SLAIN");
+        } else {
+            color(FOG);
+            text("WARDEN ALIVE");
+        }
+
+        // Selected Relic Name Bar
+        ui_box(8, 105, 144, 18, NIGHT, TIDE);
+        if (((g_relic_mask >> g_harb_cur) & 1) != 0) {
+            draw_relic_name(g_harb_cur, 14, 111, GLOW);
+        } else {
+            color(FOG);
+            cursor(14, 111);
+            text("UNDISCOVERED - ");
+            draw_zone_name(g_harb_cur / 4, 74, 111, TIDE);
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("DPAD:INSPECT  B:DIVE  SELECT:TAB");
+    }
+
+    draw_toast();
+}
+
+// ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
+fn tick_summary() {
+    if (g_mode_t > 24 && (btnp(BTN_A) || btnp(START) || btnp(BTN_B))) {
+        sfx_confirm();
+        g_mode = MODE_HARBOUR;
+        g_mode_t = 0;
+        g_harb_tab = TAB_DRYDOCK;
+        g_harb_cur = 0;
+        music_enter_harbour();
+    }
+}
+
+fn draw_summary() {
+    backlight(96);
+    camera(0, 0);
+    light(100);
+    cls(VOID);
+    ui_box(12, 14, 136, 114, NIGHT, g_mode == MODE_VICTORY ? AMBER : TIDE);
+
+    if (g_mode == MODE_VICTORY) {
+        ui_center_text("WARDEN VANQUISHED!", 22, GLOW, VOID);
+    } else if (g_dive_extracted) {
+        ui_center_text("DIVE BELL EXTRACT", 22, FROST, VOID);
+    } else {
+        ui_center_text("EMERGENCY SURFACE", 22, FLAME, VOID);
+    }
+
+    color(STEEL);
+    line(22, 33, 138, 33);
+
+    color(MIST);
+    cursor(24, 42);
+    text("PEARLS BANKED:");
+    color(GLOW);
+    cursor(104, 42);
+    num(g_dive_pearls);
+
+    color(MIST);
+    cursor(24, 54);
+    text("RELICS FOUND:");
+    color(AMBER);
+    cursor(104, 54);
+    num(g_dive_relics);
+
+    color(MIST);
+    cursor(24, 66);
+    text("MAX DEPTH:");
+    color(TIDE);
+    cursor(104, 66);
+    num(g_dive_max_m);
+    text("M");
+
+    color(MIST);
+    cursor(24, 78);
+    text("DIVE SCORE:");
+    color(FROST);
+    cursor(104, 78);
+    num(g_dive_score);
+
+    color(MIST);
+    cursor(24, 92);
+    text("BEST SCORE:");
+    color(SPARK);
+    cursor(104, 92);
+    num(g_best_score);
+
+    if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
+        ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
+    }
+}

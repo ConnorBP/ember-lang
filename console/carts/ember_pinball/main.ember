@@ -189,6 +189,7 @@ fn tick() {
         update_fx();
         if (g_mode == M_PLAY) {
             update_camera();
+            music_sync_table();
         }
 
         render_table_world(false);

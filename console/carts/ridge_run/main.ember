@@ -14,6 +14,7 @@
 
 import "constants.ember";
 import "cosmetics.ember";
+import "stages.ember";
 import "garage.ember";
 import "hud.ember";
 import "terrain.ember";
@@ -74,6 +75,10 @@ fn trigger_game_over(why: i64) {
     g_shake = (why == OVER_FLIP) ? 10 : 4;
     music_for_mode();
 
+    if (g_dist_m > g_stage_best[g_stage]) {
+        g_stage_best[g_stage] = g_dist_m;
+        g_new_best = true;
+    }
     if (g_dist_m > g_best_m) {
         g_best_m = g_dist_m;
         g_new_best = true;
@@ -90,7 +95,7 @@ fn trigger_game_over(why: i64) {
         sfx_out_of_fuel();
     }
     if (g_new_best && g_dist_m >= 25) {
-        play_jingle(14);
+        play_fanfare(14, 300);
     }
 }
 
@@ -107,6 +112,7 @@ fn update_camera() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
+    g_title_stage = g_stage;
     reset_run(false);
     g_mode = M_TITLE;
     g_t = 0;
@@ -134,8 +140,27 @@ fn tick() {
         return;
     }
 
-    // ---- TITLE MODE: scenic attract ride across the hills ----
+    // ---- TITLE MODE: scenic attract ride across the previewed stage ----
     if (g_mode == M_TITLE) {
+        if (g_title_err > 0) { g_title_err -= 1; }
+        if (g_title_unlock_t > 0) { g_title_unlock_t -= 1; }
+
+        if (btnp(LEFT)) {
+            g_title_stage = (g_title_stage + NUM_STAGES - 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        } else if (btnp(RIGHT)) {
+            g_title_stage = (g_title_stage + 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        }
+
         let demo_gas: bool = g_vx < 720;
         g_fuel = cur_fuel_cap();
         update_vehicle(demo_gas, false, false);
@@ -157,8 +182,30 @@ fn tick() {
         draw_title_overlay();
 
         if (btnp(BTN_A) || btnp(START)) {
-            launch_play_run();
+            if (stage_owned(g_title_stage)) {
+                g_stage = g_title_stage;
+                save(SAV_STAGE_SEL, g_stage);
+                launch_play_run();
+            } else {
+                let scost: i64 = STAGE_PRICE[g_title_stage];
+                if (g_bank >= scost) {
+                    g_bank -= scost;
+                    g_stage_own |= (1 << g_title_stage);
+                    g_stage = g_title_stage;
+                    save_progress();
+                    g_title_unlock_t = 48;
+                    g_title_err = 0;
+                    sfx_stage_unlock();
+                } else {
+                    g_title_err = 24;
+                    sfx_deny();
+                }
+            }
         } else if (btnp(BTN_B) || btnp(DOWN)) {
+            if (!stage_owned(g_title_stage)) {
+                g_garage_tab = TAB_STAGE;
+                g_garage_sel = g_title_stage;
+            }
             open_garage(M_TITLE);
         }
         return;
@@ -168,7 +215,11 @@ fn tick() {
     if (g_mode == M_PLAY) {
         if (btnp(START)) {
             g_paused = !g_paused;
-            music_pause(g_paused ? 1 : 0);
+            if (g_paused) {
+                music_pause(1);
+            } else {
+                music_pause(0);
+            }
             sfx_pause();
         }
         if (!g_paused) {
@@ -181,6 +232,7 @@ fn tick() {
                 spawn_ahead();
                 check_pickups();
                 tick_engine_audio(gas);
+                sync_dynamic_music();
             }
             update_parts();
             if (g_pop_t > 0) { g_pop_t -= 1; }

@@ -121,6 +121,7 @@ fn handle_drain(b: i64) {
         g_mode = M_BONUS;
         g_bonus_shown = 0;
         g_bonus_t = 0;
+        music_sync_table();
     }
 }
 

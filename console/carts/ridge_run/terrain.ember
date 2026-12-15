@@ -63,9 +63,9 @@ fn isqrt(n: i64) -> i64 {
     return x;
 }
 
-// Continuous rolling hill heightfield y(wx) in FP units.
+// Continuous rolling hill heightfield y(wx) in FP units for an explicit stage.
 // Negative y is higher altitude; y = 0 is the flat launch pad at x = 0.
-fn terrain_y(wx: i64) -> i64 {
+fn terrain_y_stg(stg: i64, wx: i64) -> i64 {
     if (wx <= 0) { return 0; }
 
     // Smooth fade-in over the first 64 pixels so the starting pad is level.
@@ -74,23 +74,15 @@ fn terrain_y(wx: i64) -> i64 {
         b0 = (wx * 1024) / (64 * FP);
     }
 
-    // Progressive alpine difficulty ramp (0..1024 over ~475m = 3800 px).
+    // Progressive difficulty ramp (0..1024 over ~475m = 3800 px), shaped per stage.
     let d_px: i64 = wx / FP;
     let diff: i64 = clamp_i64((d_px * 1024) / 3800, 0, 1024);
-
-    // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
-    let ph1: i64 = (wx * 5) / 1024;
-    let ph2: i64 = (wx * 9) / 1024 + 170;
-    let ph3: i64 = (wx * 2) / 1024 + 380;
-    let ph4: i64 = (wx * 14) / 1024 + 90;
-
-    let a1: i64 = 11 + (diff * 19) / 1024;
-    let a2: i64 = 5 + (diff * 11) / 1024;
-    let a3: i64 = 14 + (diff * 26) / 1024;
-    let a4: i64 = (diff * 6) / 1024;
-
-    let h: i64 = -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    let h: i64 = stage_terrain_y(stg, wx, diff);
     return (h * b0) / 1024;
+}
+
+fn terrain_y(wx: i64) -> i64 {
+    return terrain_y_stg(view_stage(), wx);
 }
 
 // Terrain slope dy over a 4-pixel span centered at wx (scaled by 1/16 for overflow safety).
@@ -121,11 +113,12 @@ fn burst_parts(x: i64, y: i64, n: i64, col: i64, spread: i64, up: i64) {
 }
 
 fn update_parts() {
+    let pgrav: i64 = cur_stage_part_grav();
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
         if (pt[i].life > 0) {
             pt[i].x += pt[i].vx;
             pt[i].y += pt[i].vy;
-            pt[i].vy += 28;
+            pt[i].vy += pgrav;
             pt[i].life -= 1;
         }
     }
@@ -284,10 +277,11 @@ fn check_pickups() {
                 trigger_pop(2, 0, px, py - 8 * FP);
                 sfx_fuel();
             } else if (k == PK_COIN) {
-                add_bank_coins(1);
-                g_score += COIN_PTS;
+                let mult: i64 = cur_stage_mult();
+                add_bank_coins(mult);
+                g_score += COIN_PTS * mult;
                 burst_parts(px, py, 6, AMBER, 420, 400);
-                trigger_pop(1, COIN_PTS, px, py - 6 * FP);
+                trigger_pop(1, COIN_PTS * mult, px, py - 6 * FP);
                 sfx_coin();
             } else if (k == PK_MAGNET) {
                 g_mag_t = 360;

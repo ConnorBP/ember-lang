@@ -1,0 +1,538 @@
+// ============================================================================
+// player.ember - Bathysphere movement, O2/crush, Grapple (A), Sonar (B) & Bell
+// ============================================================================
+
+fn player_init_dive() {
+    p_max_hp = HULL_MAX_HP[g_lv_hull - 1];
+    p_hp = p_max_hp;
+    p_max_o2 = O2_MAX_VAL[g_lv_o2 - 1] * 10;
+    p_o2 = p_max_o2;
+    p_invuln = 0;
+    p_crush_t = 0;
+    p_face = 1;
+    p_aim_x = 1;
+    p_aim_y = 0;
+    p_in_curr = 0;
+    p_bell_hold = 0;
+    g_grap_st = 0;
+    g_grap_pick = -1;
+    g_sonar_on = false;
+    g_sonar_cd = 0;
+    g_dive_pearls = 0;
+    g_dive_relics = 0;
+    g_dive_score = 0;
+    g_dive_max_m = 0;
+    g_dive_extracted = false;
+}
+
+fn player_hurt(dmg: i64, kx: i64, ky: i64) {
+    if (p_invuln > 0) { return; }
+    p_hp -= dmg;
+    if (p_hp < 0) { p_hp = 0; }
+    p_invuln = 52;
+    p_vx += kx;
+    p_vy += ky;
+    g_shake = 8;
+    sfx_hurt();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        spawn_part(p_x / FP + 5, p_y / FP + 4, rnd(24) - 12, rnd(24) - 12, FLAME, 18);
+    }
+    if (p_hp <= 0) {
+        dive_finish(false);
+    }
+}
+
+fn unlock_zone_gates() {
+    let m: u8[] = g_map[..];
+    for (let mut i: i64 = 0; i < MAP_N; i += 1) {
+        if ((m[i] as i64) == T_GATE) {
+            m[i] = T_WATER as u8;
+            let gx: i64 = (i % MAP_W) * TILE_SZ + 5;
+            let gy: i64 = (i / MAP_W) * TILE_SZ + 5;
+            spawn_part(gx, gy, rnd(16) - 8, rnd(16) - 8, AMBER, 26);
+        }
+    }
+    g_gate_mask = g_gate_mask | (1 << g_zone);
+    g_dive_score += 150;
+    commit_score_live();
+    save_progress();
+    sfx_gate();
+    g_shake = 6;
+    set_toast(3, 110);
+}
+
+fn player_collect_pickup(idx: i64) {
+    let pk: i64[] = pk_kind[..];
+    let pid: i64[] = pk_id[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let k: i64 = pk[idx];
+    if (k == PK_NONE) { return; }
+    pk[idx] = PK_NONE;
+    if (k == PK_PEARL) {
+        let val: i64 = pid[idx];
+        g_dive_pearls += val;
+        g_dive_score += val * 5;
+        commit_score_live();
+        sfx_pearl();
+        for (let mut i: i64 = 0; i < 5; i += 1) {
+            spawn_part(px[idx] + 3, py[idx] + 3, rnd(20) - 10, rnd(20) - 10, GLOW, 16);
+        }
+    } else if (k == PK_RELIC) {
+        let rid: i64 = pid[idx];
+        g_relic_mask = g_relic_mask | (1 << rid);
+        g_dive_relics += 1;
+        g_dive_pearls += 35;
+        g_dive_score += 300;
+        commit_score_live();
+        save_progress();
+        sfx_relic();
+        set_toast(1, 110);
+        for (let mut i: i64 = 0; i < 8; i += 1) {
+            spawn_part(px[idx] + 4, py[idx] + 4, rnd(26) - 13, rnd(26) - 13, AMBER, 24);
+        }
+    }
+}
+
+fn sonar_start() {
+    g_sonar_on = true;
+    g_sonar_x = p_x / FP + 5;
+    g_sonar_y = p_y / FP + 4;
+    g_sonar_r = 4;
+    g_sonar_max = SONAR_RAD[g_lv_sonar - 1];
+    g_sonar_cd = SONAR_CD_TBL[g_lv_sonar - 1];
+    sfx_sonar();
+}
+
+fn sonar_update() {
+    if (g_sonar_cd > 0) { g_sonar_cd -= 1; }
+    if (g_relic_dir_t > 0) { g_relic_dir_t -= 1; }
+
+    // Decay tile afterglow every 2 ticks to keep ThinIR budget tiny
+    g_ping_decay_t += 1;
+    if (g_ping_decay_t >= 2) {
+        g_ping_decay_t = 0;
+        let pt: u8[] = g_ping_tile[..];
+        let x0: i64 = iclamp(g_cam_x / TILE_SZ - 2, 0, MAP_W - 1);
+        let x1: i64 = iclamp((g_cam_x + SCR_W) / TILE_SZ + 2, 0, MAP_W - 1);
+        let y0: i64 = iclamp(g_cam_y / TILE_SZ - 2, 0, MAP_H - 1);
+        let y1: i64 = iclamp((g_cam_y + VIEW_H) / TILE_SZ + 2, 0, MAP_H - 1);
+        for (let mut ty: i64 = y0; ty <= y1; ty += 1) {
+            let row: i64 = ty * MAP_W;
+            for (let mut tx: i64 = x0; tx <= x1; tx += 1) {
+                let v: i64 = pt[row + tx] as i64;
+                if (v > 2) { pt[row + tx] = (v - 2) as u8; }
+                else if (v > 0) { pt[row + tx] = 0; }
+            }
+        }
+    }
+
+    if (!g_sonar_on) { return; }
+    let r_prev: i64 = g_sonar_r;
+    g_sonar_r += 4;
+    let r_now: i64 = g_sonar_r;
+    let r0sq: i64 = (r_prev - 6) * (r_prev - 6);
+    let r1sq: i64 = (r_now + 4) * (r_now + 4);
+
+    // Illuminate tiles intersected by the sonar ring shell
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let ex: u8[] = g_explored[..];
+    let tx0: i64 = iclamp((g_sonar_x - r_now - 6) / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((g_sonar_x + r_now + 6) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp((g_sonar_y - r_now - 6) / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((g_sonar_y + r_now + 6) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let wy: i64 = ty * TILE_SZ + 5 - g_sonar_y;
+        let wy2: i64 = wy * wy;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            let wx: i64 = tx * TILE_SZ + 5 - g_sonar_x;
+            let d2: i64 = wx * wx + wy2;
+            if (d2 >= r0sq && d2 <= r1sq) {
+                let idx: i64 = row + tx;
+                let t: i64 = m[idx] as i64;
+                ex[idx] = 1;
+                if (t == T_CRACKED) {
+                    pt[idx] = 180;
+                } else if (t != T_WATER) {
+                    if ((pt[idx] as i64) < 92) { pt[idx] = 92; }
+                }
+            }
+        }
+    }
+
+    // Ping Acoustic Resonance Pylons
+    let ptx: i64[] = g_pylon_tx[..];
+    let pty: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    for (let mut i: i64 = 0; i < g_pylon_n; i += 1) {
+        if (pon[i] != 0) { continue; }
+        let dx: i64 = ptx[i] * TILE_SZ + 5 - g_sonar_x;
+        let dy: i64 = pty[i] * TILE_SZ + 5 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 <= r1sq) {
+            pon[i] = 1;
+            g_pylon_lit += 1;
+            sfx_pylon(g_pylon_lit);
+            spawn_part(ptx[i] * TILE_SZ + 5, pty[i] * TILE_SZ + 3, 0, -10, GLOW, 24);
+            if (g_pylon_lit >= g_pylon_n) {
+                unlock_zone_gates();
+            } else {
+                set_toast(2, 75);
+            }
+        }
+    }
+
+    // Ping pickups & track nearest relic bearing
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    let mut best_d2: i64 = 999999;
+    let mut found_rel: bool = false;
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_NONE) { continue; }
+        let dx: i64 = px[i] + 3 - g_sonar_x;
+        let dy: i64 = py[i] + 3 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 <= r1sq) { pgl[i] = 110; }
+        if (pk[i] == PK_RELIC && d2 < best_d2) {
+            best_d2 = d2;
+            g_relic_dir_x = dx;
+            g_relic_dir_y = dy;
+            found_rel = true;
+        }
+    }
+    if (found_rel) { g_relic_dir_t = 180; }
+
+    // Uncloak & stun fauna within sonar ring
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        if (ck[i] == CR_NONE) { continue; }
+        let dx: i64 = cx[i] / FP + 5 - g_sonar_x;
+        let dy: i64 = cy[i] / FP + 5 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 >= r0sq && d2 <= r1sq) {
+            cgl[i] = 120;
+            if (cst[i] < 45) { cst[i] = 45; }
+        }
+    }
+
+    // Ping Pelagic Warden Leviathan -> illuminate & expose weak-node!
+    if (g_boss_state == 1) {
+        let bx: i64[] = g_boss_x[..];
+        let by: i64[] = g_boss_y[..];
+        let dx: i64 = bx[0] / FP + 6 - g_sonar_x;
+        let dy: i64 = by[0] / FP + 6 - g_sonar_y;
+        if (dx * dx + dy * dy <= r1sq) {
+            g_boss_glow = 200;
+            if (g_boss_weak_t <= 0) {
+                g_boss_weak_t = 210;
+                set_toast(4, 85);
+            }
+        }
+    }
+
+    if (g_sonar_r >= g_sonar_max) {
+        g_sonar_on = false;
+    }
+}
+
+fn grapple_fire() {
+    g_grap_st = 1;
+    g_grap_d = 4;
+    g_grap_max = GRAPPLE_LEN[g_lv_thrust - 1];
+    g_grap_dx = p_aim_x;
+    g_grap_dy = p_aim_y;
+    if (g_grap_dx == 0 && g_grap_dy == 0) { g_grap_dx = p_face; }
+    g_grap_x = p_x / FP + 5;
+    g_grap_y = p_y / FP + 4;
+    g_grap_pick = -1;
+    sfx_grapple();
+}
+
+fn grapple_update() {
+    if (g_grap_st == 0) { return; }
+    let ox: i64 = p_x / FP + 5;
+    let oy: i64 = p_y / FP + 4;
+
+    if (g_grap_st == 1) {
+        g_grap_d += 5;
+        let step_x: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dx * 7) : (g_grap_dx * 10);
+        let step_y: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dy * 7) : (g_grap_dy * 10);
+        g_grap_x = ox + (step_x * g_grap_d) / 10;
+        g_grap_y = oy + (step_y * g_grap_d) / 10;
+
+        // Check tile hits (Crystal cut / Cracked secret wall break / solid bounce)
+        let tx: i64 = g_grap_x / TILE_SZ;
+        let ty: i64 = g_grap_y / TILE_SZ;
+        let t: i64 = map_get(tx, ty);
+        if (t == T_CRYSTAL) {
+            map_set(tx, ty, T_WATER);
+            g_gate_mask = g_gate_mask | (1 << (8 + g_zone));
+            g_dive_score += 40;
+            commit_score_live();
+            sfx_crystal();
+            for (let mut k: i64 = 0; k < 5; k += 1) {
+                spawn_part(g_grap_x, g_grap_y, rnd(24) - 12, rnd(24) - 12, FROST, 18);
+            }
+            g_grap_st = 2;
+        } else if (t == T_CRACKED) {
+            map_set(tx, ty, T_WATER);
+            g_gate_mask = g_gate_mask | (1 << (4 + g_zone));
+            g_dive_score += 80;
+            commit_score_live();
+            save_progress();
+            sfx_crystal();
+            set_toast(5, 90);
+            for (let mut k: i64 = 0; k < 6; k += 1) {
+                spawn_part(g_grap_x, g_grap_y, rnd(24) - 12, rnd(24) - 12, MIST, 20);
+            }
+            g_grap_st = 2;
+        } else if (tile_is_solid(t)) {
+            spawn_part(g_grap_x, g_grap_y, rnd(14) - 7, rnd(14) - 7, SPARK, 10);
+            g_grap_st = 2;
+        }
+
+        // Check pickups to latch and reel in
+        let pk: i64[] = pk_kind[..];
+        let px: i64[] = pk_x[..];
+        let py: i64[] = pk_y[..];
+        if (g_grap_pick < 0) {
+            for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+                if (pk[i] == PK_NONE) { continue; }
+                if (iabs(g_grap_x - (px[i] + 3)) <= 9 && iabs(g_grap_y - (py[i] + 3)) <= 9) {
+                    g_grap_pick = i;
+                    g_grap_st = 2;
+                    sfx_reel();
+                    break;
+                }
+            }
+        }
+
+        // Check fauna strike
+        let ck: i64[] = cr_kind[..];
+        let cx: i64[] = cr_x[..];
+        let cy: i64[] = cr_y[..];
+        let chp: i64[] = cr_hp[..];
+        let cst: i64[] = cr_stun[..];
+        for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+            if (ck[i] == CR_NONE) { continue; }
+            if (iabs(g_grap_x - (cx[i] / FP + 5)) <= 9 && iabs(g_grap_y - (cy[i] / FP + 5)) <= 9) {
+                chp[i] -= 1;
+                cst[i] = 95;
+                sfx_reel();
+                spawn_part(g_grap_x, g_grap_y, rnd(20) - 10, rnd(20) - 10, TIDE, 16);
+                if (chp[i] <= 0) {
+                    ck[i] = CR_NONE;
+                    g_dive_pearls += 8;
+                    g_dive_score += 60;
+                    commit_score_live();
+                }
+                g_grap_st = 2;
+                break;
+            }
+        }
+
+        // Check Leviathan exposed weak-node strike!
+        if (g_boss_state == 1 && g_boss_weak_t > 0) {
+            let wn: i64 = boss_weak_seg();
+            let bx: i64[] = g_boss_x[..];
+            let by: i64[] = g_boss_y[..];
+            if (iabs(g_grap_x - (bx[wn] / FP + 6)) <= 11 && iabs(g_grap_y - (by[wn] / FP + 6)) <= 11) {
+                boss_take_hit();
+                g_grap_st = 2;
+            }
+        }
+
+        if (g_grap_d >= g_grap_max) {
+            g_grap_st = 2;
+        }
+    } else {
+        g_grap_d -= 6;
+        if (g_grap_d <= 0) {
+            if (g_grap_pick >= 0) {
+                player_collect_pickup(g_grap_pick);
+                g_grap_pick = -1;
+            }
+            g_grap_st = 0;
+            return;
+        }
+        let step_x: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dx * 7) : (g_grap_dx * 10);
+        let step_y: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dy * 7) : (g_grap_dy * 10);
+        g_grap_x = ox + (step_x * g_grap_d) / 10;
+        g_grap_y = oy + (step_y * g_grap_d) / 10;
+        if (g_grap_pick >= 0) {
+            pk_x[g_grap_pick] = g_grap_x - 3;
+            pk_y[g_grap_pick] = g_grap_y - 3;
+        }
+    }
+}
+
+fn player_update() {
+    if (p_invuln > 0) { p_invuln -= 1; }
+    if (p_portal_cd > 0) { p_portal_cd -= 1; }
+
+    let mut ix: i64 = 0;
+    let mut iy: i64 = 0;
+    if (btn(LEFT)) { ix -= 1; }
+    if (btn(RIGHT)) { ix += 1; }
+    if (btn(UP)) { iy -= 1; }
+    if (btn(DOWN)) { iy += 1; }
+    if (ix != 0 || iy != 0) {
+        p_aim_x = ix;
+        p_aim_y = iy;
+        if (ix != 0) { p_face = ix; }
+    }
+
+    let max_v: i64 = THRUST_MAX_V[g_lv_thrust - 1];
+    let acc: i64 = 4 + g_lv_thrust;
+    p_vx += ix * acc;
+    p_vy += iy * acc;
+
+    // Gentle upward buoyancy when hovering idle
+    if (iy == 0 && (g_tick & 7) == 0 && p_vy > -3) { p_vy -= 1; }
+
+    // Tile interactions at bathysphere center
+    let cx: i64 = p_x / FP + 5;
+    let cy: i64 = p_y / FP + 4;
+    let ct: i64 = map_get(cx / TILE_SZ, cy / TILE_SZ);
+    p_in_curr = 0;
+    if (ct == T_CURR_R) { p_vx += 5; p_in_curr = 1; }
+    else if (ct == T_CURR_L) { p_vx -= 5; p_in_curr = 1; }
+    else if (ct == T_CURR_U) { p_vy -= 5; p_in_curr = 1; }
+    else if (ct == T_CURR_D) { p_vy += 5; p_in_curr = 1; }
+    else if (ct == T_KELP) { p_vx = (p_vx * 5) / 6; p_vy = (p_vy * 5) / 6; }
+
+    // Water drag & speed clamp
+    p_vx = (p_vx * 13) / 16;
+    p_vy = (p_vy * 13) / 16;
+    let cap: i64 = (p_in_curr != 0) ? (max_v + 10) : max_v;
+    p_vx = iclamp(p_vx, -cap, cap);
+    p_vy = iclamp(p_vy, -cap, cap);
+
+    // Axis-separated AABB slide collision (10x8 sub hitbox)
+    let nx: i64 = p_x + p_vx;
+    if (!box_hits_solid(nx / FP + 1, p_y / FP + 1, 9, 7)) {
+        p_x = nx;
+    } else {
+        p_vx = 0;
+    }
+    let ny: i64 = p_y + p_vy;
+    if (!box_hits_solid(p_x / FP + 1, ny / FP + 1, 9, 7)) {
+        p_y = ny;
+    } else {
+        p_vy = 0;
+    }
+
+    // Wake bubbles when thrusting
+    if ((ix != 0 || iy != 0) && (g_tick & 7) == 0) {
+        spawn_part(p_x / FP + (p_face > 0 ? 1 : 10), p_y / FP + 4, -p_face * 4, -5, TIDE, 16);
+    }
+
+    // Explore map radius around bathysphere
+    if ((g_tick & 3) == 0) {
+        mark_explored_near(p_x / FP + 5, p_y / FP + 4, 24);
+    }
+
+    // Depth meter & crush pressure check
+    let py_px: i64 = iclamp(p_y / FP, 0, WORLD_H);
+    p_depth_m = ZONE_DEPTH_MIN[g_zone] + (py_px * ZONE_DEPTH_SPAN[g_zone]) / WORLD_H;
+    if (p_depth_m > g_dive_max_m) { g_dive_max_m = p_depth_m; }
+    if (p_depth_m > g_best_depth) { g_best_depth = p_depth_m; }
+
+    let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+    if (p_depth_m > safe_m) {
+        p_crush_t += 1;
+        sfx_creak();
+        if (p_crush_t >= 78) {
+            p_crush_t = 0;
+            player_hurt(1, 0, -6);
+        }
+    } else {
+        p_crush_t = 0;
+    }
+
+    // O2 refill (O2 Dome / Dive Bell) vs depletion
+    if (ct == T_O2_DOME || ct == T_BELL) {
+        if (p_o2 < p_max_o2) {
+            p_o2 = iclamp(p_o2 + 12, 0, p_max_o2);
+            sfx_o2();
+            if ((g_tick & 5) == 0) {
+                spawn_part(cx + rnd(6) - 3, cy, 0, -9, FROST, 18);
+            }
+        }
+    } else {
+        let drain: i64 = 1 + (g_zone >= 2 ? 1 : 0);
+        if ((g_tick & 1) == 0) {
+            p_o2 -= drain;
+        }
+        if (p_o2 <= 0) {
+            p_o2 = 0;
+            dive_finish(false);
+            return;
+        }
+    }
+
+    // Dive Bell extraction (hold B for 36 ticks) or Sonar Ping (tap B)
+    if (ct == T_BELL && btn(BTN_B)) {
+        p_bell_hold += 1;
+        if (p_bell_hold >= 36) {
+            p_bell_hold = 0;
+            dive_finish(true);
+            return;
+        }
+    } else {
+        if (p_bell_hold > 0 && p_bell_hold < 12 && g_sonar_cd <= 0) {
+            sonar_start();
+        }
+        p_bell_hold = 0;
+        if (ct != T_BELL && btnp(BTN_B) && g_sonar_cd <= 0) {
+            sonar_start();
+        }
+    }
+
+    // Salvage Grapple / Cutting Lance (A)
+    if (btnp(BTN_A) && g_grap_st == 0) {
+        grapple_fire();
+    }
+
+    grapple_update();
+    sonar_update();
+
+    // Direct touch collection of pearls & relics
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_NONE) { continue; }
+        if (iabs(cx - (px[i] + 3)) <= 8 && iabs(cy - (py[i] + 3)) <= 8) {
+            player_collect_pickup(i);
+        }
+    }
+
+    // Zone ascent / descent portals
+    if (p_portal_cd <= 0) {
+        if (ct == T_PORTAL_UP) {
+            if (g_zone == 0) {
+                dive_finish(true);
+                return;
+            } else {
+                sfx_confirm();
+                zone_enter(g_zone - 1, true);
+                return;
+            }
+        } else if (ct == T_PORTAL_DN && g_zone < 3) {
+            sfx_confirm();
+            zone_enter(g_zone + 1, false);
+            return;
+        }
+    }
+
+    camera_update(false);
+}

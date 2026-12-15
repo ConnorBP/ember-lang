@@ -207,7 +207,7 @@ async function runModule(tag, hash, first, q) {
     await sect('boot', async () => {
       const res = () => evj(`performance.getEntriesByType('resource').map(function (e) { return e.name.split('?')[0].split('/').pop(); }).filter(function (n) { return n === 'music_kit.js' || n === 'ide_music.js'; })`);
       check((await res()).length === 0 && await ev('!EP.Music && !EP.MusicUI && !document.querySelector("#musicBody *")'), T('boot: no music_kit.js or ide_music.js request, EP.Music and EP.MusicUI absent, the panel body empty'));
-      check(await ev("!!document.getElementById('musicPanel') && !document.getElementById('musicPanel').open && document.getElementById('musicPanel').nextElementSibling === null && document.getElementById('apiPanel').nextElementSibling.id === 'musicPanel'"), T('boot: the Music panel is closed and comes after the Docs panel (Saves, Log, Docs, Music)'));
+      check(await ev("!!document.getElementById('musicPanel') && !document.getElementById('musicPanel').open && document.getElementById('musicPanel').nextElementSibling && document.getElementById('musicPanel').nextElementSibling.id === 'tilemapPanel' && document.getElementById('apiPanel').nextElementSibling.id === 'musicPanel'"), T('boot: the Music panel is closed and sits between the Docs and Map panels (Saves, Log, Docs, Music, Map)'));
       // ---- 2. the race: close the panel while the two files are still loading (a slow network) ----
       await g.send('Network.enable');
       await g.send('Network.emulateNetworkConditions', { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });

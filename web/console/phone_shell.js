@@ -110,7 +110,8 @@
   };
   const PANELS = {
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
-    docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' }, files: { id: 'filesPanel', title: 'Files' }
+    docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' },
+    tilemap: { id: 'tilemapPanel', title: 'Map' }, files: { id: 'filesPanel', title: 'Files' }
   };
 
   function create(opts) {
@@ -349,7 +350,7 @@
       edone.addEventListener('click', function () { closeTop(); });
       ui.edBody = make('div', 'ph-mbody', ui.edmenu);
       const list = make('div', 'ph-list', ui.edBody);
-      ['btnFind', 'btnGoto', 'btnSprite', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
+      ['btnFind', 'btnGoto', 'btnSprite', 'btnMap', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
       let replaying = false;
       list.addEventListener('click', function (e) {          // the action runs once the menu is gone: a field inside the covered editor cannot take focus
         const b = e.target.closest && e.target.closest('button.tb-btn');
@@ -357,7 +358,7 @@
         e.stopPropagation(); e.preventDefault();
         closeTop(function () { replaying = true; b.click(); replaying = false; });
       }, true);
-      opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only');
+      opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only'); opener(list, 'Map', 'tilemap', 'ph-bar-only');
       const run = $('btnRun');
       ui.pause = make('button', 'tb-btn ph-bar-only ph-pause', list, run.textContent);
       ui.pause.type = 'button';
@@ -375,7 +376,7 @@
       adopt(screenRow, grp); adopt(doc.querySelector('.tb-sound'), grp);
       grp = group(ui.ctl, 'Panels', 'four');
       opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
-      opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music');
+      opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music'); opener(grp, 'Map', 'tilemap');
       grp = group(ui.ctl, 'Cart actions', 'three');
       const shareRow = doc.querySelector('.tb-share');
       adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt(revertRow, grp);

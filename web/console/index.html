@@ -172,6 +172,7 @@
         <button type="button" class="tb-btn" id="btnFind" aria-label="Find and replace" aria-keyshortcuts="Control+F Meta+F">Find</button>
         <button type="button" class="tb-btn" id="btnGoto" aria-label="Go to symbol or line" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Go to</button>
         <button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>
+        <button type="button" class="tb-btn" id="btnMap" aria-keyshortcuts="Alt+M" aria-controls="tilemapPanel">Map</button>
       </div>
 
       <div class="preview-bar" id="previewBar" role="status" hidden></div>
@@ -287,11 +288,22 @@
             <tr><td class="kk"><kbd>#</kbd> <em>sprite canvas</em></td><td>grid on or off</td></tr>
             <tr><td class="kk"><kbd>+</kbd> <span class="kor">or</span> <kbd>=</kbd> <em>sprite canvas</em></td><td>zoom in</td></tr>
             <tr><td class="kk"><kbd>-</kbd> <em>sprite canvas</em></td><td>zoom out</td></tr>
+            <tr><td colspan="2"><strong>Tilemap editor</strong> (single-key shortcuts work while the tilemap canvas has focus)</td></tr>
+            <tr><td class="kk"><kbd>Alt</kbd>+<kbd>M</kbd> <em>Option+M on macOS</em></td><td>open the Map panel on the map at the caret (or + New Map if none)</td></tr>
+            <tr><td class="kk"><kbd>P</kbd> <kbd>X</kbd> <kbd>L</kbd> <kbd>R</kbd> <kbd>G</kbd> <kbd>I</kbd> <em>tilemap canvas</em></td><td>tools: Pen, Erase, Line, Rect, Fill, Pick</td></tr>
+            <tr><td class="kk"><kbd>H</kbd> <span class="kor">or</span> <kbd>V</kbd> <em>tilemap canvas</em></td><td>flip tilemap left-right or up-down</td></tr>
+            <tr><td class="kk"><kbd>Arrows</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Arrows</kbd> <em>tilemap canvas</em></td><td>move cursor, or shift tilemap wrapping</td></tr>
+            <tr><td class="kk"><kbd>Space</kbd> <span class="kor">or</span> <kbd>Enter</kbd> <em>tilemap canvas</em></td><td>paint or draw with the current tool (hold Shift for filled rect or global tile swap)</td></tr>
+            <tr><td class="kk"><kbd>[</kbd> <span class="kor">or</span> <kbd>]</kbd> <em>tilemap canvas</em></td><td>previous / next tile in the legend</td></tr>
+            <tr><td class="kk"><kbd>#</kbd> <span class="kor">or</span> <kbd>+</kbd> <span class="kor">or</span> <kbd>-</kbd> <em>tilemap canvas</em></td><td>toggle grid / zoom in / zoom out</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <em>in the tilemap panel</em></td><td>undo / redo tilemap edits</td></tr>
+            <tr><td class="kk"><kbd>Esc</kbd> <em>in the tilemap panel</em></td><td>cancel active shape drag or close + New Map form</td></tr>
             </table>
           </section>
         </div>
       </details>
       <details class="panel" id="musicPanel"><summary>Music</summary><div class="mk" id="musicBody"></div></details>
+      <details class="panel" id="tilemapPanel"><summary>Map</summary><div class="tm" id="tilemapBody"></div></details>
     </section>
   </main>
 

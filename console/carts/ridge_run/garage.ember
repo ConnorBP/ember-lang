@@ -31,6 +31,14 @@ fn load_progress() {
     if (!kit_owned(g_kit_eq)) { g_kit_eq = 0; }
 
     g_run_gear = load(SAV_RUN_GEAR) & 7;
+
+    g_stage_own = (load(SAV_STAGE_OWN) & 7) | 1;
+    g_stage = clamp_i64(load(SAV_STAGE_SEL), 0, NUM_STAGES - 1);
+    if (!stage_owned(g_stage)) { g_stage = STG_ALPINE; }
+    g_stage_best[0] = max_i64(0, load(SAV_BEST_M_S0));
+    if (g_stage_best[0] == 0 && g_best_m > 0) { g_stage_best[0] = g_best_m; }
+    g_stage_best[1] = max_i64(0, load(SAV_BEST_M_S1));
+    g_stage_best[2] = max_i64(0, load(SAV_BEST_M_S2));
 }
 
 fn save_progress() {
@@ -52,6 +60,11 @@ fn save_progress() {
     save(SAV_KIT_OWN, g_kit_own);
     save(SAV_KIT_EQ, g_kit_eq);
     save(SAV_RUN_GEAR, g_run_gear);
+    save(SAV_STAGE_OWN, g_stage_own);
+    save(SAV_STAGE_SEL, g_stage);
+    save(SAV_BEST_M_S0, g_stage_best[0]);
+    save(SAV_BEST_M_S1, g_stage_best[1]);
+    save(SAV_BEST_M_S2, g_stage_best[2]);
 }
 
 fn add_bank_coins(n: i64) {
@@ -80,16 +93,25 @@ fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MA
 fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_air_torque() -> i64  { return GYRO_TORQ_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_flip_coins() -> i64  { return GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_air_coins() -> i64   { return GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_flip_coins() -> i64 {
+    let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    let bonus: i64 = (g_stage == STG_CRATER) ? 2 : 0;
+    return (base + bonus) * cur_stage_mult();
+}
+fn cur_air_coins() -> i64 {
+    let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    let bonus: i64 = (g_stage == STG_CRATER) ? 1 : 0;
+    return (base + bonus) * cur_stage_mult();
+}
 fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
 
-// Distance milestone coin bonus scales up past 200m / 500m / 1000m to reward deep climbs!
+// Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
 fn cur_mile_coins(meters: i64) -> i64 {
-    if (meters >= 1000) { return 30; }
-    if (meters >= 500) { return 18; }
-    if (meters >= 200) { return 10; }
-    return 5;
+    let mut base: i64 = 5;
+    if (meters >= 1000) { base = 30; }
+    else if (meters >= 500) { base = 18; }
+    else if (meters >= 200) { base = 10; }
+    return base * cur_stage_mult();
 }
 
 // ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
@@ -109,6 +131,7 @@ fn upg_cost(idx: i64) -> i64 {
 }
 
 fn tab_item_count(tab: i64) -> i64 {
+    if (tab == TAB_STAGE) { return NUM_STAGES; }
     if (tab == TAB_TUNE) { return NUM_UPGS; }
     if (tab == TAB_PAINT) { return NUM_PAINTS; }
     if (tab == TAB_HATS) { return NUM_HATS; }
@@ -154,6 +177,26 @@ fn garage_deny_fx() {
 
 fn activate_garage_item() {
     let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        if (stage_owned(idx)) {
+            g_stage = idx;
+            g_title_stage = idx;
+            garage_confirm_fx(false);
+            return;
+        }
+        let scost: i64 = STAGE_PRICE[idx];
+        if (g_bank < scost) { garage_deny_fx(); return; }
+        g_bank -= scost;
+        g_stage_own |= (1 << idx);
+        g_stage = idx;
+        g_title_stage = idx;
+        save_progress();
+        g_garage_flash = 28;
+        g_bob_vx = -960;
+        g_bob_vy = -1200;
+        sfx_stage_unlock();
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
@@ -242,6 +285,7 @@ fn tick_garage() {
         launch_play_run();
     } else if (btnp(BTN_B)) {
         sfx_ui_move();
+        g_title_stage = g_stage;
         if (g_garage_from == M_OVER) { g_mode = M_OVER; g_t = 30; }
         else { reset_run(false); g_mode = M_TITLE; g_t = 0; }
         music_for_mode();
@@ -297,6 +341,18 @@ fn draw_shop_row(idx: i64, y: i64) {
     let sel: bool = (g_garage_sel == idx);
     draw_row_frame(y, sel);
 
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); rect(13, y + 4, 3, 6);
+        color(STAGE_C1[idx]); rect(16, y + 4, 4, 6);
+        color(STAGE_C2[idx]); rect(20, y + 4, 3, 6);
+        color(STEEL); rectb(12, y + 3, 12, 8);
+        color(sel ? FROST : MIST); cursor(27, y + 4); draw_stage_name(idx);
+        let mult: i64 = STAGE_MULT[idx];
+        color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : FOG));
+        cursor(106, y + 4); num(mult); text("X");
+        draw_cos_status(g_stage == idx, stage_owned(idx), STAGE_PRICE[idx], y + 4, sel);
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
@@ -356,6 +412,24 @@ fn draw_cos_bay_hint(is_eq: bool, is_own: bool, buy_tag: u8[]) {
 
 fn draw_bay_details() {
     let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); cursor(73, 29); draw_stage_name(idx);
+        color(MIST); cursor(73, 38); draw_stage_stats(idx);
+        if (stage_owned(idx)) {
+            let sbm: i64 = stage_best_m(idx);
+            color((g_stage == idx) ? TIDE : GLOW); cursor(73, 47);
+            if (g_stage == idx) {
+                if (sbm > 0) { text("ACTIVE "); num(sbm); text("M"); }
+                else { text("ACTIVE STAGE"); }
+            } else {
+                text("OWNED  A:PICK");
+            }
+        } else {
+            color((g_bank >= STAGE_PRICE[idx]) ? GLOW : AMBER); cursor(73, 47);
+            text("LOCKED A:UNLOCK");
+        }
+        return;
+    }
     if (g_garage_tab == TAB_TUNE) {
         color(FROST); cursor(73, 29);
         draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(MAX_UPG_LV);
@@ -418,17 +492,22 @@ fn draw_garage() {
     spr(S_HUD_COIN, 149 - bw, 3, 0);
     color(GLOW); cursor(156 - bw, 3); num(g_bank);
 
-    // 5-Tab bar (y = 13..23)
-    draw_tab_pill(TAB_TUNE,  2,   30, "TUNE");
-    draw_tab_pill(TAB_PAINT, 33,  31, "PAINT");
-    draw_tab_pill(TAB_HATS,  65,  30, "HATS");
-    draw_tab_pill(TAB_STYLE, 96,  31, "STYLE");
-    draw_tab_pill(TAB_GEAR,  128, 30, "GEAR");
+    // 6-Tab bar (y = 13..23)
+    draw_tab_pill(TAB_STAGE, 1,   21, "MAP");
+    draw_tab_pill(TAB_TUNE,  23,  25, "TUNE");
+    draw_tab_pill(TAB_PAINT, 49,  29, "PAINT");
+    draw_tab_pill(TAB_HATS,  79,  25, "HATS");
+    draw_tab_pill(TAB_STYLE, 105, 29, "STYLE");
+    draw_tab_pill(TAB_GEAR,  135, 24, "GEAR");
 
     // Live Workshop Showcase Bay (y = 25..63)
     color(NIGHT); rect(4, 25, 152, 38);
-    color(DUSK);  rect(5, 56, 150, 6);
-    color(STEEL); rect(5, 55, 150, 1);
+    if (g_garage_tab == TAB_STAGE) {
+        draw_stage_bay_preview(clamp_i64(g_garage_sel, 0, NUM_STAGES - 1));
+    } else {
+        color(DUSK);  rect(5, 56, 150, 6);
+        color(STEEL); rect(5, 55, 150, 1);
+    }
     color(STEEL); rectb(4, 25, 152, 38);
     for (let mut i: i64 = 0; i < 4; i += 1) {
         color((g_garage_flash > 0) ? SPARK : GLOW);

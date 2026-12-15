@@ -91,7 +91,7 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
     let comp_jolt: i64 = ((g_rw_comp + g_fw_comp) - (g_prev_rw_comp + g_prev_fw_comp)) / 2;
 
     g_bob_vx -= clamp_i64(a_fwd * 6, -960, 960);
-    g_bob_vx += clamp_i64((GRAV * sa) / 220, -240, 240);
+    g_bob_vx += clamp_i64((cur_stage_grav() * sa) / 220, -240, 240);
     g_bob_vx += clamp_i64(a_ang * 4, -520, 520);
     if (boost_kick) { g_bob_vx -= 160; }
 
@@ -200,19 +200,21 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     let mut ft: i64 = 0;
     let uphill: i64 = (tang_y < 0) ? -tang_y : 0;
     let grip_lv: i64 = cur_tire_grip();
-    // Slope traction factor: stock tires slip on steep climbs; upgraded tires bite hard.
-    let mut grip_eff: i64 = 100;
+    // Slope traction factor: stage traction x tire climb bite on steep hills.
+    let mut grip_eff: i64 = cur_stage_grip_pct();
     if (uphill > 140) {
-        grip_eff = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
+        let slope_eff: i64 = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
+        grip_eff = (grip_eff * slope_eff) / 100;
     }
 
-    let top_spd: i64 = cur_max_speed() + (boost_on ? 440 : 0);
+    let top_spd: i64 = cur_max_speed() + cur_stage_top_add() + (boost_on ? 440 : 0);
 
     if ((gas || boost_on) && g_fuel > 0) {
         if (vt < top_spd) {
             let mut base: i64 = 0;
             if (gas) {
                 base = is_rear ? cur_drive_rear() : cur_drive_front();
+                base = (base * cur_stage_drive_pct()) / 100;
             }
             if (boost_on) {
                 let bf: i64 = cur_boost_force();
@@ -278,10 +280,11 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         if (g_boost > cap_b) { g_boost = cap_b; }
     }
 
-    let air_t: i64 = cur_air_torque();
+    let air_t: i64 = cur_air_torque() + cur_stage_air_add();
+    let grav: i64 = cur_stage_grav();
     for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
-        // 1. Gravity
-        g_vy += GRAV;
+        // 1. Stage-scaled gravity (Alpine=40, Low-Grav Crater=22, Basalt Bridge=46)
+        g_vy += grav;
 
         // 2. Chassis orientation basis
         let ai: i64 = g_ang / 16;
@@ -362,8 +365,9 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
                 g_shake = (g_lv_susp >= 5) ? 3 : 5;
                 g_bob_vy += (g_lv_susp >= 5) ? 500 : 680;
             }
-            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, FOG, 380, 260);
-            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, FOG, 380, 260);
+            let lcol: i64 = stage_land_dust_col();
+            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, lcol, 380, 260);
+            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, lcol, 380, 260);
 
             let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
             if (g_air_rot <= -flip_thresh) {
@@ -398,11 +402,16 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_air_rot = 0;
     }
 
-    // ---- Cosmetic exhaust/nitro trails & tire gravel spray ----
+    // ---- Cosmetic exhaust/nitro trails, tire gravel spray & volcanic embers ----
     emit_styled_exhaust(ca_end, sa_end, gas, overdrive);
     if (g_rw_gnd && ((abs_i64(g_vx) > 220 && g_t % 4 == 0) || (gas && g_fuel > 0 && abs_i64(g_vx) < 280 && g_t % 3 == 0))) {
-        let dcol: i64 = (gas && abs_i64(g_vx) < 280) ? AMBER : STEEL;
+        let dcol: i64 = stage_gravel_col(gas && abs_i64(g_vx) < 280);
         emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - 140 - rnd(160), -180 - rnd(160), 10 + rnd(8), dcol);
+    }
+    if (view_stage() == STG_BASALT && g_t % 9 == 0) {
+        let ex_v: i64 = g_cx + (rnd(120) - 40) * FP;
+        let ey_v: i64 = terrain_y(ex_v) + 18 * FP;
+        emit_part(ex_v, ey_v, rnd(180) - 90, -480 - rnd(240), 18 + rnd(12), (g_t % 18 == 0) ? GLOW : BLAZE);
     }
 
     // ---- Engine RPM smoothing ----

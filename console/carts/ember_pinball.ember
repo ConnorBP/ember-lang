@@ -235,8 +235,13 @@ global g_drain_cd: i64 = 0;
 // Audio jingle & music state
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
-global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table, 3=multiball
+global g_cur_tune: i64 = 0;        // 0=none, 1=title, 2=table
 global g_plunge_snd_cd: i64 = 0;
+global g_mu_sec: i64 = -1;
+global g_mu_tr: i64 = -99;
+global g_mu_tps: i64 = -1;
+global g_mu_arp: i64 = -1;
+global g_mu_drm: i64 = -1;
 
 // Entity pools
 global g_wall_n: i64 = 0;
@@ -937,6 +942,7 @@ fn sfx_tilt_warn() {
 fn sfx_tilt() {
     music_stop();
     g_cur_tune = 0;
+    music_reset_dyn();
     voice(3, 11);
     tone(180, 65, 360);
     voice(4, 8);
@@ -996,7 +1002,7 @@ vary drums every 4 for 2 mode fill seed 7117
 // @tune title end
 
 // @tune forge_table begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// Driving volcanic arcade pinball groove (E dorian, 128 bpm, square lead) with motif/fill/drift.
+// Driving volcanic arcade pinball groove (E dorian, 128 bpm, square lead) with multiball section.
 fn tune_forge_table() {
     music(r"""tune forge_table tps 7 key E mode dorian lead square 4
 lead   0.3.4.7.6.4.3.0.|2.4.6.7.9...7...|a.9.7.6.7.6.4.3.|4.3.2.0.2...----
@@ -1007,14 +1013,7 @@ chords 0623
 vary lead every 4 for 4 mode motif seed 8209
 vary drums every 4 for 2 mode fill seed 8219
 vary bass every 8 for 4 mode drift seed 8231
-    """);
-}
-// @tune forge_table end
-
-// @tune multiball begin  gen=1 mood=tense seed=3 rolls=0.0.0.0.0
-// High-octane 2-Ball Ember Multiball hype theme (A minor, 180 bpm, saw lead)!
-fn tune_multiball() {
-    music(r"""tune multiball tps 5 key A mode minor lead saw 5
+section multiball tps 5 key A mode minor lead saw 5
 lead   0.3.4.7.9.7.4.3.|7.9.a.c.a.9.7.4.|c.a.9.7.9.7.4.3.|4.7.9.a.c...----
 bass   r.o.r.o.r.f.r.o.|r.o.r.o.r.f.t.o.|r.o.r.o.r.f.r.o.|r.f.o.f.r.o.f.t.
 arp    2...............|2...............|2...............|2...............
@@ -1025,23 +1024,103 @@ vary drums every 4 for 2 mode fill seed 9311
 vary arp every 4 for 2 mode ornament seed 9323
     """);
 }
-// @tune multiball end
+// @tune forge_table end
+
+fn music_reset_dyn() {
+    g_mu_sec = -1;
+    g_mu_tr = -99;
+    g_mu_tps = -1;
+    g_mu_arp = -1;
+    g_mu_drm = -1;
+}
+
+fn music_sync_table() {
+    if (g_cur_tune != 2 || g_tilted) { return; }
+    let mut want_sec: i64 = 0;
+    let mut want_tr: i64 = 0;
+    let mut want_tps: i64 = 0;
+    let mut want_arp: i64 = 9;
+    let mut want_drm: i64 = 12;
+
+    if (g_mode == M_PLAY) {
+        let frenzy: bool = g_multiball || (g_mult >= 4);
+        want_sec = frenzy ? 1 : 0;
+        want_tr = clamp_i64(g_mult - 1, 0, 5);
+        if (g_multiball) {
+            want_tps = (g_mult >= 4) ? 4 : 5;
+        } else if (g_mult >= 6) {
+            want_tps = 4;
+        } else if (g_mult >= 4) {
+            want_tps = 5;
+        } else if (g_mult >= 2) {
+            want_tps = 6;
+        } else {
+            want_tps = 0;
+        }
+        if (g_multiball || g_bump_combo >= 5 || g_mult >= 4) {
+            want_arp = 15;
+            want_drm = 15;
+        } else if (g_bump_combo >= 2 || g_mult >= 2) {
+            want_arp = 13;
+            want_drm = 14;
+        }
+    }
+
+    if (want_sec != g_mu_sec) {
+        if (want_sec == 1) {
+            if (g_multiball) {
+                music_section("multiball", 0);
+            } else {
+                music_section("multiball", 1);
+            }
+        } else if (g_mu_sec == 1 && g_mode == M_PLAY) {
+            music_section("main", 1);
+        } else {
+            music_section("main", 0);
+        }
+        g_mu_sec = want_sec;
+    }
+    if (want_tr != g_mu_tr) {
+        g_mu_tr = want_tr;
+        music_transpose(want_tr, -1);
+    }
+    if (want_tps != g_mu_tps) {
+        g_mu_tps = want_tps;
+        music_tempo(want_tps);
+    }
+    if (want_arp != g_mu_arp) {
+        g_mu_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+    if (want_drm != g_mu_drm) {
+        g_mu_drm = want_drm;
+        music_lane(3, want_drm);
+    }
+}
 
 fn music_for_mode() {
     let mut want: i64 = 0;
     if (g_mode == M_TITLE) {
         want = 1;
-    } else if (g_mode == M_PLAY && !g_tilted) {
-        want = g_multiball ? 3 : 2;
+    } else if ((g_mode == M_PLAY || g_mode == M_BONUS) && !g_tilted) {
+        want = 2;
     } else {
         want = 0;
     }
-    if (want == g_cur_tune) { return; }
+    if (want == g_cur_tune) {
+        if (want == 2) { music_sync_table(); }
+        return;
+    }
     g_cur_tune = want;
-    if (want == 1) { tune_title(); }
-    else if (want == 2) { tune_forge_table(); }
-    else if (want == 3) { tune_multiball(); }
-    else { music_stop(); }
+    music_reset_dyn();
+    if (want == 1) {
+        tune_title();
+    } else if (want == 2) {
+        tune_forge_table();
+        music_sync_table();
+    } else {
+        music_stop();
+    }
 }
 // --- end import: audio.ember ---
 // --- begin import: physics.ember ---
@@ -1592,6 +1671,7 @@ fn handle_drain(b: i64) {
         g_mode = M_BONUS;
         g_bonus_shown = 0;
         g_bonus_t = 0;
+        music_sync_table();
     }
 }
 
@@ -2700,6 +2780,7 @@ fn tick() {
         update_fx();
         if (g_mode == M_PLAY) {
             update_camera();
+            music_sync_table();
         }
 
         render_table_world(false);
