@@ -1,0 +1,4230 @@
+// ============================================================================
+// SUNWARD: CITADEL TACTICS - Deterministic highland turn-based tactics
+// ============================================================================
+// Defend sunlit Helio-Beacons against clockwork Eclipse Automata across 8
+// highland stages using push/pull displacement, Wall-Slams & Chasm Ring-Outs.
+//
+//   D-PAD   Move grid cursor / navigate Sky-Camp & Armory
+//   A       Select ally -> Move -> Live Preview Aim -> Fire (or Wait)
+//   B       Cancel Aim / Instant Pre-Attack Move Undo / Back
+//   SELECT  Toggle Enemy Resolution Order (#1..#8) & Threat Overlay
+//   START   Tactics Menu (End Turn / Chronos Turn Rewind / Retreat)
+// ============================================================================
+
+// --- begin import: constants.ember ---
+// ============================================================================
+// constants.ember - Palette, geometry, tables & SoA state for SUNWARD
+// ============================================================================
+
+// EP-16 Palette Indices
+const C_VOID: i64   = 0;
+const C_NIGHT: i64  = 1;
+const C_DUSK: i64   = 2;
+const C_SLATE: i64  = 3;
+const C_STEEL: i64  = 4;
+const C_FOG: i64    = 5;
+const C_MIST: i64   = 6;
+const C_FROST: i64  = 7;
+const C_CINDER: i64 = 8;
+const C_EMBER: i64  = 9;
+const C_FLAME: i64  = 10;
+const C_BLAZE: i64  = 11;
+const C_AMBER: i64  = 12;
+const C_GLOW: i64   = 13;
+const C_SPARK: i64  = 14;
+const C_TIDE: i64   = 15;
+
+// Buttons
+const BTN_UP: i64     = 0;
+const BTN_DOWN: i64   = 1;
+const BTN_LEFT: i64   = 2;
+const BTN_RIGHT: i64  = 3;
+const BTN_A: i64      = 4;
+const BTN_B: i64      = 5;
+const BTN_START: i64  = 6;
+const BTN_SELECT: i64 = 7;
+
+// Tactical Board Geometry (10x8 @ 14x14px on 160x144)
+const MAP_W: i64   = 10;
+const MAP_H: i64   = 8;
+const MAP_N: i64   = 80;
+const TILE_SZ: i64 = 14;
+const BOARD_X: i64 = 10;
+const BOARD_Y: i64 = 13;
+
+// 9 Canonical Terrain Tiles
+const T_PLAINS: i64  = 0;
+const T_FOREST: i64  = 1;
+const T_RIDGE: i64   = 2;
+const T_RUINS: i64   = 3;
+const T_RIVER: i64   = 4;
+const T_CHASM: i64   = 5;
+const T_BRIDGE: i64  = 6;
+const T_BEACON: i64  = 7;
+const T_PARAPET: i64 = 8;
+
+// Sprite IDs
+const SPR_WARDEN: i64     = 0;
+const SPR_LANCER: i64     = 1;
+const SPR_MORTAR: i64     = 2;
+const SPR_ARCANIST: i64   = 3;
+const SPR_HALBERD: i64    = 4;
+const SPR_BOMBARD: i64    = 5;
+const SPR_JUGGER: i64     = 6;
+const SPR_SNIPER: i64     = 7;
+const SPR_SPIRE: i64      = 8;
+const SPR_BOSS: i64       = 9;
+const SPR_CREST: i64      = 10;
+const SPR_SHIELD_IC: i64  = 11;
+const SPR_SKULL: i64      = 12;
+const SPR_MEDAL: i64      = 13;
+const SPR_BEACON_BIG: i64 = 14;
+const SPR_BANNER_SUN: i64 = 15;
+// 16..24: 14x14 Terrain Tiles matching @map legends
+const SPR_T_PLAINS: i64   = 16;
+const SPR_T_FOREST: i64   = 17;
+const SPR_T_RIDGE: i64    = 18;
+const SPR_T_RUINS: i64    = 19;
+const SPR_T_RIVER: i64    = 20;
+const SPR_T_CHASM: i64    = 21;
+const SPR_T_BRIDGE: i64   = 22;
+const SPR_T_BEACON: i64   = 23;
+const SPR_T_PARAPET: i64  = 24;
+// 25..28: Vanguard idle bob frame B
+const SPR_WARDEN_B: i64   = 25;
+const SPR_LANCER_B: i64   = 26;
+const SPR_MORTAR_B: i64   = 27;
+const SPR_ARCANIST_B: i64 = 28;
+
+// Game Modes
+const MODE_TITLE: i64   = 0;
+const MODE_CAMP: i64    = 1;
+const MODE_BATTLE: i64  = 2;
+const MODE_VICTORY: i64 = 3;
+const MODE_DEFEAT: i64  = 4;
+
+// Battle Substates
+const ST_BROWSE: i64 = 0;
+const ST_MOVE: i64   = 1;
+const ST_AIM: i64    = 2;
+const ST_ANIM: i64   = 3;
+const ST_ENEMY: i64  = 4;
+const ST_BANNER: i64 = 5;
+
+// Unit Classes
+const U_WARDEN: i64   = 0;
+const U_LANCER: i64   = 1;
+const U_MORTAR: i64   = 2;
+const U_ARCANIST: i64 = 3;
+const U_HALBERD: i64  = 4;
+const U_BOMBARD: i64  = 5;
+const U_JUGGER: i64   = 6;
+const U_SNIPER: i64   = 7;
+const U_SPIRE: i64    = 8;
+const U_BOSS: i64     = 9;
+
+// Enemy Intent Kinds
+const INT_NONE: i64   = 0;
+const INT_MELEE: i64  = 1;
+const INT_LOB: i64    = 2;
+const INT_CHARGE: i64 = 3;
+const INT_SNIPE: i64  = 4;
+const INT_SHOCK: i64  = 5;
+const INT_CLEAVE: i64 = 6;
+const INT_METEOR: i64 = 7;
+
+// Capacity Constants
+const MAX_UNITS: i64  = 12;
+const ALLY_SLOTS: i64 = 4;
+const MAX_STAGES: i64 = 8;
+const MAX_TURNS: i64  = 5;
+const MAX_POP: i64    = 8;
+const MAX_PART: i64   = 24;
+const MAX_UPG: i64    = 11;
+
+// Save Slots (0..8)
+const SAV_BEST_SCORE: i64   = 0;
+const SAV_MAGIC: i64        = 1;
+const SAV_STAGE_UNLOCK: i64 = 2;
+const SAV_MEDAL_MASK: i64   = 3;
+const SAV_CRESTS: i64       = 4;
+const SAV_SQUAD_UPG: i64    = 5;
+const SAV_STAGE_BEST_A: i64 = 6;
+const SAV_STAGE_BEST_B: i64 = 7;
+const SAV_STATS: i64        = 8;
+const SAVE_MAGIC_VAL: i64   = 1398101591;
+
+// Upgrade Bit Indices (g_upg_mask)
+const UPG_BRACE: i64      = 0;
+const UPG_RAM: i64        = 1;
+const UPG_PATHFINDER: i64 = 2;
+const UPG_PINCER: i64     = 3;
+const UPG_SAFECORE: i64   = 4;
+const UPG_SUNBURST: i64   = 5;
+const UPG_TORRENT: i64    = 6;
+const UPG_TAILWIND: i64   = 7;
+const UPG_SLOT4: i64      = 8;
+const UPG_GRID_HP: i64    = 9;
+const UPG_CHRONOS: i64    = 10;
+
+// Unit Base Stats Tables (indexed by U_*)
+const UNIT_BASE_HP: i64[10] = [5, 4, 3, 3, 3, 2, 5, 3, 3, 10];
+const UNIT_BASE_MV: i64[10] = [3, 4, 3, 3, 3, 2, 2, 3, 1, 2];
+
+// Upgrade Costs (Sun-Crests)
+const UPG_COST: i64[11] = [2, 2, 2, 2, 2, 3, 2, 3, 3, 3, 3];
+
+// Cardinal Direction Deltas (Up, Right, Down, Left)
+const DIR_X: i64[4] = [0, 1, 0, -1];
+const DIR_Y: i64[4] = [-1, 0, 1, 0];
+
+// ============================================================================
+// Global State (Flat SoA for ThinIR performance & hot-swap preservation)
+// ============================================================================
+
+global g_mode: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_stage: i64 = 0;
+global g_turn: i64 = 1;
+global g_state: i64 = 0;
+global g_phase: i64 = 0; // 0 = Player, 1 = Enemy
+global g_paused: bool = false;
+global g_pause_sel: i64 = 0;
+global g_order_ov: bool = false;
+
+// Cursor & Selection
+global g_cx: i64 = 2;
+global g_cy: i64 = 4;
+global g_sel_u: i64 = -1;
+global g_undo_x: i64 = 0;
+global g_undo_y: i64 = 0;
+global g_undo_dist: i64 = 0;
+global g_undo_straight: bool = false;
+
+// Banner / Animation / FX Timers
+global g_banner_t: i64 = 0;
+global g_banner_kind: i64 = 0; // 0=PLAYER, 1=ENEMY, 2=REINFORCE, 3=PHASE 2
+global g_banner_next: i64 = 0;
+global g_anim_t: i64 = 0;
+global g_shake_t: i64 = 0;
+global g_en_idx: i64 = 0;
+global g_en_timer: i64 = 0;
+global g_en_sub: i64 = 0; // 0=resolve telegraphs, 1=plan next intents
+global g_active_en: i64 = -1;
+
+// Stage Objectives & Scoring
+global g_beacon_hp: i64 = 3;
+global g_beacon_max: i64 = 3;
+global g_beacon_sh: i64 = 0;
+global g_beacon_dmg_taken: i64 = 0;
+global g_chronos_left: i64 = 1;
+global g_stage_score: i64 = 0;
+global g_stage_kills: i64 = 0;
+global g_stage_ringouts: i64 = 0;
+global g_stage_ff_ko: i64 = 0;
+global g_stage_medals_new: i64 = 0;
+global g_boss_p2: bool = false;
+global g_boss_cracked: i64 = 0;
+
+// Persistent Campaign State
+global g_best_score: i64 = 0;
+global g_stage_unlock: i64 = 1;
+global g_medal_mask: i64 = 0;
+global g_crests: i64 = 0;
+global g_upg_mask: i64 = 0;
+global g_stage_best_a: i64 = 0;
+global g_stage_best_b: i64 = 0;
+global g_stat_wins: i64 = 0;
+global g_stat_ringouts: i64 = 0;
+global g_stat_ff: i64 = 0;
+
+// Sky-Camp UI State
+global g_camp_tab: i64 = 0; // 0=WAR MAP, 1=ARMORY, 2=CHRONICLE
+global g_camp_sel: i64 = 0;
+global g_camp_scroll: i64 = 0;
+global g_title_sel: i64 = 0;
+
+// Board Grids (u8[80])
+global g_map: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_ruins_hp: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_reach: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_danger: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_aim_map: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_bfs_q: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+// Unit SoA Arrays (12 slots: 0..3 Allies, 4..11 Enemies)
+global u_alive: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_team: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_cls: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_x: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_y: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_hp: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_maxhp: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_mv: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_shield: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_acted: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_moved: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_vx: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_vy: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_flash: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_intent: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_tx: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_ty: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_dx: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_dy: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global u_order: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+
+// Action Dry-Run Preview State
+global pv_valid: bool = false;
+global pv_dmg: i64 = 0;
+global pv_coll: i64 = 0;
+global pv_ko: bool = false;
+global pv_ringout: bool = false;
+global pv_ff: bool = false;
+global pv_beacon_sh: bool = false;
+global pv_flank: bool = false;
+global pv_wait: bool = false;
+global pv_push_n: i64 = 0;
+global pv_px: i64[5] = [0,0,0,0,0];
+global pv_py: i64[5] = [0,0,0,0,0];
+global pv_pdx: i64[5] = [0,0,0,0,0];
+global pv_pdy: i64[5] = [0,0,0,0,0];
+global pv_pko: i64[5] = [0,0,0,0,0];
+global pv_pslam: i64[5] = [0,0,0,0,0];
+
+// Chronos Turn-Start Snapshot
+global c_valid: bool = false;
+global c_u_alive: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_cls: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_team: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_x: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_y: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_hp: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_maxhp: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_mv: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_shield: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_intent: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_tx: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_ty: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_dx: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_dy: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_u_order: i64[12] = [0,0,0,0,0,0,0,0,0,0,0,0];
+global c_map: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global c_ruins_hp: u8[80] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global c_beacon_hp: i64 = 3;
+global c_beacon_sh: i64 = 0;
+global c_beacon_dmg: i64 = 0;
+global c_score: i64 = 0;
+global c_kills: i64 = 0;
+global c_ringouts: i64 = 0;
+global c_ff_ko: i64 = 0;
+global c_boss_p2: bool = false;
+
+// Floating Popups (kind: 0=dmg, 1=SLAM!, 2=KO!, 3=RING OUT!, 4=SHIELD, 5=CRACK!)
+global pop_t: i64[8] = [0,0,0,0,0,0,0,0];
+global pop_x: i64[8] = [0,0,0,0,0,0,0,0];
+global pop_y: i64[8] = [0,0,0,0,0,0,0,0];
+global pop_val: i64[8] = [0,0,0,0,0,0,0,0];
+global pop_kind: i64[8] = [0,0,0,0,0,0,0,0];
+
+// Micro Particles
+global pt_t: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_x: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_y: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vx: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_vy: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global pt_c: i64[24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+
+// ============================================================================
+// Pure Helpers
+// ============================================================================
+
+fn iabs(v: i64) -> i64 {
+    if (v < 0) { return -v; }
+    return v;
+}
+
+fn imin(a: i64, b: i64) -> i64 {
+    if (a < b) { return a; }
+    return b;
+}
+
+fn imax(a: i64, b: i64) -> i64 {
+    if (a > b) { return a; }
+    return b;
+}
+
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn in_bounds(tx: i64, ty: i64) -> bool {
+    return tx >= 0 && tx < MAP_W && ty >= 0 && ty < MAP_H;
+}
+
+fn map_idx(tx: i64, ty: i64) -> i64 {
+    return ty * MAP_W + tx;
+}
+
+fn has_upg(bit: i64) -> bool {
+    return ((g_upg_mask >> bit) & 1) != 0;
+}
+
+fn count_medals() -> i64 {
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 24) {
+        if (((g_medal_mask >> i) & 1) != 0) { n += 1; }
+        i += 1;
+    }
+    return n;
+}
+
+// ---- Visual FX Helpers (Popups, Particles, Tweens) ----
+
+fn spawn_popup(tx: i64, ty: i64, val: i64, kind: i64) {
+    let mut i: i64 = 0;
+    while (i < MAX_POP) {
+        if (pop_t[i] <= 0) {
+            pop_t[i] = 32;
+            pop_x[i] = BOARD_X + tx * TILE_SZ + 2;
+            pop_y[i] = BOARD_Y + ty * TILE_SZ;
+            pop_val[i] = val;
+            pop_kind[i] = kind;
+            return;
+        }
+        i += 1;
+    }
+}
+
+fn spawn_burst(px: i64, py: i64, col: i64, count: i64) {
+    let mut spawned: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < MAX_PART && spawned < count) {
+        if (pt_t[i] <= 0) {
+            let ang: i64 = (spawned * 3 + (frame() & 7)) & 7;
+            let mut vx: i64 = 1;
+            let mut vy: i64 = -1;
+            if (ang == 1) { vx = 2; vy = 0; }
+            else if (ang == 2) { vx = 1; vy = 1; }
+            else if (ang == 3) { vx = 0; vy = 2; }
+            else if (ang == 4) { vx = -1; vy = 1; }
+            else if (ang == 5) { vx = -2; vy = 0; }
+            else if (ang == 6) { vx = -1; vy = -1; }
+            else if (ang == 7) { vx = 0; vy = -2; }
+            pt_t[i] = 14 + (spawned & 3) * 3;
+            pt_x[i] = px;
+            pt_y[i] = py;
+            pt_vx[i] = vx;
+            pt_vy[i] = vy;
+            pt_c[i] = col;
+            spawned += 1;
+        }
+        i += 1;
+    }
+}
+
+fn fx_tick() {
+    if (g_shake_t > 0) { g_shake_t -= 1; }
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_vx[i] > 0) { u_vx[i] = imax(0, u_vx[i] - 3); }
+        else if (u_vx[i] < 0) { u_vx[i] = imin(0, u_vx[i] + 3); }
+        if (u_vy[i] > 0) { u_vy[i] = imax(0, u_vy[i] - 3); }
+        else if (u_vy[i] < 0) { u_vy[i] = imin(0, u_vy[i] + 3); }
+        if (u_flash[i] > 0) { u_flash[i] -= 1; }
+        i += 1;
+    }
+    i = 0;
+    while (i < MAX_POP) {
+        if (pop_t[i] > 0) {
+            pop_t[i] -= 1;
+            if ((pop_t[i] & 3) == 0) { pop_y[i] -= 1; }
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < MAX_PART) {
+        if (pt_t[i] > 0) {
+            pt_t[i] -= 1;
+            if ((pt_t[i] & 1) == 0) { pt_x[i] += pt_vx[i]; pt_y[i] += pt_vy[i]; }
+        }
+        i += 1;
+    }
+}
+// --- end import: constants.ember ---
+// --- begin import: sprites.ember ---
+// ============================================================================
+// sprites.ember - Sunlit Highland Citadel pixel art for SUNWARD
+// ============================================================================
+// Daylight Tabletop Palette:
+//   0 VOID (outlines/chasm), 2 DUSK, 3 SLATE, 4 STEEL, 5 FOG, 6 MIST, 7 FROST
+//   8 CINDER (bronze), 9 EMBER (automata core), 10 FLAME (telegraph),
+//   12 AMBER (brass), 13 GLOW (sunlit gold), 14 SPARK, 15 TIDE (cerulean/sage)
+
+fn load_sprites_tiles() {
+    // 16: SPR_T_PLAINS (14x14) - sunlit limestone flagstones & golden grass flecks
+    sprite(r"""
+        66666666666665
+        67766666666665
+        676666d6666665
+        66666666666665
+        6666666666d665
+        66666666666665
+        66666655666665
+        66666666666665
+        66d66666666665
+        66666666666665
+        66666666676665
+        66666666666665
+        66666666666665
+        55555555555554
+    """, SPR_T_PLAINS);
+
+    // 17: SPR_T_FOREST (14x14) - alpine sage-pine canopy (TIDE + GLOW over SLATE)
+    sprite(r"""
+        66666f36666665
+        6666fdf3666665
+        666fdfdf366665
+        66f3fdf3f36665
+        6663f3f3366665
+        66f3fdfdf36665
+        6fdf3fdf3f3665
+        6633fdfdf33665
+        6663f3f3f36665
+        66f333f333f665
+        66633888336665
+        666668c8666665
+        66665333566665
+        55555555555554
+    """, SPR_T_FOREST);
+
+    // 18: SPR_T_RIDGE (14x14) - stepped highland limestone crag (high ground)
+    sprite(r"""
+        66665777566665
+        66657777756665
+        66577667775665
+        65776666677565
+        65666446666565
+        57764444677755
+        57664554666755
+        56644554466655
+        56443443446655
+        54433443344655
+        44333333334444
+        43334444333344
+        33344444433334
+        44444444444443
+    """, SPR_T_RIDGE);
+
+    // 19: SPR_T_RUINS (14x14) - destructible carved ashlar pillar
+    sprite(r"""
+        66600000000665
+        66077777776065
+        66076666665065
+        66076544565065
+        66066433465065
+        66066544565065
+        66076666665065
+        66076555665065
+        66066545665065
+        66066666654065
+        66055555544065
+        66044444443065
+        66600000000665
+        55555555555554
+    """, SPR_T_RUINS);
+
+    // 20: SPR_T_RIVER (14x14) - cerulean alpine torrent with whitecaps
+    sprite(r"""
+        5ffffffffffff5
+        ffff77ffffffff
+        fff77fffffff7f
+        fffffffffff77f
+        ff33ffffffff3f
+        ffffffffffffff
+        ffffff77ffffff
+        fffff77fffffff
+        fffffffff33fff
+        f77fffffffffff
+        77fffffffff77f
+        ffff33ffff77ff
+        ffffffffffffff
+        4ffffffffffff4
+    """, SPR_T_RIVER);
+
+    // 21: SPR_T_CHASM (14x14) - bottomless cloud-sea abyss (Ring-Out KO)
+    sprite(r"""
+        33333333333333
+        32222222222223
+        21111111111112
+        21000000000012
+        20000000000002
+        20000011000002
+        20000000000002
+        20001000000002
+        20000000010002
+        20000000000002
+        20000000000002
+        21000000000012
+        21100000000112
+        22111111111122
+    """, SPR_T_CHASM);
+
+    // 22: SPR_T_BRIDGE (14x14) - burnished brass & timber sky-causeway
+    sprite(r"""
+        00000000000000
+        cccccccccccccc
+        8dddddddddddd8
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8c8c8c8c8c8c88
+        8cccccccccccc8
+        88888888888888
+        00000000000000
+    """, SPR_T_BRIDGE);
+
+    // 23: SPR_T_BEACON (14x14) - Helio-Beacon sanctuary tower
+    sprite(r"""
+        66666000066665
+        66660cddc06665
+        6660cdeedc0665
+        6660deeeed0665
+        6660cdeedc0665
+        66660cddc06665
+        66600777700665
+        660776cc677065
+        660766dd665065
+        660766cc665065
+        66066555565065
+        60777666655505
+        60444444444405
+        55000000000054
+    """, SPR_T_BEACON);
+
+    // 24: SPR_T_PARAPET (14x14) - indestructible bastion battlement wall
+    sprite(r"""
+        00000000000000
+        07770777707770
+        06660666606660
+        05550555505550
+        04444444444440
+        05555555555550
+        04434444434440
+        04434444434440
+        03333333333330
+        04444434444440
+        03333333333330
+        03323333323330
+        02222222222220
+        00000000000000
+    """, SPR_T_PARAPET);
+}
+
+fn load_sprites_vanguard() {
+    // 0: SPR_WARDEN (12x12) - Aegis Warden (tower shield + cerulean crest)
+    sprite(r"""
+        ....0000....
+        ...0ffff0...
+        ..0f7777f0..
+        ..07077070..
+        .0077777700.
+        0cd0ffff0770
+        0cd0f77f0770
+        0cd0ffff0770
+        0cc07777000.
+        .00033330...
+        ...030030...
+        ...00..00...
+    """, SPR_WARDEN);
+
+    // 25: SPR_WARDEN_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        ....0000....
+        ...0ffff0...
+        ..0f7777f0..
+        ..07077070..
+        .0077777700.
+        0cd0ffff0770
+        0cd0f77f0770
+        0cd0ffff0770
+        0cc07777000.
+        ...030030...
+        ...00..00...
+    """, SPR_WARDEN_B);
+
+    // 1: SPR_LANCER (12x12) - Gale Lancer (plumed helm + long lance)
+    sprite(r"""
+        .........00.
+        ...0000.0e0.
+        ..0ffdf0070.
+        ..07077070..
+        ...077770...
+        ..0fffff70..
+        .0f77ff700..
+        ..0077770...
+        ...0f00f0...
+        ..030..030..
+        ..00....00..
+        ............
+    """, SPR_LANCER);
+
+    // 26: SPR_LANCER_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        .........00.
+        ...0000.0e0.
+        ..0ffdf0070.
+        ..07077070..
+        ...077770...
+        ..0fffff70..
+        .0f77ff700..
+        ..0077770...
+        ...0f00f0...
+        ..030..030..
+        ..00....00..
+    """, SPR_LANCER_B);
+
+    // 2: SPR_MORTAR (12x12) - Sunbow Artillery (brass solar mortar cannon)
+    sprite(r"""
+        ......000...
+        .....0cdd0..
+        ....0ccde0..
+        ...0ccc00...
+        ..0fffc0....
+        .0f777ff0...
+        .077cc770...
+        0033333300..
+        04c4444c40..
+        0343333430..
+        .00....00...
+        ............
+    """, SPR_MORTAR);
+
+    // 27: SPR_MORTAR_B (12x12) - idle bob frame
+    sprite(r"""
+        ............
+        ......000...
+        .....0cdd0..
+        ....0ccde0..
+        ...0ccc00...
+        ..0fffc0....
+        .0f777ff0...
+        .077cc770...
+        0033333300..
+        04c4444c40..
+        .00....00...
+        ............
+    """, SPR_MORTAR_B);
+
+    // 3: SPR_ARCANIST (12x12) - Astrolabe Arcanist (hovering ringed sage)
+    sprite(r"""
+        ....0000....
+        ...0cddc0...
+        ..0c0ee0c0..
+        ...0f77f0...
+        ..0ffffff0..
+        .0f7ffff7f0.
+        .007ffff700.
+        ...0ffff0...
+        ..0c0ff0c0..
+        ...00dd00...
+        ....0000....
+        ............
+    """, SPR_ARCANIST);
+
+    // 28: SPR_ARCANIST_B (12x12) - hovering bob frame
+    sprite(r"""
+        ...0cddc0...
+        ..0c0ee0c0..
+        ...0f77f0...
+        ..0ffffff0..
+        .0f7ffff7f0.
+        .007ffff700.
+        ...0ffff0...
+        ..0c0ff0c0..
+        ...00dd00...
+        ....0000....
+        ............
+        ............
+    """, SPR_ARCANIST_B);
+}
+
+fn load_sprites_automata() {
+    // 4: SPR_HALBERD (12x12) - Clockwork Halberdier (bronze/iron + crimson core)
+    sprite(r"""
+        .00.........
+        0760..0000..
+        060..088880.
+        .00.089a980.
+        ..0.0888880.
+        ..008822880.
+        ..028999980.
+        ..0.082280..
+        ..0..02020..
+        ..0..02020..
+        .....00.00..
+        ............
+    """, SPR_HALBERD);
+
+    // 5: SPR_BOMBARD (12x12) - Brass Bombard (wheeled siege lobber)
+    sprite(r"""
+        ...0000.....
+        ..089980....
+        .089aa980...
+        ..0888880...
+        ...0288820..
+        ..02899820..
+        .0222222220.
+        .0828228280.
+        .0222222220.
+        ..00....00..
+        ............
+        ............
+    """, SPR_BOMBARD);
+
+    // 6: SPR_JUGGER (12x12) - Iron Juggernaut (heavy bull-charger)
+    sprite(r"""
+        .00......00.
+        070.0000.070
+        080088880080
+        .08889a9880.
+        088289a98280
+        082288888220
+        082899999820
+        088822222880
+        .0228888220.
+        ..020..020..
+        ..00....00..
+        ............
+    """, SPR_JUGGER);
+
+    // 7: SPR_SNIPER (12x12) - Aether Sniper (tall lens rail-automaton)
+    sprite(r"""
+        ....0000....
+        ...028820...
+        ...089a80...
+        000008800...
+        0a98822880..
+        000002280...
+        ....08880...
+        ....02820...
+        ...020020...
+        ...02..20...
+        ...00..00...
+        ............
+    """, SPR_SNIPER);
+
+    // 8: SPR_SPIRE (12x12) - Bell-Warden Spire (aegis bell totem)
+    sprite(r"""
+        ....0000....
+        ...08cc80...
+        ..089aa980..
+        ..08899880..
+        .0288998820.
+        .0282882820.
+        .0282992820.
+        022888888220
+        088888888880
+        .0000000000.
+        ............
+        ............
+    """, SPR_SPIRE);
+
+    // 9: SPR_BOSS (12x12) - Eclipse Colossus (crowned bronze monolith)
+    sprite(r"""
+        00..0000..00
+        0c00899800c0
+        08889aa98880
+        0828aeea8280
+        08289aa98280
+        088888888880
+        028982289820
+        028889988820
+        022888888220
+        .0282002820.
+        .0220..0220.
+        ..00....00..
+    """, SPR_BOSS);
+}
+
+fn load_sprites_ui() {
+    // 10: SPR_CREST (8x8) - Sun-Crest medal currency
+    sprite(r"""
+        ..0dd0..
+        .0deed0.
+        0decced0
+        0dceecd0
+        0dceecd0
+        0decced0
+        .0deed0.
+        ..0cc0..
+    """, SPR_CREST);
+
+    // 11: SPR_SHIELD_IC (6x6) - Aegis Shield icon
+    sprite(r"""
+        0ffff0
+        0f77f0
+        0ffff0
+        .0ff0.
+        ..00..
+        ......
+    """, SPR_SHIELD_IC);
+
+    // 12: SPR_SKULL (8x8) - Lethal KO marker
+    sprite(r"""
+        ..0000..
+        .077770.
+        07077070
+        07777770
+        .070070.
+        ..0770..
+        ..0000..
+        ........
+    """, SPR_SKULL);
+
+    // 13: SPR_MEDAL (8x8) - Sun-Crest Stage Medal
+    sprite(r"""
+        .00..00.
+        .0f00f0.
+        ..0dd0..
+        .0deed0.
+        .0dccd0.
+        ..0cc0..
+        ...00...
+        ........
+    """, SPR_MEDAL);
+
+    // 14: SPR_BEACON_BIG (16x20) - Title diorama Helio-Beacon citadel tower
+    sprite(r"""
+        ......0000......
+        .....0cddc0.....
+        ....0cdeedc0....
+        ....0deeeed0....
+        ....0cdeedc0....
+        .....0cddc0.....
+        ....00777700....
+        ...0776cc6770...
+        ...0766dd6650...
+        ...0766cc6650...
+        ...0765555650...
+        ..077667766550..
+        ..076667766550..
+        ..076655556550..
+        ..066654456550..
+        .07776544555440.
+        .06666544554440.
+        0777766555444440
+        0444444444444440
+        0000000000000000
+    """, SPR_BEACON_BIG);
+
+    // 15: SPR_BANNER_SUN (8x8) - Sunward emblem
+    sprite(r"""
+        ...dd...
+        .d.ee.d.
+        ..deed..
+        deeeeeed
+        deeeeeed
+        ..deed..
+        .d.ee.d.
+        ...dd...
+    """, SPR_BANNER_SUN);
+}
+
+fn load_all_sprites() {
+    load_sprites_tiles();
+    load_sprites_vanguard();
+    load_sprites_automata();
+    load_sprites_ui();
+}
+// --- end import: sprites.ember ---
+// --- begin import: audio.ember ---
+// ============================================================================
+// audio.ember - Tactical SFX, @tune camp, 4-section @tune battle & sync
+// ============================================================================
+
+global g_mus_track: i64 = 0; // 0=none, 1=camp, 2=battle
+global g_mus_sec: i64 = -1;
+global g_mus_l2: i64 = -1;
+global g_mus_l3: i64 = -1;
+global g_mus_tempo: i64 = -1;
+global g_mus_trans: i64 = 99;
+global g_mus_mode: i64 = -99;
+global g_camp_l3: i64 = -1;
+
+// ---- Crisp Tactical SFX (never ducks music on routine moves/hits) ----
+
+fn sfx_cursor() {
+    voice(1, 5);
+    tone(620, 740, 18);
+}
+
+fn sfx_select() {
+    voice(1, 7);
+    tone(520, 780, 42);
+}
+
+fn sfx_cancel() {
+    voice(1, 6);
+    tone(480, 320, 38);
+}
+
+fn sfx_step() {
+    voice(2, 6);
+    tone(240, 310, 32);
+}
+
+fn sfx_hit() {
+    voice(4, 9);
+    tone(280, 95, 75);
+}
+
+fn sfx_push() {
+    voice(0, 8);
+    tone(360, 540, 55);
+}
+
+fn sfx_slam() {
+    voice(4, 11);
+    tone(190, 65, 115);
+}
+
+fn sfx_ringout() {
+    voice(1, 9);
+    tone(720, 140, 180);
+}
+
+fn sfx_shield() {
+    voice(2, 8);
+    tone(520, 880, 85);
+}
+
+fn sfx_beacon_hit() {
+    voice(3, 10);
+    tone(320, 110, 160);
+    music_duck(280);
+}
+
+fn sfx_rewind() {
+    voice(2, 9);
+    tone(320, 960, 160);
+}
+
+fn sfx_upgrade() {
+    voice(1, 8);
+    tone(587, 880, 95);
+}
+
+fn sfx_defeat() {
+    music_stop();
+    g_mus_track = 0;
+    g_mus_sec = -1;
+    voice(3, 9);
+    tone(294, 110, 320);
+}
+
+// ---- @tune camp: Sunlit Highland March (G mixolydian, 8 bars) ----
+
+// @tune camp begin  gen=1 mood=bright seed=31 rolls=0.0.0.0.0
+fn tune_camp() {
+    music(r"""tune camp tps 9 key G mode mixolydian lead triangle 7
+lead   0...2.4.7...4.2.|3...4.6.4...----|7...6.4.2...0.2.|4...2.0.2...----|5...4.2.4...6.7.|9...7.6.4...----|6...4.2.3...4.2.|0...2.4.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...t...----|r.......f...o.--|r.......o...t.--|r...t...f...o.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...----2...----|4...----3...----|3...----4...----|3...----2...----|3...------------
+drums  5...4...1...4.2.|5...4...1.1.4.2.|5...4...1...4.2.|5...4...1.2.4...|5...4.2.1...4.2.|5...4...1.1.4.2.|5...4.2.1...4.2.|5...4...1.2.62..
+chords 04503450
+vary lead every 4 for 2 mode ornament seed 3101
+vary arp every 4 for 2 mode drift seed 3119
+    """);
+}
+// @tune camp end
+
+// ---- @tune battle: 4-Section Citadel Tactics Score (D dorian/minor/phrygian) ----
+
+// @tune battle begin  gen=1 mood=heroic seed=42 rolls=0.0.0.0.0
+fn tune_battle() {
+    music(r"""tune battle tps 8 key D mode dorian lead pulse 7
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.0...----|4...6.7.9...7.6.|5...7.6.4...----|6...4.3.2...0.2.|4...2.0.0...----
+bass   r...--r.f...o.--|r...--r.t...f.--|r...--r.o...f.--|r...f...r...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...t.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...------------|3...----3...----|3...----2...----|4...----3...----|3...----2...----
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..|5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.624.
+chords 03540654
+vary lead every 8 for 4 mode motif seed 4103
+vary arp every 8 for 4 mode drift seed 4117
+section clash tps 7 key D mode minor lead square 8
+lead   0.2.3.4.7...4.3.|5.4.3.2.4...----|7.5.4.3.2.3.4.5.|6.4.3.2.0...----
+bass   r.r.f.r.o.f.r.--|r.r.t.r.f.t.r.--|r.r.o.r.f.o.t.--|r.f.o.f.r...----
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0534
+vary drums every 4 for 1 mode fill seed 4219
+section boss tps 7 key D mode phrygian lead saw 8
+lead   0...1.3.4...7.4.|3...1.0.1...----|7...8.7.4...3.1.|4...3.1.0...----
+bass   r.r.o.r.f.o.f.--|r.r.t.r.f.o.t.--|r.r.o.r.f.o.r.--|r.t.f.o.r.r.f.--
+arp    4...2...4...2...|4...2...3...2...|4...3...4...2...|4...2...3...4...
+drums  5.4.2.4.1.1.2.4.|5.4.2.6.1.1.2.4.|5.4.2.4.1.1.2.6.|5.1.2.6.3.2.624.
+chords 0165
+section peril tps 6 key D mode phrygian lead saw 9
+lead   0.1.3.4.7.4.3.1.|3.4.7.8.7.4.3.1.|7.8.a.8.7.4.3.1.|6.4.3.1.4...3.1.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0156
+vary lead every 4 for 2 mode scramble seed 4411
+vary drums every 4 for 2 mode fill seed 4423
+    """);
+}
+// @tune battle end
+
+// ---- Standalone Cues & Bar-Quantized Battle Queue ----
+
+fn cue_turn_banner() {
+    music_cue(r"""tune horn tps 5 key D mode dorian lead pulse 9
+lead   0...4...7...----
+bass   r.......f.......
+chords 0
+    """, 1);
+}
+
+fn cue_combo_strike() {
+    music_cue(r"""tune strike tps 4 key D mode dorian lead square 10
+lead   4.7.9.c.e...----
+bass   r...f...o...----
+drums  5...2...1.2.6...
+chords 0
+    """, 0);
+}
+
+fn cue_victory_fanfare() {
+    music_cue(r"""tune fanfare tps 6 key G mode major lead pulse 9
+lead   0.2.4.7.9...7...|c...9.7.c...----
+bass   r...f...o...f...|r...o...r...----
+drums  5...4.2.1...2.6.|5...2...1...----
+chords 04
+    """, 1);
+}
+
+fn queue_battle_from_camp() {
+    music_queue(r"""tune battle tps 8 key D mode dorian lead pulse 7
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.0...----|4...6.7.9...7.6.|5...7.6.4...----|6...4.3.2...0.2.|4...2.0.0...----
+bass   r...--r.f...o.--|r...--r.t...f.--|r...--r.o...f.--|r...f...r...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...t.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...------------|3...----3...----|3...----2...----|4...----3...----|3...----2...----
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..|5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.624.
+chords 03540654
+vary lead every 8 for 4 mode motif seed 4103
+vary arp every 8 for 4 mode drift seed 4117
+section clash tps 7 key D mode minor lead square 8
+lead   0.2.3.4.7...4.3.|5.4.3.2.4...----|7.5.4.3.2.3.4.5.|6.4.3.2.0...----
+bass   r.r.f.r.o.f.r.--|r.r.t.r.f.t.r.--|r.r.o.r.f.o.t.--|r.f.o.f.r...----
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0534
+vary drums every 4 for 1 mode fill seed 4219
+section boss tps 7 key D mode phrygian lead saw 8
+lead   0...1.3.4...7.4.|3...1.0.1...----|7...8.7.4...3.1.|4...3.1.0...----
+bass   r.r.o.r.f.o.f.--|r.r.t.r.f.o.t.--|r.r.o.r.f.o.r.--|r.t.f.o.r.r.f.--
+arp    4...2...4...2...|4...2...3...2...|4...3...4...2...|4...2...3...4...
+drums  5.4.2.4.1.1.2.4.|5.4.2.6.1.1.2.4.|5.4.2.4.1.1.2.6.|5.1.2.6.3.2.624.
+chords 0165
+section peril tps 6 key D mode phrygian lead saw 9
+lead   0.1.3.4.7.4.3.1.|3.4.7.8.7.4.3.1.|7.8.a.8.7.4.3.1.|6.4.3.1.4...3.1.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0156
+vary lead every 4 for 2 mode scramble seed 4411
+vary drums every 4 for 2 mode fill seed 4423
+    """);
+}
+
+// ---- Cached State Mixing ----
+
+fn music_reset_cache() {
+    g_mus_sec = -1;
+    g_mus_l2 = -1;
+    g_mus_l3 = -1;
+    g_mus_tempo = -1;
+    g_mus_trans = 99;
+    g_mus_mode = -99;
+    g_camp_l3 = -1;
+}
+
+fn music_enter_camp() {
+    if (g_mus_track != 1) {
+        g_mus_track = 1;
+        music_reset_cache();
+        tune_camp();
+    }
+}
+
+fn music_enter_battle(from_camp: bool) {
+    if (g_mus_track != 2) {
+        g_mus_track = 2;
+        music_reset_cache();
+        if (from_camp) {
+            queue_battle_from_camp();
+        } else {
+            tune_battle();
+        }
+    }
+}
+
+fn sync_camp_music() {
+    if (g_mus_track != 1) { return; }
+    let mut want_l3: i64 = 11;
+    if (g_mode == MODE_CAMP && g_camp_tab == 2) {
+        want_l3 = 0;
+    }
+    if (want_l3 != g_camp_l3) {
+        g_camp_l3 = want_l3;
+        music_lane(3, want_l3);
+    }
+}
+
+fn sync_battle_music() {
+    if (g_mus_track != 2) { return; }
+
+    let mut allies: i64 = 0;
+    let mut enemies: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            if (u_team[i] == 0) { allies += 1; }
+            else { enemies += 1; }
+        }
+        i += 1;
+    }
+
+    // Section selection: 0=main, 1=clash, 2=boss, 3=peril
+    let mut want_sec: i64 = 0;
+    if (g_beacon_hp <= 1 || allies <= 1) {
+        want_sec = 3;
+    } else if (g_stage == 7) {
+        want_sec = 2;
+    } else if (g_phase == 1 || enemies >= 4) {
+        want_sec = 1;
+    }
+
+    if (want_sec != g_mus_sec) {
+        g_mus_sec = want_sec;
+        if (want_sec == 0) {
+            music_section("main", 1);
+        } else if (want_sec == 1) {
+            music_section("clash", 1);
+        } else if (want_sec == 2) {
+            music_section("boss", 1);
+        } else {
+            music_section("peril", 0);
+        }
+    }
+
+    // Lane 2 (arp) & Lane 3 (drums) swell while previewing lethal/combo aims
+    let lethal_aim: bool = g_state == ST_AIM && pv_valid && (pv_ko || pv_ringout || pv_coll > 0);
+    let mut want_l2: i64 = 9;
+    let mut want_l3: i64 = 10;
+    if (lethal_aim || want_sec == 3) {
+        want_l2 = 15;
+        want_l3 = 14;
+    } else if (g_phase == 1 || want_sec == 2) {
+        want_l2 = 12;
+        want_l3 = 13;
+    }
+    if (want_l2 != g_mus_l2) {
+        g_mus_l2 = want_l2;
+        music_lane(2, want_l2);
+    }
+    if (want_l3 != g_mus_l3) {
+        g_mus_l3 = want_l3;
+        music_lane(3, want_l3);
+    }
+
+    // Tempo surge on Final Turn (5/5) or Colossus Phase 2
+    let mut want_tempo: i64 = 0;
+    if (g_turn >= MAX_TURNS || g_boss_p2) {
+        want_tempo = 5;
+    }
+    if (want_tempo != g_mus_tempo) {
+        g_mus_tempo = want_tempo;
+        music_tempo(want_tempo);
+    }
+
+    // Campaign altitude escalation
+    let mut want_trans: i64 = 0;
+    let mut want_mode: i64 = -1;
+    if (g_stage == 7 && g_boss_p2) {
+        want_trans = 1;
+        want_mode = 2;
+    } else if (g_stage == 6) {
+        want_trans = 3;
+    } else if (g_stage >= 3 && g_stage <= 5) {
+        want_trans = 2;
+    }
+    if (want_trans != g_mus_trans || want_mode != g_mus_mode) {
+        g_mus_trans = want_trans;
+        g_mus_mode = want_mode;
+        music_transpose(want_trans, want_mode);
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: maps.ember ---
+// ============================================================================
+// maps.ember - Eight 10x8 @map highland stages & deterministic wave spawners
+// ============================================================================
+
+fn map_char_to_tile(ch: i64) -> i64 {
+    if (ch == 46) { return T_PLAINS; }  // '.'
+    if (ch == 70) { return T_FOREST; }  // 'F'
+    if (ch == 94) { return T_RIDGE; }   // '^'
+    if (ch == 82) { return T_RUINS; }   // 'R'
+    if (ch == 126) { return T_RIVER; }  // '~'
+    if (ch == 88) { return T_CHASM; }   // 'X'
+    if (ch == 61) { return T_BRIDGE; }  // '='
+    if (ch == 66) { return T_BEACON; }  // 'B'
+    if (ch == 35) { return T_PARAPET; } // '#'
+    return T_PLAINS;
+}
+
+fn decode_stage_map(raw: u8[]) {
+    let m: u8[] = g_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let mut idx: i64 = 0;
+    for (ch in raw) {
+        let c: i64 = ch as i64;
+        if (c == 10 || c == 13 || c == 32 || c == 9) { continue; }
+        if (idx >= MAP_N) { break; }
+        let t: i64 = map_char_to_tile(c);
+        m[idx] = t as u8;
+        if (t == T_RUINS) { rh[idx] = 2; }
+        else { rh[idx] = 0; }
+        idx += 1;
+    }
+    while (idx < MAP_N) {
+        m[idx] = T_PLAINS as u8;
+        rh[idx] = 0;
+        idx += 1;
+    }
+}
+
+// @map stage1_sun_gate 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage1() {
+    let raw: u8[] = r"""
+##..XX..##
+#...X....#
+..F.R..F..
+.B..=..^..
+.B..=.....
+..F.R..F..
+#...X....#
+##..XX..##
+""";
+    decode_stage_map(raw);
+}
+// @map stage1_sun_gate end
+
+// @map stage2_whisper_pines 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage2() {
+    let raw: u8[] = r"""
+#FF.XX.FF#
+.F..X...F.
+..F.R.F...
+.B..F..^..
+..F...F...
+..R.F.R..X
+.F..B..F.X
+#FF....FF#
+""";
+    decode_stage_map(raw);
+}
+// @map stage2_whisper_pines end
+
+// @map stage3_torrent_ford 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage3() {
+    let raw: u8[] = r"""
+#...~~...#
+.F..~~..^.
+..R.==..F.
+.B..~~....
+....~~..R.
+..F.==..^.
+.B..~~..F.
+#...~~...#
+""";
+    decode_stage_map(raw);
+}
+// @map stage3_torrent_ford end
+
+// @map stage4_wind_crags 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage4() {
+    let raw: u8[] = r"""
+XX..^^..XX
+X...R....X
+..^....^..
+.B..==..^.
+....XX....
+..^....R..
+X..B..^..X
+XX......XX
+""";
+    decode_stage_map(raw);
+}
+// @map stage4_wind_crags end
+
+// @map stage5_shattered_cloister 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage5() {
+    let raw: u8[] = r"""
+###....###
+#.R.XX.R.#
+..F....F..
+.B.R..R.^.
+...R..R...
+..F....F..
+#.B.~~.R.#
+###....###
+""";
+    decode_stage_map(raw);
+}
+// @map stage5_shattered_cloister end
+
+// @map stage6_twin_beacons 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage6() {
+    let raw: u8[] = r"""
+#..X..X..#
+.B.X..X.^.
+...=..=...
+..F.~~.F..
+..^.~R.^..
+...=..=...
+.B.X..X.F.
+#..X..X..#
+""";
+    decode_stage_map(raw);
+}
+// @map stage6_twin_beacons end
+
+// @map stage7_brass_causeway 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage7() {
+    let raw: u8[] = r"""
+XXX....XXX
+XX..==..XX
+..^R..R^..
+.B..==..^.
+.B..==....
+..F.~~.F..
+XX..==..XX
+XXX....XXX
+""";
+    decode_stage_map(raw);
+}
+// @map stage7_brass_causeway end
+
+// @map stage8_eclipse_spire 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage8() {
+    let raw: u8[] = r"""
+##XX..XX##
+#..R..R..#
+..^....^..
+.B..~~..R.
+.B..~~....
+..^....^..
+#..R..R..#
+##XX..XX##
+""";
+    decode_stage_map(raw);
+}
+// @map stage8_eclipse_spire end
+
+fn load_stage_map(st: i64) {
+    if (st == 0) { load_map_stage1(); }
+    else if (st == 1) { load_map_stage2(); }
+    else if (st == 2) { load_map_stage3(); }
+    else if (st == 3) { load_map_stage4(); }
+    else if (st == 4) { load_map_stage5(); }
+    else if (st == 5) { load_map_stage6(); }
+    else if (st == 6) { load_map_stage7(); }
+    else { load_map_stage8(); }
+}
+
+// ---- Unit Spawners ----
+
+fn clear_all_units() {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        u_alive[i] = 0;
+        u_team[i] = 0;
+        u_cls[i] = 0;
+        u_x[i] = 0;
+        u_y[i] = 0;
+        u_hp[i] = 0;
+        u_maxhp[i] = 0;
+        u_mv[i] = 0;
+        u_shield[i] = 0;
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        u_vx[i] = 0;
+        u_vy[i] = 0;
+        u_flash[i] = 0;
+        u_intent[i] = INT_NONE;
+        u_tx[i] = 0;
+        u_ty[i] = 0;
+        u_dx[i] = 0;
+        u_dy[i] = 0;
+        u_order[i] = 0;
+        i += 1;
+    }
+}
+
+fn spawn_unit(slot: i64, team: i64, cls: i64, tx: i64, ty: i64) {
+    if (slot < 0 || slot >= MAX_UNITS) { return; }
+    let mut hp: i64 = UNIT_BASE_HP[cls];
+    let mut mv: i64 = UNIT_BASE_MV[cls];
+    if (team == 0) {
+        if (cls == U_WARDEN && has_upg(UPG_BRACE)) { hp += 1; }
+        if (cls == U_LANCER && has_upg(UPG_PATHFINDER)) { mv = 5; }
+    }
+    u_alive[slot] = 1;
+    u_team[slot] = team;
+    u_cls[slot] = cls;
+    u_x[slot] = tx;
+    u_y[slot] = ty;
+    u_hp[slot] = hp;
+    u_maxhp[slot] = hp;
+    u_mv[slot] = mv;
+    u_shield[slot] = 0;
+    u_acted[slot] = 0;
+    u_moved[slot] = 0;
+    u_vx[slot] = 0;
+    u_vy[slot] = 0;
+    u_flash[slot] = 0;
+    u_intent[slot] = INT_NONE;
+    u_tx[slot] = tx;
+    u_ty[slot] = ty;
+    u_dx[slot] = 0;
+    u_dy[slot] = 0;
+    u_order[slot] = 0;
+}
+
+fn find_free_enemy_slot() -> i64 {
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] == 0) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn tile_occupied(tx: i64, ty: i64) -> i64 {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0 && u_x[i] == tx && u_y[i] == ty) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn spawn_enemy_near(cls: i64, tx: i64, ty: i64) {
+    let slot: i64 = find_free_enemy_slot();
+    if (slot < 0) { return; }
+    let m: u8[] = g_map[..];
+    let mut bx: i64 = tx;
+    let mut by: i64 = ty;
+    if (tile_occupied(bx, by) >= 0 || (m[map_idx(bx, by)] as i64) == T_CHASM || (m[map_idx(bx, by)] as i64) == T_PARAPET) {
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = tx + DIR_X[d];
+            let ny: i64 = ty + DIR_Y[d];
+            if (in_bounds(nx, ny) && tile_occupied(nx, ny) < 0) {
+                let t: i64 = m[map_idx(nx, ny)] as i64;
+                if (t != T_CHASM && t != T_PARAPET && t != T_RUINS && t != T_BEACON) {
+                    bx = nx;
+                    by = ny;
+                    break;
+                }
+            }
+            d += 1;
+        }
+    }
+    spawn_unit(slot, 1, cls, bx, by);
+}
+
+fn spawn_stage_units(st: i64) {
+    clear_all_units();
+    // Deploy Vanguard squad on western sunlit bastion
+    spawn_unit(0, 0, U_WARDEN, 2, 3);
+    spawn_unit(1, 0, U_LANCER, 2, 4);
+    spawn_unit(2, 0, U_MORTAR, 1, 2);
+    // 4th slot: Astrolabe Arcanist (unlocked via Armory OR auto-guest on Stage 2+)
+    if (has_upg(UPG_SLOT4) || st == 1 || st == 7) {
+        spawn_unit(3, 0, U_ARCANIST, 1, 5);
+    }
+
+    // Grant +1 starting Shield to allies adjacent to a Helio-Beacon
+    let m: u8[] = g_map[..];
+    let mut u: i64 = 0;
+    while (u < ALLY_SLOTS) {
+        if (u_alive[u] != 0) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = u_x[u] + DIR_X[d];
+                let ny: i64 = u_y[u] + DIR_Y[d];
+                if (in_bounds(nx, ny) && (m[map_idx(nx, ny)] as i64) == T_BEACON) {
+                    u_shield[u] = 1;
+                }
+                d += 1;
+            }
+        }
+        u += 1;
+    }
+
+    // Stage-specific initial Enemy Automata formations
+    if (st == 0) {
+        spawn_unit(4, 1, U_HALBERD, 6, 3);
+        spawn_unit(5, 1, U_HALBERD, 6, 4);
+        spawn_unit(6, 1, U_BOMBARD, 8, 2);
+    } else if (st == 1) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_JUGGER, 7, 4);
+        spawn_unit(6, 1, U_SNIPER, 8, 5);
+    } else if (st == 2) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_BOMBARD, 8, 3);
+        spawn_unit(6, 1, U_SNIPER, 8, 5);
+        spawn_unit(7, 1, U_HALBERD, 6, 5);
+    } else if (st == 3) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_SNIPER, 8, 2);
+        spawn_unit(6, 1, U_BOMBARD, 7, 5);
+        spawn_unit(7, 1, U_SPIRE, 8, 4);
+    } else if (st == 4) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_HALBERD, 5, 4);
+        spawn_unit(6, 1, U_BOMBARD, 8, 2);
+        spawn_unit(7, 1, U_SPIRE, 7, 5);
+    } else if (st == 5) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_SNIPER, 8, 1);
+        spawn_unit(6, 1, U_JUGGER, 6, 5);
+        spawn_unit(7, 1, U_BOMBARD, 8, 6);
+    } else if (st == 6) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_JUGGER, 6, 4);
+        spawn_unit(6, 1, U_SNIPER, 8, 2);
+        spawn_unit(7, 1, U_SPIRE, 8, 5);
+    } else {
+        // Stage 8: Eclipse Colossus Boss + escorts
+        spawn_unit(4, 1, U_BOSS, 7, 3);
+        spawn_unit(5, 1, U_HALBERD, 6, 2);
+        spawn_unit(6, 1, U_SPIRE, 7, 5);
+    }
+}
+
+fn spawn_reinforcements(st: i64, turn: i64) -> bool {
+    if (turn != 3) { return false; }
+    if (st == 0) {
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else if (st == 1) {
+        spawn_enemy_near(U_BOMBARD, 8, 3);
+    } else if (st == 2) {
+        spawn_enemy_near(U_JUGGER, 8, 2);
+    } else if (st == 3) {
+        spawn_enemy_near(U_HALBERD, 8, 3);
+        spawn_enemy_near(U_SNIPER, 8, 5);
+    } else if (st == 4) {
+        spawn_enemy_near(U_SNIPER, 8, 4);
+        spawn_enemy_near(U_HALBERD, 7, 2);
+    } else if (st == 5) {
+        spawn_enemy_near(U_SPIRE, 8, 3);
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else if (st == 6) {
+        spawn_enemy_near(U_BOMBARD, 8, 3);
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else {
+        spawn_enemy_near(U_HALBERD, 8, 2);
+        spawn_enemy_near(U_BOMBARD, 8, 5);
+    }
+    return true;
+}
+// --- end import: maps.ember ---
+// --- begin import: tactics.ember ---
+// ============================================================================
+// tactics.ember - BFS reach, collision/push engine & dry-run action preview
+// ============================================================================
+
+// ---- Terrain & Movement Rules ----
+
+fn unit_is_hover(cls: i64) -> bool {
+    return cls == U_ARCANIST;
+}
+
+fn tile_move_cost(cls: i64, tile: i64) -> i64 {
+    if (tile == T_RUINS || tile == T_PARAPET || tile == T_BEACON) { return 99; }
+    if (unit_is_hover(cls)) { return 1; }
+    if (tile == T_CHASM) { return 99; }
+    if (tile == T_PLAINS || tile == T_BRIDGE) { return 1; }
+    if (tile == T_FOREST) {
+        if (cls == U_LANCER && has_upg(UPG_PATHFINDER)) { return 1; }
+        return 2;
+    }
+    if (tile == T_RIDGE) {
+        if (cls == U_JUGGER) { return 99; }
+        return 2;
+    }
+    if (tile == T_RIVER) { return 2; }
+    return 1;
+}
+
+fn unit_eff_mv(u: i64) -> i64 {
+    let mut mv: i64 = u_mv[u];
+    if (u_team[u] == 0 && has_upg(UPG_TAILWIND) && u_cls[u] != U_ARCANIST) {
+        let mut i: i64 = 0;
+        while (i < ALLY_SLOTS) {
+            if (u_alive[i] != 0 && u_cls[i] == U_ARCANIST) {
+                if (iabs(u_x[i] - u_x[u]) + iabs(u_y[i] - u_y[u]) == 1) {
+                    mv += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    return mv;
+}
+
+fn compute_reach(u: i64) {
+    let m: u8[] = g_map[..];
+    let r: u8[] = g_reach[..];
+    let q: u8[] = g_bfs_q[..];
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        r[i] = 0;
+        i += 1;
+    }
+    if (u < 0 || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+
+    let max_mv: i64 = unit_eff_mv(u);
+    let cls: i64 = u_cls[u];
+    let team: i64 = u_team[u];
+    let start_idx: i64 = map_idx(u_x[u], u_y[u]);
+    r[start_idx] = 1; // cost + 1
+
+    let mut head: i64 = 0;
+    let mut tail: i64 = 0;
+    q[tail] = start_idx as u8;
+    tail = (tail + 1) % MAP_N;
+
+    while (head != tail) {
+        let cur: i64 = q[head] as i64;
+        head = (head + 1) % MAP_N;
+        let cx: i64 = cur % MAP_W;
+        let cy: i64 = cur / MAP_W;
+        let cur_cost: i64 = (r[cur] as i64) - 1;
+
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = cx + DIR_X[d];
+            let ny: i64 = cy + DIR_Y[d];
+            if (in_bounds(nx, ny)) {
+                let ni: i64 = map_idx(nx, ny);
+                let step: i64 = tile_move_cost(cls, m[ni] as i64);
+                let nc: i64 = cur_cost + step;
+                if (nc <= max_mv) {
+                    let occ: i64 = tile_occupied(nx, ny);
+                    if (occ < 0 || u_team[occ] == team) {
+                        let prev: i64 = r[ni] as i64;
+                        if (prev == 0 || nc + 1 < prev) {
+                            r[ni] = (nc + 1) as u8;
+                            q[tail] = ni as u8;
+                            tail = (tail + 1) % MAP_N;
+                        }
+                    }
+                }
+            }
+            d += 1;
+        }
+    }
+}
+
+fn compute_aim_map(u: i64) {
+    let am: u8[] = g_aim_map[..];
+    let m: u8[] = g_map[..];
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        am[i] = 0;
+        i += 1;
+    }
+    if (u < 0 || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    let cls: i64 = u_cls[u];
+    am[map_idx(ux, uy)] = 1; // Self = Wait
+
+    if (cls == U_WARDEN) {
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = ux + DIR_X[d];
+            let ny: i64 = uy + DIR_Y[d];
+            if (in_bounds(nx, ny)) { am[map_idx(nx, ny)] = 1; }
+            d += 1;
+        }
+    } else if (cls == U_LANCER) {
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx1: i64 = ux + DIR_X[d];
+            let ny1: i64 = uy + DIR_Y[d];
+            if (in_bounds(nx1, ny1)) { am[map_idx(nx1, ny1)] = 1; }
+            let nx2: i64 = ux + DIR_X[d] * 2;
+            let ny2: i64 = uy + DIR_Y[d] * 2;
+            if (in_bounds(nx2, ny2)) { am[map_idx(nx2, ny2)] = 1; }
+            d += 1;
+        }
+    } else if (cls == U_MORTAR) {
+        let mut max_r: i64 = 4;
+        if ((m[map_idx(ux, uy)] as i64) == T_RIDGE) { max_r = 5; }
+        let mut ty: i64 = 0;
+        while (ty < MAP_H) {
+            let mut tx: i64 = 0;
+            while (tx < MAP_W) {
+                let dist: i64 = iabs(tx - ux) + iabs(ty - uy);
+                if (dist >= 2 && dist <= max_r) {
+                    am[map_idx(tx, ty)] = 1;
+                }
+                tx += 1;
+            }
+            ty += 1;
+        }
+    } else if (cls == U_ARCANIST) {
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let mut s: i64 = 1;
+            while (s <= 3) {
+                let nx: i64 = ux + DIR_X[d] * s;
+                let ny: i64 = uy + DIR_Y[d] * s;
+                if (in_bounds(nx, ny)) { am[map_idx(nx, ny)] = 1; }
+                s += 1;
+            }
+            d += 1;
+        }
+    }
+}
+
+// ---- Damage & Beacon Grid ----
+
+fn calc_direct_dmg(att: i64, def_u: i64, base_dmg: i64) -> i64 {
+    let m: u8[] = g_map[..];
+    let mut dmg: i64 = base_dmg;
+    if (att >= 0 && (m[map_idx(u_x[att], u_y[att])] as i64) == T_RIDGE) {
+        dmg += 1;
+    }
+    let dtile: i64 = m[map_idx(u_x[def_u], u_y[def_u])] as i64;
+    if (dtile == T_FOREST && dmg > 1) {
+        dmg -= 1;
+    }
+    if (dtile == T_RIVER) {
+        dmg += 1;
+    }
+    if (u_cls[def_u] == U_BOSS && g_boss_cracked > 0) {
+        dmg += 2;
+    }
+    return imax(1, dmg);
+}
+
+fn damage_beacon(tx: i64, ty: i64, amt: i64) {
+    if (g_beacon_sh > 0) {
+        g_beacon_sh -= 1;
+        spawn_popup(tx, ty, 0, 4);
+        sfx_shield();
+        return;
+    }
+    g_beacon_hp = imax(0, g_beacon_hp - amt);
+    g_beacon_dmg_taken += amt;
+    g_shake_t = 4;
+    spawn_popup(tx, ty, amt, 0);
+    spawn_burst(BOARD_X + tx * TILE_SZ + 7, BOARD_Y + ty * TILE_SZ + 7, C_FLAME, 8);
+    sfx_beacon_hit();
+}
+
+fn deal_unit_dmg(u: i64, dmg: i64, from_enemy: bool) -> bool {
+    if (u < 0 || u >= MAX_UNITS || u_alive[u] == 0 || dmg <= 0) { return false; }
+    if (u_shield[u] > 0) {
+        u_shield[u] -= 1;
+        spawn_popup(u_x[u], u_y[u], 0, 4);
+        sfx_shield();
+        return false;
+    }
+    u_hp[u] -= dmg;
+    u_flash[u] = 8;
+    spawn_popup(u_x[u], u_y[u], dmg, 0);
+    spawn_burst(BOARD_X + u_x[u] * TILE_SZ + 7, BOARD_Y + u_y[u] * TILE_SZ + 7, C_AMBER, 5);
+    if (u_hp[u] <= 0) {
+        u_alive[u] = 0;
+        spawn_popup(u_x[u], u_y[u], 0, 2);
+        spawn_burst(BOARD_X + u_x[u] * TILE_SZ + 7, BOARD_Y + u_y[u] * TILE_SZ + 7, C_FLAME, 10);
+        if (u_team[u] == 1) {
+            g_stage_kills += 1;
+            if (u_cls[u] == U_BOSS) { g_stage_score += 500; }
+            else { g_stage_score += 120; }
+            if (from_enemy) {
+                g_stage_ff_ko += 1;
+                g_stage_score += 100;
+                cue_combo_strike();
+            }
+        }
+        return true;
+    }
+    if (u_cls[u] == U_BOSS && !g_boss_p2 && u_hp[u] <= 5) {
+        g_boss_p2 = true;
+        u_shield[u] = 1;
+        g_banner_kind = 3;
+        g_banner_t = 36;
+    }
+    return false;
+}
+
+// ---- Push & Collision Chain Engine ----
+
+fn push_unit(u: i64, dx: i64, dy: i64, from_enemy: bool) -> bool {
+    if (u < 0 || u >= MAX_UNITS || u_alive[u] == 0) { return false; }
+    if (dx == 0 && dy == 0) { return false; }
+    if (u_cls[u] == U_WARDEN && has_upg(UPG_BRACE)) {
+        spawn_popup(u_x[u], u_y[u], 0, 4);
+        return false;
+    }
+
+    let m: u8[] = g_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let nx: i64 = u_x[u] + dx;
+    let ny: i64 = u_y[u] + dy;
+    if (!in_bounds(nx, ny)) {
+        g_shake_t = 2; sfx_slam(); spawn_popup(u_x[u], u_y[u], 1, 1);
+        deal_unit_dmg(u, 1, from_enemy);
+        return true;
+    }
+    let ni: i64 = map_idx(nx, ny);
+    let tile: i64 = m[ni] as i64;
+    if (tile == T_PARAPET) {
+        g_shake_t = 2; sfx_slam(); spawn_popup(u_x[u], u_y[u], 1, 1);
+        deal_unit_dmg(u, 1, from_enemy);
+        return true;
+    }
+    if (tile == T_RUINS) {
+        g_shake_t = 3; sfx_slam(); spawn_popup(u_x[u], u_y[u], 1, 1);
+        if (rh[ni] > 1) { rh[ni] = (rh[ni] as i64 - 1) as u8; }
+        else { rh[ni] = 0; m[ni] = T_PLAINS as u8; }
+        deal_unit_dmg(u, 1, from_enemy);
+        return true;
+    }
+    if (tile == T_BEACON) {
+        g_shake_t = 3; sfx_slam(); spawn_popup(u_x[u], u_y[u], 1, 1);
+        deal_unit_dmg(u, 1, from_enemy); damage_beacon(nx, ny, 1);
+        return true;
+    }
+
+    let occ: i64 = tile_occupied(nx, ny);
+    if (occ >= 0) {
+        g_shake_t = 3;
+        sfx_slam();
+        spawn_popup(nx, ny, 1, 1);
+        if (u_cls[occ] == U_BOSS) {
+            g_boss_cracked = 2;
+            spawn_popup(nx, ny, 0, 5);
+        }
+        let ko1: bool = deal_unit_dmg(u, 1, from_enemy);
+        let ko2: bool = deal_unit_dmg(occ, 1, from_enemy);
+        if (ko1 || ko2) { cue_combo_strike(); }
+        return true;
+    }
+
+    // Move unit into destination tile
+    u_x[u] = nx;
+    u_y[u] = ny;
+    u_vx[u] = -dx * 12;
+    u_vy[u] = -dy * 12;
+    sfx_push();
+
+    // Shift locked melee telegraph target with displaced enemy
+    if (u_team[u] == 1 && u_intent[u] == INT_MELEE) {
+        u_tx[u] += dx;
+        u_ty[u] += dy;
+    }
+
+    // Chasm Ring-Out KO for ground units!
+    if (tile == T_CHASM && !unit_is_hover(u_cls[u])) {
+        u_alive[u] = 0;
+        g_shake_t = 4;
+        sfx_ringout();
+        spawn_popup(nx, ny, 0, 3);
+        spawn_burst(BOARD_X + nx * TILE_SZ + 7, BOARD_Y + ny * TILE_SZ + 7, C_TIDE, 10);
+        if (u_team[u] == 1) {
+            g_stage_kills += 1;
+            g_stage_ringouts += 1;
+            g_stage_score += 220;
+            cue_combo_strike();
+        }
+        return true;
+    }
+
+    return false;
+}
+
+// ---- Non-Mutating Dry-Run Preview (runs only on cursor move in ST_AIM) ----
+
+fn pv_add_push(u: i64, dx: i64, dy: i64, pre_dmg: i64) {
+    if (u < 0 || u_alive[u] == 0 || pv_push_n >= 5) { return; }
+    let m: u8[] = g_map[..];
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    let nx: i64 = ux + dx;
+    let ny: i64 = uy + dy;
+    let idx: i64 = pv_push_n;
+    pv_px[idx] = ux;
+    pv_py[idx] = uy;
+    pv_pdx[idx] = dx;
+    pv_pdy[idx] = dy;
+    pv_pko[idx] = 0;
+    pv_pslam[idx] = 0;
+    pv_push_n += 1;
+
+    if (u_cls[u] == U_WARDEN && has_upg(UPG_BRACE)) { return; }
+
+    let mut eff_hp: i64 = u_hp[u];
+    if (u_shield[u] > 0 && pre_dmg > 0) {
+        // Shield absorbs first hit
+    } else {
+        eff_hp -= pre_dmg;
+    }
+
+    let mut blocked: bool = false;
+    if (!in_bounds(nx, ny)) {
+        blocked = true;
+    } else {
+        let tile: i64 = m[map_idx(nx, ny)] as i64;
+        if (tile == T_PARAPET || tile == T_RUINS || tile == T_BEACON || tile_occupied(nx, ny) >= 0) {
+            blocked = true;
+        } else if (tile == T_CHASM && !unit_is_hover(u_cls[u])) {
+            pv_ringout = true;
+            pv_ko = true;
+            pv_pko[idx] = 1;
+            return;
+        }
+    }
+
+    if (blocked) {
+        pv_coll += 1;
+        pv_pslam[idx] = 1;
+        if (eff_hp <= 1) {
+            pv_ko = true;
+            pv_pko[idx] = 1;
+        }
+    } else if (eff_hp <= 0) {
+        pv_ko = true;
+        pv_pko[idx] = 1;
+    }
+}
+
+fn preview_action(u: i64, tx: i64, ty: i64) {
+    pv_valid = false; pv_dmg = 0; pv_coll = 0; pv_ko = false;
+    pv_ringout = false; pv_ff = false; pv_beacon_sh = false;
+    pv_flank = false; pv_wait = false; pv_push_n = 0;
+    if (u < 0 || !in_bounds(tx, ty) || g_aim_map[map_idx(tx, ty)] == 0) { return; }
+    pv_valid = true;
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    if (tx == ux && ty == uy) { pv_wait = true; return; }
+
+    let cls: i64 = u_cls[u];
+    let dx: i64 = iclamp(tx - ux, -1, 1);
+    let dy: i64 = iclamp(ty - uy, -1, 1);
+    let dist: i64 = iabs(tx - ux) + iabs(ty - uy);
+
+    if (cls == U_WARDEN) {
+        let mut base: i64 = 2;
+        if (has_upg(UPG_RAM) && g_undo_straight && g_undo_dist >= 2) { base += 1; }
+        let tgt: i64 = tile_occupied(tx, ty);
+        if (tgt >= 0) {
+            let d: i64 = calc_direct_dmg(u, tgt, base);
+            pv_dmg = d;
+            if (u_hp[tgt] <= d && u_shield[tgt] == 0) { pv_ko = true; }
+            pv_add_push(tgt, dx, dy, d);
+        }
+    } else if (cls == U_LANCER) {
+        let tgt: i64 = tile_occupied(tx, ty);
+        if (dist == 1 && tgt >= 0) {
+            let d: i64 = calc_direct_dmg(u, tgt, 2);
+            pv_dmg = d;
+            if (u_hp[tgt] <= d && u_shield[tgt] == 0) { pv_ko = true; }
+            pv_add_push(tgt, dx, dy, d);
+        } else if (dist == 2 && tgt >= 0) {
+            let mut base: i64 = 1;
+            let px: i64 = tx - dx;
+            let py: i64 = ty - dy;
+            let mut k: i64 = 0;
+            while (k < ALLY_SLOTS) {
+                if (k != u && u_alive[k] != 0 && iabs(u_x[k] - px) + iabs(u_y[k] - py) == 1) {
+                    pv_flank = true;
+                }
+                k += 1;
+            }
+            if (pv_flank) {
+                base += 1;
+                if (has_upg(UPG_PINCER)) { base += 1; }
+            }
+            let d: i64 = calc_direct_dmg(u, tgt, base);
+            pv_dmg = d;
+            if (u_hp[tgt] <= d && u_shield[tgt] == 0) { pv_ko = true; }
+            pv_add_push(tgt, -dx, -dy, d);
+        }
+    } else if (cls == U_MORTAR) {
+        let mut base: i64 = 2;
+        if (has_upg(UPG_SUNBURST)) { base += 1; }
+        let ctr: i64 = tile_occupied(tx, ty);
+        if (ctr >= 0) {
+            if (!(u_team[ctr] == 0 && has_upg(UPG_SAFECORE))) {
+                let d: i64 = calc_direct_dmg(u, ctr, base);
+                pv_dmg = d;
+                if (u_hp[ctr] <= d && u_shield[ctr] == 0) { pv_ko = true; }
+            }
+        }
+        let mut dir: i64 = 0;
+        while (dir < 4) {
+            let nx: i64 = tx + DIR_X[dir];
+            let ny: i64 = ty + DIR_Y[dir];
+            if (in_bounds(nx, ny)) {
+                let nb: i64 = tile_occupied(nx, ny);
+                if (nb >= 0) { pv_add_push(nb, DIR_X[dir], DIR_Y[dir], 0); }
+            }
+            dir += 1;
+        }
+    } else if (cls == U_ARCANIST) {
+        let m: u8[] = g_map[..];
+        let mut s: i64 = 1;
+        let mut hit_first: bool = false;
+        while (s <= 3) {
+            let nx: i64 = ux + dx * s;
+            let ny: i64 = uy + dy * s;
+            if (!in_bounds(nx, ny)) { break; }
+            if ((m[map_idx(nx, ny)] as i64) == T_BEACON) { pv_beacon_sh = true; }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (occ >= 0) {
+                let mut d: i64 = 0;
+                if (!hit_first && u_team[occ] == 1) {
+                    hit_first = true;
+                    let mut base: i64 = 1;
+                    if (has_upg(UPG_TORRENT) && (m[map_idx(nx, ny)] as i64) == T_RIVER) { base += 1; }
+                    d = calc_direct_dmg(u, occ, base);
+                    pv_dmg = d;
+                    if (u_hp[occ] <= d && u_shield[occ] == 0) { pv_ko = true; }
+                }
+                pv_add_push(occ, dx, dy, d);
+            }
+            s += 1;
+        }
+    }
+}
+
+// ---- Execute Player Action ----
+
+fn execute_player_action(u: i64, tx: i64, ty: i64) {
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    u_acted[u] = 1;
+    if (tx == ux && ty == uy) {
+        sfx_step();
+        return;
+    }
+
+    let cls: i64 = u_cls[u];
+    let dx: i64 = iclamp(tx - ux, -1, 1);
+    let dy: i64 = iclamp(ty - uy, -1, 1);
+    let dist: i64 = iabs(tx - ux) + iabs(ty - uy);
+    let m: u8[] = g_map[..];
+
+    if (cls == U_WARDEN) {
+        let mut base: i64 = 2;
+        if (has_upg(UPG_RAM) && g_undo_straight && g_undo_dist >= 2) { base += 1; }
+        let tgt: i64 = tile_occupied(tx, ty);
+        sfx_hit();
+        if (tgt >= 0) {
+            let d: i64 = calc_direct_dmg(u, tgt, base);
+            let died: bool = deal_unit_dmg(tgt, d, false);
+            if (!died) { push_unit(tgt, dx, dy, false); }
+        }
+    } else if (cls == U_LANCER) {
+        let tgt: i64 = tile_occupied(tx, ty);
+        sfx_hit();
+        if (dist == 1 && tgt >= 0) {
+            let d: i64 = calc_direct_dmg(u, tgt, 2);
+            let died: bool = deal_unit_dmg(tgt, d, false);
+            if (!died) { push_unit(tgt, dx, dy, false); }
+            // Vault over target to empty back tile if open
+            let vx: i64 = tx + dx;
+            let vy: i64 = ty + dy;
+            if (in_bounds(vx, vy) && tile_occupied(vx, vy) < 0 && tile_move_cost(cls, m[map_idx(vx, vy)] as i64) < 99) {
+                u_x[u] = vx;
+                u_y[u] = vy;
+                u_vx[u] = -dx * 14;
+                u_vy[u] = -dy * 14;
+            }
+        } else if (dist == 2 && tgt >= 0) {
+            let mut base: i64 = 1;
+            let px: i64 = tx - dx;
+            let py: i64 = ty - dy;
+            let mut flank: bool = false;
+            let mut k: i64 = 0;
+            while (k < ALLY_SLOTS) {
+                if (k != u && u_alive[k] != 0 && iabs(u_x[k] - px) + iabs(u_y[k] - py) == 1) {
+                    flank = true;
+                }
+                k += 1;
+            }
+            if (flank) {
+                base += 1;
+                if (has_upg(UPG_PINCER)) { base += 1; }
+            }
+            let d: i64 = calc_direct_dmg(u, tgt, base);
+            let died: bool = deal_unit_dmg(tgt, d, false);
+            if (!died) { push_unit(tgt, -dx, -dy, false); }
+        }
+    } else if (cls == U_MORTAR) {
+        let mut base: i64 = 2;
+        if (has_upg(UPG_SUNBURST)) { base += 1; }
+        g_shake_t = 3;
+        sfx_slam();
+        spawn_burst(BOARD_X + tx * TILE_SZ + 7, BOARD_Y + ty * TILE_SZ + 7, C_GLOW, 8);
+        let ctr: i64 = tile_occupied(tx, ty);
+        if (ctr >= 0 && !(u_team[ctr] == 0 && has_upg(UPG_SAFECORE))) {
+            let d: i64 = calc_direct_dmg(u, ctr, base);
+            deal_unit_dmg(ctr, d, false);
+        }
+        let mut dir: i64 = 0;
+        while (dir < 4) {
+            let nx: i64 = tx + DIR_X[dir];
+            let ny: i64 = ty + DIR_Y[dir];
+            if (in_bounds(nx, ny)) {
+                let nb: i64 = tile_occupied(nx, ny);
+                if (nb >= 0) { push_unit(nb, DIR_X[dir], DIR_Y[dir], false); }
+            }
+            dir += 1;
+        }
+    } else if (cls == U_ARCANIST) {
+        sfx_push();
+        let mut hit_first: bool = false;
+        let mut s: i64 = 3;
+        // Push from farthest to nearest so units don't collide prematurely
+        while (s >= 1) {
+            let nx: i64 = ux + dx * s;
+            let ny: i64 = uy + dy * s;
+            if (in_bounds(nx, ny)) {
+                if ((m[map_idx(nx, ny)] as i64) == T_BEACON) {
+                    g_beacon_sh = imin(2, g_beacon_sh + 1);
+                    spawn_popup(nx, ny, 0, 4);
+                    sfx_shield();
+                }
+                let occ: i64 = tile_occupied(nx, ny);
+                if (occ >= 0) {
+                    push_unit(occ, dx, dy, false);
+                }
+            }
+            s -= 1;
+        }
+        // Apply beam damage to nearest foe in line
+        s = 1;
+        while (s <= 3) {
+            let nx: i64 = ux + dx * s;
+            let ny: i64 = uy + dy * s;
+            if (!in_bounds(nx, ny)) { break; }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (!hit_first && occ >= 0 && u_team[occ] == 1) {
+                hit_first = true;
+                let mut base: i64 = 1;
+                if (has_upg(UPG_TORRENT) && (m[map_idx(nx, ny)] as i64) == T_RIVER) { base += 1; }
+                let d: i64 = calc_direct_dmg(u, occ, base);
+                deal_unit_dmg(occ, d, false);
+            }
+            s += 1;
+        }
+    }
+}
+// --- end import: tactics.ember ---
+// --- begin import: ai.ember ---
+// ============================================================================
+// ai.ember - Sequenced telegraph resolver, intent planner & Boss AI
+// ============================================================================
+
+fn assign_enemy_orders() {
+    let mut ord: i64 = 1;
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            u_order[i] = ord;
+            ord += 1;
+        } else {
+            u_order[i] = 0;
+        }
+        i += 1;
+    }
+}
+
+fn recompute_danger_map() {
+    let dg: u8[] = g_danger[..];
+    let m: u8[] = g_map[..];
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        dg[i] = 0;
+        i += 1;
+    }
+    assign_enemy_orders();
+
+    let mut u: i64 = ALLY_SLOTS;
+    while (u < MAX_UNITS) {
+        if (u_alive[u] == 0 || u_intent[u] == INT_NONE) { u += 1; continue; }
+        let kind: i64 = u_intent[u];
+        let ux: i64 = u_x[u];
+        let uy: i64 = u_y[u];
+        if (kind == INT_MELEE || kind == INT_LOB || kind == INT_METEOR) {
+            if (in_bounds(u_tx[u], u_ty[u])) {
+                let idx: i64 = map_idx(u_tx[u], u_ty[u]);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+            }
+        } else if (kind == INT_CHARGE) {
+            let mut s: i64 = 1;
+            while (s <= 3) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                let idx: i64 = map_idx(nx, ny);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+                let t: i64 = m[idx] as i64;
+                if (t == T_PARAPET || t == T_RUINS || t == T_BEACON || t == T_RIDGE) { break; }
+                s += 1;
+            }
+        } else if (kind == INT_SNIPE) {
+            let mut s: i64 = 1;
+            while (s <= 5) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                let idx: i64 = map_idx(nx, ny);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+                let t: i64 = m[idx] as i64;
+                if (t == T_PARAPET || t == T_RUINS || tile_occupied(nx, ny) >= 0) { break; }
+                s += 1;
+            }
+        } else if (kind == INT_SHOCK) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = ux + DIR_X[d];
+                let ny: i64 = uy + DIR_Y[d];
+                if (in_bounds(nx, ny)) {
+                    let idx: i64 = map_idx(nx, ny);
+                    dg[idx] = (dg[idx] as i64 + 1) as u8;
+                }
+                d += 1;
+            }
+        } else if (kind == INT_CLEAVE) {
+            let mut k: i64 = -1;
+            while (k <= 1) {
+                let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+                let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+                if (in_bounds(nx, ny)) {
+                    let idx: i64 = map_idx(nx, ny);
+                    dg[idx] = (dg[idx] as i64 + 2) as u8;
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+}
+
+// ---- Resolve Single Enemy Telegraph (from its CURRENT tile!) ----
+
+fn hit_tile_from_enemy(att: i64, tx: i64, ty: i64, dmg: i64, do_push: bool, pdx: i64, pdy: i64) {
+    if (!in_bounds(tx, ty)) { return; }
+    let m: u8[] = g_map[..];
+    let idx: i64 = map_idx(tx, ty);
+    if ((m[idx] as i64) == T_BEACON) {
+        damage_beacon(tx, ty, 1);
+        return;
+    }
+    let occ: i64 = tile_occupied(tx, ty);
+    if (occ >= 0) {
+        let eff: i64 = calc_direct_dmg(att, occ, dmg);
+        let died: bool = deal_unit_dmg(occ, eff, true);
+        if (!died && do_push) {
+            push_unit(occ, pdx, pdy, true);
+        }
+    }
+}
+
+fn resolve_enemy_intent(u: i64) {
+    if (u < ALLY_SLOTS || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+    let kind: i64 = u_intent[u];
+    u_intent[u] = INT_NONE;
+    if (kind == INT_NONE) { return; }
+
+    let m: u8[] = g_map[..];
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    u_flash[u] = 6;
+
+    if (kind == INT_MELEE) {
+        sfx_hit();
+        hit_tile_from_enemy(u, u_tx[u], u_ty[u], 2, false, 0, 0);
+    } else if (kind == INT_LOB || kind == INT_METEOR) {
+        g_shake_t = 2;
+        sfx_slam();
+        spawn_burst(BOARD_X + u_tx[u] * TILE_SZ + 7, BOARD_Y + u_ty[u] * TILE_SZ + 7, C_FLAME, 6);
+        hit_tile_from_enemy(u, u_tx[u], u_ty[u], 2, false, 0, 0);
+    } else if (kind == INT_CHARGE) {
+        let dx: i64 = u_dx[u];
+        let dy: i64 = u_dy[u];
+        sfx_push();
+        let mut s: i64 = 1;
+        while (s <= 3) {
+            let nx: i64 = u_x[u] + dx;
+            let ny: i64 = u_y[u] + dy;
+            if (!in_bounds(nx, ny)) { break; }
+            let t: i64 = m[map_idx(nx, ny)] as i64;
+            if (t == T_CHASM) {
+                // Nudged Juggernaut charges straight into the Chasm!
+                u_x[u] = nx;
+                u_y[u] = ny;
+                u_alive[u] = 0;
+                sfx_ringout();
+                spawn_popup(nx, ny, 0, 3);
+                g_stage_kills += 1;
+                g_stage_ringouts += 1;
+                g_stage_score += 220;
+                cue_combo_strike();
+                break;
+            }
+            if (t == T_BEACON) {
+                damage_beacon(nx, ny, 1);
+                break;
+            }
+            if (t == T_PARAPET || t == T_RUINS || t == T_RIDGE) {
+                sfx_slam();
+                deal_unit_dmg(u, 1, true);
+                break;
+            }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (occ >= 0) {
+                hit_tile_from_enemy(u, nx, ny, 2, true, dx, dy);
+                break;
+            }
+            u_x[u] = nx;
+            u_y[u] = ny;
+            u_vx[u] = -dx * 10;
+            u_vy[u] = -dy * 10;
+            s += 1;
+        }
+    } else if (kind == INT_SNIPE) {
+        sfx_hit();
+        let mut s: i64 = 1;
+        while (s <= 5) {
+            let nx: i64 = ux + u_dx[u] * s;
+            let ny: i64 = uy + u_dy[u] * s;
+            if (!in_bounds(nx, ny)) { break; }
+            let t: i64 = m[map_idx(nx, ny)] as i64;
+            if (t == T_PARAPET || t == T_RUINS) { break; }
+            if (t == T_BEACON) {
+                damage_beacon(nx, ny, 1);
+                break;
+            }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (occ >= 0) {
+                hit_tile_from_enemy(u, nx, ny, 2, false, 0, 0);
+                break;
+            }
+            s += 1;
+        }
+    } else if (kind == INT_SHOCK) {
+        sfx_shield();
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = ux + DIR_X[d];
+            let ny: i64 = uy + DIR_Y[d];
+            if (in_bounds(nx, ny)) {
+                let occ: i64 = tile_occupied(nx, ny);
+                if (occ >= 0 && u_team[occ] == 1) {
+                    u_shield[occ] = 1;
+                    spawn_popup(nx, ny, 0, 4);
+                } else {
+                    hit_tile_from_enemy(u, nx, ny, 1, true, DIR_X[d], DIR_Y[d]);
+                }
+            }
+            d += 1;
+        }
+    } else if (kind == INT_CLEAVE) {
+        g_shake_t = 3;
+        sfx_slam();
+        let mut k: i64 = -1;
+        while (k <= 1) {
+            let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+            let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+            hit_tile_from_enemy(u, nx, ny, 2, true, u_dx[u], u_dy[u]);
+            k += 1;
+        }
+    }
+}
+
+// ---- Plan Next-Turn Enemy Move + Deterministic Telegraph ----
+
+fn find_nearest_target(ux: i64, uy: i64, prefer_beacon: bool) -> i64 {
+    let m: u8[] = g_map[..];
+    let mut best_idx: i64 = -1;
+    let mut best_d: i64 = 999;
+
+    // Check Beacons
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        if ((m[i] as i64) == T_BEACON) {
+            let bx: i64 = i % MAP_W;
+            let by: i64 = i / MAP_W;
+            let mut d: i64 = iabs(bx - ux) + iabs(by - uy);
+            if (prefer_beacon) { d -= 3; }
+            if (d < best_d) { best_d = d; best_idx = i; }
+        }
+        i += 1;
+    }
+
+    // Check Vanguard allies
+    let mut a: i64 = 0;
+    while (a < ALLY_SLOTS) {
+        if (u_alive[a] != 0) {
+            let d: i64 = iabs(u_x[a] - ux) + iabs(u_y[a] - uy);
+            if (d < best_d) {
+                best_d = d;
+                best_idx = map_idx(u_x[a], u_y[a]);
+            }
+        }
+        a += 1;
+    }
+    return best_idx;
+}
+
+fn plan_enemy_intent(u: i64) {
+    if (u < ALLY_SLOTS || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+    let cls: i64 = u_cls[u];
+    let prefer_b: bool = cls == U_BOMBARD || cls == U_BOSS;
+    let tgt_idx: i64 = find_nearest_target(u_x[u], u_y[u], prefer_b);
+    if (tgt_idx < 0) { u_intent[u] = INT_NONE; return; }
+    let gx: i64 = tgt_idx % MAP_W;
+    let gy: i64 = tgt_idx / MAP_W;
+
+    // Move step-by-step greedily toward target (up to u_mv[u])
+    let m: u8[] = g_map[..];
+    let mut steps: i64 = u_mv[u];
+    let want_dist: i64 = (cls == U_BOMBARD || cls == U_SNIPER) ? 3 : 1;
+
+    while (steps > 0) {
+        let cur_d: i64 = iabs(gx - u_x[u]) + iabs(gy - u_y[u]);
+        if (cur_d <= want_dist) { break; }
+        let mut best_d: i64 = cur_d;
+        let mut bx: i64 = u_x[u];
+        let mut by: i64 = u_y[u];
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = u_x[u] + DIR_X[d];
+            let ny: i64 = u_y[u] + DIR_Y[d];
+            if (in_bounds(nx, ny) && tile_occupied(nx, ny) < 0) {
+                let cost: i64 = tile_move_cost(cls, m[map_idx(nx, ny)] as i64);
+                if (cost <= steps) {
+                    let nd: i64 = iabs(gx - nx) + iabs(gy - ny);
+                    if (nd < best_d) {
+                        best_d = nd;
+                        bx = nx;
+                        by = ny;
+                    }
+                }
+            }
+            d += 1;
+        }
+        if (bx == u_x[u] && by == u_y[u]) { break; }
+        u_vx[u] = (u_x[u] - bx) * 10;
+        u_vy[u] = (u_y[u] - by) * 10;
+        u_x[u] = bx;
+        u_y[u] = by;
+        steps -= 1;
+    }
+
+    // Lock deterministic telegraph
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    let dist: i64 = iabs(gx - ux) + iabs(gy - uy);
+    let dx: i64 = iclamp(gx - ux, -1, 1);
+    let dy: i64 = iclamp(gy - uy, -1, 1);
+
+    if (cls == U_HALBERD) {
+        if (dist == 1) {
+            u_intent[u] = INT_MELEE;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_BOMBARD) {
+        if (dist >= 2 && dist <= 5) {
+            u_intent[u] = INT_LOB;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_JUGGER) {
+        if (iabs(gx - ux) >= iabs(gy - uy)) {
+            u_dx[u] = dx != 0 ? dx : -1;
+            u_dy[u] = 0;
+        } else {
+            u_dx[u] = 0;
+            u_dy[u] = dy != 0 ? dy : 1;
+        }
+        u_intent[u] = INT_CHARGE;
+    } else if (cls == U_SNIPER) {
+        if (ux == gx || uy == gy) {
+            u_dx[u] = dx;
+            u_dy[u] = dy;
+            u_intent[u] = INT_SNIPE;
+        } else if (iabs(gx - ux) <= 5) {
+            u_dx[u] = dx != 0 ? dx : -1;
+            u_dy[u] = 0;
+            u_intent[u] = INT_SNIPE;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_SPIRE) {
+        u_intent[u] = INT_SHOCK;
+    } else if (cls == U_BOSS) {
+        // Boss: Cracked Aegis decays; Phase 2 alternates Meteor & Cleave
+        if (g_boss_cracked > 0) { g_boss_cracked -= 1; }
+        // Stepping onto Beacon solar row cracks Aegis
+        let mut col_b: bool = false;
+        let mut bx: i64 = 0;
+        while (bx < MAP_W) {
+            if ((m[map_idx(bx, uy)] as i64) == T_BEACON) { col_b = true; }
+            bx += 1;
+        }
+        if (col_b && g_boss_cracked == 0 && (g_turn & 1) == 0) {
+            g_boss_cracked = 1;
+            spawn_popup(ux, uy, 0, 5);
+        }
+        if (g_boss_p2 && (g_turn & 1) == 0) {
+            u_intent[u] = INT_METEOR;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            if (iabs(gx - ux) >= iabs(gy - uy)) {
+                u_dx[u] = dx != 0 ? dx : -1;
+                u_dy[u] = 0;
+            } else {
+                u_dx[u] = 0;
+                u_dy[u] = dy != 0 ? dy : 1;
+            }
+            u_intent[u] = INT_CLEAVE;
+        }
+    }
+}
+
+fn plan_all_initial_intents() {
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            plan_enemy_intent(i);
+        }
+        i += 1;
+    }
+    recompute_danger_map();
+}
+
+// ---- Sequenced Enemy Phase (1 enemy per 18 ticks - zero CPU spikes!) ----
+
+fn begin_enemy_phase() {
+    g_phase = 1;
+    g_en_idx = ALLY_SLOTS;
+    g_en_timer = 12;
+    g_en_sub = 0;
+    g_active_en = -1;
+    g_banner_kind = 1;
+    g_banner_t = 30;
+    g_banner_next = ST_ENEMY;
+    g_state = ST_BANNER;
+    sync_battle_music();
+}
+
+fn step_enemy_phase() {
+    if (g_en_timer > 0) {
+        g_en_timer -= 1;
+        return;
+    }
+    if (g_en_sub == 0) {
+        // Resolve existing telegraphs one enemy at a time
+        while (g_en_idx < MAX_UNITS && (u_alive[g_en_idx] == 0 || u_intent[g_en_idx] == INT_NONE)) {
+            g_en_idx += 1;
+        }
+        if (g_en_idx < MAX_UNITS) {
+            g_active_en = g_en_idx;
+            resolve_enemy_intent(g_en_idx);
+            recompute_danger_map();
+            g_en_idx += 1;
+            g_en_timer = 18;
+            return;
+        }
+        // Finished resolving all telegraphs -> check defeat/victory or reinforcements
+        g_active_en = -1;
+        if (check_battle_end()) { return; }
+        g_turn += 1;
+        if (g_turn > MAX_TURNS && g_stage < 7) {
+            finish_battle_victory();
+            return;
+        }
+        if (spawn_reinforcements(g_stage, g_turn)) {
+            g_banner_kind = 2;
+            g_banner_t = 28;
+        }
+        g_en_sub = 1;
+        g_en_idx = ALLY_SLOTS;
+        g_en_timer = 8;
+        return;
+    }
+
+    // Sub-phase 1: Move & lock next-turn telegraphs one enemy at a time
+    while (g_en_idx < MAX_UNITS && u_alive[g_en_idx] == 0) {
+        g_en_idx += 1;
+    }
+    if (g_en_idx < MAX_UNITS) {
+        g_active_en = g_en_idx;
+        plan_enemy_intent(g_en_idx);
+        recompute_danger_map();
+        g_en_idx += 1;
+        g_en_timer = 10;
+        return;
+    }
+
+    // Done! Return to Player Phase
+    g_active_en = -1;
+    begin_player_phase();
+}
+// --- end import: ai.ember ---
+// --- begin import: camp.ember ---
+// ============================================================================
+// camp.ember - Sunlit Title Diorama, 3-Tab Sky-Camp & Stage Summary
+// ============================================================================
+
+fn draw_stage_name(st: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (st == 0) { text("S1 SUN GATE"); }
+    else if (st == 1) { text("S2 WHISPER PINES"); }
+    else if (st == 2) { text("S3 TORRENT FORD"); }
+    else if (st == 3) { text("S4 WIND CRAGS"); }
+    else if (st == 4) { text("S5 CLOISTER"); }
+    else if (st == 5) { text("S6 TWIN BEACONS"); }
+    else if (st == 6) { text("S7 BRASS CAUSEWAY"); }
+    else { text("S8 ECLIPSE SPIRE"); }
+}
+
+fn draw_upg_name(idx: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (idx == 0) { text("WARDEN: BRACE +1HP"); }
+    else if (idx == 1) { text("WARDEN: RAM CHARGE"); }
+    else if (idx == 2) { text("LANCER: PATHFINDER"); }
+    else if (idx == 3) { text("LANCER: PINCER +1D"); }
+    else if (idx == 4) { text("MORTAR: SAFE CORE"); }
+    else if (idx == 5) { text("MORTAR: SUNBURST"); }
+    else if (idx == 6) { text("ARCANE: TORRENT"); }
+    else if (idx == 7) { text("ARCANE: TAILWIND"); }
+    else if (idx == 8) { text("SQUAD: 4TH SLOT"); }
+    else if (idx == 9) { text("GRID: BEACON +1HP"); }
+    else { text("CORE: CHRONOS +1"); }
+}
+
+fn draw_upg_desc(idx: i64, x: i64, y: i64) {
+    color(C_MIST);
+    cursor(x, y);
+    if (idx == 0) { text("PUSH IMMUNE +1 MAX HP"); }
+    else if (idx == 1) { text("+1 DMG AFTER 2+ MOVE"); }
+    else if (idx == 2) { text("MV 5 & FREE FORESTS"); }
+    else if (idx == 3) { text("+1 FLANK PULL DMG"); }
+    else if (idx == 4) { text("0 ALLY CENTER DMG"); }
+    else if (idx == 5) { text("+1 MORTAR CENTER DMG"); }
+    else if (idx == 6) { text("+1 BEAM DMG ON RIVER"); }
+    else if (idx == 7) { text("+1 MV TO ADJ ALLIES"); }
+    else if (idx == 8) { text("DEPLOY ARCANIST ALL"); }
+    else if (idx == 9) { text("+1 SHARED BEACON HP"); }
+    else { text("2 REWINDS PER STAGE"); }
+}
+
+// ---- Title Screen (Sunlit Highland Citadel Diorama) ----
+
+fn tick_title() {
+    g_mode_t += 1;
+    if (btnp(BTN_UP) || btnp(BTN_DOWN)) {
+        g_title_sel = 1 - g_title_sel;
+        sfx_cursor();
+    }
+    if (btnp(BTN_A) || btnp(BTN_START)) {
+        sfx_select();
+        if (g_title_sel == 0) {
+            g_mode = MODE_CAMP;
+            g_camp_tab = 0;
+            g_camp_sel = iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1);
+            load_stage_map(g_camp_sel);
+            sync_camp_music();
+        } else {
+            start_stage(iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1), true);
+        }
+    }
+}
+
+fn draw_title() {
+    backlight(96);
+    light(-1);
+    cls(C_TIDE);
+
+    // Highland sunlit sky bands & cloud-sea
+    color(C_SLATE);
+    rect(0, 0, 160, 36);
+    color(C_TIDE);
+    rect(0, 36, 160, 52);
+    // Drifting highland clouds
+    let drift: i64 = (g_mode_t / 6) % 160;
+    color(C_FROST);
+    rect((drift + 10) % 160, 40, 24, 4);
+    rect((drift + 95) % 160, 48, 30, 4);
+    color(C_FROST);
+    rect(0, 88, 160, 56);
+    color(C_MIST);
+    rect(0, 96, 160, 48);
+
+    // Distant sunlit limestone peaks
+    color(C_FOG);
+    rect(8, 66, 36, 30);
+    rect(16, 56, 20, 10);
+    rect(112, 62, 42, 34);
+    rect(122, 52, 22, 10);
+
+    // Central Citadel Terrace
+    color(C_SLATE);
+    rect(34, 76, 92, 24);
+    color(C_MIST);
+    rect(38, 72, 84, 6);
+    color(C_FROST);
+    rect(40, 70, 80, 3);
+
+    // Glowing Helio-Beacon Tower + Sunbeams
+    light(100);
+    color(C_GLOW);
+    circ(80, 54, 14 + ((g_mode_t / 16) & 1));
+    color(C_SPARK);
+    circ(80, 54, 8);
+    spr(SPR_BEACON_BIG, 72, 51, 0);
+
+    // Vanguard silhouettes on parapet
+    let bob: i64 = (g_mode_t / 20) & 1;
+    spr(bob == 0 ? SPR_WARDEN : SPR_WARDEN_B, 50, 59, 0);
+    spr(bob == 0 ? SPR_LANCER : SPR_LANCER_B, 98, 59, 1);
+
+    // Title Banner (centered over crisp twilight-slate header)
+    textscale(2);
+    color(C_VOID);
+    cursor(46, 9);
+    text("SUNWARD");
+    color(C_SPARK);
+    cursor(45, 8);
+    text("SUNWARD");
+    textscale(1);
+
+    color(C_VOID);
+    cursor(43, 27);
+    text("CITADEL TACTICS");
+    color(C_AMBER);
+    cursor(42, 26);
+    text("CITADEL TACTICS");
+
+    // Menu Panel
+    color(C_VOID);
+    rect(26, 98, 108, 30);
+    color(C_AMBER);
+    rectb(26, 98, 108, 30);
+
+    color(g_title_sel == 0 ? C_GLOW : C_MIST);
+    cursor(38, 104);
+    text(g_title_sel == 0 ? "> SKY-CAMP" : "  SKY-CAMP");
+
+    color(g_title_sel == 1 ? C_GLOW : C_MIST);
+    cursor(38, 115);
+    text(g_title_sel == 1 ? "> QUICK SORTIE" : "  QUICK SORTIE");
+
+    // Footer Best Score & Medals
+    color(C_NIGHT);
+    rect(0, 132, 160, 12);
+    color(C_GLOW);
+    cursor(6, 135);
+    text("BEST:");
+    num(g_best_score);
+    cursor(94, 135);
+    text("MEDALS:");
+    num(count_medals());
+    text("/24");
+}
+
+// ---- Sky-Camp Hub (WAR MAP / ARMORY / CHRONICLE) ----
+
+fn tick_camp() {
+    g_mode_t += 1;
+    if (btnp(BTN_LEFT) || btnp(BTN_SELECT)) {
+        g_camp_tab = (g_camp_tab + 2) % 3;
+        g_camp_sel = g_camp_tab == 0 ? iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1) : 0;
+        g_camp_scroll = 0;
+        if (g_camp_tab == 0) { load_stage_map(g_camp_sel); }
+        sync_camp_music();
+        sfx_cursor();
+    } else if (btnp(BTN_RIGHT)) {
+        g_camp_tab = (g_camp_tab + 1) % 3;
+        g_camp_sel = g_camp_tab == 0 ? iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1) : 0;
+        g_camp_scroll = 0;
+        if (g_camp_tab == 0) { load_stage_map(g_camp_sel); }
+        sync_camp_music();
+        sfx_cursor();
+    }
+
+    if (btnp(BTN_B)) {
+        g_mode = MODE_TITLE;
+        sfx_cancel();
+        return;
+    }
+
+    if (g_camp_tab == 0) {
+        if (btnp(BTN_UP) && g_camp_sel > 0) {
+            g_camp_sel -= 1;
+            load_stage_map(g_camp_sel);
+            sfx_cursor();
+        } else if (btnp(BTN_DOWN) && g_camp_sel < MAX_STAGES - 1) {
+            g_camp_sel += 1;
+            load_stage_map(g_camp_sel);
+            sfx_cursor();
+        } else if (btnp(BTN_A) || btnp(BTN_START)) {
+            if (g_camp_sel < g_stage_unlock) {
+                sfx_select();
+                start_stage(g_camp_sel, true);
+            } else {
+                sfx_cancel();
+            }
+        }
+    } else if (g_camp_tab == 1) {
+        if (btnp(BTN_UP) && g_camp_sel > 0) {
+            g_camp_sel -= 1;
+            if (g_camp_sel < g_camp_scroll) { g_camp_scroll = g_camp_sel; }
+            sfx_cursor();
+        } else if (btnp(BTN_DOWN) && g_camp_sel < MAX_UPG - 1) {
+            g_camp_sel += 1;
+            if (g_camp_sel >= g_camp_scroll + 6) { g_camp_scroll = g_camp_sel - 5; }
+            sfx_cursor();
+        } else if (btnp(BTN_A)) {
+            let cost: i64 = UPG_COST[g_camp_sel];
+            if (!has_upg(g_camp_sel) && g_crests >= cost) {
+                g_crests -= cost;
+                g_upg_mask = g_upg_mask | (1 << g_camp_sel);
+                save_progress();
+                sfx_upgrade();
+            } else {
+                sfx_cancel();
+            }
+        }
+    }
+}
+
+fn draw_camp_minimap(ox: i64, oy: i64) {
+    let m: u8[] = g_map[..];
+    color(C_VOID);
+    rect(ox - 1, oy - 1, 42, 34);
+    let mut ty: i64 = 0;
+    while (ty < MAP_H) {
+        let mut tx: i64 = 0;
+        while (tx < MAP_W) {
+            let t: i64 = m[map_idx(tx, ty)] as i64;
+            let mut col: i64 = C_MIST;
+            if (t == T_FOREST) { col = C_TIDE; }
+            else if (t == T_RIDGE) { col = C_STEEL; }
+            else if (t == T_RUINS) { col = C_FROST; }
+            else if (t == T_RIVER) { col = C_TIDE; }
+            else if (t == T_CHASM) { col = C_VOID; }
+            else if (t == T_BRIDGE) { col = C_AMBER; }
+            else if (t == T_BEACON) { col = C_GLOW; }
+            else if (t == T_PARAPET) { col = C_SLATE; }
+            color(col);
+            rect(ox + tx * 4, oy + ty * 4, 4, 4);
+            tx += 1;
+        }
+        ty += 1;
+    }
+    color(C_AMBER);
+    rectb(ox - 1, oy - 1, 42, 34);
+}
+
+fn draw_camp() {
+    backlight(92);
+    light(-1);
+    cls(C_NIGHT);
+    light(100);
+
+    // Top Tab Bar
+    color(C_SLATE);
+    rect(0, 0, 160, 14);
+    color(g_camp_tab == 0 ? C_GLOW : C_MIST);
+    cursor(5, 4);
+    text(g_camp_tab == 0 ? "[MAP]" : " MAP ");
+    color(g_camp_tab == 1 ? C_GLOW : C_MIST);
+    cursor(40, 4);
+    text(g_camp_tab == 1 ? "[ARMORY]" : " ARMORY ");
+    color(g_camp_tab == 2 ? C_GLOW : C_MIST);
+    cursor(90, 4);
+    text(g_camp_tab == 2 ? "[CODEX]" : " CODEX ");
+
+    // Sun-Crest counter
+    spr(SPR_CREST, 134, 3, 0);
+    color(C_SPARK);
+    cursor(144, 4);
+    num(g_crests);
+
+    if (g_camp_tab == 0) {
+        // WAR MAP: Left list of 8 stages + Right live map preview
+        let mut s: i64 = 0;
+        while (s < MAX_STAGES) {
+            let y: i64 = 20 + s * 13;
+            let locked: bool = s >= g_stage_unlock;
+            if (s == g_camp_sel) {
+                color(C_DUSK);
+                rect(3, y - 2, 102, 11);
+                color(C_AMBER);
+                rectb(3, y - 2, 102, 11);
+            }
+            let col: i64 = locked ? C_STEEL : (s == g_camp_sel ? C_SPARK : C_FROST);
+            draw_stage_name(s, 7, y, col);
+            // 3 medal pips
+            let mut mb: i64 = 0;
+            while (mb < 3) {
+                let got: bool = ((g_medal_mask >> (s * 3 + mb)) & 1) != 0;
+                color(got ? C_GLOW : C_SLATE);
+                rect(88 + mb * 5, y + 1, 3, 4);
+                mb += 1;
+            }
+            s += 1;
+        }
+        draw_camp_minimap(112, 22);
+        color(C_GLOW);
+        cursor(112, 62);
+        text("MEDALS");
+        let b0: bool = ((g_medal_mask >> (g_camp_sel * 3)) & 1) != 0;
+        let b1: bool = ((g_medal_mask >> (g_camp_sel * 3 + 1)) & 1) != 0;
+        let b2: bool = ((g_medal_mask >> (g_camp_sel * 3 + 2)) & 1) != 0;
+        color(b0 ? C_GLOW : C_FOG);
+        cursor(112, 72);
+        text("* CLEAR");
+        color(b1 ? C_GLOW : C_FOG);
+        cursor(112, 81);
+        text("* 0 GRID");
+        color(b2 ? C_GLOW : C_FOG);
+        cursor(112, 90);
+        text("* STYLE");
+
+        color(C_VOID);
+        rect(0, 128, 160, 16);
+        color(C_AMBER);
+        cursor(6, 133);
+        if (g_camp_sel < g_stage_unlock) {
+            text("A:LAUNCH  L/R:TABS  B:TITLE");
+        } else {
+            text("CLEAR PRIOR STAGE TO UNLOCK");
+        }
+    } else if (g_camp_tab == 1) {
+        // ARMORY: 6 visible upgrade rows
+        let mut r: i64 = 0;
+        while (r < 6) {
+            let idx: i64 = g_camp_scroll + r;
+            if (idx >= MAX_UPG) { break; }
+            let y: i64 = 20 + r * 15;
+            let owned: bool = has_upg(idx);
+            if (idx == g_camp_sel) {
+                color(C_DUSK);
+                rect(4, y - 2, 152, 13);
+                color(C_AMBER);
+                rectb(4, y - 2, 152, 13);
+            }
+            let col: i64 = owned ? C_TIDE : (idx == g_camp_sel ? C_SPARK : C_FROST);
+            draw_upg_name(idx, 8, y + 1, col);
+            cursor(122, y + 1);
+            if (owned) {
+                color(C_TIDE);
+                text("OWNED");
+            } else {
+                color(g_crests >= UPG_COST[idx] ? C_GLOW : C_FLAME);
+                num(UPG_COST[idx]);
+                text(" CR");
+            }
+            r += 1;
+        }
+        color(C_VOID);
+        rect(0, 114, 160, 30);
+        color(C_AMBER);
+        line(0, 114, 159, 114);
+        draw_upg_desc(g_camp_sel, 8, 119);
+        color(C_GLOW);
+        cursor(8, 132);
+        text("A:PURCHASE  L/R:TABS  B:BACK");
+    } else {
+        // CHRONICLE & CODEX
+        color(C_GLOW);
+        cursor(8, 20);
+        text("SUNWARD CAMPAIGN RECORD");
+        color(C_FROST);
+        cursor(8, 32);
+        text("BEST SCORE: ");
+        num(g_best_score);
+        cursor(8, 42);
+        text("VICTORIES:  ");
+        num(g_stat_wins);
+        cursor(8, 52);
+        text("RING-OUTS:  ");
+        num(g_stat_ringouts);
+        cursor(8, 62);
+        text("FRIEND-KO:  ");
+        num(g_stat_ff);
+
+        color(C_AMBER);
+        cursor(8, 76);
+        text("TERRAIN TACTICS:");
+        color(C_MIST);
+        cursor(8, 86);
+        text("FOREST: -1 DMG TAKEN");
+        cursor(8, 95);
+        text("RIDGE:  +1 DMG & +1 RNG");
+        cursor(8, 104);
+        text("RIVER:  +1 DMG TAKEN");
+        cursor(8, 113);
+        text("CHASM:  PUSH = INSTANT KO!");
+        cursor(8, 122);
+        text("RUINS:  SLAM = +1D & BREAK");
+
+        color(C_GLOW);
+        cursor(8, 134);
+        text("L/R:TABS   B:TITLE");
+    }
+}
+
+// ---- Victory / Defeat Summary ----
+
+fn tick_summary() {
+    g_mode_t += 1;
+    if (g_mode_t < 15) { return; }
+    if (btnp(BTN_A) || btnp(BTN_START) || btnp(BTN_B)) {
+        sfx_select();
+        g_mode = MODE_CAMP;
+        g_camp_tab = 0;
+        g_camp_sel = iclamp(g_stage_unlock - 1, 0, MAX_STAGES - 1);
+        load_stage_map(g_camp_sel);
+        music_enter_camp();
+        sync_camp_music();
+    }
+}
+
+fn draw_summary() {
+    backlight(90);
+    light(-1);
+    cls(C_NIGHT);
+    light(100);
+
+    let win: bool = g_mode == MODE_VICTORY;
+    color(win ? C_AMBER : C_EMBER);
+    rect(12, 12, 136, 120);
+    color(C_VOID);
+    rect(14, 14, 132, 116);
+
+    textscale(2);
+    color(win ? C_SPARK : C_FLAME);
+    cursor(win ? 28 : 34, 22);
+    text(win ? "VICTORY" : "DEFEAT");
+    textscale(1);
+
+    draw_stage_name(g_stage, 26, 44, C_GLOW);
+
+    color(C_FROST);
+    cursor(26, 58);
+    text("SCORE:     ");
+    num(g_stage_score);
+    cursor(26, 68);
+    text("KILLS:     ");
+    num(g_stage_kills);
+    cursor(26, 78);
+    text("RING-OUTS: ");
+    num(g_stage_ringouts);
+    cursor(26, 88);
+    text("BEACON HP: ");
+    num(g_beacon_hp);
+    text("/");
+    num(g_beacon_max);
+
+    if (win) {
+        color(C_GLOW);
+        cursor(26, 102);
+        text("NEW CRESTS: +");
+        num(g_stage_medals_new);
+    }
+
+    color(C_TIDE);
+    cursor(32, 118);
+    text("PRESS A FOR SKY-CAMP");
+}
+// --- end import: camp.ember ---
+// --- begin import: render.ember ---
+// ============================================================================
+// render.ember - Daylight tabletop renderer, telegraphs, HUD & overlays
+// ============================================================================
+
+fn draw_unit_name(cls: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (cls == U_WARDEN) { text("WARDEN"); }
+    else if (cls == U_LANCER) { text("LANCER"); }
+    else if (cls == U_MORTAR) { text("MORTAR"); }
+    else if (cls == U_ARCANIST) { text("ARCANIST"); }
+    else if (cls == U_HALBERD) { text("HALBERD"); }
+    else if (cls == U_BOMBARD) { text("BOMBARD"); }
+    else if (cls == U_JUGGER) { text("JUGGER"); }
+    else if (cls == U_SNIPER) { text("SNIPER"); }
+    else if (cls == U_SPIRE) { text("SPIRE"); }
+    else { text("COLOSSUS"); }
+}
+
+fn draw_tile_tag(t: i64, x: i64, y: i64) {
+    color(C_MIST);
+    cursor(x, y);
+    if (t == T_PLAINS) { text("[PLAINS]"); }
+    else if (t == T_FOREST) { text("[FOREST -1D]"); }
+    else if (t == T_RIDGE) { text("[RIDGE +1D]"); }
+    else if (t == T_RUINS) { text("[RUINS WALL]"); }
+    else if (t == T_RIVER) { text("[RIVER +1D]"); }
+    else if (t == T_CHASM) { text("[CHASM: KO]"); }
+    else if (t == T_BRIDGE) { text("[BRIDGE]"); }
+    else if (t == T_BEACON) { text("[BEACON]"); }
+    else { text("[PARAPET]"); }
+}
+
+fn draw_board_tiles() {
+    let m: u8[] = g_map[..];
+    let mut ty: i64 = 0;
+    while (ty < MAP_H) {
+        let wy: i64 = BOARD_Y + ty * TILE_SZ;
+        let mut tx: i64 = 0;
+        while (tx < MAP_W) {
+            let wx: i64 = BOARD_X + tx * TILE_SZ;
+            let t: i64 = m[map_idx(tx, ty)] as i64;
+            if (t == T_BEACON) { light(100); }
+            else { light(-1); }
+            spr(SPR_T_PLAINS + t, wx, wy, 0);
+            // Subtle daylight checkerboard bevel on plains
+            if (t == T_PLAINS && ((tx + ty) & 1) == 1) {
+                pset(wx + 1, wy + 1, C_FROST);
+                pset(wx + 12, wy + 12, C_STEEL);
+            }
+            if (t == T_BEACON && g_beacon_sh > 0) {
+                color(C_TIDE);
+                rectb(wx + 1, wy + 1, 12, 12);
+            }
+            tx += 1;
+        }
+        ty += 1;
+    }
+    light(100);
+}
+
+fn draw_move_and_aim_overlays() {
+    if (g_state == ST_MOVE) {
+        let r: u8[] = g_reach[..];
+        color(C_TIDE);
+        let mut ty: i64 = 0;
+        while (ty < MAP_H) {
+            let mut tx: i64 = 0;
+            while (tx < MAP_W) {
+                if (r[map_idx(tx, ty)] != 0) {
+                    let wx: i64 = BOARD_X + tx * TILE_SZ;
+                    let wy: i64 = BOARD_Y + ty * TILE_SZ;
+                    rectb(wx, wy, TILE_SZ, TILE_SZ);
+                }
+                tx += 1;
+            }
+            ty += 1;
+        }
+    } else if (g_state == ST_AIM) {
+        let am: u8[] = g_aim_map[..];
+        color(C_AMBER);
+        let mut ty: i64 = 0;
+        while (ty < MAP_H) {
+            let mut tx: i64 = 0;
+            while (tx < MAP_W) {
+                if (am[map_idx(tx, ty)] != 0) {
+                    let wx: i64 = BOARD_X + tx * TILE_SZ;
+                    let wy: i64 = BOARD_Y + ty * TILE_SZ;
+                    rectb(wx, wy, TILE_SZ, TILE_SZ);
+                }
+                tx += 1;
+            }
+            ty += 1;
+        }
+        // Live blinking Push / Slam / KO ghosts from preview_action()
+        if (pv_valid && ((frame() / 8) & 1) == 0) {
+            let mut i: i64 = 0;
+            while (i < pv_push_n) {
+                let x0: i64 = BOARD_X + pv_px[i] * TILE_SZ + 7;
+                let y0: i64 = BOARD_Y + pv_py[i] * TILE_SZ + 7;
+                let nx: i64 = pv_px[i] + pv_pdx[i];
+                let ny: i64 = pv_py[i] + pv_pdy[i];
+                let x1: i64 = BOARD_X + nx * TILE_SZ + 7;
+                let y1: i64 = BOARD_Y + ny * TILE_SZ + 7;
+                color(pv_pko[i] != 0 ? C_FLAME : C_AMBER);
+                line(x0, y0, x1, y1);
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 2, BOARD_Y + ny * TILE_SZ + 2, 10, 10);
+                }
+                if (pv_pko[i] != 0) {
+                    spr(SPR_SKULL, BOARD_X + pv_px[i] * TILE_SZ + 3, BOARD_Y + pv_py[i] * TILE_SZ + 2, 0);
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
+fn draw_telegraphs() {
+    let pulse: bool = ((frame() / 12) & 1) == 0;
+    let m: u8[] = g_map[..];
+    let mut u: i64 = ALLY_SLOTS;
+    while (u < MAX_UNITS) {
+        if (u_alive[u] == 0 || u_intent[u] == INT_NONE) { u += 1; continue; }
+        let kind: i64 = u_intent[u];
+        let ux: i64 = u_x[u];
+        let uy: i64 = u_y[u];
+        let x0: i64 = BOARD_X + ux * TILE_SZ + 7;
+        let y0: i64 = BOARD_Y + uy * TILE_SZ + 7;
+        color(u == g_active_en ? C_SPARK : C_FLAME);
+
+        if (kind == INT_MELEE || kind == INT_LOB || kind == INT_METEOR) {
+            if (in_bounds(u_tx[u], u_ty[u])) {
+                let wx: i64 = BOARD_X + u_tx[u] * TILE_SZ;
+                let wy: i64 = BOARD_Y + u_ty[u] * TILE_SZ;
+                line(x0, y0, wx + 7, wy + 7);
+                if (pulse) { rectb(wx + 1, wy + 1, 12, 12); }
+                else { rectb(wx + 2, wy + 2, 10, 10); }
+            }
+        } else if (kind == INT_CHARGE || kind == INT_SNIPE) {
+            let max_s: i64 = kind == INT_CHARGE ? 3 : 5;
+            let mut ex: i64 = ux;
+            let mut ey: i64 = uy;
+            let mut s: i64 = 1;
+            while (s <= max_s) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                ex = nx;
+                ey = ny;
+                let t: i64 = m[map_idx(nx, ny)] as i64;
+                if (t == T_PARAPET || t == T_RUINS || t == T_BEACON) { break; }
+                if (kind == INT_SNIPE && tile_occupied(nx, ny) >= 0) { break; }
+                s += 1;
+            }
+            line(x0, y0, BOARD_X + ex * TILE_SZ + 7, BOARD_Y + ey * TILE_SZ + 7);
+            if (pulse) {
+                rectb(BOARD_X + ex * TILE_SZ + 2, BOARD_Y + ey * TILE_SZ + 2, 10, 10);
+            }
+        } else if (kind == INT_SHOCK) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = ux + DIR_X[d];
+                let ny: i64 = uy + DIR_Y[d];
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 2, BOARD_Y + ny * TILE_SZ + 2, 10, 10);
+                }
+                d += 1;
+            }
+        } else if (kind == INT_CLEAVE) {
+            let mut k: i64 = -1;
+            while (k <= 1) {
+                let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+                let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+                if (in_bounds(nx, ny)) {
+                    rectb(BOARD_X + nx * TILE_SZ + 1, BOARD_Y + ny * TILE_SZ + 1, 12, 12);
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+}
+
+fn draw_units() {
+    let bob: i64 = (frame() / 22) & 1;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] == 0) { i += 1; continue; }
+        let wx: i64 = BOARD_X + u_x[i] * TILE_SZ + u_vx[i];
+        let wy: i64 = BOARD_Y + u_y[i] * TILE_SZ + u_vy[i];
+        let cls: i64 = u_cls[i];
+
+        if (i == g_sel_u || i == g_active_en) { light(100); }
+        else if (u_team[i] == 0 && u_acted[i] == 0) { light(100); }
+        else { light(-1); }
+
+        if (u_flash[i] > 0 && (u_flash[i] & 1) == 0) {
+            pal(C_CINDER, C_SPARK);
+            pal(C_EMBER, C_SPARK);
+            pal(C_TIDE, C_SPARK);
+        } else if (u_team[i] == 0 && u_acted[i] != 0) {
+            pal(C_TIDE, C_STEEL);
+            pal(C_FROST, C_FOG);
+            pal(C_AMBER, C_STEEL);
+        }
+
+        let mut sid: i64 = cls;
+        if (u_team[i] == 0 && u_acted[i] == 0 && bob == 1) {
+            sid = SPR_WARDEN_B + cls;
+        }
+        spr(sid, wx + 1, wy + 1, 0);
+        palreset();
+
+        // Micro 2x2 HP & Shield pips at bottom of tile
+        light(100);
+        let mut p: i64 = 0;
+        let show_hp: i64 = imin(5, u_hp[i]);
+        while (p < show_hp) {
+            color(u_team[i] == 0 ? C_TIDE : C_FLAME);
+            rect(wx + 2 + p * 2, wy + 11, 1, 2);
+            p += 1;
+        }
+        if (u_hp[i] > 5) {
+            color(C_GLOW);
+            rect(wx + 2, wy + 9, imin(5, u_hp[i] - 5) * 2, 1);
+        }
+        if (u_shield[i] > 0) {
+            color(C_SPARK);
+            rect(wx + 10, wy + 1, 3, 3);
+        }
+        i += 1;
+    }
+}
+
+fn draw_cursor_and_fx() {
+    light(100);
+    // Animated cursor brackets
+    let cx: i64 = BOARD_X + g_cx * TILE_SZ;
+    let cy: i64 = BOARD_Y + g_cy * TILE_SZ;
+    color(((frame() / 10) & 1) == 0 ? C_SPARK : C_GLOW);
+    line(cx, cy, cx + 3, cy);
+    line(cx, cy, cx, cy + 3);
+    line(cx + 13, cy, cx + 10, cy);
+    line(cx + 13, cy, cx + 13, cy + 3);
+    line(cx, cy + 13, cx + 3, cy + 13);
+    line(cx, cy + 13, cx, cy + 10);
+    line(cx + 13, cy + 13, cx + 10, cy + 13);
+    line(cx + 13, cy + 13, cx + 13, cy + 10);
+
+    // Particles
+    let mut i: i64 = 0;
+    while (i < MAX_PART) {
+        if (pt_t[i] > 0) {
+            pset(pt_x[i], pt_y[i], pt_c[i]);
+        }
+        i += 1;
+    }
+
+    // Floating Popups
+    i = 0;
+    while (i < MAX_POP) {
+        if (pop_t[i] > 0) {
+            let px: i64 = iclamp(pop_x[i], 4, 128);
+            let py: i64 = iclamp(pop_y[i], 14, 118);
+            let k: i64 = pop_kind[i];
+            color(C_VOID);
+            cursor(px + 1, py + 1);
+            if (k == 0) { text("-"); num(pop_val[i]); }
+            else if (k == 1) { text("SLAM!"); }
+            else if (k == 2) { text("KO!"); }
+            else if (k == 3) { text("RING OUT!"); }
+            else if (k == 4) { text("SHIELD"); }
+            else { text("CRACK!"); }
+
+            color(k == 4 ? C_TIDE : (k == 3 ? C_SPARK : C_GLOW));
+            cursor(px, py);
+            if (k == 0) { text("-"); num(pop_val[i]); }
+            else if (k == 1) { text("SLAM!"); }
+            else if (k == 2) { text("KO!"); }
+            else if (k == 3) { text("RING OUT!"); }
+            else if (k == 4) { text("SHIELD"); }
+            else { text("CRACK!"); }
+        }
+        i += 1;
+    }
+}
+
+fn draw_hud_and_pillars() {
+    light(100);
+    // Top HUD (y=0..12)
+    color(C_VOID);
+    rect(0, 0, 160, 13);
+    color(C_SLATE);
+    line(0, 12, 159, 12);
+
+    color(g_phase == 0 ? C_SPARK : C_FLAME);
+    cursor(3, 3);
+    if (g_phase == 0) {
+        text("T");
+        num(g_turn);
+        text("/");
+        num(MAX_TURNS);
+    } else {
+        text("ENEMY");
+    }
+
+    // Shared Beacon Grid Bar
+    color(C_AMBER);
+    cursor(34, 3);
+    text("B:");
+    let mut b: i64 = 0;
+    while (b < g_beacon_max) {
+        color(b < g_beacon_hp ? C_GLOW : C_DUSK);
+        rect(45 + b * 6, 3, 4, 6);
+        b += 1;
+    }
+    if (g_beacon_sh > 0) {
+        color(C_TIDE);
+        rect(45 + g_beacon_max * 6, 3, 3, 6);
+    }
+
+    // Ready Vanguard Pips
+    let mut a: i64 = 0;
+    while (a < ALLY_SLOTS) {
+        if (u_alive[a] != 0) {
+            color(u_acted[a] == 0 ? C_TIDE : C_SLATE);
+            rect(86 + a * 6, 4, 4, 4);
+        }
+        a += 1;
+    }
+
+    // Score & Stage ID
+    color(C_FROST);
+    cursor(116, 3);
+    text("S");
+    num(g_stage + 1);
+    color(C_GLOW);
+    cursor(132, 3);
+    num(g_stage_score);
+
+    // Side Pillars (x=0..9 and x=150..159)
+    color(C_NIGHT);
+    rect(0, 13, 10, 112);
+    rect(150, 13, 10, 112);
+    color(C_SLATE);
+    line(9, 13, 9, 124);
+    line(150, 13, 150, 124);
+
+    // Left Pillar: Chronos Rewind pip + Beacon Shield indicator
+    color(g_chronos_left > 0 ? C_TIDE : C_DUSK);
+    rect(2, 18, 5, 5);
+    cursor(3, 25);
+    color(g_chronos_left > 0 ? C_SPARK : C_STEEL);
+    num(g_chronos_left);
+
+    // Right Pillar: Enemy Resolution Order (#1..#8)
+    let mut e: i64 = ALLY_SLOTS;
+    let mut row: i64 = 0;
+    while (e < MAX_UNITS) {
+        if (u_alive[e] != 0) {
+            let py: i64 = 18 + row * 12;
+            color(e == g_active_en ? C_SPARK : (u_intent[e] != INT_NONE ? C_FLAME : C_FOG));
+            cursor(153, py);
+            num(u_order[e]);
+            row += 1;
+        }
+        e += 1;
+    }
+}
+
+fn draw_inspector() {
+    light(100);
+    color(C_VOID);
+    rect(0, 125, 160, 19);
+    color(C_AMBER);
+    line(0, 125, 159, 125);
+
+    let occ: i64 = tile_occupied(g_cx, g_cy);
+    let tile: i64 = g_map[map_idx(g_cx, g_cy)] as i64;
+
+    // Line 1 (y=127): Hovered Unit or Terrain
+    if (occ >= 0) {
+        draw_unit_name(u_cls[occ], 3, 127, u_team[occ] == 0 ? C_TIDE : C_AMBER);
+        color(C_FROST);
+        cursor(42, 127);
+        num(u_hp[occ]);
+        text("/");
+        num(u_maxhp[occ]);
+        if (u_team[occ] == 1 && u_order[occ] > 0) {
+            color(C_FLAME);
+            cursor(66, 127);
+            text("#");
+            num(u_order[occ]);
+        }
+        draw_tile_tag(tile, 86, 127);
+    } else {
+        draw_tile_tag(tile, 3, 127);
+        if (g_danger[map_idx(g_cx, g_cy)] > 0) {
+            color(C_FLAME);
+            cursor(82, 127);
+            text("THREAT: ");
+            num(g_danger[map_idx(g_cx, g_cy)] as i64);
+            text("D");
+        }
+    }
+
+    // Line 2 (y=135): Dry-run Aim Outcome or Controls
+    cursor(3, 136);
+    if (g_state == ST_AIM) {
+        if (!pv_valid) {
+            color(C_FOG);
+            text("AIM TARGET  B:UNDO MOVE");
+        } else if (pv_wait) {
+            color(C_MIST);
+            text("A:WAIT HERE  B:UNDO MOVE");
+        } else if (pv_ringout) {
+            color(C_SPARK);
+            text("PUSH->CHASM: RING-OUT KO!");
+        } else {
+            color(pv_ko ? C_FLAME : C_GLOW);
+            text("A:FIRE ");
+            num(pv_dmg);
+            text("D");
+            if (pv_coll > 0) { text(" +SLAM(+1)"); }
+            if (pv_flank) { text(" FLANK!"); }
+            if (pv_beacon_sh) { text(" +SHLD"); }
+            if (pv_ko) { text(" KO!"); }
+        }
+    } else if (g_state == ST_MOVE) {
+        color(C_TIDE);
+        text("A:MOVE HERE  B:CANCEL");
+    } else {
+        color(C_MIST);
+        text("A:ACT START:MENU SEL:ORD");
+    }
+}
+
+fn draw_overlays() {
+    light(100);
+    // SELECT Order & Threat Overlay
+    if (g_order_ov) {
+        let dg: u8[] = g_danger[..];
+        let mut i: i64 = 0;
+        while (i < MAP_N) {
+            if (dg[i] > 0) {
+                let wx: i64 = BOARD_X + (i % MAP_W) * TILE_SZ;
+                let wy: i64 = BOARD_Y + (i / MAP_W) * TILE_SZ;
+                color(C_FLAME);
+                rectb(wx + 1, wy + 1, 12, 12);
+                cursor(wx + 4, wy + 4);
+                num(dg[i] as i64);
+            }
+            i += 1;
+        }
+        let mut e: i64 = ALLY_SLOTS;
+        while (e < MAX_UNITS) {
+            if (u_alive[e] != 0) {
+                let wx: i64 = BOARD_X + u_x[e] * TILE_SZ;
+                let wy: i64 = BOARD_Y + u_y[e] * TILE_SZ;
+                color(C_VOID);
+                rect(wx, wy, 9, 8);
+                color(C_SPARK);
+                cursor(wx + 1, wy + 1);
+                text("#");
+                num(u_order[e]);
+            }
+            e += 1;
+        }
+    }
+
+    // Sliding Parchment Turn Banner
+    if (g_banner_t > 0) {
+        color(C_VOID);
+        rect(16, 56, 128, 22);
+        color(C_AMBER);
+        rectb(16, 56, 128, 22);
+        color(C_SPARK);
+        cursor(34, 64);
+        if (g_banner_kind == 0) { text("PLAYER PHASE"); }
+        else if (g_banner_kind == 1) { text("ENEMY PHASE"); }
+        else if (g_banner_kind == 2) { text("REINFORCEMENTS!"); }
+        else { text("ECLIPSE PHASE 2!"); }
+    }
+
+    // Pause / Turn Menu Overlay
+    if (g_paused) {
+        color(C_VOID);
+        rect(28, 34, 104, 66);
+        color(C_AMBER);
+        rectb(28, 34, 104, 66);
+        color(C_GLOW);
+        cursor(52, 40);
+        text("TACTICS MENU");
+
+        color(g_pause_sel == 0 ? C_SPARK : C_MIST);
+        cursor(38, 52);
+        text(g_pause_sel == 0 ? "> RESUME" : "  RESUME");
+
+        color(g_pause_sel == 1 ? C_SPARK : C_MIST);
+        cursor(38, 63);
+        text(g_pause_sel == 1 ? "> END TURN" : "  END TURN");
+
+        color(g_pause_sel == 2 ? (g_chronos_left > 0 ? C_TIDE : C_STEEL) : C_MIST);
+        cursor(38, 74);
+        text(g_pause_sel == 2 ? "> CHRONOS (" : "  CHRONOS (");
+        num(g_chronos_left);
+        text(")");
+
+        color(g_pause_sel == 3 ? C_FLAME : C_MIST);
+        cursor(38, 85);
+        text(g_pause_sel == 3 ? "> RETREAT" : "  RETREAT");
+    }
+}
+
+fn draw_battle() {
+    // Perceptual backlight architecture (HUD stays light(100))
+    if (g_stage == 7) { backlight(66); }
+    else if (g_phase == 1) { backlight(76); }
+    else { backlight(94); }
+
+    light(-1);
+    cls(C_NIGHT);
+
+    let mut sx: i64 = 0;
+    let mut sy: i64 = 0;
+    if (g_shake_t > 0) {
+        sx = (g_shake_t & 1) == 0 ? 1 : -1;
+        sy = ((g_shake_t >> 1) & 1) == 0 ? 1 : -1;
+    }
+    camera(sx, sy);
+    draw_board_tiles();
+    draw_move_and_aim_overlays();
+    draw_telegraphs();
+    draw_units();
+    draw_cursor_and_fx();
+    camera(0, 0);
+
+    draw_hud_and_pillars();
+    draw_inspector();
+    draw_overlays();
+}
+// --- end import: render.ember ---
+
+// ---- Save / Load Persistence (slots 0..8) ----
+
+fn load_progress() {
+    if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
+        g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
+        g_stage_unlock = iclamp(load(SAV_STAGE_UNLOCK), 1, MAX_STAGES);
+        g_medal_mask = load(SAV_MEDAL_MASK) & 16777215;
+        g_crests = iclamp(load(SAV_CRESTS), 0, 999);
+        g_upg_mask = load(SAV_SQUAD_UPG) & 2047;
+        g_stage_best_a = load(SAV_STAGE_BEST_A);
+        g_stage_best_b = load(SAV_STAGE_BEST_B);
+        let st: i64 = load(SAV_STATS);
+        g_stat_wins = st & 1023;
+        g_stat_ringouts = (st >> 10) & 1023;
+        g_stat_ff = (st >> 20) & 1023;
+    } else {
+        g_best_score = 0;
+        g_stage_unlock = 1;
+        g_medal_mask = 0;
+        g_crests = 0;
+        g_upg_mask = 0;
+        g_stage_best_a = 0;
+        g_stage_best_b = 0;
+        g_stat_wins = 0;
+        g_stat_ringouts = 0;
+        g_stat_ff = 0;
+    }
+}
+
+fn save_progress() {
+    let st: i64 = (g_stat_wins & 1023) | ((g_stat_ringouts & 1023) << 10) | ((g_stat_ff & 1023) << 20);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_MAGIC, SAVE_MAGIC_VAL);
+    save(SAV_STAGE_UNLOCK, g_stage_unlock);
+    save(SAV_MEDAL_MASK, g_medal_mask);
+    save(SAV_CRESTS, g_crests);
+    save(SAV_SQUAD_UPG, g_upg_mask);
+    save(SAV_STAGE_BEST_A, g_stage_best_a);
+    save(SAV_STAGE_BEST_B, g_stage_best_b);
+    save(SAV_STATS, st);
+}
+
+fn commit_score_live() {
+    if (g_stage_score > g_best_score) {
+        g_best_score = g_stage_score;
+        save(SAV_BEST_SCORE, g_best_score);
+    }
+}
+
+// ---- Chronos Turn-Start Rewind Snapshot ----
+
+fn save_chronos_snapshot() {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        c_u_alive[i] = u_alive[i];
+        c_u_cls[i] = u_cls[i];
+        c_u_team[i] = u_team[i];
+        c_u_x[i] = u_x[i];
+        c_u_y[i] = u_y[i];
+        c_u_hp[i] = u_hp[i];
+        c_u_maxhp[i] = u_maxhp[i];
+        c_u_mv[i] = u_mv[i];
+        c_u_shield[i] = u_shield[i];
+        c_u_intent[i] = u_intent[i];
+        c_u_tx[i] = u_tx[i];
+        c_u_ty[i] = u_ty[i];
+        c_u_dx[i] = u_dx[i];
+        c_u_dy[i] = u_dy[i];
+        c_u_order[i] = u_order[i];
+        i += 1;
+    }
+    let m: u8[] = g_map[..];
+    let cm: u8[] = c_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let crh: u8[] = c_ruins_hp[..];
+    i = 0;
+    while (i < MAP_N) {
+        cm[i] = m[i];
+        crh[i] = rh[i];
+        i += 1;
+    }
+    c_beacon_hp = g_beacon_hp;
+    c_beacon_sh = g_beacon_sh;
+    c_beacon_dmg = g_beacon_dmg_taken;
+    c_score = g_stage_score;
+    c_kills = g_stage_kills;
+    c_ringouts = g_stage_ringouts;
+    c_ff_ko = g_stage_ff_ko;
+    c_boss_p2 = g_boss_p2;
+    c_valid = true;
+}
+
+fn restore_chronos_snapshot() {
+    if (!c_valid || g_chronos_left <= 0) { return; }
+    g_chronos_left -= 1;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        u_alive[i] = c_u_alive[i];
+        u_cls[i] = c_u_cls[i];
+        u_team[i] = c_u_team[i];
+        u_x[i] = c_u_x[i];
+        u_y[i] = c_u_y[i];
+        u_hp[i] = c_u_hp[i];
+        u_maxhp[i] = c_u_maxhp[i];
+        u_mv[i] = c_u_mv[i];
+        u_shield[i] = c_u_shield[i];
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        u_vx[i] = 0;
+        u_vy[i] = 0;
+        u_intent[i] = c_u_intent[i];
+        u_tx[i] = c_u_tx[i];
+        u_ty[i] = c_u_ty[i];
+        u_dx[i] = c_u_dx[i];
+        u_dy[i] = c_u_dy[i];
+        u_order[i] = c_u_order[i];
+        i += 1;
+    }
+    let m: u8[] = g_map[..];
+    let cm: u8[] = c_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let crh: u8[] = c_ruins_hp[..];
+    i = 0;
+    while (i < MAP_N) {
+        m[i] = cm[i];
+        rh[i] = crh[i];
+        i += 1;
+    }
+    g_beacon_hp = c_beacon_hp;
+    g_beacon_sh = c_beacon_sh;
+    g_beacon_dmg_taken = c_beacon_dmg;
+    g_stage_score = c_score;
+    g_stage_kills = c_kills;
+    g_stage_ringouts = c_ringouts;
+    g_stage_ff_ko = c_ff_ko;
+    g_boss_p2 = c_boss_p2;
+    g_sel_u = -1;
+    g_state = ST_BROWSE;
+    g_paused = false;
+    recompute_danger_map();
+    sfx_rewind();
+}
+
+// ---- Battle Lifecycle ----
+
+fn start_stage(st: i64, from_camp: bool) {
+    g_stage = iclamp(st, 0, MAX_STAGES - 1);
+    g_turn = 1;
+    g_phase = 0;
+    g_paused = false;
+    g_order_ov = false;
+    g_sel_u = -1;
+    g_active_en = -1;
+    g_beacon_max = has_upg(UPG_GRID_HP) ? 4 : 3;
+    g_beacon_hp = g_beacon_max;
+    g_beacon_sh = 0;
+    g_beacon_dmg_taken = 0;
+    g_chronos_left = has_upg(UPG_CHRONOS) ? 2 : 1;
+    g_stage_score = 50; // Base sortie deployment score
+    g_stage_kills = 0;
+    g_stage_ringouts = 0;
+    g_stage_ff_ko = 0;
+    g_stage_medals_new = 0;
+    g_boss_p2 = false;
+    g_boss_cracked = 0;
+
+    load_stage_map(g_stage);
+    spawn_stage_units(g_stage);
+    plan_all_initial_intents();
+
+    g_cx = u_x[0];
+    g_cy = u_y[0];
+    g_mode = MODE_BATTLE;
+    g_mode_t = 0;
+    commit_score_live();
+    save_progress();
+    music_enter_battle(from_camp);
+    begin_player_phase();
+}
+
+fn begin_player_phase() {
+    g_phase = 0;
+    g_sel_u = -1;
+    let mut i: i64 = 0;
+    while (i < ALLY_SLOTS) {
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        i += 1;
+    }
+    save_chronos_snapshot();
+    g_banner_kind = 0;
+    g_banner_t = 28;
+    g_banner_next = ST_BROWSE;
+    g_state = ST_BANNER;
+    sync_battle_music();
+    if (g_turn > 1) {
+        g_stage_score += 50;
+        commit_score_live();
+        cue_turn_banner();
+    }
+}
+
+fn finish_battle_victory() {
+    g_stage_score += g_beacon_hp * 150 + (MAX_TURNS - imin(g_turn, MAX_TURNS)) * 80;
+    g_stat_wins += 1;
+    g_stat_ringouts += g_stage_ringouts;
+    g_stat_ff += g_stage_ff_ko;
+
+    // Award up to 3 Sun-Crest Medals per stage
+    let mut new_m: i64 = 0;
+    let base_bit: i64 = g_stage * 3;
+    if (((g_medal_mask >> base_bit) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << base_bit);
+        new_m += 1;
+    }
+    if (g_beacon_dmg_taken == 0 && ((g_medal_mask >> (base_bit + 1)) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << (base_bit + 1));
+        new_m += 1;
+    }
+    if ((g_stage_ringouts > 0 || g_stage_ff_ko > 0 || g_stage_kills >= 4) && ((g_medal_mask >> (base_bit + 2)) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << (base_bit + 2));
+        new_m += 1;
+    }
+    g_stage_medals_new = new_m;
+    g_crests += new_m;
+    if (g_stage + 2 > g_stage_unlock && g_stage + 1 < MAX_STAGES) {
+        g_stage_unlock = g_stage + 2;
+    }
+    commit_score_live();
+    save_progress();
+    g_mode = MODE_VICTORY;
+    g_mode_t = 0;
+    cue_victory_fanfare();
+}
+
+fn finish_battle_defeat() {
+    commit_score_live();
+    save_progress();
+    g_mode = MODE_DEFEAT;
+    g_mode_t = 0;
+    sfx_defeat();
+}
+
+fn check_battle_end() -> bool {
+    if (g_beacon_hp <= 0) {
+        finish_battle_defeat();
+        return true;
+    }
+    let mut allies: i64 = 0;
+    let mut enemies: i64 = 0;
+    let mut boss_alive: bool = false;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            if (u_team[i] == 0) { allies += 1; }
+            else {
+                enemies += 1;
+                if (u_cls[i] == U_BOSS) { boss_alive = true; }
+            }
+        }
+        i += 1;
+    }
+    if (allies == 0) {
+        finish_battle_defeat();
+        return true;
+    }
+    if (g_stage == 7 && !boss_alive) {
+        finish_battle_victory();
+        return true;
+    }
+    if (enemies == 0 && g_turn >= 3) {
+        finish_battle_victory();
+        return true;
+    }
+    return false;
+}
+
+fn all_allies_acted() -> bool {
+    let mut i: i64 = 0;
+    while (i < ALLY_SLOTS) {
+        if (u_alive[i] != 0 && u_acted[i] == 0) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// ---- Battle Input & State Machine ----
+
+fn tick_pause_menu() {
+    if (btnp(BTN_UP)) { g_pause_sel = (g_pause_sel + 3) % 4; sfx_cursor(); }
+    else if (btnp(BTN_DOWN)) { g_pause_sel = (g_pause_sel + 1) % 4; sfx_cursor(); }
+    else if (btnp(BTN_B) || btnp(BTN_START)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cancel();
+    } else if (btnp(BTN_A)) {
+        if (g_pause_sel == 0) {
+            g_paused = false;
+            music_pause(0);
+            sfx_select();
+        } else if (g_pause_sel == 1) {
+            g_paused = false;
+            music_pause(0);
+            begin_enemy_phase();
+        } else if (g_pause_sel == 2) {
+            if (g_chronos_left > 0 && c_valid) {
+                music_pause(0);
+                restore_chronos_snapshot();
+            } else {
+                sfx_cancel();
+            }
+        } else {
+            g_paused = false;
+            music_pause(0);
+            g_mode = MODE_CAMP;
+            g_camp_tab = 0;
+            load_stage_map(g_camp_sel);
+            music_enter_camp();
+            sync_camp_music();
+            sfx_cancel();
+        }
+    }
+}
+
+fn tick_battle() {
+    g_mode_t += 1;
+    fx_tick();
+
+    if (g_paused) {
+        tick_pause_menu();
+        return;
+    }
+
+    if (btnp(BTN_SELECT)) {
+        g_order_ov = !g_order_ov;
+        sfx_cursor();
+    }
+
+    if (g_state == ST_BANNER) {
+        if (g_banner_t > 0) { g_banner_t -= 1; }
+        if (g_banner_t <= 0) { g_state = g_banner_next; }
+        return;
+    }
+
+    if (g_banner_t > 0) { g_banner_t -= 1; }
+
+    if (g_state == ST_ANIM) {
+        if (g_anim_t > 0) { g_anim_t -= 1; return; }
+        recompute_danger_map();
+        commit_score_live();
+        if (check_battle_end()) { return; }
+        if (all_allies_acted()) {
+            begin_enemy_phase();
+        } else {
+            g_state = ST_BROWSE;
+            sync_battle_music();
+        }
+        return;
+    }
+
+    if (g_state == ST_ENEMY) {
+        step_enemy_phase();
+        return;
+    }
+
+    // Player Phase: START opens Tactics Menu
+    if (btnp(BTN_START)) {
+        g_paused = true;
+        g_pause_sel = 0;
+        music_pause(1);
+        sfx_select();
+        return;
+    }
+
+    // Grid Cursor Movement
+    let mut moved_cur: bool = false;
+    if (btnp(BTN_UP) && g_cy > 0) { g_cy -= 1; moved_cur = true; }
+    else if (btnp(BTN_DOWN) && g_cy < MAP_H - 1) { g_cy += 1; moved_cur = true; }
+    else if (btnp(BTN_LEFT) && g_cx > 0) { g_cx -= 1; moved_cur = true; }
+    else if (btnp(BTN_RIGHT) && g_cx < MAP_W - 1) { g_cx += 1; moved_cur = true; }
+    if (moved_cur) {
+        sfx_cursor();
+        if (g_state == ST_AIM && g_sel_u >= 0) {
+            preview_action(g_sel_u, g_cx, g_cy);
+            sync_battle_music();
+        }
+    }
+
+    if (g_state == ST_BROWSE) {
+        if (btnp(BTN_A)) {
+            let occ: i64 = tile_occupied(g_cx, g_cy);
+            if (occ >= 0 && u_team[occ] == 0 && u_acted[occ] == 0) {
+                g_sel_u = occ;
+                g_undo_x = u_x[occ];
+                g_undo_y = u_y[occ];
+                g_undo_dist = 0;
+                g_undo_straight = false;
+                compute_reach(occ);
+                g_state = ST_MOVE;
+                sfx_select();
+            }
+        }
+    } else if (g_state == ST_MOVE) {
+        if (btnp(BTN_B)) {
+            g_sel_u = -1;
+            g_state = ST_BROWSE;
+            sfx_cancel();
+        } else if (btnp(BTN_A)) {
+            let occ: i64 = tile_occupied(g_cx, g_cy);
+            if (g_reach[map_idx(g_cx, g_cy)] != 0 && (occ < 0 || occ == g_sel_u)) {
+                let dx: i64 = g_cx - u_x[g_sel_u];
+                let dy: i64 = g_cy - u_y[g_sel_u];
+                g_undo_dist = iabs(dx) + iabs(dy);
+                g_undo_straight = (dx == 0 || dy == 0) && g_undo_dist >= 2;
+                u_vx[g_sel_u] = -dx * 10;
+                u_vy[g_sel_u] = -dy * 10;
+                u_x[g_sel_u] = g_cx;
+                u_y[g_sel_u] = g_cy;
+                compute_aim_map(g_sel_u);
+                preview_action(g_sel_u, g_cx, g_cy);
+                g_state = ST_AIM;
+                sync_battle_music();
+                sfx_step();
+            } else {
+                sfx_cancel();
+            }
+        }
+    } else if (g_state == ST_AIM) {
+        if (btnp(BTN_B)) {
+            // Instant pre-attack move undo
+            u_x[g_sel_u] = g_undo_x;
+            u_y[g_sel_u] = g_undo_y;
+            g_cx = g_undo_x;
+            g_cy = g_undo_y;
+            g_state = ST_MOVE;
+            sync_battle_music();
+            sfx_cancel();
+        } else if (btnp(BTN_A)) {
+            if (pv_valid) {
+                execute_player_action(g_sel_u, g_cx, g_cy);
+                g_sel_u = -1;
+                g_anim_t = 12;
+                g_state = ST_ANIM;
+            } else {
+                sfx_cancel();
+            }
+        }
+    }
+}
+
+// ---- Console Entry Points ----
+
+@entry
+fn boot() -> i64 {
+    load_all_sprites();
+    load_progress();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_title_sel = 0;
+    music_enter_camp();
+    sync_camp_music();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_all_sprites();
+    if (g_mode == MODE_BATTLE) {
+        g_mus_track = 2;
+        music_reset_cache();
+        tune_battle();
+        sync_battle_music();
+    } else {
+        g_mus_track = 1;
+        music_reset_cache();
+        tune_camp();
+        sync_camp_music();
+    }
+}
+
+@on_tick
+fn tick() {
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+        draw_title();
+    } else if (g_mode == MODE_CAMP) {
+        tick_camp();
+        draw_camp();
+    } else if (g_mode == MODE_BATTLE) {
+        tick_battle();
+        draw_battle();
+    } else {
+        tick_summary();
+        draw_summary();
+    }
+}

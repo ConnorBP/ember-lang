@@ -1,0 +1,518 @@
+// ============================================================================
+// SUNWARD: CITADEL TACTICS - Deterministic highland turn-based tactics
+// ============================================================================
+// Defend sunlit Helio-Beacons against clockwork Eclipse Automata across 8
+// highland stages using push/pull displacement, Wall-Slams & Chasm Ring-Outs.
+//
+//   D-PAD   Move grid cursor / navigate Sky-Camp & Armory
+//   A       Select ally -> Move -> Live Preview Aim -> Fire (or Wait)
+//   B       Cancel Aim / Instant Pre-Attack Move Undo / Back
+//   SELECT  Toggle Enemy Resolution Order (#1..#8) & Threat Overlay
+//   START   Tactics Menu (End Turn / Chronos Turn Rewind / Retreat)
+// ============================================================================
+
+import "constants.ember";
+import "sprites.ember";
+import "audio.ember";
+import "maps.ember";
+import "tactics.ember";
+import "ai.ember";
+import "camp.ember";
+import "render.ember";
+
+// ---- Save / Load Persistence (slots 0..8) ----
+
+fn load_progress() {
+    if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
+        g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
+        g_stage_unlock = iclamp(load(SAV_STAGE_UNLOCK), 1, MAX_STAGES);
+        g_medal_mask = load(SAV_MEDAL_MASK) & 16777215;
+        g_crests = iclamp(load(SAV_CRESTS), 0, 999);
+        g_upg_mask = load(SAV_SQUAD_UPG) & 2047;
+        g_stage_best_a = load(SAV_STAGE_BEST_A);
+        g_stage_best_b = load(SAV_STAGE_BEST_B);
+        let st: i64 = load(SAV_STATS);
+        g_stat_wins = st & 1023;
+        g_stat_ringouts = (st >> 10) & 1023;
+        g_stat_ff = (st >> 20) & 1023;
+    } else {
+        g_best_score = 0;
+        g_stage_unlock = 1;
+        g_medal_mask = 0;
+        g_crests = 0;
+        g_upg_mask = 0;
+        g_stage_best_a = 0;
+        g_stage_best_b = 0;
+        g_stat_wins = 0;
+        g_stat_ringouts = 0;
+        g_stat_ff = 0;
+    }
+}
+
+fn save_progress() {
+    let st: i64 = (g_stat_wins & 1023) | ((g_stat_ringouts & 1023) << 10) | ((g_stat_ff & 1023) << 20);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_MAGIC, SAVE_MAGIC_VAL);
+    save(SAV_STAGE_UNLOCK, g_stage_unlock);
+    save(SAV_MEDAL_MASK, g_medal_mask);
+    save(SAV_CRESTS, g_crests);
+    save(SAV_SQUAD_UPG, g_upg_mask);
+    save(SAV_STAGE_BEST_A, g_stage_best_a);
+    save(SAV_STAGE_BEST_B, g_stage_best_b);
+    save(SAV_STATS, st);
+}
+
+fn commit_score_live() {
+    if (g_stage_score > g_best_score) {
+        g_best_score = g_stage_score;
+        save(SAV_BEST_SCORE, g_best_score);
+    }
+}
+
+// ---- Chronos Turn-Start Rewind Snapshot ----
+
+fn save_chronos_snapshot() {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        c_u_alive[i] = u_alive[i];
+        c_u_cls[i] = u_cls[i];
+        c_u_team[i] = u_team[i];
+        c_u_x[i] = u_x[i];
+        c_u_y[i] = u_y[i];
+        c_u_hp[i] = u_hp[i];
+        c_u_maxhp[i] = u_maxhp[i];
+        c_u_mv[i] = u_mv[i];
+        c_u_shield[i] = u_shield[i];
+        c_u_intent[i] = u_intent[i];
+        c_u_tx[i] = u_tx[i];
+        c_u_ty[i] = u_ty[i];
+        c_u_dx[i] = u_dx[i];
+        c_u_dy[i] = u_dy[i];
+        c_u_order[i] = u_order[i];
+        i += 1;
+    }
+    let m: u8[] = g_map[..];
+    let cm: u8[] = c_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let crh: u8[] = c_ruins_hp[..];
+    i = 0;
+    while (i < MAP_N) {
+        cm[i] = m[i];
+        crh[i] = rh[i];
+        i += 1;
+    }
+    c_beacon_hp = g_beacon_hp;
+    c_beacon_sh = g_beacon_sh;
+    c_beacon_dmg = g_beacon_dmg_taken;
+    c_score = g_stage_score;
+    c_kills = g_stage_kills;
+    c_ringouts = g_stage_ringouts;
+    c_ff_ko = g_stage_ff_ko;
+    c_boss_p2 = g_boss_p2;
+    c_valid = true;
+}
+
+fn restore_chronos_snapshot() {
+    if (!c_valid || g_chronos_left <= 0) { return; }
+    g_chronos_left -= 1;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        u_alive[i] = c_u_alive[i];
+        u_cls[i] = c_u_cls[i];
+        u_team[i] = c_u_team[i];
+        u_x[i] = c_u_x[i];
+        u_y[i] = c_u_y[i];
+        u_hp[i] = c_u_hp[i];
+        u_maxhp[i] = c_u_maxhp[i];
+        u_mv[i] = c_u_mv[i];
+        u_shield[i] = c_u_shield[i];
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        u_vx[i] = 0;
+        u_vy[i] = 0;
+        u_intent[i] = c_u_intent[i];
+        u_tx[i] = c_u_tx[i];
+        u_ty[i] = c_u_ty[i];
+        u_dx[i] = c_u_dx[i];
+        u_dy[i] = c_u_dy[i];
+        u_order[i] = c_u_order[i];
+        i += 1;
+    }
+    let m: u8[] = g_map[..];
+    let cm: u8[] = c_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let crh: u8[] = c_ruins_hp[..];
+    i = 0;
+    while (i < MAP_N) {
+        m[i] = cm[i];
+        rh[i] = crh[i];
+        i += 1;
+    }
+    g_beacon_hp = c_beacon_hp;
+    g_beacon_sh = c_beacon_sh;
+    g_beacon_dmg_taken = c_beacon_dmg;
+    g_stage_score = c_score;
+    g_stage_kills = c_kills;
+    g_stage_ringouts = c_ringouts;
+    g_stage_ff_ko = c_ff_ko;
+    g_boss_p2 = c_boss_p2;
+    g_sel_u = -1;
+    g_state = ST_BROWSE;
+    g_paused = false;
+    recompute_danger_map();
+    sfx_rewind();
+}
+
+// ---- Battle Lifecycle ----
+
+fn start_stage(st: i64, from_camp: bool) {
+    g_stage = iclamp(st, 0, MAX_STAGES - 1);
+    g_turn = 1;
+    g_phase = 0;
+    g_paused = false;
+    g_order_ov = false;
+    g_sel_u = -1;
+    g_active_en = -1;
+    g_beacon_max = has_upg(UPG_GRID_HP) ? 4 : 3;
+    g_beacon_hp = g_beacon_max;
+    g_beacon_sh = 0;
+    g_beacon_dmg_taken = 0;
+    g_chronos_left = has_upg(UPG_CHRONOS) ? 2 : 1;
+    g_stage_score = 50; // Base sortie deployment score
+    g_stage_kills = 0;
+    g_stage_ringouts = 0;
+    g_stage_ff_ko = 0;
+    g_stage_medals_new = 0;
+    g_boss_p2 = false;
+    g_boss_cracked = 0;
+
+    load_stage_map(g_stage);
+    spawn_stage_units(g_stage);
+    plan_all_initial_intents();
+
+    g_cx = u_x[0];
+    g_cy = u_y[0];
+    g_mode = MODE_BATTLE;
+    g_mode_t = 0;
+    commit_score_live();
+    save_progress();
+    music_enter_battle(from_camp);
+    begin_player_phase();
+}
+
+fn begin_player_phase() {
+    g_phase = 0;
+    g_sel_u = -1;
+    let mut i: i64 = 0;
+    while (i < ALLY_SLOTS) {
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        i += 1;
+    }
+    save_chronos_snapshot();
+    g_banner_kind = 0;
+    g_banner_t = 28;
+    g_banner_next = ST_BROWSE;
+    g_state = ST_BANNER;
+    sync_battle_music();
+    if (g_turn > 1) {
+        g_stage_score += 50;
+        commit_score_live();
+        cue_turn_banner();
+    }
+}
+
+fn finish_battle_victory() {
+    g_stage_score += g_beacon_hp * 150 + (MAX_TURNS - imin(g_turn, MAX_TURNS)) * 80;
+    g_stat_wins += 1;
+    g_stat_ringouts += g_stage_ringouts;
+    g_stat_ff += g_stage_ff_ko;
+
+    // Award up to 3 Sun-Crest Medals per stage
+    let mut new_m: i64 = 0;
+    let base_bit: i64 = g_stage * 3;
+    if (((g_medal_mask >> base_bit) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << base_bit);
+        new_m += 1;
+    }
+    if (g_beacon_dmg_taken == 0 && ((g_medal_mask >> (base_bit + 1)) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << (base_bit + 1));
+        new_m += 1;
+    }
+    if ((g_stage_ringouts > 0 || g_stage_ff_ko > 0 || g_stage_kills >= 4) && ((g_medal_mask >> (base_bit + 2)) & 1) == 0) {
+        g_medal_mask = g_medal_mask | (1 << (base_bit + 2));
+        new_m += 1;
+    }
+    g_stage_medals_new = new_m;
+    g_crests += new_m;
+    if (g_stage + 2 > g_stage_unlock && g_stage + 1 < MAX_STAGES) {
+        g_stage_unlock = g_stage + 2;
+    }
+    commit_score_live();
+    save_progress();
+    g_mode = MODE_VICTORY;
+    g_mode_t = 0;
+    cue_victory_fanfare();
+}
+
+fn finish_battle_defeat() {
+    commit_score_live();
+    save_progress();
+    g_mode = MODE_DEFEAT;
+    g_mode_t = 0;
+    sfx_defeat();
+}
+
+fn check_battle_end() -> bool {
+    if (g_beacon_hp <= 0) {
+        finish_battle_defeat();
+        return true;
+    }
+    let mut allies: i64 = 0;
+    let mut enemies: i64 = 0;
+    let mut boss_alive: bool = false;
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            if (u_team[i] == 0) { allies += 1; }
+            else {
+                enemies += 1;
+                if (u_cls[i] == U_BOSS) { boss_alive = true; }
+            }
+        }
+        i += 1;
+    }
+    if (allies == 0) {
+        finish_battle_defeat();
+        return true;
+    }
+    if (g_stage == 7 && !boss_alive) {
+        finish_battle_victory();
+        return true;
+    }
+    if (enemies == 0 && g_turn >= 3) {
+        finish_battle_victory();
+        return true;
+    }
+    return false;
+}
+
+fn all_allies_acted() -> bool {
+    let mut i: i64 = 0;
+    while (i < ALLY_SLOTS) {
+        if (u_alive[i] != 0 && u_acted[i] == 0) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// ---- Battle Input & State Machine ----
+
+fn tick_pause_menu() {
+    if (btnp(BTN_UP)) { g_pause_sel = (g_pause_sel + 3) % 4; sfx_cursor(); }
+    else if (btnp(BTN_DOWN)) { g_pause_sel = (g_pause_sel + 1) % 4; sfx_cursor(); }
+    else if (btnp(BTN_B) || btnp(BTN_START)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cancel();
+    } else if (btnp(BTN_A)) {
+        if (g_pause_sel == 0) {
+            g_paused = false;
+            music_pause(0);
+            sfx_select();
+        } else if (g_pause_sel == 1) {
+            g_paused = false;
+            music_pause(0);
+            begin_enemy_phase();
+        } else if (g_pause_sel == 2) {
+            if (g_chronos_left > 0 && c_valid) {
+                music_pause(0);
+                restore_chronos_snapshot();
+            } else {
+                sfx_cancel();
+            }
+        } else {
+            g_paused = false;
+            music_pause(0);
+            g_mode = MODE_CAMP;
+            g_camp_tab = 0;
+            load_stage_map(g_camp_sel);
+            music_enter_camp();
+            sync_camp_music();
+            sfx_cancel();
+        }
+    }
+}
+
+fn tick_battle() {
+    g_mode_t += 1;
+    fx_tick();
+
+    if (g_paused) {
+        tick_pause_menu();
+        return;
+    }
+
+    if (btnp(BTN_SELECT)) {
+        g_order_ov = !g_order_ov;
+        sfx_cursor();
+    }
+
+    if (g_state == ST_BANNER) {
+        if (g_banner_t > 0) { g_banner_t -= 1; }
+        if (g_banner_t <= 0) { g_state = g_banner_next; }
+        return;
+    }
+
+    if (g_banner_t > 0) { g_banner_t -= 1; }
+
+    if (g_state == ST_ANIM) {
+        if (g_anim_t > 0) { g_anim_t -= 1; return; }
+        recompute_danger_map();
+        commit_score_live();
+        if (check_battle_end()) { return; }
+        if (all_allies_acted()) {
+            begin_enemy_phase();
+        } else {
+            g_state = ST_BROWSE;
+            sync_battle_music();
+        }
+        return;
+    }
+
+    if (g_state == ST_ENEMY) {
+        step_enemy_phase();
+        return;
+    }
+
+    // Player Phase: START opens Tactics Menu
+    if (btnp(BTN_START)) {
+        g_paused = true;
+        g_pause_sel = 0;
+        music_pause(1);
+        sfx_select();
+        return;
+    }
+
+    // Grid Cursor Movement
+    let mut moved_cur: bool = false;
+    if (btnp(BTN_UP) && g_cy > 0) { g_cy -= 1; moved_cur = true; }
+    else if (btnp(BTN_DOWN) && g_cy < MAP_H - 1) { g_cy += 1; moved_cur = true; }
+    else if (btnp(BTN_LEFT) && g_cx > 0) { g_cx -= 1; moved_cur = true; }
+    else if (btnp(BTN_RIGHT) && g_cx < MAP_W - 1) { g_cx += 1; moved_cur = true; }
+    if (moved_cur) {
+        sfx_cursor();
+        if (g_state == ST_AIM && g_sel_u >= 0) {
+            preview_action(g_sel_u, g_cx, g_cy);
+            sync_battle_music();
+        }
+    }
+
+    if (g_state == ST_BROWSE) {
+        if (btnp(BTN_A)) {
+            let occ: i64 = tile_occupied(g_cx, g_cy);
+            if (occ >= 0 && u_team[occ] == 0 && u_acted[occ] == 0) {
+                g_sel_u = occ;
+                g_undo_x = u_x[occ];
+                g_undo_y = u_y[occ];
+                g_undo_dist = 0;
+                g_undo_straight = false;
+                compute_reach(occ);
+                g_state = ST_MOVE;
+                sfx_select();
+            }
+        }
+    } else if (g_state == ST_MOVE) {
+        if (btnp(BTN_B)) {
+            g_sel_u = -1;
+            g_state = ST_BROWSE;
+            sfx_cancel();
+        } else if (btnp(BTN_A)) {
+            let occ: i64 = tile_occupied(g_cx, g_cy);
+            if (g_reach[map_idx(g_cx, g_cy)] != 0 && (occ < 0 || occ == g_sel_u)) {
+                let dx: i64 = g_cx - u_x[g_sel_u];
+                let dy: i64 = g_cy - u_y[g_sel_u];
+                g_undo_dist = iabs(dx) + iabs(dy);
+                g_undo_straight = (dx == 0 || dy == 0) && g_undo_dist >= 2;
+                u_vx[g_sel_u] = -dx * 10;
+                u_vy[g_sel_u] = -dy * 10;
+                u_x[g_sel_u] = g_cx;
+                u_y[g_sel_u] = g_cy;
+                compute_aim_map(g_sel_u);
+                preview_action(g_sel_u, g_cx, g_cy);
+                g_state = ST_AIM;
+                sync_battle_music();
+                sfx_step();
+            } else {
+                sfx_cancel();
+            }
+        }
+    } else if (g_state == ST_AIM) {
+        if (btnp(BTN_B)) {
+            // Instant pre-attack move undo
+            u_x[g_sel_u] = g_undo_x;
+            u_y[g_sel_u] = g_undo_y;
+            g_cx = g_undo_x;
+            g_cy = g_undo_y;
+            g_state = ST_MOVE;
+            sync_battle_music();
+            sfx_cancel();
+        } else if (btnp(BTN_A)) {
+            if (pv_valid) {
+                execute_player_action(g_sel_u, g_cx, g_cy);
+                g_sel_u = -1;
+                g_anim_t = 12;
+                g_state = ST_ANIM;
+            } else {
+                sfx_cancel();
+            }
+        }
+    }
+}
+
+// ---- Console Entry Points ----
+
+@entry
+fn boot() -> i64 {
+    load_all_sprites();
+    load_progress();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_title_sel = 0;
+    music_enter_camp();
+    sync_camp_music();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_all_sprites();
+    if (g_mode == MODE_BATTLE) {
+        g_mus_track = 2;
+        music_reset_cache();
+        tune_battle();
+        sync_battle_music();
+    } else {
+        g_mus_track = 1;
+        music_reset_cache();
+        tune_camp();
+        sync_camp_music();
+    }
+}
+
+@on_tick
+fn tick() {
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+        draw_title();
+    } else if (g_mode == MODE_CAMP) {
+        tick_camp();
+        draw_camp();
+    } else if (g_mode == MODE_BATTLE) {
+        tick_battle();
+        draw_battle();
+    } else {
+        tick_summary();
+        draw_summary();
+    }
+}

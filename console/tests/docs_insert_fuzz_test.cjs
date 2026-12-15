@@ -24,11 +24,12 @@ const SHIPPED_REFUSALS = {
   'mosskeep.ember': { call: 10799, decl: 140393, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
   'ember_pong.ember': { call: 2108, decl: 45995 },
-  'cinder_run.ember': { call: 6099, decl: 82662, callRefusal: 'put the caret inside a function to insert code' },
+  'cinder_run.ember': { call: 6099, decl: 83480, callRefusal: 'put the caret inside a function to insert code' },
   'ember_pinball.ember': { call: 4771, decl: 77301, callRefusal: 'put the caret inside a function to insert code' },
   'blaze_maze.ember': { call: 2146, decl: 59592 },
   'steamworks.ember': { call: 6064, decl: 88185 },
   'tidewatch.ember': { call: 2792, decl: 91081 },
+  'sunward.ember': { call: 3625, decl: 104955 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

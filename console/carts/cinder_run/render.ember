@@ -383,8 +383,11 @@ fn draw_pillar_pair(z_fp: i64, with_arch: bool, seed: i64) {
     let xR: i64 = fp_to_px(xR_fp);
 
     let y_bot: i64 = fp_to_px(proj_y_fp(-8 * FP, z_fp));
-    let ph: i64 = clamp_i64(((PILLAR_H + 8) * s_fp + 128) >> 8, 2, 180);
-    let y_top: i64 = y_bot - ph;
+    let mut y_top: i64 = fp_to_px(proj_y_fp(PILLAR_H * FP, z_fp));
+    if (y_bot - y_top < 2) { y_top = y_bot - 2; }
+    let vis_top: i64 = clamp_i64(y_top, -4, 144);
+    let vis_bot: i64 = clamp_i64(y_bot, -4, 148);
+    let ph: i64 = vis_bot - vis_top;
     let pw: i64 = clamp_i64((5 * s_fp + 128) >> 8, 1, 24);
 
     // Smooth 4-band depth-shaded stone column palette (emerges cleanly from Z_FAR).
@@ -403,27 +406,31 @@ fn draw_pillar_pair(z_fp: i64, with_arch: bool, seed: i64) {
 
     light(-1);
     let hi_w: i64 = (pw >= 4) ? 2 : 1;
-    // Left pillar
-    color(col_body); rect(xL - pw, y_top, pw, ph);
-    color(col_hi);   rect(xL - hi_w, y_top, hi_w, ph);
-    if (pw >= 5) { color(VOID); rect(xL - pw, y_top, 1, ph); }
+    if (ph > 0) {
+        // Left pillar
+        color(col_body); rect(xL - pw, vis_top, pw, ph);
+        color(col_hi);   rect(xL - hi_w, vis_top, hi_w, ph);
+        if (pw >= 5) { color(VOID); rect(xL - pw, vis_top, 1, ph); }
 
-    // Right pillar
-    color(col_body); rect(xR, y_top, pw, ph);
-    color(col_hi);   rect(xR, y_top, hi_w, ph);
-    if (pw >= 5) { color(VOID); rect(xR + pw - 1, y_top, 1, ph); }
+        // Right pillar
+        color(col_body); rect(xR, vis_top, pw, ph);
+        color(col_hi);   rect(xR, vis_top, hi_w, ph);
+        if (pw >= 5) { color(VOID); rect(xR + pw - 1, vis_top, 1, ph); }
+    }
 
-    // Overhead carved stone arch spanning both pillars.
+    // Overhead carved stone arch spanning both pillars (projected cleanly off top of camera).
     if (with_arch && xR > xL) {
-        let ah: i64 = clamp_i64((6 * s_fp + 128) >> 8, 1, 20);
-        color(col_body); rect(xL - pw, y_top - ah / 2, (xR - xL) + pw * 2, ah);
-        color(col_edge); rect(xL, y_top + ah / 2 - 1, xR - xL, 1);
-        if (ah >= 5) {
-            let midx: i64 = (xL + xR) / 2;
-            color(col_hi); rect(midx - ah / 2, y_top - ah / 2, ah, ah + 2);
-            light(100);
-            color(EMBER);  rect(midx - 1, y_top - 1, 2, 2);
-            light(-1);
+        let ah: i64 = clamp_i64((6 * s_fp + 128) >> 8, 1, 24);
+        if (y_top + ah / 2 + 2 >= 0 && y_top - ah / 2 < 144) {
+            color(col_body); rect(xL - pw, y_top - ah / 2, (xR - xL) + pw * 2, ah);
+            color(col_edge); rect(xL, y_top + ah / 2 - 1, xR - xL, 1);
+            if (ah >= 5) {
+                let midx: i64 = (xL + xR) / 2;
+                color(col_hi); rect(midx - ah / 2, y_top - ah / 2, ah, ah + 2);
+                light(100);
+                color(EMBER);  rect(midx - 1, y_top - 1, 2, 2);
+                light(-1);
+            }
         }
     }
 
@@ -445,9 +452,10 @@ fn draw_turn_wall_at(wall_z_fp: i64, tkind: i64, pan_px: i64, is_active: bool) {
 
     let full_w: i64 = ROAD_HW * 2 + 28;
     let w: i64 = clamp_i64((full_w * s_fp + 128) >> 8, 4, 240);
-    let h: i64 = clamp_i64((PILLAR_H * s_fp + 128) >> 8, 4, 160);
+    let mut y_top: i64 = fp_to_px(proj_y_fp(PILLAR_H * FP, wall_z_fp));
+    let mut h: i64 = y_flr - y_top;
+    if (h < 4) { h = 4; y_top = y_flr - 4; }
     let xL: i64 = ((cx_fp - (w << 7) + 128) >> 8) + pan_px;
-    let y_top: i64 = y_flr - h;
     let wz: i64 = wall_z_fp >> 8;
 
     // Grounded recessed masonry wall (light(72) depth shading).

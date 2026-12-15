@@ -1551,5 +1551,16 @@ silky perspective scaling, cinematic 90-degree corner turns, and beat-locked mus
   dynamic music.
 
 
+### Sunward: Citadel Tactics (Flagship Grid Tactics Cart) — ✓ SHIPPED
+
+- Built a sunlit ivory/sage/cerulean highland sky-citadel turn-based tactics cart
+  (`console/carts/sunward/`, 9 modular `.ember` files + 24x24 `icon.bmp`), featuring 8
+  handcrafted `10x8` (`tile=14`) battle arenas authored as canonical `// @map` blocks,
+  deterministic enemy intent telegraphing, push/pull/vault/chasm ring-out & wall-slam combos,
+  Chronos turn rewind, a 3-tab Sky-Camp (`WAR MAP`, `ARMORY`, `CODEX`), 2-phase Eclipse Colossus
+  boss fight, multi-session saves, and `@tune camp` + 4-section `@tune battle` dynamic music
+  with `music_queue()` and bar-quantized `music_cue()` stingers.
+
+
 
 

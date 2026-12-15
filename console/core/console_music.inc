@@ -1364,10 +1364,10 @@ int64_t n_music_section(uint8_t* p, int64_t len, int64_t quantized) {
     return 1;
 }
 int64_t n_music_queue(uint8_t* p, int64_t len) {
-    Work wk;
-    wk.extra = len > 0 ? (len >> 3) : 0;
     Music& m = g_dev.mu;
     if (!m.on) return n_music(p, len);
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
     Tune qt;
     std::string err;
     if (!parse_tune(p, len, qt, err)) {

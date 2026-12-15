@@ -1,0 +1,378 @@
+// ============================================================================
+// maps.ember - Eight 10x8 @map highland stages & deterministic wave spawners
+// ============================================================================
+
+fn map_char_to_tile(ch: i64) -> i64 {
+    if (ch == 46) { return T_PLAINS; }  // '.'
+    if (ch == 70) { return T_FOREST; }  // 'F'
+    if (ch == 94) { return T_RIDGE; }   // '^'
+    if (ch == 82) { return T_RUINS; }   // 'R'
+    if (ch == 126) { return T_RIVER; }  // '~'
+    if (ch == 88) { return T_CHASM; }   // 'X'
+    if (ch == 61) { return T_BRIDGE; }  // '='
+    if (ch == 66) { return T_BEACON; }  // 'B'
+    if (ch == 35) { return T_PARAPET; } // '#'
+    return T_PLAINS;
+}
+
+fn decode_stage_map(raw: u8[]) {
+    let m: u8[] = g_map[..];
+    let rh: u8[] = g_ruins_hp[..];
+    let mut idx: i64 = 0;
+    for (ch in raw) {
+        let c: i64 = ch as i64;
+        if (c == 10 || c == 13 || c == 32 || c == 9) { continue; }
+        if (idx >= MAP_N) { break; }
+        let t: i64 = map_char_to_tile(c);
+        m[idx] = t as u8;
+        if (t == T_RUINS) { rh[idx] = 2; }
+        else { rh[idx] = 0; }
+        idx += 1;
+    }
+    while (idx < MAP_N) {
+        m[idx] = T_PLAINS as u8;
+        rh[idx] = 0;
+        idx += 1;
+    }
+}
+
+// @map stage1_sun_gate 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage1() {
+    let raw: u8[] = r"""
+##..XX..##
+#...X....#
+..F.R..F..
+.B..=..^..
+.B..=.....
+..F.R..F..
+#...X....#
+##..XX..##
+""";
+    decode_stage_map(raw);
+}
+// @map stage1_sun_gate end
+
+// @map stage2_whisper_pines 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage2() {
+    let raw: u8[] = r"""
+#FF.XX.FF#
+.F..X...F.
+..F.R.F...
+.B..F..^..
+..F...F...
+..R.F.R..X
+.F..B..F.X
+#FF....FF#
+""";
+    decode_stage_map(raw);
+}
+// @map stage2_whisper_pines end
+
+// @map stage3_torrent_ford 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage3() {
+    let raw: u8[] = r"""
+#...~~...#
+.F..~~..^.
+..R.==..F.
+.B..~~....
+....~~..R.
+..F.==..^.
+.B..~~..F.
+#...~~...#
+""";
+    decode_stage_map(raw);
+}
+// @map stage3_torrent_ford end
+
+// @map stage4_wind_crags 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage4() {
+    let raw: u8[] = r"""
+XX..^^..XX
+X...R....X
+..^....^..
+.B..==..^.
+....XX....
+..^....R..
+X..B..^..X
+XX......XX
+""";
+    decode_stage_map(raw);
+}
+// @map stage4_wind_crags end
+
+// @map stage5_shattered_cloister 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage5() {
+    let raw: u8[] = r"""
+###....###
+#.R.XX.R.#
+..F....F..
+.B.R..R.^.
+...R..R...
+..F....F..
+#.B.~~.R.#
+###....###
+""";
+    decode_stage_map(raw);
+}
+// @map stage5_shattered_cloister end
+
+// @map stage6_twin_beacons 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage6() {
+    let raw: u8[] = r"""
+#..X..X..#
+.B.X..X.^.
+...=..=...
+..F.~~.F..
+..^.~R.^..
+...=..=...
+.B.X..X.F.
+#..X..X..#
+""";
+    decode_stage_map(raw);
+}
+// @map stage6_twin_beacons end
+
+// @map stage7_brass_causeway 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage7() {
+    let raw: u8[] = r"""
+XXX....XXX
+XX..==..XX
+..^R..R^..
+.B..==..^.
+.B..==....
+..F.~~.F..
+XX..==..XX
+XXX....XXX
+""";
+    decode_stage_map(raw);
+}
+// @map stage7_brass_causeway end
+
+// @map stage8_eclipse_spire 10x8 tile=14 legend .=0:6@16:Plains F=1:15@17:Forest ^=2:4@18:Ridge R=3:7@19:Ruins ~=4:15@20:River X=5:0@21:Chasm ==6:12@22:Bridge B=7:13@23:Beacon #=8:3@24:Parapet
+fn load_map_stage8() {
+    let raw: u8[] = r"""
+##XX..XX##
+#..R..R..#
+..^....^..
+.B..~~..R.
+.B..~~....
+..^....^..
+#..R..R..#
+##XX..XX##
+""";
+    decode_stage_map(raw);
+}
+// @map stage8_eclipse_spire end
+
+fn load_stage_map(st: i64) {
+    if (st == 0) { load_map_stage1(); }
+    else if (st == 1) { load_map_stage2(); }
+    else if (st == 2) { load_map_stage3(); }
+    else if (st == 3) { load_map_stage4(); }
+    else if (st == 4) { load_map_stage5(); }
+    else if (st == 5) { load_map_stage6(); }
+    else if (st == 6) { load_map_stage7(); }
+    else { load_map_stage8(); }
+}
+
+// ---- Unit Spawners ----
+
+fn clear_all_units() {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        u_alive[i] = 0;
+        u_team[i] = 0;
+        u_cls[i] = 0;
+        u_x[i] = 0;
+        u_y[i] = 0;
+        u_hp[i] = 0;
+        u_maxhp[i] = 0;
+        u_mv[i] = 0;
+        u_shield[i] = 0;
+        u_acted[i] = 0;
+        u_moved[i] = 0;
+        u_vx[i] = 0;
+        u_vy[i] = 0;
+        u_flash[i] = 0;
+        u_intent[i] = INT_NONE;
+        u_tx[i] = 0;
+        u_ty[i] = 0;
+        u_dx[i] = 0;
+        u_dy[i] = 0;
+        u_order[i] = 0;
+        i += 1;
+    }
+}
+
+fn spawn_unit(slot: i64, team: i64, cls: i64, tx: i64, ty: i64) {
+    if (slot < 0 || slot >= MAX_UNITS) { return; }
+    let mut hp: i64 = UNIT_BASE_HP[cls];
+    let mut mv: i64 = UNIT_BASE_MV[cls];
+    if (team == 0) {
+        if (cls == U_WARDEN && has_upg(UPG_BRACE)) { hp += 1; }
+        if (cls == U_LANCER && has_upg(UPG_PATHFINDER)) { mv = 5; }
+    }
+    u_alive[slot] = 1;
+    u_team[slot] = team;
+    u_cls[slot] = cls;
+    u_x[slot] = tx;
+    u_y[slot] = ty;
+    u_hp[slot] = hp;
+    u_maxhp[slot] = hp;
+    u_mv[slot] = mv;
+    u_shield[slot] = 0;
+    u_acted[slot] = 0;
+    u_moved[slot] = 0;
+    u_vx[slot] = 0;
+    u_vy[slot] = 0;
+    u_flash[slot] = 0;
+    u_intent[slot] = INT_NONE;
+    u_tx[slot] = tx;
+    u_ty[slot] = ty;
+    u_dx[slot] = 0;
+    u_dy[slot] = 0;
+    u_order[slot] = 0;
+}
+
+fn find_free_enemy_slot() -> i64 {
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] == 0) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn tile_occupied(tx: i64, ty: i64) -> i64 {
+    let mut i: i64 = 0;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0 && u_x[i] == tx && u_y[i] == ty) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn spawn_enemy_near(cls: i64, tx: i64, ty: i64) {
+    let slot: i64 = find_free_enemy_slot();
+    if (slot < 0) { return; }
+    let m: u8[] = g_map[..];
+    let mut bx: i64 = tx;
+    let mut by: i64 = ty;
+    if (tile_occupied(bx, by) >= 0 || (m[map_idx(bx, by)] as i64) == T_CHASM || (m[map_idx(bx, by)] as i64) == T_PARAPET) {
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = tx + DIR_X[d];
+            let ny: i64 = ty + DIR_Y[d];
+            if (in_bounds(nx, ny) && tile_occupied(nx, ny) < 0) {
+                let t: i64 = m[map_idx(nx, ny)] as i64;
+                if (t != T_CHASM && t != T_PARAPET && t != T_RUINS && t != T_BEACON) {
+                    bx = nx;
+                    by = ny;
+                    break;
+                }
+            }
+            d += 1;
+        }
+    }
+    spawn_unit(slot, 1, cls, bx, by);
+}
+
+fn spawn_stage_units(st: i64) {
+    clear_all_units();
+    // Deploy Vanguard squad on western sunlit bastion
+    spawn_unit(0, 0, U_WARDEN, 2, 3);
+    spawn_unit(1, 0, U_LANCER, 2, 4);
+    spawn_unit(2, 0, U_MORTAR, 1, 2);
+    // 4th slot: Astrolabe Arcanist (unlocked via Armory OR auto-guest on Stage 2+)
+    if (has_upg(UPG_SLOT4) || st == 1 || st == 7) {
+        spawn_unit(3, 0, U_ARCANIST, 1, 5);
+    }
+
+    // Grant +1 starting Shield to allies adjacent to a Helio-Beacon
+    let m: u8[] = g_map[..];
+    let mut u: i64 = 0;
+    while (u < ALLY_SLOTS) {
+        if (u_alive[u] != 0) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = u_x[u] + DIR_X[d];
+                let ny: i64 = u_y[u] + DIR_Y[d];
+                if (in_bounds(nx, ny) && (m[map_idx(nx, ny)] as i64) == T_BEACON) {
+                    u_shield[u] = 1;
+                }
+                d += 1;
+            }
+        }
+        u += 1;
+    }
+
+    // Stage-specific initial Enemy Automata formations
+    if (st == 0) {
+        spawn_unit(4, 1, U_HALBERD, 6, 3);
+        spawn_unit(5, 1, U_HALBERD, 6, 4);
+        spawn_unit(6, 1, U_BOMBARD, 8, 2);
+    } else if (st == 1) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_JUGGER, 7, 4);
+        spawn_unit(6, 1, U_SNIPER, 8, 5);
+    } else if (st == 2) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_BOMBARD, 8, 3);
+        spawn_unit(6, 1, U_SNIPER, 8, 5);
+        spawn_unit(7, 1, U_HALBERD, 6, 5);
+    } else if (st == 3) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_SNIPER, 8, 2);
+        spawn_unit(6, 1, U_BOMBARD, 7, 5);
+        spawn_unit(7, 1, U_SPIRE, 8, 4);
+    } else if (st == 4) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_HALBERD, 5, 4);
+        spawn_unit(6, 1, U_BOMBARD, 8, 2);
+        spawn_unit(7, 1, U_SPIRE, 7, 5);
+    } else if (st == 5) {
+        spawn_unit(4, 1, U_HALBERD, 6, 2);
+        spawn_unit(5, 1, U_SNIPER, 8, 1);
+        spawn_unit(6, 1, U_JUGGER, 6, 5);
+        spawn_unit(7, 1, U_BOMBARD, 8, 6);
+    } else if (st == 6) {
+        spawn_unit(4, 1, U_JUGGER, 6, 3);
+        spawn_unit(5, 1, U_JUGGER, 6, 4);
+        spawn_unit(6, 1, U_SNIPER, 8, 2);
+        spawn_unit(7, 1, U_SPIRE, 8, 5);
+    } else {
+        // Stage 8: Eclipse Colossus Boss + escorts
+        spawn_unit(4, 1, U_BOSS, 7, 3);
+        spawn_unit(5, 1, U_HALBERD, 6, 2);
+        spawn_unit(6, 1, U_SPIRE, 7, 5);
+    }
+}
+
+fn spawn_reinforcements(st: i64, turn: i64) -> bool {
+    if (turn != 3) { return false; }
+    if (st == 0) {
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else if (st == 1) {
+        spawn_enemy_near(U_BOMBARD, 8, 3);
+    } else if (st == 2) {
+        spawn_enemy_near(U_JUGGER, 8, 2);
+    } else if (st == 3) {
+        spawn_enemy_near(U_HALBERD, 8, 3);
+        spawn_enemy_near(U_SNIPER, 8, 5);
+    } else if (st == 4) {
+        spawn_enemy_near(U_SNIPER, 8, 4);
+        spawn_enemy_near(U_HALBERD, 7, 2);
+    } else if (st == 5) {
+        spawn_enemy_near(U_SPIRE, 8, 3);
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else if (st == 6) {
+        spawn_enemy_near(U_BOMBARD, 8, 3);
+        spawn_enemy_near(U_HALBERD, 8, 4);
+    } else {
+        spawn_enemy_near(U_HALBERD, 8, 2);
+        spawn_enemy_near(U_BOMBARD, 8, 5);
+    }
+    return true;
+}

@@ -1,0 +1,458 @@
+// ============================================================================
+// ai.ember - Sequenced telegraph resolver, intent planner & Boss AI
+// ============================================================================
+
+fn assign_enemy_orders() {
+    let mut ord: i64 = 1;
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            u_order[i] = ord;
+            ord += 1;
+        } else {
+            u_order[i] = 0;
+        }
+        i += 1;
+    }
+}
+
+fn recompute_danger_map() {
+    let dg: u8[] = g_danger[..];
+    let m: u8[] = g_map[..];
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        dg[i] = 0;
+        i += 1;
+    }
+    assign_enemy_orders();
+
+    let mut u: i64 = ALLY_SLOTS;
+    while (u < MAX_UNITS) {
+        if (u_alive[u] == 0 || u_intent[u] == INT_NONE) { u += 1; continue; }
+        let kind: i64 = u_intent[u];
+        let ux: i64 = u_x[u];
+        let uy: i64 = u_y[u];
+        if (kind == INT_MELEE || kind == INT_LOB || kind == INT_METEOR) {
+            if (in_bounds(u_tx[u], u_ty[u])) {
+                let idx: i64 = map_idx(u_tx[u], u_ty[u]);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+            }
+        } else if (kind == INT_CHARGE) {
+            let mut s: i64 = 1;
+            while (s <= 3) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                let idx: i64 = map_idx(nx, ny);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+                let t: i64 = m[idx] as i64;
+                if (t == T_PARAPET || t == T_RUINS || t == T_BEACON || t == T_RIDGE) { break; }
+                s += 1;
+            }
+        } else if (kind == INT_SNIPE) {
+            let mut s: i64 = 1;
+            while (s <= 5) {
+                let nx: i64 = ux + u_dx[u] * s;
+                let ny: i64 = uy + u_dy[u] * s;
+                if (!in_bounds(nx, ny)) { break; }
+                let idx: i64 = map_idx(nx, ny);
+                dg[idx] = (dg[idx] as i64 + 2) as u8;
+                let t: i64 = m[idx] as i64;
+                if (t == T_PARAPET || t == T_RUINS || tile_occupied(nx, ny) >= 0) { break; }
+                s += 1;
+            }
+        } else if (kind == INT_SHOCK) {
+            let mut d: i64 = 0;
+            while (d < 4) {
+                let nx: i64 = ux + DIR_X[d];
+                let ny: i64 = uy + DIR_Y[d];
+                if (in_bounds(nx, ny)) {
+                    let idx: i64 = map_idx(nx, ny);
+                    dg[idx] = (dg[idx] as i64 + 1) as u8;
+                }
+                d += 1;
+            }
+        } else if (kind == INT_CLEAVE) {
+            let mut k: i64 = -1;
+            while (k <= 1) {
+                let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+                let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+                if (in_bounds(nx, ny)) {
+                    let idx: i64 = map_idx(nx, ny);
+                    dg[idx] = (dg[idx] as i64 + 2) as u8;
+                }
+                k += 1;
+            }
+        }
+        u += 1;
+    }
+}
+
+// ---- Resolve Single Enemy Telegraph (from its CURRENT tile!) ----
+
+fn hit_tile_from_enemy(att: i64, tx: i64, ty: i64, dmg: i64, do_push: bool, pdx: i64, pdy: i64) {
+    if (!in_bounds(tx, ty)) { return; }
+    let m: u8[] = g_map[..];
+    let idx: i64 = map_idx(tx, ty);
+    if ((m[idx] as i64) == T_BEACON) {
+        damage_beacon(tx, ty, 1);
+        return;
+    }
+    let occ: i64 = tile_occupied(tx, ty);
+    if (occ >= 0) {
+        let eff: i64 = calc_direct_dmg(att, occ, dmg);
+        let died: bool = deal_unit_dmg(occ, eff, true);
+        if (!died && do_push) {
+            push_unit(occ, pdx, pdy, true);
+        }
+    }
+}
+
+fn resolve_enemy_intent(u: i64) {
+    if (u < ALLY_SLOTS || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+    let kind: i64 = u_intent[u];
+    u_intent[u] = INT_NONE;
+    if (kind == INT_NONE) { return; }
+
+    let m: u8[] = g_map[..];
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    u_flash[u] = 6;
+
+    if (kind == INT_MELEE) {
+        sfx_hit();
+        hit_tile_from_enemy(u, u_tx[u], u_ty[u], 2, false, 0, 0);
+    } else if (kind == INT_LOB || kind == INT_METEOR) {
+        g_shake_t = 2;
+        sfx_slam();
+        spawn_burst(BOARD_X + u_tx[u] * TILE_SZ + 7, BOARD_Y + u_ty[u] * TILE_SZ + 7, C_FLAME, 6);
+        hit_tile_from_enemy(u, u_tx[u], u_ty[u], 2, false, 0, 0);
+    } else if (kind == INT_CHARGE) {
+        let dx: i64 = u_dx[u];
+        let dy: i64 = u_dy[u];
+        sfx_push();
+        let mut s: i64 = 1;
+        while (s <= 3) {
+            let nx: i64 = u_x[u] + dx;
+            let ny: i64 = u_y[u] + dy;
+            if (!in_bounds(nx, ny)) { break; }
+            let t: i64 = m[map_idx(nx, ny)] as i64;
+            if (t == T_CHASM) {
+                // Nudged Juggernaut charges straight into the Chasm!
+                u_x[u] = nx;
+                u_y[u] = ny;
+                u_alive[u] = 0;
+                sfx_ringout();
+                spawn_popup(nx, ny, 0, 3);
+                g_stage_kills += 1;
+                g_stage_ringouts += 1;
+                g_stage_score += 220;
+                cue_combo_strike();
+                break;
+            }
+            if (t == T_BEACON) {
+                damage_beacon(nx, ny, 1);
+                break;
+            }
+            if (t == T_PARAPET || t == T_RUINS || t == T_RIDGE) {
+                sfx_slam();
+                deal_unit_dmg(u, 1, true);
+                break;
+            }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (occ >= 0) {
+                hit_tile_from_enemy(u, nx, ny, 2, true, dx, dy);
+                break;
+            }
+            u_x[u] = nx;
+            u_y[u] = ny;
+            u_vx[u] = -dx * 10;
+            u_vy[u] = -dy * 10;
+            s += 1;
+        }
+    } else if (kind == INT_SNIPE) {
+        sfx_hit();
+        let mut s: i64 = 1;
+        while (s <= 5) {
+            let nx: i64 = ux + u_dx[u] * s;
+            let ny: i64 = uy + u_dy[u] * s;
+            if (!in_bounds(nx, ny)) { break; }
+            let t: i64 = m[map_idx(nx, ny)] as i64;
+            if (t == T_PARAPET || t == T_RUINS) { break; }
+            if (t == T_BEACON) {
+                damage_beacon(nx, ny, 1);
+                break;
+            }
+            let occ: i64 = tile_occupied(nx, ny);
+            if (occ >= 0) {
+                hit_tile_from_enemy(u, nx, ny, 2, false, 0, 0);
+                break;
+            }
+            s += 1;
+        }
+    } else if (kind == INT_SHOCK) {
+        sfx_shield();
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = ux + DIR_X[d];
+            let ny: i64 = uy + DIR_Y[d];
+            if (in_bounds(nx, ny)) {
+                let occ: i64 = tile_occupied(nx, ny);
+                if (occ >= 0 && u_team[occ] == 1) {
+                    u_shield[occ] = 1;
+                    spawn_popup(nx, ny, 0, 4);
+                } else {
+                    hit_tile_from_enemy(u, nx, ny, 1, true, DIR_X[d], DIR_Y[d]);
+                }
+            }
+            d += 1;
+        }
+    } else if (kind == INT_CLEAVE) {
+        g_shake_t = 3;
+        sfx_slam();
+        let mut k: i64 = -1;
+        while (k <= 1) {
+            let nx: i64 = ux + u_dx[u] + (u_dy[u] != 0 ? k : 0);
+            let ny: i64 = uy + u_dy[u] + (u_dx[u] != 0 ? k : 0);
+            hit_tile_from_enemy(u, nx, ny, 2, true, u_dx[u], u_dy[u]);
+            k += 1;
+        }
+    }
+}
+
+// ---- Plan Next-Turn Enemy Move + Deterministic Telegraph ----
+
+fn find_nearest_target(ux: i64, uy: i64, prefer_beacon: bool) -> i64 {
+    let m: u8[] = g_map[..];
+    let mut best_idx: i64 = -1;
+    let mut best_d: i64 = 999;
+
+    // Check Beacons
+    let mut i: i64 = 0;
+    while (i < MAP_N) {
+        if ((m[i] as i64) == T_BEACON) {
+            let bx: i64 = i % MAP_W;
+            let by: i64 = i / MAP_W;
+            let mut d: i64 = iabs(bx - ux) + iabs(by - uy);
+            if (prefer_beacon) { d -= 3; }
+            if (d < best_d) { best_d = d; best_idx = i; }
+        }
+        i += 1;
+    }
+
+    // Check Vanguard allies
+    let mut a: i64 = 0;
+    while (a < ALLY_SLOTS) {
+        if (u_alive[a] != 0) {
+            let d: i64 = iabs(u_x[a] - ux) + iabs(u_y[a] - uy);
+            if (d < best_d) {
+                best_d = d;
+                best_idx = map_idx(u_x[a], u_y[a]);
+            }
+        }
+        a += 1;
+    }
+    return best_idx;
+}
+
+fn plan_enemy_intent(u: i64) {
+    if (u < ALLY_SLOTS || u >= MAX_UNITS || u_alive[u] == 0) { return; }
+    let cls: i64 = u_cls[u];
+    let prefer_b: bool = cls == U_BOMBARD || cls == U_BOSS;
+    let tgt_idx: i64 = find_nearest_target(u_x[u], u_y[u], prefer_b);
+    if (tgt_idx < 0) { u_intent[u] = INT_NONE; return; }
+    let gx: i64 = tgt_idx % MAP_W;
+    let gy: i64 = tgt_idx / MAP_W;
+
+    // Move step-by-step greedily toward target (up to u_mv[u])
+    let m: u8[] = g_map[..];
+    let mut steps: i64 = u_mv[u];
+    let want_dist: i64 = (cls == U_BOMBARD || cls == U_SNIPER) ? 3 : 1;
+
+    while (steps > 0) {
+        let cur_d: i64 = iabs(gx - u_x[u]) + iabs(gy - u_y[u]);
+        if (cur_d <= want_dist) { break; }
+        let mut best_d: i64 = cur_d;
+        let mut bx: i64 = u_x[u];
+        let mut by: i64 = u_y[u];
+        let mut d: i64 = 0;
+        while (d < 4) {
+            let nx: i64 = u_x[u] + DIR_X[d];
+            let ny: i64 = u_y[u] + DIR_Y[d];
+            if (in_bounds(nx, ny) && tile_occupied(nx, ny) < 0) {
+                let cost: i64 = tile_move_cost(cls, m[map_idx(nx, ny)] as i64);
+                if (cost <= steps) {
+                    let nd: i64 = iabs(gx - nx) + iabs(gy - ny);
+                    if (nd < best_d) {
+                        best_d = nd;
+                        bx = nx;
+                        by = ny;
+                    }
+                }
+            }
+            d += 1;
+        }
+        if (bx == u_x[u] && by == u_y[u]) { break; }
+        u_vx[u] = (u_x[u] - bx) * 10;
+        u_vy[u] = (u_y[u] - by) * 10;
+        u_x[u] = bx;
+        u_y[u] = by;
+        steps -= 1;
+    }
+
+    // Lock deterministic telegraph
+    let ux: i64 = u_x[u];
+    let uy: i64 = u_y[u];
+    let dist: i64 = iabs(gx - ux) + iabs(gy - uy);
+    let dx: i64 = iclamp(gx - ux, -1, 1);
+    let dy: i64 = iclamp(gy - uy, -1, 1);
+
+    if (cls == U_HALBERD) {
+        if (dist == 1) {
+            u_intent[u] = INT_MELEE;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_BOMBARD) {
+        if (dist >= 2 && dist <= 5) {
+            u_intent[u] = INT_LOB;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_JUGGER) {
+        if (iabs(gx - ux) >= iabs(gy - uy)) {
+            u_dx[u] = dx != 0 ? dx : -1;
+            u_dy[u] = 0;
+        } else {
+            u_dx[u] = 0;
+            u_dy[u] = dy != 0 ? dy : 1;
+        }
+        u_intent[u] = INT_CHARGE;
+    } else if (cls == U_SNIPER) {
+        if (ux == gx || uy == gy) {
+            u_dx[u] = dx;
+            u_dy[u] = dy;
+            u_intent[u] = INT_SNIPE;
+        } else if (iabs(gx - ux) <= 5) {
+            u_dx[u] = dx != 0 ? dx : -1;
+            u_dy[u] = 0;
+            u_intent[u] = INT_SNIPE;
+        } else {
+            u_intent[u] = INT_NONE;
+        }
+    } else if (cls == U_SPIRE) {
+        u_intent[u] = INT_SHOCK;
+    } else if (cls == U_BOSS) {
+        // Boss: Cracked Aegis decays; Phase 2 alternates Meteor & Cleave
+        if (g_boss_cracked > 0) { g_boss_cracked -= 1; }
+        // Stepping onto Beacon solar row cracks Aegis
+        let mut col_b: bool = false;
+        let mut bx: i64 = 0;
+        while (bx < MAP_W) {
+            if ((m[map_idx(bx, uy)] as i64) == T_BEACON) { col_b = true; }
+            bx += 1;
+        }
+        if (col_b && g_boss_cracked == 0 && (g_turn & 1) == 0) {
+            g_boss_cracked = 1;
+            spawn_popup(ux, uy, 0, 5);
+        }
+        if (g_boss_p2 && (g_turn & 1) == 0) {
+            u_intent[u] = INT_METEOR;
+            u_tx[u] = gx;
+            u_ty[u] = gy;
+        } else {
+            if (iabs(gx - ux) >= iabs(gy - uy)) {
+                u_dx[u] = dx != 0 ? dx : -1;
+                u_dy[u] = 0;
+            } else {
+                u_dx[u] = 0;
+                u_dy[u] = dy != 0 ? dy : 1;
+            }
+            u_intent[u] = INT_CLEAVE;
+        }
+    }
+}
+
+fn plan_all_initial_intents() {
+    let mut i: i64 = ALLY_SLOTS;
+    while (i < MAX_UNITS) {
+        if (u_alive[i] != 0) {
+            plan_enemy_intent(i);
+        }
+        i += 1;
+    }
+    recompute_danger_map();
+}
+
+// ---- Sequenced Enemy Phase (1 enemy per 18 ticks - zero CPU spikes!) ----
+
+fn begin_enemy_phase() {
+    g_phase = 1;
+    g_en_idx = ALLY_SLOTS;
+    g_en_timer = 12;
+    g_en_sub = 0;
+    g_active_en = -1;
+    g_banner_kind = 1;
+    g_banner_t = 30;
+    g_banner_next = ST_ENEMY;
+    g_state = ST_BANNER;
+    sync_battle_music();
+}
+
+fn step_enemy_phase() {
+    if (g_en_timer > 0) {
+        g_en_timer -= 1;
+        return;
+    }
+    if (g_en_sub == 0) {
+        // Resolve existing telegraphs one enemy at a time
+        while (g_en_idx < MAX_UNITS && (u_alive[g_en_idx] == 0 || u_intent[g_en_idx] == INT_NONE)) {
+            g_en_idx += 1;
+        }
+        if (g_en_idx < MAX_UNITS) {
+            g_active_en = g_en_idx;
+            resolve_enemy_intent(g_en_idx);
+            recompute_danger_map();
+            g_en_idx += 1;
+            g_en_timer = 18;
+            return;
+        }
+        // Finished resolving all telegraphs -> check defeat/victory or reinforcements
+        g_active_en = -1;
+        if (check_battle_end()) { return; }
+        g_turn += 1;
+        if (g_turn > MAX_TURNS && g_stage < 7) {
+            finish_battle_victory();
+            return;
+        }
+        if (spawn_reinforcements(g_stage, g_turn)) {
+            g_banner_kind = 2;
+            g_banner_t = 28;
+        }
+        g_en_sub = 1;
+        g_en_idx = ALLY_SLOTS;
+        g_en_timer = 8;
+        return;
+    }
+
+    // Sub-phase 1: Move & lock next-turn telegraphs one enemy at a time
+    while (g_en_idx < MAX_UNITS && u_alive[g_en_idx] == 0) {
+        g_en_idx += 1;
+    }
+    if (g_en_idx < MAX_UNITS) {
+        g_active_en = g_en_idx;
+        plan_enemy_intent(g_en_idx);
+        recompute_danger_map();
+        g_en_idx += 1;
+        g_en_timer = 10;
+        return;
+    }
+
+    // Done! Return to Player Phase
+    g_active_en = -1;
+    begin_player_phase();
+}
