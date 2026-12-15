@@ -122,6 +122,10 @@ void build_embedded_catalog(CatalogState& s) {
         }
         s.entries.push_back(std::move(e));
     }
+    // Keep flagship games front-and-center in the embedded bootloader grid by placing the starter "hello" cart last.
+    std::stable_partition(s.entries.begin(), s.entries.end(), [](const CatalogEntry& e) {
+        return e.name != "hello";
+    });
     s.initialized = true;
 }
 

@@ -665,6 +665,9 @@ A tune can be up to 4,096 bytes. The Log line for a bad text says what is wrong,
 - `section SNAME [tps N] [key K] [mode M] [lead W V]` — starts an alternate section (up to 4 per tune, max 16 chars, lowercase letters/digits/`_`, not `"main"`). Any omitted lane or `chords` inherits from `main`.
 - `order SEC[:BARS] ...` — cycles through sections automatically on bar boundaries (e.g. `order main:4 storm:2`). Use `music_section("storm", 1)` to switch from gameplay state or `music_section("", 1)` to resume `order`.
 
+For a complete walkthrough with runnable recipes for `vary`, multi-section tunes, `music_lane`, `music_tempo`,
+`music_transpose`, `music_section`, `music_queue`, and `music_cue`, see [Dynamic Audio & Music](10-dynamic-audio.md).
+
 ## 8. Random numbers, time and saves
 
 - `rnd(n)` returns 0 to `n - 1`. At every cold start the generator is seeded from the page, so each run

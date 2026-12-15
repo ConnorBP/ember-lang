@@ -1079,6 +1079,25 @@ html.embed:not(.embed-shell) .well { border-radius: 0; box-shadow: none; }
 
 html.embed-game:not(.embed-shell) .console-col, html.embed-game:not(.embed-shell) .shell, html.embed-game:not(.embed-shell) .shell-body, html.embed-game:not(.embed-shell) .bezel, html.embed-game:not(.embed-shell) .well { width: 100%; height: 100%; }
 html.embed-game:not(.embed-shell) .well { aspect-ratio: auto; }
+html.embed:not(.embed-shell):not(.embed-tiny) .console-col { flex-direction: column; align-items: stretch; }
+html.embed-game:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; height: auto; }
+html.embed-side:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; display: flex; align-items: center; }
+.embed-keys { display: none; }
+html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys {
+  display: flex; flex: none; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 4px 10px; padding: 5px 8px;
+  background: #121722; border-top: 1px solid #252e40;
+  color: #a5b2c4; font: 600 11px/1.2 var(--sans); letter-spacing: .01em;
+}
+html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys .ek-item { white-space: nowrap; }
+html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys kbd {
+  display: inline-block; padding: 1px 4px; margin-right: 2px; border-radius: 3px;
+  background: #212a3a; border: 1px solid #323e53; color: #dde5ee;
+  font: 600 10px/1.15 var(--mono);
+}
+html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys .ek-menu { color: #ffe38b; }
+html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys .ek-menu kbd { border-color: #8e5f1c; color: #ffe38b; }
+@media (hover: none) and (pointer: coarse) { html.embed:not(.embed-shell) .embed-keys { display: none; } }
 html.embed-game.embed-shell .console-col { width: 100%; height: 100%; }
 html.embed-game .work-col { display: none; }
 

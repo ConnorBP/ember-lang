@@ -267,17 +267,29 @@ fn draw_grid(count: i64) {
         r += 1;
     }
 
-    // Scroll arrows if catalog spans > 2 rows
+    // Scroll arrows and vertical row indicator pips if catalog spans > 2 rows
     let mut total_rows: i64 = (count + 3) / 4;
-    if (g_scroll_row > 0) {
-        color(12);
-        cursor(152, 29);
-        text("^");
-    }
-    if (g_scroll_row + 2 < total_rows) {
-        color(12);
-        cursor(152, 96);
-        text("v");
+    if (total_rows > 2) {
+        let mut blink: i64 = (g_tick / 16) % 2;
+        if (g_scroll_row > 0) {
+            color(blink == 0 ? 12 : 13);
+            cursor(152, 29);
+            text("^");
+        }
+        let mut pip_y0: i64 = 46;
+        let mut pr: i64 = 0;
+        while (pr < total_rows) {
+            let mut active: bool = (pr >= g_scroll_row) && (pr < g_scroll_row + 2);
+            color(active ? 12 : 3);
+            rect(153, pip_y0 + pr * 7, 3, 5);
+            if (active) { pset(154, pip_y0 + pr * 7 + 1, 14); }
+            pr += 1;
+        }
+        if (g_scroll_row + 2 < total_rows) {
+            color(blink == 0 ? 12 : 13);
+            cursor(152, 96);
+            text("v");
+        }
     }
 }
 
@@ -329,14 +341,14 @@ fn draw_footer() {
 
     textscale(1);
     color(12);
-    cursor(8, 136);
+    cursor(16, 136);
     text("DPAD");
     color(6);
     text(":PICK  ");
     color(12);
-    text("A/START");
+    text("SEL+START");
     color(6);
-    text(":LAUNCH");
+    text(":MENU");
 }
 
 fn menu_boot() {
