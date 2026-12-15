@@ -3,6 +3,7 @@
 // native tests drive the exact ABI the page uses.
 #include "console_carts.hpp"
 #include "console_catalog.hpp"
+#include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
 
@@ -14,6 +15,8 @@ namespace {
 
 std::vector<char> g_src;       // the core-owned source buffer behind ec_src_buffer
 int g_src_cap = -1;            // bytes JS may fill (the last ec_src_buffer request); -1 = none yet
+std::vector<uint8_t> g_mkt;    // the core-owned scratch buffer behind ec_market_buffer
+constexpr int kMaxMarketBufBytes = ember::console::kMaxSourceBytes + 65536;
 const char kEmpty[1] = {0};
 
 const ember::console::EmbeddedCart* cart_at(int i) {
@@ -135,4 +138,107 @@ EC_API const char* ec_pending_launch_ptr(void) {
 }
 EC_API int ec_pending_launch_len(void) {
     return ember::console::catalog_pending_launch_len();
+}
+
+EC_API int ec_runtime_version(void) {
+    return ember::console::kRuntimeVersion;
+}
+EC_API const char* ec_runtime_version_ptr(void) {
+    return ember::console::kRuntimeVersionStr;
+}
+EC_API int ec_runtime_version_len(void) {
+    return int(std::strlen(ember::console::kRuntimeVersionStr));
+}
+EC_API void ec_set_bootloader_mode(int enabled) {
+    ember::console::market_set_bootloader_mode(enabled != 0);
+}
+EC_API int ec_bootloader_mode(void) {
+    return ember::console::market_is_bootloader_mode() ? 1 : 0;
+}
+EC_API int ec_bootloader_version_code(void) {
+    return ember::console::market_bootloader_version_code();
+}
+EC_API void ec_set_bootloader_version_code(int version_code) {
+    ember::console::market_set_bootloader_version_code(version_code);
+}
+EC_API int ec_catalog_upsert_cart(const char* name, const char* title, const char* src, int src_len,
+                                  int version_code, const uint8_t* icon_bmp, int icon_len) {
+    if (!name || !src || src_len <= 0) return 0;
+    const size_t ilen = (icon_bmp && icon_len > 0) ? size_t(icon_len) : 0;
+    return ember::console::catalog_upsert_cart(name, title, src, size_t(src_len), version_code, icon_bmp, ilen);
+}
+EC_API int ec_catalog_cart_version_code(int i) {
+    return ember::console::catalog_cart_version_code(i);
+}
+
+EC_API uint8_t* ec_market_buffer(int len) {
+    if (len < 0 || len > kMaxMarketBufBytes) return nullptr;
+    g_mkt.assign(size_t(std::max(len, 1)), 0);
+    return g_mkt.data();
+}
+EC_API void ec_market_reset(void) {
+    ember::console::market_reset();
+}
+EC_API void ec_market_set_enabled(int enabled) {
+    ember::console::market_set_enabled(enabled != 0);
+}
+EC_API void ec_market_set_state(int state, int err_code) {
+    ember::console::market_set_state(state, err_code);
+}
+EC_API void ec_market_set_progress(int pct) {
+    ember::console::market_set_progress(pct);
+}
+EC_API void ec_market_set_latest_runtime(int version_code) {
+    ember::console::market_set_latest_runtime(version_code);
+}
+EC_API void ec_market_clear_entries(void) {
+    ember::console::market_clear_entries();
+}
+EC_API int ec_market_set_dev_pubkey(const uint8_t* pub32) {
+    return ember::console::market_set_dev_pubkey(pub32);
+}
+EC_API int ec_market_add_entry(int kind, const char* slug, const char* title, const char* author,
+                               const char* tag, const char* version, int version_code,
+                               int min_runtime_version, int size_bytes, const char* sha256_hex,
+                               const char* icon_sha256_hex, const char* pubkey_hex, const char* sig_hex) {
+    return ember::console::market_add_entry(kind, slug, title, author, tag, version, version_code,
+                                            min_runtime_version, size_bytes, sha256_hex,
+                                            icon_sha256_hex, pubkey_hex, sig_hex);
+}
+EC_API int ec_market_set_entry_icon(int idx, const uint8_t* bmp_data, int bmp_len) {
+    if (!bmp_data || bmp_len <= 0) return 0;
+    return ember::console::market_set_entry_icon(idx, bmp_data, size_t(bmp_len));
+}
+EC_API int ec_market_verify_download(int idx, const char* src, int len) {
+    if (!src || len <= 0) return ember::console::kMarketErrHashMismatch;
+    return ember::console::market_verify_download(idx, src, size_t(len));
+}
+EC_API int ec_market_take_refresh_request(void) {
+    return ember::console::market_take_refresh_request();
+}
+EC_API int ec_market_take_install_request(void) {
+    return ember::console::market_take_install_request();
+}
+EC_API int ec_market_entry_count(void) {
+    return ember::console::market_entry_count();
+}
+EC_API const char* ec_market_entry_slug_ptr(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return e ? e->slug.c_str() : kEmpty;
+}
+EC_API int ec_market_entry_slug_len(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return e ? int(e->slug.size()) : 0;
+}
+EC_API int ec_market_entry_kind(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return e ? e->kind : -1;
+}
+EC_API int ec_market_entry_official(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return (e && e->official_verified) ? 1 : 0;
+}
+EC_API int ec_market_entry_version_code(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return e ? e->version_code : 0;
 }

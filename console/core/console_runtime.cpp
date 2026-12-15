@@ -664,6 +664,14 @@ int runtime_load(const char* src, size_t len, int flags) {
     return rc;
 }
 
+bool runtime_validate_source(const char* src, size_t len) {
+    if (!src || len == 0 || len > size_t(kMaxSourceBytes)) return false;
+    DiagSink sink;
+    std::unique_ptr<Module> nm = compile(std::string(src, len), sink);
+    sink.finish();
+    return nm && !sink.failed();
+}
+
 int runtime_reset() {
     Runtime& R = g_rt;
     R.diag.clear();

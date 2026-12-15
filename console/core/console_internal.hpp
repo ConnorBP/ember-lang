@@ -150,7 +150,7 @@ void device_log_clear();
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
 extern const uint8_t kPaletteRGBA[64];
 
-// Registers the 62 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 78 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);
@@ -158,6 +158,8 @@ void build_native_table(std::unordered_map<std::string, NativeSig>& m);
 // ---- implemented by console_runtime.cpp ----
 // Runs `src` through the load algorithm of 2.13. flags bit 0 = FORCE_COLD.
 int runtime_load(const char* src, size_t len, int flags);
+// Non-destructive dry-run compile validation (used by market download verification).
+bool runtime_validate_source(const char* src, size_t len);
 int runtime_load_bad_length();
 int runtime_tick(int buttons);
 int runtime_resume();

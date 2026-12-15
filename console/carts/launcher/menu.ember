@@ -1,5 +1,6 @@
-// Ember Pocket Bootloader / Main Menu logic and rendering.
+// Ember Pocket Bootloader / Library Menu logic and rendering.
 // Dynamically lists every cart exposed by the runtime catalog (zero hardcoded games).
+// When market_available() == 0, every draw coordinate and input path is 100% identical to the classic bootloader.
 
 global g_sel: i64 = 0;
 global g_scroll_row: i64 = 0;
@@ -333,22 +334,38 @@ fn draw_selected_banner(count: i64) {
     text("PRESS A TO PLAY");
 }
 
-fn draw_footer() {
+fn draw_footer(mkt_on: i64) {
     color(1);
     rect(0, 132, 160, 12);
     color(3);
     rect(0, 132, 160, 1);
 
     textscale(1);
+    if (mkt_on == 0) {
+        color(12);
+        cursor(16, 136);
+        text("DPAD");
+        color(6);
+        text(":PICK  ");
+        color(12);
+        text("SEL+START");
+        color(6);
+        text(":MENU");
+        return;
+    }
     color(12);
-    cursor(16, 136);
+    cursor(8, 136);
     text("DPAD");
     color(6);
-    text(":PICK  ");
-    color(12);
-    text("SEL+START");
+    text(":PICK ");
+    color(15);
+    text("SEL");
     color(6);
-    text(":MENU");
+    text(":MKT ");
+    color(12);
+    text("A");
+    color(6);
+    text(":PLAY");
 }
 
 fn menu_boot() {
@@ -359,6 +376,7 @@ fn menu_boot() {
     g_hold_t = 0;
     g_launch_flash = 0;
     g_chime_done = 0;
+    market_ui_boot();
     init_particles();
 }
 
@@ -369,14 +387,22 @@ fn menu_tick() {
     play_boot_chime();
     update_particles();
 
-    let mut count: i64 = cart_count();
-    clamp_selection(count);
-    handle_input(count);
+    let mut mkt_on: i64 = market_available();
+    handle_tab_switch(mkt_on);
 
-    cls(0);
-    draw_particles();
-    draw_header(count);
-    draw_grid(count);
-    draw_selected_banner(count);
-    draw_footer();
+    if (mkt_on == 0 || g_tab == 0) {
+        let mut count: i64 = cart_count();
+        clamp_selection(count);
+        handle_input(count);
+
+        cls(0);
+        draw_particles();
+        draw_header(count);
+        draw_grid(count);
+        draw_selected_banner(count);
+        draw_footer(mkt_on);
+        return;
+    }
+
+    market_ui_tick();
 }
