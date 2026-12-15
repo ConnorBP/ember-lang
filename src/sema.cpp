@@ -5645,7 +5645,9 @@ bool realtime_safe_native(const std::string& name) {
         "pow_f64", "abs_i64", "atan_f64", "atan2_f64", "exp_f64",
         "log_f64", "log2_f64", "log10_f64", "fmod_f64", "round_f64",
         "trunc_f64", "min_f64", "max_f64", "clamp_f64", "min_i64",
-        "max_i64", "clamp_i64"
+        "max_i64", "clamp_i64", "asin_f64", "acos_f64", "hypot_f64",
+        "lerp_f64", "sign_i64", "pow", "fmod", "min_f32", "max_f32",
+        "clamp_f32", "lerp_f32"
     };
     if (safe.count(name) != 0) return true;
 

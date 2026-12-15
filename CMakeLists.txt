@@ -2546,3 +2546,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
         endif()
     endif()
 endif() # EMBER_WASM_INTERP OR APPLE (Ember Pocket console)
+
+# ext_addons_test: Tier 0 standard-addons expansion (string replace/trim/
+# starts_with/ends_with/case/repeat/pad/format_i64/format_f64 + broader math).
+# Calls the registered native fn_ptrs directly (ext_bounds_test shape).
+add_executable(ext_addons_test examples/ext_addons_test.cpp)
+target_link_libraries(ext_addons_test PRIVATE ember ember_frontend ember_ext_string ember_ext_math)
+add_test(NAME ext_addons COMMAND ext_addons_test)
