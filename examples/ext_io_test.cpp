@@ -156,8 +156,8 @@ int main() {
         ext_array::register_natives(m_exec);
         ext_string::register_natives(m_exec);
         ext_io::register_exec(m_exec);
-        ck(m_exec.count("exec") && m_exec.count("exec_to_string"),
-           "register_exec registers exec + exec_to_string");
+        ck(m_exec.count("exec") && m_exec.count("exec_read_bytes"),
+           "register_exec registers exec + exec_read_bytes");
         ck(!m_exec.count("spawn") && !m_exec.count("spawn_detach") &&
            !m_exec.count("proc_status") && !m_exec.count("proc_wait"),
            "register_exec does NOT expose spawn/proc_*");
@@ -181,7 +181,7 @@ int main() {
             "file_read_bytes", "file_write_bytes", "file_exists",
             "path_exists", "path_basename", "path_dirname",
             "dir_open", "dir_next", "dir_close", "dir_create", "dir_exists",
-            "exec", "exec_to_string", "spawn", "spawn_detach", "proc_status", "proc_wait"
+            "exec", "exec_read_bytes", "spawn", "spawn_detach", "proc_status", "proc_wait"
         };
         bool all_present = true;
         for (const char* name : all_io_names) {
@@ -211,7 +211,7 @@ int main() {
             "fn main() -> i64 { return dir_create(string_from_slice(\".\")); }\n",
             "fn main() -> i64 { let d = dir_open(string_from_slice(\".\")); let s = dir_next(d); dir_close(d); return string_length(s); }\n",
             "fn main() -> i64 { return exec(string_from_slice(\"echo hi\"), 0); }\n",
-            "fn main() -> i64 { let s = exec_to_string(string_from_slice(\"echo hi\")); return string_length(s); }\n",
+            "fn main() -> i64 { let b = exec_read_bytes(string_from_slice(\"echo hi\")); return array_length(b); }\n",
             "fn main() -> i64 { let p = spawn(string_from_slice(\"echo hi\")); let st = proc_status(p); return st + proc_wait(p); }\n",
             "fn main() -> i64 { return spawn_detach(string_from_slice(\"echo hi\")); }\n",
         };
@@ -350,8 +350,8 @@ int main() {
             "    if (array_get_u8(buf, 0) != 101 || array_get_u8(buf, 1) != 109 || array_get_u8(buf, 2) != 98) { return 21; }\n"
             "    let ec7 = exec(string_from_slice(\"" + escape_ember_str(cmd_exit7) + "\"), 0);\n"
             "    if (ec7 != 7) { return 22; }\n"
-            "    let cap = exec_to_string(string_from_slice(\"" + escape_ember_str(cmd_echo) + "\"));\n"
-            "    if (!string_starts_with(cap, string_from_slice(\"ember_io_ok\"))) { return 23; }\n"
+            "    let cap = exec_read_bytes(string_from_slice(\"" + escape_ember_str(cmd_echo) + "\"));\n"
+            "    if (array_length(cap) < 11 || array_get_u8(cap, 0) != 101 || array_get_u8(cap, 10) != 107) { return 23; }\n"
             "    let p = spawn(string_from_slice(\"" + escape_ember_str(cmd_exit3) + "\"));\n"
             "    let rc1 = proc_wait(p);\n"
             "    if (rc1 != 3) { return 24; }\n"
@@ -363,7 +363,7 @@ int main() {
             "}\n";
         bool ok = false;
         int64_t rc = compile_and_run_i64(src, m_all, PERM_FFI, &ok);
-        ck(ok && rc == 77, "exec/exec_to_string/spawn/proc_status/proc_wait/spawn_detach end-to-end (==77)");
+        ck(ok && rc == 77, "exec/exec_read_bytes/spawn/proc_status/proc_wait/spawn_detach end-to-end (==77)");
 
         // Poll briefly for detached child to create marker file (up to 2s).
         bool marker_appeared = false;

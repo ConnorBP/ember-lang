@@ -6,7 +6,7 @@
 //   - register_file(m)     : file_read_bytes, file_write_bytes, file_exists
 //   - register_path(m)     : path_exists, path_basename, path_dirname
 //   - register_dir(m)      : dir_open, dir_next, dir_close, dir_create, dir_exists
-//   - register_exec(m)     : exec, exec_to_string
+//   - register_exec(m)     : exec, exec_read_bytes
 //   - register_spawn(m)    : spawn, spawn_detach, proc_status, proc_wait
 //   - register_process(m)  : register_exec + register_spawn
 //   - register_natives(m)  : core subset (console + file + path; preserved for

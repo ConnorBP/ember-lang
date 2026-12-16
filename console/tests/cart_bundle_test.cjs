@@ -351,7 +351,7 @@ async function moduleSections(modPath) {
     });
   }
   await asection('map: a warn row maps to lib.ember (and a load that succeeds)' + tag, () => {
-    const r = mk(libOf('// c\nfn helper() {\n  auto x = 1;\n}\n')), l = load(r, 1);
+    const r = mk(libOf('// c\nfn make_f() -> lambda fn() -> i32 {\n  return fn[]() -> i32 { return 1; };\n}\nfn helper() {\n  make_f();\n}\n')), l = load(r, 1);
     eq(l.rc, 0, 'rc'); const w = l.diag.find((x) => x.kind === 'warn'); assert(w, 'no warn row: ' + JSON.stringify(l.diag));
     eq(at(l, w), { path: 'lib.ember', line: 3 }, 'warn');
   });

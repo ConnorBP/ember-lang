@@ -364,8 +364,99 @@ static int64_t n_dir_exists(int64_t path_h) {
 }
 
 // --- SUBPROCESS EXECUTION ---
+#if !defined(__EMSCRIPTEN__)
+static int run_captured_process(const std::string& cmd,
+                                std::vector<uint8_t>* out_buf,
+                                size_t max_bytes) noexcept {
+    try {
+#  if defined(_WIN32)
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+        HANDLE read_pipe = nullptr, write_pipe = nullptr;
+        if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return -1;
+        SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+        std::string cmdline = "cmd.exe /c " + cmd;
+        std::vector<char> mutable_cmd(cmdline.begin(), cmdline.end());
+        mutable_cmd.push_back('\0');
+
+        STARTUPINFOA si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = write_pipe;
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        PROCESS_INFORMATION pi{};
+        BOOL ok = CreateProcessA(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
+                                 0, nullptr, nullptr, &si, &pi);
+        CloseHandle(write_pipe);
+        if (!ok) {
+            CloseHandle(read_pipe);
+            return -1;
+        }
+        CloseHandle(pi.hThread);
+        uint8_t scratch[4096];
+        DWORD got = 0;
+        while (ReadFile(read_pipe, scratch, sizeof(scratch), &got, nullptr) && got > 0) {
+            if (out_buf && out_buf->size() < max_bytes) {
+                size_t take = std::min(size_t(got), max_bytes - out_buf->size());
+                out_buf->insert(out_buf->end(), scratch, scratch + take);
+            }
+        }
+        CloseHandle(read_pipe);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        int rc = GetExitCodeProcess(pi.hProcess, &code) ? int(code) : -1;
+        CloseHandle(pi.hProcess);
+        return rc;
+#  else
+        int fds[2] = {-1, -1};
+        if (::pipe(fds) != 0) return -1;
+        pid_t pid = ::fork();
+        if (pid < 0) {
+            ::close(fds[0]);
+            ::close(fds[1]);
+            return -1;
+        }
+        if (pid == 0) {
+            ::close(fds[0]);
+            (void)::dup2(fds[1], STDOUT_FILENO);
+            ::close(fds[1]);
+            ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        ::close(fds[1]);
+        uint8_t scratch[4096];
+        while (true) {
+            ssize_t n = ::read(fds[0], scratch, sizeof(scratch));
+            if (n > 0) {
+                if (out_buf && out_buf->size() < max_bytes) {
+                    size_t take = std::min(size_t(n), max_bytes - out_buf->size());
+                    out_buf->insert(out_buf->end(), scratch, scratch + take);
+                }
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
+        }
+        ::close(fds[0]);
+        int status = 0;
+        pid_t r = -1;
+        do {
+            r = ::waitpid(pid, &status, 0);
+        } while (r < 0 && errno == EINTR);
+        return (r == pid) ? decode_posix_wait_status(status) : -1;
+#  endif
+    } catch (const std::exception&) {
+        return -1;
+    }
+}
+#endif
+
 // exec(cmd: string, stdout_dst: i64) -> i64
-// Runs cmd via the platform shell, capturing stdout into caller-sized array<u8>
+// Runs cmd synchronously, capturing stdout into caller-sized array<u8>
 // `stdout_dst` (or discarding stdout if stdout_dst == 0). Returns the normalized
 // process exit code, or -1 on invalid command/handle/spawn failure.
 static int64_t n_exec(int64_t cmd_h, int64_t stdout_dst_h) {
@@ -381,75 +472,32 @@ static int64_t n_exec(int64_t cmd_h, int64_t stdout_dst_h) {
     (void)dst; (void)dst_cap;
     return -1;
 #else
-    FILE* pipe =
-#  if defined(_WIN32)
-        _popen(cmd->c_str(), "rb");
-#  else
-        ::popen(cmd->c_str(), "r");
-#  endif
-    if (!pipe) return -1;
-
-    size_t written = 0;
-    uint8_t scratch[4096];
-    while (true) {
-        size_t n = std::fread(scratch, 1, sizeof(scratch), pipe);
-        if (n == 0) break;
-        if (dst && written < size_t(dst_cap)) {
-            size_t avail = size_t(dst_cap) - written;
-            size_t take = std::min(n, avail);
-            std::memcpy(dst + written, scratch, take);
-            written += take;
-        }
+    std::vector<uint8_t> captured;
+    int rc = run_captured_process(*cmd, dst ? &captured : nullptr,
+                                  dst ? size_t(dst_cap) : 0);
+    if (rc < 0) return -1;
+    if (dst && dst_cap > 0) {
+        size_t take = std::min(captured.size(), size_t(dst_cap));
+        if (take > 0) std::memcpy(dst, captured.data(), take);
+        if (take < size_t(dst_cap)) std::memset(dst + take, 0, size_t(dst_cap) - take);
     }
-    if (dst && written < size_t(dst_cap)) {
-        std::memset(dst + written, 0, size_t(dst_cap) - written);
-    }
-#  if defined(_WIN32)
-    int status = _pclose(pipe);
-    return int64_t(status);
-#  else
-    int status = ::pclose(pipe);
-    return int64_t(decode_posix_wait_status(status));
-#  endif
+    return int64_t(rc);
 #endif
 }
 
-// exec_to_string(cmd: string) -> string
-// Runs cmd synchronously and returns captured stdout (capped at 16 MiB) as a
-// string handle, or empty string on error.
-static int64_t n_exec_to_string(int64_t cmd_h) {
+// exec_read_bytes(cmd: string) -> i64
+// Runs cmd synchronously and returns captured stdout (capped at 16 MiB) in a
+// newly allocated array<u8> handle (0 on error). Mirrors file_read_bytes.
+static int64_t n_exec_read_bytes(int64_t cmd_h) {
     const std::string* cmd = ext_string::slot(cmd_h);
-    if (!valid_cstr_arg(cmd)) return ext_string::alloc(std::string());
+    if (!valid_cstr_arg(cmd)) return 0;
 #if defined(__EMSCRIPTEN__)
-    return ext_string::alloc(std::string());
+    return 0;
 #else
-    try {
-        FILE* pipe =
-#  if defined(_WIN32)
-            _popen(cmd->c_str(), "rb");
-#  else
-            ::popen(cmd->c_str(), "r");
-#  endif
-        if (!pipe) return ext_string::alloc(std::string());
-        std::string out;
-        char buf[4096];
-        while (true) {
-            size_t n = std::fread(buf, 1, sizeof(buf), pipe);
-            if (n == 0) break;
-            if (out.size() < kMaxExecCaptureBytes) {
-                size_t take = std::min(n, kMaxExecCaptureBytes - out.size());
-                out.append(buf, take);
-            }
-        }
-#  if defined(_WIN32)
-        (void)_pclose(pipe);
-#  else
-        (void)::pclose(pipe);
-#  endif
-        return ext_string::alloc(std::move(out));
-    } catch (const std::exception&) {
-        return ext_string::alloc(std::string());
-    }
+    std::vector<uint8_t> captured;
+    int rc = run_captured_process(*cmd, &captured, kMaxExecCaptureBytes);
+    if (rc < 0) return 0;
+    return ext_array::alloc_bytes(captured.data(), int64_t(captured.size()));
 #endif
 }
 
@@ -715,8 +763,8 @@ void register_dir(std::unordered_map<std::string, NativeSig>& m) {
 void register_exec(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    b.add("exec",           type_i64(), {Str, type_i64()}, (void*)&n_exec,           PERM_FFI);
-    b.add("exec_to_string", Str,        {Str},             (void*)&n_exec_to_string, PERM_FFI);
+    b.add("exec",            type_i64(), {Str, type_i64()}, (void*)&n_exec,            PERM_FFI);
+    b.add("exec_read_bytes", type_i64(), {Str},             (void*)&n_exec_read_bytes, PERM_FFI);
     merge_builder(b, m);
 }
 

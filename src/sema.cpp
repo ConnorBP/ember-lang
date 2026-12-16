@@ -6028,7 +6028,7 @@ const char* realtime_forbidden_call_reason(const std::string& name) {
         realtime_name_has_prefix(name, "path_") ||
         realtime_name_has_prefix(name, "dir_") ||
         realtime_name_has_prefix(name, "proc_") ||
-        name == "exec" || name == "exec_to_string" ||
+        name == "exec" || name == "exec_read_bytes" ||
         name == "spawn" || name == "spawn_detach" ||
         realtime_name_has_prefix(name, "console_") || name == "read_line")
         return "I/O operation";
