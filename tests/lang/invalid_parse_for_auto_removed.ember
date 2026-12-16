@@ -1,0 +1,8 @@
+// invalid for parser: deprecated `auto` in a C-style `for` init clause was removed.
+fn main() -> i64 {
+    let mut sum: i64 = 0;
+    for (auto mut i = 0; i < 4; i = i + 1) {
+        sum = sum + i;
+    }
+    return sum;
+}

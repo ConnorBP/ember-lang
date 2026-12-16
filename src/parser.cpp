@@ -1092,16 +1092,15 @@ struct P {
     }
 
     // --- statements ---
-    // parses `let|auto|const [mut] NAME [: TYPE] [= EXPR] ;` (the leading
+    // parses `let|const [mut] NAME [: TYPE] [= EXPR] ;` (the leading
     // keyword token `t` has already been peeked but not consumed). Shared by
     // the top-level let-statement and a `for` loop's init clause.
-    // Bindings are immutable by default (Rust-style) - `mut` opts a `let`/
-    // `auto` into reassignment; `const` is already immutable, so `const mut`
+    // Bindings are immutable by default (Rust-style) - `mut` opts a `let`
+    // into reassignment; `const` is already immutable, so `const mut`
     // is a contradiction and rejected.
     std::unique_ptr<LetStmt> parse_let_stmt(const Token& t) {
         auto s = std::make_unique<LetStmt>();
-        s->is_auto = (t.kind==Tk::Kw_auto);
-        s->used_auto_kw = (t.kind==Tk::Kw_auto);
+        s->is_auto = false;
         bool explicit_const = (t.kind==Tk::Kw_const);
         adv();
         bool is_mut = accept(Tk::Kw_mut);
@@ -1109,27 +1108,22 @@ struct P {
             throw ParseError("'const' cannot be combined with 'mut' - a const binding is already immutable", t.line, t.col);
         s->is_const = !is_mut;
         s->name = expect(Tk::Ident, "variable name").text;
-        if (!s->is_auto) {
-            if (accept(Tk::Colon)) {
-                s->ty = parse_type();
-            } else {
-                // no ':TYPE' given on a plain `let`/`const` - infer from the
-                // initializer exactly like `auto` does (sema branches
-                // correctly on is_auto already, no further changes needed).
-                // The keyword actually typed was `let`/`const`, not `auto` -
-                // is_auto here only means "no declared type; infer it".
-                s->is_auto = true;
-            }
+        if (accept(Tk::Colon)) {
+            s->ty = parse_type();
+        } else {
+            // no ':TYPE' given on `let`/`const` - infer from the initializer
+            // (is_auto means "no declared type; infer from init").
+            s->is_auto = true;
         }
         s->loc = loc(t);
         // explicitly-typed `let`/`const` may omit the initializer (default
         // zero-fill - see sema/codegen) - useful for a fixed array local
-        // that's filled in by subsequent indexed assignment. `auto` still
-        // requires one (nothing to infer the type from otherwise).
+        // that's filled in by subsequent indexed assignment. Type-inferred
+        // declarations still require an initializer.
         if (accept(Tk::Assign)) {
             s->init = parse_expr();
         } else if (s->is_auto) {
-            const char* kw = (t.kind==Tk::Kw_auto) ? "auto" : (t.kind==Tk::Kw_const) ? "const" : "let";
+            const char* kw = (t.kind==Tk::Kw_const) ? "const" : "let";
             throw ParseError(
                 std::string("'") + kw + "' declaration with no type annotation requires an initializer "
                 "to infer from (add ': TYPE' or an initializer)", t.line, t.col);
@@ -1142,8 +1136,11 @@ struct P {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
         const Token& t = peek();
         switch (t.kind) {
-        case Tk::Kw_let: case Tk::Kw_auto: case Tk::Kw_const:
+        case Tk::Kw_let: case Tk::Kw_const:
             return parse_let_stmt(t);
+        case Tk::Kw_auto:
+            throw ParseError("'auto' declarations have been removed; use 'let x = expr;' for type inference",
+                             t.line, t.col);
         case Tk::Kw_defer: { adv(); auto s=std::make_unique<DeferStmt>(); s->loc=loc(t); s->expr=parse_expr(); expect(Tk::Semicolon,"';'"); return s; }
         case Tk::Kw_delete: { adv(); auto s=std::make_unique<DeleteStmt>(); s->loc=loc(t); s->expr=parse_expr(); expect(Tk::Semicolon,"';'"); return s; }
         case Tk::Kw_static_assert: {
@@ -1208,7 +1205,12 @@ struct P {
             // C-style for
             auto s = std::make_unique<ForStmt>();
             s->loc = loc(t);
-            if (at(Tk::Kw_let) || at(Tk::Kw_auto) || at(Tk::Kw_const)) {
+            if (at(Tk::Kw_auto)) {
+                const Token& atok = peek();
+                throw ParseError("'auto' declarations have been removed; use 'let x = expr;' for type inference",
+                                 atok.line, atok.col);
+            }
+            if (at(Tk::Kw_let) || at(Tk::Kw_const)) {
                 const Token& initTok = peek();
                 s->init = parse_let_stmt(initTok);   // consumes its own trailing ';'
             } else {

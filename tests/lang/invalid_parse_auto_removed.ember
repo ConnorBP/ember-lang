@@ -1,0 +1,6 @@
+// invalid for parser: deprecated `auto x = expr;` syntax was removed;
+// `let x = expr;` is the sole type-inference form.
+fn main() -> i64 {
+    auto x = 42;
+    return x;
+}
