@@ -79,8 +79,10 @@ bool hasRealtimeAnnotation(const ember::FuncDecl& fn) {
 }
 
 void extractMetadata(const ember::Program& program, PluginMeta& meta,
-                     std::vector<ParamSpec>& params) {
+                     std::vector<ParamSpec>& params,
+                     std::vector<PresetSpec>& presets) {
     params.clear();
+    presets.clear();
     for (const auto& fn : program.funcs) {
         for (const auto& ann : fn.annotations) {
             if (ann.name == "plugin") {
@@ -88,6 +90,8 @@ void extractMetadata(const ember::Program& program, PluginMeta& meta,
                 if (ann.args.size() >= 2) meta.vendor = stripQuotes(ann.args[1]);
                 if (ann.args.size() >= 3) meta.version = stripQuotes(ann.args[2]);
                 if (ann.args.size() >= 4) meta.category = stripQuotes(ann.args[3]);
+            } else if (ann.name == "sidechain") {
+                meta.has_sidechain = true;
             } else if (ann.name == "param" && ann.args.size() >= 5) {
                 ParamSpec spec;
                 spec.id = parseUintOr(ann.args[0], static_cast<std::uint32_t>(params.size()));
@@ -100,6 +104,13 @@ void extractMetadata(const ember::Program& program, PluginMeta& meta,
                 if (spec.max_value < spec.min_value) std::swap(spec.min_value, spec.max_value);
                 spec.default_value = std::clamp(spec.default_value, spec.min_value, spec.max_value);
                 params.push_back(std::move(spec));
+            } else if (ann.name == "preset" && ann.args.size() >= 2) {
+                PresetSpec ps;
+                ps.name = stripQuotes(ann.args[0]);
+                for (std::size_t ai = 1; ai < ann.args.size(); ++ai) {
+                    ps.param_values.push_back(parseFloatOr(ann.args[ai], 0.0f));
+                }
+                presets.push_back(std::move(ps));
             }
         }
     }
@@ -107,27 +118,64 @@ void extractMetadata(const ember::Program& program, PluginMeta& meta,
               [](const ParamSpec& a, const ParamSpec& b) { return a.id < b.id; });
 }
 
-void applyFallbackParams(const std::string& path, std::vector<ParamSpec>& params) {
-    if (!params.empty()) return;
+void applyFallbackParams(const std::string& path, std::vector<ParamSpec>& params,
+                         std::vector<PresetSpec>& presets) {
     std::string lower = path;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (lower.find("delay_vst") != std::string::npos) {
-        params.push_back({0, "Delay Time", "samples", 1.0f, 96000.0f, 12000.0f, 0, 0});
-        params.push_back({1, "Feedback", "", 0.0f, 0.99f, 0.35f, 0, 1});
-        params.push_back({2, "Mix", "", 0.0f, 1.0f, 0.5f, 0, 2});
-    } else if (lower.find("filter_vst") != std::string::npos) {
-        params.push_back({0, "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 0, 0});
-        params.push_back({1, "Q", "", 0.1f, 10.0f, 0.707f, 0, 1});
-    } else if (lower.find("panner_vst") != std::string::npos) {
-        params.push_back({0, "Pan", "", 0.0f, 1.0f, 0.5f, 0, 0});
-    } else if (lower.find("oscillator_vst") != std::string::npos) {
-        params.push_back({0, "Waveform", "", 0.0f, 2.0f, 0.0f, 0, 0});
-        params.push_back({1, "Volume", "", 0.0f, 1.0f, 0.7f, 0, 1});
-    } else if (lower.find("synth_vst") != std::string::npos) {
-        params.push_back({0, "Volume", "", 0.0f, 1.0f, 0.5f, 0, 0});
-    } else {
-        params.push_back({0, "Gain", "", 0.0f, 2.0f, 1.0f, 0, 0});
+    if (params.empty()) {
+        if (lower.find("delay_vst") != std::string::npos) {
+            params.push_back({0, "Delay Time", "samples", 1.0f, 96000.0f, 12000.0f, 0, 0});
+            params.push_back({1, "Feedback", "", 0.0f, 0.99f, 0.35f, 0, 1});
+            params.push_back({2, "Mix", "", 0.0f, 1.0f, 0.5f, 0, 2});
+        } else if (lower.find("filter_vst") != std::string::npos) {
+            params.push_back({0, "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 0, 0});
+            params.push_back({1, "Q", "", 0.1f, 10.0f, 0.707f, 0, 1});
+        } else if (lower.find("compressor_vst") != std::string::npos) {
+            params.push_back({0, "Threshold", "dB", -60.0f, 0.0f, -18.0f, 0, 0});
+            params.push_back({1, "Ratio", ":1", 1.0f, 20.0f, 4.0f, 0, 1});
+            params.push_back({2, "Mix", "", 0.0f, 1.0f, 1.0f, 0, 2});
+        } else if (lower.find("panner_vst") != std::string::npos) {
+            params.push_back({0, "Pan", "", 0.0f, 1.0f, 0.5f, 0, 0});
+        } else if (lower.find("oscillator_vst") != std::string::npos) {
+            params.push_back({0, "Waveform", "", 0.0f, 2.0f, 0.0f, 0, 0});
+            params.push_back({1, "Volume", "", 0.0f, 1.0f, 0.7f, 0, 1});
+        } else if (lower.find("synth_vst") != std::string::npos) {
+            params.push_back({0, "Volume", "", 0.0f, 1.0f, 0.5f, 0, 0});
+        } else {
+            params.push_back({0, "Gain", "", 0.0f, 2.0f, 1.0f, 0, 0});
+        }
+    }
+    if (presets.empty()) {
+        if (lower.find("delay_vst") != std::string::npos) {
+            presets.push_back({"Slapback", {4800.0f, 0.20f, 0.35f}});
+            presets.push_back({"Dub Echo", {24000.0f, 0.65f, 0.50f}});
+        } else if (lower.find("filter_vst") != std::string::npos) {
+            presets.push_back({"Warm Lowpass", {800.0f, 0.707f}});
+            presets.push_back({"Resonant Sweep", {2400.0f, 4.5f}});
+        } else if (lower.find("compressor_vst") != std::string::npos) {
+            presets.push_back({"Gentle Bus", {-18.0f, 2.5f, 0.75f}});
+            presets.push_back({"Sidechain Pump", {-30.0f, 12.0f, 1.0f}});
+        } else if (lower.find("synth_vst") != std::string::npos) {
+            presets.push_back({"Init Lead", {0.5f}});
+            presets.push_back({"Soft Pad", {0.25f}});
+        } else {
+            std::vector<float> defs;
+            defs.reserve(params.size());
+            for (const auto& p : params) defs.push_back(p.default_value);
+            presets.push_back({"Default", std::move(defs)});
+        }
+    }
+    for (auto& ps : presets) {
+        if (ps.param_values.size() < params.size()) {
+            const std::size_t oldSz = ps.param_values.size();
+            ps.param_values.resize(params.size(), 0.0f);
+            for (std::size_t i = oldSz; i < params.size(); ++i)
+                ps.param_values[i] = params[i].default_value;
+        }
+        for (std::size_t i = 0; i < params.size() && i < ps.param_values.size(); ++i) {
+            ps.param_values[i] = std::clamp(ps.param_values[i], params[i].min_value, params[i].max_value);
+        }
     }
 }
 
@@ -256,8 +304,13 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
         }
     }
 
-    extractMetadata(program, meta, declared_params);
-    applyFallbackParams(path, declared_params);
+    extractMetadata(program, meta, declared_params, declared_presets);
+    if (!meta.has_sidechain &&
+        (source.find("audio_load_sidechain") != std::string::npos ||
+         source.find("audio_get_num_sidechain_channels") != std::string::npos)) {
+        meta.has_sidechain = true;
+    }
+    applyFallbackParams(path, declared_params, declared_presets);
 
     ember::HostGlobalsLayout globalLayout;
     {
@@ -442,6 +495,8 @@ std::unique_ptr<ProcessPlan> ProcessPlan::compileSingleScript(
         p.local_param_id = static_cast<std::uint32_t>(i);
         plan->params.push_back(std::move(p));
     }
+
+    plan->presets = mod->declared_presets;
 
     node.module = std::move(mod);
     plan->nodes.push_back(std::move(node));
@@ -665,6 +720,7 @@ std::unique_ptr<ProcessPlan> ProcessPlan::compilePipeline(
             ps.local_param_id = static_cast<std::uint32_t>(pi);
             plan->params.push_back(std::move(ps));
         }
+        if (mod->meta.has_sidechain) plan->meta.has_sidechain = true;
         node.param_count = plan->params.size() - node.param_offset;
         node.module = std::move(mod);
         plan->nodes.push_back(std::move(node));

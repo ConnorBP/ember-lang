@@ -51,11 +51,17 @@ struct ParamSpec {
     std::uint32_t local_param_id {0};
 };
 
+struct PresetSpec {
+    std::string name;
+    std::vector<float> param_values;
+};
+
 struct PluginMeta {
     std::string name {"Ember DSP"};
     std::string vendor {"Ember"};
     std::string version {"1.0.0"};
     std::string category {"Fx"};
+    bool has_sidechain {false};
 };
 
 // One compiled, immutable Ember JIT DSP module with per-thread execution
@@ -102,6 +108,7 @@ public:
 
     PluginMeta meta;
     std::vector<ParamSpec> declared_params;
+    std::vector<PresetSpec> declared_presets;
 
 private:
     bool guardedCall(ember::context_t& ctx, void* entry, int argCount,
@@ -162,6 +169,7 @@ public:
     bool is_pipeline {false};
     std::vector<PipelineNodePlan> nodes;
     std::vector<ParamSpec> params;
+    std::vector<PresetSpec> presets;
     std::size_t max_block_size {8192};
     std::size_t max_channels {2};
     std::vector<std::string> watched_files;

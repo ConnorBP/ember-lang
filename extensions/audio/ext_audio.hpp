@@ -59,6 +59,8 @@ struct AudioContext {
     std::int64_t output_event_count {0};
     std::int64_t output_event_capacity {0};
     std::int64_t output_events_ptr {0};
+    std::int64_t num_sidechain_channels {0};
+    std::int64_t sidechain_buffer_ptr {0};
 };
 
 // Descriptor returned by script save_state() via audio_state_commit().

@@ -473,6 +473,107 @@ int main(int argc, char** argv) {
         std::filesystem::remove(badScript, ec);
     }
 
+    // ---- Test 6: compressor_vst.ember (Sidechain aux bus f32+f64, factory presets, state v3) ----
+    setEnvVar("EMBER_VST3_SCRIPT", (vstDir / "compressor_vst.ember").string().c_str());
+    setEnvVar("EMBER_VST3_PRESET", "Sidechain Pump");
+    {
+        PluginSession s;
+        check(s.create(factory, cInfo.cid), "instantiate compressor_vst.ember with Sidechain Pump preset");
+        check(s.comp->getBusCount(kAudio, kInput) == 2 &&
+                  s.comp->getBusCount(kAudio, kOutput) == 1,
+              "compressor_vst exposes 2 audio input buses (main + sidechain)");
+        BusInfo scInfo {};
+        check(s.comp->getBusInfo(kAudio, kInput, 1, scInfo) == kResultOk &&
+                  scInfo.busType == kAux && scInfo.channelCount == 2 &&
+                  (scInfo.flags & BusInfo::kDefaultActive) == 0,
+              "bus 1 is auxiliary stereo Sidechain In (default inactive)");
+        check(s.ctrl->getParameterCount() == 3, "compressor_vst exposes 3 parameters");
+        // Verify "Sidechain Pump" preset (-32 dB, 14:1, 1.0 mix) was applied:
+        // normalized Threshold = (-32 - (-60)) / 60 = 28/60 ~= 0.46667
+        check(std::fabs(s.ctrl->getParamNormalized(0) - (28.0 / 60.0)) < 1e-4 &&
+                  std::fabs(s.ctrl->getParamNormalized(2) - 1.0) < 1e-4,
+              "Sidechain Pump factory preset applied to parameters");
+
+        SpeakerArrangement stereo2[2] = {SpeakerArr::kStereo, SpeakerArr::kStereo};
+        SpeakerArrangement stereoOut = SpeakerArr::kStereo;
+        check(s.proc->setBusArrangements(stereo2, 2, &stereoOut, 1) == kResultOk,
+              "setBusArrangements accepts stereo main + stereo sidechain");
+        check(s.comp->activateBus(kAudio, kInput, 0, 1) == kResultOk &&
+                  s.comp->activateBus(kAudio, kInput, 1, 1) == kResultOk &&
+                  s.comp->activateBus(kAudio, kOutput, 0, 1) == kResultOk,
+              "activateBus enables sidechain input bus");
+        check(s.proc->canProcessSampleSize(kSample64) == kResultTrue,
+              "compressor_vst supports f64 processing");
+
+        ProcessSetup setup {};
+        setup.symbolicSampleSize = kSample32;
+        setup.maxSamplesPerBlock = 256;
+        setup.sampleRate = 48000.0;
+        s.proc->setupProcessing(setup);
+        s.comp->setActive(1);
+        s.proc->setProcessing(1);
+
+        // Silent sidechain key -> quiet main signal passes nearly unattenuated.
+        std::vector<float> inL(256, 0.25f), inR(256, 0.25f);
+        std::vector<float> scQuietL(256, 0.0f), scQuietR(256, 0.0f);
+        std::vector<float> outQuietL(256, 0.0f), outQuietR(256, 0.0f);
+        float* inP[2] = {inL.data(), inR.data()};
+        float* scQP[2] = {scQuietL.data(), scQuietR.data()};
+        float* outQP[2] = {outQuietL.data(), outQuietR.data()};
+        AudioBusBuffers inBuses[2] {}, outBus {};
+        inBuses[0].numChannels = 2; inBuses[0].channelBuffers32 = inP;
+        inBuses[1].numChannels = 2; inBuses[1].channelBuffers32 = scQP;
+        outBus.numChannels = 2; outBus.channelBuffers32 = outQP;
+        ProcessData d {};
+        d.symbolicSampleSize = kSample32;
+        d.numSamples = 256;
+        d.numInputs = 2; d.inputs = inBuses;
+        d.numOutputs = 1; d.outputs = &outBus;
+        check(s.proc->process(d) == kResultOk && std::fabs(outQuietL[255] - 0.25f) < 1e-4f,
+              "f32 silent sidechain leaves main signal unattenuated");
+
+        // Loud sidechain key (0 dBFS) -> ducks main signal strongly.
+        std::vector<float> scLoudL(256, 1.0f), scLoudR(256, 1.0f);
+        std::vector<float> outDuckL(256, 0.0f), outDuckR(256, 0.0f);
+        float* scLP[2] = {scLoudL.data(), scLoudR.data()};
+        float* outDP[2] = {outDuckL.data(), outDuckR.data()};
+        inBuses[1].channelBuffers32 = scLP;
+        outBus.channelBuffers32 = outDP;
+        for (int b = 0; b < 4; ++b) s.proc->process(d);
+        check(outDuckL[255] > 0.0f && outDuckL[255] < 0.08f,
+              "f32 loud sidechain key ducks main signal cleanly");
+
+        // f64 sidechain key ducking.
+        std::vector<double> inL64(256, 0.25), inR64(256, 0.25);
+        std::vector<double> scL64(256, 1.0), scR64(256, 1.0);
+        std::vector<double> outL64(256, 0.0), outR64(256, 0.0);
+        double* inP64[2] = {inL64.data(), inR64.data()};
+        double* scP64[2] = {scL64.data(), scR64.data()};
+        double* outP64[2] = {outL64.data(), outR64.data()};
+        AudioBusBuffers inB64[2] {}, outB64 {};
+        inB64[0].numChannels = 2; inB64[0].channelBuffers64 = inP64;
+        inB64[1].numChannels = 2; inB64[1].channelBuffers64 = scP64;
+        outB64.numChannels = 2; outB64.channelBuffers64 = outP64;
+        ProcessData d64 {};
+        d64.symbolicSampleSize = kSample64;
+        d64.numSamples = 256;
+        d64.numInputs = 2; d64.inputs = inB64;
+        d64.numOutputs = 1; d64.outputs = &outB64;
+        for (int b = 0; b < 4; ++b) s.proc->process(d64);
+        check(outL64[255] > 0.0 && outL64[255] < 0.08,
+              "f64 loud sidechain key ducks main signal cleanly");
+
+        // v3 state roundtrip preserves preset & gain-reduction envelope.
+        auto* st = new MemoryStream();
+        check(s.comp->getState(st) == kResultOk, "compressor_vst getState(v3)");
+        st->rewind();
+        check(s.comp->setState(st) == kResultOk &&
+                  std::fabs(s.ctrl->getParamNormalized(0) - (28.0 / 60.0)) < 1e-4,
+              "compressor_vst setState(v3) restores parameters and state");
+        st->release();
+    }
+    setEnvVar("EMBER_VST3_PRESET", nullptr);
+
     setEnvVar("EMBER_VST3_SCRIPT", nullptr);
     factory->release();
     check(exitFn && exitFn(), "ModuleExit/ExitDll/bundleExit");

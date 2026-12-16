@@ -6063,6 +6063,8 @@ bool realtime_safe_native(const std::string& name) {
         "audio_get_num_input_channels", "audio_get_num_output_channels",
         "audio_load_sample", "audio_store_sample",
         "audio_load_sample_f64", "audio_store_sample_f64",
+        "audio_get_num_sidechain_channels", "audio_load_sidechain",
+        "audio_load_sidechain_f64",
         "audio_get_parameter",
         "audio_is_playing", "audio_get_bpm", "audio_get_ppq",
         "audio_get_param_change_count", "audio_get_param_change_id",
