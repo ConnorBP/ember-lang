@@ -411,8 +411,9 @@
       if (state.authenticated && state.user) {
         var pill = h('span', 'auth-pill');
         pill.appendChild(h('span', 'auth-handle', '@' + state.user.handle));
-        var badge = h('span', 'auth-role auth-role-' + (state.user.role === 'admin' ? 'admin' : 'author'),
-          state.user.role === 'admin' ? 'ADMIN' : 'AUTHOR');
+        var roleKind = state.user.role === 'admin' ? 'admin' : (state.user.role === 'trusted' ? 'trusted' : 'author');
+        var roleLabel = roleKind === 'admin' ? 'ADMIN' : (roleKind === 'trusted' ? 'TRUSTED' : 'AUTHOR');
+        var badge = h('span', 'auth-role auth-role-' + roleKind, roleLabel);
         pill.appendChild(badge);
         authBar.appendChild(pill);
 
@@ -555,7 +556,15 @@
             var tr = h('tr');
             tr.appendChild(h('td', 'mono', c.slug));
             tr.appendChild(h('td', 'mono', c.version + ' (' + c.version_code + ')'));
-            tr.appendChild(h('td', '', c.status || 'active'));
+            var tdSt = h('td', '');
+            var stVal = c.status || 'active';
+            tdSt.appendChild(h('span', 'ep-pub-status ep-pub-status-' + stVal, stVal));
+            if (c.review_note) {
+              tdSt.appendChild(h('div', 'ep-pub-note', 'Note: ' + c.review_note));
+            } else if (stVal === 'pending') {
+              tdSt.appendChild(h('div', 'ep-pub-note', 'Awaiting review'));
+            }
+            tr.appendChild(tdSt);
             tr.appendChild(h('td', 'mono', String(c.installs || 0)));
             var tdAct = h('td', 'ep-pub-row-acts');
             tdAct.appendChild(btn('Update', 'auth-btn', function () {
@@ -891,12 +900,19 @@
                 pubBtn.disabled = false;
                 return;
               }
-              feedback.className = 'ep-pub-ok';
-              feedback.textContent = 'Published ' + doc.cart.slug + ' v' + doc.cart.version + '!';
-              onLog('Published ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market.', 'ok');
+              var isPending = doc.cart && doc.cart.status === 'pending';
+              if (isPending) {
+                feedback.className = 'ep-pub-warn';
+                feedback.textContent = 'Submitted ' + doc.cart.slug + ' v' + doc.cart.version + ' for review! Track its status in My Carts.';
+                onLog('Submitted ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market review queue.', 'ok');
+              } else {
+                feedback.className = 'ep-pub-ok';
+                feedback.textContent = 'Published ' + doc.cart.slug + ' v' + doc.cart.version + '!';
+                onLog('Published ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market.', 'ok');
+              }
               await fetchMyCarts();
               onPublished(doc.cart);
-              setTimeout(close, 900);
+              setTimeout(close, isPending ? 1800 : 900);
             } catch (e) {
               feedback.className = 'ep-pub-err';
               feedback.textContent = 'Network error while publishing. You can export the Market Bundle offline.';

@@ -40,12 +40,14 @@
     <section class="adm-dash" id="dashboard" hidden>
       <nav class="adm-tabs" role="tablist" aria-label="Admin sections">
         <button type="button" class="adm-tab" role="tab" id="tab-overview" data-tab="overview" aria-selected="true">Overview &amp; Stats</button>
+        <button type="button" class="adm-tab" role="tab" id="tab-review" data-tab="review" aria-selected="false">Review Queue <span class="adm-tab-count" id="reviewTabCount" hidden>0</span></button>
         <button type="button" class="adm-tab" role="tab" id="tab-catalog" data-tab="catalog" aria-selected="false">Catalog Management</button>
         <button type="button" class="adm-tab" role="tab" id="tab-users" data-tab="users" aria-selected="false">Users &amp; Access</button>
         <button type="button" class="adm-tab" role="tab" id="tab-health" data-tab="health" aria-selected="false">Backend Health</button>
       </nav>
 
       <div class="adm-pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview"></div>
+      <div class="adm-pane" id="pane-review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
       <div class="adm-pane" id="pane-catalog" role="tabpanel" aria-labelledby="tab-catalog" hidden></div>
       <div class="adm-pane" id="pane-users" role="tabpanel" aria-labelledby="tab-users" hidden></div>
       <div class="adm-pane" id="pane-health" role="tabpanel" aria-labelledby="tab-health" hidden></div>

@@ -161,5 +161,29 @@ Point any Ember Pocket instance (or `/admin/`) at a local or custom server via `
   - **GitHub SSO:** `EMBER_OAUTH_GITHUB_CLIENT_ID` and `EMBER_OAUTH_GITHUB_CLIENT_SECRET` (register callback URL `https://<your-domain>/api/v1/auth/callback`).
   - **Google SSO:** `EMBER_OAUTH_GOOGLE_CLIENT_ID` and `EMBER_OAUTH_GOOGLE_CLIENT_SECRET` (same callback URL).
   - **Generic OIDC SSO:** `EMBER_OIDC_CLIENT_ID`, `EMBER_OIDC_CLIENT_SECRET`, `EMBER_OIDC_AUTH_URL`, `EMBER_OIDC_TOKEN_URL`, `EMBER_OIDC_USERINFO_URL`, and optional `EMBER_OIDC_NAME`.
-  - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` and/or `EMBER_ADMIN_SUBS` (comma-separated bootstrap admin identities). Signed-in admins get the **Admin** link in the header and full catalog moderation, user role/ban management, leaderboard moderation, and backend telemetry at `/admin/`.
+  - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` and/or `EMBER_ADMIN_SUBS` (comma-separated bootstrap admin identities). Signed-in admins get the **Admin** link in the header and full catalog moderation, **Review Queue**, user role (`admin` / `trusted` / `author`) & ban management, leaderboard moderation, and backend telemetry at `/admin/`.
   - **Policy & Signing:** set `EMBER_REQUIRE_AUTH=1` to require SSO login (or valid signature/token) on `POST /api/v1/carts`, and optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
+
+## 7. Approval Queue & Prompt-Injection-Resistant AI Auto-Reviewer
+
+Community cart submissions (`POST /api/v1/carts`) enter a moderation **Approval Queue** (`status: "pending"`) before appearing in the public catalog unless the submitter is an `admin`, a `trusted` author (granted by an admin in `/admin/`), or uploading a signed official/bootloader release.
+
+### Environment Variables
+
+Configure these in either the Node server (`tools/market/server.cjs`) or Cloudflare Pages environment variables/secrets:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EMBER_APPROVAL_QUEUE` | `1` when `EMBER_OPENAI_API_KEY` is set, else `0` | Set to `1` to enforce the approval queue even without an AI key (human-only triage), or `0` to disable the queue completely. |
+| `EMBER_OPENAI_API_KEY` | *(unset)* | API key for any OpenAI-compatible chat completions endpoint. When unset, all non-trusted submissions stay `pending` for human review. |
+| `EMBER_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for OpenAI or an OpenAI-compatible gateway (OpenRouter, local vLLM/Ollama, Azure, etc.). |
+| `EMBER_OPENAI_MODEL` | `gpt-4o-mini` | Model ID used for quarantined structured-JSON triage. |
+| `EMBER_AI_REVIEW_MODE` | `balanced` | `balanced` (triage + auto-approve clean low-risk carts with `confidence >= 0.80`, fail closed to human review on any error/flag), `triage_only` (attach AI report, always require human approval), `auto_approve` (`confidence >= 0.75`), or `off`. |
+| `EMBER_OPENAI_USE_MODERATION` | `1` on `api.openai.com`, else `0` | Runs `/v1/moderations` (`omni-moderation-latest`) over cart metadata and extracted string literals before the LLM verdict. |
+
+### Prompt-Injection-Resistant Review Pipeline
+
+1. **Lexer-accurate comment stripping & Channel A/B separation:** Every `//` and `/* ... */` comment is stripped before any model sees the cart (while preserving string literals and `r"""..."""` raw strings). For **Channel A** (code analysis), string literals are replaced with `"__STR_N__"` placeholders and long (`> 24` chars) or instruction-like non-native identifiers are alpha-renamed (`id_0`, `id_1`, ...) so prompt injections hidden in comments, strings, or variable names never reach the code analyzer.
+2. **Deterministic Pre-Gate (zero LLM calls on hard blocks):** Rejects auto-approval and flags for human review if source exceeds 64 KB, contains prompt-injection signatures, contains external phishing/scam URLs, or calls `lb_submit()` unconditionally inside `@on_tick`. Rapid frame-alternating `cls()` calls are attached as a `strobe_risk` advisory.
+3. **Quarantined zero-tool LLM triage:** Untrusted code and extracted text are wrapped in per-request randomized XML nonce tags (`<UNTRUSTED_CODE_<hex>>` / `<UNTRUSTED_TEXT_<hex>>`) with `tools` disabled and a strict `json_schema` response (`code_risk`, `ux_hazards`, `content_flags`, `confidence`, `summary`).
+4. **Fail-closed deterministic policy engine:** The LLM never approves or deletes a cart directly. In default `balanced` mode, a cart is auto-approved ONLY when pre-gate passes, moderation is clean, the LLM succeeds with valid schema JSON, `code_risk == "low"`, `ux_hazards` and `content_flags` are empty, and `confidence >= 0.80`. Any API error, timeout, malformed JSON, low confidence, or flag holds the cart in `pending` for human moderators in `/admin/` (**Review Queue** tab), where admins can inspect the AI report and source preview, **Approve**, **Reject** with a `review_note` shown in the author's **My Carts** modal, or **Re-run AI Review**.
