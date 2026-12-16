@@ -1236,6 +1236,10 @@ html[data-ph-place=side] .ph-sec:nth-child(3) { grid-area: 2 / 1; }
 html[data-ph-place=side] .ph-sec:nth-child(4) { grid-area: 1 / 2 / span 2; }
 html[data-ph-place=side] .ph-sec:nth-child(5) { grid-area: 3 / 1; }
 html[data-ph-place=side] .ph-sec:nth-child(6) { grid-area: 3 / 2; }
+html[data-ph-place=side] .ph-sec:nth-child(7) { grid-area: 5 / 1 / auto / span 2; }
+.ph-auth .top-auth { width: 100%; padding-top: 0; gap: 8px; }
+.ph-auth .top-auth .tb-btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+.ph-auth .auth-pill { min-height: 36px; }
 html[data-ph-place=side] .ph-sheet h4 { margin: 8px 0 4px; }
 html[data-ph-place=side] .ph-edmenu .ph-list { margin-bottom: 0; }
 @media (max-width: 370px) { .ph-grp .tb-check { gap: 3px; padding: 0 2px; white-space: nowrap; } .ph-grp.three .tb-check { flex: 0 0 auto; padding: 0 5px; } .ph-grp.three .tb-btn { flex-basis: 44px; } }
