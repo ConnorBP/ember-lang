@@ -296,6 +296,23 @@
     return sha256Fallback(u8);
   }
 
+  function filterMarketCatalog(carts, query, filter) {
+    var list = Array.isArray(carts) ? carts : [];
+    var q = String(query || '').trim().toLowerCase();
+    var f = String(filter || 'ALL').toUpperCase();
+    return list.filter(function (c) {
+      if (!c || c.kind === 'bootloader') return false;
+      if (f === 'OFFICIAL' && !c.official) return false;
+      if (f === 'COMMUNITY' && c.official) return false;
+      if (f !== 'ALL' && f !== 'OFFICIAL' && f !== 'COMMUNITY' && String(c.tag || '').toUpperCase() !== f) return false;
+      if (q) {
+        var hay = (String(c.slug || '') + ' ' + String(c.title || '') + ' ' + String(c.author || '') + ' ' + String(c.summary || '') + ' ' + String(c.tag || '')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+  }
+
   function hasUnconditionalTickLbSubmit(src) {
     if (typeof src !== 'string' || src.indexOf('lb_submit') < 0) return false;
     var stripped = src
@@ -333,11 +350,13 @@
     var getErrCount = opts.getErrCount || function () { return 0; };
     var getDevSandbox = opts.getDevSandbox || function () { return false; };
     var setDevSandbox = opts.setDevSandbox || null;
+    var onPlayMarketCart = typeof opts.onPlayMarketCart === 'function' ? opts.onPlayMarketCart : null;
     var onPublished = opts.onPublished || function () {};
     var onLog = opts.onLog || function () {};
 
     var state = {
       online: false,
+      marketOnline: false,
       providers: [],
       authenticated: false,
       user: null,
@@ -419,6 +438,9 @@
     function renderAuthBar() {
       if (!authBar) return;
       authBar.textContent = '';
+      if (state.marketOnline) {
+        authBar.appendChild(btn('Market', 'auth-btn auth-market-btn', openMarketModal));
+      }
       if (state.authenticated && state.user) {
         var pill = h('span', 'auth-pill');
         pill.appendChild(h('span', 'auth-handle', '@' + state.user.handle));
@@ -454,11 +476,18 @@
         if (!pRes.ok) {
           state.online = false;
           state.providers = [];
+          try {
+            var idxProbe = await fetchFn(apiBase + '/index.json', { method: 'GET', cache: 'no-store' });
+            state.marketOnline = !!(idxProbe && idxProbe.ok);
+          } catch (e2) {
+            state.marketOnline = false;
+          }
           renderAuthBar();
           return;
         }
         var pDoc = await pRes.json();
         state.online = true;
+        state.marketOnline = true;
         state.providers = Array.isArray(pDoc.providers) ? pDoc.providers : [];
 
         var mRes = await fetchFn(apiBase + '/auth/me', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
@@ -475,6 +504,7 @@
         }
       } catch (e) {
         state.online = false;
+        state.marketOnline = false;
         state.providers = [];
         state.myCarts = [];
       }
@@ -523,6 +553,181 @@
     function startSsoLogin(providerId) {
       var ret = encodeURIComponent(safeReturnTo(window.location));
       window.location.assign(apiBase + '/auth/login?provider=' + encodeURIComponent(providerId) + '&return_to=' + ret);
+    }
+
+    function openScoreboardModal(cart, returnToMarket) {
+      var slug = cart && cart.slug ? cart.slug : '';
+      var title = (cart && cart.title) || slug || 'Cart';
+      openModal(title + ' - Global Scoreboard', function (body) {
+        var topRow = h('div', 'ep-mkt-controls');
+        if (returnToMarket) {
+          topRow.appendChild(btn('Back to Market', 'auth-btn', openMarketModal));
+        }
+        var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
+        inBoard.type = 'text';
+        inBoard.maxLength = 16;
+        inBoard.value = 'main';
+        inBoard.placeholder = 'board (default: main)';
+        topRow.appendChild(inBoard);
+        var host = h('div', 'ep-mkt-lb-host');
+
+        async function loadBoard() {
+          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'main';
+          inBoard.value = b;
+          host.textContent = '';
+          host.appendChild(h('p', 'ep-modal-text', 'Loading "' + b + '" scores...'));
+          try {
+            var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(b) + '&limit=20', {
+              method: 'GET',
+              cache: 'no-store',
+            });
+            var doc = null;
+            try { doc = await r.json(); } catch (e) { doc = null; }
+            host.textContent = '';
+            if (!r.ok || !doc || !doc.ok) {
+              host.appendChild(h('p', 'ep-pub-err', (doc && doc.error) || 'Scoreboard unavailable for this cart (HTTP ' + r.status + ').'));
+              return;
+            }
+            var entries = Array.isArray(doc.entries) ? doc.entries : [];
+            if (!entries.length) {
+              host.appendChild(h('p', 'ep-modal-text', 'No scores posted on board "' + b + '" yet. Play this cart and press SELECT to submit!'));
+              return;
+            }
+            var tbl = h('table', 'ep-pub-table');
+            var thead = h('thead');
+            var trH = h('tr');
+            ['#', 'Player', 'Score'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
+            thead.appendChild(trH);
+            tbl.appendChild(thead);
+            var tbody = h('tbody');
+            entries.forEach(function (e, idx) {
+              var tr = h('tr', idx < 3 ? ('ep-mkt-rank-' + (idx + 1)) : '');
+              tr.appendChild(h('td', 'mono', '#' + (e.rank || (idx + 1))));
+              tr.appendChild(h('td', 'mono', String(e.tag || '---')));
+              tr.appendChild(h('td', 'mono', String(e.score || 0)));
+              tbody.appendChild(tr);
+            });
+            tbl.appendChild(tbody);
+            host.appendChild(tbl);
+          } catch (e) {
+            host.textContent = '';
+            host.appendChild(h('p', 'ep-pub-err', 'Could not reach the leaderboard API.'));
+          }
+        }
+
+        topRow.appendChild(btn('Load', 'auth-btn', loadBoard));
+        body.appendChild(topRow);
+        body.appendChild(host);
+        loadBoard();
+      });
+    }
+
+    function openMarketModal() {
+      openModal('Ember Cart Market', function (body, close) {
+        var allCarts = [];
+        var query = '';
+        var filter = 'ALL';
+
+        var controls = h('div', 'ep-mkt-controls');
+        var searchIn = h('input', 'ep-modal-input ep-mkt-search');
+        searchIn.type = 'search';
+        searchIn.placeholder = 'Search carts, authors, tags...';
+        var filtSel = h('select', 'ep-modal-input ep-mkt-filter');
+        ['ALL', 'OFFICIAL', 'COMMUNITY'].concat(TAGS).forEach(function (opt) {
+          var o = h('option', '', opt === 'ALL' ? 'All carts' : opt);
+          o.value = opt;
+          filtSel.appendChild(o);
+        });
+        controls.appendChild(searchIn);
+        controls.appendChild(filtSel);
+        var refBtn = btn('Refresh', 'auth-btn', function () { loadCatalog(); });
+        controls.appendChild(refBtn);
+        body.appendChild(controls);
+
+        var statusLine = h('p', 'ep-pub-hint', 'Loading catalog...');
+        body.appendChild(statusLine);
+        var listHost = h('div', 'ep-mkt-list');
+        body.appendChild(listHost);
+
+        function renderCards() {
+          listHost.textContent = '';
+          var shown = filterMarketCatalog(allCarts, query, filter);
+          statusLine.textContent = shown.length + ' cart' + (shown.length === 1 ? '' : 's') + ' shown';
+          if (!shown.length) {
+            listHost.appendChild(h('p', 'ep-modal-text', 'No matching carts found.'));
+            return;
+          }
+          shown.forEach(function (c) {
+            var card = h('div', 'ep-mkt-card');
+            var top = h('div', 'ep-mkt-card-top');
+            var titleWrap = h('div', 'ep-mkt-title-wrap');
+            titleWrap.appendChild(h('strong', '', c.title || c.slug));
+            titleWrap.appendChild(h('span', 'ep-pub-hint mono', ' v' + (c.version || '1.0.0') + ' by ' + (c.author || 'Community')));
+            top.appendChild(titleWrap);
+
+            var badges = h('div', 'ep-mkt-badges');
+            badges.appendChild(h('span', 'ep-pub-status ' + (c.official ? 'ep-pub-status-active' : ''), c.official ? 'OFFICIAL' : 'COMMUNITY'));
+            if (c.tag) badges.appendChild(h('span', 'ep-pub-status', c.tag));
+            top.appendChild(badges);
+            card.appendChild(top);
+
+            if (c.summary) card.appendChild(h('p', 'ep-mkt-sum', c.summary));
+
+            var foot = h('div', 'ep-mkt-foot');
+            var metaTxt = c.slug + (typeof c.installs === 'number' ? (' | ' + c.installs + ' installs') : '');
+            foot.appendChild(h('span', 'ep-pub-hint mono', metaTxt));
+
+            var acts = h('div', 'ep-pub-row-acts');
+            if (onPlayMarketCart) {
+              var playBtn = btn('Play / Install', 'share-primary auth-btn', async function () {
+                playBtn.disabled = true;
+                playBtn.textContent = 'Loading...';
+                try {
+                  var res = await onPlayMarketCart(c.slug);
+                  if (res && res.ok) {
+                    onLog('Loaded market cart: ' + (c.title || c.slug), 'ok');
+                    close();
+                    return;
+                  }
+                  statusLine.textContent = (res && res.error) || 'Failed to install cart.';
+                } catch (e) {
+                  statusLine.textContent = 'Error installing cart.';
+                }
+                playBtn.disabled = false;
+                playBtn.textContent = 'Play / Install';
+              });
+              acts.appendChild(playBtn);
+            }
+            acts.appendChild(btn('Scores', 'auth-btn', function () {
+              openScoreboardModal(c, true);
+            }));
+            foot.appendChild(acts);
+            card.appendChild(foot);
+            listHost.appendChild(card);
+          });
+        }
+
+        async function loadCatalog() {
+          statusLine.textContent = 'Loading catalog...';
+          listHost.textContent = '';
+          try {
+            var r = await fetchFn(apiBase + '/index.json', { method: 'GET', cache: 'no-store' });
+            if (!r.ok) {
+              statusLine.textContent = 'Catalog unavailable (HTTP ' + r.status + ').';
+              return;
+            }
+            var doc = await r.json();
+            allCarts = (doc && Array.isArray(doc.carts)) ? doc.carts : [];
+            renderCards();
+          } catch (e) {
+            statusLine.textContent = 'Could not reach Cart Market catalog.';
+          }
+        }
+
+        searchIn.addEventListener('input', function () { query = searchIn.value; renderCards(); });
+        filtSel.addEventListener('change', function () { filter = filtSel.value; renderCards(); });
+        loadCatalog();
+      });
     }
 
     function openLoginModal() {
@@ -985,6 +1190,8 @@
 
     return {
       refreshAuth: refreshAuth,
+      openMarketModal: openMarketModal,
+      openScoreboardModal: openScoreboardModal,
       openLoginModal: openLoginModal,
       openPublishModal: openPublishModal,
       openMyCartsModal: openMyCartsModal,
@@ -1007,6 +1214,7 @@
     validateBmp24x24: validateBmp24x24,
     validatePublishForm: validatePublishForm,
     hasUnconditionalTickLbSubmit: hasUnconditionalTickLbSubmit,
+    filterMarketCatalog: filterMarketCatalog,
     sha256Hex: sha256Hex,
   };
 
