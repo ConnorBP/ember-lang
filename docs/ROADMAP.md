@@ -122,12 +122,19 @@ literals; nested structs, general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`,
 `s[i]`), multi-field struct params & returns; enums; direct calls up to 8
 arguments (with stack spill args), forward calls & recursion; allowlisted
 external host native calls (`math` + `ext_array`) via pre-RX-seal relocation
-(`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`); and unified
-16-byte `{fn_id, env_ptr}` function handles (`&fn`) plus non-capturing and
-by-value capturing lambdas (`fn [x, y](args) -> ret { body }`, including nested
-captures) via the in-buffer PC-relative dispatch thunk. Remaining full-language
-features (by-ref lambda capture `[&x]`, coroutines/`yield`, annotations,
-cross-module calls, IR backend) fail closed with stable `-3xx` codes.
+(`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`); unified
+16-byte `{fn_id, env_ptr}` function handles (`&fn`, `&mod::fn`) plus
+non-capturing, by-value capturing, and by-reference capturing lambdas
+(`fn [x, &y](args) -> ret { body }`, including nested captures) via the
+in-buffer PC-relative dispatch thunk; cooperative coroutines
+(`coroutine_start`/`coroutine_next`/`coroutine_done`/`yield`) via
+`__coro_trampoline` + `ext_call_raw` fiber/`ember_ctx_switch` helpers;
+annotations (`@realtime` with full contract & acyclic call-graph
+enforcement, `@export`/`@param`/`@preset`/etc.); namespaces & cross-module
+`link "mod.ember" as alias;` linking with `priv` visibility enforcement and
+`static_assert`; and a self-hosted ThinIR backend (`self_hosted/thin_ir.ember`)
+with constant folding, algebraic simplification, copy propagation, DCE,
+structural/frame-span validation, IR dumping, and 3-ABI native emission.
 
 **The path to full self-hosting** (each step is a TODO below or in the tiers;
 steps marked ✓ are done):
@@ -1636,7 +1643,7 @@ x86) remain documented above rather than queued here.
 
 - [x] **ThinIR `--passes` Parity for `slice_bounds` & `string_decrypt`** (`bench/bench_codegen_paths.cpp`): lift the remaining two `ir_safe = false` benchmark paths to full ThinIR `--passes` support (slice index/bounds lowering & inline-XOR string decryption) with CTests and benchmark verification.
 - [x] **ARM64 Linear-Scan Register Allocation** (`src/thin_emit_arm64.cpp`, `src/regalloc.cpp`): wire the CFG-aware linear-scan register allocator into the ARM64 backend (`x20..x24` catch-saved + `x25..x28` leaf-only, `catch_bufs[0][48..79]` unwind preservation, and hot loop-carried scalar frame-slot promotion) so ARM64 matches x86-64 register allocation under `--passes`.
-- [ ] **Self-Hosted Compiler Full-Language Expansion** (`self_hosted/`): extend `lex.ember`, `parse.ember`, `sema.ember`, and `codegen.ember` to support by-ref lambda captures (`[&x]`), coroutines/`yield`, annotations, cross-module linking, and IR backend support (lifting remaining `-3xx` fail-closed stubs).
+- [x] **Self-Hosted Compiler Full-Language Expansion** (`self_hosted/`): extended `parse.ember`, `sema.ember`, `codegen.ember`, `full_pipeline.ember`, `emberc.ember`, and `extensions/call_raw/ext_call_raw.cpp` with by-ref lambda captures (`[&x]`), cooperative coroutines/`yield` (`coroutine_start`/`coroutine_next`/`coroutine_done`/`yield` across Win32 Fibers and Linux x64 / macOS ARM64 `ember_ctx_switch`), annotations with full `@realtime` contract & cycle validation, namespaces & cross-module `link` resolution with `priv` enforcement and `static_assert`, and a self-hosted ThinIR backend (`self_hosted/thin_ir.ember`: lowering, const-fold/copy-prop/DCE passes, structural/frame-span validator, IR dump, and 3-ABI native codegen) verified by `self_hosted_{lex,parse,sema,codegen,thin_ir,full_pipeline,correctness}` (60 positive + 14 reject, 0 skipped).
 - [x] **OS I/O Extension Sub-Registrations (Directory Listing & Subprocess Execution)** (`docs/planning/plan_OS_IO_EXTENSIONS.md`): added granular `PERM_FFI`-gated sub-registrations (`register_console`, `register_file`, `register_path`, `register_dir`, `register_exec`, `register_spawn`, `register_process`, `register_all`) with directory listing (`dir_open`/`dir_next`/`dir_close`/`dir_create`/`dir_exists`) and subprocess execution (`exec`/`exec_read_bytes`/`spawn`/`spawn_detach`/`proc_status`/`proc_wait`) in `extensions/io/ext_io.{hpp,cpp}`, `@realtime` denylisting in `src/sema.cpp`, and `ext_io` CTest (`examples/ext_io_test.cpp`).
 - [x] **VST3 Ember Audio Plugin Wrapper — Later Phases (MIDI, Sidechain, Presets & Example Plugins)** (`docs/planning/plan_VST3_EMBER_WRAPPER.md`): complete MIDI/instrument event I/O, auxiliary stereo/mono Sidechain bus routing (`@sidechain` + `audio_get_num_sidechain_channels`/`audio_load_sidechain`/`audio_load_sidechain_f64`), f64 processing, latency/tail reporting, factory preset management (`@preset(...)`, `EMBER_VST3_PRESET`, v3 backward-compatible state serialization), and 13 example Ember plugins (gain, delay, filter, synth, sidechain compressor, chorus, reverb, limiter, etc.) verified by `vst_dsp_harness`, `vst3_abi_validator`, `vst3_stress`, and `realtime_sema`.
 - [x] **Remove Deprecated `auto x = expr;` Syntax** (`src/parser.cpp`, `src/sema.cpp`, `self_hosted/parse.ember`): removed the deprecated `auto` type-inference alias (keeping explicit negative parser errors and `invalid_parse_auto_removed.ember` / `invalid_parse_for_auto_removed.ember` coverage) so `let x = expr;` is the sole inference form.

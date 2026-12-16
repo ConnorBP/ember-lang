@@ -1,0 +1,19 @@
+// expect: 32
+// Differential test: cooperative coroutine with yield, arg, and done return value.
+fn counter(start: i64) -> i64 {
+    let mut i: i64 = start;
+    while (i < start + 3) {
+        yield i;
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn main() -> i64 {
+    let c = coroutine_start(&counter, 10);
+    let a: i64 = coroutine_next(c);
+    let b: i64 = coroutine_next(c);
+    let d: i64 = coroutine_next(c);
+    let e: i64 = coroutine_next(c);
+    return a + b + d + e;
+}

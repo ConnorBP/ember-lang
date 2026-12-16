@@ -139,8 +139,10 @@ enum Prim {
 global LF_MUT  : i64 = 1;    // LetStmt: `mut`
 global LF_CONST: i64 = 2;    // LetStmt: `const`
 global LF_AUTO : i64 = 4;    // LetStmt: `auto` (no declared type)
-global FD_PRIV : i64 = 1;    // FnDecl: `priv`
-global FD_CEXPR: i64 = 2;    // FnDecl: `constexpr`
+global FD_PRIV     : i64 = 1;    // FnDecl: `priv`
+global FD_CEXPR    : i64 = 2;    // FnDecl: `constexpr`
+global FD_REALTIME : i64 = 4;    // FnDecl: `@realtime`
+global FD_HAS_ANN  : i64 = 8;    // FnDecl: has one or more annotations
 
 // -----------------------------------------------------------------------------
 // parser state (scalar globals — same pattern as the lexer's g_src/g_arr/etc.)
@@ -150,6 +152,7 @@ global g_toks : i64 = 0;     // the token array handle (from lex())
 global g_ti   : i64 = 0;     // current token index (cursor into g_toks)
 global g_tcount: i64 = 0;    // token count (including trailing Eof)
 global g_nodes : i64 = 0;    // the AST node array handle (flat store, elem_size 8)
+global g_anns  : i64 = 0;    // flat annotation table: [decl_node, ann_name_tok] (stride 2)
 global p_err   : i64 = 0;    // 1 once a parse error is flagged
 global p_errline : i64 = 0;
 global p_errcol  : i64 = 0;
@@ -1694,7 +1697,8 @@ fn parse_stmt() -> i64 {
 // -----------------------------------------------------------------------------
 
 // parse an annotation: @name [( literal {, literal} )]
-// Returns the annotation's name token index (v1: args not recorded), or -1.
+// Supports signed numeric literals (e.g. -60.0, -1, +2) inside annotation args.
+// Returns the annotation's name token index, or -1 on error.
 fn parse_annotation() -> i64 {
     if (expect(Tok::At as i64, string_from_slice("expected '@'")) < 0) { return -1; }
     let ntok: i64 = expect(Tok::Ident as i64, string_from_slice("expected annotation name"));
@@ -1703,8 +1707,16 @@ fn parse_annotation() -> i64 {
         if (at(Tok::RParen as i64) == 0) {
             let mut go: i64 = 1;
             while (go == 1) {
-                let k: i64 = cur_kind();
-                if (k == (Tok::IntLit as i64) || k == (Tok::FloatLit as i64)
+                let mut k: i64 = cur_kind();
+                if (k == (Tok::Minus as i64) || k == (Tok::Plus as i64)) {
+                    p_adv();
+                    k = cur_kind();
+                    if (k == (Tok::IntLit as i64) || k == (Tok::FloatLit as i64)) {
+                        p_adv();
+                    } else {
+                        return err(string_from_slice("expected numeric literal after sign in annotation args"));
+                    }
+                } else if (k == (Tok::IntLit as i64) || k == (Tok::FloatLit as i64)
                     || k == (Tok::StringLit as i64) || k == (Tok::RawStringLit as i64)
                     || k == (Tok::BoolLit as i64)) {
                     p_adv();
@@ -1717,6 +1729,25 @@ fn parse_annotation() -> i64 {
         if (expect(Tok::RParen as i64, string_from_slice("expected ')'")) < 0) { return -1; }
     }
     return ntok;
+}
+
+fn ann_count() -> i64 {
+    if (g_anns == 0) { return 0; }
+    return array_length(g_anns) / 2;
+}
+
+fn decl_has_annotation(decl_node: i64, ann_name: string) -> i64 {
+    if (g_anns == 0) { return 0; }
+    let n: i64 = array_length(g_anns) / 2;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_anns, i * 2) == decl_node) {
+            let atok: i64 = array_get_i64(g_anns, i * 2 + 1);
+            if (tok_text(g_toks, atok) == ann_name) { return 1; }
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // parse a function declaration: ['priv' | 'constexpr']* 'fn' name '(' params ')' ['->' type] block
@@ -1909,28 +1940,21 @@ fn parse_namespace() -> i64 {
 // parse one top-level declaration (annotations + modifiers + fn/struct/enum/
 // global/const/link/namespace/static_assert). Returns the decl node index.
 fn parse_top_decl() -> i64 {
-    // gather annotations
-    let mut ann_first: i64 = -1;
-    let mut ann_prev: i64 = -1;
+    // gather annotations and preserve their name tokens in g_anns
+    let ann_buf: i64 = array_new(8, 0);
+    let mut ann_flags: i64 = 0;
     while (at(Tok::At as i64) == 1) {
         let a: i64 = parse_annotation();
         if (p_err != 0) { return -1; }
-        // annotations are recorded as token indices in a linked list via a
-        // synthetic node; v1 discards them (the C++ parser stores them on the
-        // fn only). We consume them so parsing advances. Store the first ann
-        // token on a lightweight list for completeness.
-        if (ann_first < 0) { ann_first = a; }
-        else { ann_first = ann_first; }  // no-op; v1 keeps only the first
-        ann_prev = a;
+        array_push_i64(ann_buf, a);
+        ann_flags = ann_flags | FD_HAS_ANN;
+        if (tok_text(g_toks, a) == string_from_slice("realtime")) {
+            ann_flags = ann_flags | FD_REALTIME;
+        }
     }
-    // v1: annotations are consumed but not attached (a later pass can extend
-    // the node layout to carry them). The C++ parser attaches to fn only.
-    let dummy: i64 = ann_first;
-    let _u: i64 = ann_prev;
-    let _u2: i64 = dummy;
 
     // modifiers: priv / constexpr, in any order, at most once each
-    let mut flags: i64 = 0;
+    let mut flags: i64 = ann_flags;
     let mut pass: i64 = 0;
     while (pass < 2) {
         if (at(Tok::Kw_priv as i64) == 1 && (flags & FD_PRIV) == 0) {
@@ -1949,38 +1973,39 @@ fn parse_top_decl() -> i64 {
     }
 
     let k: i64 = cur_kind();
+    let mut decl: i64 = -1;
     if (k == (Tok::Kw_fn as i64)) {
-        return parse_func(flags);
-    }
-    if (k == (Tok::Kw_struct as i64)) {
-        return parse_struct();
-    }
-    if (k == (Tok::Kw_global as i64) || k == (Tok::Kw_const as i64)) {
+        decl = parse_func(flags);
+    } else if (k == (Tok::Kw_struct as i64)) {
+        decl = parse_struct();
+    } else if (k == (Tok::Kw_global as i64) || k == (Tok::Kw_const as i64)) {
         let mut is_c: i64 = 0;
         if (k == (Tok::Kw_const as i64)) { is_c = 1; }
         p_adv();  // consume 'global' or 'const'
-        return parse_global(is_c);
-    }
-    if (k == (Tok::Kw_link as i64)) {
-        return parse_link();
-    }
-    if (k == (Tok::Kw_enum as i64)) {
-        return parse_enum();
-    }
-    if (k == (Tok::Kw_static_assert as i64)) {
-        return parse_static_assert_body(NK::StaticAssertDecl as i64);
-    }
-    if (k == (Tok::Kw_namespace as i64)) {
-        return parse_namespace();
-    }
-    if (k == (Tok::Semicolon as i64)) {
+        decl = parse_global(is_c);
+    } else if (k == (Tok::Kw_link as i64)) {
+        decl = parse_link();
+    } else if (k == (Tok::Kw_enum as i64)) {
+        decl = parse_enum();
+    } else if (k == (Tok::Kw_static_assert as i64)) {
+        decl = parse_static_assert_body(NK::StaticAssertDecl as i64);
+    } else if (k == (Tok::Kw_namespace as i64)) {
+        decl = parse_namespace();
+    } else if (k == (Tok::Semicolon as i64)) {
         p_adv();  // empty top-level stmt — skip (return a no-op node)
-        let n: i64 = alloc_node(NK::ExprStmt as i64);
-        if (p_err != 0) { return -1; }
-        // an empty expr stmt with a = -1 (no expr) = no-op
-        return n;
+        decl = alloc_node(NK::ExprStmt as i64);
+    } else {
+        return err(string_from_slice("expected fn/struct/enum/global/namespace at top level"));
     }
-    return err(string_from_slice("expected fn/struct/enum/global/namespace at top level"));
+    if (p_err != 0 || decl < 0) { return -1; }
+    let nann: i64 = array_length(ann_buf);
+    let mut ai: i64 = 0;
+    while (ai < nann) {
+        array_push_i64(g_anns, decl);
+        array_push_i64(g_anns, array_get_i64(ann_buf, ai));
+        ai = ai + 1;
+    }
+    return decl;
 }
 
 // parse_program — loop over top-level decls until EOF. Returns a Program node
@@ -2021,6 +2046,7 @@ fn parse(source: string) -> i64 {
     g_tcount = tok_count(g_toks);
     g_ti = 0;
     g_nodes = array_new(8, 0);
+    g_anns = array_new(8, 0);
     p_err = 0;
     p_errline = 0;
     p_errcol = 0;

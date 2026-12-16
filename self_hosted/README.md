@@ -38,17 +38,19 @@ process running the preview. Only give it files you trust. Use `ember_cli`
 - nested structs and general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`, `s.buf[i]`), pass-by-value multi-field struct parameters, and multi-field struct return values
 - enums and variant matching
 - direct calls up to 8 arguments (stack spill args on Win64/SysV/ARM64), multiple functions, forward calls, and recursion
-- external host native dispatch (`abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `sqrt_f64`, `sin_f64`, `cos_f64`, `pow_f64`, `floor_f64`, `ceil_f64`, `abs_f64`, `array_*`) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`)
-- unified 16-byte `{fn_id, env_ptr}` function handles (`&fn`), non-capturing and by-value capturing lambdas (`fn [x, y](args) -> ret { body }`, including nested captures), and indirect calls (`f(args)`, `(expr)(args)`) via an in-buffer PC-relative dispatch thunk
+- external host native dispatch (`abs_i64`, `min_i64`, `max_i64`, `clamp_i64`, `sqrt_f64`, `sin_f64`, `cos_f64`, `pow_f64`, `floor_f64`, `ceil_f64`, `abs_f64`, `array_*`, and cooperative `coroutine_*`/`yield` helpers) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`)
+- unified 16-byte `{fn_id, env_ptr}` function handles (`&fn`, `&mod::fn`), non-capturing, by-value capturing, and by-reference capturing lambdas (`fn [x, &y](args) -> ret { body }`, including nested captures), and indirect calls (`f(args)`, `(expr)(args)`) via an in-buffer PC-relative dispatch thunk
+- cooperative coroutines (`coroutine_start`, `coroutine_next`, `coroutine_done`, and `yield expr;`) backed by Win32 fibers on Windows and `ember_ctx_switch` on Linux x64 / macOS ARM64 via the in-buffer `__coro_trampoline`
+- annotations (`@realtime`, `@export`, `@entry`, `@on_tick`, `@plugin`, `@param`, `@preset`, `@sidechain`, custom tags) with full `@realtime` contract enforcement (no string allocation, no `try`/`catch`/`throw`, no `yield`, no allocating natives, no non-`@realtime` callees, and acyclic `@realtime` call graph verification)
+- namespaces (`namespace M { ... }`), cross-module `link "mod.ember" as alias;` resolution (both in-memory registry and sibling file loading in `emberc.ember`), qualified calls/handles/globals (`alias::fn()`, `&alias::fn`, `alias::CONST`), `priv` visibility checks, and `static_assert`
+- self-hosted ThinIR backend (`self_hosted/thin_ir.ember`, `compile_and_run_ir`): AST-to-ThinIR lowering, constant folding, algebraic simplification, copy propagation, dead-code elimination, structural/frame-span validation, IR text dumping, and 3-ABI native codegen
 - an input entrypoint shaped as `fn main() -> i64`
 - ASCII input files (converted via balanced divide-and-conquer chunking in `emberc.ember`)
 
-By-reference lambda captures (`[&x]`), coroutines/`yield`, annotations, and
-cross-module calls remain outside the preview subset and fail closed with
-stable `-3xx` / `-4xx` codes.
+Method-call OOP syntax (`s.foo()`) remains outside Ember's C-style procedural subset and fails closed with `-313`.
 
 `correctness_tests/` is the native-vs-self-hosted differential corpus. On
 macOS ARM64 and Linux x64 it runs as the `self_hosted_correctness` ctest through
-`correctness_tests/run_correctness.sh <ember_cli>` (55 positive + 12 reject, 0 skipped);
+`correctness_tests/run_correctness.sh <ember_cli>` (60 positive + 14 reject, 0 skipped);
 on Windows `correctness_tests/run_correctness_audit.ps1` covers the same corpus
 with full 64-bit results.

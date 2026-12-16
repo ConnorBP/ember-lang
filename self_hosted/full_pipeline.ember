@@ -56,6 +56,7 @@ import "lex.ember";
 import "parse.ember";
 import "sema.ember";
 import "codegen.ember";
+import "thin_ir.ember";
 
 // -----------------------------------------------------------------------------
 // cg_link_externals(bytes) — resolve every external native symbol relocation
@@ -110,21 +111,13 @@ fn cg_link_externals(bytes: i64) -> i64 {
 // failure: -1xx = lex, -2xx = parse, -3xx = sema, -4xx = codegen/link, -5xx = exec.
 // -----------------------------------------------------------------------------
 fn compile_and_run(source: string) -> i64 {
-    // ---- Stage 1: lex source -> token array ----
-    let toks: i64 = lex(source);
-    if (lex_failed() != 0) { return -101; }
-    let ntok: i64 = tok_count(toks);
-    if (ntok < 2) { return -102; }
-
-    // ---- Stage 2: parse tokens -> AST ----
-    let prog: i64 = parse(source);
-    if (parse_failed() != 0) { return -201; }
-    if (prog < 0) { return -202; }
-    if (nk_kind(prog) != (NK::Program as i64)) { return -203; }
-
-    // ---- Stage 3: type-check the AST ----
+    // ---- Stages 1-3: link-expand, lex, parse, and type-check once ----
     let sr: i64 = sema(source);
     if (sr < 0) { return sr; }
+    if (sr == 2) {
+        if (lex_failed() != 0) { return -101; }
+        return -201;
+    }
     if (sr != 0) { return -301 - sr; }
 
     // ---- Allocate stable RW globals backing buffer if the program has globals ----
@@ -137,8 +130,8 @@ fn compile_and_run(source: string) -> i64 {
         if (gbase == 0) { return -408; }
     }
 
-    // ---- Stage 4: codegen AST -> machine code bytes ----
-    let bytes: i64 = codegen_with_globals(source, gbase);
+    // ---- Stage 4: codegen AST -> machine code bytes (reusing checked AST) ----
+    let bytes: i64 = codegen_checked_with_globals(gbase);
     if (codegen_failed() != 0) { return -401; }
     let nbytes: i64 = codegen_byte_count();
     if (nbytes <= 0) { return -402; }
@@ -173,6 +166,51 @@ fn compile_and_run(source: string) -> i64 {
 
     free_executable_ptr(ptr);
 
+    return result;
+}
+
+// -----------------------------------------------------------------------------
+// compile_and_run_ir(source) — self-hosted ThinIR backend pipeline:
+//   source -> lex -> parse -> sema -> ir_lower_program -> ir_optimize
+//          -> ir_validate -> ir_emit_native -> cg_link_externals
+//          -> make_executable -> call_raw
+// -----------------------------------------------------------------------------
+fn compile_and_run_ir(source: string) -> i64 {
+    let lr0: i64 = ir_lower_program(source);
+    if (lr0 != 0) {
+        if (lr0 < 0) { return lr0; }
+        return -301 - lr0;
+    }
+    ir_optimize();
+    let vr: i64 = ir_validate();
+    if (vr != 0) { return vr; }
+
+    let gwords: i64 = codegen_calc_global_words();
+    let mut gbuf: i64 = 0;
+    let mut gbase: i64 = 0;
+    if (gwords > 0) {
+        gbuf = array_new(8, gwords);
+        gbase = array_data_ptr(gbuf);
+        if (gbase == 0) { return -408; }
+    }
+
+    let bytes: i64 = ir_emit_native(gbase);
+    if (codegen_failed() != 0) { return -401; }
+    let nbytes: i64 = codegen_byte_count();
+    if (nbytes <= 0) { return -402; }
+
+    let lr: i64 = cg_link_externals(bytes);
+    if (lr != 0) { return lr; }
+
+    let main_off: i64 = codegen_fn_entry_offset(string_from_slice("main"));
+    if (main_off < 0) { return -502; }
+
+    let ptr: i64 = make_executable(bytes);
+    if (ptr == 0) { return -501; }
+
+    let result: i64 = call_raw(ptr + main_off, 0);
+    let _keep_gbuf: i64 = gbuf;
+    free_executable_ptr(ptr);
     return result;
 }
 

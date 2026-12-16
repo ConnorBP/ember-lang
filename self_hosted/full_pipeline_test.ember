@@ -467,6 +467,66 @@ fn test_neg_parse_error() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
+// Full-language expansion execution tests:
+//   - by-ref lambda captures ([&x], mixed [&x, k], nested [&x], passed to helper)
+//   - cooperative coroutines (coroutine_start / coroutine_next / coroutine_done / yield)
+//   - annotations (@realtime DAG + @export/@param/@preset metadata)
+//   - cross-module linking (`link "mod.ember" as alias;` + `&alias::fn` + `alias::CONST`)
+//   - self-hosted ThinIR backend execution (`compile_and_run_ir`)
+// ---------------------------------------------------------------------------
+fn test_byref_lambdas() -> i64 {
+    // Direct mutation across repeated calls + mixed by-ref & by-value + nested by-ref + passed to helper
+    let src: string = string_from_slice("fn run_twice(g: fn(i64) -> i64) -> i64 { return g(3) + g(4); } fn main() -> i64 { let mut acc: i64 = 10; let scale: i64 = 2; let add_fn = fn[&acc, scale](d: i64) -> i64 { let inner = fn[&acc]() -> i64 { acc += 1; return acc; }; acc = acc + d * scale; return inner(); }; let r1: i64 = run_twice(add_fn); return r1 + acc; }");
+    // Call 1 (d=3): acc = 10 + 6 = 16 -> inner: acc = 17, returns 17
+    // Call 2 (d=4): acc = 17 + 8 = 25 -> inner: acc = 26, returns 26
+    // r1 = 17 + 26 = 43; r1 + acc = 43 + 26 = 69
+    return ck(compile_and_run(src), 69, 3610);
+}
+
+fn test_coroutines_and_yield() -> i64 {
+    let mut r: i64 = 0;
+    // 1. Basic counter coroutine (10 + 11 + 12 + (-1) = 32)
+    let s1: string = string_from_slice("fn counter(start: i64) -> i64 { let mut i: i64 = start; while (i < start + 3) { yield i; i = i + 1; } return -1; } fn main() -> i64 { let c: i64 = coroutine_start(&counter, 10); let a: i64 = coroutine_next(c); let b: i64 = coroutine_next(c); let d: i64 = coroutine_next(c); let e: i64 = coroutine_next(c); return a + b + d + e; }");
+    r = ck(compile_and_run(s1), 32, 3620); if (r != 0) { return r; }
+
+    // 2. Interleaved coroutines (1 + 10 + 2 + 20 + 3 + 30 + 0 + 0 = 66)
+    let s2: string = string_from_slice("fn genA() -> i64 { yield 1; yield 2; yield 3; return 0; } fn genB() -> i64 { yield 10; yield 20; yield 30; return 0; } fn main() -> i64 { let a: i64 = coroutine_start(&genA, 0); let b: i64 = coroutine_start(&genB, 0); let mut sum: i64 = 0; sum += coroutine_next(a); sum += coroutine_next(b); sum += coroutine_next(a); sum += coroutine_next(b); sum += coroutine_next(a); sum += coroutine_next(b); sum += coroutine_next(a); sum += coroutine_next(b); return sum; }");
+    r = ck(compile_and_run(s2), 66, 3621); if (r != 0) { return r; }
+
+    // 3. coroutine_done loop (1 + 2 + 3 + 0 = 6)
+    let s3: string = string_from_slice("fn gen() -> i64 { yield 1; yield 2; yield 3; return 0; } fn main() -> i64 { let c: i64 = coroutine_start(&gen, 0); let mut sum: i64 = 0; while (!coroutine_done(c)) { sum += coroutine_next(c); } return sum; }");
+    return ck(compile_and_run(s3), 6, 3622);
+}
+
+fn test_annotations_and_realtime() -> i64 {
+    let src: string = string_from_slice("@realtime fn clamp_step(v: i64) -> i64 { return clamp_i64(abs_i64(v), 0, 50); } @realtime @export @param(\"Drive\", -24.0, 24.0, 0.0) fn process_sample(x: i64) -> i64 { return clamp_step(x) * 2; } fn main() -> i64 { return process_sample(-21); }");
+    let mut r: i64 = ck(compile_and_run(src), 42, 3630); if (r != 0) { return r; }
+    // @realtime violation must fail closed
+    let bad: string = string_from_slice("@realtime fn bad() -> i64 { try { throw 5; } catch (e) { return e; } return 0; } fn main() -> i64 { return bad(); }");
+    return ck_neg(compile_and_run(bad), 3631);
+}
+
+fn test_cross_module_linking() -> i64 {
+    sh_clear_modules();
+    sh_register_module("math_mod.ember", "const FACTOR: i64 = 3; global BIAS: i64 = 4; priv fn hidden(x: i64) -> i64 { return x * 2; } fn square(x: i64) -> i64 { return x * x; } fn eval(x: i64) -> i64 { return hidden(x) * FACTOR + BIAS; }");
+    let src: string = string_from_slice("link \"math_mod.ember\" as math; fn apply(f: fn(i64) -> i64, v: i64) -> i64 { return f(v); } fn main() -> i64 { let sq: fn(i64) -> i64 = &math::square; return math::eval(5) + apply(sq, 4) + math::FACTOR; }");
+    // eval(5) = (5*2)*3 + 4 = 34; apply(sq, 4) = 16; FACTOR = 3 -> 53
+    let res: i64 = compile_and_run(src);
+    // Calling priv fn across module boundary must fail closed
+    let bad_priv: string = string_from_slice("link \"math_mod.ember\" as math; fn main() -> i64 { return math::hidden(5); }");
+    let rpriv: i64 = compile_and_run(bad_priv);
+    sh_clear_modules();
+    let mut r: i64 = ck(res, 53, 3640); if (r != 0) { return r; }
+    return ck_neg(rpriv, 3641);
+}
+
+fn test_thin_ir_pipeline() -> i64 {
+    let src: string = string_from_slice("fn fact(n: i64) -> i64 { if (n <= 1) { return 1; } return n * fact(n - 1); } fn main() -> i64 { return fact(6) - (100 + 20 * 10); }");
+    // 720 - 300 = 420
+    return ck(compile_and_run_ir(src), 420, 3650);
+}
+
+// ---------------------------------------------------------------------------
 // the driver. Runs every test; returns 0 on full success, or the first
 // failing check's code. The CLI exit code is this value mod 256; 0 == pass.
 // ---------------------------------------------------------------------------
@@ -519,6 +579,11 @@ fn run_all_checks() -> i64 {
     r = test_defer_lifo();                        if (r != 0) { return r; }
     r = test_lambdas_and_closures();              if (r != 0) { return r; }
     r = test_try_catch_throw();                   if (r != 0) { return r; }
+    r = test_byref_lambdas();                     if (r != 0) { return r; }
+    r = test_coroutines_and_yield();              if (r != 0) { return r; }
+    r = test_annotations_and_realtime();          if (r != 0) { return r; }
+    r = test_cross_module_linking();              if (r != 0) { return r; }
+    r = test_thin_ir_pipeline();                  if (r != 0) { return r; }
 
     // negative (error-path) checks
     r = test_neg_sema_error();  if (r != 0) { return r; }

@@ -1,0 +1,8 @@
+// Boundary rejection: @realtime functions cannot use try/catch/throw.
+// selfhost-reject: negative
+@realtime
+fn bad() -> i64 {
+    try { throw 1; } catch (e) { return e; }
+    return 0;
+}
+fn main() -> i64 { return bad(); }

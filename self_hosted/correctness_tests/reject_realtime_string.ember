@@ -1,0 +1,8 @@
+// Boundary rejection: @realtime functions cannot allocate strings.
+// selfhost-reject: negative
+@realtime
+fn bad() -> i64 {
+    let s: string = "alloc";
+    return string_length(s);
+}
+fn main() -> i64 { return bad(); }

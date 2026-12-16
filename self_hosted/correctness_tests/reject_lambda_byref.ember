@@ -1,3 +1,0 @@
-// Out-of-subset rejection: by-reference lambda capture [&x] fails closed with -307.
-// selfhost-reject: -307
-fn main() -> i64 { let mut x: i64 = 1; let f = fn[&x]() -> i64 { x = x + 1; return x; }; return f(); }

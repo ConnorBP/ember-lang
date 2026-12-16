@@ -69,12 +69,53 @@ fn bytes_to_source(bytes: i64) -> string {
     return bytes_to_source_range(bytes, 0, n);
 }
 
+fn path_dirname(path: string) -> string {
+    let n: i64 = string_length(path);
+    let mut slash: i64 = -1;
+    let mut i: i64 = 0;
+    while (i < n) {
+        let ch: string = string_substr(path, i, 1);
+        if (ch == "/" || ch == "\\") { slash = i; }
+        i = i + 1;
+    }
+    if (slash < 0) { return ""; }
+    return string_substr(path, 0, slash + 1);
+}
+
+fn preload_linked_modules(path: string, source: string) -> i64 {
+    sh_clear_modules();
+    let dir: string = path_dirname(path);
+    let toks: i64 = lex(source);
+    if (lex_failed() != 0) { return 0; }
+    let n: i64 = tok_count(toks);
+    let mut i: i64 = 0;
+    while (i + 1 < n) {
+        if (tok_kind(toks, i) == (Tok::Kw_link as i64)
+            && tok_kind(toks, i + 1) == (Tok::StringLit as i64)) {
+            let raw: string = tok_text(toks, i + 1);
+            let rlen: i64 = string_length(raw);
+            if (rlen >= 2) {
+                let target: string = string_substr(raw, 1, rlen - 2);
+                let mut mbytes: i64 = file_read_bytes(dir + target);
+                if (mbytes == 0) { mbytes = file_read_bytes(target); }
+                if (mbytes != 0) {
+                    let msrc: string = bytes_to_source(mbytes);
+                    sh_register_module(target, msrc);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn compile_file_and_run(path: string) -> i64 {
     if (string_length(path) == 0) { return -601; }
     let bytes: i64 = file_read_bytes(path);
     if (bytes == 0) { return -602; }
     let source: string = bytes_to_source(bytes);
     if (array_length(bytes) > 0 && string_length(source) == 0) { return -603; }
+    preload_linked_modules(path, source);
     return compile_and_run(source);
 }
 

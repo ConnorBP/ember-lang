@@ -627,6 +627,24 @@ fn test_expanded_features() -> i64 {
     if (cg_find_bytes4(b2a, 0x40, 0x01, 0x1F, 0xD6) != 1) { return 22071; }
     if (cg_find_bytes4(b2a, 0x20, 0x00, 0x20, 0xD4) != 1) { return 22072; }
 
+    // Cross-target emission check for Full-Language Expansion features (by-ref
+    // lambda capture [&x], coroutines/yield, @realtime annotations, and
+    // namespaces/cross-module handles) across ALL 3 ABIs!
+    let b3_src: string = string_from_slice("namespace m { const K: i64 = 3; @realtime fn double(v: i64) -> i64 { return v * 2; } } fn gen(s: i64) -> i64 { yield s; return s + 1; } fn main() -> i64 { let mut acc: i64 = 1; let inc = fn[&acc](d: i64) -> i64 { acc += d; return acc; }; let c: i64 = coroutine_start(&gen, 10); let v: i64 = coroutine_next(c); if (coroutine_done(c)) { return 0; } let f: fn(i64) -> i64 = &m::double; return inc(v) + f(m::K); }");
+
+    let b3w: i64 = codegen_for_target(b3_src, 0x10000, CG_TARGET_X64);
+    if (codegen_failed() != 0 || array_length(b3w) == 0) { return 22090; }
+    if (cg_ext_fixup_count() != 4) { return 22091; } // sh_coro_yield, sh_coro_start, sh_coro_next, sh_coro_done
+
+    let b3s: i64 = codegen_for_target(b3_src, 0x10000, CG_TARGET_X64_SYSV);
+    if (codegen_failed() != 0 || array_length(b3s) == 0) { return 22092; }
+    if (cg_ext_fixup_count() != 4) { return 22093; }
+
+    let b3a: i64 = codegen_for_target(b3_src, 0x10000, CG_TARGET_ARM64);
+    if (codegen_failed() != 0 || array_length(b3a) == 0) { return 22094; }
+    let r3a: i64 = cg_check_arm64_structure(b3a, 22095); if (r3a != 0) { return r3a; }
+    if (cg_ext_fixup_count() != 4) { return 22099; }
+
     // Restore host target
     cg_set_target(cg_detect_target());
     g_pass = g_pass + 1;
