@@ -379,7 +379,12 @@
       opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music'); opener(grp, 'Map', 'tilemap');
       grp = group(ui.ctl, 'Cart actions', 'three');
       const shareRow = doc.querySelector('.tb-share');
-      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt(revertRow, grp);
+      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt($('btnPublish'), grp); adopt(revertRow, grp);
+      const authEl = $('authBar');
+      if (authEl) {
+        grp = group(ui.ctl, 'Account & Market', 'ph-auth');
+        adopt(authEl, grp);
+      }
       [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }, { row: shareRow, popId: 'sharePop' }].filter(function (p) { return p.row; }).forEach(function (p) {
         p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
       });
