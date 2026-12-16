@@ -259,10 +259,11 @@ static std::unique_ptr<M> compile(const std::string& src, bool ir_on,
     m->gbs.assign(size_t(total), 0);
     m->gb.base = int64_t(m->gbs.data());
     { uint32_t gi = 0; for (auto& g : m->prog.globals) {
-        m->gb.index[g.name] = gi++;
-        m->gb.types[g.name] = g.ty.get();
-        m->gb.offsets[g.name] = offsets[g.name];
-        m->gb.sizes[g.name] = sizes[g.name];
+        const std::string k = g.key();
+        m->gb.index[k] = gi++;
+        m->gb.types[k] = g.ty.get();
+        m->gb.offsets[k] = offsets[g.name];
+        m->gb.sizes[k] = sizes[g.name];
     } }
     GlobalInitCtx gic{m->gbs, m->gb.index, m->gb.types};
     gic.offsets = &m->gb.offsets;
@@ -563,15 +564,68 @@ int main() {
         "}\n",
         323 * 1000 + 46 * 10 + 20);
 
-    std::printf("\n--- Part 2: known gaps (documented, NOT asserted — Stage B/C) ---\n");
-    {
-        const char* gaps[] = {
-            "[2j SKIP] slices (index + bounds): element-load not frame-backed (stale rax across sum)",
-            "[2l SKIP] strings (encrypted + plain): string native + inline-XOR decrypt emit bugs",
-            "[2m SKIP] defer/global: defer-cleanup block emission segfaults the IR path",
-        };
-        for (auto g : gaps) std::printf("%s\n", g);
-    }
+    // ---- 2j: slices & fixed-array indexing (Stage A gap closed!) ----
+    equiv("[2j] slice sum s[0]+s[1]+s[2] + slice view mutation",
+        "fn sum3(s: i64[]) -> i64 { return s[0] + s[1] + s[2]; }\n"
+        "fn bump(s: i64[]) { s[1] = s[1] + 100; }\n"
+        "fn main() -> i64 {\n"
+        "    let mut a: i64[5] = [10, 20, 30, 40, 50];\n"
+        "    let v: i64[] = a[..];\n"
+        "    bump(v);\n"
+        "    return sum3(v) + a[3] + a[4];\n"
+        "}\n",
+        (10 + 120 + 30) + 40 + 50);
+    equiv("[2j] slice_bounds benchmark workload (i64[64] + a[i % 64])",
+        "fn main() -> i64 {\n"
+        "    let mut a: i64[64];\n"
+        "    let mut k: i64 = 0;\n"
+        "    while (k < 64) { a[k] = k; k = k + 1; }\n"
+        "    let mut s: i64 = 0;\n"
+        "    let mut i: i64 = 0;\n"
+        "    while (i < 1000) { s = s + a[i % 64]; i = i + 1; }\n"
+        "    return s;\n"
+        "}\n",
+        31020);
+
+    // ---- 2l: strings (inline-XOR encrypted StringDecrypt + natives — gap closed!) ----
+    equiv("[2l] string_decrypt benchmark workload (XOR=0xA5 in loop)",
+        "fn main() -> i64 {\n"
+        "    let mut s: i64 = 0;\n"
+        "    let mut i: i64 = 0;\n"
+        "    while (i < 200) { s = s + string_length(\"hello world!\"); i = i + 1; }\n"
+        "    return s;\n"
+        "}\n",
+        2400);
+    equiv("[2l] encrypted string concat + equals + byte checks",
+        "fn main() -> i64 {\n"
+        "    let a: string = \"ember\";\n"
+        "    let b: string = \"_lang\";\n"
+        "    let c: string = a + b;\n"
+        "    let eq: i64 = (c == \"ember_lang\") ? 1 : 0;\n"
+        "    let empty_len: i64 = string_length(\"\");\n"
+        "    return eq * 100 + string_length(c) + empty_len;\n"
+        "}\n",
+        110);
+
+    // ---- 2m: defer cleanup + globals (gap closed!) ----
+    equiv("[2m] LIFO defer mutating globals across early & normal returns",
+        "global g_acc: i64 = 0;\n"
+        "fn mark(d: i64) { g_acc = g_acc * 10 + d; }\n"
+        "fn step(early: i64) -> i64 {\n"
+        "    defer mark(1);\n"
+        "    defer mark(2);\n"
+        "    if (early != 0) { return 7; }\n"
+        "    defer mark(3);\n"
+        "    return 9;\n"
+        "}\n"
+        "fn main() -> i64 {\n"
+        "    let r1: i64 = step(1);\n"
+        "    let a1: i64 = g_acc;\n"
+        "    g_acc = 0;\n"
+        "    let r2: i64 = step(0);\n"
+        "    return r1 * 10000 + a1 * 1000 + r2 * 100000 + g_acc;\n"
+        "}\n",
+        9 * 100000 + 7 * 10000 + 21 * 1000 + 321);
 
     // ---- the tests/lang/runtime_*.ember corpus (real sources, both ways) ----
     std::printf("\n--- Part 2: value-equivalent (tests/lang/runtime_*.ember corpus) ---\n");
@@ -581,23 +635,18 @@ int main() {
     // corpus source that regressed on BOTH paths is still caught).
     struct Corpus { const char* file; int64_t expected; bool enabled; const char* note; };
     Corpus corpus[] = {
-        // PINNED (pass both ways): scalar/control-flow/cast/division + struct-by-value shapes.
+        // PINNED (all 11 runtime corpus fixtures pass both ways — zero Stage A skips remain).
         {"tests/lang/runtime_audit_semantics.ember",         77,  true,  ""},
         {"tests/lang/runtime_division_forms.ember",          78,  true,  ""},
         {"tests/lang/runtime_struct_reassign_single.ember",  42,  true,  ""},
         {"tests/lang/runtime_struct_reassign_loop.ember",    50,  true,  ""},
         {"tests/lang/runtime_struct_reassign_multi.ember",   3,   true,  ""},
-        // KNOWN GAPS (disabled — Stage B/C). Each fails or crashes the IR path
-        // due to the slice/string/fixed-array/defer emit bugs documented
-        // in the known-gaps block above. They are covered by the lang_suite
-        // ctest on the default-off (tree-walker) path; the IR path's handling of
-        // these node classes is the Stage B/C work.
-        {"tests/lang/runtime_cast_regressions.ember",        42,  false, "fixed-array indexed store + aggregate cast copy crash the IR path"},
-        {"tests/lang/runtime_integer_boundaries.ember",      79,  false, "fixed-array indexed store (`a[expr] = v`) emit bug"},
-        {"tests/lang/runtime_language_features.ember",       93,  false, "slices/strings/sqrt native emit bugs"},
-        {"tests/lang/runtime_string_encryption.ember",       42,  false, "string native + inline-XOR decrypt emit bugs"},
-        {"tests/lang/runtime_string_encryption_long.ember",  42,  false, "string native + inline-XOR decrypt emit bugs"},
-        {"tests/lang/runtime_global_string_init.ember",      42,  false, "string global + native path emit bugs"},
+        {"tests/lang/runtime_cast_regressions.ember",        42,  true,  ""},
+        {"tests/lang/runtime_integer_boundaries.ember",      79,  true,  ""},
+        {"tests/lang/runtime_language_features.ember",       93,  true,  ""},
+        {"tests/lang/runtime_string_encryption.ember",       42,  true,  ""},
+        {"tests/lang/runtime_string_encryption_long.ember",  42,  true,  ""},
+        {"tests/lang/runtime_global_string_init.ember",      42,  true,  ""},
         // trap cases are EXCLUDED for a different reason: they exit via ud2/
         // trap-stub (rc 70), which requires the v0.4 trap-stub + setjmp
         // checkpoint the lang suite wires (ember_cli). This gate compiles

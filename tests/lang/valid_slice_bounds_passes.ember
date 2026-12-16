@@ -1,0 +1,14 @@
+// expect: 42
+// Verifies the slice_bounds benchmark workload (i64[64] + a[i % 64]) under
+// ThinIR --passes + Stage 3 linear-scan regalloc.
+
+fn main() -> i64 {
+    let mut a: i64[64];
+    let mut k: i64 = 0;
+    while (k < 64) { a[k] = k; k = k + 1; }
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 1000) { s = s + a[i % 64]; i = i + 1; }
+    if (s != 31020) { return 1; }
+    return 42;
+}

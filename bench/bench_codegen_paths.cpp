@@ -30,11 +30,10 @@
 //
 // 10 paths: 6 original category paths (int_div, call_overhead, loop_overhead,
 // slice_bounds, string_decrypt, struct_by_value) + 4 IR-pass workloads
-// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant). The 3
-// Stage A IR-backend gap paths (slice_bounds, string_decrypt, struct_by_value)
-// have ir_safe=false so --passes skips them; the 7 scalar/CF paths have
-// ir_safe=true. Adding a path = one PathBench struct + one extern "C" fn in
-// baseline_paths.cpp (see the design doc §5.1).
+// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant). All 10
+// paths are now ir_safe=true (Stage A gaps closed across F-struct,
+// slice_bounds, and string_decrypt). Adding a path = one PathBench struct +
+// one extern "C" fn in baseline_paths.cpp (see the design doc §5.1).
 
 #include "import.hpp"
 #include "lexer.hpp"
@@ -124,7 +123,7 @@ struct PathBench {
     uint8_t string_xor;        // 0 = no encryption; nonzero = encrypt (string_decrypt path)
     long long inner_n;         // inner-loop count (substituted into ember %N, passed to baseline)
     bool check_correctness;    // is ember==baseline the right invariant? (string_decrypt: no — baseline is a non-decrypt reference, delta is the finding)
-    bool ir_safe;              // does this path work with enable_ir_backend? (scalar/control-flow/calls = yes; slices/strings/structs = no, Stage A known gaps)
+    bool ir_safe;              // does this path work with enable_ir_backend? (all 10 benchmark paths are now ir_safe=true)
 };
 
 // ---- compile an ember source into a callable module (the v0_4/bench_ember_vs_as shape) ----
@@ -508,10 +507,10 @@ static std::vector<PathBench> make_paths() {
             "bench_loop_overhead", "jmp back-edge + loop-body budget charge (safety-on)", true, 200, 20, 0, 10000000, true, true},
         {"slice_bounds",
             "fn main() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { s = s + a[i % 64]; i = i + 1; } return s; }\n",
-            "bench_slice_bounds", "indexing w/ bounds check (always on); C++ unchecked", false, 200, 20, 0, 1000000, true, false},
+            "bench_slice_bounds", "indexing w/ bounds check (always on); C++ unchecked", false, 200, 20, 0, 1000000, true, true},
         {"string_decrypt",
             "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { s = s + string_length(\"hello world!\"); i = i + 1; } return s; }\n",
-            "bench_string_decrypt", "inline-stack-XOR decrypt per use (string_xor!=0)", true, 2000, 50, 0xA5, 100000, false, false},
+            "bench_string_decrypt", "inline-stack-XOR decrypt per use (string_xor!=0)", true, 2000, 50, 0xA5, 100000, false, true},
         {"struct_by_value",
             "struct P { a: i32; b: i32; c: i32; }\n"
             "fn mkp(a: i32, b: i32, c: i32) -> P { let p: P = P { a: a, b: b, c: c }; return p; }\n"
@@ -590,10 +589,9 @@ int main(int argc, char** argv) {
                         "              7-pass pipeline (constprop,forward,copyprop,instcombine,\n"
                         "              dce,licm,dse) + Stage 3 regalloc; report nopass vs passes.\n"
                         "  --selftest  assert make_paths() IR eligibility (ir_safe flags) without\n"
-                        "              loading the baseline DLL; exit 0 if the 2 remaining Stage A\n"
-                        "              gap paths (slice_bounds, string_decrypt) are ir_safe=false and\n"
-                        "              the 8 eligible paths (incl. struct_by_value) are ir_safe=true,\n"
-                        "              else exit 1.\n");
+                        "              loading the baseline DLL; exit 0 if all 10 paths (incl.\n"
+                        "              slice_bounds, string_decrypt, struct_by_value) are\n"
+                        "              ir_safe=true, else exit 1.\n");
             return 0;
         }
         if (a.rfind("--", 0) == 0) continue;   // ignore unknown flags
@@ -602,26 +600,17 @@ int main(int argc, char** argv) {
     if (!dll) dll = "bench/baseline_paths.dll";
 
     // ---- --selftest: fast IR-eligibility assertion (no DLL load, no timing) ----
-    // Pins the IR-eligibility contract: the 2 remaining Stage A gap paths
-    // (slice_bounds, string_decrypt) have ir_safe=false so --passes skips them;
-    // the 8 eligible paths (7 scalar/CF + struct_by_value after F-struct) have
-    // ir_safe=true so --passes runs them. Runs WITHOUT LoadLibraryA so it is a
-    // fast focused CTest (sub-second) independent of the g++ -O2 baseline DLL.
+    // Pins the IR-eligibility contract: all 10 benchmark paths (including
+    // slice_bounds, string_decrypt, and struct_by_value) have ir_safe=true so
+    // --passes runs every path through ThinIR + passes + regalloc. Runs WITHOUT
+    // LoadLibraryA so it is a fast focused CTest (sub-second) independent of the
+    // g++ -O2 baseline DLL.
     if (selftest_flag) {
         auto sp = make_paths();
         int fail = 0;
-        // is this name one of the 2 remaining Stage A IR-backend gap paths?
-        auto is_gap = [](const char* n) {
-            return strcmp(n, "slice_bounds") == 0
-                || strcmp(n, "string_decrypt") == 0;
-        };
         for (const auto& p : sp) {
-            if (is_gap(p.name) && p.ir_safe) {
-                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=true but is a Stage A IR-backend gap (expected false)\n", p.name);
-                ++fail;
-            }
-            if (!is_gap(p.name) && !p.ir_safe) {
-                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false but is an IR-eligible path (expected true)\n", p.name);
+            if (!p.ir_safe) {
+                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false (expected true — all 10 paths are IR-eligible)\n", p.name);
                 ++fail;
             }
         }
@@ -630,7 +619,7 @@ int main(int argc, char** argv) {
             ++fail;
         }
         if (fail == 0) {
-            std::printf("SELFTEST PASS: 10 paths; 2 IR-backend gaps (slice_bounds, string_decrypt) ir_safe=false; 8 eligible paths (incl. struct_by_value) ir_safe=true\n");
+            std::printf("SELFTEST PASS: all 10 paths (incl. slice_bounds, string_decrypt, struct_by_value) ir_safe=true\n");
             return 0;
         }
         std::fprintf(stderr, "SELFTEST FAIL: %d assertion(s) failed\n", fail);
@@ -876,7 +865,7 @@ int main(int argc, char** argv) {
             std::fprintf(f, "\n## passes impact (nopass vs passes + Stage 3 regalloc, vs g++-O2)\n\n");
             std::fprintf(f, "Pipeline: constprop,forward,copyprop,instcombine,dce,licm,dse + linear-scan regalloc ");
             std::fprintf(f, "(enable_ir_backend + enable_regalloc — mirrors `ember --passes`). ");
-            std::fprintf(f, "Only ir_safe paths (slices/strings/structs are Stage A IR-backend gaps).\n");
+            std::fprintf(f, "All 10 benchmark paths are ir_safe=true (incl. slice_bounds, string_decrypt, struct_by_value).\n");
             std::fprintf(f, "pass speedup = nopass_med / passes_med (>1 = passes made ember faster). ");
             std::fprintf(f, "passes ratio = passes_med / g++-O2_med.\n\n");
             std::fprintf(f, "| path | safety | nopass med ns | passes med ns | pass speedup | g++-O2 med ns | nopass ratio | passes ratio | verdict (passes) |\n");

@@ -889,14 +889,16 @@ here so the decision and its evidence have a tracked home.
     in `arg_frame_offs` and `FieldAddr` as foreign; `ext_opt.cpp` fixes
     `call_reads_frame_off` when `ret_type` is an opaque handle (`string`, etc.).
   - **Eligibility lifted & verified**: `bench/bench_codegen_paths.cpp` flips
-    `struct_by_value` to `ir_safe = true` (leaving only `slice_bounds` and
-    `string_decrypt` as `ir_safe = false`); `examples/thin_ir_test.cpp` re-enables
-    `[2k]` structs and `runtime_struct_reassign_{single,loop,multi}.ember`;
-    `examples/thin_ir_struct_abi_test.cpp` (`thin_ir_struct_abi` CTest, 81
-    checks) + `ember_passes_fix_fstruct_{by_value,abi_s24,abi_s64}` pin
-    `struct_by_value == 120` (and `N=100 == 600`) plus 0B–64B int/float/mixed/
-    odd/nested structs across no-passes, full `--passes`, and strict v5 `.em`
-    roundtrip, plus fail-closed negative security checks.
+    `struct_by_value`, `slice_bounds`, and `string_decrypt` to `ir_safe = true`
+    (all 10/10 benchmark paths are now IR-eligible under `--passes`);
+    `examples/thin_ir_test.cpp` re-enables `[2j]` slices, `[2k]` structs, `[2l]`
+    strings, `[2m]` defer/globals, and all 11 `runtime_*.ember` corpus fixtures
+    (zero Stage A skips remaining); `examples/thin_ir_struct_abi_test.cpp`
+    (`thin_ir_struct_abi` CTest, 81 checks) + `examples/thin_ir_slice_string_test.cpp`
+    (`thin_ir_slice_string` CTest, 39 checks across no-passes, 7-pass bench
+    pipeline + regalloc, full Stage 3 pipeline + regalloc, `.em` v5 IR roundtrip,
+    and OOB `BoundsCheck` trap preservation) + `ember_passes_fix_{fstruct_*,slice_bounds,string_decrypt}`
+    pin all three workloads across every native ABI.
 
   **Recommended architecture (staged, no flag-day rewrite):**
   - **Stage 1** — DONE (2026-07-10). A peephole + per-basic-block local register
@@ -1630,7 +1632,7 @@ Unchecked items (`- [ ]`) below are tracked by the workspace `Stop` hook
 hardware-gated platform ports (Intel macOS, Windows ARM64, `arm64e` PAC, 32-bit
 x86) remain documented above rather than queued here.
 
-- [ ] **ThinIR `--passes` Parity for `slice_bounds` & `string_decrypt`** (`bench/bench_codegen_paths.cpp`): lift the remaining two `ir_safe = false` benchmark paths to full ThinIR `--passes` support (slice index/bounds lowering & inline-XOR string decryption) with CTests and benchmark verification.
+- [x] **ThinIR `--passes` Parity for `slice_bounds` & `string_decrypt`** (`bench/bench_codegen_paths.cpp`): lift the remaining two `ir_safe = false` benchmark paths to full ThinIR `--passes` support (slice index/bounds lowering & inline-XOR string decryption) with CTests and benchmark verification.
 - [ ] **ARM64 Linear-Scan Register Allocation** (`src/thin_emit_arm64.cpp`, `src/regalloc.cpp`): wire the CFG-aware linear-scan register allocator into the ARM64 backend (currently frame-only on macOS/Linux ARM64) so ARM64 matches x86-64 register allocation under `--passes`.
 - [ ] **Self-Hosted Compiler Full-Language Expansion** (`self_hosted/`): extend `lex.ember`, `parse.ember`, `sema.ember`, and `codegen.ember` to support by-ref lambda captures (`[&x]`), coroutines/`yield`, annotations, cross-module linking, and IR backend support (lifting remaining `-3xx` fail-closed stubs).
 - [ ] **OS I/O Extension Sub-Registrations (Directory Listing & Subprocess Execution)** (`docs/planning/plan_OS_IO_EXTENSIONS.md`): add the remaining `PERM_FFI`-gated sub-registration helpers for directory listing and subprocess execution in `extensions/io/` with strict permission and sandbox CTests.
