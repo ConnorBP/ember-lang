@@ -1620,3 +1620,19 @@ silky perspective scaling, cinematic 90-degree corner turns, and beat-locked mus
 
 
 
+
+---
+
+## Remaining Roadmap Checklist
+
+Unchecked items (`- [ ]`) below are tracked by the workspace `Stop` hook
+(`.agents/hooks/check_todos_on_stop.py`) after `TODO.md` is cleared. Deferred
+hardware-gated platform ports (Intel macOS, Windows ARM64, `arm64e` PAC, 32-bit
+x86) remain documented above rather than queued here.
+
+- [ ] **ThinIR `--passes` Parity for `slice_bounds` & `string_decrypt`** (`bench/bench_codegen_paths.cpp`): lift the remaining two `ir_safe = false` benchmark paths to full ThinIR `--passes` support (slice index/bounds lowering & inline-XOR string decryption) with CTests and benchmark verification.
+- [ ] **ARM64 Linear-Scan Register Allocation** (`src/thin_emit_arm64.cpp`, `src/regalloc.cpp`): wire the CFG-aware linear-scan register allocator into the ARM64 backend (currently frame-only on macOS/Linux ARM64) so ARM64 matches x86-64 register allocation under `--passes`.
+- [ ] **Self-Hosted Compiler Full-Language Expansion** (`self_hosted/`): extend `lex.ember`, `parse.ember`, `sema.ember`, and `codegen.ember` to support by-ref lambda captures (`[&x]`), coroutines/`yield`, annotations, cross-module linking, and IR backend support (lifting remaining `-3xx` fail-closed stubs).
+- [ ] **OS I/O Extension Sub-Registrations (Directory Listing & Subprocess Execution)** (`docs/planning/plan_OS_IO_EXTENSIONS.md`): add the remaining `PERM_FFI`-gated sub-registration helpers for directory listing and subprocess execution in `extensions/io/` with strict permission and sandbox CTests.
+- [ ] **VST3 Ember Audio Plugin Wrapper — Later Phases (MIDI, Sidechain, Presets & Example Plugins)** (`docs/planning/plan_VST3_EMBER_WRAPPER.md`): implement MIDI/instrument support, sidechain routing, f64 processing, latency/tail reporting, preset management, and additional example Ember plugins (delay, filter, synth) with headless DSP and realtime contract tests.
+- [ ] **Remove Deprecated `auto x = expr;` Syntax** (`src/parser.cpp`, `src/sema.cpp`): remove the deprecated `auto` type-inference alias (keeping negative parser coverage) so `let x = expr;` is the sole inference form.

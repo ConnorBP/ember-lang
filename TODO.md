@@ -1,6 +1,6 @@
 # Ember Lang Active Work Queue
 
-Unchecked items (`- [ ]`) are tracked automatically by the workspace `Stop` hook
+Unchecked items (`- [ ]`) in `TODO.md` and `docs/ROADMAP.md` are tracked automatically by the workspace `Stop` hook
 ([.agents/hooks.json](.agents/hooks.json)) and the daily 5:00 AM scheduled run.
 Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 `Stop`-hook continuation while keeping open TODOs, create `.agents/PAUSE_TODOS`.
