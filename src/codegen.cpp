@@ -6811,19 +6811,11 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                 thf.ra = RegAllocResult{};
                 stage(CompileStage::StaleRegallocClear, /*reached=*/true, /*ok=*/true,
                       "cleared (ra.enabled=false before allocation)");
-                if (ctx.enable_regalloc
-#if defined(__aarch64__) || defined(_M_ARM64)
-                    && false  // ARM64 emit is frame-only for now (plan_MACOS_ARM64.md
-                              // Phase 4): the x86-pool regalloc assigns x86 callee-
-                              // saved IDs emit_arm64 does not consume. Skip it.
-#endif
-                    ) {
+                if (ctx.enable_regalloc) {
                     // Red 5 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md §6.4):
-                    // when the keyed CodeGenCtx descriptor is present with
-                    // runtime_key == R15, exclude r15 from the regalloc pool (the
-                    // transient route word lives there). Legacy mode (no keyed
-                    // descriptor) retains the existing six-register behavior and
-                    // byte/value compatibility.
+                    // on X64, when runtime_key == R15, exclude r15 from the
+                    // regalloc pool (the transient route word lives there).
+                    // On ARM64, run_regalloc selects the AAPCS64 x20..x28 pool.
                     bool exclude_r15 = (ctx.keyed_dispatch != nullptr &&
                                         ctx.keyed_dispatch->runtime_key == RuntimeKeyLocation::R15);
                     run_regalloc(thf, 0, exclude_r15);

@@ -203,7 +203,7 @@ static std::unique_ptr<Mod> compile_mod(const std::string& src,
                 thf = std::move(rt);
             }
             m->irs.push_back(thf);
-            if (opts.enable_regalloc && !kIsArm64) run_regalloc(thf);
+            if (opts.enable_regalloc) run_regalloc(thf);
             CompiledFn cf = kIsArm64 ? emit_arm64(thf, ctx) : emit_x64(thf, ctx);
             if (cf.bytes.empty() || !finalize(cf)) return nullptr;
             m->table->set(fn.slot, cf.entry);
