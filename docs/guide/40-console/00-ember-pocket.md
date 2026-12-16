@@ -320,6 +320,35 @@ A button number outside 0..7 is simply false.
 | `music_queue(tune: u8[]) -> i64` | parse a tune text and seamlessly swap to it on the next bar boundary (`1` queued, `0` rejected) |
 | `music_cue(tune: u8[], quantized: i64) -> i64` | play a one-shot stinger tune once (immediately or on next bar) and cleanly resume the underlying tune afterward |
 
+### Scoreboard
+
+Global online high scores for market-synced carts (see [Cart Market & Signing Guide](12-cart-market.md)). Offline or while editing locally, `lb_available()` returns `0` and all calls safely no-op.
+
+| Signature | What it does |
+|---|---|
+| `lb_available() -> i64` | `1` when running an unmodified market-synced cart online, else `0` |
+| `lb_status() -> i64` | request status: `0` idle, `1` loading, `2` ready, `3` error |
+| `lb_board(name: u8[]) -> i64` | select active board (`1..16` chars `[a-z0-9_-]`, default `"main"`) |
+| `lb_fetch(board: u8[]) -> i64` | fetch top 20 entries for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
+| `lb_submit(tag: u8[], score: i64) -> i64` | submit `score` with `3..8` char tag (`[A-Z0-9_-]`); `1` queued, `0` rejected |
+| `lb_count() -> i64` | number of loaded entries (`0..20`) |
+| `lb_rank(idx: i64) -> i64` | 1-based rank of entry `idx` (`0` out of range) |
+| `lb_score(idx: i64) -> i64` | score of entry `idx` (`0` out of range) |
+| `lb_draw_name(idx: i64, x: i64, y: i64) -> i64` | draw entry `idx`'s player tag at `(x, y)` |
+| `lb_name_char(idx: i64, pos: i64) -> i64` | ASCII code of character `pos` in entry `idx`'s tag (`0` out of range) |
+| `lb_my_rank() -> i64` | 1-based rank from your last `lb_submit()` (`0` if none) |
+
+```ember
+if (lb_available() != 0 && lb_status() == 2) {
+    let mut i: i64 = 0;
+    while (i < lb_count() && i < 5) {
+        let top: i64 = lb_score(i);
+        lb_draw_name(i, 12, 24 + i * 10);
+        i += 1;
+    }
+}
+```
+
 ### Other
 
 | Signature | What it does |

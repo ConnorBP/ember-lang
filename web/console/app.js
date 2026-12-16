@@ -3145,7 +3145,7 @@
         authBar: $('authBar'),
         publishBtn: $('btnPublish'),
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
-        getProject: function () { return screenProject(); },
+        getProject: function () { return currentProject(); },
         getScreenCanvas: function () { return $('screen'); },
         getCartMeta: function () {
           const c = cartById(cartId);
@@ -3241,9 +3241,13 @@
         onInstallBootloader: function () {
           if (cartId === 'launcher') coldLoadCart('launcher');
         },
+        onCatalogReady: function () {
+          syncLeaderboardCart(cartById(cartId), false);
+        },
         onLog: addLog,
       });
       cartMarket.restoreInstalled();
+      if (!EMBED && cartMarket.enabled()) cartMarket.refresh();
     }
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.

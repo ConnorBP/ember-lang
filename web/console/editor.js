@@ -63,7 +63,20 @@
     ['music_vary', 'music_vary(lane: i64, every: i64, for_bars: i64, mode_seed: i64)', 'override vary for lane 0..3 (every 0 off, -1 reset; mode 0..4 or ((seed+1)<<3)|mode)'],
     ['music_section', 'music_section(name: u8[], quantized: i64) -> i64', 'switch section ("main", named, or "" order); 1 quantized bar swap'],
     ['music_queue', 'music_queue(tune: u8[]) -> i64', 'queue a tune text to start cleanly on next bar boundary'],
-    ['music_cue', 'music_cue(tune: u8[], quantized: i64) -> i64', 'play a one-shot stinger tune and resume main tune cleanly']
+    ['music_cue', 'music_cue(tune: u8[], quantized: i64) -> i64', 'play a one-shot stinger tune and resume main tune cleanly'],
+    ['runtime_version', 'runtime_version() -> i64', 'console runtime version code (MAJOR*10000 + MINOR*100 + PATCH)'],
+    ['runtime_draw_version', 'runtime_draw_version(x: i64, y: i64) -> i64', 'draw the current runtime version string (e.g. v1.2.0) at (x, y)'],
+    ['lb_available', 'lb_available() -> i64', '1 when running a market-synced cart online with leaderboards enabled, else 0'],
+    ['lb_status', 'lb_status() -> i64', 'leaderboard request state: 0 idle, 1 loading, 2 ready, 3 error'],
+    ['lb_board', 'lb_board(name: u8[]) -> i64', 'select active leaderboard board name (1..16 [a-z0-9_-], default "main")'],
+    ['lb_fetch', 'lb_fetch(board: u8[]) -> i64', 'fetch top scores for board ("" keeps current board); 1 queued, 0 busy/offline'],
+    ['lb_submit', 'lb_submit(tag: u8[], score: i64) -> i64', 'submit score with 3..8 char player tag [A-Z0-9_-]; 1 queued, 0 rejected'],
+    ['lb_count', 'lb_count() -> i64', 'number of leaderboard entries loaded (0..20)'],
+    ['lb_rank', 'lb_rank(idx: i64) -> i64', '1-based rank of entry idx (0 if out of range)'],
+    ['lb_score', 'lb_score(idx: i64) -> i64', 'integer score of entry idx (0 if out of range)'],
+    ['lb_draw_name', 'lb_draw_name(idx: i64, x: i64, y: i64) -> i64', 'draw the player tag for entry idx at (x, y); returns new cursor x'],
+    ['lb_name_char', 'lb_name_char(idx: i64, pos: i64) -> i64', 'ASCII code of character pos in entry idx player tag (0 out of range)'],
+    ['lb_my_rank', 'lb_my_rank() -> i64', '1-based rank returned by your last lb_submit() (0 if none)']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

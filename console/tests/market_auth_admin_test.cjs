@@ -673,6 +673,11 @@ async function main() {
     slug: 'cool_game', title: 'Cool', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: 'Hi', changelog: 'Init',
   }, 100) === null, 'AuthPublishUi accepts valid publish form');
 
+  // Regression check: app.js must pass currentProject() (with entry path) to AuthPublishUi.create
+  const appJsText = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
+  check(/EP\.AuthPublishUi\.create\(\{[\s\S]{0,400}getProject:\s*function\s*\(\)\s*\{\s*return currentProject\(\);\s*\}/.test(appJsText),
+    'app.js passes currentProject() (with entry) to AuthPublishUi.create');
+
   // Verify pure 7-bit ASCII and zero innerHTML/forbidden APIs in new web files
   const newWebFiles = [
     path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'),

@@ -7,8 +7,8 @@
   'use strict';
   var EP = (window.EP = window.EP || {});
 
-  var GROUP_ORDER = ['Screen', 'Sprites', 'Depth', 'Text', 'Input', 'Sound', 'Other'];
-  var GROUP_COLOUR = { Screen: 15, Sprites: 12, Depth: 4, Text: 7, Input: 10, Sound: 11, Other: 6, Math: 5 };
+  var GROUP_ORDER = ['Screen', 'Sprites', 'Depth', 'Text', 'Input', 'Sound', 'Scoreboard', 'Other'];
+  var GROUP_COLOUR = { Screen: 15, Sprites: 12, Depth: 4, Text: 7, Input: 10, Sound: 11, Scoreboard: 13, Other: 6, Math: 5 };
   var MAX_EXAMPLE_LINES = 14;
 
   // ---- model ---------------------------------------------------------------------------------------------

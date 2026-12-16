@@ -655,7 +655,8 @@
       if (state.authenticated && !state.myCarts.length) {
         await fetchMyCarts();
       }
-      var bundled = EP.CartBundle.bundle({ files: proj.files, entry: proj.entry });
+      var entryPath = proj.entry || (EP.CartFiles && EP.CartFiles.ENTRY) || (proj.files && Object.keys(proj.files)[0]) || 'cart.ember';
+      var bundled = EP.CartBundle.bundle({ files: proj.files, entry: entryPath });
       var srcText = bundled.text || '';
       var srcBytes = enc ? enc.encode(srcText) : new Uint8Array(0);
       var srcSha = await sha256Hex(srcBytes);
@@ -666,7 +667,9 @@
 
       openModal('Publish Cart to Market', function (body, close) {
         if (!bundled.ok) {
-          body.appendChild(h('p', 'ep-pub-err', 'Bundling failed due to import errors. Fix imports before publishing.'));
+          var firstErr = bundled.rows && bundled.rows.find(function (r) { return r && r.kind === 'import'; });
+          var detail = firstErr ? (' (' + firstErr.path + ':' + firstErr.line + ': ' + firstErr.msg + ')') : '';
+          body.appendChild(h('p', 'ep-pub-err', 'Bundling failed due to import errors' + detail + '. Fix imports before publishing.'));
           return;
         }
         if (errCount > 0) {
