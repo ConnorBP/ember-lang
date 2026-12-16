@@ -318,8 +318,102 @@ body {
 .adm-badge-featured { background: rgba(255, 181, 61, .16); border-color: rgba(255, 181, 61, .5); color: var(--gold); }
 .adm-badge-active { background: rgba(34, 197, 94, .15); border-color: rgba(34, 197, 94, .45); color: #86efac; }
 .adm-badge-delisted { background: rgba(239, 68, 68, .15); border-color: rgba(239, 68, 68, .45); color: #fca5a5; }
+.adm-badge-rejected { background: rgba(239, 68, 68, .18); border-color: rgba(239, 68, 68, .55); color: #fca5a5; }
 .adm-badge-pending { background: rgba(245, 158, 11, .15); border-color: rgba(245, 158, 11, .45); color: #fcd34d; }
 .adm-badge-admin { background: rgba(212, 64, 28, .22); border-color: var(--ember); color: #fed7aa; }
+.adm-badge-trusted { background: rgba(56, 189, 248, .18); border-color: rgba(56, 189, 248, .5); color: #7dd3fc; }
+
+.adm-tab-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: #141a24;
+  font: 800 11px/1.5 var(--mono);
+}
+
+.adm-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.adm-review-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.adm-review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.adm-review-ai {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+.adm-review-ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.adm-review-reasons {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.adm-review-details {
+  margin: 10px 0;
+}
+
+.adm-review-details summary {
+  cursor: pointer;
+  color: var(--info);
+  font: 600 12px var(--sans);
+}
+
+.adm-review-code {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: 400 12px/1.45 var(--mono);
+  white-space: pre;
+}
+
+.adm-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  margin-bottom: 14px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13px var(--sans);
+  resize: vertical;
+}
 
 .adm-row-acts {
   display: flex;

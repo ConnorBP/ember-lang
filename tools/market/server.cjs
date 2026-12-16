@@ -13,6 +13,7 @@ const M = require('./crypto.cjs');
 const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
 const { createAuthAdmin, constantTimeEqual } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
+const aiReviewer = require('./ai_reviewer.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
 const DEFAULT_SMALL_BODY_BYTES = 65536; // 64 KiB for JSON admin/telemetry requests
@@ -90,9 +91,72 @@ function createMarketServer(opts) {
   const rateMax = options.rateLimitMax === undefined ? DEFAULT_RATE_MAX : options.rateLimitMax;
   const rateWindowMs = options.rateLimitWindowMs || DEFAULT_RATE_WINDOW_MS;
   const socketTimeoutMs = options.socketTimeoutMs || DEFAULT_SOCKET_TIMEOUT_MS;
+  const envCfg = options.env || process.env;
   const requireAuth = options.requireAuth !== undefined
     ? !!options.requireAuth
-    : (String((options.env || process.env).EMBER_REQUIRE_AUTH || '') === '1');
+    : (String(envCfg.EMBER_REQUIRE_AUTH || '') === '1');
+  const openaiApiKey = options.openaiApiKey !== undefined
+    ? String(options.openaiApiKey || '')
+    : String(envCfg.EMBER_OPENAI_API_KEY || '');
+  const openaiBaseUrl = options.openaiBaseUrl !== undefined
+    ? String(options.openaiBaseUrl || aiReviewer.DEFAULT_BASE_URL)
+    : String(envCfg.EMBER_OPENAI_BASE_URL || aiReviewer.DEFAULT_BASE_URL);
+  const openaiModel = options.openaiModel !== undefined
+    ? String(options.openaiModel || aiReviewer.DEFAULT_MODEL)
+    : String(envCfg.EMBER_OPENAI_MODEL || aiReviewer.DEFAULT_MODEL);
+  const aiReviewMode = aiReviewer.normalizeMode(
+    options.aiReviewMode !== undefined ? options.aiReviewMode : envCfg.EMBER_AI_REVIEW_MODE,
+    !!openaiApiKey
+  );
+  const aiUseModeration = options.aiUseModeration !== undefined
+    ? !!options.aiUseModeration
+    : (envCfg.EMBER_OPENAI_USE_MODERATION !== undefined
+      ? String(envCfg.EMBER_OPENAI_USE_MODERATION) === '1'
+      : undefined);
+  const approvalQueueEnabled = options.approvalQueue !== undefined
+    ? !!options.approvalQueue
+    : (envCfg.EMBER_APPROVAL_QUEUE !== undefined
+      ? String(envCfg.EMBER_APPROVAL_QUEUE) === '1'
+      : !!openaiApiKey);
+  const aiFetchFn = options.aiFetchFn || options.fetchFn;
+  const aiVerdictCache = new Map();
+  const aiDailyQuota = new Map(); // user_id:YYYY-MM-DD -> count
+
+  function checkAiDailyQuota(uid) {
+    if (!uid) return true;
+    const day = new Date().toISOString().slice(0, 10);
+    const k = uid + ':' + day;
+    const cnt = aiDailyQuota.get(k) || 0;
+    if (cnt >= 20) return false;
+    aiDailyQuota.set(k, cnt + 1);
+    return true;
+  }
+
+  async function runCartAiReview(entry, sourceText, skipCache) {
+    const pre = aiReviewer.sanitizeEmberSource(sourceText);
+    const cacheKey = aiReviewer.normalizeMode(aiReviewMode, !!openaiApiKey) + ':' + openaiModel + ':' +
+      M.sha256Hex(JSON.stringify([entry.slug, entry.title, entry.author, entry.summary || '', entry.changelog || '', entry.sha256]));
+    if (!skipCache && aiVerdictCache.has(cacheKey)) {
+      return aiVerdictCache.get(cacheKey);
+    }
+    const report = await aiReviewer.reviewSubmission(entry, sourceText, {
+      apiKey: openaiApiKey,
+      baseUrl: openaiBaseUrl,
+      model: openaiModel,
+      mode: aiReviewMode,
+      useModeration: aiUseModeration,
+      fetchFn: aiFetchFn,
+    });
+    if (!report.natives) report.natives = pre.natives;
+    if (!report.llm || !report.llm.error) {
+      aiVerdictCache.set(cacheKey, report);
+      if (aiVerdictCache.size > 256) {
+        const firstKey = aiVerdictCache.keys().next().value;
+        aiVerdictCache.delete(firstKey);
+      }
+    }
+    return report;
+  }
 
   const aa = createAuthAdmin({
     env: options.env || process.env,
@@ -205,6 +269,9 @@ function createMarketServer(opts) {
       owner_id: ownerId,
       owner_handle: ownerHandle,
       signed: !!(entry.pubkey && entry.signature),
+      review_status: ovr.review_status || (status === 'active' ? 'approved' : status),
+      review_note: ovr.review_note || '',
+      ai_review: ovr.ai_review || null,
       updated_at: ovr.updated_at || authMeta.updated_at || '',
     });
   }
@@ -433,11 +500,74 @@ function createMarketServer(opts) {
 
     aa.unmarkCartDeleted(entry.slug);
     const prevOvr = aa.getCartOverride(entry.slug);
+    const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
+      (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
+
+    let nextStatus = prevOvr.status === 'delisted' ? 'delisted' : 'active';
+    let reviewStatus = bypassQueue ? 'trusted_bypass' : 'approved';
+    let reviewNote = '';
+    let aiReport = null;
+
+    if (approvalQueueEnabled && !bypassQueue) {
+      if (openaiApiKey && aiReviewMode !== 'off') {
+        const withinQuota = checkAiDailyQuota(auth.authenticated ? auth.user.id : ip);
+        if (!withinQuota) {
+          nextStatus = 'pending';
+          reviewStatus = 'needs_human_review';
+          aiReport = {
+            reviewed_at: nowIso,
+            mode: aiReviewMode,
+            model: openaiModel,
+            decision: 'pending',
+            review_status: 'needs_human_review',
+            auto_approved: false,
+            reasons: ['daily AI review quota reached; queued for human review'],
+            pre_gate: { passed: true, hard_flags: [], advisory_flags: [], notes: [] },
+            moderation: null,
+            llm: null,
+          };
+        } else {
+          aiReport = await runCartAiReview(entry, payload.source, false);
+          nextStatus = aiReport.decision === 'active' ? 'active' : 'pending';
+          reviewStatus = aiReport.review_status || (nextStatus === 'active' ? 'auto_approved' : 'needs_human_review');
+        }
+        aa.appendAudit(
+          auth.authenticated ? auth.user : null,
+          nextStatus === 'active' ? 'ai.review.approve' : 'ai.review.hold',
+          entry.slug,
+          (aiReport.reasons || []).join('; ').slice(0, 140)
+        );
+      } else {
+        nextStatus = 'pending';
+        reviewStatus = 'pending_human';
+        const san = aiReviewer.sanitizeEmberSource(payload.source);
+        const pre = aiReviewer.runDeterministicPreGate(entry, san);
+        aiReport = {
+          reviewed_at: nowIso,
+          mode: 'off',
+          model: 'none',
+          decision: 'pending',
+          review_status: 'pending_human',
+          auto_approved: false,
+          reasons: pre.passed ? ['awaiting human moderator review'] : ['pre-gate flags: ' + pre.hard_flags.join(', ')],
+          pre_gate: pre,
+          moderation: null,
+          llm: null,
+          natives: san.natives,
+          stats: san.stats,
+        };
+        aa.appendAudit(auth.authenticated ? auth.user : null, 'cart.pending_review', entry.slug, 'queued for approval');
+      }
+    }
+
     aa.setCartOverride(entry.slug, {
-      status: prevOvr.status || 'active',
+      status: nextStatus,
       featured: !!prevOvr.featured,
       owner_id: newAuthMeta.owner_id || prevOvr.owner_id || '',
       owner_handle: newAuthMeta.owner_handle || prevOvr.owner_handle || '',
+      review_status: reviewStatus,
+      review_note: reviewNote,
+      ai_review: aiReport,
     });
 
     aa.recordPublish(auth.authenticated ? auth.user : null, entry.slug, entry.version);
@@ -469,6 +599,8 @@ function createMarketServer(opts) {
           active_carts: allCarts.filter((c) => c.status === 'active').length,
           delisted_carts: allCarts.filter((c) => c.status === 'delisted').length,
           pending_carts: allCarts.filter((c) => c.status === 'pending').length,
+          rejected_carts: allCarts.filter((c) => c.status === 'rejected').length,
+          auto_approved_carts: allCarts.filter((c) => c.review_status === 'auto_approved').length,
           official_carts: allCarts.filter((c) => c.official).length,
           community_carts: allCarts.filter((c) => !c.official).length,
           featured_carts: allCarts.filter((c) => c.featured).length,
@@ -478,11 +610,18 @@ function createMarketServer(opts) {
           active_users: activeSessUserIds.size,
           banned_users: users.filter((u) => u.banned).length,
           admin_users: users.filter((u) => u.role === 'admin').length,
+          trusted_users: users.filter((u) => u.role === 'trusted').length,
           rate_limit_rejections: aa.state.stats.rate_limit_rejections || 0,
           runtime_versions: Object.assign({}, aa.state.stats.runtime_versions || {}),
           top_carts: topCarts,
           recent_audit: (aa.state.stats.audit_log || []).slice(0, 50),
           providers: aa.getConfiguredProviders(),
+          review_policy: {
+            approval_queue: approvalQueueEnabled,
+            ai_enabled: !!openaiApiKey && aiReviewMode !== 'off',
+            ai_mode: aiReviewMode,
+            ai_model: openaiApiKey ? openaiModel : 'none',
+          },
           storage: {
             mode: 'node-fs',
             kv_bound: true,
@@ -496,6 +635,73 @@ function createMarketServer(opts) {
       if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       const allCarts = loadCatalogAll().map((x) => x.entry);
       return sendJson(req, res, 200, { ok: true, carts: allCarts });
+    }
+
+    if (pathname === '/api/v1/admin/review-queue') {
+      if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const items = loadCatalogAll()
+        .map((x) => x.entry)
+        .filter((c) => c.status === 'pending' || c.status === 'rejected')
+        .map((c) => {
+          let srcPreview = '';
+          const slugDir = safeSlugDir(c.slug);
+          if (slugDir && fs.existsSync(path.join(slugDir, 'cart.ember'))) {
+            try { srcPreview = fs.readFileSync(path.join(slugDir, 'cart.ember'), 'utf8').slice(0, 12000); } catch (e) { /* ignore */ }
+          }
+          return Object.assign({}, c, { source_preview: srcPreview });
+        });
+      return sendJson(req, res, 200, {
+        ok: true,
+        queue: items,
+        policy: {
+          approval_queue: approvalQueueEnabled,
+          ai_enabled: !!openaiApiKey && aiReviewMode !== 'off',
+          ai_mode: aiReviewMode,
+          ai_model: openaiApiKey ? openaiModel : 'none',
+        },
+      });
+    }
+
+    if (pathname.startsWith('/api/v1/admin/carts/') && pathname.endsWith('/review')) {
+      if (req.method !== 'POST') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const slug = pathname.slice('/api/v1/admin/carts/'.length, -'/review'.length);
+      if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+      const hit = loadCatalogAll().find((x) => x.entry.slug === slug);
+      if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+      let body;
+      try { body = await readJsonSmall(req); } catch (e) {
+        return sendJson(req, res, e.status || 400, { ok: false, error: 'invalid JSON body' });
+      }
+      const action = body && body.action;
+      if (action === 'approve') {
+        const note = typeof body.note === 'string' ? body.note.replace(/[^\x20-\x7e]/g, '').slice(0, 200) : '';
+        aa.setCartOverride(slug, { status: 'active', review_status: 'approved', review_note: note });
+        aa.appendAudit(auth.user, 'admin.review.approve', slug, note || 'approved by admin');
+        return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry) });
+      }
+      if (action === 'reject') {
+        const note = typeof body.note === 'string' ? body.note.replace(/[^\x20-\x7e]/g, '').slice(0, 200) : 'Rejected by moderator';
+        aa.setCartOverride(slug, { status: 'rejected', review_status: 'rejected', review_note: note });
+        aa.appendAudit(auth.user, 'admin.review.reject', slug, note);
+        return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry) });
+      }
+      if (action === 'rerun_ai') {
+        const slugDir = safeSlugDir(slug);
+        if (!slugDir || !fs.existsSync(path.join(slugDir, 'cart.ember'))) {
+          return sendJson(req, res, 404, { ok: false, error: 'cart source not found' });
+        }
+        const srcText = fs.readFileSync(path.join(slugDir, 'cart.ember'), 'utf8');
+        const report = await runCartAiReview(hit.entry, srcText, true);
+        const nextStatus = report.decision === 'active' ? 'active' : 'pending';
+        aa.setCartOverride(slug, {
+          status: nextStatus,
+          review_status: report.review_status,
+          ai_review: report,
+        });
+        aa.appendAudit(auth.user, 'admin.review.rerun_ai', slug, 'decision=' + nextStatus);
+        return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry), ai_review: report });
+      }
+      return sendJson(req, res, 400, { ok: false, error: 'action must be approve, reject, or rerun_ai' });
     }
 
     if (pathname.startsWith('/api/v1/admin/carts/')) {
@@ -531,7 +737,7 @@ function createMarketServer(opts) {
         const patch = {};
         const changes = [];
         if (body.status !== undefined) {
-          if (!['active', 'delisted', 'pending'].includes(body.status)) {
+          if (!['active', 'delisted', 'pending', 'rejected'].includes(body.status)) {
             return sendJson(req, res, 400, { ok: false, error: 'invalid status' });
           }
           patch.status = body.status;
@@ -594,8 +800,8 @@ function createMarketServer(opts) {
 
       const changes = [];
       if (body.role !== undefined) {
-        if (body.role !== 'admin' && body.role !== 'author') {
-          return sendJson(req, res, 400, { ok: false, error: 'role must be admin or author' });
+        if (body.role !== 'admin' && body.role !== 'author' && body.role !== 'trusted') {
+          return sendJson(req, res, 400, { ok: false, error: 'role must be admin, trusted, or author' });
         }
         if (target.id === auth.user.id && body.role !== 'admin') {
           return sendJson(req, res, 400, { ok: false, error: 'cannot demote yourself' });

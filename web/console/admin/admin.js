@@ -25,8 +25,11 @@
     providers: [],
     stats: null,
     carts: [],
+    queue: [],
+    reviewPolicy: null,
     users: [],
     activeTab: 'overview',
+    reviewFilter: 'pending',
     cartSearch: '',
     cartStatusFilter: 'all',
     cartTierFilter: 'all',
@@ -110,6 +113,45 @@
     });
   }
 
+  function askRejectReason(slug) {
+    return new Promise(function (resolve) {
+      var host = $('modalHost');
+      host.textContent = '';
+      var shade = h('div', 'adm-modal');
+      var card = h('div', 'adm-modal-card');
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+      card.setAttribute('aria-label', 'Reject ' + slug);
+      card.appendChild(h('h3', '', 'Reject "' + slug + '"'));
+      card.appendChild(h('p', '', 'Enter a short review note shown to the author in My Carts (ASCII, up to 240 chars):'));
+      var ta = h('textarea', 'adm-textarea');
+      ta.maxLength = 240;
+      ta.placeholder = 'Reason for rejection (e.g. strobe hazard, spam, broken cart)...';
+      card.appendChild(ta);
+      var acts = h('div', 'adm-modal-acts');
+      function finish(val) {
+        host.textContent = '';
+        document.removeEventListener('keydown', onKey, true);
+        resolve(val);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+      }
+      var cancelBtn = btn('Cancel', '', function () { finish(null); });
+      var rejBtn = btn('Reject Cart', 'adm-btn-danger', function () {
+        finish(ta.value.trim() || 'Rejected by moderator.');
+      });
+      acts.appendChild(cancelBtn);
+      acts.appendChild(rejBtn);
+      card.appendChild(acts);
+      shade.appendChild(card);
+      shade.addEventListener('pointerdown', function (ev) { if (ev.target === shade) finish(null); });
+      host.appendChild(shade);
+      document.addEventListener('keydown', onKey, true);
+      ta.focus();
+    });
+  }
+
   async function apiRequest(method, path, body) {
     var headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -180,9 +222,10 @@
       kpis.appendChild(k);
     }
     addKpi('Total Carts', st.total_carts, st.active_carts + ' active / ' + st.delisted_carts + ' delisted');
+    addKpi('Review Queue', st.pending_carts || 0, (st.rejected_carts || 0) + ' rejected / ' + (st.auto_approved_carts || 0) + ' AI-approved');
     addKpi('Official vs Community', st.official_carts + ' / ' + st.community_carts, st.featured_carts + ' featured');
     addKpi('Total Installs', st.total_installs, 'Downloads & telemetry');
-    addKpi('Registered Users', st.total_users, st.admin_users + ' admin / ' + st.banned_users + ' banned');
+    addKpi('Registered Users', st.total_users, st.admin_users + ' admin / ' + (st.trusted_users || 0) + ' trusted / ' + st.banned_users + ' banned');
     addKpi('Total Publishes', st.total_publishes, 'New releases & updates');
     addKpi('Rate-Limit Blocks', st.rate_limit_rejections, '429 rejections');
     pane.appendChild(kpis);
@@ -287,6 +330,173 @@
     return wrap;
   }
 
+  function renderReviewQueue() {
+    var pane = $('pane-review');
+    if (!pane) return;
+    pane.textContent = '';
+
+    var pendingCount = state.queue.filter(function (c) { return c.status === 'pending'; }).length;
+    var cntBadge = $('reviewTabCount');
+    if (cntBadge) {
+      cntBadge.textContent = String(pendingCount);
+      cntBadge.hidden = pendingCount === 0;
+    }
+
+    var topCard = h('div', 'adm-card');
+    topCard.style.marginBottom = '14px';
+    topCard.appendChild(h('h3', '', 'Approval Queue & AI Review Triage'));
+
+    var pol = state.reviewPolicy || (state.stats && state.stats.review_policy) || {
+      approval_queue: true, ai_enabled: false, ai_mode: 'balanced', ai_model: 'none',
+    };
+    var polRow = h('div', 'adm-badges');
+    polRow.style.marginBottom = '10px';
+    polRow.appendChild(badge('Queue: ' + (pol.approval_queue ? 'ON' : 'OFF'), pol.approval_queue ? 'active' : 'pending'));
+    polRow.appendChild(badge('AI Mode: ' + (pol.ai_mode || 'balanced'), pol.ai_enabled ? 'signed' : ''));
+    polRow.appendChild(badge('Model: ' + (pol.ai_enabled ? (pol.ai_model || 'configured') : 'disabled'), ''));
+    topCard.appendChild(polRow);
+
+    var filters = h('div', 'adm-filters');
+    var filtSel = h('select', 'adm-select');
+    [['pending', 'Pending Review (' + pendingCount + ')'], ['rejected', 'Rejected'], ['all', 'All Queue Items (' + state.queue.length + ')']].forEach(function (p) {
+      var o = h('option', '', p[1]); o.value = p[0]; filtSel.appendChild(o);
+    });
+    filtSel.value = state.reviewFilter;
+    filtSel.addEventListener('change', function () {
+      state.reviewFilter = filtSel.value;
+      renderReviewQueue();
+    });
+    filters.appendChild(filtSel);
+    topCard.appendChild(filters);
+    pane.appendChild(topCard);
+
+    var list = state.queue.filter(function (c) {
+      if (state.reviewFilter === 'all') return true;
+      return c.status === state.reviewFilter;
+    });
+
+    if (!list.length) {
+      var emptyCard = h('div', 'adm-card');
+      emptyCard.appendChild(h('p', 'adm-muted', state.reviewFilter === 'pending'
+        ? 'No carts waiting for review. Queue is clear!'
+        : 'No carts matching this review filter.'));
+      pane.appendChild(emptyCard);
+      return;
+    }
+
+    var wrap = h('div', 'adm-review-list');
+    list.forEach(function (c) {
+      var card = h('div', 'adm-review-card');
+
+      var head = h('div', 'adm-review-head');
+      var titleBox = h('div');
+      titleBox.appendChild(h('strong', '', c.title + ' '));
+      titleBox.appendChild(h('span', 'adm-muted mono', '(' + c.slug + ' v' + c.version + ' #' + c.version_code + ')'));
+      titleBox.appendChild(h('div', 'adm-muted', 'By ' + c.author + (c.owner_handle ? ' (@' + c.owner_handle + ')' : '') + ' | Tag: ' + (c.tag || 'GAME')));
+      head.appendChild(titleBox);
+
+      var badges = h('div', 'adm-badges');
+      badges.appendChild(badge(c.status || 'pending', c.status || 'pending'));
+      if (c.review_status) badges.appendChild(badge(c.review_status, c.review_status === 'auto_approved' ? 'active' : 'pending'));
+      head.appendChild(badges);
+      card.appendChild(head);
+
+      if (c.summary) card.appendChild(h('p', '', c.summary));
+      if (c.changelog) card.appendChild(h('p', 'adm-muted', 'Changelog: ' + c.changelog));
+      if (c.review_note) {
+        var noteEl = h('p', '');
+        noteEl.appendChild(h('strong', '', 'Moderator Note: '));
+        noteEl.appendChild(document.createTextNode(c.review_note));
+        card.appendChild(noteEl);
+      }
+
+      var ai = c.ai_review;
+      var aiBox = h('div', 'adm-review-ai');
+      if (!ai) {
+        aiBox.appendChild(h('span', 'adm-muted', 'No AI review report attached yet.'));
+      } else {
+        var aiRow = h('div', 'adm-review-ai-row');
+        aiRow.appendChild(h('strong', '', 'AI Triage Report'));
+        aiRow.appendChild(badge('mode: ' + (ai.mode || 'balanced'), ''));
+        if (ai.llm && !ai.llm.error) {
+          var rk = ai.llm.code_risk || 'unknown';
+          aiRow.appendChild(badge('risk: ' + rk, rk === 'low' ? 'active' : (rk === 'medium' ? 'pending' : 'rejected')));
+          aiRow.appendChild(badge('conf: ' + String(ai.llm.confidence), ai.llm.confidence >= 0.8 ? 'active' : 'pending'));
+          (ai.llm.ux_hazards || []).forEach(function (hz) { aiRow.appendChild(badge('ux:' + hz, 'rejected')); });
+          (ai.llm.content_flags || []).forEach(function (cf) { aiRow.appendChild(badge('content:' + cf, 'rejected')); });
+        } else if (ai.llm && ai.llm.error) {
+          aiRow.appendChild(badge('AI error: ' + ai.llm.error, 'rejected'));
+        }
+        if (ai.pre_gate) {
+          (ai.pre_gate.hard_flags || []).forEach(function (fl) { aiRow.appendChild(badge('pre-gate:' + fl, 'rejected')); });
+          (ai.pre_gate.advisory_flags || []).forEach(function (fl) { aiRow.appendChild(badge('advisory:' + fl, 'pending')); });
+        }
+        if (ai.moderation && ai.moderation.flagged) {
+          aiRow.appendChild(badge('moderation: ' + (ai.moderation.categories || []).join(','), 'rejected'));
+        } else if (ai.moderation && ai.moderation.error) {
+          aiRow.appendChild(badge('mod error', 'pending'));
+        }
+        aiBox.appendChild(aiRow);
+
+        if (ai.llm && ai.llm.summary) {
+          aiBox.appendChild(h('div', '', ai.llm.summary));
+        }
+        if (Array.isArray(ai.reasons) && ai.reasons.length) {
+          var ul = h('ul', 'adm-review-reasons');
+          ai.reasons.forEach(function (rs) { ul.appendChild(h('li', '', rs)); });
+          aiBox.appendChild(ul);
+        }
+        if (Array.isArray(ai.natives) && ai.natives.length) {
+          aiBox.appendChild(h('div', 'adm-muted mono', 'Natives: ' + ai.natives.join(', ')));
+        }
+        if (ai.stats) {
+          aiBox.appendChild(h('div', 'adm-muted mono',
+            'Sanitizer: ' + (ai.stats.comment_count || 0) + ' comments stripped, '
+            + (ai.stats.string_count || 0) + ' strings isolated, '
+            + (ai.stats.renamed_ident_count || 0) + ' long/suspicious IDs renamed'));
+        }
+      }
+      card.appendChild(aiBox);
+
+      if (c.source_preview) {
+        var det = h('details', 'adm-review-details');
+        det.appendChild(h('summary', '', 'Inspect Cart Source (' + c.source_preview.length + ' chars preview)'));
+        det.appendChild(h('pre', 'adm-review-code', c.source_preview));
+        card.appendChild(det);
+      }
+
+      var acts = h('div', 'adm-row-acts');
+      acts.appendChild(btn('Approve', 'adm-btn-primary adm-btn-sm', async function () {
+        var r = await apiRequest('POST', '/admin/carts/' + encodeURIComponent(c.slug) + '/review', { action: 'approve' });
+        if (!r.ok) { showToast((r.data && r.data.error) || 'Approve failed', 'err'); return; }
+        showToast('Approved ' + c.slug + ' (now live in catalog)', 'ok');
+        await loadAllData();
+      }));
+
+      acts.appendChild(btn('Reject...', 'adm-btn-danger adm-btn-sm', async function () {
+        var note = await askRejectReason(c.slug);
+        if (note === null) return;
+        var r = await apiRequest('POST', '/admin/carts/' + encodeURIComponent(c.slug) + '/review', { action: 'reject', note: note });
+        if (!r.ok) { showToast((r.data && r.data.error) || 'Reject failed', 'err'); return; }
+        showToast('Rejected ' + c.slug, 'ok');
+        await loadAllData();
+      }));
+
+      acts.appendChild(btn('Re-run AI Review', 'adm-btn-sm', async function () {
+        showToast('Running AI review for ' + c.slug + '...', '');
+        var r = await apiRequest('POST', '/admin/carts/' + encodeURIComponent(c.slug) + '/review', { action: 'rerun_ai' });
+        if (!r.ok) { showToast((r.data && r.data.error) || 'AI review failed', 'err'); return; }
+        var stNew = (r.data && r.data.cart && r.data.cart.status) || 'pending';
+        showToast('AI review complete for ' + c.slug + ' -> ' + stNew, 'ok');
+        await loadAllData();
+      }));
+
+      card.appendChild(acts);
+      wrap.appendChild(card);
+    });
+    pane.appendChild(wrap);
+  }
+
   function renderCatalog() {
     var pane = $('pane-catalog');
     pane.textContent = '';
@@ -305,7 +515,7 @@
     });
 
     var statusSel = h('select', 'adm-select');
-    [['all', 'All statuses'], ['active', 'Active'], ['delisted', 'Delisted'], ['pending', 'Pending']].forEach(function (p) {
+    [['all', 'All statuses'], ['active', 'Active'], ['pending', 'Pending'], ['rejected', 'Rejected'], ['delisted', 'Delisted']].forEach(function (p) {
       var o = h('option', '', p[1]); o.value = p[0]; statusSel.appendChild(o);
     });
     statusSel.value = state.cartStatusFilter;
@@ -501,7 +711,7 @@
       tr.appendChild(h('td', 'mono', u.provider));
 
       var tdRole = h('td');
-      tdRole.appendChild(badge(u.role, u.role === 'admin' ? 'admin' : ''));
+      tdRole.appendChild(badge(u.role, u.role === 'admin' ? 'admin' : (u.role === 'trusted' ? 'trusted' : '')));
       tr.appendChild(tdRole);
 
       tr.appendChild(h('td', 'mono', String(u.cart_count || 0)));
@@ -514,6 +724,27 @@
 
       var tdAct = h('td');
       var acts = h('div', 'adm-row-acts');
+      if (u.role !== 'admin') {
+        var nextTrust = u.role === 'trusted' ? 'author' : 'trusted';
+        var trustBtn = btn(u.role === 'trusted' ? 'Revoke Trusted' : 'Grant Trusted', 'adm-btn-sm', async function () {
+          var yes = await askConfirm(
+            (nextTrust === 'trusted' ? 'Grant Trusted to ' : 'Revoke Trusted from ') + '@' + u.handle + '?',
+            nextTrust === 'trusted'
+              ? 'Trusted authors bypass the approval queue when publishing carts.'
+              : 'Future submissions from this author will enter the approval queue.',
+            'Confirm',
+            false
+          );
+          if (!yes) return;
+          var r = await apiRequest('PATCH', '/admin/users/' + encodeURIComponent(u.id), { role: nextTrust });
+          if (!r.ok) { showToast((r.data && r.data.error) || 'Role change failed', 'err'); return; }
+          showToast('Updated @' + u.handle + ' role to ' + nextTrust, 'ok');
+          await loadAllData();
+        });
+        if (isSelf) trustBtn.disabled = true;
+        acts.appendChild(trustBtn);
+      }
+
       var nextRole = u.role === 'admin' ? 'author' : 'admin';
       var roleBtn = btn(u.role === 'admin' ? 'Demote' : 'Make Admin', 'adm-btn-sm', async function () {
         var yes = await askConfirm(
@@ -580,6 +811,13 @@
     addHealth('Rate Limiter', String(st.rate_limit_rejections || 0) + ' blocks', true, 'Sliding-window IP + user caps');
     var provNames = (st.providers || []).map(function (p) { return p.name; }).join(', ') || 'None';
     addHealth('SSO Providers', String((st.providers || []).length) + ' active', (st.providers || []).length > 0, provNames);
+    var rpol = st.review_policy || { approval_queue: true, ai_enabled: false, ai_mode: 'balanced', ai_model: 'none' };
+    addHealth(
+      'AI Auto-Reviewer',
+      rpol.ai_enabled ? (rpol.ai_mode + ' (' + rpol.ai_model + ')') : ('Manual (' + rpol.ai_mode + ')'),
+      true,
+      rpol.approval_queue ? 'Approval queue enabled (fail-closed)' : 'Approval queue disabled'
+    );
     pane.appendChild(grid);
 
     // Leaderboard moderation quick action
@@ -614,7 +852,12 @@
     audCard.appendChild(h('h3', '', 'Audit Log Viewer'));
     var audFilters = h('div', 'adm-filters');
     var actSel = h('select', 'adm-select');
-    var actions = ['all', 'auth.login', 'auth.logout', 'cart.publish', 'admin.cart.update', 'admin.cart.delete', 'admin.user.update', 'admin.leaderboard.delete'];
+    var actions = [
+      'all', 'auth.login', 'auth.logout', 'cart.publish', 'cart.delete', 'cart.pending_review',
+      'ai.review.approve', 'ai.review.hold',
+      'admin.review.approve', 'admin.review.reject', 'admin.review.rerun_ai',
+      'admin.cart.update', 'admin.cart.delete', 'admin.user.update', 'admin.leaderboard.delete',
+    ];
     actions.forEach(function (a) {
       var o = h('option', '', a === 'all' ? 'All actions' : a);
       o.value = a;
@@ -642,6 +885,7 @@
 
   function renderAllTabs() {
     renderOverview();
+    renderReviewQueue();
     renderCatalog();
     renderUsers();
     renderHealth();
@@ -655,7 +899,7 @@
       var on = t.getAttribute('data-tab') === name;
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     }
-    ['overview', 'catalog', 'users', 'health'].forEach(function (p) {
+    ['overview', 'review', 'catalog', 'users', 'health'].forEach(function (p) {
       var el = $('pane-' + p);
       if (el) el.hidden = p !== name;
     });
@@ -666,6 +910,7 @@
       apiRequest('GET', '/admin/stats'),
       apiRequest('GET', '/admin/carts'),
       apiRequest('GET', '/admin/users'),
+      apiRequest('GET', '/admin/review-queue'),
     ]);
     if (!results[0].ok) {
       showToast((results[0].data && results[0].data.error) || 'Failed to load admin stats', 'err');
@@ -674,6 +919,8 @@
     state.stats = results[0].data.stats;
     state.carts = (results[1].ok && results[1].data && results[1].data.carts) || [];
     state.users = (results[2].ok && results[2].data && results[2].data.users) || [];
+    state.queue = (results[3].ok && results[3].data && results[3].data.queue) || [];
+    state.reviewPolicy = (results[3].ok && results[3].data && results[3].data.policy) || state.stats.review_policy || null;
     renderAllTabs();
     return true;
   }
