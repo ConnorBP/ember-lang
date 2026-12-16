@@ -132,6 +132,11 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in) {
         d.flags |= flag(ThinEffectFlag::WritesIndirect);
         d.aliases_unknown_memory = true;
         return d;
+    case ThinOp::GcDerefCheck:
+        d.flags |= flag(ThinEffectFlag::MayTrap);
+        d.flags |= flag(ThinEffectFlag::ReadsIndirect);
+        d.aliases_unknown_memory = true;
+        return d;
     case ThinOp::CatchCleanup:
     case ThinOp::CatchEntry:
         d.flags |= flag(ThinEffectFlag::WritesIndirect);
@@ -482,6 +487,7 @@ bool removable_if_result_dead(const ThinInstr& in, const ThinEffectDescriptor& d
     case ThinOp::CatchCleanup:
     case ThinOp::CatchEntry:
     case ThinOp::Throw:
+    case ThinOp::GcDerefCheck:
         return false;
     default:
         break;

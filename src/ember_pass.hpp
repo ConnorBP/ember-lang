@@ -313,6 +313,14 @@ private:
 // §6). The stub is here so the pass interface is stable from day one.
 class EmberAnalysisManager {
 public:
+    // Interprocedural callee resolver for passes such as `inline` (N1).
+    // Given a same-module script dispatch slot, returns a pointer to the
+    // callee's lowered (pre-pass) ThinFunction if it is eligible for inlining
+    // (respecting `@noinline` and the hot-reload safety contract), or nullptr
+    // if unavailable/ineligible. Owned/cached by the host or compile driver
+    // for the duration of the pass run.
+    std::function<const ThinFunction*(int32_t slot)> callee_resolver;
+
     // No-op for now. The API will be:
     //   template <typename AnalysisT>
     //   const typename AnalysisT::Result& getResult(ThinFunction& f);

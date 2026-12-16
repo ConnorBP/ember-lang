@@ -1,0 +1,32 @@
+// Differential test: for-each over slices with break, continue, and helper fn.
+// expect: 165
+fn sum_slice(s: i64[]) -> i64 {
+    let mut total: i64 = 0;
+    for (v in s) {
+        total = total + v;
+    }
+    return total;
+}
+
+fn main() -> i64 {
+    let arr: i64[6] = [10, 20, 30, 40, 50, 60];
+    // Sum skipping 20 (continue) and stopping at 50 (break): 10 + 30 + 40 = 80
+    let mut filtered: i64 = 0;
+    for (x in arr[..]) {
+        if (x == 20) { continue; }
+        if (x == 50) { break; }
+        filtered = filtered + x;
+    }
+    // Helper over slice param: 10+20+30+40+50+60 = 210
+    let all: i64 = sum_slice(arr[..]);
+    // Nested for-each: (1+2) * (5+10) = 45 -> 80 + 210 - 170 + 45 = 165
+    let a: i64[2] = [1, 2];
+    let b: i64[2] = [5, 10];
+    let mut prod: i64 = 0;
+    for (p in a[..]) {
+        for (q in b[..]) {
+            prod = prod + p * q;
+        }
+    }
+    return filtered + all - 170 + prod;
+}

@@ -1,0 +1,35 @@
+// expect: 246
+// Tier 3 GC script-visible `new` / `delete` / `*T` / `null`:
+// braced struct init, positional struct init, scalar box deref read/write,
+// passing and returning `*T` across functions, explicit delete & double-delete safety.
+struct Point { x: i64; y: i64; }
+
+fn bump(p: *Point, dx: i64, dy: i64) -> i64 {
+    p.x += dx;
+    p.y += dy;
+    return p.x + p.y;
+}
+
+fn make_pt(a: i64, b: i64) -> *Point {
+    return new Point(a, b);
+}
+
+fn main() -> i64 {
+    let mut p1 = new Point { x: 10, y: 20 };
+    let mut p2 = make_pt(3, 4);
+    let p3 = new Point();
+    let s1 = bump(p1, 5, 7);       // (15, 27) -> 42
+    let s2 = p2.x * 10 + p2.y;     // 34
+    let copy: Point = *p1;
+    *p3 = copy;                    // p3 = (15, 27)
+    let bx = new i64(100);
+    *bx += 23;                     // 123
+    let bf = new f64(2.5);
+    *bf = *bf + 1.5;               // 4.0
+    let alias = p1;
+    delete p1;
+    delete p1;                     // double-delete on nulled var: safe no-op
+    delete alias;                  // double-delete via alias: safe no-op
+    let eq_ok: i64 = (p1 == null && p2 != null && p3 != null) ? 1 : 0;
+    return s1 + s2 + p3.x + p3.y + *bx + (*bf as i64) + eq_ok;
+}

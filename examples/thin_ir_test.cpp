@@ -543,11 +543,30 @@ int main() {
     //   2m DEFER/GLOBAL: the defer cleanup + global store path segfaults the IR
     //     path (a separate emit bug in the defer-cleanup block emission).
     // ====================================================================
+    // ---- 2k: structs (by-value arg/return/field/reassign — F-struct shipped!) ----
+    equiv("[2k] struct_by_value (12B arg + return in loop)",
+        "struct P { a: i32; b: i32; c: i32; }\n"
+        "fn mkp(a: i32, b: i32, c: i32) -> P { let p: P = P { a: a, b: b, c: c }; return p; }\n"
+        "fn sump(p: P) -> i64 { return (p.a as i64) + (p.b as i64) + (p.c as i64); }\n"
+        "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 20) { let r: i64 = sump(mkp(1, 2, 3)); s = s + r; i = i + 1; } return s; }\n",
+        120);
+    equiv("[2k] large struct (32B) mutate-callee + caller-copy intact + reassign",
+        "struct Q { a: i64; b: i64; c: i64; d: i64; }\n"
+        "fn mk(x: i64) -> Q { return Q { a: x, b: x + 1, c: x + 2, d: x + 3 }; }\n"
+        "fn mut_and_sum(q: Q) -> i64 { let mut t: Q = q; t.a = 100; t.d = 200; return t.a + t.b + t.c + t.d; }\n"
+        "fn main() -> i64 {\n"
+        "    let mut p: Q = mk(10);\n"
+        "    let m: i64 = mut_and_sum(p);\n"
+        "    let orig: i64 = p.a + p.b + p.c + p.d;\n"
+        "    p = mk(20);\n"
+        "    return m * 1000 + orig * 10 + p.a;\n"
+        "}\n",
+        323 * 1000 + 46 * 10 + 20);
+
     std::printf("\n--- Part 2: known gaps (documented, NOT asserted — Stage B/C) ---\n");
     {
         const char* gaps[] = {
             "[2j SKIP] slices (index + bounds): element-load not frame-backed (stale rax across sum)",
-            "[2k SKIP] structs (by-value arg/return/field/reassign): struct ABI emit-path bugs",
             "[2l SKIP] strings (encrypted + plain): string native + inline-XOR decrypt emit bugs",
             "[2m SKIP] defer/global: defer-cleanup block emission segfaults the IR path",
         };
@@ -562,20 +581,20 @@ int main() {
     // corpus source that regressed on BOTH paths is still caught).
     struct Corpus { const char* file; int64_t expected; bool enabled; const char* note; };
     Corpus corpus[] = {
-        // PINNED (pass both ways): pure scalar/control-flow/cast/division shapes.
+        // PINNED (pass both ways): scalar/control-flow/cast/division + struct-by-value shapes.
         {"tests/lang/runtime_audit_semantics.ember",         77,  true,  ""},
         {"tests/lang/runtime_division_forms.ember",          78,  true,  ""},
+        {"tests/lang/runtime_struct_reassign_single.ember",  42,  true,  ""},
+        {"tests/lang/runtime_struct_reassign_loop.ember",    50,  true,  ""},
+        {"tests/lang/runtime_struct_reassign_multi.ember",   3,   true,  ""},
         // KNOWN GAPS (disabled — Stage B/C). Each fails or crashes the IR path
-        // due to the slice/struct/string/fixed-array/defer emit bugs documented
+        // due to the slice/string/fixed-array/defer emit bugs documented
         // in the known-gaps block above. They are covered by the lang_suite
         // ctest on the default-off (tree-walker) path; the IR path's handling of
         // these node classes is the Stage B/C work.
         {"tests/lang/runtime_cast_regressions.ember",        42,  false, "fixed-array indexed store + aggregate cast copy crash the IR path"},
         {"tests/lang/runtime_integer_boundaries.ember",      79,  false, "fixed-array indexed store (`a[expr] = v`) emit bug"},
-        {"tests/lang/runtime_language_features.ember",       93,  false, "structs/slices/strings/sqrt native emit bugs"},
-        {"tests/lang/runtime_struct_reassign_single.ember",  42,  false, "struct by-value arg/return ABI emit bugs"},
-        {"tests/lang/runtime_struct_reassign_loop.ember",    50,  false, "struct by-value arg/return ABI emit bugs"},
-        {"tests/lang/runtime_struct_reassign_multi.ember",   3,   false, "struct by-value arg/return ABI emit bugs"},
+        {"tests/lang/runtime_language_features.ember",       93,  false, "slices/strings/sqrt native emit bugs"},
         {"tests/lang/runtime_string_encryption.ember",       42,  false, "string native + inline-XOR decrypt emit bugs"},
         {"tests/lang/runtime_string_encryption_long.ember",  42,  false, "string native + inline-XOR decrypt emit bugs"},
         {"tests/lang/runtime_global_string_init.ember",      42,  false, "string global + native path emit bugs"},

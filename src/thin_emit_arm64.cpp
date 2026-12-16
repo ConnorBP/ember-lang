@@ -1131,6 +1131,10 @@ struct EmitCtx {
     }
     void emit_gc_frame_record_prologue() {
         if (!gc_active() || thf.frame.gc_rec_off == 0 || !gc_map) return;
+        // Zero all mapped GC pointer slots BEFORE linking the record so an
+        // early collect never observes stale stack bytes (uses xzr + x10 only,
+        // preserving all incoming AAPCS64 argument registers x0-x7).
+        for (int32_t off : gc_map->offs) frame_store64(XReg::xzr, off);
         // prev = head  (store the current head into [x29 + gc_rec_off])
         emit_load_gc_head(XReg::x9);
         frame_store64(XReg::x9, thf.frame.gc_rec_off);
@@ -1597,7 +1601,7 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw:
+            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
                 return nx.src1 == v;
             default: return false;
             }
@@ -1855,48 +1859,116 @@ struct EmitCtx {
     //    x8 (AAPCS64 indirect-result reg), NOT a GP arg slot; the real args
     //    still start at x0.
     //
-    // `ret_struct` is true when this call returns a struct by ptr (the caller
-    // passes x8). Returns the number of GP regs used by the REAL args (excl x8).
-    int marshal_call_args(const ThinInstr& in, bool ret_struct) {
+    // Adjust SP down/up by a 16-byte-aligned non-negative byte count (used for
+    // caller-owned >16B indirect struct argument copies on CallNative per
+    // AAPCS64 B.4). Uses immediate add/sub only (never register-form on SP).
+    void adjust_sp_down(int32_t bytes) {
+        if (bytes <= 0) return;
+        uint32_t pages = uint32_t(bytes) >> 12;
+        uint32_t rem = uint32_t(bytes) & 0xFFFu;
+        for (uint32_t i = 0; i < pages; ++i) {
+            e.sub_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
+            e.str64(XReg::xzr, XReg::sp, 0);
+        }
+        if (rem > 0) e.sub_reg_imm(XReg::sp, XReg::sp, rem);
+    }
+    void adjust_sp_up(int32_t bytes) {
+        if (bytes <= 0) return;
+        uint32_t pages = uint32_t(bytes) >> 12;
+        uint32_t rem = uint32_t(bytes) & 0xFFFu;
+        if (rem > 0) e.add_reg_imm(XReg::sp, XReg::sp, rem);
+        for (uint32_t i = 0; i < pages; ++i)
+            e.add_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
+    }
+
+    // `ret_struct` is true when args[0] carries the return destination slot/vreg.
+    // `pass_x8_hidden` is true when the callee expects that destination in x8
+    // (always for script calls; only for >16B indirect returns on CallNative).
+    // Sets `out_sp_bytes` to the 16-byte-aligned stack bytes allocated for
+    // caller-owned >16B indirect struct copies (restored after the call).
+    int marshal_call_args(const ThinInstr& in, bool ret_struct,
+                          bool pass_x8_hidden, int32_t& out_sp_bytes) {
         int gp_idx = 0;
         int fp_idx = 0;   // INDEPENDENT FP stream (v0-v7)
+        out_sp_bytes = 0;
 
         // Decode the hidden dest for a struct-by-ptr return call (args[0]).
-        // lower_call encodes it as: a vreg (hidden_dest_vreg != 0, the dest
-        // ptr — a forward-return forwarding the incoming hidden ptr, or a
-        // computed dest address) OR a sentinel (args[0]==0 +
-        // arg_frame_offs[0] = the dest frame slot offset). The dest ptr goes
-        // in x8 (AAPCS64), not a GP arg slot.
         size_t arg_start = 0;
         if (ret_struct) {
-            VReg a0 = in.args.empty() ? 0 : in.args[0];
-            int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
-            if (a0 != 0 && afo0 == -1) {
-                // dest ptr is in this vreg (a loaded/computed ptr)
-                load_int_vreg(a0);             // -> x9
-                e.mov_reg(XReg::x8, XReg::x9);  // x8 = dest ptr
-            } else {
-                // dest is a frame slot: x8 = x29 + afo0. The callee writes
-                // the whole returned aggregate there, so its span must lie
-                // in the frame (round 3b: an afo0 of 0 / -1 / near the top,
-                // e.g. a fixed-array return at -8, pointed the callee's
-                // result writes at the saved x29/x30 pair). Same span as
-                // plan_frame's frame_writes model.
-                check_frame_span(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8),
-                                 "struct-return destination");
-                materialize_frame_addr(XReg::x8, afo0);
+            if (pass_x8_hidden) {
+                VReg a0 = in.args.empty() ? 0 : in.args[0];
+                int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+                if (a0 != 0 && afo0 == -1) {
+                    load_int_vreg(a0);             // -> x9
+                    e.mov_reg(XReg::x8, XReg::x9);  // x8 = dest ptr
+                } else {
+                    check_frame_span(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8),
+                                     "struct-return destination");
+                    materialize_frame_addr(XReg::x8, afo0);
+                }
             }
             arg_start = 1;  // skip the hidden dest in the real-arg loop
         }
 
+        // Mirror thin_emit.cpp: non-struct-returning CallNative may carry
+        // logical arg_types (one entry per slice) while args[] is flattened.
+        const bool logical_types = (in.op == ThinOp::CallNative && !ret_struct &&
+                                    in.arg_types.size() != in.args.size());
+
+        // AAPCS64 B.4: for CallNative, a >16B indirect struct arg must point to
+        // a caller-owned copy so a C callee mutating its by-value parameter
+        // cannot corrupt the caller's local. Pre-allocate one contiguous
+        // 16-byte-aligned stack region for all indirect native struct args.
+        std::vector<int32_t> native_copy_offs(in.args.size(), -1);
+        if (in.op == ThinOp::CallNative) {
+            int probe_gp = 0, probe_fp = 0;
+            int32_t copy_cursor = 0;
+            size_t ti = 0;
+            for (size_t i = arg_start; i < in.args.size(); ++i) {
+                VReg v = in.args[i];
+                const Type* ty = logical_types
+                    ? (ti < in.arg_types.size() ? in.arg_types[ti] : vreg_type(v))
+                    : (i < in.arg_types.size() ? in.arg_types[i] : vreg_type(v));
+                ++ti;
+                int32_t afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
+                if (v == 0 && afo != -1) {
+                    Aapcs64ArgClass c = classify_arg_or_fail(ty, probe_gp, probe_fp, "call arguments");
+                    if (c.indirect) {
+                        native_copy_offs[i] = copy_cursor;
+                        copy_cursor += (c.byte_size + 7) & ~7;
+                        probe_gp += 1;
+                    } else if (c.hfa_count > 0) {
+                        probe_fp += int(c.hfa_count);
+                    } else {
+                        probe_gp += int(c.slots.size());
+                    }
+                } else if (ty && (ty->is_slice || ty->is_lambda)) {
+                    probe_gp += 2;
+                    ++i;
+                } else if (ty && ty->is_float()) {
+                    probe_fp += 1;
+                } else {
+                    probe_gp += 1;
+                }
+            }
+            if (copy_cursor > 0) {
+                out_sp_bytes = (copy_cursor + 15) & ~15;
+                adjust_sp_down(out_sp_bytes);
+            }
+        }
+
+        size_t ti = 0;
         for (size_t i = arg_start; i < in.args.size(); ++i) {
             VReg v = in.args[i];
-            const Type* ty = i < in.arg_types.size() ? in.arg_types[i] : vreg_type(v);
+            const Type* ty = logical_types
+                ? (ti < in.arg_types.size() ? in.arg_types[ti] : vreg_type(v))
+                : (i < in.arg_types.size() ? in.arg_types[i] : vreg_type(v));
+            ++ti;
             int32_t afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
             // struct-by-value arg: vreg sentinel (v==0) + arg_frame_offs[i] =
             // the struct's frame-slot offset.
             if (v == 0 && afo != -1) {
-                marshal_struct_arg(ty, afo, gp_idx, fp_idx);
+                marshal_struct_arg(ty, afo, gp_idx, fp_idx, native_copy_offs[i]);
                 continue;
             }
             if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -1937,16 +2009,22 @@ struct EmitCtx {
     // copy since the callee treats it as read-only for an arg). NOTE: this
     // matches emit_x64's struct-by-value arg path semantics (the callee copies
     // through the ptr for an arg; the caller does not need a writable copy).
-    void marshal_struct_arg(const Type* ty, int32_t off, int& gp_idx, int& fp_idx) {
+    void marshal_struct_arg(const Type* ty, int32_t off, int& gp_idx, int& fp_idx,
+                            int32_t native_sp_copy_off = -1) {
         Aapcs64ArgClass c = classify_arg_or_fail(ty, gp_idx, fp_idx, "call arguments");
         if (c.indirect) {
-            // >16B: pass a pointer to the struct frame slot as the next GP arg.
+            // >16B: pass a pointer to the struct (caller-owned stack copy for
+            // CallNative per AAPCS64 B.4; frame slot for script callees which
+            // copy on entry).
             if (gp_idx > 7) fail_stack_args("call arguments", "a >16-byte struct argument's pointer does not fit in x0-x7");
-            // The callee reads (copies) c.byte_size bytes through this
-            // pointer: the source slot must lie in the frame (round 3b; the
-            // HFA / GP-word paths are bounded by the checked frame helpers).
             check_frame_span(off, c.byte_size, "indirect aggregate argument");
-            materialize_frame_addr(kGpArgRegs[gp_idx], off);
+            if (native_sp_copy_off >= 0) {
+                e.add_reg_imm(XReg::x11, XReg::sp, 0);
+                copy_bytes(XReg::x11, native_sp_copy_off, XReg::x29, off, c.byte_size);
+                materialize_off(kGpArgRegs[gp_idx], XReg::x11, native_sp_copy_off);
+            } else {
+                materialize_frame_addr(kGpArgRegs[gp_idx], off);
+            }
             gp_idx += 1;
             return;
         }
@@ -2026,6 +2104,30 @@ struct EmitCtx {
             int64_t cost = 0;
             for (const auto& b : thf.blocks) cost += int64_t(b.instrs.size()) + 1;
             emit_budget_check(cost, "budget exceeded at function entry");
+        }
+
+        // Pre-seed vregs[] with every VReg's static home and type BEFORE the
+        // block walk so a VReg used in a block that precedes its defining
+        // block in layout order (e.g. a loop-header SSA phi VReg whose edge
+        // copies are emitted in a later block or trampoline) resolves its
+        // frame slot and type cleanly on the first pass.
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+                const bool call = in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                                  in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+                const Type* ty = call ? in.ret_type : in.meta.type;
+                auto& info = vregs[in.dst];
+                if (!info.type && ty) info.type = ty;
+                if (info.frame_off == 0) {
+                    if (auto pit = private_home.find(in.dst); pit != private_home.end())
+                        info.frame_off = pit->second;
+                    else if (in.meta.frame_off != 0 &&
+                             in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice &&
+                             in.op != ThinOp::FieldAddr)
+                        info.frame_off = in.meta.frame_off;
+                }
+            }
         }
 
         // walk blocks in order
@@ -3002,6 +3104,21 @@ struct EmitCtx {
             }
             break;
         }
+        case ThinOp::GcDerefCheck: {
+            // Tier 3 GC heap deref check: trap NullDeref if ptr == 0 or
+            // *(uint32_t*)(ptr - 8) != 0 (explicitly deleted object).
+            load_int_vreg(in.src1);  // x9 = ptr
+            Label non_null = e.alloc_label();
+            Label live_ok = e.alloc_label();
+            e.cbnz64(XReg::x9, non_null);
+            emit_trap(int(TrapReason::NullDeref), "null pointer dereference");
+            e.bind(non_null);
+            e.ldur32(XReg::x10, XReg::x9, -8);
+            e.cbz32(XReg::x10, live_ok);
+            emit_trap(int(TrapReason::NullDeref), "use-after-free: access to deleted heap object");
+            e.bind(live_ok);
+            break;
+        }
         case ThinOp::Throw: {
             if (!ctx.use_context_reg) {
                 emit_trap(int(TrapReason::IllegalInstruction),
@@ -3470,14 +3587,25 @@ struct EmitCtx {
                 throw std::runtime_error(
                     "emit_arm64: call passes by-value aggregate '" + at->struct_name +
                     "' that has no layout in the calling module");
-        // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if ret_struct).
-        marshal_call_args(in, ret_struct);
+        // Determine whether x8 carries the hidden return pointer:
+        //   - Script calls: always when ret_struct (Ember script ABI).
+        //   - CallNative: only when AAPCS64 classifies the return as indirect
+        //     (>16B non-HFA). <=16B non-HFA returns in x0/x1; HFA in v0..v3.
+        Aapcs64ArgClass native_ret_cls;
+        bool pass_x8_hidden = ret_struct;
+        if (ret_struct && in.op == ThinOp::CallNative) {
+            native_ret_cls = classify_aapcs64_return(in.ret_type, structs());
+            pass_x8_hidden = native_ret_cls.indirect;
+        }
+        // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if pass_x8_hidden).
+        int32_t sp_copy_bytes = 0;
+        marshal_call_args(in, ret_struct, pass_x8_hidden, sp_copy_bytes);
         // A callee the caller cannot see (indirect / cross-module) that
         // nevertheless returns a struct by pointer must not inherit a stale x8
         // (from an earlier struct-returning call) as its destination: zero it
         // so a signature mismatch faults at address 0 instead of writing
         // into a live frame.
-        if (!ret_struct && (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule))
+        if (!pass_x8_hidden && (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule))
             e.mov_reg_imm64(XReg::x8, 0);
 
         if (in.op == ThinOp::CallNative) {
@@ -3490,27 +3618,64 @@ struct EmitCtx {
             emit_script_call(in);
         }
 
+        if (sp_copy_bytes > 0) adjust_sp_up(sp_copy_bytes);
+
         // Any call clobbers x0-x18 (caller-saved) + v0-v7; reset tracking.
         x9_vreg = 0;
         v0_vreg = 0;
 
         if (ret_struct) {
-            // struct-by-ptr: the callee wrote through x8 (the dest ptr); no
-            // register result. The dst represents the struct at the dest frame
-            // slot. Record the dst's frame_off as the dest slot so subsequent
-            // LoadFrame/FieldAddr of dst resolve to it.
+            int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+            VReg a0 = in.args.empty() ? 0 : in.args[0];
+            if (in.op == ThinOp::CallNative && !pass_x8_hidden && native_ret_cls.byte_size > 0) {
+                // AAPCS64 register-returned struct from C native: store x0/x1
+                // or v0..v3 into the caller's destination slot/pointer.
+                // Save x0/x1 in x13/x14 before load_int_vreg / store_bytes_x9
+                // (which use x9/x10/x12).
+                if (native_ret_cls.hfa_count == 0) {
+                    e.mov_reg(XReg::x13, XReg::x0);
+                    if (native_ret_cls.byte_size > 8) e.mov_reg(XReg::x14, XReg::x1);
+                }
+                if (a0 != 0 && afo0 == -1) {
+                    load_int_vreg(a0);
+                    e.mov_reg(XReg::x11, XReg::x9);
+                } else {
+                    check_frame_span(afo0, std::max<int32_t>(native_ret_cls.byte_size, 8),
+                                     "struct-return destination");
+                    materialize_frame_addr(XReg::x11, afo0);
+                }
+                if (native_ret_cls.hfa_count > 0) {
+                    std::vector<std::pair<int32_t, bool>> members;
+                    collect_float_members(in.ret_type, members);
+                    if (int(members.size()) != int(native_ret_cls.hfa_count)) {
+                        for (uint8_t i = 0; i < native_ret_cls.hfa_count; ++i) {
+                            int32_t foff = int32_t(i) * (native_ret_cls.is_f32_hfa ? 4 : 8);
+                            if (native_ret_cls.is_f32_hfa) store_global_slot_f32(kFpArgRegs[i], XReg::x11, foff);
+                            else                           store_global_slot_f64(kFpArgRegs[i], XReg::x11, foff);
+                        }
+                    } else {
+                        for (uint8_t i = 0; i < native_ret_cls.hfa_count; ++i) {
+                            if (members[i].second) store_global_slot_f32(kFpArgRegs[i], XReg::x11, members[i].first);
+                            else                   store_global_slot_f64(kFpArgRegs[i], XReg::x11, members[i].first);
+                        }
+                    }
+                } else {
+                    int32_t w0 = std::min<int32_t>(8, native_ret_cls.byte_size);
+                    e.mov_reg(XReg::x9, XReg::x13);
+                    store_bytes_x9(XReg::x11, 0, w0);
+                    if (native_ret_cls.byte_size > 8) {
+                        int32_t w1 = std::min<int32_t>(8, native_ret_cls.byte_size - 8);
+                        e.mov_reg(XReg::x9, XReg::x14);
+                        store_bytes_x9(XReg::x11, 8, w1);
+                    }
+                }
+                x9_vreg = 0;
+                v0_vreg = 0;
+            }
             if (in.dst != 0) {
-                // The dest slot is encoded in args[0]: either a vreg (the dest
-                // ptr's source — but for a plain local dest it's the sentinel)
-                // or arg_frame_offs[0]. Use arg_frame_offs[0] when available.
-                int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
-                VReg a0 = in.args.empty() ? 0 : in.args[0];
                 if (a0 == 0 && afo0 != -1) {
                     vregs[in.dst] = VRegInfo{afo0, in.ret_type};
                 } else {
-                    // dest ptr was in a vreg; the struct lives at that ptr. We
-                    // cannot frame-back it from a register ptr alone; record
-                    // the type only (the caller will reload via the ptr vreg).
                     vregs[in.dst] = VRegInfo{0, in.ret_type};
                 }
             }

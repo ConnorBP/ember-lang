@@ -607,6 +607,26 @@ fn test_expanded_features() -> i64 {
     // brk #1 = 0xD4200020 (LE: 20 00 20 D4) bounds-check trap
     if (cg_find_bytes4(ba, 0x20, 0x00, 0x20, 0xD4) != 1) { return 22033; }
 
+    // Cross-target emission check for Bootstrap Expansion features (slices, for-each,
+    // defer, lambdas with by-value capture, and try/catch/throw) across ALL 3 ABIs!
+    let b2_src: string = string_from_slice("global T: i64[2] = [10, 20]; fn get_t() -> i64[] { return T[..]; } fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); } fn main() -> i64 { let mut acc: i64 = 0; for (v in get_t()) { acc = acc + v; } { defer acc = acc + 1; } let c: i64 = 5; let lam = fn[c](x: i64) -> i64 { return x + c; }; acc = acc + apply(lam, 3); try { throw 7; } catch (e) { acc = acc + e; } return acc; }");
+
+    let b2w: i64 = codegen_for_target(b2_src, 0x10000, CG_TARGET_X64);
+    if (codegen_failed() != 0 || array_length(b2w) == 0) { return 22050; }
+    if (cg_find_bytes2(b2w, 0x0F, 0x0B) != 1) { return 22051; } // ud2 trap
+    if (cg_find_bytes(b2w, 0x48, 0x8D, 0x05) != 1) { return 22052; } // lea rax, [rip+rel32]
+
+    let b2s: i64 = codegen_for_target(b2_src, 0x10000, CG_TARGET_X64_SYSV);
+    if (codegen_failed() != 0 || array_length(b2s) == 0) { return 22060; }
+    if (cg_find_bytes(b2s, 0x48, 0x8D, 0x05) != 1) { return 22061; }
+
+    let b2a: i64 = codegen_for_target(b2_src, 0x10000, CG_TARGET_ARM64);
+    if (codegen_failed() != 0 || array_length(b2a) == 0) { return 22070; }
+    let r2a: i64 = cg_check_arm64_structure(b2a, 22080); if (r2a != 0) { return r2a; }
+    // br x10 = 0xD61F0140 (LE: 40 01 1F D6) for throw -> catch_pc jump
+    if (cg_find_bytes4(b2a, 0x40, 0x01, 0x1F, 0xD6) != 1) { return 22071; }
+    if (cg_find_bytes4(b2a, 0x20, 0x00, 0x20, 0xD4) != 1) { return 22072; }
+
     // Restore host target
     cg_set_target(cg_detect_target());
     g_pass = g_pass + 1;

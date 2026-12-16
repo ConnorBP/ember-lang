@@ -400,6 +400,51 @@ fn test_indirect_fn_handles() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
+// Slices (arr[..], indexing, write through slice, len(s)/.len, slice literal, global return).
+// ---------------------------------------------------------------------------
+fn test_slices_and_len() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("global T: i64[3] = [10, 20, 30]; fn gt() -> i64[] { return T[..]; } fn bump(s: i64[]) -> i64 { let mut i: i64 = 0; let mut acc: i64 = 0; while (i < s.len) { acc += s[i]; s[i] += 1; i += 1; } return acc + len(s); } fn main() -> i64 { let mut a: i64[3] = [2, 4, 6]; let r1: i64 = bump(a[..]); let lit: i64[] = [5, 7]; let g: i64[] = gt(); return r1 + a[0] + a[2] + lit[1] + lit.len + g[1]; }"));
+    // r1 = (2+4+6) + 3 = 15; a[0]=3, a[2]=7; lit[1]=7, lit.len=2; g[1]=20 -> 15+3+7+7+2+20 = 54
+    return ck(r1, 54, 1340);
+}
+
+// ---------------------------------------------------------------------------
+// For-each over slices (including struct slices, break, continue).
+// ---------------------------------------------------------------------------
+fn test_foreach_slices() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("struct Pair { a: i64; b: i64; } fn main() -> i64 { let ps: Pair[3] = [Pair { a: 1, b: 10 }, Pair { a: 2, b: 20 }, Pair { a: 3, b: 30 }]; let mut sum: i64 = 0; for (p in ps[..]) { if (p.a == 2) { continue; } sum += p.a + p.b; } return sum; }"));
+    // (1+10) + (3+30) = 44
+    return ck(r1, 44, 1350);
+}
+
+// ---------------------------------------------------------------------------
+// Defer LIFO (normal exit, nested blocks, return, break, continue, float return).
+// ---------------------------------------------------------------------------
+fn test_defer_lifo() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("global tr: i64 = 0; fn m(v: i64) -> i64 { tr = tr * 10 + v; return 0; } fn f() -> f64 { defer m(1); { defer m(2); defer m(3); } return 4.5; } fn main() -> i64 { let x: f64 = f(); return tr * 10 + (x as i64); }"));
+    // tr = 321, x as i64 = 4 -> 3214
+    return ck(r1, 3214, 1360);
+}
+
+// ---------------------------------------------------------------------------
+// Lambdas (non-capturing, by-value capture, nested, mixed with &fn handles).
+// ---------------------------------------------------------------------------
+fn test_lambdas_and_closures() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); } fn dbl(x: i64) -> i64 { return x * 2; } fn main() -> i64 { let mut k: i64 = 10; let f1 = fn(x: i64) -> i64 { return x + k; }; k = 100; let f2 = fn[k](x: i64) -> i64 { return x + k; }; let f3 = fn(x: i64) -> i64 { return x + 1; }; return apply(f1, 5) + apply(f2, 5) + apply(f3, 5) + apply(&dbl, 5); }"));
+    // 15 + 105 + 6 + 10 = 136
+    return ck(r1, 136, 1370);
+}
+
+// ---------------------------------------------------------------------------
+// Try/catch/throw (nested, cross-frame, re-throw, defer cleanup on throw).
+// ---------------------------------------------------------------------------
+fn test_try_catch_throw() -> i64 {
+    let r1: i64 = compile_and_run(string_from_slice("global tr: i64 = 0; fn m(v: i64) -> i64 { tr = tr * 10 + v; return 0; } fn boom(v: i64) -> i64 { defer m(9); throw v + 1; } fn main() -> i64 { let mut res: i64 = 0; try { try { boom(41); } catch (e) { res = e; throw e + 10; } } catch (o) { res = res + o; } return res * 10 + tr; }"));
+    // e=42, o=52 -> res=94, tr=9 -> 949
+    return ck(r1, 949, 1380);
+}
+
+// ---------------------------------------------------------------------------
 // Test N1 (negative) — a sema error: returning bool from an i64 fn.
 //   fn main() -> i64 { return true; }
 // compile_and_run must return a NEGATIVE code (the sema stage fails), not 0
@@ -469,6 +514,11 @@ fn run_all_checks() -> i64 {
     r = test_eight_args_and_mixed_abi();          if (r != 0) { return r; }
     r = test_external_native_dispatch();          if (r != 0) { return r; }
     r = test_indirect_fn_handles();               if (r != 0) { return r; }
+    r = test_slices_and_len();                    if (r != 0) { return r; }
+    r = test_foreach_slices();                    if (r != 0) { return r; }
+    r = test_defer_lifo();                        if (r != 0) { return r; }
+    r = test_lambdas_and_closures();              if (r != 0) { return r; }
+    r = test_try_catch_throw();                   if (r != 0) { return r; }
 
     // negative (error-path) checks
     r = test_neg_sema_error();  if (r != 0) { return r; }

@@ -139,6 +139,7 @@ global CG_FIXUP_BR26        : i64 = 1;
 global CG_FIXUP_BR19        : i64 = 2;
 global CG_FIXUP_ABS64       : i64 = 3;
 global CG_FIXUP_ARM64_MOV64 : i64 = 4;
+global CG_FIXUP_ARM64_ADR   : i64 = 5;
 
 // -----------------------------------------------------------------------------
 // emitter state. Reset per codegen() call.
@@ -157,10 +158,28 @@ global cg_globals_base       : i64 = 0;
 global cg_globals            : i64 = 0; // stride 4 [ name_tok, byte_off, type_node, slots ]
 global cg_global_total_words : i64 = 0;
 global cg_init_globals_label : i64 = -1;
+global cg_exc_head_off       : i64 = -1; // byte offset in globals arena for exception TryFrame* head
+global cg_exc_val_off        : i64 = -1; // byte offset in globals arena for thrown i64 value
 
-// indirect function handle dispatch thunk
+// indirect function handle & lambda dispatch thunk
 global cg_indirect_dispatch_label : i64 = -1;
 global cg_uses_indirect_dispatch  : i64 = 0;
+global cg_user_fn_count           : i64 = 0; // number of regular FnDecls before lambda entries
+
+// current lambda compilation state (-1 when compiling a normal function)
+global cg_cur_lambda_id   : i64 = -1;
+global cg_lambda_env_off  : i64 = 0;    // [RBP + cg_lambda_env_off] holds incoming env_ptr (R10)
+
+// defer cleanup state (per-function)
+global cg_defer_flags       : i64 = 0;  // stride 2 [ defer_stmt_node, flag_rbp_off ]
+global cg_defer_sites       : i64 = 0;  // stride 4 [ expr_node, flag_rbp_off, snap_start, snap_len ]
+global cg_defer_site_count  : i64 = 0;  // active defer sites on the lexical stack
+global cg_defer_locals_snap : i64 = 0;  // flat snapshots of cg_locals entries (stride 3)
+global cg_defer_snap_len    : i64 = 0;
+
+// try/catch nesting state (per-function)
+global cg_try_depth       : i64 = 0;
+global cg_try_defer_marks : i64 = 0;    // stride 1 [ defer_site_count at try entry ]
 
 // current function aggregate return context
 global cg_cur_ret_type : i64 = -1;
@@ -530,6 +549,19 @@ fn cg_arm_call_rel32(label_id: i64) -> i64 {
 
 fn cg_arm_ret() -> i64 { return cg_arm_insn(0xD65F03C0); }
 fn cg_arm_nop() -> i64 { return cg_arm_insn(0xD503201F); }
+
+// br xN (indirect unconditional branch): 0xD61F0000 | (Rn<<5)
+fn cg_arm_jmp_reg(r: i64) -> i64 {
+    return cg_arm_insn(0xD61F0000 | ((r & 31) << 5));
+}
+
+// adr Xd, label (PC-relative address within +-1 MiB; patched by CG_FIXUP_ARM64_ADR).
+fn cg_arm_lea_label(dst: i64, label_id: i64) -> i64 {
+    let off: i64 = array_length(cg_code);
+    cg_arm_insn(0x10000000 | (dst & 31));
+    cg_add_fixup_at(off, label_id, CG_FIXUP_ARM64_ADR);
+    return 0;
+}
 
 // test (set flags from AND, no store): ands XZR, Xn, Xm -> 0xEA000000 | (m<<16) | (n<<5) | 31
 // (unused by the self-hosted codegen paths; provided for structural parity.)
@@ -969,12 +1001,17 @@ fn cg_expr_type(e: i64) -> i64 {
     if (k == (NK::Ident as i64)) {
         let lt: i64 = cg_lookup_local_type(nk_tok(e));
         if (lt >= 0) { return lt; }
+        if (cg_cur_lambda_id >= 0) {
+            let ct: i64 = cg_lookup_capture_type(cg_cur_lambda_id, nk_name(e));
+            if (ct >= 0) { return ct; }
+        }
         let g: i64 = find_global(nk_name(e));
         if (g >= 0) { return global_type(g); }
         return -1;
     }
     if (k == (NK::FieldExpr as i64)) {
         let bt: i64 = cg_expr_type(nk_a(e));
+        if (ty_is_slice(bt) == 1 && nk_name(e) == string_from_slice("len")) { return TY_I64; }
         let row: i64 = find_struct(ty_struct_name(bt));
         if (row >= 0) { return struct_field_type(row, nk_name(e)); }
         return -1;
@@ -1019,6 +1056,13 @@ fn cg_expr_type(e: i64) -> i64 {
             if (nk_b(lt) >= 0) { return resolve_type(nk_b(lt)); }
             return TY_I64;
         }
+        if (cg_cur_lambda_id >= 0) {
+            let ct: i64 = cg_lookup_capture_type(cg_cur_lambda_id, nm);
+            if (ct >= 0 && ty_is_fn(ct) == 1) {
+                if (nk_b(ct) >= 0) { return resolve_type(nk_b(ct)); }
+                return TY_I64;
+            }
+        }
         let g: i64 = find_global(nm);
         if (g >= 0) {
             let gt: i64 = global_type(g);
@@ -1027,7 +1071,36 @@ fn cg_expr_type(e: i64) -> i64 {
                 return TY_I64;
             }
         }
+        if (nm == string_from_slice("len")) { return TY_I64; }
         return -1;
+    }
+    if (k == (NK::ViewExpr as i64)) {
+        let bt: i64 = cg_expr_type(nk_a(e));
+        if (bt < 0) { return -1; }
+        if (ty_is_slice(bt) == 1) { return bt; }
+        let st: i64 = alloc_node(NK::Type as i64);
+        set_d(st, Prim::Void as i64);
+        set_f(st, 1);
+        set_a(st, resolve_type(ty_elem(bt)));
+        return st;
+    }
+    if (k == (NK::LambdaExpr as i64)) {
+        let ft: i64 = alloc_node(NK::Type as i64);
+        set_d(ft, Prim::I64 as i64);
+        set_f(ft, 2);
+        set_b(ft, resolve_type(nk_b(e)));
+        let mut first_pt: i64 = -1;
+        let mut prev_pt: i64 = -1;
+        let mut p: i64 = nk_a(e);
+        while (p >= 0) {
+            let cp: i64 = clone_type_node(resolve_type(nk_a(p)));
+            if (first_pt < 0) { first_pt = cp; }
+            else { set_next(prev_pt, cp); }
+            prev_pt = cp;
+            p = nk_next(p);
+        }
+        if (first_pt >= 0) { set_a(ft, first_pt); }
+        return ft;
     }
     if (k == (NK::StructLit as i64)) {
         let row: i64 = find_struct(nk_name(e));
@@ -1124,13 +1197,33 @@ fn cg_store_reg_mem(base: i64, disp: i64, src: i64) -> i64 {
 }
 
 // call r64 (indirect) -> FF /2 with mod=11
-// ARM64: blr xN (0xD63F0000 | (n<<5)). Unused by the self-hosted paths (which
-// use call rel32 for script-to-script calls); provided for structural parity.
+// ARM64: blr xN (0xD63F0000 | (n<<5)).
 fn cg_call_reg(r: i64) -> i64 {
     if (cg_target == CG_TARGET_ARM64) { return cg_arm_insn(0xD63F0000 | ((r & 31) << 5)); }
     if (cg_is_extended(r) != 0) { cg_byte(cg_rex(0, 0, 0, 1)); }
     cg_byte(0xFF);
     cg_byte(cg_modrm(3, 2, r));
+    return 0;
+}
+
+// jmp r64 (indirect unconditional jump) -> FF /4 with mod=11; ARM64: br xN.
+fn cg_jmp_reg(r: i64) -> i64 {
+    if (cg_target == CG_TARGET_ARM64) { return cg_arm_jmp_reg(r); }
+    if (cg_is_extended(r) != 0) { cg_byte(cg_rex(0, 0, 0, 1)); }
+    cg_byte(0xFF);
+    cg_byte(cg_modrm(3, 4, r));
+    return 0;
+}
+
+// PC-relative runtime address of a label into `dst`:
+// x64: lea dst, [rip + rel32]; ARM64: adr dst, label.
+fn cg_lea_label(dst: i64, label_id: i64) -> i64 {
+    if (cg_target == CG_TARGET_ARM64) { return cg_arm_lea_label(dst, label_id); }
+    cg_byte(cg_rex(1, cg_is_extended(dst), 0, 0));
+    cg_byte(0x8D);
+    cg_byte(cg_modrm(0, dst, 5));
+    cg_add_fixup(label_id, CG_FIXUP_REL32);
+    cg_imm32(0);
     return 0;
 }
 
@@ -1279,6 +1372,20 @@ fn cg_resolve_fixups() -> i64 {
             array_set_u8(cg_code, fix_off + 1, (patched >> 8) & 0xFF);
             array_set_u8(cg_code, fix_off + 2, (patched >> 16) & 0xFF);
             array_set_u8(cg_code, fix_off + 3, (patched >> 24) & 0xFF);
+        } else if (kind == CG_FIXUP_ARM64_ADR) {
+            // ADR imm21 (byte offset from instruction): immlo[1:0] in bits[30:29], immhi[18:0] in bits[23:5]
+            let rel: i64 = target - fix_off;
+            let enc: i64 = (array_get_u8(cg_code, fix_off) as i64)
+                | ((array_get_u8(cg_code, fix_off + 1) as i64) << 8)
+                | ((array_get_u8(cg_code, fix_off + 2) as i64) << 16)
+                | ((array_get_u8(cg_code, fix_off + 3) as i64) << 24);
+            let immlo: i64 = rel & 3;
+            let immhi: i64 = (rel >> 2) & 0x7FFFF;
+            let patched: i64 = (enc & 0x1F00001F) | (immlo << 29) | (immhi << 5);
+            array_set_u8(cg_code, fix_off + 0, patched & 0xFF);
+            array_set_u8(cg_code, fix_off + 1, (patched >> 8) & 0xFF);
+            array_set_u8(cg_code, fix_off + 2, (patched >> 16) & 0xFF);
+            array_set_u8(cg_code, fix_off + 3, (patched >> 24) & 0xFF);
         } else {
             // REL32: rel = target - (fix_off + 4)  (rel from end of insn)
             let rel: i64 = target - (fix_off + 4);
@@ -1374,6 +1481,54 @@ fn cg_lookup_local_type(name_tok: i64) -> i64 {
     return -1;
 }
 
+// Lambda capture layout helpers: each captured var of lambda `lid` occupies
+// contiguous 8-byte words starting at word offset 0 in the lambda's env buffer.
+fn cg_lookup_capture_word_off(lid: i64, name: string) -> i64 {
+    if (lid < 0 || g_lambda_caps == 0) { return -1; }
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    let mut woff: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            let ctok: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1);
+            let cty: i64  = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2);
+            if (tok_name(ctok) == name) { return woff; }
+            woff = woff + cg_type_words(cty);
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn cg_lookup_capture_type(lid: i64, name: string) -> i64 {
+    if (lid < 0 || g_lambda_caps == 0) { return -1; }
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            let ctok: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1);
+            if (tok_name(ctok) == name) { return array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2); }
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn cg_lambda_env_words(lid: i64) -> i64 {
+    if (lid < 0 || g_lambda_caps == 0) { return 0; }
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    let mut total: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            let cty: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2);
+            total = total + cg_type_words(cty);
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
 // look up a function's entry label by name. Returns the label id, or -1 if
 // the name is not in cg_fn_labels (i.e. the fn was not declared in the
 // program). Names are stored as token indices and compared by text via
@@ -1383,7 +1538,7 @@ fn cg_lookup_fn_label(name: string) -> i64 {
     let mut i: i64 = 0;
     while (i < n) {
         let tok: i64 = array_get_i64(cg_fn_labels, i * 2);
-        if (tok_name(tok) == name) { return array_get_i64(cg_fn_labels, i * 2 + 1); }
+        if (tok >= 0 && tok_name(tok) == name) { return array_get_i64(cg_fn_labels, i * 2 + 1); }
         i = i + 1;
     }
     return -1;
@@ -1396,6 +1551,8 @@ fn cg_lookup_fn_label(name: string) -> i64 {
 // Number of 8-byte storage words occupied by type `t` in the self-hosted frame/globals.
 fn cg_type_words(t: i64) -> i64 {
     if (t < 0) { return 1; }
+    if (ty_is_slice(t) == 1) { return 2; }
+    if (ty_is_fn(t) == 1) { return 2; }
     if (ty_is_array(t) == 1) {
         let len: i64 = ty_array_len(t);
         let ew: i64 = cg_type_words(resolve_type(ty_elem(t)));
@@ -1453,6 +1610,7 @@ fn cg_type_byte_size(t: i64) -> i64 {
         return total;
     }
     if (ty_is_enum(t) == 1) { return 4; }
+    if (ty_is_slice(t) == 1) { return 16; }
     if (ty_is_fn(t) == 1 || ty_is_string(t) == 1) { return 8; }
     let p: i64 = nk_d(t);
     if (p == (Prim::Bool as i64) || p == (Prim::I8 as i64) || p == (Prim::U8 as i64)) { return 1; }
@@ -1521,7 +1679,7 @@ fn cg_lookup_global(name_tok: i64) -> i64 {
 fn cg_global_offset(row: i64) -> i64 { return array_get_i64(cg_globals, row * 4 + 1); }
 fn cg_global_type_at(row: i64) -> i64 { return array_get_i64(cg_globals, row * 4 + 2); }
 
-// Compute total 8-byte words needed for all globals in the last sema'd program.
+// Compute total 8-byte words needed for all globals (+ 2 exception slots if used).
 fn codegen_calc_global_words() -> i64 {
     let n: i64 = array_length(g_globals) / GLOBAL_STRIDE;
     let mut total: i64 = 0;
@@ -1531,12 +1689,15 @@ fn codegen_calc_global_words() -> i64 {
         total = total + cg_type_words(gt);
         i = i + 1;
     }
+    if (s_uses_exceptions != 0) { total = total + 2; }
     return total;
 }
 
 fn cg_layout_globals() -> i64 {
     cg_globals = array_new(8, 0);
     cg_global_total_words = 0;
+    cg_exc_head_off = -1;
+    cg_exc_val_off = -1;
     let n: i64 = array_length(g_globals) / GLOBAL_STRIDE;
     let mut i: i64 = 0;
     while (i < n) {
@@ -1549,6 +1710,11 @@ fn cg_layout_globals() -> i64 {
         array_push_i64(cg_globals, w);
         cg_global_total_words = cg_global_total_words + w;
         i = i + 1;
+    }
+    if (s_uses_exceptions != 0) {
+        cg_exc_head_off = cg_global_total_words * 8;
+        cg_exc_val_off = (cg_global_total_words + 1) * 8;
+        cg_global_total_words = cg_global_total_words + 2;
     }
     return 0;
 }
@@ -1568,8 +1734,20 @@ fn cg_init() -> i64 {
     cg_globals = array_new(8, 0);
     cg_global_total_words = 0;
     cg_init_globals_label = -1;
+    cg_exc_head_off = -1;
+    cg_exc_val_off = -1;
     cg_indirect_dispatch_label = -1;
     cg_uses_indirect_dispatch = 0;
+    cg_user_fn_count = 0;
+    cg_cur_lambda_id = -1;
+    cg_lambda_env_off = 0;
+    cg_defer_flags = array_new(8, 0);
+    cg_defer_sites = array_new(8, 0);
+    cg_defer_site_count = 0;
+    cg_defer_locals_snap = array_new(8, 0);
+    cg_defer_snap_len = 0;
+    cg_try_depth = 0;
+    cg_try_defer_marks = array_new(8, 0);
     cg_cur_ret_type = -1;
     cg_ret_ptr_off = 0;
     cg_err = 0;
@@ -1701,9 +1879,33 @@ fn cg_emit_copy_words(slots: i64) -> i64 {
     return 0;
 }
 
+// Helper: compute runtime address of named variable `name_tok` (local, lambda capture, or global) into R11.
+fn cg_eval_var_addr_by_tok(name_tok: i64) -> i64 {
+    let off: i64 = cg_lookup_local(name_tok);
+    if (off != 0) {
+        cg_lea_base_disp(R11, RBP, off);
+        return 0;
+    }
+    if (cg_cur_lambda_id >= 0) {
+        let woff: i64 = cg_lookup_capture_word_off(cg_cur_lambda_id, tok_name(name_tok));
+        if (woff >= 0) {
+            cg_load_reg_mem(R11, RBP, cg_lambda_env_off);
+            if (woff > 0) { cg_add_reg_imm32(R11, woff * 8); }
+            return 0;
+        }
+    }
+    let g: i64 = cg_lookup_global(name_tok);
+    if (g >= 0) {
+        cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
+        return 0;
+    }
+    if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: unknown variable '") + tok_name(name_tok) + string_from_slice("'"); }
+    return 0;
+}
+
 // Compute the runtime address of lvalue `e` into R11 (r11 on x64, x10 on ARM64).
-// Supports local & global Idents, arbitrarily nested FieldExprs (a.b.c), and
-// bounds-checked IndexExprs (a[i], a[i].x, s.buf[i]).
+// Supports local, captured & global Idents, arbitrarily nested FieldExprs (a.b.c),
+// and bounds-checked IndexExprs on both fixed arrays and slices (a[i], s[i].x).
 fn cg_eval_lvalue_addr(e: i64) -> i64 {
     if (e < 0) {
         if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: missing lvalue"); }
@@ -1711,18 +1913,7 @@ fn cg_eval_lvalue_addr(e: i64) -> i64 {
     }
     let k: i64 = nk_kind(e);
     if (k == (NK::Ident as i64)) {
-        let off: i64 = cg_lookup_local(nk_tok(e));
-        if (off != 0) {
-            cg_lea_base_disp(R11, RBP, off);
-            return 0;
-        }
-        let g: i64 = cg_lookup_global(nk_tok(e));
-        if (g >= 0) {
-            cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
-            return 0;
-        }
-        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: unknown variable '") + nk_name(e) + string_from_slice("'"); }
-        return 0;
+        return cg_eval_var_addr_by_tok(nk_tok(e));
     }
     if (k == (NK::FieldExpr as i64)) {
         let base: i64 = nk_a(e);
@@ -1741,8 +1932,36 @@ fn cg_eval_lvalue_addr(e: i64) -> i64 {
         let base: i64 = nk_a(e);
         let idx_expr: i64 = nk_b(e);
         let bt: i64 = cg_expr_type(base);
+        if (bt >= 0 && ty_is_slice(bt) == 1) {
+            let elem_words: i64 = cg_type_words(resolve_type(ty_elem(bt)));
+            // Evaluate index -> push; materialize slice {ptr, len} into 16B stack temp.
+            cg_eval(idx_expr);
+            if (cg_err != 0) { return 0; }
+            cg_push(RAX);
+            cg_sub_reg_imm32(RSP, 16);
+            cg_lea_base_disp(R11, RSP, 0);
+            cg_push(R11);
+            cg_store_to_pushed_addr(base, bt);
+            cg_pop(RCX);
+            if (cg_err != 0) { cg_add_reg_imm32(RSP, 16); cg_pop(RCX); return 0; }
+            cg_load_reg_mem(R11, RSP, 0);   // ptr
+            cg_load_reg_mem(RAX, RSP, 8);   // len
+            cg_add_reg_imm32(RSP, 16);
+            cg_pop(RCX);                    // idx
+            // Unsigned bounds check: idx < len (negative idx traps).
+            cg_cmp_reg_reg(RCX, RAX);
+            let ok_l: i64 = cg_alloc_label();
+            cg_jcc(COND_ULT, ok_l);
+            cg_trap();
+            cg_bind(ok_l);
+            // R11 = ptr + idx * (elem_words * 8)
+            cg_mov_reg_imm64(RAX, elem_words * 8);
+            cg_imul_reg_reg(RCX, RAX);
+            cg_add_reg_reg(R11, RCX);
+            return 0;
+        }
         if (bt < 0 || ty_is_array(bt) == 0) {
-            if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: index base is not a fixed array"); }
+            if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: index base is not an array or slice"); }
             return 0;
         }
         let arr_len: i64 = ty_array_len(bt);
@@ -1808,10 +2027,35 @@ fn cg_store_to_pushed_addr(val_expr: i64, target_ty: i64) -> i64 {
         return 0;
     }
 
-    // 2. Array literal: initialize each element into [dst + idx * elem_words * 8].
+    // 2. Array literal: either fixed array T[N] (store directly into [dst])
+    //    or slice T[] (allocate frame backing storage and store {ptr, len} into [dst]).
     if (vk == (NK::ArrayLit as i64)) {
         let et: i64 = resolve_type(ty_elem(target_ty));
         let ew: i64 = cg_type_words(et);
+        if (ty_is_slice(target_ty) == 1) {
+            let mut cnt: i64 = 0;
+            let mut cur: i64 = nk_a(val_expr);
+            while (cur >= 0) { cnt = cnt + 1; cur = nk_next(cur); }
+            let back_off: i64 = cg_alloc_local_t(-1, TY_I64, cnt * ew);
+            if (cg_err != 0) { return 0; }
+            let mut el: i64 = nk_a(val_expr);
+            let mut idx: i64 = 0;
+            while (el >= 0) {
+                cg_lea_base_disp(R11, RBP, back_off + idx * ew * 8);
+                cg_push(R11);
+                cg_store_to_pushed_addr(el, et);
+                cg_pop(RCX);
+                if (cg_err != 0) { return 0; }
+                idx = idx + 1;
+                el = nk_next(el);
+            }
+            cg_load_reg_mem(R10, RSP, 0);
+            cg_lea_base_disp(R11, RBP, back_off);
+            cg_store_reg_mem(R10, 0, R11);
+            cg_mov_reg_imm64(RAX, cnt);
+            cg_store_reg_mem(R10, 8, RAX);
+            return 0;
+        }
         let mut el: i64 = nk_a(val_expr);
         let mut idx: i64 = 0;
         while (el >= 0) {
@@ -1824,6 +2068,81 @@ fn cg_store_to_pushed_addr(val_expr: i64, target_ty: i64) -> i64 {
             idx = idx + 1;
             el = nk_next(el);
         }
+        return 0;
+    }
+
+    // 2b. Slice view expression `arr[..]` -> store {ptr, len} into [dst].
+    if (vk == (NK::ViewExpr as i64)) {
+        let base: i64 = nk_a(val_expr);
+        let bt: i64 = cg_expr_type(base);
+        if (bt >= 0 && ty_is_slice(bt) == 1) {
+            return cg_store_to_pushed_addr(base, target_ty);
+        }
+        if (bt < 0 || ty_is_array(bt) == 0) {
+            if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: slice view base must be a fixed array or slice"); }
+            return 0;
+        }
+        cg_eval_lvalue_addr(base);
+        if (cg_err != 0) { return 0; }
+        cg_load_reg_mem(R10, RSP, 0);
+        cg_store_reg_mem(R10, 0, R11);
+        cg_mov_reg_imm64(RAX, ty_array_len(bt));
+        cg_store_reg_mem(R10, 8, RAX);
+        return 0;
+    }
+
+    // 2c. Function handle `&fn` -> 16-byte {fn_id, 0} closure pair.
+    if (vk == (NK::FnHandleExpr as i64)) {
+        let frow: i64 = find_fn(nk_name(val_expr));
+        if (frow < 0) {
+            if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: unknown function in '&'"); }
+            return 0;
+        }
+        cg_load_reg_mem(R10, RSP, 0);
+        cg_mov_reg_imm64(RAX, frow + 1);
+        cg_store_reg_mem(R10, 0, RAX);
+        cg_mov_reg_imm64(RAX, 0);
+        cg_store_reg_mem(R10, 8, RAX);
+        return 0;
+    }
+
+    // 2d. Lambda expression -> 16-byte {lambda_fn_id, env_ptr} closure pair.
+    if (vk == (NK::LambdaExpr as i64)) {
+        let lid: i64 = nk_f(val_expr);
+        let fn_id: i64 = cg_user_fn_count + 1 + lid;
+        let env_words: i64 = cg_lambda_env_words(lid);
+        if (env_words == 0) {
+            cg_load_reg_mem(R10, RSP, 0);
+            cg_mov_reg_imm64(RAX, fn_id);
+            cg_store_reg_mem(R10, 0, RAX);
+            cg_mov_reg_imm64(RAX, 0);
+            cg_store_reg_mem(R10, 8, RAX);
+            return 0;
+        }
+        let env_off: i64 = cg_alloc_local_t(-1, TY_I64, env_words);
+        if (cg_err != 0) { return 0; }
+        let ncaps: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+        let mut ci: i64 = 0;
+        let mut woff: i64 = 0;
+        while (ci < ncaps) {
+            if (array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 0) == lid) {
+                let ctok: i64 = array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 1);
+                let cty: i64  = array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 2);
+                let cw: i64   = cg_type_words(cty);
+                cg_eval_var_addr_by_tok(ctok);
+                if (cg_err != 0) { return 0; }
+                cg_mov_reg_reg(RDX, R11);
+                cg_lea_base_disp(R10, RBP, env_off + woff * 8);
+                cg_emit_copy_words(cw);
+                woff = woff + cw;
+            }
+            ci = ci + 1;
+        }
+        cg_load_reg_mem(R10, RSP, 0);
+        cg_mov_reg_imm64(RAX, fn_id);
+        cg_store_reg_mem(R10, 0, RAX);
+        cg_lea_base_disp(RAX, RBP, env_off);
+        cg_store_reg_mem(R10, 8, RAX);
         return 0;
     }
 
@@ -1919,6 +2238,16 @@ fn cg_eval(e: i64) -> i64 {
             else { cg_load_reg_mem(RAX, RBP, off); }
             return 0;
         }
+        if (cg_cur_lambda_id >= 0) {
+            let woff: i64 = cg_lookup_capture_word_off(cg_cur_lambda_id, nk_name(e));
+            if (woff >= 0) {
+                let ct: i64 = cg_lookup_capture_type(cg_cur_lambda_id, nk_name(e));
+                cg_load_reg_mem(R11, RBP, cg_lambda_env_off);
+                if (ty_is_float(ct) == 1) { cg_load_float_base(XMM0, R11, woff * 8, cg_float_is64_type(ct)); }
+                else { cg_load_reg_mem(RAX, R11, woff * 8); }
+                return 0;
+            }
+        }
         let g: i64 = cg_lookup_global(nk_tok(e));
         if (g >= 0) {
             let gt: i64 = cg_global_type_at(g);
@@ -1961,6 +2290,18 @@ fn cg_enum_value(enum_name: string, variant_name: string) -> i64 {
 
 fn cg_eval_fieldexpr(e: i64) -> i64 {
     let base: i64 = nk_a(e);
+    let bt_check: i64 = cg_expr_type(base);
+    if (ty_is_slice(bt_check) == 1 && nk_name(e) == string_from_slice("len")) {
+        cg_sub_reg_imm32(RSP, 16);
+        cg_lea_base_disp(R11, RSP, 0);
+        cg_push(R11);
+        cg_store_to_pushed_addr(base, bt_check);
+        cg_pop(RCX);
+        if (cg_err != 0) { cg_add_reg_imm32(RSP, 16); return 0; }
+        cg_load_reg_mem(RAX, RSP, 8);
+        cg_add_reg_imm32(RSP, 16);
+        return 0;
+    }
     let ft: i64 = cg_expr_type(e);
     // Support rvalue struct call base: `make_pair(1, 2).x`
     if (nk_kind(base) == (NK::CallExpr as i64)) {
@@ -2430,14 +2771,38 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
                     call_kind = 2;
                     ind_fn_ty = lt;
                 } else {
-                    let g: i64 = find_global(name);
-                    if (g >= 0) {
-                        let gt: i64 = global_type(g);
-                        if (ty_is_fn(gt) == 1) {
-                            call_kind = 2;
-                            ind_fn_ty = gt;
+                    let mut cap_t: i64 = -1;
+                    if (cg_cur_lambda_id >= 0) { cap_t = cg_lookup_capture_type(cg_cur_lambda_id, name); }
+                    if (cap_t >= 0 && ty_is_fn(cap_t) == 1) {
+                        call_kind = 2;
+                        ind_fn_ty = cap_t;
+                    } else {
+                        let g: i64 = find_global(name);
+                        if (g >= 0) {
+                            let gt: i64 = global_type(g);
+                            if (ty_is_fn(gt) == 1) {
+                                call_kind = 2;
+                                ind_fn_ty = gt;
+                            }
                         }
                     }
+                }
+                if (call_kind < 0 && name == string_from_slice("len")) {
+                    let arg0: i64 = nk_a(e);
+                    let at: i64 = cg_expr_type(arg0);
+                    if (ty_is_array(at) == 1) {
+                        cg_mov_reg_imm64(RAX, ty_array_len(at));
+                        return 0;
+                    }
+                    cg_sub_reg_imm32(RSP, 16);
+                    cg_lea_base_disp(R11, RSP, 0);
+                    cg_push(R11);
+                    cg_store_to_pushed_addr(arg0, at);
+                    cg_pop(RCX);
+                    if (cg_err != 0) { cg_add_reg_imm32(RSP, 16); return 0; }
+                    cg_load_reg_mem(RAX, RSP, 8);
+                    cg_add_reg_imm32(RSP, 16);
+                    return 0;
                 }
             }
         }
@@ -2548,7 +2913,7 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
     let mut out_area: i64 = stk_count * 8;
     if (cg_target == CG_TARGET_X64) { out_area = 32 + stk_count * 8; }
     let mut ind_slot_bytes: i64 = 0;
-    if (call_kind == 2) { ind_slot_bytes = 8; }
+    if (call_kind == 2) { ind_slot_bytes = 16; }
     let mut dummy_ret_bytes: i64 = 0;
     if (hidden_ret == 1 && has_pushed_ret_ptr == 0) {
         dummy_ret_bytes = cg_round16(cg_type_words(ret_ty) * 8);
@@ -2559,23 +2924,22 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
 
     if (total_call_bytes > 0) { cg_sub_reg_imm32(RSP, total_call_bytes); }
 
-    // If indirect call, evaluate target handle and save at [RSP + out_area + total_argc * 8].
+    // If indirect call, materialize 16-byte {fn_id, env_ptr} at [RSP + out_area + total_argc * 8].
     if (call_kind == 2) {
         cg_uses_indirect_dispatch = 1;
+        cg_lea_base_disp(R11, RSP, out_area + total_argc * 8);
+        cg_push(R11);
         if (ind_target_expr >= 0) {
-            cg_eval(ind_target_expr);
+            cg_store_to_pushed_addr(ind_target_expr, ind_fn_ty);
+            cg_pop(RCX);
             if (cg_err != 0) { if (total_call_bytes > 0) { cg_add_reg_imm32(RSP, total_call_bytes); } return 0; }
         } else {
-            let off: i64 = cg_lookup_local(nk_tok(e));
-            if (off != 0) {
-                cg_load_reg_mem(RAX, RBP, off);
-            } else {
-                let g: i64 = cg_lookup_global(nk_tok(e));
-                cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
-                cg_load_reg_mem(RAX, R11, 0);
-            }
+            cg_eval_var_addr_by_tok(nk_tok(e));
+            if (cg_err != 0) { cg_pop(RCX); if (total_call_bytes > 0) { cg_add_reg_imm32(RSP, total_call_bytes); } return 0; }
+            cg_mov_reg_reg(RDX, R11);
+            cg_pop(R10);
+            cg_emit_copy_words(2);
         }
-        cg_store_reg_mem(RSP, out_area + total_argc * 8, RAX);
     }
 
     // Set up hidden return pointer temp at [RSP + out_area + 0] if needed.
@@ -2694,8 +3058,10 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
         cg_mov_reg_imm64_fixed(R11, 0);
         cg_call_reg(R11);
     } else {
-        // Indirect call: load handle into R11 (never an arg reg on any ABI) and call dispatch thunk.
+        // Indirect call: load {fn_id -> R11, env_ptr -> R10} (neither is an arg reg on any ABI)
+        // and call the PC-relative dispatch thunk.
         cg_load_reg_mem(R11, RSP, out_area + total_argc * 8);
+        cg_load_reg_mem(R10, RSP, out_area + total_argc * 8 + 8);
         cg_call_rel32(cg_indirect_dispatch_label);
     }
 
@@ -2710,11 +3076,143 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
 // the current function's epilogue label (set in cg_compile_func)
 global cg_epilogue_label : i64 = 0;
 
-// Separate loop (continue) vs break (loop or switch) context for fail-closed control flow.
-global cg_loop_depth    : i64 = 0;
-global cg_loop_continue : i64 = 0;
-global cg_break_depth   : i64 = 0;
-global cg_break_label   : i64 = 0;
+// Separate loop (continue) vs break (loop or switch) context for fail-closed control flow,
+// plus defer cleanup marks and try-handler depths retained by each transfer.
+global cg_loop_depth       : i64 = 0;
+global cg_loop_continue    : i64 = 0;
+global cg_loop_defer_mark  : i64 = 0;
+global cg_loop_try_depth   : i64 = 0;
+global cg_break_depth      : i64 = 0;
+global cg_break_label      : i64 = 0;
+global cg_break_defer_mark : i64 = 0;
+global cg_break_try_depth  : i64 = 0;
+
+// -----------------------------------------------------------------------------
+// Defer cleanup & try-handler unwind helpers.
+// -----------------------------------------------------------------------------
+fn cg_init_defer_flags_block(b: i64) -> i64 {
+    if (b < 0) { return 0; }
+    let mut s: i64 = nk_a(b);
+    while (s >= 0) {
+        cg_init_defer_flags_stmt(s);
+        if (cg_err != 0) { return 0; }
+        s = nk_next(s);
+    }
+    return 0;
+}
+
+fn cg_init_defer_flags_stmt(s: i64) -> i64 {
+    if (s < 0) { return 0; }
+    let k: i64 = nk_kind(s);
+    if (k == (NK::DeferStmt as i64)) {
+        let off: i64 = cg_alloc_local_t(-1, TY_I64, 1);
+        if (cg_err != 0) { return 0; }
+        array_push_i64(cg_defer_flags, s);
+        array_push_i64(cg_defer_flags, off);
+        cg_mov_reg_imm64(RAX, 0);
+        cg_store_reg_mem(RBP, off, RAX);
+        return 0;
+    }
+    if (k == (NK::IfStmt as i64)) {
+        cg_init_defer_flags_block(nk_b(s));
+        if (nk_c(s) >= 0) { cg_init_defer_flags_block(nk_c(s)); }
+        return 0;
+    }
+    if (k == (NK::WhileStmt as i64)) { return cg_init_defer_flags_block(nk_b(s)); }
+    if (k == (NK::DoWhileStmt as i64)) { return cg_init_defer_flags_block(nk_a(s)); }
+    if (k == (NK::BlockStmt as i64)) { return cg_init_defer_flags_block(s); }
+    if (k == (NK::ForStmt as i64)) { return cg_init_defer_flags_block(nk_e(s)); }
+    if (k == (NK::ForEachStmt as i64)) { return cg_init_defer_flags_block(nk_b(s)); }
+    if (k == (NK::TryCatchStmt as i64)) {
+        cg_init_defer_flags_block(nk_a(s));
+        return cg_init_defer_flags_block(nk_b(s));
+    }
+    if (k == (NK::SwitchStmt as i64)) {
+        let mut c: i64 = nk_b(s);
+        while (c >= 0) {
+            let mut st: i64 = nk_b(c);
+            while (st >= 0) { cg_init_defer_flags_stmt(st); st = nk_next(st); }
+            c = nk_next(c);
+        }
+        return 0;
+    }
+    if (k == (NK::MatchStmt as i64)) {
+        let mut a: i64 = nk_b(s);
+        while (a >= 0) { cg_init_defer_flags_block(nk_b(a)); a = nk_next(a); }
+        return 0;
+    }
+    return 0;
+}
+
+fn cg_lookup_defer_flag(stmt_node: i64) -> i64 {
+    let n: i64 = array_length(cg_defer_flags) / 2;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(cg_defer_flags, i * 2) == stmt_node) {
+            return array_get_i64(cg_defer_flags, i * 2 + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn cg_emit_defer_site(site_idx: i64) -> i64 {
+    let expr_node: i64  = array_get_i64(cg_defer_sites, site_idx * 4 + 0);
+    let flag_off: i64   = array_get_i64(cg_defer_sites, site_idx * 4 + 1);
+    let snap_start: i64 = array_get_i64(cg_defer_sites, site_idx * 4 + 2);
+    let snap_len: i64   = array_get_i64(cg_defer_sites, site_idx * 4 + 3);
+
+    cg_load_reg_mem(RAX, RBP, flag_off);
+    cg_cmp_reg_imm32(RAX, 0);
+    let skip_l: i64 = cg_alloc_label();
+    cg_jcc(COND_E, skip_l);
+
+    // Clear flag before running so each activation executes at most once.
+    cg_mov_reg_imm64(RAX, 0);
+    cg_store_reg_mem(RBP, flag_off, RAX);
+
+    if (expr_node >= 0) {
+        let saved_locals: i64 = cg_locals;
+        let saved_local_len: i64 = cg_local_len;
+        let mut snap_arr: i64 = array_new(8, snap_len);
+        let mut si: i64 = 0;
+        while (si < snap_len) {
+            array_set_i64(snap_arr, si, array_get_i64(cg_defer_locals_snap, snap_start + si));
+            si = si + 1;
+        }
+        cg_locals = snap_arr;
+        cg_local_len = snap_len;
+        cg_eval(expr_node);
+        cg_locals = saved_locals;
+        cg_local_len = saved_local_len;
+    }
+    cg_bind(skip_l);
+    return 0;
+}
+
+fn cg_emit_defers_to(target_count: i64) -> i64 {
+    let mut i: i64 = cg_defer_site_count - 1;
+    while (i >= target_count) {
+        cg_emit_defer_site(i);
+        if (cg_err != 0) { return 0; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+// Pop `pops` TryFrames from exc_head using only R10 & R11 (preserves RAX/XMM0!).
+fn cg_emit_try_unwind(pops: i64) -> i64 {
+    if (pops <= 0 || cg_exc_head_off < 0) { return 0; }
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_head_off);
+    cg_load_reg_mem(R10, R11, 0);
+    let mut k: i64 = 0;
+    while (k < pops) {
+        cg_load_reg_mem(R10, R10, 0);
+        k = k + 1;
+    }
+    cg_store_reg_mem(R11, 0, R10);
+    return 0;
+}
 
 fn cg_compile_stmt(s: i64) -> i64 {
     if (s < 0) { return 0; }
@@ -2765,15 +3263,32 @@ fn cg_compile_stmt(s: i64) -> i64 {
             cg_store_to_pushed_addr(val, cg_cur_ret_type);
             cg_pop(RCX);
             if (cg_err != 0) { return 0; }
+            if (cg_defer_site_count > 0) { cg_emit_defers_to(0); }
+            if (cg_try_depth > 0) { cg_emit_try_unwind(cg_try_depth); }
             cg_jmp(cg_epilogue_label);
             return 0;
         }
         if (val >= 0) {
             cg_eval(val);
             if (cg_err != 0) { return 0; }
+            if (cg_defer_site_count > 0) {
+                if (ty_is_float(cg_cur_ret_type) == 1) {
+                    cg_sub_reg_imm32(RSP, 16);
+                    cg_store_float_base(RSP, 0, XMM0, cg_float_is64_type(cg_cur_ret_type));
+                    cg_emit_defers_to(0);
+                    cg_load_float_base(XMM0, RSP, 0, cg_float_is64_type(cg_cur_ret_type));
+                    cg_add_reg_imm32(RSP, 16);
+                } else {
+                    cg_push(RAX);
+                    cg_emit_defers_to(0);
+                    cg_pop(RAX);
+                }
+            }
         } else {
+            if (cg_defer_site_count > 0) { cg_emit_defers_to(0); }
             cg_mov_reg_imm64(RAX, 0);
         }
+        if (cg_try_depth > 0) { cg_emit_try_unwind(cg_try_depth); }
         cg_jmp(cg_epilogue_label);
         return 0;
     }
@@ -2786,6 +3301,8 @@ fn cg_compile_stmt(s: i64) -> i64 {
             if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: break outside loop or switch"); }
             return 0;
         }
+        if (cg_defer_site_count > cg_break_defer_mark) { cg_emit_defers_to(cg_break_defer_mark); }
+        if (cg_try_depth > cg_break_try_depth) { cg_emit_try_unwind(cg_try_depth - cg_break_try_depth); }
         cg_jmp(cg_break_label);
         return 0;
     }
@@ -2794,27 +3311,71 @@ fn cg_compile_stmt(s: i64) -> i64 {
             if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: continue outside loop"); }
             return 0;
         }
+        if (cg_defer_site_count > cg_loop_defer_mark) { cg_emit_defers_to(cg_loop_defer_mark); }
+        if (cg_try_depth > cg_loop_try_depth) { cg_emit_try_unwind(cg_try_depth - cg_loop_try_depth); }
         cg_jmp(cg_loop_continue);
         return 0;
     }
     if (k == (NK::ForStmt as i64)) { return cg_compile_for(s); }
+    if (k == (NK::ForEachStmt as i64)) { return cg_compile_foreach(s); }
     if (k == (NK::SwitchStmt as i64)) { return cg_compile_switch(s); }
     if (k == (NK::MatchStmt as i64)) { return cg_compile_match(s); }
+    if (k == (NK::DeferStmt as i64)) {
+        let flag_off: i64 = cg_lookup_defer_flag(s);
+        cg_mov_reg_imm64(RAX, 1);
+        cg_store_reg_mem(RBP, flag_off, RAX);
+        // Snapshot current lexical local bindings for deferred evaluation
+        let snap_start: i64 = cg_defer_snap_len;
+        let snap_len: i64 = cg_local_len;
+        if (array_length(cg_defer_locals_snap) < snap_start + snap_len) {
+            array_resize(cg_defer_locals_snap, snap_start + snap_len);
+        }
+        let mut si: i64 = 0;
+        while (si < snap_len) {
+            array_set_i64(cg_defer_locals_snap, snap_start + si, array_get_i64(cg_locals, si));
+            si = si + 1;
+        }
+        cg_defer_snap_len = snap_start + snap_len;
+        if (array_length(cg_defer_sites) < (cg_defer_site_count + 1) * 4) {
+            array_resize(cg_defer_sites, (cg_defer_site_count + 1) * 4);
+        }
+        array_set_i64(cg_defer_sites, cg_defer_site_count * 4 + 0, nk_a(s));
+        array_set_i64(cg_defer_sites, cg_defer_site_count * 4 + 1, flag_off);
+        array_set_i64(cg_defer_sites, cg_defer_site_count * 4 + 2, snap_start);
+        array_set_i64(cg_defer_sites, cg_defer_site_count * 4 + 3, snap_len);
+        cg_defer_site_count = cg_defer_site_count + 1;
+        return 0;
+    }
+    if (k == (NK::TryCatchStmt as i64)) { return cg_compile_trycatch(s); }
+    if (k == (NK::ThrowStmt as i64)) { return cg_compile_throw(s); }
 
     if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: statement kind unsupported"); }
     return 0;
 }
 
-// compile a block: push scope, compile each stmt, pop scope.
+// compile a block: push scope + defer cleanup mark, compile each stmt, run
+// block-local defers in LIFO order on normal exit, pop scope.
 fn cg_compile_block(b: i64) -> i64 {
     if (b < 0) { return 0; }
     cg_push_scope();
+    let defer_mark: i64 = cg_defer_site_count;
+    let snap_mark: i64 = cg_defer_snap_len;
     let mut s: i64 = nk_a(b);
     while (s >= 0) {
         cg_compile_stmt(s);
-        if (cg_err != 0) { cg_pop_scope(); return 0; }
+        if (cg_err != 0) {
+            cg_defer_site_count = defer_mark;
+            cg_defer_snap_len = snap_mark;
+            cg_pop_scope();
+            return 0;
+        }
         s = nk_next(s);
     }
+    if (cg_defer_site_count > defer_mark) {
+        cg_emit_defers_to(defer_mark);
+    }
+    cg_defer_site_count = defer_mark;
+    cg_defer_snap_len = snap_mark;
     cg_pop_scope();
     return 0;
 }
@@ -2864,19 +3425,31 @@ fn cg_compile_while(s: i64) -> i64 {
 
     let saved_ldepth: i64 = cg_loop_depth;
     let saved_cont: i64   = cg_loop_continue;
+    let saved_ldef: i64   = cg_loop_defer_mark;
+    let saved_ltry: i64   = cg_loop_try_depth;
     let saved_bdepth: i64 = cg_break_depth;
     let saved_break: i64  = cg_break_label;
+    let saved_bdef: i64   = cg_break_defer_mark;
+    let saved_btry: i64   = cg_break_try_depth;
     cg_loop_depth = cg_loop_depth + 1;
     cg_loop_continue = top;
+    cg_loop_defer_mark = cg_defer_site_count;
+    cg_loop_try_depth = cg_try_depth;
     cg_break_depth = cg_break_depth + 1;
     cg_break_label = end;
+    cg_break_defer_mark = cg_defer_site_count;
+    cg_break_try_depth = cg_try_depth;
 
     cg_compile_block(body);
 
     cg_loop_depth = saved_ldepth;
     cg_loop_continue = saved_cont;
+    cg_loop_defer_mark = saved_ldef;
+    cg_loop_try_depth = saved_ltry;
     cg_break_depth = saved_bdepth;
     cg_break_label = saved_break;
+    cg_break_defer_mark = saved_bdef;
+    cg_break_try_depth = saved_btry;
     if (cg_err != 0) { return 0; }
 
     cg_jmp(top);
@@ -2896,19 +3469,31 @@ fn cg_compile_dowhile(s: i64) -> i64 {
     cg_bind(top);
     let saved_ldepth: i64 = cg_loop_depth;
     let saved_cont: i64   = cg_loop_continue;
+    let saved_ldef: i64   = cg_loop_defer_mark;
+    let saved_ltry: i64   = cg_loop_try_depth;
     let saved_bdepth: i64 = cg_break_depth;
     let saved_break: i64  = cg_break_label;
+    let saved_bdef: i64   = cg_break_defer_mark;
+    let saved_btry: i64   = cg_break_try_depth;
     cg_loop_depth = cg_loop_depth + 1;
     cg_loop_continue = cont;
+    cg_loop_defer_mark = cg_defer_site_count;
+    cg_loop_try_depth = cg_try_depth;
     cg_break_depth = cg_break_depth + 1;
     cg_break_label = end;
+    cg_break_defer_mark = cg_defer_site_count;
+    cg_break_try_depth = cg_try_depth;
 
     cg_compile_block(body);
 
     cg_loop_depth = saved_ldepth;
     cg_loop_continue = saved_cont;
+    cg_loop_defer_mark = saved_ldef;
+    cg_loop_try_depth = saved_ltry;
     cg_break_depth = saved_bdepth;
     cg_break_label = saved_break;
+    cg_break_defer_mark = saved_bdef;
+    cg_break_try_depth = saved_btry;
     if (cg_err != 0) { return 0; }
 
     cg_bind(cont);
@@ -2947,19 +3532,31 @@ fn cg_compile_for(s: i64) -> i64 {
 
     let saved_ldepth: i64 = cg_loop_depth;
     let saved_cont: i64   = cg_loop_continue;
+    let saved_ldef: i64   = cg_loop_defer_mark;
+    let saved_ltry: i64   = cg_loop_try_depth;
     let saved_bdepth: i64 = cg_break_depth;
     let saved_break: i64  = cg_break_label;
+    let saved_bdef: i64   = cg_break_defer_mark;
+    let saved_btry: i64   = cg_break_try_depth;
     cg_loop_depth = cg_loop_depth + 1;
     cg_loop_continue = cont;
+    cg_loop_defer_mark = cg_defer_site_count;
+    cg_loop_try_depth = cg_try_depth;
     cg_break_depth = cg_break_depth + 1;
     cg_break_label = end;
+    cg_break_defer_mark = cg_defer_site_count;
+    cg_break_try_depth = cg_try_depth;
 
     cg_compile_block(body);
 
     cg_loop_depth = saved_ldepth;
     cg_loop_continue = saved_cont;
+    cg_loop_defer_mark = saved_ldef;
+    cg_loop_try_depth = saved_ltry;
     cg_break_depth = saved_bdepth;
     cg_break_label = saved_break;
+    cg_break_defer_mark = saved_bdef;
+    cg_break_try_depth = saved_btry;
     if (cg_err != 0) { cg_pop_scope(); return 0; }
 
     cg_bind(cont);
@@ -3019,25 +3616,38 @@ fn cg_compile_switch(s: i64) -> i64 {
     // Emit case bodies with cg_break_label = end_l while preserving cg_loop_continue!
     let saved_bdepth: i64 = cg_break_depth;
     let saved_break: i64  = cg_break_label;
+    let saved_bdef: i64   = cg_break_defer_mark;
+    let saved_btry: i64   = cg_break_try_depth;
     cg_break_depth = cg_break_depth + 1;
     cg_break_label = end_l;
+    cg_break_defer_mark = cg_defer_site_count;
+    cg_break_try_depth = cg_try_depth;
 
     cnode = nk_b(s);
     ci = 0;
     while (cnode >= 0) {
         cg_bind(array_get_i64(case_labels, ci));
         cg_push_scope();
+        let cdef_mark: i64 = cg_defer_site_count;
+        let csnap_mark: i64 = cg_defer_snap_len;
         let mut st: i64 = nk_b(cnode);
         while (st >= 0) {
             cg_compile_stmt(st);
             if (cg_err != 0) {
+                cg_defer_site_count = cdef_mark;
+                cg_defer_snap_len = csnap_mark;
                 cg_pop_scope();
                 cg_break_depth = saved_bdepth;
                 cg_break_label = saved_break;
+                cg_break_defer_mark = saved_bdef;
+                cg_break_try_depth = saved_btry;
                 return 0;
             }
             st = nk_next(st);
         }
+        if (cg_defer_site_count > cdef_mark) { cg_emit_defers_to(cdef_mark); }
+        cg_defer_site_count = cdef_mark;
+        cg_defer_snap_len = csnap_mark;
         cg_pop_scope();
         ci = ci + 1;
         cnode = nk_next(cnode);
@@ -3045,7 +3655,201 @@ fn cg_compile_switch(s: i64) -> i64 {
 
     cg_break_depth = saved_bdepth;
     cg_break_label = saved_break;
+    cg_break_defer_mark = saved_bdef;
+    cg_break_try_depth = saved_btry;
     cg_bind(end_l);
+    return 0;
+}
+
+// compile a for-each loop over a slice: `for (x in s) { body }`
+fn cg_compile_foreach(s: i64) -> i64 {
+    let iter_expr: i64 = nk_a(s);
+    let body: i64 = nk_b(s);
+    let it: i64 = cg_expr_type(iter_expr);
+    if (it < 0 || ty_is_slice(it) == 0) {
+        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: for-each iterable is not a slice"); }
+        return 0;
+    }
+    let elem_ty: i64 = resolve_type(ty_elem(it));
+    let elem_words: i64 = cg_type_words(elem_ty);
+
+    cg_push_scope();
+    let slice_off: i64 = cg_alloc_local_t(-1, it, 2);
+    let idx_off: i64   = cg_alloc_local_t(-1, TY_I64, 1);
+    let var_off: i64   = cg_alloc_local_t(nk_tok(s), elem_ty, elem_words);
+    if (cg_err != 0) { cg_pop_scope(); return 0; }
+
+    // Materialize iterable slice {ptr, len} into [RBP + slice_off]
+    cg_lea_base_disp(R11, RBP, slice_off);
+    cg_push(R11);
+    cg_store_to_pushed_addr(iter_expr, it);
+    cg_pop(RCX);
+    if (cg_err != 0) { cg_pop_scope(); return 0; }
+
+    // idx = 0
+    cg_mov_reg_imm64(RAX, 0);
+    cg_store_reg_mem(RBP, idx_off, RAX);
+
+    let top: i64  = cg_alloc_label();
+    let cont: i64 = cg_alloc_label();
+    let end: i64  = cg_alloc_label();
+
+    cg_bind(top);
+    cg_load_reg_mem(RAX, RBP, idx_off);
+    cg_load_reg_mem(RCX, RBP, slice_off + 8);   // len
+    cg_cmp_reg_reg(RAX, RCX);
+    cg_jcc(COND_GE, end);
+
+    // Load element ptr[idx] into [RBP + var_off]
+    cg_load_reg_mem(RDX, RBP, slice_off);       // ptr
+    cg_load_reg_mem(RAX, RBP, idx_off);
+    cg_mov_reg_imm64(RCX, elem_words * 8);
+    cg_imul_reg_reg(RAX, RCX);
+    cg_add_reg_reg(RDX, RAX);
+    if (elem_words == 1) {
+        cg_load_reg_mem(RAX, RDX, 0);
+        cg_store_reg_mem(RBP, var_off, RAX);
+    } else {
+        cg_lea_base_disp(R10, RBP, var_off);
+        cg_emit_copy_words(elem_words);
+    }
+
+    let saved_ldepth: i64 = cg_loop_depth;
+    let saved_cont: i64   = cg_loop_continue;
+    let saved_ldef: i64   = cg_loop_defer_mark;
+    let saved_ltry: i64   = cg_loop_try_depth;
+    let saved_bdepth: i64 = cg_break_depth;
+    let saved_break: i64  = cg_break_label;
+    let saved_bdef: i64   = cg_break_defer_mark;
+    let saved_btry: i64   = cg_break_try_depth;
+    cg_loop_depth = cg_loop_depth + 1;
+    cg_loop_continue = cont;
+    cg_loop_defer_mark = cg_defer_site_count;
+    cg_loop_try_depth = cg_try_depth;
+    cg_break_depth = cg_break_depth + 1;
+    cg_break_label = end;
+    cg_break_defer_mark = cg_defer_site_count;
+    cg_break_try_depth = cg_try_depth;
+
+    cg_compile_block(body);
+
+    cg_loop_depth = saved_ldepth;
+    cg_loop_continue = saved_cont;
+    cg_loop_defer_mark = saved_ldef;
+    cg_loop_try_depth = saved_ltry;
+    cg_break_depth = saved_bdepth;
+    cg_break_label = saved_break;
+    cg_break_defer_mark = saved_bdef;
+    cg_break_try_depth = saved_btry;
+    if (cg_err != 0) { cg_pop_scope(); return 0; }
+
+    cg_bind(cont);
+    cg_load_reg_mem(RAX, RBP, idx_off);
+    cg_add_reg_imm32(RAX, 1);
+    cg_store_reg_mem(RBP, idx_off, RAX);
+    cg_jmp(top);
+
+    cg_bind(end);
+    cg_pop_scope();
+    return 0;
+}
+
+// compile try { try_body } catch (e) { catch_body } using a frame-chained
+// TryFrame [prev_head, saved_rbp, saved_rsp, catch_pc] linked at exc_head.
+fn cg_compile_trycatch(s: i64) -> i64 {
+    let try_b: i64   = nk_a(s);
+    let catch_b: i64 = nk_b(s);
+    let catch_l: i64 = cg_alloc_label();
+    let end_l: i64   = cg_alloc_label();
+
+    let frame_off: i64 = cg_alloc_local_t(-1, TY_I64, 4);
+    if (cg_err != 0) { return 0; }
+
+    // Populate TryFrame at [RBP + frame_off] and link as new exc_head.
+    cg_lea_base_disp(R10, RBP, frame_off);
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_head_off);
+    cg_load_reg_mem(RAX, R11, 0);             // prev_head
+    cg_store_reg_mem(R10, 0, RAX);
+    cg_store_reg_mem(R10, 8, RBP);            // saved_rbp (x29 on ARM64)
+    cg_mov_reg_reg(RAX, RSP);                 // SP-aware mov on ARM64 (ADD x0, sp, #0)
+    cg_store_reg_mem(R10, 16, RAX);           // saved_rsp
+    cg_lea_label(RAX, catch_l);               // PC-relative runtime address of catch_l
+    cg_store_reg_mem(R10, 24, RAX);           // catch_pc
+    cg_store_reg_mem(R11, 0, R10);            // *exc_head = &TryFrame
+
+    if (array_length(cg_try_defer_marks) < cg_try_depth + 1) {
+        array_resize(cg_try_defer_marks, cg_try_depth + 1);
+    }
+    array_set_i64(cg_try_defer_marks, cg_try_depth, cg_defer_site_count);
+    cg_try_depth = cg_try_depth + 1;
+
+    cg_compile_block(try_b);
+    cg_try_depth = cg_try_depth - 1;
+    if (cg_err != 0) { return 0; }
+
+    // Normal completion: pop TryFrame from exc_head and jump past catch.
+    cg_load_reg_mem(RAX, RBP, frame_off);
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_head_off);
+    cg_store_reg_mem(R11, 0, RAX);
+    cg_jmp(end_l);
+
+    // Catch landing pad (exc_head already popped, RBP/RSP already restored by throw).
+    cg_bind(catch_l);
+    cg_push_scope();
+    let e_off: i64 = cg_alloc_local_t(nk_tok(s), TY_I64, 1);
+    if (cg_err != 0) { cg_pop_scope(); return 0; }
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_val_off);
+    cg_load_reg_mem(RAX, R11, 0);
+    cg_store_reg_mem(RBP, e_off, RAX);
+    cg_compile_block(catch_b);
+    cg_pop_scope();
+    if (cg_err != 0) { return 0; }
+
+    cg_bind(end_l);
+    return 0;
+}
+
+// compile throw expr; — runs active frame defers down to the enclosing try
+// boundary (or 0 if unwinding out of this fn), stores value to exc_val, pops
+// innermost TryFrame, restores RBP/RSP, and jumps to catch_pc (traps if none).
+fn cg_compile_throw(s: i64) -> i64 {
+    cg_eval(nk_a(s));
+    if (cg_err != 0) { return 0; }
+
+    let mut target_def: i64 = 0;
+    if (cg_try_depth > 0) {
+        target_def = array_get_i64(cg_try_defer_marks, cg_try_depth - 1);
+    }
+    if (cg_defer_site_count > target_def) {
+        cg_push(RAX);
+        cg_emit_defers_to(target_def);
+        cg_pop(RAX);
+        if (cg_err != 0) { return 0; }
+    }
+
+    // Store thrown value into exc_val
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_val_off);
+    cg_store_reg_mem(R11, 0, RAX);
+
+    // Load exc_head -> R10; trap if NULL (unhandled throw)
+    cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_head_off);
+    cg_load_reg_mem(R10, R11, 0);
+    let has_handler_l: i64 = cg_alloc_label();
+    cg_cmp_reg_imm32(R10, 0);
+    cg_jcc(COND_NE, has_handler_l);
+    cg_trap();
+    cg_bind(has_handler_l);
+
+    // Pop exc_head = TryFrame->prev_head
+    cg_load_reg_mem(RAX, R10, 0);
+    cg_store_reg_mem(R11, 0, RAX);
+
+    // Restore catch_pc (R11), saved_rbp (RBP/x29), saved_rsp (RSP/sp), and jump!
+    cg_load_reg_mem(R11, R10, 24);
+    cg_load_reg_mem(RBP, R10, 8);
+    cg_load_reg_mem(RAX, R10, 16);
+    cg_mov_reg_reg(RSP, RAX);                 // SP-aware mov on ARM64 (ADD sp, x0, #0)
+    cg_jmp_reg(R11);
     return 0;
 }
 
@@ -3066,7 +3870,7 @@ fn cg_compile_match(s: i64) -> i64 {
 // =============================================================================
 
 fn cg_max_agg_slots() -> i64 {
-    let mut widest: i64 = 1;
+    let mut widest: i64 = 2;
     let n: i64 = array_length(g_structs) / STRUCT_STRIDE;
     let mut row: i64 = 0;
     while (row < n) {
@@ -3118,6 +3922,13 @@ fn cg_scan_widest_stmt(s: i64, widest: i64) -> i64 {
         if (nk_a(s) >= 0) { widest = cg_scan_widest_stmt(nk_a(s), widest); }
         return cg_scan_widest_block(nk_e(s), widest);
     }
+    if (k == (NK::ForEachStmt as i64)) {
+        return cg_scan_widest_block(nk_b(s), widest);
+    }
+    if (k == (NK::TryCatchStmt as i64)) {
+        widest = cg_scan_widest_block(nk_a(s), widest);
+        return cg_scan_widest_block(nk_b(s), widest);
+    }
     if (k == (NK::SwitchStmt as i64)) {
         let mut c: i64 = nk_b(s);
         while (c >= 0) {
@@ -3159,15 +3970,64 @@ fn cg_est_init_words(e: i64, widest: i64) -> i64 {
     if (k == (NK::CallExpr as i64) && nk_tok(e) >= 0) {
         let frow: i64 = find_fn(nk_name(e));
         if (frow >= 0) { return cg_type_words(fn_ret_type(frow)); }
-        return 1;
+        return widest;
+    }
+    if (k == (NK::ViewExpr as i64) || k == (NK::FnHandleExpr as i64) || k == (NK::LambdaExpr as i64)) {
+        return 2;
     }
     if (k == (NK::IntLit as i64) || k == (NK::BoolLit as i64) || k == (NK::FloatLit as i64)
         || k == (NK::StringLit as i64) || k == (NK::EnumAccess as i64) || k == (NK::CastExpr as i64)
-        || k == (NK::BinExpr as i64) || k == (NK::UnaryExpr as i64) || k == (NK::FnHandleExpr as i64)
+        || k == (NK::BinExpr as i64) || k == (NK::UnaryExpr as i64)
         || k == (NK::SizeofExpr as i64) || k == (NK::OffsetofExpr as i64)) {
         return 1;
     }
     return widest;
+}
+
+// Count anonymous frame temp words needed inside an expression (lambda capture
+// envs and slice-literal array backings). Does NOT enter LambdaExpr bodies.
+fn cg_count_expr_temp_words(e: i64, widest: i64) -> i64 {
+    if (e < 0) { return 0; }
+    let k: i64 = nk_kind(e);
+    if (k == (NK::LambdaExpr as i64)) {
+        return cg_lambda_env_words(nk_f(e));
+    }
+    if (k == (NK::ArrayLit as i64)) {
+        let mut cnt: i64 = 0;
+        let mut t: i64 = 0;
+        let mut cur: i64 = nk_a(e);
+        while (cur >= 0) {
+            cnt = cnt + 1;
+            t = t + cg_count_expr_temp_words(cur, widest);
+            cur = nk_next(cur);
+        }
+        return t + cnt * widest;
+    }
+    if (k == (NK::BinExpr as i64) || k == (NK::IndexExpr as i64) || k == (NK::AssignExpr as i64)) {
+        return cg_count_expr_temp_words(nk_a(e), widest) + cg_count_expr_temp_words(nk_b(e), widest);
+    }
+    if (k == (NK::UnaryExpr as i64) || k == (NK::CastExpr as i64) || k == (NK::FieldExpr as i64) || k == (NK::ViewExpr as i64)) {
+        return cg_count_expr_temp_words(nk_a(e), widest);
+    }
+    if (k == (NK::TernaryExpr as i64)) {
+        return cg_count_expr_temp_words(nk_a(e), widest)
+             + cg_count_expr_temp_words(nk_b(e), widest)
+             + cg_count_expr_temp_words(nk_c(e), widest);
+    }
+    if (k == (NK::CallExpr as i64)) {
+        let mut t: i64 = 0;
+        if (nk_tok(e) < 0 && nk_e(e) >= 0) { t = t + cg_count_expr_temp_words(nk_e(e), widest); }
+        let mut a: i64 = nk_a(e);
+        while (a >= 0) { t = t + cg_count_expr_temp_words(a, widest); a = nk_next(a); }
+        return t;
+    }
+    if (k == (NK::StructLit as i64)) {
+        let mut t: i64 = 0;
+        let mut fi: i64 = nk_a(e);
+        while (fi >= 0) { t = t + cg_count_expr_temp_words(nk_a(fi), widest); fi = nk_next(fi); }
+        return t;
+    }
+    return 0;
 }
 
 fn cg_let_words(s: i64, widest: i64) -> i64 {
@@ -3188,20 +4048,52 @@ fn cg_count_local_words_block(b: i64, total: i64, widest: i64) -> i64 {
 
 fn cg_count_local_words_stmt(s: i64, total: i64, widest: i64) -> i64 {
     let k: i64 = nk_kind(s);
-    if (k == (NK::LetStmt as i64)) { return total + cg_let_words(s, widest); }
+    if (k == (NK::LetStmt as i64)) {
+        return total + cg_let_words(s, widest) + cg_count_expr_temp_words(nk_b(s), widest);
+    }
+    if (k == (NK::ExprStmt as i64)) {
+        return total + cg_count_expr_temp_words(nk_a(s), widest);
+    }
+    if (k == (NK::ReturnStmt as i64)) {
+        return total + cg_count_expr_temp_words(nk_a(s), widest);
+    }
+    if (k == (NK::DeferStmt as i64)) {
+        return total + 1 + cg_count_expr_temp_words(nk_a(s), widest);
+    }
+    if (k == (NK::ThrowStmt as i64)) {
+        return total + cg_count_expr_temp_words(nk_a(s), widest);
+    }
     if (k == (NK::IfStmt as i64)) {
+        total = total + cg_count_expr_temp_words(nk_a(s), widest);
         total = cg_count_local_words_block(nk_b(s), total, widest);
         if (nk_c(s) >= 0) { total = cg_count_local_words_block(nk_c(s), total, widest); }
         return total;
     }
-    if (k == (NK::WhileStmt as i64)) { return cg_count_local_words_block(nk_b(s), total, widest); }
-    if (k == (NK::DoWhileStmt as i64)) { return cg_count_local_words_block(nk_a(s), total, widest); }
+    if (k == (NK::WhileStmt as i64)) {
+        total = total + cg_count_expr_temp_words(nk_a(s), widest);
+        return cg_count_local_words_block(nk_b(s), total, widest);
+    }
+    if (k == (NK::DoWhileStmt as i64)) {
+        total = total + cg_count_expr_temp_words(nk_b(s), widest);
+        return cg_count_local_words_block(nk_a(s), total, widest);
+    }
     if (k == (NK::BlockStmt as i64)) { return cg_count_local_words_block(s, total, widest); }
     if (k == (NK::ForStmt as i64)) {
-        if (nk_a(s) >= 0) { total = total + cg_let_words(nk_a(s), widest); } else { total = total + 1; }
+        if (nk_a(s) >= 0) { total = cg_count_local_words_stmt(nk_a(s), total, widest); } else { total = total + 1; }
+        total = total + cg_count_expr_temp_words(nk_b(s), widest) + cg_count_expr_temp_words(nk_c(s), widest);
         return cg_count_local_words_block(nk_e(s), total, widest);
     }
+    if (k == (NK::ForEachStmt as i64)) {
+        total = total + 3 + widest + cg_count_expr_temp_words(nk_a(s), widest);
+        return cg_count_local_words_block(nk_b(s), total, widest);
+    }
+    if (k == (NK::TryCatchStmt as i64)) {
+        total = total + 5; // 4-word TryFrame + 1-word catch variable
+        total = cg_count_local_words_block(nk_a(s), total, widest);
+        return cg_count_local_words_block(nk_b(s), total, widest);
+    }
     if (k == (NK::SwitchStmt as i64)) {
+        total = total + cg_count_expr_temp_words(nk_a(s), widest);
         let mut c: i64 = nk_b(s);
         while (c >= 0) {
             let mut st: i64 = nk_b(c);
@@ -3211,6 +4103,7 @@ fn cg_count_local_words_stmt(s: i64, total: i64, widest: i64) -> i64 {
         return total;
     }
     if (k == (NK::MatchStmt as i64)) {
+        total = total + cg_count_expr_temp_words(nk_a(s), widest);
         let mut a: i64 = nk_b(s);
         while (a >= 0) { total = cg_count_local_words_block(nk_b(a), total, widest); a = nk_next(a); }
         return total;
@@ -3273,21 +4166,33 @@ fn cg_spill_param_slot(pt: i64, off: i64, pi: i64, gp_idx: i64, fp_idx: i64, stk
     return 0;
 }
 
-fn cg_compile_func(fd: i64) -> i64 {
+fn cg_compile_callable(first_param: i64, ret_node: i64, body: i64, is_main: i64, is_lambda: i64, lid: i64) -> i64 {
     cg_locals_init();
     cg_loop_depth = 0;
+    cg_loop_defer_mark = 0;
+    cg_loop_try_depth = 0;
     cg_break_depth = 0;
+    cg_break_defer_mark = 0;
+    cg_break_try_depth = 0;
+    cg_defer_flags = array_new(8, 0);
+    cg_defer_sites = array_new(8, 0);
+    cg_defer_site_count = 0;
+    cg_defer_locals_snap = array_new(8, 0);
+    cg_defer_snap_len = 0;
+    cg_try_depth = 0;
+    cg_cur_lambda_id = lid;
+    cg_lambda_env_off = 0;
 
-    let ret_ty: i64 = resolve_type(nk_b(fd));
+    let ret_ty: i64 = resolve_type(ret_node);
     cg_cur_ret_type = ret_ty;
     cg_ret_ptr_off = 0;
     let mut has_hidden_ret: i64 = 0;
     if (cg_is_agg_type(ret_ty) == 1) { has_hidden_ret = 1; }
 
-    // Count total parameter frame words (multi-word structs/arrays copy into full local frame storage!)
-    let mut param_words: i64 = has_hidden_ret;
+    // Count total parameter frame words (multi-word structs/arrays/slices/fns copy into local frame storage)
+    let mut param_words: i64 = has_hidden_ret + is_lambda;
     let mut widest: i64 = cg_max_agg_slots();
-    let mut p: i64 = nk_a(fd);
+    let mut p: i64 = first_param;
     while (p >= 0) {
         let pt: i64 = resolve_type(nk_a(p));
         let pw: i64 = cg_type_words(pt);
@@ -3296,7 +4201,6 @@ fn cg_compile_func(fd: i64) -> i64 {
         p = nk_next(p);
     }
 
-    let body: i64 = nk_c(fd);
     widest = cg_scan_widest_block(body, widest);
     let local_words: i64 = cg_count_local_words_block(body, 0, widest);
 
@@ -3304,11 +4208,18 @@ fn cg_compile_func(fd: i64) -> i64 {
     cg_frame_size = frame;
     if (frame > 1048576) {
         if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: stack frame too large (over 1 MiB)"); }
+        cg_cur_lambda_id = -1;
         return 0;
     }
 
     cg_epilogue_label = cg_alloc_label();
     cg_emit_prologue(frame);
+
+    // If compiling a lambda, immediately spill incoming env_ptr (R10) before anything clobbers it!
+    if (is_lambda == 1) {
+        cg_lambda_env_off = cg_alloc_local_t(-1, TY_I64, 1);
+        cg_store_reg_mem(RBP, cg_lambda_env_off, R10);
+    }
 
     let mut gp_max: i64 = 4;
     if (cg_target == CG_TARGET_X64_SYSV) { gp_max = 6; }
@@ -3319,7 +4230,7 @@ fn cg_compile_func(fd: i64) -> i64 {
     let mut fp_idx: i64 = 0;
     let mut stk_idx: i64 = 0;
 
-    // Spill hidden return pointer (arg 0) if this function returns an aggregate.
+    // Spill hidden return pointer (arg 0) if this callable returns an aggregate.
     if (has_hidden_ret == 1) {
         cg_ret_ptr_off = cg_alloc_local_t(-1, TY_I64, 1);
         cg_store_reg_mem(RBP, cg_ret_ptr_off, ARG0);
@@ -3327,23 +4238,15 @@ fn cg_compile_func(fd: i64) -> i64 {
         gp_idx = 1;
     }
 
-    // Spill all explicit parameters. Note: aggregate params copy from incoming
-    // pointer into their full local frame storage, which can clobber RAX/RCX/RDX/R10;
-    // on SysV x64, ARG2=RDX and ARG3=RCX! So spill ALL incoming register arg
-    // words into temporary scalar slots FIRST if any param is an aggregate, OR
-    // simpler: copy incoming param words into their slots in a 2-pass spill!
-    // Pass A: if any param is aggregate, first save all incoming register args to
-    // their local slots (using the first word of each param's frame slot as temp
-    // holder for the pointer), then Pass B copies the aggregate words!
     let mut has_agg_param: i64 = 0;
-    p = nk_a(fd);
+    p = first_param;
     while (p >= 0) {
         if (cg_is_agg_type(resolve_type(nk_a(p))) == 1) { has_agg_param = 1; }
         p = nk_next(p);
     }
 
     if (has_agg_param == 0) {
-        p = nk_a(fd);
+        p = first_param;
         while (p >= 0) {
             let pt: i64 = resolve_type(nk_a(p));
             let off: i64 = cg_alloc_local_t(nk_tok(p), pt, 1);
@@ -3364,14 +4267,13 @@ fn cg_compile_func(fd: i64) -> i64 {
         // Two-pass spill so aggregate copy loops never clobber still-live arg registers (RDX/RCX).
         let mut p_offs: i64 = array_new(8, 0);
         let mut p_types: i64 = array_new(8, 0);
-        p = nk_a(fd);
+        p = first_param;
         while (p >= 0) {
             let pt: i64 = resolve_type(nk_a(p));
             let slots: i64 = cg_type_words(pt);
             let off: i64 = cg_alloc_local_t(nk_tok(p), pt, slots);
             array_push_i64(p_offs, off);
             array_push_i64(p_types, pt);
-            // Store raw incoming word (scalar or pointer) into [RBP + off] without clobbering arg regs
             if (cg_target == CG_TARGET_X64) {
                 if (ty_is_float(pt) == 1) {
                     if (pi < 4) { cg_store_float(off, pi, cg_float_is64_type(pt)); }
@@ -3394,7 +4296,6 @@ fn cg_compile_func(fd: i64) -> i64 {
             pi = pi + 1;
             p = nk_next(p);
         }
-        // Pass B: materialize each aggregate param by copying from the saved pointer at [RBP + off].
         let np: i64 = array_length(p_offs);
         let mut idx: i64 = 0;
         while (idx < np) {
@@ -3409,12 +4310,17 @@ fn cg_compile_func(fd: i64) -> i64 {
         }
     }
 
-    // Initialize globals automatically on entry to `main` if any globals exist.
-    if (cg_global_total_words > 0 && nk_name(fd) == string_from_slice("main")) {
+    // Initialize all defer activation flags in this callable to 0
+    cg_init_defer_flags_block(body);
+    if (cg_err != 0) { cg_cur_lambda_id = -1; return 0; }
+
+    // Initialize globals (+ exception head/val) automatically on entry to `main`.
+    if (cg_global_total_words > 0 && is_main == 1) {
         cg_call_rel32(cg_init_globals_label);
     }
 
     cg_compile_block(body);
+    cg_cur_lambda_id = -1;
     if (cg_err != 0) { return 0; }
 
     cg_mov_reg_imm64(RAX, 0);
@@ -3423,16 +4329,36 @@ fn cg_compile_func(fd: i64) -> i64 {
     return 0;
 }
 
+fn cg_compile_func(fd: i64) -> i64 {
+    let mut is_main: i64 = 0;
+    if (nk_name(fd) == string_from_slice("main")) { is_main = 1; }
+    return cg_compile_callable(nk_a(fd), nk_b(fd), nk_c(fd), is_main, 0, -1);
+}
+
+fn cg_compile_lambda(lid: i64) -> i64 {
+    let le: i64 = array_get_i64(g_lambdas, lid * LAMBDA_STRIDE + 0);
+    return cg_compile_callable(nk_a(le), nk_b(le), nk_c(le), 0, 1, lid);
+}
+
 // Synthesize `__init_globals()`: evaluates each GlobalDecl initializer and
-// stores it into [cg_globals_base + byte_off].
+// stores it into [cg_globals_base + byte_off], and zeroes exception state.
 fn cg_emit_init_globals(prog: i64) -> i64 {
     cg_bind(cg_init_globals_label);
     cg_locals_init();
     cg_cur_ret_type = TY_VOID;
     cg_ret_ptr_off = 0;
+    cg_cur_lambda_id = -1;
     cg_frame_size = 16;
     cg_epilogue_label = cg_alloc_label();
     cg_emit_prologue(16);
+
+    if (s_uses_exceptions != 0 && cg_exc_head_off >= 0) {
+        cg_mov_reg_imm64(RAX, 0);
+        cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_head_off);
+        cg_store_reg_mem(R11, 0, RAX);
+        cg_mov_reg_imm64(R11, cg_globals_base + cg_exc_val_off);
+        cg_store_reg_mem(R11, 0, RAX);
+    }
 
     let mut d: i64 = nk_a(prog);
     while (d >= 0) {
@@ -3520,7 +4446,7 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
     }
     cg_indirect_dispatch_label = cg_alloc_label();
 
-    // Pre-allocate function entry labels
+    // Pre-allocate function entry labels for all user functions
     let mut d: i64 = nk_a(prog);
     while (d >= 0) {
         if (nk_kind(d) == (NK::FnDecl as i64)) {
@@ -3529,6 +4455,17 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
             array_push_i64(cg_fn_labels, lab);
         }
         d = nk_next(d);
+    }
+    cg_user_fn_count = array_length(cg_fn_labels) / 2;
+
+    // Pre-allocate entry labels for all discovered lambdas (IDs cg_user_fn_count + 1 + lid)
+    let nlambdas: i64 = lambda_count();
+    let mut li: i64 = 0;
+    while (li < nlambdas) {
+        let llab: i64 = cg_alloc_label();
+        array_push_i64(cg_fn_labels, -1);
+        array_push_i64(cg_fn_labels, llab);
+        li = li + 1;
     }
 
     // Compile all user functions
@@ -3541,6 +4478,16 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
             if (cg_err != 0) { return 0; }
         }
         d = nk_next(d);
+    }
+
+    // Compile all lambda bodies
+    li = 0;
+    while (li < nlambdas) {
+        let llab: i64 = array_get_i64(cg_fn_labels, (cg_user_fn_count + li) * 2 + 1);
+        cg_bind(llab);
+        cg_compile_lambda(li);
+        if (cg_err != 0) { return 0; }
+        li = li + 1;
     }
 
     // Emit synthetic __init_globals and __indirect_dispatch thunks if used

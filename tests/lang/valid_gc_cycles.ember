@@ -1,0 +1,32 @@
+// expect: 4420
+// Tier 3 GC cycle reclamation & shadow-stack rooting:
+// recursive `*Node` cycles survive while stack-rooted and are fully reclaimed
+// by `gc_collect()` once unreachable.
+struct Node { val: i64; next: *Node; }
+
+fn make_cycle() -> i64 {
+    let mut a = new Node { val: 11, next: null };
+    let mut b = new Node { val: 22, next: a };
+    a.next = b;
+    gc_collect();
+    let live_while_rooted = gc_live();  // 2
+    let sum = a.val + a.next.val + a.next.next.val; // 44
+    a = null;
+    b = null;
+    gc_collect();
+    let live_after_drop = gc_live();    // 0
+    return sum * 100 + live_while_rooted * 10 + live_after_drop;
+}
+
+fn main() -> i64 {
+    let r = make_cycle(); // 4420
+    let mut i: i64 = 0;
+    while (i < 500) {
+        let a = new Node { val: i, next: null };
+        let b = new Node { val: i + 1, next: a };
+        a.next = b;
+        i += 1;
+    }
+    gc_collect();
+    return r + gc_live(); // 4420 + 0
+}

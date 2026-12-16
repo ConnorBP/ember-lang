@@ -56,6 +56,7 @@ static const std::unordered_map<std::string, Tk>& keywords() {
         {"link",Tk::Kw_link},
         {"enum",Tk::Kw_enum},
         {"match",Tk::Kw_match},
+        {"new",Tk::Kw_new},{"delete",Tk::Kw_delete},{"null",Tk::Kw_null},
         {"bool",Tk::Kw_bool},
         {"i8",Tk::Kw_i8},{"i16",Tk::Kw_i16},{"i32",Tk::Kw_i32},{"i64",Tk::Kw_i64},
         {"u8",Tk::Kw_u8},{"u16",Tk::Kw_u16},{"u32",Tk::Kw_u32},{"u64",Tk::Kw_u64},
@@ -103,6 +104,9 @@ const char* tok_spelling(Tk k) {
     case Tk::Kw_catch: return "catch";
     case Tk::Kw_throw: return "throw";
     case Tk::Kw_yield: return "yield";
+    case Tk::Kw_new: return "new";
+    case Tk::Kw_delete: return "delete";
+    case Tk::Kw_null: return "null";
     default: return "kw";
     }
 }

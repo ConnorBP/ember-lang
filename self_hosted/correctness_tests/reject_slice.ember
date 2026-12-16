@@ -1,4 +1,0 @@
-// Out-of-subset rejection: slices T[] are still rejected with -310.
-// selfhost-reject: -310
-fn take(s: i64[]) -> i64 { return 0; }
-fn main() -> i64 { return 0; }

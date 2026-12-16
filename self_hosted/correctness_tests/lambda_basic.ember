@@ -1,0 +1,46 @@
+// Differential test: non-capturing, implicit by-value capturing, explicit [x, y]
+// capturing, nested lambdas, and mixing &fn handles with lambdas in higher-order fns.
+// expect: 173
+fn apply(g: fn(i64) -> i64, v: i64) -> i64 {
+    return g(v);
+}
+
+fn apply_fn(g: fn(i64) -> i64, v: i64) -> i64 {
+    return g(v);
+}
+
+fn triple(x: i64) -> i64 {
+    return x * 3;
+}
+
+fn main() -> i64 {
+    // 1. Non-capturing lambda passed to higher-order fn
+    let inc = fn(x: i64) -> i64 { return x + 1; };
+    let r1: i64 = apply(inc, 41);   // 42
+
+    // 2. Implicit by-value capture (mutation after capture does NOT alter env copy)
+    let mut addend: i64 = 15;
+    let adder = fn(x: i64) -> i64 { return x + addend; };
+    addend = 999;
+    let r2: i64 = apply(adder, 25); // 40
+
+    // 3. Explicit by-value capture list [a, b]
+    let a: i64 = 3;
+    let b: i64 = 7;
+    let affine = fn[a, b](x: i64) -> i64 { return a * x + b; };
+    let r3: i64 = apply(affine, 10); // 37
+
+    // 4. Nested lambdas (inner captures both outer's capture and outer's param)
+    let base: i64 = 10;
+    let outer = fn(p: i64) -> i64 {
+        let inner = fn(q: i64) -> i64 { return base + p + q; };
+        return inner(5);
+    };
+    let r4: i64 = outer(15); // 30
+
+    // 5. Plain &fn handle via apply_fn (native keeps fn-handle and lambda params distinct)
+    let r5: i64 = apply_fn(&triple, 8); // 24
+
+    // 42 + 40 + 37 + 30 + 24 = 173
+    return r1 + r2 + r3 + r4 + r5;
+}

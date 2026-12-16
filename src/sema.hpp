@@ -147,6 +147,15 @@ void fill_export_struct_fingerprints(ModuleExport& exp, const StructLayoutTable&
 // the final table, so the old build-then-register order fails closed.
 StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTable* host = nullptr);
 
+// Shared helper (single source of truth for precise GC): append every byte
+// offset (relative to `base_off`) within a value of type `t` that holds a
+// managed GC heap pointer (`*T` at +0, `lambda` env_ptr at +8, recursively
+// traversing by-value structs and fixed arrays). Used for GcFrameMap slots,
+// GcGlobalRoots descriptors, and `new T` RefMaps.
+void collect_gc_ref_offsets(const Type* t, int32_t base_off,
+                            const StructLayoutTable* structs,
+                            std::vector<int32_t>& out, int depth = 0);
+
 // Const-expression folders (used by sema's bounds/assert folding; exported for
 // global-initializer evaluation at load). Each returns true + sets `out` if `e`
 // folds to a literal constant of the matching type; false if it's a genuine
@@ -167,6 +176,12 @@ struct SemaLimits {
     // functions; see compute_borrow_retain in sema.cpp). A program needing
     // more is a compile error naming the limit.
     uint64_t borrow_retain_steps = 0;
+    // Tier 3 GC: when true (--gc-env / CodeGenCtx::use_gc_env), escaping
+    // by-reference lambda captures (`fn[&x]`) are backed by GC-allocated
+    // shared mutable cells and are ALLOWED to escape their creating frame
+    // (marks FuncDecl::lambda_env_escapes instead of rejecting at sema time).
+    // Default false preserves strict stack-env rejection in non-GC builds.
+    bool gc_env = false;
 };
 
 struct SemaResult {

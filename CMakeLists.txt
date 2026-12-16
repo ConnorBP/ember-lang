@@ -452,6 +452,10 @@ endif() # NOT EMBER_WASM_INTERP (thread + coroutine)
 ember_add_extension(gc extensions/gc/ext_gc.cpp)            # tracing GC runtime: wires ember::gc::GcHeap into the engine for lambda env heap management (#20)
 ember_add_extension(lifecycle extensions/lifecycle/ext_lifecycle.cpp)
 ember_add_extension(opt extensions/opt/ext_opt.cpp)         # Stage C: IR optimization passes
+target_sources(ember_ext_opt PRIVATE
+    extensions/opt/opt_tco.cpp
+    extensions/opt/opt_ssa.cpp
+    extensions/opt/opt_inline.cpp)
 ember_add_extension(obf extensions/obf/ext_obf.cpp)           # Stage C Step 5: IR obfuscation passes
 # ext_io: OS I/O (console + file + path), core subset (docs/planning/plan_OS_IO_EXTENSIONS.md).
 # Links ext_array (file_read_bytes mints + file_write_bytes reads array<u8> handles via
@@ -831,6 +835,22 @@ if(WIN32)
 endif()
 add_test(NAME gc_full COMMAND gc_full_test)
 set_tests_properties(gc_full PROPERTIES TIMEOUT 60)
+
+# gc_codegen_integration_test - Tier 3 Tracing GC codegen integration:
+# script-visible `new`/`delete`/`*T`/`null`, precise shadow-stack & global root
+# scanning across recursion, cycle reclamation, double-delete & aliased-UAF trap
+# safety, and by-reference lambda captures via GC shared mutable cells (including
+# escaping inc/get closure factories) across both JIT and ThinInterp.
+add_executable(gc_codegen_integration_test examples/gc_codegen_integration_test.cpp)
+target_link_libraries(gc_codegen_integration_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string
+    ember_ext_array ember_ext_map ember_ext_math ember_ext_gc)
+if(WIN32)
+    target_link_libraries(gc_codegen_integration_test PRIVATE kernel32)
+endif()
+add_test(NAME gc_codegen_integration COMMAND gc_codegen_integration_test)
+set_tests_properties(gc_codegen_integration PROPERTIES TIMEOUT 60)
 
 # ext_bounds_test: runtime bounds-checking coverage for the array<T> and string
 # host-store extensions (D4+D5 from docs/audit/AUDIT_2026-07-11_DOCS_TESTS.md).
@@ -1284,6 +1304,14 @@ ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_
 # stash; RV7 empty registered struct passed by value).
 ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
 ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
+# under the full optimization pipeline via the real ember_cli --passes path.
+ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+ember_passes_case(fstruct_abi_s24 valid_fstruct_abi_s24.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+ember_passes_case(fstruct_abi_s64 valid_fstruct_abi_s64.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
@@ -1359,6 +1387,23 @@ ember_passes_case(guard_lambda_balanced valid_fix2_passes_guard_lambda_arg.ember
     "${_ember_r3_obf_passes} --profile balanced")
 ember_passes_case(guard_lambda_constprop_scfg valid_fix2_passes_guard_lambda_arg.ember 55 constprop,simplifycfg)
 ember_passes_case(guard_lambda_sccp_scfg valid_fix2_passes_guard_lambda_arg.ember 55 sccp,simplifycfg)
+# Stage 2/3 N1: leaf inlining (`inline`) end-to-end CLI gates.
+ember_passes_case(inline_leaf valid_inline_leaf.ember 173 inline)
+ember_passes_case(inline_leaf_opt valid_inline_leaf.ember 173
+    inline,constprop,forward,copyprop,instcombine,dce,simplifycfg,peephole)
+ember_passes_case(inline_compose valid_inline_compose.ember 199
+    inline,constprop,forward,copyprop,instcombine,dce,simplifycfg,peephole)
+ember_passes_case(inline_recursion_skip valid_inline_recursion_skip.ember 142
+    inline,simplifycfg,dce)
+ember_passes_case(inline_opt_validation optimization_validation.ember 177
+    inline,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
+# Stage 2/3 ThinIR optimizer completion: SSA-lite (ssa/mem2reg) + inlining
+# (inline) + self-recursive tail-call optimization (tco) composed with the
+# full optimization pipeline.
+ember_passes_case(stage3_ssa_tco valid_ssa_tco_pipeline.ember 177
+    ssa,tco,constprop,forward,copyprop,instcombine,dce,simplifycfg,sccp,peephole)
+ember_passes_case(stage3_opt_validation optimization_validation.ember 177
+    ssa,inline,tco,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
 # RC-19 (round 3b): R3-1 / RV12 guarded fn-handle call through a copied handle
 # (forward + block-local copyprop renamed the CallTargetGuard but not the
 # CallIndirect; checked execution rejected the value-correct IR, rc 2). The
@@ -1861,6 +1906,22 @@ add_executable(thin_ir_struct_test examples/thin_ir_struct_test.cpp)
 target_link_libraries(thin_ir_struct_test PRIVATE ember)
 add_test(NAME thin_ir_struct COMMAND thin_ir_struct_test)
 
+# thin_ir_struct_abi_test - F-struct: cross-ABI struct-by-value end-to-end gate
+# (0B..64B structs, int/float/mixed/odd/nested, struct_by_value==120, full
+# --passes optimization pipeline + regalloc, .em v5 IR blob v4 roundtrip, and
+# fail-closed v5 security validation incl. StructLitInit combined-offset check).
+add_executable(thin_ir_struct_abi_test examples/thin_ir_struct_abi_test.cpp)
+target_link_libraries(thin_ir_struct_abi_test PRIVATE
+    ember ember_frontend
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt)
+if(WIN32)
+    target_link_libraries(thin_ir_struct_abi_test PRIVATE kernel32)
+endif()
+add_test(NAME thin_ir_struct_abi COMMAND thin_ir_struct_abi_test)
+set_tests_properties(thin_ir_struct_abi PROPERTIES TIMEOUT 60)
+
 # keyed_dispatch_math - Red 1 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §14.3): the versioned reference affine dispatch permutation's property/
 # bijection/bounds/domain-separation/wrong-key gate. Pins determinism,
@@ -2137,6 +2198,33 @@ if(WIN32)
 endif()
 add_test(NAME ir_passes COMMAND ir_passes_test)
 
+# ir_stage3_opt_test - Stage 2/3 ThinIR optimizer gate: SSA-lite phi-driven
+# scalar promotion (ssa/mem2reg) + CFG-aware regalloc + self-recursive tail-call
+# optimization (tco), value-preserving across JIT, regalloc, thin_interp & .em.
+add_executable(ir_stage3_opt_test examples/ir_stage3_opt_test.cpp)
+target_link_libraries(ir_stage3_opt_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt ember_ext_obf)
+if(WIN32)
+    target_link_libraries(ir_stage3_opt_test PRIVATE kernel32)
+endif()
+add_test(NAME ir_stage3_opt COMMAND ir_stage3_opt_test)
+
+# ir_inline_test - Stage 2/3 N1: safe small-leaf script-fn inlining (`inline`)
+# pass unit, checked-pipeline, hot-reload contract, and .em round-trip gate.
+add_executable(ir_inline_test examples/ir_inline_test.cpp)
+target_link_libraries(ir_inline_test PRIVATE
+    ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt ember_ext_obf)
+if(WIN32)
+    target_link_libraries(ir_inline_test PRIVATE kernel32)
+endif()
+add_test(NAME ir_inline COMMAND ir_inline_test)
+
 # regalloc_test - Stage 3: the linear-scan register allocation value-preservation
 # + register-assignment gate. Compiles register-heavy workloads (recursion,
 # loops, register pressure) WITH and WITHOUT run_regalloc, asserts identical
@@ -2247,7 +2335,7 @@ endif()
 set_tests_properties(em_roundtrip em_loader_hardening import_roundtrip
     v0_6_lifecycle v0_6_hot_reload game_host_integration float_global_regression
     array_lit aggregate_global em_signed codegen_opt thin_ir_struct thin_ir
-    thin_ir_ser em_redteam_audit em_v5_ir em_v5_mixed ember_pass ir_passes ext_map ext_bounds
+    thin_ir_ser em_redteam_audit em_v5_ir em_v5_mixed ember_pass ir_passes ir_stage3_opt ir_inline ext_map ext_bounds
     regalloc
     PROPERTIES TIMEOUT 30)
 # binding_abi is Windows-only (Win64 GNU-asm ABI proof); gated above. Apply its

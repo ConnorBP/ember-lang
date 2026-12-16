@@ -1,0 +1,69 @@
+// expect: 177
+// valid_ssa_tco_pipeline — Stage 2/3 ThinIR optimizer end-to-end gate:
+// exercises SSA-lite phi-driven cross-block scalar promotion (diamond joins,
+// trivial phi collapse, loop-carried accumulators, parallel swap cycle
+// breaking) and self-recursive tail-call optimization (sum_tail, gcd,
+// fib_tail) while preserving non-tail recursion and defer cleanups.
+
+global g_defer_hits: i64 = 0;
+
+fn bump_defer() -> i64 {
+    g_defer_hits = g_defer_hits + 1;
+    return 0;
+}
+
+fn rec_with_defer(n: i64) -> i64 {
+    defer bump_defer();
+    if (n <= 0) { return 0; }
+    return rec_with_defer(n - 1);
+}
+
+fn sum_tail(n: i64, acc: i64) -> i64 {
+    if (n == 0) { return acc; }
+    return sum_tail(n - 1, acc + n);
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if (b == 0) { return a; }
+    return gcd(b, a % b);
+}
+
+fn fib_tail(n: i64, a: i64, b: i64) -> i64 {
+    if (n == 0) { return a; }
+    return fib_tail(n - 1, b, a + b);
+}
+
+fn diamond_and_loop(x: i64) -> i64 {
+    let mut r: i64 = 0;
+    if (x > 5) {
+        r = x * 2;
+    } else {
+        r = x + 10;
+    }
+    let mut a: i64 = 1;
+    let mut b: i64 = 2;
+    let mut i: i64 = 0;
+    while (i < 5) {
+        let t: i64 = a;
+        a = b;
+        b = t + b;
+        i = i + 1;
+    }
+    return r + a + b;
+}
+
+fn main() -> i64 {
+    // Keep recursion depth safe for default non-TCO runs (lang_suite) while
+    // ir_stage3_opt_test exercises n=50000 under tight max_call_depth=32!
+    let s: i64 = sum_tail(50, 0);        // 1275
+    if (s != 1275) { return 1; }
+    let g: i64 = gcd(1071, 462);         // 21
+    if (g != 21) { return 2; }
+    let f: i64 = fib_tail(15, 0, 1);     // 610
+    if (f != 610) { return 3; }
+    let d: i64 = diamond_and_loop(10);   // 20 + 13 + 21 = 54
+    if (d != 54) { return 4; }
+    rec_with_defer(4);
+    if (g_defer_hits != 5) { return 5; }
+    return 177;
+}

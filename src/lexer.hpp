@@ -21,6 +21,7 @@ enum class Tk : uint16_t {
     Kw_true, Kw_false,
     Kw_sizeof, Kw_offsetof,
     Kw_link, Kw_enum, Kw_match, Kw_static_assert, Kw_namespace,
+    Kw_new, Kw_delete, Kw_null,
     // primitive types
     Kw_bool, Kw_i8, Kw_i16, Kw_i32, Kw_i64,
     Kw_u8, Kw_u16, Kw_u32, Kw_u64, Kw_f32, Kw_f64, Kw_void,

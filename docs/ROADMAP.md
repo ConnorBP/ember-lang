@@ -109,18 +109,25 @@ The self-hosted compiler (`self_hosted/lex.ember`, `parse.ember`, `sema.ember`,
 executes: `i64`/`bool`/`void`/`f32`/`f64`/`string`; `global` & `const`
 declarations (backed by a stable host RW buffer via `array_data_ptr` +
 synthesized `__init_globals`); `let`/`let mut`/`const`; `if`/`else`, `while`,
-`do-while`, C-style `for`, `switch`/`case`/`default`, `match`, `break`/`continue`,
-`return`; all arithmetic/bitwise/comparison/logical/unary/compound-assign
-(`+=`..`>>=`) and `++`/`--` ops, ternary `?:`, `as` casts, `sizeof`/`offsetof`;
-fixed arrays `T[N]`, array literals, bounds-checked indexing; nested structs,
-general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`), multi-field struct params &
-returns; enums; direct calls up to 8 arguments (with stack spill args),
-forward calls & recursion; allowlisted external host native calls (`math` +
-`ext_array`) via pre-RX-seal relocation (`cg_ext_fixups` + `cg_link_externals` +
-`native_symbol_addr`); and same-module `&fn` handles + indirect calls via an
-in-buffer PC-relative dispatch thunk. Remaining full-language features (slices
-`T[]`, lambdas with capture, coroutines, `try`/`catch`, `defer`, `for-each`,
-annotations, IR backend) fail closed with stable `-3xx` codes.
+`do-while`, C-style `for`, `for-each` over slices (`for (x in s)`),
+`switch`/`case`/`default`, `match`, `defer` (LIFO cleanups across block exit,
+`return`, `break`, `continue`, and `throw`), `try`/`catch`/`throw` (frame-chained
+handler stack with PC-relative landing pads via `lea rip` / ARM64 `adr` + `br`),
+`break`/`continue`, `return`; all arithmetic/bitwise/comparison/logical/unary/
+compound-assign (`+=`..`>>=`) and `++`/`--` ops, ternary `?:`, `as` casts,
+`sizeof`/`offsetof`; fixed arrays `T[N]`, slices `T[]` (`arr[..]` 16-byte
+`{ptr, len}` fat pointers, bounds-checked indexing/writes, `len(s)`/`.len`,
+slice params & non-local slice returns with local-escape rejection), array
+literals; nested structs, general lvalues (`p.x = v`, `a.b.c`, `arr[i].x`,
+`s[i]`), multi-field struct params & returns; enums; direct calls up to 8
+arguments (with stack spill args), forward calls & recursion; allowlisted
+external host native calls (`math` + `ext_array`) via pre-RX-seal relocation
+(`cg_ext_fixups` + `cg_link_externals` + `native_symbol_addr`); and unified
+16-byte `{fn_id, env_ptr}` function handles (`&fn`) plus non-capturing and
+by-value capturing lambdas (`fn [x, y](args) -> ret { body }`, including nested
+captures) via the in-buffer PC-relative dispatch thunk. Remaining full-language
+features (by-ref lambda capture `[&x]`, coroutines/`yield`, annotations,
+cross-module calls, IR backend) fail closed with stable `-3xx` codes.
 
 **The path to full self-hosting** (each step is a TODO below or in the tiers;
 steps marked ✓ are done):
@@ -130,20 +137,19 @@ steps marked ✓ are done):
 2. **String + I/O maturity** (io extension shipped; string extension shipped)
    — a compiler reads/writes files and manipulates strings heavily.
 3. **Map extension** (shipped) — symbol tables, AST node pools.
-4. **Lambdas with capture** (Tier 3/GC) — a real compiler uses closures for
-   visitor patterns, scope chains, error accumulators.
+4. **Lambdas with capture** ✓ by-value capture shipped in both native and
+   self-hosted compiler (by-ref capture remains gated on GC integration).
 5. **The ember-written ember lexer/parser/sema** ✓ shipped 2026-07-11 —
    all three stages ported to ember (`self_hosted/lex.ember`,
    `parse.ember`, `sema.ember`), each validated against the C++ reference.
 6. **The ember-written ember codegen** ✓ shipped 2026-07-11 — emits x86-64
-   from ember (`self_hosted/codegen.ember`) + the `call_raw`/
+   and ARM64 from ember (`self_hosted/codegen.ember`) + the `call_raw`/
    `make_executable` execution natives. **The self-hosting milestone is
    reached**: `full_pipeline.ember` compiles + runs ember end-to-end.
-7. **Subset → full language** (ongoing) — expand the self-hosted compiler
-   from the v1 subset to ember's full surface (struct/enum/field-access/
-   indexing/slices, lambdas, the IR backend, the native/overload table),
-   + a self-hosted dispatch/linker so multi-fn programs execute end-to-end.
-   This is the work that turns the milestone into a bootstrap.
+7. **Subset → full language** (ongoing) — slices `T[]`, `for-each`, `defer`,
+   `try`/`catch`/`throw`, and non-capturing + by-value capturing lambdas are
+   now shipped across all 3 ABIs; remaining surface is by-ref captures,
+   coroutines/`yield`, annotations, cross-module linking, and the IR backend.
 
 This is a multi-month effort, not a single feature. Every language feature
 shipped (constexpr, lambdas, GC, the standard addons) is a step toward it,
@@ -232,14 +238,14 @@ format hardening pass + several fixes. The full commit log (oldest → newest):
     proof a span-crossing `frame_off` ir_blob is rejected BEFORE any
     executable page is allocated. **Verification:** `cmake --build buildt -j 8`
     → 0; `ctest --timeout 120` → 70/70 PASS (no regressions);
-    `optimization_validation --passes ...` → exit 177. **Residual
-    limitation (not claimed broader than implemented):** the
-    `StructLitInit`/`ArrayLitInit` combined-offset (`frame_off + field_off`)
-    full-span check is included for defense-in-depth, but those ops only
-    appear in `non_serializable` (`is_ir = 0`) functions that never reach
-    `validate_thin_function` at load time under the secure default, so that
-    combined-offset path is not directly test-exercised beyond the existing
-    suite. The protected `ThinOp` enum / `em_file.hpp` format comments /
+    `optimization_validation --passes ...` → exit 177. **F-struct follow-up
+    (shipped):** with ThinIR blob v4 (`ThinFunction::struct_layouts`) enabling
+    v5 `is_ir = 1` struct serialization & load-time re-emit, the
+    `StructLitInit` combined-offset (`frame_off + field_off`) full-span check
+    is now directly test-exercised at the loader boundary in
+    `examples/thin_ir_struct_abi_test.cpp` (P4e/P4f: crossing `[rbp+0]` and
+    overlapping `rbx_save_offset` rejected before any executable page is
+    allocated). The protected `ThinOp` enum / `em_file.hpp` format comments /
     `thirdparty/` were NOT modified. Commit: see git log (`3a2a804`,
     `235b8a6`).
 - **Self-hosting Stage 1 — lexer** (`ac7425f`) — `self_hosted/lex.ember`
@@ -610,36 +616,17 @@ OOP/polymorphism (classes, interfaces, mixins, templates) was moved to the
 hard non-goals (ember is C-style procedural, not OOP). GC stays — it unlocks
 lambdas-with-capture and coroutines, not classes.
 
-- **Tracing GC** - **✓ CORE SHIPPED** (foundational infra); full script-visible
-  heap objects still TODO. A tracing mark-sweep GC core (`src/gc.{hpp,cpp}`,
-  `ember::gc::GcHeap`) has shipped as the foundational infrastructure for
-  lambdas-with-capture (#20) and coroutines (#21): `alloc`/`collect`/
-  `add_root`/`remove_root`, precise root scanning via `RefMap` (which byte
-  offsets hold GC pointers), mark-sweep over the reachable graph, cycle
-  collection, and stats. Pinned by `examples/gc_test.cpp` (ctest `gc_core`).
-  The core is **not yet wired into codegen/sema** — lambdas currently use a
-  frame-based env_ptr (by-value capture is a struct copy into a temp frame
-  slot), and coroutines use Windows fibers, so no script-visible heap object
-  requires tracing yet. The remaining TODO is the integration: root scanning
-  across JIT frames (needs frame-layout metadata retained per function —
-  `spec/CODEGEN_SPEC.md` Section 2 already specifies the frame layout in a
-  GC-friendly shape, so the metadata is derivable) + a write-barrier or
-  safepoint-based collection strategy. `spec/MEMORY_AND_GC.md` Section 8 has
-  the design rationale (the "v2 GC deferral" framing there is superseded by
-  the shipped core — see this section's MEMORY_AND_GC update).
-- **Lambdas with by-value capture** - **✓ SHIPPED** (#20, no GC needed).
-  A lambda (`fn(args){body}` with an optional capture list) is a 16-byte
-  pair `{fn_slot, env_ptr}`; by-value capture is a struct copy into a
-  compiler-hidden env temp frame slot (no GC — the env lives in the frame
-  for the lambda's lifetime). Sema sets `is_lambda`; a lambda-typed local is
-  called via a dedicated path that passes `env_ptr` as the hidden first arg.
-  Supports nested capture, lambda-as-argument, and no-capture lambdas.
-  Pinned by `tests/lang/valid_lambda.ember` + `valid_lambda_as_arg.ember` +
-  `valid_lambda_nested.ember` + `valid_lambda_no_capture.ember`.
-  **By-reference capture + `new`/`delete`** remain TODO (depend on the GC
-  integration above — by-ref capture needs GC for the captured refs'
-  lifetime; a `new`/`delete` script-visible heap needs the GC wired into
-  codegen). Dep: GC integration.
+- **Tracing GC, JIT Frame Root Scanning & Script-Visible `new`/`delete`** - **✓ SHIPPED**.
+  - **GC Core & Runtime (`src/gc.{hpp,cpp}`, `src/gc_roots.hpp`, `extensions/gc/ext_gc.{hpp,cpp}`):**
+    Tracing mark-sweep `GcHeap` with precise `RefMap` traversal (fast 64-bit bitmask path for aligned offsets `< 512B` plus staged `RefMap` builder for arbitrary/packed/unaligned offsets), cycle collection, explicit write barrier (`__ember_gc_write_barrier`), shadow-stack frame linking (`GcFrameRecord` in `context_t::gc_frame_head`), typed global root registration (`GcGlobalRoots`), and extension root scanning (array/map/coroutine/thread joiners). Pinned by `examples/gc_test.cpp` (`gc_core`), `examples/gc_integration_test.cpp` (`gc_integration`), and `examples/gc_full_test.cpp` (`gc_full`).
+  - **JIT Frame Root Scanning & Safepoint Collection:** Every JIT backend (Win64 x64 tree-walker `src/codegen.cpp`, Win64/Linux SysV x64 ThinIR `src/thin_emit.cpp`, macOS/Linux ARM64 ThinIR `src/thin_emit_arm64.cpp`) and ThinIR interpreter (`src/thin_interp.cpp`) links precise per-function `GcFrameMap` records into `context_t::gc_frame_head`, zero-initializes GC slots on frame entry, zeroes dead expression temps after each statement and block-scoped GC locals on scope exit (`CleanupScope`), excludes GC-ref locals/vregs from register-only promotion, and triggers budget-metered `gc_collect()` safely across recursive calls and mid-function allocations.
+  - **Script-Visible Heap Allocation (`new` / `delete` / `*T` / `null`):**
+    Typed GC heap references `*T` (`Type::is_gc_ref`), `null` literal, `new T { ... }` / `new T(...)` heap allocation (automatically enabling `use_gc_env` when used), `*p` dereference (rvalue and lvalue), `p.field` auto-deref (read and write with GC write barriers on pointer fields), `*T`/`null` equality comparisons, `@realtime` rejection for `new`/`delete`, and explicit `delete p;` with zeroed lvalue, safe double-delete / aliased-delete no-op, and tombstoned zombie header check (`[ptr - 8] != 0`) so null dereferences and aliased use-after-free cleanly trap with `TrapReason::NullDeref` with zero C++ UAF under ASan+UBSan.
+  - Pinned by `examples/gc_codegen_integration_test.cpp` (ctest `gc_codegen_integration`, JIT + ThinInterp parity) and `tests/lang/{valid_gc_new_delete,valid_gc_cycles,runtime_trap_gc_null_deref,runtime_trap_gc_uaf_delete}.ember`.
+- **Lambdas with By-Value & By-Reference Capture (`fn[&x]` / `lambda fn(...)`)** - **✓ SHIPPED** (#20 + Tier 3 GC cells).
+  - A lambda (`fn(args){body}` with optional `[x, &y]` capture list) is a 16-byte pair `{fn_slot, env_ptr}`. Without GC env, by-value capture uses a frame temp slot and escaping by-ref captures are strictly rejected by sema.
+  - With GC env active (`--gc-env` or automatically when script uses GC heap / by-ref escaping closures), by-ref captured locals and parameters (`LetStmt::is_byref_cell`, `Param::is_byref_cell`) are boxed into 8-byte GC-allocated shared mutable cells whose pointer is traced by the lambda environment's precise `RefMap` (and whose inner `*T` value is traced when capturing GC refs by ref). Multiple closures (e.g. `inc`/`get` stored in a `*Counter` struct) share the same mutable cell, mutate outer locals live, survive `gc_collect()` across escaping returns (`lambda fn(Args) -> Ret` type syntax), and are fully reclaimed once unreachable.
+  - Pinned by `tests/lang/valid_lambda*.ember`, `tests/lang/valid_gc_byref_closure_factory.ember`, and `examples/gc_codegen_integration_test.cpp` Part E.
 
 ## Tier 4 - concurrency + exceptions (was Tier 5)
 
@@ -878,23 +865,38 @@ here so the decision and its evidence have a tracked home.
   struct_by_value **3.00x**. So the SSA-lite IR + linear-scan regalloc is
   benchmark-PROVEN warranted on 5 of 6 paths, not speculative.
 
-  **Passes-benchmark eligibility (F-irsafe-contradiction, fixed 2026-07-13).**
-  The `bench_codegen_paths --passes` run (IR backend + 7-pass pipeline + Stage 3
-  regalloc) now excludes the three Stage A IR-backend gap paths — `slice_bounds`,
-  `string_decrypt`, and `struct_by_value` — until their IR-backend support is
-  valid. `PathBench::ir_safe` is `false` for those three (enforced by the
-  `bench_codegen_paths_selftest` CTest, which asserts the flag contract without
-  loading the baseline DLL), so `--passes` prints `[passes] skipped —
-  ir_safe=false` for each and emits `cfg=passes` rows for only the seven
-  scalar/control-flow paths (14 passes-rows = 7 paths × 2 safety). This removes
-  the live `struct_by_value` `MISMATCH (ember=1640 g++-O2=120)` from the
-  `--passes` path (0 MISMATCH lines) and stops inflating `slice_bounds` to a
-  spurious worst-case passes/g++-O2 ratio. **The underlying struct-by-value
-  IR-backend ABI gap (F-struct — the >8-byte hidden-pointer-ABI divergence in
-  `thin_lower`/`thin_emit` that makes `struct_by_value cfg=passes` return 1640
-  instead of 120) remains PENDING** — the eligibility fix contains and hides it
-  by skipping `--passes` on that path; it is NOT resolved. The real fix is the
-  IR-backend struct-by-value ABI support tracked as a separate large TODO.
+  **Passes-benchmark eligibility & ThinIR Struct-by-Value ABI (F-struct — SHIPPED).**
+  The `bench_codegen_paths --passes` run (IR backend + pass pipeline + Stage 3
+  regalloc) previously excluded three Stage A IR-backend gap paths (`slice_bounds`,
+  `string_decrypt`, `struct_by_value`), hiding the F-struct `MISMATCH (ember=1640
+  g++-O2=120)`. **F-struct is now SHIPPED** across all three native ABIs (Win64
+  x64, Linux SysV AMD64 via `src/sysv_x64_classify.cpp`, and ARM64 AAPCS64 via
+  `src/aapcs64_classify.cpp`), the full `--passes` optimization + regalloc
+  pipeline, and `.em` v5/v6 IR serialization:
+  - **ThinIR blob v4 (`IR_BLOB_VERSION = 4`)**: `ThinFunction::struct_layouts`
+    carries the transitive closure of referenced by-value `ThinStructLayout`
+    descriptors from `lower_function` through `thin_ir_ser` (backward-compatible
+    with v1/v2/v3 blobs) into `em_loader`, where `validate_thin_function`
+    validates acyclic layouts, field bounds, full struct param / `arg_frame_offs`
+    spans, and `StructLitInit` combined offsets before any executable page is
+    allocated, and `em_loader` reconstructs `StructLayoutTable` for load-time
+    re-emit (`is_ir = 1`, 0 raw fallback).
+  - **Cross-ABI emitter, regalloc & optimizer hardening**: `thin_emit.cpp`
+    resets `rax_vreg` inside `copy_bytes` and zero-pads Win64 partial tail words;
+    `thin_emit_arm64.cpp` handles AAPCS64 `CallNative` register-returned structs
+    (`<= 16B` in `x0`/`x1`, HFAs in `v0..v3`) and caller-owned stack copies for
+    `> 16B` indirect native struct args; `regalloc.cpp` marks full struct spans
+    in `arg_frame_offs` and `FieldAddr` as foreign; `ext_opt.cpp` fixes
+    `call_reads_frame_off` when `ret_type` is an opaque handle (`string`, etc.).
+  - **Eligibility lifted & verified**: `bench/bench_codegen_paths.cpp` flips
+    `struct_by_value` to `ir_safe = true` (leaving only `slice_bounds` and
+    `string_decrypt` as `ir_safe = false`); `examples/thin_ir_test.cpp` re-enables
+    `[2k]` structs and `runtime_struct_reassign_{single,loop,multi}.ember`;
+    `examples/thin_ir_struct_abi_test.cpp` (`thin_ir_struct_abi` CTest, 81
+    checks) + `ember_passes_fix_fstruct_{by_value,abi_s24,abi_s64}` pin
+    `struct_by_value == 120` (and `N=100 == 600`) plus 0B–64B int/float/mixed/
+    odd/nested structs across no-passes, full `--passes`, and strict v5 `.em`
+    roundtrip, plus fail-closed negative security checks.
 
   **Recommended architecture (staged, no flag-day rewrite):**
   - **Stage 1** — DONE (2026-07-10). A peephole + per-basic-block local register
@@ -933,29 +935,32 @@ here so the decision and its evidence have a tracked home.
     `src/thin_ir.{hpp,cpp}` (the IR + stable `ThinOp` serialization boundary) +
     `src/thin_lower.{hpp,cpp}` + `src/thin_emit.{hpp,cpp}`. This was the
     foundation for Stage B (`.em` IR serialization — the security property) and
-    Stage C (IR optimization passes over the `ThinFunction`). **Stage C has now
-    shipped** — see the Stage C entry below (composable pass system + 16 IR
-    optimization passes + 7 obfuscation passes). The FULL Stage 2 (carrying the
-    Stage 1 peephole/regalloc over as `ThinPass`es) and the residual Stage 3
-    (full SSA-lite rename with phi nodes) remain the still-future upgrade path,
-    gated on Stage
-    A's insufficiency or cross-block evidence. See
+    Stage C (IR optimization passes over the `ThinFunction`). **Stage C and
+    Stages 2/3 have now shipped** — see the Stage 3 and Stage C entries below
+    (composable pass system + 21 IR optimization passes including SSA-lite phi
+    promotion `ssa`/`mem2reg`, safe leaf inlining `inline`, and self-recursive
+    tail-call optimization `tco` + 7 obfuscation passes). See
     `spec/CODEGEN_OPTIMIZATION_DESIGN.md` §8 (Stage A status).
-  - **Stage 3** — **PARTIALLY SHIPPED.** The linear-scan register allocator
-    (`src/regalloc.{hpp,cpp}` — SSA-lite linear-scan over the `ThinFunction`,
-    scalar int/bool VRegs → Win64 callee-saved registers, spills to frame slots
-    under pressure, promotes hot loop-carried frame slots to registers) has
-    shipped behind `--passes` (`CodeGenCtx::enable_regalloc = true` with the
-    pass pipeline; runs after the optimization passes, pre-emit). Pinned by the
-    `regalloc` ctest target and the `ember_passes_unroll`/`_lsr`/`_sccp`
-    end-to-end exit-code gates (loop-carried accumulators survive the
-    frame-slot promotion). The residual TODO is the FULL SSA-lite rename with
-    phi nodes (COMPILER_PIPELINE §5's target) — the shipped regalloc computes
-    conservative `[first_def, last_use]` live intervals on the non-SSA IR
-    instead. Dep: Stage 2/Stage A insufficiency on a
-    spill-heavy workload (CODEGEN_SPEC §5 acceptance criteria become the test
-    surface). The intra-block passes (Stage C, shipped) cover most waste;
-    full SSA-lite rename is the cross-block upgrade.
+  - **Stage 3** — **SHIPPED.** Both halves of Stage 3 are now shipped:
+    1. **SSA-lite rename + phi-driven cross-block scalar promotion**
+       (`extensions/opt/opt_ssa.cpp`, registered as `ssa` / `mem2reg`): computes
+       dominator trees + iterated dominance frontiers over `ThinFunction` basic
+       blocks, promotes non-escaping scalar frame slots (`StoreFrame`/
+       `LoadFrame` without address escapes) into SSA-renamed VRegs with explicit
+       internal phi nodes, collapses trivial phis & propagates cross-block
+       copies, and cleanly deconstructs live phis into parallel edge copies
+       (with critical-edge splitting and cycle breaking) so output IR stays 100%
+       standard `ThinOp` for `emit_x64`, `emit_arm64`, `thin_interp`/WASM, and
+       `.em` serialization.
+    2. **CFG-aware linear-scan register allocator** (`src/regalloc.{hpp,cpp}`):
+       runs backward CFG liveness (`live_in`/`live_out`) to compute CFG-sound
+       cross-block live intervals (assigning callee-saved registers to SSA-
+       promoted diamond joins and loop-carried phi VRegs as well as single-block
+       scalars, spilling under pressure, and promoting residual hot loop-carried
+       frame slots). Runs after the optimization passes when
+       `CodeGenCtx::enable_regalloc = true` (`--passes`). Pinned by `regalloc`,
+       `ir_stage3_opt`, `ir_inline`, and the `ember_passes_fix_stage3_*`
+       end-to-end exit-code gates.
 
   - **Stage C — SHIPPED (steps 1-5 + subsequent pass batches, 2026-07-10 onward).** The
     composable IR pass system over the `ThinFunction`, wired into `CodeGenCtx`
@@ -967,55 +972,61 @@ here so the decision and its evidence have a tracked home.
     SubstitutionPass (MBA obfuscation, `extensions/obf/`). Subsequent batches
     expanded both sets: the four 2026-07-11 IR passes (store-to-load forwarding
     `forward`, copy propagation `copyprop`, instruction combining `instcombine`,
-    dead-store elimination `dse`), then `simplifycfg`, `bounds-elim`, `sccp`,
-    `lsr` (loop strength reduction), `unroll` (constant-trip-count loop
-    unrolling), `spill_elim` (dead spill elimination), `peephole`, and
-    `branch_folding` (the last two carrying the Stage 1 rewrites over as IR
-    passes); and the obfuscation set grew from `subst` to also include
-    `mba_expand`, `const_encode`, `opaque_pred`, `deadcode`, `str_encrypt`, and
-    `block_split`. The tree now carries **16 IR optimization passes** (`constprop`,
-    `dce`, `cse`, `licm`, `forward`, `copyprop`, `instcombine`, `dse`,
-    `simplifycfg`, `bounds-elim`, `sccp`, `lsr`, `unroll`, `spill_elim`,
-    `peephole`, `branch_folding` — `extensions/opt/ext_opt.cpp`) + **7 obfuscation
+    dead-store elimination `dse`), then `simplifycfg`, `gvn`, `bounds-elim`,
+    `sccp`, `lsr` (loop strength reduction), `unroll` (constant-trip-count loop
+    unrolling), `spill_elim` (dead spill elimination), `peephole`,
+    `branch_folding`, `tailcall`, and the Stage 2/3 completion passes
+    `ssa`/`mem2reg` (SSA-lite phi-driven scalar promotion), `inline` (N1 safe
+    small-leaf script-fn inlining), and `tco` (T1 architecture-neutral
+    self-recursive tail-call-to-loop optimization); and the obfuscation set grew
+    from `subst` to also include `mba_expand`, `const_encode`, `opaque_pred`,
+    `deadcode`, `str_encrypt`, and `block_split`. The tree now carries **21 IR
+    optimization passes** (`constprop`, `dce`, `cse`, `gvn`, `licm`, `forward`,
+    `copyprop`, `instcombine`, `dse`, `simplifycfg`, `bounds-elim`, `sccp`,
+    `lsr`, `unroll`, `spill_elim`, `peephole`, `branch_folding`, `tailcall`,
+    `tco`, `ssa`/`mem2reg`, `inline` — `extensions/opt/`) + **7 obfuscation
     passes** (`subst`, `mba_expand`, `const_encode`, `opaque_pred`, `deadcode`,
-    `str_encrypt`, `block_split` — `extensions/obf/ext_obf.cpp`) = **23 total**.
-    All 23 are registered and shipped; `str_encrypt` and `block_split` are
+    `str_encrypt`, `block_split` — `extensions/obf/ext_obf.cpp`) = **28 total**.
+    All 28 are registered and shipped; `str_encrypt` and `block_split` are
     value-preserving (pinned by `tests/lang/valid_obf_str_encrypt.ember` and
     `valid_obf_block_split.ember`, run with `--passes str_encrypt` /
     `--passes block_split`); the IR-backend `--passes` execution path is pinned
-    by the `ember_passes_unroll`/`_lsr`/`_sccp` end-to-end exit-code gates.
-    Pinned by `examples/ember_pass_test.cpp` (ctest target `ember_pass`) and
-    `examples/ir_passes_test.cpp` (ctest target `ir_passes`). Spec/design:
-    `spec/PASS_SYSTEM_DESIGN.md`. The still-future upgrade path is the
-    residual Stage 3 (full SSA-lite rename with phi nodes — the linear-scan
-    regalloc subset has shipped; see the Stage 3 entry above) and carrying the
-    remaining Stage 1 rewrites over as `ThinPass`es — gated on Stage A's
-    insufficiency or cross-block evidence.
+    by `ember_passes_unroll`/`_lsr`/`_sccp`, `ember_passes_fix_stage3_ssa_tco`,
+    and `ember_passes_fix_stage3_opt_validation` (exit `177` with
+    `ssa,inline,tco` composed across the full pipeline).
+    Pinned by `examples/ember_pass_test.cpp` (`ember_pass`),
+    `examples/ir_passes_test.cpp` (`ir_passes`),
+    `examples/ir_stage3_opt_test.cpp` (`ir_stage3_opt`), and
+    `examples/ir_inline_test.cpp` (`ir_inline`). Spec/design:
+    `spec/PASS_SYSTEM_DESIGN.md`.
 
   **Ordered optimization entries (research prediction, confirmed/reordered by
   the benchmark; build first):**
-  1. **R1 Register allocation** (per-block local → linear-scan) — fixes the
-     BinExpr per-expression spill + the CallExpr arg stash; the most-executed
-     spills. Gate: call_overhead/loop/slice/string are spill-bound (5-9x,
-     confirmed). Stage 1 → 3.
-  2. **R-loop LICM** (loop-invariant code motion) — fixes loop-invariant exprs
-     re-evaluated per iteration (the string_decrypt re-XOR-per-use is exactly
-     this). Gate: loop/string-decrypt workloads invariant-dominated (6x,
-     confirmed for string_decrypt). Stage 1 → 2.
-  3. **P1 Peephole** (redundant-guard trimming + `setcc;movzx`) — per-site byte
-     savings on the div/overflow/bounds/call-target guards. Gate: slice_bounds
-     safety-on is +54% (confirmed). Stage 1.
-  4. **I1 Instruction selection** (smart immediate forms) — `IntLit`→10-byte
-     `mov rax,imm64` always; cheaper forms for small imms. Stage 1.
-  5. **N1 Inlining** (small leaf script fns) — fixes call dispatch overhead;
-     hot-reload interaction (inline only `const`/`@noinline`-marked fns to keep
-     reload correct). Stage 2.
-  6. **T1 Tail-call optimization** — `fib`-style recursion stack/budget-bound.
-     Stage 2.
-  7. **C1/D1/B1/CSE1/R2/W9** — constant prop/folding (the missing folds: Div/
-     Mod, float, comparisons), dead-code/dead-store elim, branch folding,
-     block-local CSE, range propagation (bounds-check elision for induction
-     vars), max-simultaneously-live temp sizing. Stage 1-2, lower predicted win.
+  1. **R1 Register allocation** (per-block local → CFG-aware linear-scan) — **SHIPPED.**
+     Fixes the BinExpr per-expression spill + the CallExpr arg stash; handles
+     cross-block SSA phi VRegs via backward CFG liveness. Stage 1 → 3.
+  2. **R-loop LICM** (loop-invariant code motion) — **SHIPPED.** Fixes
+     loop-invariant exprs re-evaluated per iteration. Stage 1 → 2.
+  3. **P1 Peephole** (redundant-guard trimming + `setcc;movzx`) — **SHIPPED.**
+     Per-site byte savings on div/overflow/bounds/call-target guards. Stage 1 → 2.
+  4. **I1 Instruction selection** (smart immediate forms) — **SHIPPED.**
+     `IntLit`→10-byte `mov rax,imm64` rewritten to cheaper imm32 forms. Stage 1.
+  5. **N1 Inlining** (small leaf script fns, `inline` pass in
+     `extensions/opt/opt_inline.cpp`) — **SHIPPED.** Eliminates intra-module
+     `CallScript` dispatch overhead for small leaf scalar callees while
+     preserving hot-reload safety (inlines only `constexpr`, `@inline`-marked,
+     or static-module callees; never inlines `@noinline`, lambdas, coroutines,
+     or recursive/non-leaf callees). Stage 2.
+  6. **T1 Tail-call optimization** (`tco` self-recursion-to-loop IR pass in
+     `extensions/opt/opt_tco.cpp` + `tailcall` x64 sibling tail-JMP pass) —
+     **SHIPPED.** Turns direct self-recursive tail calls (`sum_tail`, `gcd`,
+     `fib_tail`, any arity) into O(1)-stack loops across x86-64, ARM64,
+     `thin_interp`/WASM, and `.em` serialization while preserving `BudgetCheck`
+     enforcement and leaving non-tail recursion and `defer`-guarded calls
+     intact. Stage 2.
+  7. **C1/D1/B1/CSE1/R2/W9** — **SHIPPED.** Constant prop/folding, DCE/DSE,
+     branch folding, CSE/GVN, bounds-check elision, SCCP, LSR, loop unrolling,
+     and dead spill elimination. Stage 1-2.
 
   See `spec/CODEGEN_OPTIMIZATION_DESIGN.md` §3 (per-path waste), §4
   (architecture), §5 (full prediction table) for the complete design; see

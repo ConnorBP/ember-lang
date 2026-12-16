@@ -423,6 +423,11 @@ std::unordered_set<VReg> compute_register_only_vregs(const ThinFunction& f) {
 // not be treated as an input.
 // `span` is the byte length of the stored range starting at `off`: a range
 // that ends above the struct base overlaps the copied struct.
+bool is_byval_struct_type(const Type* t) {
+    return t && t->prim == Prim::Void && !t->struct_name.empty() &&
+           !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0;
+}
+
 bool call_reads_frame_off(const ThinInstr& in, int32_t off, int32_t span = 8) {
     switch (in.op) {
     case ThinOp::CallNative: case ThinOp::CallScript:
@@ -431,12 +436,14 @@ bool call_reads_frame_off(const ThinInstr& in, int32_t off, int32_t span = 8) {
     default:
         return false;
     }
-    const size_t first = in.ret_type && !in.ret_type->struct_name.empty() ? 1 : 0;
+    const bool ret_agg = is_byval_struct_type(in.ret_type) ||
+                         (in.ret_type && in.ret_type->array_len > 0);
+    const size_t first = ret_agg ? 1 : 0;
     for (size_t i = first; i < in.args.size(); ++i) {
         const int32_t arg_off = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
         const Type* arg_ty = i < in.arg_types.size() ? in.arg_types[i] : nullptr;
-        if (in.args[i] == 0 && arg_off != -1 && arg_ty &&
-            !arg_ty->struct_name.empty() &&
+        if (in.args[i] == 0 && arg_off != -1 &&
+            (!arg_ty || is_byval_struct_type(arg_ty) || arg_ty->array_len > 0) &&
             int64_t(off) + int64_t(std::max(span, 1)) > int64_t(arg_off))
             return true;
     }
@@ -4514,6 +4521,10 @@ void register_passes(EmberPassRegistry& reg) {
     reg.add<PeepholePass>("peephole");
     reg.add<BranchFoldingPass>("branch_folding");
     reg.add<TailCallPass>("tailcall");
+    reg.add<TailCallOptPass>("tco");
+    reg.add<SSAPromotePass>("ssa");
+    reg.add<SSAPromotePass>("mem2reg");
+    reg.add<InlinePass>("inline");
 }
 
 } // namespace ember::ext_opt

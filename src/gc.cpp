@@ -49,11 +49,12 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
     if (size > kMaxGcObjectBytes) return nullptr;
     if (rm.ptr_byte_offsets.size() > (size_t(1) << 20)) return nullptr;  // absurd RefMap
     size_t ref_bytes = rm.ptr_byte_offsets.size() * sizeof(uint32_t);
-    // +4 for the header_bytes trailer at user-4. Padded to kGcUserAlign so the
-    // user pointer keeps malloc's alignment (every lambda env / gc_new block is
-    // 8-aligned at least; 16 on 64-bit hosts). The trailer sits in the padding
-    // directly below user, so recovery via the trailer is unchanged.
-    size_t hdr_total = (sizeof(Header) + ref_bytes + 4 + (kGcUserAlign - 1)) & ~(kGcUserAlign - 1);
+    // +8 for two 4-byte trailers right before user:
+    //   user - 8: uint32_t deleted_flag (0 = live, 1 = explicitly deleted)
+    //   user - 4: uint32_t header_bytes (for O(1) header recovery)
+    // Padded to kGcUserAlign (16) so the user pointer keeps malloc's alignment
+    // (every lambda env / gc_new / `new T` block is >= 8-aligned; 16 on 64-bit).
+    size_t hdr_total = (sizeof(Header) + ref_bytes + 8 + (kGcUserAlign - 1)) & ~(kGcUserAlign - 1);
     if (size > SIZE_MAX - hdr_total) return nullptr;
     size_t total = hdr_total + size;
     void* raw = std::malloc(total);
@@ -68,8 +69,11 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
                     rm.ptr_byte_offsets.data(), ref_bytes);
     }
     void* user = static_cast<char*>(raw) + hdr_total;
-    // Store header_bytes as the last 4 bytes before user (for O(1) header recovery).
-    std::memcpy(static_cast<char*>(user) - 4, &hdr_total, 4);
+    // Store deleted_flag (0) at user-8 and header_bytes at user-4.
+    const uint32_t zero_deleted = 0;
+    const uint32_t hb32 = uint32_t(hdr_total);
+    std::memcpy(static_cast<char*>(user) - 8, &zero_deleted, 4);
+    std::memcpy(static_cast<char*>(user) - 4, &hb32, 4);
     std::memset(user, 0, size);  // deterministic for tests
     m_live.insert(user);
     m_stats.live_objects++;
@@ -96,6 +100,25 @@ void GcHeap::clear_roots() {
 
 bool GcHeap::is_live(const void* p) const {
     return m_live.count(const_cast<void*>(p)) > 0;
+}
+
+bool GcHeap::delete_object(void* p) {
+    if (!p) return false;
+    auto it = m_live.find(p);
+    if (it == m_live.end()) return false;  // double-delete or non-GC pointer: safe no-op
+    uint32_t hb = 0;
+    std::memcpy(&hb, static_cast<char*>(p) - 4, 4);
+    Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(p) - hb);
+    if (hdr->size > 0) std::memset(p, 0, hdr->size);  // break cycles / drop outgoing refs
+    const uint32_t one_deleted = 1;
+    std::memcpy(static_cast<char*>(p) - 8, &one_deleted, 4);
+    hdr->mark = 0;
+    m_live.erase(it);
+    m_stats.live_bytes -= hdr->size;
+    m_stats.live_objects--;
+    m_stats.freed_objects++;
+    m_zombies.insert(p);
+    return true;
 }
 
 const GcStats& GcHeap::stats() const { return m_stats; }
@@ -157,8 +180,18 @@ bool GcHeap::unregister_trace_callback(GcTraceToken token) {
 void GcTraceVisitor::report(void* candidate) {
     ++reported;
     if (!candidate || !heap) return;
-    if (!heap->is_live(candidate)) return;  // null/non-GC/freed -> ignore
-    heap->mark_and_push(candidate, *worklist);
+    if (heap->is_live(candidate)) {
+        heap->mark_and_push(candidate, *worklist);
+        return;
+    }
+    // If a live root still holds a pointer to an explicitly-deleted zombie,
+    // keep its tombstoned header alive for this cycle so any aliased deref
+    // reads [ptr - 8] == 1 and traps cleanly (zero UAF under ASan).
+    if (!heap->m_zombies.empty() && heap->m_zombies.count(candidate) > 0) {
+        uint32_t hb = 0;
+        std::memcpy(&hb, static_cast<char*>(candidate) - 4, 4);
+        reinterpret_cast<GcHeap::Header*>(static_cast<char*>(candidate) - hb)->mark = 1;
+    }
 }
 
 // mark_and_push: mark `obj` (a live GC object's user bytes) if not already
@@ -232,7 +265,7 @@ const GcStats& GcHeap::collect() {
     // Nothing to free: skip the root walk + every trace callback. (Callbacks
     // such as the array/map stores scan their whole store; running them on an
     // empty heap is pure unmetered work a script could loop on.)
-    if (m_live.empty()) return m_stats;
+    if (m_live.empty() && m_zombies.empty()) return m_stats;
 
     // Mark phase: worklist starting from explicit roots AND from every
     // registered trace callback's reported candidates. Both feed the SAME
@@ -245,8 +278,14 @@ const GcStats& GcHeap::collect() {
         void** root = kv.first;
         if (!root) continue;
         void* obj = *root;
-        if (!obj || !is_live(obj)) continue;
-        mark_and_push(obj, worklist);
+        if (!obj) continue;
+        if (is_live(obj)) {
+            mark_and_push(obj, worklist);
+        } else if (!m_zombies.empty() && m_zombies.count(obj) > 0) {
+            uint32_t hb = 0;
+            std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+            reinterpret_cast<Header*>(static_cast<char*>(obj) - hb)->mark = 1;
+        }
     }
 
     // (2) Trace-callback-reported roots. Each callback receives a visitor
@@ -286,10 +325,17 @@ const GcStats& GcHeap::collect() {
         for (uint32_t i = 0; i < hdr->ref_count; ++i) {
             uint32_t off = hdr->ref_offsets()[i];
             if (off + 8 > hdr->size) continue;
-            void* child;
-            std::memcpy(&child, static_cast<char*>(obj) + off, 8);
-            if (!child || !is_live(child)) continue;
-            mark_and_push(child, worklist);
+            uint64_t raw = 0;
+            std::memcpy(&raw, static_cast<char*>(obj) + off, sizeof(raw));
+            void* child = reinterpret_cast<void*>(static_cast<uintptr_t>(raw));
+            if (!child) continue;
+            if (is_live(child)) {
+                mark_and_push(child, worklist);
+            } else if (!m_zombies.empty() && m_zombies.count(child) > 0) {
+                uint32_t zhb = 0;
+                std::memcpy(&zhb, static_cast<char*>(child) - 4, 4);
+                reinterpret_cast<Header*>(static_cast<char*>(child) - zhb)->mark = 1;
+            }
         }
     }
 
@@ -298,6 +344,11 @@ const GcStats& GcHeap::collect() {
     if (sweep_aborted) {
         m_stats.aborted_sweeps++;
         for (void* obj : m_live) {
+            uint32_t hb;
+            std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+            reinterpret_cast<Header*>(static_cast<char*>(obj) - hb)->mark = 0;
+        }
+        for (void* obj : m_zombies) {
             uint32_t hb;
             std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
             reinterpret_cast<Header*>(static_cast<char*>(obj) - hb)->mark = 0;
@@ -328,6 +379,29 @@ const GcStats& GcHeap::collect() {
         std::free(hdr);
     }
 
+    // Reclaim any explicitly-deleted zombies that no root or live object still
+    // references. Keep still-referenced zombies tombstoned (with mark cleared).
+    if (!m_zombies.empty()) {
+        std::vector<void*> z_free;
+        for (void* obj : m_zombies) {
+            uint32_t hb;
+            std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+            Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
+            if (hdr->mark) {
+                hdr->mark = 0;
+            } else {
+                z_free.push_back(obj);
+            }
+        }
+        for (void* obj : z_free) {
+            uint32_t hb;
+            std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+            Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
+            m_zombies.erase(obj);
+            std::free(hdr);
+        }
+    }
+
     return m_stats;
 }
 
@@ -338,7 +412,14 @@ void GcHeap::clear() {
         Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
         std::free(hdr);
     }
+    for (void* obj : m_zombies) {
+        uint32_t hb;
+        std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+        Header* hdr = reinterpret_cast<Header*>(static_cast<char*>(obj) - hb);
+        std::free(hdr);
+    }
     m_live.clear();
+    m_zombies.clear();
     m_roots.clear();
     // Drop all trace-callback and barrier-observer registrations WITHOUT
     // touching any caller user_data: the heap held raw pointers into caller

@@ -329,6 +329,7 @@ struct EmitCtx {
             e.store_rax_elem(dst_base, dst_off + done, chunk);
             done += chunk;
         }
+        if (total_bytes > 0) rax_vreg = 0;
     }
     void store_rax_bytes(Reg base, int32_t off, int32_t nbytes) {
         int32_t done = 0;
@@ -1114,6 +1115,13 @@ struct EmitCtx {
     }
     void emit_gc_frame_record_prologue() {
         if (!gc_active() || thf.frame.gc_rec_off == 0 || !gc_map) return;
+        // Zero all mapped GC pointer slots BEFORE linking the record so an
+        // early collect never observes stale stack bytes. Uses rax only
+        // (preserves all incoming Win64 & SysV argument registers).
+        if (!gc_map->offs.empty()) {
+            mov_imm64(Reg::rax, 0);
+            for (int32_t off : gc_map->offs) e.store_reg_mem(Reg::rbp, off, Reg::rax);
+        }
         emit_load_gc_head(Reg::rax);
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_off, Reg::rax);          // prev = head
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_base_off, Reg::rbp);     // frame_base = rbp
@@ -1245,6 +1253,7 @@ struct EmitCtx {
         case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
         case ThinOp::DepthCheck: case ThinOp::BudgetCheck: case ThinOp::CallTargetGuard:
         case ThinOp::TryCatch: case ThinOp::CatchCleanup: case ThinOp::CatchEntry: case ThinOp::Throw:
+        case ThinOp::GcDerefCheck:
             return false;
         default:
             return true;
@@ -1609,7 +1618,7 @@ struct EmitCtx {
                 return nx.src1 == v;                            // src1 is loaded first
             case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
             case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-            case ThinOp::StoreGlobal: case ThinOp::Throw:
+            case ThinOp::StoreGlobal: case ThinOp::Throw: case ThinOp::GcDerefCheck:
                 return nx.src1 == v && nx.src2 != v;
             default: return false;
             }
@@ -2400,7 +2409,14 @@ struct EmitCtx {
                 if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
                     (int64_t(sz) + 7) / 8 > op.words)
                     throw std::runtime_error("emit_x64: struct argument of unknown layout");
-                if (sz > 0) copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                if (sz > 0) {
+                    if ((sz & 7) != 0) {
+                        e.xor_eax_eax();
+                        e.store_reg_mem(Reg::rsp, off + (sz & ~7), Reg::rax);
+                        rax_vreg = 0;
+                    }
+                    copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                }
             } else if (op.words == 2) {
                 // slice: materialize {rax=ptr, rdx=len}, store both
                 load_pair_arg(op.vreg, op.vreg2);
@@ -2626,6 +2642,31 @@ struct EmitCtx {
             int64_t cost = 0;
             for (const auto& b : thf.blocks) cost += int64_t(b.instrs.size()) + 1;
             emit_budget_check(cost, "budget exceeded at function entry");
+        }
+
+        // Pre-seed vregs[] with every VReg's static home and type BEFORE the
+        // block walk so a VReg used in a block that precedes its defining
+        // block in layout order (e.g. a loop-header SSA phi VReg whose edge
+        // copies are emitted in a later block or trampoline block) resolves
+        // its frame slot and type cleanly instead of seeing an empty vregs[]
+        // entry on the first pass!
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+                const Type* ty = is_call_op(in.op) ? in.ret_type : in.meta.type;
+                auto& info = vregs[in.dst];
+                if (!info.type && ty) info.type = ty;
+                if (info.frame_off == 0) {
+                    if (auto pit = private_home.find(in.dst); pit != private_home.end())
+                        info.frame_off = pit->second;
+                    else if (auto sit = scalar_home_slot.find(in.dst); sit != scalar_home_slot.end())
+                        info.frame_off = sit->second;
+                    else if (in.meta.frame_off != 0 &&
+                             in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice &&
+                             in.op != ThinOp::FieldAddr)
+                        info.frame_off = in.meta.frame_off;
+                }
+            }
         }
 
         // walk blocks in order
@@ -3169,6 +3210,25 @@ struct EmitCtx {
             if (in.meta.frame_off != 0) {
                 store_rax_to_rbp(e, in.meta.frame_off);
             }
+            rax_vreg = 0;
+            break;
+        }
+        case ThinOp::GcDerefCheck: {
+            // Tier 3 GC heap deref check: trap NullDeref if ptr == 0 or
+            // *(uint32_t*)(ptr - 8) != 0 (explicitly deleted object).
+            load_int_vreg(in.src1);  // rax = ptr
+            Label non_null = e.alloc_label();
+            Label live_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, 0);
+            e.jcc(Cond::ne, non_null);
+            emit_trap(int(TrapReason::NullDeref), "null pointer dereference");
+            e.bind(non_null);
+            e.mov_reg_reg(Reg::r10, Reg::rax);
+            e.load_elem_to_rax(Reg::r10, -8, 4, false);
+            e.cmp_reg_imm32(Reg::rax, 0);
+            e.jcc(Cond::e, live_ok);
+            emit_trap(int(TrapReason::NullDeref), "use-after-free: access to deleted heap object");
+            e.bind(live_ok);
             rax_vreg = 0;
             break;
         }

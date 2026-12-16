@@ -1,0 +1,10 @@
+// Tier 3 GC aliased use-after-free after `delete` + `gc_collect()` must trap
+// cleanly (TrapReason::NullDeref) with zero UAF under ASan.
+struct Node { val: i64; }
+fn main() -> i64 {
+    let mut a = new Node { val: 42 };
+    let b = a;
+    delete a;
+    gc_collect();
+    return b.val;
+}

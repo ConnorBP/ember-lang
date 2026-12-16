@@ -89,11 +89,18 @@ global g_enums   : i64 = 0;   // array, stride 2 [name_tok, first_variant]
 global g_globals : i64 = 0;   // array, stride GLOBAL_STRIDE
 global g_scope   : i64 = 0;   // array, stride SCOPE_STRIDE (local vars)
 global g_marks   : i64 = 0;   // array, stride 1 (scope-push marks)
+global g_lambdas     : i64 = 0; // array, stride LAMBDA_STRIDE [node, ret_ty, first_param, cap_count]
+global g_lambda_caps : i64 = 0; // array, stride LCAP_STRIDE [lambda_id, name_tok, cap_type]
+global s_lambda_stack: i64 = 0; // array, stride 2 [lambda_id, scope_base]
+global s_lambda_depth: i64 = 0;
+global s_uses_exceptions: i64 = 0;
 
 global FN_STRIDE     : i64 = 4;
 global STRUCT_STRIDE : i64 = 2;
 global GLOBAL_STRIDE : i64 = 3;
-global SCOPE_STRIDE  : i64 = 3;
+global SCOPE_STRIDE  : i64 = 4; // [name_tok, type, is_const, flags(bit0=local_slice, bit1=cap_lambda)]
+global LAMBDA_STRIDE : i64 = 4;
+global LCAP_STRIDE   : i64 = 3;
 
 // the token array handle (copied from the parser's g_toks at sema() entry, so
 // name lookups can call tok_text without re-threading it through every call).
@@ -133,6 +140,11 @@ fn s_init() -> i64 {
     g_globals = array_new(8, 0);
     g_scope = array_new(8, 0);
     g_marks = array_new(8, 0);
+    g_lambdas = array_new(8, 0);
+    g_lambda_caps = array_new(8, 0);
+    s_lambda_stack = array_new(8, 0);
+    s_lambda_depth = 0;
+    s_uses_exceptions = 0;
     s_err = 0;
     s_errcode = 0;
     s_errline = 0;
@@ -249,8 +261,13 @@ fn ty_struct_tok(t: i64) -> i64 { return nk_tok(t); }
 // the struct name as a string ("" for primitives).
 fn ty_struct_name(t: i64) -> string { return tok_name(nk_tok(t)); }
 
-// is_slice flag (the `f` slot).
-fn ty_is_slice(t: i64) -> i64 { return nk_f(t); }
+// is_slice flag (the `f` slot: 1 for slices, 2 for fn handles, -1 otherwise).
+fn ty_is_slice(t: i64) -> i64 {
+    if (t < 0) { return 0; }
+    if (nk_kind(t) != (NK::Type as i64)) { return 0; }
+    if (nk_f(t) == 1) { return 1; }
+    return 0;
+}
 
 // array_len (the `e` slot).
 fn ty_array_len(t: i64) -> i64 { return nk_e(t); }
@@ -405,6 +422,9 @@ fn types_compatible(want: i64, got: i64) -> i64 {
 fn ty_name(t: i64) -> string {
     if (t < 0) { return string_from_slice("?"); }
     if (nk_kind(t) != (NK::Type as i64)) { return string_from_slice("?"); }
+    if (nk_f(t) == 1) {
+        return ty_name(nk_a(t)) + string_from_slice("[]");
+    }
     if (nk_f(t) == 2) { return string_from_slice("fn"); }
     if (nk_e(t) > 0) {
         return ty_name(nk_a(t)) + string_from_slice("[") + int_to_str(nk_e(t)) + string_from_slice("]");
@@ -436,7 +456,15 @@ fn resolve_type(t: i64) -> i64 {
         return serr(string_from_slice("unknown type '") + nm + string_from_slice("'"),
                     node_line(t), node_col(t));
     }
-    if (nk_f(t) == 1) { return unsupported(-310, string_from_slice("slice type"), t); }
+    if (nk_f(t) == 1) {
+        // Slice type T[]: validate element type.
+        let et: i64 = resolve_type(nk_a(t));
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_void(et) == 1) {
+            return serr(string_from_slice("slice element type cannot be void"), node_line(t), node_col(t));
+        }
+        return t;
+    }
     if (nk_f(t) == 2) {
         // Function handle type: validate param types and return type if present.
         let mut pt: i64 = nk_a(t);
@@ -747,8 +775,82 @@ fn declare_var(name_tok: i64, t: i64, is_const: i64) -> i64 {
     array_set_i64(g_scope, s_scope_len, name_tok);
     array_set_i64(g_scope, s_scope_len + 1, t);
     array_set_i64(g_scope, s_scope_len + 2, is_const);
+    array_set_i64(g_scope, s_scope_len + 3, 0);
     s_scope_len = s_scope_len + SCOPE_STRIDE;
     return 0;
+}
+
+fn declare_var_flags(name_tok: i64, t: i64, is_const: i64, flags: i64) -> i64 {
+    let r: i64 = declare_var(name_tok, t, is_const);
+    if (s_err == 0 && s_scope_len >= SCOPE_STRIDE) {
+        array_set_i64(g_scope, s_scope_len - 1, flags);
+    }
+    return r;
+}
+
+fn set_local_flags(name: string, add_flags: i64) -> i64 {
+    let mut i: i64 = s_scope_len - SCOPE_STRIDE;
+    while (i >= 0) {
+        if (tok_name(array_get_i64(g_scope, i)) == name) {
+            let cur: i64 = array_get_i64(g_scope, i + 3);
+            array_set_i64(g_scope, i + 3, cur | add_flags);
+            return 0;
+        }
+        i = i - SCOPE_STRIDE;
+    }
+    return 0;
+}
+
+fn lookup_local_flags(name: string) -> i64 {
+    let mut i: i64 = s_scope_len - SCOPE_STRIDE;
+    while (i >= 0) {
+        if (tok_name(array_get_i64(g_scope, i)) == name) {
+            return array_get_i64(g_scope, i + 3);
+        }
+        i = i - SCOPE_STRIDE;
+    }
+    return 0;
+}
+
+// Lambda metadata & capture recording helpers
+fn lambda_count() -> i64 {
+    if (g_lambdas == 0) { return 0; }
+    return array_length(g_lambdas) / LAMBDA_STRIDE;
+}
+
+fn lambda_cap_count(lid: i64) -> i64 {
+    if (lid < 0 || lid >= lambda_count()) { return 0; }
+    return array_get_i64(g_lambdas, lid * LAMBDA_STRIDE + 3);
+}
+
+fn record_lambda_capture(lid: i64, name_tok: i64, cap_ty: i64) -> i64 {
+    let nm: string = tok_name(name_tok);
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            if (tok_name(array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1)) == nm) {
+                return 0;
+            }
+        }
+        i = i + 1;
+    }
+    array_push_i64(g_lambda_caps, lid);
+    array_push_i64(g_lambda_caps, name_tok);
+    array_push_i64(g_lambda_caps, cap_ty);
+    let cnt: i64 = array_get_i64(g_lambdas, lid * LAMBDA_STRIDE + 3);
+    array_set_i64(g_lambdas, lid * LAMBDA_STRIDE + 3, cnt + 1);
+    return 0;
+}
+
+// Non-capturing raw lookup into g_scope; returns byte-slot index (>=0) or -1.
+fn lookup_local_raw_idx(name: string) -> i64 {
+    let mut i: i64 = s_scope_len - SCOPE_STRIDE;
+    while (i >= 0) {
+        if (tok_name(array_get_i64(g_scope, i)) == name) { return i; }
+        i = i - SCOPE_STRIDE;
+    }
+    return -1;
 }
 
 fn declare(name_tok: i64, t: i64) -> i64 {
@@ -779,16 +881,77 @@ fn node_col_tok(t: i64) -> i64 {
 }
 
 // lookup a local by name. Returns its type, or -1 if not found. Scans from the
-// END of the scope stack so the innermost binding wins.
+// END of the scope stack so the innermost binding wins. When inside one or more
+// nested lambdas and the hit lies outside a lambda's scope base, records the
+// variable as a by-value capture on every intervening lambda.
 fn lookup_local(name: string) -> i64 {
     let mut i: i64 = s_scope_len - SCOPE_STRIDE;
     while (i >= 0) {
         if (tok_name(array_get_i64(g_scope, i)) == name) {
-            return array_get_i64(g_scope, i + 1);
+            let etok: i64 = array_get_i64(g_scope, i);
+            let ety: i64 = array_get_i64(g_scope, i + 1);
+            if (s_lambda_depth > 0) {
+                let mut lv: i64 = s_lambda_depth - 1;
+                while (lv >= 0) {
+                    let lid: i64 = array_get_i64(s_lambda_stack, lv * 2 + 0);
+                    let base: i64 = array_get_i64(s_lambda_stack, lv * 2 + 1);
+                    if (i < base) {
+                        record_lambda_capture(lid, etok, ety);
+                    }
+                    lv = lv - 1;
+                }
+            }
+            return ety;
         }
         i = i - SCOPE_STRIDE;
     }
     return -1;
+}
+
+// Escape-safety classifiers for stack-backed slices (bit 0) and capturing lambdas (bit 1).
+fn expr_is_local_slice(e: i64) -> i64 {
+    if (e < 0) { return 0; }
+    let k: i64 = nk_kind(e);
+    if (k == (NK::ViewExpr as i64)) {
+        let mut root: i64 = nk_a(e);
+        while (root >= 0 && (nk_kind(root) == (NK::FieldExpr as i64) || nk_kind(root) == (NK::IndexExpr as i64))) {
+            root = nk_a(root);
+        }
+        if (root >= 0 && nk_kind(root) == (NK::Ident as i64)) {
+            if (lookup_local_raw_idx(nk_name(root)) >= 0) { return 1; }
+            return 0;
+        }
+        return 1;
+    }
+    if (k == (NK::ArrayLit as i64)) { return 1; }
+    if (k == (NK::Ident as i64)) {
+        if ((lookup_local_flags(nk_name(e)) & 1) != 0) { return 1; }
+        return 0;
+    }
+    if (k == (NK::TernaryExpr as i64)) {
+        if (expr_is_local_slice(nk_b(e)) == 1 || expr_is_local_slice(nk_c(e)) == 1) { return 1; }
+        return 0;
+    }
+    return 0;
+}
+
+fn expr_is_capturing_lambda(e: i64) -> i64 {
+    if (e < 0) { return 0; }
+    let k: i64 = nk_kind(e);
+    if (k == (NK::LambdaExpr as i64)) {
+        let lid: i64 = nk_f(e);
+        if (lid >= 0 && lambda_cap_count(lid) > 0) { return 1; }
+        return 0;
+    }
+    if (k == (NK::Ident as i64)) {
+        if ((lookup_local_flags(nk_name(e)) & 2) != 0) { return 1; }
+        return 0;
+    }
+    if (k == (NK::TernaryExpr as i64)) {
+        if (expr_is_capturing_lambda(nk_b(e)) == 1 || expr_is_capturing_lambda(nk_c(e)) == 1) { return 1; }
+        return 0;
+    }
+    return 0;
 }
 
 // lookup a variable: locals first, then globals. Returns its type or -1.
@@ -855,13 +1018,11 @@ fn check_expr(e: i64) -> i64 {
     }
     if (k == (NK::StringLit as i64)) { return TY_STRING; }
     if (k == (NK::ArrayLit as i64)) { return check_arraylit(e); }
-    if (k == (NK::LambdaExpr as i64)) { return unsupported(-307, string_from_slice("lambda"), e); }
+    if (k == (NK::LambdaExpr as i64)) { return check_lambdaexpr(e); }
     if (k == (NK::StructLit as i64)) { return check_structlit(e); }
     if (k == (NK::FieldExpr as i64)) { return check_fieldexpr(e); }
     if (k == (NK::IndexExpr as i64)) { return check_indexexpr(e); }
-    if (k == (NK::ViewExpr as i64)) {
-        return unsupported(-310, string_from_slice("slice view expression"), e);
-    }
+    if (k == (NK::ViewExpr as i64)) { return check_viewexpr(e); }
     if (k == (NK::CastExpr as i64)) { return check_castexpr(e); }
     if (k == (NK::TernaryExpr as i64)) { return check_ternaryexpr(e); }
     if (k == (NK::FnHandleExpr as i64)) { return check_fnhandleexpr(e); }
@@ -1040,7 +1201,11 @@ fn check_indirect_call_args(e: i64, fn_ty: i64) -> i64 {
         let got: i64 = check_expr(ai);
         if (s_err != 0) { return TY_VOID; }
         let want: i64 = resolve_type(pt);
-        if (types_compatible(want, got) == 0) {
+        let mut compat: i64 = types_compatible(want, got);
+        if (compat == 0 && ty_is_slice(want) == 1 && nk_kind(ai) == (NK::ArrayLit as i64) && ty_is_array(got) == 1) {
+            if (type_eq(resolve_type(ty_elem(want)), resolve_type(ty_elem(got))) == 1) { compat = 1; }
+        }
+        if (compat == 0) {
             return serr(string_from_slice("indirect call arg ") + int_to_str(i + 1)
                         + string_from_slice(": expected ") + ty_name(want)
                         + string_from_slice(", got ") + ty_name(got),
@@ -1099,7 +1264,11 @@ fn check_callexpr(e: i64) -> i64 {
             let got: i64 = check_expr(ai);
             if (s_err != 0) { return TY_VOID; }
             let want: i64 = fn_param_type(row, i);
-            if (types_compatible(want, got) == 0) {
+            let mut compat: i64 = types_compatible(want, got);
+            if (compat == 0 && ty_is_slice(want) == 1 && nk_kind(ai) == (NK::ArrayLit as i64) && ty_is_array(got) == 1) {
+                if (type_eq(resolve_type(ty_elem(want)), resolve_type(ty_elem(got))) == 1) { compat = 1; }
+            }
+            if (compat == 0) {
                 return serr(string_from_slice("arg ") + int_to_str(i + 1) + string_from_slice(" of '") + nm
                             + string_from_slice("': expected ") + ty_name(want) + string_from_slice(", got ")
                             + ty_name(got),
@@ -1146,6 +1315,20 @@ fn check_callexpr(e: i64) -> i64 {
     let vt: i64 = lookup_var(nm);
     if (vt >= 0 && ty_is_fn(vt) == 1) {
         return check_indirect_call_args(e, vt);
+    }
+    // Builtin `len(s)` for slices and fixed arrays (only when not shadowed by user fn/var)
+    if (nm == string_from_slice("len")) {
+        let a: i64 = nk_a(e);
+        if (a < 0 || nk_next(a) >= 0) {
+            return serr(string_from_slice("len expects one slice or array argument"), node_line(e), node_col(e));
+        }
+        let at: i64 = check_expr(a);
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_slice(at) == 0 && ty_is_array(at) == 0) {
+            return serr(string_from_slice("len requires a slice or array (got ") + ty_name(at) + string_from_slice(")"),
+                        node_line(a), node_col(a));
+        }
+        return TY_I64;
     }
     return serr(string_from_slice("unknown function '") + nm + string_from_slice("'"),
                 node_line(e), node_col(e));
@@ -1301,12 +1484,127 @@ fn check_structlit(e: i64) -> i64 {
     return t;
 }
 
-// check a field access base.field. base must be a struct type; the field must
-// exist; the result is the field's type.
+// check a slice view expression base[..]. base must be a fixed array T[N] (or
+// already a slice T[]); result is T[].
+fn check_viewexpr(e: i64) -> i64 {
+    let base: i64 = nk_a(e);
+    let bt: i64 = check_expr(base);
+    if (s_err != 0) { return TY_VOID; }
+    if (ty_is_slice(bt) == 1) { return bt; }
+    if (ty_is_array(bt) == 0) {
+        return serr(string_from_slice("slice view '[..]' requires a fixed array or slice (got ")
+                    + ty_name(bt) + string_from_slice(")"),
+                    node_line(e), node_col(e));
+    }
+    let st: i64 = alloc_node(NK::Type as i64);
+    set_d(st, Prim::Void as i64);
+    set_f(st, 1);
+    set_a(st, resolve_type(ty_elem(bt)));
+    return st;
+}
+
+// check a lambda expression: fn [captures](params) -> ret { body }
+// Supports non-capturing and by-value capturing lambdas (including nested
+// lambdas); rejects by-ref capture [&x] with -307.
+fn check_lambdaexpr(e: i64) -> i64 {
+    if (nk_d(e) != 0) {
+        return unsupported(-307, string_from_slice("by-ref lambda capture"), e);
+    }
+    let ret_ty: i64 = resolve_type(nk_b(e));
+    if (s_err != 0) { return TY_VOID; }
+
+    // Register lambda entry
+    let lid: i64 = lambda_count();
+    array_push_i64(g_lambdas, e);
+    array_push_i64(g_lambdas, nk_b(e));
+    array_push_i64(g_lambdas, nk_a(e));
+    array_push_i64(g_lambdas, 0);
+    set_f(e, lid);
+
+    // Validate explicit capture list items (if provided) against enclosing scope
+    let mut cap_n: i64 = nk_e(e);
+    while (cap_n >= 0) {
+        let cname: string = nk_name(cap_n);
+        let cty: i64 = lookup_var(cname);
+        if (cty < 0) {
+            return serr(string_from_slice("unknown capture variable '") + cname + string_from_slice("'"),
+                        node_line(cap_n), node_col(cap_n));
+        }
+        let lidx: i64 = lookup_local_raw_idx(cname);
+        if (lidx >= 0) {
+            record_lambda_capture(lid, array_get_i64(g_scope, lidx), cty);
+        }
+        cap_n = nk_next(cap_n);
+    }
+
+    // Push lambda nesting frame + isolated param/body scope
+    let saved_ret: i64 = s_cur_ret;
+    let saved_loop: i64 = s_loop_depth;
+    let saved_sw: i64 = s_switch_depth;
+    s_cur_ret = ret_ty;
+    s_loop_depth = 0;
+    s_switch_depth = 0;
+
+    let scope_base: i64 = s_scope_len;
+    if (array_length(s_lambda_stack) < (s_lambda_depth + 1) * 2) {
+        array_resize(s_lambda_stack, (s_lambda_depth + 1) * 2);
+    }
+    array_set_i64(s_lambda_stack, s_lambda_depth * 2 + 0, lid);
+    array_set_i64(s_lambda_stack, s_lambda_depth * 2 + 1, scope_base);
+    s_lambda_depth = s_lambda_depth + 1;
+
+    push_scope();
+    let mut first_pt: i64 = -1;
+    let mut prev_pt: i64 = -1;
+    let mut p: i64 = nk_a(e);
+    while (p >= 0) {
+        let pt: i64 = resolve_type(nk_a(p));
+        if (s_err != 0) {
+            pop_scope();
+            s_lambda_depth = s_lambda_depth - 1;
+            s_cur_ret = saved_ret; s_loop_depth = saved_loop; s_switch_depth = saved_sw;
+            return TY_VOID;
+        }
+        if (ty_is_void(pt) == 1) {
+            serr(string_from_slice("lambda parameter cannot have void type"), node_line(p), node_col(p));
+            pop_scope();
+            s_lambda_depth = s_lambda_depth - 1;
+            s_cur_ret = saved_ret; s_loop_depth = saved_loop; s_switch_depth = saved_sw;
+            return TY_VOID;
+        }
+        declare(nk_tok(p), pt);
+        let cp: i64 = clone_type_node(pt);
+        if (first_pt < 0) { first_pt = cp; }
+        else { set_next(prev_pt, cp); }
+        prev_pt = cp;
+        p = nk_next(p);
+    }
+
+    check_block(nk_c(e));
+
+    pop_scope();
+    s_lambda_depth = s_lambda_depth - 1;
+    s_cur_ret = saved_ret;
+    s_loop_depth = saved_loop;
+    s_switch_depth = saved_sw;
+    if (s_err != 0) { return TY_VOID; }
+
+    let ft: i64 = alloc_node(NK::Type as i64);
+    set_d(ft, Prim::I64 as i64);
+    set_f(ft, 2);
+    set_b(ft, ret_ty);
+    if (first_pt >= 0) { set_a(ft, first_pt); }
+    return ft;
+}
+
+// check a field access base.field. base must be a struct type (or slice.len).
 fn check_fieldexpr(e: i64) -> i64 {
     let base: i64 = nk_a(e);
     let bt: i64 = check_expr(base);
     if (bt < 0) { return TY_VOID; }
+    if (ty_is_slice(bt) == 1 && nk_name(e) == string_from_slice("len")) {
+        return TY_I64;
+    }
     let sname: string = ty_struct_name(bt);
     if (string_length(sname) == 0) {
         return serr(string_from_slice("field access requires a struct type (got ") + ty_name(bt) + string_from_slice(")"),
@@ -1389,6 +1687,14 @@ fn check_assignexpr(e: i64) -> i64 {
     let lt: i64 = check_expr(target);
     if (s_err != 0) { return TY_VOID; }
 
+    // Disallow assigning to slice `.len` property
+    if (tk == (NK::FieldExpr as i64) && nk_name(target) == string_from_slice("len")) {
+        let bt_chk: i64 = check_expr(nk_a(target));
+        if (ty_is_slice(bt_chk) == 1) {
+            return serr(string_from_slice("cannot assign to slice '.len'"), node_line(e), node_col(e));
+        }
+    }
+
     // postfix ++ / -- : the value is an implicit 1; the target must be a
     // numeric integer (only integers support inc/dec in v1). No explicit
     // value node is present (b == -1).
@@ -1414,10 +1720,27 @@ fn check_assignexpr(e: i64) -> i64 {
     // plain '=' : the value's type must be compatible with the target's.
     let rt: i64 = check_expr(value);
     if (s_err != 0) { return TY_VOID; }
-    if (types_compatible(lt, rt) == 0) {
+    let mut compat: i64 = types_compatible(lt, rt);
+    if (compat == 0 && ty_is_slice(lt) == 1 && nk_kind(value) == (NK::ArrayLit as i64) && ty_is_array(rt) == 1) {
+        if (type_eq(resolve_type(ty_elem(lt)), resolve_type(ty_elem(rt))) == 1) { compat = 1; }
+    }
+    if (compat == 0) {
         return serr(string_from_slice("assignment type mismatch (") + ty_name(lt) + string_from_slice(" = ")
                     + ty_name(rt) + string_from_slice(")"),
                     node_line(e), node_col(e));
+    }
+    // Track local-slice / capturing-lambda escape on global stores vs local reassignments
+    let is_global_root: i64 = (root >= 0 && nk_kind(root) == (NK::Ident as i64) && lookup_local_raw_idx(nk_name(root)) < 0 && find_global(nk_name(root)) >= 0) ? 1 : 0;
+    if (is_global_root == 1) {
+        if (ty_is_slice(lt) == 1 && expr_is_local_slice(value) == 1) {
+            return serr(string_from_slice("cannot store a stack-backed slice in a global"), node_line(e), node_col(e));
+        }
+        if (ty_is_fn(lt) == 1 && expr_is_capturing_lambda(value) == 1) {
+            return serr(string_from_slice("cannot store a capturing lambda in a global"), node_line(e), node_col(e));
+        }
+    } else if (tk == (NK::Ident as i64)) {
+        if (ty_is_slice(lt) == 1 && expr_is_local_slice(value) == 1) { set_local_flags(nk_name(target), 1); }
+        if (ty_is_fn(lt) == 1 && expr_is_capturing_lambda(value) == 1) { set_local_flags(nk_name(target), 2); }
     }
     return lt;
 }
@@ -1515,7 +1838,26 @@ fn check_stmt(s: i64) -> i64 {
         return 0;
     }
 
-    if (k == (NK::ForEachStmt as i64)) { unsupported(-311, string_from_slice("for-each"), s); return 0; }
+    if (k == (NK::ForEachStmt as i64)) {
+        let iter: i64 = nk_a(s);
+        let it: i64 = check_expr(iter);
+        if (s_err != 0) { return 0; }
+        if (ty_is_slice(it) == 0) {
+            serr(string_from_slice("for-each requires a slice (got ") + ty_name(it) + string_from_slice(")"),
+                 node_line(iter), node_col(iter));
+            return 0;
+        }
+        let elem_ty: i64 = resolve_type(ty_elem(it));
+        if (s_err != 0) { return 0; }
+        push_scope();
+        declare_var(nk_tok(s), elem_ty, 0);
+        if (s_err != 0) { pop_scope(); return 0; }
+        s_loop_depth = s_loop_depth + 1;
+        check_block(nk_b(s));
+        s_loop_depth = s_loop_depth - 1;
+        pop_scope();
+        return 0;
+    }
     if (k == (NK::SwitchStmt as i64)) {
         let subject_ty: i64 = check_expr(nk_a(s));
         if (s_err != 0) { return 0; }
@@ -1571,11 +1913,33 @@ fn check_stmt(s: i64) -> i64 {
         }
         return 0;
     }
-    if (k == (NK::TryCatchStmt as i64) || k == (NK::ThrowStmt as i64)) {
-        unsupported(-306, string_from_slice("try/catch or throw"), s); return 0;
+    if (k == (NK::TryCatchStmt as i64)) {
+        s_uses_exceptions = 1;
+        check_block(nk_a(s));
+        if (s_err != 0) { return 0; }
+        push_scope();
+        declare_var(nk_tok(s), TY_I64, 0);
+        if (s_err != 0) { pop_scope(); return 0; }
+        check_block(nk_b(s));
+        pop_scope();
+        return 0;
+    }
+    if (k == (NK::ThrowStmt as i64)) {
+        s_uses_exceptions = 1;
+        let val: i64 = nk_a(s);
+        let vt: i64 = check_expr(val);
+        if (s_err != 0) { return 0; }
+        if (ty_is_int(vt) == 0 && ty_is_enum(vt) == 0) {
+            serr(string_from_slice("throw value must be an integer (got ") + ty_name(vt) + string_from_slice(")"),
+                 node_line(val), node_col(val));
+        }
+        return 0;
     }
     if (k == (NK::YieldStmt as i64)) { unsupported(-308, string_from_slice("coroutine/yield"), s); return 0; }
-    if (k == (NK::DeferStmt as i64)) { unsupported(-312, string_from_slice("defer"), s); return 0; }
+    if (k == (NK::DeferStmt as i64)) {
+        if (nk_a(s) >= 0) { check_expr(nk_a(s)); }
+        return 0;
+    }
     unsupported(-314, string_from_slice("statement kind"), s);
     return 0;
 }
@@ -1616,22 +1980,30 @@ fn check_let(s: i64) -> i64 {
     let init_ty: i64 = check_expr(init);
     if (s_err != 0) { return 0; }
 
+    let mut lflags: i64 = 0;
+    if (expr_is_local_slice(init) == 1) { lflags = lflags | 1; }
+    if (expr_is_capturing_lambda(init) == 1) { lflags = lflags | 2; }
+
     if (ty_node >= 0) {
-        // typed let: init must match the declared type
-        if (types_compatible(decl_ty, init_ty) == 0) {
+        // typed let: init must match the declared type (also allow T[] = [a, b, c])
+        let mut compat: i64 = types_compatible(decl_ty, init_ty);
+        if (compat == 0 && ty_is_slice(decl_ty) == 1 && nk_kind(init) == (NK::ArrayLit as i64) && ty_is_array(init_ty) == 1) {
+            if (type_eq(resolve_type(ty_elem(decl_ty)), resolve_type(ty_elem(init_ty))) == 1) { compat = 1; }
+        }
+        if (compat == 0) {
             serr(string_from_slice("let type mismatch (") + ty_name(decl_ty) + string_from_slice(" = ")
                  + ty_name(init_ty) + string_from_slice(")"),
                  node_line(s), node_col(s));
             return 0;
         }
-        declare_var(nm_tok, decl_ty, is_const);
+        declare_var_flags(nm_tok, decl_ty, is_const, lflags);
     } else {
         // auto: infer the type from the initializer
         if (ty_is_void(init_ty) == 1) {
             serr(string_from_slice("cannot infer type from a void initializer"), node_line(s), node_col(s));
             return 0;
         }
-        declare_var(nm_tok, init_ty, is_const);
+        declare_var_flags(nm_tok, init_ty, is_const, lflags);
     }
     return 0;
 }
@@ -1650,6 +2022,16 @@ fn check_return(s: i64) -> i64 {
         if (types_compatible(s_cur_ret, vt) == 0) {
             serr(string_from_slice("return type mismatch (got ") + ty_name(vt) + string_from_slice(", fn returns ")
                  + ty_name(s_cur_ret) + string_from_slice(")"),
+                 node_line(s), node_col(s));
+            return 0;
+        }
+        if (ty_is_slice(s_cur_ret) == 1 && expr_is_local_slice(val) == 1) {
+            serr(string_from_slice("cannot return a slice derived from a stack local"),
+                 node_line(s), node_col(s));
+            return 0;
+        }
+        if (ty_is_fn(s_cur_ret) == 1 && expr_is_capturing_lambda(val) == 1) {
+            serr(string_from_slice("cannot return a capturing lambda"),
                  node_line(s), node_col(s));
             return 0;
         }

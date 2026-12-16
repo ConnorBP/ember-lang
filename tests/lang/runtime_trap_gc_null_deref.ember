@@ -1,0 +1,6 @@
+// Tier 3 GC null dereference must trap cleanly (TrapReason::NullDeref).
+struct Node { val: i64; }
+fn main() -> i64 {
+    let p: *Node = null;
+    return p.val;
+}
