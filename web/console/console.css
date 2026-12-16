@@ -283,14 +283,14 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .wm-model { margin-left: auto; font: 800 calc(var(--u) * 2.6)/1 var(--sans); padding: .25em .55em; border: 1.5px solid currentColor; border-radius: 4px; letter-spacing: .1em; align-self: center; }
 .tagline { margin-top: calc(var(--u) * 1.2); font: 600 calc(var(--u) * 3)/1.2 var(--sans); color: var(--sub); }
 
-.controls { position: relative; height: calc(var(--u) * 48); margin-top: calc(var(--u) * 1); }
+.controls { position: relative; height: calc(var(--u) * 48); margin-top: calc(var(--u) * 1); touch-action: none; }
 .controls button { position: absolute; border: 0; cursor: pointer; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
 .dpad { left: calc(var(--u) * 1); top: calc(var(--u) * 9); width: calc(var(--u) * 31); height: calc(var(--u) * 31); background: transparent; border-radius: 4px; }
 .dpad::before, .dpad::after { content: ''; position: absolute; background: var(--dpad); border-radius: calc(var(--u) * 1.4); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.12); }
 .dpad::before { left: 0; right: 0; top: 33.3%; bottom: 33.3%; }
 .dpad::after { top: 0; bottom: 0; left: 33.3%; right: 33.3%; }
-.dpad .hub { position: absolute; left: 39%; right: 39%; top: 39%; bottom: 39%; border-radius: 50%; background: rgba(0,0,0,.35); z-index: 1; box-shadow: inset 0 1px 2px rgba(0,0,0,.5); }
-.dpad .arm { position: absolute; width: 33.3%; height: 33.3%; z-index: 1; border-radius: calc(var(--u) * 1.2); }
+.dpad .hub { position: absolute; left: 39%; right: 39%; top: 39%; bottom: 39%; border-radius: 50%; background: rgba(0,0,0,.35); z-index: 1; box-shadow: inset 0 1px 2px rgba(0,0,0,.5); pointer-events: none; }
+.dpad .arm { position: absolute; width: 33.3%; height: 33.3%; z-index: 1; border-radius: calc(var(--u) * 1.2); pointer-events: none; }
 .dpad .arm-l { left: 0; top: 33.3%; } .dpad .arm-r { right: 0; top: 33.3%; }
 .dpad .arm-u { top: 0; left: 33.3%; } .dpad .arm-d { bottom: 0; left: 33.3%; }
 .dpad .arm::after { content: ''; position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: translate(-50%, -50%); border: calc(var(--u) * 1.3) solid transparent; opacity: .35; }
@@ -306,7 +306,8 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .pill { width: calc(var(--u) * 15); height: calc(var(--u) * 5.2); border-radius: 999px; background: var(--pill); transform: rotate(-24deg); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); color: var(--sub); }
 .pill::after { content: ''; position: absolute; inset: -14px -6px; }
 .pill span { position: absolute; left: 50%; top: 135%; transform: translateX(-50%); font: 800 calc(var(--u) * 2.2)/1 var(--sans); letter-spacing: .12em; color: var(--sub); white-space: nowrap; pointer-events: none; }
-.pill i { position: absolute; inset: 0; border-radius: inherit; }
+.abtn span { pointer-events: none; }
+.pill i { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
 .pill-select { left: calc(var(--u) * 22); top: calc(var(--u) * 42); }
 .pill-start { left: calc(var(--u) * 40); top: calc(var(--u) * 38); }
 .controls .down { filter: brightness(.88); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
@@ -332,7 +333,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   bottom: calc(100% - var(--u) * 1 + 8px); max-height: calc(var(--u) * 140); overflow: auto;
   padding: 8px 12px 10px; border-radius: 10px; border: 2px solid var(--pill); background: var(--bezel); color: var(--label);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 10px 28px rgba(0,0,0,.5);
-  font: 600 12.5px/1.35 var(--sans); text-align: left; cursor: default;
+  font: 600 12.5px/1.35 var(--sans); text-align: left; cursor: default; touch-action: pan-y;
 }
 .km-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .km-title { font: 800 11px var(--sans); letter-spacing: .24em; color: var(--stripe-2); }

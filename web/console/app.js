@@ -1683,10 +1683,9 @@
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
-  const ptrs = new Map();          // pointerId -> { el, bits }
   const padBtns = document.querySelectorAll('[data-bit]');
-  function ptrBits() { let b = 0; ptrs.forEach(function (v) { b |= v.bits; }); return b; }
-  function held() { return keyBits | ptrBits(); }
+  let padInput = null;
+  function held() { return keyBits | (padInput ? padInput.ptrBits() : 0); }
   function updateDown() {
     const h = held();
     padBtns.forEach(function (b) { b.classList.toggle('down', ((h >> (+b.dataset.bit)) & 1) === 1); });
@@ -1717,50 +1716,132 @@
     if (!(e.code in KEYMAP)) return;
     if (keysDown.delete(e.code)) { recomputeKeys(); updateDown(); }
   });
-  window.addEventListener('blur', function () { keysDown.clear(); recomputeKeys(); ptrs.clear(); updateDown(); });
 
-  function padBits(target, ev) {
-    if (target === el.dpad) {
-      const r = target.getBoundingClientRect();
-      const hw = r.width / 2, hh = r.height / 2;
-      const dx = (ev.clientX - (r.left + hw)) / hw, dy = (ev.clientY - (r.top + hh)) / hh;
-      let b = 0;
-      if (dx < -0.25) b |= 1;
-      if (dx > 0.25) b |= 2;
-      if (dy < -0.25) b |= 4;
-      if (dy > 0.25) b |= 8;
-      return b;
+  // ---- virtual pad input: begin ----
+  function makePadInput(env) {
+    const win = env.win, doc = env.doc, shell = env.shell, dpad = env.dpad, btns = env.padBtns;
+    const onLatch = env.onLatch, onUpdate = env.onUpdate;
+    const ptrs = new Map();          // pointerId -> { el, bits, type }
+
+    function ptrBits() { let b = 0; ptrs.forEach(function (v) { b |= v.bits; }); return b; }
+    function clearPtrs() { if (ptrs.size) { ptrs.clear(); onUpdate(); } }
+    function elContains(parent, node) {
+      return !!(parent && node && (parent === node || (typeof parent.contains === 'function' && parent.contains(node))));
     }
-    return 1 << (+target.dataset.bit);
-  }
-  function wirePointer(target) {
-    target.addEventListener('pointerdown', function (ev) {
-      ev.preventDefault();
-      try { target.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-      const bits = padBits(target, ev);
-      ptrs.set(ev.pointerId, { el: target, bits: bits });
-      latched |= bits;
-      updateDown();
-      try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
-    });
-    target.addEventListener('pointermove', function (ev) {
+    function padBits(target, ev) {
+      if (target === dpad) {
+        const r = target.getBoundingClientRect();
+        const hw = r.width / 2, hh = r.height / 2;
+        if (!(hw > 0 && hh > 0)) return 0;
+        const dx = (ev.clientX - (r.left + hw)) / hw, dy = (ev.clientY - (r.top + hh)) / hh;
+        let b = 0;
+        if (dx < -0.25) b |= 1;
+        if (dx > 0.25) b |= 2;
+        if (dy < -0.25) b |= 4;
+        if (dy > 0.25) b |= 8;
+        return b;
+      }
+      return 1 << (+target.dataset.bit);
+    }
+    function releaseId(id) {
+      if (ptrs.delete(id)) onUpdate();
+    }
+    function reconcileTouches(touches) {
+      if (!ptrs.size) return;
+      let changed = false;
+      const list = touches && touches.length ? touches : null;
+      if (!list) {
+        ptrs.forEach(function (v, id) {
+          if (v.type === 'touch') { ptrs.delete(id); changed = true; }
+        });
+        if (changed) onUpdate();
+        return;
+      }
+      const byEl = new Map();
+      ptrs.forEach(function (v, id) {
+        if (v.type !== 'touch') return;
+        let ids = byEl.get(v.el);
+        if (!ids) { ids = []; byEl.set(v.el, ids); }
+        ids.push(id);
+      });
+      byEl.forEach(function (ids, targetEl) {
+        let live = 0;
+        for (let i = 0; i < list.length; i++) {
+          if (elContains(targetEl, list[i].target)) live++;
+        }
+        while (ids.length > live) {
+          ptrs.delete(ids.shift());
+          changed = true;
+        }
+      });
+      if (changed) onUpdate();
+    }
+    function onMove(ev) {
       const p = ptrs.get(ev.pointerId);
-      if (!p || target !== el.dpad) return;
-      const bits = padBits(target, ev);
-      if (bits !== p.bits) { latched |= (bits & ~p.bits); p.bits = bits; updateDown(); }
-    });
-    const up = function (ev) { if (ptrs.delete(ev.pointerId)) updateDown(); };
-    target.addEventListener('pointerup', up);
-    target.addEventListener('pointercancel', up);
-    target.addEventListener('lostpointercapture', up);
-    target.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
-    // Phones start text selection, the callout and double-tap zoom from the touch itself, which a cancelled
-    // pointerdown does not stop: cancel the touch too (non-passive), so holding a button never selects page text.
-    // Pointer events still arrive, and touchend still counts as the gesture that unlocks audio.
-    target.addEventListener('touchstart', function (ev) { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
+      if (!p) return;
+      if (p.type !== 'touch' && ev.buttons === 0) { releaseId(ev.pointerId); return; }
+      if (p.el !== dpad) return;
+      const bits = padBits(dpad, ev);
+      if (bits !== p.bits) { onLatch(bits & ~p.bits); p.bits = bits; onUpdate(); }
+    }
+    function onUp(ev) { releaseId(ev.pointerId); }
+    function onTouchSync(ev) { reconcileTouches(ev && ev.touches); }
+
+    function wirePointer(target) {
+      target.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault();
+        if (doc.activeElement !== shell) {
+          try { shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+        }
+        try { target.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        const bits = padBits(target, ev);
+        ptrs.set(ev.pointerId, { el: target, bits: bits, type: ev.pointerType || '' });
+        onLatch(bits);
+        onUpdate();
+      });
+      target.addEventListener('pointerup', onUp);
+      target.addEventListener('pointercancel', onUp);
+      target.addEventListener('lostpointercapture', onUp);
+      target.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+      // Phones start text selection, the callout, double-tap zoom and edge swipes from the touch itself, which a
+      // cancelled pointerdown does not stop: cancel touchstart and touchmove too (non-passive) on pad controls.
+      // Pointer events still arrive, and touchend still counts as the gesture that unlocks audio.
+      target.addEventListener('touchstart', function (ev) { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
+      target.addEventListener('touchmove', function (ev) { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
+    }
+    wirePointer(dpad);
+    btns.forEach(wirePointer);
+    // Listen on window (capture) so releases and drags outside a control still settle even when mobile pointer
+    // capture fails or drops near screen edges (left back-swipe / bottom home-indicator zones).
+    win.addEventListener('pointermove', onMove, true);
+    win.addEventListener('pointerup', onUp, true);
+    win.addEventListener('pointercancel', onUp, true);
+    // Reconcile touch pointers against the authoritative TouchList so a dropped pointerup/pointercancel on mobile
+    // Safari/Chrome cannot leave a stale pointerId stuck down.
+    win.addEventListener('touchstart', onTouchSync, { capture: true, passive: true });
+    win.addEventListener('touchmove', onTouchSync, { capture: true, passive: true });
+    win.addEventListener('touchend', onTouchSync, { capture: true, passive: true });
+    win.addEventListener('touchcancel', onTouchSync, { capture: true, passive: true });
+
+    return { ptrBits: ptrBits, clear: clearPtrs, reconcileTouches: reconcileTouches, size: function () { return ptrs.size; } };
   }
-  wirePointer(el.dpad);
-  padBtns.forEach(wirePointer);
+  // ---- virtual pad input: end ----
+
+  padInput = makePadInput({
+    win: window, doc: document, shell: el.shell, dpad: el.dpad, padBtns: padBtns,
+    onLatch: function (bits) { latched |= bits; },
+    onUpdate: updateDown
+  });
+  function clearAllInput() {
+    keysDown.clear();
+    recomputeKeys();
+    padInput.clear();
+    latched = 0;
+    updateDown();
+  }
+  window.addEventListener('blur', clearAllInput);
+  window.addEventListener('pagehide', clearAllInput);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) clearAllInput(); });
   // click-only activation (assistive technology, button.click()): a pointer click already pressed through pointerdown
   padBtns.forEach(function (b) {
     b.addEventListener('click', function (ev) {
