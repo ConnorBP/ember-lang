@@ -83,6 +83,31 @@ void n_audio_store_sample_f64(int64_t ptr, int64_t channel, int64_t index, doubl
     if (channels[channel]) channels[channel][index] = value;
 }
 
+int64_t n_audio_get_num_sidechain_channels(int64_t ptr) {
+    const auto* ctx = audio_context(ptr);
+    return ctx ? ctx->num_sidechain_channels : 0;
+}
+
+float n_audio_load_sidechain(int64_t ptr, int64_t channel, int64_t index) {
+    const auto* ctx = audio_context(ptr);
+    if (!ctx || ctx->sample_precision != 32 ||
+        channel < 0 || channel >= ctx->num_sidechain_channels ||
+        index < 0 || index >= ctx->block_size || !ctx->sidechain_buffer_ptr)
+        return 0.0f;
+    auto* const* channels = reinterpret_cast<float* const*>(ctx->sidechain_buffer_ptr);
+    return channels[channel] ? channels[channel][index] : 0.0f;
+}
+
+double n_audio_load_sidechain_f64(int64_t ptr, int64_t channel, int64_t index) {
+    const auto* ctx = audio_context(ptr);
+    if (!ctx || ctx->sample_precision != 64 ||
+        channel < 0 || channel >= ctx->num_sidechain_channels ||
+        index < 0 || index >= ctx->block_size || !ctx->sidechain_buffer_ptr)
+        return 0.0;
+    auto* const* channels = reinterpret_cast<double* const*>(ctx->sidechain_buffer_ptr);
+    return channels[channel] ? channels[channel][index] : 0.0;
+}
+
 float n_audio_get_parameter(int64_t ptr, int64_t param_id) {
     const auto* ctx = audio_context(ptr);
     if (!ctx || param_id < 0 || param_id >= ctx->parameter_count ||
@@ -273,6 +298,12 @@ void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
                 reinterpret_cast<void*>(&n_audio_load_sample_f64), PERM_FFI);
     builder.add("audio_store_sample_f64", type_void(), {i64, i64, i64, f64},
                 reinterpret_cast<void*>(&n_audio_store_sample_f64), PERM_FFI);
+    builder.add("audio_get_num_sidechain_channels", i64, {i64},
+                reinterpret_cast<void*>(&n_audio_get_num_sidechain_channels), PERM_FFI);
+    builder.add("audio_load_sidechain", f32, {i64, i64, i64},
+                reinterpret_cast<void*>(&n_audio_load_sidechain), PERM_FFI);
+    builder.add("audio_load_sidechain_f64", f64, {i64, i64, i64},
+                reinterpret_cast<void*>(&n_audio_load_sidechain_f64), PERM_FFI);
     builder.add("audio_get_parameter", f32, {i64, i64},
                 reinterpret_cast<void*>(&n_audio_get_parameter), PERM_FFI);
     builder.add("audio_is_playing", i64, {i64},

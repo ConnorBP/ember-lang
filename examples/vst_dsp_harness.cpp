@@ -695,6 +695,53 @@ int main(int argc, char** argv) {
         if (!allCompiled) ++failures;
     }
 
+    // ---- 5. Sidechain key ducking + Factory presets headless verification ----
+    {
+        std::string scErr;
+        const std::string compPath = (vstDir / "compressor_vst.ember").string();
+        auto plan = EmberVst3::ProcessPlan::compileSingleScript(
+            EmberVst3::readTextFile(compPath), compPath, 256, 2, scErr);
+        bool ok = plan && plan->meta.has_sidechain && plan->supportsF64() &&
+                  plan->presets.size() >= 3 && plan->presets[2].name == "Sidechain Pump";
+        if (ok) {
+            std::vector<float> inL(256, 0.25f), inR(256, 0.25f);
+            std::vector<float> scQuiet(256, 0.0f), scLoud(256, 1.0f);
+            std::vector<float> outQuietL(256, 0.0f), outQuietR(256, 0.0f);
+            std::vector<float> outLoudL(256, 0.0f), outLoudR(256, 0.0f);
+            float* inP[2] = {inL.data(), inR.data()};
+            float* scQP[2] = {scQuiet.data(), scQuiet.data()};
+            float* scLP[2] = {scLoud.data(), scLoud.data()};
+            float* oQP[2] = {outQuietL.data(), outQuietR.data()};
+            float* oLP[2] = {outLoudL.data(), outLoudR.data()};
+            const auto& pump = plan->presets[2].param_values;
+
+            ember::ext_audio::AudioContext ctx{};
+            ctx.sample_rate = 48000;
+            ctx.block_size = 256;
+            ctx.num_input_channels = 2;
+            ctx.num_output_channels = 2;
+            ctx.sample_precision = 32;
+            ctx.input_buffer_ptr = reinterpret_cast<int64_t>(inP);
+            ctx.output_buffer_ptr = reinterpret_cast<int64_t>(oQP);
+            ctx.num_sidechain_channels = 2;
+            ctx.sidechain_buffer_ptr = reinterpret_cast<int64_t>(scQP);
+            ctx.parameter_count = static_cast<int64_t>(pump.size());
+            ctx.parameter_values_ptr = reinterpret_cast<int64_t>(pump.data());
+            ok = ok && plan->processF32(ctx, 256, pump.data(), pump.size());
+            const float quietEnd = outQuietL[255];
+
+            ctx.output_buffer_ptr = reinterpret_cast<int64_t>(oLP);
+            ctx.sidechain_buffer_ptr = reinterpret_cast<int64_t>(scLP);
+            for (int b = 0; b < 4 && ok; ++b)
+                ok = plan->processF32(ctx, 256, pump.data(), pump.size());
+            const float loudEnd = outLoudL[255];
+            ok = ok && std::fabs(quietEnd - 0.25f) < 1e-4f && loudEnd > 0.0f && loudEnd < 0.08f;
+        }
+        std::printf("[%s] Sidechain ducking + factory presets (compressor_vst.ember)\n",
+                    ok ? "PASS" : "FAIL");
+        if (!ok) ++failures;
+    }
+
     std::printf("\nheadless DSP harness: %s\n", failures == 0 ? "PASS" : "FAIL");
     return failures == 0 ? 0 : 1;
 }

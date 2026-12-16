@@ -230,7 +230,12 @@ struct P {
             if (!at(Tk::RParen)) {
                 do {
                     const Token& t = peek();
-                    if (t.kind==Tk::IntLit || t.kind==Tk::FloatLit || t.kind==Tk::StringLit || t.kind==Tk::RawStringLit || t.kind==Tk::BoolLit) {
+                    if (accept(Tk::Minus)) {
+                        const Token& nt = peek();
+                        if (nt.kind==Tk::IntLit || nt.kind==Tk::FloatLit) {
+                            a.args.push_back("-" + nt.text); adv();
+                        } else throw ParseError("expected numeric literal after '-' in annotation args", nt.line, nt.col);
+                    } else if (t.kind==Tk::IntLit || t.kind==Tk::FloatLit || t.kind==Tk::StringLit || t.kind==Tk::RawStringLit || t.kind==Tk::BoolLit) {
                         a.args.push_back(t.text); adv();
                     } else throw ParseError("expected literal in annotation args", t.line, t.col);
                 } while (accept(Tk::Comma));

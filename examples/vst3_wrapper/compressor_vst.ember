@@ -1,10 +1,20 @@
-// compressor_vst.ember — a linked-channel feed-forward compressor.
-// Demonstrates a dB-domain gain computer plus attack/release smoothing.
-// Parameter 0: Threshold (-60..0 dB). Parameter 1: Ratio (1:1..20:1).
+// compressor_vst.ember — linked-channel feed-forward compressor with external
+// sidechain key input, f32/f64 processing, state persistence, and factory presets.
+// Parameter 0: Threshold (-60..0 dB).
+// Parameter 1: Ratio (1:1..20:1).
 // Parameter 2: Mix (0.0 dry .. 1.0 compressed).
 
 global compressor_reduction_db: f32 = 0.0;
+global compressor_reduction_db_f64: f64 = 0.0;
 
+@plugin("Ember Compressor", "Ember", "1.1.0", "Fx|Dynamics")
+@sidechain
+@param(0, "Threshold", -60.0, 0.0, -18.0, "dB")
+@param(1, "Ratio", 1.0, 20.0, 4.0, ":1")
+@param(2, "Mix", 0.0, 1.0, 1.0, "")
+@preset("Gentle Bus", -18.0, 2.5, 0.75)
+@preset("Punchy Vocal", -24.0, 6.0, 1.0)
+@preset("Sidechain Pump", -32.0, 14.0, 1.0)
 @realtime
 fn process_f32(ctx: i64, frames: i64) -> void {
     let mut threshold: f32 = audio_get_parameter(ctx, 0);
@@ -18,19 +28,28 @@ fn process_f32(ctx: i64, frames: i64) -> void {
     if (mix > 1.0) { mix = 1.0; }
 
     let sample_rate: f32 = audio_get_sample_rate(ctx) as f32;
-    // One-pole interpolation amounts: roughly 10 ms attack and 100 ms release.
-    let attack: f32 = 1.0 / (0.010 * sample_rate);
-    let release: f32 = 1.0 / (0.100 * sample_rate);
+    let attack: f32 = 1.0 / (0.005 * sample_rate);
+    let release: f32 = 1.0 / (0.080 * sample_rate);
     let channels: i64 = audio_get_num_input_channels(ctx);
+    let sc_channels: i64 = audio_get_num_sidechain_channels(ctx);
     let mut i: i64 = 0;
     while (i < frames) {
         let mut peak: f32 = 0.0000001;
         let mut ch: i64 = 0;
-        while (ch < channels) {
-            let mut magnitude: f32 = audio_load_sample(ctx, ch, i);
-            if (magnitude < 0.0) { magnitude = -magnitude; }
-            if (magnitude > peak) { peak = magnitude; }
-            ch = ch + 1;
+        if (sc_channels > 0) {
+            while (ch < sc_channels) {
+                let mut magnitude: f32 = audio_load_sidechain(ctx, ch, i);
+                if (magnitude < 0.0) { magnitude = -magnitude; }
+                if (magnitude > peak) { peak = magnitude; }
+                ch = ch + 1;
+            }
+        } else {
+            while (ch < channels) {
+                let mut magnitude: f32 = audio_load_sample(ctx, ch, i);
+                if (magnitude < 0.0) { magnitude = -magnitude; }
+                if (magnitude > peak) { peak = magnitude; }
+                ch = ch + 1;
+            }
         }
 
         let input_db: f32 = 20.0 * log(peak) / 2.302585092994046;
@@ -55,7 +74,78 @@ fn process_f32(ctx: i64, frames: i64) -> void {
     }
 }
 
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void {
+    let mut threshold: f64 = audio_get_parameter(ctx, 0) as f64;
+    let mut ratio: f64 = audio_get_parameter(ctx, 1) as f64;
+    let mut mix: f64 = audio_get_parameter(ctx, 2) as f64;
+    if (threshold < (0.0 - 60.0)) { threshold = 0.0 - 60.0; }
+    if (threshold > 0.0) { threshold = 0.0; }
+    if (ratio < 1.0) { ratio = 1.0; }
+    if (ratio > 20.0) { ratio = 20.0; }
+    if (mix < 0.0) { mix = 0.0; }
+    if (mix > 1.0) { mix = 1.0; }
+
+    let sample_rate: f64 = audio_get_sample_rate(ctx) as f64;
+    let attack: f64 = 1.0 / (0.005 * sample_rate);
+    let release: f64 = 1.0 / (0.080 * sample_rate);
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let sc_channels: i64 = audio_get_num_sidechain_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut peak: f64 = 0.0000001;
+        let mut ch: i64 = 0;
+        if (sc_channels > 0) {
+            while (ch < sc_channels) {
+                let mut magnitude: f64 = audio_load_sidechain_f64(ctx, ch, i);
+                if (magnitude < 0.0) { magnitude = -magnitude; }
+                if (magnitude > peak) { peak = magnitude; }
+                ch = ch + 1;
+            }
+        } else {
+            while (ch < channels) {
+                let mut magnitude: f64 = audio_load_sample_f64(ctx, ch, i);
+                if (magnitude < 0.0) { magnitude = -magnitude; }
+                if (magnitude > peak) { peak = magnitude; }
+                ch = ch + 1;
+            }
+        }
+
+        let input_db: f64 = 20.0 * log_f64(peak) / 2.302585092994046;
+        let mut over: f64 = input_db - threshold;
+        if (over < 0.0) { over = 0.0; }
+        let target_reduction: f64 = over * (1.0 - 1.0 / ratio);
+        if (target_reduction > compressor_reduction_db_f64) {
+            compressor_reduction_db_f64 = compressor_reduction_db_f64 + (target_reduction - compressor_reduction_db_f64) * attack;
+        } else {
+            compressor_reduction_db_f64 = compressor_reduction_db_f64 + (target_reduction - compressor_reduction_db_f64) * release;
+        }
+        let gain: f64 = exp_f64(-compressor_reduction_db_f64 * 0.1151292546497023);
+
+        ch = 0;
+        while (ch < channels) {
+            let dry: f64 = audio_load_sample_f64(ctx, ch, i);
+            let compressed: f64 = dry * gain;
+            audio_store_sample_f64(ctx, ch, i, dry * (1.0 - mix) + compressed * mix);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
 fn get_latency() -> i64 { return 0; }
 fn get_tail() -> i64 { return 0; }
-fn save_state() -> i64 { return 0; }
-fn load_state(ptr: i64, len: i64) -> void { return; }
+
+fn save_state() -> i64 {
+    let ptr: i64 = audio_state_buffer(16);
+    if (ptr == 0) { return 0; }
+    store_f32(ptr, 0, compressor_reduction_db);
+    store_f64(ptr, 1, compressor_reduction_db_f64);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 16) { return; }
+    compressor_reduction_db = load_f32(ptr, 0);
+    compressor_reduction_db_f64 = load_f64(ptr, 1);
+}

@@ -874,15 +874,17 @@ protected:
         return n;
     }
 
-    void addAudioInput(const char16* name, SpeakerArrangement arr, BusType busType = kMain) {
+    void addAudioInput(const char16* name, SpeakerArrangement arr, BusType busType = kMain,
+                       uint32 flags = BusInfo::kDefaultActive) {
         BusEntry b;
         b.info.mediaType = kAudio;
         b.info.direction = kInput;
         b.info.channelCount = countChannels(arr);
         copyString128(b.info.name, name);
         b.info.busType = busType;
-        b.info.flags = BusInfo::kDefaultActive;
+        b.info.flags = flags;
         b.arrangement = arr;
+        b.active = (flags & BusInfo::kDefaultActive) != 0;
         audioInputs_.push_back(b);
     }
     void addAudioOutput(const char16* name, SpeakerArrangement arr, BusType busType = kMain) {

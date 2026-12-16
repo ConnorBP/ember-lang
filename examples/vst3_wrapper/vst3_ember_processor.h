@@ -64,6 +64,9 @@ public:
 
     Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) override;
     Steinberg::tresult PLUGIN_API terminate() override;
+    Steinberg::tresult PLUGIN_API activateBus(
+        Steinberg::Vst::MediaType type, Steinberg::Vst::BusDirection dir,
+        Steinberg::int32 index, Steinberg::TBool state) override;
     Steinberg::tresult PLUGIN_API setActive(Steinberg::TBool state) override;
     Steinberg::tresult PLUGIN_API setProcessing(Steinberg::TBool state) override;
     Steinberg::tresult PLUGIN_API setupProcessing(Steinberg::Vst::ProcessSetup& setup) override;
@@ -94,6 +97,14 @@ public:
     bool isCrossfadeActive() const noexcept {
         return crossfade_pinned_plan_.load(std::memory_order_acquire) != nullptr;
     }
+
+    // Factory preset management (control/UI thread).
+    std::size_t presetCount() const noexcept { return presets_.size(); }
+    std::string presetName(std::size_t index) const {
+        return index < presets_.size() ? presets_[index].name : std::string();
+    }
+    int activePresetIndex() const noexcept { return active_preset_index_; }
+    bool applyPreset(std::size_t index);
 
 private:
     bool loadInitialPlan();
@@ -168,6 +179,10 @@ private:
     std::array<ember::ext_audio::AudioEvent, kMaxEvents> output_events_ {};
     std::atomic<Steinberg::uint32> latency_samples_ {0};
     std::atomic<Steinberg::uint32> tail_samples_ {0};
+    bool has_sidechain_bus_ {false};
+    std::atomic<bool> sidechain_bus_active_ {false};
+    std::vector<PresetSpec> presets_;
+    int active_preset_index_ {-1};
     bool active_ {false};
 };
 

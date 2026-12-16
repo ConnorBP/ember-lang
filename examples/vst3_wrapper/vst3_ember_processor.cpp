@@ -29,7 +29,8 @@ namespace {
 
 constexpr uint32_t kStateMagic = 0x36564245; // "EBV6" little-endian
 constexpr int32_t kStateVersionV1 = 1;
-constexpr int32_t kStateVersion = 2;
+constexpr int32_t kStateVersionV2 = 2;
+constexpr int32_t kStateVersion = 3;
 constexpr std::size_t kDefaultCrossfadeSamples = 64;
 constexpr std::size_t kMaxCrossfadeSamples = 4096;
 constexpr std::size_t kDefaultWatchIntervalMs = 50;
@@ -255,9 +256,38 @@ tresult PLUGIN_API EmberProcessor::initialize(FUnknown* context) {
         SingleComponentEffect::terminate();
         return kResultFalse;
     }
+    if (ProcessPlan* initial = active_plan_.load(std::memory_order_acquire);
+        initial && initial->meta.has_sidechain) {
+        addAudioInput(STR16("Sidechain In"), SpeakerArr::kStereo, kAux, 0);
+        has_sidechain_bus_ = true;
+    }
+    if (const char* presetEnv = std::getenv("EMBER_VST3_PRESET"); presetEnv && *presetEnv) {
+        for (std::size_t pi = 0; pi < presets_.size(); ++pi) {
+            if (presets_[pi].name == presetEnv) {
+                applyPreset(pi);
+                break;
+            }
+        }
+    }
     refreshLatencyAndTail();
     startHotReload();
     return kResultOk;
+}
+
+bool EmberProcessor::applyPreset(std::size_t index) {
+    if (index >= presets_.size()) return false;
+    const auto& preset = presets_[index];
+    const std::size_t count = std::min(preset.param_values.size(), plugin_parameter_count_);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float clamped = std::clamp(
+            preset.param_values[i], parameter_minimums_[i], parameter_maximums_[i]);
+        parameter_values_[i] = clamped;
+        const float span = parameter_maximums_[i] - parameter_minimums_[i];
+        setParamNormalized(static_cast<ParamID>(i), span > 0.0f
+            ? (clamped - parameter_minimums_[i]) / span : 0.0f);
+    }
+    active_preset_index_ = static_cast<int>(index);
+    return true;
 }
 
 bool EmberProcessor::loadInitialPlan() {
@@ -272,6 +302,8 @@ bool EmberProcessor::loadInitialPlan() {
 
     watched_files_ = plan->watched_files;
     watched_snapshot_ = snapshotWatchedFiles(watched_files_);
+    presets_ = plan->presets;
+    active_preset_index_ = presets_.empty() ? -1 : 0;
     configureParametersFromPlan(*plan);
 
     ProcessPlan* prev = active_plan_.exchange(plan.release(), std::memory_order_acq_rel);
@@ -454,6 +486,15 @@ tresult PLUGIN_API EmberProcessor::terminate() {
     return SingleComponentEffect::terminate();
 }
 
+tresult PLUGIN_API EmberProcessor::activateBus(
+    MediaType type, BusDirection dir, int32 index, TBool state) {
+    const tresult res = SingleComponentEffect::activateBus(type, dir, index, state);
+    if (res == kResultOk && type == kAudio && dir == kInput && index == 1 && has_sidechain_bus_) {
+        sidechain_bus_active_.store(state != 0, std::memory_order_release);
+    }
+    return res;
+}
+
 tresult PLUGIN_API EmberProcessor::setActive(TBool state) {
     active_ = state != 0;
     return SingleComponentEffect::setActive(state);
@@ -476,9 +517,17 @@ tresult PLUGIN_API EmberProcessor::setupProcessing(ProcessSetup& setup) {
 tresult PLUGIN_API EmberProcessor::setBusArrangements(
     SpeakerArrangement* inputs, int32 numInputs,
     SpeakerArrangement* outputs, int32 numOutputs) {
-    if (!inputs || !outputs || numInputs != 1 || numOutputs != 1 ||
-        inputs[0] != SpeakerArr::kStereo || outputs[0] != SpeakerArr::kStereo)
+    if (!inputs || !outputs || numOutputs != 1 || outputs[0] != SpeakerArr::kStereo)
         return kResultFalse;
+    if (numInputs == 1) {
+        if (inputs[0] != SpeakerArr::kStereo) return kResultFalse;
+    } else if (numInputs == 2 && has_sidechain_bus_) {
+        if (inputs[0] != SpeakerArr::kStereo ||
+            (inputs[1] != SpeakerArr::kStereo && inputs[1] != SpeakerArr::kMono))
+            return kResultFalse;
+    } else {
+        return kResultFalse;
+    }
     return SingleComponentEffect::setBusArrangements(inputs, numInputs, outputs, numOutputs);
 }
 
@@ -643,11 +692,12 @@ tresult PLUGIN_API EmberProcessor::process(ProcessData& data) {
     ProcessPlan* current = active_plan_.load(std::memory_order_acquire);
     const bool sample64 = data.symbolicSampleSize == kSample64;
     const bool sample32 = data.symbolicSampleSize == kSample32;
+    const int32 maxAllowedInputs = has_sidechain_bus_ ? 2 : 1;
     if (!active_ || !current || (!sample32 && !sample64) ||
         (sample64 && !current->supportsF64()) ||
         data.numOutputs != 1 || !data.outputs || data.outputs[0].numChannels != 2 ||
-        (data.numInputs != 0 && data.numInputs != 1) ||
-        (data.numInputs == 1 && (!data.inputs || data.inputs[0].numChannels != 2))) {
+        (data.numInputs < 0 || data.numInputs > maxAllowedInputs) ||
+        (data.numInputs >= 1 && (!data.inputs || data.inputs[0].numChannels != 2))) {
         bypass(data);
         return kResultOk;
     }
@@ -656,7 +706,7 @@ tresult PLUGIN_API EmberProcessor::process(ProcessData& data) {
         ? reinterpret_cast<void**>(data.outputs[0].channelBuffers64)
         : reinterpret_cast<void**>(data.outputs[0].channelBuffers32);
     void** inputBuffers = nullptr;
-    if (data.numInputs == 1) {
+    if (data.numInputs >= 1) {
         inputBuffers = sample64
             ? reinterpret_cast<void**>(data.inputs[0].channelBuffers64)
             : reinterpret_cast<void**>(data.inputs[0].channelBuffers32);
@@ -672,6 +722,24 @@ tresult PLUGIN_API EmberProcessor::process(ProcessData& data) {
         }
     }
 
+    void** sidechainBuffers = nullptr;
+    int32 sidechainChannels = 0;
+    if (has_sidechain_bus_ && sidechain_bus_active_.load(std::memory_order_acquire) &&
+        data.numInputs >= 2 && data.inputs && data.inputs[1].numChannels > 0) {
+        void** scPtrs = sample64
+            ? reinterpret_cast<void**>(data.inputs[1].channelBuffers64)
+            : reinterpret_cast<void**>(data.inputs[1].channelBuffers32);
+        const int32 scCh = std::min<int32>(data.inputs[1].numChannels, 2);
+        bool scValid = scPtrs != nullptr;
+        for (int32 ch = 0; scValid && ch < scCh; ++ch) {
+            if (!scPtrs[ch]) scValid = false;
+        }
+        if (scValid) {
+            sidechainBuffers = scPtrs;
+            sidechainChannels = scCh;
+        }
+    }
+
     const bool blockStartsSilent = gain_profile_ && parameter_values_[0] == 0.0f;
     bool blockRemainsSilent = blockStartsSilent;
     for (std::size_t index = 0; index < changeCount; ++index) {
@@ -682,10 +750,12 @@ tresult PLUGIN_API EmberProcessor::process(ProcessData& data) {
     ember::ext_audio::AudioContext context;
     context.sample_rate = static_cast<int64_t>(processSetup.sampleRate);
     context.block_size = data.numSamples;
-    context.num_input_channels = data.numInputs == 1 ? data.inputs[0].numChannels : 0;
+    context.num_input_channels = data.numInputs >= 1 ? data.inputs[0].numChannels : 0;
     context.num_output_channels = data.outputs[0].numChannels;
     context.input_buffer_ptr = reinterpret_cast<int64_t>(inputBuffers);
     context.output_buffer_ptr = reinterpret_cast<int64_t>(outputBuffers);
+    context.num_sidechain_channels = sidechainChannels;
+    context.sidechain_buffer_ptr = reinterpret_cast<int64_t>(sidechainBuffers);
     context.sample_precision = sample64 ? 64 : 32;
     if (data.processContext) {
         context.transport_playing =
@@ -909,7 +979,15 @@ tresult PLUGIN_API EmberProcessor::setState(IBStream* state) {
         return kResultOk;
     }
 
-    if (version != kStateVersion) return kResultFalse;
+    if (version != kStateVersionV2 && version != kStateVersion) return kResultFalse;
+
+    if (version == kStateVersion) {
+        int32 savedPreset = -1;
+        if (!stream.readInt32(savedPreset)) return kResultFalse;
+        active_preset_index_ = (savedPreset >= 0 &&
+                                static_cast<std::size_t>(savedPreset) < presets_.size())
+                               ? static_cast<int>(savedPreset) : -1;
+    }
 
     uint32 paramCount = 0;
     if (!stream.readInt32u(paramCount) || paramCount > kMaxPipelineParams)
@@ -974,6 +1052,7 @@ tresult PLUGIN_API EmberProcessor::getState(IBStream* state) {
     IBStreamer stream(state, kLittleEndian);
     const uint32 paramCount = static_cast<uint32>(plugin_parameter_count_);
     if (!stream.writeInt32u(kStateMagic) || !stream.writeInt32(kStateVersion) ||
+        !stream.writeInt32(static_cast<int32>(active_preset_index_)) ||
         !stream.writeInt32u(paramCount))
         return kResultFalse;
     for (uint32 i = 0; i < paramCount; ++i) {
