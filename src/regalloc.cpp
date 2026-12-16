@@ -150,6 +150,7 @@ bool is_reg_candidate(const ThinInstr& in) {
 struct VRegRef { VReg vreg; bool is_def; };
 
 void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
+    auto is_pair = [](const Type* ty) { return ty && (ty->is_slice || ty->is_lambda); };
     if (in.op == ThinOp::CopyBytes) {
         // CopyBytes' dst is a USE (the destination pointer, when non-zero).
         // When base_kind != GlobalsBase, src1 != 0 is also a USE (the source
@@ -161,8 +162,23 @@ void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
         for (VReg a : in.args) if (a != 0) out.push_back({a, false});
         return;
     }
-    if (in.dst != 0) out.push_back({in.dst, true});
-    if (in.src1 != 0) out.push_back({in.src1, false});
+    const bool call_op = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                          in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule);
+    const bool dst_is_pair = in.dst != 0 && (
+        in.op == ThinOp::MakeSlice ||
+        (call_op ? is_pair(in.ret_type) : is_pair(in.meta.type)));
+    if (in.dst != 0) {
+        out.push_back({in.dst, true});
+        if (dst_is_pair) out.push_back({VReg(in.dst + 1), true});
+    }
+    if (in.src1 != 0) {
+        out.push_back({in.src1, false});
+        if (!call_op && is_pair(in.meta.type) &&
+            (in.op == ThinOp::Move || in.op == ThinOp::StoreFrame ||
+             in.op == ThinOp::StoreGlobal || in.op == ThinOp::StoreAddr)) {
+            out.push_back({VReg(in.src1 + 1), false});
+        }
+    }
     if (in.src2 != 0) out.push_back({in.src2, false});
     for (VReg a : in.args) if (a != 0) out.push_back({a, false});
 }
@@ -199,9 +215,14 @@ bool is_plain_int_type(const Type* ty) {
            (ty->is_int() || ty->prim == Prim::Bool);
 }
 
-void collect_refs_term(const ThinTerm& term, std::vector<VRegRef>& out) {
+void collect_refs_term(const ThinTerm& term, const Type* ret_type,
+                       std::vector<VRegRef>& out) {
     if (term.cond != 0) out.push_back({term.cond, false});
-    if (term.ret != 0) out.push_back({term.ret, false});
+    if (term.ret != 0) {
+        out.push_back({term.ret, false});
+        if (ret_type && (ret_type->is_slice || ret_type->is_lambda))
+            out.push_back({VReg(term.ret + 1), false});
+    }
 }
 
 // A live interval for a VReg: [start, end] in the linear instruction sequence.
@@ -363,7 +384,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         }
         {
             std::vector<VRegRef> refs;
-            collect_refs_term(blk.term, refs);
+            collect_refs_term(blk.term, thf.ret_type, refs);
             for (const auto& r : refs) {
                 if (!r.is_def && !blk_def[bi].count(r.vreg)) blk_use[bi].insert(r.vreg);
             }
@@ -421,7 +442,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     for (const auto& pos : positions) {
         std::vector<VRegRef> refs;
         if (pos.in) collect_refs(*pos.in, refs);
-        else if (pos.term) collect_refs_term(*pos.term, refs);
+        else if (pos.term) collect_refs_term(*pos.term, thf.ret_type, refs);
         for (const auto& r : refs) {
             extend_interval(r.vreg, pos.flat, pos.flat);
         }
@@ -482,7 +503,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
             for (const auto& r : refs) unreachable_vregs.insert(r.vreg);
         }
         std::vector<VRegRef> trefs;
-        collect_refs_term(thf.blocks[bi].term, trefs);
+        collect_refs_term(thf.blocks[bi].term, thf.ret_type, trefs);
         for (const auto& r : trefs) unreachable_vregs.insert(r.vreg);
     }
 

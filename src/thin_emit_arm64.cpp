@@ -2140,7 +2140,10 @@ struct EmitCtx {
                 // kGpArgRegs[8] out of bounds.
                 if (gp_idx + 2 > 8)
                     fail_stack_args("call arguments", "a slice/lambda argument does not fit in x0-x7");
-                load_slice_vreg_into(kGpArgRegs[gp_idx], kGpArgRegs[gp_idx + 1], v);
+                VReg len_v = (i + 1 < in.args.size() && in.args[i + 1] != 0)
+                                 ? in.args[i + 1] : VReg(v + 1);
+                load_pair_word_into(kGpArgRegs[gp_idx],     v,     "pair first-word");
+                load_pair_word_into(kGpArgRegs[gp_idx + 1], len_v, "pair second-word");
                 gp_idx += 2;
                 ++i;  // consume the len VReg
                 continue;
@@ -3026,8 +3029,8 @@ struct EmitCtx {
             }
             // add base -> x9 = base + index*width
             if (in.src1 != 0 && vreg_is_slice(in.src1)) {
-                // slice base: ptr is the slice's first word
-                load_slice_vreg_into(XReg::x9, XReg::x10, in.src1);  // x9=ptr, x10=len
+                // slice base: ptr is the slice's first word (len word is unused here)
+                load_pair_word_into(XReg::x9, in.src1, "slice base");
                 e.add_reg(XReg::x9, XReg::x9, XReg::x12);
             } else if (in.src1 != 0) {
                 // vreg-held base address
