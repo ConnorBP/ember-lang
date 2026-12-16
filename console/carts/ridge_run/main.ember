@@ -21,6 +21,7 @@ import "terrain.ember";
 import "audio.ember";
 import "physics.ember";
 import "render.ember";
+import "scoreboard.ember";
 
 fn reset_run(consume_gear: bool) {
     g_over_why = OVER_NONE;
@@ -128,9 +129,17 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
-    if (btnp(SELECT)) { g_debug = !g_debug; }
+    if (g_mode == M_PLAY && btnp(SELECT)) { g_debug = !g_debug; }
     tick_jingle();
     g_t += 1;
+
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_sky_and_mountains();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
 
     // ---- GARAGE / UPGRADE & COSMETICS SHOP ----
     if (g_mode == M_GARAGE) {
@@ -180,7 +189,12 @@ fn tick() {
         draw_vehicle();
         draw_parts();
         draw_title_overlay();
+        lb_ui_draw_hint(132);
 
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open(0, false);
+            return;
+        }
         if (btnp(BTN_A) || btnp(START)) {
             if (stage_owned(g_title_stage)) {
                 g_stage = g_title_stage;
@@ -242,6 +256,10 @@ fn tick() {
         update_parts();
         if (g_pop_t > 0) { g_pop_t -= 1; }
         if (g_t > 20) {
+            if (btnp(SELECT) && lb_available() != 0) {
+                lb_ui_open(g_score, true);
+                return;
+            }
             if (btnp(BTN_A) || btnp(START)) {
                 launch_play_run();
                 return;
@@ -270,5 +288,8 @@ fn tick() {
     camera(0, 0);
     draw_hud();
     if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
-    if (g_mode == M_OVER) { draw_over_overlay(); }
+    if (g_mode == M_OVER) {
+        draw_over_overlay();
+        lb_ui_draw_hint(132);
+    }
 }
