@@ -82,7 +82,7 @@ void test_trap(context_t* ctx, int reason, const char* msg) {
     if (ctx) {
         ctx->last_trap = static_cast<TrapReason>(reason);
         ctx->last_error = msg ? msg : "";
-        if (ctx->has_checkpoint) __builtin_longjmp(ctx->checkpoint, 1);
+        if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
     }
     std::abort();
 }
@@ -233,7 +233,7 @@ RunOutcome run_ir(const std::string& src, uint8_t string_xor_key,
     ectx.reset_for_call();
     ectx.budget_remaining = 1000000000LL;
     ectx.has_checkpoint = true;
-    if (__builtin_setjmp(ectx.checkpoint) == 0) {
+    if (EMBER_SETJMP(ectx.checkpoint) == 0) {
         res.value = ember_call_void(table.get(main_it->second), &ectx);
         ectx.has_checkpoint = false;
         res.ok = true;
@@ -331,7 +331,7 @@ RunOutcome run_v5_roundtrip(const std::string& src, uint8_t string_xor_key,
     ectx.reset_for_call();
     ectx.budget_remaining = 1000000000LL;
     ectx.has_checkpoint = true;
-    if (__builtin_setjmp(ectx.checkpoint) == 0) {
+    if (EMBER_SETJMP(ectx.checkpoint) == 0) {
         res.value = ember_call_void(fn_ptr, &ectx);
         ectx.has_checkpoint = false;
         res.ok = true;
@@ -423,8 +423,10 @@ int main() {
             "    let mut b: i64[4] = [30, 40, 50, 60];\n"
             "    scale(a[..], 4, 3);\n"
             "    let d: i64 = dot3(a[..], b[..]);\n"
+            "    let s: i64[] = a[..];\n"
             "    let mut fe: i64 = 0;\n"
-            "    for (v in a[..]) { fe = fe + v; }\n"
+            "    let mut j: i64 = 0;\n"
+            "    while (j < 4) { fe = fe + s[j]; j = j + 1; }\n"
             "    return d + fe + b[3];\n"
             "}\n";
         // a = [6, 9, 12, 15], fe = 42, b = [30, 40, 50, 60] => dot3 = 180 + 360 + 600 = 1140; + 42 + 60 = 1242
