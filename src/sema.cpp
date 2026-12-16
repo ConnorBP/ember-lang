@@ -5411,13 +5411,6 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     }
     struct DepthRestore { int& d; ~DepthRestore() { --d; } } dr{check_depth};
     if (auto* ls = dynamic_cast<LetStmt*>(&s)) {
-        // `auto` is deprecated: it's a redundant spelling of `let x = expr;`
-        // inference (both share the is_auto path; `let x = expr;` is the
-        // canonical form). Keep working — emit a non-fatal warning, don't error.
-        if (ls->used_auto_kw) {
-            warn("'auto' is deprecated; use 'let x = expr;' for inference or 'let x: T = expr;' for an explicit type",
-                 ls->loc.line, ls->loc.col);
-        }
         // V6-DoS mitigation: reject any local whose frame width exceeds the
         // per-frame byte budget BEFORE codegen emits a `sub rsp, <huge>`.
         // The confirmed exploit was `let a: u8[65536];` -> SIGSEGV (no cap).
@@ -6033,6 +6026,10 @@ const char* realtime_forbidden_call_reason(const std::string& name) {
         realtime_name_has_prefix(name, "print_") ||
         realtime_name_has_prefix(name, "file_") ||
         realtime_name_has_prefix(name, "path_") ||
+        realtime_name_has_prefix(name, "dir_") ||
+        realtime_name_has_prefix(name, "proc_") ||
+        name == "exec" || name == "exec_read_bytes" ||
+        name == "spawn" || name == "spawn_detach" ||
         realtime_name_has_prefix(name, "console_") || name == "read_line")
         return "I/O operation";
 

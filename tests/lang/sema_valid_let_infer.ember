@@ -1,6 +1,6 @@
 // valid for sema: `let`/`const` with no ':TYPE' infer from the initializer
-// via the same path (Item A - Rust-style optional annotation). `auto x = e;`
-// is a deprecated redundant spelling of `let x = e;` (kept working, warns).
+// (Rust-style optional annotation). The deprecated `auto x = e;` spelling has
+// been removed (`invalid_parse_auto_removed.ember` pins the parser rejection).
 fn entry() -> i64 {
     let x = 5;
     let s = "hi";

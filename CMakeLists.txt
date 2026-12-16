@@ -2702,6 +2702,15 @@ if(NOT EMBER_WASM_INTERP)
     endif()
     add_test(NAME ext_addons COMMAND ext_addons_test)
 
+    # ext_io_test: OS I/O sub-registrations (directory listing + subprocess execution),
+    # PERM_FFI compile-time gating, @realtime rejection, and sandbox/handle safety.
+    add_executable(ext_io_test examples/ext_io_test.cpp)
+    target_link_libraries(ext_io_test PRIVATE ember ember_frontend ember_ext_io ember_ext_string ember_ext_array)
+    if(WIN32)
+        target_link_libraries(ext_io_test PRIVATE kernel32)
+    endif()
+    add_test(NAME ext_io COMMAND ext_io_test)
+
     # Bare-name `link "foo";` module search path (--module-path). POSIX (popen).
     if(NOT WIN32)
         add_executable(module_search_path_test tests/module_search_path_test.cpp)

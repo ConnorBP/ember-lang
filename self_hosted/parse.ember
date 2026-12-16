@@ -1309,12 +1309,11 @@ fn parse_block() -> i64 {
     return blk;
 }
 
-// parse a let statement: ('let' | 'auto' | 'const') ['mut'] IDENT [':' type] ['=' expr] ';'
-// `t` is the leading keyword token kind (already peeked, not consumed).
+// parse a let statement: ('let' | 'const') ['mut'] IDENT [':' type] ['=' expr] ';'
+// `kw_kind` is the leading keyword token kind (already peeked, not consumed).
 fn parse_let_stmt(kw_kind: i64) -> i64 {
     let mut is_auto: i64 = 0;
     let mut is_const: i64 = 0;
-    if (kw_kind == (Tok::Kw_auto as i64)) { is_auto = 1; }
     if (kw_kind == (Tok::Kw_const as i64)) { is_const = 1; }
     p_adv();  // consume the keyword
     let is_mut: i64 = accept(Tok::Kw_mut as i64);
@@ -1326,14 +1325,12 @@ fn parse_let_stmt(kw_kind: i64) -> i64 {
     if (p_err != 0) { return -1; }
 
     let mut ty: i64 = -1;
-    if (is_auto == 0) {
-        if (accept(Tok::Colon as i64) == 1) {
-            ty = parse_type();
-            if (p_err != 0) { return -1; }
-        } else {
-            // no ':TYPE' — infer from initializer (is_auto semantics)
-            is_auto = 1;
-        }
+    if (accept(Tok::Colon as i64) == 1) {
+        ty = parse_type();
+        if (p_err != 0) { return -1; }
+    } else {
+        // no ':TYPE' — infer from initializer (is_auto semantics)
+        is_auto = 1;
     }
     let mut init: i64 = -1;
     if (accept(Tok::Assign as i64) == 1) {
@@ -1377,8 +1374,12 @@ fn parse_static_assert_body(kind: i64) -> i64 {
 fn parse_stmt() -> i64 {
     let k: i64 = cur_kind();
 
-    if (k == (Tok::Kw_let as i64) || k == (Tok::Kw_auto as i64) || k == (Tok::Kw_const as i64)) {
+    if (k == (Tok::Kw_let as i64) || k == (Tok::Kw_const as i64)) {
         return parse_let_stmt(k);
+    }
+    if (k == (Tok::Kw_auto as i64)) {
+        err(string_from_slice("'auto' declarations have been removed; use 'let x = expr;'"));
+        return -1;
     }
     if (k == (Tok::Kw_defer as i64)) {
         p_adv();
@@ -1473,7 +1474,11 @@ fn parse_stmt() -> i64 {
         }
         // C-style for ( init ; cond ; step ) body
         let mut init: i64 = -1;
-        if (at(Tok::Kw_let as i64) == 1 || at(Tok::Kw_auto as i64) == 1 || at(Tok::Kw_const as i64) == 1) {
+        if (at(Tok::Kw_auto as i64) == 1) {
+            err(string_from_slice("'auto' declarations have been removed; use 'let x = expr;'"));
+            return -1;
+        }
+        if (at(Tok::Kw_let as i64) == 1 || at(Tok::Kw_const as i64) == 1) {
             init = parse_let_stmt(cur_kind());
             if (p_err != 0) { return -1; }
         } else {
