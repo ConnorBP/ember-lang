@@ -1552,4 +1552,5 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
   text-align: left; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
 }
 .ep-pub-table th { font: 700 11px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.ep-pub-row-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .mono { font-family: var(--mono); }

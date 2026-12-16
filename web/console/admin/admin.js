@@ -3,7 +3,21 @@
 (function () {
   'use strict';
 
-  var API_BASE = '/api/v1';
+  function resolveApiBase() {
+    try {
+      var u = new URL(window.location.href);
+      var m = u.searchParams.get('market');
+      if (m) {
+        var parsed = new URL(m, window.location.origin);
+        if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'))) {
+          return parsed.href.replace(/\/+$/, '');
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '/api/v1';
+  }
+
+  var API_BASE = resolveApiBase();
 
   var state = {
     user: null,

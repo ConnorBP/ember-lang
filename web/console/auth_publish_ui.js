@@ -45,6 +45,74 @@
     return p[0] * 10000 + p[1] * 100 + p[2];
   }
 
+  function bumpSemver(ver, prevCode) {
+    var maj = 1, min = 0, pat = 0;
+    if (isValidSemver(ver)) {
+      var p = ver.split('.').map(Number);
+      maj = p[0]; min = p[1]; pat = p[2] + 1;
+      if (pat > 99) { pat = 0; min += 1; }
+      if (min > 99) { min = 0; maj = Math.min(99, maj + 1); }
+    }
+    var nextVer = maj + '.' + min + '.' + pat;
+    var vc = parseVersionCode(nextVer);
+    var minCode = (typeof prevCode === 'number' && Number.isInteger(prevCode) && prevCode > 0) ? (prevCode + 1) : 10000;
+    if (vc < minCode) vc = minCode;
+    return { version: nextVer, version_code: vc };
+  }
+
+  function encodeBmp24x24(rgba) {
+    if (!rgba || rgba.length < 24 * 24 * 4) return null;
+    var rowBytes = 24 * 3; // 72, already 4-byte aligned
+    var imgBytes = rowBytes * 24; // 1728
+    var fileSize = 54 + imgBytes; // 1782
+    var buf = new Uint8Array(fileSize);
+    function wr16(o, v) { buf[o] = v & 0xff; buf[o + 1] = (v >> 8) & 0xff; }
+    function wr32(o, v) {
+      buf[o] = v & 0xff; buf[o + 1] = (v >> 8) & 0xff;
+      buf[o + 2] = (v >> 16) & 0xff; buf[o + 3] = (v >>> 24) & 0xff;
+    }
+    buf[0] = 0x42; buf[1] = 0x4d;
+    wr32(2, fileSize);
+    wr32(10, 54);
+    wr32(14, 40);
+    wr32(18, 24);
+    wr32(22, 24);
+    wr16(26, 1);
+    wr16(28, 24);
+    wr32(30, 0);
+    wr32(34, imgBytes);
+    for (var y = 0; y < 24; y++) {
+      var dstRow = 54 + (23 - y) * rowBytes;
+      for (var x = 0; x < 24; x++) {
+        var sp = (y * 24 + x) * 4;
+        var dp = dstRow + x * 3;
+        buf[dp] = rgba[sp + 2];     // B
+        buf[dp + 1] = rgba[sp + 1]; // G
+        buf[dp + 2] = rgba[sp];     // R
+      }
+    }
+    return buf;
+  }
+
+  function captureCanvasToBmp24x24(srcCanvas) {
+    if (!srcCanvas || typeof document === 'undefined') return null;
+    var tmp = document.createElement('canvas');
+    tmp.width = 24;
+    tmp.height = 24;
+    var ctx = tmp.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, 24, 24);
+    try {
+      ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width || 160, srcCanvas.height || 144, 0, 0, 24, 24);
+      var img = ctx.getImageData(0, 0, 24, 24);
+      return encodeBmp24x24(img.data);
+    } catch (e) {
+      return null;
+    }
+  }
+
   function isPrintableAscii(str, minLen, maxLen) {
     if (typeof str !== 'string' || str.length < minLen || str.length > maxLen) return false;
     for (var i = 0; i < str.length; i++) {
@@ -252,6 +320,7 @@
     var fetchFn = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(window) : null);
     var getProject = opts.getProject;
     var getCartMeta = opts.getCartMeta;
+    var getScreenCanvas = opts.getScreenCanvas || function () { return null; };
     var getErrCount = opts.getErrCount || function () { return 0; };
     var onPublished = opts.onPublished || function () {};
     var onLog = opts.onLog || function () {};
@@ -262,7 +331,25 @@
       authenticated: false,
       user: null,
       csrfToken: '',
+      myCarts: [],
     };
+
+    function consumeAuthErrorParam() {
+      if (typeof window === 'undefined' || !window.location) return;
+      try {
+        var u = new URL(window.location.href);
+        var err = u.searchParams.get('auth_error');
+        if (!err) return;
+        u.searchParams.delete('auth_error');
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || ''));
+        }
+        var msg = err === 'access_denied'
+          ? 'Sign-in was cancelled at the SSO provider.'
+          : ('SSO sign-in failed (' + err + ').');
+        onLog(msg, 'warn');
+      } catch (e) { /* ignore */ }
+    }
 
     var activeModal = null;
 
@@ -369,11 +456,40 @@
           state.user = state.authenticated ? mDoc.user : null;
           state.csrfToken = mDoc.csrf_token || '';
         }
+        if (state.authenticated) {
+          await fetchMyCarts();
+        } else {
+          state.myCarts = [];
+        }
       } catch (e) {
         state.online = false;
         state.providers = [];
+        state.myCarts = [];
       }
       renderAuthBar();
+    }
+
+    async function fetchMyCarts() {
+      if (!fetchFn || !state.authenticated) {
+        state.myCarts = [];
+        return [];
+      }
+      try {
+        var r = await fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+        if (!r.ok) return state.myCarts;
+        var d = await r.json();
+        if (d && d.ok && Array.isArray(d.carts)) {
+          state.myCarts = d.carts;
+        }
+      } catch (e) { /* ignore */ }
+      return state.myCarts;
+    }
+
+    function findOwnedCart(slug) {
+      for (var i = 0; i < state.myCarts.length; i++) {
+        if (state.myCarts[i] && state.myCarts[i].slug === slug) return state.myCarts[i];
+      }
+      return null;
     }
 
     async function doLogout() {
@@ -417,38 +533,89 @@
 
     function openMyCartsModal() {
       openModal('My Published Carts', function (body) {
-        var status = h('p', 'ep-modal-text', 'Loading your published carts...');
-        body.appendChild(status);
+        var pendingDeleteSlug = '';
+
+        function renderList(carts, msgText, msgCls) {
+          body.textContent = '';
+          if (msgText) {
+            body.appendChild(h('p', msgCls || 'ep-pub-ok', msgText));
+          }
+          if (!carts.length) {
+            body.appendChild(h('p', 'ep-modal-text', 'You have not published any carts yet. Click Publish in the toolbar to share your first cart!'));
+            return;
+          }
+          var tbl = h('table', 'ep-pub-table');
+          var thead = h('thead');
+          var trH = h('tr');
+          ['Slug', 'Version', 'Status', 'Installs', 'Actions'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
+          thead.appendChild(trH);
+          tbl.appendChild(thead);
+          var tbody = h('tbody');
+          carts.forEach(function (c) {
+            var tr = h('tr');
+            tr.appendChild(h('td', 'mono', c.slug));
+            tr.appendChild(h('td', 'mono', c.version + ' (' + c.version_code + ')'));
+            tr.appendChild(h('td', '', c.status || 'active'));
+            tr.appendChild(h('td', 'mono', String(c.installs || 0)));
+            var tdAct = h('td', 'ep-pub-row-acts');
+            tdAct.appendChild(btn('Update', 'auth-btn', function () {
+              openPublishModal(c);
+            }));
+            var canDel = (!c.official && c.kind !== 'bootloader') || (state.user && state.user.role === 'admin');
+            if (canDel) {
+              if (pendingDeleteSlug === c.slug) {
+                tdAct.appendChild(btn('Confirm Delete', 'tb-danger auth-btn', async function () {
+                  try {
+                    var delRes = await fetchFn(apiBase + '/my-carts/' + encodeURIComponent(c.slug), {
+                      method: 'DELETE',
+                      credentials: 'same-origin',
+                      headers: { 'X-CSRF-Token': state.csrfToken },
+                    });
+                    var delDoc = await delRes.json();
+                    if (!delRes.ok || !delDoc.ok) {
+                      pendingDeleteSlug = '';
+                      renderList(state.myCarts, (delDoc && delDoc.error) || ('Delete failed (HTTP ' + delRes.status + ')'), 'ep-pub-err');
+                      return;
+                    }
+                    pendingDeleteSlug = '';
+                    await fetchMyCarts();
+                    onPublished(null);
+                    onLog('Removed ' + c.slug + ' from Ember Market.', 'ok');
+                    renderList(state.myCarts, 'Removed ' + c.slug + ' from the market.', 'ep-pub-ok');
+                  } catch (e) {
+                    pendingDeleteSlug = '';
+                    renderList(state.myCarts, 'Network error deleting cart.', 'ep-pub-err');
+                  }
+                }));
+                tdAct.appendChild(btn('Cancel', 'auth-btn', function () {
+                  pendingDeleteSlug = '';
+                  renderList(state.myCarts);
+                }));
+              } else {
+                tdAct.appendChild(btn('Delete', 'auth-btn', function () {
+                  pendingDeleteSlug = c.slug;
+                  renderList(state.myCarts);
+                }));
+              }
+            }
+            tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+          });
+          tbl.appendChild(tbody);
+          body.appendChild(tbl);
+        }
+
+        body.appendChild(h('p', 'ep-modal-text', 'Loading your published carts...'));
         fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
           .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
           .then(function (res) {
-            body.textContent = '';
             if (!res.ok || !res.data || !res.data.ok) {
+              body.textContent = '';
               body.appendChild(h('p', 'ep-pub-err', (res.data && res.data.error) || 'Failed to load carts.'));
               return;
             }
-            var carts = res.data.carts || [];
-            if (!carts.length) {
-              body.appendChild(h('p', 'ep-modal-text', 'You have not published any carts yet. Click Publish in the toolbar to share your first cart!'));
-              return;
-            }
-            var tbl = h('table', 'ep-pub-table');
-            var thead = h('thead');
-            var trH = h('tr');
-            ['Slug', 'Version', 'Status', 'Installs'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
-            thead.appendChild(trH);
-            tbl.appendChild(thead);
-            var tbody = h('tbody');
-            carts.forEach(function (c) {
-              var tr = h('tr');
-              tr.appendChild(h('td', 'mono', c.slug));
-              tr.appendChild(h('td', 'mono', c.version + ' (' + c.version_code + ')'));
-              tr.appendChild(h('td', '', c.status || 'active'));
-              tr.appendChild(h('td', 'mono', String(c.installs || 0)));
-              tbody.appendChild(tr);
-            });
-            tbl.appendChild(tbody);
-            body.appendChild(tbl);
+            state.myCarts = res.data.carts || [];
+            renderList(state.myCarts);
           })
           .catch(function () {
             body.textContent = '';
@@ -469,12 +636,15 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
 
-    async function openPublishModal() {
+    async function openPublishModal(prefill) {
       var proj = getProject ? getProject() : null;
       var meta = getCartMeta ? getCartMeta() : { id: 'my_cart', title: 'My Cart' };
       if (!proj || !EP.CartBundle) {
         onLog('Cannot publish: cart bundler unavailable.', 'err');
         return;
+      }
+      if (state.authenticated && !state.myCarts.length) {
+        await fetchMyCarts();
       }
       var bundled = EP.CartBundle.bundle({ files: proj.files, entry: proj.entry });
       var srcText = bundled.text || '';
@@ -482,6 +652,8 @@
       var srcSha = await sha256Hex(srcBytes);
       var hdrs = parseCartHeaders(srcText);
       var errCount = getErrCount();
+      var initSlug = sanitizeSlug((prefill && prefill.slug) || hdrs.slug || meta.id || meta.title);
+      var owned = (prefill && prefill.slug) ? prefill : findOwnedCart(initSlug);
 
       openModal('Publish Cart to Market', function (body, close) {
         if (!bundled.ok) {
@@ -490,6 +662,11 @@
         }
         if (errCount > 0) {
           body.appendChild(h('p', 'ep-pub-warn', 'Warning: this cart currently has ' + errCount + ' compiler error(s).'));
+        }
+        if (!state.online) {
+          body.appendChild(h('p', 'ep-pub-hint', 'Market API is offline; you can export a signed-ready Market Bundle JSON locally.'));
+        } else if (!state.authenticated && state.providers.length === 0) {
+          body.appendChild(h('p', 'ep-pub-hint', 'This host is in read-only catalog mode (no SSO/KV storage configured). Export a Market Bundle to submit via PR or self-hosted server.'));
         }
 
         var metaBar = h('div', 'ep-pub-meta');
@@ -512,17 +689,17 @@
         var inSlug = h('input', 'ep-modal-input mono');
         inSlug.type = 'text';
         inSlug.maxLength = 32;
-        inSlug.value = sanitizeSlug(hdrs.slug || meta.id || meta.title);
+        inSlug.value = initSlug;
 
         var inTitle = h('input', 'ep-modal-input');
         inTitle.type = 'text';
         inTitle.maxLength = 32;
-        inTitle.value = (hdrs.title || meta.title || 'My Cart').replace(/[^\x20-\x7e]/g, '').slice(0, 32);
+        inTitle.value = ((prefill && prefill.title) || hdrs.title || meta.title || 'My Cart').replace(/[^\x20-\x7e]/g, '').slice(0, 32);
 
         var inAuthor = h('input', 'ep-modal-input');
         inAuthor.type = 'text';
         inAuthor.maxLength = 20;
-        inAuthor.value = ((state.user && state.user.handle) || hdrs.author || 'Author').replace(/[^\x20-\x7e]/g, '').slice(0, 20);
+        inAuthor.value = ((state.user && state.user.handle) || (prefill && prefill.author) || hdrs.author || 'Author').replace(/[^\x20-\x7e]/g, '').slice(0, 20);
 
         var inTag = h('select', 'ep-modal-input');
         TAGS.forEach(function (t) {
@@ -530,26 +707,53 @@
           o.value = t;
           inTag.appendChild(o);
         });
-        if (hdrs.tag && TAGS.indexOf(hdrs.tag.toUpperCase()) >= 0) inTag.value = hdrs.tag.toUpperCase();
+        var initTag = ((prefill && prefill.tag) || hdrs.tag || '').toUpperCase();
+        if (initTag && TAGS.indexOf(initTag) >= 0) inTag.value = initTag;
+
+        var initVer = isValidSemver(hdrs.version) ? hdrs.version : '1.0.0';
+        var initVCode = hdrs.version_code || parseVersionCode(initVer) || 10000;
+        if (owned && owned.version_code >= initVCode) {
+          var bumped = bumpSemver(owned.version, owned.version_code);
+          initVer = bumped.version;
+          initVCode = bumped.version_code;
+        }
 
         var inVer = h('input', 'ep-modal-input mono');
         inVer.type = 'text';
         inVer.maxLength = 11;
-        inVer.value = isValidSemver(hdrs.version) ? hdrs.version : '1.0.0';
+        inVer.value = initVer;
 
         var inVCode = h('input', 'ep-modal-input mono');
         inVCode.type = 'number';
         inVCode.min = '1';
-        inVCode.value = String(hdrs.version_code || parseVersionCode(inVer.value) || 10000);
+        inVCode.value = String(initVCode);
         inVer.addEventListener('input', function () {
           var vc = parseVersionCode(inVer.value.trim());
           if (vc > 0) inVCode.value = String(vc);
         });
 
+        var ownedNote = h('p', 'ep-pub-hint', '');
+        function refreshOwnedNote() {
+          var hit = findOwnedCart(inSlug.value.trim());
+          if (hit) {
+            ownedNote.textContent = 'Updating existing cart "' + hit.slug + '" (published v' + hit.version + ', code ' + hit.version_code + ').';
+            var curVc = parseInt(inVCode.value, 10) || 0;
+            if (curVc <= hit.version_code) {
+              var next = bumpSemver(hit.version, hit.version_code);
+              inVer.value = next.version;
+              inVCode.value = String(next.version_code);
+            }
+          } else {
+            ownedNote.textContent = '';
+          }
+        }
+        inSlug.addEventListener('input', refreshOwnedNote);
+        refreshOwnedNote();
+
         var inSummary = h('input', 'ep-modal-input');
         inSummary.type = 'text';
         inSummary.maxLength = 140;
-        inSummary.value = (hdrs.summary || '').replace(/[^\x20-\x7e]/g, '').slice(0, 140);
+        inSummary.value = ((prefill && prefill.summary) || hdrs.summary || '').replace(/[^\x20-\x7e]/g, '').slice(0, 140);
         inSummary.placeholder = 'Short description (up to 140 ASCII chars)';
 
         var inChangelog = h('input', 'ep-modal-input');
@@ -562,6 +766,7 @@
         row1.appendChild(mkField('Slug', inSlug, 'lowercase a-z, 0-9, _ or -'));
         row1.appendChild(mkField('Title', inTitle, '1..32 ASCII chars'));
         form.appendChild(row1);
+        form.appendChild(ownedNote);
 
         var row2 = h('div', 'ep-pub-row');
         row2.appendChild(mkField('Author', inAuthor, '1..20 ASCII chars'));
@@ -576,7 +781,7 @@
         form.appendChild(mkField('Summary', inSummary));
         form.appendChild(mkField('Changelog', inChangelog));
 
-        // Optional 24x24 BMP icon upload + preview
+        // Optional 24x24 BMP icon upload OR 1-click capture from live console screen
         var iconState = { bytes: null, b64: '', sha: 'none' };
         var iconRow = h('div', 'ep-pub-icon-row');
         var iconFile = h('input', '');
@@ -587,6 +792,21 @@
         iconCanvas.height = 24;
         iconCanvas.hidden = true;
         var iconMsg = h('span', 'ep-pub-hint', 'Optional 24x24 uncompressed BMP');
+        async function applyIconBytes(u8, label) {
+          var chk = validateBmp24x24(u8);
+          if (!chk.ok) {
+            iconState.bytes = null; iconState.b64 = ''; iconState.sha = 'none';
+            iconCanvas.hidden = true;
+            iconMsg.textContent = 'Error: ' + chk.error;
+            return;
+          }
+          iconState.bytes = u8;
+          iconState.b64 = bytesToBase64(u8);
+          iconState.sha = await sha256Hex(u8);
+          renderBmpToCanvas(u8, chk, iconCanvas);
+          iconCanvas.hidden = false;
+          iconMsg.textContent = label + ' (' + u8.length + ' B)';
+        }
         iconFile.addEventListener('change', function () {
           var f = iconFile.files && iconFile.files[0];
           if (!f) {
@@ -595,25 +815,23 @@
             iconMsg.textContent = 'Optional 24x24 uncompressed BMP';
             return;
           }
-          f.arrayBuffer().then(async function (ab) {
-            var u8 = new Uint8Array(ab);
-            var chk = validateBmp24x24(u8);
-            if (!chk.ok) {
-              iconState.bytes = null; iconState.b64 = ''; iconState.sha = 'none';
-              iconCanvas.hidden = true;
-              iconMsg.textContent = 'Error: ' + chk.error;
-              return;
-            }
-            iconState.bytes = u8;
-            iconState.b64 = bytesToBase64(u8);
-            iconState.sha = await sha256Hex(u8);
-            renderBmpToCanvas(u8, chk, iconCanvas);
-            iconCanvas.hidden = false;
-            iconMsg.textContent = '24x24 BMP valid (' + u8.length + ' B)';
+          f.arrayBuffer().then(function (ab) {
+            applyIconBytes(new Uint8Array(ab), '24x24 BMP valid');
           });
         });
         iconRow.appendChild(iconCanvas);
         iconRow.appendChild(iconFile);
+        var liveCanvas = getScreenCanvas();
+        if (liveCanvas) {
+          iconRow.appendChild(btn('Capture Screen', 'auth-btn', function () {
+            var bmp = captureCanvasToBmp24x24(getScreenCanvas());
+            if (!bmp) {
+              iconMsg.textContent = 'Error: could not capture console screen';
+              return;
+            }
+            applyIconBytes(bmp, 'Captured 24x24 BMP');
+          }));
+        }
         iconRow.appendChild(iconMsg);
         form.appendChild(mkField('Cart Icon (24x24 BMP)', iconRow));
 
@@ -629,7 +847,7 @@
             tag: inTag.value.trim().toUpperCase(),
             version: inVer.value.trim(),
             version_code: parseInt(inVCode.value, 10),
-            min_runtime_version: 10000,
+            min_runtime_version: (typeof hdrs.min_runtime_version === 'number' && hdrs.min_runtime_version > 0) ? hdrs.min_runtime_version : 10000,
             summary: inSummary.value.trim(),
             changelog: inChangelog.value.trim(),
             source: srcText,
@@ -676,6 +894,7 @@
               feedback.className = 'ep-pub-ok';
               feedback.textContent = 'Published ' + doc.cart.slug + ' v' + doc.cart.version + '!';
               onLog('Published ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market.', 'ok');
+              await fetchMyCarts();
               onPublished(doc.cart);
               setTimeout(close, 900);
             } catch (e) {
@@ -713,6 +932,7 @@
       publishBtn.addEventListener('click', function () { openPublishModal(); });
     }
 
+    consumeAuthErrorParam();
     refreshAuth();
 
     return {
@@ -730,6 +950,8 @@
     sanitizeSlug: sanitizeSlug,
     isValidSemver: isValidSemver,
     parseVersionCode: parseVersionCode,
+    bumpSemver: bumpSemver,
+    encodeBmp24x24: encodeBmp24x24,
     isPrintableAscii: isPrintableAscii,
     isValidTag: isValidTag,
     parseCartHeaders: parseCartHeaders,

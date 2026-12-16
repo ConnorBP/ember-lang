@@ -330,6 +330,39 @@ async function runNodeServerTests(scratch) {
     );
     check(tel.status === 200 && tel.json.ok === true, 'POST /telemetry/install succeeds');
 
+    // OAuth cancel (?error=access_denied) redirects cleanly with ?auth_error=access_denied
+    const cancelLogin = await httpReq(port, 'GET', '/api/v1/auth/login?provider=github&return_to=%2F%3Ftab%3Dcode');
+    const cancelLoc = new URL(cancelLogin.headers.location);
+    const cancelState = cancelLoc.searchParams.get('state');
+    const cancelOauthCookie = (cancelLogin.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
+    const cancelCb = await httpReq(port, 'GET',
+      '/api/v1/auth/callback?error=access_denied&state=' + encodeURIComponent(cancelState),
+      null, { Cookie: cancelOauthCookie });
+    check(cancelCb.status === 302 && cancelCb.headers.location === '/?tab=code&auth_error=access_denied',
+      'OAuth cancel redirects cleanly to return_to with auth_error param');
+
+    // Owner DELETE /api/v1/my-carts/:slug (non-owner 403, missing CSRF 403, owner 200)
+    const bobTempCart = JSON.stringify({
+      kind: 'game', slug: 'bob_temp', title: 'Bob Temp', author: 'bob', tag: 'GAME',
+      version: '1.0.0', version_code: 10000, source: SAMPLE_SRC, sha256: MC.sha256Hex(SAMPLE_SRC),
+    });
+    const bobPub = await httpReq(port, 'POST', '/api/v1/carts', bobTempCart, {
+      'Content-Type': 'application/json', Cookie: bob.cookieHdr, 'X-CSRF-Token': bob.csrf,
+    });
+    check(bobPub.status === 201, 'Bob publishes bob_temp cart (201)');
+    const aliceDelBob = await httpReq(port, 'DELETE', '/api/v1/my-carts/bob_temp', null, {
+      Cookie: alice.cookieHdr, 'X-CSRF-Token': alice.csrf,
+    });
+    check(aliceDelBob.status === 403, 'non-owner cannot DELETE /my-carts/:slug (403)');
+    const bobDelNoCsrf = await httpReq(port, 'DELETE', '/api/v1/my-carts/bob_temp', null, {
+      Cookie: bob.cookieHdr,
+    });
+    check(bobDelNoCsrf.status === 403, 'DELETE /my-carts/:slug rejects missing CSRF (403)');
+    const bobDelOk = await httpReq(port, 'DELETE', '/api/v1/my-carts/bob_temp', null, {
+      Cookie: bob.cookieHdr, 'X-CSRF-Token': bob.csrf,
+    });
+    check(bobDelOk.status === 200 && bobDelOk.json.deleted === 'bob_temp', 'owner can DELETE /my-carts/:slug (200)');
+
     // Admin RBAC: unauthenticated -> 401, author -> 403
     check((await httpReq(port, 'GET', '/api/v1/admin/stats')).status === 401, 'unauth /admin/stats -> 401');
     check((await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: alice.cookieHdr })).status === 403,
@@ -540,6 +573,31 @@ async function runCfPagesParityTests() {
   const dl = await call('GET', '/api/v1/carts/cf_game/cart.ember', undefined, { 'x-ember-runtime': 'web-1.2.0' });
   check(dl.status === 200, 'CF Functions serves cart.ember and tracks telemetry');
 
+  // CF Functions OAuth cancel redirect + owner DELETE /api/v1/my-carts/:slug
+  const cfCancelLogin = await call('GET', '/api/v1/auth/login?provider=github&return_to=%2F');
+  const cfCancelState = new URL(cfCancelLogin.headers.get('location')).searchParams.get('state');
+  const cfCancelCookie = cfCancelLogin.headers.get('set-cookie').split(';')[0];
+  const cfCancelCb = await call('GET', '/api/v1/auth/callback?error=access_denied&state=' + encodeURIComponent(cfCancelState),
+    undefined, { cookie: cfCancelCookie });
+  check(cfCancelCb.status === 302 && cfCancelCb.headers.get('location') === '/?auth_error=access_denied',
+    'CF Functions redirects cleanly on OAuth cancel with auth_error param');
+
+  const u1Temp = JSON.stringify({
+    kind: 'game', slug: 'cf_temp', title: 'CF Temp', author: 'u1', tag: 'GAME',
+    version: '1.0.0', version_code: 10000, source: SAMPLE_SRC, sha256: MC.sha256Hex(SAMPLE_SRC),
+  });
+  check((await call('POST', '/api/v1/carts', u1Temp, {
+    'content-type': 'application/json', cookie: u1.cookieHdr, 'x-csrf-token': u1.csrf,
+  })).status === 201, 'CF Functions publishes cf_temp for owner delete test (201)');
+  check((await call('DELETE', '/api/v1/my-carts/cf_temp', undefined, {
+    cookie: u2.cookieHdr, 'x-csrf-token': u2.csrf,
+  })).status === 403, 'CF Functions blocks non-owner DELETE /my-carts/:slug (403)');
+  const cfDelOwn = await call('DELETE', '/api/v1/my-carts/cf_temp', undefined, {
+    cookie: u1.cookieHdr, 'x-csrf-token': u1.csrf,
+  });
+  check(cfDelOwn.status === 200 && (await cfDelOwn.json()).deleted === 'cf_temp',
+    'CF Functions allows owner DELETE /my-carts/:slug (200)');
+
   // Non-admin blocked from /admin/*
   check((await call('GET', '/api/v1/admin/stats', undefined, { cookie: u1.cookieHdr })).status === 403,
     'CF Functions blocks non-admin on /admin/stats (403)');
@@ -587,6 +645,17 @@ async function main() {
     'AuthPublishUi.isValidSlug validates slugs');
   check(AuthPublishUi.parseVersionCode('1.2.3') === 10203 && AuthPublishUi.parseVersionCode('bad') === 0,
     'AuthPublishUi.parseVersionCode computes monotonic version_code');
+  const bumped1 = AuthPublishUi.bumpSemver('1.0.0', 10000);
+  check(bumped1.version === '1.0.1' && bumped1.version_code === 10001,
+    'AuthPublishUi.bumpSemver increments patch and version_code');
+  const bumped2 = AuthPublishUi.bumpSemver('1.0.99', 10099);
+  check(bumped2.version === '1.1.0' && bumped2.version_code === 10100,
+    'AuthPublishUi.bumpSemver rolls patch 99 -> minor + 1');
+  const rgba24 = new Uint8Array(24 * 24 * 4);
+  for (let i = 0; i < rgba24.length; i += 4) { rgba24[i] = 255; rgba24[i + 1] = 128; rgba24[i + 2] = 32; rgba24[i + 3] = 255; }
+  const encodedBmp = AuthPublishUi.encodeBmp24x24(rgba24);
+  check(encodedBmp && encodedBmp.length === 1782 && AuthPublishUi.validateBmp24x24(encodedBmp).ok && MC.validateBmp24x24(Buffer.from(encodedBmp)).ok,
+    'AuthPublishUi.encodeBmp24x24 produces valid 1782B 24x24 BI_RGB BMP accepted by client & server');
   check(AuthPublishUi.safeReturnTo({ pathname: '/admin/', search: '?tab=stats' }) === '/admin/?tab=stats',
     'AuthPublishUi.safeReturnTo preserves safe relative path');
   check(AuthPublishUi.safeReturnTo({ pathname: '//evil.com', search: '' }) === '/',
