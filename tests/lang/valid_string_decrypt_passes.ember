@@ -1,0 +1,15 @@
+// expect: 42
+// Verifies the string_decrypt benchmark workload (encrypted string literals in
+// a loop) under ThinIR --passes + Stage 3 linear-scan regalloc.
+
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 1000) { s = s + string_length("hello world!"); i = i + 1; }
+    if (s != 12000) { return 1; }
+    let p1: string = "ember_";
+    let p2: string = "passes";
+    let c: string = p1 + p2;
+    if (c != "ember_passes") { return 2; }
+    return 42;
+}

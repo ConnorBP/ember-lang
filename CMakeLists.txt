@@ -1312,6 +1312,12 @@ ember_passes_case(fstruct_abi_s24 valid_fstruct_abi_s24.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
 ember_passes_case(fstruct_abi_s64 valid_fstruct_abi_s64.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+# ThinIR --passes parity for slice_bounds and string_decrypt (closing the
+# final two Stage A IR-backend benchmark gaps).
+ember_passes_case(slice_bounds valid_slice_bounds_passes.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,sccp,spill_elim,peephole")
+ember_passes_case(string_decrypt valid_string_decrypt_passes.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
@@ -1573,12 +1579,10 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
 endif()
 
 # bench_codegen_paths_selftest — focused CTest for the F-irsafe-contradiction
-# contract: make_paths() must mark the 3 Stage A IR-backend gap paths
-# (slice_bounds, string_decrypt, struct_by_value) ir_safe=false and the 7
-# scalar/CF paths ir_safe=true. Runs bench_codegen_paths --selftest, which
-# calls make_paths() and asserts the flags WITHOUT loading the baseline DLL
-# or timing anything — sub-second, independent of the 60-second harness and
-# the g++ -O2 baseline DLL. Reuses the same executable (no new target).
+# contract: make_paths() must mark all 10 benchmark paths (including
+# slice_bounds, string_decrypt, and struct_by_value) ir_safe=true. Runs
+# bench_codegen_paths --selftest, which calls make_paths() and asserts the
+# flags WITHOUT loading the baseline DLL or timing anything.
 # bench_codegen_paths_selftest reuses the bench_codegen_paths executable, which is
 # Windows-only (gated above), so the selftest is Windows-only too.
 # plan_MACOS_ARM64.md: bench parity on macOS is a later task.
@@ -1921,6 +1925,21 @@ if(WIN32)
 endif()
 add_test(NAME thin_ir_struct_abi COMMAND thin_ir_struct_abi_test)
 set_tests_properties(thin_ir_struct_abi PROPERTIES TIMEOUT 60)
+
+# thin_ir_slice_string_test - ThinIR --passes parity for slice_bounds and
+# string_decrypt across no-passes, 7-pass bench pipeline + regalloc, full
+# Stage 3 pipeline + regalloc, .em v5 IR roundtrip, and OOB trap preservation.
+add_executable(thin_ir_slice_string_test examples/thin_ir_slice_string_test.cpp)
+target_link_libraries(thin_ir_slice_string_test PRIVATE
+    ember ember_frontend
+    ember_ext_vec ember_ext_quat ember_ext_mat
+    ember_ext_string ember_ext_array ember_ext_math
+    ember_ext_opt)
+if(WIN32)
+    target_link_libraries(thin_ir_slice_string_test PRIVATE kernel32)
+endif()
+add_test(NAME thin_ir_slice_string COMMAND thin_ir_slice_string_test)
+set_tests_properties(thin_ir_slice_string PROPERTIES TIMEOUT 60)
 
 # keyed_dispatch_math - Red 1 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §14.3): the versioned reference affine dispatch permutation's property/
