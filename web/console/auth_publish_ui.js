@@ -296,6 +296,15 @@
     return sha256Fallback(u8);
   }
 
+  function hasUnconditionalTickLbSubmit(src) {
+    if (typeof src !== 'string' || src.indexOf('lb_submit') < 0) return false;
+    var stripped = src
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/\/\/[^\n]*/g, ' ');
+    var m = /@on_tick[\s\S]*?fn\s+[a-zA-Z0-9_]+\s*\([^)]*\)\s*(?:->\s*[a-zA-Z0-9_]+\s*)?\{([\s\S]{0,4000})/.exec(stripped);
+    return !!(m && /\blb_submit\s*\(/.test(m[1]) && !/\bif\s*\(/.test(m[1]));
+  }
+
   function validatePublishForm(fields, sourceBytes) {
     if (!isValidSlug(fields.slug)) return 'Slug must match ^[a-z][a-z0-9_-]{0,31}$ (lowercase letters, digits, _ or -).';
     if (fields.slug === 'launcher' || fields.slug === 'bootloader') return 'Slugs "launcher" and "bootloader" are reserved.';
@@ -322,6 +331,8 @@
     var getCartMeta = opts.getCartMeta;
     var getScreenCanvas = opts.getScreenCanvas || function () { return null; };
     var getErrCount = opts.getErrCount || function () { return 0; };
+    var getDevSandbox = opts.getDevSandbox || function () { return false; };
+    var setDevSandbox = opts.setDevSandbox || null;
     var onPublished = opts.onPublished || function () {};
     var onLog = opts.onLog || function () {};
 
@@ -675,6 +686,24 @@
         if (errCount > 0) {
           body.appendChild(h('p', 'ep-pub-warn', 'Warning: this cart currently has ' + errCount + ' compiler error(s).'));
         }
+        if (hasUnconditionalTickLbSubmit(srcText)) {
+          body.appendChild(h('p', 'ep-pub-warn', 'Warning: unconditional lb_submit() inside @on_tick will trigger the market anti-spam pre-gate. Guard lb_submit() with an if (...) condition (e.g. on game over or button press).'));
+        }
+        if (setDevSandbox) {
+          var sbLabel = h('label', 'ep-modal-choice');
+          var sbChk = document.createElement('input');
+          sbChk.type = 'checkbox';
+          sbChk.checked = !!getDevSandbox();
+          sbChk.addEventListener('change', function () {
+            var on = setDevSandbox(sbChk.checked);
+            onLog(on
+              ? 'Local Scoreboard Sandbox ON: lb_* runs against offline demo scores for draft testing.'
+              : 'Local Scoreboard Sandbox OFF: lb_* uses live market leaderboards.', 'ok');
+          });
+          sbLabel.appendChild(sbChk);
+          sbLabel.appendChild(h('span', '', 'Local Scoreboard Sandbox (test lb_* on drafts offline)'));
+          body.appendChild(sbLabel);
+        }
         if (!state.online) {
           body.appendChild(h('p', 'ep-pub-hint', 'Market API is offline; you can export a signed-ready Market Bundle JSON locally.'));
         } else if (!state.authenticated && state.providers.length === 0) {
@@ -977,6 +1006,7 @@
     safeReturnTo: safeReturnTo,
     validateBmp24x24: validateBmp24x24,
     validatePublishForm: validatePublishForm,
+    hasUnconditionalTickLbSubmit: hasUnconditionalTickLbSubmit,
     sha256Hex: sha256Hex,
   };
 

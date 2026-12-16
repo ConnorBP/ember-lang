@@ -617,7 +617,7 @@ section('suggestions, signature help, hover, snippets');
   { const e = Assist.expand('a ${2:y} ${1:x} $3 ${4}', ''); eq(e.stops.map((s) => s.n), [1, 2, 3, 4, 0], 'expand orders stops by number and adds the final stop');
     eq(e.text, 'a y x  ', 'defaults are inserted'); }
   { const fnS = Assist.SNIPPETS.find((s) => s.name === 'fn'); const e = Assist.expand(fnS, ''); eq(e.text, 'fn name() {\n    \n}\n', 'fn snippet text'); }
-  eq(Assist.SNIPPETS.map((s) => s.name), ['cart', 'fn', 'struct', 'enum', 'enumval', 'global', 'const', 'for', 'if', 'ife', 'while', 'switch', 'btnp', 'sfx', 'hiscore', 'center', 'blink', 'sprite'], 'snippet names');
+  eq(Assist.SNIPPETS.map((s) => s.name), ['cart', 'fn', 'struct', 'enum', 'enumval', 'global', 'const', 'for', 'if', 'ife', 'while', 'switch', 'btnp', 'sfx', 'hiscore', 'center', 'blink', 'sprite', 'cartmeta', 'scoreboard'], 'snippet names');
   check(Assist.SNIPPETS.find((s) => s.name === 'while').body.indexOf('${1:false}') > 0, 'the while default condition is false');
   check(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body.indexOf('${1:0}') > 0 && /HOMEFIRE keeps its save header in slot 0 and leaves 48\.\.62 free/.test(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body), 'hiscore: slot tab stop and the HOMEFIRE comment');
   // signature help

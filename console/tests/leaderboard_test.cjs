@@ -356,6 +356,22 @@ async function main() {
     mktOff.setActiveCart('ember_spark', '', 100);
     check(mockOff._ec_lb_available() === 0, 'offline EP.CartMarket leaves lb_available() == 0');
 
+    // 3a2. Offline Local Scoreboard Dev Sandbox (draft testing without network)
+    mktOff.setDevSandbox(true, 'my_draft');
+    check(mktOff.isDevSandbox() === true && mockOff._ec_lb_available() === 1,
+      'Local Scoreboard Dev Sandbox enables lb_available() offline');
+    const sbFetchOk = await mktOff.lbFetch('my_draft', 'main');
+    check(sbFetchOk === true && mockOff._state.status === 2 && mockOff._state.entries.length === 3
+      && mockOff._state.entries[0].tag === 'ACE' && mockOff._state.entries[0].score === 15000,
+      'Dev Sandbox lbFetch returns seeded demo top-3 without network');
+    const sbSubOk = await mktOff.lbSubmit('my_draft', 'main', 'dev', 22000);
+    check(sbSubOk === true && mockOff._state.status === 2 && mockOff._state.myRank === 1
+      && mockOff._state.entries[0].tag === 'DEV' && mockOff._state.entries[0].score === 22000,
+      'Dev Sandbox lbSubmit uppercases tag, ranks #1, and updates entries locally');
+    mktOff.setDevSandbox(false);
+    check(mktOff.isDevSandbox() === false && mockOff._ec_lb_available() === 0,
+      'Disabling Dev Sandbox restores offline lb_available() == 0');
+
     // 3b. Online + unlinked local draft -> fail-closed
     const mockOn = makeMockWasmModule();
     const mktOn = CartMarket.create({

@@ -677,6 +677,10 @@ async function main() {
   const appJsText = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
   check(/EP\.AuthPublishUi\.create\(\{[\s\S]{0,400}getProject:\s*function\s*\(\)\s*\{\s*return currentProject\(\);\s*\}/.test(appJsText),
     'app.js passes currentProject() (with entry) to AuthPublishUi.create');
+  check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { lb_submit("ACE", 10); }') === true,
+    'AuthPublishUi flags unconditional lb_submit inside @on_tick');
+  check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { if (btnp(4)) { lb_submit("ACE", 10); } }') === false,
+    'AuthPublishUi allows guarded lb_submit inside @on_tick');
 
   // Verify pure 7-bit ASCII and zero innerHTML/forbidden APIs in new web files
   const newWebFiles = [
