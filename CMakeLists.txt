@@ -479,7 +479,7 @@ target_link_libraries(ember_ext_io PUBLIC ember_ext_array ember_ext_string)
 # call_raw cannot invoke native bytes). See the thread/coroutine gate above.
 if(NOT EMBER_WASM_INTERP)
 ember_add_extension(call_raw extensions/call_raw/ext_call_raw.cpp)
-target_link_libraries(ember_ext_call_raw PUBLIC ember_ext_array ember_ext_string)
+target_link_libraries(ember_ext_call_raw PUBLIC ember_ext_array ember_ext_string ember_ext_coroutine)
 endif() # NOT EMBER_WASM_INTERP (call_raw)
 # ext_audio: allocation-free raw access to host-owned f32/f64/i32 DSP buffers.
 # The six bindings are PERM_FFI-gated because scripts supply raw pointers.
@@ -1114,7 +1114,7 @@ target_link_libraries(ember_cli PRIVATE
 # stage-specific nonzero code on failure. Use absolute source paths so ctest
 # works from any build directory; --ffi grants the array/string/call_raw
 # natives used by the compiler implementation and full-pipeline execution.
-foreach(stage IN ITEMS lex parse sema codegen full_pipeline)
+foreach(stage IN ITEMS lex parse sema codegen thin_ir full_pipeline)
     add_test(NAME self_hosted_${stage}
         COMMAND $<TARGET_FILE:ember_cli> run
                 ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
@@ -1176,6 +1176,7 @@ add_custom_command(
             ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/parse.ember
             ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/sema.ember
             ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/codegen.ember
+            ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/thin_ir.ember
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted
     COMMENT "Bundling ember_selfhost_preview.exe")
 add_custom_target(ember_selfhost_preview ALL DEPENDS ${EMBER_SELFHOST_PREVIEW})

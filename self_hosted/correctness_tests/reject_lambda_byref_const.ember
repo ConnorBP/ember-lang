@@ -1,0 +1,7 @@
+// Boundary rejection: capturing a const binding by reference [&c] must fail closed.
+// selfhost-reject: negative
+fn main() -> i64 {
+    const c: i64 = 10;
+    let f = fn[&c]() -> i64 { return c; };
+    return f();
+}

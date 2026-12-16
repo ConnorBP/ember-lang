@@ -161,8 +161,9 @@ global cg_init_globals_label : i64 = -1;
 global cg_exc_head_off       : i64 = -1; // byte offset in globals arena for exception TryFrame* head
 global cg_exc_val_off        : i64 = -1; // byte offset in globals arena for thrown i64 value
 
-// indirect function handle & lambda dispatch thunk
+// indirect function handle, lambda dispatch, and coroutine trampoline
 global cg_indirect_dispatch_label : i64 = -1;
+global cg_coro_trampoline_label   : i64 = -1;
 global cg_uses_indirect_dispatch  : i64 = 0;
 global cg_user_fn_count           : i64 = 0; // number of regular FnDecls before lambda entries
 
@@ -996,7 +997,13 @@ fn cg_expr_type(e: i64) -> i64 {
     if (k == (NK::StringLit as i64)) { return TY_STRING; }
     if (k == (NK::IntLit as i64)) { return TY_I64; }
     if (k == (NK::BoolLit as i64)) { return TY_BOOL; }
-    if (k == (NK::EnumAccess as i64)) { return TY_I64; }
+    if (k == (NK::EnumAccess as i64)) {
+        let ename: string = tok_name(nk_a(e));
+        if (find_enum(ename) >= 0) { return TY_I64; }
+        let grow: i64 = find_global_ns(ename, nk_name(e));
+        if (grow >= 0) { return global_type(grow); }
+        return TY_I64;
+    }
     if (k == (NK::SizeofExpr as i64) || k == (NK::OffsetofExpr as i64)) { return TY_I64; }
     if (k == (NK::Ident as i64)) {
         let lt: i64 = cg_lookup_local_type(nk_tok(e));
@@ -1045,8 +1052,13 @@ fn cg_expr_type(e: i64) -> i64 {
             if (ft >= 0 && nk_b(ft) >= 0) { return resolve_type(nk_b(ft)); }
             return TY_I64;
         }
+        if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
+            let qrow: i64 = find_fn_ns(tok_name(nk_e(e)), nk_name(e));
+            if (qrow >= 0) { return fn_ret_type(qrow); }
+            return TY_I64;
+        }
         let nm: string = nk_name(e);
-        if (nm == string_from_slice("string_length")) { return TY_I64; }
+        if (nm == string_from_slice("string_length") || nm == string_from_slice("coroutine_start")) { return TY_I64; }
         let frow: i64 = find_fn(nm);
         if (frow >= 0) { return fn_ret_type(frow); }
         let ext_id: i64 = find_ext_native(nm);
@@ -1126,7 +1138,9 @@ fn cg_expr_type(e: i64) -> i64 {
         return t;
     }
     if (k == (NK::FnHandleExpr as i64)) {
-        let frow: i64 = find_fn(nk_name(e));
+        let mut frow: i64 = -1;
+        if (nk_e(e) >= 0) { frow = find_fn_ns(tok_name(nk_e(e)), nk_name(e)); }
+        else { frow = find_fn(nk_name(e)); }
         if (frow >= 0) {
             let ft: i64 = alloc_node(NK::Type as i64);
             set_d(ft, Prim::I64 as i64);
@@ -1483,6 +1497,7 @@ fn cg_lookup_local_type(name_tok: i64) -> i64 {
 
 // Lambda capture layout helpers: each captured var of lambda `lid` occupies
 // contiguous 8-byte words starting at word offset 0 in the lambda's env buffer.
+// By-ref captures ([&x]) occupy 1 word (pointer to original storage).
 fn cg_lookup_capture_word_off(lid: i64, name: string) -> i64 {
     if (lid < 0 || g_lambda_caps == 0) { return -1; }
     let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
@@ -1492,8 +1507,10 @@ fn cg_lookup_capture_word_off(lid: i64, name: string) -> i64 {
         if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
             let ctok: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1);
             let cty: i64  = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2);
+            let iref: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 3);
             if (tok_name(ctok) == name) { return woff; }
-            woff = woff + cg_type_words(cty);
+            if (iref == 1) { woff = woff + 1; }
+            else { woff = woff + cg_type_words(cty); }
         }
         i = i + 1;
     }
@@ -1514,6 +1531,20 @@ fn cg_lookup_capture_type(lid: i64, name: string) -> i64 {
     return -1;
 }
 
+fn cg_lookup_capture_is_ref(lid: i64, name: string) -> i64 {
+    if (lid < 0 || g_lambda_caps == 0) { return 0; }
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            let ctok: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1);
+            if (tok_name(ctok) == name) { return array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 3); }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn cg_lambda_env_words(lid: i64) -> i64 {
     if (lid < 0 || g_lambda_caps == 0) { return 0; }
     let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
@@ -1521,19 +1552,26 @@ fn cg_lambda_env_words(lid: i64) -> i64 {
     let mut total: i64 = 0;
     while (i < n) {
         if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
-            let cty: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2);
-            total = total + cg_type_words(cty);
+            let cty: i64  = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 2);
+            let iref: i64 = array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 3);
+            if (iref == 1) { total = total + 1; }
+            else { total = total + cg_type_words(cty); }
         }
         i = i + 1;
     }
     return total;
 }
 
-// look up a function's entry label by name. Returns the label id, or -1 if
-// the name is not in cg_fn_labels (i.e. the fn was not declared in the
-// program). Names are stored as token indices and compared by text via
-// tok_name (same trick as cg_lookup_local + sema's tables).
+// O(1) entry label lookup by g_fns row index (works for both top-level and namespaced fns).
+fn cg_fn_label_at(frow: i64) -> i64 {
+    if (frow < 0 || frow >= array_length(cg_fn_labels) / 2) { return -1; }
+    return array_get_i64(cg_fn_labels, frow * 2 + 1);
+}
+
+// look up a top-level function's entry label by name (prefers top-level ns=-1).
 fn cg_lookup_fn_label(name: string) -> i64 {
+    let row: i64 = find_fn_ns(string_from_slice(""), name);
+    if (row >= 0) { return cg_fn_label_at(row); }
     let n: i64 = array_length(cg_fn_labels) / 2;
     let mut i: i64 = 0;
     while (i < n) {
@@ -1634,12 +1672,24 @@ fn cg_struct_field_byte_offset_abi(type_node: i64, fname: string) -> i64 {
 }
 
 // External native relocation table helpers
+// Supports positive token indices as well as negative sentinel IDs:
+//   -101 = sh_coro_start, -102 = sh_coro_next, -103 = sh_coro_done, -104 = sh_coro_yield
 fn cg_intern_ext_sym(name_tok: i64) -> i64 {
-    let nm: string = tok_name(name_tok);
     let n: i64 = array_length(cg_ext_syms);
+    if (name_tok < 0) {
+        let mut i: i64 = 0;
+        while (i < n) {
+            if (array_get_i64(cg_ext_syms, i) == name_tok) { return i; }
+            i = i + 1;
+        }
+        array_push_i64(cg_ext_syms, name_tok);
+        return n;
+    }
+    let nm: string = tok_name(name_tok);
     let mut i: i64 = 0;
     while (i < n) {
-        if (tok_name(array_get_i64(cg_ext_syms, i)) == nm) { return i; }
+        let cur: i64 = array_get_i64(cg_ext_syms, i);
+        if (cur >= 0 && tok_name(cur) == nm) { return i; }
         i = i + 1;
     }
     array_push_i64(cg_ext_syms, name_tok);
@@ -1662,19 +1712,16 @@ fn cg_ext_fixup_kind(i: i64) -> i64 { return array_get_i64(cg_ext_fixups, i * 3 
 fn cg_ext_fixup_sym_name(i: i64) -> string {
     let sym_idx: i64 = array_get_i64(cg_ext_fixups, i * 3 + 1);
     let tok: i64 = array_get_i64(cg_ext_syms, sym_idx);
+    if (tok == -101) { return string_from_slice("sh_coro_start"); }
+    if (tok == -102) { return string_from_slice("sh_coro_next"); }
+    if (tok == -103) { return string_from_slice("sh_coro_done"); }
+    if (tok == -104) { return string_from_slice("sh_coro_yield"); }
     return tok_name(tok);
 }
 
-// Globals layout & lookup (stride 4: [name_tok, byte_off, type_node, slots])
+// Globals layout & lookup (1-to-1 with g_globals rows; namespace-aware via find_global)
 fn cg_lookup_global(name_tok: i64) -> i64 {
-    let nm: string = tok_name(name_tok);
-    let n: i64 = array_length(cg_globals) / 4;
-    let mut i: i64 = 0;
-    while (i < n) {
-        if (tok_name(array_get_i64(cg_globals, i * 4)) == nm) { return i; }
-        i = i + 1;
-    }
-    return -1;
+    return find_global(tok_name(name_tok));
 }
 fn cg_global_offset(row: i64) -> i64 { return array_get_i64(cg_globals, row * 4 + 1); }
 fn cg_global_type_at(row: i64) -> i64 { return array_get_i64(cg_globals, row * 4 + 2); }
@@ -1737,6 +1784,7 @@ fn cg_init() -> i64 {
     cg_exc_head_off = -1;
     cg_exc_val_off = -1;
     cg_indirect_dispatch_label = -1;
+    cg_coro_trampoline_label = -1;
     cg_uses_indirect_dispatch = 0;
     cg_user_fn_count = 0;
     cg_cur_lambda_id = -1;
@@ -1890,7 +1938,11 @@ fn cg_eval_var_addr_by_tok(name_tok: i64) -> i64 {
         let woff: i64 = cg_lookup_capture_word_off(cg_cur_lambda_id, tok_name(name_tok));
         if (woff >= 0) {
             cg_load_reg_mem(R11, RBP, cg_lambda_env_off);
-            if (woff > 0) { cg_add_reg_imm32(R11, woff * 8); }
+            if (cg_lookup_capture_is_ref(cg_cur_lambda_id, tok_name(name_tok)) == 1) {
+                cg_load_reg_mem(R11, R11, woff * 8);
+            } else {
+                if (woff > 0) { cg_add_reg_imm32(R11, woff * 8); }
+            }
             return 0;
         }
     }
@@ -1914,6 +1966,13 @@ fn cg_eval_lvalue_addr(e: i64) -> i64 {
     let k: i64 = nk_kind(e);
     if (k == (NK::Ident as i64)) {
         return cg_eval_var_addr_by_tok(nk_tok(e));
+    }
+    if (k == (NK::EnumAccess as i64)) {
+        let g: i64 = find_global_ns(tok_name(nk_a(e)), nk_name(e));
+        if (g >= 0) {
+            cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
+            return 0;
+        }
     }
     if (k == (NK::FieldExpr as i64)) {
         let base: i64 = nk_a(e);
@@ -2091,9 +2150,11 @@ fn cg_store_to_pushed_addr(val_expr: i64, target_ty: i64) -> i64 {
         return 0;
     }
 
-    // 2c. Function handle `&fn` -> 16-byte {fn_id, 0} closure pair.
+    // 2c. Function handle `&fn` / `&mod::fn` -> 16-byte {fn_id, 0} closure pair.
     if (vk == (NK::FnHandleExpr as i64)) {
-        let frow: i64 = find_fn(nk_name(val_expr));
+        let mut frow: i64 = -1;
+        if (nk_e(val_expr) >= 0) { frow = find_fn_ns(tok_name(nk_e(val_expr)), nk_name(val_expr)); }
+        else { frow = find_fn(nk_name(val_expr)); }
         if (frow < 0) {
             if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: unknown function in '&'"); }
             return 0;
@@ -2128,13 +2189,20 @@ fn cg_store_to_pushed_addr(val_expr: i64, target_ty: i64) -> i64 {
             if (array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 0) == lid) {
                 let ctok: i64 = array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 1);
                 let cty: i64  = array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 2);
-                let cw: i64   = cg_type_words(cty);
+                let iref: i64 = array_get_i64(g_lambda_caps, ci * LCAP_STRIDE + 3);
                 cg_eval_var_addr_by_tok(ctok);
                 if (cg_err != 0) { return 0; }
-                cg_mov_reg_reg(RDX, R11);
-                cg_lea_base_disp(R10, RBP, env_off + woff * 8);
-                cg_emit_copy_words(cw);
-                woff = woff + cw;
+                if (iref == 1) {
+                    // By-ref capture [&x]: store pointer to original variable's storage
+                    cg_store_reg_mem(RBP, env_off + woff * 8, R11);
+                    woff = woff + 1;
+                } else {
+                    let cw: i64 = cg_type_words(cty);
+                    cg_mov_reg_reg(RDX, R11);
+                    cg_lea_base_disp(R10, RBP, env_off + woff * 8);
+                    cg_emit_copy_words(cw);
+                    woff = woff + cw;
+                }
             }
             ci = ci + 1;
         }
@@ -2207,7 +2275,20 @@ fn cg_eval(e: i64) -> i64 {
     if (k == (NK::FloatLit as i64)) { return cg_eval_float_lit(e); }
     if (k == (NK::StringLit as i64)) { return cg_eval_string_lit(e); }
     if (k == (NK::EnumAccess as i64)) {
-        cg_mov_reg_imm64(RAX, cg_enum_value(tok_name(nk_a(e)), nk_name(e)));
+        let ename: string = tok_name(nk_a(e));
+        if (find_enum(ename) >= 0) {
+            cg_mov_reg_imm64(RAX, cg_enum_value(ename, nk_name(e)));
+            return 0;
+        }
+        let grow: i64 = find_global_ns(ename, nk_name(e));
+        if (grow >= 0) {
+            let gt: i64 = cg_global_type_at(grow);
+            cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(grow));
+            if (ty_is_float(gt) == 1) { cg_load_float_base(XMM0, R11, 0, cg_float_is64_type(gt)); }
+            else { cg_load_reg_mem(RAX, R11, 0); }
+            return 0;
+        }
+        cg_mov_reg_imm64(RAX, 0);
         return 0;
     }
     if (k == (NK::SizeofExpr as i64)) {
@@ -2221,7 +2302,9 @@ fn cg_eval(e: i64) -> i64 {
         return 0;
     }
     if (k == (NK::FnHandleExpr as i64)) {
-        let frow: i64 = find_fn(nk_name(e));
+        let mut frow: i64 = -1;
+        if (nk_e(e) >= 0) { frow = find_fn_ns(tok_name(nk_e(e)), nk_name(e)); }
+        else { frow = find_fn(nk_name(e)); }
         if (frow < 0) {
             if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: unknown function in '&'"); }
             return 0;
@@ -2243,8 +2326,14 @@ fn cg_eval(e: i64) -> i64 {
             if (woff >= 0) {
                 let ct: i64 = cg_lookup_capture_type(cg_cur_lambda_id, nk_name(e));
                 cg_load_reg_mem(R11, RBP, cg_lambda_env_off);
-                if (ty_is_float(ct) == 1) { cg_load_float_base(XMM0, R11, woff * 8, cg_float_is64_type(ct)); }
-                else { cg_load_reg_mem(RAX, R11, woff * 8); }
+                if (cg_lookup_capture_is_ref(cg_cur_lambda_id, nk_name(e)) == 1) {
+                    cg_load_reg_mem(R11, R11, woff * 8);
+                    if (ty_is_float(ct) == 1) { cg_load_float_base(XMM0, R11, 0, cg_float_is64_type(ct)); }
+                    else { cg_load_reg_mem(RAX, R11, 0); }
+                } else {
+                    if (ty_is_float(ct) == 1) { cg_load_float_base(XMM0, R11, woff * 8, cg_float_is64_type(ct)); }
+                    else { cg_load_reg_mem(RAX, R11, woff * 8); }
+                }
                 return 0;
             }
         }
@@ -2750,12 +2839,45 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
         call_kind = 2;
         ind_target_expr = nk_e(e);
         ind_fn_ty = cg_expr_type(ind_target_expr);
+    } else if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
+        // Cross-module / namespace qualified call `mod::fn(args)`
+        name = tok_name(nk_e(e)) + string_from_slice("::") + nk_name(e);
+        fn_row = find_fn_ns(tok_name(nk_e(e)), nk_name(e));
+        if (fn_row >= 0) { call_kind = 0; }
     } else {
         name = nk_name(e);
         if (name == string_from_slice("string_length")) {
             cg_eval(nk_a(e));
             cg_mov_reg_imm64(RCX, 0xFF);
             cg_and_reg_reg(RAX, RCX);
+            return 0;
+        }
+        if (name == string_from_slice("coroutine_start")) {
+            // Lower coroutine_start(fn_handle, arg) -> sh_coro_start(&__coro_trampoline, fn_id, arg)
+            cg_uses_indirect_dispatch = 1;
+            let a0: i64 = nk_a(e);
+            let a1: i64 = nk_next(a0);
+            let ft0: i64 = cg_expr_type(a0);
+            cg_sub_reg_imm32(RSP, 48);
+            cg_lea_base_disp(R11, RSP, 32);
+            cg_push(R11);
+            cg_store_to_pushed_addr(a0, ft0);
+            cg_pop(RCX);
+            if (cg_err != 0) { cg_add_reg_imm32(RSP, 48); return 0; }
+            cg_eval(a1);
+            if (cg_err != 0) { cg_add_reg_imm32(RSP, 48); return 0; }
+            cg_store_reg_mem(RSP, 40, RAX);
+            cg_lea_label(ARG0, cg_coro_trampoline_label);
+            cg_load_reg_mem(ARG1, RSP, 32);
+            cg_load_reg_mem(ARG2, RSP, 40);
+            let sym_idx: i64 = cg_intern_ext_sym(-101);
+            let fix_off: i64 = array_length(cg_code);
+            let mut fkind: i64 = CG_FIXUP_ABS64;
+            if (cg_target == CG_TARGET_ARM64) { fkind = CG_FIXUP_ARM64_MOV64; }
+            cg_add_ext_fixup(fix_off, sym_idx, fkind);
+            cg_mov_reg_imm64_fixed(R11, 0);
+            cg_call_reg(R11);
+            cg_add_reg_imm32(RSP, 48);
             return 0;
         }
         fn_row = find_fn(name);
@@ -3043,14 +3165,17 @@ fn cg_eval_callexpr_core(e: i64, has_pushed_ret_ptr: i64) -> i64 {
 
     // Emit the actual call instruction.
     if (call_kind == 0) {
-        let callee_label: i64 = cg_lookup_fn_label(name);
+        let callee_label: i64 = cg_fn_label_at(fn_row);
         if (callee_label < 0) {
             if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: no entry label for function '") + name + string_from_slice("'"); }
             return 0;
         }
         cg_call_rel32(callee_label);
     } else if (call_kind == 1) {
-        let sym_idx: i64 = cg_intern_ext_sym(nk_tok(e));
+        let mut sym_tok: i64 = nk_tok(e);
+        if (ext_id == 25) { sym_tok = -102; }
+        else if (ext_id == 26) { sym_tok = -103; }
+        let sym_idx: i64 = cg_intern_ext_sym(sym_tok);
         let fix_off: i64 = array_length(cg_code);
         let mut fkind: i64 = CG_FIXUP_ABS64;
         if (cg_target == CG_TARGET_ARM64) { fkind = CG_FIXUP_ARM64_MOV64; }
@@ -3348,6 +3473,25 @@ fn cg_compile_stmt(s: i64) -> i64 {
     }
     if (k == (NK::TryCatchStmt as i64)) { return cg_compile_trycatch(s); }
     if (k == (NK::ThrowStmt as i64)) { return cg_compile_throw(s); }
+    if (k == (NK::YieldStmt as i64)) {
+        if (nk_a(s) >= 0) {
+            cg_eval(nk_a(s));
+            if (cg_err != 0) { return 0; }
+        } else {
+            cg_mov_reg_imm64(RAX, 0);
+        }
+        cg_sub_reg_imm32(RSP, 32);
+        cg_mov_reg_reg(ARG0, RAX);
+        let sym_idx: i64 = cg_intern_ext_sym(-104);
+        let fix_off: i64 = array_length(cg_code);
+        let mut fkind: i64 = CG_FIXUP_ABS64;
+        if (cg_target == CG_TARGET_ARM64) { fkind = CG_FIXUP_ARM64_MOV64; }
+        cg_add_ext_fixup(fix_off, sym_idx, fkind);
+        cg_mov_reg_imm64_fixed(R11, 0);
+        cg_call_reg(R11);
+        cg_add_reg_imm32(RSP, 32);
+        return 0;
+    }
 
     if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: statement kind unsupported"); }
     return 0;
@@ -4330,9 +4474,13 @@ fn cg_compile_callable(first_param: i64, ret_node: i64, body: i64, is_main: i64,
 }
 
 fn cg_compile_func(fd: i64) -> i64 {
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(fd);
     let mut is_main: i64 = 0;
-    if (nk_name(fd) == string_from_slice("main")) { is_main = 1; }
-    return cg_compile_callable(nk_a(fd), nk_b(fd), nk_c(fd), is_main, 0, -1);
+    if (nk_e(fd) < 0 && nk_name(fd) == string_from_slice("main")) { is_main = 1; }
+    let r: i64 = cg_compile_callable(nk_a(fd), nk_b(fd), nk_c(fd), is_main, 0, -1);
+    s_cur_ns = saved_ns;
+    return r;
 }
 
 fn cg_compile_lambda(lid: i64) -> i64 {
@@ -4340,8 +4488,24 @@ fn cg_compile_lambda(lid: i64) -> i64 {
     return cg_compile_callable(nk_a(le), nk_b(le), nk_c(le), 0, 1, lid);
 }
 
-// Synthesize `__init_globals()`: evaluates each GlobalDecl initializer and
-// stores it into [cg_globals_base + byte_off], and zeroes exception state.
+fn cg_emit_init_one_global(d: i64) -> i64 {
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(d);
+    let g: i64 = cg_lookup_global(nk_tok(d));
+    let init: i64 = nk_b(d);
+    if (g >= 0 && init >= 0) {
+        let gt: i64 = cg_global_type_at(g);
+        cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
+        cg_push(R11);
+        cg_store_to_pushed_addr(init, gt);
+        cg_pop(RCX);
+    }
+    s_cur_ns = saved_ns;
+    return 0;
+}
+
+// Synthesize `__init_globals()`: evaluates each GlobalDecl initializer (both
+// top-level and inside namespaces) and zeroes exception state.
 fn cg_emit_init_globals(prog: i64) -> i64 {
     cg_bind(cg_init_globals_label);
     cg_locals_init();
@@ -4363,15 +4527,16 @@ fn cg_emit_init_globals(prog: i64) -> i64 {
     let mut d: i64 = nk_a(prog);
     while (d >= 0) {
         if (nk_kind(d) == (NK::GlobalDecl as i64)) {
-            let g: i64 = cg_lookup_global(nk_tok(d));
-            let init: i64 = nk_b(d);
-            if (g >= 0 && init >= 0) {
-                let gt: i64 = cg_global_type_at(g);
-                cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(g));
-                cg_push(R11);
-                cg_store_to_pushed_addr(init, gt);
-                cg_pop(RCX);
-                if (cg_err != 0) { return 0; }
+            cg_emit_init_one_global(d);
+            if (cg_err != 0) { return 0; }
+        } else if (nk_kind(d) == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0) {
+                if (nk_kind(md) == (NK::GlobalDecl as i64)) {
+                    cg_emit_init_one_global(md);
+                    if (cg_err != 0) { return 0; }
+                }
+                md = nk_next(md);
             }
         }
         d = nk_next(d);
@@ -4380,6 +4545,18 @@ fn cg_emit_init_globals(prog: i64) -> i64 {
     cg_mov_reg_imm64(RAX, 0);
     cg_bind(cg_epilogue_label);
     cg_emit_epilogue();
+    return 0;
+}
+
+// Synthesize `__coro_trampoline(fn_id: ARG0, arg: ARG1) -> i64`:
+// Tail-jumps through `__indirect_dispatch` with R11=fn_id, R10=0, ARG0=arg.
+// Identical 4-instruction sequence across Win64 x64, Linux SysV x64, and ARM64.
+fn cg_emit_coro_trampoline() -> i64 {
+    cg_bind(cg_coro_trampoline_label);
+    cg_mov_reg_reg(R11, ARG0);
+    cg_mov_reg_imm64(R10, 0);
+    cg_mov_reg_reg(ARG0, ARG1);
+    cg_jmp(cg_indirect_dispatch_label);
     return 0;
 }
 
@@ -4416,18 +4593,7 @@ fn cg_find_program() -> i64 {
     return -1;
 }
 
-fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
-    let r: i64 = sema(source);
-    if (r != 0) {
-        cg_err = 1;
-        if (r == 2) {
-            cg_errmsg = string_from_slice("codegen: parse error: ") + parse_err_msg();
-        } else {
-            cg_errmsg = string_from_slice("codegen: sema error: ") + sema_err_msg();
-        }
-        return 0;
-    }
-
+fn codegen_checked_for_target(globals_base: i64, target: i64) -> i64 {
     cg_init();
     if (target >= 0) { cg_set_target(target); }
     cg_globals_base = globals_base;
@@ -4445,14 +4611,29 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
         cg_init_globals_label = cg_alloc_label();
     }
     cg_indirect_dispatch_label = cg_alloc_label();
+    if (s_uses_coroutines != 0) {
+        cg_coro_trampoline_label = cg_alloc_label();
+        cg_uses_indirect_dispatch = 1;
+    }
 
-    // Pre-allocate function entry labels for all user functions
+    // Pre-allocate function entry labels in exact g_fns declaration order
+    // (top-level FnDecls and NamespaceDecl member FnDecls).
     let mut d: i64 = nk_a(prog);
     while (d >= 0) {
         if (nk_kind(d) == (NK::FnDecl as i64)) {
             let lab: i64 = cg_alloc_label();
             array_push_i64(cg_fn_labels, nk_tok(d));
             array_push_i64(cg_fn_labels, lab);
+        } else if (nk_kind(d) == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0) {
+                if (nk_kind(md) == (NK::FnDecl as i64)) {
+                    let lab: i64 = cg_alloc_label();
+                    array_push_i64(cg_fn_labels, nk_tok(md));
+                    array_push_i64(cg_fn_labels, lab);
+                }
+                md = nk_next(md);
+            }
         }
         d = nk_next(d);
     }
@@ -4468,14 +4649,28 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
         li = li + 1;
     }
 
-    // Compile all user functions
+    // Compile all user functions (top-level and inside namespaces) in matching order
+    let mut fn_idx: i64 = 0;
     d = nk_a(prog);
     while (d >= 0) {
         if (nk_kind(d) == (NK::FnDecl as i64)) {
-            let lab: i64 = cg_lookup_fn_label(nk_name(d));
+            let lab: i64 = cg_fn_label_at(fn_idx);
             if (lab >= 0) { cg_bind(lab); }
             cg_compile_func(d);
             if (cg_err != 0) { return 0; }
+            fn_idx = fn_idx + 1;
+        } else if (nk_kind(d) == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0) {
+                if (nk_kind(md) == (NK::FnDecl as i64)) {
+                    let lab: i64 = cg_fn_label_at(fn_idx);
+                    if (lab >= 0) { cg_bind(lab); }
+                    cg_compile_func(md);
+                    if (cg_err != 0) { return 0; }
+                    fn_idx = fn_idx + 1;
+                }
+                md = nk_next(md);
+            }
         }
         d = nk_next(d);
     }
@@ -4490,7 +4685,7 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
         li = li + 1;
     }
 
-    // Emit synthetic __init_globals and __indirect_dispatch thunks if used
+    // Emit synthetic __init_globals, __indirect_dispatch, and __coro_trampoline thunks if used
     if (cg_global_total_words > 0) {
         cg_emit_init_globals(prog);
         if (cg_err != 0) { return 0; }
@@ -4499,11 +4694,33 @@ fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
         cg_emit_indirect_dispatch();
         if (cg_err != 0) { return 0; }
     }
+    if (s_uses_coroutines != 0 && cg_coro_trampoline_label >= 0) {
+        cg_emit_coro_trampoline();
+        if (cg_err != 0) { return 0; }
+    }
 
     cg_resolve_fixups();
     if (cg_err != 0) { return 0; }
 
     return cg_code;
+}
+
+fn codegen_for_target(source: string, globals_base: i64, target: i64) -> i64 {
+    let r: i64 = sema(source);
+    if (r != 0) {
+        cg_err = 1;
+        if (r == 2) {
+            cg_errmsg = string_from_slice("codegen: parse error: ") + parse_err_msg();
+        } else {
+            cg_errmsg = string_from_slice("codegen: sema error: ") + sema_err_msg();
+        }
+        return 0;
+    }
+    return codegen_checked_for_target(globals_base, target);
+}
+
+fn codegen_checked_with_globals(globals_base: i64) -> i64 {
+    return codegen_checked_for_target(globals_base, -1);
 }
 
 fn codegen_with_globals(source: string, globals_base: i64) -> i64 {

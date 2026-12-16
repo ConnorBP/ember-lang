@@ -1,0 +1,1238 @@
+// self_hosted/thin_ir.ember — Self-hosted ThinIR lowering, optimization,
+// validation, text dumping, and 3-ABI native codegen backend (Win64 x64,
+// Linux SysV x64, and macOS ARM64).
+//
+// Pipeline:
+//   source -> lex -> parse -> sema
+//          -> ir_lower_program()   (AST -> SSA-like three-address ThinIR)
+//          -> ir_optimize()        (constant folding, algebraic identities,
+//                                   copy propagation, dead-code elimination)
+//          -> ir_validate()        (structural, vreg, slot, and label checks)
+//          -> ir_emit_native()     (3-ABI machine code via codegen.ember primitives)
+//          -> cg_link_externals() -> make_executable() -> call_raw()
+
+import "codegen.ember";
+
+// -----------------------------------------------------------------------------
+// ThinIR opcode set
+// -----------------------------------------------------------------------------
+enum IROp {
+    Nop         = 0,  // eliminated instruction
+    ConstI64    = 1,  // dst = imm
+    Copy        = 2,  // dst = src1
+    LoadLocal   = 3,  // dst = slot[imm]
+    StoreLocal  = 4,  // slot[imm] = src1
+    LoadGlobal  = 5,  // dst = global[imm]
+    StoreGlobal = 6,  // global[imm] = src1
+    BinOp       = 7,  // dst = src1 (aux=BinOp) src2
+    UnOp        = 8,  // dst = (aux=UnOp) src1
+    Label       = 9,  // bind label imm
+    Jump        = 10, // jmp label imm
+    BranchZero  = 11, // if src1 == 0 jmp label imm
+    Return      = 12, // return src1 (or 0 if src1 < 0)
+    Arg         = 13, // stage call arg index=imm, value=src1
+    Call        = 14, // dst = call fn_row=imm (argc=aux)
+    CallExt     = 15, // dst = call ext sym_tok=imm (argc=aux)
+    Yield       = 16, // yield src1
+}
+
+// Flat instruction store: stride 6 [op, dst, src1, src2, imm, aux]
+global IR_INSN_STRIDE : i64 = 6;
+// Flat function table: stride 7 [fn_row, start, end, vreg_cnt, slot_cnt, param_cnt, is_main]
+global IR_FN_STRIDE   : i64 = 7;
+
+global ir_insns       : i64 = 0;
+global ir_fns         : i64 = 0;
+global ir_err         : i64 = 0;
+global ir_errcode     : i64 = 0;
+global ir_errmsg      : string = "";
+
+// Per-function lowering state
+global ir_cur_vreg    : i64 = 0;
+global ir_cur_slot    : i64 = 0;
+global ir_cur_label   : i64 = 0;
+global ir_locals      : i64 = 0;  // stride 2 [name_tok, slot_idx]
+global ir_local_len   : i64 = 0;
+global ir_scope_marks : i64 = 0;
+global ir_scope_len   : i64 = 0;
+global ir_loop_depth  : i64 = 0;
+global ir_loop_cont   : i64 = 0;
+global ir_break_depth : i64 = 0;
+global ir_break_lab   : i64 = 0;
+global ir_prog_node   : i64 = -1;
+
+// Optimization telemetry
+global ir_opt_folded     : i64 = 0;
+global ir_opt_propagated : i64 = 0;
+global ir_opt_eliminated : i64 = 0;
+
+fn ir_init() -> i64 {
+    ir_insns = array_new(8, 0);
+    ir_fns = array_new(8, 0);
+    ir_err = 0;
+    ir_errcode = 0;
+    ir_errmsg = string_from_slice("");
+    ir_opt_folded = 0;
+    ir_opt_propagated = 0;
+    ir_opt_eliminated = 0;
+    ir_prog_node = -1;
+    return 0;
+}
+
+fn ir_fail(code: i64, msg: string) -> i64 {
+    if (ir_err == 0) {
+        ir_err = 1;
+        ir_errcode = code;
+        ir_errmsg = msg;
+    }
+    return code;
+}
+
+fn ir_failed() -> i64 { return ir_err; }
+fn ir_err_code() -> i64 { return ir_errcode; }
+fn ir_err_msg() -> string { return ir_errmsg; }
+fn ir_fn_count() -> i64 {
+    if (ir_fns == 0) { return 0; }
+    return array_length(ir_fns) / IR_FN_STRIDE;
+}
+fn ir_insn_count() -> i64 {
+    if (ir_insns == 0) { return 0; }
+    return array_length(ir_insns) / IR_INSN_STRIDE;
+}
+fn ir_live_insn_count() -> i64 {
+    let n: i64 = ir_insn_count();
+    let mut live: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(ir_insns, i * IR_INSN_STRIDE + 0) != (IROp::Nop as i64)) {
+            live = live + 1;
+        }
+        i = i + 1;
+    }
+    return live;
+}
+
+fn ir_new_vreg() -> i64 {
+    let v: i64 = ir_cur_vreg;
+    ir_cur_vreg = ir_cur_vreg + 1;
+    return v;
+}
+
+fn ir_new_label() -> i64 {
+    let l: i64 = ir_cur_label;
+    ir_cur_label = ir_cur_label + 1;
+    return l;
+}
+
+fn ir_emit(op: i64, dst: i64, src1: i64, src2: i64, imm: i64, aux: i64) -> i64 {
+    array_push_i64(ir_insns, op);
+    array_push_i64(ir_insns, dst);
+    array_push_i64(ir_insns, src1);
+    array_push_i64(ir_insns, src2);
+    array_push_i64(ir_insns, imm);
+    array_push_i64(ir_insns, aux);
+    return (array_length(ir_insns) / IR_INSN_STRIDE) - 1;
+}
+
+fn ir_locals_reset() -> i64 {
+    ir_locals = array_new(8, 0);
+    ir_local_len = 0;
+    ir_scope_marks = array_new(8, 0);
+    ir_scope_len = 0;
+    ir_cur_vreg = 0;
+    ir_cur_slot = 0;
+    ir_cur_label = 0;
+    ir_loop_depth = 0;
+    ir_loop_cont = -1;
+    ir_break_depth = 0;
+    ir_break_lab = -1;
+    return 0;
+}
+
+fn ir_push_scope() -> i64 {
+    if (array_length(ir_scope_marks) < ir_scope_len + 1) {
+        array_resize(ir_scope_marks, ir_scope_len + 1);
+    }
+    array_set_i64(ir_scope_marks, ir_scope_len, ir_local_len);
+    ir_scope_len = ir_scope_len + 1;
+    return 0;
+}
+
+fn ir_pop_scope() -> i64 {
+    if (ir_scope_len == 0) { return 0; }
+    ir_scope_len = ir_scope_len - 1;
+    ir_local_len = array_get_i64(ir_scope_marks, ir_scope_len);
+    return 0;
+}
+
+fn ir_alloc_local(name_tok: i64) -> i64 {
+    let slot: i64 = ir_cur_slot;
+    ir_cur_slot = ir_cur_slot + 1;
+    if (array_length(ir_locals) < ir_local_len + 2) {
+        array_resize(ir_locals, ir_local_len + 2);
+    }
+    array_set_i64(ir_locals, ir_local_len + 0, name_tok);
+    array_set_i64(ir_locals, ir_local_len + 1, slot);
+    ir_local_len = ir_local_len + 2;
+    return slot;
+}
+
+fn ir_lookup_local(name_tok: i64) -> i64 {
+    let nm: string = tok_name(name_tok);
+    let mut i: i64 = ir_local_len - 2;
+    while (i >= 0) {
+        if (tok_name(array_get_i64(ir_locals, i)) == nm) {
+            return array_get_i64(ir_locals, i + 1);
+        }
+        i = i - 2;
+    }
+    return -1;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 1: AST -> ThinIR lowering
+// -----------------------------------------------------------------------------
+fn ir_lower_expr(e: i64) -> i64 {
+    if (ir_err != 0 || e < 0) { return -1; }
+    let k: i64 = nk_kind(e);
+
+    if (k == (NK::IntLit as i64) || k == (NK::BoolLit as i64)) {
+        let v: i64 = ir_new_vreg();
+        ir_emit(IROp::ConstI64 as i64, v, -1, -1, nk_d(e), 0);
+        return v;
+    }
+    if (k == (NK::EnumAccess as i64)) {
+        let ename: string = tok_name(nk_a(e));
+        if (find_enum(ename) >= 0) {
+            let v: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, v, -1, -1, cg_enum_value(ename, nk_name(e)), 0);
+            return v;
+        }
+        let grow: i64 = find_global_ns(ename, nk_name(e));
+        if (grow >= 0) {
+            let v: i64 = ir_new_vreg();
+            ir_emit(IROp::LoadGlobal as i64, v, -1, -1, grow, 0);
+            return v;
+        }
+        return ir_fail(-451, string_from_slice("ir: unknown qualified member"));
+    }
+    if (k == (NK::Ident as i64)) {
+        let slot: i64 = ir_lookup_local(nk_tok(e));
+        if (slot >= 0) {
+            let v: i64 = ir_new_vreg();
+            ir_emit(IROp::LoadLocal as i64, v, -1, -1, slot, 0);
+            return v;
+        }
+        let g: i64 = find_global(nk_name(e));
+        if (g >= 0) {
+            let v: i64 = ir_new_vreg();
+            ir_emit(IROp::LoadGlobal as i64, v, -1, -1, g, 0);
+            return v;
+        }
+        return ir_fail(-451, string_from_slice("ir: unknown variable '") + nk_name(e) + string_from_slice("'"));
+    }
+    if (k == (NK::UnaryExpr as i64)) {
+        let src: i64 = ir_lower_expr(nk_a(e));
+        if (ir_err != 0) { return -1; }
+        let dst: i64 = ir_new_vreg();
+        ir_emit(IROp::UnOp as i64, dst, src, -1, 0, nk_d(e));
+        return dst;
+    }
+    if (k == (NK::CastExpr as i64)) {
+        let src: i64 = ir_lower_expr(nk_a(e));
+        if (ir_err != 0) { return -1; }
+        let dst: i64 = ir_new_vreg();
+        ir_emit(IROp::Copy as i64, dst, src, -1, 0, 0);
+        return dst;
+    }
+    if (k == (NK::BinExpr as i64)) {
+        let op: i64 = nk_d(e);
+        // Short-circuit && and ||
+        if (op == (BinOp::LAnd as i64)) {
+            let tmp_slot: i64 = ir_cur_slot;
+            ir_cur_slot = ir_cur_slot + 1;
+            let l_false: i64 = ir_new_label();
+            let l_end: i64 = ir_new_label();
+            let lv: i64 = ir_lower_expr(nk_a(e));
+            if (ir_err != 0) { return -1; }
+            ir_emit(IROp::BranchZero as i64, -1, lv, -1, l_false, 0);
+            let rv: i64 = ir_lower_expr(nk_b(e));
+            if (ir_err != 0) { return -1; }
+            let z: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, z, -1, -1, 0, 0);
+            let rb: i64 = ir_new_vreg();
+            ir_emit(IROp::BinOp as i64, rb, rv, z, 0, BinOp::Neq as i64);
+            ir_emit(IROp::StoreLocal as i64, -1, rb, -1, tmp_slot, 0);
+            ir_emit(IROp::Jump as i64, -1, -1, -1, l_end, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_false, 0);
+            let fz: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, fz, -1, -1, 0, 0);
+            ir_emit(IROp::StoreLocal as i64, -1, fz, -1, tmp_slot, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+            let out: i64 = ir_new_vreg();
+            ir_emit(IROp::LoadLocal as i64, out, -1, -1, tmp_slot, 0);
+            return out;
+        }
+        if (op == (BinOp::LOr as i64)) {
+            let tmp_slot: i64 = ir_cur_slot;
+            ir_cur_slot = ir_cur_slot + 1;
+            let l_rhs: i64 = ir_new_label();
+            let l_end: i64 = ir_new_label();
+            let lv: i64 = ir_lower_expr(nk_a(e));
+            if (ir_err != 0) { return -1; }
+            ir_emit(IROp::BranchZero as i64, -1, lv, -1, l_rhs, 0);
+            let one: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, one, -1, -1, 1, 0);
+            ir_emit(IROp::StoreLocal as i64, -1, one, -1, tmp_slot, 0);
+            ir_emit(IROp::Jump as i64, -1, -1, -1, l_end, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_rhs, 0);
+            let rv: i64 = ir_lower_expr(nk_b(e));
+            if (ir_err != 0) { return -1; }
+            let z: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, z, -1, -1, 0, 0);
+            let rb: i64 = ir_new_vreg();
+            ir_emit(IROp::BinOp as i64, rb, rv, z, 0, BinOp::Neq as i64);
+            ir_emit(IROp::StoreLocal as i64, -1, rb, -1, tmp_slot, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+            let out: i64 = ir_new_vreg();
+            ir_emit(IROp::LoadLocal as i64, out, -1, -1, tmp_slot, 0);
+            return out;
+        }
+        let lv: i64 = ir_lower_expr(nk_a(e));
+        let rv: i64 = ir_lower_expr(nk_b(e));
+        if (ir_err != 0) { return -1; }
+        let dst: i64 = ir_new_vreg();
+        ir_emit(IROp::BinOp as i64, dst, lv, rv, 0, op);
+        return dst;
+    }
+    if (k == (NK::TernaryExpr as i64)) {
+        let tmp_slot: i64 = ir_cur_slot;
+        ir_cur_slot = ir_cur_slot + 1;
+        let l_else: i64 = ir_new_label();
+        let l_end: i64 = ir_new_label();
+        let cv: i64 = ir_lower_expr(nk_a(e));
+        if (ir_err != 0) { return -1; }
+        ir_emit(IROp::BranchZero as i64, -1, cv, -1, l_else, 0);
+        let tv: i64 = ir_lower_expr(nk_b(e));
+        if (ir_err != 0) { return -1; }
+        ir_emit(IROp::StoreLocal as i64, -1, tv, -1, tmp_slot, 0);
+        ir_emit(IROp::Jump as i64, -1, -1, -1, l_end, 0);
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_else, 0);
+        let fv: i64 = ir_lower_expr(nk_c(e));
+        if (ir_err != 0) { return -1; }
+        ir_emit(IROp::StoreLocal as i64, -1, fv, -1, tmp_slot, 0);
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+        let out: i64 = ir_new_vreg();
+        ir_emit(IROp::LoadLocal as i64, out, -1, -1, tmp_slot, 0);
+        return out;
+    }
+    if (k == (NK::AssignExpr as i64)) {
+        let target: i64 = nk_a(e);
+        let val_e: i64 = nk_b(e);
+        let cop: i64 = nk_d(e);
+        let postfix: i64 = nk_e(e);
+        let mut is_glob: i64 = 0;
+        let mut idx: i64 = -1;
+        if (nk_kind(target) == (NK::Ident as i64)) {
+            idx = ir_lookup_local(nk_tok(target));
+            if (idx < 0) {
+                idx = find_global(nk_name(target));
+                is_glob = 1;
+            }
+        } else if (nk_kind(target) == (NK::EnumAccess as i64)) {
+            idx = find_global_ns(tok_name(nk_a(target)), nk_name(target));
+            is_glob = 1;
+        }
+        if (idx < 0) {
+            return ir_fail(-451, string_from_slice("ir: unsupported assignment target"));
+        }
+        if (postfix == 1) {
+            let old_v: i64 = ir_new_vreg();
+            if (is_glob == 1) { ir_emit(IROp::LoadGlobal as i64, old_v, -1, -1, idx, 0); }
+            else { ir_emit(IROp::LoadLocal as i64, old_v, -1, -1, idx, 0); }
+            let one: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, one, -1, -1, 1, 0);
+            let nv: i64 = ir_new_vreg();
+            ir_emit(IROp::BinOp as i64, nv, old_v, one, 0, cop);
+            if (is_glob == 1) { ir_emit(IROp::StoreGlobal as i64, -1, nv, -1, idx, 0); }
+            else { ir_emit(IROp::StoreLocal as i64, -1, nv, -1, idx, 0); }
+            return old_v;
+        }
+        let rv: i64 = ir_lower_expr(val_e);
+        if (ir_err != 0) { return -1; }
+        let mut store_v: i64 = rv;
+        if (cop >= 0) {
+            let cur_v: i64 = ir_new_vreg();
+            if (is_glob == 1) { ir_emit(IROp::LoadGlobal as i64, cur_v, -1, -1, idx, 0); }
+            else { ir_emit(IROp::LoadLocal as i64, cur_v, -1, -1, idx, 0); }
+            store_v = ir_new_vreg();
+            ir_emit(IROp::BinOp as i64, store_v, cur_v, rv, 0, cop);
+        }
+        if (is_glob == 1) { ir_emit(IROp::StoreGlobal as i64, -1, store_v, -1, idx, 0); }
+        else { ir_emit(IROp::StoreLocal as i64, -1, store_v, -1, idx, 0); }
+        return store_v;
+    }
+    if (k == (NK::CallExpr as i64)) {
+        let mut fn_row: i64 = -1;
+        let mut ext_id: i64 = -1;
+        if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
+            fn_row = find_fn_ns(tok_name(nk_e(e)), nk_name(e));
+        } else if (nk_tok(e) >= 0) {
+            fn_row = find_fn(nk_name(e));
+            if (fn_row < 0) { ext_id = find_ext_native(nk_name(e)); }
+        }
+        if (fn_row < 0 && ext_id < 0) {
+            return ir_fail(-451, string_from_slice("ir: unsupported call target"));
+        }
+        // Lower all argument expressions into vregs first (preserving eval order)
+        let arg_vs: i64 = array_new(8, 0);
+        let mut a: i64 = nk_a(e);
+        while (a >= 0) {
+            let av: i64 = ir_lower_expr(a);
+            if (ir_err != 0) { return -1; }
+            array_push_i64(arg_vs, av);
+            a = nk_next(a);
+        }
+        let argc: i64 = array_length(arg_vs);
+        if (argc > 8) { return ir_fail(-451, string_from_slice("ir: >8 call args")); }
+        let mut ai: i64 = 0;
+        while (ai < argc) {
+            ir_emit(IROp::Arg as i64, -1, array_get_i64(arg_vs, ai), -1, ai, 0);
+            ai = ai + 1;
+        }
+        let dst: i64 = ir_new_vreg();
+        if (fn_row >= 0) {
+            ir_emit(IROp::Call as i64, dst, -1, -1, fn_row, argc);
+        } else {
+            let mut sym_tok: i64 = nk_tok(e);
+            if (ext_id == 25) { sym_tok = -102; }
+            else if (ext_id == 26) { sym_tok = -103; }
+            ir_emit(IROp::CallExt as i64, dst, -1, -1, sym_tok, argc);
+        }
+        return dst;
+    }
+    return ir_fail(-451, string_from_slice("ir: expression kind outside ThinIR scalar subset"));
+}
+
+fn ir_lower_block(b: i64) -> i64 {
+    if (b < 0 || ir_err != 0) { return 0; }
+    ir_push_scope();
+    let mut s: i64 = nk_a(b);
+    while (s >= 0 && ir_err == 0) {
+        ir_lower_stmt(s);
+        s = nk_next(s);
+    }
+    ir_pop_scope();
+    return 0;
+}
+
+fn ir_lower_stmt(s: i64) -> i64 {
+    if (s < 0 || ir_err != 0) { return 0; }
+    let k: i64 = nk_kind(s);
+    if (k == (NK::BlockStmt as i64)) { return ir_lower_block(s); }
+    if (k == (NK::LetStmt as i64)) {
+        let slot: i64 = ir_alloc_local(nk_tok(s));
+        let init: i64 = nk_b(s);
+        if (init >= 0) {
+            let iv: i64 = ir_lower_expr(init);
+            if (ir_err != 0) { return 0; }
+            ir_emit(IROp::StoreLocal as i64, -1, iv, -1, slot, 0);
+        } else {
+            let z: i64 = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, z, -1, -1, 0, 0);
+            ir_emit(IROp::StoreLocal as i64, -1, z, -1, slot, 0);
+        }
+        return 0;
+    }
+    if (k == (NK::ExprStmt as i64)) {
+        if (nk_a(s) >= 0) { ir_lower_expr(nk_a(s)); }
+        return 0;
+    }
+    if (k == (NK::ReturnStmt as i64)) {
+        let val: i64 = nk_a(s);
+        if (val >= 0) {
+            let rv: i64 = ir_lower_expr(val);
+            if (ir_err != 0) { return 0; }
+            ir_emit(IROp::Return as i64, -1, rv, -1, 0, 0);
+        } else {
+            ir_emit(IROp::Return as i64, -1, -1, -1, 0, 0);
+        }
+        return 0;
+    }
+    if (k == (NK::YieldStmt as i64)) {
+        let mut yv: i64 = -1;
+        if (nk_a(s) >= 0) {
+            yv = ir_lower_expr(nk_a(s));
+            if (ir_err != 0) { return 0; }
+        } else {
+            yv = ir_new_vreg();
+            ir_emit(IROp::ConstI64 as i64, yv, -1, -1, 0, 0);
+        }
+        ir_emit(IROp::Yield as i64, -1, yv, -1, 0, 0);
+        return 0;
+    }
+    if (k == (NK::IfStmt as i64)) {
+        let l_else: i64 = ir_new_label();
+        let l_end: i64 = ir_new_label();
+        let cv: i64 = ir_lower_expr(nk_a(s));
+        if (ir_err != 0) { return 0; }
+        ir_emit(IROp::BranchZero as i64, -1, cv, -1, l_else, 0);
+        ir_lower_block(nk_b(s));
+        if (nk_c(s) >= 0) {
+            ir_emit(IROp::Jump as i64, -1, -1, -1, l_end, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_else, 0);
+            ir_lower_stmt(nk_c(s));
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+        } else {
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_else, 0);
+        }
+        return 0;
+    }
+    if (k == (NK::WhileStmt as i64)) {
+        let l_top: i64 = ir_new_label();
+        let l_end: i64 = ir_new_label();
+        let prev_lc: i64 = ir_loop_cont; let prev_bl: i64 = ir_break_lab;
+        ir_loop_depth = ir_loop_depth + 1; ir_loop_cont = l_top;
+        ir_break_depth = ir_break_depth + 1; ir_break_lab = l_end;
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_top, 0);
+        let cv: i64 = ir_lower_expr(nk_a(s));
+        if (ir_err == 0) {
+            ir_emit(IROp::BranchZero as i64, -1, cv, -1, l_end, 0);
+            ir_lower_block(nk_b(s));
+            ir_emit(IROp::Jump as i64, -1, -1, -1, l_top, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+        }
+        ir_loop_depth = ir_loop_depth - 1; ir_loop_cont = prev_lc;
+        ir_break_depth = ir_break_depth - 1; ir_break_lab = prev_bl;
+        return 0;
+    }
+    if (k == (NK::DoWhileStmt as i64)) {
+        let l_top: i64 = ir_new_label();
+        let l_cond: i64 = ir_new_label();
+        let l_end: i64 = ir_new_label();
+        let prev_lc: i64 = ir_loop_cont; let prev_bl: i64 = ir_break_lab;
+        ir_loop_depth = ir_loop_depth + 1; ir_loop_cont = l_cond;
+        ir_break_depth = ir_break_depth + 1; ir_break_lab = l_end;
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_top, 0);
+        ir_lower_block(nk_a(s));
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_cond, 0);
+        let cv: i64 = ir_lower_expr(nk_b(s));
+        if (ir_err == 0) {
+            ir_emit(IROp::BranchZero as i64, -1, cv, -1, l_end, 0);
+            ir_emit(IROp::Jump as i64, -1, -1, -1, l_top, 0);
+            ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+        }
+        ir_loop_depth = ir_loop_depth - 1; ir_loop_cont = prev_lc;
+        ir_break_depth = ir_break_depth - 1; ir_break_lab = prev_bl;
+        return 0;
+    }
+    if (k == (NK::ForStmt as i64)) {
+        ir_push_scope();
+        if (nk_a(s) >= 0) { ir_lower_stmt(nk_a(s)); }
+        let l_cond: i64 = ir_new_label();
+        let l_step: i64 = ir_new_label();
+        let l_end: i64 = ir_new_label();
+        let prev_lc: i64 = ir_loop_cont; let prev_bl: i64 = ir_break_lab;
+        ir_loop_depth = ir_loop_depth + 1; ir_loop_cont = l_step;
+        ir_break_depth = ir_break_depth + 1; ir_break_lab = l_end;
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_cond, 0);
+        if (nk_b(s) >= 0) {
+            let cv: i64 = ir_lower_expr(nk_b(s));
+            if (ir_err == 0) { ir_emit(IROp::BranchZero as i64, -1, cv, -1, l_end, 0); }
+        }
+        ir_lower_block(nk_e(s));
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_step, 0);
+        if (nk_c(s) >= 0) { ir_lower_expr(nk_c(s)); }
+        ir_emit(IROp::Jump as i64, -1, -1, -1, l_cond, 0);
+        ir_emit(IROp::Label as i64, -1, -1, -1, l_end, 0);
+        ir_loop_depth = ir_loop_depth - 1; ir_loop_cont = prev_lc;
+        ir_break_depth = ir_break_depth - 1; ir_break_lab = prev_bl;
+        ir_pop_scope();
+        return 0;
+    }
+    if (k == (NK::BreakStmt as i64)) {
+        if (ir_break_depth <= 0) { return ir_fail(-451, string_from_slice("ir: break outside loop")); }
+        ir_emit(IROp::Jump as i64, -1, -1, -1, ir_break_lab, 0);
+        return 0;
+    }
+    if (k == (NK::ContinueStmt as i64)) {
+        if (ir_loop_depth <= 0) { return ir_fail(-451, string_from_slice("ir: continue outside loop")); }
+        ir_emit(IROp::Jump as i64, -1, -1, -1, ir_loop_cont, 0);
+        return 0;
+    }
+    return ir_fail(-451, string_from_slice("ir: statement kind outside ThinIR scalar subset"));
+}
+
+fn ir_lower_one_fn(fd: i64, fn_row: i64) -> i64 {
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(fd);
+    ir_locals_reset();
+    let start: i64 = ir_insn_count();
+
+    let mut pcnt: i64 = 0;
+    let mut p: i64 = nk_a(fd);
+    while (p >= 0) {
+        ir_alloc_local(nk_tok(p));
+        pcnt = pcnt + 1;
+        p = nk_next(p);
+    }
+
+    ir_lower_block(nk_c(fd));
+    if (ir_err != 0) { s_cur_ns = saved_ns; return -1; }
+    // Ensure implicit return at end
+    ir_emit(IROp::Return as i64, -1, -1, -1, 0, 0);
+
+    let end: i64 = ir_insn_count();
+    let mut is_main: i64 = 0;
+    if (nk_e(fd) < 0 && nk_name(fd) == string_from_slice("main")) { is_main = 1; }
+    array_push_i64(ir_fns, fn_row);
+    array_push_i64(ir_fns, start);
+    array_push_i64(ir_fns, end);
+    array_push_i64(ir_fns, ir_cur_vreg);
+    array_push_i64(ir_fns, ir_cur_slot);
+    array_push_i64(ir_fns, pcnt);
+    array_push_i64(ir_fns, is_main);
+    s_cur_ns = saved_ns;
+    return 0;
+}
+
+fn ir_lower_program(source: string) -> i64 {
+    let sr: i64 = sema(source);
+    if (sr != 0) {
+        ir_init();
+        return ir_fail(sr, string_from_slice("ir: sema failed: ") + sema_err_msg());
+    }
+    ir_init();
+    let prog: i64 = cg_find_program();
+    if (prog < 0) { return ir_fail(-450, string_from_slice("ir: no program node")); }
+    ir_prog_node = prog;
+
+    let mut fn_row: i64 = 0;
+    let mut d: i64 = nk_a(prog);
+    while (d >= 0 && ir_err == 0) {
+        if (nk_kind(d) == (NK::FnDecl as i64)) {
+            ir_lower_one_fn(d, fn_row);
+            fn_row = fn_row + 1;
+        } else if (nk_kind(d) == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0 && ir_err == 0) {
+                if (nk_kind(md) == (NK::FnDecl as i64)) {
+                    ir_lower_one_fn(md, fn_row);
+                    fn_row = fn_row + 1;
+                }
+                md = nk_next(md);
+            }
+        }
+        d = nk_next(d);
+    }
+    if (ir_err != 0) { return ir_errcode; }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 2: ThinIR Optimization Passes (Constant Folding, Copy Prop, DCE)
+// -----------------------------------------------------------------------------
+fn ir_eval_const_binop(op: i64, l: i64, r: i64) -> i64 {
+    if (op == (BinOp::Add as i64)) { return l + r; }
+    if (op == (BinOp::Sub as i64)) { return l - r; }
+    if (op == (BinOp::Mul as i64)) { return l * r; }
+    if (op == (BinOp::Div as i64)) { return l / r; }
+    if (op == (BinOp::Mod as i64)) { return l % r; }
+    if (op == (BinOp::And as i64)) { return l & r; }
+    if (op == (BinOp::Or as i64))  { return l | r; }
+    if (op == (BinOp::Xor as i64)) { return l ^ r; }
+    if (op == (BinOp::Shl as i64)) { return l << (r & 63); }
+    if (op == (BinOp::Shr as i64)) { return l >> (r & 63); }
+    if (op == (BinOp::Eq as i64))  { if (l == r) { return 1; } return 0; }
+    if (op == (BinOp::Neq as i64)) { if (l != r) { return 1; } return 0; }
+    if (op == (BinOp::Lt as i64))  { if (l < r)  { return 1; } return 0; }
+    if (op == (BinOp::Le as i64))  { if (l <= r) { return 1; } return 0; }
+    if (op == (BinOp::Gt as i64))  { if (l > r)  { return 1; } return 0; }
+    if (op == (BinOp::Ge as i64))  { if (l >= r) { return 1; } return 0; }
+    return 0;
+}
+
+fn ir_pass_const_fold_fn(fi: i64) -> i64 {
+    let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+    let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+    let nv: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 3);
+    if (nv <= 0) { return 0; }
+    let is_c: i64 = array_new(8, nv);
+    let cval: i64 = array_new(8, nv);
+
+    let mut i: i64 = start;
+    while (i < end) {
+        let base: i64 = i * IR_INSN_STRIDE;
+        let op: i64   = array_get_i64(ir_insns, base + 0);
+        let dst: i64  = array_get_i64(ir_insns, base + 1);
+        let s1: i64   = array_get_i64(ir_insns, base + 2);
+        let s2: i64   = array_get_i64(ir_insns, base + 3);
+        let imm: i64  = array_get_i64(ir_insns, base + 4);
+        let aux: i64  = array_get_i64(ir_insns, base + 5);
+
+        if (op == (IROp::ConstI64 as i64) && dst >= 0) {
+            array_set_i64(is_c, dst, 1);
+            array_set_i64(cval, dst, imm);
+        } else if (op == (IROp::Copy as i64) && dst >= 0 && s1 >= 0) {
+            if (array_get_i64(is_c, s1) == 1) {
+                let cv: i64 = array_get_i64(cval, s1);
+                array_set_i64(ir_insns, base + 0, IROp::ConstI64 as i64);
+                array_set_i64(ir_insns, base + 2, -1);
+                array_set_i64(ir_insns, base + 4, cv);
+                array_set_i64(is_c, dst, 1);
+                array_set_i64(cval, dst, cv);
+                ir_opt_folded = ir_opt_folded + 1;
+            }
+        } else if (op == (IROp::UnOp as i64) && dst >= 0 && s1 >= 0) {
+            if (array_get_i64(is_c, s1) == 1) {
+                let v: i64 = array_get_i64(cval, s1);
+                let mut res: i64 = v;
+                if (aux == (UnOp::Neg as i64)) { res = -v; }
+                else if (aux == (UnOp::BitNot as i64)) { res = ~v; }
+                else if (aux == (UnOp::Not as i64)) { if (v == 0) { res = 1; } else { res = 0; } }
+                array_set_i64(ir_insns, base + 0, IROp::ConstI64 as i64);
+                array_set_i64(ir_insns, base + 2, -1);
+                array_set_i64(ir_insns, base + 4, res);
+                array_set_i64(ir_insns, base + 5, 0);
+                array_set_i64(is_c, dst, 1);
+                array_set_i64(cval, dst, res);
+                ir_opt_folded = ir_opt_folded + 1;
+            }
+        } else if (op == (IROp::BinOp as i64) && dst >= 0 && s1 >= 0 && s2 >= 0) {
+            let c1: i64 = array_get_i64(is_c, s1);
+            let c2: i64 = array_get_i64(is_c, s2);
+            if (c1 == 1 && c2 == 1) {
+                let l: i64 = array_get_i64(cval, s1);
+                let r: i64 = array_get_i64(cval, s2);
+                let mut safe: i64 = 1;
+                if ((aux == (BinOp::Div as i64) || aux == (BinOp::Mod as i64)) && (r == 0 || r == -1)) { safe = 0; }
+                if (safe == 1) {
+                    let res: i64 = ir_eval_const_binop(aux, l, r);
+                    array_set_i64(ir_insns, base + 0, IROp::ConstI64 as i64);
+                    array_set_i64(ir_insns, base + 2, -1);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 4, res);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    array_set_i64(is_c, dst, 1);
+                    array_set_i64(cval, dst, res);
+                    ir_opt_folded = ir_opt_folded + 1;
+                }
+            } else if (c2 == 1) {
+                let r: i64 = array_get_i64(cval, s2);
+                if ((aux == (BinOp::Add as i64) || aux == (BinOp::Sub as i64) || aux == (BinOp::Or as i64) || aux == (BinOp::Xor as i64)) && r == 0) {
+                    array_set_i64(ir_insns, base + 0, IROp::Copy as i64);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                } else if (aux == (BinOp::Mul as i64) && r == 1) {
+                    array_set_i64(ir_insns, base + 0, IROp::Copy as i64);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                } else if ((aux == (BinOp::Mul as i64) || aux == (BinOp::And as i64)) && r == 0) {
+                    array_set_i64(ir_insns, base + 0, IROp::ConstI64 as i64);
+                    array_set_i64(ir_insns, base + 2, -1);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 4, 0);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    array_set_i64(is_c, dst, 1);
+                    array_set_i64(cval, dst, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                }
+            } else if (c1 == 1) {
+                let l: i64 = array_get_i64(cval, s1);
+                if ((aux == (BinOp::Add as i64) || aux == (BinOp::Or as i64) || aux == (BinOp::Xor as i64)) && l == 0) {
+                    array_set_i64(ir_insns, base + 0, IROp::Copy as i64);
+                    array_set_i64(ir_insns, base + 2, s2);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                } else if (aux == (BinOp::Mul as i64) && l == 1) {
+                    array_set_i64(ir_insns, base + 0, IROp::Copy as i64);
+                    array_set_i64(ir_insns, base + 2, s2);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                } else if ((aux == (BinOp::Mul as i64) || aux == (BinOp::And as i64)) && l == 0) {
+                    array_set_i64(ir_insns, base + 0, IROp::ConstI64 as i64);
+                    array_set_i64(ir_insns, base + 2, -1);
+                    array_set_i64(ir_insns, base + 3, -1);
+                    array_set_i64(ir_insns, base + 4, 0);
+                    array_set_i64(ir_insns, base + 5, 0);
+                    array_set_i64(is_c, dst, 1);
+                    array_set_i64(cval, dst, 0);
+                    ir_opt_folded = ir_opt_folded + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ir_pass_copy_prop_fn(fi: i64) -> i64 {
+    let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+    let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+    let nv: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 3);
+    if (nv <= 0) { return 0; }
+    let alias: i64 = array_new(8, nv);
+    let mut v: i64 = 0;
+    while (v < nv) { array_set_i64(alias, v, v); v = v + 1; }
+
+    let mut i: i64 = start;
+    while (i < end) {
+        let base: i64 = i * IR_INSN_STRIDE;
+        let op: i64   = array_get_i64(ir_insns, base + 0);
+        let dst: i64  = array_get_i64(ir_insns, base + 1);
+        let s1: i64   = array_get_i64(ir_insns, base + 2);
+        let s2: i64   = array_get_i64(ir_insns, base + 3);
+        if (s1 >= 0 && array_get_i64(alias, s1) != s1) {
+            array_set_i64(ir_insns, base + 2, array_get_i64(alias, s1));
+            ir_opt_propagated = ir_opt_propagated + 1;
+        }
+        if (s2 >= 0 && array_get_i64(alias, s2) != s2) {
+            array_set_i64(ir_insns, base + 3, array_get_i64(alias, s2));
+            ir_opt_propagated = ir_opt_propagated + 1;
+        }
+        if (op == (IROp::Copy as i64) && dst >= 0) {
+            let ns1: i64 = array_get_i64(ir_insns, base + 2);
+            if (ns1 >= 0) { array_set_i64(alias, dst, ns1); }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ir_op_is_pure(op: i64) -> i64 {
+    if (op == (IROp::ConstI64 as i64) || op == (IROp::Copy as i64)
+        || op == (IROp::LoadLocal as i64) || op == (IROp::LoadGlobal as i64)
+        || op == (IROp::BinOp as i64) || op == (IROp::UnOp as i64)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn ir_pass_dce_fn(fi: i64) -> i64 {
+    let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+    let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+    let nv: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 3);
+    if (nv <= 0) { return 0; }
+    let mut changed: i64 = 1;
+    while (changed == 1) {
+        changed = 0;
+        let uses: i64 = array_new(8, nv);
+        let mut i: i64 = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            let op: i64 = array_get_i64(ir_insns, base + 0);
+            if (op != (IROp::Nop as i64)) {
+                let s1: i64 = array_get_i64(ir_insns, base + 2);
+                let s2: i64 = array_get_i64(ir_insns, base + 3);
+                if (s1 >= 0 && s1 < nv) { array_set_i64(uses, s1, array_get_i64(uses, s1) + 1); }
+                if (s2 >= 0 && s2 < nv) { array_set_i64(uses, s2, array_get_i64(uses, s2) + 1); }
+            }
+            i = i + 1;
+        }
+        i = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            let op: i64 = array_get_i64(ir_insns, base + 0);
+            let dst: i64 = array_get_i64(ir_insns, base + 1);
+            if (ir_op_is_pure(op) == 1 && dst >= 0 && dst < nv && array_get_i64(uses, dst) == 0) {
+                array_set_i64(ir_insns, base + 0, IROp::Nop as i64);
+                array_set_i64(ir_insns, base + 1, -1);
+                array_set_i64(ir_insns, base + 2, -1);
+                array_set_i64(ir_insns, base + 3, -1);
+                ir_opt_eliminated = ir_opt_eliminated + 1;
+                changed = 1;
+            }
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+fn ir_optimize() -> i64 {
+    let nf: i64 = ir_fn_count();
+    let mut fi: i64 = 0;
+    while (fi < nf) {
+        ir_pass_const_fold_fn(fi);
+        ir_pass_copy_prop_fn(fi);
+        ir_pass_dce_fn(fi);
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 3: ThinIR Structural & Frame-Span Validator (fail-closed)
+// -----------------------------------------------------------------------------
+fn ir_validate() -> i64 {
+    let nf: i64 = ir_fn_count();
+    let total_insns: i64 = ir_insn_count();
+    let ng: i64 = array_length(g_globals) / GLOBAL_STRIDE;
+    let nfns_sym: i64 = array_length(g_fns) / FN_STRIDE;
+    let mut fi: i64 = 0;
+    while (fi < nf) {
+        let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+        let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+        let nv: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 3);
+        let ns: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 4);
+        if (start < 0 || end < start || end > total_insns) {
+            return ir_fail(-452, string_from_slice("ir validate: invalid instruction range"));
+        }
+        // Collect bound labels in this function
+        let mut max_lab: i64 = -1;
+        let mut i: i64 = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            let op: i64 = array_get_i64(ir_insns, base + 0);
+            let imm: i64 = array_get_i64(ir_insns, base + 4);
+            if (op == (IROp::Label as i64) && imm > max_lab) { max_lab = imm; }
+            i = i + 1;
+        }
+        let lab_bound: i64 = array_new(8, max_lab + 2);
+        i = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            if (array_get_i64(ir_insns, base + 0) == (IROp::Label as i64)) {
+                let lid: i64 = array_get_i64(ir_insns, base + 4);
+                if (lid < 0) { return ir_fail(-453, string_from_slice("ir validate: negative label id")); }
+                array_set_i64(lab_bound, lid, 1);
+            }
+            i = i + 1;
+        }
+
+        i = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            let op: i64   = array_get_i64(ir_insns, base + 0);
+            let dst: i64  = array_get_i64(ir_insns, base + 1);
+            let s1: i64   = array_get_i64(ir_insns, base + 2);
+            let s2: i64   = array_get_i64(ir_insns, base + 3);
+            let imm: i64  = array_get_i64(ir_insns, base + 4);
+            if (op < 0 || op > (IROp::Yield as i64)) {
+                return ir_fail(-454, string_from_slice("ir validate: unknown opcode"));
+            }
+            if (dst >= nv || s1 >= nv || s2 >= nv) {
+                return ir_fail(-455, string_from_slice("ir validate: vreg out of bounds"));
+            }
+            if ((op == (IROp::LoadLocal as i64) || op == (IROp::StoreLocal as i64)) && (imm < 0 || imm >= ns)) {
+                return ir_fail(-456, string_from_slice("ir validate: frame slot out of bounds"));
+            }
+            if ((op == (IROp::LoadGlobal as i64) || op == (IROp::StoreGlobal as i64)) && (imm < 0 || imm >= ng)) {
+                return ir_fail(-457, string_from_slice("ir validate: global index out of bounds"));
+            }
+            if (op == (IROp::Jump as i64) || op == (IROp::BranchZero as i64)) {
+                if (imm < 0 || imm > max_lab || array_get_i64(lab_bound, imm) == 0) {
+                    return ir_fail(-458, string_from_slice("ir validate: branch to unbound label"));
+                }
+            }
+            if (op == (IROp::Call as i64) && (imm < 0 || imm >= nfns_sym)) {
+                return ir_fail(-458, string_from_slice("ir validate: call target out of bounds"));
+            }
+            i = i + 1;
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 4: ThinIR Text Dumper (for diagnostics & unit testing)
+// -----------------------------------------------------------------------------
+fn ir_dump_program() -> string {
+    let mut out: string = string_from_slice("");
+    let nf: i64 = ir_fn_count();
+    let mut fi: i64 = 0;
+    while (fi < nf) {
+        let frow: i64  = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 0);
+        let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+        let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+        out = out + string_from_slice("fn ") + fn_qual_name(frow) + string_from_slice(":\n");
+        let mut i: i64 = start;
+        while (i < end) {
+            let base: i64 = i * IR_INSN_STRIDE;
+            let op: i64   = array_get_i64(ir_insns, base + 0);
+            let dst: i64  = array_get_i64(ir_insns, base + 1);
+            let s1: i64   = array_get_i64(ir_insns, base + 2);
+            let s2: i64   = array_get_i64(ir_insns, base + 3);
+            let imm: i64  = array_get_i64(ir_insns, base + 4);
+            if (op == (IROp::ConstI64 as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = const ") + int_to_str(imm) + string_from_slice("\n");
+            } else if (op == (IROp::Copy as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = copy v") + int_to_str(s1) + string_from_slice("\n");
+            } else if (op == (IROp::LoadLocal as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = load_slot ") + int_to_str(imm) + string_from_slice("\n");
+            } else if (op == (IROp::StoreLocal as i64)) {
+                out = out + string_from_slice("  store_slot ") + int_to_str(imm) + string_from_slice(", v") + int_to_str(s1) + string_from_slice("\n");
+            } else if (op == (IROp::LoadGlobal as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = load_glob ") + int_to_str(imm) + string_from_slice("\n");
+            } else if (op == (IROp::StoreGlobal as i64)) {
+                out = out + string_from_slice("  store_glob ") + int_to_str(imm) + string_from_slice(", v") + int_to_str(s1) + string_from_slice("\n");
+            } else if (op == (IROp::BinOp as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = binop v") + int_to_str(s1) + string_from_slice(", v") + int_to_str(s2) + string_from_slice("\n");
+            } else if (op == (IROp::UnOp as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = unop v") + int_to_str(s1) + string_from_slice("\n");
+            } else if (op == (IROp::Label as i64)) {
+                out = out + string_from_slice("L") + int_to_str(imm) + string_from_slice(":\n");
+            } else if (op == (IROp::Jump as i64)) {
+                out = out + string_from_slice("  jmp L") + int_to_str(imm) + string_from_slice("\n");
+            } else if (op == (IROp::BranchZero as i64)) {
+                out = out + string_from_slice("  jz v") + int_to_str(s1) + string_from_slice(", L") + int_to_str(imm) + string_from_slice("\n");
+            } else if (op == (IROp::Return as i64)) {
+                if (s1 >= 0) { out = out + string_from_slice("  ret v") + int_to_str(s1) + string_from_slice("\n"); }
+                else { out = out + string_from_slice("  ret 0\n"); }
+            } else if (op == (IROp::Call as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = call ") + fn_qual_name(imm) + string_from_slice("\n");
+            } else if (op == (IROp::CallExt as i64)) {
+                out = out + string_from_slice("  v") + int_to_str(dst) + string_from_slice(" = call_ext\n");
+            } else if (op == (IROp::Yield as i64)) {
+                out = out + string_from_slice("  yield v") + int_to_str(s1) + string_from_slice("\n");
+            }
+            i = i + 1;
+        }
+        fi = fi + 1;
+    }
+    return out;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 5: ThinIR -> 3-ABI Native Machine Code Emitter (Win64 / SysV / ARM64)
+// -----------------------------------------------------------------------------
+fn ir_slot_rbp_off(slot_idx: i64) -> i64 {
+    return -((slot_idx + 1) * 8);
+}
+
+fn ir_vreg_rbp_off(slot_cnt: i64, vreg_idx: i64) -> i64 {
+    return -((slot_cnt + vreg_idx + 1) * 8);
+}
+
+fn ir_emit_fn(fi: i64) -> i64 {
+    let frow: i64  = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 0);
+    let start: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 1);
+    let end: i64   = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 2);
+    let nv: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 3);
+    let ns: i64    = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 4);
+    let pcnt: i64  = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 5);
+    let is_main: i64 = array_get_i64(ir_fns, fi * IR_FN_STRIDE + 6);
+
+    let flab: i64 = cg_fn_label_at(frow);
+    if (flab >= 0) { cg_bind(flab); }
+
+    let total_words: i64 = ns + nv + 8; // +8 words for outgoing call arg staging
+    let frame: i64 = cg_round16(total_words * 8);
+    cg_frame_size = frame;
+    cg_epilogue_label = cg_alloc_label();
+    cg_emit_prologue(frame);
+
+    // Spill incoming integer params 0..pcnt-1 into local slots 0..pcnt-1
+    let mut gp_max: i64 = 4;
+    if (cg_target == CG_TARGET_X64_SYSV) { gp_max = 6; }
+    else if (cg_target == CG_TARGET_ARM64) { gp_max = 8; }
+    let mut pi: i64 = 0;
+    while (pi < pcnt) {
+        let off: i64 = ir_slot_rbp_off(pi);
+        let mut stk_i: i64 = 0;
+        if (pi >= gp_max) { stk_i = pi - gp_max; }
+        cg_spill_param_slot(TY_I64, off, pi, pi, 0, stk_i, gp_max);
+        pi = pi + 1;
+    }
+
+    if (cg_global_total_words > 0 && is_main == 1) {
+        cg_call_rel32(cg_init_globals_label);
+    }
+
+    // Allocate cg labels for all IR labels in this function
+    let mut max_lab: i64 = -1;
+    let mut i: i64 = start;
+    while (i < end) {
+        let base: i64 = i * IR_INSN_STRIDE;
+        if (array_get_i64(ir_insns, base + 0) == (IROp::Label as i64)) {
+            let lid: i64 = array_get_i64(ir_insns, base + 4);
+            if (lid > max_lab) { max_lab = lid; }
+        }
+        i = i + 1;
+    }
+    let lab_map: i64 = array_new(8, max_lab + 2);
+    let mut li: i64 = 0;
+    while (li <= max_lab) {
+        array_set_i64(lab_map, li, cg_alloc_label());
+        li = li + 1;
+    }
+
+    // Staging area for Call / CallExt arguments (at the bottom of the frame)
+    let arg_stage_base: i64 = -((ns + nv + 8) * 8);
+
+    i = start;
+    while (i < end && cg_err == 0) {
+        let base: i64 = i * IR_INSN_STRIDE;
+        let op: i64   = array_get_i64(ir_insns, base + 0);
+        let dst: i64  = array_get_i64(ir_insns, base + 1);
+        let s1: i64   = array_get_i64(ir_insns, base + 2);
+        let s2: i64   = array_get_i64(ir_insns, base + 3);
+        let imm: i64  = array_get_i64(ir_insns, base + 4);
+        let aux: i64  = array_get_i64(ir_insns, base + 5);
+
+        if (op == (IROp::Nop as i64)) {
+            // eliminated
+        } else if (op == (IROp::ConstI64 as i64)) {
+            cg_mov_reg_imm64(RAX, imm);
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::Copy as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::LoadLocal as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_slot_rbp_off(imm));
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::StoreLocal as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_store_reg_mem(RBP, ir_slot_rbp_off(imm), RAX);
+        } else if (op == (IROp::LoadGlobal as i64)) {
+            cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(imm));
+            cg_load_reg_mem(RAX, R11, 0);
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::StoreGlobal as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_mov_reg_imm64(R11, cg_globals_base + cg_global_offset(imm));
+            cg_store_reg_mem(R11, 0, RAX);
+        } else if (op == (IROp::BinOp as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_load_reg_mem(RCX, RBP, ir_vreg_rbp_off(ns, s2));
+            cg_apply_int_binop(aux);
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::UnOp as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            if (aux == (UnOp::Neg as i64)) { cg_neg_reg(RAX); }
+            else if (aux == (UnOp::BitNot as i64)) { cg_not_reg(RAX); }
+            else if (aux == (UnOp::Not as i64)) {
+                cg_cmp_reg_imm32(RAX, 0);
+                cg_setcc_al(COND_E);
+                cg_movzx_rax_al();
+            }
+            cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX);
+        } else if (op == (IROp::Label as i64)) {
+            cg_bind(array_get_i64(lab_map, imm));
+        } else if (op == (IROp::Jump as i64)) {
+            cg_jmp(array_get_i64(lab_map, imm));
+        } else if (op == (IROp::BranchZero as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_cmp_reg_imm32(RAX, 0);
+            cg_jcc(COND_E, array_get_i64(lab_map, imm));
+        } else if (op == (IROp::Return as i64)) {
+            if (s1 >= 0) { cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1)); }
+            else { cg_mov_reg_imm64(RAX, 0); }
+            cg_jmp(cg_epilogue_label);
+        } else if (op == (IROp::Arg as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_store_reg_mem(RBP, arg_stage_base + imm * 8, RAX);
+        } else if (op == (IROp::Call as i64) || op == (IROp::CallExt as i64)) {
+            let argc: i64 = aux;
+            let mut out_bytes: i64 = 0;
+            if (cg_target == CG_TARGET_X64) {
+                let mut sp_slots: i64 = 4;
+                if (argc > 4) { sp_slots = argc; }
+                out_bytes = cg_round16(sp_slots * 8);
+            } else if (argc > gp_max) {
+                out_bytes = cg_round16((argc - gp_max) * 8);
+            }
+            if (out_bytes > 0) { cg_sub_reg_imm32(RSP, out_bytes); }
+            // Place stack spill args first, then register args
+            let mut ai: i64 = 0;
+            while (ai < argc) {
+                if (ai >= gp_max) {
+                    cg_load_reg_mem(RAX, RBP, arg_stage_base + ai * 8);
+                    let mut sp_off: i64 = (ai - gp_max) * 8;
+                    if (cg_target == CG_TARGET_X64) { sp_off = 32 + (ai - 4) * 8; }
+                    cg_store_reg_mem(RSP, sp_off, RAX);
+                }
+                ai = ai + 1;
+            }
+            ai = 0;
+            while (ai < argc && ai < gp_max) {
+                cg_load_reg_mem(cg_abi_gp_reg(ai), RBP, arg_stage_base + ai * 8);
+                ai = ai + 1;
+            }
+            if (op == (IROp::Call as i64)) {
+                cg_call_rel32(cg_fn_label_at(imm));
+            } else {
+                let sym_idx: i64 = cg_intern_ext_sym(imm);
+                let fix_off: i64 = array_length(cg_code);
+                let mut fkind: i64 = CG_FIXUP_ABS64;
+                if (cg_target == CG_TARGET_ARM64) { fkind = CG_FIXUP_ARM64_MOV64; }
+                cg_add_ext_fixup(fix_off, sym_idx, fkind);
+                cg_mov_reg_imm64_fixed(R11, 0);
+                cg_call_reg(R11);
+            }
+            if (out_bytes > 0) { cg_add_reg_imm32(RSP, out_bytes); }
+            if (dst >= 0) { cg_store_reg_mem(RBP, ir_vreg_rbp_off(ns, dst), RAX); }
+        } else if (op == (IROp::Yield as i64)) {
+            cg_load_reg_mem(RAX, RBP, ir_vreg_rbp_off(ns, s1));
+            cg_sub_reg_imm32(RSP, 32);
+            cg_mov_reg_reg(ARG0, RAX);
+            let sym_idx: i64 = cg_intern_ext_sym(-104);
+            let fix_off: i64 = array_length(cg_code);
+            let mut fkind: i64 = CG_FIXUP_ABS64;
+            if (cg_target == CG_TARGET_ARM64) { fkind = CG_FIXUP_ARM64_MOV64; }
+            cg_add_ext_fixup(fix_off, sym_idx, fkind);
+            cg_mov_reg_imm64_fixed(R11, 0);
+            cg_call_reg(R11);
+            cg_add_reg_imm32(RSP, 32);
+        }
+        i = i + 1;
+    }
+
+    cg_bind(cg_epilogue_label);
+    cg_emit_epilogue();
+    return 0;
+}
+
+fn ir_emit_native_for_target(globals_base: i64, target: i64) -> i64 {
+    let vr: i64 = ir_validate();
+    if (vr != 0) {
+        cg_err = 1;
+        cg_errmsg = ir_errmsg;
+        return 0;
+    }
+    cg_init();
+    if (target >= 0) { cg_set_target(target); }
+    cg_globals_base = globals_base;
+    cg_layout_globals();
+    if (cg_global_total_words > 0) {
+        cg_init_globals_label = cg_alloc_label();
+    }
+    cg_indirect_dispatch_label = cg_alloc_label();
+
+    // Allocate entry labels 1-to-1 with g_fns rows
+    let nfns: i64 = array_length(g_fns) / FN_STRIDE;
+    let mut fi: i64 = 0;
+    while (fi < nfns) {
+        let tok: i64 = array_get_i64(g_fns, fi * FN_STRIDE + 0);
+        let lab: i64 = cg_alloc_label();
+        array_push_i64(cg_fn_labels, tok);
+        array_push_i64(cg_fn_labels, lab);
+        fi = fi + 1;
+    }
+    cg_user_fn_count = nfns;
+
+    let nir: i64 = ir_fn_count();
+    fi = 0;
+    while (fi < nir) {
+        ir_emit_fn(fi);
+        if (cg_err != 0) { return 0; }
+        fi = fi + 1;
+    }
+
+    if (cg_global_total_words > 0 && ir_prog_node >= 0) {
+        cg_emit_init_globals(ir_prog_node);
+        if (cg_err != 0) { return 0; }
+    }
+
+    cg_resolve_fixups();
+    if (cg_err != 0) { return 0; }
+    return cg_code;
+}
+
+fn ir_emit_native(globals_base: i64) -> i64 {
+    return ir_emit_native_for_target(globals_base, -1);
+}

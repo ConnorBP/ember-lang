@@ -1,0 +1,9 @@
+// Boundary rejection: coroutine_start body accepts at most one i64 parameter.
+// selfhost-reject: negative
+fn bad(a: i64, b: i64) -> i64 {
+    yield a;
+    return b;
+}
+fn main() -> i64 {
+    return coroutine_start(&bad, 1);
+}

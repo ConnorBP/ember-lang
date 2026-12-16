@@ -90,17 +90,205 @@ global g_globals : i64 = 0;   // array, stride GLOBAL_STRIDE
 global g_scope   : i64 = 0;   // array, stride SCOPE_STRIDE (local vars)
 global g_marks   : i64 = 0;   // array, stride 1 (scope-push marks)
 global g_lambdas     : i64 = 0; // array, stride LAMBDA_STRIDE [node, ret_ty, first_param, cap_count]
-global g_lambda_caps : i64 = 0; // array, stride LCAP_STRIDE [lambda_id, name_tok, cap_type]
+global g_lambda_caps : i64 = 0; // array, stride LCAP_STRIDE [lambda_id, name_tok, cap_type, is_byref]
 global s_lambda_stack: i64 = 0; // array, stride 2 [lambda_id, scope_base]
 global s_lambda_depth: i64 = 0;
 global s_uses_exceptions: i64 = 0;
+global s_uses_coroutines: i64 = 0;
+global s_cur_ns         : i64 = -1; // active namespace token index (-1 = top level)
+global s_rt_edges       : i64 = 0;  // flat [caller_row, callee_row] for @realtime cycle detection
 
-global FN_STRIDE     : i64 = 4;
+global FN_STRIDE     : i64 = 6; // [name_tok, ret_type, first_param, param_count, ns_tok, flags]
 global STRUCT_STRIDE : i64 = 2;
-global GLOBAL_STRIDE : i64 = 3;
+global GLOBAL_STRIDE : i64 = 4; // [name_tok, type, is_const, ns_tok]
 global SCOPE_STRIDE  : i64 = 4; // [name_tok, type, is_const, flags(bit0=local_slice, bit1=cap_lambda)]
 global LAMBDA_STRIDE : i64 = 4;
-global LCAP_STRIDE   : i64 = 3;
+global LCAP_STRIDE   : i64 = 4; // [lambda_id, name_tok, cap_type, is_byref]
+
+// -----------------------------------------------------------------------------
+// Self-hosted cross-module registry (`link "mod" as alias;` resolution).
+// Supports up to 8 registered modules (in-memory or loaded from disk by emberc).
+// -----------------------------------------------------------------------------
+global sh_mod_count : i64 = 0;
+global sh_mod_n0 : string = ""; global sh_mod_s0 : string = "";
+global sh_mod_n1 : string = ""; global sh_mod_s1 : string = "";
+global sh_mod_n2 : string = ""; global sh_mod_s2 : string = "";
+global sh_mod_n3 : string = ""; global sh_mod_s3 : string = "";
+global sh_mod_n4 : string = ""; global sh_mod_s4 : string = "";
+global sh_mod_n5 : string = ""; global sh_mod_s5 : string = "";
+global sh_mod_n6 : string = ""; global sh_mod_s6 : string = "";
+global sh_mod_n7 : string = ""; global sh_mod_s7 : string = "";
+global sh_link_err    : i64 = 0;
+global sh_link_errmsg : string = "";
+
+fn sh_clear_modules() -> i64 {
+    sh_mod_count = 0;
+    sh_mod_n0 = ""; sh_mod_s0 = ""; sh_mod_n1 = ""; sh_mod_s1 = "";
+    sh_mod_n2 = ""; sh_mod_s2 = ""; sh_mod_n3 = ""; sh_mod_s3 = "";
+    sh_mod_n4 = ""; sh_mod_s4 = ""; sh_mod_n5 = ""; sh_mod_s5 = "";
+    sh_mod_n6 = ""; sh_mod_s6 = ""; sh_mod_n7 = ""; sh_mod_s7 = "";
+    return 0;
+}
+
+fn sh_register_module(name: string, src: string) -> i64 {
+    // Update existing entry if already registered
+    if (sh_mod_count > 0 && sh_mod_n0 == name) { sh_mod_s0 = src; return 0; }
+    if (sh_mod_count > 1 && sh_mod_n1 == name) { sh_mod_s1 = src; return 0; }
+    if (sh_mod_count > 2 && sh_mod_n2 == name) { sh_mod_s2 = src; return 0; }
+    if (sh_mod_count > 3 && sh_mod_n3 == name) { sh_mod_s3 = src; return 0; }
+    if (sh_mod_count > 4 && sh_mod_n4 == name) { sh_mod_s4 = src; return 0; }
+    if (sh_mod_count > 5 && sh_mod_n5 == name) { sh_mod_s5 = src; return 0; }
+    if (sh_mod_count > 6 && sh_mod_n6 == name) { sh_mod_s6 = src; return 0; }
+    if (sh_mod_count > 7 && sh_mod_n7 == name) { sh_mod_s7 = src; return 0; }
+    if (sh_mod_count >= 8) { return -1; }
+    let idx: i64 = sh_mod_count;
+    sh_mod_count = sh_mod_count + 1;
+    if (idx == 0) { sh_mod_n0 = name; sh_mod_s0 = src; }
+    else if (idx == 1) { sh_mod_n1 = name; sh_mod_s1 = src; }
+    else if (idx == 2) { sh_mod_n2 = name; sh_mod_s2 = src; }
+    else if (idx == 3) { sh_mod_n3 = name; sh_mod_s3 = src; }
+    else if (idx == 4) { sh_mod_n4 = name; sh_mod_s4 = src; }
+    else if (idx == 5) { sh_mod_n5 = name; sh_mod_s5 = src; }
+    else if (idx == 6) { sh_mod_n6 = name; sh_mod_s6 = src; }
+    else if (idx == 7) { sh_mod_n7 = name; sh_mod_s7 = src; }
+    return 0;
+}
+
+fn sh_find_module_idx(name: string) -> i64 {
+    if (sh_mod_count > 0 && sh_mod_n0 == name) { return 0; }
+    if (sh_mod_count > 1 && sh_mod_n1 == name) { return 1; }
+    if (sh_mod_count > 2 && sh_mod_n2 == name) { return 2; }
+    if (sh_mod_count > 3 && sh_mod_n3 == name) { return 3; }
+    if (sh_mod_count > 4 && sh_mod_n4 == name) { return 4; }
+    if (sh_mod_count > 5 && sh_mod_n5 == name) { return 5; }
+    if (sh_mod_count > 6 && sh_mod_n6 == name) { return 6; }
+    if (sh_mod_count > 7 && sh_mod_n7 == name) { return 7; }
+    return -1;
+}
+
+fn sh_module_src_at(idx: i64) -> string {
+    if (idx == 0) { return sh_mod_s0; }
+    if (idx == 1) { return sh_mod_s1; }
+    if (idx == 2) { return sh_mod_s2; }
+    if (idx == 3) { return sh_mod_s3; }
+    if (idx == 4) { return sh_mod_s4; }
+    if (idx == 5) { return sh_mod_s5; }
+    if (idx == 6) { return sh_mod_s6; }
+    if (idx == 7) { return sh_mod_s7; }
+    return "";
+}
+
+fn sh_module_stem(path: string) -> string {
+    let n: i64 = string_length(path);
+    let mut start: i64 = 0;
+    let mut end: i64 = n;
+    let mut i: i64 = 0;
+    while (i < n) {
+        let ch: string = string_substr(path, i, 1);
+        if (ch == "/" || ch == "\\") { start = i + 1; }
+        i = i + 1;
+    }
+    i = start;
+    while (i < n) {
+        if (string_substr(path, i, 1) == ".") { end = i; break; }
+        i = i + 1;
+    }
+    if (end <= start) { return string_substr(path, start, n - start); }
+    return string_substr(path, start, end - start);
+}
+
+fn sh_source_has_link_kw(source: string) -> i64 {
+    let n: i64 = string_length(source);
+    let mut i: i64 = 0;
+    while (i + 3 < n) {
+        if (string_char_at(source, i) == 108) { // 'l'
+            if (string_char_at(source, i + 1) == 105
+                && string_char_at(source, i + 2) == 110
+                && string_char_at(source, i + 3) == 107) {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sh_expand_links_once(source: string) -> string {
+    if (sh_source_has_link_kw(source) == 0) { return source; }
+    let toks: i64 = lex(source);
+    if (lex_failed() != 0) { return source; }
+    let n: i64 = tok_count(toks);
+    let mut has_link: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (tok_kind(toks, i) == (Tok::Kw_link as i64)) { has_link = 1; break; }
+        i = i + 1;
+    }
+    if (has_link == 0) { return source; }
+
+    let mut out: string = string_from_slice("");
+    let mut last_pos: i64 = 0;
+    let src_len: i64 = string_length(source);
+    i = 0;
+    while (i < n) {
+        if (tok_kind(toks, i) == (Tok::Kw_link as i64) && i + 1 < n
+            && tok_kind(toks, i + 1) == (Tok::StringLit as i64)) {
+            let link_start: i64 = tok_start(toks, i);
+            if (link_start > last_pos) {
+                out = out + string_substr(source, last_pos, link_start - last_pos);
+            }
+            let raw: string = tok_text(toks, i + 1);
+            let rlen: i64 = string_length(raw);
+            let mut target: string = string_from_slice("");
+            if (rlen >= 2) { target = string_substr(raw, 1, rlen - 2); }
+            let mut alias: string = sh_module_stem(target);
+            let mut next_i: i64 = i + 2;
+            if (next_i + 1 < n && tok_kind(toks, next_i) == (Tok::Kw_as as i64)
+                && tok_kind(toks, next_i + 1) == (Tok::Ident as i64)) {
+                alias = tok_text(toks, next_i + 1);
+                next_i = next_i + 2;
+            }
+            if (next_i < n && tok_kind(toks, next_i) == (Tok::Semicolon as i64)) {
+                let semi_end: i64 = tok_start(toks, next_i) + tok_len(toks, next_i);
+                let mut midx: i64 = sh_find_module_idx(target);
+                if (midx < 0) { midx = sh_find_module_idx(sh_module_stem(target)); }
+                if (midx < 0) {
+                    sh_link_err = 1;
+                    sh_link_errmsg = string_from_slice("cannot resolve linked module '") + target + string_from_slice("'");
+                    return string_from_slice("");
+                }
+                let msrc: string = sh_module_src_at(midx);
+                out = out + string_from_slice("namespace ") + alias + string_from_slice(" {\n")
+                    + msrc + string_from_slice("\n}\n");
+                last_pos = semi_end;
+                i = next_i + 1;
+                continue;
+            }
+        }
+        i = i + 1;
+    }
+    if (last_pos < src_len) {
+        out = out + string_substr(source, last_pos, src_len - last_pos);
+    }
+    return out;
+}
+
+fn sh_expand_links(source: string) -> string {
+    sh_link_err = 0;
+    sh_link_errmsg = string_from_slice("");
+    let mut cur: string = source;
+    let mut depth: i64 = 0;
+    while (depth < 6) {
+        let next: string = sh_expand_links_once(cur);
+        if (sh_link_err != 0) { return string_from_slice(""); }
+        if (next == cur) { return cur; }
+        cur = next;
+        depth = depth + 1;
+    }
+    sh_link_err = 1;
+    sh_link_errmsg = string_from_slice("cyclic or too-deep link declaration");
+    return string_from_slice("");
+}
 
 // the token array handle (copied from the parser's g_toks at sema() entry, so
 // name lookups can call tok_text without re-threading it through every call).
@@ -145,6 +333,9 @@ fn s_init() -> i64 {
     s_lambda_stack = array_new(8, 0);
     s_lambda_depth = 0;
     s_uses_exceptions = 0;
+    s_uses_coroutines = 0;
+    s_cur_ns = -1;
+    s_rt_edges = array_new(8, 0);
     s_err = 0;
     s_errcode = 0;
     s_errline = 0;
@@ -207,27 +398,8 @@ fn unsupported(code: i64, feature: string, node: i64) -> i64 {
     return TY_VOID;
 }
 
-// Stage 2 currently consumes annotations without attaching them to AST nodes.
-// Reject their preserved lexer tokens here so semantic contracts are never
-// silently erased before the self-hosted compiler supports annotation metadata.
-fn reject_annotations() -> i64 {
-    let n: i64 = tok_count(s_toks);
-    let mut i: i64 = 0;
-    while (i < n) {
-        if (tok_kind(s_toks, i) == (Tok::At as i64)) {
-            if (s_err == 0) {
-                s_err = 1;
-                s_errcode = -318;
-                s_errline = tok_line(s_toks, i);
-                s_errcol = tok_col(s_toks, i);
-                s_errmsg = string_from_slice("unsupported by self-hosted subset: annotation");
-            }
-            return -318;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
+// Annotations are preserved by Stage 2 (g_anns + FD_REALTIME/FD_HAS_ANN flags)
+// and validated semantically after body type-checking (including @realtime).
 
 // a node's position (line/col) from its `tok` token, for error messages. Falls
 // back to (0,0) for synthetic nodes (tok < 0).
@@ -573,20 +745,44 @@ fn struct_field_type(struct_row: i64, field_name: string) -> i64 {
 }
 
 // -----------------------------------------------------------------------------
-// function table. find_fn(name) returns the fn's entry row, or -1.
-//   row layout (FN_STRIDE = 4): [ name_tok, ret_type, first_param, param_count ]
-// first_param is the first Param node (linked via nk_next); param_count is the
-// total.
+// function table. find_fn_ns(ns_name, name) / find_fn(name) return row or -1.
+//   row layout (FN_STRIDE = 6): [ name_tok, ret_type, first_param, param_count, ns_tok, flags ]
 // -----------------------------------------------------------------------------
-fn find_fn(name: string) -> i64 {
+fn find_fn_ns(ns_name: string, name: string) -> i64 {
     let n: i64 = array_length(g_fns) / FN_STRIDE;
     let mut i: i64 = 0;
     while (i < n) {
         let tok: i64 = array_get_i64(g_fns, i * FN_STRIDE + 0);
-        if (tok_name(tok) == name) { return i; }
+        let nstok: i64 = array_get_i64(g_fns, i * FN_STRIDE + 4);
+        let mut cur_ns: string = string_from_slice("");
+        if (nstok >= 0) { cur_ns = tok_name(nstok); }
+        if (cur_ns == ns_name && tok_name(tok) == name) { return i; }
         i = i + 1;
     }
     return -1;
+}
+
+fn find_fn(name: string) -> i64 {
+    if (s_cur_ns >= 0) {
+        let r: i64 = find_fn_ns(tok_name(s_cur_ns), name);
+        if (r >= 0) { return r; }
+    }
+    return find_fn_ns(string_from_slice(""), name);
+}
+
+fn fn_ns_tok(fn_row: i64) -> i64 {
+    return array_get_i64(g_fns, fn_row * FN_STRIDE + 4);
+}
+
+fn fn_flags(fn_row: i64) -> i64 {
+    return array_get_i64(g_fns, fn_row * FN_STRIDE + 5);
+}
+
+fn fn_qual_name(fn_row: i64) -> string {
+    let nstok: i64 = fn_ns_tok(fn_row);
+    let nm: string = tok_name(array_get_i64(g_fns, fn_row * FN_STRIDE + 0));
+    if (nstok >= 0) { return tok_name(nstok) + string_from_slice("::") + nm; }
+    return nm;
 }
 
 // fn_param_type(fn_row, i) -> the i-th param's resolved type (0-based).
@@ -613,13 +809,14 @@ fn fn_param_count(fn_row: i64) -> i64 {
     return array_get_i64(g_fns, fn_row * FN_STRIDE + 3);
 }
 
-// register a fn decl: resolve + record its signature. The body is checked
-// separately in check_func_body (after ALL signatures are registered, so a
-// forward call from fn A to fn B — A checked first — sees B's sig).
+// register a fn decl: resolve + record its signature.
 fn register_fn(fd: i64) -> i64 {
     let nm_tok: i64 = nk_tok(fd);
     let nm: string = tok_name(nm_tok);
-    if (find_fn(nm) >= 0) {
+    let nstok: i64 = nk_e(fd);
+    let mut ns_nm: string = string_from_slice("");
+    if (nstok >= 0) { ns_nm = tok_name(nstok); }
+    if (find_fn_ns(ns_nm, nm) >= 0) {
         return serr(string_from_slice("duplicate function declaration '") + nm + string_from_slice("'"),
                     node_line(fd), node_col(fd));
     }
@@ -635,22 +832,35 @@ fn register_fn(fd: i64) -> i64 {
     array_push_i64(g_fns, nk_b(fd));     // raw ret type node (resolved on read)
     array_push_i64(g_fns, nk_a(fd));     // first param
     array_push_i64(g_fns, count);
+    array_push_i64(g_fns, nstok);        // namespace tok (-1 if top-level)
+    array_push_i64(g_fns, nk_d(fd));     // FD_* flags (priv, constexpr, realtime, ...)
     return 0;
 }
 
 // -----------------------------------------------------------------------------
-// global table. find_global(name) -> row, or -1.
-//   row layout (GLOBAL_STRIDE = 3): [ name_tok, type, is_const ]
+// global table. find_global_ns(ns_name, name) / find_global(name) -> row or -1.
+//   row layout (GLOBAL_STRIDE = 4): [ name_tok, type, is_const, ns_tok ]
 // -----------------------------------------------------------------------------
-fn find_global(name: string) -> i64 {
+fn find_global_ns(ns_name: string, name: string) -> i64 {
     let n: i64 = array_length(g_globals) / GLOBAL_STRIDE;
     let mut i: i64 = 0;
     while (i < n) {
         let tok: i64 = array_get_i64(g_globals, i * GLOBAL_STRIDE + 0);
-        if (tok_name(tok) == name) { return i; }
+        let nstok: i64 = array_get_i64(g_globals, i * GLOBAL_STRIDE + 3);
+        let mut cur_ns: string = string_from_slice("");
+        if (nstok >= 0) { cur_ns = tok_name(nstok); }
+        if (cur_ns == ns_name && tok_name(tok) == name) { return i; }
         i = i + 1;
     }
     return -1;
+}
+
+fn find_global(name: string) -> i64 {
+    if (s_cur_ns >= 0) {
+        let r: i64 = find_global_ns(tok_name(s_cur_ns), name);
+        if (r >= 0) { return r; }
+    }
+    return find_global_ns(string_from_slice(""), name);
 }
 
 fn global_type(row: i64) -> i64 {
@@ -661,10 +871,17 @@ fn global_is_const(row: i64) -> i64 {
     return array_get_i64(g_globals, row * GLOBAL_STRIDE + 2);
 }
 
+fn global_ns_tok(row: i64) -> i64 {
+    return array_get_i64(g_globals, row * GLOBAL_STRIDE + 3);
+}
+
 fn register_global(gd: i64) -> i64 {
     let nm_tok: i64 = nk_tok(gd);
     let nm: string = tok_name(nm_tok);
-    if (find_global(nm) >= 0) {
+    let nstok: i64 = nk_e(gd);
+    let mut ns_nm: string = string_from_slice("");
+    if (nstok >= 0) { ns_nm = tok_name(nstok); }
+    if (find_global_ns(ns_nm, nm) >= 0) {
         return serr(string_from_slice("duplicate global declaration '") + nm + string_from_slice("'"),
                     node_line(gd), node_col(gd));
     }
@@ -673,6 +890,7 @@ fn register_global(gd: i64) -> i64 {
     array_push_i64(g_globals, nm_tok);
     array_push_i64(g_globals, nk_a(gd));   // type node (resolved on read)
     array_push_i64(g_globals, nk_d(gd));   // is_const (1 for const, 0 for global)
+    array_push_i64(g_globals, nstok);      // namespace tok (-1 if top-level)
     return 0;
 }
 
@@ -704,12 +922,14 @@ fn find_ext_native(name: string) -> i64 {
     if (name == string_from_slice("array_pop_i64"))  { return 21; }
     if (name == string_from_slice("array_pop_u8"))   { return 22; }
     if (name == string_from_slice("array_clear"))    { return 23; }
+    if (name == string_from_slice("coroutine_next")) { return 25; }
+    if (name == string_from_slice("coroutine_done")) { return 26; }
     return -1;
 }
 
 fn ext_native_param_count(id: i64) -> i64 {
     if (id == 1 || id == 5 || id == 6 || id == 7 || id == 9 || id == 10 || id == 11) { return 1; }
-    if (id == 13 || id == 21 || id == 22 || id == 23) { return 1; }
+    if (id == 13 || id == 21 || id == 22 || id == 23 || id == 25 || id == 26) { return 1; }
     if (id == 2 || id == 3 || id == 8 || id == 12 || id == 14 || id == 15 || id == 16 || id == 18 || id == 19) { return 2; }
     if (id == 4 || id == 17 || id == 20) { return 3; }
     return 0;
@@ -723,6 +943,7 @@ fn ext_native_param_type(id: i64, idx: i64) -> i64 {
 
 fn ext_native_ret_type(id: i64) -> i64 {
     if (id >= 5 && id <= 11) { return TY_F64; }
+    if (id == 26) { return TY_BOOL; }
     if (id == 14 || id == 15 || id == 17 || id == 18 || id == 20 || id == 23) { return TY_VOID; }
     return TY_I64;
 }
@@ -823,13 +1044,16 @@ fn lambda_cap_count(lid: i64) -> i64 {
     return array_get_i64(g_lambdas, lid * LAMBDA_STRIDE + 3);
 }
 
-fn record_lambda_capture(lid: i64, name_tok: i64, cap_ty: i64) -> i64 {
+fn record_lambda_capture(lid: i64, name_tok: i64, cap_ty: i64, is_byref: i64) -> i64 {
     let nm: string = tok_name(name_tok);
     let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
     let mut i: i64 = 0;
     while (i < n) {
         if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
             if (tok_name(array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1)) == nm) {
+                if (is_byref == 1) {
+                    array_set_i64(g_lambda_caps, i * LCAP_STRIDE + 3, 1);
+                }
                 return 0;
             }
         }
@@ -838,8 +1062,23 @@ fn record_lambda_capture(lid: i64, name_tok: i64, cap_ty: i64) -> i64 {
     array_push_i64(g_lambda_caps, lid);
     array_push_i64(g_lambda_caps, name_tok);
     array_push_i64(g_lambda_caps, cap_ty);
+    array_push_i64(g_lambda_caps, is_byref);
     let cnt: i64 = array_get_i64(g_lambdas, lid * LAMBDA_STRIDE + 3);
     array_set_i64(g_lambdas, lid * LAMBDA_STRIDE + 3, cnt + 1);
+    return 0;
+}
+
+fn lambda_capture_is_byref(lid: i64, name: string) -> i64 {
+    let n: i64 = array_length(g_lambda_caps) / LCAP_STRIDE;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 0) == lid) {
+            if (tok_name(array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 1)) == name) {
+                return array_get_i64(g_lambda_caps, i * LCAP_STRIDE + 3);
+            }
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -896,7 +1135,7 @@ fn lookup_local(name: string) -> i64 {
                     let lid: i64 = array_get_i64(s_lambda_stack, lv * 2 + 0);
                     let base: i64 = array_get_i64(s_lambda_stack, lv * 2 + 1);
                     if (i < base) {
-                        record_lambda_capture(lid, etok, ety);
+                        record_lambda_capture(lid, etok, ety, 0);
                     }
                     lv = lv - 1;
                 }
@@ -1031,14 +1270,22 @@ fn check_expr(e: i64) -> i64 {
     if (k == (NK::EnumAccess as i64)) {
         let ename: string = tok_name(nk_a(e));
         let row: i64 = find_enum(ename);
-        if (row < 0) { return serr(string_from_slice("unknown enum '") + ename + string_from_slice("'"), node_line(e), node_col(e)); }
-        if (enum_variant_exists(row, nk_name(e)) == 0) {
-            return serr(string_from_slice("unknown enum variant '") + nk_name(e) + string_from_slice("'"), node_line(e), node_col(e));
+        if (row >= 0) {
+            if (enum_variant_exists(row, nk_name(e)) == 0) {
+                return serr(string_from_slice("unknown enum variant '") + nk_name(e) + string_from_slice("'"), node_line(e), node_col(e));
+            }
+            let et: i64 = alloc_node(NK::Type as i64);
+            set_tok(et, array_get_i64(g_enums, row * 2));
+            set_d(et, Prim::Void as i64);
+            return et;
         }
-        let et: i64 = alloc_node(NK::Type as i64);
-        set_tok(et, array_get_i64(g_enums, row * 2));
-        set_d(et, Prim::Void as i64);
-        return et;
+        // Namespace / linked-module qualified global or const: `mod::VAR`
+        let grow: i64 = find_global_ns(ename, nk_name(e));
+        if (grow >= 0) {
+            return global_type(grow);
+        }
+        return serr(string_from_slice("unknown enum or module member '") + ename + string_from_slice("::") + nk_name(e) + string_from_slice("'"),
+                    node_line(e), node_col(e));
     }
     return unsupported(-313, string_from_slice("expression kind"), e);
 }
@@ -1231,9 +1478,51 @@ fn check_callexpr(e: i64) -> i64 {
         }
         return check_indirect_call_args(e, ft);
     }
-    // Cross-module call `mod::fn(args)` has both tok >= 0 and e >= 0
+    // Cross-module / namespace call `mod::fn(args)` has both tok >= 0 and e >= 0
     if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
-        return unsupported(-313, string_from_slice("cross-module call"), e);
+        let mname: string = tok_name(nk_e(e));
+        let fname: string = nk_name(e);
+        let qrow: i64 = find_fn_ns(mname, fname);
+        if (qrow < 0) {
+            return serr(string_from_slice("unknown module function '") + mname + string_from_slice("::") + fname + string_from_slice("'"),
+                        node_line(e), node_col(e));
+        }
+        if ((fn_flags(qrow) & FD_PRIV) != 0) {
+            let mut same_ns: i64 = 0;
+            if (s_cur_ns >= 0 && tok_name(s_cur_ns) == mname) { same_ns = 1; }
+            if (same_ns == 0) {
+                return serr(string_from_slice("cannot call private function '") + mname + string_from_slice("::") + fname + string_from_slice("'"),
+                            node_line(e), node_col(e));
+            }
+        }
+        let mut nargs: i64 = 0;
+        let mut a: i64 = nk_a(e);
+        while (a >= 0) { nargs = nargs + 1; a = nk_next(a); }
+        let nparams: i64 = fn_param_count(qrow);
+        if (nargs != nparams) {
+            return serr(string_from_slice("function '") + mname + string_from_slice("::") + fname + string_from_slice("' expects ")
+                        + int_to_str(nparams) + string_from_slice(" args, got ") + int_to_str(nargs),
+                        node_line(e), node_col(e));
+        }
+        let mut ai: i64 = nk_a(e);
+        let mut i: i64 = 0;
+        while (ai >= 0) {
+            let got: i64 = check_expr(ai);
+            if (s_err != 0) { return TY_VOID; }
+            let want: i64 = fn_param_type(qrow, i);
+            let mut compat: i64 = types_compatible(want, got);
+            if (compat == 0 && ty_is_slice(want) == 1 && nk_kind(ai) == (NK::ArrayLit as i64) && ty_is_array(got) == 1) {
+                if (type_eq(resolve_type(ty_elem(want)), resolve_type(ty_elem(got))) == 1) { compat = 1; }
+            }
+            if (compat == 0) {
+                return serr(string_from_slice("arg ") + int_to_str(i + 1) + string_from_slice(" of '") + mname + string_from_slice("::") + fname
+                            + string_from_slice("': expected ") + ty_name(want) + string_from_slice(", got ") + ty_name(got),
+                            node_line(ai), node_col(ai));
+            }
+            ai = nk_next(ai);
+            i = i + 1;
+        }
+        return fn_ret_type(qrow);
     }
     let nm: string = nk_name(e);
     // Intrinsics implemented directly by the self-hosted emitter.
@@ -1241,6 +1530,45 @@ fn check_callexpr(e: i64) -> i64 {
         let a: i64 = nk_a(e);
         if (a < 0 || nk_next(a) >= 0 || ty_is_string(check_expr(a)) == 0) {
             return serr(string_from_slice("string_length expects one string"), node_line(e), node_col(e));
+        }
+        return TY_I64;
+    }
+    if (nm == string_from_slice("coroutine_start")) {
+        s_uses_coroutines = 1;
+        let a0: i64 = nk_a(e);
+        if (a0 < 0 || nk_next(a0) < 0 || nk_next(nk_next(a0)) >= 0) {
+            return serr(string_from_slice("coroutine_start expects 2 arguments (fn_handle, i64)"), node_line(e), node_col(e));
+        }
+        let a1: i64 = nk_next(a0);
+        let ft: i64 = check_expr(a0);
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_fn(ft) == 0) {
+            return serr(string_from_slice("coroutine_start arg 1 must be a function handle"), node_line(a0), node_col(a0));
+        }
+        if (expr_is_capturing_lambda(a0) == 1) {
+            return serr(string_from_slice("coroutine_start does not accept a capturing lambda"), node_line(a0), node_col(a0));
+        }
+        let mut pc: i64 = 0;
+        let mut pt: i64 = nk_a(ft);
+        while (pt >= 0) {
+            let rpt: i64 = resolve_type(pt);
+            if (ty_is_int(rpt) == 0) {
+                return serr(string_from_slice("coroutine_start body parameter must be i64"), node_line(a0), node_col(a0));
+            }
+            pc = pc + 1;
+            pt = nk_next(pt);
+        }
+        if (pc > 1) {
+            return serr(string_from_slice("coroutine_start body accepts at most 1 parameter"), node_line(a0), node_col(a0));
+        }
+        let rret: i64 = resolve_type(nk_b(ft));
+        if (ty_is_int(rret) == 0) {
+            return serr(string_from_slice("coroutine_start body must return i64"), node_line(a0), node_col(a0));
+        }
+        let at1: i64 = check_expr(a1);
+        if (s_err != 0) { return TY_VOID; }
+        if (ty_is_int(at1) == 0) {
+            return serr(string_from_slice("coroutine_start arg 2 must be i64"), node_line(a1), node_col(a1));
         }
         return TY_I64;
     }
@@ -1411,14 +1739,29 @@ fn clone_type_node(t: i64) -> i64 {
 }
 
 fn check_fnhandleexpr(e: i64) -> i64 {
-    if (nk_e(e) >= 0) {
-        return unsupported(-313, string_from_slice("cross-module function handle"), e);
-    }
+    let mut row: i64 = -1;
     let nm: string = nk_name(e);
-    let row: i64 = find_fn(nm);
-    if (row < 0) {
-        return serr(string_from_slice("unknown function '") + nm + string_from_slice("' in '&'"),
-                    node_line(e), node_col(e));
+    if (nk_e(e) >= 0) {
+        let mname: string = tok_name(nk_e(e));
+        row = find_fn_ns(mname, nm);
+        if (row < 0) {
+            return serr(string_from_slice("unknown module function '") + mname + string_from_slice("::") + nm + string_from_slice("' in '&'"),
+                        node_line(e), node_col(e));
+        }
+        if ((fn_flags(row) & FD_PRIV) != 0) {
+            let mut same_ns: i64 = 0;
+            if (s_cur_ns >= 0 && tok_name(s_cur_ns) == mname) { same_ns = 1; }
+            if (same_ns == 0) {
+                return serr(string_from_slice("cannot take handle of private function '") + mname + string_from_slice("::") + nm + string_from_slice("'"),
+                            node_line(e), node_col(e));
+            }
+        }
+    } else {
+        row = find_fn(nm);
+        if (row < 0) {
+            return serr(string_from_slice("unknown function '") + nm + string_from_slice("' in '&'"),
+                        node_line(e), node_col(e));
+        }
     }
     let ft: i64 = alloc_node(NK::Type as i64);
     set_d(ft, Prim::I64 as i64);
@@ -1504,12 +1847,9 @@ fn check_viewexpr(e: i64) -> i64 {
 }
 
 // check a lambda expression: fn [captures](params) -> ret { body }
-// Supports non-capturing and by-value capturing lambdas (including nested
-// lambdas); rejects by-ref capture [&x] with -307.
+// Supports non-capturing, by-value capturing, and by-ref capturing ([&x])
+// lambdas (including nested captures).
 fn check_lambdaexpr(e: i64) -> i64 {
-    if (nk_d(e) != 0) {
-        return unsupported(-307, string_from_slice("by-ref lambda capture"), e);
-    }
     let ret_ty: i64 = resolve_type(nk_b(e));
     if (s_err != 0) { return TY_VOID; }
 
@@ -1525,14 +1865,32 @@ fn check_lambdaexpr(e: i64) -> i64 {
     let mut cap_n: i64 = nk_e(e);
     while (cap_n >= 0) {
         let cname: string = nk_name(cap_n);
+        let is_ref: i64 = nk_d(cap_n);
         let cty: i64 = lookup_var(cname);
         if (cty < 0) {
             return serr(string_from_slice("unknown capture variable '") + cname + string_from_slice("'"),
                         node_line(cap_n), node_col(cap_n));
         }
+        if (is_ref == 1 && is_var_const(cname) == 1) {
+            return serr(string_from_slice("cannot capture const variable '") + cname + string_from_slice("' by reference"),
+                        node_line(cap_n), node_col(cap_n));
+        }
         let lidx: i64 = lookup_local_raw_idx(cname);
         if (lidx >= 0) {
-            record_lambda_capture(lid, array_get_i64(g_scope, lidx), cty);
+            let ltok: i64 = array_get_i64(g_scope, lidx);
+            // If inside outer lambdas and capturing by ref, propagate by-ref capture upward
+            if (is_ref == 1 && s_lambda_depth > 0) {
+                let mut lv: i64 = s_lambda_depth - 1;
+                while (lv >= 0) {
+                    let olid: i64 = array_get_i64(s_lambda_stack, lv * 2 + 0);
+                    let obase: i64 = array_get_i64(s_lambda_stack, lv * 2 + 1);
+                    if (lidx < obase) {
+                        record_lambda_capture(olid, ltok, cty, 1);
+                    }
+                    lv = lv - 1;
+                }
+            }
+            record_lambda_capture(lid, ltok, cty, is_ref);
         }
         cap_n = nk_next(cap_n);
     }
@@ -1666,21 +2024,44 @@ fn check_assignexpr(e: i64) -> i64 {
     if (tk == (NK::Ident as i64)) { is_lval = 1; }
     if (tk == (NK::FieldExpr as i64)) { is_lval = 1; }
     if (tk == (NK::IndexExpr as i64)) { is_lval = 1; }
+    if (tk == (NK::EnumAccess as i64)) {
+        let grow_chk: i64 = find_global_ns(tok_name(nk_a(target)), nk_name(target));
+        if (grow_chk >= 0) { is_lval = 1; }
+    }
     if (is_lval == 0) {
         return serr(string_from_slice("assignment target is not an lvalue"),
                     node_line(e), node_col(e));
     }
 
     // Reject assignment to a `const` variable (local or global), including via
-    // field or index lvalues rooted at a const binding.
+    // field or index lvalues rooted at a const binding, and reject mutating a
+    // by-value lambda capture (by-ref captures [&x] are mutable).
     let mut root: i64 = target;
     while (root >= 0 && (nk_kind(root) == (NK::FieldExpr as i64) || nk_kind(root) == (NK::IndexExpr as i64))) {
         root = nk_a(root);
     }
-    if (root >= 0 && nk_kind(root) == (NK::Ident as i64)) {
-        if (is_var_const(nk_name(root)) == 1) {
-            return serr(string_from_slice("cannot assign to const '") + nk_name(root) + string_from_slice("'"),
+    if (root >= 0 && nk_kind(root) == (NK::EnumAccess as i64)) {
+        let grow_c: i64 = find_global_ns(tok_name(nk_a(root)), nk_name(root));
+        if (grow_c >= 0 && global_is_const(grow_c) == 1) {
+            return serr(string_from_slice("cannot assign to const '") + tok_name(nk_a(root))
+                        + string_from_slice("::") + nk_name(root) + string_from_slice("'"),
                         node_line(e), node_col(e));
+        }
+    }
+    if (root >= 0 && nk_kind(root) == (NK::Ident as i64)) {
+        let rname: string = nk_name(root);
+        if (is_var_const(rname) == 1) {
+            return serr(string_from_slice("cannot assign to const '") + rname + string_from_slice("'"),
+                        node_line(e), node_col(e));
+        }
+        if (s_lambda_depth > 0) {
+            let lidx_w: i64 = lookup_local_raw_idx(rname);
+            let cur_lid: i64 = array_get_i64(s_lambda_stack, (s_lambda_depth - 1) * 2 + 0);
+            let cur_base: i64 = array_get_i64(s_lambda_stack, (s_lambda_depth - 1) * 2 + 1);
+            if (lidx_w >= 0 && lidx_w < cur_base && lambda_capture_is_byref(cur_lid, rname) == 0) {
+                return serr(string_from_slice("cannot assign to by-value lambda capture '") + rname + string_from_slice("' (use [&") + rname + string_from_slice("])"),
+                            node_line(e), node_col(e));
+            }
         }
     }
 
@@ -1935,7 +2316,19 @@ fn check_stmt(s: i64) -> i64 {
         }
         return 0;
     }
-    if (k == (NK::YieldStmt as i64)) { unsupported(-308, string_from_slice("coroutine/yield"), s); return 0; }
+    if (k == (NK::YieldStmt as i64)) {
+        s_uses_coroutines = 1;
+        let yv: i64 = nk_a(s);
+        if (yv >= 0) {
+            let yt: i64 = check_expr(yv);
+            if (s_err != 0) { return 0; }
+            if (ty_is_int(yt) == 0 && ty_is_enum(yt) == 0) {
+                serr(string_from_slice("yield value must be an integer (got ") + ty_name(yt) + string_from_slice(")"),
+                     node_line(yv), node_col(yv));
+            }
+        }
+        return 0;
+    }
     if (k == (NK::DeferStmt as i64)) {
         if (nk_a(s) >= 0) { check_expr(nk_a(s)); }
         return 0;
@@ -2078,17 +2471,19 @@ fn check_for(s: i64) -> i64 {
 // "all paths return" check is deferred (v1 keeps it simple; the canonical test
 // has an explicit return).
 fn check_func_body(fd: i64) -> i64 {
-    let nm: string = nk_name(fd);
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(fd);
     push_scope();
     // declare params
     let mut p: i64 = nk_a(fd);
     while (p >= 0) {
         let pt: i64 = resolve_type(nk_a(p));
-        if (s_err != 0) { pop_scope(); return 0; }
+        if (s_err != 0) { pop_scope(); s_cur_ns = saved_ns; return 0; }
         if (ty_is_void(pt) == 1) {
             serr(string_from_slice("parameter '") + tok_name(nk_tok(p)) + string_from_slice("' cannot have void type"),
                  node_line(p), node_col(p));
             pop_scope();
+            s_cur_ns = saved_ns;
             return 0;
         }
         declare(nk_tok(p), pt);
@@ -2096,18 +2491,343 @@ fn check_func_body(fd: i64) -> i64 {
     }
     let saved_ret: i64 = s_cur_ret;
     s_cur_ret = resolve_type(nk_b(fd));
-    if (s_err != 0) { s_cur_ret = saved_ret; pop_scope(); return 0; }
+    if (s_err != 0) { s_cur_ret = saved_ret; pop_scope(); s_cur_ns = saved_ns; return 0; }
     check_block(nk_c(fd));
     s_cur_ret = saved_ret;
     pop_scope();
+    s_cur_ns = saved_ns;
     return 0;
 }
 
 // -----------------------------------------------------------------------------
-// the top-level sema pass. Walks the program's top-level decls in TWO passes:
-//   pass 1 — register every signature (structs, fns, globals) so a forward
-//             reference from any fn body sees every other decl's signature.
-//   pass 2 — check each fn body + each global's initializer type.
+// @realtime contract validator (runs after ordinary type-checking):
+//   - forbids string ops/literals, array_*/coroutine_* natives, try/catch/throw,
+//     yield, capturing lambdas, indirect calls, calls to non-@realtime fns,
+//     and any call-graph cycle among @realtime functions.
+// -----------------------------------------------------------------------------
+fn rt_check_expr(e: i64, caller_row: i64) -> i64 {
+    if (e < 0 || s_err != 0) { return 0; }
+    let k: i64 = nk_kind(e);
+    if (k == (NK::StringLit as i64)) {
+        serr(string_from_slice("@realtime violation: string allocation is forbidden in @realtime function"),
+             node_line(e), node_col(e));
+        return 0;
+    }
+    if (k == (NK::LambdaExpr as i64)) {
+        let lid: i64 = nk_f(e);
+        if (lid >= 0 && lambda_cap_count(lid) > 0) {
+            serr(string_from_slice("@realtime violation: capturing lambda is forbidden in @realtime function"),
+                 node_line(e), node_col(e));
+            return 0;
+        }
+        return 0;
+    }
+    if (k == (NK::BinExpr as i64) || k == (NK::AssignExpr as i64) || k == (NK::IndexExpr as i64)) {
+        rt_check_expr(nk_a(e), caller_row);
+        rt_check_expr(nk_b(e), caller_row);
+        return 0;
+    }
+    if (k == (NK::UnaryExpr as i64) || k == (NK::CastExpr as i64) || k == (NK::FieldExpr as i64) || k == (NK::ViewExpr as i64)) {
+        rt_check_expr(nk_a(e), caller_row);
+        return 0;
+    }
+    if (k == (NK::TernaryExpr as i64)) {
+        rt_check_expr(nk_a(e), caller_row);
+        rt_check_expr(nk_b(e), caller_row);
+        rt_check_expr(nk_c(e), caller_row);
+        return 0;
+    }
+    if (k == (NK::ArrayLit as i64)) {
+        let mut el: i64 = nk_a(e);
+        while (el >= 0) { rt_check_expr(el, caller_row); el = nk_next(el); }
+        return 0;
+    }
+    if (k == (NK::StructLit as i64)) {
+        let mut fi: i64 = nk_a(e);
+        while (fi >= 0) { rt_check_expr(nk_a(fi), caller_row); fi = nk_next(fi); }
+        return 0;
+    }
+    if (k == (NK::CallExpr as i64)) {
+        // Check all argument expressions first
+        let mut arg: i64 = nk_a(e);
+        while (arg >= 0) { rt_check_expr(arg, caller_row); arg = nk_next(arg); }
+        if (s_err != 0) { return 0; }
+
+        if (nk_tok(e) < 0 && nk_e(e) >= 0) {
+            serr(string_from_slice("@realtime violation: indirect call is forbidden in @realtime function"),
+                 node_line(e), node_col(e));
+            return 0;
+        }
+        if (nk_tok(e) >= 0 && nk_e(e) >= 0) {
+            let qrow: i64 = find_fn_ns(tok_name(nk_e(e)), nk_name(e));
+            if (qrow >= 0) {
+                if ((fn_flags(qrow) & FD_REALTIME) == 0) {
+                    serr(string_from_slice("@realtime violation: call to non-@realtime function '") + fn_qual_name(qrow) + string_from_slice("'"),
+                         node_line(e), node_col(e));
+                    return 0;
+                }
+                array_push_i64(s_rt_edges, caller_row);
+                array_push_i64(s_rt_edges, qrow);
+            }
+            return 0;
+        }
+        let nm: string = nk_name(e);
+        if (nm == string_from_slice("string_length")) {
+            serr(string_from_slice("@realtime violation: string operation is forbidden in @realtime function"),
+                 node_line(e), node_col(e));
+            return 0;
+        }
+        if (nm == string_from_slice("coroutine_start")) {
+            serr(string_from_slice("@realtime violation: coroutine operation is forbidden in @realtime function"),
+                 node_line(e), node_col(e));
+            return 0;
+        }
+        if (nm == string_from_slice("len")) { return 0; }
+        let row: i64 = find_fn(nm);
+        if (row >= 0) {
+            if ((fn_flags(row) & FD_REALTIME) == 0) {
+                serr(string_from_slice("@realtime violation: call to non-@realtime function '") + nm + string_from_slice("'"),
+                     node_line(e), node_col(e));
+                return 0;
+            }
+            array_push_i64(s_rt_edges, caller_row);
+            array_push_i64(s_rt_edges, row);
+            return 0;
+        }
+        let eid: i64 = find_ext_native(nm);
+        if (eid >= 0) {
+            if (eid < 1 || eid > 11) {
+                serr(string_from_slice("@realtime violation: non-realtime native '") + nm + string_from_slice("'"),
+                     node_line(e), node_col(e));
+            }
+            return 0;
+        }
+        // Otherwise it's an indirect call through a fn-handle local/global
+        serr(string_from_slice("@realtime violation: indirect call '") + nm + string_from_slice("' is forbidden in @realtime function"),
+             node_line(e), node_col(e));
+        return 0;
+    }
+    return 0;
+}
+
+fn rt_check_block(b: i64, caller_row: i64) -> i64 {
+    if (b < 0 || s_err != 0) { return 0; }
+    let mut s: i64 = nk_a(b);
+    while (s >= 0 && s_err == 0) {
+        rt_check_stmt(s, caller_row);
+        s = nk_next(s);
+    }
+    return 0;
+}
+
+fn rt_check_stmt(s: i64, caller_row: i64) -> i64 {
+    if (s < 0 || s_err != 0) { return 0; }
+    let k: i64 = nk_kind(s);
+    if (k == (NK::TryCatchStmt as i64) || k == (NK::ThrowStmt as i64)) {
+        serr(string_from_slice("@realtime violation: try/catch/throw is forbidden in @realtime function"),
+             node_line(s), node_col(s));
+        return 0;
+    }
+    if (k == (NK::YieldStmt as i64)) {
+        serr(string_from_slice("@realtime violation: yield is forbidden in @realtime function"),
+             node_line(s), node_col(s));
+        return 0;
+    }
+    if (k == (NK::BlockStmt as i64)) { return rt_check_block(s, caller_row); }
+    if (k == (NK::LetStmt as i64)) {
+        if (nk_a(s) >= 0) {
+            let dt: i64 = resolve_type(nk_a(s));
+            if (ty_is_string(dt) == 1) {
+                serr(string_from_slice("@realtime violation: string local is forbidden in @realtime function"),
+                     node_line(s), node_col(s));
+                return 0;
+            }
+        }
+        if (nk_b(s) >= 0) { rt_check_expr(nk_b(s), caller_row); }
+        return 0;
+    }
+    if (k == (NK::ExprStmt as i64) || k == (NK::ReturnStmt as i64) || k == (NK::DeferStmt as i64)) {
+        if (nk_a(s) >= 0) { rt_check_expr(nk_a(s), caller_row); }
+        return 0;
+    }
+    if (k == (NK::IfStmt as i64)) {
+        rt_check_expr(nk_a(s), caller_row);
+        rt_check_block(nk_b(s), caller_row);
+        if (nk_c(s) >= 0) { rt_check_stmt(nk_c(s), caller_row); }
+        return 0;
+    }
+    if (k == (NK::WhileStmt as i64) || k == (NK::DoWhileStmt as i64)) {
+        rt_check_expr(nk_a(s), caller_row);
+        rt_check_block(nk_b(s), caller_row);
+        return 0;
+    }
+    if (k == (NK::ForStmt as i64)) {
+        if (nk_a(s) >= 0) { rt_check_stmt(nk_a(s), caller_row); }
+        if (nk_b(s) >= 0) { rt_check_expr(nk_b(s), caller_row); }
+        if (nk_c(s) >= 0) { rt_check_expr(nk_c(s), caller_row); }
+        rt_check_block(nk_e(s), caller_row);
+        return 0;
+    }
+    if (k == (NK::ForEachStmt as i64)) {
+        rt_check_expr(nk_a(s), caller_row);
+        rt_check_block(nk_b(s), caller_row);
+        return 0;
+    }
+    if (k == (NK::SwitchStmt as i64)) {
+        rt_check_expr(nk_a(s), caller_row);
+        let mut c: i64 = nk_b(s);
+        while (c >= 0 && s_err == 0) {
+            let mut cs: i64 = nk_b(c);
+            while (cs >= 0 && s_err == 0) { rt_check_stmt(cs, caller_row); cs = nk_next(cs); }
+            c = nk_next(c);
+        }
+        return 0;
+    }
+    if (k == (NK::MatchStmt as i64)) {
+        rt_check_expr(nk_a(s), caller_row);
+        let mut arm: i64 = nk_b(s);
+        while (arm >= 0 && s_err == 0) {
+            if (nk_e(arm) >= 0) { rt_check_expr(nk_e(arm), caller_row); }
+            rt_check_block(nk_b(arm), caller_row);
+            arm = nk_next(arm);
+        }
+        return 0;
+    }
+    return 0;
+}
+
+fn rt_dfs_cycle(u: i64, color: i64) -> i64 {
+    array_set_i64(color, u, 1);
+    let nedges: i64 = array_length(s_rt_edges) / 2;
+    let mut i: i64 = 0;
+    while (i < nedges) {
+        if (array_get_i64(s_rt_edges, i * 2) == u) {
+            let v: i64 = array_get_i64(s_rt_edges, i * 2 + 1);
+            let vc: i64 = array_get_i64(color, v);
+            if (vc == 1) { return 1; }
+            if (vc == 0 && rt_dfs_cycle(v, color) == 1) { return 1; }
+        }
+        i = i + 1;
+    }
+    array_set_i64(color, u, 2);
+    return 0;
+}
+
+fn validate_realtime_fn(fd: i64) -> i64 {
+    if ((nk_d(fd) & FD_REALTIME) == 0) { return 0; }
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(fd);
+    let mut ns_nm: string = string_from_slice("");
+    if (s_cur_ns >= 0) { ns_nm = tok_name(s_cur_ns); }
+    let frow: i64 = find_fn_ns(ns_nm, nk_name(fd));
+    // Reject string params/return type on @realtime functions
+    if (ty_is_string(resolve_type(nk_b(fd))) == 1) {
+        serr(string_from_slice("@realtime violation: string return type is forbidden in @realtime function"),
+             node_line(fd), node_col(fd));
+        s_cur_ns = saved_ns;
+        return 0;
+    }
+    let mut p: i64 = nk_a(fd);
+    while (p >= 0 && s_err == 0) {
+        if (ty_is_string(resolve_type(nk_a(p))) == 1) {
+            serr(string_from_slice("@realtime violation: string parameter is forbidden in @realtime function"),
+                 node_line(p), node_col(p));
+        }
+        p = nk_next(p);
+    }
+    if (s_err == 0) { rt_check_block(nk_c(fd), frow); }
+    s_cur_ns = saved_ns;
+    return 0;
+}
+
+fn validate_realtime_program(prog: i64) -> i64 {
+    let mut d: i64 = nk_a(prog);
+    while (d >= 0 && s_err == 0) {
+        let k: i64 = nk_kind(d);
+        if (k == (NK::FnDecl as i64)) {
+            validate_realtime_fn(d);
+        } else if (k == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0 && s_err == 0) {
+                if (nk_kind(md) == (NK::FnDecl as i64)) { validate_realtime_fn(md); }
+                md = nk_next(md);
+            }
+        }
+        d = nk_next(d);
+    }
+    if (s_err != 0) { return s_errcode; }
+    let nfns: i64 = array_length(g_fns) / FN_STRIDE;
+    if (nfns > 0 && array_length(s_rt_edges) > 0) {
+        let color: i64 = array_new(8, nfns);
+        let mut i: i64 = 0;
+        while (i < nfns) {
+            if (array_get_i64(color, i) == 0) {
+                if (rt_dfs_cycle(i, color) == 1) {
+                    serr(string_from_slice("@realtime violation: recursion cycle in @realtime call graph"), 0, 0);
+                    return s_errcode;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Constant integer/bool evaluator for static_assert(cond, "msg")
+fn eval_const_cond(e: i64) -> i64 {
+    if (e < 0) { return 0; }
+    let k: i64 = nk_kind(e);
+    if (k == (NK::IntLit as i64) || k == (NK::BoolLit as i64)) { return nk_d(e); }
+    if (k == (NK::UnaryExpr as i64)) {
+        let v: i64 = eval_const_cond(nk_a(e));
+        let op: i64 = nk_d(e);
+        if (op == (UnOp::Neg as i64)) { return -v; }
+        if (op == (UnOp::Not as i64)) { if (v == 0) { return 1; } return 0; }
+        if (op == (UnOp::BitNot as i64)) { return ~v; }
+    }
+    if (k == (NK::BinExpr as i64)) {
+        let l: i64 = eval_const_cond(nk_a(e));
+        let r: i64 = eval_const_cond(nk_b(e));
+        let op: i64 = nk_d(e);
+        if (op == (BinOp::Add as i64)) { return l + r; }
+        if (op == (BinOp::Sub as i64)) { return l - r; }
+        if (op == (BinOp::Mul as i64)) { return l * r; }
+        if (op == (BinOp::Eq as i64))  { if (l == r) { return 1; } return 0; }
+        if (op == (BinOp::Neq as i64)) { if (l != r) { return 1; } return 0; }
+        if (op == (BinOp::Lt as i64))  { if (l < r)  { return 1; } return 0; }
+        if (op == (BinOp::Le as i64))  { if (l <= r) { return 1; } return 0; }
+        if (op == (BinOp::Gt as i64))  { if (l > r)  { return 1; } return 0; }
+        if (op == (BinOp::Ge as i64))  { if (l >= r) { return 1; } return 0; }
+        if (op == (BinOp::LAnd as i64)) { if (l != 0 && r != 0) { return 1; } return 0; }
+        if (op == (BinOp::LOr as i64))  { if (l != 0 || r != 0) { return 1; } return 0; }
+    }
+    return 1;
+}
+
+fn check_global_decl(d: i64) -> i64 {
+    let saved_ns: i64 = s_cur_ns;
+    s_cur_ns = nk_e(d);
+    let gty: i64 = resolve_type(nk_a(d));
+    if (s_err != 0) { s_cur_ns = saved_ns; return s_errcode; }
+    let init: i64 = nk_b(d);
+    if (init >= 0) {
+        let ity: i64 = check_expr(init);
+        if (s_err != 0) { s_cur_ns = saved_ns; return s_errcode; }
+        if (types_compatible(gty, ity) == 0) {
+            serr(string_from_slice("global type mismatch (") + ty_name(gty) + string_from_slice(" = ")
+                 + ty_name(ity) + string_from_slice(")"),
+                 node_line(d), node_col(d));
+            s_cur_ns = saved_ns;
+            return s_errcode;
+        }
+    }
+    s_cur_ns = saved_ns;
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// the top-level sema pass. Walks the program's top-level decls (including
+// NamespaceDecl members) in TWO passes + @realtime contract validation.
 // Returns 0 on success, 1 if s_err was set.
 // -----------------------------------------------------------------------------
 fn check_program(prog: i64) -> i64 {
@@ -2116,26 +2836,48 @@ fn check_program(prog: i64) -> i64 {
         return serr(string_from_slice("expected a program node"), 0, 0);
     }
 
-    // First collect nominal declarations so function signatures may refer to
-    // structs/enums declared anywhere in the file.
+    // Pass 0: collect nominal declarations (structs/enums) top-level and inside namespaces.
     let mut d: i64 = nk_a(prog);
     while (d >= 0) {
-        if (nk_kind(d) == (NK::StructDecl as i64)) { register_struct(d); }
-        else if (nk_kind(d) == (NK::EnumDecl as i64)) { register_enum(d); }
+        let k: i64 = nk_kind(d);
+        if (k == (NK::StructDecl as i64)) { register_struct(d); }
+        else if (k == (NK::EnumDecl as i64)) { register_enum(d); }
+        else if (k == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0 && s_err == 0) {
+                if (nk_kind(md) == (NK::StructDecl as i64)) { register_struct(md); }
+                else if (nk_kind(md) == (NK::EnumDecl as i64)) { register_enum(md); }
+                md = nk_next(md);
+            }
+        }
         if (s_err != 0) { return s_errcode; }
         d = nk_next(d);
     }
 
-    // Then register callable/value declarations.
+    // Pass 1: register callable/value declarations (fns + globals, top-level & namespaced).
     d = nk_a(prog);
     while (d >= 0) {
         let k: i64 = nk_kind(d);
-        if (k == (NK::StructDecl as i64) || k == (NK::EnumDecl as i64)) {
-            // already collected above
+        if (k == (NK::StructDecl as i64) || k == (NK::EnumDecl as i64)
+            || k == (NK::StaticAssertDecl as i64) || k == (NK::ExprStmt as i64)) {
+            // handled in pass 0 or pass 2
         } else if (k == (NK::FnDecl as i64)) {
             register_fn(d);
         } else if (k == (NK::GlobalDecl as i64)) {
             register_global(d);
+        } else if (k == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0 && s_err == 0) {
+                let mk: i64 = nk_kind(md);
+                if (mk == (NK::FnDecl as i64)) { register_fn(md); }
+                else if (mk == (NK::GlobalDecl as i64)) { register_global(md); }
+                else if (mk == (NK::StructDecl as i64) || mk == (NK::EnumDecl as i64)
+                         || mk == (NK::StaticAssertDecl as i64) || mk == (NK::ExprStmt as i64)) {
+                } else {
+                    unsupported(-316, string_from_slice("namespace member declaration"), md);
+                }
+                md = nk_next(md);
+            }
         } else {
             unsupported(-316, string_from_slice("top-level declaration"), d);
         }
@@ -2143,7 +2885,7 @@ fn check_program(prog: i64) -> i64 {
         d = nk_next(d);
     }
 
-    // pass 2: check bodies + global initializers
+    // Pass 2: check bodies, global initializers, and static_asserts.
     d = nk_a(prog);
     while (d >= 0) {
         let k: i64 = nk_kind(d);
@@ -2151,35 +2893,62 @@ fn check_program(prog: i64) -> i64 {
             check_func_body(d);
             if (s_err != 0) { return s_errcode; }
         } else if (k == (NK::GlobalDecl as i64)) {
-            // check the initializer's type against the declared global type
-            let gty: i64 = resolve_type(nk_a(d));
+            check_global_decl(d);
             if (s_err != 0) { return s_errcode; }
-            let init: i64 = nk_b(d);
-            if (init >= 0) {
-                let ity: i64 = check_expr(init);
-                if (s_err != 0) { return s_errcode; }
-                if (types_compatible(gty, ity) == 0) {
-                    serr(string_from_slice("global type mismatch (") + ty_name(gty) + string_from_slice(" = ")
-                         + ty_name(ity) + string_from_slice(")"),
-                         node_line(d), node_col(d));
-                    return s_errcode;
-                }
+        } else if (k == (NK::StaticAssertDecl as i64)) {
+            let ct: i64 = check_expr(nk_a(d));
+            if (s_err != 0) { return s_errcode; }
+            if (ty_is_bool(ct) == 0 && ty_is_int(ct) == 0) {
+                serr(string_from_slice("static_assert condition must be bool or int"), node_line(d), node_col(d));
+                return s_errcode;
             }
+            if (eval_const_cond(nk_a(d)) == 0) {
+                serr(string_from_slice("static_assert failed"), node_line(d), node_col(d));
+                return s_errcode;
+            }
+        } else if (k == (NK::NamespaceDecl as i64)) {
+            let mut md: i64 = nk_a(d);
+            while (md >= 0 && s_err == 0) {
+                let mk: i64 = nk_kind(md);
+                if (mk == (NK::FnDecl as i64)) { check_func_body(md); }
+                else if (mk == (NK::GlobalDecl as i64)) { check_global_decl(md); }
+                else if (mk == (NK::StaticAssertDecl as i64)) {
+                    let ct: i64 = check_expr(nk_a(md));
+                    if (s_err == 0 && eval_const_cond(nk_a(md)) == 0) {
+                        serr(string_from_slice("static_assert failed"), node_line(md), node_col(md));
+                    }
+                }
+                md = nk_next(md);
+            }
+            if (s_err != 0) { return s_errcode; }
         }
         d = nk_next(d);
     }
+    if (s_err != 0) { return s_errcode; }
+
+    // Pass 3: @realtime contract validation + call-graph cycle check
+    validate_realtime_program(prog);
     if (s_err != 0) { return s_errcode; }
     return 0;
 }
 
 // -----------------------------------------------------------------------------
-// the entry point. Parse `source` (via the parser), then type-check the AST.
-// Returns 0 on success, 1 on an ordinary type error, 2 on parse failure, or
-// a stable -3xx code when parsed syntax is outside the supported subset. The
-// error position + message are available via sema_err_*.
+// the entry point. Expand cross-module `link` directives, parse `source`,
+// then type-check the AST and validate @realtime contracts.
+// Returns 0 on success, 1 on an ordinary type/link error, 2 on parse failure,
+// or a stable -3xx code when parsed syntax is outside the supported subset.
 // -----------------------------------------------------------------------------
 fn sema(source: string) -> i64 {
-    let prog: i64 = parse(source);
+    let expanded: string = sh_expand_links(source);
+    if (sh_link_err != 0) {
+        s_err = 1;
+        s_errcode = 1;
+        s_errline = 0;
+        s_errcol = 0;
+        s_errmsg = sh_link_errmsg;
+        return 1;
+    }
+    let prog: i64 = parse(expanded);
     if (parse_failed() != 0) {
         s_err = 1;
         s_errcode = 2;
@@ -2189,8 +2958,6 @@ fn sema(source: string) -> i64 {
         return 2;
     }
     s_init();
-    let ar: i64 = reject_annotations();
-    if (ar != 0) { return ar; }
     return check_program(prog);
 }
 

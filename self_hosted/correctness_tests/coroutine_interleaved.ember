@@ -1,0 +1,26 @@
+// expect: 66
+// Differential test: two interleaved coroutines + coroutine_done loop.
+fn genA() -> i64 {
+    yield 1;
+    yield 2;
+    yield 3;
+    return 0;
+}
+
+fn genB() -> i64 {
+    yield 10;
+    yield 20;
+    yield 30;
+    return 0;
+}
+
+fn main() -> i64 {
+    let a = coroutine_start(&genA, 0);
+    let b = coroutine_start(&genB, 0);
+    let mut sum: i64 = 0;
+    while (!coroutine_done(a) || !coroutine_done(b)) {
+        if (!coroutine_done(a)) { sum = sum + coroutine_next(a); }
+        if (!coroutine_done(b)) { sum = sum + coroutine_next(b); }
+    }
+    return sum;
+}

@@ -1,0 +1,8 @@
+// Boundary rejection: @realtime call graph must be acyclic (no recursion).
+// selfhost-reject: negative
+@realtime
+fn rec(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    return rec(n - 1);
+}
+fn main() -> i64 { return rec(3); }

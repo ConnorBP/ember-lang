@@ -1,0 +1,12 @@
+// expect: 53
+// Differential test: namespace qualified functions, constants, and globals.
+namespace math {
+    const FACTOR: i64 = 3;
+    global BIAS: i64 = 4;
+    fn square(x: i64) -> i64 { return x * x; }
+    fn eval(x: i64) -> i64 { return x * 2 * FACTOR + BIAS; }
+}
+
+fn main() -> i64 {
+    return math::eval(5) + math::square(4) + math::FACTOR;
+}

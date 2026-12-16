@@ -40,10 +40,20 @@
 #include "ext_array.hpp"            // ext_array::get_bytes, register_natives
 #include "../string/ext_string.hpp" // ext_string::slot
 #include "jit_memory.hpp"           // alloc_executable, free_executable
+#include "runtime_extension_state.hpp" // CoroCtx
+
+#if defined(_WIN32)
+#include <windows.h>
+#elif (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && defined(__x86_64__))
+#define EMBER_SH_CORO_POSIX_CTX 1
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -105,7 +115,10 @@ static int64_t n_make_executable(int64_t bytes_handle) {
 // is a no-op on nullptr). Calling with a non-page i64 is UB (same posture as
 // free() on a garbage pointer) — the caller is expected to pass exactly what
 // make_executable returned.
+static void sh_coro_cleanup_all();
+
 static void n_free_executable_ptr(int64_t ptr) {
+    sh_coro_cleanup_all();
     free_executable(reinterpret_cast<void*>(ptr));
 }
 
@@ -157,6 +170,194 @@ extern "C" {
     static double sh_floor_f64(double v) { return std::floor(v); }
     static double sh_ceil_f64(double v)  { return std::ceil(v); }
     static double sh_abs_f64(double v)   { return std::fabs(v); }
+
+#if defined(EMBER_SH_CORO_POSIX_CTX)
+    void ember_ctx_switch(ember::CoroCtx* from, ember::CoroCtx* to) noexcept;
+#endif
+}
+
+// -----------------------------------------------------------------------------
+// Self-hosted cooperative coroutine runtime (Win32 Fibers / POSIX ember_ctx_switch)
+// Exposed to self-hosted compiled code via audited_native_symbols():
+//   sh_coro_start(trampoline_ptr, fn_id, arg) -> handle (1-based, 0 on error)
+//   sh_coro_next(handle) -> i64
+//   sh_coro_done(handle) -> i64 (0/1)
+//   sh_coro_yield(value) -> i64
+// -----------------------------------------------------------------------------
+struct ShCoroutine {
+    void*   trampoline  = nullptr;
+    int64_t fn_id       = 0;
+    int64_t arg         = 0;
+    int64_t yield_value = 0;
+    bool    in_use      = false;
+    bool    done        = false;
+    bool    running     = false;
+    ShCoroutine* caller = nullptr;
+#if defined(_WIN32)
+    void*   fiber        = nullptr;
+    void*   caller_fiber = nullptr;
+#elif defined(EMBER_SH_CORO_POSIX_CTX)
+    void*          stack      = nullptr;
+    size_t         stack_size = 0;
+    ember::CoroCtx coro_ctx{};
+    ember::CoroCtx caller_ctx{};
+#endif
+};
+
+static thread_local std::vector<std::unique_ptr<ShCoroutine>> g_sh_coros;
+static thread_local ShCoroutine* g_sh_current_coro = nullptr;
+
+static void sh_coro_retire(ShCoroutine* co) {
+    if (!co) return;
+#if defined(_WIN32)
+    if (co->fiber) { DeleteFiber(co->fiber); co->fiber = nullptr; }
+#elif defined(EMBER_SH_CORO_POSIX_CTX)
+    if (co->stack && co->stack_size) {
+        munmap(co->stack, co->stack_size);
+        co->stack = nullptr;
+        co->stack_size = 0;
+    }
+#endif
+}
+
+static void sh_coro_cleanup_all() {
+    if (g_sh_current_coro != nullptr) return;
+    for (auto& c : g_sh_coros) {
+        if (c) {
+            sh_coro_retire(c.get());
+            c->in_use = false;
+        }
+    }
+    g_sh_coros.clear();
+}
+
+#if defined(EMBER_SH_CORO_POSIX_CTX)
+extern "C" void sh_coro_trampoline_posix() {
+    ShCoroutine* co = g_sh_current_coro;
+    using TrampFn = int64_t(*)(int64_t, int64_t);
+    int64_t result = reinterpret_cast<TrampFn>(co->trampoline)(co->fn_id, co->arg);
+    co->yield_value = result;
+    co->done = true;
+    co->running = false;
+    g_sh_current_coro = co->caller;
+    ember_ctx_switch(&co->coro_ctx, &co->caller_ctx);
+    std::terminate();
+}
+#elif defined(_WIN32)
+static void WINAPI sh_coro_trampoline_win(PVOID lpParameter) {
+    ShCoroutine* co = static_cast<ShCoroutine*>(lpParameter);
+    using TrampFn = int64_t(*)(int64_t, int64_t);
+    int64_t result = reinterpret_cast<TrampFn>(co->trampoline)(co->fn_id, co->arg);
+    co->yield_value = result;
+    co->done = true;
+    co->running = false;
+    void* caller = co->caller_fiber;
+    g_sh_current_coro = co->caller;
+    SwitchToFiber(caller);
+    std::terminate();
+}
+#endif
+
+extern "C" {
+    static int64_t sh_coro_start(int64_t trampoline_ptr, int64_t fn_id, int64_t arg) {
+        if (trampoline_ptr == 0 || fn_id <= 0) return 0;
+        if (g_sh_coros.size() >= 1024) return 0;
+        auto fresh = std::make_unique<ShCoroutine>();
+        ShCoroutine* co = fresh.get();
+        co->trampoline  = reinterpret_cast<void*>(trampoline_ptr);
+        co->fn_id       = fn_id;
+        co->arg         = arg;
+        co->yield_value = 0;
+        co->in_use      = true;
+        co->done        = false;
+        co->running     = false;
+#if defined(_WIN32)
+        if (!IsThreadAFiber()) {
+            if (!ConvertThreadToFiber(nullptr)) return 0;
+        }
+        constexpr size_t kShCoroStackBytes = size_t(2) << 20;
+        co->fiber = CreateFiberEx(0, kShCoroStackBytes, FIBER_FLAG_FLOAT_SWITCH,
+                                  sh_coro_trampoline_win, co);
+        if (!co->fiber) return 0;
+#elif defined(EMBER_SH_CORO_POSIX_CTX)
+        size_t page = size_t(sysconf(_SC_PAGESIZE));
+        if (page == 0) page = 4096;
+        size_t usable = size_t(2) << 20;
+        if (usable % page) usable = (usable / page + 1) * page;
+        size_t guard = page * 4;
+        size_t sz = usable + guard;
+        void* stk = mmap(nullptr, sz, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (stk == MAP_FAILED || !stk || mprotect(stk, guard, PROT_NONE) != 0) {
+            if (stk != MAP_FAILED && stk) munmap(stk, sz);
+            return 0;
+        }
+        co->stack      = stk;
+        co->stack_size = sz;
+        uintptr_t top = reinterpret_cast<uintptr_t>(static_cast<char*>(stk) + sz);
+        top &= ~uintptr_t(15);
+        co->coro_ctx   = ember::CoroCtx{};
+        co->caller_ctx = ember::CoroCtx{};
+#if defined(__APPLE__) && defined(__aarch64__)
+        co->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&sh_coro_trampoline_posix);
+        co->coro_ctx.sp       = static_cast<int64_t>(top);
+#elif defined(__linux__) && defined(__x86_64__)
+        top -= 8;
+        *reinterpret_cast<uint64_t*>(top) = 0;
+        co->coro_ctx.rsp   = static_cast<uint64_t>(top);
+        co->coro_ctx.rbp   = 0;
+        co->coro_ctx.rip   = reinterpret_cast<uint64_t>(&sh_coro_trampoline_posix);
+        co->coro_ctx.mxcsr = 0x1F80u;
+        co->coro_ctx.fcw   = 0x037Fu;
+#endif
+#else
+        return 0;
+#endif
+        g_sh_coros.push_back(std::move(fresh));
+        return static_cast<int64_t>(g_sh_coros.size());
+    }
+
+    static int64_t sh_coro_next(int64_t handle) {
+        if (handle < 1 || handle > static_cast<int64_t>(g_sh_coros.size())) return 0;
+        ShCoroutine* co = g_sh_coros[size_t(handle - 1)].get();
+        if (!co || !co->in_use) return 0;
+        if (co->done) return co->yield_value;
+        if (co->running) return 0;
+        co->caller = g_sh_current_coro;
+        g_sh_current_coro = co;
+        co->running = true;
+#if defined(_WIN32)
+        co->caller_fiber = GetCurrentFiber();
+        SwitchToFiber(co->fiber);
+#elif defined(EMBER_SH_CORO_POSIX_CTX)
+        ember_ctx_switch(&co->caller_ctx, &co->coro_ctx);
+#endif
+        co->running = false;
+        g_sh_current_coro = co->caller;
+        if (co->done) sh_coro_retire(co);
+        return co->yield_value;
+    }
+
+    static int64_t sh_coro_done(int64_t handle) {
+        if (handle < 1 || handle > static_cast<int64_t>(g_sh_coros.size())) return 1;
+        ShCoroutine* co = g_sh_coros[size_t(handle - 1)].get();
+        if (!co || !co->in_use) return 1;
+        return co->done ? 1 : 0;
+    }
+
+    static int64_t sh_coro_yield(int64_t value) {
+        ShCoroutine* co = g_sh_current_coro;
+        if (!co) return 0;
+        co->yield_value = value;
+        co->running = false;
+        g_sh_current_coro = co->caller;
+#if defined(_WIN32)
+        SwitchToFiber(co->caller_fiber);
+#elif defined(EMBER_SH_CORO_POSIX_CTX)
+        ember_ctx_switch(&co->coro_ctx, &co->caller_ctx);
+#endif
+        return 0;
+    }
 }
 
 static const std::unordered_map<std::string, void*>& audited_native_symbols() {
@@ -174,6 +375,12 @@ static const std::unordered_map<std::string, void*>& audited_native_symbols() {
         m["floor_f64"] = (void*)&sh_floor_f64;
         m["ceil_f64"]  = (void*)&sh_ceil_f64;
         m["abs_f64"]   = (void*)&sh_abs_f64;
+
+        // Audited self-hosted cooperative coroutine helpers
+        m["sh_coro_start"] = (void*)&sh_coro_start;
+        m["sh_coro_next"]  = (void*)&sh_coro_next;
+        m["sh_coro_done"]  = (void*)&sh_coro_done;
+        m["sh_coro_yield"] = (void*)&sh_coro_yield;
 
         // Audited ext_array helpers (sharing the live host ext_array store)
         std::unordered_map<std::string, NativeSig> arr_sigs;
@@ -234,6 +441,8 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
 // free_executable_ptr), not tracked here, so reset() has nothing to free.
 // Provided for API symmetry with the other extensions (a host that resets all
 // stores on unload calls it uniformly).
-void reset() {}
+void reset() {
+    sh_coro_cleanup_all();
+}
 
 } // namespace ember::ext_call_raw

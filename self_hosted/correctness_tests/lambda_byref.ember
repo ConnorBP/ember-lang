@@ -1,0 +1,13 @@
+// expect: 69
+// Differential test: by-reference lambda capture [&acc] with mixed by-value capture.
+fn main() -> i64 {
+    let mut acc: i64 = 10;
+    let scale: i64 = 2;
+    let add_fn = fn[&acc, scale](d: i64) -> i64 {
+        acc = acc + d * scale + 1;
+        return acc;
+    };
+    let r1: i64 = add_fn(3);
+    let r2: i64 = add_fn(4);
+    return r1 + r2 + acc;
+}

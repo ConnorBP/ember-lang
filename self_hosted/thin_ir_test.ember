@@ -1,0 +1,138 @@
+// self_hosted/thin_ir_test.ember — tests for the self-hosted ThinIR backend
+// (lowering, constant folding, algebraic simplification, copy propagation,
+// dead-code elimination, structural/frame-span validator, text dumper, and
+// 3-ABI native machine-code execution).
+
+import "full_pipeline.ember";
+
+global g_pass : i64 = 0;
+
+fn ck(got: i64, want: i64, code: i64) -> i64 {
+    if (got == want) { g_pass = g_pass + 1; return 0; }
+    return code;
+}
+
+fn ck_gt(got: i64, lo: i64, code: i64) -> i64 {
+    if (got > lo) { g_pass = g_pass + 1; return 0; }
+    return code;
+}
+
+fn test_const_fold_and_dce() -> i64 {
+    let src: string = string_from_slice("fn main() -> i64 { let a: i64 = 1 + 2 * 3 + (10 - 4) * 5; let dead: i64 = 99 * 100 + 1; return a; }");
+    let lr: i64 = ir_lower_program(src);
+    if (lr != 0) { return 4101; }
+    let before: i64 = ir_live_insn_count();
+    ir_optimize();
+    let after: i64 = ir_live_insn_count();
+    let mut r: i64 = ck_gt(ir_opt_folded, 0, 4102); if (r != 0) { return r; }
+    r = ck_gt(ir_opt_eliminated, 0, 4103); if (r != 0) { return r; }
+    if (after >= before) { return 4104; }
+    if (ir_validate() != 0) { return 4105; }
+    let dump: string = ir_dump_program();
+    if (string_length(dump) <= 10) { return 4106; }
+    return ck(compile_and_run_ir(src), 37, 4107);
+}
+
+fn test_algebraic_and_copy_prop() -> i64 {
+    let src: string = string_from_slice("fn f(x: i64) -> i64 { let a: i64 = (x + 0) * 1; let b: i64 = a | 0; let z: i64 = x * 0; return b + z; } fn main() -> i64 { return f(42); }");
+    let lr: i64 = ir_lower_program(src);
+    if (lr != 0) { return 4201; }
+    ir_optimize();
+    let mut r: i64 = ck_gt(ir_opt_folded, 2, 4202); if (r != 0) { return r; }
+    r = ck_gt(ir_opt_propagated, 0, 4203); if (r != 0) { return r; }
+    return ck(compile_and_run_ir(src), 42, 4204);
+}
+
+fn test_validator_rejects_malformed() -> i64 {
+    let src: string = string_from_slice("fn main() -> i64 { let x: i64 = 1; return x; }");
+    // 1. Out-of-bounds frame slot -> -456
+    if (ir_lower_program(src) != 0) { return 4301; }
+    // Corrupt the first StoreLocal's slot index to 999
+    let n: i64 = ir_insn_count();
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (array_get_i64(ir_insns, i * IR_INSN_STRIDE + 0) == (IROp::StoreLocal as i64)) {
+            array_set_i64(ir_insns, i * IR_INSN_STRIDE + 4, 999);
+            break;
+        }
+        i = i + 1;
+    }
+    if (ir_validate() != -456) { return 4302; }
+
+    // 2. Out-of-bounds vreg -> -455
+    if (ir_lower_program(src) != 0) { return 4303; }
+    array_set_i64(ir_insns, 1, 9999);
+    if (ir_validate() != -455) { return 4304; }
+
+    // 3. Jump to unbound label -> -458
+    if (ir_lower_program(src) != 0) { return 4305; }
+    array_set_i64(ir_insns, 0, IROp::Jump as i64);
+    array_set_i64(ir_insns, 4, 777);
+    if (ir_validate() != -458) { return 4306; }
+
+    g_pass = g_pass + 1;
+    return 0;
+}
+
+fn test_ir_execution_parity() -> i64 {
+    let mut r: i64 = 0;
+    // Control flow: if/else, while, do-while, for, break/continue, ternary, compound assign
+    let s1: string = string_from_slice("fn main() -> i64 { let mut sum: i64 = 0; for (let mut i: i64 = 1; i <= 10; i++) { if (i == 5) { continue; } if (i == 9) { break; } sum += (i % 2 == 0) ? (i * 2) : i; } return sum; }");
+    r = ck(compile_and_run_ir(s1), compile_and_run(s1), 4401); if (r != 0) { return r; }
+    r = ck(compile_and_run_ir(s1), 51, 4402); if (r != 0) { return r; }
+
+    // Recursion: fib(10) == 55
+    let s2: string = string_from_slice("fn fib(n: i64) -> i64 { if (n <= 1) { return n; } return fib(n - 1) + fib(n - 2); } fn main() -> i64 { return fib(10); }");
+    r = ck(compile_and_run_ir(s2), 55, 4403); if (r != 0) { return r; }
+
+    // 8-argument call (exercises stack spill args on Win64/SysV/ARM64)
+    let s3: string = string_from_slice("fn sum8(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64,h:i64)->i64{return a+b*2+c*3+d*4+e*5+f*6+g*7+h*8;} fn main()->i64{return sum8(1,2,3,4,5,6,7,8);}");
+    r = ck(compile_and_run_ir(s3), 204, 4404); if (r != 0) { return r; }
+
+    // Globals + short-circuit logic + bitwise
+    let s4: string = string_from_slice("global ACC: i64 = 10; fn bump(v: i64) -> bool { ACC += v; return true; } fn main() -> i64 { let a: bool = false && bump(100); let b: bool = true || bump(200); let c: bool = true && bump(5); return ACC + (a ? 1 : 0) + (b ? 2 : 0) + (c ? 4 : 0); }");
+    r = ck(compile_and_run_ir(s4), 21, 4405); if (r != 0) { return r; }
+
+    // External native math call via ThinIR
+    let s5: string = string_from_slice("fn main() -> i64 { return abs_i64(-15) + min_i64(20, 7) + clamp_i64(50, 0, 10); }");
+    r = ck(compile_and_run_ir(s5), 32, 4406); if (r != 0) { return r; }
+
+    // Cross-module link via ThinIR
+    sh_clear_modules();
+    sh_register_module("arith.ember", "const BASE: i64 = 10; fn triple(x: i64) -> i64 { return x * 3 + BASE; }");
+    let s6: string = string_from_slice("link \"arith.ember\" as arith; fn main() -> i64 { return arith::triple(7) + arith::BASE; }");
+    r = ck(compile_and_run_ir(s6), 41, 4407); if (r != 0) { sh_clear_modules(); return r; }
+    sh_clear_modules();
+
+    // Cross-target ThinIR native emission check across ALL 3 ABIs (Win64 / SysV / ARM64)
+    if (ir_lower_program(s3) != 0) { return 4410; }
+    ir_optimize();
+    let bw: i64 = ir_emit_native_for_target(0x10000, CG_TARGET_X64);
+    if (codegen_failed() != 0 || array_length(bw) == 0) { return 4411; }
+    let bs: i64 = ir_emit_native_for_target(0x10000, CG_TARGET_X64_SYSV);
+    if (codegen_failed() != 0 || array_length(bs) == 0) { return 4412; }
+    let ba: i64 = ir_emit_native_for_target(0x10000, CG_TARGET_ARM64);
+    if (codegen_failed() != 0 || array_length(ba) == 0 || (array_length(ba) % 4) != 0) { return 4413; }
+    cg_set_target(cg_detect_target());
+    return 0;
+}
+
+fn run_all_checks() -> i64 {
+    let mut r: i64 = 0;
+    r = test_const_fold_and_dce();      if (r != 0) { return r; }
+    r = test_algebraic_and_copy_prop(); if (r != 0) { return r; }
+    r = test_validator_rejects_malformed(); if (r != 0) { return r; }
+    r = test_ir_execution_parity();     if (r != 0) { return r; }
+    return 0;
+}
+
+fn main() -> i64 {
+    let r: i64 = run_all_checks();
+    if (r != 0) {
+        print("self-hosted thin_ir_test FAILED with check code ");
+        print_i64(r);
+        println("");
+        return 1;
+    }
+    return 0;
+}
