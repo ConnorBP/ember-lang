@@ -16,6 +16,7 @@ import "mazes.ember";
 import "entities.ember";
 import "ghosts.ember";
 import "render.ember";
+import "scoreboard.ember";
 
 // ---- Animated Title Attract Screen ----
 fn draw_title_border() {
@@ -90,6 +91,10 @@ fn draw_title_parade(t: i64) {
 }
 
 fn tick_title() {
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open(0, false);
+        return;
+    }
     if (btnp(BTN_A) || btnp(BTN_START)) {
         start_new_game();
         render_game();
@@ -156,6 +161,7 @@ fn tick_title() {
     num(g_best_stage > 0 ? g_best_stage : 1);
 
     center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
+    lb_ui_draw_hint(96);
 }
 
 // ---- Lifecycle entrypoints ----
@@ -190,6 +196,13 @@ fn reloaded() {
 fn tick() {
     sfx_tick();
     g_mode_t += 1;
+
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        cls(VOID);
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
 
     if (g_mode == M_TITLE) {
         tick_title();
@@ -267,7 +280,12 @@ fn tick() {
     // M_OVER
     fx_update();
     render_game();
-    if (g_mode_t > 24 && (btnp(BTN_A) || btnp(BTN_START))) {
-        start_new_game();
+    lb_ui_draw_hint(131);
+    if (g_mode_t > 24) {
+        if (btnp(BTN_SELECT) && lb_available() != 0) {
+            lb_ui_open(g_score, true);
+        } else if (btnp(BTN_A) || btnp(BTN_START)) {
+            start_new_game();
+        }
     }
 }

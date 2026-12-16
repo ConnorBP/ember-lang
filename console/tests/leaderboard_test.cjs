@@ -444,6 +444,27 @@ async function main() {
         check(M._ec_tick(0) === 0, 'WASM tick 2 reads lb_my_rank/lb_count/lb_score');
         const logStr = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
         check(logStr.includes('WASM_LB_OK'), 'WASM cart verified rank=1 and score=18000');
+
+        // 3e. Verify all 4 shipped arcade carts open, fetch, render, and close Global Scoreboard cleanly
+        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run'];
+        for (const slug of arcadeCarts) {
+          const raw = fs.readFileSync(path.join(ROOT, 'console', 'carts', slug + '.ember'));
+          const bufPtr = M._ec_src_buffer(raw.length);
+          M.HEAPU8.set(raw, bufPtr);
+          check(M._ec_load(raw.length, 1) === 0, slug + ' compiles with Global Scoreboard module');
+          mktW.setActiveCart(slug, '', 100);
+          check(M._ec_tick(0) === 0, slug + ' tick 1 (title) clean');
+          check(M._ec_tick(128) === 0, slug + ' tick 2 (SELECT opens Global Scoreboard) clean');
+          const req = M._ec_lb_take_request();
+          check(req === 1, slug + ' SELECT queues lb_fetch("main")');
+          M._ec_lb_clear_entries();
+          const tp = M._ec_market_buffer(16);
+          M.HEAPU8.set(Buffer.from('ACE\0'), tp);
+          M._ec_lb_add_entry(1, tp, 25000);
+          M._ec_lb_set_status(2);
+          check(M._ec_tick(0) === 0, slug + ' tick 3 renders live Global Scoreboard without trap');
+          check(M._ec_tick(32) === 0, slug + ' tick 4 (B closes Global Scoreboard) clean');
+        }
       }
     }
   } finally {

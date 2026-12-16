@@ -13,6 +13,7 @@ import "player.ember";
 import "render.ember";
 import "entities.ember";
 import "hud.ember";
+import "scoreboard.ember";
 
 fn reset_run() {
     g_over_why = OVER_NONE;
@@ -134,9 +135,17 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
-    if (btnp(SELECT)) { g_debug = !g_debug; }
+    if (g_mode == M_PLAY && btnp(SELECT)) { g_debug = !g_debug; }
     tick_jingle();
     g_t += 1;
+
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_scene();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
 
     // ---- TITLE SCREEN: live 3D attract corridor ----
     if (g_mode == M_TITLE) {
@@ -146,7 +155,12 @@ fn tick() {
         camera(0, 0);
         draw_scene();
         draw_title_overlay();
+        lb_ui_draw_hint(131);
 
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open(0, false);
+            return;
+        }
         if (btnp(BTN_A) || btnp(START)) {
             g_mode = M_PLAY;
             g_t = 0;
@@ -183,14 +197,20 @@ fn tick() {
         // ---- GAME OVER ----
         update_parts();
         if (g_flash_t > 0) { g_flash_t -= 1; }
-        if (g_t > 18 && (btnp(BTN_A) || btnp(START))) {
-            g_mode = M_PLAY;
-            g_t = 0;
-            reset_run();
-            g_zone_banner_t = 85;
-            sync_music();
-            play_jingle(0);
-            return;
+        if (g_t > 18) {
+            if (btnp(SELECT) && lb_available() != 0) {
+                lb_ui_open(g_score, true);
+                return;
+            }
+            if (btnp(BTN_A) || btnp(START)) {
+                g_mode = M_PLAY;
+                g_t = 0;
+                reset_run();
+                g_zone_banner_t = 85;
+                sync_music();
+                play_jingle(0);
+                return;
+            }
         }
     }
 
@@ -206,5 +226,8 @@ fn tick() {
     camera(0, 0);
     draw_hud();
     if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
-    if (g_mode == M_OVER) { draw_over_overlay(); }
+    if (g_mode == M_OVER) {
+        draw_over_overlay();
+        lb_ui_draw_hint(131);
+    }
 }
