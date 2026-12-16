@@ -187,3 +187,45 @@ Configure these in either the Node server (`tools/market/server.cjs`) or Cloudfl
 2. **Deterministic Pre-Gate (zero LLM calls on hard blocks):** Rejects auto-approval and flags for human review if source exceeds 64 KB, contains prompt-injection signatures, contains external phishing/scam URLs, or calls `lb_submit()` unconditionally inside `@on_tick`. Rapid frame-alternating `cls()` calls are attached as a `strobe_risk` advisory.
 3. **Quarantined zero-tool LLM triage:** Untrusted code and extracted text are wrapped in per-request randomized XML nonce tags (`<UNTRUSTED_CODE_<hex>>` / `<UNTRUSTED_TEXT_<hex>>`) with `tools` disabled and a strict `json_schema` response (`code_risk`, `ux_hazards`, `content_flags`, `confidence`, `summary`).
 4. **Fail-closed deterministic policy engine:** The LLM never approves or deletes a cart directly. In default `balanced` mode, a cart is auto-approved ONLY when pre-gate passes, moderation is clean, the LLM succeeds with valid schema JSON, `code_risk == "low"`, `ux_hazards` and `content_flags` are empty, and `confidence >= 0.80`. Any API error, timeout, malformed JSON, low confidence, or flag holds the cart in `pending` for human moderators in `/admin/` (**Review Queue** tab), where admins can inspect the AI report and source preview, **Approve**, **Reject** with a `review_note` shown in the author's **My Carts** modal, or **Re-run AI Review**.
+
+## 8. Global Scoreboard API (`lb_*`)
+
+Market-synced carts (installed from the Cart Market or linked pre-loaded official carts running unmodified) can read and submit online high scores using the `lb_*` natives. While offline or editing a local draft, `lb_available()` returns `0` and every `lb_*` call safely returns `0` so your cart degrades gracefully.
+
+- **Player tags:** strict `3..8` ASCII characters matching `[A-Z0-9_-]` (lowercase letters are uppercased automatically on submit).
+- **Boards:** optional per-mode board names (`1..16` chars `[a-z0-9_-]`, default `"main"`), e.g. `lb_board("hard")` or `lb_fetch("daily")`.
+- **Status codes (`lb_status()`):** `0` idle, `1` request in flight, `2` ready, `3` error.
+- **Anti-abuse:** call `lb_submit()` only on game-over or user button press (never unconditionally inside `@on_tick`).
+
+```ember
+global lb_asked: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    lb_asked = 0;
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(1);
+    if (lb_available() != 0 && lb_asked == 0) {
+        lb_asked = 1;
+        lb_fetch("main");
+    }
+    if (btnp(4) && lb_available() != 0 && lb_status() != 1) {
+        lb_submit("ACE", 12500);
+    }
+    color(14);
+    cursor(8, 8);
+    text("TOP SCORES");
+    let mut i: i64 = 0;
+    while (i < lb_count() && i < 8) {
+        let y: i64 = 24 + i * 10;
+        color(12); cursor(8, y); num(lb_rank(i));
+        color(14); lb_draw_name(i, 24, y);
+        color(13); cursor(80, y); num(lb_score(i));
+        i += 1;
+    }
+}
+```

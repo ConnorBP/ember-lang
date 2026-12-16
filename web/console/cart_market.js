@@ -232,6 +232,7 @@
     var baseUrl = resolveBaseUrl(opts.baseUrl, opts.location || (typeof location !== 'undefined' ? location : null));
     var onInstallCart = typeof opts.onInstallCart === 'function' ? opts.onInstallCart : null;
     var onInstallBootloader = typeof opts.onInstallBootloader === 'function' ? opts.onInstallBootloader : null;
+    var onCatalogReady = typeof opts.onCatalogReady === 'function' ? opts.onCatalogReady : null;
     var onLog = typeof opts.onLog === 'function' ? opts.onLog : function () {};
 
     var K_MCARTS = ns + 'mcarts';
@@ -347,7 +348,7 @@
     }
 
     async function refresh() {
-      if (!enabled || !M || !fetchFn || !baseUrl) return false;
+      if (!enabled || !M || !fetchFn || !baseUrl || busy) return false;
       busy = true;
       M._ec_market_set_state(1, 0);
       M._ec_market_set_progress(10);
@@ -409,6 +410,7 @@
         }
         M._ec_market_set_progress(100);
         M._ec_market_set_state(2, 0);
+        if (onCatalogReady) onCatalogReady(entriesCache.slice());
         return true;
       } catch (e) {
         M._ec_market_set_state(3, (e && e.code) ? e.code : ERR_NETWORK);
@@ -491,6 +493,7 @@
         if (onInstallCart) onInstallCart(rec, false);
         M._ec_market_set_progress(100);
         M._ec_market_set_state(2, 0);
+        if (onCatalogReady) onCatalogReady(entriesCache.slice());
         return true;
       } catch (e) {
         M._ec_market_set_state(3, (e && e.code) ? e.code : ERR_NETWORK);

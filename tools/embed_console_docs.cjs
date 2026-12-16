@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const REL_OUT = 'web/console/ide_docs_data.js';
-const MAX_BYTES = 262144;
+const MAX_BYTES = 327680;
 const GATE3 = /alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function/;
 
 // ---- the tables (spec 2.13.8; ASCII only) --------------------------------------------------------------------------
@@ -126,7 +126,18 @@ const TOPICS = {
   "music_cue": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
   "music_duck": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
   "runtime_version": "40-console/12-cart-market.md#doc-2-cart-headers-versioning--runtimeversion",
-  "runtime_draw_version": "40-console/12-cart-market.md#doc-2-cart-headers-versioning--runtimeversion"
+  "runtime_draw_version": "40-console/12-cart-market.md#doc-2-cart-headers-versioning--runtimeversion",
+  "lb_available": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_status": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_board": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_fetch": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_submit": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_count": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_rank": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_score": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_draw_name": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_name_char": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb",
+  "lb_my_rank": "40-console/12-cart-market.md#doc-8-global-scoreboard-api-lb"
 };
 
 // SECTIONS: the guide's navigation, in order. The console pages come first; what the console does not run sits in the last

@@ -16,7 +16,9 @@
   var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light music music_stop music_pause music_volume music_duck music_pos ' +
-    'music_lane music_tempo music_transpose music_vary music_section music_queue music_cue').split(' '));
+    'music_lane music_tempo music_transpose music_vary music_section music_queue music_cue ' +
+    'runtime_version runtime_draw_version ' +
+    'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);
