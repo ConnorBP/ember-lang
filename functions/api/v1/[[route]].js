@@ -840,17 +840,40 @@ async function exchangeOAuthProfile(env, tx, code, callbackUri) {
   };
 }
 
+function appendAuthErrorParam(pathStr, reason) {
+  const clean = String(reason || 'auth_failed').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'auth_failed';
+  const sep = pathStr.includes('?') ? '&' : '?';
+  return pathStr + sep + 'auth_error=' + encodeURIComponent(clean);
+}
+
 async function handleAuthCallback(request, env, url) {
   const kv = env && env.EMBER_MARKET_KV;
   if (!kv || typeof kv.put !== 'function') {
     return jsonResp(503, { ok: false, error: 'auth storage unavailable (EMBER_MARKET_KV not bound)' }, request, env);
   }
+  const oauthErr = url.searchParams.get('error') || '';
   const code = url.searchParams.get('code') || '';
   const stateParam = url.searchParams.get('state') || '';
+  const cookies = parseCookies(request.headers.get('cookie') || '');
+  const secure = isSecureRequest(request);
+  const clearOAuthCookie = buildCookie(OAUTH_COOKIE, '', { maxAge: 0, httpOnly: true, sameSite: 'Lax', secure });
+
+  if (oauthErr) {
+    let retPath = '/';
+    if (stateParam) {
+      const cookieParsed = await verifyToken(env, 'ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
+      if (cookieParsed && constantTimeEqual(cookieParsed.id, stateParam)) {
+        const tx = await kv.get('oauth:' + stateParam, 'json');
+        await kvDelete(kv, 'oauth:' + stateParam);
+        const rc = tx && validateReturnTo(tx.return_to);
+        if (rc && rc.ok) retPath = rc.path;
+      }
+    }
+    return redirectResp(appendAuthErrorParam(retPath, oauthErr), request, env, [clearOAuthCookie]);
+  }
   if (!code || !stateParam) {
     return jsonResp(400, { ok: false, error: 'missing code or state' }, request, env);
   }
-  const cookies = parseCookies(request.headers.get('cookie') || '');
   const cookieParsed = await verifyToken(env, 'ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
   if (!cookieParsed || !constantTimeEqual(cookieParsed.id, stateParam)) {
     return jsonResp(400, { ok: false, error: 'invalid or mismatched OAuth state' }, request, env);
@@ -925,12 +948,11 @@ async function handleAuthCallback(request, env, url) {
   const stats = await loadStats(kv);
   await appendAuditKv(kv, stats, user, 'auth.login', user.id, 'provider=' + user.provider);
 
-  const secure = isSecureRequest(request);
   const signedSess = await signToken(env, 'ember-sess-v1:', sid, exp);
   const setCookies = [
     buildCookie(SESSION_COOKIE, signedSess, { maxAge: SESSION_TTL_SEC, httpOnly: true, sameSite: 'Lax', secure }),
     buildCookie(CSRF_COOKIE, csrfToken, { maxAge: SESSION_TTL_SEC, httpOnly: false, sameSite: 'Lax', secure }),
-    buildCookie(OAUTH_COOKIE, '', { maxAge: 0, httpOnly: true, sameSite: 'Lax', secure }),
+    clearOAuthCookie,
   ];
 
   const retCheck = validateReturnTo(tx.return_to);
@@ -1468,7 +1490,7 @@ export async function onRequest(context) {
     ]);
   }
 
-  // ---- My Carts (/api/v1/my-carts) ----
+  // ---- My Carts (/api/v1/my-carts, DELETE /api/v1/my-carts/:slug) ----
   if (pathname === '/api/v1/my-carts') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
     const auth = await authenticateRequest(request, env);
@@ -1481,6 +1503,45 @@ export async function onRequest(context) {
     const catalog = await loadMergedCatalog(env, rawUrl, true);
     const mine = catalog.carts.filter((c) => c.owner_id === auth.user.id);
     return jsonResp(200, { ok: true, carts: mine }, request, env);
+  }
+
+  if (pathname.startsWith('/api/v1/my-carts/')) {
+    if (request.method !== 'DELETE') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
+    if (!kv || typeof kv.put !== 'function') {
+      return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
+    }
+    const auth = await authenticateRequest(request, env);
+    if (!auth.authenticated || !auth.user) {
+      return jsonResp(401, { ok: false, error: 'authentication required' }, request, env);
+    }
+    if (auth.user.banned) {
+      return jsonResp(403, { ok: false, error: 'account is banned' }, request, env);
+    }
+    if (!verifyCsrf(request, auth)) {
+      return jsonResp(403, { ok: false, error: 'invalid or missing CSRF token' }, request, env);
+    }
+    const slug = pathname.slice('/api/v1/my-carts/'.length);
+    if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
+    const catalog = await loadMergedCatalog(env, rawUrl, true);
+    const hit = catalog.carts.find((c) => c.slug === slug);
+    if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
+    if (hit.owner_id !== auth.user.id && auth.user.role !== 'admin') {
+      return jsonResp(403, { ok: false, error: 'forbidden: you do not own this cart' }, request, env);
+    }
+    if ((hit.official || hit.kind === 'bootloader') && auth.user.role !== 'admin') {
+      return jsonResp(403, { ok: false, error: 'official or bootloader carts can only be removed by an admin' }, request, env);
+    }
+    const stats = await loadStats(kv);
+    await kvDelete(kv, 'meta:' + slug);
+    await kvDelete(kv, 'src:' + slug);
+    await kvDelete(kv, 'icon:' + slug);
+    await kvDelete(kv, 'auth:' + slug);
+    const slugs = (await kv.get('index:slugs', 'json')) || [];
+    await kv.put('index:slugs', JSON.stringify(slugs.filter((s) => s !== slug)));
+    if (!stats.deleted_slugs.includes(slug)) stats.deleted_slugs.push(slug);
+    delete stats.cart_overrides[slug];
+    await appendAuditKv(kv, stats, auth.user, 'author.cart.delete', slug, 'removed by owner');
+    return jsonResp(200, { ok: true, deleted: slug }, request, env);
   }
 
   // ---- Telemetry (/api/v1/telemetry/install) ----

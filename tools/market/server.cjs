@@ -730,7 +730,7 @@ function createMarketServer(opts) {
       });
     }
 
-    // ---- My Carts (/api/v1/my-carts) ----
+    // ---- My Carts (/api/v1/my-carts, DELETE /api/v1/my-carts/:slug) ----
     if (pathname === '/api/v1/my-carts') {
       if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       const auth = aa.authenticateRequest(req);
@@ -744,6 +744,37 @@ function createMarketServer(opts) {
         .map((x) => x.entry)
         .filter((c) => c.owner_id === auth.user.id);
       return sendJson(req, res, 200, { ok: true, carts: mine });
+    }
+
+    if (pathname.startsWith('/api/v1/my-carts/')) {
+      if (req.method !== 'DELETE') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+      const auth = aa.authenticateRequest(req);
+      if (!auth.authenticated || !auth.user) {
+        return sendJson(req, res, 401, { ok: false, error: 'authentication required' });
+      }
+      if (auth.user.banned) {
+        return sendJson(req, res, 403, { ok: false, error: 'account is banned' });
+      }
+      if (!aa.verifyCsrf(req, auth)) {
+        return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
+      }
+      const slug = pathname.slice('/api/v1/my-carts/'.length);
+      if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+      const hit = loadCatalogAll().find((x) => x.entry.slug === slug);
+      if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+      if (hit.entry.owner_id !== auth.user.id && auth.user.role !== 'admin') {
+        return sendJson(req, res, 403, { ok: false, error: 'forbidden: you do not own this cart' });
+      }
+      if ((hit.entry.official || hit.entry.kind === 'bootloader') && auth.user.role !== 'admin') {
+        return sendJson(req, res, 403, { ok: false, error: 'official or bootloader carts can only be removed by an admin' });
+      }
+      const slugDir = safeSlugDir(slug);
+      if (slugDir && fs.existsSync(slugDir)) {
+        fs.rmSync(slugDir, { recursive: true, force: true });
+      }
+      aa.markCartDeleted(slug);
+      aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
+      return sendJson(req, res, 200, { ok: true, deleted: slug });
     }
 
     // ---- Telemetry (/api/v1/telemetry/install) ----

@@ -3146,6 +3146,7 @@
         publishBtn: $('btnPublish'),
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
         getProject: function () { return screenProject(); },
+        getScreenCanvas: function () { return $('screen'); },
         getCartMeta: function () {
           const c = cartById(cartId);
           return { id: cartId, title: c ? c.title : cartId };

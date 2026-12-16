@@ -646,13 +646,41 @@ function createAuthAdmin(opts) {
     };
   }
 
+  function appendAuthErrorParam(pathStr, reason) {
+    const clean = String(reason || 'auth_failed').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'auth_failed';
+    const sep = pathStr.includes('?') ? '&' : '?';
+    return pathStr + sep + 'auth_error=' + encodeURIComponent(clean);
+  }
+
   async function handleCallback(req, urlObj) {
+    const oauthErr = urlObj.searchParams.get('error') || '';
     const code = urlObj.searchParams.get('code') || '';
     const stateParam = urlObj.searchParams.get('state') || '';
+    const cookies = parseCookies(req.headers && req.headers.cookie);
+    const secure = isSecureRequest(req);
+    const clearOAuth = buildCookie(OAUTH_COOKIE, '', { maxAge: 0, httpOnly: true, sameSite: 'Lax', secure });
+
+    if (oauthErr) {
+      let retPath = '/';
+      if (stateParam) {
+        const cookieParsed = verifyToken('ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
+        if (cookieParsed && constantTimeEqual(cookieParsed.id, stateParam)) {
+          const tx = oauthStates.get(stateParam);
+          oauthStates.delete(stateParam);
+          const rc = tx && validateReturnTo(tx.return_to);
+          if (rc && rc.ok) retPath = rc.path;
+        }
+      }
+      return {
+        ok: true,
+        location: appendAuthErrorParam(retPath, oauthErr),
+        cookies: [clearOAuth],
+      };
+    }
+
     if (!code || !stateParam) {
       return { ok: false, status: 400, error: 'missing code or state' };
     }
-    const cookies = parseCookies(req.headers && req.headers.cookie);
     const cookieParsed = verifyToken('ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
     if (!cookieParsed || !constantTimeEqual(cookieParsed.id, stateParam)) {
       return { ok: false, status: 400, error: 'invalid or mismatched OAuth state' };
@@ -681,9 +709,7 @@ function createAuthAdmin(opts) {
       return { ok: false, status: 403, error: 'account is banned' };
     }
 
-    const secure = isSecureRequest(req);
     const sessOut = createSessionForUser(user, secure);
-    const clearOAuth = buildCookie(OAUTH_COOKIE, '', { maxAge: 0, httpOnly: true, sameSite: 'Lax', secure });
     appendAudit(user, 'auth.login', user.id, 'provider=' + user.provider);
 
     const retCheck = validateReturnTo(tx.return_to);

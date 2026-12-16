@@ -116,19 +116,21 @@ The Bootloader itself (`console/carts/launcher.ember`) can be updated over the C
 2. Before saving the override (`ember-pocket:v1:bootloader:override`), the console hashes the download and dry-run compiles it.
 3. **Watchdog fallback:** Before cold-loading a bootloader override, `EP.CartMarket` sets a watchdog flag (`ember-pocket:v1:bootloader:booting = "1"`). Once the new bootloader boots cleanly, the flag is cleared. If the override crashes, traps, or hangs before completing boot, the next load detects the armed watchdog, quarantines the override, logs a warning, and transparently falls back to the built-in launcher cart.
 
-## 5. Publishing from the Web IDE
+## 5. SSO Login, Publishing from the Web IDE & My Carts
 
-Use the **Publish to Market** dialog in the Web IDE toolbar:
+Use the **Sign In (SSO)** button in the top header and the **Publish** button in the Web IDE toolbar:
 
-1. Sign in (when publishing to a live Market backend) and fill in **Slug**, **Title**, **Author**, **Tag** (`ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `TACTICS`, `DEMO`), **Version**, and **Summary** (plus optional **Changelog** and 24x24 BMP icon).
-2. The IDE bundles multi-file projects into one `.ember` file, computes the SHA-256 hash locally, and validates metadata before submitting.
-3. Publish directly via `POST /api/v1/carts`, or export a static catalog entry (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`) for a pull request and rebuild the index:
+1. **SSO Sign-In:** Choose an enabled Single Sign-On provider (GitHub OAuth 2.0, Google OIDC, or generic OIDC — all using PKCE `S256` and single-use `state` cookies). Sessions are `HttpOnly; SameSite=Lax; Secure` HMAC-signed tokens backed by revocable server/KV storage, with double-submit `X-CSRF-Token` protection on every state-changing request. Cancelling at the provider redirects cleanly back with a status notice.
+2. **Publish to Market:** Fill in **Slug**, **Title**, **Author**, **Tag** (`GAME`, `ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `DEMO`, `TOOL`, `MUSIC`), **Version**, and **Summary** (plus optional **Changelog**). The IDE bundles multi-file projects into one `.ember` file, reads `@cart.*` headers (including `min_runtime_version`), computes the SHA-256 hash locally, and automatically suggests the next bumped `version` / `version_code` when updating a cart you already own.
+3. **24x24 BMP Icon:** Upload an uncompressed 24x24 BMP or click **Capture Screen** to encode the live console screen directly into a valid 24x24 24-bit BMP icon with live preview.
+4. **My Carts Management:** Click **My Carts** in the header to view installs/status for your published carts, open a pre-filled **Update** release dialog, or **Delete** your own community cart (`DELETE /api/v1/my-carts/:slug`).
+5. **Offline Bundle Export:** Even when offline or connected to a read-only catalog host, **Export Market Bundle** downloads `<slug>-market.json` for offline signing or pull-request submission (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`):
 
 ```bash
 node tools/market/build_index.cjs --carts-dir market/carts --out _site/api/v1
 ```
 
-## 6. Self-Hosting & Cloudflare Pages Functions
+## 6. Self-Hosting, Cloudflare Pages SSO & Admin Panel
 
 ### Static Catalog Builder
 
@@ -136,21 +138,28 @@ node tools/market/build_index.cjs --carts-dir market/carts --out _site/api/v1
 
 ### Local / Self-Hosted Node Server
 
-`tools/market/server.cjs` is a zero-dependency Node HTTP server implementing the full read/write v1 API (`GET /api/v1/index.json`, `GET /api/v1/carts/<slug>/cart.ember`, `POST /api/v1/carts`) with body caps (1.5 MiB), path-traversal guards, anti-rollback, publish-token / author-key anti-hijack, CORS, and per-IP rate limiting:
+`tools/market/server.cjs` is a zero-dependency Node HTTP server implementing the full read/write v1 API (catalog, SSO OAuth2/OIDC+PKCE, authenticated `POST /api/v1/carts`, `GET/DELETE /api/v1/my-carts`, global leaderboards `/api/v1/leaderboards/:slug`, telemetry, and `/api/v1/admin/*`) with 1.5 MiB body caps, path-traversal guards, anti-rollback, ownership enforcement, and per-IP/user rate limiting:
 
 ```bash
+EMBER_ALLOW_DEV_AUTH=1 EMBER_SESSION_SECRET=local-dev-secret-change-me \
 node tools/market/server.cjs \
   --host 127.0.0.1 --port 8787 \
   --carts-dir market/carts \
   --static-web web/console
 ```
 
-Point any Ember Pocket instance at a local or custom server via `?market=http://127.0.0.1:8787/api/v1` (or any `https://` endpoint).
+Point any Ember Pocket instance (or `/admin/`) at a local or custom server via `?market=http://127.0.0.1:8787/api/v1` (or any `https://` endpoint).
 
-### Cloudflare Pages Functions
+### Cloudflare Pages Functions & Environment Variables
 
-`functions/api/v1/[[route]].js` deploys directly on Cloudflare Pages:
+`functions/api/v1/[[route]].js` and `functions/api/v1/leaderboards/[[route]].js` deploy directly on Cloudflare Pages:
 
 - **Static read-only mode (default):** merges and serves the staged `/api/v1/` static assets from `env.ASSETS` with zero extra bindings.
-- **Dynamic publish mode:** bind a KV namespace named `EMBER_MARKET_KV` to enable `POST /api/v1/carts` uploads, per-slug publish-token checks, and per-IP rate limiting (10 publishes / 60s), merged live on top of static assets.
-- **Additional official keys:** optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
+- **Dynamic publish, SSO login, Admin & Leaderboards:** configure these bindings/secrets in **Cloudflare Dashboard > Workers & Pages > Settings > Environment variables & KV bindings**:
+  - `EMBER_MARKET_KV` (KV namespace binding) — stores published carts, OAuth PKCE transactions, revocable sessions, user profiles, leaderboards, telemetry, and audit logs.
+  - `EMBER_SESSION_SECRET` (secret, 32+ random chars) — HMAC-SHA256 signing key for session and OAuth state cookies.
+  - **GitHub SSO:** `EMBER_OAUTH_GITHUB_CLIENT_ID` and `EMBER_OAUTH_GITHUB_CLIENT_SECRET` (register callback URL `https://<your-domain>/api/v1/auth/callback`).
+  - **Google SSO:** `EMBER_OAUTH_GOOGLE_CLIENT_ID` and `EMBER_OAUTH_GOOGLE_CLIENT_SECRET` (same callback URL).
+  - **Generic OIDC SSO:** `EMBER_OIDC_CLIENT_ID`, `EMBER_OIDC_CLIENT_SECRET`, `EMBER_OIDC_AUTH_URL`, `EMBER_OIDC_TOKEN_URL`, `EMBER_OIDC_USERINFO_URL`, and optional `EMBER_OIDC_NAME`.
+  - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` and/or `EMBER_ADMIN_SUBS` (comma-separated bootstrap admin identities). Signed-in admins get the **Admin** link in the header and full catalog moderation, user role/ban management, leaderboard moderation, and backend telemetry at `/admin/`.
+  - **Policy & Signing:** set `EMBER_REQUIRE_AUTH=1` to require SSO login (or valid signature/token) on `POST /api/v1/carts`, and optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
