@@ -1,6 +1,6 @@
 # Declarations
 
-Ember has seven kinds of declaration: `fn`, `struct`, `global`, `let`, `auto`, `const`, and the `mut`
+Ember has six kinds of declaration: `fn`, `struct`, `global`, `let`, `const`, and the `mut`
 modifier that attaches to `let`. This page is the full reference for each of them, plus the built-in
 function annotations (`entry`, `on_tick`, `event`, `on_reload`, `obf`, `obf_keyed`) and the
 default-parameter-values feature. For what can go inside a function body (statements, control flow,
@@ -147,7 +147,7 @@ global g_addr: u64 = 0;
 
 Annotations are not supported on globals.
 
-## Locals: `let`, `mut`, `auto`, `const`
+## Locals: `let`, `mut`, `const`
 
 Inside a function body you have several ways to introduce a local:
 
@@ -157,45 +157,38 @@ Inside a function body you have several ways to introduce a local:
 | `let x = expr;` | immutable | inferred from `expr` | required |
 | `let mut x: type = expr;` | mutable | explicit | required |
 | `let mut x = expr;` | mutable | inferred from `expr` | required |
-| `auto x = expr;` | immutable | inferred from `expr` | required |
 | `const x: type = expr;` | immutable, compile-time constant | explicit | required |
 | `const x = expr;` | immutable, compile-time constant | inferred from `expr` | required |
 
 ```ember
 fn scratch() -> i64 {
     let mut a: i64 = 10;
-    auto b = a * 2;        // auto infers i64 from a * 2
-    let c = a * 3;         // bare let with no ': TYPE' infers exactly like auto does
+    let b = a * 2;          // bare let infers i64 from a * 2
+    let mut c = a * 3;      // let mut infers i64 and allows reassignment
     const C: i64 = 100;
 
     a = a + 1;              // ok, a is mut
     a += 5;                 // ok, compound assignment is still assignment
+    c += 1;
 
     return a + b + c + C;
 }
 ```
 
-Omitting `: TYPE` on a `let`, `let mut`, or `const` local falls back to the exact same
-type-inference-from-initializer behavior as `auto` - internally these are indistinguishable once
-parsed. There is no meaningful difference between `auto x = expr;` and a type-less `let x = expr;`
-other than which keyword you typed; both need an initializer to infer from, and both give you an
-immutable binding (add `mut` on the `let` form if you need to reassign it - `auto mut` is not valid
-syntax, so reach for `let mut x = expr;` when you want a mutable, type-inferred local).
+Omitting `: TYPE` on a `let`, `let mut`, or `const` local infers the type from its initializer.
+`let x = expr;` and `const x = expr;` are immutable; add `mut` (`let mut x = expr;`) when you need
+to reassign the local. (The older `auto x = expr;` alias has been removed — use `let x = expr;`.)
 
-> **NOTE:** `auto` never accepts an explicit `: TYPE` clause at all - `auto x: i64 = 5;` is a parse
-> error, not a redundant-but-legal annotation. `auto` only ever has the bare `auto x = expr;` form.
-> If you want a declared type visible at the declaration site, use `let x: TYPE = expr;` instead of
-> reaching for `auto` with a type annotation bolted on.
-
-`auto` and bare `let`/`const` all require an initializer; there is nothing to infer or bind
-otherwise. Leaving one off is a compile error asking you to add either `: TYPE` or an initializer.
+Type-inferred `let`/`const` declarations always require an initializer; there is nothing to infer
+from otherwise. Leaving one off is a compile error asking you to add either `: TYPE` or an
+initializer.
 
 ### Type Inference Defaults for String Literals
 
 When the initializer is a bare string literal (`"..."` or an f-string) and there is no explicit
-`: TYPE` to adapt to - that is, exactly the `auto x = "literal";` / type-less `let x = "literal";`
-case - the inferred type defaults to the `string` handle type, not `u8[]`. This is true even though
-a string literal used in an explicitly-typed context can also convert to `u8[]` (see
+`: TYPE` to adapt to - that is, a type-inferred `let x = "literal";` declaration - the inferred
+type defaults to the `string` handle type, not `u8[]`. This is true even though a string literal
+used in an explicitly-typed context can also convert to `u8[]` (see
 [Types](10-types.md#string-literals-and-the-string-handle)); with no expected type at all to guide
 that choice, `string` is the default because it is the far more generally useful type for "a
 variable holding a string literal" - a `u8[]`-inferred local could not be passed to any native
@@ -203,10 +196,10 @@ expecting `string` (for example `print_string`) without an explicit `: string` a
 after the fact.
 
 ```ember
-auto name = "EMBER";           // inferred as string, not u8[]
+let name = "EMBER";            // inferred as string, not u8[]
 print_string(name);            // works directly, no annotation needed
 
-let greeting = "hello";        // same inference, via bare let instead of auto
+let greeting = "hello";        // same inference via bare let
 let combined: string = greeting + " world";
 ```
 
