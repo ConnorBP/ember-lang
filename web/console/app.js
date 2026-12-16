@@ -1281,6 +1281,14 @@
 
   function syncLeaderboardCart(c, forceOriginal) {
     if (!cartMarket) return;
+    if (cartMarket.isDevSandbox && cartMarket.isDevSandbox()) {
+      if (c && c.id !== 'launcher') {
+        cartMarket.setDevSandbox(true, (c.marketSlug || c.id || 'local_sandbox'));
+      } else {
+        cartMarket.clearActiveCart();
+      }
+      return;
+    }
     if (!c || c.id === 'launcher' || c.user || c.preview) {
       cartMarket.clearActiveCart();
       return;
@@ -3152,6 +3160,14 @@
           return { id: cartId, title: c ? c.title : cartId };
         },
         getErrCount: function () { return errCount; },
+        getDevSandbox: function () { return !!(cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()); },
+        setDevSandbox: function (on) {
+          if (!cartMarket || !cartMarket.setDevSandbox) return false;
+          var c = cartById(cartId);
+          cartMarket.setDevSandbox(!!on, (c && (c.marketSlug || c.id)) || 'local_sandbox');
+          if (!on) syncLeaderboardCart(c, false);
+          return cartMarket.isDevSandbox();
+        },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });
