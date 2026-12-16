@@ -17,8 +17,9 @@
 // fallback for spilled VRegs and for non-candidate VRegs (float/slice/struct).
 
 #include "regalloc.hpp"
-#include "ast.hpp"        // Type, Prim (for is_int / is_float / is_slice)
-#include "x64_emitter.hpp" // Reg enum values
+#include "ast.hpp"           // Type, Prim (for is_int / is_float / is_slice)
+#include "x64_emitter.hpp"   // Reg enum values
+#include "arm64_emitter.hpp" // XReg enum values
 
 #include <algorithm>
 #include <cassert>
@@ -63,7 +64,30 @@ constexpr Reg KEYED_REG_POOL[] = {
 };
 constexpr int32_t KEYED_POOL_SIZE = int32_t(sizeof(KEYED_REG_POOL) / sizeof(KEYED_REG_POOL[0]));
 
-// rbx is at index 0 and is already saved by the standard prologue.
+// ARM64 AAPCS64 callee-saved pool (x19 is the context reg — avoided).
+// x20 is at index 0: already saved by emit_arm64's standard prologue at
+// thf.frame.rbx_save_offset, so regalloc adds no extra save slot for it.
+// x21..x24 are saved/restored by emit_arm64's TryCatch/Throw catch_bufs[0]
+// (offsets [48..79]), so x20..x24 are safe across calls and exceptions.
+// x25..x28 are leaf-only callee-saved GPRs dropped whenever may_unwind is true.
+constexpr XReg ARM64_REG_POOL[] = {
+    XReg::x20,  // 20 — already saved at rbx_save_offset
+    XReg::x21,  // 21 — catch-saved [48]
+    XReg::x22,  // 22 — catch-saved [56]
+    XReg::x23,  // 23 — catch-saved [64]
+    XReg::x24,  // 24 — catch-saved [72]
+    XReg::x25,  // 25 — leaf-only (!may_unwind)
+    XReg::x26,  // 26 — leaf-only (!may_unwind)
+    XReg::x27,  // 27 — leaf-only (!may_unwind)
+    XReg::x28,  // 28 — leaf-only (!may_unwind)
+};
+constexpr int32_t ARM64_POOL_SIZE = int32_t(sizeof(ARM64_REG_POOL) / sizeof(ARM64_REG_POOL[0]));
+constexpr int32_t ARM64_CATCH_SAFE_COUNT = 5;  // x20..x24
+
+constexpr int32_t MAX_POOL_SIZE = ARM64_POOL_SIZE > POOL_SIZE ? ARM64_POOL_SIZE : POOL_SIZE;
+
+// Index 0 in every pool (rbx on X64, x20 on Arm64) is already saved by the
+// standard prologue at thf.frame.rbx_save_offset.
 constexpr int32_t RBX_POOL_IDX = 0;
 
 inline int32_t round16(int32_t n) { return (n + 15) & ~15; }
@@ -126,6 +150,7 @@ bool is_reg_candidate(const ThinInstr& in) {
 struct VRegRef { VReg vreg; bool is_def; };
 
 void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
+    auto is_pair = [](const Type* ty) { return ty && (ty->is_slice || ty->is_lambda); };
     if (in.op == ThinOp::CopyBytes) {
         // CopyBytes' dst is a USE (the destination pointer, when non-zero).
         // When base_kind != GlobalsBase, src1 != 0 is also a USE (the source
@@ -137,8 +162,23 @@ void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
         for (VReg a : in.args) if (a != 0) out.push_back({a, false});
         return;
     }
-    if (in.dst != 0) out.push_back({in.dst, true});
-    if (in.src1 != 0) out.push_back({in.src1, false});
+    const bool call_op = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                          in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule);
+    const bool dst_is_pair = in.dst != 0 && (
+        in.op == ThinOp::MakeSlice ||
+        (call_op ? is_pair(in.ret_type) : is_pair(in.meta.type)));
+    if (in.dst != 0) {
+        out.push_back({in.dst, true});
+        if (dst_is_pair) out.push_back({VReg(in.dst + 1), true});
+    }
+    if (in.src1 != 0) {
+        out.push_back({in.src1, false});
+        if (!call_op && is_pair(in.meta.type) &&
+            (in.op == ThinOp::Move || in.op == ThinOp::StoreFrame ||
+             in.op == ThinOp::StoreGlobal || in.op == ThinOp::StoreAddr)) {
+            out.push_back({VReg(in.src1 + 1), false});
+        }
+    }
     if (in.src2 != 0) out.push_back({in.src2, false});
     for (VReg a : in.args) if (a != 0) out.push_back({a, false});
 }
@@ -175,9 +215,14 @@ bool is_plain_int_type(const Type* ty) {
            (ty->is_int() || ty->prim == Prim::Bool);
 }
 
-void collect_refs_term(const ThinTerm& term, std::vector<VRegRef>& out) {
+void collect_refs_term(const ThinTerm& term, const Type* ret_type,
+                       std::vector<VRegRef>& out) {
     if (term.cond != 0) out.push_back({term.cond, false});
-    if (term.ret != 0) out.push_back({term.ret, false});
+    if (term.ret != 0) {
+        out.push_back({term.ret, false});
+        if (ret_type && (ret_type->is_slice || ret_type->is_lambda))
+            out.push_back({VReg(term.ret + 1), false});
+    }
 }
 
 // A live interval for a VReg: [start, end] in the linear instruction sequence.
@@ -190,7 +235,8 @@ struct LiveInterval {
 
 } // namespace
 
-void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
+void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
+                  RegAllocTarget target) {
     thf.ra.enabled = false;
     thf.ra.map.clear();
     thf.ra.frame_reg_map.clear();
@@ -199,9 +245,18 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
 
     if (thf.blocks.empty()) return;
 
+    const bool use_arm64 = (target == RegAllocTarget::Arm64) ||
+                           (target == RegAllocTarget::Native &&
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+                            true
+#else
+                            false
+#endif
+                           );
+
     // Exception handlers: skip allocation entirely (see op_is_exception_handler).
-    // Functions that can be unwound through (calls / throw): drop rsi/rdi from
-    // the pool (see op_may_unwind_or_call).
+    // Functions that can be unwound through (calls / throw): drop non-catch-saved
+    // pool registers (rsi/rdi on Win64 X64; x25..x28 on ARM64).
     [[maybe_unused]] bool may_unwind = false;
     for (const auto& blk : thf.blocks) {
         for (const auto& in : blk.instrs) {
@@ -210,13 +265,16 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         }
     }
 
-    // Select the active pool: the legacy six-register pool (default, byte/value
-    // compatible with the pre-Red-5 path) or the keyed five-register pool with
-    // r15 removed (Red 5 §6.4). RBX_POOL_IDX (0) is the same in both pools —
-    // rbx is first and already saved by the standard prologue.
-    Reg active_pool[POOL_SIZE];
+    // Select the active register pool (integer reg_ids matching Reg or XReg).
+    // Index 0 (rbx on X64, x20 on ARM64) is always the prologue-saved register.
+    int32_t active_pool[MAX_POOL_SIZE];
     int32_t active_pool_size = 0;
-    {
+    if (use_arm64) {
+        const int32_t limit = may_unwind ? ARM64_CATCH_SAFE_COUNT : ARM64_POOL_SIZE;
+        for (int32_t i = 0; i < limit; ++i) {
+            active_pool[active_pool_size++] = int32_t(ARM64_REG_POOL[i]);
+        }
+    } else {
         const Reg* base_pool = exclude_r15 ? KEYED_REG_POOL : REG_POOL;
         const int32_t base_size = exclude_r15 ? KEYED_POOL_SIZE : POOL_SIZE;
         for (int32_t i = 0; i < base_size; ++i) {
@@ -227,7 +285,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
 #else
             if (may_unwind && (base_pool[i] == Reg::rsi || base_pool[i] == Reg::rdi)) continue;
 #endif
-            active_pool[active_pool_size++] = base_pool[i];
+            active_pool[active_pool_size++] = int32_t(base_pool[i]);
         }
     }
     int32_t pool = (num_regs > 0 && num_regs <= active_pool_size) ? num_regs : active_pool_size;
@@ -326,7 +384,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         }
         {
             std::vector<VRegRef> refs;
-            collect_refs_term(blk.term, refs);
+            collect_refs_term(blk.term, thf.ret_type, refs);
             for (const auto& r : refs) {
                 if (!r.is_def && !blk_def[bi].count(r.vreg)) blk_use[bi].insert(r.vreg);
             }
@@ -384,7 +442,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     for (const auto& pos : positions) {
         std::vector<VRegRef> refs;
         if (pos.in) collect_refs(*pos.in, refs);
-        else if (pos.term) collect_refs_term(*pos.term, refs);
+        else if (pos.term) collect_refs_term(*pos.term, thf.ret_type, refs);
         for (const auto& r : refs) {
             extend_interval(r.vreg, pos.flat, pos.flat);
         }
@@ -445,7 +503,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
             for (const auto& r : refs) unreachable_vregs.insert(r.vreg);
         }
         std::vector<VRegRef> trefs;
-        collect_refs_term(thf.blocks[bi].term, trefs);
+        collect_refs_term(thf.blocks[bi].term, thf.ret_type, trefs);
         for (const auto& r : trefs) unreachable_vregs.insert(r.vreg);
     }
 
@@ -676,15 +734,23 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     hot_slots.reserve(frame_accesses.size());
     std::unordered_map<int32_t, bool> loop_carried_slots;
     for (const auto& blk : thf.blocks) {
-        bool has_backedge = false;
-        if (blk.term.kind == TermKind::Jmp) has_backedge = blk.term.target <= blk.id;
-        else if (blk.term.kind == TermKind::Branch)
-            has_backedge = blk.term.target <= blk.id || blk.term.false_target <= blk.id;
-        if (!has_backedge) continue;
-        for (const auto& in : blk.instrs) {
-            if (in.op == ThinOp::StoreFrame && in.src1 != 0 && in.src2 == 0 &&
-                in.meta.frame_off != 0 && in.meta.field_off == 0)
-                loop_carried_slots[in.meta.frame_off] = true;
+        uint32_t back_target = UINT32_MAX;
+        if (blk.term.kind == TermKind::Jmp && blk.term.target <= blk.id)
+            back_target = blk.term.target;
+        else if (blk.term.kind == TermKind::Branch) {
+            if (blk.term.target <= blk.id) back_target = std::min(back_target, blk.term.target);
+            if (blk.term.false_target <= blk.id) back_target = std::min(back_target, blk.term.false_target);
+        }
+        if (back_target == UINT32_MAX) continue;
+        // Include every block in [back_target, blk.id] (e.g. while-loop body_bb
+        // before the budget-check latch block that carries the backedge).
+        for (const auto& b : thf.blocks) {
+            if (b.id < back_target || b.id > blk.id) continue;
+            for (const auto& in : b.instrs) {
+                if (in.op == ThinOp::StoreFrame && in.src1 != 0 && in.src2 == 0 &&
+                    in.meta.frame_off != 0 && in.meta.field_off == 0)
+                    loop_carried_slots[in.meta.frame_off] = true;
+            }
         }
     }
     for (const auto& [off, count] : frame_accesses) {

@@ -1078,8 +1078,10 @@ the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm
   backends; Win64 ABI, shadow space, `r14 = context_t*`.
 - **macOS ARM64 (Apple Silicon)** — ThinIR-only, AAPCS64, `MAP_JIT` W^X
   (`pthread_jit_write_protect_np` + mandatory `mprotect(PROT_READ|PROT_EXEC)`
-  + `sys_icache_invalidate`, 16 KiB pages). Frame-only (no regalloc yet);
-  `x19 = context_t*`, never `x18`. Host thunks in `darwin_arm64_thunks.S`;
+  + `sys_icache_invalidate`, 16 KiB pages). Full CFG-aware linear-scan register
+  allocation (`x20..x24` catch-saved + `x25..x28` leaf-only, plus hot loop-carried
+  scalar frame-slot promotion); `x19 = context_t*`, never `x18`. Host thunks in
+  `darwin_arm64_thunks.S`;
   coroutines via a hand-written AAPCS64 context switch
   (`darwin_arm64_ctx_switch.S`, no `ucontext`). Self-hosted codegen emits
   AArch64 via `cg_target`/`CG_TARGET_ARM64`. **56/56 CTest, 471/471 lang_suite**
@@ -1633,7 +1635,7 @@ hardware-gated platform ports (Intel macOS, Windows ARM64, `arm64e` PAC, 32-bit
 x86) remain documented above rather than queued here.
 
 - [x] **ThinIR `--passes` Parity for `slice_bounds` & `string_decrypt`** (`bench/bench_codegen_paths.cpp`): lift the remaining two `ir_safe = false` benchmark paths to full ThinIR `--passes` support (slice index/bounds lowering & inline-XOR string decryption) with CTests and benchmark verification.
-- [ ] **ARM64 Linear-Scan Register Allocation** (`src/thin_emit_arm64.cpp`, `src/regalloc.cpp`): wire the CFG-aware linear-scan register allocator into the ARM64 backend (currently frame-only on macOS/Linux ARM64) so ARM64 matches x86-64 register allocation under `--passes`.
+- [x] **ARM64 Linear-Scan Register Allocation** (`src/thin_emit_arm64.cpp`, `src/regalloc.cpp`): wire the CFG-aware linear-scan register allocator into the ARM64 backend (`x20..x24` catch-saved + `x25..x28` leaf-only, `catch_bufs[0][48..79]` unwind preservation, and hot loop-carried scalar frame-slot promotion) so ARM64 matches x86-64 register allocation under `--passes`.
 - [ ] **Self-Hosted Compiler Full-Language Expansion** (`self_hosted/`): extend `lex.ember`, `parse.ember`, `sema.ember`, and `codegen.ember` to support by-ref lambda captures (`[&x]`), coroutines/`yield`, annotations, cross-module linking, and IR backend support (lifting remaining `-3xx` fail-closed stubs).
 - [ ] **OS I/O Extension Sub-Registrations (Directory Listing & Subprocess Execution)** (`docs/planning/plan_OS_IO_EXTENSIONS.md`): add the remaining `PERM_FFI`-gated sub-registration helpers for directory listing and subprocess execution in `extensions/io/` with strict permission and sandbox CTests.
 - [ ] **VST3 Ember Audio Plugin Wrapper — Later Phases (MIDI, Sidechain, Presets & Example Plugins)** (`docs/planning/plan_VST3_EMBER_WRAPPER.md`): implement MIDI/instrument support, sidechain routing, f64 processing, latency/tail reporting, preset management, and additional example Ember plugins (delay, filter, synth) with headless DSP and realtime contract tests.

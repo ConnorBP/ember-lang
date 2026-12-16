@@ -20,7 +20,11 @@
 //   • "rbx role" (callee-saved temp): x20. Saved in the prologue to
 //     thf.frame.rbx_save_offset (=-8), restored in the epilogue.
 //
-// FRAME-ONLY (no regalloc): thf.ra is IGNORED (ra.enabled treated as false).
+// STAGE 3 REGALLOC: when thf.ra.enabled, emit_arm64 consumes the AAPCS64
+// callee-saved register assignments (x20..x24 catch-saved in catch_bufs[0]
+// [48..79], plus x25..x28 for leaf functions; x19=ctx avoided, x20 already
+// saved at rbx_save_offset) and promoted scalar frame slots (frame_reg_map).
+// When thf.ra.enabled == false, emit_arm64 uses the all-frame-slot path.
 // Every VReg materializes from its frame slot to x9 (int) / v0 (float); every
 // def computes the result in x9 / v0 then stores to the dst frame slot. Scalar
 // frame slots are 8 bytes (mirrors emit_x64: store_rax_to_rbp is an 8-byte
@@ -174,10 +178,58 @@ struct EmitCtx {
     // (thin_emit.cpp:155-165, 687-727).
     std::shared_ptr<gc::GcFrameMap> gc_map;
     bool gc_active() const { return ctx.use_gc_env; }
+    const RegAllocResult* ra = nullptr;  // Stage 3: linear-scan regalloc (&thf.ra)
 
-    EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c) {}
+    EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {}
 
     const StructLayoutTable* structs() const { return ctx.structs; }
+
+    static bool is_arm64_pool_reg(int32_t rid) {
+        return rid >= int32_t(XReg::x20) && rid <= int32_t(XReg::x28);
+    }
+    bool is_emitter_slot(int32_t off) const {
+        return off < 0 && -int64_t(off) > int64_t(thf.frame.frame_size);
+    }
+    const RegAllocResult::Assign* ra_get(VReg v) const {
+        if (!ra || !ra->enabled || v == 0) return nullptr;
+        auto it = ra->map.find(v);
+        return it != ra->map.end() ? &it->second : nullptr;
+    }
+    bool ra_in_reg(VReg v) const {
+        const auto* a = ra_get(v);
+        return a && a->in_reg;
+    }
+    XReg ra_reg(VReg v) const {
+        const auto* a = ra_get(v);
+        return (a && a->in_reg) ? XReg(a->reg_id) : XReg::x9;
+    }
+    int32_t ra_frame_off(VReg v) const {
+        const auto* a = ra_get(v);
+        return (a && !a->in_reg) ? a->frame_off : 0;
+    }
+    bool ra_promoted_frame(int32_t off) const {
+        return ra && ra->enabled && !is_emitter_slot(off) &&
+               ra->frame_reg_map.find(off) != ra->frame_reg_map.end();
+    }
+    XReg ra_frame_reg(int32_t off) const {
+        auto it = ra->frame_reg_map.find(off);
+        return it != ra->frame_reg_map.end() ? XReg(it->second) : XReg::x9;
+    }
+    void require_no_saved_reg_bytes(VReg v, int64_t off, int64_t span, const char* what) const {
+        auto overlaps = [&](int64_t slot) { return off < slot + 8 && slot < off + span; };
+        bool bad = off + span > 0 || overlaps(int64_t(thf.frame.rbx_save_offset));
+        if (!bad && ra && ra->enabled) {
+            for (int32_t s : ra->save_offsets) {
+                if (overlaps(int64_t(s))) { bad = true; break; }
+            }
+        }
+        if (!bad) return;
+        throw std::runtime_error(
+            std::string("emit_arm64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads [x29" + std::to_string(off) + ", x29" +
+            std::to_string(off + span) + "), which reaches a callee-saved register's save slot "
+            "or the saved x29/x30 pair");
+    }
 
     // Stage B rebind: resolve a CallNative target by name from ctx.natives.
     void* resolve_native_ptr(const std::string& name) const {
@@ -601,10 +653,24 @@ struct EmitCtx {
     // turned an unhomed/undefined VReg into whatever x9 happened to hold
     // (a script-chosen value in several F21/F22 shapes).
     void load_int_vreg(VReg v) {
+        if (ra_in_reg(v)) {
+            e.mov_reg(XReg::x9, ra_reg(v));
+            normalize_x9(vreg_type(v));
+            x9_vreg = v;
+            return;
+        }
         auto it = vregs.find(v);
         int32_t off = (it != vregs.end()) ? it->second.frame_off : 0;
+        if (!is_emitter_slot(off) && ra && ra->enabled) {
+            int32_t ro = ra_frame_off(v);
+            if (ro != 0) off = ro;
+        }
         if (off != 0) {
-            frame_load64(XReg::x9, off);
+            if (ra_promoted_frame(off)) {
+                e.mov_reg(XReg::x9, ra_frame_reg(off));
+            } else {
+                frame_load64(XReg::x9, off);
+            }
             normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
             x9_vreg = v;
         } else if (v != 0 && v == x9_vreg) {
@@ -716,20 +782,29 @@ struct EmitCtx {
     // both words contiguously (home(v+1) == home(v)+8), but a pair can also
     // be two independently-defined scalars (the lambda {slot, env} words, as
     // forwarded by the forward pass), whose homes are unrelated.
-    void load_slice_vreg_into(XReg ptr_reg, XReg len_reg, VReg v) {
-        auto it = vregs.find(v);
-        auto it2 = vregs.find(v + 1);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            const int32_t len_off = (it2 != vregs.end() && it2->second.frame_off != 0)
-                                    ? it2->second.frame_off : 0;
-            if (len_off == 0) fail_unhomed("slice second-word", v + 1);
-            require_raw_home_bytes(v, it->second.type, 8, "pair first-word");
-            require_raw_home_bytes(v + 1, it2->second.type, 8, "pair second-word");
-            frame_load64(ptr_reg, it->second.frame_off);
-            frame_load64(len_reg, len_off);
+    void load_pair_word_into(XReg dst, VReg w, const char* what) {
+        if (ra_in_reg(w)) {
+            e.mov_reg(dst, ra_reg(w));
             return;
         }
-        fail_unhomed("slice", v);
+        auto it = vregs.find(w);
+        int32_t off = (it != vregs.end()) ? it->second.frame_off : 0;
+        if (!is_emitter_slot(off) && ra && ra->enabled) {
+            int32_t ro = ra_frame_off(w);
+            if (ro != 0) off = ro;
+        }
+        if (off == 0) fail_unhomed(what, w);
+        if (ra_promoted_frame(off)) {
+            e.mov_reg(dst, ra_frame_reg(off));
+            return;
+        }
+        require_raw_home_bytes(w, it != vregs.end() ? it->second.type : nullptr, 8, what);
+        require_no_saved_reg_bytes(w, off, 8, what);
+        frame_load64(dst, off);
+    }
+    void load_slice_vreg_into(XReg ptr_reg, XReg len_reg, VReg v) {
+        load_pair_word_into(ptr_reg, v, "pair first-word");
+        load_pair_word_into(len_reg, v + 1, "pair second-word");
     }
     // Record a dst slice VReg's production. The result is {ptr_reg, len_reg}
     // (default x0/x1). Store both words to the dst's home — meta.frame_off,
@@ -779,7 +854,17 @@ struct EmitCtx {
     // entry is reset first (see pin_float_dst).
     void pin_int_dst(VReg dst, const ThinMeta& meta, const Type* ty) {
         if (dst == 0) return;
-        int32_t off = meta.frame_off != 0 ? meta.frame_off : ext_home_for(dst);
+        if (ra_in_reg(dst)) {
+            vregs[dst] = VRegInfo{0, ty};
+            normalize_x9(ty);
+            e.mov_reg(ra_reg(dst), XReg::x9);
+            x9_vreg = dst;
+            x9_def_this_instr = true;
+            return;
+        }
+        int32_t ra_off = (ra && ra->enabled) ? ra_frame_off(dst) : 0;
+        int32_t off = meta.frame_off != 0 ? meta.frame_off
+                    : (ra_off != 0 ? ra_off : ext_home_for(dst));
         vregs[dst] = VRegInfo{0, ty};
         const int32_t ph = private_home_for(dst);
         if (off != 0 || ph != 0) normalize_x9(ty);
@@ -1244,6 +1329,22 @@ struct EmitCtx {
             materialize_frame_addr(XReg::x10, rso);
             e.str64(XReg::x20, XReg::x10, 0);
         }
+        // Stage 3: save additional callee-saved registers used by ARM64 regalloc.
+        // x20 is already saved above; skip it.
+        if (ra && ra->enabled) {
+            for (size_t i = 0; i < ra->used_reg_ids.size(); ++i) {
+                XReg r = XReg(ra->used_reg_ids[i]);
+                if (r == XReg::x20) continue;
+                int32_t off = ra->save_offsets[i];
+                check_frame_span(off, 8, "regalloc save");
+                if (off >= -256 && off <= 255) {
+                    e.stur64(r, XReg::x29, off);
+                } else {
+                    materialize_frame_addr(XReg::x10, off);
+                    e.str64(r, XReg::x10, 0);
+                }
+            }
+        }
         // Precise GC: link this frame's record onto the shadow stack. x9 is
         // volatile + free here (no value live yet).
         emit_gc_frame_record_prologue();
@@ -1253,6 +1354,21 @@ struct EmitCtx {
         // (the record lives in this frame). Uses x10 (NOT x0, which holds the
         // i64 return value at every exit).
         emit_gc_frame_record_epilogue();
+        // Stage 3: restore callee-saved registers used by ARM64 regalloc (x20 below).
+        if (ra && ra->enabled) {
+            for (size_t i = 0; i < ra->used_reg_ids.size(); ++i) {
+                XReg r = XReg(ra->used_reg_ids[i]);
+                if (r == XReg::x20) continue;
+                int32_t off = ra->save_offsets[i];
+                check_frame_span(off, 8, "regalloc restore");
+                if (off >= -256 && off <= 255) {
+                    e.ldur64(r, XReg::x29, off);
+                } else {
+                    materialize_frame_addr(XReg::x10, off);
+                    e.ldr64(r, XReg::x10, 0);
+                }
+            }
+        }
         // ldur x20, [x29, rbx_save_offset]
         int32_t rso = thf.frame.rbx_save_offset;
         check_frame_span(rso, 8, "x20 restore");
@@ -1354,7 +1470,7 @@ struct EmitCtx {
             if (a0 == 0 && afo0 != -1) add(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8));
             return;
         }
-        if (in.dst != 0 && pins_to_meta_slot(in)) {
+        if (in.dst != 0 && pins_to_meta_slot(in) && !ra_in_reg(in.dst)) {
             add(in.meta.frame_off, defines_slice_result(in) ? 16 : 8);
             if (!out.empty()) out.back().by = in.dst;
         }
@@ -1389,6 +1505,37 @@ struct EmitCtx {
                     "emit_arm64: x20 save slot (rbx_save_offset " + std::to_string(rso) +
                     ") overlaps the saved x29/x30 pair or the caller's frame");
             base = std::max(base, (-rso + 15) & ~int64_t(15));
+        }
+        if (ra && ra->enabled) {
+            if (ra->used_reg_ids.size() != ra->save_offsets.size())
+                throw std::runtime_error(
+                    "emit_arm64: regalloc used_reg_ids/save_offsets size mismatch");
+            for (size_t i = 0; i < ra->used_reg_ids.size(); ++i) {
+                if (!is_arm64_pool_reg(ra->used_reg_ids[i]))
+                    throw std::runtime_error(
+                        "emit_arm64: regalloc assigned non-pool register id " +
+                        std::to_string(ra->used_reg_ids[i]));
+                const int64_t so = int64_t(ra->save_offsets[i]);
+                if (so >= 0 || so + 8 > 0)
+                    throw std::runtime_error(
+                        "emit_arm64: regalloc save slot (offset " + std::to_string(so) +
+                        ") overlaps the saved x29/x30 pair or the caller's frame");
+                base = std::max(base, (-so + 15) & ~int64_t(15));
+            }
+            for (const auto& [v, a] : ra->map) {
+                (void)v;
+                if (a.in_reg && !is_arm64_pool_reg(a.reg_id))
+                    throw std::runtime_error(
+                        "emit_arm64: regalloc map assigned non-pool register id " +
+                        std::to_string(a.reg_id));
+            }
+            for (const auto& [off, rid] : ra->frame_reg_map) {
+                (void)off;
+                if (!is_arm64_pool_reg(rid))
+                    throw std::runtime_error(
+                        "emit_arm64: regalloc frame_reg_map assigned non-pool register id " +
+                        std::to_string(rid));
+            }
         }
         int64_t next = base;
         // THIN_MAX_FRAME_BYTES bounds the FINAL frame (lowered frame + the
@@ -1460,11 +1607,14 @@ struct EmitCtx {
                     (in.op == ThinOp::MakeSlice || in.meta.frame_off == 0))
                     ext_slice_home[in.dst] = alloc(16);
                 // a scalar result with no frame home lives only in x9 / v0
-                if (!two && (in.op == ThinOp::IndexAddr ||
-                             (pins_to_meta_slot(in) && in.meta.frame_off == 0)))
+                // (skip values assigned a callee-saved register by regalloc).
+                if (!two && !ra_in_reg(in.dst) &&
+                    (in.op == ThinOp::IndexAddr ||
+                     (pins_to_meta_slot(in) && in.meta.frame_off == 0)))
                     reg_only.push_back({in.dst, p, result_is_float(in)});
                 const bool ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
-                if (in.meta.frame_off != 0 && (ordinary_load || pins_to_meta_slot(in)) &&
+                if (!ra_in_reg(in.dst) && in.meta.frame_off != 0 &&
+                    (ordinary_load || pins_to_meta_slot(in)) &&
                     !(gc_active() && result_is_lambda(in)))
                     defs.push_back({in.dst, p, in.meta.frame_off,
                                     int64_t(in.meta.frame_off) + (two ? 16 : 8), two});
@@ -1727,6 +1877,17 @@ struct EmitCtx {
                 gp_idx += 1;
             }
         }
+
+        // Seed promoted frame-slot registers after ABI parameters have been
+        // spilled (mirrors emit_x64). Local slots may still be uninitialized
+        // here, but every well-formed source read is dominated by its local's
+        // StoreFrame initialization, which overwrites the promoted register.
+        if (ra && ra->enabled) {
+            for (const auto& [off, reg_id] : ra->frame_reg_map) {
+                frame_load64(XReg(reg_id), off);
+            }
+            x9_vreg = 0;
+        }
     }
     // Spill an incoming struct/fixed-array-by-value param to its frame slot
     // `off`, using the AAPCS64 classification. Advances gp_idx/fp_idx by the
@@ -1979,7 +2140,10 @@ struct EmitCtx {
                 // kGpArgRegs[8] out of bounds.
                 if (gp_idx + 2 > 8)
                     fail_stack_args("call arguments", "a slice/lambda argument does not fit in x0-x7");
-                load_slice_vreg_into(kGpArgRegs[gp_idx], kGpArgRegs[gp_idx + 1], v);
+                VReg len_v = (i + 1 < in.args.size() && in.args[i + 1] != 0)
+                                 ? in.args[i + 1] : VReg(v + 1);
+                load_pair_word_into(kGpArgRegs[gp_idx],     v,     "pair first-word");
+                load_pair_word_into(kGpArgRegs[gp_idx + 1], len_v, "pair second-word");
                 gp_idx += 2;
                 ++i;  // consume the len VReg
                 continue;
@@ -2467,8 +2631,12 @@ struct EmitCtx {
                 pin_slice_dst(in.dst, in.meta, ty, XReg::x0, XReg::x1);
                 break;
             }
-            // ordinary frame load: x9 = [x29 + meta.frame_off]
-            frame_load64(XReg::x9, in.meta.frame_off);
+            // ordinary frame load: x9 = promoted reg OR [x29 + meta.frame_off]
+            if (ra_promoted_frame(in.meta.frame_off)) {
+                e.mov_reg(XReg::x9, ra_frame_reg(in.meta.frame_off));
+            } else {
+                frame_load64(XReg::x9, in.meta.frame_off);
+            }
             normalize_x9(ty);
             record_dst_x9(in.dst, ty);
             if (in.dst != 0) {
@@ -2545,6 +2713,8 @@ struct EmitCtx {
             // Ordinary scalar locals: 8-byte store (the established slot width).
             if (in.meta.field_off != 0) {
                 store_x9_elem(XReg::x29, in.meta.frame_off, in.meta.width);
+            } else if (ra_promoted_frame(in.meta.frame_off)) {
+                e.mov_reg(ra_frame_reg(in.meta.frame_off), XReg::x9);
             } else {
                 frame_store64(XReg::x9, in.meta.frame_off);
                 // (an exact-width field store never becomes a home: an 8-byte
@@ -2859,8 +3029,8 @@ struct EmitCtx {
             }
             // add base -> x9 = base + index*width
             if (in.src1 != 0 && vreg_is_slice(in.src1)) {
-                // slice base: ptr is the slice's first word
-                load_slice_vreg_into(XReg::x9, XReg::x10, in.src1);  // x9=ptr, x10=len
+                // slice base: ptr is the slice's first word (len word is unused here)
+                load_pair_word_into(XReg::x9, in.src1, "slice base");
                 e.add_reg(XReg::x9, XReg::x9, XReg::x12);
             } else if (in.src1 != 0) {
                 // vreg-held base address
@@ -2997,9 +3167,9 @@ struct EmitCtx {
         // ── try/catch/throw (Phase 5) ──
         // The save area is context_t::catch_bufs[catch_depth] (80-byte stride,
         // 10 * int64_t, opaque -- we control both save+restore, no libc
-        // jmp_buf). ARM64 layout:
+        // jmp_buf). ARM64 layout (80 bytes):
         //   [0]=x19(ctx) [8]=x20(rbx-role) [16]=x29(FP) [24]=x30(LR)
-        //   [32]=SP [40]=catch-entry PC [48..79]=reserved
+        //   [32]=SP [40]=catch-entry PC [48]=x21 [56]=x22 [64]=x23 [72]=x24
         // plan_MACOS_ARM64.md Phase 5 (advisor-guided). Self-contained register
         // save/restore — no host setjmp checkpoint needed for in-JIT catch.
         case ThinOp::TryCatch: {
@@ -3028,10 +3198,15 @@ struct EmitCtx {
             e.add_reg(XReg::x9, XReg::x9, XReg::x11);  // x9  = catch_depth * 80
             e.add_reg(XReg::x10, XReg::x10, XReg::x9); // x10 = &catch_bufs[cd]
             // save callee-saved regs the JIT uses: [0]=x19 [8]=x20 [16]=x29 [24]=x30
+            // and catch-safe regalloc regs: [48]=x21 [56]=x22 [64]=x23 [72]=x24
             e.stur64(XReg::x19, XReg::x10, 0);
             e.stur64(XReg::x20, XReg::x10, 8);
             e.stur64(XReg::x29, XReg::x10, 16);
             e.stur64(XReg::x30, XReg::x10, 24);
+            e.stur64(XReg::x21, XReg::x10, 48);
+            e.stur64(XReg::x22, XReg::x10, 56);
+            e.stur64(XReg::x23, XReg::x10, 64);
+            e.stur64(XReg::x24, XReg::x10, 72);
             // save SP: [32]. add x9, sp, #0 reads SP (reg 31 = SP in ADD).
             e.add_reg_imm(XReg::x9, XReg::sp, 0);
             e.stur64(XReg::x9, XReg::x10, 32);
@@ -3168,11 +3343,15 @@ struct EmitCtx {
             st_ctx32(XReg::x9, context_offsets::depth());
             // load catch-entry PC into x9 BEFORE restoring regs/SP (buf addr in x10).
             e.ldur64(XReg::x9, XReg::x10, 40);  // x9 = catch PC
-            // restore callee-saved regs.
+            // restore callee-saved regs (including catch-safe regalloc x21..x24).
             e.ldur64(XReg::x19, XReg::x10, 0);
             e.ldur64(XReg::x20, XReg::x10, 8);
             e.ldur64(XReg::x29, XReg::x10, 16);
             e.ldur64(XReg::x30, XReg::x10, 24);
+            e.ldur64(XReg::x21, XReg::x10, 48);
+            e.ldur64(XReg::x22, XReg::x10, 56);
+            e.ldur64(XReg::x23, XReg::x10, 64);
+            e.ldur64(XReg::x24, XReg::x10, 72);
             // restore SP LAST (switches to the catching frame's stack).
             // add sp, x11, #0 needs x11 = saved SP; load it from [buf+32] into x11.
             e.ldur64(XReg::x11, XReg::x10, 32);

@@ -656,7 +656,7 @@ int main() {
         bool any_r15 = false, any_reg = false;
         for (auto& fn : prog.funcs) {
             ThinFunction thf = lower_function(fn, ctx);
-            run_regalloc(thf, 0, /*exclude_r15=*/true);
+            run_regalloc(thf, 0, /*exclude_r15=*/true, RegAllocTarget::X64);
             for (const auto& [v, a] : thf.ra.map) {
                 if (a.in_reg) { any_reg = true; if (a.reg_id == 15) any_r15 = true; }
             }
@@ -669,7 +669,7 @@ int main() {
         bool legacy_any_r15 = false;
         for (auto& fn : prog.funcs) {
             ThinFunction thf = lower_function(fn, ctx);
-            run_regalloc(thf, 0, /*exclude_r15=*/false);
+            run_regalloc(thf, 0, /*exclude_r15=*/false, RegAllocTarget::X64);
             for (const auto& [v, a] : thf.ra.map)
                 if (a.in_reg && a.reg_id == 15) legacy_any_r15 = true;
         }

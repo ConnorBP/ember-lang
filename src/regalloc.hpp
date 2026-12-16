@@ -50,21 +50,29 @@
 
 namespace ember {
 
+// Target register-pool selector for run_regalloc.
+//   Native: host ISA (Arm64 on AArch64 hosts, X64 otherwise).
+//   X64:    x86-64 callee-saved pool (rbx, r12, r13, r15, rsi, rdi; rbx at idx 0).
+//   Arm64:  AAPCS64 callee-saved pool (x20..x24 catch-saved + x25..x28 leaf-only;
+//           x20 at idx 0, already saved at rbx_save_offset; x19 = ctx avoided).
+enum class RegAllocTarget : uint8_t {
+    Native = 0,
+    X64    = 1,
+    Arm64  = 2,
+};
+
 // Run linear-scan register allocation over thf. Populates thf.ra (the
 // RegAllocResult) and extends thf.frame (frame_size / next_local_off) to add
 // save slots for the callee-saved registers used. When thf.ra.enabled is
 // already false OR the function has no register candidates, this is a no-op
-// (thf.ra.enabled stays false, emit_x64 uses the all-frame-slot path).
+// (thf.ra.enabled stays false, emitters use the all-frame-slot path).
 //
 // num_regs: the number of pool registers to allow (0 = use the full pool).
 // Defaults to 0 (full pool) — the host may pass a smaller number for testing.
 //
-// exclude_r15: when true, r15 is removed from the pool (Red 5 keyed mode,
-// plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md §6.4: reserve r15 for the
-// transient route word). The pool drops from 6 registers (rbx/r12/r13/r15/rsi/
-// rdi) to 5 (rbx/r12/r13/rsi/rdi). Legacy mode (exclude_r15=false) retains the
-// existing six-register behavior and byte/value compatibility. Default false
-// = the legacy six-register pool unchanged.
-void run_regalloc(ThinFunction& thf, int32_t num_regs = 0, bool exclude_r15 = false);
+// exclude_r15: on X64, removes r15 from the pool (Red 5 keyed mode, §6.4).
+// Ignored on Arm64.
+void run_regalloc(ThinFunction& thf, int32_t num_regs = 0, bool exclude_r15 = false,
+                  RegAllocTarget target = RegAllocTarget::Native);
 
 } // namespace ember
