@@ -94,6 +94,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - **Growable arrays** of any POD element (structs, `f64`, `i32`, typed enums), with `len`, iteration, bounds-checked indexing and the GA-SAFE-03 quotas.
   - **Typed maps:** numeric keys first; string keys after GA-RT-01 handle reclamation.
   - **Compatibility:** the existing `array_*` and `map_*` natives keep working, and console carts are unchanged.
+- [ ] **Untyped-Enum Hint Inside a Namespace Names the Wrong Spelling** (found 2026-12-17 verifying batch 3, PR #37): binding an untyped namespaced enum says "declare the enum as `enum M::E : <int>`", but inside `namespace M` the declaration is written `enum E : <int>`. Print the in-namespace spelling, and add an expect-error fixture.
 - [ ] **Array Repeat Literals `[v; N]` & Zero-Default Globals** (`docs/planning/GAP_ANALYSIS_2026-12.md` GA-LANG-16 item 0; found 2026-12-17 fixing Mosskeep):
   - `global buf: u8[432];` is a parse error ("expected '='"), and `[0; 432]` does not exist, so a cart's scratch buffer needs a written-out literal.
   - Add `[v; N]` wherever array literals are allowed, and zero-default global arrays and scalars, documented in TYPE_SYSTEM and the guide.
