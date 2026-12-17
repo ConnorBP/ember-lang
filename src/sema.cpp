@@ -659,6 +659,7 @@ struct Checker {
     const ModuleExportTable* module_exports = nullptr;  // v0.5 cross-module exports (mod::fn resolution)
     bool gc_env_enabled = false;                        // Tier 3: SemaLimits::gc_env (--gc-env / use_gc_env)
     bool strict_globals = false;                        // GA-SAFE-02: SemaLimits::strict_globals (--strict-globals)
+    bool checked_arith_ = false;                        // --debug: SemaLimits::checked_arith (unused until the overflow-trap step)
 
     // scope stack for locals/params
     // array_elem_ty: the inferred element type (u8/f32/i64) when this Var holds
@@ -8333,6 +8334,7 @@ SemaResult sema(Program& prog,
         c.br_budget_override = limits->borrow_retain_steps;
         c.gc_env_enabled = limits->gc_env;
         c.strict_globals = limits->strict_globals;
+        c.checked_arith_ = limits->checked_arith;
     }
     c.natives = &natives;
     c.script_slots = &script_slots;

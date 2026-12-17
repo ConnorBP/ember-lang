@@ -373,6 +373,34 @@ static bool malformed_rejection() {
         const uint8_t* end = empty.data();
         if (deserialize_thin_function(cur, end, "x", 0, out, &derr)) return false;
     }
+    // (g) trap_reason beyond TRAP_REASON_LAST is rejected (term and instruction
+    // meta); the last valid ordinal still loads.
+    {
+        auto roundtrip = [&](ThinFunction f, std::string* why) {
+            std::vector<uint8_t> b2; std::string e2;
+            if (!serialize_thin_function(f, b2, &e2)) { *why = "serialize: " + e2; return false; }
+            const uint8_t* cur = b2.data();
+            const uint8_t* end = b2.data() + b2.size();
+            ThinFunction o2;
+            return deserialize_thin_function(cur, end, "x", 0, o2, why);
+        };
+        std::string why;
+        auto term_trap = build_hand_thinfn();
+        term_trap.blocks[0].term.kind = TermKind::Trap;
+        term_trap.blocks[0].term.trap_reason = uint8_t(TRAP_REASON_LAST + 1);
+        if (roundtrip(term_trap, &why)) return false;
+        if (why.find("invalid trap_reason ordinal") == std::string::npos) return false;
+        auto meta_trap = build_hand_thinfn();
+        meta_trap.blocks[0].instrs[0].meta.trap_reason = uint8_t(TRAP_REASON_LAST + 1);
+        why.clear();
+        if (roundtrip(meta_trap, &why)) return false;
+        if (why.find("invalid trap_reason ordinal") == std::string::npos) return false;
+        auto ok_trap = build_hand_thinfn();
+        ok_trap.blocks[0].term.kind = TermKind::Trap;
+        ok_trap.blocks[0].term.trap_reason = TRAP_REASON_LAST;
+        why.clear();
+        if (!roundtrip(ok_trap, &why)) { std::printf("    (TRAP_REASON_LAST rejected: %s)\n", why.c_str()); return false; }
+    }
     return true;
 }
 

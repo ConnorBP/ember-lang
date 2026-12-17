@@ -49,6 +49,7 @@ struct Module {
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable overloads;
     std::vector<uint8_t> fn_allowlist;
+    // checked_arith stays false (release arithmetic): the console never runs --debug.
     CodeGenCtx ctx;
     std::string src;                      // the source this module was compiled from (reset-record lookup)
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)

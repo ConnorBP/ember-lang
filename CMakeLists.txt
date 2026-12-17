@@ -1244,6 +1244,14 @@ target_link_libraries(em_cli_emit_test PRIVATE ember)
 add_test(NAME em_cli_emit COMMAND em_cli_emit_test $<TARGET_FILE:ember_cli>)
 set_tests_properties(em_cli_emit PROPERTIES TIMEOUT 30)
 
+# --debug (checked arithmetic) .em header flag + load policy: a module compiled in
+# one mode is refused by a host running the other (plain IR and raw-code .em).
+add_test(NAME em_debug_flag
+    COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_debug_flag_test.sh
+            $<TARGET_FILE:ember_cli> ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+            ${CMAKE_CURRENT_BINARY_DIR}/em_debug_flag_work)
+set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
+
 # ---- IR-backend (--passes) end-to-end execution gate ----
 # Reusable driver that shells out to the real ember_cli.exe `run --passes` path
 # and compares the process exit code to an expected value. Pins the

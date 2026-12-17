@@ -112,6 +112,7 @@ check_expected_errors() {
 #   // flags: --gc-env    lambda envs on the tracing GC heap (ember_cli only;
 #                         codegen, so nothing for the frontend checkers)
 #   // flags: --ffi       grant PERM_FFI (ember_cli --ffi / sema_check --ffi)
+#   // flags: --debug     checked signed arithmetic (ember_cli and sema_check)
 #   // flags: --strict-globals  a non-foldable global initializer is an error
 #                         (ember_cli and sema_check)
 # file_flags FILE TOOL sets FLAGS to the arguments for TOOL ("cli", "sema" or
@@ -131,6 +132,7 @@ file_flags() {
         case "$tok" in
             --gc-env)          [ "$kind" = cli ] && FLAGS+=(--gc-env) ;;
             --ffi|--allow-io)  { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--ffi) ;;
+            --debug)           { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--debug) ;;
             --strict-globals)  { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--strict-globals) ;;
             *) FLAGS_ERR="$tok"; return 1 ;;
         esac

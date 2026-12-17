@@ -773,6 +773,7 @@ struct ParsedModule {
     uint32_t entry_slot = EM_NO_ENTRY;
     size_t dispatch_size = 0;
     uint32_t version = EM_VERSION_V1;
+    bool checked_arith = false;   // header EM_FLAG_CHECKED_ARITH
     // F2 v4 signature block (parsed but NOT yet verified; verification runs in
     // load_em_file_impl BEFORE alloc_executable_rw). `sig_payload_len` is the
     // byte length of the SIGNED payload (offset 0 .. sig block start); it is
@@ -798,6 +799,7 @@ struct StagedModule {
     uint32_t entry_slot = EM_NO_ENTRY;
     uint32_t version = EM_VERSION_V1;
     std::vector<EmSignature> signatures_by_slot;
+    bool checked_arith = false;
     bool is_v6 = false;
     bool v6_keyed = false;
     uint8_t v6_dispatch_mode = 0;
@@ -823,6 +825,7 @@ struct StagedModule {
         signatures_by_slot.swap(out.signatures_by_slot);
         std::swap(entry_slot, out.entry_slot);
         std::swap(version, out.format_version);
+        std::swap(checked_arith, out.checked_arith);
         std::swap(is_v6, out.is_v6);
         std::swap(v6_keyed, out.v6_keyed);
         std::swap(v6_dispatch_mode, out.v6_dispatch_mode);
@@ -1015,7 +1018,8 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
         set_error(err, "em_loader: format: unsupported version " + std::to_string(version)); return false;
     }
     mod.version = version;
-    if(flags!=0){set_error(err,"em_loader: format: unsupported flags");return false;}
+    if(flags&~EM_FLAG_CHECKED_ARITH){set_error(err,"em_loader: format: unsupported flags");return false;}
+    mod.checked_arith=(flags&EM_FLAG_CHECKED_ARITH)!=0;
     if(version==EM_VERSION_V1) {
         if(reserved[0]||reserved[1]||reserved[2]){set_error(err,"em_loader: format: unsupported v1 reserved fields");return false;}
     } else {
@@ -1466,6 +1470,22 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     ParsedModule parsed;
     if (!parse_file(file, parsed, registry, natives, module_permissions, err)) return false;
 
+    // Arithmetic-mode policy (--debug): refuse a mismatch before any code is
+    // published. A null policy means ReleaseOnly.
+    {
+        const EmArithMode am = load_policy ? load_policy->arith_mode : EmArithMode::ReleaseOnly;
+        if (parsed.checked_arith && am == EmArithMode::ReleaseOnly) {
+            set_error(err, "em_loader: module was compiled with --debug (checked arithmetic) "
+                           "but the host accepts release modules only");
+            return false;
+        }
+        if (!parsed.checked_arith && am == EmArithMode::DebugOnly) {
+            set_error(err, "em_loader: module was compiled without --debug (release arithmetic) "
+                           "but the host accepts debug modules only");
+            return false;
+        }
+    }
+
     // FIX 3 (EM_FORMAT_RED_TEAM 2026-07-11): reject raw-x86 formats (v1-v4)
     // by default. v1-v4 store raw x86 machine code — an arbitrary-code-
     // execution surface by construction (the loader maps the bytes executable
@@ -1737,6 +1757,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     staged.names = std::move(parsed.names);
     staged.entry_slot = parsed.entry_slot;
     staged.version = parsed.version;
+    staged.checked_arith = parsed.checked_arith;
     // RC59 / R8 (K5): a raw-code function that binds the coroutine-yield
     // native is a coroutine body (IR functions are scanned in the re-emit
     // loop below; their native_bindings are still empty here).

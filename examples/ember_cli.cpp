@@ -373,6 +373,8 @@ static void usage(FILE* out) {
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
+        "                     (default: release, wraps); .em modules are mode-checked on load\n"
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
@@ -623,11 +625,31 @@ static int resolve_bare_link(const ember::ModuleRegistry& reg, const std::string
 // recursion in a loaded IR module is a recoverable trap (exit 70) instead of
 // running unmetered / overflowing the native stack. Raw v1-v4 (and v5
 // is_ir=0) code is copied, not re-emitted, so this changes nothing for it.
-static ember::EmLoadPolicy cli_em_policy(uint32_t perms, bool allow_raw) {
+// --debug (checked arithmetic) for the pipe / live drivers, which compile through
+// compile_script and load .em modules without a RunOptions in hand.
+static bool g_cli_debug = false;
+
+// `debug` selects which arithmetic mode of .em the loader accepts: a mismatch is
+// refused before any code is published (EmArithMode, em_loader.hpp).
+static ember::EmLoadPolicy cli_em_policy(uint32_t perms, bool allow_raw, bool debug) {
     ember::EmLoadPolicy p{perms, allow_raw};
+    p.arith_mode = debug ? ember::EmArithMode::DebugOnly : ember::EmArithMode::ReleaseOnly;
     p.context_reg_guards = true;
     p.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     return p;
+}
+
+// A loader refusal for the arithmetic-mode mismatch (--debug vs release): returns
+// true after printing the CLI's actionable message, false when `lerr` is some
+// other load error.
+static bool report_em_arith_mismatch(const std::string& path, const std::string& lerr) {
+    const bool built_debug = lerr.find("compiled with --debug") != std::string::npos;
+    const bool built_release = lerr.find("compiled without --debug") != std::string::npos;
+    if (!built_debug && !built_release) return false;
+    const char* had = built_debug ? "with" : "without";
+    std::fprintf(stderr, "em: %s was compiled %s --debug; rebuild it or run %s --debug\n",
+                 path.c_str(), had, had);
+    return true;
 }
 
 // Resolve + vet a script-chosen `link "path"` target. Relative paths resolve
@@ -735,6 +757,7 @@ struct RunOptions {
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
     bool strict_globals = false;  // --strict-globals: a non-foldable global initializer is a sema error
+    bool debug = false;           // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow
 };
 
 // `status` tells the `ember test` runner HOW the run ended, so a compile
@@ -883,9 +906,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             linked_ems.emplace_back();
             std::string lerr;
             EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
-                                                   g_em_policy.allow_raw_script_links);
+                                                   g_em_policy.allow_raw_script_links, opts.debug);
             if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
+                if (!report_em_arith_mismatch(path, lerr))
+                    std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                 do_cleanup(); return {2};
             }
             uint32_t id = registry.find_by_name(ld.alias);
@@ -903,9 +927,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                 linked_ems.emplace_back();
                 std::string lerr;
                 EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
-                                                       g_em_policy.allow_raw_script_links);
+                                                       g_em_policy.allow_raw_script_links, opts.debug);
                 if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                    std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
+                    if (!report_em_arith_mismatch(path, lerr))
+                        std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                     do_cleanup(); return {2};
                 }
                 uint32_t id = registry.find_by_name(ld.alias);
@@ -918,6 +943,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     SemaLimits sema_limits;
     sema_limits.gc_env = opts.gc_env;
     sema_limits.strict_globals = opts.strict_globals;
+    sema_limits.checked_arith = opts.debug;
     try {
         sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
                   &overloads, &struct_layouts, &module_exports, &sema_limits);
@@ -996,6 +1022,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- dispatch table + codegen ctx (mirrors em_roundtrip_test) ----
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
+    ctx.checked_arith = opts.debug;   // --debug: signed arithmetic traps IntegerOverflow
     ctx.globals_base = gb.base;
     ctx.globals_index = &gb.index;
     ctx.globals_types = &gb.types;
@@ -1224,6 +1251,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- v0.5 --emit-em: pre-compile the parsed module to a .em bundle ----
     if (!opts.emit_em_path.empty()) {
         EmModule mod;
+        mod.checked_arith = opts.debug;   // header flag EM_FLAG_CHECKED_ARITH
         mod.functions.reserve(fns.size());
         const std::vector<uint8_t>& globals_bytes = gb_store;
         size_t raw_fns = 0;
@@ -1323,7 +1351,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             for (auto& r : mod.functions) r.ir_blob.clear();
             std::string lerr;
             LoadedModule trial;
-            EmLoadPolicy trial_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u, /*allow_raw=*/true);
+            EmLoadPolicy trial_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u, /*allow_raw=*/true, opts.debug);
             if (!write_em_bytes_v5(mod_v5, v5_bytes, &lerr)) {
                 write_v5 = false;
             } else if (!load_em_bytes(v5_bytes.data(), v5_bytes.size(), trial, &lerr, nullptr,
@@ -1724,6 +1752,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // (TC41/TC85), one or more per line:
 //   // flags: --gc-env             lambda envs on the tracing GC heap
 //   // flags: --strict-globals     a non-foldable global initializer is an error
+//   // flags: --debug              checked signed arithmetic (widens nothing; no --trust-test-flags needed)
 //   // flags: --ffi                grant PERM_FFI (print/file/path natives;
 //                                  also call_raw / make_executable, i.e. raw
 //                                  native code). `--allow-io` is an alias.
@@ -1746,6 +1775,7 @@ struct TestClassifier {
     std::vector<std::string> expect_traps;    // `// expect-trap:` substrings (Run)
     bool flag_gc_env = false;                 // `// flags: --gc-env`
     bool flag_strict_globals = false;         // `// flags: --strict-globals`
+    bool flag_debug = false;                  // `// flags: --debug` (widens nothing: honoured without --trust-test-flags)
     bool flag_ffi = false;                    // `// flags: --ffi`
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
@@ -1781,7 +1811,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -1822,6 +1852,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
                 while (fs_ >> tok) {
                     if (tok == "--gc-env") flag_gc_env = true;
                     else if (tok == "--strict-globals") flag_strict_globals = true;
+                    else if (tok == "--debug") flag_debug = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
                     else if (flags_error.empty()) flags_error = tok;
                 }
@@ -1860,14 +1891,14 @@ static TestClassifier classify_test(const fs::path& filepath) {
         tc.expected_exit = int(n & 0xFF);
 #endif
         tc.expect_traps = std::move(expect_traps);
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
 
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
-    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -2040,7 +2071,8 @@ struct TestChildRecord {
 };
 
 static int run_test_command(const std::string& dir, bool in_process = false,
-                            bool strict_expect = false, bool trust_test_flags = false) {
+                            bool strict_expect = false, bool trust_test_flags = false,
+                            bool force_debug = false) {
     if (!fs::exists(dir) || !fs::is_directory(dir)) {
         std::fprintf(stderr, "ember test: no such directory: %s\n", dir.c_str());
         return 2;
@@ -2084,6 +2116,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
         opts.strict_globals = tc.flag_strict_globals;   // `// flags: --strict-globals`
+        opts.debug = force_debug || tc.flag_debug;      // `ember test --debug` / `// flags: --debug`
         if (!tc.flags_error.empty()) {
             std::printf("not ok %d - %s (unknown `// flags:` option '%s')\n",
                         test_num, name.c_str(), tc.flags_error.c_str());
@@ -2400,7 +2433,7 @@ static std::unique_ptr<CompiledScript> compile_script(
             }
             cs->linked_ems.emplace_back();
             std::string lerr;
-            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links);
+            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
             if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                 err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
             }
@@ -2415,7 +2448,7 @@ static std::unique_ptr<CompiledScript> compile_script(
                 if (!g.ok()) { err = "link '" + ld.target + "' rejected: circular link"; return nullptr; }
                 cs->linked_ems.emplace_back();
                 std::string lerr;
-                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links);
+                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
                 if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                     err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
                 }
@@ -2427,7 +2460,9 @@ static std::unique_ptr<CompiledScript> compile_script(
 
     SemaResult sr;
     try {
-        sr = sema(cs->prog, natives, slots, 0, &overloads, &cs->struct_layouts, &module_exports);
+        SemaLimits live_limits;
+        live_limits.checked_arith = g_cli_debug;
+        sr = sema(cs->prog, natives, slots, 0, &overloads, &cs->struct_layouts, &module_exports, &live_limits);
     } catch (const safety::DepthLimitExceeded& e) {
         err = std::string("fatal: ") + e.what();
         return nullptr;
@@ -2467,6 +2502,7 @@ static std::unique_ptr<CompiledScript> compile_script(
 
     cs->table = std::make_unique<DispatchTable>(cs->prog.funcs.size());
     CodeGenCtx ctx;
+    ctx.checked_arith = g_cli_debug;   // --debug (pipe / live)
     ctx.globals_base = cs->gb.base;
     ctx.globals_index = &cs->gb.index;
     ctx.globals_types = &cs->gb.types;
@@ -2617,9 +2653,10 @@ static int run_pipe_command(const std::string& config_path) {
             std::string lerr;
             // Operator-chosen module path: raw native .em stays the back-compat
             // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em.
-            EmLoadPolicy em_policy = cli_em_policy(0u, !g_em_policy.deny_raw_operator);
+            EmLoadPolicy em_policy = cli_em_policy(0u, !g_em_policy.deny_raw_operator, g_cli_debug);
             if (!load_em_file(m.path.c_str(), em_mods.back(), &lerr, nullptr, &natives, nullptr, &em_policy)) {
-                std::fprintf(stderr, "ember pipe: module '%s' (.em load) failed: %s\n", m.alias.c_str(), lerr.c_str());
+                if (!report_em_arith_mismatch(m.path, lerr))
+                    std::fprintf(stderr, "ember pipe: module '%s' (.em load) failed: %s\n", m.alias.c_str(), lerr.c_str());
                 return 2;
             }
             LoadedModule& lm = em_mods.back();
@@ -2976,6 +3013,7 @@ static int cli_main(int argc, char** argv) {
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
     bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
+    bool debug = false;          // --debug: checked (trapping) signed arithmetic
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -3025,6 +3063,9 @@ static int cli_main(int argc, char** argv) {
             // at load (a call, another mutable global) is a sema error instead
             // of a warning (it starts at zero/null either way).
             strict_globals = true;
+        } else if (a == "--debug") {
+            // Debug build: signed + - * neg ++ -- += -= *= trap IntegerOverflow.
+            debug = true;
         } else if (a == "--gc-env") {
             // #20: allocate lambda closure envs on the tracing GC heap
             // (ext_gc) instead of as stack-frame temps, so lambdas can outlive
@@ -3132,17 +3173,19 @@ static int cli_main(int argc, char** argv) {
     }
     if (action == "test") {
         return run_test_command(test_dir.empty() ? "tests/lang" : test_dir, in_process,
-                                strict_expect, trust_test_flags);
+                                strict_expect, trust_test_flags, debug);
     }
     if (action == "pipe") {
         // `ember pipe <config>` — dataflow pipeline runner (Family C).
         if (file.empty()) { std::fprintf(stderr, "ember: pipe needs <config>\n"); usage(stderr); return 2; }
+        g_cli_debug = debug;
         return run_pipe_command(file);
     }
     if (action == "live") {
         // `ember live <file.ember>` — live-coding/reload runner (Family C).
         // --tick is implied; --tick-count/--tick-interval/--poll-ms apply.
         if (file.empty()) { std::fprintf(stderr, "ember: live needs <file.ember>\n"); usage(stderr); return 2; }
+        g_cli_debug = debug;
         return run_live_command(file, tick_interval_ms, tick_max, poll_ms);
     }
     if (action != "run" && action != "emit-em" && action != "bench") { usage(stderr); return 2; }
@@ -3157,8 +3200,8 @@ static int cli_main(int argc, char** argv) {
         LoadedModule loaded; std::string lerr;
         // Operator-chosen artifact: raw native .em stays the back-compat
         // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
-        EmLoadPolicy em_policy = cli_em_policy(ffi_mode ? PERM_FFI : 0u, !g_em_policy.deny_raw_operator);
-        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
+        EmLoadPolicy em_policy = cli_em_policy(ffi_mode ? PERM_FFI : 0u, !g_em_policy.deny_raw_operator, debug);
+        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_arith_mismatch(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
         // Entry selection (K5 / RC59). The pointer that is CALLED and the slot
         // whose recorded signature is CHECKED come from one decision:
         //  - fn_name is in the export table: that row decides both (the first
@@ -3287,6 +3330,7 @@ static int cli_main(int argc, char** argv) {
     opts.ffi_mode = ffi_mode;
     opts.gc_env = gc_env;
     opts.strict_globals = strict_globals;
+    opts.debug = debug;
 
     RunResult result = run_ember_file(file, opts);
     return result.exit_code;

@@ -171,7 +171,7 @@ static void usage(FILE* out) {
         "usage:\n"
         "  ember_bundle <input.ember> <output.exe> [--stub <stub.exe>] [--fn NAME]\n"
         "               [--permissions none|ffi]\n"
-        "               [--output-permissions stub|preserve]\n"
+        "               [--output-permissions stub|preserve] [--debug]\n"
         "\n"
         "  Compiles <input.ember> to a .em blob, copies the pre-built stub exe\n"
         "  (ember_stub_main.exe) to <output.exe>, and appends the .em + a 12-byte\n"
@@ -181,6 +181,9 @@ static void usage(FILE* out) {
         "  --stub PATH   path to the stub exe (default: ember_stub_main.exe next\n"
         "                to this bundler)\n"
         "  --fn NAME     entry function baked into the bundle (default: main)\n"
+        "  --debug       debug build: signed + - * neg ++ -- += -= *= trap 'integer\n"
+        "                overflow' (default: release, wraps); the stub runs the\n"
+        "                module in the mode it was built\n"
         "  --permissions POLICY\n"
         "                source capability policy: 'none' (default) rejects FFI/IO\n"
         "                natives; 'ffi' permits them. The trusted runtime stub has\n"
@@ -201,6 +204,7 @@ static void usage(FILE* out) {
 static bool compile_to_em_module(const fs::path& file,
                                  const std::string& entry_name,
                                  uint32_t permissions,
+                                 bool debug,
                                  ember::EmModule& mod,
                                  std::vector<ember::CompiledFn>& fns_out,
                                  std::string& err_out) {
@@ -291,6 +295,7 @@ static bool compile_to_em_module(const fs::path& file,
             // source, so it opts in to raw x86 (v3 artifacts) and grants
             // PERM_FFI (the linked modules may use ext_io natives).
             ember::EmLoadPolicy em_policy{permissions, true};
+            em_policy.arith_mode = debug ? ember::EmArithMode::DebugOnly : ember::EmArithMode::ReleaseOnly;
             if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                 err_out = "ember_bundle: link '" + ld.target + "' failed: " + lerr;
                 return false;
@@ -300,7 +305,9 @@ static bool compile_to_em_module(const fs::path& file,
         }
     }
 
-    auto sr = sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts, &module_exports);
+    SemaLimits sema_limits;
+    sema_limits.checked_arith = debug;
+    auto sr = sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts, &module_exports, &sema_limits);
     if (!sr.ok) {
         std::string msg = "ember_bundle: sema errors (" + std::to_string(sr.errors.size()) + "):";
         for (auto& e : sr.errors) msg += "\n  line " + std::to_string(e.line) + ": " + e.msg;
@@ -360,6 +367,7 @@ static bool compile_to_em_module(const fs::path& file,
     // ---- dispatch table + codegen ctx ----
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
+    ctx.checked_arith = debug;   // --debug: signed arithmetic traps IntegerOverflow
     ctx.globals_base = gb.base;
     ctx.globals_index = &gb.index;
     ctx.globals_types = &gb.types;
@@ -435,6 +443,7 @@ static bool compile_to_em_module(const fs::path& file,
     // `--fn` is a build-time choice: persist it as the module entry slot so
     // the produced executable runs that function without runtime arguments.
     mod.entry_slot = uint32_t(requested_entry->second);
+    mod.checked_arith = debug;   // header flag: the stub runs the module as built
 
     mod.name_table.reserve(pr.program.funcs.size());
     // Export table: a namespaced fn is exported ONLY under its qualified
@@ -458,6 +467,7 @@ int command(int argc, char** argv) {
     std::string fn_name = "main";
     uint32_t permissions = 0u;
     bool preserve_output_permissions = false;
+    bool debug = false;   // --debug: checked (trapping) signed arithmetic
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -473,6 +483,8 @@ int command(int argc, char** argv) {
             if (policy == "none") permissions = 0u;
             else if (policy == "ffi") permissions = ember::PERM_FFI;
             else { std::fprintf(stderr, "ember_bundle: invalid permission policy '%s' (expected none or ffi)\n", policy.c_str()); return 2; }
+        } else if (a == "--debug") {
+            debug = true;
         } else if (a == "--output-permissions") {
             if (++i >= argc) { std::fprintf(stderr, "ember_bundle: --output-permissions needs stub or preserve\n"); return 2; }
             const std::string policy = argv[i];
@@ -529,7 +541,7 @@ int command(int argc, char** argv) {
     {
         // The compile pipeline JITs each function (allocates exec pages) to
         // produce the code bytes. We free those pages after serialization.
-        if (!compile_to_em_module(input_file, fn_name, permissions, emod, fns, cerr)) {
+        if (!compile_to_em_module(input_file, fn_name, permissions, debug, emod, fns, cerr)) {
             std::fprintf(stderr, "%s\n", cerr.c_str());
             return 2;
         }

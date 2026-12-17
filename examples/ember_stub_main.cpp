@@ -237,6 +237,9 @@ int main(int argc, char** argv) {
     // overflowing the native stack. The bundler writes raw v3, which is
     // copied, not re-emitted, so a normal bundle is unaffected.
     em_policy.context_reg_guards = true;
+    // The bundle carries its own arithmetic mode (--debug at bundle time); the
+    // stub runs the module as built.
+    em_policy.arith_mode = ember::EmArithMode::Any;
     em_policy.trap_stub = reinterpret_cast<void*>(&ember_stub_trap);
     if (!ember::load_em_bytes(em_bytes.data(), em_bytes.size(), mod, &lerr,
                               nullptr, &natives, nullptr, &em_policy)) {

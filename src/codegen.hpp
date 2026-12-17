@@ -143,6 +143,10 @@ struct CodeGenCtx {
     // context_t pointer baked into trap calls as the stub's first arg, so the
     // stub can record the reason + longjmp. Required when trap_stub is set.
     void* trap_ctx = nullptr;
+    // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow. Release
+    // (false, the default) keeps two's-complement wrap. Set per compile by the
+    // CLI / embedder; part of every compiled-module cache key.
+    bool checked_arith = false;
 
     // Coarse execution budget (§3): each function entry charges the existing
     // recursive block_cost(body) after frame/parameter setup; loop back-edges

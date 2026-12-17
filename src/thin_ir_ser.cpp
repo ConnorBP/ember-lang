@@ -4,6 +4,7 @@
 
 #include "thin_ir_ser.hpp"
 
+#include "context.hpp"            // TRAP_REASON_LAST
 #include "thin_ir_mutation.hpp"   // compute_central_max_vreg (single source of truth)
 
 #include <cstdint>  // int64_t for overflow-safe span arithmetic
@@ -702,6 +703,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
             if (!read_u8(cur, end, in.meta.is_unsigned)) { if (err) *err = "thin_ir_ser: truncated meta.is_unsigned"; return false; }
             if (!read_u8(cur, end, in.meta.is_f32)) { if (err) *err = "thin_ir_ser: truncated meta.is_f32"; return false; }
             if (!read_u8(cur, end, in.meta.trap_reason)) { if (err) *err = "thin_ir_ser: truncated meta.trap_reason"; return false; }
+            if (in.meta.trap_reason > TRAP_REASON_LAST) { if (err) *err = "thin_ir_ser: invalid trap_reason ordinal"; return false; }
             // args
             uint8_t num_args = 0;
             if (!read_u8(cur, end, num_args)) { if (err) *err = "thin_ir_ser: truncated num_args"; return false; }
@@ -746,6 +748,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         if (!read_u32(cur, end, blk.term.false_target)) { if (err) *err = "thin_ir_ser: truncated term.false_target"; return false; }
         if (!read_u32(cur, end, blk.term.ret)) { if (err) *err = "thin_ir_ser: truncated term.ret"; return false; }
         if (!read_u8(cur, end, blk.term.trap_reason)) { if (err) *err = "thin_ir_ser: truncated term.trap_reason"; return false; }
+        if (blk.term.trap_reason > TRAP_REASON_LAST) { if (err) *err = "thin_ir_ser: invalid trap_reason ordinal"; return false; }
         out.blocks.push_back(std::move(blk));
     }
 
@@ -2072,9 +2075,9 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         } else if (blk.term.kind == TermKind::Return) {
             if (!check_vreg(blk.term.ret, "term.ret")) return false;
         }
-        // Trap: no successor checks (dead end); trap_reason is a u8, no range
-        // check needed (it's a TrapReason ordinal used only if the host
-        // installs a trap stub).
+        // Trap: no successor checks (dead end); trap_reason is range-checked
+        // against TRAP_REASON_LAST at read time (a TrapReason ordinal used only
+        // if the host installs a trap stub).
     }
     // Catch landing pads (defence in depth; the same rule ember_pass.cpp's
     // bad_catch_slot regression check applies to pass output). Block ids are a

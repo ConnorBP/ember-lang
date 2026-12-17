@@ -102,7 +102,7 @@ enum class TrapReason : uint8_t {
     BudgetExceeded,    // coarse budget hit zero at function entry/back-edge
     StackOverflow,     // combined script/native call depth reached its limit
     IllegalInstruction,// @obf_keyed CPUID-gate mismatch (V7) or other ud2
-    DivByZero,         // (reserved; current div traps are ud2-based too)
+    DivByZero,         // integer / or % by zero (every backend, every build)
     BadCallTarget,     // v1.0 function-ref provenance guard: an i64 used as a
                        // call target wasn't a registered fn (REDSHELL guard #6)
     UnhandledThrow,    // Tier 4: a `throw` with no enclosing try/catch unwound
@@ -129,7 +129,14 @@ enum class TrapReason : uint8_t {
     NullDeref,            // Tier 3 GC heap: null pointer dereference or
                           // use-after-free access to an explicitly deleted
                           // GC heap object (`delete p;`).
+    IntegerOverflow,      // signed + - * neg ++ -- += -= *= result does not fit
+                          // its type; checked (--debug) builds only.
+    DivOverflow,          // signed MIN / -1 or MIN % -1 at the operand width;
+                          // every build.
 };
+
+// Highest valid TrapReason ordinal (deserializers reject anything above it).
+constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::DivOverflow);
 
 struct context_t {
     // ---- POD PREFIX: the fields JIT'd code reads via [ctx_reg + off]. ----
@@ -297,6 +304,8 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::UnhandledThrow:     return "unhandled throw";
     case TrapReason::KeyedDispatchPadding: return "keyed dispatch padding";
     case TrapReason::NullDeref:          return "null dereference";
+    case TrapReason::IntegerOverflow:    return "integer overflow";
+    case TrapReason::DivOverflow:        return "division overflow";
     }
     return "unknown";
 }

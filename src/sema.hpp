@@ -188,6 +188,9 @@ struct SemaLimits {
     // warning, and an error under this flag. The default stays a warning until
     // in-tree carts and tests are audited and the default is flipped.
     bool strict_globals = false;
+    // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow at run
+    // time. Sema keeps it so constant evaluation can follow the same policy.
+    bool checked_arith = false;
 };
 
 struct SemaResult {

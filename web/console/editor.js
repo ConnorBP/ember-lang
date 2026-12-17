@@ -182,6 +182,8 @@
     if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';
     if (/bounds/.test(msg)) return 'An array index was outside the array.';
     if (/division by zero/.test(msg)) return 'Divided by zero.';
+    if (/division overflow/.test(msg)) return 'MIN / -1 does not fit the type.';
+    if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     return null;
   }
 
