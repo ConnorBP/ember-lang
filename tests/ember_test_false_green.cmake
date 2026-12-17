@@ -2,7 +2,8 @@
 # (no `// expect:`, no classified filename prefix) that does not compile, and
 # must pass for one that does. Unannotated files used to be parse-only, so an
 # undefined name reported "ok 1/1".
-file(REMOVE_RECURSE ${WORK})
+# No cleanup step: every subdirectory holds exactly one file and each run rewrites
+# it with file(WRITE), so a rerun sees the same inputs without deleting anything.
 file(MAKE_DIRECTORY ${WORK}/bad ${WORK}/good)
 file(WRITE ${WORK}/bad/my_test.ember "fn main() -> i64 {\n    return undefined_name + 1;\n}\n")
 file(WRITE ${WORK}/good/my_test.ember "fn main() -> i64 {\n    return 1;\n}\n")
