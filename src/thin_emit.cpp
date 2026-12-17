@@ -3589,6 +3589,9 @@ struct EmitCtx {
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::rcx, Reg::rax);
                 e.pop(Reg::rax);
+            } else {
+                // literal divisor (imm): never leave rcx stale from earlier code
+                mov_imm64(Reg::rcx, in.imm.i);
             }
             if (!in.meta.is_unsigned) {
                 Label safe = e.alloc_label(), overflow = e.alloc_label();

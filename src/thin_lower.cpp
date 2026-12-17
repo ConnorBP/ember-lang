@@ -1240,8 +1240,11 @@ struct ThinLowerer {
         in.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
     }
     // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor.
-    void emit_div_overflow_check(VReg dividend, VReg divisor, Loc loc) {
+    // divisor == 0 means a literal divisor carried in imm_div (the paired Div/Mod
+    // does the same); the emitter must not read a stale rcx for it.
+    void emit_div_overflow_check(VReg dividend, VReg divisor, Loc loc, int64_t imm_div = 0) {
         ThinInstr& in = emit(ThinOp::DivOverflowCheck, 0, dividend, divisor, loc);
+        if (divisor == 0) in.imm.i = imm_div;
         in.meta.trap_reason = uint8_t(TrapReason::DivByZero);
     }
 
@@ -3491,7 +3494,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         bool is_unsigned = lt && lt->is_uint();
         if (is_div && !is_unsigned) {
             // signed div/mod: overflow check first (mirrors emit_integer_divmod)
-            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc);
+            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc, rhs_is_imm ? rhs_lit->v : 0);
         }
         ThinOp op = ThinOp::Add;
         switch (b->op) {
