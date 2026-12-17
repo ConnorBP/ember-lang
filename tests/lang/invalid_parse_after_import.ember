@@ -1,0 +1,9 @@
+// expect-error: invalid_parse_after_import.ember:7:
+// A parse error in the main file after an import reports the main file's own line.
+import "importdiag/ok_lib.ember";
+
+fn main() -> i64 {
+    let a: i64 = ok_lib_fn();
+    let b: i64 = 1
+    return a + b;
+}
