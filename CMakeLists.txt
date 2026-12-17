@@ -1536,9 +1536,15 @@ endif()
 # a ratio — fails only on a compile/run/IO error. TIMEOUT 600 covers the g++ -O2
 # baseline compile + the 24 timed cells. See bench/run_bench.sh.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
-    # bench_codegen_paths includes <windows.h> (Win32 timing/process) — Windows-only
-    # harness. plan_MACOS_ARM64.md: bench parity on macOS is a later task.
+    # bench_codegen_paths: Windows (LoadLibrary) and Linux (dlopen). macOS is
+    # excluded (plan_MACOS_ARM64.md: bench parity on macOS is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     if(WIN32)
+        set(EMBER_BENCH_BASELINE_EXT dll)
+    else()
+        set(EMBER_BENCH_BASELINE_EXT so)
+    endif()
+    set(EMBER_BENCH_BASELINE_LIB ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.${EMBER_BENCH_BASELINE_EXT})
     add_executable(bench_codegen_paths bench/bench_codegen_paths.cpp)
     target_include_directories(bench_codegen_paths PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/bench)  # bench_output_names.hpp (deterministic results naming)
@@ -1546,34 +1552,38 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
         ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat
         ember_ext_string ember_ext_array ember_ext_math ember_ext_opt)
+    if(WIN32)
         target_link_libraries(bench_codegen_paths PRIVATE kernel32)
+    else()
+        target_link_libraries(bench_codegen_paths PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     endif()
     # Build the g++ -O2 baseline DLL from source at BUILD time (stale-probe
     # discipline: recompiled each build, never a checked-in binary). Uses the
     # same MinGW g++ CMake selected as CMAKE_CXX_COMPILER, with the anti-fold
     # flags (-fno-tree-vectorize / -fno-tree-loop-distribute-patterns) so the
     # baseline measures the scalar codegen path, not vectorization.
-    # Windows/MinGW-only: the baseline is a .dll built with GCC anti-fold flags;
-    # on macOS/clang (.dylib, no -fno-tree-loop-distribute-patterns) this bench
-    # baseline is not built (plan_MACOS_ARM64.md: bench parity is a later task).
-    if(WIN32)
+    # Windows/MinGW (.dll) and Linux/GCC (.so) only; on macOS/clang (.dylib, no
+    # -fno-tree-loop-distribute-patterns) the baseline is not built
+    # (plan_MACOS_ARM64.md: bench parity is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+        OUTPUT ${EMBER_BENCH_BASELINE_LIB}
         COMMAND ${CMAKE_CXX_COMPILER} -O2 -std=c++17 -shared -fPIC
                 -fno-tree-vectorize -fno-tree-loop-distribute-patterns
                 ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
-                -o ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+                -o ${EMBER_BENCH_BASELINE_LIB}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
         COMMENT "g++ -O2 baseline DLL for per-path bench"
         VERBATIM)
     add_custom_target(bench_baseline_dll
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll)
+        DEPENDS ${EMBER_BENCH_BASELINE_LIB})
     add_dependencies(bench_codegen_paths bench_baseline_dll)
     # PASS = ran + wrote results (the bench_ember_vs_as shape), NEVER an assertion
     # on a ratio — fails only on a compile/run/IO error. Run in the build dir so
     # the DLL path resolves + results_*.csv/.md land in the build dir (gitignored).
     add_test(NAME bench_codegen_paths COMMAND bench_codegen_paths
-        "${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll")
+        "${EMBER_BENCH_BASELINE_LIB}")
     set_tests_properties(bench_codegen_paths PROPERTIES TIMEOUT 600
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endif()
@@ -1585,9 +1595,9 @@ endif()
 # bench_codegen_paths --selftest, which calls make_paths() and asserts the
 # flags WITHOUT loading the baseline DLL or timing anything.
 # bench_codegen_paths_selftest reuses the bench_codegen_paths executable, which is
-# Windows-only (gated above), so the selftest is Windows-only too.
+# gated above (Windows + Linux), so the selftest matches. macOS excluded.
 # plan_MACOS_ARM64.md: bench parity on macOS is a later task.
-if(WIN32)
+if(WIN32 OR (UNIX AND NOT APPLE))
 add_test(NAME bench_codegen_paths_selftest COMMAND bench_codegen_paths --selftest)
 set_tests_properties(bench_codegen_paths_selftest PROPERTIES TIMEOUT 30)
 endif()
