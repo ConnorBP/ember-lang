@@ -145,7 +145,7 @@ steps marked ✓ are done):
    — a compiler reads/writes files and manipulates strings heavily.
 3. **Map extension** (shipped) — symbol tables, AST node pools.
 4. **Lambdas with capture** ✓ by-value capture shipped in both native and
-   self-hosted compiler (by-ref capture remains gated on GC integration).
+   self-hosted compiler (by-ref capture has since shipped; see Tier 3).
 5. **The ember-written ember lexer/parser/sema** ✓ shipped 2026-07-11 —
    all three stages ported to ember (`self_hosted/lex.ember`,
    `parse.ember`, `sema.ember`), each validated against the C++ reference.
@@ -155,8 +155,8 @@ steps marked ✓ are done):
    reached**: `full_pipeline.ember` compiles + runs ember end-to-end.
 7. **Subset → full language** (ongoing) — slices `T[]`, `for-each`, `defer`,
    `try`/`catch`/`throw`, and non-capturing + by-value capturing lambdas are
-   now shipped across all 3 ABIs; remaining surface is by-ref captures,
-   coroutines/`yield`, annotations, cross-module linking, and the IR backend.
+   now shipped across all 3 ABIs; remaining surface is runtime guards, narrow
+   ints, and the stage-2 bootstrap (see GA-TOOL-11).
 
 This is a multi-month effort, not a single feature. Every language feature
 shipped (constexpr, lambdas, GC, the standard addons) is a step toward it,
@@ -364,16 +364,16 @@ needed - pure host C++ against the v1 `NativeFn`/`TypeBuilder` API.
   ... }`, dispatching to the typed get native for the inferred element type.
   A bare i64 that isn't provably an array handle is rejected (so `for (x in
   42)` stays an error). The IR backend marks functions using for-each as
-  non_serializable (falls back to the tree-walker). The general `iterable()`
+  non_serializable (originally fell back to the tree-walker; now lowered to ThinIR). The general `iterable()`
   hook surface is documented below (only the array case is implemented now;
   map and host collections are the follow-on).
 - **`match` (pattern)** ✓ shipped 2026-07-11 (Tier 1, v1 form) —
   `match (expr) { pattern => body, _ => default }`. Patterns: integer/bool
   literals + `_` wildcard. Each arm is a separate branch (no fallthrough, no
   break). Body can be a block or single statement. The IR backend marks
-  functions using match as non_serializable (falls back to the tree-walker) —
+  functions using match as non_serializable (originally fell back to the tree-walker; now lowered to ThinIR) —
   `src/thin_lower.cpp` treats `MatchStmt` the same as `ForEachStmt` for Stage A.
-  Struct destructure + guards are a later refinement.
+  Struct destructure + guards shipped (see the entry below).
 - **`static_assert(cond, msg)`** ✓ shipped 2026-07-11 (Tier 1) —
   `static_assert(cond, "msg");` is a compile-time assertion. The condition is
   folded at sema (it may be a literal integer/bool expression or a `constexpr
@@ -645,7 +645,7 @@ lambdas-with-capture and coroutines, not classes.
   off the native stack on `yield` and restores it on `next()`, so no GC is
   needed). Sema marks a fn containing `yield` as `is_coroutine`; the
   tree-walker lowers `yield` to the `__ember_coro_yield` native with shadow-
-  space setup. The IR backend falls back to the tree-walker for coroutines
+  space setup. The IR backend falls back to the tree-walker for coroutines on Win64 (the ThinIR-only Linux SysV and ARM64 targets use native context switches)
   (non_serializable). Pinned by `tests/lang/valid_coroutine_*` (basic, arg,
   control_flow, done, interleaved). The original "blocked on GC/heap" dep was
   resolved by the fiber approach — GC is not required.
@@ -731,7 +731,7 @@ lambdas-with-capture and coroutines, not classes.
 ## Tier 6 - language ecosystem (never strictly required)
 
 - **Modules / live `link`** ✓ shipped in v0.5 — bidirectional script↔`.em` cross-module linking. `link "foo.em" as foo;` loads+registers a pre-compiled `.em` (or `link "foo" as foo;` links to an already-registered module); `foo::bar(args)` is the cross-module call. The runtime half (ModuleRegistry + kind-2 reloc) was built earlier; v0.5 added the source half (grammar, sema resolution, codegen emission, a linker/loader, an `--emit-em` pre-compile CLI mode). See `MODULES.md` (now implemented, not just a design sketch) + `examples/v0_5_live_modules_test.cpp`. The *textual* `import "path";` (parse-time source merge into one module) is unchanged and remains the one-file-bundle mechanism. Bare-name `link \"foo\";` now also resolves against an explicit module search path: `ember_cli --module-path DIR` (repeatable, ordered; `ember::ModuleSearchPath` in `src/module_search_path.hpp`). An already-registered module wins; otherwise `<dir>/foo.em` is loaded through the same hardened `.em` loader + unsigned/raw policy. Names are limited to `[A-Za-z0-9_-]` (no separators, `..`, `:`, NUL), the resolved file must stay inside its search dir, and cyclic links fail closed. Pinned by `tests/module_search_path_test.cpp`.
-- **Namespaces** - **✓ SHIPPED** (Tier 6). `namespace Name { fn... global...
+- **Namespaces** - **✓ SHIPPED** (Tier 6; caveat: structs and enums inside a namespace are not yet usable, GA-LANG-03). `namespace Name { fn... global...
   struct... enum... }` is a naming prefix — its members are qualified as
   `Name::member`. The parser flattens a namespace decl into the `Program`'s
   existing vectors, stamping each member's `ns` field with the namespace name;
@@ -1011,14 +1011,14 @@ here so the decision and its evidence have a tracked home.
 
   **Ordered optimization entries (research prediction, confirmed/reordered by
   the benchmark; build first):**
-  1. **R1 Register allocation** (per-block local → CFG-aware linear-scan) — **SHIPPED.**
+  1. **R1 Register allocation** (per-block local → CFG-aware linear-scan) — **SHIPPED** (at the IR level; the ThinIR emitter still routes binops through push/pop, GA-PERF-02).
      Fixes the BinExpr per-expression spill + the CallExpr arg stash; handles
      cross-block SSA phi VRegs via backward CFG liveness. Stage 1 → 3.
   2. **R-loop LICM** (loop-invariant code motion) — **SHIPPED.** Fixes
      loop-invariant exprs re-evaluated per iteration. Stage 1 → 2.
   3. **P1 Peephole** (redundant-guard trimming + `setcc;movzx`) — **SHIPPED.**
      Per-site byte savings on div/overflow/bounds/call-target guards. Stage 1 → 2.
-  4. **I1 Instruction selection** (smart immediate forms) — **SHIPPED.**
+  4. **I1 Instruction selection** (smart immediate forms) — **SHIPPED** (post-emit only, behind `enable_peephole`, which no host sets; the default emits `movabs`, GA-PERF-09).
      `IntLit`→10-byte `mov rax,imm64` rewritten to cheaper imm32 forms. Stage 1.
   5. **N1 Inlining** (small leaf script fns, `inline` pass in
      `extensions/opt/opt_inline.cpp`) — **SHIPPED.** Eliminates intra-module
@@ -1041,6 +1041,269 @@ here so the decision and its evidence have a tracked home.
   (architecture), §5 (full prediction table) for the complete design; see
   `spec/BENCHMARK_SYSTEM_DESIGN.md` + `bench/` for the harness + results.
 
+## 2026-12 review — new directions & gap backlog
+
+Added 2026-12-17. It comes from a six-part review: spec versus implementation, implementation caveats, safety and diagnostics, runtime and compiler efficiency, platforms and console, and developer experience and docs. The review ran several hundred probes (about 110 spec probes, plus 307- and 347-file `tests/lang` sweeps) against the x64 JIT, the ARM64 JIT under QEMU, the ThinIR interpreter (`console_run`) and the self-hosted preview. The evidence for each item (file:line, probe, proposal, effort) is in `planning/GAP_ANALYSIS_2026-12.md` under the item's `GA-*` ID. That document is the 2026-12 refresh; it does not replace `planning/GAP_ANALYSIS.md`.
+
+**How to read this section.**
+- Items are plain bullets on purpose, not `- [ ]` checkboxes. The Stop hook (`.agents/hooks/check_todos_on_stop.py`) tracks every unchecked box in this file, so this backlog would flood it. The active queue is `TODO.md`: an item becomes active by adding a checkbox there.
+- Priorities:
+  - **U** — the user asked for it. These items are ordered by dependency (§A).
+  - **P0** — a silent wrong result or a sandbox hole.
+  - **P1** — high value.
+  - **P2** — worthwhile.
+  - **P3** — later or optional.
+- **Compat:** marks an item that changes current behaviour. Each such item names its migration or opt-in, because existing features must keep working.
+- Every item stays within the hard non-goals below: no OOP, templates, goto or preprocessor.
+
+**The keystone: the ThinIR interpreter (`src/thin_interp.cpp`).** It is the only execution engine for the web console, for `ember_pocket_native`, and for iOS, where JIT is not allowed. Of 307 eligible `tests/lang` programs, a probe ran 234 through it as console carts with 0 value mismatches against the JIT; 70 could not load (missing console natives or the setup budget). CI never checks that parity, the interpreter is about 80x slower than unoptimised JIT on a tight loop kernel (10-50x per `WASM_PROGRESS.md:449`), and float-to-int casts differ between x64 and the other backends. GA-IOS-02, GA-PERF-05 and GA-LANG-02 therefore underpin all of §A.
+
+### A. User-requested directions
+
+#### A1. Native iOS support (interpreter-first)
+
+The ISA and ABI really are a small step from Apple Silicon: `emit_arm64` output is valid iOS code. Execution is the large step. **iOS does not let third-party apps JIT.** An App Store app cannot map writable memory as executable. For third-party apps, `MAP_JIT` and the dynamic-codesigning entitlement are reserved for Apple's own processes (approved third-party browser engines in the EU are the only third-party JIT entitlement, and it does not apply to ember), and the macOS W^X calls in `src/platform.cpp` (`pthread_jit_write_protect_np`) are not an option on iOS. A development-signed build with a debugger attached has historically been able to JIT, but this varies by iOS version and is not a supported product tier. Check this against the current SDK and App Review Guidelines when the work starts. GA-IOS-01/02 have no dependencies and run in parallel with GA-POCKET-01 and GA-BORDER-01.
+
+So iOS runs ember through the interpreter first. AOT-compiled arm64 objects are a later, benchmark-gated tier, and JIT exists only in dev or sideload builds. The Ember Pocket console already runs carts only through the interpreter (`console/core/console_runtime.cpp:549`), so the iOS Pocket app needs no JIT at all.
+
+- **iOS no-JIT build mode** (GA-IOS-01, U) — Add an `EMBER_TARGET_IOS` (or `CMAKE_SYSTEM_NAME=iOS`) configuration that forces a new `EMBER_NO_JIT` mode. To build it, split today's Emscripten-only `EMBER_WASM_INTERP` stubs into two parts: `EMBER_NO_JIT` (no executable memory; interpreter execution) and `EMBER_WASM` (Emscripten specifics only). Add these changes:
+  - `TARGET_OS_IPHONE` is tested before the macOS branch in `platform.cpp`.
+  - modules get an `os=ios` `.em` tag.
+  - `call_raw` and keyed JIT are off in this mode, while threads stay on.
+  - a macOS CI job runs an iOS-simulator build of `ember` + `ember_console_core`. The simulator enforces neither code-signing nor W^X, so it does not prove the build is JIT-free.
+  - a build-level no-JIT proof: a CTest that runs `nm` on the `EMBER_NO_JIT` libember and fails on any reference to the mprotect-with-exec helpers, `MAP_JIT`, `pthread_jit_write_protect_np`, `sys_icache_invalidate` or the JIT thunk symbols, plus a Linux run of the `EMBER_NO_JIT` lang subset under `prctl(PR_SET_MDWE)`.
+
+  **Dependency:** none. **Status:** TODO.
+- **Interpreter as a first-class host backend** (GA-IOS-02, U, keystone) — Lets embedders choose the interpreter instead of the JIT. It covers:
+  - `ember run|test --backend interp` and a `jit|interp` choice in the module/HotReloadDomain build path.
+  - the full extension set, GC env included, wired for interpreter hosts.
+  - interpreter-native coroutines, which are stubbed today.
+  - a generic native-call trampoline in place of the hand-written signature table, which allows at most 4 int words and a slice only as the first parameter.
+  - a CI gate running the whole `tests/lang` suite through the interpreter and diffing it against the JIT.
+
+  Also correct the stale "W2 gaps" in `planning/WASM_PROGRESS.md`. **Dependency:** none (GA-IOS-01 for the iOS configuration). **Status:** TODO.
+- **Ember Pocket for iOS, staged** (GA-IOS-03, U) — Three stages:
+  - **Stage 0:** validate the existing PWA on a real iPhone and iPad (it has never run on WebKit) and fix what breaks. This is user-gated because it needs a device.
+  - **Stage 1:** a native app built from the shared Pocket frontend plus the no-JIT build. It uses the `full` border with multi-touch, portrait lock in v1, safe-area insets (read through UIKit; the app stays on SDL2 built from a pinned source release, GA-POCKET-13, because `SDL_GetWindowSafeArea` is SDL3-only), an `ambient` AVAudioSession, and pause and save-flush on background. Saves go in Application Support and drop-in carts in Documents, visible in the Files app. Market traffic uses NSURLSession.
+  - **Stage 1 verification:** a simulator CI build that runs the goldens (`xcrun simctl spawn` of a test binary, or an XCTest bundle). It cannot be closed from the Linux host.
+  - **Stage 2:** TestFlight. Signing secrets are user-gated. App Store plumbing: `PrivacyInfo.xcprivacy` (required-reason APIs for file timestamps and UserDefaults), the export-compliance declaration (`ITSAppUsesNonExemptEncryption`; the app uses HTTPS and Ed25519), and age-rating and UGC answers for Market carts.
+
+  App Review risks to check at submission, not assume: 2.5.2 (downloaded executable code) versus 4.7 (mini games / downloadable games), 1.2 (user-generated content; the Market admin panel exists), and 4.8 (login; keep the app play-only). The fallback is built-in plus signed official carts only. **Dependency:** Stage 0 has none. Stage 1 needs GA-IOS-01, GA-POCKET-01/02/06 and GA-BORDER-01–04. **Status:** TODO.
+- **Stable C ABI `include/ember/ember.h`** (GA-EMBED-02, P1) — Opaque engine and module handles, native registration, compile with diagnostics, call with a trap report, and reload. Swift (iOS), C#, Rust and Godot hosts all need it. The console's `ec_*` ABI already shows the pattern works. **Dependency:** GA-EMBED-01. **Status:** TODO.
+- **Portable IR-only `.em` modules for interpreter hosts** (GA-IOS-04, P2) — An interpreter load path in `em_loader` that deserializes, validates and interprets, with no `alloc_executable`. Adds an `abi=ir-portable` tag so all-IR modules load on any interpreter host. **Dependency:** GA-IOS-02; GA-SAFE-07 for signed loading. **Status:** TODO.
+- **Native-speed iOS tiers: AOT and dev-only JIT** (GA-IOS-05, P3) — Two optional tiers:
+  - (a) `ember aot --target arm64-apple-ios` writes a `.S`/Mach-O object from `emit_arm64`, moving imm64 fixups into a `__DATA` table, and the object is linked into the app. Hot reload stays interpreter-only.
+  - (b) a dual-mapped W^X JIT for development-signed builds with a debugger attached only. Behaviour varies by iOS version and it is not a supported product tier; sideloaded builds do not get JIT without a debugger. Never compiled into App Store builds.
+
+  **Dependency:** GA-IOS-01/02, plus benchmark evidence that the interpreter (after GA-PERF-05) is too slow. The first step is the P2 design spike GA-IOS-08. **Status:** TODO (deferred, benchmark-gated).
+- **Library packaging for iOS** (GA-IOS-07, P2) — Ship libember (`EMBER_NO_JIT`) as an `ember.xcframework` with device and simulator slices, plus a Swift Package manifest over the GA-EMBED-02 C ABI and a minimal Swift sample that runs a script through the interpreter. **Dependency:** GA-IOS-01, GA-EMBED-02. **Status:** TODO.
+- **AOT design spike** (GA-IOS-08, P2) — Have `emit_arm64` write one relocatable Mach-O or ELF object for a fixed benchmark script, enumerate its absolute-address fixups (dispatch table, globals base, native pointers, trap stubs), and report size and the effort to generalise. **Dependency:** GA-IOS-01. **Status:** TODO.
+
+#### A2. Native Ember Pocket runtimes for every native platform
+
+| Platform | Pocket today | Target |
+|---|---|---|
+| Web / PWA (WASM) | ✓ shipped (`web/console/`) | border modes (GA-BORDER), Gamepad API (GA-POCKET-09) |
+| Linux ARM64 handheld (R36S/RG36, PortMaster) | ✓ shipped (`console/linux/`, SDL2) | `handheld` border by default |
+| Linux x64 desktop | raw binary in the release tarball (`release.yml:55-64`), no `.desktop`, icon or border | `.desktop` + icon artifact, `full` border |
+| Windows x64 | none (console core excluded, `CMakeLists.txt:2555-2563`) | MinGW + SDL2 build, zip release |
+| macOS ARM64 | `console_run` only | `.app`, HiDPI, signed and notarized |
+| iOS | none | §A1 |
+| Android | none | open question for the user (GA-POCKET-12) |
+
+- **Shared native Pocket frontend** (GA-POCKET-01, U) — Split `console/linux/main.cpp` (1462 lines) into three parts under `console/native/`:
+  - `pocket_host`, with no SDL: catalog, launch handoff, watchdog and quarantine, menu chord, `.epsav`, market and leaderboards.
+  - `pocket_sdl`: video plus the border compositor, audio, input, and lifecycle.
+  - thin per-platform `main`s.
+
+  Rename `EMBER_BUILD_LINUX_CONSOLE` to `EMBER_BUILD_POCKET_NATIVE` and keep the old name as an alias. Keep `--headless` free of SDL. Stay on SDL2, which PortMaster firmware ships, but shape the loop so SDL3's callback main can be adopted later. **Dependency:** none. **Status:** TODO.
+- **Portable HTTPS transport and platform data directories** (GA-POCKET-02, U) — Today HTTPS works by fork/exec of `curl` (`market_client.hpp`), which is impossible on iOS and absent on Windows. Replace it with an `HttpTransport` interface; the backends that build on the Linux host are curl and a loopback test backend, while WinHTTP belongs to GA-POCKET-03 and NSURLSession to GA-POCKET-04 and GA-IOS-03. Add a `Paths` interface defaulting to `SDL_GetPrefPath`. Write the sibling `.epsav` only where the script directory is writable. **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **SDL2 sourcing and bundling** (GA-POCKET-13, U) — `thirdparty/` has no SDL. Pin one SDL2 version and obtain it per platform: the MSYS2 package on Windows; a bundled dylib or static link inside the macOS `.app` (with `install_name` fixed and the nested library codesigned); a source build or xcframework on iOS. Ship the SDL licence text in every bundle. **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **Windows x64 Ember Pocket** (GA-POCKET-03, U) — A MinGW build of `ember_console_core` + `ember_pocket_native` with SDL2 (MSYS2) and a bundled `SDL2.dll`. Saves in `%APPDATA%`, `full` border by default. CI runs `console_headless` golden FNVs (this also proves MinGW determinism), `console_bootloader` and an SDL dummy-driver smoke test. Releases ship a zip. **Dependency:** GA-POCKET-01/02, GA-BORDER-01–04. **Status:** TODO.
+- **macOS ARM64 Ember Pocket app** (GA-POCKET-04, U) — `Ember Pocket.app` with an Info.plist, an `.icns` icon, `SDL_WINDOW_ALLOW_HIGHDPI`, and integer scaling computed in drawable pixels. Ships with Developer ID signing, hardened runtime and notarization; the console needs no `allow-jit`, while `ember_cli` gets it. Signing secrets are user-gated. This pipeline is the base for GA-IOS-03. **Dependency:** GA-POCKET-01/02, GA-BORDER-01–04. **Status:** TODO.
+- **Linux x64 desktop packaging** (GA-POCKET-05, U) — A `.desktop` file, icon and release artifact (AppImage optional), with the `full` border by default. **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **Native runtime UX parity** (GA-POCKET-06, P1) — Today a trapped cart prints to stderr every tick and the screen just freezes. Add:
+  - host-drawn TRAP and CRASH overlays offering Resume, Reset and Menu.
+  - a PAUSED overlay shown on focus loss or backgrounding.
+  - `SDL_APP_*` lifecycle handling: flush `.epsav` and pause audio.
+  - a host settings overlay on MENU long-press: border, scale, look, volume, market, quit.
+
+  **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **Web console Gamepad API** (GA-POCKET-09, P1) — Poll `navigator.getGamepads()` using the native mapping table and deadzone, with Guide as the menu chord. This is a prerequisite for a meaningful `handheld` mode on the web; GA-BORDER-04 builds the auto-offer on top of it. **Dependency:** none. **Status:** TODO.
+- **One shared native synth with PCM hash tests** (GA-POCKET-07, P2) — The native synth claims to match `audio.js` but differs in envelope, master gain and noise. Move it to `console/native/synth.*`, align it with `audio.js`, and add `--dump-audio` with per-platform FNV goldens. **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **Cross-platform float-math determinism in the console sandbox** (GA-POCKET-08, P2) — Bind transcendental natives to a bundled portable libm subset, console-only, so community carts and global leaderboards produce identical results on glibc, Apple, MinGW and Emscripten. **Dependency:** GA-POCKET-03/04 CI. **Status:** TODO.
+- **Native `--watch` cart dev loop** (GA-POCKET-11, P2) — `ember_pocket_native --cart x.ember --watch` keeps state across a hot swap, reusing `console_run --swap`. **Dependency:** GA-POCKET-01. **Status:** TODO.
+- **Native screen looks** (GA-POCKET-10, P3) — Port the web `presets.json` looks (Crisp, Soft LCD, Warm glow): Crisp by default on handhelds, Soft LCD on desktop and iOS. **Dependency:** GA-POCKET-01/06. **Status:** TODO.
+- **Android** (GA-POCKET-12, open question) — Is Android in scope? The console core needs no JIT, SDL supports Android, and Android handhelds match the `handheld` border case. **Dependency:** a user decision, then GA-POCKET-01 and GA-IOS-02. **Status:** TODO (needs decision).
+
+#### A3. Virtual console border (two modes, web and native)
+
+There are exactly two user-selectable modes, both drawn from one shared spec:
+- **`handheld`**: the `full` shell spec **cropped at the bottom edge of the screen bezel** (same shapes, palette and wordmark), with **no bottom button panel** because the device has physical buttons. It is the default on Linux ARM handhelds (the PortMaster launcher passes `--border handheld`) and is offered when a gamepad is the only input. **The screen is laid out first** at the existing maximum integer scale, and whatever shell art fits fills the leftover margins. Decoration never costs a scale step: reusing the web shell's proportions would drop the R36S from 3x to 2x. The trade-off: on a 640x480 R36S at 3x (480x432) only about 24 px remain above and below, so the top shell art is clipped to that (the default here) or the scale drops to 2x. This is a user decision (GA-BORDER-02).
+- **`full`**: the complete button section below the screen — D-pad, A, B, START, SELECT, a dedicated MENU button (it sends the SELECT+START hold) and `?` key hints. It is the default on touchscreens and desktops: Windows, macOS, Linux desktop, iOS, and the web shell (`shell=1`).
+
+A bare screen appears only as an automatic fallback when neither mode fits the window. It is never a third mode.
+
+- **Shell spec and deterministic rasterizer** (GA-BORDER-01, U) — `console/shell/shell_spec.json` is versioned. It holds shapes in u-units taken from `console.css:207-318`, light and dark palette tokens, text drawn in the console font, hit regions with tap padding, and the `handheld` mode, defined as the same spec cropped at the bezel's bottom edge. A `--check` generator keeps the `console.css` custom properties in sync, and `SHELL_SCREEN_SHARE` / `SHELL_RATIO` become derived values instead of hand-copied magic numbers. A header-only C++ SDF rasterizer draws the border into RGBA deterministically, so it can be hashed. **Dependency:** none. **Status:** TODO.
+- **Two-mode screen-first layout** (GA-BORDER-02, U) — `handheld` keeps `compute_viewport`'s maximum integer scale; the stripe, LED and wordmark go in the largest margin and are dropped if they do not fit. `full` ports `embed.js` `fitShell`: integer cells first, then the shell sized around them, falling back to `handheld` below 2x. Open questions for the user: on a landscape phone, does `full` lock to portrait in v1, or arrange the panel beside the screen? And on the R36S, keep 3x and clip the top shell art, or drop to 2x to show it? **Dependency:** GA-BORDER-01; GA-POCKET-01 for the shared frontend, though `handheld` may land on the current `console/linux` runtime first. **Status:** TODO.
+- **Full-mode input** (GA-BORDER-03, U) — A pure hit-test function, (layout, pointers) -> button bits, using the web's `padBits` rule (0.25 deadzone, diagonals) and the tap reach. It handles SDL multi-touch fingers and the mouse, draws pressed states, and shows keyboard-hint labels on desktop. Acceptance tests: the mouse presses two buttons at once (keyboard plus click), and controller hot-plug switches the offered mode in `full` on iOS and desktop. **Dependency:** GA-BORDER-01/02. **Status:** TODO.
+- **Border configuration** (GA-BORDER-04, U) — `--border handheld|full` and `EMBER_POCKET_BORDER`, persisted in the pref-dir settings and set per platform: PortMaster `handheld`, everything else `full`. When a gamepad is connected and there is no touch device, the runtime offers to switch to `handheld`, but never overrides an explicit choice. On the web: `?border=handheld|full`, keeping `shell=1` as an alias for `full`. **Dependency:** GA-BORDER-02; GA-POCKET-09 for the web auto rule; GA-POCKET-06 (soft) for the settings-overlay entry. **Status:** TODO.
+- **Border parity tests** (GA-BORDER-05, U) — Shared `console/tests/shell_layout_vectors.json` and hit vectors, checked by both node (`embed.js`/`phone_shell.js`) and a C++ ctest with exact equality. Add `--dump-window-ppm` composited-window FNV goldens for `handheld`@640x480 and @720x720 and `full`@1080x1920 and @1179x2556, run on Linux x64, ARM64 under QEMU, Windows and macOS. **Dependency:** GA-BORDER-01–03. **Status:** TODO.
+
+#### A4. Platform support follow-ups — Linux AArch64 (branch `feat/linux-arm64-jit`)
+
+The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`, which is not merged yet. It is QEMU-validated: CTest 204/204 and lang 649/649. After it merges, these remain (GA-PLAT-02). The real-hardware items are user-gated:
+- **Real-hardware validation** — Run hello, `optimization_validation` and the lang suite on an RK3326 device (R36S/RG36), checking icache maintenance on real cores. Only then describe the PortMaster bundle as JIT-capable. **Dependency:** branch merge and a device. **Status:** TODO.
+- **16K/64K-page kernels** — Run the same suite on a 16K-page and a 64K-page aarch64 kernel. **Dependency:** branch merge and hardware or a VM. **Status:** TODO.
+- **BTI enforcement** — Build against a BTI-marked sysroot; the Debian 12 cross sysroot is unmarked. Then make the `linux-arm64-bti` job meaningful. **Dependency:** branch merge. **Status:** TODO.
+- **macOS CI for the dual-format `darwin_arm64_*.S`** — The thunks and context switch now assemble as both Mach-O and ELF. Get `macos-arm64` green on the branch before merging. **Dependency:** none. **Status:** TODO.
+- **Required ARM64 QEMU CI** — Drop `continue-on-error` from `linux-arm64-qemu` / `linux-arm64-bti` after N consecutive green runs. **Dependency:** branch merge. **Status:** TODO.
+- **AAPCS64 stack arguments** (GA-PLAT-01, P1) — A function with 9 i64 params or 5 slice params compiles on x64 but fails on every ARM64 target: macOS, Linux and future iOS (`thin_emit_arm64.cpp:1861`, `aapcs64_classify.cpp:118`). Add outgoing and incoming stack-argument areas for script and native calls. Until that lands, warn on x64 when a signature exceeds the AAPCS64 registers. **Dependency:** none. **Status:** TODO.
+- **Feature × platform matrix** (GA-PLAT-03, P1 for the matrix; P2 for the ports) — Add a matrix to "Platform support" covering JIT, tree-walker, regalloc, coroutines, threads, keyed, `@obf_keyed`, polymorphic, `.em` v5, bundler, VST3 and console, per target. Keyed execution and `@obf_keyed` are Win64-only today (`engine.cpp:1353-1417`). Porting them to SysV and AArch64 is the P2 follow-up. **Dependency:** none. **Status:** TODO.
+
+### B. Correctness and safety (P0 first)
+
+- **`throw` runs pending `defer`s** (GA-LANG-01, P0, spec change) — On x64, ARM64 and the interpreter, `throw` skips every pending `defer` (probe `q07`: 5 where 15 is expected), so `defer release(h)` leaks locks and resources. The self-hosted compiler does run them. Fix: in-function cleanups before the catch jump, plus a cleanup-only handler on `catch_bufs` for cross-frame unwinding. This changes `CODEGEN_SPEC` §13 (`:737` says "M5 does not add exception/trap unwinding"): edit it and the gotchas page, state that runtime traps still bypass defers, and test that a division by zero inside `try` still skips them and that budget and depth accounting are unchanged. **Dependency:** none. **Status:** TODO.
+- **`ember test` false greens** (GA-TOOL-12, P0) — A file with an undefined name reports "ok 1/1", because unannotated files are parse-only. Fully compile them; independent of `@test` discovery (GA-TOOL-02) and `assert` (GA-LANG-08). **Dependency:** none. **Status:** TODO.
+- **Global initializers start at zero without a diagnostic** (GA-SAFE-02, P0 for the fold, P1 for the diagnostic) — By spec (`TYPE_SYSTEM` §11.5: "A plain `global` that cannot fold still starts at zero") and with no diagnostic, two cases lay down zero bytes or null handles:
+  - A global aggregate initialized from a `const` aggregate, or containing one: `global g: i64[2] = Z;` reads 0 on x64, ARM64 and in carts. This is B-F9, and it is broader than `BACKLOG_2026-12-01` §3.3 records.
+  - A global with a non-constant initializer (`global N: i64 = seven();`).
+
+  First stage: fold const aggregates in `write_aggregate_init` (`globals.hpp:294-324`) and edit `TYPE_SYSTEM` §11.5 (line ~478) and §12 (lines 662-664); a specified-behaviour change with negligible risk. Second stage (P1): diagnose a non-foldable initializer as a warning by default (an error under `--strict-globals`), flipping the default only after an in-tree audit and user approval. Later, add a synthesized `__init_globals`, which the self-hosted compiler already has. **Dependency:** none. **Status:** TODO.
+- **Deep constness for `const` aggregates** (GA-SAFE-01, P0, spec change) — `const T: i64[3]` can be changed with `T[0]=50`, and so can const struct fields (probes p51, p52, p56, p57, p58). Shallow constness is documented (`sema.cpp:4991-5002`: "Constness is shallow binding constness"), so this edits `TYPE_SYSTEM` §11.5. Walk Field/Index chains back to the root `const` binding, and add a sema-only read-only slice `const T[]` so `const_arr[..]` cannot reach a mutable `T[]` parameter. **Compat:** do an in-tree sweep first; error by default after it, with a warning under `--strict-const` during it. **Dependency:** none. **Status:** TODO.
+- **Writes through non-`mut` `let` aggregates** (GA-SAFE-10, decision) — `let p: P; p.x = 57` is accepted. The tree has 186 `let x: T[N]` declarations without `mut` against 134 with it, so making `let` aggregates deep-immutable has a large blast radius; a default warning would likely flood existing carts. Not queued until the user decides; measure the in-tree hit count and provide an automated `let` -> `let mut` fix first. **Dependency:** a user decision. **Status:** TODO (needs decision).
+- **Shared extension `HandleTable`** (GA-SAFE-03, P0) — One table for the string, array, map, sync, thread and coroutine stores, providing:
+  - per-context byte and handle quotas. A script with no permissions reached 5.2 GB RSS through string doubling (analyst-measured, not re-run).
+  - a recoverable `TrapReason::OutOfMemory` in place of the silent null handle a failed allocation returns today.
+  - generation-tagged handles (ATTACK_SURFACE F-4: a freed atomic aliases the next one).
+  - copy-out or under-lock accessors in place of raw `slot()`/`get_bytes()` pointers (F-5/H4).
+
+  `--mem-limit` exposes the quota on the CLI. **Dependency:** none. **Status:** TODO.
+- **Deterministic float→int `as`** (GA-LANG-02, P1) — For NaN and out-of-range values, x64 (`cvttsd2si`) gives INT64_MIN (and `1e30 as i32` gives 0), while ARM64 and the interpreter saturate with NaN→0. Pocket carts are already deterministic because every Pocket target runs the saturating interpreter; the divergence matters for the GA-IOS-02 interpreter-versus-JIT parity gate, which this must precede. Specify saturating semantics clamped to the target width, replacing `TYPE_SYSTEM.md:209-213` (or point its "checked in debug" promise at GA-SAFE-05), add an x64 fixup, and test the same values on every backend. **Dependency:** none. **Status:** TODO.
+- **Split the permission bit** (GA-SAFE-04, P1) — One `PERM_FFI` bit: printing needs the same grant as `make_executable`/`call_raw`, and hello-world needs a full grant. `--allow-io` is a documented exact alias of `--ffi` (`README.md:202-204`), so no privilege is gained without an operator grant; this is least-privilege hardening plus first-run UX, paired with GA-DOCS-01. Introduce `PERM_CONSOLE` (granted by default in `ember run/test/live`), `PERM_FS_READ`/`WRITE`, `PERM_PROCESS`, `PERM_NATIVE_CODE` and `PERM_THREAD`. `PERM_FFI` stays as an all-of alias, and the `--ffi` help text is fixed now. **Compat:** `--ffi` keeps its full meaning; `--allow-io` narrows to console plus FS and native code needs `--allow-native-code`, after a one-release deprecation warning when a script reaches a native-code native under `--allow-io`. Embedders keep secure-by-default. **Dependency:** none. **Status:** TODO.
+- **`ssa` pass VReg range and `sccp` guard regression** (GA-COMP-01/02, P1; they fail closed with a compile error, and they gate `-O2`) — Both are pre-existing on master and still present on the loop-opt branch:
+  - `--passes ssa` fails on `self_hosted/codegen.ember` `cg_eval_callexpr_core` ("VReg out of range"), the same class of bug as cc1fb5a's LSR fix.
+  - `--passes forward,copyprop,sccp` rejects `valid_fix3_passes_guard_copied_handle.ember`, a CallTargetGuard regression of R3-1.
+
+  Pin both under the full pipeline. **Dependency:** none; natural follow-ups to `feat/thinir-loop-opts-linux-bench`. **Status:** TODO.
+- **Checked arithmetic mode and integer semantics** (GA-SAFE-05, P1) — The specs promise "checked overflow in debug", but no such mode exists. Add `--checked` / `CodeGenCtx::checked_arith` / `@checked` with `TrapReason::IntegerOverflow`, defaulting on in `ember test` and IDE dev runs; release builds keep wrapping. Define narrow `MIN/-1` (trap, as i64 already does) and shift-count masking, and add a distinct `DivOverflow` trap reason. **Dependency:** none. **Status:** TODO.
+- **Byte-based stack limit (TC43)** (GA-SAFE-06, P1) — Add `context_t::stack_limit` and a check in every prologue, then relax the depth clamp, which cuts recursion to 2-5 calls on 512 KiB threads: DAW audio threads and iOS secondary threads. **Dependency:** none. **Status:** TODO.
+- **Signed IR modules and an IR provenance verifier (D1)** (GA-SAFE-07, P1) — Add an Ed25519 block to `.em` v5/v6, reusing the console's RFC 8032 code and keyring. Add a typed verifier covering frame, globals and slice provenance, displacement bounds, and BoundsCheck dominance for IndexAddr/MakeSlice. Run it at load and after passes. This is the prerequisite for distributing precompiled modules (Market, iOS). **Dependency:** none. **Status:** TODO.
+- **Secure-by-default embedding facade** (GA-EMBED-01, P1) — An `ember::Engine` / `Module` facade that owns the trap stub, checkpoint, allowlist, globals layout and lifecycle, and returns `CallResult{ok,trapped,value,trap_loc}` on every JIT target. It replaces the roughly 150-line recipe that at least 9 hosts copy today. As part of it, make a missing indirect-call allowlist (D8) an error unless the host opts in explicitly. **Compat:** the low-level API stays; `CodeGenCtx{}` defaults change only behind a deprecation window. **Dependency:** none. **Status:** TODO.
+- **Reclaim string, array and map handles** (GA-RT-01, P1) — The stores only grow: one f-string per frame in `ember run --tick`, `live`, bundles or game hosts leaks about 170 B per string forever (533 MB after 3000 ticks). Make handles GC-traced or scope-released. Stop allocating a new handle for every string-literal evaluation, and replace the process-wide store mutex. **Dependency:** GA-SAFE-03. **Status:** TODO.
+- **Audit-backlog ledger** (GA-SAFE-09, P1) — Neither ROADMAP nor TODO references any `BACKLOG_2026-12-01` ID. Open items: D1, D8, TC43, RV18, B-F9, B-F10, B-P9, F-4, F-5, F-6, M1, H5/B-R7. Keep a closure ledger in `docs/audit/` (ID → fixing commit → regression test), mark B-F8 closed (it no longer reproduces), and re-verify OPT C1/C2/C4-C10 against the current `ext_opt.cpp`. **Dependency:** none. **Status:** TODO.
+- **Hardening leftovers** (GA-SAFE-08, P2) — Four items:
+  - RV18: clear `xmm0..3` in the six x86 raw, keyed and re-entry thunks.
+  - M1: reject source-level calls to `__ember_*` natives (`__ember_gc_alloc_env` leaks heap addresses).
+  - B-R7: `thread_quiesce()`, with `thread_reset` joining instead of detaching.
+  - add a threads guide page on legacy-worker serialization.
+
+  **Dependency:** none. **Status:** TODO.
+
+### C. Language — ease of use without new paradigms
+
+- **Namespaced structs and enums** (GA-LANG-03, P1) — `let p: M::P`, `M::E::B` and even bare `P` inside `namespace M` all fail, although Namespaces is marked ✓ above. Parse qualified type names and resolve bare names to the namespace first, then to the top level. **Dependency:** none. **Status:** TODO.
+- **Slice length and sub-slicing** (GA-LANG-04, P1) — Add `len(x)` and `.len` on slices, fixed arrays (folded to a constant) and string literals; the self-hosted compiler already accepts both. Add `s[a..b]`, `s[a..]` and `s[..b]`, each checked once against the length and keeping the base's escape provenance, and make bounds-elim recognise `i < s.len`. **Dependency:** none. **Status:** TODO.
+- **Numeric literal fixes** (GA-LANG-05, P1) — `1.5e3` is rejected with a parse error: the exponent is not consumed after a fractional part because of the `!isfloat` guard at `lexer.cpp:298` (`1e3` works). Fix it. Add `0b` literals, `_` digit separators, a `'c'` char literal typed u8, and `\xNN` escapes, in both the C++ lexer and `self_hosted/lex.ember`. **Dependency:** none. **Status:** TODO.
+- **Constant expressions adapt to narrow types** (GA-LANG-06, P1) — Today `let c: i32 = -1;`, `0 - 1` and `2 * 3` are rejected (B-F10). Fold integer constant expressions first, then fit-check them against the target type, with errors like "constant 300 does not fit u8". **Dependency:** none. **Status:** TODO.
+- **Exhaustive `match`/`switch` and richer patterns** (GA-LANG-07, P1, top of the P1 list) — Report missing typed-enum or bool variants when there is no `_` arm (warning first, landing separately); today a new variant silently falls through and returns the wrong result. Treat an exhaustive all-returning match as terminating; today it is rejected with "not all paths return". Add `A | B =>` and `lo..=hi =>` patterns. A match expression is an optional follow-up. **Dependency:** none. **Status:** TODO.
+- **Language-level `assert`** (GA-LANG-08, P1) — `assert(cond[, "msg"])` traps with `TrapReason::AssertFailed` and reports file and line, the same way on the CLI, the console, WASM and bundles. Remove the WASM host's no-op `assert_eq_*` stubs, which currently make failing asserts pass silently. **Dependency:** none (GA-DIAG-04 for richer locations). **Status:** TODO.
+- **Self-hosted and native accept one language** (GA-LANG-09, P1) — The self-hosted compiler accepts `let` reassignment and implicit fallthrough, and miscompiles struct `==` by comparing only the first field. Add reject fixtures, fix or reject struct `==`, and run `tests/lang` through the self-hosted preview in CI as a differential gate with an in-subset allowlist. **Dependency:** GA-LANG-01, GA-LANG-04. **Status:** TODO.
+- **Fixed arrays by value** (GA-LANG-10, P2) — Allow `T[N]` parameters and returns through the struct hidden-pointer ABI, and allow array literals in struct-literal fields and call arguments. Today these are rejected (see `fixed-array` above at Tier 2), contradicting TYPE_SYSTEM §3. **Dependency:** none. **Status:** TODO.
+- **Numeric conversion completeness** (GA-LANG-11, P2) — Add unsigned↔float casts on all backends; a checked `x as E` for typed enums; `f64_bits`/`f64_from_bits` and the f32 equivalents; and rejection of decimal literals above `i64::MAX`. **Dependency:** GA-LANG-02. **Status:** TODO.
+- **One callable type for APIs** (GA-LANG-12, P2) — Make fn handles widen implicitly to lambdas (`{slot, env=null}`), and remove the whole-program pre-pass that silently upgrades `fn(..)` parameters to lambdas, which breaks unrelated call sites. **Dependency:** none. **Status:** TODO.
+- **Tagged unions (payload enums)** (GA-LANG-13, P2) — `enum Shape { Circle { r: f32 }, Rect { w: f32, h: f32 }, Empty }`: a tag plus the largest payload, value-type, with payload fields reachable only through exhaustive `match` destructuring. There are no vtables and no inheritance. The non-goal text below now says a manual tag enum plus `match` is today's pattern. **Dependency:** GA-LANG-07. **Status:** TODO.
+- **Typed built-in containers** (GA-LANG-14, P2) — Growable lists of any POD element (structs, floats, typed enums) and typed maps, as compiler-known types in the same category as `T[]`. User-defined generics stay a non-goal. The spelling is undecided: a syntax like `list<T>` reads as templates, so this needs the user's sign-off against the non-goal before design. **Dependency:** a user decision; GA-RT-01 for string keys. **Status:** TODO (needs decision).
+- **Typed errors** (GA-LANG-15, P3) — Allow throwing a typed-enum value and add `catch (e: ErrKind)` filtering; untyped `catch (e)` stays. **Dependency:** GA-LANG-01; GA-LANG-13 for payload errors. **Status:** TODO.
+- **Small conveniences** (GA-LANG-16, P3) — Range `for (i in a..b)`, struct field defaults, f-string format specifiers (`{x:.2}`, `{x:x}`, `{x:>8}`), enum variant names in f-strings, and a decision on parameter mutability. **Dependency:** none. **Status:** TODO.
+- **Opt-in C-compatible struct layout** (GA-LANG-17, P3) — `@layout(c)`: natural alignment and padding; packed stays the default. Structs are tightly packed today, so an i64 after a u8 sits at offset 1. **Dependency:** struct annotations. **Status:** TODO.
+
+### D. Diagnostics and tooling
+
+- **Import-aware positions everywhere** (GA-DIAG-01, P1) — After `import`, diagnostics report shifted lines and no file name, because `import.cpp` inlines text without a line map. Port the web IDE's segment map and print `path:line:col` in every native tool. **Dependency:** none. **Status:** TODO.
+- **Unified diagnostics** (GA-DIAG-02, P1) — One renderer printing `path:line:col: error[E0301]: msg` with a caret excerpt, plus `--diagnostics=human|json|tsv` and stable codes for `// expect-error:`. Today there are four or more formats and no columns. **Dependency:** GA-DIAG-01. **Status:** TODO.
+- **Fewer cascades, better hints** (GA-DIAG-03, P1) — A poison type to stop errors cascading from `void`. Did-you-mean for names, functions, fields and natives. Fix-its for `let mut`, PERM hints, C-style declarations and `if (x = 5)`. Clearer wording: "immutable binding" instead of "const variable", "literal 300 does not fit u8", and the full top-level keyword list. Acceptance: one unknown identifier produces exactly one diagnostic. **Dependency:** none. **Status:** TODO.
+- **Runtime trap locations** (GA-DIAG-04, P1) — A per-function pc→(line, col) table from both emitters. Trap output should read `file:line:col in fn` and include operands (index/len, thrown value) plus a short frame-pointer backtrace. The interpreter already records the location. Expose it as `context_t::last_trap_loc`. **Dependency:** none. **Status:** TODO.
+- **CLI budget control** (GA-TOOL-01, P1) — Add `--budget N|unlimited` and `--max-depth N` to run, bench, test, live and pipe, plus a `// flags:` header. The trap message should say "raise with --budget". `ember bundle` records the budget so `run` and `bundle` agree; today a 30M-iteration loop traps after 13 ms under `run` but runs as a bundle. **Dependency:** none. **Status:** TODO.
+- **`@test` discovery** (GA-TOOL-02, P1) — The false-green fix is GA-TOOL-12 (P0). Add `@test fn` discovery with named TAP output, and keep the filename conventions behind `--lang-suite`. **Dependency:** GA-LANG-08. **Status:** TODO.
+- **Language server `ember lsp`** (GA-TOOL-03, P1) — On `ember_frontend`: diagnostics, hover, definition and references, completion, symbols and semantic tokens. `--profile cli|console|vst3` selects the native set. The VS Code extension, which only ships syntax highlighting today, spawns it. **Dependency:** GA-DIAG-01/02. **Status:** TODO.
+- **Generated editor grammar** (GA-TOOL-04, P1) — The tmLanguage misses 9 lexer keywords (`namespace`, `try`, `catch`, `throw`, `yield`, `new`, `delete`, `null`, `static_assert`) and still lists `auto`. Generate the keyword list from `lexer.cpp`, add a CI drift check, and attach a `.vsix` to releases. **Dependency:** none. **Status:** TODO.
+- **Generated native reference** (GA-TOOL-05, P1) — `ember natives --md|--json` dumps the live `NativeSig` tables with one-line docs. About 110 of 239 public natives are undocumented, including the Tier 0 string natives. Generate the guide API pages and IDE completion data from it, with a drift check. **Dependency:** none. **Status:** TODO.
+- **Optimizer differential testing and per-function rollback** (GA-COMP-03, P1) — `ember test --passes|--profile|-O<n> -j N`, plus CTests comparing O0, O1 and the full pipeline across `tests/lang` and `self_hosted`. Add `CheckedRunOptions::on_invalid = rollback_function`: restore that function's IR and warn instead of failing the module. **Dependency:** none. **Status:** TODO.
+- **Speed-only `-O` levels** (GA-COMP-04, P1) — Every production entry point compiles at -O0 today, and every named profile is an obfuscation recipe. Add `-O0|-O1|-O2` across the CLI, bundler, VST3 manifest and Engine API:
+  - `-O1`: regalloc + constprop, copyprop, instcombine, dce, simplifycfg. It had 0 mismatches over 347 lang tests and gives about 21% on loops.
+  - `-O2`: `-O1` + inline, forward, licm, gvn, sccp, lsr, bounds-elim, tco, and ssa once GA-COMP-01 is fixed.
+
+  `-O1` becomes the default once rollback lands. **Compat:** `-O0` and every obfuscation profile are unchanged, and `--passes` still overrides. **Dependency:** GA-COMP-01/02/03. **Status:** TODO.
+- **Obfuscation growth-ceiling floor (B-P9)** (GA-COMP-05, P1) — `--profile balanced` fails small valid programs, depending on the seed, at "21 > 20". Set a per-function floor of `max(initial*10, 256)`, keep pre-obfuscation IR for any function that hits the cap, and add a CI sweep of 3 seeds × 3 profiles. **Dependency:** none. **Status:** TODO.
+- **Execution-differential fuzzing** (GA-COMP-06, P1) — A type-directed program generator, with the interpreter as the oracle, run against x64 and ARM64 (QEMU) across no passes, `--passes`, and the profiles × seeds, with automatic reduction. Add an independent verifier for every BoundsCheck that bounds-elim removes, in place of trust-by-pass-name (`ember_pass.cpp:360-367`). **Dependency:** GA-IOS-02. **Status:** TODO.
+- **Warning tier** (GA-DIAG-05, P2) — `-W<name>`, `-Wno-<name>` and `-Werror`, with stable codes and `@allow(W…)`. Warnings: unused locals, params and imports; discarded non-void results; shadowing; read-before-assign; lossy constant `as`. Also make unreachable code after `return`/`throw` a warning; today it is a hard error. **Dependency:** GA-DIAG-02. **Status:** TODO.
+- **Unknown annotations** (GA-DIAG-06, P2) — `@realtme` silently drops the `@realtime` contract. Add a registry of known annotations plus host-registered tags or a namespaced `@host.x` form, and report did-you-mean. **Compat:** warning first, error after a grace period. **Dependency:** none. **Status:** TODO.
+- **Pass-author tooling** (GA-COMP-07, P2) — `ember passes`, showing name, kind, description and profile membership. Accept both `-` and `_` spellings. Move the branch's `--dump-ir` into `ember run`, and add `--print-after`, `--print-changed`, `--time-passes` and `--verify-each`. **Dependency:** the in-flight `--dump-ir`. **Status:** TODO.
+- **CLI ergonomics** (GA-TOOL-06, P2) — `--version`, `ember help <cmd>`, did-you-mean for unknown commands, `ember check` (parse and sema only), strict numeric flag parsing, `run --print-result`, and installing as `ember` with an `ember_cli` alias. **Dependency:** GA-DIAG-02. **Status:** TODO.
+- **`ember fmt`** (GA-TOOL-07, P2) — A trivia-preserving formatter with one fixed style and `--check`. It must be idempotent and keep the parse equivalent over `tests/lang` and all carts. **Dependency:** none. **Status:** TODO.
+- **Project layout** (GA-TOOL-08, P2) — `--import-path` / `EMBER_PATH`, an ember-source `std/`, an optional `ember.toml` (entry, permissions, passes, paths), and `ember new --template script|cart|vst3|host`. **Dependency:** GA-TOOL-06. **Status:** TODO.
+- **Native debugging and profiling** (GA-TOOL-09, P2) — `EMBER_PERF_MAP=1` for perf and samply, then the GDB/LLDB JIT interface with the line table, and `--trace-calls`. **Dependency:** GA-DIAG-04. **Status:** TODO.
+- **Browser playground, tour and REPL** (GA-TOOL-10, P2) — A script mode on the existing WASM interpreter that shows print output and supports share links, hosting the doc-tested tour. `ember repl` comes later. **Dependency:** GA-DOCS-05. **Status:** TODO.
+- **Self-hosted guards and bootstrap** (GA-TOOL-11, P2) — Emit budget, depth and division guards from `self_hosted/thin_ir.ember`, add narrow integer types, and add a tracked stage-2 bootstrap milestone: emberc compiles its own sources, with output matching the C++ build on the differential corpus. **Dependency:** GA-LANG-09. **Status:** TODO.
+
+### E. Efficiency (runtime and compiler)
+
+- **Loop header compare fusion and latch Move coalescing** (GA-PERF-01, P1) — The known remaining gap after `feat/thinir-loop-opts-linux-bench`: the not-not-lt double compare in the loop header and the latch Moves, with `loop_overhead` still about 6x g++ -O2. **Dependency:** that branch merged. **Status:** TODO.
+- **Emitter instruction selection** (GA-PERF-02, P1) — After regalloc, x64 still routes binops through `push rax; …; pop rax` (`thin_emit.cpp:3769-3776`), emits `jcc`+`jmp` to the very next block, and puts trap stubs inline. Four changes, mirrored in `emit_arm64`:
+  - register/imm operand selection.
+  - Cmp+Branch fusion.
+  - fallthrough block layout.
+  - cold trap-stub tails.
+
+  Gate: at most 12 instructions per `loop_overhead` iteration. (R1 and I1 above are marked SHIPPED for the IR and peephole levels; this is the emitter half.) **Dependency:** none. **Status:** TODO.
+- **Wider register pools** (GA-PERF-03, P1) — Allocate caller-saved registers to intervals that cross no call: SysV `rsi`/`rdi`/`r8`/`r9`, ARM64 `x12-x15`. The SysV pool is 4 registers today, so loop accumulators spill. **Dependency:** GA-PERF-02 for the full benefit. **Status:** TODO.
+- **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
+- **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
+- **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
+- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget. Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
+- **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
+- **Code density** (GA-PERF-09, P2) — Use short immediate encodings at emit time; `movabs` everywhere is about 190 B of x64 per source line. Add a `ZeroFill` op (`rep stosq` / `stp xzr` loop) in place of unrolled zero-init, which turns a 32 KB local array into 57 KB of code. **Dependency:** overlaps GA-PERF-02. **Status:** TODO.
+- **JIT code arena** (GA-PERF-10, P2) — Bump-allocate per module or hot-reload generation with one seal per arena, in place of one `mmap` per function, which uses 4.0x the memory on 16K pages (Apple Silicon and iOS dev builds). **Dependency:** none. **Status:** TODO.
+- **ARM64 emitter quality gate** (GA-PERF-11, P2) — imm12 forms, no redundant bool normalization after `cset`, and an aarch64 `bench_codegen_paths` with a deterministic instruction-count mode under QEMU. Real-hardware timing on an R36S and an M-series machine. **Dependency:** GA-PERF-02, ARM64 branch merge. **Status:** TODO.
+- **Benchmark gates and refreshed evidence** (GA-PERF-12, P2) — Deterministic CI gates (IR count, code bytes, dynamic instruction count), a nightly per-platform timing job, a fixed `constprop_fold` baseline, and new paths: fdsp, string literals, handle arrays, console tick, compile throughput. Refresh the "Codegen optimization" evidence table above, and record the commands and outputs for the analyst-measured figures in this section. **Dependency:** none. **Status:** TODO.
+- **Compile throughput** (GA-COMP-08, P2) — The no-pass compile spends 47% in the allocator and 20% in `dynamic_cast`. Add Expr/Stmt kind tags, arena allocation, dense VReg vectors and bitsets in passes and regalloc, a module-level inline cache (today every caller re-lowers its callees), and cached dominators and loop info. Gate: no-pass compile at least 30% faster, and the full pipeline at most 2x no-pass. **Dependency:** none. **Status:** TODO.
+
+### F. CI, embedding, platform reach, docs
+
+- **Required Linux x64 CI job** (GA-CI-01, P1) — No CI job executes JIT-compiled code on Linux x64 (`emit-em` and `fuzz_compile` only compile): `sanitizer-linux` is frontend-only, and the `ci.yml` header still says the host "cannot run JIT code at all". The required job runs full `ctest` (same excludes as macOS), `ember_cli test tests/lang --trust-test-flags`, `run_lang_tests.sh`, and `optimization_validation`. It also switches `sanitizer-linux` to executing scripts (ASan, UBSan and LSan) and registers `thin_interp_test` on every host. **Dependency:** none. **Status:** TODO.
+- **ThreadSanitizer job** (GA-CI-02, P1) — Over the thread, sync, coroutine, hot-reload, keyed and `ext_string` concurrency tests. **Dependency:** GA-CI-01. **Status:** TODO.
+- **Port Windows-only harnesses** (GA-CI-03, P2) — The features already work on Linux; only the harnesses are Windows-only. Port `bundler_test`, `ember_cli_pipe_live`, `binding_abi` (SysV and AAPCS64 variants) and a POSIX W^X check (`/proc/self/maps`, `MAP_JIT`) to a portable spawn helper. **Dependency:** GA-CI-01. **Status:** TODO.
+- **Type-deduced native binding** (GA-EMBED-03, P1) — A header-only `ember::bind<&fn>(builder, "name", perm)` that deduces the `NativeSig` from the C++ signature, so a declared signature cannot drift from the function. Designed in BINDING_API §7 but never built. This is a host-side C++ helper; it adds no templates to the language. **Dependency:** none. **Status:** TODO.
+- **Embedder packaging** (GA-EMBED-04, P2) — Public headers under `include/ember/`, tests and examples built only when `PROJECT_IS_TOP_LEVEL`, `install(EXPORT)` + `emberConfig.cmake` + pkg-config, and per-platform SDK archives. **Dependency:** GA-EMBED-01/02. **Status:** TODO.
+- **VST3 distribution** (GA-PLAT-04, P2) — Every release target sets `EMBER_BUILD_VST3=OFF`. Make `vst3-windows` required once it is green, ship `ember_vst3` and the example bundles in the Windows release, then add macOS (hardened runtime with `allow-jit`) and Linux VST3. **Dependency:** none. **Status:** TODO.
+- **Module-level hot reload** (GA-RT-02, P3) — Move the console's keep/add/reset global migration (`console_runtime.cpp:428-490`) into a core `HotReloadDomain` module reload, and use it in `ember live` and VST3. Add POSIX non-blocking keypress handling to replace the `_kbhit` stubs. **Dependency:** none. **Status:** TODO.
+- **MSVC / clang-cl** (GA-EMBED-05, P3) — Move the Win64 B1, keyed and re-entry thunks from GNU inline asm into an assembler file, as Linux and Darwin already do, and add a `windows-msvc` library CI build. **Dependency:** none. **Status:** TODO.
+- **First-run path** (GA-DOCS-01, P1) — Fix hello world, which fails today (`print_*` needs `--ffi` and `print_str` does not exist), along with 13 of the 15 complete guide programs and two README `ember live` quickstarts. Rewrite getting-started around `ember run hello.ember` and add a CI doc-test that compiles and runs the guide and README snippets. **Dependency:** GA-SAFE-04. **Status:** TODO.
+- **Guide and spec contradictions** (GA-DOCS-02, P1) — Six docs claims contradict the compiler:
+
+  | Docs say | Compiler does |
+  |---|---|
+  | "switch falls through like C" (`50-gotchas.md:72`, `30-statements.md:101`) | implicit fallthrough is a compile error |
+  | "explicit `as bool`" | rejected |
+  | `3u`, `0xFFu8` | literal suffixes are a lex error |
+  | `auto` is soft-deprecated | `auto` is removed |
+  | unreachable code is not an error | it is |
+  | overflow "traps in debug" | there is no debug mode |
+
+  Also document deterministic zero-init of locals. **Dependency:** none. **Status:** TODO.
+- **Stale-caveat sweep and doc lint** (GA-DOCS-03, P1) — Sweep these locations:
+  - README: no Linux; "no interpreter"; "ARM64 has no regalloc"; `--passes` is a no-op.
+  - code comments: `platform.hpp` "UNTESTED", `engine.cpp` F190, `safety.hpp:36`.
+  - specs: `CODEGEN_SPEC_ARM64.md:567-571`, `MEMORY_AND_GC.md:97-101,366-368`, `COMPILER_PIPELINE.md:296,476-480,778`.
+  - `WASM_PROGRESS.md:399-420` and `LINUX_HANDHELD.md` (`.sav` vs `.epsav`, "7 carts" vs 14).
+  - the ROADMAP lines listed in the gap document §5.
+
+  Add a lint gating guide `### native` headings against the registered natives and stale "UNTESTED / not yet on ARM64" phrases. **Dependency:** the ARM64 branch already fixes three of these. **Status:** TODO.
+- **README refresh** (GA-DOCS-06, P1) — Quickstart for each OS, a platform matrix, links to Ember Pocket, the web IDE and the Market, a pass list generated from `ember passes`, and one version source (CMake, then `--version`, then README). Today it says "v1.2", "23 passes", and gives no Linux instructions. **Dependency:** GA-TOOL-06 for `--version`. **Status:** TODO.
+- **Guide rewrite** (GA-DOCS-05, P1) — A doc-tested tour; a per-feature reference covering enums, lambdas, try/catch, namespaces, coroutines, import/link, new/delete, and threads; an "Embedding ember" guide built on the facade; and a cart-author path. Regenerate `ide_docs_data.js` and drop the staleness notices that have been there since July. **Dependency:** GA-TOOL-05, GA-DOCS-01. **Status:** TODO.
+- **Normative language reference** (GA-DOCS-04, P2) — `docs/spec/LANGUAGE_REFERENCE.md` as the single grammar and semantics document, with a CTest that fails when a `lexer.cpp` keyword is undocumented. The current grammar omits `let mut`, `*T`, `new`, lambdas, try/catch, yield, namespace, f-strings and patterns. **Dependency:** none. **Status:** TODO.
+
 ## What will never be added (hard non-goals)
 
 - **`goto`** - structured control only; complicates liveness, scope,
@@ -1058,7 +1321,7 @@ here so the decision and its evidence have a tracked home.
   `fn`-typed values (`&fn`) + the dispatch-table guard cover the indirect-
   call case; struct fields + free functions cover the data + behavior case.
   If a real workload needs polymorphic dispatch, a tagged-union + match
-  pattern (which ember has) is the C-style answer, not virtual methods.
+  pattern (a manual tag enum + struct + `match` today; payload enums are GA-LANG-13) is the C-style answer, not virtual methods.
 - **Multiple inheritance / diamond** - subsumed by the OOP non-goal above;
   no inheritance at all, single or multiple.
 - **Self-hosting is NOT a non-goal** — it is the long-term north star (see
@@ -1092,7 +1355,7 @@ the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm
   coroutines via a hand-written AAPCS64 context switch
   (`darwin_arm64_ctx_switch.S`, no `ucontext`). Self-hosted codegen emits
   AArch64 via `cg_target`/`CG_TARGET_ARM64`. **56/56 CTest, 471/471 lang_suite**
-  — full language parity + self-hosted ARM64 codegen + coroutines.
+  — language parity except AAPCS64 stack arguments (GA-PLAT-01) and Win64-only keyed/`@obf_keyed`/polymorphic (GA-PLAT-03) + self-hosted ARM64 codegen + coroutines.
   Implementation record: `docs/planning/MACOS_ARM64_PROGRESS.md`; plan:
   `docs/planning/plan_MACOS_ARM64.md`.
 - **Linux x86-64 (SysV AMD64) — ✓ SHIPPED** — ThinIR-only (`emit_x64` SysV mode),
@@ -1237,7 +1500,7 @@ pervasive and error-prone.
 
 ---
 
-## CLI tooling (Family A shipped; B shipped; C TODO)
+## CLI tooling (Families A–D shipped)
 
 ### Family A — compute-engine CLI (no new natives; shipped/next)
 
@@ -1307,7 +1570,7 @@ code, which fired (the `io` extension is now also listed in the Tier 0
 standard addon set above). See `extensions/io/ext_io.hpp` for the full
 scope/state notes and `planning/plan_OS_IO_EXTENSIONS.md` for the
 full-plan extension surface (directory listing + subprocess execution as
-separate sub-registration functions, still future).
+separate sub-registration functions; since shipped).
 
 ### Family C — ember as a unique compute module/pipeline tool (SHIPPED)
 
