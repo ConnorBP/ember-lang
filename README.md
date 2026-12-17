@@ -416,7 +416,11 @@ process-global RSS failsafe (`safety::check_memory_limit`, reached from JIT
 allocation, the pass pipeline and GC heap growth) calls `abort()` when process
 RSS grows by more than `safety::memory_limit_kb()` (default 2 GiB) since its
 baseline; embedders call `safety::set_memory_limit_kb(0)` (off) or a
-host-sized limit at startup (`docs/spec/BINDING_API.md`).
+host-sized limit at startup (`docs/spec/BINDING_API.md`). The extension
+stores (strings, arrays, maps, vec/quat/mat, sync objects) are bounded earlier
+and recoverably: each context has a byte and a handle quota (default 256 MiB
+and 2^22 handles), and exceeding it traps `out of memory`
+(`ember_cli run --mem-limit SIZE`, bytes with K/M/G suffixes, 0 = unlimited).
 `PERM_FFI` gates native calls. v1.0 adds call-target
 provenance (the REDSHELL #6 guard, emitted only when the host configures the
 function allowlist) and context thread-safety (per-thread `context_t`, one

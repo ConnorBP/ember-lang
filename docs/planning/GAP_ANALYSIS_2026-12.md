@@ -1031,6 +1031,7 @@ preprocessor, no method syntax.
 - **Tracked:** only `BACKLOG_2026-12-01` §3.3, in the narrow form.
 
 #### GA-SAFE-03 — Extension stores: no quota, failures return a silent null, handles have no generation tag, accessors race
+- **Status: DONE** (fix/p0-batch-2-safety): one `HandleTable<T>` with generation-tagged handles for every store, race-free accessors, per-context quotas (256 MiB / 2^22 handles, measured, `docs/spec/SAFETY_AND_SANDBOX.md` 5b), `TrapReason::OutOfMemory`, `--mem-limit`, `check_memory_limit` wired. GA-RT-01 (reclaiming handles) stays TODO.
 - **Priority / effort / deps:** P0 · M · none
 - **Evidence:**
   - `dbl2`, run with no permissions, reached a 5.2 GB VmHWM. Neither the RSS failsafe nor the
@@ -2156,7 +2157,7 @@ by the review; pointers, not corrections).
 | GA-LANG-01 | `throw` runs defers | P0 | M | — |
 | GA-SAFE-01 | Deep constness for `const` aggregates (DONE: direct writes + const-view check) | P0 | M | — |
 | GA-SAFE-02 | Globals: fold const aggregates (P0); diagnose non-foldable (P1) | P0/P1 | S–M | — |
-| GA-SAFE-03 | HandleTable: quota, OOM trap, generations | P0 | M | — |
+| GA-SAFE-03 | HandleTable: quota, OOM trap, generations (DONE) | P0 | M | — |
 | GA-TOOL-12 | `ember test` compiles unannotated files (false greens) | P0 | S | — |
 | GA-LANG-02 | Deterministic float→int (before the IOS-02 parity gate) | P1 | S | — |
 | GA-SAFE-04 | Permission split (with GA-DOCS-01) | P1 | M | — |
