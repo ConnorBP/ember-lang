@@ -942,6 +942,81 @@ int main() {
     }
 #endif
 
+    // [17] GA-LANG-04 part 2: sub-slicing s[a..b] / s[a..] / s[..b] on the
+    // tree-walker. Emit-only on every host; EXECUTED on Linux x86-64 for leaf
+    // mains.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        // (order / escape_ok / const_interplay use global arrays, which this
+        // harness cannot wire without typed globals_offsets: not emitted here.)
+        for (const char* nm : {"basic", "order_leaf", "const_bounds", "matchdefer",
+                               "loop_inrange", "loop_hi_inrange"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_subslice_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[17] tree-walker emits sub-slice fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"slice lo..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let s = a[..]; let t = s[1..3];"
+             " return t.len * 1000 + t[0] + t[1]; }", 2050},
+            {"slice lo.. and ..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let s = a[..]; let t = s[4..]; let u = s[..2];"
+             " return t.len * 1000 + u.len * 100 + t[1] + u[1]; }", 2280},
+            {"array lo..hi / lo.. / ..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let x = a[1..3]; let y = a[5..]; let z = a[..1];"
+             " return x[1] + y[0] + z[0] + x.len + y.len + z.len; }", 30 + 60 + 10 + 4},
+            {"zero-length",
+             "fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..];"
+             " return s[2..2].len + s[s.len..].len + s[..0].len + a[4..].len + a[..0].len; }", 0},
+            {"nested sub-slice + write-through",
+             "fn main() -> i64 { let mut a: i64[6] = [1, 2, 3, 4, 5, 6]; let s = a[..]; let t = s[1..][2..5];"
+             " t[0] = 77; return a[3] + t.len; }", 80},
+            {"runtime bounds",
+             "fn main() -> i64 { let a: i64[6] = [1, 2, 3, 4, 5, 6]; let s = a[..]; let lo: i64 = 2; let hi: i32 = 5;"
+             " let t = s[lo..hi]; return t[0] + t.len; }", 6},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[17] tree-walker executes sub-slice leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[3] = [1, 2, 3]; let s = a[..]; let h: i64 = 2; return s[1..h + 2].len; }"),
+              "[17] tree-walker traps (SIGILL) on hi > len", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let lo: i64 = 3; let hi: i64 = 2; return a[lo..hi].len; }"),
+              "[17] tree-walker traps (SIGILL) on lo > hi", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..]; let lo: i64 = 0 - 1; return s[lo..].len; }"),
+              "[17] tree-walker traps (SIGILL) on a negative lo", "");
+        for (const char* nm : {"order_leaf", "matchdefer"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_subslice_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[17] tree-walker executes valid_subslice_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

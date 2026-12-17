@@ -329,8 +329,16 @@ struct FieldExpr: Expr { ExprPtr base; std::string field;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
 struct ViewExpr : Expr { ExprPtr base;              // arr[..]
+    // GA-LANG-04 sub-slice: base[lo..hi], base[lo..], base[..hi]. Plain base[..]
+    // has lo == hi == null. bounds_proven: base is a fixed array and every
+    // written bound folded in range (lo_const/hi_const hold the folded values,
+    // a missing lo is 0, a missing hi is N); no runtime check is emitted.
+    ExprPtr lo, hi;
+    bool bounds_proven = false;
+    int64_t lo_const = 0, hi_const = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
+    void release_children(std::vector<ExprPtr>& o) override {
+        ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
 struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };

@@ -1334,7 +1334,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_struct_temps_expr(*a->target, total); count_struct_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_struct_temps_expr(*ix->base, total); count_struct_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
         if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
@@ -1445,7 +1445,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_arr_temps_expr(*a->target, total); count_arr_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_arr_temps_expr(*ix->base, total); count_arr_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_arr_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); if (v->lo) count_arr_temps_expr(*v->lo, total); if (v->hi) count_arr_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_arr_temps_expr(*kv.second, total); return; }
     }
 
@@ -1524,7 +1524,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_str_temps_expr(*a->target, total); count_str_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_str_temps_expr(*ix->base, total); count_str_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_str_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); if (v->lo) count_str_temps_expr(*v->lo, total); if (v->hi) count_str_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_str_temps_expr(*kv.second, total); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_str_temps_expr(*el, total); return; }
     }
@@ -1602,7 +1602,7 @@ struct CG {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_pin_refs_expr(*ix->base, counts); count_pin_refs_expr(*ix->index, counts); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_pin_refs_expr(*fx->base, counts); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_pin_refs_expr(*v->base, counts); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_pin_refs_expr(*v->base, counts); if (v->lo) count_pin_refs_expr(*v->lo, counts); if (v->hi) count_pin_refs_expr(*v->hi, counts); return; }
     }
     // Eligible = a plain scalar local (not slice/array/struct - provably
     // never address-taken under ember's semantics, no escape analysis
@@ -2174,6 +2174,7 @@ struct CG {
             return dynamic_cast<const Ident*>(root) == nullptr;
         }
         if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
+            if (v->lo || v->hi) return true;   // sub-slice: bounds may hold calls/spills
             const Expr* root = v->base.get();
             while (auto* inner = dynamic_cast<const FieldExpr*>(root)) root = inner->base.get();
             return dynamic_cast<const Ident*>(root) == nullptr;
@@ -4695,6 +4696,76 @@ void CG::eval(const Expr& ex) {
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
         // arr[..]: fixed array T[N] (any addressable place) -> slice T[]
         // {ptr = &arr, len = N}.
+        // GA-LANG-04: s[..] on a slice is the slice; s[lo..hi] / s[lo..] /
+        // s[..hi] always spill (no leaf fast path): the base {ptr,len} is
+        // stored before lo/hi are evaluated (they may call), then lo and hi,
+        // then BoundsCheck(hi, len+1) and BoundsCheck(lo, hi+1) and the
+        // result {ptr + lo*esz, hi - lo}. Order: base, lo, hi (as thin_lower).
+        const bool base_slice = v->base->ty && v->base->ty->is_slice;
+        if (base_slice || v->lo || v->hi) {
+            const Type* bt = v->base->ty;
+            if (!bt || !bt->elem || !(bt->is_slice || bt->array_len > 0))
+                cg_fail("unsupported '[..]' view base");
+            int64_t n = 0;
+            if (base_slice) {
+                Place bp;
+                if (emit_place(*v->base, bp)) {
+                    if (!bp.ty || !bp.ty->is_slice) cg_fail("unsupported '[..]' view base");
+                    load_two_words(bp);
+                } else {
+                    eval(*v->base);
+                }
+                if (!v->lo && !v->hi) return;   // s[..]: the slice itself
+            } else {
+                Place p;
+                if (!emit_place(*v->base, p) || !p.ty || p.ty->array_len == 0)
+                    cg_fail("unsupported '[..]' view base");
+                Reg b = place_base(p);
+                e.lea_reg_mem_disp(Reg::rax, b, p.disp);
+                n = int64_t(p.ty->array_len);
+                mov_imm64(Reg::rdx, n);
+            }
+            const bool proven = v->bounds_proven && !base_slice;
+            e.sub_reg_imm32(Reg::rsp, 32);
+            e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+            e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
+            if (proven) {
+                mov_imm64(Reg::rax, v->lo_const);
+                e.store_reg_mem(Reg::rsp, 16, Reg::rax);
+                mov_imm64(Reg::rax, v->hi_const);
+                e.store_reg_mem(Reg::rsp, 24, Reg::rax);
+            } else {
+                if (v->lo) eval(*v->lo); else mov_imm64(Reg::rax, 0);
+                e.store_reg_mem(Reg::rsp, 16, Reg::rax);
+                if (v->hi) eval(*v->hi); else e.load_reg_mem(Reg::rax, Reg::rsp, 8);
+                e.store_reg_mem(Reg::rsp, 24, Reg::rax);
+            }
+            e.load_reg_mem(Reg::r10, Reg::rsp, 0);    // ptr
+            e.load_reg_mem(Reg::r9,  Reg::rsp, 8);    // len
+            e.load_reg_mem(Reg::r8,  Reg::rsp, 16);   // lo
+            e.load_reg_mem(Reg::rcx, Reg::rsp, 24);   // hi
+            e.add_reg_imm32(Reg::rsp, 32);
+            if (!proven) {
+                if (v->hi) {
+                    e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx);         // hi (unsigned) <= len
+                }
+                if (v->lo) {
+                    e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx);          // lo (unsigned) <= hi
+                }
+            }
+            const int32_t width = value_bytes(bt->elem.get(), ctx.structs);
+            e.mov_reg_reg(Reg::rax, Reg::r8);
+            if (width > 1) {
+                mov_imm64(Reg::rdx, int64_t(width));
+                e.imul_reg_reg(Reg::rax, Reg::rdx);
+            }
+            e.add_reg_reg(Reg::rax, Reg::r10);        // ptr + lo*esz
+            e.mov_reg_reg(Reg::rdx, Reg::rcx);
+            e.sub_reg_reg(Reg::rdx, Reg::r8);         // hi - lo
+            return;
+        }
         Place p;
         if (!emit_place(*v->base, p) || !p.ty || p.ty->array_len == 0)
             cg_fail("unsupported '[..]' view base");
@@ -5926,7 +5997,7 @@ int64_t CG::expr_cost_node(const Expr& ex) {
     if (auto* fx = dynamic_cast<const FieldExpr*>(&ex))
         return cost_add(1, expr_cost(*fx->base));
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex))
-        return cost_add(1, expr_cost(*v->base));
+        return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
     if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
         int64_t n = 1;
         for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));

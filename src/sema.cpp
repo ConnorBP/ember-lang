@@ -1808,6 +1808,8 @@ struct Checker {
             lower_enum_access_expr(fl->base);
         } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
             lower_enum_access_expr(v->base);
+            if (v->lo) lower_enum_access_expr(v->lo);
+            if (v->hi) lower_enum_access_expr(v->hi);
         } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
             lower_enum_access_expr(a->target); lower_enum_access_expr(a->value);
         } else if (auto* t = dynamic_cast<TernaryExpr*>(slot.get())) {
@@ -2254,10 +2256,14 @@ struct Checker {
     // global storage (view_base_in_globals); an ArrayLit never is.
     bool is_local_array_view(const Expr& e) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::is_local_array_view");
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            // GA-LANG-04: a sub-slice / `s[..]` of a SLICE borrows whatever the
+            // slice borrows: answer for the base value itself.
+            if (vw->base->ty && vw->base->ty->is_slice) return is_local_array_view(*vw->base);
             return !view_base_in_globals(
                 *vw->base, [](const Expr& x) { return x.ty; },
                 [this](const std::string& n) { return !lookup_local_var(n) && is_global_in(n, current_gns); });
+        }
         // A slice-typed ArrayLit materializes into a compiler frame temp
         // (alloc_arr_temp + MakeSlice): `return [1,2,3];` would dangle.
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
@@ -2415,10 +2421,17 @@ struct Checker {
             auto f = L.fields.find(fe->field);
             return f != L.fields.end() ? f->second.ty : nullptr;
         }
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            br_tick();
+            // a view of a slice is that same slice type (array bases stay unknown here)
+            const Type* bt = prepass_path_type(*vw->base, env, depth + 1);
+            return (bt && bt->is_slice) ? bt : nullptr;
+        }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
             br_tick();
             if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
                 const Type* bt = prepass_path_type(*inner->base, env, depth + 1);
+                if (bt && bt->is_slice && bt->elem) return bt->elem.get();
                 if (bt && !bt->is_slice && bt->array_len > 0 && bt->elem) return bt->elem.get();
                 return nullptr;
             }
@@ -2653,7 +2666,7 @@ struct Checker {
             return;
         }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             if (t->cond) scan_expr_for_escapes(*t->cond, out);
             scan_expr_for_escapes(*t->then_e, out);
@@ -2754,7 +2767,7 @@ struct Checker {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) { collect_ident_names(*ix->base, out); collect_ident_names(*ix->index, out); return; }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { collect_ident_names(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); if (v->lo) collect_ident_names(*v->lo, out); if (v->hi) collect_ident_names(*v->hi, out); return; }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             if (t->cond) collect_ident_names(*t->cond, out);
             collect_ident_names(*t->then_e, out); collect_ident_names(*t->else_e, out); return;
@@ -3266,12 +3279,17 @@ struct Checker {
         // A name counts as global only if no local, parameter, capture or
         // binding of the same name exists ANYWHERE in the fn (flow-insensitive,
         // so never less conservative than the scoped check).
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            // GA-LANG-04: a view of a SLICE base is as local as the base is.
+            // An unknown base type keeps the conservative answer (local).
+            const Type* bt = prepass_path_type(*vw->base, env);
+            if (bt && bt->is_slice) return prepass_may_local_view(*vw->base, T, env, bt);
             return !view_base_in_globals(
                 *vw->base, [&](const Expr& x) { return prepass_path_type(x, env); },
                 [&](const std::string& n) {
                     return !env.locals.count(n) && !env.captures.count(n) && is_global_in(n, prepass_gns);
                 });
+        }
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
             if (!want || want->is_slice) return true;          // frame-temp backed slice literal
             for (const auto& el : al->elements)
@@ -5316,11 +5334,52 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // any addressable fixed array (a local, a global, a struct field or an
         // element); whether the slice may outlive this frame is decided by
         // is_local_array_view (a view over global storage may).
-        const Type* bt = check_expr(*v->base);
-        if (bt && bt->array_len > 0 && bt->elem) {
+        // GA-LANG-04: s[..], s[lo..hi], s[lo..], s[..hi] also take a SLICE
+        // (the result is that exact slice type) or a fixed array; lo/hi are
+        // integers checked like an index, with a runtime 0 <= lo <= hi <= len
+        // check (BoundsCheck) unless both fold in range on a fixed array.
+        // a string literal base is a u8[] (not an implicit string handle)
+        const Type* bt = dynamic_cast<StringLit*>(v->base.get())
+            ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
+            : check_expr(*v->base);
+        const bool sub = v->lo || v->hi;
+        for (ExprPtr* bound : {&v->lo, &v->hi}) {
+            if (!*bound) continue;
+            const Type* it = check_expr(**bound);
+            if (!is_num_int(it))
+                sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
+                    (*bound)->loc.line, (*bound)->loc.col);
+        }
+        if (bt && bt->is_slice && bt->elem) {
+            e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
+        } else if (bt && bt->array_len > 0 && bt->elem) {
             e.ty = intern(make_slice(bt->elem));
+            if (sub) {
+                const int64_t n = int64_t(bt->array_len);
+                int64_t lo = 0, hi = n;
+                const bool lo_ok = !v->lo || try_eval_const_index_exact(*v->lo, lo);
+                const bool hi_ok = !v->hi || try_eval_const_index_exact(*v->hi, hi);
+                // every written bound folds: a statically known range
+                if (lo_ok && hi_ok) {
+                    if (lo < 0 || hi < 0 || lo > hi || hi > n) {
+                        sema_err("sub-slice bounds [" + (v->lo ? std::to_string(lo) : std::string()) + ".." +
+                            (v->hi ? std::to_string(hi) : std::string()) + "] out of range for " +
+                            bt->to_string(), v->loc.line, v->loc.col);
+                    } else {
+                        v->bounds_proven = true; v->lo_const = lo; v->hi_const = hi;
+                    }
+                } else {
+                    // a single constant bound that is already out of range is an error
+                    if (v->lo && lo_ok && (lo < 0 || lo > n))
+                        sema_err("sub-slice bound " + std::to_string(lo) + " out of range for " +
+                            bt->to_string(), v->lo->loc.line, v->lo->loc.col);
+                    else if (v->hi && hi_ok && (hi < 0 || hi > n))
+                        sema_err("sub-slice bound " + std::to_string(hi) + " out of range for " +
+                            bt->to_string(), v->hi->loc.line, v->hi->loc.col);
+                }
+            }
         } else {
-            sema_err("'[..]' view requires a fixed-size array type (got " + (bt ? bt->to_string() : "?") + ")",
+            sema_err("'[..]' slicing requires a slice or a fixed-size array (got " + (bt ? bt->to_string() : "?") + ")",
                 v->loc.line, v->loc.col);
             e.ty = intern(type_void());
         }
@@ -6336,7 +6395,10 @@ void Checker::validate_realtime_expr(const Expr& e) {
         validate_realtime_expr(*fl->base); return;
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
-        validate_realtime_expr(*v->base); return;
+        validate_realtime_expr(*v->base);
+        if (v->lo) validate_realtime_expr(*v->lo);
+        if (v->hi) validate_realtime_expr(*v->hi);
+        return;
     }
     if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
         validate_realtime_expr(*a->target); validate_realtime_expr(*a->value); return;
@@ -6566,6 +6628,8 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
         collect_captures_expr(*v->base, lambda_scope_start, out);
+        if (v->lo) collect_captures_expr(*v->lo, lambda_scope_start, out);
+        if (v->hi) collect_captures_expr(*v->hi, lambda_scope_start, out);
         return;
     }
     // IntLit/FloatLit/BoolLit/StringLit/StructLit/ArrayLit/EnumAccessExpr/
@@ -7703,6 +7767,8 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
         lower_constexpr_calls_expr(fl->base);
     } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
         lower_constexpr_calls_expr(v->base);
+        if (v->lo) lower_constexpr_calls_expr(v->lo);
+        if (v->hi) lower_constexpr_calls_expr(v->hi);
     } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
         lower_constexpr_calls_expr(a->target);
         lower_constexpr_calls_expr(a->value);

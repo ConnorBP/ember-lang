@@ -833,16 +833,20 @@ struct P {
                 e = std::move(c);
             } else if (k==Tk::LBracket) {
                 adv(); // '['
+                // arr[..] whole-array view (docs/spec/COMPILER_PIPELINE.md Section 2 view_suffix)
+                // and GA-LANG-04 sub-slices arr[lo..hi], arr[lo..], arr[..hi].
+                ExprPtr lo, hi;
+                if (!at(Tk::DotDot)) lo = parse_expr();
                 if (at(Tk::DotDot)) {
-                    // arr[..] whole-array view (docs/spec/COMPILER_PIPELINE.md Section 2 view_suffix)
                     adv(); // '..'
+                    if (!at(Tk::RBracket)) hi = parse_expr();
                     expect(Tk::RBracket, "']'");
                     auto v = std::make_unique<ViewExpr>(); v->loc = e->loc; v->base = std::move(e);
+                    v->lo = std::move(lo); v->hi = std::move(hi);
                     e = std::move(v);
                 } else {
-                    ExprPtr idx = parse_expr();
                     expect(Tk::RBracket, "']'");
-                    auto x = std::make_unique<IndexExpr>(); x->loc = e->loc; x->base = std::move(e); x->index = std::move(idx);
+                    auto x = std::make_unique<IndexExpr>(); x->loc = e->loc; x->base = std::move(e); x->index = std::move(lo);
                     e = std::move(x);
                 }
             } else if (k==Tk::Dot) {

@@ -1,0 +1,11 @@
+// expect-error: cannot pass a slice derived from a stack local to a lambda call
+// GA-LANG-04 twin of sema_invalid_fix2_sema_lambda_local_array_escape.
+global gsl: u8[] = [122, 122];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn lit() -> i64 {
+    let a: u8[4] = [65, 65, 65, 65];
+    let l = fn(s: u8[]) -> i64 { return keep(s); };
+    l(a[1..3]);
+    return 0;
+}
+fn main() -> i64 { lit(); return gsl[0] as i64; }
