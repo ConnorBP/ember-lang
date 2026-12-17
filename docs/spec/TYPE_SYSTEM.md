@@ -139,7 +139,7 @@ script-visible concept simply don't exist).
      a fixed array (the compile-time constant `N`) and a string literal
      (its byte length). For a fixed array or string literal it folds in
      constant contexts (global initializers, `static_assert`, array
-     sizes, `constexpr fn`); a slice's `.len` is a runtime value and is
+     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
      rejected in a global initializer. `.len` is read-only: assigning,
      compound-assigning or `++`/`--` is a sema error. `len` applied to
      anything else (a struct, an `i64` handle) is an error. Shadowing:

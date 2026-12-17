@@ -234,7 +234,7 @@ what can appear in a function body.
 `namespace Name { ... }` groups functions, structs, enums, globals, consts and `static_assert`s under a name. A
 member is used from outside as `Name::member`, and the same spelling works in every type position, so structs and
 enums declared in a namespace can be locals, parameters, return types, struct fields, globals, array or slice
-elements and cast targets.
+elements.
 
 ```ember
 namespace geo {

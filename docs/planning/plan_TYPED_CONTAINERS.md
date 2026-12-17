@@ -649,7 +649,7 @@ push(trail, Vec2 { x: 1.0, y: 2.0 });
 ## 9. Phased plan (paste-ready `TODO.md` entries)
 
 - [ ] **Typed containers, phase 0: decisions and the GC-view safety fix** (GA-LANG-14; new item for §1.3; S; deps: none)
-  - The user picks the spelling (A1, A2, B or C) and answers the open questions below. Then land this note as `docs/planning/plan_TYPED_CONTAINERS.md` and add its §1 probes as tests.
+  - The user picks the spelling (A1, A2, B or C) and answers the open questions below. This note has landed as `docs/planning/plan_TYPED_CONTAINERS.md`; add its §1 probes as tests.
   - File and fix the GC-box view use-after-free (p16/p17: a `(*p)[..]` view outlives `p = null` / `delete p` + `gc_collect()`). Either keep the box rooted while a derived view is live in the frame, or reject views of GC-box contents.
   - Fix `docs/guide/20-api/50-arrays.md:15`, which claims handles are reclaimed when unreachable.
   - **Verify:** p16 and p17 return 7 or trap, under ASan, with no passes and with the full `--passes` list, on x64, the interpreter and ARM64 QEMU.
