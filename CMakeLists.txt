@@ -1305,6 +1305,14 @@ ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_
 # stash; RV7 empty registered struct passed by value).
 ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
 ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# LICM destination legality: multi-def ConstInt (&&, ||, ternary, ssa edge
+# copies) must not be hoisted into the preheader.
+ember_passes_case(licm_multidef valid_fix_licm_multidef_loops.ember 42 licm)
+ember_passes_case(licm_multidef_default valid_fix_licm_multidef_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_multidef_ssa_sccp valid_fix_licm_multidef_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_multidef_full valid_fix_licm_multidef_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
 # under the full optimization pipeline via the real ember_cli --passes path.
 ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120

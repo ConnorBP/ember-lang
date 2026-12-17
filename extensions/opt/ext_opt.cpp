@@ -2302,27 +2302,32 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         }
     }
 
-    struct Loop { uint32_t header_idx; uint32_t latch_idx; std::set<uint32_t> body; };
+    // One loop per header: a `continue` gives a header several back-edges, and
+    // the loop body is the UNION of their natural loops (a write that exists
+    // only on one latch's path is still a write in the loop).
+    struct Loop { uint32_t header_idx; std::set<uint32_t> body; };
     std::vector<Loop> loops;
     for (size_t latch = 0; latch < num_blocks; ++latch) {
         if (!reachable[latch]) continue;
         for (uint32_t header : succs[latch]) {
             if (!dominates[latch][header]) continue;
-            Loop loop;
-            loop.header_idx = header;
-            loop.latch_idx = static_cast<uint32_t>(latch);
-            loop.body.insert(header);
+            Loop* loop = nullptr;
+            for (auto& l : loops)
+                if (l.header_idx == header) { loop = &l; break; }
+            if (!loop) {
+                loops.push_back(Loop{header, {header}});
+                loop = &loops.back();
+            }
             std::vector<uint32_t> stack{static_cast<uint32_t>(latch)};
             while (!stack.empty()) {
                 const uint32_t block = stack.back();
                 stack.pop_back();
-                if (block == header || loop.body.count(block)) continue;
-                loop.body.insert(block);
+                if (block == header || loop->body.count(block)) continue;
+                loop->body.insert(block);
                 for (uint32_t pred : preds[block])
-                    if (reachable[pred] && !loop.body.count(pred))
+                    if (reachable[pred] && !loop->body.count(pred))
                         stack.push_back(pred);
             }
-            loops.push_back(std::move(loop));
         }
     }
 
@@ -2343,6 +2348,29 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // not hoisted. A future memory-aware LICM may admit LoadFrame only after
     // proving both non-aliasing writes and must-execute placement.
 
+    // Destination-legality facts (thin IR is not SSA; moving a def is only
+    // sound when it is the sole def of its VReg and its frame home is not
+    // touched by anything else in the loop). Hoisting never changes them.
+    const auto defs = count_vreg_definitions(f);
+    const auto pair_words = compute_pair_words(f);
+    const auto reg_only = compute_register_only_vregs(f);
+    const ValueHomes homes = compute_value_homes(f);
+    const auto read_slots = compute_read_slots(f);
+    std::vector<int64_t> escaped_bases;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            int64_t lowest = 0;
+            if (frame_address_taken(in, &lowest)) escaped_bases.push_back(lowest);
+        }
+    auto home_escaped = [&](VReg v) {
+        auto it = homes.find(v);
+        if (it == homes.end()) return false;
+        for (const ValueHome& h : it->second)
+            for (int64_t base : escaped_bases)
+                if (escaped_frame_covers(base, h.off, h.span)) return true;
+        return false;
+    };
+
     for (const auto& loop : loops) {
         // Find the pre-header.
         uint32_t pre_header = UINT32_MAX;
@@ -2355,6 +2383,16 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         }
         if (non_loop_preds != 1 || pre_header == UINT32_MAX)
             continue;  // no safe pre-header
+        // Hoisted code is appended to the preheader, so it must flow straight
+        // into the header: a Branch-terminated predecessor would run it on the
+        // non-loop path too (and after its own condition def).
+        {
+            const auto& pt = f.blocks[pre_header].term;
+            if (pt.kind != TermKind::Jmp ||
+                id_to_idx.count(pt.target) == 0 ||
+                id_to_idx[pt.target] != loop.header_idx)
+                continue;
+        }
 
         // Record all definitions so an operand is accepted only when every
         // possible definition is outside the loop and dominates the preheader.
@@ -2365,9 +2403,13 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         for (size_t bi = 0; bi < num_blocks; ++bi) {
             for (const auto& in : f.blocks[bi].instrs) {
                 if (!in.dst || in.op == ThinOp::CopyBytes) continue;
+                const bool in_loop = loop.body.count(static_cast<uint32_t>(bi)) != 0;
                 def_blocks[in.dst].push_back(static_cast<uint32_t>(bi));
-                if (loop.body.count(static_cast<uint32_t>(bi)))
-                    loop_def_vregs.insert(in.dst);
+                if (in_loop) loop_def_vregs.insert(in.dst);
+                if (defines_pair(in)) {  // implicit second word
+                    def_blocks[in.dst + 1].push_back(static_cast<uint32_t>(bi));
+                    if (in_loop) loop_def_vregs.insert(in.dst + 1);
+                }
             }
         }
 
@@ -2397,6 +2439,41 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             }
         };
 
+        // May `in` (a body instruction) move out of the loop? Its destination
+        // must be a plain single-def, homed scalar whose frame home no other
+        // loop instruction writes and no reader observes.
+        auto dst_hoistable = [&](const ThinInstr& in) -> bool {
+            if (in.dst == 0) return false;
+            auto d = defs.find(in.dst);
+            if (d == defs.end() || d->second != 1) return false;
+            if (pair_words.count(in.dst) || reg_only.count(in.dst)) return false;
+            if (defines_pair(in) || is_pair_type(in.meta.type)) return false;
+            if (in.meta.frame_off != 0 && read_slots.count(in.meta.frame_off))
+                return false;
+            const bool escaped = home_escaped(in.dst);
+            for (uint32_t bi : loop.body) {
+                for (const auto& j : f.blocks[bi].instrs) {
+                    if (&j == &in) continue;
+                    bool writes;
+                    if (j.op == ThinOp::StoreAddr || is_call_instr(j) ||
+                        is_frame_alias_barrier(j)) {
+                        // instr_writes_off answers "yes" to every StoreAddr;
+                        // only an escaped home can really be reached by one.
+                        writes = escaped ||
+                                 (is_call_instr(j) &&
+                                  writes_value_home(j, homes, in.dst));
+                        if (!writes && j.op != ThinOp::StoreAddr &&
+                            !is_call_instr(j))
+                            writes = writes_value_home(j, homes, in.dst);
+                    } else {
+                        writes = writes_value_home(j, homes, in.dst);
+                    }
+                    if (writes) return false;
+                }
+            }
+            return true;
+        };
+
         // Collect hoistable instructions from the loop body (excluding the
         // header — don't hoist from the header because the header may execute
         // differently on the first vs subsequent iterations).
@@ -2405,7 +2482,7 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             if (bi == loop.header_idx) continue;  // skip header
             auto& instrs = f.blocks[bi].instrs;
             for (size_t ii = 0; ii < instrs.size(); ++ii) {
-                if (is_invariant_instr(instrs[ii]))
+                if (is_invariant_instr(instrs[ii]) && dst_hoistable(instrs[ii]))
                     to_hoist.push_back({bi, ii});
             }
         }
