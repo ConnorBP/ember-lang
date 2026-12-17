@@ -842,6 +842,46 @@ struct Checker {
         warns.push_back({m, l, c});
     }
 
+    // GA-LANG-07 stage 1: a switch/match on a typed enum or bool with no
+    // default / '_' arm that leaves variants uncovered gets a WARNING (never an
+    // error). `covered` holds the literal values of the unguarded arms.
+    void warn_nonexhaustive(const Type* subj_ty, const std::vector<int64_t>& covered,
+                            bool is_match, uint32_t line, uint32_t col) {
+        auto has = [&](int64_t v) {
+            for (int64_t c : covered) if (c == v) return true;
+            return false;
+        };
+        std::string missing;
+        auto add = [&](const std::string& n) { missing += (missing.empty() ? "" : ", ") + n; };
+        const bool is_enum = !subj_ty->enum_name.empty();
+        std::string subject;
+        if (is_enum) {
+            for (auto& e : prog->enums) {
+                if (e.name != subj_ty->enum_name) continue;
+                for (auto& v : e.variants) if (!has(v.resolved)) add(v.name);
+                break;
+            }
+            subject = "enum '" + subj_ty->enum_name + "'";
+        } else if (subj_ty->is_bool()) {
+            if (!has(0)) add("false");
+            if (!has(1)) add("true");
+            subject = "bool";
+        } else {
+            return;
+        }
+        if (missing.empty()) return;
+        const bool multi = missing.find(',') != std::string::npos;
+        if (is_match) {
+            warn("match on " + subject + " is not exhaustive: missing " +
+                 (is_enum ? "variant(s) " : "") + missing + "; add the " +
+                 (is_enum ? "arm(s)" : (multi ? "arms" : "arm")) + " or a '_' arm", line, col);
+        } else {
+            warn("switch on " + subject + " has no default and does not cover " +
+                 (is_enum ? "variant(s) " : "") + missing + "; add the " +
+                 (is_enum ? "case(s)" : (multi ? "cases" : "case")) + " or a default", line, col);
+        }
+    }
+
     // Returns the scope-stack record itself (type, constness, provenance), or
     // nullptr if `n` isn't a local/param.
     Var* lookup_local_var(const std::string& n) {
@@ -5690,6 +5730,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             sema_err("switch subject must be an integer or bool (got " + subj_ty->to_string() + ")",
                 sw->loc.line, sw->loc.col);
         bool seen_default = false;
+        std::vector<int64_t> sw_covered;
         ++switch_depth;
         for (auto& c : sw->cases) {
             if (c.is_default) {
@@ -5700,6 +5741,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 // against them directly, no general constant-folding pass).
                 if (!dynamic_cast<IntLit*>(c.value.get()) && !dynamic_cast<BoolLit*>(c.value.get()))
                     sema_err("case value must be a literal constant", c.value->loc.line, c.value->loc.col);
+                if (auto* il = dynamic_cast<IntLit*>(c.value.get())) sw_covered.push_back(il->v);
+                else if (auto* bl = dynamic_cast<BoolLit*>(c.value.get())) sw_covered.push_back(bl->v ? 1 : 0);
                 const Type* vt = check_expr(*c.value, subj_ty);
                 if (!vt->same(*subj_ty) && !(is_num_int(vt) && is_num_int(subj_ty)))
                     sema_err("case value type mismatch (switch on " + subj_ty->to_string() + ", case is " + vt->to_string() + ")",
@@ -5718,6 +5761,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             }
         }
         --switch_depth;
+        if (!seen_default) warn_nonexhaustive(subj_ty, sw_covered, false, sw->loc.line, sw->loc.col);
         // Conservative: switch does not prove a return unless a future CFG
         // analysis establishes exhaustive all-return cases.
         returns = false;
@@ -5742,6 +5786,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     ms->loc.line, ms->loc.col);
         }
         bool seen_wildcard = false;
+        std::vector<int64_t> ms_covered;
+        bool unguarded_wild = false;
         for (auto& arm : ms->arms) {
             if (arm.is_wildcard) {
                 if (seen_wildcard) sema_err("match has more than one '_' wildcard arm", ms->loc.line, ms->loc.col);
@@ -5780,6 +5826,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 if (!dynamic_cast<IntLit*>(arm.pattern.get()) && !dynamic_cast<BoolLit*>(arm.pattern.get()))
                     sema_err("match pattern must be a literal constant",
                         arm.pattern->loc.line, arm.pattern->loc.col);
+                if (!arm.guard) {
+                    if (auto* il = dynamic_cast<IntLit*>(arm.pattern.get())) ms_covered.push_back(il->v);
+                    else if (auto* bl = dynamic_cast<BoolLit*>(arm.pattern.get())) ms_covered.push_back(bl->v ? 1 : 0);
+                }
                 const Type* pt = check_expr(*arm.pattern, subj_ty);
                 if (!pt->same(*subj_ty) && !(is_num_int(pt) && is_num_int(subj_ty)))
                     sema_err("match pattern type mismatch (match on " + subj_ty->to_string() + ", pattern is " + pt->to_string() + ")",
@@ -5808,7 +5858,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             bool r = false;
             check_block(arm.body, ret_ty, r);
             pop_scope();
+            if (arm.is_wildcard && !arm.guard) unguarded_wild = true;
         }
+        if (!unguarded_wild && !has_struct_pat)
+            warn_nonexhaustive(subj_ty, ms_covered, true, ms->loc.line, ms->loc.col);
         returns = false;
         return;
     }

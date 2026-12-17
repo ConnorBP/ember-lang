@@ -1594,6 +1594,83 @@ static void test_global_init_diagnostics() {
     }
 }
 
+// ------------------------------------------------- GA-LANG-07 stage 1
+// A match / switch on a typed enum or bool with no default misses variants:
+// a WARNING naming them (and the line), never an error.
+static void test_match_exhaustiveness_warning() {
+    auto run = [&](const std::string& src, Program& p) {
+        check(parse_src(src, p), "GA-LANG-07: parse");
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        return sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr, nullptr);
+    };
+    const std::string hdr = "enum Color : i32 { Red = 0, Green = 1, Blue = 2 }\n";
+    auto one = [&](const std::string& body, const char* want, const char* what) {
+        Program p;
+        SemaResult r = run(hdr + body, p);
+        bool ok = r.ok && r.errors.empty();
+        if (want) ok = ok && r.warnings.size() == 1 && r.warnings[0].msg == want;
+        else ok = ok && r.warnings.empty();
+        if (!ok) {
+            std::printf("  errors=%zu warnings=%zu\n", r.errors.size(), r.warnings.size()); for (auto& e : r.errors) std::printf("  err line %u: %s\n", e.line, e.msg.c_str());
+            for (auto& w : r.warnings) std::printf("  warn line %u: %s\n", w.line, w.msg.c_str());
+        }
+        check(ok, what);
+        return r;
+    };
+    {   // line: hdr is line 1, fn on 2, match on 4
+        SemaResult r = one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+                           "        Color::Red => { x = 1; },\n    }\n    return x;\n}\n"
+                           "fn main() -> i64 { return f(Color::Red); }\n",
+            "match on enum 'Color' is not exhaustive: missing variant(s) Green, Blue; add the arm(s) or a '_' arm",
+            "GA-LANG-07: enum match missing two variants warns with the exact text");
+        check(!r.warnings.empty() && r.warnings[0].line == 4, "GA-LANG-07: the warning carries the match line");
+    }
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    switch (c) {\n"
+        "        case Color::Red: x = 1; break;\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        "switch on enum 'Color' has no default and does not cover variant(s) Green, Blue; add the case(s) or a default",
+        "GA-LANG-07: enum switch without default warns");
+    one("fn f(b: bool) -> i64 {\n    let mut x: i64 = 0;\n    match (b) {\n"
+        "        true => { x = 1; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(true); }\n",
+        "match on bool is not exhaustive: missing false; add the arm or a '_' arm",
+        "GA-LANG-07: bool match missing false warns");
+    one("fn f(b: bool) -> i64 {\n    let mut x: i64 = 0;\n    match (b) {\n"
+        "        true => { x = 1; },\n        false => { x = 2; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(true); }\n",
+        nullptr, "GA-LANG-07: an exhaustive bool match is silent");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        Color::Green => { x = 2; },\n"
+        "        Color::Blue if x == 5 => { x = 3; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        "match on enum 'Color' is not exhaustive: missing variant(s) Blue; add the arm(s) or a '_' arm",
+        "GA-LANG-07: a guarded arm does not cover its variant");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        _ => { x = 2; },\n    }\n"
+        "    switch (c) {\n        case Color::Red: x = 1; break;\n        default: break;\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        nullptr, "GA-LANG-07: '_' and default silence the warning");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        Color::Green => { x = 2; },\n"
+        "        Color::Blue => { x = 3; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        nullptr, "GA-LANG-07: an exhaustive enum match is silent");
+    {   // i64 subject and an untyped enum stay silent
+        Program p;
+        SemaResult r = run("enum U { A, B }\nfn f(n: i64) -> i64 {\n    let mut x: i64 = 0;\n    match (n) {\n"
+                           "        1 => { x = 1; },\n    }\n    match (U::A) {\n        0 => { x = 2; },\n    }\n"
+                           "    return x;\n}\nfn main() -> i64 { return f(1); }\n", p);
+        check(r.ok && r.warnings.empty(), "GA-LANG-07: an i64 subject and an untyped enum are silent");
+    }
+    {   // duplicate variant values are a sema error (stricter than C), so two
+        // variants can never share one covered value; the error path is unchanged.
+        Program p;
+        SemaResult r = run("enum D : i32 { A = 1, B = 1 }\nfn main() -> i64 { return 0; }\n", p);
+        check(!r.ok && has_error(r, "duplicate value 1"), "GA-LANG-07: same-value variants stay a sema error");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1613,6 +1690,7 @@ int main() {
     test_struct_fingerprint_closure();
     test_const_init_fixes();
     test_global_init_diagnostics();
+    test_match_exhaustiveness_warning();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

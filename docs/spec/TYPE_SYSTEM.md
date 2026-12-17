@@ -751,6 +751,16 @@ no-fallthrough arms (unlike `switch`). The type rules:
   match with no wildcard and no matching arm falls through to the exit (no-op).
   A non-exhaustive match is not a compile error (unlike a non-void function
   missing a return path). The wildcard is the way to guarantee exhaustiveness.
+  **Warning (GA-LANG-07 stage 1).** A `match` or `switch` on a typed enum or a
+  `bool` with no `_` / `default` arm that leaves variants uncovered produces a
+  *warning* (never an error; compile success and test results are unchanged) at
+  the statement's line: `match on enum 'Color' is not exhaustive: missing
+  variant(s) Green, Blue; add the arm(s) or a '_' arm`, `match on bool is not
+  exhaustive: missing false; add the arm or a '_' arm`, and for `switch`: `switch
+  on enum 'Color' has no default and does not cover variant(s) Green, Blue; add
+  the case(s) or a default`. A variant is covered when an arm without a guard
+  has its value; a guarded arm covers nothing. Integer subjects and untyped
+  enums are not checked. Exhaustiveness-based return analysis is still TODO.
 - **No fallthrough.** Each arm is a separate branch; there is no `break` and no
   fallthrough-to-next-arm (the body jumps to the match exit). An arm body may
   be a block (`{ ... }`) or a single statement (`expr;` / `return ...;` / etc.).

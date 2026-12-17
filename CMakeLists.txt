@@ -1691,6 +1691,13 @@ add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
 
+# GA-LANG-07 stage 1: the missing-variant warning reaches the CLI user (exit 42 = the
+# fixture's own result; the match is non-exhaustive but still compiles and runs)
+add_test(NAME match_missing_variant_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
+set_tests_properties(match_missing_variant_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION "line [0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
+
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
 add_executable(slice_escape_stage2_test tests/slice_escape_stage2_test.cpp)

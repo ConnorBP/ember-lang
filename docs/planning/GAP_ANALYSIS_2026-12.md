@@ -785,7 +785,7 @@ preprocessor, no method syntax.
   - Treat an exhaustive match whose arms all terminate as terminating.
   - Add `A | B` and `lo..=hi` patterns, lowered to compare cascades or jump tables.
   - Make a match expression an optional follow-up.
-- **Tracked:** no.
+- **Tracked:** no. **Status:** stage 1 (the missing-variant warning for `match`/`switch` on a typed enum or bool) DONE; exhaustive return analysis and patterns TODO.
 
 #### GA-LANG-08 — There is no language-level `assert`, and WASM asserts pass silently
 - **Priority / effort / deps:** P1 · S · none (GA-DIAG-04 for richer locations)
@@ -2167,7 +2167,7 @@ by the review; pointers, not corrections).
 | GA-LANG-04 | Slice `len` + sub-slicing | P1 | M | — |
 | GA-LANG-05 | Literal fixes | P1 | S | — |
 | GA-LANG-06 | Narrow constant adaptation (B-F10) | P1 | S–M | — |
-| GA-LANG-07 | Exhaustive match (missing-variant diagnostic first) + patterns | P1 | M | — |
+| GA-LANG-07 | Exhaustive match (missing-variant diagnostic first) + patterns (stage 1 warning DONE; return analysis and patterns TODO) | P1 | M | — |
 | GA-LANG-08 | `assert` builtin | P1 | S | — |
 | GA-LANG-09 | Self-hosted language parity | P1 | M | LANG-01/04 |
 | GA-SAFE-05 | Checked arithmetic + int semantics | P1 | M | — |
