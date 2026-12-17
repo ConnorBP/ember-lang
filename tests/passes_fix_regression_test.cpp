@@ -93,6 +93,7 @@
 #include "../src/pipeline_profile.hpp"     // make_profile_options
 #include "../src/thin_ir.hpp"
 #include "../src/thin_ir_mutation.hpp"
+#include "../src/thin_ir_ser.hpp"
 #include "../src/thin_effects.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/thin_interp.hpp"     // interpret_thin_i64_safe (R2 / R5 value checks)
@@ -2394,6 +2395,75 @@ int main() {
             ck(-deepest_frame_offset(f) <= f.frame.next_local_off,
                "F88: LSR's accumulator and both VReg homes lie inside next_local_off");
             ck(f.frame.next_local_off <= f.frame.frame_size, "F88: next_local_off <= frame_size");
+        }
+    }
+
+    // ─── A1/A2: LSR seeds fresh VRegs above declared_max_vreg and pair words ───
+    {
+        const char* lsr_src =
+            "fn main() -> i64 { let mut sum: i64 = 0; let mut i: i64 = 0;"
+            " while (i < 5) { let product: i64 = i * 6; sum = sum + product; i = i + 1; }"
+            " return sum; }\n";
+        auto low = lower_source(lsr_src);
+        ck(low != nullptr, "A1: lowered the LSR workload");
+        if (low) {
+            // A1: forward (publishes declared_max_vreg) then LSR, checked.
+            ThinFunction f = low->fns["main"];
+            const size_t before = count_op(f, ThinOp::LoadFrame);
+            EmberPassManager pm;
+            pm.add_pass(ext_opt::StoreToLoadForwardPass{});
+            pm.add_pass(ext_opt::LoopStrengthReductionPass{});
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(f, am);
+            ck(rep.stop_reason == PassStopReason::Completed,
+               "A1: forward,lsr checked run completes (no VReg-out-of-range)");
+            ck(count_op(f, ThinOp::LoadFrame) > before, "A1: LSR fired after forward");
+            { std::string verr; ck(validate_thin_function(f, &verr), "A1: forward,lsr result validates"); }
+            ck(f.declared_max_vreg >= compute_central_max_vreg(f),
+               "A1: declared_max_vreg covers every referenced VReg");
+
+            // A2: a pair producer holds the highest visible VReg vK; no fresh
+            // VReg may equal vK+1 (its implicit len word).
+            for (int sub = 0; sub < 2; ++sub) {
+                ThinFunction g = low->fns["main"];
+                static Type slice_ty = [] { Type t = type_i64(); t.is_slice = true; return t; }();
+                const VReg vk = compute_central_max_vreg(g) + 4;
+                ThinInstr prod = mk(sub == 0 ? ThinOp::LoadFrame : ThinOp::CallNative,
+                                    vk, 0, 0, 0, -8);
+                if (sub == 0) prod.meta.type = &slice_ty;
+                else { prod.meta.type = nullptr; prod.ret_type = &slice_ty; }
+                g.blocks[0].instrs.insert(g.blocks[0].instrs.begin(), prod);
+                const size_t n_before = count_op(g, ThinOp::LoadFrame);
+                run_pass(ext_opt::LoopStrengthReductionPass{}, g);
+                ck(count_op(g, ThinOp::LoadFrame) > n_before + (sub == 0 ? 0 : 0),
+                   sub == 0 ? "A2(i): LSR fired with a slice LoadFrame as highest VReg"
+                            : "A2(ii): LSR fired with a slice-returning call as highest VReg");
+                bool clash = false;
+                for (const auto& b : g.blocks)
+                    for (const auto& in : b.instrs)
+                        if (in.dst == vk + 1) clash = true;
+                ck(!clash, sub == 0 ? "A2(i): no fresh VReg equals the slice len word"
+                                    : "A2(ii): no fresh VReg equals the call's len word");
+            }
+
+            // Negative: LSR does not fire (no Mul) -> everything untouched.
+            auto neg = lower_source(
+                "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0;"
+                " while (i < 5) { s = s + i; i = i + 1; } return s; }\n");
+            ck(neg != nullptr, "A1: lowered the no-Mul workload");
+            if (neg) {
+                ThinFunction h = neg->fns["main"];
+                h.declared_max_vreg = 7;
+                h.ra.enabled = true;
+                const ThinFunction keep = h;
+                EmberPreserved pr = run_pass(ext_opt::LoopStrengthReductionPass{}, h);
+                ck(h.declared_max_vreg == 7 && h.ra.enabled &&
+                       h.frame.frame_size == keep.frame.frame_size &&
+                       h.frame.next_local_off == keep.frame.next_local_off &&
+                       count_op(h, ThinOp::LoadFrame) == count_op(keep, ThinOp::LoadFrame),
+                   "A1: non-firing LSR leaves declared_max_vreg, ra and frame untouched");
+                (void)pr;
+            }
         }
     }
 

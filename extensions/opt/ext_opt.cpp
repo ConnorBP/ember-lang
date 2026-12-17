@@ -6,6 +6,7 @@
 
 #include "../src/thin_effects.hpp"   // shared effect classification
 #include "../src/thin_ir_mutation.hpp" // fresh frame homes (StoreToLoadForward)
+#include "../src/thin_ir_ser.hpp"      // IR_MAX_VREGS
 
 #include <algorithm>
 #include <cstdint>
@@ -3500,7 +3501,9 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         }
     }
 
-    VReg next_vreg = 1;
+    // Next free VReg: above every referenced VReg (pair second words included)
+    // and above f.declared_max_vreg, which the validator trusts.
+    VReg next_vreg = std::max<VReg>(1, compute_central_max_vreg(f));
     // next_local_off is a positive extent; the frame offsets are negative.
     int32_t min_frame_off = -f.frame.next_local_off;
     // RC25 / R3: the deepest frame depth this run may use, computed once
@@ -3511,6 +3514,7 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
     int64_t lsr_transformed = 0;
     auto inspect_storage = [&](const ThinInstr& in) {
         next_vreg = std::max(next_vreg, in.dst + (in.dst != 0));
+        if (defines_pair(in)) next_vreg = std::max(next_vreg, in.dst + 2);
         next_vreg = std::max(next_vreg, in.src1 + (in.src1 != 0));
         next_vreg = std::max(next_vreg, in.src2 + (in.src2 != 0));
         for (VReg arg : in.args)
@@ -3711,6 +3715,8 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         // THIN_MAX_FRAME_BYTES; otherwise leave this loop alone.
         if (!lsr_max_depth) lsr_max_depth = thin_max_pass_frame_depth(f);
         if (-deepest64 > *lsr_max_depth - 16 * lsr_transformed) continue;
+        // Five fresh VRegs are allocated below; decline before any mutation.
+        if (uint64_t(next_vreg) + 5 > IR_MAX_VREGS) continue;
         ++lsr_transformed;
         const int32_t acc_off = static_cast<int32_t>(acc_off64);
         min_frame_off = static_cast<int32_t>(deepest64);
@@ -3796,6 +3802,10 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         insert_at = update_block->instrs.insert(insert_at, std::move(load_acc));
         insert_at = update_block->instrs.insert(insert_at + 1, std::move(add_acc));
         update_block->instrs.insert(insert_at + 1, std::move(store_acc));
+        // Publish the grown VReg bound (the validator trusts it) and drop the
+        // stale regalloc, mirroring ThinIRMutation::commit.
+        f.declared_max_vreg = std::max<uint32_t>(f.declared_max_vreg, next_vreg);
+        f.ra = {};
         return EmberPreserved::none();
     }
 

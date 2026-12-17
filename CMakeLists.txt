@@ -1357,6 +1357,8 @@ foreach(t bound_too_big le iv_written negative_start)
     ember_passes_case(bounds_elim_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 bounds-elim)
     ember_passes_case(bounds_elim_lsr_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 lsr,unroll,bounds-elim)
 endforeach()
+ember_passes_case(lsr_after_forward_min valid_lsr_after_forward.ember 42 forward,lsr)
+ember_passes_case(lsr_after_forward_d7 valid_lsr_after_forward.ember 42 "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)
 ember_passes_case(cse_pair valid_lambda_no_capture.ember 84
     simplifycfg,constprop,forward,copyprop,instcombine,cse)
