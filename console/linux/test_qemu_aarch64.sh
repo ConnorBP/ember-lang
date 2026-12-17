@@ -163,12 +163,15 @@ $QEMU_CMD "$BOOT_TEST_BIN"
 echo "== [4/5] Running test_headless.sh under QEMU ($QEMU_CPU)"
 bash "$REPO_ROOT/console/linux/test_headless.sh" "$NATIVE_BIN"
 
-echo "== [5/5] Running test_live_run.sh (all 12 shipped carts + aarch64 PortMaster zip) under QEMU ($QEMU_CPU)"
+echo "== [5/6] Running test_live_run.sh (all 12 shipped carts + aarch64 PortMaster zip) under QEMU ($QEMU_CPU)"
 LIVE_ARGS=()
 if [ -n "$ARTIFACTS_DIR" ]; then
     LIVE_ARGS+=(--artifacts-dir "$ARTIFACTS_DIR")
 fi
 bash "$REPO_ROOT/console/linux/test_live_run.sh" "$NATIVE_BIN" "${LIVE_ARGS[@]}"
+
+echo "== [6/6] Running test_market_live.sh (Market sync, signed updates, .epsav & Global Scoreboard) under QEMU ($QEMU_CPU)"
+bash "$REPO_ROOT/console/linux/test_market_live.sh" "$NATIVE_BIN"
 
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"

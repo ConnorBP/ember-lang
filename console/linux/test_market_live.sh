@@ -22,6 +22,14 @@ if [ ! -x "$BIN" ]; then
     echo "error: binary not executable: $BIN" >&2
     exit 2
 fi
+run_bin() {
+    if [ -n "${EMBER_RUNNER:-}" ]; then
+        # shellcheck disable=SC2086
+        $EMBER_RUNNER "$BIN" "$@"
+    else
+        "$BIN" "$@"
+    fi
+}
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ember_market_live.XXXXXX")"
@@ -95,7 +103,7 @@ s.serve_forever()
     SRV_PID=$!
     for _ in $(seq 1 30); do [ -s "$WORK/srv.port" ] && break; sleep 0.1; done
     PORT="$(cat "$WORK/srv.port")"
-    "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+    run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
         --market-url "http://127.0.0.1:$PORT" --ticks 20 --input "1:128,3:0,6:64,8:0" \
         --dump-ppm "$WORK/mkt.ppm" > "$WORK/run1.log"
     grep -q "MARKET INSTALL slug=demo-cart vc=100" "$WORK/run1.log"
@@ -201,6 +209,35 @@ if (mode === 'v1') {
   };
   const s = MC.signCartMeta(meta, seed);
   body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+} else if (mode === 'v4_lb') {
+  const src =
+    '// @cart.version: 4.0.0\n// @cart.version_code: 400\n' +
+    'global g_step: i64 = 0;\n' +
+    '@entry\nfn boot() -> i64 { g_step = 0; return 1; }\n' +
+    '@on_tick\nfn tick() {\n' +
+    '  cls(1);\n' +
+    '  if (g_step == 0 && lb_available() == 1) {\n' +
+    '    if (lb_submit("linux1", 42000) == 1) { g_step = 1; }\n' +
+    '  } else if (g_step == 1 && lb_status() == 2) {\n' +
+    '    if (lb_my_rank() == 1 && lb_count() >= 1 && lb_score(0) == 42000) {\n' +
+    '      trace("NATIVE_LB_OK");\n' +
+    '      if (lb_fetch("main") == 1) { g_step = 2; }\n' +
+    '    }\n' +
+    '  } else if (g_step == 2 && lb_status() == 2) {\n' +
+    '    if (lb_count() >= 1 && lb_score(0) == 42000 && lb_name_char(0, 0) == 76) {\n' +
+    '      trace("NATIVE_LB_FETCH_OK");\n' +
+    '      g_step = 3;\n' +
+    '    }\n' +
+    '  }\n' +
+    '}\n';
+  const meta = {
+    kind: 'game', slug: 'demo-cart', title: 'Demo Cart', author: 'Ember', tag: 'ARCADE',
+    version: '4.0.0', version_code: 400, min_runtime_version: 10000,
+    source: src, sha256: MC.sha256Hex(src),
+    icon_bmp_base64: bmp.toString('base64'), icon_sha256: MC.sha256Hex(bmp),
+  };
+  const s = MC.signCartMeta(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
 } else if (mode === 'launcher_v130') {
   const src =
     '// @cart.version: 1.3.0\n// @cart.version_code: 130\n' +
@@ -233,9 +270,9 @@ req.end();
 NODE
 }
 
-echo "== [1/6] Publish official demo-cart v1 & capture Market tab 24x24 icon render PPM"
+echo "== [1/8] Publish official demo-cart v1 & capture Market tab 24x24 icon render PPM"
 publish_cart v1
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
     --ticks 10 --input "1:128,3:0" --dump-ppm "$WORK/market_tab.ppm" > "$WORK/step1.log"
 grep -q "MARKET REFRESH count=1" "$WORK/step1.log"
@@ -250,8 +287,8 @@ assert len(colors) >= 6, f"expected rich market UI colors, got {len(colors)}"
 PY
 echo "  PASS: Market tab fetched & rendered with 24x24 icon"
 
-echo "== [2/6] One-press START Install & Instant Launch + save slot write"
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+echo "== [2/8] One-press START Install & Instant Launch + save slot write"
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
     --ticks 20 --input "1:128,3:0,6:64,8:0" > "$WORK/step2.log"
 grep -q "MARKET INSTALL slug=demo-cart vc=100" "$WORK/step2.log"
@@ -266,9 +303,9 @@ assert struct.unpack("<64i", data[20:])[0] == 4242
 PY
 echo "  PASS: Installed demo-cart v1, launched, and wrote sibling .epsav slot 0=4242"
 
-echo "== [3/6] Publish v2 update & verify save slot preserved across update"
+echo "== [3/8] Publish v2 update & verify save slot preserved across update"
 publish_cart v2
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
     --ticks 20 --input "1:128,3:0,6:64,8:0" > "$WORK/step3.log"
 grep -q "MARKET INSTALL slug=demo-cart vc=200" "$WORK/step3.log"
@@ -283,7 +320,7 @@ assert slots[0] == 4242 and slots[1] == 4243, f"expected [4242, 4243], got {slot
 PY
 echo "  PASS: Upgraded to demo-cart v2 while preserving sibling .epsav slot 0=4242 -> slot 1=4243"
 
-echo "== [4/6] Tampered hash on server rejected without modifying installed cart"
+echo "== [4/8] Tampered hash on server rejected without modifying installed cart"
 publish_cart v3
 # Spin up a local MITM proxy that forwards /index.json intact but tampers /cart.ember in transit
 "$NODE_BIN" - "$PORT" <<'NODE' > "$WORK/mitm.port" &
@@ -312,7 +349,7 @@ NODE
 MITM_PID=$!
 for _ in $(seq 1 30); do [ -s "$WORK/mitm.port" ] && break; sleep 0.1; done
 MITM_PORT="$(cat "$WORK/mitm.port")"
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --market-url "http://127.0.0.1:$MITM_PORT/api/v1" --market-pubkey "$PUBKEY_HEX" \
     --ticks 16 --input "1:128,3:0,6:16,8:0" > "$WORK/step4.log" 2>&1
 kill "$MITM_PID" 2>/dev/null || true
@@ -322,10 +359,10 @@ grep -q "DEMO V2" "$SCRIPTS_DIR/demo-cart.ember"
 ! grep -q "MITM TAMPERED" "$SCRIPTS_DIR/demo-cart.ember"
 echo "  PASS: Tampered download rejected (err=3) and local v2 cart kept untouched"
 
-echo "== [5/6] Official Ed25519 signed launcher bootloader self-update"
+echo "== [5/8] Official Ed25519 signed launcher bootloader self-update"
 publish_cart launcher_v130
 # Note: bootloader entry is sorted first (idx 0) in index.json!
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
     --ticks 20 --input "1:128,3:0,6:16,8:0" > "$WORK/step5.log"
 grep -q "MARKET INSTALL_BOOTLOADER slug=launcher vc=130" "$WORK/step5.log"
@@ -333,7 +370,7 @@ grep -q "BOOTLOADER_V130_OK" "$WORK/step5.log"
 [ -f "$SCRIPTS_DIR/launcher.ember" ] && [ ! -f "$SCRIPTS_DIR/launcher.booting" ]
 echo "  PASS: Signed launcher v1.3.0 installed, booted cleanly, and cleared watchdog"
 
-echo "== [6/6] Corrupted/trapping launcher.ember override triggers watchdog fallback to embedded launcher"
+echo "== [6/8] Corrupted/trapping launcher.ember override triggers watchdog fallback to embedded launcher"
 cat > "$SCRIPTS_DIR/launcher.ember" <<'EMBER'
 // @cart.version: 1.4.0
 // @cart.version_code: 140
@@ -342,11 +379,62 @@ fn boot() -> i64 { return 1; }
 @on_tick
 fn tick() { let mut z: i64 = 0; let mut x: i64 = 1 / z; cls(x); }
 EMBER
-"$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --ticks 10 > "$WORK/step6.log" 2>&1
 grep -q "BOOTLOADER FALLBACK" "$WORK/step6.log"
 grep -q "DONE cart=launcher" "$WORK/step6.log"
 [ -f "$SCRIPTS_DIR/launcher.ember.bad" ] && [ ! -f "$SCRIPTS_DIR/launcher.ember" ] && [ ! -f "$SCRIPTS_DIR/launcher.booting" ]
 echo "  PASS: Trapping launcher.ember quarantined to launcher.ember.bad and recovered via embedded launcher"
+
+echo "== [7/8] Live Global Scoreboard (lb_*) submit + fetch roundtrip against server.cjs"
+publish_cart v4_lb
+# Note: idx 0 is bootloader (launcher), idx 1 is demo-cart -> press DOWN (bit 3 = 8) then START (bit 6 = 64)
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+    --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
+    --ticks 30 --input "1:128,3:0,6:8,8:0,10:64,12:0" > "$WORK/step7.log" 2>&1
+grep -q "MARKET INSTALL slug=demo-cart vc=400" "$WORK/step7.log" || { cat "$WORK/step7.log"; exit 1; }
+grep -q "NATIVE_LB_OK" "$WORK/step7.log" || { cat "$WORK/step7.log"; exit 1; }
+grep -q "NATIVE_LB_FETCH_OK" "$WORK/step7.log" || { cat "$WORK/step7.log"; exit 1; }
+"$NODE_BIN" - "$PORT" <<'NODE'
+const http = require('http');
+http.get('http://127.0.0.1:' + process.argv[2] + '/api/v1/leaderboards/demo-cart?board=main', (res) => {
+  let d = '';
+  res.on('data', (c) => { d += c; });
+  res.on('end', () => {
+    const doc = JSON.parse(d);
+    if (!doc.ok || !Array.isArray(doc.entries) || doc.entries.length < 1 || doc.entries[0].tag !== 'LINUX1' || doc.entries[0].score !== 42000) {
+      console.error('unexpected leaderboard response:', d);
+      process.exit(1);
+    }
+  });
+}).on('error', (e) => { console.error(e); process.exit(1); });
+NODE
+echo "  PASS: Native runtime submitted LINUX1=42000, verified rank #1 + fetch, and persisted on server"
+
+echo "== [8/8] Local vs Market binary .epsav save isolation & local lb_available()==0 enforcement"
+cat > "$SCRIPTS_DIR/local-only.ember" <<'EMBER'
+@entry
+fn boot() -> i64 {
+    save(0, 7777);
+    if (lb_available() == 0) { trace("LOCAL_LB_BLOCKED"); }
+    return 1;
+}
+@on_tick
+fn tick() { cls(3); }
+EMBER
+run_bin --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+    --market-url "$MARKET_URL" --market-pubkey "$PUBKEY_HEX" \
+    --cart "$SCRIPTS_DIR/local-only.ember" --ticks 6 > "$WORK/step8.log" 2>&1
+grep -q "LOCAL_LB_BLOCKED" "$WORK/step8.log"
+python3 - "$SCRIPTS_DIR/local-only.epsav" "$SCRIPTS_DIR/demo-cart.epsav" <<'PY'
+import struct, sys, zlib
+for path, exp0, exp1 in [(sys.argv[1], 7777, 0), (sys.argv[2], 4242, 4243)]:
+    data = open(path, "rb").read()
+    assert len(data) == 276 and data[:4] == b"EPSV", f"bad header in {path}"
+    assert (zlib.crc32(data[:16] + data[20:]) & 0xFFFFFFFF) == struct.unpack("<I", data[16:20])[0], f"bad crc in {path}"
+    slots = struct.unpack("<64i", data[20:])
+    assert slots[0] == exp0 and slots[1] == exp1, f"{path}: expected [{exp0},{exp1}], got {slots[:2]}"
+PY
+echo "  PASS: Local cart isolated in local-only.epsav (7777), lb_available()==0, demo-cart.epsav untouched (4242,4243)"
 
 echo "test_market_live: PASS"
