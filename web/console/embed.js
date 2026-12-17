@@ -2,7 +2,8 @@
  *   parse(search) -> null (a normal page) or { view, shell, muted, cart, frame, link }
  * The query: embed=1 turns the mode on (also true, yes, on, or a bare embed; anything else leaves it off); cart=<name> picks the
  * cart; view=game (the screen only) or view=code (the screen and the editor); shell=1 (also full, true, yes, on) shows the whole
- * handheld instead of the bare screen; muted=1 (also true, yes, on) starts with sound off, otherwise sound is on as on the normal
+ * handheld instead of the bare screen; border=full is the same as shell=1, and border=handheld is reserved (the bare screen for now)
+ * and, when given, wins over shell; muted=1 (also true, yes, on) starts with sound off, otherwise sound is on as on the normal
  * page; link=0 hides the link that opens the cart on the full page; frame=WxH lays the page out at that size when it is not in an iframe. */
 (function () {
   'use strict';
@@ -27,9 +28,10 @@
     const on = q.get('embed');
     if (on === null || !/^(1|true|yes|on)?$/i.test(on)) return null;
     const view = (q.get('view') || '').toLowerCase();
+    const border = (q.get('border') || '').toLowerCase();
     return {
       view: view === 'code' || view === 'full' || view === 'both' ? 'code' : 'game',
-      shell: /^(1|full|true|yes|on)$/i.test(q.get('shell') || ''),
+      shell: border === 'full' ? true : border === 'handheld' ? false : /^(1|full|true|yes|on)$/i.test(q.get('shell') || ''),
       muted: isOn(q.get('muted')),
       cart: q.get('cart') || '',
       frame: parseFrame(q.get('frame')),

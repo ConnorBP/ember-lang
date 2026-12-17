@@ -47,6 +47,18 @@ test('shell: 1, full, true, yes or on shows the whole handheld; absent, 0 or any
   eq(Embed.parse('?embed=1&shell=1&view=code').view, 'code', 'with the code view');
   eq(Embed.parse('?shell=1'), null, 'shell alone is not an embed');
 });
+test('border: full is an alias of shell=1; handheld is reserved (bare screen); an explicit border wins; unknown falls back to shell', () => {
+  eq(Embed.parse('?embed=1&border=full').shell, true, 'border=full');
+  eq(Embed.parse('?embed=1&border=FULL').shell, true, 'border=FULL');
+  eq(Embed.parse('?embed=1&shell=1').shell, true, 'shell=1 unchanged');
+  eq(Embed.parse('?embed=1&border=handheld').shell, false, 'border=handheld');
+  eq(Embed.parse('?embed=1&border=handheld&shell=1').shell, false, 'handheld wins over shell=1');
+  eq(Embed.parse('?embed=1&border=full&shell=0').shell, true, 'full wins over shell=0');
+  eq(Embed.parse('?embed=1&border=bogus&shell=1').shell, true, 'unknown border, shell=1');
+  eq(Embed.parse('?embed=1&border=bogus&shell=0').shell, false, 'unknown border, shell=0');
+  eq(Embed.parse('?embed=1&border=bogus').shell, false, 'unknown border alone');
+  eq(Embed.parse('?border=full'), null, 'border alone is not an embed');
+});
 test('frame: WxH within bounds, else ignored', () => {
   eq(Embed.parse('?embed=1&frame=320x180').frame, { w: 320, h: 180 }, '320x180');
   eq(Embed.parse('?embed=1&frame=1280X720').frame, { w: 1280, h: 720 }, 'capital X');
