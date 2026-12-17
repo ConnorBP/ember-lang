@@ -44,29 +44,31 @@
 #include <unordered_set>
 
 int main(int argc, char** argv) {
-    // usage: sema_check [--ffi] <file.ember>
+    // usage: sema_check [--ffi] [--strict-globals] <file.ember>
     //   --ffi  grant PERM_FFI (the I/O natives print/file/path), as
     //          `ember_cli --ffi` does. tests/run_lang_tests.sh passes it for a
     //          fixture whose header says `// flags: --ffi` (TC85); without it
     //          sema runs with no permissions, so an I/O call is a permission
     //          error before any rule the fixture is named for can fire.
     uint32_t permissions = 0;
+    ember::SemaLimits limits;   // --strict-globals (GA-SAFE-02)
     const char* path = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--ffi" || a == "--allow-io") { permissions |= ember::PERM_FFI; continue; }
+        if (a == "--strict-globals") { limits.strict_globals = true; continue; }
         if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "sema_check: unknown option '%s'\n", argv[i]);
             return 2;
         }
         if (path) {
-            std::fprintf(stderr, "usage: sema_check [--ffi] <file.ember>\n");
+            std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
             return 2;
         }
         path = argv[i];
     }
     if (!path) {
-        std::fprintf(stderr, "usage: sema_check [--ffi] <file.ember>\n");
+        std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
         return 2;
     }
 
@@ -184,7 +186,8 @@ int main(int argc, char** argv) {
 
     std::remove_cv_t<decltype(ember::sema(pr.program, natives, slots, 0, &overloads, &struct_layouts))> sr;
     try {
-        sr = ember::sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts);
+        sr = ember::sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts,
+                        nullptr, &limits);
     } catch (const ember::safety::DepthLimitExceeded& e) {
         std::fprintf(stderr, "SEMA_ERROR: %s\n", e.what());
         return 1;

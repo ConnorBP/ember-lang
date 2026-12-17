@@ -1,0 +1,6 @@
+// expect: 42
+// GA-SAFE-02 (B-F9): a global initialized from a const struct folds its fields.
+struct In { a: i64; b: i64; }
+const CI: In = In { a: 40, b: 2 };
+global s: In = CI;
+fn main() -> i64 { return s.a + s.b; }

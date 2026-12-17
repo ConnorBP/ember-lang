@@ -367,6 +367,9 @@ static void usage(FILE* out) {
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
+        "                     (a call, another mutable global) a compile error; by default it\n"
+        "                     is a warning and the global starts at zero/null\n"
         "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
         "                     modules (refused by default because loaded IR is not\n"
         "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
@@ -725,6 +728,7 @@ struct RunOptions {
     bool sema_only = false;   // ember test: stop after sema, return 0=OK / 2=fail
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
+    bool strict_globals = false;  // --strict-globals: a non-foldable global initializer is a sema error
 };
 
 // `status` tells the `ember test` runner HOW the run ended, so a compile
@@ -907,6 +911,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     SemaResult sr;
     SemaLimits sema_limits;
     sema_limits.gc_env = opts.gc_env;
+    sema_limits.strict_globals = opts.strict_globals;
     try {
         sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
                   &overloads, &struct_layouts, &module_exports, &sema_limits);
@@ -1710,6 +1715,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // A file may ask for run options the runner otherwise never grants
 // (TC41/TC85), one or more per line:
 //   // flags: --gc-env             lambda envs on the tracing GC heap
+//   // flags: --strict-globals     a non-foldable global initializer is an error
 //   // flags: --ffi                grant PERM_FFI (print/file/path natives;
 //                                  also call_raw / make_executable, i.e. raw
 //                                  native code). `--allow-io` is an alias.
@@ -1731,6 +1737,7 @@ struct TestClassifier {
     int expect_error_count = -1;              // `// expect-error-count:` (-1 = none)
     std::vector<std::string> expect_traps;    // `// expect-trap:` substrings (Run)
     bool flag_gc_env = false;                 // `// flags: --gc-env`
+    bool flag_strict_globals = false;         // `// flags: --strict-globals`
     bool flag_ffi = false;                    // `// flags: --ffi`
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
@@ -1766,7 +1773,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -1806,6 +1813,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
                 std::string tok;
                 while (fs_ >> tok) {
                     if (tok == "--gc-env") flag_gc_env = true;
+                    else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
                     else if (flags_error.empty()) flags_error = tok;
                 }
@@ -1844,14 +1852,14 @@ static TestClassifier classify_test(const fs::path& filepath) {
         tc.expected_exit = int(n & 0xFF);
 #endif
         tc.expect_traps = std::move(expect_traps);
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
 
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
-    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -2063,6 +2071,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         opts.sema_only = (tc.kind == TestClassifier::Kind::SemaOk || tc.kind == TestClassifier::Kind::SemaFail);
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
+        opts.strict_globals = tc.flag_strict_globals;   // `// flags: --strict-globals`
         if (!tc.flags_error.empty()) {
             std::printf("not ok %d - %s (unknown `// flags:` option '%s')\n",
                         test_num, name.c_str(), tc.flags_error.c_str());
@@ -2954,6 +2963,7 @@ static int cli_main(int argc, char** argv) {
     int bench_warmup = 5;       // --warmup N (untimed warmup iterations)
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
+    bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -2998,6 +3008,11 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--emit-em") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --emit-em needs a path\n"); return 2; }
             emit_em_path = argv[i];
+        } else if (a == "--strict-globals") {
+            // GA-SAFE-02: a non-const global initializer that cannot be folded
+            // at load (a call, another mutable global) is a sema error instead
+            // of a warning (it starts at zero/null either way).
+            strict_globals = true;
         } else if (a == "--gc-env") {
             // #20: allocate lambda closure envs on the tracing GC heap
             // (ext_gc) instead of as stack-frame temps, so lambdas can outlive
@@ -3259,6 +3274,7 @@ static int cli_main(int argc, char** argv) {
     opts.bench_warmup = bench_warmup;
     opts.ffi_mode = ffi_mode;
     opts.gc_env = gc_env;
+    opts.strict_globals = strict_globals;
 
     RunResult result = run_ember_file(file, opts);
     return result.exit_code;

@@ -1,0 +1,16 @@
+// expect: 21
+// B-F8 regression (typed-enum E[N] elem as a local, a struct field, a global struct field built from
+// a const array, and an E[] param) - the const-array global init bakes through B-F9 as well.
+enum E : i32 { A, B, C }
+struct S { e: E[2]; n: i64; }
+const EA: E[2] = [E::A, E::B];
+global g: S = S { e: EA, n: 3 };
+fn f(x: E[]) -> i64 { if (x[1] == E::B) { return 4; } return 0; }
+fn main() -> i64 {
+    let t: E[2] = [E::A, E::C];
+    let mut r: i64 = 0;
+    if (t[1] == E::C) { r = r + 7; }
+    if (g.e[1] == E::B) { r = r + 10; }
+    r = r + f(g.e[..]);
+    return r;
+}

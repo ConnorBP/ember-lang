@@ -182,6 +182,12 @@ struct SemaLimits {
     // (marks FuncDecl::lambda_env_escapes instead of rejecting at sema time).
     // Default false preserves strict stack-env rejection in non-GC builds.
     bool gc_env = false;
+    // GA-SAFE-02: `ember_cli --strict-globals`. A non-const global initializer
+    // that cannot be folded at load (a call, another mutable global, an
+    // expression sema could not fold) starts at zero/null; that is always a
+    // warning, and an error under this flag. The default stays a warning until
+    // in-tree carts and tests are audited and the default is flipped.
+    bool strict_globals = false;
 };
 
 struct SemaResult {

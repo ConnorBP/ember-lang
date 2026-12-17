@@ -1,0 +1,17 @@
+// expect: 888
+// GA-SAFE-02 (B-F9): field/index chains into a const aggregate fold: a scalar global from
+// `T[1]` / `S.f` / `T[0].f`, an array element from a chain, and an array-of-struct element
+// from a const struct.
+struct P { x: i64; y: i64; }
+const T: P[2] = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+const S: P = P { x: 70, y: 800 };
+const A: i64[3] = [5, 6, 7];
+global one: i64 = A[1];
+global sx: i64 = S.x;
+global t0y: i64 = T[0].y;
+global arr: i64[2] = [A[2], S.y];
+global ps: P[2] = [S, T[1]];
+fn main() -> i64 {
+    // 6 + 70 + 2 + 7 + 3 + 800
+    return one + sx + t0y + arr[0] + ps[1].x + ps[0].y;
+}

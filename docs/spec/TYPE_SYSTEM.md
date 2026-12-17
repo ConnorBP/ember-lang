@@ -476,7 +476,13 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a
   string literal; a non-empty one inside a struct or array const is
-  rejected). A plain `global` that cannot fold still starts at zero.
+  rejected). A non-const `global` initializer that names a `const` aggregate
+  (`global g: i64[2] = Z;`, a struct-literal field `Out { inner: CI }`, or a field or
+  index chain such as `Z[1]` / `S.f` / `T[0].f`) bakes that const's folded value,
+  recursively, exactly as if the literal were written in place. A plain `global`
+  whose initializer cannot fold at all (a call, another mutable global) still
+  starts at zero, but `ember_cli` now warns about it, and `--strict-globals` makes
+  it a sema error.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be
@@ -662,9 +668,12 @@ initialized in a fn (`v3_up()`, `make_config()`).
   initializer into the typed globals block. A **struct** global initializer is
   folded field-by-field; a **fixed-array** global initializer element-by-element;
   a **slice** global initializer materializes the backing store and folds
-  `{ptr, len}`. The folding rule is: a **non-const** field/element initializer
-  (one that is not a literal or a `try_eval_const_i64`-foldable expression) folds to
-  **zero** for that field/element, and the rest fold normally. Concretely,
+  `{ptr, len}`. The folding rule is: an initializer that names a `const` aggregate
+  (or a field/index chain into one) bakes that const's folded value; a **non-const**
+  field/element initializer (one that is not a literal, a const, or a
+  `try_eval_const_i64`-foldable expression) folds to **zero** for that field/element,
+  and the rest fold normally. Sema warns about such an initializer (an error under
+  `--strict-globals`). Concretely,
   `global cfg : Config = Config { name_id: 42, scale: 0.0f };` bakes `name_id
   = 42` and `scale = 0.0f` into the struct global's slot; a field whose
   initializer is a call or a runtime expression folds to zero. This is the
