@@ -930,7 +930,7 @@ preprocessor, no method syntax.
 - **Proposal, in this order:**
   0. Array repeat literals `[v; N]` (any constant `v` of the element type, `N` a constant), accepted wherever an
      array literal is, and zero-default globals (`global buf: u8[432];` starts zeroed, as locals already do).
-     Both are front-end only: the global store is already zero-filled before initializers run.
+     Probably front-end only, if the global store is zero-filled before initializers run (not yet checked).
   1. Range for-each, lowered to a counted loop so LSR and bounds-elim can see it.
   2. Field defaults.
   3. f-string specifiers and enum names.
