@@ -35,12 +35,24 @@ Install SDL2 development headers (`libsdl2-dev` on Debian/Ubuntu/Armbian):
 ```bash
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_linux
 cmake --build build_linux -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```
 
-CMake automatically enables `EMBER_LINUX_SDL2` when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_LINUX_HEADLESS_ONLY=ON`.
+CMake automatically enables `EMBER_POCKET_SDL2` (and links `console/native/pocket_sdl.cpp`) when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_POCKET_HEADLESS_ONLY=ON`; such a binary has no SDL dependency and prints `built without SDL2` unless `--headless` is given.
+
+The older flag names `-DEMBER_BUILD_LINUX_CONSOLE=ON` and `-DEMBER_LINUX_HEADLESS_ONLY=ON` remain as deprecated aliases and behave identically (CI still uses them).
+
+### Source layout
+
+| Path | Role |
+| --- | --- |
+| `console/native/pocket_host.hpp/.cpp` | SDL-free host layer: CLI, cart resolution, saves, market, watchdog, headless run, `pocket_main()` |
+| `console/native/pocket_sdl.hpp/.cpp` | SDL2 windowed frontend (`run_sdl`); the only file that includes `<SDL.h>` |
+| `console/native/market_client.hpp`, `save_format.hpp` | Header-only market client and `.epsav` format |
+| `console/linux/main.cpp` | Thin Linux `main()` that passes `run_sdl` to `pocket_main()` |
+| `console/linux/test_*.sh`, `toolchain-aarch64-rk3326.cmake` | Linux test harnesses and the RK3326 toolchain |
 
 ### Cross-Compiling for RK3326 (`aarch64-linux-gnu`, Cortex-A35) & QEMU Validation
 
@@ -59,7 +71,7 @@ Then configure with the RK3326 CMake toolchain file (`-mcpu=cortex-a35`):
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_aarch64
 cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```

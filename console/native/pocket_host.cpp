@@ -1,0 +1,804 @@
+// console/native/pocket_host.cpp - SDL-free host layer of the native Ember Pocket runtime.
+// Moved verbatim from console/linux/main.cpp (GA-POCKET-01); see pocket_host.hpp.
+
+#include "pocket_host.hpp"
+
+#include "ember_console.hpp"
+#include "console_catalog.hpp"
+#include "lit.hpp"
+#include "market_client.hpp"
+#include "save_format.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cerrno>
+#include <climits>
+#include <cmath>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace ember::pocket {
+
+volatile std::sig_atomic_t g_quit_requested = 0;
+
+void handle_termination_signal(int /*sig*/) {
+    g_quit_requested = 1;
+}
+
+void install_signal_handlers() {
+#if defined(__unix__) || defined(__APPLE__)
+    struct sigaction sa{};
+    sa.sa_handler = handle_termination_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+#else
+    std::signal(SIGINT, handle_termination_signal);
+    std::signal(SIGTERM, handle_termination_signal);
+#endif
+}
+
+
+void print_usage(const char* argv0) {
+    std::fprintf(stderr,
+        "Ember Pocket Native Runtime\n"
+        "Usage: %s [options]\n"
+        "  --scripts-dir DIR    Directory of .ember carts and .bmp icons (default: ./scripts)\n"
+        "  --saves-dir DIR      Directory for built-in .epsav and legacy .sav files (default: ~/.local/share/ember-pocket/saves)\n"
+        "  --cart ID|FILE       Boot a specific cart id or .ember file (default: launcher)\n"
+        "  --market-url URL     Cart Market API base URL (https://... or loopback http://...)\n"
+        "  --market-pubkey HEX  Optional 64-hex dev Ed25519 pubkey for market signature trust\n"
+        "  --headless           Run without SDL2 display/audio\n"
+        "  --ticks N            Number of 60Hz ticks to run (default: 120 in --headless; unlimited in SDL2)\n"
+        "  --seed N             Deterministic RNG seed\n"
+        "  --input SPEC         Scripted input schedule: \"t:mask,t:mask,...\"\n"
+        "  --dump-ppm PATH      Write final framebuffer as a P6 PPM image\n"
+        "  --width W            Window width in pixels (default: 640)\n"
+        "  --height H           Window height in pixels (default: 480)\n"
+        "  --scale N            Integer window scale multiplier (e.g. 3 or 4)\n"
+        "  --fullscreen         Start in fullscreen desktop mode\n"
+        "  --fit                Use full aspect-preserving letterbox scaling instead of integer scaling\n"
+        "  --no-audio           Disable audio output\n"
+        "  --quiet              Suppress non-error log output\n"
+        "  --help               Show this help\n",
+        argv0);
+}
+
+bool parse_int_arg(const char* s, int& out) {
+    if (!s || !*s) return false;
+    if (std::isspace(static_cast<unsigned char>(s[0]))) return false;
+    const size_t len = std::strlen(s);
+    errno = 0;
+    char* end = nullptr;
+    const long v = std::strtol(s, &end, 0);
+    if (errno == ERANGE || end != s + len) return false;
+    if (v < INT_MIN || v > INT_MAX) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+bool parse_input_spec(const std::string& spec, std::map<int, int>& out) {
+    out.clear();
+    if (spec.empty() || spec == "none") return true;
+    size_t i = 0;
+    while (i < spec.size()) {
+        size_t comma = spec.find(',', i);
+        if (comma == std::string::npos) comma = spec.size();
+        std::string item = spec.substr(i, comma - i);
+        size_t colon = item.find(':');
+        if (colon == std::string::npos) return false;
+        int tick = 0, mask = 0;
+        if (!parse_int_arg(item.substr(0, colon).c_str(), tick) ||
+            !parse_int_arg(item.substr(colon + 1).c_str(), mask) ||
+            tick < 0) {
+            return false;
+        }
+        out[tick] = mask;
+        i = comma + 1;
+    }
+    return true;
+}
+
+bool is_safe_cart_name(const std::string& name) {
+    if (name.empty() || name.size() > 64) return false;
+    for (char ch : name) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool path_strictly_within(const fs::path& root, const fs::path& child) {
+    auto ri = root.begin();
+    auto ci = child.begin();
+    for (; ri != root.end(); ++ri, ++ci) {
+        if (ci == child.end() || *ri != *ci) return false;
+    }
+    return ci != child.end();
+}
+
+std::string sanitize_cart_id(const std::string& raw) {
+    std::string out;
+    out.reserve(32);
+    for (char ch : raw) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+        if (c == '-') c = '_';
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+            if (out.empty() && !(c >= 'a' && c <= 'z')) out.push_back('c');
+            if (out.size() < 32) out.push_back(char(c));
+        }
+    }
+    if (out.empty()) out = "cart";
+    return out;
+}
+
+bool read_file_bytes(const fs::path& p, std::string& out, size_t max_bytes) {
+    out.clear();
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec) || ec) return false;
+    const uintmax_t sz = fs::file_size(p, ec);
+    if (ec || sz > max_bytes) return false;
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return false;
+    out.resize(size_t(sz));
+    if (sz > 0) {
+        in.read(out.data(), std::streamsize(sz));
+        if (!in || size_t(in.gcount()) != size_t(sz)) {
+            out.clear();
+            return false;
+        }
+    }
+    return true;
+}
+
+uint32_t fnv1a_32(const uint8_t* data, size_t len) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= data[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+std::string default_saves_dir() {
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    if (xdg && *xdg) {
+        return (fs::path(xdg) / "ember-pocket" / "saves").string();
+    }
+    const char* home = std::getenv("HOME");
+    if (home && *home) {
+        return (fs::path(home) / ".local" / "share" / "ember-pocket" / "saves").string();
+    }
+    return "./saves";
+}
+
+std::vector<std::string> candidate_default_scripts_dirs(const char* argv0) {
+    std::vector<std::string> dirs;
+    std::error_code ec;
+    if (argv0 && *argv0) {
+        fs::path exe_path = fs::weakly_canonical(fs::path(argv0), ec);
+        if (!ec && exe_path.has_parent_path()) {
+            fs::path sibling = exe_path.parent_path() / "scripts";
+            if (fs::is_directory(sibling, ec) && !ec) dirs.push_back(sibling.string());
+        }
+    }
+    fs::path cwd_scripts = fs::path("scripts");
+    if (fs::is_directory(cwd_scripts, ec) && !ec) {
+        std::string s = cwd_scripts.string();
+        if (dirs.empty() || dirs.front() != s) dirs.push_back(std::move(s));
+    }
+    return dirs;
+}
+
+
+bool is_embedded_builtin_cart(const std::string& id) {
+    const int n = ec_cart_count();
+    for (int i = 0; i < n; ++i) {
+        const char* np = ec_cart_name_ptr(i);
+        const int nl = ec_cart_name_len(i);
+        if (np && nl > 0 && id.size() == size_t(nl) && std::memcmp(np, id.data(), size_t(nl)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ember::linux_save::SaveTarget make_save_target(const CartSource& cart, const std::string& saves_dir) {
+    ember::linux_save::SaveTarget t;
+    t.cart_id = cart.id;
+    t.script_path = cart.script_path;
+    t.saves_dir = saves_dir;
+    t.is_embedded_builtin = is_embedded_builtin_cart(cart.id);
+    t.is_official_market = cart.is_official_market;
+    t.allow_legacy_fallback = true;
+    return t;
+}
+
+// ---- Per-cart binary .epsav saves (sibling to disk scripts, builtin/ for embedded carts, legacy .sav migration) ----
+bool load_cart_saves(const std::string& saves_dir, const CartSource& cart) {
+    int32_t* slots = ec_saves();
+    const int nslots = ec_save_count();
+    if (!slots || nslots <= 0) return false;
+    const bool ok = ember::linux_save::load_save_slots(make_save_target(cart, saves_dir), slots, nslots);
+    (void)ec_saves_dirty();  // clear dirty flag after loading from disk
+    return ok;
+}
+
+bool save_cart_saves(const std::string& saves_dir, const CartSource& cart) {
+    const int32_t* slots = ec_saves();
+    const int nslots = ec_save_count();
+    if (!slots || nslots <= 0) return false;
+    return ember::linux_save::save_save_slots(make_save_target(cart, saves_dir), slots, nslots);
+}
+
+bool find_embedded_cart(const std::string& name, CartSource& out) {
+    const int n = ec_cart_count();
+    for (int i = 0; i < n; ++i) {
+        const char* np = ec_cart_name_ptr(i);
+        const int nl = ec_cart_name_len(i);
+        if (!np || nl <= 0) continue;
+        std::string cn(np, size_t(nl));
+        if (cn == name) {
+            const char* sp = ec_cart_src_ptr(i);
+            const int sl = ec_cart_src_len(i);
+            if (!sp || sl <= 0) return false;
+            out = CartSource{};
+            out.id = cn;
+            out.src.assign(sp, size_t(sl));
+            out.is_bootloader = (cn == "launcher" || cn == "bootloader");
+            out.from_embedded = true;
+            if (!out.is_bootloader) {
+                const auto hm = ember::console::parse_cart_header_meta(out.src.data(), out.src.size());
+                out.market_slug = cn;
+                out.market_version_code = hm.version_code;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool find_catalog_cart_by_index(int idx, CartSource& out) {
+    if (idx < 0 || idx >= ec_catalog_count()) return false;
+    const char* np = ec_catalog_name_ptr(idx);
+    const int nl = ec_catalog_name_len(idx);
+    const char* sp = ec_catalog_src_ptr(idx);
+    const int sl = ec_catalog_src_len(idx);
+    if (!np || nl <= 0 || !sp || sl <= 0) return false;
+    out = CartSource{};
+    out.id.assign(np, size_t(nl));
+    out.src.assign(sp, size_t(sl));
+    out.is_bootloader = (out.id == "launcher" || out.id == "bootloader");
+    return !out.src.empty();
+}
+
+bool find_catalog_cart_by_name(const std::string& name, CartSource& out) {
+    const int n = ec_catalog_count();
+    for (int i = 0; i < n; ++i) {
+        const char* np = ec_catalog_name_ptr(i);
+        const int nl = ec_catalog_name_len(i);
+        if (!np || nl <= 0) continue;
+        std::string cn(np, size_t(nl));
+        if (cn == name) return find_catalog_cart_by_index(i, out);
+    }
+    return false;
+}
+
+bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& name, CartSource& out) {
+    if (scripts_dir.empty() || !is_safe_cart_name(name)) return false;
+    std::error_code ec;
+    const fs::path root = fs::canonical(fs::path(scripts_dir), ec);
+    if (ec || !fs::is_directory(root, ec) || ec) return false;
+    const fs::path candidates[] = {
+        root / (name + ".ember"),
+        root / name / "main.ember",
+        root / name / (name + ".ember"),
+        root / name / "cart.ember",
+        root / "carts" / name / "cart.ember",
+    };
+    for (const fs::path& p : candidates) {
+        std::error_code cand_ec;
+        if (!fs::exists(p, cand_ec) || cand_ec) continue;
+        const fs::path canon = fs::canonical(p, cand_ec);
+        if (cand_ec || !path_strictly_within(root, canon)) continue;  // reject symlink escape
+        if (fs::is_regular_file(canon, cand_ec) && !cand_ec) {
+            std::string data;
+            if (read_file_bytes(canon, data, size_t(ember::console::kMaxSourceBytes))) {
+                out = CartSource{};
+                out.id = sanitize_cart_id(name);
+                out.src = std::move(data);
+                out.is_bootloader = (name == "launcher" || name == "bootloader");
+                out.from_disk_override = out.is_bootloader;
+                out.is_official_market = ember::linux_market::is_market_cart_official(root, name);
+                out.override_dir = root.string();
+                out.override_path = canon.string();
+                out.script_path = canon.string();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fs::path bootloader_watchdog_path(const std::string& dir) {
+    return fs::path(dir) / "launcher.booting";
+}
+
+void quarantine_bootloader_override(const std::string& override_dir, const std::string& override_path, bool quiet) {
+    std::error_code ec;
+    if (!override_path.empty() && fs::exists(override_path, ec) && !ec) {
+        fs::path bad_path = fs::path(override_path);
+        bad_path += ".bad";
+        fs::remove(bad_path, ec);
+        fs::rename(override_path, bad_path, ec);
+    }
+    if (!override_dir.empty()) {
+        fs::remove(bootloader_watchdog_path(override_dir), ec);
+    }
+    if (!quiet) {
+        std::fprintf(stderr, "BOOTLOADER FALLBACK: quarantined bad override '%s'; booting embedded launcher\n",
+                     override_path.c_str());
+    }
+}
+
+bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& market_dir,
+                             CartSource& out, bool quiet) {
+    // 1. Check scripts_dir (or market_dir) for launcher / bootloader override, honoring boot watchdog.
+    const std::string search_dirs[2] = {scripts_dir, market_dir};
+    for (const std::string& d : search_dirs) {
+        if (d.empty()) continue;
+        CartSource cand;
+        if (find_scripts_dir_file(d, "launcher", cand) || find_scripts_dir_file(d, "bootloader", cand)) {
+            std::error_code ec;
+            const fs::path wd = bootloader_watchdog_path(cand.override_dir);
+            if (fs::exists(wd, ec) && !ec) {
+                quarantine_bootloader_override(cand.override_dir, cand.override_path, quiet);
+                break;
+            }
+            out = std::move(cand);
+            return true;
+        }
+    }
+    // 2. Check embedded carts for launcher / bootloader.
+    if (find_embedded_cart("launcher", out)) return true;
+    if (find_embedded_cart("bootloader", out)) return true;
+    // 3. Fallback to first catalog cart or first embedded cart.
+    if (ec_catalog_count() > 0) {
+        const char* np = ec_catalog_name_ptr(0);
+        const int nl = ec_catalog_name_len(0);
+        if (np && nl > 0 && find_scripts_dir_file(scripts_dir, std::string(np, size_t(nl)), out)) {
+            return true;
+        }
+        if (find_catalog_cart_by_index(0, out)) return true;
+    }
+    if (ec_cart_count() > 0) {
+        const char* np = ec_cart_name_ptr(0);
+        const int nl = ec_cart_name_len(0);
+        if (np && nl > 0) return find_embedded_cart(std::string(np, size_t(nl)), out);
+    }
+    return false;
+}
+
+bool resolve_cart_request(const std::string& req, const std::string& scripts_dir,
+                          const std::string& market_dir, CartSource& out, bool quiet) {
+    if (req.empty()) return resolve_bootloader_cart(scripts_dir, market_dir, out, quiet);
+
+    // Direct .ember file path on disk (unlinked local draft; never market-synced).
+    std::error_code ec;
+    fs::path p(req);
+    if (fs::is_regular_file(p, ec) && !ec) {
+        std::string data;
+        if (read_file_bytes(p, data, size_t(ember::console::kMaxSourceBytes))) {
+            out = CartSource{};
+            out.id = sanitize_cart_id(p.stem().string());
+            out.src = std::move(data);
+            out.is_bootloader = (out.id == "launcher" || out.id == "bootloader");
+            std::error_code canon_ec;
+            const fs::path abs_p = fs::weakly_canonical(p, canon_ec);
+            out.script_path = (!canon_ec ? abs_p : p).string();
+            out.from_direct_file = true;
+            return true;
+        }
+    }
+    // Prefer scripts_dir flat <name>.ember over unbundled <name>/main.ember source directories.
+    if (find_scripts_dir_file(scripts_dir, req, out)) return true;
+    if (!market_dir.empty() && market_dir != scripts_dir && find_scripts_dir_file(market_dir, req, out)) return true;
+    if (find_catalog_cart_by_name(req, out)) return true;
+    if (find_embedded_cart(req, out)) return true;
+    return false;
+}
+
+void sync_cart_market_link(CartSource& cart, const ember::linux_market::MarketHost& market) {
+    if (cart.is_bootloader || cart.from_direct_file) {
+        cart.market_slug.clear();
+        cart.market_version_code = 0;
+        return;
+    }
+    int vc = 0;
+    if (!cart.script_path.empty()) {
+        const std::string stem = fs::path(cart.script_path).stem().string();
+        if (!stem.empty() && market.lookup_installed_market_slug(stem, vc)) {
+            cart.market_slug = stem;
+            cart.market_version_code = vc;
+            return;
+        }
+    }
+    if (market.lookup_installed_market_slug(cart.id, vc)) {
+        cart.market_slug = cart.id;
+        cart.market_version_code = vc;
+        return;
+    }
+    if (!cart.from_embedded) {
+        cart.market_slug.clear();
+        cart.market_version_code = 0;
+    }
+}
+
+bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,
+                         ember::linux_market::MarketHost* market = nullptr) {
+    if (cart.src.size() > size_t(ember::console::kMaxSourceBytes)) {
+        std::fprintf(stderr, "error: cart '%s' exceeds max source size (%zu bytes)\n",
+                     cart.id.c_str(), cart.src.size());
+        return false;
+    }
+    const int len = int(cart.src.size());
+    char* buf = ec_src_buffer(len);
+    if (!buf) {
+        std::fprintf(stderr, "error: cart '%s' exceeds max source size (%d bytes)\n",
+                     cart.id.c_str(), len);
+        return false;
+    }
+    if (len > 0) std::memcpy(buf, cart.src.data(), size_t(len));
+    ec_set_bootloader_mode(cart.is_bootloader ? 1 : 0);
+    if (cart.is_bootloader) {
+        const auto hm = ember::console::parse_cart_header_meta(cart.src.data(), cart.src.size());
+        if (hm.version_code > 0) ec_set_bootloader_version_code(hm.version_code);
+    }
+    if (market) market->on_cart_changed();
+    if (!cart.is_bootloader && !cart.market_slug.empty()) {
+        const std::string sha = ember::console::sha256_hex(
+            reinterpret_cast<const uint8_t*>(cart.src.data()), cart.src.size());
+        ec_lb_set_cart(cart.market_slug.c_str(), sha.c_str(), cart.market_version_code);
+    } else {
+        ec_lb_clear_cart();
+    }
+    load_cart_saves(saves_dir, cart);
+    const int rc = ec_load(len, 1);  // FORCE_COLD
+    if (rc != 0) {
+        std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
+                     cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
+        return false;
+    }
+    if (!quiet) {
+        std::printf("BOOT %s (%d bytes, catalog=%d)\n",
+                    cart.id.c_str(), len, ec_catalog_count());
+    }
+    return true;
+}
+
+bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet, bool& watchdog_armed,
+                             ember::linux_market::MarketHost* market = nullptr) {
+    watchdog_armed = false;
+    if (market) sync_cart_market_link(cart, *market);
+    if (cart.is_bootloader && cart.from_disk_override && !cart.override_dir.empty()) {
+        const fs::path wd = bootloader_watchdog_path(cart.override_dir);
+        std::ofstream wf(wd, std::ios::binary | std::ios::trunc);
+        if (wf) wf << "booting\n";
+        watchdog_armed = true;
+        if (load_cart_into_core(cart, saves_dir, quiet, market)) {
+            return true;
+        }
+        quarantine_bootloader_override(cart.override_dir, cart.override_path, quiet);
+        watchdog_armed = false;
+        CartSource fallback;
+        if (!find_embedded_cart("launcher", fallback) && !find_embedded_cart("bootloader", fallback)) {
+            return false;
+        }
+        cart = std::move(fallback);
+        return load_cart_into_core(cart, saves_dir, quiet, market);
+    }
+    return load_cart_into_core(cart, saves_dir, quiet, market);
+}
+
+void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed) {
+    if (!watchdog_armed) return;
+    watchdog_armed = false;
+    if (!cart.override_dir.empty()) {
+        std::error_code ec;
+        fs::remove(bootloader_watchdog_path(cart.override_dir), ec);
+    }
+}
+
+void flush_console_log(bool quiet) {
+    const int n = ec_log_len();
+    const char* ptr = ec_log_ptr();
+    if (ptr && n > 0 && !quiet) {
+        std::fwrite(ptr, 1, size_t(n), stdout);
+        if (ptr[n - 1] != '\n') std::fputc('\n', stdout);
+    }
+    ec_log_clear();
+}
+
+bool write_lit_ppm_3x(const std::string& path) {
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* pal = ec_palette_rgba();
+    const uint8_t* disp = ec_display();
+    if (!fb || !pal || !disp) return false;
+    const uint8_t* plane = disp[2] ? ec_light_plane() : nullptr;
+    const int w = ec_width(), h = ec_height(), k = 3;
+    if (w <= 0 || h <= 0) return false;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "P6\n%d %d\n255\n", w * k, h * k);
+    std::vector<uint8_t> img(size_t(w) * k * size_t(h) * k * 3);
+    ember::console::lit::frame(fb, pal, plane, int(disp[1]), w, h, k, img.data());
+    const size_t written = std::fwrite(img.data(), 1, img.size(), f);
+    const bool closed_ok = (std::fclose(f) == 0);
+    return written == img.size() && closed_ok;
+}
+void render_fb_rgba(uint32_t* dst_rgba, int w, int h) {
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* pal = ec_palette_rgba();
+    const uint8_t* disp = ec_display();
+    if (!dst_rgba || !fb || !pal || !disp || w <= 0 || h <= 0) return;
+    const int backlight = int(disp[1]);
+    const uint8_t* plane = disp[2] ? ec_light_plane() : nullptr;
+
+    for (int i = 0; i < w * h; ++i) {
+        uint8_t rgb[3];
+        const int lv = ember::console::lit::pixel_level(plane, i, backlight);
+        ember::console::lit::rgb(pal, fb[i], lv, rgb);
+        // ABGR8888 (the SDL texture format) stores bytes as R, G, B, A in memory on little-endian.
+        dst_rgba[i] = uint32_t(rgb[0]) |
+                      (uint32_t(rgb[1]) << 8) |
+                      (uint32_t(rgb[2]) << 16) |
+                      (0xFFu << 24);
+    }
+}
+
+int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
+    std::map<int, int> script;
+    if (!parse_input_spec(opt.input_spec, script)) {
+        std::fprintf(stderr, "error: invalid --input specification '%s'\n", opt.input_spec.c_str());
+        return 2;
+    }
+
+    int held_buttons = 0;
+    int launch_count = 0;
+    int completed_ticks = 0;
+
+    for (int t = 0; t < opt.ticks && !g_quit_requested; ++t) {
+        auto it = script.find(t);
+        if (it != script.end()) held_buttons = it->second;
+
+        const int trc = ec_tick(held_buttons);
+        flush_console_log(opt.quiet);
+        if (ec_saves_dirty()) {
+            save_cart_saves(opt.saves_dir, current);
+        }
+        if (trc != 0) {
+            if (watchdog_armed && current.is_bootloader && current.from_disk_override) {
+                quarantine_bootloader_override(current.override_dir, current.override_path, opt.quiet);
+                watchdog_armed = false;
+                CartSource fallback;
+                if (find_embedded_cart("launcher", fallback) || find_embedded_cart("bootloader", fallback)) {
+                    if (load_cart_into_core(fallback, opt.saves_dir, opt.quiet, &market)) {
+                        current = std::move(fallback);
+                        completed_ticks = t + 1;
+                        continue;
+                    }
+                }
+            }
+            std::fprintf(stderr, "error: trap at tick %d in cart '%s': %.*s\n",
+                         t, current.id.c_str(), ec_diag_len(), ec_diag_ptr());
+            return 70;
+        } else if (watchdog_armed) {
+            clear_bootloader_watchdog(current, watchdog_armed);
+        }
+
+        market.poll();
+        if (market.take_bootloader_reload()) {
+            CartSource next_boot;
+            if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), next_boot, opt.quiet)) {
+                if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
+                    current = std::move(next_boot);
+                }
+            }
+        }
+
+        if (ec_has_pending_launch()) {
+            char name_buf[128] = {};
+            const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
+            if (idx >= 0) {
+                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                CartSource next;
+                if (!find_scripts_dir_file(opt.scripts_dir, name_buf, next) &&
+                    !(!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
+                      find_scripts_dir_file(market.install_dir(), name_buf, next)) &&
+                    !find_catalog_cart_by_index(idx, next) &&
+                    !resolve_cart_request(name_buf, opt.scripts_dir, market.install_dir(), next, opt.quiet)) {
+                    std::fprintf(stderr, "error: pending launch '%s' (idx=%d) could not be resolved\n",
+                                 name_buf, idx);
+                    return 1;
+                }
+                ++launch_count;
+                if (!opt.quiet) {
+                    std::printf("LAUNCH t=%d target=%s idx=%d\n", t, next.id.c_str(), idx);
+                }
+                if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
+                current = std::move(next);
+            }
+        }
+        completed_ticks = t + 1;
+    }
+
+    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+    if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
+        std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
+        return 1;
+    }
+
+    const uint8_t* fb = ec_framebuffer();
+    const uint32_t fb_hash = fb ? fnv1a_32(fb, size_t(ec_width()) * size_t(ec_height())) : 0u;
+    if (!opt.quiet) {
+        std::printf("DONE cart=%s ticks=%d launches=%d catalog=%d fb_fnv=%08x\n",
+                    current.id.c_str(), completed_ticks, launch_count, ec_catalog_count(), fb_hash);
+    }
+    return 0;
+}
+
+int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
+    install_signal_handlers();
+
+    Options opt;
+    bool explicit_scripts_dir = false;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        auto need = [&](const char* flag) -> const char* {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "error: %s requires an argument\n", flag);
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+
+        if (a == "--help" || a == "-h") {
+            print_usage(argv[0]);
+            return 0;
+        } else if (a == "--scripts-dir") {
+            opt.scripts_dir = need("--scripts-dir");
+            explicit_scripts_dir = true;
+        } else if (a == "--saves-dir") {
+            opt.saves_dir = need("--saves-dir");
+        } else if (a == "--cart") {
+            opt.cart_id = need("--cart");
+        } else if (a == "--market-url") {
+            opt.market_url = need("--market-url");
+        } else if (a == "--market-pubkey") {
+            opt.market_pubkey = need("--market-pubkey");
+        } else if (a == "--headless") {
+            opt.headless = true;
+        } else if (a == "--ticks") {
+            if (!parse_int_arg(need("--ticks"), opt.ticks) || opt.ticks < 0) {
+                std::fprintf(stderr, "error: --ticks must be a non-negative integer\n");
+                return 2;
+            }
+            opt.explicit_ticks = true;
+        } else if (a == "--seed") {
+            if (!parse_int_arg(need("--seed"), opt.seed)) {
+                std::fprintf(stderr, "error: --seed must be an integer\n");
+                return 2;
+            }
+        } else if (a == "--input") {
+            opt.input_spec = need("--input");
+        } else if (a == "--dump-ppm") {
+            opt.dump_ppm = need("--dump-ppm");
+        } else if (a == "--width") {
+            if (!parse_int_arg(need("--width"), opt.win_w) || opt.win_w <= 0) {
+                std::fprintf(stderr, "error: --width must be positive\n");
+                return 2;
+            }
+        } else if (a == "--height") {
+            if (!parse_int_arg(need("--height"), opt.win_h) || opt.win_h <= 0) {
+                std::fprintf(stderr, "error: --height must be positive\n");
+                return 2;
+            }
+        } else if (a == "--scale") {
+            if (!parse_int_arg(need("--scale"), opt.scale) || opt.scale <= 0) {
+                std::fprintf(stderr, "error: --scale must be positive\n");
+                return 2;
+            }
+        } else if (a == "--fullscreen") {
+            opt.fullscreen = true;
+        } else if (a == "--fit") {
+            opt.fit_scale = true;
+        } else if (a == "--no-audio") {
+            opt.no_audio = true;
+        } else if (a == "--quiet") {
+            opt.quiet = true;
+        } else {
+            std::fprintf(stderr, "error: unknown argument '%s'\n", a.c_str());
+            print_usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
+
+    ec_set_seed(opt.seed);
+
+    if (explicit_scripts_dir) {
+        if (!opt.scripts_dir.empty()) {
+            const int rc = ec_set_scripts_dir(opt.scripts_dir.c_str());
+            if (rc == 0) {
+                std::fprintf(stderr, "error: failed to scan scripts directory '%s'\n",
+                             opt.scripts_dir.c_str());
+                return 2;
+            }
+        }
+    } else {
+        // Auto-detect scripts/ next to the binary or in CWD, but fall back to the embedded catalog
+        // if an unrelated scripts/ folder (e.g. a repository's dev scripts/) contains no carts.
+        for (const std::string& cand : candidate_default_scripts_dirs(argv[0])) {
+            if (ec_set_scripts_dir(cand.c_str()) == 1) {
+                CartSource probe;
+                if (ec_catalog_count() > 0 ||
+                    find_scripts_dir_file(cand, "launcher", probe) ||
+                    find_scripts_dir_file(cand, "bootloader", probe)) {
+                    opt.scripts_dir = cand;
+                    break;
+                }
+                ec_set_scripts_dir(nullptr);
+            }
+        }
+    }
+
+    if (opt.market_url.empty()) {
+        const char* env_url = std::getenv("EMBER_MARKET_URL");
+        if (env_url && *env_url) opt.market_url = env_url;
+    }
+
+    ember::linux_market::MarketHost market;
+    if (!opt.market_url.empty()) {
+        if (!market.init(opt.market_url, opt.market_pubkey, opt.scripts_dir, opt.headless, opt.quiet)) {
+            return 2;
+        }
+    }
+
+    CartSource initial;
+    if (!resolve_cart_request(opt.cart_id, opt.scripts_dir, market.install_dir(), initial, opt.quiet)) {
+        std::fprintf(stderr, "error: could not resolve cart '%s'\n",
+                     opt.cart_id.empty() ? "launcher" : opt.cart_id.c_str());
+        return 2;
+    }
+
+    bool watchdog_armed = false;
+    if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
+
+    if (!opt.headless) {
+        if (defaults.run_windowed) return defaults.run_windowed(opt, initial, market, watchdog_armed);
+        std::fprintf(stderr,
+            "error: ember_pocket_native was built without SDL2; pass --headless or rebuild with SDL2\n");
+        return 2;
+    }
+
+    return run_headless(opt, initial, market, watchdog_armed);
+}
+}  // namespace ember::pocket

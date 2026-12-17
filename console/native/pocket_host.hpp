@@ -1,0 +1,105 @@
+// console/native/pocket_host.hpp - SDL-free host layer of the native Ember Pocket runtime.
+//
+// Everything here is shared by every native frontend (Linux handheld today; future Windows, macOS,
+// iOS). The windowed frontend lives in pocket_sdl.* and is injected through PlatformDefaults, so
+// this header and pocket_host.cpp never include SDL.
+#pragma once
+
+#include <csignal>
+#include <cstdint>
+#include <map>
+#include <string>
+
+#include "ember_console.hpp"
+
+namespace ember::linux_market { class MarketHost; }
+
+namespace ember::pocket {
+
+// Ember Pocket button bitmask (matches web/console/app.js and console_device.cpp).
+constexpr int kBtnLeft   = 1 << 0;
+constexpr int kBtnRight  = 1 << 1;
+constexpr int kBtnUp     = 1 << 2;
+constexpr int kBtnDown   = 1 << 3;
+constexpr int kBtnA      = 1 << 4;
+constexpr int kBtnB      = 1 << 5;
+constexpr int kBtnStart  = 1 << 6;
+constexpr int kBtnSelect = 1 << 7;
+constexpr int kBtnMenuChord = kBtnStart | kBtnSelect;
+
+constexpr int kTargetFps = 60;
+constexpr int kChordHoldTicks = 24;   // ~0.4s hold of Select+Start (or Guide) to return to launcher / quit
+
+extern volatile std::sig_atomic_t g_quit_requested;
+void install_signal_handlers();
+
+struct Options {
+    std::string scripts_dir;
+    std::string saves_dir;
+    std::string cart_id;
+    std::string input_spec;
+    std::string dump_ppm;
+    std::string market_url;
+    std::string market_pubkey;
+    bool headless = false;
+    bool explicit_ticks = false;
+    bool quiet = false;
+    bool fullscreen = false;
+    bool no_audio = false;
+    bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
+    int ticks = 120;
+    int seed = int(ember::console::kDefaultSeed);
+    int win_w = 640;
+    int win_h = 480;
+    int scale = 0;              // if > 0, overrides win_w/win_h to 160*scale x 144*scale
+};
+
+// ---- Cart lookup & loading ----
+struct CartSource {
+    std::string id;
+    std::string src;
+    bool is_bootloader = false;
+    bool from_disk_override = false;
+    bool is_official_market = false;
+    bool from_embedded = false;
+    bool from_direct_file = false;
+    std::string market_slug;
+    int market_version_code = 0;
+    std::string override_dir;
+    std::string override_path;
+    std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
+};
+
+bool parse_input_spec(const std::string& spec, std::map<int, int>& out);
+bool resolve_cart_request(const std::string& req, const std::string& scripts_dir,
+                          const std::string& market_dir, CartSource& out, bool quiet);
+bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& market_dir,
+                             CartSource& out, bool quiet);
+bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& name, CartSource& out);
+bool find_catalog_cart_by_index(int idx, CartSource& out);
+bool find_embedded_cart(const std::string& name, CartSource& out);
+bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet,
+                             bool& watchdog_armed, ember::linux_market::MarketHost* market);
+bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,
+                         ember::linux_market::MarketHost* market);
+void quarantine_bootloader_override(const std::string& override_dir, const std::string& override_path, bool quiet);
+void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed);
+bool save_cart_saves(const std::string& saves_dir, const CartSource& cart);
+void flush_console_log(bool quiet);
+bool write_lit_ppm_3x(const std::string& path);
+uint32_t fnv1a_32(const uint8_t* data, size_t len);
+void render_fb_rgba(uint32_t* dst_rgba, int w, int h);
+
+int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market,
+                 bool& watchdog_armed);
+
+// Windowed frontend entry point supplied by the platform's thin main (nullptr = headless-only build).
+using RunWindowed = int (*)(const Options&, CartSource&, ember::linux_market::MarketHost&, bool&);
+
+struct PlatformDefaults {
+    RunWindowed run_windowed = nullptr;
+};
+
+int pocket_main(int argc, char** argv, const PlatformDefaults& defaults);
+
+}  // namespace ember::pocket
