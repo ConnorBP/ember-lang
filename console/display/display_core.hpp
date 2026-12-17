@@ -69,4 +69,138 @@ struct PassPlan {
 // (the LUT carries it) but kept so a caller passes what it set the look with. bloom_ok = the bloom targets are complete.
 PassPlan plan_passes(const DrawState& st, const PresetDef& eff, int floor, bool bloom_ok);
 
+// ---- the quality ladder (render.js createLadder / LADDER) ----------------------------------------------------------------
+// A pure state machine fed one presented frame's interval (ms) at a time. The arithmetic is in the same order as the JS so
+// the doubles match (the library is built with -ffp-contract=off). See render.js for the full account of the states.
+namespace ladder {
+constexpr int WINDOW = 30, TRIM = 3, WARMUP = 60, DECAY_N = 10, GIVEUP = 3;
+constexpr double HITCH_X = 2.5, MIN_MS = 20, FLOOR_X = 1.25, MARGIN_MS = 2.5, MARGIN_X = 0.15, FAST_MS = 18, REFINE_X = 1.1,
+                 PROBE_X = 1.15, STALL_MS = 250;
+constexpr int WAIT = 600, WAIT_MAX = 9600, PROBE = 1800, PROBE_MAX = 14400;
+}  // namespace ladder
+
+struct LadderKey {                 // render.js syncLadder's {look, levels, s, w, h, gen}
+  std::string look;
+  std::vector<int> levels;
+  double s = 1, w = 160, h = 144, gen = 0;
+  bool operator==(const LadderKey& o) const { return look == o.look && levels == o.levels && s == o.s && w == o.w && h == o.h && gen == o.gen; }
+};
+struct LadderStatus {              // createLadder().status()
+  int level = 0;
+  std::string state;
+  std::vector<int> levels;
+  double F = 0, T = 0, mean = 0;
+  int n = 0;
+  double base = 0;
+  int from = 0;
+  double trialMean = 0, checkMean = 0, refineMean = 0, probeBase = 0, probeMean = 0;
+  int m = 0, wait = 0, backoff = 0, probe = 0, probeWait = 0, tried = 0, kept = 0, reverted = 0, refined = 0, probes = 0, raised = 0,
+      counted = 0, warm = 0, failedRun = 0;
+  bool resting = false;
+  std::string forgave;
+};
+
+class Ladder {
+ public:
+  explicit Ladder(const std::vector<int>& levels = {0}) { reset(levels); }
+  // One frame: d = the interval after it (ms), drew = it was presented. True when the level changed.
+  bool frame(double d, bool drew);
+  // A change of any key field resets the ladder (returns true); the first call always does.
+  bool sync(const LadderKey& key);
+  void reset();                                  // keeps the levels
+  void reset(const std::vector<int>& levels);
+  void forgive(const char* reason);              // zeroes failedRun and nothing else
+  LadderStatus status() const;
+  int level() const { return level_; }
+
+ private:
+  enum class St { Off, Watch, Trial, Check, Refine, Probe };
+  double threshold() const;
+  void go(int level, St state);
+  double trimmed(const double* a);
+  std::vector<int> levels_;
+  int level_ = 0;
+  St state_ = St::Off;
+  double F_ = 0, mean_ = 0, base_ = 0, trialMean_ = 0, checkMean_ = 0, refineMean_ = 0, probeBase_ = 0, probeMean_ = 0;
+  int n_ = 0, at_ = 0, m_ = 0, bn_ = 0, warm_ = 0, from_ = 0, wait_ = 0, backoff_ = 0, probe_ = 0, probeWait_ = 0;
+  int failedRun_ = 0, tried_ = 0, kept_ = 0, reverted_ = 0, refined_ = 0, probes_ = 0, raised_ = 0, counted_ = 0;
+  std::vector<double> hist_;
+  double win_[ladder::WINDOW] = {}, tw_[ladder::WINDOW] = {}, tmp_[ladder::WINDOW] = {}, bw_[ladder::WINDOW] = {};
+  std::string forgave_;
+  bool has_key_ = false;
+  LadderKey key_;
+};
+
+// ---- the screen model (render.js create(), GL mode, without the DOM) -----------------------------------------------------
+// What render.js calls on its WebGL pipeline (pipe.setPalette / pipe.setLook / pipe.draw) goes to a Sink.
+class Sink {
+ public:
+  virtual ~Sink() = default;
+  virtual void set_palette(const uint8_t pal64[64]) = 0;
+  // P_eff = the look's preset at the ladder's level (k1/k2 trimmed); the sink builds its LUT from the palette, P_eff and floor.
+  virtual void set_look(const PresetDef& P_eff, int floor) = 0;
+  // fb = 160x144 index bytes; plane = the light plane (0..100, 255 ambient) or nullptr when it is not used (st.plane).
+  virtual void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) = 0;
+};
+
+class ScreenModel {
+ public:
+  static constexpr int W = 160, H = 144;
+  static constexpr int kSlew = 8;           // Calm: the shown level moves toward the cart's by at most this per presented frame
+  static constexpr double kRise = 0.015;    // Calm: the shown mean light may rise by at most this per presented frame
+  explicit ScreenModel(Sink& sink);
+  void set_palette(const uint8_t pal64[64]);
+  void set_screen(int look);                // -1 off, a preset index; anything else the default preset (render.js setScreen)
+  void set_floor(int n);
+  void set_level(int n);
+  void set_calm(bool on);
+  // s = the integer scale, w/h = the canvas size the ladder keys on (CSS px in the web; any consistent unit natively)
+  void resize(int s, double w, double h);
+  void invalidate();
+  // The per-frame call: draws only when something changed. level = the cart's backlight, plane = its light plane or nullptr.
+  // True when a frame was presented.
+  bool draw(const uint8_t* fb, int level, const uint8_t* plane);
+  // render.js frame(): now = the loop's time in ms, drew = draw() returned true. The caller decides which iterations call it.
+  void frame(double now, bool drew);
+  void forgive(const char* reason) { lad_.forgive(reason); }
+  // the GL context was recreated: the ladder starts over and the sink gets the palette and look again (webglcontextrestored)
+  void context_restored();
+
+  int look() const { return look_; }
+  int shown() const { return shown_; }
+  int target() const { return target_; }
+  bool plane() const { return planeOn_; }
+  double gain() const { return gain_; }
+  int ladder_level() const { return lad_.level(); }
+  LadderStatus ladder_status() const { return lad_.status(); }
+  PresetDef effective_look() const;
+  // the CPU copy of the LUT (render.js lutBytes: rows 0..100 shown colours, 128+ bloom emission)
+  const uint8_t* lut() const { return lut_; }
+  // The 2D path's colours for one backlight level (render.js draw2d fill): 16 RGBA colours of LUT row `level`, each channel
+  // floor(c * sqrt(gain) + 0.5) when gain < 1 and the LUT bytes untouched otherwise.
+  void cpu_lut(int level, double gain, uint8_t out[64]) const;
+
+ private:
+  bool fx_on() const { return look_ != kLookOff; }
+  void rebuild_lut();
+  bool sync_ladder();
+  void present(bool advance);
+  void limiter();
+  Sink& sink_;
+  Ladder lad_;
+  int look_ = kDefaultPreset, floor_ = 0;
+  bool calm_ = false;
+  int target_ = 100, shown_ = 100;
+  double gain_ = 1, prevY_ = 0;
+  bool primed_ = false;
+  double lastRaf_ = 0;
+  bool lastDrew_ = false;
+  int ctxGen_ = 0, s_ = 1;
+  double cssW_ = 160, cssH_ = 144;
+  uint8_t pal_[64];
+  uint8_t lastFb_[W * H], lastPlane_[W * H];
+  bool planeOn_ = false, haveFb_ = false, dirty_ = true;
+  uint8_t lut_[kLutBytes];
+};
+
 }  // namespace ember::display

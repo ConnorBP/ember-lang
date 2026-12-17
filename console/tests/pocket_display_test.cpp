@@ -1,12 +1,18 @@
 // pocket_display_test --repo DIR: the GL-free display core (console/display/display_core.*) against the JS oracle's vectors
 // (console/tests/display_lut_vectors.json, made by tools/display/ref.py): the generated GLSL hashes, the six LUTs, the plane
-// vector, gauss9 and gapEff pins, the ladder levels, the look helpers and the pass plan's decisions and uniforms.
+// vector, gauss9 and gapEff pins, the ladder levels, the look helpers and the pass plan's decisions and uniforms. Then the
+// ladder and the screen model (Calm slew/limiter, redraw-on-change, the ladder glue) replayed against
+// console/tests/display_native_vectors.json, which tools/display/gen_native_display.cjs records from web/console/render.js:
+// decisions, integers and call sequences must match exactly, doubles within 1e-9 relative.
 // Prints "pocket_display_test: PASS".
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <array>
+#include <map>
+#include <vector>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -45,6 +51,240 @@ static void check_glsl() {
   }
   ok(std::strstr(glsl::kFS_COMP, "u_gap") && std::strstr(glsl::kFS_BLUR, "u_off") && std::strstr(glsl::kFS_EMIT, "u_lut"), "GLSL sources are the display.js ones");
   ok(std::strncmp(glsl::kFS_COMP, glsl::kHEAD, glsl::kHEADLen) == 0, "fragment shaders start with the precision HEAD");
+}
+
+// ---- display_native_vectors.json: the ladder and the screen model against the recorded render.js ---------------------------------
+static bool rel(double a, double b) { return a == b || std::fabs(a - b) <= 1e-9 * std::fabs(b); }
+static std::vector<int> ints(const jl::Value& v) { std::vector<int> o; for (const jl::Value& x : v.a) o.push_back(x.i()); return o; }
+static LadderKey key_of(const jl::Value& k) {
+  LadderKey o;
+  o.look = k.at("look").s; o.levels = ints(k.at("levels")); o.s = k.at("s").n; o.w = k.at("w").n; o.h = k.at("h").n; o.gen = k.at("gen").n;
+  return o;
+}
+static void check_status(const LadderStatus& a, const jl::Value& b, const std::string& ctx) {
+  auto I = [&](const char* k, int v) { ok(v == b.at(k).i(), ctx + " status." + k + " " + std::to_string(v) + " != " + std::to_string(b.at(k).i())); };
+  auto D = [&](const char* k, double v) { ok(rel(v, b.at(k).n), ctx + " status." + k + " " + std::to_string(v) + " != " + std::to_string(b.at(k).n)); };
+  I("level", a.level); I("n", a.n); I("from", a.from); I("m", a.m); I("wait", a.wait); I("backoff", a.backoff); I("probe", a.probe);
+  I("probeWait", a.probeWait); I("tried", a.tried); I("kept", a.kept); I("reverted", a.reverted); I("refined", a.refined);
+  I("probes", a.probes); I("raised", a.raised); I("counted", a.counted); I("warm", a.warm); I("failedRun", a.failedRun);
+  D("F", a.F); D("T", a.T); D("mean", a.mean); D("base", a.base); D("trialMean", a.trialMean); D("checkMean", a.checkMean);
+  D("refineMean", a.refineMean); D("probeBase", a.probeBase); D("probeMean", a.probeMean);
+  ok(a.state == b.at("state").s, ctx + " status.state " + a.state + " != " + b.at("state").s);
+  ok(a.levels == ints(b.at("levels")), ctx + " status.levels");
+  ok(a.resting == b.at("resting").b, ctx + " status.resting");
+  ok(a.forgave == b.at("forgave").s, ctx + " status.forgave");
+}
+static void check_ladder_vectors(const jl::Value& V) {
+  const jl::Value& sessions = V.at("ladder");
+  ok(sessions.size() >= 30, "ladder vectors: many sessions");
+  size_t frames = 0, moves = 0;
+  for (const jl::Value& s : sessions.a) {
+    const std::string name = "ladder:" + s.at("name").s;
+    Ladder L(ints(s.at("levels")));
+    std::vector<std::array<int, 3>> ch;
+    for (const jl::Value& op : s.at("ops").a) {
+      const std::string& k = op.at("k").s;
+      if (k == "f") {
+        for (const jl::Value& r : op.at("rle").a)
+          for (int n = r.at(2).i(); n > 0; --n) {
+            const int was = L.level();
+            const bool moved = L.frame(r.at(0).n, r.at(1).i() != 0);
+            ++frames;
+            if (moved != (L.level() != was)) ok(false, name + ": frame() result disagrees with the level");
+            if (L.level() != was) { ch.push_back({L.status().counted, was, L.level()}); ++moves; }
+          }
+      } else if (k == "sync") {
+        ok(L.sync(key_of(op.at("key"))) == op.at("ret").b, name + ": sync() result");
+      } else if (k == "forgive") {
+        L.forgive(op.at("why").s.c_str());
+      } else if (k == "reset") {
+        L.reset();
+      } else {
+        ok(false, name + ": unknown op " + k);
+      }
+    }
+    const jl::Value& want = s.at("changes");
+    bool same = want.size() == ch.size();
+    for (size_t i = 0; same && i < ch.size(); ++i) same = want.at(i).at(0).i() == ch[i][0] && want.at(i).at(1).i() == ch[i][1] && want.at(i).at(2).i() == ch[i][2];
+    ok(same, name + ": level changes (" + std::to_string(ch.size()) + " vs " + std::to_string(want.size()) + ")");
+    check_status(L.status(), s.at("final"), name);
+  }
+  ok(frames > 100000 && moves > 50, "ladder vectors exercise many frames and level changes");
+}
+
+struct Call {
+  std::string kind, label;
+  uint32_t pal_fnv = 0, lut_fnv = 0, fb_fnv = 0, plane_fnv = 0;
+  bool has_plane = false;
+  double k1 = 0, k2 = 0;
+  int floor = 0;
+  DrawState st;
+};
+struct RecSink : Sink {
+  std::vector<Call> calls;
+  uint8_t pal[64] = {};
+  void set_palette(const uint8_t p[64]) override {
+    std::memcpy(pal, p, 64);
+    Call c; c.kind = "pal"; c.pal_fnv = fnv1a32(p, 64); calls.push_back(c);
+  }
+  void set_look(const PresetDef& P, int floor) override {
+    static uint8_t lut[kLutBytes];
+    build_lut(pal, P, floor, lut);
+    Call c; c.kind = "look"; c.label = P.label; c.k1 = P.k1; c.k2 = P.k2; c.floor = floor; c.lut_fnv = fnv1a32(lut, kLutBytes); calls.push_back(c);
+  }
+  void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) override {
+    Call c; c.kind = "draw"; c.st = st; c.fb_fnv = fnv1a32(fb, 160 * 144);
+    if (plane) { c.has_plane = true; c.plane_fnv = fnv1a32(plane, 160 * 144); }
+    if ((plane != nullptr) != st.plane) ok(false, "draw: plane pointer and DrawState.plane disagree");
+    calls.push_back(c);
+  }
+};
+static void check_calls(const std::vector<Call>& got, const jl::Value& want, const std::string& ctx) {
+  if (got.size() != want.size()) { ok(false, ctx + ": " + std::to_string(got.size()) + " pipe calls, want " + std::to_string(want.size())); return; }
+  for (size_t i = 0; i < got.size(); ++i) {
+    const Call& c = got[i];
+    const jl::Value& w = want.at(i);
+    const std::string cx = ctx + " call " + std::to_string(i) + " (" + w.at(0).s + ")";
+    if (c.kind != w.at(0).s) { ok(false, cx + ": kind " + c.kind); continue; }
+    if (c.kind == "pal") ok(c.pal_fnv == (uint32_t)w.at(1).n, cx + " palette fnv");
+    else if (c.kind == "look")
+      ok(c.label == w.at(1).s && rel(c.k1, w.at(2).n) && rel(c.k2, w.at(3).n) && c.floor == w.at(4).i() && c.lut_fnv == (uint32_t)w.at(5).n, cx + " look " + c.label);
+    else
+      ok(c.st.level == w.at(1).i() && (w.at(2).kind == jl::Value::Null ? !c.has_plane : (c.has_plane && c.plane_fnv == (uint32_t)w.at(2).n)) &&
+             c.st.s == w.at(3).i() && c.st.fx == w.at(4).b && c.st.glow == w.at(5).n && rel(c.st.gain, w.at(6).n) && c.fb_fnv == (uint32_t)w.at(7).n,
+         cx + " draw level " + std::to_string(c.st.level) + " gain " + std::to_string(c.st.gain) + " want " + std::to_string(w.at(6).n));
+  }
+}
+static std::vector<uint8_t> unhex(const std::string& h) {
+  std::vector<uint8_t> o;
+  for (size_t i = 0; i + 1 < h.size(); i += 2) o.push_back((uint8_t)std::strtol(h.substr(i, 2).c_str(), nullptr, 16));
+  return o;
+}
+static void check_screen_vectors(const jl::Value& V) {
+  std::map<std::string, std::vector<uint8_t>> bufs, pals;
+  for (const auto& b : V.at("buffers").o) {
+    std::vector<uint8_t>& o = bufs[b.first];
+    for (const jl::Value& r : b.second.a) o.insert(o.end(), (size_t)r.at(1).i(), (uint8_t)r.at(0).i());
+    ok(o.size() == 160 * 144, "buffer " + b.first + " is 160x144");
+  }
+  for (const auto& p : V.at("palettes").o) pals[p.first] = unhex(p.second.s);
+  const jl::Value& sessions = V.at("screen");
+  ok(sessions.size() >= 10, "screen vectors: sessions");
+  size_t presented = 0, refused = 0;
+  for (const jl::Value& s : sessions.a) {
+    const std::string name = "screen:" + s.at("name").s;
+    RecSink sink;
+    ScreenModel m(sink);
+    check_calls(sink.calls, s.at("init"), name + " init");
+    int opn = 0;
+    for (const jl::Value& op : s.at("ops").a) {
+      const std::string k = op.at("op").s, cx = name + " op " + std::to_string(opn++) + " " + k;
+      sink.calls.clear();
+      bool have_ret = false, ret = false;
+      if (k == "palette") m.set_palette(pals.at(op.at("pal").s).data());
+      else if (k == "screen") { int l = 99; if (!parse_look(op.at("name").s, l)) l = 99; m.set_screen(l); }
+      else if (k == "floor") m.set_floor(op.at("n").i());
+      else if (k == "calm") m.set_calm(op.at("on").b);
+      else if (k == "level") m.set_level(op.at("n").i());
+      else if (k == "invalidate") m.invalidate();
+      else if (k == "resize") m.resize(op.at("s").i(), op.at("w").n, op.at("h").n);
+      else if (k == "draw") {
+        const uint8_t* plane = op.at("plane").kind == jl::Value::Null ? nullptr : bufs.at(op.at("plane").s).data();
+        ret = m.draw(bufs.at(op.at("fb").s).data(), op.at("level").i(), plane);
+        have_ret = true;
+        (ret ? presented : refused)++;
+      } else if (k == "frame") m.frame(op.at("now").n, op.at("drew").b);
+      else if (k == "forgive") m.forgive(op.at("why").s.c_str());
+      else { ok(false, cx + ": unknown op"); continue; }
+      if (have_ret) ok(ret == op.at("ret").b, cx + ": draw() returned " + (ret ? "true" : "false"));
+      check_calls(sink.calls, op.at("calls"), cx);
+      const jl::Value& a = op.at("after");
+      ok(m.shown() == a.at(0).i() && rel(m.gain(), a.at(1).n) && m.ladder_level() == a.at(2).i() && (int)m.plane() == a.at(3).i() && std::string(look_name(m.look())) == a.at(4).s,
+         cx + ": getters shown " + std::to_string(m.shown()) + " gain " + std::to_string(m.gain()) + " ladder " + std::to_string(m.ladder_level()));
+    }
+    check_status(m.ladder_status(), s.at("final"), name + " final");
+  }
+  ok(presented > 500 && refused > 20, "screen vectors present and refuse draws (" + std::to_string(presented) + "/" + std::to_string(refused) + ")");
+}
+
+// Unit cases that need no recording: forgive / reset, stalls and NaN, the context restore, cpu_lut.
+struct NullSink : Sink {
+  int pal = 0, look = 0, draws = 0;
+  void set_palette(const uint8_t*) override { ++pal; }
+  void set_look(const PresetDef&, int) override { ++look; }
+  void draw(const DrawState&, const uint8_t*, const uint8_t*) override { ++draws; }
+};
+static void check_units() {
+  const LadderKey key{"soft", {0, 1, 2}, 3, 480, 432, 0};
+  // a slow window is offered whenever a trial could start and every trial fails (17.5 ms at every level): three failures rest it
+  auto offer = [](Ladder& L) { const LadderStatus t = L.status(); return t.state == "watch" && t.wait == 0 && t.level == 0 ? 25.0 : 17.5; };
+  Ladder L({0, 1, 2});
+  ok(L.sync(key) && !L.sync(key), "sync: the first call resets, an unchanged key does not");
+  for (int i = 0; i < 60000 && L.status().reverted < 3; ++i) L.frame(offer(L), true);
+  LadderStatus a = L.status();
+  ok(a.failedRun == 3 && a.resting && a.F > 0 && a.wait > 0 && a.tried == 3, "three failed trials rest the ladder");
+  L.forgive("cart");
+  LadderStatus b = L.status();
+  ok(b.failedRun == 0 && !b.resting && b.forgave == "cart" && b.F == a.F && b.wait == a.wait && b.backoff == a.backoff && b.level == a.level &&
+         b.state == a.state && b.tried == a.tried && b.reverted == a.reverted && b.counted == a.counted && b.n == a.n && b.warm == a.warm,
+     "forgive zeroes failedRun and nothing else");
+  Ladder L2;
+  L2.forgive("visible");
+  ok(L2.status().forgave == "visible" && L2.status().failedRun == 0, "forgive on a fresh ladder records the reason");
+  L2.forgive(nullptr);
+  ok(L2.status().forgave.empty(), "forgive(null) is an empty reason");
+  L.reset();
+  b = L.status();
+  ok(b.failedRun == 0 && b.F == 0 && b.wait == 0 && b.backoff == 600 && b.counted == 0 && b.warm == 60 && b.state == "watch" && b.level == 0 && b.forgave == "cart" &&
+         b.levels == std::vector<int>({0, 1, 2}),
+     "reset restarts everything but keeps the levels and the last forgive reason");
+  Ladder one({0});
+  ok(one.status().state == "off" && !one.frame(50, true) && one.status().counted == 1, "a one-level ladder is off but counts");
+  Ladder st({0, 1, 2});
+  const double nan = std::nan("");
+  ok(!st.frame(nan, true) && !st.frame(0, true) && !st.frame(-3, true) && !st.frame(251, true) && !st.frame(16.7, false) && st.status().counted == 0,
+     "zero, negative, NaN, over-STALL and unpresented intervals are not counted");
+  ok(!st.frame(250, true) && st.status().counted == 1, "an interval of exactly STALL_MS is counted");
+
+  // the model: a context restore resets the ladder and hands the sink the palette and look again
+  NullSink ns;
+  ScreenModel m(ns);
+  ok(ns.pal == 1 && ns.look == 1 && ns.draws == 0, "ScreenModel construction sets the palette and the look once");
+  ok(m.look() == kDefaultPreset && m.shown() == 100 && m.gain() == 1 && m.ladder_level() == 0, "ScreenModel starts at the default preset");
+  m.context_restored();
+  ok(ns.pal == 2 && ns.look == 2 && ns.draws == 0, "context_restored re-sends the palette and look");
+  m.set_screen(kLookOff);
+  m.set_screen(77);
+  ok(m.look() == kDefaultPreset, "set_screen(garbage) is the default preset");
+  m.set_screen(kLookOff);
+  ok(std::string(look_name(m.look())) == "off", "set_screen(off)");
+  {  // with the look off the LUT preset is the default one, the ladder has one level and frame() feeds nothing
+    for (int i = 0; i < 100; ++i) m.frame(40.0 * (i + 1), true);
+    ok(m.ladder_status().counted == 0 && m.ladder_status().levels == std::vector<int>({0}), "look off: levels [0], frame() does not feed the ladder");
+    static uint8_t fb[160 * 144];
+    ok(m.draw(fb, 100, nullptr) && !m.draw(fb, 100, nullptr), "redraw-on-change: the first draw presents, an identical one does not");
+    ok(m.draw(fb, 60, nullptr) && !m.draw(fb, 60, nullptr), "a backlight change presents");
+  }
+  // cpu_lut: gain 1 is the LUT row untouched; gain < 1 is floor(c * sqrt(gain) + 0.5) per channel, alpha 255
+  {
+    uint8_t pal[64];
+    for (int i = 0; i < 64; ++i) pal[i] = (uint8_t)((i * 37 + 11) & 255);
+    for (int i = 0; i < 16; ++i) pal[i * 4 + 3] = 255;
+    NullSink ns2;
+    ScreenModel m2(ns2);
+    m2.set_palette(pal);
+    uint8_t row[64], g[64];
+    m2.cpu_lut(100, 1.0, row);
+    bool same = true;
+    for (int i = 0; i < 16; ++i) for (int c = 0; c < 3; ++c) same = same && row[i * 4 + c] == pal[i * 4 + c];
+    ok(same, "cpu_lut at gain 1 is the palette at level 100 (floor 0)");
+    m2.cpu_lut(100, 0.25, g);
+    bool half = true;
+    for (int i = 0; i < 16; ++i) { for (int c = 0; c < 3; ++c) half = half && g[i * 4 + c] == (uint8_t)std::floor(pal[i * 4 + c] * 0.5 + 0.5); half = half && g[i * 4 + 3] == 255; }
+    ok(half, "cpu_lut at gain 0.25 scales every channel by sqrt(gain), rounded");
+    m2.cpu_lut(40, 1.0, row);
+    ok(row[0] == m2.lut()[40 * 64], "cpu_lut reads the LUT row of the level");
+  }
 }
 
 int main(int argc, char** argv) {
@@ -181,6 +421,17 @@ int main(int argc, char** argv) {
     c.level = -4;
     ok(plan_passes(c, soft, 0, true).u_level == 0, "level clamps below");
     for (int s = 1; s <= 8; ++s) { DrawState d = st; d.s = s; ok(plan_passes(d, soft, 0, true).u_h == 144.0 * s, "u_h = 144s"); }
+  }
+
+  {
+    std::ifstream nin(repo + "/console/tests/display_native_vectors.json", std::ios::binary);
+    std::stringstream ns;
+    ns << nin.rdbuf();
+    jl::Value N;
+    if (!nin || !jl::parse(ns.str(), N)) { std::fprintf(stderr, "cannot read display_native_vectors.json under %s\n", repo.c_str()); return 2; }
+    check_ladder_vectors(N);
+    check_screen_vectors(N);
+    check_units();
   }
 
   if (g_fails) { std::fprintf(stderr, "pocket_display_test: %d of %d checks FAILED\n", g_fails, g_checks); return 1; }

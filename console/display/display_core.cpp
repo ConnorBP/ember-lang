@@ -131,4 +131,279 @@ PassPlan plan_passes(const DrawState& st, const PresetDef& eff, int /*floor*/, b
   return p;
 }
 
+// ---- the quality ladder: render.js createLadder, statement for statement --------------------------------------------------
+double Ladder::threshold() const { return std::max(ladder::MIN_MS, ladder::FLOOR_X * F_); }
+void Ladder::go(int level, St state) {
+  level_ = level; state_ = state; n_ = 0; at_ = 0; m_ = 0; bn_ = 0; hist_.clear();
+}
+// a window's statistic: the mean of its N intervals without up to TRIM hitches (the largest, each over HITCH_X x the median)
+double Ladder::trimmed(const double* a) {
+  const int N = ladder::WINDOW;
+  for (int i = 0; i < N; ++i) tmp_[i] = a[i];
+  std::sort(tmp_, tmp_ + N);
+  const double med = (tmp_[(N - 1) >> 1] + tmp_[N >> 1]) / 2;
+  int k = N;
+  while (k > N - ladder::TRIM && tmp_[k - 1] > ladder::HITCH_X * med) k--;
+  double sum = 0;
+  for (int i = 0; i < k; ++i) sum += tmp_[i];
+  return sum / k;
+}
+void Ladder::reset() { reset(levels_); }
+void Ladder::reset(const std::vector<int>& lv) {
+  levels_ = lv.empty() ? std::vector<int>{0} : lv;
+  level_ = levels_[0];
+  state_ = levels_.size() > 1 ? St::Watch : St::Off;
+  F_ = 0; n_ = 0; at_ = 0; mean_ = 0; m_ = 0; warm_ = ladder::WARMUP;
+  base_ = 0; from_ = level_; trialMean_ = 0; checkMean_ = 0; bn_ = 0; hist_.clear(); refineMean_ = 0; probeBase_ = 0; probeMean_ = 0;
+  wait_ = 0; backoff_ = ladder::WAIT; probe_ = 0; probeWait_ = ladder::PROBE;
+  failedRun_ = 0; tried_ = 0; kept_ = 0; reverted_ = 0; refined_ = 0; probes_ = 0; raised_ = 0; counted_ = 0;
+}
+bool Ladder::frame(double d, bool drew) {
+  using namespace ladder;
+  const int N = WINDOW;
+  if (!drew || !(d > 0) || d > STALL_MS) return false;
+  counted_++;
+  if (state_ == St::Off) return false;
+  if (warm_ > 0) { warm_--; return false; }
+  const int was = level_, top = levels_[0], low = levels_.back();
+  if (wait_ > 0) wait_--;
+  if (level_ != top && probe_ > 0) probe_--;
+  if (state_ == St::Watch) {
+    bw_[bn_++] = d;
+    if (bn_ == N) {                                                   // a watch block: F decays when the last DECAY_N all sit below it
+      bn_ = 0;
+      hist_.push_back(trimmed(bw_));
+      if ((int)hist_.size() > DECAY_N) hist_.erase(hist_.begin());
+      if (F_ > 0 && (int)hist_.size() == DECAY_N) {
+        std::vector<double> h = hist_;
+        std::sort(h.begin(), h.end());
+        const int D = (int)h.size();
+        if (h[D - 1] < F_ / FLOOR_X) F_ = (h[(D - 1) >> 1] + h[D >> 1]) / 2;
+      }
+    }
+    win_[at_] = d;
+    at_ = (at_ + 1) % N;
+    if (n_ < N) n_++;
+    if (n_ < N) return false;
+    mean_ = trimmed(win_);
+    if (mean_ > threshold() && wait_ == 0 && level_ != low && failedRun_ < GIVEUP) {
+      base_ = mean_; from_ = level_; tried_++;
+      go(low, St::Trial);
+    } else if (level_ != top && probe_ == 0) {
+      probeBase_ = mean_; from_ = level_; probes_++;
+      int idx = 0;
+      for (size_t i = 0; i < levels_.size(); ++i) if (levels_[i] == level_) { idx = (int)i; break; }
+      go(levels_[idx - 1], St::Probe);
+    }
+    return level_ != was;
+  }
+  tw_[m_] = d;
+  if (++m_ < N) return false;
+  const double m = trimmed(tw_);
+  if (state_ == St::Trial) {
+    trialMean_ = m;                                                   // b: the cheapest level's window; now the fresh check
+    go(from_, St::Check);
+  } else if (state_ == St::Check) {
+    checkMean_ = m;
+    if (trialMean_ <= m - std::max(MARGIN_MS, MARGIN_X * m)) {        // the GPU was the limit
+      kept_++; failedRun_ = 0; probe_ = probeWait_;
+      int mid = -1;
+      for (int l : levels_) if (l > from_ && l < low) { mid = l; break; }
+      if (mid >= 0) go(mid, St::Refine); else go(low, St::Watch);
+    } else {                                                          // the display or the page was
+      reverted_++; failedRun_++; F_ = std::max(F_, m);
+      wait_ = backoff_; backoff_ = std::min(WAIT_MAX, backoff_ * 2);
+      go(from_, St::Watch);
+    }
+  } else if (state_ == St::Refine) {
+    refineMean_ = m;
+    if (m <= REFINE_X * trialMean_ || m < FAST_MS) { refined_++; go(level_, St::Watch); }
+    else go(low, St::Watch);
+  } else {                                                            // probe
+    probeMean_ = m;
+    if (m <= std::max(FAST_MS, PROBE_X * probeBase_)) {
+      raised_++;
+      if (level_ == top) { probe_ = 0; wait_ = backoff_; } else probe_ = probeWait_;   // back at the top: no trial at once
+      go(level_, St::Watch);
+    } else {
+      probeWait_ = std::min(PROBE_MAX, probeWait_ * 2); probe_ = probeWait_;
+      go(from_, St::Watch);
+    }
+  }
+  return level_ != was;
+}
+bool Ladder::sync(const LadderKey& key) {
+  if (has_key_ && key == key_) return false;
+  has_key_ = true;
+  key_ = key;
+  reset(key.levels);
+  return true;
+}
+void Ladder::forgive(const char* reason) { failedRun_ = 0; forgave_ = reason ? reason : ""; }
+LadderStatus Ladder::status() const {
+  static const char* const names[] = {"off", "watch", "trial", "check", "refine", "probe"};
+  LadderStatus t;
+  t.level = level_; t.state = names[(int)state_]; t.levels = levels_; t.F = F_; t.T = threshold(); t.mean = mean_; t.n = n_;
+  t.base = base_; t.from = from_; t.trialMean = trialMean_; t.checkMean = checkMean_; t.refineMean = refineMean_; t.probeBase = probeBase_;
+  t.probeMean = probeMean_; t.m = m_; t.wait = wait_; t.backoff = backoff_; t.probe = probe_; t.probeWait = probeWait_;
+  t.tried = tried_; t.kept = kept_; t.reverted = reverted_; t.refined = refined_; t.probes = probes_; t.raised = raised_;
+  t.counted = counted_; t.warm = warm_; t.failedRun = failedRun_; t.resting = failedRun_ >= ladder::GIVEUP; t.forgave = forgave_;
+  return t;
+}
+
+// ---- the screen model: render.js create() in GL mode ----------------------------------------------------------------------
+ScreenModel::ScreenModel(Sink& sink) : sink_(sink), lad_({0}) {
+  std::memset(pal_, 0, sizeof pal_);
+  for (int i = 0; i < 16; ++i) pal_[i * 4 + 3] = 255;
+  std::memset(lastFb_, 0, sizeof lastFb_);
+  std::memset(lastPlane_, 0, sizeof lastPlane_);
+  sync_ladder();
+  build_lut(pal_, preset_for_look(look_), floor_, lut_);        // render.js: rebuildLut() with no pipe yet, then tryGL():
+  sink_.set_palette(pal_);
+  sink_.set_look(effective_look(), floor_);
+}
+PresetDef ScreenModel::effective_look() const { return effective_preset(preset_for_look(look_), lad_.level()); }
+void ScreenModel::rebuild_lut() {
+  build_lut(pal_, preset_for_look(look_), floor_, lut_);
+  sink_.set_look(effective_look(), floor_);
+}
+// The ladder starts over when the look, the scale, the canvas size or the GL context changes; true when that moved the level.
+bool ScreenModel::sync_ladder() {
+  const int was = lad_.level();
+  LadderKey k;
+  k.look = look_name(look_);
+  k.levels = fx_on() ? ladder_levels(preset_for_look(look_)) : std::vector<int>{0};
+  k.s = s_; k.w = cssW_; k.h = cssH_; k.gen = ctxGen_;
+  lad_.sync(k);
+  return lad_.level() != was;
+}
+void ScreenModel::resize(int s, double w, double h) {
+  s_ = s < 1 ? 1 : s; cssW_ = w; cssH_ = h;
+  if (sync_ladder()) rebuild_lut();                     // a new scale or size starts the ladder over
+  invalidate();
+}
+void ScreenModel::invalidate() {
+  dirty_ = true;
+  if (haveFb_) present(false);
+}
+void ScreenModel::set_palette(const uint8_t pal64[64]) {
+  std::memcpy(pal_, pal64, 64);
+  sink_.set_palette(pal_);
+  rebuild_lut();
+  invalidate();
+}
+void ScreenModel::set_screen(int look) {
+  look_ = (look == kLookOff || (look >= 0 && look < kPresetCount)) ? look : kDefaultPreset;
+  sync_ladder();                                        // a preset change starts the ladder over
+  rebuild_lut();
+  invalidate();
+}
+void ScreenModel::set_floor(int n) {
+  floor_ = std::max(0, std::min(100, n));
+  rebuild_lut();
+  invalidate();
+}
+void ScreenModel::set_level(int n) {
+  n = std::max(0, std::min(100, n));
+  if (n == target_) return;
+  target_ = n;
+  if (!calm_) shown_ = n;                               // Calm slews; otherwise hard cuts stay hard
+  dirty_ = true;                                        // the next draw() presents (and takes one slew step)
+}
+void ScreenModel::set_calm(bool on) {
+  calm_ = on;
+  if (!calm_) { shown_ = target_; gain_ = 1; }
+  prevY_ = 0; primed_ = false;
+  invalidate();
+}
+void ScreenModel::context_restored() {
+  ctxGen_++;
+  sync_ladder();
+  sink_.set_palette(pal_);
+  sink_.set_look(effective_look(), floor_);
+  invalidate();
+}
+
+// Calm: the mean light Y of the frame (16-bin histogram x the shown colours, or each pixel at its own plane level; gamma-2
+// light); the gain keeps the shown Y from rising more than kRise per presented frame and recovers at the same rate.
+void ScreenModel::limiter() {
+  double y = 0;
+  const uint8_t* lb = lut_;
+  auto lum_at = [lb](int level, int i) {
+    const int o = (level * 16 + i) * 4;
+    const double r = lb[o] / 255.0, g = lb[o + 1] / 255.0, b = lb[o + 2] / 255.0;
+    return 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
+  };
+  if (planeOn_) {                                       // each pixel at its own level
+    for (int i = 0; i < W * H; ++i) { const int l = lastPlane_[i]; y += lum_at(l > 100 ? shown_ : l, lastFb_[i] & 15); }
+  } else {
+    int hist[16] = {};
+    double lum[16];
+    for (int i = 0; i < W * H; ++i) hist[lastFb_[i] & 15]++;
+    for (int i = 0; i < 16; ++i) { lum[i] = lum_at(shown_, i); y += hist[i] * lum[i]; }
+  }
+  y /= W * H;
+  const double cap = prevY_ + kRise;
+  gain_ = primed_ && y > cap && y > 0 ? cap / y : 1;    // the first frame after Calm turns on is not a rise
+  prevY_ = y * gain_;
+  primed_ = true;
+}
+
+void ScreenModel::present(bool advance) {               // advance: a draw() frame, the only one that takes a slew step or moves the gain
+  dirty_ = false;
+  if (calm_ && advance) {
+    if (shown_ != target_) shown_ = shown_ < target_ ? std::min(target_, shown_ + kSlew) : std::max(target_, shown_ - kSlew);
+    limiter();
+  }
+  DrawState st;
+  st.level = shown_; st.plane = planeOn_; st.s = s_; st.fx = fx_on(); st.glow = calm_ ? 0.5 : 1; st.gain = gain_;
+  sink_.draw(st, lastFb_, planeOn_ ? lastPlane_ : nullptr);
+}
+
+// Draws only when something changed (spec 7.4): the framebuffer bytes, the level, the prefs or the size; Calm keeps drawing
+// while its slew or gain is moving. Returns true when a frame was presented.
+bool ScreenModel::draw(const uint8_t* fb, int level, const uint8_t* plane) {
+  set_level(level);
+  bool changed = false;
+  if ((plane != nullptr) != planeOn_) {
+    planeOn_ = plane != nullptr;
+    changed = true;
+    if (!plane) std::memset(lastPlane_, 255, sizeof lastPlane_);
+  }
+  if (plane && plane != lastPlane_) {
+    for (int i = 0; i < W * H; ++i) if (lastPlane_[i] != plane[i]) { lastPlane_[i] = plane[i]; changed = true; }
+  }
+  if (fb != lastFb_) {
+    for (int i = 0; i < W * H; ++i) if (lastFb_[i] != fb[i]) { lastFb_[i] = fb[i]; changed = true; }
+  }
+  const bool first = !haveFb_;
+  haveFb_ = true;
+  if (!(changed || first || dirty_ || (calm_ && (shown_ != target_ || gain_ < 1)))) return false;
+  present(true);
+  return true;
+}
+
+// A presented frame's interval is the one that follows it (until this call): the interval after a skipped frame says
+// nothing about the GPU, so it is charged to the previous call's `drew` and fed only while a look is on.
+void ScreenModel::frame(double now, bool drew) {
+  const double d = now - lastRaf_;
+  const bool prev = lastDrew_;
+  lastRaf_ = now; lastDrew_ = drew;
+  if (!fx_on()) return;
+  if (lad_.frame(d, prev)) { rebuild_lut(); invalidate(); }
+}
+
+void ScreenModel::cpu_lut(int level, double gain, uint8_t out[64]) const {
+  level = std::max(0, std::min(100, level));
+  const double sg = gain < 1 ? std::sqrt(gain) : 1;     // gain 1: the LUT bytes untouched
+  const uint8_t* row = lut_ + level * 16 * 4;
+  for (int i = 0; i < 16; ++i) {
+    for (int c = 0; c < 3; ++c) {
+      const int v = row[i * 4 + c];
+      out[i * 4 + c] = sg < 1 ? (uint8_t)std::floor(v * sg + 0.5) : (uint8_t)v;
+    }
+    out[i * 4 + 3] = 255;
+  }
+}
+
 }  // namespace ember::display
