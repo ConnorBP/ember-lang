@@ -1,0 +1,113 @@
+// expect-trap: division overflow
+// matrix-case: div_i8 => trap division overflow
+// matrix-case: div_i8_d => trap division overflow
+// matrix-case: div_i16 => trap division overflow
+// matrix-case: div_i16_d => trap division overflow
+// matrix-case: div_i32 => trap division overflow
+// matrix-case: div_i32_d => trap division overflow
+// matrix-case: div_i64 => trap division overflow
+// matrix-case: div_i64_d => trap division overflow
+// matrix-case: div_i64_ll0 => trap division overflow
+// matrix-case: div_i64_ll0_d => trap division overflow
+// matrix-case: div_i64_ll1 => trap division overflow
+// matrix-case: div_i64_ll1_d => trap division overflow
+fn nop() {}
+
+fn div_i8() -> i64 {
+  let x1: i8 = 127;
+  let x2: i8 = 0 - x1 - 1;
+  let x3: i8 = 1;
+  let x4: i8 = 0 - x3;
+  let r: i8 = x2 / x4;
+  return r as i64;
+}
+
+fn div_i8_d() -> i64 {
+  defer nop();
+  let x5: i8 = 127;
+  let x6: i8 = 0 - x5 - 1;
+  let x7: i8 = 1;
+  let x8: i8 = 0 - x7;
+  let r: i8 = x6 / x8;
+  return r as i64;
+}
+
+fn div_i16() -> i64 {
+  let x9: i16 = 32767;
+  let x10: i16 = 0 - x9 - 1;
+  let x11: i16 = 1;
+  let x12: i16 = 0 - x11;
+  let r: i16 = x10 / x12;
+  return r as i64;
+}
+
+fn div_i16_d() -> i64 {
+  defer nop();
+  let x13: i16 = 32767;
+  let x14: i16 = 0 - x13 - 1;
+  let x15: i16 = 1;
+  let x16: i16 = 0 - x15;
+  let r: i16 = x14 / x16;
+  return r as i64;
+}
+
+fn div_i32() -> i64 {
+  let x17: i32 = 2147483647;
+  let x18: i32 = 0 - x17 - 1;
+  let x19: i32 = 1;
+  let x20: i32 = 0 - x19;
+  let r: i32 = x18 / x20;
+  return r as i64;
+}
+
+fn div_i32_d() -> i64 {
+  defer nop();
+  let x21: i32 = 2147483647;
+  let x22: i32 = 0 - x21 - 1;
+  let x23: i32 = 1;
+  let x24: i32 = 0 - x23;
+  let r: i32 = x22 / x24;
+  return r as i64;
+}
+
+fn div_i64() -> i64 {
+  let x25: i64 = 9223372036854775807;
+  let x26: i64 = 0 - x25 - 1;
+  let x27: i64 = 1;
+  let x28: i64 = 0 - x27;
+  let r: i64 = x26 / x28;
+  return r;
+}
+
+fn div_i64_d() -> i64 {
+  defer nop();
+  let x29: i64 = 9223372036854775807;
+  let x30: i64 = 0 - x29 - 1;
+  let x31: i64 = 1;
+  let x32: i64 = 0 - x31;
+  let r: i64 = x30 / x32;
+  return r;
+}
+
+fn div_i64_ll0() -> i64 {
+  let r: i64 = (0 - 9223372036854775807 - 1) / (0 - 1);
+  return r;
+}
+
+fn div_i64_ll0_d() -> i64 {
+  defer nop();
+  let r: i64 = (0 - 9223372036854775807 - 1) / (0 - 1);
+  return r;
+}
+
+fn div_i64_ll1() -> i64 {
+  let r: i64 = -9223372036854775808 / -1;
+  return r;
+}
+
+fn div_i64_ll1_d() -> i64 {
+  defer nop();
+  let r: i64 = -9223372036854775808 / -1;
+  return r;
+}
+fn main() -> i64 { return div_i32(); }

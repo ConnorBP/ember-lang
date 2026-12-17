@@ -583,13 +583,18 @@ jmp  .after
   `je` per division. Divisor-is-constant-nonzero at compile time
   (literal divisor) skips the check entirely (same "cheapest check is
   compile-time" principle as bounds).
-- `INT64_MIN / -1` (the one case that overflows a *signed* division
-  and also raises `#DE` on real hardware, distinct from div-by-zero):
-  checked explicitly when the divisor is a runtime value and could be
-  -1 (i.e. always, unless divisor is a non-(-1) compile-time constant):
-  `cmp divisor, -1; jne .safe; cmp dividend, INT64_MIN; jne .safe; jmp
-  .overflow_trap; .safe: <idiv>`. Same shared-trap-stub pattern as
-  bounds checks.
+- Signed `MIN / -1` and `MIN % -1` (the one case that overflows a *signed*
+  division and also raises `#DE` on real hardware, distinct from
+  div-by-zero) at the operand's declared width (i8, i16, i32 and i64 alike):
+  trap `TrapReason::DivOverflow` ("signed division overflow") in debug and
+  release, on every backend. Both operands are sign-extended from the
+  declared width first, then (divisor is a runtime value, or the literal
+  -1): `cmp divisor, -1; jne .safe; cmp dividend, MIN_w; jne .safe; jmp
+  .overflow_trap; .safe: <idiv>`. Same shared-trap-stub pattern as bounds
+  checks. A constant `MIN_w / -1` is a compile error ("divides MIN by -1
+  (division overflow)"). Truncation toward zero and the sign of the
+  remainder (that of the dividend) are C99's; unsigned division only traps
+  on a zero divisor.
 - Signed integer add/sub/mul overflow: **checked only in debug builds**
   (compile flag, per ../planning/DESIGN.md Section 5) via `jo`/`jc` immediately after the
   arithmetic op (x86 sets OF on signed overflow for

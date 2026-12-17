@@ -782,16 +782,39 @@ struct EmitCtx {
         emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
         e.bind(ok);
     }
-    void emit_integer_divmod(bool want_mod, bool is_unsigned) {
+    // Sign-extend the low `bits` of rcx in place (the divisor twin of normalize_rax).
+    void sext_rcx(int bits) {
+        if (bits >= 64) return;
+        if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(0xC9); return; }  // movsxd rcx,ecx
+        e.byte(0x48); e.byte(0xC1); e.byte(0xE1); e.byte(uint8_t(64 - bits));  // shl rcx, 64-bits
+        e.byte(0x48); e.byte(0xC1); e.byte(0xF9); e.byte(uint8_t(64 - bits));  // sar rcx, 64-bits
+    }
+    // Sign-extend the low `bits` of rax in place.
+    void sext_rax(int bits) {
+        if (bits >= 64) return;
+        if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(0xC0); return; }  // movsxd rax,eax
+        e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(64 - bits));  // shl rax, 64-bits
+        e.byte(0x48); e.byte(0xC1); e.byte(0xF8); e.byte(uint8_t(64 - bits));  // sar rax, 64-bits
+    }
+    // D3: signed MIN_w / -1 (and MIN_w % -1) traps DivOverflow at the operand
+    // width. Preconditions: rax = dividend, rcx = divisor, both already
+    // sign-extended from `bits` (so a 64-bit compare against the sign-extended
+    // MIN_w is exact even when the IR carried a non-canonical narrow value).
+    void emit_min_over_neg1_trap(int bits) {
+        Label safe = e.alloc_label(), overflow = e.alloc_label();
+        e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
+        mov_imm64(Reg::r10, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+        e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+        e.jmp(safe); e.bind(overflow);
+        emit_trap(int(TrapReason::DivOverflow), "signed division overflow"); e.bind(safe);
+    }
+    void emit_integer_divmod(bool want_mod, bool is_unsigned, int bits = 64) {
+        if (!is_unsigned) { sext_rax(bits); sext_rcx(bits); }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
         emit_trap(int(TrapReason::DivByZero), "integer division by zero"); e.bind(nonzero);
         if (!is_unsigned) {
-            Label safe = e.alloc_label(), overflow = e.alloc_label();
-            e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-            mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
-            e.jmp(safe); e.bind(overflow);
-            emit_trap(int(TrapReason::DivByZero), "signed division overflow"); e.bind(safe);
+            emit_min_over_neg1_trap(bits);
             e.byte(0x48); e.byte(0x99);              // cqo
             e.byte(0x48); e.byte(0xF7); e.byte(0xF9); // idiv rcx
         } else {
@@ -3579,24 +3602,34 @@ struct EmitCtx {
             break;
         }
         case ThinOp::DivOverflowCheck: {
-            // the overflow check portion of emit_integer_divmod (standalone).
-            // rax = dividend (src1), rcx = divisor (src2). Checks signed overflow
-            // (rax == INT64_MIN && rcx == -1).
-            int reason = in.meta.trap_reason ? int(in.meta.trap_reason) : int(TrapReason::DivByZero);
-            if (in.src1 != 0) load_int_vreg(in.src1);
-            if (in.src2 != 0) {
+            // The early signed-overflow check ahead of a signed Div/Mod (D3): the
+            // dividend is MIN_w and the divisor is -1 at the operand width
+            // (meta.width; 0 = an old IR blob that predates the width, 8). The
+            // Div/Mod instruction itself is the authoritative trap; this is an
+            // early duplicate that always reports DivOverflow (a stored
+            // DivByZero reason from an old blob is ignored). src2 == 0 means
+            // the divisor is the literal imm.i.
+            int bits = in.meta.width ? in.meta.width * 8 : 64;
+            if (bits > 64) bits = 64;
+            if (in.meta.is_unsigned) break;
+            if (in.src2 == 0) {
+                int64_t d = in.imm.i;
+                if (bits < 64) { int64_t m = (int64_t(1) << bits) - 1; d &= m;
+                                 if (d >> (bits - 1)) d -= (int64_t(1) << bits); }
+                if (d != -1) break;                      // cannot overflow: no code
+                if (in.src1 != 0) load_int_vreg(in.src1);
+                sext_rax(bits);
+                mov_imm64(Reg::rcx, -1);
+            } else {
+                if (in.src1 != 0) load_int_vreg(in.src1);
                 e.push(Reg::rax);
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::rcx, Reg::rax);
                 e.pop(Reg::rax);
+                sext_rax(bits); sext_rcx(bits);
             }
-            if (!in.meta.is_unsigned) {
-                Label safe = e.alloc_label(), overflow = e.alloc_label();
-                e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-                mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
-                e.jmp(safe); e.bind(overflow);
-                emit_trap(reason, "signed division overflow"); e.bind(safe);
-            }
+            emit_min_over_neg1_trap(bits);
+            rax_vreg = 0;
             break;
         }
         case ThinOp::MakeSlice: {
@@ -3803,7 +3836,8 @@ struct EmitCtx {
             e.mov_reg_reg(Reg::rcx, Reg::rax);
             e.pop(Reg::rax);
         }
-        emit_integer_divmod(want_mod, is_unsigned);
+        emit_integer_divmod(want_mod, is_unsigned,
+                            in.meta.type && in.meta.type->is_int() ? int_bits(in.meta.type) : 64);
         normalize_rax(in.meta.type);
         record_dst_rax(in.dst, in.meta.type);
         pin_int_dst(in.dst, in.meta, in.meta.type);

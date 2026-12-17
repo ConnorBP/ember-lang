@@ -33,6 +33,8 @@ fn average(a: f64, b: f64) -> f64 {
 
 `%` is integer remainder; it requires integer operands of the same type, same as the other arithmetic operators.
 
+Integer division truncates toward zero and the remainder takes the sign of the dividend (as in C99): `-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`. A zero divisor traps (`divide by zero`). A signed `MIN / -1` or `MIN % -1` at the operand's own width (`i8`, `i16`, `i32` or `i64`) traps `division overflow` in every build, and a constant one is a compile error. Unsigned division only traps on a zero divisor.
+
 ## Comparison Operators
 
 `==`, `!=`, `<`, `<=`, `>`, `>=`

@@ -1408,15 +1408,24 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 bool is_unsigned = in.meta.is_unsigned != 0;
                 int64_t a = ic.read_int_vreg(in.src1);
                 int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
+                // D3: signed division works at the operand width. Normalize both
+                // operands to the type (a literal divisor / an IR constant can be
+                // non-canonical), then MIN_w / -1 is the overflow case.
+                const Type* dty = in.meta.type;
+                if (!is_unsigned) { a = normalize_int(a, dty); b = normalize_int(b, dty); }
                 // div-by-zero guard (mirrors emit_arm64's emit_int_divmod_instr)
                 if (b == 0) {
                     EMBER_INTERP_TRAP_THROW(TrapReason::DivByZero,
                         "integer division by zero");
                 }
-                // signed overflow guard: INT64_MIN / -1
-                if (!is_unsigned && b == -1 && a == INT64_MIN) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::DivByZero,
-                        "signed division overflow");
+                // signed overflow guard: MIN_w / -1 and MIN_w % -1 (every width)
+                if (!is_unsigned && b == -1) {
+                    const int dbits = (dty && dty->is_int()) ? int_bits(dty) : 64;
+                    const int64_t minw = dbits >= 64 ? INT64_MIN : -(int64_t(1) << (dbits - 1));
+                    if (a == minw) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::DivOverflow,
+                            "signed division overflow");
+                    }
                 }
                 int64_t r;
                 if (in.op == ThinOp::Div) {

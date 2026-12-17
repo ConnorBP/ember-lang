@@ -471,7 +471,7 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   width. The folder covers `+ - * / %`, bit ops, shifts, comparisons,
   `&&`/`||`, casts, a constant ternary, `sizeof`/`offsetof` and `constexpr`
   calls with constant arguments. A cycle, a mutable global, a call that is
-  not constexpr, a division by zero or `INT64_MIN / -1`, a float-to-integer
+  not constexpr, a division by zero or a signed `MIN / -1` at the const's width, a float-to-integer
   cast that does not fit, a non-constant ternary condition, an aggregate or
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a

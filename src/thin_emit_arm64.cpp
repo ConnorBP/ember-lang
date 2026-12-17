@@ -3431,6 +3431,15 @@ struct EmitCtx {
             e.mov_reg(XReg::x10, XReg::x9);       // x10 = divisor
             e.mov_reg(XReg::x9, XReg::x11);       // x9 = dividend
         }
+        // D3: signed division is checked at the operand width. Sign-extend both
+        // operands from `dbits` first (the IR may carry a non-canonical narrow
+        // value), so the 64-bit sdiv and the MIN_w compare below are exact.
+        const int dbits = (in.meta.type && in.meta.type->is_int()) ? int_bits(in.meta.type) : 64;
+        if (!is_unsigned && dbits < 64) {
+            const uint8_t sh = uint8_t(64 - dbits);
+            e.lsl_imm(XReg::x9, XReg::x9, sh);  e.asr_imm(XReg::x9, XReg::x9, sh);
+            e.lsl_imm(XReg::x10, XReg::x10, sh); e.asr_imm(XReg::x10, XReg::x10, sh);
+        }
         // For Mod, we need the dividend AFTER the divide; save it in x11.
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
@@ -3440,19 +3449,20 @@ struct EmitCtx {
         emit_trap(int(TrapReason::DivByZero), "integer division by zero");
         e.bind(nonzero);
         if (!is_unsigned) {
-            // signed overflow: dividend == INT64_MIN && divisor == -1
+            // signed overflow: dividend == MIN_w && divisor == -1 (D3: DivOverflow)
             e.mov_reg_imm64(XReg::x12, -1);
             Label not_minus1 = e.alloc_label(), safe = e.alloc_label();
             e.cmp_reg(XReg::x10, XReg::x12);
             e.b_cond(ArmCond::ne, not_minus1);
-            // divisor == -1: check dividend == INT64_MIN
-            e.mov_reg_imm64(XReg::x12, int64_t(INT64_MIN));
+            // divisor == -1: check dividend == MIN_w
+            e.mov_reg_imm64(XReg::x12, dbits >= 64 ? int64_t(INT64_MIN)
+                                                   : -(int64_t(1) << (dbits - 1)));
             Label overflow = e.alloc_label();
             e.cmp_reg(XReg::x9, XReg::x12);
             e.b_cond(ArmCond::eq, overflow);
             e.b(safe);
             e.bind(overflow);
-            emit_trap(int(TrapReason::DivByZero), "signed division overflow");
+            emit_trap(int(TrapReason::DivOverflow), "signed division overflow");
             e.bind(not_minus1);
             e.bind(safe);
             // quotient = sdiv x12, x9, x10

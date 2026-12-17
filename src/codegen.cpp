@@ -1708,16 +1708,34 @@ struct CG {
         e.byte(0x48); e.byte(0xC1); e.byte(t->is_uint() ? 0xE0 : 0xE0); e.byte(uint8_t(64-bits));
         e.byte(0x48); e.byte(0xC1); e.byte(t->is_uint() ? 0xE8 : 0xF8); e.byte(uint8_t(64-bits));
     }
-    void emit_integer_divmod(bool want_mod, bool is_unsigned) {
+    // D3: signed division is checked at the operand width `bits`: sign-extend both
+    // operands first (rax = dividend, rcx = divisor), then MIN_w / -1 and
+    // MIN_w % -1 trap DivOverflow. Mirrors thin_emit.cpp emit_integer_divmod.
+    static int div_bits(const Type* t) {
+        return (t && t->is_int() && !t->is_fn_handle && t->struct_name.empty()) ? int_bits(t) : 64;
+    }
+    void emit_integer_divmod(bool want_mod, bool is_unsigned, int bits = 64) {
+        if (!is_unsigned && bits < 64) {
+            if (bits == 32) {
+                e.byte(0x48); e.byte(0x63); e.byte(0xC0);    // movsxd rax,eax
+                e.byte(0x48); e.byte(0x63); e.byte(0xC9);    // movsxd rcx,ecx
+            } else {
+                e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(64 - bits));  // shl rax
+                e.byte(0x48); e.byte(0xC1); e.byte(0xF8); e.byte(uint8_t(64 - bits));  // sar rax
+                e.byte(0x48); e.byte(0xC1); e.byte(0xE1); e.byte(uint8_t(64 - bits));  // shl rcx
+                e.byte(0x48); e.byte(0xC1); e.byte(0xF9); e.byte(uint8_t(64 - bits));  // sar rcx
+            }
+        }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
         emit_trap(int(TrapReason::DivByZero), "integer division by zero"); e.bind(nonzero);
         if (!is_unsigned) {
             Label safe = e.alloc_label(), overflow = e.alloc_label();
             e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-            mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+            mov_imm64(Reg::r10, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+            e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
             e.jmp(safe); e.bind(overflow);
-            emit_trap(int(TrapReason::DivByZero), "signed division overflow"); e.bind(safe);
+            emit_trap(int(TrapReason::DivOverflow), "signed division overflow"); e.bind(safe);
             e.byte(0x48); e.byte(0x99);              // cqo
             e.byte(0x48); e.byte(0xF7); e.byte(0xF9); // idiv rcx
         } else {
@@ -4115,8 +4133,8 @@ void CG::eval(const Expr& ex) {
                 }
                 break;
             case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
-            case BinExpr::Op::Div: emit_integer_divmod(false, lt && lt->is_uint()); break;
-            case BinExpr::Op::Mod: emit_integer_divmod(true, lt && lt->is_uint()); break;
+            case BinExpr::Op::Div: emit_integer_divmod(false, lt && lt->is_uint(), div_bits(lt)); break;
+            case BinExpr::Op::Mod: emit_integer_divmod(true, lt && lt->is_uint(), div_bits(lt)); break;
             case BinExpr::Op::Shl: e.byte(0x48); e.byte(0xD3); e.byte(0xE0); break; // shl rax,cl
             case BinExpr::Op::Shr: e.byte(0x48); e.byte(0xD3); e.byte((lt&&lt->is_uint())?0xE8:0xF8); break;
             case BinExpr::Op::Eq: case BinExpr::Op::Neq:
@@ -4362,8 +4380,8 @@ void CG::eval(const Expr& ex) {
                     }
                     break;
                 case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
-                case BinExpr::Op::Div: emit_integer_divmod(false, tt && tt->is_uint()); break;
-                case BinExpr::Op::Mod: emit_integer_divmod(true, tt && tt->is_uint()); break;
+                case BinExpr::Op::Div: emit_integer_divmod(false, tt && tt->is_uint(), div_bits(tt)); break;
+                case BinExpr::Op::Mod: emit_integer_divmod(true, tt && tt->is_uint(), div_bits(tt)); break;
                 case BinExpr::Op::Shl: e.byte(0x48); e.byte(0xD3); e.byte(0xE0); break;
                 case BinExpr::Op::Shr: e.byte(0x48); e.byte(0xD3); e.byte((tt&&tt->is_uint())?0xE8:0xF8); break;
                 default: break;

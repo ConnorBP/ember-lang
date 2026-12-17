@@ -7023,7 +7023,7 @@ void Checker::upgrade_lambda_params_expr(Expr& e, const std::unordered_set<std::
 // nested calls - plus a per-compilation step cap and a nesting/stack bound.
 // Exceeding any returns false (the call falls back to a runtime call — no
 // error, the fn is still callable at runtime). A zero divisor in Div/Mod, an
-// INT64_MIN / -1 overflow (F126), or a value outside the fn's declared
+// signed MIN / -1 overflow (F126, every width), or a value outside the fn's declared
 // integer range (F6: the runtime would narrow it) also returns false, so the
 // runtime path traps / computes exactly as an unfolded call would.
 // ============================================================================
@@ -7117,11 +7117,11 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         // exactly like the non-constexpr path.
         case BinExpr::Op::Div:
             if (r == 0) { err = "constexpr division by zero"; return false; }
-            if (r == -1 && l == INT64_MIN) { err = "constexpr signed division overflow"; return false; }
+            if (r == -1 && (l == INT64_MIN || (ctx.lo != 0 && l == ctx.lo))) { err = "constexpr signed division overflow"; return false; }
             out = l / r; return true;
         case BinExpr::Op::Mod:
             if (r == 0) { err = "constexpr modulo by zero"; return false; }
-            if (r == -1 && l == INT64_MIN) { err = "constexpr signed division overflow"; return false; }
+            if (r == -1 && (l == INT64_MIN || (ctx.lo != 0 && l == ctx.lo))) { err = "constexpr signed division overflow"; return false; }
             out = l % r; return true;
         case BinExpr::Op::Eq: out = (l == r) ? 1 : 0; return true;
         case BinExpr::Op::Neq: out = (l != r) ? 1 : 0; return true;
@@ -7198,11 +7198,11 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             case BinExpr::Op::Mul: tmp = bit_cast_i64(uint64_t(cur) * uint64_t(rhs)); break;
             case BinExpr::Op::Div:
                 if (rhs == 0) { err = "constexpr division by zero"; return false; }
-                if (rhs == -1 && cur == INT64_MIN) { err = "constexpr signed division overflow"; return false; }
+                if (rhs == -1 && (cur == INT64_MIN || (ctx.lo != 0 && cur == ctx.lo))) { err = "constexpr signed division overflow"; return false; }
                 tmp = cur / rhs; break;
             case BinExpr::Op::Mod:
                 if (rhs == 0) { err = "constexpr modulo by zero"; return false; }
-                if (rhs == -1 && cur == INT64_MIN) { err = "constexpr signed division overflow"; return false; }
+                if (rhs == -1 && (cur == INT64_MIN || (ctx.lo != 0 && cur == ctx.lo))) { err = "constexpr signed division overflow"; return false; }
                 tmp = cur % rhs; break;
             case BinExpr::Op::And: tmp = cur & rhs; break;
             case BinExpr::Op::Or:  tmp = cur | rhs; break;
@@ -7873,6 +7873,20 @@ struct ConstFolder {
         return fail("uses a cast that is not a compile-time constant");
     }
 
+    // D3: the signed MIN of the operand type (the only dividend that overflows when
+    // divided by -1); INT64_MIN for an untyped / 64-bit operand.
+    static int64_t signed_min_of(const Type* t) {
+        if (t && t->is_int() && t->struct_name.empty()) {
+            switch (t->prim) {
+            case Prim::I8:  return INT8_MIN;
+            case Prim::I16: return INT16_MIN;
+            case Prim::I32: return INT32_MIN;
+            default: break;
+            }
+        }
+        return INT64_MIN;
+    }
+
     bool fold_binary(const BinExpr& b, ConstValue& out) {
         using K = ConstValue::Kind;
         using Op = BinExpr::Op;
@@ -7951,7 +7965,7 @@ struct ConstFolder {
         case Op::Div: case Op::Mod:
             if (y == 0) { division_by_zero = true; return fail("divides by zero"); }
             if (uns) v = bit_cast_i64(b.op == Op::Div ? uint64_t(x) / uint64_t(y) : uint64_t(x) % uint64_t(y));
-            else if (x == INT64_MIN && y == -1) return fail("overflows (INT64_MIN / -1)");
+            else if (y == -1 && x == signed_min_of(b.ty)) return fail("divides MIN by -1 (division overflow)");
             else v = b.op == Op::Div ? x / y : x % y;
             break;
         default: return fail("uses an operator that is not a compile-time constant here");
@@ -8067,7 +8081,8 @@ struct ConstInitPass {
             ConstValue v;
             if (!folder.fold(*arg, v)) {
                 std::string reason;
-                if (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos)
+                if (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos ||
+                    folder.failure.find("division overflow") != std::string::npos)
                     reason = folder.failure;
                 else if (const auto inner = arg_failures.find(folder.failed_call); inner != arg_failures.end())
                     reason = inner->second;
@@ -8122,6 +8137,13 @@ struct ConstInitPass {
                     const auto argument_failure = arg_failures.find(folder.failed_call);
                     report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
+                } else if (folder.failure.find("division overflow") != std::string::npos) {
+                    // D3: a MIN / -1 initializer is a definite error even for a mutable
+                    // global (the other unfoldable shapes only warn: GA-SAFE-02).
+                    if (retrying)
+                        c.sema_err("global '" + g.name + "' initializer " + folder.failure,
+                                   slot->loc.line ? slot->loc.line : g.loc.line,
+                                   slot->loc.line ? slot->loc.col : g.loc.col);
                 }
                 return false;
             }

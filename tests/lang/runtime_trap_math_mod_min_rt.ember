@@ -1,0 +1,71 @@
+// expect-trap: division overflow
+// matrix-case: mod_i8 => trap division overflow
+// matrix-case: mod_i8_d => trap division overflow
+// matrix-case: mod_i16 => trap division overflow
+// matrix-case: mod_i16_d => trap division overflow
+// matrix-case: mod_i32 => trap division overflow
+// matrix-case: mod_i32_d => trap division overflow
+// matrix-case: mod_i64 => trap division overflow
+// matrix-case: mod_i64_d => trap division overflow
+fn nop() {}
+@noinline fn vi8(x: i64) -> i8 { return x as i8; }
+@noinline fn vi16(x: i64) -> i16 { return x as i16; }
+@noinline fn vi32(x: i64) -> i32 { return x as i32; }
+@noinline fn vu8(x: i64) -> u8 { return x as u8; }
+@noinline fn vu16(x: i64) -> u16 { return x as u16; }
+@noinline fn vu32(x: i64) -> u32 { return x as u32; }
+@noinline fn vu64(x: i64) -> u64 { return x as u64; }
+@noinline fn vi64(x: i64) -> i64 { return x; }
+
+fn mod_i8() -> i64 {
+  
+  let r: i8 = vi8(0 - 128) % vi8(0 - 1);
+  return r as i64;
+}
+
+fn mod_i8_d() -> i64 {
+  defer nop();
+  
+  let r: i8 = vi8(0 - 128) % vi8(0 - 1);
+  return r as i64;
+}
+
+fn mod_i16() -> i64 {
+  
+  let r: i16 = vi16(0 - 32768) % vi16(0 - 1);
+  return r as i64;
+}
+
+fn mod_i16_d() -> i64 {
+  defer nop();
+  
+  let r: i16 = vi16(0 - 32768) % vi16(0 - 1);
+  return r as i64;
+}
+
+fn mod_i32() -> i64 {
+  
+  let r: i32 = vi32(0 - 2147483648) % vi32(0 - 1);
+  return r as i64;
+}
+
+fn mod_i32_d() -> i64 {
+  defer nop();
+  
+  let r: i32 = vi32(0 - 2147483648) % vi32(0 - 1);
+  return r as i64;
+}
+
+fn mod_i64() -> i64 {
+  
+  let r: i64 = vi64(((0 - 9223372036854775807) - 1)) % vi64(0 - 1);
+  return r;
+}
+
+fn mod_i64_d() -> i64 {
+  defer nop();
+  
+  let r: i64 = vi64(((0 - 9223372036854775807) - 1)) % vi64(0 - 1);
+  return r;
+}
+fn main() -> i64 { return mod_i32(); }

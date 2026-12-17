@@ -132,7 +132,7 @@ These are compile errors, each with the line and column of the const:
 - a cycle (`const A: i64 = B; const B: i64 = A;`, or `const A: i64 = A + 1;`);
 - an initializer that names a mutable `global`, calls a function that is not `constexpr` (or whose
   arguments are not constant), or is not otherwise a constant;
-- a division or remainder by zero, or `INT64_MIN / -1` (which traps at run time);
+- a division or remainder by zero, or a signed `MIN / -1` at the type's width (which traps at run time);
 - a float-to-integer cast whose value does not fit the target type, or a ternary whose condition is
   not constant;
 - a struct, array or opaque-handle const initialized by naming another value (`const Q: P = O;`, a

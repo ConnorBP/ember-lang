@@ -1257,10 +1257,17 @@ struct ThinLowerer {
         if (len_vreg == 0) in.imm.i = imm_len;
         in.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
     }
-    // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor.
-    void emit_div_overflow_check(VReg dividend, VReg divisor, Loc loc) {
+    // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor
+    // (0 for a literal divisor, whose value is imm.i). meta.type/width are the
+    // operand type: the check is "dividend == MIN_w && divisor == -1" at that
+    // width (D3). It is an early duplicate; the Div/Mod instruction itself is
+    // the authoritative trap on every backend.
+    void emit_div_overflow_check(VReg dividend, VReg divisor, int64_t imm_divisor,
+                                 const Type* t, Loc loc) {
         ThinInstr& in = emit(ThinOp::DivOverflowCheck, 0, dividend, divisor, loc);
-        in.meta.trap_reason = uint8_t(TrapReason::DivByZero);
+        if (divisor == 0) in.imm.i = imm_divisor;
+        in.meta.trap_reason = uint8_t(TrapReason::DivOverflow);
+        in.meta.type = t; in.meta.width = value_bytes(t, ctx.structs);
     }
 
     // ─────────────── value materialization helpers ───────────────
@@ -3562,7 +3569,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         bool is_unsigned = lt && lt->is_uint();
         if (is_div && !is_unsigned) {
             // signed div/mod: overflow check first (mirrors emit_integer_divmod)
-            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc);
+            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg,
+                                    rhs_is_imm ? rhs_lit->v : 0, lt, loc);
         }
         ThinOp op = ThinOp::Add;
         switch (b->op) {
@@ -4220,7 +4228,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         } else {
             bool is_div = (*a->compound == BinExpr::Op::Div || *a->compound == BinExpr::Op::Mod);
             bool is_unsigned = tt && tt->is_uint();
-            if (is_div && !is_unsigned) emit_div_overflow_check(cur.vreg, val.vreg, loc);
+            if (is_div && !is_unsigned) emit_div_overflow_check(cur.vreg, val.vreg, 0, tt, loc);
             ThinOp op = ThinOp::Add;
             switch (*a->compound) {
             case BinExpr::Op::Add: op = ThinOp::Add; break;
