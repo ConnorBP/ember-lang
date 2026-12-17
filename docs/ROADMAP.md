@@ -1357,7 +1357,7 @@ The user asked for three things: a Steam release, Steamworks swapped in for the 
 - **Build-time market swap:** `EMBER_MARKET_BACKEND=http|steam|none`.
   - Workshop carts: browse, subscribe, install, favourites and publish.
   - Steam leaderboards for `lb_*`, Steam Cloud Auto-Cloud for `.epsav`, rich presence.
-  - Recommended: the Steam build drops the HTTP market. That avoids the 3rd-party account disclosure and the "no outside content needed to launch" rule.
+  - **Decided (user, 2026-12-17):** the Steam build drops the HTTP market. That avoids the 3rd-party account disclosure and the "no outside content needed to launch" rule.
 - **Prerequisites from Valve's Workshop rules:** Workshop items are executable scripts, so Valve asks for an escape-proof sandbox with no native access. The sandbox items GA-SAFE-03/04/06 become prerequisites. Workshop items are source-only until GA-SAFE-07.
 - **Rendering:** the overlay needs a GPU swap chain. Build on the native GLES2 display pipeline, and test GLES2/EGL against desktop GL/GLX on Linux and the Deck.
 - **Steam Deck:** landscape 1280x800 layout (tied to the GA-BORDER-02 landscape decision), Deck glyphs, floating keyboard, offline first run.
@@ -1367,14 +1367,20 @@ The user asked for three things: a Steam release, Steamworks swapped in for the 
   - Our own crash reporting, and the icon and store-asset set at Valve's current sizes.
 - **Store and launch:** content survey including the Generative AI disclosure, pricing, Coming Soon for at least 2 weeks, store review (3-5 business days) and build review, then a manual "Release App".
 
+- **User decisions (2026-12-17):**
+  - Players publish in-app: the upload goes through `ISteamUGC`, then the item's Workshop page opens in the Steam overlay to finish publishing.
+  - Leaderboards show Steam names through the Steamworks API.
+  - Windows and Linux (including the Steam Deck) at launch; macOS later.
+  - Pricing is undecided.
+
 | ID | Phase | Depends on | Status |
 |---|---|---|---|
 | GA-STEAM-01 | `EMBER_STEAM` build flavour and Steamworks lifecycle in `pocket_sdl`, overlay check | native display branch, GA-POCKET-01 | TODO |
 | GA-STEAM-02 | `MarketBackend` interface, build-time `http\|steam\|none`, `fake_steam` CI tests | GA-POCKET-02 | TODO |
-| GA-STEAM-03 | Workshop carts: source-only, file allowlist, legal-agreement link | STEAM-02, GA-SAFE-03/04/06 | TODO |
-| GA-STEAM-04 | Steam leaderboards (rate-limit queue, personas), Auto-Cloud saves, rich presence | STEAM-02, GA-POCKET-02 | TODO |
+| GA-STEAM-03 | Workshop carts: publish in-app, then open the item's Workshop page in the overlay; source-only, file allowlist | STEAM-02, GA-SAFE-03/04/06 | TODO |
+| GA-STEAM-04 | Steam leaderboards with Steam names (`m_steamIDUser` + `GetFriendPersonaName`, folded to the console font), rate-limit queue, Auto-Cloud saves, rich presence | STEAM-02, GA-POCKET-02 | TODO |
 | GA-STEAM-05 | Steam Deck readiness | STEAM-01, GA-BORDER-02 decision | TODO |
-| GA-STEAM-06 | Release package: depots, VDFs, CI upload, steamrt4, macOS notarization, icons, crash reports | STEAM-01, GA-POCKET-03/04/05 | TODO |
+| GA-STEAM-06 | Release package: Windows + Linux at launch (macOS later); depots, VDFs, CI upload, steamrt4, icons, crash reports | STEAM-01, GA-POCKET-03/04/05 | TODO |
 | GA-STEAM-07 | Store page and launch | STEAM-06 | user-gated |
 
 ## What will never be added (hard non-goals)

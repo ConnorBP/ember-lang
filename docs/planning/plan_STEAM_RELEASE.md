@@ -60,7 +60,8 @@ cmake -DEMBER_MARKET_BACKEND=none   # offline builds (e.g. future iOS review bui
 Rules:
 - The `steam` backend compiles only with `EMBER_STEAM=ON`.
 - A `fake_steam` implementation of our own interface, written by us with no SDK code, lets CI test the Steam backend's logic on every platform.
-- **Recommended:** the Steam build uses the `steam` backend only, with no HTTP market. That avoids the 3rd-party-account disclosure, reviewer credentials, and the "no outside content" rule. The web console keeps the HTTP market unchanged.
+- **Decided 2026-12-17 (user):** the Steam build drops the HTTP market and uses the `steam` backend only. That avoids the 3rd-party-account disclosure, reviewer credentials, and the "no outside content" rule. The web console and the other native builds keep the HTTP market unchanged.
+- **Decided 2026-12-17 (user): in-app publishing goes to the Workshop.** The player publishes a cart from the app, which uploads it through `CreateItem`, `StartItemUpdate`, `SetItem*` and `SubmitItemUpdate`. The app then sends the player to the new item's Workshop page in the Steam overlay (`ISteamFriends::ActivateGameOverlayToWebPage` with `steam://url/CommunityFilePage/<PublishedFileId>`). There they finish publishing: accept the Workshop legal agreement if pending, set visibility, and edit the description. Valve's implementation guide recommends this flow for the legal agreement [25]. Without the overlay (CPU fallback), print the item URL instead.
 
 ## 3. Steamworks integration in the executable
 
@@ -74,7 +75,11 @@ Rules:
   - Scores are int32, with up to 64 int32 details, uploaded with KeepBest.
   - Uploads are rate-limited to 10 per 10 minutes, so the backend queues and coalesces them.
   - Clients can write scores unless a board is "Trusted", which is Web API only. Accept that for v1.
-  - Steam personas replace the 3-8 char tags.
+  - **Decided 2026-12-17 (user): Steam names, through the Steamworks API.** Each downloaded entry carries the player's `CSteamID` (`LeaderboardEntry_t::m_steamIDUser`, together with rank and score, from `DownloadLeaderboardEntries` and `GetDownloadedLeaderboardEntry`) [29].
+    - The display name comes from `ISteamFriends::GetFriendPersonaName(id)`, after `RequestUserInformation(id, true)` for non-friends; `PersonaStateChange_t` signals when it arrives.
+    - The 3-8 char tags and the initials entry are not used on Steam.
+    - The Global, GlobalAroundUser and Friends views come for free.
+    - Persona names are arbitrary UTF-8, emoji included, so the backend folds them to the console font's character set and truncates them to the board's display width. Names that fold to nothing fall back to `PLAYER`.
 - **Steam Cloud:** Auto-Cloud needs no code. Use one root per OS (`WinAppDataRoaming`, `MacAppSupport`, `LinuxXdgDataHome`) with the `.epsav` pattern [30]. This needs GA-POCKET-02's pref-dir save paths. Quotas are set per user per game in App Admin.
 - **Rich presence:** a `steam_display` token showing the running cart's name [32].
 - **Achievements:** optional, later. They are per official cart, and a cart would declare them through console natives [31].
@@ -101,6 +106,7 @@ For us that means:
 
 ## 5. Release package
 
+- **Launch platforms, decided 2026-12-17 (user):** Windows x64 and Linux x64, which also covers the Steam Deck. macOS arm64 comes later, once signing and notarization are in place.
 - **Depots** [16]: one shared content depot for all OSes (built-in carts, assets, docs), plus one binary depot per OS:
   - **Windows x64:** `ember_pocket.exe`, `SDL2.dll`, `steam_api64.dll`, and a multi-size `.ico` resource.
   - **Linux x64:** built inside the **Steam Linux Runtime 4.0 (steamrt4)** SDK image, which Valve now recommends for new native games; sniper/3.0 is "older", and scout is the default if nothing is selected. Select it under Installation > Linux Runtime [19][20]. Ships `libsteam_api.so` next to the binary.
@@ -159,14 +165,18 @@ Before release, earned achievements don't appear in the Community or library, an
 | GA-STEAM-06 | Release package: depots, SteamPipe VDFs and a CI `steamcmd` beta upload, the steamrt4 Linux build, the notarized macOS bundle with entitlements, Windows `.ico`, launch options, own crash reporting, an icon and asset generator | STEAM-01, GA-POCKET-03/04/05 |
 | GA-STEAM-07 | Store page and launch, user-gated: key art, capsules, screenshots, trailer, description, content survey (AI disclosure), EULA and privacy policy, pricing, Coming Soon of at least 2 weeks, store and build review, release | STEAM-06 |
 
-## 8. Open questions for the user
+## 8. User decisions and open questions
 
-1. Should the Steam build drop the HTTP market completely? Recommended: yes. Carts come from the Workshop, and leaderboards and cloud come from Steam.
-2. Free or paid, and at what price?
-3. Which platforms at launch? Suggested: Windows plus Linux/Steam Deck first, and macOS once signing and notarization are in place.
-4. Where do Steam users publish carts from? Options: in-app from a local folder, a separate `ember_workshop` uploader, or both. The web IDE cannot reach Steam.
-5. Should leaderboard identity be the Steam persona only, or should the 3-8 char tags be kept as a cart-visible alias?
-6. Steam Deck layout: this is the GA-BORDER-02 landscape question again: screen-first with cropped border art, or a side panel?
+Answered 2026-12-17:
+1. **The Steam build drops the HTTP market.** Carts come from the Workshop, and leaderboards and saves from Steam.
+2. **Pricing is undecided.** It is needed before the store review (§6.3).
+3. **Launch platforms:** Windows and Linux, including the Steam Deck. macOS comes later.
+4. **Publishing:** from the app, which sends the player to the Workshop to publish (§2).
+5. **Leaderboards show Steam names only,** through the Steamworks API (§3).
+
+Still open:
+6. Pricing (question 2).
+7. Steam Deck layout. This is the GA-BORDER-02 landscape question again: screen-first with cropped border art, or a side panel?
 
 ## Sources
 

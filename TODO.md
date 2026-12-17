@@ -123,33 +123,34 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - The budget trap message says "raise with --budget".
 - [ ] **Linux x64 CI Job That Executes JIT Code + Executing Sanitizers** (`docs/ROADMAP.md#L1272-L1305`; GA-CI-01): add a required `linux-x64` job to `.github/workflows/ci.yml` (Release build, full `ctest` with the macOS excludes, `ember_cli test tests/lang --trust-test-flags`, `tests/run_lang_tests.sh`, `optimization_validation`); switch `sanitizer-linux` from `EMBER_LANG_FRONTEND_ONLY=1` to executing the lang suite and `.em` ctests under ASan+UBSan+LSan; register `thin_interp_test` on every native host (`CMakeLists.txt:2556` comment); fix the stale `ci.yml:28-31` header; verify with green runs on a PR.
 - [ ] **ThinIR Loop & Emitter Follow-ups: Compare Fusion, Latch Coalescing, Operand-Aware ISel** (`docs/ROADMAP.md#L1250-L1271`; GA-PERF-01/02): after `feat/thinir-loop-opts-linux-bench` merges, fuse the loop header's double compare and coalesce latch `Move`s; then make `emit_x64` (mirrored in `emit_arm64`) select register and imm32 operands instead of the `push rax`/`pop rax` shuttle (`src/thin_emit.cpp:3769-3772`), fuse `Cmp`+`Branch`, drop `jmp`s to the fallthrough block and move trap stubs to a cold tail; verify with a per-iteration instruction-count gate (at most 12 for `loop_overhead`), `optimization_validation` and `bench_codegen_paths`.
-- [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1352-L1378`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
+- [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1352-L1384`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
   - **Build option:** add CMake `EMBER_STEAM=ON` reading a private `EMBER_STEAMWORKS_SDK_DIR`. Never commit the SDK: the repo is public, and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`.
   - **Interface:** our own `SteamPlatform` interface, with a real implementation that compiles only with the SDK and a `fake` one for CI.
   - **Lifecycle in `pocket_sdl`:** `SteamAPI_RestartAppIfNecessary(1462950)` first, `SteamAPI_Init` before the GL context is created (the overlay needs that), `RunCallbacks` each frame, and `Shutdown` at exit.
   - **Dev only:** `steam_appid.txt` is never shipped; test without it.
   - **Overlay check:** verify the overlay on the GLES2 presenter. The CPU fallback gets none.
-- [ ] **Build-Time Market Backend Swap: HTTP / Steam / None** (`docs/ROADMAP.md#L1352-L1378`; GA-STEAM-02; user-requested 2026-12-17; needs GA-POCKET-02 `HttpTransport`/`Paths`):
+- [ ] **Build-Time Market Backend Swap: HTTP / Steam / None** (`docs/ROADMAP.md#L1352-L1384`; GA-STEAM-02; user-requested 2026-12-17; needs GA-POCKET-02 `HttpTransport`/`Paths`):
   - Extract a `MarketBackend` interface from `MarketHost` (`console/native/market_client.hpp`): catalog, install and update, publish, favourites, `lb_*` leaderboards, identity, polling.
   - Select it with `EMBER_MARKET_BACKEND=http|steam|none` (`steam` requires `EMBER_STEAM`), keeping today's HTTP market as the default.
-  - The Steam backend's logic is tested in CI against `fake_steam`. Recommended: Steam builds ship without the HTTP market.
-- [ ] **Steam Workshop Carts** (`docs/ROADMAP.md#L1352-L1378`; GA-STEAM-03; needs GA-STEAM-02 and the sandbox items GA-SAFE-03/04/06):
+  - The Steam backend's logic is tested in CI against `fake_steam`. **Decided (user, 2026-12-17):** Steam builds ship without the HTTP market.
+- [ ] **Steam Workshop Carts** (`docs/ROADMAP.md#L1352-L1384`; GA-STEAM-03; needs GA-STEAM-02 and the sandbox items GA-SAFE-03/04/06):
   - **Browse and install:** browse and search through Workshop UGC queries; subscribe, download and install, and pick up updates on `ItemInstalled_t`; favourites.
   - **Publish:** in-app, via `CreateItem` and `SubmitItemUpdate`, with a preview under 1 MB, metadata up to 5,000 B and tags up to 255 chars.
+  - Then open the new item's Workshop page in the Steam overlay (`ISteamFriends::ActivateGameOverlayToWebPage` with `steam://url/CommunityFilePage/<id>`), where the player finishes publishing: legal agreement, visibility, description. Without the overlay, print the URL. This is the user's 2026-12-17 decision.
   - **Legal agreement:** show the Workshop legal-agreement link when acceptance is pending.
   - **Item contents:** source-only, with a file-type allowlist; reject compressed and encrypted files and `.em` modules until GA-SAFE-07. Valve requires an escape-proof sandbox for executable UGC.
   - **Official carts** ship in the base depot.
-- [ ] **Steam Leaderboards, Cloud Saves & Rich Presence** (`docs/ROADMAP.md#L1352-L1378`; GA-STEAM-04; needs GA-STEAM-02 and GA-POCKET-02 pref-dir saves):
-  - **Leaderboards:** map `lb_*` to `ISteamUserStats` boards named `<slug>:<board>` (128 B max, 10,000 boards per title), with int32 KeepBest scores and a queue for the 10-uploads-per-10-minutes limit. Steam personas replace the 3-8 char tags.
+- [ ] **Steam Leaderboards, Cloud Saves & Rich Presence** (`docs/ROADMAP.md#L1352-L1384`; GA-STEAM-04; needs GA-STEAM-02 and GA-POCKET-02 pref-dir saves):
+  - **Leaderboards:** map `lb_*` to `ISteamUserStats` boards named `<slug>:<board>` (128 B max, 10,000 boards per title), with int32 KeepBest scores and a queue for the 10-uploads-per-10-minutes limit. **Steam names (user decision, 2026-12-17):** read each entry's `m_steamIDUser`, then `ISteamFriends::GetFriendPersonaName`, calling `RequestUserInformation` first for non-friends. Fold names to the console font and truncate them, with a `PLAYER` fallback. The 3-8 char tags and initials entry are not used on Steam.
   - **Saves:** Steam Cloud Auto-Cloud roots per OS for `.epsav`.
   - **Rich presence:** a `steam_display` token showing the running cart.
-- [ ] **Steam Deck Readiness** (`docs/ROADMAP.md#L1352-L1378`; GA-STEAM-05; needs GA-STEAM-01 and the GA-BORDER-02 landscape decision):
+- [ ] **Steam Deck Readiness** (`docs/ROADMAP.md#L1352-L1384`; GA-STEAM-05; needs GA-STEAM-01 and the GA-BORDER-02 landscape decision):
   - A landscape 1280x800 layout, with the smallest text at least 9 px (12 px recommended).
   - Controller-only bootloader and settings, with Deck glyphs.
   - `ShowFloatingGamepadTextInput` for text entry.
   - Overlay under gamescope: test GLES2/EGL against desktop GL/GLX, because the overlay may not hook EGL.
   - 30 fps at 800p, offline first run, and screen-size defaults (`IsSteamRunningOnSteamDeck` is deprecated).
-- [ ] **Steam Release Package** (`docs/ROADMAP.md#L1352-L1378`; GA-STEAM-06; needs GA-STEAM-01 and GA-POCKET-03/04/05):
+- [ ] **Steam Release Package — Windows + Linux at Launch, macOS Later** (`docs/ROADMAP.md#L1352-L1384`; GA-STEAM-06; needs GA-STEAM-01 and GA-POCKET-03/04/05):
   - **Depots:** one shared content depot, plus Windows x64 (exe, `SDL2.dll`, `steam_api64.dll`, multi-size `.ico`), Linux x64 built in the Steam Linux Runtime 4.0 (steamrt4) SDK image with `libsteam_api.so`, and a macOS arm64 `.app`.
   - **macOS:** notarized, hardened runtime, no app sandbox, entitlements `disable-library-validation`, `allow-dyld-environment-variables` and `allow-jit`.
   - **Upload:** `tools/steam/app_build_1462950.vdf` and the depot VDFs, plus a `release.yml` `steamcmd` job using a dedicated build account and a cached `config.vdf` to upload to a beta branch.
@@ -174,7 +175,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - Store assets: header 920x430, small 462x174, main 1232x706, vertical 748x896, library 600x900 / 920x430 / 3840x1240 hero / logo PNG, at least 5 1920x1080 screenshots, a trailer, and the icons.
   - Store page: description, system requirements, the content survey including the Generative AI disclosure, EULA and privacy policy, pricing.
   - Launch: Coming Soon for at least 2 weeks, store review (submit at least 7 business days ahead), build review (5 minutes of playtime through Steam), then press "Release App".
-- Decisions requested from the user: Steam build without the HTTP market? Free or paid? Launch platforms? Where Steam users publish carts from? Persona-only leaderboards? (plan_STEAM_RELEASE §8); Android in scope? (GA-POCKET-12); landscape phones, portrait lock or side panel for `full`? (GA-BORDER-02); R36S `handheld` border, keep 3x and clip the top shell art or drop to 2x? (GA-BORDER-02); should non-`mut` `let` aggregates become deep-immutable at all? (GA-SAFE-10); flip `--strict-const`/`--strict-globals` to the default and make `-O1` the default? (GA-SAFE-01/02, GA-COMP-04).
+- Decisions requested from the user: Steam pricing, free or paid? (plan_STEAM_RELEASE §8; the other Steam questions were answered on 2026-12-17); Android in scope? (GA-POCKET-12); landscape phones, portrait lock or side panel for `full`? (GA-BORDER-02); R36S `handheld` border, keep 3x and clip the top shell art or drop to 2x? (GA-BORDER-02); should non-`mut` `let` aggregates become deep-immutable at all? (GA-SAFE-10); flip `--strict-const`/`--strict-globals` to the default and make `-O1` the default? (GA-SAFE-01/02, GA-COMP-04).
 
 ## Optional / Deferred Ideas (Not Planned Yet)
 
