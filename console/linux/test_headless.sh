@@ -471,4 +471,109 @@ else
     done
 fi
 
+# 16. Pointer input in the full border (mouse/touch through the shared hit test), end to end. Every run passes
+#     --border full --width 1080 --height 1920 explicitly; coordinates are the section-15 layout (A centre 927,1363;
+#     MENU 894,1234). Inline carts only (never console/carts).
+PTR_ARGS=(--border full --width 1080 --height 1920)
+PTR_A="927,1363"
+PTR_MENU="894,1234"
+out="$(win_run headless full 1080 1920 "" 2 "$TMP_DIR/win_ptr_layout.ppm")"
+[ "$(win_field "$out" shell)" = "34,291,1012" ] || { echo "error: layout moved: shell=$(win_field "$out" shell), want 34,291,1012" >&2; exit 1; }
+
+ptr_scripts() {  # ptr_scripts <dir> <tag>: a fresh copy of the section-1 scripts, or (tags d*) a dir holding only the BOTH cart
+    mkdir -p "$1"
+    case "$2" in
+        d*) ;;
+        *) cp "$SCRIPTS_DIR/demo_game.bmp" "$SCRIPTS_DIR/launcher.ember" "$SCRIPTS_DIR/demo_game.ember" "$1/"; return 0 ;;
+    esac
+    cat > "$1/both_cart.ember" << 'EOF'
+global g_done: i64 = 0;
+
+@on_tick
+fn tick() {
+    cls(1);
+    if (g_done == 0) {
+        if (btn(0)) {
+            if (btn(4)) {
+                g_done = 1;
+                trace("BOTH");
+            }
+        }
+    }
+}
+EOF
+}
+ptr_run() {  # ptr_run <headless|sdl> <tag> [args...]: fresh scripts + saves, stdout+stderr
+    local kind="$1" tag="$2"
+    shift 2
+    ptr_scripts "$TMP_DIR/ptr_scripts_$tag" "$tag"
+    mkdir -p "$TMP_DIR/ptr_saves_$tag"
+    local args=(--scripts-dir "$TMP_DIR/ptr_scripts_$tag" --saves-dir "$TMP_DIR/ptr_saves_$tag" --seed 42 "${PTR_ARGS[@]}" "$@")
+    if [ "$kind" = headless ]; then
+        ( unset EMBER_POCKET_BORDER; run_bin "$BIN" --headless "${args[@]}" 2>&1 )
+    else
+        ( unset EMBER_POCKET_BORDER; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" 2>&1 )
+    fi
+}
+ptr_fb() { echo "$1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p'; }
+ptr_have_sdl=1
+if echo "$SDL_OUT" | grep -q "built without SDL2"; then ptr_have_sdl=0; fi
+
+# (a) a pointer tap on A launches the cart exactly like the keyboard A at tick 10.
+out="$(ptr_run headless a --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_A,u")"
+echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16a: pointer A did not launch at t=10" >&2; exit 1; }
+[ "$(ptr_fb "$out")" = "$HASH1" ] || { echo "error: 16a: fb_fnv $(ptr_fb "$out"), want $HASH1" >&2; exit 1; }
+
+# (b) the same through the SDL handler (dummy driver).
+if [ "$ptr_have_sdl" = 1 ]; then
+    out="$(ptr_run sdl b --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_A,u")"
+    echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16b: SDL pointer A did not launch at t=10" >&2; exit 1; }
+    [ "$(ptr_fb "$out")" = "$HASH1" ] || { echo "error: 16b: SDL fb_fnv $(ptr_fb "$out"), want $HASH1" >&2; exit 1; }
+fi
+
+# (c) pointer A and scripted A are interchangeable (two runs compared with each other).
+ptr_ref="$(ptr_run headless c1 --ticks 40 --input "10:16,11:0")"
+ptr_got="$(ptr_run headless c2 --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_A,u")"
+[ "$(echo "$ptr_ref" | grep '^LAUNCH ')" = "$(echo "$ptr_got" | grep '^LAUNCH ')" ] || { echo "error: 16c: LAUNCH lines differ" >&2; exit 1; }
+[ "$(ptr_fb "$ptr_ref")" = "$(ptr_fb "$ptr_got")" ] || { echo "error: 16c: fb_fnv differs" >&2; exit 1; }
+
+# (d) simultaneous input: --input holds Left while the pointer holds A, in the same tick.
+out="$(ptr_run headless d --cart both_cart --ticks 10 --input "3:1" --pointer-script "3:$PTR_A,d")"
+echo "$out" | grep -q "BOTH" || { echo "$out" >&2; echo "error: 16d: headless Left+pointer A never reached the cart together" >&2; exit 1; }
+out="$(ptr_run headless d0 --cart both_cart --ticks 10 --input "3:1")"
+if echo "$out" | grep -q "BOTH"; then echo "error: 16d: BOTH logged without the pointer" >&2; exit 1; fi
+if [ "$ptr_have_sdl" = 1 ]; then
+    out="$(ptr_run sdl d --cart both_cart --ticks 10 --input "3:1" --pointer-script "3:$PTR_A,d")"
+    echo "$out" | grep -q "BOTH" || { echo "$out" >&2; echo "error: 16d: SDL Left+pointer A never reached the cart together" >&2; exit 1; }
+fi
+
+if [ "$ptr_have_sdl" = 1 ]; then
+    # (e) MENU held outside the launcher returns to it (the 24-tick chord): two BOOT launcher lines.
+    out="$(ptr_run sdl e --ticks 60 --pointer-script "10:$PTR_A,d;11:$PTR_A,u;20:$PTR_MENU,d;50:$PTR_MENU,u")"
+    echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16e: demo_game not launched" >&2; exit 1; }
+    [ "$(echo "$out" | grep -c 'BOOT launcher')" = 2 ] || { echo "$out" >&2; echo "error: 16e: MENU hold did not return to the launcher" >&2; exit 1; }
+    # (f) MENU held in the launcher itself never quits (its bits are dropped in the bootloader).
+    out="$(ptr_run sdl f --ticks 60 --pointer-script "10:$PTR_MENU,d;50:$PTR_MENU,u")"
+    echo "$out" | grep -q "DONE cart=launcher ticks=60 " || { echo "$out" >&2; echo "error: 16f: MENU in the launcher must not quit" >&2; exit 1; }
+    # A short MENU tap in a cart does not return either.
+    out="$(ptr_run sdl e2 --ticks 60 --pointer-script "10:$PTR_A,d;11:$PTR_A,u;20:$PTR_MENU,d;30:$PTR_MENU,u")"
+    [ "$(echo "$out" | grep -c 'BOOT launcher')" = 1 ] || { echo "$out" >&2; echo "error: 16e: a short MENU tap must not return to the launcher" >&2; exit 1; }
+fi
+
+# (g) a pointer holding A draws exactly like --input 0:16 (the section-15 pressed golden).
+out="$(win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_ptr_g.ppm" --pointer-script "0:$PTR_A,d")"
+[ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080_16" ] || { echo "error: 16g: pointer-held A win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_f1080_16" >&2; exit 1; }
+# (h) a released pointer leaves nothing stuck: the unpressed golden.
+out="$(win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_ptr_h.ppm" --pointer-script "1:$PTR_A,d;2:$PTR_A,u")"
+[ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080" ] || { echo "error: 16h: released pointer win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_f1080" >&2; exit 1; }
+
+# An invalid --pointer-script exits 2 (headless and windowed).
+for bad in "x" "1:2,3" "1:2,3,z" "1:a,3,d" "-1:2,3,d" "1:2,3,dd" "1:2,3,d;;2:1,1,u"; do
+    set +e
+    run_bin "$BIN" --headless --ticks 1 --pointer-script "$bad" >/dev/null 2>&1
+    rc=$?
+    set -e
+    [ "$rc" = 2 ] || { echo "error: --pointer-script '$bad' exit $rc, want 2" >&2; exit 1; }
+done
+
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"

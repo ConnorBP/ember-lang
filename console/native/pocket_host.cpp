@@ -72,6 +72,8 @@ void print_usage(const char* argv0) {
         "  --scale N            Integer window scale multiplier (e.g. 3 or 4)\n"
         "  --fullscreen         Start in fullscreen desktop mode\n"
         "  --border MODE        Virtual console border: handheld or full (env EMBER_POCKET_BORDER; default per platform)\n"
+        "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
+        "                       Needs --border full. MENU has no effect in --headless (headless has no chord).\n"
         "  --dump-window-ppm PATH  Write the composed window (border + screen) as a P6 PPM and print a WINDOW line\n"
         "  --fit                Use full aspect-preserving letterbox scaling instead of integer scaling\n"
         "  --no-audio           Disable audio output\n"
@@ -603,6 +605,37 @@ void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, c
                 L.screen.x, L.screen.y, L.screen.w, L.screen.h, L.shell_x, L.shell_y, L.shell_w, renderer, win_fnv);
 }
 
+bool parse_pointer_script(const std::string& spec, std::vector<PointerEvent>& out) {
+    out.clear();
+    if (spec.empty()) return true;
+    size_t i = 0;
+    while (i <= spec.size()) {
+        size_t semi = spec.find(';', i);
+        if (semi == std::string::npos) semi = spec.size();
+        const std::string item = spec.substr(i, semi - i);
+        i = semi + 1;
+        if (item.empty()) {
+            if (semi >= spec.size()) break;  // a trailing ';' is fine
+            return false;
+        }
+        const size_t colon = item.find(':');
+        const size_t c1 = colon == std::string::npos ? colon : item.find(',', colon + 1);
+        const size_t c2 = c1 == std::string::npos ? c1 : item.find(',', c1 + 1);
+        if (c2 == std::string::npos || item.size() != c2 + 2) return false;
+        PointerEvent e;
+        if (!parse_int_arg(item.substr(0, colon).c_str(), e.tick) || e.tick < 0 ||
+            !parse_int_arg(item.substr(colon + 1, c1 - colon - 1).c_str(), e.x) ||
+            !parse_int_arg(item.substr(c1 + 1, c2 - c1 - 1).c_str(), e.y)) {
+            return false;
+        }
+        e.kind = item[c2 + 1];
+        if (e.kind != 'd' && e.kind != 'm' && e.kind != 'u') return false;
+        out.push_back(e);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const PointerEvent& a, const PointerEvent& b) { return a.tick < b.tick; });
+    return true;
+}
+
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
     std::map<int, int> script;
     if (!parse_input_spec(opt.input_spec, script)) {
@@ -610,7 +643,19 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         return 2;
     }
 
-    int held_buttons = 0;
+    std::vector<PointerEvent> pointer_events;
+    if (!parse_pointer_script(opt.pointer_script, pointer_events)) {
+        std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
+        return 2;
+    }
+    // Pointers hit-test the same layout the --dump-window-ppm compositor uses; they act in full mode only.
+    const ember::shell::WindowSize ptr_ws = initial_window_size(opt, 3);
+    const ember::shell::ShellLayout ptr_layout = ember::shell::layout_shell(opt.border, ptr_ws.w, ptr_ws.h, opt.fit_scale);
+    ember::shell::PointerSet pointers;
+    size_t next_pointer_event = 0;
+
+    int held_buttons = 0;   // persistent --input state only; pointer bits never go in here
+    int tick_buttons = 0;   // what the last tick actually saw (input | pointers)
     int launch_count = 0;
     int completed_ticks = 0;
 
@@ -618,7 +663,15 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         auto it = script.find(t);
         if (it != script.end()) held_buttons = it->second;
 
-        const int trc = ec_tick(held_buttons);
+        for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= t; ++next_pointer_event) {
+            const PointerEvent& pe = pointer_events[next_pointer_event];
+            if (pe.kind == 'd') pointers.down(ptr_layout, -1, pe.x, pe.y);   // a ? press only toggles labels in a window
+            else if (pe.kind == 'm') pointers.move(ptr_layout, -1, pe.x, pe.y);
+            else pointers.up(-1);
+        }
+        tick_buttons = held_buttons | pointers.game_bits() | pointers.take_latched();
+
+        const int trc = ec_tick(tick_buttons);
         flush_console_log(opt.quiet);
         if (ec_saves_dirty()) {
             save_cart_saves(opt.saves_dir, current);
@@ -694,7 +747,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         std::vector<uint32_t> border(size_t(ws.w) * size_t(ws.h), 0u);
         ember::shell::Canvas cv = ember::shell::make_canvas(border.data(), ws.w, ws.h);
         ember::shell::State st;
-        st.pressed_bits = held_buttons;
+        st.pressed_bits = tick_buttons;
         ember::shell::draw_border(win_layout, ember::shell::spec::kPaletteDark, st, cv);
         std::vector<uint32_t> screen(size_t(ember::shell::kSrcW) * ember::shell::kSrcH, 0u);
         if (ec_width() == ember::shell::kSrcW && ec_height() == ember::shell::kSrcH) {
@@ -767,6 +820,13 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.input_spec = need("--input");
         } else if (a == "--dump-ppm") {
             opt.dump_ppm = need("--dump-ppm");
+        } else if (a == "--pointer-script") {
+            opt.pointer_script = need("--pointer-script");
+            std::vector<PointerEvent> check;
+            if (!parse_pointer_script(opt.pointer_script, check)) {
+                std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
+                return 2;
+            }
         } else if (a == "--dump-window-ppm") {
             opt.dump_window_ppm = need("--dump-window-ppm");
         } else if (a == "--border") {

@@ -383,12 +383,26 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     sh::State border_state;
     int last_buttons = 0;
     bool warned_border_tex = false;
+    sh::PointerSet ps;  // mouse (id -1) and fingers; acts in full mode only
+    bool hints_on = (SDL_GetNumTouchDevices() == 0);
+    border_state.hints_on = hints_on;
+    std::vector<PointerEvent> pointer_events;
+    if (!parse_pointer_script(opt.pointer_script, pointer_events)) {
+        std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
+        SDL_DestroyTexture(tex);
+        SDL_DestroyRenderer(ren);
+        SDL_DestroyWindow(win);
+        SDL_Quit();
+        return 2;
+    }
+    size_t next_pointer_event = 0;
 
     auto update_cursor = [&]() {
         SDL_ShowCursor((is_fullscreen && lay.mode != sh::Mode::Full) ? SDL_DISABLE : SDL_ENABLE);
     };
     auto relayout = [&](int w, int h) {
         lay_w = w; lay_h = h;
+        ps.clear();
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         lay = sh::layout_shell(opt.border, w, h, opt.fit_scale);
         if (lay.mode != sh::Mode::Bare) {
@@ -404,6 +418,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 border_buf.assign(size_t(w) * size_t(h), 0u);
                 sh::Canvas cv = sh::make_canvas(border_buf.data(), w, h);
                 border_state.pressed_bits = last_buttons;
+                border_state.hints_on = hints_on;
+                border_state.menu_down = ps.menu_held();
                 sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
                 SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
             }
@@ -432,58 +448,127 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     uint64_t prev_counter = SDL_GetPerformanceCounter();
     double accum = 0.0;
 
+    bool request_menu_return = false;
+    // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
+    auto handle_event = [&](const SDL_Event& ev) {
+        // Window pixels -> renderer output pixels (HiDPI-safe).
+        auto out_pos = [&](int wx, int wy, int& ox, int& oy) {
+            int ww = 0, wh = 0, ow = 0, oh = 0;
+            SDL_GetWindowSize(win, &ww, &wh);
+            SDL_GetRendererOutputSize(ren, &ow, &oh);
+            ox = sh::window_to_output(wx, ww, ow);
+            oy = sh::window_to_output(wy, wh, oh);
+        };
+        auto pointer_down = [&](int64_t id, int ox, int oy) {
+            if (lay.mode != sh::Mode::Full) return;
+            if (ps.down(lay, id, ox, oy)) hints_on = !hints_on;
+        };
+        auto pointer_move = [&](int64_t id, int ox, int oy) {
+            if (lay.mode == sh::Mode::Full) ps.move(lay, id, ox, oy);
+        };
+        switch (ev.type) {
+            case SDL_QUIT:
+                running = false;
+                break;
+            case SDL_WINDOWEVENT:
+                if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                    input.key_bits = 0;
+                    ps.clear();
+                }
+                break;
+            case SDL_KEYDOWN:
+                if (!ev.key.repeat) {
+                    if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+                        running = false;
+                    } else if (ev.key.keysym.scancode == SDL_SCANCODE_F1) {
+                        request_menu_return = true;
+                    } else if (ev.key.keysym.scancode == SDL_SCANCODE_F11) {
+                        Uint32 f = SDL_GetWindowFlags(win);
+                        const bool now_fs = (f & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
+                        SDL_SetWindowFullscreen(win, now_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                        is_fullscreen = now_fs;
+                        update_cursor();
+                    } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
+                        synth.muted.store(!synth.muted.load(std::memory_order_relaxed),
+                                          std::memory_order_relaxed);
+                    } else {
+                        input.handle_key(ev.key.keysym.scancode, true);
+                    }
+                }
+                break;
+            case SDL_KEYUP:
+                input.handle_key(ev.key.keysym.scancode, false);
+                break;
+            case SDL_CONTROLLERDEVICEADDED:
+                if (!input.controller) input.open_first_pad();
+                break;
+            case SDL_JOYDEVICEADDED:
+                if (!input.controller && !input.joystick) input.open_first_pad();
+                break;
+            case SDL_CONTROLLERDEVICEREMOVED:
+            case SDL_JOYDEVICEREMOVED:
+                input.open_first_pad();
+                break;
+            case SDL_MOUSEBUTTONDOWN:
+                if (ev.button.which != SDL_TOUCH_MOUSEID && ev.button.button == SDL_BUTTON_LEFT) {
+                    int ox, oy;
+                    out_pos(ev.button.x, ev.button.y, ox, oy);
+                    pointer_down(-1, ox, oy);
+                }
+                break;
+            case SDL_MOUSEBUTTONUP:
+                if (ev.button.which != SDL_TOUCH_MOUSEID && ev.button.button == SDL_BUTTON_LEFT) ps.up(-1);
+                break;
+            case SDL_MOUSEMOTION:
+                if (ev.motion.which != SDL_TOUCH_MOUSEID) {
+                    if ((ev.motion.state & SDL_BUTTON_LMASK) == 0) {
+                        ps.up(-1);  // the button went up outside the window; motion alone never presses
+                    } else {
+                        int ox, oy;
+                        out_pos(ev.motion.x, ev.motion.y, ox, oy);
+                        pointer_move(-1, ox, oy);
+                    }
+                }
+                break;
+            case SDL_FINGERDOWN:
+            case SDL_FINGERMOTION:
+            case SDL_FINGERUP: {
+#if SDL_VERSION_ATLEAST(2, 0, 10)
+                // Only direct touch screens: a laptop trackpad reports indirect fingers with pad-normalised coordinates.
+                if (SDL_GetTouchDeviceType(ev.tfinger.touchId) != SDL_TOUCH_DEVICE_DIRECT) break;
+#endif
+                const int64_t id = int64_t(ev.tfinger.fingerId);
+                if (ev.type == SDL_FINGERUP) {
+                    ps.up(id);
+                    break;
+                }
+                int ow = 0, oh = 0;
+                SDL_GetRendererOutputSize(ren, &ow, &oh);
+                if (ow <= 0 || oh <= 0) break;
+                const int ox = std::clamp(int(ev.tfinger.x * float(ow)), 0, ow - 1);
+                const int oy = std::clamp(int(ev.tfinger.y * float(oh)), 0, oh - 1);
+                if (ev.type == SDL_FINGERDOWN) pointer_down(id, ox, oy);
+                else pointer_move(id, ox, oy);
+                break;
+            }
+            default:
+                break;
+        }
+    };
+
+    // Lay the window out before the first tick so scripted pointer events at tick 0 hit the real controls.
+    {
+        int ow = 0, oh = 0;
+        SDL_GetRendererOutputSize(ren, &ow, &oh);
+        if (ow > 0 && oh > 0) relayout(ow, oh);
+    }
+
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
 
-        bool request_menu_return = false;
+        request_menu_return = false;
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            switch (ev.type) {
-                case SDL_QUIT:
-                    running = false;
-                    break;
-                case SDL_WINDOWEVENT:
-                    if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                        input.key_bits = 0;
-                    }
-                    break;
-                case SDL_KEYDOWN:
-                    if (!ev.key.repeat) {
-                        if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-                            running = false;
-                        } else if (ev.key.keysym.scancode == SDL_SCANCODE_F1) {
-                            request_menu_return = true;
-                        } else if (ev.key.keysym.scancode == SDL_SCANCODE_F11) {
-                            Uint32 f = SDL_GetWindowFlags(win);
-                            const bool now_fs = (f & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
-                            SDL_SetWindowFullscreen(win, now_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-                            is_fullscreen = now_fs;
-                            update_cursor();
-                        } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
-                            synth.muted.store(!synth.muted.load(std::memory_order_relaxed),
-                                              std::memory_order_relaxed);
-                        } else {
-                            input.handle_key(ev.key.keysym.scancode, true);
-                        }
-                    }
-                    break;
-                case SDL_KEYUP:
-                    input.handle_key(ev.key.keysym.scancode, false);
-                    break;
-                case SDL_CONTROLLERDEVICEADDED:
-                    if (!input.controller) input.open_first_pad();
-                    break;
-                case SDL_JOYDEVICEADDED:
-                    if (!input.controller && !input.joystick) input.open_first_pad();
-                    break;
-                case SDL_CONTROLLERDEVICEREMOVED:
-                case SDL_JOYDEVICEREMOVED:
-                    input.open_first_pad();
-                    break;
-                default:
-                    break;
-            }
-        }
+        while (SDL_PollEvent(&ev)) handle_event(ev);
 
         const uint64_t now = SDL_GetPerformanceCounter();
         double dt = double(now - prev_counter) / freq;
@@ -503,8 +588,31 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             auto sit = script.find(total_ticks);
             if (sit != script.end()) scripted_buttons = sit->second;
 
-            const int buttons = input.poll_buttons() | scripted_buttons;
-            last_buttons = buttons;
+            // --pointer-script: synthetic left-mouse events through the same handler, before this tick's buttons.
+            for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= total_ticks;
+                 ++next_pointer_event) {
+                const PointerEvent& pe = pointer_events[next_pointer_event];
+                SDL_Event se;
+                std::memset(&se, 0, sizeof(se));
+                if (pe.kind == 'm') {
+                    se.type = SDL_MOUSEMOTION;
+                    se.motion.state = SDL_BUTTON_LMASK;
+                    se.motion.x = pe.x;
+                    se.motion.y = pe.y;
+                } else {
+                    se.type = pe.kind == 'd' ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+                    se.button.button = SDL_BUTTON_LEFT;
+                    se.button.state = pe.kind == 'd' ? SDL_PRESSED : SDL_RELEASED;
+                    se.button.x = pe.x;
+                    se.button.y = pe.y;
+                }
+                handle_event(se);
+            }
+
+            // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.
+            const int raw_buttons = input.poll_buttons() | scripted_buttons | ps.game_bits() | ps.take_latched();
+            const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
+            last_buttons = raw_buttons;
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -625,8 +733,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             continue;
         }
         if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
-        if (tex_border && lay.mode == sh::Mode::Full && border_state.pressed_bits != last_buttons) {
+        const bool menu_now = ps.menu_held();
+        if (tex_border && lay.mode == sh::Mode::Full &&
+            (border_state.pressed_bits != last_buttons || border_state.menu_down != menu_now || border_state.hints_on != hints_on)) {
             border_state.pressed_bits = last_buttons;
+            border_state.menu_down = menu_now;
+            border_state.hints_on = hints_on;
             sh::Canvas cv = sh::make_canvas(border_buf.data(), lay_w, lay_h);
             sh::draw_border_region(lay, sh::spec::kPaletteDark, border_state, cv, lay.controls);
             const sh::IRect& c = lay.controls;

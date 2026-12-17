@@ -148,6 +148,18 @@ WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell
 
 `--headless` uses the CPU compositor (the reference, `renderer=cpu`); with a display it reads back the rendered frame (`renderer=` is the SDL renderer name). `console/linux/test_headless.sh` section 15 pins `win_fnv` for six window sizes and states, on x64 and ARM64 under QEMU, and checks the software SDL readback equals the same goldens. `--dump-ppm` is still the 480x432 lit framebuffer.
 
+### Mouse and touch in `full`
+
+In `full` mode the drawn controls work with the mouse and with touch screens; `handheld` and the bare screen ignore pointers. The hit test is the same code the tests check against the web shell (`console/shell/shell_layout.hpp`).
+
+- **Mouse**: the left button presses whatever is under the cursor (D-pad, A, B, START, SELECT). Drag on the D-pad to slide between directions, with the web's 0.25 deadzone and diagonals; the press stays captured when the pointer leaves the pad. Releasing the button anywhere (even outside the window) releases the press.
+- **Touch**: each finger is its own pointer (up to 10), so A and a D-pad direction can be held together, or two buttons with two fingers. Only direct touch screens count; laptop trackpads are ignored. Mouse events SDL synthesises from touch are ignored so a finger never counts twice.
+- **Keyboard and gamepad** keep working at the same time; pointer, key and pad bits are OR-ed each tick, and a tap shorter than one tick still registers.
+- **MENU** (native only, top right of the controls): hold it for about 0.4 s to return to the launcher, exactly like holding Select+Start. It does nothing in the launcher itself, so a touch user cannot quit by accident.
+- **`?`** (top left of the controls) shows or hides the key-hint labels. They start on unless a touch screen is present.
+
+Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted left mouse (down, move, up) in window pixels at tick `t` through the same handler (`console/linux/test_headless.sh` section 16). In `--headless` MENU has no effect, since headless has no chord.
+
 ## Controls
 
 | Ember Pocket | Handheld / GameController | Keyboard Fallback |
@@ -161,6 +173,7 @@ WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell
 | Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
+| Click / touch the drawn controls | -- | `full` border only (see above) |
 
 ## `scripts/` Folder Layout and BMP Icons
 

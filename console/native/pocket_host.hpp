@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "ember_console.hpp"
 #include "shell_layout.hpp"
@@ -40,6 +41,7 @@ struct Options {
     std::string cart_id;
     std::string input_spec;
     std::string dump_ppm;
+    std::string pointer_script;    // testing: "t:x,y,d|m|u;..." mouse events in window pixels (pointer id -1)
     std::string dump_window_ppm;   // headless: CPU-composited window (border + screen); windowed: renderer readback
     std::string market_url;
     std::string market_pubkey;
@@ -76,6 +78,10 @@ struct CartSource {
 };
 
 bool parse_input_spec(const std::string& spec, std::map<int, int>& out);
+
+// --pointer-script: "t:x,y,s;..." with s = d (down), m (move) or u (up); window pixels; entries of one tick keep their order.
+struct PointerEvent { int tick = 0; int x = 0; int y = 0; char kind = 'd'; };
+bool parse_pointer_script(const std::string& spec, std::vector<PointerEvent>& out);
 bool resolve_cart_request(const std::string& req, const std::string& scripts_dir,
                           const std::string& market_dir, CartSource& out, bool quiet);
 bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& market_dir,
