@@ -15,5 +15,12 @@ int main(int argc, char** argv) {
 #ifdef EMBER_POCKET_SDL2
     defaults.run_windowed = &ember::pocket::run_sdl;
 #endif
+    // The Linux ARM handheld build defaults to the handheld border (the screen keeps the largest integer
+    // scale); desktop Linux (and the future Windows/macOS/iOS frontends) default to the full phone shell.
+#if defined(__linux__) && defined(__aarch64__)
+    defaults.border = ember::shell::Border::Handheld;
+#else
+    defaults.border = ember::shell::Border::Full;
+#endif
     return ember::pocket::pocket_main(argc, argv, defaults);
 }

@@ -11,6 +11,7 @@
 #include <string>
 
 #include "ember_console.hpp"
+#include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
 
@@ -39,6 +40,7 @@ struct Options {
     std::string cart_id;
     std::string input_spec;
     std::string dump_ppm;
+    std::string dump_window_ppm;   // headless: CPU-composited window (border + screen); windowed: renderer readback
     std::string market_url;
     std::string market_pubkey;
     bool headless = false;
@@ -52,6 +54,9 @@ struct Options {
     int win_w = 640;
     int win_h = 480;
     int scale = 0;              // if > 0, overrides win_w/win_h to 160*scale x 144*scale
+    bool explicit_size = false; // --width, --height or --scale was given
+    ember::shell::Border border = ember::shell::Border::Full;  // resolved: CLI > EMBER_POCKET_BORDER > PlatformDefaults
+    bool border_explicit = false;  // --border was given
 };
 
 // ---- Cart lookup & loading ----
@@ -90,6 +95,13 @@ bool write_lit_ppm_3x(const std::string& path);
 uint32_t fnv1a_32(const uint8_t* data, size_t len);
 void render_fb_rgba(uint32_t* dst_rgba, int w, int h);
 
+// Initial window size. Full without an explicit size uses full_window_for_scale(full_scale);
+// --scale N with full uses full_window_for_scale(N); otherwise --scale / --width / --height as before.
+ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale);
+// Shared by the headless and windowed paths of --dump-window-ppm.
+bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb);
+void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, const char* renderer, uint32_t win_fnv);
+
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market,
                  bool& watchdog_armed);
 
@@ -98,6 +110,7 @@ using RunWindowed = int (*)(const Options&, CartSource&, ember::linux_market::Ma
 
 struct PlatformDefaults {
     RunWindowed run_windowed = nullptr;
+    ember::shell::Border border = ember::shell::Border::Full;  // default virtual console border of this platform
 };
 
 int pocket_main(int argc, char** argv, const PlatformDefaults& defaults);

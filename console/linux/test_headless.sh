@@ -299,6 +299,8 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
     PM_STAGE="$TMP_DIR/pm_stage"
     bash "$REPO_ROOT/tools/package_portmaster.sh" --stage-only --bin "$BIN" --out "$PM_STAGE" >/dev/null
     bash -n "$PM_STAGE/Ember Pocket.sh"
+    grep -q 'EMBER_POCKET_BORDER:-handheld' "$PM_STAGE/Ember Pocket.sh"
+    grep -q -- '--border "$BORDER"' "$PM_STAGE/Ember Pocket.sh"
     test -x "$PM_STAGE/emberpocket/ember_pocket_native"
     test -f "$PM_STAGE/emberpocket/port.json"
     test -f "$PM_STAGE/emberpocket/scripts/launcher.ember"
@@ -313,6 +315,160 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
     echo "$OUT_PM" | grep -q "catalog=14"
+fi
+
+# SDL-free gate: the host layer and the shell library must never name SDL.
+if grep -nE '#include <SDL|SDL_' "$REPO_ROOT"/console/native/pocket_host.* "$REPO_ROOT"/console/shell/*; then
+    echo "error: console/native/pocket_host.* or console/shell/* mentions SDL" >&2
+    exit 1
+fi
+
+# 15. Window goldens: the virtual console border composed around a deterministic inline cart.
+#     The headless CPU compositor is the reference; the SDL readback must equal it when it is the software renderer.
+WIN_SCRIPTS="$TMP_DIR/win_scripts"
+WIN_SAVES="$TMP_DIR/win_saves"
+mkdir -p "$WIN_SCRIPTS" "$WIN_SAVES"
+cat > "$WIN_SCRIPTS/win_cart.ember" << 'EOF'
+@on_tick
+fn tick() { cls(1); color(11); rect(10, 20, 24, 24); color(8); rect(100, 90, 40, 30); color(7); rect(60, 120, 30, 8); }
+EOF
+
+# FNV-1a of the composed window RGB bytes (one table for x64, ARM64 under QEMU, and the SDL software readback).
+WINDOW_GOLDENS_hh640="160184cc"
+WINDOW_GOLDENS_hh720="478530a7"
+WINDOW_GOLDENS_f1080="db8906a1"
+WINDOW_GOLDENS_f1179="44557b4b"
+WINDOW_GOLDENS_f1080_17="ba7166c4"
+WINDOW_GOLDENS_f1080_16="c79eab07"
+WINDOW_GOLDENS_f1080_late17="ba7166c4"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
+# key|border|W|H|--input|ticks|mode|cells|screen|shell
+WIN_CASES=(
+    "hh640|handheld|640|480||5|mode=handheld|cells=3|screen=80,24,480,432|shell=16,-55,608"
+    "hh720|handheld|720|720||5|mode=handheld|cells=4|screen=40,72,640,576|shell=-45,-34,810"
+    "f1080|full|1080|1920||5|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
+    "f1179|full|1179|2556||5|mode=full|cells=5|screen=189,741,800,720|shell=83,609,1012"
+    "f1080_17|full|1080|1920|0:17|5|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
+    "f1080_16|full|1080|1920|0:16|5|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
+    "f1080_late17|full|1080|1920|0:0,3:17|12|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
+)
+win_run() {  # win_run <headless|sdl> <border> <w> <h> <input> <ticks> <ppm> [extra args...]
+    local kind="$1" border="$2" w="$3" h="$4" input="$5" ticks="$6" ppm="$7"
+    shift 7
+    local args=(--scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --seed 42 --ticks "$ticks"
+                --border "$border" --width "$w" --height "$h" --dump-window-ppm "$ppm")
+    if [ -n "$input" ]; then args+=(--input "$input"); fi
+    if [ "$kind" = headless ]; then
+        ( unset EMBER_POCKET_BORDER; run_bin "$BIN" --headless "${args[@]}" "$@" 2>&1 )
+    else
+        ( unset EMBER_POCKET_BORDER; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" "$@" 2>&1 )
+    fi
+}
+win_field() { echo "$1" | grep '^WINDOW ' | tr ' ' '\n' | grep "^$2=" | head -n 1 | cut -d= -f2-; }
+check_ppm_header() {  # check_ppm_header <file> <w> <h>
+    local hdr want
+    hdr="$(head -n 3 "$1" | tr '\n' ' ')"
+    if [ "$hdr" != "P6 $2 $3 255 " ]; then
+        echo "error: bad PPM header '$hdr' in $1 (want P6 $2 $3 255)" >&2
+        exit 1
+    fi
+    want=$(( $2 * $3 * 3 + ${#hdr} ))
+    if [ "$(wc -c < "$1" | tr -d ' ')" != "$want" ]; then
+        echo "error: $1 has the wrong size (want $want)" >&2
+        exit 1
+    fi
+}
+
+WIN_DONE_REF=""
+for c in "${WIN_CASES[@]}"; do
+    IFS='|' read -r key border w h input ticks e_mode e_cells e_screen e_shell <<< "$c"
+    golden_var="WINDOW_GOLDENS_$key"
+    golden="${!golden_var}"
+    ppm="$TMP_DIR/win_$key.ppm"
+    out="$(win_run headless "$border" "$w" "$h" "$input" "$ticks" "$ppm")"
+    echo "$out" | grep '^WINDOW '
+    check_ppm_header "$ppm" "$w" "$h"
+    got="$(win_field "$out" win_fnv)"
+    if [ "$got" != "$golden" ]; then
+        echo "error: window golden $key: win_fnv=$got, want $golden" >&2
+        exit 1
+    fi
+    [ "$(win_field "$out" border)" = "$border" ] || { echo "error: $key border field" >&2; exit 1; }
+    [ "$(win_field "$out" size)" = "${w}x${h}" ] || { echo "error: $key size field" >&2; exit 1; }
+    [ "$(win_field "$out" renderer)" = "cpu" ] || { echo "error: $key renderer field" >&2; exit 1; }
+    for f in "$e_mode" "$e_cells" "$e_screen" "$e_shell"; do
+        [ "$(win_field "$out" "${f%%=*}")" = "${f#*=}" ] || { echo "error: $key WINDOW field $f (got: $(echo "$out" | grep '^WINDOW '))" >&2; exit 1; }
+    done
+    # The border never changes the cart run: the same DONE line in every 5-tick case.
+    if [ "$ticks" = 5 ]; then
+        done_line="$(echo "$out" | grep '^DONE ')"
+        if [ -z "$WIN_DONE_REF" ]; then WIN_DONE_REF="$done_line"; fi
+        [ "$done_line" = "$WIN_DONE_REF" ] || { echo "error: DONE line moved with the border ($key)" >&2; exit 1; }
+    fi
+done
+
+# Fallbacks and option plumbing.
+out="$(win_run headless full 640 480 "" 5 "$TMP_DIR/win_fb1.ppm")"
+[ "$(win_field "$out" mode)" = "handheld" ] || { echo "error: full 640x480 must fall back to handheld" >&2; exit 1; }
+[ "$(win_field "$out" border)" = "full" ] || { echo "error: requested border must stay full" >&2; exit 1; }
+for b in handheld full; do
+    out="$(win_run headless "$b" 1080 1920 "" 5 "$TMP_DIR/win_fb2.ppm" --fit)"
+    [ "$(win_field "$out" mode)" = "bare" ] || { echo "error: --border $b --fit must report mode=bare" >&2; exit 1; }
+done
+set +e
+run_bin "$BIN" --headless --border bogus --ticks 1 >/dev/null 2>&1
+BOGUS_RC=$?
+set -e
+[ "$BOGUS_RC" = 2 ] || { echo "error: --border bogus exit $BOGUS_RC, want 2" >&2; exit 1; }
+( export EMBER_POCKET_BORDER=bogus; run_bin "$BIN" --headless --cart hello --ticks 1 > "$TMP_DIR/env_bogus.out" 2> "$TMP_DIR/env_bogus.err" )
+grep -q "warning: ignoring EMBER_POCKET_BORDER='bogus'" "$TMP_DIR/env_bogus.err"
+
+# Precedence: CLI > EMBER_POCKET_BORDER > platform default (Linux aarch64: handheld; everywhere else: full).
+case " ${EMBER_RUNNER:-} $(uname -m) " in
+    *aarch64*|*arm64*) DEFAULT_BORDER=handheld ;;
+    *) DEFAULT_BORDER=full ;;
+esac
+prec_run() {  # prec_run <env value or -> [extra args...]
+    local envv="$1"; shift
+    ( unset EMBER_POCKET_BORDER; if [ "$envv" != - ]; then export EMBER_POCKET_BORDER="$envv"; fi
+      run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --seed 42 --ticks 2 \
+          --width 1080 --height 1920 --dump-window-ppm "$TMP_DIR/win_prec.ppm" "$@" 2>/dev/null )
+}
+[ "$(win_field "$(prec_run -)" border)" = "$DEFAULT_BORDER" ] || { echo "error: platform default border should be $DEFAULT_BORDER" >&2; exit 1; }
+[ "$(win_field "$(prec_run handheld)" border)" = handheld ] || { echo "error: env handheld ignored" >&2; exit 1; }
+[ "$(win_field "$(prec_run full)" border)" = full ] || { echo "error: env full ignored" >&2; exit 1; }
+[ "$(win_field "$(prec_run full --border handheld)" border)" = handheld ] || { echo "error: CLI must beat the env" >&2; exit 1; }
+[ "$(win_field "$(prec_run handheld --border full)" border)" = full ] || { echo "error: CLI must beat the env" >&2; exit 1; }
+[ "$(win_field "$(prec_run bogus)" border)" = "$DEFAULT_BORDER" ] || { echo "error: invalid env must fall back to the platform default" >&2; exit 1; }
+
+# --dump-ppm is still the 480x432 lit framebuffer, whatever the border.
+for b in handheld full; do
+    out="$(win_run headless "$b" 1080 1920 "" 5 "$TMP_DIR/win_x.ppm" --dump-ppm "$TMP_DIR/win_fb.ppm")"
+    check_ppm_header "$TMP_DIR/win_fb.ppm" 480 432
+    [ "$(echo "$out" | grep '^DONE ')" = "$WIN_DONE_REF" ] || { echo "error: --dump-ppm run DONE line moved ($b)" >&2; exit 1; }
+done
+
+# SDL branch (dummy driver): the readback must equal the golden when the renderer is software and the size is as requested.
+if echo "$SDL_OUT" | grep -q "built without SDL2"; then
+    echo "SDL window goldens skipped (headless-only build)"
+else
+    for c in "${WIN_CASES[@]}"; do
+        IFS='|' read -r key border w h input ticks _rest <<< "$c"
+        golden_var="WINDOW_GOLDENS_$key"
+        golden="${!golden_var}"
+        out="$(win_run sdl "$border" "$w" "$h" "$input" "$ticks" "$TMP_DIR/win_sdl_$key.ppm")"
+        renderer="$(win_field "$out" renderer)"
+        size="$(win_field "$out" size)"
+        if [ "$renderer" = software ] && [ "$size" = "${w}x${h}" ]; then
+            if [ "$(win_field "$out" win_fnv)" != "$golden" ]; then
+                echo "error: SDL window golden $key: win_fnv=$(win_field "$out" win_fnv), want $golden" >&2
+                exit 1
+            fi
+            check_ppm_header "$TMP_DIR/win_sdl_$key.ppm" "$w" "$h"
+            echo "SDL window golden $key: ok"
+        else
+            echo "SDL window golden $key: skipped (renderer=$renderer size=$size)"
+        fi
+    done
 fi
 
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"

@@ -8,6 +8,7 @@
 #include "lit.hpp"
 #include "market_client.hpp"
 #include "save_format.hpp"
+#include "shell_raster.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -70,6 +71,8 @@ void print_usage(const char* argv0) {
         "  --height H           Window height in pixels (default: 480)\n"
         "  --scale N            Integer window scale multiplier (e.g. 3 or 4)\n"
         "  --fullscreen         Start in fullscreen desktop mode\n"
+        "  --border MODE        Virtual console border: handheld or full (env EMBER_POCKET_BORDER; default per platform)\n"
+        "  --dump-window-ppm PATH  Write the composed window (border + screen) as a P6 PPM and print a WINDOW line\n"
         "  --fit                Use full aspect-preserving letterbox scaling instead of integer scaling\n"
         "  --no-audio           Disable audio output\n"
         "  --quiet              Suppress non-error log output\n"
@@ -572,6 +575,34 @@ void render_fb_rgba(uint32_t* dst_rgba, int w, int h) {
     }
 }
 
+ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale) {
+    using ember::shell::Border;
+    if (opt.border == Border::Full) {
+        if (opt.scale > 0) return ember::shell::full_window_for_scale(opt.scale);
+        if (!opt.explicit_size) return ember::shell::full_window_for_scale(full_scale);
+    }
+    if (opt.scale > 0) return {ember::shell::kSrcW * opt.scale, ember::shell::kSrcH * opt.scale};
+    return {opt.win_w, opt.win_h};
+}
+
+bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+    const size_t n = size_t(w) * size_t(h) * 3;
+    const size_t written = std::fwrite(rgb, 1, n, f);
+    const bool closed_ok = (std::fclose(f) == 0);
+    return written == n && closed_ok;
+}
+
+void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, const char* renderer, uint32_t win_fnv) {
+    using ember::shell::Mode;
+    const char* mode = L.mode == Mode::Full ? "full" : (L.mode == Mode::Handheld ? "handheld" : "bare");
+    std::printf("WINDOW border=%s mode=%s size=%dx%d cells=%d screen=%d,%d,%d,%d shell=%d,%d,%d renderer=%s win_fnv=%08x\n",
+                opt.border == ember::shell::Border::Full ? "full" : "handheld", mode, L.w, L.h, L.cells,
+                L.screen.x, L.screen.y, L.screen.w, L.screen.h, L.shell_x, L.shell_y, L.shell_w, renderer, win_fnv);
+}
+
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
     std::map<int, int> script;
     if (!parse_input_spec(opt.input_spec, script)) {
@@ -654,11 +685,36 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         return 1;
     }
 
+    // --dump-window-ppm: the SDL-free reference compositor (border + nearest-neighbour screen), the same pixels the windowed path draws.
+    ember::shell::ShellLayout win_layout;
+    uint32_t win_fnv = 0;
+    if (!opt.dump_window_ppm.empty()) {
+        const ember::shell::WindowSize ws = initial_window_size(opt, 3);
+        win_layout = ember::shell::layout_shell(opt.border, ws.w, ws.h, opt.fit_scale);
+        std::vector<uint32_t> border(size_t(ws.w) * size_t(ws.h), 0u);
+        ember::shell::Canvas cv = ember::shell::make_canvas(border.data(), ws.w, ws.h);
+        ember::shell::State st;
+        st.pressed_bits = held_buttons;
+        ember::shell::draw_border(win_layout, ember::shell::spec::kPaletteDark, st, cv);
+        std::vector<uint32_t> screen(size_t(ember::shell::kSrcW) * ember::shell::kSrcH, 0u);
+        if (ec_width() == ember::shell::kSrcW && ec_height() == ember::shell::kSrcH) {
+            render_fb_rgba(screen.data(), ember::shell::kSrcW, ember::shell::kSrcH);
+        }
+        std::vector<uint8_t> rgb(size_t(ws.w) * size_t(ws.h) * 3);
+        ember::shell::compose_window(win_layout, border.data(), screen.data(), ws.w, ws.h, rgb.data());
+        if (!write_window_ppm(opt.dump_window_ppm, ws.w, ws.h, rgb.data())) {
+            std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_window_ppm.c_str());
+            return 1;
+        }
+        win_fnv = ember::shell::fnv_rgb_bytes(rgb.data(), rgb.size());
+    }
+
     const uint8_t* fb = ec_framebuffer();
     const uint32_t fb_hash = fb ? fnv1a_32(fb, size_t(ec_width()) * size_t(ec_height())) : 0u;
     if (!opt.quiet) {
         std::printf("DONE cart=%s ticks=%d launches=%d catalog=%d fb_fnv=%08x\n",
                     current.id.c_str(), completed_ticks, launch_count, ec_catalog_count(), fb_hash);
+        if (!opt.dump_window_ppm.empty()) print_window_line(opt, win_layout, "cpu", win_fnv);
     }
     return 0;
 }
@@ -667,6 +723,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     install_signal_handlers();
 
     Options opt;
+    opt.border = defaults.border;
     bool explicit_scripts_dir = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -710,21 +767,35 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.input_spec = need("--input");
         } else if (a == "--dump-ppm") {
             opt.dump_ppm = need("--dump-ppm");
+        } else if (a == "--dump-window-ppm") {
+            opt.dump_window_ppm = need("--dump-window-ppm");
+        } else if (a == "--border") {
+            const std::string v = need("--border");
+            if (v == "handheld") opt.border = ember::shell::Border::Handheld;
+            else if (v == "full") opt.border = ember::shell::Border::Full;
+            else {
+                std::fprintf(stderr, "error: --border must be handheld or full\n");
+                return 2;
+            }
+            opt.border_explicit = true;
         } else if (a == "--width") {
             if (!parse_int_arg(need("--width"), opt.win_w) || opt.win_w <= 0) {
                 std::fprintf(stderr, "error: --width must be positive\n");
                 return 2;
             }
+            opt.explicit_size = true;
         } else if (a == "--height") {
             if (!parse_int_arg(need("--height"), opt.win_h) || opt.win_h <= 0) {
                 std::fprintf(stderr, "error: --height must be positive\n");
                 return 2;
             }
+            opt.explicit_size = true;
         } else if (a == "--scale") {
             if (!parse_int_arg(need("--scale"), opt.scale) || opt.scale <= 0) {
                 std::fprintf(stderr, "error: --scale must be positive\n");
                 return 2;
             }
+            opt.explicit_size = true;
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--fit") {
@@ -737,6 +808,16 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             std::fprintf(stderr, "error: unknown argument '%s'\n", a.c_str());
             print_usage(argv[0]);
             return 2;
+        }
+    }
+
+    if (!opt.border_explicit) {
+        const char* env_border = std::getenv("EMBER_POCKET_BORDER");
+        if (env_border && *env_border) {
+            const std::string v = env_border;
+            if (v == "handheld") opt.border = ember::shell::Border::Handheld;
+            else if (v == "full") opt.border = ember::shell::Border::Full;
+            else std::fprintf(stderr, "warning: ignoring EMBER_POCKET_BORDER='%s' (expected handheld or full)\n", env_border);
         }
     }
 

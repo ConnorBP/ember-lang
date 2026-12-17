@@ -8,12 +8,7 @@
 #include "lit.hpp"
 #include "market_client.hpp"
 #include "save_format.hpp"
-
-#include "ember_console.hpp"
-#include "console_catalog.hpp"
-#include "lit.hpp"
-#include "market_client.hpp"
-#include "save_format.hpp"
+#include "shell_raster.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -37,35 +32,6 @@
 namespace fs = std::filesystem;
 
 namespace ember::pocket {
-
-// ---- Viewport scaling (R36S 640x480 4:3 -> 3x 480x432; ANS13 720x720 1:1 -> 4x 640x576) ----
-struct ViewportRect {
-    int x = 0, y = 0, w = 0, h = 0;
-};
-
-ViewportRect compute_viewport(int win_w, int win_h, int src_w, int src_h, bool fit_scale) {
-    if (win_w <= 0 || win_h <= 0 || src_w <= 0 || src_h <= 0) return {0, 0, src_w, src_h};
-    if (!fit_scale) {
-        int scale = std::min(win_w / src_w, win_h / src_h);
-        if (scale >= 1) {
-            int dst_w = src_w * scale;
-            int dst_h = src_h * scale;
-            // Use exact integer scale when it fills at least 75% of the limiting dimension
-            // (hits 3x = 480x432 on 640x480 R36S and 4x = 640x576 on 720x720 ANS13).
-            bool good_fill = (dst_w * 4 >= win_w * 3) || (dst_h * 4 >= win_h * 3);
-            if (good_fill) {
-                return {(win_w - dst_w) / 2, (win_h - dst_h) / 2, dst_w, dst_h};
-            }
-        }
-    }
-    // Aspect-preserving letterbox/pillarbox scaling.
-    double sx = double(win_w) / double(src_w);
-    double sy = double(win_h) / double(src_h);
-    double s = std::min(sx, sy);
-    int dst_w = std::max(1, int(std::lround(double(src_w) * s)));
-    int dst_h = std::max(1, int(std::lround(double(src_h) * s)));
-    return {(win_w - dst_w) / 2, (win_h - dst_h) / 2, dst_w, dst_h};
-}
 
 // ---- Polyphonic chiptune audio synth (8 voices, matches web/console/audio.js) ----
 struct Voice {
@@ -345,8 +311,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
-    const int init_w = (opt.scale > 0) ? (ec_width() * opt.scale) : opt.win_w;
-    const int init_h = (opt.scale > 0) ? (ec_height() * opt.scale) : opt.win_h;
+    // Full without an explicit size: the largest of 4x/3x/2x whose shell fits the usable desktop, else 2x.
+    int full_k = 2;
+    {
+        SDL_Rect usable{};
+        if (SDL_GetDisplayUsableBounds(0, &usable) == 0) {
+            for (int k : {4, 3, 2}) {
+                const ember::shell::WindowSize ws = ember::shell::full_window_for_scale(k);
+                if (ws.w <= usable.w && ws.h <= usable.h) { full_k = k; break; }
+            }
+        }
+    }
+    const ember::shell::WindowSize init_size = initial_window_size(opt, full_k);
+    const int init_w = init_size.w;
+    const int init_h = init_size.h;
     Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
     if (opt.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 
@@ -357,7 +335,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_Quit();
         return 1;
     }
-    if (opt.fullscreen) SDL_ShowCursor(SDL_DISABLE);
+    bool is_fullscreen = opt.fullscreen;
 
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -383,6 +361,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         return 1;
     }
 
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+
     AudioSynth synth;
     if (!opt.no_audio && !synth.init() && !opt.quiet) {
         std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n",
@@ -393,6 +373,51 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     input.open_first_pad();
 
     std::vector<uint32_t> rgba(size_t(fb_w) * size_t(fb_h));
+
+    // ---- Border: a window-sized streaming texture (re-rasterised on relayout, controls band only on a pressed change) ----
+    namespace sh = ember::shell;
+    sh::ShellLayout lay;
+    int lay_w = -1, lay_h = -1;
+    std::vector<uint32_t> border_buf;
+    SDL_Texture* tex_border = nullptr;
+    sh::State border_state;
+    int last_buttons = 0;
+    bool warned_border_tex = false;
+
+    auto update_cursor = [&]() {
+        SDL_ShowCursor((is_fullscreen && lay.mode != sh::Mode::Full) ? SDL_DISABLE : SDL_ENABLE);
+    };
+    auto relayout = [&](int w, int h) {
+        lay_w = w; lay_h = h;
+        if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
+        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale);
+        if (lay.mode != sh::Mode::Bare) {
+            tex_border = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+            if (tex_border) SDL_SetTextureBlendMode(tex_border, SDL_BLENDMODE_NONE);
+            if (!tex_border) {
+                if (!warned_border_tex && !opt.quiet) {
+                    std::fprintf(stderr, "warning: border texture unavailable (%s); drawing the bare screen\n", SDL_GetError());
+                }
+                warned_border_tex = true;
+                lay = sh::layout_shell(opt.border, w, h, true);  // Bare until the next relayout
+            } else {
+                border_buf.assign(size_t(w) * size_t(h), 0u);
+                sh::Canvas cv = sh::make_canvas(border_buf.data(), w, h);
+                border_state.pressed_bits = last_buttons;
+                sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
+                SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
+            }
+        }
+        update_cursor();
+    };
+    auto render_frame = [&](bool present) {
+        SDL_SetRenderDrawColor(ren, 11, 14, 20, 255);
+        SDL_RenderClear(ren);
+        if (tex_border && lay.mode != sh::Mode::Bare) SDL_RenderCopy(ren, tex_border, nullptr, nullptr);
+        SDL_Rect dst{lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h};
+        SDL_RenderCopy(ren, tex, nullptr, &dst);
+        if (present) SDL_RenderPresent(ren);
+    };
     bool running = true;
     int chord_ticks = 0;
     bool wait_chord_release = false;
@@ -432,7 +457,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                             Uint32 f = SDL_GetWindowFlags(win);
                             const bool now_fs = (f & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
                             SDL_SetWindowFullscreen(win, now_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-                            SDL_ShowCursor(now_fs ? SDL_DISABLE : SDL_ENABLE);
+                            is_fullscreen = now_fs;
+                            update_cursor();
                         } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
                             synth.muted.store(!synth.muted.load(std::memory_order_relaxed),
                                               std::memory_order_relaxed);
@@ -478,6 +504,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (sit != script.end()) scripted_buttons = sit->second;
 
             const int buttons = input.poll_buttons() | scripted_buttons;
+            last_buttons = buttons;
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -593,13 +620,23 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
         int out_w = init_w, out_h = init_h;
         SDL_GetRendererOutputSize(ren, &out_w, &out_h);
-        ViewportRect vp = compute_viewport(out_w, out_h, fb_w, fb_h, opt.fit_scale);
-        SDL_Rect dst{vp.x, vp.y, vp.w, vp.h};
-
-        SDL_SetRenderDrawColor(ren, 11, 14, 20, 255);
-        SDL_RenderClear(ren);
-        SDL_RenderCopy(ren, tex, nullptr, &dst);
-        SDL_RenderPresent(ren);
+        if (out_w <= 0 || out_h <= 0) {  // minimised: skip the frame
+            if (steps == 0) SDL_Delay(1);
+            continue;
+        }
+        if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
+        if (tex_border && lay.mode == sh::Mode::Full && border_state.pressed_bits != last_buttons) {
+            border_state.pressed_bits = last_buttons;
+            sh::Canvas cv = sh::make_canvas(border_buf.data(), lay_w, lay_h);
+            sh::draw_border_region(lay, sh::spec::kPaletteDark, border_state, cv, lay.controls);
+            const sh::IRect& c = lay.controls;
+            if (c.x0 < c.x1 && c.y0 < c.y1) {
+                SDL_Rect r{c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0};
+                SDL_UpdateTexture(tex_border, &r, border_buf.data() + size_t(c.y0) * size_t(lay_w) + size_t(c.x0),
+                                  lay_w * int(sizeof(uint32_t)));
+            }
+        }
+        render_frame(true);
 
         if (steps == 0) SDL_Delay(1);
     }
@@ -617,8 +654,36 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     current.id.c_str(), total_ticks, launch_count, ec_catalog_count(), fb_hash);
     }
 
+    // --dump-window-ppm: re-render the last frame without presenting and read the pixels back.
+    if (!opt.dump_window_ppm.empty()) {
+        int out_w = init_w, out_h = init_h;
+        SDL_GetRendererOutputSize(ren, &out_w, &out_h);
+        if (out_w <= 0 || out_h <= 0) {
+            std::fprintf(stderr, "error: window has no drawable area for --dump-window-ppm\n");
+            exit_code = 1;
+        } else {
+            if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
+            render_fb_rgba(rgba.data(), fb_w, fb_h);
+            SDL_UpdateTexture(tex, nullptr, rgba.data(), fb_w * int(sizeof(uint32_t)));
+            render_frame(false);
+            std::vector<uint8_t> rgb(size_t(out_w) * size_t(out_h) * 3);
+            if (SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_RGB24, rgb.data(), out_w * 3) != 0) {
+                std::fprintf(stderr, "error: SDL_RenderReadPixels failed: %s\n", SDL_GetError());
+                exit_code = 1;
+            } else if (!write_window_ppm(opt.dump_window_ppm, out_w, out_h, rgb.data())) {
+                std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_window_ppm.c_str());
+                exit_code = 1;
+            } else if (!opt.quiet) {
+                SDL_RendererInfo info{};
+                SDL_GetRendererInfo(ren, &info);
+                print_window_line(opt, lay, info.name ? info.name : "unknown", sh::fnv_rgb_bytes(rgb.data(), rgb.size()));
+            }
+        }
+    }
+
     input.close_pad();
     synth.shutdown();
+    if (tex_border) SDL_DestroyTexture(tex_border);
     SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
