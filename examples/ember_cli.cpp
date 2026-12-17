@@ -1664,8 +1664,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 //   2. filename starts with `runtime_trap_`         -> RUN, expect exit 70
 //   3. filename starts with `invalid_` or `sema_invalid_` -> SEMA-ONLY,
 //      expect exit 2 (compile fail: parse or sema error)
-//   4. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
-//      -> SEMA-ONLY, expect exit 0 (sema OK; no execution)
+//   4. filename starts with `parse_only_` -> PARSE-ONLY, expect exit 0
+//   5. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
+//      -> SEMA-ONLY (full compile front end, GA-TOOL-12), expect exit 0 (sema OK; no execution)
 //
 // `// expect: N` takes priority over filename conventions — a sema_valid_*
 // file with `// expect: 6` is RUN (expected 6), not sema-only.
@@ -1867,11 +1868,16 @@ static TestClassifier classify_test(const fs::path& filepath) {
     } else if (name.rfind("sema_valid_", 0) == 0 || name == "valid_realtime.ember") {
         // sema_valid_* and the realtime contract positive probe must sema OK.
         tc.kind = TestClassifier::Kind::SemaOk; tc.expected_exit = 0;
-    } else {
-        // Everything else (valid_*, runtime_*, import_*, lifecycle_*, etc.):
-        // parse-only check. The bash script only parse-checks these (some
-        // valid_* files have sema issues that are not part of the test contract).
+    } else if (name.rfind("parse_only_", 0) == 0) {
+        // Explicit opt-out: fixtures that call host natives no ember host
+        // registers only have to parse (mirrors tests/run_lang_tests.sh).
         tc.kind = TestClassifier::Kind::ParseOk; tc.expected_exit = 0;
+    } else {
+        // Everything else (valid_*, runtime_*, import_*, lifecycle_*, user
+        // files, etc.): full front-end compile (parse + imports + sema), no
+        // execution. This used to be parse-only, which reported a file with
+        // an undefined name as "ok" (GA-TOOL-12 false green).
+        tc.kind = TestClassifier::Kind::SemaOk; tc.expected_exit = 0;
     }
     if (tc.kind == TestClassifier::Kind::SemaFail || tc.kind == TestClassifier::Kind::ParseFail) {
         tc.expect_errors = std::move(expect_errors);

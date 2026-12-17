@@ -1164,7 +1164,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 ### B. Correctness and safety (P0 first)
 
 - **`throw` runs pending `defer`s** (GA-LANG-01, P0, spec change) — On x64, ARM64 and the interpreter, `throw` skips every pending `defer` (probe `q07`: 5 where 15 is expected), so `defer release(h)` leaks locks and resources. The self-hosted compiler does run them. Fix: in-function cleanups before the catch jump, plus a cleanup-only handler on `catch_bufs` for cross-frame unwinding. This changes `CODEGEN_SPEC` §13 (`:737` says "M5 does not add exception/trap unwinding"): edit it and the gotchas page, state that runtime traps still bypass defers, and test that a division by zero inside `try` still skips them and that budget and depth accounting are unchanged. **Dependency:** none. **Status:** TODO.
-- **`ember test` false greens** (GA-TOOL-12, P0) — A file with an undefined name reports "ok 1/1", because unannotated files are parse-only. Fully compile them; independent of `@test` discovery (GA-TOOL-02) and `assert` (GA-LANG-08). **Dependency:** none. **Status:** TODO.
+- **`ember test` false greens** (GA-TOOL-12, P0) — A file with an undefined name reports "ok 1/1", because unannotated files are parse-only. Fully compile them; independent of `@test` discovery (GA-TOOL-02) and `assert` (GA-LANG-08). **Dependency:** none. **Status:** DONE (2026-12): unclassified files are sema-checked; `parse_only_*` opts out.
 - **Global initializers start at zero without a diagnostic** (GA-SAFE-02, P0 for the fold, P1 for the diagnostic) — By spec (`TYPE_SYSTEM` §11.5: "A plain `global` that cannot fold still starts at zero") and with no diagnostic, two cases lay down zero bytes or null handles:
   - A global aggregate initialized from a `const` aggregate, or containing one: `global g: i64[2] = Z;` reads 0 on x64, ARM64 and in carts. This is B-F9, and it is broader than `BACKLOG_2026-12-01` §3.3 records.
   - A global with a non-constant initializer (`global N: i64 = seven();`).
@@ -1517,7 +1517,9 @@ pervasive and error-prone.
   `tests/lang/`) classifies each file: a `// expect: N` comment → RUN, expect
   exit N; `runtime_trap_*` → RUN, expect 70; `invalid_*` → parse-only,
   expect fail; `sema_invalid_*` → sema-only, expect fail; `sema_valid_*` →
-  sema-only, expect OK; everything else → parse-only, expect OK. It reuses the
+  sema-only, expect OK; `parse_only_*` → parse-only, expect OK; everything else
+  → sema-only (full compile front end, no execution), expect OK (GA-TOOL-12: was
+  parse-only, which reported a file with an undefined name as green). It reuses the
   per-file compile flow factored into a reusable `run_one_file` helper (with
   `sema_only`/`parse_only` modes), resets extension state between files, prints
   a `N/M passed` summary, exits non-zero on any failure, and is wired as the

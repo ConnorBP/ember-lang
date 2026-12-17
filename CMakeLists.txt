@@ -1218,6 +1218,11 @@ add_test(NAME ember_test_cli COMMAND ember_cli test ${CMAKE_CURRENT_SOURCE_DIR}/
             --trust-test-flags
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 300)
+add_test(NAME ember_test_false_green
+         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ember_test_false_green
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ember_test_false_green.cmake)
+set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
 
 # End-to-end H12 regression: invoke the real CLI emit-em path, then load the
 # artifact and inspect its nonzero initialized-global bytes.
