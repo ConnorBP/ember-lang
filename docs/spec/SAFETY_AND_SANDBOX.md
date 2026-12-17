@@ -328,8 +328,8 @@ sets 0 or a host-sized value at startup (`BINDING_API.md`).
 
 Fully specified in CODEGEN_SPEC.md Section 9 (exact instruction sequence).
 Summary of the safety-relevant policy decisions:
-- Always checked, in both debug and release builds - unlike overflow
-  checks (Section 6), bounds checks are **never** compile-flag-disabled,
+- Always checked, in both debug and release builds - unlike signed
+  integer overflow checks (`--debug` only, Section 7), bounds checks are **never** compile-flag-disabled,
   because an out-of-bounds access is a direct host-memory-corruption
   vector (the actual security-relevant property ../planning/DESIGN.md Section 5
   promises: "no raw pointer arithmetic exposed to script" is only
@@ -413,6 +413,21 @@ host-callable functions (mirrors the surveyed native-JIT language's `runtime_err
   This distinction matters for host error-handling/logging policy,
   not for the underlying unwind mechanism, which is identical either
   way.
+- **Integer traps.** Three arithmetic traps exist, recorded through the same
+  unwind (`TrapReason` in `src/context.hpp`):
+  - `DivByZero` ("integer division by zero"): `x / 0` and `x % 0` at any
+    integer width, in every build.
+  - `DivOverflow` ("signed division overflow"): signed `MIN / -1` and
+    `MIN % -1` at the operand's declared width (`i8`..`i64`), in every build.
+    Before this batch `i8`/`i16`/`i32` wrapped silently and `i64` reported
+    itself as a divide by zero.
+  - `IntegerOverflow` ("signed integer overflow"): **only in a `--debug`
+    build** (`CodeGenCtx::checked_arith`; off by default for the CLI,
+    `ember test`, the console and embedders). A signed `+ - *`, unary `-`,
+    `++`/`--` or `+= -= *=` whose exact result does not fit the operand's
+    declared width traps. Release builds wrap; unsigned arithmetic wraps in
+    both. Design: CODEGEN_SPEC.md Section 10.3. Float-to-integer `as`
+    never traps: it saturates (TYPE_SYSTEM.md Section 6).
 - **All traps funnel through one unwind primitive.** There is exactly
   one "abort this guarded entry" mechanism in the whole engine
   (Section 2's host-managed checkpoint); bounds/budget/depth/div-zero/overflow/

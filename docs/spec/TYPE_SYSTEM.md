@@ -8,11 +8,15 @@ layout, conversions, and ABI limits; future extensions are labeled inline.
 | Type | Width | Align | Notes |
 |---|---|---|---|
 | `bool` | 1 byte | 1 | Stored as 0/1. Any nonzero read from host memory via a binding is *not* implicitly truthy  -  only script-produced bools are guaranteed 0/1; a `bool` field read from a host struct is the host's responsibility to keep canonical (documented requirement in BINDING_API.md, not enforced by codegen  -  enforcing it would cost a normalize-on-every-read branch we don't want). |
-| `i8/i16/i32/i64` | 1/2/4/8 | = width | Two's complement, signed ops (checked overflow in debug, see CODEGEN_SPEC.md Section 10). |
-| `u8/u16/u32/u64` | 1/2/4/8 | = width | Wraparound always defined. |
+| `i8/i16/i32/i64` | 1/2/4/8 | = width | Two's complement. Signed `+ - *`, unary `-`, `++`/`--` and `+= -= *=` wrap in a release build and trap `IntegerOverflow` under `--debug` (Section 7.1, `CODEGEN_SPEC.md` Section 10). |
+| `u8/u16/u32/u64` | 1/2/4/8 | = width | Wraparound always defined, in release and in `--debug`. |
 | `f32` | 4 | 4 | IEEE-754 binary32. |
 | `f64` | 8 | 8 | IEEE-754 binary64. |
 | `void` | 0 |  -  | Return-type only. Not a value type  -  cannot declare a `void` variable/field/param. |
+
+Float literals are `digits . digits` with an optional exponent after the fraction or
+after plain digits: `1.5`, `1e9`, `1.5e3`, `2.5E-3`, `6.02e+23` (an exponent may follow a
+fraction).
 
 No `char`/`wchar` distinct type in v1 - text is `u8` byte slices
 (Section 4). String literals come in two forms: `"..."` (the regular
@@ -206,9 +210,17 @@ memory-indirection concept in the whole language.
 - **Explicit cast (`as`) semantics**:
   - int narrowing: truncation (bit-pattern truncate, matches C).
   - int widening signed: sign-extend. unsigned: zero-extend.
-  - int->float: rounds to nearest, ties to even (one rounding, also for
-    `i64 as f32`). Unsigned integer sources are not yet accepted (sema
-    rejects `u32 as f64`).
+  - int->float: rounds to nearest, ties to even, with a single rounding
+    (also for `i64 as f32` and `u64 as f32`, never a double rounding
+    through `f64`). Unsigned sources are accepted: `u8..u32` convert
+    their zero-extended value, and a `u64` at or above 2^63 converts as
+    the unsigned value (`18446744073709551615 as f64` is 2^64, not -1).
+    Every backend (x64, ARM64, the interpreter) and every compile-time
+    evaluator agrees (`ember::numconv::int_to_f64` / `int_to_f32`,
+    `src/num_convert.hpp`; `tests/lang/valid_math_i2f_*`).
+  - `f64 as f32` rounds to nearest, ties to even; a magnitude above
+    `f32` MAX becomes `+Inf`/`-Inf`; NaN stays NaN. `f32 as f64` is exact.
+    Identical on every backend.
   - float->int (`f32` or `f64` source, any plain `i8..i64` or `u8..u64`
     target - float to unsigned is allowed) is **saturating**, the same
     in debug and release, on every backend (x64, ARM64, the interpreter)
@@ -275,6 +287,11 @@ memory-indirection concept in the whole language.
   `i32` is a **compile error**, must write `if (x != 0)`.
 - Bitwise (`& | ^ ~ << >>`) only defined on integer types (any
   width/signedness), same-type-required rule for binary forms.
+  Shift semantics (unchanged by the overflow work, and not checked in
+  `--debug`): the count is taken modulo 64 for every operand width
+  (so an `i32` `1 << 33` shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C) and the result is
+  normalized back to the operand's width; `>>` is arithmetic for signed
+  and logical for unsigned operands.
   `<<`/`>>` right-hand operand may be any unsigned integer type
   (shift amount doesn't need to match the shifted value's type)  - 
   the one deliberate exception to "same type required," because
@@ -309,6 +326,64 @@ memory-indirection concept in the whole language.
   like any other native call, CODEGEN_SPEC.md Section 8). **Ambiguous or
   missing operator overload** is a compile error with the attempted
   `(op, lhs_type, rhs_type)` triple in the message.
+
+### 7.1 Integer arithmetic: overflow, division, shifts
+
+There is no promotion. Both operands share one type and the operation
+is performed, and its result normalized, at that declared width
+(`i8 + i8` is an `i8`, never an `i32` that is narrowed later).
+
+| operation | release (default) | `--debug` |
+|---|---|---|
+| signed `+ - *`, unary `-`, `++`, `--` (prefix and postfix), `+= -= *=` on `i8/i16/i32/i64` | two's-complement wrap | trap `IntegerOverflow` ("signed integer overflow") when the exact result does not fit the operand's declared width |
+| the same on `u8/u16/u32/u64` | wraps | wraps (never traps) |
+| `<< >>` | see Section 7 (count mod 64) | unchanged, never traps |
+| `x / 0`, `x % 0` (any integer width) | trap `DivByZero` | trap `DivByZero` |
+| signed `MIN / -1` and `MIN % -1` (`MIN` of the operand width) | trap `DivOverflow` ("signed division overflow") | trap `DivOverflow` |
+
+- `--debug` is a per-compile flag (CLI `--debug`, `// flags: --debug`
+  in a `tests/lang` fixture, the embedder's `CodeGenCtx::checked_arith`
+  and `SemaLimits::checked_arith`). It is OFF by default everywhere,
+  including `ember test` and the console. A compiled `.em` records
+  the mode in its header (`MODULES.md`) and is refused by a host
+  running the other mode.
+- A unary minus applied directly to an integer literal is a literal,
+  not a negation: `-9223372036854775808` is a valid `i64` literal and
+  `-128 as i8` is `i8` MIN, in both modes. `-x` where `x` holds `MIN` is a real
+  negation and traps under `--debug`.
+- Division is C99: the quotient truncates toward zero and the remainder
+  takes the dividend's sign (`-7 / 2` is `-3`, `-7 % 2` is `-1`,
+  `7 % -2` is `1`). `MIN / -1` and `MIN % -1` are the only signed
+  cases whose result is not representable (undefined in C, a hardware
+  fault on x86 `idiv`); here they trap `DivOverflow` at EVERY signed
+  width in EVERY build, so `i8`, `i16` and `i32` no longer wrap to
+  `MIN` / `0`. Unsigned division only traps on a zero divisor.
+- Compile-time evaluation agrees with run time. The folders (const
+  declarations, global initializers, `constexpr`, `static_assert`,
+  `assert_eq` elision, the constant folds in lowering and the optimizer
+  passes) reject `/ 0`, `% 0` and `MIN / -1` at the operand's width
+  with a compile error, and under `--debug` also reject a signed
+  `+ - * neg` whose exact result does not fit ("constant expression
+  overflows i32 (debug build)"). In an ordinary expression, a fold that
+  would overflow in `--debug` is left in place so the run-time check
+  traps; in release it wraps like the hardware.
+
+**Release-build behaviour changes of the integer/float semantics batch**
+(`fix/p0-correctness-batch-2`; everything not listed here is unchanged in
+release, and `--debug` is new):
+- `i8`/`i16`/`i32` `MIN / -1` and `MIN % -1` now trap `DivOverflow`
+  (they used to wrap to `MIN` and `0`).
+- `i64` `MIN / -1` and `MIN % -1` now report `DivOverflow` and the message
+  "signed division overflow" (they used to be reported as a divide by zero).
+- Float -> int `as` saturates at the target width: x64 `1e30 as i64` is
+  `INT64_MAX` (was `INT64_MIN`), `1e30 as i32` is `INT32_MAX` (was 0), `NaN`
+  is 0 on every backend, and the interpreter gives `INT64_MAX` (it gave -1).
+  A constant such as `const Y: i64 = 1e30 as i64;` now compiles (it was a
+  "does not fit" error) and folds to the saturated value.
+- Unsigned <-> float casts are accepted (`u32 as f64`, `f64 as u64`, ...);
+  sema used to reject them.
+- A float literal may carry an exponent after a fraction (`1.5e3`; it was a
+  parse error).
 
 ## 8. Function signature types & `void` enforcement
 
@@ -429,7 +504,7 @@ that declared annotated routines with parameters.
 The small C-style conveniences added in the completeness pass
 (`../planning/GAP_ANALYSIS.md` Section 5). Each is cheap and C-expected; semantics here
 keep them consistent with the rules above (same-type-required, no
-implicit promotion, debug-checked overflow).
+implicit promotion, `--debug`-checked overflow, Section 7.1).
 
 ### 11.1 Ternary `?:`
 
@@ -452,9 +527,10 @@ Integer operands only (`i*`/`u*`, any width); applying to `bool`/`f*`/
 struct is a compile error (no `++` on a float, matching C - many
 footguns removed). `++x` returns the new value; `x++` returns the old
 value (postfix needs a temp - lowered to load, increment, store,
-yield-old). **Checked overflow in debug** (same flag as arithmetic,
-`CODEGEN_SPEC.md` Section 10) - `x++` past `INT64_MAX` traps in debug,
-wraps in release. Operand must be an lvalue (assignable: local,
+yield-old). **Checked overflow under `--debug`** (same flag as arithmetic,
+Section 7.1, `CODEGEN_SPEC.md` Section 10) - `x++` on a signed `MAX`
+(and `x--` on `MIN`) traps `IntegerOverflow` at the operand's declared
+width in debug, wraps in release; unsigned always wraps. Operand must be an lvalue (assignable: local,
 field, index) - `++(x + 1)` is a compile error. Acts on the operand
 **once** (not twice - relevant only if the lvalue has side effects in
 its address computation, e.g. `arr[f()]++` calls `f()` exactly once,
@@ -503,8 +579,9 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   width. The folder covers `+ - * / %`, bit ops, shifts, comparisons,
   `&&`/`||`, casts, a constant ternary, `sizeof`/`offsetof` and `constexpr`
   calls with constant arguments. A cycle, a mutable global, a call that is
-  not constexpr, a division by zero or a signed `MIN / -1` at the const's width, a float-to-integer
-  cast that does not fit, a non-constant ternary condition, an aggregate or
+  not constexpr, a division by zero or a signed `MIN / -1` at the const's width (in `--debug` also a
+  signed `+ - * neg` that overflows the const's width), a float-to-integer
+  cast (never an error now: it saturates, Section 6), a non-constant ternary condition, an aggregate or
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a
   string literal; a non-empty one inside a struct or array const is

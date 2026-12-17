@@ -179,7 +179,7 @@ ember test tests/lang --trust-test-flags   # native test runner: classify + comp
 CLI reference:
 
 ```
-ember run <file.ember> [--fn NAME] [--dump] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
+ember run <file.ember> [--fn NAME] [--dump] [--debug] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
 ember emit-em <file.ember> <out.em>      # precompile without running
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
 ember test [dir] [--trust-test-flags]   # run every .ember file in <dir> (default tests/lang/); a file's
@@ -197,6 +197,12 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
   `void` exits 0. The `--load-em` path instead uses `int(result)` (no 31-bit
   mask) before the same OS 8-bit truncation, so the two paths agree on the
   low byte but differ on whether bit 31 is cleared first.
+- `--debug` (also on `test`, `emit-em`, `bundle`, `bench`, `pipe`, `live`, `--load-em`; per-fixture
+  `// flags: --debug`) compiles a debug build: signed `+ - *`, unary `-`, `++`/`--` and `+= -= *=`
+  trap `IntegerOverflow` when the result does not fit the operand's declared width. The default is a
+  release build, where they wrap. Unsigned arithmetic always wraps; `MIN / -1` and `MIN % -1` trap
+  `DivOverflow` and `x / 0` traps `DivByZero` in both builds. A `.em` records the mode and is refused
+  by a host running the other one.
 - `--fn` overrides the entry. `--dump` prints each compiled fn's slot, byte
   size, and reloc count. `--emit-em` precompiles to a `.em` bundle.
 - `--ffi` / `--allow-io` grant FFI permission: enable the I/O natives

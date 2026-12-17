@@ -19,7 +19,7 @@ let c: i64 = (a as i64) + b;
 
 `+`, `-`, `*`, `/`, `%`
 
-Both operands must be the exact same type. The result type equals the operand type. Arithmetic is checked for overflow in debug builds (an overflowing add, subtract, or multiply traps) and wraps silently in release builds.
+Both operands must be the exact same type. The result type equals the operand type. Arithmetic happens at the declared width (there is no promotion: `i8 + i8` is an `i8`). In a release build (the default) a signed overflow wraps in two's complement. Under `--debug` an overflowing signed add, subtract, multiply, negation, `++`/`--` or `+= -= *=` traps `integer overflow` instead; unsigned arithmetic wraps in both modes.
 
 ```ember
 fn add_two(a: i32, b: i32) -> i32 {
@@ -33,7 +33,9 @@ fn average(a: f64, b: f64) -> f64 {
 
 `%` is integer remainder; it requires integer operands of the same type, same as the other arithmetic operators.
 
-Integer division truncates toward zero and the remainder takes the sign of the dividend (as in C99): `-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`. A zero divisor traps (`divide by zero`). A signed `MIN / -1` or `MIN % -1` at the operand's own width (`i8`, `i16`, `i32` or `i64`) traps `division overflow` in every build, and a constant one is a compile error. Unsigned division only traps on a zero divisor.
+Integer division truncates toward zero and the remainder takes the sign of the dividend (as in C99): `-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`. A zero divisor traps (`divide by zero`) in every build. A signed `MIN / -1` or `MIN % -1` at the operand's own width (`i8`, `i16`, `i32` or `i64`) traps `division overflow` in every build, and a constant one is a compile error. Unsigned division only traps on a zero divisor.
+
+A unary minus applied directly to an integer literal is part of the literal, so `-9223372036854775808` is a valid `i64` literal and `-128 as i8` is `i8` MIN, in both modes; `-x` for an `x` holding the type's MIN is a real negation (wraps in release, traps under `--debug`).
 
 ## Comparison Operators
 
@@ -77,7 +79,7 @@ fn is_positive_and_even(v: i32) -> bool {
 
 `&`, `|`, `^`, `~`, `<<`, `>>`
 
-Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type.
+Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type. The shift count is taken modulo 64 whatever the width of the shifted value (not masked to the width as in C), and the result is truncated back to that width (an `i32` `1 << 33` is `0`); `>>` is arithmetic (sign-filling) for signed values and logical for unsigned ones. Shifts never trap, in either mode.
 
 ```ember
 fn set_flag(flags: u32, bit: u32) -> u32 {
@@ -126,7 +128,7 @@ total %= 5;
 
 `++`, `--` (prefix and postfix)
 
-These apply only to integer lvalues: locals, struct fields, and indexed array/slice elements. Prefix returns the new (post-modification) value; postfix returns the old (pre-modification) value. Overflow is checked in debug builds.
+These apply only to integer lvalues: locals, struct fields, and indexed array/slice elements. Prefix returns the new (post-modification) value; postfix returns the old (pre-modification) value. Under `--debug` a signed `++`/`--` that overflows its type traps `integer overflow`; in release it wraps. Unsigned wraps always.
 
 ```ember
 let mut i: u32 = 0u;
@@ -145,7 +147,7 @@ Ember distinguishes explicit narrowing casts from implicit safe widening.
 
 - Narrowing an integer type (`i64 as i32`, `u32 as u16`)
 - Converting between signed and unsigned, same or different width (`i32 as u32`, `u8 as i64`)
-- Converting between integer and float (`i32 as f64`, `f64 as i32`)
+- Converting between integer and float (`i32 as f64`, `u64 as f64`, `f64 as i32`, `f64 as u8`)
 - Converting integer to `bool` or `bool` to integer
 
 ```ember
@@ -158,6 +160,22 @@ let unsigned: u32 = signed as u32;
 let flag: bool = (1 as bool);
 let as_int: i32 = flag as i32;
 ```
+
+**Float to integer is saturating**, the same in debug and release on every platform (x64, ARM64, the interpreter, and constant folding): the value is truncated toward zero, `NaN` becomes 0, and anything out of range clamps to the TARGET type's MIN or MAX (to 0 for an unsigned target). There is no trap and no undefined result.
+
+| expression | result |
+|---|---|
+| `2.9 as i32`, `-2.9 as i32` | `2`, `-2` |
+| `-0.5 as i32`, `-0.999 as u8` | `0`, `0` |
+| `NaN as i32`, `NaN as u64` | `0`, `0` |
+| `1e30 as i32`, `+Inf as i32` | `2147483647` |
+| `-1e30 as i32`, `-Inf as i32` | `-2147483648` |
+| `300.7 as u8`, `300.7 as i8` | `255`, `127` |
+| `-1.0 as u32` | `0` |
+| `1e30 as i64` | `9223372036854775807` |
+| `1e30 as u64`, `1.8446744073709552e19 as u64` | `18446744073709551615` |
+
+**Integer to float** rounds to nearest, ties to even, in one step, including for unsigned sources (`18446744073709551615 as f64` is `18446744073709551616.0`, not `-1.0`) and `i64 as f32`. `f64 as f32` rounds the same way and overflows to infinity; `f32 as f64` is exact.
 
 **Implicit widening** happens automatically, no `as` needed, for safe same-kind conversions that cannot lose information:
 

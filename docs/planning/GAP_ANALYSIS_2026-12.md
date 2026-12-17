@@ -656,6 +656,7 @@ preprocessor, no method syntax.
 - **Tracked:** no.
 
 #### GA-LANG-02 — Float→int `as` differs across x64, ARM64 and the interpreter
+- **Status (2026-12-17):** C++ backends and folders DONE on `fix/p0-correctness-batch-2` (saturating at the target width everywhere, `src/num_convert.hpp`, `TYPE_SYSTEM.md` §6, `valid_math_f2i_*`); the `self_hosted/codegen.ember` mirror remains. Correction to the evidence below: the interpreter did NOT fully saturate (it returned `-1` for `1e30 as i64`).
 - **Priority / effort / deps:** P1 · S · none (spec-permitted divergence; needed before the GA-IOS-02 parity gate)
 - **Evidence:** Probe `p44` converts `1e30 as i64` and `NaN as i64` and bit-encodes the result.
 
@@ -735,6 +736,7 @@ preprocessor, no method syntax.
 - **Tracked:** no.
 
 #### GA-LANG-05 — Numeric literals: `1.5e3` is rejected, and common C forms are missing
+- **Status (2026-12-17):** PARTIAL on `fix/p0-correctness-batch-2`: `1.5e3`, `2.5E-3`, `6.02e+23` lex as floats (C++ lexer). The `self_hosted/lex.ember` mirror and the new literal forms remain.
 - **Priority / effort / deps:** P1 for the bug, P2 for the new forms · S · none
 - **Evidence:**
   - `p13`: `1.5e3` is rejected with the parse error "expected ';'" (planner re-run). The lexer
@@ -837,6 +839,7 @@ preprocessor, no method syntax.
 - **Tracked:** partial (`ROADMAP.md:553`).
 
 #### GA-LANG-11 — Numeric conversion gaps
+- **Status (2026-12-17):** PARTIAL on `fix/p0-correctness-batch-2`: unsigned↔float casts DONE on every backend and folder (single rounding; u64 ≥ 2^63). Enum casts, `f64_bits` and the literal-range check remain.
 - **Priority / effort / deps:** P2 · M · GA-LANG-02
 - **Evidence:**
   - `p45`: `u32 as f64` gives "invalid cast" (`sema.cpp:4958-4961`).
@@ -1072,6 +1075,7 @@ preprocessor, no method syntax.
 - **Tracked:** no. SAFETY §6 calls the single bit YAGNI.
 
 #### GA-SAFE-05 — Checked arithmetic mode and integer semantics
+- **Status (2026-12-17):** DONE on `fix/p0-correctness-batch-2` except `@checked` and debug-by-default for `ember test`/IDE (decided: OFF by default). `--debug` traps signed overflow (`IntegerOverflow`), `MIN/-1` and `MIN%-1` trap `DivOverflow` at every width, shifts documented (unchanged).
 - **Priority / effort / deps:** P1 · M · none
 - **Evidence:**
   - `p06`, `p07`, `p36` and `ov_add`: signed overflow wraps on every backend.
@@ -2147,7 +2151,7 @@ by the review; pointers, not corrections).
 | GA-SAFE-02 | Globals: fold const aggregates (P0); diagnose non-foldable (P1) | P0/P1 | S–M | — |
 | GA-SAFE-03 | HandleTable: quota, OOM trap, generations | P0 | M | — |
 | GA-TOOL-12 | `ember test` compiles unannotated files (false greens) | P0 | S | — |
-| GA-LANG-02 | Deterministic float→int (before the IOS-02 parity gate) | P1 | S | — |
+| GA-LANG-02 | Deterministic float→int (before the IOS-02 parity gate) — C++ DONE, self-hosted mirror remains | P1 | S | — |
 | GA-SAFE-04 | Permission split (with GA-DOCS-01) | P1 | M | — |
 | GA-CI-01 | Linux x64 CI job + sanitizers | P1 | S | — |
 | GA-PERF-05 | Interpreter rewrite | P1 | L | — |
@@ -2165,12 +2169,12 @@ by the review; pointers, not corrections).
 | GA-COMP-06 | Execution-differential fuzzing | P1 | L | IOS-02 |
 | GA-LANG-03 | Namespaced types | P1 | S | — |
 | GA-LANG-04 | Slice `len` + sub-slicing | P1 | M | — |
-| GA-LANG-05 | Literal fixes | P1 | S | — |
+| GA-LANG-05 | Literal fixes — PARTIAL (`1.5e3` done) | P1 | S | — |
 | GA-LANG-06 | Narrow constant adaptation (B-F10) | P1 | S–M | — |
 | GA-LANG-07 | Exhaustive match (missing-variant diagnostic first) + patterns | P1 | M | — |
 | GA-LANG-08 | `assert` builtin | P1 | S | — |
 | GA-LANG-09 | Self-hosted language parity | P1 | M | LANG-01/04 |
-| GA-SAFE-05 | Checked arithmetic + int semantics | P1 | M | — |
+| GA-SAFE-05 | Checked arithmetic + int semantics — DONE except `@checked` / debug-by-default | P1 | M | — |
 | GA-SAFE-06 | Stack limit (TC43) | P1 | M | — |
 | GA-SAFE-07 | IR signing + verifier (D1) | P1 | L | — |
 | GA-SAFE-09 | Audit-backlog ledger | P1 | S | — |
@@ -2202,7 +2206,7 @@ by the review; pointers, not corrections).
 | GA-IOS-07 | `ember.xcframework` + Swift package | P2 | M | IOS-01, EMBED-02 |
 | GA-IOS-08 | AOT design spike | P2 | S | IOS-01 |
 | GA-LANG-10 | Fixed arrays by value | P2 | M | — |
-| GA-LANG-11 | Numeric conversions | P2 | M | LANG-02 |
+| GA-LANG-11 | Numeric conversions — PARTIAL (unsigned↔float done) | P2 | M | LANG-02 |
 | GA-LANG-12 | Callable types | P2 | M | — |
 | GA-LANG-13 | Tagged unions | P2 | L | LANG-07 |
 | GA-LANG-14 | Typed built-in containers (decision) | P2 | L | user decision, RT-01 |
@@ -2314,7 +2318,7 @@ foundation runs in parallel with items 1-3), then P0, then P1.
 | GA-SAFE-10 non-`mut` `let` aggregates | Would diagnose writes through immutable `let` aggregates | Not queued: needs a user decision; measure in-tree hits and ship an automated `let` -> `let mut` fix before any warning |
 | GA-SAFE-02 globals | Const aggregates fold correctly (a specified-behaviour change; TYPE_SYSTEM §11.5 and §12 edited); non-foldable initializers are diagnosed | Warning by default (error under `--strict-globals`) until `tests/`, `console/carts/` and `examples/` are audited and the user approves; later, real `__init_globals` |
 | GA-SAFE-04 permissions | `--allow-io` no longer grants native code | `--ffi` keeps its full meaning; add `--allow-native-code`; one-release deprecation warning when a script reaches a native-code native under `--allow-io`, then the hard cut; embedders unchanged |
-| GA-LANG-02 float→int | x64 out-of-range results change from INT_MIN (or 0 for narrow targets) to saturating | TYPE_SYSTEM:209-213 already calls out-of-range casts implementation-defined; replace that text; ARM64 and the interpreter already saturate |
+| GA-LANG-02 float→int | x64 out-of-range results change from INT_MIN (or 0 for narrow targets) to saturating | TYPE_SYSTEM:209-213 already calls out-of-range casts implementation-defined; replace that text; ARM64 saturated, the interpreter only partly (`1e30 as i64` gave -1): all now saturate at the target width (DONE on fix/p0-correctness-batch-2) |
 | GA-COMP-04 `-O1` default | Default runs get passes | Only after rollback (GA-COMP-03) lands; `-O0` restores today's behaviour; obfuscation profiles and `--passes` unchanged |
 | GA-PERF-07 metering | Unit counts and trap points move | Re-baseline the unit goldens in one commit (frame hashes unchanged); note it in the console guide |
 | GA-PERF-06 cart passes | None for budgets (units identical) | Versioned pipeline recorded in cart metadata |
