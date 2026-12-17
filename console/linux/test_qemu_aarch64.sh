@@ -177,6 +177,10 @@ echo "== [shell] Running pocket_shell_test (integer border layout, hit test, Poi
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_shell_test
 $QEMU_CMD "$BUILD_DIR/pocket_shell_test" --repo "$REPO_ROOT"
 
+echo "== [display] Running pocket_display_test (GL-free display core: LUT, blur weights, cell gap, ladder, pass plan) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
+$QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
+
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
