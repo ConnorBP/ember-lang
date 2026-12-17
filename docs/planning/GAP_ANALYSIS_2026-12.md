@@ -922,8 +922,15 @@ preprocessor, no method syntax.
   - `p86`: `f"{a:4}"` is rejected.
   - `p89`: enums interpolate as integers.
   - `q01`: parameters are mutable while `let` is immutable.
+  - Found while fixing Mosskeep (2026-12-17): a global array needs a fully written-out literal.
+    `global buf: u8[432];` gives "expected '='", and there is no repeat form (`[0; 432]` gives "expected ']'"). A cart
+    that wants a 432-byte scratch buffer has to spell out 432 zeros. Mosskeep's lighting.ember carries four
+    2592-entry literals for this reason.
 - **Gap:** These are frequent paper cuts compared with the C-family languages users come from.
 - **Proposal, in this order:**
+  0. Array repeat literals `[v; N]` (any constant `v` of the element type, `N` a constant), accepted wherever an
+     array literal is, and zero-default globals (`global buf: u8[432];` starts zeroed, as locals already do).
+     Both are front-end only: the global store is already zero-filled before initializers run.
   1. Range for-each, lowered to a counted loop so LSR and bounds-elim can see it.
   2. Field defaults.
   3. f-string specifiers and enum names.

@@ -94,6 +94,10 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - **Growable arrays** of any POD element (structs, `f64`, `i32`, typed enums), with `len`, iteration, bounds-checked indexing and the GA-SAFE-03 quotas.
   - **Typed maps:** numeric keys first; string keys after GA-RT-01 handle reclamation.
   - **Compatibility:** the existing `array_*` and `map_*` natives keep working, and console carts are unchanged.
+- [ ] **Array Repeat Literals `[v; N]` & Zero-Default Globals** (`docs/planning/GAP_ANALYSIS_2026-12.md` GA-LANG-16 item 0; found 2026-12-17 fixing Mosskeep):
+  - `global buf: u8[432];` is a parse error ("expected '='"), and `[0; 432]` does not exist, so a cart's scratch buffer needs a written-out literal.
+  - Add `[v; N]` wherever array literals are allowed, and zero-default global arrays and scalars, documented in TYPE_SYSTEM and the guide.
+  - Tests: lang fixtures on x64, the interpreter and ARM64; the console store image is unchanged for carts that do not use the new forms.
 - [ ] **Split `PERM_FFI` (Console Output vs FS/Process/Native Code) & Fix the First-Run Path** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-04, GA-DOCS-01): add `PERM_CONSOLE`, `PERM_FS_READ`/`WRITE`, `PERM_PROCESS`, `PERM_NATIVE_CODE`, `PERM_THREAD` in `src/binding_builder.hpp` with `PERM_FFI` kept as the all-bits alias; grant `PERM_CONSOLE` by default in `ember run/test/live`; add `--allow-native-code`; narrow `--allow-io` (a documented alias of `--ffi`) only after a one-release deprecation warning when a script reaches `call_raw`/`make_executable` under it; fix the `--ffi` help text; rewrite `docs/guide/01-getting-started.md` around `ember run hello.ember`; verify with a CI doc-test of the getting-started and README `ember` blocks and probe `rawcode.ember` failing under `--allow-io`.
 - [ ] **Byte-Based Stack Limit (TC43)** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-06; user-queued 2026-12-17):
   - Add `context_t::stack_limit`, appended so no JIT offset moves.
