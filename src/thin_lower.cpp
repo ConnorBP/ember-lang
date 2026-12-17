@@ -2756,6 +2756,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         return true;
     }
     if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+        if (fl->is_len) return false;   // `.len` is a value, never a place
         Place b;
         if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref && fl->base->ty->elem) {
             LoweredValue bv = lower_expr(*fl->base);
@@ -4268,6 +4269,43 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
         if (c->elided) return { LoweredValue::Scalar, 0, 0, ex.ty };  // compile-time-folded assert_eq_*: no instrs
         return lower_call(*c, 0, 0, loc);
+    }
+    if (auto* lf = dynamic_cast<const FieldExpr*>(&ex); lf && lf->is_len) {
+        // GA-LANG-04: `.len` / len(x). A slice's length is the second word of
+        // its {ptr,len} pair; a fixed array / string literal is sema's constant.
+        // The base is still evaluated (place resolution runs its bounds and
+        // null checks) unless it is a plain local / global path.
+        const Expr& lb = *lf->base;
+        const bool slice_base = lf->len_const < 0;
+        const bool pure_path = [&] {
+            const Expr* x = &lb;
+            while (auto* f2 = dynamic_cast<const FieldExpr*>(x)) {
+                if (f2->base && f2->base->ty && f2->base->ty->is_gc_ref) return false;
+                x = f2->base.get();
+            }
+            return dynamic_cast<const Ident*>(x) != nullptr || dynamic_cast<const StringLit*>(x) != nullptr;
+        }();
+        LoweredValue sv{};
+        if (slice_base || !pure_path) {
+            Place bp;
+            if (resolve_place(lb, bp, /*durable=*/false)) sv = read_place(bp, loc);
+            else sv = lower_expr(lb);
+        }
+        if (!slice_base) {
+            VReg cv = new_vreg(&type_i64());
+            ThinInstr& ci = emit(ThinOp::ConstInt, cv, 0, 0, loc);
+            ci.imm.i = lf->len_const; ci.meta.type = &type_i64(); ci.meta.width = 8;
+            return { LoweredValue::Scalar, cv, 0, &type_i64() };
+        }
+        sv = home_slice(sv, loc);
+        if (sv.kind != LoweredValue::Slice || sv.vreg == 0) {
+            fail("`.len` of something that did not lower to a slice");
+            return { LoweredValue::Scalar, 0, 0, &type_i64() };
+        }
+        VReg res = new_vreg(&type_i64());
+        ThinInstr& m = emit(ThinOp::Move, res, sv.vreg + 1, 0, loc);
+        m.meta.type = &type_i64(); m.meta.width = 8;
+        return { LoweredValue::Scalar, res, 0, &type_i64() };
     }
     if (dynamic_cast<const IndexExpr*>(&ex) || dynamic_cast<const FieldExpr*>(&ex)) {
         // Element / field reads go through the shared place resolver: one

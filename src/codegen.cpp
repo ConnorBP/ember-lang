@@ -2937,6 +2937,7 @@ struct CG {
             return true;
         }
         if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            if (fl->is_len) return false;   // `.len` is a value, never a place
             Place bp;
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
                 eval(*fl->base);
@@ -4707,6 +4708,30 @@ void CG::eval(const Expr& ex) {
         // nested field, array/slice element) or of a struct-returning call.
         // Slice / lambda fields load both words (an embedded slice word is
         // absolute - K2); narrow fields load their exact width.
+        if (fl->is_len) {
+            // GA-LANG-04: `.len` / len(x). Slice: eval the base ({rax=ptr,
+            // rdx=len}) and move the length into rax. Fixed array / string
+            // literal: sema's constant, after evaluating a base that is more
+            // than a plain local/global path (its bounds / null checks run).
+            if (fl->len_const < 0) {
+                eval(*fl->base);
+                e.mov_reg_reg(Reg::rax, Reg::rdx);
+                return;
+            }
+            const Expr* root = fl->base.get();
+            bool pure = true;
+            while (auto* inner = dynamic_cast<const FieldExpr*>(root)) {
+                if (inner->base && inner->base->ty && inner->base->ty->is_gc_ref) pure = false;
+                root = inner->base.get();
+            }
+            if (!dynamic_cast<const Ident*>(root) && !dynamic_cast<const StringLit*>(root)) pure = false;
+            if (!pure) {
+                Place bp;
+                if (!emit_place(*fl->base, bp)) eval(*fl->base);
+            }
+            mov_imm64(Reg::rax, fl->len_const);
+            return;
+        }
         Place p;
         if (!emit_place(*fl, p)) cg_fail("unsupported field access");
         load_place_value(p);

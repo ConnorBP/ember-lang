@@ -318,6 +318,14 @@ struct IndexExpr: Expr { ExprPtr base, index;
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
 struct FieldExpr: Expr { ExprPtr base; std::string field;
+    // `len(x)` / `x.len()` / `x.len` on a slice, fixed array or string literal
+    // (GA-LANG-04). Sema's len rewrite turns the calls into a FieldExpr with
+    // from_len_call set; check_expr sets is_len when the base is a slice (the
+    // length is a load of the fat pointer's second word) or a fixed array /
+    // string literal (len_const >= 0 is the compile-time constant).
+    bool from_len_call = false;
+    bool is_len = false;
+    int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
 struct ViewExpr : Expr { ExprPtr base;              // arr[..]

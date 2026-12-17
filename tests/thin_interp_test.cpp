@@ -2363,12 +2363,14 @@ int main() {
     std::printf("[SKIP] [38] EMBER_LANG_FIXTURES not defined for this target\n");
 #endif
 
-    // [39] GA-LANG-03: namespaced struct/enum types (M::P, bare P inside M).
+    // [39] GA-LANG-03: namespaced struct/enum types (M::P, bare P inside M);
+    // GA-LANG-04: len(x) / .len (valid_len_slices, valid_len_matchdefer).
     // Fixtures with no global initializers (compile() zero-fills globals).
 #ifdef EMBER_LANG_FIXTURES
     {
         struct Fx { const char* name; int64_t want; };
-        const Fx fxs[] = {{"ns_struct_bare_inside", 71}, {"ns_same_name_two_namespaces", 32}};
+        const Fx fxs[] = {{"ns_struct_bare_inside", 71}, {"ns_same_name_two_namespaces", 32},
+                          {"len_slices", 216}, {"len_matchdefer", 73}};
         for (const Fx& fx : fxs) {
             std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_" + fx.name + ".ember";
             std::string src;
