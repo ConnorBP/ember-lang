@@ -51,16 +51,6 @@ global g_dead: bool = false;
 global g_has_lance: i64 = 0;
 global g_has_ward: i64 = 0;
 
-// Chamber-entry snapshot. enter_room() records the chamber's state and what the player carries; "RETRY CHAMBER"
-// puts both back, so a retry undoes everything done in the chamber (puzzles, key, door, relics, upgrade, score).
-global g_snap_from_east: i64 = 0;
-global g_snap_keys: i64 = 0;
-global g_snap_score: i64 = 0;
-global g_snap_max_hp: i64 = 0;
-global g_snap_lance: i64 = 0;
-global g_snap_ward: i64 = 0;
-global g_snap_rm: i64[11] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
 global g_stele_open: i64 = -1;
 global g_stele_guard: i64 = 0;
 global g_reset_hold: i64 = 0;
@@ -72,76 +62,6 @@ global g_play_ticks: i64 = 0;
 fn show_toast(msg_id: i64, ticks: i64) {
     g_msg_id = msg_id;
     g_msg_t = ticks;
-}
-
-fn snapshot_chamber(room: i64, from_east: i64) {
-    g_snap_from_east = from_east;
-    g_snap_keys = g_keys;
-    g_snap_score = g_score;
-    g_snap_max_hp = g_max_hp;
-    g_snap_lance = g_has_lance;
-    g_snap_ward = g_has_ward;
-    g_snap_rm[0] = rm_sw_done[room];
-    g_snap_rm[1] = rm_plate_done[room];
-    g_snap_rm[2] = rm_braz_done[room];
-    g_snap_rm[3] = rm_braz_mask[room];
-    g_snap_rm[4] = rm_crack_done[room];
-    g_snap_rm[5] = rm_heal_used[room];
-    g_snap_rm[6] = rm_stele_read[room];
-    g_snap_rm[7] = rm_door_open[room];
-    g_snap_rm[8] = rm_key_taken[room];
-    g_snap_rm[9] = rm_rel_mask[room];
-    g_snap_rm[10] = rm_upg_taken[room];
-}
-
-fn restore_chamber(room: i64) {
-    g_keys = g_snap_keys;
-    g_score = g_snap_score;
-    g_max_hp = g_snap_max_hp;
-    g_has_lance = g_snap_lance;
-    g_has_ward = g_snap_ward;
-    rm_sw_done[room] = g_snap_rm[0];
-    rm_plate_done[room] = g_snap_rm[1];
-    rm_braz_done[room] = g_snap_rm[2];
-    rm_braz_mask[room] = g_snap_rm[3];
-    rm_crack_done[room] = g_snap_rm[4];
-    rm_heal_used[room] = g_snap_rm[5];
-    rm_stele_read[room] = g_snap_rm[6];
-    rm_door_open[room] = g_snap_rm[7];
-    rm_key_taken[room] = g_snap_rm[8];
-    rm_rel_mask[room] = g_snap_rm[9];
-    rm_upg_taken[room] = g_snap_rm[10];
-    // Back to the pristine bake; replay_chamber_lighting() re-adds what the restored state lit or opened.
-    lightmap_restore_meta(room);
-    lightmap_restore_lit(room);
-    g_room_dirty[room] = 0;
-    g_room_reset[room] = 0;
-}
-
-// The lighting patches play applies for each piece of chamber state (the gate and crack tables use -1 for none,
-// which the patchers ignore). Needs the chamber's tiles loaded and g_lit_off on the chamber.
-fn replay_chamber_lighting(room: i64) {
-    let cnt: i64 = RM_UBRAZ_CNT[room];
-    for (let mut i: i64 = 0; i < cnt; i += 1) {
-        if ((rm_braz_mask[room] & (1 << i)) != 0) {
-            lightmap_patch_brazier(RM_UBRAZ_TX[room * 4 + i], RM_UBRAZ_TY[room * 4 + i]);
-        }
-    }
-    if (rm_sw_done[room] != 0) {
-        lightmap_patch_open(RM_SGATE1_TX[room], RM_SGATE1_TY[room]);
-        lightmap_patch_open(RM_SGATE2_TX[room], RM_SGATE2_TY[room]);
-    }
-    if (rm_plate_done[room] != 0) {
-        lightmap_patch_open(RM_PGATE1_TX[room], RM_PGATE1_TY[room]);
-        lightmap_patch_open(RM_PGATE2_TX[room], RM_PGATE2_TY[room]);
-    }
-    if (rm_braz_done[room] != 0) {
-        lightmap_patch_open(RM_BGATE1_TX[room], RM_BGATE1_TY[room]);
-        lightmap_patch_open(RM_BGATE2_TX[room], RM_BGATE2_TY[room]);
-    }
-    if ((rm_crack_done[room] & 1) != 0) { lightmap_patch_open(RM_CRACK1_TX[room], RM_CRACK1_TY[room]); }
-    if ((rm_crack_done[room] & 2) != 0) { lightmap_patch_open(RM_CRACK2_TX[room], RM_CRACK2_TY[room]); }
-    if (rm_door_open[room] != 0) { lightmap_patch_open(RM_DOOR_TX[room], RM_DOOR_TY[room]); }
 }
 
 fn enter_room(room: i64, from_east: i64) {
@@ -199,35 +119,6 @@ fn entities_reset_game() {
     g_boss_state = BOSS_DORMANT;
     g_boss_hp = 9;
     enter_room(0, 0);
-}
-
-fn entities_retry_chamber() {
-    let room: i64 = g_room;
-    // Everything done in the chamber since it was entered is undone, the upgrade and the score included.
-    restore_chamber(room);
-    if (room == 5 && g_boss_defeated == 0) {
-        rm_braz_mask[5] = 0;   // the Hearth braziers belong to the fight: every attempt starts with them unlit
-        g_boss_state = BOSS_DORMANT;
-        g_boss_hp = 9;
-        g_boss_phase = 0;
-        g_boss_inv = 0;
-        g_boss_beam_t = 0;
-    }
-    g_hp = g_max_hp;
-    g_inv = 45;
-    g_dash_t = 0;
-    g_dash_cd = 0;
-    g_pulse_t = 0;
-    g_flare_t = 0;
-    g_shake = 0;
-    g_bump_cd = 0;
-    g_trans_t = 0;
-    g_stele_open = -1;
-    g_stele_guard = 0;
-    g_reset_hold = 0;
-    g_dead = false;
-    enter_room(room, g_snap_from_east);
-    replay_chamber_lighting(room);
 }
 
 fn damage_player(src_x: i64, src_y: i64) {
