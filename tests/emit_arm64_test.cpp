@@ -1334,16 +1334,29 @@ int main() {
     // [32b] GA-LANG-01: `throw` runs pending defers in every unwound frame
     // (unwind pads + throw-site cleanup, thin_lower.cpp), through the real AArch64 emit.
     {
-        struct Fx { const char* name; int64_t want; };
-        const Fx fxs[] = {{"cross_frame", 215}, {"defer_throws", 9}};
+        // Global-free sources (this harness does not lower globals); the thrown
+        // value is the observable: a defer that throws replaces the one in flight.
+        struct Fx { const char* name; const char* src; int64_t want; };
+        const Fx fxs[] = {
+            {"cross_frame",
+             "fn bad(v: i64) -> i64 { throw v; }\n"
+             "fn leaf(x: i64) -> i64 { throw x; }\n"
+             "fn mid(x: i64) -> i64 { defer bad(2); let r: i64 = leaf(x); return r; }\n"
+             "fn outer(x: i64) -> i64 { defer bad(7); return mid(x) + 1; }\n"
+             "fn main() -> i64 { let mut r: i64 = 0;\n"
+             "  try { r = outer(5); } catch (e) { r = e; }\n"
+             "  return r; }\n", 7},
+            {"defer_throws",
+             "fn bad(v: i64) -> i64 { throw v; }\n"
+             "fn catch_frame() -> i64 { let mut r: i64 = 0;\n"
+             "  try { defer bad(5); throw 8; } catch (e) { r = e; }\n"
+             "  return r; }\n"
+             "fn normal_exit() -> i64 { { defer bad(8); } return 0; }\n"
+             "fn main() -> i64 { let mut r: i64 = 0;\n"
+             "  try { r = normal_exit(); } catch (e) { r = e; }\n"
+             "  return catch_frame() * 10 + r; }\n", 58}};
         for (const Fx& fx : fxs) {
-            std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_defer_on_throw_" + fx.name + ".ember";
-            std::string src;
-            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
-                char buf[4096]; size_t n;
-                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
-                std::fclose(fp);
-            }
+            std::string src = fx.src;
             auto m = compile_safe(src, /*max_depth=*/64);
             char b[200];
             std::snprintf(b, sizeof b, "[32b] defer-on-throw %s: compiles (safety ON)", fx.name);

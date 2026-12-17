@@ -483,6 +483,12 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   whose initializer cannot fold at all (a call, another mutable global) still
   starts at zero, but `ember_cli` now warns about it, and `--strict-globals` makes
   it a sema error.
+  A const-aggregate chain inside arithmetic or a computed index (`S.x + S.y`,
+  `Z[K - 2]`, `[Z[0], Z[1] * 2]`) is not folded for globals: the global starts at
+  zero with that warning (or errors under `--strict-globals`), even though every
+  operand is a const. Only a bare const name or a pure field / literal-index
+  chain folds. `const B: T = A` (a const naming a const aggregate) remains a sema
+  error while `global g: T = A` bakes.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be

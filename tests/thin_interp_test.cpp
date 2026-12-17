@@ -2308,6 +2308,7 @@ int main() {
 
     // [38] GA-LANG-01: `throw` runs pending defers in every unwound frame
     // (interpreter = WASM / console semantics). Same fixtures as the lang suite.
+#ifdef EMBER_LANG_FIXTURES
     {
         struct Fx { const char* name; int64_t want; };
         const Fx fxs[] = {{"same_fn", 15}, {"cross_frame", 215}, {"nested", 42},
@@ -2358,6 +2359,9 @@ int main() {
             ck(!t2 && g == 0, "[38] the trap did not run the pending defer (G == 0)");
         }
     }
+#else
+    std::printf("[SKIP] [38] EMBER_LANG_FIXTURES not defined for this target\n");
+#endif
 
     run_security_fix_probes();
     run_round2_probes();

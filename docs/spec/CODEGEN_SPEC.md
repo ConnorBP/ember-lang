@@ -742,7 +742,8 @@ Defers are lexical-block-exit LIFO cleanups (M5); GA-LANG-01 adds `throw` as a b
   frame the try body's pending defers run before the catch body. Defers of the
   catching frame outside the try body are untouched and run when their own
   block exits. An uncaught throw runs every unwound frame's pending defers and
-  then raises the `UnhandledThrow` trap.
+  then raises the `UnhandledThrow` trap (inside a coroutine it instead ends the
+  coroutine and the resumer gets 0; see the coroutine note below).
 - Lowering. A `throw` whose innermost handler is in the same function first
   runs the intervening scopes' cleanups statically, then executes `Throw`. A
   block in which a script call (direct, method, indirect, lambda or
@@ -777,7 +778,8 @@ Defers are lexical-block-exit LIFO cleanups (M5); GA-LANG-01 adds `throw` as a b
   try/catch function, not register-allocated, and the loop passes skip it.
 - Coroutines and threads have their own catch stacks: a throw never crosses a
   coroutine or thread boundary (an uncaught throw inside a coroutine runs that
-  coroutine's pending defers, then traps). A suspended coroutine that is
+  coroutine's pending defers and ends the coroutine; it does not raise
+  `UnhandledThrow` in the resumer, which receives 0 - pre-existing behaviour). A suspended coroutine that is
   destroyed does not run its pending defers.
 - The self-hosted preview compiler runs only the throwing function's own
   pending defers (down to its innermost enclosing `try`); it does not run

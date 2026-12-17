@@ -317,7 +317,13 @@ static void usage(FILE* out) {
         "                       with `// expect: N` instead of the exit code;\n"
         "                       --trust-test-flags honours a file's permission-\n"
         "                       widening `// flags: --ffi` header, which otherwise\n"
-        "                       fails that test without running it)\n"
+        "                       fails that test without running it).\n"
+        "                       Unannotated files are fully front-end compiled\n"
+        "                       (parse + imports + sema), so files that need host\n"
+        "                       or FFI natives fail; name them `parse_only_*` to\n"
+        "                       opt out, or add `// flags: --ffi` with\n"
+        "                       --trust-test-flags. `// expect-error: TEXT` marks\n"
+        "                       a negative test under any file name.\n"
         "  ember pipe <config>  run a dataflow pipeline (Family C)\n"
         "  ember live <file.ember> [--tick [--tick-count N] [--tick-interval MS]\n"
         "                       [--poll-ms MS]]  live-coding reload runner (Family C)\n"
@@ -1670,7 +1676,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 //   3. filename starts with `invalid_` or `sema_invalid_` -> SEMA-ONLY,
 //      expect exit 2 (compile fail: parse or sema error)
 //   4. filename starts with `parse_only_` -> PARSE-ONLY, expect exit 0
-//   5. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
+//   5. a file with `// expect-error:` / `// expect-error-count:` (any name not
+//      matched above) -> SEMA-ONLY, expect a compile failure
+//   6. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
 //      -> SEMA-ONLY (full compile front end, GA-TOOL-12), expect exit 0 (sema OK; no execution)
 //
 // `// expect: N` takes priority over filename conventions — a sema_valid_*
@@ -1880,6 +1888,10 @@ static TestClassifier classify_test(const fs::path& filepath) {
         // Explicit opt-out: fixtures that call host natives no ember host
         // registers only have to parse (mirrors tests/run_lang_tests.sh).
         tc.kind = TestClassifier::Kind::ParseOk; tc.expected_exit = 0;
+    } else if (!expect_errors.empty() || expect_error_count >= 0) {
+        // `// expect-error:` / `// expect-error-count:` mark a negative test
+        // whatever the file is called (full front end, expect a compile failure).
+        tc.kind = TestClassifier::Kind::SemaFail; tc.expected_exit = 2;
     } else {
         // Everything else (valid_*, runtime_*, import_*, lifecycle_*, user
         // files, etc.): full front-end compile (parse + imports + sema), no
