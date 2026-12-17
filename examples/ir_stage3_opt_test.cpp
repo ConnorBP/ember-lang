@@ -567,7 +567,7 @@ fn main() -> i64 {
         }
     }
 
-    // ── 7. bounds-elim R1 (counted-loop range proof): JIT == thin_interp parity ──
+    // ── 7. bounds-elim forms: JIT == thin_interp parity (R1 removal is disabled, see git log) ──
     {
         const char* SRC_FORMS = R"(
 fn w_fill_sum() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 64) { s = s + a[i]; i = i + 1; } return s; }
@@ -588,15 +588,9 @@ fn main() -> i64 {
             o.passes = spec;
             o.enable_regalloc = true;
             auto m = compile_mod(SRC_FORMS, o);
-            ck(m != nullptr, "BE-R1: forms compiled");
+            ck(m != nullptr, "BE: forms compiled");
             if (!m) continue;
-            ck(call0(*m) == 42 && interp0(*m) == 42, "BE-R1: forms JIT == thin_interp == 42");
-            if (spec == kFull || std::string(spec) == "ssa,bounds-elim")
-                for (const char* fn : {"w_fill_sum", "f_for", "f_nested", "w_step2"}) {
-                    const ThinFunction* ir = find_ir(*m, fn);
-                    ck(ir && count_op(*ir, ThinOp::BoundsCheck) == 0,
-                       (std::string("BE-R1: ") + fn + " has no BoundsCheck").c_str());
-                }
+            ck(call0(*m) == 42 && interp0(*m) == 42, "BE: forms JIT == thin_interp == 42");
         }
     }
 

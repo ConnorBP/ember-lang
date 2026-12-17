@@ -1409,6 +1409,12 @@ foreach(spec IN LISTS _ember_be_valid_specs)
     ember_passes_case(be_r1_forms_${_ember_be_n} valid_bounds_elim_forms.ember 42 "${spec}")
     math(EXPR _ember_be_n "${_ember_be_n} + 1")
 endforeach()
+# as-casts lower to Cast (not Move): a width-truncated IV must not be treated as range-proven for Mod->And.
+foreach(spec "lsr" "ssa,bounds-elim,lsr" "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+    string(MD5 _h "${spec}")
+    string(SUBSTRING "${_h}" 0 6 _h)
+    ember_passes_case(lsr_mod_cast_${_h} valid_lsr_mod_cast_not_move.ember 120 "${spec}")
+endforeach()
 ember_passes_case(slice_bounds_full valid_slice_bounds_passes.ember 42
     "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)

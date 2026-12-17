@@ -630,6 +630,7 @@ int main(int argc, char** argv) {
         if (a == "--help" || a == "-h") {
             std::printf("usage: bench_codegen_paths [baseline_dll] [--passes] [--selftest]\n"
                         "                             [--dump-ir [--only PATH]] [--pipeline SPEC]\n"
+                        "  --only PATH restricts --dump-ir only; timing runs always execute every path.\n"
                         "  --dump-ir   print post-pass ThinIR of each path's fns for the default 7-pass\n"
                         "              pipeline and for --pipeline SPEC (or $EMBER_BENCH_PIPELINE); no timing.\n"
                         "  --pipeline  pass spec used by --passes (default: 7-pass pipeline).\n"

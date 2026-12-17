@@ -76,12 +76,6 @@
 //   the preheader proves i starts nonnegative, and the sole loop update is
 //   the non-wrapping i = i + 1 after the access. Ambiguous CFG, aliases,
 //   dynamic lengths, and non-canonical loops are conservatively unchanged.
-//   A second, additive phase (rule R1) uses the shared counted-loop range proof
-//   (constant bound N, constant non-negative init, sole in-loop += c >= 0;
-//   VReg or frame-slot IV; for-loop latch updates; hoisted constants) and also
-//   removes a BoundsCheck of constant length >= N on the in-range IV. Fixed-
-//   array StoreAddr in the body is accepted only with a bounded, IV-disjoint
-//   span. Register-length checks and Mod/And-derived indexes are never removed.
 // - LoopUnrollPass ("unroll"): fully unrolls canonical while/for loops whose
 //   induction slot is provably initialized to zero, compared with a positive
 //   compile-time constant using i < N, and updated exactly once by i = i + 1.
