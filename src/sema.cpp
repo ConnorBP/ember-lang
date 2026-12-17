@@ -690,7 +690,11 @@ struct Checker {
         // Tier 3 GC by-ref shared mutable cells: pointers back to the declaring
         // LetStmt / Param so check_lambda can tag them `is_byref_cell = true`.
         LetStmt* decl_let = nullptr;
-        Param* decl_param = nullptr; };
+        Param* decl_param = nullptr;
+        // GA-SAFE-01b: non-empty when this slice local may hold a mutable VIEW of a const
+        // aggregate (`let s = C[..]`, an alias of such a local, a ternary of these); holds the
+        // const root's name for diagnostics. Flow-insensitive and sticky.
+        std::string const_view_of; };
     std::vector<std::vector<Var>> scopes;
 
     // #20 nested-lambda capture: a snapshot of the ENCLOSING scope chain at
@@ -821,6 +825,11 @@ struct Checker {
         size_t required_count = 0;                 // count of leading non-defaulted params
         std::set<size_t> borrowed_params;  // C5: slice params flowing into the return value
         std::set<size_t> retained_params;  // C5: slice params stored to a global inside the fn
+        // GA-SAFE-01b: slice params the fn provably writes through (an element store, compound
+        // assignment or ++/-- through the param or an alias, or passing it on to a callee that
+        // does), and the ones it MAY write through (reaches a native, fn handle, lambda,
+        // indirect / cross-module call, or escapes: stored, returned, handed to a borrower).
+        std::set<size_t> written_params, may_write_params;
     };
     std::unordered_map<std::string, ScriptSig> script_sigs;
     std::unordered_set<std::string> namespace_names;  // Tier 1: namespace names (for Foo::bar resolution)
@@ -877,6 +886,59 @@ struct Checker {
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) return expr_chain_text(*fe->base) + "." + fe->field;
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
         return "?";
+    }
+
+    // GA-SAFE-01b: the const root's name when `e` is a mutable slice VIEW of const storage:
+    // `C[..]` whose base chain roots at a const binding, a local carrying such a view, or a
+    // ternary of these. "" otherwise.
+    std::string const_view_source(const Expr& e) const {
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+            const Type* bt = v->base ? v->base->ty : nullptr;
+            if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return "";
+            std::string chain, root;
+            return const_aggregate_root(*v->base, chain, root) ? root : "";
+        }
+        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+            const Var* lv = lookup_local_var(id->name);
+            return lv ? lv->const_view_of : "";
+        }
+        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+            std::string a = t->then_e ? const_view_source(*t->then_e) : "";
+            return !a.empty() ? a : (t->else_e ? const_view_source(*t->else_e) : "");
+        }
+        return "";
+    }
+    // A const view `arg` is passed at 1-based position `pos1` to `label` (already formatted,
+    // e.g. "'fill'"). `sig` is the callee's ScriptSig, or null when the body is not visible
+    // (native, fn handle, lambda, indirect / cross-module call): never an error, a warning.
+    void check_const_view_arg(const Expr& arg, const std::string& label, size_t pos1, const ScriptSig* sig) {
+        const std::string root = const_view_source(arg);
+        if (root.empty() || pos1 == 0) return;
+        const std::string n = std::to_string(pos1);
+        if (sig && sig->written_params.count(pos1 - 1))
+            sema_err(label + " writes through parameter " + n + "; '" + root + "' is const",
+                arg.loc.line, arg.loc.col);
+        else if (!sig || sig->may_write_params.count(pos1 - 1))
+            warn(label + " may write through parameter " + n + "; '" + root +
+                "' is const (cannot be proven read-only)", arg.loc.line, arg.loc.col);
+    }
+    // A write through a local that holds a const view: `s[i] = v`, `s[i].f += v`, `s[i]++`.
+    bool const_view_write_root(const Expr& target, std::string& root) const {
+        const Expr* r = &target;
+        const Expr* last = r;   // the hop adjacent to the root
+        while (true) {
+            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { last = r; r = fe->base.get(); continue; }
+            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) { last = r; r = ix->base.get(); continue; }
+            break;
+        }
+        auto* id = dynamic_cast<const Ident*>(r);
+        if (!id || last == r) return false;
+        auto* lix = dynamic_cast<const IndexExpr*>(last);
+        if (!lix) return false;
+        const Var* v = lookup_local_var(id->name);
+        if (!v || v->const_view_of.empty()) return false;
+        root = v->const_view_of;
+        return true;
     }
 
     // GA-LANG-07 stage 1: a switch/match on a typed enum or bool with no
@@ -2490,6 +2552,7 @@ struct Checker {
         std::vector<Let> lets;
         std::vector<std::pair<std::string, const Expr*>> binds;
         std::vector<const CallExpr*> script_calls;
+        std::vector<const Expr*> write_targets;   // every assignment target (plain, compound, ++/--)
         std::vector<std::string> names;
         uint64_t nodes = 0;   // statements + expressions scanned (sizes the borrow/retain budget)
     };
@@ -2600,6 +2663,7 @@ struct Checker {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_expr_for_escapes");
         ++out.nodes;
         if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+            if (a->target) out.write_targets.push_back(a->target.get());
             if (!a->compound && a->target && a->value)
                 out.stores.push_back({a->target.get(), a->value.get()});
             // (F65) recurse into the target too: `t[store(s)] = 5`.
@@ -3224,6 +3288,91 @@ struct Checker {
         }
     }
 
+    // GA-SAFE-01b: per-fn written_params / may_write_params for slice params, a monotone
+    // fixpoint over the call graph (run after compute_borrow_retain, whose borrowed /
+    // retained facts it reads). A param is WRITTEN when an element store / compound
+    // assignment / ++/-- goes through it or one of its aliases (the same alias closure the
+    // borrow/retain pass uses), or it is passed at a position the callee writes. It is
+    // MAY-WRITE when it reaches a native, handle, lambda, indirect or cross-module call, or
+    // escapes (stored to a global, returned, handed to a borrowing callee). Only fns with a
+    // slice param are scanned; every walk charges the shared step meter.
+    void compute_written_params() {
+        struct WInfo { FuncDecl* f; ScriptSig* sig; BorrowScan scan; PrepassEnv env;
+                       std::vector<std::unordered_set<std::string>> alias; };
+        std::vector<WInfo> infos;
+        for (auto& f : prog->funcs) {
+            auto ssi = script_sigs.find(fn_key(f));
+            if (ssi == script_sigs.end()) continue;
+            bool any = false;
+            for (const auto& p : f.params) if (p.ty && p.ty->is_slice) { any = true; break; }
+            if (!any) continue;
+            WInfo wi{&f, &ssi->second, {}, {}, {}};
+            scan_body_for_escapes(f.body, wi.scan);
+            wi.env = build_prepass_env(f, wi.scan);
+            const PrepassGraph graph = build_prepass_graph(wi.scan, wi.env);
+            prepass_ns = f.ns; prepass_gns = gns_of(f);
+            wi.alias.resize(f.params.size());
+            for (size_t i = 0; i < f.params.size(); ++i) {
+                if (!f.params[i].ty || !f.params[i].ty->is_slice) continue;
+                wi.alias[i].insert(f.params[i].name);
+                close_alias_set(wi.alias[i], graph, wi.env);
+            }
+            infos.push_back(std::move(wi));
+        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (auto& wi : infos) {
+                FuncDecl& f = *wi.f;
+                ScriptSig& sig = *wi.sig;
+                prepass_ns = f.ns; prepass_gns = gns_of(f);
+                for (size_t i = 0; i < f.params.size(); ++i) {
+                    const auto& set = wi.alias[i];
+                    if (set.empty()) continue;
+                    bool w = sig.written_params.count(i) != 0, mw = sig.may_write_params.count(i) != 0;
+                    if (!w) {
+                        for (const Expr* t : wi.scan.write_targets) {
+                            br_tick();
+                            const std::string root = assign_root_name(*t);
+                            if (root.empty() || !set.count(root)) continue;
+                            // the chain must index a slice (a plain `s = x` or a field of a by-value
+                            // struct copy is not a write through the view)
+                            for (const Expr* r = t;;) {
+                                if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+                                if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                                    const Type* bt = prepass_path_type(*ix->base, wi.env);
+                                    if (!bt || bt->is_slice) { w = true; break; }
+                                    r = ix->base.get(); continue;
+                                }
+                                break;
+                            }
+                            if (w) break;
+                        }
+                    }
+                    for (const CallExpr* c : wi.scan.script_calls) {
+                        if (w) break;
+                        br_tick();
+                        const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+                        const ScriptSig* callee = call_body_is_opaque(*c, f.ns) ? nullptr : prepass_find_sig(*c, f.ns);
+                        for (size_t j = 0; j < nargs; ++j) {
+                            br_tick();
+                            const Expr* a = call_arg_for_param(*c, j);
+                            if (!a || !expr_refs_alias(*a, set, wi.env)) continue;
+                            if (!callee) mw = true;                       // native / opaque / unresolved
+                            else if (callee->written_params.count(j)) { w = true; break; }
+                            else if (callee->may_write_params.count(j) || callee->borrowed_params.count(j) ||
+                                     callee->retained_params.count(j)) mw = true;
+                        }
+                    }
+                    if (sig.retained_params.count(i) || sig.borrowed_params.count(i)) mw = true;
+                    if (w && sig.written_params.insert(i).second) changed = true;
+                    if (mw && sig.may_write_params.insert(i).second) changed = true;
+                }
+            }
+        }
+        prepass_ns.clear(); prepass_gns.clear();
+    }
+
     // Security repair (F7 loop/defer order): the check pass taints a local
     // when it SEES the tainting store, so an escape guard that sits textually
     // before the store inside a loop (`while (..) { if (..) { return t; }
@@ -3331,6 +3480,7 @@ struct Checker {
     void reject_local_view_slice_arg_unseen_body(const CallExpr& /*c*/, const Expr& arg,
                                                  const std::string& callee_label,
                                                  size_t arg_one_based) {
+        check_const_view_arg(arg, callee_label, arg_one_based, nullptr);   // GA-SAFE-01b
         if (is_local_view_value(arg.ty, arg))
             sema_err(std::string("cannot pass a slice derived from a stack local to ") +
                 callee_label + " (arg " + std::to_string(arg_one_based) +
@@ -4593,6 +4743,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             "the frame. Materialize it to a `string` handle or a "
                             "rodata/global-backed slice first.",
                             c->args[i]->loc.line, c->args[i]->loc.col);
+                    check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
                     if (nit->second.retains && got && got->is_lambda)
                         report_lambda_env_escape(*c->args[i],
                             "passed to retaining native '" + c->name + "'");
@@ -4757,6 +4908,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 "outlive the frame. Materialize it to a `string` handle or "
                                 "a rodata/global-backed slice first.",
                                 c->args[i]->loc.line, c->args[i]->loc.col);
+                        check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, &ssi->second);   // GA-SAFE-01b
                         reject_by_ref_lambda_escape(*c->args[i]);
                     }
                 }
@@ -5079,6 +5231,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (const_aggregate_root(*a->target, chain, root))
                 sema_err("cannot modify '" + chain + "': '" + root +
                     "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
+            else if (const_view_write_root(*a->target, root))   // GA-SAFE-01b: write through a const view
+                sema_err("cannot modify '" + expr_chain_text(*a->target) + "': '" + root +
+                    "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
         }
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             if (const Var* v = lookup_local_var(tid->name)) {
@@ -5096,6 +5251,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (lt && rt && !types_compatible(lt, rt))
             sema_err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
                 fn_mismatch_hint(lt, rt), a->loc.line, a->loc.col);
+        // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
+        const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
+        if (!cv_src.empty() && !(dynamic_cast<Ident*>(a->target.get()) &&
+                                 lookup_local_var(static_cast<Ident*>(a->target.get())->name)))
+            warn("const data escapes as a mutable slice ('" + cv_src + "' is const)",
+                a->value->loc.line, a->value->loc.col);
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
             const bool by_ref_lambda = rt && rt->is_lambda &&
@@ -5107,6 +5268,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 // well as longer local alias chains.
                 if (!a->compound && v->ty && type_contains_slice(v->ty))
                     v->local_array_view = v->local_array_view || local_view;
+                if (!cv_src.empty() && v->ty && v->ty->is_slice) v->const_view_of = cv_src;
                 if (!a->compound && v->ty && v->ty->is_lambda)
                     v->lambda_has_by_ref_capture =
                         v->lambda_has_by_ref_capture || by_ref_lambda;
@@ -5594,10 +5756,13 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             }
         }
         account_local_frame_bytes(ls->name, decl_ty, ls->loc);
+        const std::string let_cv = (decl_ty && decl_ty->is_slice) ? const_view_source(*ls->init) : std::string();
         declare(ls->name, decl_ty, ls->is_const,
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
                 arr_elem, decl_ty && decl_ty->is_lambda &&
                           is_by_ref_capturing_lambda(*ls->init), ls, nullptr);
+        if (!let_cv.empty())
+            if (Var* nv = lookup_local_var(ls->name)) nv->const_view_of = let_cv;
         return;
     }
     if (auto* sa = dynamic_cast<StaticAssertStmt*>(&s)) {
@@ -5616,6 +5781,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sema_err("cannot return a slice/view derived from a stack local"
                     + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
                     rs->loc.line, rs->loc.col);
+            if (const std::string cv = const_view_source(*rs->value); !cv.empty())   // GA-SAFE-01b
+                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                    rs->value->loc.line, rs->value->loc.col);
             if (vt && vt->is_lambda)
                 report_lambda_env_escape(*rs->value, "returned from a function");
             // A struct-returning function's `return` value may be (a) a bare
@@ -8676,6 +8844,7 @@ SemaResult sema(Program& prog,
     }
 
     c.compute_borrow_retain();
+    c.compute_written_params();   // GA-SAFE-01b
 
     // Global initializers obey the same nominal assignment barrier as locals.
     // Check them after signatures are registered so any initializer call has

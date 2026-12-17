@@ -477,9 +477,34 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   const aggregate cannot be written through a capture. Only the `const` keyword
   makes a binding deeply immutable: a non-`mut` `let` aggregate (`let a: i64[4]`)
   keeps its current behaviour (elements writable; GA-SAFE-10, undecided).
-  **Known hole (GA-SAFE-01b, not yet closed):** a mutable slice view of a const
-  aggregate (`C[..]`, then written through directly or by a callee) can still
-  modify it; the read-only `const T[]` view design is a later step.
+- **Const views (GA-SAFE-01b).** `C[..]` of a const aggregate has the ordinary
+  slice type `T[]` (there is no separate read-only slice type); sema tracks where
+  the view goes instead. A *const view* is `C[..]` whose base chain roots at a
+  `const` binding, a local initialized or assigned from one, an alias of such a
+  local, or a ternary of these.
+  - **Error:** a write through a const-view local (`s[i] = v`, `s[i] += v`,
+    `s[i]++`, `s[i].f = v`; same text as the direct-write error), and passing a
+    const view to a script fn parameter the callee provably writes through
+    (`'fill' writes through parameter 1; 'C' is const`). "Writes through" is
+    computed per fn as a fixpoint over the call graph: an element store, compound
+    assignment or `++`/`--` through the param or an alias of it, or passing it on to
+    a callee that writes; recursion converges.
+  - **Warning (never changes compile success):** passing a const view to a
+    parameter that *may* be written (the param reaches a native, fn handle, lambda,
+    indirect or cross-module call, or escapes by being stored to a global / field,
+    returned or handed to a borrowing callee): `'<callee>' may write through
+    parameter <n>; '<name>' is const (cannot be proven read-only)`; and returning a
+    const view or storing it to a global or field: `const data escapes as a mutable
+    slice`.
+  - Read-only helpers (`fn sum(s: i64[]) -> i64`) keep accepting const views with no
+    diagnostic, which is why the check is interprocedural rather than a read-only
+    `const T[]` type (that would need new syntax and would reject natives that read
+    a slice).
+  - **Not tracked:** the taint is flow-insensitive per statement order (a view
+    assigned to a local *after* a write earlier in a loop body is not seen), is not
+    carried through a by-value lambda capture, a struct or array holding the view,
+    or a call result (`id(C[..])`), and writes by natives are assumed possible, not
+    proven.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces

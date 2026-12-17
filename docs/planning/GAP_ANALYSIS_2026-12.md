@@ -967,7 +967,18 @@ preprocessor, no method syntax.
   - Edit `TYPE_SYSTEM.md` §11.5 and the sema comment so the spec states deep constness.
   - **Compat:** the blast radius is small, but do an in-tree sweep first. Error by default
     after the sweep; a warning with `--strict-const` available during it.
-- **Tracked:** no. Sema documents the shallow behaviour as intended.
+- **Status: DONE (2026-12, fix/p0-batch-2-safety).** (a) Direct writes through a `const`
+  Field/Index chain are errors (GA-SAFE-01a). (b) The indirect hole is closed by an
+  interprocedural check, not a read-only `const T[]` type: sema computes per-fn
+  `written_params` / `may_write_params` (fixpoint over the call graph, alongside the slice
+  borrow/retain facts), taints locals that hold a `C[..]` view, and reports an error for a
+  write through a tainted local or a const view passed to a provably-writing param, and a
+  warning where a write cannot be ruled out (native, fn handle, lambda, escape). Read-only
+  helpers keep working. In-tree sweep: 0 `[..]` views of a const aggregate in console/carts,
+  market, examples, self_hosted, demo, docs or the pre-existing tests, so no `--strict-const`
+  transition was needed; the only hits are the new test pins (`tests/lang/sema_*_const_view_*`).
+  See `TYPE_SYSTEM.md` §11.5. GA-SAFE-10 (non-`mut` `let` aggregates) is unchanged.
+- **Tracked:** yes (above).
 
 #### GA-SAFE-10 — Writes through non-`mut` `let` aggregates (user decision)
 - **Priority / effort / deps:** decision · M · a user answer (§9, question 7)
@@ -2143,7 +2154,7 @@ by the review; pointers, not corrections).
 | GA-IOS-02 | Interpreter host backend + parity gate | U | L | — |
 | GA-IOS-03 | Ember Pocket for iOS (staged) | U | L | IOS-01, POCKET-01/02/06, BORDER-01–04 |
 | GA-LANG-01 | `throw` runs defers | P0 | M | — |
-| GA-SAFE-01 | Deep constness for `const` aggregates | P0 | M | — |
+| GA-SAFE-01 | Deep constness for `const` aggregates (DONE: direct writes + const-view check) | P0 | M | — |
 | GA-SAFE-02 | Globals: fold const aggregates (P0); diagnose non-foldable (P1) | P0/P1 | S–M | — |
 | GA-SAFE-03 | HandleTable: quota, OOM trap, generations | P0 | M | — |
 | GA-TOOL-12 | `ember test` compiles unannotated files (false greens) | P0 | S | — |

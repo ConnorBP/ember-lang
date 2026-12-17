@@ -1671,6 +1671,42 @@ static void test_match_exhaustiveness_warning() {
     }
 }
 
+// GA-SAFE-01b: a const view reaching a callee that cannot be proven read-only is a WARNING
+// (exact text), never an error.
+static void test_const_view_warnings() {
+    NativeSig nat; nat.name = "poke"; nat.ret = type_i64();
+    { Type sl; sl.is_slice = true; sl.elem = std::make_shared<Type>(type_i64()); nat.params.push_back(sl); }
+    std::unordered_map<std::string, NativeSig> natives; natives["poke"] = nat;
+    auto run = [&](const std::string& src, Program& p) {
+        check(parse_src(src, p), "GA-SAFE-01b: parse");
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        return sema(p, natives, slots, 0, nullptr, &layouts, nullptr, nullptr);
+    };
+    const std::string hdr = "const C: i64[4] = [1, 2, 3, 4];\n";
+    auto one = [&](const std::string& body, const char* want, const char* what) {
+        Program p;
+        SemaResult r = run(hdr + body, p);
+        bool ok = r.ok && r.errors.empty() && r.warnings.size() == 1 && r.warnings[0].msg == want;
+        if (!ok) {
+            std::printf("  errors=%zu warnings=%zu\n", r.errors.size(), r.warnings.size());
+            for (auto& e : r.errors) std::printf("  err line %u: %s\n", e.line, e.msg.c_str());
+            for (auto& w : r.warnings) std::printf("  warn line %u: %s\n", w.line, w.msg.c_str());
+        }
+        check(ok, what);
+    };
+    one("fn main() -> i64 { return poke(C[..]); }\n",
+        "'poke' may write through parameter 1; 'C' is const (cannot be proven read-only)",
+        "GA-SAFE-01b: a const view passed to a native warns");
+    one("fn rd(s: i64[]) -> i64 { return s[0]; }\n"
+        "fn main() -> i64 {\n    let f: fn(i64[]) -> i64 = &rd;\n    return f(C[..]);\n}\n",
+        "a function handle call may write through parameter 1; 'C' is const (cannot be proven read-only)",
+        "GA-SAFE-01b: a const view passed through a fn handle warns");
+    one("fn view() -> i64[] { return C[..]; }\nfn main() -> i64 { return view()[0]; }\n",
+        "const data escapes as a mutable slice ('C' is const)",
+        "GA-SAFE-01b: returning a const view warns");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1691,6 +1727,7 @@ int main() {
     test_const_init_fixes();
     test_global_init_diagnostics();
     test_match_exhaustiveness_warning();
+    test_const_view_warnings();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
