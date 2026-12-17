@@ -492,6 +492,14 @@ void sync_cart_market_link(CartSource& cart, const ember::linux_market::MarketHo
         return;
     }
     int vc = 0;
+    if (!cart.script_path.empty()) {
+        const std::string stem = fs::path(cart.script_path).stem().string();
+        if (!stem.empty() && market.lookup_installed_market_slug(stem, vc)) {
+            cart.market_slug = stem;
+            cart.market_version_code = vc;
+            return;
+        }
+    }
     if (market.lookup_installed_market_slug(cart.id, vc)) {
         cart.market_slug = cart.id;
         cart.market_version_code = vc;
