@@ -1,0 +1,276 @@
+# Automated multi-OS release builds for Ember compilers, native runtimes,
+# and the RK3326/ARM64 (R36S / RG36) PortMaster handheld bundle.
+#
+# Triggers:
+#   - Push of a semver tag matching v* (e.g. v1.0.0) -> builds all targets & publishes a GitHub Release
+#   - Manual workflow_dispatch -> builds & uploads artifacts (dry run without publishing a release)
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version label (e.g. v1.0.0-rc1)'
+        required: false
+        default: 'dev'
+      market_url:
+        description: 'Default Cart Market API base URL baked into PortMaster bundle'
+        required: false
+        default: 'https://ember.segfault.site/api/v1'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build compilers and native handheld runtime (Linux x86_64)
+        run: |
+          cmake -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEMBER_BUILD_VST3=OFF \
+            -DEMBER_BUILD_LINUX_CONSOLE=ON \
+            -B build_rel_linux_x64
+          cmake --build build_rel_linux_x64 -j "$(nproc)" \
+            --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native
+      - name: Smoke test Linux x86_64 artifacts
+        run: |
+          ./build_rel_linux_x64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_x64.em"
+          test -s "$RUNNER_TEMP/opt_x64.em"
+          bash console/linux/test_headless.sh build_rel_linux_x64/ember_pocket_native
+          bash console/linux/test_market_live.sh build_rel_linux_x64/ember_pocket_native
+      - name: Package Linux x86_64 release archive
+        run: |
+          bash tools/package_release.sh \
+            --build-dir build_rel_linux_x64 \
+            --os linux --arch x86_64 \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/*
+
+  build-linux-arm64-portmaster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 cross-toolchain, arm64 SDL2, and QEMU
+        run: |
+          sudo dpkg --add-architecture arm64
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo python3 - <<'PY'
+          from pathlib import Path
+          p = Path('/etc/apt/sources.list.d/ubuntu.sources')
+          blocks = p.read_text().strip().split('\n\n')
+          out = []
+          for b in blocks:
+              if 'Architectures:' not in b:
+                  b = b + '\nArchitectures: amd64'
+              out.append(b)
+          p.write_text('\n\n'.join(out) + '\n')
+          PY
+            CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            sudo tee /etc/apt/sources.list.d/ubuntu-arm64.sources >/dev/null <<EOF
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-security
+          Components: main universe
+          Architectures: arm64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          fi
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ zip unzip \
+            g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cross-compile compilers & native handheld runtime (ARM64) + QEMU validation
+        run: |
+          bash console/linux/test_qemu_aarch64.sh --build-dir build_rel_arm64
+          readelf -d build_rel_arm64/ember_pocket_native | grep -q "libSDL2"
+          cmake --build build_rel_arm64 -j "$(nproc)" \
+            --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native
+          QEMU_ARGS=(-cpu cortex-a35)
+          if [ ! -e /lib/ld-linux-aarch64.so.1 ] || [ ! -d /usr/lib/aarch64-linux-gnu ]; then
+            QEMU_ARGS+=(-L /usr/aarch64-linux-gnu)
+          fi
+          qemu-aarch64 "${QEMU_ARGS[@]}" \
+            ./build_rel_arm64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_arm64.em"
+          test -s "$RUNNER_TEMP/opt_arm64.em"
+      - name: Package ARM64 Linux release and R36S/RG36 PortMaster zip
+        run: |
+          mkdir -p dist
+          bash tools/package_release.sh \
+            --build-dir build_rel_arm64 \
+            --os linux --arch aarch64 \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out-dir dist
+          bash tools/package_portmaster.sh \
+            --bin build_rel_arm64/ember_pocket_native \
+            --market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}" \
+            --out "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip"
+          unzip -t "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-aarch64
+          path: dist/*
+
+  build-windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-cmake
+            zip
+      - name: Resolve version
+        id: ver
+        shell: msys2 {0}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build compilers and runtime (Windows x86_64)
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_MAKE_PROGRAM=ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEMBER_BUILD_VST3=OFF \
+            -B build_rel_win_x64
+          cmake --build build_rel_win_x64 -j 8 \
+            --target ember_cli ember_bundle ember_stub_main
+      - name: Smoke test Windows x86_64 compiler
+        shell: msys2 {0}
+        run: |
+          set +e
+          ./build_rel_win_x64/ember_cli.exe run tests/lang/optimization_validation.ember --fn main \
+            --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr
+          rc=$?
+          if [ "$rc" -ne 177 ]; then echo "::error::Windows smoke test expected 177, got $rc"; exit 1; fi
+      - name: Package Windows x86_64 release archive
+        shell: msys2 {0}
+        run: |
+          bash tools/package_release.sh \
+            --build-dir build_rel_win_x64 \
+            --os windows --arch x86_64 \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/*
+
+  build-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version || 'dev' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build compilers and runtime (macOS ARM64)
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_rel_macos_arm64
+          cmake --build build_rel_macos_arm64 -j "$(sysctl -n hw.ncpu)" \
+            --target ember_cli ember_bundle ember_stub_main console_run
+      - name: Smoke test macOS ARM64 compiler
+        run: |
+          set +e
+          ./build_rel_macos_arm64/ember_cli run tests/lang/optimization_validation.ember --fn main \
+            --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr
+          rc=$?
+          if [ "$rc" -ne 177 ]; then echo "::error::macOS smoke test expected 177, got $rc"; exit 1; fi
+      - name: Package macOS ARM64 release archive
+        run: |
+          bash tools/package_release.sh \
+            --build-dir build_rel_macos_arm64 \
+            --os macos --arch arm64 \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/*
+
+  publish-release:
+    needs:
+      - build-linux-x64
+      - build-linux-arm64-portmaster
+      - build-windows-x64
+      - build-macos-arm64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-files
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-all
+          path: release-files/*
+      - name: Publish GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" release-files/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Ember ${TAG}" \
+            --generate-notes
