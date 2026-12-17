@@ -37,8 +37,9 @@
 #include "ext_call_raw.hpp"
 #include "ast.hpp"                  // type_i64, type_void, bind_handle
 #include "binding_builder.hpp"      // BindingBuilder, PERM_FFI
-#include "ext_array.hpp"            // ext_array::get_bytes, register_natives
-#include "../string/ext_string.hpp" // ext_string::slot
+#include <optional>
+#include "ext_array.hpp"            // ext_array::copy_bytes/get_bytes, register_natives
+#include "../string/ext_string.hpp" // ext_string::copy
 #include "jit_memory.hpp"           // alloc_executable, free_executable
 #include "runtime_extension_state.hpp" // CoroCtx
 
@@ -100,12 +101,10 @@ static int64_t n_call_raw(int64_t fn_ptr, int64_t arg) {
 // contained fn — pure arithmetic, no calls — whose bytes are directly
 // executable.)
 static int64_t n_make_executable(int64_t bytes_handle) {
-    uint8_t* data = nullptr;
-    int64_t  len  = 0;
-    if (!ext_array::get_bytes(bytes_handle, &data, &len) || len <= 0) {
+    std::vector<uint8_t> code;
+    if (!ext_array::copy_bytes(bytes_handle, code) || code.empty()) {
         return 0;  // invalid handle or empty buffer -> no page
     }
-    std::vector<uint8_t> code(data, data + size_t(len));
     void* page = alloc_executable(code);  // RW -> memcpy -> seal RX (one-shot)
     return int64_t(page);                 // 0 (nullptr) on alloc/seal failure
 }
@@ -142,6 +141,9 @@ static int64_t n_native_target_arch() {
 // Returns the raw RW backing data pointer of an ext_array handle (0 on invalid
 // or empty handle). Used by self-hosted codegen to back globals in stable RW
 // host memory (since make_executable seals the code buffer RX).
+// The raw pointer escaping the store lock is this native's purpose (PERM_FFI
+// only: it is as unsafe as the rest of call_raw); the script must not resize or
+// free the array while the pointer is in use.
 static int64_t n_array_data_ptr(int64_t arr_handle) {
     uint8_t* data = nullptr;
     int64_t  len  = 0;
@@ -406,7 +408,8 @@ static const std::unordered_map<std::string, void*>& audited_native_symbols() {
 // Looks up an explicit, audited static table of C-ABI runtime helpers and
 // returns the function pointer as an i64 (0 if unknown or invalid handle).
 static int64_t n_native_symbol_addr(int64_t name_handle) {
-    const std::string* name = ext_string::slot(name_handle);
+    const std::optional<std::string> name_copy = ext_string::copy(name_handle);
+    const std::string* name = name_copy ? &*name_copy : nullptr;
     if (!name || name->empty()) return 0;
     const auto& tbl = audited_native_symbols();
     auto it = tbl.find(*name);

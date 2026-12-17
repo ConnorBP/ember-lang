@@ -9,7 +9,8 @@
 // runtime trap and not an auto-resize).
 //
 // Opaque i64 handle into a host-owned vector of {bytes, elem_size}
-// (handle = index+1, 0 = null). Host owns storage; reset() clears it.
+// (generation-tagged handle, src/handle_table.hpp: first handle 1, 0 = null,
+// stale/forged handles rejected). Host owns storage; reset() clears it.
 //
 // `get_bytes()` is exposed because host-side natives that receive an
 // array<u8> handle (a host's process-memory-read-into-array native, or
@@ -20,8 +21,10 @@
 #pragma once
 #include "sema.hpp"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ember::ext_array {
 
@@ -33,7 +36,18 @@ void reset();
 // Read-only/read-write view into an array<T> host object's backing bytes.
 // Returns false for an invalid handle. Used by host natives that receive
 // an array<u8> handle and need its raw bytes.
+// NOT safe with concurrent contexts (the pointer outlives the store lock).
+// Prefer copy_bytes() / with_bytes().
 bool get_bytes(int64_t handle, uint8_t** out_data, int64_t* out_len);
+
+// Race-free read: copy the array's bytes into `out`. False (and `out`
+// cleared) for a null, stale or forged handle.
+bool copy_bytes(int64_t handle, std::vector<uint8_t>& out);
+
+// Run f(data, len) with the store lock held (bytes cannot move or be freed
+// meanwhile). f must be short: no blocking I/O, no script code, no calls back
+// into this extension. False for a bad handle (f not called).
+bool with_bytes(int64_t handle, const std::function<void(uint8_t*, int64_t)>& f);
 
 // Allocate a new array<u8> (elem_size=1) handle owning a copy of [data, data+len).
 // Returns a 1-based opaque handle (0 on allocation failure or bad len). Exposed

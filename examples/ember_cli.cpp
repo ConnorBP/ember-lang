@@ -777,7 +777,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     auto do_cleanup = [&]() {
         for (auto& fn : fns) if (fn.exec) free_executable(fn.exec);
         ext_vec::reset(); ext_quat::reset(); ext_mat::reset();
-        ext_string::reset(); ext_array::reset();
+        ext_string::reset(); ext_array::reset(); ember::ext_map::reset();
         ember::ext_sync::reset();
         ember::ext_lifecycle::reset();
         ember::ext_io::reset();

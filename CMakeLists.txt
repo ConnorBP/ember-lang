@@ -761,6 +761,22 @@ add_executable(for_each_map_test examples/for_each_map_test.cpp)
 target_link_libraries(for_each_map_test PRIVATE ember ember_frontend ember_ext_array ember_ext_map)
 add_test(NAME for_each_map COMMAND for_each_map_test)
 
+# handle_table_test: generation-tagged HandleTable<T> (GA-SAFE-03): first handle 1,
+# stale/forged handle rejection, epoch after reset, generation growth, 4-thread stress.
+add_executable(handle_table_test tests/handle_table_test.cpp)
+target_include_directories(handle_table_test PRIVATE src)
+find_package(Threads REQUIRED)
+target_link_libraries(handle_table_test PRIVATE Threads::Threads)
+add_test(NAME handle_table COMMAND handle_table_test)
+set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
+
+# store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
+# concurrent allocations from another context/thread (F-5).
+add_executable(store_race_test tests/store_race_test.cpp)
+target_link_libraries(store_race_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array)
+add_test(NAME store_race COMMAND store_race_test)
+set_tests_properties(store_race PROPERTIES TIMEOUT 300)
+
 # ext_sync_test: cross-thread sync primitives (atomics, swap buffer, SPSC/MPSC/MPMC
 # queues) per docs/plan_SYNC_QUEUES.md. Tier-1 single-thread functional coverage
 # (each primitive through the full lex->parse->sema->codegen->JIT->call path) +
