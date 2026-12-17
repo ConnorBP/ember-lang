@@ -1074,7 +1074,7 @@ here so the decision and its evidence have a tracked home.
 
 ## Platform support (current + TODO)
 
-**Current:** Windows x64 + macOS Apple Silicon (ARM64) + Linux x86-64 (SysV AMD64). The JIT emits native
+**Current:** Windows x64 + macOS Apple Silicon (ARM64) + Linux x86-64 (SysV AMD64) + Linux AArch64 (glibc). The JIT emits native
 machine code — x86-64 (Win64 and Linux System V AMD64 calling conventions) and
 AArch64 (Apple Clang + Ninja, AAPCS64). The tree-walker codegen is Win64-only;
 the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm64`). See
@@ -1101,6 +1101,20 @@ the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm
   `src/linux_x64_thunks.S`, native coroutines via `src/linux_x64_ctx_switch.S`,
   unkeyed cross-module fn handles, and `CG_TARGET_X64_SYSV = 2` in `self_hosted/codegen.ember`.
   **154/154 CTest, 612/612 lang_suite**, ASan+UBSan clean, `GNU_STACK RW`.
+- **Linux AArch64 (glibc, AAPCS64) — QEMU-VALIDATED ONLY (not yet validated on real hardware)** — ThinIR-only `emit_arm64` (same code
+  bytes as macOS; `.em` ABI differs only by `os=linux`). Shared host thunks and coroutine
+  ctx switch (`src/darwin_arm64_*.S`, now dual Mach-O/ELF, `bti c` landing pads, optional
+  BTI/PAC GNU property note, never GCS), `mmap`/`mprotect` W^X + `__builtin___clear_cache`
+  in `platform::protect_rx`, `x19 = context_t*`, x18 never used. Validated under
+  `qemu-aarch64 -cpu cortex-a35` (ctest, lang_suite, `ember test`); QEMU caches are
+  coherent, so real-hardware icache maintenance (`__builtin___clear_cache`) and 16K/64K
+  page kernels (qemu-user cannot change page size) are still PENDING; run hello,
+  optimization_validation and the lang suite on an RK3326 device (or any aarch64 Linux
+  box, ideally 16K/64K pages) before advertising the PortMaster bundle as JIT-capable.
+  BTI landing pads are present but enforcement is validated only by the advisory
+  `linux-arm64-bti` CI job / `console/linux/test_bti_aarch64.sh` (`-cpu max`). Run QEMU with a
+  coherent runtime only (multiarch host: no `-L`; otherwise `-L /usr/aarch64-linux-gnu
+  -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib`; never plain `-L`).
 
 **TODO (platform ports):**
 - **Intel macOS (`x86_64-apple-darwin`, SysV ABI)** — different ABI (SysV, not

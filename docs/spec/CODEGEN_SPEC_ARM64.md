@@ -614,3 +614,7 @@ x86 setcc+movzx).
   (`native_target_arch`).
 - **`.em` identity:** `src/em_file.hpp` (`EMBER_EM_CODE`, `EM_TARGET_ABI_HASH`),
   `src/em_loader.cpp` (v5 IR re-emit dispatch). `docs/MODULES.md`.
+
+## Linux AArch64
+
+The emitted code is OS-neutral AAPCS64: it never touches x18 (reserved on Darwin, a temporary on Linux), emits no stack-passed or variadic native calls, and the host entry points carry `bti c` landing pads (present, but BTI/PAC enforcement is only exercised by `console/linux/test_bti_aarch64.sh` under `qemu-aarch64 -cpu max`; it has not run on real hardware). Only the ABI hash (`os=`) and the executable-memory mechanism (mmap/mprotect + `__builtin___clear_cache`) differ from macOS.
