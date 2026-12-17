@@ -2390,7 +2390,9 @@ No item removes a feature, a pass, a profile, a CLI family or a platform.
 2. On a landscape phone, should the `full` border lock to portrait in v1, or arrange the panel
    beside the screen (GA-BORDER-02)?
 3. Typed built-in containers: is a built-in spelling acceptable under the templates non-goal
-   (GA-LANG-14)?
+   (GA-LANG-14)? **Answered 2026-12-17: yes, "improve maps and arrays".** A design note with
+   spelling options comes first. ROADMAP "2026-12 review" §G records this and the user's other
+   2026-12-17 decisions: division, debug mode, float→int, and debug-only trap locations.
 4. Are the compatibility changes in §7 acceptable, especially deep const, globals that cannot
    be folded becoming errors, and `-O1` as the default?
 5. For the iOS Market: if App Review rejects downloadable carts, is "built-in plus signed

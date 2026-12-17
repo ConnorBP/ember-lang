@@ -60,14 +60,75 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Global Const-Aggregate Initializers Fold Instead of Starting at Zero (B-F9)** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-02): in `src/globals.hpp` `write_aggregate_init` (`:294-324`) resolve an `Ident` naming a `const` aggregate (and field/index chains) to its folded value, fixing `global g: i64[2] = Z;` which reads 0 today; edit `docs/spec/TYPE_SYSTEM.md` §11.5 (line ~478, "still starts at zero") and §12 (lines 662-664); then warn on non-foldable initializers (`global N: i64 = seven();`), an error under `--strict-globals`, default flip left to the user; verify with `tests/lang/valid_global_init_from_const_{array,struct,struct_field,array_field}.ember` on x64, ARM64 QEMU and a console cart, and close B-F9 and B-F8 in `docs/audit/BACKLOG_2026-12-01.md`.
 - [ ] **Deep Constness for `const` Aggregates + Read-Only `const T[]` Views** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-01): extend the assignment/compound-assignment/`++`/`--` check at `src/sema.cpp:4991-5002` to walk `FieldExpr`/`IndexExpr` chains to the root `const` binding (stopping at slice elements and `*T`), add a sema-only `const T[]` produced by `const_arr[..]` that cannot bind to a mutable `T[]`; edit `TYPE_SYSTEM.md` §11.5 and the sema comment; sweep in-tree carts and tests first, then error by default (warning under `--strict-const` during the sweep); verify with negative tests for probes p51, p52, p56, p57, p58. Non-`mut` `let` aggregates (GA-SAFE-10) are not in scope; they await a user decision.
 - [ ] **Shared Extension `HandleTable`: Quotas, OOM Trap & Generation-Tagged Handles** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-03): introduce one `HandleTable<T>` for `extensions/{string,array,map,sync,thread,coroutine}` with `(generation<<32 | index)` handles that fail closed on stale use, per-context byte and handle quotas exposed as `ember_cli --mem-limit`, a recoverable `TrapReason::OutOfMemory` instead of a silent null handle, and copy-out or under-lock accessors instead of raw `slot()`/`get_bytes()` pointers; verify that probes `dbl2`, `aba` and `aba2` now trap, with a two-context concurrent string test and unchanged `tests/lang` results.
-- [ ] **Ease-of-Use Quick Wins: Missing-Variant Diagnostic, `1.5e3`, Namespaced Types, Slice `len`, `--budget`** (`docs/ROADMAP.md#L1203-L1220`; GA-LANG-07/05/03/04, GA-TOOL-01): warn on a typed-enum or bool `match` missing a variant with no `_` arm (it silently returns the wrong result today); accept `1.5e3` (the `!isfloat` guard at `src/lexer.cpp:298`); parse qualified `M::P`/`M::E::B` types and resolve bare names inside `namespace M`; add `len(x)`/`.len` and `s[a..b]` sub-slicing; add `--budget N|unlimited` and `--max-depth N`; verify with one `tests/lang` fixture per fix on x64 and ARM64 QEMU.
+- [ ] **Match Missing-Variant Warning & `1.5e3` Literal Fix** (`docs/ROADMAP.md#L1203-L1220`, `#L1307-L1350`; GA-LANG-07 stage 1, GA-LANG-05; in progress on `fix/p0-correctness-batch-2`):
+  - Warn when a typed-enum or bool `match` has no `_` arm and misses variants, naming the missing ones. Today the missing variant silently falls through.
+  - The warning never fails a build and never changes `ember test` pass/fail or `expect-error-count`.
+  - Accept `1.5e3`, `1.0e30` and `2.5E-3` (the `!isfloat` guard at `src/lexer.cpp:298`).
+  - Verify with `tests/lang` fixtures on x64, the interpreter and ARM64 QEMU.
+- [ ] **Namespaced Structs & Enums** (`docs/ROADMAP.md#L1203-L1220`; GA-LANG-03; user-requested 2026-12-17):
+  - Parse qualified `M::P` and `M::E::B` types in `parse_type`, and resolve bare `P` and `E::B` inside `namespace M`. The parser already renames members to `M::P` (`src/parser.cpp:406,426`).
+  - Replace today's misleading errors ("expected ';'", "field access requires a struct type (got P)", "unknown enum").
+  - Fixtures cover locals, params, returns, fields, globals, arrays and enum matches, inside and outside the namespace (probes p73-p78), on x64, the interpreter and ARM64 QEMU.
+- [ ] **Slice Length & Sub-Slicing** (`docs/ROADMAP.md#L1203-L1220`; GA-LANG-04; user-requested 2026-12-17):
+  - Add `len(x)` and the `.len` pseudo-field for slices, fixed arrays (folded to a constant) and string literals.
+  - Add bounds-checked sub-slices `s[a..b]`, `s[a..]` and `s[..b]` that keep the source's borrow and escape rules.
+  - Update `docs/spec/TYPE_SYSTEM.md:116-120` (drop "YAGNI") and the guide examples that hard-code counts.
+  - Verify on x64, the interpreter and ARM64 QEMU, with no passes and with the full pipeline. `bounds-elim` must remove checks only where proven.
+- [ ] **Import-Aware Diagnostic Positions** (`docs/ROADMAP.md#L1221-L1249`; GA-DIAG-01; user-requested 2026-12-17):
+  - Return a segment map from `resolve_imports` (`src/import.cpp:154-189`) and print `path:line:col` in `ember_cli` and every native tool, matching the web IDE's mapping (`web/console/cart_bundle.js:114,134-139`).
+  - Today an error on line 4 is reported as line 9, and an error inside an imported file has no file name.
+  - Add negative fixtures whose error is inside an imported file.
 - [ ] **Deterministic Saturating Float→Int `as` on Every Backend** (`docs/ROADMAP.md#L1164-L1202`; GA-LANG-02): specify saturating conversion (NaN→0, clamp to the target width) in `docs/spec/TYPE_SYSTEM.md` §6, replacing the implementation-defined text at `:209-213`; add the x64 fixup after `cvttsd2si` (`src/thin_emit.cpp:4082`), mirror it in `src/codegen.cpp`, the constant folder and self-hosted codegen, and fix the misleading comment at `src/thin_emit_arm64.cpp:3714-3720`; must land before the iOS interpreter-versus-JIT parity gate; verify with `tests/lang/runtime_cast_saturation.ember` (including `1e30 as i32`, now 0 on x64) returning identical values on x64, ARM64 QEMU and a console cart.
+- [ ] **Debug Mode (`--debug`), Signed-Overflow Trap & C-Consistent Division** (`docs/ROADMAP.md#L1164-L1202`, `#L1307-L1350`; GA-SAFE-05; user-requested 2026-12-17; in progress on `fix/p0-correctness-batch-2`):
+  - **Debug mode:** a `--debug` flag, an embedder option and a `// flags: --debug` test form. Off by default everywhere, and part of the module cache key and the `.em` format.
+  - **Overflow:** in debug mode, signed `+ - *`, unary minus, `++`/`--` and `+= -= *=` trap a new `IntegerOverflow` at the declared width. Unsigned arithmetic keeps wrapping, and release keeps wrapping.
+  - **Division, both modes:** signed `MIN/-1` and `MIN%-1` trap a new `DivOverflow` at every signed width (today i8, i16 and i32 wrap, and i64 reports `DivByZero`). `x/0` traps as before, and truncation and the remainder sign stay as in C.
+  - **Where it must hold:** in every backend (x64, ARM64, the interpreter, the Win64 tree-walker) and every compile-time folder. The passes must treat the checks as side-effecting guards.
+  - **Tests:** every case at every width, with no passes and the full pipeline, on x64, the interpreter and ARM64 QEMU.
+- [ ] **Debug-Mode Runtime Trap Locations** (`docs/ROADMAP.md#L1221-L1249`, `#L1307-L1350`; GA-DIAG-04; user-requested 2026-12-17, debug builds only; needs the debug mode above):
+  - Under `--debug`, each emitter (x64, ARM64, the Win64 tree-walker) records a per-function pc→(line, col) table.
+  - The trap stub prints `file:line:col in fn` with its operands (index and length, the thrown value) and a short frame list. The interpreter already records `interp_last_trap_loc`.
+  - Release builds emit no tables and no extra code: check that release code size and `emit-em` output are byte-identical before and after.
+- [ ] **Typed Built-in Maps & Growable Arrays** (`docs/ROADMAP.md#L1203-L1220`, `#L1307-L1350`; GA-LANG-14; approved by the user 2026-12-17 as "improve maps and arrays"):
+  - **Design note first:** write `docs/planning/plan_TYPED_CONTAINERS.md` with spelling options that do not read as user-defined generics (the templates non-goal stands), for the user to pick from.
+  - **Growable arrays** of any POD element (structs, `f64`, `i32`, typed enums), with `len`, iteration, bounds-checked indexing and the GA-SAFE-03 quotas.
+  - **Typed maps:** numeric keys first; string keys after GA-RT-01 handle reclamation.
+  - **Compatibility:** the existing `array_*` and `map_*` natives keep working, and console carts are unchanged.
 - [ ] **Split `PERM_FFI` (Console Output vs FS/Process/Native Code) & Fix the First-Run Path** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-04, GA-DOCS-01): add `PERM_CONSOLE`, `PERM_FS_READ`/`WRITE`, `PERM_PROCESS`, `PERM_NATIVE_CODE`, `PERM_THREAD` in `src/binding_builder.hpp` with `PERM_FFI` kept as the all-bits alias; grant `PERM_CONSOLE` by default in `ember run/test/live`; add `--allow-native-code`; narrow `--allow-io` (a documented alias of `--ffi`) only after a one-release deprecation warning when a script reaches `call_raw`/`make_executable` under it; fix the `--ffi` help text; rewrite `docs/guide/01-getting-started.md` around `ember run hello.ember`; verify with a CI doc-test of the getting-started and README `ember` blocks and probe `rawcode.ember` failing under `--allow-io`.
+- [ ] **Byte-Based Stack Limit (TC43)** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-06; user-queued 2026-12-17):
+  - Add `context_t::stack_limit`, appended so no JIT offset moves.
+  - Check it in every prologue on x64, ARM64, the tree-walker and the interpreter, and set it per coroutine and per worker.
+  - Relax the depth clamp, which today cuts recursion to a few calls on 512 KiB DAW and iOS threads.
+  - Test recursion on 256 KiB threads.
+- [ ] **Signed `.em` Modules & Typed IR Verifier (D1)** (`docs/ROADMAP.md#L1164-L1202`; GA-SAFE-07; user-queued 2026-12-17):
+  - Add an Ed25519 signature block to `.em` v5/v6, reusing the console's RFC 8032 code and keyring.
+  - Add a typed verifier, run in `load_em_file`, that checks frame, global and slice-base provenance, displacement bounds, and that a BoundsCheck dominates every IndexAddr.
+  - Close KNOWN GAP RV10: FieldAddr plus StoreAddr can reach the saved fp/lr on ARM64.
+  - This unblocks precompiled-module distribution (Market, iOS).
 - [ ] **Fix `ssa` VReg-Range and `forward,copyprop,sccp` CallTargetGuard Pass Failures** (`docs/ROADMAP.md#L1164-L1202`; GA-COMP-01/02): both pre-existing on master; fix `opt_ssa` VReg numbering and `declared_max_vreg` publication using LSR's `compute_central_max_vreg`, so `ember_cli run self_hosted/codegen_test.ember --ffi --passes ssa` compiles (it fails today in `cg_eval_callexpr_core`); make `sccp` keep `CallTargetGuard`/`CallIndirect` operands consistent so `tests/lang/valid_fix3_passes_guard_copied_handle.ember` returns 84 under `--passes forward,copyprop,sccp`; verify with a minimized repro each and a CTest compiling every `self_hosted/*_test.ember` under the full pipeline and each `--profile`.
+- [ ] **Budget Metering Charges Real Copies Only** (`docs/ROADMAP.md#L1250-L1271`; GA-PERF-07; user-queued 2026-12-17):
+  - Stop charging `sizeof(a)/8` budget units on every `a[i]` (`src/thin_lower.cpp:1002-1005,1035`, `src/codegen.cpp:5835`, the interpreter). Today 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget.
+  - Charge aggregate cost only where a real copy happens, in one commit across all three.
+  - Re-baseline the unit goldens (frame FNV hashes are unaffected) and document the change in console guide §9.
+- [ ] **Interpreter Rewrite (Keystone for the Web Console, Handhelds and iOS)** (`docs/ROADMAP.md#L1250-L1271`; GA-PERF-05; user-queued 2026-12-17):
+  - Pre-decode each verified function once into compact 16–24 B instructions, with dense slot indices, a constant pool and one reused VM stack.
+  - This replaces per-call `unordered_map` VReg state and 232 B `ThinInstr`s; maps and allocation take over 60% of cart time.
+  - Dispatch with computed goto natively and a switch on wasm.
+  - **Gate:** the lang suite and console frame goldens stay identical, the loop kernel gets at least 5x faster, and mosskeep's tick time is measured before and after.
+- [ ] **ARM64 Stack Arguments (AAPCS64)** (`docs/ROADMAP.md#L1272-L1305`; GA-PLAT-01; queued 2026-12-17):
+  - Support more than 8 integer arguments and more than 5 slice parameters on ARM64, for script and native calls (`src/thin_emit_arm64.cpp:1861,1874,2152,2159`, `src/aapcs64_classify.cpp:118,129,161,170`).
+  - Then `args9` and `slices5` compile on macOS, the R36S and iOS as they do on x64.
+- [ ] **`--budget` and `--max-depth` CLI Flags** (`docs/ROADMAP.md#L1221-L1249`; GA-TOOL-01):
+  - Add `--budget N|unlimited` and `--max-depth N` to `run`, `bench`, `test`, `live` and `pipe`, plus a `// flags:` header form.
+  - The budget trap message says "raise with --budget".
 - [ ] **Linux x64 CI Job That Executes JIT Code + Executing Sanitizers** (`docs/ROADMAP.md#L1272-L1305`; GA-CI-01): add a required `linux-x64` job to `.github/workflows/ci.yml` (Release build, full `ctest` with the macOS excludes, `ember_cli test tests/lang --trust-test-flags`, `tests/run_lang_tests.sh`, `optimization_validation`); switch `sanitizer-linux` from `EMBER_LANG_FRONTEND_ONLY=1` to executing the lang suite and `.em` ctests under ASan+UBSan+LSan; register `thin_interp_test` on every native host (`CMakeLists.txt:2556` comment); fix the stale `ci.yml:28-31` header; verify with green runs on a PR.
 - [ ] **ThinIR Loop & Emitter Follow-ups: Compare Fusion, Latch Coalescing, Operand-Aware ISel** (`docs/ROADMAP.md#L1250-L1271`; GA-PERF-01/02): after `feat/thinir-loop-opts-linux-bench` merges, fuse the loop header's double compare and coalesce latch `Move`s; then make `emit_x64` (mirrored in `emit_arm64`) select register and imm32 operands instead of the `push rax`/`pop rax` shuttle (`src/thin_emit.cpp:3769-3772`), fuse `Cmp`+`Branch`, drop `jmp`s to the fallthrough block and move trap stubs to a cold tail; verify with a per-iteration instruction-count gate (at most 12 for `loop_overhead`), `optimization_validation` and `bench_codegen_paths`.
 
 ## In review (awaiting merge, not tracked by the Stop hook)
+
+- P0 correctness batch 1 (GA-LANG-01 `throw` runs defers, GA-SAFE-02, GA-TOOL-12, plus the 2026-12 gap-review docs): PR #35 (`fix/p0-correctness-batch-1`).
+  - It merges with a merge commit once CI is green; the `windows-latest` job is the first run of the Win64 tree-walker half of GA-LANG-01.
+  - Tick the **`throw` Runs Pending `defer` Cleanups** item above when it merges.
 
 - Linux AArch64 Native JIT Host (`docs/ROADMAP.md#L1153-L1163`, "Platform support" Linux AArch64): implemented on branch `feat/linux-arm64-jit` (QEMU-validated: CTest 204/204, lang 649/649); merge gate: `macos-arm64` CI green on the dual-format `darwin_arm64_*.S`. Add a `- [x]` line here when it merges.
 - Linux `bench_codegen_paths` Port, LICM `&&`/`||`/Ternary Miscompile Fix & x64 `DivOverflowCheck` Stale-`rcx` Fix: implemented on branch `feat/thinir-loop-opts-linux-bench`; it also flips the existing **ThinIR Loop Optimizations** item above. Add a `- [x]` line here when it merges.
@@ -79,7 +140,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - Ember Pocket iOS Stage 0 (GA-IOS-03): install the existing PWA on a real iPhone and iPad and check standalone launch, audio unlock, safe areas, localStorage save persistence and eviction, and the Market; file the WebKit fixes as TODO items.
 - Apple signing and App Store plumbing (GA-POCKET-04, GA-IOS-03 Stage 2): provide Developer ID and notarization secrets for `Ember Pocket.app` and `ember_cli` (hardened runtime; `allow-jit` for `ember_cli` only) and App Store Connect / TestFlight credentials; supply the `PrivacyInfo.xcprivacy` required-reason API entries (file timestamps, UserDefaults), the export-compliance answer (`ITSAppUsesNonExemptEncryption`; HTTPS and Ed25519) and age-rating/UGC answers for Market carts; check App Review guidelines 2.5.2, 4.7, 1.2 and 4.8 at submission.
 - Linux AArch64 hardware (ROADMAP A4): run hello, `optimization_validation` and the lang suite on an RK3326 device (R36S/RG36) and on 16K-page and 64K-page aarch64 kernels; only then describe the PortMaster bundle as JIT-capable.
-- Decisions requested from the user: Android in scope? (GA-POCKET-12); landscape phones, portrait lock or side panel for `full`? (GA-BORDER-02); R36S `handheld` border, keep 3x and clip the top shell art or drop to 2x? (GA-BORDER-02); typed built-in containers under the templates non-goal? (GA-LANG-14); should non-`mut` `let` aggregates become deep-immutable at all? (GA-SAFE-10); flip `--strict-const`/`--strict-globals` to the default and make `-O1` the default? (GA-SAFE-01/02, GA-COMP-04).
+- Decisions requested from the user: Android in scope? (GA-POCKET-12); landscape phones, portrait lock or side panel for `full`? (GA-BORDER-02); R36S `handheld` border, keep 3x and clip the top shell art or drop to 2x? (GA-BORDER-02); should non-`mut` `let` aggregates become deep-immutable at all? (GA-SAFE-10); flip `--strict-const`/`--strict-globals` to the default and make `-O1` the default? (GA-SAFE-01/02, GA-COMP-04).
 
 ## Optional / Deferred Ideas (Not Planned Yet)
 

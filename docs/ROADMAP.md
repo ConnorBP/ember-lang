@@ -1304,6 +1304,51 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Guide rewrite** (GA-DOCS-05, P1) — A doc-tested tour; a per-feature reference covering enums, lambdas, try/catch, namespaces, coroutines, import/link, new/delete, and threads; an "Embedding ember" guide built on the facade; and a cart-author path. Regenerate `ide_docs_data.js` and drop the staleness notices that have been there since July. **Dependency:** GA-TOOL-05, GA-DOCS-01. **Status:** TODO.
 - **Normative language reference** (GA-DOCS-04, P2) — `docs/spec/LANGUAGE_REFERENCE.md` as the single grammar and semantics document, with a CTest that fails when a `lexer.cpp` keyword is undocumented. The current grammar omits `let mut`, `*T`, `new`, lambdas, try/catch, yield, namespace, f-strings and patterns. **Dependency:** none. **Status:** TODO.
 
+### G. User decisions and work queue (2026-12-17)
+
+The user decided the following on 2026-12-17. Where these differ from the proposals in sections B–F, these win.
+
+- **Integer division follows C, with defined traps** (GA-SAFE-05):
+  - `x/0` and `x%0` trap `DivByZero` at every width, as today.
+  - Signed `MIN/-1` and `MIN%-1` trap a new `DivOverflow` at every signed width. Today i8, i16 and i32 wrap (and `MIN%-1` gives 0), while i64 traps but reports `DivByZero`.
+  - Truncation toward zero and the remainder taking the dividend's sign are unchanged; both already match C99.
+  - Every signed width traps because Ember has no implicit promotion (`TYPE_SYSTEM` §6), so each width stands where C's `int` does: C leaves `MIN/-1` undefined and x86 faults on it.
+- **Debug mode** (`--debug`, GA-SAFE-05):
+  - Signed `+ - *`, unary minus, `++`/`--` and `+= -= *=` trap a new `IntegerOverflow` when the result does not fit the declared width.
+  - Unsigned arithmetic keeps defined wraparound, and release keeps two's-complement wrap.
+  - It is off by default everywhere this batch, `ember test` included.
+  - Debug mode is part of the module cache key and the `.em` format, so code compiled in one mode is never reused in the other.
+- **Float→int `as` saturates on every backend, in both modes** (GA-LANG-02):
+  - NaN becomes 0, out-of-range values clamp to the target type's range, and everything else truncates toward zero.
+  - x64, ARM64, the interpreter, the Win64 tree-walker and every compile-time folder share one helper. The "checked in debug" text in `TYPE_SYSTEM` §6 is replaced.
+- **Runtime trap locations are debug-only** (GA-DIAG-04): line tables and `file:line:col in fn` trap reports are produced only under `--debug`. Release builds stay trim, with no extra tables or code.
+- **Typed built-in containers are approved** (GA-LANG-14; question 3 of the gap review): improve maps and arrays with typed keys and elements beyond `i64`, `u8` and `f32`.
+  - The spelling must not read as user-defined generics, because the templates non-goal below still stands.
+  - A design note with spelling options comes first, for the user to pick from.
+- **Still open:**
+  - non-`mut` `let` aggregates (GA-SAFE-10);
+  - Android (GA-POCKET-12);
+  - the landscape `full` layout and the R36S border scale (GA-BORDER-02);
+  - making `--strict-*` and `-O1` the defaults.
+
+**Work queue, in order.** Each row is a `TODO.md` entry.
+
+| # | Item | IDs | Status |
+|---|---|---|---|
+| 1 | P0 correctness batch 1: `throw` runs defers, const global initializers, `ember test` false greens | GA-LANG-01, GA-SAFE-02, GA-TOOL-12 | PR #35; merges when CI is green, including the first Windows run of the tree-walker half |
+| 2 | P0 correctness batch 2: debug mode with the overflow trap, C-consistent division, saturating float→int, deep `const` aggregates, the match missing-variant warning, store quotas with an OOM trap and generation-tagged handles, and `1.5e3` | GA-SAFE-05, GA-LANG-02, GA-SAFE-01, GA-LANG-07 (stage 1), GA-SAFE-03, GA-LANG-05 | in progress on `fix/p0-correctness-batch-2` |
+| 3 | Namespaced structs and enums; slice `len` and sub-slicing; import-aware error positions | GA-LANG-03, GA-LANG-04, GA-DIAG-01 | in progress on `feat/lang-ergonomics-batch-3` |
+| 4 | Debug-mode runtime trap locations | GA-DIAG-04 | queued; needs batch 2's debug mode |
+| 5 | Typed maps and growable arrays | GA-LANG-14 | design note first; needs GA-SAFE-03 (batch 2); string keys need GA-RT-01 |
+| 6 | Split the permission bit, and fix the first-run path | GA-SAFE-04, GA-DOCS-01 | queued |
+| 7 | Byte-based stack limit | GA-SAFE-06 | queued |
+| 8 | Signed `.em` modules and a typed IR verifier | GA-SAFE-07 | queued |
+| 9 | `ssa` VReg range and `sccp` guard pass failures | GA-COMP-01/02 | queued |
+| 10 | Budget metering charges real copies only | GA-PERF-07 | queued |
+| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
+| 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | queued |
+| 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
+
 ## What will never be added (hard non-goals)
 
 - **`goto`** - structured control only; complicates liveness, scope,
