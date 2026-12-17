@@ -1,4 +1,5 @@
 #include "codegen.hpp"
+#include "checked_arith.hpp"
 #include "stmt_walk.hpp"  // walk_if: shared IfStmt traversal for prescan/count passes
 #include "engine.hpp"
 #include "context.hpp"   // TrapReason (unified trap surface, v0.4)
@@ -1713,6 +1714,52 @@ struct CG {
     // MIN_w % -1 trap DivOverflow. Mirrors thin_emit.cpp emit_integer_divmod.
     static int div_bits(const Type* t) {
         return (t && t->is_int() && !t->is_fn_handle && t->struct_name.empty()) ? int_bits(t) : 64;
+    }
+    // D2 (--debug): is `t` a plain signed int whose + - * neg ++ -- are checked?
+    bool chk_signed(const Type* t) const { return ctx.checked_arith && t && t->is_checked_signed(); }
+    // D2: checked signed add/sub/mul at `bits`. rax = lhs, rcx = rhs. Leaves the
+    // exact (64-bit) result in rax; the caller's normalize_rax is then a no-op
+    // for an in-range value. Traps IntegerOverflow otherwise. Uses rax/rcx/r11.
+    void emit_checked_binop(BinExpr::Op op, int bits) {
+        auto sx = [&](bool is_rcx) {
+            if (bits >= 64) return;
+            if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(is_rcx ? 0xC9 : 0xC0); return; }
+            e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xE1 : 0xE0); e.byte(uint8_t(64 - bits));
+            e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xF9 : 0xF8); e.byte(uint8_t(64 - bits));
+        };
+        sx(false); sx(true);
+        switch (op) {
+            case BinExpr::Op::Sub: e.sub_reg_reg(Reg::rax, Reg::rcx); break;
+            case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
+            default:               e.add_reg_reg(Reg::rax, Reg::rcx); break;
+        }
+        Label ok = e.alloc_label();
+        if (bits >= 64) {
+            e.jcc(Cond::no, ok);
+        } else {
+            e.mov_reg_reg(Reg::r11, Reg::rax);
+            e.byte(0x49); e.byte(0xC1); e.byte(0xE3); e.byte(uint8_t(64 - bits));  // shl r11, 64-bits
+            e.byte(0x49); e.byte(0xC1); e.byte(0xFB); e.byte(uint8_t(64 - bits));  // sar r11, 64-bits
+            e.cmp_reg_reg(Reg::r11, Reg::rax);
+            e.jcc(Cond::e, ok);
+        }
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
+    }
+    // D2: checked signed negate of rax at `bits` (traps on MIN_w).
+    void emit_checked_neg(int bits) {
+        if (bits < 64) {
+            if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(0xC0); }
+            else { e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(64 - bits));
+                   e.byte(0x48); e.byte(0xC1); e.byte(0xF8); e.byte(uint8_t(64 - bits)); }
+        }
+        Label ok = e.alloc_label();
+        mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+        e.cmp_reg_reg(Reg::rax, Reg::r11);
+        e.jcc(Cond::ne, ok);
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
+        e.byte(0x48); e.byte(0xF7); e.byte(0xD8);   // neg rax
     }
     void emit_integer_divmod(bool want_mod, bool is_unsigned, int bits = 64) {
         if (!is_unsigned && bits < 64) {
@@ -3989,6 +4036,15 @@ void CG::eval(const Expr& ex) {
                 // at the end of this function. Without this a folded i32
                 // (e.g. an enum i32 value shifted into the sign bit) reaches the
                 // ABI boundary zero-extended instead of sign-normalized.
+                // D2: an overflowing signed literal op is not folded under --debug;
+                // the run-time checked op traps.
+                if (folded && chk_signed(lt) &&
+                    (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul) &&
+                    checked::signed_overflows(
+                        b->op == BinExpr::Op::Add ? checked::Op::Add
+                        : b->op == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul,
+                        li->v, ri->v, int_bits(lt)))
+                    folded = false;
                 if (folded) { mov_imm64(Reg::rax, result); if (!is_cmp) normalize_rax(lt); return; }
             }
         }
@@ -4113,6 +4169,13 @@ void CG::eval(const Expr& ex) {
             } else {
                 e.pop(Reg::rax);                     // rax = lhs (pre-Stage-1)
             }
+            const bool chk_b = chk_signed(lt) &&
+                (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul);
+            if (chk_b) {
+                emit_checked_binop(b->op, int_bits(lt));
+                normalize_rax(lt);
+                return;
+            }
             switch (b->op) {
             case BinExpr::Op::Add:
             case BinExpr::Op::Sub:
@@ -4210,6 +4273,8 @@ void CG::eval(const Expr& ex) {
                     e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC8);
                     e.byte(0x0F); e.byte(0x57); e.byte(0xC1);
                 }
+            } else if (chk_signed(u->operand->ty) && !dynamic_cast<const IntLit*>(u->operand.get())) {
+                emit_checked_neg(int_bits(u->operand->ty));
             } else {
                 // neg rax: REX.W F7 /3 -> 48 F7 D8
                 e.byte(0x48); e.byte(0xF7); e.byte(0xD8);
@@ -4360,6 +4425,12 @@ void CG::eval(const Expr& ex) {
                 eval(*a->value);               // rax = rhs
                 e.mov_reg_reg(Reg::rcx, Reg::rax);
                 e.pop(Reg::rax);               // rax = lhs (current)
+                if (chk_signed(tt) && (*a->compound == BinExpr::Op::Add ||
+                                       *a->compound == BinExpr::Op::Sub ||
+                                       *a->compound == BinExpr::Op::Mul)) {
+                    emit_checked_binop(*a->compound, int_bits(tt));   // checked before the store
+                    normalize_rax(tt);
+                } else
                 switch (*a->compound) {
                 case BinExpr::Op::Add:
                 case BinExpr::Op::Sub:

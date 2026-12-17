@@ -165,6 +165,29 @@ public:
     void sub_reg(XReg d, XReg n, XReg m) {
         insn(0xCB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
     }
+    // adds Xd, Xn, Xm (sets NZCV)  [verified: adds x0,x1,x2 = 0xAB020020]
+    void adds_reg(XReg d, XReg n, XReg m) {
+        insn(0xAB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // subs Xd, Xn, Xm (sets NZCV)  [verified: subs x3,x4,x5 = 0xEB050083]
+    void subs_reg(XReg d, XReg n, XReg m) {
+        insn(0xEB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // smulh Xd, Xn, Xm (high 64 bits of the signed 128-bit product)
+    // [verified: smulh x0,x1,x2 = 0x9B427C20]
+    void smulh_reg(XReg d, XReg n, XReg m) {
+        insn(0x9B407C00u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // sxtb/sxth/sxtw Xd, Wn  (SBFM aliases)
+    // [verified: sxtb x0,w1 = 0x93401C20; sxth x0,w1 = 0x93403C20; sxtw x0,w1 = 0x93407C20]
+    void sxtb(XReg d, XReg n) { insn(0x93401C00u | (r(n)<<5) | r(d)); }
+    void sxth(XReg d, XReg n) { insn(0x93403C00u | (r(n)<<5) | r(d)); }
+    void sxtw(XReg d, XReg n) { insn(0x93407C00u | (r(n)<<5) | r(d)); }
+    // cmp Xn, Xm, asr #amt  = subs XZR, Xn, Xm, asr #amt
+    // [verified: cmp x0,x1,asr #63 = 0xEB81FC1F]
+    void cmp_reg_asr(XReg n, XReg m, uint8_t amt) {
+        insn(0xEB800000u | (r(m)<<16) | (uint32_t(amt & 63u)<<10) | (r(n)<<5) | uint8_t(XReg::xzr));
+    }
     // and Xd, Xn, Xm  [verified: and x9,x10,x11 = 0x8A0B0149]
     void and_reg(XReg d, XReg n, XReg m) {
         insn(0x8A000000u | (r(m)<<16) | (r(n)<<5) | r(d));

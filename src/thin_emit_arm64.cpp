@@ -43,6 +43,7 @@
 #include "context.hpp"    // TrapReason, context_offsets
 #include "arm64_emitter.hpp"
 #include "thin_ir.hpp"
+#include "checked_arith.hpp"
 #include "ast.hpp"
 #include "aapcs64_classify.hpp"   // classify_aapcs64_arg / classify_aapcs64_return
 
@@ -3071,6 +3072,11 @@ struct EmitCtx {
             // 6 may wire a standalone guard for the separated lowerer form.
             break;
         }
+        case ThinOp::IntOverflowCheck: {
+            emit_int_overflow_check(in);
+            x9_vreg = 0;
+            break;
+        }
         case ThinOp::MakeSlice: {
             // materialize slice {ptr,len} from a backing array.
             //   LOCAL fixed array: ptr = x29 + frame_off (frame_off is the
@@ -3380,6 +3386,56 @@ struct EmitCtx {
         } else {
             emit_bounds_check_imm(XReg::x9, in.imm.i);
         }
+    }
+
+    // D2 (--debug): signed overflow guard (see the x64 IntOverflowCheck case).
+    // x9 = lhs, x10 = rhs, both sign-extended at meta.width; x11/x12 scratch.
+    void emit_int_overflow_check(const ThinInstr& in) {
+        int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
+        const checked::Op op = checked::Op(in.meta.cmp);
+        auto sext = [&](XReg d, XReg s) {
+            if (bits == 8) e.sxtb(d, s); else if (bits == 16) e.sxth(d, s);
+            else if (bits == 32) e.sxtw(d, s); else if (d != s) e.mov_reg(d, s);
+        };
+        Label ok = e.alloc_label();
+        if (in.src1 != 0) load_int_vreg(in.src1);   // x9 = lhs
+        sext(XReg::x9, XReg::x9);
+        if (op == checked::Op::Neg) {
+            e.mov_reg_imm64(XReg::x11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+            e.cmp_reg(XReg::x9, XReg::x11);
+            e.b_cond(ArmCond::ne, ok);
+        } else {
+            if (in.src2 == 0) {
+                e.mov_reg_imm64(XReg::x10, in.imm.i);
+            } else {
+                e.mov_reg(XReg::x11, XReg::x9);
+                load_int_vreg(in.src2);
+                e.mov_reg(XReg::x10, XReg::x9);
+                e.mov_reg(XReg::x9, XReg::x11);
+            }
+            sext(XReg::x10, XReg::x10);
+            if (bits == 64) {
+                if (op == checked::Op::Add) {
+                    e.adds_reg(XReg::x11, XReg::x9, XReg::x10); e.b_cond(ArmCond::vc, ok);
+                } else if (op == checked::Op::Sub) {
+                    e.subs_reg(XReg::x11, XReg::x9, XReg::x10); e.b_cond(ArmCond::vc, ok);
+                } else {
+                    e.mul_reg(XReg::x11, XReg::x9, XReg::x10);
+                    e.smulh_reg(XReg::x12, XReg::x9, XReg::x10);
+                    e.cmp_reg_asr(XReg::x12, XReg::x11, 63);   // hi == lo >> 63 (arith)
+                    e.b_cond(ArmCond::eq, ok);
+                }
+            } else {
+                if (op == checked::Op::Add)      e.add_reg(XReg::x11, XReg::x9, XReg::x10);
+                else if (op == checked::Op::Sub) e.sub_reg(XReg::x11, XReg::x9, XReg::x10);
+                else                             e.mul_reg(XReg::x11, XReg::x9, XReg::x10);
+                sext(XReg::x12, XReg::x11);
+                e.cmp_reg(XReg::x11, XReg::x12);
+                e.b_cond(ArmCond::eq, ok);
+            }
+        }
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
     }
 
     // ─── integer binary op ───

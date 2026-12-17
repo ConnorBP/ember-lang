@@ -185,7 +185,8 @@ struct Lowered {
 // `guard_allowlist` (optional): lower with call-target guards enabled
 // (fn_slot_count = number of functions, fn_allowlist_base = that byte array).
 std::unique_ptr<Lowered> lower_source(const std::string& src,
-                                      const uint8_t* guard_allowlist = nullptr) {
+                                      const uint8_t* guard_allowlist = nullptr,
+                                      bool checked_arith = false) {
     auto out = std::make_unique<Lowered>();
     auto lr = tokenize(src, "<passes_fix>");
     if (!lr.ok) return nullptr;
@@ -206,6 +207,7 @@ std::unique_ptr<Lowered> lower_source(const std::string& src,
     ctx.structs = &out->layouts;
     ctx.use_context_reg = true;
     ctx.enable_ir_backend = false;
+    ctx.checked_arith = checked_arith;
     if (guard_allowlist) {
         ctx.fn_slot_count = int64_t(out->slots.size());
         ctx.fn_allowlist_base = int64_t(intptr_t(guard_allowlist));
@@ -2112,6 +2114,86 @@ void run_round3b_checks() {
     }
 }
 
+// ─── D2: IntOverflowCheck (--debug) survives every pass and stays a guard ───
+void run_int_overflow_guard_checks() {
+    std::printf("\n--- IntOverflowCheck (D2) ---\n");
+    // The guard sits immediately before its op and cannot be split from it.
+    {
+        ThinInstr g = mk(ThinOp::IntOverflowCheck, 0, 1, 1);
+        g.meta.width = 4; g.meta.cmp = uint8_t(0);
+        ThinFunction f = one_block({mk(ThinOp::ConstInt, 1, 0, 0, 7, -16), g,
+                                    mk(ThinOp::Add, 2, 1, 1, 0, -24)}, 2);
+        ThinIRMutation mut(f, PassGrowthLimits{});
+        ck(!mut.split_block(0, 2).ok(), "D2: IntOverflowCheck/Add pair cannot be split");
+        ck(classify_thin_effects(g).flags.has(ThinEffectFlag::MayTrap) &&
+               !removable_if_result_dead(g, classify_thin_effects(g)),
+           "D2: IntOverflowCheck is a MayTrap, non-removable guard");
+    }
+    const char* src =
+        "fn cond(c: i64, x: i32) -> i32 { if (c != 0) { return x * 2; } return x; }\n"
+        "fn lp(x: i32, n: i64) -> i32 {\n"
+        "    let mut r: i32 = x; let mut i: i64 = 0;\n"
+        "    while (i < n) { r = r + x; i++; }\n"
+        "    return r;\n}\n"
+        "fn ng(x: i32) -> i32 { return -x; }\n"
+        "fn main() -> i64 { return 0; }\n";
+    auto low = lower_source(src, nullptr, /*checked_arith=*/true);
+    ck(low != nullptr, "D2: checked source lowers");
+    if (!low) return;
+    ck(count_op(low->fns["cond"], ThinOp::IntOverflowCheck) == 1 &&
+           count_op(low->fns["lp"], ThinOp::IntOverflowCheck) >= 1 &&
+           count_op(low->fns["ng"], ThinOp::IntOverflowCheck) == 1,
+       "D2: user + * neg sites are guarded when checked_arith is on");
+    auto rel = lower_source(src, nullptr, /*checked_arith=*/false);
+    ck(rel && count_op(rel->fns["cond"], ThinOp::IntOverflowCheck) == 0 &&
+           count_op(rel->fns["lp"], ThinOp::IntOverflowCheck) == 0,
+       "D2: no guard without checked_arith");
+    // The lowering's own i++ / address arithmetic on i64 `i` IS a user site (i++), so
+    // lp has guards for r + x and i++.
+    auto reg = std::make_unique<EmberPassRegistry>();
+    ext_opt::register_passes(*reg);
+    const char* specs[] = {
+        "ssa", "constprop", "forward", "copyprop", "instcombine", "dce", "licm", "dse",
+        "bounds-elim", "simplifycfg", "gvn", "sccp", "lsr", "unroll", "spill_elim", "peephole", "tco",
+        "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco",
+        "licm,gvn,dce,sccp,simplifycfg"};
+    for (const char* spec : specs) {
+        auto fns = low->fns;
+        EmberPassManager pm;
+        std::string err;
+        bool ok = build_pipeline_from_string(spec, *reg, pm, &err);
+        std::string why;
+        std::unordered_map<std::string, size_t> before;
+        for (auto& [fname, fn] : fns) before[fname] = count_op(fn, ThinOp::IntOverflowCheck);
+        for (auto& [fname, fn] : fns) {
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(fn, am);
+            if (rep.stop_reason != PassStopReason::Completed) { ok = false; if (why.empty()) why = fname + ": " + rep.error; }
+        }
+        const std::string sn(spec);
+        bool kept = true;
+        for (auto& [fname, fn] : fns)
+            if (count_op(fn, ThinOp::IntOverflowCheck) < before[fname]) kept = false;
+        ck(ok && kept, ("D2 [" + sn.substr(0, 40) + "]: checked pipeline completes and keeps every IntOverflowCheck" +
+                        (why.empty() ? "" : " (" + why + ")")).c_str());
+        // Behaviour: the guard is not hoisted out of the conditional / zero-trip loop.
+        bool t = false;
+        const int64_t MAXI = 2147483647;
+        interp_program(*low, fns, "cond", nullptr, &t, {0, MAXI});
+        ck(!t, ("D2 [" + sn.substr(0, 40) + "]: guard not hoisted above the untaken conditional").c_str());
+        interp_program(*low, fns, "cond", nullptr, &t, {1, 1073741824});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: guarded x * 2 still traps in the taken branch").c_str());
+        interp_program(*low, fns, "lp", nullptr, &t, {MAXI, 0});
+        ck(!t, ("D2 [" + sn.substr(0, 40) + "]: zero-trip loop: guard not hoisted out of the body").c_str());
+        interp_program(*low, fns, "lp", nullptr, &t, {MAXI, 1});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: loop body overflow still traps").c_str());
+        interp_program(*low, fns, "ng", nullptr, &t, {-2147483647 - 1});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: neg of i32 MIN still traps").c_str());
+        ck(interp_program(*low, fns, "ng", nullptr, &t, {5}) == -5 && !t,
+           ("D2 [" + sn.substr(0, 40) + "]: in-range neg does not trap").c_str());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2494,6 +2576,7 @@ int main() {
     run_round3_checks();
     run_round3_repair_checks();
     run_round3b_checks();
+    run_int_overflow_guard_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

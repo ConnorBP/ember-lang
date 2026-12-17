@@ -1913,7 +1913,7 @@ int main() {
     // R4-E9: trapping guards (BoundsCheck / DivOverflowCheck / DepthCheck /
     // BudgetCheck / CallTargetGuard) may trap and are never removable.
     {
-        ThinOp guards[] = {ThinOp::BoundsCheck, ThinOp::DivOverflowCheck,
+        ThinOp guards[] = {ThinOp::BoundsCheck, ThinOp::DivOverflowCheck, ThinOp::IntOverflowCheck,
                            ThinOp::DepthCheck, ThinOp::BudgetCheck,
                            ThinOp::CallTargetGuard};
         for (ThinOp g : guards) {

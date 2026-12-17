@@ -76,6 +76,10 @@ struct Type {
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*
+    // D2 (--debug): a PLAIN signed i8/i16/i32/i64 (not unsigned, bool, typed enum,
+    // fn handle, gc ref, slice, lambda, aggregate): the only types whose
+    // + - * neg ++ -- += -= *= are overflow-checked.
+    bool is_checked_signed() const;
     bool is_float() const;          // f32/f64
     bool is_bool() const;
     bool is_void() const { return prim == Prim::Void && struct_name.empty() && !is_slice && !is_gc_ref && !is_lambda && array_len==0; }

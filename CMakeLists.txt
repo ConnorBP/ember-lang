@@ -1751,6 +1751,9 @@ add_executable(peephole_smartimm_boundary_test tests/peephole_smartimm_boundary_
 target_link_libraries(peephole_smartimm_boundary_test PRIVATE ember ember_frontend)
 add_test(NAME peephole_smartimm_boundary COMMAND peephole_smartimm_boundary_test)
 
+add_executable(num_convert_test tests/num_convert_test.cpp)
+add_test(NAME num_convert COMMAND num_convert_test)
+
 add_executable(passes_fix_regression_test tests/passes_fix_regression_test.cpp)
 target_link_libraries(passes_fix_regression_test PRIVATE
     ember ember_frontend ember_ext_opt ember_ext_obf)

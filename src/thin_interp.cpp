@@ -21,6 +21,7 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "checked_arith.hpp"
 #include "ast.hpp"          // Type, Prim, type_i64, make_slice, ...
 #include "gc_roots.hpp"     // gc::GcFrameRecord, GcFrameMap
 
@@ -2065,6 +2066,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.frame.store64(in.meta.frame_off, tv);
                     // record the catch_name vreg (dst) at the slot
                     if (in.dst != 0) ic.vregs[in.dst] = {in.meta.frame_off, &type_i64()};
+                }
+                break;
+            }
+            case ThinOp::IntOverflowCheck: {
+                const int64_t a = ic.read_int_vreg(in.src1);
+                const int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
+                const int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
+                if (checked::signed_overflows(checked::Op(in.meta.cmp), a, b, bits)) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IntegerOverflow, "signed integer overflow");
                 }
                 break;
             }

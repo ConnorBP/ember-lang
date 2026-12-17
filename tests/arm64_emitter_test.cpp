@@ -882,7 +882,21 @@ static void test_small_function() {
     check_insn_at(e, 4, 0xD65F03C0, "small_fn_ret");
 }
 
+// D2 overflow-check encodings (aarch64-linux-gnu-as + objdump -d verified).
+static void test_overflow_check_forms() {
+    Arm64Emitter e;
+    e.adds_reg(XReg::x0, XReg::x1, XReg::x2);  check_last_insn(e, 0xAB020020, "adds_reg");
+    e.subs_reg(XReg::x3, XReg::x4, XReg::x5);  check_last_insn(e, 0xEB050083, "subs_reg");
+    e.smulh_reg(XReg::x0, XReg::x1, XReg::x2); check_last_insn(e, 0x9B427C20, "smulh_reg");
+    e.sxtb(XReg::x0, XReg::x1);                check_last_insn(e, 0x93401C20, "sxtb");
+    e.sxth(XReg::x0, XReg::x1);                check_last_insn(e, 0x93403C20, "sxth");
+    e.sxtw(XReg::x0, XReg::x1);                check_last_insn(e, 0x93407C20, "sxtw");
+    e.cmp_reg_asr(XReg::x0, XReg::x1, 63);     check_last_insn(e, 0xEB81FC1F, "cmp_reg_asr x0,x1");
+    e.cmp_reg_asr(XReg::x12, XReg::x11, 63);   check_last_insn(e, 0xEB8BFD9F, "cmp_reg_asr x12,x11");
+}
+
 int main() {
+    test_overflow_check_forms();
     test_alu_reg_reg();
     test_alu_shift_reg();
     test_alu_shift_imm();

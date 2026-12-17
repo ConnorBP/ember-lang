@@ -125,7 +125,7 @@ namespace {
 //                    instruction is CatchEntry, or a Jmp/Branch targets a
 //                    CatchEntry block (a throw would land in arbitrary code).
 //   guard_removed    the number of BoundsCheck / DepthCheck / BudgetCheck /
-//                    DivOverflowCheck / CallTargetGuard dropped. Only
+//                    DivOverflowCheck / IntOverflowCheck / CallTargetGuard dropped. Only
 //                    bounds-elim (re-proves each removed BoundsCheck) and
 //                    simplifycfg (deletes unreachable blocks) may remove
 //                    guards.
@@ -330,7 +330,8 @@ SemanticCounts semantic_counts(const ThinFunction& f) {
             switch (in.op) {
             case ThinOp::BoundsCheck: ++c.bounds_checks; break;
             case ThinOp::DepthCheck: case ThinOp::BudgetCheck:
-            case ThinOp::DivOverflowCheck: case ThinOp::CallTargetGuard:
+            case ThinOp::DivOverflowCheck: case ThinOp::IntOverflowCheck:
+            case ThinOp::CallTargetGuard:
                 ++c.other_guards; break;
             case ThinOp::TryCatch:
                 if (in.meta.slot < 0 || !is_catch_block(uint32_t(in.meta.slot)))

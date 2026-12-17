@@ -18,6 +18,7 @@
 #include "x64_emitter.hpp"
 #include "sysv_x64_classify.hpp"
 #include "thin_ir.hpp"
+#include "checked_arith.hpp"
 #include "regalloc.hpp"   // RegAllocResult (Stage 3 regalloc map)
 #include "ast.hpp"
 
@@ -1272,7 +1273,7 @@ struct EmitCtx {
     static bool produces_value(ThinOp op) {
         switch (op) {
         case ThinOp::StoreFrame: case ThinOp::StoreGlobal: case ThinOp::StoreAddr:
-        case ThinOp::CopyBytes: case ThinOp::BoundsCheck: case ThinOp::DivOverflowCheck:
+        case ThinOp::CopyBytes: case ThinOp::BoundsCheck: case ThinOp::DivOverflowCheck: case ThinOp::IntOverflowCheck:
         case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
         case ThinOp::DepthCheck: case ThinOp::BudgetCheck: case ThinOp::CallTargetGuard:
         case ThinOp::TryCatch: case ThinOp::CatchCleanup: case ThinOp::CatchEntry: case ThinOp::Throw:
@@ -3629,6 +3630,53 @@ struct EmitCtx {
                 sext_rax(bits); sext_rcx(bits);
             }
             emit_min_over_neg1_trap(bits);
+            rax_vreg = 0;
+            break;
+        }
+        case ThinOp::IntOverflowCheck: {
+            // D2 (--debug): trap when the signed `a op b` does not fit meta.width.
+            // dst = 0; src1 = lhs; src2 = rhs vreg or 0 (rhs = imm.i); meta.cmp =
+            // checked::Op. Both operands are sign-extended at the width first, then
+            // the 64-bit op is exact (width < 8) or sets OF (width 8). Only
+            // rax/rcx/r11 are used; the op that follows reloads its own operands
+            // (the vregs feeding a guard are never register-only, see
+            // safe_next_use), so rax tracking is reset.
+            int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
+            const bool is_neg = in.meta.cmp == uint8_t(checked::Op::Neg);
+            Label ok = e.alloc_label();
+            if (in.src1 != 0) load_int_vreg(in.src1);
+            sext_rax(bits);
+            if (is_neg) {
+                mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+                e.cmp_reg_reg(Reg::rax, Reg::r11);
+                e.jcc(Cond::ne, ok);
+            } else {
+                if (in.src2 == 0) {
+                    mov_imm64(Reg::rcx, in.imm.i);
+                } else {
+                    e.push(Reg::rax);
+                    load_int_vreg(in.src2);
+                    e.mov_reg_reg(Reg::rcx, Reg::rax);
+                    e.pop(Reg::rax);
+                }
+                sext_rcx(bits);
+                switch (checked::Op(in.meta.cmp)) {
+                    case checked::Op::Sub: e.sub_reg_reg(Reg::rax, Reg::rcx); break;
+                    case checked::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
+                    default:               e.add_reg_reg(Reg::rax, Reg::rcx); break;
+                }
+                if (bits >= 64) {
+                    e.jcc(Cond::no, ok);
+                } else {
+                    e.mov_reg_reg(Reg::r11, Reg::rax);
+                    e.byte(0x49); e.byte(0xC1); e.byte(0xE3); e.byte(uint8_t(64 - bits)); // shl r11, 64-bits
+                    e.byte(0x49); e.byte(0xC1); e.byte(0xFB); e.byte(uint8_t(64 - bits)); // sar r11, 64-bits
+                    e.cmp_reg_reg(Reg::r11, Reg::rax);
+                    e.jcc(Cond::e, ok);
+                }
+            }
+            emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+            e.bind(ok);
             rax_vreg = 0;
             break;
         }

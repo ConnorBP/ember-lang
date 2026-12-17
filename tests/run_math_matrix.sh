@@ -13,7 +13,8 @@
 #
 # Configs: cli, cli-full (ember_cli run --fn, one process per case),
 # interp, interp-full (math_matrix_runner --backend interp --all-cases),
-# tw (the x86-64 tree-walker; x86-64 hosts without an emulator),
+# tw (the x86-64 tree-walker; x86-64 hosts without an emulator), tw-mba (tw with
+# MBA obfuscation, overflow fixtures only),
 # a64, a64-full (math_matrix_runner --backend a64-emit: emits ARM64, never runs).
 # MATH_MATRIX_EMULATOR (e.g. "qemu-aarch64 -cpu cortex-a35") prefixes every run.
 set -u
@@ -50,7 +51,7 @@ run_t() { # seconds cmd...
 
 CONFIGS="cli cli-full interp interp-full"
 if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ]; then
-    CONFIGS="$CONFIGS tw a64 a64-full"
+    CONFIGS="$CONFIGS tw tw-mba a64 a64-full"
 fi
 # Windows (MinGW) reports x86_64 as well; an ARM64 host without tw only runs the first four.
 
@@ -100,6 +101,12 @@ for F in "${FILES[@]}"; do
 
     for cfg in $CONFIGS; do
         case "$SKIPS" in *" $cfg "*) continue ;; esac
+        # tw-mba (the tree-walker with MBA obfuscation) only runs the overflow
+        # fixtures: release MBA results must equal the plain ones, and a --debug
+        # build skips the MBA rewrite of checked signed + - * and still traps.
+        if [ "$cfg" = tw-mba ]; then
+            case "$base" in valid_math_ovf_release_wrap_*|runtime_trap_math_ovf_*) ;; *) continue ;; esac
+        fi
         case "$cfg" in
             cli|cli-full)
                 extra=()
@@ -121,10 +128,11 @@ for F in "${FILES[@]}"; do
                         fi
                     fi
                 done ;;
-            interp|interp-full|tw)
+            interp|interp-full|tw|tw-mba)
                 backend=interp; extra=()
                 [ "$cfg" = interp-full ] && extra=(--passes "$FULL")
                 [ "$cfg" = tw ] && backend=tw
+                [ "$cfg" = tw-mba ] && { backend=tw; extra=(--mba); }
                 out="$WORKDIR/$base.$cfg.out"
                 run_t 300 "$RUNNER" --backend "$backend" "${DBG[@]+"${DBG[@]}"}" "${extra[@]+"${extra[@]}"}" --all-cases "$F" >"$out" 2>"$out.err"
                 rc=$?

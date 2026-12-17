@@ -186,7 +186,7 @@ bool read_type(const uint8_t*& cur, const uint8_t* end,
 // final enumerator. StoreAddr was appended after CallTargetGuard; the Tier 4
 // try/catch ops (TryCatch/CatchCleanup/CatchEntry/Throw) were appended after
 // StoreAddr.
-constexpr uint16_t THIN_OP_LAST = static_cast<uint16_t>(ThinOp::GcDerefCheck);
+constexpr uint16_t THIN_OP_LAST = static_cast<uint16_t>(ThinOp::IntOverflowCheck);
 constexpr uint8_t  TERM_KIND_LAST = static_cast<uint8_t>(TermKind::Trap);
 constexpr uint8_t  BASE_KIND_LAST = static_cast<uint8_t>(AbsFixup::FunctionRodataBase);
 
@@ -1602,6 +1602,17 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
             if (in.op == ThinOp::BoundsCheck && in.meta.len < 0) {
                 if (err) *err = "thin_ir_ser: validate: negative len for BoundsCheck";
                 return false;
+            }
+            // D2: IntOverflowCheck shape. cmp is a checked::Op (0..3), src1 is the
+            // lhs/operand, the width is a signed int width, and a Neg has no rhs.
+            if (in.op == ThinOp::IntOverflowCheck) {
+                if (in.meta.cmp > 3 || in.src1 == 0 || in.dst != 0 ||
+                    !(in.meta.width == 1 || in.meta.width == 2 || in.meta.width == 4 ||
+                      in.meta.width == 8) ||
+                    (in.meta.cmp == 3 && in.src2 != 0)) {
+                    if (err) *err = "thin_ir_ser: validate: malformed IntOverflowCheck";
+                    return false;
+                }
             }
             // Item 12a fix (extended) + Finding A fix + Finding C residual
             // (EM_FORMAT_RED_TEAM 2026-07-11): every rbp-relative frame access
