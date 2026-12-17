@@ -17,6 +17,7 @@
 #include "module_instance.hpp"
 #include "runtime_extension_state.hpp"
 #include "hot_reload_domain.hpp"   // hot_reload_external_pin (F68)
+#include "handle_table.hpp"        // generation-tagged handles (GA-SAFE-03)
 #include "thin_ir.hpp"             // THIN_MAX_FRAME_BYTES (per-call stack bound)
 
 #if defined(_WIN32)
@@ -144,13 +145,18 @@ static CoroutineRuntimeState* current_keyed_state() {
     return &rt->ext_state->coroutine;
 }
 
-static std::vector<std::unique_ptr<Coroutine>> g_coros;
-static std::vector<int64_t>                     g_coros_free;
+// Generation-tagged handles (src/handle_table.hpp). The table's own mutex only
+// guards the entry vector (lookup/alloc/free): the coroutine objects live
+// behind shared_ptr and ALL script code, fiber switches and frees run outside
+// it, under g_setup_mutex (lock order: g_setup_mutex, then the table mutex).
+// A stale handle (freed, or freed and reused) is rejected, never aliased.
+static HandleTable<std::shared_ptr<Coroutine>> g_coros;
 
+// The raw pointer stays valid because every free / reset runs under
+// g_setup_mutex, which the callers of raw_slot hold across their use.
 static Coroutine* raw_slot(int64_t h) {
-    if (h < 1 || h > int64_t(g_coros.size())) return nullptr;
-    auto& c = g_coros[size_t(h - 1)];
-    return (c && c->in_use) ? c.get() : nullptr;
+    auto o = g_coros.copy_out(h);
+    return (o && (*o)->in_use) ? o->get() : nullptr;
 }
 
 struct SavedState {
@@ -381,21 +387,16 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
     Coroutine* raw;
     // Default-initialized (`new Coroutine`, not make_unique's value-init): the
     // two ~17 KiB switch snapshots stay untouched (uncommitted) until used.
-    std::unique_ptr<Coroutine> fresh(new (std::nothrow) Coroutine);
-    if (!fresh) { hot_reload_external_unpin(pin); return 0; }
-    if (!g_coros_free.empty()) {
-        idx = g_coros_free.back();
-        g_coros_free.pop_back();
-        g_coros[size_t(idx - 1)] = std::move(fresh);
-        raw = g_coros[size_t(idx - 1)].get();
-    } else {
-        if (g_coros.size() >= (size_t(1) << 20)) { hot_reload_external_unpin(pin); return 0; }
-        try {
-            g_coros.push_back(std::move(fresh));
-        } catch (...) { hot_reload_external_unpin(pin); return 0; }
-        idx = int64_t(g_coros.size());
-        raw = g_coros.back().get();
-    }
+    std::shared_ptr<Coroutine> fresh;
+    try {
+        Coroutine* obj = new (std::nothrow) Coroutine;
+        if (!obj) { hot_reload_external_unpin(pin); return 0; }
+        fresh = std::shared_ptr<Coroutine>(obj);
+    } catch (...) { hot_reload_external_unpin(pin); return 0; }
+    raw = fresh.get();
+    if (g_coros.live() >= (size_t(1) << 20)) { hot_reload_external_unpin(pin); return 0; }
+    idx = g_coros.alloc(std::move(fresh), sizeof(Coroutine), "coroutine");
+    if (idx == 0) { hot_reload_external_unpin(pin); return 0; }
     raw->reload_pin = pin;
     raw->owner = std::this_thread::get_id();
     raw->in_use   = true;
@@ -415,8 +416,7 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
         raw->in_use = false;
         hot_reload_external_unpin(raw->reload_pin);
         raw->reload_pin = 0;
-        g_coros[size_t(idx - 1)].reset();
-        g_coros_free.push_back(idx);
+        g_coros.free(idx);
         return 0;
     };
 #if defined(_WIN32)
@@ -580,7 +580,7 @@ void coroutine_reset() {
     // Drop every parked GC chain BEFORE the stacks holding those records go.
     g_parked_head = nullptr;
     g_live_coros = 0;
-    for (auto& c : g_coros) {
+    g_coros.reset_with([](std::shared_ptr<Coroutine>& c) {
         if (c && c->reload_pin) { hot_reload_external_unpin(c->reload_pin); c->reload_pin = 0; }
         if (c && c->in_use) {
 #if defined(_WIN32)
@@ -596,9 +596,7 @@ void coroutine_reset() {
             }
 #endif
         }
-    }
-    g_coros.clear();
-    g_coros_free.clear();
+    });
     g_current_coro = nullptr;
 }
 

@@ -344,6 +344,44 @@ Summary of the safety-relevant policy decisions:
   - this is a performance optimization, not a safety weakening, since
   the check still definitely happens, just earlier.
 
+### 5a. Extension store handles (generation-tagged)
+
+Every extension store (`string`, `array`, `map`, `vec2/3/4`, `quat`, `mat4`,
+the `sync` atomics/swap buffers/queues, `thread`, `coroutine`, `lifecycle`
+routines, `io` dirs and procs, and the self-hosted shared coroutines) is a
+`HandleTable<T>` (`src/handle_table.hpp`). A script-visible handle is an `i64`:
+
+    handle = (generation << 32) | (index + 1)
+
+- `0` is the null handle and is never issued; every issued handle is positive.
+  In a fresh process the first handle of a store is `1`.
+- Freeing a slot bumps its generation, so a stale handle (freed, or freed and
+  reused by another object) is **rejected** and never acts on the slot's next
+  owner. The natives keep their existing defined errors: they return `0` (or
+  the type's neutral value) or do nothing. A forged handle (random high bits,
+  an out-of-range index, a negative value) is rejected the same way.
+- `reset()` (between `ember test` cases, `--in-process`, hosts that reuse a
+  process) invalidates **every** handle issued before it: the table epoch moves
+  past the highest generation ever issued.
+- Handle values can therefore exceed 2^32 after a slot is reused or a store is
+  reset. Scripts and hosts must not keep handles in 32-bit fields. Handles above
+  2^53 would lose precision if they ever reached JS as numbers; generations stay
+  far below 2^21 in practice and the epoch bump is kept minimal.
+- A slot whose generation would pass 2^31-1 is retired and never reused.
+- Existing per-store caps still apply (maps 100000, sync slots 2^20, 1 GiB per
+  container). Per-context byte and handle quotas come with the out-of-memory
+  trap (a later step of the same batch).
+
+Lock rules (for extension authors): a table's mutex never covers blocking or
+re-entrant work (no script code, no queue wait, no join, no fiber switch, no
+call back into the same table); stores whose objects block or run code hold
+`shared_ptr` slots and work on a copy-out lease; a native with two handles of
+one table takes one lock, never nested ones; GC trace callbacks walk a store
+with `for_each`. The host accessors `ext_string::slot()` and
+`ext_array::get_bytes()` return raw pointers and are **not safe with concurrent
+contexts**; use `ext_string::copy()`, `ext_array::copy_bytes()` or
+`ext_array::with_bytes()`.
+
 ## 6. FFI permission gating (`PERM_FFI`)
 
 - Every `NativeFn` registration carries a `permission` bitfield

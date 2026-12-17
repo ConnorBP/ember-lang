@@ -5,6 +5,7 @@
 // pointers into the vector and raced this.
 #include "ext_array.hpp"
 #include "ext_string.hpp"
+#include "ext_sync.hpp"
 #include "sema.hpp"
 #include <atomic>
 #include <cstdio>
@@ -93,9 +94,50 @@ static void array_case() {
     if (ext_array::copy_bytes(0, o)) g_bad++;
 }
 
+// A consumer polling an MPMC queue (the sync queues never block; "blocking" is a
+// poll loop) while a producer thread pushes through the host accessor. Both
+// directions go through the sync table (lookup/copy-out); neither may deadlock
+// or lose an element. The whole test runs under the ctest TIMEOUT.
+static void queue_case() {
+    using namespace ember;
+    ext_sync::reset();
+    std::unordered_map<std::string, NativeSig> nat;
+    ext_sync::register_natives(nat);
+    using F_new = int64_t (*)(int64_t);
+    using F_pop = int64_t (*)(int64_t);
+    auto mpmc_new = reinterpret_cast<F_new>(nat.at("mpmc_new").fn_ptr);
+    auto mpmc_pop = reinterpret_cast<F_pop>(nat.at("mpmc_try_pop").fn_ptr);
+    const int64_t q = mpmc_new(4);
+    if (q == 0) { g_bad++; return; }
+    constexpr int N = 20000;
+    std::thread producer([&] {
+        for (int i = 1; i <= N; ++i) {
+            bool pushed = false;
+            while (!pushed) {
+                if (!ext_sync::mpmc_push_host(q, i, &pushed)) { g_bad++; return; }
+            }
+        }
+    });
+    int64_t sum = 0;
+    int got = 0;
+    while (got < N) {
+        const int64_t v = mpmc_pop(q);
+        if (v != INT64_MIN) { sum += v; ++got; }
+    }
+    producer.join();
+    if (sum != int64_t(N) * (N + 1) / 2) g_bad++;
+    // The queue's handle is generation-tagged: after free it is stale.
+    auto mpmc_free = reinterpret_cast<void (*)(int64_t)>(nat.at("mpmc_free").fn_ptr);
+    mpmc_free(q);
+    bool pushed = true;
+    if (ext_sync::mpmc_push_host(q, 1, &pushed)) g_bad++;
+    ext_sync::reset();
+}
+
 int main() {
     string_case();
     array_case();
+    queue_case();
     if (g_bad.load()) { std::printf("store_race_test: %d failure(s)\n", g_bad.load()); return 1; }
     std::printf("store_race_test: all passed\n");
     return 0;

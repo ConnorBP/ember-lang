@@ -42,6 +42,7 @@
 #include "../string/ext_string.hpp" // ext_string::copy
 #include "jit_memory.hpp"           // alloc_executable, free_executable
 #include "runtime_extension_state.hpp" // CoroCtx
+#include "handle_table.hpp"       // generation-tagged handles (GA-SAFE-03)
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -206,7 +207,11 @@ struct ShCoroutine {
 #endif
 };
 
-static thread_local std::vector<std::unique_ptr<ShCoroutine>> g_sh_coros;
+// Generation-tagged handles (src/handle_table.hpp), one table per OS thread (a
+// shared-coroutine handle only ever resolves on the thread that started it).
+// The slots are shared_ptr: sh_coro_next keeps its coroutine alive across the
+// fiber switch, and no switch ever runs under the table mutex.
+static thread_local HandleTable<std::shared_ptr<ShCoroutine>> g_sh_coros;
 static thread_local ShCoroutine* g_sh_current_coro = nullptr;
 
 static void sh_coro_retire(ShCoroutine* co) {
@@ -224,13 +229,12 @@ static void sh_coro_retire(ShCoroutine* co) {
 
 static void sh_coro_cleanup_all() {
     if (g_sh_current_coro != nullptr) return;
-    for (auto& c : g_sh_coros) {
+    g_sh_coros.reset_with([](std::shared_ptr<ShCoroutine>& c) {
         if (c) {
             sh_coro_retire(c.get());
             c->in_use = false;
         }
-    }
-    g_sh_coros.clear();
+    });
 }
 
 #if defined(EMBER_SH_CORO_POSIX_CTX)
@@ -263,8 +267,9 @@ static void WINAPI sh_coro_trampoline_win(PVOID lpParameter) {
 extern "C" {
     static int64_t sh_coro_start(int64_t trampoline_ptr, int64_t fn_id, int64_t arg) {
         if (trampoline_ptr == 0 || fn_id <= 0) return 0;
-        if (g_sh_coros.size() >= 1024) return 0;
-        auto fresh = std::make_unique<ShCoroutine>();
+        if (g_sh_coros.live() >= 1024) return 0;
+        std::shared_ptr<ShCoroutine> fresh;
+        try { fresh = std::make_shared<ShCoroutine>(); } catch (...) { return 0; }
         ShCoroutine* co = fresh.get();
         co->trampoline  = reinterpret_cast<void*>(trampoline_ptr);
         co->fn_id       = fn_id;
@@ -315,13 +320,14 @@ extern "C" {
 #else
         return 0;
 #endif
-        g_sh_coros.push_back(std::move(fresh));
-        return static_cast<int64_t>(g_sh_coros.size());
+        const int64_t h = g_sh_coros.alloc(std::move(fresh), sizeof(ShCoroutine), "sh_coro");
+        if (h == 0) sh_coro_retire(co);
+        return h;
     }
 
     static int64_t sh_coro_next(int64_t handle) {
-        if (handle < 1 || handle > static_cast<int64_t>(g_sh_coros.size())) return 0;
-        ShCoroutine* co = g_sh_coros[size_t(handle - 1)].get();
+        auto keep = g_sh_coros.copy_out(handle);   // lease held across the switch
+        ShCoroutine* co = keep ? keep->get() : nullptr;
         if (!co || !co->in_use) return 0;
         if (co->done) return co->yield_value;
         if (co->running) return 0;
@@ -341,8 +347,8 @@ extern "C" {
     }
 
     static int64_t sh_coro_done(int64_t handle) {
-        if (handle < 1 || handle > static_cast<int64_t>(g_sh_coros.size())) return 1;
-        ShCoroutine* co = g_sh_coros[size_t(handle - 1)].get();
+        auto keep = g_sh_coros.copy_out(handle);
+        ShCoroutine* co = keep ? keep->get() : nullptr;
         if (!co || !co->in_use) return 1;
         return co->done ? 1 : 0;
     }

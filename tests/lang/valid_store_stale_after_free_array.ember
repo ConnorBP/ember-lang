@@ -1,0 +1,24 @@
+// expect: 42
+// GA-SAFE-03 (aba2): the stale-handle rule for the array store. Arrays have no
+// free native, so this probes forged handles: a's and b's handles with other
+// generations were never issued and must not alias either live array. Reads of
+// such a handle return 0 and writes are no-ops. (The free-and-reuse half of the
+// rule is covered by valid_store_stale_handle_rejected.ember and
+// tests/handle_table_test.cpp.)
+fn main() -> i64 {
+    let a: i64 = array_new(8, 4);
+    let b: i64 = array_new(8, 4);
+    array_set_i64(a, 0, 42);
+    array_set_i64(b, 0, 7);
+    // handle bit patterns that were never issued (index 1/2 with a high
+    // generation, and a far-out index): all rejected, none alias a or b.
+    let forged1: i64 = a + 4294967296 * 5;
+    let forged2: i64 = b + 4294967296 * 9;
+    array_set_i64(forged1, 0, 99);
+    array_set_i64(forged2, 0, 99);
+    if (array_get_i64(forged1, 0) != 0) { return 1; }
+    if (array_get_i64(forged2, 0) != 0) { return 2; }
+    if (array_length(forged1) != 0) { return 3; }
+    if (array_get_i64(b, 0) != 7) { return 4; }
+    return array_get_i64(a, 0);
+}

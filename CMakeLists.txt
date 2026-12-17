@@ -771,9 +771,10 @@ add_test(NAME handle_table COMMAND handle_table_test)
 set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
 
 # store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
-# concurrent allocations from another context/thread (F-5).
+# concurrent allocations from another context/thread (F-5), plus a polling MPMC
+# consumer against a pushing thread (no table mutex across a wait).
 add_executable(store_race_test tests/store_race_test.cpp)
-target_link_libraries(store_race_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array)
+target_link_libraries(store_race_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_sync)
 add_test(NAME store_race COMMAND store_race_test)
 set_tests_properties(store_race PROPERTIES TIMEOUT 300)
 
