@@ -704,7 +704,7 @@ the entire Duff-device-style fallthrough machinery C requires.
 
 ## 13. `defer` emission
 
-The implemented M5 semantics are lexical-block-exit LIFO cleanup:
+Defers are lexical-block-exit LIFO cleanups (M5); GA-LANG-01 adds `throw` as a block exit:
 
 - Every lexical `Block` pushes a codegen cleanup scope. Its direct defer sites
   each have an activation flag reset whenever runtime control enters that
@@ -733,8 +733,56 @@ The implemented M5 semantics are lexical-block-exit LIFO cleanup:
   declaration and executes before those lexical locals cease being live.
   Normal declaration-before-use and scope checks therefore apply; locals are
   permitted.
-- Runtime traps use the existing non-local longjmp path and still bypass
-  defers. M5 does not add exception/trap unwinding.
+- **`throw` runs pending defers (GA-LANG-01).** A `throw` exits every lexical
+  block between the throw point and the catching `try` body, so each reached,
+  not-yet-run defer of those blocks runs before control reaches the `catch`
+  body: innermost block first, LIFO within a block (the order a `return` from
+  that point would use). This holds across script frames: each frame the throw
+  unwinds runs its pending defers (innermost frame first), and in the catching
+  frame the try body's pending defers run before the catch body. Defers of the
+  catching frame outside the try body are untouched and run when their own
+  block exits. An uncaught throw runs every unwound frame's pending defers and
+  then raises the `UnhandledThrow` trap.
+- Lowering. A `throw` whose innermost handler is in the same function first
+  runs the intervening scopes' cleanups statically, then executes `Throw`. A
+  block in which a script call (direct, method, indirect, lambda or
+  cross-module; natives never raise script exceptions) can run after its first
+  direct `defer` installs an **unwind pad** at that `defer`: an ordinary
+  `TryCatch` whose landing block (`CatchEntry` into a hidden frame slot) runs
+  the block's flag-guarded defer sites LIFO and rethrows the saved value with
+  `Throw`. The pad is popped by `CatchCleanup` on every normal, `return`,
+  `break` and `continue` exit, like any try handler. There is no new ThinOp,
+  IR field or `.em` format change; x64, AArch64 and `thin_interp` run pads
+  with their existing try/catch support. Code that has not reached a `defer`
+  pays nothing; a function without `defer` lowers exactly as before.
+- A defer that throws: its flag is cleared before it runs, so it never runs
+  twice. The new value replaces the value in flight, the remaining pending
+  defers of the exited blocks still run (a pad whose later defers can throw
+  re-installs itself first), and propagation continues with the newest value.
+  The same applies when a defer throws during a normal exit, `return`, `break`
+  or `continue`: the remaining pending defers run, the exception propagates,
+  and the interrupted exit is abandoned.
+- Runtime **traps still bypass defers**: division by zero, bounds, null or
+  use-after-free, budget exhaustion, call-depth or catch-depth overflow,
+  failed assertions, bad call targets and `UnhandledThrow` itself longjmp
+  straight to the host checkpoint without running any pending defer and
+  cannot be caught (this includes a trap raised by a defer that is running
+  during unwinding).
+- Limits and cost: each live unwind pad holds one `context_t::catch_bufs`
+  entry, so at most `MAX_CATCH_DEPTH` (256) pads and `try` handlers can be
+  active at once; deeper recursion through such blocks traps with
+  `StackOverflow` ("try/catch nesting exceeded MAX_CATCH_DEPTH"). Unwinding
+  charges no budget beyond the work of the defers it runs, and `call_depth` is
+  restored as for any catch. A function containing a pad is, like any
+  try/catch function, not register-allocated, and the loop passes skip it.
+- Coroutines and threads have their own catch stacks: a throw never crosses a
+  coroutine or thread boundary (an uncaught throw inside a coroutine runs that
+  coroutine's pending defers, then traps). A suspended coroutine that is
+  destroyed does not run its pending defers.
+- The self-hosted preview compiler runs only the throwing function's own
+  pending defers (down to its innermost enclosing `try`); it does not run
+  defers of intermediate or catching frames, nor the remaining defers when a
+  defer throws.
 
 ## 14. What "prove it compiles" means for v0.1 (acceptance criteria)
 

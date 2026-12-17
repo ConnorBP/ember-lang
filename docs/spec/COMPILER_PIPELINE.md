@@ -673,7 +673,7 @@ struct IrFunction {
   its expression to prevent a later fallthrough edge from running it twice.
   Cleanup runs while lexical locals remain live, so ordinary scope and
   declaration-before-use checks permit local references. Trap/longjmp remains
-  non-local and bypasses defer cleanup; no exception unwinding is implemented.
+  non-local and bypasses defer cleanup; a `throw` runs pending defers in every frame it unwinds (unwind pads, CODEGEN_SPEC §13).
 - **`switch` statement**: scrutinee is a compile-time-known integer
   type (signed or unsigned, any width) - non-integer scrutinee is a
   compile error. Case labels must be compile-time-constant integer
