@@ -3168,6 +3168,30 @@
           if (!on) syncLeaderboardCart(c, false);
           return cartMarket.isDevSandbox();
         },
+        onPlayMarketCart: async function (slug) {
+          if (cartMarket && cartMarket.enabled()) {
+            var entries = cartMarket.entries ? cartMarket.entries() : [];
+            if (!entries.length && cartMarket.refresh) {
+              await cartMarket.refresh();
+              entries = cartMarket.entries ? cartMarket.entries() : [];
+            }
+            var match = entries.find(function (e) { return e && e.slug === slug && e.kind !== 'bootloader'; });
+            var existing = cartById(slug) ||
+              (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
+              carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+            if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
+              var ok = await cartMarket.install(match._idx);
+              if (!ok && !existing) return { ok: false, error: 'Install or verification failed.' };
+            }
+          }
+          var hit = cartById(slug) ||
+            (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
+            carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+          if (!hit) return { ok: false, error: 'Cart not available locally.' };
+          coldLoadCart(hit.id);
+          rebuildPicker();
+          return { ok: true, id: hit.id };
+        },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });

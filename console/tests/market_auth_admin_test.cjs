@@ -682,6 +682,24 @@ async function main() {
   check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { if (btnp(4)) { lb_submit("ACE", 10); } }') === false,
     'AuthPublishUi allows guarded lb_submit inside @on_tick');
 
+  const sampleCatalog = [
+    { slug: 'launcher', kind: 'bootloader', title: 'Bootloader', official: true, tag: 'SYSTEM' },
+    { slug: 'ember_pinball', kind: 'game', title: 'Ember Pinball', author: 'Ember', official: true, tag: 'ARCADE', summary: 'Forge pinball table' },
+    { slug: 'star_puzzle', kind: 'game', title: 'Star Puzzle', author: 'Alice', official: false, tag: 'PUZZLE', summary: 'Gem swapper' },
+  ];
+  check(AuthPublishUi.filterMarketCatalog(sampleCatalog, '', 'ALL').length === 2,
+    'filterMarketCatalog excludes bootloader entries');
+  check(AuthPublishUi.filterMarketCatalog(sampleCatalog, '', 'OFFICIAL').length === 1
+    && AuthPublishUi.filterMarketCatalog(sampleCatalog, '', 'OFFICIAL')[0].slug === 'ember_pinball',
+    'filterMarketCatalog filters OFFICIAL carts');
+  check(AuthPublishUi.filterMarketCatalog(sampleCatalog, '', 'COMMUNITY').length === 1
+    && AuthPublishUi.filterMarketCatalog(sampleCatalog, '', 'COMMUNITY')[0].slug === 'star_puzzle',
+    'filterMarketCatalog filters COMMUNITY carts');
+  check(AuthPublishUi.filterMarketCatalog(sampleCatalog, 'pinball', 'ARCADE').length === 1,
+    'filterMarketCatalog combines query search and tag filter');
+  check(AuthPublishUi.filterMarketCatalog(sampleCatalog, 'missing', 'ALL').length === 0,
+    'filterMarketCatalog returns empty on non-matching query');
+
   // Verify pure 7-bit ASCII and zero innerHTML/forbidden APIs in new web files
   const newWebFiles = [
     path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'),
