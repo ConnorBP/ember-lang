@@ -143,7 +143,7 @@ Window size: `full` without `--width/--height/--scale` opens the largest of `4x/
 `--dump-window-ppm PATH` writes the whole composed window as a P6 PPM and prints, after `DONE`:
 
 ```text
-WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell=34,291,1012 renderer=cpu win_fnv=db8906a1
+WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell=34,291,1012 renderer=cpu win_fnv=74bbe901
 ```
 
 `--headless` uses the CPU compositor (the reference, `renderer=cpu`); with a display it reads back the rendered frame (`renderer=` is the SDL renderer name). `console/linux/test_headless.sh` section 15 pins `win_fnv` for seven window sizes and states, on x64 and ARM64 under QEMU, and checks the software SDL readback equals the same goldens. `--dump-ppm` is still the 480x432 lit framebuffer.

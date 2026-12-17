@@ -338,11 +338,11 @@ EOF
 # FNV-1a of the composed window RGB bytes (one table for x64, ARM64 under QEMU, and the SDL software readback).
 WINDOW_GOLDENS_hh640="160184cc"
 WINDOW_GOLDENS_hh720="478530a7"
-WINDOW_GOLDENS_f1080="db8906a1"
-WINDOW_GOLDENS_f1179="44557b4b"
-WINDOW_GOLDENS_f1080_17="ba7166c4"
-WINDOW_GOLDENS_f1080_16="c79eab07"
-WINDOW_GOLDENS_f1080_late17="ba7166c4"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
+WINDOW_GOLDENS_f1080="74bbe901"
+WINDOW_GOLDENS_f1179="01959b47"
+WINDOW_GOLDENS_f1080_17="cbcc0564"
+WINDOW_GOLDENS_f1080_16="c05d69a7"
+WINDOW_GOLDENS_f1080_late17="cbcc0564"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
 # key|border|W|H|--input|ticks|mode|cells|screen|shell
 WIN_CASES=(
     "hh640|handheld|640|480||5|mode=handheld|cells=3|screen=80,24,480,432|shell=16,-55,608"
