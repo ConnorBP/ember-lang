@@ -1,0 +1,68 @@
+{
+  "format": "ember-pocket-shell",
+  "version": 1,
+  "_doc": [
+    "Ember Pocket virtual console border, one spec for web and native (docs/ROADMAP.md A3, GA-BORDER-01).",
+    "cu = 1/100 u, u = shell width / 100; absolute shell coordinates, origin top-left, y down.",
+    "Source: web/console/console.css .shell* rules WITH the html.embed-shell overrides (web ?embed=1&shell=1 = the 'full' border).",
+    "CSS fixed-px values (LED 6px, stripe lines 2px / gap 3px, well radius 4px, shadow offsets) are u-scaled at the reference u = 4.06 (2x shell).",
+    "native_only items do not exist on the web and are not checked against console.css.",
+    "Generated from this file by node tools/shell/gen_shell_spec.cjs: console/shell/shell_spec.inc, the SHELL_* constant line of web/console/embed.js, SHELL_RATIO in web/console/phone_shell.js, console/tests/shell_layout_vectors.json."
+  ],
+  "_omitted": ["blurred and inset box-shadows", "A/B radial gradient", "LED glow and flicker", "italic wordmark", "web fonts"],
+  "web": { "screen_share": 0.792, "fit_aspect": 1.33, "margin_px": 12, "min_screen_w": 160, "page_shell_ratio": 1.5846 },
+  "palettes": {
+    "dark":  { "page": "#121316", "body": "#24262b", "body_hi": "#32353c", "bezel": "#161a22", "ink": "#e9b26a", "sub": "#9aa3b2",
+               "dpad": "#0c0e12", "ab": "#b5302a", "pill": "#4b5160", "led_on": "#ff6a2a", "led_off": "#3a1416",
+               "stripe_1": "#d4401c", "stripe_2": "#ffb53d", "label": "#a5b2c4" },
+    "light": { "page": "#e4e6ea", "body": "#c3c7cf", "body_hi": "#d6d9df", "bezel": "#3a4254", "ink": "#1e2a52", "sub": "#4b5568",
+               "dpad": "#1d2028", "ab": "#a3242b", "pill": "#6b7280", "led_on": "#ff6a2a", "led_off": "#3a1416",
+               "stripe_1": "#d4401c", "stripe_2": "#ffb53d", "label": "#a5b2c4" }
+  },
+  "fixed_colors": { "well": "#0b0e14", "bare": "#0b0e14", "name_hi": "#ffb53d", "arrow": "#a5b2c4", "white": "#ffffff", "black": "#000000" },
+  "alpha": { "shadow": 89, "hub": 89, "arrow": 89, "ab_text": 217, "grille": 191, "arm_down": 41 },
+  "press": { "dy": 25, "mul": 225 },
+  "shell":  { "w": 10000, "h": 13218, "radii": [550, 550, 2500, 600], "gradient": ["body_hi", "body"] },
+  "bezel":  { "rect": [600, 500, 9400, 8868], "radii": [280, 280, 1000, 280], "color": "bezel" },
+  "handheld_crop_y": 8868,
+  "stripe": { "rect": [1040, 740, 8960, 1240], "gap": 160,
+              "led":  { "d": 150, "color": "led_on" },
+              "name": [ { "text": "EMBER",  "cap": 320, "color": "name_hi", "track": 0 },
+                        { "gap": 120 },
+                        { "text": "POCKET", "cap": 150, "color": "label",   "track": 48 } ],
+              "lines": { "thick": 50, "gap": 75, "radius": 25, "colors": ["stripe_1", "stripe_2"] } },
+  "well":   { "rect": [1040, 1300, 8960, 8428], "radius": 100, "color": "well" },
+  "controls_rect": [600, 8968, 9400, 12868],
+  "dpad":   { "rect": [700, 9768, 3800, 12868], "bit_l": 0, "bit_r": 1, "bit_u": 2, "bit_d": 3, "deadzone_den": 4,
+              "color": "dpad", "bar_lo": 1032, "bar_hi": 2068, "bar_radius": 140, "arm_radius": 120, "shadow_dy": 50,
+              "hub": [2250, 11318, 341],
+              "arrow": { "len": 130, "half": 130, "shift": 60 } },
+  "buttons": [
+    { "id": "b", "bit": 5, "circle": [7025, 11493, 825], "color": "ab", "text": "B", "cap": 320, "shadow_dy": 75 },
+    { "id": "a", "bit": 4, "circle": [8825, 10593, 825], "color": "ab", "text": "A", "cap": 320, "shadow_dy": 75 }
+  ],
+  "pills": [
+    { "id": "start",  "bit": 6, "c": [5150, 10428], "half": [750, 260], "rot_deg": -24, "cos_q16": 59870, "sin_q16": -26656,
+      "color": "pill", "label": "START",  "label_at": [0, 552], "label_cap": 150, "label_track": 26, "label_color": "sub",
+      "hit_pad": [50, 100], "shadow_dy": 50 },
+    { "id": "select", "bit": 7, "c": [4700, 11828], "half": [750, 260], "rot_deg": -24, "cos_q16": 59870, "sin_q16": -26656,
+      "color": "pill", "label": "SELECT", "label_at": [0, 552], "label_cap": 150, "label_track": 26, "label_color": "sub",
+      "hit_pad": [50, 100], "shadow_dy": 50 }
+  ],
+  "grille": { "c": [8345, 12343], "rot_deg": -28, "cos_q16": 57865, "sin_q16": -30767,
+              "slot_half": [80, 450], "slot_x": [-775, -465, -155, 155, 465, 775], "color": "dpad", "alpha": "grille" },
+  "native_only": {
+    "menu":  { "rect": [7800, 9018, 9200, 9618], "radius": 300, "color": "dpad", "label": "MENU", "cap": 200,
+               "text_color": "label", "hit_pad": 50, "bits": 192 },
+    "hints": { "circle": [1100, 9318, 300], "color": "dpad", "glyph": "?", "cap": 300, "text_color": "label", "hit_pad": 200 },
+    "hint_labels": [
+      { "for": "a",      "text": "Z",      "at": [8825, 11023], "cap": 140, "color": "white", "alpha": "ab_text" },
+      { "for": "b",      "text": "X",      "at": [7025, 11923], "cap": 140, "color": "white", "alpha": "ab_text" },
+      { "for": "start",  "text": "ENTER",  "pill_local": [0, 812], "cap": 140, "color": "label" },
+      { "for": "select", "text": "SHIFT",  "pill_local": [0, 812], "cap": 140, "color": "label" },
+      { "for": "dpad",   "text": "ARROWS", "at": [2250, 13043], "cap": 140, "color": "label" },
+      { "for": "menu",   "text": "F1",     "at": [7500, 9318],  "cap": 140, "color": "label" }
+    ]
+  },
+  "hit_order": ["dpad", "a", "b", "start", "select", "menu", "hints"]
+}
