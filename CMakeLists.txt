@@ -1359,6 +1359,24 @@ foreach(t bound_too_big le iv_written negative_start)
 endforeach()
 ember_passes_case(lsr_after_forward_min valid_lsr_after_forward.ember 42 forward,lsr)
 ember_passes_case(lsr_after_forward_d7 valid_lsr_after_forward.ember 42 "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr")
+# Counted-loop range facts: lsr rewrites signed `iv % 2^k` to `iv & (2^k-1)`
+# only for a proven non-negative IV; every other Mod keeps trapping/behaving.
+set(_ember_lsr_mod_specs
+    "lsr"
+    "ssa,lsr"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_lsr_mod_n 0)
+foreach(spec IN LISTS _ember_lsr_mod_specs)
+    ember_passes_case(lsr_mod_pow2_${_ember_lsr_mod_n} valid_lsr_mod_pow2.ember 42 "${spec}")
+    foreach(t mod_negative mod_too_big unsigned_mod_too_big)
+        ember_passes_case(lsr_mod_${t}_${_ember_lsr_mod_n} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 "${spec}"
+            "bounds check")
+    endforeach()
+    math(EXPR _ember_lsr_mod_n "${_ember_lsr_mod_n} + 1")
+endforeach()
+ember_passes_case(slice_bounds_full valid_slice_bounds_passes.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)
 ember_passes_case(cse_pair valid_lambda_no_capture.ember 84
     simplifycfg,constprop,forward,copyprop,instcombine,cse)

@@ -1,0 +1,14 @@
+// expect: 42
+// lsr Mod->And: only a proven non-negative dividend may be rewritten.
+fn neg_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0 - 70; while (i < 0) { s = s + (i % 64); i = i + 1; } return s; }
+fn start_mod(start: i64) -> i64 { let mut s: i64 = 0; let mut i: i64 = start; while (i < 10) { s = s + (i % 64); i = i + 1; } return s; }
+fn pos_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 200) { s = s + (i % 64); i = i + 1; } return s; }
+fn par_mod(x: i64) -> i64 { return x % 64; }
+fn main() -> i64 {
+    if (neg_mod() != (0 - 2037)) { return 1; }
+    if (pos_mod() != 6076) { return 2; }
+    if (par_mod(0 - 70) != (0 - 6)) { return 3; }
+    if (start_mod(0 - 70) != (0 - 1992)) { return 4; }
+    if (start_mod(0) != 45) { return 5; }
+    return 42;
+}

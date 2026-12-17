@@ -517,6 +517,56 @@ fn main() -> i64 {
         }
     }
 
+    // ── 6. lsr signed `iv % 2^k` -> `iv & (2^k-1)`: JIT == thin_interp parity ──
+    {
+        const char* SRC_SLICE_BOUNDS = R"(
+fn main() -> i64 {
+    let mut a: i64[64];
+    let mut k: i64 = 0;
+    while (k < 64) { a[k] = k; k = k + 1; }
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 1000) { s = s + a[i % 64]; i = i + 1; }
+    if (s != 31020) { return 1; }
+    return 42;
+}
+)";
+        const char* SRC_MOD_POW2 = R"(
+fn neg_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0 - 70; while (i < 0) { s = s + (i % 64); i = i + 1; } return s; }
+fn start_mod(start: i64) -> i64 { let mut s: i64 = 0; let mut i: i64 = start; while (i < 10) { s = s + (i % 64); i = i + 1; } return s; }
+fn pos_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 200) { s = s + (i % 64); i = i + 1; } return s; }
+fn par_mod(x: i64) -> i64 { return x % 64; }
+fn main() -> i64 {
+    if (neg_mod() != (0 - 2037)) { return 1; }
+    if (pos_mod() != 6076) { return 2; }
+    if (par_mod(0 - 70) != (0 - 6)) { return 3; }
+    if (start_mod(0 - 70) != (0 - 1992)) { return 4; }
+    if (start_mod(0) != 45) { return 5; }
+    return 42;
+}
+)";
+        const char* kFull = "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco";
+        for (const char* spec : {kFull, "lsr"}) {
+            CompileOpts o;
+            o.passes = spec;
+            o.enable_regalloc = true;
+            auto sb = compile_mod(SRC_SLICE_BOUNDS, o);
+            ck(sb != nullptr, "LSR-MOD: slice_bounds compiled");
+            if (sb) {
+                ck(call0(*sb) == 42 && interp0(*sb) == 42,
+                   "LSR-MOD: slice_bounds JIT == thin_interp == 42");
+                const ThinFunction* ir = find_ir(*sb, "main");
+                ck(ir && count_op(*ir, ThinOp::Mod) == 0 && count_op(*ir, ThinOp::And) >= 1,
+                   "LSR-MOD: slice_bounds main has no Mod after lsr");
+            }
+            auto mp = compile_mod(SRC_MOD_POW2, o);
+            ck(mp != nullptr, "LSR-MOD: mod_pow2 compiled");
+            if (mp)
+                ck(call0(*mp) == 42 && interp0(*mp) == 42,
+                   "LSR-MOD: mod_pow2 (negative / param IVs keep Mod) JIT == thin_interp == 42");
+        }
+    }
+
     std::printf("=== ir_stage3_opt_test %s ===\n", g_fail ? "FAILED" : "PASSED");
     return g_fail;
 }
