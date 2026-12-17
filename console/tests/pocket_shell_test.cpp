@@ -1,5 +1,6 @@
 // pocket_shell_test --repo DIR: console/shell/shell_layout.hpp against the JS oracle's vectors
-// (console/tests/shell_layout_vectors.json), plus the PointerSet and helper cases. Prints "pocket_shell_test: PASS (<n> checks)".
+// (console/tests/shell_layout_vectors.json), plus the PointerSet and helper cases, then shell_raster.hpp (art invariants, border FNV goldens).
+// --emit-ppm DIR writes border_*.ppm / compose_*.ppm for a visual check. Prints "pocket_shell_test: PASS (<n> checks)".
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "shell_layout.hpp"
+#include "shell_raster.hpp"
 
 using namespace ember::shell;
 
@@ -370,9 +372,185 @@ static void check_window_to_output() {
   check_int("w2o big no overflow", window_to_output(INT_MAX, INT_MAX, INT_MAX), INT_MAX - 1);
 }
 
+// ---------------- rasterizer ----------------
+static std::vector<uint32_t> render_border(const ShellLayout& L, int W, int H, const State& st) {
+  std::vector<uint32_t> buf((size_t)W * (size_t)H, 0xDEADBEEFu);
+  Canvas cv = make_canvas(buf.data(), W, H);
+  draw_border(L, spec::kPaletteDark, st, cv);
+  return buf;
+}
+static uint32_t pk(uint32_t rgb) { return ((rgb >> 16) & 0xFFu) | (rgb & 0xFF00u) | ((rgb & 0xFFu) << 16) | 0xFF000000u; }
+static const char* border_name(Border b) { return b == Border::Full ? "full" : "handheld"; }
+
+static std::vector<uint32_t> synth_screen() {
+  std::vector<uint32_t> s(kSrcW * kSrcH);
+  for (int y = 0; y < kSrcH; ++y)
+    for (int x = 0; x < kSrcW; ++x) {
+      uint32_t v = (uint32_t)((x * 37) ^ (y * 91));
+      s[(size_t)y * kSrcW + x] = (v & 0xFFu) | (((v >> 1) & 0xFFu) << 8) | (((v * 3) & 0xFFu) << 16) | 0xFF000000u;
+    }
+  return s;
+}
+
+static void check_art_invariants() {
+  const uint32_t page = pk(spec::kPaletteDark.page), bezel = pk(spec::kPaletteDark.bezel);
+  State st;
+  // handheld: nothing but the page colour at or below the crop row; the stripe only when it fits
+  const int hs[][2] = {{640, 480}, {720, 720}, {854, 480}, {1280, 720}, {1920, 1080}};
+  for (auto& wh : hs) {
+    int W = wh[0], H = wh[1];
+    ShellLayout L = layout_shell(Border::Handheld, W, H, false);
+    std::string tag = "handheld " + std::to_string(W) + "x" + std::to_string(H);
+    check_true(tag + " is handheld", L.mode == Mode::Handheld);
+    std::vector<uint32_t> b = render_border(L, W, H, st);
+    bool clean = true;
+    for (int y = std::max(0, L.crop_y); y < H; ++y)
+      for (int x = 0; x < W; ++x) if (b[(size_t)y * W + x] != page) clean = false;
+    check_true(tag + " page colour at y >= crop_y", clean);
+    int64_t shw = L.shell_w;
+    int sx0 = (int)(L.shell_x + px(shw, spec::kStripeRect[0])), sx1 = (int)(L.shell_x + px(shw, spec::kStripeRect[2]));
+    int sy0 = (int)(L.shell_y + px(shw, spec::kStripeRect[1])), sy1 = (int)(L.shell_y + px(shw, spec::kStripeRect[3]));
+    bool all_bezel = true;
+    for (int y = std::max(0, sy0); y < std::min(H, sy1); ++y)
+      for (int x = std::max(0, sx0); x < std::min(W, sx1); ++x) if (b[(size_t)y * W + x] != bezel) all_bezel = false;
+    check_true(tag + " stripe presence matches L.stripe", all_bezel == !L.stripe);
+    if (W == 640) check_true("handheld 640x480 has no stripe", !L.stripe && all_bezel);
+    if (W == 720) check_true("handheld 720x720 has the stripe", L.stripe && !all_bezel);
+  }
+  {  // R36S: the bezel fills the rows above and below the screen
+    ShellLayout L = layout_shell(Border::Handheld, 640, 480, false);
+    std::vector<uint32_t> b = render_border(L, 640, 480, st);
+    check_true("r36s bezel above the screen", b[(size_t)(L.screen.y - 4) * 640 + L.screen.x + 100] == bezel);
+    check_true("r36s bezel below the screen", b[(size_t)(L.screen.y + L.screen.h + 4) * 640 + L.screen.x + 100] == bezel);
+  }
+}
+
+static void check_compose_invariants() {
+  std::vector<uint32_t> scr = synth_screen();
+  const int sizes[][3] = {{0, 640, 480}, {0, 720, 720}, {1, 1080, 1920}, {1, 632, 833}, {0, 854, 480}, {0, 300, 200}, {0, 161, 145}};
+  for (auto& e : sizes) {
+    Border bd = e[0] ? Border::Full : Border::Handheld;
+    int W = e[1], H = e[2];
+    ShellLayout L = layout_shell(bd, W, H, false);
+    std::string tag = std::string("compose ") + border_name(bd) + " " + std::to_string(W) + "x" + std::to_string(H);
+    std::vector<uint32_t> b = render_border(L, W, H, State{});
+    std::vector<uint8_t> out((size_t)W * H * 3);
+    compose_window(L, b.data(), scr.data(), W, H, out.data());
+    bool ok = true;
+    for (int y = 0; y < H && ok; ++y)
+      for (int x = 0; x < W; ++x) {
+        uint32_t want;
+        bool in = x >= L.screen.x && x < L.screen.x + L.screen.w && y >= L.screen.y && y < L.screen.y + L.screen.h;
+        if (in) want = scr[(size_t)((y - L.screen.y) * kSrcH / L.screen.h) * kSrcW + (size_t)((x - L.screen.x) * kSrcW / L.screen.w)];
+        else want = b[(size_t)y * W + x];
+        const uint8_t* o = &out[((size_t)y * W + x) * 3];
+        if (o[0] != (want & 0xFF) || o[1] != ((want >> 8) & 0xFF) || o[2] != ((want >> 16) & 0xFF)) { ok = false; break; }
+      }
+    check_true(tag + " screen is NN source, rest is the border", ok);
+  }
+}
+
+static void check_region_equals_full() {
+  const int sizes[][2] = {{1080, 1920}, {632, 833}, {1179, 2556}};
+  State states[] = {{0, false, true}, {0xFF, false, true}, {0, true, true}, {0x5A, true, false}, {0, false, false}};
+  for (auto& wh : sizes) {
+    int W = wh[0], H = wh[1];
+    ShellLayout L = layout_shell(Border::Full, W, H, false);
+    check_true("region layout is full", L.mode == Mode::Full);
+    for (size_t a = 0; a < sizeof(states) / sizeof(states[0]); ++a)
+      for (size_t b = 0; b < sizeof(states) / sizeof(states[0]); ++b) {
+        if (a == b) continue;
+        std::vector<uint32_t> buf = render_border(L, W, H, states[a]);
+        Canvas cv = make_canvas(buf.data(), W, H);
+        draw_border_region(L, spec::kPaletteDark, states[b], cv, L.controls);
+        std::vector<uint32_t> full = render_border(L, W, H, states[b]);
+        check_true("region re-raster == full " + std::to_string(W) + "x" + std::to_string(H) + " " + std::to_string(a) + "->" + std::to_string(b), buf == full);
+      }
+  }
+}
+
+// Buffers with canary words on both sides: nothing may write outside [0, w*h).
+static void check_tiny_canvases() {
+  struct Case { Border bd; int lw, lh, cw, ch; };
+  const Case cases[] = {
+      {Border::Full, 1, 1, 1, 1},          {Border::Handheld, 1, 1, 1, 1},      {Border::Full, 100, 50, 100, 50},
+      {Border::Handheld, 100, 50, 100, 50}, {Border::Handheld, 159, 143, 159, 143}, {Border::Full, 159, 143, 159, 143},
+      {Border::Full, 1080, 1920, 100, 50},  {Border::Handheld, 640, 480, 1, 1},    {Border::Full, 640, 480, 100, 50},
+  };
+  std::vector<uint32_t> scr = synth_screen();
+  for (const Case& c : cases) {
+    ShellLayout L = layout_shell(c.bd, c.lw, c.lh, false);
+    std::string tag = std::string("tiny ") + border_name(c.bd) + " layout " + std::to_string(c.lw) + "x" + std::to_string(c.lh) +
+                      " canvas " + std::to_string(c.cw) + "x" + std::to_string(c.ch);
+    const size_t n = (size_t)c.cw * c.ch, pad = 4096;
+    std::vector<uint32_t> buf(n + 2 * pad, 0xA5A5A5A5u);
+    Canvas cv = make_canvas(buf.data() + pad, c.cw, c.ch);
+    State st{0xFF, true, true};
+    draw_border(L, spec::kPaletteDark, st, cv);
+    draw_border_region(L, spec::kPaletteDark, st, cv, L.controls);
+    bool ok = true;
+    for (size_t i = 0; i < pad; ++i) if (buf[i] != 0xA5A5A5A5u || buf[pad + n + i] != 0xA5A5A5A5u) ok = false;
+    check_true(tag + " draw_border stays in bounds", ok);
+    std::vector<uint8_t> out(n * 3 + 2 * pad, 0x5A);
+    compose_window(L, buf.data() + pad, scr.data(), c.cw, c.ch, out.data() + pad);
+    ok = true;
+    for (size_t i = 0; i < pad; ++i) if (out[i] != 0x5A || out[pad + n * 3 + i] != 0x5A) ok = false;
+    check_true(tag + " compose_window stays in bounds", ok);
+  }
+}
+
+struct Golden { Border bd; int w, h; State st; const char* name; uint32_t fnv; };
+static const Golden kGoldens[] = {
+    {Border::Handheld, 640, 480, {0, false, true}, "handheld 640x480", 0x021fa5a0},
+    {Border::Handheld, 720, 720, {0, false, true}, "handheld 720x720", 0x617d2c85},
+    {Border::Full, 1080, 1920, {0, false, true}, "full 1080x1920 hints on", 0xeb097e93},
+    {Border::Full, 1179, 2556, {0, false, true}, "full 1179x2556 hints on", 0xc98fcabd},
+    {Border::Full, 1080, 1920, {0, false, false}, "full 1080x1920 hints off", 0x3606b7b5},
+    {Border::Full, 1080, 1920, {0xFF, false, true}, "full 1080x1920 pressed=0xFF", 0x4791359e},
+    {Border::Full, 1080, 1920, {0, true, true}, "full 1080x1920 menu_down", 0xc3b4705a},
+};
+
+static void check_goldens() {
+  for (const Golden& g : kGoldens) {
+    ShellLayout L = layout_shell(g.bd, g.w, g.h, false);
+    std::vector<uint32_t> b = render_border(L, g.w, g.h, g.st);
+    uint32_t got = fnv_canvas_rgb(b.data(), b.size());
+    ++g_checks;
+    char gb[16], wb[16];
+    std::snprintf(gb, sizeof gb, "%08x", got);
+    std::snprintf(wb, sizeof wb, "%08x", g.fnv);
+    if (got != g.fnv) report(std::string("border golden ") + g.name, gb, wb);
+  }
+}
+
+static void write_ppm(const std::string& path, int W, int H, const uint8_t* rgb) {
+  std::ofstream f(path, std::ios::binary);
+  f << "P6\n" << W << " " << H << "\n255\n";
+  f.write((const char*)rgb, (std::streamsize)((size_t)W * H * 3));
+}
+static void emit_ppms(const std::string& dir) {
+  std::vector<uint32_t> scr = synth_screen();
+  for (const Golden& g : kGoldens) {
+    ShellLayout L = layout_shell(g.bd, g.w, g.h, false);
+    std::vector<uint32_t> b = render_border(L, g.w, g.h, g.st);
+    std::vector<uint8_t> rgb(b.size() * 3);
+    for (size_t i = 0; i < b.size(); ++i) { rgb[i * 3] = b[i] & 0xFF; rgb[i * 3 + 1] = (b[i] >> 8) & 0xFF; rgb[i * 3 + 2] = (b[i] >> 16) & 0xFF; }
+    std::string tag = std::string(border_name(g.bd)) + "_" + std::to_string(g.w) + "x" + std::to_string(g.h);
+    std::string extra = g.st.pressed_bits ? "_pressed" : g.st.menu_down ? "_menu" : !g.st.hints_on ? "_nohints" : "";
+    write_ppm(dir + "/border_" + tag + extra + ".ppm", g.w, g.h, rgb.data());
+    if (!extra.empty()) continue;
+    std::vector<uint8_t> out(b.size() * 3);
+    compose_window(L, b.data(), scr.data(), g.w, g.h, out.data());
+    write_ppm(dir + "/compose_" + tag + ".ppm", g.w, g.h, out.data());
+  }
+}
+
 int main(int argc, char** argv) {
-  std::string repo = ".";
-  for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
+  std::string repo = ".", emit;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
+    if (std::string(argv[i]) == "--emit-ppm") emit = argv[i + 1];
+  }
   std::string path = repo + "/console/tests/shell_layout_vectors.json";
   std::ifstream f(path, std::ios::binary);
   if (!f) { std::fprintf(stderr, "pocket_shell_test: cannot open %s\n", path.c_str()); return 2; }
@@ -389,6 +567,12 @@ int main(int argc, char** argv) {
   check_pointers();
   check_full_window();
   check_window_to_output();
+  check_art_invariants();
+  check_compose_invariants();
+  check_region_equals_full();
+  check_tiny_canvases();
+  check_goldens();
+  if (!emit.empty()) emit_ppms(emit);
   if (g_fails) { std::fprintf(stderr, "pocket_shell_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("pocket_shell_test: PASS (%d checks)\n", g_checks);
   return 0;
