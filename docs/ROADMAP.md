@@ -1383,6 +1383,29 @@ The user asked for three things: a Steam release, Steamworks swapped in for the 
 | GA-STEAM-06 | Release package: Windows + Linux at launch (macOS later); depots, VDFs, CI upload, steamrt4, icons, crash reports | STEAM-01, GA-POCKET-03/04/05 | TODO |
 | GA-STEAM-07 | Store page and launch | STEAM-06 | user-gated |
 
+### I. New console cart: a vertical bounce-jumper (requested 2026-12-17)
+
+The user asked for a game in the Doodle Jump style. It will be an **original** cart in that genre, with its own name, character, art and audio and no borrowed assets or names. Working title: **Updraft**, a cinder bouncing up a chimney flue, in the console's ember palette.
+
+- **Core loop:**
+  - The player bounces automatically on landing on a ledge and steers left and right with momentum. The screen wraps horizontally.
+  - The camera only moves up. Falling below the screen ends the run.
+  - Score is the maximum height reached plus pickups.
+- **Variety by height:** fixed soot ledges, drifting ledges, ash ledges that crumble after one bounce, bellows springs, and draft vents (updraft columns). Hazards are cold drips and soot bats, and the A button flares upward to knock them out. Pickups are sparks, a short "gust" lift and a one-hit "kindled" shield.
+- **Fairness:** the generator derives its largest vertical gap from the jump physics (apex height, with a margin), so the next standable ledge is always reachable, wrap included. A bot test proves this over many seeds.
+- **Console integration:**
+  - `lb_*` height leaderboard and a saved best height;
+  - music-kit soundtrack and sound effects, the cart icon, and a launcher entry;
+  - a multi-file cart directory bundled with `tools/bundle_carts.cjs`;
+  - registered wherever carts are listed (CMake, the cart tests, the headless test and goldens, the docs pages);
+  - rebuilt and restamped web modules.
+
+| Phase | Work | Status |
+|---|---|---|
+| Plan | Design doc: physics constants, generator rules and reachability proof, difficulty curve, art and audio list | TODO |
+| Build | Cart under `console/carts/<name>/`, plus every cart-list registration | TODO |
+| Prove | A bot plays fixed seeds to a target height with no unreachable ledge; headless goldens; the console gate | TODO |
+
 ## What will never be added (hard non-goals)
 
 - **`goto`** - structured control only; complicates liveness, scope,

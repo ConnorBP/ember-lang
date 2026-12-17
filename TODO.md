@@ -135,6 +135,13 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
     - Make every chamber solvable from a fresh game.
     - Add a scripted or solver-based regression test that clears each chamber and checks that retry restores the snapshot.
     - Re-pin any frame goldens that change, on purpose.
+- [ ] **New Cart: Original Vertical Bounce-Jumper ("Updraft", Working Title)** (`docs/ROADMAP.md#L1386-L1407`; user-requested 2026-12-17 as "a doodle jump style game"):
+  - **Originality:** an original game in the genre, with its own name, character, art and audio, and nothing taken from Doodle Jump.
+  - **Gameplay:** a cinder auto-bounces up a chimney flue, with momentum steering, horizontal wrap and an upward-only camera. Score is height plus pickups.
+  - **Content:** ledge types (fixed, drifting, crumbling, springs, draft vents), hazards an A-button flare can knock out, and pickups.
+  - **Fairness:** a seeded generator whose largest gap comes from the jump physics, so the next ledge is always reachable.
+  - **Integration:** `lb_*` height leaderboard and saved best, music kit and sound effects, icon, launcher entry, bundled cart directory, registered in every cart list (CMake, cart tests, headless test, docs), rebuilt web modules.
+  - **Bot test:** fixed seeds reach a target height with no unreachable ledge, and the test runs in `tools/check_console_web.sh`.
 - [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1352-L1384`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
   - **Build option:** add CMake `EMBER_STEAM=ON` reading a private `EMBER_STEAMWORKS_SDK_DIR`. Never commit the SDK: the repo is public, and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`.
   - **Interface:** our own `SteamPlatform` interface, with a real implementation that compiles only with the SDK and a `fake` one for CI.
