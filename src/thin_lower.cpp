@@ -21,6 +21,7 @@
 #include "context.hpp"   // TrapReason
 #include "sema.hpp"      // StructLayoutTable, StructLayout, NativeSig
 #include "safety.hpp"
+#include "ast_visitor.hpp"  // GA-LANG-01 unwind-pad analysis (shared with codegen.cpp)
 
 #include <cassert>
 #include <cstring>
