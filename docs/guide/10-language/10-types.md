@@ -123,7 +123,7 @@ arrays are value types.
 
 ```ember
 let mut scores: i32[4] = [10, 20, 30, 40];
-let first: i32 = scores[0u];
+let first: i32 = scores[0];
 ```
 
 An array index can be any integer type, signed or unsigned (`i8`...`i64`, `u8`...`u64`); sema only requires the
@@ -147,13 +147,16 @@ buf[i] = 0xFFu8;
 A slice type is written `T[]`. A slice is a two-word value: a pointer and a length. There is no slice-of-slice
 type, and no raw pointer type exists independently of slices; slices are the only indirection Ember has.
 
-Slices are created from fixed arrays with the view conversion syntax `arr[..]`, which is the only slicing syntax
-in v1 (there is no partial-range slicing yet).
+Slices are created from fixed arrays with the view conversion syntax `arr[..]`. A slice (or an array) can be
+narrowed to a sub-range with `s[a..b]`, `s[a..]` and `s[..b]`; see Sub-Slices below.
 
 ```ember
 let mut buf: u8[16];
 let view: u8[] = buf[..];
 ```
+
+The length of a slice is `s.len` (also written `len(s)` or `s.len()`). It is an `i64`, read-only, and works the
+same on fixed arrays (a compile-time constant) and string literals.
 
 Like fixed arrays, slice indexing accepts any integer index type and is
 **bounds-checked at runtime** (a slice's length is a runtime field, so the
@@ -162,14 +165,38 @@ check is always a runtime `cmp idx, len; jae .trap`).
 ```ember
 fn sum_all(values: u32[]) -> u64 {
     let mut total: u64 = 0;
-    let mut i: u32 = 0u;
-    while (i < 4u) {
+    let mut i: i64 = 0;
+    while (i < values.len) {
         total += values[i] as u64;
-        i += 1u;
+        i += 1;
     }
     return total;
 }
 ```
+
+### Sub-Slices
+
+`s[a..b]` is the slice of elements `a` up to but not including `b`; `s[a..]` runs to the end and `s[..b]` starts at
+the beginning. The result has exactly the type of the source (`u32[]` here) and borrows the same storage, so
+writes through it are visible in the original and the stack-escape rules for slices apply to it unchanged. The
+indices must satisfy `0 <= a <= b <= len`, otherwise the program traps with a bounds error; an empty range such as
+`s[2..2]` is fine. Operands are evaluated in the order base, `a`, `b`.
+
+```ember
+fn main() -> i64 {
+    let mut buf: u32[6];
+    let mut k: i64 = 0;
+    while (k < buf.len) { buf[k] = (k + 1) as u32; k += 1; }
+    let all: u32[] = buf[..];
+    let mid = all[1..4];      // 2, 3, 4
+    let tail = all[2..];      // 3, 4, 5, 6
+    let head = all[..2];      // 1, 2
+    return len(mid) + tail.len + head.len();   // 3 + 4 + 2 = 9
+}
+```
+
+A user function, native or callable variable named `len` takes over the name `len(...)` in its function; `.len`
+on a struct that has a real `len` field means that field.
 
 Slices of `u8` are also the type that plain string literals convert into when a `u8[]`-typed context expects one.
 See below.
