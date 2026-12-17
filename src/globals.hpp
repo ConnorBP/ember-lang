@@ -49,6 +49,7 @@
 #pragma once
 #include "ast.hpp"          // Program, GlobalDecl, Type, Prim, StructLit, ArrayLit
 #include "sema.hpp"          // try_eval_const_i64/f32/bool, StructLayoutTable
+#include "num_convert.hpp"   // float -> int saturation (D4)
 #include <cstdint>
 #include <cstring>
 #include <climits>
@@ -145,7 +146,7 @@ inline bool global_range_ok(size_t off, size_t n, size_t limit) {
 // fixed-array or slice-backing element) was silently left zero. Fold a cast
 // whose operand folds, the way the runtime cast computes it: int -> int
 // truncates to the target width and sign- / zero-extends; int <-> float
-// converts (an out-of-range float -> int is left unfolded, as before).
+// converts (float -> int saturates at the target width, numconv).
 inline int64_t global_normalize_int(int64_t v, const Type* to) {
     const size_t w = to->byte_size();
     if (w == 0 || w >= 8) return v;
@@ -168,14 +169,9 @@ inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
         if (from && from->is_float()) {
             double d;
             if (!global_fold_f64(*c->operand, d, depth + 1)) return false;
-            // only exactly representable, in-range conversions (no UB, no
-            // backend-specific saturation)
-            if (!(d > -9.2e18 && d < 9.2e18)) return false;
-            if (to->is_uint() && d < 0) return false;
-            v = int64_t(d);
-            // a float that does not fit the TARGET width is left unfolded
-            // (backends differ on narrow out-of-range conversions)
-            if (global_normalize_int(v, to) != v) return false;
+            // D4: saturating at the TARGET width (NaN -> 0), the same table
+            // the interpreter and every backend implement.
+            v = numconv::f64_to_int_sat(d, int(to->byte_size() * 8), to->is_uint());
         } else if (from && from->is_bool()) {
             bool b;
             if (!try_eval_const_bool(*c->operand, b)) return false;

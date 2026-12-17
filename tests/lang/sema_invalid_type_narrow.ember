@@ -212,16 +212,11 @@ fn enum_arg_narrow_i16() -> i64 {
 enum Bad : f32 { X, Y }       // sema err: enum 'Bad' backing type must be an integer
 
 // ---- 11. OUT-OF-V1-MATRIX CASTS ----
-// unsigned int -> float (the v1 backend only signed cvtsi2sd).
+// float -> unsigned int is IN the matrix since D4 (saturating; valid_math_f2i_*).
+// unsigned int -> float is still out of the v1 matrix (the v1 backend only signed cvtsi2sd).
 fn cast_u64_to_f64() -> i64 {
     let x: u64 = 5;
     let y: f64 = x as f64;    // sema err: invalid cast from 'u64' to 'f64'
-    return 0;
-}
-// float -> unsigned int (the v1 backend only signed cvttsd2si).
-fn cast_f64_to_u64() -> i64 {
-    let x: f64 = 5.0;
-    let y: u64 = x as u64;    // sema err: invalid cast from 'f64' to 'u64'
     return 0;
 }
 // u8 -> f32 (unsigned int -> float, any width unsigned is out of matrix).
@@ -230,13 +225,6 @@ fn cast_u8_to_f32() -> i64 {
     let y: f32 = x as f32;    // sema err: invalid cast from 'u8' to 'f32'
     return 0;
 }
-// f32 -> u32 (float -> unsigned int).
-fn cast_f32_to_u32() -> i64 {
-    let x: f32 = 5.0f;
-    let y: u32 = x as u32;    // sema err: invalid cast from 'f32' to 'u32'
-    return 0;
-}
-
 // ---- 12. ARRAY INDEX TYPE (non-integer index) ----
 // float index.
 fn index_float() -> i64 {

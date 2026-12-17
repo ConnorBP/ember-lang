@@ -3776,15 +3776,36 @@ struct EmitCtx {
             return;
         }
         if (from && from->is_float() && plain_to_int) {
-            // float->int (truncating; float->u* rejected at sema).
-            // fcvtzs_x_f32/f64 truncates toward zero -> 64-bit x9; then
-            // normalize_x9(to) sign/zero-extends to the target width.
-            // Matches emit_x64's cvttsd2si + normalize_rax.
+            // D4: saturating at the TARGET width, signed and unsigned.
+            // fcvtzs / fcvtzu x9 already saturate at 64 bits and map NaN to 0
+            // (fcvtzu also maps negatives to 0), so only the narrow targets
+            // need a clamp: i8..i32 to [MIN, MAX], u8..u32 to MAX. The result
+            // is then already in canonical (sign / zero extended) form.
             load_float_vreg(in.src1);   // v0 = src
-            bool from_f32 = from->prim == Prim::F32;
-            if (from_f32) e.fcvtzs_x_f32(XReg::x9, ArmVReg::v0);
-            else          e.fcvtzs_x_f64(XReg::x9, ArmVReg::v0);
-            normalize_x9(to);
+            const bool from_f32 = from->prim == Prim::F32;
+            const int tb = int_bits(to);
+            const bool uns = to->is_uint();
+            if (uns) {
+                if (from_f32) e.fcvtzu_x_f32(XReg::x9, ArmVReg::v0);
+                else          e.fcvtzu_x_f64(XReg::x9, ArmVReg::v0);
+                if (tb < 64) {
+                    e.mov_reg_imm64(XReg::x10, (int64_t(1) << tb) - 1);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::cc);   // unsigned lower: keep x9
+                }
+            } else {
+                if (from_f32) e.fcvtzs_x_f32(XReg::x9, ArmVReg::v0);
+                else          e.fcvtzs_x_f64(XReg::x9, ArmVReg::v0);
+                if (tb < 64) {
+                    const int64_t hi = (int64_t(1) << (tb - 1)) - 1;
+                    e.mov_reg_imm64(XReg::x10, hi);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::lt);   // x9 < MAX: keep
+                    e.mov_reg_imm64(XReg::x10, -hi - 1);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::gt);   // x9 > MIN: keep
+                }
+            }
             record_dst_x9(in.dst, to);
             pin_int_dst(in.dst, in.meta, to);
             return;

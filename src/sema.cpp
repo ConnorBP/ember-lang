@@ -1,5 +1,6 @@
 #include "sema.hpp"
 #include "checked_arith.hpp"
+#include "num_convert.hpp"
 #include "binding_builder.hpp"  // PERM_FFI constant (v0.4 sema gating)
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
@@ -4980,11 +4981,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // so enum_from_int is false) — reclassify via `as` is deliberately out.
         const bool enum_to_int = from && !from->enum_name.empty() && is_plain_integer(to);
         const bool float_to_float = from && to && from->is_float() && to->is_float();
-        // The x64 backend currently implements signed integer/float conversion.
-        // Unsigned conversion (especially u64 above INT64_MAX) needs a distinct
-        // lowering, so it is deliberately outside the v1 cast matrix.
+        // int -> float is signed-only (unsigned sources arrive with D4b); float ->
+        // int is allowed for every plain integer target, signed or unsigned
+        // (saturating at the target width, TYPE_SYSTEM.md section 6.4).
         const bool int_float = (is_plain_integer(from) && !from->is_uint() && to && to->is_float()) ||
-                               (from && from->is_float() && is_plain_integer(to) && !to->is_uint());
+                               (from && from->is_float() && is_plain_integer(to));
         if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
             sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
                 "' to '" + to->to_string() + "'", c->loc.line, c->loc.col);
@@ -7916,9 +7917,9 @@ struct ConstFolder {
         if (to->is_int()) {
             int64_t r;
             if (v.kind == K::Float) {
-                if (!(v.d > -9.2e18 && v.d < 9.2e18) || (to->is_uint() && v.d < 0)) return fail("converts a float that does not fit");
-                r = int64_t(v.d);
-                if (wrap_to_int_type(r, to) != r) return fail("converts a float that does not fit");
+                // D4: saturating at the target width (NaN -> 0), the same table
+                // the interpreter and every backend implement.
+                r = numconv::f64_to_int_sat(v.d, int(to->byte_size() * 8), to->is_uint());
             } else {
                 r = v.kind == K::Bool ? (v.b ? 1 : 0) : v.i;
             }

@@ -206,13 +206,45 @@ memory-indirection concept in the whole language.
 - **Explicit cast (`as`) semantics**:
   - int narrowing: truncation (bit-pattern truncate, matches C).
   - int widening signed: sign-extend. unsigned: zero-extend.
-  - int<->float: uses `cvtsi2sd`/`cvttsd2si` family (CODEGEN_SPEC.md
-    Section 3) - float-to-int is *truncating toward zero* (matches
-    `cvttsd2si`, not round-to-nearest); out-of-range float-to-int cast
-    (e.g. `1e30 as i32`) is **checked in debug, implementation-defined
-    saturation-or-garbage in release** - same debug/release split
-    philosophy as arithmetic overflow (CODEGEN_SPEC.md Section 10), since
-    checking costs a compare+branch per cast.
+  - int->float: rounds to nearest, ties to even (one rounding, also for
+    `i64 as f32`). Unsigned integer sources are not yet accepted (sema
+    rejects `u32 as f64`).
+  - float->int (`f32` or `f64` source, any plain `i8..i64` or `u8..u64`
+    target - float to unsigned is allowed) is **saturating**, the same
+    in debug and release, on every backend (x64, ARM64, the interpreter)
+    and every compile-time evaluator (`const` and global initializers).
+    There is no debug trap for a conversion. The rule, at the TARGET
+    width:
+    1. truncate toward zero (`-0.999 as i32` is 0, `2.9 as i32` is 2);
+    2. NaN becomes 0;
+    3. a value above the target's MAX, or `+Inf`, becomes MAX;
+    4. a value below the target's MIN, or `-Inf`, becomes MIN (0 for an
+       unsigned target, so every negative value and `-0.5` give 0).
+
+    | source               | i8   | i32         | i64                  | u8  | u32        | u64                  |
+    |----------------------|------|-------------|----------------------|-----|------------|----------------------|
+    | `NaN`                | 0    | 0           | 0                    | 0   | 0          | 0                    |
+    | `+Inf`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+    | `-Inf`               | -128 | -2147483648 | -9223372036854775808 | 0   | 0          | 0                    |
+    | `-0.5`, `-0.999`     | 0    | 0           | 0                    | 0   | 0          | 0                    |
+    | `-1.0`               | -1   | -1          | -1                   | 0   | 0          | 0                    |
+    | `300.7`              | 127  | 300         | 300                  | 255 | 300        | 300                  |
+    | `1e30`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+    | `-1e30`              | -128 | -2147483648 | -9223372036854775808 | 0   | 0          | 0                    |
+    | `2^63`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 9223372036854775808  |
+    | `2^64`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+
+    A narrow target saturates at its own width (`1e30 as i32` is
+    2147483647, not the low bits of an `i64` result). `f32` sources
+    widen to `f64` exactly first, so one table serves both. The
+    reference implementation is `ember::numconv::f64_to_int_sat`
+    (`src/num_convert.hpp`); the x64 sequence
+    (`src/x64_numconv_emit.hpp`, shared by the ThinIR emitter and the
+    legacy tree-walker), the ARM64 `fcvtzs`/`fcvtzu` + clamp sequence and
+    the interpreter are all tested against it (`tests/lang/valid_math_f2i_*`,
+    run by the `math_semantics_matrix` ctest, and `num_convert_test`).
+    A constant expression such as `const X: i32 = 1e30 as i32;` folds to
+    the saturated value (it used to be a compile error).
   - bool<->int: `bool as i32` gives 0/1. `x as bool` (int) is
     **disallowed** - no implicit "nonzero is true," must write
     `x != 0` explicitly (removes an entire class of "did they mean

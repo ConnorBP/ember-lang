@@ -1,5 +1,6 @@
 #include "codegen.hpp"
 #include "checked_arith.hpp"
+#include "x64_numconv_emit.hpp"  // D4: shared float -> int saturating sequence
 #include "stmt_walk.hpp"  // walk_if: shared IfStmt traversal for prescan/count passes
 #include "engine.hpp"
 #include "context.hpp"   // TrapReason (unified trap surface, v0.4)
@@ -4312,9 +4313,11 @@ void CG::eval(const Expr& ex) {
             e.byte(to->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2A); e.byte(0xC0);
             return;
         }
-        if (from && from->is_float() && plain_to_int && !to->is_uint()) {
-            e.byte(from->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2C); e.byte(0xC0);
-            normalize_rax(to); return;
+        if (from && from->is_float() && plain_to_int) {
+            // D4: saturating at the target width, signed and unsigned; the same
+            // shared sequence as the ThinIR emitter (x64_numconv_emit.hpp).
+            x64conv::emit_f2i_sat(e, from->prim == Prim::F64, int_bits(to), to->is_uint());
+            return;
         }
 
         // Sema's explicit cast matrix makes this unreachable.  Keep a hard

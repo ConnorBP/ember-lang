@@ -658,6 +658,16 @@ public:
     void fcvtzs_w_f64(XReg d, ArmVReg n) { insn(0x1E780000u | (v(n)<<5) | r(d)); }  // f64 -> w32
     void fcvtzs_x_f64(XReg d, ArmVReg n) { insn(0x9E780000u | (v(n)<<5) | r(d)); }  // f64 -> x64
 
+    // fcvtzu — float -> unsigned int, saturating (NaN and negatives -> 0, too large -> all ones)
+    // [verified: fcvtzu x0,d0 = 0x9E790000; fcvtzu x0,s0 = 0x9E390000]
+    void fcvtzu_x_f32(XReg d, ArmVReg n) { insn(0x9E390000u | (v(n)<<5) | r(d)); }  // f32 -> x64
+    void fcvtzu_x_f64(XReg d, ArmVReg n) { insn(0x9E790000u | (v(n)<<5) | r(d)); }  // f64 -> x64
+
+    // csel Xd, Xn, Xm, cond  (Xd = cond ? Xn : Xm)  [verified: csel x9,x9,x10,lt = 0x9A8AB129]
+    void csel(XReg d, XReg n, XReg m, ArmCond cc) {
+        insn(0x9A800000u | (r(m)<<16) | (uint32_t(uint8_t(cc))<<12) | (r(n)<<5) | r(d));
+    }
+
     // fmov GPR <-> FPR  [verified: fmov w0,s0 = 0x1E260000; fmov s0,w0 = 0x1E270000;
     //  fmov x0,d0 = 0x9E660000; fmov d0,x0 = 0x9E670000]
     void fmov_int_to_fp_f32(ArmVReg d, XReg n) { insn(0x1E270000u | (r(n)<<5) | v(d)); }  // w -> s

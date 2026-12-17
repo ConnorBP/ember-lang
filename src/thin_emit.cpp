@@ -16,6 +16,7 @@
 #include "module_layout.hpp"  // Red 6: ember_resolve_keyed_dispatch (keyed call lowering)
 #include "peephole.hpp"   // PeepholeGuardedRegions, make_stage1_pipeline, PeepholeCtx
 #include "x64_emitter.hpp"
+#include "x64_numconv_emit.hpp"
 #include "sysv_x64_classify.hpp"
 #include "thin_ir.hpp"
 #include "checked_arith.hpp"
@@ -4159,10 +4160,11 @@ struct EmitCtx {
             }
             return;
         }
-        if (from && from->is_float() && plain_to_int && !to->is_uint()) {
+        if (from && from->is_float() && plain_to_int) {
+            // D4: saturating at the target width, signed and unsigned; the one
+            // shared sequence (x64_numconv_emit.hpp) also used by the tree-walker.
             load_float_vreg(in.src1);
-            e.byte(from->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2C); e.byte(0xC0); // cvttsd2si/cvtss2si
-            normalize_rax(to);
+            x64conv::emit_f2i_sat(e, from->prim == Prim::F64, int_bits(to), to->is_uint());
             record_dst_rax(in.dst, to);
             pin_int_dst(in.dst, in.meta, to);
             return;

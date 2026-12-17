@@ -818,6 +818,21 @@ static void test_fp_int_conv() {
     // fcvtzs x0,d0 = 0x9E780000  [llvm-mc: [0x00,0x00,0x78,0x9e]]
     e.fcvtzs_x_f64(XReg::x0, VReg::v0);
     check_last_insn(e, 0x9E780000, "fcvtzs_x_f64");
+    // D4: fcvtzu x0,d0 = 0x9E790000 ; fcvtzu x0,s0 = 0x9E390000 ; fcvtzu x9,d3 = 0x9E790069
+    // [aarch64-linux-gnu-as + objdump]
+    e.fcvtzu_x_f64(XReg::x0, VReg::v0);
+    check_last_insn(e, 0x9E790000, "fcvtzu_x_f64");
+    e.fcvtzu_x_f32(XReg::x0, VReg::v0);
+    check_last_insn(e, 0x9E390000, "fcvtzu_x_f32");
+    e.fcvtzu_x_f64(XReg::x9, VReg::v3);
+    check_last_insn(e, 0x9E790069, "fcvtzu_x_f64_x9_v3");
+    // D4: csel x9,x9,x10,lt = 0x9A8AB129 ; gt = 0x9A8AC129 ; lo(cc) = 0x9A8A3129
+    e.csel(XReg::x9, XReg::x9, XReg::x10, Cond::lt);
+    check_last_insn(e, 0x9A8AB129, "csel_lt");
+    e.csel(XReg::x9, XReg::x9, XReg::x10, Cond::gt);
+    check_last_insn(e, 0x9A8AC129, "csel_gt");
+    e.csel(XReg::x9, XReg::x9, XReg::x10, Cond::cc);
+    check_last_insn(e, 0x9A8A3129, "csel_lo");
 }
 
 static void test_fmov_int_fp() {

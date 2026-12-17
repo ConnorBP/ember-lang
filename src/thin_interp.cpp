@@ -22,6 +22,7 @@
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
 #include "checked_arith.hpp"
+#include "num_convert.hpp"
 #include "ast.hpp"          // Type, Prim, type_i64, make_slice, ...
 #include "gc_roots.hpp"     // gc::GcFrameRecord, GcFrameMap
 
@@ -1585,18 +1586,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.write_float_dst(in.dst, in.meta, to, d);
                     break;
                 }
-                // float -> int (truncating toward zero; float->u* rejected at sema)
+                // float -> int: saturating at the TARGET width, signed and
+                // unsigned (D4; one shared table, numconv::f64_to_int_sat).
                 if (from && from->is_float() && to_int) {
                     double v = ic.read_float_vreg(in.src1);
-                    // Truncate toward zero, saturating like AArch64 fcvtzs
-                    // (NaN -> 0). A plain int64_t(v) is UB out of range and
-                    // traps in WASM's i64.trunc_f64_s.
-                    int64_t r;
-                    if (v != v) r = 0;
-                    else if (v >= 9223372036854775808.0) r = INT64_MAX;
-                    else if (v <= -9223372036854775808.0) r = INT64_MIN;
-                    else r = int64_t(v);
-                    r = normalize_int(r, to);
+                    int64_t r = numconv::f64_to_int_sat(v, int_bits(to), to->is_uint());
                     ic.write_int_dst(in.dst, in.meta, to, r);
                     break;
                 }
