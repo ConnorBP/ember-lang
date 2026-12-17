@@ -3169,6 +3169,14 @@ EmberPreserved DeadStoreElimPass::run(ThinFunction& f, EmberAnalysisManager&) {
 //
 // This narrow proof is deliberate: a missed optimization costs performance,
 // while a false positive turns a recoverable bounds trap into memory unsafety.
+//
+// The matcher above is kept as is. After it, a second phase (rule R1,
+// eliminate_range_proven_bounds_checks) reuses the shared counted-loop range
+// analysis (analyze_counted_loop) to also cover VReg IVs after ssa, for-loop
+// latch updates, hoisted constants and direct headers: a BoundsCheck with a
+// constant length Nc >= N on a value proven to lie in [0, N) cannot fire.
+// Body StoreAddr instructions are tolerated only when each writes a bounded
+// span of a fixed array disjoint from the IV slot / IV and update-temp homes.
 
 namespace {
 
@@ -3416,6 +3424,8 @@ struct RangeLoop {
     int32_t slot = 0;     // frame form: the induction slot
     size_t upd_block = 0; // block / index of the sole in-loop update (D / StoreFrame)
     size_t upd_index = 0;
+    int64_t bound = 0;    // header bound N: the in-range value lies in [0, N)
+    VReg tmp = 0;         // the update temp t (Add result), whose homes must stay intact
 };
 
 // Iteration order of (block, index) inside B -> L.
@@ -3450,9 +3460,16 @@ bool match_iv_add(const ThinFunction& f, const LoopCfg& cfg, const ThinBlock& bl
 }
 
 // Prove the counted-loop facts for the loop headed by block `hi`.
-bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
-                          const ValueHomes& homes, const DefTypes& types,
-                          RangeLoop& L) {
+// `guarded` (bounds-elim only): StoreAddr instructions in the body block B are
+// tolerated by this core and validated afterwards (validate_guarded_stores);
+// without it every StoreAddr is an alias barrier and the loop is rejected.
+bool analyze_counted_loop_core(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
+                               const ValueHomes& homes, const DefTypes& types,
+                               RangeLoop& L, bool guarded) {
+    auto wvh = [&](const ThinInstr& in, VReg v) {
+        if (guarded && in.op == ThinOp::StoreAddr) return false;
+        return writes_value_home(in, homes, v);
+    };
     const ThinBlock& H = f.blocks[hi];
     if (H.term.kind != TermKind::Branch || cfg.preds[hi].size() != 2 ||
         !cfg.reachable[hi])
@@ -3522,11 +3539,14 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
     if (P.term.kind != TermKind::Jmp || P.term.target != H.id) return false;
     if (!cfg.reachable[pi] || !cfg.reachable[bi] || !cfg.reachable[li]) return false;
     L.hi = hi; L.bi = bi; L.li = li; L.pi = pi;
+    L.bound = bound;
 
     // --- loop content restrictions ---
     for (size_t b : {hi, bi, li})
-        for (const ThinInstr& in : f.blocks[b].instrs)
+        for (const ThinInstr& in : f.blocks[b].instrs) {
+            if (guarded && b == bi && in.op == ThinOp::StoreAddr) continue;
             if (is_frame_alias_barrier(in) || in.op == ThinOp::StringDecrypt) return false;
+        }
 
     auto init_ok = [&](int64_t v) { return v >= 0 && uint64_t(v) <= type_max; };
     auto step_ok = [&](int64_t c) {
@@ -3562,7 +3582,8 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
         unsigned writers = 0;
         for (size_t b : {bi, li})
             for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
-                if (instr_writes_off(f.blocks[b].instrs[i], S)) {
+                if (!(guarded && f.blocks[b].instrs[i].op == ThinOp::StoreAddr) &&
+                    instr_writes_off(f.blocks[b].instrs[i], S)) {
                     ++writers; sblock = b; sidx = i;
                 }
         if (writers != 1) return false;
@@ -3587,8 +3608,9 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
             !step_ok(c))
             return false;
         for (size_t j = ai + 1; j < sidx; ++j)
-            if (writes_value_home(SB.instrs[j], homes, store.src1)) return false;
+            if (wvh(SB.instrs[j], store.src1)) return false;
         L.vreg_form = false;
+        L.tmp = store.src1;
         L.slot = S;
         L.upd_block = sblock;
         L.upd_index = sidx;
@@ -3619,7 +3641,7 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
     for (size_t b : {hi, bi, li})
         for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
             if (!(b == db && i == di) &&
-                writes_value_home(f.blocks[b].instrs[i], homes, hv))
+                wvh(f.blocks[b].instrs[i], hv))
                 return false;
     int64_t c = 0;
     auto is_hv = [&](VReg v) { return v == hv; };
@@ -3648,7 +3670,7 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
         // t keeps the Add's value up to D and no store clobbers its home.
         auto between_ok = [&](const ThinBlock& blk, size_t from, size_t to) {
             for (size_t j = from; j < to; ++j)
-                if (writes_value_home(blk.instrs[j], homes, t)) return false;
+                if (wvh(blk.instrs[j], t)) return false;
             return true;
         };
         if (ab == db) {
@@ -3679,6 +3701,7 @@ bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
             writes_value_home(P.instrs[j], homes, hv))
             return false;
     L.vreg_form = true;
+    L.tmp = D.op == ThinOp::Move ? D.src1 : hv;
     L.hv = hv;
     L.upd_block = db;
     L.upd_index = di;
@@ -3700,6 +3723,111 @@ bool range_at(const ThinFunction& f, const RangeLoop& L, VReg v, size_t blk, siz
            root->meta.field_off == 0 && root->meta.frame_off == L.slot &&
            root->meta.width == L.width &&
            iteration_order(L, blk, di) < iteration_order(L, L.upd_block, L.upd_index);
+}
+
+// bounds-elim only: every StoreAddr the guarded analysis tolerated in B must
+// write a bounded span of a fixed (frame or globals) array that cannot reach
+// the induction slot / any home of the IV VReg or the update temp. The
+// address VReg's last def in B is an IndexAddr (frame base or GlobalsBase)
+// whose index is bounded by an earlier BoundsCheck on the same VReg (no
+// redefinition in between) and/or by the loop range proof; M is the number of
+// reachable elements. Any doubt rejects the whole loop.
+bool validate_guarded_stores(const ThinFunction& f, const RangeLoop& L,
+                             const ValueHomes& homes) {
+    const ThinBlock& B = f.blocks[L.bi];
+    // Byte ranges that must not be written by the stores.
+    std::vector<std::pair<int64_t, int64_t>> forbidden;
+    if (!L.vreg_form) forbidden.push_back({L.slot, 8});
+    auto add_homes = [&](VReg v) {
+        if (v == 0) return;
+        auto it = homes.find(v);
+        if (it == homes.end()) return;
+        for (const ValueHome& h : it->second) forbidden.push_back({h.off, h.span});
+    };
+    if (L.vreg_form) add_homes(L.hv);
+    add_homes(L.tmp);
+    for (size_t i = 0; i < B.instrs.size(); ++i) {
+        const ThinInstr& store = B.instrs[i];
+        if (store.op != ThinOp::StoreAddr) continue;
+        size_t ai = 0;
+        const ThinInstr* addr = last_def_before(B, store.src2, i, &ai);
+        if (!addr || addr->op != ThinOp::IndexAddr || addr->src1 != 0 ||
+            addr->meta.width <= 0 || addr->src2 == 0 || defines_pair(*addr))
+            return false;
+        const VReg idx = addr->src2;
+        // Elements reachable by the index when the store executes.
+        int64_t M = 0;
+        if (range_at(f, L, idx, L.bi, ai)) M = L.bound;
+        for (size_t j = ai; j-- > 0;) {
+            const ThinInstr& g = B.instrs[j];
+            if (g.op == ThinOp::BoundsCheck && g.src1 == idx && g.src2 == 0 && g.imm.i > 0 &&
+                (M == 0 || g.imm.i < M))
+                M = g.imm.i;
+            if (instr_defines_vreg(g, idx)) break; // guard above a redefinition proves nothing
+        }
+        if (M <= 0) return false;
+        if (addr->meta.base_kind == AbsFixup::GlobalsBase) continue;
+        const int64_t first = int64_t(addr->meta.frame_off) + int64_t(store.meta.frame_off);
+        int64_t write_width = std::max<int32_t>(1, store.meta.width);
+        if (!store.meta.type || is_pair_type(store.meta.type)) write_width = std::max<int64_t>(write_width, 16);
+        const uint64_t iterations = static_cast<uint64_t>(M - 1);
+        const uint64_t elem_width = static_cast<uint64_t>(addr->meta.width);
+        const uint64_t max_span = static_cast<uint64_t>(INT64_MAX - write_width);
+        if (iterations > max_span / elem_width) return false;
+        const int64_t span = static_cast<int64_t>(iterations * elem_width) + write_width;
+        if (first > INT64_MAX - span) return false;
+        for (const auto& [off, size] : forbidden)
+            if (intervals_overlap(first, span, off, size)) return false;
+    }
+    return true;
+}
+
+bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
+                          const ValueHomes& homes, const DefTypes& types,
+                          RangeLoop& L, bool guarded = false) {
+    if (!analyze_counted_loop_core(f, cfg, hi, homes, types, L, guarded)) return false;
+    return !guarded || validate_guarded_stores(f, L, homes);
+}
+
+// Rule R1: in a counted loop, a BoundsCheck of a fixed length Nc >= N on the
+// in-range IV (resolved through local Moves, read before the update) cannot
+// fire (0 <= iv < N <= Nc), so it is erased. Every removal for a loop is
+// decided from one snapshot before anything is erased (a removed guard could
+// have been the support of a StoreAddr's span proof). Nothing is moved.
+bool eliminate_range_proven_bounds_checks(ThinFunction& f) {
+    bool any = false;
+    for (const ThinBlock& b : f.blocks)
+        for (const ThinInstr& in : b.instrs)
+            any |= in.op == ThinOp::BoundsCheck && in.src2 == 0;
+    if (!any) return false;
+    LoopCfg cfg;
+    if (!build_loop_cfg(f, cfg)) return false;
+    const ValueHomes homes = compute_value_homes(f);
+    const DefTypes types = compute_vreg_def_types(f);
+    bool changed = false;
+    for (size_t hi = 0; hi < f.blocks.size(); ++hi) {
+        RangeLoop L;
+        if (!analyze_counted_loop(f, cfg, hi, homes, types, L, true)) continue;
+        std::vector<size_t> drop[2];
+        const size_t blks[2] = {L.bi, L.li};
+        for (int k = 0; k < 2; ++k) {
+            const ThinBlock& blk = f.blocks[blks[k]];
+            for (size_t i = 0; i < blk.instrs.size(); ++i) {
+                const ThinInstr& I = blk.instrs[i];
+                if (I.op != ThinOp::BoundsCheck || I.src2 != 0 || I.imm.i <= 0) continue;
+                if (L.bound > I.imm.i) continue;
+                if (!range_at(f, L, I.src1, blks[k], i)) continue;
+                drop[k].push_back(i);
+            }
+        }
+        for (int k = 0; k < 2; ++k) {
+            ThinBlock& blk = f.blocks[blks[k]];
+            for (auto it = drop[k].rbegin(); it != drop[k].rend(); ++it)
+                blk.instrs.erase(blk.instrs.begin() + static_cast<ptrdiff_t>(*it));
+            changed |= !drop[k].empty();
+        }
+    }
+    return changed;
 }
 
 bool is_pow2_mod_divisor(int64_t k) { return k >= 2 && k <= (int64_t{1} << 30) && (k & (k - 1)) == 0; }
@@ -4019,6 +4147,9 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
             body.instrs.erase(body.instrs.begin() + static_cast<ptrdiff_t>(*it));
         changed = true;
     }
+
+    // Additive phase (after the legacy matcher): rule R1 over counted loops.
+    if (eliminate_range_proven_bounds_checks(f)) changed = true;
 
     return changed ? EmberPreserved::none() : EmberPreserved::all();
 }

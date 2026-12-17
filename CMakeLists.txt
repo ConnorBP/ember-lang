@@ -1380,6 +1380,35 @@ foreach(spec IN LISTS _ember_lsr_mod_specs)
     endforeach()
     math(EXPR _ember_lsr_mod_n "${_ember_lsr_mod_n} + 1")
 endforeach()
+# bounds-elim rule R1 (counted-loop range proof, additive to the legacy matcher):
+# every bounds-elim trap fixture must still trap under every spec, and the
+# proven forms must still compute 42.
+set(_ember_be_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "lsr,unroll,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+file(GLOB _ember_be_traps RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_trap_fix_passes_bounds_elim_*.ember)
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_specs)
+    foreach(file IN LISTS _ember_be_traps)
+        string(REGEX REPLACE "^runtime_trap_fix_passes_bounds_elim_(.*)\\.ember$" "\\1" _t "${file}")
+        ember_passes_case(be_r1_${_t}_${_ember_be_n} ${file} 70 "${spec}" "bounds check")
+    endforeach()
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
+set(_ember_be_valid_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "licm,bounds-elim"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_valid_specs)
+    ember_passes_case(be_r1_forms_${_ember_be_n} valid_bounds_elim_forms.ember 42 "${spec}")
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
 ember_passes_case(slice_bounds_full valid_slice_bounds_passes.ember 42
     "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)

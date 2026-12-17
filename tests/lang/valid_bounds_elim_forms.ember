@@ -1,0 +1,17 @@
+// expect: 42
+fn w_fill_sum() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 64) { s = s + a[i]; i = i + 1; } return s; }
+fn f_for() -> i64 { let mut a: i64[16]; for (let mut k: i64 = 0; k < 16; k++) { a[k] = k * 3; } let mut s: i64 = 0; for (let mut i: i64 = 0; i < 16; i = i + 1) { s = s + a[i]; } return s; }
+fn f_nested() -> i64 { let mut a: i64[8]; for (let mut k: i64 = 0; k < 8; k++) { a[k] = k + 1; } let mut s: i64 = 0; for (let mut r: i64 = 0; r < 10; r++) { for (let mut i: i64 = 0; i < 8; i++) { s = s + a[i]; } } return s; }
+fn w_mod() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 1000) { s = s + a[i % 64]; i = i + 1; } return s; }
+fn mask(x: i64) -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k * 2; k = k + 1; } return a[x & 63]; }
+fn w_step2() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = 1; k = k + 2; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 64) { s = s + a[i]; i = i + 1; } return s; }
+fn main() -> i64 {
+    if (w_fill_sum() != 2016) { return 1; }
+    if (f_for() != 360) { return 2; }
+    if (f_nested() != 360) { return 3; }
+    if (w_mod() != 31020) { return 4; }
+    if (mask(0 - 1) != 126) { return 5; }
+    if (mask(130) != 4) { return 6; }
+    if (w_step2() != 32) { return 7; }
+    return 42;
+}

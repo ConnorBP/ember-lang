@@ -567,6 +567,39 @@ fn main() -> i64 {
         }
     }
 
+    // ── 7. bounds-elim R1 (counted-loop range proof): JIT == thin_interp parity ──
+    {
+        const char* SRC_FORMS = R"(
+fn w_fill_sum() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 64) { s = s + a[i]; i = i + 1; } return s; }
+fn f_for() -> i64 { let mut a: i64[16]; for (let mut k: i64 = 0; k < 16; k++) { a[k] = k * 3; } let mut s: i64 = 0; for (let mut i: i64 = 0; i < 16; i = i + 1) { s = s + a[i]; } return s; }
+fn f_nested() -> i64 { let mut a: i64[8]; for (let mut k: i64 = 0; k < 8; k++) { a[k] = k + 1; } let mut s: i64 = 0; for (let mut r: i64 = 0; r < 10; r++) { for (let mut i: i64 = 0; i < 8; i++) { s = s + a[i]; } } return s; }
+fn w_step2() -> i64 { let mut a: i64[64]; let mut k: i64 = 0; while (k < 64) { a[k] = 1; k = k + 2; } let mut s: i64 = 0; let mut i: i64 = 0; while (i < 64) { s = s + a[i]; i = i + 1; } return s; }
+fn main() -> i64 {
+    if (w_fill_sum() != 2016) { return 1; }
+    if (f_for() != 360) { return 2; }
+    if (f_nested() != 360) { return 3; }
+    if (w_step2() != 32) { return 4; }
+    return 42;
+}
+)";
+        const char* kFull = "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco";
+        for (const char* spec : {kFull, "ssa,bounds-elim", "bounds-elim"}) {
+            CompileOpts o;
+            o.passes = spec;
+            o.enable_regalloc = true;
+            auto m = compile_mod(SRC_FORMS, o);
+            ck(m != nullptr, "BE-R1: forms compiled");
+            if (!m) continue;
+            ck(call0(*m) == 42 && interp0(*m) == 42, "BE-R1: forms JIT == thin_interp == 42");
+            if (spec == kFull || std::string(spec) == "ssa,bounds-elim")
+                for (const char* fn : {"w_fill_sum", "f_for", "f_nested", "w_step2"}) {
+                    const ThinFunction* ir = find_ir(*m, fn);
+                    ck(ir && count_op(*ir, ThinOp::BoundsCheck) == 0,
+                       (std::string("BE-R1: ") + fn + " has no BoundsCheck").c_str());
+                }
+        }
+    }
+
     std::printf("=== ir_stage3_opt_test %s ===\n", g_fail ? "FAILED" : "PASSED");
     return g_fail;
 }
