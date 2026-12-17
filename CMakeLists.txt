@@ -2684,6 +2684,16 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(pocket_display_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME pocket_display COMMAND pocket_display_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display PROPERTIES TIMEOUT 120)
+            # DisplayGl on a real GLES2 context (EGL surfaceless, Mesa llvmpipe), compared with the ref.py images in
+            # console/tests/display_expected (tools/display/make_native_expected.py). Exit 77 (SKIP) when no GL context can be made.
+            add_executable(pocket_display_gl_test console/tests/pocket_display_gl_test.cpp)
+            target_include_directories(pocket_display_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_link_libraries(pocket_display_gl_test PRIVATE ember_pocket_display ${CMAKE_DL_LIBS})
+            target_compile_options(pocket_display_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
             find_program(EMBER_NODE_EXE node)
             if(EMBER_NODE_EXE)
                 add_test(NAME display_native_gen

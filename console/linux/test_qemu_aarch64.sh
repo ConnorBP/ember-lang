@@ -181,6 +181,20 @@ echo "== [display] Running pocket_display_test (GL-free display core: LUT, blur 
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
 $QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
 
+echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
+# Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.
+set +e
+LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless timeout -k 5 900 $QEMU_CMD "$BUILD_DIR/pocket_display_gl_test" --repo "$REPO_ROOT"
+GL_RC=$?
+set -e
+if [ "$GL_RC" -eq 77 ]; then
+    echo "SKIP: pocket_display_gl_test found no arm64 GLES2 context under QEMU"
+elif [ "$GL_RC" -ne 0 ]; then
+    echo "FAIL: pocket_display_gl_test exited $GL_RC under QEMU" >&2
+    exit "$GL_RC"
+fi
+
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
