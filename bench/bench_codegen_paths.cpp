@@ -28,9 +28,10 @@
 // results_codegen_paths.csv/.md. The two never clobber each other (see
 // bench/bench_output_names.hpp + examples/bench_output_names_test.cpp).
 //
-// 10 paths: 6 original category paths (int_div, call_overhead, loop_overhead,
-// slice_bounds, string_decrypt, struct_by_value) + 4 IR-pass workloads
-// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant). All 10
+// 12 paths: 6 original category paths (int_div, call_overhead, loop_overhead,
+// slice_bounds, string_decrypt, struct_by_value) + 6 IR-pass workloads
+// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant, licm_chain,
+// array_index). All 12
 // paths are now ir_safe=true (Stage A gaps closed across F-struct,
 // slice_bounds, and string_decrypt). Adding a path = one PathBench struct +
 // one extern "C" fn in baseline_paths.cpp (see the design doc §5.1).
@@ -145,7 +146,7 @@ struct PathBench {
     uint8_t string_xor;        // 0 = no encryption; nonzero = encrypt (string_decrypt path)
     long long inner_n;         // inner-loop count (substituted into ember %N, passed to baseline)
     bool check_correctness;    // is ember==baseline the right invariant? (string_decrypt: no — baseline is a non-decrypt reference, delta is the finding)
-    bool ir_safe;              // does this path work with enable_ir_backend? (all 10 benchmark paths are now ir_safe=true)
+    bool ir_safe;              // does this path work with enable_ir_backend? (all 12 benchmark paths are now ir_safe=true)
 };
 
 // ---- compile an ember source into a callable module (the v0_4/bench_ember_vs_as shape) ----
@@ -564,6 +565,18 @@ static std::vector<PathBench> make_paths() {
             // iteration); LICM should hoist it out of the loop.
             "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { let k: i64 = 100 * 200; s = s + k + i; i = i + 1; } return s; }\n",
             "bench_licm_invariant", "LICM: 100*200 loop-invariant", false, 2000, 50, 0, 1000000, true, true},
+        {"licm_chain",
+            // LICM chain: m = k() is opaque (not inlined), so m*m + (m<<3) is a
+            // loop-invariant expression tree over a non-constant; only the xor
+            // with i is variant.
+            "fn k() -> i64 { return 37; }\n"
+            "fn main() -> i64 { let m: i64 = k(); let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { s = s + ((m * m + (m << 3)) ^ i); i = i + 1; } return s; }\n",
+            "bench_licm_chain", "LICM: invariant chain over non-const m (m*m + (m<<3))", false, 2000, 50, 0, 1000000, true, true},
+        {"array_index",
+            // Hot fixed-array a[i] loop: 256-element array summed %N times;
+            // each a[i] carries a bounds check unless a pass proves i < 256.
+            "fn main() -> i64 { let mut a: i64[256]; let mut k: i64 = 0; while (k < 256) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut r: i64 = 0; while (r < %N) { let mut i: i64 = 0; while (i < 256) { s = s + a[i]; i = i + 1; } r = r + 1; } return s; }\n",
+            "bench_array_index", "fixed-array a[i] sum loop (bounds check per access)", false, 2000, 50, 0, 1000, true, true},
     };
 }
 
@@ -624,7 +637,7 @@ int main(int argc, char** argv) {
                         "              7-pass pipeline (constprop,forward,copyprop,instcombine,\n"
                         "              dce,licm,dse) + Stage 3 regalloc; report nopass vs passes.\n"
                         "  --selftest  assert make_paths() IR eligibility (ir_safe flags) without\n"
-                        "              loading the baseline DLL; exit 0 if all 10 paths (incl.\n"
+                        "              loading the baseline DLL; exit 0 if all 12 paths (incl.\n"
                         "              slice_bounds, string_decrypt, struct_by_value) are\n"
                         "              ir_safe=true, else exit 1.\n");
             return 0;
@@ -663,16 +676,16 @@ int main(int argc, char** argv) {
         int fail = 0;
         for (const auto& p : sp) {
             if (!p.ir_safe) {
-                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false (expected true — all 10 paths are IR-eligible)\n", p.name);
+                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false (expected true — all 12 paths are IR-eligible)\n", p.name);
                 ++fail;
             }
         }
-        if (sp.size() != 10) {
-            std::fprintf(stderr, "SELFTEST FAIL: expected 10 paths, got %zu\n", sp.size());
+        if (sp.size() != 12) {
+            std::fprintf(stderr, "SELFTEST FAIL: expected 12 paths, got %zu\n", sp.size());
             ++fail;
         }
         if (fail == 0) {
-            std::printf("SELFTEST PASS: all 10 paths (incl. slice_bounds, string_decrypt, struct_by_value) ir_safe=true\n");
+            std::printf("SELFTEST PASS: all 12 paths (incl. slice_bounds, string_decrypt, struct_by_value) ir_safe=true\n");
             return 0;
         }
         std::fprintf(stderr, "SELFTEST FAIL: %d assertion(s) failed\n", fail);
