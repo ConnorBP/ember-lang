@@ -184,6 +184,7 @@ $QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
 echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
 # Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.
+# These arm64 GL runs are local-only: CI has no arm64 Mesa, so they are never enforced there (the x64 runs are, with EMBER_REQUIRE_GL=1).
 set +e
 LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless timeout -k 5 900 $QEMU_CMD "$BUILD_DIR/pocket_display_gl_test" --repo "$REPO_ROOT"
 GL_RC=$?

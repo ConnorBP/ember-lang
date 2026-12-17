@@ -137,6 +137,8 @@ fi
 
 BORDER="${EMBER_POCKET_BORDER:-handheld}"
 LOOK="${EMBER_POCKET_DISPLAY:-soft}"
+# A typo must not stop the port from starting (the binary exits 2 on a bad --display): fall back to the default look.
+case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
 
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \

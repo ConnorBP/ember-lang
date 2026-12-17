@@ -37,6 +37,8 @@ CASES = [
     ('last_ember_a_glow_L100_s3', 'last_ember_a', 'glow', 100, 3, False),
     ('home_night_crisp_L100_s5', 'home_night', 'crisp', 100, 5, False),
     ('last_ember_a_soft_L100_s5', 'last_ember_a', 'soft', 100, 5, False),
+    # the worst measured case (arm64 llvmpipe bloom mean 0.558): glow at a low backlight level with the light plane
+    ('home_night_raw_glow_L30_plane_s3', 'home_night_raw', 'glow', 30, 3, True),
 ]
 
 

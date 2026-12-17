@@ -478,7 +478,13 @@ function serialize(v) {
 
 let bad = 0;
 let want;
-try { want = build(); } catch (e) { console.error('gen_native_display: ' + e.message); process.exit(1); }
+try { want = build(); } catch (e) {
+  console.error('gen_native_display: ' + e.message);
+  // Under --check a build that cannot run (e.g. a uniform renamed in display.js, which the mock WebGL recorder trips over) means the
+  // generated files no longer match their sources: say so instead of only crashing.
+  if (check) console.error('the generated native display files (display_glsl.inc, display_presets.inc, display_native_vectors.json) are stale: run node tools/display/gen_native_display.cjs after fixing the error above');
+  process.exit(1);
+}
 for (const rel of Object.keys(want)) {
   const f = path.join(root, rel);
   const have = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;

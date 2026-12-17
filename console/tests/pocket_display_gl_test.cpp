@@ -1,9 +1,9 @@
 // pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]
-// pocket_display_gl_test --compare-window W.ppm --state S.bin --border B --width N --height N [--outside-of REF.ppm]   (see compare_window)
+// pocket_display_gl_test --compare-window W.ppm --state S.bin --border B --width N --height N [--outside-of REF.ppm] [--fit]   (see compare_window)
 // DisplayGl (console/display/display_gl.*) on a REAL GLES2 context: an EGL surfaceless context (Mesa llvmpipe by default), an
 // FBO standing in for the window. The EGL library is dlopen'ed (no link-time EGL/GL) and every GL entry point comes from
 // eglGetProcAddress, the same way the SDL frontend loads them with SDL_GL_GetProcAddress.
-//   (a) the six expected images (console/tests/display_expected, made by tools/display/make_native_expected.py from ref.py), FX on
+//   (a) the seven expected images (console/tests/display_expected, made by tools/display/make_native_expected.py from ref.py), FX on
 //   (b) FX off is byte-exact against the C++ LUT expansion at s = 2, 3, 4 with a backlight level and the light plane
 //   (c) the Calm flash gain 0.64: |out - round(out1 * sqrt(0.64))| <= 1, FX on and FX off
 //   (d) the window through present(): FX off equals shell::compose_window(draw_border(...)) byte for byte at the handheld 640x480,
@@ -15,8 +15,12 @@
 // Tolerance of (a), the same two-tier idea as tools/display/gl/compare.py. A GPU is not bit-exact with ref.py: ref.py rounds every
 // FBO to 8 bits and models GL's bilinear fetch with doubles, a GPU (and llvmpipe's fixed-point texture unit) differs in the last
 // bit of some taps. Measured on llvmpipe (x86-64 and arm64 under qemu): pixels without bloom (alpha 255 in the PNG) differ by at
-// most 1 with a mean <= 0.017; pixels the bloom touches (alpha 254) by at most 3 with a mean <= 0.495 (arm64 is the worst).
-// The limits sit just above that (non-bloom max 2 / mean 0.08, bloom max 4 / mean 0.75). Coarse defects land far outside:
+// most 1 with a mean <= 0.017; pixels the bloom touches (alpha 254) by at most 3 with a mean <= 0.558 (arm64 is the worst; the
+// worst case is home_night_raw, glow, backlight level 30 + light plane, s = 3; home_night glow s = 6 gives 0.508).
+// The limits sit just above that (non-bloom max 2 / mean 0.08, bloom max 4 / mean 0.75: 1.34x headroom on the bloom mean). They are
+// wider than the web's documented 2/255 (SwiftShader, one run): this test must hold on llvmpipe on x86-64 and arm64, whose bloom
+// taps reach 3, and tools/display/gl/compare.py asserts no threshold, so the limits rest on measurement only (a newer CI Mesa is
+// unmeasured). Coarse defects land far outside:
 // a wrong cell gap (0.22 for 0.24), vignette (0.20 for 0.25) or a backlight level off by one give a non-bloom max of 3 or a mean
 // >= 0.15, and a dropped k1 or k2 gives a bloom mean >= 1.37. Small parameter drift (a 1% change of a gain) is below GPU noise
 // here; it is caught by pocket_display_test's exact vectors (preset table, pass plan, uniforms), not by this image comparison.
@@ -572,7 +576,8 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
 // (shell::draw_border, no pressed buttons, hints on) plus DisplayGl on the DUMPED state with the DUMPED look, ladder level, Calm and
 // gain (never an assumed full bloom: the ladder runs on wall-clock time and may demote on a slow rasteriser). The same llvmpipe
 // should give the same bytes: a max difference of 1 passes with a note, anything else fails. Optionally (--outside-of REF.ppm) the
-// pixels outside the screen rect must equal that image (the headless CPU window of the same cart and size).
+// pixels outside the screen rect must equal that image (the headless CPU window of the same cart and size). --fit lays the shell out
+// as the binary's --fit does (aspect-preserving rect, composite at the largest whole scale, presented LINEAR).
 static bool read_ppm(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgb) {
   std::vector<uint8_t> raw;
   if (!read_file(path, raw)) return false;
@@ -596,7 +601,7 @@ static bool read_ppm(const std::string& path, int& w, int& h, std::vector<uint8_
 }
 
 static int compare_window(Egl& egl, const std::string& ppm_path, const std::string& state_path, const std::string& border_name, int W,
-                          int H, const std::string& outside_path) {
+                          int H, const std::string& outside_path, bool fit) {
   Rig rig;
   std::string err, missing;
   if (!rig.g.load(egl_loader, &egl, missing)) return no_gl("GLES2 entry points missing: " + missing);
@@ -626,7 +631,7 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
               plane_on ? 1 : 0);
 
   const ember::shell::Border border = border_name == "full" ? ember::shell::Border::Full : ember::shell::Border::Handheld;
-  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, false);
+  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, fit);
   const int sw = L.screen.w, sh_ = L.screen.h;
   const bool nearest = sw >= kW && sw % kW == 0 && sh_ == (sw / kW) * kH;
   const int s = nearest ? sw / kW : std::max(1, std::min(sw / kW, sh_ / kH));
@@ -686,6 +691,7 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
 
 int main(int argc, char** argv) {
   std::string repo, exp_dir, cmp_ppm, cmp_state, cmp_border = "handheld", cmp_outside;
+  bool cmp_fit = false;
   int cmp_w = 0, cmp_h = 0;
   bool list = false;
   for (int i = 1; i < argc; ++i) {
@@ -699,9 +705,10 @@ int main(int argc, char** argv) {
     else if (a == "--width" && i + 1 < argc) cmp_w = std::atoi(argv[++i]);
     else if (a == "--height" && i + 1 < argc) cmp_h = std::atoi(argv[++i]);
     else if (a == "--outside-of" && i + 1 < argc) cmp_outside = argv[++i];
+    else if (a == "--fit") cmp_fit = true;
     else {
       std::fprintf(stderr, "usage: pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]\n"
-                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm]\n");
+                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm] [--fit]\n");
       return 2;
     }
   }
@@ -713,7 +720,7 @@ int main(int argc, char** argv) {
     Egl ce;
     std::string cwhy;
     if (!ce.open(cwhy) || !ce.make_context(cwhy)) return no_gl(cwhy);
-    return compare_window(ce, cmp_ppm, cmp_state, cmp_border, cmp_w, cmp_h, cmp_outside);
+    return compare_window(ce, cmp_ppm, cmp_state, cmp_border, cmp_w, cmp_h, cmp_outside, cmp_fit);
   }
   if (repo.empty()) { std::fprintf(stderr, "--repo ROOT is required\n"); return 2; }
   if (exp_dir.empty()) exp_dir = repo + "/console/tests/display_expected";

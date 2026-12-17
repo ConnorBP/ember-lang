@@ -606,7 +606,7 @@ jobs:
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|pocket_display_e2e|display_native_gen)$' --output-on-failure
+          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
@@ -615,6 +615,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_display_gl$' --output-on-failure
+      - name: Run the real binary's display shaders (SDL offscreen + Mesa llvmpipe EGL device); a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_display_e2e$' --output-on-failure
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native

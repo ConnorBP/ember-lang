@@ -146,7 +146,7 @@ warning: display: OpenGL ES 2.0 unavailable (STAGE: REASON); drawing the flat sc
 
 Everything else still works; only the looks are missing, and `F3` then prints `display: screen looks need OpenGL ES 2.0; drawing the flat screen` once instead of changing anything. `--display off` is the escape hatch for a broken GPU driver: it never asks for a GL context and draws the old flat picture byte for byte. A session started with `--display off` cannot turn a look on with `F3`; restart without it (`F3` prints `display: screen looks need a restart without --display off`).
 
-**Quality ladder.** A slow GPU (the Mali-G31 in the R36S is the case to watch) steps the look down by itself, frame time based as on the web page: first the wide halo is dropped, then the bloom entirely. It never drops the pixel-cell grid, the vignette or the backlight. It tries again after a cart is loaded.
+**Quality ladder.** The ladder is frame time based, as on the web page, and it only removes the bloom passes, a small share of the frame. On a slow GPU it first tries the cheapest level (no bloom, level 2); level 1 (the wide halo dropped) is reached only when refining. It never drops the pixel-cell grid, the vignette or the backlight, and it tries again after a cart is loaded. It cannot help a GPU that is fill-bound on the composite and present blits (the Mali-G31 is the case to watch): there the fallback is `--display off` (or `EMBER_POCKET_DISPLAY=off`). A cheaper tier is a possible follow-up and is not built.
 
 ## Virtual Console Border (`--border`)
 
@@ -269,7 +269,7 @@ DISPLAY ladder level=<0|1|2> state=<state> mean=<ms> F=<ms>
 
 - The `DISPLAY gles2` line is printed once at start: the GL renderer and version strings (spaces become `_`), the colour bits of the window (`rgb=888` or `rgb=565`), whether the fragment shader has `highp` floats, whether the swap interval (vsync) took, whether the four bloom targets are framebuffer-complete (`bloom=0` means no bloom is possible), and `GL_MAX_TEXTURE_SIZE`.
 - `DISPLAY look=` is printed each time `F3` / L1+R1 changes the look.
-- `DISPLAY ladder` is printed each time the quality ladder changes level (`0` full, `1` the wide halo dropped, `2` bloom dropped), with its state and the mean frame interval and the learned frame period `F`, in milliseconds. A handheld that keeps printing `level=2` is too slow for the bloom; the grid is never dropped.
+- `DISPLAY ladder` is printed each time the quality ladder changes level (`0` full, `1` the wide halo dropped, `2` bloom dropped), with its state and the mean frame interval and the learned frame period `F`, in milliseconds. A handheld that keeps printing `level=2` is too slow for the bloom; the grid is never dropped, and if it is still slow use `--display off`.
 
 If `log.txt` has no `DISPLAY gles2` line but a `warning: display: OpenGL ES 2.0 unavailable` line, the device fell back to the flat screen.
 

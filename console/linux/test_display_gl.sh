@@ -8,7 +8,7 @@
 # dumps its window and its final screen state, and GLTEST rebuilds that window (CPU border + DisplayGl on the DUMPED look, ladder
 # level, Calm and gain) and compares it byte for byte. Also checked: the flat fallbacks (--display off, SDL's dummy driver) still
 # give the old window goldens. Exit 77 (ctest SKIP) when no software EGL device or no SDL offscreen GL is available; this test
-# never fails for want of a GL driver (EMBER_REQUIRE_GL does not apply to it).
+# never fails for want of a GL driver, unless EMBER_REQUIRE_GL=1, which turns every SKIP into exit 1 (CI sets it).
 set -euo pipefail
 
 BIN="${1:-}"
@@ -33,13 +33,27 @@ run_bin() {
 unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_display_e2e.XXXXXX")"
-cleanup() {  # files first, then the (empty) directories deepest first; no recursive delete
-    find "$TMP_DIR" -type f -exec rm -f {} + 2>/dev/null || true
-    find "$TMP_DIR" -depth -type d -exec rmdir {} + 2>/dev/null || true
+# Cleanup deletes only the files this script creates, by name, then rmdirs the known directories. Nothing is deleted recursively;
+# a directory that still holds a file nobody listed (e.g. a save written by the binary) is simply left in place.
+TMP_FILES=("$TMP_DIR/dummy.ppm" "$TMP_DIR/off_dummy.ppm" "$TMP_DIR/off_offscreen.ppm"
+           "$TMP_DIR/scripts/win_cart.ember" "$TMP_DIR/scripts/gl_cart.ember")
+cleanup() {
+    local f
+    for f in "${TMP_FILES[@]}"; do rm -f "$f"; done
+    rmdir "$TMP_DIR/scripts" "$TMP_DIR/saves" "$TMP_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# skip <why...>: exit 77 (ctest SKIP), or exit 1 when EMBER_REQUIRE_GL=1 (CI: the shader path must really run).
+skip() {
+    if [ "${EMBER_REQUIRE_GL:-0}" = "1" ]; then
+        echo "FAIL (EMBER_REQUIRE_GL=1): would skip: $*" >&2
+        exit 1
+    fi
+    echo "SKIP: $*"
+    exit 77
+}
 field() { echo "$1" | grep '^WINDOW ' | tr ' ' '\n' | grep "^$2=" | head -n 1 | cut -d= -f2-; }
 
 SCRIPTS="$TMP_DIR/scripts"
@@ -87,9 +101,7 @@ echo "  [ok] SDL dummy driver, default look: warning + renderer=software + win_f
 devs="$(run_bin "$GLTEST" --list-egl-devices 2>&1 || true)"
 idx="$(echo "$devs" | sed -n 's/^software=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 if [ -z "$idx" ]; then
-    echo "SKIP: no software EGL device (Mesa llvmpipe) for SDL's offscreen driver:"
-    echo "$devs" | sed 's/^/  /'
-    exit 77
+    skip "no software EGL device (Mesa llvmpipe) for SDL's offscreen driver: $(echo "$devs" | tr '\n' ' ')"
 fi
 export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1
 
@@ -109,15 +121,16 @@ for drv in dummy offscreen; do
 done
 
 # ---- 3. the shaders through the real binary ---------------------------------------------------------------------------------------
-gl_case() {  # gl_case <name> <look> <border> <w> <h>
-    local name="$1" look="$2" border="$3" w="$4" h="$5"
+gl_case() {  # gl_case <name> <look> <border> <w> <h> [--fit]
+    local name="$1" look="$2" border="$3" w="$4" h="$5" fit="${6:-}"
+    local fit_args=()
+    if [ -n "$fit" ]; then fit_args=("$fit"); fi
     local ppm="$TMP_DIR/$name.ppm" state="$TMP_DIR/$name.state" ref="$TMP_DIR/$name.ref.ppm"
-    out="$(sdl_run offscreen gl_cart --ticks 30 --display "$look" --width "$w" --height "$h" --border "$border" \
+    TMP_FILES+=("$ppm" "$state" "$ref")
+    out="$(sdl_run offscreen gl_cart --ticks 30 --display "$look" --width "$w" --height "$h" --border "$border" ${fit_args[@]+"${fit_args[@]}"} \
            --dump-window-ppm "$ppm" --dump-screen-state "$state")" || fail "$name: the binary exited non-zero: $out"
     if echo "$out" | grep -q 'OpenGL ES 2.0 unavailable'; then
-        echo "SKIP: SDL's offscreen driver could not make an OpenGL ES 2.0 context here:"
-        echo "$out" | grep 'OpenGL ES 2.0 unavailable' | sed 's/^/  /'
-        exit 77
+        skip "SDL's offscreen driver could not make an OpenGL ES 2.0 context here: $(echo "$out" | grep 'OpenGL ES 2.0 unavailable')"
     fi
     echo "$out" | grep '^DISPLAY gles2 ' >/dev/null || fail "$name: no 'DISPLAY gles2' line: $out"
     echo "$out" | grep '^DISPLAY gles2 ' | sed 's/^/  /'
@@ -125,14 +138,17 @@ gl_case() {  # gl_case <name> <look> <border> <w> <h>
     [ "$(field "$out" display)" = "$look" ] || fail "$name: display=$(field "$out" display), want $look"
     # the headless CPU window of the same cart and size: the border (everything outside the screen rect) must be identical
     ( timeout -k 5 120 "${RUNNER_ARGS[@]}" "$BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$SAVES" --cart gl_cart --seed 42 --ticks 30 \
-        --border "$border" --width "$w" --height "$h" --dump-window-ppm "$ref" >/dev/null 2>&1 ) || fail "$name: the headless reference run failed"
+        --border "$border" ${fit_args[@]+"${fit_args[@]}"} --width "$w" --height "$h" --dump-window-ppm "$ref" >/dev/null 2>&1 ) || fail "$name: the headless reference run failed"
     local r
-    r="$(run_bin "$GLTEST" --compare-window "$ppm" --state "$state" --border "$border" --width "$w" --height "$h" --outside-of "$ref" 2>&1)" \
+    r="$(run_bin "$GLTEST" --compare-window "$ppm" --state "$state" --border "$border" --width "$w" --height "$h" --outside-of "$ref" ${fit_args[@]+"${fit_args[@]}"} 2>&1)" \
         || { echo "$r" >&2; fail "$name: the window differs from DisplayGl on the dumped state"; }
     echo "$r" | grep -E '^(state|compare-window):' | sed 's/^/  /'
     echo "  [ok] $name"
 }
 gl_case soft_handheld soft handheld 640 480
 gl_case crisp_full crisp full 1080 1920
+# --fit: the screen rect is not a whole multiple, so the composite is presented LINEAR (the web's non-integer-scale path).
+gl_case soft_handheld_fit soft handheld 640 480 --fit
+gl_case soft_full_fit soft full 1000 1700 --fit
 
 echo "test_display_gl: PASS"

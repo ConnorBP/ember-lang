@@ -81,6 +81,17 @@
    "png": "last_ember_a_soft_L100_s5.png",
    "fnv": "e98b0f47",
    "bloom_px": 62165
+  },
+  {
+   "name": "home_night_raw_glow_L30_plane_s3",
+   "frame": "home_night_raw",
+   "look": "glow",
+   "level": 30,
+   "s": 3,
+   "plane": true,
+   "png": "home_night_raw_glow_L30_plane_s3.png",
+   "fnv": "10f05d11",
+   "bloom_px": 110374
   }
  ]
 }
