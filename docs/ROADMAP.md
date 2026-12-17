@@ -1335,7 +1335,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 
 | # | Item | IDs | Status |
 |---|---|---|---|
-| 1 | P0 correctness batch 1: `throw` runs defers, const global initializers, `ember test` false greens | GA-LANG-01, GA-SAFE-02, GA-TOOL-12 | PR #35; merges when CI is green, including the first Windows run of the tree-walker half |
+| 1 | P0 correctness batch 1: `throw` runs defers, const global initializers, `ember test` false greens | GA-LANG-01, GA-SAFE-02, GA-TOOL-12 | **merged** 2026-12-17 (PR #35, `89995f5`); Windows CI 224/224, including the tree-walker half |
 | 2 | P0 correctness batch 2: debug mode with the overflow trap, C-consistent division, saturating float→int, deep `const` aggregates, the match missing-variant warning, store quotas with an OOM trap and generation-tagged handles, and `1.5e3` | GA-SAFE-05, GA-LANG-02, GA-SAFE-01, GA-LANG-07 (stage 1), GA-SAFE-03, GA-LANG-05 | in progress on `fix/p0-correctness-batch-2` |
 | 3 | Namespaced structs and enums; slice `len` and sub-slicing; import-aware error positions | GA-LANG-03, GA-LANG-04, GA-DIAG-01 | in progress on `feat/lang-ergonomics-batch-3` |
 | 4 | Debug-mode runtime trap locations | GA-DIAG-04 | queued; needs batch 2's debug mode |
