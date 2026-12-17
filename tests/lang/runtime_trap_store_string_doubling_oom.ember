@@ -1,0 +1,18 @@
+// GA-SAFE-03 (the dbl2 probe): a script with no privileges doubles a string
+// until the host dies. Every string is charged to the context's store quota,
+// so with `--mem-limit=8M` the doubling that would cross 8 MiB makes
+// string_concat return the null handle and raises TrapReason::OutOfMemory:
+// the interpreter traps at the native call, the JIT at the next loop back-edge
+// budget check. Without the flag the default quota (256 MiB) ends the same
+// loop with the same trap instead of the 5 GB RSS the unbounded probe reached.
+// flags: --mem-limit=8M
+// expect-trap: out of memory
+fn main() -> i64 {
+    let mut s: string = string_from_i64(1234567);
+    let mut i: i64 = 0;
+    while (i < 40) {
+        s = s + s;
+        i += 1;
+    }
+    return string_length(s) & 127;
+}

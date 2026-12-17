@@ -470,8 +470,8 @@ int main(int argc, char** argv) {
                                      nullptr, 0, &trapped);
     ext_gc::gc_detach_context(&ectx);
     if (trapped) {
-        trap_reason = ectx.last_trap;
-        trap_detail = ectx.last_error;
+        trap_reason = effective_trap(ectx);
+        trap_detail = effective_trap_detail(ectx);
     }
 
     if (trapped) {

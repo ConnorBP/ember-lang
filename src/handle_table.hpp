@@ -38,12 +38,22 @@
 //      table mutex but only call gc_write_barrier (no mutex, never collects).
 //   e. Existing per-store caps stay (MAX_MAPS, MAX_STORE_SLOTS, 1 GiB
 //      container caps).
+//   f. QUOTAS (store_context.hpp). alloc and growth charge the calling
+//      context's StoreQuota (the context found with store_context(), else the
+//      process default); free and reset credit the quota the ENTRY was charged
+//      to. A refused charge (or a bad_alloc) returns 0 / false and NOTES the
+//      failure in a thread-local; it is delivered (raise_pending_trap
+//      OutOfMemory, plus the throttled RSS check) by store_flush() AFTER the
+//      table mutex is released (Locked's destructor, or the end of alloc()).
+//      Nothing here raises, throws or calls out while the mutex is held.
 #pragma once
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include "store_context.hpp"
 
 namespace ember {
 
@@ -58,12 +68,22 @@ public:
     class Locked {
     public:
         explicit Locked(HandleTable& t) : t_(t), lk_(t.mu_) {}
+        // Deliver any noted quota failure after the lock is released.
+        ~Locked() {
+            if (lk_.owns_lock()) lk_.unlock();
+            store_flush();
+        }
+        Locked(const Locked&) = delete;
+        Locked& operator=(const Locked&) = delete;
         T* get(int64_t h) { return t_.get_unlocked(h); }
         int64_t alloc(T&& v, uint64_t bytes = 0, const char* what = nullptr) {
             return t_.alloc_unlocked(std::move(v), bytes, what);
         }
         bool free(int64_t h) { return t_.free_unlocked(h); }
         size_t live() const { return t_.live_; }
+        // Set the entry's payload size to `payload` bytes (growth is charged
+        // and may be refused, false; shrinking credits). False for a stale handle.
+        bool set_bytes(int64_t h, uint64_t payload) { return t_.set_bytes_unlocked(h, payload); }
     private:
         HandleTable& t_;
         std::unique_lock<std::mutex> lk_;
@@ -77,8 +97,13 @@ public:
 
     // Returns 0 on failure (table exhausted or allocation failure).
     int64_t alloc(T&& v, uint64_t bytes = 0, const char* what = nullptr) {
-        std::lock_guard<std::mutex> g(mu_);
-        return alloc_unlocked(std::move(v), bytes, what);
+        int64_t h;
+        {
+            std::lock_guard<std::mutex> g(mu_);
+            h = alloc_unlocked(std::move(v), bytes, what);
+        }
+        store_flush();
+        return h;
     }
 
     // Run f(T&) under the lock. False if the handle is stale, forged or null.
@@ -99,10 +124,16 @@ public:
         return std::optional<T>(*p);
     }
 
-    // Hook for growth accounting (per-context quotas): currently always true.
-    bool charge(int64_t h, int64_t /*delta_bytes*/) {
-        std::lock_guard<std::mutex> g(mu_);
-        return get_unlocked(h) != nullptr;
+    // Growth accounting: charge (or, if negative, credit) delta_bytes against
+    // the entry's quota. False for a stale handle or a refused charge.
+    bool charge(int64_t h, int64_t delta_bytes) {
+        bool ok;
+        {
+            std::lock_guard<std::mutex> g(mu_);
+            ok = charge_unlocked(h, delta_bytes);
+        }
+        store_flush();
+        return ok;
     }
 
     bool free(int64_t h) {
@@ -147,7 +178,8 @@ private:
         std::optional<T> val;
         uint32_t gen = 0;
         bool live = false;
-        uint64_t bytes = 0;
+        uint64_t bytes = 0;                       // charged (payload + overhead)
+        std::shared_ptr<StoreQuota> quota;        // what `bytes` was charged to
     };
 
     static int64_t make_handle(uint32_t gen, size_t idx) {
@@ -164,8 +196,40 @@ private:
         return &*e.val;
     }
 
-    int64_t alloc_unlocked(T&& v, uint64_t bytes, const char* /*what*/) {
+    // Credit an entry's charge back to the quota it was charged to.
+    static void uncharge(Entry& e) {
+        if (e.quota) store_credit(*e.quota, e.bytes, 1);
+        e.quota.reset();
+        e.bytes = 0;
+    }
+
+    bool charge_unlocked(int64_t h, int64_t delta) {
+        if (!get_unlocked(h)) return false;
+        Entry& e = e_[size_t((uint64_t(h) & 0xFFFFFFFFull) - 1)];
+        if (!e.quota) return true;
+        if (delta < 0 && uint64_t(-delta) > e.bytes) delta = -int64_t(e.bytes);
+        if (!store_charge_delta(*e.quota, delta)) {
+            store_note_failure(what_, store_detail::FailQuota);
+            return false;
+        }
+        e.bytes = uint64_t(int64_t(e.bytes) + delta);
+        return true;
+    }
+
+    bool set_bytes_unlocked(int64_t h, uint64_t payload) {
+        if (!get_unlocked(h)) return false;
+        Entry& e = e_[size_t((uint64_t(h) & 0xFFFFFFFFull) - 1)];
+        return charge_unlocked(h, int64_t(payload + STORE_HANDLE_OVERHEAD) - int64_t(e.bytes));
+    }
+
+    int64_t alloc_unlocked(T&& v, uint64_t bytes, const char* what) {
         if (exhausted_) return 0;
+        what_ = what ? what : "store";
+        std::shared_ptr<StoreQuota> q;
+        if (!store_charge(bytes, q)) {
+            store_note_failure(what_, store_detail::FailQuota);
+            return 0;
+        }
         try {
             size_t idx;
             if (!free_.empty()) {
@@ -180,12 +244,15 @@ private:
             Entry& e = e_[idx];
             e.val.emplace(std::move(v));
             e.live = true;
-            e.bytes = bytes;
+            e.bytes = bytes + STORE_HANDLE_OVERHEAD;
+            e.quota = std::move(q);
             ++live_;
             if (!issued_any_ || e.gen > max_gen_) max_gen_ = e.gen;
             issued_any_ = true;
             return make_handle(e.gen, idx);
         } catch (...) {
+            if (q) store_credit(*q, bytes + STORE_HANDLE_OVERHEAD, 1);
+            store_note_failure(what_, store_detail::FailAlloc);
             return 0;
         }
     }
@@ -196,7 +263,7 @@ private:
         Entry& e = e_[idx];
         e.val.reset();
         e.live = false;
-        e.bytes = 0;
+        uncharge(e);
         --live_;
         if (e.gen >= MAX_GEN) return true;  // retired: never reused
         ++e.gen;
@@ -205,6 +272,7 @@ private:
     }
 
     void reset_unlocked() {
+        for (auto& e : e_) if (e.live) uncharge(e);
         e_.clear();
         free_.clear();
         live_ = 0;
@@ -224,6 +292,7 @@ private:
     bool issued_any_ = false;
     bool exhausted_ = false;
     size_t live_ = 0;
+    const char* what_ = "store";   // last alloc's store name (for the OOM detail)
 };
 
 }  // namespace ember

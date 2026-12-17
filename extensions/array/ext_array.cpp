@@ -145,8 +145,12 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h); size_t bytes = 0;
         if (!s || !checked_bytes(s->elem_size, n, &bytes)) return;
+        // Quota: charge growth up front (refused growth raises OutOfMemory and
+        // changes nothing); shrinking credits.
+        if (!L.set_bytes(h, bytes)) return;
         try { s->bytes.resize(bytes, 0); }
-        catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
+        catch (const std::bad_alloc&) { L.set_bytes(h, s->bytes.size()); }
+        catch (const std::length_error&) { L.set_bytes(h, s->bytes.size()); }
     }
     static void n_array_set_u8(int64_t h, int64_t i, int64_t v) { auto L = g_arrays.lock(); auto* s = L.get(h); if (s && i>=0 && i<int64_t(s->bytes.size())) s->bytes[size_t(i)] = uint8_t(v); }
     static int64_t n_array_get_u8(int64_t h, int64_t i) { auto L = g_arrays.lock(); auto* s = L.get(h); return (s && i>=0 && i<int64_t(s->bytes.size())) ? int64_t(s->bytes[size_t(i)]) : 0; }
@@ -175,6 +179,7 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 1 || s->bytes.size() >= MAX_CONTAINER_BYTES) return;
+        if (!L.set_bytes(h, s->bytes.size() + 1)) return;
         try { s->bytes.push_back(uint8_t(v)); }
         catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
     }
@@ -182,6 +187,7 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 4 || s->bytes.size() + 4 > MAX_CONTAINER_BYTES) return;
+        if (!L.set_bytes(h, s->bytes.size() + 4)) return;
         try { size_t off = s->bytes.size(); s->bytes.resize(off + 4); std::memcpy(&s->bytes[off], &v, 4); }
         catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
     }
@@ -189,6 +195,7 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 8 || s->bytes.size() + 8 > MAX_CONTAINER_BYTES) return;
+        if (!L.set_bytes(h, s->bytes.size() + 8)) return;
         try { size_t off = s->bytes.size(); s->bytes.resize(off + 8); std::memcpy(&s->bytes[off], &v, 8);
               // c1: same as set_i64 -- a pushed i64 may be a managed pointer.
               ensure_gc_trace_cb();
@@ -201,26 +208,26 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 1 || s->bytes.empty()) return 0;
-        uint8_t v = s->bytes.back(); s->bytes.pop_back(); return int64_t(v);
+        uint8_t v = s->bytes.back(); s->bytes.pop_back(); L.set_bytes(h, s->bytes.size()); return int64_t(v);
     }
     static float n_array_pop_f32(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 4 || s->bytes.size() < 4) return 0;
         float v; std::memcpy(&v, &s->bytes[s->bytes.size() - 4], 4);
-        s->bytes.resize(s->bytes.size() - 4); return v;
+        s->bytes.resize(s->bytes.size() - 4); L.set_bytes(h, s->bytes.size()); return v;
     }
     static int64_t n_array_pop_i64(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 8 || s->bytes.size() < 8) return 0;
         int64_t v; std::memcpy(&v, &s->bytes[s->bytes.size() - 8], 8);
-        s->bytes.resize(s->bytes.size() - 8); return v;
+        s->bytes.resize(s->bytes.size() - 8); L.set_bytes(h, s->bytes.size()); return v;
     }
     static void n_array_clear(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
-        if (s) s->bytes.clear();
+        if (s) { s->bytes.clear(); L.set_bytes(h, 0); }
     }
     static void n_array_remove(int64_t h, int64_t i) {
         auto L = g_arrays.lock();
@@ -233,6 +240,7 @@ extern "C" {
         size_t off = size_t(i) * size_t(s->elem_size);
         s->bytes.erase(s->bytes.begin() + ptrdiff_t(off),
                        s->bytes.begin() + ptrdiff_t(off + size_t(s->elem_size)));
+        L.set_bytes(h, s->bytes.size());
     }
 }
 

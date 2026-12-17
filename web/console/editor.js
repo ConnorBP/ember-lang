@@ -182,6 +182,7 @@
     if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';
     if (/bounds/.test(msg)) return 'An array index was outside the array.';
     if (/division by zero/.test(msg)) return 'Divided by zero.';
+    if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
     return null;
   }
 

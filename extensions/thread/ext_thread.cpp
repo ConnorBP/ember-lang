@@ -332,7 +332,14 @@ static void legacy_worker_body(void* p) {
     ctx->call_mutex.lock();
     tls_worker_context = ctx;   // natives without a ctx arg (GC metering) charge it
     save_state(ctx, saved);
+    // GA-SAFE-03: a pending trap (OutOfMemory) raised before this worker started
+    // belongs to the host's call, not to the worker: reset_for_call() would
+    // erase it, so carry it across (and the saturated budget stays as-is).
+    const TrapReason carried_trap = ctx->pending_trap;
+    std::string carried_detail = std::move(ctx->pending_detail);
     ctx->reset_for_call();   // worker starts with depth 0, no try, empty GC chain
+    ctx->pending_trap = carried_trap;
+    ctx->pending_detail = std::move(carried_detail);
     // F95: never allow more script frames than this stack can hold.
     if (depth_budget < ctx->max_call_depth) ctx->max_call_depth = depth_budget;
     ctx->has_checkpoint = true;

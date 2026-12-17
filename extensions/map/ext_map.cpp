@@ -34,6 +34,9 @@ HandleTable<MapSlot> g_maps;
 using MLock = HandleTable<MapSlot>::Locked;
 
 constexpr int64_t MAX_MAPS = 100000;
+// Quota charge per map entry: a node of the ordered map (key + value + tree
+// links) plus its slot in the sorted-key snapshot.
+constexpr uint64_t MAP_ENTRY_BYTES = 64;
 
 // ===========================================================================
 // c1 GC trace-callback integration.
@@ -109,7 +112,12 @@ extern "C" {
         auto L = g_maps.lock();
         auto* s = L.get(h);
         if (s) {
-            if (s->entries.find(k) == s->entries.end()) s->keys_dirty = true;
+            if (s->entries.find(k) == s->entries.end()) {
+                // Quota: a new key grows the map (node + sorted-key slot);
+                // a refused charge raises OutOfMemory and inserts nothing.
+                if (!L.set_bytes(h, (s->entries.size() + 1) * MAP_ENTRY_BYTES)) return;
+                s->keys_dirty = true;
+            }
             s->entries[k] = v;
             // c1: the key AND value are i64 candidates for a managed pointer
             // (insertion or replacement). Register the trace callback (idempotent)
@@ -165,12 +173,12 @@ extern "C" {
     static void n_map_remove(int64_t h, int64_t k) {
         auto L = g_maps.lock();
         auto* s = L.get(h);
-        if (s && s->entries.erase(k)) s->keys_dirty = true;
+        if (s && s->entries.erase(k)) { s->keys_dirty = true; L.set_bytes(h, s->entries.size() * MAP_ENTRY_BYTES); }
     }
     static void n_map_clear(int64_t h) {
         auto L = g_maps.lock();
         auto* s = L.get(h);
-        if (s) { s->entries.clear(); s->keys_dirty = true; }
+        if (s) { s->entries.clear(); s->keys_dirty = true; L.set_bytes(h, 0); }
     }
 }
 

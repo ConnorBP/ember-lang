@@ -139,6 +139,7 @@ static inline int _getch() { return 0; }
 #endif
 #include <cstdlib>
 #include <cstdint>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -376,6 +377,10 @@ static void usage(FILE* out) {
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
+        "  --mem-limit SIZE   per-context cap on extension-store memory (strings, arrays,\n"
+        "                     maps, vec/quat/mat, sync objects, ...): bytes, K/M/G\n"
+        "                     suffixes, 0 = unlimited (default 256M). Exceeding it traps\n"
+        "                     'out of memory'. Also `// flags: --mem-limit=N` in ember test\n"
         "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
         "                     modules (refused by default because loaded IR is not\n"
         "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
@@ -407,6 +412,44 @@ static_assert(ember::HOST_MAX_GLOBALS_BYTES == ember::MAX_GLOBALS,
 // --tick/pipe/bench runs trap spuriously once their CUMULATIVE cost passed it.
 static constexpr int64_t kCliCallBudget = 100000000;
 
+// --mem-limit SIZE (GA-SAFE-03): the per-context extension-store byte quota
+// (store_context.hpp). Applied to every context the CLI creates; 0 = unlimited.
+static bool g_cli_mem_limit_set = false;
+static uint64_t g_cli_mem_limit = 0;
+static void cli_apply_mem_limit(ember::context_t& c, bool set, uint64_t v) {
+    if (set && c.store_quota) c.store_quota->set_mem_limit(v);
+}
+// Parse SIZE: decimal digits with an optional K/M/G suffix (KiB steps; an
+// optional trailing B/iB is accepted). False on malformed input or overflow.
+static bool parse_mem_size(const std::string& in, uint64_t* out) {
+    size_t i = 0;
+    if (in.empty() || !std::isdigit((unsigned char)in[0])) return false;
+    unsigned __int128 v = 0;
+    while (i < in.size() && std::isdigit((unsigned char)in[i])) {
+        v = v * 10 + unsigned(in[i] - '0');
+        if (v > (unsigned __int128)UINT64_MAX) return false;
+        ++i;
+    }
+    std::string suf = in.substr(i);
+    for (auto& ch : suf) ch = char(std::toupper((unsigned char)ch));
+    if (suf == "B" || suf.empty()) {}
+    else {
+        unsigned sh = 0;
+        if (suf[0] == 'K') sh = 10; else if (suf[0] == 'M') sh = 20; else if (suf[0] == 'G') sh = 30;
+        else return false;
+        const std::string rest = suf.substr(1);
+        if (!(rest.empty() || rest == "B" || rest == "IB")) return false;
+        v <<= sh;
+        if (v > (unsigned __int128)UINT64_MAX) return false;
+    }
+    *out = (uint64_t)v;
+    return true;
+}
+// " (raise with --mem-limit)" after an out-of-memory trap report.
+static const char* cli_trap_hint(ember::TrapReason r) {
+    return r == ember::TrapReason::OutOfMemory ? " (raise with --mem-limit)" : "";
+}
+
 // Reset the per-call context state before an outer host -> script call.
 static void prepare_outer_call(ember::context_t& c) {
     c.reset_for_call();
@@ -433,10 +476,18 @@ static void prepare_outer_call(ember::context_t& c) {
 // longjmp lands inside the scope and the destructor still restores it.
 struct CliGcMeterScope {
     ember::context_t* prev;
-    explicit CliGcMeterScope(ember::context_t* c) : prev(ember::tls_worker_context) {
+    ember::context_t* prev_store;
+    explicit CliGcMeterScope(ember::context_t* c)
+        : prev(ember::tls_worker_context), prev_store(ember::tls_store_context) {
         ember::tls_worker_context = c;
+        // GA-SAFE-03: the same context is the one extension stores charge.
+        ember::tls_store_context = c;
+        cli_apply_mem_limit(*c, g_cli_mem_limit_set, g_cli_mem_limit);
     }
-    ~CliGcMeterScope() { ember::tls_worker_context = prev; }
+    ~CliGcMeterScope() {
+        ember::tls_worker_context = prev;
+        ember::tls_store_context = prev_store;
+    }
     CliGcMeterScope(const CliGcMeterScope&) = delete;
     CliGcMeterScope& operator=(const CliGcMeterScope&) = delete;
 };
@@ -735,6 +786,8 @@ struct RunOptions {
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
     bool strict_globals = false;  // --strict-globals: a non-foldable global initializer is a sema error
+    bool mem_limit_set = false;   // --mem-limit / `// flags: --mem-limit=N`: per-context store byte quota
+    uint64_t mem_limit = 0;       // bytes; 0 = unlimited
 };
 
 // `status` tells the `ember test` runner HOW the run ended, so a compile
@@ -1032,6 +1085,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     ectx.budget_remaining = kCliCallBudget;
     ectx.max_call_depth = cli_stack_depth_limit();   // RC54: what this stack can hold
     ectx.has_checkpoint = false;
+    // GA-SAFE-03: extension stores charge this context's quota. Declared in the
+    // frame that owns the setjmp checkpoint (a trap longjmp lands inside it).
+    cli_apply_mem_limit(ectx, opts.mem_limit_set, opts.mem_limit);
+    ember::StoreContextScope store_scope(&ectx);
     if (opts.emit_em_path.empty()) ctx.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     // RC68: emit-em writes a v5 module whose functions carry ThinIR (is_ir=1),
     // which every loader re-emits with ITS OWN guards (context-register budget
@@ -1428,7 +1485,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             ectx.call_mutex.lock();
             prepare_outer_call(ectx);   // under the lock (a worker may share ectx)
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember: bench warmup trap: %s\n", ectx.last_error.c_str());
+                std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
+                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_trap_hint(ember::effective_trap(ectx)));
                 ectx.reset_for_call();        // drop the abandoned frames' state first
                 cli_join_script_workers();    // RC54: still under call_mutex
                 ectx.call_mutex.unlock();
@@ -1440,6 +1499,19 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             const int64_t r = ember::ember_call_void(entry, &ectx);
             if (!returns_void) entry_ret = r;
             cli_join_script_workers();   // RC54: this iteration's workers end here
+            const bool warm_pending = ectx.pending_trap != ember::TrapReason::None;
+            if (warm_pending) {
+                // A pending trap (OutOfMemory) from a program that never reached
+                // a budget check again: still a trap.
+                std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
+                             ectx.pending_detail.c_str(), cli_trap_hint(ectx.pending_trap));
+                ectx.reset_for_call();
+                ectx.call_mutex.unlock();
+                ectx.has_checkpoint = false;
+                ember::ext_gc::gc_detach_context(&ectx);
+                do_cleanup();
+                return {70, RunStatus::Trapped};
+            }
             ectx.call_mutex.unlock();
         }
         std::vector<double> ns; ns.reserve(size_t(opts.bench_iters));
@@ -1448,7 +1520,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             ectx.call_mutex.lock();
             prepare_outer_call(ectx);
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember: bench iter %d trap: %s\n", it, ectx.last_error.c_str());
+                std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
+                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_trap_hint(ember::effective_trap(ectx)));
                 ectx.reset_for_call();
                 cli_join_script_workers();   // RC54
                 ectx.call_mutex.unlock();
@@ -1459,6 +1533,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             auto t1 = std::chrono::steady_clock::now();
             if (!returns_void) entry_ret = r;
             cli_join_script_workers();   // RC54 (outside the timed window)
+            if (ectx.pending_trap != ember::TrapReason::None) {
+                std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
+                             ectx.pending_detail.c_str(), cli_trap_hint(ectx.pending_trap));
+                ectx.reset_for_call();
+                ectx.call_mutex.unlock();
+                bench_trapped = true; break;
+            }
             ectx.call_mutex.unlock();
             ns.push_back(double(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()));
         }
@@ -1533,14 +1614,17 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     if (EMBER_SETJMP(ectx.checkpoint)) {
         // Capture the diagnostic BEFORE reset_for_call(), which clears
         // last_trap/last_error (every trap used to print " (none)").
-        const std::string trap_detail = ectx.last_error;
-        const ember::TrapReason trap_reason = ectx.last_trap;
+        // effective_trap: an OutOfMemory raised by an extension store arrives
+        // as a pending trap, the JIT then trapped BudgetExceeded.
+        const std::string trap_detail = ember::effective_trap_detail(ectx);
+        const ember::TrapReason trap_reason = ember::effective_trap(ectx);
         ectx.reset_for_call();        // the abandoned frames' GC chain must not be published
         cli_join_script_workers();    // RC54: still under call_mutex, before any teardown
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
-        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n",
-                     trap_detail.c_str(), ember::trap_reason_str(trap_reason));
+        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n",
+                     trap_detail.c_str(), ember::trap_reason_str(trap_reason),
+                     cli_trap_hint(trap_reason));
         exit_code = 70;
         run_status = RunStatus::Trapped;
     } else {
@@ -1548,9 +1632,20 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // RC54: unjoined workers run here (they need call_mutex, which the
         // join hands over) and are finished before anything is torn down.
         cli_join_script_workers();
+        // A pending trap (OutOfMemory) that no budget check turned into a trap
+        // (a program that never reaches one) still ends the run as a trap.
+        const bool pending_after_run = ectx.pending_trap != ember::TrapReason::None;
+        const ember::TrapReason pending_reason = ectx.pending_trap;
+        const std::string pending_detail = ectx.pending_detail;
+        if (pending_after_run) ectx.reset_for_call();
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
-        if (returns_void) entry_ret = 0;
+        if (pending_after_run) {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n", pending_detail.c_str(),
+                         ember::trap_reason_str(pending_reason), cli_trap_hint(pending_reason));
+            exit_code = 70;
+            run_status = RunStatus::Trapped;
+        } else if (returns_void) entry_ret = 0;
         else {
             exit_code = int(uint64_t(entry_ret) & 0x7fffffff);
             entry_ret = normalize_entry_ret(entry_ret, *entry_decl->ret);
@@ -1576,6 +1671,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             // 512 KiB on macOS, a handful of worst-case script frames).
             std::thread tick_thread([&]() { cli_run_on_big_stack([&]() {
                 context_t tick_ctx; tick_ctx.max_call_depth = cli_stack_depth_limit(); tick_ctx.budget_remaining = kCliCallBudget;
+                // GA-SAFE-03: the tick thread's stores charge tick_ctx's quota
+                // (--tick never resets stores: a session that allocates every
+                // tick ends in OutOfMemory, raise it with --mem-limit).
+                cli_apply_mem_limit(tick_ctx, opts.mem_limit_set, opts.mem_limit);
+                ember::StoreContextScope tick_store_scope(&tick_ctx);
                 // Tick callbacks are outer calls too. Point thread_spawn at
                 // this context and use its call_mutex/checkpoint as one unit.
                 ember::ext_thread::thread_init(&tick_ctx, table.base(), int64_t(slots.size()));
@@ -1603,8 +1703,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         tick_ctx.has_checkpoint = false;
                         std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)\n",
                                      (unsigned long long)tick_count.load(),
-                                     tick_ctx.last_error.c_str(),
-                                     ember::trap_reason_str(tick_ctx.last_trap));
+                                     ember::effective_trap_detail(tick_ctx).c_str(),
+                                     (std::string(ember::trap_reason_str(ember::effective_trap(tick_ctx))) +
+                                      cli_trap_hint(ember::effective_trap(tick_ctx))).c_str());
                         tick_trapped.store(true); stop.store(true); break;
                     }
                     for (auto& af : ticks) {
@@ -1631,7 +1732,16 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         ember::ember_call_i64(f, &tick_ctx, routines[ri].data);
                     }
                     tick_ctx.has_checkpoint = false;
+                    const bool tick_pending = tick_ctx.pending_trap != ember::TrapReason::None;
+                    if (tick_pending) {
+                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)%s\n",
+                                     (unsigned long long)tick_count.load(),
+                                     tick_ctx.pending_detail.c_str(),
+                                     ember::trap_reason_str(tick_ctx.pending_trap),
+                                     cli_trap_hint(tick_ctx.pending_trap));
+                    }
                     tick_ctx.call_mutex.unlock();
+                    if (tick_pending) { tick_trapped.store(true); stop.store(true); break; }
                     if (bad_routine) { tick_trapped.store(true); stop.store(true); break; }
                     tick_count.fetch_add(1, std::memory_order_relaxed);
                     std::this_thread::sleep_for(std::chrono::milliseconds(opts.tick_interval_ms));
@@ -1747,6 +1857,7 @@ struct TestClassifier {
     bool flag_gc_env = false;                 // `// flags: --gc-env`
     bool flag_strict_globals = false;         // `// flags: --strict-globals`
     bool flag_ffi = false;                    // `// flags: --ffi`
+    std::string flag_mem_limit;               // `// flags: --mem-limit=N` (raw SIZE text)
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
         if (kind == Kind::Run) return !expect_traps.empty();
@@ -1782,6 +1893,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
     bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false;
+    std::string flag_mem_limit;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -1823,6 +1935,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
                     if (tok == "--gc-env") flag_gc_env = true;
                     else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
+                    else if (tok.rfind("--mem-limit=", 0) == 0) flag_mem_limit = tok.substr(12);
                     else if (flags_error.empty()) flags_error = tok;
                 }
                 continue;
@@ -1861,6 +1974,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
 #endif
         tc.expect_traps = std::move(expect_traps);
         tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+        tc.flag_mem_limit = flag_mem_limit;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
@@ -1868,6 +1982,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
     tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+    tc.flag_mem_limit = flag_mem_limit;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -2103,6 +2218,31 @@ static int run_test_command(const std::string& dir, bool in_process = false,
             continue;
         }
         opts.ffi_mode = tc.flag_ffi;       // `// flags: --ffi` (TC85), operator-trusted
+        // `ember test --mem-limit SIZE` applies to every file; a file may ask
+        // for its own `// flags: --mem-limit=N`: a value at or below the default
+        // is always honoured (it only tightens), a larger one or 0 (unlimited)
+        // widens the sandbox and needs --trust-test-flags.
+        opts.mem_limit_set = g_cli_mem_limit_set;
+        opts.mem_limit = g_cli_mem_limit;
+        if (!tc.flag_mem_limit.empty()) {
+            uint64_t ml = 0;
+            if (!parse_mem_size(tc.flag_mem_limit, &ml)) {
+                std::printf("not ok %d - %s (bad `// flags: --mem-limit=%s`)\n",
+                            test_num, name.c_str(), tc.flag_mem_limit.c_str());
+                ++failed;
+                continue;
+            }
+            if ((ml == 0 || ml > ember::DEFAULT_STORE_BYTES_LIMIT) && !trust_test_flags) {
+                std::printf("not ok %d - %s (`// flags: --mem-limit=%s` raises the store quota above "
+                            "the default; a test file cannot widen its own limits: rerun with "
+                            "`ember test --trust-test-flags` if you trust this directory)\n",
+                            test_num, name.c_str(), tc.flag_mem_limit.c_str());
+                ++failed;
+                continue;
+            }
+            opts.mem_limit_set = true;
+            opts.mem_limit = ml;
+        }
 
         int expected = tc.expected_exit;
         int actual = -1;
@@ -2714,15 +2854,23 @@ static int run_pipe_command(const std::string& config_path) {
         int64_t out = value;
         ectx.has_checkpoint = true;
         if (EMBER_SETJMP(ectx.checkpoint)) {
-            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)\n",
-                         (long long)value, ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
+                         (long long)value, effective_trap_detail(ectx).c_str(),
+                         trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
             trapped = true; break;
         }
         for (auto& se : chain) {
             prepare_outer_call(ectx);
             out = ember_call_i64(se.entry, &ectx, out);
+            if (ectx.pending_trap != TrapReason::None) {
+                std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
+                             (long long)value, ectx.pending_detail.c_str(),
+                             trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                trapped = true; break;
+            }
         }
         ectx.has_checkpoint = false;
+        if (trapped) break;
         std::printf("[%lld] -> %lld\n", (long long)value, (long long)out);
         sum += out;
     }
@@ -2811,12 +2959,19 @@ static int run_live_command(const std::string& file_path,
             ectx.has_checkpoint = true;
             int64_t entry_ret = 0;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: @entry trap: %s (%s)\n",
-                             ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
+                             effective_trap_detail(ectx).c_str(), trap_reason_str(effective_trap(ectx)),
+                             cli_trap_hint(effective_trap(ectx)));
                 return 70;
             }
             entry_ret = ember_call_void(entry, &ectx);
             ectx.has_checkpoint = false;
+            if (ectx.pending_trap != TrapReason::None) {
+                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
+                             ectx.pending_detail.c_str(), trap_reason_str(ectx.pending_trap),
+                             cli_trap_hint(ectx.pending_trap));
+                return 70;
+            }
             if (entry_ret <= 0) {
                 std::printf("ember live: @entry returned %lld (<= 0), module unloaded\n",
                             (long long)entry_ret);
@@ -2853,13 +3008,19 @@ static int run_live_command(const std::string& file_path,
             ectx.call_depth = 0;
             ectx.has_checkpoint = true;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)\n",
-                             (unsigned long long)tick_count, ectx.last_error.c_str(),
-                             trap_reason_str(ectx.last_trap));
+                std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
+                             (unsigned long long)tick_count, effective_trap_detail(ectx).c_str(),
+                             trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
                 tick_trapped = true; exit_code = 70;
             } else {
                 void* f = lm->script->table->get(lm->tick_slot);
                 if (f) tick_ret = ember_call_void(f, &ectx);
+                if (ectx.pending_trap != TrapReason::None) {
+                    std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
+                                 (unsigned long long)tick_count, ectx.pending_detail.c_str(),
+                                 trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                    tick_trapped = true; exit_code = 70;
+                }
             }
             ectx.has_checkpoint = false;
         }
@@ -2896,8 +3057,10 @@ static int run_live_command(const std::string& file_path,
                             ectx.has_checkpoint = true;
                             int64_t er = 0;
                             if (EMBER_SETJMP(ectx.checkpoint)) {
-                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s (%s)\n",
-                                             ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s (%s)%s\n",
+                                             effective_trap_detail(ectx).c_str(),
+                                             trap_reason_str(effective_trap(ectx)),
+                                             cli_trap_hint(effective_trap(ectx)));
                                 keep_new = false;
                             } else {
                                 er = ember_call_void(e, &ectx);
@@ -2989,6 +3152,21 @@ static int cli_main(int argc, char** argv) {
             fn_explicit = true;
         } else if (a == "--dump") {
             dump = true;
+        } else if (a == "--mem-limit" || a.rfind("--mem-limit=", 0) == 0) {
+            // GA-SAFE-03: per-context extension-store byte quota (SIZE: bytes
+            // with K/M/G suffixes; 0 = unlimited).
+            std::string v;
+            if (a == "--mem-limit") {
+                if (++i >= argc) { std::fprintf(stderr, "ember: --mem-limit needs a SIZE (bytes, K/M/G suffixes; 0 = unlimited)\n"); return 2; }
+                v = argv[i];
+            } else v = a.substr(12);
+            uint64_t ml = 0;
+            if (!parse_mem_size(v, &ml)) {
+                std::fprintf(stderr, "ember: --mem-limit: bad SIZE '%s' (bytes, K/M/G suffixes; 0 = unlimited)\n", v.c_str());
+                return 2;
+            }
+            g_cli_mem_limit_set = true;
+            g_cli_mem_limit = ml;
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
@@ -3256,12 +3434,19 @@ static int cli_main(int argc, char** argv) {
         if (EMBER_SETJMP(ectx.checkpoint)) {
             // Arrived via a trap longjmp — recoverable exit.
             ectx.has_checkpoint = false;
-            std::fprintf(stderr, "ember: loaded .em trapped: %s\n", ectx.last_error.c_str());
+            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n",
+                         ember::effective_trap_detail(ectx).c_str(),
+                         cli_trap_hint(ember::effective_trap(ectx)));
             return 70;
         }
         safety::check_memory_limit();  // pre-flight RSS check before executing the .em
         int64_t result = ember::ember_call_void(entry, &ectx);
         ectx.has_checkpoint = false;
+        if (ectx.pending_trap != ember::TrapReason::None) {
+            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n", ectx.pending_detail.c_str(),
+                         cli_trap_hint(ectx.pending_trap));
+            return 70;
+        }
         return is_void ? 0 : int(result);
     }
 
@@ -3287,6 +3472,8 @@ static int cli_main(int argc, char** argv) {
     opts.ffi_mode = ffi_mode;
     opts.gc_env = gc_env;
     opts.strict_globals = strict_globals;
+    opts.mem_limit_set = g_cli_mem_limit_set;
+    opts.mem_limit = g_cli_mem_limit;
 
     RunResult result = run_ember_file(file, opts);
     return result.exit_code;

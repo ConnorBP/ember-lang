@@ -50,8 +50,10 @@
 #pragma once
 #include <cstdint>
 #include <csetjmp>
+#include <memory>
 #include <mutex>
 #include <string>
+#include "store_context.hpp"  // StoreQuota (per-context extension-store quota)
 #include "gc_roots.hpp"  // ember::gc::GcFrameRecord, GcGlobalRoots (precise GC root scanning)
 
 // Portable setjmp/longjmp for the host-managed trap-recovery checkpoint.
@@ -129,6 +131,11 @@ enum class TrapReason : uint8_t {
     NullDeref,            // Tier 3 GC heap: null pointer dereference or
                           // use-after-free access to an explicitly deleted
                           // GC heap object (`delete p;`).
+    OutOfMemory,          // an extension store exceeded its per-context byte or
+                          // handle quota (store_context.hpp) or an allocation
+                          // failed. Raised as a PENDING trap (see
+                          // context_t::pending_trap): the interpreter traps at
+                          // the native call, JIT code at the next budget check.
 };
 
 struct context_t {
@@ -230,7 +237,24 @@ struct context_t {
     //      thread's trap recovery).
     gc::GcParkedChain* gc_blocked_joiners = nullptr;
 
+    // ---- Extension-store quotas + deferred traps (NOT read by JIT'd code;
+    //      appended after every JIT-read field, no baked offset moves). ----
+    // The per-context quota every extension store charges (store_context.hpp).
+    // Created with the defaults; hosts adjust the limits (--mem-limit).
+    // reset_for_call() does NOT touch usage: handles live until their store is
+    // reset.
+    std::shared_ptr<StoreQuota> store_quota = std::make_shared<StoreQuota>();
+    // A trap a native raised without being able to longjmp (OutOfMemory from a
+    // store). First one wins. Raising saturates budget_remaining to 0 so the
+    // next JIT budget check traps; hosts report it with effective_trap() and
+    // also look at it after a normal return. Survives coroutine/thread switches
+    // (not part of any saved state); cleared by reset_for_call().
+    TrapReason pending_trap = TrapReason::None;
+    std::string pending_detail;
+
     void reset_for_call() {
+        pending_trap = TrapReason::None;
+        pending_detail.clear();
         // Required after longjmp recovery: balanced leave instructions on the
         // abandoned JIT/native stack cannot execute, so discard their depth.
         call_depth = 0;
@@ -297,8 +321,28 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::UnhandledThrow:     return "unhandled throw";
     case TrapReason::KeyedDispatchPadding: return "keyed dispatch padding";
     case TrapReason::NullDeref:          return "null dereference";
+    case TrapReason::OutOfMemory:        return "out of memory";
     }
     return "unknown";
+}
+
+// Raise a trap from a native that cannot longjmp: record it (first one wins),
+// saturate the budget so the next JIT budget check traps, and return. Never
+// call this while holding a store table lock.
+inline void raise_pending_trap(context_t* ctx, TrapReason r, const char* detail) {
+    if (!ctx || ctx->pending_trap != TrapReason::None) return;
+    ctx->pending_trap = r;
+    ctx->pending_detail = detail ? detail : "";
+    ctx->budget_remaining = 0;
+}
+
+// The trap a host should report: the pending trap when one was raised, else the
+// recorded last_trap/last_error.
+inline TrapReason effective_trap(const context_t& c) {
+    return c.pending_trap != TrapReason::None ? c.pending_trap : c.last_trap;
+}
+inline const std::string& effective_trap_detail(const context_t& c) {
+    return c.pending_trap != TrapReason::None ? c.pending_detail : c.last_error;
 }
 
 // The context whose script code an extension-created OS thread is running

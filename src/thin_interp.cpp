@@ -1649,6 +1649,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native_typed(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // GA-SAFE-03: an extension store refused an allocation (quota
+                    // or bad_alloc) and raised a pending trap: deliver it now,
+                    // regardless of emit_budget_checks (the JIT delivers it at
+                    // its next budget check).
+                    if (ic.ectx && ic.ectx->pending_trap != TrapReason::None) {
+                        EMBER_INTERP_TRAP_THROW(ic.ectx->pending_trap,
+                                                ic.ectx->pending_detail);
+                    }
                     // RC58 (round 3): a native that charges work to the
                     // budget (ext_gc collection metering) saturates it at 0.
                     // Script code never leaves it <= 0 (every budget check
@@ -2230,6 +2238,9 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         }
         ~ArenaScope() { if (owner) t_lit_arena = nullptr; }
     } arena_scope(&own_arena);
+    // GA-SAFE-03: extension stores called from this interpretation charge ectx's
+    // quota (no ectx: keep whatever the host already declared).
+    StoreContextScope store_scope(ectx ? ectx : tls_store_context);
     try {
         InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
                      struct_ret_dest);
