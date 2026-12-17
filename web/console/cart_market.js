@@ -116,6 +116,60 @@
     return null;
   }
 
+  // ---- Shareable deep links (pure) --------------------------------------------------------------------------------
+  // ?market_cart=<slug> opens the Market Browser focused on that cart; ?cart=<slug> plays the installed (or market) cart.
+  // A slug that is not a valid market slug is dropped, never passed on.
+  function parseDeepLink(search) {
+    var out = { marketCart: '', cart: '' };
+    if (typeof search !== 'string' || !search.length || search.length > 2048) return out;
+    var q;
+    try { q = new URLSearchParams(search); } catch (e) { return out; }
+    var mc = q.get('market_cart');
+    var pc = q.get('cart');
+    if (isValidSlug(mc)) out.marketCart = mc;
+    if (isValidSlug(pc)) out.cart = pc;
+    return out;
+  }
+
+  // kind 'market' (default): ?market_cart=<slug>; kind 'play': ?cart=<slug>. loc: a Location-like { origin | protocol+host, pathname, search }.
+  // A valid ?market=<url> override of the page is carried along so the link reaches the same market. Returns '' for a bad slug.
+  function buildCartLink(loc, slug, kind) {
+    if (!isValidSlug(slug) || !loc) return '';
+    var origin = loc.origin && loc.origin !== 'null' ? loc.origin : ((loc.protocol || 'https:') + '//' + (loc.host || ''));
+    var pathname = typeof loc.pathname === 'string' && loc.pathname.charAt(0) === '/' ? loc.pathname : '/';
+    var key = kind === 'play' ? 'cart' : 'market_cart';
+    var link = origin + pathname + '?' + key + '=' + encodeURIComponent(slug);
+    try {
+      var qm = new URLSearchParams(loc.search || '').get('market');
+      if (qm && isAllowedMarketUrl(qm)) link += '&market=' + encodeURIComponent(qm);
+    } catch (e) { /* ignore */ }
+    return link;
+  }
+
+  // ---- Remix / Fork (pure) ------------------------------------------------------------------------------------------
+  function cleanHeaderText(raw, maxLen, fallback) {
+    var t = String(raw == null ? '' : raw).replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen).trim();
+    return t || fallback;
+  }
+
+  // The first line of a remixed cart: // remix of <slug>@<version> by <author>
+  function remixHeader(meta) {
+    var m = meta || {};
+    var slug = isValidSlug(m.slug) ? m.slug : 'unknown';
+    var ver = String(m.version == null ? '' : m.version).replace(/[^0-9A-Za-z.+-]/g, '').slice(0, 24) || '0.0.0';
+    var author = cleanHeaderText(m.author, 40, 'unknown');
+    return '// remix of ' + slug + '@' + ver + ' by ' + author;
+  }
+
+  // The editable draft text of a remix: the header line, then the published source unchanged. null when the source is empty or too big.
+  function buildRemixSource(src, meta) {
+    if (typeof src !== 'string') return null;
+    var body = src.charCodeAt(0) === 0xfeff ? src.slice(1) : src;
+    if (!body.length || body.length > MAX_SOURCE_BYTES) return null;
+    var nl = body.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+    return remixHeader(meta) + nl + body;
+  }
+
   function packCStringArgs(M, list) {
     var encoded = [];
     var total = 0;
@@ -769,6 +823,10 @@
     sanitizeCartId: sanitizeCartId,
     isAllowedMarketUrl: isAllowedMarketUrl,
     resolveBaseUrl: resolveBaseUrl,
+    parseDeepLink: parseDeepLink,
+    buildCartLink: buildCartLink,
+    remixHeader: remixHeader,
+    buildRemixSource: buildRemixSource,
     create: create,
   };
 
