@@ -1374,7 +1374,9 @@ int main() {
                 "  let ms: " + d.ty + " = 0 - seven;\n"
                 "  let q: " + d.ty + " = ms / two;\n"
                 "  let rm: " + d.ty + " = ms % two;\n"
-                "  if (q != 0 - 3) { return 4; }\n"
+                "  let three: " + d.ty + " = 3;\n"
+                "  let m3: " + d.ty + " = 0 - three;\n"
+                "  if (q != m3) { return 4; }\n"
                 "  if (rm != m1) { return 5; }\n"
                 "  return 42;\n}\n";
             auto m = compile_safe(src, /*max_depth=*/64);
