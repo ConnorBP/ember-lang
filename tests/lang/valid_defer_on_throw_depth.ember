@@ -1,0 +1,27 @@
+// expect: 200
+// GA-LANG-01: unwinding 200 defer frames runs each frame's defer exactly once
+// and restores call_depth / catch_depth every time (ten rounds, then a
+// 480-deep plain recursion still fits under the 512 call-depth limit).
+// Pre-fix result: 1.
+global N: i64 = 0;
+fn dive(n: i64) -> i64 {
+    defer N = N + 1;
+    if (n == 0) { throw 7; }
+    return dive(n - 1) + 1;
+}
+fn plain(n: i64) -> i64 {
+    if (n == 0) { return 0; }
+    return plain(n - 1) + 1;
+}
+fn main() -> i64 {
+    let mut k: i64 = 0;
+    while (k < 10) {
+        N = 0;
+        let mut r: i64 = 0;
+        try { r = dive(199); } catch (e) { r = e; }
+        if (r != 7 || N != 200) { return 1; }
+        k = k + 1;
+    }
+    if (plain(480) != 480) { return 2; }
+    return N;
+}

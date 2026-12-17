@@ -2306,6 +2306,59 @@ int main() {
         }
     }
 
+    // [38] GA-LANG-01: `throw` runs pending defers in every unwound frame
+    // (interpreter = WASM / console semantics). Same fixtures as the lang suite.
+    {
+        struct Fx { const char* name; int64_t want; };
+        const Fx fxs[] = {{"same_fn", 15}, {"cross_frame", 215}, {"nested", 42},
+                          {"loop", 33}, {"defer_throws", 9}, {"depth", 200}};
+        for (const Fx& fx : fxs) {
+            std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_defer_on_throw_" + fx.name + ".ember";
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/512);
+            char b[200];
+            std::snprintf(b, sizeof b, "[38] defer-on-throw %s: compiles", fx.name);
+            ck(m.get() != nullptr, b);
+            if (!m) continue;
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 512;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            std::snprintf(b, sizeof b,
+                          "[38] defer-on-throw %s == %lld (got %lld, trapped=%d, catch_depth=%d)",
+                          fx.name, (long long)fx.want, (long long)r, (int)trapped, (int)ctx.catch_depth);
+            ck(!trapped && r == fx.want && ctx.catch_depth == 0, b);
+        }
+        // a trap inside try bypasses the pending defer and the catch (G stays 0)
+        const std::string src =
+            "global G: i64 = 0;\n"
+            "global Z: i64 = 0;\n"
+            "fn get_g() -> i64 { return G; }\n"
+            "fn boom(d: i64) -> i64 { defer G = G + 10; return 100 / d; }\n"
+            "fn main() -> i64 {\n"
+            "    let mut r: i64 = 0;\n"
+            "    try { r = boom(Z); } catch (e) { r = 1; }\n"
+            "    return r;\n"
+            "}\n";
+        auto m = compile(src, false, true, 64);
+        ck(m.get() != nullptr, "[38] div0-in-try: compiles");
+        if (m) {
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            bool trapped = false;
+            (void)call0_safe(*m, "main", &ctx, &trapped);
+            ck_trap(trapped, ctx, TrapReason::DivByZero, "[38] div0 inside try traps (not catchable)");
+            reset_ctx(ctx);
+            bool t2 = false;
+            int64_t g = call0_safe(*m, "get_g", &ctx, &t2);
+            ck(!t2 && g == 0, "[38] the trap did not run the pending defer (G == 0)");
+        }
+    }
+
     run_security_fix_probes();
     run_round2_probes();
     run_round3_probes();

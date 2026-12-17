@@ -571,6 +571,7 @@ if(APPLE)
     add_executable(emit_arm64_test tests/emit_arm64_test.cpp)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(emit_arm64_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
     add_test(NAME emit_arm64 COMMAND emit_arm64_test)
     # dbg_lambda_test is a self-described TEMPORARY debug harness (it dumps
     # thin IR + ARM64 bytes and asserts nothing), so it is not a test gate:
@@ -594,6 +595,7 @@ if(APPLE)
     add_executable(thin_interp_test tests/thin_interp_test.cpp)
     target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(thin_interp_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
     add_test(NAME thin_interp COMMAND thin_interp_test)
     set_tests_properties(thin_interp PROPERTIES TIMEOUT 60)
     # Phase 6c: the AAPCS64 aggregate classifier unit tests (pure logic, no JIT).
@@ -971,6 +973,7 @@ target_link_libraries(try_catch_test PRIVATE
 if(WIN32)
     target_link_libraries(try_catch_test PRIVATE kernel32)
 endif()
+target_compile_definitions(try_catch_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME try_catch COMMAND try_catch_test)
 
 # v1.0 Tier 2 parameterized function types: `fn(Args)->Ret` as a type, closing
@@ -1190,6 +1193,16 @@ add_test(NAME self_hosted_preview_smoke
             -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/preview_smoke_input.ember
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
 set_tests_properties(self_hosted_preview_smoke PROPERTIES TIMEOUT 60)
+# GA-LANG-01: the self-hosted compiler agrees with the native compilers on a
+# same-function throw (cg_compile_throw runs the throwing function's defers).
+# Only same_fn: cross-frame semantics deliberately differ in the preview.
+add_test(NAME self_hosted_preview_defer_on_throw_same_fn
+    COMMAND ${CMAKE_COMMAND}
+            -DPREVIEW_EXE=${EMBER_SELFHOST_PREVIEW}
+            -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_defer_on_throw_same_fn.ember
+            -DEXPECT=15 -DCHECK_BANNER=OFF
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
+set_tests_properties(self_hosted_preview_defer_on_throw_same_fn PROPERTIES TIMEOUT 60)
 endif()
 
 # End-to-end bundler test: bundle .ember scripts into standalone exes, run
@@ -1409,6 +1422,30 @@ ember_passes_case(inline_recursion_skip valid_inline_recursion_skip.ember 142
     inline,simplifycfg,dce)
 ember_passes_case(inline_opt_validation optimization_validation.ember 177
     inline,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
+# GA-LANG-01: throw runs pending defers, under the optimizer (passes decline or
+# serialize around the unwind pads). The lang suite runs with no passes.
+foreach(t "same_fn;15" "cross_frame;215" "nested;42" "loop;33" "defer_throws;9" "depth;200")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    ember_passes_case(defer_on_throw_${t_name}_ci valid_defer_on_throw_${t_name}.ember ${t_exp}
+        "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr")
+    ember_passes_case(defer_on_throw_${t_name}_cse valid_defer_on_throw_${t_name}.ember ${t_exp} "cse,gvn,tailcall")
+endforeach()
+ember_passes_case(defer_on_throw_unhandled_ci runtime_trap_defer_on_throw_unhandled.ember 70
+    "constprop,forward,dse,simplifycfg,sccp" "divide by zero")
+# GA-LANG-01: the .em v5 round trip (validate_catch_balance + landing validators
+# accept the unwind pads; the loaded module behaves like the source).
+foreach(t "valid_defer_on_throw_same_fn;15" "valid_defer_on_throw_cross_frame;215"
+          "valid_defer_on_throw_nested;42" "valid_defer_on_throw_loop;33"
+          "valid_defer_on_throw_defer_throws;9")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    add_test(NAME defer_on_throw_em_${t_name}
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t_name}.em -DEXPECT=${t_exp}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
+endforeach()
 # Stage 2/3 ThinIR optimizer completion: SSA-lite (ssa/mem2reg) + inlining
 # (inline) + self-recursive tail-call optimization (tco) composed with the
 # full optimization pipeline.
@@ -1696,6 +1733,7 @@ set_tests_properties(fix2_interp_lifecycle_tick PROPERTIES TIMEOUT 60)
 #   x86ir_emit_repair      x86ir R2/R3/R5/R6/R8 (emit-only, never executes x86 bytes)
 add_executable(x86tw_repair_test tests/x86tw_repair_test.cpp)
 target_link_libraries(x86tw_repair_test PRIVATE ember ember_frontend ember_ed25519)
+target_compile_definitions(x86tw_repair_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME x86tw_repair COMMAND x86tw_repair_test)
 
 add_executable(regalloc_save_slot_test tests/regalloc_save_slot_test.cpp)

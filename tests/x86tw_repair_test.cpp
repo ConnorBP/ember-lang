@@ -796,6 +796,25 @@ int main() {
               "[14e] tree-walker Throw restores rsi ([r9+64]) and rdi ([r9+72])");
     }
 
+    // [15] GA-LANG-01: the Win64 tree-walker's unwind-pad / throw-site cleanup
+    // mirror (the only Linux-local coverage: emit-only, bytes never executed).
+    // Every function of the six script-only defer-on-throw fixtures must compile
+    // (no unbound label / assertion) to non-empty bytes.
+    {
+        for (const char* nm : {"same_fn", "cross_frame", "nested", "loop", "defer_throws", "depth"}) {
+            std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_defer_on_throw_" + nm + ".ember";
+            FILE* fp = std::fopen(path.c_str(), "rb");
+            std::string src;
+            if (fp) { char buf[4096]; size_t n; while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n); std::fclose(fp); }
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            bool nonempty = !r.bytes.empty();
+            for (auto& kv : r.bytes) if (kv.second.empty()) nonempty = false;
+            check(!src.empty() && r.all_ok && nonempty,
+                  (std::string("[15] tree-walker emits defer-on-throw fixture ") + nm).c_str(), r.err);
+        }
+    }
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

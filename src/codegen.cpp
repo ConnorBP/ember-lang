@@ -1650,6 +1650,8 @@ struct CG {
         // (the value at try entry) on a throw, leaving the pin stale. Don't
         // pin such loops at all.
         if (block_contains_try(loop_body)) return std::nullopt;
+        // GA-LANG-01: an unwind pad is a handler too (same stale-rbx hazard).
+        if (block_installs_unwind_pad(loop_body)) return std::nullopt;
         ensure_byref_names();
         std::unordered_map<std::string,int> counts;
         count_pin_refs_block(loop_body, counts);
@@ -2199,6 +2201,10 @@ struct CG {
     struct CleanupScope {
         std::vector<size_t> reached_sites;
         std::vector<int32_t> gc_slots;
+        const DeferStmt* pad_stmt = nullptr;  // GA-LANG-01 unwind pad install point
+        bool repush = false;
+        bool pad_installed = false;
+        Label pad_label{0};
     };
     std::vector<DeferSite> defer_sites;
     std::unordered_map<const DeferStmt*, size_t> defer_site_indices;
@@ -2240,6 +2246,171 @@ struct CG {
     void emit_cleanups_to(size_t retained_depth) {
         for (size_t n = cleanup_scopes.size(); n > retained_depth; --n)
             emit_cleanup_scope(n - 1);
+    }
+    // ---- GA-LANG-01: unwind pads + throw-site cleanup (mirrors ThinLowerer) ----
+    std::vector<size_t> handler_marks;   // cleanup_scopes.size() at each in-function handler
+    int32_t unwind_off = 0;
+    int32_t unwind_slot() {
+        if (unwind_off == 0) {
+            auto sl = locals; auto st = local_types;
+            unwind_off = alloc_local("__unwind$", &type_i64());
+            locals = std::move(sl); local_types = std::move(st);
+        }
+        return unwind_off;
+    }
+    bool scopes_have_sites_from(size_t mark) const {
+        for (size_t i = mark; i < cleanup_scopes.size(); ++i)
+            if (!cleanup_scopes[i].reached_sites.empty()) return true;
+        return false;
+    }
+    // Inline setjmp: push a catch handler whose landing is `catch_label`.
+    void emit_try_push(Label catch_label) {
+        // --- inline setjmp: save state into catch_bufs[catch_depth] ---
+        // r8 = &catch_bufs[catch_depth] = r14 + catch_bufs_off + catch_depth*64
+        int32_t cd_off = context_offsets::catch_depth();
+        int32_t cb_off = context_offsets::catch_bufs();
+        int32_t csd_off = context_offsets::catch_saved_depths();
+        // rax = catch_depth (current, before increment). Reject a full or
+        // corrupted catch stack before using it as an array index.
+        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
+        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+        Label catch_depth_ok = e.alloc_label();
+        e.jcc(Cond::b, catch_depth_ok);                    // unsigned depth < MAX
+        emit_trap(int(TrapReason::StackOverflow),
+                  "try/catch nesting exceeded MAX_CATCH_DEPTH");
+        e.bind(catch_depth_ok);
+        // r8 = rax * catch_buf_stride (80 bytes = 10 slots, D7)
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
+        // r8 = r14 + catch_bufs_off + r8
+        e.mov_reg_reg(Reg::r9, Reg::r14);                  // r9 = r14 (ctx)
+        e.add_reg_imm32(Reg::r9, cb_off);                  // r9 = &catch_bufs[0]
+        e.add_reg_reg(Reg::r9, Reg::r8);                   // r9 = &catch_bufs[depth]
+        // save Win64 callee-saved regs + rbp into the buffer:
+        // [0]=rbx [1]=rbp [2]=r12 [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip
+        // [8]=rsi [9]=rdi
+        e.store_reg_mem(Reg::r9, 0,  Reg::rbx);            // [r9+0] = rbx
+        e.store_reg_mem(Reg::r9, 8,  Reg::rbp);            // [r9+8] = rbp
+        e.store_reg_mem(Reg::r9, 16, Reg::r12);           // [r9+16] = r12
+        e.store_reg_mem(Reg::r9, 24, Reg::r13);           // [r9+24] = r13
+        e.store_reg_mem(Reg::r9, 32, Reg::r14);           // [r9+32] = r14
+        e.store_reg_mem(Reg::r9, 40, Reg::r15);           // [r9+40] = r15
+        e.store_reg_mem(Reg::r9, 48, Reg::rsp);           // [r9+48] = rsp
+        // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
+        e.lea_reg_rip(Reg::rax, catch_label);              // rax = &catch_label
+        e.store_reg_mem(Reg::r9, 56, Reg::rax);           // [r9+56] = catch_entry_rip
+        e.store_reg_mem(Reg::r9, 64, Reg::rsi);           // [r9+64] = rsi (D7)
+        e.store_reg_mem(Reg::r9, 72, Reg::rdi);           // [r9+72] = rdi (D7)
+        // save call_depth into catch_saved_call_depths[catch_depth]
+        // r10 = catch_depth (reload — rax was clobbered by lea); r10 is volatile
+        e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);     // r10d = catch_depth
+        // r11 = &catch_saved_call_depths[0] + r10*4
+        e.mov_reg_reg(Reg::r11, Reg::r14);
+        e.add_reg_imm32(Reg::r11, csd_off);
+        e.imul_reg_imm32(Reg::r11, Reg::r10, 4);           // r11 = catch_depth*4 (clobbers old r11)
+        // r11 = r14 + csd_off + catch_depth*4
+        e.mov_reg_reg(Reg::rax, Reg::r14);
+        e.add_reg_imm32(Reg::rax, csd_off);
+        e.add_reg_reg(Reg::rax, Reg::r11);
+        // Store exactly one int32_t. The generic load/store helpers are qword
+        // operations: using them here would read {call_depth,max_call_depth}
+        // together and overwrite two adjacent saved-depth entries (and index
+        // 255 would write four bytes past the array).
+        e.load_reg_mem32(Reg::r11, Reg::r14, context_offsets::depth()); // r11d = call_depth
+        e.store_reg_mem32(Reg::rax, 0, Reg::r11);
+        // increment catch_depth
+        e.add_reg_imm32(Reg::r10, 1);                      // r10 = catch_depth + 1
+        e.store_reg_mem32(Reg::r14, cd_off, Reg::r10);     // [r14+cd_off] = catch_depth+1
+
+    }
+    // Normal-completion pop of the innermost handler.
+    void emit_try_pop() {
+        int32_t cd_off = context_offsets::catch_depth();
+        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
+        // Over-pop guard (thin_emit CatchCleanup parity): popping depth 0
+        // would leave catch_depth = -1 for the next try / throw, so depth 0
+        // traps. Scope: the depth is loaded ZERO-extended and compared
+        // unsigned, so this rejects ONLY depth 0; an already-negative depth
+        // (0xFFFFFFFF...) passes and is decremented again. That is bounded
+        // elsewhere, not here: try entry indexes catch_bufs only for an
+        // unsigned depth < MAX_CATCH_DEPTH, and a throw only for a signed
+        // depth > 0 that is also <= MAX_CATCH_DEPTH, so a negative depth
+        // reaches a trap, never an out-of-range catch_bufs slot.
+        {
+            Label pop_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, 1);
+            e.jcc(Cond::ae, pop_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: try/catch pop below depth 0");
+            e.bind(pop_ok);
+        }
+        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
+        e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);     // catch_depth--
+    }
+    void emit_catch_landing_gc_restore() {
+        if (gc_active() && gc_map) {
+            e.mov_reg_reg(Reg::rax, Reg::rbp);
+            e.add_reg_imm32(Reg::rax, gc_rec_off);
+            emit_store_gc_head(Reg::rax);
+        }
+    }
+    // rax = thrown value: store it, then longjmp to the innermost handler or trap.
+    void emit_throw_rax() {
+        // store the thrown value in context_t::thrown_value
+        e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
+        // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
+        e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
+        // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
+        // zero-extended. A depth <= 0 as a SIGNED int32 (0, or a corrupted
+        // negative value such as -1 after an over-pop) has no handler; a
+        // positive depth above MAX_CATCH_DEPTH is a corrupted stack. Either
+        // way catch_bufs / catch_saved_call_depths are never indexed with it
+        // (they would restore rsp/rbp/rip from outside context_t).
+        e.byte(0x83); e.byte(0xF8); e.byte(0x00);       // cmp eax, 0 (32-bit, signed)
+        Label no_handler = e.alloc_label();
+        e.jcc(Cond::le, no_handler);
+        Label depth_ok = e.alloc_label();
+        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+        e.jcc(Cond::be, depth_ok);                       // 1 <= depth <= MAX (unsigned)
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt catch stack: catch depth out of range at throw");
+        e.bind(depth_ok);
+        // --- has a handler: longjmp to catch_bufs[catch_depth-1] ---
+        // rax = catch_depth - 1 (the handler index)
+        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
+        e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::rax); // catch_depth--
+        // restore call_depth from catch_saved_call_depths[rax]
+        // r11 = r14 + catch_saved_depths_off + rax*4
+        e.mov_reg_reg(Reg::r11, Reg::r14);
+        e.add_reg_imm32(Reg::r11, context_offsets::catch_saved_depths());
+        e.imul_reg_imm32(Reg::r9, Reg::rax, 4);            // r9 = (catch_depth-1)*4
+        e.add_reg_reg(Reg::r11, Reg::r9);                  // r11 = &catch_saved_call_depths[cd-1]
+        // Restore exactly call_depth (int32_t). A qword store would also
+        // replace adjacent max_call_depth with the next saved array element.
+        e.load_reg_mem32(Reg::r9, Reg::r11, 0);           // r9d = saved call_depth
+        e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9); // call_depth = saved
+        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*stride
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
+        e.mov_reg_reg(Reg::r9, Reg::r14);
+        e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
+        e.add_reg_reg(Reg::r9, Reg::r8);                  // r9 = &catch_bufs[cd-1]
+        // load the saved catch-entry rip into rax (before restoring regs)
+        e.load_reg_mem(Reg::rax, Reg::r9, 56);            // rax = saved rip
+        // restore Win64 callee-saved registers from the buffer
+        e.load_reg_mem(Reg::rbx, Reg::r9, 0);             // rbx = saved
+        e.load_reg_mem(Reg::rbp, Reg::r9, 8);             // rbp = saved
+        e.load_reg_mem(Reg::r12, Reg::r9, 16);            // r12 = saved
+        e.load_reg_mem(Reg::r13, Reg::r9, 24);            // r13 = saved
+        e.load_reg_mem(Reg::r14, Reg::r9, 32);            // r14 = saved (same ctx ptr)
+        e.load_reg_mem(Reg::r15, Reg::r9, 40);            // r15 = saved
+        e.load_reg_mem(Reg::rsi, Reg::r9, 64);            // rsi = saved (D7)
+        e.load_reg_mem(Reg::rdi, Reg::r9, 72);            // rdi = saved (D7)
+        // restore rsp LAST (this switches to the catching frame's stack)
+        e.load_reg_mem(Reg::rsp, Reg::r9, 48);            // rsp = saved
+        // jump to the catch-entry rip (rax was loaded before the reg restores)
+        e.jmp_reg(Reg::rax);
+        // --- no handler: trap (unhandled throw -> host checkpoint) ---
+        e.bind(no_handler);
+        emit_trap(int(TrapReason::UnhandledThrow), "unhandled throw (no enclosing try/catch)");
     }
     bool has_active_cleanups() const {
         for (const auto& scope : cleanup_scopes)
@@ -4613,6 +4784,11 @@ void CG::exec_block(const Block& b) {
             if (it != defer_site_indices.end()) scope.reached_sites.push_back(it->second);
         }
     }
+    if (ctx.use_context_reg && !scope.reached_sites.empty()) {
+        UnwindPadInfo pi = unwind_pad_info(b);
+        scope.pad_stmt = pi.install_at;
+        scope.repush = pi.repush;
+    }
     cleanup_scopes.push_back(std::move(scope));
     // A loop re-enters the same generated block. Reset all direct sites here,
     // not once in the function prologue, so each iteration has fresh state.
@@ -4623,6 +4799,31 @@ void CG::exec_block(const Block& b) {
     }
     for (auto& s : b.stmts) exec_stmt(*s);
     emit_cleanup_scope(cleanup_scopes.size() - 1); // normal fallthrough
+    if (cleanup_scopes.back().pad_installed) {
+        // GA-LANG-01: pop the pad after the block's own defers ran, then emit
+        // the landing code out of line (jumped over on the normal path).
+        CleanupScope& sc = cleanup_scopes.back();
+        emit_try_pop();
+        --active_try_depth;
+        handler_marks.pop_back();
+        Label after = e.alloc_label();
+        e.jmp(after);
+        e.bind(sc.pad_label);
+        emit_catch_landing_gc_restore();
+        e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
+        e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+        if (sc.repush) { emit_try_push(sc.pad_label); ++active_try_depth; }
+        {
+            auto saved_byref = byref_cell_locals;
+            for (auto it = sc.reached_sites.rbegin(); it != sc.reached_sites.rend(); ++it)
+                emit_defer_site(*it);
+            byref_cell_locals = std::move(saved_byref);
+        }
+        if (sc.repush) { emit_try_pop(); --active_try_depth; }
+        e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+        emit_throw_rax();
+        e.bind(after);
+    }
     cleanup_scopes.pop_back();
     locals = std::move(saved_locals);
     local_types = std::move(saved_types);
@@ -4780,6 +4981,16 @@ void CG::exec_stmt(const Stmt& s) {
             site.types_at_decl = local_types;
             mov_imm64(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
+            // GA-LANG-01: first direct defer of a block whose later code can
+            // run a script call installs the block's unwind pad.
+            if (!cleanup_scopes.empty() && cleanup_scopes.back().pad_stmt == ds &&
+                !cleanup_scopes.back().pad_installed) {
+                cleanup_scopes.back().pad_label = e.alloc_label();
+                cleanup_scopes.back().pad_installed = true;
+                emit_try_push(cleanup_scopes.back().pad_label);
+                ++active_try_depth;
+                handler_marks.push_back(cleanup_scopes.size());
+            }
         }
         return;
     }
@@ -5438,88 +5649,17 @@ void CG::exec_stmt(const Stmt& s) {
         Label catch_label = e.alloc_label();
         Label end_label   = e.alloc_label();
 
-        // --- inline setjmp: save state into catch_bufs[catch_depth] ---
-        // r8 = &catch_bufs[catch_depth] = r14 + catch_bufs_off + catch_depth*64
-        int32_t cd_off = context_offsets::catch_depth();
-        int32_t cb_off = context_offsets::catch_bufs();
-        int32_t csd_off = context_offsets::catch_saved_depths();
-        // rax = catch_depth (current, before increment). Reject a full or
-        // corrupted catch stack before using it as an array index.
-        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
-        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
-        Label catch_depth_ok = e.alloc_label();
-        e.jcc(Cond::b, catch_depth_ok);                    // unsigned depth < MAX
-        emit_trap(int(TrapReason::StackOverflow),
-                  "try/catch nesting exceeded MAX_CATCH_DEPTH");
-        e.bind(catch_depth_ok);
-        // r8 = rax * catch_buf_stride (80 bytes = 10 slots, D7)
-        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
-        // r8 = r14 + catch_bufs_off + r8
-        e.mov_reg_reg(Reg::r9, Reg::r14);                  // r9 = r14 (ctx)
-        e.add_reg_imm32(Reg::r9, cb_off);                  // r9 = &catch_bufs[0]
-        e.add_reg_reg(Reg::r9, Reg::r8);                   // r9 = &catch_bufs[depth]
-        // save Win64 callee-saved regs + rbp into the buffer:
-        // [0]=rbx [1]=rbp [2]=r12 [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip
-        // [8]=rsi [9]=rdi
-        e.store_reg_mem(Reg::r9, 0,  Reg::rbx);            // [r9+0] = rbx
-        e.store_reg_mem(Reg::r9, 8,  Reg::rbp);            // [r9+8] = rbp
-        e.store_reg_mem(Reg::r9, 16, Reg::r12);           // [r9+16] = r12
-        e.store_reg_mem(Reg::r9, 24, Reg::r13);           // [r9+24] = r13
-        e.store_reg_mem(Reg::r9, 32, Reg::r14);           // [r9+32] = r14
-        e.store_reg_mem(Reg::r9, 40, Reg::r15);           // [r9+40] = r15
-        e.store_reg_mem(Reg::r9, 48, Reg::rsp);           // [r9+48] = rsp
-        // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
-        e.lea_reg_rip(Reg::rax, catch_label);              // rax = &catch_label
-        e.store_reg_mem(Reg::r9, 56, Reg::rax);           // [r9+56] = catch_entry_rip
-        e.store_reg_mem(Reg::r9, 64, Reg::rsi);           // [r9+64] = rsi (D7)
-        e.store_reg_mem(Reg::r9, 72, Reg::rdi);           // [r9+72] = rdi (D7)
-        // save call_depth into catch_saved_call_depths[catch_depth]
-        // r10 = catch_depth (reload — rax was clobbered by lea); r10 is volatile
-        e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);     // r10d = catch_depth
-        // r11 = &catch_saved_call_depths[0] + r10*4
-        e.mov_reg_reg(Reg::r11, Reg::r14);
-        e.add_reg_imm32(Reg::r11, csd_off);
-        e.imul_reg_imm32(Reg::r11, Reg::r10, 4);           // r11 = catch_depth*4 (clobbers old r11)
-        // r11 = r14 + csd_off + catch_depth*4
-        e.mov_reg_reg(Reg::rax, Reg::r14);
-        e.add_reg_imm32(Reg::rax, csd_off);
-        e.add_reg_reg(Reg::rax, Reg::r11);
-        // Store exactly one int32_t. The generic load/store helpers are qword
-        // operations: using them here would read {call_depth,max_call_depth}
-        // together and overwrite two adjacent saved-depth entries (and index
-        // 255 would write four bytes past the array).
-        e.load_reg_mem32(Reg::r11, Reg::r14, context_offsets::depth()); // r11d = call_depth
-        e.store_reg_mem32(Reg::rax, 0, Reg::r11);
-        // increment catch_depth
-        e.add_reg_imm32(Reg::r10, 1);                      // r10 = catch_depth + 1
-        e.store_reg_mem32(Reg::r14, cd_off, Reg::r10);     // [r14+cd_off] = catch_depth+1
+        emit_try_push(catch_label);
 
         // --- normal path: run the try body ---
         ++active_try_depth;
+        handler_marks.push_back(cleanup_scopes.size());
         exec_block(tc->try_body);
+        handler_marks.pop_back();
         --active_try_depth;
 
         // --- normal try completion: pop the catch handler + jump past catch ---
-        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
-        // Over-pop guard (thin_emit CatchCleanup parity): popping depth 0
-        // would leave catch_depth = -1 for the next try / throw, so depth 0
-        // traps. Scope: the depth is loaded ZERO-extended and compared
-        // unsigned, so this rejects ONLY depth 0; an already-negative depth
-        // (0xFFFFFFFF...) passes and is decremented again. That is bounded
-        // elsewhere, not here: try entry indexes catch_bufs only for an
-        // unsigned depth < MAX_CATCH_DEPTH, and a throw only for a signed
-        // depth > 0 that is also <= MAX_CATCH_DEPTH, so a negative depth
-        // reaches a trap, never an out-of-range catch_bufs slot.
-        {
-            Label pop_ok = e.alloc_label();
-            e.cmp_reg_imm32(Reg::rax, 1);
-            e.jcc(Cond::ae, pop_ok);
-            emit_trap(int(TrapReason::IllegalInstruction),
-                      "corrupt catch stack: try/catch pop below depth 0");
-            e.bind(pop_ok);
-        }
-        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
-        e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);     // catch_depth--
+        emit_try_pop();
         e.jmp(end_label);
 
         // --- catch entry: a throw longjmps here with registers restored ---
@@ -5534,11 +5674,7 @@ void CG::exec_stmt(const Stmt& s) {
         // the stale intermediate records so a subsequent collect does not walk
         // freed frames. rbp is the catching frame's base; the record is at
         // rbp + gc_rec_off. No-op when precise GC is off.
-        if (gc_active() && gc_map) {
-            e.mov_reg_reg(Reg::rax, Reg::rbp);
-            e.add_reg_imm32(Reg::rax, gc_rec_off);
-            emit_store_gc_head(Reg::rax);
-        }
+        emit_catch_landing_gc_restore();
         // The catch_name was declared as an i64 local by sema in the catch
         // block's scope; exec_block will push a scope and the catch_name is
         // the first local. But exec_block uses alloc_local for lets inside
@@ -5581,62 +5717,18 @@ void CG::exec_stmt(const Stmt& s) {
         }
         // eval the throw expression (i64 result in rax)
         eval(*th->value);
-        // store the thrown value in context_t::thrown_value
-        e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
-        // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
-        e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
-        // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
-        // zero-extended. A depth <= 0 as a SIGNED int32 (0, or a corrupted
-        // negative value such as -1 after an over-pop) has no handler; a
-        // positive depth above MAX_CATCH_DEPTH is a corrupted stack. Either
-        // way catch_bufs / catch_saved_call_depths are never indexed with it
-        // (they would restore rsp/rbp/rip from outside context_t).
-        e.byte(0x83); e.byte(0xF8); e.byte(0x00);       // cmp eax, 0 (32-bit, signed)
-        Label no_handler = e.alloc_label();
-        e.jcc(Cond::le, no_handler);
-        Label depth_ok = e.alloc_label();
-        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
-        e.jcc(Cond::be, depth_ok);                       // 1 <= depth <= MAX (unsigned)
-        emit_trap(int(TrapReason::IllegalInstruction),
-                  "corrupt catch stack: catch depth out of range at throw");
-        e.bind(depth_ok);
-        // --- has a handler: longjmp to catch_bufs[catch_depth-1] ---
-        // rax = catch_depth - 1 (the handler index)
-        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
-        e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::rax); // catch_depth--
-        // restore call_depth from catch_saved_call_depths[rax]
-        // r11 = r14 + catch_saved_depths_off + rax*4
-        e.mov_reg_reg(Reg::r11, Reg::r14);
-        e.add_reg_imm32(Reg::r11, context_offsets::catch_saved_depths());
-        e.imul_reg_imm32(Reg::r9, Reg::rax, 4);            // r9 = (catch_depth-1)*4
-        e.add_reg_reg(Reg::r11, Reg::r9);                  // r11 = &catch_saved_call_depths[cd-1]
-        // Restore exactly call_depth (int32_t). A qword store would also
-        // replace adjacent max_call_depth with the next saved array element.
-        e.load_reg_mem32(Reg::r9, Reg::r11, 0);           // r9d = saved call_depth
-        e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9); // call_depth = saved
-        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*stride
-        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
-        e.mov_reg_reg(Reg::r9, Reg::r14);
-        e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
-        e.add_reg_reg(Reg::r9, Reg::r8);                  // r9 = &catch_bufs[cd-1]
-        // load the saved catch-entry rip into rax (before restoring regs)
-        e.load_reg_mem(Reg::rax, Reg::r9, 56);            // rax = saved rip
-        // restore Win64 callee-saved registers from the buffer
-        e.load_reg_mem(Reg::rbx, Reg::r9, 0);             // rbx = saved
-        e.load_reg_mem(Reg::rbp, Reg::r9, 8);             // rbp = saved
-        e.load_reg_mem(Reg::r12, Reg::r9, 16);            // r12 = saved
-        e.load_reg_mem(Reg::r13, Reg::r9, 24);            // r13 = saved
-        e.load_reg_mem(Reg::r14, Reg::r9, 32);            // r14 = saved (same ctx ptr)
-        e.load_reg_mem(Reg::r15, Reg::r9, 40);            // r15 = saved
-        e.load_reg_mem(Reg::rsi, Reg::r9, 64);            // rsi = saved (D7)
-        e.load_reg_mem(Reg::rdi, Reg::r9, 72);            // rdi = saved (D7)
-        // restore rsp LAST (this switches to the catching frame's stack)
-        e.load_reg_mem(Reg::rsp, Reg::r9, 48);            // rsp = saved
-        // jump to the catch-entry rip (rax was loaded before the reg restores)
-        e.jmp_reg(Reg::rax);
-        // --- no handler: trap (unhandled throw -> host checkpoint) ---
-        e.bind(no_handler);
-        emit_trap(int(TrapReason::UnhandledThrow), "unhandled throw (no enclosing try/catch)");
+        // GA-LANG-01: run the pending defers of every scope between here and
+        // the innermost in-function handler before leaving (value parked in
+        // the hidden frame slot across the cleanup code).
+        {
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+                emit_cleanups_to(mark);
+                e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+            }
+        }
+        emit_throw_rax();
         return;
     }
     // #21 coroutine yield: `yield expr;` suspends the coroutine + hands `expr`

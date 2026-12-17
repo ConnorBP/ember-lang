@@ -1331,6 +1331,34 @@ int main() {
         }
     }
 
+    // [32b] GA-LANG-01: `throw` runs pending defers in every unwound frame
+    // (unwind pads + throw-site cleanup, thin_lower.cpp), through the real AArch64 emit.
+    {
+        struct Fx { const char* name; int64_t want; };
+        const Fx fxs[] = {{"cross_frame", 215}, {"defer_throws", 9}};
+        for (const Fx& fx : fxs) {
+            std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_defer_on_throw_" + fx.name + ".ember";
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            auto m = compile_safe(src, /*max_depth=*/64);
+            char b[200];
+            std::snprintf(b, sizeof b, "[32b] defer-on-throw %s: compiles (safety ON)", fx.name);
+            ck(m.get() != nullptr, b);
+            if (!m) continue;
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            std::snprintf(b, sizeof b, "[32b] defer-on-throw %s == %lld (got %lld, trapped=%d, catch_depth=%d)",
+                          fx.name, (long long)fx.want, (long long)r, (int)trapped, (int)ctx.catch_depth);
+            ck(!trapped && r == fx.want && ctx.catch_depth == 0, b);
+        }
+    }
+
     // ── [33] Large-frame spill probe (audit L1): ~600 i64 locals → frame
     //    ~4800B > 0xFFF (4095). emit_arm64's prologue splits the `sub sp, sp,
     //    frame_size` into 4096-step decrements when frame_size > 0xFFF (the

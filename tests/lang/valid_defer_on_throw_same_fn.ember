@@ -1,0 +1,67 @@
+// expect: 15
+// GA-LANG-01: `throw` runs the pending defers of the THROWING function before
+// control leaves it, innermost scope first (LIFO), and before the catch body.
+// This is the self-hosted compiler's behaviour too (cg_compile_throw), so this
+// fixture also runs under ember_selfhost_preview. Probe q07 must return 15
+// (it returned 5 before the fix: the defer was skipped).
+global G: i64 = 0;
+global T: i64 = 0;
+fn mark(v: i64) -> i64 { T = T * 10 + v; return 0; }
+
+// q07: a defer inside try, a throw in the same try body.
+fn q07() -> i64 {
+    let mut r: i64 = 0;
+    let k: i64 = 1;
+    try {
+        defer G = G + 10;
+        if (k > 0) { throw 5; }
+        r = 1;
+    } catch (e) { r = e; }
+    return r + G;
+}
+
+// LIFO across nested scopes, all before the catch body: 3, 2, 1, then 9.
+fn order() -> i64 {
+    T = 0;
+    try {
+        defer mark(1);
+        {
+            defer mark(2);
+            defer mark(3);
+            throw 9;
+        }
+    } catch (e) { mark(e); }
+    return T;
+}
+
+// p37b: no try in this function; its defer runs before the throw leaves it.
+fn thrower(x: i64) -> i64 {
+    defer G = G + 100;
+    if (x > 0) { throw 7; }
+    return 0;
+}
+
+// A defer whose block was never entered does not run; a defer OUTSIDE the
+// try body stays pending and runs at this function's normal return.
+fn partial(k: i64) -> i64 {
+    T = 0;
+    defer mark(4);
+    try {
+        if (k < 0) { defer mark(8); }
+        defer mark(1);
+        throw 2;
+    } catch (e) { mark(e); }
+    return T;
+}
+
+fn main() -> i64 {
+    if (order() != 3219) { return 101; }
+    G = 0;
+    let mut r: i64 = 0;
+    try { r = thrower(1); } catch (e) { r = e; }
+    if (r != 7 || G != 100) { return 102; }
+    if (partial(1) != 12) { return 103; }
+    if (T != 124) { return 104; }
+    G = 0;
+    return q07();
+}
