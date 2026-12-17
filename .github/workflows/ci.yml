@@ -606,7 +606,7 @@ jobs:
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen)$' --output-on-failure
+          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|pocket_display_e2e|display_native_gen)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"

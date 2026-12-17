@@ -2640,7 +2640,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 find_package(SDL2 QUIET)
                 if(SDL2_FOUND)
-                    target_sources(ember_pocket_native PRIVATE console/native/pocket_sdl.cpp)
+                    target_sources(ember_pocket_native PRIVATE console/native/pocket_sdl.cpp console/native/pocket_sdl_gl.cpp)
                     target_compile_definitions(ember_pocket_native PRIVATE EMBER_POCKET_SDL2)
                     if(TARGET SDL2::SDL2)
                         target_link_libraries(ember_pocket_native PRIVATE SDL2::SDL2)
@@ -2694,6 +2694,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+            if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
+                # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the
+                # dumped state; exit 77 (SKIP) without a software EGL device or an offscreen OpenGL ES 2.0 context.
+                add_test(NAME pocket_display_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
+                set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
             find_program(EMBER_NODE_EXE node)
             if(EMBER_NODE_EXE)
                 add_test(NAME display_native_gen

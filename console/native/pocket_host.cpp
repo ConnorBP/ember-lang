@@ -73,7 +73,7 @@ void print_usage(const char* argv0) {
         "  --scale N            Integer window scale multiplier (e.g. 3 or 4)\n"
         "  --fullscreen         Start in fullscreen desktop mode\n"
         "  --border MODE        Virtual console border: handheld or full (env EMBER_POCKET_BORDER; default per platform)\n"
-        "  --display LOOK       Screen look: off, crisp, soft or glow (env EMBER_POCKET_DISPLAY; default soft). off = the flat picture\n"
+        "  --display LOOK       Screen look: off, crisp, soft or glow (env EMBER_POCKET_DISPLAY; default soft). off = the flat picture; F3 (or L1+R1) cycles it\n"
         "  --calm               Calm mode: scale the flash gain and bloom (env EMBER_POCKET_CALM=0|1)\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"

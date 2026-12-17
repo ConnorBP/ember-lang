@@ -1,4 +1,5 @@
 // pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]
+// pocket_display_gl_test --compare-window W.ppm --state S.bin --border B --width N --height N [--outside-of REF.ppm]   (see compare_window)
 // DisplayGl (console/display/display_gl.*) on a REAL GLES2 context: an EGL surfaceless context (Mesa llvmpipe by default), an
 // FBO standing in for the window. The EGL library is dlopen'ed (no link-time EGL/GL) and every GL entry point comes from
 // eglGetProcAddress, the same way the SDL frontend loads them with SDL_GL_GetProcAddress.
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -564,19 +566,155 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   return 0;
 }
 
+// ---- --compare-window: the end-to-end check of the real binary (console/linux/test_display_gl.sh) ----------------------------------
+// W.ppm is what `ember_pocket_native --dump-window-ppm` wrote through SDL + DisplayGl; S.bin is its --dump-screen-state (the final
+// indices, light plane, palette, look, ladder level, Calm flag, gain and shown level). Rebuild the window here: the CPU border
+// (shell::draw_border, no pressed buttons, hints on) plus DisplayGl on the DUMPED state with the DUMPED look, ladder level, Calm and
+// gain (never an assumed full bloom: the ladder runs on wall-clock time and may demote on a slow rasteriser). The same llvmpipe
+// should give the same bytes: a max difference of 1 passes with a note, anything else fails. Optionally (--outside-of REF.ppm) the
+// pixels outside the screen rect must equal that image (the headless CPU window of the same cart and size).
+static bool read_ppm(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgb) {
+  std::vector<uint8_t> raw;
+  if (!read_file(path, raw)) return false;
+  int pos = 0, vals[3] = {0, 0, 0}, got = 0;
+  if (raw.size() < 2 || raw[0] != 'P' || raw[1] != '6') return false;
+  pos = 2;
+  while (got < 3 && pos < int(raw.size())) {
+    while (pos < int(raw.size()) && std::isspace(raw[pos])) ++pos;
+    int v = 0;
+    bool any = false;
+    while (pos < int(raw.size()) && raw[pos] >= '0' && raw[pos] <= '9') { v = v * 10 + (raw[pos] - '0'); ++pos; any = true; }
+    if (!any) return false;
+    vals[got++] = v;
+  }
+  if (got < 3) return false;
+  ++pos;   // the single whitespace after maxval
+  w = vals[0]; h = vals[1];
+  if (vals[2] != 255 || raw.size() != size_t(pos) + size_t(w) * h * 3) return false;
+  rgb.assign(raw.begin() + pos, raw.end());
+  return true;
+}
+
+static int compare_window(Egl& egl, const std::string& ppm_path, const std::string& state_path, const std::string& border_name, int W,
+                          int H, const std::string& outside_path) {
+  Rig rig;
+  std::string err, missing;
+  if (!rig.g.load(egl_loader, &egl, missing)) return no_gl("GLES2 entry points missing: " + missing);
+  if (!rig.dg.init(rig.g, err)) { std::printf("compare-window: FAIL: DisplayGl::init: %s\n", err.c_str()); rig.dg.destroy(); return 1; }
+  struct Cleanup { DisplayGl& d; ~Cleanup() { d.destroy(); } } cleanup{rig.dg};
+
+  int pw = 0, ph = 0;
+  std::vector<uint8_t> got_rgb, st;
+  if (!read_ppm(ppm_path, pw, ph, got_rgb)) { std::printf("compare-window: FAIL: cannot read %s\n", ppm_path.c_str()); return 1; }
+  if (pw != W || ph != H) { std::printf("compare-window: FAIL: %s is %dx%d, want %dx%d\n", ppm_path.c_str(), pw, ph, W, H); return 1; }
+  if (!read_file(state_path, st) || st.size() != size_t(4 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 23040 + 23040 + 64) || std::memcmp(st.data(), "EPSS", 4) != 0 ||
+      st[4] != 1) {
+    std::printf("compare-window: FAIL: %s is not a version 1 EPSS state\n", state_path.c_str());
+    return 1;
+  }
+  const int look = int(st[5]) - 1;   // 0 = off
+  const int ladder = st[6];
+  const bool calm = st[7] != 0;
+  float gain;
+  std::memcpy(&gain, &st[8], 4);
+  const int shown = st[12];
+  const bool plane_on = st[13] != 0;
+  const uint8_t* fb = &st[14];
+  const uint8_t* plane = &st[14 + 23040];
+  const uint8_t* pal = &st[14 + 2 * 23040];
+  std::printf("state: look=%s ladder=%d calm=%d gain=%g shown=%d plane=%d\n", look_name(look), ladder, calm ? 1 : 0, double(gain), shown,
+              plane_on ? 1 : 0);
+
+  const ember::shell::Border border = border_name == "full" ? ember::shell::Border::Full : ember::shell::Border::Handheld;
+  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, false);
+  const int sw = L.screen.w, sh_ = L.screen.h;
+  const bool nearest = sw >= kW && sw % kW == 0 && sh_ == (sw / kW) * kH;
+  const int s = nearest ? sw / kW : std::max(1, std::min(sw / kW, sh_ / kH));
+  std::vector<uint32_t> border_px(size_t(W) * H, 0u);
+  if (L.mode != ember::shell::Mode::Bare) {
+    ember::shell::Canvas cv = ember::shell::make_canvas(border_px.data(), W, H);
+    ember::shell::State st0;
+    ember::shell::draw_border(L, ember::shell::spec::kPaletteDark, st0, cv);
+  }
+  rig.dg.set_palette(pal);
+  rig.dg.set_look(effective_preset(preset_for_look(look), ladder), 0);
+  DrawState ds;
+  ds.level = shown; ds.plane = plane_on; ds.s = s; ds.fx = look != kLookOff; ds.glow = calm ? 0.5 : 1.0; ds.gain = double(gain);
+  rig.dg.draw(ds, fb, plane_on ? plane : nullptr);
+  if (L.mode != ember::shell::Mode::Bare && !rig.dg.set_border(border_px.data(), W, H)) { std::printf("compare-window: FAIL: set_border\n"); return 1; }
+  Win win;
+  if (!win.make(rig.g, W, H)) { std::printf("compare-window: FAIL: window FBO\n"); return 1; }
+  rig.dg.present(win.fbo, W, H, L.screen.x, L.screen.y, sw, sh_, nearest);
+  std::vector<uint8_t> want;
+  const bool read_ok = rig.dg.read_pixels(win.fbo, 0, 0, W, H, want);
+  win.destroy();
+  if (!read_ok) { std::printf("compare-window: FAIL: readback\n"); return 1; }
+
+  int maxd = 0;
+  size_t ndiff = 0;
+  for (size_t p = 0; p < size_t(W) * H; ++p)
+    for (int ch = 0; ch < 3; ++ch) {
+      const int d = std::abs(int(want[p * 4 + ch]) - int(got_rgb[p * 3 + ch]));
+      if (d) ++ndiff;
+      maxd = std::max(maxd, d);
+    }
+  std::printf("compare-window: %zu of %zu bytes differ, max |d| = %d\n", ndiff, size_t(W) * H * 3, maxd);
+  bool good = maxd <= 1;
+  if (maxd == 1) std::printf("compare-window: NOTE: the two GL contexts differ by 1 in %zu bytes (accepted)\n", ndiff);
+
+  if (!outside_path.empty()) {
+    int ow = 0, oh = 0;
+    std::vector<uint8_t> ref;
+    if (!read_ppm(outside_path, ow, oh, ref) || ow != W || oh != H) {
+      std::printf("compare-window: FAIL: cannot read a %dx%d reference %s\n", W, H, outside_path.c_str());
+      return 1;
+    }
+    size_t out_n = 0, out_diff = 0;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        if (x >= L.screen.x && x < L.screen.x + sw && y >= L.screen.y && y < L.screen.y + sh_) continue;
+        ++out_n;
+        const size_t p = size_t(y) * W + x;
+        if (std::memcmp(&got_rgb[p * 3], &ref[p * 3], 3) != 0) ++out_diff;
+      }
+    std::printf("compare-window: %zu of %zu pixels outside the screen rect differ from %s\n", out_diff, out_n, outside_path.c_str());
+    if (out_diff != 0 || out_n == 0) good = false;
+  }
+  std::printf(good ? "compare-window: PASS\n" : "compare-window: FAIL\n");
+  return good ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
-  std::string repo, exp_dir;
+  std::string repo, exp_dir, cmp_ppm, cmp_state, cmp_border = "handheld", cmp_outside;
+  int cmp_w = 0, cmp_h = 0;
   bool list = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
     else if (a == "--expected-dir" && i + 1 < argc) exp_dir = argv[++i];
     else if (a == "--list-egl-devices") list = true;
-    else { std::fprintf(stderr, "usage: pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]\n"); return 2; }
+    else if (a == "--compare-window" && i + 1 < argc) cmp_ppm = argv[++i];
+    else if (a == "--state" && i + 1 < argc) cmp_state = argv[++i];
+    else if (a == "--border" && i + 1 < argc) cmp_border = argv[++i];
+    else if (a == "--width" && i + 1 < argc) cmp_w = std::atoi(argv[++i]);
+    else if (a == "--height" && i + 1 < argc) cmp_h = std::atoi(argv[++i]);
+    else if (a == "--outside-of" && i + 1 < argc) cmp_outside = argv[++i];
+    else {
+      std::fprintf(stderr, "usage: pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]\n"
+                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm]\n");
+      return 2;
+    }
   }
   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
   setenv("EGL_PLATFORM", "surfaceless", 0);
   if (list) return list_devices();
+  if (!cmp_ppm.empty()) {
+    if (cmp_state.empty() || cmp_w <= 0 || cmp_h <= 0) { std::fprintf(stderr, "--compare-window needs --state, --width and --height\n"); return 2; }
+    Egl ce;
+    std::string cwhy;
+    if (!ce.open(cwhy) || !ce.make_context(cwhy)) return no_gl(cwhy);
+    return compare_window(ce, cmp_ppm, cmp_state, cmp_border, cmp_w, cmp_h, cmp_outside);
+  }
   if (repo.empty()) { std::fprintf(stderr, "--repo ROOT is required\n"); return 2; }
   if (exp_dir.empty()) exp_dir = repo + "/console/tests/display_expected";
   Egl egl;

@@ -195,6 +195,23 @@ elif [ "$GL_RC" -ne 0 ]; then
     exit "$GL_RC"
 fi
 
+echo "== [display-e2e] Running test_display_gl.sh (the real binary, SDL offscreen + arm64 llvmpipe, window vs DisplayGl) under QEMU ($QEMU_CPU)"
+# Only when this build has SDL2 (a headless-only build cannot open a window). Exit 77 = SKIP; EMBER_REQUIRE_GL is not applied.
+if grep -aq 'DISPLAY gles2' "$NATIVE_BIN"; then
+    set +e
+    LIBGL_ALWAYS_SOFTWARE=1 bash "$REPO_ROOT/console/linux/test_display_gl.sh" "$NATIVE_BIN" "$BUILD_DIR/pocket_display_gl_test"
+    E2E_RC=$?
+    set -e
+    if [ "$E2E_RC" -eq 77 ]; then
+        echo "SKIP: test_display_gl.sh found no arm64 GLES2 context under QEMU"
+    elif [ "$E2E_RC" -ne 0 ]; then
+        echo "FAIL: test_display_gl.sh exited $E2E_RC under QEMU" >&2
+        exit "$E2E_RC"
+    fi
+else
+    echo "SKIP: this arm64 build has no SDL2 (headless-only); no windowed e2e"
+fi
+
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
