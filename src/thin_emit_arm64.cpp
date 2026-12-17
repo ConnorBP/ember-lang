@@ -3763,14 +3763,22 @@ struct EmitCtx {
             return;
         }
         if (plain_from_int && to && to->is_float()) {
-            // int->float (signed; unsigned->float is rejected at sema).
-            // normalize the int to its width, then scvtf_*_x (64-bit source)
-            // — matches emit_x64's normalize + 64-bit cvtsi2sd/ss.
+            // int->float, signed and unsigned (D4b): normalize the int to its
+            // width (u8..u32 zero-extended, i8..i32 sign-extended), then a
+            // 64-bit-source convert: ucvtf for an unsigned source (every
+            // unsigned width is zero-extended, so it is exact for u8..u32 and
+            // right for u64's top bit), scvtf otherwise. One rounding, like
+            // emit_x64's cvtsi2sd/ss (with its u64 fix-up).
             load_int_vreg(in.src1);    // x9 = src (normalized)
             normalize_x9(from);
             bool to_f32 = to->prim == Prim::F32;
-            if (to_f32) e.scvtf_f32_x(ArmVReg::v0, XReg::x9);
-            else        e.scvtf_f64_x(ArmVReg::v0, XReg::x9);
+            if (from->is_uint()) {
+                if (to_f32) e.ucvtf_f32_x(ArmVReg::v0, XReg::x9);
+                else        e.ucvtf_f64_x(ArmVReg::v0, XReg::x9);
+            } else {
+                if (to_f32) e.scvtf_f32_x(ArmVReg::v0, XReg::x9);
+                else        e.scvtf_f64_x(ArmVReg::v0, XReg::x9);
+            }
             record_dst_v0(in.dst, to);
             pin_float_dst(in.dst, in.meta, to);
             return;

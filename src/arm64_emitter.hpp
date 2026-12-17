@@ -651,6 +651,9 @@ public:
     void scvtf_f32_x(ArmVReg d, XReg n) { insn(0x9E220000u | (r(n)<<5) | v(d)); }  // x64 -> f32
     void scvtf_f64_w(ArmVReg d, XReg n) { insn(0x1E620000u | (r(n)<<5) | v(d)); }  // w32 -> f64
     void scvtf_f64_x(ArmVReg d, XReg n) { insn(0x9E620000u | (r(n)<<5) | v(d)); }  // x64 -> f64
+    // ucvtf — unsigned int -> float (D4b)  [verified: ucvtf d0,x0 = 0x9E630000; ucvtf s0,x0 = 0x9E230000]
+    void ucvtf_f32_x(ArmVReg d, XReg n) { insn(0x9E230000u | (r(n)<<5) | v(d)); }  // u64 -> f32
+    void ucvtf_f64_x(ArmVReg d, XReg n) { insn(0x9E630000u | (r(n)<<5) | v(d)); }  // u64 -> f64
 
     // fcvtzs — float -> int  [verified: fcvtzs w0,s0 = 0x1E380000; fcvtzs x0,d0 = 0x9E780000; ...]
     void fcvtzs_w_f32(XReg d, ArmVReg n) { insn(0x1E380000u | (v(n)<<5) | r(d)); }  // f32 -> w32

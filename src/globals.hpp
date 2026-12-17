@@ -198,10 +198,10 @@ inline bool global_fold_f64(const Expr& e, double& out, int depth) {
             if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
             const bool wide_unsigned = from->is_uint() && from->byte_size() >= 8;
             if (to->prim == Prim::F32) {   // one rounding, like the hardware conversion
-                out = wide_unsigned ? double(float(uint64_t(v))) : double(float(v));
+                out = wide_unsigned ? double(numconv::u64_to_f32(uint64_t(v))) : double(numconv::i64_to_f32(v));
                 return true;
             }
-            d = wide_unsigned ? double(uint64_t(v)) : double(v);
+            d = wide_unsigned ? numconv::u64_to_f64(uint64_t(v)) : numconv::i64_to_f64(v);
         } else {
             return false;
         }

@@ -52,6 +52,7 @@ inline int64_t f32_to_int_sat(float v, int bits, bool is_unsigned) {
 // int -> float: one round-to-nearest-even each (the C++ conversions are
 // correctly rounded; spelled out so every folder uses the same functions).
 inline double u64_to_f64(uint64_t v) { return double(v); }
+inline double i64_to_f64(int64_t v)  { return double(v); }
 inline float  u64_to_f32(uint64_t v) { return float(v); }
 inline float  i64_to_f32(int64_t v)  { return float(v); }
 

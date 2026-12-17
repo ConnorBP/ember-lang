@@ -1573,16 +1573,20 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.write_float_dst(in.dst, in.meta, to, v);
                     break;
                 }
-                // int -> float (signed; unsigned->float rejected at sema)
+                // int -> float, signed and unsigned sources: ONE rounding to
+                // nearest even (scvtf/ucvtf, cvtsi2ss/sd with the u64 fix-up,
+                // WASM f32.convert_i64_*). The source is normalized to its
+                // width first, so u8..u32 are zero-extended and i8..i32
+                // sign-extended; only u64 reads the full pattern as unsigned.
+                // The f32 value widened back to double is exact, so the
+                // narrowing inside write_float_dst is a no-op.
                 if (from_int && to && to->is_float()) {
-                    int64_t v = normalize_int(ic.read_int_vreg(in.src1), from);
-                    // F191: round ONCE to the target width (scvtf s0, x / C++
-                    // float(int64) / WASM f32.convert_i64_s are all correctly
-                    // rounded). Going int64 -> double -> float rounded twice
-                    // for |v| > 2^53 and could differ from the JIT. The f32
-                    // value widened back to double is exact, so the narrowing
-                    // inside write_float_dst is a no-op.
-                    const double d = (to->prim == Prim::F32) ? double(float(v)) : double(v);
+                    const int64_t v = normalize_int(ic.read_int_vreg(in.src1), from);
+                    const bool u64src = from->is_uint() && from->byte_size() >= 8;
+                    const bool f32 = to->prim == Prim::F32;
+                    double d;
+                    if (u64src) d = f32 ? double(numconv::u64_to_f32(uint64_t(v))) : numconv::u64_to_f64(uint64_t(v));
+                    else        d = f32 ? double(numconv::i64_to_f32(v))           : numconv::i64_to_f64(v);
                     ic.write_float_dst(in.dst, in.meta, to, d);
                     break;
                 }

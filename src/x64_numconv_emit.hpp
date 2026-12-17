@@ -112,4 +112,32 @@ inline void emit_f2i_sat(X64Emitter& e, bool from_f64, int bits, bool is_unsigne
     e.bind(lo_ok);
 }
 
+// int -> float `as` (D4b), one rounding to nearest even.
+// In:  rax = the source, already normalized to its width (u8..u32 are
+//      zero-extended, i8..i32 sign-extended, 64-bit values as is).
+// Out: xmm0 = the f64 (or f32 when !to_f64). Clobbers rax, rcx and the flags
+//      (only the u64 path uses rcx). Everything except u64 is one 64-bit
+//      cvtsi2sd/ss. u64 with the top bit set halves the value keeping the
+//      sticky low bit ((x >> 1) | (x & 1)), converts, then doubles: the
+//      halved value rounds exactly as the original would.
+inline void emit_i2f(X64Emitter& e, bool from_u64, bool to_f64) {
+    auto cvtsi = [&](uint8_t modrm) {
+        e.byte(to_f64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2A); e.byte(modrm);
+    };
+    if (!from_u64) { cvtsi(0xC0); return; }                 // cvtsi2sd/ss xmm0, rax
+    Label big = e.alloc_label(), done = e.alloc_label();
+    e.byte(0x48); e.byte(0x85); e.byte(0xC0);               // test rax, rax
+    e.jcc(Cond(0x8), big);                                  // js: top bit set
+    cvtsi(0xC0);
+    e.jmp(done);
+    e.bind(big);
+    e.mov_reg_reg(Reg::rcx, Reg::rax);
+    e.shr_reg_imm8(Reg::rcx, 1);                            // rcx = x >> 1
+    e.byte(0x83); e.byte(0xE0); e.byte(0x01);               // and eax, 1
+    e.byte(0x48); e.byte(0x09); e.byte(0xC1);               // or rcx, rax
+    cvtsi(0xC1);                                            // cvtsi2sd/ss xmm0, rcx
+    if (to_f64) e.addsd_xmm(Xmm::xmm0, Xmm::xmm0); else e.addss_xmm(Xmm::xmm0, Xmm::xmm0);
+    e.bind(done);
+}
+
 }}  // namespace ember::x64conv

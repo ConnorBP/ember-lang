@@ -4149,10 +4149,10 @@ struct EmitCtx {
             }
             return;
         }
-        if (plain_from_int && !from->is_uint() && to && to->is_float()) {
+        if (plain_from_int && to && to->is_float()) {
             load_int_vreg(in.src1);
             normalize_rax(from);
-            e.byte(to->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2A); e.byte(0xC0); // cvtsi2sd/ss
+            x64conv::emit_i2f(e, from->is_uint() && int_bits(from) == 64, to->prim == Prim::F64);
             record_dst_rax(in.dst, to);
             if (in.meta.frame_off != 0 && in.dst != 0) {
                 store_xmm0_to_rbp(e, in.meta.frame_off, to);

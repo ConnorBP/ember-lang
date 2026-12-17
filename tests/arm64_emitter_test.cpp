@@ -806,6 +806,13 @@ static void test_fp_int_conv() {
     // scvtf d0,x0 = 0x9E620000  [llvm-mc: [0x00,0x00,0x62,0x9e]]
     e.scvtf_f64_x(VReg::v0, XReg::x0);
     check_last_insn(e, 0x9E620000, "scvtf_f64_x");
+    // ucvtf s0,x0 = 0x9E230000; ucvtf d0,x9 = 0x9E630120 (aarch64-linux-gnu-as + objdump)
+    e.ucvtf_f32_x(VReg::v0, XReg::x0);
+    check_last_insn(e, 0x9E230000, "ucvtf_f32_x");
+    e.ucvtf_f64_x(VReg::v0, XReg::x9);
+    check_last_insn(e, 0x9E630120, "ucvtf_f64_x");
+    e.ucvtf_f32_x(VReg::v7, XReg::x0);
+    check_last_insn(e, 0x9E230007, "ucvtf_f32_x d=v7");
     // fcvtzs w0,s0 = 0x1E380000  [llvm-mc: [0x00,0x00,0x38,0x1e]]
     e.fcvtzs_w_f32(XReg::x0, VReg::v0);
     check_last_insn(e, 0x1E380000, "fcvtzs_w_f32");

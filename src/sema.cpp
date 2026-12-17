@@ -4981,10 +4981,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // so enum_from_int is false) — reclassify via `as` is deliberately out.
         const bool enum_to_int = from && !from->enum_name.empty() && is_plain_integer(to);
         const bool float_to_float = from && to && from->is_float() && to->is_float();
-        // int -> float is signed-only (unsigned sources arrive with D4b); float ->
-        // int is allowed for every plain integer target, signed or unsigned
-        // (saturating at the target width, TYPE_SYSTEM.md section 6.4).
-        const bool int_float = (is_plain_integer(from) && !from->is_uint() && to && to->is_float()) ||
+        // int -> float is allowed for every plain integer source, signed or
+        // unsigned (one rounding to nearest even); float -> int for every plain
+        // integer target (saturating at the target width, TYPE_SYSTEM.md 6.4).
+        const bool int_float = (is_plain_integer(from) && to && to->is_float()) ||
                                (from && from->is_float() && is_plain_integer(to));
         if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
             sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
@@ -7930,8 +7930,10 @@ struct ConstFolder {
             const bool single = to->prim == Prim::F32;
             if (v.kind == K::Float) out = make_float(v.d, single);
             else if (v.kind == K::Int && single)   // one rounding, like the hardware conversion
-                out = make_float(is_unsigned_64(from) ? double(float(uint64_t(v.i))) : double(float(v.i)), true);
-            else if (v.kind == K::Int) out = make_float(is_unsigned_64(from) ? double(uint64_t(v.i)) : double(v.i), false);
+                out = make_float(is_unsigned_64(from) ? double(numconv::u64_to_f32(uint64_t(v.i)))
+                                                      : double(numconv::i64_to_f32(v.i)), true);
+            else if (v.kind == K::Int) out = make_float(is_unsigned_64(from) ? numconv::u64_to_f64(uint64_t(v.i))
+                                                                             : numconv::i64_to_f64(v.i), false);
             else return fail("casts a bool to a float");
             return true;
         }

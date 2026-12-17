@@ -4109,7 +4109,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             in.meta.type = to; in.meta.is_f32 = (to->prim == Prim::F32) ? 1 : 0; in.meta.width = (to->prim == Prim::F32) ? 4 : 8;
             return { LoweredValue::Scalar, res, 0, to };
         }
-        if (plain_from_int && !from->is_uint() && to && to->is_float()) {
+        if (plain_from_int && to && to->is_float()) {
             VReg res = new_vreg(to);
             ThinInstr& in = emit(ThinOp::Cast, res, operand.vreg, 0, loc);
             in.meta.type = to; in.meta.is_f32 = (to->prim == Prim::F32) ? 1 : 0; in.meta.width = (to->prim == Prim::F32) ? 4 : 8;

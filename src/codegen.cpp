@@ -4308,9 +4308,9 @@ void CG::eval(const Expr& ex) {
                 { e.byte(0xF2); e.byte(0x0F); e.byte(0x5A); e.byte(0xC0); } // cvtsd2ss
             return;
         }
-        if (plain_from_int && !from->is_uint() && to && to->is_float()) {
+        if (plain_from_int && to && to->is_float()) {
             normalize_rax(from);
-            e.byte(to->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2A); e.byte(0xC0);
+            x64conv::emit_i2f(e, from->is_uint() && int_bits(from) == 64, to->prim == Prim::F64);
             return;
         }
         if (from && from->is_float() && plain_to_int) {
