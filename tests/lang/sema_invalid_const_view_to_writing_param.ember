@@ -1,0 +1,11 @@
+// expect-error: writes through parameter 1
+// GA-SAFE-01b: a const view passed to a script fn that writes through that slice param.
+const C: i64[4] = [1, 2, 3, 4];
+fn fill(s: i64[]) -> i64 {
+    s[0] = 1;
+    return 0;
+}
+fn main() -> i64 {
+    fill(C[..]);
+    return C[0];
+}

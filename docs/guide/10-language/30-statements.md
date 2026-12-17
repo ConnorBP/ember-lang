@@ -169,7 +169,7 @@ A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;
 
 ## match
 
-`match (expr) { pattern => body, ... }` picks the first arm whose pattern fits the value. There is no fallthrough. A pattern is an integer or bool literal, `_` for anything else, or a struct pattern such as `Point{x, y}`; `if cond` after a pattern makes the arm apply only when the condition holds.
+`match (expr) { pattern => body, ... }` picks the first arm whose pattern fits the value. There is no fallthrough. A pattern is an integer or bool literal, `_` for anything else, or a struct pattern such as `Point{x, y}`; `if cond` after a pattern makes the arm apply only when the condition holds. A `match` (or `switch`) on a typed enum or `bool` with no `_` / `default` arm that misses variants compiles, but prints a warning naming the missing variants; add the arms or a `_` arm to silence it.
 
 ```ember
 fn size_word(n: i64) -> i64 {

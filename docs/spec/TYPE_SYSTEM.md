@@ -572,6 +572,47 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   enforcement, zero runtime cost - storage is identical to `let`, just with
   write-after-init rejected). `expr` is typechecked normally (implicit
   conversions per Section 6 apply).
+- **Deep constness for direct writes (GA-SAFE-01a).** A `const` aggregate, local
+  or global, is deeply immutable for every direct write: any assignment target
+  (`=`, a compound assignment, `++`/`--`) that is a chain of struct fields and
+  fixed-array elements rooted at a `const` binding is a compile error
+  (`cannot modify 'c.a[...].x': 'c' is const (const aggregates are deeply
+  immutable)`), so `c.f = 1`, `c.a[1].x = 2`, `c.n += 1`, `c.n++` and `C[0] = 7`
+  inside a lambda body are all rejected. The chain **stops** (the write is
+  allowed) at a slice element (`h.data[0] = 5` where `data: i64[]` writes the
+  slice's backing storage, not the const object), at a GC-ref base and at a
+  dereference. A lambda cannot capture a local aggregate at all in v1, so a local
+  const aggregate cannot be written through a capture. Only the `const` keyword
+  makes a binding deeply immutable: a non-`mut` `let` aggregate (`let a: i64[4]`)
+  keeps its current behaviour (elements writable; GA-SAFE-10, undecided).
+- **Const views (GA-SAFE-01b).** `C[..]` of a const aggregate has the ordinary
+  slice type `T[]` (there is no separate read-only slice type); sema tracks where
+  the view goes instead. A *const view* is `C[..]` whose base chain roots at a
+  `const` binding, a local initialized or assigned from one, an alias of such a
+  local, or a ternary of these.
+  - **Error:** a write through a const-view local (`s[i] = v`, `s[i] += v`,
+    `s[i]++`, `s[i].f = v`; same text as the direct-write error), and passing a
+    const view to a script fn parameter the callee provably writes through
+    (`'fill' writes through parameter 1; 'C' is const`). "Writes through" is
+    computed per fn as a fixpoint over the call graph: an element store, compound
+    assignment or `++`/`--` through the param or an alias of it, or passing it on to
+    a callee that writes; recursion converges.
+  - **Warning (never changes compile success):** passing a const view to a
+    parameter that *may* be written (the param reaches a native, fn handle, lambda,
+    indirect or cross-module call, or escapes by being stored to a global / field,
+    returned or handed to a borrowing callee): `'<callee>' may write through
+    parameter <n>; '<name>' is const (cannot be proven read-only)`; and returning a
+    const view or storing it to a global or field: `const data escapes as a mutable
+    slice`.
+  - Read-only helpers (`fn sum(s: i64[]) -> i64`) keep accepting const views with no
+    diagnostic, which is why the check is interprocedural rather than a read-only
+    `const T[]` type (that would need new syntax and would reject natives that read
+    a slice).
+  - **Not tracked:** the taint is flow-insensitive per statement order (a view
+    assigned to a local *after* a write earlier in a loop body is not seen), is not
+    carried through a by-value lambda capture, a struct or array holding the view,
+    or a call result (`id(C[..])`), and writes by natives are assumed possible, not
+    proven.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces
@@ -860,6 +901,16 @@ no-fallthrough arms (unlike `switch`). The type rules:
   match with no wildcard and no matching arm falls through to the exit (no-op).
   A non-exhaustive match is not a compile error (unlike a non-void function
   missing a return path). The wildcard is the way to guarantee exhaustiveness.
+  **Warning (GA-LANG-07 stage 1).** A `match` or `switch` on a typed enum or a
+  `bool` with no `_` / `default` arm that leaves variants uncovered produces a
+  *warning* (never an error; compile success and test results are unchanged) at
+  the statement's line: `match on enum 'Color' is not exhaustive: missing
+  variant(s) Green, Blue; add the arm(s) or a '_' arm`, `match on bool is not
+  exhaustive: missing false; add the arm or a '_' arm`, and for `switch`: `switch
+  on enum 'Color' has no default and does not cover variant(s) Green, Blue; add
+  the case(s) or a default`. A variant is covered when an arm without a guard
+  has its value; a guarded arm covers nothing. Integer subjects and untyped
+  enums are not checked. Exhaustiveness-based return analysis is still TODO.
 - **No fallthrough.** Each arm is a separate branch; there is no `break` and no
   fallthrough-to-next-arm (the body jumps to the match exit). An arm body may
   be a block (`{ ... }`) or a single statement (`expr;` / `return ...;` / etc.).

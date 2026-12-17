@@ -247,6 +247,7 @@ add_library(ember STATIC
     src/keyed_dispatch.cpp
     src/key_provider.cpp          # Red 5: immutable provider boundary + dispatch key adapter (§6.1)
     src/gc.cpp              # GC: tracing mark-sweep core (foundational infra for lambdas/coroutines)
+    src/store_context.cpp   # per-context extension-store quotas (HandleTable charging, OutOfMemory delivery)
     src/safety.cpp          # process-wide failsafes: RSS memory cap, recursion depth guard, deadline
 )
 target_include_directories(ember PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -798,6 +799,31 @@ add_test(NAME for_each_array COMMAND for_each_array_test)
 add_executable(for_each_map_test examples/for_each_map_test.cpp)
 target_link_libraries(for_each_map_test PRIVATE ember ember_frontend ember_ext_array ember_ext_map)
 add_test(NAME for_each_map COMMAND for_each_map_test)
+
+# handle_table_test: generation-tagged HandleTable<T> (GA-SAFE-03): first handle 1,
+# stale/forged handle rejection, epoch after reset, generation growth, 4-thread stress.
+add_executable(handle_table_test tests/handle_table_test.cpp)
+target_include_directories(handle_table_test PRIVATE src)
+find_package(Threads REQUIRED)
+target_link_libraries(handle_table_test PRIVATE ember Threads::Threads)
+add_test(NAME handle_table COMMAND handle_table_test)
+set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
+
+# store_quota_test: per-context extension-store quotas (GA-SAFE-03 part 2): two
+# contexts on two threads, handle/byte quota, credit on free/reset, process-default
+# quota without a context, OutOfMemory through the interpreter and the JIT.
+add_executable(store_quota_test tests/store_quota_test.cpp)
+target_link_libraries(store_quota_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_map ember_ext_math Threads::Threads)
+add_test(NAME store_quota COMMAND store_quota_test)
+set_tests_properties(store_quota PROPERTIES TIMEOUT 120)
+
+# store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
+# concurrent allocations from another context/thread (F-5), plus a polling MPMC
+# consumer against a pushing thread (no table mutex across a wait).
+add_executable(store_race_test tests/store_race_test.cpp)
+target_link_libraries(store_race_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_sync)
+add_test(NAME store_race COMMAND store_race_test)
+set_tests_properties(store_race PROPERTIES TIMEOUT 300)
 
 # ext_sync_test: cross-thread sync primitives (atomics, swap buffer, SPSC/MPSC/MPMC
 # queues) per docs/plan_SYNC_QUEUES.md. Tier-1 single-thread functional coverage
@@ -1736,6 +1762,13 @@ set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
 add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
+
+# GA-LANG-07 stage 1: the missing-variant warning reaches the CLI user (exit 42 = the
+# fixture's own result; the match is non-exhaustive but still compiles and runs)
+add_test(NAME match_missing_variant_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
+set_tests_properties(match_missing_variant_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION "line [0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
 
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)

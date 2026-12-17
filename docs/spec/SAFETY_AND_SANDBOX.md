@@ -344,6 +344,128 @@ Summary of the safety-relevant policy decisions:
   - this is a performance optimization, not a safety weakening, since
   the check still definitely happens, just earlier.
 
+### 5a. Extension store handles (generation-tagged)
+
+Every extension store (`string`, `array`, `map`, `vec2/3/4`, `quat`, `mat4`,
+the `sync` atomics/swap buffers/queues, `thread`, `coroutine`, `lifecycle`
+routines, `io` dirs and procs, and the self-hosted shared coroutines) is a
+`HandleTable<T>` (`src/handle_table.hpp`). A script-visible handle is an `i64`:
+
+    handle = (generation << 32) | (index + 1)
+
+- `0` is the null handle and is never issued; every issued handle is positive.
+  In a fresh process the first handle of a store is `1`.
+- Freeing a slot bumps its generation, so a stale handle (freed, or freed and
+  reused by another object) is **rejected** and never acts on the slot's next
+  owner. The natives keep their existing defined errors: they return `0` (or
+  the type's neutral value) or do nothing. A forged handle (random high bits,
+  an out-of-range index, a negative value) is rejected the same way.
+- `reset()` (between `ember test` cases, `--in-process`, hosts that reuse a
+  process) invalidates **every** handle issued before it: the table epoch moves
+  past the highest generation ever issued.
+- Handle values can therefore exceed 2^32 after a slot is reused or a store is
+  reset. Scripts and hosts must not keep handles in 32-bit fields. Handles above
+  2^53 would lose precision if they ever reached JS as numbers; generations stay
+  far below 2^21 in practice and the epoch bump is kept minimal.
+- A slot whose generation would pass 2^31-1 is retired and never reused.
+- Existing per-store caps still apply (maps 100000, sync slots 2^20, 1 GiB per
+  container). Per-context byte and handle quotas sit below them (5b).
+
+Lock rules (for extension authors): a table's mutex never covers blocking or
+re-entrant work (no script code, no queue wait, no join, no fiber switch, no
+call back into the same table); stores whose objects block or run code hold
+`shared_ptr` slots and work on a copy-out lease; a native with two handles of
+one table takes one lock, never nested ones; GC trace callbacks walk a store
+with `for_each`. The host accessors `ext_string::slot()` and
+`ext_array::get_bytes()` return raw pointers and are **not safe with concurrent
+contexts**; use `ext_string::copy()`, `ext_array::copy_bytes()` or
+`ext_array::with_bytes()`.
+
+### 5b. Per-context store quotas and the `OutOfMemory` trap
+
+Every `HandleTable` allocation and every growth of a stored object (array
+push/resize, map insert) charges the **calling context's** `StoreQuota`
+(`src/store_context.hpp`): one handle, plus the payload bytes, plus a fixed
+**64 bytes of per-handle overhead** (so a flood of tiny objects, vec3 or
+atomics, is bounded by the byte quota too, not only by the handle quota).
+`free`, shrinking and `reset()` credit the quota **the entry was charged to**
+(the entry keeps a `shared_ptr` to it), so a context that dies before its
+handles leaves no dangling accounting.
+
+Which context is charged (`store_context()`): the thread-local scope a host
+opens with `StoreContextScope(&ctx)` around its script calls (the CLI, the
+engine's keyed safe-call API, every `interpret_thin_*` entry, `ember_wasm`,
+`ember_stub_main`, `game_host`, the console runtime), else `tls_worker_context`
+(an in-context `thread_spawn` worker), else the **process-default quota** (same
+limits). With no context, an exhausted quota is a plain refusal: the native
+returns `0` and nothing traps, exactly as before quotas existed.
+
+| limit (per context) | default | how to change |
+|---|---|---|
+| `bytes_limit`   | 256 MiB (`DEFAULT_STORE_BYTES_LIMIT`) | `ember_cli --mem-limit SIZE`; embedders set `ctx.store_quota->bytes_limit` |
+| `handles_limit` | 4,194,304 = 2^22 (`DEFAULT_STORE_HANDLES_LIMIT`) | embedders set `ctx.store_quota->handles_limit` |
+
+`SIZE` is bytes with an optional `K`/`M`/`G` suffix (powers of 1024); `0` lifts
+both caps. `--mem-limit N` and `--mem-limit=N` both work for `run`, `test`,
+`bench`, `--tick`, `live` and `pipe`; in an `ember test` file the header
+`// flags: --mem-limit=N` applies to that file (a value at or below the default
+is always honoured, a larger value or `0` needs `--trust-test-flags`, like
+`--ffi`).
+
+**Why these defaults (measured, in-tree, peak per context including the 64 B
+overhead; defaults are 4x the largest peak rounded up to a power of two):**
+
+| workload | peak handles | peak bytes |
+|---|---|---|
+| `ember bench self_hosted/full_pipeline_test.ember --fn main --ffi` (25 runs of `main` on one context, no reset) | 645,925 | 55,991,575 |
+| the full `ctest` set (extension, gc, conc, engine, console, self-hosted tests) | 200,129 | 32,000,264 (one 32 MB container) |
+| `tests/lang` (689 fixtures, one process each) | 1,004 | 32,000,064 (one 32 MB container) |
+| `demo/game --tick --tick-count 200` | 13,500 | 1,026,000 |
+| `examples/scripts/*`, `demo/main`, `demo/compiler` | 35 | 2,442 |
+| console carts (3600 ticks each) | 0 | 0 |
+
+645,925 handles x 4 = 2.6 M, hence 2^22 handles; 56 MB x 4 = 224 MB, hence
+256 MiB. Not measured: `bench/run_bench.sh` (the harness needs MinGW), the
+`vst3_wrapper` hosts.
+
+**Delivery.** A native cannot longjmp, so a refused charge (or a `bad_alloc`)
+returns `0` and records a *pending trap* on the context
+(`raise_pending_trap(ctx, TrapReason::OutOfMemory, "<store> quota exceeded")`:
+first one wins, `budget_remaining` is saturated to 0). The trap is delivered
+after the table lock is released (a table lock is never held across trap
+delivery):
+
+- **interpreter** (`thin_interp`, WASM console, Pocket): immediately, at the
+  native call that was refused;
+- **JIT** (x64, ARM64, the Win64 tree-walker): at the **next budget check** (a
+  function entry or a loop back-edge) as `BudgetExceeded`. Code between the
+  refused native and that check sees the null handle (`0`) and keeps running, so
+  it must treat `0` as "no object", as it must for any failed allocation;
+- hosts report it with `effective_trap(ctx)` / `effective_trap_detail(ctx)`
+  (the pending reason/detail when set, else `last_trap`/`last_error`) and must
+  also look at `pending_trap` after a **normal return** (a program with no
+  budget check after the refusal). The CLI prints
+  `ember: RUNTIME TRAP: string quota exceeded (out of memory) (raise with --mem-limit)`
+  and exits 70; the keyed safe-call API reports `ok=false, trapped=true,
+  trap=OutOfMemory`; `ember test` matches `// expect-trap: out of memory`.
+
+`reset_for_call()` clears the pending trap, not the quota usage (handles live
+until their store is reset). A pending trap survives coroutine and thread
+switches (it is not part of any saved state; `budget_remaining` is shared).
+
+**RSS failsafe.** `safety::check_memory_limit()` (section 8) is now also called
+from store growth, throttled to once per 64 MiB of cumulative charged growth,
+outside the table lock. The quota is the recoverable limit; the 2 GiB RSS
+abort remains the last resort for what the quota does not see.
+
+**Long sessions.** Handles are only reclaimed by `reset()` (GA-RT-01 is still
+open). `ember run --tick` and a game host never reset, so a session that
+allocates every frame now ends in `OutOfMemory` instead of growing to the RSS
+abort. At the defaults, `demo/game` (about 73 handles, 5.6 KB per tick) runs
+roughly 48,000 ticks (about 13 minutes at 60 Hz) before the byte quota ends it;
+raise it with `--mem-limit`. `ember live` builds a new context per tick, so its
+quota restarts every tick and the RSS failsafe is its bound.
+
 ## 6. FFI permission gating (`PERM_FFI`)
 
 - Every `NativeFn` registration carries a `permission` bitfield
@@ -428,6 +550,10 @@ host-callable functions (mirrors the surveyed native-JIT language's `runtime_err
     declared width traps. Release builds wrap; unsigned arithmetic wraps in
     both. Design: CODEGEN_SPEC.md Section 10.3. Float-to-integer `as`
     never traps: it saturates (TYPE_SYSTEM.md Section 6).
+- **`OutOfMemory` is a pending trap** (5b): a store native that is refused
+  records it on the context instead of unwinding; the interpreter traps at the
+  native call, the JIT at the next budget check, and hosts read it with
+  `effective_trap`.
 - **All traps funnel through one unwind primitive.** There is exactly
   one "abort this guarded entry" mechanism in the whole engine
   (Section 2's host-managed checkpoint); bounds/budget/depth/div-zero/overflow/
@@ -578,6 +704,9 @@ round:
   context; host producer/consumer threads touch only the queue HOST storage
   via the `_host` accessors, never the context) — they do not make a
   `context_t` safe for concurrent calls.
+- **Handle reclamation.** Quotas bound the stores; they do not shrink them.
+  Handles are freed only by explicit `*_free` natives and `reset()` (GA-RT-01),
+  so long `--tick` sessions end in `OutOfMemory` at the quota (5b).
 - **Speculative-execution/side-channel classes** (Section 1) - out of scope,
   consistent with every other embedded-scripting engine surveyed.
 

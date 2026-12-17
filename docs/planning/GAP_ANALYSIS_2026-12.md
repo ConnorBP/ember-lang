@@ -787,7 +787,7 @@ preprocessor, no method syntax.
   - Treat an exhaustive match whose arms all terminate as terminating.
   - Add `A | B` and `lo..=hi` patterns, lowered to compare cascades or jump tables.
   - Make a match expression an optional follow-up.
-- **Tracked:** no.
+- **Tracked:** no. **Status:** stage 1 (the missing-variant warning for `match`/`switch` on a typed enum or bool) DONE; exhaustive return analysis and patterns TODO.
 
 #### GA-LANG-08 — There is no language-level `assert`, and WASM asserts pass silently
 - **Priority / effort / deps:** P1 · S · none (GA-DIAG-04 for richer locations)
@@ -970,7 +970,18 @@ preprocessor, no method syntax.
   - Edit `TYPE_SYSTEM.md` §11.5 and the sema comment so the spec states deep constness.
   - **Compat:** the blast radius is small, but do an in-tree sweep first. Error by default
     after the sweep; a warning with `--strict-const` available during it.
-- **Tracked:** no. Sema documents the shallow behaviour as intended.
+- **Status: DONE (2026-12, fix/p0-batch-2-safety).** (a) Direct writes through a `const`
+  Field/Index chain are errors (GA-SAFE-01a). (b) The indirect hole is closed by an
+  interprocedural check, not a read-only `const T[]` type: sema computes per-fn
+  `written_params` / `may_write_params` (fixpoint over the call graph, alongside the slice
+  borrow/retain facts), taints locals that hold a `C[..]` view, and reports an error for a
+  write through a tainted local or a const view passed to a provably-writing param, and a
+  warning where a write cannot be ruled out (native, fn handle, lambda, escape). Read-only
+  helpers keep working. In-tree sweep: 0 `[..]` views of a const aggregate in console/carts,
+  market, examples, self_hosted, demo, docs or the pre-existing tests, so no `--strict-const`
+  transition was needed; the only hits are the new test pins (`tests/lang/sema_*_const_view_*`).
+  See `TYPE_SYSTEM.md` §11.5. GA-SAFE-10 (non-`mut` `let` aggregates) is unchanged.
+- **Tracked:** yes (above).
 
 #### GA-SAFE-10 — Writes through non-`mut` `let` aggregates (user decision)
 - **Priority / effort / deps:** decision · M · a user answer (§9, question 7)
@@ -1023,6 +1034,7 @@ preprocessor, no method syntax.
 - **Tracked:** only `BACKLOG_2026-12-01` §3.3, in the narrow form.
 
 #### GA-SAFE-03 — Extension stores: no quota, failures return a silent null, handles have no generation tag, accessors race
+- **Status: DONE** (fix/p0-batch-2-safety): one `HandleTable<T>` with generation-tagged handles for every store, race-free accessors, per-context quotas (256 MiB / 2^22 handles, measured, `docs/spec/SAFETY_AND_SANDBOX.md` 5b), `TrapReason::OutOfMemory`, `--mem-limit`, `check_memory_limit` wired. GA-RT-01 (reclaiming handles) stays TODO.
 - **Priority / effort / deps:** P0 · M · none
 - **Evidence:**
   - `dbl2`, run with no permissions, reached a 5.2 GB VmHWM. Neither the RSS failsafe nor the
@@ -2147,9 +2159,9 @@ by the review; pointers, not corrections).
 | GA-IOS-02 | Interpreter host backend + parity gate | U | L | — |
 | GA-IOS-03 | Ember Pocket for iOS (staged) | U | L | IOS-01, POCKET-01/02/06, BORDER-01–04 |
 | GA-LANG-01 | `throw` runs defers | P0 | M | — |
-| GA-SAFE-01 | Deep constness for `const` aggregates | P0 | M | — |
+| GA-SAFE-01 | Deep constness for `const` aggregates (DONE: direct writes + const-view check) | P0 | M | — |
 | GA-SAFE-02 | Globals: fold const aggregates (P0); diagnose non-foldable (P1) | P0/P1 | S–M | — |
-| GA-SAFE-03 | HandleTable: quota, OOM trap, generations | P0 | M | — |
+| GA-SAFE-03 | HandleTable: quota, OOM trap, generations (DONE) | P0 | M | — |
 | GA-TOOL-12 | `ember test` compiles unannotated files (false greens) | P0 | S | — |
 | GA-LANG-02 | Deterministic float→int (before the IOS-02 parity gate) — C++ DONE, self-hosted mirror remains | P1 | S | — |
 | GA-SAFE-04 | Permission split (with GA-DOCS-01) | P1 | M | — |
@@ -2171,7 +2183,7 @@ by the review; pointers, not corrections).
 | GA-LANG-04 | Slice `len` + sub-slicing | P1 | M | — |
 | GA-LANG-05 | Literal fixes — PARTIAL (`1.5e3` done) | P1 | S | — |
 | GA-LANG-06 | Narrow constant adaptation (B-F10) | P1 | S–M | — |
-| GA-LANG-07 | Exhaustive match (missing-variant diagnostic first) + patterns | P1 | M | — |
+| GA-LANG-07 | Exhaustive match (missing-variant diagnostic first) + patterns (stage 1 warning DONE; return analysis and patterns TODO) | P1 | M | — |
 | GA-LANG-08 | `assert` builtin | P1 | S | — |
 | GA-LANG-09 | Self-hosted language parity | P1 | M | LANG-01/04 |
 | GA-SAFE-05 | Checked arithmetic + int semantics — DONE except `@checked` / debug-by-default | P1 | M | — |

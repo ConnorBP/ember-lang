@@ -1,0 +1,6 @@
+// expect-error: is const
+fn entry() -> i64 {
+    const arr: i64[3] = [1, 2, 3];
+    arr[1] = 9;
+    return arr[1];
+}

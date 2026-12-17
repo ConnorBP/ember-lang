@@ -5,6 +5,7 @@
 #include "ext_mat.hpp"
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
+#include "handle_table.hpp"     // generation-tagged handles (GA-SAFE-03)
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -16,72 +17,58 @@ namespace ember::ext_mat {
 
 // --- mat4 host store (opaque i64 handle; host owns 16 floats, row-major) ---
 struct Mat4 { float m[16]; };
-static std::vector<Mat4> g_mat4s;
-// Serializes all g_mat4s store operations (push_back in m4_new_zero /
-// m4_new_identity, m4_slot lookups) so concurrent context_t's calling mat4
-// natives cannot race on vector reallocation (Sec-5). Mirrors the g_store_mutex
-// pattern in ext_sync.cpp and g_mutex in ext_lifecycle.cpp.
-static std::mutex g_store_mutex;
-static int64_t m4_new_zero() noexcept {
+// Generation-tagged handles (src/handle_table.hpp); the table's own mutex
+// serializes every operation (Sec-5). Two-handle natives take ONE lock.
+static HandleTable<Mat4> g_mat4s;
+using MLock = HandleTable<Mat4>::Locked;
+static int64_t m4_new(MLock& L, const Mat4& v) noexcept {
     try {
-        Mat4 z{}; g_mat4s.push_back(z);
-        return int64_t(g_mat4s.size());
+        return L.alloc(Mat4(v), sizeof(Mat4), "mat4");
     } catch (const std::bad_alloc&) {
         return 0;
     } catch (const std::length_error&) {
         return 0;
     }
 }
-static int64_t m4_new_identity() noexcept {
-    try {
-        Mat4 id{};
-        id.m[0]=1; id.m[5]=1; id.m[10]=1; id.m[15]=1;
-        g_mat4s.push_back(id);
-        return int64_t(g_mat4s.size());
-    } catch (const std::bad_alloc&) {
-        return 0;
-    } catch (const std::length_error&) {
-        return 0;
-    }
+static int64_t m4_new_zero(MLock& L) noexcept { return m4_new(L, Mat4{}); }
+static int64_t m4_new_identity(MLock& L) noexcept {
+    Mat4 id{};
+    id.m[0]=1; id.m[5]=1; id.m[10]=1; id.m[15]=1;
+    return m4_new(L, id);
 }
-static Mat4* m4_slot(int64_t h) { if (h<1 || h>int64_t(g_mat4s.size())) return nullptr; return &g_mat4s[size_t(h-1)]; }
 extern "C" {
-    static int64_t n_mat4_new() { std::lock_guard<std::mutex> lock(g_store_mutex); return m4_new_zero(); }
-    static int64_t n_mat4_identity() { std::lock_guard<std::mutex> lock(g_store_mutex); return m4_new_identity(); }
+    static int64_t n_mat4_new() { auto L = g_mat4s.lock(); return m4_new_zero(L); }
+    static int64_t n_mat4_identity() { auto L = g_mat4s.lock(); return m4_new_identity(L); }
     static float n_mat4_get(int64_t h, int64_t row, int64_t col) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* m=m4_slot(h);
+        auto L = g_mat4s.lock();
+        auto* m=L.get(h);
         if (!m || row<0 || row>3 || col<0 || col>3) return 0;
         return m->m[size_t(row*4+col)];
     }
     static void n_mat4_set(int64_t h, int64_t row, int64_t col, float v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* m=m4_slot(h);
+        auto L = g_mat4s.lock();
+        auto* m=L.get(h);
         if (!m || row<0 || row>3 || col<0 || col>3) return;
         m->m[size_t(row*4+col)] = v;
     }
     // standard row-major 4x4 matrix product (not component-wise)
     static int64_t n_mat4_mul(int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x=m4_slot(a); auto* y=m4_slot(b);
+        auto L = g_mat4s.lock();
+        auto* x=L.get(a); auto* y=L.get(b);
         if (!x || !y) return 0;
-        // Compute into a local BEFORE allocating the result: m4_new_zero()'s
-        // push_back may reallocate g_mat4s, which would leave x/y dangling.
+        // Compute into a local BEFORE allocating the result: the alloc may grow
+        // the table, which would leave x/y dangling.
         Mat4 prod{};
         for (int r=0;r<4;++r) for (int c=0;c<4;++c) {
             float sum=0;
             for (int k=0;k<4;++k) sum += x->m[size_t(r*4+k)] * y->m[size_t(k*4+c)];
             prod.m[size_t(r*4+c)] = sum;
         }
-        int64_t h = m4_new_zero();
-        auto* out = m4_slot(h);
-        if (!out) return 0;
-        *out = prod;
-        return h;
+        return m4_new(L, prod);
     }
     static int64_t n_mat4_eq(int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x=m4_slot(a); auto* y=m4_slot(b);
+        auto L = g_mat4s.lock();
+        auto* x=L.get(a); auto* y=L.get(b);
         if (!x || !y) return 0;
         for (int i=0;i<16;++i) if (x->m[size_t(i)] != y->m[size_t(i)]) return 0;
         return 1;
@@ -113,8 +100,7 @@ void register_overloads(OpOverloadTable& overloads) {
 }
 
 void reset() {
-    std::lock_guard<std::mutex> lock(g_store_mutex);
-    g_mat4s.clear();
+    g_mat4s.reset();
 }
 
 } // namespace ember::ext_mat

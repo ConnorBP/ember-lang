@@ -240,15 +240,22 @@ static bool call_script(GameModule& m, int slot, int64_t& out) {
     // thread) when that thread could not be created. See src/lifecycle.hpp.
     c.max_call_depth = host_stack_depth_limit(DEFAULT_MAX_CALL_DEPTH);
     c.has_checkpoint = true;
+    StoreContextScope store_scope(&c);   // GA-SAFE-03: stores charge this context's quota
     if (EMBER_SETJMP(c.checkpoint)) {
         c.has_checkpoint = false;
-        std::fprintf(stderr, "game_host: script trap: %s (%s)\n", c.last_error.c_str(),
-                     trap_reason_str(c.last_trap));
+        std::fprintf(stderr, "game_host: script trap: %s (%s)\n", effective_trap_detail(c).c_str(),
+                     trap_reason_str(effective_trap(c)));
         c.reset_for_call();
         return false;
     }
     out = ember_call_void(e, &c);
     c.has_checkpoint = false;
+    if (c.pending_trap != TrapReason::None) {
+        std::fprintf(stderr, "game_host: script trap: %s (%s)\n", c.pending_detail.c_str(),
+                     trap_reason_str(c.pending_trap));
+        c.reset_for_call();
+        return false;
+    }
     return true;
 }
 static int64_t call_void(GameModule& m, int slot) {

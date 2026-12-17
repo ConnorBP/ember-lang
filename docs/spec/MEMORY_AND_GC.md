@@ -16,10 +16,12 @@ exactly one of these)
    host-mapped struct field (TYPE_SYSTEM.md Section 4). Lifetime is entirely
    the host's responsibility; ember never frees it, never tracks it.
    **Extension-owned handles** (`array`/`string`/`map`/`vec`/`quat`/`mat`/
-   `sync`/`lifecycle`) are also in this category: an opaque i64 handle indexes
-   into a host-side vector (e.g. `std::string` for the `string` extension), the
-   host owns the storage, and `reset()` clears the store between runs. The
-   owned `string` handle (Section 6) is the canonical example.
+   `sync`/`lifecycle`/`thread`/`coroutine`) are also in this category: an opaque
+   i64 handle names an entry of a host-side `HandleTable` (e.g. `std::string`
+   for the `string` extension), the host owns the storage, and `reset()` clears
+   the store between runs. Handles are generation-tagged (see
+   SAFETY_AND_SANDBOX.md "Extension store handles"): a stale or forged handle
+   is rejected. The owned `string` handle (Section 6) is the canonical example.
 3. **Module-global storage** - supported scalar/handle `global` variables,
    one fixed block per compiled/loaded module. It is independent of individual
    function pages and is unchanged by the shipped single-function reload.
@@ -230,8 +232,8 @@ There are **two** string representations in v1:
    `string` handle as the result. A `string` handle is in ownership category 2
    (host-owned, script-referenced) — the host allocates and owns the
    `std::string`; script holds the i64 handle. The handle is not a GC object
-   (the host store is a vector indexed by handle; `reset()` clears it between
-   runs for determinism). See `extensions/README.md` + `extensions/string/` +
+   (the host store is a generation-tagged handle table; `reset()` clears it
+   between runs for determinism and invalidates every old handle). See `extensions/README.md` + `extensions/string/` +
    `TYPE_SYSTEM.md` §11.7.
 
 The earlier spec claim "no distinct `string` type, no owned/heap string type in
