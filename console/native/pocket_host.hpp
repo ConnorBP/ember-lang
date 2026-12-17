@@ -59,6 +59,11 @@ struct Options {
     bool explicit_size = false; // --width, --height or --scale was given
     ember::shell::Border border = ember::shell::Border::Full;  // resolved: CLI > EMBER_POCKET_BORDER > PlatformDefaults
     bool border_explicit = false;  // --border was given
+    int look = 2;                  // resolved: CLI > EMBER_POCKET_DISPLAY > PlatformDefaults; -1 = off, else a display_core preset index
+    bool look_explicit = false;    // --display was given
+    bool calm = false;             // --calm / EMBER_POCKET_CALM=1: the Calm flash gain (never changes headless pixels)
+    bool calm_explicit = false;    // --calm was given
+    std::string dump_screen_state; // --dump-screen-state PATH: the final screen state (see write_screen_state)
 };
 
 // ---- Cart lookup & loading ----
@@ -106,6 +111,10 @@ void render_fb_rgba(uint32_t* dst_rgba, int w, int h);
 ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale);
 // Shared by the headless and windowed paths of --dump-window-ppm.
 bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb);
+// --dump-screen-state: 46,158 bytes. 'EPSS', version 1, look (0 off, 1 crisp, 2 soft, 3 glow), ladder level, calm, gain (float32 LE),
+// shown level, plane flag, 23,040 indices, 23,040 plane bytes (zeros when the plane is off), 64 palette bytes.
+constexpr size_t kScreenStateBytes = 4 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 23040 + 23040 + 64;
+bool write_screen_state(const std::string& path, int look, int ladder_level, bool calm, float gain, int shown_level);
 void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, const char* renderer, uint32_t win_fnv);
 
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market,
@@ -117,6 +126,7 @@ using RunWindowed = int (*)(const Options&, CartSource&, ember::linux_market::Ma
 struct PlatformDefaults {
     RunWindowed run_windowed = nullptr;
     ember::shell::Border border = ember::shell::Border::Full;  // default virtual console border of this platform
+    const char* display = "soft";   // default look: off, crisp, soft or glow
 };
 
 int pocket_main(int argc, char** argv, const PlatformDefaults& defaults);

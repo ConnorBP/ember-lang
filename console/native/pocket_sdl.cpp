@@ -793,6 +793,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    if (!opt.dump_screen_state.empty()) {
+        const uint8_t* d = ec_display();
+        if (!write_screen_state(opt.dump_screen_state, opt.look, 0, opt.calm, 1.0f, d ? int(d[1]) : 100)) {
+            std::fprintf(stderr, "error: failed to write screen state '%s'\n", opt.dump_screen_state.c_str());
+            exit_code = 1;
+        }
+    }
+
     input.close_pad();
     synth.shutdown();
     if (tex_border) SDL_DestroyTexture(tex_border);

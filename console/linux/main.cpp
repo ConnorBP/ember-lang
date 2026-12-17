@@ -22,5 +22,6 @@ int main(int argc, char** argv) {
 #else
     defaults.border = ember::shell::Border::Full;
 #endif
+    defaults.display = "soft";   // the web default look on every platform, the handheld included
     return ember::pocket::pocket_main(argc, argv, defaults);
 }

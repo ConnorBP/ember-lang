@@ -136,11 +136,13 @@ if [ -n "$EMBER_MARKET_URL" ]; then
 fi
 
 BORDER="${EMBER_POCKET_BORDER:-handheld}"
+LOOK="${EMBER_POCKET_DISPLAY:-soft}"
 
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \
   --fullscreen \
   --border "$BORDER" \
+  --display "$LOOK" \
   --scripts-dir "$GAMEDIR/scripts" \
   --saves-dir "$GAMEDIR/saves" \
   "${MARKET_ARGS[@]}"
