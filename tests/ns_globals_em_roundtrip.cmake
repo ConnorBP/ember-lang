@@ -1,4 +1,4 @@
-# ctest helper: `ember emit-em SRC OUT` then `ember run --load-em OUT --fn main`;
+# ctest helper (ns_globals and GA-LANG-01 defer-on-throw round trips): `ember emit-em SRC OUT` then `ember run --load-em OUT --fn main`;
 # the loaded module's exit code must equal EXPECT. Pins that namespace-qualified
 # globals (same bare name, different types) keep distinct slots through the
 # serialized v5 IR + globals image.

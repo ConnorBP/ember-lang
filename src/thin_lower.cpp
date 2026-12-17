@@ -21,6 +21,7 @@
 #include "context.hpp"   // TrapReason
 #include "sema.hpp"      // StructLayoutTable, StructLayout, NativeSig
 #include "safety.hpp"
+#include "ast_visitor.hpp"  // GA-LANG-01 unwind-pad analysis (shared with codegen.cpp)
 
 #include <cassert>
 #include <cstring>
@@ -105,9 +106,15 @@ struct DeferSite {
     int32_t flag_offset = 0;
     std::unordered_map<std::string, int32_t> locals_at_decl;
     std::unordered_map<std::string, const Type*> types_at_decl;
+    bool lowered = false;   // the DeferStmt itself has been lowered (locals_at_decl captured)
 };
 struct CleanupScope {
     std::vector<size_t> reached_sites;
+    // GA-LANG-01 unwind pad: the block's first direct defer installs an ordinary
+    // TryCatch whose landing runs the block's flag-guarded defers and rethrows.
+    const DeferStmt* pad_stmt = nullptr;   // install point (null = no pad for this block)
+    bool repush = false;                   // a later direct defer may itself throw
+    uint32_t pad_bb = UINT32_MAX;          // landing block, set once installed
     // Tier 3 GC: frame offsets of GC-pointer slots owned by locals declared in
     // this block, zeroed when the block exits so loop/block-scoped references
     // become immediately unreachable before a subsequent `gc_collect()`.
@@ -181,6 +188,17 @@ struct ThinLowerer {
     // TryCatch (catch_depth++) + increments this; the normal-completion pop is
     // a CatchCleanup(imm=1) + the delta is decremented back.
     int32_t active_try_depth = 0;
+
+    // GA-LANG-01: cleanup_scopes.size() recorded when each in-function handler
+    // (explicit try body or unwind pad) is pushed; a `throw` statically runs the
+    // scopes at or above handler_marks.back() before its Throw op.
+    std::vector<size_t> handler_marks;
+    int32_t unwind_off = 0;   // hidden i64 frame slot "__unwind$" (lazy)
+    struct PendingPad {
+        uint32_t bb; std::vector<size_t> sites; bool repush; int32_t depth;
+        std::unordered_set<std::string> byref;
+    };
+    std::vector<PendingPad> pending_pads;
 
     // --- loops ---
     // NOTE (F12): the ThinIR lowering has no loop "pin". The tree-walker's
@@ -1770,6 +1788,24 @@ struct ThinLowerer {
         for (size_t n = cleanup_scopes.size(); n > retained_depth; --n)
             emit_cleanup_scope(n - 1, loc);
     }
+    // GA-LANG-01
+    int32_t unwind_slot() {
+        if (unwind_off == 0) {
+            auto saved_locals = locals; auto saved_types = local_types;
+            unwind_off = alloc_local("__unwind$", &type_i64());
+            locals = std::move(saved_locals); local_types = std::move(saved_types);
+        }
+        return unwind_off;
+    }
+    bool scopes_have_sites_from(size_t mark) const {
+        for (size_t i = mark; i < cleanup_scopes.size(); ++i)
+            if (!cleanup_scopes[i].reached_sites.empty()) return true;
+        return false;
+    }
+    void emit_unwind_frame(ThinOp op, VReg dst, VReg src, Loc loc) {
+        ThinInstr& in = emit(op, dst, src, 0, loc);
+        in.meta.frame_off = unwind_slot(); in.meta.type = &type_i64(); in.meta.width = 8;
+    }
 
     // ─────────────── post-lowering structural sweep (R1 / R4) ───────────────
     static bool op_requires_src1(ThinOp op) {
@@ -2176,6 +2212,41 @@ struct ThinLowerer {
             emit_catch_unwind(0, f.loc);
             set_term_return(0);
         }
+
+        // GA-LANG-01: unwind-pad landing blocks, emitted after the body so every
+        // defer site's locals_at_decl has been captured.
+        for (size_t pi = 0; pi < pending_pads.size(); ++pi) {
+            PendingPad p = std::move(pending_pads[pi]);
+            enter_block(p.bb);
+            const Loc ploc = f.loc;
+            {
+                ThinInstr& ce = emit(ThinOp::CatchEntry, 0, 0, 0, ploc);
+                ce.meta.frame_off = unwind_slot(); ce.meta.type = &type_i64(); ce.meta.width = 8;
+            }
+            active_try_depth = p.depth;
+            if (p.repush) {
+                ThinInstr& tc = emit(ThinOp::TryCatch, 0, 0, 0, ploc);
+                tc.meta.slot = int32_t(p.bb);
+                tc.meta.frame_off = unwind_slot(); tc.meta.type = &type_i64(); tc.meta.width = 8;
+                ++active_try_depth;
+            }
+            auto saved_byref = byref_cell_locals;
+            byref_cell_locals = p.byref;
+            for (auto it = p.sites.rbegin(); it != p.sites.rend(); ++it)
+                if (defer_sites[*it].lowered) emit_defer_site(*it, ploc);
+            byref_cell_locals = std::move(saved_byref);
+            if (p.repush) {
+                ThinInstr& pop = emit(ThinOp::CatchCleanup, 0, 0, 0, ploc);
+                pop.imm.i = 1; pop.meta.type = &type_i64(); pop.meta.width = 8;
+            }
+            VReg v = new_vreg(&type_i64());
+            emit_unwind_frame(ThinOp::LoadFrame, v, 0, ploc);
+            ThinInstr& th = emit(ThinOp::Throw, 0, v, 0, ploc);
+            th.meta.type = &type_i64(); th.meta.width = 8;
+            set_term_trap(uint8_t(TrapReason::None));
+            stmt_gc_temps.clear();
+        }
+        active_try_depth = 0;
 
         // Defensive fallback: if any expression lowering hit the unhandled-node
         // default in lower_expr (a future Expr type, or an EnumAccessExpr that
@@ -4740,6 +4811,11 @@ void ThinLowerer::lower_block(const Block& b) {
             if (it != defer_site_indices.end()) scope.reached_sites.push_back(it->second);
         }
     }
+    if (ctx.use_context_reg && !scope.reached_sites.empty()) {
+        UnwindPadInfo pi = unwind_pad_info(b);
+        scope.pad_stmt = pi.install_at;
+        scope.repush = pi.repush;
+    }
     cleanup_scopes.push_back(std::move(scope));
     // reset direct defer flags for this block (per-iteration for loops)
     if (!cleanup_scopes.back().reached_sites.empty()) {
@@ -4764,8 +4840,21 @@ void ThinLowerer::lower_block(const Block& b) {
     // cleanup as dead code after a `ret` (unreachable); the IR cannot, because
     // a Block term is a single structured terminator, not a linear `ret`.
     // Skip when the current block already has a terminator.
-    if (cur_block().term.kind == TermKind::None)
+    const bool block_open = cur_block().term.kind == TermKind::None;
+    if (block_open)
         emit_cleanup_scope(cleanup_scopes.size() - 1, b.stmts.empty() ? Loc{} : b.stmts.back()->loc);
+    if (cleanup_scopes.back().pad_bb != UINT32_MAX) {
+        // GA-LANG-01: the unwind pad is popped after the block's own defers ran
+        // (a throwing defer on the normal path still lands in the pad).
+        if (block_open) {
+            ThinInstr& pop = emit(ThinOp::CatchCleanup, 0, 0, 0, b.stmts.empty() ? Loc{} : b.stmts.back()->loc);
+            pop.imm.i = 1; pop.meta.type = &type_i64(); pop.meta.width = 8;
+        }
+        --active_try_depth;
+        handler_marks.pop_back();
+        pending_pads.push_back({cleanup_scopes.back().pad_bb, cleanup_scopes.back().reached_sites,
+                                cleanup_scopes.back().repush, active_try_depth, byref_cell_locals});
+    }
     cleanup_scopes.pop_back();
     locals = std::move(saved_locals);
     local_types = std::move(saved_types);
@@ -4992,6 +5081,21 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             ThinInstr& o = emit(ThinOp::ConstInt, one, 0, 0, loc); o.imm.i = 1; o.meta.type = &type_i64(); o.meta.width = 8;
             ThinInstr& st = emit(ThinOp::StoreFrame, 0, one, 0, loc);
             st.meta.frame_off = site.flag_offset; st.meta.type = &type_i64(); st.meta.width = 8;
+            site.lowered = true;
+            // GA-LANG-01: first direct defer of a block whose later code can run
+            // a script call installs the block's unwind pad.
+            if (!cleanup_scopes.empty() && cleanup_scopes.back().pad_stmt == ds &&
+                cleanup_scopes.back().pad_bb == UINT32_MAX) {
+                uint32_t pad_bb = new_block();
+                int32_t uoff = unwind_slot();
+                ThinInstr& tcop = emit(ThinOp::TryCatch, 0, 0, 0, loc);
+                tcop.meta.slot = int32_t(pad_bb);
+                tcop.meta.frame_off = uoff;
+                tcop.meta.type = &type_i64(); tcop.meta.width = 8;
+                ++active_try_depth;
+                handler_marks.push_back(cleanup_scopes.size());
+                cleanup_scopes.back().pad_bb = pad_bb;
+            }
         }
         return;
     }
@@ -5838,7 +5942,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         tcop.meta.frame_off = catch_off;
         tcop.meta.type = &type_i64(); tcop.meta.width = 8;
         ++active_try_depth;
+        handler_marks.push_back(cleanup_scopes.size());
         lower_block(tc->try_body);
+        handler_marks.pop_back();
         --active_try_depth;
         // Normal try completion: pop the catch handler + jump to end. If the
         // try body already terminated (a return/throw/break), the block is
@@ -5888,6 +5994,18 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             val = new_vreg(&type_i64());
             ThinInstr& z = emit(ThinOp::ConstInt, val, 0, 0, loc);
             z.imm.i = 0; z.meta.type = &type_i64(); z.meta.width = 8;
+        }
+        // GA-LANG-01: run the pending defers of every scope between here and the
+        // innermost in-function handler before leaving. The value is parked in
+        // a frame slot across the cleanup blocks (vregs are not durable there).
+        {
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                emit_unwind_frame(ThinOp::StoreFrame, 0, val, loc);
+                emit_cleanups_to(mark, loc);
+                val = new_vreg(&type_i64());
+                emit_unwind_frame(ThinOp::LoadFrame, val, 0, loc);
+            }
         }
         ThinInstr& top = emit(ThinOp::Throw, 0, val, 0, loc);
         top.meta.type = &type_i64(); top.meta.width = 8;

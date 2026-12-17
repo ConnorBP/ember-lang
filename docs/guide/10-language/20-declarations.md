@@ -110,7 +110,10 @@ global name: type = literal;
 ```
 
 A global's initializer is evaluated once at load time. Literals and constant expressions bake into the
-global; any other initializer (a call, another mutable global) leaves it starting at zero.
+global, and so does an initializer that names a `const` aggregate (`global g: i64[2] = Z;`, `Z[1]`,
+`S.field`). Any other initializer (a call, another mutable global) is never evaluated: the global starts at
+zero, the compiler warns, and `--strict-globals` turns the warning into an error. Assign such a global in
+your `@entry` function.
 
 A `const` is a global that cannot be assigned, and its initializer must fold to a constant. It may name
 other consts, declared before or after it, in any namespace or import, and use `+ - * / %`, the bit and
@@ -138,7 +141,7 @@ These are compile errors, each with the line and column of the const:
   rejected, since only the top-level string is baked. An empty string `""` is allowed as a struct
   field.
 
-A plain `global` that cannot fold still starts at zero.
+A plain `global` that cannot fold still starts at zero; the compiler warns, and `--strict-globals` makes it an error.
 
 ```ember
 global g_proc: i64 = 0;

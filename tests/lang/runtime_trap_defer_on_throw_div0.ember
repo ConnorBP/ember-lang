@@ -1,0 +1,21 @@
+// expect-trap: divide by zero
+// GA-LANG-01 non-goal, pinned: a runtime TRAP inside a try body is not a
+// throw. It never reaches the catch and never runs pending defers; it goes
+// straight to the host checkpoint. If boom's defer ran, touch() would index
+// out of bounds and the reported trap would be a bounds check instead.
+// Passes before and after the fix.
+global Z: i64 = 0;
+fn touch() -> i64 {
+    let a: i64[2] = [1, 2];
+    let i: i64 = Z + 5;
+    return a[i];
+}
+fn boom(d: i64) -> i64 {
+    defer touch();
+    return 100 / d;
+}
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    try { r = boom(Z); } catch (e) { r = 1; }
+    return r;
+}

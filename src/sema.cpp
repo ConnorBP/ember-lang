@@ -658,6 +658,7 @@ struct Checker {
     const StructLayoutTable* structs = nullptr;
     const ModuleExportTable* module_exports = nullptr;  // v0.5 cross-module exports (mod::fn resolution)
     bool gc_env_enabled = false;                        // Tier 3: SemaLimits::gc_env (--gc-env / use_gc_env)
+    bool strict_globals = false;                        // GA-SAFE-02: SemaLimits::strict_globals (--strict-globals)
 
     // scope stack for locals/params
     // array_elem_ty: the inferred element type (u8/f32/i64) when this Var holds
@@ -8242,12 +8243,78 @@ struct ConstInitPass {
         }
     }
 
+    // GA-SAFE-02: a NON-const global initializer is baked at load only when it
+    // folds (a literal, or a const / a field-index chain into one). Anything
+    // else (a call, another mutable global, an expression sema could not
+    // fold) is never evaluated: the global silently starts at zero/null. After
+    // folding, such a node is still in the tree. Returns the first one.
+    const Expr* unfoldable_part(const Expr& e, bool value_pos) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::unfoldable_part");
+        if (is_leaf_literal(e)) return nullptr;
+        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+            for (auto& f : sl->fields)
+                if (f.second)
+                    if (const Expr* bad = unfoldable_part(*f.second, true)) return bad;
+            return nullptr;
+        }
+        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+            for (auto& el : al->elements)
+                if (el)
+                    if (const Expr* bad = unfoldable_part(*el, true)) return bad;
+            return nullptr;
+        }
+        if (dynamic_cast<const CallExpr*>(&e) || dynamic_cast<const BinExpr*>(&e) ||
+            dynamic_cast<const UnaryExpr*>(&e) || dynamic_cast<const CastExpr*>(&e) ||
+            dynamic_cast<const TernaryExpr*>(&e))
+            return &e;
+        if (dynamic_cast<const Ident*>(&e) || dynamic_cast<const FieldExpr*>(&e) ||
+            dynamic_cast<const IndexExpr*>(&e)) {
+            // a chain `K`, `K.f`, `K[i].f` rooted at a const global (globals.hpp resolves it)
+            const Expr* cur = &e;
+            for (;;) {
+                if (auto* f = dynamic_cast<const FieldExpr*>(cur)) { cur = f->base.get(); }
+                else if (auto* ix = dynamic_cast<const IndexExpr*>(cur)) {
+                    int64_t iv;
+                    if (!ix->index_is_const && !(ix->index && try_eval_const_i64(*ix->index, iv))) return &e;
+                    cur = ix->base.get();
+                } else break;
+                if (!cur) return &e;
+            }
+            auto* id = dynamic_cast<const Ident*>(cur);
+            if (!id) return &e;
+            auto it = find_dep(id->name);
+            if (it == by_name.end() || !prog.globals[it->second].is_const) return &e;
+            return value_pos ? nullptr : &e;
+        }
+        return nullptr;   // fn handle / lambda / null / sizeof ...: baked or rejected elsewhere
+    }
+
+    void diagnose_unfoldable_globals() {
+        for (size_t i = 0; i < prog.globals.size(); ++i) {
+            const GlobalDecl& g = prog.globals[i];
+            if (g.is_const || !g.init) continue;
+            scan_ns = g.ns;
+            const Expr* bad = unfoldable_part(*g.init, true);
+            if (!bad) continue;
+            const uint32_t line = bad->loc.line ? bad->loc.line : g.loc.line;
+            const uint32_t col = bad->loc.line ? bad->loc.col : g.loc.col;
+            const std::string msg =
+                "global '" + g.name + "' initializer is not a compile-time constant, so it is never "
+                "evaluated and the global starts at zero (or null); use a literal or a const, or "
+                "assign it in your @entry function" +
+                (c.strict_globals ? std::string() : " (an error under --strict-globals)");
+            if (c.strict_globals) c.sema_err(msg, line, col);
+            else c.warn(msg, line, col);
+        }
+    }
+
     void run() {
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
         retrying = true;
         for (size_t i = 0; i < prog.globals.size(); ++i)
             if (!folded[i]) { state[i] = 0; failed[i] = false; }
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+        diagnose_unfoldable_globals();
     }
 };
 
@@ -8265,6 +8332,7 @@ SemaResult sema(Program& prog,
     if (limits) {
         c.br_budget_override = limits->borrow_retain_steps;
         c.gc_env_enabled = limits->gc_env;
+        c.strict_globals = limits->strict_globals;
     }
     c.natives = &natives;
     c.script_slots = &script_slots;

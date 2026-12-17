@@ -31,7 +31,7 @@ process running the preview. Only give it files you trust. Use `ember_cli`
 
 - scalar types: `i64`, `bool`, `void`, `f32`, `f64`, and `string`
 - `global` and `const` declarations backed by a stable host RW data arena (`array_data_ptr`) with synthesized `__init_globals` initialization and `const` immutability checking
-- `let` / `let mut` / `const`, `if` / `else`, `while`, `do-while`, C-style `for`, `for-each` over slices (`for (x in s)`), `switch`/`case`/`default`, `match`, `defer` (LIFO cleanups across block exit, `return`, `break`, `continue`, and `throw`), `try`/`catch`/`throw` (frame-chained handler stack), `break`, `continue`, and `return`
+- `let` / `let mut` / `const`, `if` / `else`, `while`, `do-while`, C-style `for`, `for-each` over slices (`for (x in s)`), `switch`/`case`/`default`, `match`, `defer` (LIFO cleanups across block exit, `return`, `break`, `continue`, and a `throw` out of the same function; unlike the native backends, defers of intermediate or catching frames do not run on a cross-frame throw), `try`/`catch`/`throw` (frame-chained handler stack), `break`, `continue`, and `return`
 - arithmetic, bitwise, comparison, logical, unary (`-` int & float, `!`, `~`), compound assignment (`+=`..`>>=`), prefix/postfix `++`/`--`, ternary `?:`, `as` casts, `sizeof`, and `offsetof`
 - string concatenation/equality/length and f-string interpolation of scalar locals
 - fixed arrays `T[N]`, slices `T[]` (`arr[..]` 16-byte `{ptr, len}` fat pointers, `len(s)`/`.len`, slice params & non-local slice returns with local-escape checking), array literals `[...]`, and unsigned bounds-checked indexing (`a[i]`, `s[i] = v`)
