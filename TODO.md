@@ -140,5 +140,10 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 ## Optional / Deferred Ideas (Not Planned Yet)
 
+- *Remove recursive deletes from the repo's own tests and scripts* (found 2026-12-17; needs the user's go-ahead):
+  - 27 sites in 18 files delete a directory tree. They are shell `trap` cleanups of `mktemp` dirs, C++ tests removing their temp dirs through `std::filesystem`, and release and packaging scripts wiping their output dirs: `examples/bundler_test.cpp`, `tests/fix_hosts_cli_test.cpp`, `console/linux/test_*.sh`, `scripts/package_release.sh`, `tools/package_*.sh`, `tools/check_console_web.sh`, and others.
+  - Each deletes only a directory it created itself; the QEMU script, for example, never deletes a `--build-dir` it was given. So the risk is low, but they break the no-recursive-delete rule that agent sessions follow.
+  - Replacement: leave `mktemp` dirs for the OS to clean, or delete only the files the script created, by name, and then `rmdir` the known directories.
+
 - *Ghost Replays & Daily Challenge Seed* (`day_seed()` / `"daily"` boards / compact input-log replay sharing): saved as a future option only — do not plan or add new cart-wide APIs unless explicitly requested.
 - *Hardware-gated platform ports* (`docs/ROADMAP.md#L1368-L1378`): Windows ARM64 (`arm64-windows`), Intel macOS (`x86_64-apple-darwin`), `arm64e` PAC, 32-bit x86.
