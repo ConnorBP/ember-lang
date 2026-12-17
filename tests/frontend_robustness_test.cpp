@@ -307,7 +307,12 @@ static void test_imports(const std::filesystem::path& dir) {
         check(t2 && sm2.err_file == "r.ember" && sm2.err_line == 3, "failed import records importer file and line");
     }
     std::error_code ec;
-    fs::remove_all(dir, ec);
+    // Remove exactly the files this test created (no recursive delete), then
+    // the now-empty directories.
+    for (const char* f : {"secret.txt", "lib.ember", "sm_a.ember"}) fs::remove(dir / f, ec);
+    for (const char* f : {"sm_b.ember", "sm_c.ember"}) fs::remove(dir / "d" / f, ec);
+    fs::remove(dir / "d", ec);
+    fs::remove(dir, ec);
 }
 
 static void test_frame_budget() {
