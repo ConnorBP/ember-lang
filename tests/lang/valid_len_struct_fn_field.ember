@@ -1,0 +1,19 @@
+// expect: 47
+// GA-LANG-04: a struct with a callable field named len keeps that meaning for
+// w.len(4) / w.len() / `let f = w.len`, while len(s), s.len() and s.len still
+// read a slice's length in the same file.
+struct W { len: fn(i64) -> i64; }
+struct V { len: fn() -> i64; }
+
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn seven() -> i64 { return 7; }
+
+fn main() -> i64 {
+    let w: W = W { len: &dbl };
+    let v: V = V { len: &seven };
+    let f = w.len;
+    let a: i64[3] = [1, 2, 3];
+    let s = a[..];
+    // 8 + 7 + 6 + (3 + 3 + 3) + 3 (array) + 14 (literal len 14 is "hello, world!!")
+    return w.len(4) + v.len() + f(3) + len(s) + s.len() + s.len + a.len() + "hello, world!!".len();
+}

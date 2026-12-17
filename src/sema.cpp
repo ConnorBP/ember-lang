@@ -1838,6 +1838,7 @@ struct Checker {
     // len, a fn-typed global, or a possibly callable local binding named len
     // leaves the CallExpr alone (it then resolves exactly as before).
     bool len_pass = false;
+    bool len_post = false;              // post-check resolution of pending x.len() calls
     bool len_visible = false;           // the builtin applies in the function being walked
     bool len_struct_callable = false;   // some struct has a fn-typed field named len
     static bool len_callable_type(const Type* t) { return t && (t->is_lambda || t->is_fn_handle); }
@@ -1905,7 +1906,28 @@ struct Checker {
     void rewrite_len_slot(ExprPtr& slot) {
         auto* c = dynamic_cast<CallExpr*>(slot.get());
         if (!c || c->name != "len" || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
+        if (len_post) {
+            // After type-checking: resolve a receiver-form `x.len()` the checker
+            // left pending (a struct somewhere has a callable `len` field, so the
+            // syntactic rewrite below was skipped) into the length read.
+            if (!c->len_pending || !c->receiver) return;
+            auto fe = std::make_unique<FieldExpr>();
+            fe->loc = c->loc; fe->field = "len"; fe->from_len_call = true; fe->is_len = true;
+            fe->base = std::move(c->receiver);
+            const Type* bt = fe->base->ty;
+            if (auto* slit = dynamic_cast<const StringLit*>(fe->base.get())) fe->len_const = int64_t(slit->s.size());
+            else if (bt && !bt->is_slice && bt->array_len > 0) fe->len_const = int64_t(bt->array_len);
+            fe->ty = intern(type_i64());
+            slot = std::move(fe);
+            return;
+        }
         if (!len_visible) return;
+        // `x.len(args)` is never the builtin (it can only be a call of a struct
+        // field named len); leave it for the normal call resolution.
+        if (c->receiver && !c->args.empty()) return;
+        // `x.len()` with a callable struct `len` field somewhere: the receiver's
+        // type decides (field call vs length), so resolve at type-check time.
+        if (c->receiver && len_struct_callable) return;
         const bool ok = c->receiver ? c->args.empty() : c->args.size() == 1;
         if (!ok) {
             sema_err("len expects one slice or array argument", c->loc.line, c->loc.col);
@@ -1922,6 +1944,7 @@ struct Checker {
         slot = std::move(fe);   // frees the CallExpr; the walker continues into fe->base
     }
     void lower_len_calls();
+    void resolve_pending_len_calls();
 
     void push_scope() { scopes.emplace_back(); }
     void pop_scope()  { scopes.pop_back(); }
@@ -4483,6 +4506,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const Type* rty = check_expr(*c->receiver);
                 const Type* sty = (rty && rty->is_gc_ref && rty->elem) ? rty->elem.get() : rty;
                 const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
+                if (c->name == "len" && c->args.empty() && len_struct_callable && rty) {
+                    // GA-LANG-04: `x.len()` left for the type (see rewrite_len_slot).
+                    const bool lenable = dynamic_cast<const StringLit*>(c->receiver.get()) ||
+                        rty->is_slice || (rty->array_len > 0 && !rty->is_gc_ref);
+                    if (lenable && !layout) {
+                        c->len_pending = true;
+                        e.ty = intern(type_i64());
+                        return e.ty;
+                    }
+                }
                 if (layout) {
                     auto fit = layout->fields.find(c->name);
                     if (fit != layout->fields.end() && fit->second.ty &&
@@ -7957,6 +7990,14 @@ void Checker::lower_enum_access_block(Block& b) {
 
 // Pass 1.8 driver (see the member comment): decides per function whether the
 // builtin len is visible, then runs the Pass 1.7 slot walker in len mode.
+void Checker::resolve_pending_len_calls() {
+    len_pass = true; len_post = true; len_visible = true;
+    for (auto& g : prog->globals) if (g.init) lower_enum_access_expr(g.init);
+    for (auto& sa : prog->static_asserts) if (sa.cond) lower_enum_access_expr(sa.cond);
+    for (auto& f : prog->funcs) lower_enum_access_block(f.body);
+    len_pass = false; len_post = false;
+}
+
 void Checker::lower_len_calls() {
     for (auto& sd : prog->structs)
         for (auto& fd : sd.fields)
@@ -9048,6 +9089,7 @@ SemaResult sema(Program& prog,
     for (auto& sa : prog.static_asserts) {
         c.check_static_assert(sa);
     }
+    if (c.len_struct_callable) c.resolve_pending_len_calls();
 
     // TS6 (K5, sema side): a function annotated @entry / @on_tick / @event
     // is called by hosts through the zero-argument thunk (ember_call_void);

@@ -2370,7 +2370,7 @@ int main() {
     {
         struct Fx { const char* name; int64_t want; };
         const Fx fxs[] = {{"ns_struct_bare_inside", 71}, {"ns_same_name_two_namespaces", 32},
-                          {"len_slices", 216}, {"len_matchdefer", 73},
+                          {"len_slices", 216}, {"len_struct_fn_field", 47}, {"len_matchdefer", 73},
                           {"subslice_basic", 0}, {"subslice_const_bounds", 0},
                           {"subslice_matchdefer", 0}, {"subslice_order_leaf", 0}};
         for (const Fx& fx : fxs) {

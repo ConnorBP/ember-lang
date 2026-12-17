@@ -277,6 +277,10 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // emits nothing at all for this call (a mismatch is a
                          // sema compile error instead, never reaches codegen).
                          bool elided = false;
+                         // `x.len()` on a slice/array/string literal, resolved to the
+                         // length by sema's post-check pass (only when a struct has a
+                         // callable `len` field, so the pre-check rewrite was skipped).
+                         bool len_pending = false;
                          // v1.0 Tier 2 first-class call: `indirect_target(args)` — a call
                          // through a RUNTIME i64 handle, not a compile-time-known name. Sema
                          // types indirect_target as a fn handle, sets is_indirect=true;
