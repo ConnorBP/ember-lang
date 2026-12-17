@@ -4,7 +4,12 @@
 // ladder and the screen model (Calm slew/limiter, redraw-on-change, the ladder glue) replayed against
 // console/tests/display_native_vectors.json, which tools/display/gen_native_display.cjs records from web/console/render.js:
 // decisions, integers and call sequences must match exactly, doubles within 1e-9 relative.
+// Then DisplayGl (the GLES2 pipeline, console/display/display_gl.*) on a recording GL table, no GL context needed: its draw calls
+// against the "passes" vectors recorded from tools/display/display.js on a mock WebGL (order, targets, viewports, programs, the
+// texture on every sampler, every float uniform bit-exact but the gauss weights, which may differ by one float ulp), a strict-GLES2
+// lint of every call, and the present geometry of the handheld and full layouts.
 // Prints "pocket_display_test: PASS".
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,7 +23,10 @@
 #include <string>
 
 #include "display_core.hpp"
+#include "display_gl.hpp"
+#include "display_gl_recorder.hpp"
 #include "json_lite.hpp"
+#include "shell_layout.hpp"
 
 using namespace ember::display;
 
@@ -287,6 +295,339 @@ static void check_units() {
   }
 }
 
+// ---- DisplayGl on a recording GLES2 table ---------------------------------------------------------------------------------------
+static uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+static bool float_match(const std::string& name, float got, float want) {
+  const uint32_t x = fbits(got), y = fbits(want);
+  if (x == y) return true;
+  if (name == "u_w" || name == "u_w0")   // exp() in libm and in V8 may differ by one double ulp, which can show as one float ulp
+    return (x > y ? x - y : y - x) <= 1 && (x >> 31) == (y >> 31);
+  return false;
+}
+static std::vector<uint8_t> decode_rle(const jl::Value& rle) {
+  std::vector<uint8_t> o;
+  for (const jl::Value& r : rle.a) o.insert(o.end(), (size_t)r.at(1).i(), (uint8_t)r.at(0).i());
+  return o;
+}
+static int preset_index(const std::string& name) {
+  for (int i = 0; i < kPresetCount; ++i) if (name == kPresets[i].name) return i;
+  return -1;
+}
+static std::string joined(const std::vector<std::string>& v) { std::string s; for (const auto& x : v) s += (s.empty() ? "" : "; ") + x; return s; }
+static void check_no_leaks(rec::Rec& R, const std::string& ctx) {
+  ok(R.live_tex.empty() && R.live_fbo.empty() && R.live_prog.empty() && R.live_shader.empty() && R.live_buf.empty(),
+     ctx + ": every GL object is deleted (tex " + std::to_string(R.live_tex.size()) + " fbo " + std::to_string(R.live_fbo.size()) + " prog " +
+         std::to_string(R.live_prog.size()) + " shader " + std::to_string(R.live_shader.size()) + " buf " + std::to_string(R.live_buf.size()) + ")");
+}
+
+static void check_gl_passes(const jl::Value& N) {
+  std::map<std::string, std::vector<uint8_t>> bufs, pals;
+  for (const auto& b : N.at("buffers").o) bufs[b.first] = decode_rle(b.second);
+  for (const auto& p : N.at("palettes").o) pals[p.first] = unhex(p.second.s);
+  const jl::Value& list = N.at("passes");
+  ok(list.size() >= 9, "pass vectors: scenarios");
+  size_t compared = 0;
+  for (const jl::Value& sc : list.a) {
+    const std::string name = "passes:" + sc.at("name").s;
+    rec::Rec R;
+    rec::g = &R;
+    for (const jl::Value& f : sc.at("fail").a) R.fail_status.insert(f.i());
+    DisplayGl dg;
+    std::string err;
+    ok(dg.init(rec::table(), err), name + " init: " + err);
+    ok(dg.info().bloom_ok == (sc.at("fail").size() == 0), name + " bloom_ok follows the targets' completeness");
+    int step = 0;
+    for (const jl::Value& op : sc.at("steps").a) {
+      R.step = step++;
+      const std::string& k = op.at("op").s;
+      if (k == "pal") dg.set_palette(pals[op.at("pal").s].data());
+      else if (k == "look") dg.set_look(effective_preset(kPresets[preset_index(op.at("preset").s)], op.at("level").i()), op.at("floor").i());
+      else {
+        DrawState st;
+        st.level = op.at("level").i(); st.s = op.at("s").i(); st.fx = op.at("fx").b; st.glow = op.at("glow").n; st.gain = op.at("gain").n;
+        const bool pl = op.at("plane").kind != jl::Value::Null;
+        st.plane = pl;
+        dg.draw(st, bufs[op.at("fb").s].data(), pl ? bufs[op.at("plane").s].data() : nullptr);
+      }
+    }
+    const jl::Value& want = sc.at("draws");
+    ok(R.draws.size() == want.size(), name + ": " + std::to_string(R.draws.size()) + " draws, want " + std::to_string(want.size()));
+    for (size_t i = 0; i < R.draws.size() && i < want.size(); ++i) {
+      const rec::DrawRec& d = R.draws[i];
+      const jl::Value& w = want.at(i);
+      const std::string cx = name + " draw " + std::to_string(i) + " (step " + std::to_string(w.at("step").i()) + " " + w.at("prog").s + " -> " + w.at("t").s + ")";
+      ++compared;
+      ok(d.step == w.at("step").i(), cx + ": step " + std::to_string(d.step));
+      ok(d.target == w.at("t").s, cx + ": target " + d.target);
+      ok(d.prog == w.at("prog").s, cx + ": program " + d.prog);
+      ok(d.vp[0] == w.at("vp").at(0).i() && d.vp[1] == w.at("vp").at(1).i() && d.vp[2] == w.at("vp").at(2).i() && d.vp[3] == w.at("vp").at(3).i(),
+         cx + ": viewport " + std::to_string(d.vp[0]) + "," + std::to_string(d.vp[1]) + "," + std::to_string(d.vp[2]) + "," + std::to_string(d.vp[3]));
+      ok(d.smp.size() == w.at("smp").size(), cx + ": sampler count");
+      for (const auto& e : w.at("smp").o) {
+        const auto it = d.smp.find(e.first);
+        ok(it != d.smp.end() && it->second.first == e.second.at(0).i() && it->second.second == e.second.at(1).s,
+           cx + ": sampler " + e.first + (it == d.smp.end() ? " missing" : " unit " + std::to_string(it->second.first) + " holds " + it->second.second));
+      }
+      ok(d.f.size() == w.at("f").size(), cx + ": float uniform count " + std::to_string(d.f.size()) + " want " + std::to_string(w.at("f").size()));
+      for (const auto& e : w.at("f").o) {
+        const auto it = d.f.find(e.first);
+        bool good = it != d.f.end() && it->second.size() == e.second.size();
+        for (size_t k = 0; good && k < it->second.size(); ++k) good = float_match(e.first, it->second[k], (float)e.second.at(k).n);
+        ok(good, cx + ": uniform " + e.first + (it == d.f.end() || it->second.empty() ? "" : " got " + std::to_string(it->second[0]) + " want " + std::to_string(e.second.at(0).n)));
+      }
+      const jl::Value& wu = w.at("up");
+      ok(d.up.size() == wu.size(), cx + ": " + std::to_string(d.up.size()) + " uploads, want " + std::to_string(wu.size()));
+      for (size_t k = 0; k < d.up.size() && k < wu.size(); ++k)
+        ok(d.up[k].role == wu.at(k).at(0).s && d.up[k].fmt == wu.at(k).at(1).s && d.up[k].w == wu.at(k).at(2).i() && d.up[k].h == wu.at(k).at(3).i() &&
+               d.up[k].fnv == (uint32_t)wu.at(k).at(4).n,
+           cx + ": upload " + std::to_string(k) + " (" + d.up[k].role + ")");
+    }
+    ok(R.lint.empty(), name + " strict GLES2 lint: " + joined(R.lint));
+    ok(R.counts["Disable"] == 5 && R.disabled == std::set<unsigned>({gl::DITHER, gl::BLEND, gl::DEPTH_TEST, gl::SCISSOR_TEST, gl::CULL_FACE}),
+       name + ": init disables DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST and CULL_FACE");
+    dg.destroy();
+    check_no_leaks(R, name);
+  }
+  ok(compared > 100, "pass vectors compare many draws (" + std::to_string(compared) + ")");
+  rec::g = nullptr;
+}
+
+static void check_gl_programs() {
+  rec::Rec R;
+  rec::g = &R;
+  DisplayGl dg;
+  std::string err;
+  ok(dg.init(rec::table(), err), "programs: init " + err);
+  int emit = 0, blur = 0, comp = 0, blit = 0;
+  for (auto& kv : R.prog) {
+    const rec::ProgSt& p = kv.second;
+    ok(p.attr0 == 1, "program " + p.role + ": a_pos is bound to location 0");
+    if (p.role == "blit") {
+      ++blit;
+      ok(p.fs.compare(0, glsl::kHEADLen, glsl::kHEAD) == 0 && p.fs.find("precision", glsl::kHEADLen) == std::string::npos,
+         "the blit fragment shader starts with display.js's precision header (no bare mediump)");
+    } else {
+      ok(p.vs == glsl::kVS, "program " + p.role + ": the vertex shader is the generated display.js one");
+    }
+    emit += p.role == "emit"; blur += p.role == "blur"; comp += p.role == "comp";
+  }
+  ok(emit == 1 && blur == 1 && comp == 1 && blit == 1, "init links emit, blur, composite (generated GLSL byte for byte) and the blit program");
+  ok(R.counts["GenTextures"] == 8 && R.counts["GenFramebuffers"] == 4 && R.counts["CheckFramebufferStatus"] == 4, "init: 8 textures, 4 targets, 4 completeness checks");
+  ok(dg.info().renderer == "rec renderer" && dg.info().version == "OpenGL ES 2.0 rec" && dg.info().highp && dg.info().max_tex == 4096 && dg.info().bloom_ok &&
+         dg.info().init_gl_error == 0,
+     "info()");
+  ok(R.lint.empty(), "init lint: " + joined(R.lint));
+  dg.destroy();
+  dg.destroy();
+  check_no_leaks(R, "programs");
+
+  // a shader that does not compile: init fails with the driver's log and leaves nothing behind
+  rec::Rec R2;
+  rec::g = &R2;
+  R2.compile_ok = false;
+  DisplayGl d2;
+  ok(!d2.init(rec::table(), err) && err.find("bad shader") != std::string::npos && !d2.ready(), "a shader compile failure fails init with the log: " + err);
+  check_no_leaks(R2, "compile failure");
+  d2.destroy();
+
+  // a table with any entry missing fails before the first call
+  int nulls = 0;
+#define EMBER_TEST_NULL(name, ret, args)                                                                                         \
+  {                                                                                                                              \
+    rec::Rec R3;                                                                                                                 \
+    rec::g = &R3;                                                                                                                \
+    gl::Gles2 t = rec::table();                                                                                                  \
+    t.name = nullptr;                                                                                                            \
+    DisplayGl d3;                                                                                                                \
+    std::string e3;                                                                                                              \
+    ok(!d3.init(t, e3) && !e3.empty() && R3.log.empty(), "init refuses a table without " #name);                                 \
+    ++nulls;                                                                                                                     \
+  }
+  EMBER_GLES2_FUNCS(EMBER_TEST_NULL)
+#undef EMBER_TEST_NULL
+  ok(nulls >= 45, "the table lists every entry point DisplayGl needs");
+  {  // load(): names the entries the loader cannot resolve
+    gl::Gles2 t;
+    std::string missing;
+    auto all = [](const char*, void*) -> void* { return (void*)&check_gl_programs; };
+    ok(t.load(all, nullptr, missing) && missing.empty() && t.complete(), "Gles2::load resolves every entry");
+    auto most = [](const char* n, void*) -> void* { return std::strcmp(n, "glReadPixels") && std::strcmp(n, "glViewport") ? (void*)&check_gl_programs : nullptr; };
+    gl::Gles2 u;
+    ok(!u.load(most, nullptr, missing) && missing == "glReadPixels glViewport" && !u.complete(), "Gles2::load reports the missing names: " + missing);
+  }
+  rec::g = nullptr;
+}
+
+static std::string slurp(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+static void check_gl_sources(const std::string& repo) {
+  for (const char* f : {"display_gl.cpp", "display_gl.hpp", "gles2_lite.hpp"}) {
+    const std::string t = slurp(repo + "/console/display/" + f);
+    ok(t.size() > 500, std::string(f) + " is readable");
+    for (const char* bad : {"#include <SDL", "#include \"SDL", "#include <EGL", "#include <GL", "#include <GLES", "#include <OpenGL", "glGenerateMipmap", "GenerateMipmap"})
+      ok(t.find(bad) == std::string::npos, std::string(f) + " has no " + bad);
+    if (std::strcmp(f, "gles2_lite.hpp") == 0) continue;
+    // no direct gl* call: everything goes through the table (g_.Name)
+    for (size_t i = 0; i + 3 < t.size(); ++i)
+      if (t[i] == 'g' && t[i + 1] == 'l' && t[i + 2] >= 'A' && t[i + 2] <= 'Z' && (i == 0 || !(std::isalnum((unsigned char)t[i - 1]) || t[i - 1] == '_' || t[i - 1] == '.'))) {
+        size_t j = i + 2;
+        while (j < t.size() && std::isalnum((unsigned char)t[j])) ++j;
+        ok(t[j] != '(', std::string(f) + " calls " + t.substr(i, j - i) + " directly");
+      }
+  }
+}
+
+static void check_gl_present() {
+  struct Case { const char* name; int W, H, x, y, w, h, s; };
+  const ember::shell::ShellLayout full = ember::shell::layout_shell(ember::shell::Border::Full, 1080, 1920, false);
+  ok(full.mode == ember::shell::Mode::Full && full.cells >= 2, "the 1080x1920 full layout is a shell with a scaled screen");
+  const Case cases[] = {{"handheld 640x480", 640, 480, 80, 24, 480, 432, 3},
+                        {"full 1080x1920", 1080, 1920, full.screen.x, full.screen.y, full.screen.w, full.screen.h, full.cells}};
+  static uint8_t pal[64];
+  for (int i = 0; i < 64; ++i) pal[i] = (uint8_t)(i * 5 + 40);
+  static uint8_t fb[160 * 144];
+  for (int i = 0; i < 160 * 144; ++i) fb[i] = (uint8_t)(i % 16);
+  for (const Case& c : cases) {
+    const std::string name = std::string("present ") + c.name;
+    ok(c.w == 160 * c.s && c.h == 144 * c.s, name + ": the screen rect is 160s x 144s");
+    rec::Rec R;
+    rec::g = &R;
+    DisplayGl dg;
+    std::string err;
+    ok(dg.init(rec::table(), err), name + " init " + err);
+    std::vector<uint32_t> border((size_t)c.W * c.H);
+    for (size_t i = 0; i < border.size(); ++i) border[i] = (uint32_t)(i * 2654435761u);
+    ok(dg.set_border(border.data(), c.W, c.H) && dg.has_border(), name + ": set_border");
+    dg.set_palette(pal);
+    dg.set_look(kPresets[kDefaultPreset], 0);
+    DrawState st;
+    st.s = c.s;
+    dg.draw(st, fb, nullptr);
+    ok(dg.composite_scale() == c.s && !R.draws.empty() && R.draws.back().target == "canvas" && R.draws.back().vp[2] == 160 * c.s && R.draws.back().vp[3] == 144 * c.s,
+       name + ": the composite is 160s x 144s");
+    dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, true);
+    ok(R.blits.size() == 2, name + ": two blits");
+    if (R.blits.size() == 2) {
+      const rec::BlitRec& b = R.blits[0];
+      ok(b.tex == "border" && b.fbo == 0 && b.vp[0] == 0 && b.vp[1] == 0 && b.vp[2] == c.W && b.vp[3] == c.H, name + ": the border blit covers 0,0,W,H");
+      ok(b.xf[0] == 1 && b.xf[1] == -1 && b.xf[2] == 0 && b.xf[3] == 1, name + ": the border is flipped (row 0 = the window's top)");
+      ok(b.clear[0] == 11.0f / 255.0f && b.clear[1] == 14.0f / 255.0f && b.clear[2] == 20.0f / 255.0f && b.clear[3] == 1.0f, name + ": cleared to the bare colour");
+      const rec::BlitRec& m = R.blits[1];
+      ok(m.tex == "canvas" && m.fbo == 0 && m.vp[0] == c.x && m.vp[1] == c.H - (c.y + c.h) && m.vp[2] == c.w && m.vp[3] == c.h,
+         name + ": the composite blit viewport is (x, H-(y+h), w, h) = " + std::to_string(m.vp[0]) + "," + std::to_string(m.vp[1]) + "," + std::to_string(m.vp[2]) + "," + std::to_string(m.vp[3]));
+      ok(m.xf[0] == 1 && m.xf[1] == 1 && m.xf[2] == 0 && m.xf[3] == 0, name + ": the composite is not flipped");
+      ok(m.min_filter == (int)gl::NEAREST && m.mag_filter == (int)gl::NEAREST, name + ": NEAREST when asked");
+    }
+    dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, false);
+    ok(R.blits.size() == 4 && R.blits[3].min_filter == (int)gl::LINEAR && R.blits[3].mag_filter == (int)gl::LINEAR, name + ": LINEAR when asked");
+    dg.clear_border();
+    dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, true);
+    ok(R.blits.size() == 5 && R.blits[4].tex == "canvas", name + ": without a border only the composite is blitted");
+    // update_border_rect: the rect arrives as a tight sub-image
+    ok(dg.set_border(border.data(), c.W, c.H), name + ": set_border again (a size-matched re-upload)");
+    const size_t ups0 = R.border_ups.size();
+    ok(dg.update_border_rect(border.data(), c.W, 10, 20, 50, 60), name + ": update_border_rect");
+    if (R.border_ups.size() == ups0 + 1) {
+      std::vector<uint32_t> tight;
+      for (int y = 20; y < 60; ++y) for (int x = 10; x < 50; ++x) tight.push_back(border[(size_t)y * c.W + x]);
+      const rec::BorderUp& u = R.border_ups.back();
+      ok(u.x == 10 && u.y == 20 && u.w == 40 && u.h == 40 && u.fnv == fnv1a32((const uint8_t*)tight.data(), tight.size() * 4), name + ": the border rect is uploaded from a tight copy");
+    } else {
+      ok(false, name + ": update_border_rect uploads once");
+    }
+    ok(!dg.update_border_rect(border.data(), c.W, 10, 20, 10, 60) && !dg.update_border_rect(border.data(), c.W, -1, 0, 5, 5) &&
+           !dg.update_border_rect(border.data(), c.W, 0, 0, c.W + 1, 5) && !dg.update_border_rect(border.data(), c.W - 1, 0, 0, 5, 5),
+       name + ": empty, negative and oversized rects are refused");
+    ok(R.lint.empty(), name + " strict GLES2 lint: " + joined(R.lint));
+    dg.destroy();
+    check_no_leaks(R, name);
+  }
+  rec::g = nullptr;
+}
+
+static void check_gl_edges() {
+  uint8_t pal[64] = {};
+  static uint8_t fb[160 * 144];
+  std::string err;
+  {  // a border bigger than GL_MAX_TEXTURE_SIZE, or an upload that raises a GL error: no border, the caller falls back to bare
+    rec::Rec R;
+    rec::g = &R;
+    DisplayGl dg;
+    ok(dg.init(rec::table(), err), "edges init");
+    static uint32_t px[64 * 64];
+    ok(!dg.set_border(px, 5000, 64) && !dg.has_border() && !dg.set_border(px, 64, 5000) && !dg.set_border(px, 0, 4) && !dg.set_border(nullptr, 64, 64),
+       "set_border refuses a window above GL_MAX_TEXTURE_SIZE, an empty one and no pixels");
+    R.error_on_teximage = true;
+    ok(!dg.set_border(px, 64, 64) && !dg.has_border(), "set_border fails when the upload raises a GL error");
+    ok(dg.set_border(px, 64, 64) && dg.has_border() && dg.set_border(px, 32, 32), "set_border works again, and re-uploads at a new size");
+    ok(!dg.update_border_rect(px, 64, 0, 0, 4, 4), "update_border_rect refuses a rect for a different width");
+    // read_pixels flips the rows to top-down: the stub's row r (bottom-up) holds r + 1
+    std::vector<uint8_t> out;
+    ok(dg.read_pixels(0, 3, 5, 4, 3, out) && out.size() == 48 && out[0] == 3 && out[16] == 2 && out[32] == 1 && out[47] == 1, "read_pixels returns top-down rows");
+    ok(!dg.read_pixels(0, 0, 0, 0, 3, out), "read_pixels refuses an empty rect");
+    ok(R.lint.empty(), "edges lint: " + joined(R.lint));
+    dg.destroy();
+    check_no_leaks(R, "edges");
+  }
+  {  // a composite that does not fit the texture limit, and one whose framebuffer is incomplete: draw() draws nothing
+    rec::Rec R;
+    rec::g = &R;
+    R.max_tex = 400;
+    DisplayGl dg;
+    ok(dg.init(rec::table(), err), "small max_tex init");
+    DrawState st;
+    st.s = 3;
+    ok(!dg.ensure_composite(3) && !dg.ensure_composite(0) && dg.ensure_composite(2) && dg.composite_scale() == 2, "ensure_composite refuses a size above GL_MAX_TEXTURE_SIZE");
+    dg.set_palette(pal);
+    dg.set_look(kPresets[1], 0);
+    dg.draw(st, fb, nullptr);
+    ok(R.draws.empty(), "draw() with no composite draws nothing");
+    st.s = 2;
+    dg.draw(st, fb, nullptr);
+    ok(!R.draws.empty() && R.draws.back().vp[2] == 320, "draw() at a size that fits does");
+    dg.destroy();
+    check_no_leaks(R, "small max_tex");
+  }
+  {
+    rec::Rec R;
+    rec::g = &R;
+    R.fail_status.insert(4);   // the 5th check = the composite (after A..D)
+    DisplayGl dg;
+    ok(dg.init(rec::table(), err) && dg.info().bloom_ok, "incomplete-composite init");
+    DrawState st;
+    st.s = 3;
+    ok(!dg.ensure_composite(3) && dg.composite_scale() == 0, "an incomplete composite framebuffer is reported");
+    dg.draw(st, fb, nullptr);
+    dg.present(0, 640, 480, 80, 24, 480, 432, true);
+    ok(R.draws.empty() && R.blits.empty(), "nothing is drawn and no stale composite is blitted");
+    ok(dg.ensure_composite(1) && dg.composite_scale() == 1, "another size can still be made");
+    dg.destroy();
+  }
+  {  // set_palette / set_look before init are kept and uploaded by init
+    rec::Rec R;
+    rec::g = &R;
+    DisplayGl dg;
+    uint8_t p2[64];
+    for (int i = 0; i < 64; ++i) p2[i] = (uint8_t)(255 - i);
+    dg.set_palette(p2);
+    dg.set_look(kPresets[2], 10);
+    ok(R.log.empty(), "set_palette / set_look before init make no GL call");
+    ok(dg.init(rec::table(), err), "late init");
+    uint8_t lut[kLutBytes];
+    build_lut(p2, kPresets[2], 10, lut);
+    DrawState st;
+    st.s = 1;
+    dg.draw(st, fb, nullptr);
+    ok(!R.draws.empty() && !R.draws[0].up.empty() && R.draws[0].up[0].role == "lut" && R.draws[0].up[0].fnv == fnv1a32(lut, kLutBytes), "init uploads the palette and look set before it");
+    dg.destroy();
+  }
+  rec::g = nullptr;
+}
+
 int main(int argc, char** argv) {
   std::string repo = ".";
   for (int i = 1; i + 1 < argc; ++i)
@@ -432,6 +773,11 @@ int main(int argc, char** argv) {
     check_ladder_vectors(N);
     check_screen_vectors(N);
     check_units();
+    check_gl_passes(N);
+    check_gl_programs();
+    check_gl_present();
+    check_gl_edges();
+    check_gl_sources(repo);
   }
 
   if (g_fails) { std::fprintf(stderr, "pocket_display_test: %d of %d checks FAILED\n", g_fails, g_checks); return 1; }

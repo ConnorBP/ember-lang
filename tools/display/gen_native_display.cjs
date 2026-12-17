@@ -9,7 +9,11 @@
                                           sessions (the recorded cold loads and closed-loop cost models; inputs RLE [d, drew, n],
                                           sync/forgive/reset ops, level changes, the final status) and "screen" = EP.Render.create
                                           sessions in GL mode against a recording pipe (every setPalette/setLook/draw call, the
-                                          getters after each op). Deterministic: no Math.random, no Date.now.
+                                          getters after each op). "passes" = tools/display/display.js EPD.create run on a recording
+                                          mock WebGL (every drawArrays: target, viewport, program, the texture bound to each sampler,
+                                          every float uniform bit-exact in float32, the texture uploads since the last draw), which
+                                          console/tests/pocket_display_test.cpp compares with DisplayGl's calls on a recording GLES2
+                                          table. Deterministic: no Math.random, no Date.now.
    usage: node tools/display/gen_native_display.cjs [--check] [REPO_ROOT]
    --check writes nothing and exits 1, naming each stale file. Output is ASCII with LF line ends, no timestamps. */
 'use strict';
@@ -311,6 +315,151 @@ function buildVectors() {
   if (!(S.r.ladder > 0)) throw new Error('crisp closed loop did not demote');
   add(S);
   out.screen = screens;
+  out.passes = buildPasses(bufArr, { page: pal0, flash: palFlash }, pj);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// "passes": tools/display/display.js EPD.create(fakeCanvas) on a recording mock WebGL1. The textures are named by ROLE (idx and lvl
+// are the first and second 160x144 LUMINANCE textures, lut is 16x256, A/B/C/D the 80x72 / 40x36 targets in creation order, black
+// 1x1; the 16x1 palette texture tPal is dropped together with every record that touches it), and only the samplers a program
+// declares are reported, so the native present blit and its unit state cannot make a record differ.
+function buildPasses(bufArr, pals, pj) {
+  const src = fs.readFileSync(path.join(root, 'tools/display/display.js')).toString('ascii');
+  const G = {}, GL = {
+    VERTEX_SHADER: 0x8B31, FRAGMENT_SHADER: 0x8B30, COMPILE_STATUS: 0x8B81, LINK_STATUS: 0x8B82, ACTIVE_UNIFORMS: 0x8B86,
+    ARRAY_BUFFER: 0x8892, STATIC_DRAW: 0x88E4, FLOAT: 0x1406, TEXTURE_2D: 0x0DE1, TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, CLAMP_TO_EDGE: 0x812F, LINEAR: 0x2601, NEAREST: 0x2600, UNPACK_ALIGNMENT: 0x0CF5,
+    RGBA: 0x1908, LUMINANCE: 0x1909, UNSIGNED_BYTE: 0x1401, FRAMEBUFFER: 0x8D40, COLOR_ATTACHMENT0: 0x8CE0,
+    FRAMEBUFFER_COMPLETE: 0x8CD5, FRAMEBUFFER_INCOMPLETE_ATTACHMENT: 0x8CD6, TEXTURE0: 0x84C0, TRIANGLE_STRIP: 5
+  };
+  const win = {};
+  new Function('window', src)(win);                         // an isolated copy: EPD.create must not depend on any global
+  const EPD = win.EPD, S = EPD.GLSL;
+  const ROLE = (fs_) => fs_ === S.FS_EMIT ? 'emit' : fs_ === S.FS_BLUR ? 'blur' : fs_ === S.FS_COMP ? 'comp' : fs_ === S.TODAY_FS ? 'today' : null;
+  const decls = (code) => {                                  // 'uniform <type> a, b;' -> [[type, name]...]
+    const o = [];
+    for (const m of code.matchAll(/uniform\s+(\w+)\s+([^;]+);/g)) for (const n of m[2].split(',')) o.push([m[1], n.trim()]);
+    return o;
+  };
+
+  function Mock(canvas, failAt) {
+    const st = { unit: 0, units: [], prog: null, fbo: null, vp: [0, 0, 0, 0], statusCalls: 0, draws: [], pending: [] };
+    const cnt = { lum: 0, A: 0, C: 0 };
+    const roleOf = (t) => (t ? t.role : 'none');
+    const gl = Object.assign({
+      createShader: (type) => ({ kind: 'shader', type, src: '' }),
+      shaderSource: (s, code) => { s.src = code; },
+      compileShader() {}, getShaderParameter: () => true, getShaderInfoLog: () => '',
+      createProgram: () => ({ kind: 'program', shaders: [], ints: {}, floats: {} }),
+      attachShader: (p, s) => p.shaders.push(s),
+      bindAttribLocation() {},
+      linkProgram(p) {
+        p.uniforms = [];
+        for (const s of p.shaders) for (const d of decls(s.src)) p.uniforms.push(d);
+        p.role = ROLE(p.shaders.find((s) => s.type === GL.FRAGMENT_SHADER).src);
+        p.samplers = p.uniforms.filter((d) => d[0] === 'sampler2D').map((d) => d[1]);
+      },
+      getProgramParameter: (p, what) => (what === GL.ACTIVE_UNIFORMS ? p.uniforms.length : true),
+      getProgramInfoLog: () => '',
+      getActiveUniform: (p, k) => ({ name: p.uniforms[k][1], type: p.uniforms[k][0], size: 1 }),
+      getUniformLocation: (p, name) => ({ prog: p, name }),
+      useProgram: (p) => { st.prog = p; },
+      createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, enableVertexAttribArray() {}, vertexAttribPointer() {},
+      createTexture: () => ({ kind: 'tex', role: null }),
+      activeTexture: (u) => { st.unit = u - GL.TEXTURE0; },
+      bindTexture: (tg, t) => { st.units[st.unit] = t; },
+      texParameteri() {}, pixelStorei() {},
+      texImage2D(tg, lvl, ifmt, w, h, border, fmt) {
+        const t = st.units[st.unit];
+        if (t.role) return;
+        t.fmt = fmt === GL.LUMINANCE ? 'lum' : 'rgba';
+        if (fmt === GL.LUMINANCE && w === 160 && h === 144) t.role = cnt.lum++ === 0 ? 'idx' : 'lvl';
+        else if (w === 16 && h === 256) t.role = 'lut';
+        else if (w === 16 && h === 1) t.role = 'pal';
+        else if (w === 80 && h === 72) t.role = cnt.A++ === 0 ? 'A' : 'B';
+        else if (w === 40 && h === 36) t.role = cnt.C++ === 0 ? 'C' : 'D';
+        else if (w === 1 && h === 1) t.role = 'black';
+        else throw new Error('mock: an unexpected texture ' + w + 'x' + h);
+      },
+      texSubImage2D(tg, lvl, x, y, w, h, fmt, type, data) {
+        const t = st.units[st.unit];
+        if (t.role === 'pal') return;
+        st.pending.push([t.role, fmt === GL.LUMINANCE ? 'lum' : 'rgba', w, h, fnvBytes(data)]);
+      },
+      createFramebuffer: () => ({ kind: 'fbo', tex: null }),
+      bindFramebuffer: (tg, f) => { st.fbo = f; },
+      framebufferTexture2D: (tg, att, tt, t) => { st.fbo.tex = t; },
+      checkFramebufferStatus: () => (failAt.includes(st.statusCalls++) ? GL.FRAMEBUFFER_INCOMPLETE_ATTACHMENT : GL.FRAMEBUFFER_COMPLETE),
+      viewport: (x, y, w, h) => { st.vp = [x, y, w, h]; },
+      uniform1i: (l, v) => { l.prog.ints[l.name] = v; },
+      uniform1f: (l, v) => { l.prog.floats[l.name] = [Math.fround(v)]; },
+      uniform2f: (l, a, b) => { l.prog.floats[l.name] = [Math.fround(a), Math.fround(b)]; },
+      uniform4f: (l, a, b, c, d) => { l.prog.floats[l.name] = [Math.fround(a), Math.fround(b), Math.fround(c), Math.fround(d)]; },
+      drawArrays(mode, first, count) {
+        const p = st.prog;
+        if (p.role === 'today') return;
+        if (mode !== GL.TRIANGLE_STRIP || first !== 0 || count !== 4) throw new Error('mock: drawArrays is not the fullscreen strip');
+        const smp = {}, f = {};
+        for (const n of p.samplers) smp[n] = [p.ints[n], roleOf(st.units[p.ints[n]])];
+        for (const n of Object.keys(p.floats).sort()) f[n] = p.floats[n];
+        st.draws.push({ t: st.fbo ? st.fbo.tex.role : 'canvas', vp: st.vp.slice(), prog: p.role, smp, f, up: st.pending });
+        st.pending = [];
+      },
+      getExtension: () => null, getError: () => 0, isContextLost: () => false, getParameter: () => '',
+      getShaderPrecisionFormat: () => ({ precision: 23 })
+    });
+    return { gl: new Proxy(Object.assign(gl, GL), { get(o, k) { if (!(k in o)) throw new Error('mock WebGL: unmocked ' + String(k)); return o[k]; } }), st };
+  }
+
+  const effective = (name, level) => {                       // render.js ladderK
+    const P = Object.assign({}, pj.presets[name]);
+    if (level >= 1) P.k2 = 0;
+    if (level >= 2) P.k1 = 0;
+    return P;
+  };
+  const draw = (fb, level, plane, s, fx, glow, gain) => ({ op: 'draw', fb, level, plane, s, fx, glow, gain });
+  const sc = [];
+  const add = (name, failAt, steps) => sc.push({ name, fail: failAt, steps });
+  const look = (preset, level, floor) => ({ op: 'look', preset, level, floor });
+  const pal = (nm) => ({ op: 'pal', pal: nm });
+  add('soft_s3_plane', [], [pal('page'), look('soft', 0, 0),
+    draw('bands', 100, null, 3, true, 1, 1), draw('fire', 70, 'plane_a', 3, true, 1, 1), draw('fire_b', 70, 'plane_b', 3, true, 1, 1),
+    draw('fire', 70, null, 3, true, 1, 1), look('soft', 0, 25), draw('bands', 40, null, 3, true, 1, 1), pal('flash'), draw('bands', 40, 'plane_amb', 3, true, 1, 1)]);
+  add('crisp_s5', [], [pal('page'), look('crisp', 0, 0), draw('bands_dot', 100, null, 5, true, 1, 1), draw('fire', 50, 'plane_a', 5, true, 1, 1)]);
+  add('glow_s4_glow05_gain08', [], [pal('flash'), look('glow', 0, 0), draw('fire', 100, null, 4, true, 0.5, 0.8), draw('fill14', 60, 'plane_b', 4, true, 0.5, 0.8),
+    draw('fire_b', 100, null, 4, true, 1, 0.8)]);
+  add('fx_off', [], [pal('page'), look('soft', 0, 0), draw('bands', 100, null, 3, false, 1, 1), draw('fire', 60, 'plane_a', 3, false, 1, 0.5), draw('fire', 60, null, 6, false, 1, 1)]);
+  add('scale_changes', [], [pal('page'), look('soft', 0, 0), draw('bands', 100, null, 3, true, 1, 1), draw('bands', 100, null, 1, true, 1, 1),
+    draw('bands', 100, null, 2, true, 1, 1), draw('bands', 100, null, 5, true, 1, 1), draw('bands', 100, null, 3, true, 1, 1)]);
+  add('incomplete_A', [0], [pal('page'), look('soft', 0, 0), draw('fire', 100, null, 3, true, 1, 1), draw('fire', 100, 'plane_a', 3, false, 1, 1)]);
+  add('incomplete_C', [2], [pal('page'), look('glow', 0, 0), draw('fire', 100, null, 4, true, 1, 1)]);
+  add('incomplete_D', [3], [pal('page'), look('soft', 0, 0), draw('bands', 100, null, 3, true, 1, 1)]);
+  add('ladder_levels', [], [pal('page'), look('soft', 0, 0), draw('fire', 100, null, 3, true, 1, 1), look('soft', 1, 0), draw('fire', 100, null, 3, true, 1, 1),
+    look('soft', 2, 0), draw('fire', 100, null, 3, true, 1, 1), look('glow', 1, 10), draw('fire', 80, 'plane_a', 4, true, 1, 1),
+    look('crisp', 2, 0), draw('fire', 80, null, 4, true, 1, 1)]);
+
+  const out = [];
+  for (const c of sc) {
+    const canvas = { width: 0, height: 0 };
+    const m = Mock(canvas, c.fail);
+    canvas.getContext = () => m.gl;
+    const pipe = EPD.create(canvas);
+    if (!pipe) throw new Error('passes: EPD.create returned null');
+    let step = 0, from = 0;
+    for (const o of c.steps) {
+      if (o.op === 'pal') pipe.setPalette(pals[o.pal]);
+      else if (o.op === 'look') pipe.setLook(effective(o.preset, o.level), o.floor);
+      else {
+        canvas.width = 160 * o.s; canvas.height = 144 * o.s;
+        pipe.draw({ fb: bufArr[o.fb], level: o.level, plane: o.plane ? bufArr[o.plane] : null, s: o.s, fx: o.fx, glow: o.glow, gain: o.gain });
+        for (let k = from; k < m.st.draws.length; k++) m.st.draws[k].step = step;
+        from = m.st.draws.length;
+      }
+      step++;
+    }
+    out.push({ name: c.name, fail: c.fail, steps: c.steps, draws: m.st.draws });
+  }
   return out;
 }
 
@@ -320,6 +469,8 @@ function serialize(v) {
   let o = '{\n  "_doc": ' + j(v._doc) + ',\n  "palettes": ' + j(v.palettes) + ',\n  "buffers": {\n' +
     Object.keys(v.buffers).map((k) => '    ' + j(k) + ': ' + j(v.buffers[k])).join(',\n') + '\n  },\n';
   o += '  "ladder": [\n' + v.ladder.map((s) => '    ' + j(s)).join(',\n') + '\n  ],\n';
+  o += '  "passes": [\n' + v.passes.map((s) => '    {"name": ' + j(s.name) + ', "fail": ' + j(s.fail) + ', "steps": [\n' +
+    s.steps.map((x) => '      ' + j(x)).join(',\n') + '\n    ], "draws": [\n' + s.draws.map((x) => '      ' + j(x)).join(',\n') + '\n    ]}').join(',\n') + '\n  ],\n';
   o += '  "screen": [\n' + v.screen.map((s) => '    {"name": ' + j(s.name) + ', "init": ' + j(s.init) + ', "final": ' + j(s.final) + ', "ops": [\n' +
     s.ops.map((op) => '      ' + j(op)).join(',\n') + '\n    ]}').join(',\n') + '\n  ]\n}\n';
   return o;
