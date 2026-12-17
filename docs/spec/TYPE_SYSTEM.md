@@ -464,6 +464,22 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   enforcement, zero runtime cost - storage is identical to `let`, just with
   write-after-init rejected). `expr` is typechecked normally (implicit
   conversions per Section 6 apply).
+- **Deep constness for direct writes (GA-SAFE-01a).** A `const` aggregate, local
+  or global, is deeply immutable for every direct write: any assignment target
+  (`=`, a compound assignment, `++`/`--`) that is a chain of struct fields and
+  fixed-array elements rooted at a `const` binding is a compile error
+  (`cannot modify 'c.a[...].x': 'c' is const (const aggregates are deeply
+  immutable)`), so `c.f = 1`, `c.a[1].x = 2`, `c.n += 1`, `c.n++` and `C[0] = 7`
+  inside a lambda body are all rejected. The chain **stops** (the write is
+  allowed) at a slice element (`h.data[0] = 5` where `data: i64[]` writes the
+  slice's backing storage, not the const object), at a GC-ref base and at a
+  dereference. A lambda cannot capture a local aggregate at all in v1, so a local
+  const aggregate cannot be written through a capture. Only the `const` keyword
+  makes a binding deeply immutable: a non-`mut` `let` aggregate (`let a: i64[4]`)
+  keeps its current behaviour (elements writable; GA-SAFE-10, undecided).
+  **Known hole (GA-SAFE-01b, not yet closed):** a mutable slice view of a const
+  aggregate (`C[..]`, then written through directly or by a callee) can still
+  modify it; the read-only `const T[]` view design is a later step.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces

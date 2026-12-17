@@ -842,6 +842,43 @@ struct Checker {
         warns.push_back({m, l, c});
     }
 
+    // GA-SAFE-01a: walk an assignment target through FieldExpr / IndexExpr bases. Returns true
+    // (with the printed chain and the root name) when the chain roots at a `const` local or
+    // global aggregate. Stops at a slice element, a GC-ref base or a deref (not the const object).
+    bool const_aggregate_root(const Expr& target, std::string& chain, std::string& root) const {
+        const Expr* r = &target;
+        while (true) {
+            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+                if (!fe->base || !fe->base->ty || fe->base->ty->is_gc_ref) return false;
+                r = fe->base.get(); continue;
+            }
+            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                const Type* bt = ix->base ? ix->base->ty : nullptr;
+                if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return false;
+                r = ix->base.get(); continue;
+            }
+            break;
+        }
+        auto* id = dynamic_cast<const Ident*>(r);
+        if (!id) return false;
+        bool is_const = false;
+        if (const Var* v = lookup_local_var(id->name)) {
+            is_const = v->decl_let && v->decl_let->const_kw;
+        } else if (const GlobalVar* gi = find_global_in(id->name, current_gns)) {
+            is_const = gi->is_const;
+        }
+        if (!is_const) return false;
+        root = id->name;
+        chain = expr_chain_text(target);
+        return true;
+    }
+    static std::string expr_chain_text(const Expr& e) {
+        if (auto* id = dynamic_cast<const Ident*>(&e)) return id->name;
+        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) return expr_chain_text(*fe->base) + "." + fe->field;
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
+        return "?";
+    }
+
     // GA-LANG-07 stage 1: a switch/match on a typed enum or bool with no
     // default / '_' arm that leaves variants uncovered gets a WARNING (never an
     // error). `covered` holds the literal values of the unguarded arms.
@@ -5029,7 +5066,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 "temporary struct or fixed-array value (a ternary, assignment, call or cast "
                 "result) cannot be assigned; assign to a variable's field/element instead",
                 a->loc.line, a->loc.col);
-        // Constness is shallow binding constness for both locals and globals.
+        // Constness. A whole-variable write to a const binding is rejected below. GA-SAFE-01a:
+        // a `const` aggregate (local or global) is also deeply immutable for DIRECT writes: any
+        // lvalue chain of fields / fixed-array elements that roots at a `const` binding is an
+        // error (plain =, compound, ++/--). The chain stops (the write is allowed) at a slice
+        // element, a GC-ref base or a deref: that storage is not the const object. A mutable
+        // slice VIEW of a const aggregate (`C[..]`) written through is the indirect hole
+        // (GA-SAFE-01b) and is not covered here. A non-mut `let` aggregate stays writable
+        // (GA-SAFE-10 is undecided).
+        if (!dynamic_cast<Ident*>(a->target.get())) {
+            std::string chain, root;
+            if (const_aggregate_root(*a->target, chain, root))
+                sema_err("cannot modify '" + chain + "': '" + root +
+                    "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
+        }
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             if (const Var* v = lookup_local_var(tid->name)) {
                 if (v->is_const)
