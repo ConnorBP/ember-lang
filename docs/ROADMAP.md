@@ -1349,6 +1349,34 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | queued |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 
+### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
+
+The user asked for three things: a Steam release, Steamworks swapped in for the Cart Market API at build time, and a release package with icons and everything else Steam needs. The full plan and Valve's requirements, with sources, are in [`docs/planning/plan_STEAM_RELEASE.md`](planning/plan_STEAM_RELEASE.md). In summary:
+
+- **SDK handling:** the Steamworks SDK is never committed, because this repo is public and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`. The build reads it from `EMBER_STEAMWORKS_SDK_DIR`. Our own `SteamPlatform` interface has a fake implementation so CI needs no SDK.
+- **Build-time market swap:** `EMBER_MARKET_BACKEND=http|steam|none`.
+  - Workshop carts: browse, subscribe, install, favourites and publish.
+  - Steam leaderboards for `lb_*`, Steam Cloud Auto-Cloud for `.epsav`, rich presence.
+  - Recommended: the Steam build drops the HTTP market. That avoids the 3rd-party account disclosure and the "no outside content needed to launch" rule.
+- **Prerequisites from Valve's Workshop rules:** Workshop items are executable scripts, so Valve asks for an escape-proof sandbox with no native access. The sandbox items GA-SAFE-03/04/06 become prerequisites. Workshop items are source-only until GA-SAFE-07.
+- **Rendering:** the overlay needs a GPU swap chain. Build on the native GLES2 display pipeline, and test GLES2/EGL against desktop GL/GLX on Linux and the Deck.
+- **Steam Deck:** landscape 1280x800 layout (tied to the GA-BORDER-02 landscape decision), Deck glyphs, floating keyboard, offline first run.
+- **Release package:**
+  - Depots: one shared content depot plus Windows x64, Linux x64 built in Steam Linux Runtime 4.0 (steamrt4), and a notarized macOS arm64 `.app` with Steam's entitlements plus `allow-jit`.
+  - SteamPipe VDFs and a CI `steamcmd` upload to a beta branch; the default branch goes live by hand.
+  - Our own crash reporting, and the icon and store-asset set at Valve's current sizes.
+- **Store and launch:** content survey including the Generative AI disclosure, pricing, Coming Soon for at least 2 weeks, store review (3-5 business days) and build review, then a manual "Release App".
+
+| ID | Phase | Depends on | Status |
+|---|---|---|---|
+| GA-STEAM-01 | `EMBER_STEAM` build flavour and Steamworks lifecycle in `pocket_sdl`, overlay check | native display branch, GA-POCKET-01 | TODO |
+| GA-STEAM-02 | `MarketBackend` interface, build-time `http\|steam\|none`, `fake_steam` CI tests | GA-POCKET-02 | TODO |
+| GA-STEAM-03 | Workshop carts: source-only, file allowlist, legal-agreement link | STEAM-02, GA-SAFE-03/04/06 | TODO |
+| GA-STEAM-04 | Steam leaderboards (rate-limit queue, personas), Auto-Cloud saves, rich presence | STEAM-02, GA-POCKET-02 | TODO |
+| GA-STEAM-05 | Steam Deck readiness | STEAM-01, GA-BORDER-02 decision | TODO |
+| GA-STEAM-06 | Release package: depots, VDFs, CI upload, steamrt4, macOS notarization, icons, crash reports | STEAM-01, GA-POCKET-03/04/05 | TODO |
+| GA-STEAM-07 | Store page and launch | STEAM-06 | user-gated |
+
 ## What will never be added (hard non-goals)
 
 - **`goto`** - structured control only; complicates liveness, scope,
