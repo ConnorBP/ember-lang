@@ -5,8 +5,12 @@ endif()
 # Generate it here so CMake's path uses forward slashes on Windows too.
 set(stdin_file "${CMAKE_CURRENT_BINARY_DIR}/selfhost_preview_stdin.txt")
 file(WRITE "${stdin_file}" "${INPUT_SOURCE}\n")
+set(_emu "")
+if(DEFINED EMULATOR AND NOT EMULATOR STREQUAL "")
+    separate_arguments(_emu UNIX_COMMAND "${EMULATOR}")
+endif()
 execute_process(
-    COMMAND "${PREVIEW_EXE}"
+    COMMAND ${_emu} "${PREVIEW_EXE}"
     INPUT_FILE "${stdin_file}"
     RESULT_VARIABLE rc
     OUTPUT_VARIABLE out

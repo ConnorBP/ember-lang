@@ -2252,6 +2252,20 @@ static bool test_r11_abi_stamp() {
 #undef R11_OS
     check(EM_TARGET_ABI_HASH != sysv && EM_TARGET_ABI_HASH == honest,
           "Non-Linux SysV x86-64 build stamps cc=unsupported-win64-on-sysv (not cc=sysv-x64)");
+#elif defined(__aarch64__) && (defined(__linux__) || defined(__APPLE__))
+    // ARM64 emits one AAPCS64 code shape on every OS; only `os=` differs, so
+    // a Darwin .em is refused on Linux (and vice versa) by the ABI hash.
+    const uint32_t linux_a64 = static_cast<uint32_t>(em_fnv1a64(
+        "arch=arm64;ptr=64;os=linux;cc=aapcs64;code=arm64-v1;type=ember-type-v1;reloc=em-v2"));
+    const uint32_t darwin_a64 = static_cast<uint32_t>(em_fnv1a64(
+        "arch=arm64;ptr=64;os=darwin;cc=aapcs64;code=arm64-v1;type=ember-type-v1;reloc=em-v2"));
+#if defined(__linux__)
+    check(EM_TARGET_ABI_HASH == linux_a64 && EM_TARGET_ABI_HASH != darwin_a64,
+          "Linux AArch64 stamps os=linux;cc=aapcs64;code=arm64-v1 (distinct from Darwin)");
+#else
+    check(EM_TARGET_ABI_HASH == darwin_a64 && EM_TARGET_ABI_HASH != linux_a64,
+          "Darwin AArch64 stamps os=darwin;cc=aapcs64;code=arm64-v1 (distinct from Linux)");
+#endif
 #else
     check(true, "(not a SysV x86-64 build: stamp unchanged)");
 #endif

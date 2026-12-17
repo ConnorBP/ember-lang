@@ -44,7 +44,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && defined(__x86_64__))
+#elif (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)))
 #define EMBER_SH_CORO_POSIX_CTX 1
 #include <sys/mman.h>
 #include <unistd.h>
@@ -298,7 +298,7 @@ extern "C" {
         top &= ~uintptr_t(15);
         co->coro_ctx   = ember::CoroCtx{};
         co->caller_ctx = ember::CoroCtx{};
-#if defined(__APPLE__) && defined(__aarch64__)
+#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
         co->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&sh_coro_trampoline_posix);
         co->coro_ctx.sp       = static_cast<int64_t>(top);
 #elif defined(__linux__) && defined(__x86_64__)
