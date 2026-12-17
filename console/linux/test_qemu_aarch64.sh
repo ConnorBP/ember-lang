@@ -173,6 +173,10 @@ bash "$REPO_ROOT/console/linux/test_live_run.sh" "$NATIVE_BIN" "${LIVE_ARGS[@]}"
 echo "== [6/6] Running test_market_live.sh (Market sync, signed updates, .epsav & Global Scoreboard) under QEMU ($QEMU_CPU)"
 bash "$REPO_ROOT/console/linux/test_market_live.sh" "$NATIVE_BIN"
 
+echo "== [shell] Running pocket_shell_test (integer border layout, hit test, PointerSet, float fit_shell sweeps) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_shell_test
+$QEMU_CMD "$BUILD_DIR/pocket_shell_test" --repo "$REPO_ROOT"
+
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"

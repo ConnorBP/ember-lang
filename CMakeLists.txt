@@ -2634,7 +2634,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp)
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
-                ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
             target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
             if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
@@ -2665,6 +2665,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_market_live PROPERTIES TIMEOUT 120)
+
+            add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
+            target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME pocket_shell COMMAND pocket_shell_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_shell PROPERTIES TIMEOUT 120)
         endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
