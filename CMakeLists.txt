@@ -644,6 +644,44 @@ if(APPLE)
   endif() # EMBER_APPLE_ARM64
 endif()
 
+# Linux x86-64: the ARM64 assembler byte tests and the ThinIR interpreter
+# end-to-end gate also build and run here (neither executes ARM64 code;
+# emit_arm64_test stays ARM64-only). Disjoint from the APPLE and
+# EMBER_LINUX_ARM64 blocks.
+if(EMBER_LINUX_X64)
+    add_executable(arm64_emitter_test tests/arm64_emitter_test.cpp)
+    add_test(NAME arm64_emitter COMMAND arm64_emitter_test)
+    set_tests_properties(arm64_emitter PROPERTIES TIMEOUT 30)
+    add_executable(thin_interp_test tests/thin_interp_test.cpp)
+    target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
+        ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(thin_interp_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
+    add_test(NAME thin_interp COMMAND thin_interp_test)
+    set_tests_properties(thin_interp PROPERTIES TIMEOUT 60)
+endif()
+
+# math_semantics_matrix: the arithmetic/conversion semantics matrix. Runs every
+# tests/lang/valid_math_* and runtime_trap_math_* fixture under
+# {no passes, FULL} x {ember_cli (JIT), the ThinIR interpreter} plus the x86-64
+# tree-walker and an emit-only ARM64 pass (math_matrix_runner). Under a
+# cross-compile emulator (CMAKE_CROSSCOMPILING_EMULATOR) the runs go through it.
+if(NOT EMBER_WASM_INTERP)
+    find_program(BASH_EXE bash REQUIRED)
+    add_executable(math_matrix_runner tests/math_matrix_runner.cpp)
+    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_ed25519 ember_ext_opt)
+    add_test(NAME math_semantics_matrix
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_math_matrix.sh
+                $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+                ${CMAKE_CURRENT_BINARY_DIR}/math_matrix_work)
+    set_tests_properties(math_semantics_matrix PROPERTIES TIMEOUT 1800)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+        set_tests_properties(math_semantics_matrix PROPERTIES
+            ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
+    endif()
+endif()
+
 if(NOT EMBER_WASM_INTERP)
     # SysV AMD64 psABI §3.2.3 aggregate classifier unit tests (pure logic, no JIT).
     add_executable(sysv_x64_classify_test tests/sysv_x64_classify_test.cpp src/sysv_x64_classify.cpp)
