@@ -1313,6 +1313,11 @@ ember_passes_case(licm_multidef_default valid_fix_licm_multidef_loops.ember 42
 ember_passes_case(licm_multidef_ssa_sccp valid_fix_licm_multidef_loops.ember 42 "ssa,sccp,licm")
 ember_passes_case(licm_multidef_full valid_fix_licm_multidef_loops.ember 42
     "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(licm_chain valid_licm_invariant_chain.ember 42 licm)
+ember_passes_case(licm_chain_default valid_licm_invariant_chain.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_chain_full valid_licm_invariant_chain.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
 # under the full optimization pipeline via the real ember_cli --passes path.
 ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120

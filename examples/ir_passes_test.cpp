@@ -1330,6 +1330,177 @@ int main() {
     }
 
     // -----------------------------------------------------------------
+    // D8h (LICM chaining / innermost-first / bit-op whitelist).
+    // -----------------------------------------------------------------
+    std::printf("\n--- D8h: LICM chaining, whitelist, nesting ---\n");
+    {
+        auto mk = [](ThinOp op, VReg dst, VReg s1 = 0, VReg s2 = 0,
+                     int64_t imm = 0, int32_t off = 0) {
+            ThinInstr in;
+            in.op = op; in.dst = dst; in.src1 = s1; in.src2 = s2;
+            in.imm.i = imm; in.meta.frame_off = off; in.meta.width = 8;
+            return in;
+        };
+        auto jmp = [](ThinBlock& b, uint32_t t) { b.term.kind = TermKind::Jmp; b.term.target = t; };
+        auto br = [](ThinBlock& b, VReg c, uint32_t t, uint32_t e) {
+            b.term.kind = TermKind::Branch; b.term.cond = c;
+            b.term.target = t; b.term.false_target = e;
+        };
+        auto ret = [](ThinBlock& b, VReg v) { b.term.kind = TermKind::Return; b.term.ret = v; };
+        auto blk = [](ThinFunction& f, uint32_t id) -> ThinBlock& {
+            f.blocks.emplace_back(); f.blocks.back().id = id; return f.blocks.back();
+        };
+        auto pos_of = [](const ThinBlock& b, VReg v) -> int {
+            for (size_t i = 0; i < b.instrs.size(); ++i)
+                if (b.instrs[i].dst == v) return static_cast<int>(i);
+            return -1;
+        };
+        auto run_licm = [&](ThinFunction& tf) {
+            EmberAnalysisManager am;
+            auto pc = reg.create("licm");
+            return pc->run(tf, am);
+        };
+        // pre(b0) -> header(b1) -> body(b2) -> back to b1; exit b3.
+        // v1,v3 invariant defs (pre); v9 loop-variant (updated in the body).
+        auto frame = [&](ThinFunction& tf, ThinBlock*& body) {
+            auto& b0 = blk(tf, 0);
+            b0.instrs.push_back(mk(ThinOp::ConstInt, 1, 0, 0, 5));
+            b0.instrs.push_back(mk(ThinOp::ConstInt, 3, 0, 0, 7));
+            b0.instrs.push_back(mk(ThinOp::ConstInt, 9, 0, 0, 0, -400));
+            jmp(b0, 1);
+            auto& b1 = blk(tf, 1); b1.instrs.push_back(mk(ThinOp::ConstBool, 2, 0, 0, 1));
+            br(b1, 2, 2, 3);
+            auto& b2 = blk(tf, 2); jmp(b2, 1);
+            auto& b3 = blk(tf, 3); ret(b3, 3);
+            body = &tf.blocks[2];
+        };
+
+        // D8a: chain Shl -> Add -> Xor(loop-variant).
+        {
+            ThinFunction tf; tf.name = "licm_chain_a"; ThinBlock* body;
+            frame(tf, body);
+            body->instrs.push_back(mk(ThinOp::Shl, 4, 1, 0, 3, -48));
+            body->instrs.push_back(mk(ThinOp::Add, 5, 3, 4, 0, -56));
+            body->instrs.push_back(mk(ThinOp::Xor, 6, 5, 9, 0, -64));
+            body->instrs.push_back(mk(ThinOp::Add, 9, 9, 0, 1, -400));
+            EmberPreserved p = run_licm(tf);
+            ck(!p.all_preserved(), "D8a: chain hoisted in one run");
+            const int ps = pos_of(tf.blocks[0], 4), pa = pos_of(tf.blocks[0], 5);
+            ck(ps >= 0 && pa > ps, "D8a: Shl then Add in preheader (topological order)");
+            ck(pos_of(tf.blocks[2], 6) >= 0, "D8a: Xor with loop-variant operand stays");
+            ck(pos_of(tf.blocks[2], 4) < 0 && pos_of(tf.blocks[2], 5) < 0,
+               "D8a: Shl/Add gone from body");
+            ck(run_licm(tf).all_preserved(), "D8a: second licm run is a no-op");
+        }
+        // D8b: whitelist table.
+        {
+            struct W { ThinOp op; bool hoist; };
+            static const W table[] = {
+                {ThinOp::And, true}, {ThinOp::Or, true}, {ThinOp::Xor, true},
+                {ThinOp::Shl, true}, {ThinOp::Shr, true}, {ThinOp::Neg, true},
+                {ThinOp::Not, true}, {ThinOp::BitNot, true},
+                {ThinOp::Cmp, false}, {ThinOp::Cast, false}, {ThinOp::Div, false},
+                {ThinOp::Mod, false}, {ThinOp::DivOverflowCheck, false},
+                {ThinOp::BoundsCheck, false}, {ThinOp::FAdd, false},
+                {ThinOp::LoadGlobal, false}, {ThinOp::LoadFrame, false},
+                {ThinOp::IndexAddr, false}, {ThinOp::MakeSlice, false},
+                {ThinOp::Move, false}, {ThinOp::LAnd, false}, {ThinOp::LOr, false},
+                {ThinOp::CallNative, false},
+            };
+            for (const auto& w : table) {
+                ThinFunction tf; tf.name = "licm_wl"; ThinBlock* body;
+                frame(tf, body);
+                body->instrs.push_back(mk(w.op, 4, 1, 3, 0, -48));
+                run_licm(tf);
+                const bool hoisted = pos_of(tf.blocks[0], 4) >= 0;
+                char msg[96];
+                std::snprintf(msg, sizeof(msg), "D8b op#%d %s", static_cast<int>(w.op),
+                              w.hoist ? "hoists" : "never hoists");
+                ck(hoisted == w.hoist, msg);
+            }
+        }
+        // D8c: nested loops.
+        auto nested = [&](ThinFunction& tf, VReg outer_operand) {
+            auto& b0 = blk(tf, 0);
+            b0.instrs.push_back(mk(ThinOp::ConstInt, 1, 0, 0, 5));
+            b0.instrs.push_back(mk(ThinOp::ConstInt, 3, 0, 0, 7));
+            jmp(b0, 1);
+            auto& b1 = blk(tf, 1); b1.instrs.push_back(mk(ThinOp::ConstBool, 2, 0, 0, 1));
+            br(b1, 2, 2, 6);
+            auto& b2 = blk(tf, 2);
+            b2.instrs.push_back(mk(ThinOp::LoadFrame, 11, 0, 0, 0, -200));  // not hoistable
+            jmp(b2, 3);
+            auto& b3 = blk(tf, 3); b3.instrs.push_back(mk(ThinOp::ConstBool, 12, 0, 0, 1));
+            br(b3, 12, 4, 5);
+            auto& b4 = blk(tf, 4);
+            b4.instrs.push_back(mk(ThinOp::Mul, 5, 1, outer_operand, 0, -48));
+            jmp(b4, 3);
+            auto& b5 = blk(tf, 5); jmp(b5, 1);
+            auto& b6 = blk(tf, 6); ret(b6, 3);
+        };
+        {
+            ThinFunction tf; tf.name = "licm_nest_pos"; nested(tf, 3);
+            tf.blocks[2].instrs[0] = mk(ThinOp::ConstInt, 11, 0, 0, 3, -200);
+            run_licm(tf);
+            ck(pos_of(tf.blocks[0], 5) >= 0, "D8c: inner Mul of outer-invariant operands lands in OUTER preheader");
+            ck(pos_of(tf.blocks[2], 5) < 0 && pos_of(tf.blocks[4], 5) < 0, "D8c: not left in inner pre/body");
+        }
+        {
+            ThinFunction tf; tf.name = "licm_nest_neg"; nested(tf, 11);
+            run_licm(tf);
+            ck(pos_of(tf.blocks[2], 5) >= 0, "D8c neg: operand defined in outer body -> stops in inner preheader");
+            ck(pos_of(tf.blocks[0], 5) < 0 && pos_of(tf.blocks[4], 5) < 0, "D8c neg: not in outer preheader / inner body");
+        }
+        // D8d: header instruction stays.
+        {
+            ThinFunction tf; tf.name = "licm_hdr_shl"; ThinBlock* body;
+            frame(tf, body);
+            tf.blocks[1].instrs.push_back(mk(ThinOp::Shl, 4, 1, 0, 3, -48));
+            run_licm(tf);
+            ck(pos_of(tf.blocks[1], 4) >= 0 && pos_of(tf.blocks[0], 4) < 0, "D8d: invariant Shl in header stays");
+        }
+        // D8e: chain root blocked by item-1 guard.
+        {
+            ThinFunction tf; tf.name = "licm_chain_multidef"; ThinBlock* body;
+            frame(tf, body);
+            body->instrs.push_back(mk(ThinOp::Shl, 4, 1, 0, 3, -48));
+            body->instrs.push_back(mk(ThinOp::Shl, 4, 3, 0, 2, -48));   // second def
+            body->instrs.push_back(mk(ThinOp::Add, 5, 3, 4, 0, -56));
+            run_licm(tf);
+            ck(pos_of(tf.blocks[0], 4) < 0 && pos_of(tf.blocks[0], 5) < 0,
+               "D8e: multi-def chain root and its dependent not hoisted");
+        }
+        {
+            ThinFunction tf; tf.name = "licm_chain_homewritten"; ThinBlock* body;
+            frame(tf, body);
+            body->instrs.push_back(mk(ThinOp::Shl, 4, 1, 0, 3, -48));
+            body->instrs.push_back(mk(ThinOp::Add, 5, 3, 4, 0, -56));
+            body->instrs.push_back(mk(ThinOp::StoreFrame, 0, 9, 0, 0, -48));  // writes v4's home
+            run_licm(tf);
+            ck(pos_of(tf.blocks[0], 4) < 0 && pos_of(tf.blocks[0], 5) < 0,
+               "D8e: root whose home is stored in loop blocks the chain");
+        }
+        // D8f: homeless / float.
+        {
+            ThinFunction tf; tf.name = "licm_homeless"; ThinBlock* body;
+            frame(tf, body);
+            body->instrs.push_back(mk(ThinOp::Shl, 4, 1, 0, 3, 0));
+            run_licm(tf);
+            ck(pos_of(tf.blocks[0], 4) < 0, "D8f: new-op with frame_off==0 not hoisted");
+        }
+        {
+            ThinFunction tf; tf.name = "licm_float_neg"; ThinBlock* body;
+            auto f64 = std::make_shared<Type>(); f64->prim = Prim::F64;
+            tf.owned_types.push_back(f64);
+            frame(tf, body);
+            ThinInstr n = mk(ThinOp::Neg, 4, 1, 0, 0, -48); n.meta.type = f64.get();
+            body->instrs.push_back(n);
+            run_licm(tf);
+            ck(pos_of(tf.blocks[0], 4) < 0, "D8f: float-typed Neg not hoisted");
+        }
+    }
+
+    // -----------------------------------------------------------------
     // D8 (LLVM-4): InstCombine identity-fold hand-built tests.
     // Build a ThinFunction with BinOps that have a constant operand and
     // verify instcombine folds them to Move/ConstInt (instr-count drops or

@@ -2372,6 +2372,14 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         return false;
     };
 
+    // Innermost first: an instruction hoisted into an inner preheader that sits
+    // in the outer body may then leave the outer loop in the same run. The
+    // per-loop def tables below are recomputed from the (mutated) function.
+    std::stable_sort(loops.begin(), loops.end(),
+                     [](const Loop& a, const Loop& b) {
+                         return a.body.size() < b.body.size();
+                     });
+
     for (const auto& loop : loops) {
         // Find the pre-header.
         uint32_t pre_header = UINT32_MAX;
@@ -2424,7 +2432,37 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             return true;
         };
 
-        auto is_invariant_instr = [&](const ThinInstr& in) -> bool {
+        // Defs already chosen for hoisting in this run (discovery order is a
+        // topological order of the chain) and where they sit in the body.
+        std::unordered_map<VReg, std::pair<uint32_t, size_t>> hoisted_at;
+        auto is_hoisted = [&](VReg v) { return hoisted_at.count(v) != 0; };
+        // A chained operand must dominate its user inside the loop (defined
+        // earlier on every path), else the user could observe a stale value.
+        auto chained_ok = [&](VReg v, uint32_t ub, size_t ui) -> bool {
+            auto it = hoisted_at.find(v);
+            if (it == hoisted_at.end()) return false;
+            const auto [db, di] = it->second;
+            if (db == ub) return di < ui;
+            return dominates[db][ub] != 0;
+        };
+        // Integer/bool-typed result with a frame home (new ops and anything
+        // hoisted because of a chained operand).
+        auto homed_int = [&](const ThinInstr& in) -> bool {
+            if (in.meta.frame_off == 0) return false;
+            if (in.meta.is_f32) return false;
+            if (in.meta.type && (in.meta.type->is_float() ||
+                                 is_pair_type(in.meta.type)))
+                return false;
+            return true;
+        };
+        auto operand_ok = [&](VReg v, uint32_t ub, size_t ui, bool& chained) {
+            if (is_invariant_vreg(v)) return true;
+            if (chained_ok(v, ub, ui)) { chained = true; return true; }
+            return false;
+        };
+        auto is_invariant_instr = [&](const ThinInstr& in, uint32_t ub,
+                                      size_t ui) -> bool {
+            bool chained = false;
             switch (in.op) {
             case ThinOp::ConstInt:
             case ThinOp::ConstBool:
@@ -2433,8 +2471,20 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             case ThinOp::Add:
             case ThinOp::Sub:
             case ThinOp::Mul:
-                return is_invariant_vreg(in.src1) &&
-                       is_invariant_vreg(in.src2);
+                if (!operand_ok(in.src1, ub, ui, chained) ||
+                    !operand_ok(in.src2, ub, ui, chained))
+                    return false;
+                return !chained || homed_int(in);
+            case ThinOp::And:
+            case ThinOp::Or:
+            case ThinOp::Xor:
+            case ThinOp::Shl:
+            case ThinOp::Shr:
+            case ThinOp::Neg:
+            case ThinOp::Not:
+            case ThinOp::BitNot:
+                return operand_ok(in.src1, ub, ui, chained) &&
+                       operand_ok(in.src2, ub, ui, chained) && homed_int(in);
             default:
                 return false;
             }
@@ -2475,29 +2525,48 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             return true;
         };
 
-        // Collect hoistable instructions from the loop body (excluding the
-        // header — don't hoist from the header because the header may execute
-        // differently on the first vs subsequent iterations).
-        std::vector<std::pair<uint32_t, size_t>> to_hoist;  // (block_idx, instr_idx)
-        for (uint32_t bi : loop.body) {
-            if (bi == loop.header_idx) continue;  // skip header
-            auto& instrs = f.blocks[bi].instrs;
-            for (size_t ii = 0; ii < instrs.size(); ++ii) {
-                if (is_invariant_instr(instrs[ii]) && dst_hoistable(instrs[ii]))
-                    to_hoist.push_back({bi, ii});
+        // Collect hoistable instructions to a fixpoint (excluding the header
+        // -- it may execute differently on the first vs later iterations).
+        // Fixed scan order (ascending block, instruction order) repeated until
+        // nothing new is found; `order` is the discovery order, in which every
+        // chained operand precedes its user.
+        std::vector<std::pair<uint32_t, size_t>> order;  // (block_idx, instr_idx)
+        std::set<std::pair<uint32_t, size_t>> rejected_dst;  // dst_hoistable == false
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (uint32_t bi : loop.body) {
+                if (bi == loop.header_idx) continue;  // skip header
+                auto& instrs = f.blocks[bi].instrs;
+                for (size_t ii = 0; ii < instrs.size(); ++ii) {
+                    if (is_hoisted(instrs[ii].dst) && instrs[ii].dst) {
+                        // already chosen (single-def: dst identifies it)
+                        auto it = hoisted_at.find(instrs[ii].dst);
+                        if (it->second == std::make_pair(bi, ii)) continue;
+                    }
+                    if (rejected_dst.count({bi, ii})) continue;
+                    if (!is_invariant_instr(instrs[ii], bi, ii)) continue;
+                    if (!dst_hoistable(instrs[ii])) {
+                        rejected_dst.insert({bi, ii});
+                        continue;
+                    }
+                    hoisted_at[instrs[ii].dst] = {bi, ii};
+                    order.push_back({bi, ii});
+                    progress = true;
+                }
             }
         }
+        std::vector<std::pair<uint32_t, size_t>> to_hoist = order;
 
         if (to_hoist.empty()) continue;
 
         // Preserve the original instruction order in the preheader. Collect
         // copies in forward block/instruction order, erase each source block
         // from the back to keep indices valid, then append the copies forward.
-        std::sort(to_hoist.begin(), to_hoist.end());
-        std::vector<ThinInstr> hoisted;
+        std::vector<ThinInstr> hoisted;  // discovery (topological) order
         hoisted.reserve(to_hoist.size());
         for (const auto& [bi, ii] : to_hoist)
             hoisted.push_back(f.blocks[bi].instrs[ii]);
+        std::sort(to_hoist.begin(), to_hoist.end());
         for (auto it = to_hoist.rbegin(); it != to_hoist.rend(); ++it) {
             const auto [bi, ii] = *it;
             f.blocks[bi].instrs.erase(
