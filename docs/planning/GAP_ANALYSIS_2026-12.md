@@ -536,8 +536,8 @@ A bare screen is an automatic fallback only, used when neither mode fits.
   - Add a header-only C++ SDF rasterizer that renders into RGBA, rebuilt only on resize, so the
     output is deterministic and hashable.
 - **Tracked:** no. TODO's shipped "Non-Border Embed Keymap Bar" covers only the non-border
-- **Status:** shipped (native Linux): `console/shell/` spec, generator `--check`, integer rasterizer and compositor with FNV goldens.
   strip.
+- **Status:** shipped (native Linux): `console/shell/` spec, generator `--check`, integer rasterizer and compositor with FNV goldens.
 
 #### GA-BORDER-02 — Two modes with screen-first integer layout
 - **Priority / effort / deps:** U · M · GA-BORDER-01, GA-POCKET-01
@@ -584,7 +584,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     hot-plug switches the offered mode on iOS and desktop in `full` mode and back.
   - Draw pressed states, and show keyboard-hint labels on desktop.
 - **Tracked:** no.
-- **Status:** shipped (native Linux): mouse and multi-touch through the shared hit test, MENU hold, `?` key hints, pointer end-to-end tests.
+- **Status:** shipped (native Linux): mouse and multi-touch through the shared hit test, MENU hold, `?` key hints, pointer end-to-end tests. Remaining: the controller hot-plug acceptance test, and the finger path is untested on a real touch device.
 
 #### GA-BORDER-04 — Configuration: flag, persisted setting, platform defaults, auto-offer
 - **Priority / effort / deps:** U · S · GA-BORDER-02; GA-POCKET-09 (web auto rule); GA-POCKET-06

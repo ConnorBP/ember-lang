@@ -419,7 +419,7 @@ run_bin "$BIN" --headless --border bogus --ticks 1 >/dev/null 2>&1
 BOGUS_RC=$?
 set -e
 [ "$BOGUS_RC" = 2 ] || { echo "error: --border bogus exit $BOGUS_RC, want 2" >&2; exit 1; }
-( export EMBER_POCKET_BORDER=bogus; run_bin "$BIN" --headless --cart hello --ticks 1 > "$TMP_DIR/env_bogus.out" 2> "$TMP_DIR/env_bogus.err" )
+( export EMBER_POCKET_BORDER=bogus; run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --ticks 1 > "$TMP_DIR/env_bogus.out" 2> "$TMP_DIR/env_bogus.err" )
 grep -q "warning: ignoring EMBER_POCKET_BORDER='bogus'" "$TMP_DIR/env_bogus.err"
 
 # Precedence: CLI > EMBER_POCKET_BORDER > platform default (Linux aarch64: handheld; everywhere else: full).

@@ -5,7 +5,7 @@
     "Ember Pocket virtual console border, one spec for web and native (docs/ROADMAP.md A3, GA-BORDER-01).",
     "cu = 1/100 u, u = shell width / 100; absolute shell coordinates, origin top-left, y down.",
     "Source: web/console/console.css .shell* rules WITH the html.embed-shell overrides (web ?embed=1&shell=1 = the 'full' border).",
-    "CSS fixed-px values (LED 6px, stripe lines 2px / gap 3px, well radius 4px, shadow offsets) are u-scaled at the reference u = 4.06 (2x shell).",
+    "CSS fixed-px values (LED 6px, stripe lines 2px / gap 3px, well radius 4px, shadow offsets) are u-scaled at the reference u = 4 (2x shell).",
     "native_only items do not exist on the web and are not checked against console.css.",
     "Generated from this file by node tools/shell/gen_shell_spec.cjs: console/shell/shell_spec.inc, the SHELL_* constant line of web/console/embed.js, SHELL_RATIO in web/console/phone_shell.js, console/tests/shell_layout_vectors.json."
   ],

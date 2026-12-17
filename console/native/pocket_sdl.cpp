@@ -413,7 +413,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     std::fprintf(stderr, "warning: border texture unavailable (%s); drawing the bare screen\n", SDL_GetError());
                 }
                 warned_border_tex = true;
-                lay = sh::layout_shell(opt.border, w, h, true);  // Bare until the next relayout
+                lay = sh::layout_bare(opt.border, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
             } else {
                 border_buf.assign(size_t(w) * size_t(h), 0u);
                 sh::Canvas cv = sh::make_canvas(border_buf.data(), w, h);

@@ -4,7 +4,8 @@
 //
 // Rules (keep them when editing):
 //   * Every product is int64_t (Q3 x Q16 reaches 2^32). No `long` (32-bit on MinGW). No `>>` on signed values.
-//   * <cmath> is used only inside fit_shell and viewport_rect's letterbox branch; everything else is integer math.
+//   * <cmath> (double ceil/lround) is used only inside fit_shell, viewport_rect's letterbox branch, shell_width_for and
+//     full_window_for_scale (one divide each, deterministic across x64/aarch64); everything else is integer math.
 //   * fit_shell mirrors web/console/embed.js fitShell expression for expression, in double, with no a*b+c forms
 //     (so FMA contraction on AArch64 cannot change a result).
 //   * hit_target returns None for any point outside the window or the shell, including negative coordinates.
@@ -143,6 +144,17 @@ inline ShellLayout layout_shell(Border requested, int W, int H, bool fit) {
   int64_t x0 = sx + px(shw, spec::kStripeRect[0]), y0 = sy + px(shw, spec::kStripeRect[1]);
   int64_t x1 = sx + px(shw, spec::kStripeRect[2]), y1 = sy + px(shw, spec::kStripeRect[3]);
   L.stripe = x0 >= 0 && y0 >= 0 && x1 <= W && y1 <= H;
+  return L;
+}
+
+// The bare layout (no border art) for a window, keeping the same viewport as before borders existed: used when the border
+// texture cannot be created. `fit` is the --fit letterbox request only; it is NOT forced here.
+inline ShellLayout layout_bare(Border requested, int W, int H, bool fit) {
+  ShellLayout L;
+  L.border = requested; L.w = W; L.h = H; L.fit = fit;
+  Viewport v = viewport_rect(W, H, fit);
+  L.screen = {v.x, v.y, v.w, v.h};
+  L.cells = v.cells;
   return L;
 }
 

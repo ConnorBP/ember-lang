@@ -341,7 +341,7 @@ inline void draw_border(const ShellLayout& L, const spec::Palette& pal, const St
 
   // B, then A: shadow, fill (pressed: darker and lower), letter
   for (const auto& b : spec::kButtons) {
-    bool down = (pressed >> b.bit) & 1;
+    bool down = (static_cast<unsigned>(pressed) >> b.bit) & 1u;
     int64_t cx = QX(b.cx), cy = QY(b.cy) + (down ? pdy : 0), r = S(b.r);
     fill_circle(c, cx, QY(b.cy) + S(b.shadow_dy), r, Paint::flat(kBlack), spec::kAlphaShadow);
     fill_circle(c, cx, cy, r, Paint::flat(pressed_color(COL(b.color), down)), 255);
@@ -359,7 +359,7 @@ inline void draw_border(const ShellLayout& L, const spec::Palette& pal, const St
     wy = QY(p.cy) + rdiv(a * p.sin_q16 + b * p.cos_q16, 65536);
   };
   for (const auto& p : spec::kPills) {
-    bool down = (pressed >> p.bit) & 1;
+    bool down = (static_cast<unsigned>(pressed) >> p.bit) & 1u;
     fill_rot(c, pill_shape(p, S(p.shadow_dy)), Paint::flat(kBlack), spec::kAlphaShadow);
     fill_rot(c, pill_shape(p, down ? pdy : 0), Paint::flat(pressed_color(COL(p.color), down)), 255);
     int64_t wx, wy;

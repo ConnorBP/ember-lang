@@ -510,6 +510,15 @@ static const Golden kGoldens[] = {
     {Border::Full, 1080, 1920, {0, true, true}, "full 1080x1920 menu_down", 0xc3b4705a},
 };
 
+static void check_bare_fallback() {
+  // Border texture failure: Bare with the integer viewport, not the forced --fit letterbox.
+  ShellLayout L = layout_bare(Border::Handheld, 640, 480, false);
+  check_true("bare fallback mode", L.mode == Mode::Bare);
+  check_true("bare fallback 640x480 is the integer 480x432", L.screen.x == 80 && L.screen.y == 24 && L.screen.w == 480 && L.screen.h == 432 && L.cells == 3);
+  ShellLayout F = layout_bare(Border::Full, 640, 480, true);
+  check_true("bare fallback keeps an explicit --fit letterbox", F.screen.w == 533 && F.screen.h == 480);
+}
+
 static void check_goldens() {
   for (const Golden& g : kGoldens) {
     ShellLayout L = layout_shell(g.bd, g.w, g.h, false);
@@ -571,6 +580,7 @@ int main(int argc, char** argv) {
   check_compose_invariants();
   check_region_equals_full();
   check_tiny_canvases();
+  check_bare_fallback();
   check_goldens();
   if (!emit.empty()) emit_ppms(emit);
   if (g_fails) { std::fprintf(stderr, "pocket_shell_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
