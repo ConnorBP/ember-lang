@@ -1793,6 +1793,8 @@ struct Checker {
             lower_enum_access_expr(c->operand);
         } else if (auto* c = dynamic_cast<CallExpr*>(slot.get())) {
             if (c->receiver) lower_enum_access_expr(c->receiver);
+            if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
+            if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
             for (auto& a : c->args) lower_enum_access_expr(a);
         } else if (auto* ix = dynamic_cast<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
@@ -7724,10 +7726,20 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
         lower_enum_access_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) lower_enum_access_expr(arm.pattern);
+            if (arm.guard) lower_enum_access_expr(arm.guard);
+            for (auto& spf : arm.struct_pat.fields)
+                if (spf.literal) lower_enum_access_expr(spf.literal);
             lower_enum_access_block(arm.body);
         }
         return;
     }
+    if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+        lower_enum_access_block(tc->try_body);
+        lower_enum_access_block(tc->catch_body);
+        return;
+    }
+    if (auto* th = dynamic_cast<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
+    if (auto* ys = dynamic_cast<YieldStmt*>(&s)) { if (ys->value) lower_enum_access_expr(ys->value); return; }
 }
 
 void Checker::lower_enum_access_block(Block& b) {
@@ -8353,6 +8365,35 @@ SemaResult sema(Program& prog,
     // StructLayoutTable). Validates each typed enum's backing type is an
     // integer; bad backing types are recorded as sema errors here.
     c.register_typed_enums();
+
+    // GA-LANG-03: validate every user-written qualified type name `M::P`
+    // (independent of the host layout table, which may be absent).
+    for (const auto& qr : prog.qualified_type_refs) {
+        bool known = false;
+        for (const auto& sd : prog.structs) if (sd.name == qr.name) { known = true; break; }
+        if (!known) for (const auto& ed : prog.enums) if (ed.name == qr.name) { known = true; break; }
+        if (!known && structs && structs->find(qr.name) != structs->end()) known = true;
+        if (known) continue;
+        size_t first = qr.name.find("::");
+        std::string head = qr.name.substr(0, first);
+        size_t segs = 1;
+        for (size_t k = qr.name.find("::"); k != std::string::npos; k = qr.name.find("::", k + 2)) ++segs;
+        if (segs >= 3) {
+            c.sema_err("namespaces do not nest: '" + qr.name + "'", qr.loc.line, qr.loc.col);
+        } else if (c.namespace_names.count(head)) {
+            c.sema_err("unknown type '" + qr.name + "' (namespace '" + head +
+                       "' declares no struct or enum '" + qr.name.substr(first + 2) + "')",
+                       qr.loc.line, qr.loc.col);
+        } else if (std::any_of(prog.links.begin(), prog.links.end(),
+                               [&](const LinkDecl& l) { return l.alias == head; })) {
+            c.sema_err("'" + qr.name + "': module alias '" + head +
+                       "' cannot name types; link aliases only expose functions",
+                       qr.loc.line, qr.loc.col);
+        } else {
+            c.sema_err("unknown namespace '" + head + "' in type '" + qr.name + "'",
+                       qr.loc.line, qr.loc.col);
+        }
+    }
 
     // Resolve named types: the parser sets prim=Void for all named types.
     // A named type that IS in the StructLayoutTable is a by-value struct

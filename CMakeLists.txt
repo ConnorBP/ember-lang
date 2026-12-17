@@ -1294,6 +1294,15 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+# GA-LANG-03 (namespaced struct/enum types): full pass pipeline must match the no-pass result.
+ember_passes_case(b3_ns_struct_qualified valid_ns_struct_qualified.ember 60 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_gc_qualified valid_ns_struct_gc_qualified.ember 31 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_enum_qualified valid_ns_enum_qualified.ember 100 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_enum_guard_try valid_enum_guard_try.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_import valid_ns_types_import.ember 29 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_fstring valid_ns_types_fstring.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # Namespace-qualified global layout: same-named globals in namespace A / B / top level
 # (different types + sizes) each get their own slot under the IR backend too.
 foreach(spec dce licm cse,gvn)

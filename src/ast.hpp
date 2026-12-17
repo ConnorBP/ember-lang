@@ -707,6 +707,10 @@ struct EnumDecl {
     bool is_typed() const { return backing_type != nullptr; }
 };
 
+// GA-LANG-03: a user-written qualified type name (`M::P`) and where it was
+// written; sema validates each against the declared structs/enums.
+struct QualifiedTypeRef { std::string name; Loc loc; };
+
 struct Program {
     std::vector<StructDecl> structs;
     std::vector<GlobalDecl> globals;
@@ -714,6 +718,7 @@ struct Program {
     std::vector<LinkDecl> links;   // v0.5 live-module link declarations (docs/MODULES.md §6)
     std::vector<EnumDecl> enums;   // Tier 1 script-side enums (docs/planning/plan_ENUMS.md)
     std::vector<StaticAssertStmt> static_asserts;  // Tier 1 top-level static_assert (in-body ones live inside their fn's Block)
+    std::vector<QualifiedTypeRef> qualified_type_refs;  // GA-LANG-03
     std::vector<NamespaceDecl> namespaces;         // Tier 1 namespace decls (members are flattened into funcs/globals/structs/enums with ns prefix)
     // type store: owns synthesized Types created by sema (slices, adapted
     // literal types) so the raw `ty` pointers stashed on AST nodes survive

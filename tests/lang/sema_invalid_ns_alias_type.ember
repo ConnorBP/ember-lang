@@ -1,0 +1,6 @@
+// expect-error: module alias 'm' cannot name types
+link "x" as m;
+fn main() -> i64 {
+    let q: m::T;
+    return 0;
+}
