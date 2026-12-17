@@ -123,6 +123,14 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - The budget trap message says "raise with --budget".
 - [ ] **Linux x64 CI Job That Executes JIT Code + Executing Sanitizers** (`docs/ROADMAP.md#L1272-L1305`; GA-CI-01): add a required `linux-x64` job to `.github/workflows/ci.yml` (Release build, full `ctest` with the macOS excludes, `ember_cli test tests/lang --trust-test-flags`, `tests/run_lang_tests.sh`, `optimization_validation`); switch `sanitizer-linux` from `EMBER_LANG_FRONTEND_ONLY=1` to executing the lang suite and `.em` ctests under ASan+UBSan+LSan; register `thin_interp_test` on every native host (`CMakeLists.txt:2556` comment); fix the stale `ci.yml:28-31` header; verify with green runs on a PR.
 - [ ] **ThinIR Loop & Emitter Follow-ups: Compare Fusion, Latch Coalescing, Operand-Aware ISel** (`docs/ROADMAP.md#L1250-L1271`; GA-PERF-01/02): after `feat/thinir-loop-opts-linux-bench` merges, fuse the loop header's double compare and coalesce latch `Move`s; then make `emit_x64` (mirrored in `emit_arm64`) select register and imm32 operands instead of the `push rax`/`pop rax` shuttle (`src/thin_emit.cpp:3769-3772`), fuse `Cmp`+`Branch`, drop `jmp`s to the fallthrough block and move trap stubs to a cold tail; verify with a per-iteration instruction-count gate (at most 12 for `loop_overhead`), `optimization_validation` and `bench_codegen_paths`.
+- [ ] **Mosskeep: Chamber 2 Key Unreachable & Chamber Retry Keeps Room State and Upgrades** (user-reported 2026-12-17; in progress on `fix/mosskeep-chamber2-retry`):
+  - The second chamber cannot be cleared because its key cannot be obtained.
+  - Retrying a chamber does not restore it: `entities_retry_chamber()` (`console/carts/mosskeep/entities.ember:122`) re-enters the room but keeps the room's puzzle flags (`rm_sw_done`, `rm_plate_done`, `rm_braz_done`, …), keys, and upgrades picked up there (`g_has_lance`, `g_has_ward`).
+  - The fix:
+    - Snapshot the state at chamber entry and restore it on retry.
+    - Make every chamber solvable from a fresh game.
+    - Add a scripted or solver-based regression test that clears each chamber and checks that retry restores the snapshot.
+    - Re-pin any frame goldens that change, on purpose.
 - [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1352-L1384`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
   - **Build option:** add CMake `EMBER_STEAM=ON` reading a private `EMBER_STEAMWORKS_SDK_DIR`. Never commit the SDK: the repo is public, and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`.
   - **Interface:** our own `SteamPlatform` interface, with a real implementation that compiles only with the SDK and a `fake` one for CI.
