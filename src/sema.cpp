@@ -1,4 +1,5 @@
 #include "sema.hpp"
+#include "checked_arith.hpp"
 #include "binding_builder.hpp"  // PERM_FFI constant (v0.4 sema gating)
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
@@ -398,22 +399,45 @@ namespace {
 // results typed i8/i32, ...) it CAN disagree with the width-normalized
 // runtime value. Never use it to elide a runtime safety check - bounds-check
 // elision uses try_eval_const_index_exact below.
-bool try_eval_const_i64(const Expr& e, int64_t& out) {
+// D2 (--debug): the width a checked fold judges node `n` at: 64 for an untyped
+// node, 0 when the node is typed but not a plain signed int (never checked).
+static int checked_fold_bits(const Expr& n) {
+    if (!n.ty) return 64;
+    if (!n.ty->is_checked_signed()) return 0;
+    switch (n.ty->prim) {
+        case Prim::I8: return 8; case Prim::I16: return 16; case Prim::I32: return 32;
+        default: return 64;
+    }
+}
+bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
     if (auto* lit = dynamic_cast<const IntLit*>(&e)) { out = lit->v; return true; }
     if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
         int64_t v;
-        if (!try_eval_const_i64(*u->operand, v)) return false;
+        if (!try_eval_const_i64(*u->operand, v, checked)) return false;
         switch (u->op) {
-        case UnaryExpr::Op::Neg:    out = bit_cast_i64(uint64_t(0) - uint64_t(v)); return true;
+        case UnaryExpr::Op::Neg:
+            // D2: a minus applied directly to a literal is exempt (INT64_MIN).
+            if (checked && !dynamic_cast<const IntLit*>(u->operand.get())) {
+                const int bits = checked_fold_bits(e);
+                if (bits && checked::signed_overflows(checked::Op::Neg, v, 0, bits)) return false;
+            }
+            out = bit_cast_i64(uint64_t(0) - uint64_t(v)); return true;
         case UnaryExpr::Op::BitNot: out = ~v; return true;
         default: return false; // Not (!) is bool-only, never reaches an int context
         }
     }
     if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
         int64_t l, r;
-        if (!try_eval_const_i64(*b->lhs, l)) return false;
-        if (!try_eval_const_i64(*b->rhs, r)) return false;
+        if (!try_eval_const_i64(*b->lhs, l, checked)) return false;
+        if (!try_eval_const_i64(*b->rhs, r, checked)) return false;
+        if (checked && (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul)) {
+            const int bits = checked_fold_bits(e);
+            if (bits && checked::signed_overflows(
+                    b->op == BinExpr::Op::Add ? checked::Op::Add
+                    : b->op == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul, l, r, bits))
+                return false;
+        }
         switch (b->op) {
         case BinExpr::Op::Add: out = bit_cast_i64(uint64_t(l) + uint64_t(r)); return true;
         case BinExpr::Op::Sub: out = bit_cast_i64(uint64_t(l) - uint64_t(r)); return true;
@@ -593,13 +617,13 @@ bool try_eval_const_f64(const Expr& e, double& out) {
     return false;
 }
 
-bool try_eval_const_bool(const Expr& e, bool& out) {
+bool try_eval_const_bool(const Expr& e, bool& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_bool");
     if (auto* lit = dynamic_cast<const BoolLit*>(&e)) { out = lit->v; return true; }
     if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
         if (u->op != UnaryExpr::Op::Not) return false;
         bool v;
-        if (!try_eval_const_bool(*u->operand, v)) return false;
+        if (!try_eval_const_bool(*u->operand, v, checked)) return false;
         out = !v; return true;
     }
     // Comparison operators over compile-time integer constants: fold both
@@ -619,8 +643,8 @@ bool try_eval_const_bool(const Expr& e, bool& out) {
         case BinExpr::Op::Lt: case BinExpr::Op::Le:
         case BinExpr::Op::Gt: case BinExpr::Op::Ge: {
             int64_t l, r;
-            if (!try_eval_const_i64(*b->lhs, l)) return false;
-            if (!try_eval_const_i64(*b->rhs, r)) return false;
+            if (!try_eval_const_i64(*b->lhs, l, checked)) return false;
+            if (!try_eval_const_i64(*b->rhs, r, checked)) return false;
             switch (b->op) {
             case BinExpr::Op::Eq: out = (l == r); break;
             case BinExpr::Op::Neq: out = (l != r); break;
@@ -634,8 +658,8 @@ bool try_eval_const_bool(const Expr& e, bool& out) {
         }
         case BinExpr::Op::LAnd: case BinExpr::Op::LOr: {
             bool l, r;
-            if (!try_eval_const_bool(*b->lhs, l)) return false;
-            if (!try_eval_const_bool(*b->rhs, r)) return false;
+            if (!try_eval_const_bool(*b->lhs, l, checked)) return false;
+            if (!try_eval_const_bool(*b->rhs, r, checked)) return false;
             out = (b->op == BinExpr::Op::LAnd) ? (l && r) : (l || r);
             return true;
         }
@@ -659,7 +683,7 @@ struct Checker {
     const ModuleExportTable* module_exports = nullptr;  // v0.5 cross-module exports (mod::fn resolution)
     bool gc_env_enabled = false;                        // Tier 3: SemaLimits::gc_env (--gc-env / use_gc_env)
     bool strict_globals = false;                        // GA-SAFE-02: SemaLimits::strict_globals (--strict-globals)
-    bool checked_arith_ = false;                        // --debug: SemaLimits::checked_arith (unused until the overflow-trap step)
+    bool checked_arith_ = false;                        // --debug: SemaLimits::checked_arith (D2: checked folds)
 
     // scope stack for locals/params
     // array_elem_ty: the inferred element type (u8/f32/i64) when this Var holds
@@ -1324,7 +1348,7 @@ struct Checker {
                     // check, so `X = base()` (base a constexpr fn) resolves.
                     lower_constexpr_calls_expr(v.explicit_value);
                     int64_t ev = 0;
-                    if (!try_eval_const_i64(*v.explicit_value, ev)) {
+                    if (!try_eval_const_i64(*v.explicit_value, ev, checked_arith_)) {
                         sema_err("enum variant '" + e.name + "::" + v.name +
                             "' explicit value must be a compile-time integer constant",
                             v.loc.line, v.loc.col);
@@ -1933,7 +1957,7 @@ struct Checker {
         if (!c || !c->is_native || c->native_binding_name != "array_new") return nullptr;
         if (c->args.size() < 1) return nullptr;
         int64_t esz = 0;
-        if (!try_eval_const_i64(*c->args[0], esz)) return nullptr;
+        if (!try_eval_const_i64(*c->args[0], esz, checked_arith_)) return nullptr;
         if (esz == 1) return intern(make_prim(Prim::U8));
         if (esz == 4) return &type_f32();
         if (esz == 8) return &type_i64();
@@ -4542,7 +4566,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 if (!c->receiver && c->args.size() == 2) {
                     if (c->name == "assert_eq_i64") {
                         int64_t a, b;
-                        if (try_eval_const_i64(*c->args[0], a) && try_eval_const_i64(*c->args[1], b)) {
+                        if (try_eval_const_i64(*c->args[0], a, checked_arith_) && try_eval_const_i64(*c->args[1], b, checked_arith_)) {
                             if (a == b) c->elided = true;
                             else sema_err("assert_eq_i64(" + std::to_string(a) + ", " + std::to_string(b) +
                                      ") fails at compile time (constant operands do not compare equal)",
@@ -4558,7 +4582,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         }
                     } else if (c->name == "assert_eq_bool") {
                         bool a, b;
-                        if (try_eval_const_bool(*c->args[0], a) && try_eval_const_bool(*c->args[1], b)) {
+                        if (try_eval_const_bool(*c->args[0], a, checked_arith_) && try_eval_const_bool(*c->args[1], b, checked_arith_)) {
                             if (a == b) c->elided = true;
                             else sema_err(std::string("assert_eq_bool(") + (a?"true":"false") + ", " + (b?"true":"false") +
                                      ") fails at compile time (constant operands do not compare equal)",
@@ -4898,7 +4922,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // runtime (non-constant) negative count still reaches codegen's
             // mask and is left as-is (no cheap compile-time proof of sign).
             int64_t shift_amt;
-            if (try_eval_const_i64(*b->rhs, shift_amt) && shift_amt < 0) {
+            if (try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) && shift_amt < 0) {
                 sema_err("shift amount cannot be negative (got " + std::to_string(shift_amt) +
                     "); shifting by a negative count is undefined behavior",
                     b->rhs->loc.line, b->rhs->loc.col);
@@ -5394,7 +5418,7 @@ void Checker::check_static_assert(StaticAssertStmt& sa) {
         return;
     }
     bool result = false;
-    if (try_eval_const_bool(*sa.cond, result)) {
+    if (try_eval_const_bool(*sa.cond, result, checked_arith_)) {
         if (!result) {
             sema_err("static_assert failed: " + sa.msg, sa.loc.line, sa.loc.col);
         }
@@ -7060,6 +7084,18 @@ bool Checker::ce_eval_stmt(const Stmt& s, ConstEvalCtx& ctx, std::string& err) {
     return ce_eval_stmt_impl(s, ctx, err);
 }
 
+// D2 (--debug): a constexpr evaluation that would overflow the fn's signed width
+// bails out (the fold is abandoned and the run-time call traps instead).
+// ctx.lo != 0 marks a narrow signed fn; lo == 0 is i64 (or unsigned: a harmless
+// conservative bail).
+template <class Ctx>
+static bool ce_checked_overflow(bool on, const Ctx& ctx, ::ember::checked::Op op,
+                                int64_t a, int64_t b) {
+    if (!on) return false;
+    const int bits = ctx.lo == INT8_MIN ? 8 : ctx.lo == INT16_MIN ? 16 : ctx.lo == INT32_MIN ? 32 : 64;
+    return checked::signed_overflows(op, a, b, bits);
+}
+
 bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
     if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
         out = lit->v; return true;
@@ -7071,7 +7107,12 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         int64_t v;
         if (!ce_eval_expr(*u->operand, v, ctx, err)) return false;
         switch (u->op) {
-        case UnaryExpr::Op::Neg:    out = bit_cast_i64(uint64_t(0) - uint64_t(v)); return true;
+        case UnaryExpr::Op::Neg:
+            if (!dynamic_cast<const IntLit*>(u->operand.get()) &&
+                ce_checked_overflow(checked_arith_, ctx, checked::Op::Neg, v, 0)) {
+                err = "constexpr: signed overflow (debug build)"; return false;
+            }
+            out = bit_cast_i64(uint64_t(0) - uint64_t(v)); return true;
         case UnaryExpr::Op::BitNot: out = ~v; return true;
         case UnaryExpr::Op::Not:    out = v ? 0 : 1; return true;
         }
@@ -7098,6 +7139,13 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         int64_t l, r;
         if (!ce_eval_expr(*b->lhs, l, ctx, err)) return false;
         if (!ce_eval_expr(*b->rhs, r, ctx, err)) return false;
+        if (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul) {
+            if (ce_checked_overflow(checked_arith_, ctx,
+                    b->op == BinExpr::Op::Add ? checked::Op::Add
+                    : b->op == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul, l, r)) {
+                err = "constexpr: signed overflow (debug build)"; return false;
+            }
+        }
         switch (b->op) {
         case BinExpr::Op::Add: out = bit_cast_i64(uint64_t(l) + uint64_t(r)); return true;
         case BinExpr::Op::Sub: out = bit_cast_i64(uint64_t(l) - uint64_t(r)); return true;
@@ -7192,6 +7240,14 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
             }
             // replicate BinExpr arithmetic for the compound op
             int64_t tmp = 0;
+            if (*a->compound == BinExpr::Op::Add || *a->compound == BinExpr::Op::Sub ||
+                *a->compound == BinExpr::Op::Mul) {
+                if (ce_checked_overflow(checked_arith_, ctx,
+                        *a->compound == BinExpr::Op::Add ? checked::Op::Add
+                        : *a->compound == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul, cur, rhs)) {
+                    err = "constexpr: signed overflow (debug build)"; return false;
+                }
+            }
             switch (*a->compound) {
             case BinExpr::Op::Add: tmp = bit_cast_i64(uint64_t(cur) + uint64_t(rhs)); break;
             case BinExpr::Op::Sub: tmp = bit_cast_i64(uint64_t(cur) - uint64_t(rhs)); break;
@@ -7488,7 +7544,7 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts
     arg_vals.reserve(c->args.size());
     for (auto& a : c->args) {
         int64_t v;
-        if (!try_eval_const_i64(*a, v)) return; // not foldable — leave as runtime call
+        if (!try_eval_const_i64(*a, v, checked_arith_)) return; // not foldable — leave as runtime call
         int64_t alo = INT64_MIN, ahi = INT64_MAX;
         bool arg_ok = true, has_shr = false;
         std::function<void(const Expr&)> lit_range = [&](const Expr& x) {
@@ -7779,6 +7835,7 @@ static bool is_foldable_scalar_type(const Type* t) {
 struct ConstFolder {
     std::string failure;     // why the last fold failed; empty = not a constant
     bool division_by_zero = false;
+    bool checked = false;    // D2 (--debug): an overflowing signed + - * / neg is an error
     const CallExpr* failed_call = nullptr;   // the call that stopped the fold, if one did
 
     static ConstValue make_int(int64_t v) { ConstValue c; c.kind = ConstValue::Kind::Int; c.i = v; return c; }
@@ -7788,6 +7845,9 @@ struct ConstFolder {
     static ConstValue make_bool(bool v) { ConstValue c; c.kind = ConstValue::Kind::Bool; c.b = v; return c; }
 
     bool fail(const std::string& why) { if (failure.empty()) failure = why; return false; }
+    static std::string overflow_msg(const Type* t) {
+        return "constant expression overflows " + (t ? t->to_string() : std::string("i64")) + " (debug build)";
+    }
 
     bool fold(const Expr& e, ConstValue& out) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstFolder::fold");
@@ -7807,6 +7867,11 @@ struct ConstFolder {
             if (!fold(*u->operand, v)) return false;
             switch (u->op) {
             case UnaryExpr::Op::Neg:
+                if (v.kind == K::Int && checked && !dynamic_cast<const IntLit*>(u->operand.get())) {
+                    const int bits = checked_fold_bits(e);
+                    if (bits && checked::signed_overflows(checked::Op::Neg, v.i, 0, bits))
+                        return fail(overflow_msg(e.ty));
+                }
                 if (v.kind == K::Int) { out = make_int(wrap_to_int_type(bit_cast_i64(uint64_t(0) - uint64_t(v.i)), e.ty)); return true; }
                 if (v.kind == K::Float) { out = make_float(-v.d, single); return true; }
                 break;
@@ -7947,6 +8012,13 @@ struct ConstFolder {
             return true;
         }
         int64_t v;
+        if (checked && (b.op == Op::Add || b.op == Op::Sub || b.op == Op::Mul)) {
+            const int bits = checked_fold_bits(b);
+            if (bits && checked::signed_overflows(
+                    b.op == Op::Add ? checked::Op::Add : b.op == Op::Sub ? checked::Op::Sub : checked::Op::Mul,
+                    x, y, bits))
+                return fail(overflow_msg(b.ty));
+        }
         switch (b.op) {
         case Op::Add: v = bit_cast_i64(uint64_t(x) + uint64_t(y)); break;
         case Op::Sub: v = bit_cast_i64(uint64_t(x) - uint64_t(y)); break;
@@ -8078,6 +8150,7 @@ struct ConstInitPass {
         for (ExprPtr& arg : call.args) {
             if (!arg || is_plain_literal(*arg) || !is_foldable_scalar_type(arg->ty)) continue;
             ConstFolder folder;
+            folder.checked = c.checked_arith_;
             ConstValue v;
             if (!folder.fold(*arg, v)) {
                 std::string reason;
@@ -8131,15 +8204,18 @@ struct ConstInitPass {
         if (!slot || !want) return true;
         if (is_foldable_scalar_type(want)) {
             ConstFolder folder;
+            folder.checked = c.checked_arith_;
             ConstValue v;
             if (!folder.fold(*slot, v)) {
                 if (g.is_const) {
                     const auto argument_failure = arg_failures.find(folder.failed_call);
                     report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
-                } else if (folder.failure.find("division overflow") != std::string::npos) {
-                    // D3: a MIN / -1 initializer is a definite error even for a mutable
-                    // global (the other unfoldable shapes only warn: GA-SAFE-02).
+                } else if (folder.failure.find("division overflow") != std::string::npos ||
+                           folder.failure.find("(debug build)") != std::string::npos) {
+                    // D3/D2: a MIN / -1 or (--debug) overflowing initializer is a definite
+                    // error even for a mutable global (the other unfoldable shapes only
+                    // warn: GA-SAFE-02).
                     if (retrying)
                         c.sema_err("global '" + g.name + "' initializer " + folder.failure,
                                    slot->loc.line ? slot->loc.line : g.loc.line,
@@ -8298,7 +8374,7 @@ struct ConstInitPass {
                 if (auto* f = dynamic_cast<const FieldExpr*>(cur)) { cur = f->base.get(); }
                 else if (auto* ix = dynamic_cast<const IndexExpr*>(cur)) {
                     int64_t iv;
-                    if (!ix->index_is_const && !(ix->index && try_eval_const_i64(*ix->index, iv))) return &e;
+                    if (!ix->index_is_const && !(ix->index && try_eval_const_i64(*ix->index, iv, c.checked_arith_))) return &e;
                     cur = ix->base.get();
                 } else break;
                 if (!cur) return &e;

@@ -1,0 +1,10 @@
+// flags: --debug
+// expect-trap: integer overflow
+// constexpr call with an argument that overflows i64 when squared: the compile-time
+// evaluation bails out under --debug and the run-time call traps.
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+@noinline fn v(x: i64) -> i64 { return x; }
+fn main() -> i64 {
+  let a: i64 = sq(4294967296);
+  return a;
+}

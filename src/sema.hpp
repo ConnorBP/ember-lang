@@ -161,10 +161,12 @@ void collect_gc_ref_offsets(const Type* t, int32_t base_off,
 // folds to a literal constant of the matching type; false if it's a genuine
 // runtime value (Ident/CallExpr/etc). Mirrors codegen's fold exactly so a
 // folded value matches what the runtime path would compute (sema.cpp comment).
-bool try_eval_const_i64(const Expr& e, int64_t& out);
+// `checked` (D2, --debug): an overflowing signed + - * / neg at the node's type
+// is NOT folded (returns false), so the run-time check traps instead.
+bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked = false);
 bool try_eval_const_f32(const Expr& e, float& out);
 bool try_eval_const_f64(const Expr& e, double& out);
-bool try_eval_const_bool(const Expr& e, bool& out);
+bool try_eval_const_bool(const Expr& e, bool& out, bool checked = false);
 
 // Compile-time work limits of sema's whole-program pre-passes. Hosts never
 // need to pass this: the defaults ARE the fail-closed limits. A zero field
