@@ -9,6 +9,7 @@
 > - **C** (core): `light(level)` as native 41, the light plane (`lp`, `dl`, the 4 store sites), `ec_light_plane`,
 >   `sec_light` (a per-native cart, an edge/pal/flip/camera cart, and the invariant on the 3 shipped carts),
 >   `lp_fnv`, the IDE rows, guide `### Light`, the `u_lvl` upload, both modules rebuilt.
+> - **Native:** the same pipeline runs in `ember_pocket_native` as OpenGL ES 2.0 shaders (GA-POCKET-10, `feat/pocket-native-display`; section 16). The R36S cost and the KMSDRM/Mali context are not verified on a device.
 > - **Not built:** D (HOMEFIRE `light()` night) and E (2D CPU bloom). The phone profile of section 8 is still open.
 > - **Differences from the text below:**
 >   - The quality ladder learns the screen's own rate (section 8): a trial with the bloom off, checked against a fresh
@@ -860,9 +861,11 @@ home_night__today__L100__s6__fx              max   1  mean 0.0001  >2: 0.000%  e
 last_ember_a__today__L100__s4__fx            max   1  mean 0.0001  >2: 0.000%  exact no  LUT bytes equal
    ```
 
-   Proposed CI form, once CDP tooling is in the repo:
-   - FX off must be **byte-exact** against the LUT on 3 frames x levels 100/60/30 (+ plane);
-   - FX on must be within mean |d| < 0.05 and max <= 4 against committed `ref.py` crops;
+   The web form is still a manual item. The native runtime (section 16) enforces the rule in CI, in `console/tests/pocket_display_gl_test.cpp`, against `ref.py` images committed in `console/tests/display_expected/`:
+   - FX off must be **byte-exact** against the LUT (the C++ expansion of the same table) at scales 2, 3 and 4, with a backlight level and the plane;
+   - FX on, pixels the bloom does not touch: max |d| <= 2 and mean <= 0.08. Pixels the bloom touches (the PNG alpha is 254): max <= 4 and mean <= 0.75.
+
+   Measured (8-bit channels, the six cases): llvmpipe x86-64 non-bloom max 1 / mean <= 0.017, bloom max 2 / mean <= 0.171; llvmpipe arm64 under qemu-aarch64 bloom max 3 / mean <= 0.495 (the worst); radeonsi (an AMD GPU, not in CI) max 2, mean <= 0.026. The limits sit just above the noise of the worst measured driver. A GPU is not bit-exact with `ref.py` (it rounds every FBO to 8 bits and models the bilinear fetch in doubles; a GPU's texture unit differs in the last bit of some taps), so some tolerance is unavoidable, and a coarse defect must land well outside it: dropping `k1` or `k2` gives a bloom mean >= 1.37; a cell gap of 0.22 for 0.24, a vignette of 0.20 for 0.25 or a backlight level off by one gives a non-bloom max of 3 or a mean >= 0.15 (each was checked by regenerating the images with `make_native_expected.py --override`). **Smaller parameter drift (about 1% of a gain) is below GPU noise and is not caught by the image comparison.** It is caught by the exact vectors: `pocket_display_test` compares the preset table, the pass plan and every uniform, bit for bit in float32, with the calls `display.js` makes.
    - **"flashes do not bloom":** on `last_ember_flash` and `last_ember_hit`, with every index that blooms (w > 0) replaced by SLATE, bloom on minus bloom off must be 0 everywhere (checked in `page_check.mjs`). The original "0 outside 12 px of the flame" form cannot hold for Soft and Warm glow: the level-2 halo reaches 21 to 25 game px;
    - all FBOs complete and the console empty.
 
@@ -923,3 +926,53 @@ Only the renderer was built: `display.js` (LUT, GLSL, passes), its CPU port and 
 | `extra_snuffed.png` | LAST EMBER's SNUFFED OUT heading under today's FX and each preset |
 | `gl/run_gl.mjs`, `gl/compare.py`, `gl/compare.txt`, `gl/gl_vs_ref.png`, `gl/time_gl.mjs`, `gl/timing.txt` | the WebGL1 checks |
 | `data/home_night_raw.groups.npy` | the HOMEFIRE light groups for the phase 2 demo (from design_emissive) |
+
+## 16. The native runtime (`ember_pocket_native`, GA-POCKET-10)
+
+The native console draws the same looks as the web page, on the GPU, with the same GLSL. `display.js` and `presets.json` stay the source of truth; nothing is hand-copied.
+
+### 16.1 Module layout
+
+| Path | Role |
+|---|---|
+| `tools/display/gen_native_display.cjs` | Generates `console/display/display_glsl.inc` (the `EPD.GLSL` sources, byte for byte, with FNV hashes), `display_presets.inc` and `console/tests/display_native_vectors.json`. `--check` is the ctest `display_native_gen`. |
+| `console/display/display_core.*` | GL-free, SDL-free: look names, the integer LUT (`EPD.buildLut`, tested exactly against `console/tests/display_lut_vectors.json`), `gauss9`, `gap_eff`, the pass plan, the quality `Ladder` and the `ScreenModel` (ports of `render.js`). Built with `-ffp-contract=off`. Reusable by any frontend. |
+| `console/display/display_gl.*`, `gles2_lite.hpp` | `DisplayGl`: runs the passes through a table of 47 GLES2 entry points, so it has no SDL, EGL or GL include. A frontend supplies a context and a loader; a test supplies a recording table. |
+| `console/native/pocket_sdl_gl.*` | The SDL side: window with an ES 2.0 context, entry points from `SDL_GL_GetProcAddress` (no GLEW/glad), the swap interval. |
+| `console/native/pocket_sdl.cpp`, `pocket_host.cpp` | The frame loop, `--display` / `--calm` / `--dump-screen-state`, F3 and L1+R1, the DISPLAY log lines. |
+
+### 16.2 The passes
+
+The passes are those of section 4: LUT texture, the palette-indexed frame, the 80x72 and 40x36 bloom targets A to D (P1 to P5) and the final pass P6, with `plan_passes` (display_core) deciding which run and every uniform, called for call from `display.js`. The ladder's `k1`/`k2` trim the same uniforms.
+
+**The composite FBO.** P6 (`FS_COMP`) reads `gl_FragCoord`, which is framebuffer-absolute and has no x offset, so it can only be right when it renders at the origin of a target of exactly 160s x 144s. Drawing it straight into the window, inside the border's screen rect, would put the cell grid and vignette at the wrong phase. So `draw()` renders P6 into a 160s x 144s NEAREST composite FBO (`ensure_composite(s)`).
+
+**The present blit.** `present()` clears the target to the bare colour, blits the border texture (the CPU-rasterised `shell_raster` window, uploaded once per resize; only the controls band is re-uploaded on a pressed-state change), then the composite into the screen rect with a plain textured quad. The screen rect is an exact 160k x 144k rectangle (the composite is blitted NEAREST at k), else a scale `s0` composite with LINEAR. `draw()` and `present()` each set all their own state (framebuffer, viewport, program, texture units, vertex buffer).
+
+**Strict GLES2.** Only the 47 entry points of `gles2_lite.hpp`, GLSL ES 1.00, no extension. `pocket_display_test` runs `DisplayGl` on a recording table that lints every call: only `TEXTURE_2D`, level 0, RGBA or LUMINANCE with `UNSIGNED_BYTE` (internal format equal to the format), `CLAMP_TO_EDGE` and NEAREST/LINEAR filters only (so NPOT is legal without mipmaps), render targets RGBA, `COLOR_ATTACHMENT0`, `ReadPixels` as RGBA/`UNSIGNED_BYTE`, `PixelStorei` alignment 1, a Clear after each `BindFramebuffer`, and the one fullscreen `TRIANGLE_STRIP`. The blit shader reuses display.js's precision header (highp where the driver has it; a bare `mediump` is fp16 on some GPUs and cannot address texels exactly at 1920 px). A bloom target that is not framebuffer-complete turns bloom off (`bloom=0` in the log); a composite that cannot be made draws nothing.
+
+### 16.3 Fallback and `--display off`
+
+Without a GLES2 context (or when `DisplayGl::init` fails) the app prints `warning: display: OpenGL ES 2.0 unavailable (...)` once, like the web's no-WebGL path, and draws today's flat CPU colour row. `--display off` never asks for a GL context. Both produce the old window goldens byte for byte (`test_headless.sh`, `test_display_gl.sh`). A session started off cannot turn a look on.
+
+### 16.4 The ladder feed
+
+`render.js` feeds the ladder one presented rAF interval at a time. The native loop is not rAF: it can run several times per tick (idle sleep, input, exposure events) and not tick at all. Feeding every iteration would train the ladder on a mixture of idle sleeps and short loops, so `model.frame()` is fed only on iterations that ran at least one tick, as a frame period, with the loop time taken at the top of the iteration (what rAF's timestamp is). GLES2 has no timer queries, so the ladder is frame-time based (the same as the web). A level change redraws the composite.
+
+### 16.5 Tolerance
+
+The test rule and its measurements are in section 11.6.
+
+### 16.6 Porting path (not built)
+
+| Platform | Route |
+|---|---|
+| Linux desktop, R36S (kmsdrm, Mali), other Mesa | Built: SDL2 ES 2.0 context. |
+| Windows | An ES 2.0 profile through WGL (`WGL_EXT_create_context_es2_profile`) or ANGLE; otherwise desktop OpenGL with a `#version 110` preamble prepended to the same sources. `DisplayGl` needs only a loader table. |
+| macOS | ANGLE over Metal, or a GL 2.1 context with a `#version` preamble. Long term, a Metal backend that reuses `display_core` and the shader sources. |
+| iOS | EAGL OpenGL ES 2.0, or ANGLE. |
+
+### 16.7 Not built or verified
+
+- The per-frame cost on the R36S (Cortex-A35, Mali-G31), the Mali shader compile, and the KMSDRM GLES2 context have not been run on a device. Until then GA-POCKET-10 stays open and the ladder is the safety net.
+- Persistence of the look waits for GA-POCKET-02 (the native saved preferences).

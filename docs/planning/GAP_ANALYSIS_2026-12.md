@@ -461,7 +461,7 @@ embeds the ember language, rather than the Pocket console, needs `ember.h`.
   pixel-emulating screen shaders.
 - **Proposal:** Port `presets.json`, using GLES2 or a CPU path. Default to Crisp on handhelds
   and Soft LCD on desktop and iOS, checking output against the `tools/display/ref.py` vectors.
-- **Tracked:** TODO.md ("Native Ember Pocket Screen Shaders"); in progress on `feat/pocket-native-display`.
+- **Tracked:** TODO.md ("Native Ember Pocket Screen Shaders"). **Status:** the shaders landed on `feat/pocket-native-display` (GLES2 through SDL2, the web's GLSL generated from `display.js`, Soft LCD default with the pixel grid, quality ladder, CPU fallback; see `plan_DISPLAY.md` section 16). The on-device R36S cost and the KMSDRM/Mali GLES2 context are unverified, so the item is not closed.
 
 #### GA-POCKET-11 — Native `--watch` cart dev loop
 - **Priority / effort / deps:** P2 · M · GA-POCKET-01; GA-TOOL-03 for completion
