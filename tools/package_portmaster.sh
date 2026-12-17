@@ -13,6 +13,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN_PATH=""
 OUT_PATH="$REPO_ROOT/ember-pocket-portmaster.zip"
+MARKET_URL="https://ember.segfault.site/api/v1"
 STAGE_ONLY=0
 
 usage() {
@@ -20,10 +21,11 @@ usage() {
 Usage: tools/package_portmaster.sh --bin <ember_pocket_native> [options]
 
 Options:
-  --bin PATH       Path to the compiled aarch64 (or native) ember_pocket_native binary (required)
-  --out PATH       Output zip path (default: ./ember-pocket-portmaster.zip) or dir if --stage-only
-  --stage-only     Populate the staging directory without creating a zip archive
-  --help           Show this help
+  --bin PATH        Path to the compiled aarch64 (or native) ember_pocket_native binary (required)
+  --out PATH        Output zip path (default: ./ember-pocket-portmaster.zip) or dir if --stage-only
+  --market-url URL  Default Cart Market API base URL for Ember Pocket.sh (default: https://ember.segfault.site/api/v1; pass "" to omit)
+  --stage-only      Populate the staging directory without creating a zip archive
+  --help            Show this help
 EOF
 }
 
@@ -35,6 +37,10 @@ while [ $# -gt 0 ]; do
             ;;
         --out)
             OUT_PATH="${2:-}"
+            shift 2
+            ;;
+        --market-url)
+            MARKET_URL="${2:-}"
             shift 2
             ;;
         --stage-only)
@@ -123,14 +129,22 @@ export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
 $ESUDO chmod 755 "$GAMEDIR/ember_pocket_native"
 
+MARKET_ARGS=()
+EMBER_MARKET_URL="${EMBER_MARKET_URL:-__DEFAULT_MARKET_URL__}"
+if [ -n "$EMBER_MARKET_URL" ]; then
+  MARKET_ARGS+=(--market-url "$EMBER_MARKET_URL")
+fi
+
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \
   --fullscreen \
   --scripts-dir "$GAMEDIR/scripts" \
-  --saves-dir "$GAMEDIR/saves"
+  --saves-dir "$GAMEDIR/saves" \
+  "${MARKET_ARGS[@]}"
 
 pm_finish
 EOF
+sed -i.bak "s|__DEFAULT_MARKET_URL__|${MARKET_URL}|g" "$STAGE_DIR/Ember Pocket.sh" && rm -f "$STAGE_DIR/Ember Pocket.sh.bak"
 chmod 755 "$STAGE_DIR/Ember Pocket.sh"
 
 # 4. Write PortMaster metadata (port.json).
