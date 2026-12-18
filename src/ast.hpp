@@ -277,6 +277,10 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // emits nothing at all for this call (a mismatch is a
                          // sema compile error instead, never reaches codegen).
                          bool elided = false;
+                         // `x.len()` on a slice/array/string literal, resolved to the
+                         // length by sema's post-check pass (only when a struct has a
+                         // callable `len` field, so the pre-check rewrite was skipped).
+                         bool len_pending = false;
                          // v1.0 Tier 2 first-class call: `indirect_target(args)` — a call
                          // through a RUNTIME i64 handle, not a compile-time-known name. Sema
                          // types indirect_target as a fn handle, sets is_indirect=true;
@@ -318,11 +322,27 @@ struct IndexExpr: Expr { ExprPtr base, index;
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
 struct FieldExpr: Expr { ExprPtr base; std::string field;
+    // `len(x)` / `x.len()` / `x.len` on a slice, fixed array or string literal
+    // (GA-LANG-04). Sema's len rewrite turns the calls into a FieldExpr with
+    // from_len_call set; check_expr sets is_len when the base is a slice (the
+    // length is a load of the fat pointer's second word) or a fixed array /
+    // string literal (len_const >= 0 is the compile-time constant).
+    bool from_len_call = false;
+    bool is_len = false;
+    int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
 struct ViewExpr : Expr { ExprPtr base;              // arr[..]
+    // GA-LANG-04 sub-slice: base[lo..hi], base[lo..], base[..hi]. Plain base[..]
+    // has lo == hi == null. bounds_proven: base is a fixed array and every
+    // written bound folded in range (lo_const/hi_const hold the folded values,
+    // a missing lo is 0, a missing hi is N); no runtime check is emitted.
+    ExprPtr lo, hi;
+    bool bounds_proven = false;
+    int64_t lo_const = 0, hi_const = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
+    void release_children(std::vector<ExprPtr>& o) override {
+        ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
 struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
@@ -707,6 +727,10 @@ struct EnumDecl {
     bool is_typed() const { return backing_type != nullptr; }
 };
 
+// GA-LANG-03: a user-written qualified type name (`M::P`) and where it was
+// written; sema validates each against the declared structs/enums.
+struct QualifiedTypeRef { std::string name; Loc loc; };
+
 struct Program {
     std::vector<StructDecl> structs;
     std::vector<GlobalDecl> globals;
@@ -714,6 +738,7 @@ struct Program {
     std::vector<LinkDecl> links;   // v0.5 live-module link declarations (docs/MODULES.md §6)
     std::vector<EnumDecl> enums;   // Tier 1 script-side enums (docs/planning/plan_ENUMS.md)
     std::vector<StaticAssertStmt> static_asserts;  // Tier 1 top-level static_assert (in-body ones live inside their fn's Block)
+    std::vector<QualifiedTypeRef> qualified_type_refs;  // GA-LANG-03
     std::vector<NamespaceDecl> namespaces;         // Tier 1 namespace decls (members are flattened into funcs/globals/structs/enums with ns prefix)
     // type store: owns synthesized Types created by sema (slices, adapted
     // literal types) so the raw `ty` pointers stashed on AST nodes survive

@@ -20,6 +20,7 @@
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 #include "parser.hpp"
+#include "diag_util.hpp"
 #include "sema.hpp"
 
 #include <algorithm>
@@ -78,14 +79,18 @@ std::unique_ptr<LegacyModule> compile_legacy_dsp(const char* path) {
         return nullptr;
     }
 
+    ember::SourceMap smap;  // no imports: identity map
+    smap.files.push_back(path);
     auto lexed = ember::tokenize(source, path);
     if (!lexed.ok) {
-        std::fprintf(stderr, "DSP harness: lex failed for %s: %s\n", path, lexed.error.c_str());
+        std::fprintf(stderr, "DSP harness: lex failed for %s: %s\n", path,
+                     ember::format_diag(smap, lexed.err_line, lexed.err_col, lexed.error).c_str());
         return nullptr;
     }
     auto parsed = ember::parse(std::move(lexed.toks));
     if (!parsed.ok) {
-        std::fprintf(stderr, "DSP harness: parse failed for %s: %s\n", path, parsed.error.c_str());
+        std::fprintf(stderr, "DSP harness: parse failed for %s: %s\n", path,
+                     ember::parse_diag_text(smap, parsed).c_str());
         return nullptr;
     }
 
@@ -110,7 +115,7 @@ std::unique_ptr<LegacyModule> compile_legacy_dsp(const char* path) {
         std::fprintf(stderr, "DSP harness: sema failed for %s (%zu errors):\n",
                      path, checked.errors.size());
         for (const auto& error : checked.errors)
-            std::fprintf(stderr, "  line %u:%u: %s\n", error.line, error.col, error.msg.c_str());
+            std::fprintf(stderr, "  %s\n", ember::format_diag(smap, error.line, error.col, error.msg).c_str());
         return nullptr;
     }
 

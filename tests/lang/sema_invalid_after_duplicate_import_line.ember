@@ -1,0 +1,9 @@
+// expect-error: sema_invalid_after_duplicate_import_line.ember:8:
+// A duplicate import emits nothing but still consumes its source line (GA-DIAG-01).
+import "importdiag/ok_lib.ember";
+import "importdiag/ok_lib.ember";
+
+fn main() -> i64 {
+    let a: i64 = ok_lib_fn();
+    return true;
+}
