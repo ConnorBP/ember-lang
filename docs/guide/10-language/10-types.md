@@ -118,7 +118,7 @@ See [Declarations](20-declarations.md) for full `struct` declaration syntax and 
 
 ## Fixed Arrays
 
-A fixed array type is written `T[N]`, where `N` is a compile-time constant integer literal greater than 0. Fixed
+A fixed array type is written `T[N]`, where `N` is a compile-time constant greater than 0: an integer literal or the name of an integer `const` declared earlier (`T[CAP]`). Fixed
 arrays are value types.
 
 ```ember
@@ -170,7 +170,7 @@ fn spawn(x: i32, y: i32) {
 }
 ```
 
-Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other lists, GC pointers).
+Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other lists); GC pointers (`*T`), slices, handles and callables are rejected.
 `len`, `len(c)`, `c.len()` give the length, `cap(c)` the capacity (a compile-time constant), `c[i]` reads
 and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]` slice view, and
 `for (p in parts)` iterates the live elements. See [Arrays](../20-api/50-arrays.md) for the full

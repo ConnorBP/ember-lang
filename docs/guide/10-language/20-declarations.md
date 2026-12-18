@@ -169,7 +169,10 @@ global table: i64[4][2] = [[7; 2]; 4];
 An array size, a bounded-list capacity or a repeat count may be the name of an integer `const`
 (optionally `ns::NAME`) instead of a literal. The const must be declared earlier in the source
 text (imports are textual, so an earlier imported const counts); a forward reference, a
-non-const global or a non-integer const is a compile error.
+non-const global or a non-integer const is a compile error, as is a namespace size name whose own
+`const` comes later in that namespace. The size always equals the const's run-time value: the
+initializer is evaluated in the const's declared integer type, and a value that does not fit it
+(`const B: u8 = A + 2` with `A = 255`) is rejected instead of wrapping.
 
 ```ember
 const MAX_PARTS: i64 = 64;

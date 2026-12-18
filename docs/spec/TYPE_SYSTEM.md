@@ -73,10 +73,9 @@ Two layout modes, chosen per struct at declaration:
 
 ## 3. Fixed arrays
 
-`T[N]` where `N` is a compile-time constant (integer literal or a
-`const` - v1 has no `const` expressions beyond literals, so `N` must
-literally be a literal in v1; named compile-time constants are a
-post-v1 nicety, not needed yet).
+`T[N]` where `N` is a compile-time constant: an integer literal or the name of
+an integer `const` global declared earlier (§16.9). There are no general
+`const` expressions here beyond what §16.9 folds.
 - Layout: `N` contiguous elements of `T`, each at `i * sizeof(T)`
   (`sizeof(T)` is the tightly packed Ember size for a script struct).
 - `N == 0` is a compile error (a zero-length fixed array has no
@@ -152,7 +151,7 @@ script-visible concept simply don't exist).
      a fixed array (the compile-time constant `N`) and a string literal
      (its byte length). For a fixed array or string literal it folds in
      constant contexts (global initializers, `static_assert`, array
-     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
+     indices, `constexpr fn`; array sizes take an integer literal or a named integer const, §16.9); a slice's `.len` is a runtime value and is
      rejected in a global initializer. `.len` is read-only: assigning,
      compound-assigning or `++`/`--` is a sema error. `len` applied to
      anything else (a struct, an `i64` handle) is an error. Shadowing:
@@ -732,7 +731,7 @@ inside a function body (`StaticAssertStmt`); both positions share the identical
 `sema_invalid_static_assert_*` lang tests.
 
 What folds at sema without `constexpr`: `sizeof`/`offsetof`
-(§11.4) fold to `u64` literals; array sizes must be integer literals (§3);
+(§11.4) fold to `u64` literals; array sizes must be integer literals or named integer consts (§3, §16.9);
 `switch` case labels must be `try_eval_const_i64`-foldable integer expressions
 (§11.6); enum variant explicit values fold via `try_eval_const_i64` or a
 `constexpr fn` call (§15). The earlier spec claim that `constexpr` is a
@@ -852,7 +851,7 @@ types" note already documents (a >8-byte value is passed by hidden pointer;
   error.
 
 - **Repeat literals `[v; N]`** (2026-12). `v` is checked against the element
-  type and `N` must be a positive integer literal. The literal is allowed in
+  type and `N` must be a positive integer literal or the name of an integer const (§16.9). The literal is allowed in
   `let` and global initializers, nested inside other array literals and (in
   global initializers) inside struct literals. A zero value (`[0; N]`, `[false; N]`,
   an all-zero struct) is the same as a no-initializer declaration. Limits: no
@@ -1169,11 +1168,11 @@ generic.
   and the console hot swap handle it without new instructions.
 - **All-zero bytes are the empty list**, so a no-initializer declaration, a
   zeroed local or a zeroed globals image is a valid empty list.
-- `N` must be a positive integer literal (`T[..0]` is an error). The capacity
+- `N` must be a positive integer literal or the name of an integer `const` (§16.9); `T[..0]` is an error. The capacity
   is a compile-time constant, `cap(c)`.
 - Element types are plain data only: integers, floats, `bool`, enums, structs
   of plain data (including structs that contain lists), fixed arrays and other
-  bounded lists, and GC pointers/boxes. Rejected: slices, handles, fn handles
+  bounded lists. Rejected: GC pointers/boxes (`*T`), slices, handles, fn handles
   and lambdas (callables), and any element type that would make the list
   recursive.
 - Invariant `0 <= len <= N`. Source code cannot write `len` (not even
@@ -1267,7 +1266,14 @@ slice; measured `--dump` bytes for `a[..n][i]` (no passes / full passes): 924 /
 unchanged; no new instruction, trap reason or context field exists.
 
 **Frame budget.** Bounded locals count against the 32 KiB frame budget like
-fixed arrays do, so put big pools in `global` declarations.
+fixed arrays do, so put big pools in `global` declarations. The list builtins
+and literals are desugared into plain code, and each struct-valued `push`,
+`insert`, `pop` call site and each list-literal element keeps one temporary copy
+of the value in the frame for the rest of the function (it is not shared between
+call sites). A function with many such sites for a large element (for example 40
+`push(pool, proto)` of a 1000-byte struct) can therefore exceed the budget even
+though the list itself is global; the error names the bounded-list operation.
+Split such a function, or move the sites into helpers.
 
 **Mutability.** Declare a list you mutate with `let mut`. Writes to a `const`
 list (`c[i] = v`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`) and
@@ -1303,6 +1309,12 @@ namespaced (`ns::CAP`; a bare name inside `namespace ns` tries `ns::NAME` first)
 be declared before the use in the source text; a forward reference, a non-const global, a
 non-integer const or an initializer that is not a foldable integer expression (literals, unary
 minus, `+ - * / % << >> & |`, integer casts and earlier integer consts) is a parse error, as is a
-value that is zero, negative or above `u32` max. The parser replaces the name by its number, so
+value that is zero, negative or above `u32` max. The initializer is evaluated in the const's own declared
+integer type, so a size always equals the const's run-time value: untyped literals adopt the other
+operand's type, casts apply their width, and an intermediate or final value that does not fit its
+type (`const B: u8 = A + 2` with `A = 255`, or an `i8` intermediate) makes the name a non-integer
+const (parse error) instead of wrapping. Inside a namespace a size name must not be declared later
+in that namespace while an outer const of the same name exists; that is a forward reference and
+a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
 the type, the synthesized list struct name and the layout are identical to the literal form.
 Editing the const changes the type, so console hot swap resets a global of that type.
