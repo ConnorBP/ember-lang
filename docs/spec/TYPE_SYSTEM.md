@@ -374,7 +374,8 @@ is performed, and its result normalized, at that declared width
 
 - `--debug` is a per-compile flag (CLI `--debug`, `// flags: --debug`
   in a `tests/lang` fixture, the embedder's `CodeGenCtx::checked_arith`
-  and `SemaLimits::checked_arith`). It is OFF by default everywhere,
+  and `SemaLimits::checked_arith`). It also makes runtime traps report
+  `file:line:col in fn` (`CodeGenCtx::debug_trap_locs`). It is OFF by default everywhere,
   including `ember test` and the console. A compiled `.em` records
   the mode in its header (`MODULES.md`) and is refused by a host
   running the other mode.

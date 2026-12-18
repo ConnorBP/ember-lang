@@ -338,7 +338,9 @@ struct context_offsets {
 // The trap-stub function signature: a host-provided C function the JIT'd
 // code calls (never returns) when a trap fires. It must longjmp to the
 // innermost context_t checkpoint. The `reason` + `detail` let it record
-// what happened on the context before the longjmp.
+// what happened on the context before the longjmp. Code compiled with
+// CodeGenCtx::debug_trap_locs also fills context_t::last_trap_loc just before
+// this stub is called (see docs/spec/SAFETY_AND_SANDBOX.md).
 //   void my_trap(ember::context_t* ctx, ember::TrapReason reason, const char* detail);
 using TrapStub = void(*)(context_t*, TrapReason, const char*);
 
