@@ -1,0 +1,4 @@
+// expect: 2
+// GA-LANG-14 phase 1: a const bounded list; its length is readable.
+const L: i64[..4] = [1, 2];
+fn main() -> i64 { return L.len; }

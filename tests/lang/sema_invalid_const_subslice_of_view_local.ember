@@ -1,0 +1,10 @@
+// expect-error: is const
+// GA-LANG-04 x GA-SAFE-01b: a sub-slice of a local holding a const view is
+// still a const view.
+const A: i64[3] = [1, 2, 3];
+fn main() -> i64 {
+    let v: i64[] = A[..];
+    let u: i64[] = v[1..];
+    u[0] = 7;
+    return A[1];
+}

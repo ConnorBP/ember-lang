@@ -35,12 +35,24 @@ Install SDL2 development headers (`libsdl2-dev` on Debian/Ubuntu/Armbian):
 ```bash
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_linux
 cmake --build build_linux -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```
 
-CMake automatically enables `EMBER_LINUX_SDL2` when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_LINUX_HEADLESS_ONLY=ON`.
+CMake automatically enables `EMBER_POCKET_SDL2` (and links `console/native/pocket_sdl.cpp`) when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_POCKET_HEADLESS_ONLY=ON`; such a binary has no SDL dependency and prints `built without SDL2` unless `--headless` is given.
+
+The older flag names `-DEMBER_BUILD_LINUX_CONSOLE=ON` and `-DEMBER_LINUX_HEADLESS_ONLY=ON` remain as deprecated aliases and behave identically (CI still uses them).
+
+### Source layout
+
+| Path | Role |
+| --- | --- |
+| `console/native/pocket_host.hpp/.cpp` | SDL-free host layer: CLI, cart resolution, saves, market, watchdog, headless run, `pocket_main()` |
+| `console/native/pocket_sdl.hpp/.cpp` | SDL2 windowed frontend (`run_sdl`); the only file that includes `<SDL.h>` |
+| `console/native/market_client.hpp`, `save_format.hpp` | Header-only market client and `.epsav` format |
+| `console/linux/main.cpp` | Thin Linux `main()` that passes `run_sdl` to `pocket_main()` |
+| `console/linux/test_*.sh`, `toolchain-aarch64-rk3326.cmake` | Linux test harnesses and the RK3326 toolchain |
 
 ### Cross-Compiling for RK3326 (`aarch64-linux-gnu`, Cortex-A35) & QEMU Validation
 
@@ -59,7 +71,7 @@ Then configure with the RK3326 CMake toolchain file (`-mcpu=cortex-a35`):
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_aarch64
 cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```
@@ -71,6 +83,8 @@ bash console/linux/test_qemu_aarch64.sh
 # With x86_64 vs aarch64 Cortex-A35 frame-hash parity check:
 bash console/linux/test_qemu_aarch64.sh --compare-native ./build_linux/ember_pocket_native
 ```
+
+The aarch64 `ember_cli` runs scripts through the native AArch64 JIT (hello.ember exits 109). Under QEMU always use a coherent glibc runtime: on a multiarch host run `qemu-aarch64 -cpu cortex-a35 <bin>` (no `-L`); otherwise use `qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib <bin>`. Never use plain `-L /usr/aarch64-linux-gnu`: it mixes the cross ld.so with the host libc and `pthread_create` hangs at startup. To run the whole ctest suite under QEMU, configure with `-DCMAKE_CROSSCOMPILING_EMULATOR="qemu-aarch64;-cpu;cortex-a35"`.
 
 ### Running Headless and Live-Run Tests
 
@@ -109,6 +123,74 @@ By default, `ember_pocket_native` uses nearest-neighbor (`SDL_HINT_RENDER_SCALE_
 
 Pass `--fit` to stretch to the maximum aspect-preserving letterbox size instead of integer multiples, or `--scale N` / `--width W --height H` on desktop.
 
+### Screen looks (the pixel shaders)
+
+The screen is drawn like the web console's: a pixel-cell grid (each of the 160x144 pixels is a lit cell with a thin gap), a soft bloom around the bright fire colours, a vignette, the `backlight()` dimming, the `light()` plane and the Calm flash gain. The look runs on the GPU as **OpenGL ES 2.0 shaders**, with the same GLSL as the web page (`tools/display/display.js`, copied into `console/display/display_glsl.inc` by `tools/display/gen_native_display.cjs`, so the two cannot drift). The presets are the web's too (`tools/display/presets.json`):
+
+| `--display` | Look |
+| --- | --- |
+| `soft` | Soft LCD: a faint cell grid, a vignette and soft halos. **The default on every platform, the handheld included.** |
+| `crisp` | Clean pixels with a tight halo on the brightest colours. |
+| `glow` | Warm glow: the whole fire ramp glows. |
+| `off` | The flat picture: the exact palette, nothing added (the old native look, drawn on the CPU). |
+
+The pixel-cell grid needs a screen scale of **3x or more**; below that it is off, as on the web (the R36S screen is exactly 3x, so it has the grid).
+
+Choosing the look (highest priority first): `--display off|crisp|soft|glow` (anything else exits 2); the `EMBER_POCKET_DISPLAY` environment variable (an invalid value prints a warning and is ignored); the platform default, `soft`. Calm mode (the web's Calm setting: it scales down the flash gain and the bloom) is `--calm`, or `EMBER_POCKET_CALM=0|1`, with the same precedence. Press `F3` (or **L1 + R1** on a gamepad) to cycle `off`, `crisp`, `soft`, `glow` while running.
+
+The look is not saved between runs; remembering it waits for GA-POCKET-02 (the native saved preferences).
+
+If an OpenGL ES 2.0 context cannot be created (or the shaders fail to build) the app warns once and draws the flat screen instead:
+
+```text
+warning: display: OpenGL ES 2.0 unavailable (STAGE: REASON); drawing the flat screen
+```
+
+Everything else still works; only the looks are missing, and `F3` then prints `display: screen looks need OpenGL ES 2.0; drawing the flat screen` once instead of changing anything. `--display off` is the escape hatch for a broken GPU driver: it never asks for a GL context and draws the old flat picture byte for byte. A session started with `--display off` cannot turn a look on with `F3`; restart without it (`F3` prints `display: screen looks need a restart without --display off`).
+
+**Quality ladder.** The ladder is frame time based, as on the web page, and it only removes the bloom passes, a small share of the frame. On a slow GPU it first tries the cheapest level (no bloom, level 2); level 1 (the wide halo dropped) is reached only when refining. It never drops the pixel-cell grid, the vignette or the backlight, and it tries again after a cart is loaded. It cannot help a GPU that is fill-bound on the composite and present blits (the Mali-G31 is the case to watch): there the fallback is `--display off` (or `EMBER_POCKET_DISPLAY=off`). A cheaper tier is a possible follow-up and is not built.
+
+## Virtual Console Border (`--border`)
+
+The window around the screen is a drawn Ember Pocket console, rasterised by the integer-only, SDL-free code in `console/shell/` (so it is identical on every CPU). It has two modes:
+
+- **`handheld`**: the console body is placed so its screen well holds the integer-scaled screen. Nothing costs a scale step (R36S `640x480` still gets `3x`). Art that does not fit is clipped, the body is cropped below the bezel, there is no controls band, and the top stripe (LED, name, lines) is drawn only if it fits whole.
+- **`full`**: the portrait phone shell with the d-pad, A/B, START/SELECT, MENU and `?` controls, fitted to the window like the web `?embed=1&shell=1` page. It needs a window that fits a shell with at least 2 pixels per screen cell; smaller windows fall back to `handheld`.
+
+A bare letterboxed screen (no art) is the automatic fallback with `--fit`, when the integer scale is not usable, or when every margin is under 2 px. The border art is only a frame: the screen pixels and every `fb_fnv` are unchanged by it.
+
+Choosing the mode (highest priority first):
+
+1. `--border handheld|full` (any other value exits 2).
+2. The `EMBER_POCKET_BORDER` environment variable (`handheld` or `full`; an invalid value prints a warning and is ignored).
+3. The platform default of the build: **`handheld` on Linux aarch64** (the handheld build) and **`full`** on every other platform (desktop Linux today).
+
+The PortMaster launcher passes `--border "${EMBER_POCKET_BORDER:-handheld}"` explicitly, so a handheld install always starts in `handheld` unless the variable is set.
+
+Window size: `full` without `--width/--height/--scale` opens the largest of `4x/3x/2x` whose shell fits the desktop (headless: `3x`, `632x833`); `--scale N` with `full` opens the shell for `N` pixels per screen cell. The cursor is hidden only in fullscreen when the mode is not `full`.
+
+`--dump-window-ppm PATH` writes the whole composed window as a P6 PPM and prints, after `DONE`:
+
+```text
+WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell=34,291,1012 renderer=cpu display=soft win_fnv=74bbe901
+```
+
+`display=` is the configured look (`off`, `crisp`, `soft` or `glow`; from `--display` and `EMBER_POCKET_DISPLAY`), not proof it was drawn. `renderer=` says what drew: `gles2` (the GL shader pipeline, the only one that draws a look), the SDL renderer name such as `software` (the flat fallback), or `cpu` for `--headless`. `--headless` uses the CPU compositor (the reference, always flat); with a display the dump reads back the rendered frame. A `renderer=cpu` or `software` window shows no look whatever `display=` says, and its `win_fnv` is today's golden. `console/linux/test_headless.sh` section 15 pins `win_fnv` for seven window sizes and states, on x64 and ARM64 under QEMU, and checks the software SDL readback equals the same goldens. `--dump-ppm` is still the 480x432 lit framebuffer.
+
+`--dump-screen-state PATH` writes the final screen state (46,158 bytes: `EPSS`, version, look, ladder level, Calm flag, flash gain, backlight level shown, the indices, the light plane and the palette), which `console/tests/pocket_display_gl_test.cpp --compare-window` uses to rebuild the expected window.
+
+### Mouse and touch in `full`
+
+In `full` mode the drawn controls work with the mouse and with touch screens; `handheld` and the bare screen ignore pointers. The hit test is the same code the tests check against the web shell (`console/shell/shell_layout.hpp`).
+
+- **Mouse**: the left button presses whatever is under the cursor (D-pad, A, B, START, SELECT). Drag on the D-pad to slide between directions, with the web's 0.25 deadzone and diagonals; the press stays captured when the pointer leaves the pad. Releasing the button anywhere (even outside the window) releases the press.
+- **Touch**: each finger is its own pointer (up to 10), so A and a D-pad direction can be held together, or two buttons with two fingers. Only direct touch screens count; laptop trackpads are ignored. Mouse events SDL synthesises from touch are ignored so a finger never counts twice.
+- **Keyboard and gamepad** keep working at the same time; pointer, key and pad bits are OR-ed each tick, and a tap shorter than one tick still registers.
+- **MENU** (native only, top right of the controls): hold it for about 0.4 s to return to the launcher, exactly like holding Select+Start. It does nothing in the launcher itself, so a touch user cannot quit by accident.
+- **`?`** (top left of the controls) shows or hides the key-hint labels. They start on unless a touch screen is present.
+
+Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted left mouse (down, move, up) in window pixels at tick `t` through the same handler (`console/linux/test_headless.sh` section 16). In `--headless` MENU has no effect, since headless has no chord.
+
 ## Controls
 
 | Ember Pocket | Handheld / GameController | Keyboard Fallback |
@@ -122,6 +204,8 @@ Pass `--fit` to stretch to the maximum aspect-preserving letterbox size instead 
 | Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
+| Cycle the screen look (off, crisp, soft, glow) | Hold **L1 + R1** together (one step per press of the pair) | `F3` |
+| Click / touch the drawn controls | -- | `full` border only (see above) |
 
 ## `scripts/` Folder Layout and BMP Icons
 
@@ -172,3 +256,23 @@ Unzip `ember-pocket-portmaster.zip` into your handheld's `ports/` directory (e.g
 - `emberpocket/scripts/` - shipped `.ember` games and `.bmp` icons.
 - `emberpocket/saves/` - persistent on-device save folder.
 - `emberpocket/port.json` - PortMaster metadata.
+
+The launcher reads the look from the environment: `LOOK="${EMBER_POCKET_DISPLAY:-soft}"` and passes `--display "$LOOK"`, so a handheld install starts in `soft` (with the pixel grid) unless `EMBER_POCKET_DISPLAY` is set (for example to `off` from a custom launcher or a PortMaster mod).
+
+## Profiling the Screen Looks on the R36S
+
+The launcher tees the app's output into `emberpocket/log.txt`. With the looks running, the app prints these lines (not when `--quiet`):
+
+```text
+DISPLAY gles2 renderer=<GL_RENDERER> version=<GL_VERSION> rgb=<r><g><b> highp=<0|1> vsync=<0|1> bloom=<0|1> max_tex=<N>
+DISPLAY look=<off|crisp|soft|glow>
+DISPLAY ladder level=<0|1|2> state=<state> mean=<ms> F=<ms>
+```
+
+- The `DISPLAY gles2` line is printed once at start: the GL renderer and version strings (spaces become `_`), the colour bits of the window (`rgb=888` or `rgb=565`), whether the fragment shader has `highp` floats, whether the swap interval (vsync) took, whether the four bloom targets are framebuffer-complete (`bloom=0` means no bloom is possible), and `GL_MAX_TEXTURE_SIZE`.
+- `DISPLAY look=` is printed each time `F3` / L1+R1 changes the look.
+- `DISPLAY ladder` is printed each time the quality ladder changes level (`0` full, `1` the wide halo dropped, `2` bloom dropped), with its state and the mean frame interval and the learned frame period `F`, in milliseconds. A handheld that keeps printing `level=2` is too slow for the bloom; the grid is never dropped, and if it is still slow use `--display off`.
+
+If `log.txt` has no `DISPLAY gles2` line but a `warning: display: OpenGL ES 2.0 unavailable` line, the device fell back to the flat screen.
+
+**Not verified on a device.** The shaders are tested on Mesa llvmpipe (x86-64 and ARM64 under QEMU) and on a desktop AMD GPU, against `tools/display/ref.py` (see `tools/display/README.md`). Nobody has yet run it on an R36S: the per-frame cost on the Cortex-A35 / Mali-G31, whether the Mali compiler accepts the shaders, and whether SDL gets a GLES2 context on KMSDRM there are all unverified. GA-POCKET-10 stays open until the cost is measured; if the ladder or `bloom=0` shows up in `log.txt`, please report the `DISPLAY` lines.

@@ -395,9 +395,8 @@ static void seed_routines(ModuleInstance& inst,
                           const std::vector<std::pair<int64_t, int64_t>>& rs) {
     auto& s = inst.ext_state->lifecycle;
     std::lock_guard<std::mutex> g(s.mutex);
-    s.routines.clear();
-    s.free_ids.clear();
-    for (const auto& r : rs) s.routines.push_back({true, r.first, r.second});
+    s.routines.reset();
+    for (const auto& r : rs) s.routines.alloc({true, r.first, r.second});
 }
 
 // ===========================================================================
@@ -1072,14 +1071,13 @@ int main() {
             if (captured_state && tid >= 1) {
                 auto& s = captured_state->thread;
                 std::unique_lock<std::recursive_mutex> lk(s.setup_mutex);
-                if (tid >= 1 && size_t(tid) <= s.threads.size()) {
-                    auto& slot = s.threads[size_t(tid - 1)];
-                    if (slot) {
-                        std::unique_lock<std::mutex> dlk(slot->done_lock);
-                        // Wait up to 2 seconds for the worker to finish.
-                        slot->done_cv.wait_for(dlk, std::chrono::seconds(2),
-                                               [&] { return slot->done; });
-                    }
+                auto slot_opt = s.threads.copy_out(tid);   // generation-tagged handle
+                if (slot_opt && *slot_opt) {
+                    auto slot = *slot_opt;
+                    std::unique_lock<std::mutex> dlk(slot->done_lock);
+                    // Wait up to 2 seconds for the worker to finish.
+                    slot->done_cv.wait_for(dlk, std::chrono::seconds(2),
+                                           [&] { return slot->done; });
                 }
             }
             // Give the worker's cleanup (shared_ptr release + destructor) a

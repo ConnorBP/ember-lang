@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: c[0..c.len + 1] is a sub-range past len (still inside cap) and traps.
+fn sum(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 {
+    let c: i64[..4] = [1, 2];
+    return sum(c[0..c.len + 1]);
+}

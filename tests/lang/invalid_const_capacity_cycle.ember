@@ -1,0 +1,5 @@
+// expect-error: must name an integer const declared earlier
+const A: i64 = B;
+const B: i64 = A;
+global g: i64[A];
+fn main() -> i64 { return 0; }

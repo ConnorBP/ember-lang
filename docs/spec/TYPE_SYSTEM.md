@@ -8,11 +8,16 @@ layout, conversions, and ABI limits; future extensions are labeled inline.
 | Type | Width | Align | Notes |
 |---|---|---|---|
 | `bool` | 1 byte | 1 | Stored as 0/1. Any nonzero read from host memory via a binding is *not* implicitly truthy  -  only script-produced bools are guaranteed 0/1; a `bool` field read from a host struct is the host's responsibility to keep canonical (documented requirement in BINDING_API.md, not enforced by codegen  -  enforcing it would cost a normalize-on-every-read branch we don't want). |
-| `i8/i16/i32/i64` | 1/2/4/8 | = width | Two's complement, signed ops (checked overflow in debug, see CODEGEN_SPEC.md Section 10). |
-| `u8/u16/u32/u64` | 1/2/4/8 | = width | Wraparound always defined. |
+| `i8/i16/i32/i64` | 1/2/4/8 | = width | Two's complement. Signed `+ - *`, unary `-`, `++`/`--` and `+= -= *=` wrap in a release build and trap `IntegerOverflow` under `--debug` (Section 7.1, `CODEGEN_SPEC.md` Section 10). |
+| `u8/u16/u32/u64` | 1/2/4/8 | = width | Wraparound always defined, in release and in `--debug`. |
 | `f32` | 4 | 4 | IEEE-754 binary32. |
 | `f64` | 8 | 8 | IEEE-754 binary64. |
 | `void` | 0 |  -  | Return-type only. Not a value type  -  cannot declare a `void` variable/field/param. |
+
+Float literals are `digits . digits` with an optional exponent after the fraction or
+after plain digits: `1.5`, `1e9`, `1.5e3`, `2.5E-3`, `6.02e+23` (an exponent may follow a
+fraction). A `.` directly before the exponent is also a float: `1.e3` is `1000.0`
+(the fraction digits are optional: `1.` is a float unless it is the `..` slice token).
 
 No `char`/`wchar` distinct type in v1 - text is `u8` byte slices
 (Section 4). String literals come in two forms: `"..."` (the regular
@@ -68,10 +73,9 @@ Two layout modes, chosen per struct at declaration:
 
 ## 3. Fixed arrays
 
-`T[N]` where `N` is a compile-time constant (integer literal or a
-`const` - v1 has no `const` expressions beyond literals, so `N` must
-literally be a literal in v1; named compile-time constants are a
-post-v1 nicety, not needed yet).
+`T[N]` where `N` is a compile-time constant: an integer literal or the name of
+an integer `const` global declared earlier (§16.9). There are no general
+`const` expressions here beyond what §16.9 folds.
 - Layout: `N` contiguous elements of `T`, each at `i * sizeof(T)`
   (`sizeof(T)` is the tightly packed Ember size for a script struct).
 - `N == 0` is a compile error (a zero-length fixed array has no
@@ -95,6 +99,14 @@ post-v1 nicety, not needed yet).
   bounds-check sequence is simply the immediate `N`, so this compiles
   to `cmp i_reg, N_imm; jae trap` - one immediate compare, cheaper
   than the slice case which needs an actual length load).
+- **Repeat literal** `[v; N]` (typed containers phase 1): `let a: i64[8] = [0; 8];`
+  builds a fixed array of `N` copies of `v`. `N` is a positive literal. See
+  §12.1 and §16.
+- **for-each over a fixed array.** `for (x in arr)` iterates a fixed-array
+  variable path directly (no `arr[..]` view needed); it is an index loop over the
+  constant `N`, and `x` is a mutable copy of each element. See §13.2 and §16.
+- The bounded list `T[..N]` (§16) is the variable-length sibling of this type:
+  same storage, plus a `len` word.
 
 ## 4. Slices
 
@@ -139,7 +151,7 @@ script-visible concept simply don't exist).
      a fixed array (the compile-time constant `N`) and a string literal
      (its byte length). For a fixed array or string literal it folds in
      constant contexts (global initializers, `static_assert`, array
-     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
+     indices, `constexpr fn`; array sizes take an integer literal or a named integer const, §16.9); a slice's `.len` is a runtime value and is
      rejected in a global initializer. `.len` is read-only: assigning,
      compound-assigning or `++`/`--` is a sema error. `len` applied to
      anything else (a struct, an `i64` handle) is an error. Shadowing:
@@ -236,13 +248,53 @@ memory-indirection concept in the whole language.
 - **Explicit cast (`as`) semantics**:
   - int narrowing: truncation (bit-pattern truncate, matches C).
   - int widening signed: sign-extend. unsigned: zero-extend.
-  - int<->float: uses `cvtsi2sd`/`cvttsd2si` family (CODEGEN_SPEC.md
-    Section 3) - float-to-int is *truncating toward zero* (matches
-    `cvttsd2si`, not round-to-nearest); out-of-range float-to-int cast
-    (e.g. `1e30 as i32`) is **checked in debug, implementation-defined
-    saturation-or-garbage in release** - same debug/release split
-    philosophy as arithmetic overflow (CODEGEN_SPEC.md Section 10), since
-    checking costs a compare+branch per cast.
+  - int->float: rounds to nearest, ties to even, with a single rounding
+    (also for `i64 as f32` and `u64 as f32`, never a double rounding
+    through `f64`). Unsigned sources are accepted: `u8..u32` convert
+    their zero-extended value, and a `u64` at or above 2^63 converts as
+    the unsigned value (`18446744073709551615 as f64` is 2^64, not -1).
+    Every backend (x64, ARM64, the interpreter) and every compile-time
+    evaluator agrees (`ember::numconv::int_to_f64` / `int_to_f32`,
+    `src/num_convert.hpp`; `tests/lang/valid_math_i2f_*`).
+  - `f64 as f32` rounds to nearest, ties to even; a magnitude above
+    `f32` MAX becomes `+Inf`/`-Inf`; NaN stays NaN. `f32 as f64` is exact.
+    Identical on every backend.
+  - float->int (`f32` or `f64` source, any plain `i8..i64` or `u8..u64`
+    target - float to unsigned is allowed) is **saturating**, the same
+    in debug and release, on every backend (x64, ARM64, the interpreter)
+    and every compile-time evaluator (`const` and global initializers).
+    There is no debug trap for a conversion. The rule, at the TARGET
+    width:
+    1. truncate toward zero (`-0.999 as i32` is 0, `2.9 as i32` is 2);
+    2. NaN becomes 0;
+    3. a value above the target's MAX, or `+Inf`, becomes MAX;
+    4. a value below the target's MIN, or `-Inf`, becomes MIN (0 for an
+       unsigned target, so every negative value and `-0.5` give 0).
+
+    | source               | i8   | i32         | i64                  | u8  | u32        | u64                  |
+    |----------------------|------|-------------|----------------------|-----|------------|----------------------|
+    | `NaN`                | 0    | 0           | 0                    | 0   | 0          | 0                    |
+    | `+Inf`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+    | `-Inf`               | -128 | -2147483648 | -9223372036854775808 | 0   | 0          | 0                    |
+    | `-0.5`, `-0.999`     | 0    | 0           | 0                    | 0   | 0          | 0                    |
+    | `-1.0`               | -1   | -1          | -1                   | 0   | 0          | 0                    |
+    | `300.7`              | 127  | 300         | 300                  | 255 | 300        | 300                  |
+    | `1e30`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+    | `-1e30`              | -128 | -2147483648 | -9223372036854775808 | 0   | 0          | 0                    |
+    | `2^63`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 9223372036854775808  |
+    | `2^64`               | 127  | 2147483647  | 9223372036854775807  | 255 | 4294967295 | 18446744073709551615 |
+
+    A narrow target saturates at its own width (`1e30 as i32` is
+    2147483647, not the low bits of an `i64` result). `f32` sources
+    widen to `f64` exactly first, so one table serves both. The
+    reference implementation is `ember::numconv::f64_to_int_sat`
+    (`src/num_convert.hpp`); the x64 sequence
+    (`src/x64_numconv_emit.hpp`, shared by the ThinIR emitter and the
+    legacy tree-walker), the ARM64 `fcvtzs`/`fcvtzu` + clamp sequence and
+    the interpreter are all tested against it (`tests/lang/valid_math_f2i_*`,
+    run by the `math_semantics_matrix` ctest, and `num_convert_test`).
+    A constant expression such as `const X: i32 = 1e30 as i32;` folds to
+    the saturated value (it used to be a compile error).
   - bool<->int: `bool as i32` gives 0/1. `x as bool` (int) is
     **disallowed** - no implicit "nonzero is true," must write
     `x != 0` explicitly (removes an entire class of "did they mean
@@ -273,6 +325,11 @@ memory-indirection concept in the whole language.
   `i32` is a **compile error**, must write `if (x != 0)`.
 - Bitwise (`& | ^ ~ << >>`) only defined on integer types (any
   width/signedness), same-type-required rule for binary forms.
+  Shift semantics (unchanged by the overflow work, and not checked in
+  `--debug`): the count is taken modulo 64 for every operand width
+  (so an `i32` `1 << 33` shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C) and the result is
+  normalized back to the operand's width; `>>` is arithmetic for signed
+  and logical for unsigned operands.
   `<<`/`>>` right-hand operand may be any unsigned integer type
   (shift amount doesn't need to match the shifted value's type)  - 
   the one deliberate exception to "same type required," because
@@ -307,6 +364,69 @@ memory-indirection concept in the whole language.
   like any other native call, CODEGEN_SPEC.md Section 8). **Ambiguous or
   missing operator overload** is a compile error with the attempted
   `(op, lhs_type, rhs_type)` triple in the message.
+
+### 7.1 Integer arithmetic: overflow, division, shifts
+
+There is no promotion. Both operands share one type and the operation
+is performed, and its result normalized, at that declared width
+(`i8 + i8` is an `i8`, never an `i32` that is narrowed later).
+
+| operation | release (default) | `--debug` |
+|---|---|---|
+| signed `+ - *`, unary `-`, `++`, `--` (prefix and postfix), `+= -= *=` on `i8/i16/i32/i64` | two's-complement wrap | trap `IntegerOverflow` ("signed integer overflow") when the exact result does not fit the operand's declared width |
+| the same on `u8/u16/u32/u64` | wraps | wraps (never traps) |
+| `<< >>` | see Section 7 (count mod 64) | unchanged, never traps |
+| `x / 0`, `x % 0` (any integer width) | trap `DivByZero` | trap `DivByZero` |
+| signed `MIN / -1` and `MIN % -1` (`MIN` of the operand width) | trap `DivOverflow` ("signed division overflow") | trap `DivOverflow` |
+
+- `--debug` is a per-compile flag (CLI `--debug`, `// flags: --debug`
+  in a `tests/lang` fixture, the embedder's `CodeGenCtx::checked_arith`
+  and `SemaLimits::checked_arith`). It is OFF by default everywhere,
+  including `ember test` and the console. A compiled `.em` records
+  the mode in its header (`MODULES.md`) and is refused by a host
+  running the other mode.
+- A unary minus applied directly to an integer literal is a literal,
+  not a negation: `-9223372036854775808` is a valid `i64` literal and
+  `-128 as i8` is `i8` MIN, in both modes. `-x` where `x` holds `MIN` is a real
+  negation and traps under `--debug`.
+- Typed enums with a signed backing (`enum E: i32`) are checked like the backing
+  type: `E::Big + E::One`, `a * E::Two` or `-e` whose exact result does not fit
+  the backing width traps `IntegerOverflow` under `--debug` (the result is the
+  plain signed value of that width). An enum with an unsigned backing wraps like
+  `u8..u64`. `--debug` also rejects such a sum in a const or global initializer.
+- Division is C99: the quotient truncates toward zero and the remainder
+  takes the dividend's sign (`-7 / 2` is `-3`, `-7 % 2` is `-1`,
+  `7 % -2` is `1`). `MIN / -1` and `MIN % -1` are the only signed
+  cases whose result is not representable (undefined in C, a hardware
+  fault on x86 `idiv`); here they trap `DivOverflow` at EVERY signed
+  width in EVERY build, so `i8`, `i16` and `i32` no longer wrap to
+  `MIN` / `0`. Unsigned division only traps on a zero divisor.
+- Compile-time evaluation agrees with run time. The folders (const
+  declarations, global initializers, `constexpr`, `static_assert`,
+  `assert_eq` elision, the constant folds in lowering and the optimizer
+  passes) reject `/ 0`, `% 0` and `MIN / -1` at the operand's width
+  with a compile error, and under `--debug` also reject a signed
+  `+ - * neg` whose exact result does not fit ("constant expression
+  overflows i32 (debug build)"). In an ordinary expression, a fold that
+  would overflow in `--debug` is left in place so the run-time check
+  traps; in release it wraps like the hardware.
+
+**Release-build behaviour changes of the integer/float semantics batch**
+(`fix/p0-correctness-batch-2`; everything not listed here is unchanged in
+release, and `--debug` is new):
+- `i8`/`i16`/`i32` `MIN / -1` and `MIN % -1` now trap `DivOverflow`
+  (they used to wrap to `MIN` and `0`).
+- `i64` `MIN / -1` and `MIN % -1` now report `DivOverflow` and the message
+  "signed division overflow" (they used to be reported as a divide by zero).
+- Float -> int `as` saturates at the target width: x64 `1e30 as i64` is
+  `INT64_MAX` (was `INT64_MIN`), `1e30 as i32` is `INT32_MAX` (was 0), `NaN`
+  is 0 on every backend, and the interpreter gives `INT64_MAX` (it gave -1).
+  A constant such as `const Y: i64 = 1e30 as i64;` now compiles (it was a
+  "does not fit" error) and folds to the saturated value.
+- Unsigned <-> float casts are accepted (`u32 as f64`, `f64 as u64`, ...);
+  sema used to reject them.
+- A float literal may carry an exponent after a fraction (`1.5e3`; it was a
+  parse error).
 
 ## 8. Function signature types & `void` enforcement
 
@@ -427,7 +547,7 @@ that declared annotated routines with parameters.
 The small C-style conveniences added in the completeness pass
 (`../planning/GAP_ANALYSIS.md` Section 5). Each is cheap and C-expected; semantics here
 keep them consistent with the rules above (same-type-required, no
-implicit promotion, debug-checked overflow).
+implicit promotion, `--debug`-checked overflow, Section 7.1).
 
 ### 11.1 Ternary `?:`
 
@@ -450,9 +570,10 @@ Integer operands only (`i*`/`u*`, any width); applying to `bool`/`f*`/
 struct is a compile error (no `++` on a float, matching C - many
 footguns removed). `++x` returns the new value; `x++` returns the old
 value (postfix needs a temp - lowered to load, increment, store,
-yield-old). **Checked overflow in debug** (same flag as arithmetic,
-`CODEGEN_SPEC.md` Section 10) - `x++` past `INT64_MAX` traps in debug,
-wraps in release. Operand must be an lvalue (assignable: local,
+yield-old). **Checked overflow under `--debug`** (same flag as arithmetic,
+Section 7.1, `CODEGEN_SPEC.md` Section 10) - `x++` on a signed `MAX`
+(and `x--` on `MIN`) traps `IntegerOverflow` at the operand's declared
+width in debug, wraps in release; unsigned always wraps. Operand must be an lvalue (assignable: local,
 field, index) - `++(x + 1)` is a compile error. Acts on the operand
 **once** (not twice - relevant only if the lvalue has side effects in
 its address computation, e.g. `arr[f()]++` calls `f()` exactly once,
@@ -494,6 +615,62 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   enforcement, zero runtime cost - storage is identical to `let`, just with
   write-after-init rejected). `expr` is typechecked normally (implicit
   conversions per Section 6 apply).
+- **Deep constness for direct writes (GA-SAFE-01a).** A `const` aggregate, local
+  or global, is deeply immutable for every direct write: any assignment target
+  (`=`, a compound assignment, `++`/`--`) that is a chain of struct fields and
+  fixed-array elements rooted at a `const` binding is a compile error
+  (`cannot modify 'c.a[...].x': 'c' is const (const aggregates are deeply
+  immutable)`), so `c.f = 1`, `c.a[1].x = 2`, `c.n += 1`, `c.n++` and `C[0] = 7`
+  inside a lambda body are all rejected. The chain **stops** (the write is
+  allowed) at a slice element (`h.data[0] = 5` where `data: i64[]` writes the
+  slice's backing storage, not the const object), at a GC-ref base and at a
+  dereference. A lambda cannot capture a local aggregate at all in v1, so a local
+  const aggregate cannot be written through a capture. Only the `const` keyword
+  makes a binding deeply immutable: a non-`mut` `let` aggregate (`let a: i64[4]`)
+  keeps its current behaviour (elements writable; GA-SAFE-10, undecided).
+- **Const views (GA-SAFE-01b).** `C[..]` of a const aggregate has the ordinary
+  slice type `T[]` (there is no separate read-only slice type); sema tracks where
+  the view goes instead. A *const view* is `C[..]` whose base chain roots at a
+  `const` binding, a local initialized or assigned from one, an alias of such a
+  local, or a ternary of these.
+  - **Error:** a write through a const-view local (`s[i] = v`, `s[i] += v`,
+    `s[i]++`, `s[i].f = v`; same text as the direct-write error), and passing a
+    const view to a script fn parameter the callee provably writes through
+    (`'fill' writes through parameter 1; 'C' is const`). "Writes through" is
+    computed per fn as a fixpoint over the call graph: an element store, compound
+    assignment or `++`/`--` through the param or an alias of it, or passing it on to
+    a callee that writes; recursion converges.
+  - **Warning (never changes compile success):** passing a const view to a
+    parameter that *may* be written (the param reaches a native, fn handle, lambda,
+    indirect or cross-module call, or escapes by being stored to a global / field,
+    returned or handed to a borrowing callee): `'<callee>' may write through
+    parameter <n>; '<name>' is const (cannot be proven read-only)`; and returning a
+    const view or storing it to a global or field: `const data escapes as a mutable
+    slice`.
+  - Read-only helpers (`fn sum(s: i64[]) -> i64`) keep accepting const views with no
+    diagnostic, which is why the check is interprocedural rather than a read-only
+    `const T[]` type (that would need new syntax and would reject natives that read
+    a slice).
+  - **Flow-insensitive:** the taint of a slice local is computed over the whole
+    function body before any write or call is checked, so a view bound at the end of a
+    loop body and written at the start of the next iteration (`while (..) { v[0] = 7;
+    v = C[..]; }`, or `wr(v)` in place of the write) is an error like the straight-line
+    case. A local name declared more than once in one function (shadowing) is left
+    out of that pre-pass so an unrelated variable is not blamed; for such a name the
+    taint starts where the view is bound, as before.
+  - **Sub-slices and in-place views:** a sub-slice of const storage (`C[1..]`,
+    `C[..2]`) or of a local holding a const view (`v[1..]`, `C[..][1..]`) is itself a
+    const view, and indexing a view expression in place (`C[..][0] = 5`,
+    `C[1..][0] = 5`) is a write through a const view: both follow the rules above.
+  - **Struct and array literals:** a const view placed in a struct literal field or an
+    array literal element (`V { v: C[..], n: 1 }`, `[v, v]`) gets the `const data
+    escapes as a mutable slice` warning; later writes through the aggregate are not
+    followed.
+  - **Not tracked** (no error, no warning): a view reaching a by-value lambda capture,
+    a view that comes back from a call (`id(C[..])` returns it with no marker), a
+    view stored into a local aggregate and written through that aggregate after the
+    warning above, and a shadowed name (above). Writes by natives are assumed
+    possible, not proven. Tracked in TODO.md.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces
@@ -501,8 +678,9 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   width. The folder covers `+ - * / %`, bit ops, shifts, comparisons,
   `&&`/`||`, casts, a constant ternary, `sizeof`/`offsetof` and `constexpr`
   calls with constant arguments. A cycle, a mutable global, a call that is
-  not constexpr, a division by zero or `INT64_MIN / -1`, a float-to-integer
-  cast that does not fit, a non-constant ternary condition, an aggregate or
+  not constexpr, a division by zero or a signed `MIN / -1` at the const's width (in `--debug` also a
+  signed `+ - * neg` that overflows the const's width), a float-to-integer
+  cast (never an error now: it saturates, Section 6), a non-constant ternary condition, an aggregate or
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a
   string literal; a non-empty one inside a struct or array const is
@@ -553,7 +731,7 @@ inside a function body (`StaticAssertStmt`); both positions share the identical
 `sema_invalid_static_assert_*` lang tests.
 
 What folds at sema without `constexpr`: `sizeof`/`offsetof`
-(§11.4) fold to `u64` literals; array sizes must be integer literals (§3);
+(§11.4) fold to `u64` literals; array sizes must be integer literals or named integer consts (§3, §16.9);
 `switch` case labels must be `try_eval_const_i64`-foldable integer expressions
 (§11.6); enum variant explicit values fold via `try_eval_const_i64` or a
 `constexpr fn` call (§15). The earlier spec claim that `constexpr` is a
@@ -672,6 +850,20 @@ types" note already documents (a >8-byte value is passed by hidden pointer;
   disambiguation. An unclosed `[1, 2, 3;` produces a clean "expected `]`" parse
   error.
 
+- **Repeat literals `[v; N]`** (2026-12). `v` is checked against the element
+  type and `N` must be a positive integer literal or the name of an integer const (§16.9). The literal is allowed in
+  `let` and global initializers, nested inside other array literals and (in
+  global initializers) inside struct literals. A zero value (`[0; N]`, `[false; N]`,
+  an all-zero struct) is the same as a no-initializer declaration. Limits: no
+  repeat literals for slice targets (`let s: i64[] = [0; 4]` is an error), and a
+  local repeat literal cannot hold fn handles or lambdas (a handle cannot be
+  copied by a store loop). A non-constant `v` in a local is evaluated once and
+  copied. See §16.
+- **Nested array literals in global initializers.** A fixed-array literal may
+  appear in a nested position of a global initializer (`global g: i64[2][2] =
+  [[1, 2], [3, 4]];`, a struct-literal field of array type). Array literals are
+  still not allowed in the fields of a *local* struct literal.
+
 ### 12.2 Aggregate globals (struct / array / slice)
 
 **Global names are unique across namespaces.** Sema, every host's globals
@@ -681,6 +873,17 @@ different namespaces would collapse onto one slot. `namespace a { global x:
 i64 = 1; }` plus `namespace b { global x: i64 = 2; }` in one module is a
 compile error ("globals in different namespaces must still have distinct
 names") until the pipeline keys globals by qualified name.
+
+**Zero-default globals (GA-LANG-16 item 0, 2026-12).** A `global` of any type may
+omit its initializer: `global n: i64;`, `global p: P;`, `global buf: u8[432];`,
+`global q: Part[..64];`. The value starts as all-zero bytes: `0`, `false`,
+`0.0`, a null reference, an empty slice, an empty bounded list, the zero value
+of every field of a struct. A hot swap keeps, adds, or (if the type changed)
+resets such a global like any other, and the console Reset zeroes it again.
+Exceptions: a `const` still needs an initializer; a fn-handle or lambda typed
+global has no useful zero value and needs one; a **typed enum** global starts at
+the raw value `0`, which need not be a declared variant (initialize it if
+that matters).
 
 A `struct`, fixed-`array`, or `slice` typed global now type-checks,
 initializes, loads, and stores. This lifts the audit-M11 rejection that
@@ -781,6 +984,16 @@ no-fallthrough arms (unlike `switch`). The type rules:
   match with no wildcard and no matching arm falls through to the exit (no-op).
   A non-exhaustive match is not a compile error (unlike a non-void function
   missing a return path). The wildcard is the way to guarantee exhaustiveness.
+  **Warning (GA-LANG-07 stage 1).** A `match` or `switch` on a typed enum or a
+  `bool` with no `_` / `default` arm that leaves variants uncovered produces a
+  *warning* (never an error; compile success and test results are unchanged) at
+  the statement's line: `match on enum 'Color' is not exhaustive: missing
+  variant(s) Green, Blue; add the arm(s) or a '_' arm`, `match on bool is not
+  exhaustive: missing false; add the arm or a '_' arm`, and for `switch`: `switch
+  on enum 'Color' has no default and does not cover variant(s) Green, Blue; add
+  the case(s) or a default`. A variant is covered when an arm without a guard
+  has its value; a guarded arm covers nothing. Integer subjects and untyped
+  enums are not checked. Exhaustiveness-based return analysis is still TODO.
 - **No fallthrough.** Each arm is a separate branch; there is no `break` and no
   fallthrough-to-next-arm (the body jumps to the match exit). An arm body may
   be a block (`{ ... }`) or a single statement (`expr;` / `return ...;` / etc.).
@@ -805,8 +1018,14 @@ The type rules:
     including a bare `let b = a;` alias of a tagged handle). A plain `i64`
     that isn't a provable array handle is a **compile error** ("for-each
     iterable must be a slice or array handle") — so `for (x in 42)` stays an
-    error. Iterating a fixed array directly still requires an `arr[..]` view
-    first (the whole-array view produces a slice, §4).
+    error. Iterating a fixed array or bounded list directly is covered by the
+    fixed-array bullet below.
+  - a **fixed array** `T[N]` or a **bounded list** `T[..N]` (§16) that is a
+    variable path (`for (x in arr)`, `for (x in pool.parts)`). The loop is
+    desugared in sema into an index loop; a list re-reads `len` every iteration,
+    so the body may `push`/`pop` it; `x` is a mutable copy of the element. A
+    non-path iterable of these types (a call result, a literal) is an error
+    ("needs a variable path"). The `arr[..]` view is no longer needed.
   Any other iterable type (struct, bool, float, a non-array-handle integer) is
   a compile error. The general `iterable()` hook for further collection types
   (map, host collections) is documented in `../ROADMAP.md`; only the slice and
@@ -929,3 +1148,173 @@ Untyped enums (§15.1) are unchanged (backward compat). Pinned by
 valid_typed_enum_match,valid_enum_from_constexpr,sema_invalid_int_to_enum}.ember`.
 See `COMPILER_PIPELINE.md` §2a (grammar) + §4 (sema passes) and `ROADMAP.md`
 Tier 1 (Typed enums entry).
+
+## 16. Bounded lists `T[..N]`, zero-default globals and repeat literals (typed containers phase 1, 2026-12)
+
+Design: `../planning/plan_TYPED_CONTAINERS.md`. Phase 1 adds the bounded list
+`T[..N]` (a fixed-capacity, variable-length list), zero-default globals of every
+type (§12.2) and the repeat literal `[v; N]` (§12.1). Growable lists `T[..]`
+and maps `map[K]V` are **planned** and are rejected with a clear "planned"
+error ("growable lists ... are planned", "typed maps ... are planned"). User
+generics remain a non-goal: `T[..N]` is a compiler-known closed type, not a
+generic.
+
+### 16.1 Representation and element types
+
+- Layout: the packed struct `{ len: i64; items: T[N] }`. `len` is at offset 0,
+  the elements at offset 8, so `sizeof(T[..N]) == 8 + N * sizeof(T)`. The type
+  is an ordinary named-struct type internally (the compiler synthesizes the
+  layout once per spelling), which is why every backend, the `.em` globals image
+  and the console hot swap handle it without new instructions.
+- **All-zero bytes are the empty list**, so a no-initializer declaration, a
+  zeroed local or a zeroed globals image is a valid empty list.
+- `N` must be a positive integer literal or the name of an integer `const` (§16.9); `T[..0]` is an error. The capacity
+  is a compile-time constant, `cap(c)`.
+- Element types are plain data only: integers, floats, `bool`, enums, structs
+  of plain data (including structs that contain lists), fixed arrays and other
+  bounded lists. Rejected: GC pointers/boxes (`*T`), slices, handles, fn handles
+  and lambdas (callables), and any element type that would make the list
+  recursive.
+- Invariant `0 <= len <= N`. Source code cannot write `len` (not even
+  `c.len = 0`, `c.len += 1`, `c.len++`) and cannot name the element array; the
+  backing field is not part of the language (`offsetof`, `.items` are errors).
+
+### 16.2 Declaring and initializing
+
+```
+global pool: Part[..64];                                  // no initializer: empty
+global seeded: Part[..4] = [Part { x: 1, y: 2, life: 3 }]; // baked at load time
+global nums: i64[..8] = [];                               // explicit empty
+fn f() {
+    let mut a: i64[..4];                  // empty, zeroed on every execution
+    let mut b: i64[..4] = [1, 2, 3];      // len 3
+    let mut c: i64[..4] = [0; 3];         // repeat literal: len 3
+}
+struct World { parts: Part[..32]; n: i64; }   // list as a struct field
+```
+
+A literal with more elements than `N` is a compile error. Global initializers
+are baked into the globals image, so a global list needs no run-time code and
+its zero state is pinned by fixtures. A list literal is accepted in `let` and
+global initializers (including nested inside a global struct-literal field);
+to refill a list later use `clear` and `push`.
+
+### 16.3 Builtins
+
+Builtins are **type-directed**: they apply only when argument 1 is a bounded
+list, so a user function named `push`, `pop`, `len`, `cap`, `clear`, ... keeps
+working for every other argument type. Argument 1 must be a variable path
+(`c`, `w.pools[i].parts`, `p.parts`): a call result or other impure expression
+is an error. Both spellings work: `push(c, v)` and `c.push(v)`. Evaluation
+order: index expressions in the path, then the index argument, then the value.
+
+| Builtin | Kind | Effect | Traps |
+|---|---|---|---|
+| `push(c, v)` | statement | append `v` | `len == N` (bounds check) |
+| `pop(c)` | expression or statement | remove and return the last element | `len == 0` (bounds check) |
+| `insert(c, i, v)` | statement | insert at `i`, shifting the tail up | `len == N` or `i > len` or `i < 0` |
+| `remove(c, i)` | statement | delete at `i`, shifting the tail down; returns nothing | `i >= len` or `i < 0` |
+| `remove_swap(c, i)` | statement | delete at `i` by moving the last element into the hole (O(1)); returns nothing | `i >= len` or `i < 0` |
+| `clear(c)` | statement | set `len = 0`; element bytes are kept | none |
+| `c.len`, `len(c)`, `c.len()` | expression | current length (an `i64`) | none |
+| `cap(c)`, `c.cap()` | expression | capacity `N`, a compile-time constant | none |
+
+Notes: the index argument may be any integer type (it is range-checked as an
+unsigned value, so a negative signed index traps). All traps are the existing
+"bounds check" trap. `push`, `insert`, `remove`, `remove_swap` and `clear` are
+statements; using them as an expression, or in `defer`, is an error. `return
+pop(c)` and `f(pop(c))` with a **struct** element are rejected like `return
+a[i]`; assign to a local first (`let e = pop(c); return e;`). Likewise for
+`f(c[i])` with a struct element: copy it to a local first.
+
+### 16.4 Indexing and views
+
+- `c[i]` reads and writes element `i`; it is checked against `len`, not against
+  `N` (so `c[len]` traps even when there is spare capacity). `c[i]` may be a
+  compound-assignment or `++`/`--` target.
+- `c[..]` and `c[a..b]` produce `T[]` slice views of the live elements and
+  follow the slice escape rules of §4 (a view cannot be returned, stored in a
+  global, or kept past the list's frame). The upper bound is checked against
+  `len`. **No views of a list that lives inside a GC object**: index it
+  instead (the view could outlive the object).
+- **Lists are not passed or returned by value.** Pass a view (`f(c[..])`).
+  Structs that contain a list are passable and returned by value like any
+  struct; they copy `len` plus all `N` slots.
+
+### 16.5 for-each
+
+`for (x in c)` over a bounded list or a fixed array variable path is desugared
+in sema into an index loop (§13.2). For a list the loop **re-reads `len` on
+every iteration** (the body may push or pop, and a pop that shrinks the list
+ends the loop). Index subexpressions of the path (`w.pools[k].parts`) are
+evaluated once. `break`, `continue`, `defer` and coroutine yields work as in a
+hand-written loop. `x` is a mutable copy of the element.
+
+### 16.6 Safety and cost
+
+`len` lives in memory that is not private to the compiler: the `.em` globals
+image, host writes (console or extension code) and data races between
+coroutines or threads can all forge it. So every element access makes **two**
+checks on one loaded `len` value: `len <=u N` (the stored length is sane) and
+`i <u len` (the index is in range). Cost, exact claim: **two compare-and-branch
+checks per element access (`len <= N`, then `i < len`); a fixed array costs
+one.** The index check uses the same unsigned compare as a fixed array, so a
+negative index traps. A `c[..][i]` access through a fixed array view uses a
+fast path that does the same two checks on one `hi` value without building the
+slice; measured `--dump` bytes for `a[..n][i]` (no passes / full passes): 924 /
+732 before the fast path, 646 / 544 after. The ThinIR and every backend are
+unchanged; no new instruction, trap reason or context field exists.
+
+**Frame budget.** Bounded locals count against the 32 KiB frame budget like
+fixed arrays do, so put big pools in `global` declarations. The list builtins
+and literals are desugared into plain code, and each struct-valued `push`,
+`insert`, `pop` call site and each list-literal element keeps one temporary copy
+of the value in the frame for the rest of the function (it is not shared between
+call sites). A function with many such sites for a large element (for example 40
+`push(pool, proto)` of a 1000-byte struct) can therefore exceed the budget even
+though the list itself is global; the error names the bounded-list operation.
+Split such a function, or move the sites into helpers.
+
+**Mutability.** Declare a list you mutate with `let mut`. Writes to a `const`
+list (`c[i] = v`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`) and
+passing a view of one to a callee that writes are compile errors under the deep
+const rule (§11.5). Locals that are not `const` are not otherwise
+mutability-checked for element stores yet.
+
+### 16.7 Console hot swap and Reset
+
+A hot swap keeps a list global only when its type **and element layout** are
+unchanged: a changed capacity, a changed element struct (even through a
+nested field) resets that global to empty and reports it in `ec_stat(9)`. The
+console Reset restores the baked initializer: a no-initializer list is empty
+again, a seeded list is back to its literal.
+
+### 16.8 Limits (phase 1)
+
+- A `const` list is not folded into another global's initializer: a global
+  initializer that reads `L.len` or `L[i]` of a const list warns and starts at
+  zero.
+- No repeat literals for slice targets.
+- No array literals in the fields of a *local* struct literal (they work in
+  global initializers).
+- A local repeat literal cannot hold fn handles or lambdas.
+- `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
+  with `sizeof` is not accepted on this base (a pre-existing limit).
+- `T[..]` (growable) and `map[K]V`: planned errors.
+
+### 16.9 Named-const sizes
+
+`T[NAME]`, `T[..NAME]` and `[v; NAME]` accept the name of an integer `const` global, optionally
+namespaced (`ns::CAP`; a bare name inside `namespace ns` tries `ns::NAME` first). The const must
+be declared before the use in the source text; a forward reference, a non-const global, a
+non-integer const or an initializer that is not a foldable integer expression (literals, unary
+minus, `+ - * / % << >> & |`, integer casts and earlier integer consts) is a parse error, as is a
+value that is zero, negative or above `u32` max. The initializer is evaluated in the const's own declared
+integer type, so a size always equals the const's run-time value: untyped literals adopt the other
+operand's type, casts apply their width, and an intermediate or final value that does not fit its
+type (`const B: u8 = A + 2` with `A = 255`, or an `i8` intermediate) makes the name a non-integer
+const (parse error) instead of wrapping. Inside a namespace a size name must not be declared later
+in that namespace while an outer const of the same name exists; that is a forward reference and
+a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
+the type, the synthesized list struct name and the layout are identical to the literal form.
+Editing the const changes the type, so console hot swap resets a global of that type.

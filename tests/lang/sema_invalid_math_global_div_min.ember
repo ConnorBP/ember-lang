@@ -1,0 +1,7 @@
+// expect-error: division overflow
+// A (non-const) global initializer is folded at load: `MIN / -1` at the global's
+// own width must be a compile error, never folded to MIN.
+const MINV: i32 = (0 - 2147483647 - 1) as i32;
+const M1: i32 = (0 - 1) as i32;
+global g: i32 = MINV / M1;
+fn main() -> i64 { return g as i64; }

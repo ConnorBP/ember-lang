@@ -1,0 +1,5 @@
+// expect-error: divides by zero
+// D3: a mutable global initializer that divides by zero is a compile error (like
+// a const and like MIN / -1), not a warning plus a zero.
+global z: i64 = 5 / 0;
+fn main() -> i64 { return z; }

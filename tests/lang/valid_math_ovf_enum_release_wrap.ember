@@ -1,0 +1,14 @@
+// expect: 42
+// Release keeps the wrap for typed-enum arithmetic (the --debug trap is pinned by
+// runtime_trap_math_ovf_enum_*_debug); an in-range sum is exact in both modes.
+enum E: i32 { Big = 2147483647, One = 1, Two = 2 }
+@noinline fn pick(k: i64) -> E { if (k == 0) { return E::Big; } return E::One; }
+fn main() -> i64 {
+  let a: E = pick(0);
+  let s: i32 = a + E::One;
+  let t: i32 = pick(0) + pick(1);
+  let ok: i32 = E::One + E::Two;
+  if (s >= 0 || t >= 0) { return 1; }
+  if (ok != 3) { return 2; }
+  return 42;
+}

@@ -1,0 +1,97 @@
+{
+ "generator": "tools/display/make_native_expected.py",
+ "alpha": {
+  "plain": 255,
+  "bloom": 254
+ },
+ "overrides": {},
+ "inputs": {
+  "tools/display/presets.json": "b742d404",
+  "tools/display/frames/palette.json": "3f0b2f53",
+  "tools/display/ref.py": "fb570b5e",
+  "tools/display/frames/home_night.idx": "fb163d7e",
+  "tools/display/frames/home_night_raw.idx": "c0daec41",
+  "tools/display/frames/last_ember_a.idx": "60470e3c",
+  "console/tests/display_expected/palette.rgba": "5ec87007",
+  "console/tests/display_expected/plane_adopt.bin": "6b80f310"
+ },
+ "cases": [
+  {
+   "name": "home_night_soft_L100_s3",
+   "frame": "home_night",
+   "look": "soft",
+   "level": 100,
+   "s": 3,
+   "plane": false,
+   "png": "home_night_soft_L100_s3.png",
+   "fnv": "1bcc9aa6",
+   "bloom_px": 68975
+  },
+  {
+   "name": "home_night_glow_L100_s3",
+   "frame": "home_night",
+   "look": "glow",
+   "level": 100,
+   "s": 3,
+   "plane": false,
+   "png": "home_night_glow_L100_s3.png",
+   "fnv": "d0da9a1c",
+   "bloom_px": 98348
+  },
+  {
+   "name": "home_night_raw_soft_L30_plane_s3",
+   "frame": "home_night_raw",
+   "look": "soft",
+   "level": 30,
+   "s": 3,
+   "plane": true,
+   "png": "home_night_raw_soft_L30_plane_s3.png",
+   "fnv": "49e0da0a",
+   "bloom_px": 77430
+  },
+  {
+   "name": "last_ember_a_glow_L100_s3",
+   "frame": "last_ember_a",
+   "look": "glow",
+   "level": 100,
+   "s": 3,
+   "plane": false,
+   "png": "last_ember_a_glow_L100_s3.png",
+   "fnv": "827f60d3",
+   "bloom_px": 31837
+  },
+  {
+   "name": "home_night_crisp_L100_s5",
+   "frame": "home_night",
+   "look": "crisp",
+   "level": 100,
+   "s": 5,
+   "plane": false,
+   "png": "home_night_crisp_L100_s5.png",
+   "fnv": "500dd6ea",
+   "bloom_px": 26002
+  },
+  {
+   "name": "last_ember_a_soft_L100_s5",
+   "frame": "last_ember_a",
+   "look": "soft",
+   "level": 100,
+   "s": 5,
+   "plane": false,
+   "png": "last_ember_a_soft_L100_s5.png",
+   "fnv": "e98b0f47",
+   "bloom_px": 62165
+  },
+  {
+   "name": "home_night_raw_glow_L30_plane_s3",
+   "frame": "home_night_raw",
+   "look": "glow",
+   "level": 30,
+   "s": 3,
+   "plane": true,
+   "png": "home_night_raw_glow_L30_plane_s3.png",
+   "fnv": "10f05d11",
+   "bloom_px": 110374
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+// expect: 25
+// GA-LANG-14 phase 1: a list boxed on the GC heap; builtins work through (*q).
+fn main() -> i64 {
+    let q = new i64[..4]();
+    push(*q, 5);
+    (*q).push(6);
+    push(*q, 9);
+    let v = pop(*q);                       // 9
+    if (q.len != 2 || cap(*q) != 4 || (*q)[0] != 5 || (*q)[1] != 6) { return 1; }
+    return v + (*q)[1] + q.len + cap(*q) + 4;   // 9 + 6 + 2 + 4 + 4
+}

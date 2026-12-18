@@ -1,0 +1,8 @@
+// flags: --debug
+// expect-error: overflows
+// D2: a mutable global initializer that negates a MIN const is a compile error
+// under --debug, never a silently wrapped MIN.
+const MX: i64 = 9223372036854775807;
+const M: i64 = 0 - MX - 1;
+global G: i64 = -M;
+fn main() -> i64 { return G; }

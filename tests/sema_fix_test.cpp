@@ -1594,6 +1594,144 @@ static void test_global_init_diagnostics() {
     }
 }
 
+// ------------------------------------------------- GA-LANG-07 stage 1
+// A match / switch on a typed enum or bool with no default misses variants:
+// a WARNING naming them (and the line), never an error.
+static void test_match_exhaustiveness_warning() {
+    auto run = [&](const std::string& src, Program& p) {
+        check(parse_src(src, p), "GA-LANG-07: parse");
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        return sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr, nullptr);
+    };
+    const std::string hdr = "enum Color : i32 { Red = 0, Green = 1, Blue = 2 }\n";
+    auto one = [&](const std::string& body, const char* want, const char* what) {
+        Program p;
+        SemaResult r = run(hdr + body, p);
+        bool ok = r.ok && r.errors.empty();
+        if (want) ok = ok && r.warnings.size() == 1 && r.warnings[0].msg == want;
+        else ok = ok && r.warnings.empty();
+        if (!ok) {
+            std::printf("  errors=%zu warnings=%zu\n", r.errors.size(), r.warnings.size()); for (auto& e : r.errors) std::printf("  err line %u: %s\n", e.line, e.msg.c_str());
+            for (auto& w : r.warnings) std::printf("  warn line %u: %s\n", w.line, w.msg.c_str());
+        }
+        check(ok, what);
+        return r;
+    };
+    {   // line: hdr is line 1, fn on 2, match on 4
+        SemaResult r = one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+                           "        Color::Red => { x = 1; },\n    }\n    return x;\n}\n"
+                           "fn main() -> i64 { return f(Color::Red); }\n",
+            "match on enum 'Color' is not exhaustive: missing variant(s) Green, Blue; add the arm(s) or a '_' arm",
+            "GA-LANG-07: enum match missing two variants warns with the exact text");
+        check(!r.warnings.empty() && r.warnings[0].line == 4, "GA-LANG-07: the warning carries the match line");
+    }
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    switch (c) {\n"
+        "        case Color::Red: x = 1; break;\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        "switch on enum 'Color' has no default and does not cover variant(s) Green, Blue; add the case(s) or a default",
+        "GA-LANG-07: enum switch without default warns");
+    one("fn f(b: bool) -> i64 {\n    let mut x: i64 = 0;\n    match (b) {\n"
+        "        true => { x = 1; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(true); }\n",
+        "match on bool is not exhaustive: missing false; add the arm or a '_' arm",
+        "GA-LANG-07: bool match missing false warns");
+    one("fn f(b: bool) -> i64 {\n    let mut x: i64 = 0;\n    match (b) {\n"
+        "        true => { x = 1; },\n        false => { x = 2; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(true); }\n",
+        nullptr, "GA-LANG-07: an exhaustive bool match is silent");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        Color::Green => { x = 2; },\n"
+        "        Color::Blue if x == 5 => { x = 3; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        "match on enum 'Color' is not exhaustive: missing variant(s) Blue; add the arm(s) or a '_' arm",
+        "GA-LANG-07: a guarded arm does not cover its variant");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        _ => { x = 2; },\n    }\n"
+        "    switch (c) {\n        case Color::Red: x = 1; break;\n        default: break;\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        nullptr, "GA-LANG-07: '_' and default silence the warning");
+    one("fn f(c: Color) -> i64 {\n    let mut x: i64 = 0;\n    match (c) {\n"
+        "        Color::Red => { x = 1; },\n        Color::Green => { x = 2; },\n"
+        "        Color::Blue => { x = 3; },\n    }\n    return x;\n}\n"
+        "fn main() -> i64 { return f(Color::Red); }\n",
+        nullptr, "GA-LANG-07: an exhaustive enum match is silent");
+    {   // i64 subject and an untyped enum stay silent
+        Program p;
+        SemaResult r = run("enum U { A, B }\nfn f(n: i64) -> i64 {\n    let mut x: i64 = 0;\n    match (n) {\n"
+                           "        1 => { x = 1; },\n    }\n    match (U::A) {\n        0 => { x = 2; },\n    }\n"
+                           "    return x;\n}\nfn main() -> i64 { return f(1); }\n", p);
+        check(r.ok && r.warnings.empty(), "GA-LANG-07: an i64 subject and an untyped enum are silent");
+    }
+    {   // duplicate variant values are a sema error (stricter than C), so two
+        // variants can never share one covered value; the error path is unchanged.
+        Program p;
+        SemaResult r = run("enum D : i32 { A = 1, B = 1 }\nfn main() -> i64 { return 0; }\n", p);
+        check(!r.ok && has_error(r, "duplicate value 1"), "GA-LANG-07: same-value variants stay a sema error");
+    }
+}
+
+// GA-SAFE-01b: a const view reaching a callee that cannot be proven read-only is a WARNING
+// (exact text), never an error.
+static void test_const_view_warnings() {
+    NativeSig nat; nat.name = "poke"; nat.ret = type_i64();
+    { Type sl; sl.is_slice = true; sl.elem = std::make_shared<Type>(type_i64()); nat.params.push_back(sl); }
+    std::unordered_map<std::string, NativeSig> natives; natives["poke"] = nat;
+    auto run = [&](const std::string& src, Program& p) {
+        check(parse_src(src, p), "GA-SAFE-01b: parse");
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        return sema(p, natives, slots, 0, nullptr, &layouts, nullptr, nullptr);
+    };
+    const std::string hdr = "const C: i64[4] = [1, 2, 3, 4];\n";
+    auto one = [&](const std::string& body, const char* want, const char* what) {
+        Program p;
+        SemaResult r = run(hdr + body, p);
+        bool ok = r.ok && r.errors.empty() && r.warnings.size() == 1 && r.warnings[0].msg == want;
+        if (!ok) {
+            std::printf("  errors=%zu warnings=%zu\n", r.errors.size(), r.warnings.size());
+            for (auto& e : r.errors) std::printf("  err line %u: %s\n", e.line, e.msg.c_str());
+            for (auto& w : r.warnings) std::printf("  warn line %u: %s\n", w.line, w.msg.c_str());
+        }
+        check(ok, what);
+    };
+    one("fn main() -> i64 { return poke(C[..]); }\n",
+        "'poke' may write through parameter 1; 'C' is const (cannot be proven read-only)",
+        "GA-SAFE-01b: a const view passed to a native warns");
+    one("fn rd(s: i64[]) -> i64 { return s[0]; }\n"
+        "fn main() -> i64 {\n    let f: fn(i64[]) -> i64 = &rd;\n    return f(C[..]);\n}\n",
+        "a function handle call may write through parameter 1; 'C' is const (cannot be proven read-only)",
+        "GA-SAFE-01b: a const view passed through a fn handle warns");
+    one("fn view() -> i64[] { return C[..]; }\nfn main() -> i64 { return view()[0]; }\n",
+        "const data escapes as a mutable slice ('C' is const)",
+        "GA-SAFE-01b: returning a const view warns");
+    // A const view stored in a struct literal, an array literal or an element: at least a warning.
+    const char* esc = "const data escapes as a mutable slice ('C' is const)";
+    one("struct V { v: i64[]; n: i64; }\n"
+        "fn main() -> i64 {\n    let h: V = V { v: C[..], n: 1 };\n    h.v[0] = 55;\n    return C[0];\n}\n",
+        esc, "GA-SAFE-01b: a const view in a struct literal warns (write through the field)");
+    one("struct V { v: i64[]; n: i64; }\n"
+        "fn wrv(h: V) -> i64 { h.v[0] = 77; return 0; }\n"
+        "fn main() -> i64 {\n    let h: V = V { v: C[..], n: 1 };\n    wrv(h);\n    return C[0];\n}\n",
+        esc, "GA-SAFE-01b: a const view in a struct literal warns (callee writes the field)");
+    {   // array literal of a const view: one warning per element (b17)
+        Program p;
+        SemaResult r = run(hdr + "fn main() -> i64 {\n    let mut v: i64[] = C[..];\n"
+                                 "    let mut vs: i64[][2] = [v, v];\n    vs[0][0] = 31;\n    return C[0];\n}\n", p);
+        bool ok = r.ok && r.errors.empty() && r.warnings.size() == 2;
+        for (auto& w : r.warnings) ok = ok && w.msg == esc;
+        check(ok, "GA-SAFE-01b: a const view in an array literal warns once per element");
+    }
+    {   // a differently named slice local that never holds a const view is not blamed
+        Program p;
+        SemaResult r = run(hdr + "fn rd(s: i64[]) -> i64 { return s[0]; }\n"
+                                 "fn main() -> i64 {\n    let mut t: i64[2] = [0, 0];\n    let mut w: i64[] = t[..];\n"
+                                 "    w[0] = 5;\n    let v: i64[] = C[..];\n    return rd(v) + w[0];\n}\n", p);
+        check(r.ok && r.errors.empty() && r.warnings.empty(),
+              "GA-SAFE-01b: the flow-insensitive taint does not blame an unrelated slice local");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1613,6 +1751,8 @@ int main() {
     test_struct_fingerprint_closure();
     test_const_init_fixes();
     test_global_init_diagnostics();
+    test_match_exhaustiveness_warning();
+    test_const_view_warnings();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

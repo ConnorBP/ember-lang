@@ -1,0 +1,284 @@
+// A recording OpenGL ES 2.0 table for pocket_display_test: every function of ember::display::gl::Gles2 is a stub that writes the call to
+// a log and tracks just enough GL state (active unit, bound textures and framebuffer, viewport, current program, per-program uniform
+// values, texture parameters) to describe each pass the way the JS oracle does (tools/display/gen_native_display.cjs "passes"), and to
+// lint the calls against strict GLES2. No GL context, no GL headers.
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "display_core.hpp"
+#include "gles2_lite.hpp"
+
+namespace rec {
+using namespace ember::display::gl;
+
+struct Up { std::string role, fmt; int w = 0, h = 0; uint32_t fnv = 0; };
+struct DrawRec {
+  std::string target, prog;
+  int vp[4] = {0, 0, 0, 0};
+  std::map<std::string, std::pair<int, std::string>> smp;   // sampler -> (unit, role of the texture bound there)
+  std::map<std::string, std::vector<float>> f;
+  std::vector<Up> up;
+  int step = 0;
+};
+struct BlitRec {                  // a draw of the native-only blit program
+  unsigned fbo = 0;
+  int vp[4] = {0, 0, 0, 0};
+  std::string tex;                // "canvas" (the composite) or "border"
+  float xf[4] = {0, 0, 0, 0};
+  int min_filter = 0, mag_filter = 0;
+  float clear[4] = {0, 0, 0, 0};  // the clear colour in force
+};
+struct BorderUp { int x = 0, y = 0, w = 0, h = 0; uint32_t fnv = 0; };
+
+struct Tex {
+  int wrap_s = 0, wrap_t = 0, min = 0, mag = 0, w = 0, h = 0;
+  unsigned fmt = 0;
+  bool sized = false;
+  unsigned fbo = 0;   // the framebuffer it is attached to, 0 = none
+};
+struct ProgSt {
+  std::string role, vs, fs;
+  std::map<std::string, int> ints;
+  std::map<std::string, std::vector<float>> floats;
+  std::vector<unsigned> shaders;
+  int attr0 = 0;
+};
+
+struct Rec {
+  // scripted behaviour
+  std::set<int> fail_status;      // CheckFramebufferStatus call indexes (0-based) answering incomplete
+  int max_tex = 4096;
+  bool compile_ok = true;
+  bool error_on_teximage = false; // the next TexImage2D raises GL_INVALID_VALUE (0x501)
+  // results
+  std::vector<std::string> log;                     // one "Name(args)" line per call
+  std::vector<std::string> lint;                    // strict-GLES2 violations
+  std::vector<DrawRec> draws;
+  std::vector<BlitRec> blits;
+  std::vector<BorderUp> border_ups;
+  std::vector<Up> pending;
+  int step = 0, status_calls = 0, clears = 0;
+  std::map<std::string, int> counts;                // calls per function
+  // state
+  unsigned next_tex = 0, next_fbo = 0, next_prog = 0, next_shader = 0, next_buf = 0;
+  std::set<unsigned> live_tex, live_fbo, live_prog, live_shader, live_buf;
+  std::map<unsigned, Tex> tex;
+  std::map<unsigned, ProgSt> prog;
+  std::map<unsigned, std::string> shader_src;
+  std::map<std::string, int> loc_of;
+  std::map<int, std::string> name_of;
+  int unit = 0;
+  unsigned units[8] = {};
+  unsigned fbo = 0, cur_prog = 0;
+  int vp[4] = {0, 0, 0, 0};
+  float clear_color[4] = {0, 0, 0, 0};
+  bool need_clear = false;
+  unsigned pending_error = 0;
+  std::set<unsigned> disabled;
+};
+inline Rec* g = nullptr;
+
+inline std::string role_of(unsigned t) {
+  static const char* fixed[8] = {"idx", "lvl", "lut", "A", "B", "C", "D", "black"};
+  if (t == 0) return "none";
+  if (t <= 8) return fixed[t - 1];   // init creates the first eight textures in this order
+  return g->tex[t].fbo ? "canvas" : "border";
+}
+inline std::string fbo_role(unsigned f) {
+  if (f == 0) return "window";
+  for (auto& kv : g->tex) if (kv.second.fbo == f) return role_of(kv.first);
+  return "none";
+}
+inline void lint(const std::string& s) { g->lint.push_back(s); }
+inline void L(const char* fn, std::initializer_list<double> a = {}) {
+  std::string s = fn;
+  s += "(";
+  bool first = true;
+  for (double v : a) { s += (first ? "" : ",") + std::to_string((long long)v); first = false; }
+  g->log.push_back(s + ")");
+  g->counts[fn]++;
+}
+inline size_t bpp(unsigned fmt) { return fmt == LUMINANCE ? 1 : 4; }
+inline void check_tex_ready(unsigned t, const char* when) {
+  const Tex& x = g->tex[t];
+  if (x.wrap_s != (int)CLAMP_TO_EDGE || x.wrap_t != (int)CLAMP_TO_EDGE) lint(std::string(when) + ": texture " + std::to_string(t) + " is not CLAMP_TO_EDGE on S and T");
+  if ((x.min != (int)NEAREST && x.min != (int)LINEAR) || (x.mag != (int)NEAREST && x.mag != (int)LINEAR))
+    lint(std::string(when) + ": texture " + std::to_string(t) + " has no NEAREST/LINEAR MIN and MAG filters");
+}
+
+// ---- the stubs ----------------------------------------------------------------------------------------------------------------
+inline void s_ActiveTexture(GLenum t) { L("ActiveTexture", {(double)t}); g->unit = (int)(t - TEXTURE0); if (g->unit < 0 || g->unit > 7) lint("ActiveTexture: unit out of range"); }
+inline void s_AttachShader(GLuint p, GLuint s) { L("AttachShader", {(double)p, (double)s}); g->prog[p].shaders.push_back(s); }
+inline void s_BindAttribLocation(GLuint p, GLuint i, const GLchar* n) { L("BindAttribLocation", {(double)p, (double)i}); if (!std::strcmp(n, "a_pos") && i == 0) g->prog[p].attr0 = 1; }
+inline void s_BindBuffer(GLenum, GLuint) { L("BindBuffer"); }
+inline void s_BindFramebuffer(GLenum, GLuint f) { L("BindFramebuffer", {(double)f}); g->fbo = f; g->need_clear = true; }
+inline void s_BindTexture(GLenum t, GLuint id) { L("BindTexture", {(double)id}); if (t != TEXTURE_2D) lint("BindTexture: not TEXTURE_2D"); g->units[g->unit] = id; }
+inline void s_BufferData(GLenum, GLsizeiptr, const void*, GLenum) { L("BufferData"); }
+inline GLenum s_CheckFramebufferStatus(GLenum) {
+  L("CheckFramebufferStatus");
+  return g->fail_status.count(g->status_calls++) ? 0x8CD6u : (GLenum)FRAMEBUFFER_COMPLETE;
+}
+inline void s_Clear(GLbitfield m) { L("Clear", {(double)m}); g->need_clear = false; g->clears++; if (m != COLOR_BUFFER_BIT) lint("Clear: more than the colour buffer"); }
+inline void s_ClearColor(GLfloat r, GLfloat gg, GLfloat b, GLfloat a) { L("ClearColor"); g->clear_color[0] = r; g->clear_color[1] = gg; g->clear_color[2] = b; g->clear_color[3] = a; }
+inline void s_CompileShader(GLuint) { L("CompileShader"); }
+inline GLuint s_CreateProgram() { L("CreateProgram"); g->live_prog.insert(++g->next_prog); return g->next_prog; }
+inline GLuint s_CreateShader(GLenum) { L("CreateShader"); g->live_shader.insert(++g->next_shader); return g->next_shader; }
+inline void s_DeleteBuffers(GLsizei n, const GLuint* b) { L("DeleteBuffers"); for (int i = 0; i < n; ++i) g->live_buf.erase(b[i]); }
+inline void s_DeleteFramebuffers(GLsizei n, const GLuint* b) { L("DeleteFramebuffers"); for (int i = 0; i < n; ++i) g->live_fbo.erase(b[i]); }
+inline void s_DeleteProgram(GLuint p) { L("DeleteProgram"); g->live_prog.erase(p); }
+inline void s_DeleteShader(GLuint s) { L("DeleteShader"); g->live_shader.erase(s); }
+inline void s_DeleteTextures(GLsizei n, const GLuint* b) { L("DeleteTextures"); for (int i = 0; i < n; ++i) g->live_tex.erase(b[i]); }
+inline void s_Disable(GLenum c) { L("Disable", {(double)c}); g->disabled.insert(c); }
+inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
+  L("DrawArrays", {(double)mode, (double)first, (double)count});
+  if (mode != TRIANGLE_STRIP || first != 0 || count != 4) lint("DrawArrays: not the fullscreen TRIANGLE_STRIP");
+  if (g->need_clear) lint("DrawArrays: no Clear since the last BindFramebuffer");
+  for (int u = 0; u < 8; ++u) if (g->units[u]) check_tex_ready(g->units[u], "DrawArrays");
+  ProgSt& p = g->prog[g->cur_prog];
+  if (p.role == "blit") {
+    BlitRec b;
+    b.fbo = g->fbo;
+    std::memcpy(b.vp, g->vp, sizeof b.vp);
+    b.tex = role_of(g->units[0]);
+    const auto it = p.floats.find("u_xf");
+    if (it != p.floats.end() && it->second.size() == 4) std::memcpy(b.xf, it->second.data(), sizeof b.xf);
+    b.min_filter = g->tex[g->units[0]].min;
+    b.mag_filter = g->tex[g->units[0]].mag;
+    std::memcpy(b.clear, g->clear_color, sizeof b.clear);
+    g->blits.push_back(b);
+    return;
+  }
+  DrawRec d;
+  d.target = g->fbo == 0 ? "window" : fbo_role(g->fbo);
+  if (d.target == "canvas" || d.target == "window") { /* the composite is the oracle's canvas */ }
+  std::memcpy(d.vp, g->vp, sizeof d.vp);
+  d.prog = p.role;
+  static const char* samplers[] = {"u_idx", "u_lut", "u_lvl", "u_tex", "u_b1", "u_b2"};
+  for (const char* s : samplers) {
+    const bool used = p.role == "emit" ? (!std::strcmp(s, "u_idx") || !std::strcmp(s, "u_lut") || !std::strcmp(s, "u_lvl"))
+                      : p.role == "blur" ? !std::strcmp(s, "u_tex") : p.role == "comp" ? std::strcmp(s, "u_tex") != 0 : false;
+    if (!used) continue;
+    const auto it = p.ints.find(s);
+    const int u = it == p.ints.end() ? -1 : it->second;
+    d.smp[s] = {u, (u >= 0 && u < 8) ? role_of(g->units[u]) : "none"};
+  }
+  d.f = p.floats;
+  d.up = g->pending;
+  g->pending.clear();
+  d.step = g->step;
+  g->draws.push_back(d);
+}
+inline void s_EnableVertexAttribArray(GLuint) { L("EnableVertexAttribArray"); }
+inline void s_FramebufferTexture2D(GLenum, GLenum att, GLenum tt, GLuint t, GLint lvl) {
+  L("FramebufferTexture2D");
+  if (att != COLOR_ATTACHMENT0 || tt != TEXTURE_2D || lvl != 0) lint("FramebufferTexture2D: not COLOR_ATTACHMENT0 / TEXTURE_2D / level 0");
+  if (g->tex[t].fmt != RGBA) lint("FramebufferTexture2D: a render target that is not RGBA");
+  g->tex[t].fbo = g->fbo;
+}
+inline void s_GenBuffers(GLsizei, GLuint* b) { L("GenBuffers"); g->live_buf.insert(b[0] = ++g->next_buf); }
+inline void s_GenFramebuffers(GLsizei, GLuint* b) { L("GenFramebuffers"); g->live_fbo.insert(b[0] = ++g->next_fbo); }
+inline void s_GenTextures(GLsizei, GLuint* b) { L("GenTextures"); g->live_tex.insert(b[0] = ++g->next_tex); g->tex[b[0]] = Tex(); }
+inline GLenum s_GetError() { L("GetError"); const unsigned e = g->pending_error; g->pending_error = 0; return e; }
+inline void s_GetIntegerv(GLenum p, GLint* v) { L("GetIntegerv"); *v = p == MAX_TEXTURE_SIZE ? g->max_tex : 0; }
+inline void s_GetProgramiv(GLuint, GLenum p, GLint* v) { L("GetProgramiv"); *v = p == LINK_STATUS ? 1 : 0; }
+inline void s_GetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* b) { L("GetProgramInfoLog"); std::strcpy(b, "rec: link log"); }
+inline void s_GetShaderiv(GLuint, GLenum p, GLint* v) { L("GetShaderiv"); *v = p == COMPILE_STATUS ? (g->compile_ok ? 1 : 0) : 0; }
+inline void s_GetShaderInfoLog(GLuint, GLsizei, GLsizei*, GLchar* b) { L("GetShaderInfoLog"); std::strcpy(b, "rec: bad shader"); }
+inline void s_GetShaderPrecisionFormat(GLenum, GLenum, GLint* r, GLint* p) { L("GetShaderPrecisionFormat"); r[0] = r[1] = 127; *p = 23; }
+inline const GLubyte* s_GetString(GLenum n) {
+  L("GetString");
+  return (const GLubyte*)(n == RENDERER ? "rec renderer" : n == VERSION ? "OpenGL ES 2.0 rec" : "");
+}
+inline GLint s_GetUniformLocation(GLuint, const GLchar* n) {
+  L("GetUniformLocation");
+  auto it = g->loc_of.find(n);
+  if (it != g->loc_of.end()) return it->second;
+  const int id = (int)g->loc_of.size() + 1;
+  g->loc_of[n] = id;
+  g->name_of[id] = n;
+  return id;
+}
+inline void s_LinkProgram(GLuint p) {
+  L("LinkProgram");
+  ProgSt& s = g->prog[p];
+  for (unsigned sh : s.shaders) {
+    const std::string& src = g->shader_src[sh];
+    if (src.find("gl_Position") != std::string::npos) s.vs = src; else s.fs = src;
+  }
+  s.role = s.fs == ember::display::glsl::kFS_EMIT ? "emit" : s.fs == ember::display::glsl::kFS_BLUR ? "blur" : s.fs == ember::display::glsl::kFS_COMP ? "comp" : "blit";
+}
+inline void s_PixelStorei(GLenum p, GLint v) {
+  L("PixelStorei", {(double)p, (double)v});
+  if ((p != UNPACK_ALIGNMENT && p != PACK_ALIGNMENT) || v != 1) lint("PixelStorei: only UNPACK/PACK_ALIGNMENT 1 is GLES2");
+}
+inline void s_ReadPixels(GLint, GLint, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void* d) {
+  L("ReadPixels", {(double)w, (double)h});
+  if (fmt != RGBA || type != UNSIGNED_BYTE) lint("ReadPixels: not RGBA / UNSIGNED_BYTE");
+  uint8_t* o = (uint8_t*)d;
+  for (int r = 0; r < h; ++r) std::memset(o + (size_t)r * w * 4, r + 1, (size_t)w * 4);   // row r (bottom-up) holds r + 1
+}
+inline void s_ShaderSource(GLuint s, GLsizei n, const GLchar* const* str, const GLint*) {
+  L("ShaderSource");
+  std::string all;
+  for (int i = 0; i < n; ++i) all += str[i];
+  g->shader_src[s] = all;
+}
+inline void s_TexImage2D(GLenum t, GLint lvl, GLint ifmt, GLsizei w, GLsizei h, GLint border, GLenum fmt, GLenum type, const void*) {
+  L("TexImage2D", {(double)w, (double)h});
+  if (t != TEXTURE_2D || lvl != 0 || border != 0) lint("TexImage2D: not TEXTURE_2D, level 0, border 0");
+  if ((fmt != RGBA && fmt != LUMINANCE) || (GLenum)ifmt != fmt || type != UNSIGNED_BYTE) lint("TexImage2D: format must be RGBA or LUMINANCE (= internal format) with UNSIGNED_BYTE");
+  const unsigned id = g->units[g->unit];
+  check_tex_ready(id, "TexImage2D");
+  Tex& x = g->tex[id];
+  x.w = w; x.h = h; x.fmt = fmt; x.sized = true;
+  if (g->error_on_teximage) { g->error_on_teximage = false; g->pending_error = 0x501; }
+}
+inline void s_TexParameteri(GLenum t, GLenum p, GLint v) {
+  L("TexParameteri", {(double)p, (double)v});
+  Tex& x = g->tex[g->units[g->unit]];
+  if (t != TEXTURE_2D) lint("TexParameteri: not TEXTURE_2D");
+  if (p == TEXTURE_WRAP_S) x.wrap_s = v;
+  else if (p == TEXTURE_WRAP_T) x.wrap_t = v;
+  else if (p == TEXTURE_MIN_FILTER) x.min = v;
+  else if (p == TEXTURE_MAG_FILTER) x.mag = v;
+  else lint("TexParameteri: unexpected pname");
+  if ((p == TEXTURE_WRAP_S || p == TEXTURE_WRAP_T) && v != (int)CLAMP_TO_EDGE) lint("TexParameteri: wrap is not CLAMP_TO_EDGE");
+  if ((p == TEXTURE_MIN_FILTER || p == TEXTURE_MAG_FILTER) && v != (int)NEAREST && v != (int)LINEAR) lint("TexParameteri: filter is not NEAREST/LINEAR");
+}
+inline void s_TexSubImage2D(GLenum t, GLint lvl, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, const void* d) {
+  L("TexSubImage2D", {(double)x, (double)y, (double)w, (double)h});
+  if (t != TEXTURE_2D || lvl != 0) lint("TexSubImage2D: not TEXTURE_2D level 0");
+  if ((fmt != RGBA && fmt != LUMINANCE) || type != UNSIGNED_BYTE) lint("TexSubImage2D: format must be RGBA or LUMINANCE with UNSIGNED_BYTE");
+  const unsigned id = g->units[g->unit];
+  const Tex& tx = g->tex[id];
+  if (!tx.sized || x < 0 || y < 0 || x + w > tx.w || y + h > tx.h) lint("TexSubImage2D: outside the texture");
+  if (tx.fmt != fmt) lint("TexSubImage2D: format differs from the texture's");
+  const uint32_t fnv = ember::display::fnv1a32((const uint8_t*)d, (size_t)w * h * bpp(fmt));
+  const std::string role = role_of(id);
+  if (role == "border") { g->border_ups.push_back({x, y, w, h, fnv}); return; }
+  Up u;
+  u.role = role; u.fmt = fmt == LUMINANCE ? "lum" : "rgba"; u.w = w; u.h = h; u.fnv = fnv;
+  g->pending.push_back(u);
+}
+inline void s_Uniform1f(GLint l, GLfloat a) { L("Uniform1f"); g->prog[g->cur_prog].floats[g->name_of[l]] = {a}; }
+inline void s_Uniform1i(GLint l, GLint a) { L("Uniform1i"); g->prog[g->cur_prog].ints[g->name_of[l]] = a; }
+inline void s_Uniform2f(GLint l, GLfloat a, GLfloat b) { L("Uniform2f"); g->prog[g->cur_prog].floats[g->name_of[l]] = {a, b}; }
+inline void s_Uniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { L("Uniform4f"); g->prog[g->cur_prog].floats[g->name_of[l]] = {a, b, c, d}; }
+inline void s_UseProgram(GLuint p) { L("UseProgram", {(double)p}); g->cur_prog = p; }
+inline void s_VertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*) { L("VertexAttribPointer"); }
+inline void s_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) { L("Viewport", {(double)x, (double)y, (double)w, (double)h}); g->vp[0] = x; g->vp[1] = y; g->vp[2] = w; g->vp[3] = h; }
+
+inline Gles2 table() {
+  Gles2 t;
+#define EMBER_REC_SET(name, ret, args) t.name = s_##name;
+  EMBER_GLES2_FUNCS(EMBER_REC_SET)
+#undef EMBER_REC_SET
+  return t;
+}
+}  // namespace rec

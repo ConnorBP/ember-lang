@@ -1,0 +1,16 @@
+// expect: 0
+// GA-LANG-16 item 0: a no-init `let mut` array / struct is zero-filled on EVERY
+// execution of the declaration, including loop re-entry.
+struct S { v: i64[3]; k: i64; }
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut bad: i64 = 0;
+    while (i < 3) {
+        let mut a: i64[4];
+        let mut s: S;
+        bad += a[0] + a[1] + a[2] + a[3] + s.v[0] + s.v[1] + s.v[2] + s.k;
+        a[0] = 11; a[3] = 12; s.v[1] = 13; s.k = 14;
+        i += 1;
+    }
+    return bad;
+}

@@ -1,0 +1,13 @@
+// flags: --mem-limit=8M
+// expect: 42
+// GA-SAFE-03: same as valid_store_array_clear_releases_quota, via array_resize(a, 0).
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 3000) {
+        let a: i64 = array_new(8, 800000);
+        array_resize(a, 0);
+        if (array_length(a) != 0) { return 1; }
+        i += 1;
+    }
+    return 42;
+}

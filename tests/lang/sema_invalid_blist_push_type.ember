@@ -1,0 +1,7 @@
+// expect-error: mismatch
+// GA-LANG-14 phase 1: pushing a bool onto an i64 list is a type error pointing at the argument.
+fn main() -> i64 {
+    let mut c: i64[..4];
+    push(c, true);
+    return 0;
+}

@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: remove from an empty list traps.
+fn main() -> i64 {
+    let mut c: i64[..4];
+    c.remove(0);
+    return c.len;
+}
