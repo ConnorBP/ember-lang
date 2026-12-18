@@ -1,0 +1,18 @@
+// expect: 7
+// GA-LANG-14 phase 1: g[0] = make() where make() clears g. The element store is checked against the
+// length read AFTER the call, so the store traps or lands below capacity; either is memory safe. Here
+// make() leaves the list non-empty, so the store lands on the surviving element 0.
+struct P { a: i64; b: i64; }
+global g: P[..4];
+fn make() -> P {
+    clear(g);
+    push(g, P { a: 0, b: 0 });
+    return P { a: 7, b: 1 };
+}
+fn main() -> i64 {
+    push(g, P { a: 1, b: 2 });
+    push(g, P { a: 3, b: 4 });
+    g[0] = make();
+    if (g.len != 1) { return 99; }
+    return g[0].a;
+}

@@ -1,0 +1,16 @@
+// expect: 42
+// D5 lexer: an exponent after a fraction lexes as one float literal, and so does
+// `1.e3` (empty fraction before the exponent; it was a parse error before the batch).
+fn main() -> i64 {
+  let a: f64 = 1.5e3;
+  let b: f64 = 1.e3;
+  let c: f64 = 2.5E-3;
+  let d: f64 = 6.02e+23;
+  let e: f64 = 1e3;
+  if (a != 1500.0) { return 1; }
+  if (b != 1000.0) { return 2; }
+  if (c * 1000.0 < 2.49 || c * 1000.0 > 2.51) { return 3; }
+  if (d < 6.0e23 || d > 6.1e23) { return 4; }
+  if (e != 1000.0) { return 5; }
+  return 42;
+}

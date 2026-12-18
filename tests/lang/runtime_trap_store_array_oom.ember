@@ -1,0 +1,14 @@
+// GA-SAFE-03: one 2 MB array does not fit a 1 MiB store quota. array_new
+// returns the null handle (0) and raises TrapReason::OutOfMemory; the loop's
+// back-edge budget check delivers it.
+// flags: --mem-limit=1M
+// expect-trap: out of memory
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut h: i64 = 0;
+    while (i < 3) {
+        h = array_new(1, 2000000);
+        i += 1;
+    }
+    return h;
+}

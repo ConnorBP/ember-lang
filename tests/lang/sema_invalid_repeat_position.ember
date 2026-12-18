@@ -1,0 +1,2 @@
+// expect-error: may only initialize
+fn main() -> i64 { let mut a: i64[4]; a = [0; 4]; return a[0]; }

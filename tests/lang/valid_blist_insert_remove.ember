@@ -1,0 +1,44 @@
+// expect: 1
+// GA-LANG-14 phase 1: insert / remove / remove_swap / clear keep their documented order and contents.
+struct P { a: i64; b: i64; }
+global g: i64[..8];
+fn main() -> i64 {
+    let mut c: i64[..6];
+    c.push(2); c.push(4); c.push(6);
+    insert(c, 0, 1);          // 1 2 4 6
+    insert(c, 2, 3);          // 1 2 3 4 6
+    insert(c, c.len, 7);      // 1 2 3 4 6 7
+    let mut h: i64 = 0;
+    for (let mut i: i64 = 0; i < c.len; i += 1) { h = h * 10 + c[i]; }
+    if (h != 123467) { return 10; }
+    remove(c, 0);             // 2 3 4 6 7
+    remove(c, 2);             // 2 3 6 7
+    c.remove(c.len - 1);      // 2 3 6
+    h = 0;
+    for (let mut i: i64 = 0; i < c.len; i += 1) { h = h * 10 + c[i]; }
+    if (h != 236) { return 11; }
+    // remove_swap: the last element fills the hole
+    c.push(8); c.push(9);     // 2 3 6 8 9
+    c.remove_swap(1);         // 2 9 6 8
+    if (c.len != 4 || c[0] != 2 || c[1] != 9 || c[2] != 6 || c[3] != 8) { return 12; }
+    remove_swap(c, 3);        // last: 2 9 6
+    if (c.len != 3 || c[2] != 6) { return 13; }
+    // clear then push; element bytes are not required to be zero
+    clear(c);
+    if (c.len != 0) { return 14; }
+    c.push(5);
+    if (c.len != 1 || c[0] != 5) { return 15; }
+    // a global list and struct elements
+    for (let mut i: i64 = 0; i < 5; i += 1) { push(g, i * i); }   // 0 1 4 9 16
+    insert(g, 2, 100);
+    remove(g, 0);
+    if (g.len != 5 || g[0] != 1 || g[1] != 100 || g[2] != 4 || g[4] != 16) { return 16; }
+    let mut s: P[..4];
+    push(s, P { a: 1, b: 1 }); push(s, P { a: 2, b: 2 }); push(s, P { a: 3, b: 3 });
+    insert(s, 1, P { a: 9, b: 9 });
+    remove(s, 0);
+    if (s.len != 3 || s[0].a != 9 || s[1].a != 2 || s[2].a != 3) { return 17; }
+    remove_swap(s, 0);
+    if (s[0].a != 3 || s[1].a != 2 || s.len != 2) { return 18; }
+    return 1;
+}

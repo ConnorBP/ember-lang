@@ -1,0 +1,7 @@
+// expect-error: is const
+// A const array initialized from a repeat literal is still deeply immutable afterwards.
+fn main() -> i64 {
+    const a: i64[3] = [7; 3];
+    a[1] = 2;
+    return a[0];
+}

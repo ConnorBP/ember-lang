@@ -1,0 +1,11 @@
+// flags: --mem-limit=1M
+// expect-trap: out of memory
+// GA-SAFE-03: the quota is charged BEFORE the vector is built, so a 800 MB request
+// under a 1 MiB limit traps without committing the memory (the C++ unit test
+// store_quota_test pins that nothing is allocated).
+fn main() -> i64 {
+    let a: i64 = array_new(8, 100000000);
+    let mut i: i64 = 0;
+    while (i < 1000) { i += 1; }
+    return a;
+}

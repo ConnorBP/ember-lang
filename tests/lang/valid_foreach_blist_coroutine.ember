@@ -1,0 +1,20 @@
+// expect: 66
+// GA-LANG-14 phase 1: a coroutine iterates a local bounded list and yields inside the loop.
+fn gen(n: i64) -> i64 {
+    let mut c: i64[..8];
+    let mut i: i64 = 0;
+    while (i < n) { push(c, i * 10 + 1); i += 1; }
+    for (x in c) {
+        yield x;
+    }
+    return -1;
+}
+
+fn main() -> i64 {
+    let co = coroutine_start(&gen, 3);
+    let a: i64 = coroutine_next(co);   // 1
+    let b: i64 = coroutine_next(co);   // 11
+    let d: i64 = coroutine_next(co);   // 21
+    let e: i64 = coroutine_next(co);   // -1
+    return a + b + d + e + 34;         // 1+11+21-1+34 = 66
+}

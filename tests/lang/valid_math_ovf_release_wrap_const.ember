@@ -1,0 +1,58 @@
+// expect: 42
+fn nop() {}
+@noinline fn vi8(x: i64) -> i8 { return x as i8; }
+@noinline fn vi16(x: i64) -> i16 { return x as i16; }
+@noinline fn vi32(x: i64) -> i32 { return x as i32; }
+@noinline fn vi64(x: i64) -> i64 { return x; }
+@noinline fn vu8(x: i64) -> u8 { return x as u8; }
+@noinline fn vu16(x: i64) -> u16 { return x as u16; }
+@noinline fn vu32(x: i64) -> u32 { return x as u32; }
+@noinline fn vu64(x: i64) -> u64 { return x as u64; }
+// consts are folded at compile time in release: they wrap exactly like run time
+const MXi8: i8 = 127;
+const NMi8: i8 = 0 - MXi8;
+const MNi8: i8 = NMi8 - 1;
+const A_i8: i8 = MXi8 + 1;
+const S_i8: i8 = MNi8 - 1;
+const M_i8: i8 = MXi8 * 2;
+const N_i8: i8 = 0 - MNi8;
+const MXi16: i16 = 32767;
+const NMi16: i16 = 0 - MXi16;
+const MNi16: i16 = NMi16 - 1;
+const A_i16: i16 = MXi16 + 1;
+const S_i16: i16 = MNi16 - 1;
+const M_i16: i16 = MXi16 * 2;
+const N_i16: i16 = 0 - MNi16;
+const MXi32: i32 = 2147483647;
+const NMi32: i32 = 0 - MXi32;
+const MNi32: i32 = NMi32 - 1;
+const A_i32: i32 = MXi32 + 1;
+const S_i32: i32 = MNi32 - 1;
+const M_i32: i32 = MXi32 * 2;
+const N_i32: i32 = 0 - MNi32;
+const MXi64: i64 = 9223372036854775807;
+const NMi64: i64 = 0 - MXi64;
+const MNi64: i64 = NMi64 - 1;
+const A_i64: i64 = MXi64 + 1;
+const S_i64: i64 = MNi64 - 1;
+const M_i64: i64 = MXi64 * 2;
+const N_i64: i64 = 0 - MNi64;
+fn main() -> i64 {
+  if (A_i8 != vi8((0 - 128))) { return 1; }
+  if (S_i8 != vi8(127)) { return 2; }
+  if (M_i8 != vi8((0 - 2))) { return 3; }
+  if (N_i8 != vi8((0 - 128))) { return 4; }
+  if (A_i16 != vi16((0 - 32768))) { return 5; }
+  if (S_i16 != vi16(32767)) { return 6; }
+  if (M_i16 != vi16((0 - 2))) { return 7; }
+  if (N_i16 != vi16((0 - 32768))) { return 8; }
+  if (A_i32 != vi32((0 - 2147483648))) { return 9; }
+  if (S_i32 != vi32(2147483647)) { return 10; }
+  if (M_i32 != vi32((0 - 2))) { return 11; }
+  if (N_i32 != vi32((0 - 2147483648))) { return 12; }
+  if (A_i64 != vi64(((0 - 9223372036854775807) - 1))) { return 13; }
+  if (S_i64 != vi64(9223372036854775807)) { return 14; }
+  if (M_i64 != vi64((0 - 2))) { return 15; }
+  if (N_i64 != vi64(((0 - 9223372036854775807) - 1))) { return 16; }
+  return 42;
+}

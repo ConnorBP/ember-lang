@@ -1,0 +1,16 @@
+// expect: 42
+// GA-SAFE-03 (the ABA probe from TODO.md): a freed atomic handle must not act on
+// the slot's next owner. Extension store handles are generation-tagged, so
+// atomic_store through the stale handle `a` is rejected and leaves `b` unchanged
+// even though `b` reuses a's slot index.
+fn main() -> i64 {
+    let a: atomic = atomic_new(64, 1);
+    atomic_free(a);
+    let b: atomic = atomic_new(64, 42);
+    atomic_store(a, 7);            // stale: rejected, no effect
+    if (atomic_load(a) != 0) { return 1; }   // a stale load reads as 0
+    atomic_free(a);                // stale free: rejected, must not free b
+    let v: i64 = atomic_load(b);
+    atomic_free(b);
+    return v;                      // still 42
+}

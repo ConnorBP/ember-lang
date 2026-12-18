@@ -1,0 +1,10 @@
+// flags: --debug
+// expect-trap: integer overflow
+// D2: arithmetic on typed-enum operands is checked like the backing signed type
+// (here i32) when the result is a plain signed value. Literal operands.
+enum E: i32 { Big = 2147483647, One = 1 }
+fn main() -> i64 {
+  let s: i32 = E::Big + E::One;
+  if (s < 0) { return 7; }
+  return 1;
+}

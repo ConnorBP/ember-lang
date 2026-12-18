@@ -1,0 +1,4 @@
+// expect-error: cannot initialize a local array whose elements hold a function handle
+struct S { f: fn(i64) -> i64; }
+fn id(x: i64) -> i64 { return x; }
+fn main() -> i64 { let a: S[2] = [S { f: &id }; 2]; return 0; }

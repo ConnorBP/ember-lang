@@ -1,0 +1,5 @@
+// expect-error: this expression has no value
+// A void argument of a list builtin is reported once, at the argument (no generated-local message).
+global c: i64[..4];
+fn v() { }
+fn main() -> i64 { remove(c, v()); return 0; }

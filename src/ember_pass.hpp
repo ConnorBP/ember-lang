@@ -246,7 +246,7 @@ public:
     // (VReg 0), no new use of an undefined VReg, no new cross-block use of a
     // register-only VReg (IndexAddr / MakeSlice / homeless FieldAddr or pair),
     // no TryCatch slot / CatchEntry mis-targeting, and no removed BoundsCheck /
-    // DepthCheck / BudgetCheck / DivOverflowCheck / CallTargetGuard (only
+    // DepthCheck / BudgetCheck / DivOverflowCheck / IntOverflowCheck / CallTargetGuard (only
     // bounds-elim may drop BoundsChecks and simplifycfg unreachable guards),
     // no CallTargetGuard left validating a VReg that no CallIndirect calls
     // while a CallIndirect follows it in its block (a rename that reached

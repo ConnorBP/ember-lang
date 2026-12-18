@@ -1,0 +1,4 @@
+// expect-error: elements must be plain data
+struct Cb { f: fn(i64) -> i64; }
+struct W { a: Cb[..4]; n: i64; }
+fn main() -> i64 { return 0; }

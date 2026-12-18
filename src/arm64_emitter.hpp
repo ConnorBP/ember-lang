@@ -165,6 +165,29 @@ public:
     void sub_reg(XReg d, XReg n, XReg m) {
         insn(0xCB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
     }
+    // adds Xd, Xn, Xm (sets NZCV)  [verified: adds x0,x1,x2 = 0xAB020020]
+    void adds_reg(XReg d, XReg n, XReg m) {
+        insn(0xAB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // subs Xd, Xn, Xm (sets NZCV)  [verified: subs x3,x4,x5 = 0xEB050083]
+    void subs_reg(XReg d, XReg n, XReg m) {
+        insn(0xEB000000u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // smulh Xd, Xn, Xm (high 64 bits of the signed 128-bit product)
+    // [verified: smulh x0,x1,x2 = 0x9B427C20]
+    void smulh_reg(XReg d, XReg n, XReg m) {
+        insn(0x9B407C00u | (r(m)<<16) | (r(n)<<5) | r(d));
+    }
+    // sxtb/sxth/sxtw Xd, Wn  (SBFM aliases)
+    // [verified: sxtb x0,w1 = 0x93401C20; sxth x0,w1 = 0x93403C20; sxtw x0,w1 = 0x93407C20]
+    void sxtb(XReg d, XReg n) { insn(0x93401C00u | (r(n)<<5) | r(d)); }
+    void sxth(XReg d, XReg n) { insn(0x93403C00u | (r(n)<<5) | r(d)); }
+    void sxtw(XReg d, XReg n) { insn(0x93407C00u | (r(n)<<5) | r(d)); }
+    // cmp Xn, Xm, asr #amt  = subs XZR, Xn, Xm, asr #amt
+    // [verified: cmp x0,x1,asr #63 = 0xEB81FC1F]
+    void cmp_reg_asr(XReg n, XReg m, uint8_t amt) {
+        insn(0xEB800000u | (r(m)<<16) | (uint32_t(amt & 63u)<<10) | (r(n)<<5) | uint8_t(XReg::xzr));
+    }
     // and Xd, Xn, Xm  [verified: and x9,x10,x11 = 0x8A0B0149]
     void and_reg(XReg d, XReg n, XReg m) {
         insn(0x8A000000u | (r(m)<<16) | (r(n)<<5) | r(d));
@@ -628,12 +651,25 @@ public:
     void scvtf_f32_x(ArmVReg d, XReg n) { insn(0x9E220000u | (r(n)<<5) | v(d)); }  // x64 -> f32
     void scvtf_f64_w(ArmVReg d, XReg n) { insn(0x1E620000u | (r(n)<<5) | v(d)); }  // w32 -> f64
     void scvtf_f64_x(ArmVReg d, XReg n) { insn(0x9E620000u | (r(n)<<5) | v(d)); }  // x64 -> f64
+    // ucvtf — unsigned int -> float (D4b)  [verified: ucvtf d0,x0 = 0x9E630000; ucvtf s0,x0 = 0x9E230000]
+    void ucvtf_f32_x(ArmVReg d, XReg n) { insn(0x9E230000u | (r(n)<<5) | v(d)); }  // u64 -> f32
+    void ucvtf_f64_x(ArmVReg d, XReg n) { insn(0x9E630000u | (r(n)<<5) | v(d)); }  // u64 -> f64
 
     // fcvtzs — float -> int  [verified: fcvtzs w0,s0 = 0x1E380000; fcvtzs x0,d0 = 0x9E780000; ...]
     void fcvtzs_w_f32(XReg d, ArmVReg n) { insn(0x1E380000u | (v(n)<<5) | r(d)); }  // f32 -> w32
     void fcvtzs_x_f32(XReg d, ArmVReg n) { insn(0x9E380000u | (v(n)<<5) | r(d)); }  // f32 -> x64
     void fcvtzs_w_f64(XReg d, ArmVReg n) { insn(0x1E780000u | (v(n)<<5) | r(d)); }  // f64 -> w32
     void fcvtzs_x_f64(XReg d, ArmVReg n) { insn(0x9E780000u | (v(n)<<5) | r(d)); }  // f64 -> x64
+
+    // fcvtzu — float -> unsigned int, saturating (NaN and negatives -> 0, too large -> all ones)
+    // [verified: fcvtzu x0,d0 = 0x9E790000; fcvtzu x0,s0 = 0x9E390000]
+    void fcvtzu_x_f32(XReg d, ArmVReg n) { insn(0x9E390000u | (v(n)<<5) | r(d)); }  // f32 -> x64
+    void fcvtzu_x_f64(XReg d, ArmVReg n) { insn(0x9E790000u | (v(n)<<5) | r(d)); }  // f64 -> x64
+
+    // csel Xd, Xn, Xm, cond  (Xd = cond ? Xn : Xm)  [verified: csel x9,x9,x10,lt = 0x9A8AB129]
+    void csel(XReg d, XReg n, XReg m, ArmCond cc) {
+        insn(0x9A800000u | (r(m)<<16) | (uint32_t(uint8_t(cc))<<12) | (r(n)<<5) | r(d));
+    }
 
     // fmov GPR <-> FPR  [verified: fmov w0,s0 = 0x1E260000; fmov s0,w0 = 0x1E270000;
     //  fmov x0,d0 = 0x9E660000; fmov d0,x0 = 0x9E670000]

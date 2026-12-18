@@ -1,0 +1,20 @@
+// expect: 31
+// GA-LANG-14 phase 1: a struct whose fn-handle fields are named push / clear / len keeps working as
+// s.push(1) next to builtin list calls (the receiver is a struct, not a list).
+struct H { push: fn(i64) -> i64; clear: fn(i64) -> i64; len: fn(i64) -> i64; }
+fn h1(x: i64) -> i64 { return x + 10; }
+fn h2(x: i64) -> i64 { return x + 20; }
+fn h3(x: i64) -> i64 { return x + 30; }
+fn main() -> i64 {
+    let s = H { push: &h1, clear: &h2, len: &h3 };
+    let mut c: i64[..4];
+    c.push(1);
+    push(c, 2);
+    let a = s.push(1);     // 11
+    let b = s.clear(2);    // 22
+    let d = s.len(3);      // 33
+    clear(c);
+    c.push(4);
+    if (a != 11 || b != 22 || d != 33 || c.len != 1) { return 1; }
+    return a + b + d - 40 + c[0] + c.len();   // 66 - 40 + 4 + 1 = 31
+}

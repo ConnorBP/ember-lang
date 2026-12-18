@@ -1,0 +1,45 @@
+// expect: 190
+// GA-LANG-14 phase 1: for-each over fixed arrays (locals, globals, struct fields, struct and
+// array elements, nested loops, break/continue, shadowing, x is a copy).
+struct P { a: i64; b: i64; }
+struct H { xs: i64[3]; ps: P[2]; }
+global g: i64[4];
+
+fn main() -> i64 {
+    let mut total: i64 = 0;
+    let mut l: i64[4] = [1, 2, 3, 4];
+    for (x in l) { total += x; }                 // 10
+    g[0] = 5; g[1] = 6; g[2] = 7; g[3] = 8;
+    for (x in g) { total += x; }                 // 26 -> 36
+    let mut h: H;
+    h.xs[0] = 1; h.xs[1] = 2; h.xs[2] = 3;
+    h.ps[0].a = 10; h.ps[0].b = 1; h.ps[1].a = 20; h.ps[1].b = 2;
+    for (x in h.xs) { total += x; }              // 6 -> 42
+    for (p in h.ps) { total += p.a + p.b; }      // 33 -> 75
+    let mut m: i64[2][3];
+    m[0][0] = 1; m[0][1] = 2; m[1][0] = 3; m[1][1] = 4; m[2][0] = 5; m[2][1] = 6;
+    for (row in m) { for (v in row) { total += v; } }   // 21 -> 96
+    for (x in l) {                                // break at 3: 1+2 -> 99
+        if (x == 3) { break; }
+        total += x;
+    }
+    for (x in l) {                                // continue skips 2: 1+3+4 -> 107
+        if (x == 2) { continue; }
+        total += x;
+    }
+    for (x in l) {                                // shadow: inner x = 100 is a new binding
+        let x = 100;
+        if (x != 100) { return 1; }
+    }
+    for (x in l) { x = x * 10; total += 0; }      // does not write back
+    if (l[0] != 1 || l[3] != 4) { return 2; }
+    for (p in h.ps) { p.a = 0; }
+    if (h.ps[0].a != 10) { return 3; }
+    let mut k: i64 = 0;
+    let mut arrs: i64[2][2];
+    arrs[0][0] = 1; arrs[0][1] = 1; arrs[1][0] = 2; arrs[1][1] = 2;
+    for (x in arrs[k]) { k = 1; total += x; }     // frozen index: still arrs[0] -> 109
+    // total = 109; add 81 so the result is 190
+    total += 81;
+    return total;
+}

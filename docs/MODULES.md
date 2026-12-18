@@ -443,6 +443,50 @@ intra-module handle is a slot in its own module's dispatch table
   `docs/spec/CODEGEN_SPEC_ARM64.md`; the macOS ARM64 implementation record is
   `docs/planning/MACOS_ARM64_PROGRESS.md` (56/56 CTest, 471/471 lang_suite).
 
+## 9. Arithmetic mode (`--debug`) of loaded modules
+
+A module is compiled in one of two arithmetic modes: release (the default;
+signed `+ - *` wrap in two's complement) or debug (`ember_cli --debug`; signed
+`+ - * neg ++ -- += -= *=` trap `TrapReason::IntegerOverflow`). The mode is
+part of the artifact:
+
+- **Header flags.** `.em` header flag bit 1 (`EM_FLAG_CHECKED_ARITH`,
+  `src/em_file.hpp`) is set when the module was compiled with `--debug`. Bit 0
+  stays reserved; any other bit makes the loader reject the file. The writer
+  records the bit for every container version (`EmModule::checked_arith`), and
+  `LoadedModule::checked_arith` exposes it after a load.
+- **Load policy.** `EmLoadPolicy::arith_mode` (`EmArithMode::ReleaseOnly`,
+  `DebugOnly`, `Any`) says which modes the host accepts. The default, and the
+  meaning of a null policy, is `ReleaseOnly`. The LOADER refuses a mismatch
+  before it publishes any code, so `link_em_file` / `module_linker` and every
+  embedder get the same check: a debug module is never silently linked into a
+  release host or the other way round.
+- **CLI.** `emit-em`, `run --emit-em` and `bundle` take `--debug` and write the
+  flag; `run --load-em`, `pipe` modules and script `link "x.em"` accept only the
+  mode the process runs in and exit 2 with `em: <path> was compiled with[out]
+  --debug; rebuild it or run with[out] --debug`. The bundle stub loads with
+  `EmArithMode::Any` and runs the module as built.
+- **Embedders.** Set `CodeGenCtx::checked_arith` and `SemaLimits::checked_arith`
+  together and pass a matching `EmLoadPolicy::arith_mode`. The console, the web
+  console and Pocket keep the default (release).
+- **Header and IR must agree (one direction).** The loader refuses an IR module
+  that contains `IntOverflowCheck` guards but whose header bit is clear ("contains
+  IntOverflowCheck but the module header is not marked --debug"), so clearing the
+  bit cannot smuggle a checked body into a release host. The reverse (a release
+  body with the bit set) cannot be detected from the IR and runs unchecked;
+  authenticity of the mode is a property of signed modules, as for every other
+  header field.
+- **Release note: pre-batch modules.** `IR_BLOB_VERSION`, `EMBER_EM_CODE` and the
+  target ABI hash did not change with the integer/float semantics batch. A
+  raw-code `.em` (v1-v4 or raw v5 functions) built before the batch keeps the old
+  release semantics (`i8/i16/i32` `MIN / -1` wraps, float -> int does not
+  saturate) until it is rebuilt with the new compiler. IR modules re-emit on load
+  and pick up the new division and conversion semantics from the loading host.
+- **What the flag covers.** Raw-code `.em` (v1-v4, raw v5 functions) keep the
+  arithmetic semantics they were compiled with. IR `.em` are re-emitted on load;
+  the checked operations are IR ops, so they survive the round trip. The flag
+  is a gate, not a re-compile switch: it never changes how stored code behaves.
+
 ---
 
 This doc is a design sketch, not a spec amendment. It adds no

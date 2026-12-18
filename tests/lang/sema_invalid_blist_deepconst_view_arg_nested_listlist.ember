@@ -1,0 +1,8 @@
+// expect-error: is const
+// GA-LANG-14 deep const: a write through a chain that passes through a list element of a const binding.
+fn wr(v: i64[]) { v[0] = 9; }
+const NN: i64[..2][..2] = [[1], [2]];
+fn main() -> i64 {
+    wr(NN[0][..]);
+    return 0;
+}

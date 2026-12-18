@@ -189,6 +189,10 @@ std::vector<size_t> split_candidates(const std::vector<ThinInstr>& instrs) {
         if (before.op == ThinOp::DivOverflowCheck &&
             (after.op == ThinOp::Div || after.op == ThinOp::Mod))
             coupled = true;
+        if (before.op == ThinOp::IntOverflowCheck &&
+            (after.op == ThinOp::Add || after.op == ThinOp::Sub ||
+             after.op == ThinOp::Mul || after.op == ThinOp::Neg))
+            coupled = true;
         if (before.op == ThinOp::CallTargetGuard &&
             after.op == ThinOp::CallIndirect)
             coupled = true;
@@ -1115,7 +1119,7 @@ EmberPreserved StringEncryptionPass::run(ThinFunction& f, EmberAnalysisManager&)
 // deterministic split point. Each original long block is split at most once.
 // Continuations are inserted directly after their prefixes (preserves the
 // emitter's linear block order + register-only producer/consumer adjacency).
-// Inseparable boundaries (FieldAddr/IndexAddr/DivOverflowCheck/CallTargetGuard/
+// Inseparable boundaries (FieldAddr/IndexAddr/DivOverflowCheck/IntOverflowCheck/CallTargetGuard/
 // DepthCheck pairs) are excluded. Block IDs + every old CFG edge are remapped
 // only after all insertions (canonicalize_block_ids).
 

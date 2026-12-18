@@ -429,10 +429,19 @@ int main() {
         int64_t h1 = A_new(64, 7);
         A_free(h1);
         bool ok = (A_load(h1) == 0);   // freed handle -> bad -> 0
-        int64_t h2 = A_new(64, 0);    // should reuse h1's slot index
-        ok &= (h2 == h1);
+        int64_t h2 = A_new(64, 0);    // reuses h1's slot index, with a NEW generation
+        ok &= ((h2 & 0xFFFFFFFF) == (h1 & 0xFFFFFFFF));   // same slot index
+        ok &= (h2 != h1 && h2 > 0);                        // different handle
+        // GA-SAFE-03 (the ABA probe): an operation on the stale h1 is rejected
+        // and never touches the slot's new owner h2.
+        auto A_store = native_ptr<void(*)(int64_t,int64_t)>(NATIVES,"atomic_store");
+        A_store(h1, 7);
+        ok &= (A_load(h2) == 0);
+        ok &= (A_load(h1) == 0);
+        A_free(h1);                                        // stale free is a no-op
+        ok &= (A_load(h2) == 0);                           // h2 is still live
         A_free(h2);
-        check(ok, "T8 handle lifetime: free-list reuse (h2 reuses h1's slot)");
+        check(ok, "T8 handle lifetime: slot reuse yields a new generation; stale h1 is rejected");
     }
 
     // Test 9: reset() clears all stores.
@@ -756,22 +765,28 @@ int main() {
         // After 100k create+free cycles, the store should be at its high-water mark
         // (1 slot, reused each time) -- NOT 100k. We can't read the store size
         // directly (it's static in the TU), but we can infer it: a subsequent
-        // new() should return handle 1 (reused), not 100001.
+        // new() should reuse slot index 1 (low 32 bits == 1), not 100001. The
+        // handle itself carries the slot's generation (here 100000).
         int64_t h = A_new(64, 0);
-        bool reuse_ok = (h == 1);   // free-list popped slot 1
+        bool reuse_ok = ((h & 0xFFFFFFFF) == 1);
         A_free(h);
         // Now create 1000 without freeing -> store grows to 1000.
         std::vector<int64_t> hs;
         for (int i = 0; i < 1000; ++i) hs.push_back(A_new(64, 0));
-        bool grew_ok = (hs.back() >= 1000);   // at least 1000 slots now
+        bool grew_ok = ((hs.back() & 0xFFFFFFFF) >= 1000);   // at least 1000 slot indices now
         ember::ext_sync::reset();
-        // After reset, a new should be handle 1 again (store cleared).
+        // After reset the store is empty (slot index 1 again) and every
+        // pre-reset handle is rejected: the epoch moved past all issued gens.
         int64_t h2 = A_new(64, 0);
-        bool reset_ok = (h2 == 1);
+        bool reset_ok = ((h2 & 0xFFFFFFFF) == 1) && h2 != hs.front() && h2 != h;
+        auto A_load2 = native_ptr<int64_t(*)(int64_t)>(NATIVES,"atomic_load");
+        auto A_store2 = native_ptr<void(*)(int64_t,int64_t)>(NATIVES,"atomic_store");
+        A_store2(hs.front(), 5);   // pre-reset handle: rejected, must not touch h2
+        reset_ok &= (A_load2(h2) == 0);
         A_free(h2);
-        check(reuse_ok, "T16 free-list reuse (create+free 100k -> handle 1 reused, no unbounded growth)");
+        check(reuse_ok, "T16 slot reuse (create+free 100k -> slot index 1 reused, no unbounded growth)");
         check(grew_ok, "T16 store grows under leak (1000 unfreed -> >=1000 slots)");
-        check(reset_ok, "T16 reset() reclaims all slots (new -> handle 1)");
+        check(reset_ok, "T16 reset() reclaims all slots (new -> slot 1) and rejects pre-reset handles");
     }
 
     std::printf("\nember sync extension test: %s\n", g_fail ? "FAIL" : "PASS");

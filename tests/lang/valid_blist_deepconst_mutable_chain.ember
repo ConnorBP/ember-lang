@@ -1,0 +1,17 @@
+// expect: 42
+// GA-LANG-14 deep const: the same element-field-element chains stay writable on a mutable local and
+// global list, and a view of one may be passed to a writer.
+struct P { a: i64; l: i64[..3]; }
+global G: P[..2] = [P { a: 1, l: [1] }];
+fn wr(v: i64[]) { v[0] = v[0] + 10; }
+fn main() -> i64 {
+    let ls: P[..2];
+    push(ls, G[0]);
+    ls[0].l[0] = 5;
+    ls[0].l[0] += 5;
+    ls[0].l[0]++;
+    wr(ls[0].l[..]);
+    G[0].l[0] = 20;
+    wr(G[0].l[..]);
+    return ls[0].l[0] + G[0].l[0] - 9;
+}

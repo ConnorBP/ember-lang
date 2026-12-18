@@ -1,0 +1,2 @@
+// expect-error: offsetof is not supported
+fn main() -> i64 { return offsetof(i64[..4], len) as i64; }

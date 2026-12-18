@@ -1,0 +1,572 @@
+// expect-trap: division overflow
+// matrix-case: da_i8_local => trap division overflow
+// matrix-case: da_i8_local_d => trap division overflow
+// matrix-case: da_i8_field => trap division overflow
+// matrix-case: da_i8_field_d => trap division overflow
+// matrix-case: da_i8_elem => trap division overflow
+// matrix-case: da_i8_elem_d => trap division overflow
+// matrix-case: ma_i8_local => trap division overflow
+// matrix-case: ma_i8_local_d => trap division overflow
+// matrix-case: ma_i8_field => trap division overflow
+// matrix-case: ma_i8_field_d => trap division overflow
+// matrix-case: ma_i8_elem => trap division overflow
+// matrix-case: ma_i8_elem_d => trap division overflow
+// matrix-case: da_i16_local => trap division overflow
+// matrix-case: da_i16_local_d => trap division overflow
+// matrix-case: da_i16_field => trap division overflow
+// matrix-case: da_i16_field_d => trap division overflow
+// matrix-case: da_i16_elem => trap division overflow
+// matrix-case: da_i16_elem_d => trap division overflow
+// matrix-case: ma_i16_local => trap division overflow
+// matrix-case: ma_i16_local_d => trap division overflow
+// matrix-case: ma_i16_field => trap division overflow
+// matrix-case: ma_i16_field_d => trap division overflow
+// matrix-case: ma_i16_elem => trap division overflow
+// matrix-case: ma_i16_elem_d => trap division overflow
+// matrix-case: da_i32_local => trap division overflow
+// matrix-case: da_i32_local_d => trap division overflow
+// matrix-case: da_i32_field => trap division overflow
+// matrix-case: da_i32_field_d => trap division overflow
+// matrix-case: da_i32_elem => trap division overflow
+// matrix-case: da_i32_elem_d => trap division overflow
+// matrix-case: ma_i32_local => trap division overflow
+// matrix-case: ma_i32_local_d => trap division overflow
+// matrix-case: ma_i32_field => trap division overflow
+// matrix-case: ma_i32_field_d => trap division overflow
+// matrix-case: ma_i32_elem => trap division overflow
+// matrix-case: ma_i32_elem_d => trap division overflow
+// matrix-case: da_i64_local => trap division overflow
+// matrix-case: da_i64_local_d => trap division overflow
+// matrix-case: da_i64_field => trap division overflow
+// matrix-case: da_i64_field_d => trap division overflow
+// matrix-case: da_i64_elem => trap division overflow
+// matrix-case: da_i64_elem_d => trap division overflow
+// matrix-case: ma_i64_local => trap division overflow
+// matrix-case: ma_i64_local_d => trap division overflow
+// matrix-case: ma_i64_field => trap division overflow
+// matrix-case: ma_i64_field_d => trap division overflow
+// matrix-case: ma_i64_elem => trap division overflow
+// matrix-case: ma_i64_elem_d => trap division overflow
+fn nop() {}
+struct Fs { a: i8; b: i16; c: i32; d: i64; }
+
+fn da_i8_local() -> i64 {
+  let x1: i8 = 127;
+  let x2: i8 = 0 - x1 - 1;
+  let x3: i8 = 1;
+  let x4: i8 = 0 - x3;
+  let mut x: i8 = x2;
+  x /= x4;
+  return x as i64;
+}
+
+fn da_i8_local_d() -> i64 {
+  defer nop();
+  let x5: i8 = 127;
+  let x6: i8 = 0 - x5 - 1;
+  let x7: i8 = 1;
+  let x8: i8 = 0 - x7;
+  let mut x: i8 = x6;
+  x /= x8;
+  return x as i64;
+}
+
+fn da_i8_field() -> i64 {
+  let x9: i8 = 127;
+  let x10: i8 = 0 - x9 - 1;
+  let x11: i8 = 1;
+  let x12: i8 = 0 - x11;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.a = x10;
+  s.a /= x12;
+  return s.a as i64;
+}
+
+fn da_i8_field_d() -> i64 {
+  defer nop();
+  let x13: i8 = 127;
+  let x14: i8 = 0 - x13 - 1;
+  let x15: i8 = 1;
+  let x16: i8 = 0 - x15;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.a = x14;
+  s.a /= x16;
+  return s.a as i64;
+}
+
+fn da_i8_elem() -> i64 {
+  let x17: i8 = 127;
+  let x18: i8 = 0 - x17 - 1;
+  let x19: i8 = 1;
+  let x20: i8 = 0 - x19;
+  let mut arr: i8[2] = [x18, x20];
+  arr[0] /= x20;
+  return arr[0] as i64;
+}
+
+fn da_i8_elem_d() -> i64 {
+  defer nop();
+  let x21: i8 = 127;
+  let x22: i8 = 0 - x21 - 1;
+  let x23: i8 = 1;
+  let x24: i8 = 0 - x23;
+  let mut arr: i8[2] = [x22, x24];
+  arr[0] /= x24;
+  return arr[0] as i64;
+}
+
+fn ma_i8_local() -> i64 {
+  let x25: i8 = 127;
+  let x26: i8 = 0 - x25 - 1;
+  let x27: i8 = 1;
+  let x28: i8 = 0 - x27;
+  let mut x: i8 = x26;
+  x %= x28;
+  return x as i64;
+}
+
+fn ma_i8_local_d() -> i64 {
+  defer nop();
+  let x29: i8 = 127;
+  let x30: i8 = 0 - x29 - 1;
+  let x31: i8 = 1;
+  let x32: i8 = 0 - x31;
+  let mut x: i8 = x30;
+  x %= x32;
+  return x as i64;
+}
+
+fn ma_i8_field() -> i64 {
+  let x33: i8 = 127;
+  let x34: i8 = 0 - x33 - 1;
+  let x35: i8 = 1;
+  let x36: i8 = 0 - x35;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.a = x34;
+  s.a %= x36;
+  return s.a as i64;
+}
+
+fn ma_i8_field_d() -> i64 {
+  defer nop();
+  let x37: i8 = 127;
+  let x38: i8 = 0 - x37 - 1;
+  let x39: i8 = 1;
+  let x40: i8 = 0 - x39;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.a = x38;
+  s.a %= x40;
+  return s.a as i64;
+}
+
+fn ma_i8_elem() -> i64 {
+  let x41: i8 = 127;
+  let x42: i8 = 0 - x41 - 1;
+  let x43: i8 = 1;
+  let x44: i8 = 0 - x43;
+  let mut arr: i8[2] = [x42, x44];
+  arr[0] %= x44;
+  return arr[0] as i64;
+}
+
+fn ma_i8_elem_d() -> i64 {
+  defer nop();
+  let x45: i8 = 127;
+  let x46: i8 = 0 - x45 - 1;
+  let x47: i8 = 1;
+  let x48: i8 = 0 - x47;
+  let mut arr: i8[2] = [x46, x48];
+  arr[0] %= x48;
+  return arr[0] as i64;
+}
+
+fn da_i16_local() -> i64 {
+  let x49: i16 = 32767;
+  let x50: i16 = 0 - x49 - 1;
+  let x51: i16 = 1;
+  let x52: i16 = 0 - x51;
+  let mut x: i16 = x50;
+  x /= x52;
+  return x as i64;
+}
+
+fn da_i16_local_d() -> i64 {
+  defer nop();
+  let x53: i16 = 32767;
+  let x54: i16 = 0 - x53 - 1;
+  let x55: i16 = 1;
+  let x56: i16 = 0 - x55;
+  let mut x: i16 = x54;
+  x /= x56;
+  return x as i64;
+}
+
+fn da_i16_field() -> i64 {
+  let x57: i16 = 32767;
+  let x58: i16 = 0 - x57 - 1;
+  let x59: i16 = 1;
+  let x60: i16 = 0 - x59;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.b = x58;
+  s.b /= x60;
+  return s.b as i64;
+}
+
+fn da_i16_field_d() -> i64 {
+  defer nop();
+  let x61: i16 = 32767;
+  let x62: i16 = 0 - x61 - 1;
+  let x63: i16 = 1;
+  let x64: i16 = 0 - x63;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.b = x62;
+  s.b /= x64;
+  return s.b as i64;
+}
+
+fn da_i16_elem() -> i64 {
+  let x65: i16 = 32767;
+  let x66: i16 = 0 - x65 - 1;
+  let x67: i16 = 1;
+  let x68: i16 = 0 - x67;
+  let mut arr: i16[2] = [x66, x68];
+  arr[0] /= x68;
+  return arr[0] as i64;
+}
+
+fn da_i16_elem_d() -> i64 {
+  defer nop();
+  let x69: i16 = 32767;
+  let x70: i16 = 0 - x69 - 1;
+  let x71: i16 = 1;
+  let x72: i16 = 0 - x71;
+  let mut arr: i16[2] = [x70, x72];
+  arr[0] /= x72;
+  return arr[0] as i64;
+}
+
+fn ma_i16_local() -> i64 {
+  let x73: i16 = 32767;
+  let x74: i16 = 0 - x73 - 1;
+  let x75: i16 = 1;
+  let x76: i16 = 0 - x75;
+  let mut x: i16 = x74;
+  x %= x76;
+  return x as i64;
+}
+
+fn ma_i16_local_d() -> i64 {
+  defer nop();
+  let x77: i16 = 32767;
+  let x78: i16 = 0 - x77 - 1;
+  let x79: i16 = 1;
+  let x80: i16 = 0 - x79;
+  let mut x: i16 = x78;
+  x %= x80;
+  return x as i64;
+}
+
+fn ma_i16_field() -> i64 {
+  let x81: i16 = 32767;
+  let x82: i16 = 0 - x81 - 1;
+  let x83: i16 = 1;
+  let x84: i16 = 0 - x83;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.b = x82;
+  s.b %= x84;
+  return s.b as i64;
+}
+
+fn ma_i16_field_d() -> i64 {
+  defer nop();
+  let x85: i16 = 32767;
+  let x86: i16 = 0 - x85 - 1;
+  let x87: i16 = 1;
+  let x88: i16 = 0 - x87;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.b = x86;
+  s.b %= x88;
+  return s.b as i64;
+}
+
+fn ma_i16_elem() -> i64 {
+  let x89: i16 = 32767;
+  let x90: i16 = 0 - x89 - 1;
+  let x91: i16 = 1;
+  let x92: i16 = 0 - x91;
+  let mut arr: i16[2] = [x90, x92];
+  arr[0] %= x92;
+  return arr[0] as i64;
+}
+
+fn ma_i16_elem_d() -> i64 {
+  defer nop();
+  let x93: i16 = 32767;
+  let x94: i16 = 0 - x93 - 1;
+  let x95: i16 = 1;
+  let x96: i16 = 0 - x95;
+  let mut arr: i16[2] = [x94, x96];
+  arr[0] %= x96;
+  return arr[0] as i64;
+}
+
+fn da_i32_local() -> i64 {
+  let x97: i32 = 2147483647;
+  let x98: i32 = 0 - x97 - 1;
+  let x99: i32 = 1;
+  let x100: i32 = 0 - x99;
+  let mut x: i32 = x98;
+  x /= x100;
+  return x as i64;
+}
+
+fn da_i32_local_d() -> i64 {
+  defer nop();
+  let x101: i32 = 2147483647;
+  let x102: i32 = 0 - x101 - 1;
+  let x103: i32 = 1;
+  let x104: i32 = 0 - x103;
+  let mut x: i32 = x102;
+  x /= x104;
+  return x as i64;
+}
+
+fn da_i32_field() -> i64 {
+  let x105: i32 = 2147483647;
+  let x106: i32 = 0 - x105 - 1;
+  let x107: i32 = 1;
+  let x108: i32 = 0 - x107;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.c = x106;
+  s.c /= x108;
+  return s.c as i64;
+}
+
+fn da_i32_field_d() -> i64 {
+  defer nop();
+  let x109: i32 = 2147483647;
+  let x110: i32 = 0 - x109 - 1;
+  let x111: i32 = 1;
+  let x112: i32 = 0 - x111;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.c = x110;
+  s.c /= x112;
+  return s.c as i64;
+}
+
+fn da_i32_elem() -> i64 {
+  let x113: i32 = 2147483647;
+  let x114: i32 = 0 - x113 - 1;
+  let x115: i32 = 1;
+  let x116: i32 = 0 - x115;
+  let mut arr: i32[2] = [x114, x116];
+  arr[0] /= x116;
+  return arr[0] as i64;
+}
+
+fn da_i32_elem_d() -> i64 {
+  defer nop();
+  let x117: i32 = 2147483647;
+  let x118: i32 = 0 - x117 - 1;
+  let x119: i32 = 1;
+  let x120: i32 = 0 - x119;
+  let mut arr: i32[2] = [x118, x120];
+  arr[0] /= x120;
+  return arr[0] as i64;
+}
+
+fn ma_i32_local() -> i64 {
+  let x121: i32 = 2147483647;
+  let x122: i32 = 0 - x121 - 1;
+  let x123: i32 = 1;
+  let x124: i32 = 0 - x123;
+  let mut x: i32 = x122;
+  x %= x124;
+  return x as i64;
+}
+
+fn ma_i32_local_d() -> i64 {
+  defer nop();
+  let x125: i32 = 2147483647;
+  let x126: i32 = 0 - x125 - 1;
+  let x127: i32 = 1;
+  let x128: i32 = 0 - x127;
+  let mut x: i32 = x126;
+  x %= x128;
+  return x as i64;
+}
+
+fn ma_i32_field() -> i64 {
+  let x129: i32 = 2147483647;
+  let x130: i32 = 0 - x129 - 1;
+  let x131: i32 = 1;
+  let x132: i32 = 0 - x131;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.c = x130;
+  s.c %= x132;
+  return s.c as i64;
+}
+
+fn ma_i32_field_d() -> i64 {
+  defer nop();
+  let x133: i32 = 2147483647;
+  let x134: i32 = 0 - x133 - 1;
+  let x135: i32 = 1;
+  let x136: i32 = 0 - x135;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.c = x134;
+  s.c %= x136;
+  return s.c as i64;
+}
+
+fn ma_i32_elem() -> i64 {
+  let x137: i32 = 2147483647;
+  let x138: i32 = 0 - x137 - 1;
+  let x139: i32 = 1;
+  let x140: i32 = 0 - x139;
+  let mut arr: i32[2] = [x138, x140];
+  arr[0] %= x140;
+  return arr[0] as i64;
+}
+
+fn ma_i32_elem_d() -> i64 {
+  defer nop();
+  let x141: i32 = 2147483647;
+  let x142: i32 = 0 - x141 - 1;
+  let x143: i32 = 1;
+  let x144: i32 = 0 - x143;
+  let mut arr: i32[2] = [x142, x144];
+  arr[0] %= x144;
+  return arr[0] as i64;
+}
+
+fn da_i64_local() -> i64 {
+  let x145: i64 = 9223372036854775807;
+  let x146: i64 = 0 - x145 - 1;
+  let x147: i64 = 1;
+  let x148: i64 = 0 - x147;
+  let mut x: i64 = x146;
+  x /= x148;
+  return x as i64;
+}
+
+fn da_i64_local_d() -> i64 {
+  defer nop();
+  let x149: i64 = 9223372036854775807;
+  let x150: i64 = 0 - x149 - 1;
+  let x151: i64 = 1;
+  let x152: i64 = 0 - x151;
+  let mut x: i64 = x150;
+  x /= x152;
+  return x as i64;
+}
+
+fn da_i64_field() -> i64 {
+  let x153: i64 = 9223372036854775807;
+  let x154: i64 = 0 - x153 - 1;
+  let x155: i64 = 1;
+  let x156: i64 = 0 - x155;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.d = x154;
+  s.d /= x156;
+  return s.d as i64;
+}
+
+fn da_i64_field_d() -> i64 {
+  defer nop();
+  let x157: i64 = 9223372036854775807;
+  let x158: i64 = 0 - x157 - 1;
+  let x159: i64 = 1;
+  let x160: i64 = 0 - x159;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.d = x158;
+  s.d /= x160;
+  return s.d as i64;
+}
+
+fn da_i64_elem() -> i64 {
+  let x161: i64 = 9223372036854775807;
+  let x162: i64 = 0 - x161 - 1;
+  let x163: i64 = 1;
+  let x164: i64 = 0 - x163;
+  let mut arr: i64[2] = [x162, x164];
+  arr[0] /= x164;
+  return arr[0] as i64;
+}
+
+fn da_i64_elem_d() -> i64 {
+  defer nop();
+  let x165: i64 = 9223372036854775807;
+  let x166: i64 = 0 - x165 - 1;
+  let x167: i64 = 1;
+  let x168: i64 = 0 - x167;
+  let mut arr: i64[2] = [x166, x168];
+  arr[0] /= x168;
+  return arr[0] as i64;
+}
+
+fn ma_i64_local() -> i64 {
+  let x169: i64 = 9223372036854775807;
+  let x170: i64 = 0 - x169 - 1;
+  let x171: i64 = 1;
+  let x172: i64 = 0 - x171;
+  let mut x: i64 = x170;
+  x %= x172;
+  return x as i64;
+}
+
+fn ma_i64_local_d() -> i64 {
+  defer nop();
+  let x173: i64 = 9223372036854775807;
+  let x174: i64 = 0 - x173 - 1;
+  let x175: i64 = 1;
+  let x176: i64 = 0 - x175;
+  let mut x: i64 = x174;
+  x %= x176;
+  return x as i64;
+}
+
+fn ma_i64_field() -> i64 {
+  let x177: i64 = 9223372036854775807;
+  let x178: i64 = 0 - x177 - 1;
+  let x179: i64 = 1;
+  let x180: i64 = 0 - x179;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.d = x178;
+  s.d %= x180;
+  return s.d as i64;
+}
+
+fn ma_i64_field_d() -> i64 {
+  defer nop();
+  let x181: i64 = 9223372036854775807;
+  let x182: i64 = 0 - x181 - 1;
+  let x183: i64 = 1;
+  let x184: i64 = 0 - x183;
+  let mut s: Fs = Fs { a: 0, b: 0, c: 0, d: 0 };
+  s.d = x182;
+  s.d %= x184;
+  return s.d as i64;
+}
+
+fn ma_i64_elem() -> i64 {
+  let x185: i64 = 9223372036854775807;
+  let x186: i64 = 0 - x185 - 1;
+  let x187: i64 = 1;
+  let x188: i64 = 0 - x187;
+  let mut arr: i64[2] = [x186, x188];
+  arr[0] %= x188;
+  return arr[0] as i64;
+}
+
+fn ma_i64_elem_d() -> i64 {
+  defer nop();
+  let x189: i64 = 9223372036854775807;
+  let x190: i64 = 0 - x189 - 1;
+  let x191: i64 = 1;
+  let x192: i64 = 0 - x191;
+  let mut arr: i64[2] = [x190, x192];
+  arr[0] %= x192;
+  return arr[0] as i64;
+}
+fn main() -> i64 { return da_i32_local(); }

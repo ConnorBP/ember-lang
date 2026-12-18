@@ -1,0 +1,2 @@
+// expect-error: repeat count 3 does not match
+fn main() -> i64 { let a: i64[4] = [1; 3]; return a[0]; }
