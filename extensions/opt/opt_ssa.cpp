@@ -400,6 +400,82 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
         result[off] = s;
     }
 
+    // Producer-home rule. Do not promote a slot S that is stored from a VReg
+    // v whose producer home (meta.frame_off) is written by some OTHER
+    // instruction. Promotion renames every LoadFrame of S to v, extending v's
+    // live range to the later uses; if another instruction overwrites v's home
+    // in between, those uses read the clobbered cell. thin_lower's post-pass
+    // "clear single-block GC-rooted VReg spill slots right after their last
+    // use" (thin_lower.cpp, ~2488-2565) is exactly such a writer, and GC-root
+    // homes never get a private home on x64 (thin_emit.cpp F121,
+    // !overlaps_gc_root), so the value is read from the zeroed root. This is
+    // the same contract forward / copyprop keep (R3 / RV13, writes_value_home).
+    // Only exact Frame writes matter: producer homes are lowering-private spill
+    // cells that are never address-taken, so Unknown writes cannot reach them.
+    // Linear: one pass builds a def map and a per-8-byte-granule write index.
+    {
+        std::unordered_map<VReg, const ThinInstr*> def_of;
+        std::unordered_map<int64_t, std::vector<const ThinInstr*>> granule_writers;
+        std::vector<std::pair<const ThinInstr*, ByteInterval>> wide_writers;
+        auto floor_div8 = [](int64_t x) { return x >= 0 ? x / 8 : -((-x + 7) / 8); };
+        for (const auto& blk : f.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
+                    def_of[in.dst] = &in;
+                    if (thin_defines_pair(in)) def_of[in.dst + 1] = &in;
+                }
+                for (const auto& w : classify_thin_effects(in).writes) {
+                    if (w.space != MemorySpace::Frame || w.unknown || w.size == 0) continue;
+                    if (w.size > 64) { wide_writers.push_back({&in, w}); continue; }
+                    const int64_t g0 = floor_div8(w.begin);
+                    const int64_t g1 = floor_div8(w.begin + int64_t(w.size) - 1);
+                    for (int64_t g = g0; g <= g1; ++g) {
+                        auto& v = granule_writers[g];
+                        if (v.empty() || v.back() != &in) v.push_back(&in);
+                    }
+                }
+            }
+        }
+        auto home_written_by_other = [&](const ThinInstr& d) {
+            const int64_t lo = d.meta.frame_off, hi = lo + 8;
+            for (int64_t g = floor_div8(lo); g <= floor_div8(hi - 1); ++g) {
+                auto it = granule_writers.find(g);
+                if (it == granule_writers.end()) continue;
+                for (const ThinInstr* w : it->second) {
+                    if (w == &d) continue;
+                    for (const auto& iv : classify_thin_effects(*w).writes) {
+                        if (iv.space == MemorySpace::Frame && !iv.unknown &&
+                            ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
+                            return true;
+                    }
+                }
+            }
+            for (const auto& [w, iv] : wide_writers) {
+                if (w != &d && ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
+                    return true;
+            }
+            return false;
+        };
+        std::vector<int32_t> clobbered;
+        for (const auto& blk : f.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.op != ThinOp::StoreFrame || in.src2 != 0 ||
+                    !result.count(in.meta.frame_off))
+                    continue;
+                auto dit = def_of.find(in.src1);
+                if (dit == def_of.end()) continue;
+                const ThinInstr& d = *dit->second;
+                if (d.meta.frame_off >= 0) continue;
+                if (d.op == ThinOp::IndexAddr || d.op == ThinOp::MakeSlice ||
+                    d.op == ThinOp::FieldAddr || d.op == ThinOp::CopyBytes)
+                    continue;
+                if (d.op == ThinOp::LoadFrame && d.src1 == 0) continue;  // fixpoint prune below
+                if (home_written_by_other(d)) clobbered.push_back(in.meta.frame_off);
+            }
+        }
+        for (int32_t off : clobbered) result.erase(off);
+    }
+
     // Fixpoint prune: if a slot `off` in `result` is stored from a VReg loaded
     // from a NON-promoted mutated slot `src_off`, promoting `off` could extend
     // that LoadFrame's VReg past a later store to `src_off` (causing extra

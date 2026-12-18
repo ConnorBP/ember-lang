@@ -3035,6 +3035,28 @@ int main() {
            "F144: a global IndexAddr does not read the frame");
     }
 
+    // ─── ssa: never extends a value past a write of its producer home ───
+    {
+        // v1 homed at the GC-rooted -24; the lowering-style clear writes -24
+        // after the copy to -16. Promoting -16 would rename the load to v1,
+        // which reads the cleared home.
+        ThinInstr c = mk(ThinOp::ConstInt, 1, 0, 0, 7, -24);
+        ThinInstr st = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -16);
+        ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, 0);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -24);
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -16);
+        ThinFunction f = one_block({c, st, z, clr, ld}, 3);
+        f.frame.gc_ptr_frame_offs = {-24};
+        run_pass(ext_opt::SSAPromotePass{}, f);
+        bool reads_v1 = f.blocks[0].term.ret == 1;
+        for (const auto& in : f.blocks[0].instrs)
+            if (in.op != ThinOp::ConstInt && (in.src1 == 1 || in.src2 == 1) &&
+                in.op != ThinOp::StoreFrame)
+                reads_v1 = true;
+        ck(!reads_v1 && count_op(f, ThinOp::LoadFrame) == 1,
+           "ssa: a copy of a value whose GC-rooted home is cleared later is not promoted");
+    }
+
     run_repair_pass_checks();
     run_round2_checks();
     run_round3_checks();
