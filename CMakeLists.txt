@@ -1266,6 +1266,7 @@ set_tests_properties(self_hosted_preview_smoke PROPERTIES TIMEOUT 60)
 add_test(NAME self_hosted_preview_defer_on_throw_same_fn
     COMMAND ${CMAKE_COMMAND}
             -DPREVIEW_EXE=${EMBER_SELFHOST_PREVIEW}
+            "-DEMULATOR=${EMBER_TEST_EMULATOR}"
             -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_defer_on_throw_same_fn.ember
             -DEXPECT=15 -DCHECK_BANNER=OFF
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
@@ -1298,8 +1299,11 @@ add_test(NAME ember_test_cli COMMAND ember_cli test ${CMAKE_CURRENT_SOURCE_DIR}/
             --trust-test-flags
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 300)
+if(EMBER_TEST_EMULATOR)
+    set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 1200)  # ~5-6 min solo under qemu-user
+endif()
 add_test(NAME ember_test_false_green
-         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=${EMBER_TEST_CLI}
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ember_test_false_green
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ember_test_false_green.cmake)
 set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
@@ -1554,7 +1558,7 @@ foreach(t "valid_defer_on_throw_same_fn;15" "valid_defer_on_throw_cross_frame;21
     list(GET t 0 t_name)
     list(GET t 1 t_exp)
     add_test(NAME defer_on_throw_em_${t_name}
-        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=${EMBER_TEST_CLI}
                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t_name}.em -DEXPECT=${t_exp}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
