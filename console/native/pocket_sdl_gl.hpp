@@ -1,0 +1,36 @@
+// console/native/pocket_sdl_gl.hpp - the SDL side of the GLES2 screen presenter: window + ES 2.0 context, the entry-point table,
+// DisplayGl. SDL is included here and in pocket_sdl*.cpp only; DisplayGl itself (console/display) stays SDL-free.
+#pragma once
+
+#include <string>
+
+#include <SDL.h>
+
+#include "display_gl.hpp"
+
+namespace ember::pocket {
+
+class GlPresenter {
+ public:
+  SDL_Window* win = nullptr;
+  SDL_GLContext ctx = nullptr;
+  ember::display::gl::Gles2 gl;
+  ember::display::DisplayGl dg;
+  int rgb[3] = {0, 0, 0};   // the channel sizes the context really has (SDL_GL_GetAttribute)
+  bool vsync = false;       // SDL_GL_SetSwapInterval(1) worked
+
+  // Create the window (flags | SDL_WINDOW_OPENGL) and an OpenGL ES 2.0 context, make it current, load the entry points and
+  // initialise DisplayGl. A first try asks for 8-bit RGB without alpha, depth or stencil; if the window or the context fails,
+  // one more try asks for the ES 2.0 profile only. On failure stage/reason say where it stopped and nothing is left allocated.
+  bool open(const char* title, int x, int y, int w, int h, Uint32 flags, std::string& stage, std::string& reason);
+  // The composite for the first layout (scale s), then the swap interval. False leaves the caller to close().
+  bool finish(int s, std::string& stage, std::string& reason);
+  // DisplayGl::destroy, SDL_GL_DeleteContext, SDL_DestroyWindow (in that order), then SDL_GL_ResetAttributes.
+  void close();
+  static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
+
+ private:
+  bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, std::string& stage, std::string& reason);
+};
+
+}  // namespace ember::pocket

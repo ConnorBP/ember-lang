@@ -451,15 +451,17 @@ embeds the ember language, rather than the Pocket console, needs `ember.h`.
 - **Tracked:** no.
 
 #### GA-POCKET-10 — Native screen "looks"
-- **Priority / effort / deps:** P3 · M · GA-POCKET-01/06
+- **Priority / effort / deps:** P1 (raised from P3 on 2026-12-17 at the user's request) · M · GA-POCKET-01
 - **Evidence:**
   - The web renders through a 6-pass WebGL pipeline with presets, defaulting to Soft LCD
     (`tools/display/`).
-  - The native runtime draws only the lit colour row (`main.cpp:907-925`).
-- **Gap:** The native console looks different from the web console by default.
+  - The native runtime draws only the lit colour row (`main.cpp:907-925`; after the GA-POCKET-01 split,
+    `console/native/pocket_host.cpp:546-575`): no cell-gap pixel grid, bloom or vignette.
+- **Gap:** The native console looks different from the web console by default: it is missing the
+  pixel-emulating screen shaders.
 - **Proposal:** Port `presets.json`, using GLES2 or a CPU path. Default to Crisp on handhelds
   and Soft LCD on desktop and iOS, checking output against the `tools/display/ref.py` vectors.
-- **Tracked:** no.
+- **Tracked:** TODO.md ("Native Ember Pocket Screen Shaders"). **Status:** the shaders landed on `feat/pocket-native-display` (GLES2 through SDL2, the web's GLSL generated from `display.js`, Soft LCD default with the pixel grid, quality ladder, CPU fallback; see `plan_DISPLAY.md` section 16). The on-device R36S cost and the KMSDRM/Mali GLES2 context are unverified, so the item is not closed.
 
 #### GA-POCKET-11 — Native `--watch` cart dev loop
 - **Priority / effort / deps:** P2 · M · GA-POCKET-01; GA-TOOL-03 for completion
@@ -2273,7 +2275,7 @@ by the review; pointers, not corrections).
 | GA-LANG-17 | `@layout(c)` | P3 | M | DIAG-06 |
 | GA-RT-02 | Module-level hot reload | P3 | M | — |
 | GA-EMBED-05 | MSVC | P3 | M | — |
-| GA-POCKET-10 | Native screen looks | P3 | M | POCKET-01/06 |
+| GA-POCKET-10 | Native screen looks | P1 | M | POCKET-01 |
 | GA-POCKET-12 | Android | P3 / decision | L | user decision |
 
 ### 6.2 Sequencing

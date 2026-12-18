@@ -301,6 +301,8 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
     bash -n "$PM_STAGE/Ember Pocket.sh"
     grep -q 'EMBER_POCKET_BORDER:-handheld' "$PM_STAGE/Ember Pocket.sh"
     grep -q -- '--border "$BORDER"' "$PM_STAGE/Ember Pocket.sh"
+    grep -q 'EMBER_POCKET_DISPLAY:-soft' "$PM_STAGE/Ember Pocket.sh"
+    grep -q -- '--display "$LOOK"' "$PM_STAGE/Ember Pocket.sh"
     test -x "$PM_STAGE/emberpocket/ember_pocket_native"
     test -f "$PM_STAGE/emberpocket/port.json"
     test -f "$PM_STAGE/emberpocket/scripts/launcher.ember"
@@ -336,11 +338,11 @@ EOF
 # FNV-1a of the composed window RGB bytes (one table for x64, ARM64 under QEMU, and the SDL software readback).
 WINDOW_GOLDENS_hh640="160184cc"
 WINDOW_GOLDENS_hh720="478530a7"
-WINDOW_GOLDENS_f1080="db8906a1"
-WINDOW_GOLDENS_f1179="44557b4b"
-WINDOW_GOLDENS_f1080_17="ba7166c4"
-WINDOW_GOLDENS_f1080_16="c79eab07"
-WINDOW_GOLDENS_f1080_late17="ba7166c4"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
+WINDOW_GOLDENS_f1080="74bbe901"
+WINDOW_GOLDENS_f1179="01959b47"
+WINDOW_GOLDENS_f1080_17="cbcc0564"
+WINDOW_GOLDENS_f1080_16="c05d69a7"
+WINDOW_GOLDENS_f1080_late17="cbcc0564"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
 # key|border|W|H|--input|ticks|mode|cells|screen|shell
 WIN_CASES=(
     "hh640|handheld|640|480||5|mode=handheld|cells=3|screen=80,24,480,432|shell=16,-55,608"
@@ -358,9 +360,9 @@ win_run() {  # win_run <headless|sdl> <border> <w> <h> <input> <ticks> <ppm> [ex
                 --border "$border" --width "$w" --height "$h" --dump-window-ppm "$ppm")
     if [ -n "$input" ]; then args+=(--input "$input"); fi
     if [ "$kind" = headless ]; then
-        ( unset EMBER_POCKET_BORDER; run_bin "$BIN" --headless "${args[@]}" "$@" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; run_bin "$BIN" --headless "${args[@]}" "$@" 2>&1 )
     else
-        ( unset EMBER_POCKET_BORDER; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" "$@" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" "$@" 2>&1 )
     fi
 }
 win_field() { echo "$1" | grep '^WINDOW ' | tr ' ' '\n' | grep "^$2=" | head -n 1 | cut -d= -f2-; }
@@ -429,7 +431,7 @@ case " ${EMBER_RUNNER:-} $(uname -m) " in
 esac
 prec_run() {  # prec_run <env value or -> [extra args...]
     local envv="$1"; shift
-    ( unset EMBER_POCKET_BORDER; if [ "$envv" != - ]; then export EMBER_POCKET_BORDER="$envv"; fi
+    ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; if [ "$envv" != - ]; then export EMBER_POCKET_BORDER="$envv"; fi
       run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --seed 42 --ticks 2 \
           --width 1080 --height 1920 --dump-window-ppm "$TMP_DIR/win_prec.ppm" "$@" 2>/dev/null )
 }
@@ -439,6 +441,46 @@ prec_run() {  # prec_run <env value or -> [extra args...]
 [ "$(win_field "$(prec_run full --border handheld)" border)" = handheld ] || { echo "error: CLI must beat the env" >&2; exit 1; }
 [ "$(win_field "$(prec_run handheld --border full)" border)" = full ] || { echo "error: CLI must beat the env" >&2; exit 1; }
 [ "$(win_field "$(prec_run bogus)" border)" = "$DEFAULT_BORDER" ] || { echo "error: invalid env must fall back to the platform default" >&2; exit 1; }
+
+# --display / EMBER_POCKET_DISPLAY: CLI > env > platform default (soft). The look and Calm never change headless pixels.
+[ "$(win_field "$(prec_run -)" display)" = soft ] || { echo "error: default display should be soft" >&2; exit 1; }
+[ "$(win_field "$(prec_run -)" renderer)" = cpu ] || { echo "error: headless renderer should be cpu" >&2; exit 1; }
+disp_run() {  # disp_run <env value or -> [extra args...]
+    local envv="$1"; shift
+    ( unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; if [ "$envv" != - ]; then export EMBER_POCKET_DISPLAY="$envv"; fi
+      run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --seed 42 --ticks 2 \
+          --border full --width 1080 --height 1920 --dump-window-ppm "$TMP_DIR/win_disp.ppm" "$@" 2>/dev/null )
+}
+[ "$(win_field "$(disp_run crisp)" display)" = crisp ] || { echo "error: env crisp ignored" >&2; exit 1; }
+[ "$(win_field "$(disp_run glow --display off)" display)" = off ] || { echo "error: CLI must beat the env (display)" >&2; exit 1; }
+[ "$(win_field "$(disp_run off --display glow)" display)" = glow ] || { echo "error: CLI must beat the env (display)" >&2; exit 1; }
+[ "$(win_field "$(disp_run bogus)" display)" = soft ] || { echo "error: invalid display env must fall back to soft" >&2; exit 1; }
+( export EMBER_POCKET_DISPLAY=bogus; run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --ticks 1 > /dev/null 2> "$TMP_DIR/disp_bogus.err" )
+grep -q "warning: ignoring EMBER_POCKET_DISPLAY='bogus' (expected off, crisp, soft or glow)" "$TMP_DIR/disp_bogus.err" || { echo "error: bogus EMBER_POCKET_DISPLAY must warn" >&2; exit 1; }
+( export EMBER_POCKET_CALM=2; run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --ticks 1 > /dev/null 2> "$TMP_DIR/calm_bogus.err" )
+grep -q "warning: ignoring EMBER_POCKET_CALM='2'" "$TMP_DIR/calm_bogus.err" || { echo "error: bogus EMBER_POCKET_CALM must warn" >&2; exit 1; }
+set +e
+run_bin "$BIN" --headless --display bogus --ticks 1 >/dev/null 2> "$TMP_DIR/disp_cli.err"
+DISP_RC=$?
+set -e
+[ "$DISP_RC" = 2 ] || { echo "error: --display bogus exit $DISP_RC, want 2" >&2; exit 1; }
+grep -q 'error: --display must be off, crisp, soft or glow' "$TMP_DIR/disp_cli.err" || { echo "error: --display bogus message" >&2; exit 1; }
+# The existing window goldens hold for every look and Calm.
+for dargs in "--display off" "--display glow" "--calm"; do
+    out="$(win_run headless handheld 640 480 "" 5 "$TMP_DIR/win_d.ppm" $dargs)"
+    [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_hh640" ] || { echo "error: '$dargs' hh640 win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_hh640" >&2; exit 1; }
+    out="$(win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_d.ppm" $dargs)"
+    [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080" ] || { echo "error: '$dargs' f1080 win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_f1080" >&2; exit 1; }
+done
+# --dump-screen-state: 46,158 bytes, 'EPSS' v1, look byte, calm byte.
+for spec in "off:0" "crisp:1" "soft:2" "glow:3"; do
+    lk="${spec%%:*}"; want="${spec##*:}"
+    win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_d.ppm" --display "$lk" --calm --dump-screen-state "$TMP_DIR/ss_$lk.bin" >/dev/null
+    [ "$(wc -c < "$TMP_DIR/ss_$lk.bin")" = 46158 ] || { echo "error: screen state size $(wc -c < "$TMP_DIR/ss_$lk.bin"), want 46158" >&2; exit 1; }
+    [ "$(head -c 5 "$TMP_DIR/ss_$lk.bin" | od -An -tx1 | tr -d ' \n')" = 4550535301 ] || { echo "error: screen state magic/version" >&2; exit 1; }
+    [ "$(od -An -tu1 -j5 -N3 "$TMP_DIR/ss_$lk.bin" | tr -s ' ')" = " $want 0 1" ] || { echo "error: screen state look/level/calm for $lk: $(od -An -tu1 -j5 -N3 "$TMP_DIR/ss_$lk.bin")" >&2; exit 1; }
+    [ "$(od -An -tx1 -j8 -N4 "$TMP_DIR/ss_$lk.bin" | tr -d ' \n')" = 0000803f ] || { echo "error: screen state gain must be 1.0f" >&2; exit 1; }
+done
 
 # --dump-ppm is still the 480x432 lit framebuffer, whatever the border.
 for b in handheld full; do
@@ -510,9 +552,9 @@ ptr_run() {  # ptr_run <headless|sdl> <tag> [args...]: fresh scripts + saves, st
     mkdir -p "$TMP_DIR/ptr_saves_$tag"
     local args=(--scripts-dir "$TMP_DIR/ptr_scripts_$tag" --saves-dir "$TMP_DIR/ptr_saves_$tag" --seed 42 "${PTR_ARGS[@]}" "$@")
     if [ "$kind" = headless ]; then
-        ( unset EMBER_POCKET_BORDER; run_bin "$BIN" --headless "${args[@]}" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; run_bin "$BIN" --headless "${args[@]}" 2>&1 )
     else
-        ( unset EMBER_POCKET_BORDER; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" 2>&1 )
     fi
 }
 ptr_fb() { echo "$1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p'; }

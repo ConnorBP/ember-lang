@@ -114,6 +114,9 @@ halos; Warm glow makes the whole fire ramp glow. They never change a stored colo
 the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
+The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
+shaders: it starts in Soft LCD, **F3** (or **L1 + R1** held together on a gamepad) cycles them, and `--display
+off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
 cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*

@@ -136,13 +136,14 @@ constexpr NameItem kStripeName[3] = {
   {"POCKET", 150, Col::Label, 48, 0},
 };
 struct HintLabel { const char* target; const char* text; bool pill_local; int x, y; int cap; Col color; int alpha; };   // alpha 255 when none
-constexpr HintLabel kHintLabels[6] = {
+constexpr HintLabel kHintLabels[7] = {
   {"a", "Z", false, 8825, 11023, 140, Col::White, 217},
   {"b", "X", false, 7025, 11923, 140, Col::White, 217},
   {"start", "ENTER", true, 0, 812, 140, Col::Label, 255},
   {"select", "SHIFT", true, 0, 812, 140, Col::Label, 255},
   {"dpad", "ARROWS", false, 2250, 13043, 140, Col::Label, 255},
   {"menu", "F1", false, 7500, 9318, 140, Col::Label, 255},
+  {"screen", "F3 SCREEN", false, 4450, 9318, 140, Col::Label, 255},
 };
 constexpr const char* kHitOrder[7] = {"dpad", "a", "b", "start", "select", "menu", "hints"};
 

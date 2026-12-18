@@ -633,11 +633,11 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU)
+      - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip \
-            g++-aarch64-linux-gnu qemu-user
+            g++-aarch64-linux-gnu qemu-user libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri
       - name: Configure + build ember_pocket_native
         run: |
           cmake -G Ninja \
@@ -647,11 +647,25 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native console_bootloader_test pocket_shell_test
+            --target ember_pocket_native console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell)$' --output-on-failure
+          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen)$' --output-on-failure
+      - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
+        env:
+          EMBER_REQUIRE_GL: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EGL_PLATFORM: surfaceless
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_display_gl$' --output-on-failure
+      - name: Run the real binary's display shaders (SDL offscreen + Mesa llvmpipe EGL device); a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_display_e2e$' --output-on-failure
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native

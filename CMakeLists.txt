@@ -3061,7 +3061,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 find_package(SDL2 QUIET)
                 if(SDL2_FOUND)
-                    target_sources(ember_pocket_native PRIVATE console/native/pocket_sdl.cpp)
+                    target_sources(ember_pocket_native PRIVATE console/native/pocket_sdl.cpp console/native/pocket_sdl_gl.cpp)
                     target_compile_definitions(ember_pocket_native PRIVATE EMBER_POCKET_SDL2)
                     if(TARGET SDL2::SDL2)
                         target_link_libraries(ember_pocket_native PRIVATE SDL2::SDL2)
@@ -3092,6 +3092,43 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME pocket_shell COMMAND pocket_shell_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_shell PROPERTIES TIMEOUT 120)
+
+            # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
+            # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
+            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp)
+            target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+            target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
+            add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
+            target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
+            target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
+            target_compile_options(pocket_display_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME pocket_display COMMAND pocket_display_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display PROPERTIES TIMEOUT 120)
+            # DisplayGl on a real GLES2 context (EGL surfaceless, Mesa llvmpipe), compared with the ref.py images in
+            # console/tests/display_expected (tools/display/make_native_expected.py). Exit 77 (SKIP) when no GL context can be made.
+            add_executable(pocket_display_gl_test console/tests/pocket_display_gl_test.cpp)
+            target_include_directories(pocket_display_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_link_libraries(pocket_display_gl_test PRIVATE ember_pocket_display ${CMAKE_DL_LIBS})
+            target_compile_options(pocket_display_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+            if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
+                # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the
+                # dumped state; exit 77 (SKIP) without a software EGL device or an offscreen OpenGL ES 2.0 context.
+                add_test(NAME pocket_display_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
+                set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
+            find_program(EMBER_NODE_EXE node)
+            if(EMBER_NODE_EXE)
+                add_test(NAME display_native_gen
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/display/gen_native_display.cjs --check ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(display_native_gen PROPERTIES TIMEOUT 60)
+            endif()
         endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})

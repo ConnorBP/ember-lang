@@ -31,3 +31,4 @@ editors/vscode/*.vsix
 /build_wasm_console
 /build_wasm_console_js
 .wrangler/
+tools/display/__pycache__/

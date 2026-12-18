@@ -211,6 +211,42 @@ echo "== [shell] Running pocket_shell_test (integer border layout, hit test, Poi
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_shell_test
 $QEMU_CMD "$BUILD_DIR/pocket_shell_test" --repo "$REPO_ROOT"
 
+echo "== [display] Running pocket_display_test (GL-free display core: LUT, blur weights, cell gap, ladder, pass plan) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
+$QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
+
+echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
+# Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.
+# These arm64 GL runs are local-only: CI has no arm64 Mesa, so they are never enforced there (the x64 runs are, with EMBER_REQUIRE_GL=1).
+set +e
+LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless timeout -k 5 900 $QEMU_CMD "$BUILD_DIR/pocket_display_gl_test" --repo "$REPO_ROOT"
+GL_RC=$?
+set -e
+if [ "$GL_RC" -eq 77 ]; then
+    echo "SKIP: pocket_display_gl_test found no arm64 GLES2 context under QEMU"
+elif [ "$GL_RC" -ne 0 ]; then
+    echo "FAIL: pocket_display_gl_test exited $GL_RC under QEMU" >&2
+    exit "$GL_RC"
+fi
+
+echo "== [display-e2e] Running test_display_gl.sh (the real binary, SDL offscreen + arm64 llvmpipe, window vs DisplayGl) under QEMU ($QEMU_CPU)"
+# Only when this build has SDL2 (a headless-only build cannot open a window). Exit 77 = SKIP; EMBER_REQUIRE_GL is not applied.
+if grep -aq 'DISPLAY gles2' "$NATIVE_BIN"; then
+    set +e
+    LIBGL_ALWAYS_SOFTWARE=1 bash "$REPO_ROOT/console/linux/test_display_gl.sh" "$NATIVE_BIN" "$BUILD_DIR/pocket_display_gl_test"
+    E2E_RC=$?
+    set -e
+    if [ "$E2E_RC" -eq 77 ]; then
+        echo "SKIP: test_display_gl.sh found no arm64 GLES2 context under QEMU"
+    elif [ "$E2E_RC" -ne 0 ]; then
+        echo "FAIL: test_display_gl.sh exited $E2E_RC under QEMU" >&2
+        exit "$E2E_RC"
+    fi
+else
+    echo "SKIP: this arm64 build has no SDL2 (headless-only); no windowed e2e"
+fi
+
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
     CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"

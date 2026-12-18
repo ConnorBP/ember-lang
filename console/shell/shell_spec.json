@@ -61,7 +61,8 @@
       { "for": "start",  "text": "ENTER",  "pill_local": [0, 812], "cap": 140, "color": "label" },
       { "for": "select", "text": "SHIFT",  "pill_local": [0, 812], "cap": 140, "color": "label" },
       { "for": "dpad",   "text": "ARROWS", "at": [2250, 13043], "cap": 140, "color": "label" },
-      { "for": "menu",   "text": "F1",     "at": [7500, 9318],  "cap": 140, "color": "label" }
+      { "for": "menu",   "text": "F1",     "at": [7500, 9318],  "cap": 140, "color": "label" },
+      { "for": "screen", "text": "F3 SCREEN", "at": [4450, 9318], "cap": 140, "color": "label" }
     ]
   },
   "hit_order": ["dpad", "a", "b", "start", "select", "menu", "hints"]

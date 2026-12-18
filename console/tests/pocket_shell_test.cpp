@@ -503,11 +503,11 @@ struct Golden { Border bd; int w, h; State st; const char* name; uint32_t fnv; }
 static const Golden kGoldens[] = {
     {Border::Handheld, 640, 480, {0, false, true}, "handheld 640x480", 0x021fa5a0},
     {Border::Handheld, 720, 720, {0, false, true}, "handheld 720x720", 0x617d2c85},
-    {Border::Full, 1080, 1920, {0, false, true}, "full 1080x1920 hints on", 0xeb097e93},
-    {Border::Full, 1179, 2556, {0, false, true}, "full 1179x2556 hints on", 0xc98fcabd},
+    {Border::Full, 1080, 1920, {0, false, true}, "full 1080x1920 hints on", 0xa56e7ee3},
+    {Border::Full, 1179, 2556, {0, false, true}, "full 1179x2556 hints on", 0x2e687ac9},
     {Border::Full, 1080, 1920, {0, false, false}, "full 1080x1920 hints off", 0x3606b7b5},
-    {Border::Full, 1080, 1920, {0xFF, false, true}, "full 1080x1920 pressed=0xFF", 0x4791359e},
-    {Border::Full, 1080, 1920, {0, true, true}, "full 1080x1920 menu_down", 0xc3b4705a},
+    {Border::Full, 1080, 1920, {0xFF, false, true}, "full 1080x1920 pressed=0xFF", 0x5773d9ae},
+    {Border::Full, 1080, 1920, {0, true, true}, "full 1080x1920 menu_down", 0x1df9d8ba},
 };
 
 static void check_bare_fallback() {
