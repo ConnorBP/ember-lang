@@ -105,7 +105,9 @@ Two more problems:
   - `self_hosted/codegen.ember:62-69,149-203` keeps a dozen more stride-N tables.
   - Name lookups are linear scans, because maps cannot take string keys (`self_hosted/sema.ember:48`).
 
-### 1.3 Pre-existing safety bug: a view of a GC box outlives the box (untracked)
+### 1.3 Pre-existing safety bug: a view of a GC box outlives the box (RESOLVED by rejection, `fix/gc-box-view-uaf`)
+
+**Resolved.** Sema now rejects a view (`[..]`, `[a..b]`, `[a..]`, `[..b]`) of a fixed array or bounded list whose storage is inside a GC object, unless the view is the direct base of an index. See `docs/spec/TYPE_SYSTEM.md` section 4. `delete` frees at once, so rooting could not have covered p17. The text below describes the bug as found; p12 now fails to compile (copy first: `let a = *p; total(a[..])`) and p13 reports the new error.
 
 `new T[N]()` creates a GC heap box. `(*p)[..]` makes a `T[]` view of it (p12 runs and returns 42). Sema classifies the view as a stack view, so it cannot be returned. But the view is not a GC root.
 
@@ -124,7 +126,23 @@ fn main() -> i64 {
 ```
 
 - It is not in GAP_ANALYSIS, TODO or the specs, and no fixture covers `new T[N]`.
-- It needs its own item. Possible fixes:
+- Probe table before the fix (x64 JIT; no passes and the full spec agreed, and the interpreter agreed on those it was run on):
+
+  | Probe | Shape | Result |
+  |---|---|---|
+  | p16, p17 | `(*p)[..]` + `p = null` / `delete p` + collect | 99 |
+  | v01, v02 | `(*p)[2..10]`, `(*p)[1..]` + delete | 99 |
+  | v03, v04, v17 | `o.arr[..]`, `o.inner.arr[..]` through a `*S` | 99 (v04 with delete: 0 with the full spec) |
+  | v30, v20 | `(*p)[1].arr[..]`, box of structs | 99 |
+  | v05 | view passed to a callee that nulls the global and collects | 99 |
+  | v07, v12, v29 | view in a local struct, view of a view, ternary of views | 99 |
+  | v08, v21 | coroutine / thread worker holding a view | 99 |
+  | v18, w07 | `for (x in (*g)[..])` with a collect mid-loop | 106 |
+  | v13 | auto-collect, no `gc_collect()` | 99 |
+  | y02-y04 | `(*mk())[..]`, `mk().arr[..]`, `(*h.b)[..]` | 99 |
+
+  Already safe: `for (x in *g)` / `g.arr` (sema desugars to per-iteration indexing, traps cleanly), and indexing whose index expression collects (`(*g)[f()]`, `g.parts[f()]`: the base `*T` stays spilled in a GC slot until the access). Lambdas cannot capture a slice, and a stack view cannot be stored in a heap object or global. On the console `new`/`delete`/`gc_collect` are unavailable, so no cart is affected; no tracked source used a GC view.
+- It needed its own item. Possible fixes were:
   - keep a `*T` box rooted while a view derived from it is live in the frame;
   - or reject views of GC-box contents.
 - It gates option D (GC-owned containers) and phase 5.
@@ -253,7 +271,7 @@ These are free functions. Method-call sugar gives `xs.push(v)` automatically. A 
   - `c[..]` is `c.items[..c.len]`.
   - The bounds-elim pass already reasons about both checks.
 - **No new ThinOps, no natives, no quota, no GC.** The only limits are the 32 KiB frame budget for locals and the 1 MiB console globals block.
-- **No views through GC refs (R2.6, phase 1).** `p.list[..]` where the list lives in a GC object or box is a sema error ("inside a GC object"): index it instead. Fixed arrays still have this hole (a follow-up).
+- **No views through GC refs (R2.6, phase 1).** `p.list[..]` where the list lives in a GC object or box is a sema error ("inside a GC object"): index it instead. The hole is closed for fixed arrays too: one rule (`gc_storage`) covers lists and fixed arrays, including through nested fields and elements (`o.inner.arr[..]`, `(*p)[1].arr[..]`, `GRID[i].cells[..]`) and ternary arms; a view that is directly indexed (`p.a[..5][4]`) is exempt (`fix/gc-box-view-uaf`).
 - **Views** follow the existing `T[N]` rules exactly:
   - a view of a local is a stack view (cannot be returned or stored to a global);
   - a view of a global is a global view (returnable).
@@ -650,7 +668,7 @@ push(trail, Vec2 { x: 1.0, y: 2.0 });
 
 - [ ] **Typed containers, phase 0: decisions and the GC-view safety fix** (GA-LANG-14; new item for §1.3; S; deps: none)
   - The user picks the spelling (A1, A2, B or C) and answers the open questions below. This note has landed as `docs/planning/plan_TYPED_CONTAINERS.md`; add its §1 probes as tests.
-  - File and fix the GC-box view use-after-free (p16/p17: a `(*p)[..]` view outlives `p = null` / `delete p` + `gc_collect()`). Either keep the box rooted while a derived view is live in the frame, or reject views of GC-box contents.
+  - File and fix the GC-box view use-after-free (p16/p17: a `(*p)[..]` view outlives `p = null` / `delete p` + `gc_collect()`). Either keep the box rooted while a derived view is live in the frame, or reject views of GC-box contents. **Outcome: fixed by rejection in sema (`fix/gc-box-view-uaf`); p16/p17 are `sema_invalid_gc_view_*` fixtures.**
   - Fix `docs/guide/20-api/50-arrays.md:15`, which claims handles are reclaimed when unreachable.
   - **Verify:** p16 and p17 return 7 or trap, under ASan, with no passes and with the full `--passes` list, on x64, the interpreter and ARM64 QEMU.
 
@@ -797,7 +815,7 @@ Evidence tags: **[probe]** = run with `design/bin/ember_cli`, with no passes and
 3. **for-each over a fixed array is rejected today** ("for-each iterable must be a slice, array handle, or map/host collection handle (got i64[4])") **[probe u4]**. For-each over a bounded list is therefore new work in lowering and in the tree-walker, not a reuse. Make §4.8's aside the plan: desugar container for-each to an index loop in sema, so one implementation serves every backend. Decide whether `for (x in a)` on plain `T[N]` lands at the same time.
 4. **§4.1 and §4.9 disagree on the check count.** §4.1 lowers `c[i]` as a sub-slice check (`len <= N`) plus a slice check (`i < len`); §4.9 says "one bounds check". One check (`i <u len`) is sound only if `len <= N` is an invariant. State the invariant and what protects it: `.len` is read-only, `items` cannot be named by user code, and storage is zero-initialized. Otherwise keep both checks and correct §4.9.
 5. **"Zero value = empty" holds for locals too, but nothing pins it.** `let mut b: B;` reads as zero, including when re-entered in a loop body after being dirtied **[probe v1, u6]**. No fixture or doc guarantees it. Phase 1 must add that fixture on every backend, because an uninitialized `len` would expose stale stack contents.
-6. **A bounded list inside a GC box widens p16.** `(*p).pool[..]` is the same unrooted view. Phase 1 must reject views of bounded lists reached through `*T` until the phase 0 fix lands.
+6. **A bounded list inside a GC box widens p16.** `(*p).pool[..]` is the same unrooted view. Phase 1 rejects views of bounded lists reached through `*T` (R2.6); the phase 0 fix has since landed and generalized that rule to fixed arrays.
 
 Also: `= [a, b]` for a global needs new work, since a struct literal holding an array literal is rejected in a global initializer today ("a fixed-array array literal may only appear as a `let`/`const` initializer") **[probe u3]**. The no-initializer form is unaffected.
 
@@ -840,7 +858,7 @@ Also: `= [a, b]` for a global needs new work, since a struct literal holding an 
 
 ### R6. Phasing
 
-- **Phase 0 is not "S".** Rooting a view's box needs frame-map work on three backends; rejecting views of box contents breaks p12, which works today. Split it: decisions and the docs fix (S), and the GC-view fix as its own P0 safety item (M). Phase 1 does not depend on the fix if R2.6 is applied.
+- **Phase 0 is not "S".** (Outcome: the rejection route was taken and needed no backend work.) Rooting a view's box needs frame-map work on three backends; rejecting views of box contents breaks p12, which works today. Split it: decisions and the docs fix (S), and the GC-view fix as its own P0 safety item (M). Phase 1 does not depend on the fix if R2.6 is applied.
 - **Phase 1 "M, 1–2 weeks" is plausible** with R2.1 and R2.3 applied (no parameter passing, for-each desugared in sema).
 - **Phase 2 should assume its own per-context table as the baseline,** not a fallback, and hand requirements (d) and (e) to the batch-2 owners now while GA-SAFE-03 is still being built. Its "L" estimate should grow by the R3 items: view accounting across coroutines and workers, the type id, the hot-swap sweep.
 - **Phase 5 does not reach carts** (R3.9). State that in §9.

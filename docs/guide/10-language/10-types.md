@@ -232,6 +232,17 @@ fn main() -> i64 {
 }
 ```
 
+A view cannot be taken of an array or list that lives inside a GC object (something made with `new`, reached
+through a `*T`): `(*p)[..]` and `p.arr[..]` are compile errors, because the view would not keep the object alive.
+Index it directly (`(*p)[i]`), or copy it into a local first and view the copy:
+
+```ember
+let a = *p;          // a local copy of the boxed array
+total(a[..]);        // fine: a view of a frame-local array
+```
+
+A view that is indexed at once (`p.a[..5][4]`) is allowed, and views of slices are never restricted.
+
 A user function, native or callable variable named `len` takes over the name `len(...)` in its function; `.len`
 on a struct that has a real `len` field means that field.
 

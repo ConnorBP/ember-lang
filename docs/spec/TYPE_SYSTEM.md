@@ -213,6 +213,32 @@ script-visible concept simply don't exist).
   and `../MIGRATING_AUDIT_2026-12.md` section 1 has before/after snippets.
   Array literals are frame temporaries; only views over global arrays changed
   (a global's own storage is not a frame temporary).
+- **No views of GC storage.** A view (`B[..]`, `B[a..b]`, `B[a..]`, `B[..b]`) of a
+  fixed array `T[N]` or a bounded list `T[..N]` is a compile error when the
+  array or list is stored inside a GC object (something reached through `new`).
+  The place is "in GC storage" (`gc_storage`) when it is:
+  - a dereference `*x`;
+  - a field `x.f` where `x` is a `*S` (auto-deref), or where `x` is itself in
+    GC storage (`o.arr`, `(*o).arr`, `o.inner.arr`);
+  - an element `x[i]` of a fixed array, a list or a view whose base is in GC
+    storage (`(*p)[1].arr`, `GRID[i].cells` when `GRID` is in GC storage); an
+    element of a slice is never GC storage, because no slice may point into
+    the GC heap under this rule;
+  - a view `x[..]` of such an array or list, or either arm of a ternary
+    (`(c ? *p : a)[..]`).
+  Identifiers, calls and literals are not GC storage by themselves, but
+  `mk().arr` and `*mk()` are still caught through the field and deref cases.
+  Views of slices (`s[1..]`, `h.s[1..]`) are never rejected.
+
+  *Why:* a view is two words and not a GC root, and its pointer is an interior
+  pointer the collector does not recognize; `delete` frees the object at once,
+  so the view would dangle after `p = null` plus a collection, or after
+  `delete p`. *Exemption:* a view that is the direct base of an index
+  (`p.a[..5][4]`, and the compiler's own lowering of `pop(*q)`) never outlives
+  the statement and is allowed. *Workarounds:* index the array (`(*p)[i]`,
+  `p.arr[i]`), or copy it into a local and view the copy (`let a = *p;` or
+  `let a = p.arr;`, then `a[..]`). `for (x in *p)` and `for (x in p.arr)`
+  are unaffected (they are desugared to per-iteration indexing).
 - **Bounds check**: always at runtime on index (Section 3/CODEGEN_SPEC.md Section 9)
   since `len` is a runtime field, never compile-time-known even if
   `ptr` happens to be.
@@ -1235,7 +1261,8 @@ a[i]`; assign to a local first (`let e = pop(c); return e;`). Likewise for
 - `c[..]` and `c[a..b]` produce `T[]` slice views of the live elements and
   follow the slice escape rules of §4 (a view cannot be returned, stored in a
   global, or kept past the list's frame). The upper bound is checked against
-  `len`. **No views of a list that lives inside a GC object**: index it
+  `len`. **No views of a list that lives inside a GC object** (the rule
+  in §4, "No views of GC storage", which also covers fixed arrays): index it
   instead (the view could outlive the object).
 - **Lists are not passed or returned by value.** Pass a view (`f(c[..])`).
   Structs that contain a list are passable and returned by value like any
