@@ -1,0 +1,15 @@
+// expect: 77
+// GA-LANG-14 phase 1: user fns named cap / len taking two ints keep working next to the bounded-list
+// builtins cap(c) and len(c); a local variable named cap does not break them either.
+namespace ns { fn len(a: i64, b: i64) -> i64 { return a * b; } }
+fn cap(a: i64, b: i64) -> i64 { return a + b; }
+fn main() -> i64 {
+    let c: i64[..4] = [1, 2, 3];
+    let mut t: i64 = cap(10, 20);       // 30
+    t += cap(c);                        // 4
+    t += len(c);                        // 3
+    t += ns::len(3, 4);                 // 12 -> 49
+    let cap: i64 = 28;
+    t += cap;
+    return t;                           // 77
+}

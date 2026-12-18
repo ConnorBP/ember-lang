@@ -308,10 +308,14 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // is_native / script_slot / module_alias / is_indirect.
                          ExprPtr lambda_target;
                          bool is_lambda_call = false;
+                         // GA-LANG-14: a bounded-list builtin call (`len`/`cap`) handled by sema; the
+                         // lowered expression replaces this node before lowering (see Checker::tc_swap).
+                         ExprPtr tc_lowered;
     EMBER_AST_ITERATIVE_TEARDOWN(CallExpr)
     void release_children(std::vector<ExprPtr>& o) override {
         for (auto& a : args) ast_detail::take(o, a);
         ast_detail::take(o, receiver); ast_detail::take(o, indirect_target); ast_detail::take(o, lambda_target);
+        ast_detail::take(o, tc_lowered);
     } };
 struct IndexExpr: Expr { ExprPtr base, index;
                          // compile-time bounds folding (sema.cpp's IndexExpr

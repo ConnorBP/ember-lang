@@ -1,0 +1,5 @@
+// expect-error: through a variable path
+// GA-LANG-14 phase 1: a list base with a call in its path is rejected (len would be read twice).
+global pools: i64[..4][..2];
+fn k() -> i64 { return 1; }
+fn main() -> i64 { return pools[k()][0]; }

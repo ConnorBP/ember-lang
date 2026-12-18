@@ -1,0 +1,20 @@
+// expect: 100
+// flags: --debug
+// GA-LANG-14 phase 1: len / cap of a bounded list in every spelling (c.len, len(c), c.len(), cap(c),
+// c.cap()); cap is a compile-time constant: it folds in a global initializer and in static_assert.
+global parts: i64[..8] = [1, 2, 3];
+global n: i64 = cap(parts) * 2;
+static_assert(cap(parts) == 8, "cap");
+fn main() -> i64 {
+    static_assert(cap(parts) == 8, "cap in fn");
+    let c: i64[..4] = [1, 2];
+    let mut t: i64 = 0;
+    t += c.len;            // 2
+    t += len(c);           // 2
+    t += c.len();          // 2
+    t += cap(c);           // 4
+    t += c.cap();          // 4
+    t += n;                // 16 -> 30
+    t += len(parts) + parts.len() + cap(parts);   // 3 + 3 + 8 -> 44
+    return t + 56;
+}

@@ -4620,6 +4620,7 @@ void CG::eval(const Expr& ex) {
         return;
     }
     if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (c->tc_lowered) cg_fail("internal: typed-container call reached lowering unresolved");
         // Compile-time-folded assert_eq_* (sema.cpp's CallExpr check): both
         // arguments were compile-time constants that compared equal, so
         // sema already proved this call can never trap. Emit NOTHING.

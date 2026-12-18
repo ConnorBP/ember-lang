@@ -1090,6 +1090,65 @@ int main() {
     }
 #endif
 
+    // [20] GA-LANG-14 phase 1: bounded list element access, views and len / cap on the tree-walker.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_len_user_fn", "blist_index_matchdefer"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[20] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_blist_index_matchdefer.ember");
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            check(ok && v == 29, "[20] tree-walker executes valid_blist_index_matchdefer == 29", e);
+        }
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"index read/write",
+             "fn main() -> i64 { let mut c: i64[..4] = [10, 20, 30]; c[1] += 5; c[2]++; c[0] = c[2];"
+             " return c[0] + c[1] + c[2] + c.len + cap(c); }", 31 + 25 + 31 + 3 + 4},
+            {"struct elements",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..3] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }];"
+             " c[1].b += 10; c[0] = c[1]; return c[0].b + c[1].a; }", 14 + 3},
+            {"views",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3]; let s = c[1..c.len]; c[..][0] = 9;"
+             " return s.len * 10 + c[0] + len(c[..]); }", 20 + 9 + 3},
+            {"view index",
+             "fn main() -> i64 { let mut a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8]; let n: i64 = 5; a[..n][2] = 40;"
+             " return a[..n][2] + a[..n][4]; }", 45},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[20] tree-walker executes bounded-list leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let c: i64[..4] = [1, 2]; return c[c.len]; }"),
+              "[20] tree-walker traps (SIGILL) on c[c.len]", "");
+        check(tw_traps_leaf("fn main() -> i64 { let mut c: i64[..4] = [1, 2]; c[2] = 1; return c.len; }"),
+              "[20] tree-walker traps (SIGILL) on a write past len", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8]; let n: i64 = 9; return a[..n][0]; }"),
+              "[20] tree-walker traps (SIGILL) on a view bound past N", "");
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

@@ -1,0 +1,18 @@
+// expect: 66
+// GA-LANG-14 phase 1: a list is indexed by any integer type (u8, u16, u32, u64, i32, i64): no
+// conversion is needed at the access, for reads and writes.
+global g: i64[..8] = [1, 2, 3, 4, 5, 6, 7, 8];
+fn main() -> i64 {
+    let mut c: i64[..8] = [10, 20, 30, 40];
+    let a: u8 = 1;
+    let b: u16 = 2;
+    let d: u32 = 3;
+    let e: u64 = 0;
+    let f: i32 = 1;
+    let mut t: i64 = c[a] + c[b] + c[d] + c[e] + c[f];  // 20+30+40+10+20 = 120
+    c[a] = 1; c[b] = 2; c[d] = 3; c[e] = 4; c[f] += 10; // c = 4, 11, 2, 3
+    t += c[0] + c[1] + c[2] + c[3];                     // 20 -> 140
+    g[a] += g[b]; g[d] = g[e] + g[f];                   // g[1] = 5, g[3] = 1 + 5 = 6
+    t += g[1] + g[3];                                   // 11 -> 151
+    return t - 85;
+}

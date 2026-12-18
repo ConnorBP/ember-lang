@@ -246,6 +246,9 @@ run_one tests/lang/valid_repeat_global.ember                  "RESULT 100"
 run_one tests/lang/valid_repeat_local.ember                   "RESULT 26"
 run_one tests/lang/valid_blist_decl.ember                     "RESULT 78"
 run_one tests/lang/valid_blist_sizeof.ember                   "RESULT 72"
+run_one tests/lang/valid_blist_index.ember                    "RESULT 156"
+run_one tests/lang/valid_blist_views.ember                    "RESULT 100"
+run_one tests/lang/runtime_trap_blist_index_past_len.ember    "TRAP bounds check"
 
 echo
 echo "$PASS passed, $FAIL failed"

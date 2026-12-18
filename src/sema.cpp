@@ -920,8 +920,15 @@ struct Checker {
     }
     static std::string expr_chain_text(const Expr& e) {
         if (auto* id = dynamic_cast<const Ident*>(&e)) return id->name;
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) return expr_chain_text(*fe->base) + "." + fe->field;
+        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+            if (fe->tc_internal) return expr_chain_text(*fe->base);   // a bounded list's synthesized `items`
+            return expr_chain_text(*fe->base) + "." + fe->field;
+        }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+            auto* bf = v->base ? dynamic_cast<const FieldExpr*>(v->base.get()) : nullptr;
+            if (bf && bf->tc_internal && !v->lo) return expr_chain_text(*v->base);   // list element / view desugar
+        }
         if (auto* v = dynamic_cast<const ViewExpr*>(&e))
             return v->base ? expr_chain_text(*v->base) + "[" + (v->lo ? "i" : "") + ".." + (v->hi ? "j" : "") + "]" : "?";
         return "?";
@@ -1364,6 +1371,7 @@ struct Checker {
     // remain available only through source-level `as`.
     const Type* check_value(ExprPtr& slot, const Type* want, bool allow_struct_ret_call = false) {
         const Type* got = check_expr(*slot, want, allow_struct_ret_call);
+        tc_swap(slot);   // GA-LANG-14: a handled len / cap builtin call becomes its lowered node
         // Integer literals retain contextual adaptation (including a fitting
         // literal's signedness); non-literal values obey widening-only.
         if (dynamic_cast<IntLit*>(slot.get()) && want && want->same(*got)) return got;
@@ -1909,7 +1917,8 @@ struct Checker {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_expr");
         if (!slot) return;
         if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
-        if (auto* ea = len_pass ? nullptr : dynamic_cast<EnumAccessExpr*>(slot.get())) {
+        if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
+        if (auto* ea = (len_pass || tc_pass) ? nullptr : dynamic_cast<EnumAccessExpr*>(slot.get())) {
             // Tier 1 namespaces: Foo::x where Foo is a namespace (not an enum)
             // is a namespace-global access. Rewrite to an Ident with the
             // qualified name so check_expr resolves it as a global.
@@ -2142,6 +2151,18 @@ struct Checker {
     void tc_validate_synth_decls();
     void tc_reject_by_value(const Type& t, bool is_ret, const std::string& who, const Loc& loc);
     void tc_check_callable_type(const Type* t, const Loc& loc, int depth = 0);
+    // element access, views and the len / cap builtins (step 3)
+    std::vector<ExprPtr> tc_probes;                            // peek clones kept alive until sema ends
+    bool tc_pass = false;                                      // slot-walker mode: swap handled builtin calls
+    bool tc_calls_made = false;                                // any CallExpr got a tc_lowered
+    const Type* tc_peek(const Expr& path);
+    ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
+    bool tc_gc_view_base(const Expr& checked_base) const;
+    bool tc_arg_is_list(CallExpr& c);
+    bool tc_try_builtin_call(CallExpr& c);
+    void tc_swap(ExprPtr& slot);
+    void tc_resolve_slot(ExprPtr& slot);
+    void resolve_tc_calls();
 
     void push_scope() { scopes.emplace_back(); }
     void pop_scope()  { scopes.pop_back(); }
@@ -4542,6 +4563,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             return e.ty;
         }
+        if (tc_try_builtin_call(*c)) return c->ty;   // GA-LANG-14: len / cap of a bounded list
         // f-string interpolation sentinel (Item D - synthesized by the
         // parser's build_fstring_expr around every {expr} segment, never
         // user-callable). Resolve BEFORE the normal natives lookup below:
@@ -4950,7 +4972,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     "), which hides the builtin len(); write x.len", c->loc.line, c->loc.col);
                 e.ty = intern(type_i64()); return e.ty;
             }
-            sema_err("unknown function '" + c->name + "'", c->loc.line, c->loc.col);
+            {
+                std::string unk = "unknown function '" + c->name + "'";
+                if ((c->name == "len" || c->name == "cap") && c->module_alias.empty()) {
+                    const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
+                    if (a1 && !tc::is_pure_path(*a1) && tc_arg_is_list(*c))
+                        unk += " (the bounded-list builtin needs a variable path such as `pool` or "
+                               "`world.pools[k]` as its first argument)";
+                }
+                sema_err(unk, c->loc.line, c->loc.col);
+            }
             e.ty = intern(type_void()); return e.ty;
         }
         resolved_qualified:
@@ -5715,7 +5746,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
         // base[index]: base must be a fixed array T[N] or a slice T[]
         // (codegen Section index-expr - CG::eval's IndexExpr case).
+        // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
+        // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
+        ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
         const Type* bt = check_expr(*ix->base);
+        if (const Type* titems = tc_items(bt)) {
+            if (!tc_pristine) {
+                sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
+                    "`world.pools[k][i]`); compute the index into a local first", ix->loc.line, ix->loc.col);
+                check_expr(*ix->index);
+                e.ty = titems->elem ? intern(*titems->elem) : intern(type_void()); return e.ty;
+            }
+            ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
+            bt = ix->base->ty;
+        }
         const Type* it = check_expr(*ix->index);
         if (!is_num_int(it))
             sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
@@ -5770,9 +5814,32 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // integers checked like an index, with a runtime 0 <= lo <= hi <= len
         // check (BoundsCheck) unless both fold in range on a fixed array.
         // a string literal base is a u8[] (not an implicit string handle)
+        ExprPtr tc_pristine = tc::is_pure_path(*v->base) ? tc::clone_pure(*v->base) : nullptr;   // GA-LANG-14
         const Type* bt = dynamic_cast<StringLit*>(v->base.get())
             ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
             : check_expr(*v->base);
+        if (const Type* titems = tc_items(bt)) {   // GA-LANG-14: bounded list view
+            if (tc_gc_view_base(*v->base)) {
+                sema_err("cannot take a view of a bounded list inside a GC object; index it (`p.parts[i]`) "
+                    "or copy the elements out", v->loc.line, v->loc.col);
+                e.ty = intern(make_slice(titems->elem)); return e.ty;
+            }
+            if (!tc_pristine) {
+                sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
+                    "`world.pools[k][i]`); compute the index into a local first", v->loc.line, v->loc.col);
+                e.ty = intern(make_slice(titems->elem)); return e.ty;
+            }
+            if (!v->lo && !v->hi) {   // c[..] -> c.items[..c.len]
+                v->base = tc::internal_field(std::move(v->base), "items", v->loc);
+                v->base->ty = titems;
+                v->hi = tc::field(std::move(tc_pristine), "len", v->loc);
+                check_expr(*v->hi);
+                bt = titems;
+            } else {                    // c[a..b] -> (c.items[..c.len])[a..b]
+                v->base = tc_view_of(std::move(v->base), std::move(tc_pristine), titems, v->loc);
+                bt = v->base->ty;
+            }
+        }
         const bool sub = v->lo || v->hi;
         for (ExprPtr* bound : {&v->lo, &v->hi}) {
             if (!*bound) continue;
@@ -6096,6 +6163,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
 // surfaces with its own diagnostic instead of being masked as "non-const".
 void Checker::check_static_assert(StaticAssertStmt& sa) {
     const Type* ct = check_expr(*sa.cond);
+    tc_resolve_slot(sa.cond);   // GA-LANG-14: `cap(list)` folds
     if (!ct->is_bool()) {
         sema_err("static_assert condition must be bool (got " + ct->to_string() + ")",
             sa.cond->loc.line, sa.cond->loc.col);
@@ -6186,6 +6254,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         aggregate_cast_init = ls->init.get();
         const Type* init_ty = expected_ty ? check_value(ls->init, expected_ty, true)
                                           : check_expr(*ls->init, nullptr, true);
+        if (ls->is_auto) tc_swap(ls->init);   // GA-LANG-14: a handled len / cap builtin call
         aggregate_cast_init = saved_aggregate_cast_init;
         const Type* decl_ty;
         if (ls->is_auto) {
@@ -6226,7 +6295,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         check_static_assert(*sa);
         return;
     }
-    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { check_expr(*es->expr); return; }
+    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { check_expr(*es->expr); tc_swap(es->expr); return; }
     if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) {
         returns = true;
         if (rs->value) {
@@ -9155,7 +9224,10 @@ struct ConstInitPass {
             // a chain `K`, `K.f`, `K[i].f` rooted at a const global (globals.hpp resolves it)
             const Expr* cur = &e;
             for (;;) {
-                if (auto* f = dynamic_cast<const FieldExpr*>(cur)) { cur = f->base.get(); }
+                if (auto* f = dynamic_cast<const FieldExpr*>(cur)) {
+                    if (f->base && tc::is_bounded(f->base->ty)) return &e;   // GA-LANG-14: a list's len is not folded (phase 1)
+                    cur = f->base.get();
+                }
                 else if (auto* ix = dynamic_cast<const IndexExpr*>(cur)) {
                     int64_t iv;
                     if (!ix->index_is_const && !(ix->index && try_eval_const_i64(*ix->index, iv, c.checked_arith_))) return &e;
@@ -9543,6 +9615,7 @@ SemaResult sema(Program& prog,
         c.current_gns = g.ns;
         c.current_ns = g.ns;
         const Type* got = c.check_value(g.init, want);
+        c.tc_resolve_slot(g.init);   // GA-LANG-14: `cap(list) * 2` folds in ConstInitPass
         c.current_ns = saved_ns; c.current_gns = saved_gns;
         c.global_init_structlits.clear();
         c.global_init_arraylits.clear();
@@ -9688,6 +9761,7 @@ SemaResult sema(Program& prog,
         c.check_static_assert(sa);
     }
     if (c.len_struct_callable) c.resolve_pending_len_calls();
+    c.resolve_tc_calls();   // GA-LANG-14: any handled len / cap call still nested in an expression
 
     // TS6 (K5, sema side): a function annotated @entry / @on_tick / @event
     // is called by hosts through the zero-argument thunk (ember_call_void);
@@ -9909,6 +9983,109 @@ void Checker::tc_check_callable_type(const Type* t, const Loc& loc, int depth) {
         return;
     }
     if ((t->is_gc_ref || t->is_slice || t->array_len > 0) && t->elem) tc_check_callable_type(t->elem.get(), loc, depth + 1);
+}
+
+// ---- GA-LANG-14 typed containers (phase 1) ---- element access, views, len / cap ----
+
+// PEEK PROTOCOL: learn the type of a pure path without checking the original node. The clone is
+// checked, its diagnostics are dropped, and it is kept alive (side tables may hold its address).
+const Type* Checker::tc_peek(const Expr& path) {
+    ExprPtr clone = tc::clone_pure(path);
+    if (!clone) return nullptr;
+    const size_t e0 = errs.size(), w0 = warns.size();
+    const Type* t = check_expr(*clone);
+    errs.resize(e0);
+    warns.resize(w0);
+    tc_probes.push_back(std::move(clone));
+    return t;
+}
+
+// `base` (a checked bounded list) -> the slice view `base.items[..<pristine>.len]`. Only the `len`
+// read is checked here; `base` is already checked.
+ExprPtr Checker::tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l) {
+    auto vw = std::make_unique<ViewExpr>();
+    vw->loc = l;
+    vw->base = tc::internal_field(std::move(base), "items", l);
+    vw->base->ty = items;
+    vw->hi = tc::field(std::move(pristine), "len", l);
+    check_expr(*vw->hi);
+    vw->ty = intern(make_slice(items->elem));
+    return vw;
+}
+
+// R2.6: a view of a list reached through a GC object could outlive the object's liveness.
+bool Checker::tc_gc_view_base(const Expr& e) const {
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) {
+        if (f->base && f->base->ty && f->base->ty->is_gc_ref) return true;
+        return f->base && tc_gc_view_base(*f->base);
+    }
+    if (auto* i = dynamic_cast<const IndexExpr*>(&e)) return i->base && tc_gc_view_base(*i->base);
+    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) return v->base && tc_gc_view_base(*v->base);
+    if (dynamic_cast<const DerefExpr*>(&e)) return true;
+    return false;
+}
+
+// Is argument 1 of this len / cap call (checked here, once) a bounded list? Only used to word the
+// "unknown function" diagnostic of an impure argument; the call is an error either way.
+bool Checker::tc_arg_is_list(CallExpr& c) {
+    ExprPtr* a = c.receiver ? &c.receiver : (c.args.empty() ? nullptr : &c.args[0]);
+    return a && *a && tc_items(check_expr(**a)) != nullptr;
+}
+
+// `len(c)` / `c.len()` / `cap(c)` / `c.cap()` on a bounded list. Declines (returns false) unless
+// argument 1 is a pure path whose peeked type is a bounded list, so a user fn named len / cap that
+// takes anything else keeps its normal resolution.
+bool Checker::tc_try_builtin_call(CallExpr& c) {
+    if ((c.name != "len" && c.name != "cap") || !c.module_alias.empty() || c.indirect_target || c.lambda_target)
+        return false;
+    Expr* arg1 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
+    if (!arg1 || !tc::is_pure_path(*arg1)) return false;
+    const Type* items = tc_items(tc_peek(*arg1));
+    if (!items) return false;
+    const bool ok = c.receiver ? c.args.empty() : c.args.size() == 1;
+    if (!ok) {
+        sema_err(c.name + " expects one argument", c.loc.line, c.loc.col);
+        c.ty = intern(type_i64());
+        return true;
+    }
+    ExprPtr lowered;
+    if (c.name == "len") {
+        lowered = tc::field(tc::clone_pure(*arg1), "len", c.loc);
+        check_expr(*lowered);
+    } else {
+        auto lit = std::make_unique<IntLit>();
+        lit->loc = c.loc; lit->v = int64_t(items->array_len); lit->computed = true; lit->ty = intern(type_i64());
+        lowered = std::move(lit);
+    }
+    c.tc_lowered = std::move(lowered);
+    c.ty = c.tc_lowered->ty;
+    c.name = "__tc$" + c.name;
+    tc_calls_made = true;
+    return true;
+}
+
+void Checker::tc_swap(ExprPtr& slot) {
+    auto* c = dynamic_cast<CallExpr*>(slot.get());
+    if (!c || !c->tc_lowered) return;
+    ExprPtr low = std::move(c->tc_lowered);
+    slot = std::move(low);
+}
+
+void Checker::tc_resolve_slot(ExprPtr& slot) {
+    if (!slot || !tc_calls_made) return;
+    const bool saved = tc_pass;
+    tc_pass = true;
+    lower_enum_access_expr(slot);
+    tc_pass = saved;
+}
+
+void Checker::resolve_tc_calls() {
+    if (!tc_calls_made) return;
+    tc_pass = true;
+    for (auto& g : prog->globals) if (g.init) lower_enum_access_expr(g.init);
+    for (auto& sa : prog->static_asserts) if (sa.cond) lower_enum_access_expr(sa.cond);
+    for (auto& f : prog->funcs) lower_enum_access_block(f.body);
+    tc_pass = false;
 }
 
 } // namespace ember

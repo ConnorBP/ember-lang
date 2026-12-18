@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: a negative index traps (the check is unsigned).
+fn main() -> i64 {
+    let c: i64[..4] = [1, 2];
+    let k: i64 = 0 - 1;
+    return c[k];
+}

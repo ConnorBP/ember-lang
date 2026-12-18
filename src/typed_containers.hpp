@@ -90,4 +90,59 @@ inline bool zero_literal_matches(const Expr& v, const Type& elem) {
     return false;
 }
 
+// ---- pure paths (GA-LANG-14 step 3) ------------------------------------------------------
+// A pure path is a chain of Ident / FieldExpr / IndexExpr / DerefExpr whose index sub-expressions
+// contain only side-effect-free syntax. Evaluating it twice is observably the same as once, so sema may
+// clone it (`len` of a list next to the list itself) without changing meaning.
+inline bool is_pure_index_expr(const Expr& e) {
+    if (dynamic_cast<const Ident*>(&e) || dynamic_cast<const IntLit*>(&e) || dynamic_cast<const BoolLit*>(&e))
+        return true;
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_index_expr(*f->base);
+    if (auto* i = dynamic_cast<const IndexExpr*>(&e))
+        return i->base && i->index && is_pure_index_expr(*i->base) && is_pure_index_expr(*i->index);
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_index_expr(*d->operand);
+    if (auto* b = dynamic_cast<const BinExpr*>(&e))
+        return b->lhs && b->rhs && is_pure_index_expr(*b->lhs) && is_pure_index_expr(*b->rhs);
+    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return u->operand && is_pure_index_expr(*u->operand);
+    if (auto* c = dynamic_cast<const CastExpr*>(&e)) return c->operand && is_pure_index_expr(*c->operand);
+    return false;
+}
+inline bool is_pure_path(const Expr& e) {
+    if (dynamic_cast<const Ident*>(&e)) return true;
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_path(*f->base);
+    if (auto* i = dynamic_cast<const IndexExpr*>(&e))
+        return i->base && i->index && is_pure_path(*i->base) && is_pure_index_expr(*i->index);
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_path(*d->operand);
+    return false;
+}
+// Syntax-only copy of a pure path (names, ops, literal values, field names, loc, the cast target).
+// Never copies `ty` or any checker-set flag, so the clone is checked from scratch.
+inline ExprPtr clone_pure(const Expr& e) {
+    ExprPtr out;
+    if (auto* x = dynamic_cast<const Ident*>(&e)) {
+        auto n = std::make_unique<Ident>(); n->name = x->name; out = std::move(n);
+    } else if (auto* x = dynamic_cast<const IntLit*>(&e)) {
+        auto n = std::make_unique<IntLit>(); n->v = x->v; n->computed = x->computed; out = std::move(n);
+    } else if (auto* x = dynamic_cast<const BoolLit*>(&e)) {
+        auto n = std::make_unique<BoolLit>(); n->v = x->v; out = std::move(n);
+    } else if (auto* x = dynamic_cast<const FieldExpr*>(&e)) {
+        auto n = std::make_unique<FieldExpr>(); n->field = x->field; n->from_len_call = x->from_len_call;
+        n->tc_internal = x->tc_internal; n->base = clone_pure(*x->base); out = std::move(n);
+    } else if (auto* x = dynamic_cast<const IndexExpr*>(&e)) {
+        auto n = std::make_unique<IndexExpr>(); n->base = clone_pure(*x->base); n->index = clone_pure(*x->index);
+        out = std::move(n);
+    } else if (auto* x = dynamic_cast<const DerefExpr*>(&e)) {
+        auto n = std::make_unique<DerefExpr>(); n->operand = clone_pure(*x->operand); out = std::move(n);
+    } else if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+        auto n = std::make_unique<BinExpr>(); n->op = x->op; n->lhs = clone_pure(*x->lhs);
+        n->rhs = clone_pure(*x->rhs); out = std::move(n);
+    } else if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) {
+        auto n = std::make_unique<UnaryExpr>(); n->op = x->op; n->operand = clone_pure(*x->operand); out = std::move(n);
+    } else if (auto* x = dynamic_cast<const CastExpr*>(&e)) {
+        auto n = std::make_unique<CastExpr>(); n->to = x->to; n->operand = clone_pure(*x->operand); out = std::move(n);
+    }
+    if (out) out->loc = e.loc;
+    return out;
+}
+
 }  // namespace ember::tc
