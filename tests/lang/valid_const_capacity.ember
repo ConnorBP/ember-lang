@@ -1,0 +1,23 @@
+// expect: 42
+// GA-LANG-14 phase 1: named-const capacities. Consts are declared before use and folded to
+// their number at the point of use, so Part[..MAX_PARTS] is the same type as Part[..64].
+const MAX_PARTS: i64 = 64;
+const BUF: i64 = 16 * 27;
+const BASE: i64 = 3;
+const N2: i64 = BASE + 2;
+struct Part { id: i32; w: i32; }
+struct Holder { slots: i64[N2]; }
+global parts: Part[..MAX_PARTS];
+global buf: u8[BUF];
+fn main() -> i64 {
+    if (sizeof(Part[..MAX_PARTS]) != 520 || sizeof(Part[..64]) != 520) { return 1; }
+    let mut h: Holder;
+    h.slots[4] = 5;
+    let mut a: Part[..MAX_PARTS];
+    let mut b: Part[..64];
+    push(a, Part { id: 7, w: 1 });
+    push(parts, Part { id: 9, w: 2 });
+    b = a;
+    buf[431] = 1;
+    return cap(a) - 64 + len(b) + len(parts) + buf[431] as i64 + h.slots[4] + 33 + len(b);
+}

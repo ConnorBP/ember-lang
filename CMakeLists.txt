@@ -1531,6 +1531,9 @@ ember_passes_case(tc5_foreach_matchdefer valid_foreach_matchdefer.ember 30 "${EM
 ember_passes_case(tc5_foreach_blist_coroutine valid_foreach_blist_coroutine.ember 66 "${EMBER_B3_FULL_SPEC}")
 ember_passes_case(tc5_trap_foreach_shrink runtime_trap_foreach_blist_shrink_index.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
 ember_passes_case(tc5_trap_foreach_shrink_be runtime_trap_foreach_blist_shrink_index.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(tc7_const_capacity valid_const_capacity.ember 42 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc7_const_capacity_ns valid_const_capacity_ns.ember 12 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc7_const_repeat_count valid_const_repeat_count.ember 65 "${EMBER_B3_FULL_SPEC}")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget

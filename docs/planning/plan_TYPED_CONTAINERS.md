@@ -888,7 +888,14 @@ Also: `= [a, b]` for a global needs new work, since a struct literal holding an 
 - builtins accept only a variable path as argument 1, and `push`/`insert`/`remove`/`remove_swap`/`clear` are statements (not usable in `defer` or as values);
 - `static_assert(sizeof(...) == N)` is not accepted on this base (pre-existing), so `sizeof` is pinned by a run-time return value.
 
-**D9 (named-const capacities, `T[..N]` with a `const N`):** status to be filled in by step 7.
+**D9 (named-const capacities, `T[..N]` with a `const N`):** done in step 7. The parser records every integer `const` global in declaration order and
+resolves `T[NAME]`, `T[..NAME]` and `[v; NAME]` to the number at the point of use (a small integer
+evaluator over literals, unary minus, binary arithmetic, shifts, bit and/or, integer casts and earlier
+consts). Forward references, non-const globals, non-integer consts and cycles report "must name an
+integer const declared earlier"; zero or negative values report "zero or negative". The AST and the
+list struct name are identical to the literal spelling, so no sema or backend change. `map[CAP]`
+with an integer const is an array of map handles, as `map[4]` is. Fixtures: `valid_const_capacity`,
+`valid_const_capacity_ns`, `valid_const_repeat_count`, `invalid_const_capacity_*`.
 
 **Follow-ups:**
 
@@ -896,4 +903,4 @@ Also: `= [a, b]` for a global needs new work, since a struct literal holding an 
 - validate list `len` words in `em_loader` (an `.em` image can forge `len`; the two checks keep it memory-safe, a loader check would reject the image early);
 - extend the GC-view rule to fixed arrays inside GC objects;
 - ARM64 JIT coverage of the new fixtures is macOS CI only (Linux aarch64 is not a JIT host here);
-- a `static_assert` over `sizeof` and named-const sizes elsewhere (D9).
+- a `static_assert` over `sizeof` (pre-existing limit; named-const sizes themselves are done, D9).

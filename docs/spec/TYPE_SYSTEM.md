@@ -1295,5 +1295,14 @@ again, a seeded list is back to its literal.
 - `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
   with `sizeof` is not accepted on this base (a pre-existing limit).
 - `T[..]` (growable) and `map[K]V`: planned errors.
-- Named-const capacities (`T[..N]` with `const N`) are tracked in the design
-  note (D9).
+
+### 16.9 Named-const sizes
+
+`T[NAME]`, `T[..NAME]` and `[v; NAME]` accept the name of an integer `const` global, optionally
+namespaced (`ns::CAP`; a bare name inside `namespace ns` tries `ns::NAME` first). The const must
+be declared before the use in the source text; a forward reference, a non-const global, a
+non-integer const or an initializer that is not a foldable integer expression (literals, unary
+minus, `+ - * / % << >> & |`, integer casts and earlier integer consts) is a parse error, as is a
+value that is zero, negative or above `u32` max. The parser replaces the name by its number, so
+the type, the synthesized list struct name and the layout are identical to the literal form.
+Editing the const changes the type, so console hot swap resets a global of that type.

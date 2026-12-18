@@ -164,6 +164,24 @@ global lives: i32[8] = [3; 8];
 global table: i64[4][2] = [[7; 2]; 4];
 ```
 
+### Named-const sizes
+
+An array size, a bounded-list capacity or a repeat count may be the name of an integer `const`
+(optionally `ns::NAME`) instead of a literal. The const must be declared earlier in the source
+text (imports are textual, so an earlier imported const counts); a forward reference, a
+non-const global or a non-integer const is a compile error.
+
+```ember
+const MAX_PARTS: i64 = 64;
+const BUF: i64 = 16 * 27;
+global parts: Part[..MAX_PARTS];
+global buf: u8[BUF] = [0; BUF];
+```
+
+The name is replaced by its number at the point of use, so `Part[..MAX_PARTS]` is the same type
+as `Part[..64]`. Changing the const therefore changes the type, and console hot swap resets that
+global.
+
 A plain `global` that cannot fold still starts at zero; the compiler warns, and `--strict-globals` makes it an error.
 
 ```ember

@@ -1,0 +1,14 @@
+// expect: 12
+// GA-LANG-14 phase 1: a named-const capacity inside a namespace (bare name) and outside it (ns::CAP).
+namespace ns {
+    const CAP: i64 = 4;
+    global a: i64[..CAP];
+    global arr: i64[CAP];
+}
+fn main() -> i64 {
+    let mut l: i64[..ns::CAP];
+    push(l, 5);
+    push(l, 6);
+    ns::arr[3] = 3;
+    return cap(l) + len(l) + cap(ns::a) + l[0] + ns::arr[3] - 6;
+}
