@@ -1272,13 +1272,16 @@ int main() {
     std::printf("\n--- D7j: LICM multi-def end-to-end values ---\n");
     {
         // A miscompiled loop (the bug this guards) never terminates in-process:
-        // fail loudly instead of hanging the suite.
+        // fail loudly instead of hanging the suite. Windows has no SIGALRM/alarm;
+        // there the ctest TIMEOUT is the backstop.
+#if !defined(_WIN32)
         std::signal(SIGALRM, [](int) {
             static const char m[] = "[FAIL] D7j: JIT'd loop did not terminate (LICM miscompile)\n";
             (void)!write(1, m, sizeof(m) - 1);
             _exit(1);
         });
         alarm(30);
+#endif
         struct Case { const char* name; const char* src; int64_t expect; };
         static const Case cases[] = {
             {"sc_hdr", "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0;"
@@ -1326,7 +1329,9 @@ int main() {
                 ck(ok && rp == c.expect, msg);
             }
         }
+#if !defined(_WIN32)
         alarm(0);
+#endif
     }
 
     // -----------------------------------------------------------------
