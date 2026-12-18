@@ -241,7 +241,7 @@ let a = *p;          // a local copy of the boxed array
 total(a[..]);        // fine: a view of a frame-local array
 ```
 
-A view that is indexed at once (`p.a[..5][4]`) is allowed, and views of slices are never restricted.
+A bounded view that is indexed at once (`p.a[..5][4]`) is allowed; the plain `p.a[..][i]` is not (write `p.a[i]`). `pop(list)[..]` on a list inside a GC object is rejected like any other view. Views of slices are never restricted.
 
 A user function, native or callable variable named `len` takes over the name `len(...)` in its function; `.len`
 on a struct that has a real `len` field means that field.

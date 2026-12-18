@@ -233,9 +233,17 @@ script-visible concept simply don't exist).
   *Why:* a view is two words and not a GC root, and its pointer is an interior
   pointer the collector does not recognize; `delete` frees the object at once,
   so the view would dangle after `p = null` plus a collection, or after
-  `delete p`. *Exemption:* a view that is the direct base of an index
-  (`p.a[..5][4]`, and the compiler's own lowering of `pop(*q)`) never outlives
-  the statement and is allowed. *Workarounds:* index the array (`(*p)[i]`,
+  `delete p`. *Exemption:* a BOUNDED view (`[..n]`, `[a..]`, `[a..b]`) that is the direct
+  base of an index (`p.a[..5][4]`, and the compiler's own lowering of `pop(*q)`,
+  which always carries a bound) never outlives the statement and the lowering
+  roots the base across it, so it is allowed. The plain full view `p.a[..][i]` is
+  NOT exempt (the lowering does not root it): index the array directly
+  (`p.a[i]`). `pop(L)[..]`, `L.pop()[..]` and `pop(L).field[..]` are classified
+  through the compiler's lowered form, so they are rejected when L is in a GC
+  object. Backend note: the ThinIR backends (x64, ARM64, interpreter) keep the
+  base `*T` rooted while an index or right-hand side collects; the Win64
+  tree-walker does not (it spills an interior address on the native stack), so
+  `p.a[f()]` with a collecting `f` is a known tree-walker hole (TODO.md). *Workarounds:* index the array (`(*p)[i]`,
   `p.arr[i]`), or copy it into a local and view the copy (`let a = *p;` or
   `let a = p.arr;`, then `a[..]`). `for (x in *p)` and `for (x in p.arr)`
   are unaffected (they are desugared to per-iteration indexing).

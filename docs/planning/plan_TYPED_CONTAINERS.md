@@ -107,7 +107,7 @@ Two more problems:
 
 ### 1.3 Pre-existing safety bug: a view of a GC box outlives the box (RESOLVED by rejection, `fix/gc-box-view-uaf`)
 
-**Resolved.** Sema now rejects a view (`[..]`, `[a..b]`, `[a..]`, `[..b]`) of a fixed array or bounded list whose storage is inside a GC object, unless the view is the direct base of an index. See `docs/spec/TYPE_SYSTEM.md` section 4. `delete` frees at once, so rooting could not have covered p17. The text below describes the bug as found; p12 now fails to compile (copy first: `let a = *p; total(a[..])`) and p13 reports the new error.
+**Resolved.** Sema now rejects a view (`[..]`, `[a..b]`, `[a..]`, `[..b]`) of a fixed array or bounded list whose storage is inside a GC object, unless the view is the direct base of an index and carries a bound (the plain `[..][i]` is rejected: GCV-1; `pop(L)[..]` is classified through its lowered form: GCV-2). See `docs/spec/TYPE_SYSTEM.md` section 4. `delete` frees at once, so rooting could not have covered p17. The text below describes the bug as found; p12 now fails to compile (copy first: `let a = *p; total(a[..])`) and p13 reports the new error.
 
 `new T[N]()` creates a GC heap box. `(*p)[..]` makes a `T[]` view of it (p12 runs and returns 42). Sema classifies the view as a stack view, so it cannot be returned. But the view is not a GC root.
 
@@ -141,7 +141,7 @@ fn main() -> i64 {
   | v13 | auto-collect, no `gc_collect()` | 99 |
   | y02-y04 | `(*mk())[..]`, `mk().arr[..]`, `(*h.b)[..]` | 99 |
 
-  Already safe: `for (x in *g)` / `g.arr` (sema desugars to per-iteration indexing, traps cleanly), and indexing whose index expression collects (`(*g)[f()]`, `g.parts[f()]`: the base `*T` stays spilled in a GC slot until the access). Lambdas cannot capture a slice, and a stack view cannot be stored in a heap object or global. On the console `new`/`delete`/`gc_collect` are unavailable, so no cart is affected; no tracked source used a GC view.
+  Already safe: `for (x in *g)` / `g.arr` (sema desugars to per-iteration indexing, traps cleanly), and indexing whose index expression collects (`(*g)[f()]`, `g.parts[f()]`: the base `*T` stays spilled in a GC slot until the access) on the ThinIR backends (x64, ARM64, interpreter); the Win64 tree-walker keeps an unscanned interior address on the native stack and is still exposed (TODO.md). Lambdas cannot capture a slice, and a stack view cannot be stored in a heap object or global. On the console `new`/`delete`/`gc_collect` are unavailable, so no cart is affected; no tracked source used a GC view.
 - It needed its own item. Possible fixes were:
   - keep a `*T` box rooted while a view derived from it is live in the frame;
   - or reject views of GC-box contents.
