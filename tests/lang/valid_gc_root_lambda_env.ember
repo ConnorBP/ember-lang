@@ -1,0 +1,31 @@
+// expect: 2
+// flags: --gc-env
+// Win64 tree-walker GC rooting (GCV-3), GC lambda environments: the env of a lambda being called stays
+// rooted while its arguments collect, and a returned lambda env stays rooted while the defers run.
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; parts: i64[..6]; n: i64; inner: Inner; next: *Box; }
+global g: *Box = null;
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+// Four fresh boxes full of 99s: they reuse any block the collect just freed.
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; k.a[0] = 99; k.inner.arr[2] = 99; k.inner.m = 99; push(k.parts, 99); push(k.parts, 99); return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn drop_g(ret: i64) -> i64 { g = null; freed += gc_collect(); junk4(); return ret; }
+fn coll(ret: i64) -> i64 { freed += gc_collect(); junk4(); return ret; }
+fn mk() -> *Box { let b = new Box(); b.a[4] = 7; b.a[0] = 7; b.n = 7; b.inner.arr[2] = 7; b.inner.m = 7; push(b.parts, 7); push(b.parts, 7); return b; }
+// Drop everything, collect the garbage, then start from one live box in g.
+fn fresh() -> i64 { g = null; k1 = null; k2 = null; k3 = null; k4 = null; let k: i64 = gc_collect(); g = mk(); freed = 0; return 0; }
+// The junk boxes still hold 99 everywhere: no write landed in a reused block.
+fn junk_ok() -> bool { return k1.n == 99 && k2.n == 99 && k3.n == 99 && k4.n == 99 && k1.a[4] == 99 && k2.a[4] == 99 && k3.a[4] == 99 && k4.a[4] == 99 && k1.inner.m == 99 && k2.inner.m == 99 && k3.inner.m == 99 && k4.inner.m == 99; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+struct LH { f: lambda fn(i64) -> i64; }
+global glh: *LH = null;
+fn mkl(base: *Box) -> lambda fn(i64) -> i64 { let bb = base; return fn(x: i64) -> i64 { return bb.a[4] + x; }; }
+fn drop_l(ret: i64) -> i64 { glh = null; freed += gc_collect(); junk4(); return ret; }
+fn mkld() -> lambda fn(i64) -> i64 { defer coll(0); return mkl(mk()); }
+fn c_lambda_field_call() -> i64 { fresh(); glh = new LH { f: mkl(mk()) }; let v = glh.f(drop_l(0)); return pass(v == 7 && junk_ok()); }
+fn c_lambda_return_defer() -> i64 { fresh(); let l = mkld(); return pass(l(0) == 7 && freed == 0); }
+fn main() -> i64 { return c_lambda_field_call() + c_lambda_return_defer(); }

@@ -1,0 +1,57 @@
+// expect: 18
+// Win64 tree-walker GC rooting (GCV-3): an index, view or element read/store whose base is a GC object
+// keeps that object rooted while the index / view bound runs a collecting call (ThinIR parity).
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; parts: i64[..6]; n: i64; inner: Inner; next: *Box; }
+global g: *Box = null;
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+// Four fresh boxes full of 99s: they reuse any block the collect just freed.
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; k.a[0] = 99; k.inner.arr[2] = 99; k.inner.m = 99; push(k.parts, 99); push(k.parts, 99); return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn drop_g(ret: i64) -> i64 { g = null; freed += gc_collect(); junk4(); return ret; }
+fn coll(ret: i64) -> i64 { freed += gc_collect(); junk4(); return ret; }
+fn mk() -> *Box { let b = new Box(); b.a[4] = 7; b.a[0] = 7; b.n = 7; b.inner.arr[2] = 7; b.inner.m = 7; push(b.parts, 7); push(b.parts, 7); return b; }
+// Drop everything, collect the garbage, then start from one live box in g.
+fn fresh() -> i64 { g = null; k1 = null; k2 = null; k3 = null; k4 = null; let k: i64 = gc_collect(); g = mk(); freed = 0; return 0; }
+// The junk boxes still hold 99 everywhere: no write landed in a reused block.
+fn junk_ok() -> bool { return k1.n == 99 && k2.n == 99 && k3.n == 99 && k4.n == 99 && k1.a[4] == 99 && k2.a[4] == 99 && k3.a[4] == 99 && k4.a[4] == 99 && k1.inner.m == 99 && k2.inner.m == 99 && k3.inner.m == 99 && k4.inner.m == 99; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+struct Q { q: Inner[2]; }
+global gq: *Q = null;
+fn mkq() -> *Q { let x = new Q(); x.q[1].arr[2] = 7; x.q[1].m = 7; return x; }
+fn drop_q(ret: i64) -> i64 { gq = null; freed += gc_collect(); junk4(); return ret; }
+fn freshq() -> i64 { fresh(); gq = mkq(); freed = 0; return 0; }
+fn c_index() -> i64 { fresh(); let v = g.a[drop_g(4)]; return pass(v == 7 && freed == 0); }
+fn c_blist() -> i64 { fresh(); let v = g.parts[drop_g(1)]; return pass(v == 7 && freed == 0); }
+fn c_view_hi() -> i64 { fresh(); let v = g.a[..drop_g(5)][4]; return pass(v == 7 && freed == 0); }
+fn c_view_lo() -> i64 { fresh(); let v = g.a[drop_g(1)..5][3]; return pass(v == 7 && freed == 0); }
+fn c_view_idx() -> i64 { fresh(); let v = g.a[..5][drop_g(4)]; return pass(v == 7 && freed == 0); }
+fn c_deref() -> i64 { fresh(); let v = (*g).a[drop_g(4)]; return pass(v == 7 && freed == 0); }
+fn c_nested() -> i64 { fresh(); let v = g.inner.arr[drop_g(2)]; return pass(v == 7 && freed == 0); }
+fn c_chain() -> i64 { fresh(); g.next = mk(); let v = g.next.a[drop_g(4)]; return pass(v == 7 && junk_ok()); }
+fn c_call_base() -> i64 { fresh(); let v = mk().a[coll(4)]; return pass(v == 7 && freed == 0); }
+fn c_ternary() -> i64 { fresh(); let c: i64 = 1; let v = (c == 1 ? g : k1).a[drop_g(4)]; return pass(v == 7 && freed == 0); }
+fn c_lambda_idx() -> i64 { fresh(); let f = fn() -> i64 { return drop_g(4); }; let v = g.a[f()]; return pass(v == 7 && freed == 0); }
+fn c_store() -> i64 { fresh(); g.a[drop_g(4)] = 5; return pass(junk_ok() && freed == 0); }
+fn c_two_level() -> i64 { freshq(); let v = gq.q[1].arr[drop_q(2)]; return pass(v == 7 && freed == 0); }
+fn c_two_level_inner() -> i64 { freshq(); let v = gq.q[drop_q(1)].arr[2]; return pass(v == 7 && freed == 0); }
+fn c_copy_out() -> i64 { freshq(); let s: Inner = gq.q[drop_q(1)]; return pass(s.m == 7 && s.arr[2] == 7 && freed == 0); }
+fn c_agg_store() -> i64 { freshq(); let mut t: Inner; t.m = 5; gq.q[drop_q(1)] = t; return pass(junk_ok() && freed == 0); }
+fn r_ret() -> i64 { return g.a[drop_g(4)]; }
+fn c_return() -> i64 { fresh(); let v = r_ret(); return pass(v == 7 && freed == 0); }
+// A loop condition's root ends with the condition: the body's collect frees the old box.
+fn c_while_cond() -> i64 {
+    fresh();
+    let mut n: i64 = 0;
+    while (g.a[drop_g(4)] == 7) { n += 1; fresh(); if (n > 2) { break; } }
+    return pass(n == 3 && freed == 0);
+}
+fn main() -> i64 {
+    return c_index() + c_blist() + c_view_hi() + c_view_lo() + c_view_idx() + c_deref() + c_nested() + c_chain()
+         + c_call_base() + c_ternary() + c_lambda_idx() + c_store() + c_two_level() + c_two_level_inner()
+         + c_copy_out() + c_agg_store() + c_return() + c_while_cond();
+}

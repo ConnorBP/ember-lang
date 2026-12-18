@@ -695,6 +695,15 @@ if(NOT EMBER_WASM_INTERP)
         set_tests_properties(math_semantics_matrix PROPERTIES
             ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
     endif()
+    # GCV-3: GC-rooting fixtures through the tree-walker (math_matrix_runner tw) and the other backends.
+    add_test(NAME tw_gc_rooting
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tw_gc_rooting.sh
+                $<TARGET_FILE:math_matrix_runner> $<TARGET_FILE:ember_cli>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang)
+    set_tests_properties(tw_gc_rooting PROPERTIES TIMEOUT 300)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        set_tests_properties(tw_gc_rooting PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 1800)
+    endif()
 endif()
 
 if(NOT EMBER_WASM_INTERP)
@@ -1444,21 +1453,9 @@ ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 
 ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_slices valid_len_slices.ember 216 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
-# GCV-3: GC indexing under a collecting index/RHS (tests/ir_only). The Win64 tree-walker keeps the base of a GC
-# access as an interior address spilled on the native stack, which the precise collector does not scan, so this
-# fixture is not in tests/lang (the Windows lang suite runs the tree-walker). TODO.md tracks the tree-walker fix.
-if(NOT WIN32)
-    foreach(spec_name IN ITEMS dce full)
-        set(gcv_spec "dce")
-        if(spec_name STREQUAL "full")
-            set(gcv_spec "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
-        endif()
-        add_test(NAME ember_passes_gc_index_call_collect_${spec_name}
-            COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_only/valid_gc_index_call_collect.ember 63 "${gcv_spec}")
-        set_tests_properties(ember_passes_gc_index_call_collect_${spec_name} PROPERTIES TIMEOUT 60)
-    endforeach()
-endif()
+# GCV-3: GC indexing under a collecting index/RHS. The Win64 tree-walker roots the owner (tw_gc_rooting ctest).
+ember_passes_case(gc_index_call_collect_dce valid_gc_index_call_collect.ember 63 dce)
+ember_passes_case(gc_index_call_collect_full valid_gc_index_call_collect.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
