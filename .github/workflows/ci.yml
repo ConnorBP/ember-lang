@@ -618,7 +618,7 @@ jobs:
   # required checks) so aarch64 JIT regressions block merges.
   linux-arm64-bti:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

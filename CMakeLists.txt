@@ -3221,5 +3221,8 @@ if(EMBER_TEST_EMULATOR)
             endif()
             set_tests_properties(${_t} PROPERTIES TIMEOUT ${_to3})
         endif()
+        # Tests with a wall-clock bound (sema_fix's 600-param rotation took
+        # 146 s against a 120 s bound on the CI runner) multiply it by this.
+        set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
     endforeach()
 endif()
