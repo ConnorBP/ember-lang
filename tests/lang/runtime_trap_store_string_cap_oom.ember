@@ -1,0 +1,11 @@
+// expect-trap: out of memory
+// GA-SAFE-03: a string result over the 1 GiB string cap raises OutOfMemory instead of
+// returning the null handle silently (string_repeat checks the size before allocating).
+fn main() -> i64 {
+    let s: string = "abc";
+    let r: string = string_repeat(s, 1000000000);
+    let mut i: i64 = 0;
+    while (i < 1000) { i += 1; }
+    if (string_length(r) != 0) { return 1; }
+    return 0;
+}

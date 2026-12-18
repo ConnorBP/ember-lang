@@ -1,0 +1,12 @@
+// expect-trap: out of memory
+// GA-SAFE-03: the 100000-map cap (MAX_MAPS) raises OutOfMemory instead of returning
+// the null handle silently.
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut last: i64 = 0;
+    while (i < 100001) {
+        last = map_new();
+        i += 1;
+    }
+    return last;
+}
