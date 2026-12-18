@@ -3267,6 +3267,7 @@ struct CG {
             return;
         }
         if (auto* al = dynamic_cast<const ArrayLit*>(&v)) {
+            if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
             if (t->array_len == 0 || !t->elem) cg_fail("array literal for a non-array type");
             const Type* et = t->elem.get();
             const int32_t es = value_bytes(et, ctx.structs);
@@ -4675,6 +4676,7 @@ void CG::eval(const Expr& ex) {
         return;
     }
     if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (c->tc_lowered) cg_fail("internal: typed-container call reached lowering unresolved");
         // Compile-time-folded assert_eq_* (sema.cpp's CallExpr check): both
         // arguments were compile-time constants that compared equal, so
         // sema already proved this call can never trap. Emit NOTHING.
@@ -4959,6 +4961,7 @@ void CG::eval(const Expr& ex) {
     if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(s->resolved)); return; }
     if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(o->resolved)); return; }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
         // Array-literal rvalue (chunk c2). sema only lets a SLICE ArrayLit
         // reach eval() (a fixed-array ArrayLit is let-init-only and never
         // eval'd - see sema's ArrayLit case + the LetStmt init branch in
@@ -5156,6 +5159,7 @@ void CG::exec_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) cg_fail("internal: repeat array literal reached lowering");
             // Array-literal init (chunk c2): (a) fixed array T[N] - elements
             // go straight into the local's slot; (b) slice T[] - elements go
             // into a separate backing temp and the local holds {ptr,len}.
@@ -5217,7 +5221,20 @@ void CG::exec_stmt(const Stmt& s) {
         bind_name(off, t);
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { eval(*es->expr); return; }
+    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+        // A check-only element statement whose element is an aggregate: the
+        // bounded-list desugar emits `items[i];` for the bounds checks of
+        // push/pop/insert/remove/remove_swap, and a struct or fixed-array
+        // element has no scalar value to load. Emitting the place performs the
+        // bounds check; nothing is loaded. Scalar elements keep eval (same code).
+        if (dynamic_cast<const IndexExpr*>(es->expr.get()) && is_aggregate_ty(es->expr->ty)) {
+            Place p;
+            if (!emit_place(*es->expr, p)) cg_fail("unsupported index expression");
+            return;
+        }
+        eval(*es->expr);
+        return;
+    }
     if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
         auto it = defer_site_indices.find(ds);
         if (it != defer_site_indices.end()) {

@@ -325,7 +325,7 @@ struct ThreadRuntimeState {
 // (the coroutine does not own it). The switch passes no arguments; yield/
 // resume values flow through Coroutine::yield_value (mirrors the Windows
 // fiber path, which also passes the value out-of-band).
-#if defined(__APPLE__)
+#if defined(__APPLE__) || (defined(__linux__) && defined(__aarch64__))
 struct CoroCtx {
     int64_t regs[12];   // x19..x28 (10), x29 (FP), x30 (LR)
     int64_t sp;         // saved stack pointer
@@ -388,7 +388,7 @@ struct CoroutineRuntimeState {
         Coroutine* caller_coro = nullptr;
         bool      in_use       = false;
         bool      running      = false;     // between resume and yield/finish
-#if defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__))
+#if defined(__APPLE__) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)))
         // Cooperative context switch (Darwin ARM64 / Linux x86-64).
         CoroCtx   coro_ctx     {};
         CoroCtx   caller_ctx   {};

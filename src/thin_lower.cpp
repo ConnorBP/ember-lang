@@ -2700,6 +2700,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
     }
     if (t && t->array_len > 0) {
         if (auto* al = dynamic_cast<const ArrayLit*>(&value)) {
+            if (al->repeat) fail("internal: repeat array literal reached lowering");
             const Type* et = t->elem.get();
             const int32_t esz = value_bytes(et, ctx.structs);
             if (!et || al->elements.size() != size_t(t->array_len)) {
@@ -2813,6 +2814,44 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         return true;
     }
     if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        // GA-LANG-14: view-index fast path. `arr[..hi][i]` on a fixed array needs no {ptr,len} slice at
+        // all: check hi <=u N, then i <u hi (both on the SAME hi value), and address the array element
+        // directly. Bounded-list element access `c[i]` desugars to exactly this shape.
+        if (auto* vw = dynamic_cast<const ViewExpr*>(ix->base.get());
+            vw && !vw->lo && vw->hi && vw->base && vw->base->ty && !vw->base->ty->is_slice &&
+            vw->base->ty->array_len > 0 && vw->base->ty->elem && vw->hi->ty && vw->hi->ty->is_int() &&
+            !vw->bounds_proven) {
+            Place fb;
+            if (!resolve_place(*vw->base, fb, /*durable=*/true, for_store) || !fb.ty ||
+                fb.ty->array_len == 0 || !fb.ty->elem) return false;
+            const Type* felem = fb.ty->elem.get();
+            const int32_t fwidth = value_bytes(felem, ctx.structs);
+            LoweredValue hv = lower_expr(*vw->hi);   // scalar vregs are frame-spilled, so hv survives the index
+            if (hv.kind != LoweredValue::Scalar || hv.vreg == 0) { fail("view bound did not lower"); return false; }
+            emit_bounds_check(hv.vreg, 0, int64_t(fb.ty->array_len) + 1, loc);   // hi <=u N
+            LoweredValue fidx = lower_expr(*ix->index);
+            if (fidx.kind != LoweredValue::Scalar || fidx.vreg == 0) return false;
+            emit_bounds_check(fidx.vreg, hv.vreg, 0, loc);                       // i <u hi
+            VReg fbase = 0;
+            if (fb.kind == Place::Addr) {
+                fbase = fb.addr;
+                if (fb.off != 0) {
+                    fbase = new_vreg(&type_i64());
+                    ThinInstr& ad = emit(ThinOp::Add, fbase, fb.addr, 0, loc);
+                    ad.imm.i = fb.off; ad.meta.type = &type_i64(); ad.meta.width = 8;
+                }
+            }
+            VReg faddr = new_vreg(&type_i64());
+            ThinInstr& fia = emit(ThinOp::IndexAddr, faddr, fbase, fidx.vreg, loc);
+            fia.meta.width = fwidth; fia.meta.type = felem;
+            if (fbase != 0) fia.meta.frame_off = 0;
+            else if (fb.kind == Place::Global) { fia.meta.base_kind = AbsFixup::GlobalsBase; fia.meta.addend = uint32_t(fb.off); }
+            else fia.meta.frame_off = fb.off;
+            p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = felem; p.embedded = true;
+            p.addr = durable ? durable_addr(faddr, loc) : faddr;
+            p.durable = durable;
+            return true;
+        }
         Place b;
         // A slice base aliases its storage, so it need not be addressable
         // itself (`f()[i] = v`, `h.s[i] = v`); a fixed-array base must be.
@@ -4501,6 +4540,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, v, 0, &type_i64() };
     }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) fail("internal: repeat array literal reached lowering");
         // slice-typed array literal (the only kind reaching eval): backing temp + MakeSlice
         const Type* at = al->ty;
         if (!at || !at->is_slice || !at->elem) {
@@ -4644,6 +4684,7 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
 // ─────────────── lower_call (mirrors CG::eval CallExpr + eval_struct_returning_call) ───────────────
 LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off, VReg hidden_dest_vreg, Loc loc) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
+    if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
     const Type* ret_ty = c.ty;
     bool ret_struct = ret_ty && is_registered_struct_ty(ret_ty);
     // F50 / K1: a lambda result is a 2-word {slot, env} pair exactly like a
@@ -5119,6 +5160,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) fail("internal: repeat array literal reached lowering");
             const Type* at = ls->init->ty;
             const Type* elem_ty = at && at->elem ? at->elem.get() : nullptr;
             int32_t elem_sz = value_bytes(elem_ty, ctx.structs);

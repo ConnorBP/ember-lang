@@ -326,6 +326,7 @@ embeds the ember language, rather than the Pocket console, needs `ember.h`.
   the old name as an alias. Keep `--headless` free of SDL. Stay on SDL2, which PortMaster
   firmware ships, but shape the loop so the SDL3 callback main can be adopted later.
 - **Tracked:** no.
+- **Status:** shipped (native Linux, 2026-12): `console/native/` holds the SDL-free `pocket_host` and the SDL `pocket_sdl`; `console/linux/main.cpp` is a thin main. The `Paths`/`HttpTransport` parts belong to GA-POCKET-02 (remaining).
 
 #### GA-POCKET-02 — Portable HTTPS transport and platform data directories
 - **Priority / effort / deps:** U · M · GA-POCKET-01
@@ -450,15 +451,17 @@ embeds the ember language, rather than the Pocket console, needs `ember.h`.
 - **Tracked:** no.
 
 #### GA-POCKET-10 — Native screen "looks"
-- **Priority / effort / deps:** P3 · M · GA-POCKET-01/06
+- **Priority / effort / deps:** P1 (raised from P3 on 2026-12-17 at the user's request) · M · GA-POCKET-01
 - **Evidence:**
   - The web renders through a 6-pass WebGL pipeline with presets, defaulting to Soft LCD
     (`tools/display/`).
-  - The native runtime draws only the lit colour row (`main.cpp:907-925`).
-- **Gap:** The native console looks different from the web console by default.
+  - The native runtime draws only the lit colour row (`main.cpp:907-925`; after the GA-POCKET-01 split,
+    `console/native/pocket_host.cpp:546-575`): no cell-gap pixel grid, bloom or vignette.
+- **Gap:** The native console looks different from the web console by default: it is missing the
+  pixel-emulating screen shaders.
 - **Proposal:** Port `presets.json`, using GLES2 or a CPU path. Default to Crisp on handhelds
   and Soft LCD on desktop and iOS, checking output against the `tools/display/ref.py` vectors.
-- **Tracked:** no.
+- **Tracked:** TODO.md ("Native Ember Pocket Screen Shaders"). **Status:** the shaders landed on `feat/pocket-native-display` (GLES2 through SDL2, the web's GLSL generated from `display.js`, Soft LCD default with the pixel grid, quality ladder, CPU fallback; see `plan_DISPLAY.md` section 16). The on-device R36S cost and the KMSDRM/Mali GLES2 context are unverified, so the item is not closed.
 
 #### GA-POCKET-11 — Native `--watch` cart dev loop
 - **Priority / effort / deps:** P2 · M · GA-POCKET-01; GA-TOOL-03 for completion
@@ -536,6 +539,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     output is deterministic and hashable.
 - **Tracked:** no. TODO's shipped "Non-Border Embed Keymap Bar" covers only the non-border
   strip.
+- **Status:** shipped (native Linux): `console/shell/` spec, generator `--check`, integer rasterizer and compositor with FNV goldens.
 
 #### GA-BORDER-02 — Two modes with screen-first integer layout
 - **Priority / effort / deps:** U · M · GA-BORDER-01, GA-POCKET-01
@@ -563,6 +567,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
 - **Open question:** on a landscape phone, does `full` lock to portrait in v1, or arrange the
   panel beside the screen? (In landscape, `full` gets 3x where a bare screen gets 7x.)
 - **Tracked:** no.
+- **Status:** shipped (native Linux): two-mode layout (`handheld`, `full`) with vectors. Landscape side panel, safe areas and dpr != 1 remain.
 
 #### GA-BORDER-03 — Full-mode input: multi-touch, mouse, keyboard hints
 - **Priority / effort / deps:** U · M · GA-BORDER-01/02
@@ -581,6 +586,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     hot-plug switches the offered mode on iOS and desktop in `full` mode and back.
   - Draw pressed states, and show keyboard-hint labels on desktop.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): mouse and multi-touch through the shared hit test, MENU hold, `?` key hints, pointer end-to-end tests. Remaining: the controller hot-plug acceptance test, and the finger path is untested on a real touch device.
 
 #### GA-BORDER-04 — Configuration: flag, persisted setting, platform defaults, auto-offer
 - **Priority / effort / deps:** U · S · GA-BORDER-02; GA-POCKET-09 (web auto rule); GA-POCKET-06
@@ -600,6 +606,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
   - Add an F2 toggle and a settings-overlay entry.
   - On the web, accept `?border=`, keeping `shell=1` as an alias for `full`.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): `--border`, `EMBER_POCKET_BORDER`, platform default (`handheld` on Linux aarch64, `full` elsewhere), PortMaster passes `handheld`. Remaining: the persisted setting, the gamepad auto-offer and hot-plug test, the F2 toggle, web `?border=handheld`.
 
 #### GA-BORDER-05 — Border parity tests
 - **Priority / effort / deps:** U · M · GA-BORDER-01–03
@@ -617,6 +624,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     macOS.
   - Add an advisory headless-Chrome similarity check against the web shell.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): shared JS/C++ vectors, `pocket_shell` ctest and window goldens on x64 and ARM64 QEMU. Windows/macOS goldens remain.
 
 ### 4.4 Language (GA-LANG)
 
@@ -897,6 +905,7 @@ preprocessor, no method syntax.
 
 #### GA-LANG-14 — Typed built-in containers (**decided 2026-12-17: spelling A1**, `T[..N]`, `T[..]`, `map[K]V`)
 - **Priority / effort / deps:** P2 · L · a user decision; GA-RT-01 for string keys
+- **Status (2026-12-18):** phase 1, bounded lists `T[..N]`, done in PR #41 (after batch 2, PR #39); phases 2–3 next.
 - **Evidence:**
   - Map keys and values are i64 only (TYPE_SYSTEM §14, "v2 concern").
   - Array handles hold only u8, f32 or i64 (`extensions/array/ext_array.cpp:293-309`).
@@ -923,6 +932,7 @@ preprocessor, no method syntax.
 
 #### GA-LANG-16 — Small C-style conveniences
 - **Priority / effort / deps:** P3 · M · none
+- **Status (2026-12-18):** item 0 (`[v; N]` repeat literals and zero-default globals) done in typed containers phase 1, PR #41.
 - **Evidence:**
   - `p33`: `for (i in 0..5)` is a parse error.
   - `p28`: struct field defaults are a parse error.
@@ -2265,7 +2275,7 @@ by the review; pointers, not corrections).
 | GA-LANG-17 | `@layout(c)` | P3 | M | DIAG-06 |
 | GA-RT-02 | Module-level hot reload | P3 | M | — |
 | GA-EMBED-05 | MSVC | P3 | M | — |
-| GA-POCKET-10 | Native screen looks | P3 | M | POCKET-01/06 |
+| GA-POCKET-10 | Native screen looks | P1 | M | POCKET-01 |
 | GA-POCKET-12 | Android | P3 / decision | L | user decision |
 
 ### 6.2 Sequencing

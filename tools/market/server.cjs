@@ -20,6 +20,7 @@ const DEFAULT_SMALL_BODY_BYTES = 65536; // 64 KiB for JSON admin/telemetry reque
 const DEFAULT_SOCKET_TIMEOUT_MS = 15000;
 const DEFAULT_RATE_MAX = 10;
 const DEFAULT_RATE_WINDOW_MS = 60000;
+const STAR_RATE_MULTIPLIER = 3; // star toggles allow 3x the publish rate budget per user (30/min by default)
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -221,11 +222,12 @@ function createMarketServer(opts) {
     res.end();
   }
 
-  function checkRateLimitKey(key) {
+  function checkRateLimitKey(key, maxOverride) {
+    const limit = maxOverride || rateMax;
     if (rateMax <= 0) return true;
     const now = Date.now();
     const list = (rateBuckets.get(key) || []).filter((t) => now - t < rateWindowMs);
-    if (list.length >= rateMax) {
+    if (list.length >= limit) {
       rateBuckets.set(key, list);
       aa.recordRateLimitRejection();
       return false;
@@ -266,6 +268,7 @@ function createMarketServer(opts) {
       status,
       featured,
       installs,
+      star_count: aa.starCount(entry.slug),
       owner_id: ownerId,
       owner_handle: ownerHandle,
       signed: !!(entry.pubkey && entry.signature),
@@ -281,6 +284,42 @@ function createMarketServer(opts) {
     return loaded
       .filter((x) => !aa.isCartDeleted(x.entry.slug))
       .map((x) => Object.assign({}, x, { entry: enrichCartEntry(x.entry) }));
+  }
+
+  // Optional viewer identity for GET responses: only a valid, non-banned session marks starred_by_me.
+  function viewerOf(req) {
+    const auth = aa.authenticateRequest(req);
+    return (auth.authenticated && auth.user && !auth.user.banned) ? auth.user : null;
+  }
+
+  function withViewer(entry, viewer) {
+    return Object.assign({}, entry, { starred_by_me: !!(viewer && aa.isStarredBy(entry.slug, viewer.id)) });
+  }
+
+  // POST/DELETE /api/v1/carts/:slug/star - auth + CSRF required, one star per user, idempotent, rate limited per user.
+  function handleStar(req, res, slug) {
+    const auth = aa.authenticateRequest(req);
+    if (!auth.authenticated || !auth.user) {
+      return sendJson(req, res, 401, { ok: false, error: 'authentication required' });
+    }
+    if (auth.user.banned) {
+      return sendJson(req, res, 403, { ok: false, error: 'account is banned' });
+    }
+    if (!aa.verifyCsrf(req, auth)) {
+      return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
+    }
+    if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
+    if (!checkRateLimitKey('star:' + auth.user.id, rateMax * STAR_RATE_MULTIPLIER)) {
+      return sendJson(req, res, 429, { ok: false, error: 'rate limit exceeded' });
+    }
+    const hit = loadCatalogPublic().find((x) => x.entry.slug === slug);
+    if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
+    if (hit.entry.kind === 'bootloader') {
+      return sendJson(req, res, 400, { ok: false, error: 'bootloader releases cannot be starred' });
+    }
+    const on = req.method === 'POST';
+    const changed = aa.setStar(slug, auth.user.id, on);
+    return sendJson(req, res, 200, { ok: true, slug, starred: on, changed, star_count: aa.starCount(slug) });
   }
 
   function loadCatalogPublic() {
@@ -1024,12 +1063,18 @@ function createMarketServer(opts) {
       }
       try {
         aa.recordRuntime(req);
-        let carts = loadCatalogPublic().map((x) => x.entry);
+        const viewer = viewerOf(req);
+        let carts = loadCatalogPublic().map((x) => withViewer(x.entry, viewer));
         const tag = urlObj.searchParams.get('tag');
         const kind = urlObj.searchParams.get('kind');
         const q = urlObj.searchParams.get('q');
+        const author = urlObj.searchParams.get('author');
         if (tag) carts = carts.filter((c) => c.tag === tag.toUpperCase());
         if (kind) carts = carts.filter((c) => c.kind === kind);
+        if (author) {
+          const al = author.trim().toLowerCase();
+          carts = carts.filter((c) => String(c.author || '').toLowerCase() === al);
+        }
         if (q) {
           const ql = q.toLowerCase();
           carts = carts.filter((c) =>
@@ -1046,17 +1091,25 @@ function createMarketServer(opts) {
     }
 
     if (pathname.startsWith('/api/v1/carts/')) {
+      const rest = pathname.slice('/api/v1/carts/'.length);
+
+      if (rest.endsWith('/star') && rest.indexOf('/') === rest.length - '/star'.length) {
+        if (req.method !== 'POST' && req.method !== 'DELETE') {
+          return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
+        }
+        return handleStar(req, res, rest.slice(0, -'/star'.length));
+      }
+
       if (req.method !== 'GET') {
         return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       }
-      const rest = pathname.slice('/api/v1/carts/'.length);
 
       if (rest.endsWith('.json') && !rest.includes('/')) {
         const slug = rest.slice(0, -5);
         if (!M.isValidSlug(slug)) return sendJson(req, res, 400, { ok: false, error: 'invalid slug' });
         const hit = loadCatalogPublic().find((x) => x.entry.slug === slug);
         if (!hit) return sendJson(req, res, 404, { ok: false, error: 'cart not found' });
-        return sendJson(req, res, 200, { ok: true, cart: hit.entry });
+        return sendJson(req, res, 200, { ok: true, cart: withViewer(hit.entry, viewerOf(req)) });
       }
 
       const parts = rest.split('/');

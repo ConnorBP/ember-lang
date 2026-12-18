@@ -1,4 +1,5 @@
-// src/darwin_arm64_thunks.S — Darwin ARM64 host->JIT ABI thunks.
+// src/darwin_arm64_thunks.S — AArch64 host->JIT ABI thunks (Darwin Mach-O and
+// Linux glibc ELF; the file is dual-format via the EMBER_SYM macros below).
 // plan_MACOS_ARM64.md Phase 4. The x86 path uses inline GNU asm in engine.cpp
 // (pushq %r14 / shadow space / Win64). On ARM64 there is NO inline-asm thunk
 // path in engine.cpp (the #else stubs), so these out-of-line AAPCS64 thunks
@@ -27,8 +28,9 @@
 // its frame save slot (rbx_save_offset) and its epilogue reloads it from
 // there, so a JIT frame whose save slot was overwritten (malformed loaded
 // IR) would otherwise hand a script-chosen x20 back to the host. The JIT
-// emits no other callee-saved register (x21-x28 and d8-d15 are never used),
-// so x19/x20 + the x29/x30 pair are the complete set. Stack use is
+// does use the x21-x28 regalloc pool, but saves/restores those itself in its
+// own prologue/epilogue (and never uses d8-d15), so the thunk only has to
+// contain x19/x20 + the x29/x30 pair. Stack use is
 // unchanged (the x19 slot already reserved 16 bytes).
 //
 // Defence in depth (F58 / RC12; GP parity with the x86 thunks — the ARM64
@@ -42,13 +44,25 @@
 // dead register, or a host pointer as its result destination. The entry is
 // kept in x9 (caller-saved scratch, never an argument register).
 
-#ifdef __APPLE__  // Mach-O symbol names are prefixed with _
+#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+#if defined(__APPLE__)            // Mach-O: C symbols carry a leading '_'; no .type/.size
+#  define EMBER_SYM(n) _##n
+#  define EMBER_TYPE_FUNC(n)
+#  define EMBER_SIZE(n)
+#else                             // ELF (Linux glibc)
+#  define EMBER_SYM(n) n
+#  define EMBER_TYPE_FUNC(n) .type n, %function
+#  define EMBER_SIZE(n) .size n, .-n
+#endif
+#define EMBER_BTI_C hint #34      // BTI c landing pad (NOP before ARMv8.5 / without PROT_BTI)
 
     .text
     .p2align 4
 
-    .globl _ember_call_void_thunk
-_ember_call_void_thunk:
+    .globl EMBER_SYM(ember_call_void_thunk)
+    EMBER_TYPE_FUNC(ember_call_void_thunk)
+EMBER_SYM(ember_call_void_thunk):
+    EMBER_BTI_C
     stp     x29, x30, [sp, #-16]!     // save fp, lr (keep sp 16-aligned)
     stp     x19, x20, [sp, #-16]!     // save caller's x19 (ctx goes there) + x20
     mov     x9,  x0                   // x9 = entry (caller-saved scratch)
@@ -75,9 +89,12 @@ _ember_call_void_thunk:
     ldp     x29, x30, [sp], #16       // restore fp, lr
     ret                                 // result in x0
 
+    EMBER_SIZE(ember_call_void_thunk)
     .p2align 4
-    .globl _ember_call_i64_thunk
-_ember_call_i64_thunk:
+    .globl EMBER_SYM(ember_call_i64_thunk)
+    EMBER_TYPE_FUNC(ember_call_i64_thunk)
+EMBER_SYM(ember_call_i64_thunk):
+    EMBER_BTI_C
     stp     x29, x30, [sp, #-16]!
     stp     x19, x20, [sp, #-16]!
     mov     x9,  x0                   // x9 = entry (caller-saved scratch)
@@ -104,9 +121,12 @@ _ember_call_i64_thunk:
     ldp     x29, x30, [sp], #16
     ret
 
+    EMBER_SIZE(ember_call_i64_thunk)
     .p2align 4
-    .globl _ember_call_i64_i64_thunk
-_ember_call_i64_i64_thunk:
+    .globl EMBER_SYM(ember_call_i64_i64_thunk)
+    EMBER_TYPE_FUNC(ember_call_i64_i64_thunk)
+EMBER_SYM(ember_call_i64_i64_thunk):
+    EMBER_BTI_C
     stp     x29, x30, [sp, #-16]!
     stp     x19, x20, [sp, #-16]!
     mov     x9,  x0                   // x9 = entry
@@ -133,4 +153,32 @@ _ember_call_i64_i64_thunk:
     ldp     x29, x30, [sp], #16
     ret
 
-#endif // __APPLE__
+
+    EMBER_SIZE(ember_call_i64_i64_thunk)
+#if defined(__linux__)
+    .section .note.GNU-stack,"",%progbits
+#  if defined(__ARM_FEATURE_BTI_DEFAULT) || defined(__ARM_FEATURE_PAC_DEFAULT)
+#    if defined(__ARM_FEATURE_BTI_DEFAULT)
+#      define EMBER_GNU_PROP_BTI 1
+#    else
+#      define EMBER_GNU_PROP_BTI 0
+#    endif
+#    if defined(__ARM_FEATURE_PAC_DEFAULT)
+#      define EMBER_GNU_PROP_PAC 2
+#    else
+#      define EMBER_GNU_PROP_PAC 0
+#    endif
+    .pushsection .note.gnu.property, "a"
+    .p2align 3
+    .word 4
+    .word 16
+    .word 5
+    .asciz "GNU"
+    .word 0xc0000000
+    .word 4
+    .word (EMBER_GNU_PROP_BTI | EMBER_GNU_PROP_PAC)
+    .word 0
+    .popsection
+#  endif
+#endif
+#endif // __aarch64__ && (__APPLE__ || __linux__)

@@ -1,0 +1,20 @@
+// expect: 66
+// GA-LANG-14 phase 1: remove / remove_swap / insert accept any integer index type that c[i] accepts.
+fn main() -> i64 {
+    let mut c: i64[..8] = [10, 20, 30, 40, 50, 60];
+    let a: u8 = 1;
+    let b: u32 = 0;
+    let d: u64 = 2;
+    let e: i32 = 1;
+    remove(c, a);             // 10 30 40 50 60
+    remove_swap(c, b);        // 60 30 40 50
+    insert(c, d, 77);         // 60 30 77 40 50
+    insert(c, e, 5);          // 60 5 30 77 40 50
+    c.remove(e);              // 60 30 77 40 50
+    let w: u8 = 4;
+    c.remove_swap(w);         // 60 30 77 40
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < c.len; i += 1) { t += c[i]; }   // 207
+    if (c.len != 4 || c[0] != 60 || c[1] != 30 || c[2] != 77 || c[3] != 40) { return 1; }
+    return t - 141;
+}

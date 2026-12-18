@@ -1,0 +1,18 @@
+// expect: 0
+// GA-LANG-14 phase 1: a local list initialized by a literal / left uninitialized is re-initialized
+// on every entry of a loop body, even after the body overwrote it by a whole-list copy.
+fn main() -> i64 {
+    let big: i64[..4] = [7, 8, 9, 10];
+    let mut bad: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let mut c: i64[..4] = [1, 2];
+        let mut d: i64[..4];
+        if (c.len != 2) { bad += 1; }
+        if (d.len != 0) { bad += 1; }
+        c = big;
+        d = big;
+        if (c.len != 4) { bad += 1; }
+        if (d.len != 4) { bad += 1; }
+    }
+    return bad;
+}

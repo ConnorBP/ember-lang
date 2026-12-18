@@ -104,6 +104,7 @@ wave1_music_wasm_and_fast() {
   grep -q '^saves_isolation_test: PASS$' "$LOGDIR/saves_isolation.log" || { tail -20 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { tail -20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
   t0=$SECONDS
   node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
   grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; sub_rc=1; }
@@ -159,6 +160,9 @@ wave1_music_wasm_and_fast() {
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
+  # shell_spec_test: the border spec's generated files, console.css against the spec, the JS layout and hit oracle; node only
+  node "$ROOT/console/tests/shell_spec_test.cjs" "$ROOT" > "$LOGDIR/shell_spec.log" 2>&1 || { tail -40 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test failed"; sub_rc=1; }
+  grep -q '^shell_spec_test: PASS' "$LOGDIR/shell_spec.log" || { tail -20 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test printed no PASS line"; sub_rc=1; }
   # pwa_site_test: the staged site's Progressive Web App parts (manifest, icons, head tags, sw.js with its precache list and routing, _headers) and
   # the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
   node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
@@ -169,6 +173,9 @@ wave1_music_wasm_and_fast() {
   # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
   node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { tail -40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
   grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { tail -20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }
+  # market_community_test: deep links (?market_cart= / ?cart=), ?author= filter, cart stars (auth, CSRF, idempotency, rate limit) on Node + Pages Functions with one shared scenario, and Remix / Fork
+  node "$ROOT/console/tests/market_community_test.cjs" "$ROOT" > "$LOGDIR/market_community.log" 2>&1 || { tail -40 "$LOGDIR/market_community.log"; echo "::error::market_community_test failed"; sub_rc=1; }
+  grep -q '^market_community_test: PASS$' "$LOGDIR/market_community.log" || { tail -20 "$LOGDIR/market_community.log"; echo "::error::market_community_test printed no PASS line"; sub_rc=1; }
   # market_ai_review_test: Approval Queue, sanitizer, prompt-injection defense matrix, fail-closed policy, and Node + Pages Functions parity
   node "$ROOT/console/tests/market_ai_review_test.cjs" "$ROOT" > "$LOGDIR/market_ai_review.log" 2>&1 || { tail -40 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test failed"; sub_rc=1; }
   grep -q '^market_ai_review_test: PASS$' "$LOGDIR/market_ai_review.log" || { tail -20 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test printed no PASS line"; sub_rc=1; }

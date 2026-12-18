@@ -178,6 +178,7 @@ function createAuthAdmin(opts) {
     cart_overrides: {},
     deleted_slugs: [],
     leaderboards: {},
+    stars: {}, // slug -> [user_id, ...] (one star per user per cart)
     stats: {
       total_installs: 0,
       cart_installs: {},
@@ -198,6 +199,13 @@ function createAuthAdmin(opts) {
         if (raw.cart_overrides && typeof raw.cart_overrides === 'object') state.cart_overrides = raw.cart_overrides;
         if (Array.isArray(raw.deleted_slugs)) state.deleted_slugs = raw.deleted_slugs;
         if (raw.leaderboards && typeof raw.leaderboards === 'object') state.leaderboards = raw.leaderboards;
+        if (raw.stars && typeof raw.stars === 'object') {
+          const clean = {};
+          for (const k of Object.keys(raw.stars)) {
+            if (Array.isArray(raw.stars[k])) clean[k] = raw.stars[k].filter((u) => typeof u === 'string');
+          }
+          state.stars = clean;
+        }
         if (raw.stats && typeof raw.stats === 'object') {
           state.stats = Object.assign({
             total_installs: 0,
@@ -743,6 +751,7 @@ function createAuthAdmin(opts) {
   function markCartDeleted(slug) {
     if (!state.deleted_slugs.includes(slug)) state.deleted_slugs.push(slug);
     delete state.cart_overrides[slug];
+    delete state.stars[slug];
     saveState();
   }
 
@@ -751,6 +760,35 @@ function createAuthAdmin(opts) {
       state.deleted_slugs = state.deleted_slugs.filter((s) => s !== slug);
       saveState();
     }
+  }
+
+  function starCount(slug) {
+    const list = state.stars[slug];
+    return Array.isArray(list) ? list.length : 0;
+  }
+
+  function isStarredBy(slug, userId) {
+    const list = state.stars[slug];
+    return !!userId && Array.isArray(list) && list.includes(userId);
+  }
+
+  // Idempotent: returns true only when the star set changed.
+  function setStar(slug, userId, on) {
+    const list = Array.isArray(state.stars[slug]) ? state.stars[slug] : [];
+    const has = list.includes(userId);
+    if (on && !has) {
+      list.push(userId);
+      state.stars[slug] = list;
+      saveState();
+      return true;
+    }
+    if (!on && has) {
+      const next = list.filter((u) => u !== userId);
+      if (next.length) state.stars[slug] = next; else delete state.stars[slug];
+      saveState();
+      return true;
+    }
+    return false;
   }
 
   function deleteLeaderboardEntry(slug, entryId) {
@@ -794,6 +832,9 @@ function createAuthAdmin(opts) {
     markCartDeleted,
     unmarkCartDeleted,
     deleteLeaderboardEntry,
+    starCount,
+    isStarredBy,
+    setStar,
     validateReturnTo,
     constantTimeEqual,
     isSecureRequest,

@@ -1,0 +1,2 @@
+// expect-error: needs a fixed-array type
+fn main() -> i64 { let s: i64[] = [1; 4]; return s[0]; }

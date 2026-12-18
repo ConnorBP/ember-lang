@@ -4010,7 +4010,7 @@ struct EmitCtx {
             }
             // int/bool result in x0 -> x9 -> frame slot
             e.mov_reg(XReg::x9, XReg::x0);
-            if (in.ret_type && in.ret_type->is_int()) normalize_x9(in.ret_type);
+            if (in.ret_type && (in.ret_type->is_int() || is_plain_bool(in.ret_type))) normalize_x9(in.ret_type);
             record_dst_x9(in.dst, in.ret_type);
             pin_int_dst(in.dst, in.meta, in.ret_type);
         }
@@ -4022,7 +4022,9 @@ struct EmitCtx {
         const std::string& name = in.meta.native_name;
         void* target = in.native_fn;
         if (!target && !name.empty()) target = resolve_native_ptr(name);
-        if (name.empty() || !in.ret_type || in.arg_types.empty()) {
+        bool missing_arg_types = !in.args.empty() && in.arg_types.empty();
+        for (const Type* t : in.arg_types) if (!t) { missing_arg_types = true; break; }
+        if (name.empty() || !in.ret_type || missing_arg_types) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "native call has no complete symbolic NativeSig binding";
             e.mov_reg_imm64(XReg::x11, int64_t(target));

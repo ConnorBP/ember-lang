@@ -20,6 +20,20 @@ bloom). The design is docs/planning/plan_DISPLAY.md. The page ships byte copies 
 | `gl/page_check.mjs`, `gl/compare_page.py` | The real console page in headless Chrome: presets, FX-off exactness, Calm, the ladder (driven frame by frame on a page renderer, its resets including a context loss, then the real app loop with a rAF hook that hands it a virtual time: a 30 Hz display, slow GPUs with a flat and a level-1 bloom cost, 60 Hz), no-webgl, the cell grid read back from screenshots (`png.mjs`) in browsers started at dpr 1, 2, 2.625 and 3; then readPixels against `ref.py`. `PORT` and `DBG` pick the ports. |
 | `pjson.py`, `view.py` | Small helpers: edit a preset from the command line; crop renders side by side. |
 
+## Native consumers (`ember_pocket_native`)
+
+The native runtime runs this same pipeline as OpenGL ES 2.0 shaders (`console/display/`, `console/native/pocket_sdl_gl.*`; design in plan_DISPLAY.md section 16). Nothing is hand-copied from here. After a change, run the row that matches:
+
+| What | Files | Regenerate / check |
+|---|---|---|
+| `gen_native_display.cjs` | Writes `console/display/display_glsl.inc` (the GLSL of `display.js`, byte for byte, with lengths and FNV hashes), `console/display/display_presets.inc` (the preset table, in `presets.json` order) and `console/tests/display_native_vectors.json` (ladder sessions and screen-model sessions recorded by running `web/console/render.js`, and the exact GL pass calls recorded by running `display.js` on a mock WebGL). | Run `node tools/display/gen_native_display.cjs` after editing `display.js`, `presets.json` or `web/console/render.js`. `--check` (the ctest `display_native_gen`) exits 1 naming each stale file. |
+| `pocket_display_test` | The GL-free core (`display_core`): LUT exactness against `console/tests/display_lut_vectors.json`, presets, the ladder and screen model against `display_native_vectors.json`, and `DisplayGl`'s calls on a recording GLES2 table against the recorded pass calls. | ctest `pocket_display`. A change to `ref.py` that moves the LUT needs `make_vectors.py` first. |
+| `make_native_expected.py` | Renders six cases (frames `home_night`, `home_night_raw`, `last_ember_a`; looks, levels, scales 3 and 5, one with the `light()` plane) with `ref.py` into `console/tests/display_expected/` (RGBA PNGs, `palette.rgba`, `plane_adopt.bin`, `cases.json` with the FNV of each input). Alpha 255 marks pixels without bloom, 254 pixels the bloom touches. | Run `python3 -B tools/display/make_native_expected.py` (needs numpy and PIL) after editing `ref.py`, `presets.json`, `display.js`' LUT or a frame, and commit the images. `--check` re-renders and compares the decoded pixels (not a ctest: CI has no numpy). `cases.json` makes the C++ test fail on stale images. |
+| `pocket_display_gl` | `pocket_display_gl_test`: `DisplayGl` on a real GLES2 context (EGL surfaceless, Mesa llvmpipe) against those images, FX off byte-exact, the Calm gain, and `present()` windows. Exit 77 (SKIP) when no GL context exists; `EMBER_REQUIRE_GL=1` makes that a failure. | ctest `pocket_display_gl`, which sets `LIBGL_ALWAYS_SOFTWARE=1` and `EGL_PLATFORM=surfaceless`. Tolerance: plan_DISPLAY.md section 11.6. |
+| `console/linux/test_display_gl.sh` | `pocket_display_e2e`: the real binary in SDL's offscreen driver dumps its window and screen state, `pocket_display_gl_test --compare-window` rebuilds it; the flat fallbacks still give the old goldens. SKIPs (77) without GL. | ctest `pocket_display_e2e`. |
+
+The same tests run on ARM64 under `qemu-aarch64` through `console/linux/test_qemu_aarch64.sh`, and CI installs Mesa so they run rather than skip.
+
 Generated files go to `out/` (gitignored). Needs python3 with PIL and numpy; the frame tools need
 `cmake --build build --target console_run`.
 

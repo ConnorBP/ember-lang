@@ -151,3 +151,25 @@ extern "C" long long bench_licm_invariant(long long N) {
     while (i < N) { long long k = 100 * 200; s += k + i; i = i + 1; }
     g_sink = s; return s;
 }
+
+// licm_chain: m is read from a volatile so -O2 cannot fold the invariant chain.
+static volatile long long g_licm_k = 37;
+extern "C" long long bench_licm_chain(long long N) {
+    long long m = g_licm_k;
+    long long s = 0; long long i = 0;
+    while (i < N) { s += ((m * m + (m << 3)) ^ i); i = i + 1; }
+    g_sink = s; return s;
+}
+// array_index: 256-element array summed N times; the array is filled at
+// runtime and N is opaque, so no closed form is folded.
+extern "C" long long bench_array_index(long long N) {
+    long long a[256];
+    for (long long k = 0; k < 256; ++k) a[k] = k;
+    long long s = 0; long long r = 0;
+    while (r < N) {
+        long long i = 0;
+        while (i < 256) { s += a[i]; i = i + 1; }
+        r = r + 1;
+    }
+    g_sink = s; return s;
+}

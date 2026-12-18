@@ -227,7 +227,8 @@ struct AbiParam {
 // The active target's default arch + convention version (so a CallableDescriptor
 // built without an explicit arch matches the host codegen). plan_MACOS_ARM64.md.
 // Convention versions: bump when the calling sequence changes (invalidates old
-// fingerprints). X64_Win64 v1; Arm64_Darwin v1 (AAPCS64 + Apple platform rules).
+// fingerprints). X64_Win64 v1; Arm64_Darwin v1 (AAPCS64; also used for Linux
+// AArch64: identical calling sequence, x18 never used).
 inline constexpr uint32_t kWin64ConventionVersion = 1;
 inline constexpr uint32_t kArm64DarwinConventionVersion = 1;
 inline constexpr uint32_t kX64SysVConventionVersion = 1;

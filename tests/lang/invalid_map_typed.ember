@@ -1,0 +1,3 @@
+// expect-error: typed maps
+global m: map[u32]i64;
+fn main() -> i64 { return 0; }

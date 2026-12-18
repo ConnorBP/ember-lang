@@ -1,0 +1,14 @@
+// expect: 33
+// GA-LANG-16 item 0: repeat locals next to match + defer (the Win64 tree-walker path).
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    let a: i64[4] = [6; 4];
+    let k: i64 = 2;
+    defer r += 1;
+    match (k) {
+        1 => { r = 100; },
+        2 => { let b: i64[3] = [9; 3]; r += b[2] + a[1]; },
+        _ => { r = 200; }
+    }
+    return r + 18;
+}

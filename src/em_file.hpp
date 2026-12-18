@@ -279,7 +279,8 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 #endif
 // The codegen tag: x64-v1 for the Win64 x86-64 tree-walker/ThinIR emit,
 // x64-v2 for the SysV x86-64 ThinIR emit, arm64-v1 for the ARM64 ThinIR emit
-// (plan_MACOS_ARM64.md). A .em written on one codegen carries a distinct tag
+// (plan_MACOS_ARM64.md; one AAPCS64 code shape on Darwin and Linux, `os=`
+// separates them). A .em written on one codegen carries a distinct tag
 // so a cross-codegen load is rejected by the ABI hash.
 #if defined(__linux__) && defined(__x86_64__)
 #define EMBER_EM_CODE "code=x64-v2;"

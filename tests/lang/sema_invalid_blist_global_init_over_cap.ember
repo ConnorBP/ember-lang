@@ -1,0 +1,3 @@
+// expect-error: exceed the capacity
+global c: i64[..2] = [1, 2, 3];
+fn main() -> i64 { return c.len; }

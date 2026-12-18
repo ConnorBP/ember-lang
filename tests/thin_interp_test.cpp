@@ -2435,7 +2435,19 @@ int main() {
         const Fx fxs[] = {{"ns_struct_bare_inside", 71}, {"ns_same_name_two_namespaces", 32},
                           {"len_slices", 216}, {"len_struct_fn_field", 47}, {"len_matchdefer", 73},
                           {"subslice_basic", 0}, {"subslice_const_bounds", 0},
-                          {"subslice_matchdefer", 0}, {"subslice_order_leaf", 0}};
+                          {"subslice_matchdefer", 0}, {"subslice_order_leaf", 0},
+                          {"zero_local_loop_reentry", 0}, {"repeat_local", 26}, {"repeat_loop_reentry", 0},
+                          {"repeat_matchdefer", 33}, {"repeat_const_local", 21}, {"repeat_constexpr_fn", 7},
+                          {"zero_global_mutate", 57},
+                          {"blist_sizeof", 72}, {"const_capacity", 42}, {"blist_local_reentry", 0}, {"blist_struct_field", 36},
+                          {"blist_len_user_fn", 104}, {"blist_index_matchdefer", 29},
+                          {"blist_insert_remove", 1}, {"blist_index_types", 66},
+                          {"blist_elem_shapes", 59}, {"blist_eval_order", 88},
+                          {"blist_pop_struct_positions", 100}, {"blist_handle_field_collisions", 31},
+                          {"blist_callee_pops_in_loop", 21}, {"blist_store_from_clearing_call", 7},
+                          {"blist_ops_matchdefer", 86},
+                          {"foreach_blist_mutate", 61}, {"foreach_defer_continue", 45},
+                          {"foreach_matchdefer", 30}};
         for (const Fx& fx : fxs) {
             std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_" + fx.name + ".ember";
             std::string src;

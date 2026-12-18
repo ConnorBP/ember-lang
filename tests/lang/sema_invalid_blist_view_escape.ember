@@ -1,0 +1,7 @@
+// expect-error: derived from a stack local
+// GA-LANG-14 phase 1: returning a view of a local bounded list is rejected like a view of a local array.
+fn f() -> i64[] {
+    let mut c: i64[..4];
+    return c[..];
+}
+fn main() -> i64 { return f().len; }

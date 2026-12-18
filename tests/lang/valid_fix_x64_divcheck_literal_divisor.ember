@@ -1,0 +1,11 @@
+// expect: 103
+// x64 DivOverflowCheck with a literal divisor used to compare a STALE rcx with -1,
+// trapping "signed division overflow" for INT64_MIN % 7 (divisor is not -1).
+fn main() -> i64 {
+    let m: i64 = -9223372036854775807 - 1;
+    let y: i64 = 5;
+    let n: i64 = 0 - 1;
+    let d: i64 = y + n;
+    let z: i64 = m % 7;
+    return z + d + 100;
+}

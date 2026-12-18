@@ -1,0 +1,2 @@
+// expect-error: may only initialize
+fn main() -> i64 { for (let a: i64[4] = [7; 4]; false; ) { return a[0]; } return 0; }

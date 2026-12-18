@@ -1,0 +1,36 @@
+// expect: 98
+// GA-LANG-14 phase 1: for-each over bounded lists.
+struct P { a: i64; b: i64; }
+struct Pool { items2: P[..4]; n: i64; }
+global gl: i64[..4];
+global pools: i64[..4][..3] = [[10, 11], [100]];
+
+fn main() -> i64 {
+    let mut total: i64 = 0;
+    let mut e: i64[..4];
+    for (x in e) { total += 1000; }              // empty: 0 iterations
+    let mut l: i64[..4];
+    push(l, 5); push(l, 6); push(l, 7);
+    for (x in l) { total += x; }                 // 18
+    let mut ps: P[..3];
+    push(ps, P { a: 1, b: 2 });
+    push(ps, P { a: 3, b: 4 });
+    for (p in ps) { total += p.a * 10 + p.b; }   // 12 + 34 = 46 -> 64
+    push(gl, 2); push(gl, 3);
+    for (x in gl) { total += x; }                // 5 -> 69
+    let mut pl: Pool;
+    push(pl.items2, P { a: 4, b: 0 });
+    for (p in pl.items2) { total += p.a; }       // 4 -> 73
+    let mut k: i64 = 0;
+    for (x in pools[k]) { k = 1; total += x; }   // frozen: pools[0] -> 21 -> 94
+    // x is a copy
+    for (x in l) { x = 99; }
+    total += l[0] - 5;                           // 0
+    if (len(l) != 3) { return 1; }
+    // GC pointer path
+    let g = new Pool();
+    push(g.items2, P { a: 2, b: 0 });
+    push(g.items2, P { a: 2, b: 0 });
+    for (p in g.items2) { total += p.a; }        // 4 -> 98
+    return total;
+}

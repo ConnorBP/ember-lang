@@ -73,10 +73,9 @@ Two layout modes, chosen per struct at declaration:
 
 ## 3. Fixed arrays
 
-`T[N]` where `N` is a compile-time constant (integer literal or a
-`const` - v1 has no `const` expressions beyond literals, so `N` must
-literally be a literal in v1; named compile-time constants are a
-post-v1 nicety, not needed yet).
+`T[N]` where `N` is a compile-time constant: an integer literal or the name of
+an integer `const` global declared earlier (§16.9). There are no general
+`const` expressions here beyond what §16.9 folds.
 - Layout: `N` contiguous elements of `T`, each at `i * sizeof(T)`
   (`sizeof(T)` is the tightly packed Ember size for a script struct).
 - `N == 0` is a compile error (a zero-length fixed array has no
@@ -100,6 +99,14 @@ post-v1 nicety, not needed yet).
   bounds-check sequence is simply the immediate `N`, so this compiles
   to `cmp i_reg, N_imm; jae trap` - one immediate compare, cheaper
   than the slice case which needs an actual length load).
+- **Repeat literal** `[v; N]` (typed containers phase 1): `let a: i64[8] = [0; 8];`
+  builds a fixed array of `N` copies of `v`. `N` is a positive literal. See
+  §12.1 and §16.
+- **for-each over a fixed array.** `for (x in arr)` iterates a fixed-array
+  variable path directly (no `arr[..]` view needed); it is an index loop over the
+  constant `N`, and `x` is a mutable copy of each element. See §13.2 and §16.
+- The bounded list `T[..N]` (§16) is the variable-length sibling of this type:
+  same storage, plus a `len` word.
 
 ## 4. Slices
 
@@ -144,7 +151,7 @@ script-visible concept simply don't exist).
      a fixed array (the compile-time constant `N`) and a string literal
      (its byte length). For a fixed array or string literal it folds in
      constant contexts (global initializers, `static_assert`, array
-     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
+     indices, `constexpr fn`; array sizes take an integer literal or a named integer const, §16.9); a slice's `.len` is a runtime value and is
      rejected in a global initializer. `.len` is read-only: assigning,
      compound-assigning or `++`/`--` is a sema error. `len` applied to
      anything else (a struct, an `i64` handle) is an error. Shadowing:
@@ -725,7 +732,7 @@ inside a function body (`StaticAssertStmt`); both positions share the identical
 `sema_invalid_static_assert_*` lang tests.
 
 What folds at sema without `constexpr`: `sizeof`/`offsetof`
-(§11.4) fold to `u64` literals; array sizes must be integer literals (§3);
+(§11.4) fold to `u64` literals; array sizes must be integer literals or named integer consts (§3, §16.9);
 `switch` case labels must be `try_eval_const_i64`-foldable integer expressions
 (§11.6); enum variant explicit values fold via `try_eval_const_i64` or a
 `constexpr fn` call (§15). The earlier spec claim that `constexpr` is a
@@ -844,6 +851,20 @@ types" note already documents (a >8-byte value is passed by hidden pointer;
   disambiguation. An unclosed `[1, 2, 3;` produces a clean "expected `]`" parse
   error.
 
+- **Repeat literals `[v; N]`** (2026-12). `v` is checked against the element
+  type and `N` must be a positive integer literal or the name of an integer const (§16.9). The literal is allowed in
+  `let` and global initializers, nested inside other array literals and (in
+  global initializers) inside struct literals. A zero value (`[0; N]`, `[false; N]`,
+  an all-zero struct) is the same as a no-initializer declaration. Limits: no
+  repeat literals for slice targets (`let s: i64[] = [0; 4]` is an error), and a
+  local repeat literal cannot hold fn handles or lambdas (a handle cannot be
+  copied by a store loop). A non-constant `v` in a local is evaluated once and
+  copied. See §16.
+- **Nested array literals in global initializers.** A fixed-array literal may
+  appear in a nested position of a global initializer (`global g: i64[2][2] =
+  [[1, 2], [3, 4]];`, a struct-literal field of array type). Array literals are
+  still not allowed in the fields of a *local* struct literal.
+
 ### 12.2 Aggregate globals (struct / array / slice)
 
 **Global names are unique across namespaces.** Sema, every host's globals
@@ -853,6 +874,17 @@ different namespaces would collapse onto one slot. `namespace a { global x:
 i64 = 1; }` plus `namespace b { global x: i64 = 2; }` in one module is a
 compile error ("globals in different namespaces must still have distinct
 names") until the pipeline keys globals by qualified name.
+
+**Zero-default globals (GA-LANG-16 item 0, 2026-12).** A `global` of any type may
+omit its initializer: `global n: i64;`, `global p: P;`, `global buf: u8[432];`,
+`global q: Part[..64];`. The value starts as all-zero bytes: `0`, `false`,
+`0.0`, a null reference, an empty slice, an empty bounded list, the zero value
+of every field of a struct. A hot swap keeps, adds, or (if the type changed)
+resets such a global like any other, and the console Reset zeroes it again.
+Exceptions: a `const` still needs an initializer; a fn-handle or lambda typed
+global has no useful zero value and needs one; a **typed enum** global starts at
+the raw value `0`, which need not be a declared variant (initialize it if
+that matters).
 
 A `struct`, fixed-`array`, or `slice` typed global now type-checks,
 initializes, loads, and stores. This lifts the audit-M11 rejection that
@@ -987,8 +1019,14 @@ The type rules:
     including a bare `let b = a;` alias of a tagged handle). A plain `i64`
     that isn't a provable array handle is a **compile error** ("for-each
     iterable must be a slice or array handle") — so `for (x in 42)` stays an
-    error. Iterating a fixed array directly still requires an `arr[..]` view
-    first (the whole-array view produces a slice, §4).
+    error. Iterating a fixed array or bounded list directly is covered by the
+    fixed-array bullet below.
+  - a **fixed array** `T[N]` or a **bounded list** `T[..N]` (§16) that is a
+    variable path (`for (x in arr)`, `for (x in pool.parts)`). The loop is
+    desugared in sema into an index loop; a list re-reads `len` every iteration,
+    so the body may `push`/`pop` it; `x` is a mutable copy of the element. A
+    non-path iterable of these types (a call result, a literal) is an error
+    ("needs a variable path"). The `arr[..]` view is no longer needed.
   Any other iterable type (struct, bool, float, a non-array-handle integer) is
   a compile error. The general `iterable()` hook for further collection types
   (map, host collections) is documented in `../ROADMAP.md`; only the slice and
@@ -1111,3 +1149,173 @@ Untyped enums (§15.1) are unchanged (backward compat). Pinned by
 valid_typed_enum_match,valid_enum_from_constexpr,sema_invalid_int_to_enum}.ember`.
 See `COMPILER_PIPELINE.md` §2a (grammar) + §4 (sema passes) and `ROADMAP.md`
 Tier 1 (Typed enums entry).
+
+## 16. Bounded lists `T[..N]`, zero-default globals and repeat literals (typed containers phase 1, 2026-12)
+
+Design: `../planning/plan_TYPED_CONTAINERS.md`. Phase 1 adds the bounded list
+`T[..N]` (a fixed-capacity, variable-length list), zero-default globals of every
+type (§12.2) and the repeat literal `[v; N]` (§12.1). Growable lists `T[..]`
+and maps `map[K]V` are **planned** and are rejected with a clear "planned"
+error ("growable lists ... are planned", "typed maps ... are planned"). User
+generics remain a non-goal: `T[..N]` is a compiler-known closed type, not a
+generic.
+
+### 16.1 Representation and element types
+
+- Layout: the packed struct `{ len: i64; items: T[N] }`. `len` is at offset 0,
+  the elements at offset 8, so `sizeof(T[..N]) == 8 + N * sizeof(T)`. The type
+  is an ordinary named-struct type internally (the compiler synthesizes the
+  layout once per spelling), which is why every backend, the `.em` globals image
+  and the console hot swap handle it without new instructions.
+- **All-zero bytes are the empty list**, so a no-initializer declaration, a
+  zeroed local or a zeroed globals image is a valid empty list.
+- `N` must be a positive integer literal or the name of an integer `const` (§16.9); `T[..0]` is an error. The capacity
+  is a compile-time constant, `cap(c)`.
+- Element types are plain data only: integers, floats, `bool`, enums, structs
+  of plain data (including structs that contain lists), fixed arrays and other
+  bounded lists. Rejected: GC pointers/boxes (`*T`), slices, handles, fn handles
+  and lambdas (callables), and any element type that would make the list
+  recursive.
+- Invariant `0 <= len <= N`. Source code cannot write `len` (not even
+  `c.len = 0`, `c.len += 1`, `c.len++`) and cannot name the element array; the
+  backing field is not part of the language (`offsetof`, `.items` are errors).
+
+### 16.2 Declaring and initializing
+
+```
+global pool: Part[..64];                                  // no initializer: empty
+global seeded: Part[..4] = [Part { x: 1, y: 2, life: 3 }]; // baked at load time
+global nums: i64[..8] = [];                               // explicit empty
+fn f() {
+    let mut a: i64[..4];                  // empty, zeroed on every execution
+    let mut b: i64[..4] = [1, 2, 3];      // len 3
+    let mut c: i64[..4] = [0; 3];         // repeat literal: len 3
+}
+struct World { parts: Part[..32]; n: i64; }   // list as a struct field
+```
+
+A literal with more elements than `N` is a compile error. Global initializers
+are baked into the globals image, so a global list needs no run-time code and
+its zero state is pinned by fixtures. A list literal is accepted in `let` and
+global initializers (including nested inside a global struct-literal field);
+to refill a list later use `clear` and `push`.
+
+### 16.3 Builtins
+
+Builtins are **type-directed**: they apply only when argument 1 is a bounded
+list, so a user function named `push`, `pop`, `len`, `cap`, `clear`, ... keeps
+working for every other argument type. Argument 1 must be a variable path
+(`c`, `w.pools[i].parts`, `p.parts`): a call result or other impure expression
+is an error. Both spellings work: `push(c, v)` and `c.push(v)`. Evaluation
+order: index expressions in the path, then the index argument, then the value.
+
+| Builtin | Kind | Effect | Traps |
+|---|---|---|---|
+| `push(c, v)` | statement | append `v` | `len == N` (bounds check) |
+| `pop(c)` | expression or statement | remove and return the last element | `len == 0` (bounds check) |
+| `insert(c, i, v)` | statement | insert at `i`, shifting the tail up | `len == N` or `i > len` or `i < 0` |
+| `remove(c, i)` | statement | delete at `i`, shifting the tail down; returns nothing | `i >= len` or `i < 0` |
+| `remove_swap(c, i)` | statement | delete at `i` by moving the last element into the hole (O(1)); returns nothing | `i >= len` or `i < 0` |
+| `clear(c)` | statement | set `len = 0`; element bytes are kept | none |
+| `c.len`, `len(c)`, `c.len()` | expression | current length (an `i64`) | none |
+| `cap(c)`, `c.cap()` | expression | capacity `N`, a compile-time constant | none |
+
+Notes: the index argument may be any integer type (it is range-checked as an
+unsigned value, so a negative signed index traps). All traps are the existing
+"bounds check" trap. `push`, `insert`, `remove`, `remove_swap` and `clear` are
+statements; using them as an expression, or in `defer`, is an error. `return
+pop(c)` and `f(pop(c))` with a **struct** element are rejected like `return
+a[i]`; assign to a local first (`let e = pop(c); return e;`). Likewise for
+`f(c[i])` with a struct element: copy it to a local first.
+
+### 16.4 Indexing and views
+
+- `c[i]` reads and writes element `i`; it is checked against `len`, not against
+  `N` (so `c[len]` traps even when there is spare capacity). `c[i]` may be a
+  compound-assignment or `++`/`--` target.
+- `c[..]` and `c[a..b]` produce `T[]` slice views of the live elements and
+  follow the slice escape rules of §4 (a view cannot be returned, stored in a
+  global, or kept past the list's frame). The upper bound is checked against
+  `len`. **No views of a list that lives inside a GC object**: index it
+  instead (the view could outlive the object).
+- **Lists are not passed or returned by value.** Pass a view (`f(c[..])`).
+  Structs that contain a list are passable and returned by value like any
+  struct; they copy `len` plus all `N` slots.
+
+### 16.5 for-each
+
+`for (x in c)` over a bounded list or a fixed array variable path is desugared
+in sema into an index loop (§13.2). For a list the loop **re-reads `len` on
+every iteration** (the body may push or pop, and a pop that shrinks the list
+ends the loop). Index subexpressions of the path (`w.pools[k].parts`) are
+evaluated once. `break`, `continue`, `defer` and coroutine yields work as in a
+hand-written loop. `x` is a mutable copy of the element.
+
+### 16.6 Safety and cost
+
+`len` lives in memory that is not private to the compiler: the `.em` globals
+image, host writes (console or extension code) and data races between
+coroutines or threads can all forge it. So every element access makes **two**
+checks on one loaded `len` value: `len <=u N` (the stored length is sane) and
+`i <u len` (the index is in range). Cost, exact claim: **two compare-and-branch
+checks per element access (`len <= N`, then `i < len`); a fixed array costs
+one.** The index check uses the same unsigned compare as a fixed array, so a
+negative index traps. A `c[..][i]` access through a fixed array view uses a
+fast path that does the same two checks on one `hi` value without building the
+slice; measured `--dump` bytes for `a[..n][i]` (no passes / full passes): 924 /
+732 before the fast path, 646 / 544 after. The ThinIR and every backend are
+unchanged; no new instruction, trap reason or context field exists.
+
+**Frame budget.** Bounded locals count against the 32 KiB frame budget like
+fixed arrays do, so put big pools in `global` declarations. The list builtins
+and literals are desugared into plain code, and each struct-valued `push`,
+`insert`, `pop` call site and each list-literal element keeps one temporary copy
+of the value in the frame for the rest of the function (it is not shared between
+call sites). A function with many such sites for a large element (for example 40
+`push(pool, proto)` of a 1000-byte struct) can therefore exceed the budget even
+though the list itself is global; the error names the bounded-list operation.
+Split such a function, or move the sites into helpers.
+
+**Mutability.** Declare a list you mutate with `let mut`. Writes to a `const`
+list (`c[i] = v`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`) and
+passing a view of one to a callee that writes are compile errors under the deep
+const rule (§11.5). Locals that are not `const` are not otherwise
+mutability-checked for element stores yet.
+
+### 16.7 Console hot swap and Reset
+
+A hot swap keeps a list global only when its type **and element layout** are
+unchanged: a changed capacity, a changed element struct (even through a
+nested field) resets that global to empty and reports it in `ec_stat(9)`. The
+console Reset restores the baked initializer: a no-initializer list is empty
+again, a seeded list is back to its literal.
+
+### 16.8 Limits (phase 1)
+
+- A `const` list is not folded into another global's initializer: a global
+  initializer that reads `L.len` or `L[i]` of a const list warns and starts at
+  zero.
+- No repeat literals for slice targets.
+- No array literals in the fields of a *local* struct literal (they work in
+  global initializers).
+- A local repeat literal cannot hold fn handles or lambdas.
+- `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
+  with `sizeof` is not accepted on this base (a pre-existing limit).
+- `T[..]` (growable) and `map[K]V`: planned errors.
+
+### 16.9 Named-const sizes
+
+`T[NAME]`, `T[..NAME]` and `[v; NAME]` accept the name of an integer `const` global, optionally
+namespaced (`ns::CAP`; a bare name inside `namespace ns` tries `ns::NAME` first). The const must
+be declared before the use in the source text; a forward reference, a non-const global, a
+non-integer const or an initializer that is not a foldable integer expression (literals, unary
+minus, `+ - * / % << >> & |`, integer casts and earlier integer consts) is a parse error, as is a
+value that is zero, negative or above `u32` max. The initializer is evaluated in the const's own declared
+integer type, so a size always equals the const's run-time value: untyped literals adopt the other
+operand's type, casts apply their width, and an intermediate or final value that does not fit its
+type (`const B: u8 = A + 2` with `A = 255`, or an `i8` intermediate) makes the name a non-integer
+const (parse error) instead of wrapping. Inside a namespace a size name must not be declared later
+in that namespace while an outer const of the same name exists; that is a forward reference and
+a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
+the type, the synthesized list struct name and the layout are identical to the literal form.
+Editing the const changes the type, so console hot swap resets a global of that type.

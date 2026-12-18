@@ -1658,6 +1658,8 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         std::printf("#   platform: %s (ptr=%zu-bit)\n",
 #if defined(__x86_64__) || defined(_M_X64)
                     "x86-64", sizeof(void*)*8
+#elif defined(__aarch64__) || defined(_M_ARM64)
+                    "aarch64", sizeof(void*)*8
 #else
                     "unknown", sizeof(void*)*8
 #endif

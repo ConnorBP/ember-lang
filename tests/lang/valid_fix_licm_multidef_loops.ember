@@ -1,0 +1,69 @@
+// expect: 42
+// LICM must not hoist multi-def ConstInt/ConstBool (&&, ||, ternary, ssa edge copies)
+
+fn fn_sc_hdr() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 10 && s < 20) {
+        s = s + 3;
+        i = i + 1;
+    }
+    return i;
+}
+
+fn fn_sc_body() -> i64 {
+    let mut cnt: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 10) {
+        let a: bool = i > 3;
+        let b: bool = i < 7;
+        if (a && b) { cnt = cnt + 1; }
+        i = i + 1;
+    }
+    return cnt;
+}
+
+fn fn_or_body() -> i64 {
+    let mut cnt: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 10) {
+        if (i == 2 || i == 5) { cnt = cnt + 1; }
+        i = i + 1;
+    }
+    return cnt;
+}
+
+fn fn_nested_reset() -> i64 {
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    let mut j: i64 = 0;
+    while (i < 4) {
+        j = 0;
+        while (j < 3) {
+            total = total + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+fn fn_tern() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 10) {
+        let y: i64 = i > 4 ? 100 : 1;
+        s = s + y;
+        i = i + 1;
+    }
+    return s;
+}
+
+fn main() -> i64 {
+    if (fn_sc_hdr() != 7) { return 1; }
+    if (fn_sc_body() != 3) { return 2; }
+    if (fn_or_body() != 2) { return 3; }
+    if (fn_nested_reset() != 12) { return 4; }
+    if (fn_tern() != 505) { return 5; }
+    return 42;
+}
