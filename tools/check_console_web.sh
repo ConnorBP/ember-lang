@@ -203,6 +203,18 @@ wave2_warmlings() {
   return "$sub_rc"
 }
 
+wave2_updraft() {
+  local sub_rc=0 t_ud=$SECONDS
+  # updraft_test: UPDRAFT's generator fairness over 64 seeds (a reachable successor from every landing position at all 97 sideways
+  # speeds, hazards off every route corridor, boost recovery, with planted violations that must be reported), the physics against an
+  # independent model, planner bots climbing four seeds with button masks only (300 m and 950 m), pause, game over, the best-height save,
+  # a hot swap and an un-instrumented budget replay; about 40 s on the committed wasm module
+  node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { tail -40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
+  grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { tail -20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
+  echo "== updraft_test: $((SECONDS - t_ud)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cart_bundle_and_files() {
   local sub_rc=0 t_cb=$SECONDS t_cf
   # cart_bundle_test: the cart bundler (imports resolved on the page), its line map through both modules; node only, the
@@ -281,7 +293,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
