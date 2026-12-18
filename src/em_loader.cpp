@@ -1954,6 +1954,20 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                                pf.name + "\"");
                 return false;
             }
+            // D2: the header's checked-arithmetic bit and the IR must agree. A
+            // module that carries IntOverflowCheck guards but whose header says
+            // "release" (a cleared bit, a hand-edited file) is refused rather than
+            // trapping under a mode the host never accepted.
+            if (!parsed.checked_arith) {
+                for (const auto& blk : thf.blocks)
+                    for (const auto& in : blk.instrs)
+                        if (in.op == ThinOp::IntOverflowCheck) {
+                            set_error(err, "em_loader: v5 IR: \"" + pf.name + "\" contains "
+                                           "IntOverflowCheck but the module header is not marked --debug "
+                                           "(checked arithmetic)");
+                            return false;
+                        }
+            }
             // Efficiency: the blob is consumed by deserialize; clear it now to
             // free memory before the re-emit (the blob is never read again).
             pf.ir_blob.clear();

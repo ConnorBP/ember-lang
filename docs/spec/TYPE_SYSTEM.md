@@ -16,7 +16,8 @@ layout, conversions, and ABI limits; future extensions are labeled inline.
 
 Float literals are `digits . digits` with an optional exponent after the fraction or
 after plain digits: `1.5`, `1e9`, `1.5e3`, `2.5E-3`, `6.02e+23` (an exponent may follow a
-fraction).
+fraction). A `.` directly before the exponent is also a float: `1.e3` is `1000.0`
+(the fraction digits are optional: `1.` is a float unless it is the `..` slice token).
 
 No `char`/`wchar` distinct type in v1 - text is `u8` byte slices
 (Section 4). String literals come in two forms: `"..."` (the regular
@@ -351,6 +352,11 @@ is performed, and its result normalized, at that declared width
   not a negation: `-9223372036854775808` is a valid `i64` literal and
   `-128 as i8` is `i8` MIN, in both modes. `-x` where `x` holds `MIN` is a real
   negation and traps under `--debug`.
+- Typed enums with a signed backing (`enum E: i32`) are checked like the backing
+  type: `E::Big + E::One`, `a * E::Two` or `-e` whose exact result does not fit
+  the backing width traps `IntegerOverflow` under `--debug` (the result is the
+  plain signed value of that width). An enum with an unsigned backing wraps like
+  `u8..u64`. `--debug` also rejects such a sum in a const or global initializer.
 - Division is C99: the quotient truncates toward zero and the remainder
   takes the dividend's sign (`-7 / 2` is `-3`, `-7 % 2` is `-1`,
   `7 % -2` is `1`). `MIN / -1` and `MIN % -1` are the only signed
@@ -608,11 +614,22 @@ pass 1, COMPILER_PIPELINE.md Section 4).
     diagnostic, which is why the check is interprocedural rather than a read-only
     `const T[]` type (that would need new syntax and would reject natives that read
     a slice).
-  - **Not tracked:** the taint is flow-insensitive per statement order (a view
-    assigned to a local *after* a write earlier in a loop body is not seen), is not
-    carried through a by-value lambda capture, a struct or array holding the view,
-    or a call result (`id(C[..])`), and writes by natives are assumed possible, not
-    proven.
+  - **Flow-insensitive:** the taint of a slice local is computed over the whole
+    function body before any write or call is checked, so a view bound at the end of a
+    loop body and written at the start of the next iteration (`while (..) { v[0] = 7;
+    v = C[..]; }`, or `wr(v)` in place of the write) is an error like the straight-line
+    case. A local name declared more than once in one function (shadowing) is left
+    out of that pre-pass so an unrelated variable is not blamed; for such a name the
+    taint starts where the view is bound, as before.
+  - **Struct and array literals:** a const view placed in a struct literal field or an
+    array literal element (`V { v: C[..], n: 1 }`, `[v, v]`) gets the `const data
+    escapes as a mutable slice` warning; later writes through the aggregate are not
+    followed.
+  - **Not tracked** (no error, no warning): a view reaching a by-value lambda capture,
+    a view that comes back from a call (`id(C[..])` returns it with no marker), a
+    view stored into a local aggregate and written through that aggregate after the
+    warning above, and a shadowed name (above). Writes by natives are assumed
+    possible, not proven. Tracked in TODO.md.
 - A module-scope `const` is baked into the globals block at load, so its
   initializer must fold. Sema folds it after type checking, in dependency
   order, so a const may name other consts (forward references, namespaces

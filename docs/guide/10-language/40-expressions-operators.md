@@ -19,7 +19,7 @@ let c: i64 = (a as i64) + b;
 
 `+`, `-`, `*`, `/`, `%`
 
-Both operands must be the exact same type. The result type equals the operand type. Arithmetic happens at the declared width (there is no promotion: `i8 + i8` is an `i8`). In a release build (the default) a signed overflow wraps in two's complement. Under `--debug` an overflowing signed add, subtract, multiply, negation, `++`/`--` or `+= -= *=` traps `integer overflow` instead; unsigned arithmetic wraps in both modes.
+Both operands must be the exact same type. The result type equals the operand type. Arithmetic happens at the declared width (there is no promotion: `i8 + i8` is an `i8`). In a release build (the default) a signed overflow wraps in two's complement. Under `--debug` an overflowing signed add, subtract, multiply, negation, `++`/`--` or `+= -= *=` traps `integer overflow` instead; unsigned arithmetic wraps in both modes. A typed enum with a signed backing (`enum E: i32`) is checked like its backing type, so `E::Big + E::One` traps under `--debug` too. A const or global initializer that overflows (including `-M` where `M` holds the type's minimum) or divides by zero is a compile error under `--debug` (division by zero and `MIN / -1` in every build), never a silently wrapped constant.
 
 ```ember
 fn add_two(a: i32, b: i32) -> i32 {

@@ -402,6 +402,10 @@ namespace {
 // elision uses try_eval_const_index_exact below.
 // D2 (--debug): the width a checked fold judges node `n` at: 64 for an untyped
 // node, 0 when the node is typed but not a plain signed int (never checked).
+static bool is_source_int_lit(const Expr* e) {
+    const auto* l = dynamic_cast<const IntLit*>(e);
+    return l && !l->computed;
+}
 static int checked_fold_bits(const Expr& n) {
     if (!n.ty) return 64;
     if (!n.ty->is_checked_signed()) return 0;
@@ -419,7 +423,7 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         switch (u->op) {
         case UnaryExpr::Op::Neg:
             // D2: a minus applied directly to a literal is exempt (INT64_MIN).
-            if (checked && !dynamic_cast<const IntLit*>(u->operand.get())) {
+            if (checked && !is_source_int_lit(u->operand.get())) {
                 const int bits = checked_fold_bits(e);
                 if (bits && checked::signed_overflows(checked::Op::Neg, v, 0, bits)) return false;
             }
@@ -1933,6 +1937,7 @@ struct Checker {
             }
             auto lit = std::make_unique<IntLit>();
             lit->loc = ea->loc;
+            lit->computed = true;
             lit->v = vit->second;       // the resolved value, sign-extended into i64
             // Tier 1 typed enums (§6): a typed enum's variant literal carries
             // the typed-enum type (prim=backing, enum_name=enum) so a
@@ -2007,6 +2012,12 @@ struct Checker {
         scopes.back().push_back({n, t, is_const, local_array_view, array_elem_ty,
                                  false, 0, false, lambda_has_by_ref_capture,
                                  false, decl_let, decl_param});
+        // GA-SAFE-01b: a slice local that may hold a const view anywhere in this fn is
+        // marked from its declaration (compute_preseed_const_views).
+        if (preseed_const_views && t && t->is_slice) {
+            auto it = preseed_const_views->find(n);
+            if (it != preseed_const_views->end()) scopes.back().back().const_view_of = it->second;
+        }
     }
 
     // A by-reference lambda env contains pointers into its creating frame.
@@ -2574,7 +2585,7 @@ struct Checker {
     struct BorrowScan {
         std::vector<const Expr*> return_values;
         std::vector<std::pair<const Expr*, const Expr*>> stores;
-        struct Let { std::string name; const Type* ty; const Expr* init; };
+        struct Let { std::string name; const Type* ty; const Expr* init; bool is_const = false; };
         std::vector<Let> lets;
         std::vector<std::pair<std::string, const Expr*>> binds;
         std::vector<const CallExpr*> script_calls;
@@ -2619,7 +2630,7 @@ struct Checker {
         }
         if (auto* es = dynamic_cast<const ExprStmt*>(s)) { scan_expr_for_escapes(*es->expr, out); return; }
         if (auto* ls = dynamic_cast<const LetStmt*>(s)) {
-            out.lets.push_back({ls->name, ls->ty.get(), ls->init.get()});
+            out.lets.push_back({ls->name, ls->ty.get(), ls->init.get(), ls->const_kw});
             out.names.push_back(ls->name);
             if (ls->init) scan_expr_for_escapes(*ls->init, out);
             return;
@@ -3481,6 +3492,75 @@ struct Checker {
         return T;
     }
     const std::unordered_set<std::string>* preseed_taint = nullptr;
+    // GA-SAFE-01b (flow-insensitive const views): the root name of the const aggregate that
+    // `e` may be a mutable slice VIEW of, computed on the UNCHECKED body (no expression types:
+    // path types come from prepass_path_type). `roots` maps the locals already known to hold a
+    // const view. "" when `e` is not one.
+    std::string prepass_const_view_root(const Expr& e, const std::unordered_map<std::string, std::string>& roots,
+                                        const PrepassEnv& env, const std::unordered_set<std::string>& const_locals) const {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::prepass_const_view_root");
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+            const Type* bt = v->base ? prepass_path_type(*v->base, env) : nullptr;
+            if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return "";
+            const Expr* r = v->base.get();
+            while (true) {
+                if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+                if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                    const Type* ibt = prepass_path_type(*ix->base, env);
+                    if (!ibt || ibt->is_slice || ibt->is_gc_ref || ibt->array_len == 0) return "";
+                    r = ix->base.get(); continue;
+                }
+                break;
+            }
+            auto* id = dynamic_cast<const Ident*>(r);
+            if (!id) return "";
+            if (env.locals.count(id->name) || env.captures.count(id->name))
+                return const_locals.count(id->name) ? id->name : "";
+            const GlobalVar* gi = find_global_in(id->name, prepass_gns);
+            return gi && gi->is_const ? id->name : "";
+        }
+        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+            auto it = roots.find(id->name);
+            return (it != roots.end() && env.locals.count(id->name)) ? it->second : "";
+        }
+        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+            std::string a = t->then_e ? prepass_const_view_root(*t->then_e, roots, env, const_locals) : "";
+            return !a.empty() ? a : (t->else_e ? prepass_const_view_root(*t->else_e, roots, env, const_locals) : "");
+        }
+        return "";
+    }
+    // Per fn: every slice local that may EVER hold a const view anywhere in the body (a
+    // flow-insensitive closure over let / assignment bindings, so a write that precedes the
+    // binding in a loop is still caught). A name declared more than once in the fn (shadowing)
+    // is left out: by-name facts would blame an unrelated variable. Returns local -> const root.
+    std::unordered_map<std::string, std::string> compute_preseed_const_views(const FuncDecl& f) {
+        BorrowScan scan;
+        scan_body_for_escapes(f.body, scan);
+        PrepassEnv env = build_prepass_env(f, scan);
+        const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
+        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        std::unordered_map<std::string, int> decls;
+        for (const auto& p : f.params) ++decls[p.name];
+        for (const auto& n : scan.names) ++decls[n];   // lets, for-each vars, catch / match bindings
+        std::unordered_set<std::string> const_locals;
+        for (const auto& l : scan.lets) if (l.is_const) const_locals.insert(l.name);
+        std::unordered_map<std::string, std::string> roots;
+        std::unordered_set<std::string> T;
+        const PrepassGraph graph = build_prepass_graph(scan, env);
+        run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
+            auto d = decls.find(b.target);
+            if (d != decls.end() && d->second > 1) return false;
+            auto ty = env.types.find(b.target);
+            if (ty != env.types.end() && ty->second && !ty->second->is_slice) return false;
+            const std::string r = prepass_const_view_root(*b.value, roots, env, const_locals);
+            if (r.empty()) return false;
+            roots[b.target] = r;
+            return true;
+        }, [](const PrepassBinding&) {});
+        prepass_ns = saved_ns; prepass_gns = saved_gns;
+        return roots;
+    }
+    const std::unordered_map<std::string, std::string>* preseed_const_views = nullptr;
 
     // C5 conservative reject for a call path whose callee body is NOT visible
     // to sema (an indirect / fn-handle call, or a cross-module call). For a
@@ -5530,6 +5610,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             const Type* want = fit->second.ty;
             const Type* got = check_value(kv.second, want);
+            if (const std::string cv = const_view_source(*kv.second); !cv.empty())   // GA-SAFE-01b
+                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                    kv.second->loc.line, kv.second->loc.col);
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
                     ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
@@ -5634,6 +5717,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         for (auto& el : al->elements) {
             const Type* got = check_value(el, elem_ty);
+            if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
+                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                    el->loc.line, el->loc.col);
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
                     ", got " + got->to_string() + ")", el->loc.line, el->loc.col);
@@ -6227,6 +6313,13 @@ void Checker::check_func(FuncDecl& f) {
     // PreseedScope restores preseed_taint before taint_seed goes out of scope.
     // cppcheck-suppress danglingLifetime
     preseed_taint = &taint_seed;
+    const std::unordered_map<std::string, std::string> cv_seed = compute_preseed_const_views(f);
+    struct CvScope {
+        const std::unordered_map<std::string, std::string>*& slot; const std::unordered_map<std::string, std::string>* saved;
+        ~CvScope() { slot = saved; }
+    } cv_scope{preseed_const_views, preseed_const_views};
+    // cppcheck-suppress danglingLifetime
+    preseed_const_views = &cv_seed;
     push_scope();
     // #20: a synthetic lambda fn has a hidden __env param (params[0]) + the
     // captures are env-capture vars (not frame locals). check_lambda_func sets
@@ -7380,7 +7473,7 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         if (!ce_eval_expr(*u->operand, v, ctx, err)) return false;
         switch (u->op) {
         case UnaryExpr::Op::Neg:
-            if (!dynamic_cast<const IntLit*>(u->operand.get()) &&
+            if (!is_source_int_lit(u->operand.get()) &&
                 ce_checked_overflow(checked_arith_, ctx, checked::Op::Neg, v, 0)) {
                 err = "constexpr: signed overflow (debug build)"; return false;
             }
@@ -7862,6 +7955,7 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts
     auto lit = std::make_unique<IntLit>();
     lit->loc = c->loc;
     lit->v = result;
+    lit->computed = true;
     lit->ty = intern(*fn->ret); // adopt the fn's return type
     slot = std::move(lit);
 }
@@ -8139,7 +8233,7 @@ struct ConstFolder {
             if (!fold(*u->operand, v)) return false;
             switch (u->op) {
             case UnaryExpr::Op::Neg:
-                if (v.kind == K::Int && checked && !dynamic_cast<const IntLit*>(u->operand.get())) {
+                if (v.kind == K::Int && checked && !is_source_int_lit(u->operand.get())) {
                     const int bits = checked_fold_bits(e);
                     if (bits && checked::signed_overflows(checked::Op::Neg, v.i, 0, bits))
                         return fail(overflow_msg(e.ty));
@@ -8456,6 +8550,7 @@ struct ConstInitPass {
         if (ty->is_int() && v.kind != K::Float) {
             auto lit = std::make_unique<IntLit>(); lit->loc = loc;
             lit->v = wrap_to_int_type(v.kind == K::Bool ? (v.b ? 1 : 0) : v.i, ty);
+            lit->computed = true;
             lit->ty = ty; return lit;
         }
         return nullptr;
@@ -8485,9 +8580,10 @@ struct ConstInitPass {
                     const auto argument_failure = arg_failures.find(folder.failed_call);
                     report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
-                } else if (folder.failure.find("division overflow") != std::string::npos ||
+                } else if (folder.division_by_zero ||
+                           folder.failure.find("division overflow") != std::string::npos ||
                            folder.failure.find("(debug build)") != std::string::npos) {
-                    // D3/D2: a MIN / -1 or (--debug) overflowing initializer is a definite
+                    // D3/D2: a / 0, % 0, MIN / -1 or (--debug) overflowing initializer is a definite
                     // error even for a mutable global (the other unfoldable shapes only
                     // warn: GA-SAFE-02).
                     if (retrying)

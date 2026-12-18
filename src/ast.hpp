@@ -154,7 +154,11 @@ inline void teardown(Expr& self) noexcept {
     T& operator=(const T&) = delete; \
     ~T() override { ast_detail::teardown(*this); }
 
-struct IntLit   : Expr { int64_t v; };
+struct IntLit   : Expr { int64_t v;
+    // true when sema produced this literal (a substituted const, a folded constexpr
+    // call or enum variant) rather than the parser reading a source token. The
+    // --debug Neg exemption (`-128` as an i8 literal) applies to source tokens only.
+    bool computed = false; };
 struct FloatLit : Expr { double v; bool is_f32 = false; };
 struct BoolLit  : Expr { bool v; };
 struct NullLit  : Expr {};  // typed null GC reference (`null`, adopts `*T`)

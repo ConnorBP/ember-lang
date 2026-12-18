@@ -192,6 +192,10 @@ struct SemaLimits {
     bool strict_globals = false;
     // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow at run
     // time. Sema keeps it so constant evaluation can follow the same policy.
+    // EMBEDDERS: this MUST equal CodeGenCtx::checked_arith (codegen.hpp) for the
+    // same compile. Setting only one gives mixed semantics (the compile-time
+    // folders wrap while run-time code traps, or the reverse). ember_cli sets both
+    // from --debug; a host with its own pipeline should copy one bool to both.
     bool checked_arith = false;
 };
 

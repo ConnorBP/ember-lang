@@ -1705,6 +1705,31 @@ static void test_const_view_warnings() {
     one("fn view() -> i64[] { return C[..]; }\nfn main() -> i64 { return view()[0]; }\n",
         "const data escapes as a mutable slice ('C' is const)",
         "GA-SAFE-01b: returning a const view warns");
+    // A const view stored in a struct literal, an array literal or an element: at least a warning.
+    const char* esc = "const data escapes as a mutable slice ('C' is const)";
+    one("struct V { v: i64[]; n: i64; }\n"
+        "fn main() -> i64 {\n    let h: V = V { v: C[..], n: 1 };\n    h.v[0] = 55;\n    return C[0];\n}\n",
+        esc, "GA-SAFE-01b: a const view in a struct literal warns (write through the field)");
+    one("struct V { v: i64[]; n: i64; }\n"
+        "fn wrv(h: V) -> i64 { h.v[0] = 77; return 0; }\n"
+        "fn main() -> i64 {\n    let h: V = V { v: C[..], n: 1 };\n    wrv(h);\n    return C[0];\n}\n",
+        esc, "GA-SAFE-01b: a const view in a struct literal warns (callee writes the field)");
+    {   // array literal of a const view: one warning per element (b17)
+        Program p;
+        SemaResult r = run(hdr + "fn main() -> i64 {\n    let mut v: i64[] = C[..];\n"
+                                 "    let mut vs: i64[][2] = [v, v];\n    vs[0][0] = 31;\n    return C[0];\n}\n", p);
+        bool ok = r.ok && r.errors.empty() && r.warnings.size() == 2;
+        for (auto& w : r.warnings) ok = ok && w.msg == esc;
+        check(ok, "GA-SAFE-01b: a const view in an array literal warns once per element");
+    }
+    {   // a differently named slice local that never holds a const view is not blamed
+        Program p;
+        SemaResult r = run(hdr + "fn rd(s: i64[]) -> i64 { return s[0]; }\n"
+                                 "fn main() -> i64 {\n    let mut t: i64[2] = [0, 0];\n    let mut w: i64[] = t[..];\n"
+                                 "    w[0] = 5;\n    let v: i64[] = C[..];\n    return rd(v) + w[0];\n}\n", p);
+        check(r.ok && r.errors.empty() && r.warnings.empty(),
+              "GA-SAFE-01b: the flow-insensitive taint does not blame an unrelated slice local");
+    }
 }
 
 int main() {

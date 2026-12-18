@@ -469,6 +469,19 @@ part of the artifact:
 - **Embedders.** Set `CodeGenCtx::checked_arith` and `SemaLimits::checked_arith`
   together and pass a matching `EmLoadPolicy::arith_mode`. The console, the web
   console and Pocket keep the default (release).
+- **Header and IR must agree (one direction).** The loader refuses an IR module
+  that contains `IntOverflowCheck` guards but whose header bit is clear ("contains
+  IntOverflowCheck but the module header is not marked --debug"), so clearing the
+  bit cannot smuggle a checked body into a release host. The reverse (a release
+  body with the bit set) cannot be detected from the IR and runs unchecked;
+  authenticity of the mode is a property of signed modules, as for every other
+  header field.
+- **Release note: pre-batch modules.** `IR_BLOB_VERSION`, `EMBER_EM_CODE` and the
+  target ABI hash did not change with the integer/float semantics batch. A
+  raw-code `.em` (v1-v4 or raw v5 functions) built before the batch keeps the old
+  release semantics (`i8/i16/i32` `MIN / -1` wraps, float -> int does not
+  saturate) until it is rebuilt with the new compiler. IR modules re-emit on load
+  and pick up the new division and conversion semantics from the loading host.
 - **What the flag covers.** Raw-code `.em` (v1-v4, raw v5 functions) keep the
   arithmetic semantics they were compiled with. IR `.em` are re-emitted on load;
   the checked operations are IR ops, so they survive the round trip. The flag

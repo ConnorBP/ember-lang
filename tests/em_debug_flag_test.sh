@@ -38,6 +38,17 @@ for variant in plain rawcode; do
     expect_rc "$variant: run --emit-em --debug output needs --debug" 2 "compiled with --debug" "$CLI" run --load-em "$RUNEM"
 done
 
+# The header bit and the IR must agree: a debug module (it carries IntOverflowCheck
+# guards) whose header bit is cleared is refused by the loader, not run under release.
+OVF="$LANGDIR/runtime_trap_math_ovf_enum_rt2_debug.ember"
+TAMP="$WORK/tampered_ovf.em"
+if "$CLI" emit-em "$OVF" "$TAMP" --debug >/dev/null 2>&1; then
+    printf '\000' | dd of="$TAMP" bs=1 seek=8 count=1 conv=notrunc 2>/dev/null
+    expect_rc "an IntOverflowCheck module with a cleared debug bit is refused" 2 "IntOverflowCheck" "$CLI" run --load-em "$TAMP"
+else
+    bad "emit-em --debug of the overflow program"
+fi
+
 # --debug is accepted by run, test (a one-file dir), bench and pipe-less usage.
 expect_rc "run --debug" 42 "" "$CLI" run "$SRC" --debug
 expect_rc "bench --debug" 0 "" "$CLI" bench "$SRC" --debug --iters 1 --warmup 0
