@@ -3616,8 +3616,8 @@ struct EmitCtx {
             if (in.meta.is_unsigned) break;
             if (in.src2 == 0) {
                 int64_t d = in.imm.i;
-                if (bits < 64) { int64_t m = (int64_t(1) << bits) - 1; d &= m;
-                                 if (d >> (bits - 1)) d -= (int64_t(1) << bits); }
+                if (bits < 64) { const uint64_t m = (uint64_t(1) << bits) - 1; d = int64_t(uint64_t(d) & m);
+                                 if ((uint64_t(d) >> (bits - 1)) & 1) d = int64_t(uint64_t(d) - (uint64_t(1) << bits)); }
                 if (d != -1) break;                      // cannot overflow: no code
                 if (in.src1 != 0) load_int_vreg(in.src1);
                 sext_rax(bits);

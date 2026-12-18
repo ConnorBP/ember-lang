@@ -43,10 +43,32 @@ if [ ${#FILES[@]} -eq 0 ]; then
     exit 1
 fi
 
+# Portable timeout: macOS has no GNU `timeout` unless coreutils is installed
+# (`gtimeout`). Without either, fall back to a background child plus a sleeping
+# watchdog: TERM after SECONDS, KILL 5 s later, exit 124 on timeout, otherwise
+# the child's real exit code (no polling, so it adds no per-run latency).
+if command -v gtimeout >/dev/null 2>&1; then TIMEOUT_BIN=gtimeout
+elif command -v timeout >/dev/null 2>&1; then TIMEOUT_BIN=timeout
+else TIMEOUT_BIN=""; fi
+if [ -n "${EMBER_MATRIX_TIMEOUT_SHIM:-}" ]; then TIMEOUT_BIN=""; fi   # test hook for the shim
 run_t() { # seconds cmd...
     local t="$1"; shift
+    if [ -n "$TIMEOUT_BIN" ]; then
+        # shellcheck disable=SC2086
+        "$TIMEOUT_BIN" -k 5 "$t" $EMU "$@"
+        return $?
+    fi
     # shellcheck disable=SC2086
-    timeout -k 5 "$t" $EMU "$@"
+    $EMU "$@" &
+    local pid=$!
+    # Watchdog: its output goes to /dev/null so it never holds a $(...) pipe open.
+    ( sleep "$t"; kill -TERM "$pid" 2>/dev/null; sleep 5; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    local wd=$! rc start=$SECONDS
+    wait "$pid"; rc=$?
+    pkill -P "$wd" 2>/dev/null; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null   # stop the watchdog and its sleep
+    # Killed by TERM/KILL at or after the limit: report a timeout like GNU timeout.
+    if { [ "$rc" -eq 143 ] || [ "$rc" -eq 137 ]; } && [ $((SECONDS - start)) -ge "$t" ]; then return 124; fi
+    return "$rc"
 }
 
 CONFIGS="cli cli-full interp interp-full"
