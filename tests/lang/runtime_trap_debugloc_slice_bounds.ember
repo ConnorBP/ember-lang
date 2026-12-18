@@ -1,0 +1,14 @@
+// flags: --debug
+// GA-DIAG-04: a slice parameter has a run-time length, so the bounds check takes the register-length path.
+// expect-trap: runtime_trap_debugloc_slice_bounds.ember:8:12 in at:
+// expect-trap: (bounds check) [index 9, length 4]
+// expect-trap: runtime_trap_debugloc_slice_bounds.ember:12:18 in main
+// expect-trap-callers: 1
+@noinline fn at(s: i64[], i: i64) -> i64 {
+    return s[i];
+}
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let r: i64 = at(a[..], 9);
+    return r + 1;
+}

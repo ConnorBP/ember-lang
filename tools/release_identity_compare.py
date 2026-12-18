@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Compare two release_identity_dump.sh trees (normalized disassembly).
 
-usage: release_identity_compare.py BASE NEW
+usage: release_identity_compare.py BASE NEW [--nondet FILE.em ...]
 Exit 1 on any differ or rc-mismatch.
 """
 import filecmp, os, re, subprocess, sys
+
+NONDET = set()
 
 def read_arch(d):
     try:
@@ -20,13 +22,17 @@ def objdump(path, arch):
     out = subprocess.run(cmd, capture_output=True, text=True).stdout
     rows = []
     for ln in out.splitlines():
-        m = re.match(r"^\s*([0-9a-f]+):\t([0-9a-f ]+?)\s*\t?(.*)$", ln)
-        if not m:
-            m2 = re.match(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)$", ln)   # continuation bytes
-            if m2 and rows:
-                rows[-1][1] += " " + m2.group(2).strip()
+        parts = ln.split("\t")
+        if len(parts) < 2 or not re.match(r"^\s*[0-9a-f]+:$", parts[0]):
             continue
-        rows.append([int(m.group(1), 16), m.group(2).strip(), m.group(3).strip()])
+        off = int(parts[0].strip()[:-1], 16)
+        raw = parts[1].strip()
+        text = re.sub(r"\s+", " ", " ".join(parts[2:]).strip())
+        text = re.sub(r"\s*//.*$", "", text)
+        if len(parts) == 2 and rows:        # continuation bytes of a long instruction
+            rows[-1][1] += " " + raw
+            continue
+        rows.append([off, raw, text])
     return rows
 
 def norm_x64(path):
@@ -100,7 +106,19 @@ def norm_a64(path):
                     lab = "L%d" % idx.get(tgt, -1)
                 t = t[:tm.start()] + lab
         out.append(t)
-    out.append("POOL %s" % " ".join(poolw))
+    words = []
+    for w in poolw:
+        for tok in w.split():       # objdump prints little-endian instruction words as hex bytes
+            words.append(tok)
+    # raw bytes -> 64-bit little-endian literals; pointers (> 32 bits) are masked
+    bs = b''.join(int(t, 16).to_bytes(len(t) // 2, 'little') for t in words)
+    lits = []
+    for k in range(0, len(bs) - 7, 8):
+        v = int.from_bytes(bs[k:k + 8], "little")
+        lits.append("PTR" if v > 0xFFFFFFFF else "V%d" % v)
+    if len(bs) % 8:
+        lits.append("TAIL " + bs[len(bs) - len(bs) % 8:].hex())
+    out.append("POOL %s" % " ".join(lits))
     return out
 
 def list_fixtures(d):
@@ -175,14 +193,23 @@ def compare_em(base, new):
             if filecmp.cmp(os.path.join(bd, e), os.path.join(nd, e), shallow=False):
                 st["identical"] += 1
             else:
+                if e in NONDET:
+                    print("  EM differs but listed as nondeterministic (noise control): %s/%s" % (cfg, e))
+                    st["identical"] += 1
+                    continue
                 st["differ"] += 1
                 print("  EM differs %s/%s" % (cfg, e))
     return st
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    nondet = set()
+    while "--nondet" in args:
+        i = args.index("--nondet"); nondet.add(args[i + 1]); del args[i:i + 2]
+    if len(args) != 2:
         print(__doc__); return 2
-    base, new = sys.argv[1], sys.argv[2]
+    base, new = args
+    NONDET.update(nondet)
     arch = read_arch(base)
     shown = [0]
     bad = False

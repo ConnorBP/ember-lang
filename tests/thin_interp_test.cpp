@@ -28,6 +28,8 @@
 #include "../src/codegen.hpp"          // CodeGenCtx, g_globals_for_codegen
 #include "../src/globals.hpp"          // GlobalsBlock
 #include "../src/context.hpp"          // context_t, TrapReason
+#include "../src/trap_locs.hpp"        // GA-DIAG-04: format_trap_message
+#include "../src/source_map.hpp"
 #include "../src/ast.hpp"
 #include "../src/gc_roots.hpp"
 #include "../src/safety.hpp"          // F101 RSS failsafe probe
@@ -1156,6 +1158,67 @@ static void run_trap_loc_probes() {
         Loc l = interp_last_trap_loc();
         ck(!trapped && r == 3 && l.line == 0 && l.col == 0,
            "[TL] an in-range call does not trap and resets interp_last_trap_loc");
+    }
+}
+
+
+// ─── GA-DIAG-04: context_t::last_trap_loc (debug builds only) ───
+// With CodeGenCtx::debug_trap_locs the interpreter fills the same TrapLocation the JIT capture
+// builds: the trapping function and line:col, the bounds-check operands and the calling frames.
+// Without the flag nothing is filled while interp_last_trap_loc() keeps working.
+static void run_trap_location_report_probes() {
+    std::printf("\n=== GA-DIAG-04 trap location report probes ===\n\n");
+    const char* src =
+        "fn ld(i: i64) -> i64 {\n"             // 1
+        "    let a: i64[4] = [1, 2, 3, 4];\n"  // 2
+        "    return a[i];\n"                   // 3  <- the bounds trap
+        "}\n"                                  // 4
+        "fn mid(i: i64) -> i64 {\n"            // 5
+        "    let x: i64 = ld(i);\n"            // 6  <- caller 1
+        "    return x + 1;\n"                  // 7
+        "}\n"                                  // 8
+        "fn top() -> i64 {\n"                  // 9
+        "    let y: i64 = mid(5);\n"           // 10 <- caller 2
+        "    return y + 1;\n"                  // 11
+        "}\n"                                  // 12
+        "fn main() -> i64 { return 0; }\n";
+    auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/64);
+    ck(m.get() != nullptr, "[TR] trap-location report: compile");
+    if (!m) return;
+    {
+        m->ctx.debug_trap_locs = true;
+        auto sm = std::make_shared<SourceMap>();
+        sm->files.push_back("t.ember");
+        m->ctx.debug_source_map = sm;
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        bool trapped = false;
+        (void)call0_safe(*m, "top", &ctx, &trapped);
+        const TrapLocation& L = ctx.last_trap_loc;
+        ck(trapped && L.known, "[TR] debug: trapped with a known location");
+        ck(L.site.fn == "ld" && L.site.file == "t.ember" && L.site.line == 3 && L.site.col > 0,
+           "[TR] debug: site is t.ember:3 in ld");
+        ck(L.operand_count == 2 && L.operands[0] == 5 && L.operands[1] == 4,
+           "[TR] debug: bounds operands are {index 5, length 4}");
+        ck(L.callers.size() == 2 && !L.callers_truncated &&
+           L.callers[0].fn == "mid" && L.callers[0].line == 6 &&
+           L.callers[1].fn == "top" && L.callers[1].line == 10,
+           "[TR] debug: callers are mid:6 then top:10 (innermost first)");
+        const std::string msg = format_trap_message(ctx.last_error, ctx.last_trap, L);
+        ck(msg.rfind("t.ember:3:", 0) == 0 && msg.find(" in ld: ") != std::string::npos &&
+           msg.find("[index 5, length 4]") != std::string::npos,
+           "[TR] debug: formatted message names t.ember:3:C in ld with the operands");
+        ctx.reset_for_call();
+        ck(!ctx.last_trap_loc.known, "[TR] reset_for_call clears last_trap_loc");
+    }
+    {
+        m->ctx.debug_trap_locs = false;
+        m->ctx.debug_source_map = nullptr;
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        bool trapped = false;
+        (void)call0_safe(*m, "top", &ctx, &trapped);
+        Loc l = interp_last_trap_loc();
+        ck(trapped && !ctx.last_trap_loc.known && l.line == 3,
+           "[TR] release: last_trap_loc stays unknown while interp_last_trap_loc() still reports line 3");
     }
 }
 
@@ -2422,6 +2485,7 @@ int main() {
     run_round2_probes();
     run_round3_probes();
     run_trap_loc_probes();
+    run_trap_location_report_probes();
 
     std::printf("\nthin_interp_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

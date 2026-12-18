@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "module_instance.hpp"
+#include "trap_locs.hpp"         // GA-DIAG-04: debug_locs_register
 #include "hot_reload_domain.hpp"  // Red 8: HotReloadDomain::ExecutionGuard (generation guard, no frontend dep)
 #include <optional>
 #include <stdexcept>
@@ -186,10 +187,13 @@ bool finalize(CompiledFn& fn) {
             for(int i=0;i<8;++i)bytes[af.code_offset+i]=uint8_t(v>>(8*i));
         }
         if(!page.seal()) return false;
-        fn.exec=fn.entry=page.release(); return true;
+        fn.exec=fn.entry=page.release();
+        if (fn.debug_locs) debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs);
+        return true;
     }
     fn.exec = alloc_executable(fn.bytes);
     fn.entry = fn.exec;
+    if (fn.exec && fn.debug_locs) debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs);
     return fn.exec != nullptr;
 }
 

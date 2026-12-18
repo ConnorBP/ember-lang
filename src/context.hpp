@@ -53,6 +53,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "store_context.hpp"  // StoreQuota (per-context extension-store quota)
 #include "gc_roots.hpp"  // ember::gc::GcFrameRecord, GcGlobalRoots (precise GC root scanning)
 
@@ -144,6 +145,27 @@ enum class TrapReason : uint8_t {
 
 // Highest valid TrapReason ordinal (deserializers reject anything above it).
 constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::OutOfMemory);
+
+// ---- GA-DIAG-04: where a runtime trap happened (debug builds only) ----
+// One source position: file (mapped through the SourceMap, "<script>" with
+// none), 1-based line/col (0 = unknown) and the function name.
+struct TrapFrame {
+    std::string fn, file;
+    uint32_t line = 0, col = 0;
+};
+constexpr size_t kMaxTrapCallers = 8;
+// Filled by code compiled with CodeGenCtx::debug_trap_locs (every JIT backend)
+// and by the interpreter under the same flag; empty (known == false) otherwise.
+// Hosts read it after the trap stub fires and BEFORE reset_for_call().
+struct TrapLocation {
+    bool known = false;
+    TrapFrame site;
+    std::vector<TrapFrame> callers;   // innermost first, at most kMaxTrapCallers
+    bool callers_truncated = false;
+    uint8_t operand_count = 0;        // 2 for a bounds check: {index, length}
+    int64_t operands[2] = {0, 0};
+    int64_t thrown_value = 0;         // context_t::thrown_value at the trap
+};
 
 struct context_t {
     // ---- POD PREFIX: the fields JIT'd code reads via [ctx_reg + off]. ----
@@ -259,7 +281,12 @@ struct context_t {
     TrapReason pending_trap = TrapReason::None;
     std::string pending_detail;
 
+    // GA-DIAG-04: the location of the last trap (debug builds only). Appended
+    // AFTER every field JIT code reads at a baked offset; keep it last.
+    TrapLocation last_trap_loc;
+
     void reset_for_call() {
+        last_trap_loc = TrapLocation{};
         pending_trap = TrapReason::None;
         pending_detail.clear();
         // Required after longjmp recovery: balanced leave instructions on the

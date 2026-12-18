@@ -19,6 +19,8 @@
 
 namespace ember {
 
+struct FnDebugLocs;  // trap_locs.hpp
+
 // Forward decl: ModuleInstance (src/module_instance.hpp) — the host-owned
 // per-runtime container the safe keyed APIs consult. (Also pulled in via
 // module_instance.hpp above; kept for readability of the engine.hpp surface.)
@@ -57,6 +59,11 @@ struct CompiledFn {
     // filled during codegen and stable once compile completes (before any
     // call), so the collector may iterate it directly.
     std::shared_ptr<gc::GcFrameMap> gc_frame_map;
+    // GA-DIAG-04: pc -> (line, col) table of this function's emitted code.
+    // Null unless the compile had CodeGenCtx::debug_trap_locs; finalize()
+    // registers it in the trap-location registry (trap_locs.hpp), and
+    // free_executable() unregisters it.
+    std::shared_ptr<const FnDebugLocs> debug_locs;
 };
 
 // v0.1: build the compiled form of `fn add(a: i64, b: i64) -> i64 { return a + b; }`

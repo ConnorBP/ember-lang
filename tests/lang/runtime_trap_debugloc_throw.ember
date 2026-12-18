@@ -1,0 +1,13 @@
+// flags: --debug
+// GA-DIAG-04: an uncaught throw reports where it was thrown and the thrown value.
+// expect-trap: runtime_trap_debugloc_throw.ember:8:5 in fail:
+// expect-trap: (unhandled throw) [thrown 42]
+// expect-trap: runtime_trap_debugloc_throw.ember:11:18 in main
+// expect-trap-callers: 1
+@noinline fn fail(v: i64) -> i64 {
+    throw v;
+}
+fn main() -> i64 {
+    let r: i64 = fail(42);
+    return r + 1;
+}

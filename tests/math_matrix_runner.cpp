@@ -30,6 +30,7 @@
 #include "../src/ember_pass_pipeline.hpp"
 #include "../src/jit_memory.hpp"
 #include "../src/import.hpp"
+#include "../src/trap_locs.hpp"
 #include "../src/source_map.hpp"
 #include "../extensions/opt/ext_opt.hpp"
 
@@ -163,6 +164,8 @@ bool front_end(Module& m, const Opts& o) {
     g_globals_for_codegen = &m.gb;
     init_globals(m);
     m.ctx.checked_arith = o.debug;
+    m.ctx.debug_trap_locs = o.debug;       // GA-DIAG-04 (same --debug source)
+    if (o.debug) m.ctx.debug_source_map = m.smap;
     m.ctx.globals_base = m.gb.base;
     m.ctx.globals_index = &m.gb.index;
     m.ctx.globals_types = &m.gb.types;
@@ -235,6 +238,8 @@ struct CaseResult {
     int64_t value = 0;
     std::string reason;
     std::string detail;
+    TrapReason trap = TrapReason::None;
+    TrapLocation loc;   // GA-DIAG-04 (empty unless --debug)
 };
 
 CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
@@ -252,6 +257,8 @@ CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
         r.trapped = true;
         r.reason = trap_reason_str(ectx->last_trap);
         r.detail = ectx->last_error;
+        r.trap = ectx->last_trap;
+        r.loc = ectx->last_trap_loc;
     } else {
         r.value = v;
     }
@@ -318,7 +325,15 @@ static int report(const Opts& o, const std::string& fn, const CaseResult& r) {
         return 0;
     }
     if (r.trapped) {
-        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n", r.detail.c_str(), r.reason.c_str());
+        // Same text as ember_cli (GA-DIAG-04: with --debug, the location and caller lines).
+        if (r.loc.known) {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s\n",
+                         format_trap_message(r.detail, r.trap, r.loc).c_str());
+            for (const std::string& l : format_trap_callers(r.loc))
+                std::fprintf(stderr, "ember:   %s\n", l.c_str());
+        } else {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n", r.detail.c_str(), r.reason.c_str());
+        }
         return 70;
     }
     return int(r.value & 0xFF);
@@ -417,9 +432,11 @@ int main(int argc, char** argv) {
             init_globals(m);
             ectx->last_trap = TrapReason::None;
             ectx->last_error.clear();
+            ectx->last_trap_loc = TrapLocation{};
             bool trapped = false;
             int64_t v = tw_call(table.get(it->second), &trapped);
-            if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error; }
+            if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error;
+                           r.trap = ectx->last_trap; r.loc = ectx->last_trap_loc; }
             else r.value = v;
         }
         int x = report(o, e, r);

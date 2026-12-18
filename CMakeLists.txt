@@ -248,6 +248,7 @@ add_library(ember STATIC
     src/key_provider.cpp          # Red 5: immutable provider boundary + dispatch key adapter (§6.1)
     src/gc.cpp              # GC: tracing mark-sweep core (foundational infra for lambdas/coroutines)
     src/store_context.cpp   # per-context extension-store quotas (HandleTable charging, OutOfMemory delivery)
+    src/trap_locs.cpp       # GA-DIAG-04: --debug pc->line tables, trap-location capture + report
     src/safety.cpp          # process-wide failsafes: RSS memory cap, recursion depth guard, deadline
 )
 target_include_directories(ember PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -680,6 +681,21 @@ if(NOT EMBER_WASM_INTERP)
         list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
         set_tests_properties(math_semantics_matrix PROPERTIES
             ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
+    endif()
+
+    # trap_loc_matrix (GA-DIAG-04): the --debug runtime-trap location report must be
+    # identical on every backend (ember_cli JIT, the interpreter, the tree-walker);
+    # release output keeps its old text.
+    add_test(NAME trap_loc_matrix
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_trap_loc_matrix.sh
+                $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+                ${CMAKE_CURRENT_BINARY_DIR}/trap_loc_matrix_work)
+    set_tests_properties(trap_loc_matrix PROPERTIES TIMEOUT 900)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+        set_tests_properties(trap_loc_matrix PROPERTIES
+            ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 3600)
     endif()
 endif()
 
