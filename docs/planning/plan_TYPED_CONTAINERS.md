@@ -107,7 +107,7 @@ Two more problems:
 
 ### 1.3 Pre-existing safety bug: a view of a GC box outlives the box (RESOLVED by rejection, `fix/gc-box-view-uaf`)
 
-**Resolved.** Sema now rejects a view (`[..]`, `[a..b]`, `[a..]`, `[..b]`) of a fixed array or bounded list whose storage is inside a GC object, unless the view is the direct base of an index and carries a bound (the plain `[..][i]` is rejected: GCV-1; `pop(L)[..]` is classified through its lowered form: GCV-2). See `docs/spec/TYPE_SYSTEM.md` section 4. `delete` frees at once, so rooting could not have covered p17. The text below describes the bug as found; p12 now fails to compile (copy first: `let a = *p; total(a[..])`) and p13 reports the new error.
+**Resolved.** Sema now rejects a view (`[..]`, `[a..b]`, `[a..]`, `[..b]`) of a fixed array or bounded list whose storage is inside a GC object, unless the view is the direct base of an index and carries a bound (the plain `[..][i]` is rejected: GCV-1; `pop(L)[..]` is classified through its lowered form: GCV-2; a view of a view stays GC storage, so a view of an element reached through an exempt indexed view is rejected too: GCV-5). See `docs/spec/TYPE_SYSTEM.md` section 4. `delete` frees at once, so rooting could not have covered p17. The text below describes the bug as found; p12 now fails to compile (copy first: `let a = *p; total(a[..])`) and p13 reports the new error.
 
 `new T[N]()` creates a GC heap box. `(*p)[..]` makes a `T[]` view of it (p12 runs and returns 42). Sema classifies the view as a stack view, so it cannot be returned. But the view is not a GC root.
 

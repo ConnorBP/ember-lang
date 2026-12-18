@@ -1,9 +1,12 @@
 // expect: 20
-// GCV-5: the indexed bounded-view forms stay legal when the result is used within the statement (the base stays rooted)
+// GCV-5/GCV-9: through a GC object, the nested indexed bounded-view forms stay legal
+// (each view is consumed by an index in the same expression), while a view of the
+// element they yield is rejected (sema_invalid_gc_view_iview_*).
 struct S { rows: i64[4][..4]; }
-global g: S;
+global g: *S = null;
 fn f() -> i64 { return 1; }
 fn main() -> i64 {
+    g = new S();
     let a: i64[4] = [5, 6, 7, 8]; push(g.rows, a); push(g.rows, a);
     return g.rows[..2][1][..3][f()] + g.rows[0..][1][2..][f()] + g.rows[..2][f()][1];
 }
