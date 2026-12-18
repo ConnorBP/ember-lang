@@ -12,9 +12,8 @@
 # Report = the lines matching "RUNTIME TRAP:" or "^ember:   called from ".
 #
 # Configs: cli, cli-full (ember_cli run --debug [--passes FULL]), interp,
-# interp-full (math_matrix_runner --backend interp --debug), tw (the Win64 (off until the
-# tree-walker records locations: EMBER_TRAP_LOC_TW=1)
-# tree-walker; x86-64 hosts without an emulator), cli-release (no --debug: the
+# interp-full (math_matrix_runner --backend interp --debug), tw (the Win64
+# tree-walker via math_matrix_runner --backend tw --debug; x86-64 hosts without an emulator), cli-release (no --debug: the
 # trap line keeps its old shape "<detail> (<reason>)" and has no caller lines).
 # Debug configs must exit 70 and print text IDENTICAL to the cli config.
 # MATH_MATRIX_EMULATOR (e.g. "qemu-aarch64 -cpu cortex-a35") prefixes every run.
@@ -61,7 +60,7 @@ run_t() { # seconds cmd...
 }
 
 CONFIGS="cli cli-full interp interp-full cli-release"
-if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ] && [ "${EMBER_TRAP_LOC_TW:-0}" = 1 ]; then
+if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ]; then
     CONFIGS="cli cli-full interp interp-full tw cli-release"
 fi
 

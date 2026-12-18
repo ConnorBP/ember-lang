@@ -1,5 +1,5 @@
 // flags: --debug
-// GA-DIAG-04: an uncaught throw reports where it was thrown and the thrown value.
+// trap-loc-skip: tw throw needs the context register (covered by the Windows lang run)
 // expect-trap: runtime_trap_debugloc_throw.ember:8:5 in fail:
 // expect-trap: (unhandled throw) [thrown 42]
 // expect-trap: runtime_trap_debugloc_throw.ember:11:18 in main
