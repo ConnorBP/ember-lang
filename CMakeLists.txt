@@ -1454,7 +1454,7 @@ if(NOT WIN32)
             set(gcv_spec "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
         endif()
         add_test(NAME ember_passes_gc_index_call_collect_${spec_name}
-            COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+            COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_only/valid_gc_index_call_collect.ember 63 "${gcv_spec}")
         set_tests_properties(ember_passes_gc_index_call_collect_${spec_name} PROPERTIES TIMEOUT 60)
     endforeach()
