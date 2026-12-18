@@ -46,6 +46,7 @@
 #include "../src/sema.hpp"
 #include "../src/codegen.hpp"     // CodeGenCtx, compile_func, g_globals_for_codegen, GlobalsBlock
 #include "../src/import.hpp"      // resolve_imports
+#include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/globals.hpp"      // v1.0 eval_global_initializers (seed const globals at load)
@@ -317,7 +318,13 @@ static void usage(FILE* out) {
         "                       with `// expect: N` instead of the exit code;\n"
         "                       --trust-test-flags honours a file's permission-\n"
         "                       widening `// flags: --ffi` header, which otherwise\n"
-        "                       fails that test without running it)\n"
+        "                       fails that test without running it).\n"
+        "                       Unannotated files are fully front-end compiled\n"
+        "                       (parse + imports + sema), so files that need host\n"
+        "                       or FFI natives fail; name them `parse_only_*` to\n"
+        "                       opt out, or add `// flags: --ffi` with\n"
+        "                       --trust-test-flags. `// expect-error: TEXT` marks\n"
+        "                       a negative test under any file name.\n"
         "  ember pipe <config>  run a dataflow pipeline (Family C)\n"
         "  ember live <file.ember> [--tick [--tick-count N] [--tick-interval MS]\n"
         "                       [--poll-ms MS]]  live-coding reload runner (Family C)\n"
@@ -349,6 +356,10 @@ static void usage(FILE* out) {
         "                      Uses HotReloadDomain + ExecutionGuard (the hot-reload\n"
         "                      API). --tick-count N auto-stops; otherwise runs until\n"
         "                      'q'\n"
+        "\n"
+        "  Diagnostics print as `path:line:col: message`, using the original file and\n"
+        "  line after `import`.\n"
+        "\n"
         "  --poll-ms MS        live: file-content poll interval (default 500)\n"
         "  --fn NAME           entry function (default: main)\n"
         "  --dump              print each compiled fn: name, slot, byte size, reloc count\n"
@@ -367,6 +378,9 @@ static void usage(FILE* out) {
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
+        "                     (a call, another mutable global) a compile error; by default it\n"
+        "                     is a warning and the global starts at zero/null\n"
         "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
         "                     modules (refused by default because loaded IR is not\n"
         "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
@@ -725,6 +739,7 @@ struct RunOptions {
     bool sema_only = false;   // ember test: stop after sema, return 0=OK / 2=fail
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
+    bool strict_globals = false;  // --strict-globals: a non-foldable global initializer is a sema error
 };
 
 // `status` tells the `ember test` runner HOW the run ended, so a compile
@@ -794,26 +809,32 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
     std::string base_dir = fs::path(file).parent_path().string();
     std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
     std::string src;
     try {
         std::string canon = fs::weakly_canonical(fs::path(file)).string();
         seen.insert(canon);
-        src = resolve_imports(raw, base_dir, seen);
+        src = resolve_imports(raw, base_dir, seen, &smap, file);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "ember: import error: %s\n", e.what()); do_cleanup(); return {2};
+        if (smap.err_line)
+            std::fprintf(stderr, "ember: import error: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else
+            std::fprintf(stderr, "ember: import error: %s\n", e.what());
+        do_cleanup(); return {2};
     }
 
     // ---- lex ----
     auto lr = tokenize(src, file.c_str());
     if (!lr.ok) {
-        std::fprintf(stderr, "ember: lex error (%u:%u): %s\n", lr.err_line, lr.err_col, lr.error.c_str());
+        std::fprintf(stderr, "ember: lex error: %s\n",
+                     format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         do_cleanup(); return {2};
     }
 
     // ---- parse ----
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "ember: parse error: %s\n", pr.error.c_str());
+        std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
         do_cleanup(); return {2};
     }
     if (pr.program.funcs.empty()) {
@@ -907,6 +928,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     SemaResult sr;
     SemaLimits sema_limits;
     sema_limits.gc_env = opts.gc_env;
+    sema_limits.strict_globals = opts.strict_globals;
     try {
         sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
                   &overloads, &struct_layouts, &module_exports, &sema_limits);
@@ -916,13 +938,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
     if (!sr.ok) {
         std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
+        for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
         do_cleanup(); return {2};
     }
     // Non-fatal deprecation warnings (e.g. `auto` -> use `let x = expr;`).
     if (!sr.warnings.empty()) {
         std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
-        for (auto& w : sr.warnings) std::fprintf(stderr, "  line %u: %s\n", w.line, w.msg.c_str());
+        for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
     }
 
     // ---- sema-only mode: `ember test` sema-valid/sema-invalid classification ----
@@ -1664,8 +1686,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 //   2. filename starts with `runtime_trap_`         -> RUN, expect exit 70
 //   3. filename starts with `invalid_` or `sema_invalid_` -> SEMA-ONLY,
 //      expect exit 2 (compile fail: parse or sema error)
-//   4. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
-//      -> SEMA-ONLY, expect exit 0 (sema OK; no execution)
+//   4. filename starts with `parse_only_` -> PARSE-ONLY, expect exit 0
+//   5. a file with `// expect-error:` / `// expect-error-count:` (any name not
+//      matched above) -> SEMA-ONLY, expect a compile failure
+//   6. everything else (sema_valid_*, valid_*, runtime_*, import_*, etc.)
+//      -> SEMA-ONLY (full compile front end, GA-TOOL-12), expect exit 0 (sema OK; no execution)
 //
 // `// expect: N` takes priority over filename conventions — a sema_valid_*
 // file with `// expect: 6` is RUN (expected 6), not sema-only.
@@ -1709,6 +1734,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // A file may ask for run options the runner otherwise never grants
 // (TC41/TC85), one or more per line:
 //   // flags: --gc-env             lambda envs on the tracing GC heap
+//   // flags: --strict-globals     a non-foldable global initializer is an error
 //   // flags: --ffi                grant PERM_FFI (print/file/path natives;
 //                                  also call_raw / make_executable, i.e. raw
 //                                  native code). `--allow-io` is an alias.
@@ -1730,6 +1756,7 @@ struct TestClassifier {
     int expect_error_count = -1;              // `// expect-error-count:` (-1 = none)
     std::vector<std::string> expect_traps;    // `// expect-trap:` substrings (Run)
     bool flag_gc_env = false;                 // `// flags: --gc-env`
+    bool flag_strict_globals = false;         // `// flags: --strict-globals`
     bool flag_ffi = false;                    // `// flags: --ffi`
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
@@ -1765,7 +1792,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -1805,6 +1832,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
                 std::string tok;
                 while (fs_ >> tok) {
                     if (tok == "--gc-env") flag_gc_env = true;
+                    else if (tok == "--strict-globals") flag_strict_globals = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
                     else if (flags_error.empty()) flags_error = tok;
                 }
@@ -1843,14 +1871,14 @@ static TestClassifier classify_test(const fs::path& filepath) {
         tc.expected_exit = int(n & 0xFF);
 #endif
         tc.expect_traps = std::move(expect_traps);
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
 
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
-    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
+    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -1867,11 +1895,20 @@ static TestClassifier classify_test(const fs::path& filepath) {
     } else if (name.rfind("sema_valid_", 0) == 0 || name == "valid_realtime.ember") {
         // sema_valid_* and the realtime contract positive probe must sema OK.
         tc.kind = TestClassifier::Kind::SemaOk; tc.expected_exit = 0;
-    } else {
-        // Everything else (valid_*, runtime_*, import_*, lifecycle_*, etc.):
-        // parse-only check. The bash script only parse-checks these (some
-        // valid_* files have sema issues that are not part of the test contract).
+    } else if (name.rfind("parse_only_", 0) == 0) {
+        // Explicit opt-out: fixtures that call host natives no ember host
+        // registers only have to parse (mirrors tests/run_lang_tests.sh).
         tc.kind = TestClassifier::Kind::ParseOk; tc.expected_exit = 0;
+    } else if (!expect_errors.empty() || expect_error_count >= 0) {
+        // `// expect-error:` / `// expect-error-count:` mark a negative test
+        // whatever the file is called (full front end, expect a compile failure).
+        tc.kind = TestClassifier::Kind::SemaFail; tc.expected_exit = 2;
+    } else {
+        // Everything else (valid_*, runtime_*, import_*, lifecycle_*, user
+        // files, etc.): full front-end compile (parse + imports + sema), no
+        // execution. This used to be parse-only, which reported a file with
+        // an undefined name as "ok" (GA-TOOL-12 false green).
+        tc.kind = TestClassifier::Kind::SemaOk; tc.expected_exit = 0;
     }
     if (tc.kind == TestClassifier::Kind::SemaFail || tc.kind == TestClassifier::Kind::ParseFail) {
         tc.expect_errors = std::move(expect_errors);
@@ -2057,6 +2094,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         opts.sema_only = (tc.kind == TestClassifier::Kind::SemaOk || tc.kind == TestClassifier::Kind::SemaFail);
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
+        opts.strict_globals = tc.flag_strict_globals;   // `// flags: --strict-globals`
         if (!tc.flags_error.empty()) {
             std::printf("not ok %d - %s (unknown `// flags:` option '%s')\n",
                         test_num, name.c_str(), tc.flags_error.c_str());
@@ -2333,16 +2371,22 @@ static std::unique_ptr<CompiledScript> compile_script(
     if (raw.empty()) { err = "empty file: " + file_path; return nullptr; }
     std::string base_dir = fs::path(file_path).parent_path().string();
     std::unordered_set<std::string> seen;
+    SourceMap smap;
     std::string src;
     try {
         seen.insert(fs::weakly_canonical(fs::path(file_path)).string());
-        src = resolve_imports(raw, base_dir, seen);
-    } catch (const std::exception& e) { err = std::string("import error: ") + e.what(); return nullptr; }
+        src = resolve_imports(raw, base_dir, seen, &smap, file_path);
+    } catch (const std::exception& e) {
+        err = "import error: ";
+        if (smap.err_line) err += smap.err_file + ":" + std::to_string(smap.err_line) + ": ";
+        err += e.what();
+        return nullptr;
+    }
 
     auto lr = tokenize(src, file_path.c_str());
-    if (!lr.ok) { err = "lex error (" + std::to_string(lr.err_line) + ":" + std::to_string(lr.err_col) + "): " + lr.error; return nullptr; }
+    if (!lr.ok) { err = "lex error: " + format_diag(smap, lr.err_line, lr.err_col, lr.error); return nullptr; }
     auto pr = parse(std::move(lr.toks));
-    if (!pr.ok) { err = "parse error: " + pr.error; return nullptr; }
+    if (!pr.ok) { err = "parse error: " + parse_diag_text(smap, pr); return nullptr; }
     if (pr.program.funcs.empty()) { err = "no functions in " + file_path; return nullptr; }
     cs->prog = std::move(pr.program);
 
@@ -2407,7 +2451,7 @@ static std::unique_ptr<CompiledScript> compile_script(
     }
     if (!sr.ok) {
         err = "sema errors: ";
-        for (auto& e : sr.errors) err += "line " + std::to_string(e.line) + ": " + e.msg + "; ";
+        for (auto& e : sr.errors) err += format_diag(smap, e.line, e.col, e.msg) + "; ";
         return nullptr;
     }
 
@@ -2948,6 +2992,7 @@ static int cli_main(int argc, char** argv) {
     int bench_warmup = 5;       // --warmup N (untimed warmup iterations)
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
+    bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -2992,6 +3037,11 @@ static int cli_main(int argc, char** argv) {
         } else if (a == "--emit-em") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --emit-em needs a path\n"); return 2; }
             emit_em_path = argv[i];
+        } else if (a == "--strict-globals") {
+            // GA-SAFE-02: a non-const global initializer that cannot be folded
+            // at load (a call, another mutable global) is a sema error instead
+            // of a warning (it starts at zero/null either way).
+            strict_globals = true;
         } else if (a == "--gc-env") {
             // #20: allocate lambda closure envs on the tracing GC heap
             // (ext_gc) instead of as stack-frame temps, so lambdas can outlive
@@ -3253,6 +3303,7 @@ static int cli_main(int argc, char** argv) {
     opts.bench_warmup = bench_warmup;
     opts.ffi_mode = ffi_mode;
     opts.gc_env = gc_env;
+    opts.strict_globals = strict_globals;
 
     RunResult result = run_ember_file(file, opts);
     return result.exit_code;

@@ -115,9 +115,39 @@ script-visible concept simply don't exist).
   2. Taking a slice-view of a fixed array (a local, or a global) via
      `arr[..]` syntax (produces `{ &arr[0], N }`) - this is the *only*
      address-of-like operation in the language, and it's restricted to
-     exactly this form (whole-array view; no arbitrary sub-range
-     slicing syntax in v1 - `arr[a..b]` partial slicing is a
-     post-v1 nicety, add only if a real use case shows up, YAGNI).
+     view forms of an existing array or slice: the whole-array view
+     `arr[..]` and the sub-range views `x[a..b]`, `x[a..]`, `x[..b]`
+     (below).
+  2a. **Sub-slicing** `x[a..b]`, `x[a..]`, `x[..b]` on a slice or a fixed
+     array. The result has *exactly* the source's slice type (`T[]`, with
+     the same const/escape rules as `arr[..]`; a fixed array yields
+     `T[]`), so it needs no new type and no new rules. Bounds: the
+     indices are integers of any width and the rule is
+     `0 <= a <= b <= len` (`a` defaults to 0, `b` to `len`); a violation
+     traps `BoundsCheck` (a negative index is out of range, not
+     wrapped). A zero-length result (`a == b`, including `a == len`) is
+     valid. When `x` is a fixed array and every bound is a literal, the
+     range is checked at compile time and a bad range is a sema error with
+     no runtime check. Evaluation order is the base, then `a`, then `b`;
+     all three are evaluated once. The result borrows the base's storage
+     and inherits its escape/borrow status: a sub-slice of a stack local
+     is stack-derived and obeys the same slice-escape rules as `arr[..]`
+     (it cannot be returned, stored in a global or struct that outlives
+     the frame, or retained by a native).
+  2b. **Length** `len(x)`, `x.len()` and the `.len` pseudo-field give the
+     element count as an `i64` for a slice (a load of the length word),
+     a fixed array (the compile-time constant `N`) and a string literal
+     (its byte length). For a fixed array or string literal it folds in
+     constant contexts (global initializers, `static_assert`, array
+     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
+     rejected in a global initializer. `.len` is read-only: assigning,
+     compound-assigning or `++`/`--` is a sema error. `len` applied to
+     anything else (a struct, an `i64` handle) is an error. Shadowing:
+     a user `fn len`, a native named `len`, or a callable-typed
+     variable named `len` takes over the name `len(...)` in that
+     function (the rule is function-wide, not scope-aware); a non-callable
+     local or global named `len` does not. A struct with a real field
+     named `len` keeps `.len` meaning that field.
   3. A field of a host-mapped struct declared with slice type
      (host lays out `{ptr, len}` at a known offset matching this
      exact 16-byte representation - documented ABI requirement on the
@@ -476,7 +506,19 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a
   string literal; a non-empty one inside a struct or array const is
-  rejected). A plain `global` that cannot fold still starts at zero.
+  rejected). A non-const `global` initializer that names a `const` aggregate
+  (`global g: i64[2] = Z;`, a struct-literal field `Out { inner: CI }`, or a field or
+  index chain such as `Z[1]` / `S.f` / `T[0].f`) bakes that const's folded value,
+  recursively, exactly as if the literal were written in place. A plain `global`
+  whose initializer cannot fold at all (a call, another mutable global) still
+  starts at zero, but `ember_cli` now warns about it, and `--strict-globals` makes
+  it a sema error.
+  A const-aggregate chain inside arithmetic or a computed index (`S.x + S.y`,
+  `Z[K - 2]`, `[Z[0], Z[1] * 2]`) is not folded for globals: the global starts at
+  zero with that warning (or errors under `--strict-globals`), even though every
+  operand is a const. Only a bare const name or a pure field / literal-index
+  chain folds. `const B: T = A` (a const naming a const aggregate) remains a sema
+  error while `global g: T = A` bakes.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be
@@ -662,9 +704,12 @@ initialized in a fn (`v3_up()`, `make_config()`).
   initializer into the typed globals block. A **struct** global initializer is
   folded field-by-field; a **fixed-array** global initializer element-by-element;
   a **slice** global initializer materializes the backing store and folds
-  `{ptr, len}`. The folding rule is: a **non-const** field/element initializer
-  (one that is not a literal or a `try_eval_const_i64`-foldable expression) folds to
-  **zero** for that field/element, and the rest fold normally. Concretely,
+  `{ptr, len}`. The folding rule is: an initializer that names a `const` aggregate
+  (or a field/index chain into one) bakes that const's folded value; a **non-const**
+  field/element initializer (one that is not a literal, a const, or a
+  `try_eval_const_i64`-foldable expression) folds to **zero** for that field/element,
+  and the rest fold normally. Sema warns about such an initializer (an error under
+  `--strict-globals`). Concretely,
   `global cfg : Config = Config { name_id: 42, scale: 0.0f };` bakes `name_id
   = 42` and `scale = 0.0f` into the struct global's slot; a field whose
   initializer is a call or a runtime expression folds to zero. This is the

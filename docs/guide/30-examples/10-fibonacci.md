@@ -91,7 +91,7 @@ fn print_sequence(count: i64) -> i64 {
 
 The `defer note_sequence_done();` line does not call `note_sequence_done` on the spot. It schedules the call to run when the current scope exits, and `print_sequence`'s body is that scope. Whether the function exits by falling off the end, by an early `return`, by `break`, or by `continue` out of an enclosing loop, the deferred call still fires, exactly once, right before control actually leaves the function. Here there is only one exit path (the final `return 0;`), so the effect is simple: every call to `print_sequence` bumps `g_sequences_printed` by exactly one, no matter how many terms it printed along the way.
 
-This is the pattern to reach for whenever you want "this must happen once, no matter how the function leaves" without duplicating the cleanup call at every `return`. See [Statements](../10-language/30-statements.md) for the full rules on `defer`, including LIFO ordering when a scope has more than one deferred call, and the trap-unwind exception (a hard trap skips pending defers, which does not come up in this script since nothing here can trap).
+This is the pattern to reach for whenever you want "this must happen once, no matter how the function leaves" without duplicating the cleanup call at every `return`. See [Statements](../10-language/30-statements.md) for the full rules on `defer`, including LIFO ordering when a scope has more than one deferred call, and the trap-unwind exception (a hard trap skips pending defers, which does not come up in this script since nothing here can trap; a `throw` does run them).
 
 ## Cross-Checking With assert_eq_i64
 

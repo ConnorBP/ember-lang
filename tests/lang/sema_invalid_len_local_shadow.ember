@@ -1,0 +1,7 @@
+// expect-error: hides the builtin len()
+fn compute() -> i64 { return 3; }
+fn main() -> i64 {
+    let a: i64[2] = [1, 2];
+    let len = compute();
+    return len(a[..]);
+}

@@ -38,7 +38,8 @@
 #include "../src/globals.hpp"          // GlobalsBlock
 #include "../src/context.hpp"          // context_t, TrapReason
 #include "../src/ast.hpp"
-#include "../src/import.hpp"           // resolve_imports (arch-neutral; Emscripten has std::filesystem)
+#include "../src/import.hpp"             // resolve_imports (arch-neutral; Emscripten has std::filesystem)
+#include "diag_util.hpp"                 // path:line:col diagnostics
 #include "../src/lifecycle.hpp"        // compute_host_globals_layout (K6), host_signature_ok (K5)
 
 // arch-neutral extensions (WASM-supported): vec/quat/mat/string/array/math/
@@ -178,15 +179,26 @@ static void register_wasm_natives(std::unordered_map<std::string, NativeSig>& na
 
 // Compile `src` through lex/parse/sema/lower_function. Returns the module
 // (lowered + dispatch wired) or nullptr on a compile error (prints the error).
+// `smap` (may be null) maps import-inlined lines back to original file:line;
+// null (stdin / in-memory source) keeps the plain "line N" spelling.
 static std::unique_ptr<WasmModule> compile_source(const std::string& src,
-                                                  const std::string& /*file*/) {
+                                                  const std::string& /*file*/,
+                                                  const SourceMap* smap = nullptr) {
     auto m = std::make_unique<WasmModule>();
     auto lr = tokenize(src, "<ember_wasm>");
-    if (!lr.ok) { std::fprintf(stderr, "ember_wasm: lex error (%u:%u): %s\n",
-                               lr.err_line, lr.err_col, lr.error.c_str()); return nullptr; }
+    if (!lr.ok) {
+        if (smap) std::fprintf(stderr, "ember_wasm: lex error: %s\n",
+                               format_diag(*smap, lr.err_line, lr.err_col, lr.error).c_str());
+        else std::fprintf(stderr, "ember_wasm: lex error (%u:%u): %s\n",
+                          lr.err_line, lr.err_col, lr.error.c_str());
+        return nullptr;
+    }
     auto pr = parse(std::move(lr.toks));
-    if (!pr.ok) { std::fprintf(stderr, "ember_wasm: parse error: %s\n",
-                               pr.error.c_str()); return nullptr; }
+    if (!pr.ok) {
+        if (smap) std::fprintf(stderr, "ember_wasm: parse error: %s\n", parse_diag_text(*smap, pr).c_str());
+        else std::fprintf(stderr, "ember_wasm: parse error: %s\n", pr.error.c_str());
+        return nullptr;
+    }
     m->prog = std::move(pr.program);
     if (m->prog.funcs.empty()) {
         std::fprintf(stderr, "ember_wasm: no functions in source\n");
@@ -203,7 +215,10 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     auto sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
     if (!sr.ok) {
         std::fprintf(stderr, "ember_wasm: sema errors (%zu):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
+        for (auto& e : sr.errors) {
+            if (smap) std::fprintf(stderr, "  %s\n", format_diag(*smap, e.line, e.col, e.msg).c_str());
+            else std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
+        }
         return nullptr;
     }
 
@@ -358,6 +373,8 @@ int main(int argc, char** argv) {
     // std::filesystem). If it fails (e.g. a missing import), fall back to the
     // raw source so a script with no imports still runs.
     std::string src;
+    SourceMap smap_storage;
+    const SourceMap* smap = nullptr;
     {
         std::string base_dir;
         if (file != "-") {
@@ -370,7 +387,12 @@ int main(int argc, char** argv) {
         }
         std::unordered_set<std::string> seen;
         try {
-            src = resolve_imports(raw, base_dir, seen);
+            if (file != "-") {
+                src = resolve_imports(raw, base_dir, seen, &smap_storage, file);
+                smap = &smap_storage;
+            } else {
+                src = resolve_imports(raw, base_dir, seen);
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "ember_wasm: import resolve failed (%s); running raw source\n", e.what());
             src = raw;
@@ -383,7 +405,7 @@ int main(int argc, char** argv) {
     // runtime (node reports it as an unhandled rejection).
     std::unique_ptr<WasmModule> m;
     try {
-        m = compile_source(src, file);
+        m = compile_source(src, file, smap);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "ember_wasm: compile error: %s\n", e.what());
         g_globals_for_codegen = nullptr;

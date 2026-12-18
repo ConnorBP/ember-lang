@@ -1,0 +1,7 @@
+// flags: --strict-globals
+// expect-error: global 'N' initializer is not a compile-time constant
+// GA-SAFE-02: under --strict-globals a non-const global initializer that cannot be folded at
+// load (a call) is a compile error; by default it is only a warning (it starts at zero).
+fn seven() -> i64 { return 7; }
+global N: i64 = seven();
+fn main() -> i64 { return N; }

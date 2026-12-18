@@ -1,0 +1,10 @@
+// expect-error: the callee retains the pointer
+// GA-LANG-04 twin of sema_invalid_local_slice_scriptfn_global_retain.
+global g: u8[] = [0];
+fn store_to_global(s: u8[]) { g = s; }
+fn bad() -> i64 {
+    let a: u8[4];
+    a[0] = 1; a[1] = 2;
+    store_to_global(a[1..3]);
+    return 0;
+}

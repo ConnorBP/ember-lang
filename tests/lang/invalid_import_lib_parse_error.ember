@@ -1,0 +1,5 @@
+// expect-error: importdiag/bad_parse.ember:2:
+// A parse error inside an imported file is reported against that file (GA-DIAG-01).
+import "importdiag/bad_parse.ember";
+
+fn main() -> i64 { return 0; }

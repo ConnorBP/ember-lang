@@ -10,6 +10,7 @@
 #include "ember_pass.hpp"  // Stage C: EmberPassManager (run IR optimization passes)
 #include "thin_ir_ser.hpp"  // Red 5: verify_thin_function_for_codegen (checked compile gate)
 #include "safety.hpp"
+#include "ast_visitor.hpp"  // AstVisitor + GA-LANG-01 unwind-pad analysis (shared with thin_lower)
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -72,77 +73,6 @@ static int64_t cost_add(int64_t a, int64_t b);  // saturating (defined with the 
 static double EMBER_TW_WIN64_ABI ember_tw_fmod_f64(double a, double b) { return std::fmod(a, b); }
 static float  EMBER_TW_WIN64_ABI ember_tw_fmod_f32(float a, float b)   { return std::fmod(a, b); }
 
-// Generic, exhaustive AST walker used by the tree-walker's analyses that must
-// not silently miss a statement/expression kind (pin eligibility, by-ref
-// capture collection, try detection). `sf` sees every Stmt, `ef` every Expr.
-// Does NOT descend into a LambdaExpr's body (that is a separate function).
-// Recursion is bounded by the parser/sema depth limits already applied to the
-// same tree.
-struct AstVisitor {
-    std::function<void(const Stmt&)> sf;
-    std::function<void(const Expr&)> ef;
-    void block(const Block& b) { for (auto& s : b.stmts) if (s) stmt(*s); }
-    void opt(const ExprPtr& p) { if (p) expr(*p); }
-    void stmt(const Stmt& s) {
-        if (sf) sf(s);
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { opt(ls->init); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { opt(es->expr); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { opt(rs->value); return; }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { opt(ds->expr); return; }
-        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { opt(dl->expr); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
-            opt(is->cond); block(is->then_b); if (is->has_else) block(is->else_b); return;
-        }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { opt(ws->cond); block(ws->body); return; }
-        if (auto* dw = dynamic_cast<const DoWhileStmt*>(&s)) { block(dw->body); opt(dw->cond); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { opt(fe->iter); block(fe->body); return; }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
-            if (fs->init) stmt(*fs->init); opt(fs->cond); opt(fs->step); block(fs->body); return;
-        }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { block(bs->block); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
-            opt(sw->subject);
-            for (auto& c : sw->cases) { opt(c.value); block(c.body); }
-            return;
-        }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
-            opt(ms->subject);
-            for (auto& arm : ms->arms) {
-                opt(arm.pattern); opt(arm.guard);
-                for (auto& f : arm.struct_pat.fields) opt(f.literal);
-                block(arm.body);
-            }
-            return;
-        }
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) { block(tc->try_body); block(tc->catch_body); return; }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { opt(th->value); return; }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { opt(ys->value); return; }
-    }
-    void expr(const Expr& x) {
-        if (ef) ef(x);
-        if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
-            opt(c->receiver); opt(c->indirect_target); opt(c->lambda_target);
-            for (auto& a : c->args) opt(a);
-            return;
-        }
-        if (auto* b = dynamic_cast<const BinExpr*>(&x)) { opt(b->lhs); opt(b->rhs); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&x)) { opt(u->operand); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&x)) { opt(c->operand); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&x)) { opt(t->cond); opt(t->then_e); opt(t->else_e); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&x)) { opt(a->target); opt(a->value); return; }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&x)) { opt(ix->base); opt(ix->index); return; }
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&x)) { opt(fx->base); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&x)) { opt(v->base); return; }
-        if (auto* sl = dynamic_cast<const StructLit*>(&x)) { for (auto& kv : sl->fields) opt(kv.second); return; }
-        if (auto* ne = dynamic_cast<const NewExpr*>(&x)) {
-            for (auto& kv : ne->fields) opt(kv.second);
-            for (auto& a : ne->args) opt(a);
-            return;
-        }
-        if (auto* d = dynamic_cast<const DerefExpr*>(&x)) { opt(d->operand); return; }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&x)) { for (auto& el : al->elements) opt(el); return; }
-    }
-};
 
 static bool block_contains_try(const Block& b) {
     bool found = false;
@@ -1404,7 +1334,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_struct_temps_expr(*a->target, total); count_struct_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_struct_temps_expr(*ix->base, total); count_struct_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
         if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
@@ -1515,7 +1445,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_arr_temps_expr(*a->target, total); count_arr_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_arr_temps_expr(*ix->base, total); count_arr_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_arr_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); if (v->lo) count_arr_temps_expr(*v->lo, total); if (v->hi) count_arr_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_arr_temps_expr(*kv.second, total); return; }
     }
 
@@ -1594,7 +1524,7 @@ struct CG {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_str_temps_expr(*a->target, total); count_str_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_str_temps_expr(*ix->base, total); count_str_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_str_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); if (v->lo) count_str_temps_expr(*v->lo, total); if (v->hi) count_str_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_str_temps_expr(*kv.second, total); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_str_temps_expr(*el, total); return; }
     }
@@ -1672,7 +1602,7 @@ struct CG {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_pin_refs_expr(*ix->base, counts); count_pin_refs_expr(*ix->index, counts); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_pin_refs_expr(*fx->base, counts); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_pin_refs_expr(*v->base, counts); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_pin_refs_expr(*v->base, counts); if (v->lo) count_pin_refs_expr(*v->lo, counts); if (v->hi) count_pin_refs_expr(*v->hi, counts); return; }
     }
     // Eligible = a plain scalar local (not slice/array/struct - provably
     // never address-taken under ember's semantics, no escape analysis
@@ -1720,6 +1650,8 @@ struct CG {
         // (the value at try entry) on a throw, leaving the pin stale. Don't
         // pin such loops at all.
         if (block_contains_try(loop_body)) return std::nullopt;
+        // GA-LANG-01: an unwind pad is a handler too (same stale-rbx hazard).
+        if (block_installs_unwind_pad(loop_body)) return std::nullopt;
         ensure_byref_names();
         std::unordered_map<std::string,int> counts;
         count_pin_refs_block(loop_body, counts);
@@ -2242,6 +2174,7 @@ struct CG {
             return dynamic_cast<const Ident*>(root) == nullptr;
         }
         if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
+            if (v->lo || v->hi) return true;   // sub-slice: bounds may hold calls/spills
             const Expr* root = v->base.get();
             while (auto* inner = dynamic_cast<const FieldExpr*>(root)) root = inner->base.get();
             return dynamic_cast<const Ident*>(root) == nullptr;
@@ -2269,6 +2202,10 @@ struct CG {
     struct CleanupScope {
         std::vector<size_t> reached_sites;
         std::vector<int32_t> gc_slots;
+        const DeferStmt* pad_stmt = nullptr;  // GA-LANG-01 unwind pad install point
+        bool repush = false;
+        bool pad_installed = false;
+        Label pad_label{0};
     };
     std::vector<DeferSite> defer_sites;
     std::unordered_map<const DeferStmt*, size_t> defer_site_indices;
@@ -2310,6 +2247,171 @@ struct CG {
     void emit_cleanups_to(size_t retained_depth) {
         for (size_t n = cleanup_scopes.size(); n > retained_depth; --n)
             emit_cleanup_scope(n - 1);
+    }
+    // ---- GA-LANG-01: unwind pads + throw-site cleanup (mirrors ThinLowerer) ----
+    std::vector<size_t> handler_marks;   // cleanup_scopes.size() at each in-function handler
+    int32_t unwind_off = 0;
+    int32_t unwind_slot() {
+        if (unwind_off == 0) {
+            auto sl = locals; auto st = local_types;
+            unwind_off = alloc_local("__unwind$", &type_i64());
+            locals = std::move(sl); local_types = std::move(st);
+        }
+        return unwind_off;
+    }
+    bool scopes_have_sites_from(size_t mark) const {
+        for (size_t i = mark; i < cleanup_scopes.size(); ++i)
+            if (!cleanup_scopes[i].reached_sites.empty()) return true;
+        return false;
+    }
+    // Inline setjmp: push a catch handler whose landing is `catch_label`.
+    void emit_try_push(Label catch_label) {
+        // --- inline setjmp: save state into catch_bufs[catch_depth] ---
+        // r8 = &catch_bufs[catch_depth] = r14 + catch_bufs_off + catch_depth*64
+        int32_t cd_off = context_offsets::catch_depth();
+        int32_t cb_off = context_offsets::catch_bufs();
+        int32_t csd_off = context_offsets::catch_saved_depths();
+        // rax = catch_depth (current, before increment). Reject a full or
+        // corrupted catch stack before using it as an array index.
+        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
+        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+        Label catch_depth_ok = e.alloc_label();
+        e.jcc(Cond::b, catch_depth_ok);                    // unsigned depth < MAX
+        emit_trap(int(TrapReason::StackOverflow),
+                  "try/catch nesting exceeded MAX_CATCH_DEPTH");
+        e.bind(catch_depth_ok);
+        // r8 = rax * catch_buf_stride (80 bytes = 10 slots, D7)
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
+        // r8 = r14 + catch_bufs_off + r8
+        e.mov_reg_reg(Reg::r9, Reg::r14);                  // r9 = r14 (ctx)
+        e.add_reg_imm32(Reg::r9, cb_off);                  // r9 = &catch_bufs[0]
+        e.add_reg_reg(Reg::r9, Reg::r8);                   // r9 = &catch_bufs[depth]
+        // save Win64 callee-saved regs + rbp into the buffer:
+        // [0]=rbx [1]=rbp [2]=r12 [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip
+        // [8]=rsi [9]=rdi
+        e.store_reg_mem(Reg::r9, 0,  Reg::rbx);            // [r9+0] = rbx
+        e.store_reg_mem(Reg::r9, 8,  Reg::rbp);            // [r9+8] = rbp
+        e.store_reg_mem(Reg::r9, 16, Reg::r12);           // [r9+16] = r12
+        e.store_reg_mem(Reg::r9, 24, Reg::r13);           // [r9+24] = r13
+        e.store_reg_mem(Reg::r9, 32, Reg::r14);           // [r9+32] = r14
+        e.store_reg_mem(Reg::r9, 40, Reg::r15);           // [r9+40] = r15
+        e.store_reg_mem(Reg::r9, 48, Reg::rsp);           // [r9+48] = rsp
+        // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
+        e.lea_reg_rip(Reg::rax, catch_label);              // rax = &catch_label
+        e.store_reg_mem(Reg::r9, 56, Reg::rax);           // [r9+56] = catch_entry_rip
+        e.store_reg_mem(Reg::r9, 64, Reg::rsi);           // [r9+64] = rsi (D7)
+        e.store_reg_mem(Reg::r9, 72, Reg::rdi);           // [r9+72] = rdi (D7)
+        // save call_depth into catch_saved_call_depths[catch_depth]
+        // r10 = catch_depth (reload — rax was clobbered by lea); r10 is volatile
+        e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);     // r10d = catch_depth
+        // r11 = &catch_saved_call_depths[0] + r10*4
+        e.mov_reg_reg(Reg::r11, Reg::r14);
+        e.add_reg_imm32(Reg::r11, csd_off);
+        e.imul_reg_imm32(Reg::r11, Reg::r10, 4);           // r11 = catch_depth*4 (clobbers old r11)
+        // r11 = r14 + csd_off + catch_depth*4
+        e.mov_reg_reg(Reg::rax, Reg::r14);
+        e.add_reg_imm32(Reg::rax, csd_off);
+        e.add_reg_reg(Reg::rax, Reg::r11);
+        // Store exactly one int32_t. The generic load/store helpers are qword
+        // operations: using them here would read {call_depth,max_call_depth}
+        // together and overwrite two adjacent saved-depth entries (and index
+        // 255 would write four bytes past the array).
+        e.load_reg_mem32(Reg::r11, Reg::r14, context_offsets::depth()); // r11d = call_depth
+        e.store_reg_mem32(Reg::rax, 0, Reg::r11);
+        // increment catch_depth
+        e.add_reg_imm32(Reg::r10, 1);                      // r10 = catch_depth + 1
+        e.store_reg_mem32(Reg::r14, cd_off, Reg::r10);     // [r14+cd_off] = catch_depth+1
+
+    }
+    // Normal-completion pop of the innermost handler.
+    void emit_try_pop() {
+        int32_t cd_off = context_offsets::catch_depth();
+        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
+        // Over-pop guard (thin_emit CatchCleanup parity): popping depth 0
+        // would leave catch_depth = -1 for the next try / throw, so depth 0
+        // traps. Scope: the depth is loaded ZERO-extended and compared
+        // unsigned, so this rejects ONLY depth 0; an already-negative depth
+        // (0xFFFFFFFF...) passes and is decremented again. That is bounded
+        // elsewhere, not here: try entry indexes catch_bufs only for an
+        // unsigned depth < MAX_CATCH_DEPTH, and a throw only for a signed
+        // depth > 0 that is also <= MAX_CATCH_DEPTH, so a negative depth
+        // reaches a trap, never an out-of-range catch_bufs slot.
+        {
+            Label pop_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, 1);
+            e.jcc(Cond::ae, pop_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: try/catch pop below depth 0");
+            e.bind(pop_ok);
+        }
+        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
+        e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);     // catch_depth--
+    }
+    void emit_catch_landing_gc_restore() {
+        if (gc_active() && gc_map) {
+            e.mov_reg_reg(Reg::rax, Reg::rbp);
+            e.add_reg_imm32(Reg::rax, gc_rec_off);
+            emit_store_gc_head(Reg::rax);
+        }
+    }
+    // rax = thrown value: store it, then longjmp to the innermost handler or trap.
+    void emit_throw_rax() {
+        // store the thrown value in context_t::thrown_value
+        e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
+        // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
+        e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
+        // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
+        // zero-extended. A depth <= 0 as a SIGNED int32 (0, or a corrupted
+        // negative value such as -1 after an over-pop) has no handler; a
+        // positive depth above MAX_CATCH_DEPTH is a corrupted stack. Either
+        // way catch_bufs / catch_saved_call_depths are never indexed with it
+        // (they would restore rsp/rbp/rip from outside context_t).
+        e.byte(0x83); e.byte(0xF8); e.byte(0x00);       // cmp eax, 0 (32-bit, signed)
+        Label no_handler = e.alloc_label();
+        e.jcc(Cond::le, no_handler);
+        Label depth_ok = e.alloc_label();
+        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+        e.jcc(Cond::be, depth_ok);                       // 1 <= depth <= MAX (unsigned)
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt catch stack: catch depth out of range at throw");
+        e.bind(depth_ok);
+        // --- has a handler: longjmp to catch_bufs[catch_depth-1] ---
+        // rax = catch_depth - 1 (the handler index)
+        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
+        e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::rax); // catch_depth--
+        // restore call_depth from catch_saved_call_depths[rax]
+        // r11 = r14 + catch_saved_depths_off + rax*4
+        e.mov_reg_reg(Reg::r11, Reg::r14);
+        e.add_reg_imm32(Reg::r11, context_offsets::catch_saved_depths());
+        e.imul_reg_imm32(Reg::r9, Reg::rax, 4);            // r9 = (catch_depth-1)*4
+        e.add_reg_reg(Reg::r11, Reg::r9);                  // r11 = &catch_saved_call_depths[cd-1]
+        // Restore exactly call_depth (int32_t). A qword store would also
+        // replace adjacent max_call_depth with the next saved array element.
+        e.load_reg_mem32(Reg::r9, Reg::r11, 0);           // r9d = saved call_depth
+        e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9); // call_depth = saved
+        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*stride
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
+        e.mov_reg_reg(Reg::r9, Reg::r14);
+        e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
+        e.add_reg_reg(Reg::r9, Reg::r8);                  // r9 = &catch_bufs[cd-1]
+        // load the saved catch-entry rip into rax (before restoring regs)
+        e.load_reg_mem(Reg::rax, Reg::r9, 56);            // rax = saved rip
+        // restore Win64 callee-saved registers from the buffer
+        e.load_reg_mem(Reg::rbx, Reg::r9, 0);             // rbx = saved
+        e.load_reg_mem(Reg::rbp, Reg::r9, 8);             // rbp = saved
+        e.load_reg_mem(Reg::r12, Reg::r9, 16);            // r12 = saved
+        e.load_reg_mem(Reg::r13, Reg::r9, 24);            // r13 = saved
+        e.load_reg_mem(Reg::r14, Reg::r9, 32);            // r14 = saved (same ctx ptr)
+        e.load_reg_mem(Reg::r15, Reg::r9, 40);            // r15 = saved
+        e.load_reg_mem(Reg::rsi, Reg::r9, 64);            // rsi = saved (D7)
+        e.load_reg_mem(Reg::rdi, Reg::r9, 72);            // rdi = saved (D7)
+        // restore rsp LAST (this switches to the catching frame's stack)
+        e.load_reg_mem(Reg::rsp, Reg::r9, 48);            // rsp = saved
+        // jump to the catch-entry rip (rax was loaded before the reg restores)
+        e.jmp_reg(Reg::rax);
+        // --- no handler: trap (unhandled throw -> host checkpoint) ---
+        e.bind(no_handler);
+        emit_trap(int(TrapReason::UnhandledThrow), "unhandled throw (no enclosing try/catch)");
     }
     bool has_active_cleanups() const {
         for (const auto& scope : cleanup_scopes)
@@ -2836,6 +2938,7 @@ struct CG {
             return true;
         }
         if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            if (fl->is_len) return false;   // `.len` is a value, never a place
             Place bp;
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
                 eval(*fl->base);
@@ -4593,6 +4696,76 @@ void CG::eval(const Expr& ex) {
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
         // arr[..]: fixed array T[N] (any addressable place) -> slice T[]
         // {ptr = &arr, len = N}.
+        // GA-LANG-04: s[..] on a slice is the slice; s[lo..hi] / s[lo..] /
+        // s[..hi] always spill (no leaf fast path): the base {ptr,len} is
+        // stored before lo/hi are evaluated (they may call), then lo and hi,
+        // then BoundsCheck(hi, len+1) and BoundsCheck(lo, hi+1) and the
+        // result {ptr + lo*esz, hi - lo}. Order: base, lo, hi (as thin_lower).
+        const bool base_slice = v->base->ty && v->base->ty->is_slice;
+        if (base_slice || v->lo || v->hi) {
+            const Type* bt = v->base->ty;
+            if (!bt || !bt->elem || !(bt->is_slice || bt->array_len > 0))
+                cg_fail("unsupported '[..]' view base");
+            int64_t n = 0;
+            if (base_slice) {
+                Place bp;
+                if (emit_place(*v->base, bp)) {
+                    if (!bp.ty || !bp.ty->is_slice) cg_fail("unsupported '[..]' view base");
+                    load_two_words(bp);
+                } else {
+                    eval(*v->base);
+                }
+                if (!v->lo && !v->hi) return;   // s[..]: the slice itself
+            } else {
+                Place p;
+                if (!emit_place(*v->base, p) || !p.ty || p.ty->array_len == 0)
+                    cg_fail("unsupported '[..]' view base");
+                Reg b = place_base(p);
+                e.lea_reg_mem_disp(Reg::rax, b, p.disp);
+                n = int64_t(p.ty->array_len);
+                mov_imm64(Reg::rdx, n);
+            }
+            const bool proven = v->bounds_proven && !base_slice;
+            e.sub_reg_imm32(Reg::rsp, 32);
+            e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+            e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
+            if (proven) {
+                mov_imm64(Reg::rax, v->lo_const);
+                e.store_reg_mem(Reg::rsp, 16, Reg::rax);
+                mov_imm64(Reg::rax, v->hi_const);
+                e.store_reg_mem(Reg::rsp, 24, Reg::rax);
+            } else {
+                if (v->lo) eval(*v->lo); else mov_imm64(Reg::rax, 0);
+                e.store_reg_mem(Reg::rsp, 16, Reg::rax);
+                if (v->hi) eval(*v->hi); else e.load_reg_mem(Reg::rax, Reg::rsp, 8);
+                e.store_reg_mem(Reg::rsp, 24, Reg::rax);
+            }
+            e.load_reg_mem(Reg::r10, Reg::rsp, 0);    // ptr
+            e.load_reg_mem(Reg::r9,  Reg::rsp, 8);    // len
+            e.load_reg_mem(Reg::r8,  Reg::rsp, 16);   // lo
+            e.load_reg_mem(Reg::rcx, Reg::rsp, 24);   // hi
+            e.add_reg_imm32(Reg::rsp, 32);
+            if (!proven) {
+                if (v->hi) {
+                    e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx);         // hi (unsigned) <= len
+                }
+                if (v->lo) {
+                    e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx);          // lo (unsigned) <= hi
+                }
+            }
+            const int32_t width = value_bytes(bt->elem.get(), ctx.structs);
+            e.mov_reg_reg(Reg::rax, Reg::r8);
+            if (width > 1) {
+                mov_imm64(Reg::rdx, int64_t(width));
+                e.imul_reg_reg(Reg::rax, Reg::rdx);
+            }
+            e.add_reg_reg(Reg::rax, Reg::r10);        // ptr + lo*esz
+            e.mov_reg_reg(Reg::rdx, Reg::rcx);
+            e.sub_reg_reg(Reg::rdx, Reg::r8);         // hi - lo
+            return;
+        }
         Place p;
         if (!emit_place(*v->base, p) || !p.ty || p.ty->array_len == 0)
             cg_fail("unsupported '[..]' view base");
@@ -4606,6 +4779,30 @@ void CG::eval(const Expr& ex) {
         // nested field, array/slice element) or of a struct-returning call.
         // Slice / lambda fields load both words (an embedded slice word is
         // absolute - K2); narrow fields load their exact width.
+        if (fl->is_len) {
+            // GA-LANG-04: `.len` / len(x). Slice: eval the base ({rax=ptr,
+            // rdx=len}) and move the length into rax. Fixed array / string
+            // literal: sema's constant, after evaluating a base that is more
+            // than a plain local/global path (its bounds / null checks run).
+            if (fl->len_const < 0) {
+                eval(*fl->base);
+                e.mov_reg_reg(Reg::rax, Reg::rdx);
+                return;
+            }
+            const Expr* root = fl->base.get();
+            bool pure = true;
+            while (auto* inner = dynamic_cast<const FieldExpr*>(root)) {
+                if (inner->base && inner->base->ty && inner->base->ty->is_gc_ref) pure = false;
+                root = inner->base.get();
+            }
+            if (!dynamic_cast<const Ident*>(root) && !dynamic_cast<const StringLit*>(root)) pure = false;
+            if (!pure) {
+                Place bp;
+                if (!emit_place(*fl->base, bp)) eval(*fl->base);
+            }
+            mov_imm64(Reg::rax, fl->len_const);
+            return;
+        }
         Place p;
         if (!emit_place(*fl, p)) cg_fail("unsupported field access");
         load_place_value(p);
@@ -4683,6 +4880,11 @@ void CG::exec_block(const Block& b) {
             if (it != defer_site_indices.end()) scope.reached_sites.push_back(it->second);
         }
     }
+    if (ctx.use_context_reg && !scope.reached_sites.empty()) {
+        UnwindPadInfo pi = unwind_pad_info(b);
+        scope.pad_stmt = pi.install_at;
+        scope.repush = pi.repush;
+    }
     cleanup_scopes.push_back(std::move(scope));
     // A loop re-enters the same generated block. Reset all direct sites here,
     // not once in the function prologue, so each iteration has fresh state.
@@ -4693,6 +4895,31 @@ void CG::exec_block(const Block& b) {
     }
     for (auto& s : b.stmts) exec_stmt(*s);
     emit_cleanup_scope(cleanup_scopes.size() - 1); // normal fallthrough
+    if (cleanup_scopes.back().pad_installed) {
+        // GA-LANG-01: pop the pad after the block's own defers ran, then emit
+        // the landing code out of line (jumped over on the normal path).
+        CleanupScope& sc = cleanup_scopes.back();
+        emit_try_pop();
+        --active_try_depth;
+        handler_marks.pop_back();
+        Label after = e.alloc_label();
+        e.jmp(after);
+        e.bind(sc.pad_label);
+        emit_catch_landing_gc_restore();
+        e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
+        e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+        if (sc.repush) { emit_try_push(sc.pad_label); ++active_try_depth; }
+        {
+            auto saved_byref = byref_cell_locals;
+            for (auto it = sc.reached_sites.rbegin(); it != sc.reached_sites.rend(); ++it)
+                emit_defer_site(*it);
+            byref_cell_locals = std::move(saved_byref);
+        }
+        if (sc.repush) { emit_try_pop(); --active_try_depth; }
+        e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+        emit_throw_rax();
+        e.bind(after);
+    }
     cleanup_scopes.pop_back();
     locals = std::move(saved_locals);
     local_types = std::move(saved_types);
@@ -4850,6 +5077,16 @@ void CG::exec_stmt(const Stmt& s) {
             site.types_at_decl = local_types;
             mov_imm64(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
+            // GA-LANG-01: first direct defer of a block whose later code can
+            // run a script call installs the block's unwind pad.
+            if (!cleanup_scopes.empty() && cleanup_scopes.back().pad_stmt == ds &&
+                !cleanup_scopes.back().pad_installed) {
+                cleanup_scopes.back().pad_label = e.alloc_label();
+                cleanup_scopes.back().pad_installed = true;
+                emit_try_push(cleanup_scopes.back().pad_label);
+                ++active_try_depth;
+                handler_marks.push_back(cleanup_scopes.size());
+            }
         }
         return;
     }
@@ -5508,88 +5745,17 @@ void CG::exec_stmt(const Stmt& s) {
         Label catch_label = e.alloc_label();
         Label end_label   = e.alloc_label();
 
-        // --- inline setjmp: save state into catch_bufs[catch_depth] ---
-        // r8 = &catch_bufs[catch_depth] = r14 + catch_bufs_off + catch_depth*64
-        int32_t cd_off = context_offsets::catch_depth();
-        int32_t cb_off = context_offsets::catch_bufs();
-        int32_t csd_off = context_offsets::catch_saved_depths();
-        // rax = catch_depth (current, before increment). Reject a full or
-        // corrupted catch stack before using it as an array index.
-        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
-        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
-        Label catch_depth_ok = e.alloc_label();
-        e.jcc(Cond::b, catch_depth_ok);                    // unsigned depth < MAX
-        emit_trap(int(TrapReason::StackOverflow),
-                  "try/catch nesting exceeded MAX_CATCH_DEPTH");
-        e.bind(catch_depth_ok);
-        // r8 = rax * catch_buf_stride (80 bytes = 10 slots, D7)
-        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
-        // r8 = r14 + catch_bufs_off + r8
-        e.mov_reg_reg(Reg::r9, Reg::r14);                  // r9 = r14 (ctx)
-        e.add_reg_imm32(Reg::r9, cb_off);                  // r9 = &catch_bufs[0]
-        e.add_reg_reg(Reg::r9, Reg::r8);                   // r9 = &catch_bufs[depth]
-        // save Win64 callee-saved regs + rbp into the buffer:
-        // [0]=rbx [1]=rbp [2]=r12 [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip
-        // [8]=rsi [9]=rdi
-        e.store_reg_mem(Reg::r9, 0,  Reg::rbx);            // [r9+0] = rbx
-        e.store_reg_mem(Reg::r9, 8,  Reg::rbp);            // [r9+8] = rbp
-        e.store_reg_mem(Reg::r9, 16, Reg::r12);           // [r9+16] = r12
-        e.store_reg_mem(Reg::r9, 24, Reg::r13);           // [r9+24] = r13
-        e.store_reg_mem(Reg::r9, 32, Reg::r14);           // [r9+32] = r14
-        e.store_reg_mem(Reg::r9, 40, Reg::r15);           // [r9+40] = r15
-        e.store_reg_mem(Reg::r9, 48, Reg::rsp);           // [r9+48] = rsp
-        // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
-        e.lea_reg_rip(Reg::rax, catch_label);              // rax = &catch_label
-        e.store_reg_mem(Reg::r9, 56, Reg::rax);           // [r9+56] = catch_entry_rip
-        e.store_reg_mem(Reg::r9, 64, Reg::rsi);           // [r9+64] = rsi (D7)
-        e.store_reg_mem(Reg::r9, 72, Reg::rdi);           // [r9+72] = rdi (D7)
-        // save call_depth into catch_saved_call_depths[catch_depth]
-        // r10 = catch_depth (reload — rax was clobbered by lea); r10 is volatile
-        e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);     // r10d = catch_depth
-        // r11 = &catch_saved_call_depths[0] + r10*4
-        e.mov_reg_reg(Reg::r11, Reg::r14);
-        e.add_reg_imm32(Reg::r11, csd_off);
-        e.imul_reg_imm32(Reg::r11, Reg::r10, 4);           // r11 = catch_depth*4 (clobbers old r11)
-        // r11 = r14 + csd_off + catch_depth*4
-        e.mov_reg_reg(Reg::rax, Reg::r14);
-        e.add_reg_imm32(Reg::rax, csd_off);
-        e.add_reg_reg(Reg::rax, Reg::r11);
-        // Store exactly one int32_t. The generic load/store helpers are qword
-        // operations: using them here would read {call_depth,max_call_depth}
-        // together and overwrite two adjacent saved-depth entries (and index
-        // 255 would write four bytes past the array).
-        e.load_reg_mem32(Reg::r11, Reg::r14, context_offsets::depth()); // r11d = call_depth
-        e.store_reg_mem32(Reg::rax, 0, Reg::r11);
-        // increment catch_depth
-        e.add_reg_imm32(Reg::r10, 1);                      // r10 = catch_depth + 1
-        e.store_reg_mem32(Reg::r14, cd_off, Reg::r10);     // [r14+cd_off] = catch_depth+1
+        emit_try_push(catch_label);
 
         // --- normal path: run the try body ---
         ++active_try_depth;
+        handler_marks.push_back(cleanup_scopes.size());
         exec_block(tc->try_body);
+        handler_marks.pop_back();
         --active_try_depth;
 
         // --- normal try completion: pop the catch handler + jump past catch ---
-        e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
-        // Over-pop guard (thin_emit CatchCleanup parity): popping depth 0
-        // would leave catch_depth = -1 for the next try / throw, so depth 0
-        // traps. Scope: the depth is loaded ZERO-extended and compared
-        // unsigned, so this rejects ONLY depth 0; an already-negative depth
-        // (0xFFFFFFFF...) passes and is decremented again. That is bounded
-        // elsewhere, not here: try entry indexes catch_bufs only for an
-        // unsigned depth < MAX_CATCH_DEPTH, and a throw only for a signed
-        // depth > 0 that is also <= MAX_CATCH_DEPTH, so a negative depth
-        // reaches a trap, never an out-of-range catch_bufs slot.
-        {
-            Label pop_ok = e.alloc_label();
-            e.cmp_reg_imm32(Reg::rax, 1);
-            e.jcc(Cond::ae, pop_ok);
-            emit_trap(int(TrapReason::IllegalInstruction),
-                      "corrupt catch stack: try/catch pop below depth 0");
-            e.bind(pop_ok);
-        }
-        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
-        e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);     // catch_depth--
+        emit_try_pop();
         e.jmp(end_label);
 
         // --- catch entry: a throw longjmps here with registers restored ---
@@ -5604,11 +5770,7 @@ void CG::exec_stmt(const Stmt& s) {
         // the stale intermediate records so a subsequent collect does not walk
         // freed frames. rbp is the catching frame's base; the record is at
         // rbp + gc_rec_off. No-op when precise GC is off.
-        if (gc_active() && gc_map) {
-            e.mov_reg_reg(Reg::rax, Reg::rbp);
-            e.add_reg_imm32(Reg::rax, gc_rec_off);
-            emit_store_gc_head(Reg::rax);
-        }
+        emit_catch_landing_gc_restore();
         // The catch_name was declared as an i64 local by sema in the catch
         // block's scope; exec_block will push a scope and the catch_name is
         // the first local. But exec_block uses alloc_local for lets inside
@@ -5651,62 +5813,18 @@ void CG::exec_stmt(const Stmt& s) {
         }
         // eval the throw expression (i64 result in rax)
         eval(*th->value);
-        // store the thrown value in context_t::thrown_value
-        e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
-        // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
-        e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
-        // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
-        // zero-extended. A depth <= 0 as a SIGNED int32 (0, or a corrupted
-        // negative value such as -1 after an over-pop) has no handler; a
-        // positive depth above MAX_CATCH_DEPTH is a corrupted stack. Either
-        // way catch_bufs / catch_saved_call_depths are never indexed with it
-        // (they would restore rsp/rbp/rip from outside context_t).
-        e.byte(0x83); e.byte(0xF8); e.byte(0x00);       // cmp eax, 0 (32-bit, signed)
-        Label no_handler = e.alloc_label();
-        e.jcc(Cond::le, no_handler);
-        Label depth_ok = e.alloc_label();
-        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
-        e.jcc(Cond::be, depth_ok);                       // 1 <= depth <= MAX (unsigned)
-        emit_trap(int(TrapReason::IllegalInstruction),
-                  "corrupt catch stack: catch depth out of range at throw");
-        e.bind(depth_ok);
-        // --- has a handler: longjmp to catch_bufs[catch_depth-1] ---
-        // rax = catch_depth - 1 (the handler index)
-        e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
-        e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::rax); // catch_depth--
-        // restore call_depth from catch_saved_call_depths[rax]
-        // r11 = r14 + catch_saved_depths_off + rax*4
-        e.mov_reg_reg(Reg::r11, Reg::r14);
-        e.add_reg_imm32(Reg::r11, context_offsets::catch_saved_depths());
-        e.imul_reg_imm32(Reg::r9, Reg::rax, 4);            // r9 = (catch_depth-1)*4
-        e.add_reg_reg(Reg::r11, Reg::r9);                  // r11 = &catch_saved_call_depths[cd-1]
-        // Restore exactly call_depth (int32_t). A qword store would also
-        // replace adjacent max_call_depth with the next saved array element.
-        e.load_reg_mem32(Reg::r9, Reg::r11, 0);           // r9d = saved call_depth
-        e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9); // call_depth = saved
-        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*stride
-        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
-        e.mov_reg_reg(Reg::r9, Reg::r14);
-        e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
-        e.add_reg_reg(Reg::r9, Reg::r8);                  // r9 = &catch_bufs[cd-1]
-        // load the saved catch-entry rip into rax (before restoring regs)
-        e.load_reg_mem(Reg::rax, Reg::r9, 56);            // rax = saved rip
-        // restore Win64 callee-saved registers from the buffer
-        e.load_reg_mem(Reg::rbx, Reg::r9, 0);             // rbx = saved
-        e.load_reg_mem(Reg::rbp, Reg::r9, 8);             // rbp = saved
-        e.load_reg_mem(Reg::r12, Reg::r9, 16);            // r12 = saved
-        e.load_reg_mem(Reg::r13, Reg::r9, 24);            // r13 = saved
-        e.load_reg_mem(Reg::r14, Reg::r9, 32);            // r14 = saved (same ctx ptr)
-        e.load_reg_mem(Reg::r15, Reg::r9, 40);            // r15 = saved
-        e.load_reg_mem(Reg::rsi, Reg::r9, 64);            // rsi = saved (D7)
-        e.load_reg_mem(Reg::rdi, Reg::r9, 72);            // rdi = saved (D7)
-        // restore rsp LAST (this switches to the catching frame's stack)
-        e.load_reg_mem(Reg::rsp, Reg::r9, 48);            // rsp = saved
-        // jump to the catch-entry rip (rax was loaded before the reg restores)
-        e.jmp_reg(Reg::rax);
-        // --- no handler: trap (unhandled throw -> host checkpoint) ---
-        e.bind(no_handler);
-        emit_trap(int(TrapReason::UnhandledThrow), "unhandled throw (no enclosing try/catch)");
+        // GA-LANG-01: run the pending defers of every scope between here and
+        // the innermost in-function handler before leaving (value parked in
+        // the hidden frame slot across the cleanup code).
+        {
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+                emit_cleanups_to(mark);
+                e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+            }
+        }
+        emit_throw_rax();
         return;
     }
     // #21 coroutine yield: `yield expr;` suspends the coroutine + hands `expr`
@@ -5879,7 +5997,7 @@ int64_t CG::expr_cost_node(const Expr& ex) {
     if (auto* fx = dynamic_cast<const FieldExpr*>(&ex))
         return cost_add(1, expr_cost(*fx->base));
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex))
-        return cost_add(1, expr_cost(*v->base));
+        return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
     if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
         int64_t n = 1;
         for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));
