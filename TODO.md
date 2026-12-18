@@ -216,10 +216,10 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Typed Containers Phase 1: Bounded Lists `T[..N]`, `[v; N]` Repeat Literals, Zero-Default Globals, Named-Const Sizes** (GA-LANG-14 phase 1, GA-LANG-16 item 0): merged 2026-12-18 (PR #41, `0413231`); follow-ups are queued under the GA-LANG-14 item above.
 - [x] **Linux `bench_codegen_paths` Port, LICM `&&`/`||`/Ternary Miscompile Fix, LICM Fixpoint, LSR `iv % 2^k`** (`docs/ROADMAP.md#L848-L900`): merged 2026-12-18 (PR #42, `9a4f955`). The x64 `DivOverflowCheck` stale-`rcx` fix (`76c1fab`) was superseded by batch 2's rewrite at merge; the typed-container list-loop LICM fixtures landed with it (`ember_passes_fix_licm_list_loops*`).
 - [x] **Linux AArch64 Native JIT Host** (`docs/ROADMAP.md#L1154-L1164`, "Platform support" Linux AArch64): merged 2026-12-18 (PR #45, `d2ec395`); `macos-arm64` CI green on the dual-format `darwin_arm64_*.S`; the advisory `linux-arm64-qemu` and `linux-arm64-bti` CI jobs run on every PR. Real-hardware validation stays under Manual Production Ops.
-- [x] **Pocket Native: Virtual Console Border (`handheld`/`full`) and the Portable `console/native` Split** (`docs/ROADMAP.md#L1139-L1153`; GA-BORDER-01..05, GA-POCKET-01): merged 2026-12-18 (PR #43, @@43@@); the open border items above keep their remaining parts.
-- [x] **Pocket Native: Screen Shaders (GLES2 Display Pipeline Generated From the Web Kit)** (`docs/ROADMAP.md#L1102-L1138`; GA-POCKET-10): merged 2026-12-18 (PR #44, @@44@@); the R36S per-frame cost, Mali compile and KMSDRM stay open in the item above.
-- [x] **Community Market Features** (deep links, author filter, stars, Remix/Fork): merged 2026-12-18 (PR #34, @@34@@).
-- [x] **New Cart: Updraft** (`docs/ROADMAP.md#L1401-L1423`): merged 2026-12-18 (PR #40, @@40@@).
+- [x] **Pocket Native: Virtual Console Border (`handheld`/`full`) and the Portable `console/native` Split** (`docs/ROADMAP.md#L1139-L1153`; GA-BORDER-01..05, GA-POCKET-01): merged 2026-12-18 (PR #43, `3df0bcc`); the open border items above keep their remaining parts.
+- [x] **Pocket Native: Screen Shaders (GLES2 Display Pipeline Generated From the Web Kit)** (`docs/ROADMAP.md#L1102-L1138`; GA-POCKET-10): merged 2026-12-18 (PR #44, `e8db329`); the R36S per-frame cost, Mali compile and KMSDRM stay open in the item above.
+- [x] **Community Market Features** (deep links, author filter, stars, Remix/Fork): merged 2026-12-18 (PR #34, `2cffeeb`).
+- [x] **New Cart: Updraft** (`docs/ROADMAP.md#L1401-L1423`): merged 2026-12-18 (PR #40, `d74a0f4`).
 
 ## Manual Production Ops (User-Gated)
 
