@@ -1,0 +1,26 @@
+// expect: 36
+// GA-LANG-14 phase 1: a struct holding a bounded list as a local and as a global, passed by
+// value and returned; the copy keeps len.
+struct Part { id: i64; hp: i64; }
+struct World { parts: Part[..8]; n: i64; }
+global gw: World;
+fn count(w: World) -> i64 { return w.parts.len + w.n; }
+fn mk(n: i64) -> World {
+    let mut w: World;
+    w.n = n;
+    return w;
+}
+fn main() -> i64 {
+    let a: Part[..8] = [Part { id: 1, hp: 2 }, Part { id: 3, hp: 4 }, Part { id: 5, hp: 6 }];
+    let w: World = World { parts: a, n: 10 };
+    let c: World = w;
+    gw = w;
+    let r: World = mk(7);
+    let mut t: i64 = 0;
+    t += count(w);          // 13
+    t += c.parts.len;       // 3
+    t += gw.parts.len;      // 3
+    t += gw.n;              // 10
+    t += r.n + r.parts.len; // 7
+    return t;               // 36
+}

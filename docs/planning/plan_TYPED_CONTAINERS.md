@@ -1,6 +1,6 @@
 # Typed built-in containers (GA-LANG-14): design note
 
-- **Status:** design note, no code yet. **Spelling decided 2026-12-17: the user chose option A, which is A1** (`T[..N]`, `T[..]`, `map[K]V`; A2 was rejected by the review below). The other open questions in §10 take the note's recommended answers, as corrected by the review (R2–R4), unless the user overrides one. Phase 1 (bounded lists) is next; phases 2–3 wait for GA-SAFE-03 (batch 2) and for the R3 corrections to be written into §4.
+- **Status:** **phase 1 (bounded lists `T[..N]`, zero-default globals, `[v; N]`) is implemented on `feat/typed-containers-phase1`** (see "Phase 1 status" at the end); phases 2-3 (growable lists, maps) are still design only. **Spelling decided 2026-12-17: the user chose option A, which is A1** (`T[..N]`, `T[..]`, `map[K]V`; A2 was rejected by the review below). The other open questions in §10 take the note's recommended answers, as corrected by the review (R2–R4), unless the user overrides one. Phase 1 (bounded lists) is next; phases 2–3 wait for GA-SAFE-03 (batch 2) and for the R3 corrections to be written into §4.
 - **Date / base:** 2026-12-17, written against `fd49e36`. Branch `feat/lang-ergonomics-batch-3` has since added `len(x)`/`.len` and `s[a..b]` sub-slicing (GA-LANG-04) and namespaced types (GA-LANG-03); every container design below should reuse them: a typed list borrowed as `T[]` gets `.len`, sub-slicing and the slice escape rules for free.
 - **Where it belongs:** `docs/planning/plan_TYPED_CONTAINERS.md`; the queued item is GA-LANG-14 in `docs/ROADMAP.md` section C.
 - **Motivation:** the user asked (2026-12-17) to "improve maps and arrays", and then chose spelling A1. The templates non-goal (`docs/ROADMAP.md`, hard non-goals) still stands: user-defined generics stay out of scope, and A1 adds only a closed set of compiler-known container types.
@@ -200,10 +200,8 @@ fn main() -> i64 {
 ### 3.2 Copy and assignment
 
 - **Bounded list `T[..N]`:** a value, exactly like `T[N]`.
-  - Assignment and pass-by-value copy the length and all `N` slots.
-  - Pass by hidden pointer to a copy, as for `T[N]`.
-  - Sema warns when a function mutates a by-value bounded-list parameter, because the caller never sees the change (open question 13: warn or error).
-  - The idiom for "a helper that appends" is a global, or a list (handle) instead.
+  - **Phase 1 (R7 correction):** a bounded list is **not passable or returnable by value**, exactly like `T[N]` ("pass `c[..]`"); open question 13 is gone. Assignment between lists of one type copies the length and all `N` slots. A struct that contains a list is an ordinary struct: it is passable and returnable, and the copy includes `len` and all `N` slots.
+  - The idiom for "a helper that appends" is a global, or a view-taking fn that writes elements.
 - **List and map:** handle semantics, like `*T` and today's handles.
   - `let ys = xs;` aliases.
   - `clone(xs)` copies one level.
@@ -212,7 +210,7 @@ fn main() -> i64 {
 
 ### 3.3 Builtins
 
-These are free functions. Method-call sugar gives `xs.push(v)` automatically. A user definition with the same name shadows the builtin, with the same rule batch 3 uses for `len`. In-tree, `fn pop` appears once (`console/tests/fixtures/docs_insert/hard3.ember:6`) and `fn clear` once, inside a namespace; `push`, `insert`, `remove`, `has` and `reserve` have no definitions.
+These are free functions. Method-call sugar gives `xs.push(v)` automatically. A user definition with the same name shadows the builtin, with the same rule batch 3 uses for `len`. **Phase 1 (R7 correction): builtins are type-directed**: they apply only when argument 1 is a bounded list, so a user `fn push(a: i64, ...)` keeps working. The collision inventory is: `cap` as a variable name in carts (a local or global named `cap` still resolves to the variable), `values`, and user fns named `get`, `pop`, `clear`, `len` (including namespaced ones such as `ns::clear`, and fn-handle fields called `s.push(1)`); fixtures `valid_blist_user_fn_collisions`, `valid_blist_handle_field_collisions`, `valid_blist_len_user_fn` and `valid_blist_user_cap_fn` pin them. In-tree, `fn pop` appears once (`console/tests/fixtures/docs_insert/hard3.ember:6`) and `fn clear` once, inside a namespace; `push`, `insert`, `remove`, `has` and `reserve` have no definitions.
 
 | Builtin | Bounded `T[..N]` | List | Map | Errors |
 |---|---|---|---|---|
@@ -237,6 +235,7 @@ These are free functions. Method-call sugar gives `xs.push(v)` automatically. A 
 
 ### 4.1 Bounded lists `T[..N]`: an inline value with no runtime
 
+- **Phase 1 status of the invariant (R7 correction).** The invariant is `0 <= len <= N`. What protects it: `.len` is read-only to source code, `items` cannot be named, and storage starts zeroed. But the `.em` globals image, host writes and data races are untrusted and can forge `len`, so **every element access makes two checks on one loaded `len`: `len <=u N`, then `i <u len`**. Cost claim: two compare-and-branch checks per element access; a fixed array costs one. A global initializer is baked into the globals image (no run-time code) and the zero state of globals and locals is pinned by fixtures (`valid_zero_global_all_types`, `valid_blist_local_reentry`, `valid_zero_local_loop_reentry`).
 - **Representation.** Sema treats `T[..N]` as a synthesized struct `{ len: i64; items: T[N] }`. A canonical internal name keeps `Type::same` nominal across modules.
 - **What the struct representation gives for free:**
   - layout, `sizeof`, by-value copy, struct-field and global positions, the hidden-pointer ABI;
@@ -250,10 +249,11 @@ These are free functions. Method-call sugar gives `xs.push(v)` automatically. A 
   - Console Reset (a `memcpy` of the initial image) therefore restores an empty pool.
 - **Builtins lower to existing places and ops,** in `thin_lower` and in the tree-walker. For example, `push(c, v)` is `c.items[c.len] = v; c.len += 1;`: the existing fixed-array bounds check on `items[len]` is the "full" trap.
 - **Indexing reuses batch 3's sub-slice.**
-  - `c[i]` is `c.items[..c.len][i]`: the batch-3 sub-slice check `len <= N`, then the ordinary slice check `i < len`.
+  - `c[i]` is `c.items[..c.len][i]`: the batch-3 sub-slice check `len <= N`, then the ordinary slice check `i < len` (two checks; see the phase 1 note above, and the view-index fast path in thin_lower that does both on one `len` value without building the slice).
   - `c[..]` is `c.items[..c.len]`.
   - The bounds-elim pass already reasons about both checks.
 - **No new ThinOps, no natives, no quota, no GC.** The only limits are the 32 KiB frame budget for locals and the 1 MiB console globals block.
+- **No views through GC refs (R2.6, phase 1).** `p.list[..]` where the list lives in a GC object or box is a sema error ("inside a GC object"): index it instead. Fixed arrays still have this hole (a follow-up).
 - **Views** follow the existing `T[N]` rules exactly:
   - a view of a local is a stack view (cannot be returned or stored to a global);
   - a view of a global is a global view (returnable).
@@ -344,7 +344,7 @@ The bounds-elim pass may remove a list check only when it proves `i < len` and n
 
 ### 4.5 Iteration
 
-**Lists and bounded lists:** `for (x in xs)` binds a copy of element `i`.
+**Lists and bounded lists:** `for (x in xs)` binds a copy of element `i`. **Phase 1:** for-each over `T[..N]` and `T[N]` (a variable path) is desugared in sema into an index loop that re-reads `len` every iteration, so one implementation serves every backend; for-each over a fixed array was rejected before.
 
 - `i` runs from 0 while `i < len(xs)`, and `len` is **re-read each iteration**: these are C loop semantics.
 - A `push` in the body is visited, and a `remove` shifts later elements.
@@ -430,7 +430,7 @@ It is slower, correct, and exercised by CI through the "one copy inside a functi
 | `array_get_i64(h, i)` (native call plus mutex) | 8.4 ns per element | 8.0 ns |
 | `s[i]` on a `T[]` (inline bounds check plus load) | 2.9 ns | 2.1 ns |
 
-A list read under §4.8 is a slice read plus a resolve and two header loads (hoistable). Expect it to land near the slice figure, not the native one. This is an estimate, to be measured in phase 2.
+**Phase 1 cost (measured by `--dump`, 2026-12):** a bounded list element access is two compare-and-branch checks (`len <= N`, `i < len`) plus the load; the fixed-array view fast path `a[..n][i]` shrank 924/732 to 646/544 bytes (no passes / full passes). A list read under §4.8 is a slice read plus a resolve and two header loads (hoistable). Expect it to land near the slice figure, not the native one. This is an estimate, to be measured in phase 2.
 
 **Interpreter: unmeasured.** No interpreter runner was available to this run. What is known:
 
@@ -865,3 +865,42 @@ Also: `= [a, b]` for a global needs new work, since a struct literal holding an 
 - [ ] §3.3: add `get`, `cap`, `values` to the collision inventory; adopt type-directed builtins.
 - [ ] §5 / §6: rate option C "fair" on the generics reading; change "inline element access on every backend" to "on the JITs".
 - [ ] §9: split phase 0; make the per-context table the phase 2 baseline and send (d)/(e) to batch 2.
+
+---
+
+## Phase 1 status (2026-12)
+
+**Shipped** (branch `feat/typed-containers-phase1`, commits `lang: zero-default globals ...` through `lang: for-each over bounded lists and fixed arrays`, plus console test and docs):
+
+- zero-default globals of every type and `[v; N]` repeat literals (GA-LANG-16 item 0);
+- the bounded list `T[..N]` as a parser-synthesized packed struct `{len: i64; items: T[N]}`: declarations, `[]`/`[a, b]`/`[v; K]` initializers (locals, globals, nested in global struct literals), `c[i]`, views `c[..]`/`c[a..b]`, `len`/`cap` in three spellings, `push`/`pop`/`insert`/`remove`/`remove_swap`/`clear` (function and method spelling, type-directed), for-each over lists and fixed arrays;
+- deep-const interaction: every mutating builtin and element store on a `const` list is a compile error; views of one are const views;
+- console: hot swap keeps a list only when type and element layout are unchanged (`console_headless_test` pool block), Reset restores the baked initializer;
+- `T[..]` and `map[K]V` give a clear "planned" error; no new ThinOp, TrapReason or context field.
+
+**Deviations from the design:**
+
+- two checks per element access, not one (§4.1/§4.9 corrected above);
+- `remove` and `remove_swap` return nothing (the design had them return the element);
+- `return pop(c)` and `f(c[i])` with a struct element are rejected like `return a[i]`: assign to a local first;
+- no repeat literals for slice targets; no array literals in the fields of a *local* struct literal; a local repeat literal cannot hold fn handles or lambdas;
+- const lists are not folded into other global initializers (`L.len`, `L[i]` in a global initializer warns and starts at zero);
+- builtins accept only a variable path as argument 1, and `push`/`insert`/`remove`/`remove_swap`/`clear` are statements (not usable in `defer` or as values);
+- `static_assert(sizeof(...) == N)` is not accepted on this base (pre-existing), so `sizeof` is pinned by a run-time return value.
+
+**D9 (named-const capacities, `T[..N]` with a `const N`):** done in step 7. The parser records every integer `const` global in declaration order and
+resolves `T[NAME]`, `T[..NAME]` and `[v; NAME]` to the number at the point of use (a small integer
+evaluator over literals, unary minus, binary arithmetic, shifts, bit and/or, integer casts and earlier
+consts). Forward references, non-const globals, non-integer consts and cycles report "must name an
+integer const declared earlier"; zero or negative values report "zero or negative". The AST and the
+list struct name are identical to the literal spelling, so no sema or backend change. `map[CAP]`
+with an integer const is an array of map handles, as `map[4]` is. Fixtures: `valid_const_capacity`,
+`valid_const_capacity_ns`, `valid_const_repeat_count`, `invalid_const_capacity_*`.
+
+**Follow-ups:**
+
+- add the fixture for `push` on a const list once deep const lands everywhere (done on this base: `sema_invalid_blist_const_push` and friends; keep them when deep const changes);
+- validate list `len` words in `em_loader` (an `.em` image can forge `len`; the two checks keep it memory-safe, a loader check would reject the image early);
+- extend the GC-view rule to fixed arrays inside GC objects;
+- ARM64 JIT coverage of the new fixtures is macOS CI only (Linux aarch64 is not a JIT host here);
+- a `static_assert` over `sizeof` (pre-existing limit; named-const sizes themselves are done, D9).

@@ -1,0 +1,7 @@
+// expect-error: is const
+// GA-LANG-14 phase 1: deep const: push / pop / insert / remove / clear on a const list are errors.
+const L: i64[..4] = [1, 2];
+fn main() -> i64 {
+    push(L, 5);
+    return L[0];
+}

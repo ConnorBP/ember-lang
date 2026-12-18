@@ -49,6 +49,7 @@ struct Module {
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable overloads;
     std::vector<uint8_t> fn_allowlist;
+    // checked_arith stays false (release arithmetic): the console never runs --debug.
     CodeGenCtx ctx;
     std::string src;                      // the source this module was compiled from (reset-record lookup)
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
@@ -546,6 +547,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     bool trapped = false;
     try {
         ActiveCtxScope scope(&ectx);
+        StoreContextScope store_scope(&ectx);   // GA-SAFE-03: stores charge this call's quota
         out.value = interpret_thin_i64_safe(*m.dispatch[slot], m.dispatch, m.ctx, &ectx, nullptr, 0, &trapped);
     } catch (const std::exception& e) {
         trapped = true;
@@ -557,11 +559,12 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
         // last_error often restates the reason ("budget exceeded"); print it once.
-        const std::string reason = trap_reason_str(ectx.last_trap);
+        const std::string reason = trap_reason_str(effective_trap(ectx));
+        const std::string& last_err = effective_trap_detail(ectx);
         std::string detail = reason;
-        if (!ectx.last_error.empty())
-            detail = ectx.last_error.compare(0, reason.size(), reason) == 0 ? ectx.last_error
-                                                                           : reason + ": " + ectx.last_error;
+        if (!last_err.empty())
+            detail = last_err.compare(0, reason.size(), reason) == 0 ? last_err
+                                                                    : reason + ": " + last_err;
         out.message = std::string(phase) + ": " + detail;
     }
     return out;

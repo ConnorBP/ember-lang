@@ -1,0 +1,8 @@
+// expect: 72
+// GA-LANG-14 phase 1: sizeof of a bounded list is 8 (len) + N * sizeof(T), packed.
+struct P { x: i32; y: i32; }
+fn main() -> i64 {
+    let a: u64 = sizeof(i64[..4]);    // 40
+    let b: u64 = sizeof(P[..3]);      // 32
+    return (a + b) as i64;
+}

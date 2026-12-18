@@ -1,0 +1,3 @@
+// expect-error: bounded lists are not returned by value
+fn f() -> i64[..4] { let c: i64[..4]; return c; }
+fn main() -> i64 { return 0; }

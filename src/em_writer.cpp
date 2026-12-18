@@ -178,7 +178,7 @@ bool emit_em_content(std::ostream& ofs, const EmModule& mod, uint32_t version,
                      uint64_t rodata_total, std::string* err) {
     emit_u32_le(ofs, EM_MAGIC);
     emit_u32_le(ofs, version);
-    emit_u32_le(ofs, /*flags=*/0u);
+    emit_u32_le(ofs, mod.checked_arith ? EM_FLAG_CHECKED_ARITH : 0u);
     emit_u32_le(ofs, static_cast<uint32_t>(mod.functions.size()));
     emit_u32_le(ofs, static_cast<uint32_t>(mod.globals.size()));
     emit_u32_le(ofs, static_cast<uint32_t>(rodata_total));
@@ -483,7 +483,8 @@ bool emit_v6_metadata(std::ostream& ofs, const EmV6Metadata& m, std::string* err
     return true;
 }
 bool emit_v6_content(std::ostream& ofs, const EmModule& mod, uint64_t rodata_total, std::string* err) {
-    emit_u32_le(ofs, EM_MAGIC); emit_u32_le(ofs, EM_VERSION_V6); emit_u32_le(ofs, 0u);
+    emit_u32_le(ofs, EM_MAGIC); emit_u32_le(ofs, EM_VERSION_V6);
+    emit_u32_le(ofs, mod.checked_arith ? EM_FLAG_CHECKED_ARITH : 0u);
     emit_u32_le(ofs, static_cast<uint32_t>(mod.functions.size()));
     emit_u32_le(ofs, static_cast<uint32_t>(mod.globals.size()));
     emit_u32_le(ofs, static_cast<uint32_t>(rodata_total));

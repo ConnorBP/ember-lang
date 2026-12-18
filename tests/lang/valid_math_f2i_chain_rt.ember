@@ -1,0 +1,253 @@
+// expect: 42
+// matrix-case: chain_pos => 0
+// matrix-case: chain_pos_d => 0
+// matrix-case: chain_neg => 0
+// matrix-case: chain_neg_d => 0
+// matrix-case: chain_mixed => 0
+// matrix-case: chain_mixed_d => 0
+// matrix-case: chain_u2f => 0
+// matrix-case: chain_u2f_d => 0
+// (u as i64) as f64 and (i as u64) as f64: the result depends on the source vreg's signedness.
+// float -> int casts of ONE source value in one block must not be merged by a pass (GVN)
+// or confused by a retyped source vreg: same value cast to i32/u32/i8/u8, through a copy,
+// through `x + 0.0`, and f32 and f64 sources in the same function.
+fn nop() {}
+@noinline fn fd(x: f64) -> f64 { return x; }
+@noinline fn fs(x: f64) -> f32 { return x as f32; }
+fn chain_pos() -> i64 {
+  let x: f64 = fd(300.7);
+  let a: i32 = x as i32;
+  let b: u32 = x as u32;
+  let c: i8 = x as i8;
+  let d: u8 = x as u8;
+  let y: f64 = x;
+  let d2: u8 = y as u8;
+  let z: f64 = x + 0.0;
+  let d3: u8 = z as u8;
+  let c2: i8 = z as i8;
+  let a2: i32 = x as i32;
+  if (a as i64 != 300) { return 1; }
+  if (b as i64 != 300) { return 2; }
+  if (c as i64 != 127) { return 3; }
+  if (d as i64 != 255) { return 4; }
+  if (d2 as i64 != 255) { return 5; }
+  if (d3 as i64 != 255) { return 6; }
+  if (c2 as i64 != 127) { return 7; }
+  if (a2 as i64 != 300) { return 8; }
+  return 0;
+}
+
+fn chain_pos_d() -> i64 {
+  defer nop();
+  let x: f64 = fd(300.7);
+  let a: i32 = x as i32;
+  let b: u32 = x as u32;
+  let c: i8 = x as i8;
+  let d: u8 = x as u8;
+  let y: f64 = x;
+  let d2: u8 = y as u8;
+  let z: f64 = x + 0.0;
+  let d3: u8 = z as u8;
+  let c2: i8 = z as i8;
+  let a2: i32 = x as i32;
+  if (a as i64 != 300) { return 1; }
+  if (b as i64 != 300) { return 2; }
+  if (c as i64 != 127) { return 3; }
+  if (d as i64 != 255) { return 4; }
+  if (d2 as i64 != 255) { return 5; }
+  if (d3 as i64 != 255) { return 6; }
+  if (c2 as i64 != 127) { return 7; }
+  if (a2 as i64 != 300) { return 8; }
+  return 0;
+}
+
+fn chain_neg() -> i64 {
+  let x: f64 = fd(-300.7);
+  let a: i32 = x as i32;
+  let b: u32 = x as u32;
+  let c: i8 = x as i8;
+  let d: u8 = x as u8;
+  let y: f64 = x;
+  let d2: u8 = y as u8;
+  let z: f64 = x + 0.0;
+  let d3: u8 = z as u8;
+  let c2: i8 = z as i8;
+  let a2: i32 = x as i32;
+  if (a as i64 != -300) { return 1; }
+  if (b as i64 != 0) { return 2; }
+  if (c as i64 != -128) { return 3; }
+  if (d as i64 != 0) { return 4; }
+  if (d2 as i64 != 0) { return 5; }
+  if (d3 as i64 != 0) { return 6; }
+  if (c2 as i64 != -128) { return 7; }
+  if (a2 as i64 != -300) { return 8; }
+  return 0;
+}
+
+fn chain_neg_d() -> i64 {
+  defer nop();
+  let x: f64 = fd(-300.7);
+  let a: i32 = x as i32;
+  let b: u32 = x as u32;
+  let c: i8 = x as i8;
+  let d: u8 = x as u8;
+  let y: f64 = x;
+  let d2: u8 = y as u8;
+  let z: f64 = x + 0.0;
+  let d3: u8 = z as u8;
+  let c2: i8 = z as i8;
+  let a2: i32 = x as i32;
+  if (a as i64 != -300) { return 1; }
+  if (b as i64 != 0) { return 2; }
+  if (c as i64 != -128) { return 3; }
+  if (d as i64 != 0) { return 4; }
+  if (d2 as i64 != 0) { return 5; }
+  if (d3 as i64 != 0) { return 6; }
+  if (c2 as i64 != -128) { return 7; }
+  if (a2 as i64 != -300) { return 8; }
+  return 0;
+}
+
+fn chain_mixed() -> i64 {
+  let p: f32 = fs(70000.5);
+  let q: f64 = fd(1e10);
+  let r: f32 = fs(-70000.5);
+  let p1: i32 = p as i32;
+  let p2: u16 = p as u16;
+  let p3: i16 = p as i16;
+  let q1: i32 = q as i32;
+  let q2: u32 = q as u32;
+  let q3: i64 = q as i64;
+  let q4: u8 = q as u8;
+  let r1: i32 = r as i32;
+  let r2: u16 = r as u16;
+  let r3: i16 = r as i16;
+  let r4: u32 = r as u32;
+  let pd: f64 = p as f64;
+  let p4: u8 = pd as u8;
+  if (p1 as i64 != 70000) { return 1; }
+  if (p2 as i64 != 65535) { return 2; }
+  if (p3 as i64 != 32767) { return 3; }
+  if (q1 as i64 != 2147483647) { return 4; }
+  if (q2 as i64 != 4294967295) { return 5; }
+  if (q3 != 10000000000) { return 6; }
+  if (q4 as i64 != 255) { return 7; }
+  if (r1 as i64 != -70000) { return 8; }
+  if (r2 as i64 != 0) { return 9; }
+  if (r3 as i64 != -32768) { return 10; }
+  if (r4 as i64 != 0) { return 11; }
+  if (p4 as i64 != 255) { return 12; }
+  return 0;
+}
+
+fn chain_mixed_d() -> i64 {
+  defer nop();
+  let p: f32 = fs(70000.5);
+  let q: f64 = fd(1e10);
+  let r: f32 = fs(-70000.5);
+  let p1: i32 = p as i32;
+  let p2: u16 = p as u16;
+  let p3: i16 = p as i16;
+  let q1: i32 = q as i32;
+  let q2: u32 = q as u32;
+  let q3: i64 = q as i64;
+  let q4: u8 = q as u8;
+  let r1: i32 = r as i32;
+  let r2: u16 = r as u16;
+  let r3: i16 = r as i16;
+  let r4: u32 = r as u32;
+  let pd: f64 = p as f64;
+  let p4: u8 = pd as u8;
+  if (p1 as i64 != 70000) { return 1; }
+  if (p2 as i64 != 65535) { return 2; }
+  if (p3 as i64 != 32767) { return 3; }
+  if (q1 as i64 != 2147483647) { return 4; }
+  if (q2 as i64 != 4294967295) { return 5; }
+  if (q3 != 10000000000) { return 6; }
+  if (q4 as i64 != 255) { return 7; }
+  if (r1 as i64 != -70000) { return 8; }
+  if (r2 as i64 != 0) { return 9; }
+  if (r3 as i64 != -32768) { return 10; }
+  if (r4 as i64 != 0) { return 11; }
+  if (p4 as i64 != 255) { return 12; }
+  return 0;
+}
+@noinline fn v_u64(x: u64) -> u64 { return x; }
+@noinline fn v_i64(x: i64) -> i64 { return x; }
+fn chain_u2f() -> i64 {
+  let u: u64 = v_u64(9223372036854775808);
+  let i: i64 = v_i64(0 - 1);
+  let a: f64 = (u as i64) as f64;
+  if (a != -9223372036854775808.0) { return 1; }
+  let b: f64 = (i as u64) as f64;
+  if (b != 18446744073709551616.0) { return 2; }
+  let ui: i64 = u as i64;
+  let c: f64 = ui as f64;
+  let iu: u64 = i as u64;
+  let e: f64 = iu as f64;
+  if (c != -9223372036854775808.0) { return 3; }
+  if (e != 18446744073709551616.0) { return 4; }
+  let u0: u64 = u + 0;
+  let f: f64 = u0 as f64;
+  if (f != 9223372036854775808.0) { return 5; }
+  let i0: i64 = (u + 0) as i64;
+  let g: f64 = i0 as f64;
+  if (g != -9223372036854775808.0) { return 6; }
+  let h: f64 = ((i + 0) as u64) as f64;
+  if (h != 18446744073709551616.0) { return 7; }
+  let u2: u64 = u;
+  let k: f64 = u2 as f64;
+  let l: f64 = (u as i64) as f64;
+  if (k != 9223372036854775808.0) { return 8; }
+  if (l != -9223372036854775808.0) { return 9; }
+  return 0;
+}
+fn chain_u2f_d() -> i64 {
+  defer nop();
+  let u: u64 = v_u64(9223372036854775808);
+  let i: i64 = v_i64(0 - 1);
+  let a: f64 = (u as i64) as f64;
+  if (a != -9223372036854775808.0) { return 1; }
+  let b: f64 = (i as u64) as f64;
+  if (b != 18446744073709551616.0) { return 2; }
+  let ui: i64 = u as i64;
+  let c: f64 = ui as f64;
+  let iu: u64 = i as u64;
+  let e: f64 = iu as f64;
+  if (c != -9223372036854775808.0) { return 3; }
+  if (e != 18446744073709551616.0) { return 4; }
+  let u0: u64 = u + 0;
+  let f: f64 = u0 as f64;
+  if (f != 9223372036854775808.0) { return 5; }
+  let i0: i64 = (u + 0) as i64;
+  let g: f64 = i0 as f64;
+  if (g != -9223372036854775808.0) { return 6; }
+  let h: f64 = ((i + 0) as u64) as f64;
+  if (h != 18446744073709551616.0) { return 7; }
+  let u2: u64 = u;
+  let k: f64 = u2 as f64;
+  let l: f64 = (u as i64) as f64;
+  if (k != 9223372036854775808.0) { return 8; }
+  if (l != -9223372036854775808.0) { return 9; }
+  return 0;
+}
+fn main() -> i64 {
+  let mut r: i64 = 0;
+  r = chain_pos();
+  if (r != 0) { return r; }
+  r = chain_pos_d();
+  if (r != 0) { return r; }
+  r = chain_neg();
+  if (r != 0) { return r; }
+  r = chain_neg_d();
+  if (r != 0) { return r; }
+  r = chain_mixed();
+  if (r != 0) { return r; }
+  r = chain_mixed_d();
+  if (r != 0) { return r; }
+  r = chain_u2f();
+  if (r != 0) { return r; }
+  r = chain_u2f_d();
+  if (r != 0) { return r; }
+  return 42;
+}

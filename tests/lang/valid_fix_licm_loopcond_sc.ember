@@ -1,0 +1,75 @@
+// expect: 42
+// LICM multi-def guard: loops whose &&/|| condition (or ternary result) reads state the body mutates.
+// Must agree with the no-passes result under the full pass list (the unguarded LICM hung or miscomputed).
+
+fn arr_and() -> i64 {
+    let mut a: i64[8];
+    let mut k: i64 = 0;
+    while (k < 8) { a[k] = k < 5 ? 1 : 0 - 1; k = k + 1; }
+    let n: i64 = 8;
+    let mut i: i64 = 0;
+    let mut s: i64 = 0;
+    while (i < n && a[i] > 0) {
+        s = s + a[i] + i;
+        i = i + 1;
+    }
+    return s * 10 + i;
+}
+
+fn arr_or() -> i64 {
+    let mut a: i64[8];
+    let mut k: i64 = 0;
+    while (k < 8) { a[k] = k; k = k + 1; }
+    let mut i: i64 = 0;
+    let mut steps: i64 = 0;
+    while (i < 3 || a[i] < 6) {
+        steps = steps + 1;
+        i = i + 1;
+    }
+    return steps * 10 + i;
+}
+
+fn or_counter() -> i64 {
+    let mut x: i64 = 0;
+    let mut y: i64 = 10;
+    let mut n: i64 = 0;
+    while (x < 4 || y > 7) {
+        x = x + 1;
+        y = y - 1;
+        n = n + 1;
+    }
+    return n * 100 + x * 10 + y;
+}
+
+fn tern_outer() -> i64 {
+    let mut i: i64 = 0;
+    let mut r: i64 = 0;
+    let mut s: i64 = 0;
+    while (i < 10) {
+        r = i % 2 == 0 ? 7 : 3;
+        r = i > 6 ? r + 100 : r;
+        s = s + r;
+        i = i + 1;
+    }
+    return s;
+}
+
+fn and_or_mix() -> i64 {
+    let mut i: i64 = 0;
+    let mut c: i64 = 0;
+    while ((i < 12 && c < 8) || i == 0) {
+        let t: bool = (i % 3 == 0 || i % 5 == 0) && i > 0;
+        if (t) { c = c + 2; }
+        i = i + 1;
+    }
+    return c * 100 + i;
+}
+
+fn main() -> i64 {
+    if (arr_and() != 150 + 5) { return 1; }
+    if (arr_or() != 66) { return 2; }
+    if (or_counter() != 400 + 40 + 6) { return 3; }
+    if (tern_outer() != 350) { return 4; }
+    if (and_or_mix() != 800 + 10) { return 5; }
+    return 42;
+}

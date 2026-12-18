@@ -103,6 +103,7 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in) {
     switch (in.op) {
     case ThinOp::BoundsCheck:
     case ThinOp::DivOverflowCheck:
+    case ThinOp::IntOverflowCheck:
     case ThinOp::DepthCheck:
     case ThinOp::BudgetCheck:
     case ThinOp::CallTargetGuard:
@@ -383,6 +384,7 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in) {
     }
     case ThinOp::BoundsCheck:
     case ThinOp::DivOverflowCheck:
+    case ThinOp::IntOverflowCheck:
         // Handled above in the trap group; unreachable here but kept for
         // -Wswitch completeness. No memory effect.
         return d;
@@ -467,6 +469,7 @@ bool removable_if_result_dead(const ThinInstr& in, const ThinEffectDescriptor& d
     case ThinOp::StringDecrypt:
     case ThinOp::BoundsCheck:
     case ThinOp::DivOverflowCheck:
+    case ThinOp::IntOverflowCheck:
     case ThinOp::DepthCheck:
     case ThinOp::BudgetCheck:
     case ThinOp::CallTargetGuard:

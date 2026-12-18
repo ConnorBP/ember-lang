@@ -337,6 +337,7 @@ inline bool compute_host_globals_layout(const Program& prog, const StructLayoutT
     // (a slice global with no initializer stays {0,0} and needs no backing).
     for (const auto& g : prog.globals) {
         if (!g.ty || !g.ty->is_slice || !g.init) continue;
+        // only ever sees slice ArrayLits; repeat literals need a fixed-array type
         auto* al = dynamic_cast<const ArrayLit*>(g.init.get());
         if (!al) continue;
         uint64_t elem_sz = 0;

@@ -237,6 +237,9 @@ int main(int argc, char** argv) {
     // overflowing the native stack. The bundler writes raw v3, which is
     // copied, not re-emitted, so a normal bundle is unaffected.
     em_policy.context_reg_guards = true;
+    // The bundle carries its own arithmetic mode (--debug at bundle time); the
+    // stub runs the module as built.
+    em_policy.arith_mode = ember::EmArithMode::Any;
     em_policy.trap_stub = reinterpret_cast<void*>(&ember_stub_trap);
     if (!ember::load_em_bytes(em_bytes.data(), em_bytes.size(), mod, &lerr,
                               nullptr, &natives, nullptr, &em_policy)) {
@@ -308,12 +311,21 @@ int main(int argc, char** argv) {
     ember::context_t ectx;
     ectx.budget_remaining = INT64_MAX;   // trusted bundle: no CPU budget
     ectx.has_checkpoint = true;
+    // GA-SAFE-03: extension stores charge this context's quota (default limits).
+    ember::StoreContextScope store_scope(&ectx);
     if (EMBER_SETJMP(ectx.checkpoint)) {
         ectx.has_checkpoint = false;
-        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s\n", ectx.last_error.c_str());
+        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n",
+                     ember::effective_trap_detail(ectx).c_str(),
+                     ember::effective_trap(ectx) == ember::TrapReason::OutOfMemory ? " (out of memory)" : "");
         return 70;
     }
     int64_t result = ember::ember_call_void(entry, &ectx);
     ectx.has_checkpoint = false;
+    if (ectx.pending_trap != ember::TrapReason::None) {
+        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s%s\n", ectx.pending_detail.c_str(),
+                     ectx.pending_trap == ember::TrapReason::OutOfMemory ? " (out of memory)" : "");
+        return 70;
+    }
     return is_void ? 0 : int(result);
 }

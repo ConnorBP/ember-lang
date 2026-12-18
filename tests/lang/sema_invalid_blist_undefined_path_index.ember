@@ -1,0 +1,5 @@
+// expect-error: undefined name 'nope'
+// An undefined name inside the index of a list path is reported as that name only.
+struct P { l: i64[..4]; }
+global w: P[3];
+fn main() -> i64 { push(w[nope].l, 1); for (x in w[nope].l) { } return 0; }

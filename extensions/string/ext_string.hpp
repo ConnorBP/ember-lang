@@ -8,8 +8,9 @@
 // one explicitly via string_from_slice, the same way Rust's String::from
 // or C++'s std::string("...") make an owned string from a literal.
 //
-// Opaque i64 handle into a host-owned vector of std::string
-// (handle = index+1, 0 = null). Host owns storage; reset() clears it.
+// Opaque i64 generation-tagged handle (src/handle_table.hpp): the first handle
+// of a fresh process is 1, 0 = null, a stale or forged handle is rejected.
+// Host owns storage; reset() clears it and invalidates every old handle.
 //
 // `slot()` is exposed because the host-sink-coupled `print_string` native
 // (which routes through the host's print sink and therefore stays in the
@@ -17,6 +18,7 @@
 #pragma once
 #include "sema.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -27,9 +29,14 @@ void register_overloads(OpOverloadTable& t);
 void reset();
 
 // Read-only access to a string handle's content, or nullptr if the handle
-// is invalid. Used by the host's own `print_string` native (which stays in
+// is invalid. NOT safe with concurrent contexts: the pointer is used after the
+// store lock is released. Prefer copy(). Used by the host's own `print_string` native (which stays in
 // the host because it routes through the host print sink).
 const std::string* slot(int64_t handle);
+
+// Race-free read: a copy of the string's content, or nullopt for a null,
+// stale or forged handle.
+std::optional<std::string> copy(int64_t handle);
 
 // Allocate a new string handle owning `s`, returning a 1-based opaque handle
 // (0 on allocation failure). Exposed so host-side natives that produce a

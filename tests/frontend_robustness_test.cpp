@@ -389,6 +389,30 @@ static void test_float_locale() {
     check(!bad.ok, "out-of-range float literal is a lex error");
 }
 
+static void test_exponent_literals() {
+    // an exponent after a fraction is part of the float literal (1.5e3)
+    auto lr = tokenize("1.5e3 x", "<exp>");
+    check(lr.ok && lr.toks.size() >= 3 && lr.toks[0].kind == Tk::FloatLit && lr.toks[0].fvalue == 1500.0 &&
+          lr.toks[0].text == "1.5e3", "1.5e3 lexes as one FloatLit 1500.0");
+    check(lr.ok && lr.toks.size() >= 3 && lr.toks[1].kind == Tk::Ident && lr.toks[1].col == lr.toks[0].col + 6,
+          "the token after 1.5e3 has the right column");
+    auto sg = tokenize("2.5E-3 6.02e+23 1.0e30 1e3 1.5e3f", "<exp2>");
+    check(sg.ok && sg.toks.size() >= 6, "signed/capital/f-suffixed exponent forms lex");
+    if (sg.ok && sg.toks.size() >= 6) {
+        check(sg.toks[0].fvalue == 2.5e-3 && sg.toks[1].fvalue == 6.02e+23 && sg.toks[2].fvalue == 1.0e30 &&
+              sg.toks[3].fvalue == 1000.0 && sg.toks[4].fvalue == double(1500.0f) && sg.toks[4].f32_suffix,
+              "exponent literal values");
+        check(sg.toks[1].col == sg.toks[0].col + 7 && sg.toks[2].col == sg.toks[1].col + 9, "columns advance past signed exponents");
+    }
+    // an `e` with no digits stays a separate identifier
+    auto nx = tokenize("1.5ex", "<exp3>");
+    check(nx.ok && nx.toks.size() >= 3 && nx.toks[0].kind == Tk::FloatLit && nx.toks[0].fvalue == 1.5 &&
+          nx.toks[1].kind == Tk::Ident && nx.toks[1].text == "ex", "1.5ex is FloatLit 1.5 then Ident ex");
+    auto np = tokenize("1.5e+ x", "<exp4>");
+    check(np.ok && np.toks.size() >= 4 && np.toks[0].kind == Tk::FloatLit && np.toks[0].fvalue == 1.5 &&
+          np.toks[1].kind == Tk::Ident && np.toks[1].text == "e", "1.5e+ leaves the `e` unconsumed");
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("=== front-end robustness ===\n");
@@ -402,6 +426,7 @@ int main(int argc, char** argv) {
     test_frame_budget();
     test_reload_rollback();
     test_float_locale();
+    test_exponent_literals();
     std::printf("%s\n", g_fail ? "SOME TESTS FAILED" : "ALL PASS");
     return g_fail;
 }

@@ -49,6 +49,8 @@
 #pragma once
 #include "ast.hpp"          // Program, GlobalDecl, Type, Prim, StructLit, ArrayLit
 #include "sema.hpp"          // try_eval_const_i64/f32/bool, StructLayoutTable
+#include "num_convert.hpp"   // float -> int saturation (D4)
+#include "typed_containers.hpp"  // tc::is_bounded_name (GA-LANG-14)
 #include <cstdint>
 #include <cstring>
 #include <climits>
@@ -145,7 +147,7 @@ inline bool global_range_ok(size_t off, size_t n, size_t limit) {
 // fixed-array or slice-backing element) was silently left zero. Fold a cast
 // whose operand folds, the way the runtime cast computes it: int -> int
 // truncates to the target width and sign- / zero-extends; int <-> float
-// converts (an out-of-range float -> int is left unfolded, as before).
+// converts (float -> int saturates at the target width, numconv).
 inline int64_t global_normalize_int(int64_t v, const Type* to) {
     const size_t w = to->byte_size();
     if (w == 0 || w >= 8) return v;
@@ -168,14 +170,9 @@ inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
         if (from && from->is_float()) {
             double d;
             if (!global_fold_f64(*c->operand, d, depth + 1)) return false;
-            // only exactly representable, in-range conversions (no UB, no
-            // backend-specific saturation)
-            if (!(d > -9.2e18 && d < 9.2e18)) return false;
-            if (to->is_uint() && d < 0) return false;
-            v = int64_t(d);
-            // a float that does not fit the TARGET width is left unfolded
-            // (backends differ on narrow out-of-range conversions)
-            if (global_normalize_int(v, to) != v) return false;
+            // D4: saturating at the TARGET width (NaN -> 0), the same table
+            // the interpreter and every backend implement.
+            v = numconv::f64_to_int_sat(d, int(to->byte_size() * 8), to->is_uint());
         } else if (from && from->is_bool()) {
             bool b;
             if (!try_eval_const_bool(*c->operand, b)) return false;
@@ -202,10 +199,10 @@ inline bool global_fold_f64(const Expr& e, double& out, int depth) {
             if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
             const bool wide_unsigned = from->is_uint() && from->byte_size() >= 8;
             if (to->prim == Prim::F32) {   // one rounding, like the hardware conversion
-                out = wide_unsigned ? double(float(uint64_t(v))) : double(float(v));
+                out = wide_unsigned ? double(numconv::u64_to_f32(uint64_t(v))) : double(numconv::i64_to_f32(v));
                 return true;
             }
-            d = wide_unsigned ? double(uint64_t(v)) : double(v);
+            d = wide_unsigned ? numconv::u64_to_f64(uint64_t(v)) : numconv::i64_to_f64(v);
         } else {
             return false;
         }
@@ -267,8 +264,9 @@ inline const Expr* global_resolve_ref(const Expr* e, const GlobalConstRefs* refs
             bool have = false;
             if (ix->index_is_const) { i = ix->index_const_value; have = true; }
             else if (ix->index) have = try_eval_const_i64(*ix->index, i);
-            if (have && i >= 0 && size_t(i) < al->elements.size())
-                return global_resolve_ref(al->elements[size_t(i)].get(), refs, depth + 1);
+            const size_t bound = al->repeat ? size_t(al->repeat) : al->elements.size();
+            if (have && i >= 0 && size_t(i) < bound)
+                return global_resolve_ref(al->elements[al->repeat ? 0 : size_t(i)].get(), refs, depth + 1);
         }
         return e;
     }
@@ -380,14 +378,35 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
             }
         }
     } else if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
-        if (!ty->elem) return;
+        if (!ty->elem) {
+            // GA-LANG-14: a bounded list `T[..N]` (no elem; backed by a synthesized {len, items}
+            // struct): write len = element count, then bake the elements into `items`.
+            if (!tc::is_bounded_name(ty->struct_name)) return;
+            auto lit = structs.find(ty->struct_name);
+            if (lit == structs.end()) return;
+            auto lfit = lit->second.fields.find("len");
+            auto ifit = lit->second.fields.find("items");
+            if (lfit == lit->second.fields.end() || ifit == lit->second.fields.end() || !ifit->second.ty) return;
+            size_t count = al->repeat ? size_t(al->repeat) : al->elements.size();
+            if (ifit->second.ty->array_len > 0 && count > ifit->second.ty->array_len) count = ifit->second.ty->array_len;
+            const size_t len_off = offset + size_t(lfit->second.offset);
+            if (global_range_ok(len_off, 8, limit)) {
+                const int64_t n = int64_t(count);
+                std::memcpy(base + len_off, &n, 8);
+            }
+            write_aggregate_init(*al, ifit->second.ty, base, offset + size_t(ifit->second.offset), structs,
+                                 limit, false, depth + 1, refs);
+            return;
+        }
         const Type* elem_ty = ty->elem.get();
         // F47: the real element stride (struct layout size, not byte_size()).
         const size_t elem_sz = global_value_bytes(elem_ty, &structs);
         if (elem_sz == 0) return;
-        size_t count = al->elements.size();
+        // Repeat literal `[v; N]`: bake element 0 once, then copy its bytes to 1..N-1.
+        size_t count = al->repeat ? size_t(al->repeat) : al->elements.size();
         if (ty->array_len > 0 && count > ty->array_len) count = ty->array_len;
-        for (size_t i = 0; i < count; ++i) {
+        const size_t bake_n = (al->repeat && count > 0) ? 1 : count;
+        for (size_t i = 0; i < bake_n; ++i) {
             if (i > (SIZE_MAX - offset) / elem_sz) return;
             size_t eoff = offset + i * elem_sz;
             if (!global_range_ok(eoff, elem_sz, limit)) return;
@@ -400,6 +419,14 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
                 write_aggregate_init(*nested_al, elem_ty, base, eoff, structs, limit, false, depth + 1, refs);
             } else {
                 fold_scalar_init(*ee, elem_ty, base + eoff);
+            }
+        }
+        if (al->repeat) {
+            for (size_t i = 1; i < count; ++i) {
+                if (i > (SIZE_MAX - offset) / elem_sz) return;
+                const size_t eoff = offset + i * elem_sz;
+                if (!global_range_ok(eoff, elem_sz, limit)) return;
+                std::memcpy(base + eoff, base + offset, elem_sz);
             }
         }
     }
@@ -516,6 +543,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                     auto bit = gic.backing_offsets->find(gk);
                     if (bit != gic.backing_offsets->end()) {
                         size_t back_off = bit->second;
+                        // only ever sees slice ArrayLits; repeat literals need a fixed-array type
                         if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
                             const size_t esz = global_value_bytes(t->elem.get(), gic.structs);
                             const size_t n = al->elements.size();

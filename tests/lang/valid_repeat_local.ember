@@ -1,0 +1,15 @@
+// expect: 26
+// GA-LANG-16 item 0: `[v; N]` on block-level lets. v is evaluated exactly once.
+struct P { x: i64; y: i64; }
+global counter: i64;
+fn bump() -> i64 { counter += 1; return 5; }
+fn main() -> i64 {
+    let a: i64[8] = [7; 8];
+    let z: u8[432] = [0; 432];
+    let s: P[3] = [P { x: 1, y: 2 }; 3];
+    let m: i64[2][3] = [[1, 2]; 3];
+    let b: i64[4] = [bump(); 4];
+    let n: i64[2][2] = [[9; 2]; 2];
+    if (b[0] != 5 || b[1] != 5 || b[2] != 5 || b[3] != 5) { return 100; }
+    return a[7] + (z[431] as i64) + s[2].y + m[2][1] + b[3] + counter + n[1][1];
+}

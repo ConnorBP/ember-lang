@@ -1,0 +1,7 @@
+// expect-error: is const
+// GA-LANG-14 phase 1: deep const: an element store into a const bounded list is a compile error.
+const L: i64[..4] = [1, 2];
+fn main() -> i64 {
+    L[0] = 5;
+    return L[0];
+}

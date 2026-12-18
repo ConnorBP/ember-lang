@@ -1,0 +1,8 @@
+// expect-error: derived from a stack local
+// GA-LANG-14 phase 1: storing a view of a local bounded list into a slice global is rejected.
+global keep: i64[];
+fn main() -> i64 {
+    let mut c: i64[..4];
+    keep = c[..];
+    return 0;
+}

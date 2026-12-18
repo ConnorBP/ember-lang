@@ -1,0 +1,275 @@
+// expect-trap: divide by zero
+// matrix-case: d0_i8 => trap divide by zero
+// matrix-case: d0_i8_d => trap divide by zero
+// matrix-case: r0_i8 => trap divide by zero
+// matrix-case: r0_i8_d => trap divide by zero
+// matrix-case: d0_i16 => trap divide by zero
+// matrix-case: d0_i16_d => trap divide by zero
+// matrix-case: r0_i16 => trap divide by zero
+// matrix-case: r0_i16_d => trap divide by zero
+// matrix-case: d0_i32 => trap divide by zero
+// matrix-case: d0_i32_d => trap divide by zero
+// matrix-case: r0_i32 => trap divide by zero
+// matrix-case: r0_i32_d => trap divide by zero
+// matrix-case: d0_i64 => trap divide by zero
+// matrix-case: d0_i64_d => trap divide by zero
+// matrix-case: r0_i64 => trap divide by zero
+// matrix-case: r0_i64_d => trap divide by zero
+// matrix-case: d0_u8 => trap divide by zero
+// matrix-case: d0_u8_d => trap divide by zero
+// matrix-case: r0_u8 => trap divide by zero
+// matrix-case: r0_u8_d => trap divide by zero
+// matrix-case: d0_u16 => trap divide by zero
+// matrix-case: d0_u16_d => trap divide by zero
+// matrix-case: r0_u16 => trap divide by zero
+// matrix-case: r0_u16_d => trap divide by zero
+// matrix-case: d0_u32 => trap divide by zero
+// matrix-case: d0_u32_d => trap divide by zero
+// matrix-case: r0_u32 => trap divide by zero
+// matrix-case: r0_u32_d => trap divide by zero
+// matrix-case: d0_u64 => trap divide by zero
+// matrix-case: d0_u64_d => trap divide by zero
+// matrix-case: r0_u64 => trap divide by zero
+// matrix-case: r0_u64_d => trap divide by zero
+fn nop() {}
+
+fn d0_i8() -> i64 {
+  let x1: i8 = 5;
+  let x2: i8 = 0;
+  let r: i8 = x1 / x2;
+  return r as i64;
+}
+
+fn d0_i8_d() -> i64 {
+  defer nop();
+  let x3: i8 = 5;
+  let x4: i8 = 0;
+  let r: i8 = x3 / x4;
+  return r as i64;
+}
+
+fn r0_i8() -> i64 {
+  let x5: i8 = 5;
+  let x6: i8 = 0;
+  let r: i8 = x5 % x6;
+  return r as i64;
+}
+
+fn r0_i8_d() -> i64 {
+  defer nop();
+  let x7: i8 = 5;
+  let x8: i8 = 0;
+  let r: i8 = x7 % x8;
+  return r as i64;
+}
+
+fn d0_i16() -> i64 {
+  let x9: i16 = 5;
+  let x10: i16 = 0;
+  let r: i16 = x9 / x10;
+  return r as i64;
+}
+
+fn d0_i16_d() -> i64 {
+  defer nop();
+  let x11: i16 = 5;
+  let x12: i16 = 0;
+  let r: i16 = x11 / x12;
+  return r as i64;
+}
+
+fn r0_i16() -> i64 {
+  let x13: i16 = 5;
+  let x14: i16 = 0;
+  let r: i16 = x13 % x14;
+  return r as i64;
+}
+
+fn r0_i16_d() -> i64 {
+  defer nop();
+  let x15: i16 = 5;
+  let x16: i16 = 0;
+  let r: i16 = x15 % x16;
+  return r as i64;
+}
+
+fn d0_i32() -> i64 {
+  let x17: i32 = 5;
+  let x18: i32 = 0;
+  let r: i32 = x17 / x18;
+  return r as i64;
+}
+
+fn d0_i32_d() -> i64 {
+  defer nop();
+  let x19: i32 = 5;
+  let x20: i32 = 0;
+  let r: i32 = x19 / x20;
+  return r as i64;
+}
+
+fn r0_i32() -> i64 {
+  let x21: i32 = 5;
+  let x22: i32 = 0;
+  let r: i32 = x21 % x22;
+  return r as i64;
+}
+
+fn r0_i32_d() -> i64 {
+  defer nop();
+  let x23: i32 = 5;
+  let x24: i32 = 0;
+  let r: i32 = x23 % x24;
+  return r as i64;
+}
+
+fn d0_i64() -> i64 {
+  let x25: i64 = 5;
+  let x26: i64 = 0;
+  let r: i64 = x25 / x26;
+  return r;
+}
+
+fn d0_i64_d() -> i64 {
+  defer nop();
+  let x27: i64 = 5;
+  let x28: i64 = 0;
+  let r: i64 = x27 / x28;
+  return r;
+}
+
+fn r0_i64() -> i64 {
+  let x29: i64 = 5;
+  let x30: i64 = 0;
+  let r: i64 = x29 % x30;
+  return r;
+}
+
+fn r0_i64_d() -> i64 {
+  defer nop();
+  let x31: i64 = 5;
+  let x32: i64 = 0;
+  let r: i64 = x31 % x32;
+  return r;
+}
+
+fn d0_u8() -> i64 {
+  let x33: u8 = 5;
+  let x34: u8 = 0;
+  let r: u8 = x33 / x34;
+  return r as i64;
+}
+
+fn d0_u8_d() -> i64 {
+  defer nop();
+  let x35: u8 = 5;
+  let x36: u8 = 0;
+  let r: u8 = x35 / x36;
+  return r as i64;
+}
+
+fn r0_u8() -> i64 {
+  let x37: u8 = 5;
+  let x38: u8 = 0;
+  let r: u8 = x37 % x38;
+  return r as i64;
+}
+
+fn r0_u8_d() -> i64 {
+  defer nop();
+  let x39: u8 = 5;
+  let x40: u8 = 0;
+  let r: u8 = x39 % x40;
+  return r as i64;
+}
+
+fn d0_u16() -> i64 {
+  let x41: u16 = 5;
+  let x42: u16 = 0;
+  let r: u16 = x41 / x42;
+  return r as i64;
+}
+
+fn d0_u16_d() -> i64 {
+  defer nop();
+  let x43: u16 = 5;
+  let x44: u16 = 0;
+  let r: u16 = x43 / x44;
+  return r as i64;
+}
+
+fn r0_u16() -> i64 {
+  let x45: u16 = 5;
+  let x46: u16 = 0;
+  let r: u16 = x45 % x46;
+  return r as i64;
+}
+
+fn r0_u16_d() -> i64 {
+  defer nop();
+  let x47: u16 = 5;
+  let x48: u16 = 0;
+  let r: u16 = x47 % x48;
+  return r as i64;
+}
+
+fn d0_u32() -> i64 {
+  let x49: u32 = 5;
+  let x50: u32 = 0;
+  let r: u32 = x49 / x50;
+  return r as i64;
+}
+
+fn d0_u32_d() -> i64 {
+  defer nop();
+  let x51: u32 = 5;
+  let x52: u32 = 0;
+  let r: u32 = x51 / x52;
+  return r as i64;
+}
+
+fn r0_u32() -> i64 {
+  let x53: u32 = 5;
+  let x54: u32 = 0;
+  let r: u32 = x53 % x54;
+  return r as i64;
+}
+
+fn r0_u32_d() -> i64 {
+  defer nop();
+  let x55: u32 = 5;
+  let x56: u32 = 0;
+  let r: u32 = x55 % x56;
+  return r as i64;
+}
+
+fn d0_u64() -> i64 {
+  let x57: u64 = 5;
+  let x58: u64 = 0;
+  let r: u64 = x57 / x58;
+  return r as i64;
+}
+
+fn d0_u64_d() -> i64 {
+  defer nop();
+  let x59: u64 = 5;
+  let x60: u64 = 0;
+  let r: u64 = x59 / x60;
+  return r as i64;
+}
+
+fn r0_u64() -> i64 {
+  let x61: u64 = 5;
+  let x62: u64 = 0;
+  let r: u64 = x61 % x62;
+  return r as i64;
+}
+
+fn r0_u64_d() -> i64 {
+  defer nop();
+  let x63: u64 = 5;
+  let x64: u64 = 0;
+  let r: u64 = x63 % x64;
+  return r as i64;
+}
+fn main() -> i64 { return d0_u32(); }

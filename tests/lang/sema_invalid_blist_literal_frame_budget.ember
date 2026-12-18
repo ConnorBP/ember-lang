@@ -1,0 +1,4 @@
+// expect-error: this bounded-list operation
+// The frame-budget error for list literal temporaries names the construct, not a generated local.
+struct Big { d: i64[2000]; }
+fn main() -> i64 { let big: Big; let a: Big[..3] = [big, big, big]; return 0; }

@@ -161,10 +161,12 @@ void collect_gc_ref_offsets(const Type* t, int32_t base_off,
 // folds to a literal constant of the matching type; false if it's a genuine
 // runtime value (Ident/CallExpr/etc). Mirrors codegen's fold exactly so a
 // folded value matches what the runtime path would compute (sema.cpp comment).
-bool try_eval_const_i64(const Expr& e, int64_t& out);
+// `checked` (D2, --debug): an overflowing signed + - * / neg at the node's type
+// is NOT folded (returns false), so the run-time check traps instead.
+bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked = false);
 bool try_eval_const_f32(const Expr& e, float& out);
 bool try_eval_const_f64(const Expr& e, double& out);
-bool try_eval_const_bool(const Expr& e, bool& out);
+bool try_eval_const_bool(const Expr& e, bool& out, bool checked = false);
 
 // Compile-time work limits of sema's whole-program pre-passes. Hosts never
 // need to pass this: the defaults ARE the fail-closed limits. A zero field
@@ -188,6 +190,13 @@ struct SemaLimits {
     // warning, and an error under this flag. The default stays a warning until
     // in-tree carts and tests are audited and the default is flipped.
     bool strict_globals = false;
+    // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow at run
+    // time. Sema keeps it so constant evaluation can follow the same policy.
+    // EMBEDDERS: this MUST equal CodeGenCtx::checked_arith (codegen.hpp) for the
+    // same compile. Setting only one gives mixed semantics (the compile-time
+    // folders wrap while run-time code traps, or the reverse). ember_cli sets both
+    // from --debug; a host with its own pipeline should copy one bool to both.
+    bool checked_arith = false;
 };
 
 struct SemaResult {

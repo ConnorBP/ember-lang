@@ -403,6 +403,10 @@ const char* split_point_illegal(const ThinFunction& f, size_t bi, size_t k) {
         if (before.op == ThinOp::DivOverflowCheck &&
             (after.op == ThinOp::Div || after.op == ThinOp::Mod))
             return "split_block: would separate DivOverflowCheck from its Div/Mod";
+        if (before.op == ThinOp::IntOverflowCheck &&
+            (after.op == ThinOp::Add || after.op == ThinOp::Sub ||
+             after.op == ThinOp::Mul || after.op == ThinOp::Neg))
+            return "split_block: would separate IntOverflowCheck from its Add/Sub/Mul/Neg";
         if (before.op == ThinOp::CallTargetGuard &&
             after.op == ThinOp::CallIndirect)
             return "split_block: would separate CallTargetGuard from its CallIndirect";

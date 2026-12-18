@@ -640,6 +640,66 @@ static void sec_migration() {
         check(gi("a") == 1, "swap_type: a back to 1 (got " + std::to_string(gi("a")) + ")");
         check(ec_stat(7) == mutable_n - 1, "swap_type: all other globals kept");
     }
+    {   // GA-LANG-16 item 0: no-initializer globals start zero, Reset zeroes them, hot swap keeps/adds/resets them
+        const std::string base =
+            "struct P { x: i64; y: i64; }\n"
+            "global a: i64 = 1;\n"
+            "global n: i64;\n"
+            "global buf: u8[432];\n"
+            "global p: P;\n"
+            "global ps: P[4];\n"
+            "@on_tick\nfn tick() { n += 1; buf[3] = 7; p.x = 9; ps[2].y = 5; }\n";
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        auto byte3 = [&]() { return (fld("buf", 0) >> 24) & 0xff; };
+        cold_start_defaults();
+        check(load(base, 1) == 0, "zero globals: cold load ok");
+        check(gi("n") == 0 && fld("p", 0) == 0 && fld("ps", 40) == 0 && byte3() == 0, "zero globals: all start zero");
+        ec_tick(0); ec_tick(0);
+        check(gi("n") == 2 && fld("p", 0) == 9 && fld("ps", 40) == 5 && byte3() == 7, "zero globals: written by two ticks");
+        check(ec_reset() == 0, "zero globals: ec_reset ok");
+        check(gi("n") == 0 && fld("p", 0) == 0 && fld("ps", 40) == 0 && byte3() == 0, "zero globals: reset zeroes them again");
+        ec_tick(0);
+        check(load(base + "global z: i64;\nglobal zs: P[2];\n", 0) == 1, "zero globals: swap adding no-init globals is rc 1");
+        check(ec_stat(8) == 2 && ec_stat(9) == 0, "zero globals: swap added 2, reset 0");
+        check(gi("z") == 0 && gi("n") == 1, "zero globals: z == 0 and n kept");
+        std::string ty = base;
+        ty.replace(ty.find("global n: i64;"), 14, "global n: i32;");
+        check(load(ty, 0) == 1 && ec_stat(9) == 1 && gi("n") == 0, "zero globals: type-changed no-init global is reset to 0");
+    }
+    {   // typed containers phase 1: bounded-list pools are kept across a hot swap only when type and element layout match
+        const std::string part3 = "struct Part { x: i32; y: i32; life: i32; }\n";
+        const std::string part4 = "struct Part { x: i32; y: i32; life: i32; hue: i32; }\n";
+        auto mk = [&](const std::string& st, const char* cap, const char* life) {
+            return st +
+                "global parts: Part[.." + cap + "];\n"
+                "global seeded: Part[..4] = [Part { x: 1, y: 2, life: 3" + std::string(st == part4 ? ", hue: 0" : "") + " }, Part { x: 4, y: 5, life: 6" + (st == part4 ? ", hue: 0" : "") + " }];\n"
+                "@on_tick\nfn tick() {\n"
+                "  if (parts.len < cap(parts)) { parts.push(Part { x: 1, y: 2, life: " + life + (st == part4 ? ", hue: 0" : "") + " }); }\n"
+                "  if (seeded.len > 0) { seeded.pop(); }\n"
+                "}\n";
+        };
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        cold_start_defaults();
+        check(load(mk(part3, "64", "30"), 1) == 0, "pool: cold load ok");
+        check(fld("parts", 0) == 0 && fld("seeded", 0) == 2, "pool: cold load: parts.len 0, seeded.len 2");
+        ec_tick(0); ec_tick(0); ec_tick(0);
+        check(fld("parts", 0) == 3 && fld("seeded", 0) == 0, "pool: after 3 ticks parts.len 3, seeded.len 0");
+        check(load(mk(part3, "64", "31"), 0) == 1 && ec_stat(9) == 0, "pool: swap with the same declarations is rc 1, nothing reset");
+        check(fld("parts", 0) == 3 && (fld("parts", 8) & 0xffffffff) == 1, "pool: swap keeps parts: len 3, first x == 1");
+        check(load(mk(part3, "32", "31"), 0) == 1 && ec_stat(9) >= 1 && fld("parts", 0) == 0, "pool: swap with a smaller capacity resets parts to empty");
+        ec_tick(0);
+        check(fld("parts", 0) == 1, "pool: the reset pool is usable (len 1 after a tick)");
+        check(load(mk(part4, "32", "31"), 0) == 1 && ec_stat(9) >= 1 && fld("parts", 0) == 0, "pool: swap with Part gaining a field resets parts (nested fingerprint)");
+        check(ec_reset() == 0 && fld("parts", 0) == 0 && fld("seeded", 0) == 2, "pool: ec_reset empties parts and restores the baked seeded list");
+    }
     {   // struct
         start_base();
         const int rc = load(fixture("swap_struct.ember"), 0);

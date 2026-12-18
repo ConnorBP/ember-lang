@@ -1,0 +1,51 @@
+// expect: 156
+// GA-LANG-14 phase 1: bounded list element access c[i] for every shape: scalar and struct
+// elements, field stores, compound stores, ++, c[i] = c[j], fixed-array elements c[i][k], nested
+// lists m[i][j], paths through struct fields and globals (pools[k][i]), through a GC pointer
+// (p.parts[i]) and through a GC box of a list ((*q)[i]).
+struct Part { id: i64; hp: i64; }
+struct World { parts: Part[..4]; n: i64; }
+global pools: i64[..4][..3] = [[1], [7, 8]];
+global gp: Part[..4] = [Part { id: 1, hp: 2 }, Part { id: 3, hp: 4 }];
+global gw: World = World { parts: [Part { id: 2, hp: 3 }], n: 1 };
+fn main() -> i64 {
+    let mut c: i64[..4] = [10, 20, 30];
+    c[0] = 11;
+    c[1] += 5;
+    c[2]++;
+    c[0] = c[2];                         // 31
+    let mut t: i64 = c[0] + c[1] + c[2]; // 31 + 25 + 31 = 87
+    let mut ps: Part[..3] = [Part { id: 1, hp: 2 }, Part { id: 3, hp: 4 }];
+    ps[1].hp += 10;
+    ps[0].id = 6;
+    ps[1] = ps[0];
+    t += ps[1].id + ps[1].hp;            // 6 + 2 = 8 -> 95
+    let mut fa: i64[3][..2] = [[1, 2, 3], [4, 5, 6]];
+    fa[1][2] = 9;
+    t += fa[0][1] + fa[1][2];            // 2 + 9 = 11 -> 106
+    let mut m: i64[..2][..2] = [[1, 2], [3, 4]];
+    m[1][0] += 10;
+    t += m[1][0] + m[0][1];              // 13 + 2 = 15 -> 121
+    pools[1][1] += 1;
+    let k: i64 = 1;
+    t += pools[k][1] + pools[k][0];      // 9 + 7 = 16 -> 137
+    gp[1].hp = 5;
+    t += gp[1].hp + gp[0].id;            // 5 + 1 = 6 -> 143
+    gw.parts[0].hp *= 2;
+    t += gw.parts[0].hp;                 // 6 -> 149
+    let p = new World();
+    if (p.parts.len != 0) { return 1; }
+    if (cap(p.parts) != 4) { return 2; }
+    if (p.n == 99) {                     // never runs: element access through a GC pointer compiles
+        p.parts[0].hp += 1;
+        t += p.parts[0].hp;
+    }
+    let q = new i64[..4]();
+    if (q.len != 0 || (*q).len != 0 || cap(*q) != 4) { return 3; }
+    if (t == 12345) {                    // never runs: element access through a GC box of a list
+        (*q)[0] += 1;
+        t += (*q)[0];
+    }
+    t += 7;                              // -> 156
+    return t;
+}

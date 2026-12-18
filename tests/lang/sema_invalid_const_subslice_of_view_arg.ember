@@ -1,0 +1,10 @@
+// expect-error: writes through parameter 1
+// GA-LANG-04 x GA-SAFE-01b: passing a sub-slice of a const view to a callee
+// that writes its parameter is an error.
+const A: i64[3] = [1, 2, 3];
+fn w(s: i64[]) { s[0] = 9; }
+fn main() -> i64 {
+    let v: i64[] = A[..];
+    w(v[1..]);
+    return A[1];
+}

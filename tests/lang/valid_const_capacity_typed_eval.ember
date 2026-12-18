@@ -1,0 +1,21 @@
+// expect: 42
+// Named-const sizes use the const's declared integer type: values that fit are exact, casts apply
+// their width, and the size equals the const's run-time value.
+const A: u8 = 200;
+const B: u8 = A + 50;                  // 250: fits u8
+const C: i8 = (0 - 100) as i8;
+const D: i64 = (C as i64) + 108;       // 8: the cast keeps the sign
+const E: i64 = (300 as u8) as i64;     // 44: cast wraps to u8
+const F: i64 = 6 * 7;
+global l: i64[..B];
+global arr: i64[D];
+global m: i64[..E];
+fn main() -> i64 {
+    if (cap(l) != B as i64) { return 1; }
+    if (cap(l) != 250) { return 2; }
+    if (len(arr) != D) { return 3; }
+    if (cap(m) != E) { return 4; }
+    let r: i64[F] = [1; F];
+    if (len(r) != 42) { return 5; }
+    return F;
+}
