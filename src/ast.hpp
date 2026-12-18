@@ -308,10 +308,14 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // is_native / script_slot / module_alias / is_indirect.
                          ExprPtr lambda_target;
                          bool is_lambda_call = false;
+                         // GA-LANG-14: a bounded-list builtin call (`len`/`cap`) handled by sema; the
+                         // lowered expression replaces this node before lowering (see Checker::tc_swap).
+                         ExprPtr tc_lowered;
     EMBER_AST_ITERATIVE_TEARDOWN(CallExpr)
     void release_children(std::vector<ExprPtr>& o) override {
         for (auto& a : args) ast_detail::take(o, a);
         ast_detail::take(o, receiver); ast_detail::take(o, indirect_target); ast_detail::take(o, lambda_target);
+        ast_detail::take(o, tc_lowered);
     } };
 struct IndexExpr: Expr { ExprPtr base, index;
                          // compile-time bounds folding (sema.cpp's IndexExpr
@@ -336,6 +340,7 @@ struct FieldExpr: Expr { ExprPtr base; std::string field;
     // length is a load of the fat pointer's second word) or a fixed array /
     // string literal (len_const >= 0 is the compile-time constant).
     bool from_len_call = false;
+    bool tc_internal = false;   // GA-LANG-14: compiler-generated access to a bounded list's `len` / `items`
     bool is_len = false;
     int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
@@ -352,6 +357,8 @@ struct ViewExpr : Expr { ExprPtr base;              // arr[..]
     void release_children(std::vector<ExprPtr>& o) override {
         ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
 struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
+    // compiler-generated initializer store (typed-containers desugar); a deep-const rule exempts it.
+    bool tc_init_store = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
 struct TernaryExpr: Expr { ExprPtr cond, then_e, else_e;
@@ -373,6 +380,8 @@ struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::stri
 // types from elements), so an ArrayLit never reaches codegen without `->ty`
 // already baked to the full array/slice Type.
 struct ArrayLit : Expr { std::vector<ExprPtr> elements;
+    // 0 = ordinary list; >0 = repeat literal `[elements[0]; repeat]` (elements.size() == 1).
+    uint32_t repeat = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ArrayLit)
     void release_children(std::vector<ExprPtr>& o) override { for (auto& e : elements) ast_detail::take(o, e); } };
 // E::A - enum-variant access. Exists only between parse and sema's check_expr:
@@ -683,6 +692,7 @@ struct StructDecl {
     std::string name;
     std::vector<FieldDecl> fields;
     Loc loc;
+    bool synthesized = false;   // GA-LANG-14: parser-made backing struct of a bounded list `T[..N]`
 };
 
 struct GlobalDecl {

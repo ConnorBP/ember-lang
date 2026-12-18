@@ -2,6 +2,7 @@
 #include <cassert>
 #include <sstream>
 #include <set>
+#include <map>
 #include "safety.hpp"
 
 namespace ember {
@@ -20,7 +21,167 @@ struct P {
     // ns_enums_ is the enum subset. Shared with f-string sub-parsers.
     std::shared_ptr<std::set<std::string>> ns_types_ = std::make_shared<std::set<std::string>>();
     std::shared_ptr<std::set<std::string>> ns_enums_ = std::make_shared<std::set<std::string>>();
+    // GA-LANG-14: bounded-list types `T[..N]` register a synthesized struct decl by name
+    // (shared with f-string sub-parsers); flushed into prog.structs at the end of the parse.
+    std::shared_ptr<std::vector<StructDecl>> tc_structs_ = std::make_shared<std::vector<StructDecl>>();
+    std::shared_ptr<std::set<std::string>> tc_names_ = std::make_shared<std::set<std::string>>();
     std::string cur_ns_;   // lexical namespace while parsing a namespace body ("" = top-level)
+    // GA-LANG-14: named-const sizes. Every integer-looking `const` global parsed so far
+    // (declaration order = text order, so a forward reference is not found). The Expr node
+    // is owned by the GlobalDecl's unique_ptr, so its address is stable. Shared with f-string sub-parsers.
+    struct ConstSize { const Expr* init; std::string ns; bool is_int; Prim prim; };
+    std::shared_ptr<std::map<std::string, ConstSize>> const_sizes_ =
+        std::make_shared<std::map<std::string, ConstSize>>();
+    // A size name that fell back to an OUTER const while its own namespace declares the same name
+    // (necessarily later): checked once the whole file is parsed (TYPE_SYSTEM 16.9: forward reference).
+    struct ShadowRef { std::string key, name; uint32_t line, col; };
+    std::shared_ptr<std::vector<ShadowRef>> shadow_refs_ = std::make_shared<std::vector<ShadowRef>>();
+    void record_const(const GlobalDecl& g, bool is_const) {
+        if (!is_const || !g.init) return;
+        bool ii = g.ty && g.ty->struct_name.empty() && !g.ty->is_slice && g.ty->array_len == 0 &&
+                  !g.ty->elem && !g.ty->is_gc_ref && !g.ty->is_fn_handle && !g.ty->is_lambda && g.ty->enum_name.empty() && g.ty->prim >= Prim::I8 && g.ty->prim <= Prim::U64;
+        (*const_sizes_)[g.key()] = ConstSize{g.init.get(), g.ns, ii, g.ty ? g.ty->prim : Prim::Void};
+    }
+    // Lookup `name` as written inside namespace `ns`: qualified as written, else ns::name then name.
+    const ConstSize* find_const(const std::string& name, const std::string& ns) const {
+        if (name.find("::") == std::string::npos && !ns.empty()) {
+            auto it = const_sizes_->find(ns + "::" + name);
+            if (it != const_sizes_->end()) return &it->second;
+        }
+        auto it = const_sizes_->find(name);
+        return it == const_sizes_->end() ? nullptr : &it->second;
+    }
+    // Does `v` (an exact int64 value; u64 is held as its bit pattern, so only 0..INT64_MAX counts)
+    // fit the integer type `p`? Prim::Void is an untyped literal: any int64.
+    static bool fits(Prim p, int64_t v) {
+        switch (p) {
+            case Prim::I8: return v >= INT8_MIN && v <= INT8_MAX;
+            case Prim::I16: return v >= INT16_MIN && v <= INT16_MAX;
+            case Prim::I32: return v >= INT32_MIN && v <= INT32_MAX;
+            case Prim::U8: return v >= 0 && v <= UINT8_MAX;
+            case Prim::U16: return v >= 0 && v <= UINT16_MAX;
+            case Prim::U32: return v >= 0 && v <= int64_t(UINT32_MAX);
+            case Prim::U64: return v >= 0;
+            default: return true;
+        }
+    }
+    static bool wrap_to(Prim p, int64_t v, int64_t& out) {
+        switch (p) {
+            case Prim::I8: out = int8_t(v); return true;   case Prim::I16: out = int16_t(v); return true;
+            case Prim::I32: out = int32_t(v); return true; case Prim::I64: out = v; return true;
+            case Prim::U8: out = uint8_t(v); return true;  case Prim::U16: out = uint16_t(v); return true;
+            case Prim::U32: out = uint32_t(v); return true; case Prim::U64: out = v; return true;
+            default: return false;
+        }
+    }
+    static int prim_bits(Prim p) {
+        switch (p) {
+            case Prim::I8: case Prim::U8: return 8;   case Prim::I16: case Prim::U16: return 16;
+            case Prim::I32: case Prim::U32: return 32; default: return 64;
+        }
+    }
+    // A size name's value is the const's run-time value: the initializer is evaluated in the const's own
+    // declared integer type (typed operands, cast widths), and ANY intermediate or final value that does
+    // not fit its type makes the const "not an integer const" instead of silently wrapping or widening.
+    bool eval_named(const ConstSize& c, int depth, int64_t& out) const {
+        Prim t = Prim::Void;
+        return c.is_int && eval_const(c.init, c.ns, depth + 1, out, t) && fits(c.prim, out);
+    }
+    // `ty` is the expression's integer type; Prim::Void marks an untyped literal that adopts the other operand's.
+    bool eval_const(const Expr* e, const std::string& ns, int depth, int64_t& out, Prim& ty) const {
+        if (!e || depth > 64) return false;
+        if (auto il = dynamic_cast<const IntLit*>(e)) { out = il->v; ty = Prim::Void; return true; }
+        auto ref = [&](const std::string& nm) {
+            const ConstSize* c = find_const(nm, ns);
+            if (!c || !eval_named(*c, depth, out)) return false;
+            ty = c->prim; return true;
+        };
+        if (auto id = dynamic_cast<const Ident*>(e)) return ref(id->name);
+        if (auto ea = dynamic_cast<const EnumAccessExpr*>(e)) return ref(ea->enum_name + "::" + ea->variant);
+        if (auto u = dynamic_cast<const UnaryExpr*>(e)) {
+            int64_t v;
+            if (u->op != UnaryExpr::Op::Neg || !eval_const(u->operand.get(), ns, depth + 1, v, ty)) return false;
+            return !__builtin_sub_overflow(int64_t(0), v, &out) && fits(ty, out);
+        }
+        if (auto c = dynamic_cast<const CastExpr*>(e)) {
+            int64_t v; Prim vt;
+            if (!c->to || !c->to->struct_name.empty() || c->to->is_slice || c->to->array_len || c->to->elem) return false;
+            if (!eval_const(c->operand.get(), ns, depth + 1, v, vt) || !wrap_to(c->to->prim, v, out)) return false;
+            ty = c->to->prim; return true;
+        }
+        if (auto b = dynamic_cast<const BinExpr*>(e)) {
+            int64_t l, r; Prim lt, rt;
+            if (!eval_const(b->lhs.get(), ns, depth + 1, l, lt) || !eval_const(b->rhs.get(), ns, depth + 1, r, rt)) return false;
+            if (lt != Prim::Void && rt != Prim::Void && lt != rt) return false;   // mixed types: not folded
+            ty = lt != Prim::Void ? lt : rt;
+            // an untyped literal must itself be representable in the other operand's type
+            if (!fits(ty, l) || !fits(ty, r)) return false;
+            using O = BinExpr::Op;
+            bool ok;
+            switch (b->op) {
+                case O::Add: ok = !__builtin_add_overflow(l, r, &out); break;
+                case O::Sub: ok = !__builtin_sub_overflow(l, r, &out); break;
+                case O::Mul: ok = !__builtin_mul_overflow(l, r, &out); break;
+                case O::Div: ok = !(r == 0 || (l == INT64_MIN && r == -1)); if (ok) out = l / r; break;
+                case O::Mod: ok = !(r == 0 || (l == INT64_MIN && r == -1)); if (ok) out = l % r; break;
+                case O::Shl: ok = r >= 0 && r <= 62 && r < prim_bits(ty == Prim::Void ? Prim::I64 : ty);
+                             if (ok) out = int64_t(uint64_t(l) << r); break;
+                case O::Shr: ok = r >= 0 && r < prim_bits(ty == Prim::Void ? Prim::I64 : ty); if (ok) out = l >> r; break;
+                case O::And: out = l & r; ok = true; break;
+                case O::Or:  out = l | r; ok = true; break;
+                default: return false;
+            }
+            return ok && fits(ty, out);
+        }
+        return false;
+    }
+    // `Ident (:: Ident)*` starting at token k (not consumed).
+    std::string qualified_at(size_t k) const {
+        if (at(k).kind != Tk::Ident) return "";
+        std::string n = at(k).text;
+        while (at(k+1).kind == Tk::DoubleColon && at(k+2).kind == Tk::Ident) { n += "::" + at(k+2).text; k += 2; }
+        return n;
+    }
+    bool names_int_const_at(size_t k) const {
+        std::string q = qualified_at(k);
+        if (q.empty()) return false;
+        const ConstSize* c = find_const(q, cur_ns_);
+        return c && c->is_int;
+    }
+    // Array size / list capacity / repeat count: an integer literal or the name of an integer
+    // const declared earlier. `what` names the position for the non-size fallback error.
+    uint32_t parse_size(const char* what) {
+        if (at(Tk::Ident)) {
+            const Token nt = peek();
+            std::string q = read_qualified_name();
+            int64_t v = 0;
+            const ConstSize* c = find_const(q, cur_ns_);
+            if (c && q.find("::") == std::string::npos && !cur_ns_.empty() && c->ns != cur_ns_)
+                shadow_refs_->push_back({cur_ns_ + "::" + q, q, nt.line, nt.col});
+            if (!c || !eval_named(*c, 0, v))
+                throw ParseError("array size '" + q + "' must name an integer const declared earlier in the "
+                                 "file whose value fits its declared type (e.g. `const " + q + ": i64 = 64;`)",
+                                 nt.line, nt.col);
+            if (v <= 0)
+                throw ParseError("array size '" + q + "' is zero or negative (got " + std::to_string(v) + ")",
+                                 nt.line, nt.col);
+            if (uint64_t(v) > 0xFFFFFFFFull)
+                throw ParseError("array size " + std::to_string(v) + " overflows the uint32 element count (max " +
+                                 std::to_string(uint64_t(0xFFFFFFFFu)) + ")", nt.line, nt.col);
+            return uint32_t(v);
+        }
+        const Token& n = expect(Tk::IntLit, what);
+        // Validate the array size before the uint32_t truncation (a wrapped size would silently
+        // become a tiny array). n.ivalue is a bit-cast u64 for literals above i64::MAX.
+        uint64_t sz_raw = uint64_t(n.ivalue);
+        if (n.ivalue <= 0)
+            throw ParseError("array size must be a positive integer (got " + std::to_string(n.ivalue) + ")",
+                             n.line, n.col);
+        if (sz_raw > uint64_t(0xFFFFFFFFu))
+            throw ParseError("array size " + std::to_string(sz_raw) + " overflows the uint32 element count (max " +
+                             std::to_string(uint64_t(0xFFFFFFFFu)) + ")", n.line, n.col);
+        return uint32_t(n.ivalue);
+    }
     int lambda_counter = 0;  // #20: unique suffix for synthetic __lambda_N fns
     int expr_depth = 0;  // recursion depth guard (DoS prevention — audit HIGH finding)
     static constexpr int MAX_EXPR_DEPTH = 512;  // generous for legit code, small enough to prevent stack overflow
@@ -231,6 +392,10 @@ struct P {
             {
                 Loc ql = loc(tk);
                 std::string qn = read_qualified_name();
+                if (qn == "map" && at(Tk::LBracket) &&
+                    peek(1).kind != Tk::IntLit && !names_int_const_at(i + 1))
+                    throw ParseError("typed maps `map[K]V` are planned (typed containers phase 3); use the map "
+                                     "extension (map_new/map_get/map_set) meanwhile", ql.line, ql.col);
                 if (qn.find("::") != std::string::npos)
                     prog.qualified_type_refs.push_back({qn, ql});
                 else
@@ -244,35 +409,39 @@ struct P {
         // postfix array/slice suffixes
         while (at(Tk::LBracket)) {
             tds.bump(peek());   // F112: bounded suffix chain
+            const Token lb = peek();
             adv(); // '['
             if (accept(Tk::RBracket)) {
                 auto e = std::make_shared<Type>(*t);
                 *t = Type{};
                 t->is_slice = true; t->elem = e;
+            } else if (at(Tk::DotDot)) {
+                // GA-LANG-14: bounded list `T[..N]`.
+                const Token dd = peek();
+                adv();
+                if (at(Tk::RBracket))
+                    throw ParseError("growable lists `T[..]` are planned (typed containers phase 2); use a "
+                                     "bounded list `T[..N]` with a fixed capacity N", dd.line, dd.col);
+                const uint32_t cap = parse_size("integer list capacity");
+                expect(Tk::RBracket, "']'");
+                auto e = std::make_shared<Type>(*t);
+                const std::string name = e->to_string() + "[.." + std::to_string(cap) + "]";
+                *t = Type{};
+                t->prim = Prim::Void;
+                t->struct_name = name;
+                if (tc_names_->insert(name).second) {
+                    StructDecl sd; sd.name = name; sd.synthesized = true; sd.loc = loc(lb);
+                    FieldDecl lf; lf.name = "len"; lf.ty = std::make_shared<Type>(type_i64());
+                    FieldDecl itf; itf.name = "items"; itf.ty = std::make_shared<Type>();
+                    itf.ty->array_len = cap; itf.ty->elem = std::make_shared<Type>(*e);
+                    sd.fields.push_back(std::move(lf)); sd.fields.push_back(std::move(itf));
+                    tc_structs_->push_back(std::move(sd));
+                }
             } else {
-                const Token& n = expect(Tk::IntLit, "integer array size");
-                // Validate the array size before the uint32_t truncation:
-                // `uint32_t(n.ivalue)` silently wraps for sizes > UINT32_MAX
-                // (e.g. `i64[4294967297]` -> `i64[1]`, a one-element array
-                // where a huge one was asked for) and accepts a zero size
-                // (`i64[0]` later surfaces as a confusing "cannot have void
-                // type" because the array's default-prim is Void). Reject both
-                // here with a precise parse error. n.ivalue is a bit-cast u64
-                // for literals above i64::MAX, so compare as uint64_t.
-                uint64_t sz_raw = uint64_t(n.ivalue);
-                if (n.ivalue <= 0) {
-                    throw ParseError("array size must be a positive integer (got " +
-                                     std::to_string(n.ivalue) + ")", n.line, n.col);
-                }
-                if (sz_raw > uint64_t(0xFFFFFFFFu)) {
-                    throw ParseError("array size " + std::to_string(sz_raw) +
-                                     " overflows the uint32 element count (max " +
-                                     std::to_string(uint64_t(0xFFFFFFFFu)) + ")",
-                                     n.line, n.col);
-                }
+                const uint32_t sz = parse_size("integer array size");
                 auto e = std::make_shared<Type>(*t);
                 *t = Type{};
-                t->array_len = uint32_t(n.ivalue);
+                t->array_len = sz;
                 t->elem = e;
                 expect(Tk::RBracket, "']'");
             }
@@ -379,6 +548,11 @@ struct P {
         return s;
     }
 
+    [[noreturn]] void throw_const_no_init(const std::string& name) {
+        throw ParseError("const '" + name + "' needs an initializer (`const " + name + ": T = value;`)",
+                         peek().line, peek().col);
+    }
+
     std::unique_ptr<GlobalDecl> parse_global() {
         auto g = std::make_unique<GlobalDecl>();
         expect(Tk::Kw_global, "'global'");
@@ -386,8 +560,7 @@ struct P {
         g->name = expect(Tk::Ident, "global name").text;
         expect(Tk::Colon, "':'");
         g->ty = parse_type();
-        expect(Tk::Assign, "'='");
-        g->init = parse_expr();
+        if (accept(Tk::Assign)) g->init = parse_expr();
         g->loc = loc(peek());
         expect(Tk::Semicolon, "';'");
         return g;
@@ -472,11 +645,12 @@ struct P {
                 g->ns = prefix;
                 expect(Tk::Colon, "':' after global name");
                 g->ty = parse_type();
-                expect(Tk::Assign, "'=' after global type");
-                g->init = parse_expr();
+                if (accept(Tk::Assign)) g->init = parse_expr();
+                else if (is_const) throw_const_no_init(g->name);
                 g->is_const = is_const;
                 g->loc = {peek().line, peek().col};
                 expect(Tk::Semicolon, "';' after global");
+                record_const(*g, is_const);
                 prog.globals.push_back(std::move(*g));
             } else if (at(Tk::Kw_enum)) {
                 if (!anns.empty()) throw ParseError("annotations on enums not supported v1", peek().line, peek().col);
@@ -948,7 +1122,9 @@ struct P {
                 throw ParseError(std::string("in f-string interpolation: ") + lr.error, rl.line, rl.col);
             }
             P sub_p; sub_p.toks = std::move(lr.toks);
-            sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_; sub_p.cur_ns_ = cur_ns_;
+            sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_;
+            sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
+            sub_p.const_sizes_ = const_sizes_; sub_p.shadow_refs_ = shadow_refs_;
             // F113: the nested parse continues the parent's nesting budgets.
             sub_p.expr_depth = expr_depth;
             sub_p.type_depth = type_depth;
@@ -1094,9 +1270,23 @@ struct P {
             auto al = std::make_unique<ArrayLit>();
             al->loc = {l, c};
             if (!at(Tk::RBracket)) {
-                do {
-                    al->elements.push_back(parse_expr());
-                } while (accept(Tk::Comma));
+                al->elements.push_back(parse_expr());
+                if (at(Tk::Semicolon)) {
+                    // Repeat literal `[v; N]`: only directly after the first element.
+                    const Token semi = peek();
+                    adv();
+                    if (at(Tk::Ident)) {
+                        al->repeat = parse_size("repeat count");
+                    } else {
+                        if (!at(Tk::IntLit) || peek().ivalue < 1 || peek().ivalue > (int64_t)UINT32_MAX)
+                            throw ParseError("repeat count must be a positive integer literal or the name of an "
+                                             "integer const declared earlier", semi.line, semi.col);
+                        al->repeat = (uint32_t)peek().ivalue;
+                        adv();
+                    }
+                } else {
+                    while (accept(Tk::Comma)) al->elements.push_back(parse_expr());
+                }
             }
             expect(Tk::RBracket, "']'");
             return al;
@@ -1521,11 +1711,12 @@ struct P {
                     g->name = expect(Tk::Ident, "global name").text;
                     expect(Tk::Colon, "':'");
                     g->ty = parse_type();
-                    expect(Tk::Assign, "'='");
-                    g->init = parse_expr();
+                    if (accept(Tk::Assign)) g->init = parse_expr();
+                    else if (is_const) throw_const_no_init(g->name);
                     g->loc = loc(peek());
                     g->is_const = is_const;
                     expect(Tk::Semicolon, "';'");
+                    record_const(*g, is_const);
                     prog.globals.push_back(std::move(*g));
                 } else if (at(Tk::Kw_link)) {
                     if (!anns.empty()) throw ParseError("annotations on link not supported", peek().line, peek().col);
@@ -1554,6 +1745,17 @@ struct P {
                 else if (!at(Tk::Eof)) adv();
             }
         }
+        for (const ShadowRef& sr : *shadow_refs_)
+            if (const_sizes_->count(sr.key)) {
+                const std::string m = "array size '" + sr.name + "' is used before 'const " + sr.name +
+                    "' is declared in this namespace (a size name must be declared earlier; it would otherwise "
+                    "silently bind to the outer '" + sr.name + "')";
+                errs.push_back(m + " @ line " + std::to_string(sr.line));
+                err_entries.push_back({m, sr.line, sr.col});
+            }
+        // GA-LANG-14: synthesized backing structs of every bounded-list type spelled above.
+        for (auto& sd : *tc_structs_) prog.structs.push_back(std::move(sd));
+        tc_structs_->clear();
     }
 };
 

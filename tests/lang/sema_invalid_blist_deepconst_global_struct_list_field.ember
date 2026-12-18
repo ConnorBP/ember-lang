@@ -1,0 +1,9 @@
+// expect-error: is const
+// GA-LANG-14 deep const: a write through a chain that passes through a list element of a const binding.
+struct P { a: i64; l: i64[..3]; }
+struct W { ps: P[..2]; }
+const GS: W = W { ps: [P { a: 1, l: [1] }] };
+fn main() -> i64 {
+    GS.ps[0].l[0] = 1;
+    return 0;
+}

@@ -1,0 +1,3 @@
+// expect-error: elements must be plain data
+global a: string[..4];
+fn main() -> i64 { return 0; }

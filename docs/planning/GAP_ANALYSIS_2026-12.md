@@ -897,6 +897,7 @@ preprocessor, no method syntax.
 
 #### GA-LANG-14 — Typed built-in containers (**decided 2026-12-17: spelling A1**, `T[..N]`, `T[..]`, `map[K]V`)
 - **Priority / effort / deps:** P2 · L · a user decision; GA-RT-01 for string keys
+- **Status (2026-12-18):** phase 1, bounded lists `T[..N]`, done in PR #41 (after batch 2, PR #39); phases 2–3 next.
 - **Evidence:**
   - Map keys and values are i64 only (TYPE_SYSTEM §14, "v2 concern").
   - Array handles hold only u8, f32 or i64 (`extensions/array/ext_array.cpp:293-309`).
@@ -923,6 +924,7 @@ preprocessor, no method syntax.
 
 #### GA-LANG-16 — Small C-style conveniences
 - **Priority / effort / deps:** P3 · M · none
+- **Status (2026-12-18):** item 0 (`[v; N]` repeat literals and zero-default globals) done in typed containers phase 1, PR #41.
 - **Evidence:**
   - `p33`: `for (i in 0..5)` is a parse error.
   - `p28`: struct field defaults are a parse error.

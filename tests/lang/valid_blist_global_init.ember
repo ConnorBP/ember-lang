@@ -1,0 +1,15 @@
+// expect: 42
+// GA-LANG-14 phase 1: element reads of bounded-list globals with initializers: a list of struct
+// literals, a repeat literal, and a list nested in a global struct literal.
+struct Part { id: i64; hp: i64; }
+struct World { parts: Part[..4]; n: i64; }
+global ps: Part[..4] = [Part { id: 1, hp: 2 }, Part { id: 3, hp: 4 }];
+global rep: i64[..5] = [7; 3];
+global w: World = World { parts: [Part { id: 5, hp: 6 }], n: 1 };
+fn main() -> i64 {
+    let mut t: i64 = ps[0].id + ps[0].hp + ps[1].id + ps[1].hp;   // 10
+    t += rep[0] + rep[1] + rep[2];                                // 21 -> 31
+    t += w.parts[0].id + w.parts[0].hp + w.n;                     // 12 -> 43
+    t += ps.len + rep.len + w.parts.len - 7;                      
+    return t;
+}

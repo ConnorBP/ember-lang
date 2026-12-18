@@ -1,0 +1,25 @@
+// expect: 100
+// GA-LANG-16 item 0: repeat literals in global initializers (top level, as a struct
+// field value and as an array element), baked at load.
+struct P { x: i64; y: i64; }
+struct W { a: i64[4]; n: i64; }
+global g: i64[16] = [3; 16];
+global z: u8[432] = [0; 432];
+global w: W = W { a: [2; 4], n: 1 };
+global w2: W = W { a: [1, 2, 3, 4], n: 0 };
+global grid: i64[2][3] = [[1, 2]; 3];
+global ps: P[3] = [P { x: 1, y: 2 }; 3];
+const K: i64[4] = [7; 4];
+global kk: i64 = K[3];
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    t += g[0] + g[15];                       // 6
+    t += (z[0] as i64) + (z[431] as i64);    // 0
+    t += w.a[0] + w.a[3] + w.n;              // 5
+    t += w2.a[3];                            // 4
+    t += grid[0][0] + grid[2][1];            // 3
+    t += ps[0].x + ps[2].y;                  // 3
+    t += kk;                                 // 7
+    t += K[0];                               // 7
+    return t + 65;                           // 35 + 65
+}

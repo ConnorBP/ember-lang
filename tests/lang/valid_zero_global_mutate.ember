@@ -1,0 +1,15 @@
+// expect: 57
+// GA-LANG-16 item 0: helper fns write fields and elements of no-init globals.
+struct P { x: i64; y: i64; }
+global n: i64;
+global p: P;
+global ps: P[4];
+global buf: u8[16];
+fn setp() { p.x = 3; p.y = 4; }
+fn setps() { ps[2].y = 20; ps[3].x = 7; }
+fn setbuf() { buf[5] = 9; buf[15] = 1; }
+fn main() -> i64 {
+    n += 5;
+    setp(); setps(); setbuf();
+    return n + p.x + p.y + ps[2].y + ps[3].x + ps[0].x + (buf[5] as i64) + (buf[15] as i64) + (buf[0] as i64) + 8;
+}

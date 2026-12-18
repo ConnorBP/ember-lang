@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: c[2] = 1 on a list with len 2 and cap 4 traps: a store cannot grow a list.
+fn main() -> i64 {
+    let mut c: i64[..4] = [1, 2];
+    c[2] = 1;
+    return c.len;
+}

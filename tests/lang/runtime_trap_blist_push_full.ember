@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: push onto a full list traps.
+fn main() -> i64 {
+    let mut c: i64[..2] = [1, 2];
+    push(c, 3);
+    return c.len;
+}
