@@ -2589,6 +2589,45 @@ void run_int_overflow_guard_checks() {
     }
 }
 
+// ─── SSA must not extend the live range of a GC-root-homed value ───
+// v1 (homed at root cell -16) is stored to the plain slot -24; the lowering then
+// zeroes the root home before the reload. Promoting -24 would turn the reload into
+// v1, which the emitters/interpreter read from the zeroed home.
+void run_ssa_gc_root_home_checks() {
+    std::printf("\n--- SSA vs GC-root-homed values ---\n");
+    auto build = [](bool rooted) {
+        ThinInstr lg = mk(ThinOp::LoadGlobal, 1, 0, 0, 0, -16);
+        lg.meta.base_kind = AbsFixup::GlobalsBase; lg.meta.addend = 0;
+        ThinInstr keep = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, -32);
+        ThinInstr zero = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -16);
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -24);
+        ThinFunction f = one_block({lg, keep, z, zero, ld}, 3);
+        if (rooted) f.frame.gc_ptr_frame_offs = {-16};
+        return f;
+    };
+    auto run_ssa = [](ThinFunction& f) {
+        auto reg = std::make_unique<EmberPassRegistry>();
+        ext_opt::register_passes(*reg);
+        EmberPassManager pm; std::string err;
+        bool ok = build_pipeline_from_string("ssa", *reg, pm, &err);
+        EmberAnalysisManager am;
+        if (ok) pm.run_checked(f, am);
+        return ok;
+    };
+    ThinFunction r = build(true);
+    ck(run_ssa(r), "SSA-GC: pipeline builds");
+    ck(r.blocks[0].term.ret != 1 && r.blocks[0].term.ret != 0,
+       "SSA-GC: reload is not replaced by the root-homed value");
+    bool kept = false;
+    for (const auto& in : r.blocks[0].instrs)
+        if (in.op == ThinOp::LoadFrame && in.meta.frame_off == -24) kept = true;
+    ck(kept, "SSA-GC: the LoadFrame of the kept slot survives");
+    ThinFunction c = build(false);
+    run_ssa(c);
+    ck(c.blocks[0].term.ret == 1, "SSA-GC control: without a root cell the slot is promoted");
+}
+
 } // namespace
 
 int main() {
@@ -3043,6 +3082,7 @@ int main() {
     run_lsr_mod_checks();
     run_lsr_mod_source_checks();
     run_int_overflow_guard_checks();
+    run_ssa_gc_root_home_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

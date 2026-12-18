@@ -344,10 +344,30 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
     // diamond branch, so forwarding its name without copying would observe a
     // later redefinition!). Single-def homed VRegs are safe to forward.
     const auto reg_only_or_pair = ssa_compute_register_only_and_pair_vregs(f);
+    // A def homed in a GC root cell must never have its live range extended:
+    //  - thin_lower zeroes a GC spill home right after the vreg's last use
+    //    (thin_lower.cpp ~2489);
+    //  - thin_emit.cpp (~1366-1378) gives root-homed defs no private home
+    //    (an unrooted copy would be a use-after-free);
+    //  - the interpreter reads a homed vreg from its frame slot.
+    // Promoting a slot stored from such a vreg would let a later load be
+    // replaced by the vreg, reading the zeroed home (delete of a global
+    // became a no-op).
+    std::unordered_set<VReg> gc_root_homed;
+    if (!f.frame.gc_ptr_frame_offs.empty()) {
+        for (const auto& blk : f.blocks)
+            for (const auto& in : blk.instrs) {
+                if (in.dst == 0 || in.op == ThinOp::CopyBytes || in.meta.frame_off >= 0) continue;
+                if (in.op == ThinOp::IndexAddr || in.op == ThinOp::MakeSlice) continue;
+                const int64_t lo = in.meta.frame_off, hi = lo + (thin_defines_pair(in) ? 16 : 8);
+                for (int32_t g : f.frame.gc_ptr_frame_offs)
+                    if (lo < int64_t(g) + 8 && int64_t(g) < hi) { gc_root_homed.insert(in.dst); break; }
+            }
+    }
     for (const auto& blk : f.blocks) {
         for (const auto& in : blk.instrs) {
             if (in.op == ThinOp::StoreFrame && in.src2 == 0) {
-                if (reg_only_or_pair.count(in.src1) ||
+                if (reg_only_or_pair.count(in.src1) || gc_root_homed.count(in.src1) ||
                     vreg_def_count[in.src1] != 1) {
                     disqualified.insert(in.meta.frame_off);
                 }
@@ -1038,16 +1058,12 @@ EmberPreserved SSAPromotePass::run(ThinFunction& f, EmberAnalysisManager&) {
     //     v3 = LoadFrame promoted_slot   <-- replaced by v1!
     // If `v1` is an ordinary LoadFrame of a DIFFERENT (non-promoted) mutable
     // slot, replacing `v3` with `v1` would read `non_promoted_slot` AFTER it
-    // was overwritten! (The emitters' plan_frame / private_home actually
-    // handles this for a single function, EXCEPT thin_interp reads the live
-    // VReg value from the register file at def time, which matches SSA, while
-    // emit_x64/emit_arm64 also give `v1` a private home when overwritten.
-    // Still, to keep the IR 100% immune to extra emitter private-home growth,
-    // we already disqualified nothing yet — let's check below in
-    // find_promotable_slots? No, `v1` is a VReg whose value was read at the
-    // LoadFrame point; in emit_x64 plan_frame creates a private_home for `v1`
-    // if `non_promoted_slot` is written between `v1`'s def and use. That is
-    // sound in emit_x64, emit_arm64, AND thin_interp!)
+    // was overwritten! The emitters' plan_frame gives `v1` a private home
+    // when the slot is written in between, and thin_interp reads the live
+    // VReg value at def time, so that case is sound. It is NOT sound for a
+    // vreg homed in a GC root cell: those get no private home and the
+    // lowering zeroes the home after the last use, so find_promotable_slots
+    // refuses slots stored from them (gc_root_homed).
     (void)live_phi_count;
 
     // (d) Deconstruct live phi nodes into parallel edge copies!
