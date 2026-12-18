@@ -1,6 +1,6 @@
 /* EP.MyCarts: the visitor's own carts, beside the shipped ones. Pure: the page hands in the key-value store of CartStore.
  *   create(kv, ns) with kv = { get, set, del, keys(prefix), durable?(key) }
- * The registry is ns + 'mycarts' = { v: 1, carts: [{ id, title, from, at }] }. A My cart is stored by CartStore like any cart (a
+ * The registry is ns + 'mycarts' = { v: 1, carts: [{ id, title, from, at }] } (from: new, copy, import, link or remix). A My cart is stored by CartStore like any cart (a
  * cart whose original is the empty text); its id is my_<slug>, which passes the save file's id rule and holds no ':' or '#'.
  * Nothing is lost silently: a registry that does not parse moves to ns + 'bad:mycarts', and a cart whose keys are stored with
  * no registry entry is listed as recovered. Files are written before the entry names them, and the entry goes before the files. */
@@ -10,7 +10,7 @@
   var Share = typeof module === 'object' && module && module.exports ? require('./cart_share.js') : EP.CartShare;
 
   var PREFIX = 'my_', MAX_CARTS = 48;
-  var FROM = ['new', 'copy', 'import', 'link'];
+  var FROM = ['new', 'copy', 'import', 'link', 'remix'];
   var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
 
   function isText(v) { return typeof v === 'string'; }

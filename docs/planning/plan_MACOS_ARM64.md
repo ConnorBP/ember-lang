@@ -445,3 +445,7 @@ match/defer/constexpr/global-init/function-refs/cross-module handles) + a
 self-hosted ARM64 codegen target + coroutines. See `MACOS_ARM64_PROGRESS.md`
 for the implementation record + `docs/spec/CODEGEN_SPEC_ARM64.md` for the
 backend reference.
+
+## Linux AArch64 reuse
+
+The Linux AArch64 (glibc) port reuses `emit_arm64`, the AAPCS64 classifier, the host thunks and the ctx switch unchanged; `src/darwin_arm64_*.S` assemble as both Mach-O and ELF. Differences are limited to symbol/object format, `mmap`+`mprotect` W^X with an explicit icache flush (`protect_rx`), `bti c` landing pads, and the `os=linux` `.em` ABI tag.

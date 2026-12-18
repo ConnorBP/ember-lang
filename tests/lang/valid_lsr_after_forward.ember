@@ -1,0 +1,2 @@
+// expect: 42
+fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 1000) { let a: i64 = i * 7; s = s + a + a; i = i + 1; } if (s != 6993000) { return 1; } return 42; }

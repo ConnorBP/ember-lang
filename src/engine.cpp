@@ -1374,30 +1374,29 @@ bool assemble_identity_dispatch_record(ModuleInstance& /*inst*/) { return false;
 // ─── Non-JIT-host target stub (Phase 0 of plan_MACOS_ARM64.md) ─────────────
 // The x86 path above defines the GNU-asm B1/keyed thunks + the keyed-dispatch
 // driver logic. On any other target the keyed asm thunks do not exist:
-//   - arm64-apple-darwin: the raw B1 thunks are real (darwin_arm64_thunks.S);
-//     keyed execution is not yet implemented;
-//   - SysV x86-64 (Linux, F190): the JIT + natives use the Win64 convention,
-//     which a SysV host cannot enter, so EVERY execution entry point fails
-//     closed (throws / reports "not supported") instead of jumping through a
-//     stale register.
+//   - AArch64 (Darwin and Linux): the raw B1 thunks are real
+//     (darwin_arm64_thunks.S, dual Mach-O/ELF); keyed execution is not yet
+//     implemented;
+//   - any other target: EVERY execution entry point fails closed (throws /
+//     reports "not supported") instead of jumping through a stale register.
 // The pure-execution stubs throw "not supported on this target"; the
 // no-throw/bool/noexcept stubs return a safe empty value so module LOADING
 // (which is platform-independent) is not broken.
 namespace {
 [[noreturn]] void arm64_exec_unimplemented(const char* what) {
     throw std::runtime_error(std::string("ember: ") + what +
-        " not supported on this target (keyed execution: x86-64 Win64 only; "
-        "SysV x86-64 hosts are unsupported)");
+        " not supported on this target (keyed execution: x86-64 Win64 only)");
 }
 } // namespace
 
 // ─── B1 host->JIT thunks (raw, no checkpoint) ───
-// On Apple ARM64 (src/darwin_arm64_thunks.S) and Linux x86-64
+// On AArch64 Darwin/Linux (src/darwin_arm64_thunks.S) and Linux x86-64
 // (src/linux_x64_thunks.S), the thunks are out-of-line assembly: install
 // context_t* (x19 / r14), marshal script args, scrub unused arg regs, call the
 // JIT entry, restore callee-saved regs, and return i64 (x0 / rax).
 #if (defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))) || \
-    (defined(__linux__) && defined(__x86_64__))
+    (defined(__linux__) && defined(__x86_64__)) || \
+    (defined(__linux__) && defined(__aarch64__))
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);

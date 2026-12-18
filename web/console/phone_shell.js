@@ -6,7 +6,7 @@
   const T = {
     PORTRAIT_MAX_W: 599,
     LANDSCAPE_MAX_H: 499,
-    SHELL_RATIO: 1.5846,          // shell height over width, measured at 288 to 418 px wide
+    SHELL_RATIO: 1.5846,          // generated from console/shell/shell_spec.json (tools/shell/gen_shell_spec.cjs): shell height over width, measured at 288 to 418 px wide
     SHELL_MARGIN: 6,
     SELECT_BOTTOM: 0.9876,        // the lowest pad control (SELECT) ends at this fraction of the shell's height
     BAR_H: 58,

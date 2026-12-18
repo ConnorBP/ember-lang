@@ -29,8 +29,10 @@
 //     d8-d15 silently corrupted any FP value a C++/JIT caller kept live in
 //     them across coroutine_next / yield. Caller-saved state is managed by
 //     the JIT'd entry + the C trampoline per call.
-//   * x18 is Apple's PLATFORM register and is NOT saved/restored (the coroutine
-//     does not own it; restoring a stale x18 would corrupt Apple runtime state).
+//   * x18 is NOT saved/restored. On Darwin it is Apple's PLATFORM register
+//     (restoring a stale x18 would corrupt OS runtime state); on Linux it is
+//     an ordinary caller-saved temporary, so AAPCS64 does not require the
+//     switch to preserve it across the call either.
 //   * SP is read with `mov x9, sp` and written with `add sp, x9, #0` (reg 31 =
 //     SP in ADD). The caller arranges a 16-byte-aligned initial SP; every
 //     frame pushed by the trampoline / JIT is 16-aligned, so SP stays aligned
@@ -39,13 +41,25 @@
 //     values flow out-of-band through Coroutine::yield_value (the same model
 //     the Windows fiber path uses). x0/x1 are scratch here and not preserved.
 
-#ifdef __APPLE__  // Mach-O symbol names are prefixed with _
+#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+#if defined(__APPLE__)            // Mach-O: C symbols carry a leading '_'; no .type/.size
+#  define EMBER_SYM(n) _##n
+#  define EMBER_TYPE_FUNC(n)
+#  define EMBER_SIZE(n)
+#else                             // ELF (Linux glibc)
+#  define EMBER_SYM(n) n
+#  define EMBER_TYPE_FUNC(n) .type n, %function
+#  define EMBER_SIZE(n) .size n, .-n
+#endif
+#define EMBER_BTI_C hint #34      // BTI c landing pad (NOP before ARMv8.5 / without PROT_BTI)
 
     .text
     .p2align 4
 
-    .globl _ember_ctx_switch
-_ember_ctx_switch:
+    .globl EMBER_SYM(ember_ctx_switch)
+    EMBER_TYPE_FUNC(ember_ctx_switch)
+EMBER_SYM(ember_ctx_switch):
+    EMBER_BTI_C
     // --- save `from` (x0): x19-x28, x29, x30 ---
     stp     x19, x20, [x0, #0]       // regs[0], regs[1]
     stp     x21, x22, [x0, #16]      // regs[2], regs[3]
@@ -76,4 +90,32 @@ _ember_ctx_switch:
 
     ret                             // -> loaded x30 (the resume PC / trampoline)
 
-#endif // __APPLE__
+
+    EMBER_SIZE(ember_ctx_switch)
+#if defined(__linux__)
+    .section .note.GNU-stack,"",%progbits
+#  if defined(__ARM_FEATURE_BTI_DEFAULT) || defined(__ARM_FEATURE_PAC_DEFAULT)
+#    if defined(__ARM_FEATURE_BTI_DEFAULT)
+#      define EMBER_GNU_PROP_BTI 1
+#    else
+#      define EMBER_GNU_PROP_BTI 0
+#    endif
+#    if defined(__ARM_FEATURE_PAC_DEFAULT)
+#      define EMBER_GNU_PROP_PAC 2
+#    else
+#      define EMBER_GNU_PROP_PAC 0
+#    endif
+    .pushsection .note.gnu.property, "a"
+    .p2align 3
+    .word 4
+    .word 16
+    .word 5
+    .asciz "GNU"
+    .word 0xc0000000
+    .word 4
+    .word (EMBER_GNU_PROP_BTI | EMBER_GNU_PROP_PAC)
+    .word 0
+    .popsection
+#  endif
+#endif
+#endif // __aarch64__ && (__APPLE__ || __linux__)

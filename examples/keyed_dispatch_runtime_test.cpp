@@ -669,7 +669,7 @@ int main() {
             // from that register only - never write through the (poison)
             // first argument - and still return a neutral 0.
 #if (defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)) || \
-    (defined(__APPLE__) && defined(__aarch64__))
+    (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
             alignas(16) static uint8_t victim[512];
             std::memset(victim, 0x5A, sizeof(victim));
             context_t tctx{};

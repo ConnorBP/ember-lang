@@ -1582,6 +1582,11 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-mkt-badges { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .ep-mkt-sum { margin: 5px 0 6px; font: 400 12.5px/1.35 var(--sans); color: var(--text); }
 .ep-mkt-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ep-mkt-author-btn { padding: 0 2px; min-height: 0; border: 0; background: none; color: var(--accent, #ffb53d); text-decoration: underline; font: inherit; cursor: pointer; }
+.ep-mkt-star-on { border-color: #ffb53d; color: #ffb53d; }
+.ep-mkt-focus { outline: 2px solid #ffb53d; outline-offset: 1px; }
+.ep-mkt-note { margin: 0 0 6px; min-height: 1em; }
+.ep-mkt-linkbox { width: 100%; margin-top: 6px; }
 .ep-mkt-rank-1 td { color: #ffb53d; font-weight: 700; }
 .ep-mkt-rank-2 td { color: #e2e8f0; font-weight: 700; }
 .ep-mkt-rank-3 td { color: #fdba74; font-weight: 700; }

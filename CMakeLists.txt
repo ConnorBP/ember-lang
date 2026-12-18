@@ -50,7 +50,7 @@ option(EMBER_CONSOLE_WASM2JS "Build the console web module as pure JS (wasm2js);
 
 # ---- Execution hosts (F190 / TC68 + Linux x86-64 SysV JIT) ----
 # Scripts execute natively on Win64 x86-64, Apple ARM64 (AAPCS64), Linux x86-64
-# (SysV AMD64 ThinIR-only), and WASM (ThinIR interpreter).
+# (SysV AMD64 ThinIR-only), Linux AArch64 (AAPCS64 ThinIR-only), and WASM (ThinIR interpreter).
 option(EMBER_REQUIRE_JIT_HOST "Fail configuration on a host that cannot execute JIT code" OFF)
 
 # ---- Apple AArch64 & Linux x86-64 target probes ----
@@ -87,7 +87,21 @@ int main() { return 0; }" EMBER_TARGET_IS_LINUX_X64)
     endif()
 endif()
 
-if(EMBER_REQUIRE_JIT_HOST AND NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT EMBER_APPLE_ARM64 AND NOT EMBER_LINUX_X64)
+set(EMBER_LINUX_ARM64 OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EMBER_WASM_INTERP)
+    include(CheckCXXSourceCompiles)
+    unset(EMBER_TARGET_IS_LINUX_ARM64 CACHE)
+    check_cxx_source_compiles("
+#if !defined(__linux__) || !defined(__aarch64__)
+#error \"not a Linux AArch64 target\"
+#endif
+int main() { return 0; }" EMBER_TARGET_IS_LINUX_ARM64)
+    if(EMBER_TARGET_IS_LINUX_ARM64)
+        set(EMBER_LINUX_ARM64 ON)
+    endif()
+endif()
+
+if(EMBER_REQUIRE_JIT_HOST AND NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT EMBER_APPLE_ARM64 AND NOT EMBER_LINUX_X64 AND NOT EMBER_LINUX_ARM64)
     message(FATAL_ERROR "ember: ${CMAKE_SYSTEM_NAME} (${CMAKE_SYSTEM_PROCESSOR}) is not a supported native JIT host")
 endif()
 
@@ -259,7 +273,7 @@ endif()
 # Darwin ARM64 host->JIT ABI thunks (out-of-line AAPCS64 assembly). Installs
 # x19 = context_t* + marshals the script arg + blr the entry. plan_MACOS_ARM64.md
 # Phase 4 — replaces the engine.cpp inline-asm approach (which is x86-only).
-if(EMBER_APPLE_ARM64)
+if(EMBER_APPLE_ARM64 OR EMBER_LINUX_ARM64)
     target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S PROPERTIES LANGUAGE ASM)
 elseif(EMBER_LINUX_X64)
@@ -432,7 +446,7 @@ ember_add_extension(thread   extensions/thread/ext_thread.cpp)   # Tier 4: in-co
 # __APPLE__); the Darwin ctx-switch .S is compiled into the extension lib.
 if(WIN32)
     ember_add_extension(coroutine extensions/coroutine/ext_coroutine.cpp) # #21 coroutines with yield (Windows fibers)
-elseif(EMBER_APPLE_ARM64)
+elseif(EMBER_APPLE_ARM64 OR EMBER_LINUX_ARM64)
     add_library(ember_ext_coroutine STATIC extensions/coroutine/ext_coroutine.cpp)
     target_include_directories(ember_ext_coroutine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extensions/coroutine)
     target_link_libraries(ember_ext_coroutine PUBLIC ember_frontend)
@@ -639,7 +653,7 @@ if(APPLE)
     # assembles darwin_arm64_ctx_switch.S + scans it. Apple-only.
     add_executable(x18_avoidance_test tests/x18_avoidance_test.cpp)
     target_link_libraries(x18_avoidance_test PRIVATE
-        ember ember_frontend ember_ed25519 ember_ext_string ember_ext_array)
+        ember ember_frontend ember_ed25519 ember_ext_string ember_ext_array ember_ext_coroutine)
     add_test(NAME x18_avoidance COMMAND x18_avoidance_test)
     set_tests_properties(x18_avoidance PROPERTIES TIMEOUT 30)
   endif() # EMBER_APPLE_ARM64
@@ -689,6 +703,35 @@ if(NOT EMBER_WASM_INTERP)
     target_link_libraries(sysv_x64_classify_test PRIVATE ember_frontend ember ember_ed25519)
     add_test(NAME sysv_x64_classify COMMAND sysv_x64_classify_test)
     set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
+endif()
+
+if(EMBER_LINUX_ARM64)
+    add_executable(emit_arm64_test tests/emit_arm64_test.cpp)
+    target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
+        ember_ext_string ember_ext_array ember_ext_gc)
+    add_test(NAME emit_arm64 COMMAND emit_arm64_test)
+    add_executable(coroutine_linux_arm64_test tests/coroutine_darwin_test.cpp)
+    target_link_libraries(coroutine_linux_arm64_test PRIVATE
+        ember ember_frontend ember_ed25519 ember_ext_coroutine)
+    add_test(NAME coroutine_linux_arm64 COMMAND coroutine_linux_arm64_test)
+    add_executable(arm64_emitter_test tests/arm64_emitter_test.cpp)
+    add_test(NAME arm64_emitter COMMAND arm64_emitter_test)
+    add_executable(aapcs64_classify_test tests/aapcs64_classify_test.cpp src/aapcs64_classify.cpp)
+    target_link_libraries(aapcs64_classify_test PRIVATE ember_frontend ember ember_ed25519)
+    add_test(NAME aapcs64_classify COMMAND aapcs64_classify_test)
+    add_executable(thin_interp_test tests/thin_interp_test.cpp)
+    target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
+        ember_ext_string ember_ext_array ember_ext_gc)
+    add_test(NAME thin_interp COMMAND thin_interp_test)
+    add_executable(jit_memory_linux_arm64_test tests/jit_memory_darwin_test.cpp)
+    target_link_libraries(jit_memory_linux_arm64_test PRIVATE ember ember_ed25519)
+    add_test(NAME jit_memory_linux_arm64 COMMAND jit_memory_linux_arm64_test)
+    add_executable(keyed_dispatch_arm64_reject_test tests/keyed_dispatch_arm64_reject_test.cpp)
+    target_link_libraries(keyed_dispatch_arm64_reject_test PRIVATE ember ember_frontend ember_ed25519)
+    add_test(NAME keyed_dispatch_arm64_reject COMMAND keyed_dispatch_arm64_reject_test)
+    add_executable(x18_avoidance_test tests/x18_avoidance_test.cpp)
+    target_link_libraries(x18_avoidance_test PRIVATE ember ember_frontend ember_ed25519 ember_ext_string ember_ext_array ember_ext_coroutine)
+    add_test(NAME x18_avoidance COMMAND x18_avoidance_test)
 endif()
 
 if(EMBER_LINUX_X64)
@@ -1148,9 +1191,31 @@ target_link_libraries(sema_check PRIVATE
 # ember_check.exe / sema_check.exe / ember_cli.exe. bash is required (the script
 # is bash, not sh - it uses `local` and `[[ ]]`-style constructs via `set -u`).
 find_program(BASH_EXE bash REQUIRED)
+
+# ---- cross-compiled ctest (CMAKE_CROSSCOMPILING_EMULATOR, e.g. qemu-aarch64) ----
+# CTest prepends the emulator to a test COMMAND that names a target, but tests
+# that spawn ember_cli/ember_check/sema_check as CHILD processes exec the path
+# they were given; without binfmt_misc a foreign ELF cannot be exec'd. Hand
+# those tests tiny /bin/sh launchers (emu/<tool>) that exec the emulator.
+# Native builds keep the real binaries (EMBER_TEST_TOOL_DIR = build dir).
+set(EMBER_TEST_TOOL_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+set(EMBER_TEST_CLI "$<TARGET_FILE:ember_cli>")
+set(EMBER_TEST_EMULATOR "")
+if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR AND NOT WIN32)
+    list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " EMBER_TEST_EMULATOR)
+    set(EMBER_TEST_TOOL_DIR "${CMAKE_CURRENT_BINARY_DIR}/emu")
+    set(EMBER_TEST_CLI "${EMBER_TEST_TOOL_DIR}/ember_cli")
+    foreach(_tool ember_cli ember_check sema_check vst_dsp_harness game_host)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/emu_in/${_tool}"
+             "#!/bin/sh\nexec ${EMBER_TEST_EMULATOR} \"${CMAKE_CURRENT_BINARY_DIR}/${_tool}\" \"$@\"\n")
+        file(COPY "${CMAKE_CURRENT_BINARY_DIR}/emu_in/${_tool}" DESTINATION "${EMBER_TEST_TOOL_DIR}"
+             FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE
+                              WORLD_READ WORLD_EXECUTE)
+    endforeach()
+endif()
 add_test(NAME lang_suite
     COMMAND "${BASH_EXE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lang_tests.sh"
-            "${CMAKE_CURRENT_BINARY_DIR}")
+            "${EMBER_TEST_TOOL_DIR}")
 # Direct `bash tests/run_lang_tests.sh <build>` is deterministic 471/471 but
 # SLOW on macOS ARM64: measured ~477s wall (Release) for the full parse+sema+
 # run corpus — each of the ~471 checks spawns a fresh ember_check/sema_check/
@@ -1183,7 +1248,7 @@ target_link_libraries(ember_cli PRIVATE
 # natives used by the compiler implementation and full-pipeline execution.
 foreach(stage IN ITEMS lex parse sema codegen thin_ir full_pipeline)
     add_test(NAME self_hosted_${stage}
-        COMMAND $<TARGET_FILE:ember_cli> run
+        COMMAND ember_cli run
                 ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
                 --fn main --ffi)
     set_tests_properties(self_hosted_${stage} PROPERTIES TIMEOUT 60)
@@ -1224,14 +1289,15 @@ target_link_libraries(ember_bundle PRIVATE ember_bundler)
 # Bundle the Ember-written compiler as a runnable preview artifact. The custom
 # command uses the same production bundler/stub as `ember bundle`; FFI is
 # explicit because emberc reads a source file and allocates executable memory.
-# Windows/x86-only for now: the self-hosted codegen (self_hosted/codegen.ember)
-# emits x86-64 bytes executed via call_raw — on arm64 that executes unrunnable
-# x86. plan_MACOS_ARM64.md Phase 7 (self-hosted ARM64 target) re-enables this.
-if(NOT APPLE)
+# Built on every non-Apple native host (Windows, Linux x86-64, Linux AArch64);
+# self_hosted/codegen.ember picks the target via the call_raw native arch.
+# Skipped on macOS (plan_MACOS_ARM64.md Phase 7) and on cross builds that have
+# no CMAKE_CROSSCOMPILING_EMULATOR (the bundler would be a foreign ELF).
+if(NOT APPLE AND (NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR))
 set(EMBER_SELFHOST_PREVIEW ${CMAKE_CURRENT_BINARY_DIR}/ember_selfhost_preview.exe)
 add_custom_command(
     OUTPUT ${EMBER_SELFHOST_PREVIEW}
-    COMMAND $<TARGET_FILE:ember_bundle>
+    COMMAND ember_bundle
             ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/emberc.ember
             ${EMBER_SELFHOST_PREVIEW}
             --stub $<TARGET_FILE:ember_stub_main>
@@ -1254,6 +1320,7 @@ add_custom_target(ember_selfhost_preview ALL DEPENDS ${EMBER_SELFHOST_PREVIEW})
 add_test(NAME self_hosted_preview_smoke
     COMMAND ${CMAKE_COMMAND}
             -DPREVIEW_EXE=${EMBER_SELFHOST_PREVIEW}
+            "-DEMULATOR=${EMBER_TEST_EMULATOR}"
             -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/preview_smoke_input.ember
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
 set_tests_properties(self_hosted_preview_smoke PROPERTIES TIMEOUT 60)
@@ -1263,6 +1330,7 @@ set_tests_properties(self_hosted_preview_smoke PROPERTIES TIMEOUT 60)
 add_test(NAME self_hosted_preview_defer_on_throw_same_fn
     COMMAND ${CMAKE_COMMAND}
             -DPREVIEW_EXE=${EMBER_SELFHOST_PREVIEW}
+            "-DEMULATOR=${EMBER_TEST_EMULATOR}"
             -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_defer_on_throw_same_fn.ember
             -DEXPECT=15 -DCHECK_BANNER=OFF
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
@@ -1295,8 +1363,11 @@ add_test(NAME ember_test_cli COMMAND ember_cli test ${CMAKE_CURRENT_SOURCE_DIR}/
             --trust-test-flags
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 300)
+if(EMBER_TEST_EMULATOR)
+    set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 1200)  # ~5-6 min solo under qemu-user
+endif()
 add_test(NAME ember_test_false_green
-         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=${EMBER_TEST_CLI}
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ember_test_false_green
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ember_test_false_green.cmake)
 set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
@@ -1305,14 +1376,14 @@ set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
 # artifact and inspect its nonzero initialized-global bytes.
 add_executable(em_cli_emit_test examples/em_cli_emit_test.cpp)
 target_link_libraries(em_cli_emit_test PRIVATE ember)
-add_test(NAME em_cli_emit COMMAND em_cli_emit_test $<TARGET_FILE:ember_cli>)
+add_test(NAME em_cli_emit COMMAND em_cli_emit_test ${EMBER_TEST_CLI})
 set_tests_properties(em_cli_emit PROPERTIES TIMEOUT 30)
 
 # --debug (checked arithmetic) .em header flag + load policy: a module compiled in
 # one mode is refused by a host running the other (plain IR and raw-code .em).
 add_test(NAME em_debug_flag
     COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_debug_flag_test.sh
-            $<TARGET_FILE:ember_cli> ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+            ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
             ${CMAKE_CURRENT_BINARY_DIR}/em_debug_flag_work)
 set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
 
@@ -1327,13 +1398,13 @@ set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
 add_executable(ember_passes_exec_test examples/ember_passes_exec_test.cpp)
 target_link_libraries(ember_passes_exec_test PRIVATE ember)
 add_test(NAME ember_passes_unroll
-    COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+    COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_unroll.ember 56 dce)
 add_test(NAME ember_passes_lsr
-    COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+    COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_lsr.ember 60 lsr)
 add_test(NAME ember_passes_sccp
-    COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+    COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_sccp.ember 42 sccp)
 set_tests_properties(ember_passes_unroll ember_passes_lsr ember_passes_sccp
     PROPERTIES TIMEOUT 30)
@@ -1352,7 +1423,7 @@ set_tests_properties(ember_passes_unroll ember_passes_lsr ember_passes_sccp
 # RUNTIME TRAP line containing it.
 function(ember_passes_case name file expected spec)
     add_test(NAME ember_passes_fix_${name}
-        COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+        COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${file} ${expected} "${spec}"
                 ${ARGN})
     set_tests_properties(ember_passes_fix_${name} PROPERTIES TIMEOUT 60)
@@ -1413,7 +1484,7 @@ foreach(t "valid_ns_globals_same_name_distinct_types;213" "valid_ns_globals_shad
     list(GET t 0 t_name)
     list(GET t 1 t_exp)
     add_test(NAME ns_globals_em_${t_name}
-        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=${EMBER_TEST_CLI}
                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ns_globals_${t_name}.em -DEXPECT=${t_exp}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
@@ -1426,6 +1497,33 @@ ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_
 # stash; RV7 empty registered struct passed by value).
 ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
 ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# LICM destination legality: multi-def ConstInt (&&, ||, ternary, ssa edge
+# copies) must not be hoisted into the preheader.
+ember_passes_case(licm_multidef valid_fix_licm_multidef_loops.ember 42 licm)
+ember_passes_case(licm_multidef_default valid_fix_licm_multidef_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_multidef_ssa_sccp valid_fix_licm_multidef_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_multidef_full valid_fix_licm_multidef_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# &&/||/ternary loop conditions whose operands the body mutates (arr[i] > 0, ||, ternary into an outer var).
+ember_passes_case(licm_loopcond_sc valid_fix_licm_loopcond_sc.ember 42 licm)
+ember_passes_case(licm_loopcond_sc_default valid_fix_licm_loopcond_sc.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_loopcond_sc_ssa_sccp valid_fix_licm_loopcond_sc.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_loopcond_sc_full valid_fix_licm_loopcond_sc.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# Typed-container (bounded list) loop conditions: c.len / pop(c) mutated by the condition and body.
+ember_passes_case(licm_list_loops valid_fix_licm_list_loops.ember 42 licm)
+ember_passes_case(licm_list_loops_default valid_fix_licm_list_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_list_loops_ssa_sccp valid_fix_licm_list_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_list_loops_full valid_fix_licm_list_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(licm_chain valid_licm_invariant_chain.ember 42 licm)
+ember_passes_case(licm_chain_default valid_licm_invariant_chain.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_chain_full valid_licm_invariant_chain.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
 # under the full optimization pipeline via the real ember_cli --passes path.
 ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120
@@ -1552,8 +1650,8 @@ ember_passes_case(tc7_const_repeat_count valid_const_repeat_count.ember 65 "${EM
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
-# trap there); Linux cannot execute JIT code.
-if(WIN32 OR APPLE OR EMBER_LINUX_X64)
+# trap there). Linux x86-64 and AArch64 execute JIT code too.
+if(WIN32 OR APPLE OR EMBER_LINUX_X64 OR EMBER_LINUX_ARM64)
     ember_passes_case(x86ir_call_target_guard_cse valid_fix_ci_x86ir_call_target_guard.ember 238 cse)
     ember_passes_case(x86ir_call_target_guard_gvn valid_fix_ci_x86ir_call_target_guard.ember 238 gvn)
 endif()
@@ -1579,6 +1677,61 @@ foreach(t bound_too_big le iv_written negative_start)
     ember_passes_case(bounds_elim_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 bounds-elim)
     ember_passes_case(bounds_elim_lsr_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 lsr,unroll,bounds-elim)
 endforeach()
+ember_passes_case(lsr_after_forward_min valid_lsr_after_forward.ember 42 forward,lsr)
+ember_passes_case(lsr_after_forward_d7 valid_lsr_after_forward.ember 42 "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr")
+# Counted-loop range facts: lsr rewrites signed `iv % 2^k` to `iv & (2^k-1)`
+# only for a proven non-negative IV; every other Mod keeps trapping/behaving.
+set(_ember_lsr_mod_specs
+    "lsr"
+    "ssa,lsr"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_lsr_mod_n 0)
+foreach(spec IN LISTS _ember_lsr_mod_specs)
+    ember_passes_case(lsr_mod_pow2_${_ember_lsr_mod_n} valid_lsr_mod_pow2.ember 42 "${spec}")
+    foreach(t mod_negative mod_too_big unsigned_mod_too_big)
+        ember_passes_case(lsr_mod_${t}_${_ember_lsr_mod_n} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 "${spec}"
+            "bounds check")
+    endforeach()
+    math(EXPR _ember_lsr_mod_n "${_ember_lsr_mod_n} + 1")
+endforeach()
+# bounds-elim rule R1 (counted-loop range proof, additive to the legacy matcher):
+# every bounds-elim trap fixture must still trap under every spec, and the
+# proven forms must still compute 42.
+set(_ember_be_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "lsr,unroll,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+file(GLOB _ember_be_traps RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_trap_fix_passes_bounds_elim_*.ember)
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_specs)
+    foreach(file IN LISTS _ember_be_traps)
+        string(REGEX REPLACE "^runtime_trap_fix_passes_bounds_elim_(.*)\\.ember$" "\\1" _t "${file}")
+        ember_passes_case(be_r1_${_t}_${_ember_be_n} ${file} 70 "${spec}" "bounds check")
+    endforeach()
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
+set(_ember_be_valid_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "licm,bounds-elim"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_valid_specs)
+    ember_passes_case(be_r1_forms_${_ember_be_n} valid_bounds_elim_forms.ember 42 "${spec}")
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
+# as-casts lower to Cast (not Move): a width-truncated IV must not be treated as range-proven for Mod->And.
+foreach(spec "lsr" "ssa,bounds-elim,lsr" "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+    string(MD5 _h "${spec}")
+    string(SUBSTRING "${_h}" 0 6 _h)
+    ember_passes_case(lsr_mod_cast_${_h} valid_lsr_mod_cast_not_move.ember 120 "${spec}")
+endforeach()
+ember_passes_case(slice_bounds_full valid_slice_bounds_passes.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)
 ember_passes_case(cse_pair valid_lambda_no_capture.ember 84
     simplifycfg,constprop,forward,copyprop,instcombine,cse)
@@ -1653,7 +1806,7 @@ foreach(t "valid_defer_on_throw_same_fn;15" "valid_defer_on_throw_cross_frame;21
     list(GET t 0 t_name)
     list(GET t 1 t_exp)
     add_test(NAME defer_on_throw_em_${t_name}
-        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=${EMBER_TEST_CLI}
                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
                 -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t_name}.em -DEXPECT=${t_exp}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
@@ -1790,9 +1943,15 @@ endif()
 # a ratio — fails only on a compile/run/IO error. TIMEOUT 600 covers the g++ -O2
 # baseline compile + the 24 timed cells. See bench/run_bench.sh.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
-    # bench_codegen_paths includes <windows.h> (Win32 timing/process) — Windows-only
-    # harness. plan_MACOS_ARM64.md: bench parity on macOS is a later task.
+    # bench_codegen_paths: Windows (LoadLibrary) and Linux (dlopen). macOS is
+    # excluded (plan_MACOS_ARM64.md: bench parity on macOS is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     if(WIN32)
+        set(EMBER_BENCH_BASELINE_EXT dll)
+    else()
+        set(EMBER_BENCH_BASELINE_EXT so)
+    endif()
+    set(EMBER_BENCH_BASELINE_LIB ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.${EMBER_BENCH_BASELINE_EXT})
     add_executable(bench_codegen_paths bench/bench_codegen_paths.cpp)
     target_include_directories(bench_codegen_paths PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/bench)  # bench_output_names.hpp (deterministic results naming)
@@ -1800,34 +1959,38 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
         ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat
         ember_ext_string ember_ext_array ember_ext_math ember_ext_opt)
+    if(WIN32)
         target_link_libraries(bench_codegen_paths PRIVATE kernel32)
+    else()
+        target_link_libraries(bench_codegen_paths PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     endif()
     # Build the g++ -O2 baseline DLL from source at BUILD time (stale-probe
     # discipline: recompiled each build, never a checked-in binary). Uses the
     # same MinGW g++ CMake selected as CMAKE_CXX_COMPILER, with the anti-fold
     # flags (-fno-tree-vectorize / -fno-tree-loop-distribute-patterns) so the
     # baseline measures the scalar codegen path, not vectorization.
-    # Windows/MinGW-only: the baseline is a .dll built with GCC anti-fold flags;
-    # on macOS/clang (.dylib, no -fno-tree-loop-distribute-patterns) this bench
-    # baseline is not built (plan_MACOS_ARM64.md: bench parity is a later task).
-    if(WIN32)
+    # Windows/MinGW (.dll) and Linux/GCC (.so) only; on macOS/clang (.dylib, no
+    # -fno-tree-loop-distribute-patterns) the baseline is not built
+    # (plan_MACOS_ARM64.md: bench parity is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+        OUTPUT ${EMBER_BENCH_BASELINE_LIB}
         COMMAND ${CMAKE_CXX_COMPILER} -O2 -std=c++17 -shared -fPIC
                 -fno-tree-vectorize -fno-tree-loop-distribute-patterns
                 ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
-                -o ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+                -o ${EMBER_BENCH_BASELINE_LIB}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
         COMMENT "g++ -O2 baseline DLL for per-path bench"
         VERBATIM)
     add_custom_target(bench_baseline_dll
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll)
+        DEPENDS ${EMBER_BENCH_BASELINE_LIB})
     add_dependencies(bench_codegen_paths bench_baseline_dll)
     # PASS = ran + wrote results (the bench_ember_vs_as shape), NEVER an assertion
     # on a ratio — fails only on a compile/run/IO error. Run in the build dir so
     # the DLL path resolves + results_*.csv/.md land in the build dir (gitignored).
     add_test(NAME bench_codegen_paths COMMAND bench_codegen_paths
-        "${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll")
+        "${EMBER_BENCH_BASELINE_LIB}")
     set_tests_properties(bench_codegen_paths PROPERTIES TIMEOUT 600
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endif()
@@ -1839,9 +2002,9 @@ endif()
 # bench_codegen_paths --selftest, which calls make_paths() and asserts the
 # flags WITHOUT loading the baseline DLL or timing anything.
 # bench_codegen_paths_selftest reuses the bench_codegen_paths executable, which is
-# Windows-only (gated above), so the selftest is Windows-only too.
+# gated above (Windows + Linux), so the selftest matches. macOS excluded.
 # plan_MACOS_ARM64.md: bench parity on macOS is a later task.
-if(WIN32)
+if(WIN32 OR (UNIX AND NOT APPLE))
 add_test(NAME bench_codegen_paths_selftest COMMAND bench_codegen_paths --selftest)
 set_tests_properties(bench_codegen_paths_selftest PROPERTIES TIMEOUT 30)
 endif()
@@ -1980,28 +2143,33 @@ if(NOT WIN32)
     # been built).
     add_dependencies(fix_hosts_cli_test ember_cli ember_stub_main vst_dsp_harness game_host)
     add_test(NAME fix_hosts_cli COMMAND fix_hosts_cli_test
-             $<TARGET_FILE:ember_cli> $<TARGET_FILE:ember_stub_main>)
+             ${EMBER_TEST_CLI} $<TARGET_FILE:ember_stub_main>)
     set_tests_properties(fix_hosts_cli PROPERTIES TIMEOUT 300)
+    if(EMBER_TEST_EMULATOR)
+        # Bundled exes are foreign ELFs: the test prefixes them with this.
+        set_tests_properties(fix_hosts_cli PROPERTIES
+            ENVIRONMENT "EMBER_TEST_EMULATOR=${EMBER_TEST_EMULATOR}" TIMEOUT 900)
+    endif()
 endif()
 
-# Apple Silicon only (the configuration these were verified on):
+# Native JIT hosts with POSIX coroutines (the configurations these were verified on):
 #  - conc_fix_regression: GcHeap/ext_gc fail-safes, HotReloadDomain pins and
 #    the --gc-env script regressions (F35-F37, F44-F46, F49, F59, F60, F62,
 #    F68, F81 collection count) run through ember_cli; the lang runner never
 #    passes --gc-env, so this is their only gate.
 #  - self_hosted_correctness: native vs self-hosted (emberc.ember) differential
 #    corpus + subset/struct-param rejections (F153).
-if(EMBER_APPLE_ARM64 OR EMBER_LINUX_X64)
+if(EMBER_APPLE_ARM64 OR EMBER_LINUX_X64 OR EMBER_LINUX_ARM64)
     add_executable(conc_fix_regression_test tests/conc_fix_regression_test.cpp)
     target_link_libraries(conc_fix_regression_test PRIVATE
         ember_ext_gc ember_ext_coroutine ember_ext_thread ember_frontend ember ember_ed25519)
     add_dependencies(conc_fix_regression_test ember_cli)
-    add_test(NAME conc_fix_regression COMMAND conc_fix_regression_test $<TARGET_FILE:ember_cli>)
+    add_test(NAME conc_fix_regression COMMAND conc_fix_regression_test ${EMBER_TEST_CLI})
     set_tests_properties(conc_fix_regression PROPERTIES TIMEOUT 300)
 
     add_test(NAME self_hosted_correctness
         COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/correctness_tests/run_correctness.sh
-                $<TARGET_FILE:ember_cli>)
+                ${EMBER_TEST_CLI})
     set_tests_properties(self_hosted_correctness PROPERTIES TIMEOUT 600)
 endif()
 
@@ -2571,7 +2739,7 @@ target_link_libraries(em_v6_keyed PRIVATE ember ember_frontend)
 if(WIN32)
     target_link_libraries(em_v6_keyed PRIVATE kernel32)
 endif()
-if(WIN32 OR APPLE OR EMBER_LINUX_X64)
+if(WIN32 OR APPLE OR EMBER_LINUX_X64 OR EMBER_LINUX_ARM64)
     add_test(NAME em_v6_keyed COMMAND em_v6_keyed)
     set_tests_properties(em_v6_keyed PROPERTIES TIMEOUT 120)
 endif()
@@ -2696,6 +2864,9 @@ add_test(NAME fuzz_batch
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus
             ${CMAKE_CURRENT_BINARY_DIR}/fuzz_em_seeds)
 set_tests_properties(fuzz_batch PROPERTIES FIXTURES_REQUIRED fuzz_em_seeds TIMEOUT 120)
+if(EMBER_TEST_EMULATOR)
+    set_tests_properties(fuzz_batch PROPERTIES TIMEOUT 900)  # ~5-6 min under qemu-user
+endif()
 
 endif() # NOT EMBER_WASM_INTERP (native VST3 + test/exec targets)
 
@@ -2822,10 +2993,20 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 # native platforms build none of this, because the Windows MinGW CI job builds
 # every target and runs every ctest not on its exclude list. The WASM build
 # always has it; console_run is native-only.
-option(EMBER_BUILD_LINUX_CONSOLE "Build the native Linux/POSIX Ember Pocket console runtime (ember_pocket_native)" OFF)
-option(EMBER_LINUX_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
+option(EMBER_BUILD_POCKET_NATIVE "Build the native Ember Pocket runtime (ember_pocket_native)" OFF)
+option(EMBER_POCKET_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
+option(EMBER_BUILD_LINUX_CONSOLE "Deprecated alias of EMBER_BUILD_POCKET_NATIVE" OFF)
+option(EMBER_LINUX_HEADLESS_ONLY "Deprecated alias of EMBER_POCKET_HEADLESS_ONLY" OFF)
+set(EMBER_POCKET_NATIVE_ON OFF)
+if(EMBER_BUILD_POCKET_NATIVE OR EMBER_BUILD_LINUX_CONSOLE)
+    set(EMBER_POCKET_NATIVE_ON ON)
+endif()
+set(EMBER_POCKET_HEADLESS_ONLY_ON OFF)
+if(EMBER_POCKET_HEADLESS_ONLY OR EMBER_LINUX_HEADLESS_ONLY)
+    set(EMBER_POCKET_HEADLESS_ONLY_ON ON)
+endif()
 enable_testing()
-if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
+if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     add_library(ember_console_core STATIC
         console/core/console_catalog.cpp
         console/core/console_leaderboard.cpp
@@ -2884,17 +3065,19 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
         add_test(NAME console_bootloader COMMAND console_bootloader_test)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
-        if(EMBER_BUILD_LINUX_CONSOLE)
+        if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
-                console/linux/main.cpp console/core/console_abi.cpp)
+                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp)
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
-            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
             target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
-            if(NOT EMBER_LINUX_HEADLESS_ONLY)
+            if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 find_package(SDL2 QUIET)
                 if(SDL2_FOUND)
-                    target_compile_definitions(ember_pocket_native PRIVATE EMBER_LINUX_SDL2)
+                    target_sources(ember_pocket_native PRIVATE console/native/pocket_sdl.cpp console/native/pocket_sdl_gl.cpp)
+                    target_compile_definitions(ember_pocket_native PRIVATE EMBER_POCKET_SDL2)
                     if(TARGET SDL2::SDL2)
                         target_link_libraries(ember_pocket_native PRIVATE SDL2::SDL2)
                     else()
@@ -2918,6 +3101,49 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_market_live PROPERTIES TIMEOUT 120)
+
+            add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
+            target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME pocket_shell COMMAND pocket_shell_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_shell PROPERTIES TIMEOUT 120)
+
+            # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
+            # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
+            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp)
+            target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+            target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
+            add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
+            target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
+            target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
+            target_compile_options(pocket_display_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME pocket_display COMMAND pocket_display_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display PROPERTIES TIMEOUT 120)
+            # DisplayGl on a real GLES2 context (EGL surfaceless, Mesa llvmpipe), compared with the ref.py images in
+            # console/tests/display_expected (tools/display/make_native_expected.py). Exit 77 (SKIP) when no GL context can be made.
+            add_executable(pocket_display_gl_test console/tests/pocket_display_gl_test.cpp)
+            target_include_directories(pocket_display_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_link_libraries(pocket_display_gl_test PRIVATE ember_pocket_display ${CMAKE_DL_LIBS})
+            target_compile_options(pocket_display_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+            if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
+                # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the
+                # dumped state; exit 77 (SKIP) without a software EGL device or an offscreen OpenGL ES 2.0 context.
+                add_test(NAME pocket_display_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
+                set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
+            find_program(EMBER_NODE_EXE node)
+            if(EMBER_NODE_EXE)
+                add_test(NAME display_native_gen
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/display/gen_native_display.cjs --check ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(display_native_gen PROPERTIES TIMEOUT 60)
+            endif()
         endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
@@ -2987,7 +3213,7 @@ if(NOT EMBER_WASM_INTERP)
     if(NOT WIN32)
         add_executable(module_search_path_test tests/module_search_path_test.cpp)
         add_dependencies(module_search_path_test ember_cli)
-        add_test(NAME module_search_path COMMAND module_search_path_test $<TARGET_FILE:ember_cli>)
+        add_test(NAME module_search_path COMMAND module_search_path_test ${EMBER_TEST_CLI})
         set_tests_properties(module_search_path PROPERTIES TIMEOUT 120)
     endif()
 endif()

@@ -14,6 +14,7 @@ const RUNTIME_VERSION_CODE = 10200;
 const RUNTIME_URL = 'https://ember.segfault.site/';
 const RATE_MAX = 10;
 const RATE_WINDOW_SEC = 60;
+const STAR_RATE_MAX = RATE_MAX * 3; // star toggles: 3x the publish budget per user per window (30/min)
 const SESSION_TTL_SEC = 7 * 24 * 3600;
 const OAUTH_STATE_TTL_SEC = 600;
 const MAX_AUDIT_ENTRIES = 100;
@@ -884,6 +885,7 @@ async function loadStats(kv) {
     audit_log: [],
     cart_overrides: {},
     deleted_slugs: [],
+    cart_stars: {},
   };
   if (!kv || typeof kv.get !== 'function') return def;
   const raw = await kv.get('stats:v1', 'json');
@@ -894,6 +896,7 @@ async function loadStats(kv) {
     audit_log: Array.isArray(raw.audit_log) ? raw.audit_log : [],
     cart_overrides: (raw.cart_overrides && typeof raw.cart_overrides === 'object') ? raw.cart_overrides : {},
     deleted_slugs: Array.isArray(raw.deleted_slugs) ? raw.deleted_slugs : [],
+    cart_stars: (raw.cart_stars && typeof raw.cart_stars === 'object') ? raw.cart_stars : {},
   });
 }
 
@@ -1051,6 +1054,7 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses) {
       status,
       featured: !!ovr.featured,
       installs: (stats.cart_installs && stats.cart_installs[raw.slug]) || 0,
+      star_count: (stats.cart_stars && stats.cart_stars[raw.slug]) || 0,
       owner_id: ownerId,
       owner_handle: ownerHandle,
       signed: !!(raw.pubkey && raw.signature),
@@ -1080,11 +1084,11 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses) {
   };
 }
 
-async function checkRateLimit(kv, stats, key) {
+async function checkRateLimit(kv, stats, key, maxOverride) {
   const nowSec = Math.floor(Date.now() / 1000);
   const existingRate = (await kv.get(key, 'json')) || [];
   const recent = Array.isArray(existingRate) ? existingRate.filter((t) => nowSec - t < RATE_WINDOW_SEC) : [];
-  if (recent.length >= RATE_MAX) {
+  if (recent.length >= (maxOverride || RATE_MAX)) {
     if (stats) {
       stats.rate_limit_rejections = (stats.rate_limit_rejections || 0) + 1;
       await saveStats(kv, stats);
@@ -1094,6 +1098,85 @@ async function checkRateLimit(kv, stats, key) {
   recent.push(nowSec);
   await kv.put(key, JSON.stringify(recent), { expirationTtl: RATE_WINDOW_SEC + 5 });
   return true;
+}
+
+// ---- Stars (KV: stars:<slug> = [user_id], ustars:<user_id> = [slug], stats.cart_stars[slug] = count) ----
+async function readKvList(kv, key) {
+  const v = await kv.get(key, 'json');
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+}
+
+// The set of slugs the signed-in viewer has starred, or null for anonymous/banned/invalid sessions.
+async function viewerStarSet(request, env) {
+  const auth = await authenticateRequest(request, env);
+  if (!auth.authenticated || !auth.user || auth.user.banned) return null;
+  const kv = env && env.EMBER_MARKET_KV;
+  if (!kv || typeof kv.get !== 'function') return new Set();
+  return new Set(await readKvList(kv, 'ustars:' + auth.user.id));
+}
+
+function withViewerStar(cart, starSet) {
+  return Object.assign({}, cart, { starred_by_me: !!(starSet && starSet.has(cart.slug)) });
+}
+
+// Removes every star of a deleted cart (membership lists and the denormalized count).
+async function purgeStars(kv, stats, slug) {
+  if (!kv || typeof kv.get !== 'function') return;
+  const users = await readKvList(kv, 'stars:' + slug);
+  for (const uid of users.slice(0, 5000)) {
+    const mine = await readKvList(kv, 'ustars:' + uid);
+    if (mine.includes(slug)) await kv.put('ustars:' + uid, JSON.stringify(mine.filter((x) => x !== slug)));
+  }
+  await kvDelete(kv, 'stars:' + slug);
+  if (stats && stats.cart_stars) delete stats.cart_stars[slug];
+}
+
+// POST/DELETE /api/v1/carts/:slug/star - auth + CSRF required, one star per user, idempotent, rate limited per user.
+async function handleStar(request, env, rawUrl, slug) {
+  const kv = env && env.EMBER_MARKET_KV;
+  const auth = await authenticateRequest(request, env);
+  if (!auth.authenticated || !auth.user) {
+    return jsonResp(401, { ok: false, error: 'authentication required' }, request, env);
+  }
+  if (auth.user.banned) {
+    return jsonResp(403, { ok: false, error: 'account is banned' }, request, env);
+  }
+  if (!verifyCsrf(request, auth)) {
+    return jsonResp(403, { ok: false, error: 'invalid or missing CSRF token' }, request, env);
+  }
+  if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
+  if (!kv || typeof kv.put !== 'function') {
+    return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
+  }
+  const catalog = await loadMergedCatalog(env, rawUrl, false);
+  const stats = catalog._stats;
+  if (!(await checkRateLimit(kv, stats, 'rl:star:' + auth.user.id, STAR_RATE_MAX))) {
+    return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
+  }
+  const hit = catalog.carts.find((c) => c.slug === slug);
+  if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
+  if (hit.kind === 'bootloader') {
+    return jsonResp(400, { ok: false, error: 'bootloader releases cannot be starred' }, request, env);
+  }
+  const on = request.method === 'POST';
+  const uid = auth.user.id;
+  const users = await readKvList(kv, 'stars:' + slug);
+  const has = users.includes(uid);
+  let changed = false;
+  let count = users.length;
+  if (on !== has) {
+    changed = true;
+    const nextUsers = on ? users.concat([uid]) : users.filter((u) => u !== uid);
+    const mine = await readKvList(kv, 'ustars:' + uid);
+    const nextMine = on ? (mine.includes(slug) ? mine : mine.concat([slug])) : mine.filter((x) => x !== slug);
+    await kv.put('stars:' + slug, JSON.stringify(nextUsers));
+    await kv.put('ustars:' + uid, JSON.stringify(nextMine));
+    count = nextUsers.length;
+    if (!stats.cart_stars) stats.cart_stars = {};
+    if (count > 0) stats.cart_stars[slug] = count; else delete stats.cart_stars[slug];
+    await saveStats(kv, stats);
+  }
+  return jsonResp(200, { ok: true, slug, starred: on, changed, star_count: count }, request, env);
 }
 
 async function readSmallJson(request) {
@@ -1649,6 +1732,7 @@ async function handlePostCart(request, env) {
     status: stats.cart_overrides[slug].status,
     featured: stats.cart_overrides[slug].featured,
     installs: (stats.cart_installs && stats.cart_installs[slug]) || 0,
+    star_count: (stats.cart_stars && stats.cart_stars[slug]) || 0,
     owner_id: stats.cart_overrides[slug].owner_id,
     owner_handle: stats.cart_overrides[slug].owner_handle,
     signed: sigVerified,
@@ -1821,6 +1905,7 @@ async function handleAdminRoute(request, env, url) {
       await kvDelete(kv, 'icon:' + slug);
       await kvDelete(kv, 'meta:' + slug);
       await kvDelete(kv, 'auth:' + slug);
+      await purgeStars(kv, stats, slug);
       const slugs = (await kv.get('index:slugs', 'json')) || [];
       await kv.put('index:slugs', JSON.stringify(slugs.filter((s) => s !== slug)));
       if (!stats.deleted_slugs.includes(slug)) stats.deleted_slugs.push(slug);
@@ -2092,6 +2177,7 @@ export async function onRequest(context) {
     await kvDelete(kv, 'src:' + slug);
     await kvDelete(kv, 'icon:' + slug);
     await kvDelete(kv, 'auth:' + slug);
+    await purgeStars(kv, stats, slug);
     const slugs = (await kv.get('index:slugs', 'json')) || [];
     await kv.put('index:slugs', JSON.stringify(slugs.filter((s) => s !== slug)));
     if (!stats.deleted_slugs.includes(slug)) stats.deleted_slugs.push(slug);
@@ -2144,12 +2230,18 @@ export async function onRequest(context) {
       stats.runtime_versions[rv] = (stats.runtime_versions[rv] || 0) + 1;
       await saveStats(kv, stats);
     }
-    let carts = catalog.carts;
+    const starSet = await viewerStarSet(request, env);
+    let carts = catalog.carts.map((c) => withViewerStar(c, starSet));
     const tag = url.searchParams.get('tag');
     const kind = url.searchParams.get('kind');
     const q = url.searchParams.get('q');
+    const author = url.searchParams.get('author');
     if (tag) carts = carts.filter((c) => c.tag === tag.toUpperCase());
     if (kind) carts = carts.filter((c) => c.kind === kind);
+    if (author) {
+      const al = author.trim().toLowerCase();
+      carts = carts.filter((c) => String(c.author || '').toLowerCase() === al);
+    }
     if (q) {
       const ql = q.toLowerCase();
       carts = carts.filter((c) =>
@@ -2170,8 +2262,16 @@ export async function onRequest(context) {
   }
 
   if (pathname.startsWith('/api/v1/carts/')) {
-    if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
     const rest = pathname.slice('/api/v1/carts/'.length);
+
+    if (rest.endsWith('/star') && rest.indexOf('/') === rest.length - '/star'.length) {
+      if (request.method !== 'POST' && request.method !== 'DELETE') {
+        return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
+      }
+      return handleStar(request, env, rawUrl, rest.slice(0, -'/star'.length));
+    }
+
+    if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
 
     if (rest.endsWith('.json') && !rest.includes('/')) {
       const slug = rest.slice(0, -5);
@@ -2179,7 +2279,7 @@ export async function onRequest(context) {
       const catalog = await loadMergedCatalog(env, rawUrl, false);
       const hit = catalog.carts.find((c) => c.slug === slug);
       if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
-      return jsonResp(200, { ok: true, cart: hit }, request, env);
+      return jsonResp(200, { ok: true, cart: withViewerStar(hit, await viewerStarSet(request, env)) }, request, env);
     }
 
     const parts = rest.split('/');

@@ -117,18 +117,20 @@ cmake -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DEMBER_BUILD_VST3=OFF \
     -DEMBER_BUILD_LINUX_CONSOLE=ON \
+    -DEMBER_REQUIRE_JIT_HOST=ON \
     "${CMAKE_EXTRA[@]}" \
     -S "$REPO_ROOT" \
     -B "$BUILD_DIR"
 
 cmake --build "$BUILD_DIR" -j "$(nproc)" \
-    --target ember_pocket_native console_bootloader_test
+    --target ember_pocket_native console_bootloader_test ember_cli
 
 NATIVE_BIN="$BUILD_DIR/ember_pocket_native"
 BOOT_TEST_BIN="$BUILD_DIR/console_bootloader_test"
+CLI_BIN="$BUILD_DIR/ember_cli"
 
 echo "== [2/5] Verifying ELF architecture is ARM aarch64"
-for bin in "$NATIVE_BIN" "$BOOT_TEST_BIN"; do
+for bin in "$NATIVE_BIN" "$BOOT_TEST_BIN" "$CLI_BIN"; do
     if command -v readelf >/dev/null 2>&1; then
         ARCH_LINE="$(readelf -h "$bin" | grep -i 'Machine:')"
         echo "  $(basename "$bin"): $ARCH_LINE"
@@ -152,13 +154,45 @@ if [ -e "/lib/ld-linux-aarch64.so.1" ] && [ -d "/usr/lib/aarch64-linux-gnu" ]; t
     # libc6-arm64-cross ld.so with multiarch libc.so.6.
     QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU"
 else
-    QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU -L $SYSROOT"
+    # Coherent cross runtime: ld.so AND libc/libstdc++ both from $SYSROOT.
+    # NEVER plain `-L $SYSROOT`: the guest loader then falls back to the host's
+    # multiarch libc (version skew vs the cross libc) -> pthread stack-cache
+    # spin at startup (rc 124).
+    QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU -L $SYSROOT -E LD_LIBRARY_PATH=$SYSROOT/lib"
 fi
 export EMBER_RUNNER="$QEMU_CMD"
 
 echo "== [3/5] Running console_bootloader_test under QEMU ($QEMU_CPU)"
 # shellcheck disable=SC2086
 $QEMU_CMD "$BOOT_TEST_BIN"
+
+# ember_cli native-JIT smoke. A mixed runtime (sysroot ld.so + multiarch libc)
+# makes pthread_create spin forever at startup with NO output, so every run is
+# under a hard timeout and failures print captured stderr.
+echo "== [3b] ember_cli native-JIT smoke under QEMU ($QEMU_CPU)"
+CLI_TMO="${EMBER_QEMU_CLI_TIMEOUT:-120}"
+qemu_cli() {  # qemu_cli <expected_rc> <label> <ember_cli args...>
+    local want="$1" label="$2" err rc; shift 2
+    set +e
+    # shellcheck disable=SC2086
+    err="$(timeout -k 5 "$CLI_TMO" $QEMU_CMD "$CLI_BIN" "$@" 2>&1 >/dev/null)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne "$want" ]; then
+        echo "error: aarch64 ember_cli $label rc=$rc (expected $want; 124/137 = hang/kill; check for a mixed ld.so/libc sysroot)" >&2
+        printf '%s\n' "$err" | tail -20 >&2
+        exit 1
+    fi
+    echo "  ember_cli $label: exit $rc ok"
+}
+OPTV="$REPO_ROOT/tests/lang/optimization_validation.ember"
+qemu_cli 0   "--help"                               --help
+qemu_cli 109 "run hello.ember"                      run "$REPO_ROOT/hello.ember"
+qemu_cli 177 "optimization_validation (no passes)"  run "$OPTV" --fn main
+qemu_cli 177 "optimization_validation (--passes)"   run "$OPTV" --fn main \
+    --passes constprop,forward,copyprop,instcombine,dce,licm,dse
+qemu_cli 32  "coroutine (valid_coroutine_basic)"    run "$REPO_ROOT/tests/lang/valid_coroutine_basic.ember" --fn main
+qemu_cli 70  "trap (runtime_trap_div_zero)"         run "$REPO_ROOT/tests/lang/runtime_trap_div_zero.ember" --fn main
 
 echo "== [4/5] Running test_headless.sh under QEMU ($QEMU_CPU)"
 bash "$REPO_ROOT/console/linux/test_headless.sh" "$NATIVE_BIN"
@@ -172,6 +206,46 @@ bash "$REPO_ROOT/console/linux/test_live_run.sh" "$NATIVE_BIN" "${LIVE_ARGS[@]}"
 
 echo "== [6/6] Running test_market_live.sh (Market sync, signed updates, .epsav & Global Scoreboard) under QEMU ($QEMU_CPU)"
 bash "$REPO_ROOT/console/linux/test_market_live.sh" "$NATIVE_BIN"
+
+echo "== [shell] Running pocket_shell_test (integer border layout, hit test, PointerSet, float fit_shell sweeps) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_shell_test
+$QEMU_CMD "$BUILD_DIR/pocket_shell_test" --repo "$REPO_ROOT"
+
+echo "== [display] Running pocket_display_test (GL-free display core: LUT, blur weights, cell gap, ladder, pass plan) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
+$QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
+
+echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
+# Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.
+# These arm64 GL runs are local-only: CI has no arm64 Mesa, so they are never enforced there (the x64 runs are, with EMBER_REQUIRE_GL=1).
+set +e
+LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless timeout -k 5 900 $QEMU_CMD "$BUILD_DIR/pocket_display_gl_test" --repo "$REPO_ROOT"
+GL_RC=$?
+set -e
+if [ "$GL_RC" -eq 77 ]; then
+    echo "SKIP: pocket_display_gl_test found no arm64 GLES2 context under QEMU"
+elif [ "$GL_RC" -ne 0 ]; then
+    echo "FAIL: pocket_display_gl_test exited $GL_RC under QEMU" >&2
+    exit "$GL_RC"
+fi
+
+echo "== [display-e2e] Running test_display_gl.sh (the real binary, SDL offscreen + arm64 llvmpipe, window vs DisplayGl) under QEMU ($QEMU_CPU)"
+# Only when this build has SDL2 (a headless-only build cannot open a window). Exit 77 = SKIP; EMBER_REQUIRE_GL is not applied.
+if grep -aq 'DISPLAY gles2' "$NATIVE_BIN"; then
+    set +e
+    LIBGL_ALWAYS_SOFTWARE=1 bash "$REPO_ROOT/console/linux/test_display_gl.sh" "$NATIVE_BIN" "$BUILD_DIR/pocket_display_gl_test"
+    E2E_RC=$?
+    set -e
+    if [ "$E2E_RC" -eq 77 ]; then
+        echo "SKIP: test_display_gl.sh found no arm64 GLES2 context under QEMU"
+    elif [ "$E2E_RC" -ne 0 ]; then
+        echo "FAIL: test_display_gl.sh exited $E2E_RC under QEMU" >&2
+        exit "$E2E_RC"
+    fi
+else
+    echo "SKIP: this arm64 build has no SDL2 (headless-only); no windowed e2e"
+fi
 
 if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
     echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
