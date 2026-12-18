@@ -900,7 +900,15 @@ struct Checker {
             }
             if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
                 const Type* bt = ix->base ? ix->base->ty : nullptr;
-                if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return false;
+                // A bounded list element `c[i]` is desugared to `c.items[..c.len][i]`: that slice view
+                // is the list's own storage, so look through it to the list path (GA-LANG-14).
+                if (bt && bt->is_slice) {
+                    auto* lv = dynamic_cast<const ViewExpr*>(ix->base.get());
+                    auto* itf = lv && !lv->lo && lv->base ? dynamic_cast<const FieldExpr*>(lv->base.get()) : nullptr;
+                    if (!itf || !itf->tc_internal) return false;
+                    r = itf; continue;
+                }
+                if (!bt || bt->is_gc_ref || bt->array_len == 0) return false;
                 r = ix->base.get(); continue;
             }
             break;
