@@ -1,4 +1,5 @@
 #include "import.hpp"
+#include "source_map.hpp"
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -131,9 +132,34 @@ void scan_line(const std::string& line, ScanState& st) {
     }
 }
 
+// Source-map recording state shared across the recursion (all null/0 when the
+// caller did not ask for a map).
+struct MapCtx {
+    SourceMap* map = nullptr;
+    uint32_t out_line = 0;  // output lines emitted so far
+    uint32_t file_index(const std::string& d) {
+        for (uint32_t i = 0; i < map->files.size(); ++i)
+            if (map->files[i] == d) return i;
+        map->files.push_back(d);
+        return static_cast<uint32_t>(map->files.size() - 1);
+    }
+    void emit(uint32_t file, uint32_t src_line) {
+        ++out_line;
+        if (!map) return;
+        auto& segs = map->segs;
+        if (!segs.empty()) {
+            auto& s = segs.back();
+            if (s.file == file && s.src_first + s.count == src_line &&
+                s.out_first + s.count == out_line) { ++s.count; return; }
+        }
+        segs.push_back({out_line, 1, file, src_line});
+    }
+};
+
 std::string resolve_imports_rec(const std::string& src, const std::string& base_dir,
                                 std::unordered_set<std::string>& seen, int depth,
-                                std::size_t& total) {
+                                std::size_t& total, MapCtx& mc, uint32_t file_idx,
+                                const std::string& display) {
     if (depth > MAX_IMPORT_DEPTH)
         throw std::runtime_error("import: nesting exceeds " + std::to_string(MAX_IMPORT_DEPTH) + " levels");
     std::string out;
@@ -141,6 +167,7 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
     std::istringstream in(src);
     std::string line;
     ScanState st;
+    uint32_t src_line = 0;
     // matches:  import "path";   (optional leading whitespace)
     static const std::regex re(R"re(^\s*import\s+"([^"]+)"\s*;\s*$)re");
     auto append = [&](const std::string& s) {
@@ -152,33 +179,55 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
         out += s;
     };
     while (std::getline(in, line)) {
+        ++src_line;
         const bool line_starts_in_code = (st.mode == ScanState::Code);
         std::smatch m;
         if (line_starts_in_code && std::regex_match(line, m, re)) {
             // An import line is self-contained (balanced quotes), so the
             // lexical state after it is unchanged (still Code).
             std::string rel = m[1].str();
-            // resolve relative to base_dir (or absolute)
-            fs::path p = fs::path(rel);
-            if (p.is_relative()) p = fs::path(base_dir) / p;
-            std::string canon = fs::weakly_canonical(p).string();
-            if (seen.count(canon)) {
-                // already inlined (idempotent import) - skip, emitting nothing
-                continue;
+            try {
+                // resolve relative to base_dir (or absolute)
+                fs::path p = fs::path(rel);
+                if (p.is_relative()) p = fs::path(base_dir) / p;
+                std::string canon = fs::weakly_canonical(p).string();
+                if (seen.count(canon)) {
+                    // already inlined (idempotent import) - skip, emitting nothing
+                    continue;
+                }
+                // cycle check: if we're currently inlining this file (on the stack),
+                // seen would have it - but we add to seen BEFORE recursing, so a
+                // true cycle (a->b->a) hits the "already inlined" branch above and
+                // skips. That's idempotent, not cycle-rejecting. For v1 textual
+                // include, idempotent-skip is the right behavior (matches #include
+                // guards). True cycles can't happen with idempotent skipping.
+                seen.insert(canon);
+                std::string content = read_import_file(canon);
+                std::string sub_dir = fs::path(canon).parent_path().string();
+                uint32_t sub_idx = file_idx;
+                std::string sub_display = display;
+                if (mc.map) {
+                    fs::path rp(rel);
+                    sub_display = rp.is_absolute()
+                        ? rel
+                        : (fs::path(display).parent_path() / rp).lexically_normal().generic_string();
+                    sub_idx = mc.file_index(sub_display);
+                }
+                append("// --- begin import: " + canon + " ---\n");
+                mc.emit(file_idx, src_line);
+                std::string inlined = resolve_imports_rec(content, sub_dir, seen, depth + 1, total,
+                                                          mc, sub_idx, sub_display);
+                out += inlined;  // already counted in `total` by the nested call
+                append("// --- end import: " + canon + " ---\n");
+                mc.emit(file_idx, src_line);
+            } catch (...) {
+                // Record the failing import statement (innermost wins).
+                if (mc.map && mc.map->err_line == 0) {
+                    mc.map->err_file = display;
+                    mc.map->err_line = src_line;
+                }
+                throw;
             }
-            // cycle check: if we're currently inlining this file (on the stack),
-            // seen would have it - but we add to seen BEFORE recursing, so a
-            // true cycle (a->b->a) hits the "already inlined" branch above and
-            // skips. That's idempotent, not cycle-rejecting. For v1 textual
-            // include, idempotent-skip is the right behavior (matches #include
-            // guards). True cycles can't happen with idempotent skipping.
-            seen.insert(canon);
-            std::string content = read_import_file(canon);
-            std::string sub_dir = fs::path(canon).parent_path().string();
-            append("// --- begin import: " + canon + " ---\n");
-            std::string inlined = resolve_imports_rec(content, sub_dir, seen, depth + 1, total);
-            out += inlined;  // already counted in `total` by the nested call
-            append("// --- end import: " + canon + " ---\n");
         } else {
             scan_line(line, st);
             // A plain string may only span lines via a trailing '\'; the
@@ -187,6 +236,7 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
             // honoured, never more).
             line += '\n';
             append(line);
+            mc.emit(file_idx, src_line);
         }
     }
     return out;
@@ -202,7 +252,22 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
 std::string resolve_imports(const std::string& src, const std::string& base_dir,
                             std::unordered_set<std::string>& seen) {
     std::size_t total = 0;
-    return resolve_imports_rec(src, base_dir, seen, 0, total);
+    MapCtx mc;
+    return resolve_imports_rec(src, base_dir, seen, 0, total, mc, 0, std::string());
+}
+
+std::string resolve_imports(const std::string& src, const std::string& base_dir,
+                            std::unordered_set<std::string>& seen, SourceMap* map,
+                            const std::string& root_display) {
+    if (!map) return resolve_imports(src, base_dir, seen);
+    map->files.assign(1, root_display);
+    map->segs.clear();
+    map->err_file.clear();
+    map->err_line = 0;
+    std::size_t total = 0;
+    MapCtx mc;
+    mc.map = map;
+    return resolve_imports_rec(src, base_dir, seen, 0, total, mc, 0, root_display);
 }
 
 } // namespace ember

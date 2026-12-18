@@ -1,0 +1,26 @@
+// expect: 73
+// GA-LANG-04 on the Win64 tree-walker shape: ONE leaf fn main (no helper fns,
+// globals, natives or strings) containing match and defer plus the len checks.
+fn main() -> i64 {
+    let mut arr: i64[6] = [1, 2, 3, 4, 5, 6];
+    let s = arr[..];
+    let mut r: i64 = 0;
+    defer r += 0;
+    r += len(s);                 // 6
+    r += s.len;                  // 6
+    r += s.len();                // 6
+    r += len(arr);               // 6
+    r += arr.len;                // 6
+    let mut i: i64 = 0;
+    while (i < s.len) { r += s[i]; i += 1; }   // 21
+    match (len(s)) {
+        6 if s.len == 6 => { r += 10; }
+        _ => { r += 100; }
+    }
+    let t = arr[..];
+    match (t.len) {
+        6 => { r += len(t) + t.len; }          // 12
+        _ => { r += 1000; }
+    }
+    return r - 0;
+}

@@ -50,6 +50,7 @@ global g_dead: bool = false;
 
 global g_has_lance: i64 = 0;
 global g_has_ward: i64 = 0;
+
 global g_stele_open: i64 = -1;
 global g_stele_guard: i64 = 0;
 global g_reset_hold: i64 = 0;
@@ -66,6 +67,7 @@ fn show_toast(msg_id: i64, ticks: i64) {
 fn enter_room(room: i64, from_east: i64) {
     g_room = room;
     lightmap_ensure_clean(room);
+    snapshot_chamber(room, from_east);
     g_lit_off = room * 432;
     g_lit_amb = (room == 5 && g_boss_defeated != 0) ? 92 : RM_AMBIENT[room];
     maps_load(room);
@@ -117,36 +119,6 @@ fn entities_reset_game() {
     g_boss_state = BOSS_DORMANT;
     g_boss_hp = 9;
     enter_room(0, 0);
-}
-
-fn entities_retry_chamber() {
-    if (g_room == 5 && g_boss_defeated == 0) {
-        rm_braz_mask[5] = 0;
-        lightmap_mark_room_reset(5);
-        g_boss_state = BOSS_DORMANT;
-        g_boss_hp = 9;
-        g_boss_phase = 0;
-        g_boss_inv = 0;
-        g_boss_beam_t = 0;
-    }
-    g_hp = g_max_hp;
-    g_inv = 45;
-    g_dash_t = 0;
-    g_dash_cd = 0;
-    g_pulse_t = 0;
-    g_flare_t = 0;
-    g_shake = 0;
-    g_bump_cd = 0;
-    g_trans_t = 0;
-    g_stele_open = -1;
-    g_stele_guard = 0;
-    g_reset_hold = 0;
-    g_dead = false;
-    enter_room(g_room, 0);
-    if (g_room == 5 && g_boss_defeated == 0) {
-        if ((rm_crack_done[5] & 1) != 0) { lightmap_patch_open(5, 2); }
-        if ((rm_crack_done[5] & 2) != 0) { lightmap_patch_open(5, 15); }
-    }
 }
 
 fn damage_player(src_x: i64, src_y: i64) {

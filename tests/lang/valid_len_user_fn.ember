@@ -1,0 +1,7 @@
+// expect: 42
+// GA-LANG-04: a script fn named len shadows the builtin for the whole program.
+fn len(x: i64) -> i64 { return x * 2; }
+
+fn main() -> i64 {
+    return len(21);
+}

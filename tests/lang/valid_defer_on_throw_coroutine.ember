@@ -1,0 +1,41 @@
+// expect: 21
+// GA-LANG-01 + coroutines: a coroutine body that keeps a defer pending across
+// yields has its unwind handler on the COROUTINE's catch stack (saved and
+// restored at every switch), so (1) the resumer's own try/catch still works
+// between resumes, (2) a throw inside the coroutine, caught inside it, runs
+// the coroutine's pending defers, and (3) nothing leaks into the resumer.
+global N: i64 = 0;
+fn may_throw(v: i64) -> i64 {
+    if (v == 2) { throw 40; }
+    return v;
+}
+fn gen(n: i64) -> i64 {
+    defer N = N + 100;
+    let mut i: i64 = 1;
+    let mut acc: i64 = 0;
+    while (i <= n) {
+        try {
+            defer N = N + 1;
+            acc = acc + may_throw(i);
+        } catch (e) { acc = acc + e; }
+        yield acc;
+        i = i + 1;
+    }
+    return -1;
+}
+fn main() -> i64 {
+    let c = coroutine_start(&gen, 3);
+    let mut last: i64 = 0;
+    let mut caught: i64 = 0;
+    while (!coroutine_done(c)) {
+        let v: i64 = coroutine_next(c);
+        if (v >= 0) { last = v; }
+        // the resumer's own try/catch between resumes (catch stack isolated)
+        try { may_throw(2); } catch (e) { caught = caught + 1; }
+    }
+    // acc: 1, 1+40, 41+3 -> last 44; inner defers 3x, body defer once at return
+    if (last != 44) { return 1; }
+    if (N != 103) { return 2; }
+    if (caught != 4) { return 3; }
+    return 21;
+}

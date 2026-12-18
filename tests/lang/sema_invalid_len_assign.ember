@@ -1,0 +1,9 @@
+// expect-error: cannot assign to slice '.len'
+fn main() -> i64 {
+    let mut a: i64[3] = [1, 2, 3];
+    let mut s = a[..];
+    s.len = 1;
+    s.len += 1;
+    s.len++;
+    return 0;
+}

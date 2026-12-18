@@ -1,0 +1,7 @@
+// expect: 43
+// GA-SAFE-02 (B-F9): a struct-literal field initialized from a const struct folds.
+struct In { a: i64; b: i64; }
+struct Out { inner: In; n: i64; }
+const CI: In = In { a: 40, b: 2 };
+global o: Out = Out { inner: CI, n: 1 };
+fn main() -> i64 { return o.inner.a + o.inner.b + o.n; }

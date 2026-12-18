@@ -1,0 +1,12 @@
+// expect-trap: divide by zero
+// GA-LANG-01: with no try anywhere, a throw still runs every unwound frame's
+// pending defers BEFORE the unhandled-throw trap. mid's defer divides by
+// zero, so the reported trap is the division, not "unhandled throw".
+// Pre-fix: traps with "unhandled throw" (the defer never ran).
+global Z: i64 = 0;
+fn leaf() -> i64 { throw 3; }
+fn mid() -> i64 {
+    defer Z = 10 / Z;
+    return leaf();
+}
+fn main() -> i64 { return mid(); }

@@ -1,0 +1,50 @@
+// expect: 215
+// GA-LANG-01: a throw from a callee runs the pending defers of every script
+// frame it unwinds (innermost frame first, LIFO inside each frame), then the
+// catching frame's pending try-body defers, then the catch body. Frames whose
+// defers are outside the unwound region are untouched.
+// Pre-fix result: 2 (no defer ran on the throw path).
+global G: i64 = 0;
+global T: i64 = 0;
+fn mark(v: i64) -> i64 { T = T * 10 + v; return 0; }
+fn leaf(x: i64) -> i64 {
+    if (x > 0) { throw x; }
+    return 0;
+}
+fn mid(x: i64) -> i64 {
+    defer G = G + 100;
+    defer mark(2);
+    let r: i64 = leaf(x);
+    mark(9);
+    return r;
+}
+fn outer(x: i64) -> i64 {
+    defer mark(1);
+    return mid(x) + 1;
+}
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    // 1. no throw: the normal path is unchanged (9, 2, 1, then 3).
+    try { defer mark(3); r = outer(0); } catch (e) { r = 99; }
+    if (T != 9213 || r != 1 || G != 100) { return 1; }
+    T = 0;
+    G = 0;
+    // 2. leaf throws 5: mid's defers (2, G += 100), outer's (1), main's
+    //    try-body defer (3), then the catch body (5).
+    try { defer mark(3); r = outer(5); } catch (e) { mark(e); r = e; }
+    if (T != 2135) { return 2; }
+    if (r != 5 || G != 100) { return 3; }
+    // 3. the catching frame's defer OUTSIDE the try body is not run by the
+    //    catch: it fires when its own block exits.
+    T = 0;
+    {
+        defer mark(6);
+        try { r = outer(4); } catch (e) { mark(e); }
+        if (T != 214) { return 4; }
+    }
+    if (T != 2146) { return 5; }
+    // r keeps scenario 2's value (the assignment in scenario 3 never ran);
+    // mid's G += 100 ran once in scenario 2 and once in scenario 3.
+    if (r != 5 || G != 200) { return 6; }
+    return r + G + 10;
+}

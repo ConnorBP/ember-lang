@@ -1,0 +1,9 @@
+// expect: 15
+// GA-LANG-04: a non-callable global named len does not block the builtin.
+global len: i64 = 5;
+
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    let s = a[..];
+    return len(s) + s.len + len + len(a) + 1;   // 3 + 3 + 5 + 3 + 1
+}

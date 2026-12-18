@@ -1,0 +1,6 @@
+// expect-error: sub-slice bound must be an integer
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let s: i64[] = a[1.5..3];
+    return s.len;
+}

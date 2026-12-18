@@ -1,0 +1,6 @@
+// expect: 120
+// GA-SAFE-02 (B-F9): `global g: i64[2] = Z;` where Z is a const array folds Z's
+// elements into g at load (it used to start at zero, reading 0).
+const Z: i64[2] = [100, 20];
+global g: i64[2] = Z;
+fn main() -> i64 { return g[0] + g[1]; }

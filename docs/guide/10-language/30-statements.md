@@ -198,7 +198,7 @@ fn demo() {
 // first deferred, runs last
 ```
 
-`defer expr;` schedules `expr` to run when the enclosing block is exited, whether that exit happens by falling off the end of the block, by `return`, by `break`, or by `continue`. Multiple `defer` statements in the same block run in LIFO order: the most recently deferred expression runs first, unwinding back to the earliest one.
+`defer expr;` schedules `expr` to run when the enclosing block is exited, whether that exit happens by falling off the end of the block, by `return`, by `break`, by `continue`, or by a `throw` that leaves the block (also from a called function). Multiple `defer` statements in the same block run in LIFO order: the most recently deferred expression runs first, unwinding back to the earliest one.
 
 ```ember
 fn open_and_use() -> i64 {
@@ -213,7 +213,7 @@ fn open_and_use() -> i64 {
 
 `defer` is scoped to the block it appears in: a `defer` inside an inner `{ }` block fires when that inner block is exited (including via `return`, `break`, or `continue` out of it), not only when the whole function ends.
 
-> **WARNING:** `defer` does not run on a trap or abort-unwind. If the deferred cleanup is something that must happen even when the script hits a runtime trap (a failed `assert_eq_*`, a divide-by-zero, and so on), do not rely on `defer` alone, this is a deliberate v1 limitation, not an oversight. `defer` only guarantees cleanup on the normal control-flow exits: fallthrough, `return`, `break`, and `continue`. Note that an out-of-bounds array or slice index **does** trap (`TrapReason::BoundsCheck`), so it is one of the cases where pending `defer`s do not run — the trap unwinds without running deferred cleanup, exactly like a divide-by-zero or a failed assertion. Indexing is bounds-checked at runtime (and at compile time for literal constant indices); see [40-expressions-operators.md](40-expressions-operators.md) §Indexing.
+> **WARNING:** `defer` does run when a `throw` leaves the block, but it does not run on a trap or abort-unwind. If the deferred cleanup is something that must happen even when the script hits a runtime trap (a failed `assert_eq_*`, a divide-by-zero, and so on), do not rely on `defer` alone, this is a deliberate v1 limitation, not an oversight. `defer` guarantees cleanup on fallthrough, `return`, `break`, `continue` and `throw`, never on a trap. Note that an out-of-bounds array or slice index **does** trap (`TrapReason::BoundsCheck`), so it is one of the cases where pending `defer`s do not run — the trap unwinds without running deferred cleanup, exactly like a divide-by-zero or a failed assertion. Indexing is bounds-checked at runtime (and at compile time for literal constant indices); see [40-expressions-operators.md](40-expressions-operators.md) §Indexing.
 
 ## Expression statements
 

@@ -1,0 +1,51 @@
+// expect: 42
+// GA-LANG-01: nested try, a rethrow from a catch body, and a defer inside a
+// catch body. Every pending defer runs exactly once, LIFO, before control
+// reaches the next catch body. Pre-fix result: 1.
+global T: i64 = 0;
+fn mark(v: i64) -> i64 { T = T * 10 + v; return 0; }
+fn leaf(x: i64) -> i64 { throw x; }
+fn rethrow(x: i64) -> i64 {
+    defer mark(1);
+    try {
+        defer mark(2);
+        leaf(x);
+    } catch (e) {
+        defer mark(3);
+        throw e + 1;
+    }
+    return 0;
+}
+// A defer that uses try/catch internally while the frame unwinds clobbers
+// context_t::thrown_value; the unwind handler must rethrow the ORIGINAL value
+// (it stashes it in a hidden frame slot before running the defers).
+fn quiet() -> i64 {
+    let mut q: i64 = 0;
+    try { throw 50; } catch (e) { q = e; }
+    return q;
+}
+fn clobber(x: i64) -> i64 {
+    defer quiet();
+    return leaf(x);
+}
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    try { r = clobber(6); } catch (e) { r = e; }
+    if (r != 6) { return 2; }
+    r = 0;
+    try {
+        defer mark(4);
+        try {
+            defer mark(5);
+            r = rethrow(6);
+        } catch (e) {
+            mark(e);
+            throw e * 6;
+        }
+    } catch (e2) { r = e2; }
+    // rethrow: 2 (its try body, at its catch), 3 then 1 (the catch-body throw
+    // leaves the function); main: 5 (inner try body), 7 (inner catch body),
+    // 4 (outer try body, at the outer catch).
+    if (T != 231574) { return 1; }
+    return r;
+}
