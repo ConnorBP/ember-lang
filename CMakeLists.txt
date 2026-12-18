@@ -1466,6 +1466,8 @@ ember_passes_case(gc_delete_global_callee_full runtime_trap_gc_delete_global_cal
 ember_passes_case(gc_delete_field_alias_ssa runtime_trap_gc_delete_field_alias.ember 70 "ssa" "use-after-free")
 ember_passes_case(gc_delete_field_alias_scfc runtime_trap_gc_delete_field_alias.ember 70 "ssa,constprop,forward,copyprop" "use-after-free")
 ember_passes_case(gc_delete_field_alias_full runtime_trap_gc_delete_field_alias.ember 70 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco" "use-after-free")
+# delete evaluates its operand once and frees the object it named (index call runs once; collecting index).
+ember_passes_case(gc_delete_once_full valid_gc_root_delete_once.ember 47 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")

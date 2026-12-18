@@ -374,6 +374,20 @@ struct ThinLowerer {
     // object pointer into the frame plan's gc_ptr_frame_offs (dedup'd). No-op
     // when precise GC is off (use_gc_env false). Consumed by emit (c3) to build
     // the CompiledFn's GcFrameMap.
+    static bool delete_target_addressable(const Expr& ex) {
+        if (dynamic_cast<const Ident*>(&ex)) return true;
+        if (dynamic_cast<const DerefExpr*>(&ex)) return true;
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) return true;
+            return fl->base && delete_target_addressable(*fl->base);
+        }
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
+            if (!ix->base) return false;
+            if (ix->base->ty && ix->base->ty->is_slice) return true;
+            return delete_target_addressable(*ix->base);
+        }
+        return false;
+    }
     void add_gc_ptr_slot(int32_t off) {
         if (!ctx.use_gc_env) return;
         for (int32_t o : out.frame.gc_ptr_frame_offs) if (o == off) return;  // dedup
@@ -5314,23 +5328,34 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         return;
     }
     if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
-        LoweredValue pv = lower_expr(*dl->expr);
-        if (pv.kind == LoweredValue::Scalar && pv.vreg != 0) {
+        Place p;
+        const bool addressable = delete_target_addressable(*dl->expr);
+        const bool placed = addressable && resolve_place(*dl->expr, p, /*durable=*/true, /*for_store=*/true);
+        if (addressable && !placed && !dynamic_cast<const Ident*>(dl->expr.get())) {
+            fail("unsupported 'delete' operand place");
+            return;
+        }
+        VReg ptr = 0;
+        if (placed) {
+            LoweredValue pv = read_place(p, loc);
+            if (pv.kind != LoweredValue::Scalar || pv.vreg == 0) { fail("'delete' operand did not lower"); return; }
             int32_t save_slot = alloc_local("__delptr$" + std::to_string(temp_counter++), &type_i64());
+            if (ctx.use_gc_env) { add_gc_ptr_slot(save_slot); stmt_gc_temps.push_back(save_slot); }
             ThinInstr& sv = emit(ThinOp::StoreFrame, 0, pv.vreg, 0, loc);
             sv.meta.frame_off = save_slot; sv.meta.type = &type_i64(); sv.meta.width = 8;
-            Place p;
-            if (resolve_place(*dl->expr, p, /*durable=*/false, /*for_store=*/true)) {
-                VReg z = new_vreg(dl->expr->ty ? dl->expr->ty : &type_i64());
-                ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
-                zi.imm.i = 0; zi.meta.type = dl->expr->ty ? dl->expr->ty : &type_i64(); zi.meta.width = 8;
-                store_place(p, { LoweredValue::Scalar, z, 0, dl->expr->ty }, loc);
-            }
-            VReg ptr = new_vreg(&type_i64());
+            VReg z = new_vreg(dl->expr->ty ? dl->expr->ty : &type_i64());
+            ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
+            zi.imm.i = 0; zi.meta.type = dl->expr->ty ? dl->expr->ty : &type_i64(); zi.meta.width = 8;
+            store_place(p, { LoweredValue::Scalar, z, 0, dl->expr->ty }, loc);
+            ptr = new_vreg(&type_i64());
             ThinInstr& ld = emit(ThinOp::LoadFrame, ptr, 0, 0, loc);
             ld.meta.frame_off = save_slot; ld.meta.type = &type_i64(); ld.meta.width = 8;
-            emit_gc_delete_obj(ptr, loc);
+        } else {
+            LoweredValue pv = lower_expr(*dl->expr);
+            if (pv.kind != LoweredValue::Scalar || pv.vreg == 0) return;
+            ptr = pv.vreg;
         }
+        emit_gc_delete_obj(ptr, loc);
         return;
     }
     if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {

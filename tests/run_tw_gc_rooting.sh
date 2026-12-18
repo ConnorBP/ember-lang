@@ -4,6 +4,7 @@
 #
 #   run_tw_gc_rooting.sh RUNNER CLI LANGDIR
 #
+# runtime_trap_gc_delete_*.ember fixtures are also run: every config must exit 70 (use-after-free).
 # Per file: `// expect: N`; `// flags: --gc-env` is forwarded to the runner.
 # Configs: interp, interp-full (math_matrix_runner --backend interp),
 # tw (the x86-64 tree-walker; x86-64 hosts without an emulator),
@@ -19,7 +20,8 @@ EMU="${MATH_MATRIX_EMULATOR:-}"
 FULL="ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco"
 
 shopt -s nullglob
-FILES=("$LANGDIR"/valid_gc_root_*.ember "$LANGDIR"/valid_gc_index_call_collect.ember)
+FILES=("$LANGDIR"/valid_gc_root_*.ember "$LANGDIR"/valid_gc_index_call_collect.ember
+       "$LANGDIR"/runtime_trap_gc_delete_*.ember)
 if [ ! -e "${FILES[0]}" ]; then
     echo "tw_gc_rooting: no fixtures found in $LANGDIR" >&2
     exit 1
@@ -51,11 +53,15 @@ if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ]; then CONFIGS="$CONFIGS tw"; fi
 FAILS=0; CASES=0
 for F in "${FILES[@]}"; do
     base=$(basename "$F")
+    if [[ "$base" == runtime_trap_* ]]; then
+        v=70; want=70
+    else
     v=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*|\1|p' "$F" | head -1)
     if [ -z "$v" ]; then echo "MISMATCH $base - no expect"; FAILS=$((FAILS + 1)); continue; fi
     want=$(( (v % 256 + 256) % 256 ))
     # 0/1/2/70 collide with ok/trap/usage-or-compile-error exits: a fixture expecting one passes while broken
     case "$want" in 0|1|2|70) echo "MISMATCH $base - expect $v collides with a runner error exit code"; FAILS=$((FAILS + 1)); continue ;; esac
+    fi
     GCENV=()
     if grep -qE '^[[:space:]]*//[[:space:]]*flags:.*--gc-env' "$F"; then GCENV=(--gc-env); fi
     for cfg in $CONFIGS; do
