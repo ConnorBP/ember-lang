@@ -54,20 +54,21 @@ let x: f32 = vec3_x(v);
 
 Because a handle is just an `i64` under the hood, do not cast it `as i64` expecting to inspect a memory address or reinterpret it. The value is meaningless to the script; only the host side knows what it points to.
 
-## Defer Does Not Run on Trap-Unwind
+## Defer Runs on `throw`, Not on a Trap
 
-`defer` runs at scope exit, in LIFO order, on `return`, `break`, `continue`, or normal fallthrough out of the block where it was declared. It does not run when the script traps or aborts.
+`defer` runs at scope exit, in LIFO order, on `return`, `break`, `continue`, normal fallthrough, and when a `throw` carries control out of the block. That includes throws from called functions: every function the thrown value passes through runs its pending defers, and so does the `try` body that catches it, all before the `catch` body starts. An uncaught `throw` also runs every pending defer before the script stops with an unhandled-throw trap.
 
-> **WARNING:** Do not rely on `defer` for cleanup that absolutely must happen even on a hard trap (for example releasing a host-side lock or handle). A trap unwinds without running any pending `defer` statements. This is a deliberate v1 limitation.
+> **WARNING:** A trap is not a `throw`. A division by zero, an out-of-bounds index, a failed `assert_eq_*`, or running out of budget or call depth unwinds straight to the host without running any pending `defer`, and `catch` cannot intercept it. Do not rely on `defer` for cleanup that must survive a hard trap (for example releasing a host-side lock or handle).
 
 ```ember
 fn risky(divisor: i64) -> i64 {
     defer print_string("cleanup ran");
-    return 100 / divisor;
+    if (divisor < 0) { throw divisor; }   // prints "cleanup ran", then the caller's catch runs
+    return 100 / divisor;                 // divisor == 0 traps: "cleanup ran" never prints
 }
 ```
 
-If `divisor` is `0` this traps on the divide, and `cleanup ran` never prints. `defer` is fine for the normal-path cleanup you would write in a destructor or a `finally` block, but it is not a safety net against traps.
+Two details to know: a `defer` that itself throws replaces the value in flight, and the other pending defers still run; and a defer outside the `try` body of the function that catches stays pending until its own block exits.
 
 ## Switch Falls Through Just Like C, With No Compile-Time Check
 

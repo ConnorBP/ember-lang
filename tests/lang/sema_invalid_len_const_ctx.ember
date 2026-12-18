@@ -1,0 +1,6 @@
+// expect-error: uses the length of a slice, which is only known at run time
+// A slice's length is runtime-only: a global initializer cannot fold it (never a silent zero).
+global gs: i64[] = [1, 2, 3];
+global n: i64 = len(gs);
+
+fn main() -> i64 { return n; }

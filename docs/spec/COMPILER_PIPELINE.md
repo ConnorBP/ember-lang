@@ -77,7 +77,7 @@ Annotation: @ (starts an annotation, followed by IDENT and optional
 
 ```
 program      := (annotation* func_decl | struct_decl | enum_decl
-               | global_decl | link_decl | import_decl
+               | global_decl | link_decl | import_decl | namespace_decl
                | static_assert_decl)*
 
 annotation   := '@' IDENT ('(' (literal (',' literal)*)? ')')?
@@ -91,7 +91,8 @@ variant      := IDENT ('=' constexpr_int_expr | '=' constexpr_fn_call)?  // auto
 global_decl  := ('global'|'const') IDENT ':' type '=' expr ';'        // const = immutable global (Section 11.5)
 
 link_decl    := 'link' STRING_LIT ('as' IDENT)? ';'                   // v0.5 cross-module: link "foo.em" as foo; / link "foo" as foo;
-import_decl  := 'import' STRING_LIT ';'                               // parse-time textual inclusion (cycle-detected, deduped)
+import_decl  := 'import' STRING_LIT ';'                               // parse-time textual inclusion (cycle-detected, deduped); the path is relative to the importing file. resolve_imports also fills a SourceMap (src/source_map.hpp: one entry per inlined line -> original file + line) so every diagnostic prints `path:line:col:` for the ORIGINAL file; the inlined text is unchanged. GA-DIAG-04 reuses the map for debug-build trap locations.
+namespace_decl := 'namespace' IDENT '{' (func_decl | struct_decl | enum_decl | global_decl | static_assert_decl)* '}'   // namespaces do not nest; members are renamed M::name; the same namespace may be reopened
 
 static_assert_decl := 'static_assert' '(' expr ',' STRING_LIT ')' ';'  // Tier 1 top-level compile-time assertion (Section 2a + TYPE_SYSTEM §11.5)
 
@@ -107,7 +108,7 @@ param        := IDENT ':' type ('=' literal)?      // optional trailing default 
 // has no keyword. This is a BUNDLING/linking concern (what the loader/linker
 // honors), distinct from in-module name scoping (namespaces, ROADMAP Tier 6).
 
-type         := prim_type | IDENT              // IDENT = struct name
+type         := prim_type | IDENT | IDENT '::' IDENT   // IDENT = struct/enum name; M::P is a type declared in `namespace M`. Inside M a bare P resolves to M::P first, then to the top level. A link alias (`link "x" as m`) cannot name a type.
                | type '[' INT_LIT ']'          // fixed array
                | type '[' ']'                  // slice
                | 'fn'                          // Tier 2: bare function-handle type (i64 with is_fn_handle=true)
@@ -161,7 +162,7 @@ call_suffix  := '(' arg_list? ')'
 index_suffix := '[' expr ']'
 field_suffix := '.' IDENT
 enum_access  := '::' IDENT                                   // Tier 1: E::A enum-variant access (value); also the v0.5 mod::fn cross-module selector
-view_suffix  := '[' '.' '.' ']'                              // arr[..] whole-array view, MEMORY_AND_GC.md Section 3
+view_suffix  := '[' expr? '..' expr? ']'                       // arr[..] whole-array view (MEMORY_AND_GC.md Section 3) and the sub-slices s[a..b], s[a..], s[..b]: the base's slice type, 0 <= a <= b <= len else a BoundsCheck trap (TYPE_SYSTEM.md Section 4). Also M::E::B (enum_access twice) names a namespaced enum value.
 primary      := INT_LIT | FLOAT_LIT | STRING_LIT | RAW_STRING_LIT | BOOL_LIT
                | IDENT | '(' expr ')' | struct_literal | array_literal
 struct_literal := IDENT '{' (IDENT ':' expr (',' IDENT ':' expr)*)? '}'
@@ -673,7 +674,7 @@ struct IrFunction {
   its expression to prevent a later fallthrough edge from running it twice.
   Cleanup runs while lexical locals remain live, so ordinary scope and
   declaration-before-use checks permit local references. Trap/longjmp remains
-  non-local and bypasses defer cleanup; no exception unwinding is implemented.
+  non-local and bypasses defer cleanup; a `throw` runs pending defers in every frame it unwinds (unwind pads, CODEGEN_SPEC §13).
 - **`switch` statement**: scrutinee is a compile-time-known integer
   type (signed or unsigned, any width) - non-integer scrutinee is a
   compile error. Case labels must be compile-time-constant integer

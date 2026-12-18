@@ -1,0 +1,8 @@
+// flags: --strict-globals
+// expect-error: global 'o' initializer is not a compile-time constant
+// GA-SAFE-02: one unfoldable field of an aggregate initializer is enough, and arithmetic over a
+// const aggregate element (`Z[0] + 1`) is not folded either.
+struct O { a: i64; b: i64; }
+const Z: i64[2] = [1, 2];
+global o: O = O { a: 5, b: Z[0] + 1 };
+fn main() -> i64 { return o.a; }

@@ -1,0 +1,5 @@
+// expect-error: importdiag/bad_sema.ember:3:
+// A sema error two imports deep keeps its own file and line (GA-DIAG-01).
+import "importdiag/mid.ember";
+
+fn main() -> i64 { return mid_fn(); }

@@ -1,0 +1,6 @@
+// expect-error: len requires a slice or array (got P)
+struct P { len: i64; w: i64; }
+fn main() -> i64 {
+    let p = P { len: 3, w: 1 };
+    return len(p);
+}

@@ -585,6 +585,7 @@ if(APPLE)
     add_executable(emit_arm64_test tests/emit_arm64_test.cpp)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(emit_arm64_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
     add_test(NAME emit_arm64 COMMAND emit_arm64_test)
     # dbg_lambda_test is a self-described TEMPORARY debug harness (it dumps
     # thin IR + ARM64 bytes and asserts nothing), so it is not a test gate:
@@ -608,6 +609,7 @@ if(APPLE)
     add_executable(thin_interp_test tests/thin_interp_test.cpp)
     target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(thin_interp_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
     add_test(NAME thin_interp COMMAND thin_interp_test)
     set_tests_properties(thin_interp PROPERTIES TIMEOUT 60)
     # Phase 6c: the AAPCS64 aggregate classifier unit tests (pure logic, no JIT).
@@ -1014,6 +1016,7 @@ target_link_libraries(try_catch_test PRIVATE
 if(WIN32)
     target_link_libraries(try_catch_test PRIVATE kernel32)
 endif()
+target_compile_definitions(try_catch_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME try_catch COMMAND try_catch_test)
 
 # v1.0 Tier 2 parameterized function types: `fn(Args)->Ret` as a type, closing
@@ -1257,6 +1260,16 @@ add_test(NAME self_hosted_preview_smoke
             -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/preview_smoke_input.ember
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
 set_tests_properties(self_hosted_preview_smoke PROPERTIES TIMEOUT 60)
+# GA-LANG-01: the self-hosted compiler agrees with the native compilers on a
+# same-function throw (cg_compile_throw runs the throwing function's defers).
+# Only same_fn: cross-frame semantics deliberately differ in the preview.
+add_test(NAME self_hosted_preview_defer_on_throw_same_fn
+    COMMAND ${CMAKE_COMMAND}
+            -DPREVIEW_EXE=${EMBER_SELFHOST_PREVIEW}
+            -DINPUT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_defer_on_throw_same_fn.ember
+            -DEXPECT=15 -DCHECK_BANNER=OFF
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfhost_preview_smoke.cmake)
+set_tests_properties(self_hosted_preview_defer_on_throw_same_fn PROPERTIES TIMEOUT 60)
 endif()
 
 # End-to-end bundler test: bundle .ember scripts into standalone exes, run
@@ -1285,6 +1298,11 @@ add_test(NAME ember_test_cli COMMAND ember_cli test ${CMAKE_CURRENT_SOURCE_DIR}/
             --trust-test-flags
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 300)
+add_test(NAME ember_test_false_green
+         COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ember_test_false_green
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ember_test_false_green.cmake)
+set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
 
 # End-to-end H12 regression: invoke the real CLI emit-em path, then load the
 # artifact and inspect its nonzero initialized-global bytes.
@@ -1343,6 +1361,22 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+# GA-LANG-03 (namespaced struct/enum types): full pass pipeline must match the no-pass result.
+ember_passes_case(b3_ns_struct_qualified valid_ns_struct_qualified.ember 60 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_gc_qualified valid_ns_struct_gc_qualified.ember 31 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_slices valid_len_slices.ember 216 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_const_ctx valid_len_const_ctx.ember 31 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_struct_fn_field valid_len_struct_fn_field.ember 47 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_enum_qualified valid_ns_enum_qualified.ember 100 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_enum_guard_try valid_enum_guard_try.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_import valid_ns_types_import.ember 29 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_fstring valid_ns_types_fstring.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # Namespace-qualified global layout: same-named globals in namespace A / B / top level
 # (different types + sizes) each get their own slot under the IR backend too.
 foreach(spec dce licm cse,gvn)
@@ -1386,6 +1420,36 @@ ember_passes_case(slice_bounds valid_slice_bounds_passes.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,sccp,spill_elim,peephole")
 ember_passes_case(string_decrypt valid_string_decrypt_passes.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+# GA-LANG-04 sub-slicing (b3): each runnable/trapping fixture under bounds-elim alone and the full spec.
+set(EMBER_B3_FULL_SPEC "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_subslice_basic valid_subslice_basic.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_basic_be valid_subslice_basic.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_order valid_subslice_order.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_order_be valid_subslice_order.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_order_leaf valid_subslice_order_leaf.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_order_leaf_be valid_subslice_order_leaf.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_const_bounds valid_subslice_const_bounds.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_const_bounds_be valid_subslice_const_bounds.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_escape_ok valid_subslice_escape_ok.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_escape_ok_be valid_subslice_escape_ok.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_const_interplay valid_subslice_const_interplay.ember 59 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_const_interplay_be valid_subslice_const_interplay.ember 59 "bounds-elim")
+ember_passes_case(b3_subslice_matchdefer valid_subslice_matchdefer.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_matchdefer_be valid_subslice_matchdefer.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_loop_inrange valid_subslice_loop_inrange.ember 15 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_loop_inrange_be valid_subslice_loop_inrange.ember 15 "bounds-elim")
+ember_passes_case(b3_subslice_loop_hi_inrange valid_subslice_loop_hi_inrange.ember 15 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_loop_hi_inrange_be valid_subslice_loop_hi_inrange.ember 15 "bounds-elim")
+ember_passes_case(b3_subslice_trap_hi runtime_trap_subslice_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_hi_be runtime_trap_subslice_hi.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_lo_gt_hi runtime_trap_subslice_lo_gt_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_lo_gt_hi_be runtime_trap_subslice_lo_gt_hi.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_negative runtime_trap_subslice_negative.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_negative_be runtime_trap_subslice_negative.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_loop runtime_trap_subslice_loop.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_be runtime_trap_subslice_loop.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_hi runtime_trap_subslice_loop_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_hi_be runtime_trap_subslice_loop_hi.ember 70 "bounds-elim" "bounds check")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
@@ -1471,6 +1535,30 @@ ember_passes_case(inline_recursion_skip valid_inline_recursion_skip.ember 142
     inline,simplifycfg,dce)
 ember_passes_case(inline_opt_validation optimization_validation.ember 177
     inline,constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr)
+# GA-LANG-01: throw runs pending defers, under the optimizer (passes decline or
+# serialize around the unwind pads). The lang suite runs with no passes.
+foreach(t "same_fn;15" "cross_frame;215" "nested;42" "loop;33" "defer_throws;9" "depth;200")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    ember_passes_case(defer_on_throw_${t_name}_ci valid_defer_on_throw_${t_name}.ember ${t_exp}
+        "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr")
+    ember_passes_case(defer_on_throw_${t_name}_cse valid_defer_on_throw_${t_name}.ember ${t_exp} "cse,gvn,tailcall")
+endforeach()
+ember_passes_case(defer_on_throw_unhandled_ci runtime_trap_defer_on_throw_unhandled.ember 70
+    "constprop,forward,dse,simplifycfg,sccp" "divide by zero")
+# GA-LANG-01: the .em v5 round trip (validate_catch_balance + landing validators
+# accept the unwind pads; the loaded module behaves like the source).
+foreach(t "valid_defer_on_throw_same_fn;15" "valid_defer_on_throw_cross_frame;215"
+          "valid_defer_on_throw_nested;42" "valid_defer_on_throw_loop;33"
+          "valid_defer_on_throw_defer_throws;9")
+    list(GET t 0 t_name)
+    list(GET t 1 t_exp)
+    add_test(NAME defer_on_throw_em_${t_name}
+        COMMAND ${CMAKE_COMMAND} -DEMBER_CLI=$<TARGET_FILE:ember_cli>
+                -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${t_name}.ember
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/${t_name}.em -DEXPECT=${t_exp}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ns_globals_em_roundtrip.cmake)
+endforeach()
 # Stage 2/3 ThinIR optimizer completion: SSA-lite (ssa/mem2reg) + inlining
 # (inline) + self-recursive tail-call optimization (tco) composed with the
 # full optimization pipeline.
@@ -1758,6 +1846,7 @@ set_tests_properties(fix2_interp_lifecycle_tick PROPERTIES TIMEOUT 60)
 #   x86ir_emit_repair      x86ir R2/R3/R5/R6/R8 (emit-only, never executes x86 bytes)
 add_executable(x86tw_repair_test tests/x86tw_repair_test.cpp)
 target_link_libraries(x86tw_repair_test PRIVATE ember ember_frontend ember_ed25519)
+target_compile_definitions(x86tw_repair_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
 add_test(NAME x86tw_repair COMMAND x86tw_repair_test)
 
 add_executable(regalloc_save_slot_test tests/regalloc_save_slot_test.cpp)

@@ -1,0 +1,7 @@
+// expect-error: importdiag/bad_sema.ember:3:
+// expect-error-count: 1
+// A sema error inside an imported file is reported against that file and its
+// ORIGINAL line, not as a shifted line of the inlined text (GA-DIAG-01).
+import "importdiag/bad_sema.ember";
+
+fn main() -> i64 { return 0; }

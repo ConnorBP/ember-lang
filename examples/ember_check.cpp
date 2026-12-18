@@ -11,6 +11,7 @@
 // must exit 0 here (they parse fine - sema_invalid_* only fails later at sema);
 // every invalid_* case must exit nonzero here (syntactic errors).
 #include "import.hpp"
+#include "diag_util.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "safety.hpp"
@@ -41,16 +42,21 @@ int main(int argc, char** argv) {
     // import_* tests find their lib/lib2/lib3/sub support files).
     std::string base_dir = std::filesystem::path(argv[1]).parent_path().string();
     std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
     try {
-        src = ember::resolve_imports(src, base_dir, seen);
+        src = ember::resolve_imports(src, base_dir, seen, &smap, argv[1]);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
+        if (smap.err_line)
+            std::fprintf(stderr, "IMPORT_ERROR: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else
+            std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
         return 1;
     }
 
     auto lr = ember::tokenize(src, argv[1]);
     if (!lr.ok) {
-        std::fprintf(stderr, "LEX_ERROR: %s\n", lr.error.c_str());
+        std::fprintf(stderr, "LEX_ERROR: %s\n",
+                     ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         return 1;
     }
 
@@ -65,7 +71,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!pr.ok) {
-        std::fprintf(stderr, "PARSE_ERROR:\n%s", pr.error.c_str());
+        std::fprintf(stderr, "PARSE_ERROR:\n");
+        for (const auto& l : ember::parse_diag_lines(smap, pr)) std::fprintf(stderr, "%s\n", l.c_str());
         return 1;
     }
 

@@ -3,7 +3,16 @@ if(NOT DEFINED PREVIEW_EXE OR NOT DEFINED INPUT_SOURCE)
 endif()
 # read_line expects the stdin payload to be the path, not the source contents.
 # Generate it here so CMake's path uses forward slashes on Windows too.
-set(stdin_file "${CMAKE_CURRENT_BINARY_DIR}/selfhost_preview_stdin.txt")
+# Optional: -DEXPECT=<rc> (default 42), -DCHECK_BANNER=OFF. The stdin file is
+# named after the input so parallel tests never share it.
+if(NOT DEFINED EXPECT)
+    set(EXPECT 42)
+endif()
+if(NOT DEFINED CHECK_BANNER)
+    set(CHECK_BANNER ON)
+endif()
+get_filename_component(input_name "${INPUT_SOURCE}" NAME_WE)
+set(stdin_file "${CMAKE_CURRENT_BINARY_DIR}/selfhost_preview_stdin_${input_name}.txt")
 file(WRITE "${stdin_file}" "${INPUT_SOURCE}\n")
 set(_emu "")
 if(DEFINED EMULATOR AND NOT EMULATOR STREQUAL "")
@@ -16,10 +25,10 @@ execute_process(
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     TIMEOUT 60)
-# The fixture computes twice(21), proving the generated code actually ran.
-if(NOT rc EQUAL 42)
-    message(FATAL_ERROR "self-host preview returned ${rc}, expected 42\nstdout:\n${out}\nstderr:\n${err}")
+# The default fixture computes twice(21), proving the generated code actually ran.
+if(NOT rc EQUAL ${EXPECT})
+    message(FATAL_ERROR "self-host preview returned ${rc}, expected ${EXPECT}\nstdout:\n${out}\nstderr:\n${err}")
 endif()
-if(NOT out MATCHES "ember self-host preview")
+if(CHECK_BANNER AND NOT out MATCHES "ember self-host preview")
     message(FATAL_ERROR "preview banner missing\nstdout:\n${out}")
 endif()

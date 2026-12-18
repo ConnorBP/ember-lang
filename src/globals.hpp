@@ -224,6 +224,57 @@ inline bool global_fold_f32(const Expr& e, float& out) {
     return try_eval_const_f32(e, out);
 }
 
+// GA-SAFE-02 (B-F9): the const globals of a program, keyed by canonical key
+// (`Ns::name` / bare `name`), so a global initializer that NAMES a const
+// aggregate (`global g: i64[2] = Z;`, `Out { inner: CI }`, `Z[1]`, `S.f`,
+// `T[0].f`) can be resolved to the const's folded literal and baked like a
+// literal written in place. `ns` is the namespace of the global being
+// initialized (an unqualified name resolves `Ns::n` first, then top-level `n`,
+// like sema). Only a `const` global resolves: a mutable global's value is not
+// known at load. Sema has already folded every leaf of a const aggregate to a
+// literal, so the resolved node is a StructLit/ArrayLit/literal tree.
+struct GlobalConstRefs {
+    std::unordered_map<std::string, const GlobalDecl*> by_key;
+    std::string ns;
+    explicit GlobalConstRefs(const Program& prog) {
+        for (const auto& g : prog.globals)
+            if (g.is_const && g.init) by_key.emplace(g.key(), &g);
+    }
+};
+
+inline const Expr* global_resolve_ref(const Expr* e, const GlobalConstRefs* refs, int depth = 0) {
+    if (!e || !refs || depth > 64) return e;
+    if (auto* id = dynamic_cast<const Ident*>(e)) {
+        if (!refs->ns.empty() && id->name.find("::") == std::string::npos) {
+            auto q = refs->by_key.find(refs->ns + "::" + id->name);
+            if (q != refs->by_key.end()) return global_resolve_ref(q->second->init.get(), refs, depth + 1);
+        }
+        auto q = refs->by_key.find(id->name);
+        if (q != refs->by_key.end()) return global_resolve_ref(q->second->init.get(), refs, depth + 1);
+        return e;
+    }
+    if (auto* f = dynamic_cast<const FieldExpr*>(e)) {
+        const Expr* b = global_resolve_ref(f->base.get(), refs, depth + 1);
+        if (auto* sl = dynamic_cast<const StructLit*>(b))
+            for (const auto& kv : sl->fields)
+                if (kv.first == f->field) return global_resolve_ref(kv.second.get(), refs, depth + 1);
+        return e;
+    }
+    if (auto* ix = dynamic_cast<const IndexExpr*>(e)) {
+        const Expr* b = global_resolve_ref(ix->base.get(), refs, depth + 1);
+        if (auto* al = dynamic_cast<const ArrayLit*>(b)) {
+            int64_t i = 0;
+            bool have = false;
+            if (ix->index_is_const) { i = ix->index_const_value; have = true; }
+            else if (ix->index) have = try_eval_const_i64(*ix->index, i);
+            if (have && i >= 0 && size_t(i) < al->elements.size())
+                return global_resolve_ref(al->elements[size_t(i)].get(), refs, depth + 1);
+        }
+        return e;
+    }
+    return e;
+}
+
 // Const-fold a single scalar field/element initializer into a byte buffer at
 // `dst`. Writes 1/2/4/8 bytes per the type's width; leaves the slot UNCHANGED
 // (zero from the host's init) when the expr is non-const (same rule as a
@@ -291,12 +342,16 @@ inline bool fold_scalar_init(const Expr& init, const Type* ty, uint8_t* dst) {
 // `limit` is the block size; `as_backing` is true only for the top-level
 // slice global's backing region (the one place an ArrayLit of a SLICE type
 // is laid out element by element).
-inline void write_aggregate_init(const Expr& init, const Type* ty,
+inline void write_aggregate_init(const Expr& init_in, const Type* ty,
                                  uint8_t* base, size_t offset,
                                  const StructLayoutTable& structs,
                                  size_t limit, bool as_backing = false,
-                                 int depth = 0) {
+                                 int depth = 0,
+                                 const GlobalConstRefs* refs = nullptr) {
     if (!ty || depth > 64) return;
+    // B-F9: an initializer that names a const aggregate (or a field / index
+    // chain into one) bakes that const's folded value.
+    const Expr& init = *global_resolve_ref(&init_in, refs);
     // K2: a slice embedded in an aggregate has no backing storage in the
     // block; its {ptr,len} header is never baked from literal data.
     if (ty->is_slice && !as_backing) return;
@@ -311,16 +366,17 @@ inline void write_aggregate_init(const Expr& init, const Type* ty,
             size_t foff = offset + size_t(fit->second.offset);
             size_t fsz = global_value_bytes(ft, &structs);
             if (fsz == 0 || !global_range_ok(foff, fsz, limit)) continue;
+            const Expr* fe = global_resolve_ref(kv.second.get(), refs);
             if (ft && (ft->is_fn_handle || ft->is_lambda)) {
-                fold_callable_init(*kv.second, ft, base + foff);
-            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(kv.second.get())) {
+                fold_callable_init(*fe, ft, base + foff);
+            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(fe)) {
                 // nested struct literal field
-                write_aggregate_init(*nested_sl, ft, base, foff, structs, limit, false, depth + 1);
-            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(kv.second.get())) {
+                write_aggregate_init(*nested_sl, ft, base, foff, structs, limit, false, depth + 1, refs);
+            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(fe)) {
                 // nested array literal field (a fixed-array struct field)
-                write_aggregate_init(*nested_al, ft, base, foff, structs, limit, false, depth + 1);
+                write_aggregate_init(*nested_al, ft, base, foff, structs, limit, false, depth + 1, refs);
             } else {
-                fold_scalar_init(*kv.second, ft, base + foff);
+                fold_scalar_init(*fe, ft, base + foff);
             }
         }
     } else if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
@@ -335,14 +391,15 @@ inline void write_aggregate_init(const Expr& init, const Type* ty,
             if (i > (SIZE_MAX - offset) / elem_sz) return;
             size_t eoff = offset + i * elem_sz;
             if (!global_range_ok(eoff, elem_sz, limit)) return;
+            const Expr* ee = global_resolve_ref(al->elements[i].get(), refs);
             if (elem_ty->is_fn_handle || elem_ty->is_lambda) {
-                fold_callable_init(*al->elements[i], elem_ty, base + eoff);
-            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(al->elements[i].get())) {
-                write_aggregate_init(*nested_sl, elem_ty, base, eoff, structs, limit, false, depth + 1);
-            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(al->elements[i].get())) {
-                write_aggregate_init(*nested_al, elem_ty, base, eoff, structs, limit, false, depth + 1);
+                fold_callable_init(*ee, elem_ty, base + eoff);
+            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(ee)) {
+                write_aggregate_init(*nested_sl, elem_ty, base, eoff, structs, limit, false, depth + 1, refs);
+            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(ee)) {
+                write_aggregate_init(*nested_al, elem_ty, base, eoff, structs, limit, false, depth + 1, refs);
             } else {
-                fold_scalar_init(*al->elements[i], elem_ty, base + eoff);
+                fold_scalar_init(*ee, elem_ty, base + eoff);
             }
         }
     }
@@ -353,8 +410,12 @@ inline void write_aggregate_init(const Expr& init, const Type* ty,
 // with no init, or a non-const init, is left as-is (zero from the host's init).
 inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
     size_t baked = 0;
+    GlobalConstRefs refs(prog);
     for (const auto& g : prog.globals) {
         if (!g.init) continue;                       // no initializer -> leave zero
+        refs.ns = g.ns;
+        // B-F9: `global g: T = CONST_AGG;` / `= CONST_AGG[i].f` bakes the const's value.
+        const Expr& init = *global_resolve_ref(g.init.get(), &refs);
         const std::string gk = g.key();              // canonical qualified key (Ns::g / bare g)
         // resolve the per-global byte offset. Typed offsets (c3) for aggregate
         // globals; fall back to the legacy flat index*8 when the host hasn't
@@ -385,10 +446,10 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
 
         if (t && (t->is_fn_handle || t->is_lambda)) {
             // K1: `global g: fn(..) = &f;` / a capture-free lambda literal.
-            if (fold_callable_init(*g.init, t, slot)) ++baked;
+            if (fold_callable_init(init, t, slot)) ++baked;
         } else if (t && (t->is_int())) {
             int64_t v;
-            if (global_fold_i64(*g.init, v)) {
+            if (global_fold_i64(init, v)) {
                 size_t w = t->byte_size(); if (w == 0) w = 8;
                 std::memcpy(slot, &v, w);
                 ++baked;
@@ -403,20 +464,20 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             // f64 bytes, matching codegen's FloatLit f64 path exactly.
             if (t->prim == Prim::F64) {
                 double v;
-                if (global_fold_f64(*g.init, v)) {
+                if (global_fold_f64(init, v)) {
                     std::memcpy(slot, &v, 8);
                     ++baked;
                 }
             } else {
                 float v;
-                if (global_fold_f32(*g.init, v)) {
+                if (global_fold_f32(init, v)) {
                     std::memcpy(slot, &v, 4);
                     ++baked;
                 }
             }
         } else if (t && t->is_bool()) {
             bool v;
-            if (try_eval_const_bool(*g.init, v)) {
+            if (try_eval_const_bool(init, v)) {
                 int64_t iv = v ? 1 : 0;
                 size_t w = t->byte_size(); if (w == 0) w = 1;
                 std::memcpy(slot, &iv, w);
@@ -431,7 +492,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             // (Globals with non-literal string initializers, e.g. `global g =
             //  make_str();`, stay zero — the JIT'd fn doesn't exist at load, same
             // as the int/float/bool non-const case above.)
-            if (auto* lit = dynamic_cast<const StringLit*>(g.init.get())) {
+            if (auto* lit = dynamic_cast<const StringLit*>(&init)) {
                 int64_t h = gic.string_alloc_fn(lit->s.c_str(), int64_t(lit->s.size()));
                 std::memcpy(slot, &h, 8);
                 ++baked;
@@ -455,7 +516,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                     auto bit = gic.backing_offsets->find(gk);
                     if (bit != gic.backing_offsets->end()) {
                         size_t back_off = bit->second;
-                        if (auto* al = dynamic_cast<const ArrayLit*>(g.init.get())) {
+                        if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
                             const size_t esz = global_value_bytes(t->elem.get(), gic.structs);
                             const size_t n = al->elements.size();
                             // the whole backing region must lie in the block
@@ -463,7 +524,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                                 !global_range_ok(back_off, n * esz, limit))
                                 continue;
                             write_aggregate_init(*al, t, gic.bytes.data(), back_off, *gic.structs,
-                                                 limit, /*as_backing=*/true);
+                                                 limit, /*as_backing=*/true, 0, &refs);
                             // seed the {ptr,len} slot: ptr = backing_off (relative),
                             // len = element count.
                             uint64_t rel_ptr = back_off;
@@ -476,7 +537,8 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                 } else {
                     // struct or fixed-array global: fold directly into the
                     // slot at its offset.
-                    write_aggregate_init(*g.init, t, gic.bytes.data(), offset, *gic.structs, limit);
+                    write_aggregate_init(init, t, gic.bytes.data(), offset, *gic.structs, limit,
+                                         false, 0, &refs);
                     ++baked;
                 }
             }

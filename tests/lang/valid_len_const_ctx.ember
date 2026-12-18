@@ -1,0 +1,23 @@
+// expect: 31
+// GA-LANG-04 decision: the .len of a fixed array / string literal FOLDS (it is
+// a compile-time constant) in a global initializer, a static_assert, an array
+// index and a constexpr fn. A slice's .len is runtime-only (see
+// sema_invalid_len_const_ctx.ember).
+global arr: i64[4] = [0, 0, 0, 0];
+global n: i64 = arr.len;                 // 4, folded at load
+global m: i64 = len(arr) * 2 + 1;        // 9
+global k: i64 = "hello".len;             // 5
+static_assert(arr.len == 4, "array len is a constant");
+static_assert(len("abc") == 3, "string literal len is a constant");
+
+constexpr fn cf(x: i64) -> i64 {
+    let t: i64[3] = [1, 2, 3];
+    return len(t) + x;
+}
+
+fn main() -> i64 {
+    let loc: i64[7] = [0, 0, 0, 0, 0, 0, 9];
+    static_assert(loc.len == 7, "local array len");
+    let last = loc[loc.len - 1];         // 9
+    return n + m + k + cf(1) + last;
+}
