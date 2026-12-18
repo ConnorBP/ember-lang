@@ -252,6 +252,8 @@ run_one tests/lang/runtime_trap_blist_index_past_len.ember    "TRAP bounds check
 run_one tests/lang/valid_blist_push_pop.ember                 "RESULT 94"
 run_one tests/lang/valid_blist_insert_remove.ember            "RESULT 1"
 run_one tests/lang/runtime_trap_blist_push_full.ember        "TRAP bounds check"
+run_one tests/lang/valid_foreach_fixed_array.ember          "RESULT 190"
+run_one tests/lang/valid_foreach_blist.ember                "RESULT 98"
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -1,0 +1,23 @@
+// expect: 45
+// GA-LANG-14 phase 1: defer runs at the end of every iteration, also on continue.
+fn main() -> i64 {
+    let mut cnt: i64 = 0;
+    let mut sum: i64 = 0;
+    let a: i64[3] = [1, 2, 3];
+    for (x in a) {
+        defer cnt += 1;
+        if (x == 2) { continue; }
+        sum += x;
+    }
+    // cnt = 3, sum = 4
+    let mut l: i64[..4];
+    push(l, 10); push(l, 20); push(l, 30);
+    let mut c2: i64 = 0;
+    for (x in l) {
+        defer c2 += 1;
+        if (x == 20) { continue; }
+        sum += x;
+    }
+    // c2 = 3, sum = 44
+    return sum + (cnt == 3 && c2 == 3 ? 1 : 0);
+}

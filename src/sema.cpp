@@ -2144,6 +2144,7 @@ struct Checker {
     void tc_rewrite_stmt(Block& b, size_t si);
     void tc_rewrite_blist_let(Block& b, size_t si, LetStmt& ls, ArrayLit& al, const Type& items);
     void tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es);
+    bool tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe);
     bool tc_try_pop(CallExpr& c);
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
     const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
@@ -6461,6 +6462,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 fe->kind = IterableKind::Array;
                 fe->array_elem_ty = elem_ty;  // codegen reads this for the array branch
             }
+        } else if (iter_ty && (tc_items(iter_ty) || (iter_ty->array_len > 0 && !iter_ty->is_slice))) {
+            sema_err("for-each over a bounded list or fixed array needs a variable path (e.g. `for (x in pool)`); "
+                "assign the expression to a local first", fe->iter->loc.line, fe->iter->loc.col);
+            elem_ty = &type_i64();
         } else {
             sema_err("for-each iterable must be a slice, array handle, or map/host collection handle (got "
                 + (iter_ty ? iter_ty->to_string() : std::string("?")) + ")",
@@ -9814,6 +9819,7 @@ SemaResult sema(Program& prog,
 // ArrayLit check to report.
 void Checker::tc_rewrite_stmt(Block& b, size_t si) {
     if (auto* es = dynamic_cast<ExprStmt*>(b.stmts[si].get())) { tc_rewrite_list_call(b, si, *es); return; }
+    if (auto* fe = dynamic_cast<ForEachStmt*>(b.stmts[si].get())) { tc_rewrite_foreach(b, si, *fe); return; }
     auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
     if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
     auto* al = dynamic_cast<ArrayLit*>(ls->init.get());
@@ -10119,6 +10125,58 @@ bool Checker::tc_try_pop(CallExpr& c) {
     return true;
 }
 
+// Move every non-literal index sub-expression of a pure path into an auto-typed
+// `let __tc$kK = <index>;` temp (appended to `out`, left to right), so the path can be cloned and
+// re-read without re-evaluating its indexes.
+static void tc_freeze_path(Expr& e, std::vector<StmtPtr>& out, int& counter) {
+    if (auto* f = dynamic_cast<FieldExpr*>(&e)) { tc_freeze_path(*f->base, out, counter); return; }
+    if (auto* d = dynamic_cast<DerefExpr*>(&e)) { tc_freeze_path(*d->operand, out, counter); return; }
+    if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+        tc_freeze_path(*ix->base, out, counter);
+        if (dynamic_cast<IntLit*>(ix->index.get())) return;
+        const Loc il = ix->index->loc;
+        const std::string tmp = tc::temp_name("k", counter++);
+        out.push_back(tc::let(tmp, nullptr, std::move(ix->index), false, il));
+        ix->index = tc::ident(tmp, il);
+    }
+}
+
+// for (x in P) body, P a pure path of type T[..N] or T[N]: an index loop that re-reads len (list)
+// each iteration; x is a mutable copy of the element.
+bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
+    if (!fe.iter || !tc::is_pure_path(*fe.iter)) return false;
+    const Type* t = tc_peek(*fe.iter);
+    if (!t) return false;
+    const Type* items = tc_items(t);
+    const bool fixed = !items && t->array_len > 0 && !t->is_slice && !t->is_gc_ref && t->elem;
+    if (!(items && items->elem) && !fixed) return false;
+    const Type* elem = items ? items->elem.get() : t->elem.get();
+    const Loc l = fe.loc;
+    const int K = tc_counter++;
+    auto bs = std::make_unique<BlockStmt>();
+    bs->loc = l;
+    auto& out = bs->block.stmts;
+    ExprPtr path = std::move(fe.iter);
+    tc_freeze_path(*path, out, tc_counter);
+    auto i64t = [&]() { return std::make_shared<Type>(type_i64()); };
+    const std::string iname = tc::temp_name("i", K);
+    auto init = tc::let(iname, i64t(), tc::int_lit(0, l), true, l);
+    ExprPtr limit = items ? tc::field(tc::clone_pure(*path), "len", l)
+                          : tc::int_lit(int64_t(t->array_len), l);
+    ExprPtr cond = tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), std::move(limit), l);
+    ExprPtr step = tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add);
+    Block body;
+    body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(*elem),
+                                 tc::index(tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
+    auto inner = std::make_unique<BlockStmt>();
+    inner->loc = fe.body.stmts.empty() ? l : fe.body.stmts[0]->loc;
+    inner->block = std::move(fe.body);
+    body.stmts.push_back(std::move(inner));
+    out.push_back(tc::for_stmt(std::move(init), std::move(cond), std::move(step), std::move(body), l));
+    b.stmts[si] = std::move(bs);
+    return true;
+}
+
 // Statement forms of push / insert / remove / remove_swap / clear on a bounded list: the call
 // statement becomes a block with the argument temps, the explicit bounds checks and the stores.
 // Anything that is not a pure-path list (or not a list) is left for normal resolution.
@@ -10151,20 +10209,8 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     const int K = tc_counter++;
     auto& out = bs->block.stmts;
     // (a) freeze the non-literal index expressions inside the path, left to right
-    std::function<void(Expr&)> freeze = [&](Expr& e) {
-        if (auto* f = dynamic_cast<FieldExpr*>(&e)) { freeze(*f->base); return; }
-        if (auto* d = dynamic_cast<DerefExpr*>(&e)) { freeze(*d->operand); return; }
-        if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
-            freeze(*ix->base);
-            if (dynamic_cast<IntLit*>(ix->index.get())) return;
-            const Loc il = ix->index->loc;
-            const std::string tmp = tc::temp_name("k", tc_counter++);
-            out.push_back(tc::let(tmp, nullptr, std::move(ix->index), false, il));
-            ix->index = tc::ident(tmp, il);
-        }
-    };
     ExprPtr path = std::move(*a1);
-    freeze(*path);
+    tc_freeze_path(*path, out, tc_counter);
     auto L = [&]() { return tc::clone_pure(*path); };
     auto itemsOf = [&](Loc at) { return tc::internal_field(L(), "items", at); };
     auto lenR = [&](Loc at) { return tc::field(L(), "len", at); };

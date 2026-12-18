@@ -2382,7 +2382,9 @@ int main() {
                           {"blist_elem_shapes", 59}, {"blist_eval_order", 88},
                           {"blist_pop_struct_positions", 100}, {"blist_handle_field_collisions", 31},
                           {"blist_callee_pops_in_loop", 21}, {"blist_store_from_clearing_call", 7},
-                          {"blist_ops_matchdefer", 86}};
+                          {"blist_ops_matchdefer", 86},
+                          {"foreach_blist_mutate", 61}, {"foreach_defer_continue", 45},
+                          {"foreach_matchdefer", 30}};
         for (const Fx& fx : fxs) {
             std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_" + fx.name + ".ember";
             std::string src;

@@ -1523,6 +1523,14 @@ ember_passes_case(tc4_trap_remove_swap_oob runtime_trap_blist_remove_swap_oob.em
 ember_passes_case(tc4_trap_remove_swap_oob_be runtime_trap_blist_remove_swap_oob.ember 70 "bounds-elim" "bounds check")
 ember_passes_case(tc4_trap_remove_negative runtime_trap_blist_remove_negative.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
 ember_passes_case(tc4_trap_remove_negative_be runtime_trap_blist_remove_negative.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(tc5_foreach_fixed_array valid_foreach_fixed_array.ember 190 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_foreach_blist valid_foreach_blist.ember 98 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_foreach_blist_mutate valid_foreach_blist_mutate.ember 61 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_foreach_defer_continue valid_foreach_defer_continue.ember 45 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_foreach_matchdefer valid_foreach_matchdefer.ember 30 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_foreach_blist_coroutine valid_foreach_blist_coroutine.ember 66 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc5_trap_foreach_shrink runtime_trap_foreach_blist_shrink_index.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(tc5_trap_foreach_shrink_be runtime_trap_foreach_blist_shrink_index.ember 70 "bounds-elim" "bounds check")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
