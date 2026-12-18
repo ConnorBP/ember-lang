@@ -54,6 +54,8 @@ for F in "${FILES[@]}"; do
     v=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*|\1|p' "$F" | head -1)
     if [ -z "$v" ]; then echo "MISMATCH $base - no expect"; FAILS=$((FAILS + 1)); continue; fi
     want=$(( (v % 256 + 256) % 256 ))
+    # 0/1/2/70 collide with ok/trap/usage-or-compile-error exits: a fixture expecting one passes while broken
+    case "$want" in 0|1|2|70) echo "MISMATCH $base - expect $v collides with a runner error exit code"; FAILS=$((FAILS + 1)); continue ;; esac
     GCENV=()
     if grep -qE '^[[:space:]]*//[[:space:]]*flags:.*--gc-env' "$F"; then GCENV=(--gc-env); fi
     for cfg in $CONFIGS; do

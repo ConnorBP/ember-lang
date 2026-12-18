@@ -1,4 +1,4 @@
-// expect: 2
+// expect: 42
 // flags: --gc-env
 // Win64 tree-walker GC rooting (GCV-3), GC lambda environments: the env of a lambda being called stays
 // rooted while its arguments collect, and a returned lambda env stays rooted while the defers run.
@@ -28,4 +28,4 @@ fn drop_l(ret: i64) -> i64 { glh = null; freed += gc_collect(); junk4(); return 
 fn mkld() -> lambda fn(i64) -> i64 { defer coll(0); return mkl(mk()); }
 fn c_lambda_field_call() -> i64 { fresh(); glh = new LH { f: mkl(mk()) }; let v = glh.f(drop_l(0)); return pass(v == 7 && junk_ok()); }
 fn c_lambda_return_defer() -> i64 { fresh(); let l = mkld(); return pass(l(0) == 7 && freed == 0); }
-fn main() -> i64 { return c_lambda_field_call() + c_lambda_return_defer(); }
+fn main() -> i64 { return (c_lambda_field_call() + c_lambda_return_defer()) * 21; }

@@ -6604,7 +6604,8 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // epilogue (TC43 stack-probe pattern); r11 only, so arg registers survive.
     const bool gc_zero = cg.gc_active() && cg.gc_map;
     Label gc_zero_stub{}, gc_zero_back{};
-    if (gc_zero) { gc_zero_stub = cg.e.alloc_label(); gc_zero_back = cg.e.alloc_label(); cg.e.jmp(gc_zero_stub); cg.e.bind(gc_zero_back); }
+    size_t gc_zero_site = 0;
+    if (gc_zero) { gc_zero_stub = cg.e.alloc_label(); gc_zero_back = cg.e.alloc_label(); gc_zero_site = cg.e.code.size(); cg.e.jmp(gc_zero_stub); cg.e.bind(gc_zero_back); }
 
     // spill incoming params to frame slots (Win64: rcx/rdx/r8/r9 int, xmm0-3 float).
     // Done BEFORE the CPUID gate (cpuid clobbers rcx/rdx) and before the body.
@@ -6774,12 +6775,12 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // Implicit void return. exec_block already emitted the function body's
     // normal-fallthrough lexical cleanup before returning to us.
     cg.emit_epilogue();
-    if (gc_zero) {
+    if (gc_zero && cg.gc_map->offs.empty()) {
+        cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call
+    } else if (gc_zero) {
         cg.e.bind(gc_zero_stub);
-        if (!cg.gc_map->offs.empty()) {
-            cg.mov_imm64(Reg::r11, 0);
-            for (int32_t o : cg.gc_map->offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
-        }
+        cg.mov_imm64(Reg::r11, 0);
+        for (int32_t o : cg.gc_map->offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
         cg.e.jmp(gc_zero_back);
     }
 
