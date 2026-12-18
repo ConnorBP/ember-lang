@@ -1,0 +1,5 @@
+// for-each over a field of a GC struct, with `delete` + collect mid-loop, must
+// trap cleanly instead of reading freed or reused memory.
+struct B { arr: i64[4]; }
+global g: *B = null;
+fn main() -> i64 { g = new B(); g.arr[0] = 7; g.arr[1] = 1; let mut s: i64 = 0; for (x in g.arr) { s = s + x; if (s == 7) { delete g; gc_collect(); let mut q = new B(); q.arr[1] = 99; } } return s; }

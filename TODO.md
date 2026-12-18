@@ -233,3 +233,4 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 - *Ghost Replays & Daily Challenge Seed* (`day_seed()` / `"daily"` boards / compact input-log replay sharing): saved as a future option only — do not plan or add new cart-wide APIs unless explicitly requested.
 - *Hardware-gated platform ports* (`docs/ROADMAP.md#L1484-L1493`): Windows ARM64 (`arm64-windows`), Intel macOS (`x86_64-apple-darwin`), `arm64e` PAC, 32-bit x86.
+- [ ] **Interpreter drops the length of `h.s = ga[..]` through a GC struct** (found by `valid_gc_view_slices_in_gc_objects`): with `struct H { s: i64[]; }`, `let h = new H {}; h.s = ga[..];` (ga a global array) gives `h.s.len == 0` in the ThinIR interpreter (x64 JIT gives 4); going through a local (`let t = ga[..]; h.s = t;`) works. Predates the GC-view sema fix. Probe on both backends, fix in `src/thin_lower.cpp` or `src/thin_interp.cpp`, and check ARM64 under QEMU.
