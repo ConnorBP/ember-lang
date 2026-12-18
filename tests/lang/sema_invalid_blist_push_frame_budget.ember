@@ -1,0 +1,48 @@
+// expect-error: this bounded-list operation
+// 40 struct pushes in one function exceed the frame budget; the error names the construct, not a generated local.
+struct Big { tag: i64; data: i64[124]; }
+global pool: Big[..64];
+global proto: Big;
+fn main() -> i64 {
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    push(pool, proto);
+    return 0;
+}

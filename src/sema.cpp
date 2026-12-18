@@ -762,6 +762,14 @@ struct Checker {
         frame_bytes_total += w;
         if (frame_bytes_total > MAX_FRAME_BYTES && !frame_budget_reported) {
             frame_budget_reported = true;
+            if (name.rfind("__tc$", 0) == 0)   // a compiler temp of a list builtin / literal: name the construct
+                sema_err("this bounded-list operation (push/insert/remove/pop or a list literal) brings the "
+                    "function's total frame size to " + std::to_string(frame_bytes_total) +
+                    " bytes, exceeding the per-frame budget (" + std::to_string(MAX_FRAME_BYTES) +
+                    " bytes): each struct-valued push/insert/pop call site and list literal element holds a "
+                    "temporary copy of the value in the frame; reduce the number or size of locals and "
+                    "call sites in this function, or move them into helper functions", loc.line, loc.col);
+            else
             sema_err("local '" + name + "' brings the function's total frame size to " +
                 std::to_string(frame_bytes_total) + " bytes, exceeding the per-frame budget (" +
                 std::to_string(MAX_FRAME_BYTES) + " bytes); reduce the number or size of local arrays/structs",
@@ -6271,10 +6279,19 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         const Type* expected_ty = ls->is_auto ? nullptr : intern(*ls->ty);
         const Expr* saved_aggregate_cast_init = aggregate_cast_init;
         aggregate_cast_init = ls->init.get();
+        // GA-LANG-14: a compiler temp of a list desugar (`__tc$..`) never surfaces its own name; a
+        // void / undefined initializer is reported once, at the user's argument.
+        const bool tc_tmp = ls->name.rfind("__tc$", 0) == 0;
+        const size_t tc_errs_before = errs.size();
         const Type* init_ty = expected_ty ? check_value(ls->init, expected_ty, true)
                                           : check_expr(*ls->init, nullptr, true);
         if (ls->is_auto) tc_swap(ls->init);   // GA-LANG-14: a handled len / cap builtin call
         aggregate_cast_init = saved_aggregate_cast_init;
+        if (tc_tmp && ls->is_auto && contains_void(init_ty)) {
+            if (errs.size() == tc_errs_before)
+                sema_err("this expression has no value (type void)", ls->init->loc.line, ls->init->loc.col);
+            init_ty = intern(type_i64());   // recovery type: no cascade through the generated index/cast uses
+        }
         const Type* decl_ty;
         if (ls->is_auto) {
             decl_ty = init_ty;
@@ -6284,8 +6301,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         } else {
             decl_ty = expected_ty;
             if (!types_compatible(decl_ty, init_ty))
-                sema_err("let type mismatch (" + decl_ty->to_string() + " = " + init_ty->to_string() + ")" +
-                    fn_mismatch_hint(decl_ty, init_ty), ls->loc.line, ls->loc.col);
+                sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" : "let type mismatch (") + decl_ty->to_string() +
+                    " = " + init_ty->to_string() + ")" + fn_mismatch_hint(decl_ty, init_ty),
+                    ls->loc.line, ls->loc.col);
         }
         if (contains_void(decl_ty))
             sema_err("local '" + ls->name + "' cannot have void type", ls->loc.line, ls->loc.col);
