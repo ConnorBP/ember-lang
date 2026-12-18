@@ -138,7 +138,7 @@ node tools/market/build_index.cjs --carts-dir market/carts --out _site/api/v1
 
 ### Local / Self-Hosted Node Server
 
-`tools/market/server.cjs` is a zero-dependency Node HTTP server implementing the full read/write v1 API (catalog, SSO OAuth2/OIDC+PKCE, authenticated `POST /api/v1/carts`, `GET/DELETE /api/v1/my-carts`, global leaderboards `/api/v1/leaderboards/:slug`, telemetry, and `/api/v1/admin/*`) with 1.5 MiB body caps, path-traversal guards, anti-rollback, ownership enforcement, and per-IP/user rate limiting:
+`tools/market/server.cjs` is a zero-dependency Node HTTP server implementing the full read/write v1 API (catalog, SSO OAuth2/OIDC+PKCE, authenticated `POST /api/v1/carts`, `GET/DELETE /api/v1/my-carts`, `POST/DELETE /api/v1/carts/:slug/star`, global leaderboards `/api/v1/leaderboards/:slug`, telemetry, and `/api/v1/admin/*`) with 1.5 MiB body caps, path-traversal guards, anti-rollback, ownership enforcement, and per-IP/user rate limiting:
 
 ```bash
 EMBER_ALLOW_DEV_AUTH=1 EMBER_SESSION_SECRET=local-dev-secret-change-me \
@@ -229,3 +229,47 @@ fn tick() {
     }
 }
 ```
+
+## 9. Community Features: Deep Links, Author Filter, Stars & Remix
+
+The **Market** button in the Web IDE header opens the **Ember Cart Market** browser. Besides search, tag filters and **Play / Install**, every cart card offers:
+
+- **Copy Link** copies a shareable `?market_cart=<slug>` link. **Copy Play Link** copies a `?cart=<slug>` link. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
+- **Star / Starred (N)** toggles your star on the cart. You need to be signed in; one star per user per cart. The count is public. **Sort: most starred** orders the list by stars (installs break ties) and **Starred by me** in the filter list shows only your stars.
+- **Remix** clones the published cart into a new editable **My cart** draft (see below).
+- **Author filter:** the author list in the controls (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
+
+### Deep links
+
+| Link | What it does |
+|---|---|
+| `?market_cart=<slug>` | Opens the Market Browser with that cart pinned at the top and highlighted. An unknown or removed slug shows a notice instead. |
+| `?cart=<slug>` | Plays the cart. A cart you already have (installed, or shipped) loads at once; otherwise the console installs it from the Market first (SHA-256 and signature checks apply as for **Play / Install**). |
+
+Slugs must match `^[a-z][a-z0-9_-]{0,31}$`; anything else in these parameters is ignored. A `?market=<url>` override on the page is carried into copied links, so a link made on a self-hosted market reaches the same market. If both parameters are present, `?market_cart=` wins. Embedded frames (`?embed=1`) ignore `?market_cart=`.
+
+### API additions (`tools/market/server.cjs` and `functions/api/v1/[[route]].js`)
+
+Both backends behave the same:
+
+```text
+GET    /api/v1/carts?author=<name>       exact author match, case-insensitive; combines with tag, kind and q
+POST   /api/v1/carts/<slug>/star         star a cart
+DELETE /api/v1/carts/<slug>/star         remove your star
+```
+
+- Starring needs a signed-in session (`401` otherwise), a matching `X-CSRF-Token` (`403`), a valid slug (`400`) and a public, active, non-bootloader cart (`404` / `400`). Banned users are refused.
+- Both calls are idempotent: the answer is `{ "ok": true, "slug": ..., "starred": true|false, "changed": true|false, "star_count": N }`. One star per user, however often the call repeats.
+- Star calls are rate limited per user: three times the publish budget, 30 per minute by default (`429` after that).
+- Catalog and cart responses (`/index.json`, `/carts`, `/carts/<slug>.json`, `/my-carts`) carry `star_count`. `starred_by_me` is `true` only when the request carries your session cookie.
+- Stars are stored in the Node server's state file (`.market_state.json`) and, on Cloudflare Pages, in `EMBER_MARKET_KV` (`stars:<slug>`, `ustars:<user_id>` and the `cart_stars` counts in `stats:v1`). Deleting a cart removes its stars, so a cart re-published under the same slug starts at zero.
+
+### Remix / Fork
+
+**Remix** downloads the cart's source, checks it against the catalog SHA-256, and saves it as a new **My cart** named `<title> remix`. The first line of the draft records where it came from:
+
+```text
+// remix of <slug>@<version> by <author>
+```
+
+The rest of the source is the published cart unchanged. The draft gets a fresh `my_<name>` id (`_2`, `_3`, ... when taken), so it never shares a draft or a save file with the original or with an earlier remix; the original cart is not touched. Remixing counts as one download of the cart in its install telemetry. When you publish a remix under a new slug, the `// remix of` line stays as credit to the original author.

@@ -173,6 +173,9 @@ wave1_music_wasm_and_fast() {
   # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
   node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { tail -40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
   grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { tail -20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }
+  # market_community_test: deep links (?market_cart= / ?cart=), ?author= filter, cart stars (auth, CSRF, idempotency, rate limit) on Node + Pages Functions with one shared scenario, and Remix / Fork
+  node "$ROOT/console/tests/market_community_test.cjs" "$ROOT" > "$LOGDIR/market_community.log" 2>&1 || { tail -40 "$LOGDIR/market_community.log"; echo "::error::market_community_test failed"; sub_rc=1; }
+  grep -q '^market_community_test: PASS$' "$LOGDIR/market_community.log" || { tail -20 "$LOGDIR/market_community.log"; echo "::error::market_community_test printed no PASS line"; sub_rc=1; }
   # market_ai_review_test: Approval Queue, sanitizer, prompt-injection defense matrix, fail-closed policy, and Node + Pages Functions parity
   node "$ROOT/console/tests/market_ai_review_test.cjs" "$ROOT" > "$LOGDIR/market_ai_review.log" 2>&1 || { tail -40 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test failed"; sub_rc=1; }
   grep -q '^market_ai_review_test: PASS$' "$LOGDIR/market_ai_review.log" || { tail -20 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test printed no PASS line"; sub_rc=1; }
