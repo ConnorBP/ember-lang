@@ -93,6 +93,7 @@
 #include "../src/pipeline_profile.hpp"     // make_profile_options
 #include "../src/thin_ir.hpp"
 #include "../src/thin_ir_mutation.hpp"
+#include "../src/thin_ir_ser.hpp"
 #include "../src/thin_effects.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/thin_interp.hpp"     // interpret_thin_i64_safe (R2 / R5 value checks)
@@ -185,7 +186,8 @@ struct Lowered {
 // `guard_allowlist` (optional): lower with call-target guards enabled
 // (fn_slot_count = number of functions, fn_allowlist_base = that byte array).
 std::unique_ptr<Lowered> lower_source(const std::string& src,
-                                      const uint8_t* guard_allowlist = nullptr) {
+                                      const uint8_t* guard_allowlist = nullptr,
+                                      bool checked_arith = false) {
     auto out = std::make_unique<Lowered>();
     auto lr = tokenize(src, "<passes_fix>");
     if (!lr.ok) return nullptr;
@@ -206,6 +208,7 @@ std::unique_ptr<Lowered> lower_source(const std::string& src,
     ctx.structs = &out->layouts;
     ctx.use_context_reg = true;
     ctx.enable_ir_backend = false;
+    ctx.checked_arith = checked_arith;
     if (guard_allowlist) {
         ctx.fn_slot_count = int64_t(out->slots.size());
         ctx.fn_allowlist_base = int64_t(intptr_t(guard_allowlist));
@@ -2112,6 +2115,480 @@ void run_round3b_checks() {
     }
 }
 
+// ─── Counted-loop range facts: lsr signed `iv % 2^k` -> `iv & (2^k - 1)` ───
+//
+// Hand-built twins of the slice_bounds hot loop (VReg form as lsr sees it in
+// FULL, frame form as it sees it under `lsr` alone) with a knob per proof
+// obligation. Every "stays" case must keep its Mod; the "fires" cases must
+// become `And imm 63`, keep the DivOverflowCheck, and keep the Mod's home.
+
+constexpr VReg LM_HV = 7;   // the induction VReg (v6 = its pair neighbour)
+
+ThinInstr lm_cmp(VReg dst, VReg a, VReg b, int64_t imm, uint8_t pred, int32_t width,
+                 int32_t off) {
+    ThinInstr c = mk(ThinOp::Cmp, dst, a, b, imm, off);
+    c.meta.cmp = pred; c.meta.width = width; c.meta.type = &type_bool();
+    return c;
+}
+
+ThinBlock lm_block(uint32_t id) {
+    ThinBlock b; b.id = id;
+    return b;
+}
+
+void lm_jmp(ThinBlock& b, uint32_t target) {
+    b.term.kind = TermKind::Jmp; b.term.target = target;
+}
+
+// bb0 entry (zero const v5) -> bb1 P (iv = init, acc = 0) -> bb2 H -> bb3 B -> bb4 L
+// -> bb2; bb2 exits to bb5 (Return acc). B/L indices used by the cases:
+//   B: [0] DivOverflowCheck hv, [1] Mod v20 = hv % 64, [2] Add v21 = hv + 1,
+//      [3] Add v22 = v2 + v20     L: [0] Move hv = v21, [1] Move v2 = v22
+ThinFunction lm_vreg_loop() {
+    ThinFunction f;
+    f.name = "lm"; f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+    f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+    ThinBlock b0 = lm_block(0), p = lm_block(1), h = lm_block(2), b = lm_block(3),
+              l = lm_block(4), x = lm_block(5);
+    b0.instrs.push_back(mk(ThinOp::ConstInt, 5, 0, 0, 0, -16));
+    lm_jmp(b0, 1);
+    p.instrs.push_back(mk(ThinOp::ConstInt, LM_HV, 0, 0, 0, -8));
+    p.instrs.push_back(mk(ThinOp::ConstInt, 2, 0, 0, 0, -24));
+    lm_jmp(p, 2);
+    h.instrs.push_back(lm_cmp(10, LM_HV, 0, 1000, 2, 8, -32));
+    h.instrs.push_back(lm_cmp(11, 10, 5, 0, 0, 1, -40));
+    h.term.kind = TermKind::Branch; h.term.cond = 11;
+    h.term.target = 5; h.term.false_target = 3;
+    ThinInstr dc = mk(ThinOp::DivOverflowCheck, 0, LM_HV, 0, 0, 0);
+    dc.meta.type = nullptr;
+    b.instrs.push_back(dc);
+    b.instrs.push_back(mk(ThinOp::Mod, 20, LM_HV, 0, 64, -48));
+    b.instrs.push_back(mk(ThinOp::Add, 21, LM_HV, 0, 1, -56));
+    b.instrs.push_back(mk(ThinOp::Add, 22, 2, 20, 0, -64));
+    lm_jmp(b, 4);
+    l.instrs.push_back(mk(ThinOp::Move, LM_HV, 21, 0, 0, -8));
+    l.instrs.push_back(mk(ThinOp::Move, 2, 22, 0, 0, -24));
+    lm_jmp(l, 2);
+    x.term.kind = TermKind::Return; x.term.ret = 2;
+    for (ThinBlock* blk : {&b0, &p, &h, &b, &l, &x}) f.blocks.push_back(std::move(*blk));
+    return f;
+}
+
+// Frame form: P stores 0 to slot -8; H loads it; B loads it for the Mod and for
+// the update `slot = slot + 1`. Indices: B [0] Load v19, [1] DivOverflowCheck,
+// [2] Mod v20 = v19 % 64, [3] Load v24, [4] Add v25 = v24 + 1, [5] StoreFrame.
+ThinFunction lm_frame_loop() {
+    ThinFunction f;
+    f.name = "lmf"; f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+    f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+    ThinBlock b0 = lm_block(0), p = lm_block(1), h = lm_block(2), b = lm_block(3),
+              l = lm_block(4), x = lm_block(5);
+    b0.instrs.push_back(mk(ThinOp::ConstInt, 5, 0, 0, 0, -16));
+    lm_jmp(b0, 1);
+    p.instrs.push_back(mk(ThinOp::ConstInt, 13, 0, 0, 0, -88));
+    p.instrs.push_back(mk(ThinOp::StoreFrame, 0, 13, 0, 0, -8));
+    lm_jmp(p, 2);
+    h.instrs.push_back(mk(ThinOp::LoadFrame, 14, 0, 0, 0, -8));
+    h.instrs.push_back(lm_cmp(10, 14, 0, 1000, 2, 8, -32));
+    h.instrs.push_back(lm_cmp(11, 10, 5, 0, 0, 1, -40));
+    h.term.kind = TermKind::Branch; h.term.cond = 11;
+    h.term.target = 5; h.term.false_target = 3;
+    b.instrs.push_back(mk(ThinOp::LoadFrame, 19, 0, 0, 0, -8));
+    ThinInstr dc = mk(ThinOp::DivOverflowCheck, 0, 19, 0, 0, 0);
+    dc.meta.type = nullptr;
+    b.instrs.push_back(dc);
+    b.instrs.push_back(mk(ThinOp::Mod, 20, 19, 0, 64, -48));
+    b.instrs.push_back(mk(ThinOp::LoadFrame, 24, 0, 0, 0, -8));
+    b.instrs.push_back(mk(ThinOp::Add, 25, 24, 0, 1, -56));
+    b.instrs.push_back(mk(ThinOp::StoreFrame, 0, 25, 0, 0, -8));
+    lm_jmp(b, 4);
+    lm_jmp(l, 2);
+    x.instrs.push_back(mk(ThinOp::ConstInt, 30, 0, 0, 7, -96));
+    x.term.kind = TermKind::Return; x.term.ret = 30;
+    for (ThinBlock* blk : {&b0, &p, &h, &b, &l, &x}) f.blocks.push_back(std::move(*blk));
+    return f;
+}
+
+// Run lsr on a copy under the checked manager; fills the Mod/And counts.
+struct LmResult { bool completed; size_t mods; size_t ands; size_t checks; ThinFunction f; };
+LmResult lm_run(ThinFunction f, bool checked = true) {
+    LmResult r{true, 0, 0, 0, ThinFunction{}};
+    EmberPassManager pm;
+    pm.add_pass(ext_opt::LoopStrengthReductionPass{});
+    EmberAnalysisManager am;
+    if (checked) {
+        PassRunReport rep = pm.run_checked(f, am);
+        r.completed = rep.stop_reason == PassStopReason::Completed;
+    } else {
+        pm.run(f, am);
+    }
+    r.mods = count_op(f, ThinOp::Mod);
+    r.ands = count_op(f, ThinOp::And);
+    r.checks = count_op(f, ThinOp::DivOverflowCheck);
+    r.f = std::move(f);
+    return r;
+}
+
+// Expect: the loop's Mod becomes `And imm 63` (home kept, check kept).
+void lm_fires(const char* name, ThinFunction f, size_t blk, size_t idx) {
+    const size_t checks_before = count_op(f, ThinOp::DivOverflowCheck);
+    const int32_t home = f.blocks[blk].instrs[idx].meta.frame_off;
+    LmResult r = lm_run(std::move(f));
+    const ThinInstr& m = r.f.blocks[blk].instrs[idx];
+    ck(r.completed && r.mods == 0 && r.ands == 1 && m.op == ThinOp::And &&
+           m.src2 == 0 && m.imm.i == 63 && m.meta.frame_off == home &&
+           r.checks == checks_before,
+       (std::string("LSR-MOD fires: ") + name).c_str());
+}
+
+// Expect: nothing changes (Mod stays, no And).
+void lm_stays(const char* name, ThinFunction f, bool checked = true) {
+    const size_t ops = count_op(f, ThinOp::Mod);
+    LmResult r = lm_run(std::move(f), checked);
+    ck(r.completed && r.mods == ops && r.ands == 0,
+       (std::string("LSR-MOD stays: ") + name).c_str());
+}
+
+void run_lsr_mod_checks() {
+    std::printf("\n--- lsr counted-loop Mod -> And ---\n");
+    // ---- positive: VReg form ----
+    lm_fires("vreg form, wrapped Lt, zero const in dominating bb0", lm_vreg_loop(), 3, 1);
+    {   // wrapper zero defined locally in the header
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[0].instrs.clear();
+        f.blocks[2].instrs.insert(f.blocks[2].instrs.begin(), mk(ThinOp::ConstInt, 5, 0, 0, 0, -16));
+        lm_fires("wrapper zero local to the header", f, 3, 1);
+    }
+    {   // direct Lt: branch c ? body : exit
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[2].instrs.pop_back();
+        f.blocks[2].term.cond = 10; f.blocks[2].term.target = 3; f.blocks[2].term.false_target = 5;
+        lm_fires("direct Lt (branch c ? body : exit)", f, 3, 1);
+    }
+    {   // direct Ge: branch c ? exit : body
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[2].instrs.pop_back();
+        f.blocks[2].instrs[0].meta.cmp = 5;
+        f.blocks[2].term.cond = 10; f.blocks[2].term.target = 5; f.blocks[2].term.false_target = 3;
+        lm_fires("direct Ge (branch c ? exit : body)", f, 3, 1);
+    }
+    {   // bound from a single-def dominating constant VReg
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[0].instrs.push_back(mk(ThinOp::ConstInt, 8, 0, 0, 1000, -72));
+        f.blocks[2].instrs[0].src2 = 8; f.blocks[2].instrs[0].imm.i = 0;
+        lm_fires("bound is a single-def dominating const VReg", f, 3, 1);
+    }
+    {   // init through a Move of a single-def dominating constant; divisor VReg
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[0].instrs.push_back(mk(ThinOp::ConstInt, 8, 0, 0, 0, -72));
+        f.blocks[0].instrs.push_back(mk(ThinOp::ConstInt, 9, 0, 0, 16, -80));
+        f.blocks[1].instrs[0] = mk(ThinOp::Move, LM_HV, 8, 0, 0, -8);
+        ThinInstr& mod = f.blocks[3].instrs[1];
+        mod.src2 = 9; mod.imm.i = 0;
+        LmResult r = lm_run(f);
+        ck(r.completed && r.mods == 0 && r.ands == 1 && r.f.blocks[3].instrs[1].imm.i == 15,
+           "LSR-MOD fires: init Move of a const VReg, divisor from a const VReg (And imm 15)");
+    }
+    {   // Add-form update `hv = hv + 3` (no latch Move), positive init
+        ThinFunction f = lm_vreg_loop();
+        f.blocks[1].instrs[0].imm.i = 5;
+        f.blocks[3].instrs = {f.blocks[3].instrs[0], f.blocks[3].instrs[1],
+                              mk(ThinOp::Add, 22, 2, 20, 0, -64),
+                              mk(ThinOp::Add, LM_HV, LM_HV, 0, 3, -8)};
+        f.blocks[4].instrs = {mk(ThinOp::Move, 2, 22, 0, 0, -24)};
+        lm_fires("Add-form update hv = hv + 3, init 5", f, 3, 1);
+    }
+    {   // Mod in the latch before the update Move
+        ThinFunction f = lm_vreg_loop();
+        ThinInstr mod = f.blocks[3].instrs[1];
+        f.blocks[3].instrs.erase(f.blocks[3].instrs.begin() + 1);
+        f.blocks[4].instrs.insert(f.blocks[4].instrs.begin(), mod);
+        lm_fires("Mod in L before the latch Move", f, 4, 0);
+    }
+    // ---- positive: frame form ----
+    lm_fires("frame form (LoadFrame/StoreFrame slot)", lm_frame_loop(), 3, 2);
+
+    // ---- negatives ----
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[1].instrs[0].imm.i = -1;
+        lm_stays("init -1", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[1].imm.i = 48;
+        lm_stays("divisor 48 (not a power of two)", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[1].imm.i = 1;
+        lm_stays("divisor 1", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[1].imm.i = int64_t{1} << 31;
+        lm_stays("divisor 2^31", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[1].meta.width = 4;
+        lm_stays("Mod width 4, Cmp/Add width 8", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[2].meta.width = 4;
+        lm_stays("Add width 4, Cmp width 8", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[2].imm.i = -1;
+        lm_stays("step -1", f); }
+    {   ThinFunction f = lm_vreg_loop();   // i8-style: N=127, step 2 can wrap
+        f.blocks[2].instrs[0].meta.width = 1; f.blocks[2].instrs[0].imm.i = 127;
+        f.blocks[3].instrs[1].meta.width = 1; f.blocks[3].instrs[2].meta.width = 1;
+        f.blocks[3].instrs[2].imm.i = 2;
+        lm_stays("no-wrap violation (width 1, N=127, step 2)", f);
+        ThinFunction g = lm_vreg_loop();   // same loop with step 1 does not wrap
+        g.blocks[2].instrs[0].meta.width = 1; g.blocks[2].instrs[0].imm.i = 127;
+        g.blocks[3].instrs[1].meta.width = 1; g.blocks[3].instrs[2].meta.width = 1;
+        lm_fires("width 1, N=127, step 1 (no wrap)", g, 3, 1); }
+    {   ThinFunction f = lm_vreg_loop();   // second in-loop def before the Mod
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin() + 1,
+                                  mk(ThinOp::Add, LM_HV, LM_HV, 0, 5, -8));
+        lm_stays("second in-loop def of the IV before the Mod", f); }
+    {   ThinFunction f = lm_vreg_loop();   // pair producer whose second word is hv
+        ThinInstr prod = mk(ThinOp::LoadFrame, LM_HV - 1, 0, 0, 0, -72);
+        static Type slice_ty = [] { Type t = type_i64(); t.is_slice = true; return t; }();
+        prod.meta.type = &slice_ty; prod.src1 = 2;  // computed pair load
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin() + 1, prod);
+        lm_stays("pair producer with dst == hv-1 redefines the IV", f, false); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[1].instrs.erase(f.blocks[1].instrs.begin());
+        lm_stays("preheader has no def of the IV", f, false); }
+    {   ThinFunction f = lm_vreg_loop();   // init from a VReg with two defs
+        f.blocks[0].instrs.push_back(mk(ThinOp::ConstInt, 8, 0, 0, 0, -72));
+        f.blocks[5].instrs.push_back(mk(ThinOp::ConstInt, 8, 0, 0, 0, -72));
+        f.blocks[1].instrs[0] = mk(ThinOp::Move, LM_HV, 8, 0, 0, -8);
+        lm_stays("init VReg has two defs", f); }
+    {   ThinFunction f = lm_vreg_loop();   // init const defined in a non-dominating arm
+        ThinBlock arm = lm_block(6); arm.instrs.push_back(mk(ThinOp::ConstInt, 8, 0, 0, 0, -72));
+        lm_jmp(arm, 1);
+        f.blocks.push_back(std::move(arm));
+        f.blocks[0].instrs.push_back(mk(ThinOp::ConstInt, 9, 0, 0, 0, -80));
+        f.blocks[0].term.kind = TermKind::Branch; f.blocks[0].term.cond = 9;
+        f.blocks[0].term.target = 6; f.blocks[0].term.false_target = 1;
+        f.blocks[1].instrs[0] = mk(ThinOp::Move, LM_HV, 8, 0, 0, -8);
+        lm_stays("init const in a non-dominating diamond arm", f); }
+    {   ThinFunction f = lm_vreg_loop();   // wrapper zero in a non-dominating arm
+        ThinBlock arm = lm_block(6); arm.instrs.push_back(mk(ThinOp::ConstInt, 5, 0, 0, 0, -16));
+        lm_jmp(arm, 1);
+        f.blocks[0].instrs[0] = mk(ThinOp::ConstInt, 9, 0, 0, 0, -80);
+        f.blocks.push_back(std::move(arm));
+        f.blocks[0].term.kind = TermKind::Branch; f.blocks[0].term.cond = 9;
+        f.blocks[0].term.target = 6; f.blocks[0].term.false_target = 1;
+        lm_stays("wrapper zero in a non-dominating diamond arm", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[2].instrs[0].meta.cmp = 3;
+        lm_stays("header Le", f); }
+    {   ThinFunction f = lm_vreg_loop(); f.blocks[3].instrs[1].meta.is_unsigned = 1;
+        lm_stays("unsigned Mod", f); }
+    {   ThinFunction f = lm_vreg_loop();   // dividend is hv - 100
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin() + 1,
+                                  mk(ThinOp::Add, 9, LM_HV, 0, -100, -80));
+        f.blocks[3].instrs[2].src1 = 9;
+        lm_stays("dividend is hv - 100", f); }
+    {   ThinFunction f = lm_vreg_loop();   // Mod after the latch update
+        ThinInstr mod = f.blocks[3].instrs[1];
+        f.blocks[3].instrs.erase(f.blocks[3].instrs.begin() + 1);
+        f.blocks[4].instrs.push_back(mod);
+        lm_stays("Mod in L after the latch Move", f); }
+    {   ThinFunction f = lm_vreg_loop();
+        ThinInstr call = mk(ThinOp::CallNative, 9, 0, 0, 0, -80);
+        call.meta.native_name = "ember_probe";
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin(), call);
+        lm_stays("CallNative in the body", f, false); }
+    {   ThinFunction f = lm_vreg_loop();
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin(), mk(ThinOp::StoreAddr, 0, 2, 2));
+        lm_stays("StoreAddr in the body", f, false); }
+    {   ThinFunction f = lm_vreg_loop();   // StoreFrame to the IV's home
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin(), mk(ThinOp::StoreFrame, 0, 2, 0, 0, -8));
+        lm_stays("StoreFrame onto the IV's home in the body", f); }
+    {   ThinFunction f = lm_vreg_loop();   // computed StoreFrame
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin(), mk(ThinOp::StoreFrame, 0, 2, 2, 0, -64));
+        lm_stays("computed StoreFrame in the body", f, false); }
+    {   ThinFunction f = lm_vreg_loop();   // body ends in a branch (break shape)
+        f.blocks[3].term.kind = TermKind::Branch; f.blocks[3].term.cond = 5;
+        f.blocks[3].term.target = 5; f.blocks[3].term.false_target = 4;
+        lm_stays("body ends in a Branch (break shape)", f); }
+    {   ThinFunction f = lm_vreg_loop();   // header has three predecessors
+        ThinBlock extra = lm_block(6); lm_jmp(extra, 2);
+        f.blocks.push_back(std::move(extra));
+        f.blocks[5].term.kind = TermKind::Branch; f.blocks[5].term.cond = 5;
+        f.blocks[5].term.target = 6; f.blocks[5].term.false_target = 5;
+        f.blocks[5].term.false_target = 5;
+        lm_stays("header with three predecessors (continue shape)", f, false); }
+    {   ThinFunction f = lm_vreg_loop();   // a try/catch op anywhere declines the function
+        ThinInstr th = mk(ThinOp::Throw, 0, 5);
+        f.blocks[5].instrs.push_back(th);
+        lm_stays("function with an exception op", f, false); }
+    {   ThinFunction f = lm_vreg_loop();   // Mod outside any loop
+        f.blocks[0].instrs.push_back(mk(ThinOp::Mod, 9, 5, 0, 64, -80));
+        LmResult r = lm_run(f);
+        ck(r.completed && r.mods == 1 && r.ands == 1 &&
+               r.f.blocks[0].instrs.back().op == ThinOp::Mod,
+           "LSR-MOD stays: Mod outside any loop (the loop's own Mod fires)");
+    }
+    {   ThinFunction f = lm_vreg_loop();   // init from a non-constant (param-like) VReg
+        f.blocks[0].instrs.push_back(mk(ThinOp::LoadFrame, 8, 0, 0, 0, -120));
+        f.blocks[1].instrs[0] = mk(ThinOp::Move, LM_HV, 8, 0, 0, -8);
+        lm_stays("init from a non-constant VReg", f); }
+    // frame-form negatives
+    {   ThinFunction f = lm_frame_loop(); f.blocks[1].instrs[0].imm.i = -3;
+        lm_stays("frame form: negative init", f); }
+    {   ThinFunction f = lm_frame_loop();   // a second writer of the slot
+        f.blocks[3].instrs.insert(f.blocks[3].instrs.begin() + 3, mk(ThinOp::StoreFrame, 0, 19, 0, 0, -8));
+        lm_stays("frame form: second store to the slot", f); }
+    {   // the Mod's load of the slot comes after the update store
+        ThinFunction f = lm_frame_loop();
+        std::vector<ThinInstr>& bi = f.blocks[3].instrs;
+        bi = {bi[3], bi[4], bi[5], bi[0], bi[1], bi[2]};
+        lm_stays("frame form: Mod reads the slot after the update store", f);
+    }
+}
+// End-to-end over the real lowering under each lsr-bearing spec: which Mods are
+// rewritten (and which must keep their semantics), checked runs complete, and
+// the interpreter computes the expected values.
+void run_lsr_mod_source_checks() {
+    std::printf("\n--- lsr Mod -> And on lowered sources ---\n");
+    const char* kFull =
+        "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,"
+        "lsr,unroll,spill_elim,peephole,tco";
+    const char* specs[] = {"lsr", "ssa,lsr",
+                           "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr", kFull};
+    const char* slice_src =
+        "fn main() -> i64 { let mut a: i64[64]; let mut k: i64 = 0;"
+        " while (k < 64) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut i: i64 = 0;"
+        " while (i < 1000) { s = s + a[i % 64]; i = i + 1; } if (s != 31020) { return 1; }"
+        " return 42; }\n";
+    const char* mod_src =
+        "fn neg_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0 - 70;"
+        " while (i < 0) { s = s + (i % 64); i = i + 1; } return s; }\n"
+        "fn start_mod(start: i64) -> i64 { let mut s: i64 = 0; let mut i: i64 = start;"
+        " while (i < 10) { s = s + (i % 64); i = i + 1; } return s; }\n"
+        "fn pos_mod() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0;"
+        " while (i < 200) { s = s + (i % 64); i = i + 1; } return s; }\n"
+        "fn par_mod(x: i64) -> i64 { return x % 64; }\n"
+        "fn main() -> i64 { if (neg_mod() != (0 - 2037)) { return 1; }"
+        " if (pos_mod() != 6076) { return 2; } if (par_mod(0 - 70) != (0 - 6)) { return 3; }"
+        " if (start_mod(0 - 70) != (0 - 1992)) { return 4; } if (start_mod(0) != 45) { return 5; }"
+        " return 42; }\n";
+    auto reg = std::make_unique<EmberPassRegistry>();
+    ext_opt::register_passes(*reg);
+    auto lslice = lower_source(slice_src);
+    auto lmod = lower_source(mod_src);
+    ck(lslice && lmod, "LSR-MOD-1/2: sources lower");
+    if (!lslice || !lmod) return;
+    for (const char* spec : specs) {
+        const std::string sn(spec == kFull ? "FULL" : spec);
+        for (int which = 0; which < 2; ++which) {
+            const Lowered& low = which == 0 ? *lslice : *lmod;
+            auto fns = low.fns;
+            bool all_completed = true;
+            for (auto& [name, fn] : fns) {
+                EmberPassManager pm;
+                std::string err;
+                all_completed &= build_pipeline_from_string(spec, *reg, pm, &err);
+                EmberAnalysisManager am;
+                PassRunReport rep = pm.run_checked(fn, am);
+                all_completed &= rep.stop_reason == PassStopReason::Completed;
+            }
+            const std::string tag = std::string(which == 0 ? "slice_bounds" : "lsr_mod_pow2") +
+                                    " [" + sn + "]";
+            ck(all_completed, ("LSR-MOD: checked run completes: " + tag).c_str());
+            bool trapped = false;
+            ck(interp_program(low, fns, "main", nullptr, &trapped) == 42 && !trapped,
+               ("LSR-MOD: interpreter computes 42: " + tag).c_str());
+            if (which == 0) {
+                ck(count_op(fns["main"], ThinOp::Mod) == 0 && count_op(fns["main"], ThinOp::And) >= 1,
+                   ("LSR-MOD-1: main's Mod became And: " + tag).c_str());
+                ck(count_op(fns["main"], ThinOp::DivOverflowCheck) ==
+                       count_op(low.fns.at("main"), ThinOp::DivOverflowCheck),
+                   ("LSR-MOD-1: DivOverflowCheck count unchanged: " + tag).c_str());
+            } else {
+                ck(count_op(fns["pos_mod"], ThinOp::Mod) == 0 &&
+                       count_op(fns["neg_mod"], ThinOp::Mod) == 1 &&
+                       count_op(fns["start_mod"], ThinOp::Mod) == 1 &&
+                       count_op(fns["par_mod"], ThinOp::Mod) == 1,
+                   ("LSR-MOD-2: only pos_mod loses its Mod: " + tag).c_str());
+                ck(interp_program(low, fns, "neg_mod", nullptr, &trapped) == -2037 &&
+                       interp_program(low, fns, "pos_mod", nullptr, &trapped) == 6076 &&
+                       interp_program(low, fns, "par_mod", nullptr, &trapped, {-70}) == -6 &&
+                       interp_program(low, fns, "start_mod", nullptr, &trapped, {-70}) == -1992 &&
+                       interp_program(low, fns, "start_mod", nullptr, &trapped, {0}) == 45,
+                   ("LSR-MOD-2: per-function values: " + tag).c_str());
+            }
+        }
+    }
+}
+
+// ─── D2: IntOverflowCheck (--debug) survives every pass and stays a guard ───
+void run_int_overflow_guard_checks() {
+    std::printf("\n--- IntOverflowCheck (D2) ---\n");
+    // The guard sits immediately before its op and cannot be split from it.
+    {
+        ThinInstr g = mk(ThinOp::IntOverflowCheck, 0, 1, 1);
+        g.meta.width = 4; g.meta.cmp = uint8_t(0);
+        ThinFunction f = one_block({mk(ThinOp::ConstInt, 1, 0, 0, 7, -16), g,
+                                    mk(ThinOp::Add, 2, 1, 1, 0, -24)}, 2);
+        ThinIRMutation mut(f, PassGrowthLimits{});
+        ck(!mut.split_block(0, 2).ok(), "D2: IntOverflowCheck/Add pair cannot be split");
+        ck(classify_thin_effects(g).flags.has(ThinEffectFlag::MayTrap) &&
+               !removable_if_result_dead(g, classify_thin_effects(g)),
+           "D2: IntOverflowCheck is a MayTrap, non-removable guard");
+    }
+    const char* src =
+        "fn cond(c: i64, x: i32) -> i32 { if (c != 0) { return x * 2; } return x; }\n"
+        "fn lp(x: i32, n: i64) -> i32 {\n"
+        "    let mut r: i32 = x; let mut i: i64 = 0;\n"
+        "    while (i < n) { r = r + x; i++; }\n"
+        "    return r;\n}\n"
+        "fn ng(x: i32) -> i32 { return -x; }\n"
+        "fn main() -> i64 { return 0; }\n";
+    auto low = lower_source(src, nullptr, /*checked_arith=*/true);
+    ck(low != nullptr, "D2: checked source lowers");
+    if (!low) return;
+    ck(count_op(low->fns["cond"], ThinOp::IntOverflowCheck) == 1 &&
+           count_op(low->fns["lp"], ThinOp::IntOverflowCheck) >= 1 &&
+           count_op(low->fns["ng"], ThinOp::IntOverflowCheck) == 1,
+       "D2: user + * neg sites are guarded when checked_arith is on");
+    auto rel = lower_source(src, nullptr, /*checked_arith=*/false);
+    ck(rel && count_op(rel->fns["cond"], ThinOp::IntOverflowCheck) == 0 &&
+           count_op(rel->fns["lp"], ThinOp::IntOverflowCheck) == 0,
+       "D2: no guard without checked_arith");
+    // The lowering's own i++ / address arithmetic on i64 `i` IS a user site (i++), so
+    // lp has guards for r + x and i++.
+    auto reg = std::make_unique<EmberPassRegistry>();
+    ext_opt::register_passes(*reg);
+    const char* specs[] = {
+        "ssa", "constprop", "forward", "copyprop", "instcombine", "dce", "licm", "dse",
+        "bounds-elim", "simplifycfg", "gvn", "sccp", "lsr", "unroll", "spill_elim", "peephole", "tco",
+        "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco",
+        "licm,gvn,dce,sccp,simplifycfg"};
+    for (const char* spec : specs) {
+        auto fns = low->fns;
+        EmberPassManager pm;
+        std::string err;
+        bool ok = build_pipeline_from_string(spec, *reg, pm, &err);
+        std::string why;
+        std::unordered_map<std::string, size_t> before;
+        for (auto& [fname, fn] : fns) before[fname] = count_op(fn, ThinOp::IntOverflowCheck);
+        for (auto& [fname, fn] : fns) {
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(fn, am);
+            if (rep.stop_reason != PassStopReason::Completed) { ok = false; if (why.empty()) why = fname + ": " + rep.error; }
+        }
+        const std::string sn(spec);
+        bool kept = true;
+        for (auto& [fname, fn] : fns)
+            if (count_op(fn, ThinOp::IntOverflowCheck) < before[fname]) kept = false;
+        ck(ok && kept, ("D2 [" + sn.substr(0, 40) + "]: checked pipeline completes and keeps every IntOverflowCheck" +
+                        (why.empty() ? "" : " (" + why + ")")).c_str());
+        // Behaviour: the guard is not hoisted out of the conditional / zero-trip loop.
+        bool t = false;
+        const int64_t MAXI = 2147483647;
+        interp_program(*low, fns, "cond", nullptr, &t, {0, MAXI});
+        ck(!t, ("D2 [" + sn.substr(0, 40) + "]: guard not hoisted above the untaken conditional").c_str());
+        interp_program(*low, fns, "cond", nullptr, &t, {1, 1073741824});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: guarded x * 2 still traps in the taken branch").c_str());
+        interp_program(*low, fns, "lp", nullptr, &t, {MAXI, 0});
+        ck(!t, ("D2 [" + sn.substr(0, 40) + "]: zero-trip loop: guard not hoisted out of the body").c_str());
+        interp_program(*low, fns, "lp", nullptr, &t, {MAXI, 1});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: loop body overflow still traps").c_str());
+        interp_program(*low, fns, "ng", nullptr, &t, {-2147483647 - 1});
+        ck(t, ("D2 [" + sn.substr(0, 40) + "]: neg of i32 MIN still traps").c_str());
+        ck(interp_program(*low, fns, "ng", nullptr, &t, {5}) == -5 && !t,
+           ("D2 [" + sn.substr(0, 40) + "]: in-range neg does not trap").c_str());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2397,6 +2874,75 @@ int main() {
         }
     }
 
+    // ─── A1/A2: LSR seeds fresh VRegs above declared_max_vreg and pair words ───
+    {
+        const char* lsr_src =
+            "fn main() -> i64 { let mut sum: i64 = 0; let mut i: i64 = 0;"
+            " while (i < 5) { let product: i64 = i * 6; sum = sum + product; i = i + 1; }"
+            " return sum; }\n";
+        auto low = lower_source(lsr_src);
+        ck(low != nullptr, "A1: lowered the LSR workload");
+        if (low) {
+            // A1: forward (publishes declared_max_vreg) then LSR, checked.
+            ThinFunction f = low->fns["main"];
+            const size_t before = count_op(f, ThinOp::LoadFrame);
+            EmberPassManager pm;
+            pm.add_pass(ext_opt::StoreToLoadForwardPass{});
+            pm.add_pass(ext_opt::LoopStrengthReductionPass{});
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(f, am);
+            ck(rep.stop_reason == PassStopReason::Completed,
+               "A1: forward,lsr checked run completes (no VReg-out-of-range)");
+            ck(count_op(f, ThinOp::LoadFrame) > before, "A1: LSR fired after forward");
+            { std::string verr; ck(validate_thin_function(f, &verr), "A1: forward,lsr result validates"); }
+            ck(f.declared_max_vreg >= compute_central_max_vreg(f),
+               "A1: declared_max_vreg covers every referenced VReg");
+
+            // A2: a pair producer holds the highest visible VReg vK; no fresh
+            // VReg may equal vK+1 (its implicit len word).
+            for (int sub = 0; sub < 2; ++sub) {
+                ThinFunction g = low->fns["main"];
+                static Type slice_ty = [] { Type t = type_i64(); t.is_slice = true; return t; }();
+                const VReg vk = compute_central_max_vreg(g) + 4;
+                ThinInstr prod = mk(sub == 0 ? ThinOp::LoadFrame : ThinOp::CallNative,
+                                    vk, 0, 0, 0, -8);
+                if (sub == 0) prod.meta.type = &slice_ty;
+                else { prod.meta.type = nullptr; prod.ret_type = &slice_ty; }
+                g.blocks[0].instrs.insert(g.blocks[0].instrs.begin(), prod);
+                const size_t n_before = count_op(g, ThinOp::LoadFrame);
+                run_pass(ext_opt::LoopStrengthReductionPass{}, g);
+                ck(count_op(g, ThinOp::LoadFrame) > n_before + (sub == 0 ? 0 : 0),
+                   sub == 0 ? "A2(i): LSR fired with a slice LoadFrame as highest VReg"
+                            : "A2(ii): LSR fired with a slice-returning call as highest VReg");
+                bool clash = false;
+                for (const auto& b : g.blocks)
+                    for (const auto& in : b.instrs)
+                        if (in.dst == vk + 1) clash = true;
+                ck(!clash, sub == 0 ? "A2(i): no fresh VReg equals the slice len word"
+                                    : "A2(ii): no fresh VReg equals the call's len word");
+            }
+
+            // Negative: LSR does not fire (no Mul) -> everything untouched.
+            auto neg = lower_source(
+                "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0;"
+                " while (i < 5) { s = s + i; i = i + 1; } return s; }\n");
+            ck(neg != nullptr, "A1: lowered the no-Mul workload");
+            if (neg) {
+                ThinFunction h = neg->fns["main"];
+                h.declared_max_vreg = 7;
+                h.ra.enabled = true;
+                const ThinFunction keep = h;
+                EmberPreserved pr = run_pass(ext_opt::LoopStrengthReductionPass{}, h);
+                ck(h.declared_max_vreg == 7 && h.ra.enabled &&
+                       h.frame.frame_size == keep.frame.frame_size &&
+                       h.frame.next_local_off == keep.frame.next_local_off &&
+                       count_op(h, ThinOp::LoadFrame) == count_op(keep, ThinOp::LoadFrame),
+                   "A1: non-firing LSR leaves declared_max_vreg, ra and frame untouched");
+                (void)pr;
+            }
+        }
+    }
+
     // ─── F105: bounds-elim positive case (and the checked-run allowlist) ───
     {
         auto low = lower_source(
@@ -2494,6 +3040,9 @@ int main() {
     run_round3_checks();
     run_round3_repair_checks();
     run_round3b_checks();
+    run_lsr_mod_checks();
+    run_lsr_mod_source_checks();
+    run_int_overflow_guard_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

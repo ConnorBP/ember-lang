@@ -1,0 +1,26 @@
+// expect: 42
+// Compile-time float -> int conversions saturate like the run-time ones (D4):
+// `const X: i32 = 1e30 as i32;` is i32 MAX (it used to be a compile error:
+// "converts a float that does not fit"), and a global initializer folds the same way.
+const X: i32 = 1e30 as i32;
+const Y: i64 = 1e30 as i64;
+const Z: u8 = (0.0 - 1.0) as u8;
+const N: i16 = (0.0 / 0.0) as i16;
+const W: u32 = 5000000000.5 as u32;
+global gz: u8 = (0.0 - 1.0) as u8;
+global gx: i32 = (0.0 - 1e30) as i32;
+global gn: u64 = (0.0 / 0.0) as u64;
+global gu: u64 = 1e30 as u64;
+
+fn main() -> i64 {
+    if (X != 2147483647) { return 1; }
+    if (Y != 9223372036854775807) { return 2; }
+    if (Z != 0) { return 3; }
+    if (N != 0) { return 4; }
+    if (W != 4294967295) { return 5; }
+    if (gz != 0) { return 6; }
+    if (gx as i64 != -2147483648) { return 7; }
+    if (gn != 0) { return 8; }
+    if (gu as i64 != -1) { return 9; }
+    return 42;
+}

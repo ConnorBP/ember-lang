@@ -1,0 +1,8 @@
+// valid for sema: the const chain stops at a slice element (the slice storage is not
+// the const object), so writing through a const struct's slice field is allowed.
+struct H { data: i64[]; n: i64; }
+fn entry(buf: i64[]) -> i64 {
+    const h: H = H { data: buf, n: 1 };
+    h.data[0] = 5;
+    return h.data[0];
+}

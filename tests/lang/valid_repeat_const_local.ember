@@ -1,0 +1,9 @@
+// expect: 21
+// GA-LANG-16 item 0 x deep const (GA-SAFE-01): a `const` local array may be initialized by a
+// repeat literal (the generated initializer stores are exempt from the const-write rule),
+// and is then read-only.
+fn main() -> i64 {
+    const a: i64[3] = [7; 3];
+    const z: i64[3] = [0; 3];
+    return a[0] + a[1] + a[2] + z[1];
+}

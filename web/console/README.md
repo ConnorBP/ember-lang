@@ -171,6 +171,7 @@ Put the page in an iframe and add `embed=1`. Without `embed` the other parameter
 | `cart` | a cart name, looked up in the cart list the module reports: `hello`, `LAST-EMBER` and `last ember` all work | the first cart |
 | `view` | `game` (the screen only) or `code` (the screen and the editor, also `full` or `both`) | `game` |
 | `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, the stripe with the wordmark, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
+| `border` | `full` is the same as `shell=1`. `handheld` is reserved and shows the bare screen for now. A recognised `border` wins over `shell`; any other value is ignored | (falls back to `shell`) |
 | `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
 | `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
 | `#share=...` (the fragment, after the query) | a shared cart: it runs instead of `cart`, in memory only, and the open link carries the fragment to the full page | none |

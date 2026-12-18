@@ -1,0 +1,7 @@
+// expect-error: is const
+// a lambda body that writes a const global aggregate through its capture list
+const C: i64[2] = [1, 2];
+fn entry() -> i64 {
+    let f: fn() -> i64 = fn[&C]() -> i64 { C[0] = 7; return C[0]; };
+    return f();
+}

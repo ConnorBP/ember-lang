@@ -132,14 +132,58 @@ These are compile errors, each with the line and column of the const:
 - a cycle (`const A: i64 = B; const B: i64 = A;`, or `const A: i64 = A + 1;`);
 - an initializer that names a mutable `global`, calls a function that is not `constexpr` (or whose
   arguments are not constant), or is not otherwise a constant;
-- a division or remainder by zero, or `INT64_MIN / -1` (which traps at run time);
-- a float-to-integer cast whose value does not fit the target type, or a ternary whose condition is
-  not constant;
+- a division or remainder by zero, or a signed `MIN / -1` at the type's width (which traps at run time);
+- (in a `--debug` build) a signed `+ - *` or negation whose result overflows the const's type;
+- a ternary whose condition is not constant (a float-to-integer cast always folds: it saturates, so
+  `const Y: i64 = 1e30 as i64;` is `INT64_MAX`);
 - a struct, array or opaque-handle const initialized by naming another value (`const Q: P = O;`, a
   field or element that names an aggregate) instead of a literal. A top-level `string` const takes a
   string literal; a non-empty string literal as a struct field or array element of a const is
   rejected, since only the top-level string is baked. An empty string `""` is allowed as a struct
   field.
+
+### Zero-default globals
+
+A global may omit its initializer. It then starts as all zero bytes whatever its type: `0`, `false`, `0.0`,
+an empty slice, an empty list, every field of a struct zero. A hot swap keeps it and Reset zeroes it again.
+A `const` always needs an initializer, and so does a global holding a fn handle or lambda.
+
+```ember
+global frame: i64;
+global buf: u8[432];
+global pool: Part[..64];
+global pos: P;
+```
+
+### Repeat literals
+
+`[v; N]` fills an array with `N` copies of `v`, in a `let` or a global initializer:
+
+```ember
+global lives: i32[8] = [3; 8];
+global table: i64[4][2] = [[7; 2]; 4];
+```
+
+### Named-const sizes
+
+An array size, a bounded-list capacity or a repeat count may be the name of an integer `const`
+(optionally `ns::NAME`) instead of a literal. The const must be declared earlier in the source
+text (imports are textual, so an earlier imported const counts); a forward reference, a
+non-const global or a non-integer const is a compile error, as is a namespace size name whose own
+`const` comes later in that namespace. The size always equals the const's run-time value: the
+initializer is evaluated in the const's declared integer type, and a value that does not fit it
+(`const B: u8 = A + 2` with `A = 255`) is rejected instead of wrapping.
+
+```ember
+const MAX_PARTS: i64 = 64;
+const BUF: i64 = 16 * 27;
+global parts: Part[..MAX_PARTS];
+global buf: u8[BUF] = [0; BUF];
+```
+
+The name is replaced by its number at the point of use, so `Part[..MAX_PARTS]` is the same type
+as `Part[..64]`. Changing the const therefore changes the type, and console hot swap resets that
+global.
 
 A plain `global` that cannot fold still starts at zero; the compiler warns, and `--strict-globals` makes it an error.
 

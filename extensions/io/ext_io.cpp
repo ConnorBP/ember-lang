@@ -12,7 +12,8 @@
 #include "ast.hpp"                  // type_i64/void/f64, bind_handle
 #include "binding_builder.hpp"      // BindingBuilder, PERM_FFI
 #include "../string/ext_string.hpp" // slot(), alloc()
-#include "../array/ext_array.hpp"   // get_bytes(), alloc_bytes()
+#include "../array/ext_array.hpp"   // copy_bytes(), with_bytes(), alloc_bytes()
+#include "handle_table.hpp"           // generation-tagged handles (GA-SAFE-03)
 
 #include <algorithm>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -73,9 +75,14 @@ struct ProcSlot {
     int exit_code = -1;
 };
 
+// Generation-tagged handles (src/handle_table.hpp): a closed or reused dir/proc
+// handle is rejected instead of acting on the slot's next owner. g_io_mu stays
+// the compound-operation lock; lock order is g_io_mu, then a table's own mutex.
+// No blocking wait (waitpid without WNOHANG, WaitForSingleObject) ever runs
+// under either: proc_wait copies the pid/handle out first.
 std::mutex g_io_mu;
-std::vector<DirSlot> g_dirs;
-std::vector<ProcSlot> g_procs;
+HandleTable<DirSlot> g_dirs;
+HandleTable<ProcSlot> g_procs;
 
 void close_proc_slot_locked(ProcSlot& slot, bool wait_if_running) noexcept {
     if (!slot.valid) return;
@@ -169,12 +176,14 @@ extern "C" {
 
 // --- CONSOLE ---
 static void n_print(int64_t h) {
-    const std::string* s = ext_string::slot(h);
+    const std::optional<std::string> s_copy = ext_string::copy(h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* s = s_copy ? &*s_copy : nullptr;
     if (s && !s->empty()) std::fwrite(s->data(), 1, s->size(), stdout);
 }
 
 static void n_println(int64_t h) {
-    const std::string* s = ext_string::slot(h);
+    const std::optional<std::string> s_copy = ext_string::copy(h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* s = s_copy ? &*s_copy : nullptr;
     if (s && !s->empty()) std::fwrite(s->data(), 1, s->size(), stdout);
     std::fputc('\n', stdout);
 }
@@ -212,7 +221,8 @@ static int64_t n_read_line() {
 // --- FILE ---
 static constexpr unsigned long kMaxReadBytes = 1ul << 30;
 static int64_t n_file_read_bytes(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     FILE* fp = std::fopen(path->c_str(), "rb");
     if (!fp) return 0;
@@ -238,11 +248,13 @@ static int64_t n_file_read_bytes(int64_t path_h) {
 }
 
 static int64_t n_file_write_bytes(int64_t path_h, int64_t data_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
-    uint8_t* data = nullptr;
-    int64_t len = 0;
-    if (!ext_array::get_bytes(data_h, &data, &len)) return 0;
+    std::vector<uint8_t> bytes;
+    if (!ext_array::copy_bytes(data_h, bytes)) return 0;
+    const uint8_t* data = bytes.data();
+    const int64_t len = int64_t(bytes.size());
     FILE* fp = open_write_binary(path->c_str());
     if (!fp) return 0;
     bool ok = true;
@@ -255,7 +267,8 @@ static int64_t n_file_write_bytes(int64_t path_h, int64_t data_h) {
 }
 
 static int64_t n_file_exists(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     std::error_code ec;
     return std::filesystem::is_regular_file(*path, ec) && !ec ? 1 : 0;
@@ -263,20 +276,23 @@ static int64_t n_file_exists(int64_t path_h) {
 
 // --- PATH ---
 static int64_t n_path_exists(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     std::error_code ec;
     return std::filesystem::exists(*path, ec) && !ec ? 1 : 0;
 }
 
 static int64_t n_path_basename(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!path) return ext_string::alloc(std::string());
     return ext_string::alloc(path_basename_str(*path));
 }
 
 static int64_t n_path_dirname(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!path) return ext_string::alloc(std::string("."));
     return ext_string::alloc(path_dirname_str(*path));
 }
@@ -284,7 +300,8 @@ static int64_t n_path_dirname(int64_t path_h) {
 // --- DIRECTORY LISTING ---
 // dir_open(path: string) -> dir (1-based handle; 0 on failure)
 static int64_t n_dir_open(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     try {
         std::error_code ec;
@@ -292,16 +309,8 @@ static int64_t n_dir_open(int64_t path_h) {
         auto it = std::make_unique<std::filesystem::directory_iterator>(*path, ec);
         if (ec) return 0;
         std::lock_guard<std::mutex> lk(g_io_mu);
-        for (size_t i = 0; i < g_dirs.size(); ++i) {
-            if (!g_dirs[i].valid) {
-                g_dirs[i].it = std::move(it);
-                g_dirs[i].valid = true;
-                return int64_t(i + 1);
-            }
-        }
-        if (g_dirs.size() >= kMaxOpenDirs) return 0;
-        g_dirs.push_back(DirSlot{std::move(it), true});
-        return int64_t(g_dirs.size());
+        if (g_dirs.live() >= kMaxOpenDirs) return 0;
+        return g_dirs.alloc(DirSlot{std::move(it), true}, 0, "dir");
     } catch (const std::exception&) {
         return 0;
     }
@@ -311,20 +320,22 @@ static int64_t n_dir_open(int64_t path_h) {
 static int64_t n_dir_next(int64_t dir_h) {
     try {
         std::string name;
+        bool have = false;
         {
             std::lock_guard<std::mutex> lk(g_io_mu);
-            if (dir_h < 1 || dir_h > int64_t(g_dirs.size()))
-                return ext_string::alloc(std::string());
-            DirSlot& s = g_dirs[size_t(dir_h - 1)];
-            if (!s.valid || !s.it) return ext_string::alloc(std::string());
-            const std::filesystem::directory_iterator end_it;
-            if (*s.it == end_it) return ext_string::alloc(std::string());
-            name = (*s.it)->path().filename().string();
-            std::error_code ec;
-            s.it->increment(ec);
-            if (ec) s.it.reset();
+            g_dirs.with(dir_h, [&](DirSlot& s) {
+                if (!s.valid || !s.it) return;
+                const std::filesystem::directory_iterator end_it;
+                if (*s.it == end_it) return;
+                name = (*s.it)->path().filename().string();
+                have = true;
+                std::error_code ec;
+                s.it->increment(ec);
+                if (ec) s.it.reset();
+            });
         }
-        return ext_string::alloc(std::move(name));
+        // stale/closed handle, end of directory or error -> empty string
+        return ext_string::alloc(have ? std::move(name) : std::string());
     } catch (const std::exception&) {
         return ext_string::alloc(std::string());
     }
@@ -333,15 +344,13 @@ static int64_t n_dir_next(int64_t dir_h) {
 // dir_close(d: dir) -> void
 static void n_dir_close(int64_t dir_h) {
     std::lock_guard<std::mutex> lk(g_io_mu);
-    if (dir_h < 1 || dir_h > int64_t(g_dirs.size())) return;
-    DirSlot& s = g_dirs[size_t(dir_h - 1)];
-    s.it.reset();
-    s.valid = false;
+    g_dirs.free(dir_h);   // a stale or forged handle is rejected (no-op)
 }
 
 // dir_create(path: string) -> i64 (1 if created, 0 if exists/error)
 static int64_t n_dir_create(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     try {
         std::error_code ec;
@@ -353,7 +362,8 @@ static int64_t n_dir_create(int64_t path_h) {
 
 // dir_exists(path: string) -> i64 (1 if path exists and is a directory, 0 else)
 static int64_t n_dir_exists(int64_t path_h) {
-    const std::string* path = ext_string::slot(path_h);
+    const std::optional<std::string> path_copy = ext_string::copy(path_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* path = path_copy ? &*path_copy : nullptr;
     if (!valid_cstr_arg(path)) return 0;
     try {
         std::error_code ec;
@@ -460,26 +470,35 @@ static int run_captured_process(const std::string& cmd,
 // `stdout_dst` (or discarding stdout if stdout_dst == 0). Returns the normalized
 // process exit code, or -1 on invalid command/handle/spawn failure.
 static int64_t n_exec(int64_t cmd_h, int64_t stdout_dst_h) {
-    const std::string* cmd = ext_string::slot(cmd_h);
+    const std::optional<std::string> cmd_copy = ext_string::copy(cmd_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* cmd = cmd_copy ? &*cmd_copy : nullptr;
     if (!valid_cstr_arg(cmd)) return -1;
-    uint8_t* dst = nullptr;
+    bool has_dst = false;
     int64_t dst_cap = 0;
     if (stdout_dst_h != 0) {
-        if (!ext_array::get_bytes(stdout_dst_h, &dst, &dst_cap)) return -1;
+        // Only the capacity is read here; the blocking process runs with NO
+        // store lock held and the bytes are written under with_bytes at the end.
+        if (!ext_array::with_bytes(stdout_dst_h, [&](uint8_t*, int64_t n) { dst_cap = n; })) return -1;
+        has_dst = true;
         if (dst_cap > int64_t(kMaxExecCaptureBytes)) dst_cap = int64_t(kMaxExecCaptureBytes);
     }
 #if defined(__EMSCRIPTEN__)
-    (void)dst; (void)dst_cap;
+    (void)has_dst; (void)dst_cap;
     return -1;
 #else
     std::vector<uint8_t> captured;
-    int rc = run_captured_process(*cmd, dst ? &captured : nullptr,
-                                  dst ? size_t(dst_cap) : 0);
+    int rc = run_captured_process(*cmd, has_dst ? &captured : nullptr,
+                                  has_dst ? size_t(dst_cap) : 0);
     if (rc < 0) return -1;
-    if (dst && dst_cap > 0) {
-        size_t take = std::min(captured.size(), size_t(dst_cap));
-        if (take > 0) std::memcpy(dst, captured.data(), take);
-        if (take < size_t(dst_cap)) std::memset(dst + take, 0, size_t(dst_cap) - take);
+    if (has_dst && dst_cap > 0) {
+        // Final copy under the store lock; the array may have shrunk or been
+        // freed while the process ran, so clamp to its current length.
+        ext_array::with_bytes(stdout_dst_h, [&](uint8_t* dst, int64_t n) {
+            const size_t cap = std::min(size_t(dst_cap), size_t(n));
+            size_t take = std::min(captured.size(), cap);
+            if (take > 0) std::memcpy(dst, captured.data(), take);
+            if (take < cap) std::memset(dst + take, 0, cap - take);
+        });
     }
     return int64_t(rc);
 #endif
@@ -489,7 +508,8 @@ static int64_t n_exec(int64_t cmd_h, int64_t stdout_dst_h) {
 // Runs cmd synchronously and returns captured stdout (capped at 16 MiB) in a
 // newly allocated array<u8> handle (0 on error). Mirrors file_read_bytes.
 static int64_t n_exec_read_bytes(int64_t cmd_h) {
-    const std::string* cmd = ext_string::slot(cmd_h);
+    const std::optional<std::string> cmd_copy = ext_string::copy(cmd_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* cmd = cmd_copy ? &*cmd_copy : nullptr;
     if (!valid_cstr_arg(cmd)) return 0;
 #if defined(__EMSCRIPTEN__)
     return 0;
@@ -503,7 +523,8 @@ static int64_t n_exec_read_bytes(int64_t cmd_h) {
 
 // spawn(cmd: string) -> proc (1-based handle; 0 on failure)
 static int64_t n_spawn(int64_t cmd_h) {
-    const std::string* cmd = ext_string::slot(cmd_h);
+    const std::optional<std::string> cmd_copy = ext_string::copy(cmd_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* cmd = cmd_copy ? &*cmd_copy : nullptr;
     if (!valid_cstr_arg(cmd)) return 0;
 #if defined(__EMSCRIPTEN__)
     return 0;
@@ -521,18 +542,13 @@ static int64_t n_spawn(int64_t cmd_h) {
         }
         CloseHandle(pi.hThread);
         std::lock_guard<std::mutex> lk(g_io_mu);
-        for (size_t i = 0; i < g_procs.size(); ++i) {
-            if (!g_procs[i].valid) {
-                g_procs[i] = ProcSlot{pi.hProcess, true, false, -1};
-                return int64_t(i + 1);
-            }
-        }
-        if (g_procs.size() >= kMaxOpenProcs) {
+        if (g_procs.live() >= kMaxOpenProcs) {
             CloseHandle(pi.hProcess);
             return 0;
         }
-        g_procs.push_back(ProcSlot{pi.hProcess, true, false, -1});
-        return int64_t(g_procs.size());
+        const int64_t ph = g_procs.alloc(ProcSlot{pi.hProcess, true, false, -1}, 0, "proc");
+        if (ph == 0) CloseHandle(pi.hProcess);
+        return ph;
     } catch (const std::exception&) {
         return 0;
     }
@@ -546,19 +562,14 @@ static int64_t n_spawn(int64_t cmd_h) {
             ::_exit(127);
         }
         std::lock_guard<std::mutex> lk(g_io_mu);
-        for (size_t i = 0; i < g_procs.size(); ++i) {
-            if (!g_procs[i].valid) {
-                g_procs[i] = ProcSlot{pid, true, false, -1};
-                return int64_t(i + 1);
-            }
-        }
-        if (g_procs.size() >= kMaxOpenProcs) {
+        if (g_procs.live() >= kMaxOpenProcs) {
             int st = 0;
             (void)::waitpid(pid, &st, 0);
             return 0;
         }
-        g_procs.push_back(ProcSlot{pid, true, false, -1});
-        return int64_t(g_procs.size());
+        const int64_t ph = g_procs.alloc(ProcSlot{pid, true, false, -1}, 0, "proc");
+        if (ph == 0) { int st = 0; (void)::waitpid(pid, &st, 0); }
+        return ph;
     } catch (const std::exception&) {
         return 0;
     }
@@ -567,7 +578,8 @@ static int64_t n_spawn(int64_t cmd_h) {
 
 // spawn_detach(cmd: string) -> i64 (1 if launched, 0 on failure)
 static int64_t n_spawn_detach(int64_t cmd_h) {
-    const std::string* cmd = ext_string::slot(cmd_h);
+    const std::optional<std::string> cmd_copy = ext_string::copy(cmd_h);  // F-5: copy out, never hold a raw slot pointer
+    const std::string* cmd = cmd_copy ? &*cmd_copy : nullptr;
     if (!valid_cstr_arg(cmd)) return 0;
 #if defined(__EMSCRIPTEN__)
     return 0;
@@ -614,36 +626,36 @@ static int64_t n_spawn_detach(int64_t cmd_h) {
 // proc_status(p: proc) -> i64 (0 = running, 1 = finished, -1 = invalid handle)
 static int64_t n_proc_status(int64_t proc_h) {
     std::lock_guard<std::mutex> lk(g_io_mu);
-    if (proc_h < 1 || proc_h > int64_t(g_procs.size())) return -1;
-    ProcSlot& s = g_procs[size_t(proc_h - 1)];
-    if (!s.valid) return -1;
-    if (s.finished) return 1;
+    int64_t result = -1;   // invalid (null, stale or forged) handle
+    g_procs.with(proc_h, [&](ProcSlot& s) {
+        if (!s.valid) return;
+        if (s.finished) { result = 1; return; }
 #if defined(__EMSCRIPTEN__)
-    return -1;
+        return;
 #elif defined(_WIN32)
-    DWORD wr = WaitForSingleObject(s.handle, 0);
-    if (wr == WAIT_TIMEOUT) return 0;
-    if (wr == WAIT_OBJECT_0) {
-        DWORD code = 0;
-        s.exit_code = GetExitCodeProcess(s.handle, &code) ? int(code) : -1;
-        CloseHandle(s.handle);
-        s.handle = nullptr;
-        s.finished = true;
-        return 1;
-    }
-    return -1;
+        DWORD wr = WaitForSingleObject(s.handle, 0);
+        if (wr == WAIT_TIMEOUT) { result = 0; return; }
+        if (wr == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            s.exit_code = GetExitCodeProcess(s.handle, &code) ? int(code) : -1;
+            CloseHandle(s.handle);
+            s.handle = nullptr;
+            s.finished = true;
+            result = 1;
+        }
 #else
-    int status = 0;
-    pid_t r = ::waitpid(s.pid, &status, WNOHANG);
-    if (r == 0) return 0;
-    if (r == s.pid) {
-        s.exit_code = decode_posix_wait_status(status);
-        s.finished = true;
-        s.pid = -1;
-        return 1;
-    }
-    return -1;
+        int status = 0;
+        pid_t r = ::waitpid(s.pid, &status, WNOHANG);
+        if (r == 0) { result = 0; return; }
+        if (r == s.pid) {
+            s.exit_code = decode_posix_wait_status(status);
+            s.finished = true;
+            s.pid = -1;
+            result = 1;
+        }
 #endif
+    });
+    return result;
 }
 
 // proc_wait(p: proc) -> i64 (blocks until finished, returns exit code; -1 = bad handle)
@@ -655,11 +667,14 @@ static int64_t n_proc_wait(int64_t proc_h) {
     HANDLE h = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_io_mu);
-        if (proc_h < 1 || proc_h > int64_t(g_procs.size())) return -1;
-        ProcSlot& s = g_procs[size_t(proc_h - 1)];
-        if (!s.valid) return -1;
-        if (s.finished) return int64_t(s.exit_code);
-        h = s.handle;
+        int64_t early = 0; bool have_early = false;
+        const bool found = g_procs.with(proc_h, [&](ProcSlot& s) {
+            if (!s.valid) { early = -1; have_early = true; return; }
+            if (s.finished) { early = int64_t(s.exit_code); have_early = true; return; }
+            h = s.handle;
+        });
+        if (!found) return -1;
+        if (have_early) return early;
     }
     if (!h) return -1;
     DWORD wr = WaitForSingleObject(h, INFINITE);
@@ -669,25 +684,27 @@ static int64_t n_proc_wait(int64_t proc_h) {
         if (GetExitCodeProcess(h, &code)) exit_code = int(code);
     }
     std::lock_guard<std::mutex> lk(g_io_mu);
-    if (proc_h >= 1 && proc_h <= int64_t(g_procs.size())) {
-        ProcSlot& s = g_procs[size_t(proc_h - 1)];
+    g_procs.with(proc_h, [&](ProcSlot& s) {   // stale/closed meanwhile: rejected
         if (s.valid && s.handle == h) {
             CloseHandle(s.handle);
             s.handle = nullptr;
             s.finished = true;
             s.exit_code = exit_code;
         }
-    }
+    });
     return int64_t(exit_code);
 #else
     pid_t pid = -1;
     {
         std::lock_guard<std::mutex> lk(g_io_mu);
-        if (proc_h < 1 || proc_h > int64_t(g_procs.size())) return -1;
-        ProcSlot& s = g_procs[size_t(proc_h - 1)];
-        if (!s.valid) return -1;
-        if (s.finished) return int64_t(s.exit_code);
-        pid = s.pid;
+        int64_t early = 0; bool have_early = false;
+        const bool found = g_procs.with(proc_h, [&](ProcSlot& s) {
+            if (!s.valid) { early = -1; have_early = true; return; }
+            if (s.finished) { early = int64_t(s.exit_code); have_early = true; return; }
+            pid = s.pid;
+        });
+        if (!found) return -1;
+        if (have_early) return early;
     }
     if (pid <= 0) return -1;
     int status = 0;
@@ -697,14 +714,13 @@ static int64_t n_proc_wait(int64_t proc_h) {
     } while (r < 0 && errno == EINTR);
     int exit_code = (r == pid) ? decode_posix_wait_status(status) : -1;
     std::lock_guard<std::mutex> lk(g_io_mu);
-    if (proc_h >= 1 && proc_h <= int64_t(g_procs.size())) {
-        ProcSlot& s = g_procs[size_t(proc_h - 1)];
+    g_procs.with(proc_h, [&](ProcSlot& s) {   // stale/closed meanwhile: rejected
         if (s.valid && s.pid == pid) {
             s.finished = true;
             s.exit_code = exit_code;
             s.pid = -1;
         }
-    }
+    });
     return int64_t(exit_code);
 #endif
 }
@@ -798,15 +814,13 @@ void register_all(std::unordered_map<std::string, NativeSig>& m) {
 
 void reset() {
     std::lock_guard<std::mutex> lk(g_io_mu);
-    for (auto& d : g_dirs) {
+    g_dirs.reset_with([](DirSlot& d) {
         d.it.reset();
         d.valid = false;
-    }
-    g_dirs.clear();
-    for (auto& p : g_procs) {
+    });
+    g_procs.reset_with([](ProcSlot& p) {
         close_proc_slot_locked(p, /*wait_if_running=*/false);
-    }
-    g_procs.clear();
+    });
 }
 
 }  // namespace ember::ext_io

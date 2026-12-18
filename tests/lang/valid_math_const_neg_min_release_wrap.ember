@@ -1,0 +1,24 @@
+// expect: 42
+// Release keeps two's-complement wrap: -MIN folds to MIN at every width (see
+// sema_invalid_math_const_neg_min_*_debug for the --debug error).
+const X8: i8 = 127;
+const M8: i8 = 0 - X8 - 1;
+const Z8: i8 = -M8;
+const X16: i16 = 32767;
+const M16: i16 = 0 - X16 - 1;
+const Z16: i16 = -M16;
+const X32: i32 = 2147483647;
+const M32: i32 = 0 - X32 - 1;
+const Z32: i32 = -M32;
+const X64: i64 = 9223372036854775807;
+const M64: i64 = 0 - X64 - 1;
+const Z64: i64 = -M64;
+global G: i64 = -M64;
+fn main() -> i64 {
+  if (Z8 as i64 != -128) { return 1; }
+  if (Z16 as i64 != -32768) { return 2; }
+  if (Z32 as i64 != -2147483648) { return 3; }
+  if (Z64 != M64) { return 4; }
+  if (G != M64) { return 5; }
+  return 42;
+}

@@ -488,8 +488,8 @@ fn lex_number() -> i64 {
         }
     }
 
-    // exponent: e[+-]?digits  (only when not already a float via '.')
-    if (isfloat == 0 && (peek(0) == 101 || peek(0) == 69)) {   // 'e' / 'E'
+    // exponent: e[+-]?digits (after an integer or a fraction: 1e3, 1.5e3)
+    if ((peek(0) == 101 || peek(0) == 69)) {   // 'e' / 'E'
         let save: i64 = g_pos;
         let savecol: i64 = g_col;
         adv(1);

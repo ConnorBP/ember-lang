@@ -1,0 +1,10 @@
+// expect: 65
+// GA-LANG-14 phase 1: [v; NAME] repeat counts and array sizes from integer consts.
+const BUF: i64 = 16;
+const K: i64 = 4;
+global g: i64[K] = [7; K];
+fn main() -> i64 {
+    let z: u8[BUF] = [0; BUF];
+    let a: i64[K] = [7; K];
+    return a[0] + a[3] + g[1] + g[2] + z[15] as i64 + 37;
+}

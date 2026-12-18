@@ -974,7 +974,7 @@ static void part_e(const char* cli) {
     std::error_code ec;
     fs::path dir = fs::temp_directory_path(ec) / "ember_conc_fix_regression";
     fs::create_directories(dir, ec);
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && defined(__aarch64__))
     const bool have_coroutines = true;
 #else
     const bool have_coroutines = false;   // coroutine extension is a stub here

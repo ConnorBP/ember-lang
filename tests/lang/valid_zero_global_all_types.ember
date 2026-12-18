@@ -1,0 +1,34 @@
+// expect: 42
+// GA-LANG-16 item 0: a `global NAME: T;` with no initializer is legal for every type
+// and starts as all-zero bytes (0, false, empty slice, null pointer, enum 0).
+struct P { x: i64; y: i64; }
+enum C : u8 { A = 1, B = 2 }
+global gi64: i64;
+global gi32: i32;
+global gu8: u8;
+global gf: f64;
+global gb: bool;
+global gc: C;
+global gp: P;
+global gps: P[4];
+global gbuf: u8[432];
+global gs: i64[];
+global gptr: *P;
+namespace ns { global g: i64; }
+fn main() -> i64 {
+    let mut ok: i64 = 0;
+    if (gi64 == 0) { ok += 1; }
+    if (gi32 == 0) { ok += 1; }
+    if (gu8 == 0) { ok += 1; }
+    if (gf == 0.0) { ok += 1; }
+    if (!gb) { ok += 1; }
+    if ((gc as u8) == 0) { ok += 1; }
+    if (gp.x == 0 && gp.y == 0) { ok += 1; }
+    if (gps[3].y == 0 && gps[0].x == 0) { ok += 1; }
+    if (gbuf[431] == 0 && gbuf[0] == 0) { ok += 1; }
+    if (len(gs) == 0) { ok += 1; }
+    if (gptr == null) { ok += 1; }
+    if (ns::g == 0) { ok += 1; }
+    if (ok == 12) { return 42; }
+    return ok;
+}

@@ -1,0 +1,14 @@
+// expect: 21
+// GA-LANG-14 phase 1: a loop over a global list whose callee shrinks the same list. The list length
+// must be re-read after the call (the full pass list may not hoist the len load across it).
+global g: i64[..8];
+fn shrink() { pop(g); }
+fn main() -> i64 {
+    for (let mut k: i64 = 1; k <= 8; k += 1) { push(g, k); }   // 1..8
+    let mut i: i64 = 0;
+    let mut s: i64 = 0;
+    // i=0: s=1 shrink->7; i=1: s=3 ->6; i=2: s=6 ->5; i=3: s=10 ->4; i=4: i<g.len fails (4 < 4)
+    while (i < g.len) { s += g[i]; shrink(); i += 1; }
+    if (g.len != 4) { return 1; }
+    return s + 11;
+}

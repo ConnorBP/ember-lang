@@ -73,6 +73,7 @@ int main(int argc, char** argv) {
               "  let local_string: string = \"cross-process rodata\";\n"
               "  let joined: string = local_string + \"!\";\n"
               "  let v: vec3 = vec3_new(1.0f, 2.0f, 3.0f) + vec3_new(4.0f, 5.0f, 6.0f);\n"
+              "  gc_collect();\n"   // zero-arg native: must stay serializable
               "  if (string_length(joined) == 0 || vec3_x(v) == 0.0f) { return 1; }\n"
               "  return answer + (sqrt(81.0f) as i64);\n"
               "}\n";

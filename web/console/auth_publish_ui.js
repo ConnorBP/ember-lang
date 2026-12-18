@@ -10,6 +10,13 @@
 
   var enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
+  // EP.CartMarket owns the pure deep link and remix helpers; resolved lazily because the page loads it before this file
+  var CartMarketMod = null;
+  if (typeof module === 'object' && module && module.exports && typeof require === 'function') {
+    try { CartMarketMod = require('./cart_market.js'); } catch (e) { CartMarketMod = null; }
+  }
+  function CM() { return CartMarketMod || EP.CartMarket || null; }
+
   function h(tag, cls, text) {
     var el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -296,21 +303,65 @@
     return sha256Fallback(u8);
   }
 
-  function filterMarketCatalog(carts, query, filter) {
+  // author: when non-empty, only carts whose author equals it (case-insensitive, trimmed) are kept
+  function filterMarketCatalog(carts, query, filter, author) {
     var list = Array.isArray(carts) ? carts : [];
     var q = String(query || '').trim().toLowerCase();
     var f = String(filter || 'ALL').toUpperCase();
+    var a = String(author || '').trim().toLowerCase();
     return list.filter(function (c) {
       if (!c || c.kind === 'bootloader') return false;
+      if (a && String(c.author || '').trim().toLowerCase() !== a) return false;
       if (f === 'OFFICIAL' && !c.official) return false;
       if (f === 'COMMUNITY' && c.official) return false;
-      if (f !== 'ALL' && f !== 'OFFICIAL' && f !== 'COMMUNITY' && String(c.tag || '').toUpperCase() !== f) return false;
+      if (f === 'STARRED' && !c.starred_by_me) return false;
+      if (f !== 'ALL' && f !== 'OFFICIAL' && f !== 'COMMUNITY' && f !== 'STARRED' && String(c.tag || '').toUpperCase() !== f) return false;
       if (q) {
         var hay = (String(c.slug || '') + ' ' + String(c.title || '') + ' ' + String(c.author || '') + ' ' + String(c.summary || '') + ' ' + String(c.tag || '')).toLowerCase();
         if (hay.indexOf(q) < 0) return false;
       }
       return true;
     });
+  }
+
+  // distinct author names of the browsable carts (bootloaders excluded), compared without case, sorted A-Z
+  function listMarketAuthors(carts) {
+    var seen = {};
+    var out = [];
+    (Array.isArray(carts) ? carts : []).forEach(function (c) {
+      if (!c || c.kind === 'bootloader') return;
+      var name = String(c.author || '').trim();
+      if (!name) return;
+      var key = name.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(name);
+    });
+    return out.sort(function (x, y) {
+      var a = x.toLowerCase();
+      var b = y.toLowerCase();
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+  }
+
+  function num0(v) { return (typeof v === 'number' && isFinite(v)) ? v : 0; }
+
+  // mode: 'default' (catalog order), 'stars' (most starred first), 'installs', 'title'. Returns a new array; ties keep catalog order.
+  function sortMarketCatalog(carts, mode) {
+    var list = (Array.isArray(carts) ? carts : []).map(function (c, i) { return { c: c, i: i }; });
+    var m = String(mode || 'default');
+    var cmp = null;
+    if (m === 'stars') cmp = function (x, y) { return num0(y.c.star_count) - num0(x.c.star_count) || num0(y.c.installs) - num0(x.c.installs); };
+    else if (m === 'installs') cmp = function (x, y) { return num0(y.c.installs) - num0(x.c.installs) || num0(y.c.star_count) - num0(x.c.star_count); };
+    else if (m === 'title') {
+      cmp = function (x, y) {
+        var a = String(x.c.title || x.c.slug || '').toLowerCase();
+        var b = String(y.c.title || y.c.slug || '').toLowerCase();
+        return a < b ? -1 : (a > b ? 1 : 0);
+      };
+    }
+    if (cmp) list.sort(function (x, y) { return cmp(x, y) || (x.i - y.i); });
+    return list.map(function (e) { return e.c; });
   }
 
   function hasUnconditionalTickLbSubmit(src) {
@@ -351,6 +402,8 @@
     var getDevSandbox = opts.getDevSandbox || function () { return false; };
     var setDevSandbox = opts.setDevSandbox || null;
     var onPlayMarketCart = typeof opts.onPlayMarketCart === 'function' ? opts.onPlayMarketCart : null;
+    var onRemixCart = typeof opts.onRemixCart === 'function' ? opts.onRemixCart : null;
+    var getLocation = typeof opts.getLocation === 'function' ? opts.getLocation : function () { return (typeof window !== 'undefined' ? window.location : null); };
     var onPublished = opts.onPublished || function () {};
     var onLog = opts.onLog || function () {};
 
@@ -622,47 +675,180 @@
       });
     }
 
-    function openMarketModal() {
+    function cartLinkFor(slug, kind) {
+      var cm = CM();
+      return cm && typeof cm.buildCartLink === 'function' ? cm.buildCartLink(getLocation(), slug, kind) : '';
+    }
+
+    function copyText(text) {
+      return (async function () {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+            return true;
+          }
+        } catch (e) { /* fall through to the legacy path */ }
+        try {
+          var ta = h('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+          ta.remove();
+          return !!ok;
+        } catch (e2) {
+          return false;
+        }
+      })();
+    }
+
+    // Reads a published cart's source for Remix; verifies the catalog SHA-256 when it has one. Returns { ok, text } or { ok:false, error }.
+    async function fetchCartSource(c) {
+      var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', cache: 'no-store' });
+      if (!r || !r.ok) return { ok: false, error: 'Could not download the cart source (HTTP ' + (r ? r.status : 0) + ').' };
+      var bytes = new Uint8Array(await r.arrayBuffer());
+      if (!bytes.length || bytes.length > MAX_SOURCE_BYTES) return { ok: false, error: 'The cart source is empty or larger than 1 MiB.' };
+      if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) {
+        var got = await sha256Hex(bytes);
+        if (got !== c.sha256) return { ok: false, error: 'The downloaded source failed its SHA-256 check; remix cancelled.' };
+      }
+      return { ok: true, text: new TextDecoder().decode(bytes) };
+    }
+
+    async function toggleStar(c) {
+      if (!state.authenticated) return { ok: false, error: 'Sign in (SSO) to star carts.' };
+      var want = !c.starred_by_me;
+      try {
+        var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/star', {
+          method: want ? 'POST' : 'DELETE',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'X-CSRF-Token': state.csrfToken },
+        });
+        var doc = null;
+        try { doc = await r.json(); } catch (e) { doc = null; }
+        if (!r.ok || !doc || !doc.ok) {
+          return { ok: false, error: (doc && doc.error) ? ('Star failed: ' + doc.error) : ('Star failed (HTTP ' + r.status + ').') };
+        }
+        c.starred_by_me = !!doc.starred;
+        c.star_count = typeof doc.star_count === 'number' ? doc.star_count : c.star_count;
+        return { ok: true };
+      } catch (e2) {
+        return { ok: false, error: 'Could not reach the Market to update your star.' };
+      }
+    }
+
+    function openMarketModal(openOpts) {
+      var focusSlug = (openOpts && typeof openOpts.focus === 'string' && isValidSlug(openOpts.focus)) ? openOpts.focus : '';
       openModal('Ember Cart Market', function (body, close) {
         var allCarts = [];
         var query = '';
         var filter = 'ALL';
+        var author = '';
+        var sortMode = 'default';
+        var focusPending = !!focusSlug;
 
         var controls = h('div', 'ep-mkt-controls');
         var searchIn = h('input', 'ep-modal-input ep-mkt-search');
         searchIn.type = 'search';
         searchIn.placeholder = 'Search carts, authors, tags...';
         var filtSel = h('select', 'ep-modal-input ep-mkt-filter');
-        ['ALL', 'OFFICIAL', 'COMMUNITY'].concat(TAGS).forEach(function (opt) {
-          var o = h('option', '', opt === 'ALL' ? 'All carts' : opt);
+        ['ALL', 'OFFICIAL', 'COMMUNITY', 'STARRED'].concat(TAGS).forEach(function (opt) {
+          var o = h('option', '', opt === 'ALL' ? 'All carts' : (opt === 'STARRED' ? 'Starred by me' : opt));
           o.value = opt;
           filtSel.appendChild(o);
         });
+        var authorSel = h('select', 'ep-modal-input ep-mkt-filter ep-mkt-author-sel');
+        authorSel.setAttribute('aria-label', 'Filter by author');
+        var sortSel = h('select', 'ep-modal-input ep-mkt-filter ep-mkt-sort');
+        sortSel.setAttribute('aria-label', 'Sort carts');
+        [['default', 'Sort: featured'], ['stars', 'Sort: most starred'], ['installs', 'Sort: most installs'], ['title', 'Sort: title A-Z']].forEach(function (pair) {
+          var o = h('option', '', pair[1]);
+          o.value = pair[0];
+          sortSel.appendChild(o);
+        });
         controls.appendChild(searchIn);
         controls.appendChild(filtSel);
+        controls.appendChild(authorSel);
+        controls.appendChild(sortSel);
         var refBtn = btn('Refresh', 'auth-btn', function () { loadCatalog(); });
         controls.appendChild(refBtn);
         body.appendChild(controls);
 
         var statusLine = h('p', 'ep-pub-hint', 'Loading catalog...');
         body.appendChild(statusLine);
+        var noteLine = h('p', 'ep-pub-hint ep-mkt-note', '');
+        noteLine.setAttribute('role', 'status');
+        body.appendChild(noteLine);
         var listHost = h('div', 'ep-mkt-list');
         body.appendChild(listHost);
 
+        function note(msg, ok) {
+          noteLine.className = 'ep-mkt-note ' + (ok ? 'ep-pub-ok' : 'ep-pub-err');
+          noteLine.textContent = msg || '';
+        }
+
+        function syncAuthorOptions() {
+          authorSel.textContent = '';
+          var allOpt = h('option', '', 'All authors');
+          allOpt.value = '';
+          authorSel.appendChild(allOpt);
+          listMarketAuthors(allCarts).forEach(function (name) {
+            var o = h('option', '', name);
+            o.value = name;
+            authorSel.appendChild(o);
+          });
+          if (author && listMarketAuthors(allCarts).map(function (n) { return n.toLowerCase(); }).indexOf(author.toLowerCase()) < 0) author = '';
+          authorSel.value = author;
+        }
+
+        function setAuthorFilter(name) {
+          author = name || '';
+          authorSel.value = author;
+          renderCards();
+        }
+
+        function showLinkField(card, link) {
+          var old = card.querySelector('.ep-mkt-linkbox');
+          if (old) old.remove();
+          var box = h('input', 'ep-modal-input mono ep-mkt-linkbox');
+          box.type = 'text';
+          box.readOnly = true;
+          box.value = link;
+          box.setAttribute('aria-label', 'Link to copy');
+          card.appendChild(box);
+          try { box.focus(); box.select(); } catch (e) { /* ignore */ }
+        }
+
         function renderCards() {
           listHost.textContent = '';
-          var shown = filterMarketCatalog(allCarts, query, filter);
+          var shown = sortMarketCatalog(filterMarketCatalog(allCarts, query, filter, author), sortMode);
+          if (focusSlug) {
+            var fi = -1;
+            for (var k = 0; k < shown.length; k++) { if (shown[k].slug === focusSlug) { fi = k; break; } }
+            if (fi > 0) shown.unshift(shown.splice(fi, 1)[0]);
+          }
           statusLine.textContent = shown.length + ' cart' + (shown.length === 1 ? '' : 's') + ' shown';
           if (!shown.length) {
             listHost.appendChild(h('p', 'ep-modal-text', 'No matching carts found.'));
             return;
           }
+          var focusEl = null;
           shown.forEach(function (c) {
-            var card = h('div', 'ep-mkt-card');
+            var isFocus = !!focusSlug && c.slug === focusSlug;
+            var card = h('div', 'ep-mkt-card' + (isFocus ? ' ep-mkt-focus' : ''));
+            if (isFocus) { card.setAttribute('data-focus', '1'); focusEl = card; }
             var top = h('div', 'ep-mkt-card-top');
             var titleWrap = h('div', 'ep-mkt-title-wrap');
             titleWrap.appendChild(h('strong', '', c.title || c.slug));
-            titleWrap.appendChild(h('span', 'ep-pub-hint mono', ' v' + (c.version || '1.0.0') + ' by ' + (c.author || 'Community')));
+            titleWrap.appendChild(h('span', 'ep-pub-hint mono', ' v' + (c.version || '1.0.0') + ' by '));
+            var authorName = c.author || 'Community';
+            var authBtn = btn(authorName, 'ep-mkt-author-btn', function () { setAuthorFilter(authorName); });
+            authBtn.title = 'Show only carts by ' + authorName;
+            titleWrap.appendChild(authBtn);
             top.appendChild(titleWrap);
 
             var badges = h('div', 'ep-mkt-badges');
@@ -674,7 +860,8 @@
             if (c.summary) card.appendChild(h('p', 'ep-mkt-sum', c.summary));
 
             var foot = h('div', 'ep-mkt-foot');
-            var metaTxt = c.slug + (typeof c.installs === 'number' ? (' | ' + c.installs + ' installs') : '');
+            var stars = typeof c.star_count === 'number' ? c.star_count : 0;
+            var metaTxt = c.slug + (typeof c.installs === 'number' ? (' | ' + c.installs + ' installs') : '') + ' | ' + stars + (stars === 1 ? ' star' : ' stars');
             foot.appendChild(h('span', 'ep-pub-hint mono', metaTxt));
 
             var acts = h('div', 'ep-pub-row-acts');
@@ -698,6 +885,64 @@
               });
               acts.appendChild(playBtn);
             }
+            if (state.online || state.authenticated) {
+              var starBtn = btn((c.starred_by_me ? 'Starred' : 'Star') + ' (' + stars + ')', 'auth-btn ep-mkt-star' + (c.starred_by_me ? ' ep-mkt-star-on' : ''), async function () {
+                starBtn.disabled = true;
+                var res = await toggleStar(c);
+                if (res.ok) note(c.starred_by_me ? ('Starred ' + (c.title || c.slug) + '.') : ('Removed your star from ' + (c.title || c.slug) + '.'), true);
+                else note(res.error, false);
+                if (res.ok && (sortMode === 'stars' || filter === 'STARRED')) renderCards();
+                else {
+                  var n = typeof c.star_count === 'number' ? c.star_count : 0;
+                  starBtn.textContent = (c.starred_by_me ? 'Starred' : 'Star') + ' (' + n + ')';
+                  starBtn.className = 'tb-btn auth-btn ep-mkt-star' + (c.starred_by_me ? ' ep-mkt-star-on' : '');
+                  starBtn.setAttribute('aria-pressed', c.starred_by_me ? 'true' : 'false');
+                  starBtn.disabled = false;
+                }
+              });
+              starBtn.setAttribute('aria-pressed', c.starred_by_me ? 'true' : 'false');
+              acts.appendChild(starBtn);
+            }
+            acts.appendChild(btn('Copy Link', 'auth-btn', async function () {
+              var link = cartLinkFor(c.slug, 'market');
+              if (!link) { note('Could not build a link for this cart.', false); return; }
+              if (await copyText(link)) note('Copied link: ' + link, true);
+              else { note('Copy failed; select the link below.', false); showLinkField(card, link); }
+            }));
+            acts.appendChild(btn('Copy Play Link', 'auth-btn', async function () {
+              var link = cartLinkFor(c.slug, 'play');
+              if (!link) { note('Could not build a link for this cart.', false); return; }
+              if (await copyText(link)) note('Copied play link: ' + link, true);
+              else { note('Copy failed; select the link below.', false); showLinkField(card, link); }
+            }));
+            if (onRemixCart) {
+              var remixBtn = btn('Remix', 'auth-btn', async function () {
+                remixBtn.disabled = true;
+                remixBtn.textContent = 'Remixing...';
+                try {
+                  var src = await fetchCartSource(c);
+                  if (!src.ok) { note(src.error, false); return; }
+                  var text = CM() ? CM().buildRemixSource(src.text, { slug: c.slug, version: c.version, author: c.author }) : null;
+                  if (!text) { note('This cart cannot be remixed.', false); return; }
+                  var res = await onRemixCart({
+                    slug: c.slug, version: c.version || '1.0.0', author: c.author || '', title: c.title || c.slug, source: text,
+                  });
+                  if (res && res.ok) {
+                    onLog('Remixed ' + (c.title || c.slug) + ' into your carts.', 'ok');
+                    close();
+                    return;
+                  }
+                  note((res && res.error) || 'Remix failed.', false);
+                } catch (e) {
+                  note('Remix failed: could not reach the Market.', false);
+                } finally {
+                  remixBtn.disabled = false;
+                  remixBtn.textContent = 'Remix';
+                }
+              });
+              remixBtn.title = 'Copy this cart into an editable draft of your own';
+              acts.appendChild(remixBtn);
+            }
             acts.appendChild(btn('Scores', 'auth-btn', function () {
               openScoreboardModal(c, true);
             }));
@@ -705,19 +950,31 @@
             card.appendChild(foot);
             listHost.appendChild(card);
           });
+          if (focusEl && focusPending) {
+            focusPending = false;
+            try { if (typeof focusEl.scrollIntoView === 'function') focusEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+          }
         }
 
         async function loadCatalog() {
           statusLine.textContent = 'Loading catalog...';
           listHost.textContent = '';
           try {
-            var r = await fetchFn(apiBase + '/index.json', { method: 'GET', cache: 'no-store' });
+            var r = await fetchFn(apiBase + '/index.json', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
             if (!r.ok) {
               statusLine.textContent = 'Catalog unavailable (HTTP ' + r.status + ').';
               return;
             }
             var doc = await r.json();
             allCarts = (doc && Array.isArray(doc.carts)) ? doc.carts : [];
+            syncAuthorOptions();
+            if (focusSlug) {
+              var found = allCarts.some(function (c) { return c && c.slug === focusSlug && c.kind !== 'bootloader'; });
+              if (!found) {
+                note('Cart "' + focusSlug + '" was not found in the Market (it may have been removed or is awaiting review).', false);
+                focusSlug = '';
+              }
+            }
             renderCards();
           } catch (e) {
             statusLine.textContent = 'Could not reach Cart Market catalog.';
@@ -726,6 +983,8 @@
 
         searchIn.addEventListener('input', function () { query = searchIn.value; renderCards(); });
         filtSel.addEventListener('change', function () { filter = filtSel.value; renderCards(); });
+        authorSel.addEventListener('change', function () { author = authorSel.value; renderCards(); });
+        sortSel.addEventListener('change', function () { sortMode = sortSel.value; renderCards(); });
         loadCatalog();
       });
     }
@@ -1186,9 +1445,10 @@
     }
 
     consumeAuthErrorParam();
-    refreshAuth();
+    var authReady = refreshAuth();
 
     return {
+      ready: authReady,
       refreshAuth: refreshAuth,
       openMarketModal: openMarketModal,
       openScoreboardModal: openScoreboardModal,
@@ -1215,6 +1475,8 @@
     validatePublishForm: validatePublishForm,
     hasUnconditionalTickLbSubmit: hasUnconditionalTickLbSubmit,
     filterMarketCatalog: filterMarketCatalog,
+    sortMarketCatalog: sortMarketCatalog,
+    listMarketAuthors: listMarketAuthors,
     sha256Hex: sha256Hex,
   };
 

@@ -4,7 +4,7 @@
 // poison the whole program's sema for the others). The bad fn is intentionally
 // absent here because sema_check exits non-zero if ANY error exists - instead
 // this file is fully valid and confirms the constructs that USED to be
-// rejected (or mis-accepted) now pass cleanly: const-array-element mutation,
+// rejected (or mis-accepted) now pass cleanly: (const-array-element mutation is no longer valid: const aggregates are deeply immutable),
 // let-infer from a literal, default-param call sites, struct-by-value arg.
 struct Point { x: i64; y: i64; }
 
@@ -13,8 +13,8 @@ fn sum_point(p: Point) -> i64 { return p.x + p.y; }
 fn greet(name: i64, times: i64 = 1) -> i64 { return times; }
 
 fn entry() -> i64 {
-    // const array, element mutation allowed (documented v1 decision)
-    const arr: i64[4];
+    // mutable array, element mutation (a `const` array is deeply immutable)
+    let mut arr: i64[4];
     arr[0] = 5;
     // let-infer from literals of every primitive kind
     let i = 10;

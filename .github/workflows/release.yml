@@ -121,13 +121,27 @@ jobs:
           readelf -d build_rel_arm64/ember_pocket_native | grep -q "libSDL2"
           cmake --build build_rel_arm64 -j "$(nproc)" \
             --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native
+          echo "aarch64 g++ branch-protection defaults:"
+          aarch64-linux-gnu-g++ -dM -E -x c++ /dev/null | grep -E '__ARM_FEATURE_(BTI|PAC|GCS)_DEFAULT' || echo "  (none)"
+          readelf -n build_rel_arm64/ember_cli | grep -iE 'AArch64 feature' || echo "  ember_cli: no AArch64 GNU property note"
+          # Coherent runtime only: never plain `-L /usr/aarch64-linux-gnu` (mixed ld.so/libc hangs pthread_create).
           QEMU_ARGS=(-cpu cortex-a35)
           if [ ! -e /lib/ld-linux-aarch64.so.1 ] || [ ! -d /usr/lib/aarch64-linux-gnu ]; then
-            QEMU_ARGS+=(-L /usr/aarch64-linux-gnu)
+            QEMU_ARGS+=(-L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib)
           fi
-          qemu-aarch64 "${QEMU_ARGS[@]}" \
-            ./build_rel_arm64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_arm64.em"
+          q() { timeout -k 5 120 qemu-aarch64 "${QEMU_ARGS[@]}" "$@"; }
+          expect() { local want="$1"; shift; set +e; q "$@"; local rc=$?; set -e
+                     [ "$rc" -eq "$want" ] || { echo "::error::$* rc=$rc (want $want)"; exit 1; }; }
+          q ./build_rel_arm64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_arm64.em"
           test -s "$RUNNER_TEMP/opt_arm64.em"
+          expect 109 ./build_rel_arm64/ember_cli run hello.ember
+          expect 177 ./build_rel_arm64/ember_cli run tests/lang/optimization_validation.ember --fn main
+          expect 177 ./build_rel_arm64/ember_cli run tests/lang/optimization_validation.ember --fn main --passes constprop,forward,copyprop,instcombine,dce,licm,dse
+          expect 177 ./build_rel_arm64/ember_cli run --load-em "$RUNNER_TEMP/opt_arm64.em" --fn main
+          if readelf -n build_rel_arm64/ember_cli | grep -q 'BTI'; then
+            # BTI-marked binary: only -cpu max enforces landing pads under qemu.
+            QEMU_ARGS[1]=max; expect 109 ./build_rel_arm64/ember_cli run hello.ember
+          fi
       - name: Package ARM64 Linux release and R36S/RG36 PortMaster zip
         run: |
           mkdir -p dist

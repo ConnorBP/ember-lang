@@ -1,0 +1,9 @@
+// expect: 104
+// GA-LANG-14 phase 1: with a user `fn len` in scope, len(slice) still calls it while len(list) is
+// the bounded-list builtin.
+fn len(s: i64[]) -> i64 { return 100; }
+fn main() -> i64 {
+    let c: i64[..4] = [1, 2];
+    let a: i64[3] = [1, 2, 3];
+    return len(a[..]) + len(c) + c.len();   // 100 + 2 + 2
+}

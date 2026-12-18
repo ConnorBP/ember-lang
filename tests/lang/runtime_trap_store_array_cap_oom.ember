@@ -1,0 +1,10 @@
+// expect-trap: out of memory
+// GA-SAFE-03: a request over the 1 GiB container cap (here 4.8 GB) raises
+// OutOfMemory instead of returning the null handle silently (default quotas).
+fn main() -> i64 {
+    let a: i64 = array_new(8, 600000000);
+    let mut i: i64 = 0;
+    while (i < 1000) { i += 1; }
+    if (a == 0) { return 13; }
+    return 42;
+}

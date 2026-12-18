@@ -1,0 +1,8 @@
+// expect-error: is const
+// GA-SAFE-01b: a mutable slice view of a const aggregate cannot be written through.
+const C: i64[4] = [1, 2, 3, 4];
+fn main() -> i64 {
+    let s: i64[] = C[..];
+    s[0] = 1;
+    return C[0];
+}

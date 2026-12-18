@@ -4,6 +4,50 @@ The `array_` functions manage a host-owned, dynamically-sized array. This is a s
 
 > **NOTE:** If you just need a compile-time-sized block of scalars local to a function, use a fixed array `T[N]` instead, see [10-language/10-types.md](../10-language/10-types.md). Reach for `array_` only when the element count is not known until runtime, or needs to grow after creation.
 
+## Bounded Lists `T[..N]` (language-level, no handle)
+
+For pools whose maximum size is known (particles, bullets, enemies), the language has a built-in list type
+`T[..N]`. It needs no `array_new`, no allocation and no host, and it lives in a global, a local or a struct
+field. The builtins work as functions or methods (`push(c, v)` or `c.push(v)`); they apply only to a
+bounded list, so your own `fn push` still works for other types.
+
+| Builtin | Effect | Traps (bounds check) |
+|---|---|---|
+| `push(c, v)` | append (statement) | list full |
+| `pop(c)` | remove and return the last element | list empty |
+| `insert(c, i, v)` | insert at `i` (statement) | full, or `i > len` |
+| `remove(c, i)` | delete at `i`, keeps order (statement) | `i >= len` |
+| `remove_swap(c, i)` | delete at `i`, moves the last element into the hole (statement) | `i >= len` |
+| `clear(c)` | set the length to 0 (statement) | never |
+| `c.len`, `len(c)`, `c.len()` | current length | never |
+| `cap(c)` | capacity `N` (compile-time constant) | never |
+
+A particle pool:
+
+```ember
+struct Part { x: f32; y: f32; vy: f32; life: i32; }
+global parts: Part[..256];
+
+fn emit(x: f32, y: f32) {
+    if (parts.len < cap(parts)) { parts.push(Part { x: x, y: y, vy: -1.0, life: 40 }); }
+}
+
+@on_tick
+fn tick() {
+    let mut i: i64 = 0;
+    while (i < parts.len) {
+        parts[i].y += parts[i].vy;
+        parts[i].life -= 1;
+        if (parts[i].life <= 0) { parts.remove_swap(i); } else { i += 1; }
+    }
+}
+```
+
+`pop` and the other builtins need a variable path as the list (`parts`, `world.pools[k].list`), not a call
+result. Pass a list to a function as a view: `f(c[..])`. Each element access costs two compare-and-branch
+checks (`len <= N`, then `i < len`); a fixed array costs one. See
+[Types](../10-language/10-types.md#bounded-lists-tn) for the type itself.
+
 ## Why a Separate Handle Type
 
 A fixed array `T[N]` is a value type: its size is baked in at compile time, and it lives inline wherever it is declared (a local, a struct field). A slice `T[]` is a two-word view (pointer plus length) over some existing memory, it cannot grow, and it cannot exist without something backing it.

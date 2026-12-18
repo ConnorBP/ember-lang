@@ -43,6 +43,7 @@
 #include "context.hpp"    // TrapReason, context_offsets
 #include "arm64_emitter.hpp"
 #include "thin_ir.hpp"
+#include "checked_arith.hpp"
 #include "ast.hpp"
 #include "aapcs64_classify.hpp"   // classify_aapcs64_arg / classify_aapcs64_return
 
@@ -3071,6 +3072,11 @@ struct EmitCtx {
             // 6 may wire a standalone guard for the separated lowerer form.
             break;
         }
+        case ThinOp::IntOverflowCheck: {
+            emit_int_overflow_check(in);
+            x9_vreg = 0;
+            break;
+        }
         case ThinOp::MakeSlice: {
             // materialize slice {ptr,len} from a backing array.
             //   LOCAL fixed array: ptr = x29 + frame_off (frame_off is the
@@ -3382,6 +3388,56 @@ struct EmitCtx {
         }
     }
 
+    // D2 (--debug): signed overflow guard (see the x64 IntOverflowCheck case).
+    // x9 = lhs, x10 = rhs, both sign-extended at meta.width; x11/x12 scratch.
+    void emit_int_overflow_check(const ThinInstr& in) {
+        int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
+        const checked::Op op = checked::Op(in.meta.cmp);
+        auto sext = [&](XReg d, XReg s) {
+            if (bits == 8) e.sxtb(d, s); else if (bits == 16) e.sxth(d, s);
+            else if (bits == 32) e.sxtw(d, s); else if (d != s) e.mov_reg(d, s);
+        };
+        Label ok = e.alloc_label();
+        if (in.src1 != 0) load_int_vreg(in.src1);   // x9 = lhs
+        sext(XReg::x9, XReg::x9);
+        if (op == checked::Op::Neg) {
+            e.mov_reg_imm64(XReg::x11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+            e.cmp_reg(XReg::x9, XReg::x11);
+            e.b_cond(ArmCond::ne, ok);
+        } else {
+            if (in.src2 == 0) {
+                e.mov_reg_imm64(XReg::x10, in.imm.i);
+            } else {
+                e.mov_reg(XReg::x11, XReg::x9);
+                load_int_vreg(in.src2);
+                e.mov_reg(XReg::x10, XReg::x9);
+                e.mov_reg(XReg::x9, XReg::x11);
+            }
+            sext(XReg::x10, XReg::x10);
+            if (bits == 64) {
+                if (op == checked::Op::Add) {
+                    e.adds_reg(XReg::x11, XReg::x9, XReg::x10); e.b_cond(ArmCond::vc, ok);
+                } else if (op == checked::Op::Sub) {
+                    e.subs_reg(XReg::x11, XReg::x9, XReg::x10); e.b_cond(ArmCond::vc, ok);
+                } else {
+                    e.mul_reg(XReg::x11, XReg::x9, XReg::x10);
+                    e.smulh_reg(XReg::x12, XReg::x9, XReg::x10);
+                    e.cmp_reg_asr(XReg::x12, XReg::x11, 63);   // hi == lo >> 63 (arith)
+                    e.b_cond(ArmCond::eq, ok);
+                }
+            } else {
+                if (op == checked::Op::Add)      e.add_reg(XReg::x11, XReg::x9, XReg::x10);
+                else if (op == checked::Op::Sub) e.sub_reg(XReg::x11, XReg::x9, XReg::x10);
+                else                             e.mul_reg(XReg::x11, XReg::x9, XReg::x10);
+                sext(XReg::x12, XReg::x11);
+                e.cmp_reg(XReg::x11, XReg::x12);
+                e.b_cond(ArmCond::eq, ok);
+            }
+        }
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
+    }
+
     // ─── integer binary op ───
     void emit_int_binop(const ThinInstr& in) {
         const Type* ty = in.meta.type;
@@ -3431,6 +3487,15 @@ struct EmitCtx {
             e.mov_reg(XReg::x10, XReg::x9);       // x10 = divisor
             e.mov_reg(XReg::x9, XReg::x11);       // x9 = dividend
         }
+        // D3: signed division is checked at the operand width. Sign-extend both
+        // operands from `dbits` first (the IR may carry a non-canonical narrow
+        // value), so the 64-bit sdiv and the MIN_w compare below are exact.
+        const int dbits = (in.meta.type && in.meta.type->is_int()) ? int_bits(in.meta.type) : 64;
+        if (!is_unsigned && dbits < 64) {
+            const uint8_t sh = uint8_t(64 - dbits);
+            e.lsl_imm(XReg::x9, XReg::x9, sh);  e.asr_imm(XReg::x9, XReg::x9, sh);
+            e.lsl_imm(XReg::x10, XReg::x10, sh); e.asr_imm(XReg::x10, XReg::x10, sh);
+        }
         // For Mod, we need the dividend AFTER the divide; save it in x11.
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
@@ -3440,19 +3505,20 @@ struct EmitCtx {
         emit_trap(int(TrapReason::DivByZero), "integer division by zero");
         e.bind(nonzero);
         if (!is_unsigned) {
-            // signed overflow: dividend == INT64_MIN && divisor == -1
+            // signed overflow: dividend == MIN_w && divisor == -1 (D3: DivOverflow)
             e.mov_reg_imm64(XReg::x12, -1);
             Label not_minus1 = e.alloc_label(), safe = e.alloc_label();
             e.cmp_reg(XReg::x10, XReg::x12);
             e.b_cond(ArmCond::ne, not_minus1);
-            // divisor == -1: check dividend == INT64_MIN
-            e.mov_reg_imm64(XReg::x12, int64_t(INT64_MIN));
+            // divisor == -1: check dividend == MIN_w
+            e.mov_reg_imm64(XReg::x12, dbits >= 64 ? int64_t(INT64_MIN)
+                                                   : -(int64_t(1) << (dbits - 1)));
             Label overflow = e.alloc_label();
             e.cmp_reg(XReg::x9, XReg::x12);
             e.b_cond(ArmCond::eq, overflow);
             e.b(safe);
             e.bind(overflow);
-            emit_trap(int(TrapReason::DivByZero), "signed division overflow");
+            emit_trap(int(TrapReason::DivOverflow), "signed division overflow");
             e.bind(not_minus1);
             e.bind(safe);
             // quotient = sdiv x12, x9, x10
@@ -3697,28 +3763,57 @@ struct EmitCtx {
             return;
         }
         if (plain_from_int && to && to->is_float()) {
-            // int->float (signed; unsigned->float is rejected at sema).
-            // normalize the int to its width, then scvtf_*_x (64-bit source)
-            // — matches emit_x64's normalize + 64-bit cvtsi2sd/ss.
+            // int->float, signed and unsigned (D4b): normalize the int to its
+            // width (u8..u32 zero-extended, i8..i32 sign-extended), then a
+            // 64-bit-source convert: ucvtf for an unsigned source (every
+            // unsigned width is zero-extended, so it is exact for u8..u32 and
+            // right for u64's top bit), scvtf otherwise. One rounding, like
+            // emit_x64's cvtsi2sd/ss (with its u64 fix-up).
             load_int_vreg(in.src1);    // x9 = src (normalized)
             normalize_x9(from);
             bool to_f32 = to->prim == Prim::F32;
-            if (to_f32) e.scvtf_f32_x(ArmVReg::v0, XReg::x9);
-            else        e.scvtf_f64_x(ArmVReg::v0, XReg::x9);
+            if (from->is_uint()) {
+                if (to_f32) e.ucvtf_f32_x(ArmVReg::v0, XReg::x9);
+                else        e.ucvtf_f64_x(ArmVReg::v0, XReg::x9);
+            } else {
+                if (to_f32) e.scvtf_f32_x(ArmVReg::v0, XReg::x9);
+                else        e.scvtf_f64_x(ArmVReg::v0, XReg::x9);
+            }
             record_dst_v0(in.dst, to);
             pin_float_dst(in.dst, in.meta, to);
             return;
         }
         if (from && from->is_float() && plain_to_int) {
-            // float->int (truncating; float->u* rejected at sema).
-            // fcvtzs_x_f32/f64 truncates toward zero -> 64-bit x9; then
-            // normalize_x9(to) sign/zero-extends to the target width.
-            // Matches emit_x64's cvttsd2si + normalize_rax.
+            // D4: saturating at the TARGET width, signed and unsigned.
+            // fcvtzs / fcvtzu x9 already saturate at 64 bits and map NaN to 0
+            // (fcvtzu also maps negatives to 0), so only the narrow targets
+            // need a clamp: i8..i32 to [MIN, MAX], u8..u32 to MAX. The result
+            // is then already in canonical (sign / zero extended) form.
             load_float_vreg(in.src1);   // v0 = src
-            bool from_f32 = from->prim == Prim::F32;
-            if (from_f32) e.fcvtzs_x_f32(XReg::x9, ArmVReg::v0);
-            else          e.fcvtzs_x_f64(XReg::x9, ArmVReg::v0);
-            normalize_x9(to);
+            const bool from_f32 = from->prim == Prim::F32;
+            const int tb = int_bits(to);
+            const bool uns = to->is_uint();
+            if (uns) {
+                if (from_f32) e.fcvtzu_x_f32(XReg::x9, ArmVReg::v0);
+                else          e.fcvtzu_x_f64(XReg::x9, ArmVReg::v0);
+                if (tb < 64) {
+                    e.mov_reg_imm64(XReg::x10, int64_t((uint64_t(1) << tb) - 1));
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::cc);   // unsigned lower: keep x9
+                }
+            } else {
+                if (from_f32) e.fcvtzs_x_f32(XReg::x9, ArmVReg::v0);
+                else          e.fcvtzs_x_f64(XReg::x9, ArmVReg::v0);
+                if (tb < 64) {
+                    const int64_t hi = (int64_t(1) << (tb - 1)) - 1;
+                    e.mov_reg_imm64(XReg::x10, hi);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::lt);   // x9 < MAX: keep
+                    e.mov_reg_imm64(XReg::x10, -hi - 1);
+                    e.cmp_reg(XReg::x9, XReg::x10);
+                    e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::gt);   // x9 > MIN: keep
+                }
+            }
             record_dst_x9(in.dst, to);
             pin_int_dst(in.dst, in.meta, to);
             return;
@@ -3875,7 +3970,7 @@ struct EmitCtx {
             }
             // int/bool result in x0 -> x9 -> frame slot
             e.mov_reg(XReg::x9, XReg::x0);
-            if (in.ret_type && in.ret_type->is_int()) normalize_x9(in.ret_type);
+            if (in.ret_type && (in.ret_type->is_int() || is_plain_bool(in.ret_type))) normalize_x9(in.ret_type);
             record_dst_x9(in.dst, in.ret_type);
             pin_int_dst(in.dst, in.meta, in.ret_type);
         }
@@ -3887,7 +3982,9 @@ struct EmitCtx {
         const std::string& name = in.meta.native_name;
         void* target = in.native_fn;
         if (!target && !name.empty()) target = resolve_native_ptr(name);
-        if (name.empty() || !in.ret_type || in.arg_types.empty()) {
+        bool missing_arg_types = !in.args.empty() && in.arg_types.empty();
+        for (const Type* t : in.arg_types) if (!t) { missing_arg_types = true; break; }
+        if (name.empty() || !in.ret_type || missing_arg_types) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "native call has no complete symbolic NativeSig binding";
             e.mov_reg_imm64(XReg::x11, int64_t(target));

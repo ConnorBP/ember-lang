@@ -1,0 +1,15 @@
+// expect: 0
+// GA-LANG-16 item 0: a repeat-initialized local is re-initialized on every loop entry.
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut bad: i64 = 0;
+    while (i < 3) {
+        let mut a: i64[4] = [0; 4];
+        let mut b: i64[4] = [5; 4];
+        bad += a[0] + a[1] + a[2] + a[3];
+        bad += (b[0] - 5) + (b[1] - 5) + (b[2] - 5) + (b[3] - 5);
+        a[0] = 1; a[3] = 2; b[0] = 8; b[3] = 9;
+        i += 1;
+    }
+    return bad;
+}

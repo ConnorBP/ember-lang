@@ -152,6 +152,8 @@
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
   let cartMarket = null;
+  let authUi = null;                    // EP.AuthPublishUi instance (Market Browser, login, publish)
+  let marketBootRefresh = null;         // the first catalog refresh, so a deep link can wait for it
   let bootWatchdogArmed = false;
   const inApp = function () { return !!phone && phone.active(); };
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
@@ -3075,6 +3077,71 @@
   }
 
   // ---- boot -----------------------------------------------------------------------------------------------------------
+  // Installs (when needed) and runs a Market cart by slug; used by the Market Browser and by ?cart=<slug> deep links.
+  async function playMarketCart(slug) {
+    if (cartMarket && cartMarket.enabled()) {
+      let entries = cartMarket.entries ? cartMarket.entries() : [];
+      if (!entries.length && cartMarket.refresh) {
+        await cartMarket.refresh();
+        entries = cartMarket.entries ? cartMarket.entries() : [];
+      }
+      const match = entries.find(function (e) { return e && e.slug === slug && e.kind !== 'bootloader'; });
+      const existing = cartById(slug) ||
+        (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
+        carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+      if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
+        const ok = await cartMarket.install(match._idx);
+        if (!ok && !existing) return { ok: false, error: 'Install or verification failed.' };
+      }
+    }
+    const hit = cartById(slug) ||
+      (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
+      carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+    if (!hit) return { ok: false, error: 'Cart not available locally.' };
+    coldLoadCart(hit.id);
+    rebuildPicker();
+    return { ok: true, id: hit.id };
+  }
+
+  // Remix / Fork: a published cart's source becomes a new editable My cart (fresh my_<slug> id, so no save or draft is shared with the original).
+  // spec.source already starts with the "// remix of <slug>@<version> by <author>" header (EP.CartMarket.buildRemixSource).
+  function remixMarketCart(spec) {
+    if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My carts list, which is not available here.' };
+    if (!spec || typeof spec.source !== 'string' || !spec.source.length) return { ok: false, error: 'There is no source to remix.' };
+    const files = {};
+    files[EP.CartFiles.ENTRY] = spec.source;
+    const title = freeTitle(String(spec.title || spec.slug || 'Cart') + ' remix');
+    const id = createUserCart({ title: title, files: files, tabs: [], active: '', from: 'remix' });
+    if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your carts.' };
+    openCart(id);
+    say2('Remixed ' + spec.slug + ' as ' + title + '. This is your own editable copy; the original is unchanged.', 'ok');
+    return { ok: true, id: id };
+  }
+
+  // ?market_cart=<slug> opens the Market Browser on that cart; ?cart=<slug> plays a cart that is not already one of the page's own
+  // (an installed cart is picked at boot by pickCartFromQuery). Both wait for the first catalog refresh and the sign-in check.
+  function handleMarketDeepLinks() {
+    if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
+    const link = EP.CartMarket.parseDeepLink(location.search);
+    if (!link.marketCart && !link.cart) return;
+    const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
+      .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
+    if (link.marketCart) {
+      if (!authUi || typeof authUi.openMarketModal !== 'function') return;
+      settled.then(function () { authUi.openMarketModal({ focus: link.marketCart }); });
+      return;
+    }
+    const local = cartById(link.cart) || cartById(EP.CartMarket.sanitizeCartId(link.cart)) ||
+      carts.find(function (x) { return x.slug === link.cart || x.marketSlug === link.cart; });
+    if (local) {
+      if (cartId !== local.id && !previewCart && cartReady) { coldLoadCart(local.id); rebuildPicker(); }
+      return;
+    }
+    settled.then(function () { return playMarketCart(link.cart); }).then(function (res) {
+      if (!res || !res.ok) addLog('?cart=' + link.cart + ' is not installed and could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
+    }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
+  }
+
   async function boot() {
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
@@ -3149,7 +3216,7 @@
     installFilesUi();
     if (!EMBED) installShareUi();
     if (!EMBED && EP.AuthPublishUi && EP.AuthPublishUi.create) {
-      EP.AuthPublishUi.create({
+      authUi = EP.AuthPublishUi.create({
         authBar: $('authBar'),
         publishBtn: $('btnPublish'),
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
@@ -3168,30 +3235,8 @@
           if (!on) syncLeaderboardCart(c, false);
           return cartMarket.isDevSandbox();
         },
-        onPlayMarketCart: async function (slug) {
-          if (cartMarket && cartMarket.enabled()) {
-            var entries = cartMarket.entries ? cartMarket.entries() : [];
-            if (!entries.length && cartMarket.refresh) {
-              await cartMarket.refresh();
-              entries = cartMarket.entries ? cartMarket.entries() : [];
-            }
-            var match = entries.find(function (e) { return e && e.slug === slug && e.kind !== 'bootloader'; });
-            var existing = cartById(slug) ||
-              (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
-              carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
-            if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
-              var ok = await cartMarket.install(match._idx);
-              if (!ok && !existing) return { ok: false, error: 'Install or verification failed.' };
-            }
-          }
-          var hit = cartById(slug) ||
-            (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
-            carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
-          if (!hit) return { ok: false, error: 'Cart not available locally.' };
-          coldLoadCart(hit.id);
-          rebuildPicker();
-          return { ok: true, id: hit.id };
-        },
+        onPlayMarketCart: playMarketCart,
+        onRemixCart: remixMarketCart,
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });
@@ -3287,7 +3332,7 @@
         onLog: addLog,
       });
       cartMarket.restoreInstalled();
-      if (!EMBED && cartMarket.enabled()) cartMarket.refresh();
+      if (!EMBED && cartMarket.enabled()) marketBootRefresh = cartMarket.refresh();
     }
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.
@@ -3327,6 +3372,7 @@
     if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
+    handleMarketDeepLinks();
     last = performance.now(); acc = 0;
     if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }

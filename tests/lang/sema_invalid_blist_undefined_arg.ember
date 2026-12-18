@@ -1,0 +1,6 @@
+// expect-error: nope
+// GA-LANG-14 phase 1: an undefined list name is reported once, by the normal path.
+fn main() -> i64 {
+    push(nope, 1);
+    return 0;
+}
