@@ -1253,8 +1253,9 @@ struct ThinLowerer {
         in.meta.type = &type_i64(); in.meta.width = 8;
     }
     // BoundsCheck: src1 = idx vreg, src2 = len vreg (0 if imm len), imm.i = imm len (when src2==0).
-    void emit_bounds_check(VReg idx, VReg len_vreg, int64_t imm_len, Loc loc) {
+    void emit_bounds_check(VReg idx, VReg len_vreg, int64_t imm_len, Loc loc, bool range = false) {
         ThinInstr& in = emit(ThinOp::BoundsCheck, 0, idx, len_vreg, loc);
+        in.meta.range_check = range ? 1 : 0;
         if (len_vreg == 0) in.imm.i = imm_len;
         in.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
     }
@@ -1939,6 +1940,7 @@ struct ThinLowerer {
     // ─────────────── the entry point ───────────────
     ThinFunction run() {
         out.name = f.name;
+        if (!f.ns.empty()) out.display_name = f.ns + "::" + f.name;
         out.slot = f.slot;
         out.ret_type = f.ret.get();
 
@@ -4456,11 +4458,11 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // 0 <= hi <= len, then 0 <= lo <= hi: unsigned compares against limit+1
             // (len and hi are <= INT64_MAX here, so +1 cannot wrap)
             auto check_le = [&](VReg idx, VReg limit_vreg, int64_t limit_imm) {
-                if (limit_vreg == 0) { emit_bounds_check(idx, 0, limit_imm + 1, loc); return; }
+                if (limit_vreg == 0) { emit_bounds_check(idx, 0, limit_imm + 1, loc, true); return; }
                 VReg lp1 = new_vreg(&type_i64());
                 ThinInstr& ad = emit(ThinOp::Add, lp1, limit_vreg, 0, loc);
                 ad.imm.i = 1; ad.meta.type = &type_i64(); ad.meta.width = 8;
-                emit_bounds_check(idx, lp1, 0, loc);
+                emit_bounds_check(idx, lp1, 0, loc, true);
             };
             if (v->hi) check_le(hi, base_slice ? base_len : 0, n);
             if (v->lo) check_le(lo, v->hi ? hi : (base_slice ? base_len : 0), n);

@@ -208,6 +208,9 @@ struct CallResult {
     // instead of parsing `reason` (whose text format is not an API).
     // Appended last so positional aggregate inits of the fields above hold.
     TrapReason trap = TrapReason::None;
+    // GA-DIAG-04: ctx.last_trap_loc captured before reset_for_call() (known only
+    // for --debug code that trapped through the stub).
+    TrapLocation loc;
 };
 
 // Safe keyed outer-call APIs (§9.8). They establish:
@@ -357,6 +360,7 @@ struct LeaseResult {
     int64_t value = 0;          // body's i64 return (normal)
     std::string reason;         // structured diagnostic on failure/trap
     TrapReason trap = TrapReason::None;   // TC42: as CallResult::trap
+    TrapLocation loc;                     // GA-DIAG-04: as CallResult::loc
 };
 // The lease handed to body. Only resolve_entry_keyed_leased constructs one.
 class KeyedLease {

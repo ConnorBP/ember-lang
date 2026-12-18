@@ -192,7 +192,7 @@ struct EmitCtx {
     EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {
         if (c.debug_trap_locs) {
             dbg = std::make_shared<FnDebugLocs>();
-            dbg->fn = f.name;
+            dbg->fn = f.report_name();
             dbg->smap = c.debug_source_map;
         }
     }
@@ -1152,15 +1152,15 @@ struct EmitCtx {
     }
 
     // Bounds check (index < len). idx in x9, len in x10 (reg) or imm.
-    void emit_bounds_check_reg(XReg idx_reg, XReg len_reg) {
+    void emit_bounds_check_reg(XReg idx_reg, XReg len_reg, bool report_ops = true) {
         e.cmp_reg(idx_reg, len_reg);
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
         const TrapOpsA64 ops{idx_reg, false, len_reg, 0};
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &ops);
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
-    void emit_bounds_check_imm(XReg idx_reg, int64_t len) {
+    void emit_bounds_check_imm(XReg idx_reg, int64_t len, bool report_ops = true) {
         // cmp idx, #len (len must fit imm12; else materialize). Use unsigned.
         if (len >= 0 && len <= 0xFFF) {
             e.cmp_reg_imm(idx_reg, uint32_t(len));
@@ -1171,7 +1171,7 @@ struct EmitCtx {
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
         const TrapOpsA64 ops{idx_reg, true, XReg::x10, len};
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &ops);
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
 
@@ -3422,9 +3422,9 @@ struct EmitCtx {
             load_int_vreg(in.src2);                   // x9 = len
             e.mov_reg(XReg::x10, XReg::x9);           // x10 = len
             e.mov_reg(XReg::x9, XReg::x11);           // x9 = idx
-            emit_bounds_check_reg(XReg::x9, XReg::x10);
+            emit_bounds_check_reg(XReg::x9, XReg::x10, !in.meta.range_check);
         } else {
-            emit_bounds_check_imm(XReg::x9, in.imm.i);
+            emit_bounds_check_imm(XReg::x9, in.imm.i, !in.meta.range_check);
         }
     }
 

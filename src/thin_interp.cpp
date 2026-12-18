@@ -1917,7 +1917,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t len = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : in.imm.i;
                 if (uint64_t(idx) >= uint64_t(len)) {
                     InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
-                    bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len;   // GA-DIAG-04
+                    if (!in.meta.range_check) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }   // GA-DIAG-04
                     throw bt;
                 }
                 break;
@@ -2226,9 +2226,9 @@ void record_interp_trap(context_t* ectx, const CodeGenCtx& ctx, const InterpTrap
             if (t.fn) {
                 const SourceMap* sm = ctx.debug_source_map.get();
                 L.known = true;
-                L.site = make_trap_frame(sm, t.fn->name, t.loc.line, t.loc.col);
+                L.site = make_trap_frame(sm, t.fn->report_name(), t.loc.line, t.loc.col);
                 for (const auto& c : t.callers)
-                    L.callers.push_back(make_trap_frame(sm, c.second->name, c.first.line, c.first.col));
+                    L.callers.push_back(make_trap_frame(sm, c.second->report_name(), c.first.line, c.first.col));
                 L.callers_truncated = t.callers_truncated;
                 L.operand_count = t.n_ops;
                 L.operands[0] = t.ops[0]; L.operands[1] = t.ops[1];

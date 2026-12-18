@@ -286,7 +286,7 @@ struct context_t {
     TrapLocation last_trap_loc;
 
     void reset_for_call() {
-        last_trap_loc = TrapLocation{};
+        if (last_trap_loc.known) last_trap_loc = TrapLocation{};   // guarded: release stays free
         pending_trap = TrapReason::None;
         pending_detail.clear();
         // Required after longjmp recovery: balanced leave instructions on the

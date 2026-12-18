@@ -141,8 +141,7 @@ bool front_end(Module& m, const Opts& o) {
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::fprintf(stderr, "ember: parse error: %s\n", pr.error.c_str()); return false; }
     m.prog = std::move(pr.program);
-    int si = 0;
-    for (auto& fn : m.prog.funcs) { m.slots[fn.name] = si; fn.slot = si++; }
+    m.slots = assign_script_slots(m.prog);   // namespace-qualified keys, like ember_cli
     m.layouts = build_struct_layouts(m.prog);
     m.prog.string_xor_key = 0;
     SemaLimits limits;

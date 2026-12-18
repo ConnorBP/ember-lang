@@ -328,7 +328,7 @@ struct CG {
         enable_local_regalloc = c.enable_local_regalloc;
         if (c.debug_trap_locs) {
             dbg = std::make_shared<FnDebugLocs>();
-            dbg->fn = fn.name;
+            dbg->fn = fn.ns.empty() ? fn.name : fn.ns + "::" + fn.name;
             dbg->smap = c.debug_source_map;
         }
     }
@@ -515,12 +515,12 @@ struct CG {
     // "RUNTIME: array bounds exceeded" - a less specific description, but a
     // script-crashing bounds violation either way, with the process staying
     // alive exactly as required.
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
         e.cmp_reg_reg(idx_reg, len_reg); // sets flags from idx-len
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok); // idx < len (unsigned) -> in bounds, continue
         { TrapOps o{idx_reg, false, len_reg, 0};
-          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &o); }
+          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &o : nullptr); }
         e.bind(ok);
     }
     // Same idea, but against a compile-time-known length (a fixed array's N).
@@ -4896,11 +4896,11 @@ void CG::eval(const Expr& ex) {
             if (!proven) {
                 if (v->hi) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
-                    emit_bounds_check_reg(Reg::rcx, Reg::rdx);         // hi (unsigned) <= len
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, false);  // hi (unsigned) <= len
                 }
                 if (v->lo) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
-                    emit_bounds_check_reg(Reg::r8, Reg::rdx);          // lo (unsigned) <= hi
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx, false);   // lo (unsigned) <= hi
                 }
             }
             const int32_t width = value_bytes(bt->elem.get(), ctx.structs);

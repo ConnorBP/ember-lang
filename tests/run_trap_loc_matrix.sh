@@ -7,6 +7,7 @@
 #
 # Per fixture (LANGDIR/runtime_trap_debugloc_*.ember):
 #   // expect-trap: <substring>        every one must appear in the report
+#   // expect-trap-not: <substring>    must NOT appear in the report
 #   // expect-trap-callers: N          exactly N "ember:   called from" lines
 #   // trap-loc-skip: <config> <why>   skip a config (printed)
 # Report = the lines matching "RUNTIME TRAP:" or "^ember:   called from ".
@@ -121,6 +122,12 @@ for F in "${FILES[@]}"; do
                 mismatch "$base" "$cfg" "report lacks [$sub]"
             fi
         done <<< "$SUBS"
+        while IFS= read -r nsub; do
+            [ -n "$nsub" ] || continue
+            if printf '%s\n' "$rep" | grep -qF -- "$nsub"; then
+                mismatch "$base" "$cfg" "report contains forbidden [$nsub]"
+            fi
+        done < <(sed -n 's|^[[:space:]]*//[[:space:]]*expect-trap-not:[[:space:]]*||p' "$F" | tr -d '\r' | sed 's/[[:space:]]*$//')
         ncall=$(printf '%s\n' "$rep" | grep -c '^ember:   called from ' || true)
         if [ "$ncall" -ne "$NCALL" ]; then mismatch "$base" "$cfg" "called-from lines: $ncall, expected $NCALL"; fi
         # Backend parity: byte-identical to the first debug config (cli).

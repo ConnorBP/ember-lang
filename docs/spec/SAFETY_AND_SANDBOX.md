@@ -160,6 +160,10 @@ source as `checked_arith` (`ember_cli --debug`).
   `operands[2]` (index and length for a bounds check); `thrown_value`.
   It is cleared by `reset_for_call()`, so a host reads it after the stub fires
   and before `reset_for_call()`.
+  Operands are reported for array/slice index checks only; a sub-slice range
+  check (`s[lo..hi]`) reports the location with no operands. The safe keyed
+  call APIs reset the context themselves, so they copy the location into
+  `CallResult::loc` / `LeaseResult::loc` first.
 - **Frame walk.** The capture function follows the frame-pointer chain only
   through frames whose return address lies in registered JIT code, so it never
   dereferences a native frame. Tail calls (`tco`) drop a caller frame.

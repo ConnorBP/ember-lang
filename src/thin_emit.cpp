@@ -223,7 +223,7 @@ struct EmitCtx {
         : thf(f), ctx(c), is_sysv(c.target_arch == TargetArch::X64_SysV), ra(&f.ra) {
         if (c.debug_trap_locs) {
             dbg = std::make_shared<FnDebugLocs>();
-            dbg->fn = f.name;
+            dbg->fn = f.report_name();
             dbg->smap = c.debug_source_map;
         }
     }
@@ -821,20 +821,20 @@ struct EmitCtx {
         if (non_serializable_reason.empty())
             non_serializable_reason = "keyed dispatch resolution requires process-local module record";
     }
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
         e.cmp_reg_reg(idx_reg, len_reg);
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
         const TrapOps ops{idx_reg, false, len_reg, 0};
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &ops);
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
-    void emit_bounds_check_imm(Reg idx_reg, int64_t len) {
+    void emit_bounds_check_imm(Reg idx_reg, int64_t len, bool report_ops = true) {
         e.cmp_reg_imm32(idx_reg, int32_t(len));
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
         const TrapOps ops{idx_reg, true, Reg::rax, len};
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &ops);
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
     // Sign-extend the low `bits` of rcx in place (the divisor twin of normalize_rax).
@@ -3649,9 +3649,9 @@ struct EmitCtx {
             if (in.src2 != 0) {
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
-                emit_bounds_check_reg(Reg::rcx, Reg::r9);
+                emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
             } else {
-                emit_bounds_check_imm(Reg::rcx, in.imm.i);
+                emit_bounds_check_imm(Reg::rcx, in.imm.i, !in.meta.range_check);
             }
             // Loading a vreg length into rax (and a taken trap call) means rax
             // no longer reliably contains the previously tracked value.
