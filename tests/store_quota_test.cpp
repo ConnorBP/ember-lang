@@ -35,6 +35,9 @@
 
 #include <atomic>
 #include <cstdio>
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 #include <cstring>
 #include <string>
 #include <thread>
@@ -346,6 +349,36 @@ static void t10_defaults() {
     check(c.store_quota->bytes_limit == 0 && c.store_quota->handles_limit == 0, "T10 --mem-limit 0 lifts both caps");
 }
 
+// The quota is charged BEFORE the container is built: a refused 400 MB request
+// must not commit the memory (peak RSS grows by far less than the request) and
+// must raise OutOfMemory; the cap-exceeding request raises it too.
+static long peak_rss_kb() {
+#ifdef __linux__
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return ru.ru_maxrss;
+#endif
+    return -1;
+}
+static void t11_charge_before_alloc() {
+    std::printf("-- T11 charge before allocate\n");
+    context_t c;
+    c.store_quota->bytes_limit = 1ull << 20;
+    StoreContextScope s(&c);
+    const long before = peak_rss_kb();
+    const int64_t h = ext_array::alloc_bytes(reinterpret_cast<const uint8_t*>(&before), 400ll << 20);
+    const long after = peak_rss_kb();
+    check(h == 0, "T11 an unaffordable request returns the null handle");
+    check(c.pending_trap == TrapReason::OutOfMemory, "T11 and raises OutOfMemory");
+    if (before >= 0) check(after - before < 100 * 1024, "T11 the refused request allocated nothing (peak RSS)");
+    ext_array::reset();
+    // Over the 1 GiB container cap: also OutOfMemory (never a silent null).
+    context_t c2;
+    StoreContextScope s2(&c2);
+    const int64_t h2 = ext_array::alloc_bytes(reinterpret_cast<const uint8_t*>(&before), (1ll << 30) + 1);
+    check(h2 == 0 && c2.pending_trap == TrapReason::OutOfMemory, "T11 an over-cap request raises OutOfMemory");
+    ext_array::reset();
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     t1_two_contexts();
@@ -358,6 +391,7 @@ int main() {
     t8_growth();
     t9_worker();
     t10_defaults();
+    t11_charge_before_alloc();
     std::printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
     return g_fail;
 }

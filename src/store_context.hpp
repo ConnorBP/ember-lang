@@ -87,7 +87,8 @@ bool store_charge_delta(StoreQuota& q, int64_t delta);
 void store_credit(StoreQuota& q, uint64_t bytes, uint64_t handles);
 
 namespace store_detail {
-enum FailKind : uint8_t { FailNone = 0, FailQuota = 1, FailAlloc = 2 };
+enum FailKind : uint8_t { FailNone = 0, FailQuota = 1, FailAlloc = 2,
+                          FailCap = 3 /* request over the per-object / per-store cap */ };
 struct Pending {
     const char* what = nullptr;
     FailKind kind = FailNone;

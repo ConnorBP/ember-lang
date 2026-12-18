@@ -118,6 +118,7 @@ void store_flush_slow() {
         if (context_t* c = store_context()) {
             std::string d = std::string(what ? what : "store") +
                 (kind == store_detail::FailQuota ? " quota exceeded"
+                 : kind == store_detail::FailCap ? " size cap exceeded"
                                                  : " allocation failed");
             raise_pending_trap(c, TrapReason::OutOfMemory, d.c_str());
         }

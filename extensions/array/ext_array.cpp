@@ -10,6 +10,7 @@
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
 #include "../gc/ext_gc.hpp"     // c1 GC trace-callback + write-barrier facade
 #include "handle_table.hpp"     // generation-tagged handles (GA-SAFE-03)
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -124,33 +125,83 @@ static void drop_gc_trace_cb() {
         g_trace_token = 0;
     }
 }
+// Every refused or failed allocation is NOTED (store_note_failure) and raised as
+// OutOfMemory after the table lock is released (Locked's destructor / the flush
+// at the end of a lock-free path); a null handle is never returned silently.
+static int64_t arr_fail(store_detail::FailKind k) noexcept {
+    store_note_failure("array", k);
+    return 0;
+}
+
+// Charge-then-allocate: the quota is charged for `bytes` BEFORE the vector is
+// built, so a request the context cannot afford allocates nothing (a 769 MB
+// zero-fill under --mem-limit=1M used to happen before the refusal).
 static int64_t arr_new(ALock& L, int64_t elem_size, int64_t count) noexcept {
     size_t bytes = 0;
-    if (!checked_bytes(elem_size, count, &bytes)) return 0;
+    if (!checked_bytes(elem_size, count, &bytes))
+        return (elem_size >= 1 && count > 0) ? arr_fail(store_detail::FailCap) : 0;   // bad args: plain 0
+    ArraySlot slot;
+    slot.elem_size = elem_size;
+    const int64_t h = L.alloc(std::move(slot), bytes, "array");   // charges; notes + returns 0 if refused
+    if (h == 0) return 0;
+    ArraySlot* s = L.get(h);
     try {
-        ArraySlot slot;
-        slot.elem_size = elem_size;
-        slot.bytes.assign(bytes, 0);
-        return L.alloc(std::move(slot), bytes, "array");
+        s->bytes.assign(bytes, 0);   // capacity == bytes exactly
+        return h;
     } catch (const std::bad_alloc&) {
-        return 0;
     } catch (const std::length_error&) {
-        return 0;
     }
+    L.free(h);                       // credits the charge back
+    return arr_fail(store_detail::FailAlloc);
 }
+
+// Charged bytes track REAL memory: the entry is charged for the vector's
+// capacity, and capacity is only released (clear / shrinking resize) before the
+// credit is taken. Growth reserves the new capacity after charging it.
+// Returns false (failure noted) if the quota refuses or the allocation fails.
+static bool grow_charged(ALock& L, int64_t h, ArraySlot& s, size_t need, bool amortize) {
+    if (need <= s.bytes.capacity()) return true;
+    size_t cap = need;
+    if (amortize) {
+        const size_t dbl = s.bytes.capacity() > MAX_CONTAINER_BYTES / 2 ? MAX_CONTAINER_BYTES
+                                                                       : s.bytes.capacity() * 2;
+        cap = std::min<size_t>(MAX_CONTAINER_BYTES, std::max(need, dbl));
+    }
+    if (!L.set_bytes(h, cap)) return false;            // quota refused: noted, nothing allocated
+    try {
+        s.bytes.reserve(cap);
+        return true;
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
+    }
+    L.set_bytes(h, s.bytes.capacity());                 // roll the charge back to what is really held
+    store_note_failure("array", store_detail::FailAlloc);
+    return false;
+}
+
+// Release spare capacity, then credit the charge down to what remains.
+static void shrink_charged(ALock& L, int64_t h, ArraySlot& s) {
+    s.bytes.shrink_to_fit();
+    L.set_bytes(h, s.bytes.capacity());
+}
+
 extern "C" {
     static int64_t n_array_new(int64_t esz, int64_t n) { auto L = g_arrays.lock(); return arr_new(L, esz, n); }
     static int64_t n_array_length(int64_t h) { auto L = g_arrays.lock(); auto* s = L.get(h); return s ? int64_t(s->bytes.size() / s->elem_size) : 0; }
     static void n_array_resize(int64_t h, int64_t n) {
         auto L = g_arrays.lock();
         auto* s = L.get(h); size_t bytes = 0;
-        if (!s || !checked_bytes(s->elem_size, n, &bytes)) return;
-        // Quota: charge growth up front (refused growth raises OutOfMemory and
-        // changes nothing); shrinking credits.
-        if (!L.set_bytes(h, bytes)) return;
+        if (!s) return;
+        if (!checked_bytes(s->elem_size, n, &bytes)) { if (n > 0) arr_fail(store_detail::FailCap); return; }
+        if (bytes <= s->bytes.size()) {
+            s->bytes.resize(bytes);
+            shrink_charged(L, h, *s);
+            return;
+        }
+        if (!grow_charged(L, h, *s, bytes, false)) return;
         try { s->bytes.resize(bytes, 0); }
-        catch (const std::bad_alloc&) { L.set_bytes(h, s->bytes.size()); }
-        catch (const std::length_error&) { L.set_bytes(h, s->bytes.size()); }
+        catch (const std::bad_alloc&) { arr_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { arr_fail(store_detail::FailAlloc); }
     }
     static void n_array_set_u8(int64_t h, int64_t i, int64_t v) { auto L = g_arrays.lock(); auto* s = L.get(h); if (s && i>=0 && i<int64_t(s->bytes.size())) s->bytes[size_t(i)] = uint8_t(v); }
     static int64_t n_array_get_u8(int64_t h, int64_t i) { auto L = g_arrays.lock(); auto* s = L.get(h); return (s && i>=0 && i<int64_t(s->bytes.size())) ? int64_t(s->bytes[size_t(i)]) : 0; }
@@ -179,55 +230,58 @@ extern "C" {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 1 || s->bytes.size() >= MAX_CONTAINER_BYTES) return;
-        if (!L.set_bytes(h, s->bytes.size() + 1)) return;
+        if (!grow_charged(L, h, *s, s->bytes.size() + 1, true)) return;
         try { s->bytes.push_back(uint8_t(v)); }
-        catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
+        catch (const std::bad_alloc&) { arr_fail(store_detail::FailAlloc); } catch (const std::length_error&) { arr_fail(store_detail::FailAlloc); }
     }
     static void n_array_push_f32(int64_t h, float v) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 4 || s->bytes.size() + 4 > MAX_CONTAINER_BYTES) return;
-        if (!L.set_bytes(h, s->bytes.size() + 4)) return;
+        if (!grow_charged(L, h, *s, s->bytes.size() + 4, true)) return;
         try { size_t off = s->bytes.size(); s->bytes.resize(off + 4); std::memcpy(&s->bytes[off], &v, 4); }
-        catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
+        catch (const std::bad_alloc&) { arr_fail(store_detail::FailAlloc); } catch (const std::length_error&) { arr_fail(store_detail::FailAlloc); }
     }
     static void n_array_push_i64(int64_t h, int64_t v) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 8 || s->bytes.size() + 8 > MAX_CONTAINER_BYTES) return;
-        if (!L.set_bytes(h, s->bytes.size() + 8)) return;
+        if (!grow_charged(L, h, *s, s->bytes.size() + 8, true)) return;
         try { size_t off = s->bytes.size(); s->bytes.resize(off + 8); std::memcpy(&s->bytes[off], &v, 8);
               // c1: same as set_i64 -- a pushed i64 may be a managed pointer.
               ensure_gc_trace_cb();
               ember::ext_gc::gc_write_barrier(reinterpret_cast<void*>(s),
                                               reinterpret_cast<void*>(static_cast<uintptr_t>(v)));
         }
-        catch (const std::bad_alloc&) {} catch (const std::length_error&) {}
+        catch (const std::bad_alloc&) { arr_fail(store_detail::FailAlloc); } catch (const std::length_error&) { arr_fail(store_detail::FailAlloc); }
     }
     static int64_t n_array_pop_u8(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 1 || s->bytes.empty()) return 0;
-        uint8_t v = s->bytes.back(); s->bytes.pop_back(); L.set_bytes(h, s->bytes.size()); return int64_t(v);
+        uint8_t v = s->bytes.back(); s->bytes.pop_back(); return int64_t(v);   // capacity (and so the charge) is unchanged: O(1)
     }
     static float n_array_pop_f32(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 4 || s->bytes.size() < 4) return 0;
         float v; std::memcpy(&v, &s->bytes[s->bytes.size() - 4], 4);
-        s->bytes.resize(s->bytes.size() - 4); L.set_bytes(h, s->bytes.size()); return v;
+        s->bytes.resize(s->bytes.size() - 4); return v;   // capacity (and the charge) unchanged
     }
     static int64_t n_array_pop_i64(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
         if (!s || s->elem_size != 8 || s->bytes.size() < 8) return 0;
         int64_t v; std::memcpy(&v, &s->bytes[s->bytes.size() - 8], 8);
-        s->bytes.resize(s->bytes.size() - 8); L.set_bytes(h, s->bytes.size()); return v;
+        s->bytes.resize(s->bytes.size() - 8); return v;   // capacity (and the charge) unchanged
     }
     static void n_array_clear(int64_t h) {
         auto L = g_arrays.lock();
         auto* s = L.get(h);
-        if (s) { s->bytes.clear(); L.set_bytes(h, 0); }
+        if (s) {
+            std::vector<uint8_t>().swap(s->bytes);   // release the capacity, then credit it
+            L.set_bytes(h, 0);
+        }
     }
     static void n_array_remove(int64_t h, int64_t i) {
         auto L = g_arrays.lock();
@@ -240,7 +294,7 @@ extern "C" {
         size_t off = size_t(i) * size_t(s->elem_size);
         s->bytes.erase(s->bytes.begin() + ptrdiff_t(off),
                        s->bytes.begin() + ptrdiff_t(off + size_t(s->elem_size)));
-        L.set_bytes(h, s->bytes.size());
+        // erase keeps the capacity, so the charge stays at capacity (never below).
     }
 }
 
@@ -285,19 +339,23 @@ int64_t alloc_bytes(const uint8_t* data, int64_t len) {
     if (len < 0) return 0;
     if (!data && len > 0) return 0;
     size_t bytes = 0;
-    if (!checked_bytes(1, len, &bytes)) return 0;
+    ALock L = g_arrays.lock();   // note: failures are flushed (OutOfMemory) when L is destroyed
+    if (!checked_bytes(1, len, &bytes)) return arr_fail(store_detail::FailCap);   // len > 0 here
+    ArraySlot slot;
+    slot.elem_size = 1;
+    const int64_t h = L.alloc(std::move(slot), bytes, "array");   // charge first
+    if (h == 0) return 0;
     try {
-        ArraySlot slot;
-        slot.elem_size = 1;
-        slot.bytes.assign(bytes, 0);
+        ArraySlot* s = L.get(h);
+        s->bytes.assign(bytes, 0);
         if (data && len > 0)
-            std::memcpy(slot.bytes.data(), data, size_t(len));
-        return g_arrays.alloc(std::move(slot), bytes, "array");
+            std::memcpy(s->bytes.data(), data, size_t(len));
+        return h;
     } catch (const std::bad_alloc&) {
-        return 0;
     } catch (const std::length_error&) {
-        return 0;
     }
+    L.free(h);
+    return arr_fail(store_detail::FailAlloc);
 }
 
 // Registered surface is byte-identical to the old I/H/add lambda form

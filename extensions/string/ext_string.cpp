@@ -87,17 +87,24 @@ static void drop_gc_leaf_cb() {
         g_trace_token = 0;
     }
 }
+// A null-handle result is a hard failure, never silent: note it so the Locked's
+// destructor (or str_flush at the end of a lock-free path) raises OutOfMemory
+// after the table mutex is released.
+static int64_t str_fail(store_detail::FailKind k) noexcept {
+    store_note_failure("string", k);
+    return 0;
+}
 static int64_t str_new(SLock& L, std::string s) noexcept {
-    if (s.size() > MAX_STRING_BYTES) return 0;
+    if (s.size() > MAX_STRING_BYTES) return str_fail(store_detail::FailCap);
     try {
         const uint64_t n = s.size();
         int64_t h = L.alloc(std::move(s), n, "string");
         if (h != 0) ensure_gc_leaf_cb();  // c1: register leaf trace cb (idempotent) on this thread
         return h;
     } catch (const std::bad_alloc&) {
-        return 0;
+        return str_fail(store_detail::FailAlloc);
     } catch (const std::length_error&) {
-        return 0;
+        return str_fail(store_detail::FailAlloc);
     }
 }
 
@@ -189,13 +196,14 @@ extern "C" {
     static int64_t n_string_new() { auto L = g_strings.lock(); return str_new(L, std::string()); }
     static int64_t n_string_from_slice(uint8_t* p, int64_t len) {
         auto L = g_strings.lock();
-        if (len < 0 || uint64_t(len) > uint64_t(MAX_STRING_BYTES) || (!p && len != 0)) return 0;
+        if (len < 0 || (!p && len != 0)) return 0;
+        if (uint64_t(len) > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
         try {
             if (len == 0) return str_new(L, std::string());
             return str_new(L, std::string(reinterpret_cast<const char*>(p), size_t(len)));
         }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_length(int64_t h) { auto L = g_strings.lock(); auto* s = L.get(h); return s ? int64_t(s->size()) : 0; }
     static int64_t n_string_char_at(int64_t h, int64_t i) {
@@ -209,8 +217,8 @@ extern "C" {
     static int64_t n_string_from_i64(int64_t v) {
         auto L = g_strings.lock();
         try { return str_new(L, std::to_string(v)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // F136: unsigned decimal (u64 values >= 2^63 printed as negative through
     // string_from_i64). The f-string converter selection for unsigned
@@ -218,15 +226,15 @@ extern "C" {
     static int64_t n_string_from_u64(int64_t v) {
         auto L = g_strings.lock();
         try { return str_new(L, std::to_string(uint64_t(v))); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_from_f32(float v) {
         auto L = g_strings.lock();
         char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
         try { return str_new(L, std::string(buf)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // f-string interpolation converters (Item D). ember's codegen has no
     // real f64 runtime support at all today (no movsd/double-precision
@@ -237,14 +245,14 @@ extern "C" {
         auto L = g_strings.lock();
         char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
         try { return str_new(L, std::string(buf)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_from_bool(int64_t v) {
         auto L = g_strings.lock();
         try { return str_new(L, v != 0 ? std::string("true") : std::string("false")); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // interpolating an already-`string`-typed segment needs no conversion -
     // just pass the handle through, so every __fstring_to_string sentinel
@@ -255,14 +263,14 @@ extern "C" {
         auto* x = L.get(a); auto* y = L.get(b);
         if (!x || !y) return 0;
         const size_t xn = x->size(), yn = y->size();
-        if (xn > MAX_STRING_BYTES || yn > MAX_STRING_BYTES - xn) return 0;
+        if (xn > MAX_STRING_BYTES || yn > MAX_STRING_BYTES - xn) return str_fail(store_detail::FailCap);
         try {
             std::string r; r.reserve(xn + yn);
             r += *x;
             r += *y;
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_eq(int64_t a, int64_t b) {
         auto L = g_strings.lock();
@@ -293,16 +301,16 @@ extern "C" {
         size_t actual_len = (len < 0 || uint64_t(len) >= uint64_t(rem)) ? rem : size_t(len);
         try {
             return str_new(L, x->substr(s, actual_len));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
 
     // ---- Tier 0 general manipulation / formatting natives ----
     // Every native holds the string table lock, builds the COMPLETE result in a local
     // std::string, and only then calls str_new (push_back may reallocate
     // g_strings, so no slot pointer is used after that call). Invalid handles
-    // or results larger than MAX_STRING_BYTES yield handle 0 (same contract as
-    // string_concat). Case/whitespace handling is ASCII-only (locale-free).
+    // yield handle 0; results larger than MAX_STRING_BYTES raise OutOfMemory
+    // (same contract as string_concat). Case/whitespace handling is ASCII-only (locale-free).
     static bool ascii_space(char c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
     }
@@ -324,9 +332,9 @@ extern "C" {
                 ++count; pos += r + fn;
             }
             uint64_t out = uint64_t(xn) - count * uint64_t(fn);
-            if (tn != 0 && count > (uint64_t(MAX_STRING_BYTES) + 1) / tn) return 0;
+            if (tn != 0 && count > (uint64_t(MAX_STRING_BYTES) + 1) / tn) return str_fail(store_detail::FailCap);
             out += count * uint64_t(tn);
-            if (out > uint64_t(MAX_STRING_BYTES)) return 0;
+            if (out > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
             std::string res; res.reserve(size_t(out));
             pos = 0;
             for (uint64_t i = 0; i < count; ++i) {
@@ -337,8 +345,8 @@ extern "C" {
             }
             res.append(*x, pos, std::string::npos);
             return str_new(L, std::move(res));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_trim(int64_t a) {
         auto L = g_strings.lock();
@@ -347,8 +355,8 @@ extern "C" {
         while (b < e && ascii_space((*x)[b])) ++b;
         while (e > b && ascii_space((*x)[e - 1])) --e;
         try { return str_new(L, x->substr(b, e - b)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_starts_with(int64_t a, int64_t p) {
         auto L = g_strings.lock();
@@ -369,8 +377,8 @@ extern "C" {
             std::string r(*x);
             for (char& c : r) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_to_lower(int64_t a) {
         auto L = g_strings.lock();
@@ -379,8 +387,8 @@ extern "C" {
             std::string r(*x);
             for (char& c : r) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // count <= 0 or empty s -> ""; result larger than the string cap -> 0.
     static int64_t n_string_repeat(int64_t a, int64_t count) {
@@ -388,12 +396,12 @@ extern "C" {
         auto* x = L.get(a); if (!x) return 0;
         try {
             if (count <= 0 || x->empty()) return str_new(L, std::string());
-            if (uint64_t(count) > uint64_t(MAX_STRING_BYTES) / x->size()) return 0;
+            if (uint64_t(count) > uint64_t(MAX_STRING_BYTES) / x->size()) return str_fail(store_detail::FailCap);
             std::string r; r.reserve(x->size() * size_t(count));
             for (int64_t i = 0; i < count; ++i) r += *x;
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // Pad to `width` BYTES with the low byte of `ch`; never truncates.
     static int64_t pad_impl(int64_t a, int64_t width, int64_t ch, bool left) {
@@ -401,7 +409,7 @@ extern "C" {
         auto* x = L.get(a); if (!x) return 0;
         try {
             if (width <= 0 || uint64_t(width) <= uint64_t(x->size())) return str_new(L, std::string(*x));
-            if (uint64_t(width) > uint64_t(MAX_STRING_BYTES)) return 0;
+            if (uint64_t(width) > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
             const size_t fill = size_t(width) - x->size();
             const char c = char(uint8_t(uint64_t(ch) & 0xFFu));
             std::string r;
@@ -409,8 +417,8 @@ extern "C" {
             if (left) { r.assign(fill, c); r += *x; }
             else      { r = *x; r.append(fill, c); }
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_pad_left(int64_t a, int64_t w, int64_t ch)  { return pad_impl(a, w, ch, true); }
     static int64_t n_string_pad_right(int64_t a, int64_t w, int64_t ch) { return pad_impl(a, w, ch, false); }
@@ -421,7 +429,7 @@ extern "C" {
     static int64_t n_string_format_i64(int64_t v, int64_t base, int64_t width, int64_t zero_pad) {
         auto L = g_strings.lock();
         if (base != 2 && base != 8 && base != 10 && base != 16) return 0;
-        if (width > int64_t(MAX_STRING_BYTES)) return 0;
+        if (width > int64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
         const bool neg = v < 0;
         uint64_t u = neg ? uint64_t(0) - uint64_t(v) : uint64_t(v);
         char tmp[72]; size_t n = 0;
@@ -438,8 +446,8 @@ extern "C" {
             else               { r.append(fill, ' '); if (neg) r += '-'; }
             r += digits;
             return str_new(L, std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // Fixed-point formatting with decimals clamped to 0..12. NaN -> "nan",
     // +/-Inf -> "inf"/"-inf" (platform-independent). Constant "%.*f" format.
@@ -454,8 +462,8 @@ extern "C" {
             const int n = std::snprintf(buf, sizeof buf, "%.*f", prec, v);
             if (n < 0 || size_t(n) >= sizeof buf) return 0;
             return str_new(L, std::string(buf, size_t(n)));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
 
     // ---- printf-style format functions (2026-07-11) ----

@@ -37,6 +37,15 @@ constexpr int64_t MAX_MAPS = 100000;
 // Quota charge per map entry: a node of the ordered map (key + value + tree
 // links) plus its slot in the sorted-key snapshot.
 constexpr uint64_t MAP_ENTRY_BYTES = 64;
+// Charged payload of a map: the ordered-map nodes plus the REAL capacity of the
+// sorted-key snapshot (a vector keeps its capacity after remove/clear, so the
+// charge never drops below memory the snapshot still holds). Pass `extra` to
+// price a pending insert.
+static uint64_t map_bytes(const MapSlot& s, size_t extra_entries = 0) {
+    return (uint64_t(s.entries.size()) + extra_entries) * (MAP_ENTRY_BYTES - sizeof(int64_t)) +
+           uint64_t(s.entries.bucket_count()) * sizeof(void*) +   // buckets outlive erase/clear
+           uint64_t(s.sorted_keys.capacity()) * sizeof(int64_t);
+}
 
 // ===========================================================================
 // c1 GC trace-callback integration.
@@ -103,10 +112,16 @@ static void drop_gc_trace_cb() {
 extern "C" {
     static int64_t n_map_new() {
         auto L = g_maps.lock();
-        if (int64_t(L.live()) >= MAX_MAPS) return 0;
+        if (int64_t(L.live()) >= MAX_MAPS) {
+            store_note_failure("map", store_detail::FailCap);   // flushed when L is destroyed
+            return 0;
+        }
         try {
             return L.alloc(MapSlot(), 0, "map");
-        } catch (...) { return 0; }
+        } catch (...) {
+            store_note_failure("map", store_detail::FailAlloc);
+            return 0;
+        }
     }
     static void n_map_set(int64_t h, int64_t k, int64_t v) {
         auto L = g_maps.lock();
@@ -115,10 +130,11 @@ extern "C" {
             if (s->entries.find(k) == s->entries.end()) {
                 // Quota: a new key grows the map (node + sorted-key slot);
                 // a refused charge raises OutOfMemory and inserts nothing.
-                if (!L.set_bytes(h, (s->entries.size() + 1) * MAP_ENTRY_BYTES)) return;
+                if (!L.set_bytes(h, map_bytes(*s, 1))) return;
                 s->keys_dirty = true;
             }
             s->entries[k] = v;
+            L.set_bytes(h, map_bytes(*s));   // true up the bucket array after a rehash
             // c1: the key AND value are i64 candidates for a managed pointer
             // (insertion or replacement). Register the trace callback (idempotent)
             // so a future collect sees this entry, and invoke the write barrier for
@@ -166,6 +182,12 @@ extern "C" {
             for (const auto& kv : s->entries) s->sorted_keys.push_back(kv.first);
             std::sort(s->sorted_keys.begin(), s->sorted_keys.end());
             s->keys_dirty = false;
+            // The snapshot's real capacity is part of the charge.
+            if (!L.set_bytes(h, map_bytes(*s))) {
+                std::vector<int64_t>().swap(s->sorted_keys);
+                s->keys_dirty = true;
+                return 0;
+            }
         }
         if (i < 0 || i >= int64_t(s->sorted_keys.size())) return 0;
         return s->sorted_keys[size_t(i)];
@@ -173,12 +195,17 @@ extern "C" {
     static void n_map_remove(int64_t h, int64_t k) {
         auto L = g_maps.lock();
         auto* s = L.get(h);
-        if (s && s->entries.erase(k)) { s->keys_dirty = true; L.set_bytes(h, s->entries.size() * MAP_ENTRY_BYTES); }
+        if (s && s->entries.erase(k)) { s->keys_dirty = true; L.set_bytes(h, map_bytes(*s)); }
     }
     static void n_map_clear(int64_t h) {
         auto L = g_maps.lock();
         auto* s = L.get(h);
-        if (s) { s->entries.clear(); s->keys_dirty = true; L.set_bytes(h, 0); }
+        if (s) {
+            std::unordered_map<int64_t, int64_t>().swap(s->entries);   // frees the bucket array too
+            std::vector<int64_t>().swap(s->sorted_keys);   // release the snapshot's capacity
+            s->keys_dirty = true;
+            L.set_bytes(h, 0);
+        }
     }
 }
 
