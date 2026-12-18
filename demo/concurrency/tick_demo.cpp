@@ -27,6 +27,7 @@
 //       buildt/libember_ext_sync.a buildt/libember_import.a
 //       -o demo/concurrency/tick_demo.exe
 #include "import.hpp"
+#include "../../examples/diag_util.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
@@ -89,12 +90,17 @@ struct TickModule {
 
 static bool compile_tick(const std::string& src, TickModule& m) {
     std::unordered_set<std::string> seen; std::string resolved;
-    try { resolved = resolve_imports(src, "./demo/concurrency/", seen); }
-    catch (const std::exception& e) { std::printf("FAIL: resolve_imports: %s\n", e.what()); return false; }
+    ember::SourceMap smap;
+    try { resolved = resolve_imports(src, "./demo/concurrency/", seen, &smap, "<tick>"); }
+    catch (const std::exception& e) {
+        if (smap.err_line) std::printf("FAIL: resolve_imports: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else std::printf("FAIL: resolve_imports: %s\n", e.what());
+        return false;
+    }
     auto lr = tokenize(resolved, "<tick>");
-    if (!lr.ok) { std::printf("FAIL: lex: %s\n", lr.error.c_str()); return false; }
+    if (!lr.ok) { std::printf("FAIL: lex: %s\n", ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str()); return false; }
     auto pr = parse(std::move(lr.toks));
-    if (!pr.ok) { std::printf("FAIL: parse: %s\n", pr.error.c_str()); return false; }
+    if (!pr.ok) { std::printf("FAIL: parse: %s\n", ember::parse_diag_text(smap, pr).c_str()); return false; }
     m.slots = assign_script_slots(pr.program);   // qualified keys (F89)
     ember::ext_sync::register_natives(m.natives);
     ember::OpOverloadTable ov;
@@ -103,7 +109,7 @@ static bool compile_tick(const std::string& src, TickModule& m) {
     auto sr = sema(pr.program, m.natives, m.slots, 0, &ov, &layouts);
     if (!sr.ok) {
         std::printf("FAIL: sema (%zu errors):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::printf("  line %u: %s\n", e.line, e.msg.c_str());
+        for (auto& e : sr.errors) std::printf("  %s\n", ember::format_diag(smap, e.line, e.col, e.msg).c_str());
         return false;
     }
     // K6/F92: typed, overflow-checked layout (was globals.size() * 8 with no

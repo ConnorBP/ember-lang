@@ -1,0 +1,5 @@
+// expect-error: string_length
+fn main() -> i64 {
+    let s: string = "abc";
+    return len(s);
+}

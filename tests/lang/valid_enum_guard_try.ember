@@ -1,0 +1,20 @@
+// expect: 63
+// Non-namespaced E::B in a match guard, a struct-pattern literal and
+// try/throw (Pass 1.7 sema fix).
+enum E { A, B, C }
+struct S { v: i64; w: i64; }
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    let a: i64 = 5;
+    match (a) {
+        5 if a == (E::C as i64) + 3 => { r = 40; }
+        _ => { r = 50; }
+    }
+    let s: S = S { v: E::C, w: 20 };
+    match (s) {
+        S{v: E::C, w} => { r = r + w; }
+        _ => { r = 0; }
+    }
+    try { throw E::C as i64; } catch (e) { r = r + e + E::B; }
+    return r + 0;
+}

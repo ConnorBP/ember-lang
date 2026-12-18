@@ -1,0 +1,13 @@
+// expect-trap: bounds check
+// GA-LANG-04: a[..i] with K = N+2 traps on the last iteration.
+fn main() -> i64 {
+    let a: i64[5] = [1, 2, 3, 4, 5];
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while (i < 7) {
+        let t: i64[] = a[..i];
+        acc += t.len;
+        i = i + 1;
+    }
+    return acc;
+}

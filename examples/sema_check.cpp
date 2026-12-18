@@ -16,6 +16,7 @@
 // Links ember + ember_frontend + ember_import + all six ember_ext_* so the
 // registered natives resolve at link time.
 #include "import.hpp"
+#include "diag_util.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
@@ -44,29 +45,31 @@
 #include <unordered_set>
 
 int main(int argc, char** argv) {
-    // usage: sema_check [--ffi] <file.ember>
+    // usage: sema_check [--ffi] [--strict-globals] <file.ember>
     //   --ffi  grant PERM_FFI (the I/O natives print/file/path), as
     //          `ember_cli --ffi` does. tests/run_lang_tests.sh passes it for a
     //          fixture whose header says `// flags: --ffi` (TC85); without it
     //          sema runs with no permissions, so an I/O call is a permission
     //          error before any rule the fixture is named for can fire.
     uint32_t permissions = 0;
+    ember::SemaLimits limits;   // --strict-globals (GA-SAFE-02)
     const char* path = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--ffi" || a == "--allow-io") { permissions |= ember::PERM_FFI; continue; }
+        if (a == "--strict-globals") { limits.strict_globals = true; continue; }
         if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "sema_check: unknown option '%s'\n", argv[i]);
             return 2;
         }
         if (path) {
-            std::fprintf(stderr, "usage: sema_check [--ffi] <file.ember>\n");
+            std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
             return 2;
         }
         path = argv[i];
     }
     if (!path) {
-        std::fprintf(stderr, "usage: sema_check [--ffi] <file.ember>\n");
+        std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
         return 2;
     }
 
@@ -81,22 +84,28 @@ int main(int argc, char** argv) {
 
     std::string base_dir = std::filesystem::path(path).parent_path().string();
     std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
     try {
-        src = ember::resolve_imports(src, base_dir, seen);
+        src = ember::resolve_imports(src, base_dir, seen, &smap, path);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
+        if (smap.err_line)
+            std::fprintf(stderr, "IMPORT_ERROR: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else
+            std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
         return 1;
     }
 
     auto lr = ember::tokenize(src, path);
     if (!lr.ok) {
-        std::fprintf(stderr, "LEX_ERROR: %s\n", lr.error.c_str());
+        std::fprintf(stderr, "LEX_ERROR: %s\n",
+                     ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         return 1;
     }
 
     auto pr = ember::parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "PARSE_ERROR:\n%s", pr.error.c_str());
+        std::fprintf(stderr, "PARSE_ERROR:\n");
+        for (const auto& l : ember::parse_diag_lines(smap, pr)) std::fprintf(stderr, "%s\n", l.c_str());
         return 1;
     }
 
@@ -184,7 +193,8 @@ int main(int argc, char** argv) {
 
     std::remove_cv_t<decltype(ember::sema(pr.program, natives, slots, 0, &overloads, &struct_layouts))> sr;
     try {
-        sr = ember::sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts);
+        sr = ember::sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts,
+                        nullptr, &limits);
     } catch (const ember::safety::DepthLimitExceeded& e) {
         std::fprintf(stderr, "SEMA_ERROR: %s\n", e.what());
         return 1;
@@ -195,7 +205,7 @@ int main(int argc, char** argv) {
     if (!sr.ok) {
         std::fprintf(stderr, "SEMA_ERROR (%zu):\n", sr.errors.size());
         for (auto& e : sr.errors) {
-            std::fprintf(stderr, "  line %u:%u  %s\n", e.line, e.col, e.msg.c_str());
+            std::fprintf(stderr, "  %s\n", ember::format_diag(smap, e.line, e.col, e.msg).c_str());
         }
         return 1;
     }

@@ -1,0 +1,6 @@
+// expect-error: '[..]' slicing requires a slice or a fixed-size array
+fn main() -> i64 {
+    let x: i64 = 5;
+    let y: i64[] = x[1..2];
+    return 0;
+}

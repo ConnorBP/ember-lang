@@ -34,6 +34,8 @@
 #include "ext_math.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -73,6 +75,15 @@ struct TCModule {
     // The run MUST use this same context (same address) or the longjmp lands
     // wrong. So the module owns it + run reuses it.
     ember::context_t ctx{};
+    // Globals image (kept alive past compile so a test can observe a global).
+    std::vector<uint8_t> gbs;
+    ember::GlobalsBlock gb;
+    int64_t global_value(const char* name) const {
+        auto it = gb.index.find(name);
+        if (it == gb.index.end()) return INT64_MIN;
+        int64_t v = 0; std::memcpy(&v, gbs.data() + size_t(it->second) * 8, 8);
+        return v;
+    }
 };
 
 // Compile `main()->i64` (plus any helper fns). Returns false on error.
@@ -96,7 +107,8 @@ static bool compile_tc(const std::string& src, TCModule& m) {
         return false;
     }
 
-    ember::GlobalsBlock gb; std::vector<uint8_t> gbs(pr.program.globals.size()*8, 0);
+    ember::GlobalsBlock& gb = m.gb; std::vector<uint8_t>& gbs = m.gbs;
+    gbs.assign(pr.program.globals.size()*8, 0);
     gb.base=int64_t(gbs.data());
     { uint32_t gi=0; for (auto& g : pr.program.globals) { gb.index[g.name]=gi++; gb.types[g.name]=g.ty.get(); } }
     eval_global_initializers(pr.program, GlobalInitCtx{gbs, gb.index, gb.types});
@@ -431,6 +443,63 @@ int main() {
             "}\n", m);
         check(ok, "J: compile throw-inside-loop");
         if (ok) { bool t=false; int64_t r=run_main(m,&t); check(!t && r==5, "J: throw at i==5 inside while -> caught by enclosing try == 5"); }
+        cleanup(m);
+    }
+
+    // ---- K. GA-LANG-01: `throw` runs pending defers (fixtures from tests/lang) ----
+    for (const char* name : {"valid_defer_on_throw_cross_frame", "valid_defer_on_throw_defer_throws"}) {
+        std::ifstream in(std::string(EMBER_LANG_FIXTURES) + "/" + name + ".ember");
+        std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const int64_t want = std::strcmp(name, "valid_defer_on_throw_cross_frame") == 0 ? 215 : 9;
+        TCModule m;
+        bool ok = !src.empty() && compile_tc(src, m);
+        check(ok, (std::string("K: compile ") + name).c_str());
+        if (ok) {
+            bool t = false; int64_t r = run_main(m, &t);
+            check(!t && r == want, (std::string("K: ") + name + " result").c_str());
+            check(m.ctx.catch_depth == 0 && m.ctx.call_depth == 0,
+                  (std::string("K: ") + name + " catch_depth/call_depth restored").c_str());
+        }
+        cleanup(m);
+    }
+
+    // ---- L. a trap inside try bypasses pending defers (host-observed) ----
+    {
+        TCModule m;
+        bool ok = compile_tc(
+            "global G: i64 = 0;\n"
+            "global Z: i64 = 0;\n"
+            "fn boom(d: i64) -> i64 { defer G = G + 10; return 100 / d; }\n"
+            "fn main() -> i64 {\n"
+            "    let mut r: i64 = 0;\n"
+            "    try { r = boom(Z); } catch (e) { r = 1; }\n"
+            "    return r;\n"
+            "}\n", m);
+        check(ok, "L: compile div0-in-try with a pending defer");
+        if (ok) {
+            bool t = false; (void)run_main(m, &t);
+            check(t, "L: division by zero traps (not catchable)");
+            check(m.global_value("G") == 0, "L: the trap did NOT run the pending defer (G == 0)");
+        }
+        cleanup(m);
+    }
+
+    // ---- M. an uncaught throw runs the pending defers, then traps ----
+    {
+        TCModule m;
+        bool ok = compile_tc(
+            "global G: i64 = 0;\n"
+            "fn leaf() -> i64 { throw 3; }\n"
+            "fn mid() -> i64 { defer G = G + 1; return leaf(); }\n"
+            "fn main() -> i64 { return mid(); }\n", m);
+        check(ok, "M: compile uncaught throw through a defer frame");
+        if (ok) {
+            bool t = false; (void)run_main(m, &t);
+            check(t && m.ctx.last_trap == ember::TrapReason::UnhandledThrow,
+                  "M: uncaught throw raises UnhandledThrow");
+            check(m.global_value("G") == 1, "M: the unwound frame's defer ran before the trap (G == 1)");
+            check(m.ctx.thrown_value == 3, "M: thrown_value is the original value");
+        }
         cleanup(m);
     }
 

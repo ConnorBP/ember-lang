@@ -1,3 +1,4 @@
+// expect-error: invalid_import_missing.ember:7:
 // invalid for parser (import stage): importing a file that does not exist.
 // The import resolver throws std::runtime_error("import: cannot open '...'")
 // on a missing file; ember_check/sema_check catch it and print IMPORT_ERROR,

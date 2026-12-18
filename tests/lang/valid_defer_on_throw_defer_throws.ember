@@ -1,0 +1,49 @@
+// expect: 9
+// GA-LANG-01: a deferred call that throws. The defer's flag is cleared before
+// it runs, the new value replaces the one in flight, and the frame's
+// remaining pending defers still run (LIFO) before the exception moves on.
+// The same holds on a normal block exit. Pre-fix result: 1.
+global T: i64 = 0;
+fn mark(v: i64) -> i64 { T = T * 10 + v; return 0; }
+fn bad(v: i64) -> i64 {
+    mark(v);
+    throw v;
+}
+// No try in this frame: 3 runs, bad(2) throws 2, 1 still runs, 2 propagates.
+fn frame(x: i64) -> i64 {
+    defer mark(1);
+    defer bad(2);
+    defer mark(3);
+    throw x;
+}
+// Inside a try body: the try's own catch sees the LAST value thrown.
+fn catch_frame() -> i64 {
+    let mut r: i64 = 0;
+    try {
+        defer mark(4);
+        defer bad(5);
+        defer mark(6);
+        throw 8;
+    } catch (e) { r = e; }
+    return r;
+}
+// Normal block exit: bad(8) throws while the block's defers run; mark(7)
+// still runs before 8 leaves the function.
+fn normal_exit() -> i64 {
+    {
+        defer mark(7);
+        defer bad(8);
+    }
+    return 0;
+}
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    try { r = frame(9); } catch (e) { r = e; }
+    if (T != 321 || r != 2) { return 1; }
+    T = 0;
+    if (catch_frame() != 5 || T != 654) { return 2; }
+    T = 0;
+    try { r = normal_exit(); } catch (e) { r = e; }
+    if (T != 87 || r != 8) { return 3; }
+    return 9;
+}
