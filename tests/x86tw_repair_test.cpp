@@ -1202,6 +1202,18 @@ int main() {
             {"struct elements",
              "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..3]; push(c, P { a: 1, b: 2 }); push(c, P { a: 3, b: 4 });"
              " let q = pop(c); return q.a * 10 + q.b + c.len; }", 30 + 4 + 1},
+            // Aggregate elements: the desugar's check-only `items[i];` statements carry no scalar
+            // value. The tree-walker emits the place (the bounds check) and loads nothing; before
+            // this, every function below failed to compile on Windows ("aggregate value used where a
+            // scalar is required").
+            {"struct insert / remove / remove_swap / pop statement",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..4]; push(c, P { a: 1, b: 1 }); push(c, P { a: 3, b: 3 });"
+             " insert(c, 1, P { a: 2, b: 2 }); push(c, P { a: 4, b: 4 }); remove(c, 0); remove_swap(c, 0); pop(c);"
+             " return c[0].a * 10 + c.len; }", 41},
+            {"fixed-array elements",
+             "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; let s: i64[2] = [3, 4]; push(c, r); push(c, s);"
+             " insert(c, 0, s); remove(c, 1); remove_swap(c, 0); pop(c); push(c, r);"
+             " return c.len * 100 + c[0][1] * 10 + c[c.len - 1][0]; }", 121},
         };
         for (const Leaf& lf : leaves) {
             int64_t v = -1; std::string e;
@@ -1220,6 +1232,11 @@ int main() {
             {"remove empty", "fn main() -> i64 { let mut c: i64[..4]; c.remove(0); return c.len; }"},
             {"remove_swap oob", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; c.remove_swap(2); return c.len; }"},
             {"remove negative", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; let z: i32 = 1; let k: i32 = -z; remove(c, k); return c.len; }"},
+            {"struct push full", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..1]; push(c, P { a: 1, b: 1 }); push(c, P { a: 2, b: 2 }); return c.len; }"},
+            {"struct pop statement empty", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..2]; pop(c); return c.len; }"},
+            {"struct remove_swap oob", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..2]; push(c, P { a: 1, b: 1 }); remove_swap(c, 1); return c.len; }"},
+            {"fixed-array insert past len", "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; push(c, r); insert(c, 2, r); return c.len; }"},
+            {"fixed-array remove oob", "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; push(c, r); remove(c, 1); return c.len; }"},
         };
         for (auto& ts : trap_srcs)
             check(tw_traps_leaf(ts[1]), (std::string("[21] tree-walker traps (SIGILL) on list builtin: ") + ts[0]).c_str(), "");

@@ -1301,13 +1301,6 @@ again, a seeded list is back to its literal.
 - `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
   with `sizeof` is not accepted on this base (a pre-existing limit).
 - `T[..]` (growable) and `map[K]V`: planned errors.
-- Windows x64 only: a function that uses `match`, `defer` or an `@obf`
-  annotation is compiled by the Win64 tree-walker, which cannot yet emit
-  `insert`, `remove`, `remove_swap` or a statement `pop(c)` on a list whose
-  element is a fixed array (`i64[2][..N]`). It is a compile error ("aggregate
-  value used where a scalar is required"), never wrong code; move the list
-  operation into a helper function. Linux, macOS, ARM64 and the interpreter
-  have no tree-walker and are not affected.
 
 ### 16.9 Named-const sizes
 

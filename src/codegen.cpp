@@ -5164,7 +5164,20 @@ void CG::exec_stmt(const Stmt& s) {
         bind_name(off, t);
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { eval(*es->expr); return; }
+    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+        // A check-only element statement whose element is an aggregate: the
+        // bounded-list desugar emits `items[i];` for the bounds checks of
+        // push/pop/insert/remove/remove_swap, and a struct or fixed-array
+        // element has no scalar value to load. Emitting the place performs the
+        // bounds check; nothing is loaded. Scalar elements keep eval (same code).
+        if (dynamic_cast<const IndexExpr*>(es->expr.get()) && is_aggregate_ty(es->expr->ty)) {
+            Place p;
+            if (!emit_place(*es->expr, p)) cg_fail("unsupported index expression");
+            return;
+        }
+        eval(*es->expr);
+        return;
+    }
     if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
         auto it = defer_site_indices.find(ds);
         if (it != defer_site_indices.end()) {
