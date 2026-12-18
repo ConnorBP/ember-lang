@@ -1,9 +1,9 @@
 # Typed built-in containers (GA-LANG-14): design note
 
-- **Status:** DRAFT design note, no code. **Awaiting user decision** (the spelling and the templates non-goal; TODO.md "Decisions requested": typed built-in containers under the templates non-goal? GA-LANG-14). Nothing here is implemented.
+- **Status:** design note, no code yet. **Spelling decided 2026-12-17: the user chose option A, which is A1** (`T[..N]`, `T[..]`, `map[K]V`; A2 was rejected by the review below). The other open questions in §10 take the note's recommended answers, as corrected by the review (R2–R4), unless the user overrides one. Phase 1 (bounded lists) is next; phases 2–3 wait for GA-SAFE-03 (batch 2) and for the R3 corrections to be written into §4.
 - **Date / base:** 2026-12-17, written against `fd49e36`. Branch `feat/lang-ergonomics-batch-3` has since added `len(x)`/`.len` and `s[a..b]` sub-slicing (GA-LANG-04) and namespaced types (GA-LANG-03); every container design below should reuse them: a typed list borrowed as `T[]` gets `.len`, sub-slicing and the slice escape rules for free.
 - **Where it belongs:** `docs/planning/plan_TYPED_CONTAINERS.md`; the queued item is GA-LANG-14 in `docs/ROADMAP.md` section C.
-- **Motivation:** the user asked (2026-12-17) to "improve maps and arrays". This note covers the options only; the user has not chosen a spelling, and the templates non-goal (`docs/ROADMAP.md`, hard non-goals) stands until they do. User-defined generics stay out of scope in every option.
+- **Motivation:** the user asked (2026-12-17) to "improve maps and arrays", and then chose spelling A1. The templates non-goal (`docs/ROADMAP.md`, hard non-goals) still stands: user-defined generics stay out of scope, and A1 adds only a closed set of compiler-known container types.
 - **Probes (scratch files, not committed; re-create from the quoted snippets):** every program cited in §1 is in `/tmp/claude-1000/s/266555428560/scratchpad/b3/design/probes/`. Each was run with the b3 build of `ember_cli` at `fd49e36` (x64 Linux JIT).
 
 ---
@@ -30,7 +30,7 @@
    - bounded lists are inline values;
    - lists and maps are handles into a store, freed with `delete` and generation-checked (stale use traps);
    - they become GC-traced later (GA-RT-01) without changing the language.
-2. **Spelling (the user's pick).** Options A1, A2 and B in §5 are pure spellings of the same semantics. Options C (typed handles over the existing natives) and D (GC-owned containers) are different semantic models, shown for contrast.
+2. **Spelling (the user's pick: A1, chosen 2026-12-17).** Options A1, A2 and B in §5 are pure spellings of the same semantics. Options C (typed handles over the existing natives) and D (GC-owned containers) are different semantic models, shown for contrast.
 
 **Recommended spelling (option A1):**
 
@@ -724,8 +724,8 @@ push(trail, Vec2 { x: 1.0, y: 2.0 });
 
 ## 10. Open questions for the user
 
-1. **Spelling:**
-   - A1: `T[..N]`, `T[..]`, `map[K]V` (recommended);
+1. **Spelling:** **answered 2026-12-17: A1.**
+   - A1: `T[..N]`, `T[..]`, `map[K]V` (recommended, chosen);
    - A2: maps as `V[K]`;
    - B: `list(T)` and `map(K -> V)`;
    - C: library typed handles.
