@@ -1455,6 +1455,16 @@ ember_passes_case(b3_subslice_trap_loop runtime_trap_subslice_loop.ember 70 "${E
 ember_passes_case(b3_subslice_trap_loop_be runtime_trap_subslice_loop.ember 70 "bounds-elim" "bounds check")
 ember_passes_case(b3_subslice_trap_loop_hi runtime_trap_subslice_loop_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
 ember_passes_case(b3_subslice_trap_loop_hi_be runtime_trap_subslice_loop_hi.ember 70 "bounds-elim" "bounds check")
+# GA-LANG-16 item 0 (typed containers step 1): zero-default globals and repeat literals under the full pipeline.
+ember_passes_case(tc1_zero_global_all_types valid_zero_global_all_types.ember 42 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_zero_global_mutate valid_zero_global_mutate.ember 57 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_zero_local_loop_reentry valid_zero_local_loop_reentry.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_local valid_repeat_local.ember 26 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_loop_reentry valid_repeat_loop_reentry.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_global valid_repeat_global.ember 100 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_matchdefer valid_repeat_matchdefer.ember 33 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_constexpr_fn valid_repeat_constexpr_fn.ember 7 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc1_repeat_const_local valid_repeat_const_local.ember 21 "${EMBER_B3_FULL_SPEC}")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget

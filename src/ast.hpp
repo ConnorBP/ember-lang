@@ -352,6 +352,8 @@ struct ViewExpr : Expr { ExprPtr base;              // arr[..]
     void release_children(std::vector<ExprPtr>& o) override {
         ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
 struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
+    // compiler-generated initializer store (typed-containers desugar); a deep-const rule exempts it.
+    bool tc_init_store = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
 struct TernaryExpr: Expr { ExprPtr cond, then_e, else_e;
@@ -373,6 +375,8 @@ struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::stri
 // types from elements), so an ArrayLit never reaches codegen without `->ty`
 // already baked to the full array/slice Type.
 struct ArrayLit : Expr { std::vector<ExprPtr> elements;
+    // 0 = ordinary list; >0 = repeat literal `[elements[0]; repeat]` (elements.size() == 1).
+    uint32_t repeat = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ArrayLit)
     void release_children(std::vector<ExprPtr>& o) override { for (auto& e : elements) ast_detail::take(o, e); } };
 // E::A - enum-variant access. Exists only between parse and sema's check_expr:

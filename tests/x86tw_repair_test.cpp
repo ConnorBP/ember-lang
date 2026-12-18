@@ -1017,6 +1017,44 @@ int main() {
     }
 #endif
 
+    // [18] GA-LANG-16 item 0: repeat literals `[v; N]` and no-init locals on the tree-walker.
+    // Emit-only on every host (fixtures without globals); executed on Linux x86-64 for leaf mains.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"zero_local_loop_reentry", "repeat_loop_reentry", "repeat_matchdefer",
+                               "repeat_const_local", "repeat_constexpr_fn"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[18] tree-walker emits GA-LANG-16 fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        for (const char* nm : {"zero_local_loop_reentry", "repeat_loop_reentry", "repeat_matchdefer",
+                               "repeat_const_local"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[18] tree-walker executes valid_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

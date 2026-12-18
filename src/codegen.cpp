@@ -3212,6 +3212,7 @@ struct CG {
             return;
         }
         if (auto* al = dynamic_cast<const ArrayLit*>(&v)) {
+            if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
             if (t->array_len == 0 || !t->elem) cg_fail("array literal for a non-array type");
             const Type* et = t->elem.get();
             const int32_t es = value_bytes(et, ctx.structs);
@@ -4903,6 +4904,7 @@ void CG::eval(const Expr& ex) {
     if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(s->resolved)); return; }
     if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(o->resolved)); return; }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
         // Array-literal rvalue (chunk c2). sema only lets a SLICE ArrayLit
         // reach eval() (a fixed-array ArrayLit is let-init-only and never
         // eval'd - see sema's ArrayLit case + the LetStmt init branch in
@@ -5099,6 +5101,7 @@ void CG::exec_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) cg_fail("internal: repeat array literal reached lowering");
             // Array-literal init (chunk c2): (a) fixed array T[N] - elements
             // go straight into the local's slot; (b) slice T[] - elements go
             // into a separate backing temp and the local holds {ptr,len}.

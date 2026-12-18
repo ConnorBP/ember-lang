@@ -1,0 +1,4 @@
+// expect: 7
+// GA-LANG-16 item 0: a repeat literal inside a constexpr fn must not fold to a wrong value.
+constexpr fn f() -> i64 { let a: i64[4] = [7; 4]; return a[3]; }
+fn main() -> i64 { return f(); }

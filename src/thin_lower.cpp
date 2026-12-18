@@ -2698,6 +2698,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
     }
     if (t && t->array_len > 0) {
         if (auto* al = dynamic_cast<const ArrayLit*>(&value)) {
+            if (al->repeat) fail("internal: repeat array literal reached lowering");
             const Type* et = t->elem.get();
             const int32_t esz = value_bytes(et, ctx.structs);
             if (!et || al->elements.size() != size_t(t->array_len)) {
@@ -4499,6 +4500,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, v, 0, &type_i64() };
     }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) fail("internal: repeat array literal reached lowering");
         // slice-typed array literal (the only kind reaching eval): backing temp + MakeSlice
         const Type* at = al->ty;
         if (!at || !at->is_slice || !at->elem) {
@@ -5117,6 +5119,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) fail("internal: repeat array literal reached lowering");
             const Type* at = ls->init->ty;
             const Type* elem_ty = at && at->elem ? at->elem.get() : nullptr;
             int32_t elem_sz = value_bytes(elem_ty, ctx.structs);

@@ -4,6 +4,7 @@
 #include "binding_builder.hpp"  // PERM_FFI constant (v0.4 sema gating)
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
+#include "typed_containers.hpp"
 #include <cassert>
 #include <mutex>
 #include <climits>
@@ -788,6 +789,7 @@ struct Checker {
             global_init_structlits.insert(sl);
             for (const auto& kv : sl->fields) if (kv.second) collect_global_init_structlits(*kv.second);
         } else if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+            global_init_arraylits.insert(al);
             for (const auto& el : al->elements) if (el) collect_global_init_structlits(*el);
         }
     }
@@ -2121,6 +2123,11 @@ struct Checker {
     }
     void lower_len_calls();
     void resolve_pending_len_calls();
+
+    // GA-LANG-14 / GA-LANG-16 (typed containers phase 1); defined at the end of this file.
+    std::unordered_set<const ArrayLit*> global_init_arraylits;   // ArrayLits baked by the global initializer
+    int tc_counter = 0;                                          // unique suffix for `__tc$` temps
+    void tc_rewrite_stmt(Block& b, size_t si);
 
     void push_scope() { scopes.emplace_back(); }
     void pop_scope()  { scopes.pop_back(); }
@@ -5507,7 +5514,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // slice VIEW of a const aggregate (`C[..]`) written through is the indirect hole
         // (GA-SAFE-01b) and is not covered here. A non-mut `let` aggregate stays writable
         // (GA-SAFE-10 is undecided).
-        if (!dynamic_cast<Ident*>(a->target.get())) {
+        if (!a->tc_init_store && !dynamic_cast<Ident*>(a->target.get())) {
             std::string chain, root;
             if (const_aggregate_root(*a->target, chain, root))
                 sema_err("cannot modify '" + chain + "': '" + root +
@@ -5918,6 +5925,33 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = intern(type_void());
             return e.ty;
         }
+        if (al->repeat) {
+            // Repeat literal `[v; N]` (GA-LANG-16). Valid block-level lets were already
+            // rewritten away by tc_rewrite_stmt, so only globals (baked at load) and
+            // errors reach here.
+            if (expected->is_slice) {
+                sema_err("a repeat literal `[v; N]` needs a fixed-array type; declare "
+                    "`let a: T[N] = [v; N]` and use `a[..]`", al->loc.line, al->loc.col);
+                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+                return e.ty;
+            }
+            if (al->repeat != expected->array_len) {
+                sema_err("repeat count " + std::to_string(al->repeat) + " does not match the array length " +
+                    std::to_string(expected->array_len) + " of " + expected->to_string(), al->loc.line, al->loc.col);
+                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+                return e.ty;
+            }
+            if (!global_init_arraylits.count(al)) {
+                if (aggregate_cast_init == &e && type_contains_callable(expected->elem.get()))
+                    sema_err("a repeat literal `[v; N]` cannot initialize a local array whose elements hold a "
+                        "function handle or lambda; write the elements out", al->loc.line, al->loc.col);
+                else
+                    sema_err("a repeat literal `[v; N]` may only initialize a `let` statement or a `global` "
+                        "(not a for-loop initializer or an expression)", al->loc.line, al->loc.col);
+                e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+                return e.ty;
+            }
+        }
         if (al->elements.empty()) {
             // v1 rejects an empty array literal outright (no type-inference
             // subsystem to recover the element type from a surrounding
@@ -5944,7 +5978,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // return paths already handle). An ArrayLit as the base of an index /
         // a binary operand reaches here with expected==nullptr and is rejected
         // by the annotation check above.
-        if (!expected->is_slice && aggregate_cast_init != &e) {
+        if (!expected->is_slice && aggregate_cast_init != &e && !global_init_arraylits.count(al)) {
             sema_err("a fixed-array array literal may only appear as a `let`/`const` "
                 "initializer in v1 (fixed-array call args / returns are not "
                 "supported); use a slice `" + expected->elem->to_string() +
@@ -5954,7 +5988,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* elem_ty = expected->elem.get();
         if (!expected->is_slice) {
             // fixed array T[N]: requires EXACTLY N elements.
-            if (al->elements.size() != expected->array_len) {
+            if (!al->repeat && al->elements.size() != expected->array_len) {
                 sema_err("array literal for " + expected->to_string() + " needs " +
                     std::to_string(expected->array_len) + " elements, got " +
                     std::to_string(al->elements.size()),
@@ -6515,7 +6549,9 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
     returns = false;
     push_scope();
     bool reported_unreachable = false;
-    for (auto& s : b.stmts) {
+    for (size_t si = 0; si < b.stmts.size(); ++si) {
+        tc_rewrite_stmt(b, si);   // GA-LANG-16: may replace b.stmts[si] / insert statements at si
+        StmtPtr& s = b.stmts[si];
         // Unreachable-code guard: once a DIRECT child of this block is an
         // unconditional terminator (return / break / continue, or an if/else
         // where BOTH branches terminate), every subsequent direct child is
@@ -9418,11 +9454,19 @@ SemaResult sema(Program& prog,
     // a fixed-array ArrayLit ONLY as a direct init, so set it to the init expr
     // for the duration of this check (mirrors LetStmt's own setting, c2/c3).
     for (auto& g : prog.globals) {
-        if (!g.init) continue;
+        if (!g.init) {
+            // K1 (as for locals): a zero-filled fn handle is slot 0 - a forged handle.
+            const Type* gt = c.globals[g.key()].ty;
+            if (gt && c.type_contains_callable(gt))
+                c.sema_err("global '" + g.name + "' of type " + gt->to_string() + " holds a function "
+                    "handle/lambda and must be initialized", g.loc.line, g.loc.col);
+            continue;
+        }
         const Type* want = c.globals[g.key()].ty;
         const Expr* saved_aggregate_cast_init = c.aggregate_cast_init;
         c.aggregate_cast_init = g.init.get();
         c.global_init_structlits.clear();
+        c.global_init_arraylits.clear();
         c.collect_global_init_structlits(*g.init);   // TS2
         const std::string saved_ns = c.current_ns, saved_gns = c.current_gns;
         c.current_gns = g.ns;
@@ -9430,6 +9474,7 @@ SemaResult sema(Program& prog,
         const Type* got = c.check_value(g.init, want);
         c.current_ns = saved_ns; c.current_gns = saved_gns;
         c.global_init_structlits.clear();
+        c.global_init_arraylits.clear();
         c.aggregate_cast_init = saved_aggregate_cast_init;
         if (got && got->is_lambda)
             c.report_lambda_env_escape(*g.init, "stored in global '" + g.name + "'");
@@ -9486,6 +9531,7 @@ SemaResult sema(Program& prog,
             if (sz >= Checker::VB_TOO_LARGE) { over = true; break; }   // oversized / wrapping array
             sz = (sz + 7) & ~int64_t(7);   // hosts align every global slot to 8
             if (t && t->is_slice && g.init) {
+                // only ever sees slice ArrayLits; repeat literals need a fixed-array type
                 if (auto* al = dynamic_cast<const ArrayLit*>(g.init.get())) {
                     int64_t es = c.final_value_bytes(t->elem.get());
                     if (es < 0) es = 8;
@@ -9600,6 +9646,42 @@ SemaResult sema(Program& prog,
     r.borrow_retain_steps = c.br_steps_spent;
     r.borrow_retain_budget = c.br_budget_used;
     return r;
+}
+
+// ---- GA-LANG-14 typed containers (phase 1) ----
+
+// GA-LANG-16 item 0: rewrite a block-level `let a: T[N] = [v; N];` before it is checked.
+//  - v is the all-zero literal of T: drop the initializer (every backend zero-fills a
+//    no-init let on every execution, including loop re-entry).
+//  - otherwise: `let __tc$rK: T = v;` (v evaluated exactly once), the let without its
+//    initializer, and `for (let mut __tc$iK: i64 = 0; __tc$iK < N; __tc$iK += 1) { a[__tc$iK] = __tc$rK; }`.
+// Anything else (slice target, count mismatch, callable elements, ...) is left for the
+// ArrayLit check to report.
+void Checker::tc_rewrite_stmt(Block& b, size_t si) {
+    auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
+    if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
+    auto* al = dynamic_cast<ArrayLit*>(ls->init.get());
+    if (!al || !al->repeat || al->elements.size() != 1) return;
+    const Type& at = *ls->ty;
+    if (at.is_slice || at.array_len != al->repeat || !at.elem) return;
+    if (type_contains_callable(at.elem.get())) return;
+    if (tc::zero_literal_matches(*al->elements[0], *at.elem)) { ls->init.reset(); return; }
+    const Loc vl = al->elements[0]->loc;
+    const int k = tc_counter++;
+    const std::string rname = tc::temp_name("r", k), iname = tc::temp_name("i", k);
+    auto tmp = tc::let(rname, std::make_shared<Type>(*at.elem), std::move(al->elements[0]), false, vl);
+    ls->init.reset();
+    Block body;
+    body.stmts.push_back(tc::expr_stmt(tc::assign(
+        tc::index(tc::ident(ls->name, vl), tc::ident(iname, vl), vl), tc::ident(rname, vl), vl, true), vl));
+    auto loop = tc::for_stmt(
+        tc::let(iname, std::make_shared<Type>(type_i64()), tc::int_lit(0, vl), true, vl),
+        tc::binary(BinExpr::Op::Lt, tc::ident(iname, vl), tc::int_lit((int64_t)at.array_len, vl), vl),
+        tc::assign(tc::ident(iname, vl), tc::int_lit(1, vl), vl, false, BinExpr::Op::Add),
+        std::move(body), vl);
+    b.stmts.insert(b.stmts.begin() + si + 1, std::move(loop));
+    b.stmts.insert(b.stmts.begin() + si, std::move(tmp));
+    tc_rewrite_stmt(b, si);   // the temp itself may be a nested repeat literal (`[[7; 2]; 3]`)
 }
 
 } // namespace ember

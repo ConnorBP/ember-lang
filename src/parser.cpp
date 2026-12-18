@@ -379,6 +379,11 @@ struct P {
         return s;
     }
 
+    [[noreturn]] void throw_const_no_init(const std::string& name) {
+        throw ParseError("const '" + name + "' needs an initializer (`const " + name + ": T = value;`)",
+                         peek().line, peek().col);
+    }
+
     std::unique_ptr<GlobalDecl> parse_global() {
         auto g = std::make_unique<GlobalDecl>();
         expect(Tk::Kw_global, "'global'");
@@ -386,8 +391,7 @@ struct P {
         g->name = expect(Tk::Ident, "global name").text;
         expect(Tk::Colon, "':'");
         g->ty = parse_type();
-        expect(Tk::Assign, "'='");
-        g->init = parse_expr();
+        if (accept(Tk::Assign)) g->init = parse_expr();
         g->loc = loc(peek());
         expect(Tk::Semicolon, "';'");
         return g;
@@ -472,8 +476,8 @@ struct P {
                 g->ns = prefix;
                 expect(Tk::Colon, "':' after global name");
                 g->ty = parse_type();
-                expect(Tk::Assign, "'=' after global type");
-                g->init = parse_expr();
+                if (accept(Tk::Assign)) g->init = parse_expr();
+                else if (is_const) throw_const_no_init(g->name);
                 g->is_const = is_const;
                 g->loc = {peek().line, peek().col};
                 expect(Tk::Semicolon, "';' after global");
@@ -1094,9 +1098,18 @@ struct P {
             auto al = std::make_unique<ArrayLit>();
             al->loc = {l, c};
             if (!at(Tk::RBracket)) {
-                do {
-                    al->elements.push_back(parse_expr());
-                } while (accept(Tk::Comma));
+                al->elements.push_back(parse_expr());
+                if (at(Tk::Semicolon)) {
+                    // Repeat literal `[v; N]`: only directly after the first element.
+                    const Token semi = peek();
+                    adv();
+                    if (!at(Tk::IntLit) || peek().ivalue < 1 || peek().ivalue > (int64_t)UINT32_MAX)
+                        throw ParseError("repeat count must be a positive integer literal", semi.line, semi.col);
+                    al->repeat = (uint32_t)peek().ivalue;
+                    adv();
+                } else {
+                    while (accept(Tk::Comma)) al->elements.push_back(parse_expr());
+                }
             }
             expect(Tk::RBracket, "']'");
             return al;
@@ -1521,8 +1534,8 @@ struct P {
                     g->name = expect(Tk::Ident, "global name").text;
                     expect(Tk::Colon, "':'");
                     g->ty = parse_type();
-                    expect(Tk::Assign, "'='");
-                    g->init = parse_expr();
+                    if (accept(Tk::Assign)) g->init = parse_expr();
+                    else if (is_const) throw_const_no_init(g->name);
                     g->loc = loc(peek());
                     g->is_const = is_const;
                     expect(Tk::Semicolon, "';'");
