@@ -1,9 +1,9 @@
 // flags: --debug
-// GA-DIAG-04 (review D7): array_new's OutOfMemory is a PENDING trap; the JIT only notices it
-// at its next budget check (here inside `unrelated`, called after the native ran), so the
-// report must say so instead of blaming that site.
+// GA-DIAG-04 (review D7): array_new's OutOfMemory is a PENDING trap, noticed at the next budget check inside `unrelated`; the report must say so.
+// Which check notices it is backend-specific (ThinIR: the fn entry, 18:39; the Win64 tree-walker: the first statement, 19:22), so no line:col is pinned.
+// trap-loc-no-parity: the noticing budget check is backend-specific (ThinIR fn entry vs tree-walker first statement)
 // expect-trap: noticed at
-// expect-trap: runtime_trap_debugloc_pending.ember:18:39 in unrelated (raised earlier by a native call)
+// expect-trap: in unrelated (raised earlier by a native call)
 // expect-trap: array size cap exceeded (out of memory)
 // expect-trap: runtime_trap_debugloc_pending.ember:30:18 in main
 // expect-trap-callers: 1

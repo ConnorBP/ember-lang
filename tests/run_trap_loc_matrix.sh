@@ -10,6 +10,9 @@
 #   // expect-trap-not: <substring>    must NOT appear in the report
 #   // expect-trap-callers: N          exactly N "ember:   called from" lines
 #   // trap-loc-skip: <config> <why>   skip a config (printed)
+#   // trap-loc-no-parity: <why>       skip the byte-identical parity check (a
+#                                      pending trap is noticed at a backend-
+#                                      specific budget check); expect-trap still applies
 # Report = the lines matching "RUNTIME TRAP:" or "^ember:   called from ".
 #
 # Configs: cli, cli-full (ember_cli run --debug [--passes FULL]), interp,
@@ -131,6 +134,7 @@ for F in "${FILES[@]}"; do
         ncall=$(printf '%s\n' "$rep" | grep -c '^ember:   called from ' || true)
         if [ "$ncall" -ne "$NCALL" ]; then mismatch "$base" "$cfg" "called-from lines: $ncall, expected $NCALL"; fi
         # Backend parity: byte-identical to the first debug config (cli).
+        if grep -qE '^[[:space:]]*//[[:space:]]*trap-loc-no-parity:' "$F"; then continue; fi
         if [ -z "$REF" ]; then REF="$rep"
         elif [ "$rep" != "$REF" ]; then
             mismatch "$base" "$cfg" "report differs from cli:
