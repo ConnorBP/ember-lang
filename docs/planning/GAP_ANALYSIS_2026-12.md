@@ -326,6 +326,7 @@ embeds the ember language, rather than the Pocket console, needs `ember.h`.
   the old name as an alias. Keep `--headless` free of SDL. Stay on SDL2, which PortMaster
   firmware ships, but shape the loop so the SDL3 callback main can be adopted later.
 - **Tracked:** no.
+- **Status:** shipped (native Linux, 2026-12): `console/native/` holds the SDL-free `pocket_host` and the SDL `pocket_sdl`; `console/linux/main.cpp` is a thin main. The `Paths`/`HttpTransport` parts belong to GA-POCKET-02 (remaining).
 
 #### GA-POCKET-02 — Portable HTTPS transport and platform data directories
 - **Priority / effort / deps:** U · M · GA-POCKET-01
@@ -536,6 +537,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     output is deterministic and hashable.
 - **Tracked:** no. TODO's shipped "Non-Border Embed Keymap Bar" covers only the non-border
   strip.
+- **Status:** shipped (native Linux): `console/shell/` spec, generator `--check`, integer rasterizer and compositor with FNV goldens.
 
 #### GA-BORDER-02 — Two modes with screen-first integer layout
 - **Priority / effort / deps:** U · M · GA-BORDER-01, GA-POCKET-01
@@ -563,6 +565,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
 - **Open question:** on a landscape phone, does `full` lock to portrait in v1, or arrange the
   panel beside the screen? (In landscape, `full` gets 3x where a bare screen gets 7x.)
 - **Tracked:** no.
+- **Status:** shipped (native Linux): two-mode layout (`handheld`, `full`) with vectors. Landscape side panel, safe areas and dpr != 1 remain.
 
 #### GA-BORDER-03 — Full-mode input: multi-touch, mouse, keyboard hints
 - **Priority / effort / deps:** U · M · GA-BORDER-01/02
@@ -581,6 +584,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     hot-plug switches the offered mode on iOS and desktop in `full` mode and back.
   - Draw pressed states, and show keyboard-hint labels on desktop.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): mouse and multi-touch through the shared hit test, MENU hold, `?` key hints, pointer end-to-end tests. Remaining: the controller hot-plug acceptance test, and the finger path is untested on a real touch device.
 
 #### GA-BORDER-04 — Configuration: flag, persisted setting, platform defaults, auto-offer
 - **Priority / effort / deps:** U · S · GA-BORDER-02; GA-POCKET-09 (web auto rule); GA-POCKET-06
@@ -600,6 +604,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
   - Add an F2 toggle and a settings-overlay entry.
   - On the web, accept `?border=`, keeping `shell=1` as an alias for `full`.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): `--border`, `EMBER_POCKET_BORDER`, platform default (`handheld` on Linux aarch64, `full` elsewhere), PortMaster passes `handheld`. Remaining: the persisted setting, the gamepad auto-offer and hot-plug test, the F2 toggle, web `?border=handheld`.
 
 #### GA-BORDER-05 — Border parity tests
 - **Priority / effort / deps:** U · M · GA-BORDER-01–03
@@ -617,6 +622,7 @@ A bare screen is an automatic fallback only, used when neither mode fits.
     macOS.
   - Add an advisory headless-Chrome similarity check against the web shell.
 - **Tracked:** no.
+- **Status:** shipped (native Linux): shared JS/C++ vectors, `pocket_shell` ctest and window goldens on x64 and ARM64 QEMU. Windows/macOS goldens remain.
 
 ### 4.4 Language (GA-LANG)
 

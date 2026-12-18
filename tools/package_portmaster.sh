@@ -135,9 +135,12 @@ if [ -n "$EMBER_MARKET_URL" ]; then
   MARKET_ARGS+=(--market-url "$EMBER_MARKET_URL")
 fi
 
+BORDER="${EMBER_POCKET_BORDER:-handheld}"
+
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \
   --fullscreen \
+  --border "$BORDER" \
   --scripts-dir "$GAMEDIR/scripts" \
   --saves-dir "$GAMEDIR/saves" \
   "${MARKET_ARGS[@]}"

@@ -15,3 +15,5 @@ extensions/*/*.hpp text eol=lf
 thirdparty/ed25519/* text eol=lf
 console/web_module_inputs.txt text eol=lf
 tools/*.sh text eol=lf
+console/shell/* text eol=lf
+console/tests/shell_layout_vectors.json text eol=lf

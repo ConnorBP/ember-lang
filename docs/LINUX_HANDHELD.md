@@ -35,12 +35,24 @@ Install SDL2 development headers (`libsdl2-dev` on Debian/Ubuntu/Armbian):
 ```bash
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_linux
 cmake --build build_linux -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```
 
-CMake automatically enables `EMBER_LINUX_SDL2` when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_LINUX_HEADLESS_ONLY=ON`.
+CMake automatically enables `EMBER_POCKET_SDL2` (and links `console/native/pocket_sdl.cpp`) when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_POCKET_HEADLESS_ONLY=ON`; such a binary has no SDL dependency and prints `built without SDL2` unless `--headless` is given.
+
+The older flag names `-DEMBER_BUILD_LINUX_CONSOLE=ON` and `-DEMBER_LINUX_HEADLESS_ONLY=ON` remain as deprecated aliases and behave identically (CI still uses them).
+
+### Source layout
+
+| Path | Role |
+| --- | --- |
+| `console/native/pocket_host.hpp/.cpp` | SDL-free host layer: CLI, cart resolution, saves, market, watchdog, headless run, `pocket_main()` |
+| `console/native/pocket_sdl.hpp/.cpp` | SDL2 windowed frontend (`run_sdl`); the only file that includes `<SDL.h>` |
+| `console/native/market_client.hpp`, `save_format.hpp` | Header-only market client and `.epsav` format |
+| `console/linux/main.cpp` | Thin Linux `main()` that passes `run_sdl` to `pocket_main()` |
+| `console/linux/test_*.sh`, `toolchain-aarch64-rk3326.cmake` | Linux test harnesses and the RK3326 toolchain |
 
 ### Cross-Compiling for RK3326 (`aarch64-linux-gnu`, Cortex-A35) & QEMU Validation
 
@@ -59,7 +71,7 @@ Then configure with the RK3326 CMake toolchain file (`-mcpu=cortex-a35`):
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
   -DEMBER_BUILD_VST3=OFF \
-  -DEMBER_BUILD_LINUX_CONSOLE=ON \
+  -DEMBER_BUILD_POCKET_NATIVE=ON \
   -B build_aarch64
 cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native console_bootloader_test
 ```
@@ -111,6 +123,45 @@ By default, `ember_pocket_native` uses nearest-neighbor (`SDL_HINT_RENDER_SCALE_
 
 Pass `--fit` to stretch to the maximum aspect-preserving letterbox size instead of integer multiples, or `--scale N` / `--width W --height H` on desktop.
 
+## Virtual Console Border (`--border`)
+
+The window around the screen is a drawn Ember Pocket console, rasterised by the integer-only, SDL-free code in `console/shell/` (so it is identical on every CPU). It has two modes:
+
+- **`handheld`**: the console body is placed so its screen well holds the integer-scaled screen. Nothing costs a scale step (R36S `640x480` still gets `3x`). Art that does not fit is clipped, the body is cropped below the bezel, there is no controls band, and the top stripe (LED, name, lines) is drawn only if it fits whole.
+- **`full`**: the portrait phone shell with the d-pad, A/B, START/SELECT, MENU and `?` controls, fitted to the window like the web `?embed=1&shell=1` page. It needs a window that fits a shell with at least 2 pixels per screen cell; smaller windows fall back to `handheld`.
+
+A bare letterboxed screen (no art) is the automatic fallback with `--fit`, when the integer scale is not usable, or when every margin is under 2 px. The border art is only a frame: the screen pixels and every `fb_fnv` are unchanged by it.
+
+Choosing the mode (highest priority first):
+
+1. `--border handheld|full` (any other value exits 2).
+2. The `EMBER_POCKET_BORDER` environment variable (`handheld` or `full`; an invalid value prints a warning and is ignored).
+3. The platform default of the build: **`handheld` on Linux aarch64** (the handheld build) and **`full`** on every other platform (desktop Linux today).
+
+The PortMaster launcher passes `--border "${EMBER_POCKET_BORDER:-handheld}"` explicitly, so a handheld install always starts in `handheld` unless the variable is set.
+
+Window size: `full` without `--width/--height/--scale` opens the largest of `4x/3x/2x` whose shell fits the desktop (headless: `3x`, `632x833`); `--scale N` with `full` opens the shell for `N` pixels per screen cell. The cursor is hidden only in fullscreen when the mode is not `full`.
+
+`--dump-window-ppm PATH` writes the whole composed window as a P6 PPM and prints, after `DONE`:
+
+```text
+WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell=34,291,1012 renderer=cpu win_fnv=db8906a1
+```
+
+`--headless` uses the CPU compositor (the reference, `renderer=cpu`); with a display it reads back the rendered frame (`renderer=` is the SDL renderer name). `console/linux/test_headless.sh` section 15 pins `win_fnv` for seven window sizes and states, on x64 and ARM64 under QEMU, and checks the software SDL readback equals the same goldens. `--dump-ppm` is still the 480x432 lit framebuffer.
+
+### Mouse and touch in `full`
+
+In `full` mode the drawn controls work with the mouse and with touch screens; `handheld` and the bare screen ignore pointers. The hit test is the same code the tests check against the web shell (`console/shell/shell_layout.hpp`).
+
+- **Mouse**: the left button presses whatever is under the cursor (D-pad, A, B, START, SELECT). Drag on the D-pad to slide between directions, with the web's 0.25 deadzone and diagonals; the press stays captured when the pointer leaves the pad. Releasing the button anywhere (even outside the window) releases the press.
+- **Touch**: each finger is its own pointer (up to 10), so A and a D-pad direction can be held together, or two buttons with two fingers. Only direct touch screens count; laptop trackpads are ignored. Mouse events SDL synthesises from touch are ignored so a finger never counts twice.
+- **Keyboard and gamepad** keep working at the same time; pointer, key and pad bits are OR-ed each tick, and a tap shorter than one tick still registers.
+- **MENU** (native only, top right of the controls): hold it for about 0.4 s to return to the launcher, exactly like holding Select+Start. It does nothing in the launcher itself, so a touch user cannot quit by accident.
+- **`?`** (top left of the controls) shows or hides the key-hint labels. They start on unless a touch screen is present.
+
+Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted left mouse (down, move, up) in window pixels at tick `t` through the same handler (`console/linux/test_headless.sh` section 16). In `--headless` MENU has no effect, since headless has no chord.
+
 ## Controls
 
 | Ember Pocket | Handheld / GameController | Keyboard Fallback |
@@ -124,6 +175,7 @@ Pass `--fit` to stretch to the maximum aspect-preserving letterbox size instead 
 | Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
+| Click / touch the drawn controls | -- | `full` border only (see above) |
 
 ## `scripts/` Folder Layout and BMP Icons
 

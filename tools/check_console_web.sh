@@ -159,6 +159,9 @@ wave1_music_wasm_and_fast() {
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
+  # shell_spec_test: the border spec's generated files, console.css against the spec, the JS layout and hit oracle; node only
+  node "$ROOT/console/tests/shell_spec_test.cjs" "$ROOT" > "$LOGDIR/shell_spec.log" 2>&1 || { tail -40 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test failed"; sub_rc=1; }
+  grep -q '^shell_spec_test: PASS' "$LOGDIR/shell_spec.log" || { tail -20 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test printed no PASS line"; sub_rc=1; }
   # pwa_site_test: the staged site's Progressive Web App parts (manifest, icons, head tags, sw.js with its precache list and routing, _headers) and
   # the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
   node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
