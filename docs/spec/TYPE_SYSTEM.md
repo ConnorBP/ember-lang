@@ -240,7 +240,9 @@ script-visible concept simply don't exist).
   NOT exempt (the lowering does not root it): index the array directly
   (`p.a[i]`). `pop(L)[..]`, `L.pop()[..]` and `pop(L).field[..]` are classified
   through the compiler's lowered form, so they are rejected when L is in a GC
-  object. Backend note: the ThinIR backends (x64, ARM64, interpreter) keep the
+  object. An element reached through an exempt indexed view is still GC storage: a
+  view of it (`p.rows[..2][1][..]`, `p.parts[1..][0].arr[..]`, `(*q)[0..2][1][1..]`)
+  is rejected like any other. Backend note: the ThinIR backends (x64, ARM64, interpreter) keep the
   base `*T` rooted while an index or right-hand side collects; the Win64
   tree-walker does not (it spills an interior address on the native stack), so
   `p.a[f()]` with a collecting `f` is a known tree-walker hole (TODO.md). *Workarounds:* index the array (`(*p)[i]`,
