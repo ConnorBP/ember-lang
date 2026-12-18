@@ -1,0 +1,256 @@
+// UPDRAFT - pixel art. Every sprite is hex art in the pixel editor layout (guide section 4).
+// 0 VOID outline, 8 CINDER, 9 EMBER, a FLAME body, b BLAZE, c AMBER, d GLOW, e SPARK white; 3..7 are the blue-grey ramp.
+// The flue bricks (id 20) use 1 mortar, 2 brick and 3 highlight, and are recoloured per section with pal().
+
+fn load_sprites_hero() {
+    // 0: Flick rising (8x8)
+    sprite(r"""
+        ..0000..
+        .0aaaa0.
+        0ae0ae00
+        0aaaaaa0
+        0abbbba0
+        .09aa90.
+        ..9bb9..
+        ...dc...
+    """, 0);
+    // 1: Flick falling (8x8)
+    sprite(r"""
+        ...dc...
+        ..cbac..
+        .0aaaa0.
+        0eeaaee0
+        0e0aae00
+        .09aa90.
+        ..9bb9..
+        ...99...
+    """, 1);
+    // 2: Flick squashed (8x8)
+    sprite(r"""
+        ........
+        ........
+        ........
+        ..0000..
+        .0aaaa0.
+        0ae0ae00
+        0abbbba0
+        .009900.
+    """, 2);
+    // 3: Flick doused (8x8)
+    sprite(r"""
+        ..0000..
+        .045540.
+        04505040
+        04555540
+        04544540
+        .044440.
+        ..4554..
+        ...44...
+    """, 3);
+    // 24: flare tip (4x4)
+    sprite(r"""
+        .dd.
+        dccd
+        bccb
+        .bb.
+    """, 24);
+}
+
+fn load_sprites_things() {
+    // 4: spark a (5x5)
+    sprite(r"""
+        ..d..
+        .dcd.
+        dcecd
+        .dcd.
+        ..d..
+    """, 4);
+    // 5: spark b (5x5)
+    sprite(r"""
+        ..e..
+        .eee.
+        eeeee
+        .eee.
+        ..e..
+    """, 5);
+    // 6: gust (8x8)
+    sprite(r"""
+        ..6666..
+        .677776.
+        67....76
+        67.55.76
+        67.55.76
+        67....76
+        .677776.
+        ..6666..
+    """, 6);
+    // 7: shell (8x8)
+    sprite(r"""
+        ..cccc..
+        .cdeedc.
+        cd9999dc
+        ce9bb9ec
+        ce9bb9ec
+        cd9999dc
+        .cdeedc.
+        ..cccc..
+    """, 7);
+    // 8: shell ring (12x12)
+    sprite(r"""
+        ...cccccc...
+        ..c......c..
+        .c........c.
+        c..........c
+        c..........c
+        c..........c
+        c..........c
+        c..........c
+        c..........c
+        .c........c.
+        ..c......c..
+        ...cccccc...
+    """, 8);
+    // 9: bat wings up (8x6)
+    sprite(r"""
+        5......5
+        55.00.55
+        55d00d55
+        .550055.
+        ..5005..
+        ...55...
+    """, 9);
+    // 10: bat wings down (8x6)
+    sprite(r"""
+        ..5005..
+        .5d00d5.
+        55500555
+        5.5005.5
+        5..55..5
+        ........
+    """, 10);
+    // 11: drip (4x5)
+    sprite(r"""
+        .ff.
+        f7ff
+        f7ff
+        ffff
+        .ff.
+    """, 11);
+    // 12: stain (8x4)
+    sprite(r"""
+        .4f77f4.
+        4ffffff4
+        .4ffff4.
+        ..4ff4..
+    """, 12);
+    // 13: bellows pad (8x4)
+    sprite(r"""
+        ..aaaa..
+        .abbbba.
+        a9bbbb9a
+        99999999
+    """, 13);
+    // 14: bellows pad squashed (8x4)
+    sprite(r"""
+        ........
+        ........
+        .aaaaaa.
+        99999999
+    """, 14);
+    // 23: hud spark (5x5)
+    sprite(r"""
+        ..c..
+        .cbc.
+        cbbbc
+        .cbc.
+        ..c..
+    """, 23);
+}
+
+fn load_sprites_world() {
+    // 16: brick ledge (8x4)
+    sprite(r"""
+        66666666
+        55555555
+        44444444
+        00000000
+    """, 16);
+    // 17: damper plate (8x4)
+    sprite(r"""
+        66666666
+        57444475
+        44444444
+        00000000
+    """, 17);
+    // 18: charred ash ledge (8x4)
+    sprite(r"""
+        66666666
+        9a99a999
+        89a98989
+        08088080
+    """, 18);
+    // 19: iron grate (8x4)
+    sprite(r"""
+        66666666
+        04040404
+        40404040
+        00000000
+    """, 19);
+    // 25: hearth grate (8x4)
+    sprite(r"""
+        66666666
+        a9a9a9a9
+        98989898
+        00000000
+    """, 25);
+    // 20: brick tile (32x16)
+    sprite(r"""
+        11111111111111111111111111111111
+        13333333333333331333333333333333
+        12222222222222221222222222222222
+        12222222222222221222222222222222
+        11111111111111111111111111111111
+        33333333133333333333333313333333
+        22222222122222222222222212222222
+        22222222122222222222222212222222
+        11111111111111111111111111111111
+        13333333333333331333333333333333
+        12222222222222221222222222222222
+        12222222222222221222222222222222
+        11111111111111111111111111111111
+        33333333133333333333333313333333
+        22222222122222222222222212222222
+        22222222122222222222222212222222
+    """, 20);
+    // 21: soot streak (8x16)
+    sprite(r"""
+        ...0....
+        ...0....
+        ..00....
+        ..0.....
+        ..0.....
+        ..00....
+        ...0....
+        ...0....
+        ...00...
+        ....0...
+        ....0...
+        ...00...
+        ...0....
+        ...0....
+        ..00....
+        ..0.....
+    """, 21);
+    // 22: star (3x3)
+    sprite(r"""
+        .7.
+        777
+        .7.
+    """, 22);
+}
+
+fn load_sprites() {
+    load_sprites_hero();
+    load_sprites_things();
+    load_sprites_world();
+}
