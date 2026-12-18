@@ -1,0 +1,6 @@
+// expect-error: namespaces do not nest
+namespace A { struct P { x: i64; } }
+fn main() -> i64 {
+    let q: A::B::P = A::P { x: 1 };
+    return 0;
+}

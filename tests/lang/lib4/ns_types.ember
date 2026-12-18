@@ -1,0 +1,5 @@
+// import target: a namespace with a struct and an enum (GA-LANG-03)
+namespace M {
+    struct P { x: i64; y: i64; }
+    enum E { A, B, C }
+}

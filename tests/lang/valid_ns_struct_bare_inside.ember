@@ -1,0 +1,32 @@
+// expect: 71
+// GA-LANG-03: bare P / E::B inside `namespace M` resolve to M::P / M::E::B
+// (inner scope first, then global). The top-level P has a different size.
+struct P { a: i64; b: i64; c: i64; }
+namespace M {
+    // Q is declared BEFORE P and refers to it (forward reference).
+    struct Q { p: P; tag: i64; }
+    struct P { x: i64; y: i64; }
+    enum E { A, B, C }
+    fn inner_size() -> i64 { return sizeof(P) as i64; }
+    fn q_size() -> i64 { return sizeof(Q) as i64; }
+    fn first(ps: P[]) -> i64 { return ps[0].x; }
+    fn mk() -> P { return P { x: 4, y: 5 }; }
+    fn arr_sum() -> i64 {
+        let a: P[2] = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+        return a[1].y + first(a[..]);
+    }
+    fn pick() -> i64 { return E::B + E::C; }
+}
+fn main() -> i64 {
+    if (M::inner_size() != 16) { return 1; }
+    if (sizeof(P) != 24) { return 2; }
+    if (M::q_size() != 24) { return 3; }
+    if (sizeof(M::Q) != 24) { return 4; }
+    let o: P = P { a: 1, b: 2, c: 3 };
+    if (o.c != 3) { return 5; }
+    let m: M::P = M::mk();
+    if (m.y != 5) { return 6; }
+    if (M::arr_sum() != 5) { return 7; }
+    if (M::pick() != 3) { return 8; }
+    return 71;
+}

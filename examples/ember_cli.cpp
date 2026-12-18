@@ -46,6 +46,7 @@
 #include "../src/sema.hpp"
 #include "../src/codegen.hpp"     // CodeGenCtx, compile_func, g_globals_for_codegen, GlobalsBlock
 #include "../src/import.hpp"      // resolve_imports
+#include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
 #include "../src/globals.hpp"      // v1.0 eval_global_initializers (seed const globals at load)
@@ -355,6 +356,10 @@ static void usage(FILE* out) {
         "                      Uses HotReloadDomain + ExecutionGuard (the hot-reload\n"
         "                      API). --tick-count N auto-stops; otherwise runs until\n"
         "                      'q'\n"
+        "\n"
+        "  Diagnostics print as `path:line:col: message`, using the original file and\n"
+        "  line after `import`.\n"
+        "\n"
         "  --poll-ms MS        live: file-content poll interval (default 500)\n"
         "  --fn NAME           entry function (default: main)\n"
         "  --dump              print each compiled fn: name, slot, byte size, reloc count\n"
@@ -804,26 +809,32 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
     std::string base_dir = fs::path(file).parent_path().string();
     std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
     std::string src;
     try {
         std::string canon = fs::weakly_canonical(fs::path(file)).string();
         seen.insert(canon);
-        src = resolve_imports(raw, base_dir, seen);
+        src = resolve_imports(raw, base_dir, seen, &smap, file);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "ember: import error: %s\n", e.what()); do_cleanup(); return {2};
+        if (smap.err_line)
+            std::fprintf(stderr, "ember: import error: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else
+            std::fprintf(stderr, "ember: import error: %s\n", e.what());
+        do_cleanup(); return {2};
     }
 
     // ---- lex ----
     auto lr = tokenize(src, file.c_str());
     if (!lr.ok) {
-        std::fprintf(stderr, "ember: lex error (%u:%u): %s\n", lr.err_line, lr.err_col, lr.error.c_str());
+        std::fprintf(stderr, "ember: lex error: %s\n",
+                     format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         do_cleanup(); return {2};
     }
 
     // ---- parse ----
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "ember: parse error: %s\n", pr.error.c_str());
+        std::fprintf(stderr, "ember: parse error: %s\n", parse_diag_text(smap, pr).c_str());
         do_cleanup(); return {2};
     }
     if (pr.program.funcs.empty()) {
@@ -927,13 +938,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
     if (!sr.ok) {
         std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
-        for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
+        for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str());
         do_cleanup(); return {2};
     }
     // Non-fatal deprecation warnings (e.g. `auto` -> use `let x = expr;`).
     if (!sr.warnings.empty()) {
         std::fprintf(stderr, "ember: sema warnings (%zu):\n", sr.warnings.size());
-        for (auto& w : sr.warnings) std::fprintf(stderr, "  line %u: %s\n", w.line, w.msg.c_str());
+        for (auto& w : sr.warnings) std::fprintf(stderr, "  %s\n", format_diag(smap, w.line, w.col, w.msg).c_str());
     }
 
     // ---- sema-only mode: `ember test` sema-valid/sema-invalid classification ----
@@ -2360,16 +2371,22 @@ static std::unique_ptr<CompiledScript> compile_script(
     if (raw.empty()) { err = "empty file: " + file_path; return nullptr; }
     std::string base_dir = fs::path(file_path).parent_path().string();
     std::unordered_set<std::string> seen;
+    SourceMap smap;
     std::string src;
     try {
         seen.insert(fs::weakly_canonical(fs::path(file_path)).string());
-        src = resolve_imports(raw, base_dir, seen);
-    } catch (const std::exception& e) { err = std::string("import error: ") + e.what(); return nullptr; }
+        src = resolve_imports(raw, base_dir, seen, &smap, file_path);
+    } catch (const std::exception& e) {
+        err = "import error: ";
+        if (smap.err_line) err += smap.err_file + ":" + std::to_string(smap.err_line) + ": ";
+        err += e.what();
+        return nullptr;
+    }
 
     auto lr = tokenize(src, file_path.c_str());
-    if (!lr.ok) { err = "lex error (" + std::to_string(lr.err_line) + ":" + std::to_string(lr.err_col) + "): " + lr.error; return nullptr; }
+    if (!lr.ok) { err = "lex error: " + format_diag(smap, lr.err_line, lr.err_col, lr.error); return nullptr; }
     auto pr = parse(std::move(lr.toks));
-    if (!pr.ok) { err = "parse error: " + pr.error; return nullptr; }
+    if (!pr.ok) { err = "parse error: " + parse_diag_text(smap, pr); return nullptr; }
     if (pr.program.funcs.empty()) { err = "no functions in " + file_path; return nullptr; }
     cs->prog = std::move(pr.program);
 
@@ -2434,7 +2451,7 @@ static std::unique_ptr<CompiledScript> compile_script(
     }
     if (!sr.ok) {
         err = "sema errors: ";
-        for (auto& e : sr.errors) err += "line " + std::to_string(e.line) + ": " + e.msg + "; ";
+        for (auto& e : sr.errors) err += format_diag(smap, e.line, e.col, e.msg) + "; ";
         return nullptr;
     }
 
