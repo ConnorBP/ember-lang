@@ -120,9 +120,39 @@ script-visible concept simply don't exist).
   2. Taking a slice-view of a fixed array (a local, or a global) via
      `arr[..]` syntax (produces `{ &arr[0], N }`) - this is the *only*
      address-of-like operation in the language, and it's restricted to
-     exactly this form (whole-array view; no arbitrary sub-range
-     slicing syntax in v1 - `arr[a..b]` partial slicing is a
-     post-v1 nicety, add only if a real use case shows up, YAGNI).
+     view forms of an existing array or slice: the whole-array view
+     `arr[..]` and the sub-range views `x[a..b]`, `x[a..]`, `x[..b]`
+     (below).
+  2a. **Sub-slicing** `x[a..b]`, `x[a..]`, `x[..b]` on a slice or a fixed
+     array. The result has *exactly* the source's slice type (`T[]`, with
+     the same const/escape rules as `arr[..]`; a fixed array yields
+     `T[]`), so it needs no new type and no new rules. Bounds: the
+     indices are integers of any width and the rule is
+     `0 <= a <= b <= len` (`a` defaults to 0, `b` to `len`); a violation
+     traps `BoundsCheck` (a negative index is out of range, not
+     wrapped). A zero-length result (`a == b`, including `a == len`) is
+     valid. When `x` is a fixed array and every bound is a literal, the
+     range is checked at compile time and a bad range is a sema error with
+     no runtime check. Evaluation order is the base, then `a`, then `b`;
+     all three are evaluated once. The result borrows the base's storage
+     and inherits its escape/borrow status: a sub-slice of a stack local
+     is stack-derived and obeys the same slice-escape rules as `arr[..]`
+     (it cannot be returned, stored in a global or struct that outlives
+     the frame, or retained by a native).
+  2b. **Length** `len(x)`, `x.len()` and the `.len` pseudo-field give the
+     element count as an `i64` for a slice (a load of the length word),
+     a fixed array (the compile-time constant `N`) and a string literal
+     (its byte length). For a fixed array or string literal it folds in
+     constant contexts (global initializers, `static_assert`, array
+     indices, `constexpr fn`; array sizes still take only integer literals); a slice's `.len` is a runtime value and is
+     rejected in a global initializer. `.len` is read-only: assigning,
+     compound-assigning or `++`/`--` is a sema error. `len` applied to
+     anything else (a struct, an `i64` handle) is an error. Shadowing:
+     a user `fn len`, a native named `len`, or a callable-typed
+     variable named `len` takes over the name `len(...)` in that
+     function (the rule is function-wide, not scope-aware); a non-callable
+     local or global named `len` does not. A struct with a real field
+     named `len` keeps `.len` meaning that field.
   3. A field of a host-mapped struct declared with slice type
      (host lays out `{ptr, len}` at a known offset matching this
      exact 16-byte representation - documented ABI requirement on the
@@ -621,6 +651,10 @@ pass 1, COMPILER_PIPELINE.md Section 4).
     case. A local name declared more than once in one function (shadowing) is left
     out of that pre-pass so an unrelated variable is not blamed; for such a name the
     taint starts where the view is bound, as before.
+  - **Sub-slices and in-place views:** a sub-slice of const storage (`C[1..]`,
+    `C[..2]`) or of a local holding a const view (`v[1..]`, `C[..][1..]`) is itself a
+    const view, and indexing a view expression in place (`C[..][0] = 5`,
+    `C[1..][0] = 5`) is a write through a const view: both follow the rules above.
   - **Struct and array literals:** a const view placed in a struct literal field or an
     array literal element (`V { v: C[..], n: 1 }`, `[v, v]`) gets the `const data
     escapes as a mutable slice` warning; later writes through the aggregate are not

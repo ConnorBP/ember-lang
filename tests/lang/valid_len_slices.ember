@@ -1,0 +1,61 @@
+// expect: 216
+// GA-LANG-04: len(x), x.len() and the .len pseudo-field on slices, fixed
+// arrays, string literals and struct-field slices. Every length is i64.
+struct Buf { data: i64[]; tag: i64; }
+
+fn sum_len(s: i64[]) -> i64 {
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while (i < s.len) { acc += s[i]; i += 1; }
+    return acc;
+}
+
+// A slice param passed to len() and then passed on / returned: len must not
+// make the callee look like it retains its argument.
+fn pass_on(s: i64[]) -> i64[] { let n = len(s); if (n < 0) { return s; } return s; }
+fn count(s: i64[]) -> i64 { return len(s) + s.len() + s.len; }
+
+fn guard_len(s: i64[]) -> i64 {
+    match (s.len) {
+        5 if len(s) > 2 => { return 1; }
+        _ => { return 0; }
+    }
+    return 9;
+}
+
+fn try_len(s: i64[]) -> i64 {
+    let mut r: i64 = 0;
+    try { r = len(s); throw 5; } catch (e) { r += e + s.len; }
+    return r;
+}
+
+fn main() -> i64 {
+    let mut arr: i64[5] = [1, 2, 3, 4, 5];
+    let a = arr[..];
+    let mut r: i64 = 0;
+    r += len(a);                 // 5
+    r += a.len;                  // 5
+    r += a.len();                // 5
+    r += len(arr);               // 5
+    r += arr.len;                // 5
+    r += "hello".len;            // 5
+    r += len("hello!");          // 6
+    r += sum_len(a);             // 15
+    r += count(a);               // 15
+    r += count(pass_on(a));      // 15
+    let b = Buf { data: a, tag: 7 };
+    r += b.data.len;             // 5
+    r += len(b.data);            // 5
+    r += guard_len(a) * 100;     // 100
+    r += try_len(a);             // 5 + 5 + 5 = 15 (r = 5, then += 5 + 5)
+    let lam = fn(k: i64) -> i64 {
+        let t: i64[3] = [1, 2, 3];
+        let u = t[..];
+        return len(u) + u.len + k;
+    };
+    r += lam(4);                 // 10
+    let empty = arr[..];
+    let z = len(empty) - 5;      // 0
+    r += z;
+    return r;
+}

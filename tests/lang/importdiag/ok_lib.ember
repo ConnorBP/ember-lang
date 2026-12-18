@@ -1,0 +1,4 @@
+// valid import target for the GA-DIAG-01 position fixtures
+fn ok_lib_fn() -> i64 {
+    return 7;
+}

@@ -16,6 +16,7 @@
 // Links ember + ember_frontend + ember_import + all six ember_ext_* so the
 // registered natives resolve at link time.
 #include "import.hpp"
+#include "diag_util.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
@@ -84,22 +85,28 @@ int main(int argc, char** argv) {
 
     std::string base_dir = std::filesystem::path(path).parent_path().string();
     std::unordered_set<std::string> seen;
+    ember::SourceMap smap;
     try {
-        src = ember::resolve_imports(src, base_dir, seen);
+        src = ember::resolve_imports(src, base_dir, seen, &smap, path);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
+        if (smap.err_line)
+            std::fprintf(stderr, "IMPORT_ERROR: %s:%u: %s\n", smap.err_file.c_str(), smap.err_line, e.what());
+        else
+            std::fprintf(stderr, "IMPORT_ERROR: %s\n", e.what());
         return 1;
     }
 
     auto lr = ember::tokenize(src, path);
     if (!lr.ok) {
-        std::fprintf(stderr, "LEX_ERROR: %s\n", lr.error.c_str());
+        std::fprintf(stderr, "LEX_ERROR: %s\n",
+                     ember::format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str());
         return 1;
     }
 
     auto pr = ember::parse(std::move(lr.toks));
     if (!pr.ok) {
-        std::fprintf(stderr, "PARSE_ERROR:\n%s", pr.error.c_str());
+        std::fprintf(stderr, "PARSE_ERROR:\n");
+        for (const auto& l : ember::parse_diag_lines(smap, pr)) std::fprintf(stderr, "%s\n", l.c_str());
         return 1;
     }
 
@@ -199,7 +206,7 @@ int main(int argc, char** argv) {
     if (!sr.ok) {
         std::fprintf(stderr, "SEMA_ERROR (%zu):\n", sr.errors.size());
         for (auto& e : sr.errors) {
-            std::fprintf(stderr, "  line %u:%u  %s\n", e.line, e.col, e.msg.c_str());
+            std::fprintf(stderr, "  %s\n", ember::format_diag(smap, e.line, e.col, e.msg).c_str());
         }
         return 1;
     }

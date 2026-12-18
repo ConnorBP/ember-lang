@@ -717,7 +717,7 @@ struct ThinLowerer {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_struct_temps_expr(*a->target, total); count_struct_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_struct_temps_expr(*ix->base, total); count_struct_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
         if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
@@ -811,7 +811,7 @@ struct ThinLowerer {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_arr_temps_expr(*a->target, total); count_arr_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_arr_temps_expr(*ix->base, total); count_arr_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_arr_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); if (v->lo) count_arr_temps_expr(*v->lo, total); if (v->hi) count_arr_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_arr_temps_expr(*kv.second, total); return; }
     }
 
@@ -895,7 +895,7 @@ struct ThinLowerer {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_str_temps_expr(*a->target, total); count_str_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_str_temps_expr(*ix->base, total); count_str_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_str_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); if (v->lo) count_str_temps_expr(*v->lo, total); if (v->hi) count_str_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_str_temps_expr(*kv.second, total); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_str_temps_expr(*el, total); return; }
     }
@@ -969,7 +969,7 @@ struct ThinLowerer {
         if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_logical_temps_expr(*a->target, total); count_logical_temps_expr(*a->value, total); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_logical_temps_expr(*ix->base, total); count_logical_temps_expr(*ix->index, total); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_logical_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_logical_temps_expr(*v->base, total); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_logical_temps_expr(*v->base, total); if (v->lo) count_logical_temps_expr(*v->lo, total); if (v->hi) count_logical_temps_expr(*v->hi, total); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_logical_temps_expr(*kv.second, total); return; }
         if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_logical_temps_expr(*el, total); return; }
     }
@@ -1053,7 +1053,7 @@ struct ThinLowerer {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, expr_cost(*ix->base)), expr_cost(*ix->index));
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, expr_cost(*fx->base));
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(1, expr_cost(*v->base));
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
             int64_t n = 1;
             for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));
@@ -2780,6 +2780,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         return true;
     }
     if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+        if (fl->is_len) return false;   // `.len` is a value, never a place
         Place b;
         if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref && fl->base->ty->elem) {
             LoweredValue bv = lower_expr(*fl->base);
@@ -4319,6 +4320,43 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         if (c->elided) return { LoweredValue::Scalar, 0, 0, ex.ty };  // compile-time-folded assert_eq_*: no instrs
         return lower_call(*c, 0, 0, loc);
     }
+    if (auto* lf = dynamic_cast<const FieldExpr*>(&ex); lf && lf->is_len) {
+        // GA-LANG-04: `.len` / len(x). A slice's length is the second word of
+        // its {ptr,len} pair; a fixed array / string literal is sema's constant.
+        // The base is still evaluated (place resolution runs its bounds and
+        // null checks) unless it is a plain local / global path.
+        const Expr& lb = *lf->base;
+        const bool slice_base = lf->len_const < 0;
+        const bool pure_path = [&] {
+            const Expr* x = &lb;
+            while (auto* f2 = dynamic_cast<const FieldExpr*>(x)) {
+                if (f2->base && f2->base->ty && f2->base->ty->is_gc_ref) return false;
+                x = f2->base.get();
+            }
+            return dynamic_cast<const Ident*>(x) != nullptr || dynamic_cast<const StringLit*>(x) != nullptr;
+        }();
+        LoweredValue sv{};
+        if (slice_base || !pure_path) {
+            Place bp;
+            if (resolve_place(lb, bp, /*durable=*/false)) sv = read_place(bp, loc);
+            else sv = lower_expr(lb);
+        }
+        if (!slice_base) {
+            VReg cv = new_vreg(&type_i64());
+            ThinInstr& ci = emit(ThinOp::ConstInt, cv, 0, 0, loc);
+            ci.imm.i = lf->len_const; ci.meta.type = &type_i64(); ci.meta.width = 8;
+            return { LoweredValue::Scalar, cv, 0, &type_i64() };
+        }
+        sv = home_slice(sv, loc);
+        if (sv.kind != LoweredValue::Slice || sv.vreg == 0) {
+            fail("`.len` of something that did not lower to a slice");
+            return { LoweredValue::Scalar, 0, 0, &type_i64() };
+        }
+        VReg res = new_vreg(&type_i64());
+        ThinInstr& m = emit(ThinOp::Move, res, sv.vreg + 1, 0, loc);
+        m.meta.type = &type_i64(); m.meta.width = 8;
+        return { LoweredValue::Scalar, res, 0, &type_i64() };
+    }
     if (dynamic_cast<const IndexExpr*>(&ex) || dynamic_cast<const FieldExpr*>(&ex)) {
         // Element / field reads go through the shared place resolver: one
         // base resolution (local / global / slice / element / field chains),
@@ -4334,14 +4372,33 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
         // arr[..]: fixed array T[N] -> slice {ptr=&arr, len=N}
+        // GA-LANG-04: s[..] on a slice is the slice itself; s[lo..hi] / s[lo..]
+        // / s[..hi] build {ptr + lo*esz, hi - lo} after BoundsCheck(hi, len+1)
+        // and BoundsCheck(lo, hi+1). Evaluation order: base, lo, hi.
         const Type* st = ex.ty;
-        Place bp;
-        if (!resolve_place(*v->base, bp, /*durable=*/false) || !bp.ty || bp.ty->array_len == 0) {
-            fail("view `[..]` of something that is not an addressable fixed array");
-            return { LoweredValue::Slice, 0, 0, st };
+        const bool sub = v->lo || v->hi;
+        const bool base_slice = v->base->ty && v->base->ty->is_slice;
+        if (base_slice && !sub) return home_slice(lower_expr(*v->base), loc);
+        // base first, as a HOMED {ptr,len} pair (lo/hi may contain calls)
+        LoweredValue sv{};
+        int64_t n = 0;
+        if (base_slice) {
+            sv = home_slice(lower_expr(*v->base), loc);
+            if (sv.kind != LoweredValue::Slice || sv.vreg == 0) {
+                fail("sub-slice of an unlowerable slice");
+                return { LoweredValue::Slice, 0, 0, st };
+            }
         }
-        const int64_t n = int64_t(bp.ty->array_len);
-        if (bp.kind == Place::Frame || bp.kind == Place::Global) {
+        Place bp;
+        const bool durable = sub;   // plain a[..] keeps its non-durable path unchanged
+        if (!base_slice) {
+            if (!resolve_place(*v->base, bp, durable) || !bp.ty || bp.ty->array_len == 0) {
+                fail("view `[..]` of something that is not an addressable fixed array");
+                return { LoweredValue::Slice, 0, 0, st };
+            }
+            n = int64_t(bp.ty->array_len);
+        }
+        if (!base_slice && (bp.kind == Place::Frame || bp.kind == Place::Global)) {
             VReg ptr = new_slice_vregs(st); VReg len = ptr + 1;
             ThinInstr& mk = emit(ThinOp::MakeSlice, ptr, 0, 0, loc);
             if (bp.kind == Place::Global) { mk.meta.base_kind = AbsFixup::GlobalsBase; mk.meta.addend = uint32_t(bp.off); }
@@ -4350,22 +4407,82 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             ThinInstr& l = emit(ThinOp::ConstInt, len, 0, 0, loc);
             l.imm.i = n; l.meta.type = &type_i64(); l.meta.width = 8;
             // K4: MakeSlice leaves {ptr,len} in the result registers only.
-            return home_slice({ LoweredValue::Slice, ptr, 0, st }, loc);
+            sv = home_slice({ LoweredValue::Slice, ptr, 0, st }, loc);
+            if (!sub) return sv;
+        } else if (!base_slice) {
+            // element / pointer-based array: build {addr+disp, N} in a 16-byte temp
+            int32_t tmp = alloc_local("__view$" + std::to_string(temp_counter++), st);
+            VReg pv = bp.addr;
+            if (bp.off != 0) {
+                pv = new_vreg(&type_i64());
+                ThinInstr& ad = emit(ThinOp::Add, pv, bp.addr, 0, loc);
+                ad.imm.i = bp.off; ad.meta.type = &type_i64(); ad.meta.width = 8;
+            }
+            ThinInstr& sp = emit(ThinOp::StoreFrame, 0, pv, 0, loc);
+            sp.meta.frame_off = tmp; sp.meta.type = &type_i64(); sp.meta.width = 8;
+            VReg lv = new_vreg(&type_i64());
+            ThinInstr& lc = emit(ThinOp::ConstInt, lv, 0, 0, loc);
+            lc.imm.i = n; lc.meta.type = &type_i64(); lc.meta.width = 8;
+            ThinInstr& sl = emit(ThinOp::StoreFrame, 0, lv, 0, loc);
+            sl.meta.frame_off = tmp + 8; sl.meta.type = &type_i64(); sl.meta.width = 8;
+            sv = load_scalar_local(tmp, st, loc);
+            if (!sub) return sv;
         }
-        // element / pointer-based array: build {addr+disp, N} in a 16-byte temp
-        int32_t tmp = alloc_local("__view$" + std::to_string(temp_counter++), st);
-        VReg pv = bp.addr;
-        if (bp.off != 0) {
-            pv = new_vreg(&type_i64());
-            ThinInstr& ad = emit(ThinOp::Add, pv, bp.addr, 0, loc);
-            ad.imm.i = bp.off; ad.meta.type = &type_i64(); ad.meta.width = 8;
+        // ---- sub-slice ----
+        auto const_i64 = [&](int64_t c) {
+            VReg r = new_vreg(&type_i64());
+            ThinInstr& ci = emit(ThinOp::ConstInt, r, 0, 0, loc);
+            ci.imm.i = c; ci.meta.type = &type_i64(); ci.meta.width = 8;
+            return r;
+        };
+        const VReg base_ptr = sv.vreg, base_len = sv.vreg + 1;
+        const bool proven = v->bounds_proven && !base_slice;
+        VReg lo = 0, hi = 0;
+        if (proven) {
+            lo = const_i64(v->lo_const);
+            hi = const_i64(v->hi_const);
+        } else {
+            // lo then hi; lo's vreg stays live across hi (a call in hi: same as BinExpr's lhs)
+            if (v->lo) {
+                LoweredValue lv = lower_expr(*v->lo);
+                if (lv.kind != LoweredValue::Scalar || lv.vreg == 0) { fail("sub-slice bound did not lower"); return { LoweredValue::Slice, 0, 0, st }; }
+                lo = lv.vreg;
+            } else lo = const_i64(0);
+            if (v->hi) {
+                LoweredValue hv = lower_expr(*v->hi);
+                if (hv.kind != LoweredValue::Scalar || hv.vreg == 0) { fail("sub-slice bound did not lower"); return { LoweredValue::Slice, 0, 0, st }; }
+                hi = hv.vreg;
+            } else hi = base_len;
+            // 0 <= hi <= len, then 0 <= lo <= hi: unsigned compares against limit+1
+            // (len and hi are <= INT64_MAX here, so +1 cannot wrap)
+            auto check_le = [&](VReg idx, VReg limit_vreg, int64_t limit_imm) {
+                if (limit_vreg == 0) { emit_bounds_check(idx, 0, limit_imm + 1, loc); return; }
+                VReg lp1 = new_vreg(&type_i64());
+                ThinInstr& ad = emit(ThinOp::Add, lp1, limit_vreg, 0, loc);
+                ad.imm.i = 1; ad.meta.type = &type_i64(); ad.meta.width = 8;
+                emit_bounds_check(idx, lp1, 0, loc);
+            };
+            if (v->hi) check_le(hi, base_slice ? base_len : 0, n);
+            if (v->lo) check_le(lo, v->hi ? hi : (base_slice ? base_len : 0), n);
         }
-        ThinInstr& sp = emit(ThinOp::StoreFrame, 0, pv, 0, loc);
+        const Type* elem = st && st->elem ? st->elem.get() : nullptr;
+        const int64_t esz = elem ? value_bytes(elem, ctx.structs) : 1;
+        VReg off = lo;
+        if (esz != 1) {
+            off = new_vreg(&type_i64());
+            ThinInstr& mu = emit(ThinOp::Mul, off, lo, const_i64(esz), loc);
+            mu.meta.type = &type_i64(); mu.meta.width = 8;
+        }
+        VReg np = new_vreg(&type_i64());
+        ThinInstr& ap = emit(ThinOp::Add, np, base_ptr, off, loc);
+        ap.meta.type = &type_i64(); ap.meta.width = 8;
+        VReg nl = new_vreg(&type_i64());
+        ThinInstr& sb = emit(ThinOp::Sub, nl, hi, lo, loc);
+        sb.meta.type = &type_i64(); sb.meta.width = 8;
+        int32_t tmp = alloc_local("__subslice$" + std::to_string(temp_counter++), st);
+        ThinInstr& sp = emit(ThinOp::StoreFrame, 0, np, 0, loc);
         sp.meta.frame_off = tmp; sp.meta.type = &type_i64(); sp.meta.width = 8;
-        VReg lv = new_vreg(&type_i64());
-        ThinInstr& lc = emit(ThinOp::ConstInt, lv, 0, 0, loc);
-        lc.imm.i = n; lc.meta.type = &type_i64(); lc.meta.width = 8;
-        ThinInstr& sl = emit(ThinOp::StoreFrame, 0, lv, 0, loc);
+        ThinInstr& sl = emit(ThinOp::StoreFrame, 0, nl, 0, loc);
         sl.meta.frame_off = tmp + 8; sl.meta.type = &type_i64(); sl.meta.width = 8;
         return load_scalar_local(tmp, st, loc);
     }

@@ -1,0 +1,12 @@
+// expect-error: is const
+// GA-LANG-04 x GA-SAFE-01b: the flow-insensitive pre-pass sees a sub-slice of
+// a const view bound at the end of a loop body and written on the next pass.
+const C: i64[4] = [1, 2, 3, 4];
+fn main() -> i64 {
+    let mut t: i64[4] = [0, 0, 0, 0];
+    let mut b: i64[] = t[..];
+    let mut s: i64[] = t[..];
+    let mut i: i64 = 0;
+    while (i < 2) { s[0] = 99; b = C[..]; s = b[1..]; i += 1; }
+    return C[1];
+}

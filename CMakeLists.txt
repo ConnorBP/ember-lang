@@ -1366,6 +1366,22 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+# GA-LANG-03 (namespaced struct/enum types): full pass pipeline must match the no-pass result.
+ember_passes_case(b3_ns_struct_qualified valid_ns_struct_qualified.ember 60 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_gc_qualified valid_ns_struct_gc_qualified.ember 31 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_slices valid_len_slices.ember 216 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_const_ctx valid_len_const_ctx.ember 31 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_len_struct_fn_field valid_len_struct_fn_field.ember 47 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_enum_qualified valid_ns_enum_qualified.ember 100 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_enum_guard_try valid_enum_guard_try.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_import valid_ns_types_import.ember 29 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_ns_types_fstring valid_ns_types_fstring.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # Namespace-qualified global layout: same-named globals in namespace A / B / top level
 # (different types + sizes) each get their own slot under the IR backend too.
 foreach(spec dce licm cse,gvn)
@@ -1409,6 +1425,36 @@ ember_passes_case(slice_bounds valid_slice_bounds_passes.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,sccp,spill_elim,peephole")
 ember_passes_case(string_decrypt valid_string_decrypt_passes.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole")
+# GA-LANG-04 sub-slicing (b3): each runnable/trapping fixture under bounds-elim alone and the full spec.
+set(EMBER_B3_FULL_SPEC "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(b3_subslice_basic valid_subslice_basic.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_basic_be valid_subslice_basic.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_order valid_subslice_order.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_order_be valid_subslice_order.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_order_leaf valid_subslice_order_leaf.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_order_leaf_be valid_subslice_order_leaf.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_const_bounds valid_subslice_const_bounds.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_const_bounds_be valid_subslice_const_bounds.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_escape_ok valid_subslice_escape_ok.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_escape_ok_be valid_subslice_escape_ok.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_const_read valid_subslice_const_read.ember 59 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_const_read_be valid_subslice_const_read.ember 59 "bounds-elim")
+ember_passes_case(b3_subslice_matchdefer valid_subslice_matchdefer.ember 0 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_matchdefer_be valid_subslice_matchdefer.ember 0 "bounds-elim")
+ember_passes_case(b3_subslice_loop_inrange valid_subslice_loop_inrange.ember 15 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_loop_inrange_be valid_subslice_loop_inrange.ember 15 "bounds-elim")
+ember_passes_case(b3_subslice_loop_hi_inrange valid_subslice_loop_hi_inrange.ember 15 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_loop_hi_inrange_be valid_subslice_loop_hi_inrange.ember 15 "bounds-elim")
+ember_passes_case(b3_subslice_trap_hi runtime_trap_subslice_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_hi_be runtime_trap_subslice_hi.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_lo_gt_hi runtime_trap_subslice_lo_gt_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_lo_gt_hi_be runtime_trap_subslice_lo_gt_hi.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_negative runtime_trap_subslice_negative.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_negative_be runtime_trap_subslice_negative.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_loop runtime_trap_subslice_loop.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_be runtime_trap_subslice_loop.ember 70 "bounds-elim" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_hi runtime_trap_subslice_loop_hi.ember 70 "${EMBER_B3_FULL_SPEC}" "bounds check")
+ember_passes_case(b3_subslice_trap_loop_hi_be runtime_trap_subslice_loop_hi.ember 70 "bounds-elim" "bounds check")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
@@ -1768,7 +1814,7 @@ add_test(NAME sema_fix COMMAND sema_fix_test)
 add_test(NAME match_missing_variant_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
 set_tests_properties(match_missing_variant_warning PROPERTIES
-    PASS_REGULAR_EXPRESSION "line [0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
+    PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
 
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)

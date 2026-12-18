@@ -1,0 +1,11 @@
+// expect: 59
+// GA-LANG-04 x GA-SAFE-01b: sub-slices of a const array may be read, passed to
+// read-only callees and sub-sliced again; only writes are rejected
+// (sema_invalid_subslice_const_interplay.ember).
+const A: i64[4] = [1, 5, 9, 4];
+fn sum(s: i64[]) -> i64 { let mut t: i64 = 0; for (x in s) { t = t + x; } return t; }
+fn main() -> i64 {
+    let v: i64[] = A[1..];
+    let u: i64[] = v[..2];
+    return u[0] * 10 + sum(A[2..3]);
+}

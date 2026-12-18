@@ -230,6 +230,53 @@ for (let mut i: i64 = 0; i < 10; i = i + 1) {
 See [30-statements.md](30-statements.md) for `for`, `while`, `do while`, `switch`, and the rest of
 what can appear in a function body.
 
+## Namespaces
+
+`namespace Name { ... }` groups functions, structs, enums, globals, consts and `static_assert`s under a name. A
+member is used from outside as `Name::member`, and the same spelling works in every type position, so structs and
+enums declared in a namespace can be locals, parameters, return types, struct fields, globals, array or slice
+elements.
+
+```ember
+namespace geo {
+    struct P { x: i64; y: i64; }
+    enum Kind : i32 { Flat, Tall }
+    fn make(x: i64, y: i64) -> P { return P { x: x, y: y }; }
+    fn kind(p: P) -> Kind { if (p.y > p.x) { return Kind::Tall; } return Kind::Flat; }
+}
+
+fn main() -> i64 {
+    let p: geo::P = geo::make(2, 5);
+    let k: geo::Kind = geo::kind(p);
+    match (k) {
+        geo::Kind::Tall => { return p.y; }
+        _ => { return 0; }
+    }
+    return 1;
+}
+```
+
+- Enum values are `Name::Enum::Variant` in expressions and `match` patterns.
+- Inside `namespace M`, a bare `P` or `E::B` names `M::P` / `M::E::B` first and falls back to a top-level type of
+  that name. There is no syntax to reach a top-level type that a same-named type in the current namespace
+  shadows: rename one of them.
+- A namespace may be reopened later in the file or by an `import`, and two namespaces may each declare a type
+  with the same name.
+- Namespaces do not nest: `A::B::P` is an error.
+- A `link "x" as m;` alias exposes functions only (`m::f()`); it cannot name a type.
+- An unknown qualified name is a sema error (unknown type, unknown namespace or unknown enum variant).
+
+## Imports
+
+`import "path.ember";` at the top level textually includes another source file before parsing, as if its text
+had been pasted at that point. The path is relative to the importing file. A file imported more than once (from
+several places, or in a cycle) is included once. Imports are only the include mechanism:
+organise names with namespaces.
+
+Diagnostics keep pointing at the file you wrote. A parse, sema or warning message in any tool prints as
+`path:line:col: message` with the original file and line (`lib/bad.ember:3:16: undefined name 'missing'`), and a
+line in the main file after an import keeps its own line number. The column is shown when the compiler knows it.
+
 ## Annotations
 
 An annotation is an at-sign followed by a name, optionally followed by parenthesized literal

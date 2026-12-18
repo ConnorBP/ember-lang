@@ -104,7 +104,7 @@ static std::unique_ptr<M> compile(const std::string& src, bool gc_env = false,
     if (!pr.ok) { std::printf("FAIL: parse: %s\n", pr.error.c_str()); return nullptr; }
     m->prog = std::move(pr.program);
     int si = 0;
-    for (auto& fn : m->prog.funcs) { m->slots[fn.name] = si++; fn.slot = si - 1; }
+    for (auto& fn : m->prog.funcs) { m->slots[fn.ns.empty() ? fn.name : fn.ns + "::" + fn.name] = si++; fn.slot = si - 1; }
     m->slot_count = si;
 
     // natives: hand C fns + the standard string/array/gc extension natives.
@@ -2361,6 +2361,61 @@ int main() {
     }
 #else
     std::printf("[SKIP] [38] EMBER_LANG_FIXTURES not defined for this target\n");
+#endif
+
+    // [39] GA-LANG-03: namespaced struct/enum types (M::P, bare P inside M);
+    // GA-LANG-04: len(x) / .len (valid_len_slices, valid_len_matchdefer).
+    // Fixtures with no global initializers (compile() zero-fills globals).
+#ifdef EMBER_LANG_FIXTURES
+    {
+        struct Fx { const char* name; int64_t want; };
+        const Fx fxs[] = {{"ns_struct_bare_inside", 71}, {"ns_same_name_two_namespaces", 32},
+                          {"len_slices", 216}, {"len_struct_fn_field", 47}, {"len_matchdefer", 73},
+                          {"subslice_basic", 0}, {"subslice_const_bounds", 0},
+                          {"subslice_matchdefer", 0}, {"subslice_order_leaf", 0}};
+        for (const Fx& fx : fxs) {
+            std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_" + fx.name + ".ember";
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/512);
+            char b[200];
+            std::snprintf(b, sizeof b, "[39] lang %s: compiles", fx.name);
+            ck(m.get() != nullptr, b);
+            if (!m) continue;
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 512;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            std::snprintf(b, sizeof b, "[39] lang %s == %lld (got %lld, trapped=%d)",
+                          fx.name, (long long)fx.want, (long long)r, (int)trapped);
+            ck(!trapped && r == fx.want, b);
+        }
+        // GA-LANG-04 sub-slice: hi > len must trap (BoundsCheck) in the interpreter.
+        {
+            std::string path = std::string(EMBER_LANG_FIXTURES) + "/runtime_trap_subslice_hi.ember";
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/512);
+            ck(m.get() != nullptr, "[39] lang runtime_trap_subslice_hi: compiles");
+            if (m) {
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 512;
+                ctx.last_trap = TrapReason::None;
+                bool trapped = false;
+                (void)call0_safe(*m, "main", &ctx, &trapped);
+                ck(trapped, "[39] lang runtime_trap_subslice_hi traps");
+            }
+        }
+    }
+#else
+    std::printf("[SKIP] [39] EMBER_LANG_FIXTURES not defined for this target\n");
 #endif
 
     run_security_fix_probes();

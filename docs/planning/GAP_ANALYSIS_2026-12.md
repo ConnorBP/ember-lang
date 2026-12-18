@@ -691,6 +691,8 @@ preprocessor, no method syntax.
 - **Tracked:** no.
 
 #### GA-LANG-03 — Structs and enums declared in a `namespace` cannot be used
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `M::P`, `M::E::B` and bare names inside a namespace work; probes p73/p74/p75/p78 now compile.
 - **Priority / effort / deps:** P1 · S · none
 - **Evidence:**
   - `p73`: `let p: M::P` fails with "expected ';'".
@@ -714,6 +716,8 @@ preprocessor, no method syntax.
 - **Tracked:** no. ROADMAP claims the feature is shipped.
 
 #### GA-LANG-04 — No slice length and no sub-slicing in the native compiler
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `len(x)`, `x.len()`, `.len` and `s[a..b]`/`s[a..]`/`s[..b]`; bounds-elim recognition of `i < s.len` is queued as a follow-up.
 - **Priority / effort / deps:** P1 · M · none
 - **Evidence:**
   - `p19` and `p20`: `s.len` gives "field access requires a struct type (got i64[])", and
@@ -1223,6 +1227,8 @@ preprocessor, no method syntax.
 ### 4.6 Diagnostics (GA-DIAG)
 
 #### GA-DIAG-01 — Diagnostics after `import` have wrong line numbers and no file name
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `src/source_map.hpp` and `path:line:col` in every native tool.
 - **Priority / effort / deps:** P1 · M · none
 - **Evidence:**
   - `src/import.cpp:154-189` inlines imported text with marker lines but no line map, and

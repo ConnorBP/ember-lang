@@ -25,6 +25,7 @@ import "enemies.ember";
 import "boss.ember";
 import "lighting.ember";
 import "entities.ember";
+import "retry.ember";
 import "entities_draw.ember";
 
 const M_TITLE: i64 = 0;

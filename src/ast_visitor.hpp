@@ -66,7 +66,7 @@ struct AstVisitor {
         if (auto* a = dynamic_cast<const AssignExpr*>(&x)) { opt(a->target); opt(a->value); return; }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&x)) { opt(ix->base); opt(ix->index); return; }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&x)) { opt(fx->base); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&x)) { opt(v->base); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&x)) { opt(v->base); opt(v->lo); opt(v->hi); return; }
         if (auto* sl = dynamic_cast<const StructLit*>(&x)) { for (auto& kv : sl->fields) opt(kv.second); return; }
         if (auto* ne = dynamic_cast<const NewExpr*>(&x)) {
             for (auto& kv : ne->fields) opt(kv.second);

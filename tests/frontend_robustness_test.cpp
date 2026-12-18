@@ -18,6 +18,7 @@
 #include "../src/engine.hpp"
 #include "../src/hot_reload.hpp"
 #include "../src/import.hpp"
+#include "../src/source_map.hpp"
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
 #include "../src/safety.hpp"
@@ -269,8 +270,49 @@ static void test_imports(const std::filesystem::path& dir) {
     }
     check(threw, "importing /dev/zero is rejected (not a regular file)");
 #endif
+    // GA-DIAG-01: the SourceMap maps every inlined line back to its original
+    // file and line (nested import, duplicate import, root line after an
+    // import, line past EOF) and the text is identical to the map-less overload.
+    {
+        fs::create_directories(dir / "d");
+        std::ofstream(dir / "sm_a.ember") << "// a1\nimport \"d/sm_b.ember\";\n// a3\n";
+        std::ofstream(dir / "d" / "sm_b.ember") << "// b1\nimport \"sm_c.ember\";\n// b3\n";
+        std::ofstream(dir / "d" / "sm_c.ember") << "// c1\n";
+        const std::string root =
+            "import \"sm_a.ember\";\n"   // 1
+            "fn m() -> i64 { return 1; }\n" // 2
+            "import \"sm_a.ember\";\n"   // 3 (duplicate: emits nothing)
+            "fn z() -> i64 { return 2; }\n"; // 4
+        std::unordered_set<std::string> s1, s2;
+        SourceMap sm;
+        std::string with_map = resolve_imports(root, dir.string(), s1, &sm, "x/root.ember");
+        std::string plain = resolve_imports(root, dir.string(), s2);
+        check(with_map == plain, "SourceMap overload returns byte-identical text");
+        auto at = [&](uint32_t out) { auto p = sm.map(out); return sm.file_name(p.file) + ":" + std::to_string(p.line); };
+        check(at(1) == "x/root.ember:1", "map: begin marker -> importer's import line");
+        check(at(2) == "x/sm_a.ember:1", "map: first line of imported file");
+        check(at(4) == "x/d/sm_b.ember:1", "map: nested import (a->b) display path");
+        check(at(6) == "x/d/sm_c.ember:1", "map: doubly nested import (a->b->c) display path");
+        check(at(8) == "x/d/sm_b.ember:3", "map: line after the nested import in b");
+        check(at(10) == "x/sm_a.ember:3", "map: line after the nested import in a");
+        check(at(12) == "x/root.ember:2", "map: root line after an import");
+        check(at(13) == "x/root.ember:4", "map: root line after a duplicate import (emits nothing)");
+        check(at(14) == "x/root.ember:5", "map: line past EOF extrapolates from the root file");
+        check(sm.format(13, 7) == "x/root.ember:4:7" && sm.format(13, 0) == "x/root.ember:4",
+              "format: path:line:col, col omitted when 0");
+        // failing import: position of the import statement
+        std::unordered_set<std::string> s3; SourceMap sm2; bool t2 = false;
+        try { resolve_imports("// c\n\nimport \"nope.ember\";\n", dir.string(), s3, &sm2, "r.ember"); }
+        catch (const std::exception& e) { t2 = std::string(e.what()).find("import: cannot open") != std::string::npos; }
+        check(t2 && sm2.err_file == "r.ember" && sm2.err_line == 3, "failed import records importer file and line");
+    }
     std::error_code ec;
-    fs::remove_all(dir, ec);
+    // Remove exactly the files this test created (no recursive delete), then
+    // the now-empty directories.
+    for (const char* f : {"secret.txt", "lib.ember", "sm_a.ember"}) fs::remove(dir / f, ec);
+    for (const char* f : {"sm_b.ember", "sm_c.ember"}) fs::remove(dir / "d" / f, ec);
+    fs::remove(dir / "d", ec);
+    fs::remove(dir, ec);
 }
 
 static void test_frame_budget() {

@@ -470,6 +470,11 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         default: return false;
         }
     }
+    // `.len` of a fixed array / string literal (checked by sema): the constant N
+    if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+        if (fl->is_len && fl->len_const >= 0) { out = fl->len_const; return true; }
+        return false;
+    }
     return false; // Ident/CallExpr/etc: a genuine runtime value, never foldable
 }
 
@@ -915,6 +920,8 @@ struct Checker {
         if (auto* id = dynamic_cast<const Ident*>(&e)) return id->name;
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) return expr_chain_text(*fe->base) + "." + fe->field;
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e))
+            return v->base ? expr_chain_text(*v->base) + "[" + (v->lo ? "i" : "") + ".." + (v->hi ? "j" : "") + "]" : "?";
         return "?";
     }
 
@@ -924,7 +931,10 @@ struct Checker {
     std::string const_view_source(const Expr& e) const {
         if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? v->base->ty : nullptr;
-            if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return "";
+            // A sub-slice of a const view (`s[a..b]` with `s` a const view, or
+            // `C[..][1..]`) views the same const storage (GA-LANG-04 x GA-SAFE-01b).
+            if (bt && bt->is_slice) return const_view_source(*v->base);
+            if (!bt || bt->is_gc_ref || bt->array_len == 0) return "";
             std::string chain, root;
             return const_aggregate_root(*v->base, chain, root) ? root : "";
         }
@@ -961,13 +971,14 @@ struct Checker {
             if (auto* ix = dynamic_cast<const IndexExpr*>(r)) { last = r; r = ix->base.get(); continue; }
             break;
         }
-        auto* id = dynamic_cast<const Ident*>(r);
-        if (!id || last == r) return false;
+        if (last == r) return false;
         auto* lix = dynamic_cast<const IndexExpr*>(last);
         if (!lix) return false;
-        const Var* v = lookup_local_var(id->name);
-        if (!v || v->const_view_of.empty()) return false;
-        root = v->const_view_of;
+        // `r` is a local holding a const view, or a view expression of const storage
+        // written in place (`C[..][0] = v`, `C[1..][0] = v`, `s[1..][0] = v`).
+        const std::string src = const_view_source(*r);
+        if (src.empty()) return false;
+        root = src;
         return true;
     }
 
@@ -1890,7 +1901,8 @@ struct Checker {
     void lower_enum_access_expr(ExprPtr& slot) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_expr");
         if (!slot) return;
-        if (auto* ea = dynamic_cast<EnumAccessExpr*>(slot.get())) {
+        if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
+        if (auto* ea = len_pass ? nullptr : dynamic_cast<EnumAccessExpr*>(slot.get())) {
             // Tier 1 namespaces: Foo::x where Foo is a namespace (not an enum)
             // is a namespace-global access. Rewrite to an Ident with the
             // qualified name so check_expr resolves it as a global.
@@ -1963,6 +1975,8 @@ struct Checker {
             lower_enum_access_expr(c->operand);
         } else if (auto* c = dynamic_cast<CallExpr*>(slot.get())) {
             if (c->receiver) lower_enum_access_expr(c->receiver);
+            if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
+            if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
             for (auto& a : c->args) lower_enum_access_expr(a);
         } else if (auto* ix = dynamic_cast<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
@@ -1970,6 +1984,8 @@ struct Checker {
             lower_enum_access_expr(fl->base);
         } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
             lower_enum_access_expr(v->base);
+            if (v->lo) lower_enum_access_expr(v->lo);
+            if (v->hi) lower_enum_access_expr(v->hi);
         } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
             lower_enum_access_expr(a->target); lower_enum_access_expr(a->value);
         } else if (auto* t = dynamic_cast<TernaryExpr*>(slot.get())) {
@@ -1990,6 +2006,121 @@ struct Checker {
     }
     void lower_enum_access_block(Block& b);
     void lower_enum_access_stmt(Stmt& s);
+
+    // ---- Pass 1.8: `len(x)` / `x.len()` -> FieldExpr{x, "len", from_len_call} ----
+    // Runs through the Pass 1.7 slot walker (len_pass) BEFORE constexpr folding
+    // and every borrow/retain pre-pass, so none of them sees an "unknown" call
+    // named len. User definitions shadow the builtin: a native / script fn named
+    // len, a fn-typed global, or a possibly callable local binding named len
+    // leaves the CallExpr alone (it then resolves exactly as before).
+    bool len_pass = false;
+    bool len_post = false;              // post-check resolution of pending x.len() calls
+    bool len_visible = false;           // the builtin applies in the function being walked
+    bool len_struct_callable = false;   // some struct has a fn-typed field named len
+    static bool len_callable_type(const Type* t) { return t && (t->is_lambda || t->is_fn_handle); }
+    static bool len_init_not_callable(const Expr* e, bool struct_callable) {
+        if (!e) return false;
+        if (dynamic_cast<const IntLit*>(e) || dynamic_cast<const FloatLit*>(e) ||
+            dynamic_cast<const BoolLit*>(e) || dynamic_cast<const StringLit*>(e) ||
+            dynamic_cast<const BinExpr*>(e) || dynamic_cast<const UnaryExpr*>(e)) return true;
+        if (auto* c = dynamic_cast<const CallExpr*>(e))
+            return c->name == "len" && c->module_alias.empty() && !c->indirect_target && !c->lambda_target &&
+                   ((!c->receiver && c->args.size() == 1) || (c->receiver && c->args.empty()));
+        if (auto* f = dynamic_cast<const FieldExpr*>(e)) return f->field == "len" && !struct_callable;
+        if (auto* ca = dynamic_cast<const CastExpr*>(e)) return !len_callable_type(ca->to.get());
+        return false;
+    }
+    void len_scan_block(Block& b, bool& hit) const {
+        for (auto& sp : b.stmts) len_scan_stmt(*sp, hit);
+    }
+    void len_scan_let(const LetStmt& ls, bool& hit) const {
+        if (ls.name != "len") return;
+        if (ls.is_auto ? !len_init_not_callable(ls.init.get(), len_struct_callable)
+                       : len_callable_type(ls.ty.get())) hit = true;
+    }
+    void len_scan_stmt(Stmt& s, bool& hit) const {
+        if (auto* ls = dynamic_cast<LetStmt*>(&s)) { len_scan_let(*ls, hit); return; }
+        if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+            for_each_if_arm(*is, [&](IfStmt& arm) { len_scan_block(arm.then_b, hit); },
+                            [&](Block& eb) { len_scan_block(eb, hit); });
+        } else if (auto* ws = dynamic_cast<WhileStmt*>(&s)) { len_scan_block(ws->body, hit);
+        } else if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { len_scan_block(bs->block, hit);
+        } else if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+            if (fs->init) len_scan_let(*fs->init, hit);
+            len_scan_block(fs->body, hit);
+        } else if (auto* dw = dynamic_cast<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
+        } else if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
+            if (fe->var == "len") hit = true;       // element type unknown here: assume callable
+            len_scan_block(fe->body, hit);
+        } else if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+            for (auto& c : sw->cases) len_scan_block(c.body, hit);
+        } else if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+            for (auto& arm : ms->arms) {
+                for (auto& spf : arm.struct_pat.fields)
+                    if (spf.name == "len" && !spf.literal && len_struct_callable) hit = true;
+                len_scan_block(arm.body, hit);
+            }
+        } else if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+            len_scan_block(tc->try_body, hit); len_scan_block(tc->catch_body, hit);
+        }
+    }
+    bool len_fn_has_callable_binding(FuncDecl& f) const {
+        for (auto& p : f.params) if (p.name == "len" && len_callable_type(p.ty.get())) return true;
+        bool hit = false;
+        len_scan_block(f.body, hit);
+        return hit;
+    }
+    // Is a native / script fn / fn-typed global named len (or <ns>::len) visible
+    // from namespace `ns`? Then the user's definition wins over the builtin.
+    bool len_user_definition_visible(const std::string& ns) const {
+        if (natives->count("len") || script_slots->count("len")) return true;
+        if (!ns.empty() && (natives->count(ns + "::len") || script_slots->count(ns + "::len"))) return true;
+        for (auto& g : prog->globals)
+            if (g.name == "len" && (g.ns.empty() || g.ns == ns) && len_callable_type(g.ty.get())) return true;
+        return false;
+    }
+    void rewrite_len_slot(ExprPtr& slot) {
+        auto* c = dynamic_cast<CallExpr*>(slot.get());
+        if (!c || c->name != "len" || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
+        if (len_post) {
+            // After type-checking: resolve a receiver-form `x.len()` the checker
+            // left pending (a struct somewhere has a callable `len` field, so the
+            // syntactic rewrite below was skipped) into the length read.
+            if (!c->len_pending || !c->receiver) return;
+            auto fe = std::make_unique<FieldExpr>();
+            fe->loc = c->loc; fe->field = "len"; fe->from_len_call = true; fe->is_len = true;
+            fe->base = std::move(c->receiver);
+            const Type* bt = fe->base->ty;
+            if (auto* slit = dynamic_cast<const StringLit*>(fe->base.get())) fe->len_const = int64_t(slit->s.size());
+            else if (bt && !bt->is_slice && bt->array_len > 0) fe->len_const = int64_t(bt->array_len);
+            fe->ty = intern(type_i64());
+            slot = std::move(fe);
+            return;
+        }
+        if (!len_visible) return;
+        // `x.len(args)` is never the builtin (it can only be a call of a struct
+        // field named len); leave it for the normal call resolution.
+        if (c->receiver && !c->args.empty()) return;
+        // `x.len()` with a callable struct `len` field somewhere: the receiver's
+        // type decides (field call vs length), so resolve at type-check time.
+        if (c->receiver && len_struct_callable) return;
+        const bool ok = c->receiver ? c->args.empty() : c->args.size() == 1;
+        if (!ok) {
+            sema_err("len expects one slice or array argument", c->loc.line, c->loc.col);
+            auto lit = std::make_unique<IntLit>();
+            lit->loc = c->loc; lit->v = 0; lit->ty = intern(type_i64());
+            slot = std::move(lit);
+            return;
+        }
+        auto fe = std::make_unique<FieldExpr>();
+        fe->loc = c->loc;
+        fe->field = "len";
+        fe->from_len_call = true;
+        fe->base = c->receiver ? std::move(c->receiver) : std::move(c->args[0]);
+        slot = std::move(fe);   // frees the CallExpr; the walker continues into fe->base
+    }
+    void lower_len_calls();
+    void resolve_pending_len_calls();
 
     void push_scope() { scopes.emplace_back(); }
     void pop_scope()  { scopes.pop_back(); }
@@ -2330,10 +2461,14 @@ struct Checker {
     // global storage (view_base_in_globals); an ArrayLit never is.
     bool is_local_array_view(const Expr& e) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::is_local_array_view");
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            // GA-LANG-04: a sub-slice / `s[..]` of a SLICE borrows whatever the
+            // slice borrows: answer for the base value itself.
+            if (vw->base->ty && vw->base->ty->is_slice) return is_local_array_view(*vw->base);
             return !view_base_in_globals(
                 *vw->base, [](const Expr& x) { return x.ty; },
                 [this](const std::string& n) { return !lookup_local_var(n) && is_global_in(n, current_gns); });
+        }
         // A slice-typed ArrayLit materializes into a compiler frame temp
         // (alloc_arr_temp + MakeSlice): `return [1,2,3];` would dangle.
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
@@ -2483,15 +2618,25 @@ struct Checker {
             br_tick(br_name_units(fe->field.size()));
             const Type* bt = prepass_path_type(*fe->base, env, depth + 1);
             if (bt) br_tick(bt->struct_name.size() >> 6);   // the layout lookup hashes it
+            // `.len` of a slice / fixed array is an i64 (holds no slice)
+            if (bt && fe->field == "len" && (bt->is_slice || (bt->array_len > 0 && !bt->is_gc_ref)))
+                return &type_i64();
             if (!bt || !is_registered_struct(bt)) return nullptr;
             const auto& L = structs->at(bt->struct_name);
             auto f = L.fields.find(fe->field);
             return f != L.fields.end() ? f->second.ty : nullptr;
         }
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            br_tick();
+            // a view of a slice is that same slice type (array bases stay unknown here)
+            const Type* bt = prepass_path_type(*vw->base, env, depth + 1);
+            return (bt && bt->is_slice) ? bt : nullptr;
+        }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
             br_tick();
             if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
                 const Type* bt = prepass_path_type(*inner->base, env, depth + 1);
+                if (bt && bt->is_slice && bt->elem) return bt->elem.get();
                 if (bt && !bt->is_slice && bt->array_len > 0 && bt->elem) return bt->elem.get();
                 return nullptr;
             }
@@ -2728,7 +2873,7 @@ struct Checker {
             return;
         }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             if (t->cond) scan_expr_for_escapes(*t->cond, out);
             scan_expr_for_escapes(*t->then_e, out);
@@ -2829,7 +2974,7 @@ struct Checker {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) { collect_ident_names(*ix->base, out); collect_ident_names(*ix->index, out); return; }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { collect_ident_names(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); if (v->lo) collect_ident_names(*v->lo, out); if (v->hi) collect_ident_names(*v->hi, out); return; }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             if (t->cond) collect_ident_names(*t->cond, out);
             collect_ident_names(*t->then_e, out); collect_ident_names(*t->else_e, out); return;
@@ -3426,12 +3571,17 @@ struct Checker {
         // A name counts as global only if no local, parameter, capture or
         // binding of the same name exists ANYWHERE in the fn (flow-insensitive,
         // so never less conservative than the scoped check).
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+            // GA-LANG-04: a view of a SLICE base is as local as the base is.
+            // An unknown base type keeps the conservative answer (local).
+            const Type* bt = prepass_path_type(*vw->base, env);
+            if (bt && bt->is_slice) return prepass_may_local_view(*vw->base, T, env, bt);
             return !view_base_in_globals(
                 *vw->base, [&](const Expr& x) { return prepass_path_type(x, env); },
                 [&](const std::string& n) {
                     return !env.locals.count(n) && !env.captures.count(n) && is_global_in(n, prepass_gns);
                 });
+        }
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
             if (!want || want->is_slice) return true;          // frame-temp backed slice literal
             for (const auto& el : al->elements)
@@ -3501,6 +3651,10 @@ struct Checker {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::prepass_const_view_root");
         if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? prepass_path_type(*v->base, env) : nullptr;
+            // A sub-slice of a const view is a const view (see const_view_source). The base
+            // may be a slice-typed local or another view expression.
+            if (v->base && (dynamic_cast<const ViewExpr*>(v->base.get()) || (bt && bt->is_slice)))
+                return prepass_const_view_root(*v->base, roots, env, const_locals);
             if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return "";
             const Expr* r = v->base.get();
             while (true) {
@@ -4695,6 +4849,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const Type* rty = check_expr(*c->receiver);
                 const Type* sty = (rty && rty->is_gc_ref && rty->elem) ? rty->elem.get() : rty;
                 const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
+                if (c->name == "len" && c->args.empty() && len_struct_callable && rty) {
+                    // GA-LANG-04: `x.len()` left for the type (see rewrite_len_slot).
+                    const bool lenable = dynamic_cast<const StringLit*>(c->receiver.get()) ||
+                        rty->is_slice || (rty->array_len > 0 && !rty->is_gc_ref);
+                    if (lenable && !layout) {
+                        c->len_pending = true;
+                        e.ty = intern(type_i64());
+                        return e.ty;
+                    }
+                }
                 if (layout) {
                     auto fit = layout->fields.find(c->name);
                     if (fit != layout->fields.end() && fit->second.ty &&
@@ -4759,6 +4923,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         }
                     }
                 }
+            }
+            if (c->name == "len" && v && !len_callable_type(v->ty)) {
+                sema_err("'len' here is the local variable 'len' (" + (v->ty ? v->ty->to_string() : "?") +
+                    "), which hides the builtin len(); write x.len", c->loc.line, c->loc.col);
+                e.ty = intern(type_i64()); return e.ty;
             }
             sema_err("unknown function '" + c->name + "'", c->loc.line, c->loc.col);
             e.ty = intern(type_void()); return e.ty;
@@ -5317,6 +5486,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     }
     if (auto* a = dynamic_cast<AssignExpr*>(&e)) {
         const Type* lt = check_expr(*a->target);
+        if (auto* lf = dynamic_cast<FieldExpr*>(a->target.get()); lf && lf->is_len) {
+            sema_err(std::string("cannot assign to ") + (lf->len_const >= 0 ? "array" : "slice") + " '.len'",
+                a->loc.line, a->loc.col);
+            e.ty = lt;
+            return e.ty;
+        }
         if (!is_lvalue(*a->target))
             sema_err("assignment target is not an lvalue", a->loc.line, a->loc.col);
         else if (!is_addressable_place(*a->target))
@@ -5560,11 +5735,52 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // any addressable fixed array (a local, a global, a struct field or an
         // element); whether the slice may outlive this frame is decided by
         // is_local_array_view (a view over global storage may).
-        const Type* bt = check_expr(*v->base);
-        if (bt && bt->array_len > 0 && bt->elem) {
+        // GA-LANG-04: s[..], s[lo..hi], s[lo..], s[..hi] also take a SLICE
+        // (the result is that exact slice type) or a fixed array; lo/hi are
+        // integers checked like an index, with a runtime 0 <= lo <= hi <= len
+        // check (BoundsCheck) unless both fold in range on a fixed array.
+        // a string literal base is a u8[] (not an implicit string handle)
+        const Type* bt = dynamic_cast<StringLit*>(v->base.get())
+            ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
+            : check_expr(*v->base);
+        const bool sub = v->lo || v->hi;
+        for (ExprPtr* bound : {&v->lo, &v->hi}) {
+            if (!*bound) continue;
+            const Type* it = check_expr(**bound);
+            if (!is_num_int(it))
+                sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
+                    (*bound)->loc.line, (*bound)->loc.col);
+        }
+        if (bt && bt->is_slice && bt->elem) {
+            e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
+        } else if (bt && bt->array_len > 0 && bt->elem) {
             e.ty = intern(make_slice(bt->elem));
+            if (sub) {
+                const int64_t n = int64_t(bt->array_len);
+                int64_t lo = 0, hi = n;
+                const bool lo_ok = !v->lo || try_eval_const_index_exact(*v->lo, lo);
+                const bool hi_ok = !v->hi || try_eval_const_index_exact(*v->hi, hi);
+                // every written bound folds: a statically known range
+                if (lo_ok && hi_ok) {
+                    if (lo < 0 || hi < 0 || lo > hi || hi > n) {
+                        sema_err("sub-slice bounds [" + (v->lo ? std::to_string(lo) : std::string()) + ".." +
+                            (v->hi ? std::to_string(hi) : std::string()) + "] out of range for " +
+                            bt->to_string(), v->loc.line, v->loc.col);
+                    } else {
+                        v->bounds_proven = true; v->lo_const = lo; v->hi_const = hi;
+                    }
+                } else {
+                    // a single constant bound that is already out of range is an error
+                    if (v->lo && lo_ok && (lo < 0 || lo > n))
+                        sema_err("sub-slice bound " + std::to_string(lo) + " out of range for " +
+                            bt->to_string(), v->lo->loc.line, v->lo->loc.col);
+                    else if (v->hi && hi_ok && (hi < 0 || hi > n))
+                        sema_err("sub-slice bound " + std::to_string(hi) + " out of range for " +
+                            bt->to_string(), v->hi->loc.line, v->hi->loc.col);
+                }
+            }
         } else {
-            sema_err("'[..]' view requires a fixed-size array type (got " + (bt ? bt->to_string() : "?") + ")",
+            sema_err("'[..]' slicing requires a slice or a fixed-size array (got " + (bt ? bt->to_string() : "?") + ")",
                 v->loc.line, v->loc.col);
             e.ty = intern(type_void());
         }
@@ -5580,9 +5796,39 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
             ? &structs->at(sty->struct_name) : nullptr;
+        // GA-LANG-04: `.len` / len(x). A struct base keeps its real field (the
+        // call form len(p) is rejected even then); a slice reads the fat
+        // pointer's length; a fixed array or string literal is a constant.
+        if (fl->from_len_call && layout) {
+            sema_err("len requires a slice or array (got " + sty->to_string() + ")", fl->loc.line, fl->loc.col);
+            e.ty = intern(type_i64());
+            return e.ty;
+        }
+        if (!layout && fl->field == "len" && bt) {
+            const auto* slit = dynamic_cast<const StringLit*>(fl->base.get());
+            if (slit) {
+                fl->is_len = true; fl->len_const = int64_t(slit->s.size());
+            } else if (bt->is_slice) {
+                fl->is_len = true;
+            } else if (bt->array_len > 0 && !bt->is_gc_ref) {
+                fl->is_len = true; fl->len_const = int64_t(bt->array_len);
+            }
+            if (fl->is_len) { e.ty = intern(type_i64()); return e.ty; }
+            if (!bt->is_gc_ref && !bt->is_lambda && !bt->is_fn_handle && (bt->is_int() || bt->struct_name == "string")) {
+                // an opaque handle (string / array / map) is an i64 at runtime
+                sema_err("len requires a slice or array (got " + bt->to_string() + "); for a handle use "
+                    "string_length(s), array_length(a) or map_length(m)", fl->loc.line, fl->loc.col);
+                e.ty = intern(type_i64());
+                return e.ty;
+            }
+        }
         if (!layout) {
-            sema_err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
-                fl->loc.line, fl->loc.col);
+            if (fl->from_len_call)
+                sema_err("len requires a slice or array (got " + (bt ? bt->to_string() : "?") + ")",
+                    fl->loc.line, fl->loc.col);
+            else
+                sema_err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
+                    fl->loc.line, fl->loc.col);
             e.ty = intern(type_void());
             return e.ty;
         }
@@ -6582,7 +6828,10 @@ void Checker::validate_realtime_expr(const Expr& e) {
         validate_realtime_expr(*fl->base); return;
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
-        validate_realtime_expr(*v->base); return;
+        validate_realtime_expr(*v->base);
+        if (v->lo) validate_realtime_expr(*v->lo);
+        if (v->hi) validate_realtime_expr(*v->hi);
+        return;
     }
     if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
         validate_realtime_expr(*a->target); validate_realtime_expr(*a->value); return;
@@ -6812,6 +7061,8 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
         collect_captures_expr(*v->base, lambda_scope_start, out);
+        if (v->lo) collect_captures_expr(*v->lo, lambda_scope_start, out);
+        if (v->hi) collect_captures_expr(*v->hi, lambda_scope_start, out);
         return;
     }
     // IntLit/FloatLit/BoolLit/StringLit/StructLit/ArrayLit/EnumAccessExpr/
@@ -7982,6 +8233,8 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
         lower_constexpr_calls_expr(fl->base);
     } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
         lower_constexpr_calls_expr(v->base);
+        if (v->lo) lower_constexpr_calls_expr(v->lo);
+        if (v->hi) lower_constexpr_calls_expr(v->hi);
     } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
         lower_constexpr_calls_expr(a->target);
         lower_constexpr_calls_expr(a->value);
@@ -8147,15 +8400,66 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
         lower_enum_access_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) lower_enum_access_expr(arm.pattern);
+            if (arm.guard) lower_enum_access_expr(arm.guard);
+            for (auto& spf : arm.struct_pat.fields)
+                if (spf.literal) lower_enum_access_expr(spf.literal);
             lower_enum_access_block(arm.body);
         }
         return;
     }
+    if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+        lower_enum_access_block(tc->try_body);
+        lower_enum_access_block(tc->catch_body);
+        return;
+    }
+    if (auto* th = dynamic_cast<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
+    if (auto* ys = dynamic_cast<YieldStmt*>(&s)) { if (ys->value) lower_enum_access_expr(ys->value); return; }
 }
 
 void Checker::lower_enum_access_block(Block& b) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_block");
     for (auto& s : b.stmts) lower_enum_access_stmt(*s);
+}
+
+// Pass 1.8 driver (see the member comment): decides per function whether the
+// builtin len is visible, then runs the Pass 1.7 slot walker in len mode.
+void Checker::resolve_pending_len_calls() {
+    len_pass = true; len_post = true; len_visible = true;
+    for (auto& g : prog->globals) if (g.init) lower_enum_access_expr(g.init);
+    for (auto& sa : prog->static_asserts) if (sa.cond) lower_enum_access_expr(sa.cond);
+    for (auto& f : prog->funcs) lower_enum_access_block(f.body);
+    len_pass = false; len_post = false;
+}
+
+void Checker::lower_len_calls() {
+    for (auto& sd : prog->structs)
+        for (auto& fd : sd.fields)
+            if (fd.name == "len" && len_callable_type(fd.ty.get())) len_struct_callable = true;
+    std::vector<char> callable(prog->funcs.size(), 0);
+    bool any_callable = false;
+    for (size_t i = 0; i < prog->funcs.size(); ++i) {
+        callable[i] = len_fn_has_callable_binding(prog->funcs[i]) ? 1 : 0;
+        if (callable[i]) any_callable = true;
+    }
+    len_pass = true;
+    for (auto& g : prog->globals) {
+        if (!g.init) continue;
+        len_visible = !len_user_definition_visible(g.ns);
+        lower_enum_access_expr(g.init);
+    }
+    for (auto& sa : prog->static_asserts) {
+        if (!sa.cond) continue;
+        len_visible = !len_user_definition_visible("");
+        lower_enum_access_expr(sa.cond);
+    }
+    for (size_t i = 0; i < prog->funcs.size(); ++i) {
+        FuncDecl& f = prog->funcs[i];
+        const std::string& ns = f.lex_ns.empty() ? f.ns : f.lex_ns;
+        const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
+        len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
+        lower_enum_access_block(f.body);
+    }
+    len_pass = false;
 }
 
 // ============================================================================
@@ -8260,6 +8564,10 @@ struct ConstFolder {
         if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
             if (b->is_overload) return fail("calls an overloaded operator");
             return fold_binary(*b, out);
+        }
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+            if (fl->is_len && fl->len_const >= 0) { out = make_int(fl->len_const); return true; }
+            return fail("is not a compile-time constant");
         }
         if (auto* id = dynamic_cast<const Ident*>(&e))
             return fail("names '" + id->name + "', which is not a compile-time constant");
@@ -8758,6 +9066,26 @@ struct ConstInitPass {
         return nullptr;   // fn handle / lambda / null / sizeof ...: baked or rejected elsewhere
     }
 
+    // GA-LANG-04: does `e` read the run-time length of a slice (`.len` / len())?
+    static bool reads_slice_len(const Expr& e, int depth = 0) {
+        if (depth > 64) return false;
+        if (auto* f = dynamic_cast<const FieldExpr*>(&e))
+            return (f->is_len && f->len_const < 0) || (f->base && reads_slice_len(*f->base, depth + 1));
+        if (auto* b = dynamic_cast<const BinExpr*>(&e))
+            return reads_slice_len(*b->lhs, depth + 1) || reads_slice_len(*b->rhs, depth + 1);
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return reads_slice_len(*u->operand, depth + 1);
+        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return reads_slice_len(*c->operand, depth + 1);
+        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+            return reads_slice_len(*t->cond, depth + 1) || reads_slice_len(*t->then_e, depth + 1) ||
+                   reads_slice_len(*t->else_e, depth + 1);
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&e))
+            return reads_slice_len(*ix->base, depth + 1) || reads_slice_len(*ix->index, depth + 1);
+        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+            for (auto& a : c->args) if (a && reads_slice_len(*a, depth + 1)) return true;
+        }
+        return false;
+    }
+
     void diagnose_unfoldable_globals() {
         for (size_t i = 0; i < prog.globals.size(); ++i) {
             const GlobalDecl& g = prog.globals[i];
@@ -8767,6 +9095,13 @@ struct ConstInitPass {
             if (!bad) continue;
             const uint32_t line = bad->loc.line ? bad->loc.line : g.loc.line;
             const uint32_t col = bad->loc.line ? bad->loc.col : g.loc.col;
+            if (reads_slice_len(*bad)) {
+                // never a silent zero: a slice length only exists at run time
+                c.sema_err("global '" + g.name + "' initializer uses the length of a slice, which is only "
+                    "known at run time (a fixed array's .len and a string literal's .len are constants); "
+                    "assign it in your @entry function", line, col);
+                continue;
+            }
             const std::string msg =
                 "global '" + g.name + "' initializer is not a compile-time constant, so it is never "
                 "evaluated and the global starts at zero (or null); use a literal or a const, or "
@@ -8823,6 +9158,35 @@ SemaResult sema(Program& prog,
     // StructLayoutTable). Validates each typed enum's backing type is an
     // integer; bad backing types are recorded as sema errors here.
     c.register_typed_enums();
+
+    // GA-LANG-03: validate every user-written qualified type name `M::P`
+    // (independent of the host layout table, which may be absent).
+    for (const auto& qr : prog.qualified_type_refs) {
+        bool known = false;
+        for (const auto& sd : prog.structs) if (sd.name == qr.name) { known = true; break; }
+        if (!known) for (const auto& ed : prog.enums) if (ed.name == qr.name) { known = true; break; }
+        if (!known && structs && structs->find(qr.name) != structs->end()) known = true;
+        if (known) continue;
+        size_t first = qr.name.find("::");
+        std::string head = qr.name.substr(0, first);
+        size_t segs = 1;
+        for (size_t k = qr.name.find("::"); k != std::string::npos; k = qr.name.find("::", k + 2)) ++segs;
+        if (segs >= 3) {
+            c.sema_err("namespaces do not nest: '" + qr.name + "'", qr.loc.line, qr.loc.col);
+        } else if (c.namespace_names.count(head)) {
+            c.sema_err("unknown type '" + qr.name + "' (namespace '" + head +
+                       "' declares no struct or enum '" + qr.name.substr(first + 2) + "')",
+                       qr.loc.line, qr.loc.col);
+        } else if (std::any_of(prog.links.begin(), prog.links.end(),
+                               [&](const LinkDecl& l) { return l.alias == head; })) {
+            c.sema_err("'" + qr.name + "': module alias '" + head +
+                       "' cannot name types; link aliases only expose functions",
+                       qr.loc.line, qr.loc.col);
+        } else {
+            c.sema_err("unknown namespace '" + head + "' in type '" + qr.name + "'",
+                       qr.loc.line, qr.loc.col);
+        }
+    }
 
     // Resolve named types: the parser sets prim=Void for all named types.
     // A named type that IS in the StructLayoutTable is a by-value struct
@@ -8947,6 +9311,7 @@ SemaResult sema(Program& prog,
     for (auto& f : prog.funcs) {
         c.lower_enum_access_block(f.body);
     }
+    c.lower_len_calls();   // Pass 1.8: len(x) / x.len() -> FieldExpr, before every pre-pass
     // constexpr call folding pre-pass (Tier 1): after enum lowering (so enum
     // variants are already IntLits) and BEFORE any check_expr runs (so global
     // initializers, case labels, and codegen all see the folded literal).
@@ -9205,6 +9570,7 @@ SemaResult sema(Program& prog,
     for (auto& sa : prog.static_asserts) {
         c.check_static_assert(sa);
     }
+    if (c.len_struct_callable) c.resolve_pending_len_calls();
 
     // TS6 (K5, sema side): a function annotated @entry / @on_tick / @event
     // is called by hosts through the zero-argument thunk (ember_call_void);

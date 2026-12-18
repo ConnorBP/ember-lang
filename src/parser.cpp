@@ -1,6 +1,7 @@
 #include "parser.hpp"
 #include <cassert>
 #include <sstream>
+#include <set>
 #include "safety.hpp"
 
 namespace ember {
@@ -13,6 +14,13 @@ struct P {
     Program prog;
     std::vector<std::string> errs;
     std::vector<ParseErrorEntry> err_entries;  // same errors as `errs`, individually positioned
+    // GA-LANG-03: namespaced types. ns_types_ holds every "M::Name" struct or
+    // enum declared directly inside a `namespace M { }` anywhere in the token
+    // stream (pre-scanned, so forward references and reopened namespaces work);
+    // ns_enums_ is the enum subset. Shared with f-string sub-parsers.
+    std::shared_ptr<std::set<std::string>> ns_types_ = std::make_shared<std::set<std::string>>();
+    std::shared_ptr<std::set<std::string>> ns_enums_ = std::make_shared<std::set<std::string>>();
+    std::string cur_ns_;   // lexical namespace while parsing a namespace body ("" = top-level)
     int lambda_counter = 0;  // #20: unique suffix for synthetic __lambda_N fns
     int expr_depth = 0;  // recursion depth guard (DoS prevention — audit HIGH finding)
     static constexpr int MAX_EXPR_DEPTH = 512;  // generous for legit code, small enough to prevent stack overflow
@@ -69,6 +77,50 @@ struct P {
             throw ParseError(std::string("expected ")+what, peek().line, peek().col);
         }
         return adv();
+    }
+
+    void prescan_namespaces() {
+        size_t k = 0;
+        while (k < toks.size()) {
+            if (toks[k].kind == Tk::Kw_namespace && at(k+1).kind == Tk::Ident && at(k+2).kind == Tk::LBrace) {
+                std::string ns = toks[k+1].text;
+                size_t depth = 1; k += 3;
+                while (k < toks.size() && toks[k].kind != Tk::Eof && depth > 0) {
+                    Tk kd = toks[k].kind;
+                    if (kd == Tk::LBrace) ++depth;
+                    else if (kd == Tk::RBrace) --depth;
+                    else if (depth == 1 && (kd == Tk::Kw_struct || kd == Tk::Kw_enum) && at(k+1).kind == Tk::Ident) {
+                        ns_types_->insert(ns + "::" + toks[k+1].text);
+                        if (kd == Tk::Kw_enum) ns_enums_->insert(ns + "::" + toks[k+1].text);
+                    }
+                    ++k;
+                }
+            } else ++k;
+        }
+    }
+    // Inside `namespace M`, a bare name that M declares as a struct/enum
+    // resolves to M::name (inner scope first, then global).
+    std::string qualify_type(const std::string& n, bool enum_only = false) const {
+        if (cur_ns_.empty() || n.find("::") != std::string::npos) return n;
+        std::string q = cur_ns_ + "::" + n;
+        const auto& set = enum_only ? *ns_enums_ : *ns_types_;
+        return set.count(q) ? q : n;
+    }
+    // Ident (:: Ident)* starting at the current token (an Ident). Joined with "::".
+    std::string read_qualified_name() {
+        std::string n = adv().text;
+        while (at(Tk::DoubleColon) && peek(1).kind == Tk::Ident) {
+            adv(); n += "::" + adv().text;
+        }
+        return n;
+    }
+    // Lookahead: Ident (:: Ident)+ '{' at the current token.
+    bool at_qualified_brace() const {
+        size_t k = i;
+        if (at(k).kind != Tk::Ident) return false;
+        size_t segs = 1;
+        while (at(k+1).kind == Tk::DoubleColon && at(k+2).kind == Tk::Ident) { k += 2; ++segs; }
+        return segs > 1 && at(k+1).kind == Tk::LBrace;
     }
 
     Loc loc(const Token& t) { return {t.line, t.col}; }
@@ -176,8 +228,15 @@ struct P {
             // handles (not in the table). This lets Type::same() distinguish
             // by-value structs from opaque handles with the same name.
             t->prim = Prim::Void;
-            t->struct_name = tk.text;
-            adv();
+            {
+                Loc ql = loc(tk);
+                std::string qn = read_qualified_name();
+                if (qn.find("::") != std::string::npos)
+                    prog.qualified_type_refs.push_back({qn, ql});
+                else
+                    qn = qualify_type(qn);
+                t->struct_name = qn;
+            }
             break;
         default:
             throw ParseError("expected type", tk.line, tk.col);
@@ -378,7 +437,6 @@ struct P {
     // Flattens the namespace body into the Program's existing vectors,
     // stamping each member's `ns` field with the namespace name. Sema
     // resolves `Name::member` against the qualified names.
-    std::string cur_ns_;   // lexical namespace while parsing a namespace body ("" = top-level)
     void parse_namespace() {
         expect(Tk::Kw_namespace, "'namespace'");
         auto name = expect(Tk::Ident, "namespace name").text;
@@ -713,8 +771,25 @@ struct P {
                 // this to an IntLit in place (docs/planning/plan_ENUMS.md Section 4.2/5).
                 auto ea = std::make_unique<EnumAccessExpr>();
                 ea->loc = e->loc;
-                ea->enum_name = id->name;
-                ea->variant = fn.text;
+                if (at(Tk::DoubleColon)) {
+                    // GA-LANG-03: M::E::B - namespaced enum variant. Namespaces
+                    // do not nest, so exactly three segments and no call.
+                    adv(); // second '::'
+                    const Token& var = expect(Tk::Ident, "variant name after '::'");
+                    if (at(Tk::LParen))
+                        throw ParseError("'" + id->name + "::" + fn.text + "::" + var.text +
+                                         "(...)': namespaces do not nest; a call takes one qualifier",
+                                         e->loc.line, e->loc.col);
+                    if (at(Tk::DoubleColon))
+                        throw ParseError("namespaces do not nest: '" + id->name + "::" + fn.text + "::" +
+                                         var.text + "::...'", peek().line, peek().col);
+                    ea->enum_name = id->name + "::" + fn.text;
+                    ea->variant = var.text;
+                } else {
+                    // two segments: bare E inside namespace M means M::E when declared
+                    ea->enum_name = qualify_type(id->name, /*enum_only=*/true);
+                    ea->variant = fn.text;
+                }
                 e = std::move(ea);
                 continue;
             }
@@ -758,16 +833,20 @@ struct P {
                 e = std::move(c);
             } else if (k==Tk::LBracket) {
                 adv(); // '['
+                // arr[..] whole-array view (docs/spec/COMPILER_PIPELINE.md Section 2 view_suffix)
+                // and GA-LANG-04 sub-slices arr[lo..hi], arr[lo..], arr[..hi].
+                ExprPtr lo, hi;
+                if (!at(Tk::DotDot)) lo = parse_expr();
                 if (at(Tk::DotDot)) {
-                    // arr[..] whole-array view (docs/spec/COMPILER_PIPELINE.md Section 2 view_suffix)
                     adv(); // '..'
+                    if (!at(Tk::RBracket)) hi = parse_expr();
                     expect(Tk::RBracket, "']'");
                     auto v = std::make_unique<ViewExpr>(); v->loc = e->loc; v->base = std::move(e);
+                    v->lo = std::move(lo); v->hi = std::move(hi);
                     e = std::move(v);
                 } else {
-                    ExprPtr idx = parse_expr();
                     expect(Tk::RBracket, "']'");
-                    auto x = std::make_unique<IndexExpr>(); x->loc = e->loc; x->base = std::move(e); x->index = std::move(idx);
+                    auto x = std::make_unique<IndexExpr>(); x->loc = e->loc; x->base = std::move(e); x->index = std::move(lo);
                     e = std::move(x);
                 }
             } else if (k==Tk::Dot) {
@@ -869,6 +948,7 @@ struct P {
                 throw ParseError(std::string("in f-string interpolation: ") + lr.error, rl.line, rl.col);
             }
             P sub_p; sub_p.toks = std::move(lr.toks);
+            sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_; sub_p.cur_ns_ = cur_ns_;
             // F113: the nested parse continues the parent's nesting budgets.
             sub_p.expr_depth = expr_depth;
             sub_p.type_depth = type_depth;
@@ -880,6 +960,8 @@ struct P {
                 Loc rl = remap_loc(expr_line, expr_col, pe.line, pe.col);
                 throw ParseError(pe.what(), rl.line, rl.col);
             }
+            for (auto& qr : sub_p.prog.qualified_type_refs)
+                prog.qualified_type_refs.push_back({qr.name, remap_loc(expr_line, expr_col, qr.loc.line, qr.loc.col)});
             if (sub_p.i != sub_p.toks.size() - 1) {
                 const Token& trailing = sub_p.peek();
                 Loc rl = remap_loc(expr_line, expr_col, trailing.line, trailing.col);
@@ -963,7 +1045,17 @@ struct P {
         case Tk::Ident: {
             std::string name = t.text;
             Loc l = loc(t);
-            adv();
+            bool qual_lit = at_qualified_brace();
+            if (qual_lit) {
+                // GA-LANG-03: `M::P { ... }`. As safe as the bare `Ident {` rule
+                // below: if/while/for/for-each/switch/match all parenthesise
+                // their expression, and a match pattern or guard is followed by `=>`.
+                name = read_qualified_name();
+                prog.qualified_type_refs.push_back({name, l});
+            } else {
+                adv();
+                name = qualify_type(name);
+            }
             if (at(Tk::LBrace)) {
                 // struct literal: TypeName { field: expr, field: expr, ... }
                 // Unambiguous in this grammar: every other place an
@@ -984,7 +1076,7 @@ struct P {
                 expect(Tk::RBrace, "'}'");
                 return sl;
             }
-            auto e = std::make_unique<Ident>(); e->loc = l; e->name = name;
+            auto e = std::make_unique<Ident>(); e->loc = l; e->name = t.text;
             return e;
         }
         case Tk::LParen: { adv(); ExprPtr e=parse_expr(); expect(Tk::RParen,"')'"); return e; }
@@ -1271,10 +1363,18 @@ struct P {
                 if (at(Tk::Ident) && peek().text == "_") {
                     arm.is_wildcard = true;
                     adv();
-                } else if (at(Tk::Ident) && peek(1).kind == Tk::LBrace) {
+                } else if (at(Tk::Ident) && (peek(1).kind == Tk::LBrace || at_qualified_brace())) {
                     // Tier 1 struct destructure pattern: TypeName{field, field: literal, ...}
+                    // (or M::TypeName{...}; a pattern is followed by `=>`, so the
+                    // brace lookahead is unambiguous.)
                     arm.has_struct_pat = true;
-                    arm.struct_pat.struct_name = adv().text;  // the type name
+                    {
+                        Loc ql = loc(peek());
+                        std::string qn = read_qualified_name();
+                        if (qn.find("::") != std::string::npos) prog.qualified_type_refs.push_back({qn, ql});
+                        else qn = qualify_type(qn);
+                        arm.struct_pat.struct_name = qn;  // the type name
+                    }
                     expect(Tk::LBrace, "'{' after struct pattern name");
                     while (!at(Tk::RBrace) && !at(Tk::Eof)) {
                         StructPatternField spf;
@@ -1371,6 +1471,7 @@ struct P {
     }
 
     void parse_program() {
+        prescan_namespaces();
         while (!at(Tk::Eof)) {
             try {
                 // gather annotations
