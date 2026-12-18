@@ -2176,7 +2176,7 @@ struct Checker {
     bool tc_calls_made = false;                                // any CallExpr got a tc_lowered
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
-    bool tc_gc_view_base(const Expr& checked_base) const;
+    bool tc_gc_storage(const Expr& checked_base) const;
     bool tc_arg_is_list(CallExpr& c);
     bool tc_try_builtin_call(CallExpr& c);
     void tc_swap(ExprPtr& slot);
@@ -5776,6 +5776,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
         // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
         ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
+        if (auto* vb = dynamic_cast<ViewExpr*>(ix->base.get())) vb->indexed = true;   // no slice value outlives the access
         const Type* bt = check_expr(*ix->base);
         if (const Type* titems = tc_items(bt)) {
             if (!tc_pristine) {
@@ -5846,7 +5847,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
             : check_expr(*v->base);
         if (const Type* titems = tc_items(bt)) {   // GA-LANG-14: bounded list view
-            if (tc_gc_view_base(*v->base)) {
+            if (!v->indexed && tc_gc_storage(*v->base)) {
                 sema_err("cannot take a view of a bounded list inside a GC object; index it (`p.parts[i]`) "
                     "or copy the elements out", v->loc.line, v->loc.col);
                 e.ty = intern(make_slice(titems->elem)); return e.ty;
@@ -5879,6 +5880,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
         } else if (bt && bt->array_len > 0 && bt->elem) {
             e.ty = intern(make_slice(bt->elem));
+            if (!v->indexed && tc_gc_storage(*v->base))
+                sema_err("cannot take a view of a fixed array inside a GC object; a view does not keep the object alive, "
+                    "so a collection or `delete` would leave it dangling. Index it (`(*p)[i]`, `p.arr[i]`) or copy it "
+                    "into a local first (`let a = *p;` or `let a = p.arr;`, then `a[..]`)", v->loc.line, v->loc.col);
             if (sub) {
                 const int64_t n = int64_t(bt->array_len);
                 int64_t lo = 0, hi = n;
@@ -10056,15 +10061,26 @@ ExprPtr Checker::tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, L
     return vw;
 }
 
-// R2.6: a view of a list reached through a GC object could outlive the object's liveness.
-bool Checker::tc_gc_view_base(const Expr& e) const {
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) {
-        if (f->base && f->base->ty && f->base->ty->is_gc_ref) return true;
-        return f->base && tc_gc_view_base(*f->base);
-    }
-    if (auto* i = dynamic_cast<const IndexExpr*>(&e)) return i->base && tc_gc_view_base(*i->base);
-    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) return v->base && tc_gc_view_base(*v->base);
+// R2.6 (widened): is the STORAGE of this checked place inside a GC object?
+bool Checker::tc_gc_storage(const Expr& e) const {
+    auto fixed_or_list = [&](const Type* t) { return t && !t->is_slice && !t->is_gc_ref && (t->array_len > 0 || tc_items(t)); };
     if (dynamic_cast<const DerefExpr*>(&e)) return true;
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) {
+        if (!f->base || !f->base->ty) return false;
+        if (f->base->ty->is_gc_ref) return true;
+        return tc_gc_storage(*f->base);
+    }
+    if (auto* i = dynamic_cast<const IndexExpr*>(&e)) {
+        if (!i->base || !i->base->ty) return false;
+        if (fixed_or_list(i->base->ty) || dynamic_cast<const ViewExpr*>(i->base.get())) return tc_gc_storage(*i->base);
+        return false;
+    }
+    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+        if (!v->base || !v->base->ty) return false;
+        return fixed_or_list(v->base->ty) ? tc_gc_storage(*v->base) : false;
+    }
+    if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        return (t->then_e && tc_gc_storage(*t->then_e)) || (t->else_e && tc_gc_storage(*t->else_e));
     return false;
 }
 

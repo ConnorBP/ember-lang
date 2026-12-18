@@ -353,6 +353,8 @@ struct ViewExpr : Expr { ExprPtr base;              // arr[..]
     ExprPtr lo, hi;
     bool bounds_proven = false;
     int64_t lo_const = 0, hi_const = 0;
+    // set by sema when this view is the direct base of an IndexExpr, so no slice value outlives the access.
+    bool indexed = false;
     EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
     void release_children(std::vector<ExprPtr>& o) override {
         ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };

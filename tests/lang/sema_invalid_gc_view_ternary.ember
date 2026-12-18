@@ -1,0 +1,11 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// expect-error-count: 2
+// a ternary whose arm is GC storage
+fn main() -> i64 {
+    let a: i64[64];
+    let p = new i64[64]();
+    let c: i64 = 1;
+    let v = c == 1 ? (*p)[..] : a[..];
+    let w = (c == 1 ? *p : a)[..];
+    return v[0] + w[0];
+}

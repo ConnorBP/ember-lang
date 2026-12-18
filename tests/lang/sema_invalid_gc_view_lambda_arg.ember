@@ -1,0 +1,3 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+global g: *i64[64] = null;
+fn main() -> i64 { g = new i64[64](); (*g)[0] = 7; let f = fn(v: i64[]) -> i64 { g = null; gc_collect(); let mut q = new i64[64](); (*q)[0] = 99; return v[0]; }; return f((*g)[..]); }
