@@ -1,0 +1,4 @@
+// import target with a sema error on line 3 (GA-DIAG-01)
+fn bad_sema_fn() -> i64 {
+    return true;
+}

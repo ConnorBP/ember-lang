@@ -1,0 +1,69 @@
+// expect: 100
+// GA-LANG-03: M::E::B in every expression position and match patterns, typed
+// enums named bare inside the namespace and qualified outside it.
+namespace M {
+    enum E { A, B, C }
+    enum T: i32 { X = 10, Y = 20 }
+    struct S { v: i64; w: i64; }
+    global g: i64 = 2;
+    fn tget() -> T { return T::Y; }
+    fn is_x(t: T) -> bool { return t == T::X; }
+}
+namespace E { global A: i64 = 9; }   // a namespace named like M's enum: E::A stays a global
+
+fn classify(v: i64) -> i64 {
+    switch (v) {
+        case M::E::A: return 10;
+        case M::E::B: return 20;
+        default: return 30;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let a: i64 = M::E::B + M::E::C * 2;          // 1 + 4
+    if (a != 5) { return 1; }
+    if (!(M::E::C > M::E::B)) { return 2; }
+    if (classify(M::E::B) != 20) { return 3; }
+    if (classify(7) != 30) { return 4; }
+    let mut r: i64 = 0;
+    match (a) {
+        M::E::A => { r = 1; }
+        5 => { r = 2; }
+        _ => { r = 3; }
+    }
+    if (r != 2) { return 5; }
+    // guard
+    match (a) {
+        5 if a == (M::E::C as i64) + 3 => { r = 40; }
+        _ => { r = 50; }
+    }
+    if (r != 40) { return 6; }
+    // struct-pattern field literal
+    let s: M::S = M::S { v: M::E::C, w: 9 };
+    match (s) {
+        M::S{v: M::E::C, w} => { r = r + w; }
+        _ => { r = 0; }
+    }
+    if (r != 49) { return 7; }
+    // try / throw / catch
+    try {
+        r = M::E::B;
+        throw M::E::C as i64;
+    } catch (e) {
+        r = r + e;
+    }
+    if (r != 3) { return 8; }
+    // match on a namespace global
+    match (M::g) {
+        M::E::C => { r = 77; }
+        _ => { r = 0; }
+    }
+    if (r != 77) { return 9; }
+    // typed enums: bare T inside M, M::T outside
+    let t: M::T = M::tget();
+    if (t != M::T::Y) { return 10; }
+    if (!M::is_x(M::T::X)) { return 11; }
+    if (E::A != 9) { return 12; }
+    return 100;
+}

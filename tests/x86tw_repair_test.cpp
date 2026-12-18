@@ -80,6 +80,13 @@
 #include "../src/ember_pass.hpp"
 #include "../src/thin_ir.hpp"
 
+#if defined(__x86_64__) && defined(__linux__)
+#include <csignal>
+#include <cstring>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -317,6 +324,67 @@ TwEmit tw_emit_only(const std::string& src, const NativeTable& nt, bool legacy_g
     }
     return out;
 }
+#if defined(__x86_64__) && defined(__linux__)
+// Execute the tree-walker's code for a LEAF `main` (no globals, natives,
+// string frame copies or calls: the bytes need no fixups) on a Linux x86-64
+// host through the Win64 calling convention the tree-walker emits. Returns
+// false when the source does not compile or has fixups.
+bool tw_exec_leaf(const std::string& src, int64_t& out, std::string& err) {
+    auto lr = tokenize(src, "<tw_exec>");
+    if (!lr.ok) { err = "lex: " + lr.error; return false; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { err = "parse: " + pr.error; return false; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    auto layouts = build_struct_layouts(prog);
+    NativeTable nt;
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) { err = "sema: " + (sr.errors.empty() ? std::string() : sr.errors[0].msg); return false; }
+    g_globals_for_codegen = nullptr;
+    CodeGenCtx ctx;
+    ctx.globals_base = 0x10000000;
+    ctx.dispatch_base = 0x20000000;
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    ctx.use_context_reg = false;
+    for (auto& fn : prog.funcs) {
+        if (fn.name != "main") continue;
+        CompiledFn cf;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &err)) return false;
+        if (!cf.abs_fixups.empty() || !cf.native_fixups.empty()) { err = "main has fixups"; return false; }
+        size_t total = cf.bytes.size() + cf.rodata.size();
+        size_t sz = (total + 4095) & ~size_t(4095);
+        void* p = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { err = "mmap"; return false; }
+        std::memcpy(p, cf.bytes.data(), cf.bytes.size());
+        if (!cf.rodata.empty()) std::memcpy(static_cast<char*>(p) + cf.bytes.size(), cf.rodata.data(), cf.rodata.size());
+        mprotect(p, sz, PROT_READ | PROT_EXEC);
+        typedef int64_t (__attribute__((ms_abi)) *fn_t)(void*, void*, void*, void*);
+        out = reinterpret_cast<fn_t>(p)(nullptr, nullptr, nullptr, nullptr);
+        munmap(p, sz);
+        return true;
+    }
+    err = "no main";
+    return false;
+}
+// Run the same thing in a forked child: true when it died of SIGILL (ud2, the
+// tree-walker's trap).
+bool tw_traps_leaf(const std::string& src) {
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        int64_t v = 0; std::string e;
+        _exit(tw_exec_leaf(src, v, e) ? 0 : 3);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return WIFSIGNALED(st) && WTERMSIG(st) == SIGILL;
+}
+#endif
 // The `n` bytes right after the first `add rsp, imm32` (48 81 C4 imm32) that
 // follows the baked imm64 `target` (a native's call site), or {} if absent.
 std::vector<uint8_t> bytes_after_call_cleanup_n(const std::vector<uint8_t>& b, const void* target,
@@ -814,6 +882,140 @@ int main() {
                   (std::string("[15] tree-walker emits defer-on-throw fixture ") + nm).c_str(), r.err);
         }
     }
+
+    // [16] GA-LANG-04: len(x) / .len on the tree-walker (the Win64 engine for any
+    // fn with for-each/match/defer). Emit-only on every host; EXECUTED on
+    // Linux x86-64 for leaf mains (the bytes need no fixups).
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"slices", "shadowing", "user_fn", "matchdefer"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_len_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[16] tree-walker emits len fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"slice+array+literal",
+             "fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..];"
+             " return len(s) + s.len + len(a) + \"ab\".len; }", 14},
+            {"loop bound",
+             "fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..]; let mut i: i64 = 0;"
+             " let mut acc: i64 = 0; while (i < s.len) { acc += s[i]; i += 1; } return acc; }", 10},
+            {"method form + const",
+             "fn main() -> i64 { let a: i64[5] = [1, 2, 3, 4, 5]; let s = a[..];"
+             " return s.len() * 10 + a.len; }", 55},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[16] tree-walker executes len leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[3] = [1, 2, 3]; let s = a[..]; return s[s.len]; }"),
+              "[16] tree-walker traps (SIGILL) on s[s.len]", "");
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_len_matchdefer.ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[16] tree-walker executes valid_len_matchdefer == %lld (got %lld)",
+                          (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
+    // [17] GA-LANG-04 part 2: sub-slicing s[a..b] / s[a..] / s[..b] on the
+    // tree-walker. Emit-only on every host; EXECUTED on Linux x86-64 for leaf
+    // mains.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        // (order / escape_ok / const_interplay use global arrays, which this
+        // harness cannot wire without typed globals_offsets: not emitted here.)
+        for (const char* nm : {"basic", "order_leaf", "const_bounds", "matchdefer",
+                               "loop_inrange", "loop_hi_inrange"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_subslice_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[17] tree-walker emits sub-slice fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"slice lo..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let s = a[..]; let t = s[1..3];"
+             " return t.len * 1000 + t[0] + t[1]; }", 2050},
+            {"slice lo.. and ..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let s = a[..]; let t = s[4..]; let u = s[..2];"
+             " return t.len * 1000 + u.len * 100 + t[1] + u[1]; }", 2280},
+            {"array lo..hi / lo.. / ..hi",
+             "fn main() -> i64 { let a: i64[6] = [10, 20, 30, 40, 50, 60]; let x = a[1..3]; let y = a[5..]; let z = a[..1];"
+             " return x[1] + y[0] + z[0] + x.len + y.len + z.len; }", 30 + 60 + 10 + 4},
+            {"zero-length",
+             "fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..];"
+             " return s[2..2].len + s[s.len..].len + s[..0].len + a[4..].len + a[..0].len; }", 0},
+            {"nested sub-slice + write-through",
+             "fn main() -> i64 { let mut a: i64[6] = [1, 2, 3, 4, 5, 6]; let s = a[..]; let t = s[1..][2..5];"
+             " t[0] = 77; return a[3] + t.len; }", 80},
+            {"runtime bounds",
+             "fn main() -> i64 { let a: i64[6] = [1, 2, 3, 4, 5, 6]; let s = a[..]; let lo: i64 = 2; let hi: i32 = 5;"
+             " let t = s[lo..hi]; return t[0] + t.len; }", 6},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[17] tree-walker executes sub-slice leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[3] = [1, 2, 3]; let s = a[..]; let h: i64 = 2; return s[1..h + 2].len; }"),
+              "[17] tree-walker traps (SIGILL) on hi > len", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let lo: i64 = 3; let hi: i64 = 2; return a[lo..hi].len; }"),
+              "[17] tree-walker traps (SIGILL) on lo > hi", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s = a[..]; let lo: i64 = 0 - 1; return s[lo..].len; }"),
+              "[17] tree-walker traps (SIGILL) on a negative lo", "");
+        for (const char* nm : {"order_leaf", "matchdefer"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_subslice_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[17] tree-walker executes valid_subslice_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
 
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

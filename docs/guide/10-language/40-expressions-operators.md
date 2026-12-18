@@ -245,15 +245,22 @@ is really a call to the free function `string_length(report)`. There is no hidde
 
 ## View Syntax (Array to Slice)
 
-`arr[..]`
+`arr[..]`, `x[a..b]`, `x[a..]`, `x[..b]`
 
-`arr[..]` converts a whole fixed-size array (`T[N]`) into a slice (`T[]`) view over the same elements. This is the only slicing syntax in this version of Ember: there is no partial-range slicing (no `arr[1..3]`), only the full-array view conversion.
+`arr[..]` converts a whole fixed-size array (`T[N]`) into a slice (`T[]`) view over the same elements. The
+range forms narrow an array or a slice to the elements from `a` up to (not including) `b`; either bound may be
+left out (`a` defaults to 0, `b` to the length). The result always has exactly the slice type of the source, so
+`s[1..3]` of an `i32[]` is an `i32[]` that borrows the same storage.
+
+The bounds must satisfy `0 <= a <= b <= len`; otherwise the program traps with a bounds error (an array with
+literal bounds is checked at compile time instead). `s[2..2]` is a valid empty slice. The base, `a` and `b`
+are evaluated in that order, once each. `len(x)`, `x.len()` and `x.len` give the length as an `i64`.
 
 ```ember
 fn sum_slice(s: i32[]) -> i32 {
     let mut total: i32 = 0;
-    let mut i: u32 = 0u;
-    while (i < s.slice_length()) {
+    let mut i: i64 = 0;
+    while (i < s.len) {
         total += s[i];
         i++;
     }
@@ -262,7 +269,7 @@ fn sum_slice(s: i32[]) -> i32 {
 
 fn sum_array() -> i32 {
     let values: i32[5] = [1, 2, 3, 4, 5];
-    return sum_slice(values[..]);
+    return sum_slice(values[..]) + sum_slice(values[1..3]);   // 15 + 5
 }
 ```
 

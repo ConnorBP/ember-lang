@@ -40,6 +40,7 @@ int main(int argc, char** argv) { return ember_bundle::command(argc, argv); }
 #include "../src/sema.hpp"
 #include "../src/codegen.hpp"         // CodeGenCtx, compile_func, g_globals_for_codegen, GlobalsBlock
 #include "../src/import.hpp"          // resolve_imports
+#include "diag_util.hpp"              // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/jit_memory.hpp"      // free_executable
 #include "../src/globals.hpp"         // eval_global_initializers, GlobalInitCtx
 #include "../src/module_registry.hpp"
@@ -222,28 +223,30 @@ static bool compile_to_em_module(const fs::path& file,
     std::string base_dir = file.parent_path().u8string();
     std::unordered_set<std::string> seen;
     std::string src;
+    const std::string display_file = file.u8string();
+    SourceMap smap;
     try {
         std::string canon = fs::weakly_canonical(file).u8string();
         seen.insert(canon);
-        src = resolve_imports(raw, base_dir, seen);
+        src = resolve_imports(raw, base_dir, seen, &smap, display_file);
     } catch (const std::exception& e) {
-        err_out = std::string("ember_bundle: import error: ") + e.what();
+        err_out = "ember_bundle: import error: ";
+        if (smap.err_line) err_out += smap.err_file + ":" + std::to_string(smap.err_line) + ": ";
+        err_out += e.what();
         return false;
     }
 
     // ---- lex ----
-    const std::string display_file = file.u8string();
     auto lr = tokenize(src, display_file.c_str());
     if (!lr.ok) {
-        err_out = "ember_bundle: lex error (" + std::to_string(lr.err_line) + ":" +
-                  std::to_string(lr.err_col) + "): " + lr.error;
+        err_out = "ember_bundle: lex error: " + format_diag(smap, lr.err_line, lr.err_col, lr.error);
         return false;
     }
 
     // ---- parse ----
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) {
-        err_out = "ember_bundle: parse error: " + pr.error;
+        err_out = "ember_bundle: parse error: " + parse_diag_text(smap, pr);
         return false;
     }
     if (pr.program.funcs.empty()) {
@@ -303,7 +306,7 @@ static bool compile_to_em_module(const fs::path& file,
     auto sr = sema(pr.program, natives, slots, permissions, &overloads, &struct_layouts, &module_exports);
     if (!sr.ok) {
         std::string msg = "ember_bundle: sema errors (" + std::to_string(sr.errors.size()) + "):";
-        for (auto& e : sr.errors) msg += "\n  line " + std::to_string(e.line) + ": " + e.msg;
+        for (auto& e : sr.errors) msg += "\n  " + format_diag(smap, e.line, e.col, e.msg);
         err_out = msg;
         return false;
     }

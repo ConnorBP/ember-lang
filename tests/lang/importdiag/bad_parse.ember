@@ -1,0 +1,2 @@
+// import target with a parse error on line 2 (GA-DIAG-01)
+fn bad_parse_fn( -> i64 { return 1; }

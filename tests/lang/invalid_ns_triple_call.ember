@@ -1,0 +1,5 @@
+// expect-error: namespaces do not nest; a call takes one qualifier
+namespace M { enum E { A, B } fn f() -> i64 { return 1; } }
+fn main() -> i64 {
+    return M::E::f();
+}

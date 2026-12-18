@@ -18,6 +18,7 @@
 //   log(code) -> void   (a script->host signal, asserted in the test)
 #include "lexer.hpp"
 #include "parser.hpp"
+#include "diag_util.hpp"
 #include "sema.hpp"
 #include "codegen.hpp"
 #include "engine.hpp"
@@ -164,14 +165,15 @@ static CodeGenCtx make_game_ctx(GameModule& m, const NativeTable& natives) {
 
 static std::unique_ptr<GameModule> compile_game(const std::string& src, const NativeTable& natives) {
     auto m = std::make_unique<GameModule>();
-    auto lr = tokenize(src, "<game>"); if (!lr.ok) { std::fprintf(stderr, "lex: %s\n", lr.error.c_str()); return nullptr; }
-    auto pr = parse(std::move(lr.toks)); if (!pr.ok) { std::fprintf(stderr, "parse: %s\n", pr.error.c_str()); return nullptr; }
+    SourceMap smap; smap.files.push_back("<game>");  // no imports: identity map
+    auto lr = tokenize(src, "<game>"); if (!lr.ok) { std::fprintf(stderr, "lex: %s\n", format_diag(smap, lr.err_line, lr.err_col, lr.error).c_str()); return nullptr; }
+    auto pr = parse(std::move(lr.toks)); if (!pr.ok) { std::fprintf(stderr, "parse: %s\n", parse_diag_text(smap, pr).c_str()); return nullptr; }
     m->prog = std::move(pr.program);
     m->slots = assign_script_slots(m->prog);   // qualified keys (F89)
     OpOverloadTable ov;  // game natives have no operator overloads
     m->layouts = build_struct_layouts(m->prog); m->prog.string_xor_key = 0;
     auto sr = sema(m->prog, natives.natives, m->slots, 0, &ov, &m->layouts);
-    if (!sr.ok) { std::fprintf(stderr, "sema:\n"); for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str()); return nullptr; }
+    if (!sr.ok) { std::fprintf(stderr, "sema:\n"); for (auto& e : sr.errors) std::fprintf(stderr, "  %s\n", format_diag(smap, e.line, e.col, e.msg).c_str()); return nullptr; }
     // K5: every function the host will call through ember_call_void.
     for (const char* ann : {"entry", "on_tick", "event"}) {
         for (const auto& af : get_annotated_functions(m->prog, ann)) {
