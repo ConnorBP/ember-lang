@@ -1,0 +1,11 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-2: pop(L).arr[..] where the popped element is a struct holding a fixed array
+struct In { arr: i64[4]; }
+struct S { parts: In[..4]; }
+fn main() -> i64 {
+    let mut p = new S();
+    let a = In { arr: [7, 1, 2, 3] };
+    push(p.parts, a);
+    let v = pop(p.parts).arr[..];
+    return v[0];
+}
