@@ -22,7 +22,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__))
+#elif defined(__APPLE__) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)))
 #define EMBER_CORO_POSIX_CTX 1
 #include <sys/mman.h>       // mmap/munmap for the coroutine stack
 #include <unistd.h>         // sysconf
@@ -448,7 +448,7 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
     top &= ~uintptr_t(15);   // 16-byte align
     raw->coro_ctx   = CoroCtx{};
     raw->caller_ctx = CoroCtx{};
-#if defined(__APPLE__)
+#if defined(__APPLE__) || (defined(__linux__) && defined(__aarch64__))
     raw->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&coro_trampoline_posix);
     raw->coro_ctx.sp       = static_cast<int64_t>(top);
 #elif defined(__linux__) && defined(__x86_64__)

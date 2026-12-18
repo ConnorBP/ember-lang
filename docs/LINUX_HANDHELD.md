@@ -72,6 +72,8 @@ bash console/linux/test_qemu_aarch64.sh
 bash console/linux/test_qemu_aarch64.sh --compare-native ./build_linux/ember_pocket_native
 ```
 
+The aarch64 `ember_cli` runs scripts through the native AArch64 JIT (hello.ember exits 109). Under QEMU always use a coherent glibc runtime: on a multiarch host run `qemu-aarch64 -cpu cortex-a35 <bin>` (no `-L`); otherwise use `qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib <bin>`. Never use plain `-L /usr/aarch64-linux-gnu`: it mixes the cross ld.so with the host libc and `pthread_create` hangs at startup. To run the whole ctest suite under QEMU, configure with `-DCMAKE_CROSSCOMPILING_EMULATOR="qemu-aarch64;-cpu;cortex-a35"`.
+
 ### Running Headless and Live-Run Tests
 
 ```bash

@@ -14,8 +14,12 @@ endif()
 get_filename_component(input_name "${INPUT_SOURCE}" NAME_WE)
 set(stdin_file "${CMAKE_CURRENT_BINARY_DIR}/selfhost_preview_stdin_${input_name}.txt")
 file(WRITE "${stdin_file}" "${INPUT_SOURCE}\n")
+set(_emu "")
+if(DEFINED EMULATOR AND NOT EMULATOR STREQUAL "")
+    separate_arguments(_emu UNIX_COMMAND "${EMULATOR}")
+endif()
 execute_process(
-    COMMAND "${PREVIEW_EXE}"
+    COMMAND ${_emu} "${PREVIEW_EXE}"
     INPUT_FILE "${stdin_file}"
     RESULT_VARIABLE rc
     OUTPUT_VARIABLE out

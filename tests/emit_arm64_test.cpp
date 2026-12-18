@@ -109,6 +109,16 @@ static double n_add_d(double a, double b) { return a + b; }
 // f32(f32,f32) native for a float native-call probe.
 static float n_add_f(float a, float b) { return a + b; }
 
+// bool() native that returns DIRTY upper bits: AAPCS64 only defines the low 8
+// bits of a bool return (aarch64-linux-gnu leaves bits 8-63 unspecified), so the
+// emitter must normalize. Low byte is 0 (false) but the whole x0 is non-zero.
+static int64_t n_dirtybool_false(int64_t) { return 0x100; }
+// Low byte is 1 (true) with garbage above.
+static int64_t n_dirtybool_true(int64_t) { return int64_t(0xABCDEF01ULL << 8 | 1); }
+
+// Zero-arg native: its call site must stay serializable (symbolic NativeSig).
+static int64_t n_zero() { return 42; }
+
 // Compile `src` through lex/parse/sema/lower_function/emit_arm64. Returns the
 // module with all fns finalized + installed in the dispatch table. Safety is
 // OFF (use_context_reg=false, no budget/depth checks) so the JIT'd code never
@@ -141,6 +151,15 @@ static std::unique_ptr<M> compile(const std::string& src) {
         NativeSig s4; s4.name = "add_f"; s4.fn_ptr = (void*)&n_add_f;
         s4.ret = type_f32(); s4.params = {type_f32(), type_f32()};
         natives["add_f"] = s4;
+        NativeSig s5; s5.name = "dirty_false"; s5.fn_ptr = (void*)&n_dirtybool_false;
+        s5.ret = type_bool(); s5.params = {type_i64()};
+        natives["dirty_false"] = s5;
+        NativeSig s6; s6.name = "dirty_true"; s6.fn_ptr = (void*)&n_dirtybool_true;
+        s6.ret = type_bool(); s6.params = {type_i64()};
+        natives["dirty_true"] = s6;
+        NativeSig s7; s7.name = "zero_n"; s7.fn_ptr = (void*)&n_zero;
+        s7.ret = type_i64();
+        natives["zero_n"] = s7;
     }
     ext_string::register_natives(natives);
     ext_array::register_natives(natives);
@@ -620,6 +639,54 @@ int main() {
             ck(r0 == 42, b);
             std::snprintf(b, sizeof b, "[5] g(-5) == -10 (got %lld)", (long long)r1);
             ck(r1 == -10, b);
+        }
+    }
+
+    // ── 5b. bool-returning native with dirty upper bits, consumed in a branch ──
+    {
+        const char* src =
+            "fn f(x: i64) -> i64 { if (dirty_false(x)) { return 100; } return 7; }\n"
+            "fn t(x: i64) -> i64 { if (dirty_true(x)) { return 5; } return 9; }\n"
+            "fn n(x: i64) -> i64 { if (!dirty_false(x)) { return 3; } return 4; }\n"
+            "fn a(x: i64) -> i64 { if (dirty_false(x) && x > 0) { return 11; } return 12; }\n"
+            "fn o(x: i64) -> i64 { if (dirty_false(x) || x < 0) { return 21; } return 22; }\n"
+            "fn e(x: i64) -> i64 { if (dirty_false(x) == dirty_true(x)) { return 31; } return 32; }\n"
+            "fn r(x: i64) -> bool { return dirty_false(x); }\n"
+            "fn rr(x: i64) -> i64 { if (r(x)) { return 41; } return 42; }\n"
+            "fn id(b: bool) -> bool { return b; }\n"
+            "fn p(x: i64) -> i64 { if (id(dirty_false(x))) { return 51; } return 52; }\n"
+            "fn s(x: i64) -> i64 { let v: bool = dirty_false(x); let w: bool = dirty_true(x); if (v == w) { return 61; } return 62; }\n"
+            "fn main() -> i64 { return f(1) * 10 + t(1); }\n";  // 7*10+5 = 75
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[5b] bool native (dirty upper bits): compiles");
+        if (m) {
+            struct { const char* fn; int64_t want; } cases[] = {
+                {"f", 7}, {"t", 5}, {"n", 3}, {"a", 12}, {"o", 22}, {"e", 32}, {"rr", 42}, {"r", 0}, {"p", 52}, {"s", 62}, {"main", 75}};
+            for (auto& c : cases) {
+                int64_t r = call1(*m, c.fn, 1);
+                if (std::string(c.fn) == "main") r = call0(*m, "main");
+                char b[160];
+                std::snprintf(b, sizeof b, "[5b] bool native (dirty upper bits) via %s == %lld (got %lld)",
+                              c.fn, (long long)c.want, (long long)r);
+                ck(r == c.want, b);
+            }
+        }
+    }
+
+    // ── 5c. zero-arg native stays serializable (regression: arg_types.empty()
+    //        used to mark every zero-arg native call non-serializable) ──
+    {
+        auto m = compile("fn main() -> i64 { return zero_n() + 1; }\n");  // 43
+        ck(m.get() != nullptr, "[5c] zero-arg native: compiles");
+        if (m) {
+            int64_t r = call0(*m, "main");
+            char b[160];
+            std::snprintf(b, sizeof b, "[5c] zero_n()+1 == 43 (got %lld)", (long long)r);
+            ck(r == 43, b);
+            std::string why;
+            for (auto& f : m->fns) if (!f.non_serializable_reason.empty()) why = f.non_serializable_reason;
+            std::snprintf(b, sizeof b, "[5c] zero-arg native call is serializable (reason='%.100s')", why.c_str());
+            ck(why.empty(), b);
         }
     }
 

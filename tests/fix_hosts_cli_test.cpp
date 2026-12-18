@@ -422,10 +422,36 @@ static Child run(const std::vector<std::string>& args, int timeout_s = 60,
         int fd = open(outp.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
         if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(127);
+        // Cross-compiled ctest (CMAKE_CROSSCOMPILING_EMULATOR): a bundled exe
+        // is a foreign ELF the kernel cannot exec without binfmt_misc, so
+        // prefix ELF targets with $EMBER_TEST_EMULATOR (the ember_cli path is
+        // already a /bin/sh launcher). Unset on native runs: no change.
+        std::vector<std::string> full;
+        bool use_emu = false;
+        if (const char* emu = std::getenv("EMBER_TEST_EMULATOR"); emu && *emu) {
+            char magic[4] = {};
+            if (FILE* f = std::fopen(args[0].c_str(), "rb")) {
+                const size_t got = std::fread(magic, 1, 4, f);
+                std::fclose(f);
+                if (got == 4 && std::memcmp(magic, "\x7f" "ELF", 4) == 0) {
+                    use_emu = true;
+                    std::string w;
+                    for (const char* q = emu;; ++q) {
+                        if (*q == ' ' || *q == '\0') { if (!w.empty()) full.push_back(w); w.clear(); }
+                        else w += *q;
+                        if (*q == '\0') break;
+                    }
+                }
+            }
+        }
+        full.insert(full.end(), args.begin(), args.end());
         std::vector<char*> av;
-        for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+        for (const auto& a : full) av.push_back(const_cast<char*>(a.c_str()));
         av.push_back(nullptr);
-        execv(av[0], av.data());
+        // The emulator prefix (e.g. "qemu-aarch64") is a bare name: PATH search
+        // only on that path; native runs keep plain execv.
+        if (use_emu) execvp(av[0], av.data());
+        else         execv(av[0], av.data());
         _exit(127);
     }
     int status = 0;

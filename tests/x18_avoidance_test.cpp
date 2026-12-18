@@ -9,8 +9,9 @@
 // representative JIT'd function (arithmetic, calls, loads/stores, control
 // flow, struct access, returns) for any instruction whose register fields
 // encode x18 (register 18) — in every common AArch64 instruction format the
-// emitter uses — + asserts NONE found. It also assembles
-// darwin_arm64_ctx_switch.S with clang and scans those bytes (the switch
+// emitter uses — + asserts NONE found. It also scans the bytes of
+// darwin_arm64_ctx_switch.S (macOS: assembled with clang -x assembler-with-cpp;
+// Linux AArch64: the linked ember_ctx_switch symbol, scanned in-process) (the switch
 // saves/restores x19-x28 + x29/x30 + SP; by design it does NOT touch x18 —
 // this pins that invariant at the byte level).
 //
@@ -19,7 +20,12 @@
 // fn that WROTE x18 would corrupt the platform register before any assertion
 // could fire). The byte-scan is deterministic + needs no x18 access.
 //
-// Build & run (macOS arm64): built as a CTest (Apple-gated) in CMakeLists.txt.
+// Build & run (macOS arm64 and Linux aarch64): built as a CTest in CMakeLists.txt.
+#include <cstdlib>
+#include <cstring>
+#if defined(__linux__)
+extern "C" void ember_ctx_switch(void* from, void* to);  // src/darwin_arm64_ctx_switch.S
+#endif
 #include "../src/thin_emit.hpp"       // emit_arm64
 #include "../src/thin_lower.hpp"      // lower_function
 #include "../src/thin_ir.hpp"
@@ -246,43 +252,67 @@ int main() {
         }
     }
 
-    // (2) Assemble the Darwin coroutine context switch (the hand-written
-    //     src/darwin_arm64_ctx_switch.S) with clang + scan the object bytes.
-    //     The switch saves/restores x19-x28 + x29/x30 + SP; by design it does
-    //     NOT touch x18 (Apple's platform register). This pins that invariant
-    //     at the byte level so a future edit that accidentally saves x18 is
-    //     caught. Skipped (not a FAIL) if clang is unavailable.
+    // (2) Scan the coroutine context switch (src/darwin_arm64_ctx_switch.S,
+    //     shared by Darwin and Linux AArch64) for any x18 reference. The switch
+    //     saves/restores x19-x28 + x29/x30 + SP + d8-d15; by design it does NOT
+    //     touch x18 (Apple's reserved platform register; an ordinary
+    //     caller-saved temporary on Linux, which the switch also must not
+    //     clobber for its caller's sake). This pins that invariant at the byte
+    //     level.
+    //     - Linux: the .S is linked into the binary, so scan the linked
+    //       `ember_ctx_switch` bytes in-process, from its address through its
+    //       single terminating `ret` (0xd65f03c0).
+    //     - macOS: assemble the .S (-x assembler-with-cpp: it uses macros) and
+    //       read __TEXT,__text with otool.
+    //     Absence of the toolchain on macOS is a SKIP; but if the assembler
+    //     runs and yields nothing/garbage that is a FAIL.
+#if defined(__linux__)
     {
-        // Assemble just the .S to a temp .o, then read its __TEXT,__text bytes
-        // with otool (the .S is #ifdef __APPLE__ so it assembles on this host).
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(&ember_ctx_switch);
+        std::vector<uint8_t> bytes;
+        bool found_ret = false;
+        for (size_t i = 0; i < 1024; i += 4) {
+            bytes.insert(bytes.end(), p + i, p + i + 4);
+            uint32_t w; std::memcpy(&w, p + i, 4);
+            if (w == 0xd65f03c0u) { found_ret = true; break; }
+        }
+        ck(found_ret && bytes.size() >= 40, "[2] linked ember_ctx_switch located (ends in ret)");
+        if (found_ret) {
+            int hit = scan_for_x18(bytes.data(), bytes.size(), "ctx_switch");
+            char msg[128];
+            std::snprintf(msg, sizeof msg, "[2] ctx_switch (%zu bytes) has NO x18 reference", bytes.size());
+            ck(hit < 0, msg);
+        }
+    }
+#else
+    {
         // otool -X suppresses the 2-line header; each remaining line is
         // `address hexbytes...` so sed strips the leading address column before
         // xxd -r -p turns the hex into raw bytes.
-        const char* src_s = "../src/darwin_arm64_ctx_switch.S";
-        FILE* p = popen(
-            "clang -c -arch arm64 -x assembler ../src/darwin_arm64_ctx_switch.S "
-            "-o /tmp/_x18_ctx_switch.o 2>/dev/null && "
-            "/usr/bin/otool -X -s __TEXT __text /tmp/_x18_ctx_switch.o 2>/dev/null "
-            "| sed 's/^[0-9a-f]* //' | /usr/bin/xxd -r -p 2>/dev/null",
-            "r");
-        if (!p) {
-            std::printf("[SKIP] [2] ctx_switch scan (popen failed)\n");
+        int asm_rc = std::system(
+            "clang -c -arch arm64 -x assembler-with-cpp ../src/darwin_arm64_ctx_switch.S "
+            "-o /tmp/_x18_ctx_switch.o 2>/dev/null");
+        if (asm_rc != 0) {
+            std::printf("[SKIP] [2] ctx_switch scan (clang unavailable, rc=%d)\n", asm_rc);
         } else {
+            FILE* p = popen(
+                "/usr/bin/otool -X -s __TEXT __text /tmp/_x18_ctx_switch.o 2>/dev/null "
+                "| sed 's/^[0-9a-f]* //' | /usr/bin/xxd -r -p 2>/dev/null",
+                "r");
             std::vector<uint8_t> bytes;
-            unsigned char buf[4096];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof(buf), p)) > 0)
-                bytes.insert(bytes.end(), buf, buf + n);
-            pclose(p);
-            if (bytes.empty()) {
-                std::printf("[SKIP] [2] ctx_switch scan (clang/otool/xxd unavailable or empty)\n");
-            } else {
-                // otool prints each instruction as a 32-bit hex WORD (e.g.
-                // "a9005013" for stp x19,x20,[x0]), so `xxd -r -p` yields the
-                // word's bytes most-significant first. scan_for_x18 decodes
-                // little-endian, so swap each word back to memory order —
-                // otherwise every instruction is decoded byte-reversed and the
-                // scan is meaningless (it false-positived on ldp d12,d13).
+            if (p) {
+                unsigned char buf[4096];
+                size_t n;
+                while ((n = fread(buf, 1, sizeof(buf), p)) > 0)
+                    bytes.insert(bytes.end(), buf, buf + n);
+                pclose(p);
+            }
+            // clang assembled it, so an empty result is a real failure.
+            ck(!bytes.empty(), "[2] ctx_switch assembled and extracted (non-empty)");
+            if (!bytes.empty()) {
+                // otool prints each instruction as a 32-bit hex WORD, so
+                // `xxd -r -p` yields the word's bytes most-significant first.
+                // scan_for_x18 decodes little-endian: swap each word back.
                 for (size_t i = 0; i + 4 <= bytes.size(); i += 4) {
                     std::swap(bytes[i], bytes[i + 3]);
                     std::swap(bytes[i + 1], bytes[i + 2]);
@@ -294,6 +324,7 @@ int main() {
             }
         }
     }
+#endif
 
     std::printf("\nx18_avoidance_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

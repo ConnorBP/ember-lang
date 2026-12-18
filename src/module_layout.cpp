@@ -1436,14 +1436,18 @@ asm(
 // user argument). Mach-O prefixes C symbols with '_'.
 #if defined(__APPLE__)
 #define EMBER_PAD_STUB_SYM "_ember_keyed_padding_trap_r14"
+#define EMBER_PAD_STUB_TYPE ""
 #else
 #define EMBER_PAD_STUB_SYM "ember_keyed_padding_trap_r14"
+#define EMBER_PAD_STUB_TYPE ".type " EMBER_PAD_STUB_SYM ", %function\n"
 #endif
 asm(
     ".text\n"
     ".p2align 2\n"
     ".globl " EMBER_PAD_STUB_SYM "\n"
+    EMBER_PAD_STUB_TYPE
     EMBER_PAD_STUB_SYM ":\n"
+    "  hint #34\n"
     "  cbz x19, 1f\n"                // null ctx? skip the record
     "  mov w9, #8\n"                 // TrapReason::KeyedDispatchPadding
     "  strb w9, [x19, #16]\n"        // ctx->last_trap (offset pinned above)
@@ -1456,6 +1460,7 @@ asm(
     "  ret\n"
 );
 #undef EMBER_PAD_STUB_SYM
+#undef EMBER_PAD_STUB_TYPE
 #else
 // No context-register-aware stub exists for this target: the first argument
 // register is a USER argument here, never the context, so this fallback must
