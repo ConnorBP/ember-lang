@@ -1,0 +1,10 @@
+// expect-trap: bounds check
+// GA-LANG-04: hi > len traps (non-constant bounds).
+fn mk(n: i64) -> i64 { return n + 3; }
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let s: i64[] = a[..];
+    let hi: i64 = mk(3);
+    let t: i64[] = s[1..hi];
+    return t.len;
+}

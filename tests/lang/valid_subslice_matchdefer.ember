@@ -1,0 +1,32 @@
+// expect: 0
+// GA-LANG-04: a single leaf main (no helpers, globals, natives or strings)
+// with match + defer + for-each + sub-slices + .len: the Win64 tree-walker
+// path. Returns 0 when every check holds.
+fn main() -> i64 {
+    let mut a: i64[6] = [1, 2, 3, 4, 5, 6];
+    let mut hit: i64 = 0;
+    defer hit = hit + 1;
+    let s: i64[] = a[..];
+    let mut acc: i64 = 0;
+    for (x in s[1..4]) { acc += x; }
+    if (acc != 9) { return 1; }
+    let lo: i64 = 2;
+    let t: i64[] = s[lo..];
+    match (t.len) {
+        4 => { acc = 100; }
+        _ => { return 2; }
+    }
+    let u: i64[] = t[1..][..2];
+    if (u.len != 2 || u[0] != 4 || u[1] != 5) { return 3; }
+    u[0] = 40;
+    if (a[3] != 40) { return 4; }
+    if (a[..0].len != 0 || s[6..].len != 0 || s[s.len..].len != 0) { return 5; }
+    let k: i32 = 1;
+    let v: i64[] = a[k..k + 2];
+    match (v[0]) {
+        2 => { acc += v.len; }
+        _ => { return 6; }
+    }
+    if (acc != 102) { return 7; }
+    return 0;
+}

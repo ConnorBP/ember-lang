@@ -1,0 +1,5 @@
+// expect-error: enum 'M::E' has no variant 'Z'
+namespace M { enum E { A, B } }
+fn main() -> i64 {
+    return M::E::Z;
+}

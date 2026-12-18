@@ -1,0 +1,12 @@
+// expect: 31
+// GA-LANG-03: `new M::P{...}` and `*M::P` (GC heap reference to a namespaced struct).
+namespace M {
+    struct P { x: i64; y: i64; }
+}
+fn mk(a: i64, b: i64) -> *M::P { return new M::P { x: a, y: b }; }
+fn main() -> i64 {
+    let mut p: *M::P = mk(10, 21);
+    let r: i64 = (*p).x + (*p).y;
+    delete p;
+    return r;
+}

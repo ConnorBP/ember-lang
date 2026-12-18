@@ -1,0 +1,14 @@
+// expect: 42
+// GA-LANG-03: qualified names inside f-string interpolations.
+namespace M {
+    struct P { x: i64; y: i64; }
+    enum E { A, B, C }
+    fn tag() -> string { return f"{sizeof(P)}/{E::C}"; }
+}
+fn main() -> i64 {
+    let s: string = f"{sizeof(M::P)}:{M::E::B}";
+    let t: string = M::tag();
+    if (string_length(s) != 4) { return 1; }
+    if (string_length(t) != 4) { return 2; }
+    return 42;
+}

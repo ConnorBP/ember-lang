@@ -1,0 +1,14 @@
+// expect: 29
+// GA-LANG-03: imported `namespace M` struct/enum, then REOPEN namespace M here
+// and use the bare imported P / E inside it.
+import "lib4/ns_types.ember";
+
+namespace M {
+    fn total(p: P) -> i64 { return p.x + p.y + E::C; }
+    fn make() -> P { return P { x: 10, y: 17 }; }
+}
+
+fn main() -> i64 {
+    let p: M::P = M::make();
+    return M::total(p) + 0;
+}
