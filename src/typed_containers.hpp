@@ -12,6 +12,16 @@
 
 namespace ember::tc {
 
+// A bounded list type `T[..N]` is a named-struct Type whose struct_name is the canonical
+// spelling `<elem>[..N]` (see parser parse_type). No user struct name can contain `[..`.
+inline bool is_bounded_name(const std::string& n) {
+    return n.size() >= 6 && n.back() == ']' && n.find("[..") != std::string::npos;
+}
+inline bool is_bounded(const Type* t) {
+    return t && !t->is_gc_ref && !t->is_slice && t->array_len == 0 && t->prim == Prim::Void &&
+           is_bounded_name(t->struct_name);
+}
+
 inline std::string temp_name(const char* tag, int n) {
     return std::string("__tc$") + tag + std::to_string(n);
 }
@@ -24,6 +34,11 @@ inline ExprPtr int_lit(int64_t v, Loc l) {
 }
 inline ExprPtr field(ExprPtr base, const std::string& name, Loc l) {
     auto e = std::make_unique<FieldExpr>(); e->loc = l; e->base = std::move(base); e->field = name; return e;
+}
+// Compiler-generated access to a bounded list's synthesized `len` / `items` field.
+inline ExprPtr internal_field(ExprPtr base, const std::string& name, Loc l) {
+    auto e = std::make_unique<FieldExpr>(); e->loc = l; e->base = std::move(base); e->field = name;
+    e->tc_internal = true; return e;
 }
 inline ExprPtr index(ExprPtr base, ExprPtr idx, Loc l) {
     auto e = std::make_unique<IndexExpr>(); e->loc = l; e->base = std::move(base); e->index = std::move(idx); return e;

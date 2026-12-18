@@ -50,6 +50,7 @@
 #include "ast.hpp"          // Program, GlobalDecl, Type, Prim, StructLit, ArrayLit
 #include "sema.hpp"          // try_eval_const_i64/f32/bool, StructLayoutTable
 #include "num_convert.hpp"   // float -> int saturation (D4)
+#include "typed_containers.hpp"  // tc::is_bounded_name (GA-LANG-14)
 #include <cstdint>
 #include <cstring>
 #include <climits>
@@ -377,7 +378,26 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
             }
         }
     } else if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
-        if (!ty->elem) return;
+        if (!ty->elem) {
+            // GA-LANG-14: a bounded list `T[..N]` (no elem; backed by a synthesized {len, items}
+            // struct): write len = element count, then bake the elements into `items`.
+            if (!tc::is_bounded_name(ty->struct_name)) return;
+            auto lit = structs.find(ty->struct_name);
+            if (lit == structs.end()) return;
+            auto lfit = lit->second.fields.find("len");
+            auto ifit = lit->second.fields.find("items");
+            if (lfit == lit->second.fields.end() || ifit == lit->second.fields.end() || !ifit->second.ty) return;
+            size_t count = al->repeat ? size_t(al->repeat) : al->elements.size();
+            if (ifit->second.ty->array_len > 0 && count > ifit->second.ty->array_len) count = ifit->second.ty->array_len;
+            const size_t len_off = offset + size_t(lfit->second.offset);
+            if (global_range_ok(len_off, 8, limit)) {
+                const int64_t n = int64_t(count);
+                std::memcpy(base + len_off, &n, 8);
+            }
+            write_aggregate_init(*al, ifit->second.ty, base, offset + size_t(ifit->second.offset), structs,
+                                 limit, false, depth + 1, refs);
+            return;
+        }
         const Type* elem_ty = ty->elem.get();
         // F47: the real element stride (struct layout size, not byte_size()).
         const size_t elem_sz = global_value_bytes(elem_ty, &structs);

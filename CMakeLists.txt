@@ -1465,6 +1465,13 @@ ember_passes_case(tc1_repeat_global valid_repeat_global.ember 100 "${EMBER_B3_FU
 ember_passes_case(tc1_repeat_matchdefer valid_repeat_matchdefer.ember 33 "${EMBER_B3_FULL_SPEC}")
 ember_passes_case(tc1_repeat_constexpr_fn valid_repeat_constexpr_fn.ember 7 "${EMBER_B3_FULL_SPEC}")
 ember_passes_case(tc1_repeat_const_local valid_repeat_const_local.ember 21 "${EMBER_B3_FULL_SPEC}")
+# GA-LANG-14 (typed containers step 2): bounded list declarations and initializers.
+ember_passes_case(tc2_blist_decl valid_blist_decl.ember 78 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc2_blist_sizeof valid_blist_sizeof.ember 72 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc2_blist_struct_field valid_blist_struct_field.ember 36 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc2_blist_ns valid_blist_ns.ember 18 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc2_blist_const valid_blist_const.ember 2 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(tc2_blist_local_reentry valid_blist_local_reentry.ember 0 "${EMBER_B3_FULL_SPEC}")
 # F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
 # cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
 # (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget

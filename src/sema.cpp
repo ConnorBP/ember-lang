@@ -1536,6 +1536,7 @@ struct Checker {
     // empty and this check is a no-op for typed enums — the explicit
     // is_typed_enum guard is defensive).
     void check_type_not_enum(const Type* t, const Loc& loc) {
+        tc_check_callable_type(t, loc);   // GA-LANG-14 D4: fn types may not carry bounded lists by value
         if (t && !t->struct_name.empty() && is_enum_name(t->struct_name) &&
             !is_typed_enum(t->struct_name))
             sema_err("enum '" + t->struct_name + "' is untyped; declare the binding with an integer type, or declare the enum as `enum " + t->struct_name + " : <int>`",
@@ -1546,7 +1547,8 @@ struct Checker {
     // function bodies and are checked lazily in check_stmt's LetStmt.
     void check_declared_types_not_enum() {
         for (auto& sd : prog->structs)
-            for (auto& fd : sd.fields) check_type_not_enum(fd.ty.get(), sd.loc);  // FieldDecl carries no Loc; report at the struct
+            if (!sd.synthesized)   // GA-LANG-14: the parser-made backing decls are validated by tc_validate_synth_decls
+                for (auto& fd : sd.fields) check_type_not_enum(fd.ty.get(), sd.loc);  // FieldDecl carries no Loc; report at the struct
         for (auto& f : prog->funcs) {
             for (auto& p : f.params) check_type_not_enum(p.ty.get(), p.loc);
             check_type_not_enum(f.ret.get(), f.loc);
@@ -1795,7 +1797,7 @@ struct Checker {
             for (auto& fd : sd.fields) {
                 if (!fields.insert(fd.name).second)
                     sema_err("duplicate field '" + fd.name + "' in struct '" + sd.name + "'", sd.loc.line, sd.loc.col);
-                if (contains_void(fd.ty.get()))
+                if (!sd.synthesized && contains_void(fd.ty.get()))
                     sema_err("struct field '" + sd.name + "." + fd.name + "' cannot have void type", sd.loc.line, sd.loc.col);
             }
         }
@@ -1824,6 +1826,7 @@ struct Checker {
                     en.loc.line, en.loc.col);
         }
         for (auto& sd : prog->structs) {
+            if (sd.synthesized) continue;   // reported once by tc_validate_synth_decls
             if (!structs || !structs->count(sd.name)) {
                 sema_err("struct '" + sd.name + "' has a recursive, unknown, or invalid by-value layout", sd.loc.line, sd.loc.col);
                 continue;
@@ -1859,9 +1862,11 @@ struct Checker {
                 sema_err("function '" + decl_key + "' returns a fixed array " + f.ret->to_string() +
                     " by value: fixed-array call args / returns are not supported; return a "
                     "slice or write through a slice parameter", f.loc.line, f.loc.col);
+            if (f.ret) tc_reject_by_value(*f.ret, true, f.is_lambda ? std::string("lambda") : decl_key, f.loc);   // GA-LANG-14 D4
             std::unordered_set<std::string> params;
             for (size_t pi = 0; pi < f.params.size(); ++pi) {
                 auto& p = f.params[pi];
+                if (p.ty) tc_reject_by_value(*p.ty, false, p.name, p.loc);   // GA-LANG-14 D4
                 if (p.name.compare(0, 2, "__") == 0 && !(pi == 0 && f.env_param_prepended))
                     sema_err("parameter name '" + p.name + "' is reserved (names starting with '__' "
                         "are compiler-generated)", p.loc.line, p.loc.col);
@@ -2128,6 +2133,15 @@ struct Checker {
     std::unordered_set<const ArrayLit*> global_init_arraylits;   // ArrayLits baked by the global initializer
     int tc_counter = 0;                                          // unique suffix for `__tc$` temps
     void tc_rewrite_stmt(Block& b, size_t si);
+    void tc_rewrite_blist_let(Block& b, size_t si, LetStmt& ls, ArrayLit& al, const Type& items);
+    const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
+    const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
+        return tc_items((t && t->is_gc_ref && t->elem) ? t->elem.get() : t);
+    }
+    bool tc_plain_data(const Type& t, std::unordered_set<std::string>& visiting) const;
+    void tc_validate_synth_decls();
+    void tc_reject_by_value(const Type& t, bool is_ret, const std::string& who, const Loc& loc);
+    void tc_check_callable_type(const Type* t, const Loc& loc, int depth = 0);
 
     void push_scope() { scopes.emplace_back(); }
     void pop_scope()  { scopes.pop_back(); }
@@ -5499,6 +5513,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = lt;
             return e.ty;
         }
+        if (auto* lf = dynamic_cast<FieldExpr*>(a->target.get());
+            lf && lf->field == "len" && !lf->tc_internal && lf->base && tc_items_deref(lf->base->ty)) {
+            sema_err("cannot assign to a bounded list's '.len'; use push/pop/insert/remove/clear",
+                a->loc.line, a->loc.col);
+            e.ty = lt;
+            return e.ty;
+        }
         if (!is_lvalue(*a->target))
             sema_err("assignment target is not an lvalue", a->loc.line, a->loc.col);
         else if (!is_addressable_place(*a->target))
@@ -5678,7 +5699,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
     if (auto* o = dynamic_cast<OffsetofExpr*>(&e)) {
-        if (!o->ty->is_struct() || !structs || !structs->count(o->ty->struct_name)) {
+        if (tc::is_bounded(o->ty.get())) {
+            sema_err("offsetof is not supported on a bounded list type", o->loc.line, o->loc.col);
+        } else if (!o->ty->is_struct() || !structs || !structs->count(o->ty->struct_name)) {
             sema_err("unknown struct type '" + o->ty->to_string() + "' in offsetof", o->loc.line, o->loc.col);
         } else {
             auto& layout = structs->at(o->ty->struct_name);
@@ -5803,6 +5826,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
             ? &structs->at(sty->struct_name) : nullptr;
+        if (const Type* titems = tc_items(sty)) {   // GA-LANG-14: bounded list `len` / `items`
+            const StructLayout& tl = structs->at(sty->struct_name);
+            fl->from_len_call = false;   // len(c) / c.len() are plain reads of the stored length
+            if (fl->field == "len") { e.ty = tl.fields.at("len").ty; return e.ty; }
+            if (fl->field == "items" && fl->tc_internal) { e.ty = titems; return e.ty; }
+            if (fl->field == "items")
+                sema_err("a bounded list's storage is not nameable; index it (`c[i]`) or view it (`c[..]`)",
+                    fl->loc.line, fl->loc.col);
+            else
+                sema_err("bounded list " + sty->to_string() + " has no field '" + fl->field +
+                    "' (use c.len, len(c), cap(c), c[i], c[..])", fl->loc.line, fl->loc.col);
+            e.ty = fl->field == "items" ? titems : intern(type_void());
+            return e.ty;
+        }
         // GA-LANG-04: `.len` / len(x). A struct base keeps its real field (the
         // call form len(p) is rejected even then); a slice reads the fat
         // pointer's length; a fixed array or string literal is a constant.
@@ -5871,7 +5908,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
             if (is_registered_struct(want) &&
                 !dynamic_cast<const Ident*>(kv.second.get()) &&
-                !dynamic_cast<const StructLit*>(kv.second.get()))
+                !dynamic_cast<const StructLit*>(kv.second.get()) &&
+                !(dynamic_cast<const ArrayLit*>(kv.second.get()) && tc_items(want)))   // GA-LANG-14: list literal (the ArrayLit check places it)
                 sema_err("nested struct field '" + kv.first + "' must be initialized from a local or struct literal",
                     kv.second->loc.line, kv.second->loc.col);
         }
@@ -5914,6 +5952,33 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // is a shape mismatch. Each element is checked against the declared
         // element type via check_value so the existing int-literal coercion
         // (adapt_int_lit) applies - `let arr: i32[3] = [1, 2, 3]` adopts i32.
+        if (const Type* litems = tc_items(expected)) {
+            // GA-LANG-14: a literal for a bounded list `T[..N]`. Valid local lets were rewritten away
+            // by tc_rewrite_stmt, so only global initializers and errors reach here.
+            const size_t n = al->repeat ? size_t(al->repeat) : al->elements.size();
+            e.ty = expected;   // keep the declared type so no follow-up mismatch is reported
+            if (n > litems->array_len) {
+                sema_err(std::to_string(n) + " elements exceed the capacity of " + expected->to_string(),
+                    al->loc.line, al->loc.col);
+                return e.ty;
+            }
+            if (!global_init_arraylits.count(al)) {
+                sema_err("a list literal for a bounded list may only initialize a `let` statement or a `global`",
+                    al->loc.line, al->loc.col);
+                return e.ty;
+            }
+            const Type* lelem = litems->elem.get();
+            for (auto& el : al->elements) {
+                const Type* got = check_value(el, lelem);
+                if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
+                    warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                        el->loc.line, el->loc.col);
+                if (!types_compatible(lelem, got))
+                    sema_err("list element type mismatch (expected " + lelem->to_string() +
+                        ", got " + got->to_string() + ")", el->loc.line, el->loc.col);
+            }
+            return e.ty;
+        }
         if (!expected || !(expected->is_slice || expected->array_len > 0) || !expected->elem) {
             if (!expected) {
                 sema_err("array literal needs an explicit type annotation (v1 does not infer array types from elements)",
@@ -8956,8 +9021,13 @@ struct ConstInitPass {
             return ok;
         }
         if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
-            if (!want->elem) return true;
-            for (auto& el : al->elements) ok = fold_slot(g, el, want->elem.get(), nullptr) && ok;
+            const Type* fold_elem = want->elem.get();
+            if (!fold_elem) {
+                const Type* li = c.tc_items(want);   // GA-LANG-14: a bounded list folds against its element type
+                if (li) fold_elem = li->elem.get();
+            }
+            if (!fold_elem) return true;
+            for (auto& el : al->elements) ok = fold_slot(g, el, fold_elem, nullptr) && ok;
             return ok;
         }
         if (want->is_gc_ref) {
@@ -9300,6 +9370,7 @@ SemaResult sema(Program& prog,
         }
         for (auto& g : prog.globals) if (g.ty) resolve_type(*g.ty);
     }
+    c.tc_validate_synth_decls();   // GA-LANG-14: bounded-list element / size checks, once per spelled type
 
     // #20 precise GC: a `fn(Args)->Ret`-typed global whose initializer is a
     // matching LambdaExpr holds a 16-byte lambda value {slot, env_ptr}. Convert
@@ -9661,7 +9732,9 @@ void Checker::tc_rewrite_stmt(Block& b, size_t si) {
     auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
     if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
     auto* al = dynamic_cast<ArrayLit*>(ls->init.get());
-    if (!al || !al->repeat || al->elements.size() != 1) return;
+    if (!al) return;
+    if (const Type* items = tc_items(ls->ty.get())) { tc_rewrite_blist_let(b, si, *ls, *al, *items); return; }
+    if (!al->repeat || al->elements.size() != 1) return;
     const Type& at = *ls->ty;
     if (at.is_slice || at.array_len != al->repeat || !at.elem) return;
     if (type_contains_callable(at.elem.get())) return;
@@ -9682,6 +9755,160 @@ void Checker::tc_rewrite_stmt(Block& b, size_t si) {
     b.stmts.insert(b.stmts.begin() + si + 1, std::move(loop));
     b.stmts.insert(b.stmts.begin() + si, std::move(tmp));
     tc_rewrite_stmt(b, si);   // the temp itself may be a nested repeat literal (`[[7; 2]; 3]`)
+}
+
+
+// `T[..N]` -> the synthesized layout's `items` field type (a fixed array T[N]); nullptr otherwise.
+const Type* Checker::tc_items(const Type* t) const {
+    if (!tc::is_bounded(t) || !structs) return nullptr;
+    auto it = structs->find(t->struct_name);
+    if (it == structs->end()) return nullptr;
+    auto fit = it->second.fields.find("items");
+    return fit == it->second.fields.end() ? nullptr : fit->second.ty;
+}
+
+// Local initializer of a bounded list: `let c: T[..N] = [a, b];`, `= []`, `= [v; K];`.
+//  - `[]`: drop the initializer (a no-init let is zero-filled on every execution = the empty list).
+//  - `[a, b]`: `let __tc$eK: T = <elem K>;` per element (each evaluated once, in order, before the
+//    list exists), the list let without init, `c.items[K] = __tc$eK;` per element, `c.len = count;`.
+//  - `[v; K]`: one temp, the list let, a fill loop over items[0..K) (none when v is the zero literal), `c.len = K`.
+// Over capacity (or a malformed repeat) is left for the ArrayLit check to report.
+void Checker::tc_rewrite_blist_let(Block& b, size_t si, LetStmt& ls, ArrayLit& al, const Type& items) {
+    if (!items.elem) return;
+    if (al.repeat && al.elements.size() != 1) return;
+    const size_t count = al.repeat ? size_t(al.repeat) : al.elements.size();
+    if (count > items.array_len) return;
+    const Type& elem = *items.elem;
+    const Loc l = ls.loc;
+    const std::string name = ls.name;
+    auto store = [&](ExprPtr idx, const std::string& tmp, Loc at) {
+        return tc::expr_stmt(tc::assign(
+            tc::index(tc::internal_field(tc::ident(name, at), "items", at), std::move(idx), at),
+            tc::ident(tmp, at), at, true), at);
+    };
+    auto set_len = [&](size_t n) {
+        return tc::expr_stmt(tc::assign(tc::internal_field(tc::ident(name, l), "len", l),
+            tc::int_lit((int64_t)n, l), l, true), l);
+    };
+    std::vector<StmtPtr> pre, post;
+    if (count == 0) {
+        ls.init.reset();
+        return;
+    }
+    if (!al.repeat) {
+        for (size_t k = 0; k < count; ++k) {
+            const Loc el = al.elements[k]->loc;
+            const std::string tmp = tc::temp_name("e", tc_counter++);
+            pre.push_back(tc::let(tmp, std::make_shared<Type>(elem), std::move(al.elements[k]), false, el));
+            post.push_back(store(tc::int_lit((int64_t)k, el), tmp, el));
+        }
+        post.push_back(set_len(count));
+    } else if (tc::zero_literal_matches(*al.elements[0], elem)) {
+        post.push_back(set_len(count));
+    } else {
+        const Loc vl = al.elements[0]->loc;
+        const int k = tc_counter++;
+        const std::string rname = tc::temp_name("r", k), iname = tc::temp_name("i", k);
+        pre.push_back(tc::let(rname, std::make_shared<Type>(elem), std::move(al.elements[0]), false, vl));
+        Block body;
+        body.stmts.push_back(store(tc::ident(iname, vl), rname, vl));
+        post.push_back(tc::for_stmt(
+            tc::let(iname, std::make_shared<Type>(type_i64()), tc::int_lit(0, vl), true, vl),
+            tc::binary(BinExpr::Op::Lt, tc::ident(iname, vl), tc::int_lit((int64_t)count, vl), vl),
+            tc::assign(tc::ident(iname, vl), tc::int_lit(1, vl), vl, false, BinExpr::Op::Add),
+            std::move(body), vl));
+        post.push_back(set_len(count));
+    }
+    ls.init.reset();   // frees `al`
+    const size_t npre = pre.size();
+    b.stmts.insert(b.stmts.begin() + si + 1, std::make_move_iterator(post.begin()), std::make_move_iterator(post.end()));
+    b.stmts.insert(b.stmts.begin() + si, std::make_move_iterator(pre.begin()), std::make_move_iterator(pre.end()));
+    // a temp may itself be a literal for a nested list / repeat (`[[1], [2]]`): expand from the first one
+    for (size_t k = 0; k < npre; ++k) tc_rewrite_stmt(b, si + k);
+}
+
+// Element types a bounded list may hold: plain data only (integers, floats, bool, typed enums,
+// registered structs / fixed arrays / bounded lists of those). A bounded list element is validated
+// on its own synthesized declaration, so it is not re-walked here.
+bool Checker::tc_plain_data(const Type& t, std::unordered_set<std::string>& visiting) const {
+    if (t.is_gc_ref || t.is_slice || t.is_lambda || t.is_fn_handle || t.is_cross_module_handle) return false;
+    if (t.array_len > 0) return t.elem && tc_plain_data(*t.elem, visiting);
+    if (!t.struct_name.empty()) {
+        if (tc::is_bounded_name(t.struct_name)) return true;
+        if (t.prim != Prim::Void || !structs) return false;       // opaque handle / untyped enum
+        auto it = structs->find(t.struct_name);
+        if (it == structs->end()) return false;
+        if (!visiting.insert(t.struct_name).second) return true;   // already being walked
+        for (const auto& fname : it->second.field_names) {
+            auto fit = it->second.fields.find(fname);
+            if (fit == it->second.fields.end() || !fit->second.ty || !tc_plain_data(*fit->second.ty, visiting))
+                return false;
+        }
+        return true;
+    }
+    return t.prim != Prim::Void;   // integers, floats, bool, typed enums (backing prim + enum_name)
+}
+
+// Once per spelled bounded-list type (at its first use): size / layout and D8 element checks.
+void Checker::tc_validate_synth_decls() {
+    if (!prog || !structs) return;
+    for (auto& sd : prog->structs) {
+        if (!sd.synthesized || sd.fields.size() != 2 || !sd.fields[1].ty || !sd.fields[1].ty->elem) continue;
+        const Type& elem = *sd.fields[1].ty->elem;
+        if (!structs->count(sd.name)) {
+            // A user struct (or nested list) the element names that has no layout reports its own error.
+            const Type* base = &elem;
+            while (base->array_len > 0 && base->elem) base = base->elem.get();
+            bool covered = false;
+            if (!base->struct_name.empty() && !structs->count(base->struct_name))
+                for (auto& other : prog->structs) if (other.name == base->struct_name) { covered = true; break; }
+            if (!covered)
+                sema_err("bounded list " + sd.name + " is too large or contains itself", sd.loc.line, sd.loc.col);
+            continue;
+        }
+        std::unordered_set<std::string> visiting;
+        if (!tc_plain_data(elem, visiting))
+            sema_err("bounded list element type " + elem.to_string() + " is not supported: elements must be "
+                "plain data (integers, floats, bool, typed enums, or structs / fixed arrays of those)",
+                sd.loc.line, sd.loc.col);
+    }
+}
+
+// D4: bounded lists are never passed or returned by value (a copy of the whole storage per call).
+void Checker::tc_reject_by_value(const Type& t, bool is_ret, const std::string& who, const Loc& loc) {
+    if (tc::is_bounded(&t)) {
+        const Type* items = tc_items(&t);
+        if (is_ret)
+            sema_err("function '" + who + "' returns a bounded list " + t.to_string() + " by value: bounded lists "
+                "are not returned by value; write into a list the caller owns (a global or a struct field)",
+                loc.line, loc.col);
+        else
+            sema_err("parameter '" + who + "' has bounded list type " + t.to_string() + ": bounded lists are not "
+                "passed by value; take a slice `" + (items && items->elem ? items->elem->to_string() : std::string("T")) +
+                "[]` parameter and pass `" + who + "[..]`", loc.line, loc.col);
+    }
+}
+
+// D4 for fn-handle / lambda TYPES: their recorded parameters and return may not be bounded lists either.
+void Checker::tc_check_callable_type(const Type* t, const Loc& loc, int depth) {
+    if (!t || depth > 16) return;
+    if (t->is_fn_handle || t->is_lambda) {
+        for (const auto& p : t->recorded_params) {
+            if (!p) continue;
+            if (tc::is_bounded(p.get()))
+                sema_err("function type " + t->to_string() + " takes bounded list " + p->to_string() +
+                    ": bounded lists are not passed by value; take a slice parameter instead", loc.line, loc.col);
+            else tc_check_callable_type(p.get(), loc, depth + 1);
+        }
+        if (t->recorded_ret) {
+            if (tc::is_bounded(t->recorded_ret.get()))
+                sema_err("function type " + t->to_string() + " returns bounded list " + t->recorded_ret->to_string() +
+                    ": bounded lists are not returned by value", loc.line, loc.col);
+            else tc_check_callable_type(t->recorded_ret.get(), loc, depth + 1);
+        }
+        return;
+    }
+    if ((t->is_gc_ref || t->is_slice || t->array_len > 0) && t->elem) tc_check_callable_type(t->elem.get(), loc, depth + 1);
 }
 
 } // namespace ember

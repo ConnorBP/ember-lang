@@ -1,0 +1,3 @@
+// expect-error: is too large
+global big: i64[..300000000];
+fn main() -> i64 { return 0; }

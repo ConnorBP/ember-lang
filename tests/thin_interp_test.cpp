@@ -2375,7 +2375,8 @@ int main() {
                           {"subslice_matchdefer", 0}, {"subslice_order_leaf", 0},
                           {"zero_local_loop_reentry", 0}, {"repeat_local", 26}, {"repeat_loop_reentry", 0},
                           {"repeat_matchdefer", 33}, {"repeat_const_local", 21}, {"repeat_constexpr_fn", 7},
-                          {"zero_global_mutate", 57}};
+                          {"zero_global_mutate", 57},
+                          {"blist_sizeof", 72}, {"blist_local_reentry", 0}, {"blist_struct_field", 36}};
         for (const Fx& fx : fxs) {
             std::string path = std::string(EMBER_LANG_FIXTURES) + "/valid_" + fx.name + ".ember";
             std::string src;

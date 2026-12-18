@@ -1,0 +1,2 @@
+// expect-error: has no field
+fn main() -> i64 { let c: i64[..4]; c.x; return 0; }

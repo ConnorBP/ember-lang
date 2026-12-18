@@ -1055,6 +1055,41 @@ int main() {
     }
 #endif
 
+    // [19] GA-LANG-14 phase 1: bounded list declarations on the tree-walker (fixtures without globals).
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_sizeof", "blist_local_reentry"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[19] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        for (const char* nm : {"blist_sizeof", "blist_local_reentry"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[19] tree-walker executes valid_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

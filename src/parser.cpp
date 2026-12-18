@@ -20,6 +20,10 @@ struct P {
     // ns_enums_ is the enum subset. Shared with f-string sub-parsers.
     std::shared_ptr<std::set<std::string>> ns_types_ = std::make_shared<std::set<std::string>>();
     std::shared_ptr<std::set<std::string>> ns_enums_ = std::make_shared<std::set<std::string>>();
+    // GA-LANG-14: bounded-list types `T[..N]` register a synthesized struct decl by name
+    // (shared with f-string sub-parsers); flushed into prog.structs at the end of the parse.
+    std::shared_ptr<std::vector<StructDecl>> tc_structs_ = std::make_shared<std::vector<StructDecl>>();
+    std::shared_ptr<std::set<std::string>> tc_names_ = std::make_shared<std::set<std::string>>();
     std::string cur_ns_;   // lexical namespace while parsing a namespace body ("" = top-level)
     int lambda_counter = 0;  // #20: unique suffix for synthetic __lambda_N fns
     int expr_depth = 0;  // recursion depth guard (DoS prevention — audit HIGH finding)
@@ -231,6 +235,9 @@ struct P {
             {
                 Loc ql = loc(tk);
                 std::string qn = read_qualified_name();
+                if (qn == "map" && at(Tk::LBracket) && peek(1).kind != Tk::IntLit)
+                    throw ParseError("typed maps `map[K]V` are planned (typed containers phase 3); use the map "
+                                     "extension (map_new/map_get/map_set) meanwhile", ql.line, ql.col);
                 if (qn.find("::") != std::string::npos)
                     prog.qualified_type_refs.push_back({qn, ql});
                 else
@@ -244,13 +251,10 @@ struct P {
         // postfix array/slice suffixes
         while (at(Tk::LBracket)) {
             tds.bump(peek());   // F112: bounded suffix chain
+            const Token lb = peek();
             adv(); // '['
-            if (accept(Tk::RBracket)) {
-                auto e = std::make_shared<Type>(*t);
-                *t = Type{};
-                t->is_slice = true; t->elem = e;
-            } else {
-                const Token& n = expect(Tk::IntLit, "integer array size");
+            // Shared array-size validation (fixed arrays and bounded lists).
+            auto checked_size = [&](const Token& n) -> uint32_t {
                 // Validate the array size before the uint32_t truncation:
                 // `uint32_t(n.ivalue)` silently wraps for sizes > UINT32_MAX
                 // (e.g. `i64[4294967297]` -> `i64[1]`, a one-element array
@@ -270,9 +274,41 @@ struct P {
                                      std::to_string(uint64_t(0xFFFFFFFFu)) + ")",
                                      n.line, n.col);
                 }
+                return uint32_t(n.ivalue);
+            };
+            if (accept(Tk::RBracket)) {
                 auto e = std::make_shared<Type>(*t);
                 *t = Type{};
-                t->array_len = uint32_t(n.ivalue);
+                t->is_slice = true; t->elem = e;
+            } else if (at(Tk::DotDot)) {
+                // GA-LANG-14: bounded list `T[..N]`.
+                const Token dd = peek();
+                adv();
+                if (at(Tk::RBracket))
+                    throw ParseError("growable lists `T[..]` are planned (typed containers phase 2); use a "
+                                     "bounded list `T[..N]` with a fixed capacity N", dd.line, dd.col);
+                const Token& n = expect(Tk::IntLit, "integer list capacity");
+                const uint32_t cap = checked_size(n);
+                expect(Tk::RBracket, "']'");
+                auto e = std::make_shared<Type>(*t);
+                const std::string name = e->to_string() + "[.." + std::to_string(cap) + "]";
+                *t = Type{};
+                t->prim = Prim::Void;
+                t->struct_name = name;
+                if (tc_names_->insert(name).second) {
+                    StructDecl sd; sd.name = name; sd.synthesized = true; sd.loc = loc(lb);
+                    FieldDecl lf; lf.name = "len"; lf.ty = std::make_shared<Type>(type_i64());
+                    FieldDecl itf; itf.name = "items"; itf.ty = std::make_shared<Type>();
+                    itf.ty->array_len = cap; itf.ty->elem = std::make_shared<Type>(*e);
+                    sd.fields.push_back(std::move(lf)); sd.fields.push_back(std::move(itf));
+                    tc_structs_->push_back(std::move(sd));
+                }
+            } else {
+                const Token& n = expect(Tk::IntLit, "integer array size");
+                const uint32_t sz = checked_size(n);
+                auto e = std::make_shared<Type>(*t);
+                *t = Type{};
+                t->array_len = sz;
                 t->elem = e;
                 expect(Tk::RBracket, "']'");
             }
@@ -952,7 +988,8 @@ struct P {
                 throw ParseError(std::string("in f-string interpolation: ") + lr.error, rl.line, rl.col);
             }
             P sub_p; sub_p.toks = std::move(lr.toks);
-            sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_; sub_p.cur_ns_ = cur_ns_;
+            sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_;
+            sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
             // F113: the nested parse continues the parent's nesting budgets.
             sub_p.expr_depth = expr_depth;
             sub_p.type_depth = type_depth;
@@ -1567,6 +1604,9 @@ struct P {
                 else if (!at(Tk::Eof)) adv();
             }
         }
+        // GA-LANG-14: synthesized backing structs of every bounded-list type spelled above.
+        for (auto& sd : *tc_structs_) prog.structs.push_back(std::move(sd));
+        tc_structs_->clear();
     }
 };
 

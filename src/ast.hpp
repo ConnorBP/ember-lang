@@ -336,6 +336,7 @@ struct FieldExpr: Expr { ExprPtr base; std::string field;
     // length is a load of the fat pointer's second word) or a fixed array /
     // string literal (len_const >= 0 is the compile-time constant).
     bool from_len_call = false;
+    bool tc_internal = false;   // GA-LANG-14: compiler-generated access to a bounded list's `len` / `items`
     bool is_len = false;
     int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
@@ -687,6 +688,7 @@ struct StructDecl {
     std::string name;
     std::vector<FieldDecl> fields;
     Loc loc;
+    bool synthesized = false;   // GA-LANG-14: parser-made backing struct of a bounded list `T[..N]`
 };
 
 struct GlobalDecl {

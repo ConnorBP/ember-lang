@@ -244,6 +244,8 @@ run_one tests/lang/valid_global_view_nested_alias.ember       "RESULT 66"
 run_one tests/lang/valid_zero_global_all_types.ember          "RESULT 42"
 run_one tests/lang/valid_repeat_global.ember                  "RESULT 100"
 run_one tests/lang/valid_repeat_local.ember                   "RESULT 26"
+run_one tests/lang/valid_blist_decl.ember                     "RESULT 78"
+run_one tests/lang/valid_blist_sizeof.ember                   "RESULT 72"
 
 echo
 echo "$PASS passed, $FAIL failed"
