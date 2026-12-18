@@ -1185,7 +1185,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
                     ic.vregs[in.dst] = {in.meta.frame_off, ty};
-                    ic.val_vals.erase(in.dst);
+                    // keep val_vals[dst]: a pair consumer of dst-1 reads its second
+                    // word from the pair's own snapshot here (the emitters read both
+                    // words from the pair home); scalar reads use the home first.
                     break;
                 }
                 ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
@@ -1246,13 +1248,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.frame.store_int(in.meta.frame_off, in.meta.width, val);
                 } else {
                     ic.frame.store64(in.meta.frame_off, val);
-                    // a lambda word stored as a plain i64 into a lambda
-                    // local (its rooted env word, or the slot word beside
-                    // it): same as above, for both words alike so the pair
-                    // never splits
-                    if (ic.ctx.use_gc_env && (ic.gc_root_slot(in.meta.frame_off) ||
-                                              ic.gc_root_slot(in.meta.frame_off + 8)))
-                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
+                    // K4: a StoreFrame never re-homes its source; an unhomed
+                    // source keeps its value-table snapshot (rooting is the
+                    // slot's content, and the GC is non-moving).
                 }
                 break;
             }

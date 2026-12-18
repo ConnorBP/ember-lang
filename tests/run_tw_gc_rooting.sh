@@ -5,7 +5,9 @@
 #   run_tw_gc_rooting.sh RUNNER CLI LANGDIR
 #
 # Per file: `// expect: N`; `// flags: --gc-env` is forwarded to the runner.
-# Configs: interp, interp-full (math_matrix_runner --backend interp),
+# Configs: interp, interp-full, interp-lg (math_matrix_runner --backend interp;
+# interp-lg = --passes licm,gvn only: licm before gvn hoists/merges the root-clear
+# zeros, which once crashed the interpreter),
 # tw (the x86-64 tree-walker; x86-64 hosts without an emulator),
 # cli, cli-full (ember_cli run). Exit code must equal N & 255.
 # MATH_MATRIX_EMULATOR prefixes every run.
@@ -45,7 +47,7 @@ run_t() { # seconds cmd...
     return "$rc"
 }
 
-CONFIGS="cli cli-full interp interp-full"
+CONFIGS="cli cli-full interp interp-full interp-lg"
 if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ]; then CONFIGS="$CONFIGS tw"; fi
 
 FAILS=0; CASES=0
@@ -65,6 +67,7 @@ for F in "${FILES[@]}"; do
             cli-full)    run_t 60 "$CLI" run "$F" --passes "$FULL" --fn main >/dev/null 2>&1 ;;
             interp)      run_t 120 "$RUNNER" --backend interp "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
             interp-full) run_t 120 "$RUNNER" --backend interp --passes "$FULL" "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
+            interp-lg)   run_t 120 "$RUNNER" --backend interp --passes licm,gvn "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
             tw)          run_t 120 "$RUNNER" --backend tw "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
         esac
         rc=$?

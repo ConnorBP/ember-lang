@@ -1,0 +1,15 @@
+// expect: 107
+// `licm` before `gvn` hoists the statement-end zero constants out of the loop and merges them into one
+// value; the ThinIR interpreter re-homed that value at the first rooted GC temp it was stored to, so
+// the next load of the temp changed the "zero" and the interpreter crashed (SIGBUS/SIGSEGV).
+struct Box { a: i64[6]; parts: i64[..6]; n: i64; }
+struct Slot { p: *Box; }
+struct PA { ps: Slot[3]; }
+global g: *Box = null;
+global gq: *PA = null;
+fn main() -> i64 {
+    g = new Box(); push(g.parts, 7); gq = new PA(); gq.ps[0].p = new Box(); gq.ps[0].p.n = 100; let mut s = 0;
+    for (x in g.parts) { s += x + g.n; }
+    let b = gq.ps[0].p;
+    return s + b.n;
+}
