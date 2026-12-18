@@ -142,6 +142,43 @@ let i: u32 = 3u;
 buf[i] = 0xFFu8;
 ```
 
+### Repeat literals
+
+`[v; N]` builds a fixed array of `N` copies of `v` (`N` is a positive literal):
+
+```ember
+let mut grid: i32[16] = [-1; 16];
+global lives: u8[8] = [3; 8];
+```
+
+### Iterating
+
+`for (x in arr)` walks a fixed array directly. `x` is a copy of each element.
+
+## Bounded Lists `T[..N]`
+
+A bounded list is a list with a variable length and a fixed capacity `N`. It lives inline (a local, a
+global, a struct field) with no allocation, and it never grows past `N`: pushing onto a full list traps
+with a bounds check. It is `{ len: i64; items: T[N] }`, so `sizeof` is `8 + N * sizeof(T)`.
+
+```ember
+struct Part { x: i32; y: i32; life: i32; }
+global parts: Part[..64];                 // starts empty
+
+fn spawn(x: i32, y: i32) {
+    if (parts.len < cap(parts)) { parts.push(Part { x: x, y: y, life: 30 }); }
+}
+```
+
+Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other lists, GC pointers).
+`len`, `len(c)`, `c.len()` give the length, `cap(c)` the capacity (a compile-time constant), `c[i]` reads
+and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]` slice view, and
+`for (p in parts)` iterates the live elements. See [Arrays](../20-api/50-arrays.md) for the full
+builtin list. `T[..]` (growable) and `map[K]V` are planned and give an error for now.
+
+Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
+with `let mut`; a `const` list cannot be pushed to.
+
 ## Slices
 
 A slice type is written `T[]`. A slice is a two-word value: a pointer and a length. There is no slice-of-slice
@@ -314,6 +351,7 @@ Exact constructor and accessor names are listed in [Arrays](../20-api/50-arrays.
 | Floating point | `f32`, `f64` | value | none |
 | Struct | script-declared `struct Name { ... }` | value | none (tight-packed; passable by value — ≤8B in a register, >8B via hidden pointer) |
 | Fixed array | `T[N]` | value | none (contiguous inline storage) |
+| Bounded list | `T[..N]` | value (`len` + `N` inline slots) | none (inline, never grows past `N`) |
 | Slice | `T[]` | value (pointer + length) | one level, the only indirection in Ember |
 | String literal | `"..."`, `f"...{}..."` | converts to slice or handle by context | n/a |
 | String handle | `string` | opaque handle | host-owned |

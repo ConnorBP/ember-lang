@@ -142,6 +142,28 @@ These are compile errors, each with the line and column of the const:
   rejected, since only the top-level string is baked. An empty string `""` is allowed as a struct
   field.
 
+### Zero-default globals
+
+A global may omit its initializer. It then starts as all zero bytes whatever its type: `0`, `false`, `0.0`,
+an empty slice, an empty list, every field of a struct zero. A hot swap keeps it and Reset zeroes it again.
+A `const` always needs an initializer, and so does a global holding a fn handle or lambda.
+
+```ember
+global frame: i64;
+global buf: u8[432];
+global pool: Part[..64];
+global pos: P;
+```
+
+### Repeat literals
+
+`[v; N]` fills an array with `N` copies of `v`, in a `let` or a global initializer:
+
+```ember
+global lives: i32[8] = [3; 8];
+global table: i64[4][2] = [[7; 2]; 4];
+```
+
 A plain `global` that cannot fold still starts at zero; the compiler warns, and `--strict-globals` makes it an error.
 
 ```ember

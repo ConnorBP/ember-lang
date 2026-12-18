@@ -32,6 +32,8 @@ Ember has its own type names. C++ types are a compile error.
 | `void` | `void` | Return type only |
 | `string` | — | Owned string via the string extension (opaque host handle) |
 | `slice[T]` | — | Bounded view {ptr, len} — the no-raw-pointer rule |
+| `T[N]` | `T a[N]` | Fixed array (value type); `[v; N]` repeat literal fills it; `for (x in arr)` iterates it |
+| `T[..N]` | — | Bounded list: fixed capacity `N`, variable `len`, inline, no allocation. Builtins `push pop insert remove remove_swap clear len cap` (`c.push(v)` or `push(c, v)`); `c[i]` checked against `len`; `c[..]` is a `T[]` view; global with no initializer starts empty. `T[..]` and `map[K]V` are planned (error) |
 
 **Common mistakes:**
 - ❌ `int x = 5;` → ✅ `let x : i32 = 5;`
@@ -76,7 +78,7 @@ while (i < 10) { i += 1; }
 
 for (let i : i32 = 0; i < 10; i += 1) { ... }
 
-for (hp in slice) { total += hp; }    // for-each over a slice or array handle
+for (hp in slice) { total += hp; }    // for-each over a slice, array handle, fixed array or bounded list
 
 do { i += 1; } while (i < 10);
 
