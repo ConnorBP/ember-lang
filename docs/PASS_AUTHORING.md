@@ -71,6 +71,10 @@ correctness, limits, or validation requirements.
   `ThinIRMutation::commit()` performs all of this atomically; without it, a
   pass must do each step explicitly and leave the function unchanged on
   failure.
+- A VReg homed at a GC root slot dies at the lowering's clear of that slot
+  after its last use. No pass may extend a value's live range past a write of
+  its home. `ssa`, `forward`, `copyprop` and `licm` check this; a new pass that
+  forwards, promotes or hoists a value must do the same.
 - Preserve destination, type, width, signedness, frame slot, and `Loc` when
   replacing an operation unless the new operation deliberately changes one.
 - Keep call `args`, `arg_frame_offs`, and `arg_types` parallel. Aggregate calls
