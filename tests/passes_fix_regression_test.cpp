@@ -2506,6 +2506,9 @@ void run_lsr_mod_source_checks() {
                    ("LSR-MOD-2: per-function values: " + tag).c_str());
             }
         }
+    }
+}
+
 // ─── D2: IntOverflowCheck (--debug) survives every pass and stays a guard ───
 void run_int_overflow_guard_checks() {
     std::printf("\n--- IntOverflowCheck (D2) ---\n");
