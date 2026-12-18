@@ -3205,16 +3205,21 @@ if(NOT EMBER_WASM_INTERP)
 endif()
 
 # Under a cross-compiling emulator (qemu-user), every test runs 10-40x slower
-# than natively, and CI runs them -j$(nproc) on a small runner. Scale every
-# explicit per-test TIMEOUT below 600 s up to 600 s there, so a correct but slow
-# test does not read as a hang (sema_fix: 2.9 s native, 41 s solo under QEMU,
-# >120 s on the CI runner). Native builds keep their own timeouts.
+# than natively, and CI runs them -j$(nproc) on a small runner. Give every
+# explicit per-test TIMEOUT three times its native value, and at least 600 s,
+# so a correct but slow test does not read as a hang (sema_fix: 2.9 s native,
+# 41 s solo under QEMU, >120 s on the CI runner; self_hosted_correctness
+# passed 600 s there). Native builds keep their own timeouts.
 if(EMBER_TEST_EMULATOR)
     get_property(_ember_all_tests DIRECTORY PROPERTY TESTS)
     foreach(_t IN LISTS _ember_all_tests)
         get_test_property(${_t} TIMEOUT _to)
-        if(_to AND _to LESS 600)
-            set_tests_properties(${_t} PROPERTIES TIMEOUT 600)
+        if(_to)
+            math(EXPR _to3 "${_to} * 3")
+            if(_to3 LESS 600)
+                set(_to3 600)
+            endif()
+            set_tests_properties(${_t} PROPERTIES TIMEOUT ${_to3})
         endif()
     endforeach()
 endif()

@@ -586,7 +586,9 @@ jobs:
   # TODO: drop continue-on-error (or make required) once green for a few runs.
   linux-arm64-qemu:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # ~460 ctests under qemu-user on a 4-core runner took over 45 min once the
+    # 2026-12-18 merge train landed; the per-test timeouts are scaled in CMake.
+    timeout-minutes: 120
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
