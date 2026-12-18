@@ -446,7 +446,7 @@ async function main() {
         check(logStr.includes('WASM_LB_OK'), 'WASM cart verified rank=1 and score=18000');
 
         // 3e. Verify all 4 shipped arcade carts open, fetch, render, and close Global Scoreboard cleanly
-        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run'];
+        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft'];
         for (const slug of arcadeCarts) {
           const raw = fs.readFileSync(path.join(ROOT, 'console', 'carts', slug + '.ember'));
           const bufPtr = M._ec_src_buffer(raw.length);

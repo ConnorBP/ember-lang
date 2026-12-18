@@ -1,0 +1,174 @@
+// UPDRAFT - HUD, section banner, title card, pause panel and the game-over panel. All drawn at light 100.
+
+fn tier_name(t: i64) {
+    if (t == 0) { text("THE HEARTH"); }
+    else if (t == 1) { text("BRICKWORK"); }
+    else if (t == 2) { text("SOOT STACK"); }
+    else if (t == 3) { text("COLD DRAFT"); }
+    else { text("CHIMNEY CROWN"); }
+}
+
+fn tier_name_w(t: i64) -> i64 {
+    if (t == 0) { return textw("THE HEARTH"); }
+    if (t == 1) { return textw("BRICKWORK"); }
+    if (t == 2) { return textw("SOOT STACK"); }
+    if (t == 3) { return textw("COLD DRAFT"); }
+    return textw("CHIMNEY CROWN");
+}
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut x: i64 = v;
+    while (x >= 10) { x = x / 10; n += 1; }
+    return n;
+}
+
+fn center_text_x(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+fn draw_hud() {
+    light(100);
+    textscale(1);
+    color(VOID);
+    rect(0, 0, 160, 9);
+    color(DUSK);
+    rect(0, 9, 160, 1);
+    color(FROST);
+    cursor(3, 2);
+    num(g_height);
+    text("M");
+    if (g_shield) { spr(S_SHELL, 52, 0, 0); }
+    // sparks
+    let sw: i64 = 4 * digits(g_sparks);
+    spr(S_HUD_SPARK, 140 - sw - 6, 2, 0);
+    color(AMBER);
+    cursor(140 - sw, 2);
+    num(g_sparks);
+    // flare pip: lit when the flare is ready
+    color((g_flare_cd == 0) ? GLOW : CINDER);
+    rect(150, 3, 6, 3);
+    if (g_boost != 0 && (g_t % 16) < 10) {
+        color(GLOW);
+        cursor(76, 2);
+        text(g_boost == 3 ? "GUST" : "LIFT");
+    }
+}
+
+fn draw_banner() {
+    if (g_banner_t <= 0) { return; }
+    light(100);
+    textscale(1);
+    let w: i64 = tier_name_w(g_banner_tier);
+    let x: i64 = center_text_x(w);
+    let mut y: i64 = 24;
+    if (g_banner_t < 10) { y -= (10 - g_banner_t); }
+    color(VOID);
+    rect(x - 5, y - 3, w + 10, 11);
+    color(BLAZE);
+    rectb(x - 5, y - 3, w + 10, 11);
+    color(AMBER);
+    cursor(x, y);
+    tier_name(g_banner_tier);
+}
+
+fn draw_title_overlay() {
+    light(100);
+    // title card
+    color(VOID);
+    rect(14, 6, 132, 42);
+    color(EMBER);
+    rectb(14, 6, 132, 42);
+    color(CINDER);
+    rectb(16, 8, 128, 38);
+    textscale(3);
+    let w: i64 = textw("UPDRAFT");
+    color(CINDER);
+    cursor(center_text_x(w) + 2, 14);
+    text("UPDRAFT");
+    color(AMBER);
+    cursor(center_text_x(w), 12);
+    text("UPDRAFT");
+    textscale(1);
+    color(FOG);
+    cursor(center_text_x(textw("A SPARK'S CLIMB TO THE STARS")), 34);
+    text("A SPARK'S CLIMB TO THE STARS");
+    // prompt
+    color(VOID);
+    rect(26, 100, 108, 30);
+    color(CINDER);
+    rectb(26, 100, 108, 30);
+    if ((g_t / 24) % 2 == 0) {
+        color(GLOW);
+        cursor(center_text_x(textw("PRESS A")), 104);
+        text("PRESS A");
+    }
+    color(FROST);
+    cursor(center_text_x(textw("BEST 0000M")), 113);
+    text("BEST ");
+    num(g_best_h);
+    text("M");
+    color(FOG);
+    cursor(center_text_x(textw("STEER: L R  FLARE: A")), 121);
+    text("STEER: L R  FLARE: A");
+}
+
+fn draw_pause_overlay() {
+    light(100);
+    color(VOID);
+    rect(28, 54, 104, 36);
+    color(BLAZE);
+    rectb(28, 54, 104, 36);
+    textscale(2);
+    color(AMBER);
+    cursor(center_text_x(textw("PAUSED")), 60);
+    text("PAUSED");
+    textscale(1);
+    color(FOG);
+    cursor(center_text_x(textw("START: RESUME")), 78);
+    text("START: RESUME");
+}
+
+fn draw_over_overlay() {
+    light(100);
+    color(VOID);
+    rect(16, 28, 128, 88);
+    color(BLAZE);
+    rectb(16, 28, 128, 88);
+    color(CINDER);
+    rectb(18, 30, 124, 84);
+    textscale(2);
+    color(CINDER);
+    cursor(center_text_x(textw("SNUFFED OUT")) + 1, 37);
+    text("SNUFFED OUT");
+    color(AMBER);
+    cursor(center_text_x(textw("SNUFFED OUT")), 36);
+    text("SNUFFED OUT");
+    textscale(1);
+    color(FROST);
+    cursor(30, 58);
+    text("HEIGHT ");
+    num(g_height);
+    text("M");
+    color(FOG);
+    cursor(30, 67);
+    text("BEST   ");
+    num(g_best_h);
+    text("M");
+    if (g_new_best && (g_t / 12) % 2 == 0) {
+        color(GLOW);
+        cursor(98, 58);
+        text("NEW BEST!");
+    }
+    color(AMBER);
+    cursor(30, 76);
+    text("SPARKS ");
+    num(g_sparks);
+    color(FROST);
+    cursor(30, 85);
+    text("SCORE  ");
+    num(g_score);
+    color(FOG);
+    cursor(center_text_x(textw("A: CLIMB AGAIN   B: TITLE")), 102);
+    text("A: CLIMB AGAIN   B: TITLE");
+}

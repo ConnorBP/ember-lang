@@ -1,0 +1,217 @@
+// UPDRAFT - drawing the flue. The brick wall is ambient (it follows the backlight, which dims as the climb
+// gets colder); ledges, hazards, pickups and Flick are drawn at light 100 so they stay readable in every section.
+// Never use camera() to scroll: draw coordinates clamp at 4096 and altitudes pass that. It only shakes.
+
+const SOOT_X: i64[6] = [10, 44, 76, 104, 128, 150];
+const STAR_X: i64[10] = [9, 31, 58, 72, 96, 111, 127, 145, 20, 83];
+const STAR_Y: i64[10] = [12, 30, 8, 44, 20, 38, 10, 28, 60, 70];
+const SECT_RIM_M: i64 = 1200;       // above this height the brick rim ends and the open night sky begins
+
+// screen row of the TOP of an altitude interval whose upper edge is `alt_top` (altitude in px)
+fn sy(alt_top: i64) -> i64 {
+    return 144 - (alt_top - g_cam);
+}
+
+fn tint_bricks(t: i64) {
+    palreset();
+    if (t == 0) { pal(1, CINDER); pal(2, EMBER); pal(3, EMBER); }
+    else if (t == 1) { pal(1, DUSK); pal(2, CINDER); pal(3, EMBER); }
+    else if (t == 3) { pal(1, DUSK); pal(2, SLATE); pal(3, STEEL); }
+    else if (t == 4) { pal(1, VOID); pal(2, NIGHT); pal(3, DUSK); }
+}
+
+fn backlight_for(t: i64) -> i64 {
+    if (t <= 1) { return 100; }
+    if (t == 2) { return 92; }
+    if (t == 3) { return 85; }
+    return 80;
+}
+
+fn draw_background() {
+    let t: i64 = g_tier;
+    backlight(backlight_for(t));
+    light(-1);
+    cls(NIGHT);
+    let rim_alt: i64 = FLOOR_ALT + SECT_RIM_M * PX_PER_M;
+    let rim_y: i64 = sy(rim_alt);            // brick rim row; above it the open sky
+    let off: i64 = (g_cam / 2) % 16;
+    if (rim_y < 150) {
+        tint_bricks(t);
+        for (let mut r: i64 = 0; r < 10; r += 1) {
+            let y: i64 = off - 16 + r * 16;
+            if (y + 16 <= rim_y) { continue; }
+            for (let mut c: i64 = 0; c < 5; c += 1) { spr(S_BRICK, c * 32, y, 0); }
+        }
+        palreset();
+    }
+    // soot streaks (dark runs down the bricks) in the soot stack and the cold draft
+    if (t >= 2 && t <= 3) {
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            spr(S_SOOT, SOOT_X[i], ((i * 47 + g_cam / 2) % 176) - 16, 0);
+        }
+    }
+    // frost specks in the cold draft
+    if (t == 3) {
+        for (let mut i: i64 = 0; i < 10; i += 1) {
+            pset(STAR_X[i] + 3, (STAR_Y[i] * 2 + g_cam / 3) % 144, (i % 2 == 0) ? STEEL : FOG);
+        }
+    }
+    // the sky above the chimney crown
+    if (rim_y > 0) {
+        let sky: i64 = min_i64(rim_y, 144);
+        for (let mut i: i64 = 0; i < 10; i += 1) {
+            if (STAR_Y[i] < sky - 4) { spr(S_STAR, STAR_X[i], STAR_Y[i] + ((g_cam / 8) % 4), 0); }
+        }
+        if (rim_y > 24) { color(FROST); circ(122, 20, 6); color(MIST); circ(124, 18, 4); color(FROST); circ(124, 18, 3); }
+        color(STEEL);
+        rect(0, rim_y, 160, 3);
+        color(MIST);
+        rect(0, rim_y, 160, 1);
+    }
+    // the hearth: grate floor with a glowing bed of coals below
+    let fy: i64 = sy(FLOOR_ALT);
+    if (fy < 150) {
+        light(100);
+        color(CINDER);
+        rect(0, fy + 4, 160, 144 - fy);
+        color(EMBER);
+        rect(0, fy + 6, 160, 2);
+        color(FLAME);
+        for (let mut x: i64 = 0; x < 160; x += 12) { rect(x + ((g_t / 20) % 2) * 3, fy + 8, 5, 1); }
+        for (let mut x: i64 = 0; x < 160; x += 8) { spr(S_GRATE_FLOOR, x, fy, 0); }
+        color(BLAZE);
+        rect(0, fy - 2, 160, 1);
+        color(FLAME);
+        rect(0, fy - 3, 160, 1);
+    }
+}
+
+fn draw_ledges() {
+    light(100);
+    let on: i64[] = lg_on[..];
+    let la: i64[] = lg_alt[..];
+    let lw: i64[] = lg_w[..];
+    let kd: i64[] = lg_kind[..];
+    for (let mut i: i64 = 0; i < 32; i += 1) {
+        if (on[i] == 0 || kd[i] == K_FLOOR) { continue; }
+        let y: i64 = sy(la[i] + 1);
+        if (y > 146 || y < -8) { continue; }
+        let lx: i64 = ledge_lx(i);
+        let k: i64 = kd[i];
+        let mut id: i64 = S_LEDGE;
+        if (k == K_DRIFT) { id = S_PLATE; }
+        else if (k == K_CRUMBLE) { id = S_CRUMB; }
+        else if (k == K_VENT) { id = S_GRATE; }
+        let mut yy: i64 = y;
+        if (k == K_CRUMBLE && lg_st[i] == 1) { yy = y + ((lg_t[i] % 4 < 2) ? 0 : 1); }
+        for (let mut j: i64 = 0; j < lw[i]; j += 8) { spr(id, lx + j, yy, 0); }
+        if (k == K_BELLOWS) {
+            spr((lg_t[i] > 0) ? S_PAD_SQ : S_PAD, lx + lg_pad[i], y - 3, 0);
+        } else if (k == K_VENT) {
+            for (let mut j: i64 = 0; j < 6; j += 1) {
+                let sx: i64 = lx + 1 + ((j * 7) % (lw[i] - 2));
+                let sh: i64 = (g_t * 2 + j * 17) % 40;
+                pset(sx, y - 2 - sh, (j % 2 == 0) ? FOG : MIST);
+            }
+        }
+    }
+}
+
+fn draw_hazards() {
+    light(100);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (hz_on[i] == 0) { continue; }
+        if (hz_kind[i] == H_BAT) {
+            let y: i64 = sy(hz_alt[i] + 6);
+            if (y > 146 || y < -8) { continue; }
+            spr(((g_t / 6) % 2 == 0) ? S_BAT_A : S_BAT_B, hz_x[i] / FP, y, (hz_sdir[i] < 0) ? 1 : 0);
+        } else {
+            let src: i64 = hz_alt[i];
+            let y: i64 = sy(src + 1);
+            if (y > 150 || y < -60) { continue; }
+            let x: i64 = hz_x0[i];
+            spr(S_STAIN, x - 2, y, 0);
+            let t: i64 = hz_t[i];
+            if (t >= 20 && t < 60) {
+                let h: i64 = 1 + (t - 20) / 13;
+                color(TIDE);
+                rect(x + 1, y + 4, 2, h);
+                color(FROST);
+                pset(x + 1, y + 4, FROST);
+            } else if (t >= 60 && t < 137) {
+                // a drip's clock only runs once its stain is within 150 px above the camera: until then the drop would hang frozen
+                if (src <= g_cam + 150) { spr(S_DRIP, x, sy(drop_alt(i) + 5), 0); }
+            } else if (t >= 137 && t < 150) {
+                let sp: i64 = (t - 137) / 3;
+                let gy: i64 = sy(src - 49);
+                color(TIDE);
+                pset(x - sp, gy, TIDE);
+                pset(x + 3 + sp, gy, TIDE);
+                pset(x + 1, gy - 1 - sp, FROST);
+            }
+        }
+    }
+}
+
+fn draw_pickups() {
+    light(100);
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (pk_on[i] == 0) { continue; }
+        let k: i64 = pk_kind[i];
+        let h: i64 = (k == P_SPARK) ? 5 : 8;
+        let y: i64 = sy(pk_alt[i] + h);
+        if (y > 146 || y < -9) { continue; }
+        let bob: i64 = ((g_t / 10 + i) % 2 == 0) ? 0 : -1;
+        if (k == P_SPARK) { spr(((g_t / 8 + i) % 2 == 0) ? S_SPARK_A : S_SPARK_B, pk_x[i], y + bob, 0); }
+        else if (k == P_GUST) { spr(S_GUST, pk_x[i], y + bob, 0); }
+        else { spr(S_SHELL, pk_x[i], y + bob, 0); }
+    }
+}
+
+fn draw_particles() {
+    light(100);
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        if (pt_life[i] > 0) {
+            pset(pt_x[i] / FP, sy(pt_alt[i] / FP), pt_col[i]);
+        }
+    }
+}
+
+fn draw_flick_at(x: i64, y: i64) {
+    let mut id: i64 = S_FLICK_DOWN;
+    if (g_mode == M_DYING && g_die_why == 2) { id = S_FLICK_ASH; }
+    else if (g_squash > 0) { id = S_FLICK_SQUASH; }
+    else if (g_vy > 0) { id = S_FLICK_UP; }
+    if (g_boost != 0) { pal(FLAME, AMBER); pal(BLAZE, GLOW); pal(AMBER, SPARK); }
+    spr(id, x, y, (g_face < 0) ? 1 : 0);
+    if (g_boost != 0) { palreset(); }
+    if (g_shield) { spr(S_RING, x - 2, y - 2, 0); }
+}
+
+fn draw_flick() {
+    light(100);
+    if (g_invul_t > 0 && !g_shield && (g_t % 4) < 2) { return; }
+    let px: i64 = g_x / FP;
+    let y: i64 = sy(g_alt / FP + 8);
+    draw_flick_at(px, y);
+    if (px > 152) { draw_flick_at(px - W, y); }
+    if (g_flare_t > 0) {
+        let top: i64 = sy(g_alt / FP + 43);
+        color(BLAZE);
+        rect(px + 2, top, 4, 36);
+        color(AMBER);
+        rect(px + 3, top + 3 + (g_t % 3), 2, 33 - (g_t % 3));
+        color(SPARK);
+        rect(px + 3, top + 14, 2, 22);
+        spr(S_FLARE, px + 2, top - 2, 0);
+    }
+}
+
+fn draw_world() {
+    draw_background();
+    draw_ledges();
+    draw_pickups();
+    draw_hazards();
+    draw_particles();
+    draw_flick();
+}
