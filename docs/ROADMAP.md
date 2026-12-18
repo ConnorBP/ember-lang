@@ -1366,7 +1366,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | queued |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
-| 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | queued; `docs/ROADMAP.md#L1205` |
+| 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | queued; `docs/ROADMAP.md#L1206` |
 
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
