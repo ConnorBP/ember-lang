@@ -308,6 +308,12 @@ the way down.
 > This is NOT conservative stack scanning — it is exact: only the mapped GC
 > pointer slots are read, and their offsets are a compile-time fact.
 >
+> Both backends root statement temporaries (GCV-3). The tree-walker's map also
+> holds statement-scoped `__gcroot$` slots (owners of held places, parked call
+> args, lambda env words, struct-arg GC words, stored values, returns across
+> defers, `==` operands), zeroed at statement end, before returns and at
+> function entry; ThinIR does the same with `stmt_gc_temps`.
+>
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the
 > byte offsets of every globals-block word that holds a GC object pointer

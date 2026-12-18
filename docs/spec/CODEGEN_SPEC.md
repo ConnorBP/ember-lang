@@ -41,6 +41,8 @@ reservation matters (YAGNI).
 
 ## 2. Stack frame layout
 
+GC-root slots (`__newobj$`, `__gcroot$` statement temporaries) live in this frame and are listed in the `GcFrameMap`; see `docs/spec/MEMORY_AND_GC.md`. A GC-active function zeroes every mapped slot at entry through an out-of-line stub (`jmp stub; ... jmp back`, using r11 only so argument registers survive).
+
 ```
 higher addresses
 +--------------------------+
