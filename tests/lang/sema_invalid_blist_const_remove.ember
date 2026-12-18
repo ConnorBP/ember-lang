@@ -1,0 +1,7 @@
+// expect-error: is const
+// GA-LANG-14 phase 1: remove on a const local list.
+fn main() -> i64 {
+    const L: i64[..4] = [1, 2];
+    L.remove(0);
+    return 0;
+}

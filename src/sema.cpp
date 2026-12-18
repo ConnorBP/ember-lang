@@ -2143,6 +2143,8 @@ struct Checker {
     int tc_counter = 0;                                          // unique suffix for `__tc$` temps
     void tc_rewrite_stmt(Block& b, size_t si);
     void tc_rewrite_blist_let(Block& b, size_t si, LetStmt& ls, ArrayLit& al, const Type& items);
+    void tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es);
+    bool tc_try_pop(CallExpr& c);
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
     const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
         return tc_items((t && t->is_gc_ref && t->elem) ? t->elem.get() : t);
@@ -4974,8 +4976,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             {
                 std::string unk = "unknown function '" + c->name + "'";
-                if ((c->name == "len" || c->name == "cap") && c->module_alias.empty()) {
+                if ((c->name == "len" || c->name == "cap" || c->name == "pop" || c->name == "push" ||
+                     c->name == "insert" || c->name == "remove" || c->name == "remove_swap" || c->name == "clear") &&
+                    c->module_alias.empty()) {
                     const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
+                    if (a1 && tc::is_pure_path(*a1) && !c->receiver) {
+                        // `push(nope, 1)`: an undefined / ill-typed list path is the real error
+                        const size_t e0 = errs.size();
+                        check_expr(*c->args[0]);
+                        if (errs.size() > e0) { e.ty = intern(type_void()); return e.ty; }
+                    }
                     if (a1 && !tc::is_pure_path(*a1) && tc_arg_is_list(*c))
                         unk += " (the bounded-list builtin needs a variable path such as `pool` or "
                                "`world.pools[k]` as its first argument)";
@@ -9803,6 +9813,7 @@ SemaResult sema(Program& prog,
 // Anything else (slice target, count mismatch, callable elements, ...) is left for the
 // ArrayLit check to report.
 void Checker::tc_rewrite_stmt(Block& b, size_t si) {
+    if (auto* es = dynamic_cast<ExprStmt*>(b.stmts[si].get())) { tc_rewrite_list_call(b, si, *es); return; }
     auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
     if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
     auto* al = dynamic_cast<ArrayLit*>(ls->init.get());
@@ -10036,12 +10047,22 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // argument 1 is a pure path whose peeked type is a bounded list, so a user fn named len / cap that
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
-    if ((c.name != "len" && c.name != "cap") || !c.module_alias.empty() || c.indirect_target || c.lambda_target)
+    const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
+                                 c.name == "remove_swap" || c.name == "clear";
+    if ((c.name != "len" && c.name != "cap" && c.name != "pop" && !is_stmt_builtin) || !c.module_alias.empty() ||
+        c.indirect_target || c.lambda_target)
         return false;
     Expr* arg1 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
     if (!arg1 || !tc::is_pure_path(*arg1)) return false;
     const Type* items = tc_items(tc_peek(*arg1));
     if (!items) return false;
+    if (is_stmt_builtin) {
+        sema_err("`" + c.name + "(...)` on a bounded list is a statement (it returns nothing); call it on its own line",
+            c.loc.line, c.loc.col);
+        c.ty = intern(type_i64());   // not void: a `let x = push(..)` must not add a second error
+        return true;
+    }
+    if (c.name == "pop") return tc_try_pop(c);
     const bool ok = c.receiver ? c.args.empty() : c.args.size() == 1;
     if (!ok) {
         sema_err(c.name + " expects one argument", c.loc.line, c.loc.col);
@@ -10062,6 +10083,170 @@ bool Checker::tc_try_builtin_call(CallExpr& c) {
     c.name = "__tc$" + c.name;
     tc_calls_made = true;
     return true;
+}
+
+// `pop(c)` / `c.pop()` on a bounded list (argument 1 already known to be a pure-path list):
+//   c.items[..c.len][(c.len -= (c.len > 0 ? 1 : 0))]
+// The view bound reads the old len before the decrement; on an empty list the decrement is 0 and
+// index 0 <u 0 traps with len unchanged.
+bool Checker::tc_try_pop(CallExpr& c) {
+    Expr* arg1 = c.receiver ? c.receiver.get() : c.args[0].get();
+    const Type* items = tc_items(tc_peek(*arg1));
+    const bool ok = c.receiver ? c.args.empty() : c.args.size() == 1;
+    if (!ok) {
+        sema_err("pop expects (list)", c.loc.line, c.loc.col);
+        c.ty = items->elem ? intern(*items->elem) : intern(type_i64());
+        return true;
+    }
+    const Loc l = c.loc;
+    auto vw = std::make_unique<ViewExpr>();
+    vw->loc = l;
+    vw->base = tc::internal_field(tc::clone_pure(*arg1), "items", l);
+    vw->hi = tc::field(tc::clone_pure(*arg1), "len", l);
+    auto tern = std::make_unique<TernaryExpr>();
+    tern->loc = l;
+    tern->cond = tc::binary(BinExpr::Op::Gt, tc::field(tc::clone_pure(*arg1), "len", l), tc::int_lit(0, l), l);
+    tern->then_e = tc::int_lit(1, l);
+    tern->else_e = tc::int_lit(0, l);
+    ExprPtr dec = tc::assign(tc::internal_field(tc::clone_pure(*arg1), "len", l), std::move(tern), l, false,
+                             BinExpr::Op::Sub);
+    ExprPtr lowered = tc::index(std::move(vw), std::move(dec), l);
+    check_expr(*lowered);
+    c.tc_lowered = std::move(lowered);
+    c.ty = c.tc_lowered->ty;
+    c.name = "__tc$pop";
+    tc_calls_made = true;
+    return true;
+}
+
+// Statement forms of push / insert / remove / remove_swap / clear on a bounded list: the call
+// statement becomes a block with the argument temps, the explicit bounds checks and the stores.
+// Anything that is not a pure-path list (or not a list) is left for normal resolution.
+void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
+    auto* c = dynamic_cast<CallExpr*>(es.expr.get());
+    if (!c || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear } kind;
+    size_t want;
+    const char* usage;
+    if (c->name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
+    else if (c->name == "insert") { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
+    else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
+    else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
+    else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else return;
+    ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
+    if (!a1 || !tc::is_pure_path(**a1)) return;
+    const Type* items = tc_items(tc_peek(**a1));
+    if (!items || !items->elem) return;
+    const size_t argbase = c->receiver ? 0 : 1;   // index of the first non-list argument
+    const size_t have = c->args.size() - argbase;
+    const Loc l = c->loc;
+    auto bs = std::make_unique<BlockStmt>();
+    bs->loc = es.loc;
+    if (have != want) {
+        sema_err(usage, l.line, l.col);
+        b.stmts[si] = std::move(bs);   // empty block: no follow-up error from the normal path
+        return;
+    }
+    const int K = tc_counter++;
+    auto& out = bs->block.stmts;
+    // (a) freeze the non-literal index expressions inside the path, left to right
+    std::function<void(Expr&)> freeze = [&](Expr& e) {
+        if (auto* f = dynamic_cast<FieldExpr*>(&e)) { freeze(*f->base); return; }
+        if (auto* d = dynamic_cast<DerefExpr*>(&e)) { freeze(*d->operand); return; }
+        if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+            freeze(*ix->base);
+            if (dynamic_cast<IntLit*>(ix->index.get())) return;
+            const Loc il = ix->index->loc;
+            const std::string tmp = tc::temp_name("k", tc_counter++);
+            out.push_back(tc::let(tmp, nullptr, std::move(ix->index), false, il));
+            ix->index = tc::ident(tmp, il);
+        }
+    };
+    ExprPtr path = std::move(*a1);
+    freeze(*path);
+    auto L = [&]() { return tc::clone_pure(*path); };
+    auto itemsOf = [&](Loc at) { return tc::internal_field(L(), "items", at); };
+    auto lenR = [&](Loc at) { return tc::field(L(), "len", at); };
+    auto lenW = [&](Loc at) { return tc::internal_field(L(), "len", at); };
+    auto id = [&](const char* tag, Loc at) { return tc::ident(tc::temp_name(tag, K), at); };
+    auto i64t = [&]() { return std::make_shared<Type>(type_i64()); };
+    auto elemt = [&]() { return std::make_shared<Type>(*items->elem); };
+    auto num = [&](int64_t v, Loc at) { return tc::int_lit(v, at); };
+    auto bin = [&](BinExpr::Op op, ExprPtr x, ExprPtr y, Loc at) { return tc::binary(op, std::move(x), std::move(y), at); };
+    auto stmt = [&](ExprPtr e, Loc at) { out.push_back(tc::expr_stmt(std::move(e), at)); };
+    auto store = [&](ExprPtr idx, ExprPtr val, Loc at) {
+        // element stores are exempt from the deep-const check (the `len` write that ends every
+        // builtin reports the const violation once)
+        stmt(tc::assign(tc::index(itemsOf(at), std::move(idx), at), std::move(val), at, true), at);
+    };
+    ExprPtr arg_i, arg_v;
+    {
+        std::vector<ExprPtr>& av = c->args;
+        const size_t base = argbase;
+        if (kind == Push) arg_v = std::move(av[base]);
+        else if (kind == Insert) { arg_i = std::move(av[base]); arg_v = std::move(av[base + 1]); }
+        else if (kind == Remove || kind == RemoveSwap) arg_i = std::move(av[base]);
+    }
+    const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
+    switch (kind) {
+    case Push:
+        out.push_back(tc::let(tc::temp_name("v", K), elemt(), std::move(arg_v), false, vl));
+        out.push_back(tc::let(tc::temp_name("n", K), i64t(), lenR(l), false, l));
+        store(id("n", l), id("v", vl), l);
+        stmt(tc::assign(lenW(l), bin(BinExpr::Op::Add, id("n", l), num(1, l), l), l, false), l);
+        break;
+    case Clear:
+        stmt(tc::assign(lenW(l), num(0, l), l, false), l);
+        break;
+    case RemoveSwap:
+    case Remove: {
+        out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
+        out.push_back(tc::let(tc::temp_name("n", K), i64t(), lenR(l), false, l));
+        stmt(tc::index(L(), id("x", il), il), il);   // the checked read traps when i >= len
+        out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
+        if (kind == RemoveSwap) {
+            store(id("i", l), tc::index(itemsOf(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l), l);
+        } else {
+            out.push_back(tc::let(tc::temp_name("j", K), i64t(), id("i", l), true, l));
+            Block body;
+            body.stmts.push_back(tc::expr_stmt(tc::assign(
+                tc::index(itemsOf(l), id("j", l), l),
+                tc::index(itemsOf(l), bin(BinExpr::Op::Add, id("j", l), num(1, l), l), l), l, true), l));
+            body.stmts.push_back(tc::expr_stmt(tc::assign(id("j", l), num(1, l), l, false, BinExpr::Op::Add), l));
+            out.push_back(tc::while_stmt(
+                bin(BinExpr::Op::Lt, bin(BinExpr::Op::Add, id("j", l), num(1, l), l), id("n", l), l),
+                std::move(body), l));
+        }
+        stmt(tc::assign(lenW(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l, false), l);
+        break;
+    }
+    case Insert: {
+        out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
+        out.push_back(tc::let(tc::temp_name("v", K), elemt(), std::move(arg_v), false, vl));
+        out.push_back(tc::let(tc::temp_name("n", K), i64t(), lenR(l), false, l));
+        stmt(tc::index(itemsOf(l), id("n", l), l), l);   // traps when the list is full (len >= N)
+        {
+            auto vw = std::make_unique<ViewExpr>();   // items[..n + 1][x]: traps when i > len
+            vw->loc = il;
+            vw->base = itemsOf(il);
+            vw->hi = bin(BinExpr::Op::Add, id("n", il), num(1, il), il);
+            stmt(tc::index(std::move(vw), id("x", il), il), il);
+        }
+        out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
+        out.push_back(tc::let(tc::temp_name("j", K), i64t(), id("n", l), true, l));
+        Block body;
+        body.stmts.push_back(tc::expr_stmt(tc::assign(
+            tc::index(itemsOf(l), id("j", l), l),
+            tc::index(itemsOf(l), bin(BinExpr::Op::Sub, id("j", l), num(1, l), l), l), l, true), l));
+        body.stmts.push_back(tc::expr_stmt(tc::assign(id("j", l), num(1, l), l, false, BinExpr::Op::Sub), l));
+        out.push_back(tc::while_stmt(bin(BinExpr::Op::Gt, id("j", l), id("i", l), l), std::move(body), l));
+        store(id("i", l), id("v", vl), l);
+        stmt(tc::assign(lenW(l), bin(BinExpr::Op::Add, id("n", l), num(1, l), l), l, false), l);
+        break;
+    }
+    }
+    b.stmts[si] = std::move(bs);
 }
 
 void Checker::tc_swap(ExprPtr& slot) {

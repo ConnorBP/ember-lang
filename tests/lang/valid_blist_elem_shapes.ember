@@ -1,0 +1,35 @@
+// expect: 59
+// GA-LANG-14 phase 1: lists of fixed arrays and lists of lists.
+fn main() -> i64 {
+    let mut f: i64[4][..8];
+    let r0: i64[4] = [1, 2, 3, 4];
+    let r1: i64[4] = [5, 6, 7, 8];
+    push(f, r0);
+    push(f, r1);
+    insert(f, 0, r1);                // r1 r0 r1
+    let last = pop(f);               // r1
+    if (last[3] != 8 || f.len != 2 || f[1][2] != 3) { return 1; }
+    remove(f, 0);                    // r0
+    if (f[0][0] != 1 || f.len != 1) { return 2; }
+    let mut m: i64[..4][..2] = [[], []];
+    push(m[0], 10); push(m[0], 20);
+    m[1].push(30);
+    insert(m[1], 0, 99);
+    let q = pop(m[1]);               // 30
+    let mut t: i64 = q + m[0].len * 100 + m[1].len * 1000;   // 30 + 200 + 1000
+    if (t != 1230) { return 3; }
+    remove(m[0], 0);
+    push(m[0], 5);
+    clear(m[1]);
+    // the outer list can hold lists too: push a whole list value
+    let mut inner: i64[..4];
+    push(inner, 4); push(inner, 5);
+    let mut outer: i64[..4][..3];
+    push(outer, inner);
+    push(inner, 6);
+    push(outer, inner);
+    t = outer[0].len * 10 + outer[1].len;       // 23
+    t += outer[1][2] + m[0][1] + m[0].len;      // 6 + 5 + 2 -> 36
+    t += pop(outer[1]) + outer.len;             // 6 + 2 -> 44
+    return t + 15;
+}

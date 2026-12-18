@@ -1,0 +1,33 @@
+// expect: 139
+// GA-LANG-14 phase 1: builtins apply only when argument 1 is a bounded list; user functions and
+// variables with the same names keep working next to them.
+struct H { clear: fn(i64) -> i64; }
+namespace ns { fn clear(x: i64) -> i64 { return x + 1000; } }
+fn push(a: i64, b: i64) -> i64 { return a * 10 + b; }
+fn pop(x: i64) -> i64 { return x + 1; }
+fn get(x: i64) -> i64 { return x * 2; }
+fn remove(x: i64) -> i64 { return x - 1; }
+fn insert(a: i64, b: i64, c: i64) -> i64 { return a + b + c; }
+constexpr fn cpop(x: i64) -> i64 { return x + 3; }
+fn h2(x: i64) -> i64 { return x + 200; }
+fn main() -> i64 {
+    let mut c: i64[..4];
+    push(c, 5); c.push(6);
+    let top = pop(c);              // builtin: 6
+    let u = pop(41);               // user fn: 42
+    let a = push(1, 2);            // user fn: 12
+    let g = get(3) + remove(9) + insert(1, 2, 3);   // 6 + 8 + 6
+    let k = cpop(2);               // 5
+    let n = ns::clear(1);          // 1001
+    let s = H { clear: &h2 };
+    let hc = s.clear(2);           // 202 (fn handle field named clear; the receiver is not a list)
+    let cap = 7;                   // a local named cap next to builtin cap()
+    let values = 3;
+    let mut t: i64 = 0;
+    t += top + u + a + g + k;      // 6 + 42 + 12 + 20 + 5 = 85
+    if (c.len != 1 || cap + values != 10) { return 1; }
+    if (n != 1001 || hc != 202) { return 2; }
+    clear(c);
+    c.push(44);
+    return t + c[0] + c.cap() + 6 + 0 * cap;   // 85 + 44 + 4 + 6 = 139
+}

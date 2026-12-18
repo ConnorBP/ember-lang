@@ -1,0 +1,24 @@
+// expect: 86
+// GA-LANG-14 phase 1: every list builtin in a leaf main next to match and defer (the legacy
+// tree-walker compiles functions with match / defer on Win64).
+fn main() -> i64 {
+    let mut c: i64[..6];
+    let mut t: i64 = 0;
+    push(c, 1); c.push(2); c.push(3);
+    insert(c, 1, 10);          // 1 10 2 3
+    let k = c[1];
+    match (k) {
+        10 => { remove(c, 0); },        // 10 2 3
+        _ => { clear(c); }
+    }
+    {
+        defer c[0] = c[0] + 20;
+        c.remove_swap(0);               // 3 2
+        t += pop(c);                    // 2   -> c = 3
+    }
+    push(c, 5);                         // 23 5
+    t += c[0] + c[1] + c.len();         // 2 + 23 + 5 + 2 = 32
+    c.push(pop(c) + 1);                 // 23 6
+    t += c[1] * 6 + 18;                 // 32 + 36 + 18 = 86
+    return t;
+}

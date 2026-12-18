@@ -1,0 +1,14 @@
+// expect: 49
+// GA-LANG-14 phase 1: a constexpr fn named pop (folded by the name-based pre-pass) next to the
+// builtin pop / push on a list: the pre-pass must not touch the list calls.
+constexpr fn pop(x: i64) -> i64 { return x * 2 + 1; }
+constexpr fn clear(x: i64) -> i64 { return x + 5; }
+global folded: i64 = pop(3) + clear(1);   // 7 + 6 = 13
+fn main() -> i64 {
+    let mut c: i64[..4] = [10, 20];
+    push(c, pop(5));          // user pop folds to 11
+    let top = pop(c);         // builtin: 11
+    let n = c.pop();          // builtin: 20
+    clear(c);                 // builtin on a list
+    return folded + top + n + c.len + 5;   // 13 + 11 + 20 + 0 + 5
+}

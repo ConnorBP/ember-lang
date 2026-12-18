@@ -1149,6 +1149,84 @@ int main() {
     }
 #endif
 
+    // [21] GA-LANG-14 phase 1: bounded list builtins (push / pop / insert / remove / remove_swap / clear)
+    // on the tree-walker: leaf execution pins pop's evaluation order and the check-only statements.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_ops_matchdefer", "blist_index_types"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[21] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_blist_ops_matchdefer.ember");
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            check(ok && v == 86, "[21] tree-walker executes valid_blist_ops_matchdefer == 86", e);
+        }
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"push",
+             "fn main() -> i64 { let mut c: i64[..4]; push(c, 5); c.push(6); return c[0] * 10 + c[1] + c.len; }", 50 + 6 + 2},
+            {"pop value and statement",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; let a = pop(c); pop(c); return a * 100 + c.len * 10 + c[1]; }",
+             400 + 20 + 2},
+            {"pop in arithmetic",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; let mut t: i64 = 0; t += pop(c); t = t * 10 + pop(c); return t + c.len; }",
+             43 + 2},
+            {"pop order of operands",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; return pop(c) * 10 + pop(c); }", 43},
+            {"insert",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 3]; insert(c, 1, 2); insert(c, 3, 4); return c[0] * 1000 + c[1] * 100 + c[2] * 10 + c[3]; }",
+             1234},
+            {"remove",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; remove(c, 1); c.remove(2); return c[0] * 10 + c[1] + c.len * 100; }",
+             200 + 10 + 3},
+            {"remove_swap",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; remove_swap(c, 0); return c[0] * 100 + c[1] * 10 + c[2]; }",
+             400 + 20 + 3},
+            {"clear",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; clear(c); push(c, 9); return c[0] + c.len; }", 10},
+            {"struct elements",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..3]; push(c, P { a: 1, b: 2 }); push(c, P { a: 3, b: 4 });"
+             " let q = pop(c); return q.a * 10 + q.b + c.len; }", 30 + 4 + 1},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[21] tree-walker executes list builtin leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        const char* trap_srcs[][2] = {
+            {"push full", "fn main() -> i64 { let mut c: i64[..2] = [1, 2]; push(c, 3); return c.len; }"},
+            {"pop empty", "fn main() -> i64 { let mut c: i64[..2]; return pop(c); }"},
+            {"insert full", "fn main() -> i64 { let mut c: i64[..2] = [1, 2]; insert(c, 0, 3); return c.len; }"},
+            {"insert past len", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; insert(c, 3, 9); return c.len; }"},
+            {"remove oob", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; remove(c, 2); return c.len; }"},
+            {"remove empty", "fn main() -> i64 { let mut c: i64[..4]; c.remove(0); return c.len; }"},
+            {"remove_swap oob", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; c.remove_swap(2); return c.len; }"},
+            {"remove negative", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; let z: i32 = 1; let k: i32 = -z; remove(c, k); return c.len; }"},
+        };
+        for (auto& ts : trap_srcs)
+            check(tw_traps_leaf(ts[1]), (std::string("[21] tree-walker traps (SIGILL) on list builtin: ") + ts[0]).c_str(), "");
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }
