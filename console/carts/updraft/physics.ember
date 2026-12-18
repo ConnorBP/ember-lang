@@ -6,7 +6,9 @@
 // All divisions below are of non-negative values, so truncation toward zero never shows.
 
 // Simulates the three flight profiles with the exact tick rules and fills the tables the generator needs.
-// Runs from @entry and @on_reload, so editing G, VB, VS, ACC ... keeps the level fair.
+// Runs from @entry and @on_reload, so editing G, VB, VS, ACC ... re-derives the tables. The fairness proof (and
+// updraft_test) covers an apex of 27 to 63 px and VXMAX <= 448: the tables hold 64 rows and 128 flight ticks,
+// so a floatier bounce (apex over 63 px, G below 17 at VB 736) is clamped and its corridors come out too short.
 fn build_phys_tables() {
     let ay: i64[] = g_prof_alt[..];
     let av: i64[] = g_prof_vy[..];

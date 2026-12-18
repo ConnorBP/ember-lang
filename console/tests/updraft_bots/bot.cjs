@@ -2,7 +2,7 @@
 // A deterministic planner that plays UPDRAFT through button masks only. At each landing (and every few ticks in
 // the air) it simulates the cart's exact tick (same integer rules as model.cjs / physics.ember, including drifting
 // ledges and patrolling bats) for the "hold a direction for s ticks, then release" family, and flies the policy that
-// lands on the highest safe ledge. It never reads the generator: only the dumped world, like a human reading the screen.
+// lands on the highest safe ledge. It never reads the generator: only the dumped world (which includes 64 px of off-screen lookahead, a little more than a screen shows).
 const FP = 256, W = 160;
 const HDR = 26, LG = 12, HZ = 8, PK = 4;
 const DUMP_LEN = HDR + 32 * LG + 8 * HZ + 16 * PK;
@@ -81,7 +81,7 @@ function stepPlayer(C, s, dir) {
 }
 
 class Bot {
-  constructor(C) { this.C = C; this.drop = false; this.plan = null; this.lastPlan = -999; this.prevVyPos = true; this.stats = { plans: 0, noSafe: 0, flares: 0 }; }
+  constructor(C) { this.C = C; this.drop = false; this.hunt = false; this.plan = null; this.lastPlan = -999; this.prevVyPos = true; this.stats = { plans: 0, noSafe: 0, flares: 0 }; }
   // exact one-tick physics on a private copy; returns the landing ledge index or -1 (and sets st.hit)
   sim(s, dir, dirs, maxT) {
     const C = this.C;
@@ -114,7 +114,7 @@ class Bot {
             if (spanHits(px + 1, px + 7, lxn, l.w)) { best = i; bt = top; }
           }
         }
-        if (best >= 0) return { land: best, t, hit: false };
+        if (best >= 0) return { land: best, t, hit: false, px };
         // bat stomp counts as contact for planning: avoid
         for (let i = 0; i < 8; i++) { const h = s.hazards[i]; if (alive[i] && h.kind === 1) { const top = (h.alt + 6) * FP; if (prev >= top && alt < top && spanHits(px + 1, px + 7, Math.floor(bx[i] / FP), 8)) return { land: -2, t, hit: false }; } }
       }
@@ -148,7 +148,9 @@ class Bot {
       if (r.hit) return;
       if (this.drop) { if (r.land === -1 && r.t < T) { if (!best) best = { dir, s: sT, score: 0, land: -1 }; } return; }
       let score;
-      if (r.land >= 0) { const l = s.ledges[r.land]; score = l.alt * 100 - (l.kind === 3 ? 60 : 0) - r.t / 4; }
+      if (r.land >= 0) { const l = s.ledges[r.land]; score = l.alt * 100 - (l.kind === 3 ? 60 : 0) - r.t / 4;
+        // a bellows pad hit is worth a few ledges of height; the pad is the l.pad-wide patch of the ledge
+        if (l.kind === 4) { const c = (r.px + 4) % W, pad = l.lx + l.pad; if (c >= pad && c < pad + 8) score += 1500; } }
       else if (r.land === -2) score = -1e6;
       else return;
       if (!best || score > best.score) best = { dir, s: sT, score, land: r.land };
@@ -172,6 +174,23 @@ class Bot {
     let mask = 0;
     const dir = k < this.plan.s ? this.plan.dir : 0;
     if (dir > 0) mask |= 2; else if (dir < 0) mask |= 1;
+    // hunting (a test option): while rising, steer under the nearest bat and flare it, so a run proves a real A-press knockout
+    if (this.hunt && s.vy > 0) {
+      const px = Math.floor(s.x / FP), pa = Math.floor(s.alt / FP);
+      let tgt = null, td = 99;
+      for (const h of s.hazards) {
+        if (!h.on || h.kind !== 1) continue;
+        const up = h.alt - pa; if (up < 10 || up > 34) continue;
+        let dx = (Math.floor(h.x / FP) + 4) - (px + 4); if (dx > 80) dx -= W; if (dx < -80) dx += W;
+        if (Math.abs(dx) < Math.abs(td) && Math.abs(dx) <= 30) { td = dx; tgt = h; }
+      }
+      if (tgt) {
+        mask = Math.abs(td) <= 2 ? 0 : (td > 0 ? 2 : 1);
+        if (s.flareCd === 0 && Math.abs(td) <= 3) { mask |= 16; this.stats.flares++; }
+        this.plan = null;
+        return mask;
+      }
+    }
     // flare when a bat or a falling drop is in the flame column
     if (s.flareCd === 0) {
       const px = Math.floor(s.x / FP), pa = Math.floor(s.alt / FP);

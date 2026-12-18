@@ -53,6 +53,31 @@ fn tick() {
         g_x = 59 * FP; g_alt = 500 * FP; g_vy = 0;
         hazards_update();
         tracen(g_mode); tracen(hz_on[0]); tracen(g_shield ? 1 : 0); tracen(g_invul_t);
+    } else if (op == 7) {
+        // the flare: sub-case in slot 51 (0 bat, 1 falling drop, 2 stain, 3 cooldown)
+        let sub: i64 = load(51);
+        clear_world();
+        g_demo = false; g_mode = M_PLAY; g_boost = 0; g_invul_t = 0; g_shield = false; g_bonus = 0; g_knockouts = 0; g_flare_t = 0; g_flare_cd = 0;
+        g_x = 58 * FP;
+        if (sub == 0) {
+            pool_haz(H_BAT, 60, 60, 500, 1, 0); g_alt = 480 * FP;
+            flare_update(true);
+        } else if (sub == 1) {
+            pool_haz(H_DRIP, 60, 60, 500, 1, 0); hz_t[0] = 100; g_alt = 450 * FP;
+            flare_update(true);
+        } else if (sub == 2) {
+            pool_haz(H_DRIP, 60, 60, 500, 1, 0); hz_t[0] = 10; g_alt = 470 * FP;
+            flare_update(true);
+        } else if (sub == 3) {
+            pool_haz(H_BAT, 140, 140, 500, 1, 0); g_alt = 480 * FP;
+            flare_update(true);
+            tracen(g_flare_t); tracen(g_flare_cd);
+            for (let mut i: i64 = 2; i <= 41; i += 1) {
+                flare_update(true);
+                if (i == 11 || i == 40 || i == 41) { tracen(g_flare_t); tracen(g_flare_cd); }
+            }
+        }
+        if (sub < 3) { tracen(hz_on[0]); tracen(hz_t[0]); tracen(g_bonus); tracen(g_knockouts); tracen(g_flare_t); tracen(g_flare_cd); }
     } else {
         ud_inner();
         ud_dump();
@@ -152,7 +177,8 @@ function genStream(S, seed, nRows) {
   for (let k = 0; seeds.length < 64; k++) { const s = 1 + (k * 15485863) % 1000000; if (!seeds.includes(s)) seeds.push(s); }
   const ROWS = 400;
   const streams = {};
-  const tierOf = (alt) => { const m = (alt - C.FLOOR_ALT) / C.PX_PER_M; let t = 0; for (const [i, a] of [60, 150, 300, 500].entries()) if (m >= a) t = i + 1; return t; };
+  const TIER_M = /const TIER_M: i64\[5\] = \[([^\]]*)\]/.exec(fs.readFileSync(path.join(REPO, 'console', 'carts', 'updraft', 'constants.ember'), 'utf8'))[1].split(',').map(Number);   // [0, 60, 150, 300, 500]
+  const tierOf = (alt) => { const m = (alt - C.FLOOR_ALT) / C.PX_PER_M; let t = 0; for (let i = 1; i < 5; i++) if (m >= TIER_M[i]) t = i; return t; };
   const agg = { span: [0, 0, 0, 0, 0], bats: [0, 0, 0, 0, 0], drips: [0, 0, 0, 0, 0], extra: 0, bell: 0, vent: 0, gust: 0, shell: 0 };
   let slackMin = 1e9, marginMin = 1e9, boostCount = { bellows: 0, vent: 0, gust: 0 }, poolMax = [0, 0, 0];
   for (const seed of seeds) {
@@ -165,7 +191,7 @@ function genStream(S, seed, nRows) {
     slackMin = Math.min(slackMin, res.minSlack); marginMin = Math.min(marginMin, mg.minSlack);
     for (const k of ['bellows', 'vent', 'gust']) boostCount[k] += res.boosts[k];
     const top = st.recs.ledges.reduce((a, l) => Math.max(a, l.alt), 0);
-    for (let t = 0; t < 5; t++) { const TM = [0, 60, 150, 300, 500]; const lo = C.FLOOR_ALT + TM[t] * 8, hi = Math.min(top, t < 4 ? C.FLOOR_ALT + TM[t + 1] * 8 : top); if (hi > lo) agg.span[t] += (hi - lo) / 8; }
+    for (let t = 0; t < 5; t++) { const TM = TIER_M; const lo = C.FLOOR_ALT + TM[t] * 8, hi = Math.min(top, t < 4 ? C.FLOOR_ALT + TM[t + 1] * 8 : top); if (hi > lo) agg.span[t] += (hi - lo) / 8; }
     for (const h of st.recs.hazards) { const t = tierOf(h.alt); if (h.kind === 1) agg.bats[t]++; else agg.drips[t]++; }
     agg.extra += st.recs.ledges.filter((l) => !l.route && l.kind).length; agg.bell += st.recs.ledges.filter((l) => l.kind === 4).length; agg.vent += st.recs.ledges.filter((l) => l.kind === 5).length;
     agg.gust += st.recs.picks.filter((p) => p.kind === 2).length; agg.shell += st.recs.picks.filter((p) => p.kind === 3).length;
@@ -188,7 +214,7 @@ function genStream(S, seed, nRows) {
   for (const t of [3, 4]) check(per100(agg.drips, t) >= 0.5, 'drips per 100 m in tier ' + t + ' is ' + per100(agg.drips, t).toFixed(2) + ' (>= 0.5)');
   check(boostCount.bellows > 20 && boostCount.vent > 20 && boostCount.gust > 20, 'boost recovery was checked on bellows ' + boostCount.bellows + ', vents ' + boostCount.vent + ', gusts ' + boostCount.gust);
   console.log('   achieved per 100 m  bats: ' + [0, 1, 2, 3, 4].map((t) => per100(agg.bats, t).toFixed(1)) + '  drips: ' + [0, 1, 2, 3, 4].map((t) => per100(agg.drips, t).toFixed(1)) +
-    '  | extras ' + agg.extra + ' bellows ' + agg.bell + ' vents ' + agg.vent + ' gusts ' + agg.gust + ' shells ' + agg.shell + ' | min slack ' + slackMin + ' px, min margin slack ' + marginMin + ' px');
+    '  | extras ' + agg.extra + ' bellows ' + agg.bell + ' vents ' + agg.vent + ' gusts ' + agg.gust + ' shells ' + agg.shell + ' | min slack ' + slackMin + ' px (first valid successor, not the margin), min margin slack ' + marginMin + ' px');
   // determinism: the same seed is the same stream
   { const again = genStream(G, 1, ROWS); check(JSON.stringify(again.recs) === JSON.stringify(streams[1].recs), 'regenerating seed 1 gives the identical stream'); }
   // the stream is a pure function of the seed: ticking the title demo in between changes nothing
@@ -200,17 +226,21 @@ function genStream(S, seed, nRows) {
   const rules = (r) => new Set(r.failures.map((f) => f.rule));
   const route = (s) => s.ledges.filter((l) => l.route && l.kind).sort((a, b) => a.alt - b.alt);
   {
-    const s = clone(), rt = route(s); let k = -1;
-    for (let i = 5; i < rt.length - 3; i++) if (rt[i].alt - rt[i - 1].alt >= 36 && rt[i].kind === 1 && rt[i].amp === 0 && rt[i - 1].amp === 0) { k = i; break; }
-    if (check(k > 0, 'a plant site for "ledge out of reach" exists')) {
-      const L = rt[k], Pv = rt[k - 1]; L.x0 = Math.max(0, Math.min(160 - L.w, ((Pv.x0 + Pv.w / 2 + 80) % 160) - L.w / 2));
-      check(rules(Model.checkStream(M, s)).has('I-b'), 'a route ledge moved to a half turn from its predecessor is reported as I-b');
+    // a route ledge moved half a turn away from its predecessor: some site must be reported (a site with an extra ledge nearby may still be
+    // reachable through it, so every candidate is tried)
+    const rt0 = route(base); let sites = 0, hit = false;
+    for (let i = 5; i < rt0.length - 3 && !hit; i++) {
+      if (!(rt0[i].alt - rt0[i - 1].alt >= 36 && rt0[i].kind === 1 && rt0[i].amp === 0 && rt0[i - 1].amp === 0)) continue;
+      const s = clone(), rt = route(s), L = rt[i], Pv = rt[i - 1]; sites++;
+      L.x0 = Math.max(0, Math.min(160 - L.w, ((Pv.x0 + Pv.w / 2 + 80) % 160) - L.w / 2));
+      if (rules(Model.checkStream(M, s)).has('I-b')) hit = true;
     }
+    check(hit, 'a route ledge moved to a half turn from its predecessor is reported as I-b (tried ' + sites + ' sites)');
   }
   {
-    const s = clone(), st = s.ledges.filter((l) => l.kind !== 3).sort((a, b) => a.alt - b.alt); let k = st.findIndex((l) => l.alt > 800);
-    const a = st[k], b = st[k + 1], shift = 43 - (b.alt - a.alt);
-    for (const l of s.ledges) if (l.alt >= b.alt) l.alt += shift; for (const h of s.hazards) if (h.alt >= b.alt) h.alt += shift; for (const p of s.picks) if (p.alt >= b.alt) p.alt += shift;
+    const s = clone(), st = s.ledges.filter((l) => l.kind !== 3).sort((a, b) => a.alt - b.alt); let k = st.findIndex((l, i) => l.alt > 800 && st[i + 1] && st[i + 1].alt - l.alt >= 20);
+    const a = st[k], b = st[k + 1], shift = 43 - (b.alt - a.alt), bAlt = b.alt;   // bAlt: b itself moves inside the loop
+    for (const l of s.ledges) if (l.alt >= bAlt) l.alt += shift; for (const h of s.hazards) if (h.alt >= bAlt) h.alt += shift; for (const p of s.picks) if (p.alt >= bAlt) p.alt += shift;
     const r = rules(Model.checkStream(M, s)); check(r.has('D') && r.has('I-a'), 'a 43 px gap is reported as D and I-a');
   }
   {
@@ -244,6 +274,27 @@ function genStream(S, seed, nRows) {
     check(Model.checkStream(M2, clone()).failures.length > 0, 'an empty coverage table fails the checker');
   }
 
+  // ---- the remix promise: a retuned cart re-measures its reach at boot and the level stays fair (the supported range is written in main.ember) ----
+  section('B3. retunes');
+  for (const [name, from, to, over] of [['gravity G 25 (apex 40, DY cap 31)', 'const G: i64 = 20;', 'const G: i64 = 25;', { G: 25 }], ['bounce VB 640 (apex 38, DY cap 29)', 'const VB: i64 = 736;', 'const VB: i64 = 640;', { VB: 640 }]]) {
+    check(cartSrc.indexOf(from) >= 0, 'the retune site "' + from + '" exists');
+    const Mr = Model.makeModel(Object.assign({}, C, over)); Mr.buildCov(8, Mr.HA);
+    const R = new Sess(await factory());
+    R.start(instrument(cartSrc.replace(from, to)), 1); R.tick(0);
+    R.setSlot(50, 1); const tr = R.tick(0); R.setSlot(50, 0);
+    check(tr[0] === Mr.HA && tr[1] === Mr.DYCAP && tr[2] === Mr.APEX_B && tr[3] === Mr.APEX_V, name + ': cart tables ' + tr.slice(0, 4) + ' vs model ' + [Mr.HA, Mr.DYCAP, Mr.APEX_B, Mr.APEX_V]);
+    let bad = 0, rows = 0, first = '';
+    for (const seed of [1, 4242, 11, 777777, 123457, 999331]) {
+      const st = genStream(R, seed, 400); rows += st.rows.length;
+      const rr = Model.checkStream(Mr, st.recs), mg = Model.checkMargins(Mr, st.recs);
+      bad += rr.failures.length + mg.failures.length + (rr.overflow || 0);
+      if (!first && (rr.failures[0] || mg.failures[0])) first = rr.failures[0] ? rr.failures[0].rule + ' ' + rr.failures[0].msg.slice(0, 160) : mg.failures[0];
+      const route = st.recs.ledges.filter((l) => l.route).sort((a, b) => a.alt - b.alt);
+      for (let i = 1; i < route.length; i++) if (route[i].alt - route[i - 1].alt > Mr.DYCAP) { bad++; first = first || 'route gap ' + (route[i].alt - route[i - 1].alt) + ' > cap ' + Mr.DYCAP; }
+    }
+    check(bad === 0, name + ': ' + bad + ' fairness failures over ' + rows + ' rows (' + first + ')');
+  }
+
   // ===== C. scenarios through ops: the boost rule, shield loss, douse, two-row generation budget =====
   section('C. scenarios');
   G.start(INSTR, 3); G.tick(0);
@@ -257,6 +308,17 @@ function genStream(S, seed, nRows) {
   check(v[0] === 1 && v[1] === 0, 'an invulnerable Flick knocks a bat out and keeps playing (' + v + ')');
   G.setSlot(50, 6); G.setSlot(51, 0); v = G.tick(0);
   check(v[0] === 2, 'a bat touch with no shield douses Flick (mode ' + v[0] + ')');
+  // the flare (A): a bat in the jet is knocked out (+50), a falling drop evaporates (+30, the drip survives), a stain is sealed (+30), and the cooldown holds
+  const flareOp = (sub) => { G.setSlot(50, 7); G.setSlot(51, sub); const r = G.tick(0); G.setSlot(50, 0); return r; };
+  v = flareOp(0);
+  check(v[0] === 0 && v[2] === 50 && v[3] === 1 && v[4] === C.FLARE_LEN - 1 && v[5] === C.FLARE_CD, 'a flare knocks out a bat in the jet for +50 and starts the cooldown (' + v + ')');
+  v = flareOp(1);
+  check(v[0] === 1 && v[1] === 140 && v[2] === 30 && v[3] === 1, 'a flare evaporates a falling drop for +30 and the drip lives on (' + v + ')');
+  v = flareOp(2);
+  check(v[0] === 0 && v[2] === 30 && v[3] === 1, 'a flare seals a stain (a drip not mid-fall) for +30 (' + v + ')');
+  v = flareOp(3);
+  check(v[0] === C.FLARE_LEN - 1 && v[1] === C.FLARE_CD && v[2] === 0 && v[3] === C.FLARE_CD - 10 && v[4] === 0 && v[5] === 1 && v[6] === C.FLARE_LEN - 1 && v[7] === C.FLARE_CD,
+    'the flare burns ' + C.FLARE_LEN + ' ticks, a held A cannot refire during the ' + C.FLARE_CD + '-tick cooldown and refires the moment it ends (' + v + ')');
   let maxTwo = 0;
   for (let i = 0; i < 40; i++) { G.start(INSTR, 100 + i * 7919); G.tick(0); G.setSlot(50, 3); G.setSlot(51, 4 + i % 9); G.tick(0); G.maxUnits = 0; G.setSlot(50, 4); G.tick(0); maxTwo = Math.max(maxTwo, G.maxUnits); }
   G.setSlot(50, 0);
@@ -265,7 +327,7 @@ function genStream(S, seed, nRows) {
 
   // ===== D. bots: real inputs, model parity, stream link, coverage, rendering =====
   section('D. bots');
-  const cover = { pad: 0, vent: 0, gust: 0, drift: 0, crumble: 0, knock: 0 };
+  const cover = { pad: 0, vent: 0, gust: 0, drift: 0, crumble: 0, knock: 0, flareKnock: 0 };
   const runs = {};
   const streamFor = (seed, rowsNeeded) => { const have = streams[seed]; if (have && have.rows.length > rowsNeeded) return have; G.start(INSTR, 1); G.tick(0); const st = genStream(G, seed, rowsNeeded + 40); streams[seed] = st; return st; };
   const dirOf = (m) => ((m & 2) ? 1 : 0) - ((m & 1) ? 1 : 0);
@@ -275,6 +337,7 @@ function genStream(S, seed, nRows) {
     P.start(INSTR, seed);
     P.tick(0);
     const bot = new BotMod.Bot(C);
+    if (opt.hunt) bot.hunt = true;
     const masks = [0, 0], hashes = {};
     let prev = null, prevMask = 0, s = null, started = false, ticks = 1, parityChecked = 0, parityBad = 0, linkChecked = 0;
     const tiersSeen = {}, hiShot = { done: false };
@@ -297,6 +360,8 @@ function genStream(S, seed, nRows) {
         if (s.boost === 1 && before.boost !== 1) cover.pad++; if (s.boost === 2 && before.boost !== 2) cover.vent++; if (s.boost === 3 && before.boost !== 3) cover.gust++;
         if (s.land >= 0) { const k = s.ledges[s.land].kind; if (k === 2) cover.drift++; if (k === 3) cover.crumble++; }
         if (s.knock > before.knock) cover.knock++;
+        // a knockout the flare itself made: A was pressed this tick, the jet is lit and no boost or shell could have done it
+        if (s.knock > before.knock && (m & 16) && s.flareT > 0 && s.boost === 0 && s.invul === 0 && before.shield === s.shield) { cover.flareKnock++; if (opt.hunt) bot.hunt = false; }
       }
       if (s.mode === 1 && !seedUsed) { seedUsed = s.seed; streamRef = streamFor(seedUsed, Math.ceil(targetM / 4) + 80); }
       // stream link: what is live is exactly what the generator emitted for this run seed
@@ -383,11 +448,13 @@ function genStream(S, seed, nRows) {
   }
   const SAMPLE = [300, 1000, 2500, 4500, 8000];
   const res = {};
-  for (const [seed, target, opt] of [[11, 300, { pauseAt: 50, sample: SAMPLE }], [22, 300, { hotSwapAt: 80, sample: SAMPLE }], [33, 300, { sample: SAMPLE }], [44, 950, { render: true, sample: SAMPLE }]]) {
+  for (const [seed, target, opt] of [[11, 300, { pauseAt: 50, sample: SAMPLE, hunt: true }], [22, 300, { hotSwapAt: 80, sample: SAMPLE }], [33, 300, { sample: SAMPLE }], [44, 950, { render: true, sample: SAMPLE }]]) {
     const r = runBot(seed, target, opt); res[seed] = r;
     check(r.s.height >= target, 'seed ' + seed + ' reaches ' + target + ' m with button masks (height ' + r.s.height + ', ' + r.ticks + ' ticks)');
     console.log('   seed ' + seed + ': ' + r.ticks + ' ticks, height ' + r.s.height + ', score ' + r.s.score + ', sparks ' + r.s.sparks + ', knockouts ' + r.s.knock + ', parity ' + r.parityChecked + ' ticks, link ' + r.linkChecked + ' checks, plans ' + r.stats.plans + ' flares ' + r.stats.flares);
   }
+  check(cover.flareKnock > 0, 'a bot run pressed A and its flare knocked a hazard out (' + cover.flareKnock + ' flare knockouts)');
+  console.log('   flare knockouts made by real A presses in the bot runs: ' + cover.flareKnock);
   check(cover.pad > 0 && cover.vent > 0 && cover.gust > 0 && cover.drift > 0 && cover.crumble > 0, 'the bot runs exercised a bellows pad ' + cover.pad + ', a vent ' + cover.vent + ', a gust ' + cover.gust + ', drifting landings ' + cover.drift + ', crumble landings ' + cover.crumble + ' (knockouts ' + cover.knock + ')');
 
   // ===== E. game over, the best-height save, restart =====

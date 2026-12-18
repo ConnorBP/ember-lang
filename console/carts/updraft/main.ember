@@ -16,8 +16,10 @@
 // updraft) and ember shells (one free hit). Soot bats and cold drips douse you; a flare, a bat-stomp or any
 // boost knocks them out.
 //
-// Remix it: VXMAX (how fast you steer), G and VB (floaty or snappy, the generator re-measures reach at boot so
-// the level stays fair), and the tier tables in constants.ember (how fast the climb gets hard).
+// Remix it: VXMAX (how fast you steer), G and VB (floaty or snappy), and the tier tables in constants.ember (how
+// fast the climb gets hard). The generator re-measures reach at boot and updraft_test proves the level fair for
+// a bounce apex from 27 to 63 px (G 17..36 with VB 736, or VB 600..820 with G 20) and VXMAX up to 448. A floatier
+// bounce than 63 px overflows the 64-entry reach tables; a steering speed of 512 or more outruns the corridors.
 
 // the palette, buttons, tuning, tier tables, sprite ids and every global
 import "constants.ember";
@@ -205,7 +207,7 @@ fn tick() {
     }
 
     if (g_mode == M_TITLE) {
-        if (g_demo_t >= 1500 || g_height >= 40) { start_demo(); }
+        if (g_demo_t >= 1500 || g_height >= 60) { start_demo(); }
         g_demo_t += 1;
         world_step(demo_input(), false);
         camera(0, 0);

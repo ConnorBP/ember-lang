@@ -16,8 +16,10 @@
 // updraft) and ember shells (one free hit). Soot bats and cold drips douse you; a flare, a bat-stomp or any
 // boost knocks them out.
 //
-// Remix it: VXMAX (how fast you steer), G and VB (floaty or snappy, the generator re-measures reach at boot so
-// the level stays fair), and the tier tables in constants.ember (how fast the climb gets hard).
+// Remix it: VXMAX (how fast you steer), G and VB (floaty or snappy), and the tier tables in constants.ember (how
+// fast the climb gets hard). The generator re-measures reach at boot and updraft_test proves the level fair for
+// a bounce apex from 27 to 63 px (G 17..36 with VB 736, or VB 600..820 with G 20) and VXMAX up to 448. A floatier
+// bounce than 63 px overflows the 64-entry reach tables; a steering speed of 512 or more outruns the corridors.
 
 // the palette, buttons, tuning, tier tables, sprite ids and every global
 // --- begin import: constants.ember ---
@@ -904,7 +906,9 @@ fn sync_music() {
 // All divisions below are of non-negative values, so truncation toward zero never shows.
 
 // Simulates the three flight profiles with the exact tick rules and fills the tables the generator needs.
-// Runs from @entry and @on_reload, so editing G, VB, VS, ACC ... keeps the level fair.
+// Runs from @entry and @on_reload, so editing G, VB, VS, ACC ... re-derives the tables. The fairness proof (and
+// updraft_test) covers an apex of 27 to 63 px and VXMAX <= 448: the tables hold 64 rows and 128 flight ticks,
+// so a floatier bounce (apex over 63 px, G below 17 at VB 736) is clamped and its corridors come out too short.
 fn build_phys_tables() {
     let ay: i64[] = g_prof_alt[..];
     let av: i64[] = g_prof_vy[..];
@@ -1162,6 +1166,12 @@ global g_c_lo: i64 = 0;
 global g_c_len: i64 = 0;
 global g_c_blo: i64 = 0;
 global g_c_bhi: i64 = 0;
+// the hazard the current row placed, for the bait below: 0 none, 1 bat lane, 2 drip column
+global g_hz_kind: i64 = 0;
+global g_hz_x: i64 = 0;
+global g_hz_alt: i64 = 0;
+const P_BAIT: i64 = 75;           // % of hazard rows that also hang a spark in the hazard's lane
+const SHELL_WAIT_M: i64 = 20;     // a due ember shell waits this many metres for a hazard to guard it
 
 fn grnd(n: i64) -> i64 {
     gs_rng = (gs_rng * 1103515245 + 12345) % 2147483648;
@@ -1361,6 +1371,9 @@ fn try_bat(palt: i64, dy: i64) -> bool {
     let x1: i64 = x0 + span;
     em_haz(H_BAT, x0, x1, alt_b, 6, grnd(2) * 2 - 1, 0);
     haz_ring_push(x0, x1 + 8, alt_b, alt_b + 5);
+    g_hz_kind = 1;
+    g_hz_x = (x0 + x1) / 2;
+    g_hz_alt = alt_b;
     return true;
 }
 
@@ -1375,6 +1388,9 @@ fn try_drip(nalt: i64) -> bool {
             let x: i64 = b * 8 + grange(1, 4);
             em_haz(H_DRIP, x, x, src, 48, 1, grnd(DRIP_CYCLE));
             haz_ring_push(x, x + 4, src - 53, src + 3);
+            g_hz_kind = 2;
+            g_hz_x = x;
+            g_hz_alt = src - 26;
             return true;
         }
     }
@@ -1412,6 +1428,7 @@ fn try_extra(t: i64, palt: i64, nalt: i64, nx0: i64, nw: i64, namp: i64) {
 
 fn gen_next() {
     g_em_n = 0;
+    g_hz_kind = 0;
     gs_rows += 1;
     if (gs_bat_cd > 0) { gs_bat_cd -= 1; }
     if (gs_drip_cd > 0) { gs_drip_cd -= 1; }
@@ -1432,7 +1449,8 @@ fn gen_next() {
     if (gm >= BELLOWS_FROM_M && r_boost < P_BELLOWS[t]) { kind = K_BELLOWS; }
     else if (r_boost >= P_BELLOWS[t] && r_boost < P_BELLOWS[t] + P_VENT[t] && gs_vent_cd <= 0) { kind = K_VENT; }
     else if (r_drift < P_DRIFT[t]) { kind = K_DRIFT; }
-    let mut dy: i64 = grange(DY_LO[t], min_i64(DY_HI[t], g_dy_cap));
+    let dy_hi: i64 = min_i64(DY_HI[t], g_dy_cap);
+    let mut dy: i64 = grange(min_i64(DY_LO[t], dy_hi), dy_hi);
     let w: i64 = WIDTHS[3 * t + grnd(3)];
     let hn: i64 = w / 2;
     let mut amp: i64 = 0;
@@ -1542,15 +1560,31 @@ fn gen_next() {
         try_extra(t, palt, alt, x0, w, amp);
     }
 
-    // 4. pickups
+    // 4. pickups. BAIT: a spark (or a due ember shell) hangs inside the hazard's own lane, so the reward costs a
+    // flare, a stomp or a risk. The lane is corridor-free by construction, so the route itself stays hazard-free
+    // (rule C) and nobody has to take the bait.
     let nm: i64 = (alt - FLOOR_ALT) / PX_PER_M;
+    let mut shell_done: bool = false;
+    if (g_hz_kind != 0) {
+        let mut bx: i64 = g_hz_x + 1;
+        let mut by: i64 = g_hz_alt + 1;
+        if (g_hz_kind == 2) { bx = g_hz_x - 1; by = g_hz_alt; }
+        if (nm >= gs_next_shell) {
+            if (g_hz_kind == 1) { bx = g_hz_x; } else { bx = clamp_i64(g_hz_x - 2, 0, 152); }
+            em_pick(P_SHELL, bx, by);
+            gs_next_shell = nm + grange(SHELL_GAP_LO, SHELL_GAP_HI);
+            shell_done = true;
+        } else if (grnd(100) < P_BAIT) {
+            em_pick(P_SPARK, bx, by);
+        }
+    }
     if (nm >= gs_next_gust) {
         em_pick(P_GUST, c - 4, alt + 18);
         gs_next_gust = nm + grange(GUST_GAP_LO, GUST_GAP_HI);
-    } else if (nm >= gs_next_shell) {
+    } else if (!shell_done && nm >= gs_next_shell + SHELL_WAIT_M) {
         em_pick(P_SHELL, c - 4, alt + 18);
         gs_next_shell = nm + grange(SHELL_GAP_LO, SHELL_GAP_HI);
-    } else if (grnd(100) < P_SPARK_T[t]) {
+    } else if (nm < gs_next_shell && grnd(100) < P_SPARK_T[t]) {
         em_pick(P_SPARK, c - 2, alt + 12);
     }
 
@@ -2046,7 +2080,8 @@ fn draw_hazards() {
                 color(FROST);
                 pset(x + 1, y + 4, FROST);
             } else if (t >= 60 && t < 137) {
-                spr(S_DRIP, x, sy(drop_alt(i) + 5), 0);
+                // a drip's clock only runs once its stain is within 150 px above the camera: until then the drop would hang frozen
+                if (src <= g_cam + 150) { spr(S_DRIP, x, sy(drop_alt(i) + 5), 0); }
             } else if (t >= 137 && t < 150) {
                 let sp: i64 = (t - 137) / 3;
                 let gy: i64 = sy(src - 49);
@@ -2738,7 +2773,7 @@ fn tick() {
     }
 
     if (g_mode == M_TITLE) {
-        if (g_demo_t >= 1500 || g_height >= 40) { start_demo(); }
+        if (g_demo_t >= 1500 || g_height >= 60) { start_demo(); }
         g_demo_t += 1;
         world_step(demo_input(), false);
         camera(0, 0);

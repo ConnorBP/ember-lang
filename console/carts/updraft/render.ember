@@ -139,7 +139,8 @@ fn draw_hazards() {
                 color(FROST);
                 pset(x + 1, y + 4, FROST);
             } else if (t >= 60 && t < 137) {
-                spr(S_DRIP, x, sy(drop_alt(i) + 5), 0);
+                // a drip's clock only runs once its stain is within 150 px above the camera: until then the drop would hang frozen
+                if (src <= g_cam + 150) { spr(S_DRIP, x, sy(drop_alt(i) + 5), 0); }
             } else if (t >= 137 && t < 150) {
                 let sp: i64 = (t - 137) / 3;
                 let gy: i64 = sy(src - 49);
