@@ -5776,7 +5776,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
         // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
         ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
-        if (auto* vb = dynamic_cast<ViewExpr*>(ix->base.get())) vb->indexed = true;   // no slice value outlives the access
+        // A BOUNDED view that is indexed at once is exempt: ThinIR roots the base (durable) for any view with
+        // lo/hi, so `p.a[..n][f()]` survives a collection in f. The plain `[..]` view is not rooted, so it is
+        // not exempt (GCV-1).
+        if (auto* vb = dynamic_cast<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
         const Type* bt = check_expr(*ix->base);
         if (const Type* titems = tc_items(bt)) {
             if (!tc_pristine) {
@@ -10079,6 +10082,8 @@ bool Checker::tc_gc_storage(const Expr& e) const {
         if (!v->base || !v->base->ty) return false;
         return fixed_or_list(v->base->ty) ? tc_gc_storage(*v->base) : false;
     }
+    // pop(L) / L.pop(): the lowered form `L.items[..L.len][...]` is only swapped in after checking, so look through it (GCV-2)
+    if (auto* c = dynamic_cast<const CallExpr*>(&e)) return c->tc_lowered && tc_gc_storage(*c->tc_lowered);
     if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
         return (t->then_e && tc_gc_storage(*t->then_e)) || (t->else_e && tc_gc_storage(*t->else_e));
     return false;
