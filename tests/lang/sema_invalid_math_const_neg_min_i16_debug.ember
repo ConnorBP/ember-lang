@@ -1,0 +1,8 @@
+// flags: --debug
+// expect-error: overflows
+// D2: negating a const that holds the type's MIN is a const-eval overflow under
+// --debug (only a minus applied directly to a source literal token is exempt).
+const MX: i16 = 32767;
+const M: i16 = 0 - MX - 1;
+const Z: i16 = -M;
+fn main() -> i64 { return Z as i64; }

@@ -294,12 +294,13 @@ LexResult tokenize(std::string_view src, const char*) {
                     while (i < src.size() && std::isdigit((unsigned char)src[i])) adv(1);
                 }
             }
-            // exponent e[+-]?digits
-            if (!isfloat && i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
+            // exponent e[+-]?digits (after an integer or a fraction: 1e3, 1.5e3);
+            // an `e` with no digits after it is left for the next token.
+            if (i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
                 size_t j = i + 1;
                 if (j < src.size() && (src[j] == '+' || src[j] == '-')) ++j;
                 if (j < src.size() && std::isdigit((unsigned char)src[j])) {
-                    isfloat = true; i = j; col += uint32_t(j - s);
+                    isfloat = true; col += uint32_t(j - i); i = j;
                     while (i < src.size() && std::isdigit((unsigned char)src[i])) adv(1);
                 }
             }

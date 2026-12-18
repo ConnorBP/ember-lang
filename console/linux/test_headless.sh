@@ -10,7 +10,7 @@ if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     exit 2
 fi
 
-# Optional emulator prefix (e.g. EMBER_RUNNER="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu").
+# Optional emulator prefix (e.g. EMBER_RUNNER="qemu-aarch64 -cpu cortex-a35" on a multiarch host, or "qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"; never plain -L).
 RUNNER_ARGS=()
 if [ -n "${EMBER_RUNNER:-}" ]; then
     read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"

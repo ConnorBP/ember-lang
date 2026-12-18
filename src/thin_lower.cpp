@@ -19,6 +19,7 @@
 
 #include "thin_lower.hpp"
 #include "context.hpp"   // TrapReason
+#include "checked_arith.hpp"
 #include "sema.hpp"      // StructLayoutTable, StructLayout, NativeSig
 #include "safety.hpp"
 #include "ast_visitor.hpp"  // GA-LANG-01 unwind-pad analysis (shared with codegen.cpp)
@@ -1257,10 +1258,30 @@ struct ThinLowerer {
         if (len_vreg == 0) in.imm.i = imm_len;
         in.meta.trap_reason = uint8_t(TrapReason::BoundsCheck);
     }
-    // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor.
-    void emit_div_overflow_check(VReg dividend, VReg divisor, Loc loc) {
+    // DivOverflowCheck before signed Div/Mod: src1 = dividend, src2 = divisor
+    // (0 for a literal divisor, whose value is imm.i). meta.type/width are the
+    // operand type: the check is "dividend == MIN_w && divisor == -1" at that
+    // width (D3). It is an early duplicate; the Div/Mod instruction itself is
+    // the authoritative trap on every backend.
+    void emit_div_overflow_check(VReg dividend, VReg divisor, int64_t imm_divisor,
+                                 const Type* t, Loc loc) {
         ThinInstr& in = emit(ThinOp::DivOverflowCheck, 0, dividend, divisor, loc);
-        in.meta.trap_reason = uint8_t(TrapReason::DivByZero);
+        if (divisor == 0) in.imm.i = imm_divisor;
+        in.meta.trap_reason = uint8_t(TrapReason::DivOverflow);
+        in.meta.type = t; in.meta.width = value_bytes(t, ctx.structs);
+    }
+
+    // D2 (--debug): IntOverflowCheck immediately before a user-site signed
+    // + - * / unary minus. src2 == 0 means the rhs is the literal imm_rhs.
+    // No-op unless ctx.checked_arith and `t` is a plain signed i8..i64.
+    void emit_int_overflow_check(checked::Op op, VReg lhs, VReg rhs, int64_t imm_rhs,
+                                 const Type* t, Loc loc) {
+        if (!ctx.checked_arith || !t || !t->is_checked_signed()) return;
+        ThinInstr& in = emit(ThinOp::IntOverflowCheck, 0, lhs, rhs, loc);
+        if (rhs == 0) in.imm.i = imm_rhs;
+        in.meta.cmp = uint8_t(op);
+        in.meta.trap_reason = uint8_t(TrapReason::IntegerOverflow);
+        in.meta.type = t; in.meta.width = value_bytes(t, ctx.structs);
     }
 
     // ─────────────── value materialization helpers ───────────────
@@ -1874,6 +1895,9 @@ struct ThinLowerer {
                     break;
                 case ThinOp::StoreAddr:
                     if (in.src1 == 0 || in.src2 == 0) { bad(in, "operand VReg 0"); return; }
+                    break;
+                case ThinOp::IntOverflowCheck:
+                    if (in.src1 == 0) { bad(in, "operand VReg 0"); return; }
                     break;
                 case ThinOp::GcDerefCheck:
                     if (in.src1 == 0) { bad(in, "operand VReg 0"); return; }
@@ -2674,6 +2698,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
     }
     if (t && t->array_len > 0) {
         if (auto* al = dynamic_cast<const ArrayLit*>(&value)) {
+            if (al->repeat) fail("internal: repeat array literal reached lowering");
             const Type* et = t->elem.get();
             const int32_t esz = value_bytes(et, ctx.structs);
             if (!et || al->elements.size() != size_t(t->array_len)) {
@@ -2787,6 +2812,44 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         return true;
     }
     if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        // GA-LANG-14: view-index fast path. `arr[..hi][i]` on a fixed array needs no {ptr,len} slice at
+        // all: check hi <=u N, then i <u hi (both on the SAME hi value), and address the array element
+        // directly. Bounded-list element access `c[i]` desugars to exactly this shape.
+        if (auto* vw = dynamic_cast<const ViewExpr*>(ix->base.get());
+            vw && !vw->lo && vw->hi && vw->base && vw->base->ty && !vw->base->ty->is_slice &&
+            vw->base->ty->array_len > 0 && vw->base->ty->elem && vw->hi->ty && vw->hi->ty->is_int() &&
+            !vw->bounds_proven) {
+            Place fb;
+            if (!resolve_place(*vw->base, fb, /*durable=*/true, for_store) || !fb.ty ||
+                fb.ty->array_len == 0 || !fb.ty->elem) return false;
+            const Type* felem = fb.ty->elem.get();
+            const int32_t fwidth = value_bytes(felem, ctx.structs);
+            LoweredValue hv = lower_expr(*vw->hi);   // scalar vregs are frame-spilled, so hv survives the index
+            if (hv.kind != LoweredValue::Scalar || hv.vreg == 0) { fail("view bound did not lower"); return false; }
+            emit_bounds_check(hv.vreg, 0, int64_t(fb.ty->array_len) + 1, loc);   // hi <=u N
+            LoweredValue fidx = lower_expr(*ix->index);
+            if (fidx.kind != LoweredValue::Scalar || fidx.vreg == 0) return false;
+            emit_bounds_check(fidx.vreg, hv.vreg, 0, loc);                       // i <u hi
+            VReg fbase = 0;
+            if (fb.kind == Place::Addr) {
+                fbase = fb.addr;
+                if (fb.off != 0) {
+                    fbase = new_vreg(&type_i64());
+                    ThinInstr& ad = emit(ThinOp::Add, fbase, fb.addr, 0, loc);
+                    ad.imm.i = fb.off; ad.meta.type = &type_i64(); ad.meta.width = 8;
+                }
+            }
+            VReg faddr = new_vreg(&type_i64());
+            ThinInstr& fia = emit(ThinOp::IndexAddr, faddr, fbase, fidx.vreg, loc);
+            fia.meta.width = fwidth; fia.meta.type = felem;
+            if (fbase != 0) fia.meta.frame_off = 0;
+            else if (fb.kind == Place::Global) { fia.meta.base_kind = AbsFixup::GlobalsBase; fia.meta.addend = uint32_t(fb.off); }
+            else fia.meta.frame_off = fb.off;
+            p = Place{}; p.kind = Place::Addr; p.off = 0; p.ty = felem; p.embedded = true;
+            p.addr = durable ? durable_addr(faddr, loc) : faddr;
+            p.durable = durable;
+            return true;
+        }
         Place b;
         // A slice base aliases its storage, so it need not be addressable
         // itself (`f()[i] = v`, `h.s[i] = v`); a fixed-array base must be.
@@ -3445,6 +3508,16 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 }
                 default: folded = false; break;
                 }
+                // D2: an overflowing signed literal op is NOT folded under --debug;
+                // it is lowered as guard + op so it traps at run time.
+                if (folded && ctx.checked_arith && lt && lt->is_checked_signed() &&
+                    (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub ||
+                     b->op == BinExpr::Op::Mul) &&
+                    checked::signed_overflows(
+                        b->op == BinExpr::Op::Add ? checked::Op::Add
+                        : b->op == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul,
+                        li->v, ri->v, value_bytes(lt, ctx.structs) * 8))
+                    folded = false;
                 if (folded) {
                     VReg v = new_vreg(lt);
                     ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
@@ -3563,7 +3636,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         bool is_unsigned = lt && lt->is_uint();
         if (is_div && !is_unsigned) {
             // signed div/mod: overflow check first (mirrors emit_integer_divmod)
-            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc);
+            emit_div_overflow_check(lhs.vreg, rhs_is_imm ? 0 : rhs.vreg,
+                                    rhs_is_imm ? rhs_lit->v : 0, lt, loc);
         }
         ThinOp op = ThinOp::Add;
         switch (b->op) {
@@ -3579,6 +3653,11 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         case BinExpr::Op::Shr: op = ThinOp::Shr; break;
         default: break;
         }
+        if (op == ThinOp::Add || op == ThinOp::Sub || op == ThinOp::Mul)
+            emit_int_overflow_check(op == ThinOp::Add ? checked::Op::Add
+                                    : op == ThinOp::Sub ? checked::Op::Sub : checked::Op::Mul,
+                                    lhs.vreg, rhs_is_imm ? 0 : rhs.vreg,
+                                    rhs_is_imm ? rhs_lit->v : 0, lt, loc);
         VReg res = new_vreg(lt);
         ThinInstr& in = emit(op, res, lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc);
         if (rhs_is_imm) in.imm.i = rhs_lit->v;
@@ -4022,6 +4101,10 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 in.meta.type = ot; in.meta.is_f32 = f64 ? 0 : 1; in.meta.width = f64 ? 8 : 4;
                 return { LoweredValue::Scalar, res, 0, ot };
             }
+            // A minus applied DIRECTLY to an integer literal is exempt: the lexer
+            // wraps 9223372036854775808 to INT64_MIN and Neg wraps it back.
+            if (!dynamic_cast<const IntLit*>(u->operand.get()))
+                emit_int_overflow_check(checked::Op::Neg, operand.vreg, 0, 0, ot, loc);
             VReg res = new_vreg(ot);
             ThinInstr& in = emit(ThinOp::Neg, res, operand.vreg, 0, loc);
             in.meta.type = ot; in.meta.width = value_bytes(ot, ctx.structs);
@@ -4066,13 +4149,13 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             in.meta.type = to; in.meta.is_f32 = (to->prim == Prim::F32) ? 1 : 0; in.meta.width = (to->prim == Prim::F32) ? 4 : 8;
             return { LoweredValue::Scalar, res, 0, to };
         }
-        if (plain_from_int && !from->is_uint() && to && to->is_float()) {
+        if (plain_from_int && to && to->is_float()) {
             VReg res = new_vreg(to);
             ThinInstr& in = emit(ThinOp::Cast, res, operand.vreg, 0, loc);
             in.meta.type = to; in.meta.is_f32 = (to->prim == Prim::F32) ? 1 : 0; in.meta.width = (to->prim == Prim::F32) ? 4 : 8;
             return { LoweredValue::Scalar, res, 0, to };
         }
-        if (from && from->is_float() && plain_to_int && !to->is_uint()) {
+        if (from && from->is_float() && plain_to_int) {   // signed or unsigned target (D4: saturating)
             VReg res = new_vreg(to);
             ThinInstr& in = emit(ThinOp::Cast, res, operand.vreg, 0, loc);
             in.meta.type = to; in.meta.width = value_bytes(to, ctx.structs);
@@ -4221,7 +4304,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         } else {
             bool is_div = (*a->compound == BinExpr::Op::Div || *a->compound == BinExpr::Op::Mod);
             bool is_unsigned = tt && tt->is_uint();
-            if (is_div && !is_unsigned) emit_div_overflow_check(cur.vreg, val.vreg, loc);
+            if (is_div && !is_unsigned) emit_div_overflow_check(cur.vreg, val.vreg, 0, tt, loc);
             ThinOp op = ThinOp::Add;
             switch (*a->compound) {
             case BinExpr::Op::Add: op = ThinOp::Add; break;
@@ -4236,6 +4319,12 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             case BinExpr::Op::Shr: op = ThinOp::Shr; break;
             default: break;
             }
+            // D2: guard the primary + - * (compound and ++/--) between the read of the
+            // current value and the op. The postfix `old` recompute below is internal.
+            if (op == ThinOp::Add || op == ThinOp::Sub || op == ThinOp::Mul)
+                emit_int_overflow_check(op == ThinOp::Add ? checked::Op::Add
+                                        : op == ThinOp::Sub ? checked::Op::Sub : checked::Op::Mul,
+                                        cur.vreg, val.vreg, 0, tt, loc);
             VReg r = new_vreg(tt);
             ThinInstr& in = emit(op, r, cur.vreg, val.vreg, loc);
             in.meta.type = tt; in.meta.width = value_bytes(tt, ctx.structs);
@@ -4449,6 +4538,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, v, 0, &type_i64() };
     }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) fail("internal: repeat array literal reached lowering");
         // slice-typed array literal (the only kind reaching eval): backing temp + MakeSlice
         const Type* at = al->ty;
         if (!at || !at->is_slice || !at->elem) {
@@ -4592,6 +4682,7 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
 // ─────────────── lower_call (mirrors CG::eval CallExpr + eval_struct_returning_call) ───────────────
 LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off, VReg hidden_dest_vreg, Loc loc) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
+    if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
     const Type* ret_ty = c.ty;
     bool ret_struct = ret_ty && is_registered_struct_ty(ret_ty);
     // F50 / K1: a lambda result is a 2-word {slot, env} pair exactly like a
@@ -5067,6 +5158,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) fail("internal: repeat array literal reached lowering");
             const Type* at = ls->init->ty;
             const Type* elem_ty = at && at->elem ? at->elem.get() : nullptr;
             int32_t elem_sz = value_bytes(elem_ty, ctx.structs);

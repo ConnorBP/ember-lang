@@ -1,0 +1,2 @@
+// expect-error: cannot assign to a bounded list's '.len'
+fn main() -> i64 { let mut c: i64[..4]; c.len = 3; return c.len; }

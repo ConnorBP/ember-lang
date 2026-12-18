@@ -2,11 +2,12 @@
 #
 # Jobs:
 #   build-test   — Windows + MinGW g++ + Ninja (the x86-64 Win64 JIT): build + ctest
-#   macos-arm64  — macOS 14 (Apple Silicon): build + ctest. The only ctest run of
+#   macos-arm64  — macOS 14 (Apple Silicon): build + ctest. Native run of
 #                  the AArch64 ThinIR emitter, Darwin W^X JIT memory, the AAPCS64
 #                  classifier, the darwin ctx-switch, x18 avoidance, the C++
 #                  ThinIR-interpreter test, the --gc-env/conc regressions and the
-#                  self-hosted differential corpus (all Apple-gated in CMakeLists.txt).
+#                  self-hosted differential corpus. Linux AArch64 runs the same
+#                  suites under qemu-user (linux-arm64-qemu, advisory).
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
@@ -26,9 +27,8 @@
 #   sanitizer-macos — Apple Silicon + Apple clang ASAN+UBSAN: every gate that
 #                  EXECUTES scripts (the lang suite, the optimization validation
 #                  gate, the .em loader / IR (de)serializer ctests). It runs on
-#                  macOS because a SysV x86-64 Linux host cannot run JIT code
-#                  at all (the x86 JIT and natives use the Win64 convention;
-#                  engine.cpp's entry thunks throw there), and ASAN is
+#                  macOS because Linux x86-64 / AArch64 JIT hosts landed later
+#                  (#13 and the Linux AArch64 port) and ASAN is
 #                  unreliable on Windows/MinGW. macOS ASAN has no LeakSanitizer,
 #                  so the per-test __lsan_do_recoverable_leak_check() that
 #                  `ember_cli test` runs in each child (F165) is a no-op here:
@@ -581,6 +581,51 @@ jobs:
           cd build_fuzz
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
+
+  # ---- Linux AArch64 (glibc) native JIT under qemu-user (ADVISORY) ----
+  # TODO: drop continue-on-error (or make required) once green for a few runs.
+  linux-arm64-qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+      - name: Configure (coherent -L/-E runtime; never plain -L)
+        run: |
+          cmake -G Ninja -S . -B build_arm64 \
+            -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+      - name: Build
+        run: cmake --build build_arm64 -j "$(nproc)"
+      - name: ctest under qemu-aarch64
+        run: |
+          ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak
+
+  # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
+  # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the
+  # BTI GNU property note is present, then runs hello, optimization_validation
+  # (+passes), an OOB trap, coroutines and the lang suite under `-cpu max`.
+  # Advisory until it has been green for several runs; then drop
+  # continue-on-error here AND on linux-arm64-qemu above (or mark both as
+  # required checks) so aarch64 JIT regressions block merges.
+  linux-arm64-bti:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+      - name: Build with branch protection and run under -cpu max
+        run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:

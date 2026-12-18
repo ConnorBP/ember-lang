@@ -229,6 +229,7 @@ bool analyze_callee(const ThinFunction& callee, int32_t caller_slot, CalleeInfo&
                 if (!is_inline_scalar_type(in.meta.type)) return false;
                 break;
             case ThinOp::DivOverflowCheck:
+            case ThinOp::IntOverflowCheck:
                 // src2 == 0 is legal when the divisor is an immediate.
                 if (in.src1 == 0) return false;
                 break;

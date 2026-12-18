@@ -1,0 +1,7 @@
+// expect-error: push expects
+// GA-LANG-14 phase 1: push needs a value.
+fn main() -> i64 {
+    let mut c: i64[..4];
+    push(c);
+    return 0;
+}

@@ -6,6 +6,7 @@
 
 #include "../src/thin_effects.hpp"   // shared effect classification
 #include "../src/thin_ir_mutation.hpp" // fresh frame homes (StoreToLoadForward)
+#include "../src/thin_ir_ser.hpp"      // IR_MAX_VREGS
 
 #include <algorithm>
 #include <cstdint>
@@ -2302,27 +2303,32 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         }
     }
 
-    struct Loop { uint32_t header_idx; uint32_t latch_idx; std::set<uint32_t> body; };
+    // One loop per header: a `continue` gives a header several back-edges, and
+    // the loop body is the UNION of their natural loops (a write that exists
+    // only on one latch's path is still a write in the loop).
+    struct Loop { uint32_t header_idx; std::set<uint32_t> body; };
     std::vector<Loop> loops;
     for (size_t latch = 0; latch < num_blocks; ++latch) {
         if (!reachable[latch]) continue;
         for (uint32_t header : succs[latch]) {
             if (!dominates[latch][header]) continue;
-            Loop loop;
-            loop.header_idx = header;
-            loop.latch_idx = static_cast<uint32_t>(latch);
-            loop.body.insert(header);
+            Loop* loop = nullptr;
+            for (auto& l : loops)
+                if (l.header_idx == header) { loop = &l; break; }
+            if (!loop) {
+                loops.push_back(Loop{header, {header}});
+                loop = &loops.back();
+            }
             std::vector<uint32_t> stack{static_cast<uint32_t>(latch)};
             while (!stack.empty()) {
                 const uint32_t block = stack.back();
                 stack.pop_back();
-                if (block == header || loop.body.count(block)) continue;
-                loop.body.insert(block);
+                if (block == header || loop->body.count(block)) continue;
+                loop->body.insert(block);
                 for (uint32_t pred : preds[block])
-                    if (reachable[pred] && !loop.body.count(pred))
+                    if (reachable[pred] && !loop->body.count(pred))
                         stack.push_back(pred);
             }
-            loops.push_back(std::move(loop));
         }
     }
 
@@ -2343,6 +2349,37 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // not hoisted. A future memory-aware LICM may admit LoadFrame only after
     // proving both non-aliasing writes and must-execute placement.
 
+    // Destination-legality facts (thin IR is not SSA; moving a def is only
+    // sound when it is the sole def of its VReg and its frame home is not
+    // touched by anything else in the loop). Hoisting never changes them.
+    const auto defs = count_vreg_definitions(f);
+    const auto pair_words = compute_pair_words(f);
+    const auto reg_only = compute_register_only_vregs(f);
+    const ValueHomes homes = compute_value_homes(f);
+    const auto read_slots = compute_read_slots(f);
+    std::vector<int64_t> escaped_bases;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            int64_t lowest = 0;
+            if (frame_address_taken(in, &lowest)) escaped_bases.push_back(lowest);
+        }
+    auto home_escaped = [&](VReg v) {
+        auto it = homes.find(v);
+        if (it == homes.end()) return false;
+        for (const ValueHome& h : it->second)
+            for (int64_t base : escaped_bases)
+                if (escaped_frame_covers(base, h.off, h.span)) return true;
+        return false;
+    };
+
+    // Innermost first: an instruction hoisted into an inner preheader that sits
+    // in the outer body may then leave the outer loop in the same run. The
+    // per-loop def tables below are recomputed from the (mutated) function.
+    std::stable_sort(loops.begin(), loops.end(),
+                     [](const Loop& a, const Loop& b) {
+                         return a.body.size() < b.body.size();
+                     });
+
     for (const auto& loop : loops) {
         // Find the pre-header.
         uint32_t pre_header = UINT32_MAX;
@@ -2355,6 +2392,16 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         }
         if (non_loop_preds != 1 || pre_header == UINT32_MAX)
             continue;  // no safe pre-header
+        // Hoisted code is appended to the preheader, so it must flow straight
+        // into the header: a Branch-terminated predecessor would run it on the
+        // non-loop path too (and after its own condition def).
+        {
+            const auto& pt = f.blocks[pre_header].term;
+            if (pt.kind != TermKind::Jmp ||
+                id_to_idx.count(pt.target) == 0 ||
+                id_to_idx[pt.target] != loop.header_idx)
+                continue;
+        }
 
         // Record all definitions so an operand is accepted only when every
         // possible definition is outside the loop and dominates the preheader.
@@ -2365,9 +2412,13 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
         for (size_t bi = 0; bi < num_blocks; ++bi) {
             for (const auto& in : f.blocks[bi].instrs) {
                 if (!in.dst || in.op == ThinOp::CopyBytes) continue;
+                const bool in_loop = loop.body.count(static_cast<uint32_t>(bi)) != 0;
                 def_blocks[in.dst].push_back(static_cast<uint32_t>(bi));
-                if (loop.body.count(static_cast<uint32_t>(bi)))
-                    loop_def_vregs.insert(in.dst);
+                if (in_loop) loop_def_vregs.insert(in.dst);
+                if (defines_pair(in)) {  // implicit second word
+                    def_blocks[in.dst + 1].push_back(static_cast<uint32_t>(bi));
+                    if (in_loop) loop_def_vregs.insert(in.dst + 1);
+                }
             }
         }
 
@@ -2381,7 +2432,37 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             return true;
         };
 
-        auto is_invariant_instr = [&](const ThinInstr& in) -> bool {
+        // Defs already chosen for hoisting in this run (discovery order is a
+        // topological order of the chain) and where they sit in the body.
+        std::unordered_map<VReg, std::pair<uint32_t, size_t>> hoisted_at;
+        auto is_hoisted = [&](VReg v) { return hoisted_at.count(v) != 0; };
+        // A chained operand must dominate its user inside the loop (defined
+        // earlier on every path), else the user could observe a stale value.
+        auto chained_ok = [&](VReg v, uint32_t ub, size_t ui) -> bool {
+            auto it = hoisted_at.find(v);
+            if (it == hoisted_at.end()) return false;
+            const auto [db, di] = it->second;
+            if (db == ub) return di < ui;
+            return dominates[db][ub] != 0;
+        };
+        // Integer/bool-typed result with a frame home (new ops and anything
+        // hoisted because of a chained operand).
+        auto homed_int = [&](const ThinInstr& in) -> bool {
+            if (in.meta.frame_off == 0) return false;
+            if (in.meta.is_f32) return false;
+            if (in.meta.type && (in.meta.type->is_float() ||
+                                 is_pair_type(in.meta.type)))
+                return false;
+            return true;
+        };
+        auto operand_ok = [&](VReg v, uint32_t ub, size_t ui, bool& chained) {
+            if (is_invariant_vreg(v)) return true;
+            if (chained_ok(v, ub, ui)) { chained = true; return true; }
+            return false;
+        };
+        auto is_invariant_instr = [&](const ThinInstr& in, uint32_t ub,
+                                      size_t ui) -> bool {
+            bool chained = false;
             switch (in.op) {
             case ThinOp::ConstInt:
             case ThinOp::ConstBool:
@@ -2390,36 +2471,102 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
             case ThinOp::Add:
             case ThinOp::Sub:
             case ThinOp::Mul:
-                return is_invariant_vreg(in.src1) &&
-                       is_invariant_vreg(in.src2);
+                if (!operand_ok(in.src1, ub, ui, chained) ||
+                    !operand_ok(in.src2, ub, ui, chained))
+                    return false;
+                return !chained || homed_int(in);
+            case ThinOp::And:
+            case ThinOp::Or:
+            case ThinOp::Xor:
+            case ThinOp::Shl:
+            case ThinOp::Shr:
+            case ThinOp::Neg:
+            case ThinOp::Not:
+            case ThinOp::BitNot:
+                return operand_ok(in.src1, ub, ui, chained) &&
+                       operand_ok(in.src2, ub, ui, chained) && homed_int(in);
             default:
                 return false;
             }
         };
 
-        // Collect hoistable instructions from the loop body (excluding the
-        // header — don't hoist from the header because the header may execute
-        // differently on the first vs subsequent iterations).
-        std::vector<std::pair<uint32_t, size_t>> to_hoist;  // (block_idx, instr_idx)
-        for (uint32_t bi : loop.body) {
-            if (bi == loop.header_idx) continue;  // skip header
-            auto& instrs = f.blocks[bi].instrs;
-            for (size_t ii = 0; ii < instrs.size(); ++ii) {
-                if (is_invariant_instr(instrs[ii]))
-                    to_hoist.push_back({bi, ii});
+        // May `in` (a body instruction) move out of the loop? Its destination
+        // must be a plain single-def, homed scalar whose frame home no other
+        // loop instruction writes and no reader observes.
+        auto dst_hoistable = [&](const ThinInstr& in) -> bool {
+            if (in.dst == 0) return false;
+            auto d = defs.find(in.dst);
+            if (d == defs.end() || d->second != 1) return false;
+            if (pair_words.count(in.dst) || reg_only.count(in.dst)) return false;
+            if (defines_pair(in) || is_pair_type(in.meta.type)) return false;
+            if (in.meta.frame_off != 0 && read_slots.count(in.meta.frame_off))
+                return false;
+            const bool escaped = home_escaped(in.dst);
+            for (uint32_t bi : loop.body) {
+                for (const auto& j : f.blocks[bi].instrs) {
+                    if (&j == &in) continue;
+                    bool writes;
+                    if (j.op == ThinOp::StoreAddr || is_call_instr(j) ||
+                        is_frame_alias_barrier(j)) {
+                        // instr_writes_off answers "yes" to every StoreAddr;
+                        // only an escaped home can really be reached by one.
+                        writes = escaped ||
+                                 (is_call_instr(j) &&
+                                  writes_value_home(j, homes, in.dst));
+                        if (!writes && j.op != ThinOp::StoreAddr &&
+                            !is_call_instr(j))
+                            writes = writes_value_home(j, homes, in.dst);
+                    } else {
+                        writes = writes_value_home(j, homes, in.dst);
+                    }
+                    if (writes) return false;
+                }
+            }
+            return true;
+        };
+
+        // Collect hoistable instructions to a fixpoint (excluding the header
+        // -- it may execute differently on the first vs later iterations).
+        // Fixed scan order (ascending block, instruction order) repeated until
+        // nothing new is found; `order` is the discovery order, in which every
+        // chained operand precedes its user.
+        std::vector<std::pair<uint32_t, size_t>> order;  // (block_idx, instr_idx)
+        std::set<std::pair<uint32_t, size_t>> rejected_dst;  // dst_hoistable == false
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (uint32_t bi : loop.body) {
+                if (bi == loop.header_idx) continue;  // skip header
+                auto& instrs = f.blocks[bi].instrs;
+                for (size_t ii = 0; ii < instrs.size(); ++ii) {
+                    if (is_hoisted(instrs[ii].dst) && instrs[ii].dst) {
+                        // already chosen (single-def: dst identifies it)
+                        auto it = hoisted_at.find(instrs[ii].dst);
+                        if (it->second == std::make_pair(bi, ii)) continue;
+                    }
+                    if (rejected_dst.count({bi, ii})) continue;
+                    if (!is_invariant_instr(instrs[ii], bi, ii)) continue;
+                    if (!dst_hoistable(instrs[ii])) {
+                        rejected_dst.insert({bi, ii});
+                        continue;
+                    }
+                    hoisted_at[instrs[ii].dst] = {bi, ii};
+                    order.push_back({bi, ii});
+                    progress = true;
+                }
             }
         }
+        std::vector<std::pair<uint32_t, size_t>> to_hoist = order;
 
         if (to_hoist.empty()) continue;
 
         // Preserve the original instruction order in the preheader. Collect
         // copies in forward block/instruction order, erase each source block
         // from the back to keep indices valid, then append the copies forward.
-        std::sort(to_hoist.begin(), to_hoist.end());
-        std::vector<ThinInstr> hoisted;
+        std::vector<ThinInstr> hoisted;  // discovery (topological) order
         hoisted.reserve(to_hoist.size());
         for (const auto& [bi, ii] : to_hoist)
             hoisted.push_back(f.blocks[bi].instrs[ii]);
+        std::sort(to_hoist.begin(), to_hoist.end());
         for (auto it = to_hoist.rbegin(); it != to_hoist.rend(); ++it) {
             const auto [bi, ii] = *it;
             f.blocks[bi].instrs.erase(
@@ -3094,6 +3241,507 @@ bool bound_fits_compare(int64_t bound, int32_t width, bool is_unsigned) {
     return static_cast<uint64_t>(bound) <= max;
 }
 
+
+// ─── Counted-loop range facts (shared analysis; used by lsr's Mod rewrite) ───
+//
+// A "counted loop" here is lowering's four-block while shape
+//   P -> H -> B -> L -> H       (H exits to X)
+// whose header tests `x < N` (wrapped `(x < N) == 0`, direct Lt, or direct Ge
+// with the branch sense swapped) for a constant N > 0, whose single induction
+// variable starts at a constant >= 0 in P, and whose only in-loop update is
+// `iv = iv + c` with a constant c >= 0 that cannot wrap the compare type
+// before the bound is reached. Inside B and L (entered only via H's body edge)
+// the value read at the top of an iteration therefore lies in [0, N). The
+// induction variable is either a VReg (ssa/forward form) or a frame slot.
+// v1 is deliberately narrow: when in doubt the loop is rejected.
+
+struct LoopCfg {
+    std::unordered_map<uint32_t, size_t> id_to_index;
+    std::vector<std::vector<size_t>> preds;
+    std::vector<uint8_t> reachable;
+    // dominates[b][d] == 1: d dominates b (the LICM convention).
+    std::vector<std::vector<uint8_t>> dominates;
+};
+
+bool build_loop_cfg(const ThinFunction& f, LoopCfg& cfg) {
+    const size_t n = f.blocks.size();
+    if (n == 0) return false;
+    cfg.id_to_index.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+        if (!cfg.id_to_index.emplace(f.blocks[i].id, i).second) return false;
+    cfg.preds.assign(n, {});
+    auto edge = [&](size_t from, uint32_t target) {
+        auto it = cfg.id_to_index.find(target);
+        if (it == cfg.id_to_index.end()) return false;
+        cfg.preds[it->second].push_back(from);
+        return true;
+    };
+    std::vector<std::vector<size_t>> succs(n);
+    for (size_t i = 0; i < n; ++i) {
+        const ThinTerm& t = f.blocks[i].term;
+        if (t.kind == TermKind::Jmp) {
+            if (!edge(i, t.target)) return false;
+            succs[i].push_back(cfg.id_to_index[t.target]);
+        } else if (t.kind == TermKind::Branch) {
+            if (!edge(i, t.target) || !edge(i, t.false_target)) return false;
+            succs[i].push_back(cfg.id_to_index[t.target]);
+            succs[i].push_back(cfg.id_to_index[t.false_target]);
+        }
+    }
+    cfg.reachable.assign(n, 0);
+    std::vector<size_t> work{0};
+    cfg.reachable[0] = 1;
+    while (!work.empty()) {
+        const size_t b = work.back();
+        work.pop_back();
+        for (size_t s : succs[b])
+            if (!cfg.reachable[s]) { cfg.reachable[s] = 1; work.push_back(s); }
+    }
+    cfg.dominates.assign(n, std::vector<uint8_t>(n, 0));
+    for (size_t b = 0; b < n; ++b) {
+        if (!cfg.reachable[b]) continue;
+        if (b == 0) cfg.dominates[b][0] = 1;
+        else cfg.dominates[b] = cfg.reachable;
+    }
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t b = 1; b < n; ++b) {
+            if (!cfg.reachable[b]) continue;
+            std::vector<uint8_t> next(n, 1);
+            bool have = false;
+            for (size_t p : cfg.preds[b]) {
+                if (!cfg.reachable[p]) continue;
+                if (!have) { next = cfg.dominates[p]; have = true; }
+                else for (size_t d = 0; d < n; ++d) next[d] &= cfg.dominates[p][d];
+            }
+            if (!have) std::fill(next.begin(), next.end(), uint8_t{0});
+            next[b] = 1;
+            if (next != cfg.dominates[b]) { cfg.dominates[b] = std::move(next); again = true; }
+        }
+    }
+    return true;
+}
+
+bool instr_defines_vreg(const ThinInstr& in, VReg v) {
+    if (v == 0 || in.dst == 0 || in.op == ThinOp::CopyBytes) return false;
+    return in.dst == v || (defines_pair(in) && in.dst + 1 == v);
+}
+
+// Pair-aware definition count of v in one block / the whole function.
+unsigned block_def_count(const ThinBlock& blk, VReg v) {
+    unsigned n = 0;
+    for (const ThinInstr& in : blk.instrs) n += instr_defines_vreg(in, v);
+    return n;
+}
+
+// The unique function-wide definition of v (pair-aware), if there is exactly one.
+bool single_def_site(const ThinFunction& f, VReg v, size_t* block, size_t* index) {
+    unsigned n = 0;
+    for (size_t b = 0; b < f.blocks.size(); ++b)
+        for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
+            if (instr_defines_vreg(f.blocks[b].instrs[i], v)) {
+                if (++n > 1) return false;
+                *block = b; *index = i;
+            }
+    if (n != 1) return false;
+    return true;
+}
+
+// Constant value of v as read at (block bi, before instruction `pos`).
+// First the local reaching def (ConstInt/ConstBool or a Move chain); with no
+// local def, only a VReg with exactly ONE function-wide definition (a
+// ConstInt/ConstBool or a Move of such) whose block strictly dominates bi.
+bool const_value(const ThinFunction& f, const LoopCfg& cfg, VReg v, size_t bi,
+                 size_t pos, int64_t* out) {
+    for (unsigned depth = 0; depth < 8 && v != 0; ++depth) {
+        size_t idx = 0;
+        const ThinInstr* def = last_def_before(f.blocks[bi], v, pos, &idx);
+        if (!def) {
+            size_t db = 0, di = 0;
+            if (!single_def_site(f, v, &db, &di)) return false;
+            if (db == bi || !cfg.dominates[bi][db]) return false;
+            bi = db; pos = di + 1; // re-read the single def below
+            def = &f.blocks[db].instrs[di];
+            idx = di;
+        }
+        if (defines_pair(*def)) return false;
+        if (def->op == ThinOp::ConstInt || def->op == ThinOp::ConstBool) {
+            *out = def->imm.i;
+            return true;
+        }
+        if (def->op != ThinOp::Move || def->src1 == 0) return false;
+        v = def->src1;
+        pos = idx;
+    }
+    return false;
+}
+
+// Follow a local Move chain backwards from (blk, pos). Returns the terminating
+// non-Move def (nullptr when the chain ends at a VReg with no local def); v is
+// updated to the chain's last VReg (0 on a too-long chain).
+const ThinInstr* local_root(const ThinBlock& blk, VReg& v, size_t pos,
+                            size_t* idx = nullptr) {
+    for (unsigned depth = 0; depth < 16; ++depth) {
+        size_t di = 0;
+        const ThinInstr* def = last_def_before(blk, v, pos, &di);
+        if (!def) return nullptr;
+        if (def->op == ThinOp::Move && def->src1 != 0 && !defines_pair(*def)) {
+            v = def->src1; pos = di;
+            continue;
+        }
+        if (idx) *idx = di;
+        return def;
+    }
+    v = 0;
+    return nullptr;
+}
+
+bool plain_int_type(const Type* t) {
+    return t && t->is_int() && !t->is_gc_ref && !t->is_fn_handle;
+}
+
+// Largest value of the compare type, as an unsigned magnitude.
+uint64_t compare_type_max(int32_t width, bool is_unsigned) {
+    if (width == 8) return is_unsigned ? UINT64_MAX : uint64_t(INT64_MAX);
+    const unsigned bits = static_cast<unsigned>(width * 8);
+    return is_unsigned ? ((uint64_t{1} << bits) - 1) : ((uint64_t{1} << (bits - 1)) - 1);
+}
+
+struct RangeLoop {
+    size_t hi = 0, bi = 0, li = 0, pi = 0;
+    int32_t width = 8;
+    bool cmp_unsigned = false;
+    bool vreg_form = true;
+    VReg hv = 0;          // vreg form: the induction VReg
+    int32_t slot = 0;     // frame form: the induction slot
+    size_t upd_block = 0; // block / index of the sole in-loop update (D / StoreFrame)
+    size_t upd_index = 0;
+};
+
+// Iteration order of (block, index) inside B -> L.
+size_t iteration_order(const RangeLoop& L, size_t block, size_t index) {
+    return (block == L.li ? (size_t{1} << 40) : 0) + index;
+}
+
+// Does `A` (an Add at (blk, a_idx)) compute `root + c` for the induction root
+// (resolved by `is_root`) with a constant c >= 0 and the loop's compare width?
+bool match_iv_add(const ThinFunction& f, const LoopCfg& cfg, const ThinBlock& blk,
+                  size_t blk_index, const ThinInstr& A, size_t a_idx,
+                  int32_t width, const std::function<bool(VReg)>& is_root,
+                  int64_t* step) {
+    if (A.op != ThinOp::Add || A.meta.width != width || !plain_int_type(A.meta.type))
+        return false;
+    auto root_operand = [&](VReg v) {
+        if (v == 0) return false;
+        return is_root(v);
+    };
+    int64_t c = 0;
+    if (root_operand(A.src1)) {
+        if (A.src2 == 0) c = A.imm.i;
+        else if (!const_value(f, cfg, A.src2, blk_index, a_idx, &c)) return false;
+    } else if (A.src2 != 0 && root_operand(A.src2) && A.src1 != 0) {
+        if (!const_value(f, cfg, A.src1, blk_index, a_idx, &c)) return false;
+    } else {
+        return false;
+    }
+    if (c < 0) return false;
+    *step = c;
+    return true;
+}
+
+// Prove the counted-loop facts for the loop headed by block `hi`.
+bool analyze_counted_loop(const ThinFunction& f, const LoopCfg& cfg, size_t hi,
+                          const ValueHomes& homes, const DefTypes& types,
+                          RangeLoop& L) {
+    const ThinBlock& H = f.blocks[hi];
+    if (H.term.kind != TermKind::Branch || cfg.preds[hi].size() != 2 ||
+        !cfg.reachable[hi])
+        return false;
+
+    // --- header predicate ---
+    size_t wi = 0;
+    const ThinInstr* c0 = last_def_before(H, H.term.cond, H.instrs.size(), &wi);
+    if (!c0 || c0->op != ThinOp::Cmp) return false;
+    const ThinInstr* cmp = nullptr;
+    size_t cmp_idx = 0;
+    uint32_t body_id = 0, exit_id = 0;
+    if (c0->meta.cmp == 0) {  // wrapped: w = (inner == 0); w ? exit : body
+        VReg inner = 0;
+        int64_t z = 1;
+        if (c0->src1 != 0 && const_value(f, cfg, c0->src1, hi, wi, &z) && z == 0)
+            inner = c0->src2;
+        else if (c0->src2 != 0 && const_value(f, cfg, c0->src2, hi, wi, &z) && z == 0)
+            inner = c0->src1;
+        if (inner == 0) return false;
+        cmp = last_def_before(H, inner, wi, &cmp_idx);
+        if (!cmp || cmp->op != ThinOp::Cmp || cmp->meta.cmp != 2) return false;
+        exit_id = H.term.target; body_id = H.term.false_target;
+    } else if (c0->meta.cmp == 2) {  // Lt ? body : exit
+        cmp = c0; cmp_idx = wi;
+        body_id = H.term.target; exit_id = H.term.false_target;
+    } else if (c0->meta.cmp == 5) {  // Ge ? exit : body
+        cmp = c0; cmp_idx = wi;
+        exit_id = H.term.target; body_id = H.term.false_target;
+    } else {
+        return false;
+    }
+    if (cmp->src1 == 0) return false;
+    L.width = cmp->meta.width;
+    L.cmp_unsigned = cmp->meta.is_unsigned != 0;
+    int64_t bound = 0;
+    if (cmp->src2 == 0) bound = cmp->imm.i;
+    else if (!const_value(f, cfg, cmp->src2, hi, cmp_idx, &bound)) return false;
+    if (!bound_fits_compare(bound, L.width, L.cmp_unsigned)) return false;
+    const uint64_t type_max = compare_type_max(L.width, L.cmp_unsigned);
+
+    // --- four-block shape ---
+    auto bf = cfg.id_to_index.find(body_id);
+    auto ef = cfg.id_to_index.find(exit_id);
+    if (bf == cfg.id_to_index.end() || ef == cfg.id_to_index.end()) return false;
+    const size_t bi = bf->second, ei = ef->second;
+    if (bi == hi || ei == hi || ei == bi) return false;
+    if (cfg.preds[bi].size() != 1 || cfg.preds[bi][0] != hi) return false;
+    const ThinBlock& B = f.blocks[bi];
+    if (B.term.kind != TermKind::Jmp) return false;
+    auto lf = cfg.id_to_index.find(B.term.target);
+    if (lf == cfg.id_to_index.end()) return false;
+    const size_t li = lf->second;
+    if (li == hi || li == bi || cfg.preds[li].size() != 1 || cfg.preds[li][0] != bi)
+        return false;
+    const ThinBlock& Lb = f.blocks[li];
+    if (Lb.term.kind != TermKind::Jmp || Lb.term.target != H.id) return false;
+    size_t pi = f.blocks.size();
+    bool saw_latch = false;
+    for (size_t p : cfg.preds[hi]) {
+        if (p == li && !saw_latch) { saw_latch = true; continue; }
+        pi = p;
+    }
+    if (!saw_latch || pi == f.blocks.size() || pi == hi || pi == bi || pi == li)
+        return false;
+    const ThinBlock& P = f.blocks[pi];
+    if (P.term.kind != TermKind::Jmp || P.term.target != H.id) return false;
+    if (!cfg.reachable[pi] || !cfg.reachable[bi] || !cfg.reachable[li]) return false;
+    L.hi = hi; L.bi = bi; L.li = li; L.pi = pi;
+
+    // --- loop content restrictions ---
+    for (size_t b : {hi, bi, li})
+        for (const ThinInstr& in : f.blocks[b].instrs)
+            if (is_frame_alias_barrier(in) || in.op == ThinOp::StringDecrypt) return false;
+
+    auto init_ok = [&](int64_t v) { return v >= 0 && uint64_t(v) <= type_max; };
+    auto step_ok = [&](int64_t c) {
+        // N-1 (the largest in-body value) + c must not wrap the compare type.
+        return c >= 0 && uint64_t(c) <= type_max - uint64_t(bound - 1);
+    };
+
+    // --- frame form: x is `LoadFrame S` ---
+    size_t xi = 0;
+    const ThinInstr* xdef = last_def_before(H, cmp->src1, cmp_idx, &xi);
+    if (xdef && xdef->op == ThinOp::LoadFrame) {
+        if (xdef->src1 != 0 || xdef->meta.field_off != 0 || xdef->meta.frame_off == 0 ||
+            xdef->meta.width != L.width || !plain_int_type(xdef->meta.type))
+            return false;
+        const int32_t S = xdef->meta.frame_off;
+        for (const ThinInstr& in : H.instrs)
+            if (instr_writes_off(in, S)) return false;
+        // Preheader: the last write overlapping S is an exact constant store.
+        size_t pj = P.instrs.size();
+        for (size_t j = P.instrs.size(); j-- > 0;)
+            if (instr_writes_off(P.instrs[j], S) || is_frame_alias_barrier(P.instrs[j])) {
+                pj = j; break;
+            }
+        if (pj == P.instrs.size()) return false;
+        const ThinInstr& st = P.instrs[pj];
+        if (st.op != ThinOp::StoreFrame || st.src2 != 0 || st.meta.frame_off != S ||
+            st.meta.field_off != 0 || !plain_int_type(st.meta.type) || st.src1 == 0)
+            return false;
+        int64_t init = 0;
+        if (!const_value(f, cfg, st.src1, pi, pj, &init) || !init_ok(init)) return false;
+        // Exactly one in-loop writer of S: an exact `StoreFrame S = t`.
+        size_t sblock = 0, sidx = 0;
+        unsigned writers = 0;
+        for (size_t b : {bi, li})
+            for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
+                if (instr_writes_off(f.blocks[b].instrs[i], S)) {
+                    ++writers; sblock = b; sidx = i;
+                }
+        if (writers != 1) return false;
+        const ThinBlock& SB = f.blocks[sblock];
+        const ThinInstr& store = SB.instrs[sidx];
+        if (store.op != ThinOp::StoreFrame || store.src2 != 0 ||
+            store.meta.frame_off != S || store.meta.field_off != 0 ||
+            !plain_int_type(store.meta.type) || store.src1 == 0)
+            return false;
+        size_t ai = 0;
+        const ThinInstr* A = last_def_before(SB, store.src1, sidx, &ai);
+        if (!A) return false;
+        auto is_load_of_S = [&](VReg v) {
+            size_t li2 = 0;
+            const ThinInstr* d = last_def_before(SB, v, ai, &li2);
+            return d && d->op == ThinOp::LoadFrame && d->src1 == 0 &&
+                   d->meta.field_off == 0 && d->meta.frame_off == S &&
+                   d->meta.width == L.width;
+        };
+        int64_t c = 0;
+        if (!match_iv_add(f, cfg, SB, sblock, *A, ai, L.width, is_load_of_S, &c) ||
+            !step_ok(c))
+            return false;
+        for (size_t j = ai + 1; j < sidx; ++j)
+            if (writes_value_home(SB.instrs[j], homes, store.src1)) return false;
+        L.vreg_form = false;
+        L.slot = S;
+        L.upd_block = sblock;
+        L.upd_index = sidx;
+        return true;
+    }
+
+    // --- VReg form ---
+    VReg hv = cmp->src1;
+    local_root(H, hv, cmp_idx);
+    if (hv == 0 || last_def_before(H, hv, cmp_idx) != nullptr) return false;
+    if (block_def_count(H, hv) != 0) return false;
+    {
+        auto ti = types.find(hv);
+        if (ti == types.end() || !plain_int_type(ti->second)) return false;
+    }
+    // Exactly one in-loop definition D (pair-aware), in B or L.
+    size_t db = 0, di = 0;
+    unsigned defs = 0;
+    for (size_t b : {hi, bi, li})
+        for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
+            if (instr_defines_vreg(f.blocks[b].instrs[i], hv)) {
+                ++defs; db = b; di = i;
+            }
+    if (defs != 1 || db == hi) return false;
+    const ThinBlock& DB = f.blocks[db];
+    const ThinInstr& D = DB.instrs[di];
+    if (defines_pair(D) || D.dst != hv || !plain_int_type(D.meta.type)) return false;
+    for (size_t b : {hi, bi, li})
+        for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i)
+            if (!(b == db && i == di) &&
+                writes_value_home(f.blocks[b].instrs[i], homes, hv))
+                return false;
+    int64_t c = 0;
+    auto is_hv = [&](VReg v) { return v == hv; };
+    if (D.op == ThinOp::Add) {
+        if (!match_iv_add(f, cfg, DB, db, D, di, L.width, is_hv, &c)) return false;
+    } else if (D.op == ThinOp::Move) {
+        const VReg t = D.src1;
+        if (t == 0 || t == hv) return false;
+        // t's reaching definition: backwards in D's block, then (D in L) B.
+        size_t ab = db, ai = 0;
+        const ThinInstr* A = last_def_before(DB, t, di, &ai);
+        if (!A && db == li) {
+            ab = bi;
+            A = last_def_before(f.blocks[bi], t, f.blocks[bi].instrs.size(), &ai);
+        }
+        if (!A || defines_pair(*A)) return false;
+        const ThinBlock& AB = f.blocks[ab];
+        // x' resolves (local Move chain) to hv; hv has no def before D.
+        auto resolves_to_hv = [&](VReg v) {
+            VReg r = v;
+            const ThinInstr* root = local_root(AB, r, ai);
+            return root == nullptr && r == hv;
+        };
+        if (!match_iv_add(f, cfg, AB, ab, *A, ai, L.width, resolves_to_hv, &c))
+            return false;
+        // t keeps the Add's value up to D and no store clobbers its home.
+        auto between_ok = [&](const ThinBlock& blk, size_t from, size_t to) {
+            for (size_t j = from; j < to; ++j)
+                if (writes_value_home(blk.instrs[j], homes, t)) return false;
+            return true;
+        };
+        if (ab == db) {
+            if (!between_ok(DB, ai + 1, di)) return false;
+        } else {
+            if (!between_ok(f.blocks[bi], ai + 1, f.blocks[bi].instrs.size()) ||
+                !between_ok(DB, 0, di))
+                return false;
+        }
+    } else {
+        return false;
+    }
+    if (!step_ok(c)) return false;
+
+    // Preheader: the last def of hv is a constant >= 0 and nothing after it
+    // can change hv or its home.
+    size_t pj = P.instrs.size();
+    for (size_t j = P.instrs.size(); j-- > 0;)
+        if (instr_defines_vreg(P.instrs[j], hv)) { pj = j; break; }
+    if (pj == P.instrs.size()) return false;
+    if (defines_pair(P.instrs[pj]) || !plain_int_type(P.instrs[pj].meta.type))
+        return false;
+    int64_t init = 0;
+    if (!const_value(f, cfg, hv, pi, P.instrs.size(), &init) || !init_ok(init))
+        return false;
+    for (size_t j = pj + 1; j < P.instrs.size(); ++j)
+        if (is_frame_alias_barrier(P.instrs[j]) ||
+            writes_value_home(P.instrs[j], homes, hv))
+            return false;
+    L.vreg_form = true;
+    L.hv = hv;
+    L.upd_block = db;
+    L.upd_index = di;
+    return true;
+}
+
+// Is `v`, read by the instruction at (blk, idx) in B or L, provably in [0, N)?
+bool range_at(const ThinFunction& f, const RangeLoop& L, VReg v, size_t blk, size_t idx) {
+    if (v == 0 || (blk != L.bi && blk != L.li)) return false;
+    const ThinBlock& block = f.blocks[blk];
+    VReg r = v;
+    size_t di = 0;
+    const ThinInstr* root = local_root(block, r, idx, &di);
+    if (L.vreg_form) {
+        return root == nullptr && r == L.hv &&
+               iteration_order(L, blk, idx) < iteration_order(L, L.upd_block, L.upd_index);
+    }
+    return root && root->op == ThinOp::LoadFrame && root->src1 == 0 &&
+           root->meta.field_off == 0 && root->meta.frame_off == L.slot &&
+           root->meta.width == L.width &&
+           iteration_order(L, blk, di) < iteration_order(L, L.upd_block, L.upd_index);
+}
+
+bool is_pow2_mod_divisor(int64_t k) { return k >= 2 && k <= (int64_t{1} << 30) && (k & (k - 1)) == 0; }
+
+// Rewrite signed `iv % 2^k` to `iv & (2^k - 1)` for a proven non-negative iv.
+// Nothing is moved or hoisted; the preceding DivOverflowCheck stays (lsr may
+// not remove guards). Returns whether anything changed.
+bool rewrite_pow2_mod_in_counted_loops(ThinFunction& f) {
+    if (f.blocks.size() < 4) return false;
+    bool any_mod = false;
+    for (const ThinBlock& b : f.blocks)
+        for (const ThinInstr& in : b.instrs)
+            any_mod |= in.op == ThinOp::Mod && in.meta.is_unsigned == 0 && in.dst != 0;
+    if (!any_mod) return false;
+    LoopCfg cfg;
+    if (!build_loop_cfg(f, cfg)) return false;
+    const ValueHomes homes = compute_value_homes(f);
+    const DefTypes types = compute_vreg_def_types(f);
+    bool changed = false;
+    for (size_t hi = 0; hi < f.blocks.size(); ++hi) {
+        RangeLoop L;
+        if (!analyze_counted_loop(f, cfg, hi, homes, types, L)) continue;
+        for (size_t blk : {L.bi, L.li}) {
+            for (size_t i = 0; i < f.blocks[blk].instrs.size(); ++i) {
+                ThinInstr& I = f.blocks[blk].instrs[i];
+                if (I.op != ThinOp::Mod || I.meta.is_unsigned != 0 || I.dst == 0) continue;
+                if (I.meta.width != L.width) continue;
+                int64_t k = 0;
+                if (I.src2 == 0) k = I.imm.i;
+                else if (!const_value(f, cfg, I.src2, blk, i, &k)) continue;
+                if (!is_pow2_mod_divisor(k)) continue;
+                if (!range_at(f, L, I.src1, blk, i)) continue;
+                I.op = ThinOp::And;
+                I.src2 = 0;
+                I.imm.i = k - 1;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 } // namespace
 
 EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
@@ -3379,6 +4027,14 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
 // LoopStrengthReductionPass: canonical i*K recurrence reduction
 // ═══════════════════════════════════════════════════════════════════════════
 //
+// Phase 1 (run first): in a counted loop (analyze_counted_loop) whose induction
+// variable is proven in [0, N) at the top of each iteration, a signed Mod by a
+// power-of-two constant 2 <= K <= 2^30 on that value, with the Mod's width equal
+// to the header compare's width, is rewritten in place to `And imm K-1`. The
+// preceding DivOverflowCheck is kept (lsr may not remove guards). Nothing is
+// moved or allocated, so zero-trip loops and trap ordering are untouched.
+//
+// Phase 2 (below):
 // Restrict the transform to lowering's single body/latch loop shape. The
 // induction variable must be an exact frame slot, initialized in the unique
 // preheader and updated exactly once by i=i+1. For a Mul in the body using the
@@ -3423,7 +4079,13 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         }
     }
 
-    VReg next_vreg = 1;
+    // Phase 1: signed `iv % 2^k` -> `iv & (2^k - 1)` for a proven non-negative
+    // counted-loop induction variable. Moves nothing and allocates nothing.
+    const bool mod_rewritten = rewrite_pow2_mod_in_counted_loops(f);
+
+    // Next free VReg: above every referenced VReg (pair second words included)
+    // and above f.declared_max_vreg, which the validator trusts.
+    VReg next_vreg = std::max<VReg>(1, compute_central_max_vreg(f));
     // next_local_off is a positive extent; the frame offsets are negative.
     int32_t min_frame_off = -f.frame.next_local_off;
     // RC25 / R3: the deepest frame depth this run may use, computed once
@@ -3434,6 +4096,7 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
     int64_t lsr_transformed = 0;
     auto inspect_storage = [&](const ThinInstr& in) {
         next_vreg = std::max(next_vreg, in.dst + (in.dst != 0));
+        if (defines_pair(in)) next_vreg = std::max(next_vreg, in.dst + 2);
         next_vreg = std::max(next_vreg, in.src1 + (in.src1 != 0));
         next_vreg = std::max(next_vreg, in.src2 + (in.src2 != 0));
         for (VReg arg : in.args)
@@ -3634,6 +4297,8 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         // THIN_MAX_FRAME_BYTES; otherwise leave this loop alone.
         if (!lsr_max_depth) lsr_max_depth = thin_max_pass_frame_depth(f);
         if (-deepest64 > *lsr_max_depth - 16 * lsr_transformed) continue;
+        // Five fresh VRegs are allocated below; decline before any mutation.
+        if (uint64_t(next_vreg) + 5 > IR_MAX_VREGS) continue;
         ++lsr_transformed;
         const int32_t acc_off = static_cast<int32_t>(acc_off64);
         min_frame_off = static_cast<int32_t>(deepest64);
@@ -3719,10 +4384,14 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         insert_at = update_block->instrs.insert(insert_at, std::move(load_acc));
         insert_at = update_block->instrs.insert(insert_at + 1, std::move(add_acc));
         update_block->instrs.insert(insert_at + 1, std::move(store_acc));
+        // Publish the grown VReg bound (the validator trusts it) and drop the
+        // stale regalloc, mirroring ThinIRMutation::commit.
+        f.declared_max_vreg = std::max<uint32_t>(f.declared_max_vreg, next_vreg);
+        f.ra = {};
         return EmberPreserved::none();
     }
 
-    return EmberPreserved::all();
+    return mod_rewritten ? EmberPreserved::none() : EmberPreserved::all();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -1,0 +1,2 @@
+// expect-error: exceed the capacity
+fn main() -> i64 { let c: i64[..2] = [1, 2, 3]; return c.len; }

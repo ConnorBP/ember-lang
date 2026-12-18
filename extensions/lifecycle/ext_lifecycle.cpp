@@ -45,8 +45,10 @@ namespace ember::ext_lifecycle {
 
 using Slot = LifecycleRuntimeState::Slot;
 
-static std::vector<Slot> g_routines;
-static std::vector<int64_t>     g_free;
+// Generation-tagged ids (src/handle_table.hpp): the first id of a fresh store
+// is 1; an unregistered or reused id is stale and rejected. The table owns its
+// mutex; g_mutex serializes reset/snapshot against registration as before.
+static HandleTable<Slot>        g_routines;
 static std::mutex               g_mutex;
 
 // Returns the per-runtime keyed state when a keyed runtime is active on this
@@ -70,8 +72,7 @@ static LifecycleRuntimeState* current_keyed_state() {
 }
 
 struct StoreView {
-    std::vector<Slot>*   routines;
-    std::vector<int64_t>*     free_ids;
+    HandleTable<Slot>*        routines;
     std::mutex*               mutex;
     bool valid;
 };
@@ -81,13 +82,13 @@ static StoreView select_store() {
     if (s == fail_closed_sentinel()) {
         // Keyed TLS active but ext_state is null: fail closed (do NOT fall
         // back to the file-static singleton).
-        return StoreView{nullptr, nullptr, nullptr, /*valid=*/false};
+        return StoreView{nullptr, nullptr, /*valid=*/false};
     }
     if (s) {
-        return StoreView{&s->routines, &s->free_ids, &s->mutex, /*valid=*/true};
+        return StoreView{&s->routines, &s->mutex, /*valid=*/true};
     }
     // No keyed runtime active: legacy identity path -> file-static default store.
-    return StoreView{&g_routines, &g_free, &g_mutex, /*valid=*/true};
+    return StoreView{&g_routines, &g_mutex, /*valid=*/true};
 }
 
 extern "C" {
@@ -96,13 +97,7 @@ extern "C" {
             StoreView st = select_store();
             if (!st.valid) return 0;  // keyed fail-closed
             std::lock_guard<std::mutex> guard(*st.mutex);
-            if (!st.free_ids->empty()) {
-                int64_t id = st.free_ids->back(); st.free_ids->pop_back();
-                (*st.routines)[size_t(id - 1)] = {true, handle, data};
-                return id;
-            }
-            st.routines->push_back({true, handle, data});
-            return int64_t(st.routines->size());
+            return st.routines->alloc(Slot{true, handle, data}, sizeof(Slot), "routine");
         } catch (const std::bad_alloc&) { return 0; }
           catch (const std::length_error&) { return 0; }
     }
@@ -110,12 +105,7 @@ extern "C" {
         StoreView st = select_store();
         if (!st.valid) return 0;  // keyed fail-closed
         std::lock_guard<std::mutex> guard(*st.mutex);
-        if (id < 1 || id > int64_t(st.routines->size())) return 0;
-        auto& s = (*st.routines)[size_t(id - 1)];
-        if (!s.active) return 0;
-        s.active = false;
-        st.free_ids->push_back(id);
-        return 1;
+        return st.routines->free(id) ? 1 : 0;   // stale/forged/double free -> 0
     }
 }
 
@@ -130,33 +120,28 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
 
 void reset() {
     std::lock_guard<std::mutex> guard(g_mutex);
-    g_routines.clear();
-    g_free.clear();
+    g_routines.reset();
 }
 
 std::vector<Routine> host_routines() {
     std::lock_guard<std::mutex> guard(g_mutex);
     std::vector<Routine> out;
-    for (size_t i = 0; i < g_routines.size(); ++i) {
-        const auto& s = g_routines[i];
+    g_routines.for_each([&](int64_t, Slot& s) {
         if (s.active) out.push_back({s.slot, s.data});
-    }
+    });
     return out;
 }
 
 int64_t host_count() {
     std::lock_guard<std::mutex> guard(g_mutex);
-    int64_t c = 0;
-    for (const auto& s : g_routines) if (s.active) ++c;
-    return c;
+    return int64_t(g_routines.live());
 }
 
 bool lifecycle_init_keyed(ModuleInstance& inst) {
     if (!inst.ext_state) return false;
     auto& s = inst.ext_state->lifecycle;
     std::lock_guard<std::mutex> guard(s.mutex);
-    s.routines.clear();
-    s.free_ids.clear();
+    s.routines.reset();
     return true;
 }
 
@@ -165,8 +150,9 @@ std::vector<Routine> host_routines_keyed(ModuleInstance& inst) {
     if (!inst.ext_state) return out;
     auto& s = inst.ext_state->lifecycle;
     std::lock_guard<std::mutex> guard(s.mutex);
-    for (const auto& r : s.routines)
+    s.routines.for_each([&](int64_t, Slot& r) {
         if (r.active) out.push_back({r.slot, r.data});
+    });
     return out;
 }
 

@@ -1,0 +1,57 @@
+// flags: --debug
+// expect: 94
+// GA-LANG-14 phase 1: valid_blist_push_pop under --debug (checked arithmetic): the desugared len
+// arithmetic never traps IntegerOverflow.
+struct P { a: i64; b: i64; }
+struct Pool { parts: P[..3]; tag: i64; }
+struct World { pools: Pool[2]; }
+global gl: i64[..4];
+global gp: P[..2];
+global w: World;
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    // fill a local to capacity, pop in reverse order
+    let mut c: i64[..4];
+    c.push(1); push(c, 2); c.push(3); push(c, 4);
+    if (c.len() != 4 || c.cap() != 4) { return 1; }
+    let mut k: i64 = 0;
+    while (c.len > 0) { k += 1; t = t * 10 + pop(c); }   // 4321
+    if (t != 4321 || k != 4) { return 2; }
+    // pop as a statement
+    push(c, 7); push(c, 8);
+    pop(c);
+    c.pop();
+    if (c.len != 0) { return 3; }
+    // globals
+    push(gl, 5); gl.push(6);
+    let top = pop(gl);
+    if (top != 6 || gl.len != 1 || gl[0] != 5) { return 4; }
+    // struct elements: push, pop as value and member
+    push(gp, P { a: 10, b: 20 });
+    push(gp, P { a: 30, b: 40 });
+    let q = pop(gp);
+    if (q.a != 30 || q.b != 40 || gp.len != 1) { return 5; }
+    let r: P = pop(gp);
+    if (r.b != 20 || gp.len != 0) { return 6; }
+    push(gp, P { a: 1, b: 2 });
+    if (pop(gp).b != 2) { return 7; }
+    // pools[k] and struct fields
+    let mut i: i64 = 1;
+    push(w.pools[i].parts, P { a: 3, b: 4 });
+    w.pools[i].parts.push(P { a: 5, b: 6 });
+    if (w.pools[1].parts.len != 2 || w.pools[0].parts.len != 0) { return 8; }
+    let e = pop(w.pools[i].parts);
+    if (e.a != 5) { return 9; }
+    // through a GC pointer
+    let p = new Pool();
+    push(p.parts, P { a: 7, b: 8 });
+    p.parts.push(P { a: 9, b: 1 });
+    let z = pop(p.parts);
+    if (z.a != 9 || p.parts.len != 1) { return 10; }
+    let mut total: i64 = 0;
+    push(c, 40); push(c, 50);
+    total += pop(c);   // 50
+    total += pop(c) + 4;   // 44
+    // 50 + 44 = 94
+    return total;
+}

@@ -30,6 +30,7 @@ enum class Reg : uint8_t {
 
 // Condition codes for jcc (low nibble of 0F 8x / 7x opcode).
 enum class Cond : uint8_t {
+    o = 0x0, no = 0x1,
     e = 0x4, ne = 0x5,
     l = 0xC, ge = 0xD, le = 0xE, g = 0xF,
     b = 0x2, ae = 0x3, be = 0x6, a = 0x7,

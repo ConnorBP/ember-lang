@@ -1,7 +1,7 @@
 // ember platform abstraction layer — implementation.
 //
 // Windows path: VirtualAlloc/VirtualProtect/VirtualFree (existing code).
-// Linux/macOS path: mmap/mprotect/munmap — UNTESTED (no Linux build env).
+// Linux (x86-64, AArch64) / macOS path: mmap RW -> mprotect RX (W^X); AArch64 icache flush in protect_rx.
 //
 // docs/ROADMAP.md "Platform support" section.
 #include "platform.hpp"
@@ -195,7 +195,7 @@ bool round_up_to_page(size_t n, size_t& out) {
 
 #elif defined(__linux__)
 // ---- Linux ----
-// UNTESTED: no Linux build env — verify on Linux before relying on this.
+// Linux x86-64 (SysV) and AArch64: mmap RW -> mprotect RX (W^X).
 #  include <sys/mman.h>
 #  include <unistd.h>
 #  include <linux/limits.h>  // PATH_MAX on Linux
@@ -213,7 +213,11 @@ void* alloc_rw(size_t size) {
 }
 
 bool protect_rx(void* ptr, size_t size) {
-    return mprotect(ptr, size, PROT_READ | PROT_EXEC) == 0;
+    if (mprotect(ptr, size, PROT_READ | PROT_EXEC) != 0) return false;
+#  if defined(__aarch64__)
+    __builtin___clear_cache(static_cast<char*>(ptr), static_cast<char*>(ptr) + size);
+#  endif
+    return true;
 }
 
 bool protect_rw(void* ptr, size_t size) {

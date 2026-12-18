@@ -1017,6 +1017,285 @@ int main() {
     }
 #endif
 
+    // [18] GA-LANG-16 item 0: repeat literals `[v; N]` and no-init locals on the tree-walker.
+    // Emit-only on every host (fixtures without globals); executed on Linux x86-64 for leaf mains.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"zero_local_loop_reentry", "repeat_loop_reentry", "repeat_matchdefer",
+                               "repeat_const_local", "repeat_constexpr_fn"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[18] tree-walker emits GA-LANG-16 fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        for (const char* nm : {"zero_local_loop_reentry", "repeat_loop_reentry", "repeat_matchdefer",
+                               "repeat_const_local"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[18] tree-walker executes valid_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
+    // [19] GA-LANG-14 phase 1: bounded list declarations on the tree-walker (fixtures without globals).
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_sizeof", "blist_local_reentry"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[19] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        for (const char* nm : {"blist_sizeof", "blist_local_reentry"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            int64_t want = -1;
+            if (src.rfind("// expect:", 0) == 0) want = std::strtoll(src.c_str() + 10, nullptr, 10);
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[19] tree-walker executes valid_%s == %lld (got %lld)",
+                          nm, (long long)want, (long long)v);
+            check(ok && v == want, nmb, e);
+        }
+#endif
+    }
+#endif
+
+    // [20] GA-LANG-14 phase 1: bounded list element access, views and len / cap on the tree-walker.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_len_user_fn", "blist_index_matchdefer"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[20] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_blist_index_matchdefer.ember");
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            check(ok && v == 29, "[20] tree-walker executes valid_blist_index_matchdefer == 29", e);
+        }
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"index read/write",
+             "fn main() -> i64 { let mut c: i64[..4] = [10, 20, 30]; c[1] += 5; c[2]++; c[0] = c[2];"
+             " return c[0] + c[1] + c[2] + c.len + cap(c); }", 31 + 25 + 31 + 3 + 4},
+            {"struct elements",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..3] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }];"
+             " c[1].b += 10; c[0] = c[1]; return c[0].b + c[1].a; }", 14 + 3},
+            {"views",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3]; let s = c[1..c.len]; c[..][0] = 9;"
+             " return s.len * 10 + c[0] + len(c[..]); }", 20 + 9 + 3},
+            {"view index",
+             "fn main() -> i64 { let mut a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8]; let n: i64 = 5; a[..n][2] = 40;"
+             " return a[..n][2] + a[..n][4]; }", 45},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[20] tree-walker executes bounded-list leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let c: i64[..4] = [1, 2]; return c[c.len]; }"),
+              "[20] tree-walker traps (SIGILL) on c[c.len]", "");
+        check(tw_traps_leaf("fn main() -> i64 { let mut c: i64[..4] = [1, 2]; c[2] = 1; return c.len; }"),
+              "[20] tree-walker traps (SIGILL) on a write past len", "");
+        check(tw_traps_leaf("fn main() -> i64 { let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8]; let n: i64 = 9; return a[..n][0]; }"),
+              "[20] tree-walker traps (SIGILL) on a view bound past N", "");
+#endif
+    }
+#endif
+
+    // [21] GA-LANG-14 phase 1: bounded list builtins (push / pop / insert / remove / remove_swap / clear)
+    // on the tree-walker: leaf execution pins pop's evaluation order and the check-only statements.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"blist_ops_matchdefer", "blist_index_types"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[21] tree-walker emits bounded-list fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_blist_ops_matchdefer.ember");
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            check(ok && v == 86, "[21] tree-walker executes valid_blist_ops_matchdefer == 86", e);
+        }
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"push",
+             "fn main() -> i64 { let mut c: i64[..4]; push(c, 5); c.push(6); return c[0] * 10 + c[1] + c.len; }", 50 + 6 + 2},
+            {"pop value and statement",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; let a = pop(c); pop(c); return a * 100 + c.len * 10 + c[1]; }",
+             400 + 20 + 2},
+            {"pop in arithmetic",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; let mut t: i64 = 0; t += pop(c); t = t * 10 + pop(c); return t + c.len; }",
+             43 + 2},
+            {"pop order of operands",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; return pop(c) * 10 + pop(c); }", 43},
+            {"insert",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 3]; insert(c, 1, 2); insert(c, 3, 4); return c[0] * 1000 + c[1] * 100 + c[2] * 10 + c[3]; }",
+             1234},
+            {"remove",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; remove(c, 1); c.remove(2); return c[0] * 10 + c[1] + c.len * 100; }",
+             200 + 10 + 3},
+            {"remove_swap",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; remove_swap(c, 0); return c[0] * 100 + c[1] * 10 + c[2]; }",
+             400 + 20 + 3},
+            {"clear",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3, 4]; clear(c); push(c, 9); return c[0] + c.len; }", 10},
+            {"struct elements",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..3]; push(c, P { a: 1, b: 2 }); push(c, P { a: 3, b: 4 });"
+             " let q = pop(c); return q.a * 10 + q.b + c.len; }", 30 + 4 + 1},
+            // Aggregate elements: the desugar's check-only `items[i];` statements carry no scalar
+            // value. The tree-walker emits the place (the bounds check) and loads nothing; before
+            // this, every function below failed to compile on Windows ("aggregate value used where a
+            // scalar is required").
+            {"struct insert / remove / remove_swap / pop statement",
+             "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..4]; push(c, P { a: 1, b: 1 }); push(c, P { a: 3, b: 3 });"
+             " insert(c, 1, P { a: 2, b: 2 }); push(c, P { a: 4, b: 4 }); remove(c, 0); remove_swap(c, 0); pop(c);"
+             " return c[0].a * 10 + c.len; }", 41},
+            {"fixed-array elements",
+             "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; let s: i64[2] = [3, 4]; push(c, r); push(c, s);"
+             " insert(c, 0, s); remove(c, 1); remove_swap(c, 0); pop(c); push(c, r);"
+             " return c.len * 100 + c[0][1] * 10 + c[c.len - 1][0]; }", 121},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[21] tree-walker executes list builtin leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        const char* trap_srcs[][2] = {
+            {"push full", "fn main() -> i64 { let mut c: i64[..2] = [1, 2]; push(c, 3); return c.len; }"},
+            {"pop empty", "fn main() -> i64 { let mut c: i64[..2]; return pop(c); }"},
+            {"insert full", "fn main() -> i64 { let mut c: i64[..2] = [1, 2]; insert(c, 0, 3); return c.len; }"},
+            {"insert past len", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; insert(c, 3, 9); return c.len; }"},
+            {"remove oob", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; remove(c, 2); return c.len; }"},
+            {"remove empty", "fn main() -> i64 { let mut c: i64[..4]; c.remove(0); return c.len; }"},
+            {"remove_swap oob", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; c.remove_swap(2); return c.len; }"},
+            {"remove negative", "fn main() -> i64 { let mut c: i64[..4] = [1, 2]; let z: i32 = 1; let k: i32 = -z; remove(c, k); return c.len; }"},
+            {"struct push full", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..1]; push(c, P { a: 1, b: 1 }); push(c, P { a: 2, b: 2 }); return c.len; }"},
+            {"struct pop statement empty", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..2]; pop(c); return c.len; }"},
+            {"struct remove_swap oob", "struct P { a: i64; b: i64; } fn main() -> i64 { let mut c: P[..2]; push(c, P { a: 1, b: 1 }); remove_swap(c, 1); return c.len; }"},
+            {"fixed-array insert past len", "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; push(c, r); insert(c, 2, r); return c.len; }"},
+            {"fixed-array remove oob", "fn main() -> i64 { let mut c: i64[2][..4]; let r: i64[2] = [1, 2]; push(c, r); remove(c, 1); return c.len; }"},
+        };
+        for (auto& ts : trap_srcs)
+            check(tw_traps_leaf(ts[1]), (std::string("[21] tree-walker traps (SIGILL) on list builtin: ") + ts[0]).c_str(), "");
+#endif
+    }
+#endif
+
+    // [22] GA-LANG-14 phase 1: for-each over bounded lists and fixed arrays on the tree-walker.
+#ifdef EMBER_LANG_FIXTURES
+    {
+        auto slurp = [](const std::string& path) {
+            std::string src;
+            if (FILE* fp = std::fopen(path.c_str(), "rb")) {
+                char buf[4096]; size_t n;
+                while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
+                std::fclose(fp);
+            }
+            return src;
+        };
+        for (const char* nm : {"foreach_matchdefer", "foreach_blist_mutate", "foreach_defer_continue"}) {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_" + nm + ".ember");
+            NativeTable nt;
+            TwEmit r = tw_emit_only(src, nt, true, true);
+            check(!src.empty() && r.all_ok && !r.bytes.empty(),
+                  (std::string("[22] tree-walker emits for-each fixture ") + nm).c_str(), r.err);
+        }
+#if defined(__x86_64__) && defined(__linux__)
+        {
+            std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_foreach_matchdefer.ember");
+            int64_t v = -2; std::string e;
+            bool ok = tw_exec_leaf(src, v, e);
+            check(ok && v == 30, "[22] tree-walker executes valid_foreach_matchdefer == 30", e);
+        }
+        struct Leaf { const char* name; const char* src; int64_t want; };
+        const Leaf leaves[] = {
+            {"fixed array",
+             "fn main() -> i64 { let a: i64[3] = [1, 2, 3]; let mut s: i64 = 0; for (x in a) { if (x == 2) { continue; } s += x * 10; } return s; }",
+             10 + 30},
+            {"bounded list",
+             "fn main() -> i64 { let mut c: i64[..4]; push(c, 4); push(c, 5); let mut s: i64 = 0; for (x in c) { s = s * 10 + x; } return s; }",
+             45},
+            {"bounded list shrinking bound",
+             "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3]; let mut n: i64 = 0; for (x in c) { pop(c); n += 1; } return n * 10 + c.len; }",
+             20 + 1},
+        };
+        for (const Leaf& lf : leaves) {
+            int64_t v = -1; std::string e;
+            bool ok = tw_exec_leaf(lf.src, v, e);
+            char nmb[160];
+            std::snprintf(nmb, sizeof nmb, "[22] tree-walker executes for-each leaf '%s' == %lld (got %lld)",
+                          lf.name, (long long)lf.want, (long long)v);
+            check(ok && v == lf.want, nmb, e);
+        }
+        check(tw_traps_leaf("fn main() -> i64 { let mut l: i64[..4] = [1, 2]; let mut s: i64 = 0; for (x in l) { clear(l); s += l[0]; } return s; }"),
+              "[22] tree-walker traps (SIGILL) on list read after the body cleared it", "");
+#endif
+    }
+#endif
+
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

@@ -1,0 +1,3 @@
+// expect-trap: bounds check
+fn run(n: i64) -> i64 { let mut a: i64[128]; let mut i: i8 = 0; while (i < 127) { a[i] = n; i = i + 2; } return a[0]; }
+fn main() -> i64 { return run(1); }

@@ -8,7 +8,7 @@
 // math, no cheat/process/render coupling.
 //
 // Each vecN is an opaque i64 handle indexing into a host-owned vector
-// of POD structs (handle = index+1, so 0 is the universal "null handle").
+// of POD structs (generation-tagged handle, 0 is the universal "null handle").
 // The host owns the storage; a host that wants per-run independence calls
 // reset() in its own per-run reset (as prism's ResetScriptHostState does).
 #pragma once

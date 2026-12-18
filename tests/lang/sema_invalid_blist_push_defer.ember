@@ -1,0 +1,7 @@
+// expect-error: is a statement
+// GA-LANG-14 phase 1: push is a statement; `defer push(...)` is an expression position.
+fn main() -> i64 {
+    let mut c: i64[..4];
+    defer push(c, 1);
+    return 0;
+}

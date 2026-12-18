@@ -180,19 +180,29 @@ static const FuncDecl* find_fn(const Compiled& m, const char* name) {
 // The probe stores the registers a JIT entry could read as arguments:
 // arm64: x0..x8 (x8 = AAPCS64 indirect-result pointer) + d0..d7;
 // x86-64 (Win64 JIT convention): rcx, rdx, r8, r9.
-#if (defined(__APPLE__) && defined(__aarch64__)) || \
+#if (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))) || \
     (defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__))
 alignas(16) uint64_t fe_probe_regs[17] __asm__("fe_probe_regs_buf") = {};
 extern "C" int64_t fe_reg_probe() __asm__("fe_reg_probe_fn");
 #endif
-#if defined(__APPLE__) && defined(__aarch64__)
+#if (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
 #  define FE_RAW_THUNK_PROBE 1
+#  if defined(__APPLE__)
+#    define FE_PAGE(s) s "@PAGE"
+#    define FE_PAGEOFF(s) s "@PAGEOFF"
+#    define FE_THUNK(s) "_" s
+#  else
+#    define FE_PAGE(s) s
+#    define FE_PAGEOFF(s) ":lo12:" s
+#    define FE_THUNK(s) s
+#  endif
 asm(".text\n"
     ".p2align 2\n"
     ".globl fe_reg_probe_fn\n"
     "fe_reg_probe_fn:\n"
-    "  adrp x9, fe_probe_regs_buf@PAGE\n"
-    "  add  x9, x9, fe_probe_regs_buf@PAGEOFF\n"
+    "  hint #34\n"
+    "  adrp x9, " FE_PAGE("fe_probe_regs_buf") "\n"
+    "  add  x9, x9, " FE_PAGEOFF("fe_probe_regs_buf") "\n"
     "  stp  x0, x1, [x9]\n"
     "  stp  x2, x3, [x9, #16]\n"
     "  stp  x4, x5, [x9, #32]\n"
@@ -214,13 +224,13 @@ asm(".text\n"
 struct FeBig { uint64_t w[4]; };
 extern "C" FeBig fe_void_wide(void*, context_t*, uint64_t, uint64_t, uint64_t, uint64_t,
                               uint64_t, uint64_t, double, double, double, double,
-                              double, double, double, double) __asm__("_ember_call_void_thunk");
+                              double, double, double, double) __asm__(FE_THUNK("ember_call_void_thunk"));
 extern "C" FeBig fe_i64_wide(void*, context_t*, int64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t, double, double, double, double,
-                             double, double, double, double) __asm__("_ember_call_i64_thunk");
+                             double, double, double, double) __asm__(FE_THUNK("ember_call_i64_thunk"));
 extern "C" FeBig fe_i64_i64_wide(void*, context_t*, int64_t, int64_t, uint64_t, uint64_t,
                                  uint64_t, uint64_t, double, double, double, double,
-                                 double, double, double, double) __asm__("_ember_call_i64_i64_thunk");
+                                 double, double, double, double) __asm__(FE_THUNK("ember_call_i64_i64_thunk"));
 #elif defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
 #  define FE_RAW_THUNK_PROBE 1
 asm(".text\n"
@@ -558,7 +568,7 @@ int main() {
     // unpublished) and hands the finalized fns to the caller. JIT targets
     // only (like the F29 block).
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__APPLE__) && defined(__aarch64__))
+#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         auto m = build("fn main() -> i64 { return 7; }\nfn two() -> i64 { return 2; }\n", false);
         ck(m != nullptr, "R2: parse + sema");
@@ -635,7 +645,7 @@ int main() {
     // -------------------------------------------------------------------
     // F29 / F69: the installed padding target vs. a poison first argument.
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__APPLE__) && defined(__aarch64__))
+#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         // JIT code runs right after the W^X block above on this thread: a
         // left-behind MAP_JIT write mode would fault here.
@@ -1129,7 +1139,7 @@ int main() {
     // TC50: single-function hot reload keys namespaced fns by `Ns::name`
     // (hot_reload.hpp and keyed_hot_reload.cpp), like assign_script_slots.
     // -------------------------------------------------------------------
-#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__APPLE__) && defined(__aarch64__))
+#if (defined(__x86_64__) && !defined(__linux__)) || (defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)))
     {
         const char* src =
             "fn foo(x: i64) -> i64 { return x + 1; }\n"

@@ -1,0 +1,7 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: reading c[c.len] on a list with spare capacity traps (the index is checked
+// against len, not cap).
+fn main() -> i64 {
+    let c: i64[..4] = [1, 2];
+    return c[c.len];
+}

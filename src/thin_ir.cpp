@@ -79,6 +79,7 @@ const char* op_name(ThinOp op) {
     case ThinOp::CatchEntry:      return "CatchEntry";
     case ThinOp::Throw:           return "Throw";
     case ThinOp::GcDerefCheck:    return "GcDerefCheck";
+    case ThinOp::IntOverflowCheck:return "IntOverflowCheck";
     }
     return "?ThinOp";
 }

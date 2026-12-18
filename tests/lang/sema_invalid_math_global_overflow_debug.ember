@@ -1,0 +1,7 @@
+// flags: --debug
+// expect-error: overflows
+// A (non-const) global initializer is folded at load: an overflowing signed
+// initializer is a compile error under --debug, never a wrapped constant.
+const A: i32 = 2147483647;
+global g: i32 = A + 1;
+fn main() -> i64 { return g as i64; }

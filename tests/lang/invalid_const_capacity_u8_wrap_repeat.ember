@@ -1,0 +1,5 @@
+// expect-error: fits its declared type
+// A size name equals the const run-time value or is rejected: an intermediate/final value that does not fit the declared type is not a size.
+const A: u8 = 255;
+const B: u8 = A + 2;
+fn main() -> i64 { let a: i64[3] = [7; B]; return a[0]; }

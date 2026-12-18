@@ -150,7 +150,12 @@ int main() {
         auto reg = (int64_t(*)(int64_t,int64_t))it->second.fn_ptr;
         // tick's slot still valid (we have it); register again
         int64_t id2 = reg(slots["tick"], 99);
-        check(id2 == routine_id, "T5: re-register reuses the freed id (free-list)");
+        check((id2 & 0xFFFFFFFF) == (routine_id & 0xFFFFFFFF) && id2 != routine_id,
+              "T5: re-register reuses the freed slot index with a new generation");
+        // GA-SAFE-03: the stale id cannot unregister the routine that reused its slot.
+        auto unreg = (int64_t(*)(int64_t))natives.find("unregister_routine")->second.fn_ptr;
+        check(unreg(routine_id) == 0 && ember::ext_lifecycle::host_count() == 1,
+              "T5: the stale id is rejected and does not remove the new routine");
         auto rs = ember::ext_lifecycle::host_routines();
         check(rs.size() == 1 && rs[0].data == 99, "T5: the reused routine has the new data (99)");
         ember::ext_lifecycle::reset();

@@ -1,0 +1,5 @@
+// expect-error: holds a function handle/lambda and must be initialized
+// Same rule for a struct global that contains an fn handle field.
+struct S { f: fn(i64) -> i64; n: i64; }
+global s: S;
+fn main() -> i64 { return 0; }

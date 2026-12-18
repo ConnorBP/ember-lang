@@ -1,0 +1,8 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: pop from an empty list traps (len stays 0).
+fn main() -> i64 {
+    let mut c: i64[..2];
+    push(c, 1);
+    pop(c);
+    return pop(c);
+}

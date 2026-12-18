@@ -92,6 +92,7 @@ struct WasmModule {
     // thin_lower emits no CallTargetGuard on the lambda-call path: a lambda
     // call is checked only by CallIndirect's slot-range and signature checks.
     std::vector<uint8_t> fn_allowlist;
+    // checked_arith stays false (release arithmetic): the web console never runs --debug.
     CodeGenCtx ctx;
 };
 
@@ -492,8 +493,8 @@ int main(int argc, char** argv) {
                                      nullptr, 0, &trapped);
     ext_gc::gc_detach_context(&ectx);
     if (trapped) {
-        trap_reason = ectx.last_trap;
-        trap_detail = ectx.last_error;
+        trap_reason = effective_trap(ectx);
+        trap_detail = effective_trap_detail(ectx);
     }
 
     if (trapped) {

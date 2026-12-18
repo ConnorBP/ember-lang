@@ -1,0 +1,22 @@
+// expect: 61
+// GA-LANG-14 phase 1: the bound (len) is re-read before every iteration.
+fn main() -> i64 {
+    let mut l: i64[..8];
+    push(l, 1); push(l, 2); push(l, 3);
+    let mut seen: i64 = 0;
+    let mut log: i64 = 0;
+    // pops one per iteration: visits l[0]=1, l[1]=2; at i=2 len is 1 -> stops.
+    for (x in l) { log = log * 10 + x; pop(l); seen += 1; }
+    if (seen != 2 || log != 12 || len(l) != 1) { return 1; }
+    // pushes grow the bound while i < 4: starts len 1, push one each iteration up to len 4
+    let mut visited: i64 = 0;
+    for (x in l) {
+        visited += 1;
+        if (len(l) < 4) { push(l, x + 10); }
+    }
+    // iterations: i=0 len1->2, i=1 len2->3, i=2 len3->4, i=3 len4 stays; then i=4 stops
+    if (visited != 4 || len(l) != 4) { return 2; }
+    let mut s: i64 = 0;
+    for (x in l) { s += x; }       // l = [1, 11, 21, 31] -> 64? 1 + 11 + 21 + 31 = 64
+    return s - 3;                  // 61
+}

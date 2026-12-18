@@ -1,0 +1,12 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 1: the body clears the list, then reads past the new len.
+fn main() -> i64 {
+    let mut l: i64[..4];
+    push(l, 1); push(l, 2);
+    let mut s: i64 = 0;
+    for (x in l) {
+        clear(l);
+        s += l[0];
+    }
+    return s;
+}

@@ -1,0 +1,4 @@
+// expect-error: must name an integer const declared earlier
+const N: f64 = 4.0;
+global buf: u8[N];
+fn main() -> i64 { return 0; }
