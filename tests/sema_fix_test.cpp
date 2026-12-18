@@ -1530,6 +1530,70 @@ static void test_const_init_fixes() {
     }
 }
 
+// ---------------------------------------------------------------- GA-SAFE-02
+// A non-const global initializer that cannot fold is a warning, an error under
+// SemaLimits::strict_globals; a foldable one (literal, const, const aggregate,
+// chain) is silent; a const aggregate named by a global bakes its value.
+static void test_global_init_diagnostics() {
+    auto run = [&](const std::string& src, bool strict, Program& p) {
+        check(parse_src(src, p), "GA-SAFE-02: parse");
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        SemaLimits lim;
+        lim.strict_globals = strict;
+        return sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr, &lim);
+    };
+    const std::string bad = "fn seven() -> i64 { return 7; }\nglobal N: i64 = seven();\n"
+                            "fn main() -> i64 { return N; }\n";
+    {
+        Program p;
+        SemaResult r = run(bad, false, p);
+        check(r.ok && r.warnings.size() == 1 &&
+                  r.warnings[0].msg.find("global 'N' initializer is not a compile-time constant") !=
+                      std::string::npos,
+              "GA-SAFE-02: a call initializer warns by default and still compiles");
+    }
+    {
+        Program p;
+        SemaResult r = run(bad, true, p);
+        check(!r.ok && has_error(r, "global 'N' initializer is not a compile-time constant"),
+              "GA-SAFE-02: --strict-globals makes it a sema error");
+    }
+    const std::string good =
+        "struct P { x: i64; y: i64; }\nconst K: i64 = 3;\nconst Z: i64[2] = [100, 20];\n"
+        "const S: P = P { x: 4, y: 5 };\n"
+        "global a: i64 = 1 + 2 * 3;\nglobal b: i64 = K;\nglobal c: i64[2] = Z;\nglobal d: P = S;\n"
+        "global e: i64 = Z[1];\nglobal f: i64 = S.y;\nglobal g: P = P { x: Z[0], y: S.x };\n"
+        "fn main() -> i64 { return a; }\n";
+    {
+        Program p;
+        SemaResult r = run(good, true, p);
+        check(r.ok && r.warnings.empty(), "GA-SAFE-02: foldable initializers are silent under strict");
+        // bake and read back through eval_global_initializers
+        auto layouts = build_struct_layouts(p);
+        std::vector<uint8_t> block(8 * 4 + 16 * 2 + 8 * 2 + 16 + 8, 0);   // generous
+        std::unordered_map<std::string, uint32_t> index, offsets, sizes;
+        std::unordered_map<std::string, const Type*> types;
+        uint32_t off = 0, i = 0;
+        for (auto& gd : p.globals) {
+            if (gd.is_const) continue;
+            const size_t sz = global_value_bytes(gd.ty.get(), &layouts);
+            index[gd.key()] = i++; offsets[gd.key()] = off; sizes[gd.key()] = uint32_t(sz);
+            types[gd.key()] = gd.ty.get();
+            off += uint32_t((sz + 7) & ~size_t(7));
+        }
+        block.assign(off, 0);
+        GlobalInitCtx gic{block, index, types};
+        gic.offsets = &offsets; gic.sizes = &sizes; gic.structs = &layouts;
+        eval_global_initializers(p, gic);
+        auto rd = [&](const char* n, size_t k) { int64_t v; std::memcpy(&v, block.data() + offsets[n] + 8 * k, 8); return v; };
+        check(rd("c", 0) == 100 && rd("c", 1) == 20, "B-F9: global array from a const array");
+        check(rd("d", 0) == 4 && rd("d", 1) == 5, "B-F9: global struct from a const struct");
+        check(rd("e", 0) == 20 && rd("f", 0) == 5, "B-F9: scalar globals from Z[1] / S.y");
+        check(rd("g", 0) == 100 && rd("g", 1) == 4, "B-F9: struct fields from const array element / field");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1548,6 +1612,7 @@ int main() {
     test_k1_callable_reachability();
     test_struct_fingerprint_closure();
     test_const_init_fixes();
+    test_global_init_diagnostics();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

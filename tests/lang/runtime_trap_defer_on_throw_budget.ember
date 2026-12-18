@@ -1,0 +1,19 @@
+// expect-trap: budget exceeded
+// GA-LANG-01: unwinding through defer frames stays metered. An endless
+// throw/catch loop through a defer frame exhausts the CLI's execution budget
+// (the unwind handlers add no unmetered back-edge). Passes before and after.
+global N: i64 = 0;
+fn leaf(x: i64) -> i64 {
+    if (x > 0) { throw x; }
+    return 0;
+}
+fn mid(x: i64) -> i64 {
+    defer N = N + 1;
+    return leaf(x) + 1;
+}
+fn main() -> i64 {
+    while (true) {
+        try { mid(1); } catch (e) { N = N + e; }
+    }
+    return 0;
+}

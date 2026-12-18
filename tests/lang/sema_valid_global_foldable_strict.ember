@@ -1,0 +1,19 @@
+// flags: --strict-globals
+// GA-SAFE-02: every foldable initializer shape stays accepted under --strict-globals
+// (literals, folded arithmetic, a const, const aggregates and chains, handles, a lambda).
+struct P { x: i64; y: i64; }
+const K: i64 = 3;
+const Z: i64[2] = [100, 20];
+const S: P = P { x: 4, y: 5 };
+fn f(a: i64) -> i64 { return a; }
+global a: i64 = 1 + 2 * 3;
+global b: i64 = K;
+global c: i64[2] = Z;
+global d: P = S;
+global e: i64 = Z[1];
+global g: i64 = S.y;
+global h: fn(i64) -> i64 = &f;
+global u8v: u8 = 300 as u8;
+global fl: f64 = 1.5;
+global pr: P = P { x: Z[0], y: S.x };
+fn main() -> i64 { return a; }

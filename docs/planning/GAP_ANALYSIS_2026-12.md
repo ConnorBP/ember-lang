@@ -698,6 +698,8 @@ preprocessor, no method syntax.
 - **Tracked:** no.
 
 #### GA-LANG-03 — Structs and enums declared in a `namespace` cannot be used
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `M::P`, `M::E::B` and bare names inside a namespace work; probes p73/p74/p75/p78 now compile.
 - **Priority / effort / deps:** P1 · S · none
 - **Evidence:**
   - `p73`: `let p: M::P` fails with "expected ';'".
@@ -721,6 +723,8 @@ preprocessor, no method syntax.
 - **Tracked:** no. ROADMAP claims the feature is shipped.
 
 #### GA-LANG-04 — No slice length and no sub-slicing in the native compiler
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `len(x)`, `x.len()`, `.len` and `s[a..b]`/`s[a..]`/`s[..b]`; bounds-elim recognition of `i < s.len` is queued as a follow-up.
 - **Priority / effort / deps:** P1 · M · none
 - **Evidence:**
   - `p19` and `p20`: `s.len` gives "field access requires a struct type (got i64[])", and
@@ -896,7 +900,7 @@ preprocessor, no method syntax.
   - The `:1061` non-goal wording was corrected in the commit that added this document.
 - **Tracked:** no. ROADMAP wrongly claims the feature exists.
 
-#### GA-LANG-14 — Typed built-in containers (**needs a user decision**)
+#### GA-LANG-14 — Typed built-in containers (**decided 2026-12-17: spelling A1**, `T[..N]`, `T[..]`, `map[K]V`)
 - **Priority / effort / deps:** P2 · L · a user decision; GA-RT-01 for string keys
 - **Evidence:**
   - Map keys and values are i64 only (TYPE_SYSTEM §14, "v2 concern").
@@ -930,8 +934,15 @@ preprocessor, no method syntax.
   - `p86`: `f"{a:4}"` is rejected.
   - `p89`: enums interpolate as integers.
   - `q01`: parameters are mutable while `let` is immutable.
+  - Found while fixing Mosskeep (2026-12-17): a global array needs a fully written-out literal.
+    `global buf: u8[432];` gives "expected '='", and there is no repeat form (`[0; 432]` gives "expected ']'"). A cart
+    that wants a 432-byte scratch buffer has to spell out 432 zeros. Mosskeep's lighting.ember carries four
+    2592-entry literals for this reason.
 - **Gap:** These are frequent paper cuts compared with the C-family languages users come from.
 - **Proposal, in this order:**
+  0. Array repeat literals `[v; N]` (any constant `v` of the element type, `N` a constant), accepted wherever an
+     array literal is, and zero-default globals (`global buf: u8[432];` starts zeroed, as locals already do).
+     Probably front-end only, if the global store is zero-filled before initializers run (not yet checked).
   1. Range for-each, lowered to a counted loop so LSR and bounds-elim can see it.
   2. Field defaults.
   3. f-string specifiers and enum names.
@@ -1215,6 +1226,8 @@ preprocessor, no method syntax.
 ### 4.6 Diagnostics (GA-DIAG)
 
 #### GA-DIAG-01 — Diagnostics after `import` have wrong line numbers and no file name
+
+> **Status (2026-12-17):** implemented on branch `feat/lang-ergonomics-batch-3` (awaiting merge): `src/source_map.hpp` and `path:line:col` in every native tool.
 - **Priority / effort / deps:** P1 · M · none
 - **Evidence:**
   - `src/import.cpp:154-189` inlines imported text with marker lines but no line map, and
@@ -2398,7 +2411,9 @@ No item removes a feature, a pass, a profile, a CLI family or a platform.
 2. On a landscape phone, should the `full` border lock to portrait in v1, or arrange the panel
    beside the screen (GA-BORDER-02)?
 3. Typed built-in containers: is a built-in spelling acceptable under the templates non-goal
-   (GA-LANG-14)?
+   (GA-LANG-14)? **Answered 2026-12-17: yes, "improve maps and arrays".** A design note with
+   spelling options comes first. **Spelling answered 2026-12-17: A1** (`T[..N]`, `T[..]`, `map[K]V`). ROADMAP "2026-12 review" §G records this and the user's other
+   2026-12-17 decisions: division, debug mode, float→int, and debug-only trap locations.
 4. Are the compatibility changes in §7 acceptable, especially deep const, globals that cannot
    be folded becoming errors, and `-O1` as the default?
 5. For the iOS Market: if App Review rejects downloadable carts, is "built-in plus signed

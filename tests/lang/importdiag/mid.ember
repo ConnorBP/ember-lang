@@ -1,0 +1,3 @@
+// middle of a nested import chain: mid -> bad_sema (GA-DIAG-01)
+import "bad_sema.ember";
+fn mid_fn() -> i64 { return 1; }

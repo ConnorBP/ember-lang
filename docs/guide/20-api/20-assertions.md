@@ -8,7 +8,12 @@
 > script calling `assert_eq_*` against the CLI gets "unknown function". The
 > standard `ember test` runner (the `ember test [dir]` CLI action) classifies
 > `.ember` files by expected outcome instead (a `// expect: N` comment → run,
-> expect exit N; `invalid_*` → parse-only, expect fail; etc.). This page
+> expect exit N; `invalid_*` → parse-only, expect fail; `parse_only_*` →
+> parse-only, expect OK; a file with `// expect-error: TEXT` → expect a compile
+> failure containing TEXT; any other file → fully front-end compiled (parse +
+> imports + sema, no execution), expect OK, so a file that needs host or FFI
+> natives fails unless named `parse_only_*` or given `// flags: --ffi` with
+> `--trust-test-flags`). This page
 > documents that host's assertion surface for historical context; a host that
 > wants in-script assertions registers its own `assert_eq_*` natives.
 

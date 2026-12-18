@@ -1,0 +1,12 @@
+// expect-trap: MAX_CATCH_DEPTH
+// GA-LANG-01 documented bound: a block whose pending defer can be unwound by
+// a callee's throw holds one catch-stack entry while it is active, so more
+// than MAX_CATCH_DEPTH (256) such frames live at once trap (stack overflow)
+// instead of overrunning the catch stack. Pre-fix: returns 300 (no trap).
+global N: i64 = 0;
+fn deep(n: i64) -> i64 {
+    defer N = N + 1;
+    if (n == 0) { return 0; }
+    return deep(n - 1) + 1;
+}
+fn main() -> i64 { return deep(300); }

@@ -1,0 +1,47 @@
+// expect: 60
+// GA-LANG-03: qualified struct names M::P in every type position.
+namespace M {
+    struct P { x: i64; y: i64; }
+}
+struct Holder { p: M::P; n: i64; }
+global g: M::P = M::P { x: 5, y: 6 };
+
+fn make(a: i64, b: i64) -> M::P { return M::P { x: a, y: b }; }
+fn sum(p: M::P) -> i64 { return p.x + p.y; }
+fn sum_all(ps: M::P[]) -> i64 { return ps[0].x + ps[1].y; }
+fn apply(f: fn(i64) -> i64, v: i64) -> i64 { return f(v); }
+fn psum(q: M::P) -> i64 { return q.x + q.y; }
+fn call_ps(f: fn(M::P) -> i64, q: M::P) -> i64 { return f(q); }
+fn dbl(v: i64) -> i64 { return v * 2; }
+
+fn main() -> i64 {
+    let p: M::P = make(1, 2);
+    if (sum(p) != 3) { return 1; }
+    let h: Holder = Holder { p: M::P { x: 10, y: 20 }, n: 7 };
+    if (h.p.y != 20) { return 2; }
+    if (h.n != 7) { return 3; }
+    if (g.x + g.y != 11) { return 4; }
+    let arr: M::P[3] = [M::P { x: 1, y: 2 }, M::P { x: 3, y: 4 }, M::P { x: 5, y: 6 }];
+    if (arr[2].y != 6) { return 5; }
+    if (sum_all(arr[..]) != 1 + 4) { return 6; }
+    if (sizeof(M::P) != 16) { return 7; }
+    if (sizeof(M::P[3]) != 48) { return 8; }
+    if (sizeof(Holder) != 24) { return 9; }
+    if (offsetof(M::P, y) != 8) { return 10; }
+    let lam = fn(q: M::P) -> i64 { return q.x * q.y; };
+    if (lam(M::P { x: 6, y: 7 }) != 42) { return 11; }
+    let r: i64 = apply(&dbl, 8);
+    if (r != 16) { return 12; }
+    if (call_ps(&psum, M::P { x: 20, y: 22 }) != 42) { return 16; }
+    let mut total: i64 = 0;
+    match (p) {
+        M::P{x, y} => { total = x + y; }
+    }
+    if (total != 3) { return 13; }
+    match (g) {
+        M::P{x: 5, y} => { total = total + y; }
+        _ => { return 14; }
+    }
+    if (total != 9) { return 15; }
+    return 60;
+}

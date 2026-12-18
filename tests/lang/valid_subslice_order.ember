@@ -1,0 +1,40 @@
+// expect: 0
+// GA-LANG-04: evaluation order of s[lo..hi] is base, then lo, then hi, in
+// every backend. Script calls with side effects in each position.
+global ctr: i64 = 0;
+global trace: i64 = 0;
+global arr: i64[8] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+fn next() -> i64 { ctr += 1; return ctr; }
+fn mark(v: i64) -> i64 { trace = trace * 10 + v; return v; }
+fn pick(s: i64[]) -> i64[] { trace = trace * 10 + 1; return s; }
+fn sum(s: i64[]) -> i64 {
+    let mut i: i64 = 0; let mut acc: i64 = 0;
+    while (i < s.len) { acc += s[i]; i += 1; }
+    return acc;
+}
+
+fn main() -> i64 {
+    // base, lo, hi: pick() marks 1, then next() twice -> lo=1, hi=2
+    let t: i64[] = pick(arr[..])[next()..next() + 1];
+    if (ctr != 2) { return 1; }
+    if (t.len != 2 || t[0] != 1) { return 2; }
+    if (trace != 1) { return 3; }
+    // explicit order trace: base(1) lo(2) hi(3)
+    trace = 0;
+    let u: i64[] = pick(arr[..])[mark(2)..mark(3) + 2];
+    if (trace != 123) { return 4; }
+    if (u.len != 3 || u[0] != 2) { return 5; }
+    // lo only / hi only
+    trace = 0;
+    let v: i64[] = pick(arr[..])[mark(4)..];
+    if (trace != 14 || v.len != 4) { return 6; }
+    trace = 0;
+    let w: i64[] = pick(arr[..])[..mark(5)];
+    if (trace != 15 || w.len != 5) { return 7; }
+    // assignment as a bound
+    let mut j: i64 = 1;
+    let x: i64[] = arr[j = 2..j + 3];
+    if (j != 2 || x.len != 3 || x[0] != 2) { return 8; }
+    return 0;
+}

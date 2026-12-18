@@ -1,0 +1,10 @@
+// expect-trap: bounds check
+// GA-LANG-04: a negative lo traps (unsigned compare).
+fn mk(n: i64) -> i64 { return n; }
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let s: i64[] = a[..];
+    let lo: i64 = mk(0) - 1;
+    let t: i64[] = s[lo..];
+    return t.len;
+}

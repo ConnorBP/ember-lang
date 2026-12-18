@@ -190,7 +190,8 @@ fn maps_load_room1() {
     tm_load_row(3,  "20g000000g020000020h0002", ROOM_W);
     tm_load_row(4,  "210000000012000004444442", ROOM_W);
     tm_load_row(5,  "200000000002226224444442", ROOM_W);
-    tm_load_row(6,  "22222002222200e000000e02", ROOM_W);
+    // (14,6) is floor: it is the only way through the brazier gate at (14,5) to the key (a pillar here made the key unreachable)
+    tm_load_row(6,  "222220022222000000000e02", ROOM_W);
     tm_load_row(7,  "2000k0000002000000000222", ROOM_W);
     tm_load_row(8,  "2c00000000060000000008c2", ROOM_W);
     tm_load_row(9,  "222200000002000000000222", ROOM_W);
@@ -215,7 +216,8 @@ fn maps_load_room2() {
     tm_load_row(7,  "2200k0044000000440000222", ROOM_W);
     tm_load_row(8,  "2c00000ff00000iff00008c2", ROOM_W);
     tm_load_row(9,  "2200000ff00000iff0000222", ROOM_W);
-    tm_load_row(10, "20000004400e000440000002", ROOM_W);
+    // (11,10) is floor: it is the only way through the switch gate at (11,11) to the south vault's shard and heal
+    tm_load_row(10, "200000044000000440000002", ROOM_W);
     tm_load_row(11, "222002244226222442266222", ROOM_W);
     tm_load_row(12, "200000044000000442000002", ROOM_W);
     tm_load_row(13, "200500044000000442100102", ROOM_W);

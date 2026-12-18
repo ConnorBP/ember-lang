@@ -1,0 +1,16 @@
+// expect: 32
+// GA-LANG-03: A::P, B::P and a top-level P coexist with different layouts.
+struct P { a: i64; b: i64; c: i64; d: i64; }
+namespace A { struct P { x: i64; } fn size() -> i64 { return sizeof(P) as i64; } }
+namespace B { struct P { x: i64; y: i64; } fn size() -> i64 { return sizeof(P) as i64; } }
+fn main() -> i64 {
+    let a: A::P = A::P { x: 1 };
+    let b: B::P = B::P { x: 2, y: 3 };
+    let t: P = P { a: 4, b: 5, c: 6, d: 7 };
+    if (sizeof(A::P) != 8) { return 1; }
+    if (sizeof(B::P) != 16) { return 2; }
+    if (sizeof(P) != 32) { return 3; }
+    if (A::size() != 8) { return 4; }
+    if (B::size() != 16) { return 5; }
+    return a.x + b.x + b.y + t.d + t.a + t.b + 10;
+}

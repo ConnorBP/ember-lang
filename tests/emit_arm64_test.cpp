@@ -1331,6 +1331,47 @@ int main() {
         }
     }
 
+    // [32b] GA-LANG-01: `throw` runs pending defers in every unwound frame
+    // (unwind pads + throw-site cleanup, thin_lower.cpp), through the real AArch64 emit.
+    {
+        // Global-free sources (this harness does not lower globals); the thrown
+        // value is the observable: a defer that throws replaces the one in flight.
+        struct Fx { const char* name; const char* src; int64_t want; };
+        const Fx fxs[] = {
+            {"cross_frame",
+             "fn bad(v: i64) -> i64 { throw v; }\n"
+             "fn leaf(x: i64) -> i64 { throw x; }\n"
+             "fn mid(x: i64) -> i64 { defer bad(2); let r: i64 = leaf(x); return r; }\n"
+             "fn outer(x: i64) -> i64 { defer bad(7); return mid(x) + 1; }\n"
+             "fn main() -> i64 { let mut r: i64 = 0;\n"
+             "  try { r = outer(5); } catch (e) { r = e; }\n"
+             "  return r; }\n", 7},
+            {"defer_throws",
+             "fn bad(v: i64) -> i64 { throw v; }\n"
+             "fn catch_frame() -> i64 { let mut r: i64 = 0;\n"
+             "  try { defer bad(5); throw 8; } catch (e) { r = e; }\n"
+             "  return r; }\n"
+             "fn normal_exit() -> i64 { { defer bad(8); } return 0; }\n"
+             "fn main() -> i64 { let mut r: i64 = 0;\n"
+             "  try { r = normal_exit(); } catch (e) { r = e; }\n"
+             "  return catch_frame() * 10 + r; }\n", 58}};
+        for (const Fx& fx : fxs) {
+            std::string src = fx.src;
+            auto m = compile_safe(src, /*max_depth=*/64);
+            char b[200];
+            std::snprintf(b, sizeof b, "[32b] defer-on-throw %s: compiles (safety ON)", fx.name);
+            ck(m.get() != nullptr, b);
+            if (!m) continue;
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            std::snprintf(b, sizeof b, "[32b] defer-on-throw %s == %lld (got %lld, trapped=%d, catch_depth=%d)",
+                          fx.name, (long long)fx.want, (long long)r, (int)trapped, (int)ctx.catch_depth);
+            ck(!trapped && r == fx.want && ctx.catch_depth == 0, b);
+        }
+    }
+
     // ── [33] Large-frame spill probe (audit L1): ~600 i64 locals → frame
     //    ~4800B > 0xFFF (4095). emit_arm64's prologue splits the `sub sp, sp,
     //    frame_size` into 4096-step decrements when frame_size > 0xFFF (the
