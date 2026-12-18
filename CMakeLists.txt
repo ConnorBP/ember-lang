@@ -1426,6 +1426,13 @@ ember_passes_case(licm_loopcond_sc_default valid_fix_licm_loopcond_sc.ember 42
 ember_passes_case(licm_loopcond_sc_ssa_sccp valid_fix_licm_loopcond_sc.ember 42 "ssa,sccp,licm")
 ember_passes_case(licm_loopcond_sc_full valid_fix_licm_loopcond_sc.ember 42
     "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# Typed-container (bounded list) loop conditions: c.len / pop(c) mutated by the condition and body.
+ember_passes_case(licm_list_loops valid_fix_licm_list_loops.ember 42 licm)
+ember_passes_case(licm_list_loops_default valid_fix_licm_list_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_list_loops_ssa_sccp valid_fix_licm_list_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_list_loops_full valid_fix_licm_list_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(licm_chain valid_licm_invariant_chain.ember 42 licm)
 ember_passes_case(licm_chain_default valid_licm_invariant_chain.ember 42
     "constprop,forward,copyprop,instcombine,dce,licm,dse")
