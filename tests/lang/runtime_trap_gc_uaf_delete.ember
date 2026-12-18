@@ -1,3 +1,4 @@
+// expect-trap: null dereference
 // Tier 3 GC aliased use-after-free after `delete` + `gc_collect()` must trap
 // cleanly (TrapReason::NullDeref) with zero UAF under ASan.
 struct Node { val: i64; }

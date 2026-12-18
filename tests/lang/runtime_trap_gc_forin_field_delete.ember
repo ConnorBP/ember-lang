@@ -1,3 +1,4 @@
+// expect-trap: null dereference
 // for-each over a field of a GC struct, with `delete` + collect mid-loop, must
 // trap cleanly instead of reading freed or reused memory.
 struct B { arr: i64[4]; }

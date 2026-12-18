@@ -1,3 +1,4 @@
+// expect-trap: null dereference
 // for-each over a GC box re-indexes the box each iteration, so dropping the
 // last reference and collecting mid-loop traps cleanly (null deref), not UAF.
 global g: *i64[4] = null;
