@@ -8,6 +8,7 @@
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
 #include "../gc/ext_gc.hpp"     // c1 GC trace-callback facade (leaf registration)
+#include "handle_table.hpp"     // generation-tagged handles (GA-SAFE-03)
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -24,13 +26,13 @@ using namespace ember;  // bind_handle, BindingBuilder, type_* singletons
 
 namespace ember::ext_string {
 
-// --- string host store (opaque i64 handle; host owns a mutable std::string).
-static std::vector<std::string> g_strings;
-// Serializes all g_strings store operations (push_back in str_new, str_slot
-// lookups) so concurrent context_t's calling string natives cannot race on
-// vector reallocation (Sec-5). Mirrors the g_store_mutex pattern in ext_sync.cpp
-// and g_mutex in ext_lifecycle.cpp.
-static std::mutex g_store_mutex;
+// --- string host store: generation-tagged handles (see src/handle_table.hpp).
+// The table owns the mutex that serializes every store operation, so concurrent
+// context_t's calling string natives cannot race on growth (Sec-5). The strings
+// never block or run script code, so natives hold one table lock for their
+// whole body (lock rule c: two-handle natives get() both from ONE lock).
+static HandleTable<std::string> g_strings;
+using SLock = HandleTable<std::string>::Locked;
 // Match the other host containers: one string may own at most 1 GiB.
 static constexpr size_t MAX_STRING_BYTES = size_t(1) << 30;
 
@@ -58,7 +60,7 @@ static thread_local ember::gc::GcTraceToken g_trace_token = 0;
 // The leaf trace callback: reports nothing (string holds chars, not GC ptrs).
 // No mutex is needed: the body is empty, so the callback never touches the
 // process-wide store (unlike array/map, whose callbacks walk g_arrays/g_maps
-// under g_store_mutex). Intentionally reports nothing so char bytes are never
+// under the string table lock). Intentionally reports nothing so char bytes are never
 // reinterpreted as pointers (no false roots).
 static void string_leaf_trace_cb(void* /*user_data*/, ember::gc::GcTraceVisitor& /*visitor*/) {
     // Leaf: no GC-managed children. Intentionally reports nothing so char
@@ -67,7 +69,7 @@ static void string_leaf_trace_cb(void* /*user_data*/, ember::gc::GcTraceVisitor&
 
 // Ensure exactly one leaf trace callback is registered on this thread's GC
 // runtime, re-registering if the previous token was invalidated by gc_reset().
-// Called UNDER g_store_mutex by str_new. No-op when the GC runtime is not
+// Called UNDER the string table lock by str_new. No-op when the GC runtime is not
 // initialized on this thread (pure non-GC mode).
 static void ensure_gc_leaf_cb() {
     if (!ember::ext_gc::gc_runtime_initialized()) return;
@@ -78,33 +80,40 @@ static void ensure_gc_leaf_cb() {
 }
 
 // Unregister this thread's leaf trace callback (teardown). Called UNDER
-// g_store_mutex by reset().
+// the string table lock by reset().
 static void drop_gc_leaf_cb() {
     if (g_trace_token != 0) {
         ember::ext_gc::gc_unregister_trace_callback(g_trace_token);
         g_trace_token = 0;
     }
 }
-static int64_t str_new(std::string s) noexcept {
-    if (s.size() > MAX_STRING_BYTES) return 0;
+// A null-handle result is a hard failure, never silent: note it so the Locked's
+// destructor (or str_flush at the end of a lock-free path) raises OutOfMemory
+// after the table mutex is released.
+static int64_t str_fail(store_detail::FailKind k) noexcept {
+    store_note_failure("string", k);
+    return 0;
+}
+static int64_t str_new(SLock& L, std::string s) noexcept {
+    if (s.size() > MAX_STRING_BYTES) return str_fail(store_detail::FailCap);
     try {
-        g_strings.push_back(std::move(s));
-        ensure_gc_leaf_cb();  // c1: register leaf trace cb (idempotent) on this thread
-        return int64_t(g_strings.size());
+        const uint64_t n = s.size();
+        int64_t h = L.alloc(std::move(s), n, "string");
+        if (h != 0) ensure_gc_leaf_cb();  // c1: register leaf trace cb (idempotent) on this thread
+        return h;
     } catch (const std::bad_alloc&) {
-        return 0;
+        return str_fail(store_detail::FailAlloc);
     } catch (const std::length_error&) {
-        return 0;
+        return str_fail(store_detail::FailAlloc);
     }
 }
-static std::string* str_slot(int64_t h) { if (h<1 || h>int64_t(g_strings.size())) return nullptr; return &g_strings[size_t(h-1)]; }
 
 // ---------------------------------------------------------------------------
 // Worst-case linear substring search (F110).
 //
 // std::string::find is a first-byte scan + memcmp at every candidate in both
 // libc++ and libstdc++: O((n-m+1)*m). Native body time is outside the script
-// budget and string_find holds g_store_mutex, so a script-built 1 MiB
+// budget and string_find holds the string table lock, so a script-built 1 MiB
 // haystack + 512 KiB needle ran for ~15 s in one call (quadratic in sizes the
 // 1 GiB string cap allows). This is the Crochemore-Perrin Two-Way algorithm
 // (the one glibc/musl memmem use): O(n + m) time, O(1) extra space (no table
@@ -184,47 +193,48 @@ static size_t two_way_find(const uint8_t* x, size_t n, const uint8_t* y, size_t 
     return SIZE_MAX;
 }
 extern "C" {
-    static int64_t n_string_new() { std::lock_guard<std::mutex> lock(g_store_mutex); return str_new(std::string()); }
+    static int64_t n_string_new() { auto L = g_strings.lock(); return str_new(L, std::string()); }
     static int64_t n_string_from_slice(uint8_t* p, int64_t len) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        if (len < 0 || uint64_t(len) > uint64_t(MAX_STRING_BYTES) || (!p && len != 0)) return 0;
+        auto L = g_strings.lock();
+        if (len < 0 || (!p && len != 0)) return 0;
+        if (uint64_t(len) > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
         try {
-            if (len == 0) return str_new(std::string());
-            return str_new(std::string(reinterpret_cast<const char*>(p), size_t(len)));
+            if (len == 0) return str_new(L, std::string());
+            return str_new(L, std::string(reinterpret_cast<const char*>(p), size_t(len)));
         }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
-    static int64_t n_string_length(int64_t h) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = str_slot(h); return s ? int64_t(s->size()) : 0; }
+    static int64_t n_string_length(int64_t h) { auto L = g_strings.lock(); auto* s = L.get(h); return s ? int64_t(s->size()) : 0; }
     static int64_t n_string_char_at(int64_t h, int64_t i) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* s = str_slot(h);
+        auto L = g_strings.lock();
+        auto* s = L.get(h);
         // F134: compare in 64 bits BEFORE narrowing: on wasm32 size_t(i)
         // wraps an index >= 2^32 onto an in-range one.
         if (!s || i < 0 || uint64_t(i) >= uint64_t(s->size())) return 0;
         return int64_t(uint8_t((*s)[size_t(i)]));
     }
     static int64_t n_string_from_i64(int64_t v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        try { return str_new(std::to_string(v)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        auto L = g_strings.lock();
+        try { return str_new(L, std::to_string(v)); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // F136: unsigned decimal (u64 values >= 2^63 printed as negative through
     // string_from_i64). The f-string converter selection for unsigned
     // operands lives in sema (__fstring_to_string).
     static int64_t n_string_from_u64(int64_t v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        try { return str_new(std::to_string(uint64_t(v))); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        auto L = g_strings.lock();
+        try { return str_new(L, std::to_string(uint64_t(v))); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_from_f32(float v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto L = g_strings.lock();
         char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
-        try { return str_new(std::string(buf)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        try { return str_new(L, std::string(buf)); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // f-string interpolation converters (Item D). ember's codegen has no
     // real f64 runtime support at all today (no movsd/double-precision
@@ -232,47 +242,47 @@ extern "C" {
     // f64 interpolation isn't exercised by the test suite until that
     // separate gap is closed.
     static int64_t n_string_from_f64(double v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto L = g_strings.lock();
         char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
-        try { return str_new(std::string(buf)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        try { return str_new(L, std::string(buf)); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_from_bool(int64_t v) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        try { return str_new(v != 0 ? std::string("true") : std::string("false")); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        auto L = g_strings.lock();
+        try { return str_new(L, v != 0 ? std::string("true") : std::string("false")); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // interpolating an already-`string`-typed segment needs no conversion -
     // just pass the handle through, so every __fstring_to_string sentinel
     // always resolves to SOME native call (uniform, no codegen special case).
     static int64_t n_string_identity(int64_t h) { return h; }
     static int64_t n_string_concat(int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* y = str_slot(b);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
         if (!x || !y) return 0;
         const size_t xn = x->size(), yn = y->size();
-        if (xn > MAX_STRING_BYTES || yn > MAX_STRING_BYTES - xn) return 0;
+        if (xn > MAX_STRING_BYTES || yn > MAX_STRING_BYTES - xn) return str_fail(store_detail::FailCap);
         try {
             std::string r; r.reserve(xn + yn);
             r += *x;
             r += *y;
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_eq(int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* y = str_slot(b);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
         return (x && y && *x == *y) ? 1 : 0;
     }
     // string_find: returns the index of the first occurrence of substring b in
     // string a, or -1 if not found. Worst-case linear (two_way_find): the
     // store lock is held for O(len(a) + len(b)), never O(len(a) * len(b)).
     static int64_t n_string_find(int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* y = str_slot(b);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
         if (!x || !y) return -1;
         size_t pos = two_way_find(reinterpret_cast<const uint8_t*>(x->data()), x->size(),
                                   reinterpret_cast<const uint8_t*>(y->data()), y->size());
@@ -281,35 +291,35 @@ extern "C" {
     // string_substr: returns a new string that is the substring of a starting
     // at index start with length len (clamped to the string's bounds).
     static int64_t n_string_substr(int64_t a, int64_t start, int64_t len) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a);
+        auto L = g_strings.lock();
+        auto* x = L.get(a);
         // F134: range checks in 64 bits before any size_t narrowing (wasm32:
         // size_t(start) / size_t(len) would wrap 2^32+k onto k).
-        if (!x || start < 0 || uint64_t(start) >= uint64_t(x->size())) return str_new("");
+        if (!x || start < 0 || uint64_t(start) >= uint64_t(x->size())) return str_new(L, "");
         size_t s = size_t(start);
         const size_t rem = x->size() - s;
         size_t actual_len = (len < 0 || uint64_t(len) >= uint64_t(rem)) ? rem : size_t(len);
         try {
-            return str_new(x->substr(s, actual_len));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, x->substr(s, actual_len));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
 
     // ---- Tier 0 general manipulation / formatting natives ----
-    // Every native holds g_store_mutex, builds the COMPLETE result in a local
+    // Every native holds the string table lock, builds the COMPLETE result in a local
     // std::string, and only then calls str_new (push_back may reallocate
     // g_strings, so no slot pointer is used after that call). Invalid handles
-    // or results larger than MAX_STRING_BYTES yield handle 0 (same contract as
-    // string_concat). Case/whitespace handling is ASCII-only (locale-free).
+    // yield handle 0; results larger than MAX_STRING_BYTES raise OutOfMemory
+    // (same contract as string_concat). Case/whitespace handling is ASCII-only (locale-free).
     static bool ascii_space(char c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
     }
     static int64_t n_string_replace(int64_t a, int64_t f, int64_t t) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* from = str_slot(f); auto* to = str_slot(t);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* from = L.get(f); auto* to = L.get(t);
         if (!x || !from || !to) return 0;
         try {
-            if (from->empty()) return str_new(std::string(*x));  // nothing to match
+            if (from->empty()) return str_new(L, std::string(*x));  // nothing to match
             const uint8_t* xd = reinterpret_cast<const uint8_t*>(x->data());
             const uint8_t* fd = reinterpret_cast<const uint8_t*>(from->data());
             const size_t xn = x->size(), fn = from->size(), tn = to->size();
@@ -322,9 +332,9 @@ extern "C" {
                 ++count; pos += r + fn;
             }
             uint64_t out = uint64_t(xn) - count * uint64_t(fn);
-            if (tn != 0 && count > (uint64_t(MAX_STRING_BYTES) + 1) / tn) return 0;
+            if (tn != 0 && count > (uint64_t(MAX_STRING_BYTES) + 1) / tn) return str_fail(store_detail::FailCap);
             out += count * uint64_t(tn);
-            if (out > uint64_t(MAX_STRING_BYTES)) return 0;
+            if (out > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
             std::string res; res.reserve(size_t(out));
             pos = 0;
             for (uint64_t i = 0; i < count; ++i) {
@@ -334,81 +344,81 @@ extern "C" {
                 pos += r + fn;
             }
             res.append(*x, pos, std::string::npos);
-            return str_new(std::move(res));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(res));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_trim(int64_t a) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); if (!x) return 0;
+        auto L = g_strings.lock();
+        auto* x = L.get(a); if (!x) return 0;
         size_t b = 0, e = x->size();
         while (b < e && ascii_space((*x)[b])) ++b;
         while (e > b && ascii_space((*x)[e - 1])) --e;
-        try { return str_new(x->substr(b, e - b)); }
-        catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+        try { return str_new(L, x->substr(b, e - b)); }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_starts_with(int64_t a, int64_t p) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* y = str_slot(p);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(p);
         if (!x || !y || y->size() > x->size()) return 0;
         return std::memcmp(x->data(), y->data(), y->size()) == 0 ? 1 : 0;
     }
     static int64_t n_string_ends_with(int64_t a, int64_t p) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); auto* y = str_slot(p);
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(p);
         if (!x || !y || y->size() > x->size()) return 0;
         return std::memcmp(x->data() + (x->size() - y->size()), y->data(), y->size()) == 0 ? 1 : 0;
     }
     static int64_t n_string_to_upper(int64_t a) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); if (!x) return 0;
+        auto L = g_strings.lock();
+        auto* x = L.get(a); if (!x) return 0;
         try {
             std::string r(*x);
             for (char& c : r) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_to_lower(int64_t a) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); if (!x) return 0;
+        auto L = g_strings.lock();
+        auto* x = L.get(a); if (!x) return 0;
         try {
             std::string r(*x);
             for (char& c : r) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // count <= 0 or empty s -> ""; result larger than the string cap -> 0.
     static int64_t n_string_repeat(int64_t a, int64_t count) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); if (!x) return 0;
+        auto L = g_strings.lock();
+        auto* x = L.get(a); if (!x) return 0;
         try {
-            if (count <= 0 || x->empty()) return str_new(std::string());
-            if (uint64_t(count) > uint64_t(MAX_STRING_BYTES) / x->size()) return 0;
+            if (count <= 0 || x->empty()) return str_new(L, std::string());
+            if (uint64_t(count) > uint64_t(MAX_STRING_BYTES) / x->size()) return str_fail(store_detail::FailCap);
             std::string r; r.reserve(x->size() * size_t(count));
             for (int64_t i = 0; i < count; ++i) r += *x;
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // Pad to `width` BYTES with the low byte of `ch`; never truncates.
     static int64_t pad_impl(int64_t a, int64_t width, int64_t ch, bool left) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* x = str_slot(a); if (!x) return 0;
+        auto L = g_strings.lock();
+        auto* x = L.get(a); if (!x) return 0;
         try {
-            if (width <= 0 || uint64_t(width) <= uint64_t(x->size())) return str_new(std::string(*x));
-            if (uint64_t(width) > uint64_t(MAX_STRING_BYTES)) return 0;
+            if (width <= 0 || uint64_t(width) <= uint64_t(x->size())) return str_new(L, std::string(*x));
+            if (uint64_t(width) > uint64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
             const size_t fill = size_t(width) - x->size();
             const char c = char(uint8_t(uint64_t(ch) & 0xFFu));
             std::string r;
             r.reserve(size_t(width));
             if (left) { r.assign(fill, c); r += *x; }
             else      { r = *x; r.append(fill, c); }
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     static int64_t n_string_pad_left(int64_t a, int64_t w, int64_t ch)  { return pad_impl(a, w, ch, true); }
     static int64_t n_string_pad_right(int64_t a, int64_t w, int64_t ch) { return pad_impl(a, w, ch, false); }
@@ -417,9 +427,9 @@ extern "C" {
     // INT64_MIN is safe). Result is left-padded to `width`: with '0' (after
     // the sign) when zero_pad, else with spaces. Width <= 0 means no padding.
     static int64_t n_string_format_i64(int64_t v, int64_t base, int64_t width, int64_t zero_pad) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto L = g_strings.lock();
         if (base != 2 && base != 8 && base != 10 && base != 16) return 0;
-        if (width > int64_t(MAX_STRING_BYTES)) return 0;
+        if (width > int64_t(MAX_STRING_BYTES)) return str_fail(store_detail::FailCap);
         const bool neg = v < 0;
         uint64_t u = neg ? uint64_t(0) - uint64_t(v) : uint64_t(v);
         char tmp[72]; size_t n = 0;
@@ -435,25 +445,25 @@ extern "C" {
             if (zero_pad != 0) { if (neg) r += '-'; r.append(fill, '0'); }
             else               { r.append(fill, ' '); if (neg) r += '-'; }
             r += digits;
-            return str_new(std::move(r));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::move(r));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
     // Fixed-point formatting with decimals clamped to 0..12. NaN -> "nan",
     // +/-Inf -> "inf"/"-inf" (platform-independent). Constant "%.*f" format.
     static int64_t n_string_format_f64(double v, int64_t decimals) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
+        auto L = g_strings.lock();
         const int prec = decimals < 0 ? 0 : (decimals > 12 ? 12 : int(decimals));
         try {
-            if (v != v) return str_new(std::string("nan"));
-            if (v > 1.7976931348623157e308)  return str_new(std::string("inf"));
-            if (v < -1.7976931348623157e308) return str_new(std::string("-inf"));
+            if (v != v) return str_new(L, std::string("nan"));
+            if (v > 1.7976931348623157e308)  return str_new(L, std::string("inf"));
+            if (v < -1.7976931348623157e308) return str_new(L, std::string("-inf"));
             char buf[400];  // max 309 integer digits + '.' + 12 decimals + sign + NUL
             const int n = std::snprintf(buf, sizeof buf, "%.*f", prec, v);
             if (n < 0 || size_t(n) >= sizeof buf) return 0;
-            return str_new(std::string(buf, size_t(n)));
-        } catch (const std::bad_alloc&) { return 0; }
-        catch (const std::length_error&) { return 0; }
+            return str_new(L, std::string(buf, size_t(n)));
+        } catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
 
     // ---- printf-style format functions (2026-07-11) ----
@@ -461,7 +471,7 @@ extern "C" {
     // Format specifiers: %d (decimal i64), %x (hex i64), %c (char from i64),
     // %f (reinterpret i64 bits as f64), %s (string handle — dereferenced),
     // %% (literal percent). Returns a string handle.
-    static std::string fmt_one_arg(const std::string& fmt, int64_t args[], int n) {
+    static std::string fmt_one_arg(SLock& L, const std::string& fmt, int64_t args[], int n) {
         std::string out;
         int ai = 0;
         for (size_t i = 0; i < fmt.size(); ++i) {
@@ -478,46 +488,53 @@ extern "C" {
             case 'X': std::snprintf(buf, sizeof buf, "%llX", (long long)a); out += buf; break;
             case 'c': out.push_back(char(uint8_t(a))); break;
             case 'f': { double d; std::memcpy(&d, &a, 8); std::snprintf(buf, sizeof buf, "%g", d); out += buf; break; }
-            case 's': { auto* s = str_slot(a); if (s) out += *s; break; }
+            case 's': { auto* s = L.get(a); if (s) out += *s; break; }
             default: out.push_back('%'); out.push_back(spec); --ai; break;  // unknown spec: emit as-is, don't consume arg
             }
         }
         return out;
     }
     static int64_t n_fmt1(int64_t fmt_h, int64_t a) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* f = str_slot(fmt_h); if (!f) return 0;
+        auto L = g_strings.lock();
+        auto* f = L.get(fmt_h); if (!f) return 0;
         int64_t args[] = {a};
-        try { return str_new(fmt_one_arg(*f, args, 1)); } catch (...) { return 0; }
+        try { return str_new(L, fmt_one_arg(L, *f, args, 1)); } catch (...) { return 0; }
     }
     static int64_t n_fmt2(int64_t fmt_h, int64_t a, int64_t b) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* f = str_slot(fmt_h); if (!f) return 0;
+        auto L = g_strings.lock();
+        auto* f = L.get(fmt_h); if (!f) return 0;
         int64_t args[] = {a, b};
-        try { return str_new(fmt_one_arg(*f, args, 2)); } catch (...) { return 0; }
+        try { return str_new(L, fmt_one_arg(L, *f, args, 2)); } catch (...) { return 0; }
     }
     static int64_t n_fmt3(int64_t fmt_h, int64_t a, int64_t b, int64_t c) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* f = str_slot(fmt_h); if (!f) return 0;
+        auto L = g_strings.lock();
+        auto* f = L.get(fmt_h); if (!f) return 0;
         int64_t args[] = {a, b, c};
-        try { return str_new(fmt_one_arg(*f, args, 3)); } catch (...) { return 0; }
+        try { return str_new(L, fmt_one_arg(L, *f, args, 3)); } catch (...) { return 0; }
     }
     static int64_t n_fmt4(int64_t fmt_h, int64_t a, int64_t b, int64_t c, int64_t d) {
-        std::lock_guard<std::mutex> lock(g_store_mutex);
-        auto* f = str_slot(fmt_h); if (!f) return 0;
+        auto L = g_strings.lock();
+        auto* f = L.get(fmt_h); if (!f) return 0;
         int64_t args[] = {a, b, c, d};
-        try { return str_new(fmt_one_arg(*f, args, 4)); } catch (...) { return 0; }
+        try { return str_new(L, fmt_one_arg(L, *f, args, 4)); } catch (...) { return 0; }
     }
 }
 
+// NOT safe with concurrent contexts: the returned pointer is read after the
+// store lock is released, so another thread growing or resetting the store can
+// invalidate it. Kept for external hosts; in-tree callers use copy().
 const std::string* slot(int64_t handle) {
-    std::lock_guard<std::mutex> lock(g_store_mutex);
-    return str_slot(handle);
+    auto L = g_strings.lock();
+    return L.get(handle);
+}
+
+std::optional<std::string> copy(int64_t handle) {
+    return g_strings.copy_out(handle);
 }
 
 int64_t alloc(std::string s) {
-    std::lock_guard<std::mutex> lock(g_store_mutex);
-    return str_new(std::move(s));
+    auto L = g_strings.lock();
+    return str_new(L, std::move(s));
 }
 
 // Registered surface is byte-identical to the old I/H/add lambda form
@@ -579,8 +596,7 @@ void register_overloads(OpOverloadTable& overloads) {
 }
 
 void reset() {
-    std::lock_guard<std::mutex> lock(g_store_mutex);
-    g_strings.clear();
+    g_strings.reset();
     // c1: drop this thread's leaf trace callback so it does not outlive the store.
     drop_gc_leaf_cb();
 }

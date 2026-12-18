@@ -1,0 +1,384 @@
+// math_matrix_runner: runs one fixture (or every `// matrix-case:` entry of it)
+// on a chosen backend, with an optional pass pipeline, so tests/run_math_matrix.sh
+// can compare the arithmetic semantics of every backend against one expectation.
+//
+//   math_matrix_runner --backend interp|tw|a64-emit [--debug] [--passes SPEC] [--mba]
+//                      (--fn NAME | --all-cases) FILE
+//
+//   interp    lower (+ passes) and run through the ThinIR interpreter
+//   tw        the x86-64 tree-walker (codegen.cpp), executed natively (x86-64 hosts only)
+//   a64-emit  lower (+ passes) and emit ARM64 for every function; never executes
+//
+// Output contract = ember_cli: with --fn the exit code is (result & 0xFF), a trap
+// prints "ember: RUNTIME TRAP: <detail> (<reason>)" to stderr and exits 70, a compile
+// error exits 2. With --all-cases main and every matrix-case run in ONE process and
+// one line per case is printed: "CASE <fn> RESULT <n>" or "CASE <fn> TRAP <reason>".
+
+#include "../src/engine.hpp"
+#include "../src/dispatch_table.hpp"
+#include "../src/lexer.hpp"
+#include "../src/parser.hpp"
+#include "../src/sema.hpp"
+#include "../src/codegen.hpp"
+#include "../src/globals.hpp"
+#include "../src/lifecycle.hpp"
+#include "../src/context.hpp"
+#include "../src/thin_interp.hpp"
+#include "../src/thin_lower.hpp"
+#include "../src/thin_emit.hpp"
+#include "../src/ember_pass_registry.hpp"
+#include "../src/ember_pass_pipeline.hpp"
+#include "../src/jit_memory.hpp"
+#include "../extensions/opt/ext_opt.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using namespace ember;
+
+#if defined(__x86_64__) || defined(_M_X64)
+#define MM_HAVE_TW 1
+#else
+#define MM_HAVE_TW 0
+#endif
+
+#if defined(__GNUC__) && !defined(_WIN32)
+#define MM_W64 __attribute__((ms_abi))
+#else
+#define MM_W64
+#endif
+
+namespace {
+
+struct Opts {
+    std::string backend;
+    std::string passes;
+    std::string file;
+    std::string fn;
+    bool debug = false;
+    bool mba = false;
+    bool all_cases = false;
+};
+
+// Everything the three backends share after the front end.
+struct Module {
+    Program prog;
+    std::unordered_map<std::string, int> slots;
+    std::unordered_map<std::string, NativeSig> natives;
+    StructLayoutTable layouts;
+    OpOverloadTable overloads;
+    GlobalsBlock gb;
+    HostGlobalsLayout tgl;
+    std::vector<uint8_t> gb_store;
+    std::vector<uint8_t> allowlist;
+    CodeGenCtx ctx;
+    std::vector<std::string> cases;  // matrix-case entry points (in file order)
+    std::string source;
+};
+
+std::vector<std::string> parse_cases(const std::string& src) {
+    std::vector<std::string> out;
+    std::istringstream in(src);
+    std::string line;
+    const std::string tag = "// matrix-case:";
+    while (std::getline(in, line)) {
+        if (line.compare(0, tag.size(), tag) != 0) continue;
+        size_t p = tag.size();
+        while (p < line.size() && line[p] == ' ') ++p;
+        size_t e = p;
+        while (e < line.size() && (std::isalnum(static_cast<unsigned char>(line[e])) || line[e] == '_')) ++e;
+        if (e > p) out.push_back(line.substr(p, e - p));
+    }
+    return out;
+}
+
+// Reset the globals block to zero and evaluate the initializers (as ember_cli does).
+void init_globals(Module& m) {
+    std::fill(m.gb_store.begin(), m.gb_store.end(), uint8_t(0));
+    GlobalInitCtx gic{m.gb_store, m.gb.index, m.gb.types};
+    gic.offsets = &m.gb.offsets;
+    gic.sizes = &m.gb.sizes;
+    gic.backing_offsets = &m.tgl.backing_offsets;
+    gic.structs = &m.layouts;
+    eval_global_initializers(m.prog, gic);
+}
+
+// lex/parse/sema + globals layout. Returns false (after printing) on a compile error.
+bool front_end(Module& m, const Opts& o) {
+    std::ifstream in(o.file, std::ios::binary);
+    if (!in) { std::fprintf(stderr, "ember: cannot open %s\n", o.file.c_str()); return false; }
+    std::stringstream ss; ss << in.rdbuf();
+    m.source = ss.str();
+    m.cases = parse_cases(m.source);
+    auto lr = tokenize(m.source, o.file.c_str());
+    if (!lr.ok) { std::fprintf(stderr, "ember: lex error: %s\n", lr.error.c_str()); return false; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { std::fprintf(stderr, "ember: parse error: %s\n", pr.error.c_str()); return false; }
+    m.prog = std::move(pr.program);
+    int si = 0;
+    for (auto& fn : m.prog.funcs) { m.slots[fn.name] = si; fn.slot = si++; }
+    m.layouts = build_struct_layouts(m.prog);
+    m.prog.string_xor_key = 0;
+    SemaLimits limits;
+    limits.checked_arith = o.debug;
+    auto sr = sema(m.prog, m.natives, m.slots, 0, &m.overloads, &m.layouts, nullptr, &limits);
+    if (!sr.ok) {
+        std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
+        for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
+        return false;
+    }
+    std::string lerr;
+    if (!compute_host_globals_layout(m.prog, m.layouts, m.tgl, &lerr) ||
+        !register_host_globals(m.prog, m.tgl, m.gb, &lerr)) {
+        std::fprintf(stderr, "ember: globals layout error: %s\n", lerr.c_str());
+        return false;
+    }
+    m.gb_store.assign(size_t(m.tgl.total_size) + 16, 0);
+    m.gb.base = int64_t(reinterpret_cast<intptr_t>(m.gb_store.data()));
+    g_globals_for_codegen = &m.gb;
+    init_globals(m);
+    m.ctx.checked_arith = o.debug;
+    m.ctx.globals_base = m.gb.base;
+    m.ctx.globals_index = &m.gb.index;
+    m.ctx.globals_types = &m.gb.types;
+    m.ctx.globals_offsets = &m.gb.offsets;
+    m.ctx.dispatch_base = 0;
+    m.ctx.natives = &m.natives;
+    m.ctx.script_slots = &m.slots;
+    m.ctx.structs = &m.layouts;
+    return true;
+}
+
+// The same ThinIR pipeline ember_cli builds from --passes.
+struct Pipeline {
+    EmberPassRegistry reg;
+    EmberPassManager pm;
+    EmberAnalysisManager am;
+    bool active = false;
+    bool init(const std::string& spec) {
+        if (spec.empty()) return true;
+        ext_opt::register_passes(reg);
+        std::string err;
+        if (!build_pipeline_from_string(spec, reg, pm, &err)) {
+            std::fprintf(stderr, "ember: --passes: %s\n", err.c_str());
+            return false;
+        }
+        active = true;
+        return true;
+    }
+    void run(ThinFunction& thf) { if (active) pm.run(thf, am); }
+};
+
+// ---------------------------------------------------------------- interp
+struct InterpState {
+    std::vector<ThinFunction> thfs;
+    InterpDispatch dispatch;
+};
+
+bool lower_all(Module& m, const Opts& o, Pipeline& pl, InterpState& st) {
+    m.ctx.use_context_reg = true;
+    m.ctx.emit_budget_checks = true;
+    m.ctx.emit_depth_checks = true;
+    m.ctx.max_call_depth = 512;
+    m.allowlist = build_fn_allowlist(m.slots, int(m.prog.funcs.size()));
+    m.ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m.allowlist.data()));
+    m.ctx.fn_slot_count = int64_t(m.prog.funcs.size());
+    st.thfs.reserve(m.prog.funcs.size());
+    st.dispatch.resize(m.prog.funcs.size(), nullptr);
+    (void)o;
+    for (auto& fn : m.prog.funcs) {
+        ThinFunction thf = lower_function(fn, m.ctx);
+        if (thf.blocks.empty()) {
+            std::fprintf(stderr, "ember: %s: not lowerable to ThinIR (%s)\n", fn.name.c_str(),
+                         thf.non_serializable_reason.c_str());
+            return false;
+        }
+        try {
+            pl.run(thf);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "ember: --passes: %s: %s\n", fn.name.c_str(), e.what());
+            return false;
+        }
+        st.thfs.push_back(std::move(thf));
+        st.dispatch[fn.slot] = &st.thfs.back();
+    }
+    return true;
+}
+
+struct CaseResult {
+    bool trapped = false;
+    int64_t value = 0;
+    std::string reason;
+    std::string detail;
+};
+
+CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
+    CaseResult r;
+    auto it = m.slots.find(fn);
+    if (it == m.slots.end()) { r.trapped = true; r.reason = "missing"; r.detail = "no function " + fn; return r; }
+    init_globals(m);
+    auto ectx = std::make_unique<context_t>();
+    ectx->budget_remaining = 1000000000;
+    ectx->max_call_depth = 512;
+    bool trapped = false;
+    int64_t v = interpret_thin_i64_safe(*st.dispatch[it->second], st.dispatch, m.ctx, ectx.get(),
+                                        nullptr, 0, &trapped);
+    if (trapped) {
+        r.trapped = true;
+        r.reason = trap_reason_str(ectx->last_trap);
+        r.detail = ectx->last_error;
+    } else {
+        r.value = v;
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------- tw
+#if MM_HAVE_TW
+context_t* g_tw_ctx = nullptr;
+extern "C" MM_W64 void mm_tw_trap(context_t* ctx, int reason, const char* detail) {
+    ctx->last_trap = TrapReason(reason);
+    ctx->last_error = detail ? detail : "";
+    if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
+    std::abort();
+}
+typedef int64_t (MM_W64* MmMainFn)();
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+int64_t tw_call(void* entry, bool* trapped) {
+    *trapped = false;
+    g_tw_ctx->has_checkpoint = true;
+    if (EMBER_SETJMP(g_tw_ctx->checkpoint)) {
+        *trapped = true;
+        g_tw_ctx->has_checkpoint = false;
+        return 0;
+    }
+    int64_t r = reinterpret_cast<MmMainFn>(entry)();
+    g_tw_ctx->has_checkpoint = false;
+    return r;
+}
+#endif
+
+}  // namespace
+
+static void usage() {
+    std::fprintf(stderr,
+        "usage: math_matrix_runner --backend interp|tw|a64-emit [--debug] [--passes SPEC] [--mba]\n"
+        "                          (--fn NAME | --all-cases) FILE\n");
+}
+
+static int report(const Opts& o, const std::string& fn, const CaseResult& r) {
+    if (o.all_cases) {
+        if (r.trapped) std::printf("CASE %s TRAP %s\n", fn.c_str(), r.reason.c_str());
+        else std::printf("CASE %s RESULT %lld\n", fn.c_str(), (long long)r.value);
+        return 0;
+    }
+    if (r.trapped) {
+        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n", r.detail.c_str(), r.reason.c_str());
+        return 70;
+    }
+    return int(r.value & 0xFF);
+}
+
+int main(int argc, char** argv) {
+    Opts o;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--backend" && i + 1 < argc) o.backend = argv[++i];
+        else if (a == "--passes" && i + 1 < argc) o.passes = argv[++i];
+        else if (a == "--fn" && i + 1 < argc) o.fn = argv[++i];
+        else if (a == "--debug") o.debug = true;
+        else if (a == "--mba") o.mba = true;
+        else if (a == "--all-cases") o.all_cases = true;
+        else if (!a.empty() && a[0] != '-' && o.file.empty()) o.file = a;
+        else { usage(); return 2; }
+    }
+    if (o.file.empty() || o.backend.empty() || (o.fn.empty() && !o.all_cases)) { usage(); return 2; }
+    if (o.backend != "interp" && o.backend != "tw" && o.backend != "a64-emit") { usage(); return 2; }
+
+    Module m;
+    if (!front_end(m, o)) return 2;
+    std::vector<std::string> entries;
+    if (o.all_cases) { entries.push_back("main"); for (auto& c : m.cases) entries.push_back(c); }
+    else entries.push_back(o.fn);
+
+    if (o.backend == "interp" || o.backend == "a64-emit") {
+        Pipeline pl;
+        if (!pl.init(o.passes)) return 2;
+        InterpState st;
+        if (!lower_all(m, o, pl, st)) return 2;
+        if (o.backend == "a64-emit") {
+            for (auto& thf : st.thfs) {
+                try {
+                    (void)emit_arm64(thf, m.ctx);
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "ember: emit_arm64 %s: %s\n", thf.name.c_str(), e.what());
+                    return 2;
+                }
+            }
+            return 0;
+        }
+        int rc = 0;
+        for (auto& e : entries) {
+            CaseResult r = run_interp(m, st, e);
+            int x = report(o, e, r);
+            if (!o.all_cases) rc = x;
+        }
+        return rc;
+    }
+
+    // tw
+#if MM_HAVE_TW
+    if (!o.passes.empty()) { std::fprintf(stderr, "ember: tw ignores --passes\n"); }
+    m.ctx.obf.mba = o.mba;
+    m.ctx.use_context_reg = false;
+    auto ectx = std::make_unique<context_t>();
+    g_tw_ctx = ectx.get();
+    m.ctx.trap_stub = reinterpret_cast<void*>(&mm_tw_trap);
+    m.ctx.trap_ctx = ectx.get();
+    DispatchTable table(m.prog.funcs.size());
+    m.ctx.dispatch_base = int64_t(table.base());
+    std::vector<CompiledFn> fns;
+    fns.reserve(m.prog.funcs.size());
+    for (auto& fn : m.prog.funcs) {
+        CompiledFn cf; std::string err;
+        if (!compile_tree_walker_emit_only(fn, m.ctx, &cf, &err)) {
+            std::fprintf(stderr, "ember: tw compile %s: %s\n", fn.name.c_str(), err.c_str());
+            return 2;
+        }
+        if (!finalize(cf)) { std::fprintf(stderr, "ember: tw finalize failed\n"); return 2; }
+        table.set(fn.slot, cf.entry);
+        fns.push_back(std::move(cf));
+    }
+    int rc = 0;
+    for (auto& e : entries) {
+        CaseResult r;
+        auto it = m.slots.find(e);
+        if (it == m.slots.end()) { r.trapped = true; r.reason = "missing"; r.detail = "no function " + e; }
+        else {
+            init_globals(m);
+            ectx->last_trap = TrapReason::None;
+            ectx->last_error.clear();
+            bool trapped = false;
+            int64_t v = tw_call(table.get(it->second), &trapped);
+            if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error; }
+            else r.value = v;
+        }
+        int x = report(o, e, r);
+        if (!o.all_cases) rc = x;
+    }
+    return rc;
+#else
+    std::printf("tw: unsupported\n");
+    return 3;
+#endif
+}

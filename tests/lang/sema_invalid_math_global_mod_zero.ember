@@ -1,0 +1,5 @@
+// expect-error: divides by zero
+// D3: same for a remainder by zero, narrow type, via a const operand.
+const D: i32 = 0;
+global z: i32 = 7 % D;
+fn main() -> i64 { return z as i64; }

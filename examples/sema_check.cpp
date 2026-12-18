@@ -45,7 +45,7 @@
 #include <unordered_set>
 
 int main(int argc, char** argv) {
-    // usage: sema_check [--ffi] [--strict-globals] <file.ember>
+    // usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>
     //   --ffi  grant PERM_FFI (the I/O natives print/file/path), as
     //          `ember_cli --ffi` does. tests/run_lang_tests.sh passes it for a
     //          fixture whose header says `// flags: --ffi` (TC85); without it
@@ -58,18 +58,19 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--ffi" || a == "--allow-io") { permissions |= ember::PERM_FFI; continue; }
         if (a == "--strict-globals") { limits.strict_globals = true; continue; }
+        if (a == "--debug") { limits.checked_arith = true; continue; }   // checked signed arithmetic
         if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "sema_check: unknown option '%s'\n", argv[i]);
             return 2;
         }
         if (path) {
-            std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
+            std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>\n");
             return 2;
         }
         path = argv[i];
     }
     if (!path) {
-        std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] <file.ember>\n");
+        std::fprintf(stderr, "usage: sema_check [--ffi] [--strict-globals] [--debug] <file.ember>\n");
         return 2;
     }
 

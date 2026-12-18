@@ -1204,6 +1204,7 @@ struct P {
         if (explicit_const && is_mut)
             throw ParseError("'const' cannot be combined with 'mut' - a const binding is already immutable", t.line, t.col);
         s->is_const = !is_mut;
+        s->const_kw = explicit_const;
         s->name = expect(Tk::Ident, "variable name").text;
         if (accept(Tk::Colon)) {
             s->ty = parse_type();

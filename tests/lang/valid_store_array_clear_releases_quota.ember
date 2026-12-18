@@ -1,0 +1,16 @@
+// flags: --mem-limit=8M
+// expect: 42
+// GA-SAFE-03: charged bytes track real memory. array_clear releases the vector's
+// capacity before crediting the quota, so 3000 x (6.4 MB array, cleared) never
+// accumulates (before the fix the quota was credited while the capacity stayed
+// resident: the host ran to the 2 GiB failsafe instead of staying within 8M).
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 3000) {
+        let a: i64 = array_new(8, 800000);
+        array_clear(a);
+        if (array_length(a) != 0) { return 1; }
+        i += 1;
+    }
+    return 42;
+}

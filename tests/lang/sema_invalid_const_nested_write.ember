@@ -1,0 +1,8 @@
+// expect-error: is const
+struct P { x: i64; }
+struct S { a: P[2]; n: i64; }
+fn entry() -> i64 {
+    const c: S;
+    c.a[1].x = 2;
+    return c.n;
+}

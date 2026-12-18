@@ -196,7 +196,7 @@ static int64_t n_dbl_add(int64_t a, int64_t b) { ++g_dbl_calls; return a * 2 + b
 // register_standard_bindings (the six extensions; sync/lifecycle expose natives
 // too but the corpus does not use them — linking only the six keeps the link
 // line matching the CMake target). reset() the host-stored extensions so each
-// compile starts from a clean handle store (deterministic handles).
+// compile starts from a clean vec/quat/mat store.
 static void build_natives(NativeTable& nt) {
     ext_vec::register_natives(nt.natives);   ext_quat::register_natives(nt.natives);
     ext_mat::register_natives(nt.natives);   ext_string::register_natives(nt.natives);
@@ -240,7 +240,10 @@ static std::unique_ptr<M> compile(const std::string& src, bool ir_on,
 
     NativeTable nt;
     ext_vec::reset(); ext_quat::reset(); ext_mat::reset();
-    ext_string::reset(); ext_array::reset();   // clean handle stores per compile
+    // GA-SAFE-03: string/array handles are generation-tagged, so a reset between
+    // two compiles would invalidate the global-string handles the EARLIER module
+    // baked at load (the old index-only handles aliased by accident). The stores
+    // are left to accumulate across compiles; each module keeps its own handles.
     build_natives(nt);
 
     m->layouts = build_struct_layouts(m->prog);

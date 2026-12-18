@@ -21,6 +21,8 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "checked_arith.hpp"
+#include "num_convert.hpp"
 #include "ast.hpp"          // Type, Prim, type_i64, make_slice, ...
 #include "gc_roots.hpp"     // gc::GcFrameRecord, GcFrameMap
 
@@ -1408,15 +1410,24 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 bool is_unsigned = in.meta.is_unsigned != 0;
                 int64_t a = ic.read_int_vreg(in.src1);
                 int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
+                // D3: signed division works at the operand width. Normalize both
+                // operands to the type (a literal divisor / an IR constant can be
+                // non-canonical), then MIN_w / -1 is the overflow case.
+                const Type* dty = in.meta.type;
+                if (!is_unsigned) { a = normalize_int(a, dty); b = normalize_int(b, dty); }
                 // div-by-zero guard (mirrors emit_arm64's emit_int_divmod_instr)
                 if (b == 0) {
                     EMBER_INTERP_TRAP_THROW(TrapReason::DivByZero,
                         "integer division by zero");
                 }
-                // signed overflow guard: INT64_MIN / -1
-                if (!is_unsigned && b == -1 && a == INT64_MIN) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::DivByZero,
-                        "signed division overflow");
+                // signed overflow guard: MIN_w / -1 and MIN_w % -1 (every width)
+                if (!is_unsigned && b == -1) {
+                    const int dbits = (dty && dty->is_int()) ? int_bits(dty) : 64;
+                    const int64_t minw = dbits >= 64 ? INT64_MIN : -(int64_t(1) << (dbits - 1));
+                    if (a == minw) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::DivOverflow,
+                            "signed division overflow");
+                    }
                 }
                 int64_t r;
                 if (in.op == ThinOp::Div) {
@@ -1562,31 +1573,28 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.write_float_dst(in.dst, in.meta, to, v);
                     break;
                 }
-                // int -> float (signed; unsigned->float rejected at sema)
+                // int -> float, signed and unsigned sources: ONE rounding to
+                // nearest even (scvtf/ucvtf, cvtsi2ss/sd with the u64 fix-up,
+                // WASM f32.convert_i64_*). The source is normalized to its
+                // width first, so u8..u32 are zero-extended and i8..i32
+                // sign-extended; only u64 reads the full pattern as unsigned.
+                // The f32 value widened back to double is exact, so the
+                // narrowing inside write_float_dst is a no-op.
                 if (from_int && to && to->is_float()) {
-                    int64_t v = normalize_int(ic.read_int_vreg(in.src1), from);
-                    // F191: round ONCE to the target width (scvtf s0, x / C++
-                    // float(int64) / WASM f32.convert_i64_s are all correctly
-                    // rounded). Going int64 -> double -> float rounded twice
-                    // for |v| > 2^53 and could differ from the JIT. The f32
-                    // value widened back to double is exact, so the narrowing
-                    // inside write_float_dst is a no-op.
-                    const double d = (to->prim == Prim::F32) ? double(float(v)) : double(v);
+                    const int64_t v = normalize_int(ic.read_int_vreg(in.src1), from);
+                    const bool u64src = from->is_uint() && from->byte_size() >= 8;
+                    const bool f32 = to->prim == Prim::F32;
+                    double d;
+                    if (u64src) d = f32 ? double(numconv::u64_to_f32(uint64_t(v))) : numconv::u64_to_f64(uint64_t(v));
+                    else        d = f32 ? double(numconv::i64_to_f32(v))           : numconv::i64_to_f64(v);
                     ic.write_float_dst(in.dst, in.meta, to, d);
                     break;
                 }
-                // float -> int (truncating toward zero; float->u* rejected at sema)
+                // float -> int: saturating at the TARGET width, signed and
+                // unsigned (D4; one shared table, numconv::f64_to_int_sat).
                 if (from && from->is_float() && to_int) {
                     double v = ic.read_float_vreg(in.src1);
-                    // Truncate toward zero, saturating like AArch64 fcvtzs
-                    // (NaN -> 0). A plain int64_t(v) is UB out of range and
-                    // traps in WASM's i64.trunc_f64_s.
-                    int64_t r;
-                    if (v != v) r = 0;
-                    else if (v >= 9223372036854775808.0) r = INT64_MAX;
-                    else if (v <= -9223372036854775808.0) r = INT64_MIN;
-                    else r = int64_t(v);
-                    r = normalize_int(r, to);
+                    int64_t r = numconv::f64_to_int_sat(v, int_bits(to), to->is_uint());
                     ic.write_int_dst(in.dst, in.meta, to, r);
                     break;
                 }
@@ -1649,6 +1657,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native_typed(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // GA-SAFE-03: an extension store refused an allocation (quota
+                    // or bad_alloc) and raised a pending trap: deliver it now,
+                    // regardless of emit_budget_checks (the JIT delivers it at
+                    // its next budget check).
+                    if (ic.ectx && ic.ectx->pending_trap != TrapReason::None) {
+                        EMBER_INTERP_TRAP_THROW(ic.ectx->pending_trap,
+                                                ic.ectx->pending_detail);
+                    }
                     // RC58 (round 3): a native that charges work to the
                     // budget (ext_gc collection metering) saturates it at 0.
                     // Script code never leaves it <= 0 (every budget check
@@ -2059,6 +2075,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 }
                 break;
             }
+            case ThinOp::IntOverflowCheck: {
+                const int64_t a = ic.read_int_vreg(in.src1);
+                const int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
+                const int bits = (in.meta.width > 0 && in.meta.width <= 8) ? in.meta.width * 8 : 64;
+                if (checked::signed_overflows(checked::Op(in.meta.cmp), a, b, bits)) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IntegerOverflow, "signed integer overflow");
+                }
+                break;
+            }
             case ThinOp::GcDerefCheck: {
                 int64_t p = ic.read_int_vreg(in.src1);
                 if (p == 0) {
@@ -2230,6 +2255,9 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         }
         ~ArenaScope() { if (owner) t_lit_arena = nullptr; }
     } arena_scope(&own_arena);
+    // GA-SAFE-03: extension stores called from this interpretation charge ectx's
+    // quota (no ectx: keep whatever the host already declared).
+    StoreContextScope store_scope(ectx ? ectx : tls_store_context);
     try {
         InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
                      struct_ret_dest);

@@ -247,6 +247,7 @@ add_library(ember STATIC
     src/keyed_dispatch.cpp
     src/key_provider.cpp          # Red 5: immutable provider boundary + dispatch key adapter (§6.1)
     src/gc.cpp              # GC: tracing mark-sweep core (foundational infra for lambdas/coroutines)
+    src/store_context.cpp   # per-context extension-store quotas (HandleTable charging, OutOfMemory delivery)
     src/safety.cpp          # process-wide failsafes: RSS memory cap, recursion depth guard, deadline
 )
 target_include_directories(ember PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -644,6 +645,44 @@ if(APPLE)
   endif() # EMBER_APPLE_ARM64
 endif()
 
+# Linux x86-64: the ARM64 assembler byte tests and the ThinIR interpreter
+# end-to-end gate also build and run here (neither executes ARM64 code;
+# emit_arm64_test stays ARM64-only). Disjoint from the APPLE and
+# EMBER_LINUX_ARM64 blocks.
+if(EMBER_LINUX_X64)
+    add_executable(arm64_emitter_test tests/arm64_emitter_test.cpp)
+    add_test(NAME arm64_emitter COMMAND arm64_emitter_test)
+    set_tests_properties(arm64_emitter PROPERTIES TIMEOUT 30)
+    add_executable(thin_interp_test tests/thin_interp_test.cpp)
+    target_link_libraries(thin_interp_test PRIVATE ember ember_frontend ember_ed25519
+        ember_ext_string ember_ext_array ember_ext_gc)
+    target_compile_definitions(thin_interp_test PRIVATE EMBER_LANG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang")
+    add_test(NAME thin_interp COMMAND thin_interp_test)
+    set_tests_properties(thin_interp PROPERTIES TIMEOUT 60)
+endif()
+
+# math_semantics_matrix: the arithmetic/conversion semantics matrix. Runs every
+# tests/lang/valid_math_* and runtime_trap_math_* fixture under
+# {no passes, FULL} x {ember_cli (JIT), the ThinIR interpreter} plus the x86-64
+# tree-walker and an emit-only ARM64 pass (math_matrix_runner). Under a
+# cross-compile emulator (CMAKE_CROSSCOMPILING_EMULATOR) the runs go through it.
+if(NOT EMBER_WASM_INTERP)
+    find_program(BASH_EXE bash REQUIRED)
+    add_executable(math_matrix_runner tests/math_matrix_runner.cpp)
+    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_ed25519 ember_ext_opt)
+    add_test(NAME math_semantics_matrix
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_math_matrix.sh
+                $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+                ${CMAKE_CURRENT_BINARY_DIR}/math_matrix_work)
+    set_tests_properties(math_semantics_matrix PROPERTIES TIMEOUT 1800)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+        set_tests_properties(math_semantics_matrix PROPERTIES
+            ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
+    endif()
+endif()
+
 if(NOT EMBER_WASM_INTERP)
     # SysV AMD64 psABI §3.2.3 aggregate classifier unit tests (pure logic, no JIT).
     add_executable(sysv_x64_classify_test tests/sysv_x64_classify_test.cpp src/sysv_x64_classify.cpp)
@@ -760,6 +799,31 @@ add_test(NAME for_each_array COMMAND for_each_array_test)
 add_executable(for_each_map_test examples/for_each_map_test.cpp)
 target_link_libraries(for_each_map_test PRIVATE ember ember_frontend ember_ext_array ember_ext_map)
 add_test(NAME for_each_map COMMAND for_each_map_test)
+
+# handle_table_test: generation-tagged HandleTable<T> (GA-SAFE-03): first handle 1,
+# stale/forged handle rejection, epoch after reset, generation growth, 4-thread stress.
+add_executable(handle_table_test tests/handle_table_test.cpp)
+target_include_directories(handle_table_test PRIVATE src)
+find_package(Threads REQUIRED)
+target_link_libraries(handle_table_test PRIVATE ember Threads::Threads)
+add_test(NAME handle_table COMMAND handle_table_test)
+set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
+
+# store_quota_test: per-context extension-store quotas (GA-SAFE-03 part 2): two
+# contexts on two threads, handle/byte quota, credit on free/reset, process-default
+# quota without a context, OutOfMemory through the interpreter and the JIT.
+add_executable(store_quota_test tests/store_quota_test.cpp)
+target_link_libraries(store_quota_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_map ember_ext_math Threads::Threads)
+add_test(NAME store_quota COMMAND store_quota_test)
+set_tests_properties(store_quota PROPERTIES TIMEOUT 120)
+
+# store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
+# concurrent allocations from another context/thread (F-5), plus a polling MPMC
+# consumer against a pushing thread (no table mutex across a wait).
+add_executable(store_race_test tests/store_race_test.cpp)
+target_link_libraries(store_race_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_sync)
+add_test(NAME store_race COMMAND store_race_test)
+set_tests_properties(store_race PROPERTIES TIMEOUT 300)
 
 # ext_sync_test: cross-thread sync primitives (atomics, swap buffer, SPSC/MPSC/MPMC
 # queues) per docs/plan_SYNC_QUEUES.md. Tier-1 single-thread functional coverage
@@ -1244,6 +1308,14 @@ target_link_libraries(em_cli_emit_test PRIVATE ember)
 add_test(NAME em_cli_emit COMMAND em_cli_emit_test $<TARGET_FILE:ember_cli>)
 set_tests_properties(em_cli_emit PROPERTIES TIMEOUT 30)
 
+# --debug (checked arithmetic) .em header flag + load policy: a module compiled in
+# one mode is refused by a host running the other (plain IR and raw-code .em).
+add_test(NAME em_debug_flag
+    COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_debug_flag_test.sh
+            $<TARGET_FILE:ember_cli> ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+            ${CMAKE_CURRENT_BINARY_DIR}/em_debug_flag_work)
+set_tests_properties(em_debug_flag PROPERTIES TIMEOUT 120)
+
 # ---- IR-backend (--passes) end-to-end execution gate ----
 # Reusable driver that shells out to the real ember_cli.exe `run --passes` path
 # and compares the process exit code to an expected value. Pins the
@@ -1365,8 +1437,8 @@ ember_passes_case(b3_subslice_const_bounds valid_subslice_const_bounds.ember 0 "
 ember_passes_case(b3_subslice_const_bounds_be valid_subslice_const_bounds.ember 0 "bounds-elim")
 ember_passes_case(b3_subslice_escape_ok valid_subslice_escape_ok.ember 0 "${EMBER_B3_FULL_SPEC}")
 ember_passes_case(b3_subslice_escape_ok_be valid_subslice_escape_ok.ember 0 "bounds-elim")
-ember_passes_case(b3_subslice_const_interplay valid_subslice_const_interplay.ember 59 "${EMBER_B3_FULL_SPEC}")
-ember_passes_case(b3_subslice_const_interplay_be valid_subslice_const_interplay.ember 59 "bounds-elim")
+ember_passes_case(b3_subslice_const_read valid_subslice_const_read.ember 59 "${EMBER_B3_FULL_SPEC}")
+ember_passes_case(b3_subslice_const_read_be valid_subslice_const_read.ember 59 "bounds-elim")
 ember_passes_case(b3_subslice_matchdefer valid_subslice_matchdefer.ember 0 "${EMBER_B3_FULL_SPEC}")
 ember_passes_case(b3_subslice_matchdefer_be valid_subslice_matchdefer.ember 0 "bounds-elim")
 ember_passes_case(b3_subslice_loop_inrange valid_subslice_loop_inrange.ember 15 "${EMBER_B3_FULL_SPEC}")
@@ -1737,6 +1809,13 @@ add_executable(sema_fix_test tests/sema_fix_test.cpp)
 target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
 add_test(NAME sema_fix COMMAND sema_fix_test)
 
+# GA-LANG-07 stage 1: the missing-variant warning reaches the CLI user (exit 42 = the
+# fixture's own result; the match is non-exhaustive but still compiles and runs)
+add_test(NAME match_missing_variant_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
+set_tests_properties(match_missing_variant_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
+
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
 add_executable(slice_escape_stage2_test tests/slice_escape_stage2_test.cpp)
@@ -1750,6 +1829,9 @@ add_test(NAME fix_lower_failclosed COMMAND fix_lower_failclosed_test)
 add_executable(peephole_smartimm_boundary_test tests/peephole_smartimm_boundary_test.cpp)
 target_link_libraries(peephole_smartimm_boundary_test PRIVATE ember ember_frontend)
 add_test(NAME peephole_smartimm_boundary COMMAND peephole_smartimm_boundary_test)
+
+add_executable(num_convert_test tests/num_convert_test.cpp)
+add_test(NAME num_convert COMMAND num_convert_test)
 
 add_executable(passes_fix_regression_test tests/passes_fix_regression_test.cpp)
 target_link_libraries(passes_fix_regression_test PRIVATE

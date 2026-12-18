@@ -1,0 +1,8 @@
+// expect-error: is const
+// GA-SAFE-01a: a const array is deeply immutable; writing an element is an error
+// (was documented shallow constness before).
+fn entry() -> i64 {
+    const arr: i64[4];
+    arr[0] = 5;
+    return arr[0];
+}

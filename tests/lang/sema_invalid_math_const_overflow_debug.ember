@@ -1,0 +1,7 @@
+// flags: --debug
+// expect-error: overflows
+// Under --debug a constant expression that overflows its signed type is a compile
+// error (release wraps it: see sema_valid_math_const_overflow_release).
+const A: i32 = 2147483647;
+const X: i32 = A + 1;
+fn main() -> i64 { return X as i64; }

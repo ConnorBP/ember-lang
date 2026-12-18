@@ -1,0 +1,165 @@
+// flags: --debug
+// expect: 42
+// matrix-case: loops_i8 => 0
+// matrix-case: loops_i8_d => 0
+// matrix-case: indexing => 0
+// matrix-case: indexing_d => 0
+// matrix-case: foreach_sum => 0
+// matrix-case: foreach_sum_d => 0
+// matrix-case: slices => 0
+// matrix-case: slices_d => 0
+// matrix-case: postfix_loops => 0
+// matrix-case: postfix_loops_d => 0
+// matrix-case: struct_offsets => 0
+// matrix-case: struct_offsets_d => 0
+// Compiler-generated arithmetic (addresses, indexes, for-each counters, slice
+// bounds, postfix recompute) is never overflow-checked; only user + - * neg ++ --
+// += -= *= are. Every operation here stays in range at its declared type.
+fn nop() {}
+@noinline fn vi64(x: i64) -> i64 { return x; }
+@noinline fn vi8(x: i64) -> i8 { return x as i8; }
+
+struct P { a: i8; b: i16; c: i32; d: i64; }
+struct Big { pad: i64[8]; p: P; tail: u8; q: P; }
+
+fn loops_i8() -> i64 {
+  let mut n: i8 = vi8(0);
+  let mut total: i64 = 0;
+  for (let mut i: i8 = vi8(0); i < vi8(100); i++) {
+    n += 1;
+    total += n as i64;
+  }
+  if (n != vi8(100)) { return 1; }
+  if (total != 5050) { return 2; }
+  let mut k: i8 = vi8(127);
+  while (k > vi8(120)) { k--; }
+  if (k != vi8(120)) { return 3; }
+  return 0;
+}
+
+fn loops_i8_d() -> i64 {
+  defer nop();
+  return loops_i8();
+}
+
+fn indexing() -> i64 {
+  let mut arr: i8[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+  let mut sum: i64 = 0;
+  for (let mut i: i64 = 0; i < 8; i++) {
+    arr[i] += 1;
+    sum += arr[i] as i64;
+  }
+  if (sum != 44) { return 1; }
+  let idx: i64 = vi64(7);
+  if (arr[idx] != vi8(9)) { return 2; }
+  let mut grid: i16[4] = [100, 200, 300, 400];
+  let j: i64 = vi64(3);
+  grid[j] *= 2;
+  if (grid[j] != 800) { return 3; }
+  return 0;
+}
+
+fn indexing_d() -> i64 {
+  defer nop();
+  return indexing();
+}
+
+fn foreach_sum() -> i64 {
+  let arr: i32[5] = [10, 20, 30, 40, 50];
+  let mut s: i64 = 0;
+  let sl: i32[] = arr[..];
+  for (x in sl) { s += x as i64; }
+  if (s != 150) { return 1; }
+  let bytes: u8[4] = [250, 251, 252, 253];
+  let mut t: i64 = 0;
+  let bl: u8[] = bytes[..];
+  for (b in bl) { t += b as i64; }
+  if (t != 1006) { return 2; }
+  return 0;
+}
+
+fn foreach_sum_d() -> i64 {
+  defer nop();
+  return foreach_sum();
+}
+
+fn slice_sum(s: i32[]) -> i64 {
+  let mut t: i64 = 0;
+  for (x in s) { t += x as i64; }
+  return t;
+}
+
+fn slices() -> i64 {
+  let arr: i32[6] = [1, 2, 3, 4, 5, 6];
+  let v: i32[] = arr[..];
+  if (slice_sum(v) != 21) { return 1; }
+  let w: i32[] = v;
+  let idx: i64 = vi64(5);
+  if (w[idx] != 6) { return 2; }
+  if (slice_sum(w) != 21) { return 3; }
+  return 0;
+}
+
+fn slices_d() -> i64 {
+  defer nop();
+  return slices();
+}
+
+fn postfix_loops() -> i64 {
+  let mut a: i32 = vi8(0) as i32;
+  let mut b: i64 = 0;
+  for (let mut i: i32 = 0; i < 50; i++) {
+    let old: i32 = a++;
+    b += old as i64;
+    b -= 1;
+  }
+  if (a != 50) { return 1; }
+  if (b != 1175) { return 2; }
+  let mut arr: i16[3] = [5, 6, 7];
+  let mut m: i64 = vi64(0);
+  while (m < 3) { arr[m]++; m++; }
+  if (arr[2] != 8) { return 3; }
+  return 0;
+}
+
+fn postfix_loops_d() -> i64 {
+  defer nop();
+  return postfix_loops();
+}
+
+fn struct_offsets() -> i64 {
+  let mut g: Big;
+  g.p.a = 5;
+  g.p.b = 1000;
+  g.p.c = 100000;
+  g.p.d = 10000000000;
+  g.q.a = 7;
+  g.tail = 200;
+  g.pad[3] = 33;
+  g.p.a += 10;
+  g.p.b *= 3;
+  g.p.c -= 1;
+  g.q.a++;
+  if (g.p.a != 15) { return 1; }
+  if (g.p.b != 3000) { return 2; }
+  if (g.p.c != 99999) { return 3; }
+  if (g.q.a != 8) { return 4; }
+  if (g.pad[3] != 33) { return 5; }
+  if (g.tail != 200) { return 6; }
+  return 0;
+}
+
+fn struct_offsets_d() -> i64 {
+  defer nop();
+  return struct_offsets();
+}
+
+fn main() -> i64 {
+  if (loops_i8() != 0) { return 1; }
+  if (indexing() != 0) { return 2; }
+  if (foreach_sum() != 0) { return 3; }
+  if (slices() != 0) { return 4; }
+  if (postfix_loops() != 0) { return 5; }
+  if (struct_offsets() != 0) { return 6; }
+  return 42;
+}

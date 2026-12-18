@@ -182,6 +182,14 @@ enum class ThinOp : uint16_t {
     // trapping TrapReason::NullDeref on null or explicitly-deleted heap objects.
     // Appended AFTER Throw to keep all serialized ThinOp IDs stable.
     GcDerefCheck,
+    // D2 (--debug): signed integer overflow guard placed IMMEDIATELY BEFORE the
+    // Add/Sub/Mul/Neg it guards. dst = 0; src1 = lhs/operand; src2 = rhs vreg or
+    // 0 with imm.i = the rhs constant; meta.cmp = checked::Op of the source
+    // operator; meta.type/width = the signed operand type; traps
+    // TrapReason::IntegerOverflow when the exact result does not fit. A
+    // side-effecting guard like BoundsCheck: no pass may remove, hoist or split it
+    // from the op that follows. Appended AFTER GcDerefCheck (serialized ids stable).
+    IntOverflowCheck,
 };
 
 // Immediate payload. ConstInt uses i; ConstFloat uses f (with meta.is_f32 for

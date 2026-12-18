@@ -73,8 +73,13 @@ static std::recursive_mutex g_setup_mutex;
 static context_t*           g_ctx           = nullptr;
 static void*                g_dispatch_base = nullptr;
 static int64_t              g_slot_count    = 0;
-static std::vector<std::unique_ptr<ThreadSlot>> g_threads;
-static std::vector<int64_t>                     g_threads_free;
+// Generation-tagged handles (src/handle_table.hpp). Slots are shared_ptr: the
+// table mutex only guards the entry vector, and a worker, a joiner blocked
+// outside every lock and the table can each keep a slot alive. Lock order:
+// setup_mutex, then the table's own mutex; no join/wait ever runs under the
+// table mutex.
+using ThreadTable = HandleTable<std::shared_ptr<ThreadSlot>>;
+static ThreadTable g_threads;
 static std::atomic<int64_t>                     g_live_workers{0};
 
 // ── Worker stacks (F95) ─────────────────────────────────────────────────────
@@ -183,8 +188,7 @@ static ThreadRuntimeState* current_keyed_state() {
 }
 
 struct StoreView {
-    std::vector<std::unique_ptr<ThreadSlot>>* threads;
-    std::vector<int64_t>*                     free_ids;
+    ThreadTable*                              threads;
     std::recursive_mutex*                     setup_mutex;
     context_t**                               ctx_pp;
     void**                                    dispatch_base_pp;
@@ -199,33 +203,31 @@ static StoreView select_store() {
     ThreadRuntimeState* s = current_keyed_state();
     if (s == fail_closed_sentinel()) {
         // Keyed TLS active but ext_state null or keyed_mode off: fail closed.
-        return StoreView{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        return StoreView{nullptr, nullptr, nullptr, nullptr, nullptr,
                          nullptr, nullptr, /*keyed=*/true, /*valid=*/false};
     }
     if (s) {
-        return StoreView{&s->threads, &s->free_ids, &s->setup_mutex,
+        return StoreView{&s->threads, &s->setup_mutex,
                          &s->ctx, &s->dispatch_base, &s->slot_count,
                          s->instance, &s->live_workers, /*keyed=*/true, /*valid=*/true};
     }
     // No keyed runtime active: legacy identity path -> file-static default store.
-    return StoreView{&g_threads, &g_threads_free, &g_setup_mutex,
+    return StoreView{&g_threads, &g_setup_mutex,
                      &g_ctx, &g_dispatch_base, &g_slot_count,
                      nullptr, &g_live_workers, /*keyed=*/false, /*valid=*/true};
 }
 
-static ThreadSlot* raw_slot(StoreView& st, int64_t h) {
-    if (h < 1 || h > int64_t(st.threads->size())) return nullptr;
-    auto& s = (*st.threads)[size_t(h - 1)];
-    return (s && s->in_use && !s->joined) ? s.get() : nullptr;
+static std::shared_ptr<ThreadSlot> raw_slot(StoreView& st, int64_t h) {
+    auto o = st.threads->copy_out(h);
+    return (o && *o && (*o)->in_use && !(*o)->joined) ? std::move(*o) : nullptr;
 }
 
 // Like raw_slot but also allows already-joined slots (for thread_trap_reason,
 // which the script calls AFTER thread_join — the trap reason must remain
 // accessible after the join retires the slot).
-static ThreadSlot* raw_slot_or_joined(StoreView& st, int64_t h) {
-    if (h < 1 || h > int64_t(st.threads->size())) return nullptr;
-    auto& s = (*st.threads)[size_t(h - 1)];
-    return (s && s->in_use) ? s.get() : nullptr;
+static std::shared_ptr<ThreadSlot> raw_slot_or_joined(StoreView& st, int64_t h) {
+    auto o = st.threads->copy_out(h);
+    return (o && *o && (*o)->in_use) ? std::move(*o) : nullptr;
 }
 
 static void* resolve_entry_legacy(int64_t handle, void* dispatch_base, int64_t slot_count) {
@@ -293,7 +295,7 @@ struct LegacyWorkerArgs {
     void*       entry;
     context_t*  ctx;
     int64_t     arg;
-    ThreadSlot* slot;
+    std::shared_ptr<ThreadSlot> slot;
     uint64_t    reload_pin;
     std::atomic<int64_t>* live;
 };
@@ -316,8 +318,8 @@ static void publish_done(ThreadSlot* slot, int64_t result, bool trapped, int rea
 static void legacy_worker_body(void* p) {
     auto* a = static_cast<LegacyWorkerArgs*>(p);
     context_t* ctx = a->ctx;
-    ThreadSlot* slot = a->slot;
-    t_running_slot = slot;
+    std::shared_ptr<ThreadSlot> slot = a->slot;
+    t_running_slot = slot.get();
     // ~17 KiB, on this (big) stack; std::string member allocates nothing yet.
     SavedState saved;
     int64_t result = 0;
@@ -330,7 +332,14 @@ static void legacy_worker_body(void* p) {
     ctx->call_mutex.lock();
     tls_worker_context = ctx;   // natives without a ctx arg (GC metering) charge it
     save_state(ctx, saved);
+    // GA-SAFE-03: a pending trap (OutOfMemory) raised before this worker started
+    // belongs to the host's call, not to the worker: reset_for_call() would
+    // erase it, so carry it across (and the saturated budget stays as-is).
+    const TrapReason carried_trap = ctx->pending_trap;
+    std::string carried_detail = std::move(ctx->pending_detail);
     ctx->reset_for_call();   // worker starts with depth 0, no try, empty GC chain
+    ctx->pending_trap = carried_trap;
+    ctx->pending_detail = std::move(carried_detail);
     // F95: never allow more script frames than this stack can hold.
     if (depth_budget < ctx->max_call_depth) ctx->max_call_depth = depth_budget;
     ctx->has_checkpoint = true;
@@ -359,7 +368,7 @@ static void legacy_worker_body(void* p) {
     a->reload_pin = 0;
     t_running_slot = nullptr;
     tls_worker_context = nullptr;
-    publish_done(slot, result, trapped, reason);
+    publish_done(slot.get(), result, trapped, reason);
     a->live->fetch_sub(1, std::memory_order_acq_rel);
     ctx->call_mutex.unlock();
 }
@@ -373,7 +382,7 @@ struct KeyedWorkerArgs {
     int64_t logical_handle;
     int64_t arg;
     ThreadRuntimeState::WorkerGate* gate;
-    ThreadSlot* slot;
+    std::shared_ptr<ThreadSlot> slot;
     std::atomic<int64_t>* live;
     ThreadRuntimeState* state;   // budget pool reserve/refund (kept alive by inst)
     int32_t max_call_depth;
@@ -381,8 +390,8 @@ struct KeyedWorkerArgs {
 
 static void keyed_worker_body(void* p) {
     auto* a = static_cast<KeyedWorkerArgs*>(p);
-    ThreadSlot* slot = a->slot;
-    t_running_slot = slot;
+    std::shared_ptr<ThreadSlot> slot = a->slot;
+    t_running_slot = slot.get();
     // If a test gate is installed, block here BEFORE resolving the entry — so
     // a test can deterministically publish a replacement between spawn and
     // the worker's execution-time resolution (§12.4).
@@ -441,7 +450,7 @@ static void keyed_worker_body(void* p) {
     a->state->refund_worker_budget(reserved, ctx.budget_remaining);
 
     t_running_slot = nullptr;
-    publish_done(slot, trapped ? TRAP_SENTINEL : result, trapped, reason);
+    publish_done(slot.get(), trapped ? TRAP_SENTINEL : result, trapped, reason);
     a->live->fetch_sub(1, std::memory_order_acq_rel);
 }
 
@@ -470,16 +479,16 @@ static void thread_worker_keyed(KeyedWorkerArgs args) {
 // own their own context: no call_mutex hand-off). Shared by the script's
 // keyed thread_join (F186) and the host's thread_join_keyed.
 static int64_t join_slot_no_ctx(std::recursive_mutex& setup_mutex,
-                                std::vector<std::unique_ptr<ThreadSlot>>& threads,
+                                ThreadTable& threads,
                                 int64_t handle) {
-    ThreadSlot* slot;
+    std::shared_ptr<ThreadSlot> slot;
     {
         std::lock_guard<std::recursive_mutex> guard(setup_mutex);
-        if (handle < 1 || handle > int64_t(threads.size())) return 0;
-        auto& sptr = threads[size_t(handle - 1)];
-        slot = (sptr && sptr->in_use && !sptr->joined) ? sptr.get() : nullptr;
+        auto o = threads.copy_out(handle);
+        if (!o || !*o) return 0;
+        slot = (*o)->in_use && !(*o)->joined ? std::move(*o) : nullptr;
         // One joiner only (claimed under the lock); never join yourself.
-        if (!slot || slot->joining || slot == t_running_slot ||
+        if (!slot || slot->joining || slot.get() == t_running_slot ||
             slot->th.get_id() == std::this_thread::get_id())
             return 0;
         slot->joining = true;
@@ -539,18 +548,16 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
     }
 
     int64_t idx;
-    ThreadSlot* raw;
-    if (!st.free_ids->empty()) {
-        idx = st.free_ids->back();
-        st.free_ids->pop_back();
-        (*st.threads)[size_t(idx - 1)] = std::make_unique<ThreadSlot>();
-        raw = (*st.threads)[size_t(idx - 1)].get();
-    } else {
-        if (st.threads->size() >= (size_t(1) << 20)) { hot_reload_external_unpin(reload_pin); return 0; }
-        st.threads->push_back(std::make_unique<ThreadSlot>());
-        idx = int64_t(st.threads->size());
-        raw = st.threads->back().get();
+    std::shared_ptr<ThreadSlot> raw;
+    try {
+        raw = std::make_shared<ThreadSlot>();
+    } catch (const std::exception&) { hot_reload_external_unpin(reload_pin); return 0; }
+    if (st.threads->live() >= (size_t(1) << 20)) { hot_reload_external_unpin(reload_pin); return 0; }
+    {
+        std::shared_ptr<ThreadSlot> owner = raw;
+        idx = st.threads->alloc(std::move(owner), sizeof(ThreadSlot), "thread");
     }
+    if (idx == 0) { hot_reload_external_unpin(reload_pin); return 0; }
     raw->in_use  = true;
     raw->joined  = false;
     raw->joining = false;
@@ -581,8 +588,7 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
         st.live_workers->fetch_sub(1, std::memory_order_acq_rel);
         hot_reload_external_unpin(reload_pin);
         raw->in_use = false;
-        (*st.threads)[size_t(idx - 1)].reset();
-        st.free_ids->push_back(idx);
+        st.threads->free(idx);
         return 0;
     }
     return idx;
@@ -595,7 +601,7 @@ static int64_t n_thread_join(int64_t handle) {
     // keyed path), so the legacy call_mutex hand-off below does not apply and
     // used to make every keyed script join return 0 without waiting.
     if (st.keyed) return join_slot_no_ctx(*st.setup_mutex, *st.threads, handle);
-    ThreadSlot* s;
+    std::shared_ptr<ThreadSlot> s;
     {
         std::lock_guard<std::recursive_mutex> guard(*st.setup_mutex);
         if (!*st.ctx_pp) return 0;
@@ -605,7 +611,7 @@ static int64_t n_thread_join(int64_t handle) {
         // itself forever), gets 0 instead of racing on std::thread::join. The
         // worker body runs on its own big-stack thread, so "self" is the slot
         // whose body is running on this OS thread (t_running_slot).
-        if (!s || s->joining || s == t_running_slot ||
+        if (!s || s->joining || s.get() == t_running_slot ||
             s->th.get_id() == std::this_thread::get_id())
             return 0;
         s->joining = true;
@@ -670,7 +676,7 @@ static int64_t n_thread_trap_reason(int64_t handle) {
     StoreView st = select_store();
     if (!st.valid) return 0;  // keyed fail-closed
     std::lock_guard<std::recursive_mutex> guard(*st.setup_mutex);
-    ThreadSlot* s = raw_slot_or_joined(st, handle);
+    std::shared_ptr<ThreadSlot> s = raw_slot_or_joined(st, handle);
     if (!s) return 0;
     std::lock_guard<std::mutex> dlk(s->done_lock);
     return int64_t(s->trap_reason);
@@ -717,11 +723,9 @@ bool thread_init(ember::context_t* ctx, void* dispatch_base, int64_t slot_count)
 
 void thread_reset() {
     std::lock_guard<std::recursive_mutex> guard(g_setup_mutex);
-    for (auto& s : g_threads) {
+    g_threads.reset_with([](std::shared_ptr<ThreadSlot>& s) {
         if (s && s->in_use && s->th.joinable()) s->th.detach();
-    }
-    g_threads.clear();
-    g_threads_free.clear();
+    });
     g_ctx           = nullptr;
     g_dispatch_base = nullptr;
     g_slot_count    = 0;

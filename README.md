@@ -179,7 +179,7 @@ ember test tests/lang --trust-test-flags   # native test runner: classify + comp
 CLI reference:
 
 ```
-ember run <file.ember> [--fn NAME] [--dump] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
+ember run <file.ember> [--fn NAME] [--dump] [--debug] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
 ember emit-em <file.ember> <out.em>      # precompile without running
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
 ember test [dir] [--trust-test-flags]   # run every .ember file in <dir> (default tests/lang/); a file's
@@ -197,6 +197,12 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
   `void` exits 0. The `--load-em` path instead uses `int(result)` (no 31-bit
   mask) before the same OS 8-bit truncation, so the two paths agree on the
   low byte but differ on whether bit 31 is cleared first.
+- `--debug` (also on `test`, `emit-em`, `bundle`, `bench`, `pipe`, `live`, `--load-em`; per-fixture
+  `// flags: --debug`) compiles a debug build: signed `+ - *`, unary `-`, `++`/`--` and `+= -= *=`
+  trap `IntegerOverflow` when the result does not fit the operand's declared width. The default is a
+  release build, where they wrap. Unsigned arithmetic always wraps; `MIN / -1` and `MIN % -1` trap
+  `DivOverflow` and `x / 0` traps `DivByZero` in both builds. A `.em` records the mode and is refused
+  by a host running the other one.
 - `--fn` overrides the entry. `--dump` prints each compiled fn's slot, byte
   size, and reloc count. `--emit-em` precompiles to a `.em` bundle.
 - `--ffi` / `--allow-io` grant FFI permission: enable the I/O natives
@@ -416,7 +422,11 @@ process-global RSS failsafe (`safety::check_memory_limit`, reached from JIT
 allocation, the pass pipeline and GC heap growth) calls `abort()` when process
 RSS grows by more than `safety::memory_limit_kb()` (default 2 GiB) since its
 baseline; embedders call `safety::set_memory_limit_kb(0)` (off) or a
-host-sized limit at startup (`docs/spec/BINDING_API.md`).
+host-sized limit at startup (`docs/spec/BINDING_API.md`). The extension
+stores (strings, arrays, maps, vec/quat/mat, sync objects) are bounded earlier
+and recoverably: each context has a byte and a handle quota (default 256 MiB
+and 2^22 handles), and exceeding it traps `out of memory`
+(`ember_cli run --mem-limit SIZE`, bytes with K/M/G suffixes, 0 = unlimited).
 `PERM_FFI` gates native calls. v1.0 adds call-target
 provenance (the REDSHELL #6 guard, emitted only when the host configures the
 function allowlist) and context thread-safety (per-thread `context_t`, one

@@ -76,6 +76,10 @@ struct Type {
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*
+    // D2 (--debug): a PLAIN signed i8/i16/i32/i64 (not unsigned, bool, typed enum,
+    // fn handle, gc ref, slice, lambda, aggregate): the only types whose
+    // + - * neg ++ -- += -= *= are overflow-checked.
+    bool is_checked_signed() const;
     bool is_float() const;          // f32/f64
     bool is_bool() const;
     bool is_void() const { return prim == Prim::Void && struct_name.empty() && !is_slice && !is_gc_ref && !is_lambda && array_len==0; }
@@ -150,7 +154,11 @@ inline void teardown(Expr& self) noexcept {
     T& operator=(const T&) = delete; \
     ~T() override { ast_detail::teardown(*this); }
 
-struct IntLit   : Expr { int64_t v; };
+struct IntLit   : Expr { int64_t v;
+    // true when sema produced this literal (a substituted const, a folded constexpr
+    // call or enum variant) rather than the parser reading a source token. The
+    // --debug Neg exemption (`-128` as an i8 literal) applies to source tokens only.
+    bool computed = false; };
 struct FloatLit : Expr { double v; bool is_f32 = false; };
 struct BoolLit  : Expr { bool v; };
 struct NullLit  : Expr {};  // typed null GC reference (`null`, adopts `*T`)
@@ -401,7 +409,10 @@ using StmtPtr = std::unique_ptr<Stmt>;
 struct Block { std::vector<StmtPtr> stmts; };
 
 struct ExprStmt : Stmt { ExprPtr expr; };
-struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false; };
+struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
+    // declared with the `const` keyword (is_const is also true for a non-mut `let`). Only a
+    // `const` binding is deeply immutable (GA-SAFE-01a); a non-mut `let` aggregate stays writable.
+    bool const_kw = false; };
 struct DeleteStmt : Stmt { ExprPtr expr; };
 struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
     // An `else if` chain is stored as nested IfStmts (each else_b holds the

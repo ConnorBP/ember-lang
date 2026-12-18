@@ -1,6 +1,7 @@
 // Malformed `.em` boundary regressions for C1/C2/D8.
 #include "em_file.hpp"
 #include "em_loader.hpp"
+#include "em_writer.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -130,6 +131,60 @@ int main() {
                 std::printf("FAIL move ownership\n");
                 ++failures;
             }
+        }
+    }
+
+    // --debug (EM_FLAG_CHECKED_ARITH): header flag bit 1 + the arithmetic-mode load policy.
+    {
+        auto build = [](uint32_t flags) {
+            std::vector<uint8_t> b;
+            u32(b, EM_MAGIC); u32(b, EM_VERSION_V1); u32(b, flags); u32(b, 1);
+            u32(b, 0); u32(b, 0); u32(b, 0);
+            u32(b, 0); u32(b, 0); u32(b, 0);
+            fn(b, 0); names(b, 0);
+            return b;
+        };
+        auto try_load = [&](uint32_t flags, EmArithMode mode, bool use_null_policy, bool* checked) {
+            const auto b = build(flags);
+            EmLoadPolicy pol{0u, true};
+            pol.arith_mode = mode;
+            LoadedModule out; std::string err;
+            bool ok = load_em_bytes(b.data(), b.size(), out, &err, nullptr, nullptr, nullptr,
+                                    use_null_policy ? nullptr : &pol);
+            if (checked) *checked = out.checked_arith;
+            if (!ok && err.rfind("em_loader:", 0) != 0) { std::printf("FAIL arith err prefix: %s\n", err.c_str()); ++failures; }
+            return ok;
+        };
+        auto expect = [&](const char* tag, bool got, bool want) {
+            if (got != want) { std::printf("FAIL arith %s: got %d want %d\n", tag, int(got), int(want)); ++failures; }
+        };
+        bool ck = false;
+        expect("flag2 ReleaseOnly refused", try_load(EM_FLAG_CHECKED_ARITH, EmArithMode::ReleaseOnly, false, nullptr), false);
+        expect("flag2 DebugOnly accepted", try_load(EM_FLAG_CHECKED_ARITH, EmArithMode::DebugOnly, false, &ck), true);
+        expect("flag2 sets checked_arith", ck, true);
+        expect("flag2 Any accepted", try_load(EM_FLAG_CHECKED_ARITH, EmArithMode::Any, false, &ck), true);
+        expect("flag2 Any sets checked_arith", ck, true);
+        expect("flag0 DebugOnly refused", try_load(0u, EmArithMode::DebugOnly, false, nullptr), false);
+        expect("flag0 ReleaseOnly accepted", try_load(0u, EmArithMode::ReleaseOnly, false, &ck), true);
+        expect("flag0 leaves checked_arith clear", ck, false);
+        expect("flag0 Any accepted", try_load(0u, EmArithMode::Any, false, nullptr), true);
+        expect("null policy refuses a debug module", try_load(EM_FLAG_CHECKED_ARITH, EmArithMode::Any, true, nullptr), false);
+        expect("flag bit0 (reserved) rejected", try_load(1u, EmArithMode::Any, false, nullptr), false);
+        expect("flag bit2 rejected", try_load(4u, EmArithMode::Any, false, nullptr), false);
+        expect("flag bit1|bit2 rejected", try_load(EM_FLAG_CHECKED_ARITH | 4u, EmArithMode::Any, false, nullptr), false);
+        // write -> load round-trip of the bit (v3 raw container)
+        for (bool dbg : {false, true}) {
+            EmModule m;
+            EmFunctionRecord r; r.name = "f"; r.slot_index = 0; r.code = {0xc3};
+            m.functions.push_back(r); m.entry_slot = 0; m.name_table.push_back({"f", 0});
+            m.checked_arith = dbg;
+            std::vector<uint8_t> bytes; std::string werr;
+            if (!write_em_bytes(m, bytes, &werr)) { std::printf("FAIL arith write: %s\n", werr.c_str()); ++failures; continue; }
+            EmLoadPolicy pol{0u, true}; pol.arith_mode = EmArithMode::Any;
+            LoadedModule out; std::string err;
+            bool ok = load_em_bytes(bytes.data(), bytes.size(), out, &err, nullptr, nullptr, nullptr, &pol);
+            expect(dbg ? "roundtrip debug loads" : "roundtrip release loads", ok, true);
+            expect(dbg ? "roundtrip debug bit" : "roundtrip release bit", out.checked_arith, dbg);
         }
     }
 

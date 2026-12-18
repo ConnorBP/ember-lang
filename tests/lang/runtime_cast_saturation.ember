@@ -1,0 +1,23 @@
+// expect: 42
+// float -> int `as` saturates at the target width (D4): 1e30 as i32 is i32 MAX
+// (it used to truncate the 64-bit result: 0 on x64, -1 in the interpreter),
+// NaN converts to 0 and -1e30 as i8 is -128. The matrix fixtures
+// (valid_math_f2i_*) cover every width, signedness and source type.
+@noinline fn big(x: f64) -> f64 { return x; }
+
+fn main() -> i64 {
+    let a: i32 = big(1e30) as i32;
+    if (a != 2147483647) { return 1; }
+    let n: f64 = big(0.0 / 0.0);
+    let b: i64 = n as i64;
+    if (b != 0) { return 2; }
+    let c: i8 = big(-1e30) as i8;
+    if (c as i64 != -128) { return 3; }
+    let d: u8 = big(1e30) as u8;
+    if (d != 255) { return 4; }
+    let e: u64 = big(-1.0) as u64;
+    if (e != 0) { return 5; }
+    let f: i64 = big(1e30) as i64;
+    if (f != 9223372036854775807) { return 6; }
+    return 42;
+}

@@ -1,0 +1,457 @@
+// expect: 42
+// matrix-case: c_u8 => 0
+// matrix-case: c_u8_d => 0
+// matrix-case: c_u16 => 0
+// matrix-case: c_u16_d => 0
+// matrix-case: c_u32 => 0
+// matrix-case: c_u32_d => 0
+// matrix-case: c_u64 => 0
+// matrix-case: c_u64_d => 0
+// Generated: float -> int `as` saturates at the target width (D4); see TYPE_SYSTEM.md 6.4.
+fn nop() {}
+@noinline fn vi8(x: i64) -> i8 { return x as i8; }
+@noinline fn vi16(x: i64) -> i16 { return x as i16; }
+@noinline fn vi32(x: i64) -> i32 { return x as i32; }
+@noinline fn vi64(x: i64) -> i64 { return x; }
+@noinline fn vu8(x: i64) -> u8 { return x as u8; }
+@noinline fn vu16(x: i64) -> u16 { return x as u16; }
+@noinline fn vu32(x: i64) -> u32 { return x as u32; }
+@noinline fn vu64(x: i64) -> u64 { return x as u64; }
+@noinline fn fd(x: f64) -> f64 { return x; }
+@noinline fn fs(x: f64) -> f32 { return x as f32; }
+
+fn c_u8() -> i64 {
+  let r1: u8 = fs((0.0 / 0.0)) as u8;
+  if (r1 != vu8(0)) { return 1; }
+  let r2: u8 = fs((1.0 / 0.0)) as u8;
+  if (r2 != vu8(255)) { return 2; }
+  let r3: u8 = fs((-1.0 / 0.0)) as u8;
+  if (r3 != vu8(0)) { return 3; }
+  let r4: u8 = fs(0.0) as u8;
+  if (r4 != vu8(0)) { return 4; }
+  let r5: u8 = fs(-0.0) as u8;
+  if (r5 != vu8(0)) { return 5; }
+  let r6: u8 = fs(0.5) as u8;
+  if (r6 != vu8(0)) { return 6; }
+  let r7: u8 = fs(-0.5) as u8;
+  if (r7 != vu8(0)) { return 7; }
+  let r8: u8 = fs(0.999000012874603271484375) as u8;
+  if (r8 != vu8(0)) { return 8; }
+  let r9: u8 = fs(-0.999000012874603271484375) as u8;
+  if (r9 != vu8(0)) { return 9; }
+  let r10: u8 = fs(1.0) as u8;
+  if (r10 != vu8(1)) { return 10; }
+  let r11: u8 = fs(-1.0) as u8;
+  if (r11 != vu8(0)) { return 11; }
+  let r12: u8 = fs(1.5) as u8;
+  if (r12 != vu8(1)) { return 12; }
+  let r13: u8 = fs(-1.5) as u8;
+  if (r13 != vu8(0)) { return 13; }
+  let r14: u8 = fs(1000000015047466219876688855040.0) as u8;
+  if (r14 != vu8(255)) { return 14; }
+  let r15: u8 = fs(-1000000015047466219876688855040.0) as u8;
+  if (r15 != vu8(0)) { return 15; }
+  let r16: u8 = fs(9223372036854775808.0) as u8;
+  if (r16 != vu8(255)) { return 16; }
+  let r17: u8 = fs(-9223372036854775808.0) as u8;
+  if (r17 != vu8(0)) { return 17; }
+  let r18: u8 = fs(18446744073709551616.0) as u8;
+  if (r18 != vu8(255)) { return 18; }
+  let r19: u8 = fs(300.70001220703125) as u8;
+  if (r19 != vu8(255)) { return 19; }
+  let r20: u8 = fs(-300.70001220703125) as u8;
+  if (r20 != vu8(0)) { return 20; }
+  let r21: u8 = fs(9223371487098961920.0) as u8;
+  if (r21 != vu8(255)) { return 21; }
+  let r22: u8 = fs(18446742974197923840.0) as u8;
+  if (r22 != vu8(255)) { return 22; }
+  let r23: u8 = fs(255.0) as u8;
+  if (r23 != vu8(255)) { return 23; }
+  let r24: u8 = fs(256.0) as u8;
+  if (r24 != vu8(255)) { return 24; }
+  let r25: u8 = fs(254.5) as u8;
+  if (r25 != vu8(254)) { return 25; }
+  return 0;
+}
+
+fn c_u8_d() -> i64 {
+  defer nop();
+  let r1: u8 = fs((0.0 / 0.0)) as u8;
+  if (r1 != vu8(0)) { return 1; }
+  let r2: u8 = fs((1.0 / 0.0)) as u8;
+  if (r2 != vu8(255)) { return 2; }
+  let r3: u8 = fs((-1.0 / 0.0)) as u8;
+  if (r3 != vu8(0)) { return 3; }
+  let r4: u8 = fs(0.0) as u8;
+  if (r4 != vu8(0)) { return 4; }
+  let r5: u8 = fs(-0.0) as u8;
+  if (r5 != vu8(0)) { return 5; }
+  let r6: u8 = fs(0.5) as u8;
+  if (r6 != vu8(0)) { return 6; }
+  let r7: u8 = fs(-0.5) as u8;
+  if (r7 != vu8(0)) { return 7; }
+  let r8: u8 = fs(0.999000012874603271484375) as u8;
+  if (r8 != vu8(0)) { return 8; }
+  let r9: u8 = fs(-0.999000012874603271484375) as u8;
+  if (r9 != vu8(0)) { return 9; }
+  let r10: u8 = fs(1.0) as u8;
+  if (r10 != vu8(1)) { return 10; }
+  let r11: u8 = fs(-1.0) as u8;
+  if (r11 != vu8(0)) { return 11; }
+  let r12: u8 = fs(1.5) as u8;
+  if (r12 != vu8(1)) { return 12; }
+  let r13: u8 = fs(-1.5) as u8;
+  if (r13 != vu8(0)) { return 13; }
+  let r14: u8 = fs(1000000015047466219876688855040.0) as u8;
+  if (r14 != vu8(255)) { return 14; }
+  let r15: u8 = fs(-1000000015047466219876688855040.0) as u8;
+  if (r15 != vu8(0)) { return 15; }
+  let r16: u8 = fs(9223372036854775808.0) as u8;
+  if (r16 != vu8(255)) { return 16; }
+  let r17: u8 = fs(-9223372036854775808.0) as u8;
+  if (r17 != vu8(0)) { return 17; }
+  let r18: u8 = fs(18446744073709551616.0) as u8;
+  if (r18 != vu8(255)) { return 18; }
+  let r19: u8 = fs(300.70001220703125) as u8;
+  if (r19 != vu8(255)) { return 19; }
+  let r20: u8 = fs(-300.70001220703125) as u8;
+  if (r20 != vu8(0)) { return 20; }
+  let r21: u8 = fs(9223371487098961920.0) as u8;
+  if (r21 != vu8(255)) { return 21; }
+  let r22: u8 = fs(18446742974197923840.0) as u8;
+  if (r22 != vu8(255)) { return 22; }
+  let r23: u8 = fs(255.0) as u8;
+  if (r23 != vu8(255)) { return 23; }
+  let r24: u8 = fs(256.0) as u8;
+  if (r24 != vu8(255)) { return 24; }
+  let r25: u8 = fs(254.5) as u8;
+  if (r25 != vu8(254)) { return 25; }
+  return 0;
+}
+
+fn c_u16() -> i64 {
+  let r1: u16 = fs((0.0 / 0.0)) as u16;
+  if (r1 != vu16(0)) { return 1; }
+  let r2: u16 = fs((1.0 / 0.0)) as u16;
+  if (r2 != vu16(65535)) { return 2; }
+  let r3: u16 = fs((-1.0 / 0.0)) as u16;
+  if (r3 != vu16(0)) { return 3; }
+  let r4: u16 = fs(0.0) as u16;
+  if (r4 != vu16(0)) { return 4; }
+  let r5: u16 = fs(-0.0) as u16;
+  if (r5 != vu16(0)) { return 5; }
+  let r6: u16 = fs(0.5) as u16;
+  if (r6 != vu16(0)) { return 6; }
+  let r7: u16 = fs(-0.5) as u16;
+  if (r7 != vu16(0)) { return 7; }
+  let r8: u16 = fs(0.999000012874603271484375) as u16;
+  if (r8 != vu16(0)) { return 8; }
+  let r9: u16 = fs(-0.999000012874603271484375) as u16;
+  if (r9 != vu16(0)) { return 9; }
+  let r10: u16 = fs(1.0) as u16;
+  if (r10 != vu16(1)) { return 10; }
+  let r11: u16 = fs(-1.0) as u16;
+  if (r11 != vu16(0)) { return 11; }
+  let r12: u16 = fs(1.5) as u16;
+  if (r12 != vu16(1)) { return 12; }
+  let r13: u16 = fs(-1.5) as u16;
+  if (r13 != vu16(0)) { return 13; }
+  let r14: u16 = fs(1000000015047466219876688855040.0) as u16;
+  if (r14 != vu16(65535)) { return 14; }
+  let r15: u16 = fs(-1000000015047466219876688855040.0) as u16;
+  if (r15 != vu16(0)) { return 15; }
+  let r16: u16 = fs(9223372036854775808.0) as u16;
+  if (r16 != vu16(65535)) { return 16; }
+  let r17: u16 = fs(-9223372036854775808.0) as u16;
+  if (r17 != vu16(0)) { return 17; }
+  let r18: u16 = fs(18446744073709551616.0) as u16;
+  if (r18 != vu16(65535)) { return 18; }
+  let r19: u16 = fs(300.70001220703125) as u16;
+  if (r19 != vu16(300)) { return 19; }
+  let r20: u16 = fs(-300.70001220703125) as u16;
+  if (r20 != vu16(0)) { return 20; }
+  let r21: u16 = fs(9223371487098961920.0) as u16;
+  if (r21 != vu16(65535)) { return 21; }
+  let r22: u16 = fs(18446742974197923840.0) as u16;
+  if (r22 != vu16(65535)) { return 22; }
+  let r23: u16 = fs(65535.0) as u16;
+  if (r23 != vu16(65535)) { return 23; }
+  let r24: u16 = fs(65536.0) as u16;
+  if (r24 != vu16(65535)) { return 24; }
+  let r25: u16 = fs(65534.5) as u16;
+  if (r25 != vu16(65534)) { return 25; }
+  return 0;
+}
+
+fn c_u16_d() -> i64 {
+  defer nop();
+  let r1: u16 = fs((0.0 / 0.0)) as u16;
+  if (r1 != vu16(0)) { return 1; }
+  let r2: u16 = fs((1.0 / 0.0)) as u16;
+  if (r2 != vu16(65535)) { return 2; }
+  let r3: u16 = fs((-1.0 / 0.0)) as u16;
+  if (r3 != vu16(0)) { return 3; }
+  let r4: u16 = fs(0.0) as u16;
+  if (r4 != vu16(0)) { return 4; }
+  let r5: u16 = fs(-0.0) as u16;
+  if (r5 != vu16(0)) { return 5; }
+  let r6: u16 = fs(0.5) as u16;
+  if (r6 != vu16(0)) { return 6; }
+  let r7: u16 = fs(-0.5) as u16;
+  if (r7 != vu16(0)) { return 7; }
+  let r8: u16 = fs(0.999000012874603271484375) as u16;
+  if (r8 != vu16(0)) { return 8; }
+  let r9: u16 = fs(-0.999000012874603271484375) as u16;
+  if (r9 != vu16(0)) { return 9; }
+  let r10: u16 = fs(1.0) as u16;
+  if (r10 != vu16(1)) { return 10; }
+  let r11: u16 = fs(-1.0) as u16;
+  if (r11 != vu16(0)) { return 11; }
+  let r12: u16 = fs(1.5) as u16;
+  if (r12 != vu16(1)) { return 12; }
+  let r13: u16 = fs(-1.5) as u16;
+  if (r13 != vu16(0)) { return 13; }
+  let r14: u16 = fs(1000000015047466219876688855040.0) as u16;
+  if (r14 != vu16(65535)) { return 14; }
+  let r15: u16 = fs(-1000000015047466219876688855040.0) as u16;
+  if (r15 != vu16(0)) { return 15; }
+  let r16: u16 = fs(9223372036854775808.0) as u16;
+  if (r16 != vu16(65535)) { return 16; }
+  let r17: u16 = fs(-9223372036854775808.0) as u16;
+  if (r17 != vu16(0)) { return 17; }
+  let r18: u16 = fs(18446744073709551616.0) as u16;
+  if (r18 != vu16(65535)) { return 18; }
+  let r19: u16 = fs(300.70001220703125) as u16;
+  if (r19 != vu16(300)) { return 19; }
+  let r20: u16 = fs(-300.70001220703125) as u16;
+  if (r20 != vu16(0)) { return 20; }
+  let r21: u16 = fs(9223371487098961920.0) as u16;
+  if (r21 != vu16(65535)) { return 21; }
+  let r22: u16 = fs(18446742974197923840.0) as u16;
+  if (r22 != vu16(65535)) { return 22; }
+  let r23: u16 = fs(65535.0) as u16;
+  if (r23 != vu16(65535)) { return 23; }
+  let r24: u16 = fs(65536.0) as u16;
+  if (r24 != vu16(65535)) { return 24; }
+  let r25: u16 = fs(65534.5) as u16;
+  if (r25 != vu16(65534)) { return 25; }
+  return 0;
+}
+
+fn c_u32() -> i64 {
+  let r1: u32 = fs((0.0 / 0.0)) as u32;
+  if (r1 != vu32(0)) { return 1; }
+  let r2: u32 = fs((1.0 / 0.0)) as u32;
+  if (r2 != vu32(4294967295)) { return 2; }
+  let r3: u32 = fs((-1.0 / 0.0)) as u32;
+  if (r3 != vu32(0)) { return 3; }
+  let r4: u32 = fs(0.0) as u32;
+  if (r4 != vu32(0)) { return 4; }
+  let r5: u32 = fs(-0.0) as u32;
+  if (r5 != vu32(0)) { return 5; }
+  let r6: u32 = fs(0.5) as u32;
+  if (r6 != vu32(0)) { return 6; }
+  let r7: u32 = fs(-0.5) as u32;
+  if (r7 != vu32(0)) { return 7; }
+  let r8: u32 = fs(0.999000012874603271484375) as u32;
+  if (r8 != vu32(0)) { return 8; }
+  let r9: u32 = fs(-0.999000012874603271484375) as u32;
+  if (r9 != vu32(0)) { return 9; }
+  let r10: u32 = fs(1.0) as u32;
+  if (r10 != vu32(1)) { return 10; }
+  let r11: u32 = fs(-1.0) as u32;
+  if (r11 != vu32(0)) { return 11; }
+  let r12: u32 = fs(1.5) as u32;
+  if (r12 != vu32(1)) { return 12; }
+  let r13: u32 = fs(-1.5) as u32;
+  if (r13 != vu32(0)) { return 13; }
+  let r14: u32 = fs(1000000015047466219876688855040.0) as u32;
+  if (r14 != vu32(4294967295)) { return 14; }
+  let r15: u32 = fs(-1000000015047466219876688855040.0) as u32;
+  if (r15 != vu32(0)) { return 15; }
+  let r16: u32 = fs(9223372036854775808.0) as u32;
+  if (r16 != vu32(4294967295)) { return 16; }
+  let r17: u32 = fs(-9223372036854775808.0) as u32;
+  if (r17 != vu32(0)) { return 17; }
+  let r18: u32 = fs(18446744073709551616.0) as u32;
+  if (r18 != vu32(4294967295)) { return 18; }
+  let r19: u32 = fs(300.70001220703125) as u32;
+  if (r19 != vu32(300)) { return 19; }
+  let r20: u32 = fs(-300.70001220703125) as u32;
+  if (r20 != vu32(0)) { return 20; }
+  let r21: u32 = fs(9223371487098961920.0) as u32;
+  if (r21 != vu32(4294967295)) { return 21; }
+  let r22: u32 = fs(18446742974197923840.0) as u32;
+  if (r22 != vu32(4294967295)) { return 22; }
+  let r23: u32 = fs(4294967296.0) as u32;
+  if (r23 != vu32(4294967295)) { return 23; }
+  return 0;
+}
+
+fn c_u32_d() -> i64 {
+  defer nop();
+  let r1: u32 = fs((0.0 / 0.0)) as u32;
+  if (r1 != vu32(0)) { return 1; }
+  let r2: u32 = fs((1.0 / 0.0)) as u32;
+  if (r2 != vu32(4294967295)) { return 2; }
+  let r3: u32 = fs((-1.0 / 0.0)) as u32;
+  if (r3 != vu32(0)) { return 3; }
+  let r4: u32 = fs(0.0) as u32;
+  if (r4 != vu32(0)) { return 4; }
+  let r5: u32 = fs(-0.0) as u32;
+  if (r5 != vu32(0)) { return 5; }
+  let r6: u32 = fs(0.5) as u32;
+  if (r6 != vu32(0)) { return 6; }
+  let r7: u32 = fs(-0.5) as u32;
+  if (r7 != vu32(0)) { return 7; }
+  let r8: u32 = fs(0.999000012874603271484375) as u32;
+  if (r8 != vu32(0)) { return 8; }
+  let r9: u32 = fs(-0.999000012874603271484375) as u32;
+  if (r9 != vu32(0)) { return 9; }
+  let r10: u32 = fs(1.0) as u32;
+  if (r10 != vu32(1)) { return 10; }
+  let r11: u32 = fs(-1.0) as u32;
+  if (r11 != vu32(0)) { return 11; }
+  let r12: u32 = fs(1.5) as u32;
+  if (r12 != vu32(1)) { return 12; }
+  let r13: u32 = fs(-1.5) as u32;
+  if (r13 != vu32(0)) { return 13; }
+  let r14: u32 = fs(1000000015047466219876688855040.0) as u32;
+  if (r14 != vu32(4294967295)) { return 14; }
+  let r15: u32 = fs(-1000000015047466219876688855040.0) as u32;
+  if (r15 != vu32(0)) { return 15; }
+  let r16: u32 = fs(9223372036854775808.0) as u32;
+  if (r16 != vu32(4294967295)) { return 16; }
+  let r17: u32 = fs(-9223372036854775808.0) as u32;
+  if (r17 != vu32(0)) { return 17; }
+  let r18: u32 = fs(18446744073709551616.0) as u32;
+  if (r18 != vu32(4294967295)) { return 18; }
+  let r19: u32 = fs(300.70001220703125) as u32;
+  if (r19 != vu32(300)) { return 19; }
+  let r20: u32 = fs(-300.70001220703125) as u32;
+  if (r20 != vu32(0)) { return 20; }
+  let r21: u32 = fs(9223371487098961920.0) as u32;
+  if (r21 != vu32(4294967295)) { return 21; }
+  let r22: u32 = fs(18446742974197923840.0) as u32;
+  if (r22 != vu32(4294967295)) { return 22; }
+  let r23: u32 = fs(4294967296.0) as u32;
+  if (r23 != vu32(4294967295)) { return 23; }
+  return 0;
+}
+
+fn c_u64() -> i64 {
+  let r1: u64 = fs((0.0 / 0.0)) as u64;
+  if (r1 != vu64(0)) { return 1; }
+  let r2: u64 = fs((1.0 / 0.0)) as u64;
+  if (r2 != vu64(0 - 1)) { return 2; }
+  let r3: u64 = fs((-1.0 / 0.0)) as u64;
+  if (r3 != vu64(0)) { return 3; }
+  let r4: u64 = fs(0.0) as u64;
+  if (r4 != vu64(0)) { return 4; }
+  let r5: u64 = fs(-0.0) as u64;
+  if (r5 != vu64(0)) { return 5; }
+  let r6: u64 = fs(0.5) as u64;
+  if (r6 != vu64(0)) { return 6; }
+  let r7: u64 = fs(-0.5) as u64;
+  if (r7 != vu64(0)) { return 7; }
+  let r8: u64 = fs(0.999000012874603271484375) as u64;
+  if (r8 != vu64(0)) { return 8; }
+  let r9: u64 = fs(-0.999000012874603271484375) as u64;
+  if (r9 != vu64(0)) { return 9; }
+  let r10: u64 = fs(1.0) as u64;
+  if (r10 != vu64(1)) { return 10; }
+  let r11: u64 = fs(-1.0) as u64;
+  if (r11 != vu64(0)) { return 11; }
+  let r12: u64 = fs(1.5) as u64;
+  if (r12 != vu64(1)) { return 12; }
+  let r13: u64 = fs(-1.5) as u64;
+  if (r13 != vu64(0)) { return 13; }
+  let r14: u64 = fs(1000000015047466219876688855040.0) as u64;
+  if (r14 != vu64(0 - 1)) { return 14; }
+  let r15: u64 = fs(-1000000015047466219876688855040.0) as u64;
+  if (r15 != vu64(0)) { return 15; }
+  let r16: u64 = fs(9223372036854775808.0) as u64;
+  if (r16 != vu64(((0 - 9223372036854775807) - 1))) { return 16; }
+  let r17: u64 = fs(-9223372036854775808.0) as u64;
+  if (r17 != vu64(0)) { return 17; }
+  let r18: u64 = fs(18446744073709551616.0) as u64;
+  if (r18 != vu64(0 - 1)) { return 18; }
+  let r19: u64 = fs(300.70001220703125) as u64;
+  if (r19 != vu64(300)) { return 19; }
+  let r20: u64 = fs(-300.70001220703125) as u64;
+  if (r20 != vu64(0)) { return 20; }
+  let r21: u64 = fs(9223371487098961920.0) as u64;
+  if (r21 != vu64(9223371487098961920)) { return 21; }
+  let r22: u64 = fs(18446742974197923840.0) as u64;
+  if (r22 != vu64(0 - 1099511627776)) { return 22; }
+  return 0;
+}
+
+fn c_u64_d() -> i64 {
+  defer nop();
+  let r1: u64 = fs((0.0 / 0.0)) as u64;
+  if (r1 != vu64(0)) { return 1; }
+  let r2: u64 = fs((1.0 / 0.0)) as u64;
+  if (r2 != vu64(0 - 1)) { return 2; }
+  let r3: u64 = fs((-1.0 / 0.0)) as u64;
+  if (r3 != vu64(0)) { return 3; }
+  let r4: u64 = fs(0.0) as u64;
+  if (r4 != vu64(0)) { return 4; }
+  let r5: u64 = fs(-0.0) as u64;
+  if (r5 != vu64(0)) { return 5; }
+  let r6: u64 = fs(0.5) as u64;
+  if (r6 != vu64(0)) { return 6; }
+  let r7: u64 = fs(-0.5) as u64;
+  if (r7 != vu64(0)) { return 7; }
+  let r8: u64 = fs(0.999000012874603271484375) as u64;
+  if (r8 != vu64(0)) { return 8; }
+  let r9: u64 = fs(-0.999000012874603271484375) as u64;
+  if (r9 != vu64(0)) { return 9; }
+  let r10: u64 = fs(1.0) as u64;
+  if (r10 != vu64(1)) { return 10; }
+  let r11: u64 = fs(-1.0) as u64;
+  if (r11 != vu64(0)) { return 11; }
+  let r12: u64 = fs(1.5) as u64;
+  if (r12 != vu64(1)) { return 12; }
+  let r13: u64 = fs(-1.5) as u64;
+  if (r13 != vu64(0)) { return 13; }
+  let r14: u64 = fs(1000000015047466219876688855040.0) as u64;
+  if (r14 != vu64(0 - 1)) { return 14; }
+  let r15: u64 = fs(-1000000015047466219876688855040.0) as u64;
+  if (r15 != vu64(0)) { return 15; }
+  let r16: u64 = fs(9223372036854775808.0) as u64;
+  if (r16 != vu64(((0 - 9223372036854775807) - 1))) { return 16; }
+  let r17: u64 = fs(-9223372036854775808.0) as u64;
+  if (r17 != vu64(0)) { return 17; }
+  let r18: u64 = fs(18446744073709551616.0) as u64;
+  if (r18 != vu64(0 - 1)) { return 18; }
+  let r19: u64 = fs(300.70001220703125) as u64;
+  if (r19 != vu64(300)) { return 19; }
+  let r20: u64 = fs(-300.70001220703125) as u64;
+  if (r20 != vu64(0)) { return 20; }
+  let r21: u64 = fs(9223371487098961920.0) as u64;
+  if (r21 != vu64(9223371487098961920)) { return 21; }
+  let r22: u64 = fs(18446742974197923840.0) as u64;
+  if (r22 != vu64(0 - 1099511627776)) { return 22; }
+  return 0;
+}
+fn main() -> i64 {
+  let mut r: i64 = 0;
+  r = c_u8();
+  if (r != 0) { return r; }
+  r = c_u8_d();
+  if (r != 0) { return r; }
+  r = c_u16();
+  if (r != 0) { return r; }
+  r = c_u16_d();
+  if (r != 0) { return r; }
+  r = c_u32();
+  if (r != 0) { return r; }
+  r = c_u32_d();
+  if (r != 0) { return r; }
+  r = c_u64();
+  if (r != 0) { return r; }
+  r = c_u64_d();
+  if (r != 0) { return r; }
+  return 42;
+}

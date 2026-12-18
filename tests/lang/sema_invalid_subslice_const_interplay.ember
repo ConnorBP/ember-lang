@@ -1,0 +1,14 @@
+// expect-error: is const
+// expect-error-count: 2
+// GA-LANG-04 x GA-SAFE-01b: a sub-slice of a const array is a view of const
+// storage, exactly like the whole view A[..]. Writing through it in place and
+// passing it to a writing callee are both errors (this was valid before the
+// const deep-immutability rules landed; the read-only form is
+// valid_subslice_const_read.ember).
+const A: i64[3] = [1, 2, 3];
+fn w(s: i64[]) { s[0] = 9; }
+fn main() -> i64 {
+    A[1..][0] = 5;
+    w(A[2..]);
+    return A[1] * 10 + A[2];
+}
