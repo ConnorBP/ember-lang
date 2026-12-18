@@ -3,7 +3,7 @@
 // can compare the arithmetic semantics of every backend against one expectation.
 //
 //   math_matrix_runner --backend interp|tw|a64-emit [--debug] [--passes SPEC] [--mba]
-//                      (--fn NAME | --all-cases) FILE
+//                      [--gc-env] (--fn NAME | --all-cases) FILE
 //
 //   interp    lower (+ passes) and run through the ThinIR interpreter
 //   tw        the x86-64 tree-walker (codegen.cpp), executed natively (x86-64 hosts only)
@@ -13,6 +13,15 @@
 // prints "ember: RUNTIME TRAP: <detail> (<reason>)" to stderr and exits 70, a compile
 // error exits 2. With --all-cases main and every matrix-case run in ONE process and
 // one line per case is printed: "CASE <fn> RESULT <n>" or "CASE <fn> TRAP <reason>".
+//
+// GC programs: the ext_gc natives (gc_collect, gc_live, ...) are registered, the GC heap
+// is reset per case and attached to the run context with the precise global-root
+// descriptor, and ctx.use_gc_env is set when the program uses the GC heap (or --gc-env
+// forces it), so interp and tw both build and publish GC frame records. Limits of the
+// tw backend: no context register (so no try/catch), only the ext_gc natives (no
+// string/array/coroutine/thread natives), and on non-Windows hosts each ext_gc native is
+// reached through an ms_abi trampoline (integer-only signatures; anything else fails
+// closed). tests/run_math_matrix.sh does not feed GC files to this runner.
 
 #include "../src/engine.hpp"
 #include "../src/dispatch_table.hpp"
@@ -29,7 +38,9 @@
 #include "../src/ember_pass_registry.hpp"
 #include "../src/ember_pass_pipeline.hpp"
 #include "../src/jit_memory.hpp"
+#include "../src/gc_roots.hpp"
 #include "../extensions/opt/ext_opt.hpp"
+#include "../extensions/gc/ext_gc.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -66,6 +77,7 @@ struct Opts {
     bool debug = false;
     bool mba = false;
     bool all_cases = false;
+    bool gc_env = false;
 };
 
 // Everything the three backends share after the front end.
@@ -79,6 +91,7 @@ struct Module {
     HostGlobalsLayout tgl;
     std::vector<uint8_t> gb_store;
     std::vector<uint8_t> allowlist;
+    gc::GcGlobalRoots gc_roots;
     CodeGenCtx ctx;
     std::vector<std::string> cases;  // matrix-case entry points (in file order)
     std::string source;
@@ -99,6 +112,41 @@ std::vector<std::string> parse_cases(const std::string& src) {
     }
     return out;
 }
+
+#if MM_HAVE_TW && !defined(_WIN32)
+// The ext_gc natives are SysV; tree-walker code calls natives with the Win64 ABI. Wrap
+// each one in an ms_abi thunk (integer args only, at most 4 words).
+void* g_mm_real[16];
+typedef int64_t (*MmSysV4)(int64_t, int64_t, int64_t, int64_t);
+template <int I> MM_W64 int64_t mm_thunk(int64_t a, int64_t b, int64_t c, int64_t d) {
+    return reinterpret_cast<MmSysV4>(g_mm_real[I])(a, b, c, d);
+}
+template <int... Is> struct MmThunks { static inline void* const v[] = { reinterpret_cast<void*>(&mm_thunk<Is>)... }; };
+template <int N, int... Is> struct MmMk : MmMk<N - 1, N - 1, Is...> {};
+template <int... Is> struct MmMk<0, Is...> { using T = MmThunks<Is...>; };
+
+bool wrap_natives_ms_abi(std::unordered_map<std::string, NativeSig>& natives) {
+    int n = 0;
+    for (auto& kv : natives) {
+        NativeSig& s = kv.second;
+        int words = 0;
+        bool ok = !s.ret.is_float() && s.fn_ptr != nullptr;
+        for (auto& p : s.params) {
+            if (p.is_float() || p.is_slice || p.is_lambda) ok = false;
+            ++words;
+        }
+        if (words > 4 || n >= 16) ok = false;
+        if (!ok) {
+            std::fprintf(stderr, "ember: tw: cannot wrap native '%s' in an ms_abi thunk\n", kv.first.c_str());
+            return false;
+        }
+        g_mm_real[n] = s.fn_ptr;
+        s.fn_ptr = MmMk<16>::T::v[n];
+        ++n;
+    }
+    return true;
+}
+#endif
 
 // Reset the globals block to zero and evaluate the initializers (as ember_cli does).
 void init_globals(Module& m) {
@@ -127,8 +175,13 @@ bool front_end(Module& m, const Opts& o) {
     for (auto& fn : m.prog.funcs) { m.slots[fn.name] = si; fn.slot = si++; }
     m.layouts = build_struct_layouts(m.prog);
     m.prog.string_xor_key = 0;
+    ext_gc::register_natives(m.natives);
+#if MM_HAVE_TW && !defined(_WIN32)
+    if (o.backend == "tw" && !wrap_natives_ms_abi(m.natives)) return false;
+#endif
     SemaLimits limits;
     limits.checked_arith = o.debug;
+    limits.gc_env = o.gc_env;
     auto sr = sema(m.prog, m.natives, m.slots, 0, &m.overloads, &m.layouts, nullptr, &limits);
     if (!sr.ok) {
         std::fprintf(stderr, "ember: sema errors (%zu):\n", sr.errors.size());
@@ -145,6 +198,14 @@ bool front_end(Module& m, const Opts& o) {
     m.gb.base = int64_t(reinterpret_cast<intptr_t>(m.gb_store.data()));
     g_globals_for_codegen = &m.gb;
     init_globals(m);
+    m.gc_roots.base = uint64_t(m.gb.base);
+    for (const auto& g : m.prog.globals) {
+        if (!g.ty) continue;
+        auto oit = m.gb.offsets.find(g.key());
+        if (oit != m.gb.offsets.end())
+            collect_gc_ref_offsets(g.ty.get(), int32_t(oit->second), &m.layouts, m.gc_roots.offs);
+    }
+    m.ctx.use_gc_env = m.prog.uses_gc_heap || o.gc_env;
     m.ctx.checked_arith = o.debug;
     m.ctx.globals_base = m.gb.base;
     m.ctx.globals_index = &m.gb.index;
@@ -229,8 +290,13 @@ CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
     ectx->budget_remaining = 1000000000;
     ectx->max_call_depth = 512;
     bool trapped = false;
+    ext_gc::gc_init();
+    ext_gc::gc_reset();
+    ectx->gc_frame_head = nullptr;
+    ext_gc::gc_attach_context(ectx.get(), m.gc_roots.empty() ? nullptr : &m.gc_roots);
     int64_t v = interpret_thin_i64_safe(*st.dispatch[it->second], st.dispatch, m.ctx, ectx.get(),
                                         nullptr, 0, &trapped);
+    ext_gc::gc_detach_context(ectx.get());
     if (trapped) {
         r.trapped = true;
         r.reason = trap_reason_str(ectx->last_trap);
@@ -273,7 +339,7 @@ int64_t tw_call(void* entry, bool* trapped) {
 static void usage() {
     std::fprintf(stderr,
         "usage: math_matrix_runner --backend interp|tw|a64-emit [--debug] [--passes SPEC] [--mba]\n"
-        "                          (--fn NAME | --all-cases) FILE\n");
+        "                          [--gc-env] (--fn NAME | --all-cases) FILE\n");
 }
 
 static int report(const Opts& o, const std::string& fn, const CaseResult& r) {
@@ -298,6 +364,7 @@ int main(int argc, char** argv) {
         else if (a == "--fn" && i + 1 < argc) o.fn = argv[++i];
         else if (a == "--debug") o.debug = true;
         else if (a == "--mba") o.mba = true;
+        else if (a == "--gc-env") o.gc_env = true;
         else if (a == "--all-cases") o.all_cases = true;
         else if (!a.empty() && a[0] != '-' && o.file.empty()) o.file = a;
         else { usage(); return 2; }
@@ -345,6 +412,7 @@ int main(int argc, char** argv) {
     g_tw_ctx = ectx.get();
     m.ctx.trap_stub = reinterpret_cast<void*>(&mm_tw_trap);
     m.ctx.trap_ctx = ectx.get();
+    m.ctx.gc_frame_head_ptr = reinterpret_cast<void**>(&ectx->gc_frame_head);
     DispatchTable table(m.prog.funcs.size());
     m.ctx.dispatch_base = int64_t(table.base());
     std::vector<CompiledFn> fns;
@@ -369,7 +437,12 @@ int main(int argc, char** argv) {
             ectx->last_trap = TrapReason::None;
             ectx->last_error.clear();
             bool trapped = false;
+            ext_gc::gc_init();
+            ext_gc::gc_reset();
+            ectx->gc_frame_head = nullptr;
+            ext_gc::gc_attach_context(ectx.get(), m.gc_roots.empty() ? nullptr : &m.gc_roots);
             int64_t v = tw_call(table.get(it->second), &trapped);
+            ext_gc::gc_detach_context(ectx.get());
             if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error; }
             else r.value = v;
         }
