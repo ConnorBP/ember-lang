@@ -669,7 +669,7 @@ endif()
 if(NOT EMBER_WASM_INTERP)
     find_program(BASH_EXE bash REQUIRED)
     add_executable(math_matrix_runner tests/math_matrix_runner.cpp)
-    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_ed25519 ember_ext_opt)
+    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_import ember_ed25519 ember_ext_opt)
     add_test(NAME math_semantics_matrix
         COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_math_matrix.sh
                 $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>

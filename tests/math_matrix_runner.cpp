@@ -29,17 +29,21 @@
 #include "../src/ember_pass_registry.hpp"
 #include "../src/ember_pass_pipeline.hpp"
 #include "../src/jit_memory.hpp"
+#include "../src/import.hpp"
+#include "../src/source_map.hpp"
 #include "../extensions/opt/ext_opt.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace ember;
@@ -82,6 +86,7 @@ struct Module {
     CodeGenCtx ctx;
     std::vector<std::string> cases;  // matrix-case entry points (in file order)
     std::string source;
+    std::shared_ptr<SourceMap> smap;
 };
 
 std::vector<std::string> parse_cases(const std::string& src) {
@@ -116,7 +121,19 @@ bool front_end(Module& m, const Opts& o) {
     std::ifstream in(o.file, std::ios::binary);
     if (!in) { std::fprintf(stderr, "ember: cannot open %s\n", o.file.c_str()); return false; }
     std::stringstream ss; ss << in.rdbuf();
-    m.source = ss.str();
+    std::string raw = ss.str();
+    m.smap = std::make_shared<SourceMap>();
+    {
+        namespace fs = std::filesystem;
+        std::unordered_set<std::string> seen;
+        try {
+            seen.insert(fs::weakly_canonical(fs::path(o.file)).string());
+            m.source = resolve_imports(raw, fs::path(o.file).parent_path().string(), seen, m.smap.get(), o.file);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "ember: import error: %s\n", e.what());
+            return false;
+        }
+    }
     m.cases = parse_cases(m.source);
     auto lr = tokenize(m.source, o.file.c_str());
     if (!lr.ok) { std::fprintf(stderr, "ember: lex error: %s\n", lr.error.c_str()); return false; }
@@ -268,6 +285,24 @@ int64_t tw_call(void* entry, bool* trapped) {
 }
 #endif
 
+// EMBER_CODE_DUMP=<dir>: <id>.bin per function + index.txt (release-identity tooling).
+struct CodeDump {
+    std::string dir, idx;
+    bool on = false;
+    CodeDump() {
+        const char* d = std::getenv("EMBER_CODE_DUMP");
+        if (d && *d) { dir = d; on = true; std::error_code ec; std::filesystem::create_directories(dir, ec); }
+    }
+    void add(int id, const std::string& name, const uint8_t* p, size_t n) {
+        std::string path = dir + "/" + std::to_string(id) + ".bin";
+        if (FILE* f = std::fopen(path.c_str(), "wb")) { if (n) std::fwrite(p, 1, n, f); std::fclose(f); }
+        idx += std::to_string(id) + " " + name + " " + std::to_string(n) + "\n";
+    }
+    void finish() {
+        if (FILE* f = std::fopen((dir + "/index.txt").c_str(), "wb")) { std::fwrite(idx.data(), 1, idx.size(), f); std::fclose(f); }
+    }
+};
+
 }  // namespace
 
 static void usage() {
@@ -317,14 +352,19 @@ int main(int argc, char** argv) {
         InterpState st;
         if (!lower_all(m, o, pl, st)) return 2;
         if (o.backend == "a64-emit") {
+            CodeDump cd;
+            int ai = 0;
             for (auto& thf : st.thfs) {
                 try {
-                    (void)emit_arm64(thf, m.ctx);
+                    auto cf = emit_arm64(thf, m.ctx);
+                    if (cd.on) cd.add(ai, thf.name, cf.bytes.data(), cf.bytes.size());
+                    ++ai;
                 } catch (const std::exception& e) {
                     std::fprintf(stderr, "ember: emit_arm64 %s: %s\n", thf.name.c_str(), e.what());
                     return 2;
                 }
             }
+            if (cd.on) cd.finish();
             return 0;
         }
         int rc = 0;
@@ -358,6 +398,15 @@ int main(int argc, char** argv) {
         if (!finalize(cf)) { std::fprintf(stderr, "ember: tw finalize failed\n"); return 2; }
         table.set(fn.slot, cf.entry);
         fns.push_back(std::move(cf));
+    }
+    {
+        CodeDump cd;
+        if (cd.on) {
+            for (size_t i = 0; i < fns.size(); ++i)
+                cd.add(m.prog.funcs[i].slot, m.prog.funcs[i].name, fns[i].bytes.data(), fns[i].bytes.size());
+            cd.finish();
+            return 0;
+        }
     }
     int rc = 0;
     for (auto& e : entries) {

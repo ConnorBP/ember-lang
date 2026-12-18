@@ -1457,6 +1457,29 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         do_cleanup(); return {0};
     }
 
+    // ---- EMBER_CODE_DUMP=<dir>: write every function's emitted bytes and stop
+    // (tests/release-identity tooling; never runs the program). ----
+    if (const char* dump_dir = std::getenv("EMBER_CODE_DUMP"); dump_dir && *dump_dir) {
+        std::error_code dec;
+        fs::create_directories(dump_dir, dec);
+        std::string idx;
+        for (size_t i = 0; i < pr.program.funcs.size() && i < fns.size(); ++i) {
+            const auto& fn = pr.program.funcs[i];
+            const auto& cf = fns[i];
+            std::string p = std::string(dump_dir) + "/" + std::to_string(fn.slot) + ".bin";
+            if (FILE* f = std::fopen(p.c_str(), "wb")) {
+                if (!cf.bytes.empty()) std::fwrite(cf.bytes.data(), 1, cf.bytes.size(), f);
+                std::fclose(f);
+            }
+            idx += std::to_string(fn.slot) + " " + fn.name + " " + std::to_string(cf.bytes.size()) + "\n";
+        }
+        if (FILE* f = std::fopen((std::string(dump_dir) + "/index.txt").c_str(), "wb")) {
+            std::fwrite(idx.data(), 1, idx.size(), f);
+            std::fclose(f);
+        }
+        do_cleanup(); return {0};
+    }
+
     // ---- optional dump (reloc capture print, em_roundtrip style) ----
     if (opts.dump) {
         for (size_t i = 0; i < pr.program.funcs.size(); ++i) {
