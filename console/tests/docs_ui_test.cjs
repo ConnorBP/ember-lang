@@ -388,11 +388,11 @@ section('insert scan');
   eq(scan('a = 1.5e3 + 2f;').spans, [], 'numbers with exponent and suffix hold no span');
   const shipped = [
     'hello.ember', 'last_ember.ember', 'warmlings.ember', 'homefire.ember', 'ridge_run.ember', 'mosskeep.ember', 'iron_crater.ember',
-    'ember_pong.ember', 'cinder_run.ember', 'ember_pinball.ember', 'blaze_maze.ember', 'steamworks.ember', 'tidewatch.ember', 'sunward.ember'
+    'ember_pong.ember', 'cinder_run.ember', 'ember_pinball.ember', 'blaze_maze.ember', 'steamworks.ember', 'tidewatch.ember', 'sunward.ember', 'updraft.ember'
   ].map((f) => path.join(REPO, 'console', 'carts', f)).filter((f) => fs.existsSync(f));
   const SPANS_R6 = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
   const maskR6 = (code) => code.replace(new RegExp(SPANS_R6, 'g'), (t) => t.replace(/[^\n]/g, ' '));
-  check(shipped.length === 14, 'the fourteen shipped carts are found');
+  check(shipped.length === 15, 'the fifteen shipped carts are found');
   shipped.forEach((f) => { const code = fs.readFileSync(f, 'utf8'); check(P.maskCode(code) === maskR6(code), 'maskCode equals the round 6 mask on ' + path.basename(f)); check(!P.scanCode(code).lexError, path.basename(f) + ' has no lex error'); });
 }
 
