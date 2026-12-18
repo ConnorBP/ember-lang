@@ -1,0 +1,269 @@
+// UPDRAFT - an endless vertical bouncer for Ember Pocket.
+//
+// Every night one spark escapes the hearth and tries to ride the heat up the chimney to see the stars. Tonight it
+// is Flick, a living cinder. Flick is too hot to touch anything, so every ledge it lands on pops it straight back
+// up. Steer left and right (the flue is round: leave one side and you come in from the other), bounce from ledge
+// to ledge up the endless flue, and do not fall back into the dark.
+//
+//   LEFT / RIGHT   steer in the air
+//   A              flare: a short flame jet above Flick that knocks out soot bats and cold drips
+//   START          pause / start a run
+//   SELECT         global scoreboard (title and game over)
+//   B              back to the title (game over)
+//
+// Ledges: brick lips (solid), damper plates (they drift), charred ash (crumbles once you land), bellows pads
+// (land on the pad for a huge launch) and iron draft vents (a long lift). Pick up sparks (score), gusts (a long
+// updraft) and ember shells (one free hit). Soot bats and cold drips douse you; a flare, a bat-stomp or any
+// boost knocks them out.
+//
+// Remix it: VXMAX (how fast you steer), G and VB (floaty or snappy, the generator re-measures reach at boot so
+// the level stays fair), and the tier tables in constants.ember (how fast the climb gets hard).
+
+// the palette, buttons, tuning, tier tables, sprite ids and every global
+import "constants.ember";
+// all the pixel art
+import "sprites.ember";
+// the tunes, sound effects and jingles
+import "audio.ember";
+// the boot-time reach tables and Flick's exact integer tick
+import "physics.ember";
+// the seeded level generator and its fairness rules
+import "gen.ember";
+// pools, ledges, hazards, pickups, the flare and the title demo's pilot
+import "world.ember";
+// drawing the flue
+import "render.ember";
+// HUD, banner and the title, pause and game-over cards
+import "hud.ember";
+// the shared global-scoreboard screen (same file as the other arcade carts)
+import "scoreboard.ember";
+
+fn reset_run(seed: i64) {
+    g_paused = false;
+    g_x = 76 * FP;
+    g_alt = FLOOR_ALT * FP;
+    g_vx = 0;
+    g_vy = VB;
+    g_lift_t = 0;
+    g_lift_v = 0;
+    g_boost = 0;
+    g_invul_t = 0;
+    g_shield = false;
+    g_squash = 0;
+    g_land_slot = -1;
+    g_cam = 0;
+    g_max_alt = FLOOR_ALT;
+    g_face = 1;
+    g_flare_t = 0;
+    g_flare_cd = 0;
+    g_height = 0;
+    g_score = 0;
+    g_bonus = 0;
+    g_sparks = 0;
+    g_knockouts = 0;
+    g_pool_full = 0;
+    g_tier = 0;
+    g_banner_t = 0;
+    g_banner_tier = 0;
+    g_new_best = false;
+    g_dying_t = 0;
+    g_die_why = 0;
+    g_over_t = 0;
+    g_shake = 0;
+    g_seq_i = -1;
+    clear_world();
+    gen_begin(seed);
+    copy_emits();
+    spawn_rows(64);
+}
+
+// the attract run behind the title: a fixed level flown by demo_input(), quiet and never saved
+fn start_demo() {
+    g_demo = true;
+    g_demo_t = 0;
+    reset_run(DEMO_SEED);
+}
+
+fn start_play() {
+    g_demo = false;
+    g_run_seed = 1 + rnd(1000000);
+    reset_run(g_run_seed);
+    g_mode = M_PLAY;
+    g_t = 0;
+    g_runs += 1;
+    save(SAV_RUNS, g_runs);
+    g_banner_t = 90;
+    sync_music();
+    play_jingle(0);
+}
+
+// records are saved on the tick Flick dies, so a reset during the animation never loses them
+fn start_dying(why: i64) {
+    g_mode = M_DYING;
+    g_dying_t = 48;
+    g_die_why = why;
+    g_flare_t = 0;
+    g_boost = 0;
+    g_lift_t = 0;
+    if (why == 2) {
+        g_vy = 300;
+        g_shake = 12;
+        sfx_douse();
+    } else {
+        sfx_fall();
+    }
+    g_new_best = false;
+    if (g_height > g_best_h) {
+        g_best_h = g_height;
+        g_new_best = true;
+        save(SAV_BEST_H, g_best_h);
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        save(SAV_BEST_SCORE, g_best_score);
+    }
+    g_life_sparks += g_sparks;
+    save(SAV_SPARKS, g_life_sparks);
+}
+
+fn world_step(dir: i64, flare_press: bool) {
+    ledges_update();
+    player_update(dir);
+    hazards_update();
+    if (g_mode == M_DYING) { return; }
+    pickups_update();
+    flare_update(flare_press);
+    camera_update();
+    spawn_rows((gs_top < g_cam + 144) ? 2 : 1);
+    recycle();
+    if (g_squash > 0) { g_squash -= 1; }
+    if (g_invul_t > 0) { g_invul_t -= 1; }
+    if (g_vy > 0 && g_t % 2 == 0) { add_burst(g_x / FP + 4, g_alt / FP, 1, 11); }
+    particles_update();
+    if (g_alt + 8 * FP < g_cam * FP) {
+        if (g_demo) { g_demo_t = 99999; } else { start_dying(1); }
+    }
+}
+
+fn tick_dying() {
+    ledges_update();
+    g_vy -= G;
+    if (g_vy < -VFALL) { g_vy = -VFALL; }
+    g_alt += g_vy;
+    particles_update();
+    if (g_shake > 0) { g_shake -= 1; }
+    g_dying_t -= 1;
+    if (g_dying_t <= 0) {
+        g_mode = M_OVER;
+        g_over_t = 0;
+        sync_music();
+        if (g_new_best && g_height > 0) { play_jingle(4); }
+    }
+}
+
+fn load_progress() {
+    g_best_h = load(SAV_BEST_H);
+    g_best_score = load(SAV_BEST_SCORE);
+    g_life_sparks = load(SAV_SPARKS);
+    g_runs = load(SAV_RUNS);
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    build_phys_tables();
+    load_progress();
+    g_mode = M_TITLE;
+    g_t = 0;
+    g_music_tier = -1;
+    start_demo();
+    sync_music();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    build_phys_tables();
+    g_music_tier = -1;
+    sync_music();
+}
+
+@on_tick
+fn tick() {
+    // the clock (and every animation that reads it) stands still while paused, so a paused frame is frozen
+    if (!(g_mode == M_PLAY && g_paused)) { g_t += 1; }
+    tick_jingle();
+
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_world();
+        if (g_mode != M_TITLE) { draw_hud(); }
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+
+    if (g_mode == M_TITLE) {
+        if (g_demo_t >= 1500 || g_height >= 40) { start_demo(); }
+        g_demo_t += 1;
+        world_step(demo_input(), false);
+        camera(0, 0);
+        draw_world();
+        draw_title_overlay();
+        lb_ui_draw_hint(131);
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open(0, false);
+            return;
+        }
+        if (btnp(BTN_A) || btnp(START)) { start_play(); }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_pause();
+        }
+        if (!g_paused) {
+            let dir: i64 = (btn(RIGHT) ? 1 : 0) - (btn(LEFT) ? 1 : 0);
+            world_step(dir, btnp(BTN_A));
+            if (g_banner_t > 0) { g_banner_t -= 1; }
+            if (g_shake > 0) { g_shake -= 1; }
+            sync_music();
+        }
+    } else if (g_mode == M_DYING) {
+        tick_dying();
+    } else {
+        g_over_t += 1;
+        particles_update();
+        if (g_over_t > 30) {
+            if (btnp(SELECT) && lb_available() != 0) {
+                lb_ui_open(g_score, true);
+                return;
+            }
+            if (btnp(BTN_A) || btnp(START)) { start_play(); return; }
+            if (btnp(BTN_B)) {
+                g_mode = M_TITLE;
+                start_demo();
+                sync_music();
+                return;
+            }
+        }
+    }
+
+    let frozen: bool = (g_mode == M_PLAY) && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    let sy2: i64 = (g_shake > 0 && !frozen) ? (rnd(5) - 2) : 0;
+    camera(sx, sy2);
+    draw_world();
+    camera(0, 0);
+    draw_banner();
+    if (g_mode != M_OVER) { draw_hud(); }
+    if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
+    if (g_mode == M_OVER) {
+        draw_over_overlay();
+        lb_ui_draw_hint(131);
+    }
+}

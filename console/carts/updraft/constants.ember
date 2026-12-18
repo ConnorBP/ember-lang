@@ -1,0 +1,414 @@
+// UPDRAFT - constants, palette, tuning, tier tables, sprite ids and all game state.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Positions and
+// speeds are fixed point (FP sub-pixels per pixel). Altitude grows UPWARD; the screen row of an altitude
+// is 144 - (alt - g_cam). The flue is round: x wraps modulo W pixels.
+
+// ---- 16-colour Ember Pocket palette ----
+const VOID: i64 = 0;     // #0b0e14 outlines, panels
+const NIGHT: i64 = 1;    // #151b27 sky, deep mortar
+const DUSK: i64 = 2;     // #212a3a far brick
+const SLATE: i64 = 3;    // #323e53 stone
+const STEEL: i64 = 4;    // #4b5a70 metal
+const FOG: i64 = 5;      // #71819a secondary text
+const MIST: i64 = 6;     // #a5b2c4 ledge top line
+const FROST: i64 = 7;    // #dde5ee main text
+const CINDER: i64 = 8;   // #3e1316 burnt base
+const EMBER: i64 = 9;    // #8e1d19 deep red
+const FLAME: i64 = 10;   // #d4401c red-orange
+const BLAZE: i64 = 11;   // #f47b1b orange
+const AMBER: i64 = 12;   // #ffb53d amber
+const GLOW: i64 = 13;    // #ffe38b yellow core
+const SPARK: i64 = 14;   // #fff8e7 hottest
+const TIDE: i64 = 15;    // #4b9bc9 cold drip
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_DYING: i64 = 2;
+const M_OVER: i64 = 3;
+
+// ---- physics tuning (sub-pixels per tick; the cart rebuilds its reach tables from these at boot) ----
+const FP: i64 = 256;             // sub-pixels per pixel
+const W: i64 = 160;              // flue circumference in px (the screen width)
+const G: i64 = 20;               // gravity
+const VB: i64 = 736;             // bounce launch speed (2.875 px/tick, apex 51 px)
+const VFALL: i64 = 1024;         // terminal fall speed
+const ACC: i64 = 40;             // horizontal acceleration while a direction is held
+const FRIC: i64 = 24;            // horizontal deceleration with no direction (added when reversing)
+const VXMAX: i64 = 384;          // top sideways speed (1.5 px/tick)
+const VS: i64 = 1280;            // bellows launch speed (apex 157 px)
+const V_DRAFT: i64 = 896;        // vent lift floor speed ...
+const DRAFT_T: i64 = 16;         // ... held for this many ticks (apex 132 px)
+const V_GUST: i64 = 1024;        // gust lift floor speed ...
+const GUST_T: i64 = 80;          // ... held for this many ticks (apex 420 px)
+const MARGIN_V: i64 = 9;         // px of vertical slack: the generator's DY_CAP = apex - MARGIN_V
+const MARGIN_H: i64 = 6;         // px of sideways slack the generator keeps
+const R_MIN: i64 = 24;           // the generator never accepts a sideways budget below this
+const FLOOR_ALT: i64 = 24;       // altitude of the hearth grate; height in metres = (best alt - 24) / 8
+const PX_PER_M: i64 = 8;
+const CAM_LEAD: i64 = 80;        // the camera keeps Flick's feet at most this far above the screen bottom
+const LOOKAHEAD: i64 = 64;       // rows are generated until the top is this far above the screen
+const BAT_SPD: i64 = 96;         // soot bat patrol speed (sub-px per tick)
+const DRIP_CYCLE: i64 = 150;     // ticks of one cold-drip cycle
+const FLARE_LEN: i64 = 10;       // flare jet lifetime
+const FLARE_CD: i64 = 40;        // flare cooldown
+const SHELL_INV: i64 = 60;       // invulnerable ticks after a shell breaks
+const DEMO_SEED: i64 = 11;       // the level the title's attract run flies (it crosses the flue's seam once)
+
+// ---- generator kinds ----
+const K_FLOOR: i64 = 0;
+const K_FIXED: i64 = 1;
+const K_DRIFT: i64 = 2;
+const K_CRUMBLE: i64 = 3;
+const K_BELLOWS: i64 = 4;
+const K_VENT: i64 = 5;
+
+const H_BAT: i64 = 1;
+const H_DRIP: i64 = 2;
+
+const P_SPARK: i64 = 1;
+const P_GUST: i64 = 2;
+const P_SHELL: i64 = 3;
+
+// ---- difficulty by tier (section of the previous route ledge) ----
+// tier 0 HEARTH, 1 BRICKWORK, 2 SOOT STACK, 3 COLD DRAFT, 4 CHIMNEY CROWN
+const TIER_M: i64[5] = [0, 60, 150, 300, 500];       // metres at which each tier starts
+const DY_LO: i64[5] = [18, 22, 26, 30, 34];          // route gap range (px), clamped to the cart's DY cap
+const DY_HI: i64[5] = [26, 32, 36, 40, 42];
+const WIDTHS: i64[15] = [32, 32, 24,  32, 24, 24,  24, 24, 16,  24, 16, 16,  24, 16, 16];
+const P_EXTRA: i64[5] = [60, 50, 45, 40, 35];        // % chance of an extra ledge in a row
+const P_XCRUMB: i64[5] = [0, 40, 55, 70, 80];        // % of extras that crumble
+const P_DRIFT: i64[5] = [0, 20, 30, 40, 50];         // % of route ledges that drift
+const AMP_LO: i64[5] = [0, 6, 8, 10, 12];            // drift amplitude (px)
+const AMP_HI: i64[5] = [0, 10, 12, 14, 16];
+const DRIFT_SPD: i64[5] = [0, 64, 96, 112, 128];     // drift speed (sub-px per tick)
+const P_BELLOWS: i64[5] = [6, 5, 5, 4, 4];           // % of route ledges that carry a bellows pad
+const P_VENT: i64[5] = [0, 3, 5, 5, 4];              // % that are draft vents
+const BAT_EVERY: i64[5] = [0, 7, 4, 3, 3];           // rows between soot bats (0: none)
+const DRIP_EVERY: i64[5] = [0, 0, 6, 4, 3];          // rows between cold drips (0: none)
+const P_SPARK_T: i64[5] = [70, 60, 50, 50, 45];      // % chance of a spark above a route ledge
+const GUST_FIRST_M: i64 = 90;                        // first gust (m) then every GUST_GAP_LO..HI m
+const GUST_GAP_LO: i64 = 150;
+const GUST_GAP_HI: i64 = 210;
+const SHELL_FIRST_M: i64 = 140;
+const SHELL_GAP_LO: i64 = 180;
+const SHELL_GAP_HI: i64 = 260;
+const BELLOWS_FROM_M: i64 = 20;
+
+// ---- sprite ids ----
+const S_FLICK_UP: i64 = 0;
+const S_FLICK_DOWN: i64 = 1;
+const S_FLICK_SQUASH: i64 = 2;
+const S_FLICK_ASH: i64 = 3;
+const S_SPARK_A: i64 = 4;
+const S_SPARK_B: i64 = 5;
+const S_GUST: i64 = 6;
+const S_SHELL: i64 = 7;
+const S_RING: i64 = 8;
+const S_BAT_A: i64 = 9;
+const S_BAT_B: i64 = 10;
+const S_DRIP: i64 = 11;
+const S_STAIN: i64 = 12;
+const S_PAD: i64 = 13;
+const S_PAD_SQ: i64 = 14;
+const S_LEDGE: i64 = 16;
+const S_PLATE: i64 = 17;
+const S_CRUMB: i64 = 18;
+const S_GRATE: i64 = 19;
+const S_BRICK: i64 = 20;
+const S_SOOT: i64 = 21;
+const S_STAR: i64 = 22;
+const S_HUD_SPARK: i64 = 23;
+const S_FLARE: i64 = 24;
+const S_GRATE_FLOOR: i64 = 25;
+const S_EMBER_PUFF: i64 = 26;
+
+// ---- save slots (all values non-negative, below 2^31); 4..57 are free for remixers, 58..63 are the scoreboard tag ----
+const SAV_BEST_H: i64 = 0;
+const SAV_BEST_SCORE: i64 = 1;
+const SAV_SPARKS: i64 = 2;
+const SAV_RUNS: i64 = 3;
+
+// ---- game state ----
+global g_mode: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+global g_blink: i64 = 0;
+global g_over_t: i64 = 0;
+global g_dying_t: i64 = 0;
+global g_die_why: i64 = 0;           // 1 fell, 2 doused
+global g_new_best: bool = false;
+global g_demo: bool = false;         // the title's attract run: quiet and never saved
+global g_demo_t: i64 = 0;
+global g_shake: i64 = 0;
+
+// ---- player ----
+global g_x: i64 = 19456;             // sprite-left, sub-px, always in [0, W*FP)
+global g_alt: i64 = 6144;            // feet altitude, sub-px
+global g_vx: i64 = 0;
+global g_vy: i64 = 0;                // positive is up
+global g_lift_t: i64 = 0;
+global g_lift_v: i64 = 0;
+global g_boost: i64 = 0;             // 0 none, 1 bellows, 2 vent, 3 gust
+global g_invul_t: i64 = 0;
+global g_shield: bool = false;
+global g_squash: i64 = 0;
+global g_land_slot: i64 = -1;        // ledge slot of this tick's landing (-1 none, -2 bat stomp)
+global g_cam: i64 = 0;               // altitude (px) at the screen bottom
+global g_max_alt: i64 = 24;          // highest feet altitude so far (px)
+global g_face: i64 = 1;
+global g_flare_t: i64 = 0;
+global g_flare_cd: i64 = 0;
+
+// ---- score and saves ----
+global g_height: i64 = 0;
+global g_score: i64 = 0;
+global g_bonus: i64 = 0;
+global g_sparks: i64 = 0;
+global g_knockouts: i64 = 0;
+global g_best_h: i64 = 0;
+global g_best_score: i64 = 0;
+global g_life_sparks: i64 = 0;
+global g_runs: i64 = 0;
+global g_run_seed: i64 = 1;
+global g_pool_full: i64 = 0;
+global g_tier: i64 = 0;
+global g_banner_t: i64 = 0;
+global g_banner_tier: i64 = 0;
+
+// ---- tables built at boot from the physics consts ----
+global g_h_apex: i64 = 51;
+global g_dy_cap: i64 = 42;
+global g_apex_bellows: i64 = 157;
+global g_apex_vent: i64 = 132;
+// worst-case sideways reach (px) of a normal bounce when the target is dy px above the launch ledge
+global g_reachw: i64[64] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_prof_alt: i64[128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_prof_vy: i64[128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_prof_x: i64[128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+// ---- audio ----
+global g_music_tier: i64 = -1;
+global g_music_sec: i64 = 0;
+global g_arp_vol: i64 = 10;
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_seq_set: i64 = 0;
+
+// ---- generator state (a pure function of the run seed) ----
+global gs_rng: i64 = 1;
+global gs_top: i64 = 24;             // altitude of the highest emitted route ledge
+global gp_x0: i64 = 0;               // the previous route ledge
+global gp_alt: i64 = 24;
+global gp_w: i64 = 160;
+global gp_amp: i64 = 0;
+global gp_kind: i64 = 0;
+global gs_next_gust: i64 = 90;       // metres
+global gs_next_shell: i64 = 140;
+global gs_bat_cd: i64 = 0;
+global gs_drip_cd: i64 = 0;
+global gs_vent_cd: i64 = 0;
+global gs_rows: i64 = 0;
+global g_em_n: i64 = 0;
+global g_em: i64[80] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+// pending boost apexes (0 = empty)
+global gap_alt: i64[4] = [
+    0, 0, 0, 0
+];
+global gap_cur: i64 = 0;
+global gc_lo: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gc_len: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gc_blo: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gc_bhi: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gc_cur: i64 = 0;
+global gh_x0: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gh_x1: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gh_blo: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gh_bhi: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global gh_cur: i64 = 0;
+
+// ---- entity pools ----
+global lg_on: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_x: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_alt: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_w: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_kind: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_amp: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_spd: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_sdir: i64[32] = [
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+];
+global lg_off: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_pad: i64[32] = [
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+];
+global lg_st: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_t: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global lg_cur: i64 = 0;
+
+global hz_on: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_kind: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_x0: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_x1: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_alt: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_x: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_sdir: i64[8] = [
+    1, 1, 1, 1, 1, 1, 1, 1
+];
+global hz_t: i64[8] = [
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global hz_cur: i64 = 0;
+
+global pk_on: i64[16] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pk_kind: i64[16] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pk_x: i64[16] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pk_alt: i64[16] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pk_cur: i64 = 0;
+
+global pt_x: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_alt: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_vx: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_vy: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_life: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_col: i64[24] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_cur: i64 = 0;

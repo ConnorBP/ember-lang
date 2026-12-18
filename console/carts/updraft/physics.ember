@@ -1,0 +1,238 @@
+// UPDRAFT - the physics: boot-time reach tables and Flick's exact integer tick.
+//
+// One play tick runs in this order (the fairness generator in gen.ember is proven against these exact rules):
+//   1 input -> 2 ledges_update -> 3 player_update (sideways, vertical, landing, bat stomp) -> 4 hazards
+//   -> 5 pickups -> 6 flare -> 7 camera and score -> 8 generate rows and recycle -> 9 death check.
+// All divisions below are of non-negative values, so truncation toward zero never shows.
+
+// Simulates the three flight profiles with the exact tick rules and fills the tables the generator needs.
+// Runs from @entry and @on_reload, so editing G, VB, VS, ACC ... keeps the level fair.
+fn build_phys_tables() {
+    let ay: i64[] = g_prof_alt[..];
+    let av: i64[] = g_prof_vy[..];
+    let ax: i64[] = g_prof_x[..];
+    let mut vy: i64 = VB;
+    let mut alt: i64 = 0;
+    let mut vx: i64 = -VXMAX;
+    let mut x: i64 = 0;
+    let mut apex: i64 = 0;
+    ay[0] = 0;
+    av[0] = VB;
+    ax[0] = 0;
+    for (let mut t: i64 = 1; t < 128; t += 1) {
+        vy -= G;
+        if (vy < -VFALL) { vy = -VFALL; }
+        alt += vy;
+        // worst case sideways: arriving at full speed away from the target, then holding toward it
+        if (vx < 0) { vx += ACC + FRIC; } else { vx += ACC; }
+        if (vx > VXMAX) { vx = VXMAX; }
+        x += vx;
+        ay[t] = alt;
+        av[t] = vy;
+        ax[t] = x;
+        if (alt > apex) { apex = alt; }
+    }
+    g_h_apex = apex / FP;
+    if (g_h_apex > 63) { g_h_apex = 63; }
+    g_dy_cap = g_h_apex - MARGIN_V;
+    let rw: i64[] = g_reachw[..];
+    for (let mut dy: i64 = 0; dy < 64; dy += 1) {
+        rw[dy] = 0;
+        if (dy > g_h_apex) { continue; }
+        let d: i64 = dy * FP;
+        for (let mut t: i64 = 1; t < 128; t += 1) {
+            if (av[t] < 0 && ay[t - 1] >= d && ay[t] < d) {
+                rw[dy] = ax[t] / FP;
+                break;
+            }
+        }
+    }
+    // bellows apex
+    vy = VS;
+    alt = 0;
+    let mut best: i64 = 0;
+    for (let mut t: i64 = 1; t < 200; t += 1) {
+        vy -= G;
+        if (vy < -VFALL) { vy = -VFALL; }
+        alt += vy;
+        if (alt > best) { best = alt; }
+        if (vy < 0 && alt < 0) { break; }
+    }
+    g_apex_bellows = best / FP;
+    // vent apex: a normal bounce whose rise is held at V_DRAFT for DRAFT_T ticks
+    vy = VB;
+    alt = 0;
+    best = 0;
+    let mut lift: i64 = DRAFT_T;
+    for (let mut t: i64 = 1; t < 200; t += 1) {
+        vy -= G;
+        if (lift > 0) {
+            if (vy < V_DRAFT) { vy = V_DRAFT; }
+            lift -= 1;
+        } else if (vy < -VFALL) {
+            vy = -VFALL;
+        }
+        alt += vy;
+        if (alt > best) { best = alt; }
+        if (vy < 0 && alt < 0) { break; }
+    }
+    g_apex_vent = best / FP;
+}
+
+// sprite-left px of ledge slot i at this moment (drifting ledges swing around their nominal x)
+fn ledge_lx(i: i64) -> i64 {
+    return lg_x[i] + (lg_off[i] + lg_amp[i] * FP) / FP - lg_amp[i];
+}
+
+// do the spans [a0, a1) and [lx, lx+w) touch on the round flue? (a0 is in [0, W+8))
+fn span_hits(a0: i64, a1: i64, lx: i64, w: i64) -> bool {
+    if (a0 < lx + w && a1 > lx) { return true; }
+    if (a0 - W < lx + w && a1 - W > lx) { return true; }
+    return false;
+}
+
+// does Flick's foot span [px+1, px+7) touch [lx, lx+w)?
+fn foot_hits(px: i64, lx: i64, w: i64) -> bool {
+    return span_hits(px + 1, px + 7, lx, w);
+}
+
+// the highest live ledge whose top the feet crossed this tick, or -1
+fn find_landing(alt_prev: i64, px: i64) -> i64 {
+    let on: i64[] = lg_on[..];
+    let st: i64[] = lg_st[..];
+    let la: i64[] = lg_alt[..];
+    let lw: i64[] = lg_w[..];
+    let lx0: i64[] = lg_x[..];
+    let off: i64[] = lg_off[..];
+    let amp: i64[] = lg_amp[..];
+    let mut best: i64 = -1;
+    let mut best_top: i64 = -1;
+    for (let mut i: i64 = 0; i < 32; i += 1) {
+        if (on[i] == 0 || st[i] != 0) { continue; }
+        let top: i64 = la[i] * FP;
+        if (alt_prev >= top && g_alt < top && top > best_top) {
+            let lx: i64 = lx0[i] + (off[i] + amp[i] * FP) / FP - amp[i];
+            if (foot_hits(px, lx, lw[i])) {
+                best = i;
+                best_top = top;
+            }
+        }
+    }
+    return best;
+}
+
+fn land_on(i: i64, px: i64) {
+    let top: i64 = lg_alt[i] * FP;
+    g_alt = top;
+    g_vy = VB;
+    g_boost = 0;
+    g_lift_t = 0;
+    g_squash = 4;
+    g_land_slot = i;
+    let k: i64 = lg_kind[i];
+    if (k == K_BELLOWS) {
+        let c: i64 = (px + 4) % W;
+        let pad: i64 = ledge_lx(i) + lg_pad[i];
+        if (c >= pad && c < pad + 8) {
+            g_vy = VS;
+            g_boost = 1;
+            lg_t[i] = 10;
+            sfx_bellows();
+            add_burst(g_x / FP + 4, g_alt / FP, 8, 11);
+            return;
+        }
+    } else if (k == K_VENT) {
+        g_lift_t = DRAFT_T;
+        g_lift_v = V_DRAFT;
+        g_boost = 2;
+        sfx_vent();
+        add_burst(g_x / FP + 4, g_alt / FP, 6, 6);
+        return;
+    } else if (k == K_CRUMBLE) {
+        lg_st[i] = 1;
+        lg_t[i] = 18;
+        sfx_crumble();
+        add_burst(g_x / FP + 4, g_alt / FP, 5, 8);
+        return;
+    }
+    sfx_bounce();
+}
+
+// landing on a soot bat's back: knocks it out and bounces, but never overrides a boost
+fn try_stomp(alt_prev: i64, px: i64) {
+    let on: i64[] = hz_on[..];
+    let kd: i64[] = hz_kind[..];
+    let ha: i64[] = hz_alt[..];
+    let hx: i64[] = hz_x[..];
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (on[i] == 0 || kd[i] != H_BAT) { continue; }
+        let top: i64 = (ha[i] + 6) * FP;
+        if (alt_prev >= top && g_alt < top && foot_hits(px, hx[i] / FP, 8)) {
+            hz_on[i] = 0;
+            g_bonus += 50;
+            g_knockouts += 1;
+            sfx_knock();
+            add_burst(hx[i] / FP + 4, ha[i] + 3, 6, 5);
+            if (g_boost == 0) {
+                g_alt = top;
+                g_vy = VB;
+                g_land_slot = -2;
+                g_squash = 4;
+            }
+        }
+    }
+}
+
+fn player_update(dir: i64) {
+    g_land_slot = -1;
+    // 1. sideways
+    if (dir != 0) {
+        if (g_vx * dir < 0) { g_vx += dir * (ACC + FRIC); } else { g_vx += dir * ACC; }
+        if (g_vx > VXMAX) { g_vx = VXMAX; }
+        if (g_vx < -VXMAX) { g_vx = -VXMAX; }
+        g_face = dir;
+    } else {
+        if (g_vx <= FRIC && g_vx >= -FRIC) { g_vx = 0; }
+        else if (g_vx > 0) { g_vx -= FRIC; }
+        else { g_vx += FRIC; }
+    }
+    g_x += g_vx;
+    if (g_x < 0) { g_x += W * FP; }
+    else if (g_x >= W * FP) { g_x -= W * FP; }
+    // 2. vertical
+    g_vy -= G;
+    if (g_lift_t > 0) {
+        if (g_vy < g_lift_v) { g_vy = g_lift_v; }
+        g_lift_t -= 1;
+    } else if (g_vy < -VFALL) {
+        g_vy = -VFALL;
+    }
+    let alt_prev: i64 = g_alt;
+    g_alt += g_vy;
+    // 3. landing, then a bat stomp when no ledge was hit
+    if (g_vy < 0) {
+        let px: i64 = g_x / FP;
+        let s: i64 = find_landing(alt_prev, px);
+        if (s >= 0) { land_on(s, px); }
+        else { try_stomp(alt_prev, px); }
+    }
+}
+
+// 7. camera, height and section
+fn camera_update() {
+    let a: i64 = g_alt / FP;
+    if (a - CAM_LEAD > g_cam) { g_cam = a - CAM_LEAD; }
+    if (a > g_max_alt) { g_max_alt = a; }
+    g_height = (g_max_alt - FLOOR_ALT) / PX_PER_M;
+    if (g_height < 0) { g_height = 0; }
+    g_score = g_height * 10 + g_bonus;
+    let t: i64 = tier_of_height(g_height);
+    if (t != g_tier) {
+        g_tier = t;
+        if (!g_demo) {
+            g_banner_t = 90;
+            g_banner_tier = t;
+            if (t > 0) { play_jingle(0); }
+        }
+    }
+}
