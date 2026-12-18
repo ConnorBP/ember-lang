@@ -1421,9 +1421,9 @@ The user asked for a game in the Doodle Jump style. It will be an **original** c
 
 | Phase | Work | Status |
 |---|---|---|
-| Plan | Design doc: physics constants, generator rules and reachability proof, difficulty curve, art and audio list | TODO |
-| Build | Cart under `console/carts/<name>/`, plus every cart-list registration | TODO |
-| Prove | A bot plays fixed seeds to a target height with no unreachable ledge; headless goldens; the console gate | TODO |
+| Plan | Design doc: physics constants, generator rules and reachability proof, difficulty curve, art and audio list | done (plan, critique and review kept with the branch notes) |
+| Build | Cart under `console/carts/<name>/`, plus every cart-list registration | done: `console/carts/updraft/`, registered like Sunward (`18fa3c0`) |
+| Prove | A bot plays fixed seeds to a target height with no unreachable ledge; headless goldens; the console gate | done: `updraft_test.cjs` (64-seed fairness proof, planted violations, bots to 950 m); see "Updraft: Chimney Climb" below for follow-ups |
 
 ## What will never be added (hard non-goals)
 
@@ -2006,6 +2006,26 @@ silky perspective scaling, cinematic 90-degree corner turns, and beat-locked mus
   Chronos turn rewind, a 3-tab Sky-Camp (`WAR MAP`, `ARMORY`, `CODEX`), 2-phase Eclipse Colossus
   boss fight, multi-session saves, and `@tune camp` + 4-section `@tune battle` dynamic music
   with `music_queue()` and bar-quantized `music_cue()` stingers.
+
+
+### Updraft: Chimney Climb (Endless Vertical Bouncer Cart) — ✓ SHIPPED
+
+- Built an original endless vertical bouncer (`console/carts/updraft/`, 10 `.ember` files + 24x24
+  `icon.bmp`): Flick, a living cinder, bounces up a round chimney flue (left and right wrap), through
+  five sections (THE HEARTH to CHIMNEY CROWN). Ledges: brick lips, drifting damper plates, crumbling
+  ash, bellows pads, draft vents; pickups: sparks, gusts, ember shells; hazards: soot bats (stomp or
+  flare them) and cold drips; the flare is A. Local best and `lb_*` leaderboards, dynamic music.
+- The level is a pure function of the run seed and is proven fair: every ledge keeps a standable
+  successor reachable from every landing position and speed, every route corridor holds no hazard,
+  and every boost has a recovery ledge. `console/tests/updraft_test.cjs` checks 64 seeds against an
+  independent model, plants violations, checks retunes (G 25, VB 640), runs planner bots through real
+  button masks (including real flare knockouts) and replays under the real tick budget.
+- Hazards are optional rather than forced: sparks and the ember shell hang as bait inside bat lanes and
+  drip columns (the route itself stays hazard-free).
+- Deferred follow-ups: the exclusion-zone logic (`in_zone`) is not exercised by any negative control;
+  the bat is faint on the SOOT STACK / CHIMNEY CROWN bricks; the flare jet and shield ring are not drawn
+  twice at the wrap seam; the scoreboard overlay on game over draws the HUD strip; `SECT_RIM_M` (open sky)
+  is still 1200 m. Supported remix range: bounce apex 27..63 px and `VXMAX` <= 448.
 
 
 ### Cart Market API, Signed Official Releases & Bootloader Self-Update — ✓ SHIPPED

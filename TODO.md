@@ -151,7 +151,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
     - Make every chamber solvable from a fresh game.
     - Add a scripted or solver-based regression test that clears each chamber and checks that retry restores the snapshot.
     - Re-pin any frame goldens that change, on purpose.
-- [ ] **New Cart: Original Vertical Bounce-Jumper ("Updraft", Working Title)** (`docs/ROADMAP.md#L1405-L1427`; user-requested 2026-12-17 as "a doodle jump style game"; in progress on `feat/cart-updraft`):
+- [x] **New Cart: Original Vertical Bounce-Jumper ("Updraft")** (`docs/ROADMAP.md#L1405-L1427`; user-requested 2026-12-17 as "a doodle jump style game"; **built on `feat/cart-updraft`**: Flick, a living cinder, climbs a chimney flue; the fairness proof, bots and flare coverage are in `console/tests/updraft_test.cjs`; follow-ups in the ROADMAP section "Updraft: Chimney Climb"):
   - **Originality:** an original game in the genre, with its own name, character, art and audio, and nothing taken from Doodle Jump.
   - **Gameplay:** a cinder auto-bounces up a chimney flue, with momentum steering, horizontal wrap and an upward-only camera. Score is height plus pickups.
   - **Content:** ledge types (fixed, drifting, crumbling, springs, draft vents), hazards an A-button flare can knock out, and pickups.

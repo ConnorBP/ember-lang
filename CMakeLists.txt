@@ -3035,6 +3035,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/steamworks.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/tidewatch.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/sunward.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/updraft.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
