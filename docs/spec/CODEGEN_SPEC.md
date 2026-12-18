@@ -745,8 +745,14 @@ With `CodeGenCtx::debug_trap_locs`, every emitter records a per-function table
 of `(code offset, line, col)` and `emit_trap` emits a capture call before the
 unchanged stub sequence. The capture is emitted only when
 `debug_trap_locs && trap_stub` and the capture entry point exists (never under
-`EMBER_WASM_INTERP`). Bounds checks pass `(index, length)`; every other trap
-passes none.
+`EMBER_WASM_INTERP`). Bounds checks pass `(index, length)`, except sub-slice range checks (BoundsCheck
+traps flagged `ThinMeta::range_check`, tree-walker `report_ops = false`), which pass
+none; every other trap passes none.
+
+Pending traps (`raise_pending_trap`, e.g. store quota, `array_new` OutOfMemory) only
+saturate the budget, so the JIT traps at its NEXT budget check. Hosts take the
+location from `effective_trap_loc()`, which sets `TrapLocation::via_pending`, and
+the report reads `noticed at <site> (raised earlier by a native call): <detail> (<reason>)`.
 
 Table rule: `FnDebugLocs::note(code.size(), loc)` runs at the start of every
 emitted instruction (ThinIR x64 and ARM64: before `emit_instr`; x64 also

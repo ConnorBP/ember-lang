@@ -1575,9 +1575,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             if (EMBER_SETJMP(ectx.checkpoint)) {
                 std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
                              cli_loc_detail(ember::effective_trap_detail(ectx), ember::effective_trap(ectx),
-                                            ectx.last_trap_loc).c_str(),
+                                            ember::effective_trap_loc(ectx)).c_str(),
                              cli_trap_hint(ember::effective_trap(ectx)));
-                cli_print_callers(ectx.last_trap_loc);
+                cli_print_callers(ember::effective_trap_loc(ectx));
                 ectx.reset_for_call();        // drop the abandoned frames' state first
                 cli_join_script_workers();    // RC54: still under call_mutex
                 ectx.call_mutex.unlock();
@@ -1612,9 +1612,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             if (EMBER_SETJMP(ectx.checkpoint)) {
                 std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
                              cli_loc_detail(ember::effective_trap_detail(ectx), ember::effective_trap(ectx),
-                                            ectx.last_trap_loc).c_str(),
+                                            ember::effective_trap_loc(ectx)).c_str(),
                              cli_trap_hint(ember::effective_trap(ectx)));
-                cli_print_callers(ectx.last_trap_loc);
+                cli_print_callers(ember::effective_trap_loc(ectx));
                 ectx.reset_for_call();
                 cli_join_script_workers();   // RC54
                 ectx.call_mutex.unlock();
@@ -1710,7 +1710,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // as a pending trap, the JIT then trapped BudgetExceeded.
         const std::string trap_detail = ember::effective_trap_detail(ectx);
         const ember::TrapReason trap_reason = ember::effective_trap(ectx);
-        const ember::TrapLocation trap_loc = ectx.last_trap_loc;   // GA-DIAG-04 (empty in release)
+        const ember::TrapLocation trap_loc = ember::effective_trap_loc(ectx);   // GA-DIAG-04 (empty in release)
         ectx.reset_for_call();        // the abandoned frames' GC chain must not be published
         cli_join_script_workers();    // RC54: still under call_mutex, before any teardown
         ectx.call_mutex.unlock();
@@ -1796,9 +1796,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                                          (unsigned long long)tick_count.load(),
                                          ember::format_trap_message(ember::effective_trap_detail(tick_ctx),
                                                                     ember::effective_trap(tick_ctx),
-                                                                    tick_ctx.last_trap_loc).c_str(),
+                                                                    ember::effective_trap_loc(tick_ctx)).c_str(),
                                          cli_trap_hint(ember::effective_trap(tick_ctx)));
-                            cli_print_callers(tick_ctx.last_trap_loc);
+                            cli_print_callers(ember::effective_trap_loc(tick_ctx));
                         } else
                         std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)\n",
                                      (unsigned long long)tick_count.load(),

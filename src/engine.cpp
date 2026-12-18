@@ -813,7 +813,7 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
         out.value = 0;
         out.reason = trap_reason_text(ctx);
         out.trap = effective_trap(ctx);    // TC42: before reset_for_call()
-        out.loc = ctx.last_trap_loc;        // GA-DIAG-04: before reset_for_call()
+        out.loc = effective_trap_loc(ctx);        // GA-DIAG-04: before reset_for_call()
         ctx.reset_for_call();
         tls_store_context = prev_store_ctx;
         std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
@@ -849,7 +849,7 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
         out.value = 0;
         out.reason = trap_reason_text(ctx);
         out.trap = effective_trap(ctx);    // TC42
-        out.loc = ctx.last_trap_loc;        // GA-DIAG-04: before reset_for_call()
+        out.loc = effective_trap_loc(ctx);        // GA-DIAG-04: before reset_for_call()
         ctx.reset_for_call();
         return 0;
     }
@@ -1135,7 +1135,7 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
         out.trapped = true;
         out.reason = trap_reason_text(ctx);
         out.trap = effective_trap(ctx);    // TC42: before reset_for_call()
-        out.loc = ctx.last_trap_loc;        // GA-DIAG-04: before reset_for_call()
+        out.loc = effective_trap_loc(ctx);        // GA-DIAG-04: before reset_for_call()
         ctx.reset_for_call();
         tls_store_context = prev_store_ctx;
         std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
@@ -1163,7 +1163,7 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
         out.trapped = true;
         out.reason = trap_reason_text(ctx);
         out.trap = effective_trap(ctx);    // TC42
-        out.loc = ctx.last_trap_loc;        // GA-DIAG-04: before reset_for_call()
+        out.loc = effective_trap_loc(ctx);        // GA-DIAG-04: before reset_for_call()
         ctx.reset_for_call();
         return out;
     }

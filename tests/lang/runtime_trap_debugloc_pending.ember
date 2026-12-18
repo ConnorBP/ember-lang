@@ -1,0 +1,30 @@
+// flags: --debug
+// GA-DIAG-04 (review D7): array_new's OutOfMemory is a PENDING trap; the JIT only notices it
+// at its next budget check (here inside `unrelated`, called after the native ran), so the
+// report must say so instead of blaming that site.
+// expect-trap: noticed at runtime_trap_debugloc_pending.ember:16:39 in unrelated (raised earlier by a native call)
+// expect-trap: array size cap exceeded (out of memory)
+// expect-trap: runtime_trap_debugloc_pending.ember:28:18 in main
+// expect-trap-callers: 1
+// trap-loc-skip: interp the runner has no array_new native
+// trap-loc-skip: interp-full the runner has no array_new native
+// trap-loc-skip: tw the runner has no array_new native
+@noinline fn alloc_too_much() -> i64 {
+    let a: i64 = array_new(8, 600000000);
+    return a;
+}
+@noinline fn unrelated(n: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < n) {
+        s = s + i;
+        i += 1;
+    }
+    return s;
+}
+fn main() -> i64 {
+    let h: i64 = alloc_too_much();
+    let x: i64 = h + 1;
+    let y: i64 = unrelated(10);
+    return x + y;
+}

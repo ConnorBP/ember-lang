@@ -207,7 +207,10 @@ std::string pos_str(const TrapFrame& f) {
 std::string format_trap_message(const std::string& detail, TrapReason reason, const TrapLocation& loc) {
     std::string msg = detail + " (" + trap_reason_str(reason) + ")";
     if (!loc.known) return msg;
-    std::string out = pos_str(loc.site) + ": " + msg;
+    // D7: a pending trap's site is where the next budget check noticed it.
+    std::string out = loc.via_pending
+        ? "noticed at " + pos_str(loc.site) + " (raised earlier by a native call): " + msg
+        : pos_str(loc.site) + ": " + msg;
     if (reason == TrapReason::BoundsCheck && loc.operand_count == 2)
         out += " [index " + std::to_string(loc.operands[0]) + ", length " + std::to_string(loc.operands[1]) + "]";
     else if (reason == TrapReason::UnhandledThrow)

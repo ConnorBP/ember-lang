@@ -257,7 +257,7 @@ CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
         r.reason = trap_reason_str(ectx->last_trap);
         r.detail = ectx->last_error;
         r.trap = ectx->last_trap;
-        r.loc = ectx->last_trap_loc;
+        r.loc = effective_trap_loc(*ectx);
     } else {
         r.value = v;
     }
@@ -441,7 +441,7 @@ int main(int argc, char** argv) {
             bool trapped = false;
             int64_t v = tw_call(table.get(it->second), &trapped);
             if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error;
-                           r.trap = ectx->last_trap; r.loc = ectx->last_trap_loc; }
+                           r.trap = ectx->last_trap; r.loc = effective_trap_loc(*ectx); }
             else r.value = v;
         }
         int x = report(o, e, r);

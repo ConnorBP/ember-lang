@@ -165,6 +165,10 @@ struct TrapLocation {
     uint8_t operand_count = 0;        // 2 for a bounds check: {index, length}
     int64_t operands[2] = {0, 0};
     int64_t thrown_value = 0;         // context_t::thrown_value at the trap
+    // D7: the effective trap was a PENDING trap (raise_pending_trap) that the JIT only
+    // noticed at its next budget check; `site` is where it was noticed, not where the
+    // native ran. Set by effective_trap_loc(); format_trap_message qualifies the site.
+    bool via_pending = false;
 };
 
 struct context_t {
@@ -381,6 +385,14 @@ inline TrapReason effective_trap(const context_t& c) {
 }
 inline const std::string& effective_trap_detail(const context_t& c) {
     return c.pending_trap != TrapReason::None ? c.pending_detail : c.last_error;
+}
+// The location to report next to effective_trap(): last_trap_loc, flagged when the
+// reported reason is a pending trap (the captured site is then only where the next
+// budget check noticed it). Call it BEFORE reset_for_call().
+inline TrapLocation effective_trap_loc(const context_t& c) {
+    TrapLocation l = c.last_trap_loc;
+    if (l.known && c.pending_trap != TrapReason::None) l.via_pending = true;
+    return l;
 }
 
 // The context whose script code an extension-created OS thread is running
