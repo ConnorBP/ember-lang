@@ -6,11 +6,15 @@
 // guard #8 compliance notes). One TU per the extensions/README.md purity
 // rule (self-contained, depends only on ember public headers + stdlib).
 //
-// Host store per primitive: vector<shared_ptr<Slot>>, 1-based handles. One
-// store-management mutex serializes lookup/publication, alloc/free, and reset
-// across contexts. A lookup returns a shared ownership lease, so vector growth,
-// free, or reset cannot invalidate an acquired slot; primitive operations on
-// that stable slot remain lockless (except MPMC's own queue mutex).
+// Host store per primitive: HandleTable<shared_ptr<Slot>> (src/handle_table.hpp):
+// generation-tagged handles, so a stale handle (freed, or freed and reused) is
+// rejected instead of acting on the slot's next owner (the ABA bug). A lookup
+// copies the shared_ptr out under the table lock and releases it: that lease
+// keeps the slot alive across free or reset, and primitive operations on the
+// slot run lockless (except MPMC's own queue mutex), never under a table lock.
+// g_store_mutex (recursive) remains only to make compound operations atomic
+// (mpsc alloc/free build and tear down per-producer rings; reset). Lock order:
+// g_store_mutex, then a table's own mutex; tables never call back out.
 //
 // Memory-ordering policy (per plan S2.3/S3.3/S4.3):
 //   - Atomics: load=acquire, store=release, RMW=acq_rel. (seq_cst would also
@@ -32,6 +36,7 @@
 #include "ext_sync.hpp"
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: add() registration
+#include "handle_table.hpp"     // generation-tagged handles (GA-SAFE-03)
 #include <atomic>
 #include <cstring>
 #include <limits>
@@ -61,6 +66,14 @@ static constexpr int64_t MAX_I64_SLOTS = int64_t(MAX_CONTAINER_BYTES / sizeof(in
 static constexpr size_t MAX_STORE_SLOTS = size_t(1) << 20;
 static std::recursive_mutex g_store_mutex;
 
+// Copy the slot's shared_ptr out of its table (null for a null/stale/forged
+// handle). The lease outlives free/reset; callers work on it OUTSIDE any lock.
+template <class S>
+static std::shared_ptr<S> lookup(HandleTable<std::shared_ptr<S>>& t, int64_t h) {
+    auto o = t.copy_out(h);
+    return o ? std::move(*o) : std::shared_ptr<S>();
+}
+
 // ============================================================================
 // 1. ATOMICS (int-only; aint8/16/32/64). Plan S2.
 //    Lock-free by construction: std::atomic ops are non-blocking for the
@@ -73,14 +86,9 @@ struct AtomicSlot {
     std::atomic<uint64_t> v{0};
     int width = 64;            // 8/16/32/64 -- store/fetch_add mask to this
 };
-static std::vector<std::shared_ptr<AtomicSlot>> g_atomics;
-static std::vector<int64_t>                   g_atomics_free;
+static HandleTable<std::shared_ptr<AtomicSlot>> g_atomics;
 
-static std::shared_ptr<AtomicSlot> atom_slot(int64_t h) {
-    std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    if (h < 1 || h > int64_t(g_atomics.size())) return {};
-    return g_atomics[size_t(h - 1)];
-}
+static std::shared_ptr<AtomicSlot> atom_slot(int64_t h) { return lookup(g_atomics, h); }
 
 // Mask a value to the atomic's width so an aint8 genuinely holds 8 bits
 // (store(h, 0x1FF) on an aint8 stores 0xFF, per plan S2.3 + S6 test 2).
@@ -106,21 +114,11 @@ static int64_t atom_alloc(int width, int64_t init) {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
     if (width != 8 && width != 16 && width != 32 && width != 64) width = 64;
     uint64_t init_bits = atom_mask(init, width);
-    if (!g_atomics_free.empty()) {
-        int64_t idx = g_atomics_free.back();
-        g_atomics_free.pop_back();
-        auto& slot = g_atomics[size_t(idx - 1)];
-        slot = std::make_shared<AtomicSlot>();
-        slot->width = width;
-        slot->v.store(init_bits, std::memory_order_relaxed);  // slot is exclusively ours
-        return idx;
-    }
-    if (g_atomics.size() >= MAX_STORE_SLOTS) return 0;
-    g_atomics.push_back(std::make_shared<AtomicSlot>());
-    auto& s = g_atomics.back();
-    s->width = width;
-    s->v.store(init_bits, std::memory_order_relaxed);
-    return int64_t(g_atomics.size());
+    if (g_atomics.live() >= MAX_STORE_SLOTS) return 0;
+    auto fresh = std::make_shared<AtomicSlot>();
+    fresh->width = width;
+    fresh->v.store(init_bits, std::memory_order_relaxed);  // slot is exclusively ours
+    return g_atomics.alloc(std::move(fresh), sizeof(AtomicSlot), "atomic");
 }
 
 extern "C" {
@@ -196,12 +194,7 @@ extern "C" {
     }
     static void n_atomic_free(int64_t h) {
         try {
-            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-            if (atom_slot(h)) {
-                g_atomics_free.reserve(g_atomics_free.size() + 1);
-                g_atomics[size_t(h - 1)].reset();
-                g_atomics_free.push_back(h);
-            }
+            g_atomics.free(h);  // a stale/forged handle is rejected (no-op)
         } catch (const std::exception&) { /* leave the live slot unchanged */ }
     }
 }
@@ -242,14 +235,9 @@ struct SwapBufSlot {
     std::atomic<int>     front{0};   // 0 or 1 -- which side the script writes
     int64_t              cap = 0;
 };
-static std::vector<std::shared_ptr<SwapBufSlot>> g_swapbufs;
-static std::vector<int64_t>                    g_swapbufs_free;
+static HandleTable<std::shared_ptr<SwapBufSlot>> g_swapbufs;
 
-static std::shared_ptr<SwapBufSlot> swapbuf_slot(int64_t h) {
-    std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    if (h < 1 || h > int64_t(g_swapbufs.size())) return {};
-    return g_swapbufs[size_t(h - 1)];
-}
+static std::shared_ptr<SwapBufSlot> swapbuf_slot(int64_t h) { return lookup(g_swapbufs, h); }
 
 static int64_t swapbuf_alloc(int64_t cap) {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
@@ -259,15 +247,8 @@ static int64_t swapbuf_alloc(int64_t cap) {
     fresh->side[0].assign(size_t(cap), 0);
     fresh->side[1].assign(size_t(cap), 0);
     fresh->front.store(0, std::memory_order_relaxed);
-    if (!g_swapbufs_free.empty()) {
-        int64_t idx = g_swapbufs_free.back();
-        g_swapbufs_free.pop_back();
-        g_swapbufs[size_t(idx - 1)] = std::move(fresh);
-        return idx;
-    }
-    if (g_swapbufs.size() >= MAX_STORE_SLOTS) return 0;
-    g_swapbufs.push_back(std::move(fresh));
-    return int64_t(g_swapbufs.size());
+    if (g_swapbufs.live() >= MAX_STORE_SLOTS) return 0;
+    return g_swapbufs.alloc(std::move(fresh), uint64_t(cap) * 2 * sizeof(int64_t), "swapbuf");
 }
 
 extern "C" {
@@ -303,11 +284,7 @@ extern "C" {
     }
     static void n_swapbuf_free(int64_t h) {
         try {
-            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-            if (swapbuf_slot(h)) {
-                g_swapbufs_free.reserve(g_swapbufs_free.size() + 1);
-                g_swapbufs[size_t(h - 1)].reset(); g_swapbufs_free.push_back(h);
-            }
+            g_swapbufs.free(h);
         } catch (const std::exception&) { /* leave the live slot unchanged */ }
     }
 }
@@ -353,14 +330,9 @@ struct SpscSlot {
     std::atomic<int64_t> tail{0};    // consumer reads here (only consumer touches)
     int64_t cap = 0;                 // power of two
 };
-static std::vector<std::shared_ptr<SpscSlot>> g_spsc;
-static std::vector<int64_t>                  g_spsc_free;
+static HandleTable<std::shared_ptr<SpscSlot>> g_spsc;
 
-static std::shared_ptr<SpscSlot> spsc_slot(int64_t h) {
-    std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    if (h < 1 || h > int64_t(g_spsc.size())) return {};
-    return g_spsc[size_t(h - 1)];
-}
+static std::shared_ptr<SpscSlot> spsc_slot(int64_t h) { return lookup(g_spsc, h); }
 
 // Round capacity up to a power of two without signed overflow.  Zero retains
 // the historical minimum-capacity behavior; negative and >1 GiB requests fail.
@@ -386,14 +358,8 @@ static int64_t spsc_alloc(int64_t requested_cap) {
     fresh->buf.assign(size_t(cap), 0);
     fresh->head.store(0, std::memory_order_relaxed);
     fresh->tail.store(0, std::memory_order_relaxed);
-    if (!g_spsc_free.empty()) {
-        int64_t idx = g_spsc_free.back(); g_spsc_free.pop_back();
-        g_spsc[size_t(idx - 1)] = std::move(fresh);
-        return idx;
-    }
-    if (g_spsc.size() >= MAX_STORE_SLOTS) return 0;
-    g_spsc.push_back(std::move(fresh));
-    return int64_t(g_spsc.size());
+    if (g_spsc.live() >= MAX_STORE_SLOTS) return 0;
+    return g_spsc.alloc(std::move(fresh), uint64_t(cap) * sizeof(int64_t), "spsc");
 }
 
 // Shared SPSC ring impl (used by both the native and the _host accessor;
@@ -438,11 +404,7 @@ extern "C" {
     }
     static void n_spsc_free(int64_t h) {
         try {
-            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-            if (spsc_slot(h)) {
-                g_spsc_free.reserve(g_spsc_free.size() + 1);
-                g_spsc[size_t(h - 1)].reset(); g_spsc_free.push_back(h);
-            }
+            g_spsc.free(h);
         } catch (const std::exception&) { /* leave the live slot unchanged */ }
     }
 }
@@ -478,8 +440,7 @@ struct MpscSlot {
     std::vector<int64_t> producers;  // SPSC handles, one per producer slot
     std::atomic<int64_t> cursor{0};   // round-robin index (single consumer)
 };
-static std::vector<std::shared_ptr<MpscSlot>> g_mpsc;
-static std::vector<int64_t>                  g_mpsc_free;
+static HandleTable<std::shared_ptr<MpscSlot>> g_mpsc;
 // Hard cap on producers per MPSC container (one ring per producer thread).
 static constexpr int64_t MAX_MPSC_PRODUCERS = 4096;
 // Per-producer bookkeeping beyond the ring itself: the SpscSlot object, its
@@ -488,11 +449,7 @@ static constexpr int64_t MAX_MPSC_PRODUCERS = 4096;
 static constexpr uint64_t MPSC_PRODUCER_OVERHEAD =
     sizeof(SpscSlot) + 32 + sizeof(std::shared_ptr<SpscSlot>) + 2 * sizeof(int64_t);
 
-static std::shared_ptr<MpscSlot> mpsc_slot(int64_t h) {
-    std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    if (h < 1 || h > int64_t(g_mpsc.size())) return {};
-    return g_mpsc[size_t(h - 1)];
-}
+static std::shared_ptr<MpscSlot> mpsc_slot(int64_t h) { return lookup(g_mpsc, h); }
 
 static int64_t mpsc_alloc(int64_t requested_cap, int64_t producer_count) {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
@@ -511,19 +468,14 @@ static int64_t mpsc_alloc(int64_t requested_cap, int64_t producer_count) {
     //    object, shared_ptr control block, store + list entries), not just its
     //    ring, so the documented 1 GiB container ceiling actually holds.
     if (uint64_t(producer_count) > uint64_t(MAX_MPSC_PRODUCERS)) return 0;
-    const uint64_t spsc_available =
-        uint64_t(g_spsc_free.size()) +
-        (g_spsc.size() < MAX_STORE_SLOTS ? uint64_t(MAX_STORE_SLOTS - g_spsc.size()) : 0);
+    const uint64_t spsc_live = uint64_t(g_spsc.live());
+    const uint64_t spsc_available = spsc_live < MAX_STORE_SLOTS ? uint64_t(MAX_STORE_SLOTS) - spsc_live : 0;
     if (uint64_t(producer_count) > spsc_available) return 0;
     const uint64_t per_producer = uint64_t(cap) * sizeof(int64_t) + MPSC_PRODUCER_OVERHEAD;
     if (uint64_t(producer_count) > MAX_CONTAINER_BYTES / per_producer) return 0;
 
     auto fresh = std::make_shared<MpscSlot>();
     fresh->producers.reserve(size_t(producer_count));
-    // Reserve rollback bookkeeping before creating any child rings.  Once
-    // this succeeds, the catch path below cannot allocate while restoring
-    // every child handle to the free list.
-    g_spsc_free.reserve(g_spsc_free.size() + size_t(producer_count));
     try {
         for (int64_t i = 0; i < producer_count; ++i) {
             int64_t ph = spsc_alloc(cap);
@@ -531,21 +483,12 @@ static int64_t mpsc_alloc(int64_t requested_cap, int64_t producer_count) {
             fresh->producers.push_back(ph);
         }
         fresh->cursor.store(0, std::memory_order_relaxed);
-        if (!g_mpsc_free.empty()) {
-            int64_t idx = g_mpsc_free.back(); g_mpsc_free.pop_back();
-            g_mpsc[size_t(idx - 1)] = std::move(fresh);
-            return idx;
-        }
-        if (g_mpsc.size() >= MAX_STORE_SLOTS) throw std::length_error("sync store capacity");
-        g_mpsc.push_back(std::move(fresh));
-        return int64_t(g_mpsc.size());
+        if (g_mpsc.live() >= MAX_STORE_SLOTS) throw std::length_error("sync store capacity");
+        const int64_t mh = g_mpsc.alloc(std::move(fresh), uint64_t(producer_count) * per_producer, "mpsc");
+        if (mh == 0) throw std::length_error("sync store capacity");
+        return mh;
     } catch (...) {
-        for (auto ph : fresh->producers) {
-            if (spsc_slot(ph)) {
-                g_spsc[size_t(ph - 1)].reset();
-                g_spsc_free.push_back(ph);
-            }
-        }
+        for (auto ph : fresh->producers) g_spsc.free(ph);  // roll the child rings back
         throw;
     }
 }
@@ -603,15 +546,10 @@ extern "C" {
     }
     static void n_mpsc_free(int64_t h) {
         try {
-            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
+            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);  // compound: container + its rings
             auto s = mpsc_slot(h); if (!s) return;
-            g_spsc_free.reserve(g_spsc_free.size() + s->producers.size());
-            g_mpsc_free.reserve(g_mpsc_free.size() + 1);
-            for (auto ph : s->producers) {
-                if (spsc_slot(ph)) { g_spsc[size_t(ph - 1)].reset(); g_spsc_free.push_back(ph); }
-            }
-            g_mpsc[size_t(h - 1)].reset();
-            g_mpsc_free.push_back(h);
+            for (auto ph : s->producers) g_spsc.free(ph);
+            g_mpsc.free(h);
         } catch (const std::exception&) { /* leave all live slots unchanged */ }
     }
 }
@@ -656,14 +594,9 @@ struct MpmcSlot {
     int64_t              cap = 0;
     std::mutex           lock;       // host-internal; NEVER held across an ember call
 };
-static std::vector<std::shared_ptr<MpmcSlot>> g_mpmc;
-static std::vector<int64_t>                  g_mpmc_free;
+static HandleTable<std::shared_ptr<MpmcSlot>> g_mpmc;
 
-static std::shared_ptr<MpmcSlot> mpmc_slot(int64_t h) {
-    std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    if (h < 1 || h > int64_t(g_mpmc.size())) return {};
-    return g_mpmc[size_t(h - 1)];
-}
+static std::shared_ptr<MpmcSlot> mpmc_slot(int64_t h) { return lookup(g_mpmc, h); }
 
 static int64_t mpmc_alloc(int64_t requested_cap) {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
@@ -673,14 +606,8 @@ static int64_t mpmc_alloc(int64_t requested_cap) {
     fresh->cap = cap;
     fresh->buf.assign(size_t(cap), 0);
     fresh->head = 0; fresh->tail = 0;
-    if (!g_mpmc_free.empty()) {
-        int64_t idx = g_mpmc_free.back(); g_mpmc_free.pop_back();
-        g_mpmc[size_t(idx - 1)] = std::move(fresh);
-        return idx;
-    }
-    if (g_mpmc.size() >= MAX_STORE_SLOTS) return 0;
-    g_mpmc.push_back(std::move(fresh));
-    return int64_t(g_mpmc.size());
+    if (g_mpmc.live() >= MAX_STORE_SLOTS) return 0;
+    return g_mpmc.alloc(std::move(fresh), uint64_t(cap) * sizeof(int64_t), "mpmc");
 }
 
 static bool mpmc_push_impl(MpmcSlot* s, int64_t v) {
@@ -720,11 +647,7 @@ extern "C" {
     }
     static void n_mpmc_free(int64_t h) {
         try {
-            std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-            if (mpmc_slot(h)) {
-                g_mpmc_free.reserve(g_mpmc_free.size() + 1);
-                g_mpmc[size_t(h - 1)].reset(); g_mpmc_free.push_back(h);
-            }
+            g_mpmc.free(h);
         } catch (const std::exception&) { /* leave the live slot unchanged */ }
     }
 }
@@ -806,11 +729,11 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
 // ext_string::reset; a host wanting per-run or per-unload isolation calls this.
 void reset() {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
-    g_atomics.clear();      g_atomics_free.clear();
-    g_swapbufs.clear();     g_swapbufs_free.clear();
-    g_spsc.clear();         g_spsc_free.clear();
-    g_mpsc.clear();         g_mpsc_free.clear();
-    g_mpmc.clear();         g_mpmc_free.clear();
+    g_atomics.reset();
+    g_swapbufs.reset();
+    g_spsc.reset();
+    g_mpsc.reset();
+    g_mpmc.reset();
 }
 
 } // namespace ember::ext_sync

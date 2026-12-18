@@ -583,21 +583,25 @@ jmp  .after
   `je` per division. Divisor-is-constant-nonzero at compile time
   (literal divisor) skips the check entirely (same "cheapest check is
   compile-time" principle as bounds).
-- `INT64_MIN / -1` (the one case that overflows a *signed* division
-  and also raises `#DE` on real hardware, distinct from div-by-zero):
-  checked explicitly when the divisor is a runtime value and could be
-  -1 (i.e. always, unless divisor is a non-(-1) compile-time constant):
-  `cmp divisor, -1; jne .safe; cmp dividend, INT64_MIN; jne .safe; jmp
-  .overflow_trap; .safe: <idiv>`. Same shared-trap-stub pattern as
-  bounds checks.
-- Signed integer add/sub/mul overflow: **checked only in debug builds**
-  (compile flag, per ../planning/DESIGN.md Section 5) via `jo`/`jc` immediately after the
-  arithmetic op (x86 sets OF on signed overflow for
-  add/sub/imul-single-operand-form automatically - zero extra
-  instructions needed beyond the conditional jump, `jo .overflow_trap`
-  right after the `add`/`sub`, and for `imul` the two/three-operand
-  forms also set OF correctly). Release builds skip the `jo` entirely
-  - pure wraparound, matches documented policy.
+- Signed `MIN / -1` and `MIN % -1` (the one case that overflows a *signed*
+  division and also raises `#DE` on real hardware, distinct from
+  div-by-zero) at the operand's declared width (i8, i16, i32 and i64 alike):
+  trap `TrapReason::DivOverflow` ("signed division overflow") in debug and
+  release, on every backend. Both operands are sign-extended from the
+  declared width first, then (divisor is a runtime value, or the literal
+  -1): `cmp divisor, -1; jne .safe; cmp dividend, MIN_w; jne .safe; jmp
+  .overflow_trap; .safe: <idiv>`. Same shared-trap-stub pattern as bounds
+  checks. A constant `MIN_w / -1` is a compile error ("divides MIN by -1
+  (division overflow)"). Truncation toward zero and the sign of the
+  remainder (that of the dividend) are C99's; unsigned division only traps
+  on a zero divisor.
+- Signed integer overflow (`+ - *`, unary `-`, `++`, `--`, `+= -= *=`):
+  **checked only under `--debug`** (`CodeGenCtx::checked_arith`; release
+  builds emit nothing and wrap). The shipped design is an explicit guard op,
+  not a bare `jo`, because the check must work at every declared width
+  (a `jo` after a 64-bit `add` cannot see an `i32` overflow) and on every
+  backend (the interpreter and ARM64 have no flags-after-op idiom shared
+  with x86). See Section 10.3.
 - Unsigned overflow: never trapped (wraparound is defined behavior for
   unsigned types in this language, matching C semantics for `u*`
   types) - no check emitted in either build mode.
@@ -628,6 +632,111 @@ to typed `i32` `IntLit` at `sema.cpp:503-506`), `Add`/`Sub`/`Mul`/`And`/`Or`/``X
   portability hardening (closes L-§10-3). `sema`'s `try_eval_const_i64` uses the
   same bit-preserving conversions; it never feeds codegen emission (only
   compile-time bounds/assert decisions), so it needs no `normalize_rax`.
+
+### 10.3 Integer overflow guard (`IntOverflowCheck`, `--debug`)
+
+**Op.** `ThinOp::IntOverflowCheck` (appended after `GcDerefCheck`; serialized
+ids stay stable, `THIN_OP_LAST` moves to it, so a pre-batch loader rejects a
+blob that contains one). Shape: `dst = 0`; `src1` = lhs (or the operand of a
+negation); `src2` = rhs vreg, or 0 with `imm.i` = the rhs constant (the Add/
+Sub/Mul imm convention); `meta.cmp` = `checked::Op` (0 Add, 1 Sub, 2 Mul, 3
+Neg); `meta.type` = the signed operand type; `meta.width` = 1/2/4/8;
+`meta.trap_reason` = `IntegerOverflow`. Semantics: trap `IntegerOverflow`
+("signed integer overflow") iff the exact result of `src1 OP src2` is outside
+[MIN_w, MAX_w]. Both operands are first sign-extended from `meta.width`, so a
+non-canonical narrow value is judged by its low bits. The one definition of
+"overflows" is `ember::checked::signed_overflows` (`src/checked_arith.hpp`,
+header-only, no `__int128`), used by the interpreter, the folders and the unit
+test; the emitters generate the equivalent code.
+
+**Lowering.** `thin_lower` emits the guard immediately BEFORE the Add/Sub/Mul/
+Neg it guards, only when `checked_arith` is on, the type is a plain signed
+`i8..i64` (`Type::is_checked_signed()`: not unsigned, bool, enum, fn handle,
+slice, lambda or aggregate), and the site is a user operator (BinExpr, unary
+minus, `++`/`--` pre and post, compound `+= -= *=`). Never on lowering-
+internal adds (addresses, for-each counters, slice math). A literal-op-literal
+fold whose exact result overflows is NOT folded in debug: it is lowered as
+guard + op so the run-time check traps.
+
+**Per-backend sequence** (all use only scratch registers; the operands of a
+guard are never register-only, so the op that follows reloads its own):
+- x64: sign-extend src1 into `rax` and src2 (or the immediate) into `rcx` at
+  the width. Width 8: `add/sub/imul rax, rcx; jno ok`. Width < 8: the 64-bit
+  op is exact, then `r11 = sign-extend(rax, w)` (`shl`/`sar`), `cmp r11, rax;
+  je ok`. Neg: `cmp rax, MIN_w; jne ok`. Otherwise fall into
+  `emit_trap(IntegerOverflow, "signed integer overflow")`.
+- ARM64: operands `sxtb/sxth/sxtw`'d into x9/x10. Width 64: `adds`/`subs` +
+  `b.vc`; Mul is `mul` + `smulh` + `cmp xhi, xlo, asr #63` + `b.eq`. Narrower:
+  the 64-bit result, `sxt*`, compare, `b.eq`. Neg compares with MIN_w.
+- Interpreter: `checked::signed_overflows`, then
+  `EMBER_INTERP_TRAP_THROW(TrapReason::IntegerOverflow, ...)`.
+- Legacy tree-walker (`codegen.cpp`, no IR; the Win64 path for any function
+  with for-each, match or defer, and all `obf` functions): the same check
+  right after the arithmetic instruction and before `normalize_rax`
+  (`emit_checked_binop`; `jo` at 64 bits, sign-extend compare when narrower).
+  In debug the MBA obfuscation rewrite is skipped for signed `+ - *`, so the
+  guarded instruction is the plain one; unsigned and release keep MBA.
+
+**Passes.** The guard is `MayTrap` in `thin_effects` (next to `BoundsCheck` and
+`DivOverflowCheck`): no pass deletes it, hoists it out of the condition that
+guards it, or splits it from the op that follows (the pass validator counts it as a
+guard, `split_block` refuses to separate it from its op, DCE keeps it).
+ConstProp/SCCP/InstCombine may fold the guarded Add/Sub/Mul to a wrapped
+constant: harmless, because the guard still executes first and traps. The IR
+serializer validates `cmp <= 3`, `src1 != 0`, Neg has `src2 == 0`, and a valid
+width.
+
+**Folders in debug** (`SemaLimits::checked_arith`). `try_eval_const_i64` in
+checked mode returns false for a signed Add/Sub/Mul/Neg whose exact result does
+not fit the node's type, so `assert_eq` elision and `static_assert` never fold
+an overflowing operation. A `const` / global initializer that overflows its
+declared width is the error "constant expression overflows <type> (debug
+build)". `constexpr` evaluation bails on an overflow (falling back to the run-
+time call, which traps). In release every folder wraps as before.
+
+**Division.** `DivOverflowCheck` (width-aware, `meta.trap_reason =
+DivOverflow`) is the early duplicate; the Div/Mod instruction itself is the
+authoritative trap on every backend (x64 `emit_integer_divmod`, ARM64
+`emit_int_divmod_instr`, the interpreter, the tree-walker): for a signed width
+w, divisor 0 traps `DivByZero`, `dividend == MIN_w && divisor == -1` traps
+`DivOverflow`, for `/` and `%` alike. A literal divisor other than 0 and -1 emits
+no check (the stale read of `rcx` for a literal divisor is fixed). The
+sequence is in Section 10 above.
+
+### 10.4 Float <-> integer `as` conversions
+
+Specified in `TYPE_SYSTEM.md` Section 6; one reference implementation,
+`src/num_convert.hpp` (`ember::numconv`, header-only, no undefined casts),
+shared by the interpreter and every compile-time folder (ConstFolder
+`fold_cast`, `global_fold_i64/f64/f32`); a C++ unit test (`num_convert_test`)
+pins it, and the `math_semantics_matrix` ctest checks every backend against it.
+- float -> int is saturating at the TARGET width, NaN -> 0, in debug and release.
+  x64 (`src/x64_numconv_emit.hpp`, shared by the ThinIR emitter and the
+  tree-walker): `cvttsd2si`/`cvttss2si` into `rax`; the value
+  `0x8000000000000000` ("integer indefinite") is disambiguated (NaN via
+  `ucomis` + `jp` gives 0, a positive source gives INT64_MAX, a negative one
+  keeps MIN); narrow targets then clamp to [MIN_w, MAX_w] (signed) or [0,
+  MAX_w] (u8..u32) with compare + move. u64 targets: NaN or v < 1.0 give 0,
+  v >= 2^64 gives 0xFFFF...FFFF, v >= 2^63 uses `cvtt(v - 2^63) ^ 2^63`, else
+  `cvtt(v)`. ARM64: `fcvtzs x9` / `fcvtzu x9` already saturate at 64 bits with
+  NaN -> 0 (and `fcvtzu` maps negatives to 0); narrow targets add a
+  `mov`/`cmp`/`csel` clamp.
+- int -> float rounds to nearest even with ONE rounding. Unsigned sources are
+  accepted. x64 (`emit_i2f`): `cvtsi2sd/ss` on the 64-bit register for every
+  source except u64 with the top bit set, which halves keeping the sticky bit
+  (`(x >> 1) | (x & 1)`), converts, then adds the result to itself. ARM64:
+  `scvtf` / `ucvtf` x9. Interpreter and folders: C++ `double(uint64_t)` /
+  `float(int64_t)` (`u64_to_f32`, ...), never a double rounding through `f64`.
+- f64 <-> f32: `cvtsd2ss`/`cvtss2sd`, `fcvt`; round to nearest even, overflow
+  to Inf, NaN stays NaN; identical on every backend.
+
+- **Debug and division rules for the folds.** With `checked_arith` a signed
+  `Add`/`Sub`/`Mul` of two literals whose exact result overflows the type is
+  left unfolded (it traps at run time); in release it folds to the wrapped
+  value as above. Division is never folded away from its traps: `x / 0`,
+  `x % 0` and `MIN_w / -1` stay run-time traps in expressions (and are compile
+  errors in const contexts, Section 10). Float -> int casts fold through
+  `numconv::f64_to_int_sat`, so a folded cast equals the run-time cast.
 
 ### 10.2 Narrow atomic CAS width contract
 

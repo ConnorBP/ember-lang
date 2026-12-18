@@ -1,0 +1,1733 @@
+// expect: 42
+// matrix-case: add_max_i8 => 0
+// matrix-case: add_max_i8_d => 0
+// matrix-case: add_min_i8 => 0
+// matrix-case: add_min_i8_d => 0
+// matrix-case: sub_min_i8 => 0
+// matrix-case: sub_min_i8_d => 0
+// matrix-case: sub_max_i8 => 0
+// matrix-case: sub_max_i8_d => 0
+// matrix-case: mul_max_i8 => 0
+// matrix-case: mul_max_i8_d => 0
+// matrix-case: mul_min_i8 => 0
+// matrix-case: mul_min_i8_d => 0
+// matrix-case: neg_min_i8 => 0
+// matrix-case: neg_min_i8_d => 0
+// matrix-case: pre_inc_max_i8 => 0
+// matrix-case: pre_inc_max_i8_d => 0
+// matrix-case: post_inc_max_i8 => 0
+// matrix-case: post_inc_max_i8_d => 0
+// matrix-case: pre_dec_min_i8 => 0
+// matrix-case: pre_dec_min_i8_d => 0
+// matrix-case: post_dec_min_i8 => 0
+// matrix-case: post_dec_min_i8_d => 0
+// matrix-case: cadd_local_i8 => 0
+// matrix-case: cadd_local_i8_d => 0
+// matrix-case: cadd_field_i8 => 0
+// matrix-case: cadd_field_i8_d => 0
+// matrix-case: cadd_elem_i8 => 0
+// matrix-case: cadd_elem_i8_d => 0
+// matrix-case: csub_local_i8 => 0
+// matrix-case: csub_local_i8_d => 0
+// matrix-case: csub_field_i8 => 0
+// matrix-case: csub_field_i8_d => 0
+// matrix-case: csub_elem_i8 => 0
+// matrix-case: csub_elem_i8_d => 0
+// matrix-case: cmul_local_i8 => 0
+// matrix-case: cmul_local_i8_d => 0
+// matrix-case: cmul_field_i8 => 0
+// matrix-case: cmul_field_i8_d => 0
+// matrix-case: cmul_elem_i8 => 0
+// matrix-case: cmul_elem_i8_d => 0
+// matrix-case: add_max_i16 => 0
+// matrix-case: add_max_i16_d => 0
+// matrix-case: add_min_i16 => 0
+// matrix-case: add_min_i16_d => 0
+// matrix-case: sub_min_i16 => 0
+// matrix-case: sub_min_i16_d => 0
+// matrix-case: sub_max_i16 => 0
+// matrix-case: sub_max_i16_d => 0
+// matrix-case: mul_max_i16 => 0
+// matrix-case: mul_max_i16_d => 0
+// matrix-case: mul_min_i16 => 0
+// matrix-case: mul_min_i16_d => 0
+// matrix-case: neg_min_i16 => 0
+// matrix-case: neg_min_i16_d => 0
+// matrix-case: pre_inc_max_i16 => 0
+// matrix-case: pre_inc_max_i16_d => 0
+// matrix-case: post_inc_max_i16 => 0
+// matrix-case: post_inc_max_i16_d => 0
+// matrix-case: pre_dec_min_i16 => 0
+// matrix-case: pre_dec_min_i16_d => 0
+// matrix-case: post_dec_min_i16 => 0
+// matrix-case: post_dec_min_i16_d => 0
+// matrix-case: cadd_local_i16 => 0
+// matrix-case: cadd_local_i16_d => 0
+// matrix-case: cadd_field_i16 => 0
+// matrix-case: cadd_field_i16_d => 0
+// matrix-case: cadd_elem_i16 => 0
+// matrix-case: cadd_elem_i16_d => 0
+// matrix-case: csub_local_i16 => 0
+// matrix-case: csub_local_i16_d => 0
+// matrix-case: csub_field_i16 => 0
+// matrix-case: csub_field_i16_d => 0
+// matrix-case: csub_elem_i16 => 0
+// matrix-case: csub_elem_i16_d => 0
+// matrix-case: cmul_local_i16 => 0
+// matrix-case: cmul_local_i16_d => 0
+// matrix-case: cmul_field_i16 => 0
+// matrix-case: cmul_field_i16_d => 0
+// matrix-case: cmul_elem_i16 => 0
+// matrix-case: cmul_elem_i16_d => 0
+// matrix-case: add_max_i32 => 0
+// matrix-case: add_max_i32_d => 0
+// matrix-case: add_min_i32 => 0
+// matrix-case: add_min_i32_d => 0
+// matrix-case: sub_min_i32 => 0
+// matrix-case: sub_min_i32_d => 0
+// matrix-case: sub_max_i32 => 0
+// matrix-case: sub_max_i32_d => 0
+// matrix-case: mul_max_i32 => 0
+// matrix-case: mul_max_i32_d => 0
+// matrix-case: mul_min_i32 => 0
+// matrix-case: mul_min_i32_d => 0
+// matrix-case: neg_min_i32 => 0
+// matrix-case: neg_min_i32_d => 0
+// matrix-case: pre_inc_max_i32 => 0
+// matrix-case: pre_inc_max_i32_d => 0
+// matrix-case: post_inc_max_i32 => 0
+// matrix-case: post_inc_max_i32_d => 0
+// matrix-case: pre_dec_min_i32 => 0
+// matrix-case: pre_dec_min_i32_d => 0
+// matrix-case: post_dec_min_i32 => 0
+// matrix-case: post_dec_min_i32_d => 0
+// matrix-case: cadd_local_i32 => 0
+// matrix-case: cadd_local_i32_d => 0
+// matrix-case: cadd_field_i32 => 0
+// matrix-case: cadd_field_i32_d => 0
+// matrix-case: cadd_elem_i32 => 0
+// matrix-case: cadd_elem_i32_d => 0
+// matrix-case: csub_local_i32 => 0
+// matrix-case: csub_local_i32_d => 0
+// matrix-case: csub_field_i32 => 0
+// matrix-case: csub_field_i32_d => 0
+// matrix-case: csub_elem_i32 => 0
+// matrix-case: csub_elem_i32_d => 0
+// matrix-case: cmul_local_i32 => 0
+// matrix-case: cmul_local_i32_d => 0
+// matrix-case: cmul_field_i32 => 0
+// matrix-case: cmul_field_i32_d => 0
+// matrix-case: cmul_elem_i32 => 0
+// matrix-case: cmul_elem_i32_d => 0
+// matrix-case: add_max_i64 => 0
+// matrix-case: add_max_i64_d => 0
+// matrix-case: add_min_i64 => 0
+// matrix-case: add_min_i64_d => 0
+// matrix-case: sub_min_i64 => 0
+// matrix-case: sub_min_i64_d => 0
+// matrix-case: sub_max_i64 => 0
+// matrix-case: sub_max_i64_d => 0
+// matrix-case: mul_max_i64 => 0
+// matrix-case: mul_max_i64_d => 0
+// matrix-case: mul_min_i64 => 0
+// matrix-case: mul_min_i64_d => 0
+// matrix-case: neg_min_i64 => 0
+// matrix-case: neg_min_i64_d => 0
+// matrix-case: pre_inc_max_i64 => 0
+// matrix-case: pre_inc_max_i64_d => 0
+// matrix-case: post_inc_max_i64 => 0
+// matrix-case: post_inc_max_i64_d => 0
+// matrix-case: pre_dec_min_i64 => 0
+// matrix-case: pre_dec_min_i64_d => 0
+// matrix-case: post_dec_min_i64 => 0
+// matrix-case: post_dec_min_i64_d => 0
+// matrix-case: cadd_local_i64 => 0
+// matrix-case: cadd_local_i64_d => 0
+// matrix-case: cadd_field_i64 => 0
+// matrix-case: cadd_field_i64_d => 0
+// matrix-case: cadd_elem_i64 => 0
+// matrix-case: cadd_elem_i64_d => 0
+// matrix-case: csub_local_i64 => 0
+// matrix-case: csub_local_i64_d => 0
+// matrix-case: csub_field_i64 => 0
+// matrix-case: csub_field_i64_d => 0
+// matrix-case: csub_elem_i64 => 0
+// matrix-case: csub_elem_i64_d => 0
+// matrix-case: cmul_local_i64 => 0
+// matrix-case: cmul_local_i64_d => 0
+// matrix-case: cmul_field_i64 => 0
+// matrix-case: cmul_field_i64_d => 0
+// matrix-case: cmul_elem_i64 => 0
+// matrix-case: cmul_elem_i64_d => 0
+// matrix-case: ll_add => 0
+// matrix-case: ll_add_d => 0
+// matrix-case: ll_sub => 0
+// matrix-case: ll_sub_d => 0
+// matrix-case: ll_mul => 0
+// matrix-case: ll_mul_d => 0
+// Generated by the A3 plan: release builds wrap (no --debug), same ops as the overflow traps.
+fn nop() {}
+@noinline fn vi8(x: i64) -> i8 { return x as i8; }
+@noinline fn vi16(x: i64) -> i16 { return x as i16; }
+@noinline fn vi32(x: i64) -> i32 { return x as i32; }
+@noinline fn vi64(x: i64) -> i64 { return x; }
+@noinline fn vu8(x: i64) -> u8 { return x as u8; }
+@noinline fn vu16(x: i64) -> u16 { return x as u16; }
+@noinline fn vu32(x: i64) -> u32 { return x as u32; }
+@noinline fn vu64(x: i64) -> u64 { return x as u64; }
+struct Si8 { v: i8; }
+struct Si16 { v: i16; }
+struct Si32 { v: i32; }
+struct Si64 { v: i64; }
+fn add_max_i8() -> i64 {
+  let a: i8 = 127;
+  let r: i8 = a + 1;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn add_max_i8_d() -> i64 {
+  defer nop();
+  let a: i8 = 127;
+  let r: i8 = a + 1;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn add_min_i8() -> i64 {
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a + b;
+  if (r != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn add_min_i8_d() -> i64 {
+  defer nop();
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a + b;
+  if (r != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i8() -> i64 {
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let r: i8 = a - 1;
+  if (r != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i8_d() -> i64 {
+  defer nop();
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let r: i8 = a - 1;
+  if (r != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn sub_max_i8() -> i64 {
+  let a: i8 = 127;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a - b;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn sub_max_i8_d() -> i64 {
+  defer nop();
+  let a: i8 = 127;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a - b;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i8() -> i64 {
+  let a: i8 = 127;
+  let r: i8 = a * 2;
+  if (r != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i8_d() -> i64 {
+  defer nop();
+  let a: i8 = 127;
+  let r: i8 = a * 2;
+  if (r != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i8() -> i64 {
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a * b;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i8_d() -> i64 {
+  defer nop();
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let b_p: i8 = 1;
+  let b: i8 = 0 - b_p;
+  let r: i8 = a * b;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i8() -> i64 {
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let r: i8 = -a;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i8_d() -> i64 {
+  defer nop();
+  let a_p: i8 = 127;
+  let a: i8 = 0 - a_p - 1;
+  let r: i8 = -a;
+  if (r != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i8() -> i64 {
+  let mut x: i8 = 127;
+  ++x;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i8_d() -> i64 {
+  defer nop();
+  let mut x: i8 = 127;
+  ++x;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i8() -> i64 {
+  let mut x: i8 = 127;
+  x++;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i8_d() -> i64 {
+  defer nop();
+  let mut x: i8 = 127;
+  x++;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i8() -> i64 {
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  --x;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i8_d() -> i64 {
+  defer nop();
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  --x;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i8() -> i64 {
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  x--;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i8_d() -> i64 {
+  defer nop();
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  x--;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i8() -> i64 {
+  let mut x: i8 = 127;
+  x += 1;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i8_d() -> i64 {
+  defer nop();
+  let mut x: i8 = 127;
+  x += 1;
+  if (x != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i8() -> i64 {
+  let mut s: Si8;
+  s.v = 127;
+  s.v += 1;
+  if (s.v != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i8_d() -> i64 {
+  defer nop();
+  let mut s: Si8;
+  s.v = 127;
+  s.v += 1;
+  if (s.v != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i8() -> i64 {
+  let mut arr: i8[3] = [0, 127, 0];
+  arr[1] += 1;
+  if (arr[1] != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i8_d() -> i64 {
+  defer nop();
+  let mut arr: i8[3] = [0, 127, 0];
+  arr[1] += 1;
+  if (arr[1] != vi8((0 - 128))) { return 1; }
+  return 0;
+}
+
+fn csub_local_i8() -> i64 {
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn csub_local_i8_d() -> i64 {
+  defer nop();
+  let x_p: i8 = 127;
+  let mut x: i8 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i8() -> i64 {
+  let p_: i8 = 127;
+  let mut s: Si8;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i8_d() -> i64 {
+  defer nop();
+  let p_: i8 = 127;
+  let mut s: Si8;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i8() -> i64 {
+  let p_: i8 = 127;
+  let mut arr: i8[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i8_d() -> i64 {
+  defer nop();
+  let p_: i8 = 127;
+  let mut arr: i8[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi8(127)) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i8() -> i64 {
+  let mut x: i8 = 127;
+  x *= 2;
+  if (x != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i8_d() -> i64 {
+  defer nop();
+  let mut x: i8 = 127;
+  x *= 2;
+  if (x != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i8() -> i64 {
+  let mut s: Si8;
+  s.v = 127;
+  s.v *= 2;
+  if (s.v != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i8_d() -> i64 {
+  defer nop();
+  let mut s: Si8;
+  s.v = 127;
+  s.v *= 2;
+  if (s.v != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i8() -> i64 {
+  let mut arr: i8[3] = [0, 127, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i8_d() -> i64 {
+  defer nop();
+  let mut arr: i8[3] = [0, 127, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi8((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn add_max_i16() -> i64 {
+  let a: i16 = 32767;
+  let r: i16 = a + 1;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn add_max_i16_d() -> i64 {
+  defer nop();
+  let a: i16 = 32767;
+  let r: i16 = a + 1;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn add_min_i16() -> i64 {
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a + b;
+  if (r != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn add_min_i16_d() -> i64 {
+  defer nop();
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a + b;
+  if (r != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i16() -> i64 {
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let r: i16 = a - 1;
+  if (r != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i16_d() -> i64 {
+  defer nop();
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let r: i16 = a - 1;
+  if (r != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn sub_max_i16() -> i64 {
+  let a: i16 = 32767;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a - b;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn sub_max_i16_d() -> i64 {
+  defer nop();
+  let a: i16 = 32767;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a - b;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i16() -> i64 {
+  let a: i16 = 32767;
+  let r: i16 = a * 2;
+  if (r != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i16_d() -> i64 {
+  defer nop();
+  let a: i16 = 32767;
+  let r: i16 = a * 2;
+  if (r != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i16() -> i64 {
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a * b;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i16_d() -> i64 {
+  defer nop();
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let b_p: i16 = 1;
+  let b: i16 = 0 - b_p;
+  let r: i16 = a * b;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i16() -> i64 {
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let r: i16 = -a;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i16_d() -> i64 {
+  defer nop();
+  let a_p: i16 = 32767;
+  let a: i16 = 0 - a_p - 1;
+  let r: i16 = -a;
+  if (r != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i16() -> i64 {
+  let mut x: i16 = 32767;
+  ++x;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i16_d() -> i64 {
+  defer nop();
+  let mut x: i16 = 32767;
+  ++x;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i16() -> i64 {
+  let mut x: i16 = 32767;
+  x++;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i16_d() -> i64 {
+  defer nop();
+  let mut x: i16 = 32767;
+  x++;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i16() -> i64 {
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  --x;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i16_d() -> i64 {
+  defer nop();
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  --x;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i16() -> i64 {
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  x--;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i16_d() -> i64 {
+  defer nop();
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  x--;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i16() -> i64 {
+  let mut x: i16 = 32767;
+  x += 1;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i16_d() -> i64 {
+  defer nop();
+  let mut x: i16 = 32767;
+  x += 1;
+  if (x != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i16() -> i64 {
+  let mut s: Si16;
+  s.v = 32767;
+  s.v += 1;
+  if (s.v != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i16_d() -> i64 {
+  defer nop();
+  let mut s: Si16;
+  s.v = 32767;
+  s.v += 1;
+  if (s.v != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i16() -> i64 {
+  let mut arr: i16[3] = [0, 32767, 0];
+  arr[1] += 1;
+  if (arr[1] != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i16_d() -> i64 {
+  defer nop();
+  let mut arr: i16[3] = [0, 32767, 0];
+  arr[1] += 1;
+  if (arr[1] != vi16((0 - 32768))) { return 1; }
+  return 0;
+}
+
+fn csub_local_i16() -> i64 {
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn csub_local_i16_d() -> i64 {
+  defer nop();
+  let x_p: i16 = 32767;
+  let mut x: i16 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i16() -> i64 {
+  let p_: i16 = 32767;
+  let mut s: Si16;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i16_d() -> i64 {
+  defer nop();
+  let p_: i16 = 32767;
+  let mut s: Si16;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i16() -> i64 {
+  let p_: i16 = 32767;
+  let mut arr: i16[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i16_d() -> i64 {
+  defer nop();
+  let p_: i16 = 32767;
+  let mut arr: i16[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi16(32767)) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i16() -> i64 {
+  let mut x: i16 = 32767;
+  x *= 2;
+  if (x != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i16_d() -> i64 {
+  defer nop();
+  let mut x: i16 = 32767;
+  x *= 2;
+  if (x != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i16() -> i64 {
+  let mut s: Si16;
+  s.v = 32767;
+  s.v *= 2;
+  if (s.v != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i16_d() -> i64 {
+  defer nop();
+  let mut s: Si16;
+  s.v = 32767;
+  s.v *= 2;
+  if (s.v != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i16() -> i64 {
+  let mut arr: i16[3] = [0, 32767, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i16_d() -> i64 {
+  defer nop();
+  let mut arr: i16[3] = [0, 32767, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi16((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn add_max_i32() -> i64 {
+  let a: i32 = 2147483647;
+  let r: i32 = a + 1;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn add_max_i32_d() -> i64 {
+  defer nop();
+  let a: i32 = 2147483647;
+  let r: i32 = a + 1;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn add_min_i32() -> i64 {
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a + b;
+  if (r != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn add_min_i32_d() -> i64 {
+  defer nop();
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a + b;
+  if (r != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i32() -> i64 {
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let r: i32 = a - 1;
+  if (r != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i32_d() -> i64 {
+  defer nop();
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let r: i32 = a - 1;
+  if (r != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn sub_max_i32() -> i64 {
+  let a: i32 = 2147483647;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a - b;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn sub_max_i32_d() -> i64 {
+  defer nop();
+  let a: i32 = 2147483647;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a - b;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i32() -> i64 {
+  let a: i32 = 2147483647;
+  let r: i32 = a * 2;
+  if (r != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i32_d() -> i64 {
+  defer nop();
+  let a: i32 = 2147483647;
+  let r: i32 = a * 2;
+  if (r != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i32() -> i64 {
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a * b;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i32_d() -> i64 {
+  defer nop();
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let b_p: i32 = 1;
+  let b: i32 = 0 - b_p;
+  let r: i32 = a * b;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i32() -> i64 {
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let r: i32 = -a;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i32_d() -> i64 {
+  defer nop();
+  let a_p: i32 = 2147483647;
+  let a: i32 = 0 - a_p - 1;
+  let r: i32 = -a;
+  if (r != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i32() -> i64 {
+  let mut x: i32 = 2147483647;
+  ++x;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i32_d() -> i64 {
+  defer nop();
+  let mut x: i32 = 2147483647;
+  ++x;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i32() -> i64 {
+  let mut x: i32 = 2147483647;
+  x++;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i32_d() -> i64 {
+  defer nop();
+  let mut x: i32 = 2147483647;
+  x++;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i32() -> i64 {
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  --x;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i32_d() -> i64 {
+  defer nop();
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  --x;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i32() -> i64 {
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  x--;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i32_d() -> i64 {
+  defer nop();
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  x--;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i32() -> i64 {
+  let mut x: i32 = 2147483647;
+  x += 1;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i32_d() -> i64 {
+  defer nop();
+  let mut x: i32 = 2147483647;
+  x += 1;
+  if (x != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i32() -> i64 {
+  let mut s: Si32;
+  s.v = 2147483647;
+  s.v += 1;
+  if (s.v != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i32_d() -> i64 {
+  defer nop();
+  let mut s: Si32;
+  s.v = 2147483647;
+  s.v += 1;
+  if (s.v != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i32() -> i64 {
+  let mut arr: i32[3] = [0, 2147483647, 0];
+  arr[1] += 1;
+  if (arr[1] != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i32_d() -> i64 {
+  defer nop();
+  let mut arr: i32[3] = [0, 2147483647, 0];
+  arr[1] += 1;
+  if (arr[1] != vi32((0 - 2147483648))) { return 1; }
+  return 0;
+}
+
+fn csub_local_i32() -> i64 {
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn csub_local_i32_d() -> i64 {
+  defer nop();
+  let x_p: i32 = 2147483647;
+  let mut x: i32 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i32() -> i64 {
+  let p_: i32 = 2147483647;
+  let mut s: Si32;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i32_d() -> i64 {
+  defer nop();
+  let p_: i32 = 2147483647;
+  let mut s: Si32;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i32() -> i64 {
+  let p_: i32 = 2147483647;
+  let mut arr: i32[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i32_d() -> i64 {
+  defer nop();
+  let p_: i32 = 2147483647;
+  let mut arr: i32[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi32(2147483647)) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i32() -> i64 {
+  let mut x: i32 = 2147483647;
+  x *= 2;
+  if (x != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i32_d() -> i64 {
+  defer nop();
+  let mut x: i32 = 2147483647;
+  x *= 2;
+  if (x != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i32() -> i64 {
+  let mut s: Si32;
+  s.v = 2147483647;
+  s.v *= 2;
+  if (s.v != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i32_d() -> i64 {
+  defer nop();
+  let mut s: Si32;
+  s.v = 2147483647;
+  s.v *= 2;
+  if (s.v != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i32() -> i64 {
+  let mut arr: i32[3] = [0, 2147483647, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i32_d() -> i64 {
+  defer nop();
+  let mut arr: i32[3] = [0, 2147483647, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi32((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn add_max_i64() -> i64 {
+  let a: i64 = 9223372036854775807;
+  let r: i64 = a + 1;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn add_max_i64_d() -> i64 {
+  defer nop();
+  let a: i64 = 9223372036854775807;
+  let r: i64 = a + 1;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn add_min_i64() -> i64 {
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a + b;
+  if (r != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn add_min_i64_d() -> i64 {
+  defer nop();
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a + b;
+  if (r != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i64() -> i64 {
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let r: i64 = a - 1;
+  if (r != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn sub_min_i64_d() -> i64 {
+  defer nop();
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let r: i64 = a - 1;
+  if (r != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn sub_max_i64() -> i64 {
+  let a: i64 = 9223372036854775807;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a - b;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn sub_max_i64_d() -> i64 {
+  defer nop();
+  let a: i64 = 9223372036854775807;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a - b;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i64() -> i64 {
+  let a: i64 = 9223372036854775807;
+  let r: i64 = a * 2;
+  if (r != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_max_i64_d() -> i64 {
+  defer nop();
+  let a: i64 = 9223372036854775807;
+  let r: i64 = a * 2;
+  if (r != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i64() -> i64 {
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a * b;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn mul_min_i64_d() -> i64 {
+  defer nop();
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let b_p: i64 = 1;
+  let b: i64 = 0 - b_p;
+  let r: i64 = a * b;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i64() -> i64 {
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let r: i64 = -a;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn neg_min_i64_d() -> i64 {
+  defer nop();
+  let a_p: i64 = 9223372036854775807;
+  let a: i64 = 0 - a_p - 1;
+  let r: i64 = -a;
+  if (r != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i64() -> i64 {
+  let mut x: i64 = 9223372036854775807;
+  ++x;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn pre_inc_max_i64_d() -> i64 {
+  defer nop();
+  let mut x: i64 = 9223372036854775807;
+  ++x;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i64() -> i64 {
+  let mut x: i64 = 9223372036854775807;
+  x++;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn post_inc_max_i64_d() -> i64 {
+  defer nop();
+  let mut x: i64 = 9223372036854775807;
+  x++;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i64() -> i64 {
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  --x;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn pre_dec_min_i64_d() -> i64 {
+  defer nop();
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  --x;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i64() -> i64 {
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  x--;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn post_dec_min_i64_d() -> i64 {
+  defer nop();
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  x--;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i64() -> i64 {
+  let mut x: i64 = 9223372036854775807;
+  x += 1;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn cadd_local_i64_d() -> i64 {
+  defer nop();
+  let mut x: i64 = 9223372036854775807;
+  x += 1;
+  if (x != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i64() -> i64 {
+  let mut s: Si64;
+  s.v = 9223372036854775807;
+  s.v += 1;
+  if (s.v != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn cadd_field_i64_d() -> i64 {
+  defer nop();
+  let mut s: Si64;
+  s.v = 9223372036854775807;
+  s.v += 1;
+  if (s.v != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i64() -> i64 {
+  let mut arr: i64[3] = [0, 9223372036854775807, 0];
+  arr[1] += 1;
+  if (arr[1] != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn cadd_elem_i64_d() -> i64 {
+  defer nop();
+  let mut arr: i64[3] = [0, 9223372036854775807, 0];
+  arr[1] += 1;
+  if (arr[1] != vi64(((0 - 9223372036854775807) - 1))) { return 1; }
+  return 0;
+}
+
+fn csub_local_i64() -> i64 {
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn csub_local_i64_d() -> i64 {
+  defer nop();
+  let x_p: i64 = 9223372036854775807;
+  let mut x: i64 = 0 - x_p - 1;
+  x -= 1;
+  if (x != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i64() -> i64 {
+  let p_: i64 = 9223372036854775807;
+  let mut s: Si64;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn csub_field_i64_d() -> i64 {
+  defer nop();
+  let p_: i64 = 9223372036854775807;
+  let mut s: Si64;
+  s.v = 0 - p_ - 1;
+  s.v -= 1;
+  if (s.v != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i64() -> i64 {
+  let p_: i64 = 9223372036854775807;
+  let mut arr: i64[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn csub_elem_i64_d() -> i64 {
+  defer nop();
+  let p_: i64 = 9223372036854775807;
+  let mut arr: i64[3] = [0, 0 - p_ - 1, 0];
+  arr[1] -= 1;
+  if (arr[1] != vi64(9223372036854775807)) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i64() -> i64 {
+  let mut x: i64 = 9223372036854775807;
+  x *= 2;
+  if (x != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_local_i64_d() -> i64 {
+  defer nop();
+  let mut x: i64 = 9223372036854775807;
+  x *= 2;
+  if (x != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i64() -> i64 {
+  let mut s: Si64;
+  s.v = 9223372036854775807;
+  s.v *= 2;
+  if (s.v != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_field_i64_d() -> i64 {
+  defer nop();
+  let mut s: Si64;
+  s.v = 9223372036854775807;
+  s.v *= 2;
+  if (s.v != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i64() -> i64 {
+  let mut arr: i64[3] = [0, 9223372036854775807, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn cmul_elem_i64_d() -> i64 {
+  defer nop();
+  let mut arr: i64[3] = [0, 9223372036854775807, 0];
+  arr[1] *= 2;
+  if (arr[1] != vi64((0 - 2))) { return 1; }
+  return 0;
+}
+
+fn ll_add() -> i64 {
+  let r: i64 = 9223372036854775807 + 1;
+  if (r != ((0 - 9223372036854775807) - 1)) { return 1; }
+  return 0;
+}
+
+fn ll_add_d() -> i64 {
+  defer nop();
+  let r: i64 = 9223372036854775807 + 1;
+  if (r != ((0 - 9223372036854775807) - 1)) { return 1; }
+  return 0;
+}
+
+fn ll_sub() -> i64 {
+  let r: i64 = -9223372036854775807 - 2;
+  if (r != 9223372036854775807) { return 1; }
+  return 0;
+}
+
+fn ll_sub_d() -> i64 {
+  defer nop();
+  let r: i64 = -9223372036854775807 - 2;
+  if (r != 9223372036854775807) { return 1; }
+  return 0;
+}
+
+fn ll_mul() -> i64 {
+  let r: i64 = 4611686018427387904 * 2;
+  if (r != ((0 - 9223372036854775807) - 1)) { return 1; }
+  return 0;
+}
+
+fn ll_mul_d() -> i64 {
+  defer nop();
+  let r: i64 = 4611686018427387904 * 2;
+  if (r != ((0 - 9223372036854775807) - 1)) { return 1; }
+  return 0;
+}
+
+fn main() -> i64 {
+  if (add_max_i8() != 0) { return 1; }
+  if (add_max_i8_d() != 0) { return 1; }
+  if (add_min_i8() != 0) { return 1; }
+  if (add_min_i8_d() != 0) { return 1; }
+  if (sub_min_i8() != 0) { return 1; }
+  if (sub_min_i8_d() != 0) { return 1; }
+  if (sub_max_i8() != 0) { return 1; }
+  if (sub_max_i8_d() != 0) { return 1; }
+  if (mul_max_i8() != 0) { return 1; }
+  if (mul_max_i8_d() != 0) { return 1; }
+  if (mul_min_i8() != 0) { return 1; }
+  if (mul_min_i8_d() != 0) { return 1; }
+  if (neg_min_i8() != 0) { return 1; }
+  if (neg_min_i8_d() != 0) { return 1; }
+  if (pre_inc_max_i8() != 0) { return 1; }
+  if (pre_inc_max_i8_d() != 0) { return 1; }
+  if (post_inc_max_i8() != 0) { return 1; }
+  if (post_inc_max_i8_d() != 0) { return 1; }
+  if (pre_dec_min_i8() != 0) { return 1; }
+  if (pre_dec_min_i8_d() != 0) { return 1; }
+  if (post_dec_min_i8() != 0) { return 1; }
+  if (post_dec_min_i8_d() != 0) { return 1; }
+  if (cadd_local_i8() != 0) { return 1; }
+  if (cadd_local_i8_d() != 0) { return 1; }
+  if (cadd_field_i8() != 0) { return 1; }
+  if (cadd_field_i8_d() != 0) { return 1; }
+  if (cadd_elem_i8() != 0) { return 1; }
+  if (cadd_elem_i8_d() != 0) { return 1; }
+  if (csub_local_i8() != 0) { return 1; }
+  if (csub_local_i8_d() != 0) { return 1; }
+  if (csub_field_i8() != 0) { return 1; }
+  if (csub_field_i8_d() != 0) { return 1; }
+  if (csub_elem_i8() != 0) { return 1; }
+  if (csub_elem_i8_d() != 0) { return 1; }
+  if (cmul_local_i8() != 0) { return 1; }
+  if (cmul_local_i8_d() != 0) { return 1; }
+  if (cmul_field_i8() != 0) { return 1; }
+  if (cmul_field_i8_d() != 0) { return 1; }
+  if (cmul_elem_i8() != 0) { return 1; }
+  if (cmul_elem_i8_d() != 0) { return 1; }
+  if (add_max_i16() != 0) { return 1; }
+  if (add_max_i16_d() != 0) { return 1; }
+  if (add_min_i16() != 0) { return 1; }
+  if (add_min_i16_d() != 0) { return 1; }
+  if (sub_min_i16() != 0) { return 1; }
+  if (sub_min_i16_d() != 0) { return 1; }
+  if (sub_max_i16() != 0) { return 1; }
+  if (sub_max_i16_d() != 0) { return 1; }
+  if (mul_max_i16() != 0) { return 1; }
+  if (mul_max_i16_d() != 0) { return 1; }
+  if (mul_min_i16() != 0) { return 1; }
+  if (mul_min_i16_d() != 0) { return 1; }
+  if (neg_min_i16() != 0) { return 1; }
+  if (neg_min_i16_d() != 0) { return 1; }
+  if (pre_inc_max_i16() != 0) { return 1; }
+  if (pre_inc_max_i16_d() != 0) { return 1; }
+  if (post_inc_max_i16() != 0) { return 1; }
+  if (post_inc_max_i16_d() != 0) { return 1; }
+  if (pre_dec_min_i16() != 0) { return 1; }
+  if (pre_dec_min_i16_d() != 0) { return 1; }
+  if (post_dec_min_i16() != 0) { return 1; }
+  if (post_dec_min_i16_d() != 0) { return 1; }
+  if (cadd_local_i16() != 0) { return 1; }
+  if (cadd_local_i16_d() != 0) { return 1; }
+  if (cadd_field_i16() != 0) { return 1; }
+  if (cadd_field_i16_d() != 0) { return 1; }
+  if (cadd_elem_i16() != 0) { return 1; }
+  if (cadd_elem_i16_d() != 0) { return 1; }
+  if (csub_local_i16() != 0) { return 1; }
+  if (csub_local_i16_d() != 0) { return 1; }
+  if (csub_field_i16() != 0) { return 1; }
+  if (csub_field_i16_d() != 0) { return 1; }
+  if (csub_elem_i16() != 0) { return 1; }
+  if (csub_elem_i16_d() != 0) { return 1; }
+  if (cmul_local_i16() != 0) { return 1; }
+  if (cmul_local_i16_d() != 0) { return 1; }
+  if (cmul_field_i16() != 0) { return 1; }
+  if (cmul_field_i16_d() != 0) { return 1; }
+  if (cmul_elem_i16() != 0) { return 1; }
+  if (cmul_elem_i16_d() != 0) { return 1; }
+  if (add_max_i32() != 0) { return 1; }
+  if (add_max_i32_d() != 0) { return 1; }
+  if (add_min_i32() != 0) { return 1; }
+  if (add_min_i32_d() != 0) { return 1; }
+  if (sub_min_i32() != 0) { return 1; }
+  if (sub_min_i32_d() != 0) { return 1; }
+  if (sub_max_i32() != 0) { return 1; }
+  if (sub_max_i32_d() != 0) { return 1; }
+  if (mul_max_i32() != 0) { return 1; }
+  if (mul_max_i32_d() != 0) { return 1; }
+  if (mul_min_i32() != 0) { return 1; }
+  if (mul_min_i32_d() != 0) { return 1; }
+  if (neg_min_i32() != 0) { return 1; }
+  if (neg_min_i32_d() != 0) { return 1; }
+  if (pre_inc_max_i32() != 0) { return 1; }
+  if (pre_inc_max_i32_d() != 0) { return 1; }
+  if (post_inc_max_i32() != 0) { return 1; }
+  if (post_inc_max_i32_d() != 0) { return 1; }
+  if (pre_dec_min_i32() != 0) { return 1; }
+  if (pre_dec_min_i32_d() != 0) { return 1; }
+  if (post_dec_min_i32() != 0) { return 1; }
+  if (post_dec_min_i32_d() != 0) { return 1; }
+  if (cadd_local_i32() != 0) { return 1; }
+  if (cadd_local_i32_d() != 0) { return 1; }
+  if (cadd_field_i32() != 0) { return 1; }
+  if (cadd_field_i32_d() != 0) { return 1; }
+  if (cadd_elem_i32() != 0) { return 1; }
+  if (cadd_elem_i32_d() != 0) { return 1; }
+  if (csub_local_i32() != 0) { return 1; }
+  if (csub_local_i32_d() != 0) { return 1; }
+  if (csub_field_i32() != 0) { return 1; }
+  if (csub_field_i32_d() != 0) { return 1; }
+  if (csub_elem_i32() != 0) { return 1; }
+  if (csub_elem_i32_d() != 0) { return 1; }
+  if (cmul_local_i32() != 0) { return 1; }
+  if (cmul_local_i32_d() != 0) { return 1; }
+  if (cmul_field_i32() != 0) { return 1; }
+  if (cmul_field_i32_d() != 0) { return 1; }
+  if (cmul_elem_i32() != 0) { return 1; }
+  if (cmul_elem_i32_d() != 0) { return 1; }
+  if (add_max_i64() != 0) { return 1; }
+  if (add_max_i64_d() != 0) { return 1; }
+  if (add_min_i64() != 0) { return 1; }
+  if (add_min_i64_d() != 0) { return 1; }
+  if (sub_min_i64() != 0) { return 1; }
+  if (sub_min_i64_d() != 0) { return 1; }
+  if (sub_max_i64() != 0) { return 1; }
+  if (sub_max_i64_d() != 0) { return 1; }
+  if (mul_max_i64() != 0) { return 1; }
+  if (mul_max_i64_d() != 0) { return 1; }
+  if (mul_min_i64() != 0) { return 1; }
+  if (mul_min_i64_d() != 0) { return 1; }
+  if (neg_min_i64() != 0) { return 1; }
+  if (neg_min_i64_d() != 0) { return 1; }
+  if (pre_inc_max_i64() != 0) { return 1; }
+  if (pre_inc_max_i64_d() != 0) { return 1; }
+  if (post_inc_max_i64() != 0) { return 1; }
+  if (post_inc_max_i64_d() != 0) { return 1; }
+  if (pre_dec_min_i64() != 0) { return 1; }
+  if (pre_dec_min_i64_d() != 0) { return 1; }
+  if (post_dec_min_i64() != 0) { return 1; }
+  if (post_dec_min_i64_d() != 0) { return 1; }
+  if (cadd_local_i64() != 0) { return 1; }
+  if (cadd_local_i64_d() != 0) { return 1; }
+  if (cadd_field_i64() != 0) { return 1; }
+  if (cadd_field_i64_d() != 0) { return 1; }
+  if (cadd_elem_i64() != 0) { return 1; }
+  if (cadd_elem_i64_d() != 0) { return 1; }
+  if (csub_local_i64() != 0) { return 1; }
+  if (csub_local_i64_d() != 0) { return 1; }
+  if (csub_field_i64() != 0) { return 1; }
+  if (csub_field_i64_d() != 0) { return 1; }
+  if (csub_elem_i64() != 0) { return 1; }
+  if (csub_elem_i64_d() != 0) { return 1; }
+  if (cmul_local_i64() != 0) { return 1; }
+  if (cmul_local_i64_d() != 0) { return 1; }
+  if (cmul_field_i64() != 0) { return 1; }
+  if (cmul_field_i64_d() != 0) { return 1; }
+  if (cmul_elem_i64() != 0) { return 1; }
+  if (cmul_elem_i64_d() != 0) { return 1; }
+  if (ll_add() != 0) { return 1; }
+  if (ll_add_d() != 0) { return 1; }
+  if (ll_sub() != 0) { return 1; }
+  if (ll_sub_d() != 0) { return 1; }
+  if (ll_mul() != 0) { return 1; }
+  if (ll_mul_d() != 0) { return 1; }
+  return 42;
+}

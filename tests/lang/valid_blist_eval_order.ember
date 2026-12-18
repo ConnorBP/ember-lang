@@ -1,0 +1,33 @@
+// expect: 88
+// GA-LANG-14 phase 1: evaluation order and single evaluation of builtin arguments.
+global log: i64;
+global k: i64;
+global pools: i64[..4][3];
+fn bump_k() -> i64 { k += 1; return 7; }
+fn idx() -> i64 { log = log * 10 + 1; return 1; }
+fn val() -> i64 { log = log * 10 + 2; return 50; }
+fn main() -> i64 {
+    // the list path is frozen before the value: push(pools[k], bump_k()) uses the old k
+    k = 0;
+    push(pools[k], bump_k());
+    if (pools[0].len != 1 || pools[1].len != 0 || pools[0][0] != 7 || k != 1) { return 1; }
+    // index argument, then value
+    let mut c: i64[..4] = [1, 2, 3];
+    insert(c, idx(), val());
+    if (log != 12 || c[1] != 50 || c.len != 4) { return 2; }
+    // the value is evaluated exactly once
+    log = 0;
+    push(pools[2], val());
+    if (log != 2 || pools[2][0] != 50) { return 3; }
+    // push(c, pop(c)): pop first, then len is read
+    let mut d: i64[..5] = [4, 5, 6];
+    push(d, pop(d));
+    if (d.len != 3 || d[2] != 6 || d[0] != 4) { return 4; }
+    // push(c, c[0]) copies before growing
+    push(d, d[0]);
+    if (d.len != 4 || d[3] != 4) { return 5; }
+    insert(d, 0, d[3]);
+    clear(d);
+    push(d, 38);
+    return d[0] + c[1];
+}

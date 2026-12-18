@@ -1,0 +1,35 @@
+// expect: 78
+// GA-LANG-14 phase 1: bounded list declarations and initializers (globals, locals, struct
+// fields, nested types, typed enums), read through .len, len(x) and x.len().
+enum Color : i32 { Red = 0, Green = 1, Blue = 2 }
+struct Holder { xs: i64[..3]; tag: i64; }
+global g0: i64[..4];
+global g1: i64[..4] = [];
+global g2: i64[..4] = [1, 2, 3];
+global g3: i64[..4] = [9; 2];
+global gh: Holder = Holder { xs: [5, 6], tag: 1 };
+global gc: Color[..3] = [Color::Green];
+fn main() -> i64 {
+    let a: i64[..4];
+    let b: i64[..4] = [];
+    let x: i64 = 3;
+    let c: i64[..4] = [x, x + 1];
+    let d: i64[..4] = [x; 3];
+    let colors: Color[..3] = [Color::Red, Color::Blue];
+    let nest: i64[4][..8];
+    let lists: i64[..4][..2];
+    let mut t: i64 = 0;
+    t += g0.len;                // 0
+    t += g1.len + 1;            // 1
+    t += len(g2) * 2;           // 6
+    t += g3.len() * 3;          // 6
+    t += gh.xs.len * 4;         // 8
+    t += gc.len * 5;            // 5
+    t += a.len + b.len;         // 0
+    t += c.len * 6;             // 12
+    t += d.len * 7;             // 21
+    t += len(colors) * 8;       // 16
+    t += nest.len + lists.len;  // 0
+    t += gh.tag + gh.xs.len;    // 3
+    return t;
+}

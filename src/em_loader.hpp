@@ -176,11 +176,17 @@ struct EmVerifyPolicy {
 // against the call-target allowlist for its own signature class
 // (LoadedModule::indirect_allowlists; one bitmap per distinct call-site
 // signature class, shared by all sites of that class -- CX-20 / B-L9).
+// Arithmetic-mode acceptance (--debug). A module's header flag
+// EM_FLAG_CHECKED_ARITH records the mode it was compiled in; the loader refuses
+// a mismatch BEFORE publishing code. A null policy means ReleaseOnly.
+enum class EmArithMode : uint8_t { ReleaseOnly, DebugOnly, Any };
+
 struct EmLoadPolicy {
     uint32_t module_permissions = 0;
     bool allow_raw_x86 = false;
     bool context_reg_guards = false;
     void* trap_stub = nullptr;
+    EmArithMode arith_mode = EmArithMode::ReleaseOnly;
 };
 
 struct EmV6HostCaps {
@@ -221,6 +227,7 @@ struct LoadedModule {
     std::vector<std::pair<std::string, uint32_t>>   name_table;  // name -> slot; v3: the EXPORT TABLE (only pub fns)
     uint32_t                                       entry_slot = EM_NO_ENTRY;
     uint32_t                                       format_version = EM_VERSION_V1;
+    bool                                           checked_arith = false;  // header EM_FLAG_CHECKED_ARITH (--debug build)
     // v2+ canonical signatures indexed by dispatch slot. Name-directory aliases
     // resolve to a slot first, so duplicate/aliased names cannot lose metadata.
     // Empty for v1 (whose signatures are intentionally ABI-trusted unknown).

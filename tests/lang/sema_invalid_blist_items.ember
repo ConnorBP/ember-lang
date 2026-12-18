@@ -1,0 +1,2 @@
+// expect-error: storage is not nameable
+fn main() -> i64 { let c: i64[..4]; let s: i64[4] = c.items; return s[0]; }

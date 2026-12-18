@@ -4,6 +4,7 @@
 
 #include "thin_ir_ser.hpp"
 
+#include "context.hpp"            // TRAP_REASON_LAST
 #include "thin_ir_mutation.hpp"   // compute_central_max_vreg (single source of truth)
 
 #include <cstdint>  // int64_t for overflow-safe span arithmetic
@@ -185,7 +186,7 @@ bool read_type(const uint8_t*& cur, const uint8_t* end,
 // final enumerator. StoreAddr was appended after CallTargetGuard; the Tier 4
 // try/catch ops (TryCatch/CatchCleanup/CatchEntry/Throw) were appended after
 // StoreAddr.
-constexpr uint16_t THIN_OP_LAST = static_cast<uint16_t>(ThinOp::GcDerefCheck);
+constexpr uint16_t THIN_OP_LAST = static_cast<uint16_t>(ThinOp::IntOverflowCheck);
 constexpr uint8_t  TERM_KIND_LAST = static_cast<uint8_t>(TermKind::Trap);
 constexpr uint8_t  BASE_KIND_LAST = static_cast<uint8_t>(AbsFixup::FunctionRodataBase);
 
@@ -702,6 +703,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
             if (!read_u8(cur, end, in.meta.is_unsigned)) { if (err) *err = "thin_ir_ser: truncated meta.is_unsigned"; return false; }
             if (!read_u8(cur, end, in.meta.is_f32)) { if (err) *err = "thin_ir_ser: truncated meta.is_f32"; return false; }
             if (!read_u8(cur, end, in.meta.trap_reason)) { if (err) *err = "thin_ir_ser: truncated meta.trap_reason"; return false; }
+            if (in.meta.trap_reason > TRAP_REASON_LAST) { if (err) *err = "thin_ir_ser: invalid trap_reason ordinal"; return false; }
             // args
             uint8_t num_args = 0;
             if (!read_u8(cur, end, num_args)) { if (err) *err = "thin_ir_ser: truncated num_args"; return false; }
@@ -746,6 +748,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         if (!read_u32(cur, end, blk.term.false_target)) { if (err) *err = "thin_ir_ser: truncated term.false_target"; return false; }
         if (!read_u32(cur, end, blk.term.ret)) { if (err) *err = "thin_ir_ser: truncated term.ret"; return false; }
         if (!read_u8(cur, end, blk.term.trap_reason)) { if (err) *err = "thin_ir_ser: truncated term.trap_reason"; return false; }
+        if (blk.term.trap_reason > TRAP_REASON_LAST) { if (err) *err = "thin_ir_ser: invalid trap_reason ordinal"; return false; }
         out.blocks.push_back(std::move(blk));
     }
 
@@ -1600,6 +1603,17 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                 if (err) *err = "thin_ir_ser: validate: negative len for BoundsCheck";
                 return false;
             }
+            // D2: IntOverflowCheck shape. cmp is a checked::Op (0..3), src1 is the
+            // lhs/operand, the width is a signed int width, and a Neg has no rhs.
+            if (in.op == ThinOp::IntOverflowCheck) {
+                if (in.meta.cmp > 3 || in.src1 == 0 || in.dst != 0 ||
+                    !(in.meta.width == 1 || in.meta.width == 2 || in.meta.width == 4 ||
+                      in.meta.width == 8) ||
+                    (in.meta.cmp == 3 && in.src2 != 0)) {
+                    if (err) *err = "thin_ir_ser: validate: malformed IntOverflowCheck";
+                    return false;
+                }
+            }
             // Item 12a fix (extended) + Finding A fix + Finding C residual
             // (EM_FORMAT_RED_TEAM 2026-07-11): every rbp-relative frame access
             // instr.meta.frame_off makes must keep its FULL read/write span
@@ -2072,9 +2086,9 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         } else if (blk.term.kind == TermKind::Return) {
             if (!check_vreg(blk.term.ret, "term.ret")) return false;
         }
-        // Trap: no successor checks (dead end); trap_reason is a u8, no range
-        // check needed (it's a TrapReason ordinal used only if the host
-        // installs a trap stub).
+        // Trap: no successor checks (dead end); trap_reason is range-checked
+        // against TRAP_REASON_LAST at read time (a TrapReason ordinal used only
+        // if the host installs a trap stub).
     }
     // Catch landing pads (defence in depth; the same rule ember_pass.cpp's
     // bad_catch_slot regression check applies to pass output). Block ids are a

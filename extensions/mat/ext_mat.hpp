@@ -7,7 +7,7 @@
 // meaningful op so (unlike vec/quat) it is omitted.
 //
 // Opaque i64 handle into a host-owned vector of 16-float POD structs
-// (row-major; handle = index+1, 0 = null). Host owns storage; reset()
+// (row-major; generation-tagged handle, first is 1, 0 = null). Host owns storage; reset()
 // clears it.
 #pragma once
 #include "sema.hpp"

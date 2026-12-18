@@ -1,0 +1,3 @@
+// expect-trap: bounds check
+fn run(n: i64) -> i64 { let mut a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8]; let mut s: i64 = 0; for (let mut i: u64 = 0; i < 18446744073709551615; i++) { s = s + a[i]; } return s; }
+fn main() -> i64 { return run(1); }

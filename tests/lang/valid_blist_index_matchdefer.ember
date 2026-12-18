@@ -1,0 +1,18 @@
+// expect: 29
+// GA-LANG-14 phase 1: element access next to match and defer in a leaf main (the legacy
+// tree-walker compiles functions with match / defer on Win64).
+fn main() -> i64 {
+    let mut c: i64[..4] = [3, 4, 5];
+    let mut t: i64 = 0;
+    let k: i64 = c[1];
+    match (k) {
+        4 => { c[2] += 10; },
+        _ => { c[2] = 0; }
+    }
+    {
+        defer c[0] = c[0] + 20;
+        c[1]++;
+    }
+    t = c[0] + c[1] + c[2] + c.len;   // 23 + 5 + 15 + 3 = 46
+    return t - 17;
+}

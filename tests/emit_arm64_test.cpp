@@ -1398,6 +1398,67 @@ int main() {
         }
     }
 
+    // [32a] D3: signed MIN / -1 and MIN % -1 trap DivOverflow at EVERY signed
+    // width (the narrow widths used to wrap to MIN / give 0), a zero divisor still
+    // traps DivByZero, and MIN / 1, MAX / -1 and -7 / 2 compute C99 results.
+    {
+        struct Dv { const char* ty; const char* max_lit; };
+        const Dv dvs[] = {{"i8", "127"}, {"i16", "32767"}, {"i32", "2147483647"}, {"i64", "9223372036854775807"}};
+        for (const Dv& d : dvs) {
+            for (int op = 0; op < 2; ++op) {
+                const char* o = op == 0 ? "/" : "%";
+                std::string src = std::string("fn main() -> i64 {\n"
+                    "  let mx: ") + d.ty + " = " + d.max_lit + ";\n"
+                    "  let mn: " + d.ty + " = 0 - mx - 1;\n"
+                    "  let one: " + d.ty + " = 1;\n"
+                    "  let m1: " + d.ty + " = 0 - one;\n"
+                    "  let r: " + d.ty + " = mn " + o + " m1;\n"
+                    "  return 1;\n}\n";
+                auto m = compile_safe(src, /*max_depth=*/64);
+                std::string nm = std::string("[32a] ") + d.ty + " MIN " + o + " -1";
+                ck(m.get() != nullptr, (nm + ": compiles").c_str());
+                if (!m) continue;
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+                ctx.last_trap = TrapReason::None;
+                bool trapped = false;
+                (void)call0_safe(*m, "main", &ctx, &trapped);
+                ck(trapped, (nm + ": TRAPPED").c_str());
+                ck(ctx.last_trap == TrapReason::DivOverflow, (nm + ": last_trap == DivOverflow").c_str());
+            }
+            std::string src = std::string("fn main() -> i64 {\n"
+                "  let mx: ") + d.ty + " = " + d.max_lit + ";\n"
+                "  let mn: " + d.ty + " = 0 - mx - 1;\n"
+                "  let one: " + d.ty + " = 1;\n"
+                "  let m1: " + d.ty + " = 0 - one;\n"
+                "  let a: " + d.ty + " = mn / one;\n"
+                "  let b: " + d.ty + " = mx / m1;\n"
+                "  let c: " + d.ty + " = mn % one;\n"
+                "  if (a != mn) { return 1; }\n"
+                "  if (b != 0 - mx) { return 2; }\n"
+                "  if (c != 0) { return 3; }\n"
+                "  let seven: " + d.ty + " = 7;\n"
+                "  let two: " + d.ty + " = 2;\n"
+                "  let ms: " + d.ty + " = 0 - seven;\n"
+                "  let q: " + d.ty + " = ms / two;\n"
+                "  let rm: " + d.ty + " = ms % two;\n"
+                "  let three: " + d.ty + " = 3;\n"
+                "  let m3: " + d.ty + " = 0 - three;\n"
+                "  if (q != m3) { return 4; }\n"
+                "  if (rm != m1) { return 5; }\n"
+                "  return 42;\n}\n";
+            auto m = compile_safe(src, /*max_depth=*/64);
+            std::string nm = std::string("[32a] ") + d.ty + " non-overflowing division";
+            ck(m.get() != nullptr, (nm + ": compiles").c_str());
+            if (m) {
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+                ctx.last_trap = TrapReason::None;
+                bool trapped = false;
+                int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+                ck(!trapped && r == 42, (nm + ": C99 results (MIN/1, MAX/-1, -7/2, -7%2)").c_str());
+            }
+        }
+    }
+
     // [32b] GA-LANG-01: `throw` runs pending defers in every unwound frame
     // (unwind pads + throw-site cleanup, thin_lower.cpp), through the real AArch64 emit.
     {

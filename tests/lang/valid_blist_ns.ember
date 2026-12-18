@@ -1,0 +1,18 @@
+// expect: 18
+// GA-LANG-14 phase 1: a bounded list of a namespaced struct, spelled bare inside the namespace
+// and qualified outside; whole-list assignment between the two spellings compiles.
+namespace ns {
+    struct Part { id: i64; }
+    global a: Part[..4] = [Part { id: 1 }, Part { id: 2 }];
+    fn f() -> i64 {
+        let b: Part[..4] = a;
+        return b.len;
+    }
+}
+fn main() -> i64 {
+    let mut c: ns::Part[..4];
+    c = ns::a;
+    let mut d: ns::Part[..4] = c;
+    d = ns::a;
+    return ns::f() + c.len * 3 + d.len * 3 + ns::a.len * 2;
+}

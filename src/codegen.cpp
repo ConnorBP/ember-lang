@@ -1,4 +1,6 @@
 #include "codegen.hpp"
+#include "checked_arith.hpp"
+#include "x64_numconv_emit.hpp"  // D4: shared float -> int saturating sequence
 #include "stmt_walk.hpp"  // walk_if: shared IfStmt traversal for prescan/count passes
 #include "engine.hpp"
 #include "context.hpp"   // TrapReason (unified trap surface, v0.4)
@@ -1708,16 +1710,80 @@ struct CG {
         e.byte(0x48); e.byte(0xC1); e.byte(t->is_uint() ? 0xE0 : 0xE0); e.byte(uint8_t(64-bits));
         e.byte(0x48); e.byte(0xC1); e.byte(t->is_uint() ? 0xE8 : 0xF8); e.byte(uint8_t(64-bits));
     }
-    void emit_integer_divmod(bool want_mod, bool is_unsigned) {
+    // D3: signed division is checked at the operand width `bits`: sign-extend both
+    // operands first (rax = dividend, rcx = divisor), then MIN_w / -1 and
+    // MIN_w % -1 trap DivOverflow. Mirrors thin_emit.cpp emit_integer_divmod.
+    static int div_bits(const Type* t) {
+        return (t && t->is_int() && !t->is_fn_handle && t->struct_name.empty()) ? int_bits(t) : 64;
+    }
+    // D2 (--debug): is `t` a plain signed int whose + - * neg ++ -- are checked?
+    bool chk_signed(const Type* t) const { return ctx.checked_arith && t && t->is_checked_signed(); }
+    // D2: checked signed add/sub/mul at `bits`. rax = lhs, rcx = rhs. Leaves the
+    // exact (64-bit) result in rax; the caller's normalize_rax is then a no-op
+    // for an in-range value. Traps IntegerOverflow otherwise. Uses rax/rcx/r11.
+    void emit_checked_binop(BinExpr::Op op, int bits) {
+        auto sx = [&](bool is_rcx) {
+            if (bits >= 64) return;
+            if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(is_rcx ? 0xC9 : 0xC0); return; }
+            e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xE1 : 0xE0); e.byte(uint8_t(64 - bits));
+            e.byte(0x48); e.byte(0xC1); e.byte(is_rcx ? 0xF9 : 0xF8); e.byte(uint8_t(64 - bits));
+        };
+        sx(false); sx(true);
+        switch (op) {
+            case BinExpr::Op::Sub: e.sub_reg_reg(Reg::rax, Reg::rcx); break;
+            case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
+            default:               e.add_reg_reg(Reg::rax, Reg::rcx); break;
+        }
+        Label ok = e.alloc_label();
+        if (bits >= 64) {
+            e.jcc(Cond::no, ok);
+        } else {
+            e.mov_reg_reg(Reg::r11, Reg::rax);
+            e.byte(0x49); e.byte(0xC1); e.byte(0xE3); e.byte(uint8_t(64 - bits));  // shl r11, 64-bits
+            e.byte(0x49); e.byte(0xC1); e.byte(0xFB); e.byte(uint8_t(64 - bits));  // sar r11, 64-bits
+            e.cmp_reg_reg(Reg::r11, Reg::rax);
+            e.jcc(Cond::e, ok);
+        }
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
+    }
+    // D2: checked signed negate of rax at `bits` (traps on MIN_w).
+    void emit_checked_neg(int bits) {
+        if (bits < 64) {
+            if (bits == 32) { e.byte(0x48); e.byte(0x63); e.byte(0xC0); }
+            else { e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(64 - bits));
+                   e.byte(0x48); e.byte(0xC1); e.byte(0xF8); e.byte(uint8_t(64 - bits)); }
+        }
+        Label ok = e.alloc_label();
+        mov_imm64(Reg::r11, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+        e.cmp_reg_reg(Reg::rax, Reg::r11);
+        e.jcc(Cond::ne, ok);
+        emit_trap(int(TrapReason::IntegerOverflow), "signed integer overflow");
+        e.bind(ok);
+        e.byte(0x48); e.byte(0xF7); e.byte(0xD8);   // neg rax
+    }
+    void emit_integer_divmod(bool want_mod, bool is_unsigned, int bits = 64) {
+        if (!is_unsigned && bits < 64) {
+            if (bits == 32) {
+                e.byte(0x48); e.byte(0x63); e.byte(0xC0);    // movsxd rax,eax
+                e.byte(0x48); e.byte(0x63); e.byte(0xC9);    // movsxd rcx,ecx
+            } else {
+                e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(64 - bits));  // shl rax
+                e.byte(0x48); e.byte(0xC1); e.byte(0xF8); e.byte(uint8_t(64 - bits));  // sar rax
+                e.byte(0x48); e.byte(0xC1); e.byte(0xE1); e.byte(uint8_t(64 - bits));  // shl rcx
+                e.byte(0x48); e.byte(0xC1); e.byte(0xF9); e.byte(uint8_t(64 - bits));  // sar rcx
+            }
+        }
         Label nonzero = e.alloc_label();
         e.cmp_reg_imm32(Reg::rcx, 0); e.jcc(Cond::ne, nonzero);
         emit_trap(int(TrapReason::DivByZero), "integer division by zero"); e.bind(nonzero);
         if (!is_unsigned) {
             Label safe = e.alloc_label(), overflow = e.alloc_label();
             e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-            mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+            mov_imm64(Reg::r10, bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
+            e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
             e.jmp(safe); e.bind(overflow);
-            emit_trap(int(TrapReason::DivByZero), "signed division overflow"); e.bind(safe);
+            emit_trap(int(TrapReason::DivOverflow), "signed division overflow"); e.bind(safe);
             e.byte(0x48); e.byte(0x99);              // cqo
             e.byte(0x48); e.byte(0xF7); e.byte(0xF9); // idiv rcx
         } else {
@@ -3146,6 +3212,7 @@ struct CG {
             return;
         }
         if (auto* al = dynamic_cast<const ArrayLit*>(&v)) {
+            if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
             if (t->array_len == 0 || !t->elem) cg_fail("array literal for a non-array type");
             const Type* et = t->elem.get();
             const int32_t es = value_bytes(et, ctx.structs);
@@ -3973,6 +4040,15 @@ void CG::eval(const Expr& ex) {
                 // at the end of this function. Without this a folded i32
                 // (e.g. an enum i32 value shifted into the sign bit) reaches the
                 // ABI boundary zero-extended instead of sign-normalized.
+                // D2: an overflowing signed literal op is not folded under --debug;
+                // the run-time checked op traps.
+                if (folded && chk_signed(lt) &&
+                    (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul) &&
+                    checked::signed_overflows(
+                        b->op == BinExpr::Op::Add ? checked::Op::Add
+                        : b->op == BinExpr::Op::Sub ? checked::Op::Sub : checked::Op::Mul,
+                        li->v, ri->v, int_bits(lt)))
+                    folded = false;
                 if (folded) { mov_imm64(Reg::rax, result); if (!is_cmp) normalize_rax(lt); return; }
             }
         }
@@ -4097,6 +4173,13 @@ void CG::eval(const Expr& ex) {
             } else {
                 e.pop(Reg::rax);                     // rax = lhs (pre-Stage-1)
             }
+            const bool chk_b = chk_signed(lt) &&
+                (b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul);
+            if (chk_b) {
+                emit_checked_binop(b->op, int_bits(lt));
+                normalize_rax(lt);
+                return;
+            }
             switch (b->op) {
             case BinExpr::Op::Add:
             case BinExpr::Op::Sub:
@@ -4117,8 +4200,8 @@ void CG::eval(const Expr& ex) {
                 }
                 break;
             case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
-            case BinExpr::Op::Div: emit_integer_divmod(false, lt && lt->is_uint()); break;
-            case BinExpr::Op::Mod: emit_integer_divmod(true, lt && lt->is_uint()); break;
+            case BinExpr::Op::Div: emit_integer_divmod(false, lt && lt->is_uint(), div_bits(lt)); break;
+            case BinExpr::Op::Mod: emit_integer_divmod(true, lt && lt->is_uint(), div_bits(lt)); break;
             case BinExpr::Op::Shl: e.byte(0x48); e.byte(0xD3); e.byte(0xE0); break; // shl rax,cl
             case BinExpr::Op::Shr: e.byte(0x48); e.byte(0xD3); e.byte((lt&&lt->is_uint())?0xE8:0xF8); break;
             case BinExpr::Op::Eq: case BinExpr::Op::Neq:
@@ -4194,6 +4277,8 @@ void CG::eval(const Expr& ex) {
                     e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC8);
                     e.byte(0x0F); e.byte(0x57); e.byte(0xC1);
                 }
+            } else if (chk_signed(u->operand->ty) && !dynamic_cast<const IntLit*>(u->operand.get())) {
+                emit_checked_neg(int_bits(u->operand->ty));
             } else {
                 // neg rax: REX.W F7 /3 -> 48 F7 D8
                 e.byte(0x48); e.byte(0xF7); e.byte(0xD8);
@@ -4226,14 +4311,16 @@ void CG::eval(const Expr& ex) {
                 { e.byte(0xF2); e.byte(0x0F); e.byte(0x5A); e.byte(0xC0); } // cvtsd2ss
             return;
         }
-        if (plain_from_int && !from->is_uint() && to && to->is_float()) {
+        if (plain_from_int && to && to->is_float()) {
             normalize_rax(from);
-            e.byte(to->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2A); e.byte(0xC0);
+            x64conv::emit_i2f(e, from->is_uint() && int_bits(from) == 64, to->prim == Prim::F64);
             return;
         }
-        if (from && from->is_float() && plain_to_int && !to->is_uint()) {
-            e.byte(from->prim == Prim::F64 ? 0xF2 : 0xF3); e.byte(0x48); e.byte(0x0F); e.byte(0x2C); e.byte(0xC0);
-            normalize_rax(to); return;
+        if (from && from->is_float() && plain_to_int) {
+            // D4: saturating at the target width, signed and unsigned; the same
+            // shared sequence as the ThinIR emitter (x64_numconv_emit.hpp).
+            x64conv::emit_f2i_sat(e, from->prim == Prim::F64, int_bits(to), to->is_uint());
+            return;
         }
 
         // Sema's explicit cast matrix makes this unreachable.  Keep a hard
@@ -4344,6 +4431,12 @@ void CG::eval(const Expr& ex) {
                 eval(*a->value);               // rax = rhs
                 e.mov_reg_reg(Reg::rcx, Reg::rax);
                 e.pop(Reg::rax);               // rax = lhs (current)
+                if (chk_signed(tt) && (*a->compound == BinExpr::Op::Add ||
+                                       *a->compound == BinExpr::Op::Sub ||
+                                       *a->compound == BinExpr::Op::Mul)) {
+                    emit_checked_binop(*a->compound, int_bits(tt));   // checked before the store
+                    normalize_rax(tt);
+                } else
                 switch (*a->compound) {
                 case BinExpr::Op::Add:
                 case BinExpr::Op::Sub:
@@ -4364,8 +4457,8 @@ void CG::eval(const Expr& ex) {
                     }
                     break;
                 case BinExpr::Op::Mul: e.imul_reg_reg(Reg::rax, Reg::rcx); break;
-                case BinExpr::Op::Div: emit_integer_divmod(false, tt && tt->is_uint()); break;
-                case BinExpr::Op::Mod: emit_integer_divmod(true, tt && tt->is_uint()); break;
+                case BinExpr::Op::Div: emit_integer_divmod(false, tt && tt->is_uint(), div_bits(tt)); break;
+                case BinExpr::Op::Mod: emit_integer_divmod(true, tt && tt->is_uint(), div_bits(tt)); break;
                 case BinExpr::Op::Shl: e.byte(0x48); e.byte(0xD3); e.byte(0xE0); break;
                 case BinExpr::Op::Shr: e.byte(0x48); e.byte(0xD3); e.byte((tt&&tt->is_uint())?0xE8:0xF8); break;
                 default: break;
@@ -4527,6 +4620,7 @@ void CG::eval(const Expr& ex) {
         return;
     }
     if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (c->tc_lowered) cg_fail("internal: typed-container call reached lowering unresolved");
         // Compile-time-folded assert_eq_* (sema.cpp's CallExpr check): both
         // arguments were compile-time constants that compared equal, so
         // sema already proved this call can never trap. Emit NOTHING.
@@ -4811,6 +4905,7 @@ void CG::eval(const Expr& ex) {
     if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(s->resolved)); return; }
     if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(o->resolved)); return; }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (al->repeat) cg_fail("internal: repeat array literal reached lowering");
         // Array-literal rvalue (chunk c2). sema only lets a SLICE ArrayLit
         // reach eval() (a fixed-array ArrayLit is let-init-only and never
         // eval'd - see sema's ArrayLit case + the LetStmt init branch in
@@ -5007,6 +5102,7 @@ void CG::exec_stmt(const Stmt& s) {
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+            if (alit->repeat) cg_fail("internal: repeat array literal reached lowering");
             // Array-literal init (chunk c2): (a) fixed array T[N] - elements
             // go straight into the local's slot; (b) slice T[] - elements go
             // into a separate backing temp and the local holds {ptr,len}.
@@ -5068,7 +5164,20 @@ void CG::exec_stmt(const Stmt& s) {
         bind_name(off, t);
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { eval(*es->expr); return; }
+    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+        // A check-only element statement whose element is an aggregate: the
+        // bounded-list desugar emits `items[i];` for the bounds checks of
+        // push/pop/insert/remove/remove_swap, and a struct or fixed-array
+        // element has no scalar value to load. Emitting the place performs the
+        // bounds check; nothing is loaded. Scalar elements keep eval (same code).
+        if (dynamic_cast<const IndexExpr*>(es->expr.get()) && is_aggregate_ty(es->expr->ty)) {
+            Place p;
+            if (!emit_place(*es->expr, p)) cg_fail("unsupported index expression");
+            return;
+        }
+        eval(*es->expr);
+        return;
+    }
     if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
         auto it = defer_site_indices.find(ds);
         if (it != defer_site_indices.end()) {

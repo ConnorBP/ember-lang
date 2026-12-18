@@ -1,4 +1,4 @@
-// expect-error: overflows
+// expect-error: division overflow
 const MINI: i64 = 9223372036854775807 + 1;
 const NEG1: i64 = 0 - 1;
 const DV: i64 = MINI / NEG1;

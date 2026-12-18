@@ -1,0 +1,10 @@
+// expect-error: needs a variable path
+// GA-LANG-14 phase 1: for-each over a fixed array that is not a place path.
+fn main() -> i64 {
+    let a: i64[2] = [1, 2];
+    let b: i64[2] = [3, 4];
+    let flag: bool = true;
+    let mut s: i64 = 0;
+    for (x in (flag ? a : b)) { s += x; }
+    return s;
+}

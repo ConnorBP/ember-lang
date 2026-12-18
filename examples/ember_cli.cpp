@@ -140,6 +140,7 @@ static inline int _getch() { return 0; }
 #endif
 #include <cstdlib>
 #include <cstdint>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -378,9 +379,15 @@ static void usage(FILE* out) {
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
+        "                     (default: release, wraps); .em modules are mode-checked on load\n"
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
+        "  --mem-limit SIZE   per-context cap on extension-store memory (strings, arrays,\n"
+        "                     maps, vec/quat/mat, sync objects, ...): bytes, K/M/G\n"
+        "                     suffixes, 0 = unlimited (default 256M). Exceeding it traps\n"
+        "                     'out of memory'. Also `// flags: --mem-limit=N` in ember test\n"
         "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
         "                     modules (refused by default because loaded IR is not\n"
         "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
@@ -412,6 +419,44 @@ static_assert(ember::HOST_MAX_GLOBALS_BYTES == ember::MAX_GLOBALS,
 // --tick/pipe/bench runs trap spuriously once their CUMULATIVE cost passed it.
 static constexpr int64_t kCliCallBudget = 100000000;
 
+// --mem-limit SIZE (GA-SAFE-03): the per-context extension-store byte quota
+// (store_context.hpp). Applied to every context the CLI creates; 0 = unlimited.
+static bool g_cli_mem_limit_set = false;
+static uint64_t g_cli_mem_limit = 0;
+static void cli_apply_mem_limit(ember::context_t& c, bool set, uint64_t v) {
+    if (set && c.store_quota) c.store_quota->set_mem_limit(v);
+}
+// Parse SIZE: decimal digits with an optional K/M/G suffix (KiB steps; an
+// optional trailing B/iB is accepted). False on malformed input or overflow.
+static bool parse_mem_size(const std::string& in, uint64_t* out) {
+    size_t i = 0;
+    if (in.empty() || !std::isdigit((unsigned char)in[0])) return false;
+    unsigned __int128 v = 0;
+    while (i < in.size() && std::isdigit((unsigned char)in[i])) {
+        v = v * 10 + unsigned(in[i] - '0');
+        if (v > (unsigned __int128)UINT64_MAX) return false;
+        ++i;
+    }
+    std::string suf = in.substr(i);
+    for (auto& ch : suf) ch = char(std::toupper((unsigned char)ch));
+    if (suf == "B" || suf.empty()) {}
+    else {
+        unsigned sh = 0;
+        if (suf[0] == 'K') sh = 10; else if (suf[0] == 'M') sh = 20; else if (suf[0] == 'G') sh = 30;
+        else return false;
+        const std::string rest = suf.substr(1);
+        if (!(rest.empty() || rest == "B" || rest == "IB")) return false;
+        v <<= sh;
+        if (v > (unsigned __int128)UINT64_MAX) return false;
+    }
+    *out = (uint64_t)v;
+    return true;
+}
+// " (raise with --mem-limit)" after an out-of-memory trap report.
+static const char* cli_trap_hint(ember::TrapReason r) {
+    return r == ember::TrapReason::OutOfMemory ? " (raise with --mem-limit)" : "";
+}
+
 // Reset the per-call context state before an outer host -> script call.
 static void prepare_outer_call(ember::context_t& c) {
     c.reset_for_call();
@@ -438,10 +483,18 @@ static void prepare_outer_call(ember::context_t& c) {
 // longjmp lands inside the scope and the destructor still restores it.
 struct CliGcMeterScope {
     ember::context_t* prev;
-    explicit CliGcMeterScope(ember::context_t* c) : prev(ember::tls_worker_context) {
+    ember::context_t* prev_store;
+    explicit CliGcMeterScope(ember::context_t* c)
+        : prev(ember::tls_worker_context), prev_store(ember::tls_store_context) {
         ember::tls_worker_context = c;
+        // GA-SAFE-03: the same context is the one extension stores charge.
+        ember::tls_store_context = c;
+        cli_apply_mem_limit(*c, g_cli_mem_limit_set, g_cli_mem_limit);
     }
-    ~CliGcMeterScope() { ember::tls_worker_context = prev; }
+    ~CliGcMeterScope() {
+        ember::tls_worker_context = prev;
+        ember::tls_store_context = prev_store;
+    }
     CliGcMeterScope(const CliGcMeterScope&) = delete;
     CliGcMeterScope& operator=(const CliGcMeterScope&) = delete;
 };
@@ -628,11 +681,31 @@ static int resolve_bare_link(const ember::ModuleRegistry& reg, const std::string
 // recursion in a loaded IR module is a recoverable trap (exit 70) instead of
 // running unmetered / overflowing the native stack. Raw v1-v4 (and v5
 // is_ir=0) code is copied, not re-emitted, so this changes nothing for it.
-static ember::EmLoadPolicy cli_em_policy(uint32_t perms, bool allow_raw) {
+// --debug (checked arithmetic) for the pipe / live drivers, which compile through
+// compile_script and load .em modules without a RunOptions in hand.
+static bool g_cli_debug = false;
+
+// `debug` selects which arithmetic mode of .em the loader accepts: a mismatch is
+// refused before any code is published (EmArithMode, em_loader.hpp).
+static ember::EmLoadPolicy cli_em_policy(uint32_t perms, bool allow_raw, bool debug) {
     ember::EmLoadPolicy p{perms, allow_raw};
+    p.arith_mode = debug ? ember::EmArithMode::DebugOnly : ember::EmArithMode::ReleaseOnly;
     p.context_reg_guards = true;
     p.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     return p;
+}
+
+// A loader refusal for the arithmetic-mode mismatch (--debug vs release): returns
+// true after printing the CLI's actionable message, false when `lerr` is some
+// other load error.
+static bool report_em_arith_mismatch(const std::string& path, const std::string& lerr) {
+    const bool built_debug = lerr.find("compiled with --debug") != std::string::npos;
+    const bool built_release = lerr.find("compiled without --debug") != std::string::npos;
+    if (!built_debug && !built_release) return false;
+    const char* had = built_debug ? "with" : "without";
+    std::fprintf(stderr, "em: %s was compiled %s --debug; rebuild it or run %s --debug\n",
+                 path.c_str(), had, had);
+    return true;
 }
 
 // Resolve + vet a script-chosen `link "path"` target. Relative paths resolve
@@ -740,6 +813,9 @@ struct RunOptions {
     bool parse_only = false;  // ember test: stop after parse, return 0=OK / 2=fail
     bool gc_env = false;      // --gc-env: allocate lambda envs on the tracing GC heap
     bool strict_globals = false;  // --strict-globals: a non-foldable global initializer is a sema error
+    bool debug = false;           // --debug: signed + - * neg ++ -- += -= *= trap IntegerOverflow
+    bool mem_limit_set = false;   // --mem-limit / `// flags: --mem-limit=N`: per-context store byte quota
+    uint64_t mem_limit = 0;       // bytes; 0 = unlimited
 };
 
 // `status` tells the `ember test` runner HOW the run ended, so a compile
@@ -782,7 +858,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     auto do_cleanup = [&]() {
         for (auto& fn : fns) if (fn.exec) free_executable(fn.exec);
         ext_vec::reset(); ext_quat::reset(); ext_mat::reset();
-        ext_string::reset(); ext_array::reset();
+        ext_string::reset(); ext_array::reset(); ember::ext_map::reset();
         ember::ext_sync::reset();
         ember::ext_lifecycle::reset();
         ember::ext_io::reset();
@@ -894,9 +970,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             linked_ems.emplace_back();
             std::string lerr;
             EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
-                                                   g_em_policy.allow_raw_script_links);
+                                                   g_em_policy.allow_raw_script_links, opts.debug);
             if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
+                if (!report_em_arith_mismatch(path, lerr))
+                    std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                 do_cleanup(); return {2};
             }
             uint32_t id = registry.find_by_name(ld.alias);
@@ -914,9 +991,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                 linked_ems.emplace_back();
                 std::string lerr;
                 EmLoadPolicy em_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u,
-                                                       g_em_policy.allow_raw_script_links);
+                                                       g_em_policy.allow_raw_script_links, opts.debug);
                 if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                    std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
+                    if (!report_em_arith_mismatch(path, lerr))
+                        std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                     do_cleanup(); return {2};
                 }
                 uint32_t id = registry.find_by_name(ld.alias);
@@ -929,6 +1007,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     SemaLimits sema_limits;
     sema_limits.gc_env = opts.gc_env;
     sema_limits.strict_globals = opts.strict_globals;
+    sema_limits.checked_arith = opts.debug;
     try {
         sr = sema(pr.program, natives, slots, opts.ffi_mode ? PERM_FFI : 0u,
                   &overloads, &struct_layouts, &module_exports, &sema_limits);
@@ -1007,6 +1086,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- dispatch table + codegen ctx (mirrors em_roundtrip_test) ----
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
+    ctx.checked_arith = opts.debug;   // --debug: signed arithmetic traps IntegerOverflow
     ctx.globals_base = gb.base;
     ctx.globals_index = &gb.index;
     ctx.globals_types = &gb.types;
@@ -1043,6 +1123,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     ectx.budget_remaining = kCliCallBudget;
     ectx.max_call_depth = cli_stack_depth_limit();   // RC54: what this stack can hold
     ectx.has_checkpoint = false;
+    // GA-SAFE-03: extension stores charge this context's quota. Declared in the
+    // frame that owns the setjmp checkpoint (a trap longjmp lands inside it).
+    cli_apply_mem_limit(ectx, opts.mem_limit_set, opts.mem_limit);
+    ember::StoreContextScope store_scope(&ectx);
     if (opts.emit_em_path.empty()) ctx.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     // RC68: emit-em writes a v5 module whose functions carry ThinIR (is_ir=1),
     // which every loader re-emits with ITS OWN guards (context-register budget
@@ -1235,6 +1319,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     // ---- v0.5 --emit-em: pre-compile the parsed module to a .em bundle ----
     if (!opts.emit_em_path.empty()) {
         EmModule mod;
+        mod.checked_arith = opts.debug;   // header flag EM_FLAG_CHECKED_ARITH
         mod.functions.reserve(fns.size());
         const std::vector<uint8_t>& globals_bytes = gb_store;
         size_t raw_fns = 0;
@@ -1334,7 +1419,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             for (auto& r : mod.functions) r.ir_blob.clear();
             std::string lerr;
             LoadedModule trial;
-            EmLoadPolicy trial_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u, /*allow_raw=*/true);
+            EmLoadPolicy trial_policy = cli_em_policy(opts.ffi_mode ? PERM_FFI : 0u, /*allow_raw=*/true, opts.debug);
             if (!write_em_bytes_v5(mod_v5, v5_bytes, &lerr)) {
                 write_v5 = false;
             } else if (!load_em_bytes(v5_bytes.data(), v5_bytes.size(), trial, &lerr, nullptr,
@@ -1439,7 +1524,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             ectx.call_mutex.lock();
             prepare_outer_call(ectx);   // under the lock (a worker may share ectx)
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember: bench warmup trap: %s\n", ectx.last_error.c_str());
+                std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
+                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_trap_hint(ember::effective_trap(ectx)));
                 ectx.reset_for_call();        // drop the abandoned frames' state first
                 cli_join_script_workers();    // RC54: still under call_mutex
                 ectx.call_mutex.unlock();
@@ -1451,6 +1538,19 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             const int64_t r = ember::ember_call_void(entry, &ectx);
             if (!returns_void) entry_ret = r;
             cli_join_script_workers();   // RC54: this iteration's workers end here
+            const bool warm_pending = ectx.pending_trap != ember::TrapReason::None;
+            if (warm_pending) {
+                // A pending trap (OutOfMemory) from a program that never reached
+                // a budget check again: still a trap.
+                std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
+                             ectx.pending_detail.c_str(), cli_trap_hint(ectx.pending_trap));
+                ectx.reset_for_call();
+                ectx.call_mutex.unlock();
+                ectx.has_checkpoint = false;
+                ember::ext_gc::gc_detach_context(&ectx);
+                do_cleanup();
+                return {70, RunStatus::Trapped};
+            }
             ectx.call_mutex.unlock();
         }
         std::vector<double> ns; ns.reserve(size_t(opts.bench_iters));
@@ -1459,7 +1559,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             ectx.call_mutex.lock();
             prepare_outer_call(ectx);
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember: bench iter %d trap: %s\n", it, ectx.last_error.c_str());
+                std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
+                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_trap_hint(ember::effective_trap(ectx)));
                 ectx.reset_for_call();
                 cli_join_script_workers();   // RC54
                 ectx.call_mutex.unlock();
@@ -1470,6 +1572,13 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             auto t1 = std::chrono::steady_clock::now();
             if (!returns_void) entry_ret = r;
             cli_join_script_workers();   // RC54 (outside the timed window)
+            if (ectx.pending_trap != ember::TrapReason::None) {
+                std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
+                             ectx.pending_detail.c_str(), cli_trap_hint(ectx.pending_trap));
+                ectx.reset_for_call();
+                ectx.call_mutex.unlock();
+                bench_trapped = true; break;
+            }
             ectx.call_mutex.unlock();
             ns.push_back(double(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()));
         }
@@ -1546,14 +1655,17 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     if (EMBER_SETJMP(ectx.checkpoint)) {
         // Capture the diagnostic BEFORE reset_for_call(), which clears
         // last_trap/last_error (every trap used to print " (none)").
-        const std::string trap_detail = ectx.last_error;
-        const ember::TrapReason trap_reason = ectx.last_trap;
+        // effective_trap: an OutOfMemory raised by an extension store arrives
+        // as a pending trap, the JIT then trapped BudgetExceeded.
+        const std::string trap_detail = ember::effective_trap_detail(ectx);
+        const ember::TrapReason trap_reason = ember::effective_trap(ectx);
         ectx.reset_for_call();        // the abandoned frames' GC chain must not be published
         cli_join_script_workers();    // RC54: still under call_mutex, before any teardown
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
-        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n",
-                     trap_detail.c_str(), ember::trap_reason_str(trap_reason));
+        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n",
+                     trap_detail.c_str(), ember::trap_reason_str(trap_reason),
+                     cli_trap_hint(trap_reason));
         exit_code = 70;
         run_status = RunStatus::Trapped;
     } else {
@@ -1561,9 +1673,20 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // RC54: unjoined workers run here (they need call_mutex, which the
         // join hands over) and are finished before anything is torn down.
         cli_join_script_workers();
+        // A pending trap (OutOfMemory) that no budget check turned into a trap
+        // (a program that never reaches one) still ends the run as a trap.
+        const bool pending_after_run = ectx.pending_trap != ember::TrapReason::None;
+        const ember::TrapReason pending_reason = ectx.pending_trap;
+        const std::string pending_detail = ectx.pending_detail;
+        if (pending_after_run) ectx.reset_for_call();
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
-        if (returns_void) entry_ret = 0;
+        if (pending_after_run) {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n", pending_detail.c_str(),
+                         ember::trap_reason_str(pending_reason), cli_trap_hint(pending_reason));
+            exit_code = 70;
+            run_status = RunStatus::Trapped;
+        } else if (returns_void) entry_ret = 0;
         else {
             exit_code = int(uint64_t(entry_ret) & 0x7fffffff);
             entry_ret = normalize_entry_ret(entry_ret, *entry_decl->ret);
@@ -1589,6 +1712,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             // 512 KiB on macOS, a handful of worst-case script frames).
             std::thread tick_thread([&]() { cli_run_on_big_stack([&]() {
                 context_t tick_ctx; tick_ctx.max_call_depth = cli_stack_depth_limit(); tick_ctx.budget_remaining = kCliCallBudget;
+                // GA-SAFE-03: the tick thread's stores charge tick_ctx's quota
+                // (--tick never resets stores: a session that allocates every
+                // tick ends in OutOfMemory, raise it with --mem-limit).
+                cli_apply_mem_limit(tick_ctx, opts.mem_limit_set, opts.mem_limit);
+                ember::StoreContextScope tick_store_scope(&tick_ctx);
                 // Tick callbacks are outer calls too. Point thread_spawn at
                 // this context and use its call_mutex/checkpoint as one unit.
                 ember::ext_thread::thread_init(&tick_ctx, table.base(), int64_t(slots.size()));
@@ -1616,8 +1744,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         tick_ctx.has_checkpoint = false;
                         std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)\n",
                                      (unsigned long long)tick_count.load(),
-                                     tick_ctx.last_error.c_str(),
-                                     ember::trap_reason_str(tick_ctx.last_trap));
+                                     ember::effective_trap_detail(tick_ctx).c_str(),
+                                     (std::string(ember::trap_reason_str(ember::effective_trap(tick_ctx))) +
+                                      cli_trap_hint(ember::effective_trap(tick_ctx))).c_str());
                         tick_trapped.store(true); stop.store(true); break;
                     }
                     for (auto& af : ticks) {
@@ -1644,7 +1773,16 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         ember::ember_call_i64(f, &tick_ctx, routines[ri].data);
                     }
                     tick_ctx.has_checkpoint = false;
+                    const bool tick_pending = tick_ctx.pending_trap != ember::TrapReason::None;
+                    if (tick_pending) {
+                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)%s\n",
+                                     (unsigned long long)tick_count.load(),
+                                     tick_ctx.pending_detail.c_str(),
+                                     ember::trap_reason_str(tick_ctx.pending_trap),
+                                     cli_trap_hint(tick_ctx.pending_trap));
+                    }
                     tick_ctx.call_mutex.unlock();
+                    if (tick_pending) { tick_trapped.store(true); stop.store(true); break; }
                     if (bad_routine) { tick_trapped.store(true); stop.store(true); break; }
                     tick_count.fetch_add(1, std::memory_order_relaxed);
                     std::this_thread::sleep_for(std::chrono::milliseconds(opts.tick_interval_ms));
@@ -1737,6 +1875,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // (TC41/TC85), one or more per line:
 //   // flags: --gc-env             lambda envs on the tracing GC heap
 //   // flags: --strict-globals     a non-foldable global initializer is an error
+//   // flags: --debug              checked signed arithmetic (widens nothing; no --trust-test-flags needed)
 //   // flags: --ffi                grant PERM_FFI (print/file/path natives;
 //                                  also call_raw / make_executable, i.e. raw
 //                                  native code). `--allow-io` is an alias.
@@ -1759,7 +1898,9 @@ struct TestClassifier {
     std::vector<std::string> expect_traps;    // `// expect-trap:` substrings (Run)
     bool flag_gc_env = false;                 // `// flags: --gc-env`
     bool flag_strict_globals = false;         // `// flags: --strict-globals`
+    bool flag_debug = false;                  // `// flags: --debug` (widens nothing: honoured without --trust-test-flags)
     bool flag_ffi = false;                    // `// flags: --ffi`
+    std::string flag_mem_limit;               // `// flags: --mem-limit=N` (raw SIZE text)
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
         if (kind == Kind::Run) return !expect_traps.empty();
@@ -1794,7 +1935,8 @@ static TestClassifier classify_test(const fs::path& filepath) {
     std::vector<std::string> expect_errors;
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
-    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false;
+    bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false;
+    std::string flag_mem_limit;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -1835,7 +1977,9 @@ static TestClassifier classify_test(const fs::path& filepath) {
                 while (fs_ >> tok) {
                     if (tok == "--gc-env") flag_gc_env = true;
                     else if (tok == "--strict-globals") flag_strict_globals = true;
+                    else if (tok == "--debug") flag_debug = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
+                    else if (tok.rfind("--mem-limit=", 0) == 0) flag_mem_limit = tok.substr(12);
                     else if (flags_error.empty()) flags_error = tok;
                 }
                 continue;
@@ -1873,14 +2017,16 @@ static TestClassifier classify_test(const fs::path& filepath) {
         tc.expected_exit = int(n & 0xFF);
 #endif
         tc.expect_traps = std::move(expect_traps);
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+        tc.flag_mem_limit = flag_mem_limit;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
 
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
-    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals;
+    tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
+    tc.flag_mem_limit = flag_mem_limit;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -2053,7 +2199,8 @@ struct TestChildRecord {
 };
 
 static int run_test_command(const std::string& dir, bool in_process = false,
-                            bool strict_expect = false, bool trust_test_flags = false) {
+                            bool strict_expect = false, bool trust_test_flags = false,
+                            bool force_debug = false) {
     if (!fs::exists(dir) || !fs::is_directory(dir)) {
         std::fprintf(stderr, "ember test: no such directory: %s\n", dir.c_str());
         return 2;
@@ -2097,6 +2244,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
         opts.strict_globals = tc.flag_strict_globals;   // `// flags: --strict-globals`
+        opts.debug = force_debug || tc.flag_debug;      // `ember test --debug` / `// flags: --debug`
         if (!tc.flags_error.empty()) {
             std::printf("not ok %d - %s (unknown `// flags:` option '%s')\n",
                         test_num, name.c_str(), tc.flags_error.c_str());
@@ -2116,6 +2264,31 @@ static int run_test_command(const std::string& dir, bool in_process = false,
             continue;
         }
         opts.ffi_mode = tc.flag_ffi;       // `// flags: --ffi` (TC85), operator-trusted
+        // `ember test --mem-limit SIZE` applies to every file; a file may ask
+        // for its own `// flags: --mem-limit=N`: a value at or below the default
+        // is always honoured (it only tightens), a larger one or 0 (unlimited)
+        // widens the sandbox and needs --trust-test-flags.
+        opts.mem_limit_set = g_cli_mem_limit_set;
+        opts.mem_limit = g_cli_mem_limit;
+        if (!tc.flag_mem_limit.empty()) {
+            uint64_t ml = 0;
+            if (!parse_mem_size(tc.flag_mem_limit, &ml)) {
+                std::printf("not ok %d - %s (bad `// flags: --mem-limit=%s`)\n",
+                            test_num, name.c_str(), tc.flag_mem_limit.c_str());
+                ++failed;
+                continue;
+            }
+            if ((ml == 0 || ml > ember::DEFAULT_STORE_BYTES_LIMIT) && !trust_test_flags) {
+                std::printf("not ok %d - %s (`// flags: --mem-limit=%s` raises the store quota above "
+                            "the default; a test file cannot widen its own limits: rerun with "
+                            "`ember test --trust-test-flags` if you trust this directory)\n",
+                            test_num, name.c_str(), tc.flag_mem_limit.c_str());
+                ++failed;
+                continue;
+            }
+            opts.mem_limit_set = true;
+            opts.mem_limit = ml;
+        }
 
         int expected = tc.expected_exit;
         int actual = -1;
@@ -2419,7 +2592,7 @@ static std::unique_ptr<CompiledScript> compile_script(
             }
             cs->linked_ems.emplace_back();
             std::string lerr;
-            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links);
+            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
             if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                 err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
             }
@@ -2434,7 +2607,7 @@ static std::unique_ptr<CompiledScript> compile_script(
                 if (!g.ok()) { err = "link '" + ld.target + "' rejected: circular link"; return nullptr; }
                 cs->linked_ems.emplace_back();
                 std::string lerr;
-                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links);
+                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
                 if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                     err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
                 }
@@ -2446,7 +2619,9 @@ static std::unique_ptr<CompiledScript> compile_script(
 
     SemaResult sr;
     try {
-        sr = sema(cs->prog, natives, slots, 0, &overloads, &cs->struct_layouts, &module_exports);
+        SemaLimits live_limits;
+        live_limits.checked_arith = g_cli_debug;
+        sr = sema(cs->prog, natives, slots, 0, &overloads, &cs->struct_layouts, &module_exports, &live_limits);
     } catch (const safety::DepthLimitExceeded& e) {
         err = std::string("fatal: ") + e.what();
         return nullptr;
@@ -2486,6 +2661,7 @@ static std::unique_ptr<CompiledScript> compile_script(
 
     cs->table = std::make_unique<DispatchTable>(cs->prog.funcs.size());
     CodeGenCtx ctx;
+    ctx.checked_arith = g_cli_debug;   // --debug (pipe / live)
     ctx.globals_base = cs->gb.base;
     ctx.globals_index = &cs->gb.index;
     ctx.globals_types = &cs->gb.types;
@@ -2636,9 +2812,10 @@ static int run_pipe_command(const std::string& config_path) {
             std::string lerr;
             // Operator-chosen module path: raw native .em stays the back-compat
             // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em.
-            EmLoadPolicy em_policy = cli_em_policy(0u, !g_em_policy.deny_raw_operator);
+            EmLoadPolicy em_policy = cli_em_policy(0u, !g_em_policy.deny_raw_operator, g_cli_debug);
             if (!load_em_file(m.path.c_str(), em_mods.back(), &lerr, nullptr, &natives, nullptr, &em_policy)) {
-                std::fprintf(stderr, "ember pipe: module '%s' (.em load) failed: %s\n", m.alias.c_str(), lerr.c_str());
+                if (!report_em_arith_mismatch(m.path, lerr))
+                    std::fprintf(stderr, "ember pipe: module '%s' (.em load) failed: %s\n", m.alias.c_str(), lerr.c_str());
                 return 2;
             }
             LoadedModule& lm = em_mods.back();
@@ -2733,15 +2910,23 @@ static int run_pipe_command(const std::string& config_path) {
         int64_t out = value;
         ectx.has_checkpoint = true;
         if (EMBER_SETJMP(ectx.checkpoint)) {
-            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)\n",
-                         (long long)value, ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
+                         (long long)value, effective_trap_detail(ectx).c_str(),
+                         trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
             trapped = true; break;
         }
         for (auto& se : chain) {
             prepare_outer_call(ectx);
             out = ember_call_i64(se.entry, &ectx, out);
+            if (ectx.pending_trap != TrapReason::None) {
+                std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
+                             (long long)value, ectx.pending_detail.c_str(),
+                             trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                trapped = true; break;
+            }
         }
         ectx.has_checkpoint = false;
+        if (trapped) break;
         std::printf("[%lld] -> %lld\n", (long long)value, (long long)out);
         sum += out;
     }
@@ -2830,12 +3015,19 @@ static int run_live_command(const std::string& file_path,
             ectx.has_checkpoint = true;
             int64_t entry_ret = 0;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: @entry trap: %s (%s)\n",
-                             ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
+                             effective_trap_detail(ectx).c_str(), trap_reason_str(effective_trap(ectx)),
+                             cli_trap_hint(effective_trap(ectx)));
                 return 70;
             }
             entry_ret = ember_call_void(entry, &ectx);
             ectx.has_checkpoint = false;
+            if (ectx.pending_trap != TrapReason::None) {
+                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
+                             ectx.pending_detail.c_str(), trap_reason_str(ectx.pending_trap),
+                             cli_trap_hint(ectx.pending_trap));
+                return 70;
+            }
             if (entry_ret <= 0) {
                 std::printf("ember live: @entry returned %lld (<= 0), module unloaded\n",
                             (long long)entry_ret);
@@ -2872,13 +3064,19 @@ static int run_live_command(const std::string& file_path,
             ectx.call_depth = 0;
             ectx.has_checkpoint = true;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)\n",
-                             (unsigned long long)tick_count, ectx.last_error.c_str(),
-                             trap_reason_str(ectx.last_trap));
+                std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
+                             (unsigned long long)tick_count, effective_trap_detail(ectx).c_str(),
+                             trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
                 tick_trapped = true; exit_code = 70;
             } else {
                 void* f = lm->script->table->get(lm->tick_slot);
                 if (f) tick_ret = ember_call_void(f, &ectx);
+                if (ectx.pending_trap != TrapReason::None) {
+                    std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
+                                 (unsigned long long)tick_count, ectx.pending_detail.c_str(),
+                                 trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                    tick_trapped = true; exit_code = 70;
+                }
             }
             ectx.has_checkpoint = false;
         }
@@ -2915,8 +3113,10 @@ static int run_live_command(const std::string& file_path,
                             ectx.has_checkpoint = true;
                             int64_t er = 0;
                             if (EMBER_SETJMP(ectx.checkpoint)) {
-                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s (%s)\n",
-                                             ectx.last_error.c_str(), trap_reason_str(ectx.last_trap));
+                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s (%s)%s\n",
+                                             effective_trap_detail(ectx).c_str(),
+                                             trap_reason_str(effective_trap(ectx)),
+                                             cli_trap_hint(effective_trap(ectx)));
                                 keep_new = false;
                             } else {
                                 er = ember_call_void(e, &ectx);
@@ -2995,6 +3195,7 @@ static int cli_main(int argc, char** argv) {
     bool ffi_mode = false;      // --ffi: grant PERM_FFI to sema so I/O natives (print/file/path) are callable
     bool gc_env = false;        // --gc-env: allocate lambda envs on the tracing GC heap (#20)
     bool strict_globals = false; // --strict-globals: a non-foldable global initializer is an error
+    bool debug = false;          // --debug: checked (trapping) signed arithmetic
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
@@ -3008,6 +3209,21 @@ static int cli_main(int argc, char** argv) {
             fn_explicit = true;
         } else if (a == "--dump") {
             dump = true;
+        } else if (a == "--mem-limit" || a.rfind("--mem-limit=", 0) == 0) {
+            // GA-SAFE-03: per-context extension-store byte quota (SIZE: bytes
+            // with K/M/G suffixes; 0 = unlimited).
+            std::string v;
+            if (a == "--mem-limit") {
+                if (++i >= argc) { std::fprintf(stderr, "ember: --mem-limit needs a SIZE (bytes, K/M/G suffixes; 0 = unlimited)\n"); return 2; }
+                v = argv[i];
+            } else v = a.substr(12);
+            uint64_t ml = 0;
+            if (!parse_mem_size(v, &ml)) {
+                std::fprintf(stderr, "ember: --mem-limit: bad SIZE '%s' (bytes, K/M/G suffixes; 0 = unlimited)\n", v.c_str());
+                return 2;
+            }
+            g_cli_mem_limit_set = true;
+            g_cli_mem_limit = ml;
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
@@ -3044,6 +3260,9 @@ static int cli_main(int argc, char** argv) {
             // at load (a call, another mutable global) is a sema error instead
             // of a warning (it starts at zero/null either way).
             strict_globals = true;
+        } else if (a == "--debug") {
+            // Debug build: signed + - * neg ++ -- += -= *= trap IntegerOverflow.
+            debug = true;
         } else if (a == "--gc-env") {
             // #20: allocate lambda closure envs on the tracing GC heap
             // (ext_gc) instead of as stack-frame temps, so lambdas can outlive
@@ -3151,17 +3370,19 @@ static int cli_main(int argc, char** argv) {
     }
     if (action == "test") {
         return run_test_command(test_dir.empty() ? "tests/lang" : test_dir, in_process,
-                                strict_expect, trust_test_flags);
+                                strict_expect, trust_test_flags, debug);
     }
     if (action == "pipe") {
         // `ember pipe <config>` — dataflow pipeline runner (Family C).
         if (file.empty()) { std::fprintf(stderr, "ember: pipe needs <config>\n"); usage(stderr); return 2; }
+        g_cli_debug = debug;
         return run_pipe_command(file);
     }
     if (action == "live") {
         // `ember live <file.ember>` — live-coding/reload runner (Family C).
         // --tick is implied; --tick-count/--tick-interval/--poll-ms apply.
         if (file.empty()) { std::fprintf(stderr, "ember: live needs <file.ember>\n"); usage(stderr); return 2; }
+        g_cli_debug = debug;
         return run_live_command(file, tick_interval_ms, tick_max, poll_ms);
     }
     if (action != "run" && action != "emit-em" && action != "bench") { usage(stderr); return 2; }
@@ -3176,8 +3397,8 @@ static int cli_main(int argc, char** argv) {
         LoadedModule loaded; std::string lerr;
         // Operator-chosen artifact: raw native .em stays the back-compat
         // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
-        EmLoadPolicy em_policy = cli_em_policy(ffi_mode ? PERM_FFI : 0u, !g_em_policy.deny_raw_operator);
-        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
+        EmLoadPolicy em_policy = cli_em_policy(ffi_mode ? PERM_FFI : 0u, !g_em_policy.deny_raw_operator, debug);
+        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_arith_mismatch(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
         // Entry selection (K5 / RC59). The pointer that is CALLED and the slot
         // whose recorded signature is CHECKED come from one decision:
         //  - fn_name is in the export table: that row decides both (the first
@@ -3275,12 +3496,19 @@ static int cli_main(int argc, char** argv) {
         if (EMBER_SETJMP(ectx.checkpoint)) {
             // Arrived via a trap longjmp — recoverable exit.
             ectx.has_checkpoint = false;
-            std::fprintf(stderr, "ember: loaded .em trapped: %s\n", ectx.last_error.c_str());
+            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n",
+                         ember::effective_trap_detail(ectx).c_str(),
+                         cli_trap_hint(ember::effective_trap(ectx)));
             return 70;
         }
         safety::check_memory_limit();  // pre-flight RSS check before executing the .em
         int64_t result = ember::ember_call_void(entry, &ectx);
         ectx.has_checkpoint = false;
+        if (ectx.pending_trap != ember::TrapReason::None) {
+            std::fprintf(stderr, "ember: loaded .em trapped: %s%s\n", ectx.pending_detail.c_str(),
+                         cli_trap_hint(ectx.pending_trap));
+            return 70;
+        }
         return is_void ? 0 : int(result);
     }
 
@@ -3306,6 +3534,9 @@ static int cli_main(int argc, char** argv) {
     opts.ffi_mode = ffi_mode;
     opts.gc_env = gc_env;
     opts.strict_globals = strict_globals;
+    opts.debug = debug;
+    opts.mem_limit_set = g_cli_mem_limit_set;
+    opts.mem_limit = g_cli_mem_limit;
 
     RunResult result = run_ember_file(file, opts);
     return result.exit_code;

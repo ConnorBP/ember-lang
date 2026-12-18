@@ -15,7 +15,9 @@
 //                       historical v1, v2, v3, and v5 once the Stage-B
 //                       writer/loader land — see the v5 per-function record
 //                       below)
-//     flags           : u32 = 0           (bit 0 reserved: embeds source)
+//     flags           : u32               (bit 0 reserved: embeds source;
+//                                          bit 1 EM_FLAG_CHECKED_ARITH: compiled with --debug,
+//                                          signed arithmetic traps IntegerOverflow)
 //     function_count  : u32
 //     global_size     : u32
 //     rodata_total    : u32               (sum of per-fn rodata_size)
@@ -197,6 +199,9 @@ constexpr uint32_t EM_VERSION_V3 = 3u;     // historical v3: name directory IS t
 constexpr uint32_t EM_VERSION_V2 = 2u;     // historical v2: canonical signatures, native bindings, rodata relocs
 constexpr uint32_t EM_VERSION_V1 = 1u;     // historical v1: ABI-trusted, unknown signatures
 constexpr uint32_t EM_NO_ENTRY = 0xFFFFFFFFu; // entry_slot when no @entry fn
+// Header flags. Bit 0 stays reserved (embeds source). Bit 1: the module was
+// compiled in debug mode (checked signed arithmetic). Any other bit is rejected.
+constexpr uint32_t EM_FLAG_CHECKED_ARITH = 1u << 1;
 
 // v4 signature-block sentinel ("EMSG" = ember signature). Read as a LE u32:
 // 'E','M','S','G' = 0x47,0x53,0x4D,0x45 -> 0x454D5347. The signature block is
@@ -397,6 +402,7 @@ struct EmModule {
     std::vector<std::pair<std::string, uint32_t>> name_table;
     bool                                          has_v6 = false;
     std::shared_ptr<EmV6Metadata>                v6;
+    bool                                          checked_arith = false;  // header flag EM_FLAG_CHECKED_ARITH (--debug)
 };
 
 // ─── V6 (Red 9, §11): target-specific keyed-dispatch metadata ───────────────

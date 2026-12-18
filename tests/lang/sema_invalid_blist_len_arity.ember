@@ -1,0 +1,6 @@
+// expect-error: cap expects one argument
+// GA-LANG-14 phase 1: cap takes exactly one list.
+fn main() -> i64 {
+    let c: i64[..4];
+    return cap(c, 1);
+}

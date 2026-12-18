@@ -1,0 +1,33 @@
+// expect: 42
+// LICM multi-def guard on typed-container (bounded list) loop conditions: c.len and pop(c)
+// are mutated by the condition/body. Must agree with the no-passes result under the full pass list.
+
+fn pop_cond() -> i64 {
+    let mut c: i64[..8];
+    push(c, 1); push(c, 2); push(c, 0); push(c, 3); push(c, 4);
+    let mut s: i64 = 0;
+    let mut n: i64 = 0;
+    // pops 4, 3 then stops on 0 (consumed by the failed condition)
+    while (c.len > 0 && pop(c) > 0) {
+        s = s + 10;
+        n = n + 1;
+    }
+    return s * 10 + n * 100 + c.len;   // 20*10 + 200 + 2 = 402
+}
+
+fn push_cond() -> i64 {
+    let mut c: i64[..8];
+    push(c, 5);
+    let mut rounds: i64 = 0;
+    while (c.len < 8 && c.len > 0) {
+        push(c, 1);
+        rounds = rounds + 1;
+    }
+    return rounds * 10 + c.len;   // 7*10 + 8 = 78
+}
+
+fn main() -> i64 {
+    if (pop_cond() != 402) { return 1; }
+    if (push_cond() != 78) { return 2; }
+    return 42;
+}

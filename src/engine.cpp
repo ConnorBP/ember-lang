@@ -749,9 +749,12 @@ const char* check_abi_fingerprint(const ModuleDispatchRecord& rec, const Logical
 }
 
 std::string trap_reason_text(const context_t& ctx) {
-    return ctx.last_error.empty()
-        ? std::string(trap_reason_str(ctx.last_trap))
-        : (std::string(trap_reason_str(ctx.last_trap)) + ": " + ctx.last_error);
+    // GA-SAFE-03: effective_trap = the pending trap (OutOfMemory from an
+    // extension store) when one was raised, else last_trap/last_error.
+    const std::string& detail = effective_trap_detail(ctx);
+    return detail.empty()
+        ? std::string(trap_reason_str(effective_trap(ctx)))
+        : (std::string(trap_reason_str(effective_trap(ctx))) + ": " + detail);
 }
 
 // The shared outer-call core. `entry` is a pre-resolved non-null entry pointer;
@@ -781,6 +784,12 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
     g_current_keyed_runtime = &inst;
     ctx.last_trap = TrapReason::None;   // F150: no stale reason from a prior call
     ctx.last_error.clear();
+    ctx.pending_trap = TrapReason::None;   // GA-SAFE-03: nor a stale pending trap
+    ctx.pending_detail.clear();
+    // GA-SAFE-03: extension stores charge this context's quota for the call.
+    // Restored on both exits below (manual: the trap path longjmps back here).
+    context_t* const prev_store_ctx = tls_store_context;
+    tls_store_context = &ctx;
     // F181: ALWAYS establish the recoverable checkpoint. A module compiled
     // with a trap stub longjmps here on a trap; one compiled with ud2 traps
     // never reaches it (the setjmp is then simply unused).
@@ -799,8 +808,9 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
         out.trapped = true;
         out.value = 0;
         out.reason = trap_reason_text(ctx);
-        out.trap = ctx.last_trap;          // TC42: before reset_for_call()
+        out.trap = effective_trap(ctx);    // TC42: before reset_for_call()
         ctx.reset_for_call();
+        tls_store_context = prev_store_ctx;
         std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
         ctx.has_checkpoint = saved_has_checkpoint;
         return 0;
@@ -821,16 +831,19 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
     g_active_keyed_ctxs = active.prev;
     g_current_keyed_runtime = prev_runtime;
     guard.reset();
+    tls_store_context = prev_store_ctx;
     std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
     ctx.has_checkpoint = saved_has_checkpoint;
-    if (ctx.last_trap == TrapReason::KeyedDispatchPadding) {
+    if (ctx.last_trap == TrapReason::KeyedDispatchPadding ||
+        ctx.pending_trap != TrapReason::None) {
         // F150: the padding target records the reason and RETURNS a neutral
-        // value; the call did not compute a real result.
+        // value; the call did not compute a real result. GA-SAFE-03: likewise
+        // a pending trap (OutOfMemory) that no budget check turned into a trap.
         out.ok = false;
         out.trapped = true;
         out.value = 0;
         out.reason = trap_reason_text(ctx);
-        out.trap = ctx.last_trap;          // TC42
+        out.trap = effective_trap(ctx);    // TC42
         ctx.reset_for_call();
         return 0;
     }
@@ -1102,6 +1115,10 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     g_current_keyed_runtime = &inst;
     ctx.last_trap = TrapReason::None;
     ctx.last_error.clear();
+    ctx.pending_trap = TrapReason::None;            // GA-SAFE-03
+    ctx.pending_detail.clear();
+    context_t* const prev_store_ctx = tls_store_context;   // restored on both exits
+    tls_store_context = &ctx;
     ctx.has_checkpoint = true;                      // F181: always
     if (EMBER_SETJMP(ctx.checkpoint)) {
         // Trapped inside body: clean TLS + guard (longjmp skipped them).
@@ -1111,8 +1128,9 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
         out.ok = false;
         out.trapped = true;
         out.reason = trap_reason_text(ctx);
-        out.trap = ctx.last_trap;          // TC42: before reset_for_call()
+        out.trap = effective_trap(ctx);    // TC42: before reset_for_call()
         ctx.reset_for_call();
+        tls_store_context = prev_store_ctx;
         std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
         ctx.has_checkpoint = saved_has_checkpoint;
         return out;
@@ -1123,6 +1141,7 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     g_active_keyed_ctxs = active.prev;
     g_current_keyed_runtime = prev_runtime;
     guard.reset();
+    tls_store_context = prev_store_ctx;
     std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
     ctx.has_checkpoint = saved_has_checkpoint;
     if (lease.rejected_) {
@@ -1131,11 +1150,12 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
         if (ctx.last_trap == TrapReason::KeyedDispatchPadding) ctx.reset_for_call();
         return out;
     }
-    if (ctx.last_trap == TrapReason::KeyedDispatchPadding) {   // F150
+    if (ctx.last_trap == TrapReason::KeyedDispatchPadding ||
+        ctx.pending_trap != TrapReason::None) {   // F150 (+ GA-SAFE-03 pending)
         out.ok = false;
         out.trapped = true;
         out.reason = trap_reason_text(ctx);
-        out.trap = ctx.last_trap;          // TC42
+        out.trap = effective_trap(ctx);    // TC42
         ctx.reset_for_call();
         return out;
     }

@@ -1,0 +1,140 @@
+// expect: 42
+// LICM chaining: invariant And/Or/Xor/Shl/Shr/Neg/Not/BitNot chains (i64, i32,
+// u8; shift counts 0/63/64/-1 from an opaque fn) must equal the same chain
+// recomputed through an opaque call every iteration. Nested loops included.
+
+fn opq(x: i64) -> i64 { return x; }
+fn opq32(x: i32) -> i32 { return x; }
+fn opq8(x: u8) -> u8 { return x; }
+
+fn chain64(m: i64, n: i64, c: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 50) {
+        let a: i64 = (m << c) & n;
+        let b: i64 = (a | m) ^ n;
+        let d: i64 = (-b) + (~b);
+        let e: i64 = (d >> c) + (b >> 3);
+        s = s + ((e ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+fn chain64_ref(m: i64, n: i64, c: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 50) {
+        let a: i64 = opq((m << c) & n);
+        let b: i64 = opq((a | m) ^ n);
+        let d: i64 = opq((-b) + (~b));
+        let e: i64 = opq((d >> c) + (b >> 3));
+        s = s + ((e ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn chain32(m: i32, n: i32, c: i32) -> i32 {
+    let mut s: i32 = 0;
+    let mut i: i32 = 0;
+    while (i < 50) {
+        let a: i32 = (m << c) & n;
+        let b: i32 = (a | m) ^ n;
+        let d: i32 = (-b) + (~b);
+        s = s + ((d ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+fn chain32_ref(m: i32, n: i32, c: i32) -> i32 {
+    let mut s: i32 = 0;
+    let mut i: i32 = 0;
+    while (i < 50) {
+        let a: i32 = opq32((m << c) & n);
+        let b: i32 = opq32((a | m) ^ n);
+        let d: i32 = opq32((-b) + (~b));
+        s = s + ((d ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn chain8(m: u8, n: u8) -> u8 {
+    let mut s: u8 = 0;
+    let mut i: u8 = 0;
+    while (i < 50) {
+        let a: u8 = (m << 3) & n;
+        let b: u8 = (a | m) ^ n;
+        let d: u8 = ~b;
+        s = s + ((d ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+fn chain8_ref(m: u8, n: u8) -> u8 {
+    let mut s: u8 = 0;
+    let mut i: u8 = 0;
+    while (i < 50) {
+        let a: u8 = opq8((m << 3) & n);
+        let b: u8 = opq8((a | m) ^ n);
+        let d: u8 = opq8(~b);
+        s = s + ((d ^ a) + i);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn nest(m: i64, c: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 7) {
+        let mut j: i64 = 0;
+        while (j < 9) {
+            let a: i64 = (m << c) ^ m;
+            let b: i64 = (a & 255) | 1;
+            s = s + b + j + i;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return s;
+}
+fn nest_ref(m: i64, c: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 7) {
+        let mut j: i64 = 0;
+        while (j < 9) {
+            let a: i64 = opq((m << c) ^ m);
+            let b: i64 = opq((a & 255) | 1);
+            s = s + b + j + i;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return s;
+}
+
+// zero-trip loop: hoisted shifts must be unobservable
+fn zero_trip(m: i64, c: i64) -> i64 {
+    let mut s: i64 = 5;
+    let mut i: i64 = 10;
+    while (i < 3) { s = s + ((m << c) ^ (m >> c)); i = i + 1; }
+    return s;
+}
+
+fn main() -> i64 {
+    let counts: i64[4] = [0, 63, 64, -1];
+    let mut k: i64 = 0;
+    while (k < 4) {
+        let c: i64 = opq(counts[k]);
+        if (chain64(opq(0x1234567), opq(0xF0F0F0F), c) != chain64_ref(opq(0x1234567), opq(0xF0F0F0F), c)) { return 100 + k; }
+        let c32: i32 = opq32(counts[k] as i32);
+        if (chain32(opq32(123456), opq32(0x0F0F0F), c32) != chain32_ref(opq32(123456), opq32(0x0F0F0F), c32)) { return 110 + k; }
+        if (nest(opq(77), c) != nest_ref(opq(77), c)) { return 120 + k; }
+        if (zero_trip(opq(9), c) != 5) { return 130 + k; }
+        k = k + 1;
+    }
+    if (chain8(opq8(37), opq8(0x5A)) != chain8_ref(opq8(37), opq8(0x5A))) { return 140; }
+    return 42;
+}

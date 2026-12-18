@@ -1,0 +1,8 @@
+// expect-error: inside a GC object
+// GA-LANG-14 phase 1: a view of a list that lives in a GC object could outlive it; index it instead.
+struct World { parts: i64[..4]; n: i64; }
+fn main() -> i64 {
+    let p = new World();
+    let s = p.parts[..];
+    return s.len;
+}

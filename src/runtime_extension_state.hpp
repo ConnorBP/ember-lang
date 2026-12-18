@@ -71,6 +71,7 @@
 #include <vector>
 
 #include "context.hpp"          // context_t, TrapReason
+#include "handle_table.hpp"     // generation-tagged handle store (GA-SAFE-03)
 
 namespace ember {
 
@@ -162,8 +163,10 @@ struct LifecycleRuntimeState {
         int64_t slot = 0;    // the fn handle (a dispatch-table logical slot from &fn)
         int64_t data = 0;    // the opaque data arg the script passed
     };
-    std::vector<Slot> routines;
-    std::vector<int64_t> free_ids;     // free-list of freed ids (tombstones)
+    // Generation-tagged ids (src/handle_table.hpp): the first id of a fresh
+    // table is 1, a stale id (unregistered, or reused) is rejected. The table
+    // has its own mutex; `mutex` serializes the init/clear/snapshot paths.
+    HandleTable<Slot> routines;
     std::mutex mutex;
 };
 
@@ -211,8 +214,10 @@ struct ThreadRuntimeState {
         int64_t            logical_handle = -1;
         int64_t            arg = 0;
     };
-    std::vector<std::unique_ptr<ThreadSlot>> threads;
-    std::vector<int64_t>                     free_ids;
+    // Generation-tagged handles; slots are shared_ptr so a worker, a joiner
+    // blocked outside every lock and the table can all hold a slot alive (a
+    // reset while a worker still runs no longer leaves it a dangling slot).
+    HandleTable<std::shared_ptr<ThreadSlot>> threads;
     std::recursive_mutex                     setup_mutex;
     // The per-runtime context + dispatch table the spawned threads call into.
     // Set by the LEGACY thread_init(ctx, base, count) writing into THIS
@@ -290,11 +295,15 @@ struct ThreadRuntimeState {
     // destruction does not terminate.
     ~ThreadRuntimeState() {
         std::lock_guard<std::recursive_mutex> guard(setup_mutex);
-        for (auto& s : threads) {
+        // Snapshot the slots (shared_ptr copies) so the joins run outside the
+        // table lock (lock rule a: no thread join under the table mutex).
+        std::vector<std::shared_ptr<ThreadSlot>> all;
+        threads.for_each([&](int64_t, std::shared_ptr<ThreadSlot>& s) { all.push_back(s); });
+        for (auto& s : all) {
             if (s && s->th.joinable() && s->th.get_id() != std::this_thread::get_id())
                 s->th.join();
         }
-        for (auto& s : threads) {
+        for (auto& s : all) {
             if (s && s->th.joinable())  // only the current thread remains joinable
                 s->th.detach();
         }
@@ -415,8 +424,7 @@ struct CoroutineRuntimeState {
         ContextSwitchState resumer_state;
         ContextSwitchState self_state;
     };
-    std::vector<std::unique_ptr<Coroutine>> coros;
-    std::vector<int64_t>                     free_ids;
+    HandleTable<std::shared_ptr<Coroutine>> coros;   // generation-tagged handles
     std::recursive_mutex                     setup_mutex;
     context_t* ctx           = nullptr;
     void*      dispatch_base = nullptr;

@@ -53,9 +53,8 @@ static void ck(bool c, const char* m) {
 static void seed(ModuleInstance& inst, const std::vector<std::pair<int64_t, int64_t>>& rs) {
     auto& s = inst.ext_state->lifecycle;
     std::lock_guard<std::mutex> g(s.mutex);
-    s.routines.clear();
-    s.free_ids.clear();
-    for (const auto& r : rs) s.routines.push_back({true, r.first, r.second});
+    s.routines.reset();
+    for (const auto& r : rs) s.routines.alloc({true, r.first, r.second});
 }
 
 static const int64_t kCrossBit = int64_t(uint64_t(1) << 63);

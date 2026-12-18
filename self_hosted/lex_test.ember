@@ -292,6 +292,17 @@ fn test_literals() -> i64 {
         r = ck(ok, 1, 4042); if (r != 0) { return r; }
     }
 
+    // exponent after a fraction: 1.5e3 -> one FloatLit, 1500.0
+    {
+        let arr: i64 = lex("1.5e3");
+        r = ck(tok_kind(arr, 0), Tok::FloatLit as i64, 4043); if (r != 0) { return r; }
+        r = ck(tok_count(arr), 2, 4044); if (r != 0) { return r; }   // FloatLit + Eof
+        let fv: f64 = tok_fvalue(arr, 0);
+        let mut ok: i64 = 0;
+        if (fv > 1499.0 && fv < 1501.0) { ok = 1; }
+        r = ck(ok, 1, 4045); if (r != 0) { return r; }
+    }
+
     // string literal with escapes: the raw span includes quotes + escapes;
     // the lexer must scan past `\"` to find the real close.
     {

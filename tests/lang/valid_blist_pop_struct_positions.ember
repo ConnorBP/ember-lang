@@ -1,0 +1,38 @@
+// expect: 100
+// GA-LANG-14 phase 1: every position in which pop(c) is accepted.
+struct P { a: i64; b: i64; }
+global g: P[..4];
+fn fill() {
+    clear(g);
+    push(g, P { a: 1, b: 2 });
+    push(g, P { a: 3, b: 4 });
+    push(g, P { a: 5, b: 6 });
+    push(g, P { a: 7, b: 8 });
+}
+fn takes(x: i64, y: i64) -> i64 { return x * 10 + y; }
+fn scalar_ret() -> i64 {
+    let mut s: i64[..3] = [4, 5, 6];
+    return pop(s);
+}
+fn main() -> i64 {
+    fill();
+    let q: P = pop(g);             // 7 8
+    let r = pop(g);                // 5 6
+    let mut x: P;
+    x = pop(g);                    // 3 4
+    let m = pop(g).a;              // 1
+    if (q.a != 7 || r.b != 6 || x.b != 4 || m != 1 || g.len != 0) { return 1; }
+    fill();
+    pop(g);                        // statement: drops 7 8
+    g.pop();                       // drops 5 6
+    let mut total: i64 = 0;
+    total += pop(g).b;             // 4
+    total += g.pop().b * 2;        // 4  -> 8 so far
+    if (g.len != 0 || total != 8) { return 2; }
+    if (scalar_ret() != 6) { return 3; }
+    // scalar pops as call arguments and in arithmetic
+    let mut s: i64[..4] = [1, 2, 3, 4];
+    let v = takes(pop(s), pop(s));    // 4 then 3 -> 43
+    if (v != 43 || s.len != 2) { return 4; }
+    return total + 92;
+}

@@ -1,0 +1,7 @@
+// INT64_MIN / -1 must still trap (signed division overflow) on every backend,
+// including the literal-divisor DivOverflowCheck path (x / LIT, x % LIT).
+fn main() -> i64 {
+    let m: i64 = -9223372036854775807 - 1;
+    let k: i64 = 0 - 1;
+    return m / k;
+}
