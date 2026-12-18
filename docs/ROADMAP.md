@@ -1216,7 +1216,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Numeric conversion completeness** (GA-LANG-11, P2) — Add unsigned↔float casts on all backends; a checked `x as E` for typed enums; `f64_bits`/`f64_from_bits` and the f32 equivalents; and rejection of decimal literals above `i64::MAX`. **Dependency:** GA-LANG-02. **Status:** PARTIAL: unsigned↔float casts DONE on `fix/p0-correctness-batch-2` (x64, ARM64, interpreter, tree-walker, folders; single rounding, u64 ≥ 2^63); the rest remains.
 - **One callable type for APIs** (GA-LANG-12, P2) — Make fn handles widen implicitly to lambdas (`{slot, env=null}`), and remove the whole-program pre-pass that silently upgrades `fn(..)` parameters to lambdas, which breaks unrelated call sites. **Dependency:** none. **Status:** TODO.
 - **Tagged unions (payload enums)** (GA-LANG-13, P2) — `enum Shape { Circle { r: f32 }, Rect { w: f32, h: f32 }, Empty }`: a tag plus the largest payload, value-type, with payload fields reachable only through exhaustive `match` destructuring. There are no vtables and no inheritance. The non-goal text below now says a manual tag enum plus `match` is today's pattern. **Dependency:** GA-LANG-07. **Status:** TODO.
-- **Typed built-in containers** (GA-LANG-14, P2) — Growable lists of any POD element (structs, floats, typed enums) and typed maps, as compiler-known types in the same category as `T[]`. User-defined generics stay a non-goal. The spelling is undecided: a syntax like `list<T>` reads as templates, so this needs the user's sign-off against the non-goal before design. **Dependency:** a user decision; GA-RT-01 for string keys. **Status:** TODO (design note drafted in `docs/planning/plan_TYPED_CONTAINERS.md`, awaiting the user's spelling decision).
+- **Typed built-in containers** (GA-LANG-14, P2) — Growable lists of any POD element (structs, floats, typed enums) and typed maps, as compiler-known types in the same category as `T[]`. User-defined generics stay a non-goal. **Spelling decided 2026-12-17: A1**, `T[..N]` bounded lists, `T[..]` growable lists and `map[K]V` maps, a closed set of compiler-known types (`docs/planning/plan_TYPED_CONTAINERS.md`). **Dependency:** none for phase 1 (bounded lists); GA-SAFE-03 for phases 2–3; GA-RT-01 for string keys. **Status:** phase 1 next.
 - **Typed errors** (GA-LANG-15, P3) — Allow throwing a typed-enum value and add `catch (e: ErrKind)` filtering; untyped `catch (e)` stays. **Dependency:** GA-LANG-01; GA-LANG-13 for payload errors. **Status:** TODO.
 - **Small conveniences** (GA-LANG-16, P3) — Range `for (i in a..b)`, struct field defaults, f-string format specifiers (`{x:.2}`, `{x:x}`, `{x:>8}`), enum variant names in f-strings, and a decision on parameter mutability. **Dependency:** none. **Status:** TODO.
 - **Opt-in C-compatible struct layout** (GA-LANG-17, P3) — `@layout(c)`: natural alignment and padding; packed stays the default. Structs are tightly packed today, so an i64 after a u8 sits at offset 1. **Dependency:** struct annotations. **Status:** TODO.
@@ -1317,6 +1317,108 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **README refresh** (GA-DOCS-06, P1) — Quickstart for each OS, a platform matrix, links to Ember Pocket, the web IDE and the Market, a pass list generated from `ember passes`, and one version source (CMake, then `--version`, then README). Today it says "v1.2", "23 passes", and gives no Linux instructions. **Dependency:** GA-TOOL-06 for `--version`. **Status:** TODO.
 - **Guide rewrite** (GA-DOCS-05, P1) — A doc-tested tour; a per-feature reference covering enums, lambdas, try/catch, namespaces, coroutines, import/link, new/delete, and threads; an "Embedding ember" guide built on the facade; and a cart-author path. Regenerate `ide_docs_data.js` and drop the staleness notices that have been there since July. **Dependency:** GA-TOOL-05, GA-DOCS-01. **Status:** TODO.
 - **Normative language reference** (GA-DOCS-04, P2) — `docs/spec/LANGUAGE_REFERENCE.md` as the single grammar and semantics document, with a CTest that fails when a `lexer.cpp` keyword is undocumented. The current grammar omits `let mut`, `*T`, `new`, lambdas, try/catch, yield, namespace, f-strings and patterns. **Dependency:** none. **Status:** TODO.
+
+### G. User decisions and work queue (2026-12-17)
+
+The user decided the following on 2026-12-17. Where these differ from the proposals in sections B–F, these win.
+
+- **Integer division follows C, with defined traps** (GA-SAFE-05):
+  - `x/0` and `x%0` trap `DivByZero` at every width, as today.
+  - Signed `MIN/-1` and `MIN%-1` trap a new `DivOverflow` at every signed width. Today i8, i16 and i32 wrap (and `MIN%-1` gives 0), while i64 traps but reports `DivByZero`.
+  - Truncation toward zero and the remainder taking the dividend's sign are unchanged; both already match C99.
+  - Every signed width traps because Ember has no implicit promotion (`TYPE_SYSTEM` §6), so each width stands where C's `int` does: C leaves `MIN/-1` undefined and x86 faults on it.
+- **Debug mode** (`--debug`, GA-SAFE-05):
+  - Signed `+ - *`, unary minus, `++`/`--` and `+= -= *=` trap a new `IntegerOverflow` when the result does not fit the declared width.
+  - Unsigned arithmetic keeps defined wraparound, and release keeps two's-complement wrap.
+  - It is off by default everywhere this batch, `ember test` included.
+  - Debug mode is part of the module cache key and the `.em` format, so code compiled in one mode is never reused in the other.
+- **Float→int `as` saturates on every backend, in both modes** (GA-LANG-02):
+  - NaN becomes 0, out-of-range values clamp to the target type's range, and everything else truncates toward zero.
+  - x64, ARM64, the interpreter, the Win64 tree-walker and every compile-time folder share one helper. The "checked in debug" text in `TYPE_SYSTEM` §6 is replaced.
+- **Runtime trap locations are debug-only** (GA-DIAG-04): line tables and `file:line:col in fn` trap reports are produced only under `--debug`. Release builds stay trim, with no extra tables or code.
+- **Typed built-in containers are approved** (GA-LANG-14; question 3 of the gap review): improve maps and arrays with typed keys and elements beyond `i64`, `u8` and `f32`.
+  - The spelling must not read as user-defined generics, because the templates non-goal below still stands.
+  - A design note with spelling options comes first, for the user to pick from. **Answered 2026-12-17: A1** (`T[..N]`, `T[..]`, `map[K]V`).
+- **Still open:**
+  - non-`mut` `let` aggregates (GA-SAFE-10);
+  - Android (GA-POCKET-12);
+  - the landscape `full` layout and the R36S border scale (GA-BORDER-02);
+  - making `--strict-*` and `-O1` the defaults.
+
+**Work queue, in order.** Each row is a `TODO.md` entry.
+
+| # | Item | IDs | Status |
+|---|---|---|---|
+| 1 | P0 correctness batch 1: `throw` runs defers, const global initializers, `ember test` false greens | GA-LANG-01, GA-SAFE-02, GA-TOOL-12 | **merged** 2026-12-17 (PR #35, `89995f5`); Windows CI 224/224, including the tree-walker half |
+| 2 | P0 correctness batch 2: debug mode with the overflow trap, C-consistent division, saturating float→int, deep `const` aggregates, the match missing-variant warning, store quotas with an OOM trap and generation-tagged handles, and `1.5e3` | GA-SAFE-05, GA-LANG-02, GA-SAFE-01, GA-LANG-07 (stage 1), GA-SAFE-03, GA-LANG-05 | done on `fix/p0-correctness-batch-2`, merged with master and verified on x64 and ARM64 QEMU; PR open, awaiting the user's merge |
+| 3 | Namespaced structs and enums; slice `len` and sub-slicing; import-aware error positions | GA-LANG-03, GA-LANG-04, GA-DIAG-01 | **merged** 2026-12-17 (PR #37, `d56ec53`) |
+| 4 | Debug-mode runtime trap locations | GA-DIAG-04 | queued; needs batch 2's debug mode |
+| 5 | Typed maps and growable arrays | GA-LANG-14 | spelling A1 chosen 2026-12-17; phase 1 (bounded lists `T[..N]`) next; lists and maps need GA-SAFE-03 (in batch 2); string keys need GA-RT-01 |
+| 6 | Split the permission bit, and fix the first-run path | GA-SAFE-04, GA-DOCS-01 | queued |
+| 7 | Byte-based stack limit | GA-SAFE-06 | queued |
+| 8 | Signed `.em` modules and a typed IR verifier | GA-SAFE-07 | queued |
+| 9 | `ssa` VReg range and `sccp` guard pass failures | GA-COMP-01/02 | queued |
+| 10 | Budget metering charges real copies only | GA-PERF-07 | queued |
+| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
+| 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | queued |
+| 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
+
+### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
+
+The user asked for three things: a Steam release, Steamworks swapped in for the Cart Market API at build time, and a release package with icons and everything else Steam needs. The full plan and Valve's requirements, with sources, are in [`docs/planning/plan_STEAM_RELEASE.md`](planning/plan_STEAM_RELEASE.md). In summary:
+
+- **SDK handling:** the Steamworks SDK is never committed, because this repo is public and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`. The build reads it from `EMBER_STEAMWORKS_SDK_DIR`. Our own `SteamPlatform` interface has a fake implementation so CI needs no SDK.
+- **Build-time market swap:** `EMBER_MARKET_BACKEND=http|steam|none`.
+  - Workshop carts: browse, subscribe, install, favourites and publish.
+  - Steam leaderboards for `lb_*`, Steam Cloud Auto-Cloud for `.epsav`, rich presence.
+  - **Decided (user, 2026-12-17):** the Steam build drops the HTTP market. That avoids the 3rd-party account disclosure and the "no outside content needed to launch" rule.
+- **Prerequisites from Valve's Workshop rules:** Workshop items are executable scripts, so Valve asks for an escape-proof sandbox with no native access. The sandbox items GA-SAFE-03/04/06 become prerequisites. Workshop items are source-only until GA-SAFE-07.
+- **Rendering:** the overlay needs a GPU swap chain. Build on the native GLES2 display pipeline, and test GLES2/EGL against desktop GL/GLX on Linux and the Deck.
+- **Steam Deck:** landscape 1280x800 layout (tied to the GA-BORDER-02 landscape decision), Deck glyphs, floating keyboard, offline first run.
+- **Release package:**
+  - Depots: one shared content depot plus Windows x64, Linux x64 built in Steam Linux Runtime 4.0 (steamrt4), and a notarized macOS arm64 `.app` with Steam's entitlements plus `allow-jit`.
+  - SteamPipe VDFs and a CI `steamcmd` upload to a beta branch; the default branch goes live by hand.
+  - Our own crash reporting, and the icon and store-asset set at Valve's current sizes.
+- **Store and launch:** content survey including the Generative AI disclosure, pricing, Coming Soon for at least 2 weeks, store review (3-5 business days) and build review, then a manual "Release App".
+
+- **User decisions (2026-12-17):**
+  - Players publish in-app: the upload goes through `ISteamUGC`, then the item's Workshop page opens in the Steam overlay to finish publishing.
+  - Leaderboards show Steam names through the Steamworks API.
+  - Windows and Linux (including the Steam Deck) at launch; macOS later.
+  - Pricing is undecided.
+
+| ID | Phase | Depends on | Status |
+|---|---|---|---|
+| GA-STEAM-01 | `EMBER_STEAM` build flavour and Steamworks lifecycle in `pocket_sdl`, overlay check | native display branch, GA-POCKET-01 | TODO |
+| GA-STEAM-02 | `MarketBackend` interface, build-time `http\|steam\|none`, `fake_steam` CI tests | GA-POCKET-02 | TODO |
+| GA-STEAM-03 | Workshop carts: publish in-app, then open the item's Workshop page in the overlay; source-only, file allowlist | STEAM-02, GA-SAFE-03/04/06 | TODO |
+| GA-STEAM-04 | Steam leaderboards with Steam names (`m_steamIDUser` + `GetFriendPersonaName`, folded to the console font), rate-limit queue, Auto-Cloud saves, rich presence | STEAM-02, GA-POCKET-02 | TODO |
+| GA-STEAM-05 | Steam Deck readiness | STEAM-01, GA-BORDER-02 decision | TODO |
+| GA-STEAM-06 | Release package: Windows + Linux at launch (macOS later); depots, VDFs, CI upload, steamrt4, icons, crash reports | STEAM-01, GA-POCKET-03/04/05 | TODO |
+| GA-STEAM-07 | Store page and launch | STEAM-06 | user-gated |
+
+### I. New console cart: a vertical bounce-jumper (requested 2026-12-17)
+
+The user asked for a game in the Doodle Jump style. It will be an **original** cart in that genre, with its own name, character, art and audio and no borrowed assets or names. Working title: **Updraft**, a cinder bouncing up a chimney flue, in the console's ember palette.
+
+- **Core loop:**
+  - The player bounces automatically on landing on a ledge and steers left and right with momentum. The screen wraps horizontally.
+  - The camera only moves up. Falling below the screen ends the run.
+  - Score is the maximum height reached plus pickups.
+- **Variety by height:** fixed soot ledges, drifting ledges, ash ledges that crumble after one bounce, bellows springs, and draft vents (updraft columns). Hazards are cold drips and soot bats, and the A button flares upward to knock them out. Pickups are sparks, a short "gust" lift and a one-hit "kindled" shield.
+- **Fairness:** the generator derives its largest vertical gap from the jump physics (apex height, with a margin), so the next standable ledge is always reachable, wrap included. A bot test proves this over many seeds.
+- **Console integration:**
+  - `lb_*` height leaderboard and a saved best height;
+  - music-kit soundtrack and sound effects, the cart icon, and a launcher entry;
+  - a multi-file cart directory bundled with `tools/bundle_carts.cjs`;
+  - registered wherever carts are listed (CMake, the cart tests, the headless test and goldens, the docs pages);
+  - rebuilt and restamped web modules.
+
+| Phase | Work | Status |
+|---|---|---|
+| Plan | Design doc: physics constants, generator rules and reachability proof, difficulty curve, art and audio list | TODO |
+| Build | Cart under `console/carts/<name>/`, plus every cart-list registration | TODO |
+| Prove | A bot plays fixed seeds to a target height with no unreachable ledge; headless goldens; the console gate | TODO |
 
 ## What will never be added (hard non-goals)
 
