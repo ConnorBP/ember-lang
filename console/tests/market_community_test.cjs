@@ -527,6 +527,8 @@ async function runMarketBrowserUi() {
   const vm = require('vm');
   const { makeEnv } = require('./sprite_fake_dom.cjs');
   const settle = async () => { for (let i = 0; i < 25; i++) await new Promise((r) => setImmediate(r)); };
+  // real loopback HTTP needs wall-clock time, not a fixed count of event loop turns (which flaked under CPU load)
+  const waitFor = async (pred, ms) => { const end = Date.now() + (ms || 5000); await settle(); while (!pred() && Date.now() < end) await new Promise((r) => setTimeout(r, 10)); await settle(); };
 
   const env = makeEnv();
   const G = env.global;
@@ -697,7 +699,7 @@ async function runMarketBrowserUi() {
   t = await openUi(srv);
   alpha = cardsOf().find((c) => slugOfCard(c) === 'alpha_game');
   click(buttonsIn(alpha, 'Remix')[0]);
-  await settle();
+  await waitFor(() => t.remixed.length > 0 || t.logs.some((l) => /Remixed/.test(l[1])));
   eq(t.remixed.length, 1, 'Remix hands one draft to the page');
   const spec = t.remixed[0] || {};
   check(spec.slug === 'alpha_game' && spec.version === '1.2.0' && spec.author === 'alice' && spec.title === 'alpha game', 'Remix passes slug, version, author and title');
@@ -707,7 +709,7 @@ async function runMarketBrowserUi() {
   t = await openUi(srv);
   const two = cardsOf().find((c) => slugOfCard(c) === 'alpha_two');
   click(buttonsIn(two, 'Remix')[0]);
-  await settle();
+  await waitFor(() => { const m = modal(); return m && /SHA-256/.test(textOf(m.byClass('ep-mkt-note')[0] || { })); });
   eq(t.remixed.length, 0, 'a source that fails its SHA-256 check is not remixed');
   check(/SHA-256/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'the failed check is reported');
   closeAll();
