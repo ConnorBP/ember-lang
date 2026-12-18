@@ -29,14 +29,18 @@ struct P {
     // GA-LANG-14: named-const sizes. Every integer-looking `const` global parsed so far
     // (declaration order = text order, so a forward reference is not found). The Expr node
     // is owned by the GlobalDecl's unique_ptr, so its address is stable. Shared with f-string sub-parsers.
-    struct ConstSize { const Expr* init; std::string ns; bool is_int; };
+    struct ConstSize { const Expr* init; std::string ns; bool is_int; Prim prim; };
     std::shared_ptr<std::map<std::string, ConstSize>> const_sizes_ =
         std::make_shared<std::map<std::string, ConstSize>>();
+    // A size name that fell back to an OUTER const while its own namespace declares the same name
+    // (necessarily later): checked once the whole file is parsed (TYPE_SYSTEM 16.9: forward reference).
+    struct ShadowRef { std::string key, name; uint32_t line, col; };
+    std::shared_ptr<std::vector<ShadowRef>> shadow_refs_ = std::make_shared<std::vector<ShadowRef>>();
     void record_const(const GlobalDecl& g, bool is_const) {
         if (!is_const || !g.init) return;
         bool ii = g.ty && g.ty->struct_name.empty() && !g.ty->is_slice && g.ty->array_len == 0 &&
                   !g.ty->elem && !g.ty->is_gc_ref && !g.ty->is_fn_handle && !g.ty->is_lambda && g.ty->enum_name.empty() && g.ty->prim >= Prim::I8 && g.ty->prim <= Prim::U64;
-        (*const_sizes_)[g.key()] = ConstSize{g.init.get(), g.ns, ii};
+        (*const_sizes_)[g.key()] = ConstSize{g.init.get(), g.ns, ii, g.ty ? g.ty->prim : Prim::Void};
     }
     // Lookup `name` as written inside namespace `ns`: qualified as written, else ns::name then name.
     const ConstSize* find_const(const std::string& name, const std::string& ns) const {
@@ -47,6 +51,20 @@ struct P {
         auto it = const_sizes_->find(name);
         return it == const_sizes_->end() ? nullptr : &it->second;
     }
+    // Does `v` (an exact int64 value; u64 is held as its bit pattern, so only 0..INT64_MAX counts)
+    // fit the integer type `p`? Prim::Void is an untyped literal: any int64.
+    static bool fits(Prim p, int64_t v) {
+        switch (p) {
+            case Prim::I8: return v >= INT8_MIN && v <= INT8_MAX;
+            case Prim::I16: return v >= INT16_MIN && v <= INT16_MAX;
+            case Prim::I32: return v >= INT32_MIN && v <= INT32_MAX;
+            case Prim::U8: return v >= 0 && v <= UINT8_MAX;
+            case Prim::U16: return v >= 0 && v <= UINT16_MAX;
+            case Prim::U32: return v >= 0 && v <= int64_t(UINT32_MAX);
+            case Prim::U64: return v >= 0;
+            default: return true;
+        }
+    }
     static bool wrap_to(Prim p, int64_t v, int64_t& out) {
         switch (p) {
             case Prim::I8: out = int8_t(v); return true;   case Prim::I16: out = int16_t(v); return true;
@@ -56,41 +74,64 @@ struct P {
             default: return false;
         }
     }
-    bool eval_const(const Expr* e, const std::string& ns, int depth, int64_t& out) const {
+    static int prim_bits(Prim p) {
+        switch (p) {
+            case Prim::I8: case Prim::U8: return 8;   case Prim::I16: case Prim::U16: return 16;
+            case Prim::I32: case Prim::U32: return 32; default: return 64;
+        }
+    }
+    // A size name's value is the const's run-time value: the initializer is evaluated in the const's own
+    // declared integer type (typed operands, cast widths), and ANY intermediate or final value that does
+    // not fit its type makes the const "not an integer const" instead of silently wrapping or widening.
+    bool eval_named(const ConstSize& c, int depth, int64_t& out) const {
+        Prim t = Prim::Void;
+        return c.is_int && eval_const(c.init, c.ns, depth + 1, out, t) && fits(c.prim, out);
+    }
+    // `ty` is the expression's integer type; Prim::Void marks an untyped literal that adopts the other operand's.
+    bool eval_const(const Expr* e, const std::string& ns, int depth, int64_t& out, Prim& ty) const {
         if (!e || depth > 64) return false;
-        if (auto il = dynamic_cast<const IntLit*>(e)) { out = il->v; return true; }
+        if (auto il = dynamic_cast<const IntLit*>(e)) { out = il->v; ty = Prim::Void; return true; }
         auto ref = [&](const std::string& nm) {
             const ConstSize* c = find_const(nm, ns);
-            return c && c->is_int && eval_const(c->init, c->ns, depth + 1, out);
+            if (!c || !eval_named(*c, depth, out)) return false;
+            ty = c->prim; return true;
         };
         if (auto id = dynamic_cast<const Ident*>(e)) return ref(id->name);
         if (auto ea = dynamic_cast<const EnumAccessExpr*>(e)) return ref(ea->enum_name + "::" + ea->variant);
         if (auto u = dynamic_cast<const UnaryExpr*>(e)) {
             int64_t v;
-            if (u->op != UnaryExpr::Op::Neg || !eval_const(u->operand.get(), ns, depth + 1, v)) return false;
-            return !__builtin_sub_overflow(int64_t(0), v, &out);
+            if (u->op != UnaryExpr::Op::Neg || !eval_const(u->operand.get(), ns, depth + 1, v, ty)) return false;
+            return !__builtin_sub_overflow(int64_t(0), v, &out) && fits(ty, out);
         }
         if (auto c = dynamic_cast<const CastExpr*>(e)) {
-            int64_t v;
+            int64_t v; Prim vt;
             if (!c->to || !c->to->struct_name.empty() || c->to->is_slice || c->to->array_len || c->to->elem) return false;
-            return eval_const(c->operand.get(), ns, depth + 1, v) && wrap_to(c->to->prim, v, out);
+            if (!eval_const(c->operand.get(), ns, depth + 1, v, vt) || !wrap_to(c->to->prim, v, out)) return false;
+            ty = c->to->prim; return true;
         }
         if (auto b = dynamic_cast<const BinExpr*>(e)) {
-            int64_t l, r;
-            if (!eval_const(b->lhs.get(), ns, depth + 1, l) || !eval_const(b->rhs.get(), ns, depth + 1, r)) return false;
+            int64_t l, r; Prim lt, rt;
+            if (!eval_const(b->lhs.get(), ns, depth + 1, l, lt) || !eval_const(b->rhs.get(), ns, depth + 1, r, rt)) return false;
+            if (lt != Prim::Void && rt != Prim::Void && lt != rt) return false;   // mixed types: not folded
+            ty = lt != Prim::Void ? lt : rt;
+            // an untyped literal must itself be representable in the other operand's type
+            if (!fits(ty, l) || !fits(ty, r)) return false;
             using O = BinExpr::Op;
+            bool ok;
             switch (b->op) {
-                case O::Add: return !__builtin_add_overflow(l, r, &out);
-                case O::Sub: return !__builtin_sub_overflow(l, r, &out);
-                case O::Mul: return !__builtin_mul_overflow(l, r, &out);
-                case O::Div: if (r == 0 || (l == INT64_MIN && r == -1)) return false; out = l / r; return true;
-                case O::Mod: if (r == 0 || (l == INT64_MIN && r == -1)) return false; out = l % r; return true;
-                case O::Shl: if (r < 0 || r > 62) return false; out = int64_t(uint64_t(l) << r); return true;
-                case O::Shr: if (r < 0 || r > 63) return false; out = l >> r; return true;
-                case O::And: out = l & r; return true;
-                case O::Or:  out = l | r; return true;
+                case O::Add: ok = !__builtin_add_overflow(l, r, &out); break;
+                case O::Sub: ok = !__builtin_sub_overflow(l, r, &out); break;
+                case O::Mul: ok = !__builtin_mul_overflow(l, r, &out); break;
+                case O::Div: ok = !(r == 0 || (l == INT64_MIN && r == -1)); if (ok) out = l / r; break;
+                case O::Mod: ok = !(r == 0 || (l == INT64_MIN && r == -1)); if (ok) out = l % r; break;
+                case O::Shl: ok = r >= 0 && r <= 62 && r < prim_bits(ty == Prim::Void ? Prim::I64 : ty);
+                             if (ok) out = int64_t(uint64_t(l) << r); break;
+                case O::Shr: ok = r >= 0 && r < prim_bits(ty == Prim::Void ? Prim::I64 : ty); if (ok) out = l >> r; break;
+                case O::And: out = l & r; ok = true; break;
+                case O::Or:  out = l | r; ok = true; break;
                 default: return false;
             }
+            return ok && fits(ty, out);
         }
         return false;
     }
@@ -115,9 +156,12 @@ struct P {
             std::string q = read_qualified_name();
             int64_t v = 0;
             const ConstSize* c = find_const(q, cur_ns_);
-            if (!c || !c->is_int || !eval_const(c->init, c->ns, 0, v))
+            if (c && q.find("::") == std::string::npos && !cur_ns_.empty() && c->ns != cur_ns_)
+                shadow_refs_->push_back({cur_ns_ + "::" + q, q, nt.line, nt.col});
+            if (!c || !eval_named(*c, 0, v))
                 throw ParseError("array size '" + q + "' must name an integer const declared earlier in the "
-                                 "file (e.g. `const " + q + ": i64 = 64;`)", nt.line, nt.col);
+                                 "file whose value fits its declared type (e.g. `const " + q + ": i64 = 64;`)",
+                                 nt.line, nt.col);
             if (v <= 0)
                 throw ParseError("array size '" + q + "' is zero or negative (got " + std::to_string(v) + ")",
                                  nt.line, nt.col);
@@ -1080,7 +1124,7 @@ struct P {
             P sub_p; sub_p.toks = std::move(lr.toks);
             sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_;
             sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
-            sub_p.const_sizes_ = const_sizes_;
+            sub_p.const_sizes_ = const_sizes_; sub_p.shadow_refs_ = shadow_refs_;
             // F113: the nested parse continues the parent's nesting budgets.
             sub_p.expr_depth = expr_depth;
             sub_p.type_depth = type_depth;
@@ -1701,6 +1745,14 @@ struct P {
                 else if (!at(Tk::Eof)) adv();
             }
         }
+        for (const ShadowRef& sr : *shadow_refs_)
+            if (const_sizes_->count(sr.key)) {
+                const std::string m = "array size '" + sr.name + "' is used before 'const " + sr.name +
+                    "' is declared in this namespace (a size name must be declared earlier; it would otherwise "
+                    "silently bind to the outer '" + sr.name + "')";
+                errs.push_back(m + " @ line " + std::to_string(sr.line));
+                err_entries.push_back({m, sr.line, sr.col});
+            }
         // GA-LANG-14: synthesized backing structs of every bounded-list type spelled above.
         for (auto& sd : *tc_structs_) prog.structs.push_back(std::move(sd));
         tc_structs_->clear();

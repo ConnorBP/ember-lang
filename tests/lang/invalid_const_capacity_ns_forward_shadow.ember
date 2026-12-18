@@ -1,0 +1,5 @@
+// expect-error: used before 'const C' is declared
+// A size name inside a namespace must not silently bind to an outer const when the namespace declares it later.
+const C: i64 = 5;
+namespace n { global l: i64[..C]; const C: i64 = 2; }
+fn main() -> i64 { return 0; }
