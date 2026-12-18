@@ -265,6 +265,9 @@ CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
     return r;
 }
 
+// a64-emit --debug only: an address for ctx.trap_stub (emitted, never run).
+static void mm_a64_dummy_stub(context_t*, int, const char*) {}
+
 // ---------------------------------------------------------------- tw
 #if MM_HAVE_TW
 context_t* g_tw_ctx = nullptr;
@@ -367,6 +370,9 @@ int main(int argc, char** argv) {
         InterpState st;
         if (!lower_all(m, o, pl, st)) return 2;
         if (o.backend == "a64-emit") {
+            // --debug only: a dummy trap stub so the ARM64 capture sequence is
+            // emitted (never executed). Release dumps stay unchanged.
+            if (o.debug) m.ctx.trap_stub = reinterpret_cast<void*>(&mm_a64_dummy_stub);
             CodeDump cd;
             int ai = 0;
             for (auto& thf : st.thfs) {
