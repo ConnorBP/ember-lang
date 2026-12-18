@@ -10080,7 +10080,8 @@ bool Checker::tc_gc_storage(const Expr& e) const {
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
         if (!v->base || !v->base->ty) return false;
-        return fixed_or_list(v->base->ty) ? tc_gc_storage(*v->base) : false;
+        // a view of a view (the exempt indexed `c[a..b]`, or a list's lowered `c.items[..c.len]`) stays in GC storage (GCV-5)
+        return (fixed_or_list(v->base->ty) || dynamic_cast<const ViewExpr*>(v->base.get())) ? tc_gc_storage(*v->base) : false;
     }
     // pop(L) / L.pop(): the lowered form `L.items[..L.len][...]` is only swapped in after checking, so look through it (GCV-2)
     if (auto* c = dynamic_cast<const CallExpr*>(&e)) return c->tc_lowered && tc_gc_storage(*c->tc_lowered);

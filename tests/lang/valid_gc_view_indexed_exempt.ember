@@ -1,0 +1,9 @@
+// expect: 20
+// GCV-5: the indexed bounded-view forms stay legal when the result is used within the statement (the base stays rooted)
+struct S { rows: i64[4][..4]; }
+global g: S;
+fn f() -> i64 { return 1; }
+fn main() -> i64 {
+    let a: i64[4] = [5, 6, 7, 8]; push(g.rows, a); push(g.rows, a);
+    return g.rows[..2][1][..3][f()] + g.rows[0..][1][2..][f()] + g.rows[..2][f()][1];
+}
