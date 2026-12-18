@@ -1350,7 +1350,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | # | Item | IDs | Status |
 |---|---|---|---|
 | 1 | P0 correctness batch 1: `throw` runs defers, const global initializers, `ember test` false greens | GA-LANG-01, GA-SAFE-02, GA-TOOL-12 | **merged** 2026-12-17 (PR #35, `89995f5`); Windows CI 224/224, including the tree-walker half |
-| 2 | P0 correctness batch 2: debug mode with the overflow trap, C-consistent division, saturating float→int, deep `const` aggregates, the match missing-variant warning, store quotas with an OOM trap and generation-tagged handles, and `1.5e3` | GA-SAFE-05, GA-LANG-02, GA-SAFE-01, GA-LANG-07 (stage 1), GA-SAFE-03, GA-LANG-05 | done on `fix/p0-correctness-batch-2`, merged with master and verified on x64 and ARM64 QEMU; PR open, awaiting the user's merge |
+| 2 | P0 correctness batch 2: debug mode with the overflow trap, C-consistent division, saturating float→int, deep `const` aggregates, the match missing-variant warning, store quotas with an OOM trap and generation-tagged handles, and `1.5e3` | GA-SAFE-05, GA-LANG-02, GA-SAFE-01, GA-LANG-07 (stage 1), GA-SAFE-03, GA-LANG-05 | done on `fix/p0-correctness-batch-2`, merged with master and verified on x64 and ARM64 QEMU; PR #39, awaiting the user's merge |
 | 3 | Namespaced structs and enums; slice `len` and sub-slicing; import-aware error positions | GA-LANG-03, GA-LANG-04, GA-DIAG-01 | **merged** 2026-12-17 (PR #37, `d56ec53`) |
 | 4 | Debug-mode runtime trap locations | GA-DIAG-04 | queued; needs batch 2's debug mode |
 | 5 | Typed maps and growable arrays | GA-LANG-14 | spelling A1 chosen 2026-12-17; phase 1 (bounded lists `T[..N]`) next; lists and maps need GA-SAFE-03 (in batch 2); string keys need GA-RT-01 |
