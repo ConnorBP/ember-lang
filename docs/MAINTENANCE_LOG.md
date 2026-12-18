@@ -5304,3 +5304,33 @@ chunk does not touch `src/thin_lower.*`, `src/thin_emit.*`, or `extensions/opt/e
   struct-by-value ABI gap (F-struct) explicitly retained as pending.
 - `docs/MAINTENANCE_LOG.md` — this entry (plus the prior DIRTY-READ-ONLY appends committed
   together as the sanctioned reconciliation).
+
+## 2026-12-17 — ThinIR loop optimizations (benchmark-gated) + Linux bench port (branch `feat/thinir-loop-opts-linux-bench`, committed, not pushed)
+
+**Mode:** autonomous scheduled run (Opus planners → Sonnet implementers → Fable adversarial review). **Base:** `f4417db`.
+
+### What changed
+- `2bfc728` bench: `bench_codegen_paths` now builds/runs on Linux (dlopen `.so` baseline, same anti-fold flags) + `--dump-ir`, `--pipeline`, `--only` (dump-only). Linux x64 note: `compile_func` forces the IR backend, so the "nopass" column is IR-without-passes, not the tree-walker.
+- `e53f303` licm: destination-legality guard — fixes a **live miscompile in the default `--passes` pipeline**: `&&`/`||`/ternary results and multi-def edge copies in loops were hoisted (e.g. `sc_loop` 3→10, `sc_hdr` infinite loop). Pinned by `ir_passes` D7c–D7j + `ember_passes_fix_licm_multidef*`.
+- `cc1fb5a` lsr: fresh VRegs seeded from `compute_central_max_vreg` (compile failure `forward,lsr` → exit 2 fixed).
+- `76c1fab` x64: `DivOverflowCheck` with a literal divisor read a stale `rcx` (`INT64_MIN % 7` falsely trapped with no passes on every Linux x64 run). Win64 shares the fix (not run on Windows).
+- `6293967` lsr: counted-loop range facts + signed `iv % 2^k → iv & (2^k-1)` for proven non-negative IVs.
+- `90e3135` bench: `licm_chain`, `array_index` paths (12 paths).
+- `9d6eea4` licm: fixpoint chaining, innermost-first, And/Or/Xor/Shl/Shr/Neg/Not/BitNot.
+- `c05cbd5` + `d0a15bf` bounds-elim R1 (VReg IVs): **dropped** after review — `array_index` −6.6% but `slice_bounds` +7.5…8.8% (FULL, safety-off, reproduced by the reviewer); soundness fixtures kept.
+
+### Bench evidence (A/B interleaved, `taskset -c 3`, FULL pipeline + regalloc, safety-off medians)
+| path | before | after | Δ |
+|---|---|---|---|
+| licm_chain | 1.70 ms | 1.39 ms | −18.6% |
+| slice_bounds | 2.07 ms (pre-item-3) | 1.88–1.91 ms (HEAD) | −7.6…−9.0% (≈−12% safety-on) |
+| other 10 paths | — | — | within noise (±3%) |
+Raw outputs: session scratch `loopopt/item*/`, `loopopt/review/bench/` (not committed).
+
+### Gates
+- Linux x64 CTest **313/313**; `ember_cli test tests/lang --trust-test-flags` **673/673**; `optimization_validation` 177 under no passes, 7-pass and FULL.
+- ARM64: merged with `feat/linux-arm64-jit` in a throwaway tree → aarch64 CTest **308/308** under `qemu-aarch64 -cpu cortex-a35`; miscompile repros and the div-check repro identical to x64.
+
+### NOT resolved (routed to TODO)
+- Loop header double-compare + latch Move coalescing (largest remaining `loop_overhead` cost, ~6x g++ -O2).
+- Pre-existing: `forward,copyprop,sccp` rejects `valid_fix3_passes_guard_copied_handle.ember` (CallTargetGuard), and `ssa` VReg-range failure on `self_hosted/codegen.ember` (GA-COMP-01/02).

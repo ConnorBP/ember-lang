@@ -49,6 +49,10 @@
 // - LoopStrengthReductionPass ("lsr"): replaces a canonical loop's i*K with
 //   a preheader accumulator initialized from i_start*K and incremented by K
 //   beside the sole proven i=i+1 update. Ambiguous/non-SSA loops are skipped.
+//   First, in a counted loop whose induction variable is proven non-negative
+//   (constant init >= 0, header `i < N`, sole in-loop `i += c`, c >= 0, no
+//   wrap), a signed `i % 2^k` becomes `i & (2^k - 1)`; the DivOverflowCheck
+//   stays and nothing is moved.
 // - StoreToLoadForwardPass ("forward"): intra-block store-to-load forwarding.
 //   Replaces LoadFrame dst=vD off=X with Move dst=vD src1=vN when a
 //   StoreFrame src1=vN off=X is the last writer to slot X (no intervening

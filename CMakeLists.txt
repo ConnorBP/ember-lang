@@ -1411,6 +1411,33 @@ ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_
 # stash; RV7 empty registered struct passed by value).
 ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
 ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# LICM destination legality: multi-def ConstInt (&&, ||, ternary, ssa edge
+# copies) must not be hoisted into the preheader.
+ember_passes_case(licm_multidef valid_fix_licm_multidef_loops.ember 42 licm)
+ember_passes_case(licm_multidef_default valid_fix_licm_multidef_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_multidef_ssa_sccp valid_fix_licm_multidef_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_multidef_full valid_fix_licm_multidef_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# &&/||/ternary loop conditions whose operands the body mutates (arr[i] > 0, ||, ternary into an outer var).
+ember_passes_case(licm_loopcond_sc valid_fix_licm_loopcond_sc.ember 42 licm)
+ember_passes_case(licm_loopcond_sc_default valid_fix_licm_loopcond_sc.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_loopcond_sc_ssa_sccp valid_fix_licm_loopcond_sc.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_loopcond_sc_full valid_fix_licm_loopcond_sc.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# Typed-container (bounded list) loop conditions: c.len / pop(c) mutated by the condition and body.
+ember_passes_case(licm_list_loops valid_fix_licm_list_loops.ember 42 licm)
+ember_passes_case(licm_list_loops_default valid_fix_licm_list_loops.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_list_loops_ssa_sccp valid_fix_licm_list_loops.ember 42 "ssa,sccp,licm")
+ember_passes_case(licm_list_loops_full valid_fix_licm_list_loops.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(licm_chain valid_licm_invariant_chain.ember 42 licm)
+ember_passes_case(licm_chain_default valid_licm_invariant_chain.ember 42
+    "constprop,forward,copyprop,instcombine,dce,licm,dse")
+ember_passes_case(licm_chain_full valid_licm_invariant_chain.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 # F-struct: struct_by_value benchmark (exact 120, not 1640) + 24B/64B structs
 # under the full optimization pipeline via the real ember_cli --passes path.
 ember_passes_case(fstruct_by_value valid_fstruct_by_value.ember 120
@@ -1564,6 +1591,61 @@ foreach(t bound_too_big le iv_written negative_start)
     ember_passes_case(bounds_elim_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 bounds-elim)
     ember_passes_case(bounds_elim_lsr_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 lsr,unroll,bounds-elim)
 endforeach()
+ember_passes_case(lsr_after_forward_min valid_lsr_after_forward.ember 42 forward,lsr)
+ember_passes_case(lsr_after_forward_d7 valid_lsr_after_forward.ember 42 "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr")
+# Counted-loop range facts: lsr rewrites signed `iv % 2^k` to `iv & (2^k-1)`
+# only for a proven non-negative IV; every other Mod keeps trapping/behaving.
+set(_ember_lsr_mod_specs
+    "lsr"
+    "ssa,lsr"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,lsr"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_lsr_mod_n 0)
+foreach(spec IN LISTS _ember_lsr_mod_specs)
+    ember_passes_case(lsr_mod_pow2_${_ember_lsr_mod_n} valid_lsr_mod_pow2.ember 42 "${spec}")
+    foreach(t mod_negative mod_too_big unsigned_mod_too_big)
+        ember_passes_case(lsr_mod_${t}_${_ember_lsr_mod_n} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 "${spec}"
+            "bounds check")
+    endforeach()
+    math(EXPR _ember_lsr_mod_n "${_ember_lsr_mod_n} + 1")
+endforeach()
+# bounds-elim rule R1 (counted-loop range proof, additive to the legacy matcher):
+# every bounds-elim trap fixture must still trap under every spec, and the
+# proven forms must still compute 42.
+set(_ember_be_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "lsr,unroll,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+file(GLOB _ember_be_traps RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_trap_fix_passes_bounds_elim_*.ember)
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_specs)
+    foreach(file IN LISTS _ember_be_traps)
+        string(REGEX REPLACE "^runtime_trap_fix_passes_bounds_elim_(.*)\\.ember$" "\\1" _t "${file}")
+        ember_passes_case(be_r1_${_t}_${_ember_be_n} ${file} 70 "${spec}" "bounds check")
+    endforeach()
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
+set(_ember_be_valid_specs
+    "bounds-elim"
+    "ssa,bounds-elim"
+    "licm,bounds-elim"
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim"
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+set(_ember_be_n 0)
+foreach(spec IN LISTS _ember_be_valid_specs)
+    ember_passes_case(be_r1_forms_${_ember_be_n} valid_bounds_elim_forms.ember 42 "${spec}")
+    math(EXPR _ember_be_n "${_ember_be_n} + 1")
+endforeach()
+# as-casts lower to Cast (not Move): a width-truncated IV must not be treated as range-proven for Mod->And.
+foreach(spec "lsr" "ssa,bounds-elim,lsr" "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+    string(MD5 _h "${spec}")
+    string(SUBSTRING "${_h}" 0 6 _h)
+    ember_passes_case(lsr_mod_cast_${_h} valid_lsr_mod_cast_not_move.ember 120 "${spec}")
+endforeach()
+ember_passes_case(slice_bounds_full valid_slice_bounds_passes.ember 42
+    "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)
 ember_passes_case(cse_pair valid_lambda_no_capture.ember 84
     simplifycfg,constprop,forward,copyprop,instcombine,cse)
@@ -1775,9 +1857,15 @@ endif()
 # a ratio — fails only on a compile/run/IO error. TIMEOUT 600 covers the g++ -O2
 # baseline compile + the 24 timed cells. See bench/run_bench.sh.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
-    # bench_codegen_paths includes <windows.h> (Win32 timing/process) — Windows-only
-    # harness. plan_MACOS_ARM64.md: bench parity on macOS is a later task.
+    # bench_codegen_paths: Windows (LoadLibrary) and Linux (dlopen). macOS is
+    # excluded (plan_MACOS_ARM64.md: bench parity on macOS is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     if(WIN32)
+        set(EMBER_BENCH_BASELINE_EXT dll)
+    else()
+        set(EMBER_BENCH_BASELINE_EXT so)
+    endif()
+    set(EMBER_BENCH_BASELINE_LIB ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.${EMBER_BENCH_BASELINE_EXT})
     add_executable(bench_codegen_paths bench/bench_codegen_paths.cpp)
     target_include_directories(bench_codegen_paths PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/bench)  # bench_output_names.hpp (deterministic results naming)
@@ -1785,34 +1873,38 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_codegen_paths.cpp)
         ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat
         ember_ext_string ember_ext_array ember_ext_math ember_ext_opt)
+    if(WIN32)
         target_link_libraries(bench_codegen_paths PRIVATE kernel32)
+    else()
+        target_link_libraries(bench_codegen_paths PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     endif()
     # Build the g++ -O2 baseline DLL from source at BUILD time (stale-probe
     # discipline: recompiled each build, never a checked-in binary). Uses the
     # same MinGW g++ CMake selected as CMAKE_CXX_COMPILER, with the anti-fold
     # flags (-fno-tree-vectorize / -fno-tree-loop-distribute-patterns) so the
     # baseline measures the scalar codegen path, not vectorization.
-    # Windows/MinGW-only: the baseline is a .dll built with GCC anti-fold flags;
-    # on macOS/clang (.dylib, no -fno-tree-loop-distribute-patterns) this bench
-    # baseline is not built (plan_MACOS_ARM64.md: bench parity is a later task).
-    if(WIN32)
+    # Windows/MinGW (.dll) and Linux/GCC (.so) only; on macOS/clang (.dylib, no
+    # -fno-tree-loop-distribute-patterns) the baseline is not built
+    # (plan_MACOS_ARM64.md: bench parity is a later task).
+    if(WIN32 OR (UNIX AND NOT APPLE))
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+        OUTPUT ${EMBER_BENCH_BASELINE_LIB}
         COMMAND ${CMAKE_CXX_COMPILER} -O2 -std=c++17 -shared -fPIC
                 -fno-tree-vectorize -fno-tree-loop-distribute-patterns
                 ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
-                -o ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll
+                -o ${EMBER_BENCH_BASELINE_LIB}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench/baseline_paths.cpp
         COMMENT "g++ -O2 baseline DLL for per-path bench"
         VERBATIM)
     add_custom_target(bench_baseline_dll
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll)
+        DEPENDS ${EMBER_BENCH_BASELINE_LIB})
     add_dependencies(bench_codegen_paths bench_baseline_dll)
     # PASS = ran + wrote results (the bench_ember_vs_as shape), NEVER an assertion
     # on a ratio — fails only on a compile/run/IO error. Run in the build dir so
     # the DLL path resolves + results_*.csv/.md land in the build dir (gitignored).
     add_test(NAME bench_codegen_paths COMMAND bench_codegen_paths
-        "${CMAKE_CURRENT_BINARY_DIR}/baseline_paths.dll")
+        "${EMBER_BENCH_BASELINE_LIB}")
     set_tests_properties(bench_codegen_paths PROPERTIES TIMEOUT 600
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endif()
@@ -1824,9 +1916,9 @@ endif()
 # bench_codegen_paths --selftest, which calls make_paths() and asserts the
 # flags WITHOUT loading the baseline DLL or timing anything.
 # bench_codegen_paths_selftest reuses the bench_codegen_paths executable, which is
-# Windows-only (gated above), so the selftest is Windows-only too.
+# gated above (Windows + Linux), so the selftest matches. macOS excluded.
 # plan_MACOS_ARM64.md: bench parity on macOS is a later task.
-if(WIN32)
+if(WIN32 OR (UNIX AND NOT APPLE))
 add_test(NAME bench_codegen_paths_selftest COMMAND bench_codegen_paths --selftest)
 set_tests_properties(bench_codegen_paths_selftest PROPERTIES TIMEOUT 30)
 endif()

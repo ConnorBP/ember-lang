@@ -28,9 +28,10 @@
 // results_codegen_paths.csv/.md. The two never clobber each other (see
 // bench/bench_output_names.hpp + examples/bench_output_names_test.cpp).
 //
-// 10 paths: 6 original category paths (int_div, call_overhead, loop_overhead,
-// slice_bounds, string_decrypt, struct_by_value) + 4 IR-pass workloads
-// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant). All 10
+// 12 paths: 6 original category paths (int_div, call_overhead, loop_overhead,
+// slice_bounds, string_decrypt, struct_by_value) + 6 IR-pass workloads
+// (cse_redundant, dce_dead_store, constprop_fold, licm_invariant, licm_chain,
+// array_index). All 12
 // paths are now ir_safe=true (Stage A gaps closed across F-struct,
 // slice_bounds, and string_decrypt). Adding a path = one PathBench struct +
 // one extern "C" fn in baseline_paths.cpp (see the design doc §5.1).
@@ -60,8 +61,25 @@
 #include "ext_array.hpp"
 #include "ext_math.hpp"
 
+#include <string>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+using LibHandle = HMODULE;
+static LibHandle lib_open(const char* p) { return LoadLibraryA(p); }
+static void* lib_sym(LibHandle h, const char* n) { return (void*)GetProcAddress(h, n); }
+static void lib_close(LibHandle h) { FreeLibrary(h); }
+static std::string lib_error() { return "err=" + std::to_string((unsigned long)GetLastError()); }
+static const char* kDefaultBaseline = "bench/baseline_paths.dll";
+#else
+#include <dlfcn.h>
+using LibHandle = void*;
+static LibHandle lib_open(const char* p) { return dlopen(p, RTLD_NOW); }
+static void* lib_sym(LibHandle h, const char* n) { return dlsym(h, n); }
+static void lib_close(LibHandle h) { dlclose(h); }
+static std::string lib_error() { const char* e = dlerror(); return e ? e : "unknown"; }
+static const char* kDefaultBaseline = "bench/baseline_paths.so";
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -75,6 +93,11 @@
 #include <random>
 
 using namespace ember;
+
+// Pass pipeline used by --passes (override with --pipeline SPEC) and by --dump-ir.
+static const char* kDefaultPassPipeline = "constprop,forward,copyprop,instcombine,dce,licm,dse";
+static std::string g_pipeline = kDefaultPassPipeline;
+static bool g_dump_ir = false;   // --dump-ir: print post-pass ThinIR per fn from ember_compile
 
 static constexpr uint64_t kBenchPathTimeoutMs = 60000;
 static constexpr int64_t kBenchInstructionBudget = 10000000000LL;
@@ -123,7 +146,7 @@ struct PathBench {
     uint8_t string_xor;        // 0 = no encryption; nonzero = encrypt (string_decrypt path)
     long long inner_n;         // inner-loop count (substituted into ember %N, passed to baseline)
     bool check_correctness;    // is ember==baseline the right invariant? (string_decrypt: no — baseline is a non-decrypt reference, delta is the finding)
-    bool ir_safe;              // does this path work with enable_ir_backend? (all 10 benchmark paths are now ir_safe=true)
+    bool ir_safe;              // does this path work with enable_ir_backend? (all 12 benchmark paths are now ir_safe=true)
 };
 
 // ---- compile an ember source into a callable module (the v0_4/bench_ember_vs_as shape) ----
@@ -231,10 +254,8 @@ static std::unique_ptr<BenchModule> ember_compile(const std::string& src, bool s
     if (passes_on && ir_safe) {
         ctx.enable_ir_backend = true;
         ctx.enable_regalloc   = true;
-        static constexpr const char* kPassPipeline =
-            "constprop,forward,copyprop,instcombine,dce,licm,dse";
         std::string pass_err;
-        if (build_pipeline_from_string(kPassPipeline, pass_reg, pass_pm, &pass_err)) {
+        if (build_pipeline_from_string(g_pipeline, pass_reg, pass_pm, &pass_err)) {
             ctx.pass_manager = &pass_pm;
         } else {
             std::fprintf(stderr, "  --passes pipeline: %s\n", pass_err.c_str());
@@ -269,6 +290,11 @@ static std::unique_ptr<BenchModule> ember_compile(const std::string& src, bool s
             ThinFunction thf = lower_function(fn, ctx);
             for (const auto& blk : thf.blocks)
                 m->ir_instr_count += blk.instrs.size();
+            if (g_dump_ir) {
+                if (ctx.pass_manager) { EmberAnalysisManager am; ctx.pass_manager->run(thf, am); }
+                std::printf("--- fn %s (after passes: %s)\n%s\n", fn.name.c_str(),
+                            ctx.pass_manager ? g_pipeline.c_str() : "<none>", dump(thf).c_str());
+            }
         }
         CompiledFn cf = compile_func(fn, ctx);
         finalize(cf);
@@ -539,6 +565,18 @@ static std::vector<PathBench> make_paths() {
             // iteration); LICM should hoist it out of the loop.
             "fn main() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { let k: i64 = 100 * 200; s = s + k + i; i = i + 1; } return s; }\n",
             "bench_licm_invariant", "LICM: 100*200 loop-invariant", false, 2000, 50, 0, 1000000, true, true},
+        {"licm_chain",
+            // LICM chain: m = k() is opaque (not inlined), so m*m + (m<<3) is a
+            // loop-invariant expression tree over a non-constant; only the xor
+            // with i is variant.
+            "fn k() -> i64 { return 37; }\n"
+            "fn main() -> i64 { let m: i64 = k(); let mut s: i64 = 0; let mut i: i64 = 0; while (i < %N) { s = s + ((m * m + (m << 3)) ^ i); i = i + 1; } return s; }\n",
+            "bench_licm_chain", "LICM: invariant chain over non-const m (m*m + (m<<3))", false, 2000, 50, 0, 1000000, true, true},
+        {"array_index",
+            // Hot fixed-array a[i] loop: 256-element array summed %N times;
+            // each a[i] carries a bounds check unless a pass proves i < 256.
+            "fn main() -> i64 { let mut a: i64[256]; let mut k: i64 = 0; while (k < 256) { a[k] = k; k = k + 1; } let mut s: i64 = 0; let mut r: i64 = 0; while (r < %N) { let mut i: i64 = 0; while (i < 256) { s = s + a[i]; i = i + 1; } r = r + 1; } return s; }\n",
+            "bench_array_index", "fixed-array a[i] sum loop (bounds check per access)", false, 2000, 50, 0, 1000, true, true},
     };
 }
 
@@ -579,17 +617,28 @@ int main(int argc, char** argv) {
     bool passes_flag = false;
     bool selftest_flag = false;
     const char* dll = nullptr;
+    bool dump_ir = false;
+    const char* only = nullptr;
+    if (const char* e = std::getenv("EMBER_BENCH_PIPELINE")) g_pipeline = e;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--passes") { passes_flag = true; continue; }
         if (a == "--selftest") { selftest_flag = true; continue; }
+        if (a == "--dump-ir") { dump_ir = true; continue; }
+        if (a == "--pipeline" && i + 1 < argc) { g_pipeline = argv[++i]; continue; }
+        if (a == "--only" && i + 1 < argc) { only = argv[++i]; continue; }
         if (a == "--help" || a == "-h") {
             std::printf("usage: bench_codegen_paths [baseline_dll] [--passes] [--selftest]\n"
+                        "                             [--dump-ir [--only PATH]] [--pipeline SPEC]\n"
+                        "  --only PATH restricts --dump-ir only; timing runs always execute every path.\n"
+                        "  --dump-ir   print post-pass ThinIR of each path's fns for the default 7-pass\n"
+                        "              pipeline and for --pipeline SPEC (or $EMBER_BENCH_PIPELINE); no timing.\n"
+                        "  --pipeline  pass spec used by --passes (default: 7-pass pipeline).\n"
                         "  --passes    also run each ir_safe path through the IR backend +\n"
                         "              7-pass pipeline (constprop,forward,copyprop,instcombine,\n"
                         "              dce,licm,dse) + Stage 3 regalloc; report nopass vs passes.\n"
                         "  --selftest  assert make_paths() IR eligibility (ir_safe flags) without\n"
-                        "              loading the baseline DLL; exit 0 if all 10 paths (incl.\n"
+                        "              loading the baseline DLL; exit 0 if all 12 paths (incl.\n"
                         "              slice_bounds, string_decrypt, struct_by_value) are\n"
                         "              ir_safe=true, else exit 1.\n");
             return 0;
@@ -597,7 +646,25 @@ int main(int argc, char** argv) {
         if (a.rfind("--", 0) == 0) continue;   // ignore unknown flags
         if (!dll) dll = argv[i];                // first positional = DLL path
     }
-    if (!dll) dll = "bench/baseline_paths.dll";
+    if (!dll) dll = kDefaultBaseline;
+
+    // ---- --dump-ir: no baseline, no timing ----
+    if (dump_ir) {
+        g_dump_ir = true;
+        const std::string full = g_pipeline;
+        for (auto& p : make_paths()) {
+            if (only && std::strcmp(only, p.name) != 0) continue;
+            std::string src = p.ember_src;
+            for (size_t pos = src.find("%N"); pos != std::string::npos; pos = src.find("%N"))
+                src.replace(pos, 2, std::to_string(p.inner_n));
+            for (const std::string& spec : {std::string(kDefaultPassPipeline), full}) {
+                g_pipeline = spec;
+                std::printf("=== path %s | pipeline %s\n", p.name, spec.c_str());
+                if (!ember_compile(src, false, p.string_xor, p.ir_safe, true)) return 1;
+            }
+        }
+        return 0;
+    }
 
     // ---- --selftest: fast IR-eligibility assertion (no DLL load, no timing) ----
     // Pins the IR-eligibility contract: all 10 benchmark paths (including
@@ -610,16 +677,16 @@ int main(int argc, char** argv) {
         int fail = 0;
         for (const auto& p : sp) {
             if (!p.ir_safe) {
-                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false (expected true — all 10 paths are IR-eligible)\n", p.name);
+                std::fprintf(stderr, "SELFTEST FAIL: '%s' ir_safe=false (expected true — all 12 paths are IR-eligible)\n", p.name);
                 ++fail;
             }
         }
-        if (sp.size() != 10) {
-            std::fprintf(stderr, "SELFTEST FAIL: expected 10 paths, got %zu\n", sp.size());
+        if (sp.size() != 12) {
+            std::fprintf(stderr, "SELFTEST FAIL: expected 12 paths, got %zu\n", sp.size());
             ++fail;
         }
         if (fail == 0) {
-            std::printf("SELFTEST PASS: all 10 paths (incl. slice_bounds, string_decrypt, struct_by_value) ir_safe=true\n");
+            std::printf("SELFTEST PASS: all 12 paths (incl. slice_bounds, string_decrypt, struct_by_value) ir_safe=true\n");
             return 0;
         }
         std::fprintf(stderr, "SELFTEST FAIL: %d assertion(s) failed\n", fail);
@@ -643,18 +710,18 @@ int main(int argc, char** argv) {
     else
         std::printf("#   stage1_opts: (none — flags off, byte-identical baseline)\n");
     std::printf("#   passes:    %s\n", passes_flag
-        ? "ON — IR backend + constprop,forward,copyprop,instcombine,dce,licm,dse + regalloc"
+        ? ("ON — IR backend + " + g_pipeline + " + regalloc").c_str()
         : "off (tree-walker baseline; pass --passes to enable)");
     std::printf("#   date:      %s %s\n\n", __DATE__, __TIME__);
 
     // ---- load the g++ -O2 baseline DLL (compiled at runtime by run_bench.sh) ----
     // The baseline MUST exist (stale-probe discipline: compile-from-source each
     // run). `dll` was resolved by the arg scan above (first positional arg).
-    HMODULE hBaseline = LoadLibraryA(dll);
+    LibHandle hBaseline = lib_open(dll);
     if (!hBaseline) {
-        std::fprintf(stderr, "ERROR: could not load g++ -O2 baseline DLL '%s' (err=%lu).\n"
-                     "Build it first: g++ -O2 -std=c++17 -shared baseline_paths.cpp -o baseline_paths.dll\n",
-                     dll, GetLastError());
+        std::fprintf(stderr, "ERROR: could not load g++ -O2 baseline DLL '%s' (%s).\n"
+                     "Build it first: g++ -O2 -std=c++17 -shared -fPIC baseline_paths.cpp -o baseline_paths.dll/.so\n",
+                     dll, lib_error().c_str());
         return 2;
     }
     std::printf("#   baseline: %s (g++ -O2)\n\n", dll);
@@ -678,7 +745,7 @@ int main(int argc, char** argv) {
         // findings note in BENCHMARK_SYSTEM_DESIGN.md); correctness is checked
         // at the bench's chosen n.
         BaselineFn bfn = reinterpret_cast<BaselineFn>(
-            (void*)GetProcAddress(hBaseline, p.baseline_sym));
+            lib_sym(hBaseline, p.baseline_sym));
         if (!bfn) {
             std::fprintf(stderr, "  ERROR: baseline symbol '%s' not found in DLL\n", p.baseline_sym);
             any_compile_fail = true;
@@ -785,7 +852,7 @@ int main(int argc, char** argv) {
             if (path_timed_out) break;
         }
     }
-    FreeLibrary(hBaseline);
+    lib_close(hBaseline);
 
     if (cells.empty()) { std::fprintf(stderr, "\nbench: FAIL (no cells measured)\n"); return 1; }
 
