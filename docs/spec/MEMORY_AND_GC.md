@@ -312,7 +312,9 @@ the way down.
 > holds statement-scoped `__gcroot$` slots (owners of held places, parked call
 > args, lambda env words, struct-arg GC words, stored values, returns across
 > defers, `==` operands), zeroed at statement end, before returns and at
-> function entry; ThinIR does the same with `stmt_gc_temps`.
+> function entry; ThinIR does the same with `stmt_gc_temps`. A pooled value temp reused for a type
+> with GC words registers those words as roots on reuse in both backends, and a
+> function whose frame map is empty emits no entry-zeroing stub.
 >
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the
