@@ -26,15 +26,15 @@ expect_rc() {
 for variant in plain rawcode; do
     if [ "$variant" = plain ]; then P=(); else P=(--passes constprop); fi
     DBG="$WORK/dbg_$variant.em"; REL="$WORK/rel_$variant.em"
-    "$CLI" emit-em "$SRC" "$DBG" --debug "${P[@]}" >/dev/null 2>&1 || bad "$variant: emit-em --debug"
-    "$CLI" emit-em "$SRC" "$REL" "${P[@]}" >/dev/null 2>&1 || bad "$variant: emit-em (release)"
+    "$CLI" emit-em "$SRC" "$DBG" --debug ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: emit-em --debug"
+    "$CLI" emit-em "$SRC" "$REL" ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: emit-em (release)"
     expect_rc "$variant: debug .em without --debug is refused" 2 "compiled with --debug" "$CLI" run --load-em "$DBG"
     expect_rc "$variant: debug .em with --debug runs" 42 "" "$CLI" run --load-em "$DBG" --debug
     expect_rc "$variant: release .em without --debug runs" 42 "" "$CLI" run --load-em "$REL"
     expect_rc "$variant: release .em with --debug is refused" 2 "compiled without --debug" "$CLI" run --load-em "$REL" --debug
     # run --emit-em shares the writer path
     RUNEM="$WORK/runemit_$variant.em"
-    "$CLI" run "$SRC" --debug --emit-em "$RUNEM" "${P[@]}" >/dev/null 2>&1 || bad "$variant: run --emit-em --debug"
+    "$CLI" run "$SRC" --debug --emit-em "$RUNEM" ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: run --emit-em --debug"
     expect_rc "$variant: run --emit-em --debug output needs --debug" 2 "compiled with --debug" "$CLI" run --load-em "$RUNEM"
 done
 

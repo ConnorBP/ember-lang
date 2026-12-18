@@ -3797,7 +3797,7 @@ struct EmitCtx {
                 if (from_f32) e.fcvtzu_x_f32(XReg::x9, ArmVReg::v0);
                 else          e.fcvtzu_x_f64(XReg::x9, ArmVReg::v0);
                 if (tb < 64) {
-                    e.mov_reg_imm64(XReg::x10, (int64_t(1) << tb) - 1);
+                    e.mov_reg_imm64(XReg::x10, int64_t((uint64_t(1) << tb) - 1));
                     e.cmp_reg(XReg::x9, XReg::x10);
                     e.csel(XReg::x9, XReg::x9, XReg::x10, ArmCond::cc);   // unsigned lower: keep x9
                 }

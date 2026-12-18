@@ -46,8 +46,9 @@ struct StoreQuota {
     StoreQuota() = default;
     StoreQuota(const StoreQuota&) = delete;
     StoreQuota& operator=(const StoreQuota&) = delete;
-    // Appends "<pid> <peak_bytes> <peak_handles>" to $EMBER_STORE_QUOTA_REPORT
-    // when set (off by default; used to measure in-tree peaks).
+    // Measurement builds only: compiled with -DEMBER_STORE_QUOTA_REPORT_HOOK=1, it
+    // appends "<pid> <peak_bytes> <peak_handles>" to $EMBER_STORE_QUOTA_REPORT
+    // (used to size the default quotas). Shipped builds never write a file here.
     ~StoreQuota();
     // --mem-limit: bytes_limit = n; 0 lifts both caps.
     void set_mem_limit(uint64_t n) {

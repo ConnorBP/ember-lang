@@ -15,6 +15,9 @@
 namespace ember {
 
 StoreQuota::~StoreQuota() {
+#if defined(EMBER_STORE_QUOTA_REPORT_HOOK) && EMBER_STORE_QUOTA_REPORT_HOOK
+    // Measurement-only hook (see store_context.hpp). Off in every shipped build:
+    // a library destructor must not write to an environment-chosen path.
     const uint64_t ph = peak_handles.load(std::memory_order_relaxed);
     if (ph == 0) return;
     const char* path = std::getenv("EMBER_STORE_QUOTA_REPORT");
@@ -30,6 +33,7 @@ StoreQuota::~StoreQuota() {
                      (unsigned long long)ph);
         std::fclose(f);
     }
+#endif
 }
 
 static const std::shared_ptr<StoreQuota>& process_quota_sp() {
