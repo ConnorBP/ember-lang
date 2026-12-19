@@ -407,7 +407,8 @@ jobs:
   # ---- Static analysis: cppcheck (Linux) ----
   cppcheck:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full-repo scan takes 12-15 min (2026-12-19) and was cancelled at 15 on PRs #51 and #53.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
