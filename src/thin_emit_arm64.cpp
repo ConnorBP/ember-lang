@@ -1558,12 +1558,21 @@ struct EmitCtx {
         if (base > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
         struct Pos { uint32_t b, i; };
         struct Def { VReg v; Pos at; int64_t lo, hi; bool two; };
-        // Precise GC roots are only the lowering's gc_ptr_frame_offs: a lambda
-        // {slot, env} copied into an emitter slot would hold an UNROOTED env
-        // pointer, so under gc_env lambda values never get a private home.
+        // Precise GC roots are only the lowering's gc_ptr_frame_offs: a GC word
+        // copied into an emitter slot would be UNROOTED, so under gc_env a def
+        // whose natural home overlaps a GC root slot, and any lambda value,
+        // never gets a private home (same rule as x64). The lowering snapshots
+        // operands a later operand reassigns into rooted temps instead.
         auto result_is_lambda = [&](const ThinInstr& in) {
             const Type* t = is_call_op(in.op) ? in.ret_type : in.meta.type;
             return t && t->is_lambda;
+        };
+        std::vector<std::pair<int64_t, int64_t>> gc_roots;
+        if (gc_active())
+            for (int32_t o : thf.frame.gc_ptr_frame_offs) gc_roots.push_back({o, int64_t(o) + 8});
+        auto overlaps_gc_root = [&](int64_t lo, int64_t hi) {
+            for (const auto& r : gc_roots) if (lo < r.second && r.first < hi) return true;
+            return false;
         };
         auto result_is_float = [&](const ThinInstr& in) {
             const Type* t = is_call_op(in.op) ? in.ret_type : in.meta.type;
@@ -1616,7 +1625,8 @@ struct EmitCtx {
                 const bool ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
                 if (!ra_in_reg(in.dst) && in.meta.frame_off != 0 &&
                     (ordinary_load || pins_to_meta_slot(in)) &&
-                    !(gc_active() && result_is_lambda(in)))
+                    !(gc_active() && result_is_lambda(in)) &&
+                    !overlaps_gc_root(in.meta.frame_off, int64_t(in.meta.frame_off) + (two ? 16 : 8)))
                     defs.push_back({in.dst, p, in.meta.frame_off,
                                     int64_t(in.meta.frame_off) + (two ? 16 : 8), two});
             }
