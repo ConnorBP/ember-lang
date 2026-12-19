@@ -3215,3 +3215,26 @@ if(NOT EMBER_WASM_INTERP)
         set_tests_properties(module_search_path PROPERTIES TIMEOUT 120)
     endif()
 endif()
+
+# Under a cross-compiling emulator (qemu-user), every test runs 10-40x slower
+# than natively, and CI runs them -j$(nproc) on a small runner. Give every
+# explicit per-test TIMEOUT three times its native value, and at least 600 s,
+# so a correct but slow test does not read as a hang (sema_fix: 2.9 s native,
+# 41 s solo under QEMU, >120 s on the CI runner; self_hosted_correctness
+# passed 600 s there). Native builds keep their own timeouts.
+if(EMBER_TEST_EMULATOR)
+    get_property(_ember_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(_t IN LISTS _ember_all_tests)
+        get_test_property(${_t} TIMEOUT _to)
+        if(_to)
+            math(EXPR _to3 "${_to} * 3")
+            if(_to3 LESS 600)
+                set(_to3 600)
+            endif()
+            set_tests_properties(${_t} PROPERTIES TIMEOUT ${_to3})
+        endif()
+        # Tests with a wall-clock bound (sema_fix's 600-param rotation took
+        # 146 s against a 120 s bound on the CI runner) multiply it by this.
+        set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
+    endforeach()
+endif()
