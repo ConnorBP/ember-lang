@@ -2595,14 +2595,15 @@ void run_int_overflow_guard_checks() {
 // v1, which the emitters/interpreter read from the zeroed home.
 void run_ssa_gc_root_home_checks() {
     std::printf("\n--- SSA vs GC-root-homed values ---\n");
-    auto build = [](bool rooted) {
+    auto build = [](bool rooted, bool clear_home = true) {
         ThinInstr lg = mk(ThinOp::LoadGlobal, 1, 0, 0, 0, -16);
         lg.meta.base_kind = AbsFixup::GlobalsBase; lg.meta.addend = 0;
         ThinInstr keep = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -24);
         ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, -32);
         ThinInstr zero = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -16);
         ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -24);
-        ThinFunction f = one_block({lg, keep, z, zero, ld}, 3);
+        ThinFunction f = clear_home ? one_block({lg, keep, z, zero, ld}, 3)
+                                    : one_block({lg, keep, z, ld}, 3);
         if (rooted) f.frame.gc_ptr_frame_offs = {-16};
         return f;
     };
@@ -2623,9 +2624,15 @@ void run_ssa_gc_root_home_checks() {
     for (const auto& in : r.blocks[0].instrs)
         if (in.op == ThinOp::LoadFrame && in.meta.frame_off == -24) kept = true;
     ck(kept, "SSA-GC: the LoadFrame of the kept slot survives");
-    ThinFunction c = build(false);
+    // The general producer-home rule (fix/thinir-gc-crashes) also refuses the
+    // promotion when the home is overwritten but is not a root cell.
+    ThinFunction u = build(false);
+    run_ssa(u);
+    ck(u.blocks[0].term.ret != 1, "SSA-GC: an overwritten (unrooted) home also blocks the promotion");
+    // Control: nothing writes the home, so the copy is still promoted.
+    ThinFunction c = build(false, false);
     run_ssa(c);
-    ck(c.blocks[0].term.ret == 1, "SSA-GC control: without a root cell the slot is promoted");
+    ck(c.blocks[0].term.ret == 1, "SSA-GC control: with the home never written the slot is promoted");
 }
 
 } // namespace

@@ -1151,7 +1151,8 @@ EmberPreserved SSAPromotePass::run(ThinFunction& f, EmberAnalysisManager&) {
     // VReg value at def time, so that case is sound. It is NOT sound for a
     // vreg homed in a GC root cell: those get no private home and the
     // lowering zeroes the home after the last use, so find_promotable_slots
-    // refuses slots stored from them (gc_root_homed).
+    // refuses slots stored from them (gc_root_homed), and more generally slots
+    // stored from any value whose producer home another instruction writes.
     (void)live_phi_count;
 
     // (d) Deconstruct live phi nodes into parallel edge copies!
