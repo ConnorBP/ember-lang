@@ -1,10 +1,10 @@
 // @cart.title: Glacier Slide
 // @cart.author: Community
 // @cart.tag: PUZZLE
-// @cart.version: 1.0.0
-// @cart.version_code: 100
+// @cart.version: 1.1.0
+// @cart.version_code: 110
 // @cart.min_runtime_version: 10000
-// Ice-sliding puzzle (24 stages in 4 worlds, par stars). 0=L 1=R 2=U 3=D 5=B 6=ST 7=SEL.
+// Ice-sliding puzzle (40 stages in 5 worlds, par stars, stage select with saved progress). 0=L 1=R 2=U 3=D 4=A 5=B 6=ST 7=SEL.
 // Tiles (4 bits per cell): 0 ice, 1 wall, 2 snowdrift (stops you), 3 beacon, 4 gem, 5 thin ice (cracks to a
 // hole once left), 6 hole (reset), 7 start marker, 8-11 gust L/R/U/D (turns your slide), 12 ice block (kick it
 // by sliding into it; it fills the first hole it reaches), 13 portal (pairs; keeps your direction).
@@ -285,7 +285,7 @@ textscale(2);color(3);cursor(25,21+b);text("GLACIER SLIDE");color(15);cursor(24,
 color(6);rect(38,48,84,22);color(7);rectb(38,48,84,22);color(3);rect(42,52,14,14);color(7);rect(43,52,12,2);
 spr(0,66,55,0);spr(1,88,55+b,0);color(12);rect(106,54,10,10);color(14);rect(108,56,6,6);
 if(frame()%40<26){color(13);cursor(58,80);text("PRESS START");}
-color(7);cursor(24,94);text("GRAB GEMS  REACH BEACON");color(5);cursor(20,104);text("SNOW STOPS  THIN ICE CRACKS");
+color(7);cursor(24,94);text("GRAB GEMS  REACH BEACON");color(5);cursor(20,104);text("GUSTS  PORTALS  ICE BLOCKS");
 color(12);cursor(58,116);text("BEST ");num(hi);color(14);cursor(52,126);text("STARS ");num(stars());text("/");num(NS);
 }
 
