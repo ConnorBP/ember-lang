@@ -83,6 +83,7 @@ into the current frame. This is safe **only** because:
   intervening native call," which is decidable locally per-function),
   it's a **compile error** ("cannot return a slice viewing a local
   array - its memory does not outlive this function").
+- A view never points into the GC heap: views of fixed arrays and bounded lists stored in GC objects (including `pop(L)[..]` results and plain `[..][i]`) are rejected (TYPE_SYSTEM.md Section 4, "No views of GC storage"), because a view is not a GC root and `delete` frees at once.
 - Storing such a slice into a **global** is likewise rejected by the
   same provenance check (assigning to a `global` slice-typed variable
   from a local-array-view value inside a function body is a compile

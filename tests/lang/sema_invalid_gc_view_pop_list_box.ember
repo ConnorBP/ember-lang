@@ -1,0 +1,9 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-2: pop on a GC list box (`new T[..N]()`)
+fn main() -> i64 {
+    let mut p = new i64[4][..4]();
+    let a: i64[4] = [7, 1, 2, 3];
+    push(*p, a);
+    let v = pop(*p)[..];
+    return v[0];
+}

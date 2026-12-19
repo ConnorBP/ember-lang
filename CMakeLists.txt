@@ -1444,6 +1444,21 @@ ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 
 ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_slices valid_len_slices.ember 216 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# GCV-3: GC indexing under a collecting index/RHS (tests/ir_only). The Win64 tree-walker keeps the base of a GC
+# access as an interior address spilled on the native stack, which the precise collector does not scan, so this
+# fixture is not in tests/lang (the Windows lang suite runs the tree-walker). TODO.md tracks the tree-walker fix.
+if(NOT WIN32)
+    foreach(spec_name IN ITEMS dce full)
+        set(gcv_spec "dce")
+        if(spec_name STREQUAL "full")
+            set(gcv_spec "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+        endif()
+        add_test(NAME ember_passes_gc_index_call_collect_${spec_name}
+            COMMAND ember_passes_exec_test ${EMBER_TEST_CLI}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_only/valid_gc_index_call_collect.ember 63 "${gcv_spec}")
+        set_tests_properties(ember_passes_gc_index_call_collect_${spec_name} PROPERTIES TIMEOUT 60)
+    endforeach()
+endif()
 ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")

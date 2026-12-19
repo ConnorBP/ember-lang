@@ -1,0 +1,12 @@
+// expect: 31
+// Copy a GC-held fixed array or list into a local, then view the local: the
+// view points at stack storage, so a collection cannot dangle it.
+struct S { arr: i64[4]; parts: i64[..4]; }
+fn total(s: i64[]) -> i64 { let mut t: i64 = 0; for (x in s) { t += x; } return t; }
+fn main() -> i64 {
+    let o = new S(); o.arr[1] = 5; push(o.parts, 9);
+    let a = o.arr; let l = o.parts; let b = *(new i64[3]());
+    let p = new i64[4](); (*p)[0] = 7; (*p)[3] = 7;
+    let c = *p;
+    return total(a[..]) + total(l[..]) + b.len + total(c[..]);
+}

@@ -1,0 +1,4 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+global g: *i64[64] = null;
+fn w(x: i64) -> i64 { delete g; return 0; }
+fn main() -> i64 { g = new i64[64](); (*g)[0] = 7; let v = (*g)[..]; let t: i64 = thread_spawn(&w, 1); let r: i64 = thread_join(t); gc_collect(); let mut q = new i64[64](); (*q)[0] = 99; return v[0]; }
