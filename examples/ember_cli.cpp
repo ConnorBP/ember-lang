@@ -40,6 +40,8 @@
 //        src/codegen.cpp (e.mov_reg_imm64(rax, c->native_fn); call rax).
 
 #include "../src/engine.hpp"      // CompiledFn, finalize, free_executable
+#include "../src/trap_locs.hpp"   // GA-DIAG-04: format_trap_message / format_trap_callers
+#include "../src/source_map.hpp"
 #include "../src/dispatch_table.hpp"
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
@@ -380,7 +382,9 @@ static void usage(FILE* out) {
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
         "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
-        "                     (default: release, wraps); .em modules are mode-checked on load\n"
+        "                     (default: release, wraps); .em modules are mode-checked on load.\n"
+        "                     A runtime trap also reports 'file:line:col in fn', the operands\n"
+        "                     (bounds-check index/length, the thrown value) and the calling frames\n"
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
@@ -455,6 +459,25 @@ static bool parse_mem_size(const std::string& in, uint64_t* out) {
 // " (raise with --mem-limit)" after an out-of-memory trap report.
 static const char* cli_trap_hint(ember::TrapReason r) {
     return r == ember::TrapReason::OutOfMemory ? " (raise with --mem-limit)" : "";
+}
+
+// GA-DIAG-04: with a captured location (--debug only) the report is
+// "<file>:<line>:<col> in <fn>: <detail> (<reason>)[ operands]" followed by one
+// "ember:   called from ..." line per calling frame. Without one (release, or a
+// trap with no known pc) every site prints exactly what it always did.
+static std::string cli_loc_detail(const std::string& detail, ember::TrapReason r,
+                                  const ember::TrapLocation& loc) {
+    return loc.known ? ember::format_trap_message(detail, r, loc) : detail;
+}
+static void cli_print_callers(const ember::TrapLocation& loc) {
+    for (const std::string& l : ember::format_trap_callers(loc))
+        std::fprintf(stderr, "ember:   %s\n", l.c_str());
+}
+static void cli_print_trap(const std::string& detail, ember::TrapReason r,
+                           const ember::TrapLocation& loc) {
+    std::fprintf(stderr, "ember: RUNTIME TRAP: %s%s\n",
+                 ember::format_trap_message(detail, r, loc).c_str(), cli_trap_hint(r));
+    cli_print_callers(loc);
 }
 
 // Reset the per-call context state before an outer host -> script call.
@@ -1087,6 +1110,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
     ctx.checked_arith = opts.debug;   // --debug: signed arithmetic traps IntegerOverflow
+    // GA-DIAG-04: --debug also records pc -> line tables so a runtime trap names file:line:col.
+    ctx.debug_trap_locs = opts.debug;
+    if (opts.debug) ctx.debug_source_map = std::make_shared<ember::SourceMap>(smap);
     ctx.globals_base = gb.base;
     ctx.globals_index = &gb.index;
     ctx.globals_types = &gb.types;
@@ -1457,6 +1483,29 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         do_cleanup(); return {0};
     }
 
+    // ---- EMBER_CODE_DUMP=<dir>: write every function's emitted bytes and stop
+    // (tests/release-identity tooling; never runs the program). The directory
+    // comes from the invoking user's own environment, the same trust level as
+    // the --emit-em path, and is written the same way (std::ofstream); only the
+    // fixed names <slot>.bin and index.txt are created inside it. ----
+    if (const char* dump_env = std::getenv("EMBER_CODE_DUMP"); dump_env && *dump_env) {
+        const fs::path dump_dir = fs::path(dump_env).lexically_normal();
+        std::error_code dec;
+        fs::create_directories(dump_dir, dec);
+        std::string idx;
+        for (size_t i = 0; i < pr.program.funcs.size() && i < fns.size(); ++i) {
+            const auto& fn = pr.program.funcs[i];
+            const auto& cf = fns[i];
+            std::ofstream out(dump_dir / (std::to_string(fn.slot) + ".bin"), std::ios::binary | std::ios::trunc);
+            if (out && !cf.bytes.empty())
+                out.write(reinterpret_cast<const char*>(cf.bytes.data()), (std::streamsize)cf.bytes.size());
+            idx += std::to_string(fn.slot) + " " + fn.name + " " + std::to_string(cf.bytes.size()) + "\n";
+        }
+        std::ofstream out(dump_dir / "index.txt", std::ios::binary | std::ios::trunc);
+        if (out) out.write(idx.data(), (std::streamsize)idx.size());
+        do_cleanup(); return {0};
+    }
+
     // ---- optional dump (reloc capture print, em_roundtrip style) ----
     if (opts.dump) {
         for (size_t i = 0; i < pr.program.funcs.size(); ++i) {
@@ -1525,8 +1574,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             prepare_outer_call(ectx);   // under the lock (a worker may share ectx)
             if (EMBER_SETJMP(ectx.checkpoint)) {
                 std::fprintf(stderr, "ember: bench warmup trap: %s%s\n",
-                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_loc_detail(ember::effective_trap_detail(ectx), ember::effective_trap(ectx),
+                                            ember::effective_trap_loc(ectx)).c_str(),
                              cli_trap_hint(ember::effective_trap(ectx)));
+                cli_print_callers(ember::effective_trap_loc(ectx));
                 ectx.reset_for_call();        // drop the abandoned frames' state first
                 cli_join_script_workers();    // RC54: still under call_mutex
                 ectx.call_mutex.unlock();
@@ -1560,8 +1611,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             prepare_outer_call(ectx);
             if (EMBER_SETJMP(ectx.checkpoint)) {
                 std::fprintf(stderr, "ember: bench iter %d trap: %s%s\n", it,
-                             ember::effective_trap_detail(ectx).c_str(),
+                             cli_loc_detail(ember::effective_trap_detail(ectx), ember::effective_trap(ectx),
+                                            ember::effective_trap_loc(ectx)).c_str(),
                              cli_trap_hint(ember::effective_trap(ectx)));
+                cli_print_callers(ember::effective_trap_loc(ectx));
                 ectx.reset_for_call();
                 cli_join_script_workers();   // RC54
                 ectx.call_mutex.unlock();
@@ -1659,13 +1712,12 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // as a pending trap, the JIT then trapped BudgetExceeded.
         const std::string trap_detail = ember::effective_trap_detail(ectx);
         const ember::TrapReason trap_reason = ember::effective_trap(ectx);
+        const ember::TrapLocation trap_loc = ember::effective_trap_loc(ectx);   // GA-DIAG-04 (empty in release)
         ectx.reset_for_call();        // the abandoned frames' GC chain must not be published
         cli_join_script_workers();    // RC54: still under call_mutex, before any teardown
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
-        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n",
-                     trap_detail.c_str(), ember::trap_reason_str(trap_reason),
-                     cli_trap_hint(trap_reason));
+        cli_print_trap(trap_detail, trap_reason, trap_loc);
         exit_code = 70;
         run_status = RunStatus::Trapped;
     } else {
@@ -1682,8 +1734,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         ectx.call_mutex.unlock();
         ember::ext_gc::gc_detach_context(&ectx);
         if (pending_after_run) {
-            std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)%s\n", pending_detail.c_str(),
-                         ember::trap_reason_str(pending_reason), cli_trap_hint(pending_reason));
+            cli_print_trap(pending_detail, pending_reason, ember::TrapLocation{});
             exit_code = 70;
             run_status = RunStatus::Trapped;
         } else if (returns_void) entry_ret = 0;
@@ -1742,6 +1793,15 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                     if (EMBER_SETJMP(tick_ctx.checkpoint)) {
                         tick_ctx.call_mutex.unlock();
                         tick_ctx.has_checkpoint = false;
+                        if (tick_ctx.last_trap_loc.known) {
+                            std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s%s\n",
+                                         (unsigned long long)tick_count.load(),
+                                         ember::format_trap_message(ember::effective_trap_detail(tick_ctx),
+                                                                    ember::effective_trap(tick_ctx),
+                                                                    ember::effective_trap_loc(tick_ctx)).c_str(),
+                                         cli_trap_hint(ember::effective_trap(tick_ctx)));
+                            cli_print_callers(ember::effective_trap_loc(tick_ctx));
+                        } else
                         std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)\n",
                                      (unsigned long long)tick_count.load(),
                                      ember::effective_trap_detail(tick_ctx).c_str(),
@@ -2087,14 +2147,17 @@ static int count_reported_diagnostics(const std::string& out) {
 static bool expected_diagnostics_ok(const TestClassifier& tc, const std::string& out,
                                     std::string* why) {
     // TC21: `// expect-trap:` is matched only against the host's trap report
-    // line(s) ("ember: RUNTIME TRAP: <detail> (<reason>)"), never against
-    // anything else on stderr, so script output cannot satisfy it.
+    // line(s) ("ember: RUNTIME TRAP: <detail> (<reason>)", with a location
+    // prefix under --debug, GA-DIAG-04) and its "ember:   called from ..."
+    // continuation lines, never against anything else on stderr, so script
+    // output cannot satisfy it.
     if (!tc.expect_traps.empty()) {
         std::string trap_lines;
         std::istringstream is(out);
         std::string l;
         while (std::getline(is, l))
-            if (l.find("RUNTIME TRAP:") != std::string::npos) trap_lines += l + "\n";
+            if (l.find("RUNTIME TRAP:") != std::string::npos ||
+                l.rfind("ember:   called from ", 0) == 0) trap_lines += l + "\n";
         for (const auto& sub : tc.expect_traps) {
             if (trap_lines.find(sub) == std::string::npos) {
                 if (why) *why = trap_lines.empty() ? ", no trap was reported (expect-trap: " + sub + ")"

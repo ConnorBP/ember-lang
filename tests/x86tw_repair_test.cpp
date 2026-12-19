@@ -74,6 +74,8 @@
 #include "../src/parser.hpp"
 #include "../src/sema.hpp"
 #include "../src/codegen.hpp"
+#include "../src/trap_locs.hpp"
+#include "../src/source_map.hpp"
 #include "../src/binding_builder.hpp"
 #include "../src/globals.hpp"
 #include "../src/context.hpp"
@@ -383,6 +385,79 @@ bool tw_traps_leaf(const std::string& src) {
     int st = 0;
     waitpid(pid, &st, 0);
     return WIFSIGNALED(st) && WTERMSIG(st) == SIGILL;
+}
+
+// GA-DIAG-04: the tree-walker under --debug (CodeGenCtx::debug_trap_locs) records a
+// pc -> line table and emits the capture call, so a bounds trap fills
+// context_t::last_trap_loc. A compile without the flag has no table.
+context_t g_tw_dbg_ctx;
+extern "C" __attribute__((ms_abi)) void tw_dbg_trap(context_t* c, int reason, const char* detail) {
+    c->last_trap = TrapReason(reason);
+    c->last_error = detail ? detail : "";
+    EMBER_LONGJMP(c->checkpoint, 1);
+}
+__attribute__((noinline)) bool tw_dbg_run(void* entry) {
+    g_tw_dbg_ctx.has_checkpoint = true;
+    if (EMBER_SETJMP(g_tw_dbg_ctx.checkpoint)) return true;   // trapped
+    typedef int64_t (__attribute__((ms_abi)) *fn_t)(void*, void*, void*, void*);
+    reinterpret_cast<fn_t>(entry)(nullptr, nullptr, nullptr, nullptr);
+    return false;
+}
+// Returns false with `err` set on a setup failure; `loc` receives last_trap_loc,
+// `trap` the reason, `has_table` whether the CompiledFn carried debug_locs.
+bool tw_debug_trap_leaf(const std::string& src, bool debug, bool& has_table, bool& trapped,
+                        TrapReason& trap, TrapLocation& loc, std::string& err) {
+    auto lr = tokenize(src, "tw_case.ember");
+    if (!lr.ok) { err = "lex: " + lr.error; return false; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { err = "parse: " + pr.error; return false; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    auto layouts = build_struct_layouts(prog);
+    NativeTable nt;
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) { err = "sema"; return false; }
+    g_globals_for_codegen = nullptr;
+    g_tw_dbg_ctx.last_trap = TrapReason::None;
+    g_tw_dbg_ctx.last_trap_loc = TrapLocation();
+    CodeGenCtx ctx;
+    ctx.globals_base = 0x10000000;
+    ctx.dispatch_base = 0x20000000;
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    ctx.use_context_reg = false;
+    ctx.trap_stub = reinterpret_cast<void*>(&tw_dbg_trap);
+    ctx.trap_ctx = &g_tw_dbg_ctx;
+    ctx.debug_trap_locs = debug;
+    if (debug) {
+        auto sm = std::make_shared<SourceMap>();
+        sm->files.push_back("tw_case.ember");
+        ctx.debug_source_map = sm;
+    }
+    for (auto& fn : prog.funcs) {
+        if (fn.name != "main") continue;
+        CompiledFn cf;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &err)) return false;
+        has_table = cf.debug_locs != nullptr;
+        if (!cf.abs_fixups.empty() || !cf.native_fixups.empty()) { err = "main has fixups"; return false; }
+        size_t sz = (cf.bytes.size() + 4095) & ~size_t(4095);
+        void* p = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { err = "mmap"; return false; }
+        std::memcpy(p, cf.bytes.data(), cf.bytes.size());
+        mprotect(p, sz, PROT_READ | PROT_EXEC);
+        if (cf.debug_locs) debug_locs_register(p, cf.bytes.size(), cf.debug_locs);
+        trapped = tw_dbg_run(p);
+        trap = g_tw_dbg_ctx.last_trap;
+        loc = g_tw_dbg_ctx.last_trap_loc;
+        if (cf.debug_locs) debug_locs_unregister(p);
+        munmap(p, sz);
+        return true;
+    }
+    err = "no main";
+    return false;
 }
 #endif
 // The `n` bytes right after the first `add rsp, imm32` (48 81 C4 imm32) that
@@ -927,6 +1002,31 @@ int main() {
         }
         check(tw_traps_leaf("fn main() -> i64 { let a: i64[3] = [1, 2, 3]; let s = a[..]; return s[s.len]; }"),
               "[16] tree-walker traps (SIGILL) on s[s.len]", "");
+        {   // GA-DIAG-04: --debug trap location through the tree-walker
+            const std::string src =
+                "fn main() -> i64 {\n"
+                "    let a: i64[3] = [1, 2, 3];\n"
+                "    let i: i64 = 5;\n"
+                "    return a[i];\n"
+                "}\n";
+            bool tab = false, trapped = false; TrapReason tr = TrapReason::None;
+            TrapLocation loc; std::string e;
+            bool ok = tw_debug_trap_leaf(src, true, tab, trapped, tr, loc, e);
+            check(ok && tab && trapped && tr == TrapReason::BoundsCheck,
+                  "[16] tw --debug: bounds trap fires with a debug table", e);
+            check(loc.known && loc.site.fn == "main" && loc.site.file == "tw_case.ember" &&
+                  loc.site.line == 4 && loc.site.col == 12,
+                  "[16] tw --debug: last_trap_loc is tw_case.ember:4:12 in main",
+                  std::to_string(loc.site.line) + ":" + std::to_string(loc.site.col) + " " + loc.site.fn);
+            check(loc.operand_count == 2 && loc.operands[0] == 5 && loc.operands[1] == 3,
+                  "[16] tw --debug: operands are index 5, length 3", "");
+            check(loc.callers.empty(), "[16] tw --debug: leaf main has no callers", "");
+            bool tab2 = true, trapped2 = false; TrapReason tr2 = TrapReason::None;
+            TrapLocation loc2; std::string e2;
+            ok = tw_debug_trap_leaf(src, false, tab2, trapped2, tr2, loc2, e2);
+            check(ok && !tab2 && trapped2 && tr2 == TrapReason::BoundsCheck && !loc2.known,
+                  "[16] tw release: no debug table and no location", e2);
+        }
         {
             std::string src = slurp(std::string(EMBER_LANG_FIXTURES) + "/valid_len_matchdefer.ember");
             int64_t want = -1;

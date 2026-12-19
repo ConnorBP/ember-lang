@@ -1,0 +1,11 @@
+// flags: --debug
+// GA-DIAG-04 + GA-LANG-14: pop from an empty bounded list names the pop site.
+// expect-trap: runtime_trap_debugloc_list_pop.ember:10:12 in main
+// expect-trap: (bounds check)
+// expect-trap-callers: 0
+fn main() -> i64 {
+    let mut c: i64[..2];
+    push(c, 1);
+    pop(c);
+    return pop(c);
+}

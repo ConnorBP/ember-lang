@@ -78,6 +78,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ember {
@@ -91,6 +92,15 @@ struct InterpTrap {
     TrapReason reason = TrapReason::None;
     std::string detail;
     Loc loc{0, 0};   // source line/col of the trapping instruction (0 = unknown)
+    // GA-DIAG-04 (only filled under CodeGenCtx::debug_trap_locs): the frame
+    // that stamped `loc`, its callers (innermost first, {call-site loc, fn}),
+    // and the bounds-check operands. The pointers are valid while the
+    // ThinFunctions the interpreter ran are (record_interp_trap copies names).
+    const ThinFunction* fn = nullptr;
+    std::vector<std::pair<Loc, const ThinFunction*>> callers;
+    bool callers_truncated = false;
+    uint8_t n_ops = 0;
+    int64_t ops[2] = {0, 0};
     InterpTrap() = default;
     InterpTrap(TrapReason r, std::string d = {}) : reason(r), detail(std::move(d)) {}
 };

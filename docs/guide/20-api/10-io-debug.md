@@ -106,6 +106,26 @@ fn main() -> i64 {
 
 > **NOTE:** `print_str` takes a `u8[]` slice (a string literal, or any raw byte buffer). To print a `string` *handle*, the value you get back from `string_from_slice`, f-string interpolation, or the `+` concatenation overload, use your host's string-handle printing native (see [Strings](30-strings.md) for how `string` handles are created and combined). Passing a `string` handle where a `u8[]` is expected, or vice versa, is a compile error, not a runtime one.
 
+## Finding where a program trapped
+
+A release build reports a runtime trap without a position:
+
+```
+ember: RUNTIME TRAP: bounds check: index out of range (bounds check)
+```
+
+Run with `--debug` and the same trap names the source position, the function,
+the operands, and the calling frames. Positions inside an imported file report
+that file:
+
+```
+ember: RUNTIME TRAP: lib/pick.ember:4:12 in lib_pick: bounds check: index out of range (bounds check) [index 5, length 3]
+ember:   called from main.ember:6:13 in main
+```
+
+A thrown value shows as `[thrown V]`. At most 8 calling frames are listed.
+Release output is unchanged, and release code carries no extra tables.
+
 ---
 
 Related pages: [API Overview](00-overview.md), [Strings](30-strings.md), [Assertions](20-assertions.md).

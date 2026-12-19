@@ -1,0 +1,32 @@
+// flags: --debug
+// GA-DIAG-04 (review D7): array_new's OutOfMemory is a PENDING trap, noticed at the next budget check inside `unrelated`; the report must say so.
+// Which check notices it is backend-specific (ThinIR: the fn entry, 18:39; the Win64 tree-walker: the first statement, 19:22), so no line:col is pinned.
+// trap-loc-no-parity: the noticing budget check is backend-specific (ThinIR fn entry vs tree-walker first statement)
+// expect-trap: noticed at
+// expect-trap: in unrelated (raised earlier by a native call)
+// expect-trap: array size cap exceeded (out of memory)
+// expect-trap: runtime_trap_debugloc_pending.ember:30:18 in main
+// expect-trap-callers: 1
+// trap-loc-skip: interp the runner has no array_new native
+// trap-loc-skip: interp-full the runner has no array_new native
+// trap-loc-skip: tw the runner has no array_new native
+// trap-loc-skip: cli-release the OutOfMemory hint suffix changes the release line shape
+@noinline fn alloc_too_much() -> i64 {
+    let a: i64 = array_new(8, 600000000);
+    return a;
+}
+@noinline fn unrelated(n: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < n) {
+        s = s + i;
+        i += 1;
+    }
+    return s;
+}
+fn main() -> i64 {
+    let h: i64 = alloc_too_much();
+    let x: i64 = h + 1;
+    let y: i64 = unrelated(10);
+    return x + y;
+}

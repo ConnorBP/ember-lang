@@ -237,6 +237,9 @@ struct ThinMeta {
                                 // lt->is_uint() branch).
     uint8_t is_f32 = 0;         // float width: 1 = f32, 0 = f64 (ConstFloat /
                                 // FAdd..FMod / Cast / float Cmp).
+    uint8_t range_check = 0;    // BoundsCheck of a sub-slice range (compares hi vs len+1 /
+                                // lo vs hi+1): the compare operands are not the user's
+                                // index/length, so --debug reports no operands.
     uint8_t trap_reason = 0;    // Trap-site reason (TrapReason ordinal) for
                                 // guards / BoundsCheck / DivOverflowCheck.
     // Red 7 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md §9.7): the target
@@ -470,6 +473,8 @@ struct ThinStructLayout {
 // the same AbsFixup list the tree-walker records via mov_reg_imm64_external.
 struct ThinFunction {
     std::string name;
+    std::string display_name;        // GA-DIAG-04: ns::name for --debug trap reports (not serialized; empty = name)
+    const std::string& report_name() const { return display_name.empty() ? name : display_name; }
     std::vector<ThinBlock> blocks;   // blocks[0] is entry
     ThinFramePlan frame;
     const Type* ret_type = nullptr;  // function return type (Stage B: type ID)

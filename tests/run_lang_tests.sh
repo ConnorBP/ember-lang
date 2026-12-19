@@ -146,7 +146,9 @@ file_flags() {
 # Which trap ended a runtime_trap_* run (TC21/F105). A trap test passes on
 # exit 70 + a "RUNTIME TRAP" report; the file may also pin the reason:
 #   // expect-trap: <substring>   (repeatable; each must appear in the host's
-#                                 "ember: RUNTIME TRAP: ... (<reason>)" line,
+#                                 "ember: RUNTIME TRAP: ... (<reason>)" line (under
+#                                 --debug "<file>:<line>:<col> in <fn>: ..." and the
+#                                 "ember:   called from ..." lines that follow it),
 #                                 never just anywhere in the output)
 # The passes group's bounds-elim negatives (runtime_trap_fix_passes_oob_* and
 # runtime_trap_fix_passes_bounds_elim_*) exist to prove a NEEDED bounds check
@@ -154,7 +156,7 @@ file_flags() {
 # "bounds check": a budget or depth trap (also exit 70) cannot satisfy them.
 check_expected_trap() {
     local file="$1" out="$2" sub trap_lines subs
-    trap_lines=$(printf '%s\n' "$out" | grep "RUNTIME TRAP:")
+    trap_lines=$(printf '%s\n' "$out" | grep -E 'RUNTIME TRAP:|^ember:   called from ')
     subs=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect-trap:[[:space:]]*||p' "$file" | sed 's/[[:space:]]*$//' | tr -d '\r')
     if [ -z "$subs" ]; then
         case "$(basename "$file")" in

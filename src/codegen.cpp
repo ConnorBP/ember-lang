@@ -1,5 +1,6 @@
 #include "codegen.hpp"
 #include "checked_arith.hpp"
+#include "trap_locs.hpp"  // GA-DIAG-04: FnDebugLocs, debug_trap_capture_fn
 #include "x64_numconv_emit.hpp"  // D4: shared float -> int saturating sequence
 #include "stmt_walk.hpp"  // walk_if: shared IfStmt traversal for prescan/count passes
 #include "engine.hpp"
@@ -372,8 +373,38 @@ struct CG {
     };
     std::vector<PendingNative> pending_natives;
 
+    // GA-DIAG-04: pc -> (line, col) table, only under --debug
+    // (CodeGenCtx::debug_trap_locs); null keeps release output untouched.
+    std::shared_ptr<FnDebugLocs> dbg;
+    Loc dbg_cur{0, 0};
+    // Notes a node's loc on entry and re-notes the enclosing node's loc on exit,
+    // so code emitted after a child (e.g. the bounds check after the index) is
+    // attributed to the parent, matching ThinIR lowering.
+    struct DbgLocScope {
+        CG& cg; Loc saved;
+        DbgLocScope(CG& c, Loc l) : cg(c), saved(c.dbg_cur) {
+            if (cg.dbg && l.line != 0) {
+                cg.dbg_cur = l;
+                cg.dbg->note(uint32_t(cg.e.code.size()), l.line, l.col);
+            }
+        }
+        ~DbgLocScope() {
+            cg.dbg_cur = saved;
+            if (cg.dbg) cg.dbg->note(uint32_t(cg.e.code.size()), saved.line, saved.col);
+        }
+        DbgLocScope(const DbgLocScope&) = delete;
+        DbgLocScope& operator=(const DbgLocScope&) = delete;
+    };
+    // Bounds-check operands for the capture call.
+    struct TrapOps { Reg idx; bool len_imm; Reg len; int64_t len_v; };
+
     CG(const CodeGenCtx& c, const FuncDecl& fn) : ctx(c), f(fn) {
         enable_local_regalloc = c.enable_local_regalloc;
+        if (c.debug_trap_locs) {
+            dbg = std::make_shared<FnDebugLocs>();
+            dbg->fn = fn.ns.empty() ? fn.name : fn.ns + "::" + fn.name;
+            dbg->smap = c.debug_source_map;
+        }
     }
 
     void emit_native(Reg dst, void* ptr, const std::string& name,
@@ -558,11 +589,12 @@ struct CG {
     // "RUNTIME: array bounds exceeded" - a less specific description, but a
     // script-crashing bounds violation either way, with the process staying
     // alive exactly as required.
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
         e.cmp_reg_reg(idx_reg, len_reg); // sets flags from idx-len
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok); // idx < len (unsigned) -> in bounds, continue
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        { TrapOps o{idx_reg, false, len_reg, 0};
+          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &o : nullptr); }
         e.bind(ok);
     }
     // Same idea, but against a compile-time-known length (a fixed array's N).
@@ -577,7 +609,8 @@ struct CG {
         e.cmp_reg_imm32(idx_reg, int32_t(len));
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        { TrapOps o{idx_reg, true, Reg::rax, len};
+          emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", &o); }
         e.bind(ok);
     }
 
@@ -593,7 +626,7 @@ struct CG {
     // return when a stub is set (longjmp), so live values are irrelevant; when
     // the stub is null the ud2 kills the process, also irrelevant. So we can
     // freely clobber rax/rcx/rdx/r8 here.
-    void emit_trap(int reason_ord, const char* detail) {
+    void emit_trap(int reason_ord, const char* detail, const TrapOps* ops = nullptr) {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
@@ -603,6 +636,27 @@ struct CG {
             // parity (normally 0; 8 while a temporary value is pushed).
             const int32_t call_frame = e.win64_call_frame_size(32);
             e.sub_reg_imm32(Reg::rsp, call_frame);
+            // GA-DIAG-04: under --debug, record the trap site (and bounds operands)
+            // before the unchanged stub sequence below.
+            if (dbg) {
+                if (const void* cap = debug_trap_capture_fn(TrapCaptureAbi::Win64, ops != nullptr)) {
+                    if (ops) {
+                        auto staging = [](Reg r) { return r == Reg::r10 || r == Reg::r11; };
+                        if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
+                            throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+                        e.mov_reg_reg(Reg::r10, ops->idx);
+                        if (ops->len_imm) mov_imm64(Reg::r11, ops->len_v);
+                        else              e.mov_reg_reg(Reg::r11, ops->len);
+                    }
+                    if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
+                    else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
+                    e.mov_reg_reg(Reg::rdx, Reg::rbp);
+                    if (ops) { e.mov_reg_reg(Reg::r8, Reg::r10); e.mov_reg_reg(Reg::r9, Reg::r11); }
+                    mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(cap)));
+                    e.require_win64_call_alignment();
+                    e.call_reg(Reg::rax);
+                }
+            }
             // rcx = context_t* (the trap stub's first arg). B1: from r14 (the per-call
             // context register) when use_context_reg; else the baked imm64 ptr.
             if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
@@ -3058,6 +3112,7 @@ struct CG {
         // A shape that is rejected AFTER some of its code was emitted must
         // not let the caller fall back to re-evaluating it (double side
         // effects); that can only be an internal inconsistency -> fail.
+        DbgLocScope dbg_scope(*this, ex.loc);
         const size_t before = e.code.size();
         if (emit_place_impl(ex, p)) return true;
         if (e.code.size() != before) cg_fail("place expression rejected after partial emission");
@@ -3536,6 +3591,7 @@ void load_rbp_to_rax(CG& cg, int32_t off) {
 // value's exact width.)
 
 void CG::eval(const Expr& ex) {
+    DbgLocScope dbg_scope(*this, ex.loc);
     safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::eval");
     HoldScope eval_hold(*this, dynamic_cast<const ViewExpr*>(&ex) ? gc_hold : false);
     if (auto* lit = dynamic_cast<const IntLit*>(&ex)) {
@@ -4941,11 +4997,11 @@ void CG::eval(const Expr& ex) {
             if (!proven) {
                 if (v->hi) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::r9, 1);          // len + 1 (len <= INT64_MAX)
-                    emit_bounds_check_reg(Reg::rcx, Reg::rdx);         // hi (unsigned) <= len
+                    emit_bounds_check_reg(Reg::rcx, Reg::rdx, false);  // hi (unsigned) <= len
                 }
                 if (v->lo) {
                     e.lea_reg_mem_disp(Reg::rdx, Reg::rcx, 1);         // hi + 1
-                    emit_bounds_check_reg(Reg::r8, Reg::rdx);          // lo (unsigned) <= hi
+                    emit_bounds_check_reg(Reg::r8, Reg::rdx, false);   // lo (unsigned) <= hi
                 }
             }
             const int32_t width = value_bytes(bt->elem.get(), ctx.structs);
@@ -5121,6 +5177,7 @@ void CG::exec_block(const Block& b) {
 }
 
 void CG::exec_stmt(const Stmt& s) {
+    DbgLocScope dbg_scope(*this, s.loc);
     const size_t gc_mark = stmt_gc_roots.size();
     exec_stmt_body(s);
     flush_stmt_gc_roots(gc_mark, true);
@@ -6931,6 +6988,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     out.non_serializable_reason = std::move(cg.non_serializable_reason);
     out.gc_frame_map = std::move(cg.gc_map);  // precise GC frame map (null when off)
     out.bytes = std::move(cg.e.code);
+    out.debug_locs = std::move(cg.dbg);   // GA-DIAG-04 (null unless --debug)
     return out;
 }
 

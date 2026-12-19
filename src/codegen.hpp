@@ -12,12 +12,15 @@
 #include "ember_pass.hpp"    // Red 5: PassRunReport / CheckedRunOptions for compile_func_checked
 #include "dispatch_abi.hpp"  // TargetArch, kDefaultTargetArch
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace ember {
+
+struct SourceMap;  // source_map.hpp (CodeGenCtx::debug_source_map)
 
 // Forward decl: the pass manager (Stage C) is defined in ember_pass.hpp.
 // Used by CodeGenCtx::pass_manager (run IR optimization passes between
@@ -150,6 +153,14 @@ struct CodeGenCtx {
     // compile; setting only one gives mixed semantics (wrapping folds next to
     // run-time traps). Set both from one source (ember_cli: --debug).
     bool checked_arith = false;
+    // GA-DIAG-04: when true, JIT emitters record a pc -> (line, col) table per
+    // function (CompiledFn::debug_locs) and capture the trap location before
+    // calling the trap stub; the interpreter fills context_t::last_trap_loc.
+    // Hosts set both fields from the same --debug source as checked_arith.
+    // Off (the default): no table, no extra code, release output unchanged.
+    bool debug_trap_locs = false;
+    // File mapping for the report (resolve_imports fills it); null = "<script>".
+    std::shared_ptr<const SourceMap> debug_source_map;
 
     // Coarse execution budget (§3): each function entry charges the existing
     // recursive block_cost(body) after frame/parameter setup; loop back-edges

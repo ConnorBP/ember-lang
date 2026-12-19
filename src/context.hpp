@@ -53,6 +53,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "store_context.hpp"  // StoreQuota (per-context extension-store quota)
 #include "gc_roots.hpp"  // ember::gc::GcFrameRecord, GcGlobalRoots (precise GC root scanning)
 
@@ -144,6 +145,31 @@ enum class TrapReason : uint8_t {
 
 // Highest valid TrapReason ordinal (deserializers reject anything above it).
 constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::OutOfMemory);
+
+// ---- GA-DIAG-04: where a runtime trap happened (debug builds only) ----
+// One source position: file (mapped through the SourceMap, "<script>" with
+// none), 1-based line/col (0 = unknown) and the function name.
+struct TrapFrame {
+    std::string fn, file;
+    uint32_t line = 0, col = 0;
+};
+constexpr size_t kMaxTrapCallers = 8;
+// Filled by code compiled with CodeGenCtx::debug_trap_locs (every JIT backend)
+// and by the interpreter under the same flag; empty (known == false) otherwise.
+// Hosts read it after the trap stub fires and BEFORE reset_for_call().
+struct TrapLocation {
+    bool known = false;
+    TrapFrame site;
+    std::vector<TrapFrame> callers;   // innermost first, at most kMaxTrapCallers
+    bool callers_truncated = false;
+    uint8_t operand_count = 0;        // 2 for a bounds check: {index, length}
+    int64_t operands[2] = {0, 0};
+    int64_t thrown_value = 0;         // context_t::thrown_value at the trap
+    // D7: the effective trap was a PENDING trap (raise_pending_trap) that the JIT only
+    // noticed at its next budget check; `site` is where it was noticed, not where the
+    // native ran. Set by effective_trap_loc(); format_trap_message qualifies the site.
+    bool via_pending = false;
+};
 
 struct context_t {
     // ---- POD PREFIX: the fields JIT'd code reads via [ctx_reg + off]. ----
@@ -259,7 +285,12 @@ struct context_t {
     TrapReason pending_trap = TrapReason::None;
     std::string pending_detail;
 
+    // GA-DIAG-04: the location of the last trap (debug builds only). Appended
+    // AFTER every field JIT code reads at a baked offset; keep it last.
+    TrapLocation last_trap_loc;
+
     void reset_for_call() {
+        if (last_trap_loc.known) last_trap_loc = TrapLocation{};   // guarded: release stays free
         pending_trap = TrapReason::None;
         pending_detail.clear();
         // Required after longjmp recovery: balanced leave instructions on the
@@ -311,7 +342,9 @@ struct context_offsets {
 // The trap-stub function signature: a host-provided C function the JIT'd
 // code calls (never returns) when a trap fires. It must longjmp to the
 // innermost context_t checkpoint. The `reason` + `detail` let it record
-// what happened on the context before the longjmp.
+// what happened on the context before the longjmp. Code compiled with
+// CodeGenCtx::debug_trap_locs also fills context_t::last_trap_loc just before
+// this stub is called (see docs/spec/SAFETY_AND_SANDBOX.md).
 //   void my_trap(ember::context_t* ctx, ember::TrapReason reason, const char* detail);
 using TrapStub = void(*)(context_t*, TrapReason, const char*);
 
@@ -352,6 +385,14 @@ inline TrapReason effective_trap(const context_t& c) {
 }
 inline const std::string& effective_trap_detail(const context_t& c) {
     return c.pending_trap != TrapReason::None ? c.pending_detail : c.last_error;
+}
+// The location to report next to effective_trap(): last_trap_loc, flagged when the
+// reported reason is a pending trap (the captured site is then only where the next
+// budget check noticed it). Call it BEFORE reset_for_call().
+inline TrapLocation effective_trap_loc(const context_t& c) {
+    TrapLocation l = c.last_trap_loc;
+    if (l.known && c.pending_trap != TrapReason::None) l.via_pending = true;
+    return l;
 }
 
 // The context whose script code an extension-created OS thread is running
