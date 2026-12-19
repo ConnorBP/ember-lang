@@ -1,0 +1,64 @@
+// expect: 14
+// Win64 tree-walker GC rooting (GCV-3): a compound / ++ target whose base is a GC object keeps that
+// object rooted while the right-hand side (or the index) runs a collecting call, so the write lands in
+// the old object, never in a block the collect freed and a later `new` reused. Also inside functions
+// with defer / match / for-each, which always compile through the tree-walker on Win64.
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; parts: i64[..6]; n: i64; inner: Inner; next: *Box; }
+global g: *Box = null;
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+// Four fresh boxes full of 99s: they reuse any block the collect just freed.
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; k.a[0] = 99; k.inner.arr[2] = 99; k.inner.m = 99; push(k.parts, 99); push(k.parts, 99); return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn drop_g(ret: i64) -> i64 { g = null; freed += gc_collect(); junk4(); return ret; }
+fn coll(ret: i64) -> i64 { freed += gc_collect(); junk4(); return ret; }
+fn mk() -> *Box { let b = new Box(); b.a[4] = 7; b.a[0] = 7; b.n = 7; b.inner.arr[2] = 7; b.inner.m = 7; push(b.parts, 7); push(b.parts, 7); return b; }
+// Drop everything, collect the garbage, then start from one live box in g.
+fn fresh() -> i64 { g = null; k1 = null; k2 = null; k3 = null; k4 = null; let k: i64 = gc_collect(); g = mk(); freed = 0; return 0; }
+// The junk boxes still hold 99 everywhere: no write landed in a reused block.
+fn junk_ok() -> bool { return k1.n == 99 && k2.n == 99 && k3.n == 99 && k4.n == 99 && k1.a[4] == 99 && k2.a[4] == 99 && k3.a[4] == 99 && k4.a[4] == 99 && k1.inner.m == 99 && k2.inner.m == 99 && k3.inner.m == 99 && k4.inner.m == 99; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+struct Q { q: Inner[2]; }
+struct FB { x: f64; }
+global gq: *Q = null;
+global gf: *FB = null;
+global bx: *i64 = null;
+fn mkq() -> *Q { let x = new Q(); x.q[1].arr[2] = 7; x.q[1].m = 7; return x; }
+fn drop_q(ret: i64) -> i64 { gq = null; freed += gc_collect(); junk4(); return ret; }
+fn drop_f(ret: f64) -> f64 { gf = null; freed += gc_collect(); junk4(); return ret; }
+fn drop_bx(ret: i64) -> i64 { bx = null; freed += gc_collect(); junk4(); return ret; }
+fn c_field() -> i64 { fresh(); g.n += drop_g(0); return pass(junk_ok() && freed == 0); }
+fn c_elem() -> i64 { fresh(); g.a[4] += drop_g(0); return pass(junk_ok() && freed == 0); }
+fn c_elem_idx_call() -> i64 { fresh(); g.a[drop_g(4)] += 0; return pass(junk_ok() && freed == 0); }
+fn c_nested() -> i64 { fresh(); g.inner.m += drop_g(0); return pass(junk_ok() && freed == 0); }
+fn c_nested_idx() -> i64 { fresh(); g.inner.arr[drop_g(2)] += 0; return pass(junk_ok() && freed == 0); }
+fn c_call_base() -> i64 { fresh(); mk().n += coll(0); return pass(junk_ok() && freed == 0); }
+fn c_deref() -> i64 { fresh(); bx = new i64(7); freed = 0; *bx += drop_bx(0); return pass(junk_ok() && freed == 0); }
+fn c_postinc() -> i64 { fresh(); g.a[drop_g(4)]++; return pass(junk_ok() && freed == 0); }
+fn c_float() -> i64 { fresh(); gf = new FB(); gf.x = 7.0; freed = 0; gf.x += drop_f(0.0); return pass(junk_ok() && freed == 0); }
+fn c_rhs_new() -> i64 { fresh(); g.n += (new Box { n: drop_g(0) }).n; return pass(junk_ok() && freed == 0); }
+fn c_two_level() -> i64 { fresh(); gq = mkq(); freed = 0; gq.q[1].arr[2] += drop_q(0); return pass(junk_ok() && freed == 0); }
+fn w_defer() -> i64 { defer g.n += drop_g(0); return 0; }
+fn c_defer() -> i64 { fresh(); w_defer(); return pass(junk_ok() && freed == 0); }
+fn c_match() -> i64 {
+    fresh();
+    let k: i64 = 1;
+    match (k) { 1 => { g.n += drop_g(0); }, _ => {} }
+    return pass(junk_ok() && freed == 0);
+}
+fn c_foreach_fn() -> i64 {
+    fresh();
+    let mut c: i64[..4] = [1, 2, 3];
+    let mut s: i64 = 0;
+    for (x in c) { s += x; }
+    g.a[4] += drop_g(s - 6);
+    return pass(junk_ok() && freed == 0);
+}
+fn main() -> i64 {
+    return c_field() + c_elem() + c_elem_idx_call() + c_nested() + c_nested_idx() + c_call_base() + c_deref()
+         + c_postinc() + c_float() + c_rhs_new() + c_two_level() + c_defer() + c_match() + c_foreach_fn();
+}

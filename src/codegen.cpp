@@ -156,6 +156,11 @@ struct CG {
         if (best != free_temps.size()) {
             const int32_t off = free_temps[best].first;
             free_temps.erase(free_temps.begin() + std::ptrdiff_t(best));
+            if (gc_active() && gc_map && t) {   // a reused pooled temp now holds this type's GC words: they are roots too (GCV-3)
+                std::vector<int32_t> w;
+                collect_gc_ref_offsets(t, off, ctx.structs, w);
+                for (int32_t o : w) add_gc_ptr_slot(o);
+            }
             return off;
         }
         const int32_t off = alloc_local("__pooltmp$" + std::to_string(temp_counter++), t);
@@ -276,6 +281,75 @@ struct CG {
         gc_map->offs.push_back(off);
     }
     bool gc_active() const { return ctx.use_gc_env; }
+    // ---- statement-scoped GC roots (GCV-3) ----
+    // Tree-walker parity with thin_lower's stmt_gc_temps / durable_addr(is_gc_root).
+    // The tree-walker parks interior addresses and GC pointer values on the native
+    // stack (spills, pushes, the call-operand stash), which the precise collector
+    // does not scan, and interior pointers are never roots. So the OWNER object /
+    // the parked *T value is mirrored into a pooled rbp slot registered with
+    // add_gc_ptr_slot, held for the statement and zeroed at its end. The heap is
+    // non-moving, so the parked interior address stays valid while the owner is
+    // rooted. Emitted only when a collecting sub-expression follows the park
+    // (expr_may_collect), so call-free hot paths are unchanged, and only when
+    // gc_active() && gc_map (GC-off code is byte-identical).
+    //  gc_root_free  - pooled rooted slots (already registered in gc_map)
+    //  stmt_gc_roots - slots held by the statements being emitted
+    //  gc_hold       - the place being resolved is held across a collecting
+    //                  evaluation: emit_place_impl roots each GC owner it derefs
+    //                  (propagated only down a ViewExpr base chain; see eval())
+    std::vector<int32_t> gc_root_free;
+    std::vector<int32_t> stmt_gc_roots;
+    bool gc_hold = false;
+    struct HoldScope {
+        CG& cg; bool saved;
+        HoldScope(CG& c, bool v) : cg(c), saved(c.gc_hold) { c.gc_hold = v; }
+        ~HoldScope() { cg.gc_hold = saved; }
+    };
+    int32_t acquire_gc_root() {
+        int32_t off;
+        if (!gc_root_free.empty()) { off = gc_root_free.back(); gc_root_free.pop_back(); }
+        else { off = alloc_local("__gcroot$" + std::to_string(temp_counter++), &type_i64()); add_gc_ptr_slot(off); }
+        stmt_gc_roots.push_back(off);
+        return off;
+    }
+    void root_reg(Reg r) {
+        if (!gc_active() || !gc_map) return;
+        e.store_reg_mem(Reg::rbp, acquire_gc_root(), r);
+    }
+    void flush_stmt_gc_roots(size_t mark, bool release) {
+        if (stmt_gc_roots.size() <= mark) return;
+        mov_imm64(Reg::r11, 0);
+        for (size_t i = mark; i < stmt_gc_roots.size(); ++i) e.store_reg_mem(Reg::rbp, stmt_gc_roots[i], Reg::r11);
+        if (!release) return;
+        for (size_t i = mark; i < stmt_gc_roots.size(); ++i) gc_root_free.push_back(stmt_gc_roots[i]);
+        stmt_gc_roots.resize(mark);
+    }
+    static bool expr_may_collect(const Expr& x) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            if (found) return;
+            if (auto* c = dynamic_cast<const CallExpr*>(&n)) { if (!c->elided) found = true; return; }
+            if (auto* b = dynamic_cast<const BinExpr*>(&n)) { if (b->is_overload) found = true; return; }
+            if (auto* s = dynamic_cast<const StringLit*>(&n)) { if (s->implicit_to_string) found = true; return; }
+            if (dynamic_cast<const IntLit*>(&n) || dynamic_cast<const FloatLit*>(&n) || dynamic_cast<const BoolLit*>(&n) ||
+                dynamic_cast<const NullLit*>(&n) || dynamic_cast<const Ident*>(&n) || dynamic_cast<const UnaryExpr*>(&n) ||
+                dynamic_cast<const CastExpr*>(&n) || dynamic_cast<const TernaryExpr*>(&n) || dynamic_cast<const AssignExpr*>(&n) ||
+                dynamic_cast<const IndexExpr*>(&n) || dynamic_cast<const FieldExpr*>(&n) || dynamic_cast<const ViewExpr*>(&n) ||
+                dynamic_cast<const DerefExpr*>(&n) || dynamic_cast<const SizeofExpr*>(&n) || dynamic_cast<const OffsetofExpr*>(&n) ||
+                dynamic_cast<const EnumAccessExpr*>(&n) || dynamic_cast<const FnHandleExpr*>(&n) ||
+                dynamic_cast<const StructLit*>(&n) || dynamic_cast<const ArrayLit*>(&n)) return;
+            found = true;   // NewExpr, LambdaExpr, anything unknown
+        };
+        v.expr(x);
+        return found;
+    }
+    void root_gc_words_at(Reg base, int32_t off, const Type* t) {
+        if (!gc_active() || !gc_map || !t) return;
+        std::vector<int32_t> w;
+        collect_gc_ref_offsets(t, 0, ctx.structs, w);
+        for (int32_t o : w) { e.load_reg_mem(Reg::r11, base, off + o); e.store_reg_mem(Reg::rbp, acquire_gc_root(), Reg::r11); }
+    }
     // #20 lambda capture map (set when compiling a synthetic lambda fn):
     // capture name -> (byte offset within env, type, by_ref). The env_ptr is
     // the __env param (params[0]), whose frame slot is in `locals["__env"]`.
@@ -2622,8 +2696,11 @@ struct CG {
         const int32_t scratch_off = stash_size;  // script calls: first shadow qword
 
         // ---- target evaluation (before the frame: may contain calls) ----
+        std::vector<bool> later_collects(ops.size() + 1, false);
+        for (size_t i = ops.size(); i-- > 0;) later_collects[i] = later_collects[i + 1] || expr_may_collect(*ops[i].e);
         if (c.is_lambda_call) {
             eval(*c.lambda_target);               // rax = slot, rdx = env_ptr
+            if (later_collects[0]) root_reg(Reg::rdx);
         } else if (c.is_indirect) {
             eval(*c.indirect_target);             // rax = handle
             emit_call_target_guard(/*allow_cross=*/true);
@@ -2647,10 +2724,12 @@ struct CG {
             e.store_reg_mem(Reg::rsp, S0 + hidden_word * 8, Reg::r11);
         }
         // ---- evaluate + stash every operand ----
-        for (auto& op : ops) {
+        for (size_t oi = 0; oi < ops.size(); ++oi) {
+            auto& op = ops[oi];
             const int32_t off = S0 + op.slot0 * 8;
             if (op.is_struct) {
                 stash_struct_arg(op.e, op.ty, off, ctx.structs->at(op.ty->struct_name));
+                if (later_collects[oi + 1]) root_gc_words_at(Reg::rsp, off, op.ty);
             } else {
                 eval(*op.e);
                 if (op.words == 2) {
@@ -2662,6 +2741,7 @@ struct CG {
                 } else {
                     e.store_reg_mem(Reg::rsp, off, Reg::rax);
                 }
+                if (later_collects[oi + 1] && !(op.ty && op.ty->is_float())) root_gc_words_at(Reg::rsp, off, op.ty);
             }
         }
         std::vector<bool> word_is_float(size_t(n), false), word_is_f64(size_t(n), false);
@@ -2985,6 +3065,7 @@ struct CG {
     }
     bool emit_place_impl(const Expr& ex, Place& p) {
         if (static_place(ex, p)) return true;
+        const bool hold = gc_hold;
         if (auto* id = dynamic_cast<const Ident*>(&ex)) {
             if (gc_active() && byref_cell_locals.count(id->name)) {
                 auto it = locals.find(id->name);
@@ -2999,6 +3080,7 @@ struct CG {
         if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
             eval(*d->operand);
             emit_gc_deref_check(Reg::rax);
+            if (hold) root_reg(Reg::rax);
             e.mov_reg_reg(Reg::r11, Reg::rax);
             p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = d->ty;
             return true;
@@ -3009,6 +3091,7 @@ struct CG {
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
                 eval(*fl->base);
                 emit_gc_deref_check(Reg::rax);
+                if (hold) root_reg(Reg::rax);
                 e.mov_reg_reg(Reg::r11, Reg::rax);
                 bp = Place{}; bp.kind = Place::R11; bp.disp = 0; bp.ty = fl->base->ty->elem.get();
                 return apply_field(bp, fl->field, p);
@@ -3038,11 +3121,14 @@ struct CG {
         if (bt->is_slice) {
             // slice value -> rax (ptr) / rdx (len)
             Place bp;
+            {
+            HoldScope hs(*this, hold || expr_may_collect(*ix->index));
             if (emit_place(*ix->base, bp)) {
                 if (!bp.ty || !bp.ty->is_slice) return false;
                 load_two_words(bp);
             } else {
                 eval(*ix->base);                       // any slice-valued expression
+            }
             }
             if (index_is_leaf(*ix->index)) {
                 e.mov_reg_reg(Reg::r10, Reg::rax);     // ptr
@@ -3070,6 +3156,7 @@ struct CG {
         }
         // fixed array
         Place bp;
+        HoldScope hs_fixed(*this, hold || expr_may_collect(*ix->index));
         if (!emit_place(*ix->base, bp)) {
             // R2: a fixed-array VALUE that is not a place (`(c ? a : b)[i]`,
             // a same-type cast): materialize it once into a frame temp and
@@ -3080,6 +3167,7 @@ struct CG {
             const int32_t tmp = materialize_aggregate(*ix->base, ix->base->ty);
             bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = ix->base->ty;
         }
+        gc_hold = hold;
         if (!bp.ty || bp.ty->array_len == 0) return false;
         const bool spill = (bp.kind == Place::R11);
         if (spill) {
@@ -3424,6 +3512,8 @@ struct CG {
 
     void exec_block(const Block& b);
     void exec_stmt(const Stmt& s);
+    void exec_stmt_body(const Stmt& s);
+    void eval_flushed(const Expr& x) { const size_t m = stmt_gc_roots.size(); eval(x); flush_stmt_gc_roots(m, true); }
 };
 
 // proper store rax -> [rbp + disp32]
@@ -3447,6 +3537,7 @@ void load_rbp_to_rax(CG& cg, int32_t off) {
 
 void CG::eval(const Expr& ex) {
     safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::eval");
+    HoldScope eval_hold(*this, dynamic_cast<const ViewExpr*>(&ex) ? gc_hold : false);
     if (auto* lit = dynamic_cast<const IntLit*>(&ex)) {
         mov_imm64(Reg::rax, lit->v);
         return;
@@ -4164,6 +4255,7 @@ void CG::eval(const Expr& ex) {
                 used_r10 = true;
             } else {
                 e.push(Reg::rax);                    // lhs spills to stack (pre-Stage-1)
+                if (b->lhs->ty && b->lhs->ty->is_gc_ref && expr_may_collect(*b->rhs)) root_reg(Reg::rax);
             }
             eval(*b->rhs);
             e.mov_reg_reg(Reg::rcx, Reg::rax);       // rcx = rhs
@@ -4397,7 +4489,9 @@ void CG::eval(const Expr& ex) {
             if (cplace.kind == Place::R11) e.load_reg_mem(Reg::r11, Reg::rbp, cplace_slot);
         };
         if (a->compound && !dynamic_cast<const Ident*>(a->target.get())) {
-            if (!emit_place(*a->target, cplace)) cg_fail("unsupported compound-assignment target");
+            bool okp;
+            { HoldScope chs(*this, expr_may_collect(*a->value)); okp = emit_place(*a->target, cplace); }
+            if (!okp) cg_fail("unsupported compound-assignment target");
             if (cplace.kind == Place::R11) {
                 cplace_slot = alloc_ptr_slot();
                 e.store_reg_mem(Reg::rbp, cplace_slot, Reg::r11);
@@ -4577,6 +4671,7 @@ void CG::eval(const Expr& ex) {
                 e.sub_reg_imm32(Reg::rsp, 16);
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
                 else { e.store_reg_mem(Reg::rsp, 0, Reg::rax); if (two) e.store_reg_mem(Reg::rsp, 8, Reg::rdx); }
+                if (!fl && expr_may_collect(*a->target)) root_gc_words_at(Reg::rsp, 0, tt);
                 if (!emit_place(*a->target, p)) cg_fail("unsupported assignment target");
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm0, Reg::rsp, 0); }
                 else { e.load_reg_mem(Reg::rax, Reg::rsp, 0); if (two) e.load_reg_mem(Reg::rdx, Reg::rsp, 8); }
@@ -4796,11 +4891,14 @@ void CG::eval(const Expr& ex) {
         // then BoundsCheck(hi, len+1) and BoundsCheck(lo, hi+1) and the
         // result {ptr + lo*esz, hi - lo}. Order: base, lo, hi (as thin_lower).
         const bool base_slice = v->base->ty && v->base->ty->is_slice;
+        const bool vhold = gc_hold || (!(v->bounds_proven && !base_slice) &&
+                           ((v->lo && expr_may_collect(*v->lo)) || (v->hi && expr_may_collect(*v->hi))));
         if (base_slice || v->lo || v->hi) {
             const Type* bt = v->base->ty;
             if (!bt || !bt->elem || !(bt->is_slice || bt->array_len > 0))
                 cg_fail("unsupported '[..]' view base");
             int64_t n = 0;
+            HoldScope vhs(*this, vhold);
             if (base_slice) {
                 Place bp;
                 if (emit_place(*v->base, bp)) {
@@ -4819,6 +4917,7 @@ void CG::eval(const Expr& ex) {
                 n = int64_t(p.ty->array_len);
                 mov_imm64(Reg::rdx, n);
             }
+            gc_hold = false;
             const bool proven = v->bounds_proven && !base_slice;
             e.sub_reg_imm32(Reg::rsp, 32);
             e.store_reg_mem(Reg::rsp, 0, Reg::rax);
@@ -5022,6 +5121,11 @@ void CG::exec_block(const Block& b) {
 }
 
 void CG::exec_stmt(const Stmt& s) {
+    const size_t gc_mark = stmt_gc_roots.size();
+    exec_stmt_body(s);
+    flush_stmt_gc_roots(gc_mark, true);
+}
+void CG::exec_stmt_body(const Stmt& s) {
     safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::exec_stmt");
     // static_assert produces NO codegen (sema resolved it: true -> elided,
     // false / non-const -> compile error that never reaches here). Skip it
@@ -5267,6 +5371,7 @@ void CG::exec_stmt(const Stmt& s) {
             // Cleanup calls may clobber rax; the hidden-pointer ABI requires
             // the destination pointer to be returned there as well.
             e.load_reg_mem(Reg::rax, Reg::rbp, struct_ret_ptr_offset);
+            flush_stmt_gc_roots(0, false);
             emit_epilogue();
             return;
         }
@@ -5292,6 +5397,7 @@ void CG::exec_stmt(const Stmt& s) {
                 } else {
                     e.store_reg_mem(Reg::rsp, 0, Reg::rax);
                     if (is_two_word_ret) e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
+                    root_gc_words_at(Reg::rsp, 0, f.ret.get());
                 }
             }
         }
@@ -5308,11 +5414,12 @@ void CG::exec_stmt(const Stmt& s) {
             }
         }
         emit_catch_unwind_to(0);
+        flush_stmt_gc_roots(0, false);
         emit_epilogue();
         return;
     }
     if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
-        eval(*is->cond);
+        eval_flushed(*is->cond);
         e.cmp_reg_imm32(Reg::rax, 0);
         Label else_l = e.alloc_label(), end_l = e.alloc_label();
         e.jcc(Cond::e, else_l);
@@ -5330,7 +5437,7 @@ void CG::exec_stmt(const Stmt& s) {
         // `while(true){...;continue;}` loop completed under any budget.
         Label top = e.alloc_label(), latch = e.alloc_label(), end = e.alloc_label();
         e.bind(top);
-        eval(*ws->cond);
+        eval_flushed(*ws->cond);
         e.cmp_reg_imm32(Reg::rax, 0);
         e.jcc(Cond::e, end);
         // Item E ("hot local pinning"): entered after the condition check
@@ -5377,7 +5484,7 @@ void CG::exec_stmt(const Stmt& s) {
         exec_block(ds->body);
         loops.pop_back();
         e.bind(cond);
-        eval(*ds->cond); e.cmp_reg_imm32(Reg::rax, 0); e.jcc(Cond::e, end);
+        eval_flushed(*ds->cond); e.cmp_reg_imm32(Reg::rax, 0); e.jcc(Cond::e, end);
         emit_budget_check(loop_latch_cost(ds->body, ds->cond.get(), nullptr),
                           "budget exceeded at loop back-edge");
         e.jmp(body);
@@ -5564,7 +5671,7 @@ void CG::exec_stmt(const Stmt& s) {
         Label end_l = e.alloc_label();
         e.bind(cond_top);
         if (fs->cond) {
-            eval(*fs->cond);
+            eval_flushed(*fs->cond);
             e.cmp_reg_imm32(Reg::rax, 0);
             e.jcc(Cond::e, end_l);
         }
@@ -5589,7 +5696,7 @@ void CG::exec_stmt(const Stmt& s) {
         exec_block(fs->body);
         loops.pop_back();
         e.bind(step_l);
-        if (fs->step) eval(*fs->step);
+        if (fs->step) eval_flushed(*fs->step);
         // F109 (x86 side): cond + step run every iteration; charge them too.
         emit_budget_check(loop_latch_cost(fs->body, fs->cond.get(), fs->step.get()),
                           "budget exceeded at loop back-edge");
@@ -6491,6 +6598,14 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // Done after the frame is live (sub rsp) + rbx save, before the body. rax
     // is volatile + free here (no value live yet).
     cg.emit_gc_frame_record_prologue();
+    // Zero every GC frame-map slot at entry (parity with thin_emit's prologue
+    // zeroing): stale callee-frame words in mapped slots would otherwise pin
+    // dead objects nondeterministically. Out-of-line stub bound after the final
+    // epilogue (TC43 stack-probe pattern); r11 only, so arg registers survive.
+    const bool gc_zero = cg.gc_active() && cg.gc_map;
+    Label gc_zero_stub{}, gc_zero_back{};
+    size_t gc_zero_site = 0;
+    if (gc_zero) { gc_zero_stub = cg.e.alloc_label(); gc_zero_back = cg.e.alloc_label(); gc_zero_site = cg.e.code.size(); cg.e.jmp(gc_zero_stub); cg.e.bind(gc_zero_back); }
 
     // spill incoming params to frame slots (Win64: rcx/rdx/r8/r9 int, xmm0-3 float).
     // Done BEFORE the CPUID gate (cpuid clobbers rcx/rdx) and before the body.
@@ -6660,6 +6775,14 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // Implicit void return. exec_block already emitted the function body's
     // normal-fallthrough lexical cleanup before returning to us.
     cg.emit_epilogue();
+    if (gc_zero && cg.gc_map->offs.empty()) {
+        cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call
+    } else if (gc_zero) {
+        cg.e.bind(gc_zero_stub);
+        cg.mov_imm64(Reg::r11, 0);
+        for (int32_t o : cg.gc_map->offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
+        cg.e.jmp(gc_zero_back);
+    }
 
     // F9: back-patch the frame reservation from the final high-water mark.
     // R1: the pre-count above is a stale over-estimate (it sums every

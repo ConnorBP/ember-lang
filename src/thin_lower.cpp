@@ -423,6 +423,11 @@ struct ThinLowerer {
             const int32_t off = free_value_temps[best].first;
             free_value_temps.erase(free_value_temps.begin() + std::ptrdiff_t(best));
             live_value_temps.insert(off);
+            if (ctx.use_gc_env && t) {   // a reused slot now holds this type's GC words: they are roots too
+                std::vector<int32_t> gc_offs;
+                collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
+                for (int32_t go : gc_offs) add_gc_ptr_slot(go);
+            }
             return off;
         }
         const int32_t off = alloc_local(prefix + std::to_string(temp_counter++), t);
