@@ -271,9 +271,12 @@ async function openConsole(src) {
       if (errs.length) throw new Error('diag records: ' + errs.join(' | '));
       M._ec_log_clear();
     },
+    peak: 0,
     save(i) { return M.HEAP32[saves() + i]; },
     tick(mask) {
       const rc = M._ec_tick(mask);
+      const u = M._ec_stat(1);
+      if (u > api.peak) api.peak = u;
       if (rc !== 0) throw new Error('tick rc ' + rc + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
       const v = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()).split('\n').filter((s) => s.length).map(Number);
       M._ec_log_clear();
@@ -365,6 +368,8 @@ function fuzzOne(C, k, seed, nmoves) {
       if (bad) { fuzzFails++; check(false, 'fuzz stage ' + (k + 1) + ' ' + names[k] + ' seed ' + seed + ': ' + bad); }
     }
   }
+
+  check(C.peak > 0 && C.peak < 400000, 'work units: peak per tick ' + C.peak + ' (budget 1,000,000; test limit 400,000)');
 
   // 4. negative control: swap the gust directions in the cart; the fuzz must notice
   const mutated = cart.replace('dx=t==8?-1:(t==9?1:0)', 'dx=t==8?1:(t==9?-1:0)');
