@@ -192,9 +192,9 @@ fn build_lv28() {
     lv_fill(1, 8, 10, 1, M_STONE);
     lv_fill(3, 12, 6, 6, M_LAVA);
     lv_gate(3, 18, 6, 2, M_GATE_B, 0);
-    // the crucible line: a second lava vat behind Gate A, a channel with an 8-deep gap that wants a clay bridge
+    // the crucible line: a second lava vat on the same Gate B, a channel with an 8-deep gap that wants a clay bridge
     lv_fill(3, 26, 8, 6, M_LAVA);
-    lv_gate(11, 28, 2, 3, M_GATE_A, 0);
+    lv_gate(11, 28, 2, 3, M_GATE_B, 0);
     lv_fill(13, 28, 18, 3, M_EMPTY);
     lv_fill(20, 31, 4, 8, M_EMPTY);
     lv_basin(GOAL_LAVA, 26, 31, 6, 6, 20);

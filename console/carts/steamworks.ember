@@ -334,8 +334,8 @@ global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
 global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 // verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
-global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 780, 780, 1020, 900, 780, 780, 1020, 900, 1800, 900, 780, 1020, 780, 960, 780, 1560, 1020, 1440, 1200];
-global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1500, 1500, 1980, 1800, 1500, 1560, 1980, 1800, 3540, 1740, 1500, 1980, 1560, 1860, 1560, 3060, 1980, 2820, 2340];
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 780, 780, 1020, 900, 780, 780, 1020, 900, 1800, 900, 780, 1020, 780, 960, 780, 1560, 960, 1440, 1200];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1500, 1500, 1980, 1800, 1500, 1560, 1980, 1800, 3540, 1740, 1500, 1980, 1560, 1860, 1560, 3060, 1920, 2820, 2340];
 global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 0, 0, 8, 4, 12];
 global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 4, 4, 8, 4, 4, 4, 20, 4, 4, 4, 8, 8, 8, 12];
 global g_last_stars: i64 = 0;
@@ -2405,9 +2405,9 @@ fn build_lv28() {
     lv_fill(1, 8, 10, 1, M_STONE);
     lv_fill(3, 12, 6, 6, M_LAVA);
     lv_gate(3, 18, 6, 2, M_GATE_B, 0);
-    // the crucible line: a second lava vat behind Gate A, a channel with an 8-deep gap that wants a clay bridge
+    // the crucible line: a second lava vat on the same Gate B, a channel with an 8-deep gap that wants a clay bridge
     lv_fill(3, 26, 8, 6, M_LAVA);
-    lv_gate(11, 28, 2, 3, M_GATE_A, 0);
+    lv_gate(11, 28, 2, 3, M_GATE_B, 0);
     lv_fill(13, 28, 18, 3, M_EMPTY);
     lv_fill(20, 31, 4, 8, M_EMPTY);
     lv_basin(GOAL_LAVA, 26, 31, 6, 6, 20);

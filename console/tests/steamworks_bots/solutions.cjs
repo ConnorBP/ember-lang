@@ -169,10 +169,9 @@ module.exports = {
   },
   28: (p) => {
     p.clay([[20, 31], [22, 31]], 2);   // bridge the crucible channel's gap (8 clay)
-    p.valve(12, 29);                   // Gate A: lava runs to the crucible
     p.dig([[15, 20], [15, 21]]);       // first fuse plug
     p.dig([[25, 20], [25, 21]]);       // second fuse plug
-    p.valve(5, 18);                    // Gate B: the spark
+    p.valve(5, 18);                    // Gate B: one spark lights the fuse and sends the second vat to the crucible
     p.until((s) => s.goals[0].pct >= 100, 1500);
     p.dig([[41, 28]]);                 // the boiler's water drains to the basin
   },
@@ -223,14 +222,15 @@ module.exports.bad = {
        (p) => { p.valve(26, 19); p.wait(100); p.valve(14, 18); p.wait(900); }],                   // lava first: it swallows the water cup
   25: [(p) => { p.valve(8, 11); p.valve(8, 17); p.dig([[23, 22]]); p.wait(1500); },                // both gates open: the lava streams past the crucible
        (p, S) => { airlock(p, S, 1); p.wait(1500); },                                                // one dose is not enough
-       (p, S) => { airlock(p, S, 4); p.wait(1500); }],                                              // too many doses: the crucible spills into the water basin
+       (p, S) => { airlock(p, S, 4); p.wait(1500); },
+       (p) => { p.valve(8, 11); p.valve(8, 17); p.until((s) => s.goals[0].cur >= 30, 600); p.valve(8, 11); p.wait(300); p.valve(8, 17); p.dig([[23, 22]]); p.wait(1500); }],                                              // too many doses: the crucible spills into the water basin
   26: [(p) => { p.dig([[33, 32]]); p.wait(200); p.valve(13, 18); p.valve(39, 26); p.wait(1500); },   // drained the tray first: no water under the oil
        (p) => { p.valve(13, 18); p.wait(900); p.dig([[33, 32]]); p.wait(900); },                      // one boiler alone is not enough
        (p) => { p.valve(39, 26); p.wait(900); p.dig([[33, 32]]); p.wait(900); }],
   27: [(p) => { p.dig([[17, 10], [24, 10]]); p.valve(16, 6); p.wait(1500); }],                  // dug the gutter's roof instead of the channel
-  28: [(p) => { p.clay([[20, 31], [22, 31]], 2); p.valve(12, 29); p.valve(5, 18); p.wait(1500); p.dig([[41, 28]]); p.wait(600); },   // spark with the fuse plugs in place: the fire dies at the first plug
-       (p) => { p.valve(12, 29); p.dig([[15, 20], [15, 21]]); p.dig([[25, 20], [25, 21]]); p.valve(5, 18); p.wait(800); p.dig([[41, 28]]); p.wait(900); },   // no bridge: the gap swallows the lava
-       (p) => { p.clay([[20, 31], [22, 31]], 2); p.valve(12, 29); p.dig([[41, 28]]); p.dig([[15, 20], [15, 21]]); p.dig([[25, 20], [25, 21]]); p.valve(5, 18); p.wait(1500); }], // drained the boiler before the spark
+  28: [(p) => { p.clay([[20, 31], [22, 31]], 2); p.valve(5, 18); p.wait(1500); p.dig([[41, 28]]); p.wait(600); },   // spark with the fuse plugs in place: the fire dies at the first plug
+       (p) => { p.dig([[15, 20], [15, 21]]); p.dig([[25, 20], [25, 21]]); p.valve(5, 18); p.wait(800); p.dig([[41, 28]]); p.wait(900); },   // no bridge: the gap swallows the lava
+       (p) => { p.clay([[20, 31], [22, 31]], 2); p.dig([[41, 28]]); p.dig([[15, 20], [15, 21]]); p.dig([[25, 20], [25, 21]]); p.valve(5, 18); p.wait(1500); }], // drained the boiler before the spark
   29: [(p) => { p.valve(13, 18); p.valve(39, 24); p.dig([[6, 24]]); p.wait(1500); }],                // no clay on the channel gap: the pit swallows the lava
   30: [(p) => { p.clay([[17, 20]], 2); p.dig([[31, 28]]); p.dig([[11, 33]]); p.dig([[27, 15]]); p.until((s) => s.goals[1].cur >= 28, 1500); p.valve(24, 20); p.wait(1500); },   // no aqueduct bridge: the pit swallows the water
        (p) => { p.clay([[14, 35], [16, 35]], 2); p.dig([[31, 28]]); p.dig([[11, 33]]); p.dig([[27, 15]]); p.until((s) => s.goals[1].cur >= 28, 1500); p.valve(24, 20); p.wait(1500); },   // no channel plug: the gap swallows the lava
