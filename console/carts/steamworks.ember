@@ -2033,7 +2033,7 @@ fn build_lv14() {
     g_cy = 24;
 }
 
-// ---- Level 15: CLAY RATION (two roads to the basin: the upper one needs 12 clay, the lower one 8) ----
+// ---- Level 15: CLAY RATION (two roads to the basin: the upper one is a decoy with too little water above it, the lower one takes 8 clay) ----
 fn build_lv15() {
     lv_reset_base(8);
     // tall tank (174 water) behind a thick wall with two dirt plugs: the upper road and the lower road
@@ -2076,10 +2076,10 @@ fn build_lv16() {
     lv_fill(3, 22, 12, 6, M_WATER);
     lv_fill(3, 20, 12, 2, M_OIL);
     // the fuse: an oil-filled stone tube y=20..21, 32 cells long
-    lv_fill(15, 18, 35, 2, M_STONE);
-    lv_fill(15, 22, 35, 19, M_STONE);
+    lv_fill(15, 18, 36, 2, M_STONE);
+    lv_fill(15, 22, 36, 19, M_STONE);
     lv_fill(15, 20, 32, 2, M_OIL);
-    lv_fill(47, 20, 3, 2, M_STONE);
+    lv_fill(47, 20, 4, 2, M_STONE);
     // ignition: a lava vat over the fuse's far end, held by Gate B
     lv_fill(39, 9, 2, 9, M_STONE);
     lv_fill(47, 9, 2, 9, M_STONE);

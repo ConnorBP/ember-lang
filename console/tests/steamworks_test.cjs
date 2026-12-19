@@ -15,7 +15,8 @@
 // plus the level-select pager (wraps, pages, row swap, locked chambers) and a legacy save (unlocked 10, stars[9] set) that
 // must open chamber 11.
 //
-// --full adds the robustness sweep (8 seeds x 2 entry parities, waits jittered +-20 frames, plus a late start after 900 idle
+// --full adds the robustness sweep (8 seeds x 2 entry parities, waits jittered +-20 frames, 0-15 idle frames before every
+// dig / clay / valve press and a 6-24 frame reaction after every until() that had to wait, plus a late start after 900 idle
 // ticks: every run must win at the real 1,000,000-unit tick budget) and the stress case (every dirt cell dug and every gate
 // opened at once, 1500 ticks), checks the unit ceilings (play 720k, stress 850k), and prints the star thresholds each chamber
 // should carry in g_par3/g_par2/g_cpar3/g_cpar2: T3 = ceil60(1.5 W + 600), T2 = ceil60(3 W + 1200), C3 = max clay, C2 = C3 + 4
@@ -265,7 +266,9 @@ function menuPlay(S, src, lv, res) {
   let k = 0; while (S.s.mode === 2 && k++ < 120) S.tick(0);
   const last = lv === NUM_LEVELS;
   if (S.s.mode !== (last ? 5 : 3)) { res.ok = false; res.notes.push('win screen mode ' + S.s.mode + ' (want ' + (last ? 5 : 3) + ')'); return; }
-  if (S.slot(2 + lv - 1) < 1 || S.slot(2 + lv - 1) > 3) { res.ok = false; res.notes.push('stars slot ' + (2 + lv - 1) + ' = ' + S.slot(2 + lv - 1)); }
+  // chambers 11-30 carry par tables derived from the sweep's worst run, so the seed-7 scripted solution must earn all 3 stars
+  const wantStars = lv >= 11 ? [3, 3] : [1, 3];
+  if (S.slot(2 + lv - 1) < wantStars[0] || S.slot(2 + lv - 1) > wantStars[1]) { res.ok = false; res.notes.push('stars slot ' + (2 + lv - 1) + ' = ' + S.slot(2 + lv - 1) + ', want ' + wantStars.join('..')); }
   res.stars = S.slot(2 + lv - 1);
   const wantUnlock = last ? NUM_LEVELS : lv + 1;
   if (S.slot(1) !== wantUnlock) { res.ok = false; res.notes.push('unlocked slot ' + S.slot(1) + ' (want ' + wantUnlock + ')'); }

@@ -182,7 +182,8 @@ module.exports = {
   30: (p) => forge(p, { solve: 1 }),
 };
 
-// Negative controls: plausible wrong plays that must NOT win (steamworks_test --full runs each for 1500 frames).
+// Negative controls: plausible wrong plays that must NOT win (steamworks_test --full runs each one, for the waits written in it,
+// on seeds 7, 1, 3, 5 x entry parities 0, 1 with no input lag; a control that wins on any of those timelines fails the test).
 // They pin the puzzle: a level that a lazy play also clears has lost its idea.
 module.exports.bad = {
   11: [(p) => { p.valve(17, 12); p.valve(37, 10); p.wait(1500); }],                          // both gates open: the cistern hogs the tank
@@ -192,7 +193,7 @@ module.exports.bad = {
   14: [(p) => { p.dig([[24, 18]]); p.valve(26, 20); p.wait(1500); }],                       // Gate B open from the start: crucible 2 never fills
   15: [(p) => { p.dig([[8, 33]]); p.wait(1500); },                                          // no plugs: the gaps swallow the water
        (p) => { p.clay([[20, 34]], 2); p.dig([[8, 33]]); p.wait(1500); },                   // one plug of two
-       (p) => { p.dig([[8, 9]]); p.wait(1500); }],                                          // the short road needs 12 clay
+       (p) => { p.dig([[8, 9]]); p.wait(1500); }],                                          // the upper road: too little water sits above it
   16: [(p) => { p.valve(25, 30); p.wait(150); p.valve(43, 18); p.wait(1500); },              // drain first, no seal
        (p) => { p.valve(25, 30); p.valve(43, 18); p.wait(1500); },
        (p) => { p.valve(43, 18); p.valve(25, 30); p.wait(1500); }],
@@ -225,7 +226,8 @@ module.exports.bad = {
   28: [(p) => { p.clay([[20, 31], [22, 31]], 2); p.valve(5, 18); p.wait(1500); p.dig([[41, 28]]); p.wait(600); },   // spark with the fuse plugs in place: the fire dies at the first plug
        (p) => { p.dig([[15, 20], [15, 21]]); p.dig([[25, 20], [25, 21]]); p.valve(5, 18); p.wait(800); p.dig([[41, 28]]); p.wait(900); },   // no bridge: the gap swallows the lava
        (p) => { p.clay([[20, 31], [22, 31]], 2); p.dig([[15, 20], [15, 21]]); p.valve(5, 18); p.wait(1500); p.dig([[41, 28]]); p.wait(600); }], // only the first fuse plug dug: the fire dies at the second
-  // (draining the boiler before the spark is NOT a wrong play: the oil fire alone out-yields the boiled water, so it is a second, valid order)
+  // (draining the boiler before the spark is not listed: it wins on 3 of the 8 control timelines, so it is neither a reliable wrong
+  //  play nor a reliable second order; making it lose outright is queued in TODO.md with the chamber 28 redesign)
   29: [(p) => { p.valve(13, 18); p.valve(39, 24); p.dig([[6, 24]]); p.wait(1500); }],                // no clay on the channel gap: the pit swallows the lava
   30: [(p) => forge(p, { noBridge: 1 }),                                                      // no aqueduct bridge: the pit swallows the water
        (p) => forge(p, { noPlug: 1 }),                                                        // no channel plug: the gap swallows the lava
