@@ -2647,6 +2647,8 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
     };
     for (auto& blk : f.blocks) {
         std::unordered_map<int32_t, Fact> facts;  // frame_off -> last store
+        // Second-word VRegs (dst + 1) of typed pair LoadFrames in this block.
+        std::unordered_set<VReg> pair_word1;
         auto kill_overlapping = [&](int64_t begin, int64_t bytes) {
             for (auto it = facts.begin(); it != facts.end(); ) {
                 const int64_t off = it->first;
@@ -2717,6 +2719,18 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                 const Type* lty = in.meta.type;
                 const uint8_t lcls = value_class(lty);
                 const uint8_t lf32 = (lty && lty->prim == Prim::F32) ? 1 : 0;
+                // A lambda pair is lowered as a typed 16-byte LoadFrame plus a
+                // plain env-word LoadFrame (dst + 1). The plain env-word
+                // StoreFrame's kill_overlapping above replaced the pair fact
+                // with a word fact, so forwarding the env word alone would
+                // read the old env while the typed body-word load stays live:
+                // a later write of the variable then runs the new body on the
+                // old env (host SIGSEGV). Never forward a pair's second word.
+                if (lcls == 2 && lty && lty->is_lambda) {
+                    pair_word1.insert(in.dst + 1);
+                } else if (pair_word1.count(in.dst)) {
+                    continue;
+                }
                 if (it != facts.end() && it->second.forwardable &&
                     it->second.cls == lcls && it->second.width == in.meta.width &&
                     it->second.is_f32 == lf32 &&

@@ -293,6 +293,11 @@ fn sum_array() -> i32 {
 }
 ```
 
+
+### Evaluation order
+
+Operands of a binary operator and the receiver, callee and arguments of a call are evaluated left to right, once each. An operand that has been evaluated keeps its value when a later operand assigns the same variable: `f(p, (p = q))` passes the old `p` as the first argument and `q` as the second, and `p == (p = q)` compares the old `p` with `q`.
+
 ## sizeof and offsetof
 
 `sizeof(type)` and `offsetof(struct_type, field)` are both compile-time constants of type `u64`, folded by the compiler.

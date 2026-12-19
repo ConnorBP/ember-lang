@@ -2635,6 +2635,49 @@ void run_ssa_gc_root_home_checks() {
     ck(c.blocks[0].term.ret == 1, "SSA-GC control: with the home never written the slot is promoted");
 }
 
+// ─── forward must not split a lambda pair ───
+// Mirrors the IR of a lambda copy (`let g = f;`): a typed pair LoadFrame (body
+// word v1, env word v2 = v1 + 1) and a plain env-word LoadFrame, then a typed
+// pair StoreFrame and a plain env-word StoreFrame. The plain store replaces the
+// pair fact with a word fact; forwarding the later plain env-word load to a Move
+// of the old env, while the typed body-word load stays live, splits the pair
+// when the source is reassigned in between (new body on the old env: SIGSEGV).
+void run_forward_pair_split_checks() {
+    std::printf("\n--- forward vs lambda pairs ---\n");
+    static Type lam_ty = [] { Type t = type_i64(); t.is_lambda = true; return t; }();
+    auto run_fwd = [](ThinFunction& f) {
+        auto reg = std::make_unique<EmberPassRegistry>();
+        ext_opt::register_passes(*reg);
+        EmberPassManager pm; std::string err;
+        bool ok = build_pipeline_from_string("forward", *reg, pm, &err);
+        EmberAnalysisManager am;
+        if (ok) pm.run_checked(f, am);
+        return ok;
+    };
+    auto kept_load = [](const ThinFunction& f, int32_t off) {
+        for (const auto& in : f.blocks[0].instrs)
+            if (in.op == ThinOp::LoadFrame && in.meta.frame_off == off) return true;
+        return false;
+    };
+    ThinInstr l1 = mk(ThinOp::LoadFrame, 1, 0, 0, 0, -56); l1.meta.type = &lam_ty;
+    ThinInstr l2 = mk(ThinOp::LoadFrame, 2, 0, 0, 0, -48);
+    ThinInstr s1 = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -72); s1.meta.type = &lam_ty;
+    ThinInstr s2 = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -64);
+    ThinInstr l4 = mk(ThinOp::LoadFrame, 4, 0, 0, 0, -72); l4.meta.type = &lam_ty;
+    ThinInstr l5 = mk(ThinOp::LoadFrame, 5, 0, 0, 0, -64);
+    ThinFunction f = one_block({l1, l2, s1, s2, l4, l5}, 5);
+    ck(run_fwd(f), "FWD-PAIR: pipeline builds");
+    ck(kept_load(f, -64), "FWD-PAIR: the env-word load of a pair stays a LoadFrame");
+    // Control: a plain word store/load pair is still forwarded to a Move.
+    ThinInstr c1 = mk(ThinOp::ConstInt, 1, 0, 0, 7, -16);
+    ThinInstr cs = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -64);
+    ThinInstr cl = mk(ThinOp::LoadFrame, 2, 0, 0, 0, -64);
+    ThinFunction c = one_block({c1, cs, cl}, 2);
+    run_fwd(c);
+    const ThinInstr* d = def_of(c, 2);
+    ck(d && d->op == ThinOp::Move, "FWD-PAIR control: a plain store/load pair is still forwarded");
+}
+
 } // namespace
 
 int main() {
@@ -3132,6 +3175,7 @@ int main() {
     run_lsr_mod_source_checks();
     run_int_overflow_guard_checks();
     run_ssa_gc_root_home_checks();
+    run_forward_pair_split_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

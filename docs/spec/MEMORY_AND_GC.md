@@ -316,14 +316,44 @@ the way down.
 > with GC words registers those words as roots on reuse in both backends, and a
 > function whose frame map is empty emits no entry-zeroing stub.
 >
-> The ThinIR interpreter roots only through frame slots. A plain-word
-> `StoreFrame` never re-homes its source VReg, a plain-word `LoadFrame` is a
-> snapshot unless its slot is itself a GC root, and a slice pair is read as the
-> snapshot of its own definition (both words from one place). Two interpreter
-> shapes still track the rooted slot rather than a snapshot: a lambda `LoadFrame`
-> under precise GC, and a lambda-pair `StoreFrame` that adopts a home for an
-> unhomed source (TODO.md: "Interpreter Lambda-Pair `StoreFrame` Adoption Re-Homing Audit" and
-> "ARM64 vs x64 Rule for GC-Root-Homed Values").
+> **Cross-backend rule for GC-root-homed values.**
+>
+> *R1 (no unrooted copy).* Under precise GC a value whose natural home overlaps a
+> GC root slot, and any lambda `{body, env}` pair, is read from that rooted slot.
+> No backend copies it into an unscanned place. x64 and ARM64 give such a def no
+> private home; the ThinIR interpreter homes such a `LoadFrame` at the slot (its
+> value table is not scanned) and a `StoreFrame` never re-homes its source, for
+> plain words and lambda pairs alike. A slice pair is read as the snapshot of its
+> own definition (both words from one place).
+>
+> *R2 (left to right, each operand fixed when evaluated).* Operands of a binary
+> operator and the receiver, lambda call target and arguments of a call are
+> evaluated left to right, once each, and an evaluated operand keeps its value
+> when a later operand assigns the same variable (`two(p, (p = mk(5)))` passes
+> the old `p`). The tree-walker gets this from its `__gcroot$` parks. `thin_lower`
+> gets it by copying the already-loaded `*T` or lambda value (both words of a
+> pair) into a rooted statement temp (`__argsnap$N`, in `stmt_gc_temps`, zeroed at
+> statement end) when a later operand of the same call, or of `==`/`!=`, can write
+> the variable, and reading the consumer's operand from that temp. The invariant
+> is that no ordinary `LoadFrame` of a GC-root slot is used after a write to that
+> slot. A `{body, env}` pair is never split.
+>
+> A struct-by-value argument that is a named local is passed by its slot and
+> copied by the callee at the call, so `thin_lower` first copies it to a value
+> temp when a later operand writes the local, or when the local is view-exposed
+> and a later operand contains a call. This copy is not gated on GC. Its GC
+> words are roots while the call runs and are zeroed right after the call
+> instruction, on every path (the tree-walker clears its struct-arg parks at
+> statement end). The copy is dead once the call returns (a pointer the callee
+> returns is rooted as the call result), so ThinIR may free the old object one
+> `gc_collect()` earlier than the tree-walker.
+>
+> *Collection timing is not a cross-backend contract.* Values, traps and what
+> stays reachable are the same on every backend; how many objects a given
+> `gc_collect()` frees, and so the moment a dead object is reclaimed, may differ
+> between the tree-walker and ThinIR (and between pass specs). Fixtures that
+> compare backends observe values, or a collect at a statement boundary after the
+> object is dead on every backend.
 >
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the
