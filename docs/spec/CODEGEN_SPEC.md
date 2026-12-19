@@ -1099,7 +1099,10 @@ arg path:
   read, per §8's hidden-pointer or by-value struct-arg convention).
   In ThinIR the named local is first copied to a value temp when a later
   argument can write the local (or a call runs, or a later argument assigns through a slice view, while a view of it exists), so
-  the argument keeps its value from when it was evaluated.
+  the argument keeps its value from when it was evaluated. That value temp is
+  pooled: its GC words are zeroed right after the call instruction (never left
+  pending in `stmt_gc_temps` past the temp's release), so a re-acquired slot is
+  never cleared under its new occupant.
 - **General-expr arg** (new): the arg is a `StructLit` or a struct-returning
   `CallExpr`. Codegen synthesizes a **distinct compiler-hidden temp**
   (`__tmp$N`, one per arg — never reused within a single call), materializes the

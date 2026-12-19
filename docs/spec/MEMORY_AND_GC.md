@@ -341,7 +341,19 @@ the way down.
 > A struct-by-value argument that is a named local is passed by its slot and
 > copied by the callee at the call, so `thin_lower` first copies it to a value
 > temp when a later operand writes the local, or when the local is view-exposed
-> and a later operand contains a call. This copy is not gated on GC.
+> and a later operand contains a call. This copy is not gated on GC. Its GC
+> words are roots while the call runs and are zeroed right after the call
+> instruction, on every path (the tree-walker clears its struct-arg parks at
+> statement end). The copy is dead once the call returns (a pointer the callee
+> returns is rooted as the call result), so ThinIR may free the old object one
+> `gc_collect()` earlier than the tree-walker.
+>
+> *Collection timing is not a cross-backend contract.* Values, traps and what
+> stays reachable are the same on every backend; how many objects a given
+> `gc_collect()` frees, and so the moment a dead object is reclaimed, may differ
+> between the tree-walker and ThinIR (and between pass specs). Fixtures that
+> compare backends observe values, or a collect at a statement boundary after the
+> object is dead on every backend.
 >
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the

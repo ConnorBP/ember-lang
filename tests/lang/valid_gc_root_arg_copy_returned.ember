@@ -1,0 +1,37 @@
+// expect: 81
+// A struct-by-value argument copy (made because a later operand writes the local, or because
+// the local is view-exposed and a later operand calls) has its GC words zeroed right after
+// the call. A pointer the callee returns from that copy must stay alive as the call result:
+// here it is the only reference to the old box, and the next argument collects and refills
+// the heap with junk before keep() dereferences it. Every backend gives the tree-walker's value.
+struct Box { n: i64; }
+struct H { p: *Box; x: i64; }
+struct N { arr: i64[2]; p: *Box; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn getp(h: H, y: i64) -> *Box { return h.p; }
+fn getn(n: N, y: i64) -> *Box { return n.p; }
+fn idi(v: i64) -> i64 { return v; }
+fn junk() -> i64 { let mut i = 0; let mut s = 0; while (i < 64) { let j = mk(99); s = s + j.n; i = i + 1; } return s; }
+fn keep(b: *Box, z: i64) -> i64 { return b.n + z; }
+// later operand assigns the local: getp sees the old box (3), h.p is now 5
+fn a() -> i64 {
+    let mut h = H { p: mk(3), x: 0 };
+    let r = keep(getp(h, (h.p = mk(5)).n), gc_collect() * 0 + junk() * 0);
+    return r * 10 + h.p.n;
+}
+// view-exposed local plus a later call: the copy is made without any assignment
+fn v() -> i64 {
+    let mut n: N; n.p = mk(3); n.arr[0] = 1;
+    let s = n.arr[..];
+    let r = keep(getn(n, idi(5)), gc_collect() * 0 + junk() * 0);
+    n.p = mk(4);
+    return r * 10 + s[0];
+}
+// the same in a loop: 1+2+3+4+5
+fn l() -> i64 {
+    let mut h = H { p: mk(1), x: 0 };
+    let mut acc = 0; let mut i = 0;
+    while (i < 5) { acc = acc + keep(getp(h, (h.p = mk(i + 2)).n), gc_collect() * 0 + junk() * 0); i = i + 1; }
+    return acc;
+}
+fn main() -> i64 { return a() + v() + l(); }
