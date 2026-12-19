@@ -1584,6 +1584,32 @@ struct ThinLowerer {
         v.expr(e);
         return found;
     }
+    // (R2) Does e assign through a slice view (`s[i] = v`, `s[i] += v`,
+    // `n.arr[..][i] = v`)? That writes the viewed local without naming it, and
+    // without a call, so it must count like a call for the view-exposed test.
+    static bool expr_writes_via_slice(const Expr& e) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            auto* a = dynamic_cast<const AssignExpr*>(&n);
+            if (!a || !a->target) return;
+            const Expr* t = a->target.get();
+            while (t) {
+                if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                    if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
+                    t = fx->base.get(); continue;
+                }
+                if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                    if (ix->base && ix->base->ty && ix->base->ty->is_slice) { found = true; return; }
+                    if (ix->base && ix->base->ty && ix->base->ty->is_gc_ref) return;
+                    t = ix->base.get(); continue;
+                }
+                break;
+            }
+        };
+        v.expr(e);
+        return found;
+    }
     // (R2) Frame range overlap test.
     static bool ranges_overlap(const FrameRanges& r, int64_t lo, int64_t hi) {
         for (const auto& x : r) if (lo < x.second && x.first < hi) return true;
@@ -4960,7 +4986,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     for (size_t i = ops.size(); i-- > 0;) {
         later_writes[i] = later_writes[i + 1];
         collect_local_writes(*ops[i].e, later_writes[i]);
-        later_calls[i] = later_calls[i + 1] || expr_has_call(*ops[i].e);
+        later_calls[i] = later_calls[i + 1] || expr_has_call(*ops[i].e) || expr_writes_via_slice(*ops[i].e);
     }
     struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
     std::vector<Snap> snaps;
@@ -4980,6 +5006,13 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                         int32_t temp_off = acquire_value_temp("__tmp$", op.ty);
                         copy_frame_frame(temp_off, src, n, op.e->loc);
                         arg_value_temps.push_back(temp_off);
+                        if (ctx.use_gc_env) {
+                            // The copy's GC words are roots; clear them at statement
+                            // end so the old object is not retained (tree-walker frees it).
+                            std::vector<int32_t> gos;
+                            collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, gos);
+                            for (int32_t go : gos) stmt_gc_temps.push_back(go);
+                        }
                         src = temp_off;
                     }
                     in.args.push_back(0);

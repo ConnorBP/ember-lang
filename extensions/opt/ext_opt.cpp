@@ -2726,7 +2726,7 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                 // read the old env while the typed body-word load stays live:
                 // a later write of the variable then runs the new body on the
                 // old env (host SIGSEGV). Never forward a pair's second word.
-                if (lcls == 2) {
+                if (lcls == 2 && lty && lty->is_lambda) {
                     pair_word1.insert(in.dst + 1);
                 } else if (pair_word1.count(in.dst)) {
                     continue;

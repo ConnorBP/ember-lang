@@ -1,4 +1,4 @@
-// expect: 13
+// expect: 21
 // A struct-by-value local argument is copied when it is evaluated, so a later argument that
 // assigns the local, or calls something that writes it through a view, does not change the
 // copy the callee gets (ThinIR used to pass the local's slot and read it at the call). With a
@@ -27,4 +27,9 @@ fn c_plain() -> i64 { let mut n: N; n.a = 3; return pass(rn(n, (n.a = 5)) == 35)
 fn c_two() -> i64 { let mut n: N; n.a = 3; let mut m: N; m.a = 0; return pass(rn2(n, N { a: (n.a = 5), arr: m.arr }) == 35); }
 fn c_view() -> i64 { let mut n: N; n.arr[0] = 3; let s = n.arr[..]; return pass(rna(n, poke(s)) == 30 && n.arr[0] == 5); }
 fn c_view_inline() -> i64 { let mut n: N; n.arr[0] = 3; return pass(rna(n, poke(n.arr[..])) == 30); }
-fn main() -> i64 { return (c_gc_field() + c_plain() + c_two() + c_view() + c_view_inline()) * 2 + 3; }
+fn c_view_assign() -> i64 { let mut n: N; n.arr[0] = 3; let s = n.arr[..]; return pass(rna(n, (s[0] = 5)) == 35 && n.arr[0] == 5); }
+fn c_view_compound() -> i64 { let mut n: N; n.arr[0] = 3; let s = n.arr[..]; return pass(rna(n, (s[0] += 2)) == 35); }
+fn c_view_inline_assign() -> i64 { let mut n: N; n.arr[0] = 3; return pass(rna(n, (n.arr[..][0] = 5)) == 35); }
+// The copy's old `*T` is not retained past the statement (the tree-walker frees it).
+fn c_release() -> i64 { fresh(); let mut h = H { p: mk(3), x: 0 }; let r = rh(h, (h.p = mk(5)).n); let fr: i64 = gc_collect(); return pass(r == 35 && fr == 1); }
+fn main() -> i64 { return (c_gc_field() + c_plain() + c_two() + c_view() + c_view_inline() + c_view_assign() + c_view_compound() + c_view_inline_assign() + c_release()) * 2 + 3; }
