@@ -4,7 +4,10 @@
 // @cart.version: 1.0.0
 // @cart.version_code: 100
 // @cart.min_runtime_version: 10000
-// Ice-sliding puzzle (8 stages). 0=L 1=R 2=U 3=D 5=B 6=ST 7=SEL.
+// Ice-sliding puzzle (24 stages in 4 worlds, par stars). 0=L 1=R 2=U 3=D 5=B 6=ST 7=SEL.
+// Tiles (4 bits per cell): 0 ice, 1 wall, 2 snowdrift (stops you), 3 beacon, 4 gem, 5 thin ice (cracks to a
+// hole once left), 6 hole (reset), 7 start marker, 8-11 gust L/R/U/D (turns your slide), 12 ice block (kick it
+// by sliding into it; it fills the first hole it reaches), 13 portal (pairs; keeps your direction).
 
 global m:i64=0;global pau:i64=0;global tk:i64=0;global lv:i64=0;global mv:i64=0;
 global sc:i64=0;global hi:i64=0;global stc:i64=0;global gm:i64=0;global nb:i64=0;
@@ -13,8 +16,9 @@ global sl:i64=0;global sp:i64=0;global fc:i64=0;global fl:i64=0;global sk:i64=0;
 global qn:i64=0;global ms:i64=0;global ma:i64=0;global wp:i64=0;
 global bd:i64[8]=[0,0,0,0,0,0,0,0];
 global q:i64[36]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-const PAR:i64[8]=[4,6,9,9,8,11,14,15];
-const LV:i64[64]=[
+const NS:i64=24;
+const PAR:i64[24]=[4,6,9,9,8,11,14,15,9,9,10,9,11,12,13,17,2,8,9,9,13,12,13,15];
+const LV:i64[192]=[
 0x100000,0,0x100,0x10000000,0x10000,0x100000010,0x100000,0x3000100,
 0x1000000,0x400000,0x10,0x10000000,0x10000,0x400,0x100000,0x30000010,
 0x1000000000,0x4001000,0x200000,0x10000010,0x10000,0x40000200,0x100000,0x3001,
@@ -22,7 +26,23 @@ const LV:i64[64]=[
 0x10005000,0x10000,0x1004050010,0x200000,0x10500400,0x200,0x1005000,0x3000100,
 0x40010000,0x10000600,0x20000,0x60040010,0x100000,0x40000200,0x10000,0x30000060,
 0x4001005000,0x10000,0x100050020,0x4006000,0x200500001,0x100400,0x10060000,0x3000010,
-0x4001050000,0x2000010,0x100500400,0x400006000,0x50010020,0x600000,0x20004010,0x10300000
+0x4001050000,0x2000010,0x100500400,0x400006000,0x50010020,0x600000,0x20004010,0x10300000,
+0x1000000007,0x11111110,0x10000010,0x10111010,0x10031010,0x411111010,0x10,0x1000,
+0x131000000,0x20000200,0x1000000,0x2000200,0,0x2000002,0,0x40007,
+0x7,0x66666660,0x60000060,0x4060030064,0x60000060,0x66606660,0x20000,0x1000000401,
+0x2007,0x4002000020,0x20000,0x200000002,0x2002000,0x20000040,0x200000,0x3020000200,
+0x10007,0x3400000000,0x100000001,0x6656665666,0,0,0x20000040,0x1000,
+0x400100007,0x6000000000,0x40060,0x100000,0x1,0x40026000,0x10000040,0x3000610000,
+0x10007,0,0x1055555501,0x55455500,0x55554500,0x1055555501,0,0x3001001000,
+0x4000061007,0x60000,0x20050010,0x60100,0x100060040,0x50000,0x40060022,0x200060003,
+0x1000007,0,0,0x1000000000,0x3000900000,0x1000000000,0,0,
+0xb00007,0,0x10,0,0x300040,0x100000,0x400000001,0x10000,
+0xb999999997,0xb000000001,0xb100000400,0xb000000000,0xb030000010,0xb000000000,0xb0400000a0,0x88888888a0,
+0x10007,0xb0000,0x40,0x100091000,0,0x40000010,0xa0000,0x300000100,
+0x100007,0,0x40006000b0,0,0x600000090,0x1000020100,0xa0004006,0x3000060010,
+0x100007,0x55555550,0x500b0050,0x1050024050,0x50400950,0x55555550,0,0x3000010001,
+0x4000002007,0xb00000,0x2000000020,0x20009000,0x400,0x8000a0020,0x2000200,0x3000410010,
+0x4100007,0x40b99b9900,0x10020a00,0xb0030a00,0xb0024a01,0x88488a00,0x100000000,0x1000
 ];
 
 fn art(){
@@ -64,6 +84,35 @@ drums  1...4...2...4...|1...4.1.2...4...
 }
 // @tune glacier end
 
+fn stage_name(n:i64){
+ switch(n){
+  case 0: text("FIRST LIGHT"); return;
+  case 1: text("FROST GEMS"); return;
+  case 2: text("SNOWDRIFT"); return;
+  case 3: text("WHITEOUT"); return;
+  case 4: text("THIN ICE"); return;
+  case 5: text("SINKHOLES"); return;
+  case 6: text("FAULT LINE"); return;
+  case 7: text("ICEFALL"); return;
+  case 8: text("SPIRAL"); return;
+  case 9: text("DRIFT LADDER"); return;
+  case 10: text("MOAT"); return;
+  case 11: text("SNOWBLIND"); return;
+  case 12: text("THIN BRIDGE"); return;
+  case 13: text("POCKETS"); return;
+  case 14: text("CRUMBLE"); return;
+  case 15: text("CREVASSE"); return;
+  case 16: text("FIRST GUST"); return;
+  case 17: text("DOWNDRAFT"); return;
+  case 18: text("WIND TUNNEL"); return;
+  case 19: text("WEATHERVANE"); return;
+  case 20: text("CROSSWIND"); return;
+  case 21: text("THAW WIND"); return;
+  case 22: text("SQUALL"); return;
+  default: text("STORM EYE"); return;
+ }
+}
+
 fn at(x:i64,y:i64)->i64{return (bd[y]>>(x*4))&15;}
 
 fn fx(x:i64,y:i64,c1:i64,c2:i64,n:i64){
@@ -74,9 +123,10 @@ fn fx(x:i64,y:i64,c1:i64,c2:i64,n:i64){
 }
 
 fn load_lv(n:i64){
-lv=n;mv=0;sl=0;dx=0;dy=0;fl=0;gm=0;sp=0;gx=0;gy=n==3?1:0;px=0;py=gy*14;
-for(let mut y:i64=0;y<8;y+=1){bd[y]=LV[n*8+y];for(let mut x:i64=0;x<10;x+=1){if(at(x,y)==4){gm+=1;}}}
-let ws:i64=lv>=4?1:0;if(ws!=ms){ms=ws;music_section(ws==1?"summit":"main",1);}
+lv=n;mv=0;sl=0;dx=0;dy=0;fl=0;gm=0;sp=0;gx=0;gy=n==3?1:0;
+for(let mut y:i64=0;y<8;y+=1){bd[y]=LV[n*8+y];for(let mut x:i64=0;x<10;x+=1){let c:i64=at(x,y);if(c==4){gm+=1;}if(c==7){bd[y]-=7<<(x*4);gx=x;gy=y;}}}
+px=gx*14;py=gy*14;
+let ws:i64=lv%8>=4?1:0;if(ws!=ms){ms=ws;music_section(ws==1?"summit":"main",1);}
 let wa:i64=gm==0?14:6;if(wa!=ma){ma=wa;music_lane(2,wa);}
 }
 
@@ -86,10 +136,24 @@ for(let mut i:i64=4;i<36;i+=6){q[i]=0;}
 tune_glacier();music_section("main",0);music_lane(-1,-1);music_pause(0);load_lv(0);voice(1,8);tone(440,660,90);
 }
 
-fn ok(x:i64,y:i64)->bool{return x>=0&&x<10&&y>=0&&y<8&&at(x,y)!=1;}
+fn ok(x:i64,y:i64)->bool{return x>=0&&x<10&&y>=0&&y<8&&at(x,y)!=1&&at(x,y)!=12;}
+fn blk(x:i64,y:i64)->bool{return x>=0&&x<10&&y>=0&&y<8&&at(x,y)==12;}
+// Kick the ice block at (x,y) along (a,b): it slides over plain ice only and fills the first hole it meets.
+fn kick(x:i64,y:i64,a:i64,b:i64)->bool{
+ let mut bx:i64=x;let mut by:i64=y;
+ while(bx+a>=0&&bx+a<10&&by+b>=0&&by+b<8){
+  let c:i64=at(bx+a,by+b);
+  if(c==6){bd[by]-=12<<(bx*4);bd[by+b]-=6<<((bx+a)*4);fx(17+(bx+a)*14,27+(by+b)*14,15,7,6);voice(3,7);tone(200,90,120);return true;}
+  if(c!=0){break;}
+  bd[by]-=12<<(bx*4);bd[by+b]+=12<<((bx+a)*4);bx+=a;by+=b;
+ }
+ if(bx!=x||by!=y){voice(3,6);tone(260,140,70);fx(17+bx*14,27+by*14,7,15,3);return true;}
+ return false;
+}
 
 fn slide(a:i64,b:i64){
 if(a<0){fc=1;}else if(a>0){fc=0;}
+if(blk(gx+a,gy+b)){if(kick(gx+a,gy+b,a,b)){mv+=1;}else{voice(2,6);beep(150,40);}return;}
 if(!ok(gx+a,gy+b)){voice(2,6);beep(150,40);return;}
 dx=a;dy=b;sl=1;sp=0;mv+=1;voice(4,5);tone(1400,600,70);
 }
@@ -97,7 +161,7 @@ dx=a;dy=b;sl=1;sp=0;mv+=1;voice(4,5);tone(1400,600,70);
 fn step(){
  if(fl>0){fl-=1;if(fl==0){load_lv(lv);}return;}
  if(btnp(5)){voice(2,7);tone(300,180,80);load_lv(lv);return;}
- if(btnp(7)){load_lv((lv+1)%8);voice(0,7);beep(520,50);return;}
+ if(btnp(7)){load_lv((lv+1)%NS);voice(0,7);beep(520,50);return;}
  if(sl==0){
   if(btnp(0)){slide(-1,0);}else if(btnp(1)){slide(1,0);}
   else if(btnp(2)){slide(0,-1);}else if(btnp(3)){slide(0,1);}
@@ -119,9 +183,16 @@ fn step(){
    sl=0;wp=mv<=PAR[lv]?1:0;stc+=wp;sc+=100+wp*50;
    if(sc>hi){hi=sc;nb=1;save(0,hi);}
    music_duck(350);voice(1,9);tone(523,1047,200);fx(cx,cy,12,14,6);
-   m=lv>=7?3:2;tk=0;return;
+   m=lv>=NS-1?3:2;tk=0;return;
   }
   if(t==2){sl=0;voice(4,5);tone(500,240,55);fx(cx,cy,7,6,4);return;}
+  if(t>=8&&t<=11){dx=t==8?-1:(t==9?1:0);dy=t==10?-1:(t==11?1:0);voice(4,6);tone(800,1200,50);fx(cx,cy,7,15,3);}
+  if(t==13){
+   let mut k:i64=0;
+   while(k<80){if(at(k%10,k/10)==13&&k!=gy*10+gx){break;}k+=1;}
+   if(k<80){gx=k%10;gy=k/10;px=gx*14;py=gy*14;voice(1,7);tone(1500,500,90);fx(17+px,27+py,12,14,6);}
+  }
+  if(blk(gx+dx,gy+dy)){sl=0;kick(gx+dx,gy+dy,dx,dy);return;}
   if(!ok(gx+dx,gy+dy)){sl=0;voice(2,8);beep(160,50);fx(cx,cy,6,15,4);}
  }else{
   px=gx*14+dx*sp*5;py=gy*14+dy*sp*5;
@@ -146,16 +217,25 @@ fn draw_play(){
    else if(c==4){spr(1,ox+3,oy+3+((frame()/10+x+y)%2),0);}
    else if(c==5){color(15);rect(ox+1,oy+1,12,12);color(3);line(ox+2,oy+3,ox+8,oy+7);line(ox+8,oy+7,ox+11,oy+11);line(ox+4,oy+11,ox+8,oy+7);}
    else if(c==6){color(0);rect(ox+1,oy+1,12,12);color(1);rectb(ox+1,oy+1,12,12);pset(ox+3,oy+3,3);pset(ox+10,oy+9,3);}
+   else if(c>=8&&c<=11){
+    color(7);rect(ox+2,oy+2,10,10);color(15);let o:i64=(frame()/5)%3;
+    if(c==8){line(ox+9-o,oy+4,ox+5-o,oy+7);line(ox+5-o,oy+7,ox+9-o,oy+10);}
+    else if(c==9){line(ox+5+o,oy+4,ox+9+o,oy+7);line(ox+9+o,oy+7,ox+5+o,oy+10);}
+    else if(c==10){line(ox+4,oy+9-o,ox+7,oy+5-o);line(ox+7,oy+5-o,ox+10,oy+9-o);}
+    else{line(ox+4,oy+5+o,ox+7,oy+9+o);line(ox+7,oy+9+o,ox+10,oy+5+o);}
+   }
+   else if(c==12){color(5);rect(ox+1,oy+1,12,12);color(15);rect(ox+2,oy+2,10,3);color(7);rectb(ox+1,oy+1,12,12);pset(ox+9,oy+8,15);}
+   else if(c==13){let r:i64=(frame()/6)%2;color(r==0?15:9);rectb(ox+2,oy+2,10,10);color(r==0?9:15);rectb(ox+4,oy+4,6,6);color(0);rect(ox+5,oy+5,4,4);}
   }
  }
  if(fl==0||(fl/3)%2==0){spr(0,13+px,23+py,fc);}
  for(let mut i:i64=0;i<36;i+=6){if(q[i+4]>0){color(q[i+5]);rect(q[i]/16,q[i+1]/16,2,2);}}
  color(0);rect(0,0,160,15);color(3);rect(0,15,160,1);
- color(15);cursor(3,5);text("LV");num(lv+1);text("/8");
+ color(15);cursor(3,5);text("LV");num(lv+1);text("/");num(NS);
  color(7);cursor(34,5);text("MV ");num(mv);text("/");num(PAR[lv]);
  color(gm>0?13:14);cursor(84,5);text(gm>0?"GEM ":"OPEN");if(gm>0){num(gm);}
  color(12);cursor(120,5);text("SC");num(sc);
- color(5);cursor(6,136);text("ARROWS SLIDE  B RESET  SEL SKIP");
+ color(14);cursor(6,136);stage_name(lv);color(5);cursor(96,136);text("B RESET SEL SKIP");
  if(pau==1){color(0);rect(40,58,80,22);color(15);rectb(40,58,80,22);color(7);cursor(68,66);text("PAUSED");}
 }
 
@@ -178,7 +258,7 @@ color(7);cursor(38,64);text("MOVES ");num(mv);text("  PAR ");num(PAR[lv]);
 color(wp==1?14:5);cursor(46,74);text(wp==1?"PAR STAR +50!":"STAGE +100");
 if(tk>20&&frame()%40<26){color(13);cursor(46,92);text("START: NEXT");}
 }else{
-color(7);cursor(38,64);text("SCORE ");num(sc);color(14);cursor(38,74);text("PAR STARS ");num(stc);text("/8");
+color(7);cursor(38,64);text("SCORE ");num(sc);color(14);cursor(38,74);text("PAR STARS ");num(stc);text("/");num(NS);
 if(nb==1){color(12);cursor(58,84);text("NEW BEST!");}
 if(tk>35&&frame()%40<26){color(13);cursor(44,94);text("START: REPLAY");}
 }
