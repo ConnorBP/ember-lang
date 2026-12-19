@@ -28,6 +28,12 @@ fn level_load(idx: i64) {
     else if (g_lv == 21) { build_lv22(); }
     else if (g_lv == 22) { build_lv23(); }
     else if (g_lv == 23) { build_lv24(); }
+    else if (g_lv == 24) { build_lv25(); }
+    else if (g_lv == 25) { build_lv26(); }
+    else if (g_lv == 26) { build_lv27(); }
+    else if (g_lv == 27) { build_lv28(); }
+    else if (g_lv == 28) { build_lv29(); }
+    else if (g_lv == 29) { build_lv30(); }
     g_toast_kind = 0;
     g_toast_t = 90;
 }
@@ -78,6 +84,12 @@ fn draw_level_title(lv: i64) {
     else if (lv == 21) { text("22: TWIN TURBINES"); }
     else if (lv == 22) { text("23: RECLAIMED CLAY"); }
     else if (lv == 23) { text("24: CURTAIN WALL"); }
+    else if (lv == 24) { text("25: LAVA AIRLOCK"); }
+    else if (lv == 25) { text("26: DOUBLE BOILER"); }
+    else if (lv == 26) { text("27: STILL WATERS"); }
+    else if (lv == 27) { text("28: PRESSURE CHAIN"); }
+    else if (lv == 28) { text("29: LAST LIGHT"); }
+    else if (lv == 29) { text("30: MASTER FORGE"); }
 }
 
 fn draw_level_hint(lv: i64) {
@@ -105,4 +117,10 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 21) { text("FEED ONE TURBINE AT A TIME"); }
     else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
     else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
+    else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
+    else if (lv == 25) { text("RUN BOTH BOILERS AT ONCE"); }
+    else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
+    else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
+    else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }
+    else if (lv == 29) { text("EVERY TRICK YOU KNOW"); }
 }

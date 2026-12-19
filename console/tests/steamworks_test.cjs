@@ -197,6 +197,13 @@ function menuChecks(S, src) {
   press(S, BTN.D); check(S.s.sel === 10, 'DOWN swaps back');
   press(S, BTN.L); press(S, BTN.L); check(S.s.sel === 8, 'LEFT crosses back to page 1');
   if (NUM_LEVELS > 20) { pagerTo(S, 19); press(S, BTN.R); check(S.s.sel === 20, 'RIGHT crosses to page 3 (chamber 21)'); }
+  if (NUM_LEVELS >= 30) {
+    check(pagerTo(S, 29) && S.s.sel === 29, 'chamber 30 is reachable on page 3');
+    press(S, BTN.R); check(S.s.sel === 0, 'RIGHT from chamber 30 wraps to chamber 1');
+    press(S, BTN.L); check(S.s.sel === 29, 'LEFT from chamber 1 wraps to chamber 30');
+    press(S, BTN.U); check(S.s.sel === 24, 'UP from chamber 30 swaps rows inside page 3 (sel ' + S.s.sel + ')');
+    press(S, BTN.D); check(S.s.sel === 29, 'DOWN swaps back to chamber 30');
+  }
   if (NUM_LEVELS > 10) {
     const last = NUM_LEVELS - 1, alt = Math.floor(last / 10) * 10 + ((last % 10) + 5) % 10;
     pagerTo(S, last); press(S, BTN.U);
@@ -217,6 +224,11 @@ function menuChecks(S, src) {
   check(same, 'loading a legacy save rewrites nothing');
   bootSaved(S, src, 3, { 0: 3, 1: 1 });
   check(S.s.unlocked === 3, 'a partly cleared save keeps its unlocked count');
+  // a fully cleared save: every chamber at three stars (title shows STARS 90/90; total_stars is traced from the cart)
+  const full = {}; for (let i = 0; i < NUM_LEVELS; i++) full[i] = 3;
+  bootSaved(S, src, NUM_LEVELS, full);
+  check(S.s.stars === NUM_LEVELS * 3, 'a save with every chamber at 3 stars totals ' + NUM_LEVELS * 3 + ' (got ' + S.s.stars + ')');
+  check(S.s.unlocked === NUM_LEVELS, 'a fully cleared save keeps all ' + NUM_LEVELS + ' chambers unlocked');
 }
 
 // the real-menu play-through of one chamber: entry cost, A latch, scripted win, saves, then the win screen

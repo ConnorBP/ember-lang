@@ -1,5 +1,5 @@
 // ============================================================================
-// levels_d.ember - Deep Works: chambers 21-24
+// levels_d.ember - Deep Works and Grand Engine: chambers 21-30
 // ============================================================================
 
 // ---- Level 21: COOLING MOAT (lava skins the water to bridge the moat; the water below then drains to the basin) ----
@@ -88,3 +88,177 @@ fn build_lv24() {
     g_cy = 16;
 }
 
+
+// ============================================================================
+// Grand Engine: chambers 25-30
+// ============================================================================
+
+// ---- Level 25: LAVA AIRLOCK (Gate A over a lock chamber, Gate B under it: cycle them for fixed doses of lava) ----
+fn build_lv25() {
+    lv_reset_base(0);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // lava tank on the left: more than three doses
+    lv_fill(4, 3, 10, 7, M_LAVA);
+    lv_gate(7, 10, 4, 2, M_GATE_A, 0);
+    // the lock chamber: 4x4 = one dose
+    lv_fill(7, 12, 4, 4, M_EMPTY);
+    lv_gate(7, 16, 4, 2, M_GATE_B, 0);
+    // the drop shaft into the crucible; a spill channel one row above its rim leads to the water basin
+    lv_fill(7, 18, 4, 4, M_EMPTY);
+    lv_basin(GOAL_LAVA, 7, 22, 4, 8, 28);
+    lv_fill(11, 21, 3, 1, M_EMPTY);
+    lv_fill(14, 21, 8, 1, M_EMPTY);
+    lv_basin(GOAL_WATER, 14, 22, 8, 8, 52);
+    // the water tank behind a dirt plug at the basin's rim
+    lv_fill(25, 12, 9, 18, M_WATER);
+    lv_fill(22, 22, 3, 2, M_DIRT);
+    g_cx = 9;
+    g_cy = 14;
+}
+
+// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine) ----
+fn build_lv26() {
+    lv_reset_base(0);
+    lv_turbine(14, 2, 24, 4, 34);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // the hall rises straight to the turbine
+    lv_fill(14, 2, 24, 30, M_EMPTY);
+    // left boiler: a lava pool, the water tank beyond Gate A drops its stream on it
+    lv_fill(14, 28, 10, 4, M_LAVA);
+    lv_fill(3, 16, 9, 8, M_WATER);
+    lv_gate(12, 18, 2, 2, M_GATE_A, 0);
+    // the pillar keeps the two boilers apart and dams the water that piles on the crust
+    lv_fill(24, 20, 4, 12, M_STONE);
+    // right boiler: an oil film over a water tray, lit by lava from a vat behind Gate B
+    lv_fill(28, 28, 10, 4, M_WATER);
+    lv_fill(28, 26, 10, 2, M_OIL);
+    lv_fill(40, 22, 8, 6, M_LAVA);
+    lv_gate(38, 26, 2, 2, M_GATE_B, 0);
+    // the tray drains through a dirt sill into the water basin
+    lv_fill(32, 32, 2, 2, M_DIRT);
+    lv_basin(GOAL_WATER, 28, 34, 10, 4, 18);
+    g_cx = 20;
+    g_cy = 12;
+}
+
+// ---- Level 27: STILL WATERS (a calm breather: two dirt-filled channels, two gates, one shallow lava gutter) ----
+fn build_lv27() {
+    lv_reset_base(8);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // water: tank, Gate A, a dirt-filled channel and a drop shaft into the basin
+    lv_fill(3, 3, 12, 6, M_WATER);
+    lv_gate(15, 5, 2, 3, M_GATE_A, 0);
+    lv_fill(17, 5, 8, 3, M_DIRT);
+    lv_fill(25, 5, 3, 15, M_EMPTY);
+    lv_basin(GOAL_WATER, 23, 20, 8, 6, 40);
+    // the gutter: a lava pocket sleeps under three rows of dirt beneath the water channel
+    lv_fill(17, 8, 8, 3, M_DIRT);
+    lv_fill(17, 11, 6, 2, M_LAVA);
+    // lava: tank, Gate B, a dirt-filled channel and a drop into the crucible
+    lv_fill(3, 28, 10, 6, M_LAVA);
+    lv_gate(13, 30, 2, 3, M_GATE_B, 0);
+    lv_fill(15, 30, 10, 3, M_DIRT);
+    lv_fill(25, 30, 6, 3, M_EMPTY);
+    lv_basin(GOAL_LAVA, 25, 33, 6, 4, 22);
+    g_cx = 20;
+    g_cy = 6;
+}
+
+// ---- Level 28: PRESSURE CHAIN (prepare the plugs and the bridge, then one spark runs the chain: steam, water, lava) ----
+fn build_lv28() {
+    lv_reset_base(8);
+    lv_turbine(37, 2, 10, 4, 20);
+    // chimney walls above the boiler
+    lv_fill(33, 6, 2, 14, M_STONE);
+    lv_fill(49, 6, 2, 24, M_STONE);
+    // boiler: water y=22..27 under an oil film y=20..21, a dirt sill in its floor over the water basin
+    lv_fill(33, 22, 2, 8, M_STONE);
+    lv_fill(33, 28, 18, 13, M_STONE);
+    lv_fill(35, 22, 14, 6, M_WATER);
+    lv_fill(35, 20, 14, 2, M_OIL);
+    lv_fill(41, 28, 2, 2, M_DIRT);
+    lv_basin(GOAL_WATER, 37, 30, 10, 6, 28);
+    // the fuse: an oil-filled stone tube y=20..21 with two dirt plugs
+    lv_fill(1, 18, 32, 2, M_STONE);
+    lv_fill(1, 22, 32, 19, M_STONE);
+    lv_fill(6, 20, 29, 2, M_OIL);
+    lv_fill(14, 20, 2, 2, M_DIRT);
+    lv_fill(24, 20, 2, 2, M_DIRT);
+    lv_fill(1, 20, 2, 2, M_STONE);
+    lv_fill(3, 20, 3, 2, M_OIL);
+    // the spark: a lava vat over the fuse's end, held by Gate B
+    lv_fill(1, 9, 2, 9, M_STONE);
+    lv_fill(9, 9, 2, 9, M_STONE);
+    lv_fill(1, 8, 10, 1, M_STONE);
+    lv_fill(3, 12, 6, 6, M_LAVA);
+    lv_gate(3, 18, 6, 2, M_GATE_B, 0);
+    // the crucible line: a second lava vat behind Gate A, a channel with an 8-deep gap that wants a clay bridge
+    lv_fill(3, 26, 8, 6, M_LAVA);
+    lv_gate(11, 28, 2, 3, M_GATE_A, 0);
+    lv_fill(13, 28, 18, 3, M_EMPTY);
+    lv_fill(20, 31, 4, 8, M_EMPTY);
+    lv_basin(GOAL_LAVA, 26, 31, 6, 6, 20);
+    g_cx = 15;
+    g_cy = 22;
+}
+
+// ---- Level 29: LAST LIGHT (a forgiving reprise: steam, water and lava with generous margins and one clay plug) ----
+fn build_lv29() {
+    lv_reset_base(8);
+    lv_turbine(14, 2, 10, 4, 11);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // the steam hall over a lava pool; Gate A drops the water stream on the pool
+    lv_fill(14, 2, 10, 30, M_EMPTY);
+    lv_fill(14, 28, 10, 4, M_LAVA);
+    lv_fill(3, 16, 9, 8, M_WATER);
+    lv_gate(12, 18, 2, 2, M_GATE_A, 0);
+    // the water line: a dirt plug in the tank floor, a shaft, and the basin
+    lv_fill(6, 24, 2, 2, M_DIRT);
+    lv_fill(6, 26, 2, 8, M_EMPTY);
+    lv_basin(GOAL_WATER, 4, 34, 8, 3, 18);
+    // the lava line: a small vat behind Gate B, a channel whose floor has a deep gap, a drop into the crucible
+    lv_fill(40, 22, 4, 7, M_LAVA);
+    lv_gate(38, 24, 2, 2, M_GATE_B, 0);
+    lv_fill(28, 24, 10, 2, M_EMPTY);
+    lv_fill(28, 26, 4, 6, M_EMPTY);
+    lv_basin(GOAL_LAVA, 28, 32, 4, 4, 12);
+    lv_fill(34, 26, 2, 10, M_EMPTY);
+    g_cx = 18;
+    g_cy = 12;
+}
+
+// ---- Level 30: MASTER FORGE (finale: a finite lava stream split by Gate B, an oil fuse, and 12 clay for two gaps) ----
+fn build_lv30() {
+    lv_reset_base(12);
+    lv_turbine(37, 2, 10, 4, 20);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    lv_fill(37, 2, 10, 4, M_EMPTY);
+    // the boiler under the turbine: water below an oil film, fed by the fuse tube
+    lv_fill(35, 6, 14, 30, M_EMPTY);
+    lv_fill(35, 30, 14, 6, M_WATER);
+    lv_fill(35, 28, 14, 2, M_OIL);
+    // the fuse: an oil cup under Gate B, a tube with a dirt plug
+    lv_fill(22, 22, 6, 8, M_EMPTY);
+    lv_fill(28, 28, 7, 2, M_EMPTY);
+    lv_fill(22, 28, 13, 2, M_OIL);
+    lv_fill(31, 28, 2, 2, M_DIRT);
+    // the lava source: a finite stream down a chute onto the channel, where Gate B is the floor under its right end
+    lv_fill(27, 3, 1, 14, M_EMPTY);
+    lv_fill(27, 4, 1, 11, M_LAVA);
+    lv_fill(27, 15, 1, 2, M_DIRT);
+    lv_spout(27, 3, M_LAVA, 4, 40);
+    lv_fill(8, 17, 20, 3, M_EMPTY);
+    lv_gate(22, 20, 6, 2, M_GATE_B, 0);
+    // shut, the stream runs left along the channel into the crucible; a gap in its floor wants a clay plug
+    lv_fill(8, 20, 6, 2, M_EMPTY);
+    lv_basin(GOAL_LAVA, 8, 22, 6, 5, 28);
+    lv_fill(17, 20, 2, 10, M_EMPTY);
+    // the water line: a tank behind a dirt plug, a road with a gap over a pit, and the basin
+    lv_fill(3, 28, 8, 7, M_WATER);
+    lv_basin(GOAL_WATER, 21, 31, 8, 7, 26);
+    lv_fill(11, 32, 10, 3, M_EMPTY);
+    lv_fill(11, 32, 2, 3, M_DIRT);
+    lv_fill(14, 35, 4, 4, M_EMPTY);
+    g_cx = 20;
+    g_cy = 18;
+}
