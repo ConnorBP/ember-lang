@@ -392,14 +392,23 @@ function fuzzOne(C, k, seed, nmoves) {
   check(C.s.m === M_PLAY && C.s.lv === 4, 'select: expected to play stage 5 (m=' + C.s.m + ' lv=' + C.s.lv + ')');
   C.tap(SEL);
   check(C.s.m === M_SELECT && C.s.cur === 4, 'play SEL: m=' + C.s.m + ' cur=' + C.s.cur);
-  C.tap(B); check(C.s.m === M_TITLE, 'select B returns to the title (m=' + C.s.m + ')');
+  C.tap(B); check(C.s.m === M_PLAY && C.s.lv === 4, 'select B from play resumes the stage (m=' + C.s.m + ' lv=' + C.s.lv + ')');
+  // moves and score survive a SEL + A on the same stage
+  C.tap(R); C.wait(40);
+  const gx0 = C.s.gx, gy0 = C.s.gy;
+  C.tap(SEL); C.wait(4); C.tap(ST); C.wait(12);
+  check(C.s.m === M_PLAY && C.s.lv === 4 && (gx0 !== startOf(4).x || gy0 !== startOf(4).y) && C.s.gx === gx0 && C.s.gy === gy0, 'SEL + A on the same stage resumes in place (m=' + C.s.m + ' at ' + C.s.gx + ',' + C.s.gy + ' want ' + gx0 + ',' + gy0 + ')');
+  C.tap(SEL); C.wait(4); C.tap(L); C.tap(ST); C.wait(12);
+  check(C.s.m === M_PLAY && C.s.lv === 3, 'SEL + another stage restarts there (lv=' + C.s.lv + ')');
+  C.start(ALL_OPEN); C.wait(30); C.tap(ST); C.wait(12); C.tap(B); check(C.s.m === M_TITLE, 'select B from the title flow returns to the title (m=' + C.s.m + ')');
 
   // 2c. a 1.0.0 save (best score only): continue is stage 1, clearing it at par opens stage 2 and leaves slot 0 alone
   C.start([1485, 0, 0, 0]);
   C.wait(30); C.tap(ST); C.wait(12);
-  check(C.s.m === M_SELECT && C.s.cur === 0 && C.s.op === 1, 'old save: select m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
-  C.tap(R); C.tap(D);
-  check(C.s.cur === 0, 'old save: cursor left stage 1 (cur=' + C.s.cur + ')');
+  check(C.s.m === M_SELECT && C.s.cur === 7 && C.s.op === 8, 'old save: select m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
+  check(C.save(1) === 8, 'old save: migration saved slot 1 = ' + C.save(1));
+  for (let i = 0; i < 7; i++) C.tap(L);
+  check(C.s.cur === 0, 'old save: cursor back on stage 1 (cur=' + C.s.cur + ')');
   C.tap(ST); C.wait(12);
   {
     const s0 = startOf(0);
@@ -412,8 +421,8 @@ function fuzzOne(C, k, seed, nmoves) {
     }
   }
   check(C.s.m === M_CLEARED && C.s.stc === 1, 'old save: stage 1 not cleared at par (m=' + C.s.m + ')');
-  check(JSON.stringify([0, 1, 2, 3].map((i) => C.save(i))) === JSON.stringify([1485, 2, 1, 0]),
-    'old save: slots are ' + [0, 1, 2, 3].map((i) => C.save(i)) + ', want 1485,2,1,0');
+  check(JSON.stringify([0, 1, 2, 3].map((i) => C.save(i))) === JSON.stringify([1485, 8, 1, 0]),
+    'old save: slots are ' + [0, 1, 2, 3].map((i) => C.save(i)) + ', want 1485,8,1,0');
 
   // 3. differential fuzz, every stage
   let fuzzFails = 0;

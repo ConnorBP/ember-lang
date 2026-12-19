@@ -160,7 +160,8 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - **Bot test:** fixed seeds reach a target height with no unreachable ledge, and the test runs in `tools/check_console_web.sh`.
 - [x] **Glacier Slide 1.1: 40 Stages, Gusts/Portals/Ice Blocks & Stage Select** (`docs/ROADMAP.md#L2066`; user-requested 2026-12-18; built on `feat/glacier-more-levels`):
   - **Content:** 32 new hand-designed, named stages (40 total, five worlds) on top of the unchanged first 8. New tiles: start marker, gusts, portals and pushable ice blocks, each with a trap-free tutorial stage.
-  - **Saves:** slot 0 (best score) is kept; slot 1 = open stages, slots 2-3 = par-star bits (appended). Old saves keep working. The new stage select continues from the first open stage.
+  - **Saves:** slot 0 (best score) is kept; slot 1 = open stages, slots 2-3 = par-star bits (appended). Old saves keep working. The new stage select continues on the latest unlocked stage; SEL in play returns to the stage in progress (B or A on the same stage); 1.0 saves open the 8 old stages.
+  - [ ] **Glacier Slide pacing leftovers:** 24 STORM EYE (world 3 finale) is softer than stages 21-23 (0 dead ends, 24 optimal lines) and 35 PATCHWORK has a first move (L or R) whose only exits are a hole or B. ICE YARD and TAILWIND were swapped (now stages 38 and 36) to fix the breather curve. Queued, not fixed: each needs a hand redesign of a level grid plus re-verified par, beyond a playtest patch (docs/ROADMAP.md#L2066).
   - **Par:** every par is the BFS optimum, with gems, cracked ice, holes and blocks in the solver state.
   - **Test:** `console/tests/glacier_slide_test.cjs` (in `tools/check_console_web.sh`) re-solves the committed LV/PAR, plays every solution through the WASM module and fuzzes against a JS model.
   - **Release:** version 1.1.0 (110), meta size and sha256 updated; no web module rebuild.
