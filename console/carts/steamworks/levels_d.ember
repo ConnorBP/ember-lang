@@ -92,7 +92,7 @@ fn build_lv24() {
     lv_fill(2, 12, 12, 8, M_WATER);
     lv_gate(14, 17, 2, 3, M_GATE_A, 0);
     lv_basin(GOAL_WATER, 16, 33, 8, 6, 24);
-    lv_basin(GOAL_LAVA, 30, 33, 6, 6, 24);
+    lv_basin(GOAL_LAVA, 30, 33, 6, 6, 20);
     g_cx = 20;
     g_cy = 16;
 }
@@ -128,7 +128,7 @@ fn build_lv25() {
 // ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine) ----
 fn build_lv26() {
     lv_reset_base(0);
-    lv_turbine(14, 2, 24, 4, 34);
+    lv_turbine(14, 2, 24, 4, 43);
     lv_fill(1, 1, 50, 40, M_STONE);
     // the hall rises straight to the turbine
     lv_fill(14, 2, 24, 30, M_EMPTY);
@@ -141,11 +141,11 @@ fn build_lv26() {
     // right boiler: an oil film over a water tray, lit by lava from a vat behind Gate B
     lv_fill(28, 28, 10, 4, M_WATER);
     lv_fill(28, 26, 10, 2, M_OIL);
-    lv_fill(40, 22, 8, 6, M_LAVA);
+    lv_fill(40, 24, 8, 4, M_LAVA);
     lv_gate(38, 26, 2, 2, M_GATE_B, 0);
     // the tray drains through a dirt sill into the water basin
     lv_fill(32, 32, 2, 2, M_DIRT);
-    lv_basin(GOAL_WATER, 28, 34, 10, 4, 18);
+    lv_basin(GOAL_WATER, 28, 34, 10, 4, 14);
     g_cx = 20;
     g_cy = 12;
 }
@@ -254,23 +254,29 @@ fn build_lv30() {
     lv_fill(28, 28, 7, 2, M_EMPTY);
     lv_fill(22, 28, 13, 2, M_OIL);
     lv_fill(31, 28, 2, 2, M_DIRT);
-    // the lava source: a finite stream down a chute onto the channel, where Gate B is the floor under its right end
+    // the lava source: a finite stream down a chute; Gate B is a 2-wide step under it, one row above the channel floor,
+    // so the stream's lava rolls off it to the left: B only lights the fuse while the stream still runs
     lv_fill(27, 3, 1, 14, M_EMPTY);
     lv_fill(27, 4, 1, 11, M_LAVA);
     lv_fill(27, 15, 1, 2, M_DIRT);
     lv_spout(27, 3, M_LAVA, 4, 40);
-    lv_fill(8, 17, 20, 3, M_EMPTY);
-    lv_gate(22, 20, 6, 2, M_GATE_B, 0);
-    // shut, the stream runs left along the channel into the crucible; a gap in its floor wants a clay plug
-    lv_fill(8, 20, 6, 2, M_EMPTY);
+    lv_fill(2, 17, 24, 3, M_EMPTY);
+    lv_fill(26, 17, 2, 2, M_EMPTY);
+    lv_gate(26, 19, 2, 2, M_GATE_B, 0);
+    lv_fill(26, 21, 2, 1, M_EMPTY);
+    // shut, the stream runs left into the crucible; a gap in the channel floor wants a clay plug; the overflow drops to a waste pit
     lv_basin(GOAL_LAVA, 8, 22, 6, 5, 28);
-    lv_fill(17, 20, 2, 10, M_EMPTY);
-    // the water line: a tank behind a dirt plug, a road with a gap over a pit, and the basin
-    lv_fill(3, 28, 8, 7, M_WATER);
-    lv_basin(GOAL_WATER, 21, 31, 8, 7, 26);
-    lv_fill(11, 32, 10, 3, M_EMPTY);
+    lv_fill(8, 20, 6, 2, M_EMPTY);
+    lv_fill(17, 20, 2, 2, M_EMPTY);
+    lv_fill(16, 22, 5, 6, M_EMPTY);
+    lv_fill(2, 20, 4, 6, M_EMPTY);
+    // the water line: a 48-cell tank behind a dirt plug, a road over a 40-cell cave (far more than the margin), and the basin
+    lv_fill(3, 29, 8, 6, M_WATER);
+    lv_basin(GOAL_WATER, 21, 35, 8, 5, 26);
+    lv_fill(11, 32, 18, 3, M_EMPTY);
     lv_fill(11, 32, 2, 3, M_DIRT);
-    lv_fill(14, 35, 4, 4, M_EMPTY);
+    lv_fill(14, 35, 4, 2, M_EMPTY);
+    lv_fill(11, 37, 8, 4, M_EMPTY);
     g_cx = 20;
     g_cy = 18;
 }

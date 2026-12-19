@@ -103,7 +103,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
     else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
     else if (lv == 9) { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
-    else if (lv == 10) { text("SHUT GATE A TO SAVE WATER"); }
+    else if (lv == 10) { text("OPEN A, WAIT, THEN DROP B"); }
     else if (lv == 11) { text("DIG PLUGS THEN LIGHT FUSE"); }
     else if (lv == 12) { text("DIG LOW: LAVA SITS ABOVE"); }
     else if (lv == 13) { text("SWAP GATE B TO SPLIT LAVA"); }

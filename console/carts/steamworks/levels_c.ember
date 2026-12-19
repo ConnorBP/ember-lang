@@ -2,23 +2,20 @@
 // levels_c.ember - Foundry Floor and Deep Works: chambers 11-20
 // ============================================================================
 
-// ---- Level 11: SLUICE METER (one tank, two thirsty gates: shut Gate A in time) ----
+// ---- Level 11: SLUICE METER (one tank, two gates: open the high gate A, wait until the cistern is full, then drop the floor gate B) ----
 fn build_lv11() {
     lv_reset_base(0);
-    // Top-centre tank: 180 water behind two stone shoulders (a thirsty cistern holds 140: shut Gate A in time)
+    // Top-centre tank: 180 water behind two stone shoulders
     lv_fill(14, 1, 2, 12, M_STONE);
     lv_fill(36, 1, 2, 12, M_STONE);
     lv_fill(14, 11, 24, 2, M_STONE);
     lv_fill(16, 2, 20, 9, M_WATER);
-    // Gate A (cyan) in the floor feeds a 1-wide tube into a tall cistern: it swallows 140 if left open
-    lv_gate(17, 11, 1, 2, M_GATE_A, 0);
-    lv_fill(14, 13, 12, 7, M_STONE);
-    lv_fill(17, 13, 1, 7, M_EMPTY);
-    lv_basin(GOAL_WATER, 17, 20, 10, 14, 24);
-    // Gate B (amber) in the right wall spills down a stair ramp into the tall basin; its overflow runs to waste
-    lv_gate(36, 10, 2, 1, M_GATE_B, 0);
-    for (let mut k: i64 = 0; k < 7; k += 1) { lv_fill(38 + k, 11 + k, 1, 2, M_STONE); }
-    lv_basin(GOAL_WATER, 43, 24, 6, 12, 64);
+    // Gate A (cyan) high in the left shoulder: only the 80 cells above its sill (y6) can reach the cistern below it
+    lv_gate(14, 4, 2, 2, M_GATE_A, 0);
+    lv_basin(GOAL_WATER, 4, 22, 10, 12, 48);
+    // Gate B (amber) is the tank floor's left end: wide and low, it drains the tank below A's sill within a second
+    lv_gate(16, 11, 6, 2, M_GATE_B, 0);
+    lv_basin(GOAL_WATER, 16, 24, 12, 14, 64);
     g_cx = 26;
     g_cy = 14;
 }
@@ -90,34 +87,30 @@ fn build_lv14() {
     g_cy = 24;
 }
 
-// ---- Level 15: CLAY RATION (two roads to the basin: the upper one is a decoy with too little water above it, the lower one takes 8 clay) ----
+// ---- Level 15: CLAY RATION (two roads to the basin: the upper one is a decoy of open shafts, the lower one has two cave gaps that take 8 clay) ----
 fn build_lv15() {
     lv_reset_base(8);
-    // tall tank (174 water) behind a thick wall with two dirt plugs: the upper road and the lower road
-    lv_fill(7, 2, 2, 33, M_STONE);
-    lv_fill(1, 35, 8, 6, M_STONE);
-    lv_fill(1, 6, 6, 29, M_WATER);
-    lv_fill(7, 8, 2, 2, M_DIRT);
-    lv_fill(7, 32, 2, 2, M_DIRT);
-    // rock between the roads, with the two flat channels carved out
-    lv_fill(9, 6, 35, 29, M_STONE);
-    lv_fill(9, 35, 35, 6, M_STONE);
-    lv_fill(9, 8, 35, 2, M_EMPTY);
-    lv_fill(9, 32, 35, 2, M_EMPTY);
-    // upper road: three gaps, each over a deep shaft (12 clay to plug them all)
-    lv_fill(18, 10, 2, 19, M_EMPTY);
-    lv_fill(27, 10, 2, 19, M_EMPTY);
-    lv_fill(36, 10, 2, 19, M_EMPTY);
-    // lower road: two gaps over small caves (8 clay)
-    lv_fill(20, 34, 2, 2, M_EMPTY);
-    lv_fill(18, 36, 6, 4, M_EMPTY);
-    lv_fill(32, 34, 2, 2, M_EMPTY);
-    lv_fill(30, 36, 6, 4, M_EMPTY);
-    // both roads end at the basin
-    lv_basin(GOAL_WATER, 44, 32, 6, 6, 24);
-    lv_fill(42, 32, 2, 2, M_EMPTY);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // tall tank (108 water) behind two dirt plugs: the upper road (only 24 cells above it) and the lower road
+    lv_fill(2, 4, 6, 18, M_WATER);
+    lv_fill(8, 6, 2, 2, M_DIRT);
+    lv_fill(8, 20, 2, 2, M_DIRT);
+    // upper road: three gaps over shafts, then a drop into the basin (a decoy: too little water above it)
+    lv_fill(10, 6, 34, 2, M_EMPTY);
+    lv_fill(18, 8, 2, 10, M_EMPTY);
+    lv_fill(27, 8, 2, 10, M_EMPTY);
+    lv_fill(36, 8, 2, 10, M_EMPTY);
+    lv_fill(44, 6, 6, 14, M_EMPTY);
+    // lower road: two gaps, each over a cave deeper than the whole tank (8 clay plugs both)
+    lv_fill(10, 20, 34, 2, M_EMPTY);
+    lv_fill(18, 22, 2, 2, M_EMPTY);
+    lv_fill(16, 24, 6, 16, M_EMPTY);
+    lv_fill(31, 22, 2, 2, M_EMPTY);
+    lv_fill(29, 24, 6, 16, M_EMPTY);
+    lv_basin(GOAL_WATER, 44, 20, 6, 10, 40);
+    lv_fill(42, 20, 2, 2, M_EMPTY);
     g_cx = 12;
-    g_cy = 31;
+    g_cy = 19;
 }
 
 // ---- Level 16: SPARK GAP (the boiler sits far left and the lava vat mid-hall: seal the stray branch before the fire reaches the water tank) ----
@@ -179,7 +172,7 @@ fn build_lv17() {
 // ---- Level 18: OIL PUMP (sink water into a sealed oil pit: the displaced oil spills over the lip onto the boiler) ----
 fn build_lv18() {
     lv_reset_base(0);
-    lv_turbine(30, 6, 12, 4, 46);
+    lv_turbine(30, 6, 12, 4, 40);
     lv_fill(1, 1, 50, 40, M_STONE);
     // chimney over the boiler tray, with the hall the water falls through beside it
     lv_fill(30, 5, 12, 29, M_EMPTY);
