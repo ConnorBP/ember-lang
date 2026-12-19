@@ -402,7 +402,7 @@ function fuzzOne(C, k, seed, nmoves) {
   check(C.s.m === M_PLAY && C.s.lv === 3, 'SEL + another stage restarts there (lv=' + C.s.lv + ')');
   C.start(ALL_OPEN); C.wait(30); C.tap(ST); C.wait(12); C.tap(B); check(C.s.m === M_TITLE, 'select B from the title flow returns to the title (m=' + C.s.m + ')');
 
-  // 2c. a 1.0.0 save (best score only): continue is stage 1, clearing it at par opens stage 2 and leaves slot 0 alone
+  // 2c. a 1.0.0 save (best score only): it opens stages 1-8 (slot 1 = 8), continue is stage 8, and clearing stage 1 at par keeps slot 0
   C.start([1485, 0, 0, 0]);
   C.wait(30); C.tap(ST); C.wait(12);
   check(C.s.m === M_SELECT && C.s.cur === 7 && C.s.op === 8, 'old save: select m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
