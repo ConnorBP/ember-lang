@@ -258,6 +258,8 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **`delete` Evaluates Its Operand Once; `ssa` Keeps `delete` of a Global** (and the ssa sibling-local SIGSEGV): merged 2026-12-19 (PR #51, `be71ad4`).
 - [x] **ThinIR GC Crashes** (ssa SIGSEGV, interpreter licm/gvn SIGBUS, interpreter slice-length and snapshot bugs, cse home clear): merged 2026-12-19 (PR #52, `0fdef7d`).
 - [x] **Debug-Mode Runtime Trap Locations** (GA-DIAG-04; `--debug` traps report `file:line:col`, operands and call frames on every backend): merged 2026-12-19 (PR #48, `d15868a`); its follow-ups stay open under the GA-DIAG-04 item above.
+- [x] **Record the 2026-12-19 Merge Train; cppcheck Timeout 15 -> 30 Minutes**: merged 2026-12-19 (PR #54, `fb6da25`).
+- [x] **Left-to-Right Operand Snapshots for GC-Rooted Values** (ARM64 SIGSEGV, x64 and interpreter wrong results; the N1 struct-argument copy is cleared right after the call): merged 2026-12-19 (PR #55, `a12775b`); R2-2 and R2-3 stay open above.
 
 ## Manual Production Ops (User-Gated)
 
