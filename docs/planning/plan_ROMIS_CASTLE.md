@@ -47,7 +47,7 @@ Each wing awards a crest, and the finale needs all four.
 
 ---
 
-## 0. Contents
+## Contents
 
 0. Overview: what ships, originality, how the two design inputs were reconciled, decisions
 1. Romi the fairy
@@ -68,6 +68,8 @@ Each wing awards a crest, and the finale needs all four.
 16. Results (filled in at each step)
 
 ---
+
+## 0. Overview
 
 ### 0.1 What ships
 
@@ -123,6 +125,7 @@ verified fact won and the design moved. Every row below is binding.
 | Retry | not covered | `music()` with the same tune name keeps its place (`console_music.inc:1232`) | a retry calls `music_stop()` before `music()` |
 | Ducking during a song | `music_duck` on a crack | `n_music_duck` only sets the mute counter `m.q`; `device_music_tick` still steps (`console_music.inc:1274-1278, 1451-1456`); `music_lane` only sets lane volumes | allowed during a song |
 | Pause | `music_pause(1)` and freeze the clock | `music_pause` returns before the phase counter moves, so the phase is kept | as drafted; a test proves resume-in-phase (8.5) |
+| Music state leaking into a song | not covered | the hub raises `music_tempo`, the Watch transposes, and WING SELECT can jump from any pause menu straight to a song; `music_stop()` and `music()` of a new tune both run `mu_reset_dyn`, clearing tempo, transpose and lane volumes | every song start is `music_stop()` then `music()` (3.3); `mode_enter` also calls `music_stop()` before a wing's first tune (9.4); a test covers the jump (8.5) |
 | Hot reload mid-song | assumption A2 | `@on_reload` re-calling `music()` keeps the place, but host hot-swap of the tune text is unprobed | on `@on_reload` during a song, the song **restarts** (stop, reset the clock and judgement) |
 | Inactive wings' cost | assumption A1 | each function is charged its whole body at entry; untaken branches inline cost 16,825 units a tick, dispatch to functions 37 | **resolved**: every wing and every wing state is its own function; the top-level tick only dispatches (9.4) |
 | Slice views | use only after a wasm2js bench (A7) | a global fixed array indexed directly in a loop costs 352 units per entity, an `i64[]` view 32; a struct pool 1,662 against 62 through a view | **views are mandatory**, taken once per function and passed down; one wasm2js spot check in step 1 (15) |
@@ -562,7 +565,11 @@ that scroll to a hit line. The name, look, rules detail and music are original.
   `music_transpose`, `music_section`, `music_queue` or `music_cue` anywhere in the Glasskey code. `music_duck` and
   `music_lane` are allowed: they change volume only and the sequencer keeps stepping.
 - **Start, retry, end, pause, reload:**
-  - start: `music_stop()`, then `music(song)` in `@on_tick`, and set `g_k_rt = 0` in the same tick;
+  - start: `music_stop()`, then `music(song)` in `@on_tick`, and set `g_k_rt = 0` in the same tick. Both calls run
+    `mu_reset_dyn` (`console_music.inc:565-575, 1236-1238, 1260-1262`), which clears the tempo override, transpose,
+    mode override, vary overrides and lane volumes, so nothing the hub or another wing set (the hub raises
+    `music_tempo` while hovering low; the Watch transposes) can leak into a judged song. Only `music_volume` survives,
+    and it does not move the clock;
   - retry: the same (without the stop, `music()` with the same name would keep its place);
   - end: at rt = total_steps * tps the cart calls `music_stop()` and opens the results; the results screen plays the
     short `keys_fanfare` tune with `music()`;
@@ -1134,7 +1141,7 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
   writes them), calls `rc_inner()`, and emits a compact state dump for the current mode through the numeric record
   channel UPDRAFT's `readEm` reads.
 - **Ops.** 0 = plain tick. Unit-level ops call the same functions the menus call (`mode_enter`, `k_song_start(i)`,
-  `w_night_start(n)`, `f_stage_start(s)`) or run a wing's simulation step without drawing (`w_sim_step`), for unit tests
+  `w_night_start(n)`, `f_stage_start(s)`) or run a wing's simulation step without drawing (`hub_sim_step`, `w_sim_step`), for unit tests
   and for long negative controls only. **Every "completable" claim is also proven from the real title menu with button
   masks**, from a save prefilled with `setSlot` before boot where the claim starts late in the game.
 - **Inputs:** real button masks (L 1, R 2, U 4, D 8, A 16, B 32, START 64, SELECT 128) through `_ec_tick(mask)`, with
@@ -1153,7 +1160,10 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
 
 - **Bundle and files:** `bundle_carts.cjs --check` clean; every part at most 600 lines, LF, ending in a newline; exactly
   one `@on_tick\nfn tick() {`; bundle size at or under the step's checkpoint (9.2).
-- **Lints over the cart source** (comments included):
+- **Lints over the cart source.** The pronoun and forbidden-word lints read everything (code, strings, comments).
+  The construct, `frame()`/`rnd(`, slot and music lints read code only, with comments and string literals stripped
+  first (MOSSKEEP's `tilemap.ember` has the word "switch" in a comment; neither it nor UPDRAFT's `scoreboard.ember`
+  calls `frame()` or `rnd(`):
   - no gendered pronoun as a whole word (`he`, `him`, `his`, `himself`, `she`, `her`, `hers`, `herself`), any case;
   - the forbidden-words list of 0.2;
   - no `switch`, `match`, multi-line `struct` or `enum` body, lambda, or one-line function with a nested block (9.7);
@@ -1169,8 +1179,8 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
   B wins over A in menus.
 - **Title and menus by masks:** NEW GAME, the intro (START skips), CONTINUE from a prefilled save, OPTIONS, WING SELECT
   (sealed wings show "SEALED FOR NOW" and refuse entry).
-- **Mash control (shared):** 20,000 ticks of all 8 buttons toggled every tick, then held, each with and without
-  START/SELECT, from the title: no trap, no non-number log, the save stays valid, and (from step 2) the Flutter shrine is
+- **Mash control (shared):** all 8 buttons toggled every tick, then held, each with and without START/SELECT, from the
+  title, 4 runs of 5,000 ticks (default) or 20,000 (full): no trap, no non-number log, the save stays valid, and (from step 2) the Flutter shrine is
   not reached. Margin: the farthest room and the largest x reached.
 - **Cost:** `@entry` ≤ 2,000,000 units; title and wing-select p99 ≤ 150k.
 - **Seed invariance** over the title, the intro and a scripted G0..H0 walk.
@@ -1197,8 +1207,8 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
 - The shared mash control (8.3): margin is the farthest room and x.
 - **Run-right-and-jump** (hold RIGHT, A every 20 ticks, B every 30): must not reach the Library (L1). Margin: the
   farthest room.
-- **No-ability explorer:** 64 seeded random walkers per gate, with the ability masked, never cross. Margin: the closest
-  approach in px.
+- **No-ability explorer:** seeded random walkers per gate (8 of 600 ticks in default mode, 64 in full), with the
+  ability masked, never cross. Margin: the closest approach in px.
 - **Hold RIGHT+A+B** against the Cobwarden and **UP+A+B** against Bellmaw lose. Margin: boss HP left.
 - **Tank the veil:** walking into a Hush veil with full hearts never crosses it (bounce-back to the safe point).
 
@@ -1214,6 +1224,8 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
   sequencer emits on that tick (the research model "step k sounds at T0 + k*tps"), from start to `music_stop()`.
 - **Pause and retry:** pausing for 1..37 ticks at 5 points of a song resumes in phase (identical judgement to an
   unpaused run); RETRY after a fail restarts at step 0.
+- **No leaked music state:** pause the hub while hovering low on pips (tempo raised) and while the Watch's night 10
+  transpose is set, jump through WING SELECT to song 1, and the clock equality still holds.
 - **Bot play** from the hub door > song list > song with masks: 3 stars on every song at lag 0, a clear at every lag of
   the sweep. **OFFSET test:** OFFSET +k with lag k gives exactly the lag-0 result, for k in 1..4.
 - **Crest:** clearing song 3 puts the Key Crest in the save; song 4 unlocks.
@@ -1227,8 +1239,10 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
 - **Late by 7 ticks:** all MISS, fails. Its companion margin: the largest constant lateness that still clears (expected
   6, the GOOD half-window; must be above the sweep's 4 + 1).
 - **Idle:** fails. **Hold all buttons:** fails.
-- **Diagonal slips:** every lane 1 or lane 2 press also presses the other D-pad lane: never cracks (R8). Margin: the
-  closest glass key in ticks.
+- **Diagonal slips.** A slip (a lane 1 or lane 2 press that also presses the other D-pad lane) is a STRAY, never a
+  CRACK (R8), and is never forgiven: forgiving it would let a diagonal hit either D-pad lane. Two runs: **occasional
+  slips** (1 D-pad press in 8, seeded) must still clear song 3, with no crack; **every press slips** must fail on
+  harmony. Margins: the closest glass key in ticks, and the harmony left.
 
 **Robustness sweep.** Default: every song at lag 0; song 3 at lag 4 with jitter; song 1's first 16 bars at entry offsets
 {0, 1, 5} before START on the song card. Full: lags 0..4 with seeded ±1 jitter × every song × SWAP on/off; entry
@@ -1297,20 +1311,26 @@ the lag) × entry offsets 0..15 × 4 seeds.
 
 ### 8.9 Time budgets and modes
 
-| test | default mode (CI and the gate) | full mode (`ROMI_SWEEP=full`, run at each review) |
-|---|---|---|
-| `romis_castle_test` | ≤ 30 s locally | the same |
-| `romis_castle_hub_test` | ≤ 60k ticks, ≤ 60 s locally | about 10 minutes |
-| `romis_castle_keys_test` | ≤ 45k ticks, ≤ 60 s | about 8 minutes |
-| `romis_castle_watch_test` | ≤ 60 s | about 10 minutes |
-| `romis_castle_flight_test` | ≤ 60 s | about 10 minutes |
-| `romis_castle_finale_test` | ≤ 60 s | about 30 minutes (the full campaign) |
+Measured speeds on desktop node wasm (research `ms.cjs`): the platformer prototype 0.77 ms a tick, defence 0.93, the
+shooter 0.81; the rhythm prototype (7k units) about 0.1-0.2 ms. The instrumented driver adds its dump. Budgets are in
+ticks so they do not depend on machine load; each test prints its tick count and wall time.
 
-- Each test prints its tick count and wall time. A default run over 60 s locally is split into two files, each its own
-  wave-2 block in `tools/check_console_web.sh`, rather than trimmed.
-- The CI budget: `console-web-modules` has a 30-minute timeout and takes about 14 minutes; wave 2 is bounded today by
-  `warmlings_test` at 208 s (UPDRAFT: 96 s on CI, about 40 s locally). Each wing test runs as its own wave-2 job, so a
-  60 s local test (about 150 s on CI) does not lengthen the wave.
+| test | default mode (CI and the gate) | full mode (`ROMI_SWEEP=full`, at each review) |
+|---|---|---|
+| `romis_castle_test` | mash 4 x 5,000 + menus and walk ≈ 25k ticks (≈ 15 s) | mash 4 x 20,000 |
+| `romis_castle_hub_test` | model 50 scripts x 200 (10k) + gate segments with and without abilities (8k) + explorers 8 x 600 per gate (≈ 60k on no-draw ticks, about 2x faster) + route (≈ 25k) + boss controls (6k) + sweep {0,2,4} x {0,1} (≈ 14k) ≈ 70k drawn ticks (≈ 55-60 s) | model 200 scripts, 64 explorers, lags 0..4 x offsets 0..15 x 4 seeds: about 15 minutes |
+| `romis_castle_keys_test` | 4 songs at lag 0 (18k) + song 3 at lag 4 (4.5k) + offsets (3.5k) + pause (5k) + leak (5k) + controls (≈ 30k) ≈ 70k ticks (≈ 15-25 s) | lags 0..4 x jitter x 4 songs x SWAP: about 10 minutes |
+| `romis_castle_watch_test` | 10 plans at 2x with masks (≈ 20k drawn ticks) + 1x equality on nights 1 and 10 (≈ 7k) + controls on their target nights via the no-draw op ≈ 60 s | every control over all 10 nights, all 1x/2x pairs, lag 0..4, 4 seeds: about 15 minutes |
+| `romis_castle_flight_test` | 3 stages at lag 0 (≈ 18k) + controls (≈ 10k, one credit each; the boss timeout once, 5.4k) + stage 1 at lag 3 x offsets {0,1} (≈ 12k) ≈ 45k ticks (≈ 40-60 s) | lags 0..3 x offsets 0..15 x 4 seeds: about 15 minutes |
+| `romis_castle_finale_test` | 3 phases + ending + the 8 masks from F1 + controls ≈ 50k ticks (≈ 45 s) | plus the full campaign: about 30 minutes |
+
+- A default run over 60 s locally is split into two files, each its own wave-2 block in `tools/check_console_web.sh`,
+  rather than trimmed of its controls.
+- **CI impact.** `console-web-modules` has a 30-minute timeout and takes about 14 minutes today; wave 2 is bounded by
+  `warmlings_test` at 208 s (UPDRAFT: 96 s on CI, about 40 s locally). Six CPU-bound jobs of about 150 s each on CI share
+  about 4 cores with the wave's other jobs, so wave 2 grows by roughly 900 CPU-s / 4 ≈ 4 minutes, and the job to about
+  18 minutes. Step 6 measures it on the gate copy and records it in 16; past 24 minutes, the full-mode-only parts move
+  out of the default mode first.
 - Full-mode results (every margin, every sweep cell) are recorded in 16 at each review.
 
 ### 8.10 Reviews
@@ -1345,7 +1365,8 @@ code has no prefix.
 
 - **Target 400 KB; hard ceiling 450 KB** (`kMaxSourceBytes` is 1,048,576; HOMEFIRE, the largest today, is 218 KB).
   32 KB of string literals per function at most, so sprite banks, songs and chart sections are each their own function.
-- **Checkpoints** (bundle bytes at the end of each step): step 1 ≤ 80 KB, step 2 ≤ 210 KB, step 3 ≤ 265 KB,
+- **Checkpoints** (bundle bytes at the end of each step): step 1 ≤ 130 KB (the shared core, 73 KB, plus the hub engine
+  and three rooms), step 2 ≤ 210 KB, step 3 ≤ 265 KB,
   step 4 ≤ 335 KB, step 5 ≤ 410 KB, step 6 ≤ 450 KB.
 - **Why:** the Docs Insert fuzz cost grows as about size^1.7 to size^2.3. One worker took 1,211 CPU-s on a 296 KB cart.
   CI's fuzz step is 1,023 s of wall today, which matches the local total CPU of about 4,092 s spread over about 4 cores;
@@ -1404,7 +1425,7 @@ fn tick() {
   (menu, play, pause, results) to functions, and big per-state bodies are split again so a function's static body stays
   small. Every function is charged its whole body at entry.
 - **`mode_enter(m, arg)`** is the only way to change mode: it disarms inputs (9.5), starts a 12-tick fade, and on the
-  dark frame runs the wing's `*_enter()`: redefine sprite ids 16..63 for the wing (measured: 16 sprites of 16x16 cost
+  dark frame calls `music_stop()` (clearing every dynamic music setting) and runs the wing's `*_enter()`: redefine sprite ids 16..63 for the wing (measured: 16 sprites of 16x16 cost
   1,338 units; 48 of 16x16 cost 4,300), build the wing's tables, and start its music. Any setup over about 100k units
   (a chart parse, a night's tables) is spread over the fade's ticks; **no single tick exceeds 300k**.
 - **`@entry`** does only: load and validate the save, define the shared bank and the title bank, start the title tune.
@@ -1512,7 +1533,10 @@ from the results screens, never during play.
 
 - **Beat clock** (3.3): from `@on_tick` at tick T, step 0 sounds in tick T; step k at T + k*tps, 0 mismatches over
   21,600 ticks including tempo-changing sections. `music_pos()` lags one tick, restarts per section, wraps at bars*16.
-  A tune is `main` plus at most 4 sections (at most 40 unique bars); `order` may repeat sections. `music_cue` freezes main
+  A tune is `main` plus at most 4 sections (at most 40 unique bars) and at most 4,096 bytes of text
+  (`console_music.inc:982`), with at most 16 `order` entries; `order` may repeat sections. The four songs are 1.5 to 2.0
+  KB each; the five-section `castle` tune is the one near the byte cap, and if it passes it the hub splits into two tunes
+  swapped with `music()` at a room flip. `music_cue` freezes main
   stepping; `music_pause` keeps the phase; `music_duck` and `music_lane` change volume only. The sequencer runs outside
   the cart budget (0 units a tick); a `music()` call costs about len/8 once.
 - **Host jitter:** the web host runs a fixed 60 Hz accumulator with at most 4 ticks per rAF and drops the backlog after
@@ -1663,7 +1687,7 @@ A wing sealed by the fail-twice rule (8.10) keeps its bit cleared from then on; 
 - **Verify:** A6 (compile time and `@entry` of the bundle; QEMU aarch64 loads it), A7 (one wasm2js spot check of a view
   loop on `ember_console_js.js`), A8 (several boards accepted), the in-cart apostrophe.
 - **Tests:** `romis_castle_test.cjs` (8.3) and the harness `romis_castle_bots/lib.cjs` (8.2), with the mash control.
-- **Done when:** the closing ritual passes; size ≤ 80 KB.
+- **Done when:** the closing ritual passes; size ≤ 130 KB.
 
 ### 12.4 Step 2: the Castle
 
@@ -1680,8 +1704,8 @@ A wing sealed by the fail-twice rule (8.10) keeps its bit cleared from then on; 
 - **Build:** the wing menu (song list, SWAP, OFFSET with its metronome), the play screen (3.1), judgement, harmony,
   glass and holds (3.3, 3.4), the four songs and their charts (3.5, 3.6), results and stars, the Key Crest, the `keys`
   board.
-- **Verify first:** A3 (the `order` cap; that a song played once ends where the chart ends) and A2's hot-reload
-  behaviour, before charting.
+- **Verify first:** that each song, played once from `music_stop()` + `music()`, sounds its last step where the chart
+  ends (A3), and the restart-on-reload behaviour (A2), before charting.
 - **Tests:** `romis_castle_keys_test.cjs` (8.5); the hub route now enters Glasskey Hall through its door and returns.
 - **Done when:** the closing ritual and the Glasskey review pass; size ≤ 265 KB.
 
@@ -1768,7 +1792,7 @@ A wing sealed by the fail-twice rule (8.10) keeps its bit cleared from then on; 
 |---|---|---|
 | A1 | inactive wings cost nothing | **resolved** by the research probe: dispatch to functions (9.4) |
 | A2 | hot reload mid-song keeps the phase | **sidestepped**: a song restarts on `@on_reload` (3.3); pause keeps the phase (code read; tested in step 3) |
-| A3 | the cap on `order` entries; a song played once ends cleanly | step 3, before charting (6 entries are used) |
+| A3 | the cap on `order` entries; a song played once ends cleanly | **cap resolved**: `kMaxTuneOrder = 16` (`console_internal.hpp:25`), the longest order uses 6; the clean end is the cart's own `music_stop()` at the last step, tested in step 3 |
 | A4 | OFFSET ±12 covers native audio latency | the web side is bounded by the code; native needs a device; user check after step 3 |
 | A5 | `light(100)` on every bullet with the backlight at 40 has no cost cliff, and the light plane survives `cls` | step 5, first |
 | A6 | a 400-450 KB bundle compiles in good time, fits `@entry`, embeds in the web modules and loads under QEMU aarch64 | step 1 with a padded scratch bundle; re-checked every step |
