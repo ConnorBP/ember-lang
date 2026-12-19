@@ -118,7 +118,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
     else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
-    else if (lv == 25) { text("RUN BOTH BOILERS AT ONCE"); }
+    else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
     else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
     else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
     else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }

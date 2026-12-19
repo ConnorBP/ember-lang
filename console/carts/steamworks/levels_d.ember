@@ -125,10 +125,10 @@ fn build_lv25() {
     g_cy = 14;
 }
 
-// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine) ----
+// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine; bridge the lava channel's gap with clay or the vat is lost) ----
 fn build_lv26() {
-    lv_reset_base(0);
-    lv_turbine(14, 2, 24, 4, 43);
+    lv_reset_base(8);
+    lv_turbine(14, 2, 24, 4, 49);
     lv_fill(1, 1, 50, 40, M_STONE);
     // the hall rises straight to the turbine
     lv_fill(14, 2, 24, 30, M_EMPTY);
@@ -138,11 +138,14 @@ fn build_lv26() {
     lv_gate(12, 18, 2, 2, M_GATE_A, 0);
     // the pillar keeps the two boilers apart and dams the water that piles on the crust
     lv_fill(24, 20, 4, 12, M_STONE);
-    // right boiler: an oil film over a water tray, lit by lava from a vat behind Gate B
+    // right boiler: an oil film over a water tray, lit by lava from a small vat behind Gate B
     lv_fill(28, 28, 10, 4, M_WATER);
     lv_fill(28, 26, 10, 2, M_OIL);
-    lv_fill(40, 24, 8, 4, M_LAVA);
-    lv_gate(38, 26, 2, 2, M_GATE_B, 0);
+    lv_fill(46, 22, 4, 4, M_LAVA);
+    lv_gate(44, 24, 2, 2, M_GATE_B, 0);
+    // the lava channel, one row above the oil film: a gap in its floor over a deep dead cave swallows the whole vat unless it is bridged with clay
+    lv_fill(38, 24, 6, 2, M_EMPTY);
+    lv_fill(40, 26, 2, 12, M_EMPTY);
     // the tray drains through a dirt sill into the water basin
     lv_fill(32, 32, 2, 2, M_DIRT);
     lv_basin(GOAL_WATER, 28, 34, 10, 4, 14);

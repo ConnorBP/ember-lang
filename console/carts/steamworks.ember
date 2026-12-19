@@ -334,10 +334,10 @@ global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
 global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 // verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
-global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 960, 1080, 1620, 840, 840, 1080, 960, 1680, 960, 900, 1140, 840, 1140, 900, 1080, 1380, 1020, 1380];
-global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1800, 1620, 1920, 2160, 3240, 1680, 1680, 2100, 1920, 3300, 1920, 1740, 2220, 1680, 2220, 1800, 2160, 2760, 2040, 2700];
-global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 0, 0, 8, 4, 12];
-global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 4, 4, 12, 8, 16];
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 960, 1080, 1620, 840, 840, 1080, 960, 1680, 960, 900, 1140, 840, 1140, 1200, 1080, 1380, 1020, 1380];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1800, 1620, 1920, 2160, 3240, 1680, 1680, 2100, 1920, 3300, 1920, 1740, 2220, 1680, 2220, 2340, 2160, 2760, 2040, 2700];
+global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 4, 0, 8, 4, 12];
+global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 8, 4, 12, 8, 16];
 global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
@@ -2333,10 +2333,10 @@ fn build_lv25() {
     g_cy = 14;
 }
 
-// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine) ----
+// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine; bridge the lava channel's gap with clay or the vat is lost) ----
 fn build_lv26() {
-    lv_reset_base(0);
-    lv_turbine(14, 2, 24, 4, 43);
+    lv_reset_base(8);
+    lv_turbine(14, 2, 24, 4, 49);
     lv_fill(1, 1, 50, 40, M_STONE);
     // the hall rises straight to the turbine
     lv_fill(14, 2, 24, 30, M_EMPTY);
@@ -2346,11 +2346,14 @@ fn build_lv26() {
     lv_gate(12, 18, 2, 2, M_GATE_A, 0);
     // the pillar keeps the two boilers apart and dams the water that piles on the crust
     lv_fill(24, 20, 4, 12, M_STONE);
-    // right boiler: an oil film over a water tray, lit by lava from a vat behind Gate B
+    // right boiler: an oil film over a water tray, lit by lava from a small vat behind Gate B
     lv_fill(28, 28, 10, 4, M_WATER);
     lv_fill(28, 26, 10, 2, M_OIL);
-    lv_fill(40, 24, 8, 4, M_LAVA);
-    lv_gate(38, 26, 2, 2, M_GATE_B, 0);
+    lv_fill(46, 22, 4, 4, M_LAVA);
+    lv_gate(44, 24, 2, 2, M_GATE_B, 0);
+    // the lava channel, one row above the oil film: a gap in its floor over a deep dead cave swallows the whole vat unless it is bridged with clay
+    lv_fill(38, 24, 6, 2, M_EMPTY);
+    lv_fill(40, 26, 2, 12, M_EMPTY);
     // the tray drains through a dirt sill into the water basin
     lv_fill(32, 32, 2, 2, M_DIRT);
     lv_basin(GOAL_WATER, 28, 34, 10, 4, 14);
@@ -2604,7 +2607,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
     else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
-    else if (lv == 25) { text("RUN BOTH BOILERS AT ONCE"); }
+    else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
     else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
     else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
     else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }

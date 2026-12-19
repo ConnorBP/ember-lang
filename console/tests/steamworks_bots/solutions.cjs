@@ -154,8 +154,9 @@ module.exports = {
   // ---- chambers 25-30 (Grand Engine) ----
   25: (p, S) => airlock(p, S, 2),
   26: (p) => {
+    p.clay([[40, 26]], 2);             // bridge the lava channel's gap (4 clay)
     p.valve(13, 18);                   // Gate A: water streams onto the lava pool
-    p.valve(39, 26);                   // Gate B: lava lights the oil film
+    p.valve(45, 24);                   // Gate B: lava crosses the bridge and lights the oil film
     p.until((s) => s.goals[0].pct >= 100, 1200);
     p.dig([[33, 32]]);                 // then the tray's water drains to the basin
   },
@@ -223,9 +224,10 @@ module.exports.bad = {
        (p, S) => { airlock(p, S, 1); p.wait(1500); },                                                // one dose is not enough
        (p, S) => { airlock(p, S, 4); p.wait(1500); },
        (p) => { p.valve(8, 11); p.valve(8, 17); p.until((s) => s.goals[0].cur >= 30, 600); p.valve(8, 11); p.wait(300); p.valve(8, 17); p.dig([[23, 22]]); p.wait(1500); }],                                              // too many doses: the crucible spills into the water basin
-  26: [(p) => { p.dig([[33, 32]]); p.wait(200); p.valve(13, 18); p.valve(39, 26); p.wait(1500); },   // drained the tray first: no water under the oil
-       (p) => { p.valve(13, 18); p.wait(900); p.dig([[33, 32]]); p.wait(900); },                      // one boiler alone is not enough
-       (p) => { p.valve(39, 26); p.wait(900); p.dig([[33, 32]]); p.wait(900); }],
+  26: [(p) => { p.clay([[40, 26]], 2); p.valve(13, 18); p.wait(900); p.dig([[33, 32]]); p.wait(900); },          // one boiler alone is not enough
+       (p) => { p.clay([[40, 26]], 2); p.valve(45, 24); p.wait(900); p.dig([[33, 32]]); p.wait(900); },
+       (p) => { p.valve(13, 18); p.valve(45, 24); p.dig([[33, 32]]); p.wait(1500); },                              // the mash: no bridge, the lava drops into the cave
+       (p) => { p.valve(13, 18); p.valve(45, 24); p.wait(1500); }],                                                // no bridge, no drain
   27: [(p) => { p.dig([[17, 10], [24, 10]]); p.valve(16, 6); p.wait(1500); }],                  // dug the gutter's roof instead of the channel
   28: [(p) => { p.dig([[32, 29], [32, 30]]); p.clay([[42, 14], [44, 14]], 2); p.dig([[10, 25], [10, 26]]); p.dig([[14, 25], [14, 26]]); p.valve(5, 20); p.wait(1500); },   // drained first: the oil lands on a dry floor
        (p) => { p.clay([[42, 14], [44, 14]], 2); p.valve(5, 20); p.wait(1500); p.dig([[32, 29], [32, 30]]); p.wait(600); },   // spark with the fuse plugs in place: the fire dies at the first plug
