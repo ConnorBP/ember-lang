@@ -1157,12 +1157,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // Exception: under precise GC (use_gc_env) a lambda's env word
                 // is only a GC root while it sits in a frame slot listed in
                 // gc_ptr_frame_offs, and the value table is not scanned. Keep a
-                // lambda load — or a plain word load of a rooted slot (the
-                // lowering moves a lambda as two i64 words) — homed at the
-                // variable's (rooted) slot then, as the ARM64 emitter does (no
-                // private home for gc_env lambdas). Both words of a pair then
-                // follow the slot together, so a {slot, env} pair is never
-                // split into a new body with an old env.
+                // lambda load — or a plain word load of a slot that is itself a
+                // GC root (never a neighbour of one: an i64 next to a `*T`
+                // local is an ordinary snapshot) — homed at the
+                // variable's (rooted) slot then. Both words of a pair then
+                // follow the slot together, so the interpreter never splits a
+                // {slot, env} pair into a new body with an old env. (The ARM64
+                // emitter gives the typed lambda load no private home but
+                // snapshots the plain env-word load, so it CAN split the pair
+                // when a later argument reassigns the lambda: TODO.md.)
                 ThinMeta snap = in.meta;
                 snap.frame_off = 0;
                 if (ty && ty->is_float()) {
@@ -1181,11 +1184,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 }
                 int64_t raw = ic.frame.load64(in.meta.frame_off);
                 const bool rooted = ic.ctx.use_gc_env && in.meta.frame_off != 0 &&
-                    (ic.gc_root_slot(in.meta.frame_off) || ic.gc_root_slot(in.meta.frame_off + 8));
+                    ic.gc_root_slot(in.meta.frame_off);
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
                     ic.vregs[in.dst] = {in.meta.frame_off, ty};
-                    ic.val_vals.erase(in.dst);
+                    // keep val_vals[dst]: a pair consumer of dst-1 reads its second
+                    // word from the pair's own snapshot here (the emitters read both
+                    // words from the pair home); scalar reads use the home first.
                     break;
                 }
                 ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
@@ -1246,13 +1251,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.frame.store_int(in.meta.frame_off, in.meta.width, val);
                 } else {
                     ic.frame.store64(in.meta.frame_off, val);
-                    // a lambda word stored as a plain i64 into a lambda
-                    // local (its rooted env word, or the slot word beside
-                    // it): same as above, for both words alike so the pair
-                    // never splits
-                    if (ic.ctx.use_gc_env && (ic.gc_root_slot(in.meta.frame_off) ||
-                                              ic.gc_root_slot(in.meta.frame_off + 8)))
-                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
+                    // K4: a StoreFrame never re-homes its source; an unhomed
+                    // source keeps its value-table snapshot (rooting is the
+                    // slot's content, and the GC is non-moving).
                 }
                 break;
             }

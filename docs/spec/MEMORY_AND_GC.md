@@ -316,6 +316,15 @@ the way down.
 > with GC words registers those words as roots on reuse in both backends, and a
 > function whose frame map is empty emits no entry-zeroing stub.
 >
+> The ThinIR interpreter roots only through frame slots. A plain-word
+> `StoreFrame` never re-homes its source VReg, a plain-word `LoadFrame` is a
+> snapshot unless its slot is itself a GC root, and a slice pair is read as the
+> snapshot of its own definition (both words from one place). Two interpreter
+> shapes still track the rooted slot rather than a snapshot: a lambda `LoadFrame`
+> under precise GC, and a lambda-pair `StoreFrame` that adopts a home for an
+> unhomed source (TODO.md: "Interpreter Lambda-Pair `StoreFrame` Adoption Re-Homing Audit" and
+> "ARM64 vs x64 Rule for GC-Root-Homed Values").
+>
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the
 > byte offsets of every globals-block word that holds a GC object pointer

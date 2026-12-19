@@ -1,0 +1,19 @@
+// expect: 243
+// A slice stored into a GC object's field keeps its length on every backend. The ThinIR interpreter
+// read a pair whose length word had its own frame home (a temp next to a rooted slot) from the value
+// table and stored length 0 (`h.s = ga[..]` gave h.s.len == 0).
+struct H { s: i64[]; n: i64; }
+struct F { s: f64[]; }
+struct P { s: i64[]; n: i64; }
+struct HP { ps: P[2]; }
+global ga: i64[4] = [7,0,0,0];
+global gf: f64[4] = [7.0,0.0,0.0,0.0];
+fn sl() -> i64[] { return ga[..]; }
+fn c_view() -> i64 { let h = new H {}; h.s = ga[..]; return h.s.len * 10 + h.s[0]; }
+fn c_call() -> i64 { let h = new H {}; h.s = sl(); return h.s.len * 10 + h.s[0]; }
+fn c_field_copy() -> i64 { let h = new H {}; let k = new H {}; k.s = ga[..]; h.s = k.s; return h.s.len * 10 + k.s.len; }
+fn c_nested() -> i64 { let h = new HP {}; h.ps[1].s = ga[..]; return h.ps[1].s.len * 10 + 3; }
+fn c_lit() -> i64 { let h = new H { s: ga[..] }; return h.s.len * 10 + 3; }
+fn c_float() -> i64 { let h = new F {}; h.s = gf[..]; return h.s.len * 10 + (h.s[0] as i64); }
+fn c_box() -> i64 { let p = new i64[][2](); (*p)[1] = ga[..]; return (*p)[1].len * 10 + 3; }
+fn main() -> i64 { return c_view() + c_call() + c_field_copy() + c_nested() + c_lit() + c_float() + c_box() - 71; }

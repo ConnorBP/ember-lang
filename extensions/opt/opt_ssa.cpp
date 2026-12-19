@@ -420,6 +420,96 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
         result[off] = s;
     }
 
+    // Producer-home rule. Do not promote a slot S that is stored from a VReg
+    // v whose producer home (meta.frame_off) is written by some OTHER
+    // instruction. Promotion renames every LoadFrame of S to v, extending v's
+    // live range to the later uses; if another instruction overwrites v's home
+    // in between, those uses read the clobbered cell. thin_lower's post-pass
+    // "clear single-block GC-rooted VReg spill slots right after their last
+    // use" (thin_lower.cpp, ~2488-2565) is exactly such a writer, and GC-root
+    // homes never get a private home on x64 (thin_emit.cpp F121,
+    // !overlaps_gc_root), so the value is read from the zeroed root. This is
+    // the same contract forward / copyprop keep (R3 / RV13, writes_value_home).
+    // Only exact Frame writes matter: producer homes are lowering-private spill
+    // cells that are never address-taken, so Unknown writes cannot reach them.
+    // Linear: one pass builds a def map and a per-8-byte-granule write index.
+    {
+        std::unordered_map<VReg, const ThinInstr*> def_of;
+        std::unordered_map<int64_t, std::vector<const ThinInstr*>> granule_writers;
+        std::vector<std::pair<const ThinInstr*, ByteInterval>> wide_writers;
+        // A struct-returning call writes its hidden destination from the sret
+        // base upward; classify_thin_effects records only the first 8 bytes, so
+        // keep the base here and treat [base, 0) as written (as ext_opt's
+        // writes_value_home does for forward/copyprop).
+        std::vector<std::pair<const ThinInstr*, int64_t>> sret_writers;
+        auto floor_div8 = [](int64_t x) { return x >= 0 ? x / 8 : -((-x + 7) / 8); };
+        for (const auto& blk : f.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
+                    def_of[in.dst] = &in;
+                    if (thin_defines_pair(in)) def_of[in.dst + 1] = &in;
+                }
+                if ((in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                     in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) &&
+                    !in.args.empty() && in.args[0] == 0 && !in.arg_frame_offs.empty() &&
+                    in.arg_frame_offs[0] != -1 && in.arg_frame_offs[0] < 0)
+                    sret_writers.push_back({&in, int64_t(in.arg_frame_offs[0])});
+                const ThinEffectDescriptor in_eff = classify_thin_effects(in);
+                for (const auto& w : in_eff.writes) {
+                    if (w.space != MemorySpace::Frame || w.unknown || w.size == 0) continue;
+                    if (w.size > 64) { wide_writers.push_back({&in, w}); continue; }
+                    const int64_t g0 = floor_div8(w.begin);
+                    const int64_t g1 = floor_div8(w.begin + int64_t(w.size) - 1);
+                    for (int64_t g = g0; g <= g1; ++g) {
+                        auto& v = granule_writers[g];
+                        if (v.empty() || v.back() != &in) v.push_back(&in);
+                    }
+                }
+            }
+        }
+        auto home_written_by_other = [&](const ThinInstr& d) {
+            const int64_t lo = d.meta.frame_off, hi = lo + 8;
+            for (int64_t g = floor_div8(lo); g <= floor_div8(hi - 1); ++g) {
+                auto it = granule_writers.find(g);
+                if (it == granule_writers.end()) continue;
+                for (const ThinInstr* w : it->second) {
+                    if (w == &d) continue;
+                    const ThinEffectDescriptor w_eff = classify_thin_effects(*w);
+                    for (const auto& iv : w_eff.writes) {
+                        if (iv.space == MemorySpace::Frame && !iv.unknown &&
+                            ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
+                            return true;
+                    }
+                }
+            }
+            for (const auto& [w, base] : sret_writers)
+                if (w != &d && hi > base) return true;
+            for (const auto& [w, iv] : wide_writers) {
+                if (w != &d && ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
+                    return true;
+            }
+            return false;
+        };
+        std::vector<int32_t> clobbered;
+        for (const auto& blk : f.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.op != ThinOp::StoreFrame || in.src2 != 0 ||
+                    !result.count(in.meta.frame_off))
+                    continue;
+                auto dit = def_of.find(in.src1);
+                if (dit == def_of.end()) continue;
+                const ThinInstr& d = *dit->second;
+                if (d.meta.frame_off >= 0) continue;
+                if (d.op == ThinOp::IndexAddr || d.op == ThinOp::MakeSlice ||
+                    d.op == ThinOp::FieldAddr || d.op == ThinOp::CopyBytes)
+                    continue;
+                if (d.op == ThinOp::LoadFrame && d.src1 == 0) continue;  // fixpoint prune below
+                if (home_written_by_other(d)) clobbered.push_back(in.meta.frame_off);
+            }
+        }
+        for (int32_t off : clobbered) result.erase(off);
+    }
+
     // Fixpoint prune: if a slot `off` in `result` is stored from a VReg loaded
     // from a NON-promoted mutated slot `src_off`, promoting `off` could extend
     // that LoadFrame's VReg past a later store to `src_off` (causing extra
@@ -1063,7 +1153,8 @@ EmberPreserved SSAPromotePass::run(ThinFunction& f, EmberAnalysisManager&) {
     // VReg value at def time, so that case is sound. It is NOT sound for a
     // vreg homed in a GC root cell: those get no private home and the
     // lowering zeroes the home after the last use, so find_promotable_slots
-    // refuses slots stored from them (gc_root_homed).
+    // refuses slots stored from them (gc_root_homed), and more generally slots
+    // stored from any value whose producer home another instruction writes.
     (void)live_phi_count;
 
     // (d) Deconstruct live phi nodes into parallel edge copies!

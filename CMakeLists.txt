@@ -1456,6 +1456,12 @@ ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,f
 # GCV-3: GC indexing under a collecting index/RHS. The Win64 tree-walker roots the owner (tw_gc_rooting ctest).
 ember_passes_case(gc_index_call_collect_dce valid_gc_index_call_collect.ember 63 dce)
 ember_passes_case(gc_index_call_collect_full valid_gc_index_call_collect.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# ssa must not promote a copy of a call result whose GC-rooted home the lowering zeroes (was a host SIGSEGV).
+ember_passes_case(gc_root_ssa_copy_ssa valid_gc_root_ssa_call_result_copy.ember 109 ssa)
+ember_passes_case(gc_root_ssa_copy_full valid_gc_root_ssa_call_result_copy.ember 109 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(gc_root_cse valid_gc_root_cse_home_clear.ember 36 cse)
+ember_passes_case(gc_root_plain_word_ssa valid_gc_root_plain_word_after_ptr.ember 87 ssa)
+ember_passes_case(gc_root_copybytes_field_ssa valid_gc_root_copybytes_field_snapshot.ember 37 ssa)
 # Bug: ssa promoted the unrooted __delptr$ save past the GC-root home zeroing, making delete a no-op.
 ember_passes_case(gc_delete_global_alias_ssa runtime_trap_gc_delete_global_alias.ember 70 "ssa" "use-after-free")
 ember_passes_case(gc_delete_global_alias_scfc runtime_trap_gc_delete_global_alias.ember 70 "ssa,constprop,forward,copyprop" "use-after-free")
