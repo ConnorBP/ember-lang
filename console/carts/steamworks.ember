@@ -3,7 +3,7 @@
 // ============================================================================
 // Carve sandstone channels, operate mechanical sluice valves, place clay dams,
 // solidify molten lava into obsidian bridges, ignite floating oil boilers, and
-// harness rising steam turbines across 10 hand-crafted alchemy chambers + Lab!
+// harness rising steam turbines across 30 hand-crafted alchemy chambers + Lab!
 //
 //   D-PAD   Move Alchemist Cursor
 //   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
@@ -84,7 +84,7 @@ const GOAL_STEAM: i64 = 2;
 const GOAL_LAVA: i64 = 3;
 
 // ---- capacities & save layout ----
-const NUM_LEVELS: i64 = 10;
+const NUM_LEVELS: i64 = 17;
 const MAX_SPOUTS: i64 = 4;
 const MAX_GATES: i64 = 4;
 const MAX_GOALS: i64 = 3;
@@ -332,7 +332,12 @@ global g_mode_t: i64 = 0;
 global g_lv: i64 = 0;
 global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
-global g_stars: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+// verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 780, 780, 1020, 900, 780, 780, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1500, 1500, 1980, 1800, 1500, 1560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
@@ -1008,6 +1013,8 @@ fn run_liq_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
         rl[y] = 0;
     } else {
         wake_liq(rl, y);
+        // liquid moving next to sleeping gas rows must wake them, or steam freezes in place and dams the water
+        wake_gas(rg, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }
@@ -1734,7 +1741,7 @@ fn build_lv5() {
 // --- end import: levels_a.ember ---
 // --- begin import: levels_b.ember ---
 // ============================================================================
-// levels_b.ember - Puzzles 6-10, level dispatcher, star rating & banner labels
+// levels_b.ember - Puzzles 6-10
 // ============================================================================
 
 // ---- Level 6: ALCHEMIST'S FLUE (Seal side chimney leak with Clay & carve Dirt cap!) ----
@@ -1932,6 +1939,191 @@ fn build_lv10() {
     g_cx = 9;
     g_cy = 19;
 }
+// --- end import: levels_b.ember ---
+// --- begin import: levels_c.ember ---
+// ============================================================================
+// levels_c.ember - Foundry Floor: chambers 11-17
+// ============================================================================
+
+// ---- Level 11: SLUICE METER (one tank, two thirsty gates: shut Gate A in time) ----
+fn build_lv11() {
+    lv_reset_base(0);
+    // Top-centre tank: 20x6 = 120 water behind two stone shoulders
+    lv_fill(14, 1, 2, 12, M_STONE);
+    lv_fill(36, 1, 2, 12, M_STONE);
+    lv_fill(14, 11, 24, 2, M_STONE);
+    lv_fill(16, 5, 20, 6, M_WATER);
+    // Gate A (cyan) in the floor feeds a 1-wide tube into a tall narrow cistern: it swallows 84 if left open
+    lv_gate(17, 11, 2, 2, M_GATE_A, 0);
+    lv_fill(14, 13, 12, 7, M_STONE);
+    lv_fill(17, 13, 1, 7, M_EMPTY);
+    lv_basin(GOAL_WATER, 17, 20, 6, 14, 24);
+    // Gate B (amber) in the right wall spills along a ledge into the tall basin; its overflow runs to waste
+    lv_gate(36, 9, 2, 2, M_GATE_B, 0);
+    lv_fill(38, 11, 7, 2, M_STONE);
+    lv_basin(GOAL_WATER, 43, 24, 6, 10, 48);
+    g_cx = 26;
+    g_cy = 14;
+}
+
+// ---- Level 12: CINDER FUSE (dig the fuse plugs, then free the lava that lights it) ----
+fn build_lv12() {
+    lv_reset_base(0);
+    lv_turbine(37, 2, 10, 4, 20);
+    // chimney walls above the boiler
+    lv_fill(33, 6, 2, 14, M_STONE);
+    lv_fill(49, 6, 2, 24, M_STONE);
+    // boiler tank x=35..48, water y=22..27, oil y=20..21 (fed by the fuse tube)
+    lv_fill(33, 22, 2, 8, M_STONE);
+    lv_fill(33, 28, 18, 13, M_STONE);
+    lv_fill(35, 22, 14, 6, M_WATER);
+    lv_fill(35, 20, 14, 2, M_OIL);
+    // fuse tube y=20..21 from x=6 to x=34 (ceiling y=18..19, floor y=22..23)
+    lv_fill(1, 18, 32, 2, M_STONE);
+    lv_fill(1, 22, 32, 19, M_STONE);
+    lv_fill(6, 20, 29, 2, M_OIL);
+    lv_fill(14, 20, 2, 2, M_DIRT);
+    lv_fill(24, 20, 2, 2, M_DIRT);
+    // ignition pocket: lava above the tube's left end on a 3-row dirt floor
+    lv_fill(1, 20, 2, 2, M_STONE);
+    lv_fill(3, 20, 3, 2, M_OIL);
+    lv_fill(1, 9, 2, 9, M_STONE);
+    lv_fill(9, 9, 2, 9, M_STONE);
+    lv_fill(3, 17, 6, 3, M_DIRT);
+    lv_fill(3, 12, 6, 5, M_LAVA);
+    lv_fill(1, 8, 10, 1, M_STONE);
+    g_cx = 15; g_cy = 21;
+}
+
+// ---- Level 13: UNDERCROFT (tunnel under a lava vault; the dig brush is 3 cells tall) ----
+fn build_lv13() {
+    lv_reset_base(0);
+    // one big sandstone mass with a stone foundation
+    lv_fill(9, 12, 33, 25, M_DIRT);
+    lv_fill(1, 37, 50, 4, M_STONE);
+    // tall left cistern (7 wide) with a sandstone right wall
+    lv_fill(1, 10, 8, 27, M_STONE);
+    lv_fill(2, 12, 7, 24, M_WATER);
+    // lava vault inside the mass: stone shell, 7 rows of lava, a 2-row dirt floor
+    lv_fill(15, 10, 24, 14, M_STONE);
+    lv_fill(17, 15, 20, 7, M_LAVA);
+    lv_fill(17, 22, 20, 2, M_DIRT);
+    // low-right basin catches the tunnel mouth
+    lv_basin(GOAL_WATER, 44, 31, 5, 6, 20);
+    g_cx = 10;
+    g_cy = 22;
+}
+
+// ---- Level 14: SPLIT CRUCIBLE (Gate B diverts a finite lava stream between two crucibles) ----
+fn build_lv14() {
+    lv_reset_base(0);
+    // sealed lava chute: a full 1-wide column over a 2-cell dirt plug, topped by a capped spout
+    lv_fill(22, 1, 5, 18, M_STONE);
+    lv_fill(24, 3, 1, 16, M_EMPTY);
+    lv_fill(24, 4, 1, 13, M_LAVA);
+    lv_fill(24, 17, 1, 2, M_DIRT);
+    lv_spout(24, 3, M_LAVA, 4, 80);
+    lv_fill(22, 19, 2, 19, M_STONE);
+    // Gate B is the floor under the chute: shut, the stream runs right along the ledge to crucible 2; open, it drops to crucible 1
+    lv_gate(24, 20, 6, 2, M_GATE_B, 0);
+    lv_fill(30, 20, 8, 2, M_STONE);
+    lv_basin(GOAL_LAVA, 24, 31, 6, 6, 30);
+    lv_basin(GOAL_LAVA, 38, 31, 6, 6, 30);
+    g_cx = 24;
+    g_cy = 24;
+}
+
+// ---- Level 15: CLAY RATION (two roads to the basin: the short one needs 12 clay, the long one 8) ----
+fn build_lv15() {
+    lv_reset_base(8);
+    // tall tank (174 water) behind a thick wall with two dirt plugs: the upper road and the lower road
+    lv_fill(7, 2, 2, 33, M_STONE);
+    lv_fill(1, 35, 8, 6, M_STONE);
+    lv_fill(1, 6, 6, 29, M_WATER);
+    lv_fill(7, 8, 2, 2, M_DIRT);
+    lv_fill(7, 32, 2, 2, M_DIRT);
+    // rock between the roads, with the two flat channels carved out
+    lv_fill(9, 6, 35, 29, M_STONE);
+    lv_fill(9, 35, 35, 6, M_STONE);
+    lv_fill(9, 8, 35, 2, M_EMPTY);
+    lv_fill(9, 32, 35, 2, M_EMPTY);
+    // upper road: three gaps, each over a deep shaft (12 clay to plug them all)
+    lv_fill(18, 10, 2, 19, M_EMPTY);
+    lv_fill(27, 10, 2, 19, M_EMPTY);
+    lv_fill(36, 10, 2, 19, M_EMPTY);
+    // lower road: two gaps over small caves (8 clay)
+    lv_fill(20, 34, 2, 2, M_EMPTY);
+    lv_fill(18, 36, 6, 4, M_EMPTY);
+    lv_fill(32, 34, 2, 2, M_EMPTY);
+    lv_fill(30, 36, 6, 4, M_EMPTY);
+    // both roads end at the basin
+    lv_basin(GOAL_WATER, 44, 32, 6, 6, 24);
+    lv_fill(42, 32, 2, 2, M_EMPTY);
+    g_cx = 12;
+    g_cy = 31;
+}
+
+// ---- Level 16: SPARK GAP (a lava valve lights the oil fuse; seal the stray branch before the fire reaches the tank) ----
+fn build_lv16() {
+    lv_reset_base(8);
+    lv_turbine(37, 2, 10, 4, 20);
+    // chimney walls above the boiler
+    lv_fill(33, 6, 2, 14, M_STONE);
+    lv_fill(49, 6, 2, 24, M_STONE);
+    // boiler tank x=35..48: water y=22..27 under an oil film y=20..21 fed by the fuse tube
+    lv_fill(33, 22, 2, 8, M_STONE);
+    lv_fill(33, 28, 18, 13, M_STONE);
+    lv_fill(35, 22, 14, 6, M_WATER);
+    lv_fill(35, 20, 14, 2, M_OIL);
+    // the fuse: an oil-filled stone tube y=20..21
+    lv_fill(1, 18, 32, 2, M_STONE);
+    lv_fill(1, 22, 32, 19, M_STONE);
+    lv_fill(6, 20, 29, 2, M_OIL);
+    lv_fill(1, 20, 2, 2, M_STONE);
+    lv_fill(3, 20, 3, 2, M_OIL);
+    // ignition: a lava vat over the fuse's end, held by Gate B
+    lv_fill(1, 9, 2, 9, M_STONE);
+    lv_fill(9, 9, 2, 9, M_STONE);
+    lv_fill(1, 8, 10, 1, M_STONE);
+    lv_fill(3, 12, 6, 6, M_LAVA);
+    lv_gate(3, 18, 6, 2, M_GATE_B, 0);
+    // the stray branch: an oil pipe drops from the fuse onto the film of a water tank (the water for the basin)
+    lv_fill(8, 25, 14, 5, M_EMPTY);
+    lv_fill(14, 22, 2, 3, M_OIL);
+    lv_fill(8, 25, 14, 1, M_OIL);
+    lv_fill(8, 26, 14, 4, M_WATER);
+    lv_gate(12, 30, 4, 2, M_GATE_A, 0);
+    lv_fill(12, 32, 4, 1, M_EMPTY);
+    lv_basin(GOAL_WATER, 8, 33, 14, 5, 50);
+    g_cx = 14;
+    g_cy = 27;
+}
+
+// ---- Level 17: CISTERN STEPS (four cisterns in a row, four dirt sills: the third holds lava, so dig the other three) ----
+fn build_lv17() {
+    lv_reset_base(0);
+    // a stone shelf holds four 8x4 cisterns, each over a 2x2 dirt sill
+    lv_fill(1, 1, 50, 10, M_STONE);
+    lv_fill(2, 5, 8, 4, M_WATER);
+    lv_fill(12, 5, 8, 4, M_WATER);
+    lv_fill(22, 5, 8, 4, M_LAVA);
+    lv_fill(32, 5, 8, 4, M_WATER);
+    lv_fill(5, 9, 2, 2, M_DIRT);
+    lv_fill(15, 9, 2, 2, M_DIRT);
+    lv_fill(25, 9, 2, 2, M_DIRT);
+    lv_fill(35, 9, 2, 2, M_DIRT);
+    lv_fill(1, 30, 50, 11, M_STONE);
+    // the left basin wants the first cistern; the wide basin wants the second and the fourth and sits under the lava one too
+    lv_basin(GOAL_WATER, 2, 26, 8, 4, 24);
+    lv_basin(GOAL_WATER, 12, 26, 28, 4, 48);
+    g_cx = 14;
+    g_cy = 14;
+}
+// --- end import: levels_c.ember ---
+// --- begin import: levels_meta.ember ---
+// ============================================================================
+// levels_meta.ember - Chamber dispatcher, star rating and banner labels (every chamber explicit)
+// ============================================================================
 
 fn level_load(idx: i64) {
     g_lv = iclamp(idx, 0, NUM_LEVELS - 1);
@@ -1944,18 +2136,33 @@ fn level_load(idx: i64) {
     else if (g_lv == 6) { build_lv7(); }
     else if (g_lv == 7) { build_lv8(); }
     else if (g_lv == 8) { build_lv9(); }
-    else { build_lv10(); }
+    else if (g_lv == 9) { build_lv10(); }
+    else if (g_lv == 10) { build_lv11(); }
+    else if (g_lv == 11) { build_lv12(); }
+    else if (g_lv == 12) { build_lv13(); }
+    else if (g_lv == 13) { build_lv14(); }
+    else if (g_lv == 14) { build_lv15(); }
+    else if (g_lv == 15) { build_lv16(); }
+    else if (g_lv == 16) { build_lv17(); }
     g_toast_kind = 0;
     g_toast_t = 90;
 }
 
-// 3-star mastery combines time par + sparing Clay Plug usage
+// 3-star mastery combines time par + sparing Clay Plug usage.
+// Chambers 1-10 keep the original formula (existing saves stay meaningful); 11+ use thresholds
+// derived from the worst verified scripted solution (see console/tests/steamworks_test.cjs --full).
 fn calc_stars() -> i64 {
-    let par3: i64 = 900 + g_lv * 90;
-    let par2: i64 = 1800 + g_lv * 150;
+    let mut par3: i64 = 900 + g_lv * 90;
+    let mut par2: i64 = 1800 + g_lv * 150;
     let budget: i64 = g_clay_max - 16;
-    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
-    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
+    let mut clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
+    let mut clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
+    if (g_lv >= 10) {
+        par3 = g_par3[g_lv];
+        par2 = g_par2[g_lv];
+        clay_ok3 = g_clay_used <= g_cpar3[g_lv];
+        clay_ok2 = g_clay_used <= g_cpar2[g_lv];
+    }
     let mut stars: i64 = 1;
     if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
     if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
@@ -1972,7 +2179,14 @@ fn draw_level_title(lv: i64) {
     else if (lv == 6) { text("7: OBSIDIAN DAM"); }
     else if (lv == 7) { text("8: OIL AND FIRE"); }
     else if (lv == 8) { text("9: TRIPLE FORGE"); }
-    else { text("10: GRAND ALCHEMY"); }
+    else if (lv == 9) { text("10: GRAND ALCHEMY"); }
+    else if (lv == 10) { text("11: SLUICE METER"); }
+    else if (lv == 11) { text("12: CINDER FUSE"); }
+    else if (lv == 12) { text("13: UNDERCROFT"); }
+    else if (lv == 13) { text("14: SPLIT CRUCIBLE"); }
+    else if (lv == 14) { text("15: CLAY RATION"); }
+    else if (lv == 15) { text("16: SPARK GAP"); }
+    else if (lv == 16) { text("17: CISTERN STEPS"); }
 }
 
 fn draw_level_hint(lv: i64) {
@@ -1985,9 +2199,16 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 6) { text("FREEZE LAVA THROAT WITH H2O"); }
     else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
     else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
-    else { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
+    else if (lv == 9) { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
+    else if (lv == 10) { text("SHUT GATE A TO SAVE WATER"); }
+    else if (lv == 11) { text("DIG PLUGS THEN LIGHT FUSE"); }
+    else if (lv == 12) { text("DIG LOW: LAVA SITS ABOVE"); }
+    else if (lv == 13) { text("SWAP GATE B TO SPLIT LAVA"); }
+    else if (lv == 14) { text("CLAY ONLY THE COSTLY GAPS"); }
+    else if (lv == 15) { text("SEAL THE STRAY FLUE FIRST"); }
+    else if (lv == 16) { text("DIG EACH SILL IN TURN"); }
 }
-// --- end import: levels_b.ember ---
+// --- end import: levels_meta.ember ---
 // --- begin import: sprites.ember ---
 // ============================================================================
 // sprites.ember - Machinery pixel-art sprites and UI panel/text helpers
@@ -2998,6 +3219,10 @@ fn load_progress() {
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
             st[i] = iclamp(load(2 + i), 0, 3);
         }
+        // chambers added after a save was written: a cleared chamber always unlocks the next one
+        for (let mut i: i64 = 0; i < NUM_LEVELS - 1; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 2) { g_unlocked = i + 2; }
+        }
     } else {
         g_unlocked = 1;
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
@@ -3168,20 +3393,29 @@ fn tick_title() {
     let st: i64 = total_stars();
     if (st > 0) {
         color(GLOW);
-        cursor(52, 87);
+        cursor(50, 87);
         text("STARS ");
         num(st);
-        text("/30");
+        text("/");
+        num(NUM_LEVELS * 3);
     } else {
-        center_text("10 PUZZLES + SANDBOX", 87, FOG, -1);
+        color(FOG);
+        cursor(40, 87);
+        num(NUM_LEVELS);
+        text(" PUZZLES + SANDBOX");
     }
 }
 
 // ---- Level Select Screen (2x5 Grid of Chambers + Stars) ----
 fn tick_select() {
-    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + 9) % 10; sfx_cursor(); }
-    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % 10; sfx_cursor(); }
-    else if (btnp(UP) || btnp(DOWN)) { g_sel_lv = (g_sel_lv + 5) % 10; sfx_cursor(); }
+    // 10 chambers per page (2 rows of 5); LEFT/RIGHT walk every chamber and wrap across pages, UP/DOWN swap rows
+    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + NUM_LEVELS - 1) % NUM_LEVELS; sfx_cursor(); }
+    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % NUM_LEVELS; sfx_cursor(); }
+    else if (btnp(UP) || btnp(DOWN)) {
+        let alt: i64 = (g_sel_lv / 10) * 10 + ((g_sel_lv % 10) + 5) % 10;
+        g_sel_lv = alt < NUM_LEVELS ? alt : NUM_LEVELS - 1;
+        sfx_cursor();
+    }
     else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
     else if (btnp(BTN_A) || btnp(START)) {
         if ((g_sel_lv + 1) <= g_unlocked) {
@@ -3200,9 +3434,12 @@ fn tick_select() {
     center_text("SELECT CHAMBER", 14, GLOW, VOID);
 
     let stars_a: i64[] = g_stars[..];
-    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
-        let col: i64 = i % 5;
-        let row: i64 = i / 5;
+    let page: i64 = g_sel_lv / 10;
+    for (let mut k: i64 = 0; k < 10; k += 1) {
+        let i: i64 = page * 10 + k;
+        if (i >= NUM_LEVELS) { break; }
+        let col: i64 = k % 5;
+        let row: i64 = k / 5;
         let bx: i64 = 17 + col * 26;
         let by: i64 = 28 + row * 34;
         let open: bool = (i + 1) <= g_unlocked;
@@ -3214,7 +3451,7 @@ fn tick_select() {
         rectb(bx, by, 23, 28);
 
         color(open ? (sel ? GLOW : FROST) : FOG);
-        cursor(bx + (i == 9 ? 5 : 8), by + 5);
+        cursor(bx + (i >= 9 ? 5 : 8), by + 5);
         num(i + 1);
 
         if (open) {
@@ -3230,6 +3467,16 @@ fn tick_select() {
         }
     }
 
+    let pages: i64 = (NUM_LEVELS + 9) / 10;
+    if (pages > 1) {
+        color(FOG);
+        cursor(56, 94);
+        text("< PAGE ");
+        num(page + 1);
+        text("/");
+        num(pages);
+        text(" >");
+    }
     color(TIDE);
     cursor(24, 102);
     draw_level_title(g_sel_lv);

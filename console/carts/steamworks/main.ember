@@ -3,7 +3,7 @@
 // ============================================================================
 // Carve sandstone channels, operate mechanical sluice valves, place clay dams,
 // solidify molten lava into obsidian bridges, ignite floating oil boilers, and
-// harness rising steam turbines across 10 hand-crafted alchemy chambers + Lab!
+// harness rising steam turbines across 30 hand-crafted alchemy chambers + Lab!
 //
 //   D-PAD   Move Alchemist Cursor
 //   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
@@ -18,6 +18,8 @@ import "sim.ember";
 import "sim_tools.ember";
 import "levels_a.ember";
 import "levels_b.ember";
+import "levels_c.ember";
+import "levels_meta.ember";
 import "sprites.ember";
 import "render_ui.ember";
 import "render.ember";
@@ -29,6 +31,10 @@ fn load_progress() {
         g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
             st[i] = iclamp(load(2 + i), 0, 3);
+        }
+        // chambers added after a save was written: a cleared chamber always unlocks the next one
+        for (let mut i: i64 = 0; i < NUM_LEVELS - 1; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 2) { g_unlocked = i + 2; }
         }
     } else {
         g_unlocked = 1;
@@ -200,20 +206,29 @@ fn tick_title() {
     let st: i64 = total_stars();
     if (st > 0) {
         color(GLOW);
-        cursor(52, 87);
+        cursor(50, 87);
         text("STARS ");
         num(st);
-        text("/30");
+        text("/");
+        num(NUM_LEVELS * 3);
     } else {
-        center_text("10 PUZZLES + SANDBOX", 87, FOG, -1);
+        color(FOG);
+        cursor(40, 87);
+        num(NUM_LEVELS);
+        text(" PUZZLES + SANDBOX");
     }
 }
 
 // ---- Level Select Screen (2x5 Grid of Chambers + Stars) ----
 fn tick_select() {
-    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + 9) % 10; sfx_cursor(); }
-    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % 10; sfx_cursor(); }
-    else if (btnp(UP) || btnp(DOWN)) { g_sel_lv = (g_sel_lv + 5) % 10; sfx_cursor(); }
+    // 10 chambers per page (2 rows of 5); LEFT/RIGHT walk every chamber and wrap across pages, UP/DOWN swap rows
+    if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + NUM_LEVELS - 1) % NUM_LEVELS; sfx_cursor(); }
+    else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % NUM_LEVELS; sfx_cursor(); }
+    else if (btnp(UP) || btnp(DOWN)) {
+        let alt: i64 = (g_sel_lv / 10) * 10 + ((g_sel_lv % 10) + 5) % 10;
+        g_sel_lv = alt < NUM_LEVELS ? alt : NUM_LEVELS - 1;
+        sfx_cursor();
+    }
     else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
     else if (btnp(BTN_A) || btnp(START)) {
         if ((g_sel_lv + 1) <= g_unlocked) {
@@ -232,9 +247,12 @@ fn tick_select() {
     center_text("SELECT CHAMBER", 14, GLOW, VOID);
 
     let stars_a: i64[] = g_stars[..];
-    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
-        let col: i64 = i % 5;
-        let row: i64 = i / 5;
+    let page: i64 = g_sel_lv / 10;
+    for (let mut k: i64 = 0; k < 10; k += 1) {
+        let i: i64 = page * 10 + k;
+        if (i >= NUM_LEVELS) { break; }
+        let col: i64 = k % 5;
+        let row: i64 = k / 5;
         let bx: i64 = 17 + col * 26;
         let by: i64 = 28 + row * 34;
         let open: bool = (i + 1) <= g_unlocked;
@@ -246,7 +264,7 @@ fn tick_select() {
         rectb(bx, by, 23, 28);
 
         color(open ? (sel ? GLOW : FROST) : FOG);
-        cursor(bx + (i == 9 ? 5 : 8), by + 5);
+        cursor(bx + (i >= 9 ? 5 : 8), by + 5);
         num(i + 1);
 
         if (open) {
@@ -262,6 +280,16 @@ fn tick_select() {
         }
     }
 
+    let pages: i64 = (NUM_LEVELS + 9) / 10;
+    if (pages > 1) {
+        color(FOG);
+        cursor(56, 94);
+        text("< PAGE ");
+        num(page + 1);
+        text("/");
+        num(pages);
+        text(" >");
+    }
     color(TIDE);
     cursor(24, 102);
     draw_level_title(g_sel_lv);
