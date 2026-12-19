@@ -440,21 +440,6 @@ struct ThinLowerer {
             const int32_t off = free_value_temps[best].first;
             free_value_temps.erase(free_value_temps.begin() + std::ptrdiff_t(best));
             live_value_temps.insert(off);
-            // N1: a struct-argument copy's GC words were queued for the
-            // statement-end clear (stmt_gc_temps) but the slot was released at
-            // the call. The new occupant may outlive the statement, so the
-            // flush must never touch it: zero the stale words NOW (the old
-            // object is dead after the call; the acquirer writes the slot
-            // afterwards) and drop them from the pending list.
-            if (ctx.use_gc_env && !stmt_gc_temps.empty()) {
-                const int32_t end = off + pooled_reserved[off];
-                std::vector<int32_t> keep;
-                for (int32_t go : stmt_gc_temps) {
-                    if (go >= off && go < end) emit_zero_gc_slot(go, Loc{0, 0});
-                    else keep.push_back(go);
-                }
-                stmt_gc_temps.swap(keep);
-            }
             if (ctx.use_gc_env && t) {   // a reused slot now holds this type's GC words: they are roots too
                 std::vector<int32_t> gc_offs;
                 collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
@@ -5007,6 +4992,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     }
     struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
     std::vector<Snap> snaps;
+    std::vector<int32_t> copy_gc_words;  // GC words of pooled struct-arg copies: zeroed right after the call
     size_t op_i = 0;
     // args
     for (auto& op : ops) {
@@ -5024,11 +5010,13 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                         copy_frame_frame(temp_off, src, n, op.e->loc);
                         arg_value_temps.push_back(temp_off);
                         if (ctx.use_gc_env) {
-                            // The copy's GC words are roots; clear them at statement
-                            // end so the old object is not retained (tree-walker frees it).
-                            std::vector<int32_t> gos;
-                            collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, gos);
-                            for (int32_t go : gos) stmt_gc_temps.push_back(go);
+                            // The copy's GC words are roots. The slot is pooled and is
+                            // released right after the call, so they are cleared
+                            // right after the call (below), never via the
+                            // statement-end list (N1: a pending offset would zero a
+                            // re-acquired slot's new occupant; R1: a branch that
+                            // skips the clear would retain the old object).
+                            collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, copy_gc_words);
                         }
                         src = temp_off;
                     }
@@ -5221,6 +5209,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     }
     const VReg res_dst = in.dst;  // read before the move
     cur_block().instrs.push_back(std::move(in));
+    for (int32_t go : copy_gc_words) emit_zero_gc_slot(go, loc);
     if (keyed_tmp != 0) {
         // TC64: hand the (possibly still zero) result to the real destination.
         const int32_t n = struct_size(ret_ty);
