@@ -2072,7 +2072,7 @@ x86) remain documented above rather than queued here.
 
 The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
 all four gaps: "Let's do all of these actually. And for the rhythm one, make it sort of like 'white tiles'
-where there are white and black tiles like a piano". Romi is the hero.
+where there are white and black tiles like a piano". Romi is the hero, and Romi is a fairy (user, 2026-12-19).
 
 1. **One embedded cart, four wings**
    - `console/carts/romis_castle/` (bundle `console/carts/romis_castle.ember`). Romi is the player character
