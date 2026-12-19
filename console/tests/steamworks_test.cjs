@@ -20,7 +20,10 @@
 // ticks: every run must win at the real 1,000,000-unit tick budget) and the stress case (every dirt cell dug and every gate
 // opened at once, 1500 ticks), checks the unit ceilings (play 720k, stress 850k), and prints the star thresholds each chamber
 // should carry in g_par3/g_par2/g_cpar3/g_cpar2: T3 = ceil60(1.5 W + 600), T2 = ceil60(3 W + 1200), C3 = max clay, C2 = C3 + 4
-// (W = worst winning run in frames). Known exception: chamber 6 loses the late-start run (its lava spout runs dry while idle).
+// (W = worst winning run in frames); for chambers 11-30 the row must equal the g_par tables in constants.ember (the test fails on a
+// mismatch). Negative controls (solutions.bad) run with the sweep's lag and react, print their final goals and fail when they win or
+// leave a starved goal at 90% or more of its target (see badRuns). Chamber 6's late-start run used to lose (spout ran dry while
+// idle); the stall fixes made it win, but KNOWN_LATE_LOSS stays as a tolerance.
 const fs = require('fs');
 const path = require('path');
 const L = require('./steamworks_bots/lib.cjs');
@@ -45,6 +48,8 @@ const BTN = L.BTN;
 
 const parts = path.join(root, 'console/carts/steamworks');
 const partText = fs.readdirSync(parts).filter((f) => f.endsWith('.ember')).map((f) => fs.readFileSync(path.join(parts, f), 'utf8')).join('\n');
+const PAR = {};
+for (const n of ['g_par3', 'g_par2', 'g_cpar3', 'g_cpar2']) PAR[n] = new RegExp('global ' + n + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]').exec(partText)[1].split(',').map((x) => +x);
 const NUM_LEVELS = +/const NUM_LEVELS: i64 = (\d+);/.exec(partText)[1];
 
 function levelList() {
@@ -123,18 +128,43 @@ function runSolution(S, src, lv, seed, parity, jitter, lateIdle) {
 }
 
 // negative controls: each wrong play in solutions.bad[lv] must fail to win on every seed and entry parity
-// (a control that wins on one timeline is a second, flaky solution, not a wrong play)
+// (a control that wins on one timeline is a second, flaky solution, not a wrong play). They run like the sweep: input lag 0-15,
+// a 6-24 frame reaction after every until() that had to wait, waits jittered +-20 and the same jitterSeed (seed*7+parity).
+// An entry is a function, or {play, starve: [goal indices]}. Near-miss rule: besides not winning, the goals a control is meant to
+// starve must end below 90% of their target (starve defaults to every goal of a one-goal chamber, and for a multi-goal chamber to
+// "not every goal at 90%"; {max: 75} sets a different bar for one control, {known: 'why'} waives a queued near-miss but never a win). Each control prints its worst final goals, e.g. 'ctl 3 [28/48 0/12] t=1500'.
+const NEAR = 90;
+const CTL_PAR = { 30: [0, 1, 2, 3] };  // chamber 30's timing-sensitive controls (late, earlyB) run on 4 entry parities
 function badRuns(S, src, lv, res) {
   const list = (SOL.bad && SOL.bad[lv]) || [];
-  list.forEach((fn, k) => {
-    for (const seed of [7, 1, 3, 5]) for (const par of [0, 1]) {
+  const pars = CTL_PAR[lv] || [0, 1];
+  list.forEach((entry, k) => {
+    const fn = typeof entry === 'function' ? entry : entry.play;
+    const starve = typeof entry === 'function' ? null : entry.starve;
+    const bar = (typeof entry === 'function' ? 0 : entry.max) || NEAR;   // {max: pct} tightens the bar for one control
+    const worst = [];   // per goal: highest pct seen across runs
+    const known = typeof entry === 'function' ? null : entry.known;   // {known: 'why'}: a queued near-miss (TODO.md) is reported, not failed; a win still fails
+    let tEnd = 0, fail = null, tgts = [], won = false;
+    for (const seed of [7, 1, 3, 5]) for (const par of pars) {
       S.boot(src, seed); S.tick(0);
       for (let i = 0; i < par; i++) S.tick(0);
       enterAny(S, lv);
-      const p = new L.Player(S, { jitter: 0, jitterSeed: 7 });
+      const p = new L.Player(S, { jitter: 20, jitterSeed: seed * 7 + par, lag: 15, react: [6, 24] });
       fn(p, S);
-      if (p.won) { res.ok = false; res.notes.push('negative control ' + (k + 1) + ' won on seed ' + seed + ' parity ' + par + ' (t ' + p.wonAt + '): the wrong play clears the chamber'); return; }
+      const gs = S.s.goals;
+      tEnd = Math.max(tEnd, S.s.t);
+      gs.forEach((g, i) => { worst[i] = Math.max(worst[i] || 0, g.cur); tgts[i] = g.tgt; });
+      if (p.won) won = true;
+      if (p.won && !fail) { fail = 'won on seed ' + seed + ' parity ' + par + ' (t ' + p.wonAt + '): the wrong play clears the chamber'; continue; }
+      if (fail) continue;
+      const near = (i) => gs[i].tgt > 0 && gs[i].cur * 100 >= bar * gs[i].tgt;
+      const idx = starve || (gs.length > 1 ? null : [0]);
+      const bad = idx ? idx.filter(near) : (gs.every((g, i) => near(i)) ? [0] : []);
+      if (bad.length) fail = 'goal ' + bad.join(',') + ' reached ' + bad.map((i) => gs[i].cur + '/' + gs[i].tgt).join(' ') + ' (>= ' + bar + '%) on seed ' + seed + ' parity ' + par;
     }
+    console.log('  ctl ' + (k + 1) + ' [' + worst.map((w, i) => w + '/' + tgts[i]).join(' ') + '] t=' + tEnd + (fail ? ' NEAR/WON' : ''));
+    if (fail && known && !won) { res.notes.push('known near-miss, control ' + (k + 1) + ': ' + known); }
+    else if (fail) { res.ok = false; res.notes.push('negative control ' + (k + 1) + ' ' + fail); }
   });
   res.bad = list.length;
 }
@@ -164,6 +194,10 @@ function sweep(S, src, lv, res) {
   if (res.stress > STRESS_CEIL) { res.ok = false; res.notes.push('stress units over ' + STRESS_CEIL); }
   const c60 = (v) => Math.ceil(v / 60) * 60;
   res.pars = { T3: c60(1.5 * res.worst + 600), T2: c60(3 * res.worst + 1200), C3: res.clay, C2: res.clay + 4 };
+  if (typeof lv === 'number' && lv >= 11) {
+    const want = [PAR.g_par3[lv - 1], PAR.g_par2[lv - 1], PAR.g_cpar3[lv - 1], PAR.g_cpar2[lv - 1]], got = [res.pars.T3, res.pars.T2, res.pars.C3, res.pars.C2];
+    if (want.join() !== got.join()) { res.ok = false; res.notes.push('par table row ' + want.join('/') + ' differs from the sweep thresholds ' + got.join('/') + ' (T3/T2/C3/C2)'); }
+  }
 }
 
 // ---- real-menu helpers ----
