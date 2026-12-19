@@ -1,0 +1,31 @@
+// expect: 109
+// `--passes ssa` (and the full spec) must not promote the durable copy of a call result whose
+// GC temp home is zeroed at statement end: renaming the copy's loads to the call result read the
+// zeroed home and crashed the host (SIGSEGV) on the x64 JIT and the ThinIR interpreter.
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { n: i64; inner: Inner; q: Inner[3]; }
+fn mk() -> *Box { let b = new Box(); b.n = 7; b.inner.m = 7; b.q[1].m = 7; b.q[1].arr[1] = 7; return b; }
+fn one(r: i64) -> i64 { return r; }
+fn pick(b: *Box, x: i64) -> *Box { return b; }
+// Two sibling blocks, each with a same-named struct local copied out of a GC element / field.
+fn c_same_name() -> i64 {
+    let mut s = 0;
+    let g = mk();
+    { let t: Inner = mk().q[one(1)]; s += t.m + t.arr[1]; }
+    { let t: Inner = pick(g, 2).inner; pick(g, 2).q[0] = t; }
+    return s + g.q[0].m;
+}
+// The names do not matter, only the frame layout.
+fn c_other_name() -> i64 {
+    let g = mk(); let mut s = 0;
+    { let t: Inner = pick(g, 2).inner; s += t.m; }
+    { let u: Inner = pick(g, 2).inner; s += u.m; }
+    return s + 30;
+}
+fn c_twice() -> i64 {
+    let g = mk(); let mut s = 0;
+    { let t: Inner = pick(g, 2).inner; s += t.m; }
+    { let t: Inner = pick(g, 2).inner; s += t.m; }
+    return s + 30;
+}
+fn main() -> i64 { return c_same_name() + c_other_name() + c_twice(); }

@@ -21,6 +21,7 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "trap_locs.hpp"    // GA-DIAG-04: make_trap_frame
 #include "checked_arith.hpp"
 #include "num_convert.hpp"
 #include "ast.hpp"          // Type, Prim, type_i64, make_slice, ...
@@ -1157,12 +1158,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // Exception: under precise GC (use_gc_env) a lambda's env word
                 // is only a GC root while it sits in a frame slot listed in
                 // gc_ptr_frame_offs, and the value table is not scanned. Keep a
-                // lambda load — or a plain word load of a rooted slot (the
-                // lowering moves a lambda as two i64 words) — homed at the
-                // variable's (rooted) slot then, as the ARM64 emitter does (no
-                // private home for gc_env lambdas). Both words of a pair then
-                // follow the slot together, so a {slot, env} pair is never
-                // split into a new body with an old env.
+                // lambda load — or a plain word load of a slot that is itself a
+                // GC root (never a neighbour of one: an i64 next to a `*T`
+                // local is an ordinary snapshot) — homed at the
+                // variable's (rooted) slot then. Both words of a pair then
+                // follow the slot together, so the interpreter never splits a
+                // {slot, env} pair into a new body with an old env. (The ARM64
+                // emitter gives the typed lambda load no private home but
+                // snapshots the plain env-word load, so it CAN split the pair
+                // when a later argument reassigns the lambda: TODO.md.)
                 ThinMeta snap = in.meta;
                 snap.frame_off = 0;
                 if (ty && ty->is_float()) {
@@ -1181,11 +1185,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 }
                 int64_t raw = ic.frame.load64(in.meta.frame_off);
                 const bool rooted = ic.ctx.use_gc_env && in.meta.frame_off != 0 &&
-                    (ic.gc_root_slot(in.meta.frame_off) || ic.gc_root_slot(in.meta.frame_off + 8));
+                    ic.gc_root_slot(in.meta.frame_off);
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
                     ic.vregs[in.dst] = {in.meta.frame_off, ty};
-                    ic.val_vals.erase(in.dst);
+                    // keep val_vals[dst]: a pair consumer of dst-1 reads its second
+                    // word from the pair's own snapshot here (the emitters read both
+                    // words from the pair home); scalar reads use the home first.
                     break;
                 }
                 ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
@@ -1246,13 +1252,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.frame.store_int(in.meta.frame_off, in.meta.width, val);
                 } else {
                     ic.frame.store64(in.meta.frame_off, val);
-                    // a lambda word stored as a plain i64 into a lambda
-                    // local (its rooted env word, or the slot word beside
-                    // it): same as above, for both words alike so the pair
-                    // never splits
-                    if (ic.ctx.use_gc_env && (ic.gc_root_slot(in.meta.frame_off) ||
-                                              ic.gc_root_slot(in.meta.frame_off + 8)))
-                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
+                    // K4: a StoreFrame never re-homes its source; an unhomed
+                    // source keeps its value-table snapshot (rooting is the
+                    // slot's content, and the GC is non-moving).
                 }
                 break;
             }
@@ -1915,8 +1917,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t idx = ic.read_int_vreg(in.src1);
                 int64_t len = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : in.imm.i;
                 if (uint64_t(idx) >= uint64_t(len)) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::BoundsCheck,
-                        "bounds check: index out of range");
+                    InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
+                    if (!in.meta.range_check) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }   // GA-DIAG-04
+                    throw bt;
                 }
                 break;
             }
@@ -2195,7 +2198,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     } catch (InterpTrap& t) {
         // The innermost frame whose instruction has a known location stamps it;
         // frames further out keep it.
-        if (t.loc.line == 0 && cur_instr) t.loc = cur_instr->loc;
+        if (t.loc.line == 0 && cur_instr) {
+            t.loc = cur_instr->loc;
+            if (t.loc.line != 0) t.fn = &thf;     // GA-DIAG-04: the stamping frame
+        } else if (t.fn && ic.ctx.debug_trap_locs && cur_instr) {
+            // GA-DIAG-04: a frame further out; cur_instr is its call instruction.
+            if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(cur_instr->loc, &thf);
+            else t.callers_truncated = true;
+        }
         throw;
     }
     // unreachable
@@ -2207,10 +2217,26 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 
 namespace {
 // Record a trap on the context (the top-level entry points' trap report).
-void record_interp_trap(context_t* ectx, const InterpTrap& t) {
+void record_interp_trap(context_t* ectx, const CodeGenCtx& ctx, const InterpTrap& t) {
     if (ectx) {
         ectx->last_trap = t.reason;
         ectx->last_error = t.detail;
+        if (ctx.debug_trap_locs) {
+            // GA-DIAG-04: the same report the JIT capture builds.
+            TrapLocation L;
+            if (t.fn) {
+                const SourceMap* sm = ctx.debug_source_map.get();
+                L.known = true;
+                L.site = make_trap_frame(sm, t.fn->report_name(), t.loc.line, t.loc.col);
+                for (const auto& c : t.callers)
+                    L.callers.push_back(make_trap_frame(sm, c.second->report_name(), c.first.line, c.first.col));
+                L.callers_truncated = t.callers_truncated;
+                L.operand_count = t.n_ops;
+                L.operands[0] = t.ops[0]; L.operands[1] = t.ops[1];
+                L.thrown_value = ectx->thrown_value;
+            }
+            ectx->last_trap_loc = std::move(L);
+        }
     }
 }
 // A non-trap C++ exception (std::bad_alloc from a huge frame or a native's
@@ -2266,13 +2292,13 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         t_interp_trap_loc = Loc{0, 0};
         return true;
     } catch (const InterpTrap& t) {
-        record_interp_trap(ectx, t);
+        record_interp_trap(ectx, ctx, t);
         t_interp_trap_loc = t.loc;
         reason = t.reason;
     } catch (const std::exception& e) {
         t_interp_trap_loc = Loc{0, 0};
         InterpTrap t = host_exception_trap(e);
-        record_interp_trap(ectx, t);
+        record_interp_trap(ectx, ctx, t);
         reason = t.reason;
     }
     if (ectx) {

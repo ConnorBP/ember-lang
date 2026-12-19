@@ -19,6 +19,8 @@
 
 namespace ember {
 
+struct FnDebugLocs;  // trap_locs.hpp
+
 // Forward decl: ModuleInstance (src/module_instance.hpp) — the host-owned
 // per-runtime container the safe keyed APIs consult. (Also pulled in via
 // module_instance.hpp above; kept for readability of the engine.hpp surface.)
@@ -57,6 +59,11 @@ struct CompiledFn {
     // filled during codegen and stable once compile completes (before any
     // call), so the collector may iterate it directly.
     std::shared_ptr<gc::GcFrameMap> gc_frame_map;
+    // GA-DIAG-04: pc -> (line, col) table of this function's emitted code.
+    // Null unless the compile had CodeGenCtx::debug_trap_locs; finalize()
+    // registers it in the trap-location registry (trap_locs.hpp), and
+    // free_executable() unregisters it.
+    std::shared_ptr<const FnDebugLocs> debug_locs;
 };
 
 // v0.1: build the compiled form of `fn add(a: i64, b: i64) -> i64 { return a + b; }`
@@ -201,6 +208,9 @@ struct CallResult {
     // instead of parsing `reason` (whose text format is not an API).
     // Appended last so positional aggregate inits of the fields above hold.
     TrapReason trap = TrapReason::None;
+    // GA-DIAG-04: ctx.last_trap_loc captured before reset_for_call() (known only
+    // for --debug code that trapped through the stub).
+    TrapLocation loc;
 };
 
 // Safe keyed outer-call APIs (§9.8). They establish:
@@ -350,6 +360,7 @@ struct LeaseResult {
     int64_t value = 0;          // body's i64 return (normal)
     std::string reason;         // structured diagnostic on failure/trap
     TrapReason trap = TrapReason::None;   // TC42: as CallResult::trap
+    TrapLocation loc;                     // GA-DIAG-04: as CallResult::loc
 };
 // The lease handed to body. Only resolve_entry_keyed_leased constructs one.
 class KeyedLease {

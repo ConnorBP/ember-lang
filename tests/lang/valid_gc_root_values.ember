@@ -1,0 +1,57 @@
+// expect: 11
+// Win64 tree-walker GC rooting (GCV-3): a GC pointer value parked on the native stack stays rooted while
+// later code collects: an earlier call argument (pointer, struct with a pointer field) while a later
+// argument collects, the value of a store while the target index collects, and a returned pointer while
+// the defers run; a pooled struct temp reused for a type with a pointer field; the left operand of `==`.
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; parts: i64[..6]; n: i64; inner: Inner; next: *Box; }
+global g: *Box = null;
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+// Four fresh boxes full of 99s: they reuse any block the collect just freed.
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; k.a[0] = 99; k.inner.arr[2] = 99; k.inner.m = 99; push(k.parts, 99); push(k.parts, 99); return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn drop_g(ret: i64) -> i64 { g = null; freed += gc_collect(); junk4(); return ret; }
+fn coll(ret: i64) -> i64 { freed += gc_collect(); junk4(); return ret; }
+fn mk() -> *Box { let b = new Box(); b.a[4] = 7; b.a[0] = 7; b.n = 7; b.inner.arr[2] = 7; b.inner.m = 7; push(b.parts, 7); push(b.parts, 7); return b; }
+// Drop everything, collect the garbage, then start from one live box in g.
+fn fresh() -> i64 { g = null; k1 = null; k2 = null; k3 = null; k4 = null; let k: i64 = gc_collect(); g = mk(); freed = 0; return 0; }
+// The junk boxes still hold 99 everywhere: no write landed in a reused block.
+fn junk_ok() -> bool { return k1.n == 99 && k2.n == 99 && k3.n == 99 && k4.n == 99 && k1.a[4] == 99 && k2.a[4] == 99 && k3.a[4] == 99 && k4.a[4] == 99 && k1.inner.m == 99 && k2.inner.m == 99 && k3.inner.m == 99 && k4.inner.m == 99; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+struct H { p: *Box; x: i64; }
+struct Slot { p: *Box; }
+struct PA { ps: Slot[2]; }
+struct N { a: i64; b: i64; }
+global gh: H;
+global gpa: *PA = null;
+fn rd(b: *Box, x: i64) -> i64 { return b.a[4] + x; }
+fn rd3(b: *Box, c: *Box, x: i64) -> i64 { return b.a[4] + c.a[4] + x; }
+fn pick(b: *Box, x: i64) -> *Box { return b; }
+fn rs(h: H, y: i64) -> i64 { return h.p.a[4] + y; }
+fn rs2(h: H, k: H) -> i64 { return h.p.a[4] + k.p.a[4] + k.x; }
+fn drop_h(ret: i64) -> i64 { gh.p = null; freed += gc_collect(); junk4(); return ret; }
+fn mkd() -> *Box { defer coll(0); return mk(); }
+fn rn(n: N, y: i64) -> i64 { return n.a + y; }
+global gb2: *Box = null;
+fn mk2() -> *Box { gb2 = null; freed += gc_collect(); junk4(); return mk(); }
+fn c_arg_global() -> i64 { fresh(); let v = rd(g, drop_g(0)); return pass(v == 7 && freed == 0); }
+fn c_arg_call() -> i64 { fresh(); let v = rd(mk(), coll(0)); return pass(v == 7 && freed == 0); }
+fn c_two_args() -> i64 { fresh(); let v = rd3(mk(), mk(), coll(0)); return pass(v == 14 && freed == 0); }
+fn c_arg_then_field() -> i64 { fresh(); let v = pick(g, drop_g(0)).a[4]; return pass(v == 7 && freed == 0); }
+fn c_struct_global() -> i64 { fresh(); gh.p = mk(); freed = 0; let v = rs(gh, drop_h(0)); return pass(v == 7 && freed == 0); }
+fn c_struct_lits() -> i64 { fresh(); let v = rs2(H { p: mk(), x: 0 }, H { p: mk(), x: coll(0) }); return pass(v == 14 && freed == 0); }
+fn c_store_local() -> i64 { fresh(); let x = new PA(); x.ps[coll(1)].p = mk(); return pass(x.ps[1].p.a[4] == 7 && freed == 0); }
+fn c_store_global() -> i64 { fresh(); gpa = new PA(); freed = 0; gpa.ps[coll(1)].p = mk(); return pass(gpa.ps[1].p.a[4] == 7 && freed == 0); }
+fn c_return_defer() -> i64 { fresh(); let b = mkd(); return pass(b.a[4] == 7 && freed == 0); }
+// The N literal's pooled temp is reused for the H literal: its pointer field must be a root there too.
+fn c_pooled_temp() -> i64 { fresh(); let z = rn(N { a: 0, b: 0 }, 0); let v = rs(H { p: mk(), x: coll(0) }, z); return pass(v == 7 && freed == 0); }
+// The left operand stays rooted while the right one collects, so its block cannot be handed to mk().
+fn c_ptr_identity() -> i64 { fresh(); gb2 = mk(); freed = 0; let same = gb2 == mk2(); return pass(!same && freed == 0); }
+fn main() -> i64 {
+    return c_arg_global() + c_arg_call() + c_two_args() + c_arg_then_field() + c_struct_global()
+         + c_struct_lits() + c_store_local() + c_store_global() + c_return_defer() + c_pooled_temp() + c_ptr_identity();
+}

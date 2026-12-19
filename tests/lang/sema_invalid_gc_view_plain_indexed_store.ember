@@ -1,0 +1,7 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-1: the store form `g.a[..][f()] = v` would write into a reused block
+struct B { a: i64[6]; }
+global g: *B = null;
+global keep: *B = null;
+fn drop_g(r: i64) -> i64 { g = null; gc_collect(); keep = new B(); keep.a[2] = 99; return r; }
+fn main() -> i64 { g = new B(); g.a[..][drop_g(2)] = 5; return keep.a[2]; }

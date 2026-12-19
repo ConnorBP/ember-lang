@@ -1,0 +1,14 @@
+// flags: --debug
+// GA-DIAG-04: a checked i32 add overflows; the trap names the add and its caller.
+// expect-trap: runtime_trap_debugloc_overflow.ember:9:12 in bump:
+// expect-trap: (integer overflow)
+// expect-trap: runtime_trap_debugloc_overflow.ember:12:18 in main
+// expect-trap-callers: 1
+// trap-loc-skip: cli-release signed i32 add wraps in a release build, so nothing traps
+@noinline fn bump(x: i32) -> i32 {
+    return x + 1;
+}
+fn main() -> i64 {
+    let r: i32 = bump(2147483647);
+    return r as i64;
+}

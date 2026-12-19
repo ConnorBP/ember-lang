@@ -1,0 +1,6 @@
+// expect-error: inside a GC object
+fn main() -> i64 {
+    let mut p = new i64[4][..4](); let a: i64[4] = [7, 7, 7, 7]; push(*p, a); push(*p, a);
+    let v = (*p)[0..2][1][1..];
+    p = null; gc_collect(); return v[0];
+}

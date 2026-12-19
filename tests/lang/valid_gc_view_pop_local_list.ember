@@ -1,0 +1,11 @@
+// expect: 8
+// pop(L)[..] on a LOCAL bounded list stays legal (the storage is the frame)
+fn total(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 {
+    let mut l: i64[4][..4];
+    let a: i64[4] = [7, 1, 2, 3];
+    push(l, a);
+    push(l, a);
+    let v = pop(l)[..];
+    return total(v) + l.len();
+}

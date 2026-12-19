@@ -1,0 +1,7 @@
+// expect-error: inside a GC object
+struct In { arr: i64[4]; } struct S { parts: In[..4]; }
+fn main() -> i64 {
+    let mut p = new S(); let b: i64[4] = [7, 7, 7, 7]; let a = In { arr: b }; push(p.parts, a); push(p.parts, a);
+    let v = p.parts[1..][0].arr[..];
+    delete p; gc_collect(); return v[0];
+}

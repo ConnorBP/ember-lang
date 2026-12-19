@@ -1,0 +1,13 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// expect-error-count: 4
+// fixed arrays stored in a GC struct, reached through every field path
+struct In { arr: i64[8]; }
+struct S { arr: i64[8]; inner: In; }
+fn main() -> i64 {
+    let o = new S {};
+    let a = o.arr[..];
+    let b = o.arr[1..];
+    let c = o.inner.arr[..];
+    let d = (*o).arr[..];
+    return a[0] + b[0] + c[0] + d[0];
+}

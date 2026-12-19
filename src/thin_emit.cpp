@@ -20,6 +20,7 @@
 #include "sysv_x64_classify.hpp"
 #include "thin_ir.hpp"
 #include "checked_arith.hpp"
+#include "trap_locs.hpp"  // GA-DIAG-04: FnDebugLocs, debug_trap_capture_fn
 #include "regalloc.hpp"   // RegAllocResult (Stage 3 regalloc map)
 #include "ast.hpp"
 
@@ -214,8 +215,22 @@ struct EmitCtx {
     int32_t gc_rec_map_off = 0;
     bool gc_active() const { return ctx.use_gc_env; }
 
+    // GA-DIAG-04: the pc -> (line, col) table, only under --debug
+    // (CodeGenCtx::debug_trap_locs); null keeps release output untouched.
+    std::shared_ptr<FnDebugLocs> dbg;
+
     EmitCtx(const ThinFunction& f, const CodeGenCtx& c)
-        : thf(f), ctx(c), is_sysv(c.target_arch == TargetArch::X64_SysV), ra(&f.ra) {}
+        : thf(f), ctx(c), is_sysv(c.target_arch == TargetArch::X64_SysV), ra(&f.ra) {
+        if (c.debug_trap_locs) {
+            dbg = std::make_shared<FnDebugLocs>();
+            dbg->fn = f.report_name();
+            dbg->smap = c.debug_source_map;
+        }
+    }
+
+    // Bounds-check operands for the debug capture call: the index register and
+    // the length (register or immediate).
+    struct TrapOps { Reg idx; bool len_imm; Reg len; int64_t len_v; };
 
     // Every literal `mov r64, imm64` goes through here so its instruction
     // START is recorded: the Stage-1 SmartImm peephole may rewrite ONLY at
@@ -344,13 +359,48 @@ struct EmitCtx {
     }
 
     // ─── trap / safety guards (mirrors CG's emit_* helpers) ───
-    void emit_trap(int reason_ord, const char* detail) {
+    // GA-DIAG-04: under --debug, call the location-capture function before the
+    // (unchanged) trap-stub sequence. `sysv_style`: SysV or Win64 register set.
+    // Emits nothing when no capture function exists for the ABI (WASM / aarch64).
+    void emit_debug_capture(bool sysv_style, const TrapOps* ops) {
+        if (!dbg) return;
+        const void* cap = debug_trap_capture_fn(sysv_style ? TrapCaptureAbi::Native : TrapCaptureAbi::Win64,
+                                                ops != nullptr);
+        if (!cap) return;
+        if (ops) {
+            auto staging = [](Reg r) { return r == Reg::r10 || r == Reg::r11; };
+            if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
+                throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+            e.mov_reg_reg(Reg::r10, ops->idx);
+            if (ops->len_imm) mov_imm64(Reg::r11, ops->len_v);
+            else              e.mov_reg_reg(Reg::r11, ops->len);
+        }
+        if (sysv_style) {
+            if (ctx.use_context_reg) e.mov_reg_reg(Reg::rdi, Reg::r14);
+            else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
+            e.mov_reg_reg(Reg::rsi, Reg::rbp);
+            if (ops) { e.mov_reg_reg(Reg::rdx, Reg::r10); e.mov_reg_reg(Reg::rcx, Reg::r11); }
+            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(cap)));
+            e.require_win64_call_alignment();
+            e.call_reg(Reg::r11);
+        } else {
+            if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
+            else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
+            e.mov_reg_reg(Reg::rdx, Reg::rbp);
+            if (ops) { e.mov_reg_reg(Reg::r8, Reg::r10); e.mov_reg_reg(Reg::r9, Reg::r11); }
+            mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(cap)));
+            e.require_win64_call_alignment();
+            e.call_reg(Reg::rax);
+        }
+    }
+    void emit_trap(int reason_ord, const char* detail, const TrapOps* ops = nullptr) {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
             if (is_sysv) {
                 const int32_t call_frame = e.sysv_call_frame_size(0);
                 if (call_frame > 0) e.sub_reg_imm32(Reg::rsp, call_frame);
+                emit_debug_capture(true, ops);
                 if (ctx.use_context_reg) e.mov_reg_reg(Reg::rdi, Reg::r14);
                 else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
                 mov_imm64(Reg::rsi, int64_t(reason_ord));
@@ -364,6 +414,7 @@ struct EmitCtx {
             } else {
                 const int32_t call_frame = e.win64_call_frame_size(32);
                 e.sub_reg_imm32(Reg::rsp, call_frame);
+                emit_debug_capture(false, ops);
                 if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
                 else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
                 mov_imm64(Reg::rdx, int64_t(reason_ord));
@@ -770,18 +821,20 @@ struct EmitCtx {
         if (non_serializable_reason.empty())
             non_serializable_reason = "keyed dispatch resolution requires process-local module record";
     }
-    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg) {
+    void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
         e.cmp_reg_reg(idx_reg, len_reg);
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        const TrapOps ops{idx_reg, false, len_reg, 0};
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
-    void emit_bounds_check_imm(Reg idx_reg, int64_t len) {
+    void emit_bounds_check_imm(Reg idx_reg, int64_t len, bool report_ops = true) {
         e.cmp_reg_imm32(idx_reg, int32_t(len));
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        const TrapOps ops{idx_reg, true, Reg::rax, len};
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
     // Sign-extend the low `bits` of rcx in place (the divisor twin of normalize_rax).
@@ -2720,6 +2773,7 @@ struct EmitCtx {
                     in.op == ThinOp::CallScript && in.is_tail_call &&
                     ii + 1 == blk.instrs.size() &&
                     blk.term.kind == TermKind::Return;
+                if (dbg) dbg->note(uint32_t(e.code.size()), in.loc.line, in.loc.col);
                 if (is_marked_tail_call) {
                     emit_tail_call(in);
                     tail_unit_emitted = true;
@@ -2793,6 +2847,7 @@ struct EmitCtx {
             non_serializable_reason = thf.non_serializable_reason;
         out.non_serializable_reason = std::move(non_serializable_reason);
         out.gc_frame_map = std::move(gc_map);  // precise GC frame map (null when off)
+        out.debug_locs = std::move(dbg);       // GA-DIAG-04 (null unless --debug)
         out.bytes = std::move(e.code);
         return out;
     }
@@ -3594,9 +3649,9 @@ struct EmitCtx {
             if (in.src2 != 0) {
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
-                emit_bounds_check_reg(Reg::rcx, Reg::r9);
+                emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
             } else {
-                emit_bounds_check_imm(Reg::rcx, in.imm.i);
+                emit_bounds_check_imm(Reg::rcx, in.imm.i, !in.meta.range_check);
             }
             // Loading a vreg length into rax (and a taken trap call) means rax
             // no longer reliably contains the previously tracked value.

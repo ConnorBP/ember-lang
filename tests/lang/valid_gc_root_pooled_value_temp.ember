@@ -1,0 +1,16 @@
+// expect: 7
+// Struct literal with a *T field in a pooled value temp first allocated for a non-GC struct: a later argument collects (ThinIR acquire_value_temp must root the reused slot).
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; inner: Inner; }
+struct H { p: *Box; x: i64; }
+global g: *Box = null;
+global k1: *Box = null;
+global k2: *Box = null;
+fn leaf(v: i64) -> *Box { let b = new Box(); let mut i = 0; while (i < 6) { b.a[i] = v; i += 1; } return b; }
+fn coll(r: i64) -> i64 { let z: i64 = gc_collect(); k1 = leaf(99); k2 = leaf(99); return r; }
+fn rs(h: H, y: i64) -> i64 { return h.p.a[2] + h.x + y; }
+fn main() -> i64 {
+    g = leaf(7);
+    { let t: Inner = g.inner; g.inner = t; }
+    return rs(H { p: leaf(7), x: 0 }, coll(0));
+}

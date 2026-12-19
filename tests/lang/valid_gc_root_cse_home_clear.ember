@@ -1,0 +1,15 @@
+// expect: 36
+// The cse pass merged a second load with an earlier value whose GC-rooted home the lowering had already
+// zeroed, so the merged use read 0 (null pointer trap). cse now stops offering a representative whose home is written.
+struct Inner { arr: i64[4]; m: i64; }
+struct Box { a: i64[6]; n: i64; q: Inner[3]; }
+struct Slot { p: *Box; }
+struct PA { ps: Slot[3]; }
+global gq: *PA = null;
+fn leaf() -> *Box { let b = new Box(); b.n = 7; b.a[0] = 7; b.q[2].arr[2] = 7; return b; }
+fn rg(r: i64) -> i64 { gq = new PA(); gq.ps[0].p = leaf(); gq.ps[1].p = leaf(); gq.ps[2].p = leaf(); let z: i64 = gc_collect(); return r; }
+fn main() -> i64 {
+    rg(0); let mut s = 0;
+    { let b = gq.ps[rg(2)].p; let f = fn[b](x: i64) -> i64 { return b.a[0] + b.q[2].arr[x] + x; }; s += f(2); }
+    return s + 20;
+}

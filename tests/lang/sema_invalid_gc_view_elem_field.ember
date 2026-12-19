@@ -1,0 +1,11 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// expect-error-count: 2
+// an array field of an element of a GC box / GC list box
+struct P { arr: i64[8]; n: i64; }
+fn main() -> i64 {
+    let p = new P[4]();
+    let q = new P[..4]();
+    let a = (*p)[1].arr[..];
+    let b = (*q)[0].arr[..];
+    return a[0] + b[0];
+}

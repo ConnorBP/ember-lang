@@ -1,0 +1,21 @@
+// expect: 63
+struct Box { a: i64[6]; parts: i64[..6]; }
+global g: *Box = null;
+global keep: *Box = null;
+global freed: i64 = 0;
+fn drop_g(ret: i64) -> i64 { g = null; freed += gc_collect(); keep = new Box(); keep.a[4] = 99; push(keep.parts, 99); push(keep.parts, 99); return ret; }
+fn drop_del(q: *Box) -> i64 { let mut d = q; delete d; g = null; freed += gc_collect(); keep = new Box(); keep.a[4] = 99; return 4; }
+fn fresh() -> i64 { g = null; keep = null; let k: i64 = gc_collect(); g = new Box(); g.a[4] = 7; push(g.parts, 7); push(g.parts, 7); return 0; }
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    fresh(); t += g.a[drop_g(4)];                 // 7: the box stays rooted while the index runs
+    fresh(); t += (*g).a[..5][drop_g(4)];         // 7: a view indexed at once
+    fresh(); t += g.a[..drop_g(5)][4];            // 7
+    fresh(); t += g.parts[drop_g(1)];             // 7: bounded-list element
+    fresh(); g.a[..5][4] += drop_g(7); t += keep.a[4] - 99;   // 0: the write lands in the old box
+    fresh(); g.parts[1] += drop_g(7); t += keep.parts[1] - 99; // 0
+    fresh(); t += g.a[drop_del(g)];               // 0: deleted (zeroed) but not freed under the access
+    fresh(); t += g.a[..5][drop_del(g)];          // 0
+    if (freed != 0) { return 1; }
+    return t + 35;
+}

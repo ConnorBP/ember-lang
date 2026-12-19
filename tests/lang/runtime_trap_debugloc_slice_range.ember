@@ -1,0 +1,15 @@
+// flags: --debug
+// GA-DIAG-04: a sub-slice range trap compares hi against len+1 and lo against hi+1, so it
+// must NOT print an [index, length] pair (the compare operands are not the user's values).
+// expect-trap: runtime_trap_debugloc_slice_range.ember:9:20 in sub: bounds check: index out of range (bounds check)
+// expect-trap-not: [index
+// expect-trap: runtime_trap_debugloc_slice_range.ember:14:12 in main
+// expect-trap-callers: 1
+@noinline fn sub(a: i64[], lo: i64, hi: i64) -> i64 {
+    let t: i64[] = a[lo..hi];
+    return t.len;
+}
+fn main() -> i64 {
+    let a: i64[10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    return sub(a[..], 2, 15);
+}

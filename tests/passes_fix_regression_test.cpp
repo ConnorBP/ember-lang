@@ -2589,6 +2589,52 @@ void run_int_overflow_guard_checks() {
     }
 }
 
+// ─── SSA must not extend the live range of a GC-root-homed value ───
+// v1 (homed at root cell -16) is stored to the plain slot -24; the lowering then
+// zeroes the root home before the reload. Promoting -24 would turn the reload into
+// v1, which the emitters/interpreter read from the zeroed home.
+void run_ssa_gc_root_home_checks() {
+    std::printf("\n--- SSA vs GC-root-homed values ---\n");
+    auto build = [](bool rooted, bool clear_home = true) {
+        ThinInstr lg = mk(ThinOp::LoadGlobal, 1, 0, 0, 0, -16);
+        lg.meta.base_kind = AbsFixup::GlobalsBase; lg.meta.addend = 0;
+        ThinInstr keep = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -24);
+        ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, -32);
+        ThinInstr zero = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -16);
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -24);
+        ThinFunction f = clear_home ? one_block({lg, keep, z, zero, ld}, 3)
+                                    : one_block({lg, keep, z, ld}, 3);
+        if (rooted) f.frame.gc_ptr_frame_offs = {-16};
+        return f;
+    };
+    auto run_ssa = [](ThinFunction& f) {
+        auto reg = std::make_unique<EmberPassRegistry>();
+        ext_opt::register_passes(*reg);
+        EmberPassManager pm; std::string err;
+        bool ok = build_pipeline_from_string("ssa", *reg, pm, &err);
+        EmberAnalysisManager am;
+        if (ok) pm.run_checked(f, am);
+        return ok;
+    };
+    ThinFunction r = build(true);
+    ck(run_ssa(r), "SSA-GC: pipeline builds");
+    ck(r.blocks[0].term.ret != 1 && r.blocks[0].term.ret != 0,
+       "SSA-GC: reload is not replaced by the root-homed value");
+    bool kept = false;
+    for (const auto& in : r.blocks[0].instrs)
+        if (in.op == ThinOp::LoadFrame && in.meta.frame_off == -24) kept = true;
+    ck(kept, "SSA-GC: the LoadFrame of the kept slot survives");
+    // The general producer-home rule (fix/thinir-gc-crashes) also refuses the
+    // promotion when the home is overwritten but is not a root cell.
+    ThinFunction u = build(false);
+    run_ssa(u);
+    ck(u.blocks[0].term.ret != 1, "SSA-GC: an overwritten (unrooted) home also blocks the promotion");
+    // Control: nothing writes the home, so the copy is still promoted.
+    ThinFunction c = build(false, false);
+    run_ssa(c);
+    ck(c.blocks[0].term.ret == 1, "SSA-GC control: with the home never written the slot is promoted");
+}
+
 } // namespace
 
 int main() {
@@ -3035,6 +3081,48 @@ int main() {
            "F144: a global IndexAddr does not read the frame");
     }
 
+    // ─── ssa: never extends a value past a write of its producer home ───
+    {
+        // v1 homed at the GC-rooted -24; the lowering-style clear writes -24
+        // after the copy to -16. Promoting -16 would rename the load to v1,
+        // which reads the cleared home.
+        ThinInstr c = mk(ThinOp::ConstInt, 1, 0, 0, 7, -24);
+        ThinInstr st = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -16);
+        ThinInstr z = mk(ThinOp::ConstInt, 2, 0, 0, 0, 0);
+        ThinInstr clr = mk(ThinOp::StoreFrame, 0, 2, 0, 0, -24);
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -16);
+        ThinFunction f = one_block({c, st, z, clr, ld}, 3);
+        f.frame.gc_ptr_frame_offs = {-24};
+        run_pass(ext_opt::SSAPromotePass{}, f);
+        bool reads_v1 = f.blocks[0].term.ret == 1;
+        for (const auto& in : f.blocks[0].instrs)
+            if (in.op != ThinOp::ConstInt && (in.src1 == 1 || in.src2 == 1) &&
+                in.op != ThinOp::StoreFrame)
+                reads_v1 = true;
+        ck(!reads_v1 && count_op(f, ThinOp::LoadFrame) == 1,
+           "ssa: a copy of a value whose GC-rooted home is cleared later is not promoted");
+    }
+
+    {
+        // A struct-returning call writes its hidden destination from the sret
+        // base upward (the effects table records only 8 bytes at the base). A
+        // value homed at base+8 is therefore written; its copy must not be
+        // promoted either.
+        Type sty;
+        sty.struct_name = "S";
+        ThinInstr c = mk(ThinOp::ConstInt, 1, 0, 0, 7, -56);
+        ThinInstr st = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -152);
+        ThinInstr call = mk(ThinOp::CallScript, 0, 0, 0, 0, 0);
+        call.ret_type = &sty;
+        call.args = {0};
+        call.arg_frame_offs = {-64};
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -152);
+        ThinFunction f = one_block({c, st, call, ld}, 3);
+        run_pass(ext_opt::SSAPromotePass{}, f);
+        ck(count_op(f, ThinOp::LoadFrame) == 1,
+           "ssa: a copy of a value homed inside a struct-return destination is not promoted");
+    }
+
     run_repair_pass_checks();
     run_round2_checks();
     run_round3_checks();
@@ -3043,6 +3131,7 @@ int main() {
     run_lsr_mod_checks();
     run_lsr_mod_source_checks();
     run_int_overflow_guard_checks();
+    run_ssa_gc_root_home_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

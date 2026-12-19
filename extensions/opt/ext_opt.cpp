@@ -1313,6 +1313,7 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // = 0` into an earlier `ConstInt 0`, leaving the pair's second word with
     // no definition).
     const auto pair_words = compute_pair_words(f);
+    const ValueHomes cse_homes = compute_value_homes(f);
     auto used_in_other_block = [&](VReg v, size_t block_index) -> bool {
         if (pair_words.count(v)) return true;
         auto it = use_blocks.find(v);
@@ -1434,6 +1435,17 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     else
                         ++it;
                 }
+            }
+
+            // A representative whose frame home `in` overwrites (the lowering
+            // zeroes a GC-rooted spill home right after its last use) is read
+            // from that home by the emitters, so a later merge would read the
+            // cleared cell: stop offering it (the forward/copyprop rule).
+            for (auto it = expressions.begin(); it != expressions.end(); ) {
+                if (writes_value_home(in, cse_homes, it->second.representative))
+                    it = expressions.erase(it);
+                else
+                    ++it;
             }
 
             // Calls may mutate memory reachable through arguments or globals.

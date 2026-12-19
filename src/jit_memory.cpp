@@ -1,6 +1,7 @@
 #include "jit_memory.hpp"
 #include "platform.hpp"
 #include "safety.hpp"
+#include "trap_locs.hpp"   // GA-DIAG-04: debug_locs_unregister
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -115,6 +116,7 @@ bool seal_executable(void* ptr, size_t size) {
 // region (the previous size-0 path leaked every JIT page on Linux/macOS).
 void free_executable(void* ptr) {
     if (!ptr) return;
+    debug_locs_unregister(ptr);   // GA-DIAG-04: a relaxed load when no --debug code is live
     size_t rounded;
     {
         std::lock_guard<std::mutex> lk(page_sizes_mutex());
