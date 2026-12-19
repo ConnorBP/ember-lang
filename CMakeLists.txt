@@ -1459,6 +1459,9 @@ ember_passes_case(gc_index_call_collect_full valid_gc_index_call_collect.ember 6
 # ssa must not promote a copy of a call result whose GC-rooted home the lowering zeroes (was a host SIGSEGV).
 ember_passes_case(gc_root_ssa_copy_ssa valid_gc_root_ssa_call_result_copy.ember 109 ssa)
 ember_passes_case(gc_root_ssa_copy_full valid_gc_root_ssa_call_result_copy.ember 109 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(gc_root_cse valid_gc_root_cse_home_clear.ember 36 cse)
+ember_passes_case(gc_root_plain_word_ssa valid_gc_root_plain_word_after_ptr.ember 87 ssa)
+ember_passes_case(gc_root_copybytes_field_ssa valid_gc_root_copybytes_field_snapshot.ember 37 ssa)
 ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")

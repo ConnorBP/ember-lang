@@ -417,6 +417,11 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
         std::unordered_map<VReg, const ThinInstr*> def_of;
         std::unordered_map<int64_t, std::vector<const ThinInstr*>> granule_writers;
         std::vector<std::pair<const ThinInstr*, ByteInterval>> wide_writers;
+        // A struct-returning call writes its hidden destination from the sret
+        // base upward; classify_thin_effects records only the first 8 bytes, so
+        // keep the base here and treat [base, 0) as written (as ext_opt's
+        // writes_value_home does for forward/copyprop).
+        std::vector<std::pair<const ThinInstr*, int64_t>> sret_writers;
         auto floor_div8 = [](int64_t x) { return x >= 0 ? x / 8 : -((-x + 7) / 8); };
         for (const auto& blk : f.blocks) {
             for (const auto& in : blk.instrs) {
@@ -424,6 +429,11 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
                     def_of[in.dst] = &in;
                     if (thin_defines_pair(in)) def_of[in.dst + 1] = &in;
                 }
+                if ((in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                     in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) &&
+                    !in.args.empty() && in.args[0] == 0 && !in.arg_frame_offs.empty() &&
+                    in.arg_frame_offs[0] != -1 && in.arg_frame_offs[0] < 0)
+                    sret_writers.push_back({&in, int64_t(in.arg_frame_offs[0])});
                 for (const auto& w : classify_thin_effects(in).writes) {
                     if (w.space != MemorySpace::Frame || w.unknown || w.size == 0) continue;
                     if (w.size > 64) { wide_writers.push_back({&in, w}); continue; }
@@ -450,6 +460,8 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
                     }
                 }
             }
+            for (const auto& [w, base] : sret_writers)
+                if (w != &d && hi > base) return true;
             for (const auto& [w, iv] : wide_writers) {
                 if (w != &d && ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
                     return true;

@@ -3057,6 +3057,26 @@ int main() {
            "ssa: a copy of a value whose GC-rooted home is cleared later is not promoted");
     }
 
+    {
+        // A struct-returning call writes its hidden destination from the sret
+        // base upward (the effects table records only 8 bytes at the base). A
+        // value homed at base+8 is therefore written; its copy must not be
+        // promoted either.
+        Type sty;
+        sty.struct_name = "S";
+        ThinInstr c = mk(ThinOp::ConstInt, 1, 0, 0, 7, -56);
+        ThinInstr st = mk(ThinOp::StoreFrame, 0, 1, 0, 0, -152);
+        ThinInstr call = mk(ThinOp::CallScript, 0, 0, 0, 0, 0);
+        call.ret_type = &sty;
+        call.args = {0};
+        call.arg_frame_offs = {-64};
+        ThinInstr ld = mk(ThinOp::LoadFrame, 3, 0, 0, 0, -152);
+        ThinFunction f = one_block({c, st, call, ld}, 3);
+        run_pass(ext_opt::SSAPromotePass{}, f);
+        ck(count_op(f, ThinOp::LoadFrame) == 1,
+           "ssa: a copy of a value homed inside a struct-return destination is not promoted");
+    }
+
     run_repair_pass_checks();
     run_round2_checks();
     run_round3_checks();
