@@ -1928,6 +1928,14 @@ silky-smooth, visually rich alchemist fluid-forge puzzle game:
      celebration beat, and clay/time 3-star HUD mastery.
 
 
+4. **30 Chambers (Foundry Floor, Deep Works, Grand Engine)**
+   - 20 new hand-built chambers (11-30) in three acts, each verified by `console/tests/steamworks_test.cjs`
+     (idle seal, scripted win via the real menus, negative controls); per-level star pars live in the
+     `g_par3`/`g_par2`/`g_cpar3`/`g_cpar2` tables (chambers 1-10 keep the original formula).
+   - Paged LEVEL SELECT (10 per page, wrap across pages); star slots are append-only (chamber N in
+     slot 1+N), and `load_progress` migrates old 10-chamber saves so chamber 11 unlocks.
+   - Sim fix: `wake_gas` in `run_liq_row` so water crossing resting steam no longer stalls. Playtest fixes (feat/steamworks-more-levels): the sweep now jitters every action by 0-15 frames and adds a 6-24 frame reaction after each `until()`, asserts that `valve()` presses a gate and `dig()`/`clay()` start off one, resets the stress peak, compares the idle grid cell by cell and runs every negative control over 4 seeds x 2 entry parities; chambers 11 (stair ramp, 180 water, 10-wide cistern, window about 1 s), 16 (mirrored hall, new 32-cell fuse, narrow drain), 20 (no slump, full foundry), 22 (rebuilt: three lava trays, one cloud of steam, open both flues then free the flood; the old shut-in-time metering was a 2-8 frame reflex test that the sim cannot widen because a turbine deletes every steam cell in its box), 27 (tank above the sill, dirt clear of Gate A's hover box, target 28) and 30 (8 clay for two gaps: dig the aqueduct bridge back out to reclaim it) were reworked, hints 17/21 corrected, LEVEL SELECT got page pips and SELECT flips the page. Queued, with reasons, in TODO.md: the shallow-sheet stall in `run_liq_row` (and chamber 15, which only works because of it), chamber 22's original metering idea, the chamber 12/28 near-duplicate, chamber 30's timed lava step, the chamber 18/24/26 mash plays and the 5-10% `wake_gas` frame cost (chamber 10 peaks at 705k units of the real 1,000,000 budget). A second playtest review queued more, also in TODO.md: chamber 30's reclaim step is optional (pit-floor clay skips it, and the result depends on entry parity through the sheet stall), chamber 11's Gate B-then-A play skips the shut, chamber 16 is still chamber 12's hall mirrored, chamber 22 has no timing decision, and negative controls should report near misses and run with the sweep's lag. Its mechanical findings were fixed in place: chamber 16's empty x=50 column, the menu run now asserts 3 stars for chambers 11-30, and stale comments in the test and solutions.
+
 ### Cinder Run: Perspective Scaling, Corner-Turn & Groove-Locked Audio Overhaul — ✓ SHIPPED
 
 Overhaul `console/carts/cinder_run/` (`Ember Run` 3D volcanic temple runner) to deliver
