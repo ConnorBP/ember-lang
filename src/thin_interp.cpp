@@ -1160,10 +1160,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // lambda load — or a plain word load of a slot that is itself a
                 // GC root (never a neighbour of one: an i64 next to a `*T`
                 // local is an ordinary snapshot) — homed at the
-                // variable's (rooted) slot then, as the ARM64 emitter does (no
-                // private home for gc_env lambdas). Both words of a pair then
-                // follow the slot together, so a {slot, env} pair is never
-                // split into a new body with an old env.
+                // variable's (rooted) slot then. Both words of a pair then
+                // follow the slot together, so the interpreter never splits a
+                // {slot, env} pair into a new body with an old env. (The ARM64
+                // emitter gives the typed lambda load no private home but
+                // snapshots the plain env-word load, so it CAN split the pair
+                // when a later argument reassigns the lambda: TODO.md.)
                 ThinMeta snap = in.meta;
                 snap.frame_off = 0;
                 if (ty && ty->is_float()) {

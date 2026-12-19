@@ -5304,24 +5304,26 @@ void CG::exec_stmt_body(const Stmt& s) {
         return;
     }
     if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
-        eval(*dl->expr);
-        e.sub_reg_imm32(Reg::rsp, 16);
-        e.store_reg_mem(Reg::rsp, 0, Reg::rax);
-        if (store_target_addressable(*dl->expr)) {
-            if (auto* id = dynamic_cast<const Ident*>(dl->expr.get());
-                id && locals.count(id->name) && !(gc_active() && byref_cell_locals.count(id->name))) {
-                mov_imm64(Reg::rax, 0);
-                store_rax_to_rbp(*this, locals[id->name]);
-            } else {
-                Place p;
-                if (emit_place(*dl->expr, p)) {
-                    mov_imm64(Reg::rax, 0);
-                    store_place_value(p);
-                }
-            }
+        Place p;
+        const bool addressable = store_target_addressable(*dl->expr);
+        const bool placed = addressable && emit_place(*dl->expr, p);
+        if (addressable && !placed && !dynamic_cast<const Ident*>(dl->expr.get()))
+            cg_fail("unsupported 'delete' operand place");
+        if (placed) {
+            int32_t pslot = 0;
+            if (p.kind == Place::R11) { pslot = alloc_ptr_slot(); e.store_reg_mem(Reg::rbp, pslot, Reg::r11); }
+            load_place_value(p);
+            e.sub_reg_imm32(Reg::rsp, 16);
+            e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+            if (p.kind == Place::R11) e.load_reg_mem(Reg::r11, Reg::rbp, pslot);
+            mov_imm64(Reg::rax, 0);
+            store_place_value(p);
+            e.load_reg_mem(Reg::rcx, Reg::rsp, 0);
+            e.add_reg_imm32(Reg::rsp, 16);
+        } else {
+            eval(*dl->expr);
+            e.mov_reg_reg(Reg::rcx, Reg::rax);
         }
-        e.load_reg_mem(Reg::rcx, Reg::rsp, 0);
-        e.add_reg_imm32(Reg::rsp, 16);
         emit_gc_delete_obj();
         return;
     }

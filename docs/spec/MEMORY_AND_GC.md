@@ -351,6 +351,15 @@ the way down.
 > every token; the next mutation re-registers. The callback cannot outlive
 > the store or the runtime.
 >
+> **`delete e;`.** The operand is evaluated once. When it is a place (variable,
+> global, field, element, deref), its sub-expressions run once, base then
+> index; then the pointer is read, the place is set to null and the object is
+> freed, with nothing in between that can collect (the saved pointer is a GC
+> root in ThinIR, a native-stack park in the tree-walker). Any other operand
+> (a call, a ternary, an rvalue field, a lambda capture) is evaluated once and
+> freed, and nothing is nulled. Aliases are not nulled: a later access through
+> one traps (use-after-free, exit 70) on every backend and pass list.
+>
 > **Stop-the-world write-barrier semantics.** `gc_write_barrier(owner,
 > child)` records that `owner` (a GC object) now references `child` (another
 > GC object). The current **stop-the-world, non-generational** collector does
