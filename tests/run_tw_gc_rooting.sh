@@ -4,7 +4,7 @@
 #
 #   run_tw_gc_rooting.sh RUNNER CLI LANGDIR
 #
-# runtime_trap_gc_delete_*.ember fixtures are also run: every config must exit 70 (use-after-free).
+# runtime_trap_gc_delete_*.ember fixtures are also run: every config must exit 70 and print the `// expect-trap:` text on its RUNTIME TRAP line.
 # Per file: `// expect: N`; `// flags: --gc-env` is forwarded to the runner.
 # Configs: interp, interp-full (math_matrix_runner --backend interp),
 # tw (the x86-64 tree-walker; x86-64 hosts without an emulator),
@@ -50,11 +50,14 @@ run_t() { # seconds cmd...
 CONFIGS="cli cli-full interp interp-full"
 if [ -z "$EMU" ] && [ "$(uname -m)" = "x86_64" ]; then CONFIGS="$CONFIGS tw"; fi
 
+ERR=$(mktemp)
+trap 'rm -f "$ERR"' EXIT
 FAILS=0; CASES=0
 for F in "${FILES[@]}"; do
     base=$(basename "$F")
     if [[ "$base" == runtime_trap_* ]]; then
         v=70; want=70
+        TRAPWHY=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect-trap:[[:space:]]*\(.*[^[:space:]]\).*|\1|p' "$F" | head -1)
     else
     v=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*|\1|p' "$F" | head -1)
     if [ -z "$v" ]; then echo "MISMATCH $base - no expect"; FAILS=$((FAILS + 1)); continue; fi
@@ -62,20 +65,25 @@ for F in "${FILES[@]}"; do
     # 0/1/2/70 collide with ok/trap/usage-or-compile-error exits: a fixture expecting one passes while broken
     case "$want" in 0|1|2|70) echo "MISMATCH $base - expect $v collides with a runner error exit code"; FAILS=$((FAILS + 1)); continue ;; esac
     fi
+    [[ "$base" == runtime_trap_* ]] || TRAPWHY=""
     GCENV=()
     if grep -qE '^[[:space:]]*//[[:space:]]*flags:.*--gc-env' "$F"; then GCENV=(--gc-env); fi
     for cfg in $CONFIGS; do
         CASES=$((CASES + 1))
         case "$cfg" in
-            cli)         run_t 60 "$CLI" run "$F" --fn main >/dev/null 2>&1 ;;
-            cli-full)    run_t 60 "$CLI" run "$F" --passes "$FULL" --fn main >/dev/null 2>&1 ;;
-            interp)      run_t 120 "$RUNNER" --backend interp "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
-            interp-full) run_t 120 "$RUNNER" --backend interp --passes "$FULL" "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
-            tw)          run_t 120 "$RUNNER" --backend tw "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>&1 ;;
+            cli)         run_t 60 "$CLI" run "$F" --fn main >/dev/null 2>"$ERR" ;;
+            cli-full)    run_t 60 "$CLI" run "$F" --passes "$FULL" --fn main >/dev/null 2>"$ERR" ;;
+            interp)      run_t 120 "$RUNNER" --backend interp "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>"$ERR" ;;
+            interp-full) run_t 120 "$RUNNER" --backend interp --passes "$FULL" "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>"$ERR" ;;
+            tw)          run_t 120 "$RUNNER" --backend tw "${GCENV[@]+"${GCENV[@]}"}" --fn main "$F" >/dev/null 2>"$ERR" ;;
         esac
         rc=$?
         if [ $rc -ne $want ]; then
             printf 'MISMATCH %s %s expected=%s got=%s\n' "$base" "$cfg" "$want" "$rc"
+            FAILS=$((FAILS + 1))
+        elif [ -n "$TRAPWHY" ] && ! grep -F 'RUNTIME TRAP:' "$ERR" | grep -qF -- "$TRAPWHY"; then
+            # exit 70 alone also matches an unrelated trap (e.g. a plain null dereference)
+            printf 'MISMATCH %s %s expected trap "%s" got: %s\n' "$base" "$cfg" "$TRAPWHY" "$(grep -F 'RUNTIME TRAP:' "$ERR" | head -1)"
             FAILS=$((FAILS + 1))
         fi
     done

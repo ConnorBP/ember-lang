@@ -161,6 +161,7 @@ struct ThinLowerer {
 
     // --- synthesized temp slot counters (mirrors CG) ---
     int32_t temp_counter = 0;
+    int32_t delptr_off = 0;   // shared rooted `delete` pointer slot (0 = not allocated)
     int32_t arr_temp_counter = 0;
     int32_t str_temp_counter = 0;
     // for-each / match internal-slot unique-suffix counters (mirrors CG's
@@ -370,10 +371,8 @@ struct ThinLowerer {
         }
         return off;
     }
-    // Record a frame slot (rbp-relative ABSOLUTE negative offset) holding a GC
-    // object pointer into the frame plan's gc_ptr_frame_offs (dedup'd). No-op
-    // when precise GC is off (use_gc_env false). Consumed by emit (c3) to build
-    // the CompiledFn's GcFrameMap.
+    // Operand shapes `delete` resolves once as a place (read, null, free); mirrors
+    // store_target_addressable in codegen.cpp.
     static bool delete_target_addressable(const Expr& ex) {
         if (dynamic_cast<const Ident*>(&ex)) return true;
         if (dynamic_cast<const DerefExpr*>(&ex)) return true;
@@ -388,6 +387,10 @@ struct ThinLowerer {
         }
         return false;
     }
+    // Record a frame slot (rbp-relative ABSOLUTE negative offset) holding a GC
+    // object pointer into the frame plan's gc_ptr_frame_offs (dedup'd). No-op
+    // when precise GC is off (use_gc_env false). Consumed by emit (c3) to build
+    // the CompiledFn's GcFrameMap.
     void add_gc_ptr_slot(int32_t off) {
         if (!ctx.use_gc_env) return;
         for (int32_t o : out.frame.gc_ptr_frame_offs) if (o == off) return;  // dedup
@@ -5339,7 +5342,14 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         if (placed) {
             LoweredValue pv = read_place(p, loc);
             if (pv.kind != LoweredValue::Scalar || pv.vreg == 0) { fail("'delete' operand did not lower"); return; }
-            int32_t save_slot = alloc_local("__delptr$" + std::to_string(temp_counter++), &type_i64());
+            // One rooted slot per function: it is zeroed at every statement end, so
+            // the deletes of a large function do not each grow the frame.
+            if (delptr_off == 0) {
+                auto saved_locals = locals; auto saved_types = local_types;
+                delptr_off = alloc_local("__delptr$", &type_i64());
+                locals = std::move(saved_locals); local_types = std::move(saved_types);
+            }
+            const int32_t save_slot = delptr_off;
             if (ctx.use_gc_env) { add_gc_ptr_slot(save_slot); stmt_gc_temps.push_back(save_slot); }
             ThinInstr& sv = emit(ThinOp::StoreFrame, 0, pv.vreg, 0, loc);
             sv.meta.frame_off = save_slot; sv.meta.type = &type_i64(); sv.meta.width = 8;
