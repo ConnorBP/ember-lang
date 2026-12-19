@@ -440,6 +440,21 @@ struct ThinLowerer {
             const int32_t off = free_value_temps[best].first;
             free_value_temps.erase(free_value_temps.begin() + std::ptrdiff_t(best));
             live_value_temps.insert(off);
+            // N1: a struct-argument copy's GC words were queued for the
+            // statement-end clear (stmt_gc_temps) but the slot was released at
+            // the call. The new occupant may outlive the statement, so the
+            // flush must never touch it: zero the stale words NOW (the old
+            // object is dead after the call; the acquirer writes the slot
+            // afterwards) and drop them from the pending list.
+            if (ctx.use_gc_env && !stmt_gc_temps.empty()) {
+                const int32_t end = off + pooled_reserved[off];
+                std::vector<int32_t> keep;
+                for (int32_t go : stmt_gc_temps) {
+                    if (go >= off && go < end) emit_zero_gc_slot(go, Loc{0, 0});
+                    else keep.push_back(go);
+                }
+                stmt_gc_temps.swap(keep);
+            }
             if (ctx.use_gc_env && t) {   // a reused slot now holds this type's GC words: they are roots too
                 std::vector<int32_t> gc_offs;
                 collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
