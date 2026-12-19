@@ -168,6 +168,13 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - **Fairness:** a seeded generator whose largest gap comes from the jump physics, so the next ledge is always reachable.
   - **Integration:** `lb_*` height leaderboard and saved best, music kit and sound effects, icon, launcher entry, bundled cart directory, registered in every cart list (CMake, cart tests, headless test, docs), rebuilt web modules.
   - **Bot test:** fixed seeds reach a target height with no unreachable ledge, and the test runs in `tools/check_console_web.sh`.
+- [x] **Glacier Slide 1.1: 40 Stages, Gusts/Portals/Ice Blocks & Stage Select** (`docs/ROADMAP.md#L2070`; user-requested 2026-12-18; built on `feat/glacier-more-levels`):
+  - **Content:** 32 new hand-designed, named stages (40 total, five worlds) on top of the unchanged first 8. New tiles: start marker, gusts, portals and pushable ice blocks, each with a trap-free tutorial stage.
+  - **Saves:** slot 0 (best score) is kept; slot 1 = open stages, slots 2-3 = par-star bits (appended). Old saves keep working. The new stage select continues on the latest unlocked stage; SEL in play returns to the stage in progress (B or A on the same stage); 1.0 saves open the 8 old stages.
+  - **Par:** every par is the BFS optimum, with gems, cracked ice, holes and blocks in the solver state.
+  - **Test:** `console/tests/glacier_slide_test.cjs` (in `tools/check_console_web.sh`) re-solves the committed LV/PAR, plays every solution through the WASM module and fuzzes against a JS model.
+  - **Release:** version 1.1.0 (110), meta size and sha256 updated; no web module rebuild.
+- [ ] **Glacier Slide Pacing Leftovers** (`docs/ROADMAP.md#L2070`; from the 1.1 playtest review): 24 STORM EYE (world 3 finale) is softer than stages 21-23 (0 dead ends, 24 optimal lines) and 35 PATCHWORK has a first move (L or R) whose only exits are a hole or B. ICE YARD and TAILWIND were swapped (now stages 38 and 36) to fix the breather curve. Queued, not fixed: each needs a hand redesign of a level grid plus re-verified par, beyond a playtest patch (docs/ROADMAP.md#L2070).
 - [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1371-L1404`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
   - **Build option:** add CMake `EMBER_STEAM=ON` reading a private `EMBER_STEAMWORKS_SDK_DIR`. Never commit the SDK: the repo is public, and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`.
   - **Interface:** our own `SteamPlatform` interface, with a real implementation that compiles only with the SDK and a `fake` one for CI.
@@ -260,6 +267,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Debug-Mode Runtime Trap Locations** (GA-DIAG-04; `--debug` traps report `file:line:col`, operands and call frames on every backend): merged 2026-12-19 (PR #48, `d15868a`); its follow-ups stay open under the GA-DIAG-04 item above.
 - [x] **Record the 2026-12-19 Merge Train; cppcheck Timeout 15 -> 30 Minutes**: merged 2026-12-19 (PR #54, `fb6da25`).
 - [x] **Left-to-Right Operand Snapshots for GC-Rooted Values** (ARM64 SIGSEGV, x64 and interpreter wrong results; the N1 struct-argument copy is cleared right after the call): merged 2026-12-19 (PR #55, `a12775b`); R2-2 and R2-3 stay open above.
+- [x] **Glacier Slide 1.1: 40 Stages, Gusts, Portals, Ice Blocks and Stage Select**: merged 2026-12-19 (PR #53, `befbce5`); the pacing leftovers (GS-4) stay open above.
 
 ## Manual Production Ops (User-Gated)
 
