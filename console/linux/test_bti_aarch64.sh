@@ -75,7 +75,9 @@ expect 70  "$CLI" run tests/lang/runtime_trap_fix_lower_nested_index_oob.ember
 expect 32  "$CLI" run tests/lang/valid_coroutine_basic.ember
 expect 66  "$CLI" run tests/lang/valid_coroutine_interleaved.ember
 set +e
-OUT="$(timeout -k 5 1500 qemu-aarch64 "${QEMU_ARGS[@]}" "$CLI" test tests/lang --trust-test-flags 2>&1)"; RC=$?
+# ~1020 fixtures in one qemu process under -cpu max (pointer auth and BTI
+# emulated); a slow runner reached fixture 982 at 1500 s on 2026-12-18.
+OUT="$(timeout -k 5 3600 qemu-aarch64 "${QEMU_ARGS[@]}" "$CLI" test tests/lang --trust-test-flags 2>&1)"; RC=$?
 set -e
 echo "$OUT" | tail -2
 if [ "$RC" -ne 0 ] || ! echo "$OUT" | grep -q ' 0 failed'; then echo "  FAIL lang suite rc=$RC"; FAILS=$((FAILS+1)); fi
