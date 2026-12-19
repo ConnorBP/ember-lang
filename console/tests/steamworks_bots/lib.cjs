@@ -151,7 +151,12 @@ function counts(g) {
 // ---- scripted player (closed loop on the dumped cursor) ----
 class Player {
   constructor(S, opts) { this.S = S; this.opts = opts || {}; this.won = false; this.wonAt = -1; this.frames = 0; this.rng = (this.opts.jitterSeed || 0) >>> 0; }
-  jit(n) { if (!this.opts.jitter) return n; this.rng = (Math.imul(this.rng ^ 0x9e3779b9, 1103515245) + 12345) >>> 0; return Math.max(0, n + ((this.rng >>> 8) % (2 * this.opts.jitter + 1)) - this.opts.jitter); }
+  rnd() { this.rng = (Math.imul(this.rng ^ 0x9e3779b9, 1103515245) + 12345) >>> 0; return this.rng >>> 8; }
+  jit(n) { if (!this.opts.jitter) return n; return Math.max(0, n + (this.rnd() % (2 * this.opts.jitter + 1)) - this.opts.jitter); }
+  // human slop: opts.lag idles 0..lag frames before every action (dig / clay / valve); opts.react idles react0..react1 frames
+  // after every until() that had to wait (the player sees the meter, then reacts)
+  lag() { if (this.opts.lag) { const m = this.rnd() % (this.opts.lag + 1); for (let i = 0; i < m; i++) this.step(0); } }
+  react() { if (this.opts.react) { const r = this.opts.react; const m = r[0] + (this.rnd() % (r[1] - r[0] + 1)); for (let i = 0; i < m; i++) this.step(0); } }
   step(mask) {
     const s = this.S.tick(mask);
     this.frames++;
@@ -178,20 +183,24 @@ class Player {
   tap(btn) { this.step(btn); this.step(0); return this.S.s; }
   // dig along a polyline of points, holding A (dwell frames at each point)
   dig(points, dwell) {
+    this.lag();
     this.goto(points[0][0], points[0][1]);
+    if (this.S.s.hover >= 0) throw new Error('dig starts on a gate at ' + points[0]);
     for (const [x, y] of points) { this.goto(x, y, BTN.A); for (let i = 0; i < (dwell || 1); i++) this.step(BTN.A); }
     this.step(0);
     return this.S.s;
   }
   clay(points, dwell) {
+    this.lag();
     this.goto(points[0][0], points[0][1]);
+    if (this.S.s.hover >= 0) throw new Error('clay starts on a gate at ' + points[0]);
     for (const [x, y] of points) { this.goto(x, y, BTN.B); for (let i = 0; i < (dwell || 1); i++) this.step(BTN.B); }
     this.step(0);
     return this.S.s;
   }
-  valve(x, y) { this.goto(x, y); return this.tap(BTN.A); }
+  valve(x, y) { this.lag(); this.goto(x, y); if (this.S.s.hover < 0) throw new Error('valve press at ' + x + ',' + y + ' hits no gate'); return this.tap(BTN.A); }
   untilWin(max) { let i = 0; while (!this.won && i++ < max) this.step(0); return this.won; }
-  until(fn, max) { let i = 0; while (!fn(this.S.s) && i++ < max) this.step(0); return fn(this.S.s); }
+  until(fn, max) { let i = 0; while (!fn(this.S.s) && i++ < max) this.step(0); if (i > 1) this.react(); return fn(this.S.s); }
 }
 
 module.exports = { BTN, MAT, GW, GH, instrument, open, ascii, counts, Player, parse };

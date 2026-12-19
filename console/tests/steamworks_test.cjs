@@ -97,6 +97,11 @@ function idleCheck(S, src, lv, res) {
   const esc = [];
   for (let i = 0; i < g1.length; i++) if (FLUID(g1[i]) && !home[i]) esc.push((i % L.GW) + ',' + ((i / L.GW) | 0));
   if (esc.length) { res.ok = false; res.notes.push('idle: ' + esc.length + ' fluid cells left home, e.g. ' + esc.slice(0, 6).join(' ')); }
+  // as-built vs idle grid: the home box is generous (3 columns), so also count every cell that changed at all.
+  // Chambers 11+ must be perfectly still (a finite spout may add or move one cell).
+  let changed = 0; for (let i = 0; i < g0.length; i++) if (g0[i] !== g1[i]) changed++;
+  res.idleDiff = changed;
+  if (typeof lv === 'number' && lv >= 11 && changed > 4) { res.ok = false; res.notes.push('idle: ' + changed + ' cells differ from the as-built grid (a slump or a free spout filling its vat)'); }
   res.idleUnits = S.maxUnits;
   let fl = 0; for (let i = 0; i < g0.length; i++) if (FLUID(g0[i])) fl++;
   res.fluid = fl;
@@ -107,7 +112,7 @@ function runSolution(S, src, lv, seed, parity, jitter, lateIdle) {
   for (let i = 0; i < parity; i++) S.tick(0);
   enterAny(S, lv);
   for (let i = 0; i < lateIdle; i++) S.tick(0);
-  const p = new L.Player(S, { jitter, jitterSeed: seed * 7 + parity });
+  const p = new L.Player(S, { jitter, jitterSeed: seed * 7 + parity, lag: jitter ? 15 : 0, react: jitter ? [6, 24] : null });
   SOL[lv](p, S);
   if (!p.won) p.untilWin(6000);
   const r = { won: p.won, t: p.wonAt, clay: S.s.clayUsed, units: S.maxUnits, goals: S.s.goals, seed, parity, lateIdle };
@@ -116,14 +121,19 @@ function runSolution(S, src, lv, seed, parity, jitter, lateIdle) {
   return r;
 }
 
-// negative controls: each wrong play in solutions.bad[lv] must fail to win
+// negative controls: each wrong play in solutions.bad[lv] must fail to win on every seed and entry parity
+// (a control that wins on one timeline is a second, flaky solution, not a wrong play)
 function badRuns(S, src, lv, res) {
   const list = (SOL.bad && SOL.bad[lv]) || [];
   list.forEach((fn, k) => {
-    S.boot(src, 7); S.tick(0); enterAny(S, lv);
-    const p = new L.Player(S, { jitter: 0, jitterSeed: 7 });
-    fn(p, S);
-    if (p.won) { res.ok = false; res.notes.push('negative control ' + (k + 1) + ' won (t ' + p.wonAt + '): the wrong play clears the chamber'); }
+    for (const seed of [7, 1, 3, 5]) for (const par of [0, 1]) {
+      S.boot(src, seed); S.tick(0);
+      for (let i = 0; i < par; i++) S.tick(0);
+      enterAny(S, lv);
+      const p = new L.Player(S, { jitter: 0, jitterSeed: 7 });
+      fn(p, S);
+      if (p.won) { res.ok = false; res.notes.push('negative control ' + (k + 1) + ' won on seed ' + seed + ' parity ' + par + ' (t ' + p.wonAt + '): the wrong play clears the chamber'); return; }
+    }
   });
   res.bad = list.length;
 }
@@ -146,6 +156,7 @@ function sweep(S, src, lv, res) {
   }
   res.units = Math.max(...all.map((r) => r.units));
   S.boot(src, 3); S.tick(0); enterAny(S, lv); S.stressAll();
+  S.maxUnits = 0;
   for (let i = 0; i < 1500; i++) S.tick(0);
   res.stress = S.maxUnits;
   if (res.units > PLAY_CEIL) { res.ok = false; res.notes.push('play units over ' + PLAY_CEIL); }
@@ -196,6 +207,9 @@ function menuChecks(S, src) {
   press(S, BTN.U); check(S.s.sel === Math.min(15, NUM_LEVELS - 1), 'UP swaps rows on page 2 (sel ' + S.s.sel + ')');
   press(S, BTN.D); check(S.s.sel === 10, 'DOWN swaps back');
   press(S, BTN.L); press(S, BTN.L); check(S.s.sel === 8, 'LEFT crosses back to page 1');
+  press(S, BTN.SELECT); check(S.s.sel === 18, 'SELECT flips to the next page, same slot (sel ' + S.s.sel + ')');
+  if (NUM_LEVELS >= 30) { press(S, BTN.SELECT); check(S.s.sel === 28, 'SELECT flips to page 3'); press(S, BTN.SELECT); check(S.s.sel === 8, 'SELECT wraps from the last page to the first'); }
+  pagerTo(S, 8);
   if (NUM_LEVELS > 20) { pagerTo(S, 19); press(S, BTN.R); check(S.s.sel === 20, 'RIGHT crosses to page 3 (chamber 21)'); }
   if (NUM_LEVELS >= 30) {
     check(pagerTo(S, 29) && S.s.sel === 29, 'chamber 30 is reachable on page 3');
