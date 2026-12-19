@@ -20,7 +20,7 @@ const SHIPPED_CART_META = {
   cinder_run: { title: 'Cinder Run', tag: 'ACTION', summary: 'Sprint through vaulted cavern arches and leap molten gaps.' },
   ember_pinball: { title: 'Ember Pinball', tag: 'ARCADE', summary: 'Forge-themed pinball table with bumpers, multiball, and ramps.' },
   blaze_maze: { title: 'Blaze Maze', tag: 'ARCADE', summary: 'Outmaneuver ember wisps and clear every glowing pellet.' },
-  steamworks: { title: 'Steamworks', tag: 'PUZZLE', summary: 'Route steam pressure and align brass pipes under tight par.' },
+  steamworks: { title: 'Steamworks', tag: 'PUZZLE', summary: 'Dig, valve and quench through 30 alchemy chambers of live fluid physics.' },
   tidewatch: { title: 'Tidewatch', tag: 'RPG', summary: 'Tend the coastal lighthouse and guide ships through squalls.' },
   sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
