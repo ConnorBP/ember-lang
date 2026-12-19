@@ -113,39 +113,29 @@ fn build_lv15() {
     g_cy = 19;
 }
 
-// ---- Level 16: SPARK GAP (the boiler sits far left and the lava vat mid-hall: seal the stray branch before the fire reaches the water tank) ----
+// ---- Level 16: SPARK GAP (a wide shallow boiler under a high fuse; a stray pipe under the lava vat drops to a second tank: seal it before the fire reaches the water) ----
 fn build_lv16() {
     lv_reset_base(8);
-    lv_turbine(5, 2, 8, 4, 12);
-    // chimney walls above the boiler
-    lv_fill(15, 6, 2, 14, M_STONE);
-    lv_fill(1, 6, 2, 24, M_STONE);
-    // boiler tank x=3..14: water y=22..27 under an oil film y=20..21 fed by the fuse tube
-    lv_fill(15, 22, 2, 8, M_STONE);
-    lv_fill(1, 28, 16, 13, M_STONE);
-    lv_fill(3, 22, 12, 6, M_WATER);
-    lv_fill(3, 20, 12, 2, M_OIL);
-    // the fuse: an oil-filled stone tube y=20..21, 32 cells long
-    lv_fill(15, 18, 36, 2, M_STONE);
-    lv_fill(15, 22, 36, 19, M_STONE);
-    lv_fill(15, 20, 32, 2, M_OIL);
-    lv_fill(47, 20, 4, 2, M_STONE);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    lv_turbine(5, 2, 10, 4, 12);
+    // a short chimney over the boiler's left end
+    lv_fill(3, 6, 12, 6, M_EMPTY);
+    // boiler: water x=3..22 only four rows deep (y=14..17) under an oil film y=12..13 that the fuse tube feeds
+    lv_fill(3, 14, 20, 4, M_WATER);
+    lv_fill(3, 12, 20, 2, M_OIL);
+    // the fuse: an oil tube y=12..13 running right to the lava vat, ceiling y=10..11
+    lv_fill(23, 12, 24, 2, M_OIL);
     // ignition: a lava vat over the fuse's far end, held by Gate B
-    lv_fill(39, 9, 2, 9, M_STONE);
-    lv_fill(47, 9, 2, 9, M_STONE);
-    lv_fill(39, 8, 10, 1, M_STONE);
-    lv_fill(41, 12, 6, 6, M_LAVA);
-    lv_gate(41, 18, 6, 2, M_GATE_B, 0);
-    // the stray branch: an oil pipe drops from the fuse onto the film of a water tank (the water for the basin)
-    lv_fill(20, 25, 12, 5, M_EMPTY);
-    lv_fill(25, 22, 2, 3, M_OIL);
-    lv_fill(20, 25, 12, 1, M_OIL);
-    lv_fill(20, 26, 12, 4, M_WATER);
-    lv_gate(25, 30, 2, 2, M_GATE_A, 0);
-    lv_fill(25, 32, 2, 1, M_EMPTY);
-    lv_basin(GOAL_WATER, 20, 33, 12, 5, 46);
+    lv_fill(41, 4, 6, 6, M_LAVA);
+    lv_gate(41, 10, 6, 2, M_GATE_B, 0);
+    // the stray branch: an oil pipe drops from the fuse, right under the vat, onto the film of a deep water tank (the water for the basin)
+    lv_fill(41, 14, 2, 5, M_OIL);
+    lv_fill(35, 19, 12, 1, M_OIL);
+    lv_fill(35, 20, 12, 7, M_WATER);
+    lv_gate(41, 27, 2, 2, M_GATE_A, 0);
+    lv_basin(GOAL_WATER, 35, 29, 12, 8, 76);
     g_cx = 26;
-    g_cy = 27;
+    g_cy = 14;
 }
 
 // ---- Level 17: CISTERN STEPS (four cisterns in a row, four dirt sills: the third holds lava, so dig the other three) ----
