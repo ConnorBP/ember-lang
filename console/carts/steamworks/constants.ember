@@ -69,7 +69,7 @@ const GOAL_STEAM: i64 = 2;
 const GOAL_LAVA: i64 = 3;
 
 // ---- capacities & save layout ----
-const NUM_LEVELS: i64 = 10;
+const NUM_LEVELS: i64 = 30;
 const MAX_SPOUTS: i64 = 4;
 const MAX_GATES: i64 = 4;
 const MAX_GOALS: i64 = 3;
@@ -317,7 +317,12 @@ global g_mode_t: i64 = 0;
 global g_lv: i64 = 0;
 global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
-global g_stars: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+// verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 960, 840, 780, 1080, 960, 840, 840, 1140, 960, 1620, 960, 900, 1140, 900, 1140, 900, 1080, 1080, 1020, 1380];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1920, 1620, 1560, 2160, 1920, 1620, 1680, 2220, 1920, 3180, 1920, 1740, 2220, 1740, 2220, 1740, 2160, 2160, 2040, 2700];
+global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 0, 0, 8, 4, 12];
+global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 4, 4, 12, 8, 16];
 global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;

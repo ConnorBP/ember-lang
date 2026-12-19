@@ -1,5 +1,5 @@
 // ============================================================================
-// levels_b.ember - Puzzles 6-10, level dispatcher, star rating & banner labels
+// levels_b.ember - Puzzles 6-10
 // ============================================================================
 
 // ---- Level 6: ALCHEMIST'S FLUE (Seal side chimney leak with Clay & carve Dirt cap!) ----
@@ -196,59 +196,4 @@ fn build_lv10() {
 
     g_cx = 9;
     g_cy = 19;
-}
-
-fn level_load(idx: i64) {
-    g_lv = iclamp(idx, 0, NUM_LEVELS - 1);
-    if (g_lv == 0) { build_lv1(); }
-    else if (g_lv == 1) { build_lv2(); }
-    else if (g_lv == 2) { build_lv3(); }
-    else if (g_lv == 3) { build_lv4(); }
-    else if (g_lv == 4) { build_lv5(); }
-    else if (g_lv == 5) { build_lv6(); }
-    else if (g_lv == 6) { build_lv7(); }
-    else if (g_lv == 7) { build_lv8(); }
-    else if (g_lv == 8) { build_lv9(); }
-    else { build_lv10(); }
-    g_toast_kind = 0;
-    g_toast_t = 90;
-}
-
-// 3-star mastery combines time par + sparing Clay Plug usage
-fn calc_stars() -> i64 {
-    let par3: i64 = 900 + g_lv * 90;
-    let par2: i64 = 1800 + g_lv * 150;
-    let budget: i64 = g_clay_max - 16;
-    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
-    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
-    let mut stars: i64 = 1;
-    if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
-    if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
-    return stars;
-}
-
-fn draw_level_title(lv: i64) {
-    if (lv == 0) { text("1: FIRST FLOW"); }
-    else if (lv == 1) { text("2: PRESSURE RISING"); }
-    else if (lv == 2) { text("3: OBSIDIAN BRIDGE"); }
-    else if (lv == 3) { text("4: TWIN VALVES"); }
-    else if (lv == 4) { text("5: LAVA SIPHON"); }
-    else if (lv == 5) { text("6: ALCHEMIST FLUE"); }
-    else if (lv == 6) { text("7: OBSIDIAN DAM"); }
-    else if (lv == 7) { text("8: OIL AND FIRE"); }
-    else if (lv == 8) { text("9: TRIPLE FORGE"); }
-    else { text("10: GRAND ALCHEMY"); }
-}
-
-fn draw_level_hint(lv: i64) {
-    if (lv == 0) { text("HOLD A TO DIG DIRT TO BASIN"); }
-    else if (lv == 1) { text("DRIP WATER ON LAVA FOR STEAM"); }
-    else if (lv == 2) { text("DROP LAVA FIRST THEN WATER"); }
-    else if (lv == 3) { text("TAP A ON GATES TO SPLIT FLOW"); }
-    else if (lv == 4) { text("HOLD B FOR CLAY BRIDGE"); }
-    else if (lv == 5) { text("PLUG LEAK WITH B & DIG FLUE"); }
-    else if (lv == 6) { text("FREEZE LAVA THROAT WITH H2O"); }
-    else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
-    else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
-    else { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
 }

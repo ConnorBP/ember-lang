@@ -192,6 +192,16 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/mosskeep_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/mosskeep.log" 2>&1 || { tail -40 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test failed"; sub_rc=1; }
   grep -q '^mosskeep_test: PASS$' "$LOGDIR/mosskeep.log" || { tail -20 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test printed no PASS line"; sub_rc=1; }
   echo "mosskeep_test: $((SECONDS - t0)) s"
+  # steamworks_test: STEAMWORKS driven through the console ABI with real button masks: every chamber's idle seal, a scripted win through the level select, saves and the win screen, the level-select pager, and the legacy-save migration; about two minutes, from the committed module (--full adds the 17-run robustness sweep and is run by hand)
+  t0=$SECONDS
+  node "$ROOT/console/tests/steamworks_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/steamworks.log" 2>&1 || { tail -40 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test failed"; sub_rc=1; }
+  grep -q '^steamworks_test: PASS$' "$LOGDIR/steamworks.log" || { tail -20 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test printed no PASS line"; sub_rc=1; }
+  echo "steamworks_test: $((SECONDS - t0)) s"
+  # glacier_slide_test: Glacier Slide's LV/PAR read from the committed cart, BFS-proved solvable at par, every stage replayed at par and fuzzed against the model through the console ABI; about 20 seconds, from the committed module
+  t0=$SECONDS
+  node "$ROOT/console/tests/glacier_slide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glacier_slide.log" 2>&1 || { tail -40 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test failed"; sub_rc=1; }
+  grep -q '^glacier_slide_test: PASS$' "$LOGDIR/glacier_slide.log" || { tail -20 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test printed no PASS line"; sub_rc=1; }
+  echo "glacier_slide_test: $((SECONDS - t0)) s"
   # docs_ui_test: the Docs panel's pure parts (reference model, terms, search, guide navigation) and the lexer's token form; node only
   node "$ROOT/console/tests/docs_ui_test.cjs" "$ROOT" > "$LOGDIR/docs_ui.log" 2>&1 || { tail -40 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test failed"; sub_rc=1; }
   grep -q '^docs_ui_test: PASS$' "$LOGDIR/docs_ui.log" || { tail -20 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test printed no PASS line"; sub_rc=1; }

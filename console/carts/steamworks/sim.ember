@@ -463,6 +463,8 @@ fn run_liq_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
         rl[y] = 0;
     } else {
         wake_liq(rl, y);
+        // liquid moving next to sleeping gas rows must wake them, or steam freezes in place and dams the water
+        wake_gas(rg, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }
