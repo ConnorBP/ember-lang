@@ -19,6 +19,7 @@ import "sim_tools.ember";
 import "levels_a.ember";
 import "levels_b.ember";
 import "levels_c.ember";
+import "levels_d.ember";
 import "levels_meta.ember";
 import "sprites.ember";
 import "render_ui.ember";

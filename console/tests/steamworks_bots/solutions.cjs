@@ -1,6 +1,9 @@
 'use strict';
 // Scripted solutions, keyed by 1-based chamber number. Each gets a Player p (closed-loop on the real cart cursor).
 const { BTN } = require('./lib.cjs');
+// lava surface row in the chasm (peeks at the grid: one extra sim tick per call)
+function lavaTop(S, x0, x1) { const g = S.grid(); for (let y = 20; y < 41; y++) { let n = 0; for (let x = x0; x <= x1; x++) if (g[y * 52 + x] === 11) n++; if (n * 2 > x1 - x0 + 1) return y; } return 99; }
+function tankLeft(S) { const g = S.grid(); let n = 0; for (let y = 3; y < 15; y++) for (let x = 22; x < 28; x++) if (g[y * 52 + x] === 10) n++; return n; }
 module.exports = {
   1: (p) => {
     // tunnel through the sandstone wall, then open the lower dirt pocket
@@ -84,6 +87,58 @@ module.exports = {
     p.dig([[15, 10]]);                 // cistern 2 -> wide basin
     p.dig([[35, 10]]);                 // cistern 4 -> wide basin (cistern 3 is the lava one)
   },
+  // ---- chambers 18-24 (Deep Works) ----
+  // S.grid() costs one extra sim tick per call: the polls below are cheap and the extra tick only makes the bot a hair slower.
+  18: (p, S) => {
+    p.valve(24, 16);                   // Gate A: water sinks through the oil pit and the oil spills onto the boiler tray
+    p.until(() => tankLeft(S) <= 1, 900);
+    p.wait(60);
+    p.valve(24, 16);
+    p.valve(43, 27);                   // Gate B: lava lights the oil film
+    p.until((s) => s.goals[0].pct >= 100, 900);
+    p.dig([[34, 35]]);                 // then drain the tray's water to the basin
+  },
+  19: (p) => {
+    p.clay([[17, 12]], 2);             // seal the stray flue (4 clay)
+    p.dig([[11, 24], [13, 24]]);       // lid 1
+    p.dig([[21, 10], [23, 10]]);       // lid 2 (the dead-end attics keep their caps)
+    p.dig([[14, 34]]);                 // start the drip
+  },
+  20: (p, S) => {
+    p.valve(25, 12);                   // Gate B: the lava tide rises in the chasm
+    let t = 0;
+    while (lavaTop(S, 18, 33) > 24 && t++ < 200) p.wait(10);
+    p.valve(25, 12);                   // B shut at the rim
+    p.wait(40);
+    p.valve(14, 15);                   // Gate A: water skins the lava and crosses
+  },
+  21: (p) => {
+    p.clay([[22, 15]], 2);             // plug the far ledge's hole (4 clay)
+    p.valve(9, 13);                    // Gate B: lava skins the moat and crosses to the crucible
+    p.until((s) => s.goals[1].pct >= 100, 1500);
+    p.dig([[19, 24]]);                 // the moat drains to the basin under the new bridge
+  },
+  22: (p) => {
+    p.dig([[13, 30]]);                 // free the water onto the lava
+    p.valve(21, 13);                   // Gate A: feed turbine 1
+    p.until((s) => s.goals[0].pct >= 100, 2000);
+    p.valve(21, 13);                   // A shut: everything else goes to turbine 2
+    p.valve(26, 13);                   // Gate B
+  },
+  23: (p) => {
+    p.clay([[18, 11], [20, 11]], 2);   // bridge the water channel's gap (8 clay)
+    p.valve(13, 9);                    // Gate A
+    p.until((s) => s.goals[0].pct >= 100, 900);
+    p.dig([[19, 11], [21, 11]]);       // dig the clay back out: the budget is refunded
+    p.clay([[15, 31], [17, 31]], 2);   // and bridge the lava channel's gap
+    p.valve(10, 29);                   // Gate B
+  },
+  24: (p) => {
+    p.valve(14, 18);                   // Gate A: fill the water cup
+    p.until((s) => s.goals[0].cur >= 30, 900);
+    p.valve(14, 18);                   // shut A before the water floods the crucible cup
+    p.valve(26, 19);                   // Gate B: the lava curtain falls between the cups
+  },
 };
 
 // Negative controls: plausible wrong plays that must NOT win (steamworks_test --full runs each for 1500 frames).
@@ -99,5 +154,20 @@ module.exports.bad = {
        (p) => { p.valve(13, 30); p.valve(5, 18); p.wait(1500); },
        (p) => { p.valve(5, 18); p.valve(13, 30); p.wait(1500); }],
   17: [(p) => { p.dig([[5, 10]]); p.dig([[15, 10]]); p.dig([[25, 10]]); p.dig([[35, 10]]); p.wait(1500); }], // the lava sill too
+  18: [(p) => { p.valve(43, 27); p.wait(900); p.dig([[34, 35]]); p.wait(900); },                  // lava with no oil: not enough steam
+       (p) => { p.dig([[34, 35]]); p.valve(24, 16); p.wait(300); p.valve(24, 16); p.valve(43, 27); p.wait(1200); }], // drained first: no water to boil
+  19: [(p) => { p.dig([[11, 24], [13, 24]]); p.dig([[21, 10], [23, 10]]); p.dig([[14, 34]]); p.wait(1500); },   // no seal: the stray flue eats the steam
+       (p) => { p.clay([[17, 12]], 2); p.dig([[11, 24], [13, 24]]); p.dig([[21, 10], [23, 10]]); p.dig([[6, 25]]); p.dig([[14, 34]]); p.wait(1500); },   // decoy attic 1 opened
+       (p) => { p.clay([[17, 12]], 2); p.dig([[11, 24], [13, 24]]); p.dig([[21, 10], [23, 10]]); p.dig([[12, 17]]); p.dig([[14, 34]]); p.wait(1500); }],  // decoy attic 2 opened
+  20: [(p) => { p.valve(25, 12); p.wait(20); p.valve(14, 15); p.wait(1500); },                     // water into the falling stream: a pillar dams it
+       (p) => { p.valve(25, 12); p.wait(1500); },                                                 // B never shut: the tide spills over
+       (p) => { p.valve(14, 15); p.wait(200); p.valve(25, 12); p.wait(1500); }],                  // water first: it drowns in the pit
+  21: [(p) => { p.clay([[22, 15]], 2); p.dig([[19, 24]]); p.wait(300); p.valve(9, 13); p.wait(2500); },       // drained first: lava fills the trench
+       (p) => { p.valve(9, 13); p.until((s) => s.goals[1].pct >= 100, 1500); p.dig([[19, 24]]); p.wait(2500); }], // no plug: the hole swallows the lava
+  22: [(p) => { p.dig([[13, 30]]); p.valve(21, 13); p.valve(26, 13); p.wait(2000); }],           // both dampers open: turbine 1 hogs the steam
+  23: [(p) => { p.clay([[18, 11], [20, 11]], 2); p.valve(13, 9); p.valve(10, 29); p.wait(2500); }, // the clay is never reclaimed
+       (p) => { p.valve(13, 9); p.valve(10, 29); p.wait(2500); }],                                // no clay at all
+  24: [(p) => { p.valve(14, 18); p.wait(300); p.valve(26, 19); p.wait(900); },                    // A left open: the water floods the crucible cup
+       (p) => { p.valve(26, 19); p.wait(100); p.valve(14, 18); p.wait(900); }],                   // lava first: it swallows the water cup
 };
 

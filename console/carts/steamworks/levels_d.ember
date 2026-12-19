@@ -1,0 +1,90 @@
+// ============================================================================
+// levels_d.ember - Deep Works: chambers 21-24
+// ============================================================================
+
+// ---- Level 21: COOLING MOAT (lava skins the water to bridge the moat; the water below then drains to the basin) ----
+fn build_lv21() {
+    lv_reset_base(4);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // lava tank behind Gate B on the left ledge
+    lv_fill(2, 6, 6, 9, M_LAVA);
+    lv_gate(8, 12, 2, 3, M_GATE_B, 0);
+    lv_fill(10, 1, 41, 14, M_EMPTY);
+    // the moat: 6 wide, 8 deep, water up to the ledge top
+    lv_fill(14, 15, 6, 8, M_WATER);
+    // its dirt drain at the bottom right empties into the water basin below
+    lv_fill(18, 23, 2, 2, M_DIRT);
+    lv_fill(18, 25, 2, 2, M_EMPTY);
+    lv_fill(16, 27, 8, 8, M_EMPTY);
+    lv_basin(GOAL_WATER, 16, 31, 8, 4, 22);
+    // a hole in the far ledge swallows lava unless it is plugged; the crucible cup lies beyond
+    lv_fill(22, 15, 2, 8, M_EMPTY);
+    lv_fill(26, 15, 6, 8, M_EMPTY);
+    lv_basin(GOAL_LAVA, 26, 18, 6, 5, 14);
+    g_cx = 12;
+    g_cy = 12;
+}
+
+// ---- Level 22: TWIN TURBINES (one boiler, two dampers: fill one turbine, shut its gate, then feed the other) ----
+fn build_lv22() {
+    lv_reset_base(0);
+    lv_turbine(14, 8, 10, 4, 8);
+    lv_turbine(24, 8, 10, 4, 20);
+    // solid rock, then carve: two flue chambers split by a pillar, a tent-roofed boiler hall under a two-gate lid
+    lv_fill(1, 1, 50, 40, M_STONE);
+    lv_fill(14, 2, 10, 10, M_EMPTY);
+    lv_fill(26, 2, 8, 10, M_EMPTY);
+    lv_gate(20, 12, 4, 2, M_GATE_A, 0);
+    lv_gate(26, 12, 2, 2, M_GATE_B, 0);
+    for (let mut k: i64 = 0; k < 6; k += 1) {
+        lv_fill(19 - k, 14 + k, 10 + 2 * k, 1, M_EMPTY);
+    }
+    lv_fill(14, 20, 20, 19, M_EMPTY);
+    lv_fill(14, 33, 20, 6, M_LAVA);
+    // the water tank behind a dirt plug in the hall's left wall
+    lv_fill(3, 22, 9, 11, M_WATER);
+    lv_fill(12, 29, 2, 3, M_DIRT);
+    g_cx = 20;
+    g_cy = 20;
+}
+
+// ---- Level 23: RECLAIMED CLAY (8 clay bridge one gap; dig the first plug out to bridge the second) ----
+fn build_lv23() {
+    lv_reset_base(8);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // water tank behind Gate A, a flat channel with a 4-wide gap over a 12-deep pit, then a cup
+    lv_fill(2, 5, 10, 6, M_WATER);
+    lv_gate(12, 8, 2, 3, M_GATE_A, 0);
+    lv_fill(14, 7, 19, 4, M_EMPTY);
+    lv_fill(18, 11, 4, 14, M_EMPTY);
+    lv_fill(27, 11, 6, 8, M_EMPTY);
+    lv_basin(GOAL_WATER, 27, 15, 6, 4, 18);
+    // lava tank behind Gate B, its own channel and 4-wide gap over a pit, then the crucible
+    lv_fill(2, 26, 7, 5, M_LAVA);
+    lv_gate(9, 28, 2, 3, M_GATE_B, 0);
+    lv_fill(11, 28, 22, 3, M_EMPTY);
+    lv_fill(15, 31, 4, 10, M_EMPTY);
+    lv_fill(23, 31, 6, 10, M_EMPTY);
+    lv_basin(GOAL_LAVA, 23, 36, 6, 5, 16);
+    g_cx = 14;
+    g_cy = 9;
+}
+
+// ---- Level 24: CURTAIN WALL (meter the water into its cup, then drop the lava curtain between the cups) ----
+fn build_lv24() {
+    lv_reset_base(0);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // the chasm
+    lv_fill(16, 20, 20, 19, M_EMPTY);
+    // lava foundry above the chasm centre, held by Gate B: its curtain falls between the two cups
+    lv_fill(24, 8, 6, 10, M_LAVA);
+    lv_gate(24, 18, 6, 2, M_GATE_B, 0);
+    // water tank on the left, Gate A spills into the chasm's left half
+    lv_fill(2, 12, 12, 8, M_WATER);
+    lv_gate(14, 17, 2, 3, M_GATE_A, 0);
+    lv_basin(GOAL_WATER, 16, 33, 8, 6, 24);
+    lv_basin(GOAL_LAVA, 30, 33, 6, 6, 24);
+    g_cx = 20;
+    g_cy = 16;
+}
+

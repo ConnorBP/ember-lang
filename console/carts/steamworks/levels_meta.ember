@@ -21,6 +21,13 @@ fn level_load(idx: i64) {
     else if (g_lv == 14) { build_lv15(); }
     else if (g_lv == 15) { build_lv16(); }
     else if (g_lv == 16) { build_lv17(); }
+    else if (g_lv == 17) { build_lv18(); }
+    else if (g_lv == 18) { build_lv19(); }
+    else if (g_lv == 19) { build_lv20(); }
+    else if (g_lv == 20) { build_lv21(); }
+    else if (g_lv == 21) { build_lv22(); }
+    else if (g_lv == 22) { build_lv23(); }
+    else if (g_lv == 23) { build_lv24(); }
     g_toast_kind = 0;
     g_toast_t = 90;
 }
@@ -64,6 +71,13 @@ fn draw_level_title(lv: i64) {
     else if (lv == 14) { text("15: CLAY RATION"); }
     else if (lv == 15) { text("16: SPARK GAP"); }
     else if (lv == 16) { text("17: CISTERN STEPS"); }
+    else if (lv == 17) { text("18: OIL PUMP"); }
+    else if (lv == 18) { text("19: STEAM LADDER"); }
+    else if (lv == 19) { text("20: MOLTEN TIDE"); }
+    else if (lv == 20) { text("21: COOLING MOAT"); }
+    else if (lv == 21) { text("22: TWIN TURBINES"); }
+    else if (lv == 22) { text("23: RECLAIMED CLAY"); }
+    else if (lv == 23) { text("24: CURTAIN WALL"); }
 }
 
 fn draw_level_hint(lv: i64) {
@@ -84,4 +98,11 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 14) { text("CLAY ONLY THE COSTLY GAPS"); }
     else if (lv == 15) { text("SEAL THE STRAY FLUE FIRST"); }
     else if (lv == 16) { text("DIG EACH SILL IN TURN"); }
+    else if (lv == 17) { text("SINK WATER TO LIFT THE OIL"); }
+    else if (lv == 18) { text("OPEN THE FLUE STEP BY STEP"); }
+    else if (lv == 19) { text("B OFF AT RIM, THEN POUR A"); }
+    else if (lv == 20) { text("DRAIN THE MOAT, THEN GLAZE"); }
+    else if (lv == 21) { text("FEED ONE TURBINE AT A TIME"); }
+    else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
+    else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
 }
