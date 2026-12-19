@@ -1,0 +1,18 @@
+// flags: --debug
+// GA-DIAG-04: main -> scale -> div; the divide-by-zero trap reports two calling frames.
+// expect-trap: runtime_trap_debugloc_div_zero.ember:9:12 in div:
+// expect-trap: (divide by zero)
+// expect-trap: runtime_trap_debugloc_div_zero.ember:12:18 in scale
+// expect-trap: runtime_trap_debugloc_div_zero.ember:16:18 in main
+// expect-trap-callers: 2
+@noinline fn div(a: i64, b: i64) -> i64 {
+    return a / b;
+}
+@noinline fn scale(a: i64, b: i64) -> i64 {
+    let r: i64 = div(a, b);
+    return r + 1;
+}
+fn main() -> i64 {
+    let r: i64 = scale(100, 0);
+    return r + 1;
+}

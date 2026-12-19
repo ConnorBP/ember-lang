@@ -21,6 +21,7 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "trap_locs.hpp"    // GA-DIAG-04: make_trap_frame
 #include "checked_arith.hpp"
 #include "num_convert.hpp"
 #include "ast.hpp"          // Type, Prim, type_i64, make_slice, ...
@@ -1903,8 +1904,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t idx = ic.read_int_vreg(in.src1);
                 int64_t len = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : in.imm.i;
                 if (uint64_t(idx) >= uint64_t(len)) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::BoundsCheck,
-                        "bounds check: index out of range");
+                    InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
+                    if (!in.meta.range_check) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }   // GA-DIAG-04
+                    throw bt;
                 }
                 break;
             }
@@ -2183,7 +2185,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     } catch (InterpTrap& t) {
         // The innermost frame whose instruction has a known location stamps it;
         // frames further out keep it.
-        if (t.loc.line == 0 && cur_instr) t.loc = cur_instr->loc;
+        if (t.loc.line == 0 && cur_instr) {
+            t.loc = cur_instr->loc;
+            if (t.loc.line != 0) t.fn = &thf;     // GA-DIAG-04: the stamping frame
+        } else if (t.fn && ic.ctx.debug_trap_locs && cur_instr) {
+            // GA-DIAG-04: a frame further out; cur_instr is its call instruction.
+            if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(cur_instr->loc, &thf);
+            else t.callers_truncated = true;
+        }
         throw;
     }
     // unreachable
@@ -2195,10 +2204,26 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 
 namespace {
 // Record a trap on the context (the top-level entry points' trap report).
-void record_interp_trap(context_t* ectx, const InterpTrap& t) {
+void record_interp_trap(context_t* ectx, const CodeGenCtx& ctx, const InterpTrap& t) {
     if (ectx) {
         ectx->last_trap = t.reason;
         ectx->last_error = t.detail;
+        if (ctx.debug_trap_locs) {
+            // GA-DIAG-04: the same report the JIT capture builds.
+            TrapLocation L;
+            if (t.fn) {
+                const SourceMap* sm = ctx.debug_source_map.get();
+                L.known = true;
+                L.site = make_trap_frame(sm, t.fn->report_name(), t.loc.line, t.loc.col);
+                for (const auto& c : t.callers)
+                    L.callers.push_back(make_trap_frame(sm, c.second->report_name(), c.first.line, c.first.col));
+                L.callers_truncated = t.callers_truncated;
+                L.operand_count = t.n_ops;
+                L.operands[0] = t.ops[0]; L.operands[1] = t.ops[1];
+                L.thrown_value = ectx->thrown_value;
+            }
+            ectx->last_trap_loc = std::move(L);
+        }
     }
 }
 // A non-trap C++ exception (std::bad_alloc from a huge frame or a native's
@@ -2254,13 +2279,13 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         t_interp_trap_loc = Loc{0, 0};
         return true;
     } catch (const InterpTrap& t) {
-        record_interp_trap(ectx, t);
+        record_interp_trap(ectx, ctx, t);
         t_interp_trap_loc = t.loc;
         reason = t.reason;
     } catch (const std::exception& e) {
         t_interp_trap_loc = Loc{0, 0};
         InterpTrap t = host_exception_trap(e);
-        record_interp_trap(ectx, t);
+        record_interp_trap(ectx, ctx, t);
         reason = t.reason;
     }
     if (ectx) {

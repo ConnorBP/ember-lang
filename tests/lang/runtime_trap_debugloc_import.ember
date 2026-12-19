@@ -1,0 +1,11 @@
+// flags: --debug
+// GA-DIAG-04: the trap site is in an imported file; the caller frame is in this one.
+// expect-trap: debugloc_lib.ember:4:12 in lib_pick:
+// expect-trap: (bounds check) [index 5, length 3]
+// expect-trap: runtime_trap_debugloc_import.ember:9:18 in main
+// expect-trap-callers: 1
+import "lib/debugloc_lib.ember";
+fn main() -> i64 {
+    let r: i64 = lib_pick(5);
+    return r + 1;
+}

@@ -1,0 +1,19 @@
+// flags: --debug
+// GA-DIAG-04: three frames deep; the report lists two callers, innermost first.
+// expect-trap: runtime_trap_debugloc_nested.ember:10:12 in inner:
+// expect-trap: (bounds check) [index 3, length 2]
+// expect-trap: runtime_trap_debugloc_nested.ember:13:18 in middle
+// expect-trap: runtime_trap_debugloc_nested.ember:17:18 in main
+// expect-trap-callers: 2
+@noinline fn inner(i: i64) -> i64 {
+    let a: i64[2] = [1, 2];
+    return a[i];
+}
+@noinline fn middle(i: i64) -> i64 {
+    let r: i64 = inner(i);
+    return r + 1;
+}
+fn main() -> i64 {
+    let r: i64 = middle(3);
+    return r + 1;
+}

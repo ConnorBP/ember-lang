@@ -140,6 +140,46 @@ sets 0 or a host-sized value at startup (`BINDING_API.md`).
   code mid-frame after a foreign exception regardless) - this is
   documented as a known boundary condition, not silently handled.
 
+### 2a. Debug trap locations (GA-DIAG-04)
+
+Release builds report a trap as `<detail> (<reason>)` with no source position.
+A host that sets `CodeGenCtx::debug_trap_locs = true` and
+`CodeGenCtx::debug_source_map` (a `std::shared_ptr<const SourceMap>`, the map
+`resolve_imports` fills) gets the position too. Set both from the same
+source as `checked_arith` (`ember_cli --debug`).
+
+- **Capture before the stub.** Under the flag, and only when `trap_stub` is
+  set, each trap block first calls a capture function and then runs the
+  unchanged stub sequence. Host stubs and the `TrapStub` signature do not
+  change, so every embedder gets the location for free. Without the flag
+  nothing extra is emitted and no table is built.
+- **`context_t::last_trap_loc`** (a `TrapLocation`, appended at the end of
+  `context_t`): `known`; `site` (`fn`, `file`, `line`, `col`; the file comes
+  from the `SourceMap`, or is `<script>`); `callers` (innermost first, at most
+  `kMaxTrapCallers` = 8) and `callers_truncated`; `operand_count` and
+  `operands[2]` (index and length for a bounds check); `thrown_value`.
+  It is cleared by `reset_for_call()`, so a host reads it after the stub fires
+  and before `reset_for_call()`.
+  Operands are reported for array/slice index checks only; a sub-slice range
+  check (`s[lo..hi]`) reports the location with no operands. The safe keyed
+  call APIs reset the context themselves, so they copy the location into
+  `CallResult::loc` / `LeaseResult::loc` first.
+- **Frame walk.** The capture function follows the frame-pointer chain only
+  through frames whose return address lies in registered JIT code, so it never
+  dereferences a native frame. Tail calls (`tco`) drop a caller frame.
+- **Message format.** With a location the CLI prints
+  `<file>:<line>:<col> in <fn>: <detail> (<reason>)` followed by
+  ` [index I, length N]` (bounds) or ` [thrown V]` (throw), then one
+  `ember:   called from <file>:<line>:<col> in <fn>` line per caller. Without
+  a location, and in every release build, the text is exactly
+  `<detail> (<reason>)` as before. `format_trap_message` and
+  `format_trap_callers` (`src/trap_locs.hpp`) implement it.
+- **Interpreter.** The interpreter fills the same field when its `CodeGenCtx`
+  has the flag. `interp_last_trap_loc()` is unchanged. A trap raised from a
+  block terminator has no instruction location and stays unknown.
+- **`.em` files.** Code loaded from a `.em` carries no locations, so its traps
+  print the release text.
+
 ## 3. Instruction budget
 
 - **Mechanism (implemented M4 model)**: `context_t` holds a single

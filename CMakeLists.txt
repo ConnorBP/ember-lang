@@ -262,6 +262,7 @@ add_library(ember STATIC
     src/key_provider.cpp          # Red 5: immutable provider boundary + dispatch key adapter (§6.1)
     src/gc.cpp              # GC: tracing mark-sweep core (foundational infra for lambdas/coroutines)
     src/store_context.cpp   # per-context extension-store quotas (HandleTable charging, OutOfMemory delivery)
+    src/trap_locs.cpp       # GA-DIAG-04: --debug pc->line tables, trap-location capture + report
     src/safety.cpp          # process-wide failsafes: RSS memory cap, recursion depth guard, deadline
 )
 target_include_directories(ember PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -683,7 +684,7 @@ endif()
 if(NOT EMBER_WASM_INTERP)
     find_program(BASH_EXE bash REQUIRED)
     add_executable(math_matrix_runner tests/math_matrix_runner.cpp)
-    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_ed25519 ember_ext_opt ember_ext_gc)
+    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_import ember_ed25519 ember_ext_opt ember_ext_gc)
     add_test(NAME math_semantics_matrix
         COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_math_matrix.sh
                 $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
@@ -694,6 +695,23 @@ if(NOT EMBER_WASM_INTERP)
         list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
         set_tests_properties(math_semantics_matrix PROPERTIES
             ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
+    endif()
+
+    # trap_loc_matrix (GA-DIAG-04): the --debug runtime-trap location report must be
+    # identical on every backend (ember_cli JIT, the interpreter, the tree-walker);
+    # release output keeps its old text. The script prefixes MATH_MATRIX_EMULATOR to the
+    # real ember_cli itself (like math_matrix above), so it must NOT get the EMBER_TEST_CLI
+    # /bin/sh launcher (qemu cannot exec a shell script).
+    add_test(NAME trap_loc_matrix
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_trap_loc_matrix.sh
+                $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+                ${CMAKE_CURRENT_BINARY_DIR}/trap_loc_matrix_work)
+    set_tests_properties(trap_loc_matrix PROPERTIES TIMEOUT 900)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+        set_tests_properties(trap_loc_matrix PROPERTIES
+            ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 3600)
     endif()
     # GCV-3: GC-rooting fixtures through the tree-walker (math_matrix_runner tw) and the other backends.
     add_test(NAME tw_gc_rooting
@@ -3234,4 +3252,27 @@ if(NOT EMBER_WASM_INTERP)
         add_test(NAME module_search_path COMMAND module_search_path_test ${EMBER_TEST_CLI})
         set_tests_properties(module_search_path PROPERTIES TIMEOUT 120)
     endif()
+endif()
+
+# Under a cross-compiling emulator (qemu-user), every test runs 10-40x slower
+# than natively, and CI runs them -j$(nproc) on a small runner. Give every
+# explicit per-test TIMEOUT three times its native value, and at least 600 s,
+# so a correct but slow test does not read as a hang (sema_fix: 2.9 s native,
+# 41 s solo under QEMU, >120 s on the CI runner; self_hosted_correctness
+# passed 600 s there). Native builds keep their own timeouts.
+if(EMBER_TEST_EMULATOR)
+    get_property(_ember_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(_t IN LISTS _ember_all_tests)
+        get_test_property(${_t} TIMEOUT _to)
+        if(_to)
+            math(EXPR _to3 "${_to} * 3")
+            if(_to3 LESS 600)
+                set(_to3 600)
+            endif()
+            set_tests_properties(${_t} PROPERTIES TIMEOUT ${_to3})
+        endif()
+        # Tests with a wall-clock bound (sema_fix's 600-param rotation took
+        # 146 s against a 120 s bound on the CI runner) multiply it by this.
+        set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
+    endforeach()
 endif()

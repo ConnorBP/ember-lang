@@ -38,6 +38,9 @@
 #include "../src/ember_pass_registry.hpp"
 #include "../src/ember_pass_pipeline.hpp"
 #include "../src/jit_memory.hpp"
+#include "../src/import.hpp"
+#include "../src/trap_locs.hpp"
+#include "../src/source_map.hpp"
 #include "../src/gc_roots.hpp"
 #include "../extensions/opt/ext_opt.hpp"
 #include "../extensions/gc/ext_gc.hpp"
@@ -46,11 +49,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace ember;
@@ -95,6 +100,7 @@ struct Module {
     CodeGenCtx ctx;
     std::vector<std::string> cases;  // matrix-case entry points (in file order)
     std::string source;
+    std::shared_ptr<SourceMap> smap;
 };
 
 std::vector<std::string> parse_cases(const std::string& src) {
@@ -164,15 +170,26 @@ bool front_end(Module& m, const Opts& o) {
     std::ifstream in(o.file, std::ios::binary);
     if (!in) { std::fprintf(stderr, "ember: cannot open %s\n", o.file.c_str()); return false; }
     std::stringstream ss; ss << in.rdbuf();
-    m.source = ss.str();
+    std::string raw = ss.str();
+    m.smap = std::make_shared<SourceMap>();
+    {
+        namespace fs = std::filesystem;
+        std::unordered_set<std::string> seen;
+        try {
+            seen.insert(fs::weakly_canonical(fs::path(o.file)).string());
+            m.source = resolve_imports(raw, fs::path(o.file).parent_path().string(), seen, m.smap.get(), o.file);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "ember: import error: %s\n", e.what());
+            return false;
+        }
+    }
     m.cases = parse_cases(m.source);
     auto lr = tokenize(m.source, o.file.c_str());
     if (!lr.ok) { std::fprintf(stderr, "ember: lex error: %s\n", lr.error.c_str()); return false; }
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::fprintf(stderr, "ember: parse error: %s\n", pr.error.c_str()); return false; }
     m.prog = std::move(pr.program);
-    int si = 0;
-    for (auto& fn : m.prog.funcs) { m.slots[fn.name] = si; fn.slot = si++; }
+    m.slots = assign_script_slots(m.prog);   // namespace-qualified keys, like ember_cli
     m.layouts = build_struct_layouts(m.prog);
     m.prog.string_xor_key = 0;
     ext_gc::register_natives(m.natives);
@@ -207,6 +224,8 @@ bool front_end(Module& m, const Opts& o) {
     }
     m.ctx.use_gc_env = m.prog.uses_gc_heap || o.gc_env;
     m.ctx.checked_arith = o.debug;
+    m.ctx.debug_trap_locs = o.debug;       // GA-DIAG-04 (same --debug source)
+    if (o.debug) m.ctx.debug_source_map = m.smap;
     m.ctx.globals_base = m.gb.base;
     m.ctx.globals_index = &m.gb.index;
     m.ctx.globals_types = &m.gb.types;
@@ -279,6 +298,8 @@ struct CaseResult {
     int64_t value = 0;
     std::string reason;
     std::string detail;
+    TrapReason trap = TrapReason::None;
+    TrapLocation loc;   // GA-DIAG-04 (empty unless --debug)
 };
 
 CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
@@ -301,11 +322,16 @@ CaseResult run_interp(Module& m, InterpState& st, const std::string& fn) {
         r.trapped = true;
         r.reason = trap_reason_str(ectx->last_trap);
         r.detail = ectx->last_error;
+        r.trap = ectx->last_trap;
+        r.loc = effective_trap_loc(*ectx);
     } else {
         r.value = v;
     }
     return r;
 }
+
+// a64-emit --debug only: an address for ctx.trap_stub (emitted, never run).
+static void mm_a64_dummy_stub(context_t*, int, const char*) {}
 
 // ---------------------------------------------------------------- tw
 #if MM_HAVE_TW
@@ -334,6 +360,24 @@ int64_t tw_call(void* entry, bool* trapped) {
 }
 #endif
 
+// EMBER_CODE_DUMP=<dir>: <id>.bin per function + index.txt (release-identity tooling).
+struct CodeDump {
+    std::string dir, idx;
+    bool on = false;
+    CodeDump() {
+        const char* d = std::getenv("EMBER_CODE_DUMP");
+        if (d && *d) { dir = d; on = true; std::error_code ec; std::filesystem::create_directories(dir, ec); }
+    }
+    void add(int id, const std::string& name, const uint8_t* p, size_t n) {
+        std::string path = dir + "/" + std::to_string(id) + ".bin";
+        if (FILE* f = std::fopen(path.c_str(), "wb")) { if (n) std::fwrite(p, 1, n, f); std::fclose(f); }
+        idx += std::to_string(id) + " " + name + " " + std::to_string(n) + "\n";
+    }
+    void finish() {
+        if (FILE* f = std::fopen((dir + "/index.txt").c_str(), "wb")) { std::fwrite(idx.data(), 1, idx.size(), f); std::fclose(f); }
+    }
+};
+
 }  // namespace
 
 static void usage() {
@@ -349,7 +393,15 @@ static int report(const Opts& o, const std::string& fn, const CaseResult& r) {
         return 0;
     }
     if (r.trapped) {
-        std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n", r.detail.c_str(), r.reason.c_str());
+        // Same text as ember_cli (GA-DIAG-04: with --debug, the location and caller lines).
+        if (r.loc.known) {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s\n",
+                         format_trap_message(r.detail, r.trap, r.loc).c_str());
+            for (const std::string& l : format_trap_callers(r.loc))
+                std::fprintf(stderr, "ember:   %s\n", l.c_str());
+        } else {
+            std::fprintf(stderr, "ember: RUNTIME TRAP: %s (%s)\n", r.detail.c_str(), r.reason.c_str());
+        }
         return 70;
     }
     return int(r.value & 0xFF);
@@ -384,14 +436,22 @@ int main(int argc, char** argv) {
         InterpState st;
         if (!lower_all(m, o, pl, st)) return 2;
         if (o.backend == "a64-emit") {
+            // --debug only: a dummy trap stub so the ARM64 capture sequence is
+            // emitted (never executed). Release dumps stay unchanged.
+            if (o.debug) m.ctx.trap_stub = reinterpret_cast<void*>(&mm_a64_dummy_stub);
+            CodeDump cd;
+            int ai = 0;
             for (auto& thf : st.thfs) {
                 try {
-                    (void)emit_arm64(thf, m.ctx);
+                    auto cf = emit_arm64(thf, m.ctx);
+                    if (cd.on) cd.add(ai, thf.name, cf.bytes.data(), cf.bytes.size());
+                    ++ai;
                 } catch (const std::exception& e) {
                     std::fprintf(stderr, "ember: emit_arm64 %s: %s\n", thf.name.c_str(), e.what());
                     return 2;
                 }
             }
+            if (cd.on) cd.finish();
             return 0;
         }
         int rc = 0;
@@ -427,6 +487,15 @@ int main(int argc, char** argv) {
         table.set(fn.slot, cf.entry);
         fns.push_back(std::move(cf));
     }
+    {
+        CodeDump cd;
+        if (cd.on) {
+            for (size_t i = 0; i < fns.size(); ++i)
+                cd.add(m.prog.funcs[i].slot, m.prog.funcs[i].name, fns[i].bytes.data(), fns[i].bytes.size());
+            cd.finish();
+            return 0;
+        }
+    }
     int rc = 0;
     for (auto& e : entries) {
         CaseResult r;
@@ -436,6 +505,7 @@ int main(int argc, char** argv) {
             init_globals(m);
             ectx->last_trap = TrapReason::None;
             ectx->last_error.clear();
+            ectx->last_trap_loc = TrapLocation{};
             bool trapped = false;
             ext_gc::gc_init();
             ext_gc::gc_reset();
@@ -443,7 +513,8 @@ int main(int argc, char** argv) {
             ext_gc::gc_attach_context(ectx.get(), m.gc_roots.empty() ? nullptr : &m.gc_roots);
             int64_t v = tw_call(table.get(it->second), &trapped);
             ext_gc::gc_detach_context(ectx.get());
-            if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error; }
+            if (trapped) { r.trapped = true; r.reason = trap_reason_str(ectx->last_trap); r.detail = ectx->last_error;
+                           r.trap = ectx->last_trap; r.loc = effective_trap_loc(*ectx); }
             else r.value = v;
         }
         int x = report(o, e, r);

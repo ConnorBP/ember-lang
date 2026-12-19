@@ -1,0 +1,14 @@
+// flags: --debug
+// GA-DIAG-04: a fixed-array bounds trap names file:line:col in fn, the operands and the caller.
+// expect-trap: runtime_trap_debugloc_bounds.ember:9:12 in pick:
+// expect-trap: (bounds check) [index 5, length 3]
+// expect-trap: runtime_trap_debugloc_bounds.ember:12:18 in main
+// expect-trap-callers: 1
+@noinline fn pick(i: i64) -> i64 {
+    let a: i64[3] = [10, 20, 30];
+    return a[i];
+}
+fn main() -> i64 {
+    let r: i64 = pick(5);
+    return r + 1;
+}
