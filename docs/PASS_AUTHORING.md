@@ -73,7 +73,7 @@ correctness, limits, or validation requirements.
   failure.
 - A VReg homed at a GC root slot dies at the lowering's clear of that slot
   after its last use. No pass may extend a value's live range past a write of
-  its home. `ssa`, `forward`, `copyprop` and `licm` check this; a new pass that
+  its home (a struct-returning call writes its whole hidden destination, base upward). `ssa`, `forward`, `copyprop`, `licm` and `cse` check this; a new pass that
   forwards, promotes or hoists a value must do the same.
 - Preserve destination, type, width, signedness, frame slot, and `Loc` when
   replacing an operation unless the new operation deliberately changes one.
