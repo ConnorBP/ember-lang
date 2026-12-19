@@ -433,15 +433,6 @@ struct InterpCtx {
         for (int32_t o : thf.frame.gc_ptr_frame_offs) if (o == off) return true;
         return false;
     }
-    // Give `v` the home `off` only if it has none (K4: a homed VReg keeps
-    // its own home). Used only for precise-GC rooting (see StoreFrame).
-    void adopt_home_if_unhomed(VReg v, int32_t off, const Type* ty) {
-        if (v == 0 || off == 0) return;
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) return;
-        vregs[v] = {off, ty ? ty : (it != vregs.end() ? it->second.type : nullptr)};
-    }
-
     // Resolve a native fn_ptr by name from ctx.natives (mirrors emit_arm64's
     // resolve_native_ptr). Returns nullptr if not found.
     void* resolve_native_ptr(const std::string& name) const {
@@ -1155,18 +1146,17 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // stored back to the slot (an 8-byte store into a packed narrow
                 // field would clobber its neighbours).
                 //
-                // Exception: under precise GC (use_gc_env) a lambda's env word
-                // is only a GC root while it sits in a frame slot listed in
+                // Exception (R1): under precise GC (use_gc_env) a lambda's env
+                // word is only a GC root while it sits in a frame slot listed in
                 // gc_ptr_frame_offs, and the value table is not scanned. Keep a
-                // lambda load — or a plain word load of a slot that is itself a
+                // lambda load, or a plain word load of a slot that is itself a
                 // GC root (never a neighbour of one: an i64 next to a `*T`
-                // local is an ordinary snapshot) — homed at the
-                // variable's (rooted) slot then. Both words of a pair then
-                // follow the slot together, so the interpreter never splits a
-                // {slot, env} pair into a new body with an old env. (The ARM64
-                // emitter gives the typed lambda load no private home but
-                // snapshots the plain env-word load, so it CAN split the pair
-                // when a later argument reassigns the lambda: TODO.md.)
+                // local is an ordinary snapshot), homed at the variable's
+                // (rooted) slot. This matches x64, which gives such defs no
+                // private home, and ARM64 (same rule). Both words of a pair
+                // follow the slot together. thin_lower guarantees the slot is
+                // not written while such a value is live (R2: it copies the
+                // value to a rooted __argsnap$ temp first).
                 ThinMeta snap = in.meta;
                 snap.frame_off = 0;
                 if (ty && ty->is_float()) {
@@ -1235,14 +1225,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
                     ic.frame.store64(in.meta.frame_off, ptr);
                     ic.frame.store64(in.meta.frame_off + 8, len);
-                    // Precise GC: the value table is not a GC root, so an
-                    // UNHOMED lambda adopts the (rooted) local slot it was
-                    // stored to, as the ARM64 emitter's adopt_home_if_unhomed
-                    // does. A homed source keeps its own home.
-                    if (ty->is_lambda && ic.ctx.use_gc_env) {
-                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
-                        ic.adopt_home_if_unhomed(in.src1 + 1, in.meta.frame_off + 8, ty);
-                    }
+                    // R1 (docs/spec/MEMORY_AND_GC.md): a StoreFrame never
+                    // re-homes its source, matching x64. A lambda source is
+                    // already homed at a rooted slot (its LoadFrame, below, or
+                    // the thin_lower __argsnap$ temp), and ARM64's
+                    // adopt_home_if_unhomed only ever adopts non-GC scalars.
                     break;
                 }
                 int64_t val = normalize_int(ic.read_int_vreg(in.src1), ty);

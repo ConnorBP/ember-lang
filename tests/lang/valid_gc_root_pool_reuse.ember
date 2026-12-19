@@ -1,0 +1,53 @@
+// expect: 324
+// A struct-by-value argument copy is a pooled value temp whose GC words are roots. The pool
+// hands the released slot to a later struct temp (a ternary result) that a slice view keeps
+// alive past the statement; the copy's pending statement-end GC-word clear used to zero 8
+// bytes of that new occupant, so the view read 0 (ThinIR gave 70, the tree-walker 78).
+// z: the later operand assigns the local; v: a view-exposed local + a later call;
+// c: the copy is in an if condition and the view in the first body statement; w: the same
+// in a while loop. The four results are 78 + 78 + 78 + 90 (w runs two iterations).
+struct Box { n: i64; }
+struct H2 { x: i64; p: *Box; }
+struct HV { arr: i64[1]; p: *Box; }
+struct N2 { arr: i64[2]; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn idi(x: i64) -> i64 { return x; }
+fn rh2(h: H2, y: i64) -> i64 { return h.p.n * 10 + y; }
+fn rhv(h: HV, y: i64) -> i64 { return h.p.n * 10 + h.arr[0] + y; }
+fn z() -> i64 {
+    let mut h = H2 { x: 0, p: mk(3) };
+    let mut a: N2; a.arr[0] = 7; a.arr[1] = 8;
+    let mut b: N2; b.arr[0] = 1; b.arr[1] = 2;
+    let v: i64[] = (rh2(h, (h.p = mk(5)).n) > 0 ? a : b).arr[..];
+    return v[0] * 10 + v[1];
+}
+fn v() -> i64 {
+    let mut h: HV; h.p = mk(3); h.arr[0] = 1;
+    let s = h.arr[..];
+    let mut a: N2; a.arr[0] = 7; a.arr[1] = 8;
+    let mut b: N2; b.arr[0] = 1; b.arr[1] = 2;
+    let v: i64[] = (rhv(h, idi(5)) > 0 ? a : b).arr[..];
+    return v[0] * 10 + v[1] + s[0] - 1;
+}
+fn c() -> i64 {
+    let mut h = H2 { x: 0, p: mk(3) };
+    let mut s = 0;
+    let mut a: N2; a.arr[0] = 7; a.arr[1] = 8;
+    let mut b: N2; b.arr[0] = 1; b.arr[1] = 2;
+    let t = h.x == 0;
+    if (rh2(h, (h.p = mk(5)).n) > 0) { let v: i64[] = (t ? a : b).arr[..]; s = v[0] * 10 + v[1]; }
+    return s;
+}
+fn w() -> i64 {
+    let mut h = H2 { x: 0, p: mk(3) };
+    let mut s = 0; let mut i = 0;
+    let mut a: N2; a.arr[0] = 7; a.arr[1] = 8;
+    let mut b: N2; b.arr[0] = 1; b.arr[1] = 2;
+    while (rh2(h, (h.p = mk(5)).n) > 0 && i < 2) {
+        let v: i64[] = (i == 0 ? a : b).arr[..];
+        s = s + v[0] * 10 + v[1];
+        i = i + 1;
+    }
+    return s;
+}
+fn main() -> i64 { return z() + v() + c() + w(); }
