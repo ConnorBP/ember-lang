@@ -1924,6 +1924,14 @@ silky-smooth, visually rich alchemist fluid-forge puzzle game:
      celebration beat, and clay/time 3-star HUD mastery.
 
 
+4. **30 Chambers (Foundry Floor, Deep Works, Grand Engine)**
+   - 20 new hand-built chambers (11-30) in three acts, each verified by `console/tests/steamworks_test.cjs`
+     (idle seal, scripted win via the real menus, negative controls); per-level star pars live in the
+     `g_par3`/`g_par2`/`g_cpar3`/`g_cpar2` tables (chambers 1-10 keep the original formula).
+   - Paged LEVEL SELECT (10 per page, wrap across pages); star slots are append-only (chamber N in
+     slot 1+N), and `load_progress` migrates old 10-chamber saves so chamber 11 unlocks.
+   - Sim fix: `wake_gas` in `run_liq_row` so water crossing resting steam no longer stalls.
+
 ### Cinder Run: Perspective Scaling, Corner-Turn & Groove-Locked Audio Overhaul — ✓ SHIPPED
 
 Overhaul `console/carts/cinder_run/` (`Ember Run` 3D volcanic temple runner) to deliver
