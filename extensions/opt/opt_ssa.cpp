@@ -454,7 +454,8 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
                     !in.args.empty() && in.args[0] == 0 && !in.arg_frame_offs.empty() &&
                     in.arg_frame_offs[0] != -1 && in.arg_frame_offs[0] < 0)
                     sret_writers.push_back({&in, int64_t(in.arg_frame_offs[0])});
-                for (const auto& w : classify_thin_effects(in).writes) {
+                const ThinEffectDescriptor in_eff = classify_thin_effects(in);
+                for (const auto& w : in_eff.writes) {
                     if (w.space != MemorySpace::Frame || w.unknown || w.size == 0) continue;
                     if (w.size > 64) { wide_writers.push_back({&in, w}); continue; }
                     const int64_t g0 = floor_div8(w.begin);
@@ -473,7 +474,8 @@ std::map<int32_t, PromotableSlot> find_promotable_slots(const ThinFunction& f) {
                 if (it == granule_writers.end()) continue;
                 for (const ThinInstr* w : it->second) {
                     if (w == &d) continue;
-                    for (const auto& iv : classify_thin_effects(*w).writes) {
+                    const ThinEffectDescriptor w_eff = classify_thin_effects(*w);
+                    for (const auto& iv : w_eff.writes) {
                         if (iv.space == MemorySpace::Frame && !iv.unknown &&
                             ssa_ranges_overlap(lo, 8, iv.begin, int64_t(iv.size)))
                             return true;
