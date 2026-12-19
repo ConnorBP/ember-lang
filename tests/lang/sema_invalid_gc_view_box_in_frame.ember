@@ -1,0 +1,10 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GC heap box of a fixed array: fixed size, and a view of it is
+struct Vec3 { x: f32; y: f32; z: f32; }
+fn total(s: Vec3[]) -> f32 { let mut t: f32 = 0.0; for (v in s) { t += v.x; } return t; }
+fn main() -> i64 {
+    let p = new Vec3[4]();
+    (*p)[1].x = 2.0;
+    let t = total((*p)[..]);
+    return (t as i64) + 40;
+}

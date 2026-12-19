@@ -1,0 +1,12 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// delete while a view is live
+fn main() -> i64 {
+    let mut p = new i64[64]();
+    (*p)[0] = 7;
+    let v = (*p)[..];
+    delete p;
+    gc_collect();
+    let mut q = new i64[64]();
+    (*q)[0] = 99;
+    return v[0];
+}

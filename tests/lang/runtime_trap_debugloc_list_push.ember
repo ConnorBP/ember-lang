@@ -1,0 +1,16 @@
+// flags: --debug
+// GA-DIAG-04 + GA-LANG-14: a push onto a full bounded list names the push site, the operands
+// (index = the old length, length = the capacity) and the caller.
+// expect-trap: runtime_trap_debugloc_list_push.ember:10:5 in fill:
+// expect-trap: (bounds check) [index 2, length 2]
+// expect-trap: runtime_trap_debugloc_list_push.ember:14:18 in main
+// expect-trap-callers: 1
+@noinline fn fill(x: i64) -> i64 {
+    let mut c: i64[..2] = [1, 2];
+    push(c, x);
+    return c.len;
+}
+fn main() -> i64 {
+    let r: i64 = fill(3);
+    return r + 1;
+}

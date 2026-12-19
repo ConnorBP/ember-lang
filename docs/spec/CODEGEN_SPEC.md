@@ -41,6 +41,8 @@ reservation matters (YAGNI).
 
 ## 2. Stack frame layout
 
+GC-root slots (`__newobj$`, `__gcroot$` statement temporaries) live in this frame and are listed in the `GcFrameMap`; see `docs/spec/MEMORY_AND_GC.md`. A GC-active function zeroes every mapped slot at entry through an out-of-line stub (`jmp stub; ... jmp back`, using r11 only so argument registers survive).
+
 ```
 higher addresses
 +--------------------------+
@@ -686,6 +688,8 @@ constant: harmless, because the guard still executes first and traps. The IR
 serializer validates `cmp <= 3`, `src1 != 0`, Neg has `src2 == 0`, and a valid
 width.
 
+A pass must not extend the live range of a value homed in a GC root slot past a write to that slot (the lowering zeroes the home after the value's last use, and the emitters give such a value no private copy). `ssa` enforces this in `find_promotable_slots` (`gc_root_homed`): a slot stored from such a value is not promoted.
+
 **Folders in debug** (`SemaLimits::checked_arith`). `try_eval_const_i64` in
 checked mode returns false for a signed Add/Sub/Mul/Neg whose exact result does
 not fit the node's type, so `assert_eq` elision and `static_assert` never fold
@@ -737,6 +741,56 @@ pins it, and the `math_semantics_matrix` ctest checks every backend against it.
   `x % 0` and `MIN_w / -1` stay run-time traps in expressions (and are compile
   errors in const contexts, Section 10). Float -> int casts fold through
   `numconv::f64_to_int_sat`, so a folded cast equals the run-time cast.
+
+### 10.5 Debug trap-site capture (`--debug`)
+
+(Numbered after 10.4; the section order in this file is historical.)
+With `CodeGenCtx::debug_trap_locs`, every emitter records a per-function table
+of `(code offset, line, col)` and `emit_trap` emits a capture call before the
+unchanged stub sequence. The capture is emitted only when
+`debug_trap_locs && trap_stub` and the capture entry point exists (never under
+`EMBER_WASM_INTERP`). Bounds checks pass `(index, length)`, except sub-slice range checks (BoundsCheck
+traps flagged `ThinMeta::range_check`, tree-walker `report_ops = false`), which pass
+none; every other trap passes none.
+
+Pending traps (`raise_pending_trap`, e.g. store quota, `array_new` OutOfMemory) only
+saturate the budget, so the JIT traps at its NEXT budget check. Hosts take the
+location from `effective_trap_loc()`, which sets `TrapLocation::via_pending`, and
+the report reads `noticed at <site> (raised earlier by a native call): <detail> (<reason>)`.
+
+Table rule: `FnDebugLocs::note(code.size(), loc)` runs at the start of every
+emitted instruction (ThinIR x64 and ARM64: before `emit_instr`; x64 also
+before the tail-call unit; tree-walker: an RAII scope at the top of `eval`,
+`exec_stmt` and `emit_place` that re-notes the parent's loc on exit). Loc line
+0 is ignored (carries the previous loc forward); a repeated loc is dropped; a
+note at the same offset replaces the last entry. `lookup(off)` returns the last
+entry at or before `off` (the first entry for the prologue). Return addresses
+of the capture call and of script calls fall inside the instruction that
+emitted them, so the lookup key is `pc - 1 - code_start`. Tables are registered
+per function in a process registry (`debug_locs_register`, called from
+`finalize()`; `free_executable()` unregisters).
+
+Sequences (after the existing `sub rsp, frame`; `[ops]` only for bounds
+checks):
+
+- x64 SysV: `[mov r10,IDX; mov r11,LEN|imm64]`, `mov rdi,r14|imm64`,
+  `mov rsi,rbp`, `[mov rdx,r10; mov rcx,r11]`, `mov r11,cap; call r11`.
+- Win64 (ThinIR with `!is_sysv`, and the tree-walker): `[mov r10,IDX;
+  mov r11,LEN|imm]`, `mov rcx,r14|imm64`, `mov rdx,rbp`, `[mov r8,r10;
+  mov r9,r11]`, `mov rax,cap; call rax`. On non-Windows hosts the capture
+  function has an `ms_abi` twin.
+- ARM64: `[mov x2,IDX; mov x3,LEN|imm64]`, `x0 = x19|imm64`, `mov x1,x29`,
+  `mov x11,cap; blr x11`.
+
+An emitter throws `std::logic_error` if IDX or LEN lives in a staging or
+argument register (r10/r11; x0-x3/x11).
+
+Release guarantee: with the flag off no table is built, `CompiledFn::debug_locs`
+is null, nothing is registered and the emitted code and `--emit-em` output are
+byte-identical to a build without this feature. This is checked by
+`tools/release_identity_dump.sh` + `tools/release_identity_compare.py` (x64,
+tree-walker, ARM64 under QEMU, with noise and `--debug` sensitivity controls)
+and by the `trap_loc_matrix` ctest.
 
 ### 10.2 Narrow atomic CAS width contract
 

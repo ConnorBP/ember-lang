@@ -262,6 +262,7 @@ add_library(ember STATIC
     src/key_provider.cpp          # Red 5: immutable provider boundary + dispatch key adapter (§6.1)
     src/gc.cpp              # GC: tracing mark-sweep core (foundational infra for lambdas/coroutines)
     src/store_context.cpp   # per-context extension-store quotas (HandleTable charging, OutOfMemory delivery)
+    src/trap_locs.cpp       # GA-DIAG-04: --debug pc->line tables, trap-location capture + report
     src/safety.cpp          # process-wide failsafes: RSS memory cap, recursion depth guard, deadline
 )
 target_include_directories(ember PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -683,7 +684,7 @@ endif()
 if(NOT EMBER_WASM_INTERP)
     find_program(BASH_EXE bash REQUIRED)
     add_executable(math_matrix_runner tests/math_matrix_runner.cpp)
-    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_ed25519 ember_ext_opt)
+    target_link_libraries(math_matrix_runner PRIVATE ember ember_frontend ember_import ember_ed25519 ember_ext_opt ember_ext_gc)
     add_test(NAME math_semantics_matrix
         COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_math_matrix.sh
                 $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
@@ -694,6 +695,32 @@ if(NOT EMBER_WASM_INTERP)
         list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
         set_tests_properties(math_semantics_matrix PROPERTIES
             ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 7200)
+    endif()
+
+    # trap_loc_matrix (GA-DIAG-04): the --debug runtime-trap location report must be
+    # identical on every backend (ember_cli JIT, the interpreter, the tree-walker);
+    # release output keeps its old text. The script prefixes MATH_MATRIX_EMULATOR to the
+    # real ember_cli itself (like math_matrix above), so it must NOT get the EMBER_TEST_CLI
+    # /bin/sh launcher (qemu cannot exec a shell script).
+    add_test(NAME trap_loc_matrix
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_trap_loc_matrix.sh
+                $<TARGET_FILE:ember_cli> $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+                ${CMAKE_CURRENT_BINARY_DIR}/trap_loc_matrix_work)
+    set_tests_properties(trap_loc_matrix PROPERTIES TIMEOUT 900)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+        set_tests_properties(trap_loc_matrix PROPERTIES
+            ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 3600)
+    endif()
+    # GCV-3: GC-rooting fixtures through the tree-walker (math_matrix_runner tw) and the other backends.
+    add_test(NAME tw_gc_rooting
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tw_gc_rooting.sh
+                $<TARGET_FILE:math_matrix_runner> $<TARGET_FILE:ember_cli>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang)
+    set_tests_properties(tw_gc_rooting PROPERTIES TIMEOUT 300)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        set_tests_properties(tw_gc_rooting PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 1800)
     endif()
 endif()
 
@@ -1444,6 +1471,29 @@ ember_passes_case(b3_ns_struct_bare_inside valid_ns_struct_bare_inside.ember 71 
 ember_passes_case(b3_ns_same_name_two_namespaces valid_ns_same_name_two_namespaces.ember 32 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_slices valid_len_slices.ember 216 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_shadowing valid_len_shadowing.ember 41 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# GCV-3: GC indexing under a collecting index/RHS. The Win64 tree-walker roots the owner (tw_gc_rooting ctest).
+ember_passes_case(gc_index_call_collect_dce valid_gc_index_call_collect.ember 63 dce)
+ember_passes_case(gc_index_call_collect_full valid_gc_index_call_collect.ember 63 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# ssa must not promote a copy of a call result whose GC-rooted home the lowering zeroes (was a host SIGSEGV).
+ember_passes_case(gc_root_ssa_copy_ssa valid_gc_root_ssa_call_result_copy.ember 109 ssa)
+ember_passes_case(gc_root_ssa_copy_full valid_gc_root_ssa_call_result_copy.ember 109 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+ember_passes_case(gc_root_cse valid_gc_root_cse_home_clear.ember 36 cse)
+ember_passes_case(gc_root_plain_word_ssa valid_gc_root_plain_word_after_ptr.ember 87 ssa)
+ember_passes_case(gc_root_copybytes_field_ssa valid_gc_root_copybytes_field_snapshot.ember 37 ssa)
+# Bug: ssa promoted the unrooted __delptr$ save past the GC-root home zeroing, making delete a no-op.
+ember_passes_case(gc_delete_global_alias_ssa runtime_trap_gc_delete_global_alias.ember 70 "ssa" "use-after-free")
+ember_passes_case(gc_delete_global_alias_scfc runtime_trap_gc_delete_global_alias.ember 70 "ssa,constprop,forward,copyprop" "use-after-free")
+ember_passes_case(gc_delete_global_alias_full runtime_trap_gc_delete_global_alias.ember 70 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco" "use-after-free")
+ember_passes_case(gc_delete_global_callee_ssa runtime_trap_gc_delete_global_callee.ember 70 "ssa" "use-after-free")
+ember_passes_case(gc_delete_global_callee_scfc runtime_trap_gc_delete_global_callee.ember 70 "ssa,constprop,forward,copyprop" "use-after-free")
+ember_passes_case(gc_delete_global_callee_full runtime_trap_gc_delete_global_callee.ember 70 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco" "use-after-free")
+ember_passes_case(gc_delete_field_alias_ssa runtime_trap_gc_delete_field_alias.ember 70 "ssa" "use-after-free")
+ember_passes_case(gc_delete_field_alias_scfc runtime_trap_gc_delete_field_alias.ember 70 "ssa,constprop,forward,copyprop" "use-after-free")
+ember_passes_case(gc_delete_field_alias_full runtime_trap_gc_delete_field_alias.ember 70 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco" "use-after-free")
+ember_passes_case(ssa_sibling_gc_struct_locals_ssa valid_fix_ssa_sibling_gc_struct_locals.ember 21 "ssa")
+ember_passes_case(ssa_sibling_gc_struct_locals_full valid_fix_ssa_sibling_gc_struct_locals.ember 21 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+# delete evaluates its operand once and frees the object it named (index call runs once; collecting index).
+ember_passes_case(gc_delete_once_full valid_gc_root_delete_once.ember 47 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_global_noncallable valid_len_global_noncallable.ember 15 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_user_fn valid_len_user_fn.ember 42 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
 ember_passes_case(b3_len_matchdefer valid_len_matchdefer.ember 73 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
@@ -3202,4 +3252,27 @@ if(NOT EMBER_WASM_INTERP)
         add_test(NAME module_search_path COMMAND module_search_path_test ${EMBER_TEST_CLI})
         set_tests_properties(module_search_path PROPERTIES TIMEOUT 120)
     endif()
+endif()
+
+# Under a cross-compiling emulator (qemu-user), every test runs 10-40x slower
+# than natively, and CI runs them -j$(nproc) on a small runner. Give every
+# explicit per-test TIMEOUT three times its native value, and at least 600 s,
+# so a correct but slow test does not read as a hang (sema_fix: 2.9 s native,
+# 41 s solo under QEMU, >120 s on the CI runner; self_hosted_correctness
+# passed 600 s there). Native builds keep their own timeouts.
+if(EMBER_TEST_EMULATOR)
+    get_property(_ember_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(_t IN LISTS _ember_all_tests)
+        get_test_property(${_t} TIMEOUT _to)
+        if(_to)
+            math(EXPR _to3 "${_to} * 3")
+            if(_to3 LESS 600)
+                set(_to3 600)
+            endif()
+            set_tests_properties(${_t} PROPERTIES TIMEOUT ${_to3})
+        endif()
+        # Tests with a wall-clock bound (sema_fix's 600-param rotation took
+        # 146 s against a 120 s bound on the CI runner) multiply it by this.
+        set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
+    endforeach()
 endif()

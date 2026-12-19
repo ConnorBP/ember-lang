@@ -1,0 +1,8 @@
+// expect: 37
+// Under ssa the copy `a = h.x` of a field whose slot a later CopyBytes (`h = h2`) overwrites must stay a
+// snapshot next to a GC root; the interpreter read the overwritten slot (251, not 37).
+struct Box { n: i64; }
+struct H2 { y: i64; x: i64; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn mkh(a: i64, b: i64) -> H2 { let h = H2 { y: a, x: b }; return h; }
+fn main() -> i64 { let p = mk(7); let mut h = mkh(4, 3); let h2 = mkh(60, 50); let a = h.x; h = h2; return a * 10 + p.n; }

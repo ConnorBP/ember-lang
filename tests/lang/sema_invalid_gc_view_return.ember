@@ -1,0 +1,8 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// can a view of a GC box escape?
+fn mk() -> i64[] {
+    let p = new i64[4]();
+    (*p)[0] = 7;
+    return (*p)[..];
+}
+fn main() -> i64 { let s = mk(); return s[0]; }

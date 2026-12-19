@@ -1,0 +1,41 @@
+// expect: 47
+// `delete` evaluates its operand once: the side-effecting index or base call runs one time, the object
+// freed is the one the operand named when it was evaluated, and that place is nulled. An index call that
+// collects (and lets junk boxes reuse the freed memory) must not make delete free a junk box.
+struct Box { n: i64; next: *Box; }
+struct Slot { p: *Box; }
+struct PA { ps: Slot[2]; }
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global gpa: *PA = null;
+global cnt: i64 = 0;
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn junk4() -> i64 { k1 = mk(99); k2 = mk(99); k3 = mk(99); k4 = mk(99); return 0; }
+fn kok() -> i64 { if (k1.n != 99 || k2.n != 99 || k3.n != 99 || k4.n != 99) { return 50; } return 0; }
+fn ci(r: i64) -> i64 { cnt += 1; return r; }
+// Drops the box in slot 1, collects so junk can reuse its memory, then puts a fresh box there.
+fn swap_collect(r: i64) -> i64 { cnt += 1; gpa.ps[1].p = null; let f: i64 = gc_collect(); junk4(); gpa.ps[1].p = mk(7); return r; }
+// Hands out the only reference to the owner, then the index collects.
+fn take_pa() -> *PA { cnt += 1; let t = gpa; gpa = null; return t; }
+fn coll(r: i64) -> i64 { cnt += 1; let f: i64 = gc_collect(); junk4(); return r; }
+fn pick(a: *Box) -> *Box { cnt += 1; return a; }
+fn main() -> i64 {
+    junk4();
+    let x = new PA();
+    x.ps[1].p = mk(5);
+    delete x.ps[ci(1)].p;                       // cnt 1
+    let r1: i64 = (x.ps[1].p == null) ? 0 : 100;
+    gpa = new PA();
+    gpa.ps[1].p = mk(6);
+    delete gpa.ps[swap_collect(1)].p;           // cnt 2
+    let r2: i64 = (gpa.ps[1].p == null) ? 0 : 100;
+    gpa.ps[0].p = mk(8);
+    delete take_pa().ps[coll(0)].p;             // cnt 4: the call result is the only owner while coll() runs
+    let mut lb = mk(9);
+    let alias = lb;
+    delete pick(lb);                            // cnt 5: a call operand is freed, nothing is nulled
+    let r4: i64 = (lb != null) ? 0 : 100;
+    return 40 + cnt + kok() + r1 + r2 + r4 + (alias == lb ? 2 : 100);
+}

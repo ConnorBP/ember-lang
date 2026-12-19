@@ -1,3 +1,4 @@
+// expect-trap: null dereference
 // Tier 3 GC null dereference must trap cleanly (TrapReason::NullDeref).
 struct Node { val: i64; }
 fn main() -> i64 {

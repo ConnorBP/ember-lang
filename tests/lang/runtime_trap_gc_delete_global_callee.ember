@@ -1,0 +1,3 @@
+// expect-trap: use-after-free
+// Same as global_alias, but a callee does the delete of the global.
+struct Box { x: i64; } global g: *Box; global h: *Box; fn kill() -> i64 { delete g; return 0; } fn main() -> i64 { g = new Box(); h = g; g.x = 7; let z = kill(); return h.x + z; }

@@ -55,6 +55,8 @@
 #include <limits>
 #include <unordered_map>
 #include <stdexcept>
+#include <memory>
+#include "trap_locs.hpp"  // GA-DIAG-04: FnDebugLocs, debug_trap_capture_fn
 #include <string>
 #include <cstdio>     // tmp debug dump
 #include <cstdlib>    // getenv (tmp debug dump)
@@ -127,6 +129,12 @@ struct EmitCtx {
     const ThinFunction& thf;
     const CodeGenCtx& ctx;
 
+    // GA-DIAG-04: the pc -> (line, col) table, only under --debug
+    // (CodeGenCtx::debug_trap_locs); null keeps release output untouched.
+    std::shared_ptr<FnDebugLocs> dbg;
+    // Bounds-check operands for the debug capture call.
+    struct TrapOpsA64 { XReg idx; bool len_imm; XReg len; int64_t len_v; };
+
     // VReg -> storage info. Frame-only: every used VReg has a frame slot
     // (frame_off != 0). The "live in x9" track is a best-effort fallback for
     // VRegs the lowering left in x9 without a frame slot (rare; a well-formed
@@ -181,7 +189,13 @@ struct EmitCtx {
     bool gc_active() const { return ctx.use_gc_env; }
     const RegAllocResult* ra = nullptr;  // Stage 3: linear-scan regalloc (&thf.ra)
 
-    EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {}
+    EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {
+        if (c.debug_trap_locs) {
+            dbg = std::make_shared<FnDebugLocs>();
+            dbg->fn = f.report_name();
+            dbg->smap = c.debug_source_map;
+        }
+    }
 
     const StructLayoutTable* structs() const { return ctx.structs; }
 
@@ -898,10 +912,31 @@ struct EmitCtx {
     // `void(*)(context_t*, TrapReason, const char*)`. ctx is x19 when
     // use_context_reg, else the baked ctx.trap_ctx. detail is a string literal
     // address (mov_reg_imm64).
-    void emit_trap(int reason_ord, const char* detail) {
+    void emit_debug_capture(const TrapOpsA64* ops) {
+        if (!dbg) return;
+        const void* cap = debug_trap_capture_fn(TrapCaptureAbi::Native, ops != nullptr);
+        if (!cap) return;
+        if (ops) {
+            auto staging = [](XReg r) {
+                return r == XReg::x0 || r == XReg::x1 || r == XReg::x2 || r == XReg::x3 || r == XReg::x11;
+            };
+            if (staging(ops->idx) || (!ops->len_imm && staging(ops->len)))
+                throw std::logic_error("emit_trap: bounds operand lives in a capture staging register");
+            e.mov_reg(XReg::x2, ops->idx);
+            if (ops->len_imm) e.mov_reg_imm64(XReg::x3, ops->len_v);
+            else              e.mov_reg(XReg::x3, ops->len);
+        }
+        if (ctx.use_context_reg) e.mov_reg(XReg::x0, XReg::x19);
+        else                     e.mov_reg_imm64(XReg::x0, int64_t(ctx.trap_ctx));
+        e.mov_reg(XReg::x1, XReg::x29);
+        e.mov_reg_imm64(XReg::x11, int64_t(reinterpret_cast<uintptr_t>(cap)));
+        e.blr(XReg::x11);
+    }
+    void emit_trap(int reason_ord, const char* detail, const TrapOpsA64* ops = nullptr) {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
+            emit_debug_capture(ops);
             // x0 = ctx (x19 if use_context_reg, else baked trap_ctx)
             if (ctx.use_context_reg) {
                 e.mov_reg(XReg::x0, XReg::x19);
@@ -1117,14 +1152,15 @@ struct EmitCtx {
     }
 
     // Bounds check (index < len). idx in x9, len in x10 (reg) or imm.
-    void emit_bounds_check_reg(XReg idx_reg, XReg len_reg) {
+    void emit_bounds_check_reg(XReg idx_reg, XReg len_reg, bool report_ops = true) {
         e.cmp_reg(idx_reg, len_reg);
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        const TrapOpsA64 ops{idx_reg, false, len_reg, 0};
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
-    void emit_bounds_check_imm(XReg idx_reg, int64_t len) {
+    void emit_bounds_check_imm(XReg idx_reg, int64_t len, bool report_ops = true) {
         // cmp idx, #len (len must fit imm12; else materialize). Use unsigned.
         if (len >= 0 && len <= 0xFFF) {
             e.cmp_reg_imm(idx_reg, uint32_t(len));
@@ -1134,7 +1170,8 @@ struct EmitCtx {
         }
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
-        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range");
+        const TrapOpsA64 ops{idx_reg, true, XReg::x10, len};
+        emit_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr);
         e.bind(ok);
     }
 
@@ -2304,8 +2341,10 @@ struct EmitCtx {
             // claim would be wrong for every other incoming edge).
             x9_vreg = 0;
             v0_vreg = 0;
-            for (const ThinInstr& in : blk.instrs)
+            for (const ThinInstr& in : blk.instrs) {
+                if (dbg) dbg->note(uint32_t(e.code.size()), in.loc.line, in.loc.col);
                 emit_instr(in);
+            }
             emit_term(blk.term);
         }
 
@@ -2352,6 +2391,7 @@ struct EmitCtx {
         out.non_serializable_reason = std::move(non_serializable_reason);
         out.gc_frame_map = std::move(gc_map);  // precise GC frame map (null when off)
         out.bytes = std::move(e.code);
+        out.debug_locs = std::move(dbg);       // GA-DIAG-04 (null unless --debug)
         return out;
     }
 
@@ -3382,9 +3422,9 @@ struct EmitCtx {
             load_int_vreg(in.src2);                   // x9 = len
             e.mov_reg(XReg::x10, XReg::x9);           // x10 = len
             e.mov_reg(XReg::x9, XReg::x11);           // x9 = idx
-            emit_bounds_check_reg(XReg::x9, XReg::x10);
+            emit_bounds_check_reg(XReg::x9, XReg::x10, !in.meta.range_check);
         } else {
-            emit_bounds_check_imm(XReg::x9, in.imm.i);
+            emit_bounds_check_imm(XReg::x9, in.imm.i, !in.meta.range_check);
         }
     }
 

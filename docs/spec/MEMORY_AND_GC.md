@@ -83,6 +83,7 @@ into the current frame. This is safe **only** because:
   intervening native call," which is decidable locally per-function),
   it's a **compile error** ("cannot return a slice viewing a local
   array - its memory does not outlive this function").
+- A view never points into the GC heap: views of fixed arrays and bounded lists stored in GC objects (including `pop(L)[..]` results and plain `[..][i]`) are rejected (TYPE_SYSTEM.md Section 4, "No views of GC storage"), because a view is not a GC root and `delete` frees at once.
 - Storing such a slice into a **global** is likewise rejected by the
   same provenance check (assigning to a `global` slice-typed variable
   from a local-array-view value inside a function body is a compile
@@ -307,6 +308,23 @@ the way down.
 > This is NOT conservative stack scanning — it is exact: only the mapped GC
 > pointer slots are read, and their offsets are a compile-time fact.
 >
+> Both backends root statement temporaries (GCV-3). The tree-walker's map also
+> holds statement-scoped `__gcroot$` slots (owners of held places, parked call
+> args, lambda env words, struct-arg GC words, stored values, returns across
+> defers, `==` operands), zeroed at statement end, before returns and at
+> function entry; ThinIR does the same with `stmt_gc_temps`. A pooled value temp reused for a type
+> with GC words registers those words as roots on reuse in both backends, and a
+> function whose frame map is empty emits no entry-zeroing stub.
+>
+> The ThinIR interpreter roots only through frame slots. A plain-word
+> `StoreFrame` never re-homes its source VReg, a plain-word `LoadFrame` is a
+> snapshot unless its slot is itself a GC root, and a slice pair is read as the
+> snapshot of its own definition (both words from one place). Two interpreter
+> shapes still track the rooted slot rather than a snapshot: a lambda `LoadFrame`
+> under precise GC, and a lambda-pair `StoreFrame` that adopts a home for an
+> unhomed source (TODO.md: "Interpreter Lambda-Pair `StoreFrame` Adoption Re-Homing Audit" and
+> "ARM64 vs x64 Rule for GC-Root-Homed Values").
+>
 > **Precise global root maps.** The typed globals block (`Section 4`) carries
 > a host-built `GcGlobalRoots` descriptor (`src/gc_roots.hpp`) listing the
 > byte offsets of every globals-block word that holds a GC object pointer
@@ -332,6 +350,15 @@ the way down.
 > extension's `reset()` unregisters its callback; `gc_reset()` invalidates
 > every token; the next mutation re-registers. The callback cannot outlive
 > the store or the runtime.
+>
+> **`delete e;`.** The operand is evaluated once. When it is a place (variable,
+> global, field, element, deref), its sub-expressions run once, base then
+> index; then the pointer is read, the place is set to null and the object is
+> freed, with nothing in between that can collect (the saved pointer is a GC
+> root in ThinIR, a native-stack park in the tree-walker). Any other operand
+> (a call, a ternary, an rvalue field, a lambda capture) is evaluated once and
+> freed, and nothing is nulled. Aliases are not nulled: a later access through
+> one traps (use-after-free, exit 70) on every backend and pass list.
 >
 > **Stop-the-world write-barrier semantics.** `gc_write_barrier(owner,
 > child)` records that `owner` (a GC object) now references `child` (another
