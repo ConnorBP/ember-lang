@@ -1,0 +1,9 @@
+// expect: 3
+// flags: --gc-env
+// A lambda argument keeps both words when a later argument reassigns it (ARM64 once ran the new body on the old env).
+struct Box { a: i64[6]; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.a[4] = v; return b; }
+fn mkl(base: *Box) -> lambda fn(i64) -> i64 { let bb = base; return fn(x: i64) -> i64 { return bb.a[4] + x; }; }
+fn mkn(base: *Box) -> lambda fn(i64) -> i64 { let bb = base; return fn(x: i64) -> i64 { return bb.a[4] * 20 + x; }; }
+fn first(f: lambda fn(i64) -> i64, g: lambda fn(i64) -> i64) -> i64 { return f(0); }
+fn main() -> i64 { let mut f = mkl(mk(3)); return first(f, (f = mkn(mk(5)))); }
