@@ -109,12 +109,12 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 13) { text("SWAP GATE B TO SPLIT LAVA"); }
     else if (lv == 14) { text("CLAY ONLY THE COSTLY GAPS"); }
     else if (lv == 15) { text("SEAL THE STRAY FLUE FIRST"); }
-    else if (lv == 16) { text("DIG EACH SILL IN TURN"); }
+    else if (lv == 16) { text("DIG THE WATER SILLS ONLY"); }
     else if (lv == 17) { text("SINK WATER TO LIFT THE OIL"); }
     else if (lv == 18) { text("OPEN THE FLUE STEP BY STEP"); }
     else if (lv == 19) { text("B OFF AT RIM, THEN POUR A"); }
-    else if (lv == 20) { text("DRAIN THE MOAT, THEN GLAZE"); }
-    else if (lv == 21) { text("FEED ONE TURBINE AT A TIME"); }
+    else if (lv == 20) { text("GLAZE THE MOAT, THEN DRAIN"); }
+    else if (lv == 21) { text("OPEN BOTH FLUES, FREE FLOOD"); }
     else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
     else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }

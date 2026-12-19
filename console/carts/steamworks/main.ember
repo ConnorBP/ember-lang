@@ -8,7 +8,7 @@
 //   D-PAD   Move Alchemist Cursor
 //   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
 //   B       Place Clay Plug (Sandbox: Cycle Fluid/Material Brush)
-//   SELECT  Instant Chamber Reset
+//   SELECT  Instant Chamber Reset (on Level Select: flip to the next page)
 //   START   Pause / Level Select / Sandbox Menu
 // ============================================================================
 
@@ -222,12 +222,19 @@ fn tick_title() {
 
 // ---- Level Select Screen (2x5 Grid of Chambers + Stars) ----
 fn tick_select() {
-    // 10 chambers per page (2 rows of 5); LEFT/RIGHT walk every chamber and wrap across pages, UP/DOWN swap rows
+    // 10 chambers per page (2 rows of 5); LEFT/RIGHT walk every chamber and wrap across pages, UP/DOWN swap rows,
+    // SELECT flips to the next page (same slot, wrapping)
     if (btnp(LEFT)) { g_sel_lv = (g_sel_lv + NUM_LEVELS - 1) % NUM_LEVELS; sfx_cursor(); }
     else if (btnp(RIGHT)) { g_sel_lv = (g_sel_lv + 1) % NUM_LEVELS; sfx_cursor(); }
     else if (btnp(UP) || btnp(DOWN)) {
         let alt: i64 = (g_sel_lv / 10) * 10 + ((g_sel_lv % 10) + 5) % 10;
         g_sel_lv = alt < NUM_LEVELS ? alt : NUM_LEVELS - 1;
+        sfx_cursor();
+    }
+    else if (btnp(SELECT)) {
+        let pgs: i64 = (NUM_LEVELS + 9) / 10;
+        let nxt: i64 = (((g_sel_lv / 10) + 1) % pgs) * 10 + (g_sel_lv % 10);
+        g_sel_lv = nxt < NUM_LEVELS ? nxt : NUM_LEVELS - 1;
         sfx_cursor();
     }
     else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
@@ -284,19 +291,21 @@ fn tick_select() {
     let pages: i64 = (NUM_LEVELS + 9) / 10;
     if (pages > 1) {
         color(FOG);
-        cursor(56, 94);
-        text("< PAGE ");
-        num(page + 1);
-        text("/");
-        num(pages);
-        text(" >");
+        cursor(50, 94);
+        text("<");
+        cursor(106, 94);
+        text(">");
+        for (let mut k: i64 = 0; k < pages; k += 1) {
+            color(k == page ? GLOW : SLATE);
+            rect(80 - pages * 6 + k * 12 + 1, 95, 10, 4);
+        }
     }
     color(TIDE);
     cursor(24, 102);
     draw_level_title(g_sel_lv);
 
     if ((g_sel_lv + 1) <= g_unlocked) {
-        center_text("A:ENTER   B:TITLE", 116, SPARK, -1);
+        center_text("A:GO  SEL:PAGE  B:BACK", 116, SPARK, -1);
     } else {
         center_text("LOCKED - SOLVE PRIOR", 116, FLAME, -1);
     }

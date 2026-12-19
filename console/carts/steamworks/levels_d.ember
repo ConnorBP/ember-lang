@@ -2,7 +2,7 @@
 // levels_d.ember - Deep Works and Grand Engine: chambers 21-30
 // ============================================================================
 
-// ---- Level 21: COOLING MOAT (lava skins the water to bridge the moat; the water below then drains to the basin) ----
+// ---- Level 21: COOLING MOAT (plug the far hole, glaze the moat with lava, then drain it: glaze first, drain last) ----
 fn build_lv21() {
     lv_reset_base(4);
     lv_fill(1, 1, 50, 40, M_STONE);
@@ -25,7 +25,7 @@ fn build_lv21() {
     g_cy = 12;
 }
 
-// ---- Level 22: TWIN TURBINES (one boiler, two dampers: fill one turbine, shut its gate, then feed the other) ----
+// ---- Level 22: TWIN TURBINES (one flood, three lava trays, one cloud of steam: open both flues, then free the water) ----
 fn build_lv22() {
     lv_reset_base(0);
     lv_turbine(14, 8, 10, 4, 8);
@@ -40,10 +40,19 @@ fn build_lv22() {
         lv_fill(19 - k, 14 + k, 10 + 2 * k, 1, M_EMPTY);
     }
     lv_fill(14, 20, 20, 19, M_EMPTY);
-    lv_fill(14, 33, 20, 6, M_LAVA);
+    // three offset lava trays, one row of lava each: the flood spills over each lip onto the next tray and crusts every cell
+    lv_fill(14, 27, 17, 1, M_STONE);
+    lv_fill(14, 26, 16, 1, M_LAVA);
+    lv_fill(30, 26, 1, 1, M_STONE);
+    lv_fill(16, 32, 18, 1, M_STONE);
+    lv_fill(16, 31, 1, 1, M_STONE);
+    lv_fill(17, 31, 17, 1, M_LAVA);
+    lv_fill(14, 37, 20, 2, M_STONE);
+    lv_fill(14, 36, 17, 1, M_LAVA);
+    lv_fill(31, 36, 3, 1, M_STONE);
     // the water tank behind a dirt plug in the hall's left wall
-    lv_fill(3, 22, 9, 11, M_WATER);
-    lv_fill(12, 29, 2, 3, M_DIRT);
+    lv_fill(3, 14, 9, 11, M_WATER);
+    lv_fill(12, 21, 2, 3, M_DIRT);
     g_cx = 20;
     g_cy = 20;
 }
@@ -146,11 +155,14 @@ fn build_lv27() {
     lv_reset_base(8);
     lv_fill(1, 1, 50, 40, M_STONE);
     // water: tank, Gate A, a dirt-filled channel and a drop shaft into the basin
-    lv_fill(3, 3, 12, 6, M_WATER);
+    // the whole tank sits above the gate's sill (nothing strands below it); the dirt starts a cell clear of the gate's hover box
+    lv_fill(3, 3, 12, 5, M_WATER);
+    lv_fill(3, 8, 12, 1, M_STONE);
     lv_gate(15, 5, 2, 3, M_GATE_A, 0);
-    lv_fill(17, 5, 8, 3, M_DIRT);
+    lv_fill(17, 5, 1, 3, M_EMPTY);
+    lv_fill(18, 5, 7, 3, M_DIRT);
     lv_fill(25, 5, 3, 15, M_EMPTY);
-    lv_basin(GOAL_WATER, 23, 20, 8, 6, 40);
+    lv_basin(GOAL_WATER, 23, 20, 8, 6, 28);
     // the gutter: a lava pocket sleeps under three rows of dirt beneath the water channel
     lv_fill(17, 8, 8, 3, M_DIRT);
     lv_fill(17, 11, 6, 2, M_LAVA);
@@ -227,9 +239,9 @@ fn build_lv29() {
     g_cy = 12;
 }
 
-// ---- Level 30: MASTER FORGE (finale: a finite lava stream split by Gate B, an oil fuse, and 12 clay for two gaps) ----
+// ---- Level 30: MASTER FORGE (finale: a finite lava stream split by Gate B, an oil fuse, and only 8 clay for two gaps: reclaim the aqueduct bridge) ----
 fn build_lv30() {
-    lv_reset_base(12);
+    lv_reset_base(8);
     lv_turbine(37, 2, 10, 4, 20);
     lv_fill(1, 1, 50, 40, M_STONE);
     lv_fill(37, 2, 10, 4, M_EMPTY);
