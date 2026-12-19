@@ -62,6 +62,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -74,6 +75,16 @@
 using namespace ember;
 
 static int g_fail = 0;
+// Wall-clock bounds below are for native runs. Under a cross-compiling
+// emulator (qemu-user) CMake sets EMBER_TEST_TIME_SCALE (see the end of
+// CMakeLists.txt) and every bound is multiplied by it; native runs use 1.
+static double test_time_scale() {
+    const char* s = std::getenv("EMBER_TEST_TIME_SCALE");
+    double v = s ? std::atof(s) : 1.0;
+    return v >= 1.0 ? v : 1.0;
+}
+static const double kTimeScale = test_time_scale();
+
 static void check(bool ok, const char* what) {
     std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok) ++g_fail;
@@ -645,7 +656,7 @@ static void test_borrow_retain_worklist() {
     // sanitizer / debug builds without letting the quadratic cost back in.
     bool parsed = run(borrow_retain_src(1000, 3000, ""), r, secs);
     std::printf("    RV1 forwarders: %.3f s\n", secs);
-    check(parsed && r.ok && secs < 20.0,
+    check(parsed && r.ok && secs < 20.0 * kTimeScale,
           "RV1: 1000-hop chain + 3000 fn-handle forwarders type-checks quickly");
     // RC44 is not weakened: a stack view handed to a forwarder whose handle
     // may reach a retaining fn of the same arity (the chain) is rejected.
@@ -682,7 +693,7 @@ static void test_borrow_retain_worklist() {
         parsed = run(src, r, secs);
         std::printf("    RV1/RV2 3000-link hub: %.3f s\n", secs);
         if (!r.ok) for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
-        check(parsed && r.ok && secs < 20.0,
+        check(parsed && r.ok && secs < 20.0 * kTimeScale,
               "RV1/RV2: a 3000-link chain in a cycle with a hub calling every link type-checks quickly");
     }
 }
@@ -800,7 +811,7 @@ static void test_borrow_retain_step_budget() {
     std::printf("    rotation P=600 (default budget): %llu steps, %.3f s\n",
                 (unsigned long long)r.borrow_retain_steps, secs);
     check(parsed && !r.ok && has_error(r, kBudget) && r.borrow_retain_budget == kFloor &&
-              r.borrow_retain_steps <= kFloor + 64 && secs < 120.0,
+              r.borrow_retain_steps <= kFloor + 64 && secs < 120.0 * kTimeScale,
           "RV-frontend-0: a 600-param rotation hits the default budget and stops there");
 
     // Valid large shapes stay far below the budget: the pf_b repro and the
@@ -822,7 +833,7 @@ static void test_borrow_retain_step_budget() {
         src += " return 0; }\nfn main() -> i64 { return 0; }\n";
         parsed = run(src, 0, r, secs);
         std::printf("    struct DAG S17: %.3f s\n", secs);
-        check(parsed && secs < 20.0, "RV-frontend-0: a 3-way struct-type DAG of depth 17 type-checks quickly");
+        check(parsed && secs < 20.0 * kTimeScale, "RV-frontend-0: a 3-way struct-type DAG of depth 17 type-checks quickly");
     }
     // ... and the memoized answer is the walk's: a slice deep in a shared
     // struct DAG still makes the param slice-holding (a stack view stored
@@ -1237,7 +1248,7 @@ static void test_k1_callable_reachability() {
         src += "fn main() -> i64 { let v: S30; let w: S30[2]; let u: S15; return 0; }\n";
         r = k1_run(src, secs);
         std::printf("    slice bomb S30 (callable=%d): %.4f s\n", callable, secs);
-        check(secs < 1.0 && (callable ? (!r.ok && count_errors(r, kInit) == 3) : r.ok),
+        check(secs < 1.0 * kTimeScale && (callable ? (!r.ok && count_errors(r, kInit) == 3) : r.ok),
               callable ? "K1: slice bomb S30 with a callable at the bottom: 3 rejections, fast"
                        : "K1: slice bomb S30 with no callable: accepted, fast");
     }
@@ -1249,7 +1260,7 @@ static void test_k1_callable_reachability() {
                    std::to_string(k - 1) + "; }\n";
         src += "fn main() -> i64 { let v: S12; return 0; }\n";
         r = k1_run(src, secs);
-        check(secs < 1.0 && (callable ? (!r.ok && count_errors(r, kInit) == 1) : r.ok),
+        check(secs < 1.0 * kTimeScale && (callable ? (!r.ok && count_errors(r, kInit) == 1) : r.ok),
               callable ? "K1: by-value bomb S12 with a callable: rejected" : "K1: by-value bomb S12 with none: accepted");
     }
 
@@ -1291,7 +1302,7 @@ static void test_k1_callable_reachability() {
         src += "struct A { y: A[]; x: S11[]; }\nstruct Z { y: Z[]; x: S11[]; f: fn(i64) -> i64; }\n"
                "fn main() -> i64 { let a: A; let a2: A; let z: Z; return 0; }\n";
         r = k1_run(src, secs);
-        check(secs < 1.0 && !r.ok && count_errors(r, kInit) == 1, "K1: self-referential cycle over a doubling DAG: fast, exact");
+        check(secs < 1.0 * kTimeScale && !r.ok && count_errors(r, kInit) == 1, "K1: self-referential cycle over a doubling DAG: fast, exact");
     }
     // global initializer: a non-bakeable handle is rejected with exactly ONE error (the handle position),
     // and the `&two` twin is accepted, so the test depends on the handle detection and nothing else
@@ -1348,7 +1359,7 @@ static void test_k1_callable_reachability() {
         src += " let t: T0; return 0; }\n";
         r = k1_run(src, secs);
         std::printf("    shared region x %d callable roots: %.3f s\n", K, secs);
-        check(secs < 1.5 && !r.ok && count_errors(r, kInit) == K, "K1: 4095-struct shared region under 4000 callable roots: linear, exact");
+        check(secs < 1.5 * kTimeScale && !r.ok && count_errors(r, kInit) == K, "K1: 4095-struct shared region under 4000 callable roots: linear, exact");
     }
     // (d) wide leaves: 4000 structs, 2000 leaves of 50 primitive fields, 1000 typed lets
     {
@@ -1369,7 +1380,7 @@ static void test_k1_callable_reachability() {
         src += " return 0; }\n";
         r = k1_run(src, secs);
         std::printf("    wide leaves, 1000 typed lets: %.3f s\n", secs);
-        check(secs < 2.0 && r.ok, "K1: 4000-struct tree with wide leaves, 1000 typed lets: accepted, fast");
+        check(secs < 2.0 * kTimeScale && r.ok, "K1: 4000-struct tree with wide leaves, 1000 typed lets: accepted, fast");
     }
 }
 
@@ -1419,7 +1430,7 @@ static void test_struct_fingerprint_closure() {
     double secs = 0;
     const uint64_t d1 = fp_of(src, "S16", &secs);
     std::printf("    S16 slice DAG fingerprint: %.6f s\n", secs);
-    check(d1 != 0 && secs < 1.0, "FP: 16-level tripling slice DAG fingerprints in under 1 s");
+    check(d1 != 0 && secs < 1.0 * kTimeScale, "FP: 16-level tripling slice DAG fingerprints in under 1 s");
 }
 
 // ------------------------------------------------ ConstInitPass regression tests
