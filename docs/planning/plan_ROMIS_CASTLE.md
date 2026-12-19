@@ -47,7 +47,8 @@ Each wing awards a crest, and the finale needs all four.
   song authoring and validation; `reach.cjs`, the platformer reach model; `maps2.py`, the defence map BFS check;
   `probe.cjs` and `probe2.cjs`; `romi2.png`, the Romi sprite render).
 - Revision 2 scratch: `/tmp/claude-1000/s/266555428560/scratchpad/romi.wH08/` (`env.cjs`, the enumerated reach
-  envelope of 2.3; `harm3.cjs`, the harmony economy simulation of 3.4).
+  envelope of 2.3; `up.cjs`, the uphill return over a glide gate; `harm5.cjs`, the harmony economy simulation of 3.4,
+  with its controls).
 
 ---
 
@@ -94,8 +95,8 @@ Plus a 54-star completion layer (6.4), 12 starmotes and 4 secret hearts in the h
 four leaderboards (`main`, `keys`, `wall`, `flight`; 14.7).
 
 The counts above are the **trimmed scope**, the default since revision 2. Section 9.1 re-derives every part budget from
-measured bytes: the first draft's scope (28 rooms, 10 nights, 3 stages) comes to about 465-470 KB, over the 450 KB ceiling
-that the fuzz time sets (9.2). The trimmed scope comes to about 435 KB. The cut rooms, nights and stage are listed in 9.2
+measured bytes: the first draft's scope (28 rooms, 10 nights, 3 stages) is estimated at about 465-470 KB, over the 450 KB ceiling
+that the fuzz time sets (9.2). The trimmed scope is estimated at about 435 KB (range 400-540, 9.1). The cut rooms, nights and stage are listed in 9.2
 as a restore list, and 14.3 records the choice for the user.
 
 One cart, one test harness with one test file per wing, one guide section, and the registration commit of 11. No new
@@ -155,7 +156,7 @@ verified fact won and the design moved. Every row below is binding.
 | Per-tick asserts | max < 600k, p99 < 300k | 1M units is 15-30 ms of desktop wasm; the web loop drops the backlog past 8 ms of tick work | **p99 ≤ 150k and max ≤ 300k** on every wing, setup ticks included (10.3) |
 | Cost estimates | hub 60-110k, Flight 90-200k | prototypes measured: platformer 26.5k, rhythm 7k, defence 65k mean / 123k BFS tick, shooter 27-37k | the measured table is the plan's budget (10.2) |
 | Save layout | checksum at 23, harness ops 54..57, scoreboard tag 58..63 | research proposed ops at 56..59 and checksum at 63, but `scoreboard.ember` (copied from UPDRAFT) owns 58..63 (`LB_SAV_TAG0 = 58`) | the draft's ranges, with the cart block widened to 0..31 and the checksum at 31 (9.6) |
-| Source size | 450-500 KB, ceiling 600 KB | the Docs Insert fuzz costs about size^1.7 to size^2.3: 296 KB took 1,211 CPU-s in one worker; CI's fuzz step is 1,023 s wall with a 45-minute job timeout, and workers all start at once, so CI wall follows total CPU | **ceiling 450 KB**, per-step checkpoints and a stop rule (9.2, 13.2). Revision 2: the part budgets are re-derived from measured bytes (9.1); the draft's scope measures about 470 KB, so the **trimmed scope is the default** (about 435 KB), with a scope decision point after step 2b and a cut list of more than 100 KB (9.2) |
+| Source size | 450-500 KB, ceiling 600 KB | the Docs Insert fuzz costs about size^1.7 to size^2.3: 296 KB took 1,211 CPU-s in one worker; CI's fuzz step is 1,023 s wall with a 45-minute job timeout, and workers all start at once, so CI wall follows total CPU | **ceiling 450 KB**, per-step checkpoints and a stop rule (9.2, 13.2). Revision 2: the part budgets are re-derived from measured bytes (9.1); the draft's scope is estimated at about 465-470 KB, so the **trimmed scope is the default** (about 435 KB), with a scope decision point after step 2b and a cut list of more than 100 KB (9.2) |
 | Fuzz approach | a stride, or fuzz part files | the test already splits a cart into byte ranges across workers (`HOMEFIRE_WORKERS`) | extend that split to `romis_castle` (8 workers); no stride, no part-file mode (11, item 9) |
 | Fuzz pin style | not covered | only ONE extra call refusal kind per cart is accepted (`docs_insert_fuzz_test.cjs:141`) | the cart uses **no** `switch`, `match`, multi-line `struct`/`enum` bodies, lambdas, or one-line functions with a nested block (9.7) |
 | Title outside the cart | add a host override? | embedded titles come from the id (`format_title`: "Romis Castle"; IDE picker: "ROMIS CASTLE"); an override is host code | **no override**: in-cart title "ROMI'S CASTLE"; host surfaces show "Romis Castle"; market title decision in 14.1 |
@@ -187,7 +188,7 @@ suggestions. Every required change is applied; none is rejected. Where a change 
 
 | id | part | change | sections |
 |---|---|---|---|
-| SIZE-1 | budgets | every part budget re-derived from bytes measured in shipped carts (per sprite by size, per room, per tune, per chart bar, code per feature); the draft's scope measures about 465-470 KB | 9.1 |
+| SIZE-1 | budgets | every part budget re-derived from bytes measured in shipped carts (per sprite by size, per room, per tune, per chart bar, code per feature); the draft's scope is estimated at about 465-470 KB; code is reconciled against analogue carts as a range | 9.1 |
 | SIZE-1 | scope | the trimmed scope (22 rooms, 8 nights, 2 stages, about 435 KB) is the default; the full scope is a restore list | 0.1, 0.4, 9.1, 9.2, 14.3 |
 | SIZE-1 | decision point | after step 2b, a hub overrun is trimmed evenly from the three wings and the finale before any wing is built | 9.2, 12.6 |
 | SIZE-1 | cut list | every entry has a KB figure; tier 1 (40 KB, spread over hub, Glasskey, Wall, Flight, finale) plus the smallest tier-2 seal covers 100 KB | 9.2 |
@@ -197,11 +198,11 @@ suggestions. Every required change is applied; none is rejected. Where a change 
 | HUB-1 | room table | a 28-row room table (purpose, hazards and enemies, the one idea, secret, exits); the six rooms with no entry of their own are merged or cut, leaving 22 | 2.2 |
 | HUB-1 | distinctness | redefined on the route: no two rooms share an ordered action signature (gate templates, hazards, enemy kinds) | 8.4 |
 | HUB-2 | (a) | run-right-and-jump replaced by a toward-the-route walker and a wall-bounce walker | 8.4 |
-| HUB-2 | (b) | an enumerated search in the model-equal replica (takeoff with coyote, A-hold, flutter tick, dash tick, a knock-back from each enemy), best candidates replayed on the cart, true margin per gate. It found the draft's 14-tile glide gate passable without Glide by 1.5 px; glide gates are now 16 tiles | 2.3, 8.4 |
+| HUB-2 | (b) | an enumerated search in the model-equal replica (takeoff with coyote, A-hold, flutter tick, dash tick, a knock-back from each enemy), best candidates replayed on the cart, true margin per gate. It found the draft's 14-tile glide gate passable without Glide by 1.5 px; glide gates are now 16 tiles, and their uphill return (a 9.8 px margin with flutter and glide) is checked as its own case | 2.3, 8.4 |
 | HUB-2 | (c) | spikes, ink and veils bounce Romi back regardless of i-frames; a control takes an enemy hit then walks into each hazard | 2.1, 2.3, 8.4 |
 | HUB-2 | (d) | coyote time and knock-back are stated as part of every reach envelope | 2.3 |
 | CTRL-1 | all | the all-buttons runs are kept as input-layer tests; the hardware-legal mash family (held directions and diagonals, A and B toggled at periods 2-16, a seeded legal walker) runs against every wing, both hub bosses and each finale phase, each losing with a margin | 8.1, 2.6, 4.6, 5.2, 6.2, 8.3-8.8 |
-| KEYS-1 | economy | clear thresholds stated per song (70%, 75%, 80%, 85%) and the harmony rules derived from them by a seeded simulation; strays before the first key ignored | 3.4 |
+| KEYS-1 | economy | clear thresholds stated per song (70%, 75%, 80%, 85%) and the harmony rules derived from them by a seeded simulation; strays weigh 2 in the final score fraction, so chord-spam and every-slip lose; early and late presses are part of a key's miss, not strays; strays before the first key ignored | 3.3, 3.4, 3.6 |
 | KEYS-1 | human bot | a seeded human-model bot (miss rate, timing noise, strays) must clear at the threshold and fail 15 points below it, over 32 seeds, with margins | 8.5 |
 | KEYS-2 | (a) | charts keyed by order position; R7, R10 and distinctness reworded | 3.6, 8.5 |
 | KEYS-2 | (b) | each key is drawn from its judge time, so OFFSET moves picture and judgement together | 3.3, 8.5 |
@@ -456,9 +457,11 @@ main plus 4 sections, so the zones share 5 music sections:
 | U1-G1 | one-way hatch, opened from U1 |
 | F1-F2 | C4 |
 
-**Closed on purpose:**
-- **F1-R2 and B2-F1:** solid, so the Flight door cannot be reached before Dash.
-- **L3-R1 and L4-R1:** solid ceilings, so the Roof is reached only through B2's veil.
+**Closed on purpose** (every other grid-adjacent pair):
+- **B2-F1 and D2-F2:** solid walls, so the Crown is reached only up from H3 and the Throne only through F1's gate.
+- **L3-R1:** a solid ceiling, so the Roof (and the Flight door in R2) is reached only through B2's veil, after Dash.
+- **L1-U3, H2-U2 and H3-G2:** solid floors, so the Undercroft is reached only through H0's chalk, and G2 only from G0
+  and H0.
 - **U6-U1 before Dash:** the veil.
 
 Inside-room gates:
@@ -549,6 +552,12 @@ least 6 px either way:
   to 109.5 px, against 108 px of travel needed, so a Flutter-only Romi could cross it by 1.5 px. At 16 tiles the same
   best case misses by **14.5 px**, and a plain jump plus glide (no coyote, no flutter) reaches 146.3 px and clears by
   **22 px**. A room is 20 tiles wide, so a glide gate leaves 2 tiles of floor on each side.
+- **The way back over a glide gate is 2 tiles uphill** (D2 from the Wall door, and U3 before Dash opens the U6 veil, so it
+  is the only way out of the cellar). Landing 16 px higher, a plain jump plus glide reaches only 66.3 px; a jump with a
+  flutter at the apex (tick 26) and then a glide reaches **133.8 px against 124 needed, a margin of 9.8 px** without
+  coyote (`up.cjs`). That is the tightest positive margin in the hub, so the gate proof (8.4) checks the return crossing
+  of every glide gate as its own case, and the route bot recrosses both. Flutter alone reaches 86.3 px uphill, so the
+  return is no shortcut for a Flutter-only Romi.
 - **Dash gates** are Hush veils exactly 2 tiles (16 px) wide, spanning floor to ceiling. Crossing one unhurt means
   carrying the 6-px hitbox 22 px while harmless:
   - the dash covers 36 px, and 4 ticks of afterglow grace add about 5 px, so there is **19 px of slack**;
@@ -604,11 +613,13 @@ Each boss has a telegraph of at least 24 ticks before any attack, and a single a
   It has 9 HP in 3 phases. The loop:
   - (a) It raises an arm (a 30-tick tell) and slams. A floor shockwave runs 1.5 px/t both ways, and Romi jumps it.
   - (b) It spits 2 web balls that land as cobweb tiles for 300 ticks. Romi sparkles them or avoids them.
-  - (c) After a slam its back-lantern is exposed for 60 ticks, and 3 sparkle hits end the phase. The Cobwarden always
-    turns to face Romi before it raises its arm, so the lantern on its back faces away from Romi at the slam: only a
-    sparkle that strikes it **from behind** counts, and Romi must cross to the far side (jump the shockwave, then pass
-    under the raised arm or flutter over the body) inside the 60 ticks. A sparkle from the front hits the chest and does
-    nothing.
+  - (c) After a slam its back-lantern is exposed for **90 ticks**, and 3 sparkle hits end the phase. **Lantern hits
+    carry across slams within a phase**, so the 3 hits may come over two or three slams. The Cobwarden always turns to
+    face Romi before it raises its arm, so the lantern on its back faces away from Romi at the slam: only a sparkle
+    that strikes it **from behind** counts, and Romi must cross to the far side (jump the shockwave, then pass under the
+    raised arm or flutter over the body) inside the window. A sparkle from the front hits the chest and does nothing.
+    (Crossing the 32 px body takes about 26 ticks at run speed, and three casts at the 18-tick cooldown span 36 more,
+    so the draft's 60-tick window could not hold three hits even at lag 0.)
 
   Each phase speeds the slam tell by 6 ticks and adds 1 web ball.
   - **Decision:** where to stand for the slam, and when to burn webs versus hit the lantern.
@@ -680,7 +691,8 @@ that scroll to a hit line. The name, look, rules detail and music are original.
   in the centre. Hold keys extend the body, with a GLOW centre line.
 - **Key height:** a tap key (ink or glass) is **10 px** tall. The closest same-lane keys are 16 ticks apart (3.3), which
   is 16 px at song 1's 1.00 px/t scroll and more in later songs, so at least 6 px of floor always shows between them.
-- **Glass keys (never hit):** a FROST body with a MIST lower half and a 1-px STEEL edge. They carry no TIDE and no warm
+- **Glass keys (never hit):** a FROST body with a MIST lower half and a 1-px DUSK edge (not STEEL, which is now the lane
+  floor). They carry no TIDE and no warm
   pixel.
 - **Warm means strike, cold means leave.** The rule is carried by hue as well as by brightness. Glass keys carry no warm
   pixel, and ink keys no cool one.
@@ -752,6 +764,7 @@ that scroll to a hit line. The name, look, rules detail and music are original.
   | an ink key in that lane with \|d\| <= 3 ticks (50 ms) | BRIGHT |
   | an ink key in that lane with \|d\| <= 6 ticks (100 ms) | GOOD |
   | else, a glass key in that lane with \|d\| <= 4 ticks | CRACK |
+  | else, an ink key in that lane with 7 <= \|d\| <= 12 ticks | EARLY or LATE: part of that key's MISS, not a stray |
   | anything else | STRAY |
 
   - An ink key still unjudged at kt + 7 is a MISS.
@@ -771,31 +784,40 @@ that scroll to a hit line. The name, look, rules detail and music are original.
   hits per miss, so every song needed about 89% of ink keys hit, song 1 included, and a 20% miss rate emptied it in
   about 40 keys. The economy below starts from a designed clear threshold per song instead.
 - **Harmony is the hall's window:** the meter shows how many of the **last 20 window slots** were hits (12 pips,
-  scaled). Each judged ink key pushes a slot (1 for BRIGHT or GOOD, 0 for MISS); each STRAY pushes a 0 slot. **Strays
-  before the first key of the song are ignored** (the lead-in is free to tap along).
+  scaled). Each judged ink key pushes a slot (1 for BRIGHT or GOOD, 0 for MISS); each STRAY pushes a 0 slot. A press
+  just outside a key's GOOD window (7 to 12 ticks off, 3.3) is that key's EARLY or LATE miss, never a second penalty.
+  **Strays before the first key of the song are ignored** (the lead-in is free to tap along).
 - **Glass:** 3 panes. Each CRACK breaks one.
 - **Song over** comes when the window is full and holds fewer than K hits (the hall falls silent), or on the 3rd crack
   (shatter). The screen then offers RETRY or BACK.
-- **Clear:** reach the last step without falling silent, with at most 2 cracks, and with a **final hit fraction** (ink
-  keys hit / ink keys, hold heads counted as keys) of at least R.
-- **The numbers per song.** T is the designed clear threshold: a player who hits T of the keys clears about 19 times in
-  20, and a player 15 points below it about 1 time in 20 or less. R = T - 0.08; K is set so the window only empties in a
-  real collapse.
+- **Clear:** reach the last step without falling silent, with at most 2 cracks, and with a **final score fraction** of
+  at least R, where the fraction is `hits / (ink keys + 2 x strays)` (hold heads count as ink keys).
+- **Why strays weigh 2.** With strays counted only in the window, two controls would win: **chord-spam** (both lanes of
+  a pair at every ink key: a hit and a stray each time) holds 10 of 20 in the window and hits every key, and **every
+  press slips** (each D-pad press also presses the other D-pad lane) holds about 13 of 20. Counting a stray as two
+  misses in the final fraction puts chord-spam at 1/3 and every-slip at 1/(1 + 2d), where d is the share of ink keys in
+  the D-pad lanes; R9 keeps d at 40% or more in every song, so every-slip is at most 0.556, under every R below. A
+  stray weight of 1 was simulated and rejected: every-slip then clears songs 1 and 2.
+- **The numbers per song.** T is the designed clear threshold, as a hit rate: a player who hits T of the ink keys, with
+  3% stray presses, clears at least 9 times in 10, and a player 15 points below it at most about 1 time in 20.
 
-  | song | T (designed) | R (final hit fraction) | K (of the last 20 slots) |
+  | song | T (designed hit rate) | R (final score fraction) | K (of the last 20 slots) |
   |---|---|---|---|
-  | 1 CANDLESTEP | 70% | 62% | 7 |
-  | 2 INK AND GLASS | 75% | 67% | 8 |
-  | 3 TURRET REEL | 80% | 72% | 9 |
-  | 4 HUSH NOCTURNE | 85% | 77% | 10 |
+  | 1 CANDLESTEP | 70% | 60% | 7 |
+  | 2 INK AND GLASS | 75% | 65% | 8 |
+  | 3 TURRET REEL | 80% | 69% | 9 |
+  | 4 HUSH NOCTURNE | 85% | 73.5% | 10 |
 
-  These come from a seeded simulation (`harm3.cjs`, 400 seeds per cell, independent misses and 3% strays per key, with
-  estimated ink-key counts of 120, 190, 260 and 330): at p = T the clear rate is 0.95, 0.97, 0.98 and 0.98; at T - 0.10
-  it is 0.30, 0.26, 0.23 and 0.13; at T - 0.15 it is 0.05, 0.01, 0.01 and 0.00. Misses in bursts lower the hit
-  fraction actually achieved, and the clear rate follows that fraction. The keys test re-runs this with the real charts
-  and the human-model bot (8.5); if a cell misses, the numbers in this table are retuned, not the test.
-- **The one-hand controls still lose by structure:** R9 (3.6) keeps each hand's lanes at no more than 60% of the ink keys
-  from song 2, under R for songs 2-4 (67%, 72%, 77%).
+  These come from a seeded simulation (`harm5.cjs`, 400 seeds per cell, independent misses, 3% strays per key, with
+  estimated ink-key counts of 120, 190, 260 and 330): at p = T the clear rate is 0.93, 0.93, 0.97 and 0.98; at T - 0.10
+  it is 0.20, 0.14, 0.14 and 0.14; at T - 0.15 it is 0.04, 0.01, 0.01 and 0.01. Chord-spam clears 0.00 on every song;
+  every-slip at d = 0.4 clears 0.08 of seeds on song 1 in the simulation (where d varies per seed) and 0.00 on songs
+  2-4, and on a real chart d is fixed, so its fraction is exactly 1/(1 + 2d) <= 0.556 < 0.60; occasional slips (1 D-pad
+  press in 8, about 0.05 strays per key) and perfect play clear 1.00. Misses in bursts (a hit chance 0.2 lower after a miss) lower the hit rate
+  actually achieved, and the clear rate follows that (0.39 to 0.65 at p = T). The keys test re-runs this with the real
+  charts and the human-model bot (8.5); if a cell misses, the numbers in this table are retuned, not the test.
+- **The one-hand controls still lose by structure:** R9 (3.6) keeps each hand's lanes at no more than 60% of the ink keys,
+  under R for songs 2-4 (65%, 69%, 73.5%).
 - **Score per key:**
 
   | event | points |
@@ -959,8 +981,9 @@ order main:8 veil:8 storm:8 main:8 storm:8 coda:4
   - **R8 (accidental diagonals):** no glass key in lane 1 within ±12 ticks of an ink key in lane 2, and the reverse. A
     diagonal slip at a press up to 6 ticks off an ink key then lies more than 4 ticks from any glass key in the other
     D-pad lane, so it can only be a STRAY, never a CRACK.
-  - **R9 (two hands):** from song 2, lanes 1-2 carry at least 40% of the ink keys and lanes 3-4 at least 40%, so the
-    one-hand controls (8.5) fail the final hit fraction (each hand at most 60%, under R; 3.4).
+  - **R9 (two hands):** in every song, lanes 1-2 carry at least 40% of the ink keys and lanes 3-4 at least 40%, so the
+    every-slip control fails (3.4) and, from song 2, the one-hand controls (8.5) fail the final score fraction (each
+    hand at most 60%, under R; 3.4).
   - **R10:** the first key of a song is at rt >= 2 bars (a lead-in, so it applies to order position 0 only), and the
     last key at least 1 bar before the end.
 
@@ -1280,7 +1303,7 @@ prefilled save at that phase (8.8).
    - **The Gloam sways vertically** (a sine of amplitude 40 px, period 150 t). It fires a **lead-aimed** burst every
      30 ticks (5.2), so a steady vertical sweep is hit as surely as a still Romi.
    - **A still, sweeping or mashing Romi loses by structure, measured.** The draft argued it from an estimated 40% hit
-     rate. Revision 2 asserts it from runs: sit-still, the vertical sweeps and the hardware-legal mash family (8.1) each
+     rate. Revision 2 asserts it from runs: sit-still, the vertical sweeps, the short wiggles and the hardware-legal mash family (8.1) each
      end every attempt with the Gloam at **more than half its HP** (above 90 of 180), and the test reports the HP left
      and the ticks survived per attempt.
 
@@ -1520,7 +1543,9 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
 - **Room table check:** every room of the room table (2.2) exists with its listed exits, enemies and secret, and no
   merged room does.
 - **Distinctness on the route (HUB-1).** The route bot records, per room, its **ordered action signature**: the gate
-  templates it crosses, the hazard kinds it touches or avoids, and the enemy kinds it fights or dodges, in order. No
+  templates it crosses, the hazard kinds it touches or avoids, the enemy kinds it fights or dodges, and the fixtures and
+  breakables it uses (save lantern, chalk, hatch, socket, shrine, wing door, crest gate, wind vent, plank), in order.
+  (Without fixtures, H0, U1 and F1 would all have an empty signature.) No
   two rooms may have the same signature. (The draft's check, 70% shared tile cells, let two mostly empty rooms that play
   differently fail, and let rooms that play alike pass by shuffling enemies.)
 
@@ -1560,11 +1585,12 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
   transpose is set, jump through WING SELECT to song 1, and the clock equality still holds.
 - **Bot play** from the hub door > song list > song with masks: 3 stars on every song at lag 0, a clear at every lag of
   the sweep. **OFFSET test:** OFFSET +k with lag k gives exactly the lag-0 result, for k in 1..4.
-- **The human-model bot (KEYS-1).** A seeded bot with a hit probability p per ink key (a miss is no press, or a press
-  outside the window), timing noise of up to ±4 ticks (a seeded triangular spread, so some hits land GOOD and a few
-  MISS), and strays (3% of keys get an extra press in a random lane at a random tick). For each song, over 32 seeds:
+- **The human-model bot (KEYS-1).** A seeded bot with a hit probability p per ink key. A hit is a press with a seeded
+  triangular timing error of up to ±6 ticks, so hits land as a mix of BRIGHT and GOOD; a miss is either no press or a
+  press 7 to 12 ticks early or late (an EARLY or LATE miss, 3.3), half and half; and 3% of keys get an extra stray press
+  in a random lane at a random tick. For each song, over 32 seeds:
   at p = T the clear rate is at least 0.9; at p = T - 0.15 it is at most 0.1 (3.4's table). The test reports both
-  rates, and per seed the final hit fraction minus R and the lowest window count minus K. If a cell misses on the real
+  rates, and per seed the final score fraction minus R and the lowest window count minus K. If a cell misses on the real
   charts, the table's numbers are retuned, not the test.
 - **Crest:** clearing song 3 puts the Key Crest in the save; song 4 unlocks.
 - **Distinctness:** no two order-position charts are identical, within a song or across songs; every song meets its own
@@ -1576,15 +1602,16 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
   Margin: the tick of failure, the window count and the cracks.
 - **Colour-blind** (presses every key on time, glass too): fails on the 3rd crack. Margin: % of the song survived.
 - **Chord-spam** (both lanes of a pair at every ink key): fails.
-- **One-hand left** (lanes 1-2 only) and **one-hand right** (lanes 3-4 only): fail the final hit fraction from song 2
+- **One-hand left** (lanes 1-2 only) and **one-hand right** (lanes 3-4 only): fail the final score fraction from song 2
   (R9 caps each hand at 60%, under R).
 - **Late by 7 ticks:** all MISS, fails. Its companion margin: the largest constant lateness that still clears (expected
   6, the GOOD half-window; must be above the sweep's 4 + 1).
 - **Idle:** fails. **Hold all buttons** (input layer): fails.
 - **Diagonal slips.** A slip (a lane 1 or lane 2 press that also presses the other D-pad lane) is a STRAY, never a
   CRACK (R8), and is never forgiven: forgiving it would let a diagonal hit either D-pad lane. Two runs: **occasional
-  slips** (1 D-pad press in 8, seeded) must still clear song 3, with no crack; **every press slips** must fail.
-  Margins: the closest glass key in ticks, and the window count.
+  slips** (1 D-pad press in 8, seeded) must still clear song 3, with no crack; **every press slips** must fail on the
+  final score fraction, on every song (R9 makes it at most 0.556). Margins: the closest glass key in ticks, and the
+  final score fraction against R.
 
 **Robustness sweep.** Default: every song at lag 0; song 3 at lag 4 with jitter; song 1's first 16 bars at entry offsets
 {0, 1, 5} before START on the song card. Full: lags 0..4 with seeded ±1 jitter × every song × SWAP on/off; entry
@@ -1647,7 +1674,9 @@ night op, which the op-equality proof ties to the drawn game; the cost replay co
 the boss) in any of N credits (N = 3 default, 5 full). **Every control runs from all six checkpoints** (each stage's
 start and middle, each boss door); default mode runs the boss-door controls and stage 1's two halves, full mode all.
 - **Sit still** plus autofire. Margin: ticks survived per credit against the cadence bound; at a boss door, boss HP left.
-- **Vertical sweeps** with autofire: Romi moves up and down across the play area at periods 30, 60, 120 and 240 ticks.
+- **Vertical sweeps** with autofire: Romi moves up and down across the play area at periods 30, 60, 120 and 240 ticks,
+  and **short wiggles** at periods 8, 12 and 16 ticks (a lead-aimed shot averages Romi's velocity over 8 ticks, so a
+  wiggle that reverses faster than that makes every lead overshoot; the curtains and fans must catch it instead).
   Margin: the farthest point reached, or boss HP left.
 - **Seeded random-direction walker** with autofire and a bloom whenever the bloom is available (the cooldown of the
   `btnp` edge). Margin: as above.
@@ -1671,7 +1700,7 @@ the lag) × entry offsets 0..15 × 4 seeds.
     family lose. Margin: the best strike count reached.
   - **phase 2:** no totems loses; the three worst socket triples (by the asserted coverage table, 6.2) lose; the legal
     family loses. Margin: glow left and heart hits landed.
-  - **phase 3:** sit-still, the vertical sweeps of 8.7 and the legal family each end every attempt with the Gloam above
+  - **phase 3:** sit-still, the vertical sweeps and short wiggles of 8.7 and the legal family each end every attempt with the Gloam above
     90 of 180 HP (6.2); margin: the Gloam's HP left and ticks survived. The bound is asserted from these measured runs,
     not from an estimated hit rate.
   - the whole-fight input-layer mash still runs (margin: the phase reached).
@@ -1754,7 +1783,9 @@ derived from bytes measured in this tree on 2026-12-19:
 | a level or night script | STEAMWORKS: 20.8 KB for 20 chambers, about 1.0 KB each | `steamworks/levels_*.ember` |
 | SFX and tunes module | 3.4 to 10.4 KB across the shipped carts' `audio.ember` | `console/carts/*/audio.ember` |
 
-**The re-derived budget of the default (trimmed) scope.** The figures are KB; "was" is the draft's.
+**The re-derived budget of the default (trimmed) scope.** The figures are KB; "was" is the draft's. Art, rooms, tunes
+and charts come from the measured units above; the **code** figures are estimates, reconciled against analogue carts in
+the next table.
 
 | group | parts (KB) | KB | was |
 |---|---|---|---|
@@ -1766,13 +1797,31 @@ derived from bytes measured in this tree on 2026-12-19:
 | finale and ending (step 6) | `fin_play` (17: three phases on the wing engines, the fallback phase), `fin_art` (4: the owl's 3 frames at 32x24), `fin_audio` (3: `gloam`, three sections), `fin_ending` (6) | 30 | 17 |
 | **total** | about 40 parts | **435** | 400 |
 
+**Reconciling the code against analogue carts (a range, not a point).** An analogue's "gameplay" is the cart minus its
+shell (main, audio, HUD, scoreboard) and minus parts this cart has no equivalent of.
+
+| group | estimate | analogue, gameplay bytes | why this cart should be smaller or larger | range |
+|---|---|---|---|---|
+| shared core | 81 | UPDRAFT's shell: main 7.9 + audio 5.2 + hud 4.3 + scoreboard 8.6 = 26, plus constants 14.9 | larger: four wings' constants, saves, wing select, intro, the castle tune near its cap | 75-90 |
+| the Castle | 124 | MOSSKEEP 206 minus lighting 39.8, lore 4.1, retry 4.6, main 16.7, audio 7.4 = about 133, for 6 rooms, 6 enemy kinds, 1 boss | rooms are one literal each (0.7 KB, MOSSKEEP's 2.4 KB with state); 7 kinds and 2 bosses add about 20; no lighting engine | 115-150 |
+| Glasskey Hall | 55 | no rhythm cart ships; UPDRAFT minus its shell is about 64 for one mechanic with a generator (17) | 22 of the 55 are measured text (songs, charts); the judge loop is small (the 7k-unit prototype) | 50-65 |
+| the Lantern Wall | 69 | SUNWARD (tactics) 127.5 minus main 14.4 and audio 10.4 = about 103 | no AI opponent (SUNWARD's `ai` 14.5) and no campaign layer (`camp` 13.9); scripted waves instead | 65-95 |
+| Spire Flight | 76 | no shooter ships; TIDEWATCH 114 minus main 6.1 and audio 8.7 = about 99 | two short stages; a scripted spawn table; patterns from one direction table | 70-100 |
+| finale | 30 | none | reuses the three wing engines | 25-40 |
+| **total** | **435** | | | **400-540** |
+
+The ceiling sits inside that range, so the estimate is a target, not a measurement. **If the projection from any
+step's measured bytes passes 450 KB, tier 1 of 9.2 fires in this order:** K-b, W-c, F-b, H-a, then F-a, W-a, Fi-b, then
+K-a, W-b, F-c, H-b, Fi-a, H-c (40 KB), spread so no wing loses more than its share. Past tier 1, the only lever left
+is a tier-2 seal, which needs the user's word (14.3).
+
 The draft's scope on the same basis: the 6 merged rooms (+4 KB as literals), 2 more nights (+2), and the third stage
 with the Kitebinder (+24: script 4, boss 10, art 7, enemies 3) come to about **465-470 KB**, over the ceiling before any
 overrun. That is why the trimmed scope is the default (0.4, item 11; 14.3).
 
 ### 9.2 Size budget, the decision point and the stop rule
 
-- **Ceiling 450 KB; the default scope measures about 435 KB** (`kMaxSourceBytes` is 1,048,576; HOMEFIRE, the largest
+- **Ceiling 450 KB; the default scope is estimated at about 435 KB (range 400-540, 9.1)** (`kMaxSourceBytes` is 1,048,576; HOMEFIRE, the largest
   today, is 218 KB). The 15 KB of headroom is thin on purpose: the cut list below, not optimism, carries the risk.
   32 KB of string literals per function at most, so sprite banks, songs, chart blocks and rooms are each their own
   function.
@@ -1823,8 +1872,15 @@ overrun. That is why the trimmed scope is the default (0.4, item 11; 14.3).
   | 2 | S-f | seal Spire Flight (bit 2) | 76 + 5 |
   | | | **tier 1 plus the smallest tier-2 seal** | **100** |
 
-  A tier-2 seal is the fail-twice rule's mechanism (8.10) used for size: the sealed wing is queued in `TODO.md` and the
-  ROADMAP section as a follow-up, never flattened. It needs the user's word (14.3).
+  **A tier-2 seal removes bytes, not just access.** Clearing a `WINGS_ON` bit alone only hides a wing; its parts stay
+  in the bundle. A size seal therefore also **drops the wing's parts from `main.ember`'s import list** (or never builds
+  them, if the wing is still to come), and a small `sealed_<wing>.ember` part (under 1 KB) supplies the stubs the rest
+  of the cart calls: `k_tick`/`w_tick`/`f_tick` return to the hub, the wing's `*_enter` shows "SEALED FOR NOW", and the
+  finale phase hook is skipped as 6.3 already does for a locked wing. The sealed wing is queued in `TODO.md` and the
+  ROADMAP section as a follow-up, never flattened.
+- **What the 100 KB means, plainly.** Tier 1 trims 40 KB without losing anything the user asked for by name. Every
+  kilobyte of overrun past 40 KB can only be paid by sealing a wing the user asked for, so a tier-2 seal is never taken
+  without the user's word (14.3); the scope decision point after step 2b is where that question would first be asked.
 - **The restore list** (the draft's scope, if step 5 measures headroom): the six merged rooms, nights 9 and 10, and
   stage 2 LANTERN SPIRES with the Kitebinder. Each is a TODO entry from step 6, not a promise.
 
@@ -2245,8 +2301,8 @@ after it go on.
 
 ## 13. Risks and mitigations
 
-1. **The cart is about twice HOMEFIRE, and the headroom is thin.** The re-derived default measures about 435 KB
-   against a 450 KB ceiling (9.1). Mitigation: per-part budgets from measured bytes, checkpoints at every step, the
+1. **The cart is about twice HOMEFIRE, and the headroom is thin.** The re-derived default is estimated at about 435 KB
+   (range 400-540) against a 450 KB ceiling (9.1). Mitigation: per-part budgets from measured bytes, checkpoints at every step, the
    scope decision point after step 2b, a 100 KB cut list in two tiers (9.2), and a wing sealed rather than flattened
    (8.10).
 2. **Docs Insert fuzz time.** The cost is superlinear and content-dependent, local numbers were taken at load 7-9, and
@@ -2295,11 +2351,13 @@ after it go on.
 2. **Rhythm lane mapping.** **Default:** LEFT, DOWN, B, A, with SWAP for keyboards. Real-device feel (R36S, phone
    touch) is a user check after step 3.
 3. **Scope.** **Default (changed in revision 2):** the trimmed scope, 22 rooms, 8 nights and 2 shooter stages, which
-   measures about 435 KB on the re-derived budget (9.1), under the 450 KB ceiling. The draft's full scope (28 rooms,
-   10 nights, 3 stages) measures about 465-470 KB, over the ceiling before any overrun, so it is no longer the default;
+   is estimated at about 435 KB on the re-derived budget (9.1), under the 450 KB ceiling. The draft's full scope (28
+   rooms, 10 nights, 3 stages) is estimated at about 465-470 KB, over the ceiling before any overrun, so it is no longer the default;
    its extra rooms, nights and stage are a restore list (9.2) for after step 5 if the measurements leave room. Raising
-   the ceiling instead would lengthen the fuzz job on every PR (item 8). A tier-2 size cut, which seals a whole wing,
-   is never taken without the user's word.
+   the ceiling instead would lengthen the fuzz job on every PR (item 8). **The 435 KB is an estimate with a range of
+   400-540 KB** (9.1): tier 1 of the cut list absorbs a 40 KB overrun without losing anything named in the request;
+   beyond that the only lever is a tier-2 cut, which drops a whole wing's parts from the cart and queues the wing as a
+   follow-up. That is never done without the user's word.
 4. **Defence economy.** **Default:** a fresh board and budget each night, REBUILD LAST, and star-bought perks. The
    alternative, a persistent board per map, would need about 16 save slots and couple the nights in the tests.
 5. **Shooter B.** **Default:** a Starbloom bomb that does nothing to bosses, with the hitbox always shown; no focus mode.

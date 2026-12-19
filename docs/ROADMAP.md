@@ -2094,3 +2094,6 @@ where there are white and black tiles like a piano". Romi is the hero, and Romi 
    - New-cart checklist: the Updraft PR (#40) file list: bundle, CMake embed, headless/live/QEMU scripts,
      the cart name lists in the tests, the Docs Insert fuzz pin, docs UI, leaderboards, the gate block,
      the market index, the cart guide list, and the rebuilt web modules and docs bundle.
+4. **Plan** (`docs/planning/plan_ROMIS_CASTLE.md`, revision 2 after its review)
+   - The trimmed scope is the default (22 hub rooms, 8 defence nights, 2 shooter stages), because the measured
+     budget of the fuller draft exceeds the fuzz-time size ceiling; the defence wing is named the Lantern Wall.
