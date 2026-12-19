@@ -1,0 +1,9 @@
+// expect: 3
+// flags: --gc-env
+// Same, with capture layouts that differ: the split pair was a host SIGSEGV on ARM64.
+struct Box { a: i64[6]; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.a[4] = v; return b; }
+fn mkl(base: *Box) -> lambda fn(i64) -> i64 { let bb = base; return fn(x: i64) -> i64 { return bb.a[4] + x; }; }
+fn mkm(base: *Box, c: *Box) -> lambda fn(i64) -> i64 { let bb = base; let cc = c; return fn(x: i64) -> i64 { return cc.a[4] * 20 + bb.a[4] + x; }; }
+fn first(f: lambda fn(i64) -> i64, g: lambda fn(i64) -> i64) -> i64 { return f(0); }
+fn main() -> i64 { let mut f = mkl(mk(3)); return first(f, (f = mkm(mk(5), mk(1)))); }

@@ -1,0 +1,56 @@
+// expect: 20
+// Left-to-right operands on a GC-root-homed `*T` local: an operand that is already evaluated keeps
+// its value when a later operand of the same call or `==`/`!=` reassigns the variable (locals,
+// params, struct-local fields, casts, nested calls, three args, a loop, a tail call). The old
+// object stays rooted while the later operand collects (freed == 0, the junk boxes keep 99).
+// Shapes that already evaluated in order are pinned too (struct literal, `new` field list,
+// array literal, compound assignment, assignment target).
+struct Box { a: i64[6]; n: i64; next: *Box; }
+struct H { p: *Box; x: i64; }
+struct H2 { p: *Box; q: *Box; }
+struct Slot { p: *Box; }
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+fn mk(v: i64) -> *Box { let b = new Box(); b.a[4] = v; b.n = v; return b; }
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn junk_ok() -> bool { return k1.n == 99 && k2.n == 99 && k3.n == 99 && k4.n == 99; }
+// Collect, refill freed blocks with junk, return b.
+fn cz(b: *Box) -> *Box { freed += gc_collect(); junk4(); return b; }
+fn fresh() -> i64 { k1 = null; k2 = null; k3 = null; k4 = null; let z: i64 = gc_collect(); freed = 0; return 0; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+fn two(a: *Box, b: *Box) -> i64 { return a.n * 10 + b.n; }
+fn three(a: *Box, b: *Box, c: *Box) -> i64 { return a.n * 100 + b.n * 10 + c.n; }
+fn twoi(a: *Box, b: i64) -> i64 { return a.n * 10 + b; }
+fn id(b: *Box) -> *Box { return b; }
+fn c_local() -> i64 { let mut p = mk(3); let r = two(p, (p = mk(5))); return pass(r == 35 && p.n == 5); }
+fn c_collect() -> i64 { fresh(); let mut p = mk(3); let r = two(p, cz((p = mk(5)))); return pass(r == 35 && freed == 0 && junk_ok()); }
+fn c_three() -> i64 { let mut p = mk(3); return pass(three(p, p, (p = mk(5))) == 335); }
+fn c_param_in(p: *Box) -> i64 { return two(p, cz((p = mk(5)))); }
+fn c_param() -> i64 { fresh(); return pass(c_param_in(mk(3)) == 35 && freed == 0); }
+fn c_tail_in(p0: *Box) -> i64 { let mut p = p0; return two(p, (p = mk(5))); }
+fn c_tail() -> i64 { return pass(c_tail_in(mk(3)) == 35); }
+fn c_field() -> i64 { fresh(); let mut h = H { p: mk(3), x: 0 }; let r = two(h.p, cz((h.p = mk(5)))); return pass(r == 35 && freed == 0); }
+fn c_cast() -> i64 { let mut p = mk(3); return pass(two(p as *Box, (p = mk(5))) == 35); }
+fn c_nested() -> i64 { let mut p = mk(3); return pass(two(p, id((p = mk(5)))) == 35); }
+fn c_mixed() -> i64 { let mut p = mk(3); return pass(twoi(p, (p = mk(5)).n) == 35); }
+fn c_and() -> i64 { let mut p = mk(3); let ok = (p.n == 3) && two(p, (p = mk(5))) == 35; return pass(ok); }
+fn c_loop() -> i64 { let mut p = mk(3); let mut s = 0; let mut i = 0; while (i < 3) { s = s + two(p, (p = mk(i + 4))); i = i + 1; } return pass(s == 135); }
+fn c_eq() -> i64 { fresh(); let mut p = mk(1); let r = (p == cz((p = mk(2)))); return pass(!r && p.n == 2 && freed == 0); }
+fn c_ne() -> i64 { let mut p = mk(1); let r = (p != (p = mk(2))); return pass(r); }
+fn c_eq_null() -> i64 { let mut p = mk(1); let r = (p == (p = null)); return pass(!r); }
+fn c_eq_field() -> i64 { let mut h = H { p: mk(1), x: 0 }; let r = (h.p == (h.p = mk(2))); return pass(!r); }
+// Already in order: each field / element is stored before the next one is evaluated.
+fn c_slit() -> i64 { let mut p = mk(3); let h = H2 { p: p, q: (p = mk(5)) }; return pass(h.p.n == 3 && h.q.n == 5); }
+fn c_new() -> i64 { let mut p = mk(3); let h = new H2 { p: p, q: (p = mk(5)) }; return pass(h.p.n == 3 && h.q.n == 5); }
+fn c_arrlit() -> i64 { let mut p = mk(3); let a: Slot[2] = [Slot { p: p }, Slot { p: (p = mk(5)) }]; return pass(a[0].p.n == 3 && a[1].p.n == 5); }
+fn c_compound() -> i64 { let mut p = mk(3); let q = p; p.n += (p = mk(5)).n * 10; return pass(q.n == 53 && p.n == 5); }
+fn c_target() -> i64 { let mut p = mk(3); let q = p; p.next = (p = mk(5)); return pass(q.next == null && p.next.n == 5); }
+fn main() -> i64 {
+    return c_local() + c_collect() + c_three() + c_param() + c_tail() + c_field() + c_cast() + c_nested()
+         + c_mixed() + c_and() + c_loop() + c_eq() + c_ne() + c_eq_null() + c_eq_field() + c_slit() + c_new()
+         + c_arrlit() + c_compound() + c_target();
+}

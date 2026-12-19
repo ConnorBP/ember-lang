@@ -688,7 +688,7 @@ constant: harmless, because the guard still executes first and traps. The IR
 serializer validates `cmp <= 3`, `src1 != 0`, Neg has `src2 == 0`, and a valid
 width.
 
-A pass must not extend the live range of a value homed in a GC root slot past a write to that slot (the lowering zeroes the home after the value's last use, and the emitters give such a value no private copy). `ssa` enforces this in `find_promotable_slots` (`gc_root_homed`): a slot stored from such a value is not promoted.
+A pass must not extend the live range of a value homed in a GC root slot past a write to that slot (the lowering zeroes the home after the value's last use, and the emitters give such a value no private copy). `ssa` enforces this in `find_promotable_slots` (`gc_root_homed`): a slot stored from such a value is not promoted. The reload of an `__argsnap$` rooted snapshot temp (thin_lower copies an already-evaluated `*T`/lambda operand there when a later operand assigns its variable) must not be forwarded to the stored value across the write: `forward`/`copyprop` kill it through `writes_value_home`, and `ssa` excludes root slots. `forward` also never forwards one word of a lambda pair (a plain env-word `LoadFrame` whose destination is the second word of a typed pair load stays a load), so a pair is never split.
 
 **Folders in debug** (`SemaLimits::checked_arith`). `try_eval_const_i64` in
 checked mode returns false for a signed Add/Sub/Mul/Neg whose exact result does
@@ -1047,6 +1047,9 @@ arg path:
   arg-stash helper copies the struct's bytes from the local's frame address
   `[rbp - local_off]` into the call's arg-stash slot (the slot the callee will
   read, per §8's hidden-pointer or by-value struct-arg convention).
+  In ThinIR the named local is first copied to a value temp when a later
+  argument can write the local (or a call runs while a view of it exists), so
+  the argument keeps its value from when it was evaluated.
 - **General-expr arg** (new): the arg is a `StructLit` or a struct-returning
   `CallExpr`. Codegen synthesizes a **distinct compiler-hidden temp**
   (`__tmp$N`, one per arg — never reused within a single call), materializes the
