@@ -240,7 +240,7 @@ for (let k = 0; k < NS; k++) {
 
 // ---------------- the real cart in the committed console module ----------------
 const L = 1, R = 2, U = 4, D = 8, B = 32, ST = 64, SEL = 128;
-const FIELDS = ['m', 'lv', 'gx', 'gy', 'gm', 'stc', 'hi', 'sc'];
+const FIELDS = ['m', 'lv', 'gx', 'gy', 'gm', 'stc', 'hi', 'sc', 'cur', 'op'];
 function instrument(src) {
   const head = '@on_tick\nfn tick(){';
   if (src.indexOf(head) < 0 || src.indexOf(head) !== src.lastIndexOf(head)) throw new Error('cannot find @on_tick fn tick()');
@@ -254,9 +254,10 @@ async function openConsole(src) {
   const saves = () => M._ec_saves() >> 2;
   const api = {
     s: null,
-    start() {
+    start(preset) {
       const p = saves();
       for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[p + i] = 0;
+      (preset || []).forEach((v, i) => { M.HEAP32[p + i] = v; });
       M._ec_set_limits(50000000, 50000000, 256);
       M._ec_set_seed(1);
       M._ec_log_clear();
@@ -292,7 +293,8 @@ async function openConsole(src) {
   };
   return api;
 }
-const M_PLAY = 1, M_CLEARED = 2, M_SUMMIT = 3;
+const M_TITLE = 0, M_PLAY = 1, M_CLEARED = 2, M_SUMMIT = 3, M_SELECT = 4;
+const ALL_OPEN = [0, NS, 0, 0];
 const encodeRows = (g) => {
   const rows = [];
   for (let y = 0; y < H; y++) { let v = 0; for (let x = 0; x < W; x++) v += g[y * W + x] * 16 ** x; rows.push(v); }
@@ -302,11 +304,14 @@ const encodeRows = (g) => {
 // tiny seeded PRNG
 function mulberry(a) { return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-// plays one random run on stage k (reached by SEL-skips from stage 1); returns the first mismatch or null
+// plays one random run on stage k (reached through the select screen, all stages open); returns the first mismatch or null
 function fuzzOne(C, k, seed, nmoves) {
-  C.start();
+  C.start(ALL_OPEN);
   C.wait(30); C.tap(ST); C.wait(12);
-  for (let i = 0; i < k; i++) { C.tap(SEL); C.wait(6); }
+  if (C.s.m !== M_SELECT || C.s.cur !== NS - 1) return 'select screen not open on the continue stage (m=' + C.s.m + ' cur=' + C.s.cur + ')';
+  for (let i = 0; i < NS - 1 - k; i++) C.tap(L);
+  if (C.s.cur !== k) return 'cursor on ' + C.s.cur + ', wanted ' + k;
+  C.tap(ST); C.wait(12);
   if (C.s.lv !== k || C.s.m !== M_PLAY) return 'could not reach stage ' + (k + 1) + ' (lv=' + C.s.lv + ' m=' + C.s.m + ')';
   const rng = mulberry(k * 1000 + seed);
   const s0 = startOf(k);
@@ -339,9 +344,13 @@ function fuzzOne(C, k, seed, nmoves) {
 (async () => {
   const C = await openConsole(cart);
 
-  // 2. replay every BFS-optimal solution at par, from a fresh save
+  // 2. replay every BFS-optimal solution at par, from a fresh save: title, select (cursor on stage 1), stage 1...
   C.start();
   C.wait(30); C.tap(ST); C.wait(12);
+  check(C.s.m === M_SELECT && C.s.cur === 0 && C.s.op === 1, 'fresh save: select screen m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
+  C.tap(R); C.tap(D); C.tap(U); C.tap(L);
+  check(C.s.cur === 0, 'fresh save: the cursor moved onto a locked stage (cur=' + C.s.cur + ')');
+  C.tap(ST); C.wait(12);
   for (let k = 0; k < NS; k++) {
     const s0 = startOf(k);
     check(C.s.m === M_PLAY && C.s.lv === k, 'replay: expected to be playing stage ' + (k + 1) + ' (m=' + C.s.m + ' lv=' + C.s.lv + ')');
@@ -359,6 +368,52 @@ function fuzzOne(C, k, seed, nmoves) {
   }
   check(C.s.m === M_SUMMIT && C.s.lv === NS - 1 && C.s.stc === NS, 'replay: final state m=' + C.s.m + ' lv=' + C.s.lv + ' stc=' + C.s.stc);
   check(C.save(0) === C.s.sc && C.s.sc > 0, 'replay: save slot 0 (best score) is ' + C.save(0) + ', score ' + C.s.sc);
+  check(C.save(1) === NS && C.save(2) === (1 << 20) - 1 && C.save(3) === (1 << 20) - 1,
+    'replay: save slots 1-3 are ' + [C.save(1), C.save(2), C.save(3)] + ', want ' + [NS, (1 << 20) - 1, (1 << 20) - 1]);
+  check(C.s.op === NS, 'replay: op ' + C.s.op);
+  // SUMMIT: START opens the select screen on the last stage, B goes to the title, START again to select
+  C.wait(40); C.tap(ST); C.wait(4);
+  check(C.s.m === M_SELECT && C.s.cur === NS - 1, 'summit START: m=' + C.s.m + ' cur=' + C.s.cur);
+  C.tap(D); C.tap(R);
+  check(C.s.cur === NS - 1, 'select: cursor passed the last open stage (cur=' + C.s.cur + ')');
+  C.tap(U); C.tap(U); C.tap(U); C.tap(U); C.tap(U); C.tap(U);
+  check(C.s.cur === 7, 'select: U x6 from stage 40 should stop on stage 8 (cur=' + C.s.cur + ')');
+  C.tap(B);
+  check(C.s.m === M_TITLE, 'select B: m=' + C.s.m);
+  // the saves persist: a reboot with them opens on the last stage
+  const keep = [C.save(0), C.save(1), C.save(2), C.save(3)];
+  C.start(keep);
+  C.wait(30); C.tap(ST); C.wait(12);
+  check(C.s.m === M_SELECT && C.s.cur === NS - 1 && C.s.op === NS, 'reload: select m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
+
+  // 2b. SEL while playing opens the select screen on the current stage
+  C.start(ALL_OPEN);
+  C.wait(30); C.tap(ST); C.wait(12); for (let i = 0; i < NS - 1 - 4; i++) C.tap(L); C.tap(ST); C.wait(12);
+  check(C.s.m === M_PLAY && C.s.lv === 4, 'select: expected to play stage 5 (m=' + C.s.m + ' lv=' + C.s.lv + ')');
+  C.tap(SEL);
+  check(C.s.m === M_SELECT && C.s.cur === 4, 'play SEL: m=' + C.s.m + ' cur=' + C.s.cur);
+  C.tap(B); check(C.s.m === M_TITLE, 'select B returns to the title (m=' + C.s.m + ')');
+
+  // 2c. a 1.0.0 save (best score only): continue is stage 1, clearing it at par opens stage 2 and leaves slot 0 alone
+  C.start([1485, 0, 0, 0]);
+  C.wait(30); C.tap(ST); C.wait(12);
+  check(C.s.m === M_SELECT && C.s.cur === 0 && C.s.op === 1, 'old save: select m=' + C.s.m + ' cur=' + C.s.cur + ' op=' + C.s.op);
+  C.tap(R); C.tap(D);
+  check(C.s.cur === 0, 'old save: cursor left stage 1 (cur=' + C.s.cur + ')');
+  C.tap(ST); C.wait(12);
+  {
+    const s0 = startOf(0);
+    let g = s0.g, x = s0.x, y = s0.y;
+    for (const ch of solved[0].path) {
+      const d = DNAME.indexOf(ch);
+      const r = move(g, x, y, d);
+      C.tap(1 << d); C.wait(3 * r.steps + 8);
+      g = r.g; x = r.x; y = r.y;
+    }
+  }
+  check(C.s.m === M_CLEARED && C.s.stc === 1, 'old save: stage 1 not cleared at par (m=' + C.s.m + ')');
+  check(JSON.stringify([0, 1, 2, 3].map((i) => C.save(i))) === JSON.stringify([1485, 2, 1, 0]),
+    'old save: slots are ' + [0, 1, 2, 3].map((i) => C.save(i)) + ', want 1485,2,1,0');
 
   // 3. differential fuzz, every stage
   let fuzzFails = 0;
