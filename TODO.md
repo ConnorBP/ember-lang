@@ -243,6 +243,12 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Pocket Native: Screen Shaders (GLES2 Display Pipeline Generated From the Web Kit)** (`docs/ROADMAP.md#L1102-L1138`; GA-POCKET-10): merged 2026-12-18 (PR #44, `e8db329`); the R36S per-frame cost, Mali compile and KMSDRM stay open in the item above.
 - [x] **Community Market Features** (deep links, author filter, stars, Remix/Fork): merged 2026-12-18 (PR #34, `2cffeeb`).
 - [x] **New Cart: Updraft** (`docs/ROADMAP.md#L1405-L1427`): merged 2026-12-18 (PR #40, `d74a0f4`).
+- [x] **Post Merge-Train Cleanup** (TODO→ROADMAP anchors, merged-PR record, emulator test timeouts for the ARM64 QEMU job): merged 2026-12-19 (PR #47, `ac400c2`).
+- [x] **GC-Box View Use-After-Free** (views of fixed arrays and lists stored in GC objects are rejected): merged 2026-12-19 (PR #49, `ee64a0c`).
+- [x] **Win64 Tree-Walker GC Rooting (GCV-3)** (GC owners and parked GC values rooted across collecting code; ThinIR pooled value temps rooted; `tw_gc_rooting` ctest): merged 2026-12-19 (PR #50, `5562491`).
+- [x] **`delete` Evaluates Its Operand Once; `ssa` Keeps `delete` of a Global** (and the ssa sibling-local SIGSEGV): merged 2026-12-19 (PR #51, `be71ad4`).
+- [x] **ThinIR GC Crashes** (ssa SIGSEGV, interpreter licm/gvn SIGBUS, interpreter slice-length and snapshot bugs, cse home clear): merged 2026-12-19 (PR #52, `0fdef7d`).
+- [x] **Debug-Mode Runtime Trap Locations** (GA-DIAG-04; `--debug` traps report `file:line:col`, operands and call frames on every backend): merged 2026-12-19 (PR #48, `d15868a`); its follow-ups stay open under the GA-DIAG-04 item above.
 
 ## Manual Production Ops (User-Gated)
 
