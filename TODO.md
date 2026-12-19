@@ -158,6 +158,12 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - **Fairness:** a seeded generator whose largest gap comes from the jump physics, so the next ledge is always reachable.
   - **Integration:** `lb_*` height leaderboard and saved best, music kit and sound effects, icon, launcher entry, bundled cart directory, registered in every cart list (CMake, cart tests, headless test, docs), rebuilt web modules.
   - **Bot test:** fixed seeds reach a target height with no unreachable ledge, and the test runs in `tools/check_console_web.sh`.
+- [x] **Glacier Slide 1.1: 40 Stages, Gusts/Portals/Ice Blocks & Stage Select** (`docs/ROADMAP.md#L2066`; user-requested 2026-12-18; built on `feat/glacier-more-levels`):
+  - **Content:** 32 new hand-designed, named stages (40 total, five worlds) on top of the unchanged first 8. New tiles: start marker, gusts, portals and pushable ice blocks, each with a trap-free tutorial stage.
+  - **Saves:** slot 0 (best score) is kept; slot 1 = open stages, slots 2-3 = par-star bits (appended). Old saves keep working. The new stage select continues from the first open stage.
+  - **Par:** every par is the BFS optimum, with gems, cracked ice, holes and blocks in the solver state.
+  - **Test:** `console/tests/glacier_slide_test.cjs` (in `tools/check_console_web.sh`) re-solves the committed LV/PAR, plays every solution through the WASM module and fuzzes against a JS model.
+  - **Release:** version 1.1.0 (110), meta size and sha256 updated; no web module rebuild.
 - [ ] **Steam Build Flavour & Steamworks Lifecycle** (`docs/ROADMAP.md#L1366-L1399`, `docs/planning/plan_STEAM_RELEASE.md`; GA-STEAM-01; user-requested 2026-12-17, Steam App ID 1462950; start after `feat/pocket-native-display` merges):
   - **Build option:** add CMake `EMBER_STEAM=ON` reading a private `EMBER_STEAMWORKS_SDK_DIR`. Never commit the SDK: the repo is public, and the SDK Access Agreement allows only local use plus shipping `redistributable_bin`.
   - **Interface:** our own `SteamPlatform` interface, with a real implementation that compiles only with the SDK and a `fake` one for CI.
