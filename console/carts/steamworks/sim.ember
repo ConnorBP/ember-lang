@@ -211,7 +211,13 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     if (bd2m == M_OIL) { g[bd2] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
     // a lone cell (both sides open, no head above) picks its side at random: the row's alternating dir would shuttle it
     // between two cells forever and starve the sheet behind it (the flat-floor stall)
-    if (sm1 == 0 && sm2 == 0 && um != M_WATER && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    // when the sheet is on one side (water 2-3 cells along the row) the cell runs away from it, so the front advances; only a symmetric cell flips a coin
+    if (sm1 == 0 && sm2 == 0 && um != M_WATER) {
+        let aw: i64 = (((g[s1 + dir] as i64) & 15) == M_WATER || ((g[s1 + dir + dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        let bw: i64 = (((g[o1 - dir] as i64) & 15) == M_WATER || ((g[o1 - dir - dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        if (aw == 1 && bw == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+        if (aw == bw && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    }
     if (sm1 == 0 || sm2 == 0) { return spread_water(g, idx, s1, o1, sm1, dir, um, nv); }
 
     // Keep awake if touching Lava while reaction budget throttled this tick, or held back from the cell emptied behind it.

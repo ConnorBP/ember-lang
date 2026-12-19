@@ -162,7 +162,7 @@ fn build_lv17() {
 // ---- Level 18: OIL PUMP (sink water into a sealed oil pit: the displaced oil spills over the lip onto the boiler) ----
 fn build_lv18() {
     lv_reset_base(0);
-    lv_turbine(30, 6, 12, 4, 40);
+    lv_turbine(30, 6, 12, 4, 34);
     lv_fill(1, 1, 50, 40, M_STONE);
     // chimney over the boiler tray, with the hall the water falls through beside it
     lv_fill(30, 5, 12, 29, M_EMPTY);

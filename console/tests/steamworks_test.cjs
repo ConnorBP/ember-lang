@@ -23,7 +23,7 @@
 // (W = worst winning run in frames); for chambers 11-30 the row must equal the g_par tables in constants.ember (the test fails on a
 // mismatch). Negative controls (solutions.bad) run with the sweep's lag and react, print their final goals and fail when they win or
 // leave a starved goal at 90% or more of its target (see badRuns). Chamber 6's late-start run used to lose (spout ran dry while
-// idle); the stall fixes made it win, but KNOWN_LATE_LOSS stays as a tolerance.
+// idle); the stall fixes made it win, so no late-start loss is tolerated any more (KNOWN_LATE_LOSS is empty).
 const fs = require('fs');
 const path = require('path');
 const L = require('./steamworks_bots/lib.cjs');
@@ -36,13 +36,14 @@ const root = path.resolve(pos[0] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(pos[1] || path.join(root, 'web/console/ember_console.js'));
 const FULL = flag('--full');
 const DUMP = flag('--dump');
+const CTL = flag('--ctl');   // controls only: skip the menu run and the sweep (for iterating on solutions.bad)
 const cartPath = opt('--cart') ? path.resolve(opt('--cart')) : path.join(root, 'console/carts/steamworks.ember');
 const protoSrc = opt('--proto') ? fs.readFileSync(path.resolve(opt('--proto')), 'utf8') : null;
 const SOL = Object.assign({}, require('./steamworks_bots/solutions.cjs'), opt('--solutions') ? require(path.resolve(opt('--solutions'))) : {});
 
 const PLAY_CEIL = 720000, STRESS_CEIL = 850000, ENTRY_CEIL = 600000;
 const SAVE_MAGIC = 1398036273;
-const KNOWN_LATE_LOSS = { 6: 'its lava spout runs dry while the player idles 900 ticks first (pre-existing)' };
+const KNOWN_LATE_LOSS = {};   // chamber 6's late-start loss is gone (the stall fixes); a late-start loss now fails the sweep
 const FLUID = (m) => m >= 10;
 const BTN = L.BTN;
 
@@ -140,12 +141,13 @@ function badRuns(S, src, lv, res) {
   const pars = CTL_PAR[lv] || [0, 1];
   list.forEach((entry, k) => {
     const fn = typeof entry === 'function' ? entry : entry.play;
-    const starve = typeof entry === 'function' ? null : entry.starve;
+    const starve = (typeof entry === 'function' ? null : entry.starve) || (SOL.starve && SOL.starve[lv] && SOL.starve[lv][k]) || null;   // per-chamber table in solutions.cjs, or the entry's own list
     const bar = (typeof entry === 'function' ? 0 : entry.max) || NEAR;   // {max: pct} tightens the bar for one control
     const worst = [];   // per goal: highest pct seen across runs
     const known = typeof entry === 'function' ? null : entry.known;   // {known: 'why'}: a queued near-miss (TODO.md) is reported, not failed; a win still fails
     let tEnd = 0, fail = null, tgts = [], won = false;
-    for (const seed of [7, 1, 3, 5]) for (const par of pars) {
+    const wide = typeof entry !== 'function' && entry.wide;   // {wide: true}: 8 seeds x 4 entry parities for a control whose margin is thin
+    for (const seed of (wide ? [7, 1, 3, 5, 2, 4, 6, 8] : [7, 1, 3, 5])) for (const par of (wide ? [0, 1, 2, 3] : pars)) {
       S.boot(src, seed); S.tick(0);
       for (let i = 0; i < par; i++) S.tick(0);
       enterAny(S, lv);
@@ -336,9 +338,10 @@ function menuPlay(S, src, lv, res) {
             res.ok = false; res.notes.push('object counts ' + JSON.stringify(res.counts) + ' differ from the build function ' + JSON.stringify(exp));
           }
           if (res.fluid > 380) { res.ok = false; res.notes.push('initial fluid ' + res.fluid + ' over 380'); }
-          menuPlay(S, src, lv, res);
+          if (!CTL) menuPlay(S, src, lv, res);
         }
-        if (FULL) { sweep(S, src, lv, res); badRuns(S, src, lv, res); }
+        if (CTL) badRuns(S, src, lv, res);
+        else if (FULL) { sweep(S, src, lv, res); badRuns(S, src, lv, res); }
       }
     } catch (e) { res.ok = false; res.notes.push('exception ' + e.message); }
     if (!res.ok) { bad++; failures.push('L' + lv + ': ' + res.notes.join(' | ')); }

@@ -183,17 +183,17 @@ fn build_lv27() {
 fn build_lv28() {
     lv_reset_base(8);
     lv_fill(1, 1, 50, 40, M_STONE);
-    lv_turbine(18, 2, 12, 4, 40);
+    lv_turbine(18, 2, 12, 4, 48);
     // the hall over the boiler: x=16..31 under the turbine box
     lv_fill(16, 7, 16, 17, M_EMPTY);
     lv_fill(18, 6, 12, 1, M_EMPTY);
-    // boiler: water y=26..30 under an oil film y=24..25 fed by the fuse tube, a wide dirt sill in its floor over the water basin
+    // boiler: water y=27..30 under an oil film y=24..26 fed by the fuse tube, a full-height dirt plug (x=32..33) in its right wall over a chute to the basin
     lv_fill(16, 27, 16, 4, M_WATER);
     lv_fill(16, 24, 16, 3, M_OIL);
-    lv_fill(32, 29, 2, 2, M_DIRT);
-    lv_fill(34, 29, 8, 2, M_EMPTY);
+    lv_fill(32, 27, 2, 4, M_DIRT);
+    lv_fill(34, 27, 8, 4, M_EMPTY);
     lv_basin(GOAL_WATER, 38, 31, 10, 7, 28);
-    // the fuse: an oil tube y=24..25 from the spark shaft with two dirt plugs
+    // the fuse: an oil tube y=25..26 from the spark shaft with two dirt plugs
     lv_fill(3, 25, 13, 2, M_OIL);
     lv_fill(9, 25, 2, 2, M_DIRT);
     lv_fill(13, 25, 2, 2, M_DIRT);
@@ -256,7 +256,7 @@ fn build_lv30() {
     lv_fill(27, 3, 1, 14, M_EMPTY);
     lv_fill(27, 4, 1, 11, M_LAVA);
     lv_fill(27, 15, 1, 2, M_DIRT);
-    lv_spout(27, 3, M_LAVA, 4, 40);
+    lv_spout(27, 3, M_LAVA, 4, 60);
     lv_fill(2, 17, 24, 3, M_EMPTY);
     lv_fill(26, 17, 2, 2, M_EMPTY);
     lv_gate(26, 19, 2, 2, M_GATE_B, 0);

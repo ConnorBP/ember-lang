@@ -334,8 +334,8 @@ global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
 global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 // verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
-global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 960, 1080, 1620, 840, 840, 1080, 960, 1680, 960, 900, 1140, 840, 1140, 1200, 1080, 1380, 1020, 1380];
-global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1800, 1620, 1920, 2160, 3240, 1680, 1680, 2100, 1920, 3300, 1920, 1740, 2220, 1680, 2220, 2340, 2160, 2760, 2040, 2700];
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 780, 1080, 960, 840, 840, 1080, 960, 1620, 960, 900, 1140, 840, 1140, 1200, 1080, 1320, 1020, 1380];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1620, 1560, 2160, 1860, 1680, 1680, 2100, 1920, 3240, 1920, 1740, 2220, 1680, 2220, 2340, 2160, 2580, 2040, 2700];
 global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 4, 0, 8, 4, 12];
 global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 8, 4, 12, 8, 16];
 global g_last_stars: i64 = 0;
@@ -762,7 +762,13 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     if (bd2m == M_OIL) { g[bd2] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
     // a lone cell (both sides open, no head above) picks its side at random: the row's alternating dir would shuttle it
     // between two cells forever and starve the sheet behind it (the flat-floor stall)
-    if (sm1 == 0 && sm2 == 0 && um != M_WATER && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    // when the sheet is on one side (water 2-3 cells along the row) the cell runs away from it, so the front advances; only a symmetric cell flips a coin
+    if (sm1 == 0 && sm2 == 0 && um != M_WATER) {
+        let aw: i64 = (((g[s1 + dir] as i64) & 15) == M_WATER || ((g[s1 + dir + dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        let bw: i64 = (((g[o1 - dir] as i64) & 15) == M_WATER || ((g[o1 - dir - dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        if (aw == 1 && bw == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+        if (aw == bw && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    }
     if (sm1 == 0 || sm2 == 0) { return spread_water(g, idx, s1, o1, sm1, dir, um, nv); }
 
     // Keep awake if touching Lava while reaction budget throttled this tick, or held back from the cell emptied behind it.
@@ -2117,7 +2123,7 @@ fn build_lv17() {
 // ---- Level 18: OIL PUMP (sink water into a sealed oil pit: the displaced oil spills over the lip onto the boiler) ----
 fn build_lv18() {
     lv_reset_base(0);
-    lv_turbine(30, 6, 12, 4, 40);
+    lv_turbine(30, 6, 12, 4, 34);
     lv_fill(1, 1, 50, 40, M_STONE);
     // chimney over the boiler tray, with the hall the water falls through beside it
     lv_fill(30, 5, 12, 29, M_EMPTY);
@@ -2391,17 +2397,17 @@ fn build_lv27() {
 fn build_lv28() {
     lv_reset_base(8);
     lv_fill(1, 1, 50, 40, M_STONE);
-    lv_turbine(18, 2, 12, 4, 40);
+    lv_turbine(18, 2, 12, 4, 48);
     // the hall over the boiler: x=16..31 under the turbine box
     lv_fill(16, 7, 16, 17, M_EMPTY);
     lv_fill(18, 6, 12, 1, M_EMPTY);
-    // boiler: water y=26..30 under an oil film y=24..25 fed by the fuse tube, a wide dirt sill in its floor over the water basin
+    // boiler: water y=27..30 under an oil film y=24..26 fed by the fuse tube, a full-height dirt plug (x=32..33) in its right wall over a chute to the basin
     lv_fill(16, 27, 16, 4, M_WATER);
     lv_fill(16, 24, 16, 3, M_OIL);
-    lv_fill(32, 29, 2, 2, M_DIRT);
-    lv_fill(34, 29, 8, 2, M_EMPTY);
+    lv_fill(32, 27, 2, 4, M_DIRT);
+    lv_fill(34, 27, 8, 4, M_EMPTY);
     lv_basin(GOAL_WATER, 38, 31, 10, 7, 28);
-    // the fuse: an oil tube y=24..25 from the spark shaft with two dirt plugs
+    // the fuse: an oil tube y=25..26 from the spark shaft with two dirt plugs
     lv_fill(3, 25, 13, 2, M_OIL);
     lv_fill(9, 25, 2, 2, M_DIRT);
     lv_fill(13, 25, 2, 2, M_DIRT);
@@ -2464,7 +2470,7 @@ fn build_lv30() {
     lv_fill(27, 3, 1, 14, M_EMPTY);
     lv_fill(27, 4, 1, 11, M_LAVA);
     lv_fill(27, 15, 1, 2, M_DIRT);
-    lv_spout(27, 3, M_LAVA, 4, 40);
+    lv_spout(27, 3, M_LAVA, 4, 60);
     lv_fill(2, 17, 24, 3, M_EMPTY);
     lv_fill(26, 17, 2, 2, M_EMPTY);
     lv_gate(26, 19, 2, 2, M_GATE_B, 0);
@@ -2609,7 +2615,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
     else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
     else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
-    else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
+    else if (lv == 27) { text("SPARK FIRST, DRAIN LAST"); }
     else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }
     else if (lv == 29) { text("EVERY TRICK YOU KNOW"); }
 }

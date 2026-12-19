@@ -120,7 +120,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
     else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
     else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
-    else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
+    else if (lv == 27) { text("SPARK FIRST, DRAIN LAST"); }
     else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }
     else if (lv == 29) { text("EVERY TRICK YOU KNOW"); }
 }
