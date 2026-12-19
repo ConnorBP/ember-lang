@@ -2067,3 +2067,30 @@ x86) remain documented above rather than queued here.
 - [x] **OS I/O Extension Sub-Registrations (Directory Listing & Subprocess Execution)** (`docs/planning/plan_OS_IO_EXTENSIONS.md`): added granular `PERM_FFI`-gated sub-registrations (`register_console`, `register_file`, `register_path`, `register_dir`, `register_exec`, `register_spawn`, `register_process`, `register_all`) with directory listing (`dir_open`/`dir_next`/`dir_close`/`dir_create`/`dir_exists`) and subprocess execution (`exec`/`exec_read_bytes`/`spawn`/`spawn_detach`/`proc_status`/`proc_wait`) in `extensions/io/ext_io.{hpp,cpp}`, `@realtime` denylisting in `src/sema.cpp`, and `ext_io` CTest (`examples/ext_io_test.cpp`).
 - [x] **VST3 Ember Audio Plugin Wrapper — Later Phases (MIDI, Sidechain, Presets & Example Plugins)** (`docs/planning/plan_VST3_EMBER_WRAPPER.md`): complete MIDI/instrument event I/O, auxiliary stereo/mono Sidechain bus routing (`@sidechain` + `audio_get_num_sidechain_channels`/`audio_load_sidechain`/`audio_load_sidechain_f64`), f64 processing, latency/tail reporting, factory preset management (`@preset(...)`, `EMBER_VST3_PRESET`, v3 backward-compatible state serialization), and 13 example Ember plugins (gain, delay, filter, synth, sidechain compressor, chorus, reverb, limiter, etc.) verified by `vst_dsp_harness`, `vst3_abi_validator`, `vst3_stress`, and `realtime_sema`.
 - [x] **Remove Deprecated `auto x = expr;` Syntax** (`src/parser.cpp`, `src/sema.cpp`, `self_hosted/parse.ember`): removed the deprecated `auto` type-inference alias (keeping explicit negative parser errors and `invalid_parse_auto_removed.ember` / `invalid_parse_for_auto_removed.ember` coverage) so `let x = expr;` is the sole inference form.
+
+## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
+
+The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
+all four gaps: "Let's do all of these actually. And for the rhythm one, make it sort of like 'white tiles'
+where there are white and black tiles like a piano". Romi is the hero.
+
+1. **One embedded cart, four wings**
+   - `console/carts/romis_castle/` (bundle `console/carts/romis_castle.ember`). Romi is the player character
+     in every wing. The castle platformer is the hub; each wing awards a crest, and the finale needs all four.
+   - Saves: one 64-slot layout shared by every wing, with spare slots left free.
+2. **The wings**
+   - *Castle platformer (hub):* side-view run-and-jump exploration, room by room; new abilities open locked
+     wings; enemies, secrets, save rooms and bosses.
+   - *Rhythm hall:* piano-key lanes scroll toward a hit line; dark keys must be hit on time and light keys
+     never. The mechanic only: original name, look and music, nothing taken from any existing tile game.
+   - *Castle defence:* place walls, archers and traps on the ramparts against waves, with upgrades between nights.
+   - *Shoot-'em-up:* a scrolling shooter over the castle towers with power-ups, patterns and bosses.
+3. **Process**
+   - A read-only design workflow first (beat clock, lane mapping, frame cost per wing, save layout, the
+     apostrophe in the title, Docs Insert fuzz time), then the hub and saves, then one wing per step.
+   - Every wing gets its own bot test that plays it through the console ABI, with mash plays as negative
+     controls (near misses reported) and no outcome depending on entry parity, and its own review. A wing
+     that fails its second review is locked in the hub and queued, not flattened.
+   - New-cart checklist: the Updraft PR (#40) file list: bundle, CMake embed, headless/live/QEMU scripts,
+     the cart name lists in the tests, the Docs Insert fuzz pin, docs UI, leaderboards, the gate block,
+     the market index, the cart guide list, and the rebuilt web modules and docs bundle.
