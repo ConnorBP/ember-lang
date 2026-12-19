@@ -395,6 +395,15 @@ public:
         imm32(0);
     }
 
+    // Replace the 5-byte `jmp Label` emitted at `site` (its fixup still pending)
+    // with a 5-byte nop and drop the fixup: the jump turned out to be dead.
+    void cancel_jmp(size_t site) {
+        for (size_t i = 0; i < pending.size(); ++i)
+            if (pending[i].code_offset == uint32_t(site + 1)) { pending.erase(pending.begin() + std::ptrdiff_t(i)); break; }
+        static const uint8_t nop5[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+        for (size_t i = 0; i < 5; ++i) code[site + i] = nop5[i];
+    }
+
     // jcc Label -> 0F 8x rel32
     void jcc(Cond cc, Label l) {
         byte(0x0F); byte(uint8_t(0x80 | uint8_t(cc)));

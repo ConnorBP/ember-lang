@@ -41,6 +41,8 @@ reservation matters (YAGNI).
 
 ## 2. Stack frame layout
 
+GC-root slots (`__newobj$`, `__gcroot$` statement temporaries) live in this frame and are listed in the `GcFrameMap`; see `docs/spec/MEMORY_AND_GC.md`. A GC-active function zeroes every mapped slot at entry through an out-of-line stub (`jmp stub; ... jmp back`, using r11 only so argument registers survive).
+
 ```
 higher addresses
 +--------------------------+
@@ -685,6 +687,8 @@ ConstProp/SCCP/InstCombine may fold the guarded Add/Sub/Mul to a wrapped
 constant: harmless, because the guard still executes first and traps. The IR
 serializer validates `cmp <= 3`, `src1 != 0`, Neg has `src2 == 0`, and a valid
 width.
+
+A pass must not extend the live range of a value homed in a GC root slot past a write to that slot (the lowering zeroes the home after the value's last use, and the emitters give such a value no private copy). `ssa` enforces this in `find_promotable_slots` (`gc_root_homed`): a slot stored from such a value is not promoted.
 
 **Folders in debug** (`SemaLimits::checked_arith`). `try_eval_const_i64` in
 checked mode returns false for a signed Add/Sub/Mul/Neg whose exact result does

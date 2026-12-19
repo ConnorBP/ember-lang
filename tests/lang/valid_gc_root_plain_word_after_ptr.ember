@@ -1,0 +1,6 @@
+// expect: 87
+// A plain i64 local declared right after a *T local sits next to a GC root slot. The interpreter took it
+// for a lambda slot word and read it live, so `y + (y = 5)` saw the later write (107, not 87).
+struct Box { n: i64; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn main() -> i64 { let p = mk(7); let mut y = 3; let r = y + (y = 5); return r * 10 + p.n; }

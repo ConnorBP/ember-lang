@@ -1,0 +1,11 @@
+// expect: 14
+// A slice held by a GC struct points at a global, never GC memory, so sub-views of it stay legal.
+struct P { arr: i64[4]; }
+global ga: i64[4] = [7,0,0,0];
+global gs: P[2];
+struct H { s: i64[]; q: P[]; }
+fn main() -> i64 {
+    let h = new H {}; h.s = ga[..]; h.q = gs[..];
+    let v = h.s[1..]; let w = h.q[1].arr[..];
+    return h.s[0] + v.len + w.len;
+}

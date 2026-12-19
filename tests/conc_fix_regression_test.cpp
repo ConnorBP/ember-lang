@@ -61,6 +61,14 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+// Wall-clock bounds are for native runs; under a cross-compiling emulator
+// CMake sets EMBER_TEST_TIME_SCALE (end of CMakeLists.txt). Native runs use 1.
+static double test_time_scale() {
+    const char* s = std::getenv("EMBER_TEST_TIME_SCALE");
+    double v = s ? std::atof(s) : 1.0;
+    return v >= 1.0 ? v : 1.0;
+}
 extern char** environ;
 #endif
 
@@ -187,7 +195,7 @@ static void part_a() {
         for (size_t i = 0; i < n; ++i) h.add_root(&slots[i]);
         for (size_t i = 0; i < n; ++i) h.remove_root(&slots[i]);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        ck(secs < 5.0, "A7 R5: 200k add_root + remove_root in insertion order is fast (O(1) each)");
+        ck(secs < 5.0 * test_time_scale(), "A7 R5: 200k add_root + remove_root in insertion order is fast (O(1) each)");
         void* obj = h.alloc(8, refmap_none());
         void* slot = obj;
         h.add_root(&slot); h.add_root(&slot);
@@ -403,7 +411,7 @@ static void part_b() {
             secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         });
         t.join();
-        ck(secs < 5.0, "B9 R5: gc_reset with 200k pins is fast (O(N))");
+        ck(secs < 5.0 * test_time_scale(), "B9 R5: gc_reset with 200k pins is fast (O(N))");
         std::printf("      (gc_reset of 200k pins: %.3fs)\n", secs);
     }
 }

@@ -48,6 +48,14 @@
 #include <unordered_map>
 #include <vector>
 
+// Wall-clock bounds are for native runs; under a cross-compiling emulator
+// CMake sets EMBER_TEST_TIME_SCALE (end of CMakeLists.txt). Native runs use 1.
+static double test_time_scale() {
+    const char* s = std::getenv("EMBER_TEST_TIME_SCALE");
+    double v = s ? std::atof(s) : 1.0;
+    return v >= 1.0 ? v : 1.0;
+}
+
 using namespace ember;
 
 // ─── test harness (modeled on emit_arm64_test's M) ───
@@ -557,7 +565,7 @@ static void run_security_fix_probes() {
             // unfixed: ~15 s; fixed: ~10 ms. 5 s leaves headroom for
             // sanitizer builds / a loaded machine.
             std::snprintf(b, sizeof b, "[S3] adversarial find is linear (%lld ms < 5000)", (long long)ms);
-            ck(ms < 5000, b);
+            ck(ms < (long long)(5000 * test_time_scale()), b);
         }
     }
 

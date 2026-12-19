@@ -1,0 +1,14 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// expect-error-count: 3
+// the GC object comes from a call or a field; the temporary reference is not a root once the statement ends
+struct S { arr: i64[4]; }
+struct H { b: *i64[4]; }
+fn mk() -> *i64[4] { return new i64[4](); }
+fn mks() -> *S { return new S {}; }
+fn main() -> i64 {
+    let a = (*mk())[..];
+    let b = mks().arr[..];
+    let h = H { b: new i64[4]() };
+    let c = (*h.b)[..];
+    return a[0] + b[0] + c[0];
+}

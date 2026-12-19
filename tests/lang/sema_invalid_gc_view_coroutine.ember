@@ -1,0 +1,4 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+global g: *i64[64] = null;
+fn body(a: i64) -> i64 { let v = (*g)[..]; yield 1; return v[0]; }
+fn main() -> i64 { g = new i64[64](); (*g)[0] = 7; let c = coroutine_start(&body, 0); let a: i64 = coroutine_next(c); g = null; gc_collect(); let mut q = new i64[64](); (*q)[0] = 99; let r: i64 = coroutine_next(c); return r; }

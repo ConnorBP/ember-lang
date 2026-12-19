@@ -1,0 +1,15 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-2: pop(L)[..] where L is a bounded list stored in a GC object views the popped slot in the object
+struct S { parts: i64[4][..4]; }
+fn main() -> i64 {
+    let mut p = new S();
+    let a: i64[4] = [7, 1, 2, 3];
+    push(p.parts, a);
+    let v = pop(p.parts)[..];
+    p = null;
+    gc_collect();
+    let mut q = new S();
+    let b: i64[4] = [99, 99, 99, 99];
+    push(q.parts, b);
+    return v[0];
+}

@@ -1,0 +1,3 @@
+// expect-trap: use-after-free
+// delete of a field of a global GC struct must free the box under ssa; the alias read traps.
+struct Box { x: i64; } struct PP { q: *Box; } global gpp: *PP; fn main() -> i64 { gpp = new PP(); gpp.q = new Box(); gpp.q.x = 5; let a = gpp.q; delete gpp.q; return a.x; }

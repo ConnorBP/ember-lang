@@ -1,0 +1,12 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// a view of a GC box outlives the box's last root
+fn main() -> i64 {
+    let mut p = new i64[64]();
+    (*p)[0] = 7;
+    let v = (*p)[..];
+    p = null;
+    gc_collect();
+    let mut q = new i64[64]();   // likely reuses the freed block
+    (*q)[0] = 99;
+    return v[0];                  // 7 if the box survived, 99/garbage if not
+}

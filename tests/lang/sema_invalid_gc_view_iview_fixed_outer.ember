@@ -1,0 +1,4 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-5: the fixed-array twin: g.m[..2][1][..] with g a GC struct
+struct G { m: i64[3][4]; }
+fn main() -> i64 { let g = new G(); let v = g.m[..2][1][..]; return v[0]; }

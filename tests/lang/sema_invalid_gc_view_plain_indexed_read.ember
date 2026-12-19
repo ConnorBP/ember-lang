@@ -1,0 +1,7 @@
+// expect-error: cannot take a view of a fixed array inside a GC object
+// GCV-1: a PLAIN `[..]` view that is indexed at once is not rooted by the lowering, so it is not exempt
+// (only a bounded view `[..n][i]` is); the index call collects and frees the object
+struct S { arr: i64[64]; }
+fn mk() -> *S { let s = new S(); s.arr[3] = 7; return s; }
+fn pick() -> i64 { gc_collect(); let k = new S(); k.arr[3] = 99; return 3; }
+fn main() -> i64 { return mk().arr[..][pick()]; }
