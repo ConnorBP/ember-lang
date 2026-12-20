@@ -217,7 +217,7 @@ async function main() {
   // ---- carts (always gating) ----
   const shipped = [
     'last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater',
-    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'launcher'
+    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'romis_castle', 'launcher'
   ];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));

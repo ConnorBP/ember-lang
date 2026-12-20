@@ -1,0 +1,707 @@
+#!/usr/bin/env node
+// romis_castle_test.cjs <REPO> [module.js]
+// ROMI'S CASTLE (console/carts/romis_castle.ember), the shared core: what step 1a built (plan 8.3). Bundle and files, the construct,
+// pronoun and forbidden-word lints, the save layout and its checksum, the input layer, the title and its menus by button masks, the
+// scoreboard path of leaderboard_test.cjs (LIST-1), the input-layer mash runs and the hardware-legal mash family, seed invariance, the
+// view probe of plan 9.7 (A11), the several-boards check of A8, and the budget replay. Later steps extend this file.
+//
+// The cart is instrumented the way updraft_test does it: '@on_tick\nfn tick() {' is renamed and a driver is appended (a state dump after
+// every tick, and ops that run INSTEAD of the tick, selected through save slot 54, the harness channel the cart itself never touches).
+// Mash and budget runs use the real, un-instrumented bundle. Nothing here writes a file. ROMI_SWEEP=full runs the long mash lengths.
+// ASCII only. Prints "romis_castle_test: PASS".
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+
+const REPO = path.resolve(process.argv[2] || '.');
+const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
+const FULL = process.env.ROMI_SWEEP === 'full';
+const Words = require('./romis_castle_bots/lint_words.cjs');
+const CartMarket = require(path.join(REPO, 'web', 'console', 'cart_market.js'));
+const LB = require(path.join(REPO, 'tools', 'market', 'leaderboards.cjs'));
+const enc = new TextEncoder();
+let failures = 0, checks = 0, ticks = 0;
+const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
+const t0 = Date.now();
+const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+
+const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
+const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
+const TESTS_DIR = path.join(REPO, 'console', 'tests');
+const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
+const CHECKPOINT_BYTES = 135 * 1024;   // step 1b's checkpoint (9.2): the stub must already fit under it
+const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
+const partNames = fs.readdirSync(CART_DIR).filter((n) => n.endsWith('.ember')).sort();
+const parts = {};
+partNames.forEach((n) => { parts[n] = fs.readFileSync(path.join(CART_DIR, n), 'utf8'); });
+
+// the masks
+const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, ST = 64, SE = 128;
+
+// ---- text helpers ----
+const SPANS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|r?"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g;
+const stripCode = (code) => code.replace(SPANS, (t) => t.replace(/[^\n]/g, ' '));
+const lineOf = (text, idx) => text.slice(0, idx).split('\n').length;
+
+// ---- the constants of the cart, for the slot lint ----
+function cartConsts() {
+  const env = {};
+  const evalExpr = (e) => {
+    const t = e.replace(/\b0x[0-9A-Fa-f]+\b/g, (h) => String(parseInt(h, 16))).replace(/\b[A-Za-z_][A-Za-z0-9_]*\b/g, (n) => {
+      if (!(n in env)) throw new Error('unknown name ' + n);
+      return String(env[n]);
+    });
+    if (!/^[0-9+\-*<> ()]*$/.test(t)) throw new Error('cannot evaluate ' + e);
+    return Function('"use strict"; return (' + t + ');')();
+  };
+  Object.keys(parts).forEach((n) => {
+    for (const m of stripCode(parts[n]).matchAll(/^const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*i64\s*=\s*([^;]+);/gm)) {
+      try { env[m[1]] = evalExpr(m[2]); } catch (e) { /* not an integer const */ }
+    }
+  });
+  return { env, evalExpr };
+}
+
+// =====================================================================================================================
+// 1. Bundle and files
+// =====================================================================================================================
+section('1. bundle and files');
+{
+  let rc = 0;
+  try { cp.execFileSync('node', [path.join(REPO, 'tools', 'bundle_carts.cjs'), REPO, '--check'], { stdio: 'pipe' }); } catch (e) { rc = e.status || 1; }
+  check(rc === 0, 'bundle_carts.cjs --check is clean (exit ' + rc + ')');
+  check(fs.existsSync(path.join(CART_DIR, 'main.ember')) && fs.statSync(path.join(CART_DIR, 'icon.bmp')).size === 1782, 'main.ember and a 24x24 24-bit icon.bmp exist');
+  partNames.forEach((n) => {
+    const t = parts[n];
+    check(t.split('\n').length - 1 <= 600, n + ': at most 600 lines');
+    check(t.indexOf('\r') < 0 && t.endsWith('\n'), n + ': LF only and ends in a newline');
+    check(/^[a-z0-9_-]+\.ember$/.test(n), n + ': a flat lowercase part name');
+  });
+  const main = parts['main.ember'];
+  const mainCode = main.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('//'));
+  check(mainCode.length > 0 && mainCode.every((l) => /^import "[a-z0-9_-]+\.ember";$/.test(l)), 'main.ember holds only the header comment and the flat import list');
+  const ticks1 = cartSrc.split('@on_tick\nfn tick() {').length - 1;
+  check(ticks1 === 1, 'exactly one "@on_tick\\nfn tick() {" in the bundle (' + ticks1 + ')');
+  check(cartSrc.length <= CHECKPOINT_BYTES, 'bundle is ' + cartSrc.length + ' bytes, at or under ' + CHECKPOINT_BYTES);
+  console.log('   bundle ' + cartSrc.length + ' bytes in ' + partNames.length + ' parts');
+  check(/^const WINGS_ON: i64 = 0;$/m.test(parts['constants.ember']) && /^const FINALE_ON: i64 = 0;$/m.test(parts['constants.ember']), 'step 1a: WINGS_ON and FINALE_ON are pinned at 0 (12.1)');
+  const emb = fs.readFileSync(path.join(REPO, 'CMakeLists.txt'), 'utf8');
+  check(/carts\/updraft\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/romis_castle\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/launcher\.ember/.test(emb), 'CMakeLists.txt embeds romis_castle after updraft and before launcher');
+}
+
+// =====================================================================================================================
+// 2. Lints
+// =====================================================================================================================
+section('2. lints');
+{
+  const code = {};
+  partNames.forEach((n) => { code[n] = stripCode(parts[n]); });
+  // pronouns and forbidden words read everything (code, strings, comments)
+  partNames.forEach((n) => {
+    check(Words.scanPronouns(parts[n]).length === 0, n + ': no gendered pronoun ' + JSON.stringify(Words.scanPronouns(parts[n])));
+    check(Words.scanForbidden(parts[n]).length === 0, n + ': no forbidden word ' + JSON.stringify(Words.scanForbidden(parts[n])));
+  });
+  // construct and slot lints (code only): a function that returns the problems of one stripped part, so a planted violation can be shown caught
+  const { env, evalExpr } = cartConsts();
+  const SPAN = { SAV_BASE: [0, env.SAV_LEN - 1], LB_SAV_TAG0: [0, 5] };   // a base plus a variable offset: the offset ranges proven by the loops
+  let calls = 0;
+  const lintCode = (n, c) => {
+    const bad = [];
+    if (/\b(switch|match)\b/.test(c)) bad.push('switch or match');
+    if (/\b(struct|enum)\b/.test(c)) bad.push('struct or enum');
+    if (/=>|\bfn\s*\(/.test(c)) bad.push('lambda');
+    c.split('\n').forEach((ln, i) => { if (/^\s*fn\b/.test(ln) && (ln.match(/\{/g) || []).length >= 2) bad.push('line ' + (i + 1) + ': a one-line function with a nested block'); });
+    if (/\bframe\s*\(/.test(c)) bad.push('frame()');
+    if (/\brnd\s*\(/.test(c)) bad.push('rnd(');
+    if (/^k_/.test(n) && /\bmusic_(cue|tempo|transpose|section|queue|duck)\b/.test(c)) bad.push('a Glasskey-forbidden music call');
+    for (const m of c.matchAll(/\b(save|load)\s*\(/g)) {
+      let depth = 1, i = m.index + m[0].length, arg = '';
+      for (; i < c.length && depth > 0; i++) {
+        const ch = c[i];
+        if (ch === '(') depth++;
+        if (ch === ')') { depth--; if (depth === 0) break; }
+        if (ch === ',' && depth === 1) break;
+        arg += ch;
+      }
+      arg = arg.trim(); calls++;
+      let lo, hi;
+      const named = /^([A-Za-z_][A-Za-z0-9_]*)\s*\+\s*([A-Za-z_][A-Za-z0-9_]*)$/.exec(arg);
+      try {
+        if (named && SPAN[named[1]] && !(named[2] in env)) { lo = env[named[1]] + SPAN[named[1]][0]; hi = env[named[1]] + SPAN[named[1]][1]; }
+        else { lo = hi = evalExpr(arg); }
+      } catch (e) { bad.push('the slot of ' + m[1] + '(' + arg + ' cannot be proven'); continue; }
+      if (!(hi < 54 || lo > 57)) bad.push(m[1] + '(' + arg + ') reaches the harness slots 54..57');
+      if (!(lo >= 0 && hi <= 63)) bad.push(m[1] + '(' + arg + ') is outside 0..63');
+      // 32..53 are free for remixers and 58..63 belong to the scoreboard tag: the cart itself writes neither except through the tag
+      if (m[1] === 'save' && !(hi <= env.SAV_SUM || lo >= env.LB_SAV_TAG0)) bad.push('save(' + arg + ') writes outside 0..31 and the tag 58..63');
+    }
+    return bad;
+  };
+  partNames.forEach((n) => {
+    const bad = lintCode(n, code[n]);
+    check(bad.length === 0, n + ': construct, frame/rnd and slot lints ' + JSON.stringify(bad));
+    if (/^k_/.test(n)) check(!/^\s*vary\b/m.test(parts[n]), n + ': no vary line in a rhythm tune');
+  });
+  check(calls > 0, 'the slot lint saw ' + calls + ' save/load calls');
+  check(env.SAV_HARNESS0 === 54 && env.LB_SAV_TAG0 === 58 && env.SAV_SUM === 31, 'the slot constants are 54, 58 and 31');
+  // controls: planted violations are caught
+  const planted = ['fn f() { switch (1) { } }', 'fn f() {\n save(54, 1);\n}', 'fn f() {\n let x: i64 = load(SAV_HARNESS0 + 1);\n}', 'fn f() { if (a) { b(); } }', 'fn f() {\n let x: i64 = rnd(5);\n}', 'fn f() {\n let x: i64 = frame();\n}', 'fn f() {\n save(40, 1);\n}', 'fn f() {\n let g = fn (x) { return x; };\n}'];
+  planted.forEach((src) => check(lintCode('x.ember', stripCode(src)).length > 0, 'the lints catch a planted violation: ' + JSON.stringify(src)));
+  check(lintCode('k_x.ember', stripCode('fn f() {\n music_cue("a");\n}')).length > 0, 'the Glasskey lint catches a planted music_cue');
+  check(lintCode('x.ember', stripCode('// a switch in a comment and "match" in a string\nfn f() {\n let s: u8[] = "frame()";\n save(SAV_BASE + 3, 1);\n}')).length === 0, 'comments and strings are stripped before the construct lints read the code');
+  // TIDE is Romi's: no sprite text outside romi_art.ember holds palette index f, and the constant stays in romi_art and the Romi helpers of ui
+  partNames.forEach((n) => {
+    for (const m of parts[n].matchAll(/sprite\s*\(\s*r"""([\s\S]*?)"""/g)) {
+      if (n !== 'romi_art.ember') check(!/f/i.test(m[1].replace(/\s/g, '')), n + ': sprite text holds the TIDE index f');
+    }
+    if (n !== 'romi_art.ember' && n !== 'ui.ember' && n !== 'constants.ember') check(!/\bTIDE\b/.test(code[n]) && !/\bcolor\(\s*15\s*\)/.test(code[n]), n + ': no TIDE colour outside romi_art and the Romi helpers of ui');
+  });
+
+  // the lints over the text around the cart (LINT-1)
+  const testFiles = fs.readdirSync(TESTS_DIR).filter((f) => /^romis_castle/.test(f) && fs.statSync(path.join(TESTS_DIR, f)).isFile()).map((f) => path.join(TESTS_DIR, f));
+  const botFiles = fs.readdirSync(BOTS_DIR).filter((f) => f !== 'lint_words.cjs').map((f) => path.join(BOTS_DIR, f));
+  testFiles.concat(botFiles).forEach((f) => {
+    const t = fs.readFileSync(f, 'utf8'), rel = path.relative(REPO, f);
+    check(Words.scanPronouns(t).length === 0, rel + ': no gendered pronoun ' + JSON.stringify(Words.scanPronouns(t)));
+    check(Words.scanForbidden(t).length === 0, rel + ': no forbidden word ' + JSON.stringify(Words.scanForbidden(t)));
+  });
+  const idx = fs.readFileSync(path.join(REPO, 'tools', 'market', 'build_index.cjs'), 'utf8').split('\n').filter((l) => /^\s*romis_castle:/.test(l)).join('\n');
+  check(idx !== '', 'the market index has a romis_castle entry');
+  check(Words.scanPronouns(idx).length === 0 && Words.scanForbidden(idx).length === 0, 'the market entry: no pronoun, no forbidden word');
+  const todo = fs.readFileSync(path.join(REPO, 'TODO.md'), 'utf8').split('\n');
+  const todoLines = [];
+  todo.forEach((l, i) => { if (/Romi's Castle/.test(l) && /^- \[/.test(l)) { todoLines.push(l); for (let j = i + 1; j < todo.length && !/^- \[/.test(todo[j]) && !/^#/.test(todo[j]); j++) todoLines.push(todo[j]); } });
+  check(todoLines.length > 0, 'TODO.md has the Romi\'s Castle entry');
+  check(Words.scanPronouns(todoLines.join('\n')).length === 0, 'the TODO entry: no pronoun ' + JSON.stringify(Words.scanPronouns(todoLines.join('\n'))));
+  const road = fs.readFileSync(path.join(REPO, 'docs', 'ROADMAP.md'), 'utf8');
+  const rs = road.indexOf("## Romi's Castle");
+  const re = road.indexOf('\n## ', rs + 4);
+  check(rs >= 0, 'ROADMAP.md has the Romi\'s Castle section');
+  const roadSec = road.slice(rs, re < 0 ? road.length : re);
+  check(Words.scanPronouns(roadSec).length === 0, 'the ROADMAP section: no pronoun ' + JSON.stringify(Words.scanPronouns(roadSec)));
+  const plan = fs.readFileSync(path.join(REPO, 'docs', 'planning', 'plan_ROMIS_CASTLE.md'), 'utf8');
+  check(Words.scanPronouns(plan).length === 0, 'the plan: no pronoun ' + JSON.stringify(Words.scanPronouns(plan)));
+  // the guide's remix section arrives in step 6 (11, item 20); its heading is checked then
+  const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'utf8');
+  const gs = guide.indexOf("Romi's Castle");
+  if (gs >= 0) check(Words.scanPronouns(guide.slice(gs)).length === 0, 'the guide section: no pronoun');
+  // the word lists themselves are sane: a planted pronoun and a planted forbidden word are caught, and ordinary words are not
+  check(Words.scanPronouns('the hero said hi\nthey went on').length === 0 && Words.scanPronouns('and ' + 'H' + 'er wings').length === 1 && Words.scanPronouns('h' + 'is').length === 1, 'the pronoun lint catches a planted word and spares "the", "they" and "other"');
+  check(Words.scanForbidden('a plain castle').length === 0 && Words.scanForbidden('the ' + 'Ma' + 'rio pipe').length === 1, 'the forbidden-word lint catches a planted word');
+  // the intro: every line at most 40 columns, and INTRO_CHARS is the sum of the nine lines
+  const introLines = [...parts['title.ember'].matchAll(/ui_typed_line\("([^"]*)"/g)].map((m) => m[1]);
+  check(introLines.length === 9 && introLines.every((l) => l.length <= 40), 'the intro is nine lines of at most 40 columns');
+  check(+/const INTRO_CHARS: i64 = (\d+);/.exec(parts['title.ember'])[1] === introLines.reduce((s, l) => s + l.length, 0), 'INTRO_CHARS is the sum of the intro lines');
+}
+
+// =====================================================================================================================
+// the driver: the instrumented cart
+// =====================================================================================================================
+const HEAD = '@on_tick\nfn tick() {';
+const DUMP_FIELDS = ['mode', 'scr', 'scene', 'fade', 'row', 'selw', 'optrow', 'erase', 'lbopen', 'svstatus', 'notice', 'dx', 'dy', 'scenet', 'skip', 'msgt', 'vol', 'arm', 't', 'nextmode'];
+const OPS = `
+fn rc_dump() {
+    tracen(g_mode); tracen(g_scr); tracen(g_scene); tracen(g_fade_t); tracen(g_title_row); tracen(g_sel_wing); tracen(g_opt_row);
+    tracen(g_erase_yes ? 1 : 0); tracen(g_lb_open ? 1 : 0); tracen(g_sv_status); tracen(g_sv_notice); tracen(g_in_dx); tracen(g_in_dy);
+    tracen(g_scene_t); tracen(g_intro_skip ? 1 : 0); tracen(g_msg_t); tracen(sv_volume()); tracen(g_in_arm); tracen(g_t); tracen(g_next_mode);
+}
+@on_tick
+fn tick() {
+    let op: i64 = load(54);
+    if (op == 1) {
+        for (let mut i: i64 = 0; i < 32; i += 1) { tracen(g_sv[i]); }
+    } else if (op == 2) {
+        tracen(sv_checksum());
+    } else if (op == 3) {
+        lb_ui_open(load(55), true, load(56));
+    } else if (op == 4) {
+        textscale(2); tracen(textw("ROMI'S CASTLE")); textscale(1); tracen(textw("ROMI'S CASTLE"));
+    } else {
+        rc_inner();
+        rc_dump();
+    }
+}
+`;
+function instrument(src) {
+  if (src.indexOf(HEAD) < 0 || src.indexOf(HEAD) !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the bundle');
+  return src.replace(HEAD, 'fn rc_inner() {') + OPS;
+}
+const INSTR = instrument(cartSrc);
+
+// the JS copy of the cart's save checksum (plan 8.2): an FNV-1a style hash of whole slots, 31 bits
+function jsChecksum(slots) {
+  let h = 18652613;
+  for (let i = 0; i < 31; i++) h = Number((BigInt((h ^ (slots[i] & 0x7fffffff)) >>> 0) * 16777619n) & 0x7fffffffn);
+  return h;
+}
+
+class Sess {
+  constructor(M) { this.M = M; this.other = []; this.units = []; }
+  load(src, cold) {
+    const b = enc.encode(src), p = this.M._ec_src_buffer(b.length);
+    this.M.HEAPU8.set(b, p);
+    const rc = this.M._ec_load(b.length, cold);
+    return { rc, diag: this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()) };
+  }
+  clearSaves() { const p = this.M._ec_saves() >> 2; for (let i = 0; i < this.M._ec_save_count(); i++) this.M.HEAP32[p + i] = 0; this.M._ec_saves_dirty(); }
+  slot(i) { return this.M.HEAP32[(this.M._ec_saves() >> 2) + i]; }
+  setSlot(i, v) { this.M.HEAP32[(this.M._ec_saves() >> 2) + i] = v; }
+  slots() { const o = []; for (let i = 0; i < 64; i++) o.push(this.slot(i)); return o; }
+  // a cold boot of src with the saves as given (an array of [slot, value] pairs), the harness op 0, seed s
+  start(src, opts) {
+    const o = opts || {};
+    this.clearSaves();
+    (o.saves || []).forEach(([i, v]) => this.setSlot(i, v));
+    this.M._ec_set_limits(o.lim || 50000000, o.lim ? 10000000 : 50000000, 256);
+    this.M._ec_set_seed(o.seed === undefined ? 1 : o.seed);
+    this.M._ec_log_clear();
+    const r = this.load(src, 1);
+    if (r.rc !== 0) throw new Error('load rc ' + r.rc + ' ' + r.diag);
+    if (r.diag.trim() !== '') throw new Error('diag records: ' + r.diag);
+    this.entryUnits = this.M._ec_stat(13);
+    this.M._ec_log_clear();
+    this.other = [];
+    return r;
+  }
+  tick(mask) {
+    const rc = this.M._ec_tick(mask); ticks++;
+    if (rc !== 0) throw new Error('tick rc ' + rc + ' ' + this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()));
+    this.units.push(this.M._ec_stat(1));
+    const text = this.M.UTF8ToString(this.M._ec_log_ptr(), this.M._ec_log_len());
+    this.M._ec_log_clear();
+    const nums = [];
+    for (const l of text.split('\n')) { if (!l) continue; if (/^-?\d+$/.test(l)) nums.push(+l); else this.other.push(l); }
+    return nums;
+  }
+  // an instrumented tick: the state dump as an object
+  st(mask) {
+    const n = this.tick(mask), o = {};
+    DUMP_FIELDS.forEach((k, i) => { o[k] = n[i]; });
+    return o;
+  }
+  // [[ticks, mask], ...] -> the last dump
+  play(seq) { let s = null; for (const [n, m] of seq) for (let i = 0; i < n; i++) s = this.st(m); return s; }
+  // the g_sv mirror through op 1, and the cart's own checksum through op 2
+  mirror() { this.setSlot(54, 1); const n = this.tick(0); this.setSlot(54, 0); return n; }
+  cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
+  fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
+  fbHash() { return this.M._ec_stat(3); }
+}
+
+// tick idle to the title and press a button for one tick
+const tap = (S, mask) => { const a = S.st(mask); const b = S.st(0); return [a, b]; };
+const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
+
+(async () => {
+  const factory = require(MODULE);
+  const S = new Sess(await factory());     // instrumented cart
+  const Rl = new Sess(await factory());    // the real, un-instrumented bundle
+  const SLOT = { PROGRESS: 1, OPT: 23, SUM: 31 };
+  // a valid save block with a given progress word (slots 0..30 then the checksum)
+  const validBlock = (over) => {
+    const b = new Array(32).fill(0); b[0] = 0x524D4301; b[23] = 12; b[11] = 12 << 12;
+    Object.keys(over || {}).forEach((k) => { b[+k] = over[k]; });
+    b[31] = jsChecksum(b);
+    return b.map((v, i) => [i, v | 0]);
+  };
+
+  // ===================================================================================================================
+  section('3. boot, the title, and a save that is never written until an event');
+  // ===================================================================================================================
+  S.start(INSTR);
+  check(S.entryUnits <= 2000000, '@entry uses ' + S.entryUnits + ' units, at most 2,000,000');
+  let s0 = S.st(0);
+  check(s0.mode === 0 && s0.scr === 0 && s0.svstatus === 1 && s0.fade === 0 && s0.row === 0, 'a cold boot with an empty save opens the title menu on NEW GAME, status FRESH');
+  check(s0.notice === 0, 'an empty save shows no NEW SAVE notice');
+  check(S.slots().every((v) => v === 0), 'nothing is written at boot');
+  // navigate: down, up, wing select in and out, options in, volume change, SELECT board and back
+  [D, U].forEach((m) => tap(S, m));
+  const sNav = S.play([[1, D], [1, 0], [1, A], [1, 0]]);
+  check(sNav.scr === 2 && sNav.fade === 0, 'WING SELECT opens from the second row');
+  S.play([[1, B], [1, 0]]);
+  S.play([[1, D], [1, 0], [1, A], [1, 0]]);     // OPTIONS
+  const sOpt = S.play([[1, R], [1, 0], [1, R], [1, 0]]);
+  check(sOpt.scr === 1 && sOpt.vol === 14, 'OPTIONS: RIGHT twice raises the music volume 12 to 14 (' + sOpt.vol + ')');
+  check(S.slots().every((v) => v === 0), 'a volume change alone writes nothing until the screen is left');
+  S.play([[1, B], [1, 0]]);
+  check(S.slot(0) === 0x524D4301 && S.slot(SLOT.OPT) === 14, 'leaving OPTIONS writes the block: magic and volume 14');
+  check(S.slot(31) === jsChecksum(S.slots()), 'the checksum in slot 31 equals the JS copy');
+  const mir = S.mirror();
+  check(mir.length === 32 && mir.every((v, i) => v === S.slot(i)), 'the cart\'s mirror equals the saved slots');
+  check(S.cartSum() === S.slot(31), 'the cart computes the same checksum');
+  S.slots().forEach((v, i) => check(v >= 0 && v <= 2147483647, 'slot ' + i + ' is in 0..2^31-1'));
+  check(S.slots().slice(32).every((v) => v === 0), 'slots 32..63 stay zero (no scoreboard tag is written until a submit)');
+  // the in-cart apostrophe: the title string compiles (the load above had no diag) and measures 102 px at scale 2 (13 chars)
+  S.setSlot(54, 4); const tw = S.tick(0); S.setSlot(54, 0);
+  check(tw[0] === 102 && tw[1] === 51, 'the apostrophe in ROMI\'S CASTLE has a glyph: textw is 102 at scale 2 and 51 at scale 1 (' + tw.join(',') + ')');
+  // the title has no splash and no fade-in: tick 1 is already the interactive menu (checked above); SELECT on tick 2 is section 6
+
+  // ===================================================================================================================
+  section('4. saves: layout, bit flips, clamps');
+  // ===================================================================================================================
+  // a boot over a valid block
+  S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
+  s0 = S.st(0);
+  check(s0.svstatus === 0 && s0.row === 1, 'a valid save with the intro seen boots VALID on CONTINUE (row ' + s0.row + ')');
+  // every single-bit flip in slots 0..30 fails the checksum: the JS copy over all 31 x 31 flips, the cart over a spread of them
+  const base = validBlock({ 1: 0x2345, 3: 0x155555, 4: 0x0f0f0f0, 5: 777, 11: 0x1abcd, 12: 0x35, 14: 0x1234567, 23: 0x5c }).map((p) => p[1]);
+  let flipsOk = true;
+  for (let s = 0; s < 31; s++) for (let b = 0; b < 31; b++) {
+    const f = base.slice(); f[s] ^= (1 << b);
+    if (jsChecksum(f) === base[31]) flipsOk = false;
+  }
+  check(flipsOk, 'every one of the 961 single-bit flips in slots 0..30 changes the JS checksum');
+  let badOk = true, badN = 0;
+  for (let s = 0; s <= 31; s++) {
+    for (const b of [0, 5, 15, 30]) {
+      const blk = base.slice(); blk[s] ^= (1 << b);
+      S.start(INSTR, { saves: blk.map((v, i) => [i, v]) });
+      const st = S.st(0);
+      badN++;
+      if (!(st.svstatus === 2 && st.notice > 0 && st.row === 0 && st.mode === 0)) { badOk = false; console.log('   flip slot ' + s + ' bit ' + b + ' -> status ' + st.svstatus); }
+      S.play([[1, D], [1, 0], [1, A], [1, 0], [30, 0]]);
+    }
+  }
+  check(badOk, 'a one-bit flip in slots 0..31 boots "NEW SAVE" (status BAD) without a trap, over ' + badN + ' flips');
+  // an old (valid-magic, bad-checksum) block is replaced by the first event, not at boot
+  S.start(INSTR, { saves: [[0, 0x524D4301], [1, 5], [31, 12345]] });
+  s0 = S.st(0);
+  check(s0.svstatus === 2 && S.slot(1) === 5 && S.slot(31) === 12345, 'a bad block is left untouched at boot');
+  // the clamps: junk in every field of a block with a valid checksum comes back in range
+  const junk = (v) => { const b = new Array(32).fill(v); b[0] = 0x524D4301; b[31] = 0; b[31] = jsChecksum(b); return b; };
+  const expectClamp = (b) => {
+    const o = b.slice(), cap = (i, c) => { if (o[i] < 0 || o[i] > c) o[i] = 0; };
+    o[1] &= 0x77fff;
+    if ((o[2] & 7) > 4) o[2] &= ~7;
+    if (((o[2] >> 3) & 7) > 4) o[2] &= ~56;
+    o[2] &= 0xffff; o[3] &= 0x3fffff; o[4] &= 0x0fffffff;
+    cap(5, 359999); cap(6, 359999);
+    for (let i = 7; i <= 10; i++) cap(i, 999999);
+    o[11] &= 0x1ffff; if (((o[11] >> 12) & 31) > 24) o[11] = (o[11] & 0xfff) | (12 << 12);
+    if ((o[12] & 15) > 8) o[12] = (o[12] & ~15) | 8;
+    o[12] &= 0xff; o[13] &= 0xffff;
+    for (let i = 14; i <= 17; i++) o[i] &= 0x3fffffff;
+    o[18] = 0;
+    if ((o[19] & 3) > 2) o[19] = (o[19] & ~3) | 2;
+    o[19] &= 0x3f; cap(20, 999999); cap(21, 999999); o[22] = 0;
+    if (((o[23] >> 4) & 7) > 4) o[23] &= 15;
+    o[23] &= 0x7f;
+    for (let i = 24; i < 31; i++) o[i] = 0;
+    return o.slice(0, 31);
+  };
+  let clampOk = true;
+  for (const v of [0x7fffffff, 0x55555555, 0x2aaaaaaa, 123456789, 1000000, 1000001, 5]) {
+    const blk = junk(v);
+    S.start(INSTR, { saves: blk.map((x, i) => [i, x | 0]) });
+    const st = S.st(0);
+    const m = S.mirror(), want = expectClamp(blk);
+    const inRange = m.every((x) => x >= 0 && x <= 2147483647);
+    const same = want.slice(1).every((x, i) => m[i + 1] === x);
+    if (!(st.svstatus === 0 && inRange && same)) { clampOk = false; console.log('   clamp ' + v + ' status ' + st.svstatus + ' mismatch at ' + want.findIndex((x, i) => i > 0 && m[i] !== x)); }
+  }
+  check(clampOk, 'every field is clamped on load: planted out-of-range values come back in range, as the layout says');
+  // negative planted values (an int32 slot can read negative) are also tamed
+  {
+    const blk = junk(0); for (let i = 1; i < 31; i++) blk[i] = -1 - i; blk[31] = jsChecksum(blk);
+    S.start(INSTR, { saves: blk.map((x, i) => [i, x | 0]) });
+    S.st(0);
+    const m = S.mirror();
+    check(m.every((x) => x >= 0 && x <= 2147483647), 'negative planted slots come back non-negative');
+  }
+  // the checksum of the cart equals the JS copy over random blocks (op 2 reads the mirror after the load clamp: use a clamp-stable block)
+  {
+    let seed = 7, same = true;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
+    for (let k = 0; k < 12; k++) {
+      const blk = validBlock({ 1: rnd() & 0x77fff, 3: rnd() & 0x3fffff, 4: rnd() & 0x0fffffff, 5: rnd() % 360000, 14: rnd() & 0x3fffffff, 23: (rnd() & 15) | ((rnd() % 5) << 4) });
+      S.start(INSTR, { saves: blk });
+      S.st(0);
+      const m = S.mirror();
+      if (S.cartSum() !== jsChecksum(m)) same = false;
+    }
+    check(same, 'the cart\'s checksum equals the JS copy over 12 random valid blocks');
+  }
+
+  // ===================================================================================================================
+  section('5. the input layer');
+  // ===================================================================================================================
+  S.start(INSTR);
+  S.st(0);
+  let s = S.st(L | R);
+  check(s.dx === 0, 'opposite directions cancel (LEFT+RIGHT: dx ' + s.dx + ')');
+  s = S.st(U | D); check(s.dy === 0, 'UP+DOWN cancels (dy ' + s.dy + ')');
+  s = S.st(R | U); check(s.dx === 1 && s.dy === -1, 'a diagonal is two axes (dx ' + s.dx + ', dy ' + s.dy + ')');
+  s = S.st(L); check(s.dx === -1, 'LEFT alone gives dx -1');
+  // a press held across a mode change does not fire in the new mode
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, A]]);                                     // NEW GAME confirmed: the curtain starts
+  s = S.play([[60, A]]);                                // A stays down through the fade and well into the intro
+  check(s.mode === 6 && s.scene === 0 && s.fade === 0, 'NEW GAME leads to the intro through the curtain');
+  check(s.skip === 0 && s.scenet >= 20 && (s.arm & 16) === 0, 'A held across the mode change does not fire in the intro (armed bits ' + s.arm + ')');
+  s = S.play([[1, 0], [1, A]]);
+  check(s.skip === 1, 'after a release, A fires in the intro (the typing is finished)');
+  S.play([[1, 0]]);
+  // B wins over A on the same tick in a menu
+  S.start(INSTR);
+  S.st(0);
+  s = S.play([[1, A | B], [1, 0]]);
+  check(s.mode === 0 && s.fade === 0 && s.scr === 0, 'title: A and B together do nothing (B wins over A)');
+  S.play([[1, D], [1, 0], [1, A], [1, 0]]);
+  s = S.play([[1, A | B], [1, 0]]);
+  check(s.scr === 0 && s.msgt === 0, 'wing select: A and B together go back, no "sealed" message');
+  // the repeat: a held direction steps once, again after 16 ticks, then every 8
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);   // OPTIONS
+  const v0 = S.st(0).vol;
+  s = S.play([[41, L]]);
+  check(s.vol === v0 - 5, 'a held direction repeats at ticks 1, 16, 24, 32 and 40: 5 steps (volume ' + v0 + ' -> ' + s.vol + ')');
+
+  // ===================================================================================================================
+  section('6. the title and its menus by masks; the scoreboard path (LIST-1)');
+  // ===================================================================================================================
+  // NEW GAME -> intro -> START skips -> the placeholder -> B back to the title; the save is written when the intro ends
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, A], [1, 0]]);
+  s = S.play([[13, 0]]);
+  check(s.mode === 6 && s.scene === 0, 'NEW GAME: the intro is up within 14 ticks');
+  check(S.slots().every((v) => v === 0), 'the intro itself writes nothing');
+  const sc0 = S.st(0).scenet;
+  s = S.play([[39, 0]]);
+  check(s.scenet === sc0 + 39 && s.skip === 0, 'the intro types out');
+  s = S.play([[1, ST], [1, 0]]);
+  s = S.play([[30, 0]]);
+  check(s.mode === 1 && (S.slot(1) & (1 << 10)) !== 0 && S.slot(0) === 0x524D4301, 'START skips the intro: the intro-seen bit is saved and the way on is the placeholder (mode ' + s.mode + ')');
+  s = S.play([[40, 0], [1, B], [1, 0], [30, 0]]);
+  check(s.mode === 0 && s.scr === 0 && s.row === 1, 'B leaves the placeholder for the title, now with CONTINUE (row ' + s.row + ')');
+  // CONTINUE
+  s = S.play([[1, A], [1, 0], [30, 0]]);
+  check(s.mode === 1, 'CONTINUE leads on (to the placeholder until the hub exists)');
+  // typing to the end, A twice
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, A], [1, 0], [14, 0]]);
+  S.play([[2 * 294 + 30, 0]]);
+  s = S.play([[1, A], [1, 0], [30, 0]]);
+  check(s.mode === 1, 'the intro, typed to its end, A moves on');
+  // NEW GAME over a save with progress asks first; the default is NO
+  S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 5: 1234, 23: 9 }) });
+  S.st(0);
+  s = S.play([[1, U], [1, 0], [1, A], [1, 0]]);
+  check(s.scr === 3 && s.erase === 0, 'NEW GAME over a save asks "START OVER?" and the default is NO');
+  s = S.play([[1, A], [1, 0]]);
+  check(s.scr === 0 && S.slot(5) === 1234, 'NO keeps the save');
+  S.play([[1, A], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [26, 0]]);
+  s = S.st(0);
+  check(s.mode === 6 && S.slot(5) === 1234 && S.slot(23) === 9, 'YES starts the intro; the old save stays until the intro ends');
+  S.play([[1, ST], [1, 0], [30, 0]]);
+  check(S.slot(5) === 0 && S.slot(23) === 9 && (S.slot(1) & (1 << 10)) !== 0, 'the new game wipes the progress and keeps the music volume');
+  // OPTIONS: volume persists across a boot
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, B], [1, 0]]);
+  check(S.slot(23) === 9, 'OPTIONS: volume 9 saved on leaving');
+  s = S.play([[0, 0]]);
+  S.start(INSTR, { saves: S.slots().map((v, i) => [i, v]) });
+  check(S.st(0).vol === 9, 'the volume survives a reboot');
+  // WING SELECT: three sealed cards; A is refused with a message; B closes
+  S.start(INSTR);
+  S.st(0);
+  S.play([[1, D], [1, 0], [1, A], [1, 0]]);
+  for (let k = 0; k < 3; k++) {
+    s = S.play([[1, A], [1, 0]]);
+    check(s.scr === 2 && s.msgt > 0 && s.mode === 0 && s.fade === 0 && s.selw === k, 'WING SELECT: sealed card ' + k + ' refuses entry with "SEALED FOR NOW"');
+    S.play([[1, D], [1, 0]]);
+  }
+  s = S.play([[1, B], [1, 0]]);
+  check(s.scr === 0, 'B leaves WING SELECT');
+
+  // the scoreboard path, exactly as leaderboard_test.cjs:449-467 runs it for every cart in arcadeCarts
+  const M = Rl.M;
+  const mkt = CartMarket.create({ M, fetchFn: () => Promise.reject(new Error('offline')), baseUrl: 'http://127.0.0.1:9/api/v1' });
+  Rl.start(cartSrc);
+  check(mkt.setActiveCart('romis_castle', '', 100) === true && M._ec_lb_available() === 1, 'the cart can be linked to the leaderboards (lb_available 1)');
+  M._ec_lb_take_request();
+  Rl.tick(0);
+  Rl.tick(128);
+  check(M._ec_lb_take_request() === 1, 'SELECT on tick 2 of a cold boot queues a fetch');
+  check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', 'the fetch is for the main board');
+  M._ec_lb_clear_entries();
+  const tp = M._ec_market_buffer(16); M.HEAPU8.set(Buffer.from('ACE\0'), tp);
+  M._ec_lb_add_entry(1, tp, 25000); M._ec_lb_set_status(2);
+  check(Rl.tick(0) !== null && Rl.tick(0) !== null, 'a live entry draws the board without a trap');
+  const fbOpen = Buffer.from(Rl.fb());
+  Rl.tick(32); Rl.tick(0);
+  check(!Buffer.from(Rl.fb()).equals(fbOpen), 'B closes the board (the frame changes)');
+  // the same path on the instrumented cart reads the board state
+  const mktS = CartMarket.create({ M: S.M, fetchFn: () => Promise.reject(new Error('offline')), baseUrl: 'http://127.0.0.1:9/api/v1' });
+  // boards by screen: SCORES and SELECT on the title are main; wing select asks for the highlighted wing's board
+  const boardOf = () => { const r = S.M._ec_lb_take_request(); return r === 1 ? S.M.UTF8ToString(S.M._ec_lb_req_board_ptr(), S.M._ec_lb_req_board_len()) : ('req' + r); };
+  const wantBoards = [];
+  S.start(INSTR);
+  mktS.setActiveCart('romis_castle', '', 100);
+  S.st(0);
+  s = S.play([[1, SE], [1, 0]]);
+  wantBoards.push(boardOf());
+  check(s.lbopen === 1, 'SELECT opens the board');
+  S.M._ec_lb_set_status(2);
+  s = S.play([[1, B], [1, 0]]);
+  check(s.lbopen === 0, 'B closes it');
+  S.play([[1, D], [1, 0], [1, A], [1, 0]]);
+  for (let k = 0; k < 3; k++) {
+    S.play([[1, SE], [1, 0]]); wantBoards.push(boardOf());
+    S.M._ec_lb_set_status(2);
+    S.play([[1, B], [1, 0], [1, D], [1, 0]]);
+  }
+  check(JSON.stringify(wantBoards) === JSON.stringify(['main', 'keys', 'wall', 'flight']), 'the boards asked for: ' + wantBoards.join(', '));
+  S.play([[1, B], [1, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);   // SCORES from the title
+  check(boardOf() === 'main', 'the SCORES row opens main');
+  // a submit goes to the board that was open: op 3 opens the scoreboard with a score on the wall board
+  S.start(INSTR);
+  mktS.setActiveCart('romis_castle', '', 100);
+  S.st(0);
+  S.setSlot(54, 3); S.setSlot(55, 4321); S.setSlot(56, 2); S.tick(0); S.setSlot(54, 0); S.setSlot(55, 0); S.setSlot(56, 0);
+  S.M._ec_lb_take_request();
+  S.M._ec_lb_set_status(2);
+  S.play([[12, 0], [1, A], [1, 0]]);
+  const sub = S.M._ec_lb_take_request();
+  check(sub === 2 && S.M.UTF8ToString(S.M._ec_lb_req_board_ptr(), S.M._ec_lb_req_board_len()) === 'wall' && S.M._ec_lb_req_score() === 4321, 'a submit from the open scoreboard goes to its own board with its score (type ' + sub + ')');
+
+  // A8: the backend keeps one board per name, several per cart
+  {
+    const store = LB.createLeaderboardStore({});
+    const names = ['main', 'keys', 'wall', 'flight'];
+    names.forEach((b, i) => { const r = store.submitScore('10.0.0.' + (i + 1), 'romis_castle', { tag: 'ROMI', board: b, score: 100 * (i + 1) }); check(r.ok, 'the store accepts a submit to board ' + b); });
+    names.forEach((b, i) => { const e = store.getEntries('romis_castle', b, 10); check(e.length === 1 && e[0].score === 100 * (i + 1), 'board ' + b + ' keeps its own entries'); });
+    check(LB.isValidLeaderboardSlug('romis_castle'), 'romis_castle is a valid leaderboard slug');
+  }
+
+  // ===================================================================================================================
+  section('7. the A11 view probe, the build-cost numbers and hot reload');
+  // ===================================================================================================================
+  {
+    const probe = fs.readFileSync(path.join(BOTS_DIR, 'view_probe.ember'), 'utf8');
+    const P = new Sess(await factory());
+    P.clearSaves(); P.M._ec_set_limits(50000000, 50000000, 256); P.M._ec_log_clear();
+    const r = P.load(probe, 1);
+    check(r.rc === 0 && r.diag.trim() === '', 'the view probe (i16, u8, i32, i64 views over a global and a const table, two calls down) compiles with zero warnings (rc ' + r.rc + ', diag "' + r.diag.trim() + '")');
+    P.M._ec_log_clear();
+    const rc = P.M._ec_tick(0);
+    const log = P.M.UTF8ToString(P.M._ec_log_ptr(), P.M._ec_log_len()).split('\n').filter((x) => x);
+    check(rc === 0 && log.length === 1 && log[0] === '39999821188', 'the view probe runs and its sum is right (' + log.join('|') + ')');
+  }
+  {
+    const t1 = Date.now();
+    Rl.start(cartSrc);
+    const loadMs = Date.now() - t1;
+    console.log('   load (compile) ' + loadMs + ' ms, @entry ' + Rl.entryUnits + ' units');
+    check(Rl.entryUnits <= 2000000, '@entry at most 2,000,000 units (' + Rl.entryUnits + ')');
+    Rl.start(cartSrc, { saves: validBlock({ 1: 1 << 10, 23: 9 }) });
+    for (let i = 0; i < 5; i++) Rl.tick(0);
+    const rl = Rl.load(cartSrc, 0);
+    check(rl.rc === 1 && rl.diag.trim() === '', 'a hot swap of the same source is PRESERVED (rc ' + rl.rc + ')');
+    for (let i = 0; i < 5; i++) Rl.tick(0);
+    // the state carries over a hot swap on the instrumented cart: the title row, the open options and the tick clock continue
+    S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 23: 9 }) });
+    S.play([[2, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);
+    const pre = S.st(0);
+    const hs = S.load(INSTR, 0);
+    const post = S.st(0);
+    check(hs.rc === 1 && post.scr === pre.scr && post.optrow === pre.optrow && post.t === pre.t + 1 && post.vol === 9, 'after a hot swap the options screen and the clock continue (scr ' + post.scr + ', t ' + pre.t + ' -> ' + post.t + ')');
+  }
+
+  // ===================================================================================================================
+  section('8. the input-layer mash runs and the hardware-legal mash family, from the title');
+  // ===================================================================================================================
+  const saveValid = (sess) => {
+    const sl = sess.slots();
+    if (sl.slice(0, 32).every((v) => v === 0)) return true;
+    return sl[0] === 0x524D4301 && sl[31] === jsChecksum(sl) && sl.slice(0, 32).every((v) => v >= 0) && sl.slice(32, 54).every((v) => v === 0) && sl.slice(54).every((v, i) => i + 54 >= 58 || v === 0);
+  };
+  const MASH = FULL ? 20000 : 5000;
+  Rl.units = [];
+  const mashRun = (name, maskAt) => {
+    Rl.start(cartSrc);
+    let trapped = null;
+    try { for (let i = 0; i < MASH; i++) Rl.tick(maskAt(i)); } catch (e) { trapped = e.message; }
+    check(trapped === null && Rl.other.length === 0, 'input-layer mash ' + name + ': no trap and no log line' + (trapped ? ' (' + trapped + ')' : ''));
+    check(saveValid(Rl), 'input-layer mash ' + name + ': the save is valid');
+    check((Rl.slot(1) & 15) === 0, 'input-layer mash ' + name + ': no ability was obtained');
+  };
+  mashRun('all 8 toggled every tick', (i) => (i & 1 ? 255 : 0));
+  mashRun('all 8 held', () => 255);
+  mashRun('all but START and SELECT toggled', (i) => (i & 1 ? 63 : 0));
+  mashRun('all but START and SELECT held', () => 63);
+
+  // the hardware-legal family: one horizontal and one vertical bit at most, any of A and B, never START or SELECT
+  const DIRS = { none: 0, R, L, U, D, UR: U | R, UL: U | L, DR: D | R, DL: D | L };
+  const LEGAL_LEN = FULL ? 4000 : 500;
+  const legalRun = (name, maskAt) => {
+    Rl.start(cartSrc);
+    let trapped = null;
+    try { for (let i = 0; i < LEGAL_LEN; i++) Rl.tick(maskAt(i)); } catch (e) { trapped = e.message; }
+    check(trapped === null && Rl.other.length === 0, 'legal mash ' + name + ': no trap');
+    check(saveValid(Rl) && (Rl.slot(1) & 15) === 0, 'legal mash ' + name + ': the save is valid and Flutter is never obtained');
+  };
+  Object.keys(DIRS).forEach((dn) => legalRun('held ' + dn, () => DIRS[dn]));
+  const periods = [2, 4, 8, 16];
+  const toggleDirs = FULL ? Object.keys(DIRS) : ['none', 'R', 'L', 'UR'];
+  periods.forEach((P) => {
+    if (!FULL && P !== 2 && P !== 8) return;
+    toggleDirs.forEach((dn) => legalRun('A+B toggled at period ' + P + ' with ' + dn, (i) => DIRS[dn] | (((i % P) < P / 2) ? (A | B) : 0)));
+  });
+  [4, 15, 60].forEach((N) => {
+    for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
+      let x = seed * 7919 + N, cur = 0;
+      const next = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x >> 8; };
+      legalRun('walker N=' + N + ' seed ' + seed, (i) => {
+        if (i % N === 0) { const h = [0, L, R][next() % 3], v = [0, U, D][next() % 3]; cur = h | v | (next() & 3 ? (next() & 3) << 4 : 0); }
+        return cur;
+      });
+    }
+  });
+  console.log('   margins: no hub exists yet, so there is no farthest room or shrine distance to report; every run stays on the title and its sub-screens');
+
+  // ===================================================================================================================
+  section('9. cost: p99 and max units per tick on the title, wing select and the scenes');
+  // ===================================================================================================================
+  {
+    const u = Rl.units;
+    const p99 = pctl(u, 0.99), mx = Math.max(...u);
+    console.log('   ' + u.length + ' ticks: p99 ' + p99 + ', max ' + mx + ' units');
+    check(p99 <= 150000 && mx <= 300000, 'title and scene ticks: p99 ' + p99 + ' <= 150,000 and max ' + mx + ' <= 300,000');
+    // the screens one by one on the instrumented session
+    S.start(INSTR); S.units = [];
+    S.play([[2, 0], [1, D], [1, 0], [1, A], [10, 0], [1, B], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [20, 0], [1, B], [30, 0]]);
+    const u2 = S.units;
+    check(Math.max(...u2) <= 150000, 'a walk through the title, wing select and options peaks at ' + Math.max(...u2) + ' units');
+  }
+
+  // ===================================================================================================================
+  section('10. seed invariance over the title, the intro and the placeholder');
+  // ===================================================================================================================
+  {
+    const script = [[2, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [1, 0], [1, R], [1, 0], [1, B], [1, 0], [3, 0],
+      [1, U], [1, 0], [1, U], [1, 0], [1, A], [1, 0], [150, 0], [1, A], [1, 0], [200, 0], [1, ST], [1, 0], [60, 0], [1, B], [1, 0], [40, 0]];
+    const run = (seed) => {
+      const X = new Sess(S.M);
+      X.start(INSTR, { seed });
+      const hashes = [], dumps = [];
+      for (const [n, m] of script) for (let i = 0; i < n; i++) { dumps.push(X.tick(m).join(',')); hashes.push(X.fbHash()); }
+      return { hashes, dumps };
+    };
+    const a = run(1), b = run(987654), c = run(31337);
+    check(a.hashes.join() === b.hashes.join() && a.hashes.join() === c.hashes.join(), 'the frames of the title, the intro and the placeholder are identical under three page seeds (' + a.hashes.length + ' ticks)');
+    check(a.dumps.join('|') === b.dumps.join('|'), 'the state is identical under different page seeds');
+    const settled = a.dumps.length > 0 && a.dumps[a.dumps.length - 1].split(',')[0] === '0';
+    check(settled, 'the scripted walk ends back on the title');
+  }
+
+  // ===================================================================================================================
+  console.log('romis_castle_test: ' + checks + ' checks, ' + ticks + ' ticks, ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s' + (FULL ? ' (full)' : ' (default)'));
+  if (failures) { console.log('romis_castle_test: FAIL (' + failures + ')'); process.exit(1); }
+  console.log('romis_castle_test: PASS');
+})().catch((e) => { console.log('romis_castle_test: crashed: ' + (e && e.stack || e)); process.exit(1); });

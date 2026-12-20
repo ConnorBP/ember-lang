@@ -31,6 +31,7 @@ const SHIPPED_REFUSALS = {
   'tidewatch.ember': { call: 2792, decl: 91081 },
   'sunward.ember': { call: 3625, decl: 104955 },
   'updraft.ember': { call: 3349, decl: 60690 },
+  'romis_castle.ember': { call: 2428, decl: 25595 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
@@ -97,12 +98,14 @@ if (!isMainThread) {
   const shipped = fs.readdirSync(path.join(REPO, 'console', 'carts')).filter((f) => f.endsWith('.ember')).sort().map((f) => ({ file: path.join(REPO, 'console', 'carts', f), withBlock: false }));
   const fixtureDir = path.join(REPO, 'console', 'tests', 'fixtures', 'docs_insert');
   const fixtures = fs.readdirSync(fixtureDir).filter((f) => f.endsWith('.ember')).sort().map((f) => ({ file: path.join(fixtureDir, f), withBlock: true }));
-  const HOMEFIRE_WORKERS = 4;
+  // carts too big for one worker are split into byte ranges, one worker per range: the stats merge by cart name below
+  const WORKERS = { 'homefire.ember': 4, 'romis_castle.ember': 8 };
   const split = [];
   shipped.forEach((c) => {
-    if (!/homefire/.test(c.file)) { split.push([c]); return; }
+    const parts = WORKERS[path.basename(c.file)];
+    if (!parts) { split.push([c]); return; }
     const n = fs.readFileSync(c.file, 'utf8').length;
-    for (let k = 0; k < HOMEFIRE_WORKERS; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / HOMEFIRE_WORKERS) + (k ? 1 : 0), Math.floor(n * (k + 1) / HOMEFIRE_WORKERS)] }]);
+    for (let k = 0; k < parts; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / parts) + (k ? 1 : 0), Math.floor(n * (k + 1) / parts)] }]);
   });
   const only = process.env.DOCS_FUZZ_ONLY, jobs = split.concat(fixtures.map((f) => [f])).filter((files) => !only || files.some((f) => only.split(',').some((n) => f.file.indexOf(n) >= 0)));
   let failures = 0;
