@@ -50,7 +50,9 @@ fn tick_dream() {
   }
   if (dr_ph == 3) { dream_play(); return; }
   if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
-  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= 300) { dr_ph = 5; dr_t = 0; snd_open(); }
+  // online, a score that can still be posted keeps the card up for 20 s (SELECT opens the board); offline it is 5 s
+  let hold: i64 = (g_lb_run_open && lb_available() != 0) ? 1200 : 300;
+  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= hold) { dr_ph = 5; dr_t = 0; snd_open(); }
 }
 
 fn dream_play() {

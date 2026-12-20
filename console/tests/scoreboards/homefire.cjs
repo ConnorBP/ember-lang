@@ -15,6 +15,7 @@ module.exports = async function run(ctx) {
   const src = H.readCart(root, 'homefire');
   const load = (s, online, inject, seed) => H.loadCart(M, { src: s, online, seed: seed || 9, fields: FIELDS, inject: inject || '', slug: 'homefire' });
   const noReq = (c) => c.takeRequest().type === 0;
+  const banner = (c) => c.fb()[24 * 160 + 11] === 15;
 
   // a dream of game g that ends with exactly `pts` points: START makes a new home at tick 3, the dream opens at frame
   // 100 (its title card arrives about frame 125), A at tick 160 starts the round, and frame 200 leaves 3 ticks of it
@@ -155,6 +156,13 @@ module.exports = async function run(ctx) {
       say(sv[63] === slot63, tag + 'slot 63 (the checksum) is untouched by the tag');
       c.setMyRank(2); c.setStatus(2);
       s = c.tick(0);
+      // the POSTED banner belongs to the board the score went to: its frame has a bright border corner at (11, 24)
+      // (a list row or the plain panel is there on any other board); browsing away and back shows it again
+      say(banner(c), tag + 'the POSTED banner shows on its own board');
+      c.tick(R); c.takeRequest(); c.setStatus(2); c.tick(0);
+      say(!banner(c), tag + 'RIGHT to another board: the banner is gone');
+      c.tick(L); c.takeRequest(); c.setStatus(2); c.tick(0);
+      say(banner(c), tag + 'back on the posted board the banner shows again');
       c.tick(A);
       say(noReq(c), tag + 'pressing A again after the post queues nothing');
       c.tick(B);
@@ -263,6 +271,34 @@ module.exports = async function run(ctx) {
     say(on[1] !== off[1], 'online the result card shows the hint (its frame differs from the offline one)');
   }
 
+  // (f) the result card waits for SELECT while a score can still be posted (online); offline, and once the score is
+  // posted or was 0, it closes by itself after 300 ticks as before
+  function chkCardHold(s0, say) {
+    const off = load(s0, false, dream(0, 5));
+    let s = toCard(off);
+    s = off.run(700, 0);
+    say(s.ph !== 4, 'offline: an idle result card closes by itself (5 s)');
+    const on = load(s0, true, dream(0, 5));
+    s = toCard(on);
+    say(s.lb.runOpen, 'online: the dream scored, the latch is open');
+    s = on.run(1100, 0);
+    say(s.ph === 4 && !s.lb.open, 'online with a postable score: the card is still up after 1,100 idle ticks');
+    s = on.run(200, 0);
+    say(s.ph !== 4, 'and it still closes by itself in the end (20 s)');
+    const zero = load(s0, true, dream(0, 0));
+    s = toCard(zero);
+    say(!s.lb.runOpen, 'online, a 0-point dream: the latch is closed');
+    s = zero.run(700, 0);
+    say(s.ph !== 4, 'online, nothing to post: the card closes after 5 s');
+    const posted = load(s0, true, dream(0, 5));
+    toCard(posted);
+    posted.tick(SELECT); posted.takeRequest(); posted.setStatus(2); posted.run(9, 0);
+    posted.tick(A); posted.takeRequest(); posted.setMyRank(1); posted.setStatus(2); posted.tick(0);
+    posted.tick(B);
+    s = posted.run(700, 0);
+    say(s.ph !== 4, 'online, once the score is posted: the card closes after its 5 s');
+  }
+
   H.verify(check, 'offline: SELECT never opens the board, LIVE and DESIGN keep it', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }', 'if (btnp(SELECT)) { lb_ui_open_browse(0); return; }'] },
     { name: 'dropping the lb_available() guard on the result card SELECT', patches: ['if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }', 'if (dr_t > 30 && btnp(SELECT)) { lb_ui_open_run(); return; }'] },
@@ -277,6 +313,7 @@ module.exports = async function run(ctx) {
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
     { name: 'calling lb_ui_run_end from the per-tick result card branch', patches: ['  if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }', '  lb_ui_run_end(dr_pts, dr_game);\n  if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }'] },
     { name: 'every dream posting to board 0', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p, 0);'] },
+    { name: 'the POSTED banner on every board', patches: ['!entry && g_lb_board == g_lb_run_board;', '!entry;'] },
     { name: 'the tag in slots 58..63 (slot 63 is the checksum)', patches: ['const LB_SAV_TAG0: i64 = 57;', 'const LB_SAV_TAG0: i64 = 58;'] },
     { name: 'removing the new-dream latch reset', patches: ['  lb_ui_run_begin();\n  for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }', '  for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }'] },
     { name: 'letting the card close behind the open board (no freeze)', patches: ['if (open_now) { lb_ui_draw(); }\n    return;\n  }', 'if (open_now) { lb_ui_draw(); }\n  }'] },
@@ -284,6 +321,11 @@ module.exports = async function run(ctx) {
   H.verify(check, 'a slip never submits; a played round posts what the dream counted', chkMetric, src, [
     { name: 'a slip that counts as a run (points + 1)', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p + 1, dr_game);'] },
     { name: 'posting the best instead of the round', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p > 0 ? dr_best + 9 : 0, dr_game);'] },
+  ]);
+  H.verify(check, 'the result card waits for SELECT while a score can be posted (online only)', chkCardHold, src, [
+    { name: 'the old 300-tick card for everyone', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', '300'] },
+    { name: 'holding the card for everyone, offline too', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', '1200'] },
+    { name: 'holding it even after the post', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', 'lb_available() != 0 ? 1200 : 300'] },
   ]);
   H.verify(check, 'the hint shows online on the title and the result card, never offline', chkHint, src, [
     { name: 'no hint on the result card', patches: ['  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }\n', ''] },
