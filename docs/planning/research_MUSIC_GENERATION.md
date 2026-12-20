@@ -1779,6 +1779,15 @@ Recommended order, all after Romi's Castle merges: **S0, S1, S2, S3, S4, S6a, S5
 
 ## 10. Risks and open questions for the user
 
+**User decisions (2026-12-20).**
+- Question 1: change modes 0-4 in place, with no legacy path.
+- Question 3: write the `surge` section for tier 4.
+- Question 4: local WAV renders are allowed for the listening review; they are never shipped.
+- Question 7: keep the +1 key at tier 3, because it raises the intensity. Make it explicit in `sync_storm_audio`'s
+  table (tier 3 maps to +1), so the code says what the game plays. Today tier 3 sounds +1 only because
+  `music_scene` restarts the same tune by name (the engine keeps its transpose) and records 0 without sending it.
+- Questions 2, 5, 6 and 8 proceed on this report's recommendations unless the user says otherwise.
+
 **Questions:**
 1. **Should existing carts keep their current output for old seeds?**
    - This design changes modes 0-4 in place. Every cart with a vary rule will sound different after its stage.
