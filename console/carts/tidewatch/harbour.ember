@@ -169,12 +169,13 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
-    lb_ui_draw_hint(38);
+    lb_end_hint(38);
 }
 
 fn tick_title() {
     if (btnp(SELECT) && lb_available() != 0) {
-        lb_ui_open_browse(0);
+        // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
+        if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
         return;
     }
     if (btnp(BTN_A) || btnp(START)) {
@@ -539,5 +540,5 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
-    if (g_dive_warden && g_mode_t > 24) { lb_ui_draw_hint(101); }
+    if (g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }
 }

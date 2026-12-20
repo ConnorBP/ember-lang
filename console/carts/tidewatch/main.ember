@@ -23,7 +23,7 @@ import "harbour.ember";
 import "render.ember";
 import "scoreboard.ember";
 
-// ---- Save / Load Persistence (slots 0..9) ----
+// ---- Save / Load Persistence (slots 0..10) ----
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
         g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
@@ -42,6 +42,7 @@ fn load_progress() {
         let ct: i64 = load(SAV_CAMP_TICKS);
         g_camp_timed = ct > 0;
         g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
+        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);
     } else {
         g_best_score = 0;
         g_pearls = 0;
@@ -56,6 +57,7 @@ fn load_progress() {
         g_gate_mask = 0;
         g_camp_timed = true;
         g_camp_ticks = 0;
+        g_wd_post = 0;
     }
 }
 
@@ -120,7 +122,14 @@ fn dive_finish(extracted: bool) {
     }
     commit_score_live();
     save_progress();
-    lb_ui_run_end(g_dive_warden ? tw_board_score() : 0, 0);
+    // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
+    // or being offline then does not lose it, and the title offers it again on the next boot.
+    let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    lb_ui_run_end(wd_score, 0);
+    if (wd_score > 0) {
+        g_wd_post = wd_score;
+        save(SAV_WARDEN_POST, wd_score);
+    }
     g_paused = false;
     g_minimap = false;
     g_mode_t = 0;
@@ -166,6 +175,7 @@ fn tick_pause() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
+    lb_ui_run_end(g_wd_post, 0);   // a Warden score that was never posted is offered again from the title
     g_mode = MODE_TITLE;
     g_mode_t = 0;
     g_paused = false;
@@ -191,6 +201,11 @@ fn tick() {
     if (g_lb_open) {
         sfx_tick();
         let open_now: bool = lb_ui_tick();
+        // the board took the saved Warden score: nothing is waiting any more
+        if (g_wd_post > 0 && g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post) {
+            g_wd_post = 0;
+            save(SAV_WARDEN_POST, 0);
+        }
         if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
         if (open_now) { lb_ui_draw(); }
         return;

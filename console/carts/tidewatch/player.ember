@@ -376,6 +376,8 @@ fn grapple_update() {
 
 fn player_update() {
     g_camp_ticks += 1;   // the campaign clock: only dive ticks where the bathysphere is steered
+    // saved once a second, so reloading a dive loses at most a second of it (and cannot refund the time)
+    if (g_camp_timed && g_camp_ticks % 60 == 0) { save(SAV_CAMP_TICKS, g_camp_ticks + 1); }
     if (p_invuln > 0) { p_invuln -= 1; }
     if (p_portal_cd > 0) { p_portal_cd -= 1; }
 

@@ -1,6 +1,7 @@
 'use strict';
 // Global Scoreboard on TIDEWATCH (board "main": the campaign time to the Warden, scored as
-// 1000 + 10 * max(0, TW_PAR_SECS - camp_secs) + 250 * relics, final when the Warden's dive ends).
+// 1000 + 10 * max(0, TW_PAR_SECS - camp_secs) + 250 * relics, final when the Warden's dive ends). The score is saved in
+// slot 10 until a post of it is accepted, and the clock in slot 9 is saved once a second of a dive.
 // See console/tests/scoreboards_test.cjs. Every check runs on the real cart and on patched carts (negative controls).
 const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, START = 64, SELECT = 128;
 const M_TITLE = 0, M_HARBOUR = 1, M_DIVE = 2, M_SUMMARY = 3, M_VICTORY = 4;
@@ -186,6 +187,15 @@ module.exports = async function run(ctx) {
     s = c.tick(START);
     say(s.mode === M_DIVE && !s.lb.runOpen && !s.lb.sent, 'a new dive closes the latch');
 
+    // the Warden is fought once per save: an ordinary dive after it (a real new dive, ended as an ordinary one) posts
+    // nothing, however late the clock is and however many relics the save holds
+    cmd(c, 2, 60 * 3000, 0xffff);
+    s = c.run(26, 0);
+    say(s.mode === M_SUMMARY && !s.warden && !s.lb.runOpen && s.lb.runScore === 0, 'an ordinary dive after the Warden leaves the latch closed with score 0 (warden flag ' + s.warden + ', latch ' + s.lb.runOpen + ', score ' + s.lb.runScore + ')');
+    s = c.tick(SELECT);
+    say(!s.lb.open && s.mode === M_SUMMARY && noReq(c), 'SELECT on that summary opens nothing');
+    c.tick(A); c.tick(0); c.tick(START);
+
     // a failed post opens the latch again and A sends the same score once more
     const T2 = 60 * 2000, MASK2 = 0x00ff;
     cmd(c, 1, T2, MASK2);
@@ -298,12 +308,131 @@ module.exports = async function run(ctx) {
     say(noReq(o), 'and A never sends anything');
   }
 
+  // boot the cart from a set of saved slots (the command channel 40..42 is left alone), as a page reload does
+  function reboot(c, sv) {
+    sv.forEach((v, i) => { if (i < 40 || i > 42) c.setSave(i, v); });
+    M._ec_reset();
+    return c.tick(0);
+  }
+
+  // (e) the Warden's post is kept in the save (slot 10) until the board accepts it: leaving the victory screen, being
+  // offline there or a failed post does not lose it, and the title offers it again on the next boot
+  function chkPending(s0, say) {
+    const T = 60 * 1500 + 3, MASK = 0x0f0f;
+    const want = expected(T, MASK);
+    // the Warden's dive ends offline and the player leaves the victory screen (A) without ever posting
+    const c = load(s0, false);
+    toDive(c);
+    let s = toVictory(c, T, MASK);
+    say(s.lb.runOpen && s.lb.runScore === want, 'the Warden\'s dive ends with its score ' + want);
+    const wsave = c.saves()[10];
+    say(wsave === want, 'the score is saved in slot 10 even offline (' + wsave + ')');
+    c.tick(A);
+    s = c.tick(0);
+    say(s.mode === M_HARBOUR, 'the player leaves the victory screen for the harbour');
+    const sv = c.saves();
+    // an ordinary dive leaves slot 10 alone
+    const o = load(s0, false);
+    toDive(o);
+    cmd(o, 2, 600, 0xf);
+    o.run(26, 0);
+    say(o.saves()[10] === 0, 'an ordinary dive end writes nothing to slot 10');
+
+    // a later boot, online: the title offers the saved score, SELECT opens initials entry, A posts it
+    const n = load(s0, true);
+    n.tick(0);
+    s = reboot(n, sv);
+    say(s.mode === M_TITLE && s.lb.runOpen && s.lb.runScore === want && s.lb.runBoard === 0, 'a reload boots to the title with the saved score waiting (latch open, score ' + s.lb.runScore + ')');
+    s = n.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'title SELECT opens initials entry for it');
+    let r = n.takeRequest();
+    say(r.type === 1 && r.board === 'main', 'opening fetches "main"');
+    n.setEntries([{ tag: 'ACE', score: 25000 }]);
+    n.setStatus(2); n.run(9, 0);
+    n.tick(A);
+    r = n.takeRequest();
+    say(r.type === 2 && r.board === 'main' && r.score === want && r.tag === 'EMB', 'A posts exactly the saved score to "main" (' + JSON.stringify(r) + ')');
+    s = n.tick(0);
+    say(n.saves()[10] === want, 'while the post is queued the score stays saved');
+    n.setMyRank(2); n.setStatus(2);
+    s = n.tick(0);
+    say(n.saves()[10] === 0, 'an accepted post clears slot 10 (' + n.saves()[10] + ')');
+    const done = n.saves();
+    const m = load(s0, true);
+    m.tick(0);
+    s = reboot(m, done);
+    say(!s.lb.runOpen && s.lb.runScore === 0, 'after an accepted post a reload has nothing waiting');
+    s = m.tick(SELECT);
+    say(s.lb.open && !s.lb.runMode && !s.lb.runOpen, 'title SELECT is browse only again');
+    say(m.takeRequest().type === 1, 'and it fetches');
+
+    // a failed post keeps it: reload, post, the board answers an error, reload again and it is still on offer
+    const f = load(s0, true);
+    f.tick(0);
+    s = reboot(f, sv);
+    f.tick(SELECT); f.takeRequest(); f.setStatus(2); f.run(9, 0);
+    f.tick(A);
+    r = f.takeRequest();
+    say(r.type === 2 && r.score === want, 'the retry run posts the saved score');
+    f.setStatus(3);
+    s = f.tick(0);
+    say(s.lb.runOpen && s.lb.failed && f.saves()[10] === want, 'a failed post keeps the score saved and the latch open');
+    const afterFail = f.saves();
+    const g = load(s0, true);
+    g.tick(0);
+    s = reboot(g, afterFail);
+    s = g.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'a reload after the failed post offers initials entry again');
+  }
+
+  // (f) the campaign clock is saved once a second of a dive, so a reload cannot refund the dive's time
+  function chkClock(s0, say) {
+    const c = load(s0, true);
+    toDive(c);
+    let s = c.run(1830, 0);
+    say(s.mode === M_DIVE && s.camp >= 1825, 'a dive has run about 1,830 ticks (' + s.camp + ' campaign ticks)');
+    const camp = s.camp;
+    const sv = c.saves();
+    const n = load(s0, true);
+    n.tick(0);
+    s = reboot(n, sv);
+    say(s.mode === M_TITLE && s.camp >= camp - 60 && s.camp <= camp, 'a reload in the middle of a dive keeps all but the last second of its time (' + camp + ' -> ' + s.camp + ')');
+  }
+
+  // (g) the hint names the board score: the Warden's summary and, with a saved score waiting, the title; two scores
+  // draw different strips (y = 101..109 on the summary, y = 38..46 on the title); offline neither is drawn
+  function chkEndHint(s0, say) {
+    // the module is shared by every loaded cart, so a strip is read right after its screen
+    const end = (online, T, MASK) => {
+      const c = load(s0, online);
+      toDive(c);
+      const s = toVictory(c, T, MASK);
+      return { score: s.lb.runScore, h: H.rectHash(c.fb(), 24, 101, 112, 9), sv: c.saves() };
+    };
+    const a = end(true, 60 * 100, 7), b = end(true, 60 * 2000, 0x1f), a2 = end(true, 60 * 100, 7);
+    say(a.score !== b.score && a.score > 0 && b.score > 0, 'two Warden dives with different board scores (' + a.score + ', ' + b.score + ')');
+    say(a.h === a2.h, 'the same victory draws the same hint strip');
+    say(a.h !== b.h, 'the summary\'s hint strip carries the board score (it differs between those two)');
+    say(end(false, 60 * 100, 7).h !== a.h, 'offline the victory screen draws no hint');
+    const title = (online, sv) => {
+      const n = load(s0, online);
+      n.tick(0);
+      reboot(n, sv);
+      n.run(3, 0);
+      return H.rectHash(n.fb(), 24, 38, 112, 9);
+    };
+    const t1 = title(true, a.sv), t2 = title(true, b.sv), t1b = title(true, a.sv);
+    say(t1 === t1b, 'the same saved score draws the same title strip');
+    say(t1 !== t2, 'with a saved Warden score waiting the title\'s hint carries it');
+    say(title(false, a.sv) !== t1, 'offline the title draws no hint');
+  }
+
   H.verify(check, 'offline: SELECT never opens the board; the dive minimap key is kept', chkOffline, src, [
-    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        lb_ui_open_browse(0);', 'if (btnp(SELECT)) {\n        lb_ui_open_browse(0);'] },
+    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        // initials entry', 'if (btnp(SELECT)) {\n        // initials entry'] },
     { name: 'dropping the lb_available() guard on the victory SELECT', patches: ['g_dive_warden && btnp(SELECT) && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT)) {'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
-    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        lb_ui_open_browse(0);', 'if (false) {\n        lb_ui_open_browse(0);'] },
+    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        // initials entry', 'if (false) {\n        // initials entry'] },
     { name: 'letting the game step under the board', patches: ['        if (open_now) { lb_ui_draw(); }\n        return;\n    }\n    g_tick += 1;', '        if (open_now) { lb_ui_draw(); }\n    }\n    g_tick += 1;'] },
   ]);
   H.verify(check, 'one submit per Warden dive, at the run end only, with the retry', chkSubmit, src, [
@@ -311,14 +440,31 @@ module.exports = async function run(ctx) {
     { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
     { name: 'calling lb_ui_run_end from the per-tick summary', patches: ['fn tick_summary() {\n', 'fn tick_summary() {\n    lb_ui_run_end(tw_board_score(), 0);\n'] },
     { name: 'removing the new-dive latch reset', patches: ['fn start_dive(zone_id: i64) {\n    lb_ui_run_begin();\n', 'fn start_dive(zone_id: i64) {\n'] },
+    { name: 'a new dive that keeps the Warden flag (g_dive_warden = false removed)', patches: ['    lb_ui_run_begin();\n    g_dive_warden = false;', '    lb_ui_run_begin();'] },
   ]);
   H.verify(check, 'the metric: campaign time and relics, pause and zone hopping change nothing', chkMetric, src, [
-    { name: 'an ordinary dive that submits a score', patches: ['lb_ui_run_end(g_dive_warden ? tw_board_score() : 0, 0);', 'lb_ui_run_end(tw_board_score(), 0);'] },
-    { name: 'using the dive score as the metric', patches: ['lb_ui_run_end(g_dive_warden ? tw_board_score() : 0, 0);', 'lb_ui_run_end(g_dive_warden ? g_dive_score + 1000 : 0, 0);'] },
+    { name: 'an ordinary dive that submits a score', patches: ['let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let wd_score: i64 = tw_board_score();'] },
+    { name: 'using the dive score as the metric', patches: ['let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let wd_score: i64 = g_dive_warden ? g_dive_score + 1000 : 0;'] },
     { name: 'counting every tick of a dive, paused or not', patches: ['    g_tick += 1;\n    g_mode_t += 1;\n    if (g_shake > 0)', '    g_tick += 1;\n    g_mode_t += 1;\n    if (g_mode == MODE_DIVE) { g_camp_ticks += 1; }\n    if (g_shake > 0)'] },
     { name: 'not saving the campaign ticks', patches: ['    save(SAV_CAMP_TICKS, g_camp_timed ? g_camp_ticks + 1 : 0);\n', ''] },
     { name: 'timing a save that has no campaign time', patches: ['g_camp_timed = ct > 0;', 'g_camp_timed = true;'] },
     { name: 'forgetting that the Warden fell once the dive leaves zone 3', patches: ['        g_dive_warden = true;\n', ''] },
     { name: 'a clock that ignores the par', patches: ['let under: i64 = TW_PAR_SECS - secs;', 'let under: i64 = TW_PAR_SECS;'] },
+  ]);
+  H.verify(check, 'the Warden\'s post is saved until the board accepts it, and the title offers it again', chkPending, src, [
+    { name: 'not saving the Warden score in slot 10', patches: ['        save(SAV_WARDEN_POST, wd_score);\n', ''] },
+    { name: 'never clearing slot 10 after an accepted post', patches: ['            g_wd_post = 0;\n            save(SAV_WARDEN_POST, 0);\n', ''] },
+    { name: 'clearing slot 10 as soon as the post is queued', patches: ['g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post', 'g_lb_sent && g_lb_run_score == g_wd_post'] },
+    { name: 'a boot that does not offer the saved score', patches: ['    lb_ui_run_end(g_wd_post, 0);   // a Warden score that was never posted is offered again from the title\n', ''] },
+    { name: 'a title SELECT that is always browse only', patches: ['if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }', 'lb_ui_open_browse(0);'] },
+    { name: 'not loading the saved score at boot', patches: ['        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);\n', ''] },
+  ]);
+  H.verify(check, 'the campaign clock is saved during a dive, so a reload cannot refund it', chkClock, src, [
+    { name: 'no periodic save of the clock', patches: ['    if (g_camp_timed && g_camp_ticks % 60 == 0) { save(SAV_CAMP_TICKS, g_camp_ticks + 1); }\n', ''] },
+    { name: 'saving the clock only every 4,096 ticks', patches: ['g_camp_ticks % 60 == 0', 'g_camp_ticks % 4096 == 0'] },
+  ]);
+  H.verify(check, 'the hint names the board score on the Warden summary and on the title', chkEndHint, src, [
+    { name: 'the plain hint on the summary', patches: ['{ lb_end_hint(101); }', '{ lb_ui_draw_hint(101); }'] },
+    { name: 'the plain hint on the title', patches: ['    lb_end_hint(38);', '    lb_ui_draw_hint(38);'] },
   ]);
 };

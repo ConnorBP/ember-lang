@@ -86,7 +86,7 @@ const T_BELL: i64 = 13;
 const T_PORTAL_UP: i64 = 14;
 const T_PORTAL_DN: i64 = 15;
 
-// ---- Save Slots (0..9) ----
+// ---- Save Slots (0..10) ----
 const SAV_BEST_SCORE: i64 = 0;
 const SAV_MAGIC: i64 = 1;
 const SAV_PEARLS: i64 = 2;
@@ -97,6 +97,7 @@ const SAV_BEST_DEPTH: i64 = 6;
 const SAV_DIVES: i64 = 7;
 const SAV_GATE_MASK: i64 = 8;
 const SAV_CAMP_TICKS: i64 = 9;   // campaign dive ticks + 1 (0 = a save from before the Scoreboard, never timed)
+const SAV_WARDEN_POST: i64 = 10; // the Warden's board score while it is not posted yet (0 = nothing waiting)
 const SAVE_MAGIC_VAL: i64 = 1414095921;
 
 // ---- Global Scoreboard (board "main": campaign time to the Warden, see tw_board_score) ----
@@ -105,6 +106,16 @@ const LB_BOARDS: i64 = 1;
 const TW_PAR_SECS: i64 = 3600;   // dive-seconds of par; every second under par is worth 10 points
 fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
 fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// The run-end screen's hint. Online, once the run has a board score it names the number SELECT will post, which
+// is not always the score the screen shows. Offline it draws nothing, like lb_ui_draw_hint.
+fn lb_end_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+}
 
 // ---- Sprite Slots (0..39) ----
 const SPR_SUB_IDLE: i64 = 0;
@@ -196,6 +207,7 @@ global g_zone_unlock: i64 = 1;
 global g_best_depth: i64 = 0;
 global g_camp_ticks: i64 = 0;       // dive ticks of the whole campaign (counted where player_update runs)
 global g_camp_timed: bool = true;   // false on a save made before the Scoreboard: its campaign time is unknown
+global g_wd_post: i64 = 0;          // the Warden's board score that is saved (slot 10) until a post of it is accepted
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
 global g_dives: i64 = 0;
 global g_gate_mask: i64 = 0;
@@ -2294,6 +2306,8 @@ fn grapple_update() {
 
 fn player_update() {
     g_camp_ticks += 1;   // the campaign clock: only dive ticks where the bathysphere is steered
+    // saved once a second, so reloading a dive loses at most a second of it (and cannot refund the time)
+    if (g_camp_timed && g_camp_ticks % 60 == 0) { save(SAV_CAMP_TICKS, g_camp_ticks + 1); }
     if (p_invuln > 0) { p_invuln -= 1; }
     if (p_portal_cd > 0) { p_portal_cd -= 1; }
 
@@ -2628,12 +2642,13 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
-    lb_ui_draw_hint(38);
+    lb_end_hint(38);
 }
 
 fn tick_title() {
     if (btnp(SELECT) && lb_available() != 0) {
-        lb_ui_open_browse(0);
+        // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
+        if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
         return;
     }
     if (btnp(BTN_A) || btnp(START)) {
@@ -2998,7 +3013,7 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
-    if (g_dive_warden && g_mode_t > 24) { lb_ui_draw_hint(101); }
+    if (g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }
 }
 // --- end import: harbour.ember ---
 // --- begin import: render.ember ---
@@ -3836,7 +3851,7 @@ fn lb_ui_draw_hint(y: i64) {
 }
 // --- end import: scoreboard.ember ---
 
-// ---- Save / Load Persistence (slots 0..9) ----
+// ---- Save / Load Persistence (slots 0..10) ----
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
         g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
@@ -3855,6 +3870,7 @@ fn load_progress() {
         let ct: i64 = load(SAV_CAMP_TICKS);
         g_camp_timed = ct > 0;
         g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
+        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);
     } else {
         g_best_score = 0;
         g_pearls = 0;
@@ -3869,6 +3885,7 @@ fn load_progress() {
         g_gate_mask = 0;
         g_camp_timed = true;
         g_camp_ticks = 0;
+        g_wd_post = 0;
     }
 }
 
@@ -3933,7 +3950,14 @@ fn dive_finish(extracted: bool) {
     }
     commit_score_live();
     save_progress();
-    lb_ui_run_end(g_dive_warden ? tw_board_score() : 0, 0);
+    // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
+    // or being offline then does not lose it, and the title offers it again on the next boot.
+    let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    lb_ui_run_end(wd_score, 0);
+    if (wd_score > 0) {
+        g_wd_post = wd_score;
+        save(SAV_WARDEN_POST, wd_score);
+    }
     g_paused = false;
     g_minimap = false;
     g_mode_t = 0;
@@ -3979,6 +4003,7 @@ fn tick_pause() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
+    lb_ui_run_end(g_wd_post, 0);   // a Warden score that was never posted is offered again from the title
     g_mode = MODE_TITLE;
     g_mode_t = 0;
     g_paused = false;
@@ -4004,6 +4029,11 @@ fn tick() {
     if (g_lb_open) {
         sfx_tick();
         let open_now: bool = lb_ui_tick();
+        // the board took the saved Warden score: nothing is waiting any more
+        if (g_wd_post > 0 && g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post) {
+            g_wd_post = 0;
+            save(SAV_WARDEN_POST, 0);
+        }
         if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
         if (open_now) { lb_ui_draw(); }
         return;
