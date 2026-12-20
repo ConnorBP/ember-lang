@@ -24,13 +24,15 @@ const enc = new TextEncoder();
 let failures = 0, checks = 0, ticks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
+const maxOf = (a) => a.reduce((m, x) => (x > m ? x : m), 0);   // not Math.max(...a): full mode holds 450,000 samples and the spread overflows the stack
+const LIM = 1000000;   // plan 8.2: the real per-tick limit (1,000,000 units, 10,000,000 for the entry); the scratch runs use it too
 const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 
 const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 135 * 1024;   // step 1b's checkpoint (9.2): the stub must already fit under it
+const CHECKPOINT_BYTES = 135000;   // the plan's KB is 1,000 bytes   // step 1b's checkpoint (9.2): the stub must already fit under it
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 const partNames = fs.readdirSync(CART_DIR).filter((n) => n.endsWith('.ember')).sort();
 const parts = {};
@@ -174,24 +176,33 @@ section('2. lints');
   todo.forEach((l, i) => { if (/Romi's Castle/.test(l) && /^- \[/.test(l)) { todoLines.push(l); for (let j = i + 1; j < todo.length && !/^- \[/.test(todo[j]) && !/^#/.test(todo[j]); j++) todoLines.push(todo[j]); } });
   check(todoLines.length > 0, 'TODO.md has the Romi\'s Castle entry');
   check(Words.scanPronouns(todoLines.join('\n')).length === 0, 'the TODO entry: no pronoun ' + JSON.stringify(Words.scanPronouns(todoLines.join('\n'))));
+  check(Words.scanForbidden(todoLines.join('\n')).length === 0, 'the TODO entry: no forbidden word ' + JSON.stringify(Words.scanForbidden(todoLines.join('\n'))));
   const road = fs.readFileSync(path.join(REPO, 'docs', 'ROADMAP.md'), 'utf8');
   const rs = road.indexOf("## Romi's Castle");
   const re = road.indexOf('\n## ', rs + 4);
   check(rs >= 0, 'ROADMAP.md has the Romi\'s Castle section');
   const roadSec = road.slice(rs, re < 0 ? road.length : re);
   check(Words.scanPronouns(roadSec).length === 0, 'the ROADMAP section: no pronoun ' + JSON.stringify(Words.scanPronouns(roadSec)));
+  // no exemption for the user's quoted request: the section paraphrases it (the plan is the one text the forbidden lint skips, plan 8.3)
+  check(Words.scanForbidden(roadSec).length === 0, 'the ROADMAP section: no forbidden word ' + JSON.stringify(Words.scanForbidden(roadSec)));
   const plan = fs.readFileSync(path.join(REPO, 'docs', 'planning', 'plan_ROMIS_CASTLE.md'), 'utf8');
   check(Words.scanPronouns(plan).length === 0, 'the plan: no pronoun ' + JSON.stringify(Words.scanPronouns(plan)));
   // the guide's remix section arrives in step 6 (11, item 20); its heading is checked then
   const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'utf8');
   const gs = guide.indexOf("Romi's Castle");
-  if (gs >= 0) check(Words.scanPronouns(guide.slice(gs)).length === 0, 'the guide section: no pronoun');
+  if (gs >= 0) {
+    check(Words.scanPronouns(guide.slice(gs)).length === 0, 'the guide section: no pronoun');
+    check(Words.scanForbidden(guide.slice(gs)).length === 0, 'the guide section: no forbidden word ' + JSON.stringify(Words.scanForbidden(guide.slice(gs))));
+  }
   // the word lists themselves are sane: a planted pronoun and a planted forbidden word are caught, and ordinary words are not
   check(Words.scanPronouns('the hero said hi\nthey went on').length === 0 && Words.scanPronouns('and ' + 'H' + 'er wings').length === 1 && Words.scanPronouns('h' + 'is').length === 1, 'the pronoun lint catches a planted word and spares "the", "they" and "other"');
+  // the boundary is letters and digits only: contractions, quotes and snake_case do not hide a pronoun (planted by pieces so this file stays clean)
+  const hide = ["sh" + "e'd fly", "h" + "e'll go", "sh" + "e'll go", "h" + "e'd go", "'h" + "er wings'", "h" + "er_x", "H" + "ER'S", "(h" + "is)", "a_sh" + "e_b"];
+  check(hide.every((t) => Words.scanPronouns(t).length >= 1), 'the pronoun lint catches contractions, quoted words and snake_case: ' + hide.map((t) => Words.scanPronouns(t).length).join(','));
   check(Words.scanForbidden('a plain castle').length === 0 && Words.scanForbidden('the ' + 'Ma' + 'rio pipe').length === 1, 'the forbidden-word lint catches a planted word');
   // the intro: every line at most 40 columns, and INTRO_CHARS is the sum of the nine lines
   const introLines = [...parts['title.ember'].matchAll(/ui_typed_line\("([^"]*)"/g)].map((m) => m[1]);
-  check(introLines.length === 9 && introLines.every((l) => l.length <= 40), 'the intro is nine lines of at most 40 columns');
+  check(introLines.length === 9 && introLines.every((l) => l.length <= 37), 'the intro is nine lines of at most 37 columns (x = 10 and 4 px glyphs fit 37 in 160 px)');
   check(+/const INTRO_CHARS: i64 = (\d+);/.exec(parts['title.ember'])[1] === introLines.reduce((s, l) => s + l.length, 0), 'INTRO_CHARS is the sum of the intro lines');
 }
 
@@ -344,7 +355,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
   s0 = S.st(0);
   check(s0.svstatus === 0 && s0.row === 1, 'a valid save with the intro seen boots VALID on CONTINUE (row ' + s0.row + ')');
-  // every single-bit flip in slots 0..30 fails the checksum: the JS copy over all 31 x 31 flips, the cart over a spread of them
+  // every single-bit flip in slots 0..30 fails the checksum: the JS copy over all 31 x 31 flips, the cart over a spread of them (bit 31 is the negative-slot rule)
   const base = validBlock({ 1: 0x2345, 3: 0x155555, 4: 0x0f0f0f0, 5: 777, 11: 0x1abcd, 12: 0x35, 14: 0x1234567, 23: 0x5c }).map((p) => p[1]);
   let flipsOk = true;
   for (let s = 0; s < 31; s++) for (let b = 0; b < 31; b++) {
@@ -354,7 +365,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   check(flipsOk, 'every one of the 961 single-bit flips in slots 0..30 changes the JS checksum');
   let badOk = true, badN = 0;
   for (let s = 0; s <= 31; s++) {
-    for (const b of [0, 5, 15, 30]) {
+    // bit 31 of every slot is covered by the negative-slot rule (the checksum hashes bits 0..30); a spread of the other bits,
+    // and every one of the 32 bits for three slots
+    for (const b of ((s === 5 || s === 7 || s === 20) ? Array.from({ length: 32 }, (_, k) => k) : [0, 5, 15, 30, 31])) {
       const blk = base.slice(); blk[s] ^= (1 << b);
       S.start(INSTR, { saves: blk.map((v, i) => [i, v]) });
       const st = S.st(0);
@@ -401,13 +414,13 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     if (!(st.svstatus === 0 && inRange && same)) { clampOk = false; console.log('   clamp ' + v + ' status ' + st.svstatus + ' mismatch at ' + want.findIndex((x, i) => i > 0 && m[i] !== x)); }
   }
   check(clampOk, 'every field is clamped on load: planted out-of-range values come back in range, as the layout says');
-  // negative planted values (an int32 slot can read negative) are also tamed
+  // a negative slot (bit 31 set) is a bad save, whatever the checksum says: the cart only writes 0..2^31-1
   {
     const blk = junk(0); for (let i = 1; i < 31; i++) blk[i] = -1 - i; blk[31] = jsChecksum(blk);
     S.start(INSTR, { saves: blk.map((x, i) => [i, x | 0]) });
-    S.st(0);
+    const stn = S.st(0);
     const m = S.mirror();
-    check(m.every((x) => x >= 0 && x <= 2147483647), 'negative planted slots come back non-negative');
+    check(stn.svstatus === 2 && m.every((x) => x >= 0 && x <= 2147483647), 'negative planted slots boot BAD (NEW SAVE) and the mirror is a clean new save');
   }
   // the checksum of the cart equals the JS copy over random blocks (op 2 reads the mirror after the load clamp: use a clamp-stable block)
   {
@@ -458,6 +471,39 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const v0 = S.st(0).vol;
   s = S.play([[41, L]]);
   check(s.vol === v0 - 5, 'a held direction repeats at ticks 1, 16, 24, 32 and 40: 5 steps (volume ' + v0 + ' -> ' + s.vol + ')');
+
+  // a press on the last fade tick, or the first tick after it, is not lost (FADE-DROPPED-PRESS): the fade keeps collecting arms
+  for (const gap of [23, 24, 25]) {   // the tap lands on tick 26 (the last fade tick), 27 and 28
+    S.start(INSTR);
+    S.st(0);
+    S.play([[1, A], [1, 0]]);                           // NEW GAME on tick 2; tick 3 idle
+    const sb = S.play([[gap - 1, 0]]);
+    const sa = S.play([[1, A], [1, 0]]);
+    check(sa.skip === 1 && sa.mode === 6, 'a fresh A tap on tick ' + (gap + 3) + ' after NEW GAME (fade ' + sb.fade + ' before it) registers in the intro (skip ' + sa.skip + ')');
+  }
+  // the erase prompt: the toggle and the confirm are exclusive in a tick, and the confirm answers what the last frame showed
+  {
+    const prog = validBlock({ 1: (1 << 10) | 0x35, 5: 1234, 7: 4242, 23: 9 });
+    S.start(INSTR, { saves: prog });
+    S.st(0);
+    s = S.play([[1, U], [1, 0], [1, A], [1, 0]]);
+    check(s.scr === 3 && s.erase === 0, 'the START OVER? prompt is up on NO');
+    s = S.play([[1, D | A]]);
+    check(s.fade === 0 && s.scr === 0 && s.erase === 0, 'DOWN and A together on the prompt confirm NO (what the frame showed), they do not flip it and erase (scr ' + s.scr + ', erase ' + s.erase + ', fade ' + s.fade + ')');
+    s = S.play([[1, 0], [40, 0], [1, ST], [1, 0], [10, 0]]);
+    check(S.slot(5) === 1234 && S.slot(7) === 4242, 'the save is intact after that tap');
+    // a held DOWN repeats the toggle on tick 1, 16, 24 of the hold; A on a repeat tick answers the frame before
+    S.start(INSTR, { saves: prog });
+    S.st(0);
+    S.play([[1, U], [1, 0], [1, A], [1, 0]]);
+    let shown = 0, confirmed = null;
+    for (let i = 1; i <= 24; i++) {
+      const prev = S.st(D | (i === 24 ? A : 0));
+      if (i === 23) shown = prev.erase;
+      if (i === 24) confirmed = prev;
+    }
+    check(confirmed.fade === 0 || shown === 1, 'A on a repeat tick of a held DOWN confirms what the frame before showed (shown ' + shown + ', fade ' + confirmed.fade + ', scr ' + confirmed.scr + ')');
+  }
 
   // ===================================================================================================================
   section('6. the title and its menus by masks; the scoreboard path (LIST-1)');
@@ -522,7 +568,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // the scoreboard path, exactly as leaderboard_test.cjs:449-467 runs it for every cart in arcadeCarts
   const M = Rl.M;
   const mkt = CartMarket.create({ M, fetchFn: () => Promise.reject(new Error('offline')), baseUrl: 'http://127.0.0.1:9/api/v1' });
-  Rl.start(cartSrc);
+  Rl.start(cartSrc, { lim: LIM });
   check(mkt.setActiveCart('romis_castle', '', 100) === true && M._ec_lb_available() === 1, 'the cart can be linked to the leaderboards (lb_available 1)');
   M._ec_lb_take_request();
   Rl.tick(0);
@@ -579,6 +625,37 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(LB.isValidLeaderboardSlug('romis_castle'), 'romis_castle is a valid leaderboard slug');
   }
 
+  // text never lands on other text or art (UI-OVERLAPS): counted in the framebuffer, palette indexes
+  {
+    const C = cartConsts().env;
+    const px = (rect, cols) => { const f = S.fb(); let n = 0; for (let y = rect[1]; y < rect[1] + rect[3]; y++) for (let x = rect[0]; x < rect[0] + rect[2]; x++) if (cols.indexOf(f[y * 160 + x]) >= 0) n++; return n; };
+    // 1. NEW SAVE takes the subtitle's line: with the notice up the subtitle (FOG) is gone from its rows and AMBER glyphs are there
+    S.start(INSTR, { saves: [[0, 0x524D4301], [1, 5], [31, 12345]] });
+    S.st(0);
+    const band = [40, 30, 80, 9];
+    const withNotice = { amber: px(band, [C.AMBER]), fog: px(band, [C.FOG]) };
+    S.start(INSTR);
+    S.st(0);
+    const plain = { amber: px(band, [C.AMBER]), fog: px(band, [C.FOG]) };
+    check(withNotice.amber >= 20 && withNotice.fog <= plain.fog - 20 && plain.amber === 0, 'NEW SAVE and the subtitle do not share pixels: the notice shows amber ' + withNotice.amber + ' and FOG ' + withNotice.fog + ' against the subtitle\'s FOG ' + plain.fog);
+    // 2. with five rows (CONTINUE shown) the SEL: SCORES hint is not drawn inside the panel: STEEL below the panel edge is the border only
+    S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
+    S.st(0);
+    check(px([36, 139, 88, 4], [C.STEEL]) === 0, 'with five rows nothing but the panel border is drawn at the foot of the panel (the hint is hidden)');
+    // 3. TO BE CONTINUED: no text pixel (FROST, the text colour) over the lit windows' rows
+    S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
+    S.st(0);
+    S.play([[1, A], [1, 0], [30, 0]]);
+    const sT = S.st(0);
+    check(sT.mode === 1 && px([0, 64, 160, 14], [C.FROST]) === 0 && px([0, 98, 160, 14], [C.FROST]) > 20, 'TO BE CONTINUED: the second line sits below the horizon, clear of the lit windows');
+    // 4. the intro: no star pixel between the glyphs of the typed text
+    S.start(INSTR);
+    S.st(0);
+    S.play([[1, A], [1, 0], [40, 0], [1, A], [1, 0]]);
+    const sI = S.st(0);
+    check(sI.mode === 6 && sI.skip === 1 && px([8, 10, 150, 84], [C.FOG, C.MIST, C.SPARK]) === 0 && px([8, 10, 150, 84], [C.FROST]) > 500, 'the intro text has no star pixel between its glyphs');
+  }
+
   // ===================================================================================================================
   section('7. the A11 view probe, the build-cost numbers and hot reload');
   // ===================================================================================================================
@@ -595,11 +672,11 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   }
   {
     const t1 = Date.now();
-    Rl.start(cartSrc);
+    Rl.start(cartSrc, { lim: LIM });
     const loadMs = Date.now() - t1;
     console.log('   load (compile) ' + loadMs + ' ms, @entry ' + Rl.entryUnits + ' units');
     check(Rl.entryUnits <= 2000000, '@entry at most 2,000,000 units (' + Rl.entryUnits + ')');
-    Rl.start(cartSrc, { saves: validBlock({ 1: 1 << 10, 23: 9 }) });
+    Rl.start(cartSrc, { lim: LIM, saves: validBlock({ 1: 1 << 10, 23: 9 }) });
     for (let i = 0; i < 5; i++) Rl.tick(0);
     const rl = Rl.load(cartSrc, 0);
     check(rl.rc === 1 && rl.diag.trim() === '', 'a hot swap of the same source is PRESERVED (rc ' + rl.rc + ')');
@@ -624,7 +701,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const MASH = FULL ? 20000 : 5000;
   Rl.units = [];
   const mashRun = (name, maskAt) => {
-    Rl.start(cartSrc);
+    Rl.start(cartSrc, { lim: LIM });
     let trapped = null;
     try { for (let i = 0; i < MASH; i++) Rl.tick(maskAt(i)); } catch (e) { trapped = e.message; }
     check(trapped === null && Rl.other.length === 0, 'input-layer mash ' + name + ': no trap and no log line' + (trapped ? ' (' + trapped + ')' : ''));
@@ -639,30 +716,59 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // the hardware-legal family: one horizontal and one vertical bit at most, any of A and B, never START or SELECT
   const DIRS = { none: 0, R, L, U, D, UR: U | R, UL: U | L, DR: D | R, DL: D | L };
   const LEGAL_LEN = FULL ? 4000 : 500;
-  const legalRun = (name, maskAt) => {
-    Rl.start(cartSrc);
-    let trapped = null;
-    try { for (let i = 0; i < LEGAL_LEN; i++) Rl.tick(maskAt(i)); } catch (e) { trapped = e.message; }
+  // a save with progress: the intro seen, a plant of fields a wipe would zero (the CONTINUE row and the erase prompt are then reachable)
+  const PROGRESS = validBlock({ 1: (1 << 10) | 0x35, 5: 1234, 7: 4242, 23: 9 });
+  const legalStats = { runs: 0, never: 0, wiped: 0, earliest: -1, earliestName: '', stayed: 0 };
+  const legalRun = (name, maskAt, pre) => {
+    Rl.start(cartSrc, pre ? { lim: LIM, saves: PROGRESS } : { lim: LIM });
+    let trapped = null, lost = -1;
+    try {
+      for (let i = 0; i < LEGAL_LEN; i++) {
+        Rl.tick(maskAt(i));
+        if (pre && lost < 0 && (Rl.slot(5) !== 1234 || Rl.slot(7) !== 4242)) lost = i + 1;
+      }
+    } catch (e) { trapped = e.message; }
     check(trapped === null && Rl.other.length === 0, 'legal mash ' + name + ': no trap');
-    check(saveValid(Rl) && (Rl.slot(1) & 15) === 0, 'legal mash ' + name + ': the save is valid and Flutter is never obtained');
-  };
-  Object.keys(DIRS).forEach((dn) => legalRun('held ' + dn, () => DIRS[dn]));
-  const periods = [2, 4, 8, 16];
-  const toggleDirs = FULL ? Object.keys(DIRS) : ['none', 'R', 'L', 'UR'];
-  periods.forEach((P) => {
-    if (!FULL && P !== 2 && P !== 8) return;
-    toggleDirs.forEach((dn) => legalRun('A+B toggled at period ' + P + ' with ' + dn, (i) => DIRS[dn] | (((i % P) < P / 2) ? (A | B) : 0)));
-  });
-  [4, 15, 60].forEach((N) => {
-    for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
-      let x = seed * 7919 + N, cur = 0;
-      const next = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x >> 8; };
-      legalRun('walker N=' + N + ' seed ' + seed, (i) => {
-        if (i % N === 0) { const h = [0, L, R][next() % 3], v = [0, U, D][next() % 3]; cur = h | v | (next() & 3 ? (next() & 3) << 4 : 0); }
-        return cur;
-      });
+    if (!pre) {
+      check(saveValid(Rl) && (Rl.slot(1) & 15) === 0, 'legal mash ' + name + ': the save is valid and Flutter is never obtained');
+    } else {
+      // from a save with progress no ability is ever gained (a wipe is allowed: it is reported, not hidden); the block stays valid
+      check(saveValid(Rl) && ((Rl.slot(1) & 15) & ~5) === 0, 'legal mash from a save with progress ' + name + ': the save is valid and no ability is gained');
+      legalStats.runs++;
+      if (lost >= 0) { legalStats.wiped++; if (legalStats.earliest < 0 || lost < legalStats.earliest) { legalStats.earliest = lost; legalStats.earliestName = name; } }
+      else legalStats.never++;
     }
-  });
+  };
+  const family = (pre) => {
+    Object.keys(DIRS).forEach((dn) => legalRun('held ' + dn, () => DIRS[dn], pre));
+    const periods = [2, 4, 8, 16];
+    const toggleDirs = FULL ? Object.keys(DIRS) : ['none', 'R', 'L', 'UR'];
+    periods.forEach((P) => {
+      if (!FULL && P !== 2 && P !== 8) return;
+      toggleDirs.forEach((dn) => legalRun('A+B toggled at period ' + P + ' with ' + dn, (i) => DIRS[dn] | (((i % P) < P / 2) ? (A | B) : 0), pre));
+    });
+    // A alone and B alone toggled (B wins over A, so A+B above can never confirm anything: these two can), and A and B alternating
+    [2, 8].forEach((P) => {
+      legalRun('A only toggled at period ' + P, (i) => ((i % P) < P / 2 ? A : 0), pre);
+      legalRun('B only toggled at period ' + P, (i) => ((i % P) < P / 2 ? B : 0), pre);
+      legalRun('A then B alternating at period ' + P, (i) => ((i % P) < P / 2 ? A : B), pre);
+      legalRun('A toggled with DOWN held at period ' + P, (i) => D | ((i % P) < P / 2 ? A : 0), pre);
+    });
+    [4, 15, 60].forEach((N) => {
+      for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
+        let x = seed * 7919 + N, cur = 0;
+        const next = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x >> 8; };
+        legalRun('walker N=' + N + ' seed ' + seed, (i) => {
+          if (i % N === 0) { const h = [0, L, R][next() % 3], v = [0, U, D][next() % 3]; cur = h | v | (next() & 3 ? (next() & 3) << 4 : 0); }
+          return cur;
+        }, pre);
+      }
+    });
+  };
+  family(false);
+  family(true);
+  console.log('   save margin (a hardware-legal mash from a save with progress, ' + LEGAL_LEN + ' ticks): ' + legalStats.runs + ' runs, progress kept in ' + legalStats.never + ', lost in ' + legalStats.wiped +
+    (legalStats.wiped ? ', earliest at tick ' + legalStats.earliest + ' (' + legalStats.earliestName + ')' : ''));
   console.log('   margins: no hub exists yet, so there is no farthest room or shrine distance to report; every run stays on the title and its sub-screens');
 
   // ===================================================================================================================
@@ -670,14 +776,14 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // ===================================================================================================================
   {
     const u = Rl.units;
-    const p99 = pctl(u, 0.99), mx = Math.max(...u);
+    const p99 = pctl(u, 0.99), mx = maxOf(u);
     console.log('   ' + u.length + ' ticks: p99 ' + p99 + ', max ' + mx + ' units');
     check(p99 <= 150000 && mx <= 300000, 'title and scene ticks: p99 ' + p99 + ' <= 150,000 and max ' + mx + ' <= 300,000');
     // the screens one by one on the instrumented session
     S.start(INSTR); S.units = [];
     S.play([[2, 0], [1, D], [1, 0], [1, A], [10, 0], [1, B], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [20, 0], [1, B], [30, 0]]);
     const u2 = S.units;
-    check(Math.max(...u2) <= 150000, 'a walk through the title, wing select and options peaks at ' + Math.max(...u2) + ' units');
+    check(maxOf(u2) <= 150000, 'a walk through the title, wing select and options peaks at ' + maxOf(u2) + ' units');
   }
 
   // ===================================================================================================================

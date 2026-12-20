@@ -21,10 +21,11 @@ const FORBIDDEN = [
   'piano tiles', 'magic tiles', 'dont tap the white tile', "don't tap the white tile", 'white tiles', 'white tile', 'black tiles',
 ];
 
-// whole-word matching of one entry, any case; entries with spaces or apostrophes match as phrases
+// whole-word matching of one entry, any case; entries with spaces or apostrophes match as phrases. Only letters and digits are word
+// characters: an apostrophe or an underscore next to a word does not hide it (she'd, 'her', her_x, HER'S all hit).
 function wordRegex(w) {
   const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp("(^|[^A-Za-z0-9_'])" + esc + "($|[^A-Za-z0-9_'])", 'i');
+  return new RegExp('(^|[^A-Za-z0-9])' + esc + '($|[^A-Za-z0-9])', 'i');
 }
 const PRONOUN_RES = PRONOUNS.map((w) => ({ w, re: wordRegex(w) }));
 const FORBIDDEN_RES = FORBIDDEN.map((w) => ({ w, re: wordRegex(w) }));
