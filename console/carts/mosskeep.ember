@@ -5760,6 +5760,10 @@ fn draw_title_scene() {
     lb_ui_draw_hint(125);
 }
 
+// --- begin import: panels.ember ---
+// Mosskeep: the title tick, the pause panel, the end panel and the frozen scene behind the Global Scoreboard.
+// Split out of main.ember so no part is over 600 lines; the code is unchanged and sits where it was.
+
 fn tick_title() {
     draw_title_scene();
     if (btnp(BTN_A) || btnp(START)) {
@@ -5852,6 +5856,7 @@ fn draw_frozen_scene() {
         draw_play_frame(0, 0);
     }
 }
+// --- end import: panels.ember ---
 
 // ---- Console lifecycle entrypoints ----
 @entry
