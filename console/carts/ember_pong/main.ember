@@ -114,7 +114,7 @@ fn tick() {
     draw_hud();
     draw_end_overlay();
     if (g_t > 24) {
-        lb_ui_draw_hint(124);
+        lb_end_hint(124);
         if (btnp(SELECT) && lb_available() != 0) {
             lb_ui_open_run();
             lb_ui_draw();

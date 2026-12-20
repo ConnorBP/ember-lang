@@ -168,6 +168,21 @@ module.exports = async function run(ctx) {
     say(s.mt === mt + 2, 'and on the next');
   }
 
+  // (f) the end screen's hint names the board score: two wins with different points draw different hint strips
+  // (the strip is y = 124..132; the screens differ only in the AI's points, so only the hint text can differ there)
+  function chkEndHint(s0, say) {
+    // the module is shared by every loaded cart, so a strip is read right after its match
+    const strip = (o) => { const m = match(s0, o); return { score: m.s.lb.runScore, h: H.rectHash(m.c.fb(), 24, 124, 112, 9) }; };
+    const a = strip({ at: 120, opt: 1, other: 0 });
+    const b = strip({ at: 120, opt: 1, other: 5 });
+    const a2 = strip({ at: 120, opt: 1, other: 0 });
+    say(a.score !== b.score && a.score > 0 && b.score > 0, 'two wins with different board scores (' + a.score + ', ' + b.score + ')');
+    say(a.h === a2.h, 'the same win draws the same hint strip');
+    say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two wins)');
+    const off = strip({ at: 120, opt: 1, other: 0, online: false });
+    say(off.h !== a.h, 'offline the end screen draws no hint');
+  }
+
   // (e) a rematch starts its own clock: the second match's speed bonus counts only its own play ticks
   function chkRematch(s0, say) {
     const cap = 'if (g_score0 > 3) { g_score0 = 3; } if (g_score1 > 3) { g_score1 = 3; }';
@@ -192,6 +207,9 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     say(second.lb.runScore === points(0, 0, second.mt) && second.lb.runScore > points(0, 0, second.mt + first.mt), 'and its points use only its own ticks, not the first match\'s (' + second.lb.runScore + ')');
   }
 
+  H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
+    { name: 'the plain hint on the end screen', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+  ]);
   H.verify(check, 'a rematch resets the match clock', chkRematch, src, [
     { name: 'not resetting g_match_ticks in start_match', patches: ['    g_match_ticks = 0;\n    lb_ui_run_begin();', '    lb_ui_run_begin();'] },
   ]);
