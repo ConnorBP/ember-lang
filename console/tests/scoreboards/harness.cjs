@@ -11,6 +11,7 @@
 //
 // A field expression is Ember code that evaluates to an integer; wrap a bool with sbx_b(...).
 // `inject` is Ember code that runs at the start of every tick, before the cart's own tick (it sees the cart's globals).
+// `extra` is Ember code appended to the cart (helper functions the field expressions can call).
 const fs = require('fs');
 const path = require('path');
 
@@ -43,12 +44,13 @@ function findHead(src) {
 }
 
 // wrap the cart's tick: inject, the cart's own tick, then a dump of the overlay's globals and the cart's fields
-function instrument(src, fields, inject, withLb) {
+function instrument(src, fields, inject, withLb, extra) {
   const head = findHead(src);
   const all = (withLb ? LB_FIELDS : []).concat(Object.entries(fields || {}));
   const names = all.map((f) => f[0]);
   const body = all.map((f) => `    tracen(${f[1]});`).join('\n');
   const wrapper = `
+${extra || ''}
 fn sbx_b(v: bool) -> i64 { return v ? 1 : 0; }
 fn sbx_inject() {
 ${inject ? '    ' + inject : ''}
@@ -69,7 +71,7 @@ async function openModule(modulePath) {
 
 function loadCart(M, opts) {
   const o = Object.assign({ online: false, seed: 42, fields: {}, inject: '', withLb: true, slug: 'ember_spark' }, opts);
-  const ins = instrument(o.src, o.fields, o.inject, o.withLb);
+  const ins = instrument(o.src, o.fields, o.inject, o.withLb, o.extra);
 
   // the market buffer is one shared block: pack several C strings into it and return their pointers
   function strs(list) {
