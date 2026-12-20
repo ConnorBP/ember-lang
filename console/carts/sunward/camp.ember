@@ -473,7 +473,7 @@ fn draw_summary() {
         num(g_stage_medals_new);
     }
 
-    if (win && g_mode_t >= 15) { lb_ui_draw_hint(108); }
+    if (win && g_mode_t >= 15) { lb_end_hint(108); }
 
     color(C_TIDE);
     cursor(32, 118);

@@ -251,6 +251,26 @@ module.exports = async function run(ctx) {
     { name: 'a defeat that submits the total', patches: ['    lb_ui_run_end(0, 0);\n    g_mode = MODE_DEFEAT;', '    lb_ui_run_end(sw_board_total() + 1, 0);\n    g_mode = MODE_DEFEAT;'] },
     { name: 'removing the new-stage latch reset', patches: ['fn start_stage(st: i64, from_camp: bool) {\n    lb_ui_run_begin();\n', 'fn start_stage(st: i64, from_camp: bool) {\n'] },
   ]);
+  // (e) the end screen's hint names the board score (the campaign total, not the stage score the screen shows): two
+  // victories with different totals draw different hint strips (y = 108..116)
+  function chkEndHint(s0, say) {
+    // the module is shared by every loaded cart, so a strip is read right after its screen
+    const strip = (online, stage, base) => {
+      const c = load(s0, online);
+      c.tick(0);
+      const s = toVictory(c, stage, base);
+      return { score: s.lb.runScore, h: H.rectHash(c.fb(), 24, 108, 112, 9) };
+    };
+    const a = strip(true, 2, 600), b = strip(true, 2, 1500), a2 = strip(true, 2, 600);
+    say(a.score !== b.score && a.score > 0 && b.score > 0, 'two victories with different totals (' + a.score + ', ' + b.score + ')');
+    say(a.h === a2.h, 'the same victory draws the same hint strip');
+    say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two victories)');
+    say(strip(false, 2, 600).h !== a.h, 'offline the victory screen draws no hint');
+  }
+
+  H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
+    { name: 'the plain hint on the victory screen', patches: ['{ lb_end_hint(108); }', '{ lb_ui_draw_hint(108); }'] },
+  ]);
   H.verify(check, 'the metric: the stage-7 stall is capped, the total is the sum of the stage bests', chkMetric, src, [
     { name: 'removing the g_turn <= MAX_TURNS cap on the +50 a turn', patches: ['if (g_turn <= MAX_TURNS) { g_stage_score += 50; }', 'g_stage_score += 50;'] },
     { name: 'posting only the stage just won', patches: ['lb_ui_run_end(sw_board_total(), 0);\n    g_mode = MODE_VICTORY;', 'lb_ui_run_end(g_stage_score, 0);\n    g_mode = MODE_VICTORY;'] },
