@@ -1,0 +1,156 @@
+#!/bin/bash
+# emberpocket/ans13_probe.sh - collect the facts the Ember Pocket ANS13 port needs from the real device.
+#
+# It only READS the system and writes ONE file: emberpocket/probe.txt (next to this script). It installs nothing, changes no
+# setting and runs nothing but read-only commands and, for the loader check, "ember_pocket_native --help" (prints and exits).
+# Run it from the ports menu ("Ember Pocket Probe.sh") or from a shell:  bash emberpocket/ans13_probe.sh
+# Then copy emberpocket/probe.txt from the SD card and send it back.
+
+SELF="${BASH_SOURCE[0]:-$0}"
+DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
+OUT="$DIR/probe.txt"
+BIN="$DIR/ember_pocket_native"
+
+sect() { printf '\n===== %s =====\n' "$1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+run() { printf '$ %s\n' "$*"; "$@" 2>&1; }          # print the command, then its output (stderr included)
+tmo() { if have timeout; then timeout 5 "$@"; else "$@"; fi; }
+
+# SDL 2.0.x builds the joystick GUID of an evdev pad from bus/vendor/product/version, each 16 bit little endian, zero-padded.
+sdl_guid() { # bus vendor product version (hex, as in /proc/bus/input/devices)
+  local b=$((16#$1)) v=$((16#$2)) p=$((16#$3)) r=$((16#$4))
+  printf '%02x%02x0000%02x%02x0000%02x%02x0000%02x%02x0000' \
+    $((b & 255)) $((b >> 8)) $((v & 255)) $((v >> 8)) $((p & 255)) $((p >> 8)) $((r & 255)) $((r >> 8))
+}
+
+{
+echo "Ember Pocket ANS13 probe  $(date 2>/dev/null)"
+echo "probe script: $SELF  (writes only $OUT)"
+
+sect "os-release"
+cat /etc/os-release 2>&1
+for f in /etc/issue /etc/emuelec-release /etc/arkos-release; do [ -r "$f" ] && { echo "-- $f"; cat "$f"; }; done
+
+sect "uname -a / cpu / board"
+uname -a 2>&1
+[ -r /proc/device-tree/model ] && { printf 'device-tree model: '; tr -d '\0' < /proc/device-tree/model; echo; }
+[ -r /proc/device-tree/compatible ] && { printf 'device-tree compatible: '; tr '\0' ' ' < /proc/device-tree/compatible; echo; }
+grep -m6 -E '^(model name|Features|CPU implementer|CPU part|Hardware)' /proc/cpuinfo 2>&1
+have nproc && echo "cores: $(nproc)"
+
+sect "glibc (ldd --version)"
+if have ldd; then ldd --version 2>&1 | head -2; else echo "no ldd"; fi
+for l in /lib/aarch64-linux-gnu/libc.so.6 /lib/libc.so.6 /lib64/libc.so.6 /usr/lib/libc.so.6; do
+  [ -e "$l" ] && { echo "-- $l"; ls -l "$l"; tmo "$l" 2>&1 | head -1; }
+done
+
+sect "memory"
+have free && free -m 2>&1
+grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal)' /proc/meminfo 2>&1
+
+sect "user"
+echo "whoami: $(whoami 2>&1)"
+echo "id: $(id 2>&1)"
+echo "sudo: $(command -v sudo || echo none)"
+echo "bash: ${BASH_VERSION:-unknown}"
+
+sect "libSDL2 (files and versions)"
+for d in /usr/lib /usr/lib64 /lib /lib64 /usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu /usr/local/lib /opt/lib /usr/lib/arm-linux-gnueabihf /storage/.config/emuelec/lib /storage/roms/ports/lib "$DIR/libs"; do
+  [ -d "$d" ] && ls -l "$d"/libSDL2* 2>/dev/null
+done
+if have ldconfig; then echo "-- ldconfig -p"; ldconfig -p 2>/dev/null | grep -iE 'libSDL2|libEGL|libGLES|libgbm|libmali|libdrm|libasound'; fi
+have sdl2-config && echo "sdl2-config --version: $(sdl2-config --version 2>&1)"
+if have dpkg; then echo "-- dpkg"; dpkg -l 2>/dev/null | grep -iE 'libsdl2|libmali|libegl|libgles|libgbm'; fi
+for l in /usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0 /usr/lib/libSDL2-2.0.so.0 /lib/libSDL2-2.0.so.0 /usr/lib64/libSDL2-2.0.so.0; do
+  [ -e "$l" ] && { echo "-- $l"; ls -lL "$l"; grep -aoE 'SDL-[0-9]+\.[0-9]+\.[0-9]+|hg-[0-9]+:[0-9a-f]+|[0-9]\.[0-9]+\.[0-9]+-[a-z0-9]+' "$l" 2>/dev/null | sort -u | head -5; }
+done
+
+sect "the port binary (does it start on this loader?)"
+if [ -f "$BIN" ]; then
+  ls -l "$BIN"
+  if have ldd; then echo "-- ldd"; ldd "$BIN" 2>&1; fi
+  echo "-- ember_pocket_native --help (first line; rc follows)"
+  tmo "$BIN" --help 2>&1 | head -1
+  echo "rc: ${PIPESTATUS[0]}   (126 = not executable here / noexec mount; 127 = loader or library missing)"
+else
+  echo "no $BIN"
+fi
+
+sect "input devices (SDL names/GUIDs)"
+echo "(SDL 2.0.x joystick name = the evdev name below; the GUID is computed the way SDL does.)"
+[ -d /dev/input ] && run ls -l /dev/input
+[ -d /dev/input/by-path ] && run ls -l /dev/input/by-path
+if [ -r /proc/bus/input/devices ]; then
+  name=""; bus=""; ven=""; pro=""; ver=""; handlers=""
+  while IFS= read -r line; do
+    case "$line" in
+      I:*) bus="${line#*Bus=}"; bus="${bus%% *}"; ven="${line#*Vendor=}"; ven="${ven%% *}"
+           pro="${line#*Product=}"; pro="${pro%% *}"; ver="${line#*Version=}"; ver="${ver%% *}" ;;
+      N:*) name="${line#*Name=}" ;;
+      H:*) handlers="${line#*Handlers=}" ;;
+      "")  if [ -n "$name" ]; then
+             case "$handlers" in
+               *js[0-9]*|*joydev*) kind="joystick" ;;
+               *) kind="" ;;
+             esac
+             case "$name$handlers" in
+               *oypad*|*amepad*|*ontroller*|*joystick*|*js[0-9]*|*keys*|*Advance*) kind="${kind:-input}"; show=1 ;;
+               *) show=0 ;;
+             esac
+             if [ "$show" = 1 ]; then
+               g="$(sdl_guid "$bus" "$ven" "$pro" "$ver" 2>/dev/null)"
+               known="no"
+               [ -f "$DIR/gamecontrollerdb.txt" ] && grep -qi "^$g," "$DIR/gamecontrollerdb.txt" && known="YES (in gamecontrollerdb.txt)"
+               echo "device: $name | handlers:$handlers | Bus=$bus Vendor=$ven Product=$pro Version=$ver"
+               echo "SDL GUID: $g | in shipped db: $known"
+             fi
+           fi
+           name=""; handlers="" ;;
+    esac
+  done < /proc/bus/input/devices
+  echo "-- full /proc/bus/input/devices"
+  cat /proc/bus/input/devices 2>&1
+fi
+
+sect "display (framebuffer / DRM)"
+for fb in /sys/class/graphics/fb*; do
+  [ -d "$fb" ] || continue
+  echo "$fb: size=$(cat "$fb/virtual_size" 2>/dev/null) bpp=$(cat "$fb/bits_per_pixel" 2>/dev/null) name=$(cat "$fb/name" 2>/dev/null) rotate=$(cat "$fb/rotate" 2>/dev/null)"
+done
+have fbset && fbset -s 2>&1
+for m in /sys/class/drm/card*-*/modes; do [ -r "$m" ] && echo "$m: $(head -3 "$m" | tr '\n' ' ') status=$(cat "$(dirname "$m")/status" 2>/dev/null)"; done
+[ -d /dev/dri ] && run ls -l /dev/dri
+for e in /sys/class/graphics/fb0/modes /sys/class/graphics/fb0/stride; do [ -r "$e" ] && echo "$e: $(cat "$e" 2>/dev/null | head -3 | tr '\n' ' ')"; done
+
+sect "storage / mounts (noexec? FAT/exFAT?)"
+mount 2>/dev/null | grep -E ' /(roms|storage|userdata|boot|opt|dev/shm|tmp)[^ ]* ' | head -20
+echo "script dir mount: $(df "$DIR" 2>/dev/null | tail -1)"
+
+sect "PortMaster (control.txt)"
+found=0
+for c in /opt/system/Tools/PortMaster /opt/tools/PortMaster "${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster" /roms/ports/PortMaster \
+         /roms2/ports/PortMaster /storage/roms/ports/PortMaster /roms/tools/PortMaster /roms2/tools/PortMaster /storage/roms/tools/PortMaster \
+         "$DIR/../PortMaster" "$DIR/../tools/PortMaster" "$DIR/../../tools/PortMaster"; do
+  if [ -d "$c" ]; then
+    echo "PortMaster dir: $c   version: $(cat "$c/version" 2>/dev/null)   control.txt: $([ -f "$c/control.txt" ] && echo YES || echo no)"
+    [ -f "$c/control.txt" ] && found=1
+  fi
+done
+echo "control.txt found anywhere: $([ "$found" = 1 ] && echo YES || echo NO)"
+for g in /opt/inttools/gptokeyb /opt/system/Tools/PortMaster/gptokeyb /opt/tools/PortMaster/gptokeyb; do [ -e "$g" ] && echo "gptokeyb: $g"; done
+[ -e /dev/uinput ] && ls -l /dev/uinput
+
+sect "environment (display/audio drivers)"
+env 2>/dev/null | grep -E '^(SDL_|XDG_RUNTIME_DIR|DISPLAY|WAYLAND|HOME=|PATH=|LD_LIBRARY_PATH)' | sort
+[ -d /proc/asound ] && { echo "-- /proc/asound/cards"; cat /proc/asound/cards 2>&1; }
+
+sect "last 50 lines of the port log ($DIR/log.txt)"
+if [ -f "$DIR/log.txt" ]; then tail -n 50 "$DIR/log.txt" 2>&1; else echo "(no log.txt yet: start Ember Pocket once, then run the probe again)"; fi
+
+echo
+echo "end of probe"
+} > "$OUT" 2>&1
+
+echo "Probe written: $OUT"
+sleep 3
+exit 0
