@@ -2106,3 +2106,11 @@ where there are white and black tiles like a piano". Romi is the hero, and Romi 
 4. **Plan** (`docs/planning/plan_ROMIS_CASTLE.md`, revision 2 after its review)
    - The trimmed scope is the default (22 hub rooms, 8 defence nights, 2 shooter stages), because the measured
      budget of the fuller draft exceeds the fuzz-time size ceiling; the defence wing is named the Lantern Wall.
+5. **Progress**
+   - Step 1a done: a title-only stub (NEW GAME shows "TO BE CONTINUED"; SELECT opens the `main` board from tick 2 of a
+     cold boot), the save layout with its checksum, the input layer, registration everywhere (checklist items 1-19 and the
+     `console-romis-castle` CI job) and `romis_castle_test.cjs` in the gate's third wave.
+   - A6 is a go: a scratch bundle padded to 450,022 bytes with real code compiles in 285 ms (wasm), embeds in both web
+     modules, boots under QEMU aarch64 and fuzzes in 1,458 CPU-s (2,534 for 492,665 bytes of code). Numbers and the small
+     deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Next: step 1b (the shared core, the harness, the hub skeleton).

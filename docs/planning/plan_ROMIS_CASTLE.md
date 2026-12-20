@@ -1730,8 +1730,8 @@ ticks so they do not depend on machine load; each test prints its tick count and
   |---|---|---|---|
   | `ci.yml` `console-web-modules` | the gate without the fuzz | 13 min 51 s on master run 50539799134 (2026-12-19; the gate step 13 min 38 s) | `timeout-minutes: 30` |
   | `ci.yml` `console-docs-insert-fuzz` | the fuzz alone | 17 min 13 s on the same run (the fuzz step 17 min 2 s) | `timeout-minutes: 45` |
-  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here | Cloudflare's Pages build time limit; the script's own comment says a Pages build is time-limited. The value is not in the repo: step 1a reads it from the Cloudflare dashboard or docs (a user check, 15 A10) and records it here |
-  | `.github/workflows/pages.yml:45` | the gate **with** the fuzz | never run (workflow_dispatch only; no runs listed) | no `timeout-minutes`, so GitHub's default job limit |
+  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here (this machine: about 8 min 36 s, step 1a) | **20 minutes**, Cloudflare's documented Pages build timeout (step 1a, A10); the script runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` |
+  | `.github/workflows/pages.yml:45` | the gate **with** the fuzz | never run (workflow_dispatch only; no runs listed); 23 min 8 s on this machine (step 1a) | no `timeout-minutes`, so GitHub's default job limit |
 
   The Cloudflare build runs the same gate on unknown hardware against an unknown limit, so the headroom there cannot be
   shown. The plan therefore takes the structural fallback now rather than waiting for a measurement: **only
@@ -1789,7 +1789,7 @@ the next table.
 
 | group | parts (KB) | KB | was |
 |---|---|---|---|
-| shared core (steps 1a, 1b) | `main` (4), `constants` (16: four wings' tuning), `input` (4), `save` (10), `romi_art` (6: 16 sprites, 13 of them 12x12), `ui` (10), `title` (10: title, intro, options, wing select, sealed cards, ending hook), `audio` (12: title about 2, `castle` near the 4 KB cap, `boss_hub` about 2, about 25 SFX about 4), `scoreboard` (9: UPDRAFT's copy) | 81 | 73 |
+| shared core (steps 1a, 1b) | `main` (2: header and imports only), `modes` (3: the boot, the tick, `mode_enter` and the curtain fade; step 1a added this part, measured 2 KB for the stub), `constants` (16: four wings' tuning), `input` (4), `save` (10), `romi_art` (6: 16 sprites, 13 of them 12x12), `ui` (10), `title` (10: title, intro, options, wing select, sealed cards, ending hook), `audio` (12: title about 2, `castle` near the 4 KB cap, `boss_hub` about 2, about 25 SFX about 4), `scoreboard` (9: UPDRAFT's copy) | 81 | 73 |
 | the Castle (steps 1b, 2a, 2b) | `hub_tiles` (10: MOSSKEEP's 16.5 KB tilemap cut to the subset), `hub_physics` (16), `hub_rooms_a`, `hub_rooms_b` (16: 22 rooms x 0.7 as one literal each), `hub_entities` (14: doors, lanterns, sockets, gates, motes, hearts, chalk, shrines, persistence), `hub_enemies` (18: 7 kinds x 2.5), `hub_boss_cob` (10), `hub_boss_bell` (10), `hub_art_tiles` (6: 24 tiles x 0.18 plus 8 zone palettes), `hub_art_foes` (8: 14 enemy frames x 0.23, 8 pick-ups x 0.18, the Cobwarden's 3 frames of 16x16, Bellmaw's 2 of 24x24), `hub_render` (10), `hub_map` (6) | 124 | 122 |
 | Glasskey Hall (step 3) | `k_play` (17: judging, holds, the window, the strike sparkle), `k_songs` (10: the four songs 6.6, `keys_menu` 1.5, `keys_fanfare` 0.5), `k_charts_a`, `k_charts_b` (12: 152 bars x 68 bytes, plus headers), `k_ui` (10), `k_art` (6: 18 sprites, the window art 16x16) | 55 | 54 |
 | the Lantern Wall (step 4) | `w_core` (16: grid, BFS, placement, economy), `w_units` (18: 8 builds at 3 levels, 6 enemies), `w_nights` (8: 3 maps, 8 night scripts at about 0.8), `w_ui` (12), `w_art` (15: 8 floor tiles and 16 builds at 16x16, 4 new enemy frames; the Dustling, Rattlekey, Thimble and Kite frames reuse the hub's define functions) | 69 | 66 |
@@ -1901,7 +1901,8 @@ overrun. That is why the trimmed scope is the default (0.4, item 11; 14.3).
     This is the path `leaderboard_test.cjs:449-467` runs for every cart in `arcadeCarts`, and `romis_castle_test.cjs`
     checks it too (8.3). The stub of step 1a already behaves this way.
 - `audio`: SFX (7.2) and the title and castle tunes.
-- `scoreboard`: UPDRAFT's `scoreboard.ember`, copied (tag in slots 58..63), with the board picker of 9.9.
+- `scoreboard`: UPDRAFT's `scoreboard.ember`, copied (tag in slots 58..63), with the board picker of 9.9. Step 1a changed the copy in two ways: it reads buttons through the input layer (`in_press`), and it takes the board as an argument (`lb_ui_open(score, can_submit, board)`, with `lb_ui_fetch`/`lb_ui_select` choosing among `main`, `keys`, `wall`, `flight`). Its "LIVE" and submit colours use GLOW instead of TIDE (TIDE is Romi's).
+- `modes` (added in step 1a): `mode_enter`/`mode_apply`/the 12+12-tick curtain fade, `@entry`, `@on_reload` and the one `@on_tick` dispatch of 9.4. `main.ember` keeps only the header comment and the import list, as 9.1 says.
 
 ### 9.4 Mode dispatch and the wing lifecycle
 
@@ -1991,6 +1992,12 @@ read 0. Every value the cart writes is in 0..2^31-1.
 - **Never index a global fixed array in a loop.** Take a view once per function (`let v: i16[] = g_w_hp[..];`) and pass
   the slice down: a global `i64[64]` indexed directly costs 352 units per entity per update, an `i64[]` view 32, an
   `i16[]` view of one field 16.
+  - **Step 1a measured it (A11): the probe compiles with zero warnings and zero log lines on both web modules**
+    (`console/tests/romis_castle_bots/view_probe.ember`, run by `romis_castle_test.cjs`). Two syntax rules came out of
+    it, and they bind every later part: an `i16` or `i32` array literal (a `const` table or a global) needs an element cast
+    (`[1 as i16, -2 as i16]`; a bare integer is "array element type mismatch (expected i16, got i64)"), and a read out of an
+    `i16[]`, `u8[]` or `i32[]` view needs `as i64` before it meets an `i64` ("assignment type mismatch (i64 = i16)"). `u8`
+    literals and `i64` tables need neither. The whole probe (8 tables, 4 views, 2 calls down) costs 1,641 units.
   - **No shipped cart uses `i16[]` views yet**, and the const tables here (direction tables, scripts, charts) are taken
     through views too, so this cart is the first to meet the const-view check at scale. Step 1a compiles a probe part
     with every view kind the plan uses (`i16[]`, `u8[]`, `i32[]`, `i64[]`, each over a global and over a `const` table,
@@ -2373,8 +2380,7 @@ after it go on.
    on master run 50539799134) to an estimated 25-30 minutes on every push and PR (9.2's table at 435-450 KB), and a new
    `console-romis-castle` job of about 6 minutes runs in parallel with it (8.9). The alternative is to run the wing
    tests only at reviews (full mode) and on demand, keeping only `romis_castle_test.cjs` on every PR.
-9. **The Cloudflare Pages build limit.** The value is not in the repo; the user confirms it from the dashboard in step
-   1a (A10), and 8.9 records it.
+9. **The Cloudflare Pages build limit.** Resolved in step 1a: Cloudflare documents a 20-minute build timeout for Pages, and `tools/build_pages_site.sh` runs the gate there without the fuzz (8.9, 16). The user may still confirm it from the dashboard.
 
 ## 15. Assumptions still to verify, and in which step
 
@@ -2385,17 +2391,87 @@ after it go on.
 | A3 | the cap on `order` entries; a song played once ends cleanly | **cap resolved**: `kMaxTuneOrder = 16` (`console_internal.hpp:25`), the longest order uses 6; the clean end is the cart's own `music_stop()` at the last step, tested in step 3 |
 | A4 | OFFSET ±12 covers native audio latency | the web side is bounded by the code; native needs a device; user check after step 3 |
 | A5 | `light(100)` on every bullet with the backlight at 40 has no cost cliff, and the light plane survives `cls` | step 5, first |
-| A6 | a 450 KB bundle compiles in good time, fits `@entry`, embeds in the web modules, loads under QEMU aarch64, and fuzzes within the stop rule | **step 1a, the go/no-go**, on a scratch bundle padded with real functions and string literals (not comments); re-checked every step on the real bundle |
+| A6 | a 450 KB bundle compiles in good time, fits `@entry`, embeds in the web modules, loads under QEMU aarch64, and fuzzes within the stop rule | **resolved GO in step 1a** (16: 1,458 CPU-s at 450,022 bytes, 2,534 at 492,665 all-code); the go/no-go was on a scratch bundle padded with real functions and string literals (not comments); re-checked every step on the real bundle |
 | A7 | slice views are not slow on the wasm2js module | step 1b, one spot check (no `bench.cjs` exists in this tree; a scratch driver on `ember_console_js.js`); then ms per tick on both modules at every step (10.3) |
-| A8 | several leaderboard boards per cart | step 1a |
+| A8 | several leaderboard boards per cart | **resolved** in step 1a: yes, four boards (16) |
 | A9 | fuzz scaling | **measured** (exponent about 1.7-2.3); measured directly at 450 KB in step 1a; re-measured at every step (9.2) |
-| A10 | the Cloudflare Pages build limit and wall time, and the gate's headroom under it | step 1a: the user reads the limit from the dashboard; the wall time comes from a preview build's log (8.9) |
-| A11 | const tables taken through `i16[]` and other views compile without warnings | step 1a, the probe of 9.7 |
+| A10 | the Cloudflare Pages build limit and wall time, and the gate's headroom under it | **limit resolved** in step 1a: 20 minutes (documented); the gate without the fuzz runs well under it here (16); Cloudflare's own wall time stays unmeasured |
+| A11 | const tables taken through `i16[]` and other views compile without warnings | **resolved** in step 1a: yes, with the two cast rules of 9.7 |
 
 ## 16. Results (filled in at each step)
 
 ### Step 1a
-(not started)
+
+**Done 2026-12-19. A6 is a GO.** What was built: the title-only stub (8 parts, 42,897 bytes: `main`, `constants`, `input`,
+`save`, `ui`, `scoreboard`, `title`, `modes`), `icon.bmp`, checklist items 1-19 and 16b, the fuzz worker table
+(HOMEFIRE 4, `romis_castle` 8), the `arcadeCarts` entry, the third gate wave, the `console-romis-castle` CI job (it runs
+whichever of the five wing test files exist; each step adds nothing to the job but its file), and `romis_castle_test.cjs`
+(298 checks, about 41,700 ticks, 10-16 s on this machine in default mode).
+
+**A6, the go/no-go** (scratch bundles, never committed; scripts and logs in the scratchpad `romi.pad`, `romi.arm`):
+
+| measure | result |
+|---|---|
+| bundle A | 450,022 bytes: the real stub (41,872) + renamed copies of WARMLINGS and SUNWARD (`pad0_`, `pad1_`; 324,188 bytes of real functions, consts, globals, tunes and sprites, never called) + 83,962 bytes of 16x16 sprite literals in `pad_fill_N` functions |
+| compile (load), node | 285 ms on `ember_console.js` (wasm), 878 ms on `ember_console_js.js` (wasm2js), against 20 ms and about 60 ms for the real stub (a first version); diag empty |
+| `@entry` | 2,478 units (the copies are never called; the limit is 2,000,000) |
+| tick | max 8,896 units, `tick rc 0` over 200 ticks |
+| embeds in both web modules | yes: a scratch rebuild of both (not copied to `web/console`) holds all 450,022 bytes as embedded cart 15 of 17; both load and tick it |
+| QEMU aarch64, `-cpu cortex-a35`, bare | `ember_pocket_native` (cross build) boots it, 85 ticks in 1.4 s wall including start; `fb_fnv=0e59bca3`, identical from `--scripts-dir` and from the embedded copy |
+| fuzz CPU-s, bundle A, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers | user 1,442.1 + sys 16.0 = **1,458 CPU-s**, 323 s wall (the machine was shared with another worktree's fuzz) |
+| bundle B | 492,665 bytes of renamed code only (WARMLINGS, SUNWARD, TIDEWATCH copies + the stub), no filler |
+| fuzz CPU-s, bundle B | user 2,505.4 + sys 28.7 = **2,534 CPU-s**, 611 s wall |
+
+The two points fit CPU-s about (code bytes)^1.84, so a 450 KB bundle that is **all code** would take about 2,100 CPU-s
+(bundle A's sprite literals are cheap to the fuzz). Both are under the 9.2 projection for 450 KB (2,470-3,170) and far
+under the stop rule (4,300). **Go.** The real 450 KB bundle is re-measured at each step.
+
+**Other 1a verifications.**
+- **A8:** the market store keeps one board per name for one cart (a submit to each of `main`, `keys`, `wall`, `flight`
+  stays on its own board; `romis_castle_test` checks it), and the cart asks the host for exactly those names (the test
+  reads the queued fetch and submit boards). Four boards stay.
+- **A11 (const views):** zero warnings and zero log lines on both modules for `i16[]`, `u8[]`, `i32[]`, `i64[]` over a
+  global and a `const` table, two calls down (`romis_castle_bots/view_probe.ember`). Two syntax rules came out of it; they
+  are in 9.7 (element casts on `i16`/`i32` literals, `as i64` on reads from narrow views).
+- **The in-cart apostrophe:** "ROMI'S CASTLE" compiles, draws with its glyph, `textw` is 102 at scale 2 and 51 at scale 1
+  (asserted), and the fuzz pins accept the cart's strings and comments with apostrophes.
+- **Real stub numbers:** `@entry` 2,510 units; a title, wing select or scene tick peaks at about 11,900 units (p99 11,381 over
+  34,500 ticks; limits 150,000 and 300,000); **ms per tick** (5,000 title ticks, a loaded machine): 0.17-0.26 ms on the wasm
+  module, 2.4-2.7 ms on the wasm2js module.
+- **Narrowed fuzz on the real stub:** call 2,428, decl 25,595 refused, only the "not inside a function body" and
+  "outside every function" kinds, no `callRefusal` (pinned); 59-92 CPU-s, 10-17 s wall.
+- **Checks run:** `bundle_carts --check`; `romis_castle_test` default mode; `console_headless`, `console_abi` and
+  `console_warmlings` ctests on the wasm build (all passed, before the last cart edit; the gate re-runs `console_abi`
+  and the module checks on both modules); the idx/input loop of `test_live_run.sh` section 2 on both an x64 and an
+  aarch64 (QEMU) `ember_pocket_native`: all 16 carts launch at the shifted indices, `romis_castle` is idx 10;
+  `test_headless.sh` passes; the QEMU compare spec for `romis_castle` gives `fb_fnv=5a02580a` on both host and aarch64.
+  (The full `test_qemu_aarch64.sh` and `test_live_run.sh` carry recursive-delete traps and were run as the pieces above.)
+- **Gate times (this machine, shared with another worktree's fuzz while measuring):** the scratch copy of `tools/check_console_web.sh` (all of it, fuzz included, 0 lines with `::error`, rc 0): **1,388 s wall (23 min 8 s)**, user 4,892 s + sys 80 s; the fuzz inside it **872 s**, so the gate without the fuzz is about **516 s (8 min 36 s)**. The `romis_castle_test` wave is 10 s. The `ci.yml` rows' wall times are the table in 8.9 (CI's own); the fuzz row here is a 16-core machine against CI's 4 cores
+
+**Cloudflare Pages (A10).** Cloudflare documents a **20-minute build timeout** for Pages. `tools/build_pages_site.sh` runs
+the gate there with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`, so the fuzz is not part of it. The non-fuzz gate on this machine
+(faster than Cloudflare's builders) takes about 8 min 36 s (516 s); the 24-minute shrink-first line of 8.9 stands. Cloudflare's own
+wall time stays unmeasured from here (a preview build's log would show it).
+
+**Deviations from the plan (all small).**
+1. An eighth part, `modes.ember` (2 KB): `main.ember` holds only the header and imports as 9.1 says, so the boot, tick,
+   `mode_enter` and the fade needed a part of their own (9.1, 9.3 updated).
+2. **The stub defines two sprites** (a lantern and a twinkle, ids 16 and 17, in `title.ember`): `ide_sprite_test` requires every
+   shipped cart to hold at least one sprite block, and a cart with none fails it. Step 1b's banks make this moot.
+3. **No music natives in step 1a.** The Music Kit's insert (`music_kit_test` `shipped_carts`) treats a cart that calls
+   `music_stop()` or `music_volume()` but holds no tune block as unsafe for its case 2, so the stub calls none. The music
+   volume option is stored (slot 23) and edited; step 1b re-adds `music_stop()` in `mode_apply`, `music_volume` at boot
+   and in options, with the first tunes (then the cart owns music, case 3).
+4. NEW GAME over a save with progress asks "START OVER?" (default NO) and wipes everything but the options when the intro
+   ends; the plan did not say. A bad save shows "NEW SAVE" only when something was there (a never-written save is silent).
+5. The intro shows a lantern sprite in place of the sleeping Romi (the Romi bank is step 1b). START skips
+   the whole intro; A finishes the typing, then A continues.
+6. The scoreboard copy draws "LIVE" and the submit frame in GLOW, not TIDE (TIDE is Romi's, 8.3).
+7. The wing-select cards show "SEALED FOR NOW" on the card itself and flash on a refused A (no separate message line).
+8. `test_qemu_aarch64.sh`: the plan's item 13 pairs were applied as written.
+
+**Open for 1b:** re-run the 450 KB checkpoint arithmetic on the real bundle (1b limit 135 KB; the stub is 42 KB); add the
+music natives with the tunes; render Romi on every background (1).
 
 ### Step 1b
 (not started)
