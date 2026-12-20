@@ -2155,4 +2155,6 @@ is a fairy (user, 2026-12-19).
      the map scroll, lantern 2 and a sealed Glasskey door; `romis_castle_hub_test.cjs` (a JS replica of the physics equal to the cart over 9,366 ticks, an enumerated reach search with cart replays, a
      search-based route bot from TITLE through Glide with a save and resume, controls with margins, a lag and offset sweep); the fuzz re-measured (about 470 CPU-s projected at 435 KB); bundle
      141,495 bytes. Numbers, deviations and the open lag-4 item are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
-   - Next: the 2a room review, then step 2b (the Castle complete and the scope decision point).
+   - Step 2a review fixes (2026-12-20): the QEMU hub spec (the clean hash is `1b77cacf`), L4's ping-pong and Glide bypass (the shelf is 7 tiles up; an edge-cell lint; per-gate graph assertions), Guards that face Romi and lunge, tougher Rattlekeys, a real
+     control family from entity-keeping starts, the B2 safe point, the gate cut from 10 min 12 s to 8 min 42 s and the hub test split in three parts. Open (TODO): the lag-3 and lag-4 sweep, the per-tick headroom over the wasm2js cutoff, L1's web being a lesson only, L4's second stack. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Next: a second look at the 2a rooms after these fixes, then step 2b (the Castle complete and the scope decision point).
