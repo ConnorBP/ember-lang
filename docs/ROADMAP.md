@@ -2114,4 +2114,9 @@ is a fairy (user, 2026-12-19).
    - A6 is a go: a scratch bundle padded to 450,022 bytes with real code compiles in 285 ms (wasm), embeds in both web
      modules, boots under QEMU aarch64 and fuzzes in 1,458 CPU-s (2,534 for 492,665 bytes of code). Numbers and the small
      deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
-   - Next: step 1b (the shared core, the harness, the hub skeleton).
+   - Step 1b done: Romi's 16-frame bank (drawn over every real background; renders in `docs/planning/romis_castle_renders/`),
+     the intro, options, wing select, the title and castle tunes and the SFX; the hub engine at its final physics, rooms
+     G0, G1 and H0 with the Foyer's save lantern and a sealed arch, the pause menu and the map; the erase prompt now needs
+     A held for 90 ticks on YES; the test harness `romis_castle_bots/lib.cjs` and a hub section with 0 wipes across the
+     whole mash family. Numbers and deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Next: step 2a (the ability kit and the Castle through Glide).
