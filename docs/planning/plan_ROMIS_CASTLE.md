@@ -480,7 +480,7 @@ new thing or decision the room asks for. No two rooms share an idea, and the rou
 
 | room | step | purpose | hazards and enemies | the one new idea or decision | secret | exits |
 |---|---|---|---|---|---|---|
-| G0 Moat Garden | 1b | start; walk and jump | thorn hedge (3 tiles high), 1 Dustling | variable jump height: a tap hop lands on the spikes, a full jump clears them | none | W G1, up G2 |
+| G0 Moat Garden | 1b | start; walk and jump | thorn hedge (3 tiles high), 1 Dustling that patrols west of every landing of the jump | variable jump height: a tap hop lands on the spikes, a full jump clears them | none | W G1, up G2 |
 | G1 Garden Gate | 1b | first fight | 2 Dustlings on a raised walkway | cast or jump: sparkle a Dustling or time a jump over it | mote behind the cellar hatch (taken after the hatch opens from U1) | E G0, up H0, W U1 (hatch, one-way) |
 | G2 Courtyard | 2a | optional; the first "come back later" | the well's thorn floor, 1 Paper Kite overhead | drop into the well for the mote and climb out on 3-tile steps under the Kite's sine | mote in the well; heart on a 5-tile ledge (F) | down G0, W H0 |
 | H0 Foyer | 1b | save lantern 1 | none | the save lantern and chalk bricks: two sparkles open the way down to U2 | none | E G2, down G1, up H1, W U2 (chalk) |
@@ -1730,7 +1730,7 @@ ticks so they do not depend on machine load; each test prints its tick count and
   |---|---|---|---|
   | `ci.yml` `console-web-modules` | the gate without the fuzz | 13 min 51 s on master run 50539799134 (2026-12-19; the gate step 13 min 38 s) | `timeout-minutes: 30` |
   | `ci.yml` `console-docs-insert-fuzz` | the fuzz alone | 17 min 13 s on the same run (the fuzz step 17 min 2 s) | `timeout-minutes: 45` |
-  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here (this machine: about 8 min 36 s, step 1a) | **20 minutes**, Cloudflare's documented Pages build timeout (step 1a, A10); the script runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` |
+  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here (this machine: about 8 min 28 s, step 1b after the first review's fixes) | **20 minutes**, Cloudflare's documented Pages build timeout (step 1a, A10); the script runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` |
   | `.github/workflows/pages.yml:45` | the gate **with** the fuzz | never run (workflow_dispatch only; no runs listed); 23 min 8 s on this machine (step 1a) | no `timeout-minutes`, so GitHub's default job limit |
 
   The Cloudflare build runs the same gate on unknown hardware against an unknown limit, so the headroom there cannot be
@@ -2523,13 +2523,13 @@ music natives with the tunes; render Romi on every background (1).
 
 ### Step 1b
 
-**Done 2026-12-19; the review's defects were fixed 2026-12-20 ("Review fixes" below, which supersede any figure here they contradict).** The bundle was **101,177 bytes in 16 parts** at the close of the step and is **105,029 bytes after the fixes** against the 135 KB checkpoint
+**Done 2026-12-19; the review's defects were fixed 2026-12-20 ("Review fixes" below, which supersede any figure here they contradict).** The bundle was **101,177 bytes in 16 parts** at the close of the step and is **105,029 bytes after the first fixes and 105,675 after the second** against the 135 KB checkpoint
 (33.8 KB under; the stop rule fires above about 140 KB). Parts added: `romi_art` (5.9 KB: 16 sprites), `audio` (5.1: the
 title and castle tunes with four sections, the jingle machine, 9 SFX), `hub_tiles` (6.9), `hub_rooms` (4.9), `hub_physics`
 (8.4), `hub_entities` (8.1), `hub_core` (5.9), `hub_render` (5.4); `constants`, `modes`, `title`, `ui` and `main` grew.
 Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Sess`, the dump-bound assert) and
 `romis_castle_bots/hub_walk.cjs` (scripted walking over a `Sess`); `romis_castle_test.cjs`: **618 checks, 103,622 ticks,
-41 s in default mode; 1,002 checks, 1,410,141 ticks, 334 s in full mode**, both PASS; after the fixes **649 checks, 123,027 ticks, 50 s in default mode; 1,033 checks, 1,440,046 ticks, 374 s in full mode**, both PASS.
+41 s in default mode; 1,002 checks, 1,410,141 ticks, 334 s in full mode**, both PASS; after the first review's fixes **649 checks, 123,027 ticks, 50 s in default mode; 1,033 checks, 1,440,046 ticks, 374 s in full mode**, and after the second review's fixes **656 checks, 177,798 ticks, 79 s; 1,040 checks, 1,494,817 ticks, 378 s**, all PASS.
 
 **What the hub does (all measured by the test).**
 - Physics at the 2.3 constants: top speed on the 8th tick, stop in 7, a held jump rises 30.19 px, jump buffer 6 ticks, coyote
@@ -2574,7 +2574,7 @@ Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Se
   entry behind the curtain, on wasm2js; wasm: p50 0.29 ms, p99 0.37 ms). **p99 is under the 8 ms cutoff.** Lesson for later steps: a loop of hundreds of cells over a `u8[]` view costs thousands of units on its own;
   build a list at load time. **The wasm2js conversion:** the title (12k units, 2.4-2.7 ms), the first hub (27k, 5.7 ms) and the
   hub with the list (16-17k, 3.1-3.7 ms) all give about 0.22 ms per 1,000 units, so the 8 ms cutoff is about **36k units a
-  tick on that module**, and the 150k p99 limit does not protect it. The hub is at 17k, so about 19k units are left for 2a
+  tick on that module** for the sim (the flip ticks convert at about 0.28 ms per 1,000, so 28k there; see the second review fixes), and the 150k p99 limit does not protect it. The hub is at 17k, so about 19k units are left for 2a
   (enemies, hazards, more tiles); every later step reports its units against 36k as well.
 - **The 135 KB checkpoint and the 450 KB arithmetic on the real bundle.** 101,177 bytes is 74.9 % of the checkpoint (33.8 KB under). Adding the plan's remaining budget (435 minus the 135 checkpoint = 300 KB) to the measured 101 KB gives **about 401 KB**; holding the plan's ratio (435 x 0.749) gives about 326 KB. Both are under 450. **No tier-1 cut fires.**
 - **Fuzz (narrowed, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers, `time` since `/usr/bin/time` is absent on this machine):**
@@ -2618,8 +2618,8 @@ referred to with a gendered pronoun anywhere (the pronoun lint covers the tests,
    is ignored until released (9.5); a fresh press during it fires on the first open tick.
 3. **Pause and room flips do not go through `mode_enter` or `in_disarm`:** no curtain, no disarm. A room flip changes the
    room at the edge by the hitbox centre and enters with a continuous offset, so H0's floor is one tile thick. A flip takes
-   **three ticks**: the crossing tick, then two ticks that decode half a room each with the sim frozen and the last frame
-   left on screen (the review's flip-cost fix).
+   **three ticks**: the crossing tick, then two ticks that decode the room (11 rows, then 5 rows with the entities and the first drawing) with the sim frozen and
+   the last frame left on screen (the review's flip-cost fix, rebalanced by the second review).
 4. A room whose neighbour is not built yet has a solid wall there; the 1b room literals omit later-step openings.
 5. The sealed arch gives a "SEALED FOR NOW" toast (message 1); the lantern gives "SAVED" (2; it was "LANTERN LIT", changed in the review for the wording).
 6. Chalk breaks after 2 sparkle hits and its bit goes to SAV_SECRETS bit 16+ (the mirror only; committed with the next event).
@@ -2638,12 +2638,12 @@ recorded next.
 user 4,691 s + sys 43 s, 0 lines with `::error`, rc 0; the fuzz inside it ran 721 s (the machine was shared with another worktree's
 gate). `romis_castle_test` took 38 s inside it.
 
-**Review fixes (step 1b, 2026-12-20).** Fourteen defects came out of the review; each is fixed and, where it can be, pinned by a control
+**Review fixes (step 1b, 2026-12-20).** Sixteen defects came out of the review; each is fixed and, where it can be, pinned by a control
 in `romis_castle_test` (default 649 checks, full 1,033):
-- **G0 was unfair at the spawn (G0-DUSTLING-THROUGH-HEDGE).** The Dustling walked through the thorns to the spawn, which is the
+- **G0 was unfair at the spawn (G0-DUSTLING-THROUGH-HEDGE; its patrol and the bot's route are superseded by the second review fixes below).** The Dustling walked through the thorns to the spawn, which is the
   hedge's bounce-back point: a player who pressed nothing lost the first heart in 3.2 s and died in 23 s. A Dustling now turns at a
   spike tile as at a wall, so it patrols x 0..56 west of the hedge (x 64..71). Controls: idle at the spawn for 3,000 ticks loses
-  no heart, with a closest approach of **72.0 px** (Dustling right edge to Romi's left edge); the bot now sparkles it across the
+  no heart, with a closest approach of **72.0 px** (109.0 px after the second review) (Dustling right edge to Romi's left edge); the bot now sparkles it across the
   hedge from x 78 and takes off at x 95, **the middle of the hedge's takeoff window, x 88..104** (13 ticks wide at 1.25 px/t;
   **6 ticks from the late edge and 7 from the early edge**; the test requires 4 on each side); the Dustling-contact control
   now has Romi walk to the Dustling.
@@ -2651,7 +2651,7 @@ in `romis_castle_test` (default 649 checks, full 1,033):
   the Foyer's floor and the 16 px gap below it. They are now drawn in the HUD band (y 5, between the hearts and the crests;
   "SEALED FOR NOW" is 56 px wide and clears three hearts, but would meet the seventh heart at x 59 once the max-HP upgrades
   exist, queued in TODO). The test compares rows 138..143 with and without the card and the toast: identical.
-- **Flip cost (FLIP-TICKS-OVER-WASM2JS-CUTOFF).** A flip re-parsed the room literal and built the draw list in one tick: 72-74k
+- **Flip cost (FLIP-TICKS-OVER-WASM2JS-CUTOFF; the split and the bound are superseded by the second review fixes below).** A flip re-parsed the room literal and built the draw list in one tick: 72-74k
   units, 20-21 ms on wasm2js; the hub entry loaded the room twice (128k units, 38-43 ms). Now the character table is one 128-entry
   `u8` lookup built at boot, the decode and the draw list are one pass, the entry loads once, and a flip decodes half a room a
   tick over two frozen ticks (the draw is skipped so the last frame stays: the framebuffer hash on the freeze tick equals the
@@ -2687,6 +2687,45 @@ in `romis_castle_test` (default 649 checks, full 1,033):
 - **Stale text (DOCS-STALE-AFTER-1B):** the TODO progress line, the two 8.9 sentences, the part headers, and 1x renders
   (`*_x1.png` beside the 4x files, by nearest-neighbour reduction of the same screens).
 
+**Second review fixes (step 1b, 2026-12-20).** The second review re-checked the 16 fixes above (all held) and filed six more; each is fixed
+and pinned (default **656 checks, 177,798 ticks, 79 s; full 1,040 checks, 1,494,817 ticks, 378 s**, both PASS; the bundle is **105,675 bytes**):
+- **G0-LANDING-IN-DUSTLING-LANE (major, design).** The Dustling patrolled right up to the hedge, which is the whole landing strip of the hedge jump,
+  so a player who ran west and jumped within about 20 ticks of the room opening was hit before or at the landing, and from takeoffs at x 95 and
+  up was knocked into the hedge and back to the spawn (78 of 336 cases hit). A Dustling's entity parameter is now a patrol limit (the left edge in
+  px it turns back at; 0 for none): G0's walks x 0..20, body to x 28, west of every landing (landings start at x 32.9, **5.9 px clear**). The jump
+  is now judged on its own and the fight is a second, visible decision after the landing: Romi stands in the strip, the Dustling shuffles in front
+  of the west exit, and one sparkle (48 px of range, 18-tick cooldown) or a dash clears it; walking into it costs a heart and a knock-back. G1's
+  Dustlings (parameter 0) are unchanged. The bot now jumps first and sparkles from the landing. Controls: with the Dustling alive, **all 280 jumps
+  (every takeoff x 88..101 times every phase of its 80-tick patrol, a wait of 0..76 ticks in steps of 4)** hold LEFT+A to the landing and end with hp 3
+  and Romi west of the hedge 30 ticks later; the Dustling's right edge (x 27) is at least 3 px short of the nearest landing; 'Dustling contact' now has
+  Romi land clean and then walk on west, back and forth, into the Dustling (a heart, 60 ticks of i-frames, the third heart is the curtain).
+- **HEDGE-WINDOW-CHECK-STOPS-IN-MID-AIR (test).** The takeoff-window check now holds A and LEFT to the landing, waits 30 ticks and requires hp 3 with
+  Romi west of the hedge. Judged at the landing the window is **x 88..101** (10 ticks wide at 1.25 px/t; the bot at x 95 has **6 ticks from the late edge
+  and 5 from the early edge**; the test requires 4); the earlier x 88..104 had counted three takeoffs that were already in the thorns. The hub_walk
+  comment gives the measured window.
+- **FLIP-FREEZE-DROPS-PRESSES (bug).** On the two frozen flip ticks the hub read no input but `in_begin` still consumed the press edge, so a button
+  pressed then and still held never fired. The last act of a frozen tick now clears, in `g_in_now`, every armed button that was pressed on that tick
+  (down now, up before), so it is an edge again on the next tick and, if it is still held, fires on the first live tick (the curtain's rule, 9.5).
+  A button held from before the crossing, or not armed, is untouched. The test presses A, B, START and SELECT on each frozen tick: held, it fires on the first
+  live tick (8 of 8 cases); tapped for that one tick, nothing fires; with the clear removed the held cases fail (checked).
+- **FLIP-TICK-STILL-OVER-8MS-ON-WASM2JS (budget).** The decode is split 11 rows, then 5 rows with the entities, the safe point and the first drawing (it was 8 and 8,
+  and the second tick drew a full frame on top). The frozen ticks of the 6 flips of the lantern route are **25,460 and 26,454 units (G0 into G1) and 25,460 and
+  24,654 (G1 into H0); the later crossings repeat these pairs, the largest tick being 26,708**; the test bounds both ticks of every flip at **28,000 units** (8 ms at the measured 0.28 ms
+  per 1,000 on these ticks; the 0.22 conversion is for the sim) and the pair within 6,000 units of each other. **On wasm2js, 5 repeats: G0 into G1 7.4 ms
+  and 6.7-7.2 ms, G1 into H0 7.1-7.4 ms and 5.9-6.2 ms; none passes 8 ms; the hub entry (behind the curtain) stays 14.5-18.3 ms at 55,724 units; p50 3.9-4.0
+  ms, p99 4.4-4.6 ms; the chalk-break tick (29,381 units, a full draw-list rebuild) 6.5-6.7 ms. On wasm every flip tick is 0.4-0.5 ms.**
+- **INTRO-WAKE-NOT-ON-A-SKIP (bug).** `intro_lantern` took the typed count from the clock only; it now takes it from the same count the text uses, so A that
+  finishes the typing wakes Romi at once. The test presses A during the typing and compares the 12x12 at (64,108) before and after (and one breath later).
+- **STALE-TEXT-AFTER-THE-FIXES (docs).** The `hub_entities` message comment (1 SEALED FOR NOW, 2 SAVED), the placeholder-scene words in `main.ember` and
+  `title.ember`'s import comment, the `ui.ember` header sentence, the count above, and the Cloudflare row of 8.9.
+- **Fuzz pins moved** with the cart text: romis_castle call 4,845 and declaration 66,824 (were 4,834 and 66,490); steamworks (its cart changed on master) still
+  gives 6,424 and 113,245.
+
+**Gate after the second review fixes (2026-12-20, this machine, scratch copy of the gate with the fuzz, rc 0, 0 lines with `::error`, worktree clean after):**
+**645 s wall (10 min 45 s)**, the fuzz inside it 119 s, `romis_castle_test` 79 s inside it. Also run: the bundle check, both web modules rebuilt and both stamps equal to
+`console_inputs_hash.sh` and `git hash-object`, `music_kit_test` and `steamworks_test` (default) PASS on `ember_console.js`, the narrowed fuzz for romis_castle and for steamworks at their
+pins, and the anchors check. The non-fuzz gate time was not re-measured (8 min 28 s after the first fixes; the second fixes add 29 s of `romis_castle_test`, so about 9 min).
+
 **Gate after the review fixes (2026-12-20, this machine, scratch copy of the gate, 0 lines with `::error`, rc 0, worktree clean after).**
 Without the fuzz (`CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`, as `tools/build_pages_site.sh` runs it): **8 min 28 s** (user 19 min 28 s +
 sys 12 s), well under the 10-minute shrink-first trigger and the 20-minute Cloudflare Pages timeout (Cloudflare's builders are
@@ -2717,8 +2756,8 @@ and both stamps equal to `console_inputs_hash.sh`.
    UP) and the respawn (a death in G0 with the Foyer lit wakes in H0 with one death counted).
 
 **Open for 2a.** The hub-entry tick is 55,724 units (16-18 ms on wasm2js, behind the curtain, loaded once); if 2a's rooms add art to
-`hub_art`, split it over two ticks. The flip ticks are 29-33k units and 7.9-9.7 ms on wasm2js (a flip now costs three ticks;
-the 36k-unit bound is asserted, but the wall time sits a little over the 8 ms cutoff, so report ms as well as units). The
+`hub_art`, split it over two ticks. The two frozen flip ticks are 24.7-26.5k units and 5.9-7.4 ms on wasm2js (a flip costs three ticks;
+the 28k-unit bound is asserted on both, and the wall time is measured too: report ms as well as units). The
 fuzz projection is about 510 CPU-s at 435 KB (9.2); 2a re-measures it with the three-point scratch method. The sealed arch
 is the only way on from H0 until 2a. "Flutter is never obtained" mash assertions bite from 2a (they need a stage to win).
 

@@ -2144,4 +2144,8 @@ is a fairy (user, 2026-12-19).
      room flips spread over two frozen ticks, a dim lantern until first used, jump buffer 6, the wake point from the saved
      rooms, and the Docs Insert fuzz made 9.5 times cheaper (a quadratic regular expression in the test helper); details in
      `docs/planning/plan_ROMIS_CASTLE.md` sections 9.2 and 16.
+   - Step 1b second review fixes (2026-12-20): the G0 Dustling now patrols x 0..28, west of every landing of the hedge jump, so the
+     correct jump is never hit and the fight is a separate decision after landing; a press made on a frozen flip tick fires on the first
+     live tick; the two flip ticks are even (about 25-26k units, 7.4 ms or less on wasm2js); Romi wakes in the intro when A finishes the
+     typing; stale text corrected. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
    - Next: step 2a (the ability kit and the Castle through Glide).
