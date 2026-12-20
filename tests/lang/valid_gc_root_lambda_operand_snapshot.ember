@@ -1,0 +1,49 @@
+// expect: 23
+// flags: --gc-env
+// Left-to-right operands on a GC-root-homed lambda local: both words of an evaluated {body, env}
+// pair are fixed when it is evaluated, so a later argument that reassigns the lambda changes
+// neither (the ARM64 JIT once ran the new body on the old env and crashed when the two capture
+// layouts differed). Covers a local, a param, a struct-local field, the lambda call target, a
+// struct-returning target, a capture-free lambda, and a param copy (under `forward` the env word
+// was once forwarded alone, a SIGSEGV on x64 and the interpreter). The old env stays rooted
+// while the later argument collects.
+struct Box { a: i64[6]; n: i64; }
+struct N { a: i64; b: i64; }
+struct LS { f: lambda fn(i64) -> i64; g: lambda fn(i64) -> i64; }
+global k1: *Box = null;
+global k2: *Box = null;
+global k3: *Box = null;
+global k4: *Box = null;
+global freed: i64 = 0;
+fn mk(v: i64) -> *Box { let b = new Box(); b.a[4] = v; b.n = v; return b; }
+fn junk() -> *Box { let k = new Box(); k.n = 99; k.a[4] = 99; return k; }
+fn junk4() -> i64 { k1 = junk(); k2 = junk(); k3 = junk(); k4 = junk(); return 0; }
+fn fresh() -> i64 { k1 = null; k2 = null; k3 = null; k4 = null; let z: i64 = gc_collect(); freed = 0; return 0; }
+fn czi(x: i64) -> i64 { freed += gc_collect(); junk4(); return x; }
+fn pass(b: bool) -> i64 { if (b) { return 1; } return 0; }
+fn mkl(base: *Box) -> lambda fn(i64) -> i64 { let bb = base; return fn(x: i64) -> i64 { return bb.a[4] + x; }; }
+// A different capture layout: running this body on mkl's env reads past it.
+fn mkm(base: *Box, c: *Box) -> lambda fn(i64) -> i64 { let bb = base; let cc = c; return fn(x: i64) -> i64 { return cc.a[4] * 20 + bb.a[4] + x; }; }
+fn czl(f: lambda fn(i64) -> i64) -> lambda fn(i64) -> i64 { freed += gc_collect(); junk4(); return f; }
+fn mkls(base: *Box) -> lambda fn(i64) -> N { let bb = base; return fn(x: i64) -> N { return N { a: bb.a[4] + x, b: 0 }; }; }
+fn mkms(base: *Box) -> lambda fn(i64) -> N { let bb = base; return fn(x: i64) -> N { return N { a: bb.a[4] * 20 + x, b: 0 }; }; }
+fn first(f: lambda fn(i64) -> i64, g: lambda fn(i64) -> i64) -> i64 { return f(0) * 1000 + g(0); }
+fn ap(x: i64) -> i64 { return x; }
+fn apn(x: N) -> i64 { return x.a; }
+fn c_local() -> i64 { fresh(); let mut f = mkl(mk(3)); let r = first(f, czl((f = mkm(mk(5), mk(1))))); return pass(r == 3025 && freed == 0); }
+fn c_param_in(f: lambda fn(i64) -> i64) -> i64 { return first(f, (f = mkm(mk(5), mk(1)))); }
+fn c_param() -> i64 { return pass(c_param_in(mkl(mk(3))) == 3025); }
+fn c_field() -> i64 { let mut s = LS { f: mkl(mk(3)), g: mkl(mk(1)) }; return pass(first(s.f, (s.f = mkm(mk(5), mk(1)))) == 3025); }
+fn c_target() -> i64 { fresh(); let mut f = mkl(mk(3)); let r = f(czi(ap((f = mkm(mk(5), mk(1)))(0)))); return pass(r == 28 && freed == 0); }
+fn c_target_struct() -> i64 { let mut f = mkls(mk(3)); let r = f(apn((f = mkms(mk(5)))(0))); return pass(r.a == 103); }
+fn c_nocap() -> i64 { let mut f = fn(x: i64) -> i64 { return x + 3; }; return pass(first(f, (f = fn(x: i64) -> i64 { return x + 100; })) == 3100); }
+fn c_copy_in(f0: lambda fn(i64) -> i64) -> i64 { let mut ff = f0; return ff(czi((ff = mkm(mk(3), mk(2)))(0) * 0 + 1)); }
+fn c_copy() -> i64 { return pass(c_copy_in(mkl(mk(4))) == 5); }
+fn c_copy2_in(f0: lambda fn(i64) -> i64) -> i64 { let mut ff = f0; return first(ff, czl((ff = mkm(mk(3), mk(2))))); }
+fn c_copy2() -> i64 { return pass(c_copy2_in(mkl(mk(4))) == 4043); }
+fn c_twice() -> i64 { let mut f = mkl(mk(3)); let a = first(f, (f = mkm(mk(5), mk(1)))); let b = f(0); return pass(a == 3025 && b == 25); }
+fn c_global_field() -> i64 { let s = new LS { f: mkl(mk(3)), g: mkl(mk(1)) }; return pass(first(s.f, (s.f = mkm(mk(5), mk(1)))) == 3025); }
+fn main() -> i64 {
+    return (c_local() + c_param() + c_field() + c_target() + c_target_struct() + c_nocap() + c_copy() + c_copy2()
+         + c_twice() + c_global_field()) * 2 + 3;
+}

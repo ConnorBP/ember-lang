@@ -1506,6 +1506,145 @@ struct ThinLowerer {
         return d;
     }
 
+    // ── operand snapshots (GC-root-homed values, left-to-right) ──
+    // Rule R2: operands evaluate left to right and an operand's value is fixed
+    // when it is evaluated. Under precise GC a `*T`/lambda local is read live
+    // from its (rooted) frame slot and no backend copies it anywhere unscanned,
+    // so when a LATER operand of the same consumer assigns that variable the
+    // earlier value is copied into a ROOTED statement temp (`__argsnap$N`,
+    // zeroed at statement end) and the consumer reads it from there. This is
+    // what the Win64 tree-walker's `__gcroot$` parks do. The reload is emitted
+    // after the later operands, so passes see the operand's home written in
+    // between and keep it.
+    using FrameRanges = std::vector<std::pair<int64_t, int64_t>>;
+    // (R2) Frame ranges of by-value locals that AssignExprs inside e write
+    // (lambda bodies and heap writes excluded).
+    void collect_local_writes(const Expr& e, FrameRanges& out) const {
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            auto* a = dynamic_cast<const AssignExpr*>(&n);
+            if (!a || !a->target) return;
+            const Expr* t = a->target.get();
+            for (;;) {
+                if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                    if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
+                    if (!fx->base) return;
+                    t = fx->base.get(); continue;
+                }
+                if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                    if (ix->base && ix->base->ty && (ix->base->ty->is_slice || ix->base->ty->is_gc_ref)) return;
+                    if (!ix->base) return;
+                    t = ix->base.get(); continue;
+                }
+                break;
+            }
+            auto* id = dynamic_cast<const Ident*>(t);
+            if (!id || byref_cell_locals.count(id->name)) return;
+            auto it = locals.find(id->name);
+            if (it == locals.end()) return;
+            auto tt = local_types.find(id->name);
+            const int32_t w = local_width_bytes(tt != local_types.end() ? tt->second : nullptr, ctx.structs);
+            out.push_back({int64_t(it->second), int64_t(it->second) + std::max<int32_t>(w, 8)});
+        };
+        v.expr(e);
+    }
+    // (R2) Locals whose storage a view (`x[..]`, `x.arr[..]`) can alias: a call may
+    // write them through the slice.
+    bool view_exposed_done = false;
+    std::unordered_set<std::string> view_exposed;
+    bool local_view_exposed(const std::string& name) {
+        if (!view_exposed_done) {
+            view_exposed_done = true;
+            AstVisitor v;
+            v.ef = [&](const Expr& n) {
+                auto* ve = dynamic_cast<const ViewExpr*>(&n);
+                if (!ve) return;
+                const Expr* t = ve->base.get();
+                while (t) {
+                    if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                        if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
+                        t = fx->base.get(); continue;
+                    }
+                    if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                        if (ix->base && ix->base->ty && (ix->base->ty->is_slice || ix->base->ty->is_gc_ref)) return;
+                        t = ix->base.get(); continue;
+                    }
+                    break;
+                }
+                if (auto* id = dynamic_cast<const Ident*>(t)) view_exposed.insert(id->name);
+            };
+            v.block(f.body);
+        }
+        return view_exposed.count(name) != 0;
+    }
+    // (R2) Does e contain a non-elided call (which may write through a view)?
+    static bool expr_has_call(const Expr& e) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) { if (auto* c = dynamic_cast<const CallExpr*>(&n)) if (!c->elided) found = true; };
+        v.expr(e);
+        return found;
+    }
+    // (R2) Does e assign through a slice view (`s[i] = v`, `s[i] += v`,
+    // `n.arr[..][i] = v`)? That writes the viewed local without naming it, and
+    // without a call, so it must count like a call for the view-exposed test.
+    static bool expr_writes_via_slice(const Expr& e) {
+        bool found = false;
+        AstVisitor v;
+        v.ef = [&](const Expr& n) {
+            auto* a = dynamic_cast<const AssignExpr*>(&n);
+            if (!a || !a->target) return;
+            const Expr* t = a->target.get();
+            while (t) {
+                if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                    if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
+                    t = fx->base.get(); continue;
+                }
+                if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                    if (ix->base && ix->base->ty && ix->base->ty->is_slice) { found = true; return; }
+                    if (ix->base && ix->base->ty && ix->base->ty->is_gc_ref) return;
+                    t = ix->base.get(); continue;
+                }
+                break;
+            }
+        };
+        v.expr(e);
+        return found;
+    }
+    // (R2) Frame range overlap test.
+    static bool ranges_overlap(const FrameRanges& r, int64_t lo, int64_t hi) {
+        for (const auto& x : r) if (lo < x.second && x.first < hi) return true;
+        return false;
+    }
+    // (R2) frame_off of the ordinary LoadFrame that defined v (0 = not one).
+    int32_t direct_frame_load_off(const LoweredValue& v) {
+        if (v.vreg == 0 || v.kind == LoweredValue::Aggregate) return 0;
+        auto& ins = cur_block().instrs;
+        for (size_t k = ins.size(); k-- > 0;) {
+            const ThinInstr& in = ins[k];
+            if (in.dst != v.vreg) continue;
+            if (in.op == ThinOp::LoadFrame && in.src1 == 0) return in.meta.frame_off;
+            return 0;
+        }
+        return 0;
+    }
+    // (R2) Does v need a rooted snapshot because a later operand writes its home?
+    bool needs_root_snapshot(const LoweredValue& v, const FrameRanges& later) {
+        if (!ctx.use_gc_env || later.empty() || !v.ty || !(v.ty->is_gc_ref || v.ty->is_lambda)) return false;
+        const int32_t off = direct_frame_load_off(v);
+        if (off == 0) return false;
+        const int64_t span = (v.kind == LoweredValue::Slice) ? 16 : 8;
+        return ranges_overlap(later, off, int64_t(off) + span);
+    }
+    // (R2) Park v in a fresh rooted temp (both words of a lambda pair).
+    int32_t snapshot_store(const LoweredValue& v, Loc loc) {
+        int32_t tmp = alloc_local("__argsnap$" + std::to_string(temp_counter++), v.ty);
+        stmt_gc_temps.push_back(v.ty->is_lambda ? tmp + 8 : tmp);
+        ThinInstr& st = emit(ThinOp::StoreFrame, 0, v.vreg, 0, loc);
+        st.meta.frame_off = tmp; st.meta.type = v.ty; st.meta.width = 8;
+        return tmp;
+    }
+
     // Tier 3 GC helpers for ThinIR lowering (portable across x64, ARM64, interp).
     void emit_gc_deref_check(VReg ptr_vreg, Loc loc) {
         ThinInstr& chk = emit(ThinOp::GcDerefCheck, 0, ptr_vreg, 0, loc);
@@ -3646,7 +3785,14 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         auto* rhs_lit = dynamic_cast<const IntLit*>(b->rhs.get());
         bool rhs_is_imm = rhs_lit && !is_float;
         LoweredValue lhs = lower_expr(*b->lhs);
+        int32_t lhs_snap = 0;
+        if (!rhs_is_imm) {
+            FrameRanges later;
+            collect_local_writes(*b->rhs, later);
+            if (needs_root_snapshot(lhs, later)) lhs_snap = snapshot_store(lhs, loc);
+        }
         LoweredValue rhs = rhs_is_imm ? LoweredValue{} : lower_expr(*b->rhs);
+        if (lhs_snap != 0) lhs = load_scalar_local(lhs_snap, lhs.ty, loc);
         if (is_cmp) {
             VReg res = new_vreg(&type_bool());
             ThinInstr& in = emit(ThinOp::Cmp, res, lhs.vreg, rhs_is_imm ? 0 : rhs.vreg, loc);
@@ -4786,10 +4932,18 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     // in keyed mode or the dispatch table in legacy mode). This reuses the
     // existing CallIndirect infrastructure — the only difference is the
     // prepended env_ptr arg.
+    int32_t lambda_snap_tmp = 0; const Type* lambda_snap_ty = nullptr; size_t lambda_env_idx = 0;
     if (c.is_lambda_call) {
         // K4: home the {slot, env} pair (a lambda-returning call target would
         // otherwise sit in x0:x1 while the arguments are evaluated).
-        LoweredValue lv = home_slice(lower_expr(*c.lambda_target), loc);
+        LoweredValue lv0 = lower_expr(*c.lambda_target);
+        {
+            FrameRanges later;
+            for (auto& op : ops) collect_local_writes(*op.e, later);
+            if (needs_root_snapshot(lv0, later)) { lambda_snap_tmp = snapshot_store(lv0, loc); lambda_snap_ty = lv0.ty; }
+        }
+        LoweredValue lv = home_slice(lv0, loc);
+        lambda_env_idx = ret_struct ? 1 : 0;
         if (lv.kind != LoweredValue::Slice || lv.vreg == 0) {
             fail("lambda call target has no {slot, env} lowering");
             return { LoweredValue::Scalar, 0, 0, ret_ty };
@@ -4828,15 +4982,46 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     // RC30: struct-argument value temps, released once the call (their sole
     // consumer: the callee gets a copy of the words) has been emitted.
     std::vector<int32_t> arg_value_temps;
+    // later_writes[i]: frame ranges of the locals operands i+1.. assign.
+    std::vector<FrameRanges> later_writes(ops.size() + 1);
+    std::vector<bool> later_calls(ops.size() + 1, false);
+    for (size_t i = ops.size(); i-- > 0;) {
+        later_writes[i] = later_writes[i + 1];
+        collect_local_writes(*ops[i].e, later_writes[i]);
+        later_calls[i] = later_calls[i + 1] || expr_has_call(*ops[i].e) || expr_writes_via_slice(*ops[i].e);
+    }
+    struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
+    std::vector<Snap> snaps;
+    std::vector<int32_t> copy_gc_words;  // GC words of pooled struct-arg copies: zeroed right after the call
+    size_t op_i = 0;
     // args
     for (auto& op : ops) {
+        const FrameRanges& later = later_writes[++op_i];
         if (op.is_struct) {
             // struct-by-value: bare Ident (local/global) / StructLit / struct-returning Call.
             if (auto* id = dynamic_cast<const Ident*>(op.e)) {
                 auto it = locals.find(id->name);
                 if (it != locals.end()) {
+                    int32_t src = it->second;
+                    const int32_t n = struct_size(op.ty);
+                    if (n > 0 && (ranges_overlap(later, src, int64_t(src) + n) ||
+                                  (later_calls[op_i] && local_view_exposed(id->name)))) {
+                        int32_t temp_off = acquire_value_temp("__tmp$", op.ty);
+                        copy_frame_frame(temp_off, src, n, op.e->loc);
+                        arg_value_temps.push_back(temp_off);
+                        if (ctx.use_gc_env) {
+                            // The copy's GC words are roots. The slot is pooled and is
+                            // released right after the call, so they are cleared
+                            // right after the call (below), never via the
+                            // statement-end list (N1: a pending offset would zero a
+                            // re-acquired slot's new occupant; R1: a branch that
+                            // skips the clear would retain the old object).
+                            collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, copy_gc_words);
+                        }
+                        src = temp_off;
+                    }
                     in.args.push_back(0);
-                    in.arg_frame_offs.push_back(it->second);
+                    in.arg_frame_offs.push_back(src);
                     in.arg_types.push_back(op.ty);
                     continue;
                 }
@@ -4891,6 +5076,8 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 return { LoweredValue::Scalar, 0, 0, ret_ty };
             }
             LoweredValue av = lower_expr(*op.e);
+            if (needs_root_snapshot(av, later))
+                snaps.push_back({in.args.size(), snapshot_store(av, op.e->loc), av.ty, av.kind == LoweredValue::Slice});
             if (op.words == 2) {
                 // K4: every slice/lambda argument gets a 16-byte frame home so
                 // evaluating the later arguments cannot clobber it.
@@ -4908,6 +5095,16 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         }
     }
 
+    for (const Snap& sn : snaps) {
+        LoweredValue r = load_scalar_local(sn.tmp, sn.ty, loc);
+        in.args[sn.arg_idx] = r.vreg;
+        if (sn.pair) in.args[sn.arg_idx + 1] = r.vreg + 1;
+    }
+    if (lambda_snap_tmp != 0) {
+        LoweredValue r = load_scalar_local(lambda_snap_tmp, lambda_snap_ty, loc);
+        in.src1 = r.vreg;
+        in.args[lambda_env_idx] = r.vreg + 1;
+    }
     // TC64 (F69 HiddenAggregate residual): in keyed mode a script call can
     // land on the domain's PADDING target, which records the trap and RETURNS
     // without writing the hidden struct destination. The caller would then
@@ -5012,6 +5209,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     }
     const VReg res_dst = in.dst;  // read before the move
     cur_block().instrs.push_back(std::move(in));
+    for (int32_t go : copy_gc_words) emit_zero_gc_slot(go, loc);
     if (keyed_tmp != 0) {
         // TC64: hand the (possibly still zero) result to the real destination.
         const int32_t n = struct_size(ret_ty);

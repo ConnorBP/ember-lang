@@ -1,0 +1,4 @@
+// expect: 42
+// The left operand of `==` keeps its value when the right operand reassigns the GC local.
+struct Box { x: i64; } fn mk(v: i64) -> *Box { let b = new Box(); b.x = v; return b; }
+fn main() -> i64 { let mut p = mk(1); let r = (p == (p = mk(2))); return (r?50:40)+p.x; }

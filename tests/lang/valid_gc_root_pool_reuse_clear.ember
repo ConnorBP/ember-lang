@@ -1,0 +1,22 @@
+// expect: 6
+// A struct-by-value argument copy is a pooled value temp whose GC words are roots. They are
+// zeroed right after the call (not at statement end, not at re-acquire), so the old object is
+// freed on EVERY path: a ternary / `&&` arm that re-acquires the slot but is not taken (t),
+// (a), a loop of that (l), and a copy made in an if / while / `&&` condition whose body is
+// not entered (i, w, c). Each function returns 1 when its gc_collect() freed the old object
+// (the tree-walker frees it); a copy left rooted gave 0.
+struct Box { n: i64; }
+struct H { p: *Box; x: i64; }
+struct N2 { arr: i64[2]; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn rh(h: H, y: i64) -> i64 { return h.p.n * 10 + y; }
+fn rn2(n: N2, y: i64) -> i64 { return n.arr[0] + y; }
+fn mkn2() -> N2 { let mut r: N2; r.arr[0] = 1; r.arr[1] = 2; return r; }
+fn no() -> bool { return false; }
+fn t() -> i64 { let z: i64 = gc_collect(); let c = no(); let mut h = H { p: mk(3), x: 0 }; let r = rh(h, (h.p = mk(5)).n) + (c ? rn2(mkn2(), 1) : 0); let fr: i64 = gc_collect(); return (r == 35 ? 1 : 0) * fr; }
+fn a() -> i64 { let z: i64 = gc_collect(); let c = no(); let mut h = H { p: mk(3), x: 0 }; let b = rh(h, (h.p = mk(5)).n) > 0 && c && rn2(mkn2(), 1) > 0; let fr: i64 = gc_collect(); return (b ? 0 : 1) * fr; }
+fn l() -> i64 { let z: i64 = gc_collect(); let c = no(); let mut h = H { p: mk(3), x: 0 }; let mut fr: i64 = 0; let mut i = 0; while (i < 4) { let r = rh(h, (h.p = mk(5)).n) + (c ? rn2(mkn2(), 1) : 0); fr = fr + gc_collect(); i = i + 1; } return fr == 4 ? 1 : 0; }
+fn i() -> i64 { let z: i64 = gc_collect(); let mut h = H { p: mk(3), x: 0 }; let mut q = 0; if (rh(h, (h.p = mk(5)).n) < 0) { q = 1; } let fr: i64 = gc_collect(); return (q == 0 ? 1 : 0) * fr; }
+fn w() -> i64 { let z: i64 = gc_collect(); let mut h = H { p: mk(3), x: 0 }; let mut q = 0; while (rh(h, (h.p = mk(5)).n) < 0) { q = 1; } let fr: i64 = gc_collect(); return (q == 0 ? 1 : 0) * fr; }
+fn c() -> i64 { let z: i64 = gc_collect(); let c = no(); let mut h = H { p: mk(3), x: 0 }; let mut q = 0; if (rh(h, (h.p = mk(5)).n) > 0 && c && rn2(mkn2(), 1) > 0) { q = 1; } let fr: i64 = gc_collect(); return (q == 0 ? 1 : 0) * fr; }
+fn main() -> i64 { return t() + a() + l() + i() + w() + c(); }
