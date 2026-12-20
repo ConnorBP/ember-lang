@@ -334,10 +334,10 @@ global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
 global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 // verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
-global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 960, 840, 780, 1080, 960, 840, 840, 1140, 960, 1620, 960, 900, 1140, 900, 1140, 900, 1080, 1080, 1020, 1380];
-global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1920, 1620, 1560, 2160, 1920, 1620, 1680, 2220, 1920, 3180, 1920, 1740, 2220, 1740, 2220, 1740, 2160, 2160, 2040, 2700];
-global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 0, 0, 8, 4, 12];
-global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 4, 4, 12, 8, 16];
+global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 780, 1080, 960, 840, 840, 1080, 960, 1620, 960, 900, 1140, 840, 1140, 1200, 1080, 1320, 1020, 1380];
+global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1620, 1560, 2160, 1860, 1680, 1680, 2100, 1920, 3240, 1920, 1740, 2220, 1680, 2220, 2340, 2160, 2580, 2040, 2700];
+global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 4, 0, 8, 4, 12];
+global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 8, 4, 12, 8, 16];
 global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
@@ -359,6 +359,7 @@ global g_cy: i64 = 20;
 global g_move_cd: i64 = 0;
 global g_hover_gate: i64 = -1;
 global g_reactions: i64 = 0;             // reaction counter this tick (for SFX)
+global g_vac: i64 = -1;                   // the cell the current liquid row scan last emptied
 global g_mv_x0: i64 = 52;                // exact moved x-range per sim row
 global g_mv_x1: i64 = 0;
 
@@ -735,8 +736,10 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     let s1: i64 = idx + dir;
     let o1: i64 = idx - dir;
     let sm1: i64 = (g[s1] as i64) & 15;
-    let sm2: i64 = (g[o1] as i64) & 15;
     let um: i64 = (g[idx - GW] as i64) & 15;
+    // at the surface (no water above) the cell the scan just emptied behind this one reads as blocked, so a hole cannot
+    // race the whole row in one tick and shuttle back on the next (the sloshing that held sheets in place)
+    let sm2: i64 = (o1 == g_vac && um != M_WATER) ? M_STONE : ((g[o1] as i64) & 15);
 
     if (g_reactions < 8 && (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA)) {
         return do_water_react(g, rl, rg, idx, b, s1, o1, tag);
@@ -757,10 +760,19 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     let bd2m: i64 = (g[bd2] as i64) & 15;
     if (bd2m == 0) { g[bd2] = nv; g[idx] = 0; return 1; }
     if (bd2m == M_OIL) { g[bd2] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
+    // a lone cell (both sides open, no head above) picks its side at random: the row's alternating dir would shuttle it
+    // between two cells forever and starve the sheet behind it (the flat-floor stall)
+    // when the sheet is on one side (water 2-3 cells along the row) the cell runs away from it, so the front advances; only a symmetric cell flips a coin
+    if (sm1 == 0 && sm2 == 0 && um != M_WATER) {
+        let aw: i64 = (((g[s1 + dir] as i64) & 15) == M_WATER || ((g[s1 + dir + dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        let bw: i64 = (((g[o1 - dir] as i64) & 15) == M_WATER || ((g[o1 - dir - dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        if (aw == 1 && bw == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+        if (aw == bw && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    }
     if (sm1 == 0 || sm2 == 0) { return spread_water(g, idx, s1, o1, sm1, dir, um, nv); }
 
-    // Keep awake if touching Lava while reaction budget throttled this tick.
-    if (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA) {
+    // Keep awake if touching Lava while reaction budget throttled this tick, or held back from the cell emptied behind it.
+    if (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA || (o1 == g_vac && um != M_WATER)) {
         g[idx] = M_WATER as u8;
         return 1;
     }
@@ -932,6 +944,7 @@ fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i6
         g[idx] = 0;
         wake_nbrs(g, idx);
         note_move_x(idx - row);
+        g_vac = idx;
         return 1;
     }
     let bm: i64 = bc & 15;
@@ -946,6 +959,7 @@ fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i6
     if (mv != 0) {
         wake_nbrs(g, idx);
         note_move_x(idx - row);
+        if ((g[idx] as i64) == 0) { g_vac = idx; }
     }
     return mv;
 }
@@ -980,6 +994,7 @@ fn sim_row_liq(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, 
     let cnt: i64 = x1 - x0 + 1;
     g_mv_x0 = GW;
     g_mv_x1 = 0;
+    g_vac = -1;
     for (let mut k: i64 = 0; k < cnt; k += 1) {
         let c: i64 = g[idx] as i64;
         if (c >= 10 && c < 64 && (c & 48) != tag) { moved |= dispatch_liq(g, rl, rg, idx, row, c, dir, tag); }
@@ -997,7 +1012,10 @@ fn sim_row_gas(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, 
     g_mv_x1 = 0;
     for (let mut k: i64 = 0; k < cnt; k += 1) {
         let c: i64 = g[idx] as i64;
-        if (c >= 13 && (c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, row, c, dir, tag); }
+        // a gas cell born or moved this tick has not had its turn yet: report it (2) so the row is not put to sleep
+        if (c >= 13) {
+            if ((c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, row, c, dir, tag); } else { moved |= 2; }
+        }
         idx += dir;
     }
     return moved;
@@ -1013,8 +1031,6 @@ fn run_liq_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
         rl[y] = 0;
     } else {
         wake_liq(rl, y);
-        // liquid moving next to sleeping gas rows must wake them, or steam freezes in place and dams the water
-        wake_gas(rg, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }
@@ -1027,8 +1043,10 @@ fn run_gas_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
     let moved: i64 = sim_row_gas(g, rl, rg, y, x0, x1, dir, tag);
     if (moved == 0) {
         rg[y] = 0;
-    } else {
+    } else if ((moved & 1) != 0) {
+        // gas leaving a cell beside resting liquid frees it: wake the liquid rows too
         wake_gas(rg, y);
+        wake_liq(rl, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }
@@ -1945,23 +1963,20 @@ fn build_lv10() {
 // levels_c.ember - Foundry Floor and Deep Works: chambers 11-20
 // ============================================================================
 
-// ---- Level 11: SLUICE METER (one tank, two thirsty gates: shut Gate A in time) ----
+// ---- Level 11: SLUICE METER (one tank, two gates: open the high gate A, wait until the cistern is full, then drop the floor gate B) ----
 fn build_lv11() {
     lv_reset_base(0);
-    // Top-centre tank: 180 water behind two stone shoulders (a thirsty cistern holds 140: shut Gate A in time)
+    // Top-centre tank: 180 water behind two stone shoulders
     lv_fill(14, 1, 2, 12, M_STONE);
     lv_fill(36, 1, 2, 12, M_STONE);
     lv_fill(14, 11, 24, 2, M_STONE);
     lv_fill(16, 2, 20, 9, M_WATER);
-    // Gate A (cyan) in the floor feeds a 1-wide tube into a tall cistern: it swallows 140 if left open
-    lv_gate(17, 11, 1, 2, M_GATE_A, 0);
-    lv_fill(14, 13, 12, 7, M_STONE);
-    lv_fill(17, 13, 1, 7, M_EMPTY);
-    lv_basin(GOAL_WATER, 17, 20, 10, 14, 24);
-    // Gate B (amber) in the right wall spills down a stair ramp into the tall basin; its overflow runs to waste
-    lv_gate(36, 10, 2, 1, M_GATE_B, 0);
-    for (let mut k: i64 = 0; k < 7; k += 1) { lv_fill(38 + k, 11 + k, 1, 2, M_STONE); }
-    lv_basin(GOAL_WATER, 43, 24, 6, 12, 64);
+    // Gate A (cyan) high in the left shoulder: only the 80 cells above its sill (y6) can reach the cistern below it
+    lv_gate(14, 4, 2, 2, M_GATE_A, 0);
+    lv_basin(GOAL_WATER, 4, 22, 10, 12, 48);
+    // Gate B (amber) is the tank floor's left end: wide and low, it drains the tank below A's sill within a second
+    lv_gate(16, 11, 6, 2, M_GATE_B, 0);
+    lv_basin(GOAL_WATER, 16, 24, 12, 14, 64);
     g_cx = 26;
     g_cy = 14;
 }
@@ -2033,69 +2048,55 @@ fn build_lv14() {
     g_cy = 24;
 }
 
-// ---- Level 15: CLAY RATION (two roads to the basin: the upper one is a decoy with too little water above it, the lower one takes 8 clay) ----
+// ---- Level 15: CLAY RATION (two roads to the basin: the upper one is a decoy of open shafts, the lower one has two cave gaps that take 8 clay) ----
 fn build_lv15() {
     lv_reset_base(8);
-    // tall tank (174 water) behind a thick wall with two dirt plugs: the upper road and the lower road
-    lv_fill(7, 2, 2, 33, M_STONE);
-    lv_fill(1, 35, 8, 6, M_STONE);
-    lv_fill(1, 6, 6, 29, M_WATER);
-    lv_fill(7, 8, 2, 2, M_DIRT);
-    lv_fill(7, 32, 2, 2, M_DIRT);
-    // rock between the roads, with the two flat channels carved out
-    lv_fill(9, 6, 35, 29, M_STONE);
-    lv_fill(9, 35, 35, 6, M_STONE);
-    lv_fill(9, 8, 35, 2, M_EMPTY);
-    lv_fill(9, 32, 35, 2, M_EMPTY);
-    // upper road: three gaps, each over a deep shaft (12 clay to plug them all)
-    lv_fill(18, 10, 2, 19, M_EMPTY);
-    lv_fill(27, 10, 2, 19, M_EMPTY);
-    lv_fill(36, 10, 2, 19, M_EMPTY);
-    // lower road: two gaps over small caves (8 clay)
-    lv_fill(20, 34, 2, 2, M_EMPTY);
-    lv_fill(18, 36, 6, 4, M_EMPTY);
-    lv_fill(32, 34, 2, 2, M_EMPTY);
-    lv_fill(30, 36, 6, 4, M_EMPTY);
-    // both roads end at the basin
-    lv_basin(GOAL_WATER, 44, 32, 6, 6, 24);
-    lv_fill(42, 32, 2, 2, M_EMPTY);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    // tall tank (108 water) behind two dirt plugs: the upper road (only 24 cells above it) and the lower road
+    lv_fill(2, 4, 6, 18, M_WATER);
+    lv_fill(8, 6, 2, 2, M_DIRT);
+    lv_fill(8, 20, 2, 2, M_DIRT);
+    // upper road: three gaps over shafts, then a drop into the basin (a decoy: too little water above it)
+    lv_fill(10, 6, 34, 2, M_EMPTY);
+    lv_fill(18, 8, 2, 10, M_EMPTY);
+    lv_fill(27, 8, 2, 10, M_EMPTY);
+    lv_fill(36, 8, 2, 10, M_EMPTY);
+    lv_fill(44, 6, 6, 14, M_EMPTY);
+    // lower road: two gaps, each over a cave deeper than the whole tank (8 clay plugs both)
+    lv_fill(10, 20, 34, 2, M_EMPTY);
+    lv_fill(18, 22, 2, 2, M_EMPTY);
+    lv_fill(16, 24, 6, 16, M_EMPTY);
+    lv_fill(31, 22, 2, 2, M_EMPTY);
+    lv_fill(29, 24, 6, 16, M_EMPTY);
+    lv_basin(GOAL_WATER, 44, 20, 6, 10, 40);
+    lv_fill(42, 20, 2, 2, M_EMPTY);
     g_cx = 12;
-    g_cy = 31;
+    g_cy = 19;
 }
 
-// ---- Level 16: SPARK GAP (the boiler sits far left and the lava vat mid-hall: seal the stray branch before the fire reaches the water tank) ----
+// ---- Level 16: SPARK GAP (a wide shallow boiler under a high fuse; a stray pipe under the lava vat drops to a second tank: seal it before the fire reaches the water) ----
 fn build_lv16() {
     lv_reset_base(8);
-    lv_turbine(5, 2, 8, 4, 12);
-    // chimney walls above the boiler
-    lv_fill(15, 6, 2, 14, M_STONE);
-    lv_fill(1, 6, 2, 24, M_STONE);
-    // boiler tank x=3..14: water y=22..27 under an oil film y=20..21 fed by the fuse tube
-    lv_fill(15, 22, 2, 8, M_STONE);
-    lv_fill(1, 28, 16, 13, M_STONE);
-    lv_fill(3, 22, 12, 6, M_WATER);
-    lv_fill(3, 20, 12, 2, M_OIL);
-    // the fuse: an oil-filled stone tube y=20..21, 32 cells long
-    lv_fill(15, 18, 36, 2, M_STONE);
-    lv_fill(15, 22, 36, 19, M_STONE);
-    lv_fill(15, 20, 32, 2, M_OIL);
-    lv_fill(47, 20, 4, 2, M_STONE);
+    lv_fill(1, 1, 50, 40, M_STONE);
+    lv_turbine(5, 2, 10, 4, 12);
+    // a short chimney over the boiler's left end
+    lv_fill(3, 6, 12, 6, M_EMPTY);
+    // boiler: water x=3..22 only four rows deep (y=14..17) under an oil film y=12..13 that the fuse tube feeds
+    lv_fill(3, 14, 20, 4, M_WATER);
+    lv_fill(3, 12, 20, 2, M_OIL);
+    // the fuse: an oil tube y=12..13 running right to the lava vat, ceiling y=10..11
+    lv_fill(23, 12, 24, 2, M_OIL);
     // ignition: a lava vat over the fuse's far end, held by Gate B
-    lv_fill(39, 9, 2, 9, M_STONE);
-    lv_fill(47, 9, 2, 9, M_STONE);
-    lv_fill(39, 8, 10, 1, M_STONE);
-    lv_fill(41, 12, 6, 6, M_LAVA);
-    lv_gate(41, 18, 6, 2, M_GATE_B, 0);
-    // the stray branch: an oil pipe drops from the fuse onto the film of a water tank (the water for the basin)
-    lv_fill(20, 25, 12, 5, M_EMPTY);
-    lv_fill(25, 22, 2, 3, M_OIL);
-    lv_fill(20, 25, 12, 1, M_OIL);
-    lv_fill(20, 26, 12, 4, M_WATER);
-    lv_gate(25, 30, 2, 2, M_GATE_A, 0);
-    lv_fill(25, 32, 2, 1, M_EMPTY);
-    lv_basin(GOAL_WATER, 20, 33, 12, 5, 46);
+    lv_fill(41, 4, 6, 6, M_LAVA);
+    lv_gate(41, 10, 6, 2, M_GATE_B, 0);
+    // the stray branch: an oil pipe drops from the fuse, right under the vat, onto the film of a deep water tank (the water for the basin)
+    lv_fill(41, 14, 2, 5, M_OIL);
+    lv_fill(35, 19, 12, 1, M_OIL);
+    lv_fill(35, 20, 12, 7, M_WATER);
+    lv_gate(41, 27, 2, 2, M_GATE_A, 0);
+    lv_basin(GOAL_WATER, 35, 29, 12, 8, 76);
     g_cx = 26;
-    g_cy = 27;
+    g_cy = 14;
 }
 
 // ---- Level 17: CISTERN STEPS (four cisterns in a row, four dirt sills: the third holds lava, so dig the other three) ----
@@ -2122,7 +2123,7 @@ fn build_lv17() {
 // ---- Level 18: OIL PUMP (sink water into a sealed oil pit: the displaced oil spills over the lip onto the boiler) ----
 fn build_lv18() {
     lv_reset_base(0);
-    lv_turbine(30, 6, 12, 4, 46);
+    lv_turbine(30, 6, 12, 4, 34);
     lv_fill(1, 1, 50, 40, M_STONE);
     // chimney over the boiler tray, with the hall the water falls through beside it
     lv_fill(30, 5, 12, 29, M_EMPTY);
@@ -2238,7 +2239,7 @@ fn build_lv21() {
     g_cy = 12;
 }
 
-// ---- Level 22: TWIN TURBINES (one flood, three lava trays, one cloud of steam: open both flues, then free the water) ----
+// ---- Level 22: TWIN TURBINES (a breather before 23: one flood, three lava trays, one cloud of steam. Open both flues and free the water; the slit alone also works, only the flues steer the steam) ----
 fn build_lv22() {
     lv_reset_base(0);
     lv_turbine(14, 8, 10, 4, 8);
@@ -2305,7 +2306,7 @@ fn build_lv24() {
     lv_fill(2, 12, 12, 8, M_WATER);
     lv_gate(14, 17, 2, 3, M_GATE_A, 0);
     lv_basin(GOAL_WATER, 16, 33, 8, 6, 24);
-    lv_basin(GOAL_LAVA, 30, 33, 6, 6, 24);
+    lv_basin(GOAL_LAVA, 30, 33, 6, 6, 20);
     g_cx = 20;
     g_cy = 16;
 }
@@ -2338,10 +2339,10 @@ fn build_lv25() {
     g_cy = 14;
 }
 
-// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine) ----
+// ---- Level 26: DOUBLE BOILER (a water-on-lava boiler and an oil-fire boiler share one hall and one turbine; bridge the lava channel's gap with clay or the vat is lost) ----
 fn build_lv26() {
-    lv_reset_base(0);
-    lv_turbine(14, 2, 24, 4, 34);
+    lv_reset_base(8);
+    lv_turbine(14, 2, 24, 4, 49);
     lv_fill(1, 1, 50, 40, M_STONE);
     // the hall rises straight to the turbine
     lv_fill(14, 2, 24, 30, M_EMPTY);
@@ -2351,14 +2352,17 @@ fn build_lv26() {
     lv_gate(12, 18, 2, 2, M_GATE_A, 0);
     // the pillar keeps the two boilers apart and dams the water that piles on the crust
     lv_fill(24, 20, 4, 12, M_STONE);
-    // right boiler: an oil film over a water tray, lit by lava from a vat behind Gate B
+    // right boiler: an oil film over a water tray, lit by lava from a small vat behind Gate B
     lv_fill(28, 28, 10, 4, M_WATER);
     lv_fill(28, 26, 10, 2, M_OIL);
-    lv_fill(40, 22, 8, 6, M_LAVA);
-    lv_gate(38, 26, 2, 2, M_GATE_B, 0);
+    lv_fill(46, 22, 4, 4, M_LAVA);
+    lv_gate(44, 24, 2, 2, M_GATE_B, 0);
+    // the lava channel, one row above the oil film: a gap in its floor over a deep dead cave swallows the whole vat unless it is bridged with clay
+    lv_fill(38, 24, 6, 2, M_EMPTY);
+    lv_fill(40, 26, 2, 12, M_EMPTY);
     // the tray drains through a dirt sill into the water basin
     lv_fill(32, 32, 2, 2, M_DIRT);
-    lv_basin(GOAL_WATER, 28, 34, 10, 4, 18);
+    lv_basin(GOAL_WATER, 28, 34, 10, 4, 14);
     g_cx = 20;
     g_cy = 12;
 }
@@ -2389,42 +2393,36 @@ fn build_lv27() {
     g_cy = 6;
 }
 
-// ---- Level 28: PRESSURE CHAIN (prepare the plugs and the bridge, then one spark runs the chain: steam, water, lava) ----
+// ---- Level 28: PRESSURE CHAIN (the boiler is also the water supply: bridge the lava channel and open the fuse, then one spark runs the chain; drain the boiler only afterwards) ----
 fn build_lv28() {
     lv_reset_base(8);
-    lv_turbine(37, 2, 10, 4, 20);
-    // chimney walls above the boiler
-    lv_fill(33, 6, 2, 14, M_STONE);
-    lv_fill(49, 6, 2, 24, M_STONE);
-    // boiler: water y=22..27 under an oil film y=20..21, a dirt sill in its floor over the water basin
-    lv_fill(33, 22, 2, 8, M_STONE);
-    lv_fill(33, 28, 18, 13, M_STONE);
-    lv_fill(35, 22, 14, 6, M_WATER);
-    lv_fill(35, 20, 14, 2, M_OIL);
-    lv_fill(41, 28, 2, 2, M_DIRT);
-    lv_basin(GOAL_WATER, 37, 30, 10, 6, 28);
-    // the fuse: an oil-filled stone tube y=20..21 with two dirt plugs
-    lv_fill(1, 18, 32, 2, M_STONE);
-    lv_fill(1, 22, 32, 19, M_STONE);
-    lv_fill(6, 20, 29, 2, M_OIL);
-    lv_fill(14, 20, 2, 2, M_DIRT);
-    lv_fill(24, 20, 2, 2, M_DIRT);
-    lv_fill(1, 20, 2, 2, M_STONE);
-    lv_fill(3, 20, 3, 2, M_OIL);
-    // the spark: a lava vat over the fuse's end, held by Gate B
-    lv_fill(1, 9, 2, 9, M_STONE);
-    lv_fill(9, 9, 2, 9, M_STONE);
-    lv_fill(1, 8, 10, 1, M_STONE);
-    lv_fill(3, 12, 6, 6, M_LAVA);
-    lv_gate(3, 18, 6, 2, M_GATE_B, 0);
-    // the crucible line: a second lava vat on the same Gate B, a channel with an 8-deep gap that wants a clay bridge
-    lv_fill(3, 26, 8, 6, M_LAVA);
-    lv_gate(11, 28, 2, 3, M_GATE_B, 0);
-    lv_fill(13, 28, 18, 3, M_EMPTY);
-    lv_fill(20, 31, 4, 8, M_EMPTY);
-    lv_basin(GOAL_LAVA, 26, 31, 6, 6, 20);
-    g_cx = 15;
-    g_cy = 22;
+    lv_fill(1, 1, 50, 40, M_STONE);
+    lv_turbine(18, 2, 12, 4, 48);
+    // the hall over the boiler: x=16..31 under the turbine box
+    lv_fill(16, 7, 16, 17, M_EMPTY);
+    lv_fill(18, 6, 12, 1, M_EMPTY);
+    // boiler: water y=27..30 under an oil film y=24..26 fed by the fuse tube, a full-height dirt plug (x=32..33) in its right wall over a chute to the basin
+    lv_fill(16, 27, 16, 4, M_WATER);
+    lv_fill(16, 24, 16, 3, M_OIL);
+    lv_fill(32, 27, 2, 4, M_DIRT);
+    lv_fill(34, 27, 8, 4, M_EMPTY);
+    lv_basin(GOAL_WATER, 38, 31, 10, 7, 28);
+    // the fuse: an oil tube y=25..26 from the spark shaft with two dirt plugs
+    lv_fill(3, 25, 13, 2, M_OIL);
+    lv_fill(9, 25, 2, 2, M_DIRT);
+    lv_fill(13, 25, 2, 2, M_DIRT);
+    // the spark: a lava vat on a shaft over the fuse's left end, held by Gate B
+    lv_fill(3, 18, 6, 2, M_LAVA);
+    lv_gate(3, 20, 6, 2, M_GATE_B, 0);
+    lv_fill(3, 22, 6, 3, M_EMPTY);
+    // the crucible line: a second lava vat on the same Gate B drops onto a channel with a 4-wide gap that wants a clay bridge
+    lv_fill(46, 2, 5, 7, M_LAVA);
+    lv_gate(46, 9, 5, 2, M_GATE_B, 0);
+    lv_fill(34, 11, 17, 3, M_EMPTY);
+    lv_fill(42, 14, 4, 10, M_EMPTY);
+    lv_basin(GOAL_LAVA, 36, 14, 4, 8, 16);
+    g_cx = 24;
+    g_cy = 18;
 }
 
 // ---- Level 29: LAST LIGHT (a forgiving reprise: steam, water and lava with generous margins and one clay plug) ----
@@ -2467,23 +2465,29 @@ fn build_lv30() {
     lv_fill(28, 28, 7, 2, M_EMPTY);
     lv_fill(22, 28, 13, 2, M_OIL);
     lv_fill(31, 28, 2, 2, M_DIRT);
-    // the lava source: a finite stream down a chute onto the channel, where Gate B is the floor under its right end
+    // the lava source: a finite stream down a chute; Gate B is a 2-wide step under it, one row above the channel floor,
+    // so the stream's lava rolls off it to the left: B only lights the fuse while the stream still runs
     lv_fill(27, 3, 1, 14, M_EMPTY);
     lv_fill(27, 4, 1, 11, M_LAVA);
     lv_fill(27, 15, 1, 2, M_DIRT);
-    lv_spout(27, 3, M_LAVA, 4, 40);
-    lv_fill(8, 17, 20, 3, M_EMPTY);
-    lv_gate(22, 20, 6, 2, M_GATE_B, 0);
-    // shut, the stream runs left along the channel into the crucible; a gap in its floor wants a clay plug
-    lv_fill(8, 20, 6, 2, M_EMPTY);
+    lv_spout(27, 3, M_LAVA, 4, 60);
+    lv_fill(2, 17, 24, 3, M_EMPTY);
+    lv_fill(26, 17, 2, 2, M_EMPTY);
+    lv_gate(26, 19, 2, 2, M_GATE_B, 0);
+    lv_fill(26, 21, 2, 1, M_EMPTY);
+    // shut, the stream runs left into the crucible; a gap in the channel floor wants a clay plug; the overflow drops to a waste pit
     lv_basin(GOAL_LAVA, 8, 22, 6, 5, 28);
-    lv_fill(17, 20, 2, 10, M_EMPTY);
-    // the water line: a tank behind a dirt plug, a road with a gap over a pit, and the basin
-    lv_fill(3, 28, 8, 7, M_WATER);
-    lv_basin(GOAL_WATER, 21, 31, 8, 7, 26);
-    lv_fill(11, 32, 10, 3, M_EMPTY);
+    lv_fill(8, 20, 6, 2, M_EMPTY);
+    lv_fill(17, 20, 2, 2, M_EMPTY);
+    lv_fill(16, 22, 5, 9, M_EMPTY);
+    lv_fill(2, 20, 4, 6, M_EMPTY);
+    // the water line: a 48-cell tank behind a dirt plug, a road over a 40-cell cave (far more than the margin), and the basin
+    lv_fill(3, 29, 8, 6, M_WATER);
+    lv_basin(GOAL_WATER, 21, 35, 8, 5, 26);
+    lv_fill(11, 32, 18, 3, M_EMPTY);
     lv_fill(11, 32, 2, 3, M_DIRT);
-    lv_fill(14, 35, 4, 4, M_EMPTY);
+    lv_fill(14, 35, 4, 2, M_EMPTY);
+    lv_fill(11, 37, 8, 4, M_EMPTY);
     g_cx = 20;
     g_cy = 18;
 }
@@ -2594,7 +2598,7 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
     else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
     else if (lv == 9) { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
-    else if (lv == 10) { text("SHUT GATE A TO SAVE WATER"); }
+    else if (lv == 10) { text("OPEN A, WAIT, THEN DROP B"); }
     else if (lv == 11) { text("DIG PLUGS THEN LIGHT FUSE"); }
     else if (lv == 12) { text("DIG LOW: LAVA SITS ABOVE"); }
     else if (lv == 13) { text("SWAP GATE B TO SPLIT LAVA"); }
@@ -2609,9 +2613,9 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
     else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
     else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
-    else if (lv == 25) { text("RUN BOTH BOILERS AT ONCE"); }
+    else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
     else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
-    else if (lv == 27) { text("ONE SPARK RUNS THE CHAIN"); }
+    else if (lv == 27) { text("SPARK FIRST, DRAIN LAST"); }
     else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }
     else if (lv == 29) { text("EVERY TRICK YOU KNOW"); }
 }

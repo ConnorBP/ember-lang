@@ -185,8 +185,10 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     let s1: i64 = idx + dir;
     let o1: i64 = idx - dir;
     let sm1: i64 = (g[s1] as i64) & 15;
-    let sm2: i64 = (g[o1] as i64) & 15;
     let um: i64 = (g[idx - GW] as i64) & 15;
+    // at the surface (no water above) the cell the scan just emptied behind this one reads as blocked, so a hole cannot
+    // race the whole row in one tick and shuttle back on the next (the sloshing that held sheets in place)
+    let sm2: i64 = (o1 == g_vac && um != M_WATER) ? M_STONE : ((g[o1] as i64) & 15);
 
     if (g_reactions < 8 && (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA)) {
         return do_water_react(g, rl, rg, idx, b, s1, o1, tag);
@@ -207,10 +209,19 @@ fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 
     let bd2m: i64 = (g[bd2] as i64) & 15;
     if (bd2m == 0) { g[bd2] = nv; g[idx] = 0; return 1; }
     if (bd2m == M_OIL) { g[bd2] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
+    // a lone cell (both sides open, no head above) picks its side at random: the row's alternating dir would shuttle it
+    // between two cells forever and starve the sheet behind it (the flat-floor stall)
+    // when the sheet is on one side (water 2-3 cells along the row) the cell runs away from it, so the front advances; only a symmetric cell flips a coin
+    if (sm1 == 0 && sm2 == 0 && um != M_WATER) {
+        let aw: i64 = (((g[s1 + dir] as i64) & 15) == M_WATER || ((g[s1 + dir + dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        let bw: i64 = (((g[o1 - dir] as i64) & 15) == M_WATER || ((g[o1 - dir - dir] as i64) & 15) == M_WATER) ? 1 : 0;
+        if (aw == 1 && bw == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+        if (aw == bw && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
+    }
     if (sm1 == 0 || sm2 == 0) { return spread_water(g, idx, s1, o1, sm1, dir, um, nv); }
 
-    // Keep awake if touching Lava while reaction budget throttled this tick.
-    if (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA) {
+    // Keep awake if touching Lava while reaction budget throttled this tick, or held back from the cell emptied behind it.
+    if (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA || (o1 == g_vac && um != M_WATER)) {
         g[idx] = M_WATER as u8;
         return 1;
     }
@@ -382,6 +393,7 @@ fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i6
         g[idx] = 0;
         wake_nbrs(g, idx);
         note_move_x(idx - row);
+        g_vac = idx;
         return 1;
     }
     let bm: i64 = bc & 15;
@@ -396,6 +408,7 @@ fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i6
     if (mv != 0) {
         wake_nbrs(g, idx);
         note_move_x(idx - row);
+        if ((g[idx] as i64) == 0) { g_vac = idx; }
     }
     return mv;
 }
@@ -430,6 +443,7 @@ fn sim_row_liq(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, 
     let cnt: i64 = x1 - x0 + 1;
     g_mv_x0 = GW;
     g_mv_x1 = 0;
+    g_vac = -1;
     for (let mut k: i64 = 0; k < cnt; k += 1) {
         let c: i64 = g[idx] as i64;
         if (c >= 10 && c < 64 && (c & 48) != tag) { moved |= dispatch_liq(g, rl, rg, idx, row, c, dir, tag); }
@@ -447,7 +461,10 @@ fn sim_row_gas(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, 
     g_mv_x1 = 0;
     for (let mut k: i64 = 0; k < cnt; k += 1) {
         let c: i64 = g[idx] as i64;
-        if (c >= 13 && (c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, row, c, dir, tag); }
+        // a gas cell born or moved this tick has not had its turn yet: report it (2) so the row is not put to sleep
+        if (c >= 13) {
+            if ((c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, row, c, dir, tag); } else { moved |= 2; }
+        }
         idx += dir;
     }
     return moved;
@@ -463,8 +480,6 @@ fn run_liq_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
         rl[y] = 0;
     } else {
         wake_liq(rl, y);
-        // liquid moving next to sleeping gas rows must wake them, or steam freezes in place and dams the water
-        wake_gas(rg, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }
@@ -477,8 +492,10 @@ fn run_gas_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i
     let moved: i64 = sim_row_gas(g, rl, rg, y, x0, x1, dir, tag);
     if (moved == 0) {
         rg[y] = 0;
-    } else {
+    } else if ((moved & 1) != 0) {
+        // gas leaving a cell beside resting liquid frees it: wake the liquid rows too
         wake_gas(rg, y);
+        wake_liq(rl, y);
         mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
     }
 }

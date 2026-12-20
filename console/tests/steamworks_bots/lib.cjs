@@ -29,6 +29,7 @@ fn sw_dump() {
     tracen(g_cx); tracen(g_cy); tracen(g_hover_gate); tracen(g_goal_n); tracen(g_unlocked); tracen(g_paused ? 1 : 0); tracen(g_spout_n); tracen(g_gate_n); tracen(sr_n); tracen(g_sel_lv);
     for (let mut i: i64 = 0; i < 3; i += 1) { tracen(gl_kind[i]); tracen(gl_cur[i]); tracen(gl_pct[i]); }
     tracen(total_stars());
+    for (let mut i: i64 = 0; i < 3; i += 1) { tracen(gl_tgt[i]); }
     if (load(${S_GRID}) != 0) {
         let g: u8[] = g_grid[..];
         for (let mut y: i64 = 0; y < GH; y += 1) {
@@ -45,7 +46,7 @@ fn sw_dump() {
 @on_tick
 fn tick() { sw_drive(); sw_inner(); sw_dump(); }
 `;
-const NBASE = 16 + 9 + 1;
+const NBASE = 16 + 9 + 1 + 3;
 
 function instrument(src, proto) {
   const head = '@on_tick\nfn tick() {';
@@ -57,7 +58,7 @@ function parse(nums) {
   if (nums.length !== NBASE && nums.length !== NBASE + GH * 4) throw new Error('bad dump length ' + nums.length);
   const v = nums;
   const s = { mode: v[0], lv: v[1], t: v[2], winDelay: v[3], clay: v[4], clayUsed: v[5], cx: v[6], cy: v[7], hover: v[8], goalN: v[9], unlocked: v[10], paused: v[11], spoutN: v[12], gateN: v[13], spans: v[14], sel: v[15], stars: v[25], goals: [] };
-  for (let i = 0; i < 3; i++) s.goals.push({ kind: v[16 + i * 3], cur: v[17 + i * 3], pct: v[18 + i * 3] });
+  for (let i = 0; i < 3; i++) s.goals.push({ kind: v[16 + i * 3], cur: v[17 + i * 3], pct: v[18 + i * 3], tgt: v[26 + i] });
   s.goals = s.goals.slice(0, s.goalN);
   if (v.length > NBASE) {
     const g = new Uint8Array(GW * GH);
