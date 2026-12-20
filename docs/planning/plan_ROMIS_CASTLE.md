@@ -1716,7 +1716,7 @@ ticks so they do not depend on machine load; each test prints its tick count and
 
 | test | default mode | full mode (`ROMI_SWEEP=full`, at each review) |
 |---|---|---|
-| `romis_castle_test` (the gate) | input-layer mash 4 x 5,000 + legal family (74 runs x 500 ticks, from the title and from the erase prompt) + menus, scoreboard path, the hub route and its controls, the cost replays ≈ 101k ticks (≈ 40 s; measured in step 1b) | input-layer mash 4 x 20,000; the full legal family |
+| `romis_castle_test` (the gate) | input-layer mash 4 x 5,000 + legal family (74 runs x 500 ticks, from the title and from the erase prompt) + menus, scoreboard path, the hub route and its controls, the cost replays ≈ 123k ticks (≈ 50 s; measured after the step 1b review fixes; 649 checks) | input-layer mash 4 x 20,000; the full legal family (1.44M ticks, ≈ 6 min) |
 | `romis_castle_hub_test` | model 50 scripts x 200 (10k) + the enumerated search (JS only, ≈ 20 s) and its cart replays (≈ 6k) + route (≈ 25k) + walkers and i-frame hazard controls (≈ 15k) + boss controls with the legal subset (≈ 15k) + sweep {0,2,4} x {0,1} (≈ 14k) ≈ 85k drawn ticks (≈ 90 s) | model 200 scripts, 64 smoke walkers, the full legal family, lags 0..4 x offsets 0..15 x 4 seeds: about 20 minutes |
 | `romis_castle_keys_test` | 4 songs at lag 0 (18k) + song 3 at lag 4 (4.5k) + offsets (3.5k) + pause (5k) + leak (5k) + human-model bot 4 songs x 2 rates x 32 seeds on the no-draw path (≈ 1.1M cheap ticks, ≈ 60 s) + controls (≈ 30k) | lags 0..4 x jitter x 4 songs x SWAP: about 12 minutes |
 | `romis_castle_wall_test` | 8 plans at 2x with masks (≈ 16k drawn ticks) + 1x equality on nights 1 and 8 (≈ 6k) + op equality on nights 1, 5, 8 (≈ 9k) + controls on their target nights via the no-draw op ≈ 75 s | every control over all 8 nights, all 1x/2x pairs, lag 0..4, 4 seeds: about 15 minutes |
@@ -1735,13 +1735,13 @@ ticks so they do not depend on machine load; each test prints its tick count and
 
   The Cloudflare build runs the same gate on unknown hardware against an unknown limit, so the headroom there cannot be
   shown. The plan therefore takes the structural fallback now rather than waiting for a measurement: **only
-  `romis_castle_test.cjs` (about 20 s) joins the gate**, in a **third wave** (`wave3_romis_castle`, after wave 2), and
+  `romis_castle_test.cjs` (about 50 s after the step 1b review fixes) joins the gate**, in a **third wave** (`wave3_romis_castle`, after wave 2), and
   the five other test files (hub, keys, wall, flight, finale) run in a **new CI job of their own**,
   `console-romis-castle` in `ci.yml` (node only, no Emscripten, `timeout-minutes: 30`), as the fuzz does (11, items 16
-  and 16b). The gate grows by about 20 s. The five files take about 405 s locally in default mode; at UPDRAFT's
+  and 16b). The gate grows by about 50 s. The five files take about 405 s locally in default mode; at UPDRAFT's
   CI-to-local ratio (96 s against about 40 s, 2.4x) that is about 16 minutes in series, so the job runs them in
   parallel, about 6 minutes on CI's 4 cores.
-  `pages.yml` gains the same 20 s plus the fuzz growth (9.2). Step 1a records the wall times of all four rows on the gate
+  `pages.yml` gains the same 50 s plus the fuzz growth (9.2). Step 1a records the wall times of all four rows on the gate
   copy and in 16. The shrink-first rule is per row, under each row's own limit: **the default modes shrink first when the
   non-fuzz gate passes 15 minutes on `ci.yml` `console-web-modules`** (limit 30; 13 min 51 s today), **or passes 10 minutes
   on this machine** (the nearest proxy for Cloudflare Pages' 20-minute limit, since Cloudflare's builders are slower and
@@ -1832,25 +1832,48 @@ overrun. That is why the trimmed scope is the default (0.4, item 11; 14.3).
 - **Checkpoints** (bundle bytes at the end of each step, from the table above plus a little slack): step 1a: the stub
   (no checkpoint; A6 runs on a padded scratch bundle); 1b ≤ 135 KB (the core and the hub skeleton); 2a ≤ 180; 2b ≤ 210;
   3 ≤ 265; 4 ≤ 335; 5 ≤ 412; 6 ≤ 445.
-- **Why the ceiling:** the Docs Insert fuzz cost grows as about size^1.7 to size^2.3. One worker took 1,211 CPU-s on a
-  296 KB cart. CI's fuzz step is 1,023 s of wall today, which matches the local total CPU of about 4,092 s spread over
-  about 4 cores; all workers start at once, so CI wall follows total CPU, not the split. Projected for this cart:
+- **Why the ceiling, and what the fuzz really costs.** The Docs Insert fuzz was quadratic in the size of the cart. The first
+  projection (written before step 1a, exponents 1.7 and 2.3 from one 296 KB cart that took 1,211 CPU-s; CI's fuzz step is
+  1,023 s of wall, matching the local total of about 4,092 CPU-s over about 4 cores, so CI wall ≈ (4,092 + romis CPU-s) / 4)
+  gave 2,470-3,170 CPU-s at 450 KB. Step 1a's A6 padded bundle (1,458 CPU-s at 450 KB) was not representative (other carts'
+  code plus 84 KB of cheap sprite literals), and the step 1b review measured this cart's own code: the real 1b bundle repeated
+  k times (shipped carts are not compiled by the fuzz, so repeats are valid input), `DOCS_FUZZ_ONLY=romis_castle`, 8 workers,
+  same machine, back to back:
 
-  | bundle | romis CPU-s (exponent 1.7) | CI fuzz wall | romis CPU-s (exponent 2.3) | CI fuzz wall |
-  |---|---|---|---|---|
-  | 350 KB | about 1,610 | about 24 min | about 1,780 | about 25 min |
-  | 400 KB | about 2,020 | about 25 min | about 2,420 | about 27 min |
-  | 450 KB | about 2,470 | about 27 min | about 3,170 | about 30 min |
-  | 500 KB | about 2,950 | about 29 min | about 4,040 | about 34 min |
+  | bundle | CPU-s (user + sys) | wall |
+  |---|---|---|
+  | 101,177 bytes (k = 1) | 267.9 | 68 s |
+  | 202,355 (k = 2) | 1,029.2 | 265 s |
+  | 404,711 (k = 4) | 4,166.4 | 928 s |
 
-  (CI fuzz wall ≈ (4,092 + romis CPU-s) / 4; the job's timeout is 45 minutes.) Step 1a replaces the projection with a
-  **measurement**: the fuzz CPU-s of the padded 450 KB scratch bundle (A6).
+  The exponent was **1.94, then 2.02, about 2.0**, and the projection for the default scope was **about 4,810 CPU-s at 435 KB
+  and 5,150 at 450 KB: over the stop rule's 4,300** (reached at about 411 KB); the step 1b report's "range of 2,900-6,100,
+  within 10 % of the stop rule" was a go that the measurement did not support. The cause was the test helper, not the planner:
+  per caret `planInsert` costs 0.1-0.3 ms and the judge cost 1.4-7.6 ms (93-97 % of the time), and 5.2 of its 7.0 s on a
+  sample was one regular expression, `/\s+$/` in `judgeDeclarationBlocks`, which rescanned the whole text before the caret for
+  every caret. **Decision: option (a), fix the helper; no ceiling change.** `docs_insert_judge.cjs` now uses `trimEnd()` and
+  tests the annotation pattern on the last 2,000 characters; the judge's reasons are byte-identical to the old ones over
+  every caret (stride 11) of RIDGE RUN, WARMLINGS and MOSSKEEP and every caret of all 29 fixtures, and every cart's pin is
+  unchanged. Re-measured on the 1b bundle repeated (104,773 bytes per copy), same machine:
+
+  | bundle | CPU-s (user + sys) | wall |
+  |---|---|---|
+  | 104,773 bytes (k = 1) | 28.3 | 4 s |
+  | 209,546 (k = 2) | 99.9 | 18 s |
+  | 419,092 (k = 4) | 472.6 | 65 s |
+
+  The exponent is still about 2.0-2.2 (1.82, then 2.24: what remains is `lexical`, which re-lexes the whole cart for each
+  distinct plan), but the constant fell by **9.5 times at one copy and 8.8 times at four**. The projection at the default scope is
+  **about 510 CPU-s at 435 KB and 550 at 450 KB**, against the 4,300 stop rule (reached at about 1.1 MB, far past the
+  ceiling). The whole fuzz (all carts and fixtures) now takes **878 CPU-s and 123 s of wall here** (it was about 4,092 CPU-s),
+  so CI's fuzz row is about (850 + 510) / 4 = 340 s, 6 minutes, at 435 KB against the 45-minute timeout. A relex window
+  (lexing only around the insert) would remove the rest; it is not needed.
 - **The scope decision point (end of step 2b, before any wing is built).** The hub is the first big content and the
   best predictor. Compare the step-2b bundle with its checkpoint (210 KB). If it is over by X KB, the three wings and the
   finale each give up X/4 KB from their own tier-1 rows below **before step 3 starts**, and the choice is recorded in 16.
   The last-built wing no longer pays for earlier overruns.
-- **The stop rule (every step):** measure the romis CPU-s of a `DOCS_FUZZ_ONLY=romis_castle` run (`/usr/bin/time`
-  user + sys). If the projection passes 35 minutes (romis CPU-s above about 4,300), or a checkpoint is exceeded by more
+- **The stop rule (every step):** measure the romis CPU-s of a `DOCS_FUZZ_ONLY=romis_castle` run (bash `time`, user + sys),
+  with the three-point scratch method above when the bundle is under 400 KB. If the projection passes 35 minutes (romis CPU-s above about 4,300), or a checkpoint is exceeded by more
   than 5 KB, stop adding content and cut from the list below before the step closes, starting with the step's own wing.
 - **The cut list, with sizes.** Tier 1 is the even trim; tier 2 seals a whole wing. Together they cover more than a
   100 KB overrun.
@@ -1961,7 +1984,7 @@ read 0. Every value the cart writes is in 0..2^31-1.
 | slot | contents |
 |---|---|
 | 0 | magic and version: `0x524D4301` ("RMC", v1) |
-| 1 | progress: bits 0-3 abilities (Flutter, Glide, Dash, Hover); 4-7 crests (Castle, Key, Wall, Flight); 8 map scroll; 9 finale cleared; 10 intro seen; 11-13 wing doors seen (Glasskey, Wall, Flight); 14 the G1 hatch; 15 reserved (the draft's B2 plank; B1 merged into H1); 16 the U6 veil route; 17-18 bosses beaten (Cobwarden, Bellmaw) |
+| 1 | progress: bits 0-3 abilities (Flutter, Glide, Dash, Hover); 4-7 crests (Castle, Key, Wall, Flight); 8 map scroll; 9 finale cleared; 10 intro seen; 11-13 wing doors seen (Glasskey, Wall, Flight); 14 the G1 hatch; 15 the first lantern has been used (step 1b: lantern 0 is the value a fresh save holds, so the Foyer lantern needs its own bit to show dim until first used; it replaces the draft's reserved B2 plank bit, B1 merged into H1); 16 the U6 veil route; 17-18 bosses beaten (Cobwarden, Bellmaw) |
 | 2 | hub position: bits 0-2 last lantern (0-4); 3-5 max HP - 3 (0-4); 6-15 deaths (capped at 1,023) |
 | 3 | rooms visited (22 bits) |
 | 4 | secrets: bits 0-3 hearts; 4-15 motes; 16-23 chalk walls broken; 24-27 sockets lit |
@@ -2500,13 +2523,13 @@ music natives with the tunes; render Romi on every background (1).
 
 ### Step 1b
 
-**Done 2026-12-19 (the review is separate).** The bundle is **101,177 bytes in 16 parts** against the 135 KB checkpoint
+**Done 2026-12-19; the review's defects were fixed 2026-12-20 ("Review fixes" below, which supersede any figure here they contradict).** The bundle was **101,177 bytes in 16 parts** at the close of the step and is **105,029 bytes after the fixes** against the 135 KB checkpoint
 (33.8 KB under; the stop rule fires above about 140 KB). Parts added: `romi_art` (5.9 KB: 16 sprites), `audio` (5.1: the
 title and castle tunes with four sections, the jingle machine, 9 SFX), `hub_tiles` (6.9), `hub_rooms` (4.9), `hub_physics`
 (8.4), `hub_entities` (8.1), `hub_core` (5.9), `hub_render` (5.4); `constants`, `modes`, `title`, `ui` and `main` grew.
 Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Sess`, the dump-bound assert) and
 `romis_castle_bots/hub_walk.cjs` (scripted walking over a `Sess`); `romis_castle_test.cjs`: **618 checks, 103,622 ticks,
-41 s in default mode; 1,002 checks, 1,410,141 ticks, 334 s in full mode**, both PASS.
+41 s in default mode; 1,002 checks, 1,410,141 ticks, 334 s in full mode**, both PASS; after the fixes **649 checks, 123,027 ticks, 50 s in default mode; 1,033 checks, 1,440,046 ticks, 374 s in full mode**, both PASS.
 
 **What the hub does (all measured by the test).**
 - Physics at the 2.3 constants: top speed on the 8th tick, stop in 7, a held jump rises 30.19 px, jump buffer 6 ticks, coyote
@@ -2557,20 +2580,17 @@ Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Se
 - **Fuzz (narrowed, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers, `time` since `/usr/bin/time` is absent on this machine):**
   user 328.1 + sys 1.7 = **329.8 CPU-s** (user 320.3 + sys 2.8 on the re-run), 75-78 s wall; 101,178 carets; call refused 4,726,
   declaration refused 64,625 (pinned in `docs_insert_fuzz_test.cjs:33`; only the two known refusal kinds, no `callRefusal`).
-  **The projection is a range, not a pass.** The two real-cart points are the 1a stub (42.9 KB, 59-92 CPU-s recorded then)
-  and this bundle (101.2 KB, about 330): that fits an exponent of **1.5 to 2.0** (1.49 from 92, 2.0 from 59), which projects
-  to **2,900 to 6,100 CPU-s at 435 KB** (about 3,100 to 6,500 at 450 KB), straddling the stop rule's 4,300 (35 minutes of CI
-  wall). The directly measured points at the target size argue for the low end: A6's padded 450 KB bundle took 1,458 CPU-s and
-  its 492 KB of dead code 2,534, but dead copies of other carts may fuzz cheaper than live hub code, so they are not a bound.
-  **No stop rule has fired on a measured figure** (the checkpoint is met by 34 KB), so 1b closes, and step 2a **must**
-  re-measure on its bundle and decide: if its projection is above 4,300, the tier-1 cuts of 9.2 start before 2a closes.
+  **That projection was wrong.** The step closed on "a range of 2,900-6,100 CPU-s at 435 KB" and called it a go; the review
+  measured the real bundle at 1x, 2x and 4x (267.9, 1,029.2 and 4,166.4 CPU-s, exponent 2.0) and the projection was over the stop
+  rule. The cause was a regular expression in the test helper, fixed in the review fixes; see 9.2 for all six points. The
+  1b figure above (329.8 CPU-s) is the old helper's.
 - **Real checks run:** `bundle_carts --check`; `ctest` on a Linux console build (`build_linux_console`):
   `console_headless` (154 s), `console_bootloader`, `linux_console_headless` pass; `build/ember_cli test tests/lang
   --trust-test-flags`: 1,081 of 1,081 pass; `console_abi`, `music_kit_test` and the module checks run inside the gate copy
   (below); the QEMU compare on a fresh aarch64 cross build (headless-only, `qemu-aarch64 -cpu cortex-a35`):
   the 1a spec `romis_castle|10:8,11:0,14:8,...` gives `fb_fnv=e5f4905e` on host and aarch64 (the title, unchanged by
   1b), and a new spec that skips the intro and stands in the hub (`...28:16,29:0,100:16,101:0,140:64,141:0,200:0,230:2,330:0`, 400
-  ticks, a fresh save) gives **`fb_fnv=a0f100b6` on both**. (Note for later steps: the headless binary writes
+  ticks, a fresh save) gave `fb_fnv=a0f100b6` on both, and **`fb_fnv=069797d7` on both after the review fixes** (the hub's HUD band and lantern changed the frames; each run from its own fresh copy of `console/carts`, because the binary's `.epsav` next to the carts made a second run on the same copy start from a different save). (Note for later steps: the headless binary writes
   `<cart>.epsav` next to the carts it is given, whatever `--saves-dir` says, and runs that share a carts directory
   race on the bootloader's quarantine of the launcher; run each from its own copy of `console/carts`.)
 - **Gate times** are recorded below, in "Gate and Cloudflare".
@@ -2578,7 +2598,7 @@ Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Se
 **Romi on every real background (the 1b render rule, 1).** Renders over the hub's eight zone palettes, the Glasskey stand,
 the Wall's floors and Spire Flight's layers at backlight 45 and 100, 4x, plus the 16-frame sheet, are kept in
 `docs/planning/romis_castle_renders/` (`hub_zones_x4.png`, `flat_x4.png`, `glasskey_x4.png`, `wall_x4.png`,
-`flight100_x4.png`, `flight45_x4.png`, `romi_frames_x6.png`). **Two art changes came out of them**, as the plan said they
+`flight100_x4.png`, `flight45_x4.png`, `romi_frames_x6.png`; the review added the 1x files `*_x1.png` that 1 asks for). **Two art changes came out of them**, as the plan said they
 would: the SLATE legs vanished on the dark zones, so the legs are FOG (5), and the GLOW hair clip was hard to see, so it
 is SPARK (e). TIDE is used only in Romi's art. All eight zone palettes (`HUB_ZPAL`: Garden, Halls, Bells, Library,
 Undercroft, Roof, Ramparts, Crown; each a background, four remaps and a backlight) are defined now, though 1b builds only
@@ -2592,14 +2612,16 @@ ROADMAP section and this plan; no name, character, art, music or level comes fro
 referred to with a gendered pronoun anywhere (the pronoun lint covers the tests, bots, TODO, ROADMAP and plan).
 
 **Decisions the plan left open (recorded here, built that way).**
-1. **Wake before any lantern:** at the G0 start (slot 2 has no "none" value); once H0 is visited the lantern's room is the wake
-   point, and a death in either case returns through the curtain (`mode_enter(M_HUB, 1)`).
+1. **Wake before any lantern:** at the G0 start (slot 2 has no "none" value); once H0 is visited **and that visit was saved** the
+   lantern's room is the wake point (the rooms word as last loaded or written, `g_sv_rooms_c`, never the mirror), and a death in either case returns through the curtain (`mode_enter(M_HUB, 1)`).
 2. **The hub sim is frozen during the curtain** (`hub_tick` returns while `g_fade_t > 0`); a held direction across the curtain
    is ignored until released (9.5); a fresh press during it fires on the first open tick.
 3. **Pause and room flips do not go through `mode_enter` or `in_disarm`:** no curtain, no disarm. A room flip changes the
-   room at the edge by the hitbox centre and enters with a continuous offset, so H0's floor is one tile thick.
+   room at the edge by the hitbox centre and enters with a continuous offset, so H0's floor is one tile thick. A flip takes
+   **three ticks**: the crossing tick, then two ticks that decode half a room each with the sim frozen and the last frame
+   left on screen (the review's flip-cost fix).
 4. A room whose neighbour is not built yet has a solid wall there; the 1b room literals omit later-step openings.
-5. The sealed arch gives a "SEALED FOR NOW" toast (message 1); the lantern gives "LANTERN LIT" (2).
+5. The sealed arch gives a "SEALED FOR NOW" toast (message 1); the lantern gives "SAVED" (2; it was "LANTERN LIT", changed in the review for the wording).
 6. Chalk breaks after 2 sparkle hits and its bit goes to SAV_SECRETS bit 16+ (the mirror only; committed with the next event).
 7. The hub is drawn under the zone's backlight, HUD included; the `light(100)` HUD of the other wings waits for A5 (step 5).
 
@@ -2615,6 +2637,55 @@ recorded next.
 **Final gate (with the fuzz).** The scratch copy of the gate, fuzz included, on the final step 1b tree: **1,216 s wall (20 min 16 s)**,
 user 4,691 s + sys 43 s, 0 lines with `::error`, rc 0; the fuzz inside it ran 721 s (the machine was shared with another worktree's
 gate). `romis_castle_test` took 38 s inside it.
+
+**Review fixes (step 1b, 2026-12-20).** Fourteen defects came out of the review; each is fixed and, where it can be, pinned by a control
+in `romis_castle_test` (default 649 checks, full 1,033):
+- **G0 was unfair at the spawn (G0-DUSTLING-THROUGH-HEDGE).** The Dustling walked through the thorns to the spawn, which is the
+  hedge's bounce-back point: a player who pressed nothing lost the first heart in 3.2 s and died in 23 s. A Dustling now turns at a
+  spike tile as at a wall, so it patrols x 0..56 west of the hedge (x 64..71). Controls: idle at the spawn for 3,000 ticks loses
+  no heart, with a closest approach of **72.0 px** (Dustling right edge to Romi's left edge); the bot now sparkles it across the
+  hedge from x 78 and takes off at x 95, **the middle of the hedge's takeoff window, x 88..104** (13 ticks wide at 1.25 px/t;
+  **6 ticks from the late edge and 7 from the early edge**; the test requires 4 on each side); the Dustling-contact control
+  now has Romi walk to the Dustling.
+- **The card and the toasts hid the floor (H0-CARD-HIDES-GAP).** The room-name card and every toast were drawn over room row 15,
+  the Foyer's floor and the 16 px gap below it. They are now drawn in the HUD band (y 5, between the hearts and the crests;
+  "SEALED FOR NOW" is 56 px wide and clears three hearts, but would meet the seventh heart at x 59 once the max-HP upgrades
+  exist, queued in TODO). The test compares rows 138..143 with and without the card and the toast: identical.
+- **Flip cost (FLIP-TICKS-OVER-WASM2JS-CUTOFF).** A flip re-parsed the room literal and built the draw list in one tick: 72-74k
+  units, 20-21 ms on wasm2js; the hub entry loaded the room twice (128k units, 38-43 ms). Now the character table is one 128-entry
+  `u8` lookup built at boot, the decode and the draw list are one pass, the entry loads once, and a flip decodes half a room a
+  tick over two frozen ticks (the draw is skipped so the last frame stays: the framebuffer hash on the freeze tick equals the
+  one before it). **Entry 55,724 units (16-18 ms on wasm2js, was 38-43); flips 29-33k units (7.9-9.7 ms on wasm2js, was 20-21 ms;
+  0.6 ms on wasm).** The test asserts every non-entry tick of the lantern route is at most 36,000 units (33,133 measured) and
+  prints the flip ticks (255, 1061, 1203, 1227, 1312, 1328, 1553). The wasm2js wall time of a flip tick converts at about 0.29 ms
+  per 1,000 units, not 0.22, because the decode loop is heavier than the sim: 9.7 ms against the 8 ms cutoff.
+- **The lantern never dimmed (LANTERN-NEVER-DIM).** Slot 2 has no "no lantern yet" value (lantern 0 is the fresh-save value), so
+  the first use sets **SAV_PROGRESS bit 15** (the reserved bit; the clamp mask is now 0x7FFFF); the lantern is dim until it is
+  lit this visit or saved lit. The test compares the frames before and after UP (no frame shared) and after a reload with the bit set.
+- **The Foyer's west hole (H0-WEST-HOLE).** Column 0 of rows 13-14 is closed (`#xx`); with the chalk gone Romi stops at x 8 in the room.
+- **The wake point read the mirror (WAKE-POINT-MIRROR-VS-SAVE).** It reads the rooms word as last loaded or written. The two-way
+  check: poke into H0, QUIT TO TITLE, CONTINUE wakes in G0 at x 136, as a cold boot of the same 32 slots does.
+- **The jump buffer was 5, not 6 (JUMP-BUFFER-5-NOT-6).** The press now ages after the jump check; the test pins 6 ticks (jumps)
+  and 7 (does not), and coyote time stays 6 and 7.
+- **The erase label sat on the bar (ERASE-LABEL-OVER-BAR).** The panel is 4 px taller and "HOLD A" is at y 102, under the bar;
+  the 1a overlap check now covers the erase prompt with YES showing, with the bar empty and two-thirds full.
+- **The chalk was flat in the Halls (CHALK-FLAT-IN-HALLS).** Its mortar is now palette 5 on 7 (the zones remap 2, 3, 4 and 6
+  only); the Foyer's 16x16 shows two colours, and a lint checks the brick's indexes against the remap list.
+- **Romi never woke in the intro (INTRO-ROMI-NEVER-WAKES).** From the start of the last line Romi shows frames 0 and 1; the test
+  compares the 12x12 before and after.
+- **Mash and erase margins (MASH-AND-ERASE-MARGINS-NOT-ASSERTED).** The test asserts the mash family never reaches the Foyer and
+  never climbs past G1's second rung (default mode stays on the walkway, feet y 88; **full mode reaches the second rung, feet y 64**,
+  two rungs short of the exit), prints the family's longest erase hold (**4 of 90**), and pins the near miss: A alone toggled at
+  period 178 holds **89 of 90 and wipes nothing**, period 180 confirms.
+- **Pins of 8.2 and 8.3 (TEST-PINS-OF-8.2-8.3-NOT-MET).** The seeds {1, 7, 1234, 99991} now cover both the title script and the
+  recorded G0 to H0 route to the lantern (frames and state identical); the checksum check runs 100 blocks with every slot 1..30
+  varied inside its clamp range and asserts the clamp moves nothing; the lag (2, 5) and jitter adapters run on a mash replay.
+- **The toast wording (TOAST-WORDING-ECHO).** "LANTERN LIT" echoed the banner of a famous dark-fantasy series; the toast now reads
+  "SAVED". The light-and-save mechanic is a genre staple; nothing else in the step echoes a known game.
+- **The fuzz projection (FUZZ-STOP-RULE-PROJECTION)** and **rule 9.7 (RULE-9.7-DIRECT-INDEXING):** see 9.2; every per-tick path of
+  the hub now takes its views once (`hub_dust_step`, the bolts, the cast, the chalk hit, the interact test, `hub_draw_bolts`).
+- **Stale text (DOCS-STALE-AFTER-1B):** the TODO progress line, the two 8.9 sentences, the part headers, and 1x renders
+  (`*_x1.png` beside the 4x files, by nearest-neighbour reduction of the same screens).
 
 **Deviations from the plan (all small).**
 1. **The tap hop measures 13.9 px, not 12.5** (2.3): the press tick applies the rising gravity with A still down, one tick
@@ -2635,9 +2706,11 @@ gate). `romis_castle_test` took 38 s inside it.
 9. Two lantern controls were added to section 8b after the first draw of 16: the refill (Romi arrives hurt, hp is full after
    UP) and the respawn (a death in G0 with the Foyer lit wakes in H0 with one death counted).
 
-**Open for 2a.** The hub entry tick is 128k units (a one-off behind the curtain); if 2a's rooms add art to `hub_art`, split
-it over two ticks. The fuzz projection is within 10 % of the stop rule (see above). The sealed arch is the only way on from
-H0 until 2a. "Flutter is never obtained" mash assertions bite from 2a (they need a stage to win).
+**Open for 2a.** The hub-entry tick is 55,724 units (16-18 ms on wasm2js, behind the curtain, loaded once); if 2a's rooms add art to
+`hub_art`, split it over two ticks. The flip ticks are 29-33k units and 7.9-9.7 ms on wasm2js (a flip now costs three ticks;
+the 36k-unit bound is asserted, but the wall time sits a little over the 8 ms cutoff, so report ms as well as units). The
+fuzz projection is about 510 CPU-s at 435 KB (9.2); 2a re-measures it with the three-point scratch method. The sealed arch
+is the only way on from H0 until 2a. "Flutter is never obtained" mash assertions bite from 2a (they need a stage to win).
 
 
 ### Step 2a

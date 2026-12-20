@@ -2119,4 +2119,8 @@ is a fairy (user, 2026-12-19).
      G0, G1 and H0 with the Foyer's save lantern and a sealed arch, the pause menu and the map; the erase prompt now needs
      A held for 90 ticks on YES; the test harness `romis_castle_bots/lib.cjs` and a hub section with 0 wipes across the
      whole mash family. Numbers and deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 1b review fixes (2026-12-20): the G0 Dustling turns at the hedge, the room-name card and toasts moved to the HUD band,
+     room flips spread over two frozen ticks, a dim lantern until first used, jump buffer 6, the wake point from the saved
+     rooms, and the Docs Insert fuzz made 9.5 times cheaper (a quadratic regular expression in the test helper); details in
+     `docs/planning/plan_ROMIS_CASTLE.md` sections 9.2 and 16.
    - Next: step 2a (the ability kit and the Castle through Glide).
