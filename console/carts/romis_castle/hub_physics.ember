@@ -30,6 +30,7 @@ global g_hub_cast_t: i64 = 0;
 global g_hub_hp: i64 = 3;
 global g_hub_safe_x: i64 = 0;     // the room's safe point, px
 global g_hub_safe_y: i64 = 0;
+global g_hub_safe_pend: bool = false;    // the safe point is the first grounded spot of a vertical entry (the entry itself is mid-air in a floor gap)
 global g_hub_anim: i64 = 0;
 global g_hub_dead: bool = false;
 global g_hub_web: bool = false;      // Romi overlaps a cobweb this tick: half speed and half a jump

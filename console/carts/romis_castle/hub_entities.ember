@@ -25,7 +25,7 @@ global g_hub_scroll: i64 = 0;                     // the ability scroll being sh
 // the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
 const HUB_EW: i64[16] = [0, 8, 8, 16, 0, 12, 10, 10, 10, 8, 8, 8, 8, 16, 8, 16];
 const HUB_EH: i64[16] = [0, 8, 16, 24, 0, 10, 8, 12, 10, 8, 8, 8, 8, 16, 8, 24];
-const HUB_EHP: i64[16] = [0, 1, 0, 0, 0, 2, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0];
+const HUB_EHP: i64[16] = [0, 1, 0, 0, 0, 2, 1, 2, 3, 1, 0, 0, 0, 0, 0, 0];
 
 fn hub_is_foe(k: i64) -> bool {
     return k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH);
@@ -202,6 +202,11 @@ fn hub_hazard_tick() {
     if (g_hub_inv > 0) { g_hub_inv -= 1; }
     let x: i64 = hub_px();
     let y: i64 = hub_py();
+    if (g_hub_safe_pend && g_hub_ground) {
+        g_hub_safe_pend = false;
+        g_hub_safe_x = x < 16 ? 16 : (x > 136 ? 136 : x);
+        g_hub_safe_y = y;
+    }
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
     if (!bad && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
     if (!bad) { return; }

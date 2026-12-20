@@ -219,17 +219,38 @@ fn hub_kind_init() {
     kt[118] = T_VEIL as u8;     // v
 }
 
-// after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone. A pass over the list (about 150 entries), not over all
-// 320 tiles, keeps the tick of the chalk break from becoming a hitch
+// after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone. The pass is spread over the next ticks (PRUNE_N entries a
+// tick, compacting in place), so the tick of a chalk break or a web burn stays near an ordinary tick; a cleared tile is drawn for a few more ticks at most
+// (the entries not yet reached) and a half-compacted list only holds valid entries, some twice
+const PRUNE_N: i64 = 40;
+global g_hub_pact: bool = false;
+global g_hub_pi: i64 = 0;
+global g_hub_pm: i64 = 0;
+
 fn hub_prune_list() {
+    g_hub_pact = true;
+    g_hub_pi = 0;
+    g_hub_pm = 0;
+}
+
+fn hub_prune_step() {
+    if (!g_hub_pact) { return; }
     let t: u8[] = g_hub_tm[..];
     let dl: i64[] = g_hub_dl[..];
-    let mut m: i64 = 0;
-    for (let mut i: i64 = 0; i < g_hub_dn; i += 1) {
+    let mut m: i64 = g_hub_pm;
+    let mut i: i64 = g_hub_pi;
+    let stop: i64 = i + PRUNE_N < g_hub_dn ? i + PRUNE_N : g_hub_dn;
+    while (i < stop) {
         let d: i64 = dl[i];
         if (t[(d & 255) * 20 + ((d >> 8) & 255)] != 0) { dl[m] = d; m += 1; }
+        i += 1;
     }
-    g_hub_dn = m;
+    g_hub_pi = i;
+    g_hub_pm = m;
+    if (i >= g_hub_dn) {
+        g_hub_dn = m;
+        g_hub_pact = false;
+    }
 }
 
 // A room is decoded in two parts (rows 0..10, then rows 11..15) so that a room flip spreads the work over two ticks. The second tick also spawns

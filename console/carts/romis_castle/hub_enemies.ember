@@ -33,6 +33,10 @@ fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
                 sfx_clink();
                 return true;
             }
+            if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
+                sfx_clink();
+                return true;
+            }
             hub_foe_damage(j);
             return true;
         }
@@ -60,7 +64,7 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
 }
 
 // the Thimble Guard: it patrols; when Romi is on its row within 32 px it turns to face Romi, raises its shield for 20 ticks (the tell), thrusts a 16 px spear
-// for 8 ticks, then stands open for 18 ticks (the shield is down: the window to strike it from the front), then rests 30 ticks before it can look again.
+// (stepping forward as it stabs) for 8 ticks, then stands open for 18 ticks (the shield is down: the window to strike it from the front), then rests 30 ticks before it can look again.
 // ez: 0 patrol, 1 tell, 2 thrust, 3 open; et: the ticks left of the state (in the patrol state, the rest)
 fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[]) {
     let st: i64 = ez[i];
@@ -75,8 +79,19 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
             et[i] = GUARD_TELL;
             return;
         }
+        let near: bool = dx >= -GUARD_FACE && dx <= GUARD_FACE && dy >= -6 && dy <= 6;
+        if (near) { ev[i] = dx < 0 ? -1 : 1; }
         hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+        if (near) { ev[i] = dx < 0 ? -1 : 1; }
         return;
+    }
+    if (st == 2) {      // the thrust is a lunge: the Guard steps toward its facing as it stabs (a caster who stands and waits is reached)
+        let d: i64 = ev[i];
+        let lim: i64 = ep[i];
+        ep[i] = 0;                                  // the lunge ignores the patrol limits (walls and ledge ends still stop it)
+        hub_walk_step(i, GUARD_LUNGE, 10, 12, ex, ey, ev, ep);
+        ep[i] = lim;
+        ev[i] = d;
     }
     et[i] -= 1;
     if (et[i] > 0) { return; }

@@ -61,6 +61,8 @@ fn hub_room_ready(r: i64) {
     if (g_hub_safe_x < 16) { g_hub_safe_x = 16; }
     if (g_hub_safe_x > 136) { g_hub_safe_x = 136; }
     g_hub_safe_y = g_hub_y >> 8;
+    g_hub_safe_pend = false;
+    g_hub_pact = false;
     g_hub_buf = 0;
     g_hub_lit = false;
     if (g_hub_tune) {
@@ -147,6 +149,7 @@ fn hub_flip_step() {
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
     hub_room_ready(to);
+    g_hub_safe_pend = d >= 2 && !g_hub_ground;
     // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
     if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
 }
@@ -193,6 +196,7 @@ fn hub_play_tick() {
     hub_enemies_tick();
     hub_hazard_tick();
     hub_pickup_tick();
+    hub_prune_step();
     hub_interact_tick();
     hub_edge_tick();
     tick_jingle();
@@ -229,6 +233,7 @@ fn hub_pause_tick() {
 }
 
 fn hub_map_tick() {
+    g_hub_anim += 1;
     if (in_cancel() || in_press(SELECT) || in_press(START)) {
         ui_sfx_back();
         g_hub_state = HS_PLAY;

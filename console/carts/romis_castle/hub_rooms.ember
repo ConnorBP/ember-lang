@@ -68,10 +68,10 @@ const HUB_ENTS: i64[165] = [
     9, EK_SCROLL, 7, 3, 0,
     9, EK_SPOUT, 13, 1, 0,
     9, EK_SPOUT, 8, 1, 45,
-    10, EK_GUARD, 3, 11, 4134,
+    10, EK_GUARD, 3, 10, 4134,
     10, EK_GUARD, 9, 14, 16488,
-    10, EK_SHRINE, 0, 5, 1,
-    10, EK_MOTE, 18, 8, 5
+    10, EK_SHRINE, 0, 4, 1,
+    10, EK_MOTE, 18, 7, 5
 ];
 
 // the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
@@ -103,8 +103,8 @@ const HUB_GATES: i64[81] = [
     6, 1, 0, 6, 12, 9, 2, 7, 4,
     7, 1, 0, 14, 19, 15, 17, 17, 10,
     8, 1, 0, 6, 15, 15, 16, 19, 10,
-    10, 1, 0, 2, 5, 12, 0, 1, 7,
-    10, 2, 1, 0, 1, 7, 18, 19, 9,
+    10, 1, 0, 2, 5, 11, 0, 1, 6,
+    10, 2, 1, 0, 1, 6, 18, 19, 8,
     7, 3, 2, 18, 19, 8, 0, 0, 9
 ];
 

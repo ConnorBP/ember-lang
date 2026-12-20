@@ -22,7 +22,7 @@ fn hub_room_b2() {
     """);
 }
 
-// L1 Library Door: cobwebs on the shelf climb halve every jump, so burn the right ones; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
+// L1 Library Door (the cobweb lesson, a short breather): webs hang the whole width of the entry ledge and past its west end, and a web halves every jump, so no takeoff (a walk-off hop included) reaches the first plank until a sparkle burns the web at the takeoff; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
 fn hub_room_l1() {
     hub_load(r"""
         ####....############
@@ -32,9 +32,9 @@ fn hub_room_l1() {
         #...------....ss...#
         #..................#
         #......-------.....#
-        #...........cc.....#
+        #..................#
         #...........------..
-        #...............cc..
+        #.............cccccc
         #...............====
         ======..........####
         ######..s.......####
@@ -66,22 +66,22 @@ fn hub_room_l3() {
     """);
 }
 
-// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses.
+// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses (its top is seven tiles above the floor, out of reach of a flutter from the floor; its east wall is solid above the doorway so the room edge never flips into a wall).
 fn hub_room_l4() {
     hub_load(r"""
         ####################
         ...................#
-        ....................
-        ............ss......
-        ....................
-        ....................
-        ....................
-        ==..................
-        ##..................
+        ...................#
+        ............ss.....#
+        ...................#
+        ...................#
+        ==.................#
+        ##.................#
         ##................==
         ##................##
-        ##........sss......#
+        ##................##
         ##====.............#
+        ######.............#
         ######..............
         ######..............
         ====================
