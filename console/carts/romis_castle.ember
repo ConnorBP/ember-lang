@@ -1,0 +1,1364 @@
+// ROMI'S CASTLE - a four-wing fairy adventure for Ember Pocket (cart id romis_castle).
+//
+// Romi, the castle's lantern-keeper fairy, wakes on the night a grey hush called the Gloam has put the castle to
+// sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
+// own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
+//
+// This is step 1a of that plan: the title only (NEW GAME shows "TO BE CONTINUED"), the save, the input layer and the
+// scoreboard; the hub and the wings arrive in later steps.
+//
+//   UP / DOWN      move in menus
+//   LEFT / RIGHT   change a setting
+//   A or START     confirm
+//   B              back
+//   SELECT         the global scoreboard (title and wing select)
+//
+// Remix notes: WINGS_ON and FINALE_ON in constants.ember are the switches that open the wings and the finale; every
+// tuning number is a const, so a hot swap applies it at once.
+//
+// Save slots (64 int32 per cart; plan 9.6):
+//   0..30    the cart's block: magic "RMC" v1, progress, position, rooms, secrets, time, wing bests, options
+//   31       checksum of 0..30 (a bad magic or checksum starts a new save; the title says NEW SAVE)
+//   32..53   free for remixers
+//   54..57   the test harness's op channel: the cart never reads or writes them
+//   58..63   the scoreboard player tag
+
+// the palette, buttons, switches, mode ids, save-slot numbers and the shared globals
+// --- begin import: constants.ember ---
+// ROMI'S CASTLE - constants, palette, switches, mode ids, save-slot constants and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Every slot number the cart
+// touches is named here; slots 54..57 belong to the test harness and are never read or written (plan 9.6).
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's: it is used only by the Romi art and the Romi helpers of ui) ----
+const VOID: i64 = 0;     // outlines, panels
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // metal, mid tone
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text
+const CINDER: i64 = 8;   // deep red-brown
+const EMBER: i64 = 9;    // deep red
+const FLAME: i64 = 10;   // red-orange
+const BLAZE: i64 = 11;   // orange
+const AMBER: i64 = 12;   // amber
+const GLOW: i64 = 13;    // yellow glow
+const SPARK: i64 = 14;   // hottest white
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- the build switches (pinned; each step sets them, 12.1) ----
+const WINGS_ON: i64 = 0;
+const FINALE_ON: i64 = 0;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_HUB: i64 = 1;
+const M_KEYS: i64 = 2;
+const M_WALL: i64 = 3;
+const M_FLIGHT: i64 = 4;
+const M_FINALE: i64 = 5;
+const M_SCENE: i64 = 6;
+
+// ---- title screens (g_scr) and scenes (g_scene) ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_SELECT: i64 = 2;
+const SC_ERASE: i64 = 3;
+const SCENE_INTRO: i64 = 0;
+const SCENE_TBC: i64 = 1;
+
+// ---- title menu rows ----
+const ROW_NEW: i64 = 0;
+const ROW_CONT: i64 = 1;
+const ROW_WING: i64 = 2;
+const ROW_OPT: i64 = 3;
+const ROW_SCORE: i64 = 4;
+
+// ---- timing ----
+const FADE_LEN: i64 = 12;        // ticks to close, and again to open
+const REPEAT_FIRST: i64 = 16;    // a held direction repeats after this many ticks ...
+const REPEAT_EVERY: i64 = 8;     // ... and then every this many
+const NEW_SAVE_T: i64 = 150;     // ticks the "NEW SAVE" notice stays up
+
+// ---- save layout, version 1 (plan 9.6): 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x524D4301, "RMC", v1
+const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 16 veil; 17-18 bosses
+const SAV_POS: i64 = 2;          // bits 0-2 last lantern; 3-5 max HP - 3; 6-15 deaths
+const SAV_ROOMS: i64 = 3;        // 22 bits of rooms visited
+const SAV_SECRETS: i64 = 4;      // bits 0-3 hearts; 4-15 motes; 16-23 chalk; 24-27 sockets
+const SAV_TIME: i64 = 5;         // play time in seconds
+const SAV_FIN_BEST: i64 = 6;     // finale best time in seconds
+const SAV_KEYS_BEST: i64 = 7;    // 7..10: Glasskey best score per song
+const SAV_KEYS_META: i64 = 11;   // stars, songs unlocked, SWAP, OFFSET + 12
+const SAV_WALL_META: i64 = 12;   // nights cleared, perks
+const SAV_WALL_STARS: i64 = 13;
+const SAV_WALL_BEST: i64 = 14;   // 14..17
+const SAV_WALL_SPARE: i64 = 18;  // reserved
+const SAV_FLIGHT_META: i64 = 19; // stages cleared, stars
+const SAV_FLIGHT_BEST: i64 = 20; // 20..21
+const SAV_FLIGHT_SPARE: i64 = 22;
+const SAV_OPTIONS: i64 = 23;     // bits 0-3 music volume; 4-6 last wing played
+const SAV_LAST: i64 = 30;        // 24..30 reserved, zero
+const SAV_SUM: i64 = 31;         // checksum of slots 0..30
+const SAV_FREE0: i64 = 32;       // 32..53 free for remixers
+const SAV_HARNESS0: i64 = 54;    // 54..57 test-harness op channel: never read or written by the cart
+const SAV_MAGIC_VALUE: i64 = 0x524D4301;
+const SAV_LEN: i64 = 32;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SCORE_CAP: i64 = 999999;
+const TIME_CAP: i64 = 359999;
+
+// ---- the save status after boot ----
+const SV_VALID: i64 = 0;         // a good save was loaded
+const SV_FRESH: i64 = 1;         // nothing was ever saved here
+const SV_BAD: i64 = 2;           // a save was found but its magic or checksum failed: "NEW SAVE"
+
+// ---- the leaderboards (plan 9.9) ----
+const LB_MAIN: i64 = 0;
+const LB_KEYS: i64 = 1;
+const LB_WALL: i64 = 2;
+const LB_FLIGHT: i64 = 3;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;        // 0 = no fade; 1..2*FADE_LEN = a fade in progress
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_menu: i64 = 0;          // the highlighted row of the current menu
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; no outcome reads it)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds state
+global g_sv: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_sv_status: i64 = 1;
+global g_sv_notice: i64 = 0;     // ticks left of the "NEW SAVE" notice
+global g_msg_t: i64 = 0;         // ticks left of a one-line message on the title (SEALED FOR NOW ...)
+global g_msg: i64 = 0;
+// --- end import: constants.ember ---
+// the input layer: cancel rule, arm-on-release latch, B over A
+// --- begin import: input.ember ---
+// ROMI'S CASTLE - the input layer (plan 9.5). Every mode reads buttons through here, never through btn()/btnp() directly.
+//
+// Cancel rule: with both buttons of a pair held an axis is 0 (hardware cannot send that pair, a keyboard can).
+// Arm-on-release latch: a button counts only after the cart has seen it up. in_disarm() clears every arm on a mode
+// change, so a press carried over from a menu never fires in the new mode.
+// Precedence: in every menu B (cancel) wins over A on the same tick.
+
+global g_in_now: i64 = 0;        // bit b set = button b is down this tick
+global g_in_prev: i64 = 0;
+global g_in_arm: i64 = 0;        // bit b set = button b was seen up since the last in_disarm()
+global g_in_hold: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_in_dx: i64 = 0;
+global g_in_dy: i64 = 0;
+
+fn in_bit(b: i64) -> i64 {
+    return 1 << b;
+}
+
+fn in_begin() {
+    let hold: i64[] = g_in_hold[..];
+    let mut now: i64 = 0;
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if (btn(b)) {
+            now |= 1 << b;
+            hold[b] += 1;
+        } else {
+            hold[b] = 0;
+        }
+    }
+    g_in_prev = g_in_now;
+    g_in_now = now;
+    g_in_arm |= (~now) & 255;
+    let r: i64 = in_held(RIGHT) ? 1 : 0;
+    let l: i64 = in_held(LEFT) ? 1 : 0;
+    let d: i64 = in_held(DOWN) ? 1 : 0;
+    let u: i64 = in_held(UP) ? 1 : 0;
+    g_in_dx = r - l;
+    g_in_dy = d - u;
+}
+
+// every arm is cleared: nothing fires until the player has let go of it
+fn in_disarm() {
+    g_in_arm = 0;
+    g_in_dx = 0;
+    g_in_dy = 0;
+}
+
+fn in_armed(b: i64) -> bool {
+    return (g_in_arm & (1 << b)) != 0;
+}
+
+// held and armed
+fn in_held(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0;
+}
+
+// an edge this tick on an armed button
+fn in_press(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0 && (g_in_prev & (1 << b)) == 0;
+}
+
+// an edge, or the repeat of a held button: after REPEAT_FIRST ticks, then every REPEAT_EVERY
+fn in_rep(b: i64) -> bool {
+    if (in_press(b)) { return true; }
+    if (!in_held(b)) { return false; }
+    let h: i64 = g_in_hold[b];
+    return h >= REPEAT_FIRST && (h - REPEAT_FIRST) % REPEAT_EVERY == 0;
+}
+
+// menu confirm and cancel: B wins over A and START on the same tick
+fn in_cancel() -> bool {
+    return in_press(BTN_B);
+}
+
+fn in_ok() -> bool {
+    if (in_press(BTN_B)) { return false; }
+    return in_press(BTN_A) || in_press(START);
+}
+
+// a vertical menu step: -1 up, 1 down, 0 none (a pair held together cancels)
+fn in_menu_dy() -> i64 {
+    let u: i64 = in_rep(UP) ? 1 : 0;
+    let d: i64 = in_rep(DOWN) ? 1 : 0;
+    return d - u;
+}
+
+fn in_menu_dx() -> i64 {
+    let l: i64 = in_rep(LEFT) ? 1 : 0;
+    let r: i64 = in_rep(RIGHT) ? 1 : 0;
+    return r - l;
+}
+// --- end import: input.ember ---
+// the save: block layout, checksum, clamp on load, event writes
+// --- begin import: save.ember ---
+// ROMI'S CASTLE - the save (plan 9.6): version 1, slots 0..30 plus the checksum in slot 31. The cart keeps a mirror of
+// the block in g_sv, loads and validates it at boot, and writes it only on events (never every tick, never at boot).
+// Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
+
+// checksum of g_sv[0..30]: an FNV-1a style hash of whole slots, kept to 31 bits. Every step is a bijection on 31
+// bits, so changing any one slot (one bit included) always changes the result.
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = 0;
+    }
+    v[SAV_KEYS_META] = 12 << 12;
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT;
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x77FFF;
+    if ((v[SAV_POS] & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~7; }
+    if (((v[SAV_POS] >> 3) & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~56; }
+    v[SAV_POS] = v[SAV_POS] & 0xFFFF;
+    v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
+    v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
+    sv_cap(v, SAV_TIME, TIME_CAP);
+    sv_cap(v, SAV_FIN_BEST, TIME_CAP);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        sv_cap(v, SAV_KEYS_BEST + i, SCORE_CAP);
+    }
+    v[SAV_KEYS_META] = v[SAV_KEYS_META] & 0x1FFFF;
+    if (((v[SAV_KEYS_META] >> 12) & 31) > 24) { v[SAV_KEYS_META] = (v[SAV_KEYS_META] & 0xFFF) | (12 << 12); }
+    if ((v[SAV_WALL_META] & 15) > 8) { v[SAV_WALL_META] = (v[SAV_WALL_META] & ~15) | 8; }
+    v[SAV_WALL_META] = v[SAV_WALL_META] & 0xFF;
+    v[SAV_WALL_STARS] = v[SAV_WALL_STARS] & 0xFFFF;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        v[SAV_WALL_BEST + i] = v[SAV_WALL_BEST + i] & 0x3FFFFFFF;
+    }
+    v[SAV_WALL_SPARE] = 0;
+    if ((v[SAV_FLIGHT_META] & 3) > 2) { v[SAV_FLIGHT_META] = (v[SAV_FLIGHT_META] & ~3) | 2; }
+    v[SAV_FLIGHT_META] = v[SAV_FLIGHT_META] & 0x3F;
+    sv_cap(v, SAV_FLIGHT_BEST, SCORE_CAP);
+    sv_cap(v, SAV_FLIGHT_BEST + 1, SCORE_CAP);
+    v[SAV_FLIGHT_SPARE] = 0;
+    if (((v[SAV_OPTIONS] >> 4) & 7) > 4) { v[SAV_OPTIONS] = v[SAV_OPTIONS] & 15; }
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x7F;
+    for (let mut i: i64 = SAV_OPTIONS + 1; i < SAV_SUM; i += 1) {
+        v[i] = 0;
+    }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(SAV_BASE + i);
+        any |= v[i];
+    }
+    let good: bool = v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+// the one place the block is written: every event (a lantern, an ability, a crest, a result, an option) calls this
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        save(SAV_BASE + i, v[i]);
+    }
+    g_sv_status = SV_VALID;
+}
+
+fn sv_get(i: i64) -> i64 {
+    return g_sv[i];
+}
+
+fn sv_set(i: i64, val: i64) {
+    g_sv[i] = val;
+}
+
+// a bit field: (value >> lo) & mask
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 10, 1) == 1;
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+}
+
+fn sv_volume() -> i64 {
+    return sv_field(SAV_OPTIONS, 0, 15);
+}
+// --- end import: save.ember ---
+// shared UI helpers
+// --- begin import: ui.ember ---
+// ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the sealed card, the typed story box, the night
+// backdrop, the cosmetic LCG and the menu sound effects. Romi's own drawing helpers (hearts, crest sockets) join in step 1b.
+
+fn ui_cx(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+// cosmetic randomness only (stars, dust): it never feeds a game state, and nothing here reads frame() or the page seed
+fn ui_lcg() -> i64 {
+    g_lcg = (g_lcg * 1103515245 + 12345) & 0x7FFFFFFF;
+    return g_lcg >> 8;
+}
+
+fn ui_text_c(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(textw(s)), y);
+    text(s);
+}
+
+fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
+    let x: i64 = ui_cx(textw(s));
+    color(shade);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- menu sounds (no music in this step; every sound is a short blip) ----
+fn ui_sfx_move() {
+    voice(0, 5);
+    tone(440, 520, 20);
+}
+
+fn ui_sfx_ok() {
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn ui_sfx_back() {
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn ui_sfx_deny() {
+    voice(0, 8);
+    tone(240, 160, 70);
+}
+
+fn ui_sfx_type() {
+    voice(0, 3);
+    tone(900, 900, 6);
+}
+
+// ---- the curtain: the screen closes from top and bottom to the middle, then opens (12 ticks each) ----
+fn ui_curtain_h() -> i64 {
+    if (g_fade_t <= 0) { return 0; }
+    let mut c: i64 = g_fade_t;
+    if (c > FADE_LEN) { c = 2 * FADE_LEN + 1 - c; }
+    return (c * 72) / FADE_LEN;
+}
+
+fn ui_fade_draw() {
+    let h: i64 = ui_curtain_h();
+    if (h <= 0) { return; }
+    camera(0, 0);
+    color(VOID);
+    rect(0, 0, 160, h);
+    rect(0, 144 - h, 160, h);
+    color(DUSK);
+    rect(0, h, 160, 1);
+    rect(0, 143 - h, 160, 1);
+}
+
+// ---- the arrow beside the highlighted menu row ----
+fn ui_arrow(x: i64, y: i64, col: i64) {
+    color(col);
+    rect(x, y, 1, 5);
+    rect(x + 1, y + 1, 1, 3);
+    rect(x + 2, y + 2, 1, 1);
+}
+
+// a menu row: the label centred at y, an arrow and a brighter colour when selected
+fn ui_menu_row(s: u8[], y: i64, selected: bool) {
+    let x: i64 = ui_cx(textw(s));
+    if (selected) {
+        color(GLOW);
+        cursor(x, y);
+        text(s);
+        ui_arrow(x - 8, y, AMBER);
+    } else {
+        color(FOG);
+        cursor(x, y);
+        text(s);
+    }
+}
+
+// ---- a panel with a border ----
+fn ui_panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(edge);
+    rectb(x, y, w, h);
+}
+
+// ---- a wing card (wing select): a wing that is not open shows "SEALED FOR NOW" and a lock; refusing entry flashes the card ----
+fn ui_sealed_card(name: u8[], tagline: u8[], y: i64, selected: bool, open: bool) {
+    let flash: bool = selected && g_msg_t > 0 && (g_msg_t / 4) % 2 == 0;
+    ui_panel(14, y, 132, 26, flash ? FLAME : (selected ? AMBER : STEEL));
+    color(selected ? GLOW : FROST);
+    cursor(22, y + 5);
+    text(name);
+    if (open) {
+        color(FOG);
+        cursor(22, y + 15);
+        text(tagline);
+    } else {
+        color(selected ? AMBER : STEEL);
+        cursor(22, y + 15);
+        text("SEALED FOR NOW");
+        rect(124, y + 6, 14, 12);
+        color(VOID);
+        rect(127, y + 9, 8, 6);
+        color(selected ? GLOW : FOG);
+        rectb(126, y + 5, 10, 6);
+    }
+}
+
+// ---- the typed-out story box: draws the first n chars of s at (x, y); returns n minus the line's length, so the
+// caller threads it through the next lines and the last result is >= 0 once every char is shown ----
+fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64) -> i64 {
+    let l: i64 = len(s);
+    if (n > 0) {
+        color(FROST);
+        cursor(x, y);
+        if (n >= l) {
+            text(s);
+        } else {
+            text(s[0..n]);
+        }
+    }
+    return n - l;
+}
+
+// ---- the night backdrop of the title and the scenes: stars, a hill and the castle on it, a few lit windows ----
+fn ui_stars() {
+    for (let mut i: i64 = 0; i < 26; i += 1) {
+        let x: i64 = (i * 53 + 17) % 160;
+        let y: i64 = (i * 29 + 5) % 62;
+        color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+        rect(x, y, 1, 1);
+    }
+}
+
+fn ui_tower(x: i64, top: i64, w: i64) {
+    color(SLATE);
+    rect(x, top, w, 88 - top);
+    color(DUSK);
+    rect(x + w - 3, top, 3, 88 - top);
+    color(SLATE);
+    for (let mut cx: i64 = x; cx < x + w - 2; cx += 4) {
+        rect(cx, top - 3, 3, 3);
+    }
+    color(VOID);
+    rect(x + w / 2 - 1, top + 8, 2, 5);
+}
+
+fn ui_backdrop() {
+    cls(NIGHT);
+    ui_stars();
+    color(DUSK);
+    rect(0, 88, 160, 56);
+    color(SLATE);
+    rect(0, 88, 160, 1);
+    ui_tower(26, 50, 22);
+    ui_tower(112, 46, 22);
+    ui_tower(64, 38, 32);
+    color(SLATE);
+    rect(40, 66, 80, 22);
+    color(DUSK);
+    rect(40, 66, 80, 2);
+    color(VOID);
+    rect(76, 74, 8, 14);
+    // windows: some of them lit, the schedule is cosmetic
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let lit: bool = ((g_t / 40 + i * 3) % 7) != 0;
+        color(lit ? GLOW : VOID);
+        rect(50 + i * 14 + (i > 2 ? 14 : 0), 70, 3, 4);
+    }
+    color(AMBER);
+    rect(79, 52, 1, 4);
+    color(GLOW);
+    rect(78, 56, 3, 2);
+}
+// --- end import: ui.ember ---
+// the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
+// --- begin import: scoreboard.ember ---
+// ROMI'S CASTLE - the shared Global Scoreboard (lb_*) overlay and the 3-6 char arcade initials submitter.
+// A copy of the UPDRAFT module, changed in two ways: it reads buttons through the input layer (input.ember), and it
+// knows the cart's four boards (plan 9.9): main (the castle total), keys, wall and flight.
+// Uses save slots 58..63 for the persistent player tag (non-overlapping with the cart's block, 0..31).
+// Button ids: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_SAV_TAG0: i64 = 58;
+const LB_ALPHA_LEN: i64 = 38; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_ (38 chars total: 0..37 + 38=- -> 39)
+const LB_ALPHA_COUNT: i64 = 39;
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_can_sub: bool = false;
+global g_lb_submitted: bool = false;
+global g_lb_score: i64 = 0;
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_board: i64 = 0;       // LB_MAIN, LB_KEYS, LB_WALL or LB_FLIGHT
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+// queue a fetch of the open board
+fn lb_ui_fetch() {
+    if (g_lb_board == LB_KEYS) {
+        lb_fetch("keys");
+    } else if (g_lb_board == LB_WALL) {
+        lb_fetch("wall");
+    } else if (g_lb_board == LB_FLIGHT) {
+        lb_fetch("flight");
+    } else {
+        lb_fetch("main");
+    }
+}
+
+// select the open board for a submit
+fn lb_ui_select() {
+    if (g_lb_board == LB_KEYS) {
+        lb_board("keys");
+    } else if (g_lb_board == LB_WALL) {
+        lb_board("wall");
+    } else if (g_lb_board == LB_FLIGHT) {
+        lb_board("flight");
+    } else {
+        lb_board("main");
+    }
+}
+
+fn lb_ui_draw_board_name() {
+    if (g_lb_board == LB_KEYS) {
+        text("GLASSKEY HALL");
+    } else if (g_lb_board == LB_WALL) {
+        text("LANTERN WALL");
+    } else if (g_lb_board == LB_FLIGHT) {
+        text("SPIRE FLIGHT");
+    } else {
+        text("CASTLE TOTAL");
+    }
+}
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_ui_select();
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_score);
+}
+
+fn lb_ui_open(score: i64, can_submit: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_board = board;
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_score = score;
+    g_lb_can_sub = can_submit && score > 0;
+    g_lb_submitted = false;
+    g_lb_cur = 0;
+    if (lb_available() != 0 && lb_status() != 1) {
+        lb_ui_fetch();
+    }
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+
+    if (in_press(BTN_B)) {
+        lb_ui_close();
+        return false;
+    }
+    if (in_press(SELECT) && lb_available() != 0 && lb_status() != 1) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (g_lb_can_sub && !g_lb_submitted) {
+        if (in_press(LEFT)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (in_press(RIGHT)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (in_press(UP)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (in_press(DOWN)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (in_press(BTN_A) || in_press(START))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_submitted = true;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0);
+    textscale(1);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); lb_ui_draw_board_name();
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(GLOW); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+
+    if (g_lb_can_sub && !g_lb_submitted) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_score);
+        color(12); cursor(106, 41); text("A:SEND");
+        list_y = 57;
+        max_rows = 6;
+    } else if (g_lb_submitted) {
+        color(2); rect(11, 24, 138, 12);
+        color(GLOW); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = g_lb_submitted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 13 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(is_me ? 14 : 14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (g_lb_can_sub && !g_lb_submitted) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(GLOW); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+// the title, wing select, options, the intro and the placeholder scene
+// --- begin import: title.ember ---
+// ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
+// select, options, the intro story and the placeholder "TO BE CONTINUED" scene that stands in for the hub until step 1b.
+//
+// The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
+// SELECT opens the `main` board from the title (and the board of the highlighted wing from wing select).
+
+global g_title_row: i64 = 0;     // the highlighted title row (an index into the visible rows)
+global g_sel_wing: i64 = 0;      // the highlighted card of wing select
+global g_opt_row: i64 = 0;
+global g_opt_dirty: bool = false;
+global g_erase_yes: bool = false;
+global g_intro_skip: bool = false;
+
+// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, arrives in step 1b) ----
+const S_LANTERN: i64 = 16;
+const S_TWINKLE: i64 = 17;
+
+fn title_art() {
+    // 16: a lantern (8x8)
+    sprite(r"""
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0dcce0.
+        .0dccd0.
+        ..0dd0..
+        ...00...
+    """, 16);
+    // 17: a twinkle (8x8)
+    sprite(r"""
+        ...6....
+        ...6....
+        ...e....
+        66eeee66
+        ...e....
+        ...6....
+        ...6....
+        ........
+    """, 17);
+}
+
+// ---- the visible title rows: CONTINUE only shows once the intro has been seen on a valid save ----
+fn title_rows() -> i64 {
+    return sv_has_progress() ? 5 : 4;
+}
+
+fn title_row_id(k: i64) -> i64 {
+    if (sv_has_progress()) { return k; }
+    if (k == 0) { return ROW_NEW; }
+    return k + 1;
+}
+
+fn wing_open(k: i64) -> bool {
+    return ((WINGS_ON >> k) & 1) == 1;
+}
+
+// ---- starting a game ----
+fn title_begin_new_game() {
+    sv_new_game();
+    mode_enter(M_SCENE, SCENE_INTRO);
+}
+
+fn title_msg(m: i64) {
+    g_msg = m;
+    g_msg_t = 36;
+}
+
+// ---- the title menu ----
+fn title_menu_tick() {
+    let n: i64 = title_rows();
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_title_row = (g_title_row + n + dy) % n;
+        ui_sfx_move();
+    }
+    if (in_press(SELECT)) {
+        ui_sfx_ok();
+        lb_ui_open(0, false, LB_MAIN);
+        return;
+    }
+    if (!in_ok()) { return; }
+    let id: i64 = title_row_id(g_title_row);
+    if (id == ROW_NEW) {
+        ui_sfx_ok();
+        if (sv_has_progress()) {
+            g_scr = SC_ERASE;
+            g_erase_yes = false;
+        } else {
+            title_begin_new_game();
+        }
+    } else if (id == ROW_CONT) {
+        ui_sfx_ok();
+        mode_enter(M_HUB, 0);
+    } else if (id == ROW_WING) {
+        ui_sfx_ok();
+        g_scr = SC_SELECT;
+        g_msg_t = 0;
+    } else if (id == ROW_OPT) {
+        ui_sfx_ok();
+        g_scr = SC_OPTIONS;
+        g_opt_row = 0;
+        g_opt_dirty = false;
+    } else {
+        ui_sfx_ok();
+        lb_ui_open(0, false, LB_MAIN);
+    }
+}
+
+fn title_menu_draw() {
+    ui_backdrop();
+    textscale(2);
+    ui_text_shadow_c("ROMI'S CASTLE", 14, GLOW, EMBER);
+    textscale(1);
+    ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    spr(S_TWINKLE, 14, 14, 0);
+    spr(S_TWINKLE, 138, 14, 0);
+    let n: i64 = title_rows();
+    ui_panel(34, 90, 92, 9 * n + 9, STEEL);
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let id: i64 = title_row_id(k);
+        let y: i64 = 95 + k * 9;
+        let sel: bool = (k == g_title_row);
+        if (id == ROW_NEW) {
+            ui_menu_row("NEW GAME", y, sel);
+        } else if (id == ROW_CONT) {
+            ui_menu_row("CONTINUE", y, sel);
+        } else if (id == ROW_WING) {
+            ui_menu_row("WING SELECT", y, sel);
+        } else if (id == ROW_OPT) {
+            ui_menu_row("OPTIONS", y, sel);
+        } else {
+            ui_menu_row("SCORES", y, sel);
+        }
+    }
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 28, AMBER);
+    }
+    ui_text_c("SEL: SCORES", 137, STEEL);
+}
+
+// ---- wing select: three cards, each sealed until its wing is built and open ----
+fn title_select_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_sel_wing = (g_sel_wing + 3 + dy) % 3;
+        ui_sfx_move();
+        g_msg_t = 0;
+    }
+    if (in_cancel()) {
+        ui_sfx_back();
+        g_scr = SC_MENU;
+        return;
+    }
+    if (in_press(SELECT)) {
+        ui_sfx_ok();
+        lb_ui_open(0, false, LB_KEYS + g_sel_wing);
+        return;
+    }
+    if (in_ok()) {
+        if (wing_open(g_sel_wing)) {
+            ui_sfx_ok();
+            mode_enter(M_KEYS + g_sel_wing, 1);
+        } else {
+            ui_sfx_deny();
+            title_msg(1);   // flashes the card
+        }
+    }
+}
+
+fn title_select_draw() {
+    ui_backdrop();
+    ui_text_shadow_c("WING SELECT", 6, GLOW, EMBER);
+    ui_sealed_card("GLASSKEY HALL", "KEYS AND LIGHT", 22, g_sel_wing == 0, wing_open(0));
+    ui_sealed_card("THE LANTERN WALL", "HOLD THE RAMPARTS", 52, g_sel_wing == 1, wing_open(1));
+    ui_sealed_card("SPIRE FLIGHT", "OVER THE TOWERS", 82, g_sel_wing == 2, wing_open(2));
+    ui_text_c("A: ENTER  SEL: SCORES  B: BACK", 134, STEEL);
+}
+
+// ---- options: the music volume (kept in the save and written when the screen is left; it is applied from step 1b, when the first tunes arrive) ----
+fn title_options_leave() {
+    if (g_opt_dirty) {
+        sv_commit();
+        g_opt_dirty = false;
+    }
+    g_scr = SC_MENU;
+}
+
+fn title_options_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        title_options_leave();
+        return;
+    }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_opt_row = (g_opt_row + 2 + dy) % 2;
+        ui_sfx_move();
+    }
+    if (g_opt_row == 0) {
+        let dx: i64 = in_menu_dx();
+        if (dx != 0) {
+            let v: i64 = sv_volume() + dx;
+            if (v >= 0 && v <= 15) {
+                sv_set_field(SAV_OPTIONS, 0, 15, v);
+                g_opt_dirty = true;
+                ui_sfx_move();
+            } else {
+                ui_sfx_deny();
+            }
+        }
+    } else if (in_ok()) {
+        ui_sfx_back();
+        title_options_leave();
+    }
+}
+
+fn title_options_draw() {
+    ui_backdrop();
+    ui_text_shadow_c("OPTIONS", 8, GLOW, EMBER);
+    ui_panel(18, 36, 124, 40, STEEL);
+    let vol: i64 = sv_volume();
+    color(g_opt_row == 0 ? GLOW : FOG);
+    cursor(28, 46);
+    text("MUSIC");
+    for (let mut i: i64 = 0; i < 15; i += 1) {
+        color(i < vol ? AMBER : DUSK);
+        rect(66 + i * 5, 46, 4, 6);
+    }
+    if (g_opt_row == 0) { ui_arrow(20, 46, AMBER); }
+    ui_menu_row("BACK", 62, g_opt_row == 1);
+    ui_text_c("LEFT RIGHT: VOLUME  B: BACK", 134, STEEL);
+}
+
+// ---- the erase prompt (NEW GAME over a save with progress) ----
+fn title_erase_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        g_scr = SC_MENU;
+        return;
+    }
+    if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+        g_erase_yes = !g_erase_yes;
+        ui_sfx_move();
+    }
+    if (in_ok()) {
+        if (g_erase_yes) {
+            title_begin_new_game();
+        } else {
+            ui_sfx_back();
+            g_scr = SC_MENU;
+        }
+    }
+}
+
+fn title_erase_draw() {
+    ui_backdrop();
+    ui_panel(20, 40, 120, 60, AMBER);
+    ui_text_c("START OVER?", 48, GLOW);
+    ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
+    ui_menu_row("NO", 76, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 86, g_erase_yes);
+}
+
+fn title_tick() {
+    if (g_scr == SC_OPTIONS) {
+        title_options_tick();
+    } else if (g_scr == SC_SELECT) {
+        title_select_tick();
+    } else if (g_scr == SC_ERASE) {
+        title_erase_tick();
+    } else {
+        title_menu_tick();
+    }
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+}
+
+fn title_draw() {
+    if (g_scr == SC_OPTIONS) {
+        title_options_draw();
+    } else if (g_scr == SC_SELECT) {
+        title_select_draw();
+    } else if (g_scr == SC_ERASE) {
+        title_erase_draw();
+    } else {
+        title_menu_draw();
+    }
+}
+
+// ---- the intro story: one screen, typed out; A finishes the typing then continues, START skips ----
+const INTRO_SPEED: i64 = 2;      // ticks per typed char
+const INTRO_CHARS: i64 = 294;    // the chars of the nine lines below (a test sums them)
+
+fn intro_draw(n: i64) -> i64 {
+    let mut r: i64 = n;
+    r = ui_typed_line("ROMI KEEPS THE LANTERNS OF A SMALL", r, 10, 12);
+    r = ui_typed_line("CASTLE ON THE HILL. ONE NIGHT THE", r, 10, 21);
+    r = ui_typed_line("GLOAM DRIFTED IN: A GREY HUSH THAT", r, 10, 30);
+    r = ui_typed_line("EATS SONG AND LIGHT. THE HALLS FELL", r, 10, 39);
+    r = ui_typed_line("QUIET AND THE FOUR CRESTS WENT DARK.", r, 10, 48);
+    r = ui_typed_line("ROMI'S WINGS ARE DUSTED GREY, GOOD", r, 10, 57);
+    r = ui_typed_line("FOR A HOP AND LITTLE MORE.", r, 10, 66);
+    r = ui_typed_line("WAKE THE CASTLE, ROOM BY ROOM,", r, 10, 75);
+    r = ui_typed_line("AND LIGHT THE FOUR CRESTS AGAIN.", r, 10, 84);
+    return r;
+}
+
+// the lantern by the sleeping Romi (the Romi frames arrive with the shared bank in step 1b)
+fn intro_lantern() {
+    spr(S_LANTERN, 76, 112, 0);
+    if ((g_scene_t / 6) % 5 == 0) {
+        color(AMBER);
+        rect(79, 117, 2, 3);
+    }
+}
+
+fn intro_finish() {
+    sv_set_field(SAV_PROGRESS, 10, 1, 1);
+    sv_commit();
+    mode_enter(M_HUB, 0);
+}
+
+fn intro_tick() {
+    g_scene_t += 1;
+    let n: i64 = g_scene_t / INTRO_SPEED;
+    if (n > 0 && n < INTRO_CHARS && g_scene_t % (INTRO_SPEED * 3) == 0 && !g_intro_skip) { ui_sfx_type(); }
+    if (in_press(START)) {
+        ui_sfx_ok();
+        intro_finish();
+        return;
+    }
+    if (in_press(BTN_A)) {
+        if (g_intro_skip || n >= INTRO_CHARS) {
+            ui_sfx_ok();
+            intro_finish();
+        } else {
+            g_intro_skip = true;
+        }
+    }
+}
+
+fn scene_draw_intro() {
+    cls(NIGHT);
+    ui_stars();
+    let n: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
+    intro_draw(n);
+    intro_lantern();
+    if (n >= INTRO_CHARS) {
+        if ((g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 134, GLOW); }
+    } else {
+        ui_text_c("START: SKIP", 134, STEEL);
+    }
+}
+
+// ---- the placeholder behind NEW GAME and CONTINUE: the hub arrives in step 1b ----
+fn tbc_tick() {
+    g_scene_t += 1;
+    if (in_cancel() || (g_scene_t > 30 && in_ok())) {
+        ui_sfx_back();
+        mode_enter(M_TITLE, 0);
+    }
+}
+
+fn scene_draw_tbc() {
+    ui_backdrop();
+    ui_text_shadow_c("TO BE CONTINUED", 52, GLOW, EMBER);
+    ui_text_c("THE CASTLE STILL SLEEPS", 68, FROST);
+    ui_text_c("A: TITLE", 134, STEEL);
+}
+
+fn ui_scene_tick() {
+    if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
+        intro_tick();
+    } else {
+        tbc_tick();
+    }
+}
+
+fn ui_scene_draw() {
+    if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
+        scene_draw_intro();
+    } else {
+        scene_draw_tbc();
+    }
+}
+// --- end import: title.ember ---
+// mode dispatch, the curtain fade, the boot and the tick
+// --- begin import: modes.ember ---
+// ROMI'S CASTLE - the mode dispatch, the curtain fade, the boot and the one tick (plan 9.4).
+//
+// mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, and on
+// the dark frame sets the new mode up; the curtain then opens over 12 more ticks. Step 1b adds music_stop() on the dark
+// frame (it clears every dynamic music setting) together with the first tunes; this step has no music, and a cart that
+// calls a music native but holds no tune block is not "a cart with no music" to the Music Kit's insert (music_kit_test). The top-level tick only dispatches: every branch body is one call (a wing's body
+// inlined in the tick would be charged its whole size every tick, plan 9.4).
+
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+// runs on the dark frame
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_intro_skip = false;
+    g_msg_t = 0;
+    if (g_mode == M_SCENE) {
+        g_scene = g_next_arg;
+    } else if (g_mode == M_TITLE) {
+        g_scr = SC_MENU;
+        g_title_row = sv_has_progress() ? 1 : 0;
+    } else {
+        g_scene = SCENE_TBC;
+    }
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    in_disarm();
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) { g_fade_t = 0; }
+}
+
+fn draw_current() {
+    if (g_mode == M_TITLE) {
+        title_draw();
+    } else {
+        ui_scene_draw();
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    title_art();
+    g_mode = M_TITLE;
+    g_scr = SC_MENU;
+    g_title_row = sv_has_progress() ? 1 : 0;
+    g_t = 0;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    title_art();
+    // the shared Romi bank and the current wing's bank are redefined here from step 1b on
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_current();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    if (g_fade_t > 0) { fade_step(); }
+    // step 1b adds hub_tick() here; until then every mode but the title is a scene (the intro or "TO BE CONTINUED")
+    if (g_mode == M_TITLE) { title_tick(); }
+    else { ui_scene_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}
+// --- end import: modes.ember ---

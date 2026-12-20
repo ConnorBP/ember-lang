@@ -1,0 +1,91 @@
+// ROMI'S CASTLE - the input layer (plan 9.5). Every mode reads buttons through here, never through btn()/btnp() directly.
+//
+// Cancel rule: with both buttons of a pair held an axis is 0 (hardware cannot send that pair, a keyboard can).
+// Arm-on-release latch: a button counts only after the cart has seen it up. in_disarm() clears every arm on a mode
+// change, so a press carried over from a menu never fires in the new mode.
+// Precedence: in every menu B (cancel) wins over A on the same tick.
+
+global g_in_now: i64 = 0;        // bit b set = button b is down this tick
+global g_in_prev: i64 = 0;
+global g_in_arm: i64 = 0;        // bit b set = button b was seen up since the last in_disarm()
+global g_in_hold: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_in_dx: i64 = 0;
+global g_in_dy: i64 = 0;
+
+fn in_bit(b: i64) -> i64 {
+    return 1 << b;
+}
+
+fn in_begin() {
+    let hold: i64[] = g_in_hold[..];
+    let mut now: i64 = 0;
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if (btn(b)) {
+            now |= 1 << b;
+            hold[b] += 1;
+        } else {
+            hold[b] = 0;
+        }
+    }
+    g_in_prev = g_in_now;
+    g_in_now = now;
+    g_in_arm |= (~now) & 255;
+    let r: i64 = in_held(RIGHT) ? 1 : 0;
+    let l: i64 = in_held(LEFT) ? 1 : 0;
+    let d: i64 = in_held(DOWN) ? 1 : 0;
+    let u: i64 = in_held(UP) ? 1 : 0;
+    g_in_dx = r - l;
+    g_in_dy = d - u;
+}
+
+// every arm is cleared: nothing fires until the player has let go of it
+fn in_disarm() {
+    g_in_arm = 0;
+    g_in_dx = 0;
+    g_in_dy = 0;
+}
+
+fn in_armed(b: i64) -> bool {
+    return (g_in_arm & (1 << b)) != 0;
+}
+
+// held and armed
+fn in_held(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0;
+}
+
+// an edge this tick on an armed button
+fn in_press(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0 && (g_in_prev & (1 << b)) == 0;
+}
+
+// an edge, or the repeat of a held button: after REPEAT_FIRST ticks, then every REPEAT_EVERY
+fn in_rep(b: i64) -> bool {
+    if (in_press(b)) { return true; }
+    if (!in_held(b)) { return false; }
+    let h: i64 = g_in_hold[b];
+    return h >= REPEAT_FIRST && (h - REPEAT_FIRST) % REPEAT_EVERY == 0;
+}
+
+// menu confirm and cancel: B wins over A and START on the same tick
+fn in_cancel() -> bool {
+    return in_press(BTN_B);
+}
+
+fn in_ok() -> bool {
+    if (in_press(BTN_B)) { return false; }
+    return in_press(BTN_A) || in_press(START);
+}
+
+// a vertical menu step: -1 up, 1 down, 0 none (a pair held together cancels)
+fn in_menu_dy() -> i64 {
+    let u: i64 = in_rep(UP) ? 1 : 0;
+    let d: i64 = in_rep(DOWN) ? 1 : 0;
+    return d - u;
+}
+
+fn in_menu_dx() -> i64 {
+    let l: i64 = in_rep(LEFT) ? 1 : 0;
+    let r: i64 = in_rep(RIGHT) ? 1 : 0;
+    return r - l;
+}

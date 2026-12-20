@@ -1,0 +1,83 @@
+// ROMI'S CASTLE - the mode dispatch, the curtain fade, the boot and the one tick (plan 9.4).
+//
+// mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, and on
+// the dark frame sets the new mode up; the curtain then opens over 12 more ticks. Step 1b adds music_stop() on the dark
+// frame (it clears every dynamic music setting) together with the first tunes; this step has no music, and a cart that
+// calls a music native but holds no tune block is not "a cart with no music" to the Music Kit's insert (music_kit_test). The top-level tick only dispatches: every branch body is one call (a wing's body
+// inlined in the tick would be charged its whole size every tick, plan 9.4).
+
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+// runs on the dark frame
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_intro_skip = false;
+    g_msg_t = 0;
+    if (g_mode == M_SCENE) {
+        g_scene = g_next_arg;
+    } else if (g_mode == M_TITLE) {
+        g_scr = SC_MENU;
+        g_title_row = sv_has_progress() ? 1 : 0;
+    } else {
+        g_scene = SCENE_TBC;
+    }
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    in_disarm();
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) { g_fade_t = 0; }
+}
+
+fn draw_current() {
+    if (g_mode == M_TITLE) {
+        title_draw();
+    } else {
+        ui_scene_draw();
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    title_art();
+    g_mode = M_TITLE;
+    g_scr = SC_MENU;
+    g_title_row = sv_has_progress() ? 1 : 0;
+    g_t = 0;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    title_art();
+    // the shared Romi bank and the current wing's bank are redefined here from step 1b on
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_current();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    if (g_fade_t > 0) { fade_step(); }
+    // step 1b adds hub_tick() here; until then every mode but the title is a scene (the intro or "TO BE CONTINUED")
+    if (g_mode == M_TITLE) { title_tick(); }
+    else { ui_scene_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}

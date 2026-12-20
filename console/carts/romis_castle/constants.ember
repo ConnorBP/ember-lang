@@ -1,0 +1,126 @@
+// ROMI'S CASTLE - constants, palette, switches, mode ids, save-slot constants and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Every slot number the cart
+// touches is named here; slots 54..57 belong to the test harness and are never read or written (plan 9.6).
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's: it is used only by the Romi art and the Romi helpers of ui) ----
+const VOID: i64 = 0;     // outlines, panels
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // metal, mid tone
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text
+const CINDER: i64 = 8;   // deep red-brown
+const EMBER: i64 = 9;    // deep red
+const FLAME: i64 = 10;   // red-orange
+const BLAZE: i64 = 11;   // orange
+const AMBER: i64 = 12;   // amber
+const GLOW: i64 = 13;    // yellow glow
+const SPARK: i64 = 14;   // hottest white
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- the build switches (pinned; each step sets them, 12.1) ----
+const WINGS_ON: i64 = 0;
+const FINALE_ON: i64 = 0;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_HUB: i64 = 1;
+const M_KEYS: i64 = 2;
+const M_WALL: i64 = 3;
+const M_FLIGHT: i64 = 4;
+const M_FINALE: i64 = 5;
+const M_SCENE: i64 = 6;
+
+// ---- title screens (g_scr) and scenes (g_scene) ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_SELECT: i64 = 2;
+const SC_ERASE: i64 = 3;
+const SCENE_INTRO: i64 = 0;
+const SCENE_TBC: i64 = 1;
+
+// ---- title menu rows ----
+const ROW_NEW: i64 = 0;
+const ROW_CONT: i64 = 1;
+const ROW_WING: i64 = 2;
+const ROW_OPT: i64 = 3;
+const ROW_SCORE: i64 = 4;
+
+// ---- timing ----
+const FADE_LEN: i64 = 12;        // ticks to close, and again to open
+const REPEAT_FIRST: i64 = 16;    // a held direction repeats after this many ticks ...
+const REPEAT_EVERY: i64 = 8;     // ... and then every this many
+const NEW_SAVE_T: i64 = 150;     // ticks the "NEW SAVE" notice stays up
+
+// ---- save layout, version 1 (plan 9.6): 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x524D4301, "RMC", v1
+const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 16 veil; 17-18 bosses
+const SAV_POS: i64 = 2;          // bits 0-2 last lantern; 3-5 max HP - 3; 6-15 deaths
+const SAV_ROOMS: i64 = 3;        // 22 bits of rooms visited
+const SAV_SECRETS: i64 = 4;      // bits 0-3 hearts; 4-15 motes; 16-23 chalk; 24-27 sockets
+const SAV_TIME: i64 = 5;         // play time in seconds
+const SAV_FIN_BEST: i64 = 6;     // finale best time in seconds
+const SAV_KEYS_BEST: i64 = 7;    // 7..10: Glasskey best score per song
+const SAV_KEYS_META: i64 = 11;   // stars, songs unlocked, SWAP, OFFSET + 12
+const SAV_WALL_META: i64 = 12;   // nights cleared, perks
+const SAV_WALL_STARS: i64 = 13;
+const SAV_WALL_BEST: i64 = 14;   // 14..17
+const SAV_WALL_SPARE: i64 = 18;  // reserved
+const SAV_FLIGHT_META: i64 = 19; // stages cleared, stars
+const SAV_FLIGHT_BEST: i64 = 20; // 20..21
+const SAV_FLIGHT_SPARE: i64 = 22;
+const SAV_OPTIONS: i64 = 23;     // bits 0-3 music volume; 4-6 last wing played
+const SAV_LAST: i64 = 30;        // 24..30 reserved, zero
+const SAV_SUM: i64 = 31;         // checksum of slots 0..30
+const SAV_FREE0: i64 = 32;       // 32..53 free for remixers
+const SAV_HARNESS0: i64 = 54;    // 54..57 test-harness op channel: never read or written by the cart
+const SAV_MAGIC_VALUE: i64 = 0x524D4301;
+const SAV_LEN: i64 = 32;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SCORE_CAP: i64 = 999999;
+const TIME_CAP: i64 = 359999;
+
+// ---- the save status after boot ----
+const SV_VALID: i64 = 0;         // a good save was loaded
+const SV_FRESH: i64 = 1;         // nothing was ever saved here
+const SV_BAD: i64 = 2;           // a save was found but its magic or checksum failed: "NEW SAVE"
+
+// ---- the leaderboards (plan 9.9) ----
+const LB_MAIN: i64 = 0;
+const LB_KEYS: i64 = 1;
+const LB_WALL: i64 = 2;
+const LB_FLIGHT: i64 = 3;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;        // 0 = no fade; 1..2*FADE_LEN = a fade in progress
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_menu: i64 = 0;          // the highlighted row of the current menu
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; no outcome reads it)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds state
+global g_sv: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_sv_status: i64 = 1;
+global g_sv_notice: i64 = 0;     // ticks left of the "NEW SAVE" notice
+global g_msg_t: i64 = 0;         // ticks left of a one-line message on the title (SEALED FOR NOW ...)
+global g_msg: i64 = 0;

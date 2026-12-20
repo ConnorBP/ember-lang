@@ -1,0 +1,39 @@
+// ROMI'S CASTLE - a four-wing fairy adventure for Ember Pocket (cart id romis_castle).
+//
+// Romi, the castle's lantern-keeper fairy, wakes on the night a grey hush called the Gloam has put the castle to
+// sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
+// own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
+//
+// This is step 1a of that plan: the title only (NEW GAME shows "TO BE CONTINUED"), the save, the input layer and the
+// scoreboard; the hub and the wings arrive in later steps.
+//
+//   UP / DOWN      move in menus
+//   LEFT / RIGHT   change a setting
+//   A or START     confirm
+//   B              back
+//   SELECT         the global scoreboard (title and wing select)
+//
+// Remix notes: WINGS_ON and FINALE_ON in constants.ember are the switches that open the wings and the finale; every
+// tuning number is a const, so a hot swap applies it at once.
+//
+// Save slots (64 int32 per cart; plan 9.6):
+//   0..30    the cart's block: magic "RMC" v1, progress, position, rooms, secrets, time, wing bests, options
+//   31       checksum of 0..30 (a bad magic or checksum starts a new save; the title says NEW SAVE)
+//   32..53   free for remixers
+//   54..57   the test harness's op channel: the cart never reads or writes them
+//   58..63   the scoreboard player tag
+
+// the palette, buttons, switches, mode ids, save-slot numbers and the shared globals
+import "constants.ember";
+// the input layer: cancel rule, arm-on-release latch, B over A
+import "input.ember";
+// the save: block layout, checksum, clamp on load, event writes
+import "save.ember";
+// shared UI helpers
+import "ui.ember";
+// the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
+import "scoreboard.ember";
+// the title, wing select, options, the intro and the placeholder scene
+import "title.ember";
+// mode dispatch, the curtain fade, the boot and the tick
+import "modes.ember";
