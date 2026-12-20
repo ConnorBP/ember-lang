@@ -285,6 +285,38 @@ jobs:
       - name: Fuzz Docs Insert
         run: node console/tests/docs_insert_fuzz_test.cjs . web/console/ember_console.js
 
+  # ---- Ember Pocket: the ROMI'S CASTLE wing tests ----
+  # romis_castle_test.cjs (the shared core) is in tools/check_console_web.sh; the five wing tests (hub, keys, wall,
+  # flight, finale) run here, in parallel and in default mode, so the gate's wall time does not grow with them
+  # (plan_ROMIS_CASTLE 8.9). Node only: the committed web/console/ember_console.js is the module. Each step that
+  # adds a wing test file adds it to the list below.
+  console-romis-castle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run the wing tests in parallel
+        run: |
+          mkdir -p "$RUNNER_TEMP/romis"
+          pids=""
+          for t in hub keys wall flight finale; do
+            f="console/tests/romis_castle_${t}_test.cjs"
+            if [ -f "$f" ]; then
+              node "$f" . web/console/ember_console.js > "$RUNNER_TEMP/romis/$t.log" 2>&1 &
+              pids="$pids $!:$t"
+            fi
+          done
+          rc=0
+          for p in $pids; do
+            wait "${p%%:*}" || { echo "::error::romis_castle_${p##*:}_test failed"; rc=1; }
+            cat "$RUNNER_TEMP/romis/${p##*:}.log"
+            grep -q "^romis_castle_${p##*:}_test: PASS" "$RUNNER_TEMP/romis/${p##*:}.log" || { echo "::error::romis_castle_${p##*:}_test printed no PASS line"; rc=1; }
+          done
+          exit $rc
+
   # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
   # Every check here runs JIT code, which only works on the Win64 x86-64 and
   # Apple ARM64 targets (a SysV x86-64 Linux host cannot enter the Win64-
