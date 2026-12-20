@@ -861,6 +861,46 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(S.slots().every((v, i) => v === before[i]), 'walking about the Foyer writes nothing');
   }
 
+  // the lantern refills the hearts: Romi arrives hurt (a hedge touch and the Dustlings) and UP at the lantern restores every heart
+  {
+    const W = hubStart();
+    W.until((s) => s.x / 256 <= 82, L, 200);
+    W.step(A | L); W.step(L);
+    W.until((s) => s.x / 256 < 56 || s.hp < 3, L, 80);
+    W.wait(70);
+    W.crossG0(); W.climb(1); W.killDust(12); W.climb(4); W.upToH0();
+    W.hopGap(L); W.walkTo(40);
+    const hpBefore = W.s.hp;
+    W.step(U); W.step(0);
+    check(hpBefore >= 1 && hpBefore < 3 && W.s.hp === 3 && W.s.lit === 1, 'UP at the lantern refills the hearts (hp ' + hpBefore + ' before, ' + W.s.hp + ' after)');
+  }
+
+  // death with a lantern lit: the Foyer is visited (slot 3), so Romi wakes beside its lantern, not in G0; one death is counted
+  {
+    const W = hubStart(validBlock({ 1: 1 << 10, 2: 0, 3: 11 }));
+    check(W.s.room === 3, 'a save with the Foyer visited wakes in H0');
+    W.walkTo(104);
+    W.until((s) => s.room !== 3, L, 100);
+    check(W.s.room === 1, 'walking off the Foyer floor into the gap falls into G1 (room ' + W.s.room + ')');
+    let tt = 0;
+    W.until((s) => s.room === 0, (s) => (s.y / 256 < 100 && s.ground ? ((tt++ % 4) < 2 ? (D | A) : 0) : R), 1200);
+    check(W.s.room === 0, 'DOWN+A through the planks and a walk east reach G0 from the top plank of G1 (room ' + W.s.room + ')');
+    const deaths0 = (S.slot(2) >> 6) & 1023;
+    let died = false;
+    for (let k = 0; k < 8 && !died; k++) {
+      W.until((s) => s.inv === 0 || s.fade > 0, 0, 200);
+      for (let i = 0; i < 400; i++) {
+        const hp = W.s.hp;
+        W.step(W.s.x / 256 < 64 ? R : L);
+        if (W.s.hp < hp || W.s.fade > 0) break;
+      }
+      if (W.s.fade > 0) died = true;
+    }
+    W.until((s) => s.fade === 0, 0, 120);
+    check(died && W.s.mode === 1 && W.s.room === 3 && W.s.hp === 3 && W.s.ground === 1 && px(W) >= 50 && px(W) <= 62, 'dying in G0 with a lit lantern wakes Romi beside the Foyer lantern with the hearts full (room ' + W.s.room + ', x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ')');
+    check(((S.slot(2) >> 6) & 1023) === deaths0 + 1 && (S.slot(2) & 7) === 0, 'that death counts once and keeps lantern 0 (slot 2 ' + S.slot(2) + ')');
+  }
+
   // Dustling contact: one heart, a knock-back away from it, 60 ticks of i-frames; three hearts gone sends Romi to the wake point
   {
     const W = hubStart();
