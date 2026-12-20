@@ -99,6 +99,13 @@ fn reloaded() {
 @on_tick
 fn tick() {
     tick_seq();
+    if (g_lb_open) {
+        // the Global Scoreboard is up: the game is frozen, only the screen behind it is redrawn
+        let open_now: bool = lb_ui_tick();
+        draw_screen();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
     update_screen();
     draw_screen();
 }

@@ -106,6 +106,7 @@ fn draw_results() {
     else if (b == 3) { draw_beat_star(); }
     else if (b == 4) { draw_beat_parcel(); }
     else { draw_beat_hearts(); }
+    if (g_r_t >= RESULTS_A_GUARD) { lb_ui_draw_hint(121); }
     if (beat_done() && (frame() / 20) % 2 == 0) { center_text("A: NEXT", 133, FROST, -1); }
 }
 
