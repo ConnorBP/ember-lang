@@ -1030,6 +1030,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const W = hubStart();
     for (let t = 0; t < 400; t++) { W.step(0); for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1) dustMax = Math.max(dustMax, W.s['e' + i + 'x'] + 8); }
     check(n > 0 && bad === 0, 'with the Dustling alive, ' + n + ' jumps (every takeoff x ' + hedgeLo + '..' + hedgeHi + ' x every patrol phase, step 4) end with hp 3 and Romi west of the hedge 30 ticks later' + (bad ? ' (' + bad + ' failed, e.g. ' + worst + ')' : ''));
+    console.log('   G0 landing lane: ' + n + ' jumps, landings from x ' + landMin.toFixed(1) + ', the Dustling\'s right edge at most x ' + dustMax + '; ' + bad + ' hit');
     check(landMin - dustMax >= 3, 'the Dustling\'s right edge reaches x ' + dustMax + ', ' + (landMin - dustMax).toFixed(1) + ' px short of the nearest landing (x ' + landMin.toFixed(1) + ')');
   }
 
