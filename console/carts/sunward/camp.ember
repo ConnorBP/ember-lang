@@ -51,6 +51,10 @@ fn draw_upg_desc(idx: i64, x: i64, y: i64) {
 
 fn tick_title() {
     g_mode_t += 1;
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
     if (btnp(BTN_UP) || btnp(BTN_DOWN)) {
         g_title_sel = 1 - g_title_sel;
         sfx_cursor();
@@ -159,6 +163,7 @@ fn draw_title() {
     text("MEDALS:");
     num(count_medals());
     text("/24");
+    lb_ui_draw_hint(87);
 }
 
 // ---- Sky-Camp Hub (WAR MAP / ARMORY / CHRONICLE) ----
@@ -410,6 +415,10 @@ fn draw_camp() {
 fn tick_summary() {
     g_mode_t += 1;
     if (g_mode_t < 15) { return; }
+    if (g_mode == MODE_VICTORY && btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
     if (btnp(BTN_A) || btnp(BTN_START) || btnp(BTN_B)) {
         sfx_select();
         g_mode = MODE_CAMP;
@@ -463,6 +472,8 @@ fn draw_summary() {
         text("NEW CRESTS: +");
         num(g_stage_medals_new);
     }
+
+    if (win && g_mode_t >= 15) { lb_ui_draw_hint(108); }
 
     color(C_TIDE);
     cursor(32, 118);
