@@ -183,7 +183,7 @@ module.exports = async function run(ctx) {
       worst = Math.max(worst, died); best = Math.min(best, died);
     }
     ctx.idle = { worst, best };
-    // pause adds no score and no distance
+    // pause adds no score and costs no heat
     const c = load(s0, true);
     startRun(c);
     let s = c.run(20, 0);
@@ -192,8 +192,8 @@ module.exports = async function run(ctx) {
     const frozen = { sc: s.sc, ht: s.ht, tk: s.tk };
     s = c.run(300, 0);
     say(s.sc === frozen.sc && s.ht === frozen.ht && s.m === M_PLAY, 'a 300-tick pause adds no score and costs no heat');
-    // a played run scores through stars and pads only: the run score at the end equals sc, which grows by 1 per 12 play ticks
-    // plus 10 x combo and 5 per bounce pad; no other path: replay a hopping run and compare sc at the end with the dump
+    // score comes only from catches: a played run (steering right with dashes) ends with the run score equal to its sc, and sc never fell on the way
+    // (the best sc seen over the run equals the final one)
     const c2 = load(s0, true);
     startRun(c2);
     let top = 0, end = null;
@@ -202,7 +202,7 @@ module.exports = async function run(ctx) {
       top = Math.max(top, st.sc);
       if (st.m === M_OVER) { end = st; break; }
     }
-    say(end !== null && end.lb.runScore === end.sc && end.sc === top, 'a hopping run ends with the run score equal to its sc (' + (end && end.sc) + ')');
+    say(end !== null && end.lb.runScore === end.sc && end.sc === top, 'a played run ends with the run score equal to its sc (' + (end && end.sc) + ')');
   }
 
   const TITLE_SEL = 'if (btnp(7) && lb_available() != 0) { lb_ui_open_browse(0); return; }';
