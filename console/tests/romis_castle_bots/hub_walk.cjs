@@ -51,23 +51,19 @@ function makeWalk(S) {
     return casts;
   };
   const dustNear = (x0, x1) => { for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1 && W.s['e' + i + 'x'] + 8 > x0 && W.s['e' + i + 'x'] < x1) return true; return false; };
-  // the opening route (plan 2.2): G0 (sparkle the Dustling across the hedge from its east side, then clear the hedge with a full jump taken in the
-  // middle of the takeoff window, x 88..100), G1 (kill the walkway's Dustlings from the floor's rung, climb the plank rungs three tiles at a time),
-  // then up through the ceiling gap into H0
+  // the opening route (plan 2.2): G0 (clear the hedge with a full jump taken in the middle of the takeoff window, x 88..104, with the Dustling alive:
+  // it patrols x 0..28, west of every landing, then fight it from the landing strip), G1 (kill the walkway's Dustlings from the floor's rung, climb
+  // the plank rungs three tiles at a time), then up through the ceiling gap into H0
   const HEDGE_TAKEOFF = 95;
-  const sparkleAcross = () => {
-    until((s) => s.x / 256 <= 78, L, 200);
-    until((s) => s.vx === 0, 0, 20);
-    killDust(12, 900);
-  };
   const hedgeJump = () => {
     until((s) => s.x / 256 >= 112, R, 100);   // a full run-up
     until((s) => s.x / 256 <= HEDGE_TAKEOFF, L, 100);
     until((s) => s.ground && s.x / 256 < 62, L | A, 120);
   };
   const crossG0 = () => {
-    sparkleAcross();
     hedgeJump();
+    wait(2);
+    killDust(12, 900);
     until((s) => s.room !== 0, L, 400);
   };
   // G1: from the floor onto rung 11 (the walkway; wait until no Dustling is overhead), then 8, 5 and 2; each is a straight jump up under the next rung
@@ -99,7 +95,7 @@ function makeWalk(S) {
     until((s) => s.ground === 1 || s.room !== 3, (s) => (s.vy < 0 ? A | dir : dir), 80);
     until((s) => s.vx === 0, 0, 20);
   };
-  return Object.assign(W, { hopGap, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, sparkleAcross, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, dustNear });
+  return Object.assign(W, { hopGap, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, dustNear });
 }
 
 module.exports = { makeWalk };
