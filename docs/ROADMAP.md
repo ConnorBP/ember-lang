@@ -2097,6 +2097,9 @@ x86) remain documented above rather than queued here.
    - Cut the cost of settled pools that keep shimmering.
    - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
 6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
+7. **Global Scoreboard.** The Steamworks board lands with this overhaul, so its metric survives the redesign: board `main` =
+   chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
+   See "Global Scoreboards for Every Game".
 
 ## Procedural Music: Modern Generation Techniques for `vary` (user-requested 2026-12-20)
 
@@ -2139,8 +2142,46 @@ x86) remain documented above rather than queued here.
    - Romi's Castle already plans its boards (`main`, `keys`, `wall`, `flight`) in `plan_ROMIS_CASTLE.md` on
      `feat/romis-castle` (PR #57).
 4. **Metric.** Each game needs a score that rewards skill and cannot be farmed: distance for runners, a points or
-   time score for arcade and puzzle games, and a run or completion score for the explorers and the life sim. Record the
-   chosen metric per cart in this section.
+   time score for arcade and puzzle games, and a run or completion score for the explorers and the life sim. The
+   chosen metric per cart (built on `feat/scoreboards-every-game`, 2026-12-20; every cart has one board `main` unless
+   noted, and the tag takes save slots 58..63 unless noted; each score is final at the moment named, and a run posts at
+   most once):
+   - `last_ember`: `g_score`, final at the hit that ends the run. The longest idle run seen ends in 354 ticks.
+   - `ember_pong`: a 1P win only, scoring tier (1000 / 2000 / 3000 for the three AI levels) + 150 per point the AI did
+     not score + 5 per second under `LB_TIME_PAR_SECS` (180, a first guess, not calibrated) of unpaused play ticks
+     (`g_match_ticks`). Ceiling 4950. A loss or a 2P match never submits.
+   - `iron_crater`: the 1P campaign `g_score`, final at game over or the stage 5 victory. 2P never scores. Crates cannot
+     respawn, so it cannot be farmed.
+   - `tidewatch`: campaign time to the Warden plus relics: 1000 + 10 per second under `TW_PAR_SECS` (3600, not
+     calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (`dive_finish`). The clock is
+     saved in slot 9 as ticks + 1, so a legacy save (progress, slot 9 empty) is untimed and posts nothing. The dive
+     score is not ranked, because zone hopping farms it.
+   - `sunward`: the campaign total of the best victory score of each stage, kept in new slots 9..16. A victory raises that
+     stage's best and posts the new total; a defeat posts nothing. The stage 7 per-turn +50 is capped at `MAX_TURNS`, which
+     lowers local scores on long boss fights. Existing players start at 0 until they replay stages.
+   - `mosskeep`: one-time progress built from state (`mk_board_score`: rooms, plates, braziers, steles, relics from the
+     `rm_*` done flags and counts, never `g_score`; kills respawn and are not counted), plus 1000 + 150 per heart + 5 per
+     second under `MK_PAR_SECS` (1800, not calibrated) for a sanctum clear. A flame going out posts the state reached.
+     The end panel shows `g_score`, which differs from the posted number.
+   - `homefire`: four boards, one per dream game (`main` stars, `sheep`, `fireflies`, `pillows`), each the round's
+     `dr_pts`, final when the dream ends; a slip (early B, 0 points) never posts. The tag takes slots 57..62, because slot
+     63 is the save checksum.
+   - `warmlings`: the score of a won house including the hug bonus, final at the live end of the house (a resumed result
+     never posts; a lost house posts nothing). The tag takes slots 57..62.
+   - `glacier_slide` (market, 1.2.0): campaign efficiency, the sum over cleared stages of max(10, 100 - 10 * (best moves -
+     par)), at most 4000, final at each stage clear. Best moves per stage are in new slots 4..11; a 1.1.0 save migrates
+     once at boot. Gems, B resets and replays cannot raise it. The client sends no time, so the board's own tie rule applies.
+   - `star_hopper` (market, 1.2.0): the run score `sc`, final in `die()`.
+   - `ember_spark` (market, 1.2.0): the run score `sc`, final in `go_over()`.
+   - Offline, nothing changes in any cart: the overlay shows only when `lb_available() != 0`, so SELECT keeps its old
+     job, and frames, audio and saves are identical to before (checked cart by cart).
+   - Follow-ups: migrate the five v1 carts (`ember_pinball`, `cinder_run`, `blaze_maze`, `ridge_run`, `updraft`) to overlay
+     v2 for its per-run latch; calibrate `LB_TIME_PAR_SECS`, `TW_PAR_SECS` and `MK_PAR_SECS` against measured play; a
+     Tidewatch NEW GAME option on the title behind a confirm, so its once-per-save board can be retried; and fix Sunward's
+     victory fanfare, whose second drum bar holds an invalid `----` (the cue is rejected and never plays).
+   - Open size decision: with the overlay Warmlings compiles to 28,289 ops, 289 over the 28,000-op final cap the user
+     approved (decision 9.9 of `docs/planning/plan_CART3_WARMLINGS.md`), and over `WAVE_BUDGET` in
+     `console/tests/warmlings_test.cjs` (26,600 ops). It needs either a slimmer shared overlay or a higher cap.
 5. **Constraints.**
    - Reuse the shared overlay and initials entry from `console/carts/cinder_run/scoreboard.ember`, with its offline
      fallback.
