@@ -92,9 +92,40 @@ for (const p of problems) console.log('       ' + p);
 }
 
 // ---- 2. the specs
+// Every in-scope cart has a spec, and SCOREBOARDS_ONLY names exactly one of them: a deleted spec file or a misspelt
+// selector must fail the run, not pass it with nothing run.
+function specProblems(specFiles, only) {
+  const problems = [];
+  const have = new Set(specFiles.map((f) => f.replace(/\.cjs$/, '')));
+  for (const id of CONSOLE_CARTS.concat(MARKET_CARTS)) {
+    if (!have.has(id)) problems.push(id + ': no spec console/tests/scoreboards/' + id + '.cjs');
+  }
+  if (only && !have.has(only)) problems.push('SCOREBOARDS_ONLY=' + only + ' matches no spec');
+  return problems;
+}
+const everySpec = CONSOLE_CARTS.concat(MARKET_CARTS).map((id) => id + '.cjs');
+check(specProblems(everySpec, '').length === 0 && specProblems(everySpec, 'last_ember').length === 0, 'control: a full spec list and a real SCOREBOARDS_ONLY pass the spec check');
+check(specProblems(everySpec.filter((f) => f !== 'tidewatch.cjs'), '').length > 0, 'mutation: a deleted spec file fails the spec check');
+check(specProblems(everySpec, 'no_such_cart').length > 0, 'mutation: SCOREBOARDS_ONLY naming no spec fails the spec check');
+
 async function main() {
   const specs = fs.readdirSync(path.join(__dirname, 'scoreboards')).filter((f) => f.endsWith('.cjs') && f !== 'harness.cjs').sort();
+  const specProbs = specProblems(specs, ONLY);
+  check(specProbs.length === 0, 'every in-scope cart has a spec' + (ONLY ? ' and SCOREBOARDS_ONLY=' + ONLY + ' matches one' : ''));
+  for (const p of specProbs) console.log('       ' + p);
   const M = await H.openModule(modulePath);
+  // the harness has teeth: a negative control whose patched cart does not compile must not count as biting
+  {
+    const src = H.readCart(root, 'last_ember');
+    const loads = (s, say) => { H.loadCart(M, { src: s, online: true, seed: 42 }); say(true, 'loaded'); };
+    const broken = H.patchSource(src, ['fn lb_ui_tag_len() -> i64 {', 'fn lb_ui_tag_len() -> i64 {\n    sbx_no_such_name();']);
+    const rb = H.runCheck(loads, broken);
+    check(!rb.ok && !H.controlBites(rb), 'harness: a control whose patched cart does not compile is not accepted as biting (' + (rb.fails[0] || '').slice(0, 60) + ')');
+    const ok = H.runCheck(loads, src);
+    check(ok.ok, 'harness: the unpatched cart loads');
+    const behaviour = H.runCheck((s, say) => say(false, 'a behaviour failure'), src);
+    check(H.controlBites(behaviour), 'harness: a behaviour failure counts as a control biting');
+  }
   for (const f of specs) {
     const id = f.replace(/\.cjs$/, '');
     if (ONLY && ONLY !== id) continue;

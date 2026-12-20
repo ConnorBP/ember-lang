@@ -187,9 +187,15 @@ function patchSource(src, patches) {
 function negativeControl(src, patches, fn) {
   const patched = patchSource(src, patches);
   let passed;
-  try { passed = fn(patched); } catch (e) { return true; }   // a trap or a thrown mismatch counts as failing
+  try { passed = fn(patched); } catch (e) { return !isCompileFailure('threw: ' + e.message); }   // a cart that does not compile is not a control
   return !passed;
 }
+
+// A control must make the check fail on behaviour. A patched cart that does not compile (loadCart throws "load failed"
+// or "diag records") fails every check for the wrong reason, so such a failure never counts as a control biting.
+function isCompileFailure(failure) { return /^threw: (load failed|diag records)/.test(failure); }
+// the verdict on one negative control: it bites only when the check failed and no failure was a compile failure
+function controlBites(result) { return !result.ok && !result.fails.some(isCompileFailure); }
 
 // A check is a function (src, say) => void that calls say(ok, what) for each assertion. runCheck runs it and returns
 // { ok, fails }; a trap or a thrown mismatch counts as a failure. Specs run each check on the real cart (it must
@@ -209,8 +215,8 @@ function verify(check, name, fn, src, controls) {
   for (const c of controls || []) {
     const patched = patchSource(src, c.patches);
     const rc = runCheck(fn, patched);
-    check(!rc.ok, 'negative control: ' + c.name + ' makes "' + name + '" fail' + (rc.ok ? '' : ' (' + rc.fails[0] + ')'));
+    check(controlBites(rc), 'negative control: ' + c.name + ' makes "' + name + '" fail' + (rc.ok ? '' : ' (' + rc.fails[0] + ')'));
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, verify, fnv1a };
+module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a };
