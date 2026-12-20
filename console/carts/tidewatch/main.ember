@@ -10,7 +10,7 @@
 //   A       Fire Retractable Grapple & Cutting Lance / confirm upgrade
 //   B       Emit 360-deg Acoustic Sonar Ping / hold at Dive Bell to extract
 //   START   Start / Pause Dive (Resume or Surface to Harbour)
-//   SELECT  Toggle Tactical Bathymetry Minimap
+//   SELECT  Toggle Tactical Bathymetry Minimap (title / Warden summary: Global Scoreboard, online only)
 // ============================================================================
 
 import "constants.ember";
@@ -21,8 +21,9 @@ import "creatures.ember";
 import "player.ember";
 import "harbour.ember";
 import "render.ember";
+import "scoreboard.ember";
 
-// ---- Save / Load Persistence (slots 0..8) ----
+// ---- Save / Load Persistence (slots 0..9) ----
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
         g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
@@ -37,6 +38,10 @@ fn load_progress() {
         g_best_depth = iclamp(load(SAV_BEST_DEPTH), 0, 1000);
         g_dives = iclamp(load(SAV_DIVES), 0, 99999);
         g_gate_mask = load(SAV_GATE_MASK);
+        // slot 9 holds the campaign ticks + 1; 0 is a save that was never timed, so it cannot post a time
+        let ct: i64 = load(SAV_CAMP_TICKS);
+        g_camp_timed = ct > 0;
+        g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
     } else {
         g_best_score = 0;
         g_pearls = 0;
@@ -49,6 +54,8 @@ fn load_progress() {
         g_best_depth = 0;
         g_dives = 0;
         g_gate_mask = 0;
+        g_camp_timed = true;
+        g_camp_ticks = 0;
     }
 }
 
@@ -63,6 +70,18 @@ fn save_progress() {
     save(SAV_BEST_DEPTH, g_best_depth);
     save(SAV_DIVES, g_dives);
     save(SAV_GATE_MASK, g_gate_mask);
+    save(SAV_CAMP_TICKS, g_camp_timed ? g_camp_ticks + 1 : 0);
+}
+
+// The Global Scoreboard ranks the campaign time to the Warden: 1000, plus 10 per dive-second under par, plus 250 per
+// relic. Pearls, creatures and dive scores are not in it (zone entry respawns them), and the clock counts only
+// ticks where the bathysphere is steered, so pause and the minimap cost nothing. A save made before the clock
+// existed has no campaign time, so it posts nothing.
+fn tw_board_score() -> i64 {
+    if (!g_camp_timed) { return 0; }
+    let secs: i64 = g_camp_ticks / 60;
+    let under: i64 = TW_PAR_SECS - secs;
+    return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(g_relic_mask & 65535);
 }
 
 fn commit_score_live() {
@@ -74,6 +93,8 @@ fn commit_score_live() {
 
 // ---- Dive Transitions ----
 fn start_dive(zone_id: i64) {
+    lb_ui_run_begin();
+    g_dive_warden = false;
     g_dives += 1;
     player_init_dive();
     zone_enter(zone_id, false);
@@ -99,6 +120,7 @@ fn dive_finish(extracted: bool) {
     }
     commit_score_live();
     save_progress();
+    lb_ui_run_end(g_dive_warden ? tw_board_score() : 0, 0);
     g_paused = false;
     g_minimap = false;
     g_mode_t = 0;
@@ -166,6 +188,13 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
+    if (g_lb_open) {
+        sfx_tick();
+        let open_now: bool = lb_ui_tick();
+        if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
     g_tick += 1;
     g_mode_t += 1;
     if (g_shake > 0) { g_shake -= 1; }

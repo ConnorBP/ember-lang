@@ -169,9 +169,14 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+    lb_ui_draw_hint(38);
 }
 
 fn tick_title() {
+    if (btnp(SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
     if (btnp(BTN_A) || btnp(START)) {
         sfx_confirm();
         g_mode = MODE_HARBOUR;
@@ -463,6 +468,10 @@ fn draw_harbour() {
 
 // ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
 fn tick_summary() {
+    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
     if (g_mode_t > 24 && (btnp(BTN_A) || btnp(START) || btnp(BTN_B))) {
         sfx_confirm();
         g_mode = MODE_HARBOUR;
@@ -530,4 +539,5 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
+    if (g_dive_warden && g_mode_t > 24) { lb_ui_draw_hint(101); }
 }

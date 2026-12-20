@@ -44,6 +44,7 @@ fn boss_take_hit() {
     }
     if (g_boss_hp <= 0) {
         g_boss_state = 2;
+        g_dive_warden = true;
         g_zone_unlock = g_zone_unlock | 16;
         g_dive_pearls += 250;
         g_dive_score += 1500;
