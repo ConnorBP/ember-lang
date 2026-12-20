@@ -266,10 +266,15 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
         inp="${spec_pair#*|}"
         ticks=55
         case "$inp" in *"|"*) ticks="${inp#*|}"; inp="${inp%%|*}" ;; esac
-        HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$REPO_ROOT/console/carts" \
+        # Each run gets its own copy of the bundles: the native binary writes <cart>.epsav next to
+        # the carts whatever --saves-dir says, so a shared dir would hand the host run's save to the ARM run.
+        mkdir -p "$CMP_DIR/host_carts_$cart" "$CMP_DIR/arm_carts_$cart"
+        cp "$REPO_ROOT"/console/carts/*.ember "$CMP_DIR/host_carts_$cart/"
+        cp "$REPO_ROOT"/console/carts/*.ember "$CMP_DIR/arm_carts_$cart/"
+        HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$CMP_DIR/host_carts_$cart" \
             --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
         # shellcheck disable=SC2086
-        ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" \
+        ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$CMP_DIR/arm_carts_$cart" \
             --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
         HOST_FNV="$(echo "$HOST_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         ARM_FNV="$(echo "$ARM_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
