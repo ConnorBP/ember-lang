@@ -1,0 +1,191 @@
+'use strict';
+// Global Scoreboard on EMBER PONG (board "main": the score of a won 1P match).
+//   points = tier (1000 SPARK, 2000 FLAME, 3000 INFERNO) + 150 for each point the AI did not score
+//            + 5 for each second under 180 (counted in unpaused play ticks only)
+// A loss and a 2P match end with no points, so their latch stays closed. See console/tests/scoreboards_test.cjs.
+const A = 16, B = 32, START = 64, SELECT = 128, RIGHT = 2;
+const M_TITLE = 0, M_PLAY = 1, M_END = 2;
+const FIELDS = { mode: 'g_mode', t: 'g_t', opt: 'g_opt', s0: 'g_score0', s1: 'g_score1', mt: 'g_match_ticks', paused: 'sbx_b(g_paused)', winner: 'g_winner' };
+
+module.exports = async function run(ctx) {
+  const { root, M, H, check } = ctx;
+  const src = H.readCart(root, 'ember_pong');
+  const load = (s, online, inject) => H.loadCart(M, { src: s, online, seed: 7, fields: FIELDS, inject: inject || '' });
+  const noReq = (c) => c.takeRequest().type === 0;
+  const points = (opt, oppScore, ticks) => (opt + 1) * 1000 + (7 - oppScore) * 150 + Math.max(0, 180 - Math.floor(ticks / 60)) * 5;
+
+  // pick the match choice on the title (RIGHT cycles SPARK, FLAME, INFERNO, 2P), then start the match with A.
+  // The inject code ends the match at tick `at`: side 0 scores its 7th point (P1 wins) or side 1 does (P1 loses),
+  // the other side holding `other` points. Returns the dump at the first tick of the end screen with input open.
+  function match(s0, o) {
+    // a long match: until the end tick both sides are held under 4 points, so the match cannot end by itself
+    const hold = o.at > 1000 ? `if (frame() < ${o.at}) { if (g_score0 > 3) { g_score0 = 3; } if (g_score1 > 3) { g_score1 = 3; } }` : '';
+    const inject = hold + `if (frame() == ${o.at}) { if (${o.lose ? 1 : 0} == 1) { g_score1 = 6; g_score0 = ${o.other}; score_goal(1, 70, false); } else { g_score0 = 6; g_score1 = ${o.other}; score_goal(0, 70, false); } }`;
+    const c = load(s0, o.online !== false, inject);
+    c.tick(0);
+    for (let i = 0; i < o.opt; i++) c.tick(RIGHT), c.tick(0);
+    let s = c.tick(A);
+    if (s.mode !== M_PLAY) throw new Error('A did not start the match');
+    const startTick = s.frame;
+    let ticksIn = 0;
+    for (let i = 0; i < 6000; i++) {
+      s = c.tick(0);
+      if (s.mode === M_END && s.t > 25) { ticksIn = (s.frame - s.t) - startTick; break; }
+    }
+    if (s.mode !== M_END) throw new Error('the match never ended');
+    return { c, s, ticksIn };
+  }
+
+  // (a) offline: SELECT on the title still cycles the mode, on the end screen it opens nothing, nothing is queued
+  function chkOffline(s0, say) {
+    const c = load(s0, false);
+    c.tick(0);
+    let s = c.tick(SELECT);
+    say(s.opt === 1 && !s.lb.open, 'offline, title: SELECT cycles the mode as before');
+    say(noReq(c), 'offline, title: nothing queued');
+    const m = match(s0, { at: 120, opt: 0, other: 2, online: false });
+    s = m.c.tick(SELECT);
+    say(!m.s.lb.open && !s.lb.open && noReq(m.c), 'offline, end screen: SELECT opens nothing and queues nothing');
+  }
+
+  // (b) online: SELECT on the title opens the board (no mode cycle) and fetches main; B closes it
+  function chkBrowse(s0, say) {
+    const c = load(s0, true);
+    c.tick(0);
+    let s = c.tick(SELECT);
+    say(s.lb.open && !s.lb.runMode && s.opt === 0, 'title: SELECT opens the board and does not cycle the mode');
+    const r = c.takeRequest();
+    say(r.type === 1 && r.board === 'main', 'title: SELECT queues lb_fetch("main")');
+    const t0 = s.t;
+    c.setStatus(2);
+    s = c.run(15, 0);
+    say(s.lb.open && s.t === t0, 'the game is frozen while the board is open');
+    s = c.tick(A);
+    say(s.lb.open && s.mode === M_TITLE, 'A on a browse board starts nothing');
+    s = c.tick(B);
+    say(!s.lb.open && noReq(c), 'B closes the board and queues nothing');
+    s = c.tick(0);
+    say(s.t > t0 && s.mode === M_TITLE, 'the title plays on');
+    s = c.tick(RIGHT);
+    say(s.opt === 1, 'RIGHT still cycles the mode online');
+  }
+
+  // (c) one submit per won match, with the formula; reopening queues none; a failed post is sent again; a new match clears
+  function chkSubmit(s0, say) {
+    const m = match(s0, { at: 150, opt: 2, other: 2 });
+    const c = m.c;
+    let s = m.s;
+    const want = points(2, 2, s.mt);
+    say(s.winner === 0 && s.s0 === 7 && s.s1 === 2, 'the injected INFERNO win is 7-2');
+    say(s.lb.runOpen && s.lb.runScore === want && s.lb.runBoard === 0, 'the latch opens with the formula score ' + want + ' (got ' + s.lb.runScore + ')');
+    say(noReq(c), 'the match end queues nothing');
+    s = c.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'SELECT on the end screen opens initials entry');
+    let r = c.takeRequest();
+    say(r.type === 1 && r.board === 'main', 'opening fetches "main"');
+    c.setStatus(2); c.run(9, 0);
+    say(noReq(c), 'nothing is queued while the initials are shown');
+    c.tick(A);
+    r = c.takeRequest();
+    say(r.type === 2 && r.board === 'main' && r.score === want && r.tag === 'EMB', 'A posts the formula score to "main" (' + JSON.stringify(r) + ')');
+    say(noReq(c), 'one press, one request');
+    c.setMyRank(3); c.setStatus(2);
+    s = c.tick(0);
+    say(!s.lb.runOpen && !s.lb.subWait, 'a settled post leaves the latch closed');
+    c.tick(A);
+    say(noReq(c), 'A after the post queues nothing');
+    s = c.tick(B);
+    say(!s.lb.open && s.mode === M_END, 'B closes the board and stays on the end screen');
+    s = c.tick(SELECT);
+    say(s.lb.open && !s.lb.runOpen, 'reopening on the same screen is browse only');
+    say(c.takeRequest().type === 1, 'reopening queues a fetch, not a post');
+    c.setStatus(2); c.run(10, 0); c.tick(A); c.tick(0); c.tick(START);
+    say(noReq(c), 'A or START on the reopened board queues nothing');
+    c.tick(B);
+    s = c.tick(A);
+    say(s.mode === M_PLAY && !s.lb.runOpen && !s.lb.sent, 'A starts a rematch and closes the latch');
+
+    // a failed post can be sent again, once (a SPARK win this time)
+    const m2 = match(s0, { at: 150, opt: 0, other: 0 });
+    const c2 = m2.c;
+    const want2 = points(0, 0, m2.s.mt);
+    c2.tick(SELECT); c2.takeRequest(); c2.setStatus(2); c2.run(9, 0);
+    c2.tick(A);
+    r = c2.takeRequest();
+    say(r.type === 2 && r.score === want2, 'the SPARK shutout posts ' + want2);
+    c2.setStatus(3);
+    s = c2.tick(0);
+    say(s.lb.runOpen && s.lb.failed, 'a failed post opens the latch again');
+    c2.tick(A);
+    r = c2.takeRequest();
+    say(r.type === 2 && r.score === want2 && r.board === 'main', 'A sends the failed score again');
+    say(noReq(c2), 'the retry is one request');
+    c2.setStatus(2); c2.tick(0); c2.tick(A);
+    say(noReq(c2), 'after the retry is accepted, A queues nothing');
+  }
+
+  // (d) the metric: the formula, ticks counted only unpaused, a loss and a 2P match never open the latch
+  function chkMetric(s0, say) {
+    for (const opt of [0, 1, 2]) {
+      for (const other of [0, 6]) {
+        const m = match(s0, { at: 90 + opt * 20, opt, other });
+        say(m.s.lb.runScore === points(opt, other, m.s.mt), 'tier ' + opt + ', AI on ' + other + ': ' + m.s.lb.runScore + ' == ' + points(opt, other, m.s.mt));
+      }
+    }
+    // the tick count is the number of unpaused play ticks: injected at 4000 ticks the speed bonus is gone
+    const slow = match(s0, { at: 4000, opt: 1, other: 3 });
+    say(slow.s.mt > 3900, 'the long match ran past its injected end (' + slow.s.mt + ' ticks)');
+    say(slow.s.lb.runScore === 2000 + 4 * 150 + Math.max(0, 180 - Math.floor(slow.s.mt / 60)) * 5, 'a long match scores by the formula (' + slow.s.lb.runScore + ')');
+    // exact tick count: the cart's counter equals the ticks counted from outside, from the A press to the end screen
+    const fast = match(s0, { at: 100, opt: 0, other: 0 });
+    say(fast.s.mt === fast.ticksIn, 'g_match_ticks is the number of play ticks from the start to the end (' + fast.s.mt + ' vs ' + fast.ticksIn + ')');
+    say(fast.s.lb.runScore === 1000 + 1050 + (180 - Math.floor(fast.ticksIn / 60)) * 5, 'a fast shutout earns the speed bonus (' + fast.s.lb.runScore + ')');
+    // a loss
+    const lost = match(s0, { at: 110, opt: 1, other: 4, lose: true });
+    say(lost.s.winner === 1 && !lost.s.lb.runOpen && lost.s.lb.runScore === 0, 'a loss leaves the latch closed');
+    lost.c.tick(SELECT);
+    lost.c.takeRequest(); lost.c.setStatus(2); lost.c.run(12, 0); lost.c.tick(A);
+    say(noReq(lost.c), 'a loss cannot be submitted');
+    // 2P
+    const two = match(s0, { at: 110, opt: 3, other: 1 });
+    say(two.s.opt === 3 && two.s.winner === 0 && !two.s.lb.runOpen, 'a 2P win leaves the latch closed');
+    two.c.tick(SELECT);
+    two.c.takeRequest(); two.c.setStatus(2); two.c.run(12, 0); two.c.tick(A);
+    say(noReq(two.c), 'a 2P match cannot be submitted');
+    // pause: the ticks do not count
+    const c = load(s0, true);
+    c.tick(0);
+    let s = c.tick(A);
+    s = c.run(70, 0);
+    s = c.tick(START);
+    say(s.paused, 'START pauses');
+    const mt = s.mt;
+    s = c.run(300, 0);
+    say(s.mt === mt && s.paused, 'a 300-tick pause adds no match ticks');
+    s = c.tick(START);
+    say(s.mt === mt + 1 && !s.paused, 'play resumes counting on the resume tick');
+    s = c.tick(0);
+    say(s.mt === mt + 2, 'and on the next');
+  }
+
+  H.verify(check, 'offline: SELECT opens no board; the title still cycles the mode', chkOffline, src, [
+    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT)) {\n            lb_ui_open_browse(0);'] },
+    { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT)) {\n            lb_ui_open_run();'] },
+  ]);
+  H.verify(check, 'online: SELECT on the title opens the board and fetches main', chkBrowse, src, [
+    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (false) {\n            lb_ui_open_browse(0);'] },
+    { name: 'letting the game step under the board', patches: ['if (lb_ui_tick()) { lb_ui_draw(); }\n        return;\n    }', 'if (lb_ui_tick()) { lb_ui_draw(); }\n    }'] },
+  ]);
+  H.verify(check, 'one submit per won match, at the match end only, with the retry', chkSubmit, src, [
+    { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },
+    { name: 'not reopening the latch after a failed post', patches: ['g_lb_run_open = true;\n        g_lb_sent = false;\n        g_lb_failed = true;', 'g_lb_sent = false;\n        g_lb_failed = true;'] },
+    { name: 'calling lb_ui_run_end from the per-tick end-screen branch', patches: ['    draw_end_overlay();\n    if (g_t > 24) {', '    draw_end_overlay();\n    lb_ui_run_end(lb_match_points(), 0);\n    if (g_t > 24) {'] },
+    { name: 'removing the new-match latch reset', patches: ['    lb_ui_run_begin();\n    g_new_record', '    g_new_record'] },
+  ]);
+  H.verify(check, 'the metric: the formula, unpaused ticks only, no loss, no 2P', chkMetric, src, [
+    { name: 'counting paused ticks in g_match_ticks', patches: ['        if (g_paused) {\n            if (btnp(BTN_B)) {', '        if (g_paused) {\n            g_match_ticks += 1;\n            if (btnp(BTN_B)) {'] },
+    { name: 'letting 2P submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_winner != 0) { return 0; }'] },
+    { name: 'letting a loss submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
+    { name: 'dropping the margin term', patches: ['(WIN_SCORE - g_score1) * 150', '150'] },
+  ]);
+};

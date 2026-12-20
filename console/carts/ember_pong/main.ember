@@ -8,7 +8,7 @@
 //
 //   1P MODE:   UP / DOWN = Move    A (or L/R) = Charge Dash / Power Smash
 //   2P LOCAL:  P1 UP/DOWN + LEFT Smash    P2 A/B + RIGHT Smash
-//   START:     Start / Pause       SELECT: Cycle mode on title
+//   START:     Start / Pause       SELECT: Cycle mode on title (online: Global Scoreboard)
 // ============================================================================
 
 import "constants.ember";
@@ -17,6 +17,8 @@ import "fx.ember";
 import "game.ember";
 import "render.ember";
 import "hud.ember";
+// the Global Scoreboard overlay (online only): the same file every scoreboard cart carries
+import "scoreboard.ember";
 
 @entry
 fn boot() -> i64 {
@@ -35,9 +37,19 @@ fn reloaded() {
 @on_tick
 fn tick() {
     tick_audio();
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
     g_t += 1;
 
     if (g_mode == M_TITLE) {
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open_browse(0);
+            lb_ui_draw();
+            return;
+        }
         if (btnp(LEFT) || btnp(UP)) {
             g_opt = (g_opt + 3) % 4;
             sfx_ui();
@@ -48,6 +60,7 @@ fn tick() {
         update_attract_tick();
         camera(0, 0);
         draw_title_screen();
+        lb_ui_draw_hint(112);
         if (btnp(BTN_A) || btnp(START)) {
             start_match();
         }
@@ -101,6 +114,12 @@ fn tick() {
     draw_hud();
     draw_end_overlay();
     if (g_t > 24) {
+        lb_ui_draw_hint(124);
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open_run();
+            lb_ui_draw();
+            return;
+        }
         if (btnp(BTN_A) || btnp(START)) {
             start_match();
         } else if (btnp(BTN_B)) {

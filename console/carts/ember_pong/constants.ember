@@ -115,6 +115,13 @@ const SL_WINS: i64 = 2;
 const SL_MAX_TIER: i64 = 3;
 const SL_STREAK: i64 = 4;
 
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember) ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
+const LB_BOARDS: i64 = 1;      // one board: "main", the 1P match score
+const LB_TIME_PAR_SECS: i64 = 180;   // a win in less than this many seconds earns 5 points per second saved
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
 // ---- global game state ----
 global g_mode: i64 = 0;
 global g_state: i64 = 0;
@@ -132,6 +139,7 @@ global g_score1: i64 = 0;
 global g_serve_dir: i64 = 1;    // 1 = toward right, -1 = toward left
 global g_rally: i64 = 0;
 global g_match_best_rally: i64 = 0;
+global g_match_ticks: i64 = 0;  // unpaused play ticks of this match (the Global Scoreboard time bonus)
 global g_heat: i64 = 0;         // 0=spark, 1=flame, 2=blaze, 3=comet
 global g_winner: i64 = 0;       // 0 = P1, 1 = AI/P2
 global g_new_record: bool = false;
