@@ -20,13 +20,17 @@ const path = require('path');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const FULL = process.env.ROMI_SWEEP === 'full';
-// ROMI_HUB_PART splits the file for CI (plan 8.9: no part over 90 s): a = sections 1-3 (model, tables, reach search), b = the graph per ability set, c = the gate leaks and L1, d = the route at lag 0, e = the mash and walker controls,
+// ROMI_SHARD=k/n runs only the members i with i % n == k of the guard families (full mode has 688 members: CI and the closing ritual shard parts g and h eight ways)
+const SHARD = (process.env.ROMI_SHARD || '0/1').split('/').map(Number);
+if (!(SHARD[1] >= 1 && SHARD[0] >= 0 && SHARD[0] < SHARD[1])) { console.log('FAIL bad ROMI_SHARD ' + process.env.ROMI_SHARD); process.exit(1); }
+const inShard = (_, i) => i % SHARD[1] === SHARD[0];
+// ROMI_HUB_PART splits the file for CI (plan 8.9: no part over 90 s): a = sections 1-3 (model, tables, reach search), b = the graph for ability sets 0 and 1, i = ability set 3, c = the gate leaks, j = L1 (the web controls), d = the route at lag 0, e = the mash and walker controls,
 // f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2, h = the Thimble Guard on L4's floor and the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
 const PART = process.env.ROMI_HUB_PART || 'all';
 // the sweep cells: default lags {0, 2, 4} x offsets {0, 1} (parts s0..s5, one cell each); full lags 0..4 x offsets 0..15 (parts s0..s79, the seeds {1, 7, 1234, 99991} rotating over the cells)
 const SWEEP = []; for (const lag of FULL ? [0, 1, 2, 3, 4] : [0, 2, 4]) for (let off = 0; off < (FULL ? 16 : 2); off++) SWEEP.push([lag, off, [1, 7, 1234, 99991][SWEEP.length % 4]]);
-const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].concat(SWEEP.map((_, i) => 's' + i));
-if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..h or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
+const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].concat(SWEEP.map((_, i) => 's' + i));
+if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..j or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
 const want = (p) => PART === 'all' || PART === p;
 const wantSweep = PART === 'all' ? SWEEP.map((_, i) => i) : /^s\d+$/.test(PART) ? [+PART.slice(1)] : [];
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
@@ -246,10 +250,11 @@ async function main() {
   const g0node = world.nodeAt(0, 136, 112);
   const lantNodes = [world.nodeAt(3, LANT_TX[0] * 8 + 2, (LANT_TY[0] + 2) * 8), world.nodeAt(9, LANT_TX[1] * 8 + 2, (LANT_TY[1] + 2) * 8)];
   const shrineNode = { 1: world.nodeAt(7, 120, 120), 3: world.nodeAt(10, 10, 48) };
-  if (want('b')) {
+  // the graph per ability set: set 0 and 1 in part b, set 3 in part i (the way-back search is a reach per place: split to stay under 90 s)
+  for (const [part, sets] of [['b', [0, 1]], ['i', [3]]]) if (want(part)) {
     const expect = { 0: 'G0,G1,G2,H0,H1,H2,H3,B2', 1: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4', 3: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4' };
     let softlocks = 0;
-    for (const ab of [0, 1, 3]) {
+    for (const ab of sets) {
       const seen = world.reach([g0node], ab);
       const rs = [...world.roomsOf(seen)].sort((a, b) => a - b).map((r) => ROOMS[r]).join(',');
       check(rs === expect[ab], 'ability set ' + ab + ' reaches ' + expect[ab] + ' (got ' + rs + ')');
@@ -262,11 +267,19 @@ async function main() {
       softlocks += stuck;
       console.log('   ability set ' + ab + ': ' + seen.size + ' places in ' + rs.split(',').length + ' rooms, ' + stuck + ' without a way back to a lantern');
     }
-    check(softlocks === 0, 'every place has a way back to a lantern at every ability prefix (' + softlocks + ' do not)');
-    check(world.reach([g0node], 0).has('7:' + shrineNode[1].id), 'the Flutter shrine is reachable without any ability');
-    check(world.reach([g0node], 1).has('10:' + shrineNode[3].id), 'the Glide shrine is reachable with Flutter alone');
-    const noL = world.reach([g0node], 0);
-    check(![...noL.keys()].some((k) => +k.split(':')[0] >= 8), 'L1, L3 and L4 stay closed without Flutter');
+    check(softlocks === 0, 'every place has a way back to a lantern at ability sets ' + sets.join(', ') + ' (' + softlocks + ' do not)');
+    if (part === 'b') {
+      check(world.reach([g0node], 0).has('7:' + shrineNode[1].id), 'the Flutter shrine is reachable without any ability');
+      const noL = world.reach([g0node], 0);
+      check(![...noL.keys()].some((k) => +k.split(':')[0] >= 8), 'L1, L3 and L4 stay closed without Flutter');
+    } else {
+      check(world.reach([g0node], 1).has('10:' + shrineNode[3].id), 'the Glide shrine is reachable with Flutter alone');
+      for (let gi = 0; gi < NGATES; gi++) {
+        const g = gateOf(gi); if (g.kind !== 2) continue;
+        const onB = (n) => n.room === g.room && n.feet === g.by * 8 && n.x1 + 5 >= g.b0 * 8 && n.x0 <= g.b1 * 8 + 7;
+        check([...world.reach([g0node], 3).values()].some((v) => onB(v.node)), 'the Glide gate (gate ' + gi + ', ' + ROOMS[g.room] + '): its far foothold is reached with Flutter and Glide');
+      }
+    }
   }
   if (want('c')) {
     // each gate's far foothold is absent from the reach graph without the gate's ability, by any path (not only across the gate's own footholds)
@@ -276,13 +289,16 @@ async function main() {
       if (g.kind === 3) continue;
       const need = g.kind === 2 ? 3 : (1 << g.ab), lack = g.kind === 2 ? 1 : 0;
       const onB = (n) => n.room === g.room && n.feet === g.by * 8 && n.x1 + 5 >= g.b0 * 8 && n.x0 <= g.b1 * 8 + 7;
-      const without = world.reach([g0node], lack), withAb = world.reach([g0node], need);
-      const inW = [...withAb.values()].some((v) => onB(v.node)), inWo = [...without.values()].some((v) => onB(v.node));
+      // part c holds the gates' absence checks and the kind-1 presence checks (ability sets 0 and 1); the Glide gate's presence check (set 3) is part i's, which builds that set anyway
+      const without = world.reach([g0node], lack), withAb = g.kind === 2 ? null : world.reach([g0node], need);
+      const inW = withAb ? [...withAb.values()].some((v) => onB(v.node)) : true, inWo = [...without.values()].some((v) => onB(v.node));
       if (!inW) { unreached++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is not reached even with the ability'); }
       if (inWo) { leaks++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is reached WITHOUT the ability'); }
     }
     check(unreached === 0, 'every gate\'s far foothold is reached with its ability (' + unreached + ' are not)');
     check(leaks === 0, 'no gate\'s far foothold is reached without its ability, by any path (' + leaks + ' leak)');
+  }
+  if (want('j')) {
     // L1 (plan 2.2: burn cobweb to make a jump possible): with the webs standing, Flutter, or Flutter and Glide, never gets from the entry ledge to L3; burnt, it does
     const w2 = new RT.World(cart, EXITS, { webs: true });
     const ledgeW = w2.nodeAt(8, 150, 80), ledgeB = world.nodeAt(8, 150, 80);
@@ -494,13 +510,15 @@ async function main() {
     // the walker steers at that leg's takeoff x. The legs come from the first two segments of the route, run here (G0, G1, H0, H1, B2 are the rooms it starts in).
     const r1 = segRun(0, 0, 0), r2 = segRun(1, 0, 0);
     const legsTo = (r1.Rn.usedLegs || []).concat(r2.Rn.usedLegs || []).filter((u) => u.to.room !== u.room).map((u) => ({ room: u.room, x: u.x }));
+    legsTo.push({ room: 7, x: 120 });      // B2 has no leaving leg in these segments: the walker steers at the Flutter shrine
     let wAb = 0, wFar = 0, wn = 0, wRuns = 0, wClosest = 999;
     const WSEEDS = FULL ? 16 : 4;
-    for (const [sname, st] of STARTS) for (let seed = 1; seed <= WSEEDS; seed++) {
+    let b2Wins = 0, b2Runs = 0;
+    for (const [sname, st] of STARTS) for (let seed = 1; seed <= (sname === 'B2 entry' ? 2 * WSEEDS : WSEEDS); seed++) {
       let s = begin(st);
       const rnd = HM.lcg(seed * 977 + wn++);
       let hold = 0, jm = 0;
-      for (let t = 0; t < (FULL ? 3000 : 1200); t++) {
+      for (let t = 0; t < (FULL ? 3000 : 1500); t++) {
         const tg = legsTo.slice().reverse().find((l) => l.room === s.room) || { x: 80 };
         const dir = (s.x / 256) < tg.x ? R : L;
         if (hold-- <= 0) { hold = 8 + (rnd() % 30); jm = (rnd() % 3 === 0) ? A : 0; }
@@ -508,10 +526,11 @@ async function main() {
         if (s.mode === 1 && order[s.room] > wFar) wFar = order[s.room];
         if (s.mode === 1 && s.room === 7) wClosest = Math.min(wClosest, Math.abs(s.x / 256 - 120));
       }
-      wRuns++;
+      wRuns++; if (sname === 'B2 entry') { b2Runs++; if (S.slot(1) & 15) b2Wins++; }
       wAb = Math.max(wAb, S.slot(1) & 15);
     }
     check(wAb === 0, 'the toward-the-route walker never obtains an ability, from all five starts including B2 (abilities ' + wAb + ')');
+    console.log('   toward-the-route walker from B2: ' + b2Wins + ' of ' + b2Runs + ' runs obtain Flutter (the control must stay at 0)');
     console.log('   toward-the-route walker: ' + wRuns + ' runs from G0, G1, B2, the H0 lantern and H1, no ability, farthest room index ' + wFar + ', closest approach to the Flutter shrine ' + wClosest.toFixed(1) + ' px');
 
     // the wall-bounce walker: runs until a wall, turns, hops now and then, presses UP now and then
@@ -610,7 +629,7 @@ async function main() {
     const X = GF.mk(S, INSTR);
     let runs = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0;
     const killers = [];
-    for (const g of GF.allMembers(FULL)) {
+    for (const g of GF.allMembers(FULL).filter(inShard)) {
       const r = GF.runOne(X, spec, g, FULL ? 3000 : 1500); runs++;
       if (r.dead >= 0) { kills++; killers.push(g.name + '@' + r.dead + ' hurt ' + r.hurt); }
       i1 += r.i1bad; outMax = Math.max(outMax, r.outMax); minFlip = Math.min(minFlip, r.minFlip); windows += r.windows; hits += r.hits;
@@ -674,7 +693,7 @@ async function main() {
     {
       const X = GF.mk(S, INSTR);
       let n = 0, l3 = 0, plank = 0; const who = [];
-      const mem = GF.family(FULL).filter((g) => FULL || /^(tog AB P(4|8) (none|L|R|LU)|A14 B19 (none|L)|held (none|L|R)\+(16|32|48)|rv2 t|hopcast per(24|40) c(6|10)|walker N(4|15) s[1-4])/.test(g.name));
+      const mem = GF.family(FULL).filter(inShard).filter((g) => FULL || /^(tog AB P(4|8) (none|L|R|LU)|A14 B19 (none|L)|held (none|L|R)\+(16|32|48)|rv2 t|hopcast per(24|40) c(6|10)|walker N(4|15) s[1-4])/.test(g.name));
       for (const g of mem) {
         X.begin(1); let s = S.tp(5, 20, 80); let k = 0; while (s.room !== 8 && k++ < 200) s = S.st(L);
         let hi = false;

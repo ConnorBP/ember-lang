@@ -898,6 +898,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
 
     // the sparkle: 18-tick cooldown, 24 ticks of life (48 px), bolts die on stone
     W.until((s) => s.x / 256 <= 120, L, 100);
+    for (let i = 0; i < 24; i++) W.step(0);      // the route bot may have cast just before: let the 18-tick cooldown run out
     W.step(B); const b1 = W.s.b0l; W.step(0); W.step(B);
     check(b1 === 23 && W.s.b1l === 0, 'the sparkle: one bolt of 24 ticks of life (23 left after the cast tick); a second press inside the 18-tick cooldown casts nothing (' + b1 + ',' + W.s.b1l + ')');
     W.wait(30);
