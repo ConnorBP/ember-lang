@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // romis_castle_test.cjs <REPO> [module.js]
-// ROMI'S CASTLE (console/carts/romis_castle.ember), the shared core: what step 1a built (plan 8.3). Bundle and files, the construct,
-// pronoun and forbidden-word lints, the save layout and its checksum, the input layer, the title and its menus by button masks, the
-// scoreboard path of leaderboard_test.cjs (LIST-1), the input-layer mash runs and the hardware-legal mash family, seed invariance, the
-// view probe of plan 9.7 (A11), the several-boards check of A8, and the budget replay. Later steps extend this file.
+// ROMI'S CASTLE (console/carts/romis_castle.ember): the shared core of step 1a and the Castle hub of step 1b (plan 8.3). Bundle and files,
+// the construct, pronoun and forbidden-word lints, the save layout and its checksum (100 random blocks), the input layer, the title and its
+// menus by button masks, the scoreboard path of leaderboard_test.cjs (LIST-1), the erase hold, the input-layer mash runs and the
+// hardware-legal mash family (from the title and from the erase prompt), the Castle (physics numbers, the G0 hedge and its takeoff window,
+// the Dustlings, the route G0 -> G1 -> H0, the lantern, death and the wake point, the pause menu and the map, the first-tick input, what is
+// on screen: the HUD band for the name card and the toasts, the lantern, the chalk), the seed invariance of the title and of the recorded
+// route under the four pinned seeds, the lag and jitter adapters on a mash replay, the view probe of plan 9.7 (A11), the several-boards
+// check of A8, and the budget replay (the flip ticks included). Later steps extend this file.
 //
 // The cart is instrumented the way updraft_test does it: '@on_tick\nfn tick() {' is renamed and a driver is appended (a state dump after
 // every tick, and ops that run INSTEAD of the tick, selected through save slot 54, the harness channel the cart itself never touches).
@@ -87,7 +91,7 @@ section('1. bundle and files');
   check(ticks1 === 1, 'exactly one "@on_tick\\nfn tick() {" in the bundle (' + ticks1 + ')');
   check(cartSrc.length <= CHECKPOINT_BYTES, 'bundle is ' + cartSrc.length + ' bytes, at or under ' + CHECKPOINT_BYTES);
   console.log('   bundle ' + cartSrc.length + ' bytes in ' + partNames.length + ' parts');
-  check(/^const WINGS_ON: i64 = 0;$/m.test(parts['constants.ember']) && /^const FINALE_ON: i64 = 0;$/m.test(parts['constants.ember']), 'step 1a: WINGS_ON and FINALE_ON are pinned at 0 (12.1)');
+  check(/^const WINGS_ON: i64 = 0;$/m.test(parts['constants.ember']) && /^const FINALE_ON: i64 = 0;$/m.test(parts['constants.ember']), 'WINGS_ON and FINALE_ON are pinned at 0 (12.1)');
   const emb = fs.readFileSync(path.join(REPO, 'CMakeLists.txt'), 'utf8');
   check(/carts\/updraft\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/romis_castle\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/launcher\.ember/.test(emb), 'CMakeLists.txt embeds romis_castle after updraft and before launcher');
 }
@@ -210,7 +214,7 @@ section('2. lints');
 // the driver: the instrumented cart
 // =====================================================================================================================
 const Lib = require('./romis_castle_bots/lib.cjs');
-const { instrument, jsChecksum, Sess, stats } = Lib;
+const { instrument, jsChecksum, Sess, stats, lagMasks, jitterMasks } = Lib;
 const HEAD = Lib.HEAD;
 const INSTR = instrument(cartSrc);
 
@@ -299,7 +303,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const junk = (v) => { const b = new Array(32).fill(v); b[0] = 0x524D4301; b[31] = 0; b[31] = jsChecksum(b); return b; };
   const expectClamp = (b) => {
     const o = b.slice(), cap = (i, c) => { if (o[i] < 0 || o[i] > c) o[i] = 0; };
-    o[1] &= 0x77fff;
+    o[1] &= 0x7ffff;
     if ((o[2] & 7) > 4) o[2] &= ~7;
     if (((o[2] >> 3) & 7) > 4) o[2] &= ~56;
     o[2] &= 0xffff; o[3] &= 0x3fffff; o[4] &= 0x0fffffff;
@@ -338,16 +342,23 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   }
   // the checksum of the cart equals the JS copy over random blocks (op 2 reads the mirror after the load clamp: use a clamp-stable block)
   {
-    let seed = 7, same = true;
+    let seed = 7, same = true, bad1 = false;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
-    for (let k = 0; k < 12; k++) {
-      const blk = validBlock({ 1: rnd() & 0x77fff, 3: rnd() & 0x3fffff, 4: rnd() & 0x0fffffff, 5: rnd() % 360000, 14: rnd() & 0x3fffffff, 23: (rnd() & 15) | ((rnd() % 5) << 4) });
+    for (let k = 0; k < 100; k++) {
+      // every slot 1..30 varied inside its clamp range (slots 18, 22 and 24..30 clamp to 0, so they stay 0)
+      const v = { 1: rnd() & 0x7ffff, 2: (rnd() % 5) | ((rnd() % 5) << 3) | ((rnd() & 1023) << 6), 3: rnd() & 0x3fffff, 4: rnd() & 0x0fffffff, 5: rnd() % 360000, 6: rnd() % 360000,
+        11: (rnd() & 0xfff) | ((rnd() % 25) << 12), 12: (rnd() & 0xf0) | (rnd() % 9), 13: rnd() & 0xffff, 19: (rnd() & 0x3c) | (rnd() % 3), 20: rnd() % 1000000, 21: rnd() % 1000000,
+        23: (rnd() & 15) | ((rnd() % 5) << 4) };
+      for (let i = 7; i <= 10; i++) v[i] = rnd() % 1000000;
+      for (let i = 14; i <= 17; i++) v[i] = rnd() & 0x3fffffff;
+      const blk = validBlock(v);
       S.start(INSTR, { saves: blk });
       S.st(0);
       const m = S.mirror();
       if (S.cartSum() !== jsChecksum(m)) same = false;
+      if (!blk.slice(1, 31).every((p, i) => m[i + 1] === p[1])) { same = false; if (!bad1) { bad1 = true; console.log("   block moved at slot " + (blk.slice(1, 31).findIndex((p, i) => m[i + 1] !== p[1]) + 1)); } }   // the block is clamp-stable: nothing moved
     }
-    check(same, 'the cart\'s checksum equals the JS copy over 12 random valid blocks');
+    check(same, 'the cart\'s checksum equals the JS copy over 100 random valid blocks (every slot 1..30 varied inside its clamp range)');
   }
 
   // ===================================================================================================================
@@ -422,7 +433,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // ===================================================================================================================
   section('6. the title and its menus by masks; the scoreboard path (LIST-1)');
   // ===================================================================================================================
-  // NEW GAME -> intro -> START skips -> the placeholder -> B back to the title; the save is written when the intro ends
+  // NEW GAME -> intro -> START skips -> the Castle -> the title; the save is written when the intro ends
   S.start(INSTR);
   S.st(0);
   S.play([[1, A], [1, 0]]);
@@ -571,6 +582,29 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     S.play([[1, A], [1, 0], [40, 0], [1, A], [1, 0]]);
     const sI = S.st(0);
     check(sI.mode === 6 && sI.skip === 1 && px([8, 10, 150, 84], [C.FOG, C.MIST, C.SPARK]) === 0 && px([8, 10, 150, 84], [C.FROST]) > 500, 'the intro text has no star pixel between its glyphs');
+    // 5. Romi sleeps on frame 13 while the intro types and wakes on its last line
+    {
+      const patch = () => { const f = S.fb(), o = []; for (let y = 108; y < 120; y++) for (let x = 64; x < 76; x++) o.push(f[y * 160 + x]); return o.join(','); };
+      S.start(INSTR);
+      S.st(0);
+      S.play([[1, A], [1, 0], [40, 0]]);
+      const asleep = patch();
+      S.play([[100, 0]]);
+      check(patch() === asleep, 'Romi sleeps through the first lines of the intro (the rest frame)');
+      S.play([[2 * 294 + 20, 0]]);
+      const awake1 = patch();
+      S.play([[12, 0]]);
+      check(awake1 !== asleep && patch() !== awake1, 'Romi wakes on the last line of the intro (the picture changes, and breathes)');
+    }
+    // 6. the erase prompt on YES: the label HOLD A is under the bar, never on it (text over art), with the bar empty and half full
+    {
+      S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 5: 1234 }) });
+      S.st(0);
+      S.play([[1, U], [1, 0], [1, A], [1, 0], [1, D], [1, 0]]);
+      check(px([40, 96, 80, 4], [C.STEEL]) === 0 && px([60, 102, 40, 7], [C.STEEL]) > 10, 'HOLD A is drawn below the fill bar (no label pixel on the bar, label glyphs present)');
+      S.play([[60, A]]);
+      check(px([40, 96, 80, 4], [C.STEEL]) === 0 && px([60, 102, 40, 7], [C.STEEL]) > 10, 'HOLD A is still below the bar with the bar two thirds full');
+    }
   }
 
   // ===================================================================================================================
@@ -635,7 +669,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const LEGAL_LEN = FULL ? 4000 : 500;
   // a save with progress: the intro seen, a plant of fields a wipe would zero (the CONTINUE row and the erase prompt are then reachable)
   const PROGRESS = validBlock({ 1: (1 << 10) | 0x35, 5: 1234, 7: 4242, 23: 9 });
-  const legalStats = { runs: 0, never: 0, wiped: 0, earliest: -1, earliestName: '', farthest: 0, closest: 1e9, hubTicks: 0, deaths: 0 };
+  const legalStats = { runs: 0, never: 0, wiped: 0, earliest: -1, earliestName: '', farthest: 0, closest: 1e9, hubTicks: 0, deaths: 0, eholdMax: 0, minFeet: 1e9 };
   const ARCH_X = 128;   // the sealed arch of H0: the nearest thing to a shrine until step 2a
   const legalMasks = [];
   // pre: false = a cold title, true = a save with progress (the title opens on CONTINUE), 'prompt' = a save with progress and the START OVER? prompt up on YES
@@ -651,8 +685,10 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       for (let i = 0; i < LEGAL_LEN; i++) {
         const m = maskAt(i); masks.push(m);
         last = S.st(m);
+        if (pre && last.ehold > legalStats.eholdMax) legalStats.eholdMax = last.ehold;
         if (last.mode === 1) {
           legalStats.hubTicks++;
+          if (last.room === 1 && last.ground === 1) legalStats.minFeet = Math.min(legalStats.minFeet, last.y / 256 + 10);
           if (last.room > legalStats.farthest) legalStats.farthest = last.room;
           if (last.room === 3) legalStats.closest = Math.min(legalStats.closest, Math.abs(last.x / 256 - ARCH_X));
         }
@@ -702,6 +738,21 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   console.log('   save margin (a hardware-legal mash from a save with progress, ' + LEGAL_LEN + ' ticks, from the title and from the START OVER? prompt on YES): ' + legalStats.runs + ' runs, progress kept in ' + legalStats.never + ', lost in ' + legalStats.wiped +
     (legalStats.wiped ? ', earliest at tick ' + legalStats.earliest + ' (' + legalStats.earliestName + ')' : ''));
   check(legalStats.wiped === 0, 'the erase prompt needs a deliberate hold: 0 wipes across the whole mash family (' + legalStats.runs + ' runs, ' + legalStats.wiped + ' wiped' + (legalStats.wiped ? ', first ' + legalStats.earliestName : '') + ')');
+  // the near-miss pair: A alone toggled with a half period of 89 ticks (period 178) holds 89 of the 90 ticks and confirms nothing; a half period of 90 (period 180) confirms
+  {
+    const holdRun = (P) => {
+      S.start(INSTR, { saves: PROGRESS });
+      S.st(0); S.play([[1, U], [1, 0], [1, A], [1, 0], [1, D], [1, 0]]);
+      let top = 0, wiped = false;
+      for (let i = 0; i < 400; i++) { const st = S.st((i % P) < P / 2 ? A : 0); top = Math.max(top, st.ehold); if (S.slot(5) !== 1234) { wiped = true; break; } }
+      return { top, wiped };
+    };
+    const n178 = holdRun(178), n180 = holdRun(180);
+    check(n178.top === 89 && !n178.wiped && n180.wiped, 'the erase hold near miss: A held 89 ticks (period 178) reaches ' + n178.top + ' of 90 and wipes nothing; held 90 (period 180) confirms (wiped ' + n180.wiped + ')');
+  }
+  check(legalStats.farthest < 3, 'no mash reaches the Foyer: the farthest room index reached is ' + legalStats.farthest + ' (G1 at most)');
+  check(legalStats.minFeet >= 88, 'no mash stands above the walkway of G1: the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (walkway 88, lower is higher)');
+  console.log('   erase hold: the family\'s longest hold was ' + legalStats.eholdMax + ' of 90 ticks (the confirm needs 90 with no other button)');
   console.log('   margins: ' + legalStats.hubTicks + ' mash ticks spent in the Castle; the farthest room index reached is ' + legalStats.farthest + ' (0 G0, 1 G1, 3 H0); the closest approach to the sealed arch of H0 is ' + (legalStats.closest < 1e9 ? legalStats.closest.toFixed(1) + ' px' : 'never in H0') + '; the dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
 
   // ===================================================================================================================
@@ -719,6 +770,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     return W;
   };
   const px = (W) => W.s.x / 256, py = (W) => W.s.y / 256;
+  const HEDGE_X = 95;   // the takeoff x of the route bot (the middle of the hedge's window)
   let physics = {};
   {
     const W = hubStart();
@@ -740,16 +792,16 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     // the jump buffer: A pressed 5 ticks before landing jumps on landing; 8 ticks before it does not
     W.wait(4); W.step(A);
     let air = 1; while (!(W.s.ground && air > 3) && air < 80) { W.step(0); air++; }   // ticks from the tap to landing
-    for (const [early, want] of [[5, true], [8, false]]) {
+    for (const [early, want] of [[5, true], [6, true], [7, false], [8, false]]) {
       W.wait(4); W.step(A);
       for (let i = 1; i < air - early; i++) W.step(0);
       W.step(A);   // the early press
       let jumped = false;
       for (let i = 0; i < early + 4; i++) { W.step(0); if (W.s.ground === 0 && W.s.vy < -300) { jumped = true; break; } }
-      check(jumped === want, 'jump buffer: an A press ' + early + ' ticks before landing ' + (want ? 'jumps on landing' : 'does not jump') + ' (jumped ' + jumped + ')');
+      check(jumped === want, 'jump buffer (6 ticks): an A press ' + early + ' ticks before landing ' + (want ? 'jumps on landing' : 'does not jump') + ' (jumped ' + jumped + ')');
       W.until((s) => s.ground === 1, 0, 80);
     }
-    console.log('   physics: full jump apex ' + full.toFixed(2) + ' px, tap hop apex ' + tap.toFixed(2) + ' px, run 8 ticks to 1.25 px/t, stop in 7, buffer 6 ticks');
+    console.log('   physics: full jump apex ' + full.toFixed(2) + ' px, tap hop apex ' + tap.toFixed(2) + ' px, run 8 ticks to 1.25 px/t, stop in 7, buffer 6 ticks (jumps at 6, not at 7)');
   }
 
   // G0: the thorn hedge. A tap hop lands in it (a heart lost, a bounce back to the room's safe point); a full jump clears it;
@@ -765,13 +817,14 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.until((s) => s.hp !== 2 || s.x / 256 >= 136, L, 120);
     check(W.s.hp === 2 && W.s.inv > 0, 'the bounce ignores i-frames: the second touch bounces Romi back and costs nothing (hp ' + W.s.hp + ')');
     W.wait(70);
-    W.killDust(8, 200);
+    // the Dustling patrols west of the hedge (it turns at the thorns): sparkled across the hedge from its east side, then the hedge is jumped from
+    // the middle of the takeoff window
+    W.sparkleAcross();
+    check(!W.dustNear(-100, 1000), 'the Dustling of G0 is sparkled across the hedge from its east side (x ' + px(W).toFixed(1) + ')');
     const hp0 = W.s.hp;
-    W.until((s) => s.x / 256 <= 90, L, 200);
-    W.until((s) => s.x / 256 < 62 || s.hp < hp0, L | A, 100);
-    check(W.s.room === 0 && W.s.hp === hp0 && px(W) < 62, 'a full jump clears the hedge unhurt (a Dustling waits beyond it) (x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ', room ' + W.s.room + ')');
+    W.hedgeJump();
+    check(W.s.room === 0 && W.s.hp === hp0 && px(W) < 62, 'a full jump clears the hedge unhurt (x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ', room ' + W.s.room + ')');
     // the room edge: west leads to G1 at the same height; the east wall of G0 holds Romi in
-    W.killDust(12);
     W.until((s) => s.room !== 0, L, 400);
     check(W.s.room === 1 && px(W) > 150 && py(W) === 102, 'the west exit of G0 enters G1 at its east edge at the same height (' + px(W).toFixed(1) + ',' + py(W) + ')');
     check((S.slot(3) & 7) === 0, 'visiting rooms writes nothing (the save changes only on an event)');
@@ -840,6 +893,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.wait(10);
     check(chalkGone && W.s.e2k === 0 || W.s.e2k === 0 || [W.s.e0k, W.s.e1k, W.s.e2k, W.s.e3k, W.s.e4k, W.s.e5k].indexOf(4) < 0, 'two sparkles break the chalk wall in the Foyer');
     check((S.slot(4) >> 16 & 1) === 0, 'a broken chalk wall is not written until the next event');
+    // the west wall of the Foyer is closed behind the chalk (no neighbour is built there): pushing on holds Romi inside the room, on the screen
+    for (let i = 0; i < 120; i++) W.step(L);
+    check(W.s.room === 3 && px(W) >= 8 && W.s.ground === 1, 'behind the broken chalk wall the Foyer is closed: Romi stops at x ' + px(W).toFixed(1) + ' in room ' + W.s.room);
     // the lantern: UP saves (lantern 0, the rooms visited, the chalk), refills the hearts, writes a valid block
     W.walkTo(40);
     W.step(U); W.step(0);
@@ -901,13 +957,46 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(((S.slot(2) >> 6) & 1023) === deaths0 + 1 && (S.slot(2) & 7) === 0, 'that death counts once and keeps lantern 0 (slot 2 ' + S.slot(2) + ')');
   }
 
-  // Dustling contact: one heart, a knock-back away from it, 60 ticks of i-frames; three hearts gone sends Romi to the wake point
+  // G0 is fair at the spawn: Romi pressing nothing loses no heart. The Dustling turns at the thorn hedge, so it never reaches the spawn point
+  // (which is also the hedge's bounce-back point). The margin is the closest the Dustling's right edge gets to Romi's left edge.
+  {
+    const W = hubStart();
+    let closest = 1e9, minX = 1e9, maxX = -1;
+    for (let t = 0; t < 3000; t++) {
+      W.step(0);
+      for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1) { const ex = W.s['e' + i + 'x']; closest = Math.min(closest, px(W) - (ex + 8)); minX = Math.min(minX, ex); maxX = Math.max(maxX, ex); }
+    }
+    check(W.s.hp === 3 && W.s.room === 0 && closest > 40, 'idle at the spawn for 3,000 ticks loses no heart: the Dustling patrols x ' + minX + '..' + maxX + ' and never comes closer than ' + closest.toFixed(1) + ' px');
+    console.log('   G0 idle margin: closest Dustling approach ' + closest.toFixed(1) + ' px (patrol x ' + minX + '..' + maxX + ', the hedge starts at x 64)');
+  }
+
+  // the hedge's takeoff window (x of the A press while running west from the east wall): where a full jump clears it, and the bot's margin
+  {
+    const clears = (xt) => {
+      const W = hubStart();
+      W.until((s) => s.x / 256 <= xt, L, 200);
+      let cleared = false, ok = false;
+      W.step(A | L);
+      for (let i = 0; i < 60; i++) { if (W.s.x / 256 < 62) { cleared = true; ok = W.s.hp === 3; break; } if (W.s.x / 256 >= 136) break; W.step(A | L); }
+      return cleared && ok;
+    };
+    let lo = null, hi = null;
+    for (let xt = 80; xt <= 108; xt++) if (clears(xt)) { if (lo === null) lo = xt; hi = xt; }
+    const W = hubStart(); const T = W.HEDGE_TAKEOFF;
+    check(lo !== null && lo < T && hi > T, 'the hedge takeoff window is x ' + lo + '..' + hi + ' and the route bot takes off at x ' + T);
+    const ticks = (d) => Math.round(d / 1.25);
+    console.log('   hedge takeoff window x ' + lo + '..' + hi + ' (' + ticks(hi - lo) + ' ticks wide at 1.25 px/t); the bot jumps at x ' + T + ': ' + ticks(T - lo) + ' ticks from the late edge and ' + ticks(hi - T) + ' from the early edge');
+    check(ticks(T - lo) >= 4 && ticks(hi - T) >= 4, 'the bot has at least 4 ticks of margin on each side of the hedge window');
+  }
+
+  // Dustling contact: Romi walks to the Dustling. One heart, a knock-back away from it, 60 ticks of i-frames; three hearts gone sends Romi to the wake point
   {
     const W = hubStart();
     const hp = []; let kbSeen = 0, minInv = 99, seenDeath = -1, deathsBefore = (S.slot(2) >> 6) & 1023;
     let t = 0, faded = false;
-    for (; t < 1400; t++) {
-      W.step(0);
+    for (; t < 2600; t++) {
+      const x = px(W);
+      W.step(x > HEDGE_X ? L : (x >= 62 ? (A | L) : L));
       if (hp.length === 0 || hp[hp.length - 1][0] !== W.s.hp) hp.push([W.s.hp, t, W.s.inv, W.s.kb]);
       if (W.s.kb > 0) kbSeen++;
       if (W.s.fade > 0 && seenDeath < 0) seenDeath = t;
@@ -962,6 +1051,69 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(W3.s.fade === 0, 'the pause menu opens with no curtain');
   }
 
+  // the Foyer on screen: the room-name card and the toasts live in the HUD band, never over the room's tile rows (the floor and its gap are what
+  // the player steers by); the lantern is dim until it is first used; the chalk bricks show their mortar in the Halls
+  {
+    const FOYER = validBlock({ 1: 1 << 10, 3: 11 });
+    const W = hubStart(FOYER);
+    const rows = () => { const f = S.fb(); return Buffer.from(f.subarray(138 * 160, 144 * 160)); };   // room row 15 is screen y 136..143; 138..143 stays clear of Romi
+    check(W.s.room === 3 && W.s.namet > 0, 'the Foyer is entered with the room-name card up (namet ' + W.s.namet + ')');
+    const withCard = rows();
+    const hud = Buffer.from(S.fb().subarray(0, 16 * 160));
+    W.until((s) => s.namet === 0 && s.hmsg === 0, 0, 200);
+    const noCard = rows();
+    check(withCard.equals(noCard), 'the room-name card does not touch the Foyer floor and its gap (rows 138..143 of the room are the same with and without the card)');
+    check(!hud.equals(Buffer.from(S.fb().subarray(0, 16 * 160))), 'the room-name card is drawn in the HUD band');
+    W.hopGap(R);
+    W.walkTo(131);
+    W.step(U); W.step(0);
+    const nHud = Buffer.from(S.fb().subarray(0, 16 * 160));
+    const withToast = rows();
+    check(W.s.hmsg > 0 && withToast.equals(noCard), 'a toast ("SEALED FOR NOW") does not touch the floor rows either');
+    W.until((s) => s.hmsg === 0, 0, 200);
+    check(!nHud.equals(Buffer.from(S.fb().subarray(0, 16 * 160))), 'the toast is drawn in the HUD band and goes away');
+    // the lantern: dim before it is used, lit after UP (and lit from the save once the first use is saved)
+    const lamp = () => { const f = S.fb(), o = []; for (let y = 120; y < 136; y++) for (let x = 40; x < 48; x++) o.push(f[y * 160 + x]); return o.join(''); };
+    const frames = (W, n) => { const set = new Set(); for (let i = 0; i < n; i++) { W.step(0); set.add(lamp()); } return set; };
+    const W3 = hubStart(FOYER);
+    const dim = frames(W3, 80);
+    W3.walkTo(40); W3.step(U); W3.step(0);
+    check(W3.s.lit === 1 && W3.s.hmsg > 0 && ((S.slot(1) >> 15) & 1) === 1, 'UP at the first lantern lights it and sets SAV_PROGRESS bit 15 (slot 1 ' + S.slot(1).toString(16) + ')');
+    W3.walkTo(64);
+    const lit = frames(W3, 80);
+    let shared = 0; dim.forEach((v) => { if (lit.has(v)) shared++; });
+    check(dim.size >= 1 && lit.size >= 2 && shared === 0, 'the lantern looks different before and after UP (' + dim.size + ' frames dim, ' + lit.size + ' lit, ' + shared + ' shared)');
+    const W4 = hubStart(validBlock({ 1: (1 << 10) | (1 << 15), 3: 11 }));
+    const lit2 = frames(W4, 80);
+    let shared2 = 0; lit2.forEach((v) => { if (!lit.has(v)) shared2++; });
+    check(shared2 === 0, 'a saved first use shows the lantern lit when the Foyer is entered again');
+    // the chalk brick keeps two colours in the zone remap (the Halls remap palette 6 to 7)
+    const seen = new Set();
+    const W5 = hubStart(FOYER);
+    const f5 = S.fb();
+    for (let y = 120; y < 136; y++) for (let x = 8; x < 24; x++) seen.add(f5[y * 160 + x]);
+    check(seen.size >= 2, 'the chalk wall of the Foyer shows its mortar: ' + seen.size + ' colours in the 16x16 square');
+    const art = /sprite\(r"""([^"]*)""", 23\)/.exec(parts['hub_tiles.ember']);
+    const cols = new Set(art[1].replace(/[^0-9a-f]/g, '').split('')), remapped = ['2', '3', '4', '6'];
+    check(cols.size >= 2 && remapped.every((r) => !cols.has(r)), 'the chalk brick uses only palette indexes no zone remaps (' + Array.from(cols).join('') + ')');
+  }
+
+  // the wake point reads what was saved, never the mirror: poking into the Foyer and quitting to the title wakes where a cold boot of the same
+  // 32 slots would (G0)
+  {
+    const W = hubStart();
+    W.crossG0(); W.climb(1); W.killDust(12); W.climb(4); W.upToH0();
+    check(W.s.room === 3 && (S.slot(3) & 8) === 0, 'Romi has been in the Foyer, which was not saved (slot 3 ' + S.slot(3) + ')');
+    W.step(ST); W.step(0); W.step(U); W.step(0); W.step(A);
+    W.until((s) => s.mode === 0 && s.fade === 0, 0, 120);
+    W.step(0); W.step(A); W.step(0);
+    W.until((s) => s.mode === 1 && s.fade === 0, 0, 200);
+    W.wait(3);
+    const viaTitle = [W.s.room, px(W)];
+    const cold = hubStart(S.slots().slice(0, 32).map((v, i) => [i, v]));
+    check(viaTitle[0] === 0 && cold.s.room === 0 && viaTitle[1] === 136 && px(cold) === 136, 'QUIT TO TITLE then CONTINUE wakes in G0, as a cold boot of the same save does (room ' + viaTitle[0] + ', x ' + viaTitle[1] + '; cold room ' + cold.s.room + ')');
+  }
+
   // FADE-DROPPED-PRESS (TODO line 55), checked against the hub's first tick: a button let go and pressed again during the curtain acts on the first
   // open tick; a button held straight through the curtain is ignored until it is let go (plan 9.5)
   {
@@ -1004,6 +1156,21 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const hp99 = pctl(hubUnits, 0.99), hmx = maxOf(hubUnits);
     console.log('   Castle replays: ' + replays.length + ' scripts, ' + hubUnits.length + ' ticks on the real limits: p99 ' + hp99 + ', max ' + hmx + ' units');
     check(replayTraps === 0, 'every replay of the mash family and the lantern route runs inside the real 1M-unit limit');
+    // the flip ticks: a room flip loads a room and builds its draw list in one tick outside any curtain. wasm2js runs about 0.22 ms per 1,000 units, so the
+    // 8 ms cutoff is about 36,000 units; every tick of the lantern route except the hub-entry tick (behind the curtain) must stay under it
+    {
+      Rl.start(cartSrc, { lim: LIM, saves: SAVE0 });
+      Rl.units = [];
+      const route = replays.find((r) => r.name === 'the route to the lantern');
+      for (const m of route.masks) Rl.tick(m);
+      const u = Rl.units, big = [];
+      u.forEach((x, i) => { if (x > 22000) big.push(i + ':' + x); });
+      const entryTick = u.indexOf(maxOf(u.slice(0, 60)));
+      const rest = u.filter((x, i) => i !== entryTick);
+      const flipMax = maxOf(rest);
+      console.log('   lantern route ' + u.length + ' ticks: hub-entry tick ' + u[entryTick] + ' units (tick ' + entryTick + '); every other tick at most ' + flipMax + ' (' + (flipMax * 0.22 / 1000).toFixed(1) + ' ms on wasm2js at 0.22 ms per 1,000); ticks over 22,000: ' + big.join(' '));
+      check(flipMax <= 36000, 'a room flip (the costliest tick after the hub entry) stays under the wasm2js 8 ms cutoff of 36,000 units (' + flipMax + ')');
+    }
     check(hp99 <= 150000 && hmx <= 300000, 'Castle and title ticks on the real bundle: p99 ' + hp99 + ' <= 150,000 and max ' + hmx + ' <= 300,000');
     // the screens one by one on the instrumented session
     S.start(INSTR); S.units = [];
@@ -1018,16 +1185,36 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   {
     const script = [[2, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [1, 0], [1, R], [1, 0], [1, B], [1, 0], [3, 0],
       [1, U], [1, 0], [1, U], [1, 0], [1, A], [1, 0], [150, 0], [1, A], [1, 0], [200, 0], [1, ST], [1, 0], [60, 0], [30, L], [60, L | A], [40, R], [1, B], [1, 0], [40, 0]];
-    const run = (seed) => {
+    const run = (seed, sc, saves) => {
       const X = new Sess(S.M);
-      X.start(INSTR, { seed });
+      X.start(INSTR, { seed, saves });
       const hashes = [], dumps = [];
-      for (const [n, m] of script) for (let i = 0; i < n; i++) { dumps.push(X.tick(m).join(',')); hashes.push(X.fbHash()); }
+      for (const [n, m] of sc) for (let i = 0; i < n; i++) { dumps.push(X.tick(m).join(',')); hashes.push(X.fbHash()); }
       return { hashes, dumps };
     };
-    const a = run(1), b = run(987654), c = run(31337);
-    check(a.hashes.join() === b.hashes.join() && a.hashes.join() === c.hashes.join(), 'the frames of the title, the intro and the hub are identical under three page seeds (' + a.hashes.length + ' ticks)');
-    check(a.dumps.join('|') === b.dumps.join('|'), 'the state is identical under different page seeds');
+    const SEEDS = [1, 7, 1234, 99991];   // plan 8.2
+    const runs = SEEDS.map((sd) => run(sd, script));
+    const a = runs[0];
+    check(runs.every((r) => r.hashes.join() === a.hashes.join()), 'the frames of the title, the intro and the hub are identical under the four pinned seeds (' + a.hashes.length + ' ticks)');
+    check(runs.every((r) => r.dumps.join('|') === a.dumps.join('|')), 'the state is identical under the four pinned seeds');
+    // the recorded G0 -> G1 -> H0 route to the lantern (plan 8.3): frames and state identical under the four seeds
+    const route = replays.find((r) => r.name === 'the route to the lantern');
+    const rseq = [];
+    route.masks.forEach((m) => { if (rseq.length && rseq[rseq.length - 1][1] === m) rseq[rseq.length - 1][0]++; else rseq.push([1, m]); });
+    const rr = SEEDS.map((sd) => run(sd, rseq, route.saves));
+    check(rr.every((r) => r.hashes.join() === rr[0].hashes.join() && r.dumps.join('|') === rr[0].dumps.join('|')), 'the frames and the state of the G0..H0 route to the lantern are identical under the four pinned seeds (' + rr[0].hashes.length + ' ticks)');
+    // the lag and jitter adapters on an open-loop mash replay: a delayed or jittered mash is still a legal mash (no trap, a valid save)
+    {
+      const mash = replays.find((r) => r.name.indexOf('mash') === 0 && !r.prompt && r.saves);
+      if (!mash) throw new Error('no mash replay with a save');
+      const variants = [['lag 2', lagMasks(mash.masks, 2)], ['lag 5', lagMasks(mash.masks, 5)], ['jitter seed 3', jitterMasks(mash.masks, 3)]];
+      for (const [vn, vm] of variants) {
+        let trapped = null;
+        S.start(INSTR, { saves: mash.saves });
+        try { for (const m of vm) S.tick(m); } catch (e) { trapped = e.message; }
+        check(trapped === null && S.slot(5) === 1234 && saveValid(S), 'the mash replay "' + mash.name + '" with ' + vn + ': no trap, the save is valid and nothing is wiped' + (trapped ? ' (' + trapped + ')' : ''));
+      }
+    }
     const settled = a.dumps.length > 0 && a.dumps[a.dumps.length - 1].split(',')[0] === '1';
     check(settled, 'the scripted walk ends in the Castle (the hub)');
   }
