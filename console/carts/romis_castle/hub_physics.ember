@@ -123,7 +123,8 @@ fn hub_vy_step(sup: bool) {
 
 // the jump, the buffered press, the flutter, the plank drop and the dash start; returns true if B was spent on a dash
 fn hub_actions(sup: bool) -> bool {
-    if (in_press(BTN_A)) { g_hub_buf = BUFFER_T; } else if (g_hub_buf > 0) { g_hub_buf -= 1; }
+    let pressed: bool = in_press(BTN_A);
+    if (pressed) { g_hub_buf = BUFFER_T; }
     let mut dashed: bool = false;
     if (sup) {
         g_hub_coyote = COYOTE_T;
@@ -152,6 +153,8 @@ fn hub_actions(sup: bool) -> bool {
         g_hub_flut_t = 6;
         sfx_flutter();
     }
+    // the press is checked before it ages, so it lasts BUFFER_T ticks after the press tick
+    if (!pressed && g_hub_buf > 0) { g_hub_buf -= 1; }
     if (!sup && g_hub_coyote > 0 && g_hub_vy >= 0) { g_hub_coyote -= 1; }
     if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) {
         g_hub_dash_t = DASH_T;

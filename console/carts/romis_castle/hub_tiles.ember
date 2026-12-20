@@ -10,6 +10,7 @@ global g_hub_dl: i64[320];   // the draw list: kind * 65536 + column * 256 + row
 global g_hub_dn: i64;
 
 fn hub_art() {
+    hub_kind_init();
     // 16: stone
     sprite(r"""
         33333332
@@ -89,14 +90,14 @@ fn hub_art() {
     """, 22);
     // 23: chalk brick
     sprite(r"""
-        77767777
-        77767777
-        66666666
-        77777677
-        77777677
-        66666666
-        77767777
-        77767777
+        77757777
+        77757777
+        55555555
+        77777577
+        77777577
+        55555555
+        77757777
+        77757777
     """, 23);
     // 40, 41: Dustling, a grey dust puff with two dot eyes
     sprite(r"""
@@ -167,19 +168,22 @@ fn hub_art() {
     """, 55);
 }
 
-fn hub_kind_of(c: i64) -> i64 {
-    if (c == 35) { return T_STONE; }      // #
-    if (c == 61) { return T_LIP; }        // =
-    if (c == 98) { return T_BRICK; }      // b
-    if (c == 66) { return T_BANNER; }     // B
-    if (c == 119) { return T_WINDOW; }    // w
-    if (c == 45) { return T_PLANK; }      // -
-    if (c == 94) { return T_SPIKE; }      // ^
-    if (c == 120) { return T_CHALK; }     // x
-    return T_AIR;
+// the character -> tile kind table (128 entries, filled once at boot by hub_kind_init; every other character is air)
+global g_hub_kt: u8[128];
+
+fn hub_kind_init() {
+    let kt: u8[] = g_hub_kt[..];
+    kt[35] = T_STONE as u8;     // #
+    kt[61] = T_LIP as u8;       // =
+    kt[98] = T_BRICK as u8;     // b
+    kt[66] = T_BANNER as u8;    // B
+    kt[119] = T_WINDOW as u8;   // w
+    kt[45] = T_PLANK as u8;     // -
+    kt[94] = T_SPIKE as u8;     // ^
+    kt[120] = T_CHALK as u8;    // x
 }
 
-// the characters of a room literal (any whitespace is skipped) into tile kinds
+// the draw list of the tile map (rebuilt after a chalk wall breaks)
 fn hub_build_list() {
     let t: u8[] = g_hub_tm[..];
     let dl: i64[] = g_hub_dl[..];
@@ -194,18 +198,43 @@ fn hub_build_list() {
     g_hub_dn = n;
 }
 
+// A room is decoded in two halves (rows 0..7, then rows 8..15) so that a room flip spreads the work over two ticks (the wasm2js module
+// converts about 0.22 ms per 1,000 units, so a tick over 36,000 units drops a frame). g_hub_part says which half the next hub_load call decodes;
+// the cursor (character, tile, draw-list count) is kept between the halves.
+global g_hub_part: i64 = 0;
+global g_hub_ci: i64 = 0;
+global g_hub_ck: i64 = 0;
+global g_hub_cm: i64 = 0;
+
+// the characters of a room literal (any whitespace is skipped) into tile kinds and the draw list; one half of the room per call
 fn hub_load(s: u8[]) {
     let t: u8[] = g_hub_tm[..];
+    let dl: i64[] = g_hub_dl[..];
+    let kt: u8[] = g_hub_kt[..];
     let n: i64 = len(s);
+    let limit: i64 = g_hub_part == 0 ? 160 : 320;
     let mut k: i64 = 0;
-    for (let mut i: i64 = 0; i < n; i += 1) {
+    let mut m: i64 = 0;
+    let mut i0: i64 = 0;
+    if (g_hub_part != 0) { i0 = g_hub_ci; k = g_hub_ck; m = g_hub_cm; }
+    let mut i: i64 = i0;
+    while (i < n && k < limit) {
         let c: i64 = s[i] as i64;
-        if (c > 32 && k < 320) {
-            t[k] = hub_kind_of(c) as u8;
+        i += 1;
+        if (c > 32) {
+            let kind: i64 = kt[c & 127] as i64;
+            t[k] = kind as u8;
+            if (kind != 0) {
+                dl[m] = kind * 65536 + (k % 20) * 256 + k / 20;
+                m += 1;
+            }
             k += 1;
         }
     }
-    hub_build_list();
+    g_hub_ci = i;
+    g_hub_ck = k;
+    g_hub_cm = m;
+    g_hub_dn = m;
 }
 
 fn hub_is_solid(k: i64) -> bool {

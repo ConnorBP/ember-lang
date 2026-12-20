@@ -3,11 +3,12 @@
 
 global g_hub_menu: i64 = 0;
 
-// where Romi wakes: at the first save lantern once its room has been visited, otherwise in G0 where the game starts
+// where Romi wakes: at the last lantern once its room has been visited and that visit was saved (g_sv_rooms_c is the rooms word
+// as last written, so a quit to the title wakes where a cold boot would), otherwise in G0 where the game starts
 fn hub_wake_room() -> i64 {
     let lant: i64 = sv_field(SAV_POS, 0, 7);
     let room: i64 = HUB_LANT_ROOM[lant];
-    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv[SAV_ROOMS] >> room) & 1) == 1) { return room; }
+    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv_rooms_c >> room) & 1) == 1) { return room; }
     return HUB_START_ROOM;
 }
 
@@ -49,10 +50,9 @@ fn hub_set_zone(r: i64) {
     if (changed && g_hub_tune) { hub_music_room(); }
 }
 
-// enter a room: tiles, entities, the visited bit, the safe point, the name card and the zone's music section
-fn hub_room_enter(r: i64) {
+// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point, the name card and the zone's music section
+fn hub_room_ready(r: i64) {
     g_hub_room = r;
-    hub_load_room(r);
     hub_spawn_entities(r);
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
     hub_set_zone(r);
@@ -87,18 +87,33 @@ fn hub_enter() {
     g_hub_pips = HOVER_T;
     g_hub_zone = -1;
     g_seq_i = -1;
+    g_hub_pend = -1;
     let r: i64 = hub_wake_room();
-    hub_load_room(r);
+    hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
     } else {
         let lant: i64 = hub_lantern_of(r);
         hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
     }
-    hub_room_enter(r);
+    hub_room_ready(r);
 }
 
-// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in
+// load a whole room in one go (the hub entry, behind the curtain)
+fn hub_load_whole(r: i64) {
+    g_hub_part = 0;
+    hub_load_room(r);
+    g_hub_part = 1;
+    hub_load_room(r);
+}
+
+// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a two-tick flip
+// (hub_flip_step): the tiles of the next room are decoded half a tick at a time, the sim and the drawing wait, and Romi
+// is moved across when the room is ready.
+global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
+global g_hub_pend_d: i64 = 0;
+global g_hub_pend_t: i64 = 0;     // 0 nothing decoded yet, 1 the first half is in
+
 fn hub_flip(d: i64) {
     let to: i64 = hub_exit(g_hub_room, d);
     if (to < 0) {
@@ -108,11 +123,28 @@ fn hub_flip(d: i64) {
         else { g_hub_y = 123 * FP; g_hub_vy = 0; g_hub_ground = true; }
         return;
     }
+    g_hub_pend = to;
+    g_hub_pend_d = d;
+    g_hub_pend_t = 0;
+}
+
+fn hub_flip_step() {
+    let to: i64 = g_hub_pend;
+    if (g_hub_pend_t == 0) {
+        g_hub_part = 0;
+        hub_load_room(to);
+        g_hub_pend_t = 1;
+        return;
+    }
+    g_hub_part = 1;
+    hub_load_room(to);
+    g_hub_pend = -1;
+    let d: i64 = g_hub_pend_d;
     if (d == 0) { g_hub_x += 160 * FP; }
     else if (d == 1) { g_hub_x -= 160 * FP; }
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
-    hub_room_enter(to);
+    hub_room_ready(to);
 }
 
 fn hub_edge_tick() {
@@ -133,6 +165,10 @@ fn hub_die() {
 }
 
 fn hub_play_tick() {
+    if (g_hub_pend >= 0) {
+        hub_flip_step();
+        return;
+    }
     g_hub_anim += 1;
     if (in_press(START)) {
         g_hub_state = HS_PAUSE;

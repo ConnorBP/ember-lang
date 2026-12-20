@@ -57,14 +57,18 @@ fn hub_cast_tick() {
     if (g_hub_cast_t > 0) { g_hub_cast_t -= 1; }
     if (!in_press(BTN_B) || g_hub_b_used || g_hub_cd > 0) { return; }
     let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
+    let bdx: i64[] = g_hub_bdx[..];
+    let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (bl[i] != 0) { continue; }
         let up: bool = g_hub_ground && in_held(UP);
         let dir: i64 = g_hub_face == 0 ? 1 : -1;
-        g_hub_bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
-        g_hub_by[i] = hub_py() + (up ? 0 : 4);
-        g_hub_bdx[i] = up ? 0 : dir;
-        g_hub_bdy[i] = up ? -1 : 0;
+        bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
+        by[i] = hub_py() + (up ? 0 : 4);
+        bdx[i] = up ? 0 : dir;
+        bdy[i] = up ? -1 : 0;
         bl[i] = BOLT_LIFE;
         g_hub_cd = CAST_CD;
         g_hub_cast_t = 8;
@@ -77,13 +81,16 @@ fn hub_cast_tick() {
 fn hub_chalk_hit() {
     let ek: i64[] = g_hub_ek[..];
     let ev: i64[] = g_hub_ev[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_CHALK) { continue; }
         ev[i] += 1;
         if (ev[i] >= CHALK_HITS) {
-            hub_clear_tiles(g_hub_ex[i] >> 11, g_hub_ey[i] >> 3, 2, 2);
+            hub_clear_tiles(ex[i] >> 11, ey[i] >> 3, 2, 2);
             ek[i] = EK_NONE;
-            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + g_hub_ep[i]));
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + ep[i]));
         }
         sfx_chalk();
         return;
@@ -98,10 +105,12 @@ fn hub_bolts_tick() {
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
     let ehp: i64[] = g_hub_ehp[..];
+    let bdx: i64[] = g_hub_bdx[..];
+    let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (bl[i] == 0) { continue; }
-        bx[i] += g_hub_bdx[i] * BOLT_SPEED;
-        by[i] += g_hub_bdy[i] * BOLT_SPEED;
+        bx[i] += bdx[i] * BOLT_SPEED;
+        by[i] += bdy[i] * BOLT_SPEED;
         bl[i] -= 1;
         let k: i64 = hub_tile(bx[i], by[i]);
         if (hub_is_solid(k)) {
@@ -124,21 +133,21 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall or the end of its ledge
-fn hub_dust_step(i: i64) {
-    let dir: i64 = g_hub_ev[i];
-    let nx: i64 = g_hub_ex[i] + dir * DUST_V;
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge or the end of its ledge (views from the caller, plan 9.7)
+fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
+    let dir: i64 = ev[i];
+    let nx: i64 = ex[i] + dir * DUST_V;
     let px: i64 = nx >> 8;
-    let ey: i64 = g_hub_ey[i];
+    let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + 7 : px;
-    let wall: bool = hub_hit_solid(front, ey, 1, 8);
-    let k: i64 = hub_tile(front, ey + 8);
+    let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
+    let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
     if (wall || edge || px < 0 || px > 152) {
-        g_hub_ev[i] = -dir;
+        ev[i] = -dir;
         return;
     }
-    g_hub_ex[i] = nx;
+    ex[i] = nx;
 }
 
 fn hub_hurt(dir: i64) {
@@ -157,11 +166,12 @@ fn hub_enemies_tick() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i);
+        hub_dust_step(i, ex, ey, ev);
         let enx: i64 = ex[i] >> 8;
         if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
             if (g_hub_dash_t > 0 || g_hub_grace > 0) {
@@ -197,14 +207,17 @@ fn hub_interact_tick() {
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
     if (!in_press(UP)) { return; }
     let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
-        let enx: i64 = g_hub_ex[i] >> 8;
-        let eny: i64 = g_hub_ey[i];
+        let enx: i64 = ex[i] >> 8;
+        let eny: i64 = ey[i];
         if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
             if (!g_hub_ground) { return; }
             sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
+            sv_set_field(SAV_PROGRESS, 15, 1, 1);
             g_hub_hp = hub_maxhp();
             sv_commit();
             g_hub_lit = true;
@@ -219,6 +232,13 @@ fn hub_interact_tick() {
             return;
         }
     }
+}
+
+// is the lantern of this room lit? Lantern 0 is the number a fresh save holds, so the first use also sets SAV_PROGRESS bit 15
+fn hub_lantern_lit(r: i64) -> bool {
+    let n: i64 = hub_lantern_of(r);
+    if (g_hub_lit || sv_field(SAV_POS, 0, 7) != n) { return g_hub_lit; }
+    return n != 0 || sv_field(SAV_PROGRESS, 15, 1) == 1;
 }
 
 // the lantern number of a room (0 when it has none)

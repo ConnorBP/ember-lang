@@ -129,7 +129,7 @@ const NEW_SAVE_T: i64 = 150;     // ticks the "NEW SAVE" notice stays up
 // ---- save layout, version 1 (plan 9.6): 64 int32 slots, every value written is in 0..2^31-1 ----
 const SAV_BASE: i64 = 0;
 const SAV_MAGIC: i64 = 0;        // 0x524D4301, "RMC", v1
-const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 16 veil; 17-18 bosses
+const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 15 first lantern lit; 16 veil; 17-18 bosses
 const SAV_POS: i64 = 2;          // bits 0-2 last lantern; 3-5 max HP - 3; 6-15 deaths
 const SAV_ROOMS: i64 = 3;        // 22 bits of rooms visited
 const SAV_SECRETS: i64 = 4;      // bits 0-3 hearts; 4-15 motes; 16-23 chalk; 24-27 sockets

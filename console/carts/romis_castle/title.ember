@@ -1,5 +1,5 @@
 // ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
-// select, options, the intro story and the placeholder "TO BE CONTINUED" scene that stands in for the hub until step 1b.
+// select, options, the intro story and the "TO BE CONTINUED" scene (the sealed-wing card of the wing select).
 //
 // The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
 // SELECT opens the `main` board from the title (and the board of the highlighted wing from wing select).
@@ -283,7 +283,7 @@ fn title_erase_tick() {
 
 fn title_erase_draw() {
     ui_backdrop();
-    ui_panel(20, 40, 120, 66, AMBER);
+    ui_panel(20, 40, 120, 70, AMBER);
     ui_text_c("START OVER?", 48, GLOW);
     ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
     ui_menu_row("NO", 74, !g_erase_yes);
@@ -293,7 +293,7 @@ fn title_erase_draw() {
         rect(40, 96, 80, 4);
         color(FLAME);
         rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
-        ui_text_c("HOLD A", 98, STEEL);
+        ui_text_c("HOLD A", 102, STEEL);
     }
 }
 
@@ -341,9 +341,10 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// Romi asleep (the rest frame) by a guttering lantern
+// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing
 fn intro_lantern() {
-    spr(13, 64, 108, 0);
+    let awake: bool = g_scene_t / INTRO_SPEED >= INTRO_CHARS - 32;
+    spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
     spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {
         color(AMBER);
@@ -389,7 +390,7 @@ fn scene_draw_intro() {
     }
 }
 
-// ---- the placeholder behind NEW GAME and CONTINUE: the hub arrives in step 1b ----
+// ---- the "TO BE CONTINUED" card: a wing whose cart is not built yet shows it (NEW GAME and CONTINUE go to the Castle hub) ----
 fn tbc_tick() {
     g_scene_t += 1;
     if (in_cancel() || (g_scene_t > 30 && in_ok())) {

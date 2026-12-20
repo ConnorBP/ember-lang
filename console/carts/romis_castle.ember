@@ -157,7 +157,7 @@ const NEW_SAVE_T: i64 = 150;     // ticks the "NEW SAVE" notice stays up
 // ---- save layout, version 1 (plan 9.6): 64 int32 slots, every value written is in 0..2^31-1 ----
 const SAV_BASE: i64 = 0;
 const SAV_MAGIC: i64 = 0;        // 0x524D4301, "RMC", v1
-const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 16 veil; 17-18 bosses
+const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests; 8 map scroll; 9 finale; 10 intro seen; 11-13 doors; 14 hatch; 15 first lantern lit; 16 veil; 17-18 bosses
 const SAV_POS: i64 = 2;          // bits 0-2 last lantern; 3-5 max HP - 3; 6-15 deaths
 const SAV_ROOMS: i64 = 3;        // 22 bits of rooms visited
 const SAV_SECRETS: i64 = 4;      // bits 0-3 hearts; 4-15 motes; 16-23 chalk; 24-27 sockets
@@ -333,6 +333,8 @@ fn sv_checksum() -> i64 {
     return h;
 }
 
+global g_sv_rooms_c: i64 = 0;     // the rooms word as last loaded or written (the wake point reads this, never the mirror)
+
 fn sv_clear() {
     let v: i64[] = g_sv[..];
     for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
@@ -350,7 +352,7 @@ fn sv_cap(v: i64[], i: i64, cap: i64) {
 fn sv_clamp() {
     let v: i64[] = g_sv[..];
     v[SAV_MAGIC] = SAV_MAGIC_VALUE;
-    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x77FFF;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFF;
     if ((v[SAV_POS] & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~7; }
     if (((v[SAV_POS] >> 3) & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~56; }
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;
@@ -396,11 +398,13 @@ fn sv_load() {
     if (good) {
         g_sv_status = SV_VALID;
         sv_clamp();
+        g_sv_rooms_c = v[SAV_ROOMS];
         return;
     }
     g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
     sv_clear();
     sv_clamp();
+    g_sv_rooms_c = 0;
     g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
 }
 
@@ -413,6 +417,7 @@ fn sv_commit() {
         save(SAV_BASE + i, v[i]);
     }
     g_sv_status = SV_VALID;
+    g_sv_rooms_c = v[SAV_ROOMS];
 }
 
 fn sv_get(i: i64) -> i64 {
@@ -441,6 +446,7 @@ fn sv_new_game() {
     let keep: i64 = g_sv[SAV_OPTIONS];
     sv_clear();
     g_sv[SAV_OPTIONS] = keep;
+    g_sv_rooms_c = 0;
 }
 
 fn sv_volume() -> i64 {
@@ -450,7 +456,7 @@ fn sv_volume() -> i64 {
 // shared UI helpers
 // --- begin import: ui.ember ---
 // ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the sealed card, the typed story box, the night
-// backdrop, the cosmetic LCG and the menu sound effects. Romi's own drawing helpers (hearts, crest sockets) join in step 1b.
+// backdrop, the cosmetic LCG and the menu sound effects. the hearts and the crest sockets of the HUD.
 
 fn ui_cx(w: i64) -> i64 {
     return (160 - w) / 2;
@@ -478,7 +484,7 @@ fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
     text(s);
 }
 
-// ---- menu sounds (no music in this step; every sound is a short blip) ----
+// ---- menu sounds (every sound is a short blip; the music is audio.ember) ----
 fn ui_sfx_move() {
     voice(0, 5);
     tone(440, 520, 20);
@@ -665,13 +671,11 @@ fn ui_crests(x: i64, y: i64) {
     }
 }
 
-// a one-line message over the lower part of the room
+// a one-line message in the HUD band (y 5, between the hearts at x 3..43 and the crests from x 115); the band is already dark
 fn ui_toast(m: i64) {
-    color(VOID);
-    rect(32, 135, 96, 9);
-    if (m == 1) { ui_text_c("SEALED FOR NOW", 137, AMBER); }
-    else if (m == 2) { ui_text_c("LANTERN LIT", 137, GLOW); }
-    else { ui_text_c("", 137, FROST); }
+    if (m == 1) { ui_text_c("SEALED FOR NOW", 5, AMBER); }
+    else if (m == 2) { ui_text_c("SAVED", 5, GLOW); }
+    else { ui_text_c("", 5, FROST); }
 }
 // --- end import: ui.ember ---
 // the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
@@ -1388,7 +1392,7 @@ fn audio_start_mode_tune() {
 // the title, wing select, options, the intro and the placeholder scene
 // --- begin import: title.ember ---
 // ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
-// select, options, the intro story and the placeholder "TO BE CONTINUED" scene that stands in for the hub until step 1b.
+// select, options, the intro story and the "TO BE CONTINUED" scene (the sealed-wing card of the wing select).
 //
 // The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
 // SELECT opens the `main` board from the title (and the board of the highlighted wing from wing select).
@@ -1672,7 +1676,7 @@ fn title_erase_tick() {
 
 fn title_erase_draw() {
     ui_backdrop();
-    ui_panel(20, 40, 120, 66, AMBER);
+    ui_panel(20, 40, 120, 70, AMBER);
     ui_text_c("START OVER?", 48, GLOW);
     ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
     ui_menu_row("NO", 74, !g_erase_yes);
@@ -1682,7 +1686,7 @@ fn title_erase_draw() {
         rect(40, 96, 80, 4);
         color(FLAME);
         rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
-        ui_text_c("HOLD A", 98, STEEL);
+        ui_text_c("HOLD A", 102, STEEL);
     }
 }
 
@@ -1730,9 +1734,10 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// Romi asleep (the rest frame) by a guttering lantern
+// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing
 fn intro_lantern() {
-    spr(13, 64, 108, 0);
+    let awake: bool = g_scene_t / INTRO_SPEED >= INTRO_CHARS - 32;
+    spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
     spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {
         color(AMBER);
@@ -1778,7 +1783,7 @@ fn scene_draw_intro() {
     }
 }
 
-// ---- the placeholder behind NEW GAME and CONTINUE: the hub arrives in step 1b ----
+// ---- the "TO BE CONTINUED" card: a wing whose cart is not built yet shows it (NEW GAME and CONTINUE go to the Castle hub) ----
 fn tbc_tick() {
     g_scene_t += 1;
     if (in_cancel() || (g_scene_t > 30 && in_ok())) {
@@ -1824,6 +1829,7 @@ global g_hub_dl: i64[320];   // the draw list: kind * 65536 + column * 256 + row
 global g_hub_dn: i64;
 
 fn hub_art() {
+    hub_kind_init();
     // 16: stone
     sprite(r"""
         33333332
@@ -1903,14 +1909,14 @@ fn hub_art() {
     """, 22);
     // 23: chalk brick
     sprite(r"""
-        77767777
-        77767777
-        66666666
-        77777677
-        77777677
-        66666666
-        77767777
-        77767777
+        77757777
+        77757777
+        55555555
+        77777577
+        77777577
+        55555555
+        77757777
+        77757777
     """, 23);
     // 40, 41: Dustling, a grey dust puff with two dot eyes
     sprite(r"""
@@ -1981,19 +1987,22 @@ fn hub_art() {
     """, 55);
 }
 
-fn hub_kind_of(c: i64) -> i64 {
-    if (c == 35) { return T_STONE; }      // #
-    if (c == 61) { return T_LIP; }        // =
-    if (c == 98) { return T_BRICK; }      // b
-    if (c == 66) { return T_BANNER; }     // B
-    if (c == 119) { return T_WINDOW; }    // w
-    if (c == 45) { return T_PLANK; }      // -
-    if (c == 94) { return T_SPIKE; }      // ^
-    if (c == 120) { return T_CHALK; }     // x
-    return T_AIR;
+// the character -> tile kind table (128 entries, filled once at boot by hub_kind_init; every other character is air)
+global g_hub_kt: u8[128];
+
+fn hub_kind_init() {
+    let kt: u8[] = g_hub_kt[..];
+    kt[35] = T_STONE as u8;     // #
+    kt[61] = T_LIP as u8;       // =
+    kt[98] = T_BRICK as u8;     // b
+    kt[66] = T_BANNER as u8;    // B
+    kt[119] = T_WINDOW as u8;   // w
+    kt[45] = T_PLANK as u8;     // -
+    kt[94] = T_SPIKE as u8;     // ^
+    kt[120] = T_CHALK as u8;    // x
 }
 
-// the characters of a room literal (any whitespace is skipped) into tile kinds
+// the draw list of the tile map (rebuilt after a chalk wall breaks)
 fn hub_build_list() {
     let t: u8[] = g_hub_tm[..];
     let dl: i64[] = g_hub_dl[..];
@@ -2008,18 +2017,43 @@ fn hub_build_list() {
     g_hub_dn = n;
 }
 
+// A room is decoded in two halves (rows 0..7, then rows 8..15) so that a room flip spreads the work over two ticks (the wasm2js module
+// converts about 0.22 ms per 1,000 units, so a tick over 36,000 units drops a frame). g_hub_part says which half the next hub_load call decodes;
+// the cursor (character, tile, draw-list count) is kept between the halves.
+global g_hub_part: i64 = 0;
+global g_hub_ci: i64 = 0;
+global g_hub_ck: i64 = 0;
+global g_hub_cm: i64 = 0;
+
+// the characters of a room literal (any whitespace is skipped) into tile kinds and the draw list; one half of the room per call
 fn hub_load(s: u8[]) {
     let t: u8[] = g_hub_tm[..];
+    let dl: i64[] = g_hub_dl[..];
+    let kt: u8[] = g_hub_kt[..];
     let n: i64 = len(s);
+    let limit: i64 = g_hub_part == 0 ? 160 : 320;
     let mut k: i64 = 0;
-    for (let mut i: i64 = 0; i < n; i += 1) {
+    let mut m: i64 = 0;
+    let mut i0: i64 = 0;
+    if (g_hub_part != 0) { i0 = g_hub_ci; k = g_hub_ck; m = g_hub_cm; }
+    let mut i: i64 = i0;
+    while (i < n && k < limit) {
         let c: i64 = s[i] as i64;
-        if (c > 32 && k < 320) {
-            t[k] = hub_kind_of(c) as u8;
+        i += 1;
+        if (c > 32) {
+            let kind: i64 = kt[c & 127] as i64;
+            t[k] = kind as u8;
+            if (kind != 0) {
+                dl[m] = kind * 65536 + (k % 20) * 256 + k / 20;
+                m += 1;
+            }
             k += 1;
         }
     }
-    hub_build_list();
+    g_hub_ci = i;
+    g_hub_ck = k;
+    g_hub_cm = m;
+    g_hub_dn = m;
 }
 
 fn hub_is_solid(k: i64) -> bool {
@@ -2207,8 +2241,8 @@ fn hub_room_h0() {
         #..................#
         #..................#
         #..................#
-        .xx................#
-        .xx................#
+        #xx................#
+        #xx................#
         ==========..========
     """);
 }
@@ -2345,7 +2379,8 @@ fn hub_vy_step(sup: bool) {
 
 // the jump, the buffered press, the flutter, the plank drop and the dash start; returns true if B was spent on a dash
 fn hub_actions(sup: bool) -> bool {
-    if (in_press(BTN_A)) { g_hub_buf = BUFFER_T; } else if (g_hub_buf > 0) { g_hub_buf -= 1; }
+    let pressed: bool = in_press(BTN_A);
+    if (pressed) { g_hub_buf = BUFFER_T; }
     let mut dashed: bool = false;
     if (sup) {
         g_hub_coyote = COYOTE_T;
@@ -2374,6 +2409,8 @@ fn hub_actions(sup: bool) -> bool {
         g_hub_flut_t = 6;
         sfx_flutter();
     }
+    // the press is checked before it ages, so it lasts BUFFER_T ticks after the press tick
+    if (!pressed && g_hub_buf > 0) { g_hub_buf -= 1; }
     if (!sup && g_hub_coyote > 0 && g_hub_vy >= 0) { g_hub_coyote -= 1; }
     if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) {
         g_hub_dash_t = DASH_T;
@@ -2543,14 +2580,18 @@ fn hub_cast_tick() {
     if (g_hub_cast_t > 0) { g_hub_cast_t -= 1; }
     if (!in_press(BTN_B) || g_hub_b_used || g_hub_cd > 0) { return; }
     let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
+    let bdx: i64[] = g_hub_bdx[..];
+    let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (bl[i] != 0) { continue; }
         let up: bool = g_hub_ground && in_held(UP);
         let dir: i64 = g_hub_face == 0 ? 1 : -1;
-        g_hub_bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
-        g_hub_by[i] = hub_py() + (up ? 0 : 4);
-        g_hub_bdx[i] = up ? 0 : dir;
-        g_hub_bdy[i] = up ? -1 : 0;
+        bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
+        by[i] = hub_py() + (up ? 0 : 4);
+        bdx[i] = up ? 0 : dir;
+        bdy[i] = up ? -1 : 0;
         bl[i] = BOLT_LIFE;
         g_hub_cd = CAST_CD;
         g_hub_cast_t = 8;
@@ -2563,13 +2604,16 @@ fn hub_cast_tick() {
 fn hub_chalk_hit() {
     let ek: i64[] = g_hub_ek[..];
     let ev: i64[] = g_hub_ev[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_CHALK) { continue; }
         ev[i] += 1;
         if (ev[i] >= CHALK_HITS) {
-            hub_clear_tiles(g_hub_ex[i] >> 11, g_hub_ey[i] >> 3, 2, 2);
+            hub_clear_tiles(ex[i] >> 11, ey[i] >> 3, 2, 2);
             ek[i] = EK_NONE;
-            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + g_hub_ep[i]));
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + ep[i]));
         }
         sfx_chalk();
         return;
@@ -2584,10 +2628,12 @@ fn hub_bolts_tick() {
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
     let ehp: i64[] = g_hub_ehp[..];
+    let bdx: i64[] = g_hub_bdx[..];
+    let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (bl[i] == 0) { continue; }
-        bx[i] += g_hub_bdx[i] * BOLT_SPEED;
-        by[i] += g_hub_bdy[i] * BOLT_SPEED;
+        bx[i] += bdx[i] * BOLT_SPEED;
+        by[i] += bdy[i] * BOLT_SPEED;
         bl[i] -= 1;
         let k: i64 = hub_tile(bx[i], by[i]);
         if (hub_is_solid(k)) {
@@ -2610,21 +2656,21 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall or the end of its ledge
-fn hub_dust_step(i: i64) {
-    let dir: i64 = g_hub_ev[i];
-    let nx: i64 = g_hub_ex[i] + dir * DUST_V;
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge or the end of its ledge (views from the caller, plan 9.7)
+fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
+    let dir: i64 = ev[i];
+    let nx: i64 = ex[i] + dir * DUST_V;
     let px: i64 = nx >> 8;
-    let ey: i64 = g_hub_ey[i];
+    let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + 7 : px;
-    let wall: bool = hub_hit_solid(front, ey, 1, 8);
-    let k: i64 = hub_tile(front, ey + 8);
+    let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
+    let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
     if (wall || edge || px < 0 || px > 152) {
-        g_hub_ev[i] = -dir;
+        ev[i] = -dir;
         return;
     }
-    g_hub_ex[i] = nx;
+    ex[i] = nx;
 }
 
 fn hub_hurt(dir: i64) {
@@ -2643,11 +2689,12 @@ fn hub_enemies_tick() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i);
+        hub_dust_step(i, ex, ey, ev);
         let enx: i64 = ex[i] >> 8;
         if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
             if (g_hub_dash_t > 0 || g_hub_grace > 0) {
@@ -2683,14 +2730,17 @@ fn hub_interact_tick() {
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
     if (!in_press(UP)) { return; }
     let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
-        let enx: i64 = g_hub_ex[i] >> 8;
-        let eny: i64 = g_hub_ey[i];
+        let enx: i64 = ex[i] >> 8;
+        let eny: i64 = ey[i];
         if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
             if (!g_hub_ground) { return; }
             sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
+            sv_set_field(SAV_PROGRESS, 15, 1, 1);
             g_hub_hp = hub_maxhp();
             sv_commit();
             g_hub_lit = true;
@@ -2707,6 +2757,13 @@ fn hub_interact_tick() {
     }
 }
 
+// is the lantern of this room lit? Lantern 0 is the number a fresh save holds, so the first use also sets SAV_PROGRESS bit 15
+fn hub_lantern_lit(r: i64) -> bool {
+    let n: i64 = hub_lantern_of(r);
+    if (g_hub_lit || sv_field(SAV_POS, 0, 7) != n) { return g_hub_lit; }
+    return n != 0 || sv_field(SAV_PROGRESS, 15, 1) == 1;
+}
+
 // the lantern number of a room (0 when it has none)
 fn hub_lantern_of(r: i64) -> i64 {
     for (let mut i: i64 = 0; i < 5; i += 1) {
@@ -2721,11 +2778,12 @@ fn hub_lantern_of(r: i64) -> i64 {
 
 global g_hub_menu: i64 = 0;
 
-// where Romi wakes: at the first save lantern once its room has been visited, otherwise in G0 where the game starts
+// where Romi wakes: at the last lantern once its room has been visited and that visit was saved (g_sv_rooms_c is the rooms word
+// as last written, so a quit to the title wakes where a cold boot would), otherwise in G0 where the game starts
 fn hub_wake_room() -> i64 {
     let lant: i64 = sv_field(SAV_POS, 0, 7);
     let room: i64 = HUB_LANT_ROOM[lant];
-    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv[SAV_ROOMS] >> room) & 1) == 1) { return room; }
+    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv_rooms_c >> room) & 1) == 1) { return room; }
     return HUB_START_ROOM;
 }
 
@@ -2767,10 +2825,9 @@ fn hub_set_zone(r: i64) {
     if (changed && g_hub_tune) { hub_music_room(); }
 }
 
-// enter a room: tiles, entities, the visited bit, the safe point, the name card and the zone's music section
-fn hub_room_enter(r: i64) {
+// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point, the name card and the zone's music section
+fn hub_room_ready(r: i64) {
     g_hub_room = r;
-    hub_load_room(r);
     hub_spawn_entities(r);
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
     hub_set_zone(r);
@@ -2805,18 +2862,33 @@ fn hub_enter() {
     g_hub_pips = HOVER_T;
     g_hub_zone = -1;
     g_seq_i = -1;
+    g_hub_pend = -1;
     let r: i64 = hub_wake_room();
-    hub_load_room(r);
+    hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
     } else {
         let lant: i64 = hub_lantern_of(r);
         hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
     }
-    hub_room_enter(r);
+    hub_room_ready(r);
 }
 
-// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in
+// load a whole room in one go (the hub entry, behind the curtain)
+fn hub_load_whole(r: i64) {
+    g_hub_part = 0;
+    hub_load_room(r);
+    g_hub_part = 1;
+    hub_load_room(r);
+}
+
+// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a two-tick flip
+// (hub_flip_step): the tiles of the next room are decoded half a tick at a time, the sim and the drawing wait, and Romi
+// is moved across when the room is ready.
+global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
+global g_hub_pend_d: i64 = 0;
+global g_hub_pend_t: i64 = 0;     // 0 nothing decoded yet, 1 the first half is in
+
 fn hub_flip(d: i64) {
     let to: i64 = hub_exit(g_hub_room, d);
     if (to < 0) {
@@ -2826,11 +2898,28 @@ fn hub_flip(d: i64) {
         else { g_hub_y = 123 * FP; g_hub_vy = 0; g_hub_ground = true; }
         return;
     }
+    g_hub_pend = to;
+    g_hub_pend_d = d;
+    g_hub_pend_t = 0;
+}
+
+fn hub_flip_step() {
+    let to: i64 = g_hub_pend;
+    if (g_hub_pend_t == 0) {
+        g_hub_part = 0;
+        hub_load_room(to);
+        g_hub_pend_t = 1;
+        return;
+    }
+    g_hub_part = 1;
+    hub_load_room(to);
+    g_hub_pend = -1;
+    let d: i64 = g_hub_pend_d;
     if (d == 0) { g_hub_x += 160 * FP; }
     else if (d == 1) { g_hub_x -= 160 * FP; }
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
-    hub_room_enter(to);
+    hub_room_ready(to);
 }
 
 fn hub_edge_tick() {
@@ -2851,6 +2940,10 @@ fn hub_die() {
 }
 
 fn hub_play_tick() {
+    if (g_hub_pend >= 0) {
+        hub_flip_step();
+        return;
+    }
     g_hub_anim += 1;
     if (in_press(START)) {
         g_hub_state = HS_PAUSE;
@@ -2953,10 +3046,11 @@ fn hub_draw_ents() {
         if (ek[i] == EK_DUST) {
             spr(40 + ((g_hub_anim / 12) % 2), x, y, ev[i] < 0 ? 1 : 0);
         } else if (ek[i] == EK_LANTERN) {
-            if (!g_hub_lit && sv_field(SAV_POS, 0, 7) != hub_lantern_of(g_hub_room)) { pal(13, 5); pal(12, 4); pal(14, 5); }
+            let lit: bool = hub_lantern_lit(g_hub_room);
+            if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
             spr(54, x, y, 0);
             palreset();
-            if (g_hub_lit || sv_field(SAV_POS, 0, 7) == hub_lantern_of(g_hub_room)) {
+            if (lit) {
                 color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
                 rect(x + 3, y + 5, 2, 2);
             }
@@ -2967,12 +3061,15 @@ fn hub_draw_ents() {
 }
 
 fn hub_draw_bolts() {
+    let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
-        if (g_hub_bl[i] == 0) { continue; }
+        if (bl[i] == 0) { continue; }
         color(GLOW);
-        rect(g_hub_bx[i] - 1, 16 + g_hub_by[i] - 1, 3, 3);
+        rect(bx[i] - 1, 16 + by[i] - 1, 3, 3);
         color(SPARK);
-        pset(g_hub_bx[i], 16 + g_hub_by[i], SPARK);
+        pset(bx[i], 16 + by[i], SPARK);
     }
 }
 
@@ -3023,14 +3120,13 @@ fn hub_draw_hud() {
     ui_crests(160 - 4 * 11 - 1, 3);
 }
 
-// the room's name in the bottom strip of the room for a moment after entering, then any message
+// the room's name for a moment after entering, then any message: both in the HUD band (between the hearts and the crests),
+// never over the room's tile rows
 fn hub_draw_toast() {
     if (g_hub_msg_t > 0) {
         ui_toast(g_hub_msg);
     } else if (g_hub_name_t > 0) {
-        color(VOID);
-        rect(40, 135, 80, 9);
-        hub_name_c(g_hub_room, 137, g_hub_name_t > 14 ? FROST : FOG);
+        hub_name_c(g_hub_room, 5, g_hub_name_t > 14 ? FROST : FOG);
     }
 }
 
@@ -3074,6 +3170,7 @@ fn hub_draw_map() {
 }
 
 fn hub_draw() {
+    if (g_hub_pend >= 0 && g_hub_pend_t == 1) { return; }    // half a room is decoded: the last frame stays on screen for the tick
     palreset();
     let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
     backlight(HUB_ZPAL[z * 6 + 5]);

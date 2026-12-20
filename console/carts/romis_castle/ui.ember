@@ -1,5 +1,5 @@
 // ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the sealed card, the typed story box, the night
-// backdrop, the cosmetic LCG and the menu sound effects. Romi's own drawing helpers (hearts, crest sockets) join in step 1b.
+// backdrop, the cosmetic LCG and the menu sound effects. the hearts and the crest sockets of the HUD.
 
 fn ui_cx(w: i64) -> i64 {
     return (160 - w) / 2;
@@ -27,7 +27,7 @@ fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
     text(s);
 }
 
-// ---- menu sounds (no music in this step; every sound is a short blip) ----
+// ---- menu sounds (every sound is a short blip; the music is audio.ember) ----
 fn ui_sfx_move() {
     voice(0, 5);
     tone(440, 520, 20);
@@ -214,11 +214,9 @@ fn ui_crests(x: i64, y: i64) {
     }
 }
 
-// a one-line message over the lower part of the room
+// a one-line message in the HUD band (y 5, between the hearts at x 3..43 and the crests from x 115); the band is already dark
 fn ui_toast(m: i64) {
-    color(VOID);
-    rect(32, 135, 96, 9);
-    if (m == 1) { ui_text_c("SEALED FOR NOW", 137, AMBER); }
-    else if (m == 2) { ui_text_c("LANTERN LIT", 137, GLOW); }
-    else { ui_text_c("", 137, FROST); }
+    if (m == 1) { ui_text_c("SEALED FOR NOW", 5, AMBER); }
+    else if (m == 2) { ui_text_c("SAVED", 5, GLOW); }
+    else { ui_text_c("", 5, FROST); }
 }
