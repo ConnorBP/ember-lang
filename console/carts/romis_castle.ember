@@ -2710,7 +2710,7 @@ fn hub_room_h3() {
 // --- begin import: hub_rooms_b.ember ---
 // ROMI'S CASTLE - the Castle's rooms, second half (plan 2.2): B2, L1, L3, L4 (the library wing). The legend is in hub_rooms_a.ember.
 
-// B2 Bell Crown: Paper Kites cross a thorn pit between Romi and the Flutter shrine; the practice ledge five tiles above the shrine holds a mote, and a veil blocks the tunnel at its end.
+// B2 Bell Crown: Paper Kites cross a thorn pit (five tiles wide: a tap hop lands in it, only a full jump with a run-up clears it) between Romi and the Flutter shrine; the practice ledge five tiles above the shrine holds a mote, and a veil blocks the tunnel at its end.
 fn hub_room_b2() {
     hub_load(r"""####################
 #..................#
@@ -2726,11 +2726,11 @@ fn hub_room_b2() {
 #................###
 #..................#
 #..................#
-#.........^^^^.....#
+#........^^^^^.....#
 ===....=============""");
 }
 
-// L1 Library Door (the cobweb lesson, a short breather): webs hang the whole width of the entry ledge and past its west end, and a web halves every jump, so no takeoff (a walk-off hop included) reaches the first plank until a sparkle burns the web at the takeoff; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
+// L1 Library Door (the necessary web): cobwebs fill the air over the entry ledge (rows 8-9, the whole width) and over the west block; a web halves every jump, so the first plank (24 px up, directly over the ledge) is out of reach, with or without Flutter, until the webs round Romi are burnt: a cast west and one east along the row, then straight up (UP+B) from two spots; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
 fn hub_room_l1() {
     hub_load(r"""####....############
 #..................#
@@ -3147,7 +3147,7 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_KEY) { g_hub_et[n] = KEY_HOP_T; }
+    else if (kind == EK_KEY) { g_hub_et[n] = 14; }      // a Rattlekey rests 14 ticks on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
     else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_taken(n, par); }
@@ -3645,19 +3645,20 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
-// the Rattlekey: after KEY_HOP_T ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+// the Rattlekey: after KEY_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stands at the takeoff; ev is the px it will cover); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
 fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
         ez[i] = -KEY_HOP_VY;
-        ev[i] = hub_px() + 3 < px + 5 ? -1 : 1;
+        let aim: i64 = hub_px() + 3 - (px + 5);      // the hop is aimed at where Romi stands now: a caster who stands still is landed on, one who moves after the takeoff is not
+        ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
         et[i] = KEY_HOP_T;
     }
     let vy: i64 = ez[i] + KEY_G;
     ez[i] = vy > VY_MAX ? VY_MAX : vy;
-    let nx: i64 = ex[i] + ev[i] * KEY_HOP_VX;
+    let nx: i64 = ex[i] + ((ev[i] * KEY_HOP_VX) >> 5);
     if (!hub_hit_solid(nx >> 8, py, 10, 10) && (nx >> 8) >= 0 && (nx >> 8) <= 150) { ex[i] = nx; }
     let ny: i64 = eyf[i] + ez[i];
     let nfeet: i64 = (ny >> 8) + 10;

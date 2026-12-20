@@ -74,7 +74,7 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_KEY) { g_hub_et[n] = KEY_HOP_T; }
+    else if (kind == EK_KEY) { g_hub_et[n] = 14; }      // a Rattlekey rests 14 ticks on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
     else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_taken(n, par); }

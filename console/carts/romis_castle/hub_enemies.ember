@@ -200,19 +200,20 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
-// the Rattlekey: after KEY_HOP_T ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+// the Rattlekey: after KEY_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stands at the takeoff; ev is the px it will cover); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
 fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
         ez[i] = -KEY_HOP_VY;
-        ev[i] = hub_px() + 3 < px + 5 ? -1 : 1;
+        let aim: i64 = hub_px() + 3 - (px + 5);      // the hop is aimed at where Romi stands now: a caster who stands still is landed on, one who moves after the takeoff is not
+        ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
         et[i] = KEY_HOP_T;
     }
     let vy: i64 = ez[i] + KEY_G;
     ez[i] = vy > VY_MAX ? VY_MAX : vy;
-    let nx: i64 = ex[i] + ev[i] * KEY_HOP_VX;
+    let nx: i64 = ex[i] + ((ev[i] * KEY_HOP_VX) >> 5);
     if (!hub_hit_solid(nx >> 8, py, 10, 10) && (nx >> 8) >= 0 && (nx >> 8) <= 150) { ex[i] = nx; }
     let ny: i64 = eyf[i] + ez[i];
     let nfeet: i64 = (ny >> 8) + 10;
