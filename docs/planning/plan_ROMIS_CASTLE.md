@@ -2505,8 +2505,8 @@ music natives with the tunes; render Romi on every background (1).
 title and castle tunes with four sections, the jingle machine, 9 SFX), `hub_tiles` (6.9), `hub_rooms` (4.9), `hub_physics`
 (8.4), `hub_entities` (8.1), `hub_core` (5.9), `hub_render` (5.4); `constants`, `modes`, `title`, `ui` and `main` grew.
 Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Sess`, the dump-bound assert) and
-`romis_castle_bots/hub_walk.cjs` (scripted walking over a `Sess`); `romis_castle_test.cjs`: **612 checks, 101,132 ticks,
-38 s in default mode; 996 checks, 1,407,651 ticks, 336 s in full mode**, both PASS.
+`romis_castle_bots/hub_walk.cjs` (scripted walking over a `Sess`); `romis_castle_test.cjs`: **618 checks, 103,622 ticks,
+41 s in default mode; 1,002 checks, 1,410,141 ticks, 334 s in full mode**, both PASS.
 
 **What the hub does (all measured by the test).**
 - Physics at the 2.3 constants: top speed on the 8th tick, stop in 7, a held jump rises 30.19 px, jump buffer 6 ticks, coyote
@@ -2548,17 +2548,22 @@ Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Se
 - **A first hub, then a draw list.** The first hub drew all 320 tile cells every tick through a `u8[]` view: 27,064 units
   and **5.7 ms a tick on wasm2js**, 4.1 ms of it in `hub_draw_tiles`. A draw list built when a room loads (or when chalk
   breaks) drops it to 15,632-16,960 units and **3.1-3.7 ms** (route p50 3.76 ms, p99 4.26 ms, one 20-36 ms tick at the hub
-  entry behind the curtain, on wasm2js; wasm: p50 0.29 ms, p99 0.37 ms). **p99 is under the 8 ms cutoff with room for 2a's
-  enemies.** Lesson for later steps: a loop of hundreds of cells over a `u8[]` view costs thousands of units on its own;
-  build a list at load time.
+  entry behind the curtain, on wasm2js; wasm: p50 0.29 ms, p99 0.37 ms). **p99 is under the 8 ms cutoff.** Lesson for later steps: a loop of hundreds of cells over a `u8[]` view costs thousands of units on its own;
+  build a list at load time. **The wasm2js conversion:** the title (12k units, 2.4-2.7 ms), the first hub (27k, 5.7 ms) and the
+  hub with the list (16-17k, 3.1-3.7 ms) all give about 0.22 ms per 1,000 units, so the 8 ms cutoff is about **36k units a
+  tick on that module**, and the 150k p99 limit does not protect it. The hub is at 17k, so about 19k units are left for 2a
+  (enemies, hazards, more tiles); every later step reports its units against 36k as well.
 - **The 135 KB checkpoint and the 450 KB arithmetic on the real bundle.** 101,177 bytes is 74.9 % of the checkpoint (33.8 KB under). Adding the plan's remaining budget (435 minus the 135 checkpoint = 300 KB) to the measured 101 KB gives **about 401 KB**; holding the plan's ratio (435 x 0.749) gives about 326 KB. Both are under 450. **No tier-1 cut fires.**
 - **Fuzz (narrowed, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers, `time` since `/usr/bin/time` is absent on this machine):**
   user 328.1 + sys 1.7 = **329.8 CPU-s** (user 320.3 + sys 2.8 on the re-run), 75-78 s wall; 101,178 carets; call refused 4,726,
   declaration refused 64,625 (pinned in `docs_insert_fuzz_test.cjs:33`; only the two known refusal kinds, no `callRefusal`).
-  The two points (1a stub 42.9 KB at about 75 CPU-s; 101 KB at 330) give an exponent of about 1.7; projected to 435 KB that is
-  about **3,900 CPU-s**, to 450 KB about 4,160, under the stop rule's 4,300 (35 minutes of CI wall). It is the first step
-  where the projection is within 10 % of the stop rule; step 2a re-measures it, and a smaller exponent is likely (the
-  padded 450 KB bundle of A6 took 1,458 CPU-s because sprite literals are cheap to the fuzz).
+  **The projection is a range, not a pass.** The two real-cart points are the 1a stub (42.9 KB, 59-92 CPU-s recorded then)
+  and this bundle (101.2 KB, about 330): that fits an exponent of **1.5 to 2.0** (1.49 from 92, 2.0 from 59), which projects
+  to **2,900 to 6,100 CPU-s at 435 KB** (about 3,100 to 6,500 at 450 KB), straddling the stop rule's 4,300 (35 minutes of CI
+  wall). The directly measured points at the target size argue for the low end: A6's padded 450 KB bundle took 1,458 CPU-s and
+  its 492 KB of dead code 2,534, but dead copies of other carts may fuzz cheaper than live hub code, so they are not a bound.
+  **No stop rule has fired on a measured figure** (the checkpoint is met by 34 KB), so 1b closes, and step 2a **must**
+  re-measure on its bundle and decide: if its projection is above 4,300, the tier-1 cuts of 9.2 start before 2a closes.
 - **Real checks run:** `bundle_carts --check`; `ctest` on a Linux console build (`build_linux_console`):
   `console_headless` (154 s), `console_bootloader`, `linux_console_headless` pass; `build/ember_cli test tests/lang
   --trust-test-flags`: 1,081 of 1,081 pass; `console_abi`, `music_kit_test` and the module checks run inside the gate copy
@@ -2620,6 +2625,11 @@ recorded in "Final gate" below.
 6. The harness gained `hub_walk.cjs`, which 8.2 did not list.
 7. Section 8b of `romis_castle_test` (the hub) sits before the cost and seed sections; its 14 default-mode replays are
    the cost section's input.
+8. `ctest -R console` ran on a Linux console build (`build_linux_console`, configured with `EMBER_BUILD_LINUX_CONSOLE=ON`)
+   because the plain `build/` has no console tests; `console_abi` ran inside the gate copy (it needs the wasm build);
+   bash `time` replaced `/usr/bin/time`, which this machine lacks; and the shared `music_kit_test.cjs` was edited (above).
+9. Two lantern controls were added to section 8b after the first draw of 16: the refill (Romi arrives hurt, hp is full after
+   UP) and the respawn (a death in G0 with the Foyer lit wakes in H0 with one death counted).
 
 **Open for 2a.** The hub entry tick is 128k units (a one-off behind the curtain); if 2a's rooms add art to `hub_art`, split
 it over two ticks. The fuzz projection is within 10 % of the stop rule (see above). The sealed arch is the only way on from
