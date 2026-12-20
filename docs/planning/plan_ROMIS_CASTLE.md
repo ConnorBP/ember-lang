@@ -1716,7 +1716,7 @@ ticks so they do not depend on machine load; each test prints its tick count and
 
 | test | default mode | full mode (`ROMI_SWEEP=full`, at each review) |
 |---|---|---|
-| `romis_castle_test` (the gate) | input-layer mash 4 x 5,000 + legal family (≈ 10k) + menus, scoreboard path and walk ≈ 35k ticks (≈ 20 s) | input-layer mash 4 x 20,000; the full legal family |
+| `romis_castle_test` (the gate) | input-layer mash 4 x 5,000 + legal family (74 runs x 500 ticks, from the title and from the erase prompt) + menus, scoreboard path, the hub route and its controls, the cost replays ≈ 101k ticks (≈ 40 s; measured in step 1b) | input-layer mash 4 x 20,000; the full legal family |
 | `romis_castle_hub_test` | model 50 scripts x 200 (10k) + the enumerated search (JS only, ≈ 20 s) and its cart replays (≈ 6k) + route (≈ 25k) + walkers and i-frame hazard controls (≈ 15k) + boss controls with the legal subset (≈ 15k) + sweep {0,2,4} x {0,1} (≈ 14k) ≈ 85k drawn ticks (≈ 90 s) | model 200 scripts, 64 smoke walkers, the full legal family, lags 0..4 x offsets 0..15 x 4 seeds: about 20 minutes |
 | `romis_castle_keys_test` | 4 songs at lag 0 (18k) + song 3 at lag 4 (4.5k) + offsets (3.5k) + pause (5k) + leak (5k) + human-model bot 4 songs x 2 rates x 32 seeds on the no-draw path (≈ 1.1M cheap ticks, ≈ 60 s) + controls (≈ 30k) | lags 0..4 x jitter x 4 songs x SWAP: about 12 minutes |
 | `romis_castle_wall_test` | 8 plans at 2x with masks (≈ 16k drawn ticks) + 1x equality on nights 1 and 8 (≈ 6k) + op equality on nights 1, 5, 8 (≈ 9k) + controls on their target nights via the no-draw op ≈ 75 s | every control over all 8 nights, all 1x/2x pairs, lag 0..4, 4 seeds: about 15 minutes |
@@ -2396,7 +2396,7 @@ after it go on.
 | A4 | OFFSET ±12 covers native audio latency | the web side is bounded by the code; native needs a device; user check after step 3 |
 | A5 | `light(100)` on every bullet with the backlight at 40 has no cost cliff, and the light plane survives `cls` | step 5, first |
 | A6 | a 450 KB bundle compiles in good time, fits `@entry`, embeds in the web modules, loads under QEMU aarch64, and fuzzes within the stop rule | **resolved GO in step 1a** (16: 1,458 CPU-s at 450,022 bytes, 2,534 at 492,665 all-code); the go/no-go was on a scratch bundle padded with real functions and string literals (not comments); re-checked every step on the real bundle |
-| A7 | slice views are not slow on the wasm2js module | step 1b, one spot check (no `bench.cjs` exists in this tree; a scratch driver on `ember_console_js.js`); then ms per tick on both modules at every step (10.3) |
+| A7 | slice views are not slow on the wasm2js module | **resolved in step 1b (16: 19x fewer units, about 20 % more wall time than direct indexing on wasm2js)**; step 1b, one spot check (no `bench.cjs` exists in this tree; a scratch driver on `ember_console_js.js`); then ms per tick on both modules at every step (10.3) |
 | A8 | several leaderboard boards per cart | **resolved** in step 1a: yes, four boards (16) |
 | A9 | fuzz scaling | **measured** (exponent about 1.7-2.3); measured directly at 450 KB in step 1a; re-measured at every step (9.2) |
 | A10 | the Cloudflare Pages build limit and wall time, and the gate's headroom under it | **limit resolved** in step 1a: 20 minutes (documented); the gate without the fuzz runs well under it here (16); Cloudflare's own wall time stays unmeasured |
@@ -2499,7 +2499,132 @@ wall time stays unmeasured from here (a preview build's log would show it).
 music natives with the tunes; render Romi on every background (1).
 
 ### Step 1b
-(not started)
+
+**Done 2026-12-19 (the review is separate).** The bundle is **101,177 bytes in 16 parts** against the 135 KB checkpoint
+(33.8 KB under; the stop rule fires above about 140 KB). Parts added: `romi_art` (5.9 KB: 16 sprites), `audio` (5.1: the
+title and castle tunes with four sections, the jingle machine, 9 SFX), `hub_tiles` (6.9), `hub_rooms` (4.9), `hub_physics`
+(8.4), `hub_entities` (8.1), `hub_core` (5.9), `hub_render` (5.4); `constants`, `modes`, `title`, `ui` and `main` grew.
+Tests: `romis_castle_bots/lib.cjs` (the harness: `instrument`, `jsChecksum`, `Sess`, the dump-bound assert) and
+`romis_castle_bots/hub_walk.cjs` (scripted walking over a `Sess`); `romis_castle_test.cjs`: **612 checks, 101,132 ticks,
+38 s in default mode; 996 checks, 1,407,651 ticks, 336 s in full mode**, both PASS.
+
+**What the hub does (all measured by the test).**
+- Physics at the 2.3 constants: top speed on the 8th tick, stop in 7, a held jump rises 30.19 px, jump buffer 6 ticks, coyote
+  6 ticks (a press 7 ticks after walking off does not jump), the corner nudge (2 px of overlap is slid around, 4 px is a
+  bump), DOWN+A drops through a plank, the sparkle (24 ticks of life, 18-tick cooldown), the thorn hedge (a tap hop lands in
+  it, one heart, a bounce to the safe point; the bounce ignores i-frames), Dustling contact (a heart, 60 ticks of i-frames,
+  a knock-back), death (the third heart: the curtain, the wake point, hearts full, one more death in SAV_POS), the chalk
+  wall (two sparkles; the bit is written with the next event), the Foyer lantern (slot 2 lantern 0, the rooms bits, the
+  hearts refilled, a valid block, slots 32..57 untouched), the sealed arch ("SEALED FOR NOW"), pause, map, WING SELECT and
+  QUIT TO TITLE (no curtain on pause or map; no writes).
+- The route CONTINUE to G0 (hedge, Dustling) to G1 (the plank rungs) to H0 to the lit lantern is scripted by masks: 1,794
+  ticks, and is replayed on the real bundle at the real limits.
+- **Erase hold (TODO line 54, ticked).** YES confirms only by holding A for 90 ticks (89 leaves a hold of 89; the 90th
+  wipes); START never confirms; the hold starts from a fresh A press with YES showing and nothing else down; any other
+  button resets it. The mash family (74 runs in default mode, 202 in full: held directions, A+B toggles, A alone and B
+  alone, alternating, walkers; from the title **and from the prompt with YES showing**) wipes **0** in both modes, and
+  the test requires 0.
+- **FADE-DROPPED-PRESS (TODO line 55, verdict).** The 1a dropped press was real for a button released and pressed again
+  during the curtain. `fade_step` now clears the held-since-before bit for any armed, currently-down button on the last
+  fade tick, so the press fires on the first open tick. Measured on the hub: A released and pressed again during the curtain
+  jumps on the first open tick (vy -644); A held straight through does not; RIGHT held straight through does not move Romi
+  until it is let go (9.5, by design); RIGHT pressed fresh during the curtain moves on the first open tick (vx 40).
+- **Music natives re-added** (1a deviation 3): `music_stop()` in `mode_apply`, `music_volume` at boot, in options and on
+  reload; the cart owns music, so `music_kit_test` `shipped_carts` takes case 3 and **passes on both modules**. One edit to
+  the test: `music_kit_test.cjs` now traces `music_volume` (the model had no hook for it, so Warmlings' 15/0 calls and this
+  cart's 12 were invisible, and the traced stream mismatched the model by exactly the volume scale). It is a model-side
+  change only; every other cart's expectation is unchanged.
+
+**Numbers.**
+- `@entry` 4,230 units; load (compile) **71 ms on wasm, 366 ms on wasm2js**.
+- Units a tick on the real bundle at the real limits (1M a tick), replays of the lantern route and the mash family (25
+  scripts, 97,876 ticks in full mode; 14 scripts, 8,369 ticks in default): **p99 17,507-18,200, max 127,934** (the tick that
+  enters the hub and defines its art; limits 150,000 and 300,000). The hub dump peaks at 199 bytes (bound 512).
+- **A7 (resolved, views are not slow).** A scratch driver on `ember_console_js.js`: 64 passes over a 256-element global,
+  16,384 reads, per tick. A view loop: **136 ms and 231,216 units**; direct global indexing: **113 ms and 4,441,900 units**.
+  So a view is 19 times cheaper in the limit's units and about 20 % slower in wall time on wasm2js (9.2 against 7.1 ms on
+  wasm, 29 %), the opposite of the units' ranking; the wall cost of one view read is under 9 microseconds on wasm2js. The
+  views stay mandatory (the 1M limit is in units), and the hub is written with them.
+- **A first hub, then a draw list.** The first hub drew all 320 tile cells every tick through a `u8[]` view: 27,064 units
+  and **5.7 ms a tick on wasm2js**, 4.1 ms of it in `hub_draw_tiles`. A draw list built when a room loads (or when chalk
+  breaks) drops it to 15,632-16,960 units and **3.1-3.7 ms** (route p50 3.76 ms, p99 4.26 ms, one 20-36 ms tick at the hub
+  entry behind the curtain, on wasm2js; wasm: p50 0.29 ms, p99 0.37 ms). **p99 is under the 8 ms cutoff with room for 2a's
+  enemies.** Lesson for later steps: a loop of hundreds of cells over a `u8[]` view costs thousands of units on its own;
+  build a list at load time.
+- **The 135 KB checkpoint and the 450 KB arithmetic on the real bundle.** 101,177 bytes is 74.9 % of the checkpoint (33.8 KB under). Adding the plan's remaining budget (435 minus the 135 checkpoint = 300 KB) to the measured 101 KB gives **about 401 KB**; holding the plan's ratio (435 x 0.749) gives about 326 KB. Both are under 450. **No tier-1 cut fires.**
+- **Fuzz (narrowed, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers, `time` since `/usr/bin/time` is absent on this machine):**
+  user 328.1 + sys 1.7 = **329.8 CPU-s** (user 320.3 + sys 2.8 on the re-run), 75-78 s wall; 101,178 carets; call refused 4,726,
+  declaration refused 64,625 (pinned in `docs_insert_fuzz_test.cjs:33`; only the two known refusal kinds, no `callRefusal`).
+  The two points (1a stub 42.9 KB at about 75 CPU-s; 101 KB at 330) give an exponent of about 1.7; projected to 435 KB that is
+  about **3,900 CPU-s**, to 450 KB about 4,160, under the stop rule's 4,300 (35 minutes of CI wall). It is the first step
+  where the projection is within 10 % of the stop rule; step 2a re-measures it, and a smaller exponent is likely (the
+  padded 450 KB bundle of A6 took 1,458 CPU-s because sprite literals are cheap to the fuzz).
+- **Real checks run:** `bundle_carts --check`; `ctest` on a Linux console build (`build_linux_console`):
+  `console_headless` (154 s), `console_bootloader`, `linux_console_headless` pass; `build/ember_cli test tests/lang
+  --trust-test-flags`: 1,081 of 1,081 pass; `console_abi`, `music_kit_test` and the module checks run inside the gate copy
+  (below); the QEMU compare on a fresh aarch64 cross build (headless-only, `qemu-aarch64 -cpu cortex-a35`):
+  the 1a spec `romis_castle|10:8,11:0,14:8,...` gives `fb_fnv=e5f4905e` on host and aarch64 (the title, unchanged by
+  1b), and a new spec that skips the intro and stands in the hub (`...28:16,29:0,100:16,101:0,140:64,141:0,200:0,230:2,330:0`, 400
+  ticks, a fresh save) gives **`fb_fnv=a0f100b6` on both**. (Note for later steps: the headless binary writes
+  `<cart>.epsav` next to the carts it is given, whatever `--saves-dir` says, and runs that share a carts directory
+  race on the bootloader's quarantine of the launcher; run each from its own copy of `console/carts`.)
+- **Gate times** are recorded below, in "Gate and Cloudflare".
+
+**Romi on every real background (the 1b render rule, 1).** Renders over the hub's eight zone palettes, the Glasskey stand,
+the Wall's floors and Spire Flight's layers at backlight 45 and 100, 4x, plus the 16-frame sheet, are kept in
+`docs/planning/romis_castle_renders/` (`hub_zones_x4.png`, `flat_x4.png`, `glasskey_x4.png`, `wall_x4.png`,
+`flight100_x4.png`, `flight45_x4.png`, `romi_frames_x6.png`). **Two art changes came out of them**, as the plan said they
+would: the SLATE legs vanished on the dark zones, so the legs are FOG (5), and the GLOW hair clip was hard to see, so it
+is SPARK (e). TIDE is used only in Romi's art. All eight zone palettes (`HUB_ZPAL`: Garden, Halls, Bells, Library,
+Undercroft, Roof, Ramparts, Crown; each a background, four remaps and a backlight) are defined now, though 1b builds only
+the Garden and Halls rooms.
+
+**0.2 comparison (step 1b).** Romi is a small fairy with two-lobed wings, an amber crop, a poppy-petal tunic and a lantern
+for company; the rooms are a thorn garden with a hedge, a walkway with plank rungs and a Foyer with a lantern, a chalk
+wall and a sealed arch, all drawn and laid out for this cart. The tunes are written for this cart (F lydian title; D
+dorian castle with library, cellar, heights and crown sections). The word lint is clean over the cart, tests, TODO entry,
+ROADMAP section and this plan; no name, character, art, music or level comes from an existing game. Romi is never
+referred to with a gendered pronoun anywhere (the pronoun lint covers the tests, bots, TODO, ROADMAP and plan).
+
+**Decisions the plan left open (recorded here, built that way).**
+1. **Wake before any lantern:** at the G0 start (slot 2 has no "none" value); once H0 is visited the lantern's room is the wake
+   point, and a death in either case returns through the curtain (`mode_enter(M_HUB, 1)`).
+2. **The hub sim is frozen during the curtain** (`hub_tick` returns while `g_fade_t > 0`); a held direction across the curtain
+   is ignored until released (9.5); a fresh press during it fires on the first open tick.
+3. **Pause and room flips do not go through `mode_enter` or `in_disarm`:** no curtain, no disarm. A room flip changes the
+   room at the edge by the hitbox centre and enters with a continuous offset, so H0's floor is one tile thick.
+4. A room whose neighbour is not built yet has a solid wall there; the 1b room literals omit later-step openings.
+5. The sealed arch gives a "SEALED FOR NOW" toast (message 1); the lantern gives "LANTERN LIT" (2).
+6. Chalk breaks after 2 sparkle hits and its bit goes to SAV_SECRETS bit 16+ (the mirror only; committed with the next event).
+7. The hub is drawn under the zone's backlight, HUD included; the `light(100)` HUD of the other wings waits for A5 (step 5).
+
+**Gate and Cloudflare (A10).** The scratch copy of `tools/check_console_web.sh` without the fuzz
+(`CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`, the way `tools/build_pages_site.sh` runs it), this machine, step 1b: **525.9 s wall
+(8 min 46 s)**, user 1,232 s + sys 14 s, 0 lines with `::error`, rc 0 (`music_kit_test` 141 s on wasm2js and 185 s on wasm,
+`warmlings_test` 107 s, `romis_castle_test` 40 s). That is under the 10-minute shrink-first trigger of 8.9, 14 s more than
+the 1a figure of 8 min 36 s (the Castle added 3 s of test and the module builds are as before). Cloudflare Pages has a
+**20-minute build timeout** (A10) and runs the gate without the fuzz, so the fuzz is not part of that wall; Cloudflare's own wall
+time still stays unmeasured from here (a preview build's log would show it; queued in TODO). The full gate with the fuzz is
+recorded in "Final gate" below.
+
+**Deviations from the plan (all small).**
+1. **The tap hop measures 13.9 px, not 12.5** (2.3): the press tick applies the rising gravity with A still down, one tick
+   more than the plan's arithmetic. The test asserts 11 to 15 px and the full jump (30.19 px) is as planned; neither passes
+   the 3-tile ledges of the room table.
+2. The part list differs from the 9.1 table: `hub_physics`, `hub_entities`, `hub_core` and `hub_render` carry the hub's
+   engine; `hub_tiles` holds the tile kinds, the room loader and the draw list; the first rooms live in `hub_rooms`
+   (`hub_rooms_a`/`b` come when 2a splits the file at 600 lines).
+3. The legs and the hair clip of Romi changed colour (see above).
+4. **A draw list** (above) rather than a per-cell loop; the plan's 9.7 rule "views, taken once per function" stands.
+5. `music_kit_test.cjs` gained a `music_volume` trace hook (above).
+6. The harness gained `hub_walk.cjs`, which 8.2 did not list.
+7. Section 8b of `romis_castle_test` (the hub) sits before the cost and seed sections; its 14 default-mode replays are
+   the cost section's input.
+
+**Open for 2a.** The hub entry tick is 128k units (a one-off behind the curtain); if 2a's rooms add art to `hub_art`, split
+it over two ticks. The fuzz projection is within 10 % of the stop rule (see above). The sealed arch is the only way on from
+H0 until 2a. "Flutter is never obtained" mash assertions bite from 2a (they need a stage to win).
+
 
 ### Step 2a
 (not started)
