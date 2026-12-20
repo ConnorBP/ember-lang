@@ -1,4 +1,5 @@
-// ROMI'S CASTLE - the Castle's rooms and tables (plan 2.2). Step 1b builds G0, G1 and H0; HUB_BUILT lists them.
+// ROMI'S CASTLE - the Castle's tables (plan 2.2): the room indexes, zones, map cells, lanterns, entities, exits, gates, names and the room loader. The rooms themselves are
+// the literals in hub_rooms_a.ember and hub_rooms_b.ember. Step 2a builds G0, G1, G2, H0, H1, H2, H3, B2, L1, L3 and L4 (HUB_BUILT).
 //
 // Room index = the order of the room table: 0 G0 Moat Garden, 1 G1 Garden Gate, 2 G2 Courtyard, 3 H0 Foyer, 4 H1 Great Hall,
 // 5 H2 Gallery, 6 H3 Banner Hall, 7 B2 Bell Crown, 8 L1 Library Door, 9 L3 Map Room, 10 L4 Reading Nook, 11 U2 Wine Cellar,
@@ -7,15 +8,16 @@
 // Zones: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown.
 
 const HUB_NROOMS: i64 = 22;
-const HUB_BUILT: i64 = 11;        // a bit per built room: 0 G0, 1 G1, 3 H0
+const HUB_BUILT: i64 = 2047;       // a bit per built room: G0, G1, G2, H0, H1, H2, H3, B2, L1, L3, L4
 const HUB_START_ROOM: i64 = 0;
 const HUB_START_X: i64 = 136;      // px, the hitbox's left edge; Romi wakes standing on the floor
 const HUB_ZONE: i64[22] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7];
 const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2, 1, 5, 4, 5];
 const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
-// the five save lanterns: the room and the tile column of each (the lantern is two tiles high and stands on the floor)
+// the five save lanterns: the room, the tile column and the top tile row of each (the lantern is two tiles high and stands on the floor)
 const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
-const HUB_LANT_TX: i64[5] = [5, 0, 0, 0, 0];
+const HUB_LANT_TX: i64[5] = [5, 14, 0, 0, 0];
+const HUB_LANT_TY: i64[5] = [13, 13, 0, 0, 0];
 
 // per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
 const HUB_ZPAL: i64[48] = [
@@ -29,102 +31,110 @@ const HUB_ZPAL: i64[48] = [
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
-// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol: the right limit in px it turns back at
-// (0 for none) plus 256 times the left limit (0 for the wall))
-const HUB_NENTS: i64 = 6;
-const HUB_ENTS: i64[30] = [
+// the entities: room, kind, tile column, tile row, parameter. A foe's row is the one its feet are in; a fixture's is its top row.
+//  Dustling: the right limit in px it turns back at (0 for none) plus 256 times the left limit (0 for the wall); Candlesnail and Thimble Guard the same;
+//  Paper Kite: the phase in ticks, plus 128 to fly west; Inkspout: the phase of its drip; chalk: its index in the save's chalk bits; the arch hidden behind it: 100 plus that index;
+//  a sealed arch: 2 for the Glasskey door; a mote or a heart: its index (plan 2.2); a shrine: its ability.
+const HUB_NENTS: i64 = 33;
+const HUB_ENTS: i64[165] = [
     0, EK_DUST, 1, 13, 2070,
     1, EK_DUST, 8, 10, 0,
     1, EK_DUST, 4, 10, 0,
+    2, EK_KITE, 2, 5, 0,
+    2, EK_MOTE, 10, 12, 1,
+    2, EK_HEART, 15, 3, 0,
     3, EK_LANTERN, 5, 13, 0,
-    3, EK_ARCH, 16, 12, 0,
-    3, EK_CHALK, 1, 13, 0
+    3, EK_CHALK, 1, 13, 0,
+    3, EK_HIDE, 1, 12, 100,
+    4, EK_SNAIL, 10, 12, 20580,
+    4, EK_SNAIL, 4, 6, 8244,
+    5, EK_GUARD, 8, 14, 12384,
+    5, EK_MOTE, 1, 14, 2,
+    5, EK_CHALK, 3, 13, 1,
+    5, EK_ARCH, 13, 7, 2,
+    6, EK_KEY, 5, 14, 0,
+    6, EK_KEY, 14, 14, 0,
+    6, EK_ARCH, 16, 12, 0,
+    6, EK_MOTE, 3, 3, 3,
+    7, EK_KITE, 0, 8, 0,
+    7, EK_KITE, 19, 10, 188,
+    7, EK_SHRINE, 15, 13, 0,
+    7, EK_MOTE, 13, 9, 4,
+    8, EK_CHALK, 4, 13, 2,
+    8, EK_HEART, 2, 14, 1,
+    9, EK_LANTERN, 14, 13, 0,
+    9, EK_SCROLL, 7, 3, 0,
+    9, EK_SPOUT, 13, 1, 0,
+    9, EK_SPOUT, 8, 1, 45,
+    10, EK_GUARD, 3, 11, 4134,
+    10, EK_GUARD, 9, 14, 16488,
+    10, EK_SHRINE, 0, 5, 1,
+    10, EK_MOTE, 18, 8, 5
 ];
 
-// the neighbour through an edge (d: 0 west, 1 east, 2 up, 3 down), -1 for a wall
+// the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
+const HUB_EXITS: i64[88] = [
+    1, -1, 2, -1,       // G0
+    -1, 0, 3, -1,       // G1
+    3, -1, -1, 0,       // G2
+    -1, 2, 4, 1,        // H0
+    5, 6, 7, 3,         // H1
+    8, 4, -1, -1,       // H2
+    4, -1, -1, -1,      // H3
+    -1, -1, -1, 4,      // B2
+    -1, 5, 9, -1,       // L1
+    10, -1, -1, 8,      // L3
+    -1, 9, -1, -1,      // L4
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1
+];
+
+// the gates of the Castle (plan 2.3, 8.4), for the tests: room, kind (1 rise, 2 gap, 3 veil), the ability that opens it (0 Flutter, 1 Glide, 2 Dash), then the foothold to cross from
+// (tile columns a0..a1 on tile row ay: the feet stand on the top of that row) and the foothold to cross to (b0..b1 on row by); a veil is a0..a1 by ay..by
+const HUB_NGATES: i64 = 9;
+const HUB_GATES: i64[81] = [
+    2, 1, 0, 13, 15, 9, 14, 17, 4,
+    5, 1, 0, 5, 10, 15, 0, 4, 10,
+    5, 1, 0, 8, 10, 15, 11, 16, 10,
+    6, 1, 0, 6, 12, 9, 2, 7, 4,
+    7, 1, 0, 14, 19, 15, 13, 18, 10,
+    8, 1, 0, 6, 15, 15, 16, 19, 10,
+    10, 1, 0, 2, 5, 12, 0, 1, 7,
+    10, 2, 1, 0, 1, 7, 18, 19, 9,
+    7, 3, 2, 16, 17, 8, 0, 0, 9
+];
+
 fn hub_exit(r: i64, d: i64) -> i64 {
-    if (r == 0 && d == 0) { return 1; }
-    if (r == 1 && d == 1) { return 0; }
-    if (r == 1 && d == 2) { return 3; }
-    if (r == 3 && d == 3) { return 1; }
-    return -1;
+    return HUB_EXITS[r * 4 + d];
 }
 
-// the room's name, centred on a line
+// the room's name, centred in the HUD band (13 characters at most: the band lies between the seventh heart and the crests)
 fn hub_name_c(r: i64, y: i64, col: i64) {
-    if (r == 0) { ui_text_c("MOAT GARDEN", y, col); }
-    else if (r == 1) { ui_text_c("GARDEN GATE", y, col); }
-    else { ui_text_c("FOYER", y, col); }
-}
-
-// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling.
-fn hub_room_g0() {
-    hub_load(r"""
-        ####################
-        #..................#
-        #...B..........B...#
-        #..................#
-        #.......w..w.......#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        ...................#
-        ..........^........#
-        ..........^........#
-        ..........^........#
-        ====================
-        ####################
-    """);
-}
-
-// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time to the ceiling gap.
-fn hub_room_g1() {
-    hub_load(r"""
-        ##########..########
-        #..................#
-        #.......------.....#
-        #..B............B..#
-        #..................#
-        #..---------.......#
-        #.............w....#
-        #..................#
-        #.........---------#
-        #....w.............#
-        #...................
-        #.------------......
-        #...................
-        #...................
-        ====================
-        ####################
-    """);
-}
-
-// H0 Foyer: save lantern 1 and the way up (a sealed arch). The floor is one tile thick so a climb out of G1 lands on it; chalk bricks in the west wall.
-fn hub_room_h0() {
-    hub_load(r"""
-        ####################
-        #..................#
-        #.......B...B......#
-        #..................#
-        #...ww........ww...#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #xx................#
-        #xx................#
-        ==========..========
-    """);
+    if (r == 0) { ui_text_band("MOAT GARDEN", y, col); }
+    else if (r == 1) { ui_text_band("GARDEN GATE", y, col); }
+    else if (r == 2) { ui_text_band("COURTYARD", y, col); }
+    else if (r == 3) { ui_text_band("FOYER", y, col); }
+    else if (r == 4) { ui_text_band("GREAT HALL", y, col); }
+    else if (r == 5) { ui_text_band("GALLERY", y, col); }
+    else if (r == 6) { ui_text_band("BANNER HALL", y, col); }
+    else if (r == 7) { ui_text_band("BELL CROWN", y, col); }
+    else if (r == 8) { ui_text_band("LIBRARY DOOR", y, col); }
+    else if (r == 9) { ui_text_band("MAP ROOM", y, col); }
+    else { ui_text_band("READING NOOK", y, col); }
 }
 
 fn hub_load_room(r: i64) {
     if (r == 0) { hub_room_g0(); }
     else if (r == 1) { hub_room_g1(); }
-    else { hub_room_h0(); }
+    else if (r == 2) { hub_room_g2(); }
+    else if (r == 3) { hub_room_h0(); }
+    else if (r == 4) { hub_room_h1(); }
+    else if (r == 5) { hub_room_h2(); }
+    else if (r == 6) { hub_room_h3(); }
+    else if (r == 7) { hub_room_b2(); }
+    else if (r == 8) { hub_room_l1(); }
+    else if (r == 9) { hub_room_l3(); }
+    else { hub_room_l4(); }
 }

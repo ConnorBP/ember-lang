@@ -42,9 +42,13 @@ import "audio.ember";
 import "title.ember";
 // the Castle: tiles, rooms, physics, entities, drawing, the pause menu and the map
 import "hub_tiles.ember";
+import "hub_art_foes.ember";
 import "hub_rooms.ember";
+import "hub_rooms_a.ember";
+import "hub_rooms_b.ember";
 import "hub_physics.ember";
 import "hub_entities.ember";
+import "hub_enemies.ember";
 import "hub_core.ember";
 import "hub_render.ember";
 // mode dispatch, the curtain fade, the boot and the tick

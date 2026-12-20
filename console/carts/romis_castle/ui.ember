@@ -214,9 +214,19 @@ fn ui_crests(x: i64, y: i64) {
     }
 }
 
-// a one-line message in the HUD band (y 5, between the hearts at x 3..43 and the crests from x 115); the band is already dark
+// a one-line message in the HUD band (y 5, between the hearts, up to seven (x 3..58), and the crests from x 115); the band is already dark
 fn ui_toast(m: i64) {
-    if (m == 1) { ui_text_c("SEALED FOR NOW", 5, AMBER); }
-    else if (m == 2) { ui_text_c("SAVED", 5, GLOW); }
-    else { ui_text_c("", 5, FROST); }
+    if (m == 1) { ui_text_band("SEALED", 5, AMBER); }
+    else if (m == 2) { ui_text_band("SAVED", 5, GLOW); }
+    else if (m == 3) { ui_text_band("STARMOTE", 5, GLOW); }
+    else if (m == 4) { ui_text_band("DEW HEART", 5, FLAME); }
+    else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
+    else { ui_text_band("", 5, FROST); }
+}
+
+// text centred in the HUD band: between the seventh heart (x 59) and the crests (x 115), so the middle is x 87 and a line of up to 13 characters fits
+fn ui_text_band(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(87 - textw(s) / 2, y);
+    text(s);
 }

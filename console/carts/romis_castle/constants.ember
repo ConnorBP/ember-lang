@@ -56,6 +56,7 @@ const SCENE_TBC: i64 = 1;
 const HS_PLAY: i64 = 0;
 const HS_PAUSE: i64 = 1;
 const HS_MAP: i64 = 2;
+const HS_SCROLL: i64 = 3;        // the ability scroll after a shrine
 
 // ---- title menu rows ----
 const ROW_NEW: i64 = 0;
@@ -100,6 +101,24 @@ const CHALK_HITS: i64 = 2;
 const MSG_T: i64 = 70;
 const NAME_T: i64 = 90;
 const HP_START: i64 = 3;
+const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t
+const GUARD_V: i64 = 128;        // a Thimble Guard patrols at 0.5 px/t
+const GUARD_SEE: i64 = 32;       // it raises its shield when Romi is on its row within this many px
+const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
+const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks
+const GUARD_OPEN: i64 = 18;      // after the thrust the shield is down: the window to strike from the front
+const GUARD_REST: i64 = 30;      // ticks before it can raise the shield again
+const KITE_V: i64 = 128;         // a Paper Kite flies 0.5 px/t across the room on a sine (amplitude 12 px, period 120 ticks)
+const KITE_PERIOD: i64 = 120;
+const KEY_HOP_T: i64 = 60;       // a Rattlekey hops every 60 ticks: 3 tiles up and 4 tiles across
+const KEY_HOP_VY: i64 = 704;
+const KEY_HOP_VX: i64 = 232;
+const KEY_G: i64 = 40;
+const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
+const MOTH_SEE: i64 = 64;
+const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
+const DROP_V: i64 = 384;
+const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)
 
 // ---- the abilities (SAV_PROGRESS bits 0..3), tile kinds and entity kinds of the hub ----
 const AB_FLUTTER: i64 = 0;
@@ -115,11 +134,25 @@ const T_WINDOW: i64 = 5;
 const T_PLANK: i64 = 6;
 const T_SPIKE: i64 = 7;
 const T_CHALK: i64 = 8;
+const T_SHELF: i64 = 9;          // a bookshelf (deco)
+const T_WEB: i64 = 10;           // cobweb: halves speed and jump; a sparkle burns it away
+const T_VEIL: i64 = 11;          // a Hush veil: bounces Romi back unless dashing
 const EK_NONE: i64 = 0;
 const EK_DUST: i64 = 1;
 const EK_LANTERN: i64 = 2;
 const EK_ARCH: i64 = 3;
 const EK_CHALK: i64 = 4;
+const EK_SNAIL: i64 = 5;         // Candlesnail
+const EK_KITE: i64 = 6;          // Paper Kite
+const EK_GUARD: i64 = 7;         // Thimble Guard
+const EK_KEY: i64 = 8;           // Rattlekey
+const EK_MOTH: i64 = 9;          // Mothling
+const EK_SPOUT: i64 = 10;        // Inkspout
+const EK_MOTE: i64 = 11;         // a starmote (parameter: its index 0..11)
+const EK_HEART: i64 = 12;        // a dew heart (parameter: 0..3)
+const EK_SHRINE: i64 = 13;       // an ability shrine (parameter: the ability)
+const EK_SCROLL: i64 = 14;       // the map scroll
+const EK_HIDE: i64 = 15;         // a sealed arch hidden behind a chalk wall (parameter 100 + the chalk index)
 
 // ---- timing ----
 const FADE_LEN: i64 = 12;        // ticks to close, and again to open

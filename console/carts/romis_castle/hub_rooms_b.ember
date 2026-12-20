@@ -1,0 +1,90 @@
+// ROMI'S CASTLE - the Castle's rooms, second half (plan 2.2): B2, L1, L3, L4 (the library wing). The legend is in hub_rooms_a.ember.
+
+// B2 Bell Crown: Paper Kites cross a thorn pit between Romi and the Flutter shrine; the practice ledge five tiles above the shrine holds a mote, and a veil blocks the tunnel at its end.
+fn hub_room_b2() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #..B.....B.........#
+        #..................#
+        #.....ww...........#
+        #...............####
+        #...............####
+        #...............####
+        #...............vv.#
+        #...............vv.#
+        #............======#
+        #............#######
+        #..................#
+        #..................#
+        #........^^^^^.....#
+        ===....=============
+    """);
+}
+
+// L1 Library Door: cobwebs on the shelf climb halve every jump, so burn the right ones; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
+fn hub_room_l1() {
+    hub_load(r"""
+        ####....############
+        #..................#
+        #...----...........#
+        #...........ss.....#
+        #...------....ss...#
+        #..................#
+        #......-------.....#
+        #...........cc.....#
+        #...........------..
+        #...............cc..
+        #...............====
+        ======..........####
+        ######..s.......####
+        #...xx..sss.....####
+        #...xx..........####
+        ====================
+    """);
+}
+
+// L3 Map Room: save lantern 2, the map scroll on the top shelf, and two Inkspouts that drip along the climb.
+fn hub_room_l3() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #..................#
+        #.ss...............#
+        #.....----.........#
+        #..................#
+        #.........----.....#
+        #..................#
+        #..................#
+        #.............----.#
+        #..................#
+        #..................#
+        #.ss.......----....#
+        ...................#
+        ...................#
+        ====....============
+    """);
+}
+
+// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses.
+fn hub_room_l4() {
+    hub_load(r"""
+        ####################
+        ...................#
+        ....................
+        ............ss......
+        ....................
+        ....................
+        ....................
+        ==..................
+        ##..................
+        ##................==
+        ##................##
+        ##........sss......#
+        ##====.............#
+        ######..............
+        ######..............
+        ====================
+    """);
+}
+

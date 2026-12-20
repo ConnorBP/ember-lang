@@ -88,13 +88,15 @@ fn hub_enter() {
     g_hub_zone = -1;
     g_seq_i = -1;
     g_hub_pend = -1;
+    g_hub_scroll = 0;
+    g_hub_web = false;
     let r: i64 = hub_wake_room();
     hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
     } else {
         let lant: i64 = hub_lantern_of(r);
-        hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
+        hub_place(HUB_LANT_TX[lant] + 2, (HUB_LANT_TY[lant] + 2) * 8);
     }
     hub_room_ready(r);
 }
@@ -190,6 +192,7 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
+    hub_pickup_tick();
     hub_interact_tick();
     hub_edge_tick();
     tick_jingle();
@@ -232,12 +235,23 @@ fn hub_map_tick() {
     }
 }
 
+// the ability scroll after a shrine: A, B or START closes it
+fn hub_scroll_tick() {
+    if (in_ok() || in_cancel() || in_press(START)) {
+        ui_sfx_back();
+        g_hub_scroll = 0;
+        g_hub_state = HS_PLAY;
+    }
+}
+
 fn hub_tick() {
     if (g_fade_t > 0) { return; }
     if (g_hub_state == HS_PLAY) {
         hub_play_tick();
     } else if (g_hub_state == HS_PAUSE) {
         hub_pause_tick();
+    } else if (g_hub_state == HS_SCROLL) {
+        hub_scroll_tick();
     } else {
         hub_map_tick();
     }

@@ -32,6 +32,7 @@ global g_hub_safe_x: i64 = 0;     // the room's safe point, px
 global g_hub_safe_y: i64 = 0;
 global g_hub_anim: i64 = 0;
 global g_hub_dead: bool = false;
+global g_hub_web: bool = false;      // Romi overlaps a cobweb this tick: half speed and half a jump
 global g_hub_b_used: bool = false;   // this tick's B press became a dash, so it casts nothing
 
 fn hub_ability(a: i64) -> bool {
@@ -84,7 +85,8 @@ fn hub_vx_step(sup: bool) {
         return;
     }
     if (dx != 0) { g_hub_face = dx > 0 ? 0 : 1; }
-    let cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    let mut cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    if (g_hub_web) { cap = cap / 2; }
     if (dx != 0) {
         g_hub_vx = hub_approach(g_hub_vx, dx * cap, sup ? ACC_G : ACC_A);
     } else {
@@ -114,6 +116,7 @@ fn hub_vy_step(sup: bool) {
     if (g_hub_vy < 0) { g = in_held(BTN_A) ? G_RISE : G_CUT; }
     g_hub_vy += g;
     if (g_hub_vy > VY_MAX) { g_hub_vy = VY_MAX; }
+    if (g_hub_web && g_hub_vy < -WEB_VY) { g_hub_vy = -WEB_VY; }
     g_hub_gliding = false;
     if (g_hub_vy > GLIDE_VY && in_held(BTN_A) && hub_ability(AB_GLIDE)) {
         g_hub_vy = GLIDE_VY;
@@ -252,6 +255,7 @@ fn hub_romi_step() {
     g_hub_ground = sup;
     if (g_hub_flut_t > 0) { g_hub_flut_t -= 1; }
     let dashed: bool = hub_actions(sup);
+    g_hub_web = hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_WEB);
     g_hub_hovering = false;
     if (!sup && g_hub_dash_t == 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
     let air: bool = sup && g_hub_vy >= 0;

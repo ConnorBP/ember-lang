@@ -1,0 +1,233 @@
+// ROMI'S CASTLE - the hub's seven enemy kinds (plan 2.5). No `rnd` anywhere and no global clock: every timer is room-local (a room's entities
+// are spawned fresh on entry, so a Kite's phase, an Inkspout's drip and a Guard's patrol start the same way on every visit).
+// Each kind has its own step function taking the entity views (plan 9.7); hub_enemies_tick only dispatches. Foes hurt on contact; a dash (and its afterglow) does
+// 1 damage to the foe it touches instead; a Hush veil and a spike bounce Romi back (hub_hazard_tick).
+
+const HUB_SINE: i64[31] = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12];
+
+// a foe takes 1 damage; at 0 it is gone
+fn hub_foe_damage(i: i64) {
+    let ek: i64[] = g_hub_ek[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    ehp[i] -= 1;
+    if (ehp[i] <= 0) { ek[i] = EK_NONE; }
+    sfx_hit();
+}
+
+// does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks a bolt that arrives at its front (any time but
+// the 18 ticks after its thrust). A hit foe takes 1 damage and the bolt is spent; a blocked bolt is spent with a clink.
+fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ez: i64[] = g_hub_ez[..];
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    for (let mut j: i64 = 0; j < 6; j += 1) {
+        let k: i64 = ek[j];
+        if (!hub_is_foe(k)) { continue; }
+        let enx: i64 = ex[j] >> 8;
+        if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) {
+            if (k == EK_GUARD && ez[j] != 3 && bdx == -ev[j]) {
+                sfx_clink();
+                return true;
+            }
+            hub_foe_damage(j);
+            return true;
+        }
+    }
+    return false;
+}
+
+// a walker (Dustling, Candlesnail, Thimble Guard on patrol) steps v sub-pixels and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits;
+// the limits are the entity parameter: the right limit in px plus 256 times the left limit (0 for none)
+fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
+    let dir: i64 = ev[i];
+    let nx: i64 = ex[i] + dir * v;
+    let px: i64 = nx >> 8;
+    let y: i64 = ey[i];
+    let front: i64 = dir > 0 ? px + w - 1 : px;
+    let wall: bool = hub_hit_solid(front, y, 1, h) || hub_hit_kind(front, y, 1, h, T_SPIKE) || hub_hit_kind(front, y, 1, h, T_VEIL);
+    let k: i64 = hub_tile(front, y + h);
+    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
+    let hi: i64 = ep[i] & 255;
+    if (wall || edge || px < (ep[i] >> 8) || px + w > 160 || (hi > 0 && px >= hi)) {
+        ev[i] = -dir;
+        return;
+    }
+    ex[i] = nx;
+}
+
+// the Thimble Guard: it patrols; when Romi is on its row within 32 px it turns to face Romi, raises its shield for 20 ticks (the tell), thrusts a 16 px spear
+// for 8 ticks, then stands open for 18 ticks (the shield is down: the window to strike it from the front), then rests 30 ticks before it can look again.
+// ez: 0 patrol, 1 tell, 2 thrust, 3 open; et: the ticks left of the state (in the patrol state, the rest)
+fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[]) {
+    let st: i64 = ez[i];
+    if (st == 0) {
+        if (et[i] > 0) { et[i] -= 1; }
+        let enx: i64 = ex[i] >> 8;
+        let dx: i64 = hub_px() + 3 - (enx + 5);
+        let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
+        if (et[i] == 0 && dx >= -GUARD_SEE && dx <= GUARD_SEE && dy >= -6 && dy <= 6) {
+            ev[i] = dx < 0 ? -1 : 1;
+            ez[i] = 1;
+            et[i] = GUARD_TELL;
+            return;
+        }
+        hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+        return;
+    }
+    et[i] -= 1;
+    if (et[i] > 0) { return; }
+    if (st == 1) { ez[i] = 2; et[i] = GUARD_THRUST; }
+    else if (st == 2) { ez[i] = 3; et[i] = GUARD_OPEN; }
+    else { ez[i] = 0; et[i] = GUARD_REST; }
+}
+
+// the Paper Kite: a fixed sine across the room (0.5 px/t, amplitude 12 px, period 120 ticks), wrapping at the edges; et is its phase
+fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) {
+    et[i] += 1;
+    ex[i] += ev[i] * KITE_V;
+    let px: i64 = ex[i] >> 8;
+    if (ev[i] > 0 && px >= 160) { ex[i] = -10 * FP; }
+    if (ev[i] < 0 && px <= -10) { ex[i] = 160 * FP; }
+    let ph: i64 = et[i] % KITE_PERIOD;
+    let q: i64 = ph / 30;
+    let r: i64 = ph % 30;
+    let s: i64 = HUB_SINE[(q & 1) == 0 ? r : 30 - r];
+    ey[i] = ez[i] + (q >= 2 ? -s : s);
+}
+
+// is there ground (a solid tile or a plank) right under a box of this width whose feet are at y?
+fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
+    if ((feet & 7) != 0) { return false; }
+    let t: u8[] = g_hub_tm[..];
+    let ty: i64 = feet >> 3;
+    if (ty < 0 || ty > 15) { return false; }
+    for (let mut tx: i64 = x >> 3; tx <= (x + w - 1) >> 3; tx += 1) {
+        if (tx < 0 || tx > 19) { continue; }
+        let k: i64 = t[ty * 20 + tx] as i64;
+        if (hub_is_solid(k) || k == T_PLANK) { return true; }
+    }
+    return false;
+}
+
+// the Rattlekey: every 60 ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
+    let px: i64 = ex[i] >> 8;
+    let py: i64 = eyf[i] >> 8;
+    if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
+        if (et[i] > 0) { et[i] -= 1; return; }
+        ez[i] = -KEY_HOP_VY;
+        ev[i] = hub_px() + 3 < px + 5 ? -1 : 1;
+        et[i] = KEY_HOP_T;
+    }
+    let vy: i64 = ez[i] + KEY_G;
+    ez[i] = vy > VY_MAX ? VY_MAX : vy;
+    let nx: i64 = ex[i] + ev[i] * KEY_HOP_VX;
+    if (!hub_hit_solid(nx >> 8, py, 10, 10) && (nx >> 8) >= 0 && (nx >> 8) <= 150) { ex[i] = nx; }
+    let ny: i64 = eyf[i] + ez[i];
+    let nfeet: i64 = (ny >> 8) + 10;
+    if (ez[i] > 0) {
+        let line: i64 = ((nfeet - 1) >> 3) * 8;
+        if (py + 10 <= line && nfeet > line && hub_box_support(ex[i] >> 8, line, 10)) {
+            eyf[i] = (line - 10) * FP;
+            ey[i] = line - 10;
+            ez[i] = 0;
+            return;
+        }
+    } else if (hub_hit_solid(ex[i] >> 8, ny >> 8, 10, 10)) {
+        ez[i] = 0;
+        return;
+    }
+    eyf[i] = ny;
+    ey[i] = ny >> 8;
+}
+
+// the Mothling drifts 0.4 px/t toward Romi when within 64 px; walls stop it on that axis
+fn hub_moth_step(i: i64, ex: i64[], ey: i64[], eyf: i64[]) {
+    let px: i64 = ex[i] >> 8;
+    let py: i64 = eyf[i] >> 8;
+    let dx: i64 = hub_px() + 3 - (px + 4);
+    let dy: i64 = hub_py() + 5 - (py + 4);
+    if (dx < -MOTH_SEE || dx > MOTH_SEE || dy < -MOTH_SEE || dy > MOTH_SEE) { return; }
+    if (dx != 0) {
+        let nx: i64 = ex[i] + (dx < 0 ? -MOTH_V : MOTH_V);
+        if (!hub_hit_solid(nx >> 8, py, 8, 8)) { ex[i] = nx; }
+    }
+    if (dy != 0) {
+        let ny: i64 = eyf[i] + (dy < 0 ? -MOTH_V : MOTH_V);
+        if (!hub_hit_solid(ex[i] >> 8, ny >> 8, 8, 8)) { eyf[i] = ny; ey[i] = ny >> 8; }
+    }
+}
+
+// the Inkspout drips a drop every 90 ticks (it cannot be killed): the drop falls 1.5 px/t from the nozzle until it meets a solid tile or leaves the room
+// et counts the ticks; ez is the drop's y in sub-pixels, or -1 when none falls
+fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
+    et[i] += 1;
+    if (et[i] >= SPOUT_T) {
+        et[i] = 0;
+        ez[i] = (ey[i] + 8) * FP;
+        return;
+    }
+    if (ez[i] < 0) { return; }
+    ez[i] += DROP_V;
+    let dy: i64 = ez[i] >> 8;
+    if (dy >= 126 || hub_is_solid(hub_tile((ex[i] >> 8) + 4, dy + 4))) { ez[i] = -1; }
+}
+
+// Romi against one foe: 1 damage to Romi, knock-back away from it; a dash (and its afterglow) hurts the foe instead (a Candlesnail's flame hurts a dash from above)
+fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
+    if (g_hub_dash_t > 0 || g_hub_grace > 0) {
+        if (k == EK_SNAIL && ry + HB_H <= eny + 4) { hub_hurt(rx + 3 < enx + 6 ? -1 : 1); return; }
+        hub_foe_damage(i);
+        return;
+    }
+    if (k == EK_MOTH && g_hub_pips > 30) { g_hub_pips -= 30; } else if (k == EK_MOTH) { g_hub_pips = 0; }
+    hub_hurt(rx + 3 < enx + ew[k] / 2 ? -1 : 1);
+}
+
+// the Guard's spear while it thrusts, and an Inkspout's drop: both only hurt
+fn hub_reach_touch(i: i64, ek: i64[], ex: i64[], ey: i64[], ev: i64[], ez: i64[]) {
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    let enx: i64 = ex[i] >> 8;
+    if (ek[i] == EK_GUARD && ez[i] == 2) {
+        let sx: i64 = ev[i] > 0 ? enx + 10 : enx - 16;
+        if (rx + HB_W > sx && rx < sx + 16 && ry + HB_H > ey[i] + 4 && ry < ey[i] + 8) { hub_hurt(ev[i] > 0 ? 1 : -1); }
+    } else if (ek[i] == EK_SPOUT && ez[i] >= 0) {
+        let dx: i64 = enx + 2;
+        let dy: i64 = ez[i] >> 8;
+        if (rx + HB_W > dx && rx < dx + 4 && ry + HB_H > dy && ry < dy + 5) { hub_hurt(rx + 3 < enx + 4 ? -1 : 1); }
+    }
+}
+
+fn hub_enemies_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ep: i64[] = g_hub_ep[..];
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
+    let eyf: i64[] = g_hub_eyf[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k == EK_NONE) { continue; }
+        if (k == EK_DUST) { hub_walk_step(i, DUST_V, 8, 8, ex, ey, ev, ep); }
+        else if (k == EK_SNAIL) { hub_walk_step(i, SNAIL_V, 12, 10, ex, ey, ev, ep); }
+        else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez); }
+        else if (k == EK_KITE) { hub_kite_step(i, ex, ey, ev, et, ez); }
+        else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
+        else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
+        else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
+        if (hub_is_foe(k)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_GUARD || k == EK_SPOUT) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
+    }
+}

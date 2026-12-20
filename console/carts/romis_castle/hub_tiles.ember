@@ -3,7 +3,7 @@
 // A room is 20x16 tiles of 8x8 px (160x128), drawn under the 16 px HUD. Each room is one raw-string literal (hub_rooms.ember);
 // hub_load() turns its characters into tile kinds in g_hub_tm. Every function that reads the room takes one u8[] view of it.
 // Tile kinds: 0 air, 1 stone, 2 stone lip, 3 dark brick, 4 banner (deco), 5 window (deco), 6 plank (one way), 7 thorn spikes,
-// 8 chalk brick. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
+// 8 chalk brick, 9 bookshelf (deco), 10 cobweb, 11 Hush veil. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
 
 global g_hub_tm: u8[320];
 global g_hub_dl: i64[320];   // the draw list: kind * 65536 + column * 256 + row of every tile that is not air
@@ -99,6 +99,39 @@ fn hub_art() {
         77757777
         77757777
     """, 23);
+    // 24: bookshelf (deco)
+    sprite(r"""
+        88888888
+        8a9c5a98
+        8a9c5a98
+        88888888
+        85c9a5c8
+        85c9a5c8
+        85c9a5c8
+        88888888
+    """, 24);
+    // 25: cobweb
+    sprite(r"""
+        6..55..6
+        .6.55.6.
+        ..6556..
+        66655666
+        66655666
+        ..6556..
+        .6.55.6.
+        6..55..6
+    """, 25);
+    // 26: Hush veil, pale falling dust over a haze
+    sprite(r"""
+        2252222.
+        222.2262
+        .2222522
+        2262.222
+        52222.22
+        22.22252
+        2222262.
+        22522222
+    """, 26);
     // 40, 41: Dustling, a grey dust puff with two dot eyes
     sprite(r"""
         ...66...
@@ -181,6 +214,9 @@ fn hub_kind_init() {
     kt[45] = T_PLANK as u8;     // -
     kt[94] = T_SPIKE as u8;     // ^
     kt[120] = T_CHALK as u8;    // x
+    kt[115] = T_SHELF as u8;    // s
+    kt[99] = T_WEB as u8;       // c
+    kt[118] = T_VEIL as u8;     // v
 }
 
 // the draw list of the tile map (rebuilt after a chalk wall breaks)

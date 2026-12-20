@@ -84,6 +84,7 @@ const SCENE_TBC: i64 = 1;
 const HS_PLAY: i64 = 0;
 const HS_PAUSE: i64 = 1;
 const HS_MAP: i64 = 2;
+const HS_SCROLL: i64 = 3;        // the ability scroll after a shrine
 
 // ---- title menu rows ----
 const ROW_NEW: i64 = 0;
@@ -128,6 +129,24 @@ const CHALK_HITS: i64 = 2;
 const MSG_T: i64 = 70;
 const NAME_T: i64 = 90;
 const HP_START: i64 = 3;
+const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t
+const GUARD_V: i64 = 128;        // a Thimble Guard patrols at 0.5 px/t
+const GUARD_SEE: i64 = 32;       // it raises its shield when Romi is on its row within this many px
+const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
+const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks
+const GUARD_OPEN: i64 = 18;      // after the thrust the shield is down: the window to strike from the front
+const GUARD_REST: i64 = 30;      // ticks before it can raise the shield again
+const KITE_V: i64 = 128;         // a Paper Kite flies 0.5 px/t across the room on a sine (amplitude 12 px, period 120 ticks)
+const KITE_PERIOD: i64 = 120;
+const KEY_HOP_T: i64 = 60;       // a Rattlekey hops every 60 ticks: 3 tiles up and 4 tiles across
+const KEY_HOP_VY: i64 = 704;
+const KEY_HOP_VX: i64 = 232;
+const KEY_G: i64 = 40;
+const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
+const MOTH_SEE: i64 = 64;
+const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
+const DROP_V: i64 = 384;
+const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)
 
 // ---- the abilities (SAV_PROGRESS bits 0..3), tile kinds and entity kinds of the hub ----
 const AB_FLUTTER: i64 = 0;
@@ -143,11 +162,25 @@ const T_WINDOW: i64 = 5;
 const T_PLANK: i64 = 6;
 const T_SPIKE: i64 = 7;
 const T_CHALK: i64 = 8;
+const T_SHELF: i64 = 9;          // a bookshelf (deco)
+const T_WEB: i64 = 10;           // cobweb: halves speed and jump; a sparkle burns it away
+const T_VEIL: i64 = 11;          // a Hush veil: bounces Romi back unless dashing
 const EK_NONE: i64 = 0;
 const EK_DUST: i64 = 1;
 const EK_LANTERN: i64 = 2;
 const EK_ARCH: i64 = 3;
 const EK_CHALK: i64 = 4;
+const EK_SNAIL: i64 = 5;         // Candlesnail
+const EK_KITE: i64 = 6;          // Paper Kite
+const EK_GUARD: i64 = 7;         // Thimble Guard
+const EK_KEY: i64 = 8;           // Rattlekey
+const EK_MOTH: i64 = 9;          // Mothling
+const EK_SPOUT: i64 = 10;        // Inkspout
+const EK_MOTE: i64 = 11;         // a starmote (parameter: its index 0..11)
+const EK_HEART: i64 = 12;        // a dew heart (parameter: 0..3)
+const EK_SHRINE: i64 = 13;       // an ability shrine (parameter: the ability)
+const EK_SCROLL: i64 = 14;       // the map scroll
+const EK_HIDE: i64 = 15;         // a sealed arch hidden behind a chalk wall (parameter 100 + the chalk index)
 
 // ---- timing ----
 const FADE_LEN: i64 = 12;        // ticks to close, and again to open
@@ -672,11 +705,21 @@ fn ui_crests(x: i64, y: i64) {
     }
 }
 
-// a one-line message in the HUD band (y 5, between the hearts at x 3..43 and the crests from x 115); the band is already dark
+// a one-line message in the HUD band (y 5, between the hearts, up to seven (x 3..58), and the crests from x 115); the band is already dark
 fn ui_toast(m: i64) {
-    if (m == 1) { ui_text_c("SEALED FOR NOW", 5, AMBER); }
-    else if (m == 2) { ui_text_c("SAVED", 5, GLOW); }
-    else { ui_text_c("", 5, FROST); }
+    if (m == 1) { ui_text_band("SEALED", 5, AMBER); }
+    else if (m == 2) { ui_text_band("SAVED", 5, GLOW); }
+    else if (m == 3) { ui_text_band("STARMOTE", 5, GLOW); }
+    else if (m == 4) { ui_text_band("DEW HEART", 5, FLAME); }
+    else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
+    else { ui_text_band("", 5, FROST); }
+}
+
+// text centred in the HUD band: between the seventh heart (x 59) and the crests (x 115), so the middle is x 87 and a line of up to 13 characters fits
+fn ui_text_band(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(87 - textw(s) / 2, y);
+    text(s);
 }
 // --- end import: ui.ember ---
 // the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
@@ -1311,6 +1354,12 @@ fn sfx_hurt() {
     tone(300, 120, 150);
 }
 
+// a sparkle blocked by a Thimble Guard's shield
+fn sfx_clink() {
+    voice(4, 5);
+    tone(1500, 1100, 40);
+}
+
 fn sfx_chalk() {
     voice(4, 5);
     tone(900, 300, 60);
@@ -1824,7 +1873,7 @@ fn ui_scene_draw() {
 // A room is 20x16 tiles of 8x8 px (160x128), drawn under the 16 px HUD. Each room is one raw-string literal (hub_rooms.ember);
 // hub_load() turns its characters into tile kinds in g_hub_tm. Every function that reads the room takes one u8[] view of it.
 // Tile kinds: 0 air, 1 stone, 2 stone lip, 3 dark brick, 4 banner (deco), 5 window (deco), 6 plank (one way), 7 thorn spikes,
-// 8 chalk brick. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
+// 8 chalk brick, 9 bookshelf (deco), 10 cobweb, 11 Hush veil. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
 
 global g_hub_tm: u8[320];
 global g_hub_dl: i64[320];   // the draw list: kind * 65536 + column * 256 + row of every tile that is not air
@@ -1920,6 +1969,39 @@ fn hub_art() {
         77757777
         77757777
     """, 23);
+    // 24: bookshelf (deco)
+    sprite(r"""
+        88888888
+        8a9c5a98
+        8a9c5a98
+        88888888
+        85c9a5c8
+        85c9a5c8
+        85c9a5c8
+        88888888
+    """, 24);
+    // 25: cobweb
+    sprite(r"""
+        6..55..6
+        .6.55.6.
+        ..6556..
+        66655666
+        66655666
+        ..6556..
+        .6.55.6.
+        6..55..6
+    """, 25);
+    // 26: Hush veil, pale falling dust over a haze
+    sprite(r"""
+        2252222.
+        222.2262
+        .2222522
+        2262.222
+        52222.22
+        22.22252
+        2222262.
+        22522222
+    """, 26);
     // 40, 41: Dustling, a grey dust puff with two dot eyes
     sprite(r"""
         ...66...
@@ -2002,6 +2084,9 @@ fn hub_kind_init() {
     kt[45] = T_PLANK as u8;     // -
     kt[94] = T_SPIKE as u8;     // ^
     kt[120] = T_CHALK as u8;    // x
+    kt[115] = T_SHELF as u8;    // s
+    kt[99] = T_WEB as u8;       // c
+    kt[118] = T_VEIL as u8;     // v
 }
 
 // the draw list of the tile map (rebuilt after a chalk wall breaks)
@@ -2125,8 +2210,191 @@ fn hub_clear_tiles(tx: i64, ty: i64, w: i64, h: i64) {
     hub_build_list();
 }
 // --- end import: hub_tiles.ember ---
+// --- begin import: hub_art_foes.ember ---
+// ROMI'S CASTLE - the hub's second sprite bank: the foes of 2.5 (Dustlings are in hub_tiles.ember), the pickups, the scroll and the ability shrine.
+// It is defined one tick after hub_art() on the dark frame of the hub entry (the two halves together would be one long tick, plan 9.4).
+// ids: 42,43 Candlesnail 12x10; 44,45 Paper Kite 10x8; 46,47 Thimble Guard 10x12; 48,49 Rattlekey 10x10; 50,51 Mothling 8x8; 52 Inkspout 8x8;
+// 56 map scroll; 57 starmote; 59 shrine 16x16.
+
+fn hub_art2() {
+    // 42, 43: Candlesnail, a snail with a lit candle on its shell
+    sprite(r"""
+        .......b....
+        ......bab...
+        .......7....
+        .......7....
+        ....988889..
+        ...98888889.
+        ..9888888895
+        ..9888888855
+        .5555555555.
+        ..555555555.
+    """, 42);
+    sprite(r"""
+        ......b.....
+        .....bab....
+        .......7....
+        .......7....
+        ....988889..
+        ...98888889.
+        ..9888888895
+        ..9888888855
+        .5555555555.
+        ..555555555.
+    """, 43);
+    // 44, 45: Paper Kite, a folded-paper bird
+    sprite(r"""
+        7........7
+        77......77
+        .77....77.
+        ..777777..
+        ...7667...
+        ....76....
+        .....7....
+        ..........
+    """, 44);
+    sprite(r"""
+        ..........
+        .....7....
+        ....7667..
+        ...777777.
+        .777.76.77
+        77..7..7..
+        7.........
+        ..........
+    """, 45);
+    // 46, 47: Thimble Guard, a tiny soldier in a thimble with a shield on its front (it faces right)
+    sprite(r"""
+        ...4444...
+        ..444544..
+        .45444454.
+        .44444444.
+        ..000000..
+        ..0a00a0.c
+        ...6666..c
+        ..333333cc
+        ..333333.c
+        ..333333.c
+        ...3..3...
+        ..44..44..
+    """, 46);
+    sprite(r"""
+        ...4444...
+        ..444544..
+        .45444454.
+        .44444444.
+        ..000000..
+        ..0a00a0.c
+        ...6666..c
+        ..333333cc
+        ..333333.c
+        ..333333.c
+        ..3....3..
+        .44....44.
+    """, 47);
+    // 48, 49: Rattlekey, a living iron key
+    sprite(r"""
+        ..444444..
+        .44....44.
+        .4.a..a.4.
+        .44....44.
+        ..444444..
+        ....44....
+        ....44c...
+        ....44....
+        ....44cc..
+        ....44....
+    """, 48);
+    sprite(r"""
+        ..444444..
+        .44....44.
+        .4.a..a.4.
+        .44....44.
+        ..444444..
+        ....44....
+        ...c44....
+        ....44....
+        ...cc44...
+        ....44....
+    """, 49);
+    // 50, 51: Mothling, a grey moth
+    sprite(r"""
+        55.66.55
+        5556655.
+        5555555.
+        .55665..
+        ..5665..
+        ...66...
+        ........
+        ........
+    """, 50);
+    sprite(r"""
+        ........
+        ........
+        .5.66.5.
+        .556655.
+        55566555
+        5.5665.5
+        ...66...
+        ........
+    """, 51);
+    // 52: Inkspout, a wall-mounted ink tap
+    sprite(r"""
+        44444444
+        43333334
+        .444444.
+        ..4444..
+        ...44...
+        ...00...
+        ...00...
+        ........
+    """, 52);
+    // 56: the map scroll
+    sprite(r"""
+        .cccccc.
+        c777777c
+        c7a77a7c
+        c777777c
+        c7a7a77c
+        c777777c
+        c777777c
+        .cccccc.
+    """, 56);
+    // 57: a starmote
+    sprite(r"""
+        ...dd...
+        ...ee...
+        .dddeddd
+        deeeeeed
+        .dddeddd
+        ..deed..
+        ..d..d..
+        .d....d.
+    """, 57);
+    // 59: the ability shrine (16x16): a stone pedestal and a glowing crystal
+    sprite(r"""
+        .......dd.......
+        ......deed......
+        .....deeeed.....
+        ....deeeeeed....
+        .....deeeed.....
+        ......deed......
+        .......dd.......
+        ................
+        ....66666666....
+        ...6444444446...
+        ...4333333334...
+        ....33333333....
+        ....34333343....
+        ...3333333333...
+        ..333333333333..
+        .22222222222222.
+    """, 59);
+}
+// --- end import: hub_art_foes.ember ---
 // --- begin import: hub_rooms.ember ---
-// ROMI'S CASTLE - the Castle's rooms and tables (plan 2.2). Step 1b builds G0, G1 and H0; HUB_BUILT lists them.
+// ROMI'S CASTLE - the Castle's tables (plan 2.2): the room indexes, zones, map cells, lanterns, entities, exits, gates, names and the room loader. The rooms themselves are
+// the literals in hub_rooms_a.ember and hub_rooms_b.ember. Step 2a builds G0, G1, G2, H0, H1, H2, H3, B2, L1, L3 and L4 (HUB_BUILT).
 //
 // Room index = the order of the room table: 0 G0 Moat Garden, 1 G1 Garden Gate, 2 G2 Courtyard, 3 H0 Foyer, 4 H1 Great Hall,
 // 5 H2 Gallery, 6 H3 Banner Hall, 7 B2 Bell Crown, 8 L1 Library Door, 9 L3 Map Room, 10 L4 Reading Nook, 11 U2 Wine Cellar,
@@ -2135,15 +2403,16 @@ fn hub_clear_tiles(tx: i64, ty: i64, w: i64, h: i64) {
 // Zones: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown.
 
 const HUB_NROOMS: i64 = 22;
-const HUB_BUILT: i64 = 11;        // a bit per built room: 0 G0, 1 G1, 3 H0
+const HUB_BUILT: i64 = 2047;       // a bit per built room: G0, G1, G2, H0, H1, H2, H3, B2, L1, L3, L4
 const HUB_START_ROOM: i64 = 0;
 const HUB_START_X: i64 = 136;      // px, the hitbox's left edge; Romi wakes standing on the floor
 const HUB_ZONE: i64[22] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7];
 const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2, 1, 5, 4, 5];
 const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
-// the five save lanterns: the room and the tile column of each (the lantern is two tiles high and stands on the floor)
+// the five save lanterns: the room, the tile column and the top tile row of each (the lantern is two tiles high and stands on the floor)
 const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
-const HUB_LANT_TX: i64[5] = [5, 0, 0, 0, 0];
+const HUB_LANT_TX: i64[5] = [5, 14, 0, 0, 0];
+const HUB_LANT_TY: i64[5] = [13, 13, 0, 0, 0];
 
 // per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
 const HUB_ZPAL: i64[48] = [
@@ -2157,38 +2426,122 @@ const HUB_ZPAL: i64[48] = [
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
-// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol: the right limit in px it turns back at
-// (0 for none) plus 256 times the left limit (0 for the wall))
-const HUB_NENTS: i64 = 6;
-const HUB_ENTS: i64[30] = [
+// the entities: room, kind, tile column, tile row, parameter. A foe's row is the one its feet are in; a fixture's is its top row.
+//  Dustling: the right limit in px it turns back at (0 for none) plus 256 times the left limit (0 for the wall); Candlesnail and Thimble Guard the same;
+//  Paper Kite: the phase in ticks, plus 128 to fly west; Inkspout: the phase of its drip; chalk: its index in the save's chalk bits; the arch hidden behind it: 100 plus that index;
+//  a sealed arch: 2 for the Glasskey door; a mote or a heart: its index (plan 2.2); a shrine: its ability.
+const HUB_NENTS: i64 = 33;
+const HUB_ENTS: i64[165] = [
     0, EK_DUST, 1, 13, 2070,
     1, EK_DUST, 8, 10, 0,
     1, EK_DUST, 4, 10, 0,
+    2, EK_KITE, 2, 5, 0,
+    2, EK_MOTE, 10, 12, 1,
+    2, EK_HEART, 15, 3, 0,
     3, EK_LANTERN, 5, 13, 0,
-    3, EK_ARCH, 16, 12, 0,
-    3, EK_CHALK, 1, 13, 0
+    3, EK_CHALK, 1, 13, 0,
+    3, EK_HIDE, 1, 12, 100,
+    4, EK_SNAIL, 10, 12, 20580,
+    4, EK_SNAIL, 4, 6, 8244,
+    5, EK_GUARD, 8, 14, 12384,
+    5, EK_MOTE, 1, 14, 2,
+    5, EK_CHALK, 3, 13, 1,
+    5, EK_ARCH, 13, 7, 2,
+    6, EK_KEY, 5, 14, 0,
+    6, EK_KEY, 14, 14, 0,
+    6, EK_ARCH, 16, 12, 0,
+    6, EK_MOTE, 3, 3, 3,
+    7, EK_KITE, 0, 8, 0,
+    7, EK_KITE, 19, 10, 188,
+    7, EK_SHRINE, 15, 13, 0,
+    7, EK_MOTE, 13, 9, 4,
+    8, EK_CHALK, 4, 13, 2,
+    8, EK_HEART, 2, 14, 1,
+    9, EK_LANTERN, 14, 13, 0,
+    9, EK_SCROLL, 7, 3, 0,
+    9, EK_SPOUT, 13, 1, 0,
+    9, EK_SPOUT, 8, 1, 45,
+    10, EK_GUARD, 3, 11, 4134,
+    10, EK_GUARD, 9, 14, 16488,
+    10, EK_SHRINE, 0, 5, 1,
+    10, EK_MOTE, 18, 8, 5
 ];
 
-// the neighbour through an edge (d: 0 west, 1 east, 2 up, 3 down), -1 for a wall
+// the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
+const HUB_EXITS: i64[88] = [
+    1, -1, 2, -1,       // G0
+    -1, 0, 3, -1,       // G1
+    3, -1, -1, 0,       // G2
+    -1, 2, 4, 1,        // H0
+    5, 6, 7, 3,         // H1
+    8, 4, -1, -1,       // H2
+    4, -1, -1, -1,      // H3
+    -1, -1, -1, 4,      // B2
+    -1, 5, 9, -1,       // L1
+    10, -1, -1, 8,      // L3
+    -1, 9, -1, -1,      // L4
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1
+];
+
+// the gates of the Castle (plan 2.3, 8.4), for the tests: room, kind (1 rise, 2 gap, 3 veil), the ability that opens it (0 Flutter, 1 Glide, 2 Dash), then the foothold to cross from
+// (tile columns a0..a1 on tile row ay: the feet stand on the top of that row) and the foothold to cross to (b0..b1 on row by); a veil is a0..a1 by ay..by
+const HUB_NGATES: i64 = 9;
+const HUB_GATES: i64[81] = [
+    2, 1, 0, 13, 15, 9, 14, 17, 4,
+    5, 1, 0, 5, 10, 15, 0, 4, 10,
+    5, 1, 0, 8, 10, 15, 11, 16, 10,
+    6, 1, 0, 6, 12, 9, 2, 7, 4,
+    7, 1, 0, 14, 19, 15, 13, 18, 10,
+    8, 1, 0, 6, 15, 15, 16, 19, 10,
+    10, 1, 0, 2, 5, 12, 0, 1, 7,
+    10, 2, 1, 0, 1, 7, 18, 19, 9,
+    7, 3, 2, 16, 17, 8, 0, 0, 9
+];
+
 fn hub_exit(r: i64, d: i64) -> i64 {
-    if (r == 0 && d == 0) { return 1; }
-    if (r == 1 && d == 1) { return 0; }
-    if (r == 1 && d == 2) { return 3; }
-    if (r == 3 && d == 3) { return 1; }
-    return -1;
+    return HUB_EXITS[r * 4 + d];
 }
 
-// the room's name, centred on a line
+// the room's name, centred in the HUD band (13 characters at most: the band lies between the seventh heart and the crests)
 fn hub_name_c(r: i64, y: i64, col: i64) {
-    if (r == 0) { ui_text_c("MOAT GARDEN", y, col); }
-    else if (r == 1) { ui_text_c("GARDEN GATE", y, col); }
-    else { ui_text_c("FOYER", y, col); }
+    if (r == 0) { ui_text_band("MOAT GARDEN", y, col); }
+    else if (r == 1) { ui_text_band("GARDEN GATE", y, col); }
+    else if (r == 2) { ui_text_band("COURTYARD", y, col); }
+    else if (r == 3) { ui_text_band("FOYER", y, col); }
+    else if (r == 4) { ui_text_band("GREAT HALL", y, col); }
+    else if (r == 5) { ui_text_band("GALLERY", y, col); }
+    else if (r == 6) { ui_text_band("BANNER HALL", y, col); }
+    else if (r == 7) { ui_text_band("BELL CROWN", y, col); }
+    else if (r == 8) { ui_text_band("LIBRARY DOOR", y, col); }
+    else if (r == 9) { ui_text_band("MAP ROOM", y, col); }
+    else { ui_text_band("READING NOOK", y, col); }
 }
 
-// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling.
+fn hub_load_room(r: i64) {
+    if (r == 0) { hub_room_g0(); }
+    else if (r == 1) { hub_room_g1(); }
+    else if (r == 2) { hub_room_g2(); }
+    else if (r == 3) { hub_room_h0(); }
+    else if (r == 4) { hub_room_h1(); }
+    else if (r == 5) { hub_room_h2(); }
+    else if (r == 6) { hub_room_h3(); }
+    else if (r == 7) { hub_room_b2(); }
+    else if (r == 8) { hub_room_l1(); }
+    else if (r == 9) { hub_room_l3(); }
+    else { hub_room_l4(); }
+}
+// --- end import: hub_rooms.ember ---
+// --- begin import: hub_rooms_a.ember ---
+// ROMI'S CASTLE - the Castle's rooms, first half (plan 2.2): G0, G1, G2, H0, H1, H2, H3. Each room is one raw-string literal of 16 rows of 20 tiles (hub_tiles.ember: # stone,
+// = stone lip, b brick, B banner, w window, - plank, ^ spikes, x chalk, s bookshelf, c cobweb, v veil). The tables are in hub_rooms.ember.
+
+// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling. A gap in the ceiling (east) is the way up from G2: the drop is one way.
 fn hub_room_g0() {
     hub_load(r"""
-        ####################
+        ################..##
         #..................#
         #...B..........B...#
         #..................#
@@ -2207,15 +2560,15 @@ fn hub_room_g0() {
     """);
 }
 
-// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time to the ceiling gap.
+// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time, zigzagging, to the ceiling gap; the top rung is offset from the third (cols 2-6 against 9-15), so the last step is a run and a jump.
 fn hub_room_g1() {
     hub_load(r"""
         ##########..########
         #..................#
-        #.......------.....#
+        #........-------...#
         #..B............B..#
         #..................#
-        #..---------.......#
+        #.-----............#
         #.............w....#
         #..................#
         #.........---------#
@@ -2229,34 +2582,209 @@ fn hub_room_g1() {
     """);
 }
 
-// H0 Foyer: save lantern 1 and the way up (a sealed arch). The floor is one tile thick so a climb out of G1 lands on it; chalk bricks in the west wall.
-fn hub_room_h0() {
+// G2 Courtyard (optional): a terrace over a well. Drop in for the mote on the island among the thorns and climb out by the plank; a Paper Kite crosses the well; the heart sits on a ledge five tiles up (Flutter); the shaft in the east drops to G0.
+fn hub_room_g2() {
     hub_load(r"""
         ####################
+        #.......w..........#
+        #..B...........B...#
         #..................#
-        #.......B...B......#
+        #.............====.#
+        #.............####.#
         #..................#
-        #...ww........ww...#
+        ...................#
+        ...................#
+        =======......===..==
+        #######......###..##
+        #######....--###..##
+        #######......###..##
+        #######...==.###..##
+        #######^^^##^###..##
+        ################..##
+    """);
+}
+
+// H0 Foyer: save lantern 1. A stair of blocks and planks climbs the east side: the east block is the way on to G2, the top plank under the ceiling gap the way up to H1. Chalk bricks in the west wall hide a sealed arch (the way down to U2).
+fn hub_room_h0() {
+    hub_load(r"""
+        ##############....##
         #..................#
+        #.......B...B.----.#
         #..................#
+        #..ww..-----.......#
         #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #..................#
-        #xx................#
-        #xx................#
+        #..ww.....-----....#
+        #...................
+        #...................
+        #..............=====
+        #..............#####
+        #..............#####
+        #............==#####
+        #xx..........#######
+        #xx..........#######
         ==========..========
     """);
 }
 
-fn hub_load_room(r: i64) {
-    if (r == 0) { hub_room_g0(); }
-    else if (r == 1) { hub_room_g1(); }
-    else { hub_room_h0(); }
+// H1 Great Hall: the crossroads and the bell stair. Planks climb west, two Candlesnails on them; the floor gap in the east is where H0's stair comes up.
+fn hub_room_h1() {
+    hub_load(r"""
+        ###....#############
+        #..................#
+        #..----............#
+        #...........B...B..#
+        #......----........#
+        #............ww....#
+        #..................#
+        #...----...........#
+        #..................#
+        #...............ww.#
+        #......----........#
+        #..................#
+        #..................#
+        ..........----......
+        ....................
+        ==============....==
+    """);
 }
-// --- end import: hub_rooms.ember ---
+
+// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter); the balcony holds the Glasskey door (sealed).
+fn hub_room_h2() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #...B....B....B....#
+        #..................#
+        #.....ww....ww.....#
+        #..................#
+        #..................#
+        #..................#
+        ...................#
+        ...................#
+        =====......======..#
+        #####......######..#
+        #####..............#
+        #..xx...............
+        #..xx...............
+        ====================
+    """);
+}
+
+// H3 Banner Hall: banners are one-way planks; two Rattlekeys hop between the floor and the planks; the highest banner holds a mote (Flutter); a sealed arch in the east.
+fn hub_room_h3() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #.........B...B....#
+        #..................#
+        #.------...........#
+        #...........ww.....#
+        #...............ww.#
+        #..................#
+        #..................#
+        #.....-------......#
+        #..................#
+        #..................#
+        #.------..------...#
+        ...................#
+        ...................#
+        ====================
+    """);
+}
+
+// --- end import: hub_rooms_a.ember ---
+// --- begin import: hub_rooms_b.ember ---
+// ROMI'S CASTLE - the Castle's rooms, second half (plan 2.2): B2, L1, L3, L4 (the library wing). The legend is in hub_rooms_a.ember.
+
+// B2 Bell Crown: Paper Kites cross a thorn pit between Romi and the Flutter shrine; the practice ledge five tiles above the shrine holds a mote, and a veil blocks the tunnel at its end.
+fn hub_room_b2() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #..B.....B.........#
+        #..................#
+        #.....ww...........#
+        #...............####
+        #...............####
+        #...............####
+        #...............vv.#
+        #...............vv.#
+        #............======#
+        #............#######
+        #..................#
+        #..................#
+        #........^^^^^.....#
+        ===....=============
+    """);
+}
+
+// L1 Library Door: cobwebs on the shelf climb halve every jump, so burn the right ones; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
+fn hub_room_l1() {
+    hub_load(r"""
+        ####....############
+        #..................#
+        #...----...........#
+        #...........ss.....#
+        #...------....ss...#
+        #..................#
+        #......-------.....#
+        #...........cc.....#
+        #...........------..
+        #...............cc..
+        #...............====
+        ======..........####
+        ######..s.......####
+        #...xx..sss.....####
+        #...xx..........####
+        ====================
+    """);
+}
+
+// L3 Map Room: save lantern 2, the map scroll on the top shelf, and two Inkspouts that drip along the climb.
+fn hub_room_l3() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #..................#
+        #.ss...............#
+        #.....----.........#
+        #..................#
+        #.........----.....#
+        #..................#
+        #..................#
+        #.............----.#
+        #..................#
+        #..................#
+        #.ss.......----....#
+        ...................#
+        ...................#
+        ====....============
+    """);
+}
+
+// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses.
+fn hub_room_l4() {
+    hub_load(r"""
+        ####################
+        ...................#
+        ....................
+        ............ss......
+        ....................
+        ....................
+        ....................
+        ==..................
+        ##..................
+        ##................==
+        ##................##
+        ##........sss......#
+        ##====.............#
+        ######..............
+        ######..............
+        ====================
+    """);
+}
+
+// --- end import: hub_rooms_b.ember ---
 // --- begin import: hub_physics.ember ---
 // ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
 // Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); step 1b grants none.
@@ -2292,6 +2820,7 @@ global g_hub_safe_x: i64 = 0;     // the room's safe point, px
 global g_hub_safe_y: i64 = 0;
 global g_hub_anim: i64 = 0;
 global g_hub_dead: bool = false;
+global g_hub_web: bool = false;      // Romi overlaps a cobweb this tick: half speed and half a jump
 global g_hub_b_used: bool = false;   // this tick's B press became a dash, so it casts nothing
 
 fn hub_ability(a: i64) -> bool {
@@ -2344,7 +2873,8 @@ fn hub_vx_step(sup: bool) {
         return;
     }
     if (dx != 0) { g_hub_face = dx > 0 ? 0 : 1; }
-    let cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    let mut cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    if (g_hub_web) { cap = cap / 2; }
     if (dx != 0) {
         g_hub_vx = hub_approach(g_hub_vx, dx * cap, sup ? ACC_G : ACC_A);
     } else {
@@ -2374,6 +2904,7 @@ fn hub_vy_step(sup: bool) {
     if (g_hub_vy < 0) { g = in_held(BTN_A) ? G_RISE : G_CUT; }
     g_hub_vy += g;
     if (g_hub_vy > VY_MAX) { g_hub_vy = VY_MAX; }
+    if (g_hub_web && g_hub_vy < -WEB_VY) { g_hub_vy = -WEB_VY; }
     g_hub_gliding = false;
     if (g_hub_vy > GLIDE_VY && in_held(BTN_A) && hub_ability(AB_GLIDE)) {
         g_hub_vy = GLIDE_VY;
@@ -2512,6 +3043,7 @@ fn hub_romi_step() {
     g_hub_ground = sup;
     if (g_hub_flut_t > 0) { g_hub_flut_t -= 1; }
     let dashed: bool = hub_actions(sup);
+    g_hub_web = hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_WEB);
     g_hub_hovering = false;
     if (!sup && g_hub_dash_t == 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
     let air: bool = sup && g_hub_vy >= 0;
@@ -2525,26 +3057,40 @@ fn hub_romi_step() {
 }
 // --- end import: hub_physics.ember ---
 // --- begin import: hub_entities.ember ---
-// ROMI'S CASTLE - the hub's entities: Dustlings, the sparkle bolts, hazards, chalk, the save lantern and the sealed arch (plan 2.4, 2.5, 2.7).
-// Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a room is re-entered.
+// ROMI'S CASTLE - the hub's entities: the sparkle bolts, chalk, hazards, pickups, the save lantern, the shrines and the sealed arches (plan 2.4, 2.5, 2.7).
+// The seven enemy kinds are in hub_enemies.ember. Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a
+// room is re-entered; a room holds up to 6.
 
 global g_hub_ek: i64[6] = [0, 0, 0, 0, 0, 0];     // kind
 global g_hub_ex: i64[6] = [0, 0, 0, 0, 0, 0];     // x in sub-pixels
 global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
 global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
 global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
-global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index)
+global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
+global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlekey's hop timer, an Inkspout's drip timer)
+global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlekey's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 SAVED
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
-// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles
+// the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
+const HUB_EW: i64[16] = [0, 8, 8, 16, 0, 12, 10, 10, 10, 8, 8, 8, 8, 16, 8, 16];
+const HUB_EH: i64[16] = [0, 8, 16, 24, 0, 10, 8, 12, 10, 8, 8, 8, 8, 16, 8, 24];
+const HUB_EHP: i64[16] = [0, 1, 0, 0, 0, 2, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0];
+
+fn hub_is_foe(k: i64) -> bool {
+    return k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH);
+}
+
+// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles; what is already taken is not there
 fn hub_spawn_entities(r: i64) {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
@@ -2552,6 +3098,12 @@ fn hub_spawn_entities(r: i64) {
     let ev: i64[] = g_hub_ev[..];
     let ehp: i64[] = g_hub_ehp[..];
     let ep: i64[] = g_hub_ep[..];
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
+    let eyf: i64[] = g_hub_eyf[..];
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    let hp0: i64[] = HUB_EHP[..];
     for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < HUB_NENTS; i += 1) {
@@ -2559,18 +3111,39 @@ fn hub_spawn_entities(r: i64) {
         let kind: i64 = HUB_ENTS[i * 5 + 1];
         let tx: i64 = HUB_ENTS[i * 5 + 2];
         let ty: i64 = HUB_ENTS[i * 5 + 3];
+        let par: i64 = HUB_ENTS[i * 5 + 4];
         ek[n] = kind;
         ex[n] = tx * 8 * FP;
-        ey[n] = ty * 8;
+        ey[n] = ty * 8 + (hub_is_foe(kind) ? 8 - eh[kind] : 0);
+        eyf[n] = ey[n] * FP;
         ev[n] = 1;
-        ehp[n] = 1;
-        ep[n] = HUB_ENTS[i * 5 + 4];
+        ehp[n] = hp0[kind];
+        ep[n] = par;
+        et[n] = 0;
+        ez[n] = 0;
         if (kind == EK_CHALK) {
             ev[n] = 0;
-            if (((g_sv[SAV_SECRETS] >> (16 + ep[n])) & 1) == 1) {
+            if (((g_sv[SAV_SECRETS] >> (16 + par)) & 1) == 1) {
                 hub_clear_tiles(tx, ty, 2, 2);
                 ek[n] = EK_NONE;
             }
+        } else if (kind == EK_HIDE) {
+            if (((g_sv[SAV_SECRETS] >> (16 + par - 100)) & 1) == 1) { ek[n] = EK_ARCH; }
+        } else if (kind == EK_KITE) {
+            ev[n] = par >= 128 ? -1 : 1;
+            et[n] = par & 127;
+            ez[n] = ey[n];
+        } else if (kind == EK_KEY) {
+            et[n] = KEY_HOP_T;
+        } else if (kind == EK_SPOUT) {
+            ez[n] = -1;
+            et[n] = par;
+        } else if (kind == EK_MOTE) {
+            if (((g_sv[SAV_SECRETS] >> (4 + par)) & 1) == 1) { ek[n] = EK_NONE; }
+        } else if (kind == EK_HEART) {
+            if (((g_sv[SAV_SECRETS] >> par) & 1) == 1) { ek[n] = EK_NONE; }
+        } else if (kind == EK_SCROLL) {
+            if (((g_sv[SAV_PROGRESS] >> 8) & 1) == 1) { ek[n] = EK_NONE; }
         }
         n += 1;
     }
@@ -2604,8 +3177,8 @@ fn hub_cast_tick() {
     }
 }
 
-// a bolt hit chalk: two hits break the wall
-fn hub_chalk_hit() {
+// a bolt hit the chalk brick at pixel (bx, by): two hits break the wall (and show a sealed arch hidden behind it)
+fn hub_chalk_hit(bx: i64, by: i64) {
     let ek: i64[] = g_hub_ek[..];
     let ev: i64[] = g_hub_ev[..];
     let ex: i64[] = g_hub_ex[..];
@@ -2613,14 +3186,30 @@ fn hub_chalk_hit() {
     let ep: i64[] = g_hub_ep[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_CHALK) { continue; }
+        let cx: i64 = ex[i] >> 8;
+        if (bx < cx || bx >= cx + 16 || by < ey[i] || by >= ey[i] + 16) { continue; }
         ev[i] += 1;
         if (ev[i] >= CHALK_HITS) {
-            hub_clear_tiles(ex[i] >> 11, ey[i] >> 3, 2, 2);
+            hub_clear_tiles(cx >> 3, ey[i] >> 3, 2, 2);
             ek[i] = EK_NONE;
             g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + ep[i]));
+            for (let mut j: i64 = 0; j < 6; j += 1) {
+                if (ek[j] == EK_HIDE && ep[j] == 100 + ep[i]) { ek[j] = EK_ARCH; }
+            }
         }
         sfx_chalk();
         return;
+    }
+}
+
+// a bolt hit chalk or a web: chalk takes two hits and breaks; a cobweb burns away at the first
+fn hub_bolt_tile(bx: i64, by: i64, k: i64) {
+    if (k == T_CHALK) { hub_chalk_hit(bx, by); return; }
+    if (k == T_WEB) {
+        let t: u8[] = g_hub_tm[..];
+        t[(by >> 3) * 20 + (bx >> 3)] = 0 as u8;
+        hub_build_list();
+        sfx_chalk();
     }
 }
 
@@ -2628,10 +3217,6 @@ fn hub_bolts_tick() {
     let bl: i64[] = g_hub_bl[..];
     let bx: i64[] = g_hub_bx[..];
     let by: i64[] = g_hub_by[..];
-    let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ehp: i64[] = g_hub_ehp[..];
     let bdx: i64[] = g_hub_bdx[..];
     let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
@@ -2640,42 +3225,14 @@ fn hub_bolts_tick() {
         by[i] += bdy[i] * BOLT_SPEED;
         bl[i] -= 1;
         let k: i64 = hub_tile(bx[i], by[i]);
-        if (hub_is_solid(k)) {
-            if (k == T_CHALK) { hub_chalk_hit(); }
+        if (hub_is_solid(k) || k == T_WEB) {
+            hub_bolt_tile(bx[i], by[i], k);
             bl[i] = 0;
             continue;
         }
         if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; continue; }
-        for (let mut j: i64 = 0; j < 6; j += 1) {
-            if (ek[j] != EK_DUST) { continue; }
-            let enx: i64 = ex[j] >> 8;
-            if (bx[i] >= enx && bx[i] < enx + 8 && by[i] >= ey[j] && by[i] < ey[j] + 8) {
-                ehp[j] -= 1;
-                if (ehp[j] <= 0) { ek[j] = EK_NONE; }
-                sfx_hit();
-                bl[i] = 0;
-                break;
-            }
-        }
+        if (hub_bolt_foes(bx[i], by[i], bdx[i])) { bl[i] = 0; }
     }
-}
-
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits (views from the caller, plan 9.7)
-fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
-    let dir: i64 = ev[i];
-    let nx: i64 = ex[i] + dir * DUST_V;
-    let px: i64 = nx >> 8;
-    let y: i64 = ey[i];
-    let front: i64 = dir > 0 ? px + 7 : px;
-    let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
-    let k: i64 = hub_tile(front, y + 8);
-    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    let hi: i64 = ep[i] & 255;
-    if (wall || edge || px < (ep[i] >> 8) || px > 152 || (hi > 0 && px >= hi)) {
-        ev[i] = -dir;
-        return;
-    }
-    ex[i] = nx;
 }
 
 fn hub_hurt(dir: i64) {
@@ -2690,33 +3247,15 @@ fn hub_hurt(dir: i64) {
     if (g_hub_hp <= 0) { g_hub_dead = true; }
 }
 
-fn hub_enemies_tick() {
-    let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
-    let ep: i64[] = g_hub_ep[..];
-    let rx: i64 = hub_px();
-    let ry: i64 = hub_py();
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i, ex, ey, ev, ep);
-        let enx: i64 = ex[i] >> 8;
-        if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
-            if (g_hub_dash_t > 0 || g_hub_grace > 0) {
-                ek[i] = EK_NONE;     // the dash streak does 1 damage to whatever it touches
-                sfx_hit();
-            } else {
-                hub_hurt(rx + 3 < enx + 4 ? -1 : 1);
-            }
-        }
-    }
-}
-
-// spikes: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1)
+// spikes and Hush veils: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1);
+// a veil is harmless while dashing (and for the afterglow)
 fn hub_hazard_tick() {
     if (g_hub_inv > 0) { g_hub_inv -= 1; }
-    if (!hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_SPIKE)) { return; }
+    let x: i64 = hub_px();
+    let y: i64 = hub_py();
+    let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
+    if (!bad && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
+    if (!bad) { return; }
     if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
     g_hub_x = g_hub_safe_x * FP;
     g_hub_y = g_hub_safe_y * FP;
@@ -2738,6 +3277,7 @@ fn hub_interact_tick() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
@@ -2752,6 +3292,10 @@ fn hub_interact_tick() {
             g_hub_lit = true;
             play_jingle(0);
             hub_msg(2);
+            return;
+        }
+        if (ek[i] == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
+            hub_shrine(ep[i]);
             return;
         }
         if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
@@ -2777,7 +3321,283 @@ fn hub_lantern_of(r: i64) -> i64 {
     }
     return 0;
 }
+
+// UP at a shrine teaches its ability (once): it is saved, and the ability scroll says how to use it
+fn hub_shrine(a: i64) {
+    if (hub_ability(a)) { return; }
+    sv_set_field(SAV_PROGRESS, a, 1, 1);
+    sv_commit();
+    g_hub_scroll = a + 1;
+    g_hub_state = HS_SCROLL;
+    play_jingle(0);
+}
+
+// touching a starmote, a dew heart or the map scroll takes it; each is saved on the spot
+fn hub_pickup_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k != EK_MOTE && k != EK_HEART && k != EK_SCROLL) { continue; }
+        let enx: i64 = ex[i] >> 8;
+        if (rx + HB_W <= enx || rx >= enx + 8 || ry + HB_H <= ey[i] || ry >= ey[i] + 8) { continue; }
+        ek[i] = EK_NONE;
+        if (k == EK_MOTE) {
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (4 + ep[i]));
+            hub_msg(3);
+        } else if (k == EK_HEART) {
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << ep[i]);
+            sv_set_field(SAV_POS, 3, 7, sv_field(SAV_POS, 3, 7) + 1);
+            g_hub_hp = hub_maxhp();
+            hub_msg(4);
+        } else {
+            sv_set_field(SAV_PROGRESS, 8, 1, 1);
+            hub_msg(5);
+        }
+        sv_commit();
+        play_jingle(0);
+    }
+}
 // --- end import: hub_entities.ember ---
+// --- begin import: hub_enemies.ember ---
+// ROMI'S CASTLE - the hub's seven enemy kinds (plan 2.5). No `rnd` anywhere and no global clock: every timer is room-local (a room's entities
+// are spawned fresh on entry, so a Kite's phase, an Inkspout's drip and a Guard's patrol start the same way on every visit).
+// Each kind has its own step function taking the entity views (plan 9.7); hub_enemies_tick only dispatches. Foes hurt on contact; a dash (and its afterglow) does
+// 1 damage to the foe it touches instead; a Hush veil and a spike bounce Romi back (hub_hazard_tick).
+
+const HUB_SINE: i64[31] = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12];
+
+// a foe takes 1 damage; at 0 it is gone
+fn hub_foe_damage(i: i64) {
+    let ek: i64[] = g_hub_ek[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    ehp[i] -= 1;
+    if (ehp[i] <= 0) { ek[i] = EK_NONE; }
+    sfx_hit();
+}
+
+// does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks a bolt that arrives at its front (any time but
+// the 18 ticks after its thrust). A hit foe takes 1 damage and the bolt is spent; a blocked bolt is spent with a clink.
+fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ez: i64[] = g_hub_ez[..];
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    for (let mut j: i64 = 0; j < 6; j += 1) {
+        let k: i64 = ek[j];
+        if (!hub_is_foe(k)) { continue; }
+        let enx: i64 = ex[j] >> 8;
+        if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) {
+            if (k == EK_GUARD && ez[j] != 3 && bdx == -ev[j]) {
+                sfx_clink();
+                return true;
+            }
+            hub_foe_damage(j);
+            return true;
+        }
+    }
+    return false;
+}
+
+// a walker (Dustling, Candlesnail, Thimble Guard on patrol) steps v sub-pixels and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits;
+// the limits are the entity parameter: the right limit in px plus 256 times the left limit (0 for none)
+fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
+    let dir: i64 = ev[i];
+    let nx: i64 = ex[i] + dir * v;
+    let px: i64 = nx >> 8;
+    let y: i64 = ey[i];
+    let front: i64 = dir > 0 ? px + w - 1 : px;
+    let wall: bool = hub_hit_solid(front, y, 1, h) || hub_hit_kind(front, y, 1, h, T_SPIKE) || hub_hit_kind(front, y, 1, h, T_VEIL);
+    let k: i64 = hub_tile(front, y + h);
+    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
+    let hi: i64 = ep[i] & 255;
+    if (wall || edge || px < (ep[i] >> 8) || px + w > 160 || (hi > 0 && px >= hi)) {
+        ev[i] = -dir;
+        return;
+    }
+    ex[i] = nx;
+}
+
+// the Thimble Guard: it patrols; when Romi is on its row within 32 px it turns to face Romi, raises its shield for 20 ticks (the tell), thrusts a 16 px spear
+// for 8 ticks, then stands open for 18 ticks (the shield is down: the window to strike it from the front), then rests 30 ticks before it can look again.
+// ez: 0 patrol, 1 tell, 2 thrust, 3 open; et: the ticks left of the state (in the patrol state, the rest)
+fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[]) {
+    let st: i64 = ez[i];
+    if (st == 0) {
+        if (et[i] > 0) { et[i] -= 1; }
+        let enx: i64 = ex[i] >> 8;
+        let dx: i64 = hub_px() + 3 - (enx + 5);
+        let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
+        if (et[i] == 0 && dx >= -GUARD_SEE && dx <= GUARD_SEE && dy >= -6 && dy <= 6) {
+            ev[i] = dx < 0 ? -1 : 1;
+            ez[i] = 1;
+            et[i] = GUARD_TELL;
+            return;
+        }
+        hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+        return;
+    }
+    et[i] -= 1;
+    if (et[i] > 0) { return; }
+    if (st == 1) { ez[i] = 2; et[i] = GUARD_THRUST; }
+    else if (st == 2) { ez[i] = 3; et[i] = GUARD_OPEN; }
+    else { ez[i] = 0; et[i] = GUARD_REST; }
+}
+
+// the Paper Kite: a fixed sine across the room (0.5 px/t, amplitude 12 px, period 120 ticks), wrapping at the edges; et is its phase
+fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) {
+    et[i] += 1;
+    ex[i] += ev[i] * KITE_V;
+    let px: i64 = ex[i] >> 8;
+    if (ev[i] > 0 && px >= 160) { ex[i] = -10 * FP; }
+    if (ev[i] < 0 && px <= -10) { ex[i] = 160 * FP; }
+    let ph: i64 = et[i] % KITE_PERIOD;
+    let q: i64 = ph / 30;
+    let r: i64 = ph % 30;
+    let s: i64 = HUB_SINE[(q & 1) == 0 ? r : 30 - r];
+    ey[i] = ez[i] + (q >= 2 ? -s : s);
+}
+
+// is there ground (a solid tile or a plank) right under a box of this width whose feet are at y?
+fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
+    if ((feet & 7) != 0) { return false; }
+    let t: u8[] = g_hub_tm[..];
+    let ty: i64 = feet >> 3;
+    if (ty < 0 || ty > 15) { return false; }
+    for (let mut tx: i64 = x >> 3; tx <= (x + w - 1) >> 3; tx += 1) {
+        if (tx < 0 || tx > 19) { continue; }
+        let k: i64 = t[ty * 20 + tx] as i64;
+        if (hub_is_solid(k) || k == T_PLANK) { return true; }
+    }
+    return false;
+}
+
+// the Rattlekey: every 60 ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
+    let px: i64 = ex[i] >> 8;
+    let py: i64 = eyf[i] >> 8;
+    if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
+        if (et[i] > 0) { et[i] -= 1; return; }
+        ez[i] = -KEY_HOP_VY;
+        ev[i] = hub_px() + 3 < px + 5 ? -1 : 1;
+        et[i] = KEY_HOP_T;
+    }
+    let vy: i64 = ez[i] + KEY_G;
+    ez[i] = vy > VY_MAX ? VY_MAX : vy;
+    let nx: i64 = ex[i] + ev[i] * KEY_HOP_VX;
+    if (!hub_hit_solid(nx >> 8, py, 10, 10) && (nx >> 8) >= 0 && (nx >> 8) <= 150) { ex[i] = nx; }
+    let ny: i64 = eyf[i] + ez[i];
+    let nfeet: i64 = (ny >> 8) + 10;
+    if (ez[i] > 0) {
+        let line: i64 = ((nfeet - 1) >> 3) * 8;
+        if (py + 10 <= line && nfeet > line && hub_box_support(ex[i] >> 8, line, 10)) {
+            eyf[i] = (line - 10) * FP;
+            ey[i] = line - 10;
+            ez[i] = 0;
+            return;
+        }
+    } else if (hub_hit_solid(ex[i] >> 8, ny >> 8, 10, 10)) {
+        ez[i] = 0;
+        return;
+    }
+    eyf[i] = ny;
+    ey[i] = ny >> 8;
+}
+
+// the Mothling drifts 0.4 px/t toward Romi when within 64 px; walls stop it on that axis
+fn hub_moth_step(i: i64, ex: i64[], ey: i64[], eyf: i64[]) {
+    let px: i64 = ex[i] >> 8;
+    let py: i64 = eyf[i] >> 8;
+    let dx: i64 = hub_px() + 3 - (px + 4);
+    let dy: i64 = hub_py() + 5 - (py + 4);
+    if (dx < -MOTH_SEE || dx > MOTH_SEE || dy < -MOTH_SEE || dy > MOTH_SEE) { return; }
+    if (dx != 0) {
+        let nx: i64 = ex[i] + (dx < 0 ? -MOTH_V : MOTH_V);
+        if (!hub_hit_solid(nx >> 8, py, 8, 8)) { ex[i] = nx; }
+    }
+    if (dy != 0) {
+        let ny: i64 = eyf[i] + (dy < 0 ? -MOTH_V : MOTH_V);
+        if (!hub_hit_solid(ex[i] >> 8, ny >> 8, 8, 8)) { eyf[i] = ny; ey[i] = ny >> 8; }
+    }
+}
+
+// the Inkspout drips a drop every 90 ticks (it cannot be killed): the drop falls 1.5 px/t from the nozzle until it meets a solid tile or leaves the room
+// et counts the ticks; ez is the drop's y in sub-pixels, or -1 when none falls
+fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
+    et[i] += 1;
+    if (et[i] >= SPOUT_T) {
+        et[i] = 0;
+        ez[i] = (ey[i] + 8) * FP;
+        return;
+    }
+    if (ez[i] < 0) { return; }
+    ez[i] += DROP_V;
+    let dy: i64 = ez[i] >> 8;
+    if (dy >= 126 || hub_is_solid(hub_tile((ex[i] >> 8) + 4, dy + 4))) { ez[i] = -1; }
+}
+
+// Romi against one foe: 1 damage to Romi, knock-back away from it; a dash (and its afterglow) hurts the foe instead (a Candlesnail's flame hurts a dash from above)
+fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
+    if (g_hub_dash_t > 0 || g_hub_grace > 0) {
+        if (k == EK_SNAIL && ry + HB_H <= eny + 4) { hub_hurt(rx + 3 < enx + 6 ? -1 : 1); return; }
+        hub_foe_damage(i);
+        return;
+    }
+    if (k == EK_MOTH && g_hub_pips > 30) { g_hub_pips -= 30; } else if (k == EK_MOTH) { g_hub_pips = 0; }
+    hub_hurt(rx + 3 < enx + ew[k] / 2 ? -1 : 1);
+}
+
+// the Guard's spear while it thrusts, and an Inkspout's drop: both only hurt
+fn hub_reach_touch(i: i64, ek: i64[], ex: i64[], ey: i64[], ev: i64[], ez: i64[]) {
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    let enx: i64 = ex[i] >> 8;
+    if (ek[i] == EK_GUARD && ez[i] == 2) {
+        let sx: i64 = ev[i] > 0 ? enx + 10 : enx - 16;
+        if (rx + HB_W > sx && rx < sx + 16 && ry + HB_H > ey[i] + 4 && ry < ey[i] + 8) { hub_hurt(ev[i] > 0 ? 1 : -1); }
+    } else if (ek[i] == EK_SPOUT && ez[i] >= 0) {
+        let dx: i64 = enx + 2;
+        let dy: i64 = ez[i] >> 8;
+        if (rx + HB_W > dx && rx < dx + 4 && ry + HB_H > dy && ry < dy + 5) { hub_hurt(rx + 3 < enx + 4 ? -1 : 1); }
+    }
+}
+
+fn hub_enemies_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ep: i64[] = g_hub_ep[..];
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
+    let eyf: i64[] = g_hub_eyf[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k == EK_NONE) { continue; }
+        if (k == EK_DUST) { hub_walk_step(i, DUST_V, 8, 8, ex, ey, ev, ep); }
+        else if (k == EK_SNAIL) { hub_walk_step(i, SNAIL_V, 12, 10, ex, ey, ev, ep); }
+        else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez); }
+        else if (k == EK_KITE) { hub_kite_step(i, ex, ey, ev, et, ez); }
+        else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
+        else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
+        else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
+        if (hub_is_foe(k)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_GUARD || k == EK_SPOUT) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
+    }
+}
+// --- end import: hub_enemies.ember ---
 // --- begin import: hub_core.ember ---
 // ROMI'S CASTLE - the hub's lifecycle: waking, room entry and flips, the play tick, death, the pause menu and the map (plan 9.4).
 // hub_tick dispatches to one function per state (play, pause, map); nothing here changes mode except the pause menu's exits and a death.
@@ -2869,13 +3689,15 @@ fn hub_enter() {
     g_hub_zone = -1;
     g_seq_i = -1;
     g_hub_pend = -1;
+    g_hub_scroll = 0;
+    g_hub_web = false;
     let r: i64 = hub_wake_room();
     hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
     } else {
         let lant: i64 = hub_lantern_of(r);
-        hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
+        hub_place(HUB_LANT_TX[lant] + 2, (HUB_LANT_TY[lant] + 2) * 8);
     }
     hub_room_ready(r);
 }
@@ -2971,6 +3793,7 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
+    hub_pickup_tick();
     hub_interact_tick();
     hub_edge_tick();
     tick_jingle();
@@ -3013,12 +3836,23 @@ fn hub_map_tick() {
     }
 }
 
+// the ability scroll after a shrine: A, B or START closes it
+fn hub_scroll_tick() {
+    if (in_ok() || in_cancel() || in_press(START)) {
+        ui_sfx_back();
+        g_hub_scroll = 0;
+        g_hub_state = HS_PLAY;
+    }
+}
+
 fn hub_tick() {
     if (g_fade_t > 0) { return; }
     if (g_hub_state == HS_PLAY) {
         hub_play_tick();
     } else if (g_hub_state == HS_PAUSE) {
         hub_pause_tick();
+    } else if (g_hub_state == HS_SCROLL) {
+        hub_scroll_tick();
     } else {
         hub_map_tick();
     }
@@ -3045,17 +3879,47 @@ fn hub_draw_tiles() {
     }
 }
 
+// one foe, drawn by its kind: frames alternate on the room-local animation count, and a sprite that faces right is flipped to face left
+fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64, ev: i64, et: i64, ez: i64) {
+    let flip: i64 = ev < 0 ? 1 : 0;
+    if (k == EK_DUST) {
+        spr(40 + ((g_hub_anim / 12) % 2), x, y, flip);
+    } else if (k == EK_SNAIL) {
+        spr(42 + ((g_hub_anim / 16) % 2), x, y, flip);
+    } else if (k == EK_KITE) {
+        spr(44 + ((g_hub_anim / 10) % 2), x, y, flip);
+    } else if (k == EK_GUARD) {
+        // the shield glows during the tell and goes dull while the guard stands open
+        if (ez == 1) { pal(12, 13); }
+        if (ez == 3) { pal(12, 4); }
+        spr(46 + ((g_hub_anim / 14) % 2), x, y, flip);
+        palreset();
+        if (ez == 2) {
+            color(FROST);
+            rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2);
+        }
+    } else if (k == EK_KEY) {
+        spr(48 + (ez == 0 ? 0 : 1), x, y, 0);
+    } else if (k == EK_MOTH) {
+        spr(50 + ((g_hub_anim / 6) % 2), x, y, 0);
+    }
+}
+
 fn hub_draw_ents() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
     let ev: i64[] = g_hub_ev[..];
+    let ep: i64[] = g_hub_ep[..];
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
         let x: i64 = ex[i] >> 8;
         let y: i64 = 16 + ey[i];
-        if (ek[i] == EK_DUST) {
-            spr(40 + ((g_hub_anim / 12) % 2), x, y, ev[i] < 0 ? 1 : 0);
-        } else if (ek[i] == EK_LANTERN) {
+        if (hub_is_foe(k)) {
+            hub_draw_foe(i, k, x, y, ev[i], et[i], ez[i]);
+        } else if (k == EK_LANTERN) {
             let lit: bool = hub_lantern_lit(g_hub_room);
             if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
             spr(54, x, y, 0);
@@ -3064,8 +3928,32 @@ fn hub_draw_ents() {
                 color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
                 rect(x + 3, y + 5, 2, 2);
             }
-        } else if (ek[i] == EK_ARCH) {
+        } else if (k == EK_ARCH) {
+            if (ep[i] == 2) { pal(12, 13); }
             spr(55, x, y, 0);
+            palreset();
+        } else if (k == EK_SPOUT) {
+            spr(52, x, y, 0);
+            if (et[i] >= SPOUT_T - 20) {
+                color(MIST);
+                rect(x + 3, y + 8, 2, 1 + (et[i] - (SPOUT_T - 20)) / 7);
+            }
+            if (ez[i] >= 0) {
+                color(MIST);
+                rect(x + 3, 16 + (ez[i] >> 8), 2, 4);
+                color(FOG);
+                rect(x + 3, 16 + (ez[i] >> 8) + 2, 2, 2);
+            }
+        } else if (k == EK_MOTE) {
+            spr(57, x, y + ((g_hub_anim / 12) % 2), 0);
+        } else if (k == EK_HEART) {
+            spr(S_HEART, x, y + ((g_hub_anim / 12) % 2), 0);
+        } else if (k == EK_SCROLL) {
+            spr(56, x, y + ((g_hub_anim / 14) % 2), 0);
+        } else if (k == EK_SHRINE) {
+            if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
+            spr(59, x, y, 0);
+            palreset();
         }
     }
 }
@@ -3140,6 +4028,24 @@ fn hub_draw_toast() {
     }
 }
 
+// the ability scroll after a shrine: what was learned and how to use it
+fn hub_draw_scroll() {
+    ui_panel(20, 38, 120, 58, STEEL);
+    let a: i64 = g_hub_scroll - 1;
+    if (a == AB_FLUTTER) {
+        ui_text_c("FLUTTER", 44, GLOW);
+        ui_text_c("PRESS A AGAIN IN THE AIR", 58, FROST);
+        ui_text_c("TO RISE ONCE MORE", 67, FROST);
+    } else if (a == AB_GLIDE) {
+        ui_text_c("GLIDE", 44, GLOW);
+        ui_text_c("HOLD A WHILE FALLING", 58, FROST);
+        ui_text_c("TO DRIFT DOWN SLOWLY", 67, FROST);
+    } else {
+        ui_text_c("A NEW GIFT", 44, GLOW);
+    }
+    ui_text_c("A: OK", 84, STEEL);
+}
+
 fn hub_draw_menu() {
     ui_panel(40, 40, 80, 56, STEEL);
     ui_text_c("PAUSED", 46, GLOW);
@@ -3199,6 +4105,9 @@ fn hub_draw() {
     } else if (g_hub_state == HS_MAP) {
         backlight(100);
         hub_draw_map();
+    } else if (g_hub_state == HS_SCROLL) {
+        backlight(100);
+        hub_draw_scroll();
     }
 }
 // --- end import: hub_render.ember ---
@@ -3248,6 +4157,7 @@ fn mode_apply() {
 fn fade_step() {
     g_fade_t += 1;
     if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t == FADE_LEN + 2 && g_mode == M_HUB) { hub_art2(); }
     if (g_fade_t > 2 * FADE_LEN) {
         g_fade_t = 0;
         // a button let go and pressed again during the curtain is still down: it counts as pressed on the first open tick
@@ -3286,7 +4196,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     romi_art();
-    if (g_mode == M_HUB) { hub_art(); } else { title_art(); }
+    if (g_mode == M_HUB) { hub_art(); hub_art2(); } else { title_art(); }
     music_volume(sv_volume());
     audio_start_mode_tune();
 }

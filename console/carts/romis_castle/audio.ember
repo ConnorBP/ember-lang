@@ -66,6 +66,12 @@ fn sfx_hurt() {
     tone(300, 120, 150);
 }
 
+// a sparkle blocked by a Thimble Guard's shield
+fn sfx_clink() {
+    voice(4, 5);
+    tone(1500, 1100, 40);
+}
+
 fn sfx_chalk() {
     voice(4, 5);
     tone(900, 300, 60);

@@ -1,23 +1,37 @@
-// ROMI'S CASTLE - the hub's entities: Dustlings, the sparkle bolts, hazards, chalk, the save lantern and the sealed arch (plan 2.4, 2.5, 2.7).
-// Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a room is re-entered.
+// ROMI'S CASTLE - the hub's entities: the sparkle bolts, chalk, hazards, pickups, the save lantern, the shrines and the sealed arches (plan 2.4, 2.5, 2.7).
+// The seven enemy kinds are in hub_enemies.ember. Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a
+// room is re-entered; a room holds up to 6.
 
 global g_hub_ek: i64[6] = [0, 0, 0, 0, 0, 0];     // kind
 global g_hub_ex: i64[6] = [0, 0, 0, 0, 0, 0];     // x in sub-pixels
 global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
 global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
 global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
-global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index)
+global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
+global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlekey's hop timer, an Inkspout's drip timer)
+global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlekey's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 SAVED
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
-// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles
+// the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
+const HUB_EW: i64[16] = [0, 8, 8, 16, 0, 12, 10, 10, 10, 8, 8, 8, 8, 16, 8, 16];
+const HUB_EH: i64[16] = [0, 8, 16, 24, 0, 10, 8, 12, 10, 8, 8, 8, 8, 16, 8, 24];
+const HUB_EHP: i64[16] = [0, 1, 0, 0, 0, 2, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0];
+
+fn hub_is_foe(k: i64) -> bool {
+    return k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH);
+}
+
+// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles; what is already taken is not there
 fn hub_spawn_entities(r: i64) {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
@@ -25,6 +39,12 @@ fn hub_spawn_entities(r: i64) {
     let ev: i64[] = g_hub_ev[..];
     let ehp: i64[] = g_hub_ehp[..];
     let ep: i64[] = g_hub_ep[..];
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
+    let eyf: i64[] = g_hub_eyf[..];
+    let ew: i64[] = HUB_EW[..];
+    let eh: i64[] = HUB_EH[..];
+    let hp0: i64[] = HUB_EHP[..];
     for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < HUB_NENTS; i += 1) {
@@ -32,18 +52,39 @@ fn hub_spawn_entities(r: i64) {
         let kind: i64 = HUB_ENTS[i * 5 + 1];
         let tx: i64 = HUB_ENTS[i * 5 + 2];
         let ty: i64 = HUB_ENTS[i * 5 + 3];
+        let par: i64 = HUB_ENTS[i * 5 + 4];
         ek[n] = kind;
         ex[n] = tx * 8 * FP;
-        ey[n] = ty * 8;
+        ey[n] = ty * 8 + (hub_is_foe(kind) ? 8 - eh[kind] : 0);
+        eyf[n] = ey[n] * FP;
         ev[n] = 1;
-        ehp[n] = 1;
-        ep[n] = HUB_ENTS[i * 5 + 4];
+        ehp[n] = hp0[kind];
+        ep[n] = par;
+        et[n] = 0;
+        ez[n] = 0;
         if (kind == EK_CHALK) {
             ev[n] = 0;
-            if (((g_sv[SAV_SECRETS] >> (16 + ep[n])) & 1) == 1) {
+            if (((g_sv[SAV_SECRETS] >> (16 + par)) & 1) == 1) {
                 hub_clear_tiles(tx, ty, 2, 2);
                 ek[n] = EK_NONE;
             }
+        } else if (kind == EK_HIDE) {
+            if (((g_sv[SAV_SECRETS] >> (16 + par - 100)) & 1) == 1) { ek[n] = EK_ARCH; }
+        } else if (kind == EK_KITE) {
+            ev[n] = par >= 128 ? -1 : 1;
+            et[n] = par & 127;
+            ez[n] = ey[n];
+        } else if (kind == EK_KEY) {
+            et[n] = KEY_HOP_T;
+        } else if (kind == EK_SPOUT) {
+            ez[n] = -1;
+            et[n] = par;
+        } else if (kind == EK_MOTE) {
+            if (((g_sv[SAV_SECRETS] >> (4 + par)) & 1) == 1) { ek[n] = EK_NONE; }
+        } else if (kind == EK_HEART) {
+            if (((g_sv[SAV_SECRETS] >> par) & 1) == 1) { ek[n] = EK_NONE; }
+        } else if (kind == EK_SCROLL) {
+            if (((g_sv[SAV_PROGRESS] >> 8) & 1) == 1) { ek[n] = EK_NONE; }
         }
         n += 1;
     }
@@ -77,8 +118,8 @@ fn hub_cast_tick() {
     }
 }
 
-// a bolt hit chalk: two hits break the wall
-fn hub_chalk_hit() {
+// a bolt hit the chalk brick at pixel (bx, by): two hits break the wall (and show a sealed arch hidden behind it)
+fn hub_chalk_hit(bx: i64, by: i64) {
     let ek: i64[] = g_hub_ek[..];
     let ev: i64[] = g_hub_ev[..];
     let ex: i64[] = g_hub_ex[..];
@@ -86,14 +127,30 @@ fn hub_chalk_hit() {
     let ep: i64[] = g_hub_ep[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_CHALK) { continue; }
+        let cx: i64 = ex[i] >> 8;
+        if (bx < cx || bx >= cx + 16 || by < ey[i] || by >= ey[i] + 16) { continue; }
         ev[i] += 1;
         if (ev[i] >= CHALK_HITS) {
-            hub_clear_tiles(ex[i] >> 11, ey[i] >> 3, 2, 2);
+            hub_clear_tiles(cx >> 3, ey[i] >> 3, 2, 2);
             ek[i] = EK_NONE;
             g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + ep[i]));
+            for (let mut j: i64 = 0; j < 6; j += 1) {
+                if (ek[j] == EK_HIDE && ep[j] == 100 + ep[i]) { ek[j] = EK_ARCH; }
+            }
         }
         sfx_chalk();
         return;
+    }
+}
+
+// a bolt hit chalk or a web: chalk takes two hits and breaks; a cobweb burns away at the first
+fn hub_bolt_tile(bx: i64, by: i64, k: i64) {
+    if (k == T_CHALK) { hub_chalk_hit(bx, by); return; }
+    if (k == T_WEB) {
+        let t: u8[] = g_hub_tm[..];
+        t[(by >> 3) * 20 + (bx >> 3)] = 0 as u8;
+        hub_build_list();
+        sfx_chalk();
     }
 }
 
@@ -101,10 +158,6 @@ fn hub_bolts_tick() {
     let bl: i64[] = g_hub_bl[..];
     let bx: i64[] = g_hub_bx[..];
     let by: i64[] = g_hub_by[..];
-    let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ehp: i64[] = g_hub_ehp[..];
     let bdx: i64[] = g_hub_bdx[..];
     let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
@@ -113,42 +166,14 @@ fn hub_bolts_tick() {
         by[i] += bdy[i] * BOLT_SPEED;
         bl[i] -= 1;
         let k: i64 = hub_tile(bx[i], by[i]);
-        if (hub_is_solid(k)) {
-            if (k == T_CHALK) { hub_chalk_hit(); }
+        if (hub_is_solid(k) || k == T_WEB) {
+            hub_bolt_tile(bx[i], by[i], k);
             bl[i] = 0;
             continue;
         }
         if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; continue; }
-        for (let mut j: i64 = 0; j < 6; j += 1) {
-            if (ek[j] != EK_DUST) { continue; }
-            let enx: i64 = ex[j] >> 8;
-            if (bx[i] >= enx && bx[i] < enx + 8 && by[i] >= ey[j] && by[i] < ey[j] + 8) {
-                ehp[j] -= 1;
-                if (ehp[j] <= 0) { ek[j] = EK_NONE; }
-                sfx_hit();
-                bl[i] = 0;
-                break;
-            }
-        }
+        if (hub_bolt_foes(bx[i], by[i], bdx[i])) { bl[i] = 0; }
     }
-}
-
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits (views from the caller, plan 9.7)
-fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
-    let dir: i64 = ev[i];
-    let nx: i64 = ex[i] + dir * DUST_V;
-    let px: i64 = nx >> 8;
-    let y: i64 = ey[i];
-    let front: i64 = dir > 0 ? px + 7 : px;
-    let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
-    let k: i64 = hub_tile(front, y + 8);
-    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    let hi: i64 = ep[i] & 255;
-    if (wall || edge || px < (ep[i] >> 8) || px > 152 || (hi > 0 && px >= hi)) {
-        ev[i] = -dir;
-        return;
-    }
-    ex[i] = nx;
 }
 
 fn hub_hurt(dir: i64) {
@@ -163,33 +188,15 @@ fn hub_hurt(dir: i64) {
     if (g_hub_hp <= 0) { g_hub_dead = true; }
 }
 
-fn hub_enemies_tick() {
-    let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
-    let ep: i64[] = g_hub_ep[..];
-    let rx: i64 = hub_px();
-    let ry: i64 = hub_py();
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i, ex, ey, ev, ep);
-        let enx: i64 = ex[i] >> 8;
-        if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
-            if (g_hub_dash_t > 0 || g_hub_grace > 0) {
-                ek[i] = EK_NONE;     // the dash streak does 1 damage to whatever it touches
-                sfx_hit();
-            } else {
-                hub_hurt(rx + 3 < enx + 4 ? -1 : 1);
-            }
-        }
-    }
-}
-
-// spikes: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1)
+// spikes and Hush veils: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1);
+// a veil is harmless while dashing (and for the afterglow)
 fn hub_hazard_tick() {
     if (g_hub_inv > 0) { g_hub_inv -= 1; }
-    if (!hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_SPIKE)) { return; }
+    let x: i64 = hub_px();
+    let y: i64 = hub_py();
+    let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
+    if (!bad && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
+    if (!bad) { return; }
     if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
     g_hub_x = g_hub_safe_x * FP;
     g_hub_y = g_hub_safe_y * FP;
@@ -211,6 +218,7 @@ fn hub_interact_tick() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
@@ -225,6 +233,10 @@ fn hub_interact_tick() {
             g_hub_lit = true;
             play_jingle(0);
             hub_msg(2);
+            return;
+        }
+        if (ek[i] == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
+            hub_shrine(ep[i]);
             return;
         }
         if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
@@ -249,4 +261,45 @@ fn hub_lantern_of(r: i64) -> i64 {
         if (HUB_LANT_ROOM[i] == r) { return i; }
     }
     return 0;
+}
+
+// UP at a shrine teaches its ability (once): it is saved, and the ability scroll says how to use it
+fn hub_shrine(a: i64) {
+    if (hub_ability(a)) { return; }
+    sv_set_field(SAV_PROGRESS, a, 1, 1);
+    sv_commit();
+    g_hub_scroll = a + 1;
+    g_hub_state = HS_SCROLL;
+    play_jingle(0);
+}
+
+// touching a starmote, a dew heart or the map scroll takes it; each is saved on the spot
+fn hub_pickup_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k != EK_MOTE && k != EK_HEART && k != EK_SCROLL) { continue; }
+        let enx: i64 = ex[i] >> 8;
+        if (rx + HB_W <= enx || rx >= enx + 8 || ry + HB_H <= ey[i] || ry >= ey[i] + 8) { continue; }
+        ek[i] = EK_NONE;
+        if (k == EK_MOTE) {
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (4 + ep[i]));
+            hub_msg(3);
+        } else if (k == EK_HEART) {
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << ep[i]);
+            sv_set_field(SAV_POS, 3, 7, sv_field(SAV_POS, 3, 7) + 1);
+            g_hub_hp = hub_maxhp();
+            hub_msg(4);
+        } else {
+            sv_set_field(SAV_PROGRESS, 8, 1, 1);
+            hub_msg(5);
+        }
+        sv_commit();
+        play_jingle(0);
+    }
 }
