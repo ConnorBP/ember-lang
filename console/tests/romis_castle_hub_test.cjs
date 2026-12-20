@@ -20,9 +20,15 @@ const path = require('path');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const FULL = process.env.ROMI_SWEEP === 'full';
-// ROMI_HUB_PART splits the file for CI (plan 8.9: no default run over 90 s in one file): a = sections 1-3 (model, tables, reach search), b = section 4 (the graph per ability set), c = sections 5-7 (route, controls, lag); default all
+// ROMI_HUB_PART splits the file for CI (plan 8.9: no part over 90 s): a = sections 1-3 (model, tables, reach search), b = the graph per ability set, c = the gate leaks and L1, d = the route at lag 0, e = the mash and walker controls,
+// f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2, h = the Thimble Guard on L4's floor and the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
 const PART = process.env.ROMI_HUB_PART || 'all';
+// the sweep cells: default lags {0, 2, 4} x offsets {0, 1} (parts s0..s5, one cell each); full lags 0..4 x offsets 0..15 (parts s0..s79, the seeds {1, 7, 1234, 99991} rotating over the cells)
+const SWEEP = []; for (const lag of FULL ? [0, 1, 2, 3, 4] : [0, 2, 4]) for (let off = 0; off < (FULL ? 16 : 2); off++) SWEEP.push([lag, off, [1, 7, 1234, 99991][SWEEP.length % 4]]);
+const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].concat(SWEEP.map((_, i) => 's' + i));
+if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..h or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
 const want = (p) => PART === 'all' || PART === p;
+const wantSweep = PART === 'all' ? SWEEP.map((_, i) => i) : /^s\d+$/.test(PART) ? [+PART.slice(1)] : [];
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs'));
 const HM = require(path.join(BOTS, 'hub_model.cjs'));
@@ -56,34 +62,6 @@ async function main() {
   const start = (prog, extra) => { const over = Object.assign({ 1: (1 << 10) | (prog || 0) }, extra || {}); return S.start(INSTR, { saves: lib.validBlock(over) }); };
   const toHub = () => { S.idle(4); S.st(A); S.idle(70); return S.st(0); };
   const world = new RT.World(cart, EXITS);
-  const sect6b = () => {
-  // =================================================================================================================================
-  section('6b. stand-and-cast controls: a caster who never moves must not win the foes that ask for a decision');
-  {
-    // press B every 19 ticks (a metronome faster than the cooldown) after one tick of the walk toward the foe, then nothing else, for 1,500 ticks
-    const stand = (ab, room, x, dirMask) => {
-      start(ab); toHub(); S.tp(room, x, 120); S.st(dirMask);
-      let s = null, lost = 0, last = null, alive = 0, hp0 = 3;
-      for (let t = 0; t < 1500; t++) { s = S.st(t % 19 === 0 ? B : 0); if (s.mode !== 1) break; }
-      for (let i = 0; i < 6; i++) if (s.mode === 1 && (s['e' + i + 'k'] === 7 || s['e' + i + 'k'] === 8)) alive++;
-      return { alive, hp: s.mode === 1 ? s.hp : 0, room: s.room, mode: s.mode };
-    };
-    // H3: the Rattlekeys glance bolts off in the air and hop onto a standing caster; the room is not cleared without losing a heart
-    const h3 = stand(1, 6, 8, R);
-    check(h3.alive > 0 || h3.hp < 3 || h3.mode !== 1, 'H3: a caster standing at the door does not clear the Rattlekeys for free (keys left ' + h3.alive + ', hearts ' + h3.hp + ')');
-    // H2 and L4: a Thimble Guard faces a caster on its row within 56 px, so a metronome from the door does not kill it
-    let guardsAlive = 0, guardRuns = 0;
-    for (const [room, x] of [[5, 126], [5, 134], [5, 140], [5, 150], [10, 142], [10, 150]]) {
-      const r = stand(1, room, x, L); guardRuns++;
-      if (r.alive > 0 || r.hp < 3) guardsAlive++;     // a guard left alive, or its death cost a heart (the lunge reaches a caster who waits)
-      else console.log('   a caster standing at x ' + x + ' in ' + ROOMS[room] + ' cleared its guards for free (hearts ' + r.hp + ')');
-    }
-    check(guardsAlive === guardRuns, 'a metronome caster from each doorway does not clear the Thimble Guards for free in 1,500 ticks: a guard stays alive or a heart is lost (' + guardsAlive + ' of ' + guardRuns + ' runs)');
-    console.log('   stand-and-cast: H3 keys left ' + h3.alive + ' hearts ' + h3.hp + '; guards alive in ' + guardsAlive + ' of ' + guardRuns + ' runs');
-  }
-
-  };
-  if (process.env.ROMI_ONLY === '6b') { sect6b(); console.log('failures ' + failures); process.exit(failures ? 1 : 0); }
 
   // =================================================================================================================================
   section('1. the model against the cart');
@@ -213,6 +191,20 @@ async function main() {
     console.log('   ' + NGATES + ' gates: ' + [1, 2, 3].map((k) => 'kind ' + k + ' x' + Array.from({ length: NGATES }, (_, i) => gateOf(i)).filter((g) => g.kind === k).length).join(', '));
   }
 
+  // every room of the room table (plan 2.2) holds its listed enemies and secret, nothing more
+  if (want('a')) {
+    const EK = (n) => cart.C['EK_' + n];
+    const EXPECT = { 0: ['DUST'], 1: ['DUST', 'DUST'], 2: ['KITE', 'MOTE', 'HEART'], 3: ['LANTERN', 'CHALK', 'HIDE'], 4: ['SNAIL', 'SNAIL'], 5: ['GUARD', 'MOTE', 'CHALK', 'ARCH'], 6: ['KEY', 'KEY', 'ARCH', 'MOTE'],
+      7: ['KITE', 'KITE', 'SHRINE', 'MOTE'], 8: ['CHALK', 'HEART'], 9: ['LANTERN', 'SCROLL', 'SPOUT', 'SPOUT'], 10: ['GUARD', 'GUARD', 'SHRINE', 'MOTE'] };
+    let badRows = 0;
+    for (let r = 0; r < 11; r++) {
+      const got = []; for (let i = 0; i < ENTS.length / 5; i++) if (ENTS[i * 5] === r) got.push(ENTS[i * 5 + 1]);
+      const want2 = EXPECT[r].map(EK).sort((x, y) => x - y), have = got.sort((x, y) => x - y);
+      if (want2.join() !== have.join()) { badRows++; console.log('   ' + ROOMS[r] + ' holds kinds ' + have.join() + ', the room table lists ' + want2.join()); }
+    }
+    check(badRows === 0, 'each room holds the enemies, fixtures and secret its room-table row lists (' + badRows + ' rows differ)');
+  }
+
   // =================================================================================================================================
   section('3. the enumerated reach search');
   if (want('a')) {
@@ -253,14 +245,14 @@ async function main() {
   section('4. the room graph per ability set, and a way back to a lantern');
   const g0node = world.nodeAt(0, 136, 112);
   const lantNodes = [world.nodeAt(3, LANT_TX[0] * 8 + 2, (LANT_TY[0] + 2) * 8), world.nodeAt(9, LANT_TX[1] * 8 + 2, (LANT_TY[1] + 2) * 8)];
-  const shrineNode = { 1: world.nodeAt(7, 120, 120), 3: world.nodeAt(10, 4, 48) };
+  const shrineNode = { 1: world.nodeAt(7, 120, 120), 3: world.nodeAt(10, 10, 48) };
   if (want('b')) {
-    const want = { 0: 'G0,G1,G2,H0,H1,H2,H3,B2', 1: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4', 3: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4' };
+    const expect = { 0: 'G0,G1,G2,H0,H1,H2,H3,B2', 1: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4', 3: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4' };
     let softlocks = 0;
     for (const ab of [0, 1, 3]) {
       const seen = world.reach([g0node], ab);
       const rs = [...world.roomsOf(seen)].sort((a, b) => a - b).map((r) => ROOMS[r]).join(',');
-      check(rs === want[ab], 'ability set ' + ab + ' reaches ' + want[ab] + ' (got ' + rs + ')');
+      check(rs === expect[ab], 'ability set ' + ab + ' reaches ' + expect[ab] + ' (got ' + rs + ')');
       // a lantern is reachable from every place the set reaches
       let stuck = 0;
       for (const [k, v] of seen) {
@@ -273,96 +265,131 @@ async function main() {
     check(softlocks === 0, 'every place has a way back to a lantern at every ability prefix (' + softlocks + ' do not)');
     check(world.reach([g0node], 0).has('7:' + shrineNode[1].id), 'the Flutter shrine is reachable without any ability');
     check(world.reach([g0node], 1).has('10:' + shrineNode[3].id), 'the Glide shrine is reachable with Flutter alone');
-    // each gate's far foothold is absent from the reach graph without the gate's ability, by any path (not only across the gate's own footholds)
-    {
-      let leaks = 0, unreached = 0;
-      for (let i = 0; i < NGATES; i++) {
-        const g = gateOf(i);
-        if (g.kind === 3) continue;
-        const need = g.kind === 2 ? 3 : (1 << g.ab), lack = g.kind === 2 ? 1 : 0;
-        const onB = (n) => n.room === g.room && n.feet === g.by * 8 && n.x1 + 5 >= g.b0 * 8 && n.x0 <= g.b1 * 8 + 7;
-        const without = world.reach([g0node], lack), withAb = world.reach([g0node], need);
-        const inW = [...withAb.values()].some((v) => onB(v.node)), inWo = [...without.values()].some((v) => onB(v.node));
-        if (!inW) { unreached++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is not reached even with the ability'); }
-        if (inWo) { leaks++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is reached WITHOUT the ability'); }
-      }
-      check(unreached === 0, 'every gate\'s far foothold is reached with its ability (' + unreached + ' are not)');
-      check(leaks === 0, 'no gate\'s far foothold is reached without its ability, by any path (' + leaks + ' leak)');
-      // L1: the cobwebs hold a hop-only player at the entry ledge: a leap to the first plank (feet 64) exists once they are burnt and does not while they stand (a Flutter jump out of the web is the other way up: L1 is the cobweb lesson, a breather)
-      const w2 = new RT.World(cart, EXITS, { webs: true });
-      const hasStep = (wd) => { const ln = wd.nodeAt(8, 150, 80); return !!ln && [...wd.edges(ln, 0).values()].some((e) => e.to.room === 8 && e.to.feet === 64); };
-      check(hasStep(world) && !hasStep(w2), 'L1: the entry ledge reaches the first plank only once its webs are burnt (burnt ' + hasStep(world) + ', webs kept ' + hasStep(w2) + ')');
-    }
     const noL = world.reach([g0node], 0);
     check(![...noL.keys()].some((k) => +k.split(':')[0] >= 8), 'L1, L3 and L4 stay closed without Flutter');
+  }
+  if (want('c')) {
+    // each gate's far foothold is absent from the reach graph without the gate's ability, by any path (not only across the gate's own footholds)
+    let leaks = 0, unreached = 0;
+    for (let i = 0; i < NGATES; i++) {
+      const g = gateOf(i);
+      if (g.kind === 3) continue;
+      const need = g.kind === 2 ? 3 : (1 << g.ab), lack = g.kind === 2 ? 1 : 0;
+      const onB = (n) => n.room === g.room && n.feet === g.by * 8 && n.x1 + 5 >= g.b0 * 8 && n.x0 <= g.b1 * 8 + 7;
+      const without = world.reach([g0node], lack), withAb = world.reach([g0node], need);
+      const inW = [...withAb.values()].some((v) => onB(v.node)), inWo = [...without.values()].some((v) => onB(v.node));
+      if (!inW) { unreached++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is not reached even with the ability'); }
+      if (inWo) { leaks++; console.log('   gate ' + i + ' (' + ROOMS[g.room] + '): the far foothold is reached WITHOUT the ability'); }
+    }
+    check(unreached === 0, 'every gate\'s far foothold is reached with its ability (' + unreached + ' are not)');
+    check(leaks === 0, 'no gate\'s far foothold is reached without its ability, by any path (' + leaks + ' leak)');
+    // L1 (plan 2.2: burn cobweb to make a jump possible): with the webs standing, Flutter, or Flutter and Glide, never gets from the entry ledge to L3; burnt, it does
+    const w2 = new RT.World(cart, EXITS, { webs: true });
+    const ledgeW = w2.nodeAt(8, 150, 80), ledgeB = world.nodeAt(8, 150, 80);
+    const reachesL3 = (wd, nd, ab) => [...wd.reach([nd], ab, null, null, new Set([8])).values()].some((v) => v.node.room === 9);
+    for (const ab of [1, 3]) check(!reachesL3(w2, ledgeW, ab), 'L1: with the webs standing the entry ledge does not reach L3 (ability set ' + ab + ')');
+    for (const ab of [1, 3]) check(reachesL3(world, ledgeB, ab), 'L1: with the webs burnt the entry ledge reaches L3 (ability set ' + ab + ')');
+    // the same on the cart: the route bot from the entry ledge with every B stripped (it plans on the standing webs) never gets to L3; with its casts it does
+    const l1run = (casts) => {
+      start(1); toHub(); S.tp(8, 150, 80);
+      const Rn = new RT.Runner(S, casts ? world : w2);
+      const st0 = Rn.step.bind(Rn); if (!casts) Rn.step = (m) => st0(m & ~B);
+      Rn.noHunt = true; Rn.roomsOnly = new Set([8, 9]);
+      for (let i = 0; i < 20; i++) Rn.step(0);
+      const ok = Rn.goto((n) => n.room === 9, 14) && Rn.s.room === 9;
+      return { ok, ticks: Rn.masks.length };
+    };
+    const noCast = l1run(false), withCast = l1run(true);
+    check(!noCast.ok, 'L1 control: the entry ledge with every cast disabled never reaches L3 (' + noCast.ticks + ' ticks, room reached ' + noCast.ok + ')');
+    check(withCast.ok, 'L1: the same start with the bot\'s four casts (west, east, UP, UP) reaches L3 (' + withCast.ticks + ' ticks)');
+    console.log('   L1 webs: no cast reaches L3 ' + noCast.ok + ' (' + noCast.ticks + ' ticks); with the four casts ' + withCast.ok + ' (' + withCast.ticks + ' ticks)');
   }
 
   if (process.env.ROMI_UPTO === '4') { console.log('stopped after section 4 (ROMI_UPTO): ' + failures + ' failures'); process.exit(failures ? 1 : 0); }
   // =================================================================================================================================
-  section('5. the route bot: TITLE to Flutter to Glide with real masks, a save and a resume');
-  const routeRun = (lag, offset) => {
-    start(0); S.idle(0);
+  // the route in segments (plan 8.4): each gated segment starts from the lantern before it, from a save the cart itself wrote (slots as the cart left them
+  // at that lantern), so the sweep re-runs one segment, not the whole route
+  const SEG_SAVES = [{ 1: 1 << 10 }, { 1: 33792, 3: 11 }, { 1: 33793, 3: 155 }, { 1: 33793, 2: 1, 3: 955 }];
+  const SEG_NAMES = ['title to the first lantern (H0)', 'the first lantern to the Flutter shrine (B2)', 'Flutter to the second lantern (L3)', 'the second lantern to the Glide shrine (L4)'];
+  const goalLantern1 = (n) => n.room === 3 && n.feet === 120 && n.x1 >= 36 && n.x0 <= 50;
+  const goalFlutter = (n) => n.room === 7 && n.feet === 120 && n.x1 >= 115 && n.x0 <= 135;
+  const goalLantern2 = (n) => n.room === 9 && n.feet === 120 && n.x1 >= 106 && n.x0 <= 122;
+  const goalGlide = (n) => n.room === 10 && n.feet === 48 && n.x0 <= 10;
+  const lightLantern = (Rn, x) => { Rn.settle(100); Rn.walkTo(x); Rn.step(U); Rn.step(0); Rn.idle(4 + (Rn.lag || 0)); return Rn.s.lit === 1; };
+  const useShrine = (Rn, goal, exp) => {
+    if (!Rn.goto(goal, 160)) return false;
+    Rn.settle(100); Rn.step(U); Rn.step(0); Rn.idle((Rn.lag || 0) + 3);
+    let k = 0; while (Rn.s.hstate !== 0 && k++ < 400) Rn.step(k % 20 === 5 ? A : 0);
+    Rn.idle(4);
+    return Rn.ab() === exp;
+  };
+  const doSeg = (Rn, k) => k === 0 ? Rn.goto(goalLantern1, 90) && lightLantern(Rn, 42) : k === 1 ? useShrine(Rn, goalFlutter, 1) : k === 2 ? Rn.goto(goalLantern2, 160) && lightLantern(Rn, 114) : useShrine(Rn, goalGlide, 3);
+  // a runner on a fresh session: the title, a few idle ticks of offset, A (the continue / the intro is marked seen), the fade
+  const newRunner = (saves, lag, offset, seed) => {
+    S.start(INSTR, { seed: seed || 1, saves: lib.validBlock(saves) }); S.idle(0);
     const Rn = new RT.Runner(S, world);
     Rn.lag = lag || 0; Rn.lagQ = new Array(Rn.lag).fill(0);
-    // from the title: a few idle ticks, a press of A (the intro is marked seen in the save), the fade
     for (let i = 0; i < (offset || 0); i++) Rn.step(0);
     Rn.s = null;
     for (let i = 0; i < 4; i++) Rn.step(0);
     Rn.step(A); for (let i = 0; i < 70; i++) Rn.step(0);
-    const out = { Rn, ok: false, log: [] };
+    return Rn;
+  };
+  // the whole route in one session (lag 0), or one segment k from its lantern
+  const routeRun = (lag, offset) => {
+    const Rn = newRunner(SEG_SAVES[0], lag, offset);
+    const out = { Rn, ok: false, log: [], seg: [] };
     Rn.log = (m) => { if (/^leg/.test(m)) out.log.push(m); };
-    const goal1 = (n) => n.room === 3 && n.feet === 120 && n.x1 >= 36 && n.x0 <= 50;
-    // the first lantern, in H0: UP lights it and saves
-    out.lit = Rn.goto(goal1, 90) && (() => { Rn.settle(100); Rn.walkTo(42); Rn.step(U); Rn.step(0); Rn.idle(4 + (Rn.lag || 0)); return Rn.s.lit === 1; })();
-    const shrine = (goal, exp) => {
-      if (!Rn.goto(goal, 160)) return false;
-      Rn.settle(100); Rn.step(U); Rn.step(0); Rn.idle((Rn.lag || 0) + 3);
-      let k = 0; while (Rn.s.hstate !== 0 && k++ < 400) Rn.step(k % 20 === 5 ? A : 0);
-      Rn.idle(4);
-      return Rn.ab() === exp;
-    };
-    out.flutter = shrine((n) => n.room === 7 && n.feet === 120 && n.x1 >= 115 && n.x0 <= 135, 1);
-    out.glide = out.flutter && shrine((n) => n.room === 10 && n.feet === 48 && n.x0 <= 6, 3);
-    out.ok = out.flutter && out.glide;
+    for (let k = 0; k < 4; k++) { const t0 = Rn.masks.length; out.seg[k] = doSeg(Rn, k); out.seg[k + 4] = Rn.masks.length - t0; if (!out.seg[k]) break; }
+    out.lit = out.seg[0]; out.flutter = out.seg[1]; out.lit2 = out.seg[2]; out.glide = out.seg[3];
+    out.ok = !!(out.lit && out.flutter && out.lit2 && out.glide);
     return out;
   };
+  const segRun = (k, lag, offset, seed) => {
+    const Rn = newRunner(SEG_SAVES[k], lag, offset, seed);
+    const ok = doSeg(Rn, k);
+    return { Rn, ok };
+  };
   let base;
-  if (want('c')) {
+  section('5. the route bot: TITLE to Flutter to Glide with real masks (fights included), a save and a resume');
+  if (want('d')) {
     base = routeRun(0, 0);
     check(base.lit, 'the route lights the first lantern in H0');
     check(base.flutter, 'the route obtains Flutter at the B2 shrine');
+    check(base.lit2, 'the route lights the second lantern in L3');
     check(base.glide, 'the route obtains Glide at the L4 shrine');
     const Rn = base.Rn;
     const deaths = (Rn.S.slot(2) >> 6) & 1023;
     check(Rn.S.slot(1) % 16 === 3, 'the save holds Flutter and Glide (SAV_PROGRESS bits ' + (Rn.S.slot(1) & 15) + ')');
     const legs = base.log.length;
-    console.log('   route: ' + Rn.masks.length + ' ticks (' + (Rn.masks.length / 60).toFixed(0) + ' s of play), ' + legs + ' legs, ' + Rn.fails + ' failed attempts, ' + deaths + ' deaths, hearts ' + Rn.s.hp + ' on arrival');
-    check(Rn.masks.length > 4000 && Rn.masks.length < 40000, 'the route takes a plausible time (' + Rn.masks.length + ' ticks)');
-    // the per-tick cost of the whole route: room-flip ticks (the tick of an edge crossing and the two after) apart from the rest
+    console.log('   route: ' + Rn.masks.length + ' ticks (' + (Rn.masks.length / 60).toFixed(0) + ' s of play; segments ' + base.seg.slice(4).join(' / ') + '), ' + legs + ' legs, ' + Rn.fails + ' failed attempts, ' + deaths + ' deaths, hearts ' + Rn.s.hp + ' on arrival');
+    check(Rn.masks.length > 3000 && Rn.masks.length < 40000, 'the route takes a plausible time (' + Rn.masks.length + ' ticks)');
+    // the per-tick cost of the whole route. A flip is the two frozen ticks of a room change between two neighbours, found from the cart's own flip flag (the dump's pend
+    // field: the tick before the room changes shows pend >= 0). Nothing is classified by cost (a cost rule reported 0 flips once the cuts took them under it). A room
+    // change with no flag (the wake after a death) is a whole-room load behind the curtain: a hub entry.
     const u = S.units.slice(-Rn.masks.length);
-    const flip = new Array(u.length).fill(false);
-    const adj = (a, b) => [0, 1, 2, 3].some((d) => EXITS[a * 4 + d] === b);
-    for (let t = 1; t < u.length; t++) if (Rn.roomAt[t] !== Rn.roomAt[t - 1] && adj(Rn.roomAt[t - 1], Rn.roomAt[t]) && u[t - 1] > 22000) { flip[t] = true; if (t > 0) flip[t - 1] = true; if (t + 1 < u.length) flip[t + 1] = true; }
-    const hubEntry = new Array(u.length).fill(false);
-    for (let t = 1; t < u.length; t++) if (Rn.roomAt[t] !== Rn.roomAt[t - 1] && (!adj(Rn.roomAt[t - 1], Rn.roomAt[t]) || u[t - 1] <= 22000)) for (let k = -3; k <= 6; k++) if (t + k >= 0 && t + k < u.length) hubEntry[t + k] = true;
+    const pendAt = Rn.pendAt.slice(-u.length), hpAt = Rn.hpAt.slice(-u.length);
+    const flip = new Array(u.length).fill(false), hubEntry = new Array(u.length).fill(false);
+    for (let t = 1; t < u.length; t++) {
+      // a death wake in the same room (hearts 0 -> full, the lantern's room) is a hub entry too
+      if (hpAt[t - 1] === 0 && hpAt[t] > 0) { for (let k = -3; k <= 6; k++) if (t + k >= 0 && t + k < u.length) hubEntry[t + k] = true; continue; }
+      if (Rn.roomAt[t] === Rn.roomAt[t - 1]) continue;
+      if (pendAt[t - 1]) { flip[t] = true; flip[t - 1] = true; if (t + 1 < u.length) flip[t + 1] = true; }
+      else for (let k = -3; k <= 6; k++) if (t + k >= 0 && t + k < u.length) hubEntry[t + k] = true;
+    }
     const entryMax = Math.max.apply(null, u.filter((_, i) => hubEntry[i]).concat([0]));
     const play = u.filter((_, i) => !flip[i] && !hubEntry[i] && i > 90), flips = u.filter((_, i) => flip[i] && !hubEntry[i]);
     const pct = (a, q) => a.slice().sort((x, y) => x - y)[Math.floor(a.length * q)];
     const mxP = Math.max.apply(null, play), mxF = Math.max.apply(null, flips);
-    { let bi = -1; for (let i = 91; i < u.length; i++) if (!flip[i] && !hubEntry[i] && (bi < 0 || u[i] > u[bi])) bi = i; console.log('   costliest play tick: #' + bi + ' in ' + ROOMS[Rn.roomAt[bi]] + ' with ' + u[bi] + ' units (the tick before: ' + u[bi - 1] + ', after ' + u[bi + 1] + ')'); }
+    { let bi = -1; for (let i = 91; i < u.length; i++) if (!flip[i] && !hubEntry[i] && (bi < 0 || u[i] > u[bi])) bi = i;
+    console.log('   costliest play tick: #' + bi + ' in ' + ROOMS[Rn.roomAt[bi]] + ' with ' + u[bi] + ' units (the tick before: ' + u[bi - 1] + ', after ' + u[bi + 1] + ')'); }
     console.log('   cost over the route (instrumented tick, units): play ticks max ' + mxP + ' p99 ' + pct(play, 0.99) + ' p50 ' + pct(play, 0.5) + '; hub-entry and respawn ticks (a room change after a fade) max ' + entryMax + '; flip ticks (' + flips.length + ') max ' + mxF + ' p50 ' + pct(flips, 0.5) + '  [wasm2js ~0.28 ms per 1,000 units: play max ' + (mxP * 0.00028).toFixed(1) + ' ms, flip max ' + (mxF * 0.00028).toFixed(1) + ' ms; the 8 ms cutoff is ~28,000 units]');
-    check(mxP <= 32000, 'no play tick of the route costs more than 32,000 units (the wasm2js 8 ms cutoff is ~28,000: the p99 over it is queued in TODO, TICK-HEADROOM) (' + mxP + ')');
-    check(mxF <= 31000, 'no flip tick of the route costs more than 31,000 units (' + mxF + ')');
+    check(flips.length >= 20 && isFinite(mxF), 'the route has flip ticks to measure (' + flips.length + ' found from the flip flag; the death wakes are hub entries, not flips)');
+    check(play.length > 2000 && mxP <= 28000, 'no play tick of the route costs more than 28,000 units, the wasm2js 8 ms cutoff (' + mxP + ' of ' + play.length + ' ticks)');
+    check(mxF <= 28000, 'no flip tick of the route costs more than 28,000 units (' + mxF + ' of ' + flips.length + ' ticks)');
     // route distinctness by ordered action signature: a room's legs, as (direction, hold bucket, flutter) strings, must differ from every other room's
-    const sig = {};
-    for (const l of base.log) {
-      const mm = l.match(/(\w+)#(\d+)@\S+ -> (\w+)#(\d+) ran/);
-      if (!mm) continue;
-    }
     const legsByRoom = {};
-    for (const [k, e] of world.edgeCache) { /* keys only: cost is shared */ }
     const used = Rn.usedLegs || [];
-    // the executed legs carry their candidates: group them by the room they start in
     for (const u2 of used) { (legsByRoom[u2.room] = legsByRoom[u2.room] || []).push((u2.cand.dir === R ? 'R' : 'L') + (u2.cand.h < 0 ? (u2.cand.h === -2 ? 'd' : 'w') : 'j' + (u2.cand.h > 20 ? 'L' : u2.cand.h > 8 ? 'M' : 'S')) + (u2.cand.f > 0 ? 'f' : '')); }
     const sigs = Object.keys(legsByRoom).map((r) => ROOMS[r] + ':' + legsByRoom[r].join(','));
     const seenSig = new Map(); let dup = 0;
@@ -370,18 +397,18 @@ async function main() {
     check(dup === 0, 'no two rooms of the route share an ordered action signature (' + dup + ' do)');
     console.log('   action signatures (R/L, w walk-off, d drop, jS/jM/jL hop length, f flutter): ' + sigs.join(' | '));
 
-    // the save and the resume: a fresh session on the same slots, from the title
+    // the save and the resume: a fresh session on the same slots, from the title (the last lantern lit is L3's)
     const slots = S.slots();
     const b2 = lib.validBlock({}).map(([i]) => [i, slots[i]]);
     S.start(INSTR, { saves: b2 });
     S.idle(4); S.st(A); S.idle(70); const s = S.st(0);
-    check(s.mode === 1 && s.room === 3 && S.slot(1) % 16 === 3, 'resume: the title continues in H0 at the lantern with both abilities (room ' + s.room + ', mode ' + s.mode + ')');
+    check(s.mode === 1 && s.room === 9 && S.slot(1) % 16 === 3, 'resume: the title continues in L3 at the second lantern with both abilities (room ' + s.room + ', mode ' + s.mode + ')');
     check(s.hp === s.maxhp, 'resume: hearts are full');
 
     // the route's masks on the real, un-instrumented bundle at the real limits (plan 8.2, 10.3): no trap, p99 <= 150,000 and max <= 300,000 units a tick, and the wall time of a tick on this module
     {
       const X = new lib.Sess(S.M);
-      X.start(bundle, { real: true, saves: lib.validBlock({ 1: (1 << 10) | 0 }) });
+      X.start(bundle, { real: true, saves: lib.validBlock(SEG_SAVES[0]) });
       const ms = [];
       let trapped = null;
       try { for (const m of Rn.masks) { const t1 = process.hrtime.bigint(); X.tick(m); ms.push(Number(process.hrtime.bigint() - t1) / 1e6); } } catch (e) { trapped = e.message; }
@@ -395,7 +422,7 @@ async function main() {
     {
       const sig = (seed) => {
         const X = new lib.Sess(S.M);
-        X.start(INSTR, { seed, saves: lib.validBlock({ 1: (1 << 10) | 0 }) });
+        X.start(INSTR, { seed, saves: lib.validBlock(SEG_SAVES[0]) });
         const out = [];
         for (const m of Rn.masks) { const d = X.st(m); out.push(d.mode === 1 ? d.room + ',' + d.x + ',' + d.y + ',' + d.hp + ',' + d.e0x + ',' + d.e1x : 'm' + d.mode); }
         return out.join('|');
@@ -406,57 +433,70 @@ async function main() {
 
   // =================================================================================================================================
   section('6. negative controls');
-  if (want('c')) {
-    // the starting places of the controls: the Castle start (G0, east of the hedge), G1's floor, and B2 just after the fall in (the Flutter shrine is 70 px away)
-    const STARTS = [['G0 start', null], ['G1 floor', [1, 150, 112]], ['B2 entry', [7, 58, 120]]];
-    const begin = (st) => { start(0); toHub(); if (st) { S.tp(st[0], st[1], st[2]); } return S.st(0); };   // S.tp keeps the room's entities: the Flutter shrine and the Kites are really there
-    const order = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 5, 7: 5, 8: 6, 9: 7, 10: 7 };
-    // the hardware-legal mash family: a held direction or diagonal with A and B toggled at periods 2, 4, 8 and 16 (UP is in the diagonals: it presses the shrine)
-    const dirs = [R, L, R | U, L | U, R | D, L | D];
-    const periods = FULL ? [2, 4, 8, 16] : [2, 4, 8, 16];
+  // the starting places of the controls: the Castle start (G0, east of the hedge), G1's floor, B2 just after the fall in (the Flutter shrine is 70 px away), the H0 lantern and H1's floor
+  const STARTS = [['G0 start', null], ['G1 floor', [1, 150, 112]], ['B2 entry', [7, 58, 120]], ['H0 lantern', [3, 60, 120]], ['H1 floor', [4, 100, 120]]];
+  const begin = (st) => { start(0); toHub(); if (st) { S.tp(st[0], st[1], st[2]); } return S.st(0); };   // S.tp keeps the room's entities: the Flutter shrine and the Kites are really there
+  const order = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 5, 7: 5, 8: 6, 9: 7, 10: 7 };
+  if (want('e')) {
+    // the hardware-legal mash family (plan 8.1): a held direction or diagonal with A and B toggled together at periods P
+    const dirs = FULL ? [0, L, R, U, D, L | U, R | U, L | D, R | D] : [0, R, L, R | U];
+    const periods = FULL ? [2, 4, 8, 16] : [2, 8];
     const ticks = FULL ? 3000 : 900;
     { const sb = begin(STARTS[2][1]); const kinds = []; for (let i = 0; i < 6; i++) kinds.push(sb['e' + i + 'k']); check(kinds.includes(13) && kinds.includes(6), 'the B2 control start keeps the Flutter shrine and the Kites in the room (entity kinds ' + kinds.join(',') + ')'); }
     let abilityMax = 0, farthest = 0, g1Best = 999, runs = 0, spent = 0;
     const closest = {};
-    for (const [sname, st] of STARTS) {
+    const note = (sname, sx) => { if (sx.mode === 1 && order[sx.room] > farthest) farthest = order[sx.room]; if (sx.mode === 1 && sx.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], Math.abs(sx.x / 256 - 120)); };
+    for (const [sname, st] of STARTS.slice(0, 3)) {
       for (const d of dirs) for (const p of periods) for (const phase of (st && sname !== 'G1 floor' ? [0] : [0, 1])) {
         let s = begin(st);
         for (let t = 0; t < ticks; t++) {
-          const a = (Math.floor((t + phase * p) / p) % 2 === 0) ? A : 0, b = (Math.floor((t + phase * 3) / (p * 2)) % 2 === 0) ? B : 0;
-          s = S.st(d | a | b);
+          // A and B pressed together for p/2 ticks and released for p/2
+          const both = (Math.floor((t + phase * p) / (p / 2)) % 2 === 0) ? (A | B) : 0;
+          s = S.st(d | both);
           if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
-          if (s.mode === 1 && order[s.room] > farthest) farthest = order[s.room];
-          if (s.mode === 1 && s.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], Math.abs(s.x / 256 - 120));
+          note(sname, s);
         }
         runs++; spent += ticks;
         abilityMax = Math.max(abilityMax, S.slot(1) & 15);
       }
     }
+    // A and B on different periods (the older family: kept)
+    for (const [sname, st] of STARTS.slice(0, 3)) for (const d of [R, L]) for (const p of [4, 8, 16]) for (const phase of (sname !== 'G1 floor' ? [0] : [0, 1])) {
+      let s = begin(st);
+      for (let t = 0; t < ticks; t++) {
+        const a = (Math.floor((t + phase * p) / p) % 2 === 0) ? A : 0, b = (Math.floor((t + phase * 3) / (p * 2)) % 2 === 0) ? B : 0;
+        s = S.st(d | a | b);
+        if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
+        note(sname, s);
+      }
+      runs++; spent += ticks; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
+    }
     // held alone: every single button, and the pairs of A and B, held for the whole run
-    for (const [sname, st] of STARTS) for (const m of [A, B, A | B, L, R, U, D, L | A, R | A, U | A, U | B, ST, SE]) {
-      begin(st); for (let t = 0; t < 600; t++) { const sx = S.st(m); if (sx.mode === 1 && order[sx.room] > farthest) farthest = order[sx.room]; if (sx.mode === 1 && sx.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], Math.abs(sx.x / 256 - 120)); }
+    for (const [sname, st] of STARTS.slice(0, 3)) for (const m of [A, B, A | B, L, R, U, D, L | A, R | A, U | A, U | B, ST, SE]) {
+      begin(st); for (let t = 0; t < 600; t++) note(sname, S.st(m));
       runs++; spent += 600; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     // the plan 8.1 legal walker: every N ticks a seeded new mask (any direction or none, A, B, UP, DOWN), N = 4, 15 and 60
-    for (const [sname, st] of STARTS) for (const N of [4, 15, 60]) for (const seed of [1, 2, 3]) {
+    for (const [sname, st] of STARTS) for (const N of [4, 15, 60]) for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
       begin(st); const rnd = HM.lcg(seed * 7919 + N); let mk = 0;
-      for (let t = 0; t < 900; t++) {
+      for (let t = 0; t < (FULL ? 1500 : 600); t++) {
         if (t % N === 0) { const r = rnd(); mk = ([0, L, R, L | U, R | U, D, L | D, R | D][r % 8]) | ((r >> 4) & 1 ? A : 0) | ((((r >> 5) & 3) === 0) ? B : 0) | ((r >> 8) % 7 === 0 ? U : 0); }
-        const sx = S.st(mk); if (sx.mode === 1 && order[sx.room] > farthest) farthest = order[sx.room]; if (sx.mode === 1 && sx.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], Math.abs(sx.x / 256 - 120));
+        note(sname, S.st(mk));
       }
-      runs++; spent += 900; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
+      runs++; spent += FULL ? 1500 : 600; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     check(abilityMax === 0, 'the mash family never obtains Flutter or any ability (abilities held: ' + abilityMax + ')');
     check(g1Best > 40, 'the mash family never stands above the third rung of G1 (highest standing feet y ' + g1Best + ', need > 40)');
     check(farthest <= 5, 'the mash family stays out of H1 and beyond except by the B2 start (farthest ' + farthest + ')');
-    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 3 starts; no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
+    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 5 starts; no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
 
-    // the toward-the-route walker: always presses toward the next route leg's landing, jumps and casts on its own clock
-    // each room's last leg is the one that leaves it: the walker steers at that leg's takeoff x. B2 (the Flutter practice room, a deliberate breather after the H1 climb) is left out of the walker starts.
-    const legsTo = (base.Rn.usedLegs || []).filter((u) => u.to.room !== u.room).map((u) => ({ room: u.room, x: u.x }));
-    const WSTARTS = STARTS.slice(0, 2);
-    let wFar = 0, wAb = 0, wn = 0;
-    for (const [sname, st] of WSTARTS) for (const seed of [1, 2, 3]) {
+    // the toward-the-route walker: always presses toward the next route leg's landing, jumps and casts on its own clock. Each room's last leg is the one that leaves it:
+    // the walker steers at that leg's takeoff x. The legs come from the first two segments of the route, run here (G0, G1, H0, H1, B2 are the rooms it starts in).
+    const r1 = segRun(0, 0, 0), r2 = segRun(1, 0, 0);
+    const legsTo = (r1.Rn.usedLegs || []).concat(r2.Rn.usedLegs || []).filter((u) => u.to.room !== u.room).map((u) => ({ room: u.room, x: u.x }));
+    let wAb = 0, wFar = 0, wn = 0, wRuns = 0, wClosest = 999;
+    const WSEEDS = FULL ? 16 : 4;
+    for (const [sname, st] of STARTS) for (let seed = 1; seed <= WSEEDS; seed++) {
       let s = begin(st);
       const rnd = HM.lcg(seed * 977 + wn++);
       let hold = 0, jm = 0;
@@ -466,15 +506,17 @@ async function main() {
         if (hold-- <= 0) { hold = 8 + (rnd() % 30); jm = (rnd() % 3 === 0) ? A : 0; }
         s = S.st(dir | jm | ((t % 19 === 0) ? B : 0) | ((t % 53 === 0) ? U : 0));
         if (s.mode === 1 && order[s.room] > wFar) wFar = order[s.room];
+        if (s.mode === 1 && s.room === 7) wClosest = Math.min(wClosest, Math.abs(s.x / 256 - 120));
       }
+      wRuns++;
       wAb = Math.max(wAb, S.slot(1) & 15);
     }
-    check(wAb === 0, 'the toward-the-route walker never obtains an ability (abilities ' + wAb + ')');
-    console.log('   toward-the-route walker: 6 runs from G0 and G1, no ability, farthest room index ' + wFar);
+    check(wAb === 0, 'the toward-the-route walker never obtains an ability, from all five starts including B2 (abilities ' + wAb + ')');
+    console.log('   toward-the-route walker: ' + wRuns + ' runs from G0, G1, B2, the H0 lantern and H1, no ability, farthest room index ' + wFar + ', closest approach to the Flutter shrine ' + wClosest.toFixed(1) + ' px');
 
     // the wall-bounce walker: runs until a wall, turns, hops now and then, presses UP now and then
-    let bFar = 0, bAb = 0, bn = 0;
-    for (const [sname, st] of WSTARTS) for (const seed of [1, 2]) {
+    let bFar = 0, bAb = 0, bn = 0, bRuns = 0;
+    for (const [sname, st] of STARTS) for (let seed = 1; seed <= (FULL ? 8 : 2); seed++) {
       let s = begin(st);
       const rnd = HM.lcg(seed * 31337 + bn++);
       let dir = R, still = 0;
@@ -484,11 +526,14 @@ async function main() {
         s = S.st(dir | ((rnd() % 40 === 0) ? A : 0) | ((rnd() % 90 === 0) ? B : 0) | ((rnd() % 70 === 0) ? U : 0));
         if (s.mode === 1 && order[s.room] > bFar) bFar = order[s.room];
       }
+      bRuns++;
       bAb = Math.max(bAb, S.slot(1) & 15);
     }
-    check(bAb === 0, 'the wall-bounce walker never obtains an ability (abilities ' + bAb + ')');
-    console.log('   wall-bounce walker: 4 runs from G0 and G1, no ability, farthest room index ' + bFar);
+    check(bAb === 0, 'the wall-bounce walker never obtains an ability, from all five starts (abilities ' + bAb + ')');
+    console.log('   wall-bounce walker: ' + bRuns + ' runs from the five starts, no ability, farthest room index ' + bFar);
+  }
 
+  if (want('f')) {
     // the spike strip tanked, from a walked-in entry: climb out of H1's top plank into B2 through the floor gap (so the safe point is the real one), then push east into the strip again and again
     start(0); toHub();
     S.tpClear(4, 30, 16);
@@ -496,10 +541,26 @@ async function main() {
     for (let t = 0; t < 90; t++) { s = S.st(R | A); if (s.room === 7) entered = true; if (entered && s.ground) break; }
     for (let t = 0; t < 700; t++) { s = S.st(R); const px = s.x / 256; if (s.room !== 7) { if (hits < 3) leftRoom++; break; } if (s.room === 7 && s.ground && px > maxX) maxX = px; if (s.hp < lastHp) hits++; lastHp = s.hp; hpMin = Math.min(hpMin, s.hp); }
     check(entered, 'the walked-in B2 entry reaches B2 from H1');
-    check(maxX < 76 && hits >= 1, 'the spike strip tanked: it never gets across and each touch costs a heart (furthest standing x ' + maxX.toFixed(1) + ', ' + hits + ' hearts lost)');
+    check(maxX < 68 && hits >= 1, 'the spike strip tanked: it never gets across and each touch costs a heart (furthest standing x ' + maxX.toFixed(1) + ', ' + hits + ' hearts lost)');
     check(leftRoom === 0, 'a thorn touch in B2 sets Romi back inside B2, never through the entry gap into H1 (' + leftRoom + ' ticks out of the room)');
-    console.log('   spikes tanked from a walked-in entry: 700 ticks pushing east, ' + hits + ' hearts lost, furthest standing x ' + maxX.toFixed(1) + ' (the strip starts at x 80: margin ' + (80 - 6 - maxX).toFixed(1) + ' px)');
-
+    console.log('   spikes tanked from a walked-in entry: 700 ticks pushing east, ' + hits + ' hearts lost, furthest standing x ' + maxX.toFixed(1) + ' (the strip starts at x 72: margin ' + (72 - 6 - maxX).toFixed(1) + ' px)');
+    // B2-SAFE-POINT-AIR: a Flutter holder who re-enters B2 from below and flutters into the strip before first touching the floor is bounced to a floor of B2, never back into H1
+    {
+      let bad = 0, runsA = 0;
+      let touches = 0;
+      for (const rel of [4, 8, 12, 16, 20, 24, 28, 36]) {
+        start(1); toHub(); S.tpClear(4, 30, 16); let sa = S.st(0); let t0 = -1, hp0 = -1, tHit = -1, outAfter = 0;
+        for (let t = 0; t < 400; t++) {
+          sa = S.st(t0 >= 0 && t - t0 === rel ? R : (R | A));      // RIGHT and A held, A released for one tick: Flutter
+          if (sa.room === 7 && t0 < 0) { t0 = t; hp0 = sa.hp; }
+          if (t0 >= 0 && tHit < 0 && sa.hp < hp0) { tHit = t; touches++; }
+          if (tHit >= 0 && t - tHit < 120 && sa.room !== 7) outAfter++;
+        }
+        runsA++; if (outAfter > 0) bad++;
+      }
+      check(touches >= 3, 'B2 safe point control: at least 3 of the timings touch the strip (' + touches + ' of ' + runsA + ')');
+      check(bad === 0, 'B2 safe point: re-entering B2 from below and fluttering into the strip, a thorn touch never puts Romi outside B2 (' + bad + ' of ' + runsA + ' timings leave it)');
+    }
 
     // the kit without a shrine yet: Dash (a streak of 36 px in 12 ticks, no second one in the air) and Hover (UP in the air holds the height, 4 pips of it)
     start(4); toHub(); S.tpClear(3, 40, 120); S.st(0);
@@ -511,31 +572,135 @@ async function main() {
     const hy0 = sj.y; let holdN = 0; for (let i = 0; i < 20; i++) { sj = S.st(U); if (sj.y === hy0 || Math.abs(sj.y - hy0) < 40) holdN++; }
     check(holdN >= 12 && sj.pips <= 72, 'Hover: UP in the air holds the height and spends pips (held ' + holdN + ' of 20 ticks, pips ' + sj.pips + ')');
 
-    // the veil: without a dash it is a wall that hurts; with a dash (ability bit 4 from a prefilled save) it is crossed with no heart lost
+    // the veil: without a dash it is a wall that hurts; with a dash it is crossed with no heart lost
     start(0); toHub();
     S.tpClear(7, 137, 80);
     let vmax = 0; s = S.st(0); lastHp = s.hp; let vhits = 0;
     for (let t = 0; t < 300; t++) { s = S.st(R); vmax = Math.max(vmax, s.x / 256); if (s.hp < lastHp) vhits++; lastHp = s.hp; }
     check(vmax < 146 && vhits >= 1, 'the veil tanked: not crossed without a dash, and it hurts (furthest x ' + vmax.toFixed(1) + ', ' + vhits + ' hearts lost)');
     console.log('   veil: without a dash furthest x ' + vmax.toFixed(1) + ' (veil from 144; ' + vhits + ' hearts lost)');
-  }
 
-  if (want('c')) sect6b();
+    // stand-and-cast: a caster who never moves must not win the foes that ask for a decision. H3: the Rattlekeys glance bolts off in the air and hop onto a standing caster,
+    // from both doorways (the west door and, with the east door open in 2b, the far end)
+    const stand = (ab, room, x, dirMask, ticks) => {
+      start(ab); toHub(); S.tp(room, x, 120); S.st(dirMask);
+      let s2 = null, alive = 0, minHp = 9, left = false;
+      for (let t = 0; t < (ticks || 1500); t++) { s2 = S.st(t % 19 === 0 ? B : 0); if (s2.mode !== 1) break; if (s2.room !== room) { left = true; break; } minHp = Math.min(minHp, s2.hp); }
+      for (let i = 0; i < 6; i++) if (s2.mode === 1 && s2.room === room && (s2['e' + i + 'k'] === 7 || s2['e' + i + 'k'] === 8)) alive++;
+      return { alive, hp: minHp, left, mode: s2.mode };
+    };
+    for (const [x, d] of [[8, R], [20, R], [60, L], [100, L], [130, L], [146, L]]) {
+      const h3 = stand(1, 6, x, d);
+      check(h3.alive > 0 || h3.hp < 3 || h3.left || h3.mode !== 1, 'H3: a caster standing at x ' + x + ' does not clear the Rattlekeys for free (keys left ' + h3.alive + ', fewest hearts ' + h3.hp + ', left the room ' + h3.left + ')');
+    }
+    // a Thimble Guard: the stand-and-cast from each doorway never kills it (the guard families of parts g and h are the full control)
+    let guardsAlive = 0, guardRuns = 0;
+    for (const [room, x] of [[5, 126], [5, 134], [5, 140], [5, 150], [10, 142], [10, 150]]) {
+      const r = stand(1, room, x, L); guardRuns++;
+      if (r.alive > 0 || r.left || r.mode !== 1) guardsAlive++;
+      else console.log('   a caster standing at x ' + x + ' in ' + ROOMS[room] + ' cleared its guards (hearts ' + r.hp + ')');
+    }
+    check(guardsAlive === guardRuns, 'a metronome caster from each doorway never kills a Thimble Guard in 1,500 ticks (' + guardsAlive + ' of ' + guardRuns + ' runs left it alive)');
+  }
 
   // =================================================================================================================================
-  section('7. robustness: the route under input lag and tick offsets');
-  if (want('c')) {
-    // the bot keeps its footing at an input lag of 2 ticks (33 ms); at 4 its jump-cast of a snail on a plank above lands late and it loops (recorded in plan 16 as an open item)
-    const combos = FULL ? [[0, 1], [2, 0], [2, 1]] : [[2, 1]];
-    const out = [];
-    for (const [lag, off] of combos) {
-      const r = routeRun(lag, off);
-      out.push('lag ' + lag + ' offset ' + off + ': ' + (r.ok ? 'ok in ' + r.Rn.masks.length + ' ticks' : 'FAILED'));
-      check(r.ok, 'the route still gets through Glide at lag ' + lag + ', offset ' + off);
+  section('7. the Thimble Guard (plan 2.5): invariants over the mash family, the tell against the reach, and the intended play');
+  const GF = require(path.join(BOTS, 'guard_family.cjs'));
+  const guardPart = (spec) => {
+    const X = GF.mk(S, INSTR);
+    let runs = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0;
+    const killers = [];
+    for (const g of GF.allMembers(FULL)) {
+      const r = GF.runOne(X, spec, g, FULL ? 3000 : 1500); runs++;
+      if (r.dead >= 0) { kills++; killers.push(g.name + '@' + r.dead + ' hurt ' + r.hurt); }
+      i1 += r.i1bad; outMax = Math.max(outMax, r.outMax); minFlip = Math.min(minFlip, r.minFlip); windows += r.windows; hits += r.hits;
+      if (GF.isMash(g.name)) mashHits += r.hits;
     }
-    console.log('   ' + out.join('; '));
+    const nm = spec.name;
+    check(kills === 0, nm + ': no member of the mash family, the legal walkers or the stateful plays kills the guard (' + kills + ' of ' + runs + ' runs: ' + killers.slice(0, 4).join('; ') + ')');
+    check(i1 === 0, nm + ' I1: a bolt damages the guard only while it stands open, in every run (' + i1 + ' violations)');
+    check(outMax <= 60, nm + ' I3: after any lunge the guard is back inside its patrol within 60 ticks (longest run outside ' + outMax + ' ticks)');
+    check(minFlip >= 12, nm + ' I4: its facing never flickers: never three facing changes inside 12 ticks (the shortest span of three changes ' + (minFlip === 999 ? 'none' : minFlip + ' ticks') + ', bound 12; two changes from two separate causes, a patrol turn and a look at Romi, may be close)');
+    check(mashHits === 0, nm + ': a button-pressing member (toggled, held, hop-cast) never lands a hit, a guard that heard the cast keeps its shield up (' + mashHits + ' hits)');
+    check(windows > 0, nm + ': the guard really opens in these runs (' + windows + ' openings, ' + hits + ' hits) so the controls are not vacuous');
+    console.log('   ' + nm + ' (' + (FULL ? 'full' : 'default') + '): ' + runs + ' runs, ' + kills + ' kills, I1 violations ' + i1 + ', ' + windows + ' openings, ' + hits + ' hits (' + mashHits + ' by the button-pressing members), shortest facing gap ' + (minFlip === 999 ? 'none' : minFlip) + ', longest outside patrol ' + outMax + ' ticks');
+  };
+  // I2: the tell fires farther out than the lunge plus spear can reach. Romi stands still at distance d on the guard's row; the tell's first tick, and any hurt in the next 60 ticks, are recorded.
+  const tellAgainstReach = (spec) => {
+    const X = GF.mk(S, INSTR);
+    let tellFar = 0, reach = 0;
+    for (let d = 20; d <= 64; d += 2) {
+      let s = X.begin(spec.prog); s = S.tp(spec.room, 0, 120);
+      const g = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0]; const gcx = g.x + 5;
+      s = S.tp(spec.room, Math.max(8, Math.min(148, gcx + d - 3)), 120);
+      if (spec.room === 10 && gcx + d - 3 > 148) continue;
+      const hp0 = s.hp; let tellAt = -1, dist = 0, hurt = false;
+      for (let t = 0; t < 70; t++) {
+        s = S.st(0);
+        const gg = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0];
+        if (!gg) break;
+        if (tellAt < 0 && gg.z === 1) { tellAt = t; dist = Math.abs((s.x / 256 + 3) - (gg.x + 5)); }
+        if (s.hp < hp0) hurt = true;
+      }
+      if (tellAt >= 0) tellFar = Math.max(tellFar, dist);
+      if (hurt) reach = Math.max(reach, d);
+    }
+    check(tellFar >= reach + 20, spec.name + ' I2: the tell starts at least 20 px farther out than a standing Romi can be hit from (tell at ' + tellFar.toFixed(0) + ' px, the reach ' + reach + ' px, margin ' + (tellFar - reach).toFixed(0) + ')');
+    console.log('   ' + spec.name + ' I2: the tell fires from ' + tellFar.toFixed(0) + ' px, a standing Romi is hit from at most ' + reach + ' px (margin ' + (tellFar - reach).toFixed(0) + ' px)');
+  };
+  // I5: the intended play (read the tell, stop or step back, strike in the window) kills with no hurt for a player with a reaction and an input lag
+  const intendedPlay = (spec, cells) => {
+    const X = GF.mk(S, INSTR);
+    const out = [];
+    for (const [react, lag] of cells) {
+      const s = GF.enter(X, spec);
+      const g = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0];
+      const r = GF.human(X, s, g.i, spec.room, react, lag, 8, 1500);
+      out.push(react + '+' + lag + ': ' + (r.dead >= 0 ? 'kill@' + r.dead : 'no kill (' + r.hits + ' hits)') + ' hurt ' + r.hurts);
+      check(r.dead >= 0 && r.hurts === 0, spec.name + ' I5: the intended play kills the guard with no hurt at a reaction of ' + react + ' ticks and an input lag of ' + lag + ' (' + out[out.length - 1] + ')');
+    }
+    console.log('   ' + spec.name + ' intended play (reaction + lag: result): ' + out.join('; '));
+  };
+  if (want('g')) {
+    guardPart(GF.SPECS[0]);
+    tellAgainstReach(GF.SPECS[0]);
+    intendedPlay(GF.SPECS[0], [[4, 0], [2, 4], [8, 4]]);
+  }
+  if (want('h')) {
+    guardPart(GF.SPECS[1]);
+    tellAgainstReach(GF.SPECS[1]);
+    intendedPlay(GF.SPECS[1], [[4, 0], [2, 4]]);
+    // L1 against the mash family: from H2's west ledge through the door, no member reaches L3 (the webs and the casts are the decision), and none that is not a seeded walker stands on the first plank
+    {
+      const X = GF.mk(S, INSTR);
+      let n = 0, l3 = 0, plank = 0; const who = [];
+      const mem = GF.family(FULL).filter((g) => FULL || /^(tog AB P(4|8) (none|L|R|LU)|A14 B19 (none|L)|held (none|L|R)\+(16|32|48)|rv2 t|hopcast per(24|40) c(6|10)|walker N(4|15) s[1-4])/.test(g.name));
+      for (const g of mem) {
+        X.begin(1); let s = S.tp(5, 20, 80); let k = 0; while (s.room !== 8 && k++ < 200) s = S.st(L);
+        let hi = false;
+        for (let t = 0; t < (FULL ? 3000 : 1500); t++) { s = S.st(g.f(t, s, {})); if (s.room === 9) break; if (s.room === 8 && s.ground && s.y / 256 + 10 <= 56) hi = true; if (s.room !== 8 && s.room !== 9 && s.room !== 5) break; }
+        n++; if (s.room === 9) { l3++; who.push(g.name); } if (hi && !/^walker/.test(g.name)) { plank++; who.push('plank:' + g.name); }
+      }
+      check(l3 === 0 && plank === 0, 'L1: no member of the mash family reaches L3 or stands on the first plank (' + n + ' runs; ' + l3 + ' reach L3, ' + plank + ' non-walkers stand on the plank: ' + who.slice(0, 4).join('; ') + ')');
+      console.log('   L1 mash family (' + (FULL ? 'full' : 'default') + '): ' + n + ' runs, ' + l3 + ' reach L3, ' + plank + ' non-walkers on the first plank');
+    }
   }
 
+  // =================================================================================================================================
+  section('8. robustness: each gated segment under input lag and tick offsets');
+  // plan 8.1 rule 3 and 8.4: lags {0, 2, 4} x offsets {0, 1} by default, 0..4 x 0..15 in full mode (the seeds {1, 7, 1234, 99991} rotate over the cells); one cell is one part
+  for (const ci of wantSweep) {
+    const [lag, off, seed] = SWEEP[ci];
+    const res = [];
+    for (let k = 0; k < 4; k++) {
+      const r = segRun(k, lag, off, seed);
+      res.push(r.ok ? r.Rn.masks.length : 'FAILED');
+      check(r.ok, 'segment "' + SEG_NAMES[k] + '" succeeds at lag ' + lag + ', offset ' + off + ', seed ' + seed + ' (' + (r.ok ? r.Rn.masks.length + ' ticks, hearts ' + r.Rn.s.hp : 'failed after ' + r.Rn.masks.length + ' ticks') + ')');
+    }
+    console.log('   lag ' + lag + ' offset ' + off + ' seed ' + seed + ': segments ' + res.join(' / ') + ' ticks');
+  }
+
+  if (checks === 0) { failures++; console.log('FAIL no check ran (ROMI_HUB_PART ' + PART + ')'); }
   console.log('romis_castle_hub_test: ' + (failures === 0 ? 'PASS' : 'FAIL (' + failures + ')') + ' (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
   process.exit(failures === 0 ? 0 : 1);
 }

@@ -21,7 +21,8 @@ const COMMON_FIELDS = ['mode', 'scr', 'scene', 'fade', 'row', 'selw', 'optrow', 
 const HUB_FIELDS = ['room', 'x', 'y', 'vx', 'vy', 'face', 'ground', 'coyote', 'buf', 'hp', 'maxhp', 'inv', 'kb', 'dash', 'pips', 'flut', 'cd', 'hstate', 'hmenu', 'hmsg', 'namet', 'lit', 'drop', 'grace', 'cast', 'zone',
   'e0k', 'e0x', 'e0y', 'e0v', 'e1k', 'e1x', 'e1y', 'e1v', 'e2k', 'e2x', 'e2y', 'e2v', 'e3k', 'e3x', 'e3y', 'e3v', 'e4k', 'e4x', 'e4y', 'e4v', 'e5k', 'e5x', 'e5y', 'e5v',
   'b0l', 'b0x', 'b0y', 'b1l', 'b1x', 'b1y', 'b2l', 'b2x', 'b2y', 'web', 'scroll',
-  'e0t', 'e0z', 'e1t', 'e1z', 'e2t', 'e2z', 'e3t', 'e3z', 'e4t', 'e4z', 'e5t', 'e5z'];
+  'e0t', 'e0z', 'e1t', 'e1z', 'e2t', 'e2z', 'e3t', 'e3z', 'e4t', 'e4z', 'e5t', 'e5z',
+  'pend', 'e0yf', 'e1yf', 'e2yf', 'e3yf', 'e4yf', 'e5yf', 'e0hp', 'e1hp', 'e2hp', 'e3hp', 'e4hp', 'e5hp', 'e0p', 'e1p', 'e2p', 'e3p', 'e4p', 'e5p'];
 // bytes of log a tick's dump may reach (the log holds 8,192 per tick); asserted on every tick, never truncated silently
 const DUMP_BOUND = { 0: 512, 1: 512, 6: 512 };
 
@@ -43,6 +44,10 @@ fn rc_dump_hub() {
     for (let mut i: i64 = 0; i < 3; i += 1) { tracen(g_hub_bl[i]); tracen(g_hub_bx[i]); tracen(g_hub_by[i]); }
     tracen(g_hub_web ? 1 : 0); tracen(g_hub_scroll);
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_et[i]); tracen(g_hub_ez[i]); }
+    tracen(g_hub_pend);
+    for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_eyf[i]); }
+    for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ehp[i]); }
+    for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ep[i]); }
 }
 fn rc_tp(r: i64, x: i64, feet: i64) {
     hub_load_whole(r);
@@ -71,6 +76,9 @@ fn tick() {
         g_hub_anim += 1;
         hub_romi_step();
         rc_dump();
+    } else if (op == 10) {
+        let tm: u8[] = g_hub_tm[..];
+        for (let mut i: i64 = 0; i < 320; i += 1) { if ((tm[i] as i64) == T_WEB) { tracen(i); } }
     } else if (op == 6) {
         tracen(hub_exit(load(55), load(56)));
     } else if (op == 4) {
@@ -176,6 +184,8 @@ class Sess {
   // one physics-only step (harness op 7: the input layer, then hub_romi_step alone, on the tick's own mask); returns the dump
   simStep(mask) { this.setSlot(54, 7); const r = this.st(mask); this.setSlot(54, 0); return r; }
   tpClear(room, x, feet) { this.setSlot(54, 9); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); this.setSlot(55, 0); this.setSlot(56, 0); this.setSlot(57, 0); return this.st(0); }   // a teleport that empties the room before the first physics tick
+  // the cobweb tiles standing in the current room (harness op 10): their indices, row * 20 + column
+  webTiles() { this.setSlot(54, 10); const n = this.tick(0); this.setSlot(54, 0); return n; }
   clearEnts() { this.setSlot(54, 8); this.tick(0); this.setSlot(54, 0); }
   cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }

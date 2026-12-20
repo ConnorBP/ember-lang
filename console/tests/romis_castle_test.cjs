@@ -1353,20 +1353,20 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const entryTick = u.indexOf(maxOf(u.slice(0, 60)));
       // the flip ticks come from the room changes of the same masks on the instrumented session (not from a unit threshold): a flip freezes two
       // ticks and the room changes on the second, so the two are i - 1 and i for every change i between two hub ticks
-      const rooms = [];
+      const rooms = [], pend = [];
       S.start(INSTR, { saves: SAVE0 });
-      if (route.prompt) for (const m of [0, U, 0, A, 0, D, 0]) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); }
-      for (const m of route.masks) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); }
+      if (route.prompt) for (const m of [0, U, 0, A, 0, D, 0]) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
+      for (const m of route.masks) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
       const isFlip = new Array(u.length).fill(false), pairs = [];
       for (let i = 1; i < rooms.length && i < u.length; i++) {
-        if (rooms[i] >= 0 && rooms[i - 1] >= 0 && rooms[i] !== rooms[i - 1] && [0, 1, 2, 3].some((d) => FLIP_EXITS[rooms[i - 1] * 4 + d] === rooms[i]) && u[i - 1] > 22000) { isFlip[i] = isFlip[i - 1] = true; pairs.push([u[i - 1], u[i]]); }
+        if (rooms[i] >= 0 && rooms[i - 1] >= 0 && rooms[i] !== rooms[i - 1] && [0, 1, 2, 3].some((d) => FLIP_EXITS[rooms[i - 1] * 4 + d] === rooms[i]) && pend[i - 1]) { isFlip[i] = isFlip[i - 1] = true; pairs.push([u[i - 1], u[i]]); }
       }
       const flipMax = pairs.reduce((m, p) => Math.max(m, p[0], p[1]), 0);
       const rest = u.filter((x, i) => i !== entryTick && !isFlip[i]);
       const restMax = maxOf(rest), restAt = u.indexOf(restMax);
       console.log('   lantern route ' + u.length + ' ticks: hub-entry tick ' + u[entryTick] + ' units (tick ' + entryTick + '); ' + pairs.length + ' flips, the larger frozen tick at most ' + flipMax + ' units (' + (flipMax * 0.28 / 1000).toFixed(1) + ' ms on wasm2js at 0.28 ms per 1,000); every other tick at most ' + restMax + ' (tick ' + restAt + ', the chalk break, a draw-list rebuild); ticks over 22,000: ' + big.join(' '));
-      check(pairs.length >= 4 && flipMax <= 28500, 'both frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,500 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
-      check(restMax <= 31000, 'every other tick of the route except the hub entry stays at or under 31,000 units, about 7 ms on wasm2js (the largest is ' + restMax + ')');
+      check(pairs.length >= 4 && flipMax <= 28000, 'both frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,000 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
+      check(restMax <= 28000, 'every other tick of the route except the hub entry stays at or under 28,000 units, about 8 ms on wasm2js (the largest is ' + restMax + ')');
       check(pairs.every((p) => Math.abs(p[0] - p[1]) <= 6000), 'the two frozen ticks of a flip are within 6,000 units of each other (' + pairs.map((p) => p.join('/')).join(' ') + ')');
     }
     check(hp99 <= 150000 && hmx <= 300000, 'Castle and title ticks on the real bundle: p99 ' + hp99 + ' <= 150,000 and max ' + hmx + ' <= 300,000');

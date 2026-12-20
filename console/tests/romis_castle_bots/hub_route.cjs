@@ -3,7 +3,7 @@
 // A leap is a standing takeoff: hold a direction, press A at tick 1, hold it h ticks, flutter at tick f (A held from then on, which also glides), or walk off (h = -1).
 // It is searched, not hard-coded, so a moved tile moves the route with it. Spikes and veils (without a dash) reject a leap; foes are the executor's business.
 'use strict';
-const { Model, L, R, A, B, D } = require('./hub_model.cjs');
+const { Model, L, R, U, A, B, D } = require('./hub_model.cjs');
 
 const HOLDS = [-2, -1, 0, 3, 6, 9, 12, 16, 22, 30, 999];
 const RUNUPS = [1, 6, 12, 20];   // the tick of the jump press: the run-up before it (a run along the floor line keeps its speed into the leap)
@@ -14,9 +14,16 @@ class World {
   // opts.webs: keep the cobwebs as tiles (the graph of a player who never casts); by default they count as burnt, and the Runner burns them on entering a room
   constructor(cart, exits, opts) {
     this.cart = cart; this.C = cart.C; this.exits = exits; this.nodeCache = new Map(); this.edgeCache = new Map();
-    this.tiles = ROOM_NAMES.map((n) => cart.rooms[n].kinds);
-    if (!(opts && opts.webs)) this.tiles = this.tiles.map((t) => Array.from(t, (k) => (k === cart.C.T_WEB ? 0 : k)));
+    this.raw = ROOM_NAMES.map((n) => cart.rooms[n].kinds); this.keepWebs = !!(opts && opts.webs);
+    this.tiles = this.raw.map((t) => (this.keepWebs ? t : Array.from(t, (k) => (k === cart.C.T_WEB ? 0 : k))));
     this.mdl = new Model(cart, this.tiles[0], 0);
+  }
+  // the webs of room r as the cart has them now (a set of tile indices; null puts the room back to the world's default): the planner then leaps through
+  // the web that is really there, not through an assumed-burnt room
+  setWebs(r, set) {
+    const T = this.C.T_WEB;
+    this.tiles[r] = set ? Array.from(this.raw[r], (k, i) => (k === T ? (set.has(i) ? k : 0) : k)) : (this.keepWebs ? this.raw[r] : Array.from(this.raw[r], (k) => (k === T ? 0 : k)));
+    (this.webSig = this.webSig || {})[r] = set ? [...set].sort((a, b) => a - b).join(',') : '';      // edges are cached per web set, so a repeated burn costs nothing
   }
   // the standing runs of a room: [{id, room, feet, x0, x1}] (hitbox-left positions x0..x1 inclusive)
   nodes(r) {
@@ -48,7 +55,7 @@ class World {
     m.place(x, n.feet);
     if (xsub !== undefined) m.x = xsub;
     m.step(0);
-    const masks = [], via = [], path = [];
+    const masks = [], via = [], path = []; let ys = null;
     let air = false, frozen = 0;
     for (let t = 0; t < 220; t++) {
       let mask = cand.dir;
@@ -70,7 +77,7 @@ class World {
         continue;
       }
       m.step(mask);
-      path.push(m.px + (via.length ? 0 : 0) + (via.length ? 0 : 0));
+      path.push(m.px); (ys = ys || []).push(m.py);
       if (foes && !via.length) {
         for (const f of foes) {
           if (f.bottom === n.feet) continue;           // a foe on the takeoff line is fought, not leapt through
@@ -98,7 +105,9 @@ class World {
         const f = m.py + C.HB_H;
         const nn = this.nodeAt(room, m.px, f);
         if (!nn) return null;
-        return { room, x: m.px, feet: f, node: nn, masks, ticks: t + 1, via, path };
+        // a landing is only a landing if Romi stays on it once the buttons are released: the slide of a run (up to 7 ticks of friction) must not carry Romi off the floor line
+        for (let k = 0; k < 16; k++) { m.step(0); if (!m.ground || m.py + C.HB_H !== f) return null; }
+        return { room, x: m.px, feet: f, node: nn, masks, ticks: t + 1, via, path, ys };
       }
       if (cand.h < 0 && t > 150) return null;
     }
@@ -106,7 +115,7 @@ class World {
   }
   // all outgoing leaps of a node under ab: Map of "room:id" -> the best (most robust: widest set of takeoff x) edge, kept as { to, x, cand, masks, ticks, via, nOk }
   edges(n, ab) {
-    const key = n.room + ':' + n.id + ':' + ab;
+    const key = n.room + ':' + n.id + ':' + ab + ':' + ((this.webSig && this.webSig[n.room]) || '');
     if (this.edgeCache.has(key)) return this.edgeCache.get(key);
     const hasF = (ab & 1) !== 0;
     const fs = hasF ? [0, 4, 8, 12, 16, 20, 26, 32, 40, 52] : [0];
@@ -140,18 +149,32 @@ class World {
     return out;
   }
   // BFS over nodes from `starts` under ab; returns Map key -> { node, prev, edge }
-  reach(starts, ab, banned) {
+  // goal (optional): stop as soon as a node satisfying it is found (the first goal node of a full search, in the same discovery order), so a plan costs only the edges up to it
+  reach(starts, ab, banned, goal, rooms) {
     const seen = new Map(), q = [];
     for (const s of starts) { seen.set(s.room + ':' + s.id, { node: s, prev: null, edge: null }); q.push(s); }
     for (let i = 0; i < q.length; i++) {
       const n = q[i];
+      if (rooms && !rooms.has(n.room)) continue;
       for (const [k, e] of this.edges(n, ab)) {
         if (seen.has(k) || (banned && (banned.get(n.room + ':' + n.id + '>' + k) || 0) >= 3)) continue;
         seen.set(k, { node: e.to, prev: n.room + ':' + n.id, edge: e });
+        if (goal && goal(e.to)) return seen;
         q.push(e.to);
       }
     }
     return seen;
+  }
+  // the rooms on a shortest exit path (or within two hops of one) from room r0 to any room holding a node that satisfies goal: a plan searches only these first
+  corridor(r0, goal, slack) {
+    const ex = this.exits, dist = (src) => { const d = new Array(11).fill(99); d[src] = 0; const q = [src]; for (let i = 0; i < q.length; i++) for (let k = 0; k < 4; k++) { const t = ex[q[i] * 4 + k]; if (t >= 0 && d[t] === 99) { d[t] = d[q[i]] + 1; q.push(t); } } return d; };
+    const goalRooms = []; for (let r = 0; r < 11; r++) if (this.nodes(r).some(goal)) goalRooms.push(r);
+    if (!goalRooms.length) return null;
+    const dS = dist(r0), best = Math.min(...goalRooms.map((g) => dS[g]));
+    const dGs = goalRooms.map((g) => dist(g));
+    const out = new Set();
+    for (let r = 0; r < 11; r++) if (dGs.some((dg) => dS[r] + dg[r] <= best + (slack || 0))) out.add(r);
+    return out;
   }
   pathTo(seen, goalKey) {
     const path = [];
@@ -166,7 +189,17 @@ class World {
 // ---- the executor: drives a Sess (lib.cjs) along a planned route with real masks ----
 class Runner {
   constructor(S, world) { this.S = S; this.W = world; this.s = null; this.masks = []; this.legs = 0; this.replans = 0; this.fails = 0; }
-  step(m) { if (this.lagQ) { this.lagQ.push(m); m = this.lagQ.shift(); } this.masks.push(m); this.s = this.S.st(m); (this.roomAt = this.roomAt || []).push(this.s.room); return this.s; }
+  step(m) {
+    if (this.lagQ) { this.lagQ.push(m); m = this.lagQ.shift(); }
+    this.masks.push(m); this.s = this.S.st(m);
+    (this.roomAt = this.roomAt || []).push(this.s.room);
+    (this.hpAt = this.hpAt || []).push(this.s.mode === 1 ? this.s.hp : -1);
+    (this.pendAt = this.pendAt || []).push(this.s.mode === 1 && this.s.pend >= 0);      // a room flip in progress (the cart's own flag: the hub test classifies flip ticks by it, never by cost)
+    const h = (this.hist = this.hist || []); h.push(this.s); if (h.length > 40) h.shift();
+    return this.s;
+  }
+  // the state as the player saw it n ticks ago (the screen a reaction late)
+  view(n) { const h = this.hist || []; return h[Math.max(0, h.length - 1 - n)] || this.s; }
   idle(n) { for (let i = 0; i < n; i++) this.step(0); }
   ab() { return this.S.slot(1) & 15; }
   px() { return this.s.x / 256; }
@@ -228,32 +261,84 @@ class Runner {
     let used = 0, lastCast = -99;
     for (;;) {
       if (!this.playing() || used > (maxTicks || 900)) return used;
-      const th = this.threats(70).sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
+      const th = this.threats(70).filter((x) => !(x.k === 7 && this.onStack())).sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
       if (!th.length) {
-        const ab2 = this.above(44).filter((f) => Math.abs(f.dx) >= 14).sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
-        if (ab2.length && (this.aboveTries = (this.aboveTries || 0) + 1) <= 40) { this.jumpCast(ab2[0]); used += 40; continue; }
+        const ab2 = this.above(44).filter((f) => f.k === 5 || f.k === 1 || Math.abs(f.dx) >= 14).sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
+        if (ab2.length && (this.aboveTries = (this.aboveTries || 0) + 1) <= 40) { if (ab2[0].k === 5 || ab2[0].k === 1) used += this.underCast(ab2[0], 500); else { this.jumpCast(ab2[0]); used += 40; } continue; }
         return used;
       }
       const t = th[0], d = Math.abs(t.dx);
       const face = t.dx < 0 ? L : R;
       const facing = (this.s.face === 1) === (t.dx < 0);
-      if (t.k === 7) {                                  // the Thimble Guard: bait the tell from 33 px once its rest is over, keep 40 px from the lunge, cast in the open window
-        if (t.z === 3) {
-          if (!facing) { this.step(face); this.step(0); used += 2; continue; }
-          const reachD = 46 - 4 * (this.lag || 0);       // a bolt from here must land inside the window even with the input lag
-          if (this.s.cd === 0 && d <= reachD) { this.step(B); used++; this.idle(1); continue; }
-          if (d > reachD) { this.step(face); used++; continue; }
-          this.step(0); used++; continue;
-        }
-        if (t.z === 0 && t.t === 0 && d >= 33 && d < 60) { this.step(face); used++; continue; }
-        if (d < 40 && !((t.dx < 0 && this.px() > 138) || (t.dx > 0 && this.px() < 14))) { this.step(t.dx < 0 ? R : L); used++; continue; }   // never retreat through a room edge
-        this.step(0); used++; continue;
-      }
+      if (t.k === 7) { used += this.guardFight(t.i, 900 - used); continue; }      // the Thimble Guard: the human routine, decisions on the delayed view
       if (d > 40) { if (d > 62) return used; this.step(face); used++; continue; }
       if (!facing) { this.step(face); this.step(0); used += 2; continue; }
       if (d < 14) { this.step(t.dx < 0 ? R : L); used++; continue; }
       if (this.s.cd === 0) { this.step(B); used++; } else { this.step(0); used++; }
     }
+  }
+  // before a leap onto a short floor with a guard on it (a stack): wait, standing off its row, until the guard walks to the far end of its patrol (its post, away from the
+  // landing), so the landing is as far from its spear as the stack allows; the decision is made on the view `react` ticks old
+  waitGuardEnd(node) {
+    if (!(node.x1 - node.x0 < 40 && node.feet < 120)) return;
+    const gi = [0, 1, 2, 3, 4, 5].find((i) => this.s['e' + i + 'k'] === 7 && Math.abs(this.s['e' + i + 'y'] + 12 - node.feet) <= 6);
+    if (gi === undefined) return;
+    const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0;
+    const east = this.px() > node.x1;       // Romi comes from the east: the far end is the guard's west limit
+    for (let k = 0; k < 400; k++) {
+      const v = this.view(react), gx = v['e' + gi + 'x'], lo = v['e' + gi + 'p'] >> 8, hi = v['e' + gi + 'p'] & 255;
+      if (v['e' + gi + 'z'] === 0 && (east ? gx <= lo + 1 : gx >= hi - 1) && v['e' + gi + 'v'] === (east ? 1 : -1) * 0 + v['e' + gi + 'v']) return;
+      this.step(0);
+    }
+  }
+  // Romi stands on a short floor (a book stack, under 40 px): a guard here is passed, not fought: land, then leave inside its tell
+  onStack() { const n = this.locate(); return !!n && n.x1 - n.x0 < 40 && n.feet < 120; }
+  hurry() { for (const t of this.threats(66)) if (t.k === 7) return true; return false; }
+  // the Thimble Guard as a player plays it (plan 2.5, I5): every decision is made on the screen `react` ticks ago, and every input lands `lag` ticks late.
+  //   patrol: walk toward it; blue shield (the tell): back away `bk` ticks, then stand facing it; spear out: stand; shield down (open): turn if needed, then one cast;
+  //   red shield (wary or spent: no opening is coming): back off out of its tell range, or (pinned against a wall) jump and flutter up to another floor and come back.
+  guardFight(gi, maxT) {
+    const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0, bk = this.back === undefined ? 8 : this.back;
+    const room = this.s.room;
+    let stuck = 0, lastX = 0, lastTap = -999, castWin = -1, backLeft = 0, prevZ = -1, t = 0;
+    for (; t < Math.max(60, maxT || 900); t++) {
+      if (!this.playing() || this.s.room !== room || this.s['e' + gi + 'k'] !== 7) break;
+      const v = this.view(react), s = this.s;
+      const p = { w: v['e' + gi + 'yf'], z: v['e' + gi + 'z'], gx: v['e' + gi + 'x'], rx: v.x / 256, face: v.face };
+      const toward = (p.rx + 3) < p.gx + 5 ? R : L, away = toward === L ? R : L;
+      const facingToward = (toward === R) === (p.face === 0);
+      const tap = (dir) => { if (t - lastTap > lag + react) { lastTap = t; return dir; } return 0; };
+      let m = 0;
+      if (p.z !== prevZ) { if (p.z === 1) backLeft = bk; prevZ = p.z; }
+      if (p.z === 0) m = toward;
+      else if (p.z === 1 && p.w !== 0) {
+        const pinned = (away === R && s.x / 256 > 141) || (away === L && s.x / 256 < 12);      // never back out through a doorway: a player pinned at the edge hops up and flutters to another floor
+        stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256;
+        m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 66 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0);
+      } else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
+      else if (p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }
+      this.step(m);
+    }
+    return t;
+  }
+  // a foe on a plank above: stand under it (|dx| <= 3 on the delayed view) and cast straight up (UP+B), waiting under its patrol rather than chasing it (lag-proof)
+  underCast(f, maxT) {
+    const lag = this.lag || 0, react = this.react === undefined ? 3 : this.react, room = this.s.room;
+    const lo = this.s['e' + f.i + 'p'] >> 8, hi = this.s['e' + f.i + 'p'] & 255;
+    const nd = this.locate();
+    let tx = Math.round(this.px());
+    if (hi > 0 && nd) { const mid = Math.round((lo + hi) / 2) - 3; tx = Math.max(nd.x0, Math.min(nd.x1, Math.max(lo - 2, Math.min(hi, tx)))); if (Math.abs(this.px() - mid) < 60 && tx < lo - 4) tx = lo; }
+    if (Math.abs(this.px() - tx) > 4) this.walkTo(tx);
+    let used = 0, lastCast = -99;
+    for (; used < (maxT || 500); used++) {
+      if (!this.playing() || this.s.room !== room || this.s['e' + f.i + 'k'] !== f.k) break;
+      const v = this.view(react + lag), scx = v['e' + f.i + 'x'] + 6, rcx = v.x / 256 + 3;
+      let m = 0;
+      if (Math.abs(scx - rcx) <= 3 && v.cd === 0 && used - lastCast > 3 + lag) { m = U | B; lastCast = used; }
+      this.step(m);
+    }
+    this.idle(lag + 1);
+    return used;
   }
   // hunt the ground foes of this room one by one before moving on: go to a node that holds the foe, walk to 40 px from it, fight
   hunt() {
@@ -270,6 +355,7 @@ class Runner {
         const cx = this.s['e' + i + 'x'] + Wd[k] / 2, bottom = this.s['e' + i + 'y'] + H[k];
         const node = this.W.nodeAt(this.s.room, Math.floor(cx - 3), bottom) || this.W.nodes(this.s.room).find((n) => n.feet === bottom && cx - 3 >= n.x0 - 8 && cx - 3 <= n.x1 + 8);
         if (!node) continue;
+        if (k === 7) { const here = this.locate(); if (!here || here.id !== node.id) continue; }      // a Thimble Guard is fought from its own floor; one on a stack above is passed (land, leave inside its tell)
         if (this.feet() - bottom >= 6 && this.feet() - bottom <= 44 && Math.abs(cx - (this.px() + 3)) < 70) { this.tries.set(key, (this.tries.get(key) || 0) + 1); this.aboveTries = 0; this.fight(300); continue; }
         const d = Math.abs(cx - (this.px() + 3)) + Math.abs(bottom - this.feet());
         if (!best || d < best.d) best = { i, k, cx, node, d, key };
@@ -328,8 +414,8 @@ class Runner {
     return best;
   }
   tryLeap(n, e, ab, c) {
-    if (!this.walkTo(c.x)) { if (this.dbg) this.dbg('walk fail', c.x, this.px()); return false; }
-    this.idle(this.lag || 0);
+    const rush = this.hurry();      // a guard in its sight: no walking about, take off from here
+    if (!rush) { if (!this.walkTo(c.x)) { if (this.dbg) this.dbg('walk fail', c.x, this.px()); return false; } this.idle(this.lag || 0); }
     // search again from Romi's exact position (sub-pixels and all): the grid candidate c only chose where to stand
     let r = null;
     for (let k = 0; k < 4 && !r; k++) {
@@ -354,21 +440,31 @@ class Runner {
       if (!bad) break;
       this.step(0);
     }
+    this.waitGuardEnd(e.to);
     const r2 = this.W.leap(n, c.x, ab, c.cand, this.s.x);
     if (!r2 || r2.node !== e.to) return false;
     this.step(0);
-    for (const m of r2.masks) { this.step(m); if (!this.playing()) break; }
+    const pred = r2.path.slice(), act = [], actY = [];
+    for (const m of r2.masks) { this.step(m); act.push(this.px()); actY.push(Math.floor(this.s.y / 256)); if (!this.playing()) break; }
+    if (this.dbgLeap) this.dbgLeap({ n, e, cand: c.cand, x0: this.s.x, pred, act, predY: r2.ys, actY, masks: r2.masks });
     this.settle(160);
     (this.usedLegs = this.usedLegs || []).push({ room: n.room, cand: c.cand, to: e.to, x: c.x });
     return true;
   }
-  // the cobwebs of a room are burnt on the first leg after entering it (the graph counts them as burnt): face west and cast four times
+  // the cobwebs of L1 are burnt on the first leg after entering it (the graph counts them as burnt). The web hangs over the entry ledge and holds every jump down
+  // (a forward B burns only the row of tiles it flies along): cast west and east at x 140, then straight up (UP+B) at x 140 and at x 146, positions read after the lag
   burnWebs() {
-    if (this.s.room !== 8) { this.burnedVisit = false; return; }
+    if (this.s.room !== 8) { if (this.burnedVisit) this.W.setWebs(8, null); this.burnedVisit = false; return; }
     if (this.burnedVisit || this.noBurn || !this.playing()) return;
     this.burnedVisit = true;
-    this.step(L); this.idle((this.lag || 0) + 1); this.settle(60);
-    for (let k = 0; k < 4; k++) { this.step(B); this.idle(19); }
+    const lag = this.lag || 0;
+    this.W.setWebs(8, null);
+    for (const [tx, m] of [[140, 'L'], [140, 'R'], [140, 'U'], [146, 'U']]) {
+      this.walkTo(tx); this.idle(6 + lag);
+      if (m === 'U') this.step(U | B); else { this.step(m === 'L' ? L : R); this.step(0); this.step(B); }
+      this.idle(19 + lag);
+    }
+    this.W.setWebs(8, new Set(this.S.webTiles()));      // plan from the webs that are left
   }
   // go to the first node satisfying goal(node); returns true on arrival (within maxLegs legs)
   goto(goal, maxLegs) {
@@ -385,7 +481,12 @@ class Runner {
       if (goal(n)) return true;
       const ab = this.ab();
       this.banned = this.banned || new Map();
-      const seen = this.W.reach([n], ab, this.banned);
+      let seen = null;
+      if (this.roomsOnly) seen = this.W.reach([n], ab, this.banned, goal, this.roomsOnly);      // a control that searches only these rooms (no fallback to the whole castle)
+      else for (const slack of [0, 2, -1]) {      // the shortest exit path first, then two hops of slack, then the whole castle
+        seen = this.W.reach([n], ab, this.banned, goal, slack < 0 ? null : this.W.corridor(n.room, goal, slack));
+        if ([...seen.values()].some((v) => goal(v.node))) break;
+      }
       let target = null;
       for (const [k, v] of seen) if (goal(v.node) && (!target || false)) { target = k; break; }
       if (!target) {
@@ -396,7 +497,7 @@ class Runner {
       const e = path[0];
       this.legs++;
       const okEdge = this.runEdge(n, e, ab);
-      if (this.log) this.log(`leg ${this.legs} t=${this.masks.length} ${ROOM_NAMES[n.room]}#${n.id}@${Math.floor(this.px())} -> ${ROOM_NAMES[e.to.room]}#${e.to.id} ${okEdge ? 'ran' : 'FAILED'} now ${ROOM_NAMES[this.s.room]} ${this.px().toFixed(1)},${this.feet()} hp ${this.s.hp}`);
+      if (this.log) this.log(`leg ${this.legs} t=${this.masks.length} ${ROOM_NAMES[n.room]}#${n.id}@${Math.floor(this.px())} -> ${ROOM_NAMES[e.to.room]}#${e.to.id} ${okEdge ? 'ran' : 'FAILED'} now ${ROOM_NAMES[this.s.room]} ${this.px().toFixed(1)},${this.feet()} hp ${this.s.hp}${this.usedLegs && this.usedLegs.length && okEdge ? ' ' + JSON.stringify(this.usedLegs[this.usedLegs.length - 1].cand) : ''}`);
       if (!okEdge) {
         this.fails++; this.idle(3);
         const bk = n.room + ':' + n.id + '>' + e.to.room + ':' + e.to.id;

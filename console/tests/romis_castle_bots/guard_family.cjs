@@ -1,0 +1,139 @@
+// guard_family.cjs - the Thimble Guard invariants (plan 2.5, 8.1, 16 "Step 2a redesign"), measured on the cart with real masks.
+//   I1  a bolt damages a guard only while the guard stands open (state 3), from any Romi position, at any height, for bolts in flight
+//   I3  no ratchet: after a lunge the guard is back inside its patrol within N ticks
+//   I4  its facing never flickers (a minimum number of ticks between two facing changes)
+//   Mash  no input of the plan 8.1 family (toggled A+B, A and B on different periods, held buttons, hop-casts, seeded legal walkers, stateful plays)
+//         kills a guard, each run starting from a walked-in door; the intended play (human()) does
+// Every run is a fresh boot of the instrumented bundle. ASCII only.
+'use strict';
+const path = require('path');
+const lib = require('./lib.cjs');
+const HM = require('./hub_model.cjs');
+const { L, R, U, D, A, B } = lib;
+const DIRS = { none: 0, L, R, U, D, LU: L | U, RU: R | U, LD: L | D, RD: R | D };
+
+// a session on the instrumented bundle: begin(prog) boots with Flutter etc. and walks the title into the hub
+function mk(S, INSTR) {
+  const X = { S, INSTR };
+  X.begin = (prog) => { S.start(INSTR, { saves: lib.validBlock({ 1: (1 << 10) | (prog || 0) }) }); S.idle(4); S.st(A); S.idle(70); return S.st(0); };
+  return X;
+}
+const ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 'k']) o.push({ i, k: s['e' + i + 'k'], x: s['e' + i + 'x'], y: s['e' + i + 'y'], v: s['e' + i + 'v'], t: s['e' + i + 't'], z: s['e' + i + 'z'], hp: s['e' + i + 'hp'], f: s['e' + i + 'yf'], p: s['e' + i + 'p'] }); return o; };
+
+// the two guard rooms, each entered by walking in at its door
+const SPECS = [
+  { name: 'H2', prog: 1, from: 4, fx: 6, room: 5, pick: () => true },
+  { name: 'L4floor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.y >= 100 },
+];
+// walk LEFT from (from, fx) until the room is `room`
+function enter(X, spec) {
+  let s = X.begin(spec.prog); s = X.S.tp(spec.from, spec.fx, 120); let k = 0;
+  while (s.room !== spec.room && k++ < 200) s = X.S.st(L);
+  return s;
+}
+
+// the input families. Each member: { name, f(t, s, ctx), pre }
+function family(full) {
+  const out = [];
+  for (const [dn, dm] of Object.entries(DIRS)) for (const P of [2, 4, 8, 16]) out.push({ name: 'tog AB P' + P + ' ' + dn, f: (t) => dm | ((Math.floor(t / (P / 2)) % 2 === 0) ? A | B : 0) });
+  for (const [dn, dm] of Object.entries(DIRS)) for (const [pa, pb] of [[2, 8], [4, 16], [8, 2], [16, 4], [8, 38], [14, 19], [40, 19]]) out.push({ name: 'A' + pa + ' B' + pb + ' ' + dn, f: (t) => dm | ((Math.floor(t / Math.max(1, pa / 2)) % 2 === 0) ? A : 0) | ((Math.floor(t / Math.max(1, pb / 2)) % 2 === 0) ? B : 0) });
+  for (const [dn, dm] of Object.entries(DIRS)) for (const extra of [0, A, B, A | B]) out.push({ name: 'held ' + dn + '+' + extra, f: () => dm | extra });
+  out.push({ name: 'rv2 t%8<4 AB', f: (t) => (t % 8 < 4 ? A | B : 0) });      // review 2's no-direction mash
+  for (const pre of [0, 4, 8, 12]) out.push({ name: 'rv2 A40/14 B19 pre' + pre, pre, f: (t) => (t % 40 < 14 ? A : 0) | (t % 19 === 0 ? B : 0) });
+  out.push({ name: 'rv2 B@0 A2..15 per 40', f: (t) => ((t % 40) === 0 ? B : 0) | ((t % 40) >= 2 && (t % 40) <= 15 ? A : 0) });
+  for (const per of [20, 24, 30, 40, 52]) for (const ct of [6, 10, 14]) out.push({ name: 'hopcast per' + per + ' c' + ct, f: (t) => ((t % per) < 12 ? A : 0) | ((t % per) === ct ? B : 0) });
+  for (const N of [4, 15, 60]) for (let seed = 1; seed <= (full ? 16 : 4); seed++) {
+    const rnd = HM.lcg(seed * 7919 + N); let mk2 = 0;
+    out.push({ name: 'walker N' + N + ' s' + seed, f: (t) => { if (t % N === 0) { const r = rnd(); mk2 = ([0, L, R, L | U, R | U, D, L | D, R | D, U][r % 9]) | ((r >> 4) & 1 ? A : 0) | ((((r >> 5) & 1) === 0) ? B : 0); } return mk2; } });
+  }
+  return out;
+}
+// stateful plays: review 2's ratchet loop; walk to x then a B metronome of period P (a fixed period meets an opening if nothing stops it: the spent rule does);
+// walk to x then a hop every H and B every P
+function stateful(xs) {
+  const out = [];
+  out.push({ name: 'rv2 ratchet loop', f: (t, s, c) => {
+    const gx = s['e' + c.gi + 'x'], z = s['e' + c.gi + 'z'], x = s.x / 256;
+    if (c.ph === undefined) { c.ph = 0; c.n = 0; }
+    if (c.ph === 0) { if (z === 1) { c.ph = 1; c.n = 0; return 0; } return x > gx + 12 ? L : 0; }
+    c.n++; if (c.n >= 90) c.ph = 0; return x < 146 ? R : 0; } });
+  for (const x of xs) for (const P of [19, 23, 27, 31, 37, 45, 52, 60, 68, 74, 78, 82, 86, 92, 100, 110, 120]) out.push({ name: 'walk to ' + x + ' then B/' + P, f: (t, s, c) => {
+    if (!c.at) { if (s.x / 256 > x) return L; c.at = t; return L; }
+    return ((t - c.at) % P === 0) ? B : 0; } });
+  for (const x of xs.filter((v, i) => i % 2 === 0)) for (const H of [24, 40]) for (const P of [60, 68, 74, 78, 82, 86, 92, 110]) out.push({ name: 'walk to ' + x + ' then hop/' + H + ' B/' + P, f: (t, s, c) => {
+    if (!c.at) { if (s.x / 256 > x) return L; c.at = t; return L; }
+    const u = t - c.at; return ((u % H === 0) ? A : 0) | ((u % P === 0) ? B : 0); } });
+  return out;
+}
+// the default-mode members: chosen from the mutation kill lists (plan 16, Step 2a redesign) so that every guard rule fails a control when it is removed:
+// the spent rule (walk-in then B on a fixed period), the hop reset (walk-in then hops and B), the facing/damage gate (the legal walkers N4), the wariness (hits of the mash members)
+const DEFAULT_NAMES = new Set([
+  'tog AB P4 none', 'tog AB P8 none', 'tog AB P4 L', 'tog AB P8 L', 'tog AB P4 R', 'tog AB P8 R', 'tog AB P2 LU', 'tog AB P16 RU',
+  'A8 B38 none', 'A14 B19 none', 'A14 B19 L', 'A40 B19 L', 'held none+48', 'held none+16', 'held L+48', 'held L+32',
+  'rv2 t%8<4 AB', 'rv2 A40/14 B19 pre0', 'rv2 A40/14 B19 pre8', 'rv2 B@0 A2..15 per 40', 'rv2 ratchet loop',
+  'hopcast per40 c6', 'hopcast per40 c10', 'hopcast per24 c10', 'hopcast per20 c14',
+  'walker N4 s1', 'walker N4 s2', 'walker N4 s3', 'walker N4 s4', 'walker N15 s1', 'walker N15 s2', 'walker N60 s1', 'walker N60 s2',
+  'walk to 150 then B/68', 'walk to 150 then B/74', 'walk to 150 then B/78', 'walk to 138 then B/68', 'walk to 138 then B/74', 'walk to 138 then B/78', 'walk to 138 then B/82',
+  'walk to 126 then B/74', 'walk to 126 then B/78', 'walk to 126 then B/82', 'walk to 114 then B/78',
+  'walk to 150 then hop/40 B/78', 'walk to 138 then hop/40 B/74', 'walk to 138 then hop/40 B/78', 'walk to 138 then hop/24 B/78', 'walk to 126 then hop/40 B/74', 'walk to 126 then hop/40 B/78', 'walk to 114 then hop/40 B/82',
+]);
+// the members that only press buttons (no walking about, no seeded randomness): each must earn no hit at all (the wariness control)
+const isMash = (name) => /^(tog|A\d|held|rv2 t|rv2 A|rv2 B|hopcast)/.test(name);
+const allMembers = (full) => { const xs = []; for (let x = 150; x >= 40; x -= 6) xs.push(x); const all = family(full).concat(stateful(xs)); return full ? all : all.filter((g) => DEFAULT_NAMES.has(g.name)); };
+const everyMember = () => { const xs = []; for (let x = 150; x >= 40; x -= 6) xs.push(x); return family(false).concat(stateful(xs)); };
+
+// one run: from a walked-in door, `ticks` ticks of the generator; the result counts kills, I1 violations, windows, hits, hurts, facing flips and time outside the patrol
+function runOne(X, spec, gen, ticks) {
+  const S = X.S;
+  let s = enter(X, spec);
+  for (let i = 0; i < (gen.pre || 0); i++) s = S.st(L);
+  const gi = ents(s).filter((e) => e.k === 7 && spec.pick(e))[0].i;
+  const lo = s['e' + gi + 'p'] >> 8, hi = s['e' + gi + 'p'] & 255;
+  const ctx = { gi, lo, hi, room: spec.room };
+  let prev = s, flips = [], minFlip = 999, i1bad = 0, hits = 0, dead = -1, outRun = 0, outMax = 0, windows = 0, hurt = 0, t = 0;
+  for (; t < ticks; t++) {
+    s = S.st(gen.f(t, s, ctx));
+    if (s.mode !== 1 || s.room !== spec.room) break;
+    if (s.hp < prev.hp) hurt++;
+    const k = s['e' + gi + 'k'];
+    const phpv = prev['e' + gi + 'hp'], hpv = k === 7 ? s['e' + gi + 'hp'] : 0;
+    if (hpv < phpv) { hits++; if (prev['e' + gi + 'z'] !== 3) i1bad++; }
+    if (k !== 7) { dead = t; break; }
+    if (s['e' + gi + 'z'] === 3 && prev['e' + gi + 'z'] !== 3) windows++;
+    if (s['e' + gi + 'v'] !== prev['e' + gi + 'v']) { flips.push(t); if (flips.length >= 3) minFlip = Math.min(minFlip, flips[flips.length - 1] - flips[flips.length - 3]); }
+    const x = s['e' + gi + 'x'];
+    if (x < lo || (hi > 0 && x >= hi)) { outRun++; outMax = Math.max(outMax, outRun); } else outRun = 0;
+    prev = s;
+  }
+  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t };
+}
+
+// the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late.
+// patrol: walk toward the guard; blue shield (the tell): step back `bk` ticks, then stand facing it; spear out: stand; shield down: one cast (turning first);
+// red shield (wary or spent): back off out of its tell range, or (against a wall) jump and flutter up to another floor
+function human(X, s, gi, room, react, lag, bk, maxT) {
+  const S = X.S;
+  const q = new Array(lag).fill(0), seen = [];
+  let stuck = 0, lastX = 0, lastTap = -999, hurts = 0, dead = -1, lastHp = s.hp, castWin = -1, backLeft = 0, prevZ = -1, t, hits = 0, lastGhp = s['e' + gi + 'hp'];
+  for (t = 0; t < (maxT || 1500); t++) {
+    seen.push({ w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'] });
+    if (s['e' + gi + 'k'] !== 7) { dead = t; break; }
+    const p = seen[Math.max(0, seen.length - 1 - react)];
+    const toward = (p.rx + 3) < p.gx + 5 ? R : L, away = toward === L ? R : L;
+    const facingToward = (toward === R) === (p.face === 0);
+    const tap = (dir) => { if (t - lastTap > lag + react) { lastTap = t; return dir; } return 0; };
+    let m = 0;
+    if (p.z !== prevZ) { if (p.z === 1) backLeft = bk; prevZ = p.z; }
+    if (p.z === 0) m = toward;
+    else if (p.z === 1 && p.w !== 0) { stuck = Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256; m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 66 ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0); }
+    else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
+    else if (p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }
+    q.push(m); s = S.st(q.shift());
+    if (s.mode !== 1 || s.room !== room) break;
+    if (s.hp < lastHp) hurts++; lastHp = s.hp;
+    if (s['e' + gi + 'k'] === 7 && s['e' + gi + 'hp'] < lastGhp) { hits++; lastGhp = s['e' + gi + 'hp']; }
+  }
+  return { dead, hurts, hits, t, s };
+}
+
+module.exports = { mk, ents, SPECS, enter, family, stateful, allMembers, everyMember, isMash, DEFAULT_NAMES, runOne, human, DIRS };
