@@ -9,9 +9,10 @@ global g_sel_wing: i64 = 0;      // the highlighted card of wing select
 global g_opt_row: i64 = 0;
 global g_opt_dirty: bool = false;
 global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;    // ticks A has been held alone on YES (the erase needs ERASE_HOLD of them)
 global g_intro_skip: bool = false;
 
-// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, arrives in step 1b) ----
+// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, is defined by romi_art) ----
 const S_LANTERN: i64 = 16;
 const S_TWINKLE: i64 = 17;
 
@@ -86,6 +87,7 @@ fn title_menu_tick() {
         if (sv_has_progress()) {
             g_scr = SC_ERASE;
             g_erase_yes = false;
+            g_erase_hold = 0;
         } else {
             title_begin_new_game();
         }
@@ -179,7 +181,7 @@ fn title_select_draw() {
     ui_text_c("A: ENTER  SEL: SCORES  B: BACK", 134, STEEL);
 }
 
-// ---- options: the music volume (kept in the save and written when the screen is left; it is applied from step 1b, when the first tunes arrive) ----
+// ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
 fn title_options_leave() {
     if (g_opt_dirty) {
         sv_commit();
@@ -205,6 +207,7 @@ fn title_options_tick() {
             let v: i64 = sv_volume() + dx;
             if (v >= 0 && v <= 15) {
                 sv_set_field(SAV_OPTIONS, 0, 15, v);
+                music_volume(v);
                 g_opt_dirty = true;
                 ui_sfx_move();
             } else {
@@ -235,33 +238,63 @@ fn title_options_draw() {
 }
 
 // ---- the erase prompt (NEW GAME over a save with progress) ----
+// NO is the default. YES confirms only by holding A alone for ERASE_HOLD ticks (1.5 s) behind a fill bar; the hold starts
+// from a fresh A press made while YES shows with no other button down, and letting go (or touching any other button) resets it.
+// START never confirms and B always cancels, so no mash that real hardware can send erases the save.
+const ERASE_HOLD: i64 = 90;
+
 fn title_erase_tick() {
     if (in_cancel()) {
         ui_sfx_back();
+        g_erase_hold = 0;
         g_scr = SC_MENU;
         return;
     }
-    // the toggle and the confirm are exclusive in a tick: the player confirms the answer the last frame showed
-    if (in_ok()) {
-        if (g_erase_yes) {
-            title_begin_new_game();
-        } else {
+    if (!g_erase_yes) {
+        g_erase_hold = 0;
+        if (in_ok()) {
             ui_sfx_back();
             g_scr = SC_MENU;
+        } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = true;
+            ui_sfx_move();
         }
-    } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
-        g_erase_yes = !g_erase_yes;
-        ui_sfx_move();
+        return;
+    }
+    if (g_erase_hold == 0) {
+        if (in_press(BTN_A) && g_in_now == (1 << BTN_A)) { g_erase_hold = 1; }
+        else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = false;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (in_held(BTN_A) && g_in_now == (1 << BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold % 30 == 0) { ui_sfx_move(); }
+        if (g_erase_hold >= ERASE_HOLD) {
+            g_erase_hold = 0;
+            title_begin_new_game();
+        }
+    } else {
+        g_erase_hold = 0;
     }
 }
 
 fn title_erase_draw() {
     ui_backdrop();
-    ui_panel(20, 40, 120, 60, AMBER);
+    ui_panel(20, 40, 120, 66, AMBER);
     ui_text_c("START OVER?", 48, GLOW);
     ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
-    ui_menu_row("NO", 76, !g_erase_yes);
-    ui_menu_row("YES, START OVER", 86, g_erase_yes);
+    ui_menu_row("NO", 74, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 84, g_erase_yes);
+    if (g_erase_yes) {
+        color(DUSK);
+        rect(40, 96, 80, 4);
+        color(FLAME);
+        rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
+        ui_text_c("HOLD A", 98, STEEL);
+    }
 }
 
 fn title_tick() {
@@ -308,12 +341,13 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// the lantern by the sleeping Romi (the Romi frames arrive with the shared bank in step 1b)
+// Romi asleep (the rest frame) by a guttering lantern
 fn intro_lantern() {
-    spr(S_LANTERN, 76, 112, 0);
+    spr(13, 64, 108, 0);
+    spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {
         color(AMBER);
-        rect(79, 117, 2, 3);
+        rect(81, 117, 2, 3);
     }
 }
 

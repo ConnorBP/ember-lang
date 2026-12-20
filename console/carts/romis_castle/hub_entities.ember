@@ -1,0 +1,230 @@
+// ROMI'S CASTLE - the hub's entities: Dustlings, the sparkle bolts, hazards, chalk, the save lantern and the sealed arch (plan 2.4, 2.5, 2.7).
+// Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a room is re-entered.
+
+global g_hub_ek: i64[6] = [0, 0, 0, 0, 0, 0];     // kind
+global g_hub_ex: i64[6] = [0, 0, 0, 0, 0, 0];     // x in sub-pixels
+global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
+global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
+global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
+global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index)
+global g_hub_bx: i64[3] = [0, 0, 0];
+global g_hub_by: i64[3] = [0, 0, 0];
+global g_hub_bdx: i64[3] = [0, 0, 0];
+global g_hub_bdy: i64[3] = [0, 0, 0];
+global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
+global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 LANTERN LIT, 3 STAND ON THE FLOOR
+global g_hub_msg_t: i64 = 0;
+global g_hub_name_t: i64 = 0;
+global g_hub_lit: bool = false;
+
+// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles
+fn hub_spawn_entities(r: i64) {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    let ep: i64[] = g_hub_ep[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < HUB_NENTS; i += 1) {
+        if (HUB_ENTS[i * 5] != r || n >= 6) { continue; }
+        let kind: i64 = HUB_ENTS[i * 5 + 1];
+        let tx: i64 = HUB_ENTS[i * 5 + 2];
+        let ty: i64 = HUB_ENTS[i * 5 + 3];
+        ek[n] = kind;
+        ex[n] = tx * 8 * FP;
+        ey[n] = ty * 8;
+        ev[n] = 1;
+        ehp[n] = 1;
+        ep[n] = HUB_ENTS[i * 5 + 4];
+        if (kind == EK_CHALK) {
+            ev[n] = 0;
+            if (((g_sv[SAV_SECRETS] >> (16 + ep[n])) & 1) == 1) {
+                hub_clear_tiles(tx, ty, 2, 2);
+                ek[n] = EK_NONE;
+            }
+        }
+        n += 1;
+    }
+    let bl: i64[] = g_hub_bl[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
+}
+
+// the sparkle: B on the ground (UP+B straight up), 2 px/t, 48 px of range, an 18-tick cooldown
+fn hub_cast_tick() {
+    if (g_hub_cd > 0) { g_hub_cd -= 1; }
+    if (g_hub_cast_t > 0) { g_hub_cast_t -= 1; }
+    if (!in_press(BTN_B) || g_hub_b_used || g_hub_cd > 0) { return; }
+    let bl: i64[] = g_hub_bl[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (bl[i] != 0) { continue; }
+        let up: bool = g_hub_ground && in_held(UP);
+        let dir: i64 = g_hub_face == 0 ? 1 : -1;
+        g_hub_bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
+        g_hub_by[i] = hub_py() + (up ? 0 : 4);
+        g_hub_bdx[i] = up ? 0 : dir;
+        g_hub_bdy[i] = up ? -1 : 0;
+        bl[i] = BOLT_LIFE;
+        g_hub_cd = CAST_CD;
+        g_hub_cast_t = 8;
+        sfx_cast();
+        return;
+    }
+}
+
+// a bolt hit chalk: two hits break the wall
+fn hub_chalk_hit() {
+    let ek: i64[] = g_hub_ek[..];
+    let ev: i64[] = g_hub_ev[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_CHALK) { continue; }
+        ev[i] += 1;
+        if (ev[i] >= CHALK_HITS) {
+            hub_clear_tiles(g_hub_ex[i] >> 11, g_hub_ey[i] >> 3, 2, 2);
+            ek[i] = EK_NONE;
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + g_hub_ep[i]));
+        }
+        sfx_chalk();
+        return;
+    }
+}
+
+fn hub_bolts_tick() {
+    let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (bl[i] == 0) { continue; }
+        bx[i] += g_hub_bdx[i] * BOLT_SPEED;
+        by[i] += g_hub_bdy[i] * BOLT_SPEED;
+        bl[i] -= 1;
+        let k: i64 = hub_tile(bx[i], by[i]);
+        if (hub_is_solid(k)) {
+            if (k == T_CHALK) { hub_chalk_hit(); }
+            bl[i] = 0;
+            continue;
+        }
+        if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; continue; }
+        for (let mut j: i64 = 0; j < 6; j += 1) {
+            if (ek[j] != EK_DUST) { continue; }
+            let enx: i64 = ex[j] >> 8;
+            if (bx[i] >= enx && bx[i] < enx + 8 && by[i] >= ey[j] && by[i] < ey[j] + 8) {
+                ehp[j] -= 1;
+                if (ehp[j] <= 0) { ek[j] = EK_NONE; }
+                sfx_hit();
+                bl[i] = 0;
+                break;
+            }
+        }
+    }
+}
+
+// a Dustling walks 0.5 px/t and turns at a wall or the end of its ledge
+fn hub_dust_step(i: i64) {
+    let dir: i64 = g_hub_ev[i];
+    let nx: i64 = g_hub_ex[i] + dir * DUST_V;
+    let px: i64 = nx >> 8;
+    let ey: i64 = g_hub_ey[i];
+    let front: i64 = dir > 0 ? px + 7 : px;
+    let wall: bool = hub_hit_solid(front, ey, 1, 8);
+    let k: i64 = hub_tile(front, ey + 8);
+    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
+    if (wall || edge || px < 0 || px > 152) {
+        g_hub_ev[i] = -dir;
+        return;
+    }
+    g_hub_ex[i] = nx;
+}
+
+fn hub_hurt(dir: i64) {
+    if (g_hub_inv > 0) { return; }
+    g_hub_hp -= 1;
+    g_hub_inv = INV_T;
+    g_hub_kb_t = KB_T;
+    g_hub_kb_dir = dir;
+    if (g_hub_vy < 0) { g_hub_vy = 0; }
+    g_hub_dash_t = 0;
+    sfx_hurt();
+    if (g_hub_hp <= 0) { g_hub_dead = true; }
+}
+
+fn hub_enemies_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_DUST) { continue; }
+        hub_dust_step(i);
+        let enx: i64 = ex[i] >> 8;
+        if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
+            if (g_hub_dash_t > 0 || g_hub_grace > 0) {
+                ek[i] = EK_NONE;     // the dash streak does 1 damage to whatever it touches
+                sfx_hit();
+            } else {
+                hub_hurt(rx + 3 < enx + 4 ? -1 : 1);
+            }
+        }
+    }
+}
+
+// spikes: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1)
+fn hub_hazard_tick() {
+    if (g_hub_inv > 0) { g_hub_inv -= 1; }
+    if (!hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_SPIKE)) { return; }
+    if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
+    g_hub_x = g_hub_safe_x * FP;
+    g_hub_y = g_hub_safe_y * FP;
+    g_hub_vx = 0;
+    g_hub_vy = 0;
+    g_hub_kb_t = 0;
+}
+
+fn hub_msg(m: i64) {
+    g_hub_msg = m;
+    g_hub_msg_t = MSG_T;
+}
+
+// UP at the save lantern saves and refills the hearts; UP at the sealed arch only says it is sealed
+fn hub_interact_tick() {
+    if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
+    if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
+    if (!in_press(UP)) { return; }
+    let ek: i64[] = g_hub_ek[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let enx: i64 = g_hub_ex[i] >> 8;
+        let eny: i64 = g_hub_ey[i];
+        if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
+            if (!g_hub_ground) { return; }
+            sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
+            g_hub_hp = hub_maxhp();
+            sv_commit();
+            g_hub_lit = true;
+            play_jingle(0);
+            hub_msg(2);
+            return;
+        }
+        if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
+            sfx_hit();
+            ui_sfx_deny();
+            hub_msg(1);
+            return;
+        }
+    }
+}
+
+// the lantern number of a room (0 when it has none)
+fn hub_lantern_of(r: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (HUB_LANT_ROOM[i] == r) { return i; }
+    }
+    return 0;
+}

@@ -4,14 +4,15 @@
 // sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
 // own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
 //
-// This is step 1a of that plan: the title only (NEW GAME shows "TO BE CONTINUED"), the save, the input layer and the
-// scoreboard; the hub and the wings arrive in later steps.
+// This is step 1b of that plan: the shared core (the title, the intro, options, wing select, Romi's art, the tunes and sound
+// effects, the save and the input layer), the Castle's physics and its first three rooms (G0, G1, H0); the way on from H0 is
+// a sealed arch, and the wings arrive in later steps.
 //
-//   UP / DOWN      move in menus
-//   LEFT / RIGHT   change a setting
-//   A or START     confirm
-//   B              back
-//   SELECT         the global scoreboard (title and wing select)
+//   In menus:  UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//   In the Castle:
+//     LEFT / RIGHT   run          A   jump (hold for a higher jump; DOWN+A drops through a plank)
+//     B              cast a sparkle (UP+B casts it straight up)
+//     UP             light a save lantern     START   pause     SELECT   the map
 //
 // Remix notes: WINGS_ON and FINALE_ON in constants.ember are the switches that open the wings and the finale; every
 // tuning number is a const, so a hot swap applies it at once.
@@ -79,12 +80,73 @@ const SC_ERASE: i64 = 3;
 const SCENE_INTRO: i64 = 0;
 const SCENE_TBC: i64 = 1;
 
+// ---- the hub's states (g_hub_state) ----
+const HS_PLAY: i64 = 0;
+const HS_PAUSE: i64 = 1;
+const HS_MAP: i64 = 2;
+
 // ---- title menu rows ----
 const ROW_NEW: i64 = 0;
 const ROW_CONT: i64 = 1;
 const ROW_WING: i64 = 2;
 const ROW_OPT: i64 = 3;
 const ROW_SCORE: i64 = 4;
+
+// ---- the hub's physics (plan 2.3): FP = 256 sub-pixels a pixel, 60 ticks a second, y down; all const, so a hot swap applies them ----
+const FP: i64 = 256;
+const VX_MAX: i64 = 320;         // 1.25 px/t
+const ACC_G: i64 = 40;           // ground acceleration
+const FRIC_G: i64 = 48;
+const ACC_A: i64 = 28;           // air acceleration
+const FRIC_A: i64 = 12;
+const JUMP_V: i64 = 672;
+const G_RISE: i64 = 28;          // gravity rising with A held
+const G_CUT: i64 = 64;           // gravity rising after A is released (variable jump height)
+const G_FALL: i64 = 40;
+const VY_MAX: i64 = 768;         // terminal fall, 3 px/t
+const COYOTE_T: i64 = 6;
+const BUFFER_T: i64 = 6;
+const NUDGE_PX: i64 = 2;         // a head bump within 2 px of a ceiling corner slides around it
+const FLUTTER_V: i64 = 512;
+const GLIDE_VY: i64 = 128;       // fall speed cap while gliding, 0.5 px/t
+const DASH_V: i64 = 768;
+const DASH_T: i64 = 12;
+const DASH_GRACE: i64 = 4;       // afterglow ticks harmless in a veil
+const HOVER_T: i64 = 90;         // three 30-tick pips
+const HOVER_VX: i64 = 192;
+const KB_V: i64 = 384;           // knock-back 1.5 px/t for KB_T ticks
+const KB_T: i64 = 8;
+const INV_T: i64 = 60;           // i-frames after a hit
+const BOLT_SPEED: i64 = 2;       // sparkle bolt, px/t
+const BOLT_LIFE: i64 = 24;       // 48 px of range
+const CAST_CD: i64 = 18;
+const HB_W: i64 = 6;             // Romi's hitbox, px
+const HB_H: i64 = 10;
+const DUST_V: i64 = 128;         // a Dustling walks 0.5 px/t
+const CHALK_HITS: i64 = 2;
+const MSG_T: i64 = 70;
+const NAME_T: i64 = 90;
+const HP_START: i64 = 3;
+
+// ---- the abilities (SAV_PROGRESS bits 0..3), tile kinds and entity kinds of the hub ----
+const AB_FLUTTER: i64 = 0;
+const AB_GLIDE: i64 = 1;
+const AB_DASH: i64 = 2;
+const AB_HOVER: i64 = 3;
+const T_AIR: i64 = 0;
+const T_STONE: i64 = 1;
+const T_LIP: i64 = 2;
+const T_BRICK: i64 = 3;
+const T_BANNER: i64 = 4;
+const T_WINDOW: i64 = 5;
+const T_PLANK: i64 = 6;
+const T_SPIKE: i64 = 7;
+const T_CHALK: i64 = 8;
+const EK_NONE: i64 = 0;
+const EK_DUST: i64 = 1;
+const EK_LANTERN: i64 = 2;
+const EK_ARCH: i64 = 3;
+const EK_CHALK: i64 = 4;
 
 // ---- timing ----
 const FADE_LEN: i64 = 12;        // ticks to close, and again to open
@@ -588,6 +650,29 @@ fn ui_backdrop() {
     color(GLOW);
     rect(78, 56, 3, 2);
 }
+
+// ---- Romi's HUD helpers (the TIDE colour is Romi's: nothing here names it) ----
+// the four crest sockets (Castle, Key, Wall, Flight): a lit socket takes its crest's colour, an empty one is dull
+fn ui_crests(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (sv_field(SAV_PROGRESS, 4 + i, 1) == 1) {
+            pal(6, i == 0 ? FLAME : (i == 1 ? GLOW : (i == 2 ? FROST : SPARK)));
+        } else {
+            pal(6, SLATE);
+        }
+        spr(15, x + i * 11, y, 0);
+        palreset();
+    }
+}
+
+// a one-line message over the lower part of the room
+fn ui_toast(m: i64) {
+    color(VOID);
+    rect(32, 135, 96, 9);
+    if (m == 1) { ui_text_c("SEALED FOR NOW", 137, AMBER); }
+    else if (m == 2) { ui_text_c("LANTERN LIT", 137, GLOW); }
+    else { ui_text_c("", 137, FROST); }
+}
 // --- end import: ui.ember ---
 // the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
 // --- begin import: scoreboard.ember ---
@@ -903,6 +988,403 @@ fn lb_ui_draw_hint(y: i64) {
     color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
+// Romi's shared sprite bank (ids 0..15)
+// --- begin import: romi_art.ember ---
+// ROMI'S CASTLE - Romi's shared bank, sprite ids 0..15 (plan 1). Defined in @entry and @on_reload; every wing draws Romi from it.
+//
+// TIDE (palette index f) is Romi's wings and nothing else in the cart: no sprite text outside this file holds an f
+// (a lint in romis_castle_test checks it), and the TIDE constant is named only here and in the Romi helpers of ui.ember.
+// The legs are FOG (not SLATE): SLATE vanished on the dark hub zones, Glasskey's lanes and the Wall's ramparts (rendered in step 1b).
+// Hitbox: 6x10, frame columns 5..10 and rows 2..11; the feet are on row 11. The wings never hurt and are never hurt.
+//
+// 0 idle A (wings up)  1 idle B (wings down)  2 wings level  3 run 1  4 run 2  5 rise  6 fall  7 glide  8 flutter burst
+// 9 hover  10 dash streak (16x8)  11 hurt  12 cast  13 rest  14 dew heart (7x7)  15 crest socket (9x9, recoloured with pal)
+
+const S_ROMI: i64 = 0;
+const S_ROMI_DASH: i64 = 10;
+const S_HEART: i64 = 14;
+const S_SOCKET: i64 = 15;
+
+fn romi_art() {
+    // 0: idle A, wings up
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 0);
+    // 1: idle B, wings down
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .fff.0cce0e0
+        f7776fceeee0
+        .ff77f0ee0..
+        ...ff60aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        f776f.0aaa0.
+        .ff...5..5..
+        .....00..00.
+    """, 1);
+    // 2: wings level
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .......5.5..
+        ............
+    """, 2);
+    // 3: run 1, legs apart
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .....5....5.
+        ....00....00
+    """, 3);
+    // 4: run 2, legs together, wings a pixel higher
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        .......55...
+        ......0000..
+    """, 4);
+    // 5: rise, arms up, wings up
+    sprite(r"""
+        .ff....000.e
+        f77f..0cce0e
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aa0..
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5.5...
+        .....00.00..
+    """, 5);
+    // 6: fall, wings flared, legs dangling
+    sprite(r"""
+        f.f....000..
+        f7f...0cce0.
+        f76f.0cccee0
+        f776f0cce0e0
+        .f76f0ceeee0
+        ..ff..0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        ..f76f0a99a0
+        ...ff.0aaa0.
+        ......5...5.
+        ......0...0.
+    """, 6);
+    // 7: glide, body tilted forward, wings spread
+    sprite(r"""
+        ffff..000...
+        f7776f0cce0.
+        .f666f0cceee
+        ..fffe0cce0e
+        ...f.60eeee0
+        ..ff77f0ee0.
+        .f777f60aa0.
+        ff77f..0aae0
+        .ff....0a99a
+        .......0aa0.
+        ......5..5..
+        .....00..00.
+    """, 7);
+    // 8: flutter burst, wings slammed down, dust
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .....0cce0e0
+        ....f0ceeee0
+        ..fff60ee0..
+        .f777f0aa0..
+        f7776f0aae0.
+        f776f.0a99a0
+        .ff..e0aaa0.
+        e...e.5..5e.
+        ......00.00.
+    """, 8);
+    // 9: hover, idle A plus a dust trail
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ..e..5.5.e..
+        .d.e.00.0.d.
+    """, 9);
+    // 10: dash streak (16x8): body level, wings swept back, a FROST trail
+    sprite(r"""
+        .........0000...
+        .........0cce0..
+        ....ff..0cccee0.
+        .7776ff0cce0e0..
+        77766ff0aaaeee0.
+        .6777f.0aaaa0...
+        ..666...0..0....
+        ...7....00.00...
+    """, 10);
+    // 11: hurt, FOG wings, eyes shut
+    sprite(r"""
+        .55....000..
+        5445..0cce0.
+        545450cccee0
+        .54450cce000
+        ..5450ceeee0
+        ...55.0ee0..
+        ...55.0aa0..
+        ..54550aae0.
+        .544550a99a0
+        .555..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 11);
+    // 12: cast, an arm out with a GLOW star at the hand
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0.d
+        ...ff.0aa0.d
+        ..f76f0aaeed
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 12);
+    // 13: rest, sitting with the wings folded
+    sprite(r"""
+        ............
+        ............
+        .......000..
+        ......0cce0.
+        .ff..0cccee0
+        f77f.0cce0e0
+        f76f.0ceeee0
+        .ff77f0aaa0.
+        ..f76f0aaa0.
+        ...ff0a99a0.
+        ....0055555.
+        ....000000..
+    """, 13);
+    // 14: dew heart (7x7)
+    sprite(r"""
+        .00.00.
+        0aeaaa0
+        0aaaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, 14);
+    // 15: crest socket (9x9), recoloured per crest with pal(6, ...)
+    sprite(r"""
+        ..00000..
+        .0666660.
+        066000660
+        060000060
+        060000060
+        060000060
+        066000660
+        .0666660.
+        ..00000..
+    """, 15);
+}
+// --- end import: romi_art.ember ---
+// the tunes and the sound effects
+// --- begin import: audio.ember ---
+// ROMI'S CASTLE - the tunes (title and castle), the hub's sound effects and the lantern chime (plan 7).
+// Music calls are plain statements and gameplay never reads them back, so a muted copy plays the same game (the Music Kit's
+// insert test checks it). Each tune is called once at a scene change and in @on_reload, never every tick.
+
+// ---- jingles (Hz), each ended by -1: 0 = the save lantern's three-note chime ----
+const RC_SEQ: i64[4] = [660, 880, 1320, -1];
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+}
+
+fn tick_jingle() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = RC_SEQ[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(2, 7);
+    tone(hz, hz, 90);
+    g_seq_i += 1;
+    g_seq_t = 7;
+}
+
+// ---- sound effects (7.2); none ducks the music ----
+fn sfx_jump() {
+    voice(0, 6);
+    tone(330, 520, 60);
+}
+
+fn sfx_flutter() {
+    voice(1, 6);
+    tone(520, 880, 50);
+    voice(2, 4);
+    tone(1040, 1040, 30);
+}
+
+fn sfx_glide() {
+    voice(2, 6);
+    tone(700, 600, 120);
+}
+
+fn sfx_dash() {
+    voice(4, 6);
+    tone(2400, 600, 90);
+}
+
+fn sfx_pip() {
+    voice(2, 4);
+    tone(880, 880, 20);
+}
+
+fn sfx_cast() {
+    voice(1, 6);
+    tone(990, 1320, 40);
+}
+
+fn sfx_hit() {
+    voice(0, 6);
+    tone(220, 110, 50);
+}
+
+fn sfx_hurt() {
+    voice(3, 7);
+    tone(300, 120, 150);
+}
+
+fn sfx_chalk() {
+    voice(4, 5);
+    tone(900, 300, 60);
+}
+
+// ---- the title tune: lydian, a triangle lead, a music-box feel ----
+// @tune romi_title begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// The title tune: F lydian, a music box over a slow bass.
+fn tune_romi_title() {
+    music(r"""tune romi_title tps 9 key F mode lydian lead triangle 7
+lead   0...2...4...6...|7.......6...4...|5...4...2...3...|0...............
+bass   r.......f.......|r.......f.......|t.......f.......|r.......--------
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1...............
+chords 0345
+    """);
+}
+// @tune romi_title end
+
+// ---- the castle tune: one tune, five sections (main, library, cellar, heights, crown; plan 2.2) ----
+// @tune castle begin  gen=1 mood=calm seed=2 rolls=0.0.0.0.0
+// The hub tune. main is D dorian (Garden, Halls, Ramparts); the other four sections colour a zone each.
+fn tune_castle() {
+    music(r"""tune castle tps 8 key D mode dorian lead triangle 6
+lead   0...2...4...2...|3...4...6...4...|7...6...4...3...|2...0.......----
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...
+chords 0354
+vary lead every 4 for 1 mode motif seed 2401
+vary drums every 4 for 1 mode fill seed 2411
+section library tps 10 key A mode minor lead pulse 5
+lead   0.......2.......|3.......4...2...|0.......4.......|2...1...0...----
+bass   r...............|f...............|r...............|t.......r.......
+arp    4...............|4...............|4...............|4.......--------
+drums  1...............|1.......4.......|1...............|1.......4.......
+chords 0305
+section cellar tps 9 key E mode phrygian lead saw 4
+lead   0.1...0.....3...|4...3.1.....0...|0.1...3.....4...|3...1.0.....----
+bass   r.......r.......|r.......t.......|r.......f.......|r.......r.......
+arp    --------3.......|--------3.......|--------3.......|3.......--------
+drums  1.......1...4...|1.......1...4...|1.......1...4...|1.......1...2...
+chords 0101
+section heights tps 7 key G mode lydian lead triangle 7
+lead   0.2.4.7.9.7.4.2.|3.4.6.9.b.9.6.4.|7.6.4.2.4.6.7.9.|7.4.2.0...------
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    2...............|2...............|2...............|2.......--------
+drums  5...4...5...4...|5...4...5...4...|5...4...5...4...|5...4...5.1.2...
+chords 0345
+section crown tps 8 key F mode mixolydian lead pulse 7
+lead   0.......4.......|7...6...4...2...|0.......2...4...|5...4...2...0...
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...1...4...|1...4...1...4...|1...4...1...4...|1...4...1.2.4.6.
+chords 0436
+    """);
+}
+// @tune castle end
+
+// the section of each zone of the castle: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown
+fn audio_zone_section(zone: i64) {
+    if (zone == 3) { music_section("library", 1); }
+    else if (zone == 4) { music_section("cellar", 1); }
+    else if (zone == 2 || zone == 5) { music_section("heights", 1); }
+    else if (zone == 7) { music_section("crown", 1); }
+    else { music_section("main", 1); }
+}
+
+// the tune of the current mode: the title, the intro and "TO BE CONTINUED" share the title tune, the hub has the castle
+fn audio_start_mode_tune() {
+    if (g_mode == M_HUB) {
+        tune_castle();
+        g_hub_tune = true;
+        hub_music_room();
+    } else {
+        tune_romi_title();
+    }
+}
+// --- end import: audio.ember ---
 // the title, wing select, options, the intro and the placeholder scene
 // --- begin import: title.ember ---
 // ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
@@ -916,9 +1398,10 @@ global g_sel_wing: i64 = 0;      // the highlighted card of wing select
 global g_opt_row: i64 = 0;
 global g_opt_dirty: bool = false;
 global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;    // ticks A has been held alone on YES (the erase needs ERASE_HOLD of them)
 global g_intro_skip: bool = false;
 
-// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, arrives in step 1b) ----
+// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, is defined by romi_art) ----
 const S_LANTERN: i64 = 16;
 const S_TWINKLE: i64 = 17;
 
@@ -993,6 +1476,7 @@ fn title_menu_tick() {
         if (sv_has_progress()) {
             g_scr = SC_ERASE;
             g_erase_yes = false;
+            g_erase_hold = 0;
         } else {
             title_begin_new_game();
         }
@@ -1086,7 +1570,7 @@ fn title_select_draw() {
     ui_text_c("A: ENTER  SEL: SCORES  B: BACK", 134, STEEL);
 }
 
-// ---- options: the music volume (kept in the save and written when the screen is left; it is applied from step 1b, when the first tunes arrive) ----
+// ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
 fn title_options_leave() {
     if (g_opt_dirty) {
         sv_commit();
@@ -1112,6 +1596,7 @@ fn title_options_tick() {
             let v: i64 = sv_volume() + dx;
             if (v >= 0 && v <= 15) {
                 sv_set_field(SAV_OPTIONS, 0, 15, v);
+                music_volume(v);
                 g_opt_dirty = true;
                 ui_sfx_move();
             } else {
@@ -1142,33 +1627,63 @@ fn title_options_draw() {
 }
 
 // ---- the erase prompt (NEW GAME over a save with progress) ----
+// NO is the default. YES confirms only by holding A alone for ERASE_HOLD ticks (1.5 s) behind a fill bar; the hold starts
+// from a fresh A press made while YES shows with no other button down, and letting go (or touching any other button) resets it.
+// START never confirms and B always cancels, so no mash that real hardware can send erases the save.
+const ERASE_HOLD: i64 = 90;
+
 fn title_erase_tick() {
     if (in_cancel()) {
         ui_sfx_back();
+        g_erase_hold = 0;
         g_scr = SC_MENU;
         return;
     }
-    // the toggle and the confirm are exclusive in a tick: the player confirms the answer the last frame showed
-    if (in_ok()) {
-        if (g_erase_yes) {
-            title_begin_new_game();
-        } else {
+    if (!g_erase_yes) {
+        g_erase_hold = 0;
+        if (in_ok()) {
             ui_sfx_back();
             g_scr = SC_MENU;
+        } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = true;
+            ui_sfx_move();
         }
-    } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
-        g_erase_yes = !g_erase_yes;
-        ui_sfx_move();
+        return;
+    }
+    if (g_erase_hold == 0) {
+        if (in_press(BTN_A) && g_in_now == (1 << BTN_A)) { g_erase_hold = 1; }
+        else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = false;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (in_held(BTN_A) && g_in_now == (1 << BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold % 30 == 0) { ui_sfx_move(); }
+        if (g_erase_hold >= ERASE_HOLD) {
+            g_erase_hold = 0;
+            title_begin_new_game();
+        }
+    } else {
+        g_erase_hold = 0;
     }
 }
 
 fn title_erase_draw() {
     ui_backdrop();
-    ui_panel(20, 40, 120, 60, AMBER);
+    ui_panel(20, 40, 120, 66, AMBER);
     ui_text_c("START OVER?", 48, GLOW);
     ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
-    ui_menu_row("NO", 76, !g_erase_yes);
-    ui_menu_row("YES, START OVER", 86, g_erase_yes);
+    ui_menu_row("NO", 74, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 84, g_erase_yes);
+    if (g_erase_yes) {
+        color(DUSK);
+        rect(40, 96, 80, 4);
+        color(FLAME);
+        rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
+        ui_text_c("HOLD A", 98, STEEL);
+    }
 }
 
 fn title_tick() {
@@ -1215,12 +1730,13 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// the lantern by the sleeping Romi (the Romi frames arrive with the shared bank in step 1b)
+// Romi asleep (the rest frame) by a guttering lantern
 fn intro_lantern() {
-    spr(S_LANTERN, 76, 112, 0);
+    spr(13, 64, 108, 0);
+    spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {
         color(AMBER);
-        rect(79, 117, 2, 3);
+        rect(81, 117, 2, 3);
     }
 }
 
@@ -1294,15 +1810,1300 @@ fn ui_scene_draw() {
     }
 }
 // --- end import: title.ember ---
+// the Castle: tiles, rooms, physics, entities, drawing, the pause menu and the map
+// --- begin import: hub_tiles.ember ---
+// ROMI'S CASTLE - the hub's tile bank (sprite ids 16..23), the room buffer and the tile queries (plan 2.1).
+//
+// A room is 20x16 tiles of 8x8 px (160x128), drawn under the 16 px HUD. Each room is one raw-string literal (hub_rooms.ember);
+// hub_load() turns its characters into tile kinds in g_hub_tm. Every function that reads the room takes one u8[] view of it.
+// Tile kinds: 0 air, 1 stone, 2 stone lip, 3 dark brick, 4 banner (deco), 5 window (deco), 6 plank (one way), 7 thorn spikes,
+// 8 chalk brick. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
+
+global g_hub_tm: u8[320];
+global g_hub_dl: i64[320];   // the draw list: kind * 65536 + column * 256 + row of every tile that is not air
+global g_hub_dn: i64;
+
+fn hub_art() {
+    // 16: stone
+    sprite(r"""
+        33333332
+        34333332
+        33333332
+        22222222
+        33323333
+        33333343
+        33333333
+        22222222
+    """, 16);
+    // 17: stone lip
+    sprite(r"""
+        66666666
+        63636363
+        33333332
+        22222222
+        33323333
+        33333343
+        33333333
+        22222222
+    """, 17);
+    // 18: dark brick
+    sprite(r"""
+        22212222
+        22212222
+        11111111
+        22222122
+        22222122
+        11111111
+        22212222
+        22212222
+    """, 18);
+    // 19: banner (deco)
+    sprite(r"""
+        99999999
+        9aaaaaa9
+        9a9999a9
+        9aaaaaa9
+        9a9999a9
+        9aaaaaa9
+        .9aaaa9.
+        ..9aa9..
+    """, 19);
+    // 20: window (deco)
+    sprite(r"""
+        ..4444..
+        .4dddd4.
+        4dddddd4
+        4dd44dd4
+        4dddddd4
+        4dd44dd4
+        4dddddd4
+        44444444
+    """, 20);
+    // 21: plank (one way)
+    sprite(r"""
+        cccccccc
+        98989898
+        .8....8.
+        ........
+        ........
+        ........
+        ........
+        ........
+    """, 21);
+    // 22: thorn spikes
+    sprite(r"""
+        ........
+        ...a....
+        ...a..a.
+        .a.9..a.
+        .a.9.a9a
+        9a99a99a
+        99999999
+        88888888
+    """, 22);
+    // 23: chalk brick
+    sprite(r"""
+        77767777
+        77767777
+        66666666
+        77777677
+        77777677
+        66666666
+        77767777
+        77767777
+    """, 23);
+    // 40, 41: Dustling, a grey dust puff with two dot eyes
+    sprite(r"""
+        ...66...
+        .555555.
+        55555555
+        55055055
+        55555555
+        .555555.
+        ..5.5.5.
+        ........
+    """, 40);
+    sprite(r"""
+        ........
+        ..6666..
+        .555555.
+        55055055
+        55555555
+        55555555
+        .5.55.5.
+        ........
+    """, 41);
+    // 54: save lantern (8x16)
+    sprite(r"""
+        ...00...
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0deed0.
+        .0dccd0.
+        .0dccd0.
+        .0dddd0.
+        ..0440..
+        ..0440..
+        ...00...
+        ...33...
+        ...33...
+        ..3333..
+        .333333.
+    """, 54);
+    // 55: the sealed arch (16x24), a lock in its mouth
+    sprite(r"""
+        .....333332.....
+        ...3333333222...
+        ..333333332222..
+        .33331111112222.
+        .33311111111222.
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        333111cccc111222
+        333111c11c111222
+        33311cccccc11222
+        33311ccddcc11222
+        33311ccddcc11222
+        33311cccccc11222
+        33311cccccc11222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+    """, 55);
+}
+
+fn hub_kind_of(c: i64) -> i64 {
+    if (c == 35) { return T_STONE; }      // #
+    if (c == 61) { return T_LIP; }        // =
+    if (c == 98) { return T_BRICK; }      // b
+    if (c == 66) { return T_BANNER; }     // B
+    if (c == 119) { return T_WINDOW; }    // w
+    if (c == 45) { return T_PLANK; }      // -
+    if (c == 94) { return T_SPIKE; }      // ^
+    if (c == 120) { return T_CHALK; }     // x
+    return T_AIR;
+}
+
+// the characters of a room literal (any whitespace is skipped) into tile kinds
+fn hub_build_list() {
+    let t: u8[] = g_hub_tm[..];
+    let dl: i64[] = g_hub_dl[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 320; i += 1) {
+        let k: i64 = t[i] as i64;
+        if (k != 0) {
+            dl[n] = k * 65536 + (i % 20) * 256 + i / 20;
+            n += 1;
+        }
+    }
+    g_hub_dn = n;
+}
+
+fn hub_load(s: u8[]) {
+    let t: u8[] = g_hub_tm[..];
+    let n: i64 = len(s);
+    let mut k: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let c: i64 = s[i] as i64;
+        if (c > 32 && k < 320) {
+            t[k] = hub_kind_of(c) as u8;
+            k += 1;
+        }
+    }
+    hub_build_list();
+}
+
+fn hub_is_solid(k: i64) -> bool {
+    return k == T_STONE || k == T_LIP || k == T_BRICK || k == T_CHALK;
+}
+
+// the tile kind at a room pixel; outside the room it is air (a room edge is walked through, and flips the room)
+fn hub_tile(px: i64, py: i64) -> i64 {
+    if (px < 0 || px >= 160 || py < 0 || py >= 128) { return T_AIR; }
+    let t: u8[] = g_hub_tm[..];
+    return t[(py >> 3) * 20 + (px >> 3)] as i64;
+}
+
+// does a solid tile overlap the pixel box? (planks are one way and never count here)
+fn hub_hit_solid(x: i64, y: i64, w: i64, h: i64) -> bool {
+    let t: u8[] = g_hub_tm[..];
+    let tx1: i64 = (x + w - 1) >> 3;
+    let ty1: i64 = (y + h - 1) >> 3;
+    for (let mut ty: i64 = y >> 3; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = x >> 3; tx <= tx1; tx += 1) {
+            if (tx < 0 || tx > 19 || ty < 0 || ty > 15) { continue; }
+            if (hub_is_solid(t[ty * 20 + tx] as i64)) { return true; }
+        }
+    }
+    return false;
+}
+
+// does a tile of this kind overlap the pixel box?
+fn hub_hit_kind(x: i64, y: i64, w: i64, h: i64, kind: i64) -> bool {
+    let t: u8[] = g_hub_tm[..];
+    let tx1: i64 = (x + w - 1) >> 3;
+    let ty1: i64 = (y + h - 1) >> 3;
+    for (let mut ty: i64 = y >> 3; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = x >> 3; tx <= tx1; tx += 1) {
+            if (tx < 0 || tx > 19 || ty < 0 || ty > 15) { continue; }
+            if ((t[ty * 20 + tx] as i64) == kind) { return true; }
+        }
+    }
+    return false;
+}
+
+// a tile row under a pixel box's feet: 0 nothing, 1 a solid tile, 2 a plank only (feet exactly on a tile line)
+fn hub_floor_row(x: i64, feet: i64, w: i64) -> i64 {
+    if ((feet & 7) != 0) { return 0; }
+    let t: u8[] = g_hub_tm[..];
+    let ty: i64 = feet >> 3;
+    if (ty < 0 || ty > 15) { return 0; }
+    let mut r: i64 = 0;
+    for (let mut tx: i64 = x >> 3; tx <= (x + w - 1) >> 3; tx += 1) {
+        if (tx < 0 || tx > 19) { continue; }
+        let k: i64 = t[ty * 20 + tx] as i64;
+        if (hub_is_solid(k)) { return 1; }
+        if (k == T_PLANK) { r = 2; }
+    }
+    return r;
+}
+
+// set a rectangle of tiles to air (a broken chalk wall)
+fn hub_clear_tiles(tx: i64, ty: i64, w: i64, h: i64) {
+    let t: u8[] = g_hub_tm[..];
+    for (let mut y: i64 = ty; y < ty + h; y += 1) {
+        for (let mut x: i64 = tx; x < tx + w; x += 1) {
+            if (x >= 0 && x < 20 && y >= 0 && y < 16) { t[y * 20 + x] = 0 as u8; }
+        }
+    }
+    hub_build_list();
+}
+// --- end import: hub_tiles.ember ---
+// --- begin import: hub_rooms.ember ---
+// ROMI'S CASTLE - the Castle's rooms and tables (plan 2.2). Step 1b builds G0, G1 and H0; HUB_BUILT lists them.
+//
+// Room index = the order of the room table: 0 G0 Moat Garden, 1 G1 Garden Gate, 2 G2 Courtyard, 3 H0 Foyer, 4 H1 Great Hall,
+// 5 H2 Gallery, 6 H3 Banner Hall, 7 B2 Bell Crown, 8 L1 Library Door, 9 L3 Map Room, 10 L4 Reading Nook, 11 U2 Wine Cellar,
+// 12 U1 Cellar Stair, 13 U3 Cistern, 14 U6 Root Tunnel, 15 U5 Cobweb Hall, 16 R3 Belfry, 17 R2 Spire Stair, 18 R1 Gutter Walk,
+// 19 D2 Broken Bridge, 20 F1 Crown Gate, 21 F2 Throne. The rooms of a later step have no literal yet and no exit leads to them.
+// Zones: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown.
+
+const HUB_NROOMS: i64 = 22;
+const HUB_BUILT: i64 = 11;        // a bit per built room: 0 G0, 1 G1, 3 H0
+const HUB_START_ROOM: i64 = 0;
+const HUB_START_X: i64 = 136;      // px, the hitbox's left edge; Romi wakes standing on the floor
+const HUB_ZONE: i64[22] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7];
+const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2, 1, 5, 4, 5];
+const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
+// the five save lanterns: the room and the tile column of each (the lantern is two tiles high and stands on the floor)
+const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
+const HUB_LANT_TX: i64[5] = [5, 0, 0, 0, 0];
+
+// per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
+const HUB_ZPAL: i64[48] = [
+    1, 3, 2, 4, 6, 100,     // Garden
+    2, 4, 3, 5, 7, 95,      // Halls
+    8, 3, 2, 5, 13, 90,     // Bells
+    1, 9, 8, 10, 12, 85,    // Library
+    1, 2, 1, 3, 5, 60,      // Undercroft
+    1, 3, 2, 4, 6, 70,      // Roof
+    2, 4, 3, 6, 7, 100,     // Ramparts
+    8, 10, 9, 11, 13, 100   // Crown
+];
+
+// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits)
+const HUB_NENTS: i64 = 6;
+const HUB_ENTS: i64[30] = [
+    0, EK_DUST, 4, 13, 0,
+    1, EK_DUST, 8, 10, 0,
+    1, EK_DUST, 4, 10, 0,
+    3, EK_LANTERN, 5, 13, 0,
+    3, EK_ARCH, 16, 12, 0,
+    3, EK_CHALK, 1, 13, 0
+];
+
+// the neighbour through an edge (d: 0 west, 1 east, 2 up, 3 down), -1 for a wall
+fn hub_exit(r: i64, d: i64) -> i64 {
+    if (r == 0 && d == 0) { return 1; }
+    if (r == 1 && d == 1) { return 0; }
+    if (r == 1 && d == 2) { return 3; }
+    if (r == 3 && d == 3) { return 1; }
+    return -1;
+}
+
+// the room's name, centred on a line
+fn hub_name_c(r: i64, y: i64, col: i64) {
+    if (r == 0) { ui_text_c("MOAT GARDEN", y, col); }
+    else if (r == 1) { ui_text_c("GARDEN GATE", y, col); }
+    else { ui_text_c("FOYER", y, col); }
+}
+
+// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling.
+fn hub_room_g0() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #...B..........B...#
+        #..................#
+        #.......w..w.......#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        ...................#
+        ........^..........#
+        ........^..........#
+        ........^..........#
+        ====================
+        ####################
+    """);
+}
+
+// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time to the ceiling gap.
+fn hub_room_g1() {
+    hub_load(r"""
+        ##########..########
+        #..................#
+        #.......------.....#
+        #..B............B..#
+        #..................#
+        #..---------.......#
+        #.............w....#
+        #..................#
+        #.........---------#
+        #....w.............#
+        #...................
+        #.------------......
+        #...................
+        #...................
+        ====================
+        ####################
+    """);
+}
+
+// H0 Foyer: save lantern 1 and the way up (a sealed arch). The floor is one tile thick so a climb out of G1 lands on it; chalk bricks in the west wall.
+fn hub_room_h0() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #.......B...B......#
+        #..................#
+        #...ww........ww...#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        .xx................#
+        .xx................#
+        ==========..========
+    """);
+}
+
+fn hub_load_room(r: i64) {
+    if (r == 0) { hub_room_g0(); }
+    else if (r == 1) { hub_room_g1(); }
+    else { hub_room_h0(); }
+}
+// --- end import: hub_rooms.ember ---
+// --- begin import: hub_physics.ember ---
+// ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
+// Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); step 1b grants none.
+// Positions are sub-pixels (FP = 256); (g_hub_x, g_hub_y) is the hitbox's top-left corner, the hitbox is 6x10 px.
+
+global g_hub_state: i64 = 0;
+global g_hub_room: i64 = 0;
+global g_hub_zone: i64 = 0;
+global g_hub_x: i64 = 0;
+global g_hub_y: i64 = 0;
+global g_hub_vx: i64 = 0;
+global g_hub_vy: i64 = 0;
+global g_hub_face: i64 = 0;       // 0 right, 1 left
+global g_hub_ground: bool = false;
+global g_hub_coyote: i64 = 0;
+global g_hub_buf: i64 = 0;
+global g_hub_drop: i64 = 0;       // ticks planks are ignored after DOWN+A
+global g_hub_flut: i64 = 0;       // 1 once the flutter of this airtime is spent
+global g_hub_dashed: i64 = 0;     // 1 once the dash of this airtime is spent
+global g_hub_dash_t: i64 = 0;
+global g_hub_grace: i64 = 0;      // afterglow ticks, harmless in a veil
+global g_hub_pips: i64 = 90;      // hover ticks left
+global g_hub_hovering: bool = false;
+global g_hub_gliding: bool = false;
+global g_hub_flut_t: i64 = 0;     // ticks of the flutter-burst frame
+global g_hub_kb_t: i64 = 0;
+global g_hub_kb_dir: i64 = 0;
+global g_hub_inv: i64 = 0;
+global g_hub_cd: i64 = 0;
+global g_hub_cast_t: i64 = 0;
+global g_hub_hp: i64 = 3;
+global g_hub_safe_x: i64 = 0;     // the room's safe point, px
+global g_hub_safe_y: i64 = 0;
+global g_hub_anim: i64 = 0;
+global g_hub_dead: bool = false;
+global g_hub_b_used: bool = false;   // this tick's B press became a dash, so it casts nothing
+
+fn hub_ability(a: i64) -> bool {
+    return ((g_sv[SAV_PROGRESS] >> a) & 1) == 1;
+}
+
+fn hub_maxhp() -> i64 {
+    return HP_START + sv_field(SAV_POS, 3, 7);
+}
+
+// the pixel position of the hitbox's left edge and top edge
+fn hub_px() -> i64 {
+    return g_hub_x >> 8;
+}
+
+fn hub_py() -> i64 {
+    return g_hub_y >> 8;
+}
+
+// 0 nothing under the feet, 1 solid ground, 2 a plank only (a plank counts only when Romi is not dropping through it)
+fn hub_support() -> i64 {
+    if ((g_hub_y & 255) != 0) { return 0; }
+    let f: i64 = hub_floor_row(hub_px(), hub_py() + HB_H, HB_W);
+    if (f == 2 && g_hub_drop > 0) { return 0; }
+    return f;
+}
+
+fn hub_approach(v: i64, target: i64, step: i64) -> i64 {
+    if (v < target) {
+        let n: i64 = v + step;
+        return n > target ? target : n;
+    }
+    if (v > target) {
+        let n: i64 = v - step;
+        return n < target ? target : n;
+    }
+    return v;
+}
+
+// horizontal velocity: the walk, the knock-back, the dash
+fn hub_vx_step(sup: bool) {
+    let dx: i64 = g_in_dx;
+    if (g_hub_kb_t > 0) {
+        g_hub_vx = g_hub_kb_dir * KB_V;
+        g_hub_kb_t -= 1;
+        return;
+    }
+    if (g_hub_dash_t > 0) {
+        g_hub_vx = (g_hub_face == 0 ? 1 : -1) * DASH_V;
+        return;
+    }
+    if (dx != 0) { g_hub_face = dx > 0 ? 0 : 1; }
+    let cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    if (dx != 0) {
+        g_hub_vx = hub_approach(g_hub_vx, dx * cap, sup ? ACC_G : ACC_A);
+    } else {
+        g_hub_vx = hub_approach(g_hub_vx, 0, sup ? FRIC_G : FRIC_A);
+    }
+}
+
+// vertical velocity: gravity (the variable jump), the glide cap, hover and the dash
+fn hub_vy_step(sup: bool) {
+    if (g_hub_dash_t > 0) {
+        g_hub_vy = 0;
+        g_hub_dash_t -= 1;
+        if (g_hub_dash_t == 0) { g_hub_grace = DASH_GRACE; }
+        return;
+    }
+    if (g_hub_hovering) {
+        g_hub_vy = 0;
+        g_hub_pips -= 1;
+        if (g_hub_pips % 30 == 0) { sfx_pip(); }
+        return;
+    }
+    if (sup && g_hub_vy >= 0) {
+        g_hub_vy = 0;
+        return;
+    }
+    let mut g: i64 = G_FALL;
+    if (g_hub_vy < 0) { g = in_held(BTN_A) ? G_RISE : G_CUT; }
+    g_hub_vy += g;
+    if (g_hub_vy > VY_MAX) { g_hub_vy = VY_MAX; }
+    g_hub_gliding = false;
+    if (g_hub_vy > GLIDE_VY && in_held(BTN_A) && hub_ability(AB_GLIDE)) {
+        g_hub_vy = GLIDE_VY;
+        g_hub_gliding = true;
+    }
+}
+
+// the jump, the buffered press, the flutter, the plank drop and the dash start; returns true if B was spent on a dash
+fn hub_actions(sup: bool) -> bool {
+    if (in_press(BTN_A)) { g_hub_buf = BUFFER_T; } else if (g_hub_buf > 0) { g_hub_buf -= 1; }
+    let mut dashed: bool = false;
+    if (sup) {
+        g_hub_coyote = COYOTE_T;
+        g_hub_flut = 0;
+        g_hub_dashed = 0;
+        g_hub_pips = HOVER_T;
+    }
+    // DOWN+A on a plank drops through it
+    if (hub_support() == 2 && in_held(DOWN) && in_press(BTN_A)) {
+        g_hub_drop = 8;
+        g_hub_buf = 0;
+        g_hub_coyote = 0;
+        g_hub_ground = false;
+        return false;
+    }
+    if (g_hub_buf > 0 && (sup || g_hub_coyote > 0)) {
+        g_hub_vy = -JUMP_V;
+        g_hub_buf = 0;
+        g_hub_coyote = 0;
+        g_hub_ground = false;
+        sfx_jump();
+    } else if (in_press(BTN_A) && !sup && g_hub_coyote == 0 && g_hub_flut == 0 && hub_ability(AB_FLUTTER)) {
+        g_hub_vy = -FLUTTER_V;
+        g_hub_flut = 1;
+        g_hub_buf = 0;
+        g_hub_flut_t = 6;
+        sfx_flutter();
+    }
+    if (!sup && g_hub_coyote > 0 && g_hub_vy >= 0) { g_hub_coyote -= 1; }
+    if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) {
+        g_hub_dash_t = DASH_T;
+        g_hub_dashed = 1;
+        sfx_dash();
+        dashed = true;
+    }
+    return dashed;
+}
+
+// move along x with the room's solid tiles; a hit stops the walk
+fn hub_move_x() {
+    if (g_hub_vx == 0) { return; }
+    let nx: i64 = g_hub_x + g_hub_vx;
+    let left: i64 = nx >> 8;
+    let top: i64 = hub_py();
+    if (!hub_hit_solid(left, top, HB_W, HB_H)) {
+        g_hub_x = nx;
+        return;
+    }
+    if (g_hub_vx > 0) {
+        let col: i64 = (left + HB_W - 1) >> 3;
+        g_hub_x = (col * 8 - HB_W) * FP;
+    } else {
+        let col: i64 = left >> 3;
+        g_hub_x = (col + 1) * 8 * FP;
+    }
+    g_hub_vx = 0;
+}
+
+// slide around a ceiling corner: try 1..NUDGE_PX px either way
+fn hub_nudge(top: i64) -> bool {
+    let left: i64 = hub_px();
+    for (let mut d: i64 = 1; d <= NUDGE_PX; d += 1) {
+        if (!hub_hit_solid(left - d, top, HB_W, HB_H)) { g_hub_x = (left - d) * FP; return true; }
+        if (!hub_hit_solid(left + d, top, HB_W, HB_H)) { g_hub_x = (left + d) * FP; return true; }
+    }
+    return false;
+}
+
+// a plank under the new feet that the old feet were above
+fn hub_plank_land(old_feet: i64, new_top: i64) -> i64 {
+    if (g_hub_drop > 0) { return -1; }
+    let feet: i64 = new_top + HB_H;
+    let row: i64 = (feet - 1) >> 3;
+    let line: i64 = row * 8;
+    if (old_feet > line || feet <= line) { return -1; }
+    let t: u8[] = g_hub_tm[..];
+    if (row < 0 || row > 15) { return -1; }
+    let left: i64 = hub_px();
+    for (let mut tx: i64 = left >> 3; tx <= (left + HB_W - 1) >> 3; tx += 1) {
+        if (tx >= 0 && tx <= 19 && (t[row * 20 + tx] as i64) == T_PLANK) { return line - HB_H; }
+    }
+    return -1;
+}
+
+fn hub_move_y() {
+    if (g_hub_vy == 0) { return; }
+    let ny: i64 = g_hub_y + g_hub_vy;
+    let top: i64 = ny >> 8;
+    let left: i64 = hub_px();
+    if (g_hub_vy > 0) {
+        if (hub_hit_solid(left, top, HB_W, HB_H)) {
+            let row: i64 = (top + HB_H - 1) >> 3;
+            g_hub_y = (row * 8 - HB_H) * FP;
+            g_hub_vy = 0;
+            return;
+        }
+        let pl: i64 = hub_plank_land(hub_py() + HB_H, top);
+        if (pl >= 0) {
+            g_hub_y = pl * FP;
+            g_hub_vy = 0;
+            return;
+        }
+        g_hub_y = ny;
+        return;
+    }
+    if (hub_hit_solid(left, top, HB_W, HB_H)) {
+        if (hub_nudge(top)) {
+            g_hub_y = ny;
+            return;
+        }
+        g_hub_y = ((top >> 3) + 1) * 8 * FP;
+        g_hub_vy = 0;
+        return;
+    }
+    g_hub_y = ny;
+}
+
+// the whole of Romi's motion for one tick
+fn hub_romi_step() {
+    if (g_hub_drop > 0) { g_hub_drop -= 1; }
+    let sup0: i64 = hub_support();
+    let sup: bool = sup0 != 0;
+    g_hub_ground = sup;
+    if (g_hub_flut_t > 0) { g_hub_flut_t -= 1; }
+    let dashed: bool = hub_actions(sup);
+    g_hub_hovering = false;
+    if (!sup && g_hub_dash_t == 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
+    let air: bool = sup && g_hub_vy >= 0;
+    hub_vx_step(air);
+    hub_vy_step(air);
+    hub_move_x();
+    hub_move_y();
+    if (g_hub_grace > 0 && g_hub_dash_t == 0) { g_hub_grace -= 1; }
+    g_hub_ground = hub_support() != 0;
+    g_hub_b_used = dashed;
+}
+// --- end import: hub_physics.ember ---
+// --- begin import: hub_entities.ember ---
+// ROMI'S CASTLE - the hub's entities: Dustlings, the sparkle bolts, hazards, chalk, the save lantern and the sealed arch (plan 2.4, 2.5, 2.7).
+// Entities live in parallel arrays (a view is cheaper than a struct pool, plan 9.7) and respawn when a room is re-entered.
+
+global g_hub_ek: i64[6] = [0, 0, 0, 0, 0, 0];     // kind
+global g_hub_ex: i64[6] = [0, 0, 0, 0, 0, 0];     // x in sub-pixels
+global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
+global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
+global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
+global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index)
+global g_hub_bx: i64[3] = [0, 0, 0];
+global g_hub_by: i64[3] = [0, 0, 0];
+global g_hub_bdx: i64[3] = [0, 0, 0];
+global g_hub_bdy: i64[3] = [0, 0, 0];
+global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
+global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 LANTERN LIT, 3 STAND ON THE FLOOR
+global g_hub_msg_t: i64 = 0;
+global g_hub_name_t: i64 = 0;
+global g_hub_lit: bool = false;
+
+// load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles
+fn hub_spawn_entities(r: i64) {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    let ep: i64[] = g_hub_ep[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < HUB_NENTS; i += 1) {
+        if (HUB_ENTS[i * 5] != r || n >= 6) { continue; }
+        let kind: i64 = HUB_ENTS[i * 5 + 1];
+        let tx: i64 = HUB_ENTS[i * 5 + 2];
+        let ty: i64 = HUB_ENTS[i * 5 + 3];
+        ek[n] = kind;
+        ex[n] = tx * 8 * FP;
+        ey[n] = ty * 8;
+        ev[n] = 1;
+        ehp[n] = 1;
+        ep[n] = HUB_ENTS[i * 5 + 4];
+        if (kind == EK_CHALK) {
+            ev[n] = 0;
+            if (((g_sv[SAV_SECRETS] >> (16 + ep[n])) & 1) == 1) {
+                hub_clear_tiles(tx, ty, 2, 2);
+                ek[n] = EK_NONE;
+            }
+        }
+        n += 1;
+    }
+    let bl: i64[] = g_hub_bl[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
+}
+
+// the sparkle: B on the ground (UP+B straight up), 2 px/t, 48 px of range, an 18-tick cooldown
+fn hub_cast_tick() {
+    if (g_hub_cd > 0) { g_hub_cd -= 1; }
+    if (g_hub_cast_t > 0) { g_hub_cast_t -= 1; }
+    if (!in_press(BTN_B) || g_hub_b_used || g_hub_cd > 0) { return; }
+    let bl: i64[] = g_hub_bl[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (bl[i] != 0) { continue; }
+        let up: bool = g_hub_ground && in_held(UP);
+        let dir: i64 = g_hub_face == 0 ? 1 : -1;
+        g_hub_bx[i] = hub_px() + 3 + (up ? 0 : dir * 4);
+        g_hub_by[i] = hub_py() + (up ? 0 : 4);
+        g_hub_bdx[i] = up ? 0 : dir;
+        g_hub_bdy[i] = up ? -1 : 0;
+        bl[i] = BOLT_LIFE;
+        g_hub_cd = CAST_CD;
+        g_hub_cast_t = 8;
+        sfx_cast();
+        return;
+    }
+}
+
+// a bolt hit chalk: two hits break the wall
+fn hub_chalk_hit() {
+    let ek: i64[] = g_hub_ek[..];
+    let ev: i64[] = g_hub_ev[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_CHALK) { continue; }
+        ev[i] += 1;
+        if (ev[i] >= CHALK_HITS) {
+            hub_clear_tiles(g_hub_ex[i] >> 11, g_hub_ey[i] >> 3, 2, 2);
+            ek[i] = EK_NONE;
+            g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (16 + g_hub_ep[i]));
+        }
+        sfx_chalk();
+        return;
+    }
+}
+
+fn hub_bolts_tick() {
+    let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ehp: i64[] = g_hub_ehp[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (bl[i] == 0) { continue; }
+        bx[i] += g_hub_bdx[i] * BOLT_SPEED;
+        by[i] += g_hub_bdy[i] * BOLT_SPEED;
+        bl[i] -= 1;
+        let k: i64 = hub_tile(bx[i], by[i]);
+        if (hub_is_solid(k)) {
+            if (k == T_CHALK) { hub_chalk_hit(); }
+            bl[i] = 0;
+            continue;
+        }
+        if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; continue; }
+        for (let mut j: i64 = 0; j < 6; j += 1) {
+            if (ek[j] != EK_DUST) { continue; }
+            let enx: i64 = ex[j] >> 8;
+            if (bx[i] >= enx && bx[i] < enx + 8 && by[i] >= ey[j] && by[i] < ey[j] + 8) {
+                ehp[j] -= 1;
+                if (ehp[j] <= 0) { ek[j] = EK_NONE; }
+                sfx_hit();
+                bl[i] = 0;
+                break;
+            }
+        }
+    }
+}
+
+// a Dustling walks 0.5 px/t and turns at a wall or the end of its ledge
+fn hub_dust_step(i: i64) {
+    let dir: i64 = g_hub_ev[i];
+    let nx: i64 = g_hub_ex[i] + dir * DUST_V;
+    let px: i64 = nx >> 8;
+    let ey: i64 = g_hub_ey[i];
+    let front: i64 = dir > 0 ? px + 7 : px;
+    let wall: bool = hub_hit_solid(front, ey, 1, 8);
+    let k: i64 = hub_tile(front, ey + 8);
+    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
+    if (wall || edge || px < 0 || px > 152) {
+        g_hub_ev[i] = -dir;
+        return;
+    }
+    g_hub_ex[i] = nx;
+}
+
+fn hub_hurt(dir: i64) {
+    if (g_hub_inv > 0) { return; }
+    g_hub_hp -= 1;
+    g_hub_inv = INV_T;
+    g_hub_kb_t = KB_T;
+    g_hub_kb_dir = dir;
+    if (g_hub_vy < 0) { g_hub_vy = 0; }
+    g_hub_dash_t = 0;
+    sfx_hurt();
+    if (g_hub_hp <= 0) { g_hub_dead = true; }
+}
+
+fn hub_enemies_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_DUST) { continue; }
+        hub_dust_step(i);
+        let enx: i64 = ex[i] >> 8;
+        if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
+            if (g_hub_dash_t > 0 || g_hub_grace > 0) {
+                ek[i] = EK_NONE;     // the dash streak does 1 damage to whatever it touches
+                sfx_hit();
+            } else {
+                hub_hurt(rx + 3 < enx + 4 ? -1 : 1);
+            }
+        }
+    }
+}
+
+// spikes: damage, and a bounce back to the room's safe point whether or not Romi is invulnerable (plan 2.1)
+fn hub_hazard_tick() {
+    if (g_hub_inv > 0) { g_hub_inv -= 1; }
+    if (!hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_SPIKE)) { return; }
+    if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
+    g_hub_x = g_hub_safe_x * FP;
+    g_hub_y = g_hub_safe_y * FP;
+    g_hub_vx = 0;
+    g_hub_vy = 0;
+    g_hub_kb_t = 0;
+}
+
+fn hub_msg(m: i64) {
+    g_hub_msg = m;
+    g_hub_msg_t = MSG_T;
+}
+
+// UP at the save lantern saves and refills the hearts; UP at the sealed arch only says it is sealed
+fn hub_interact_tick() {
+    if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
+    if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
+    if (!in_press(UP)) { return; }
+    let ek: i64[] = g_hub_ek[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let enx: i64 = g_hub_ex[i] >> 8;
+        let eny: i64 = g_hub_ey[i];
+        if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
+            if (!g_hub_ground) { return; }
+            sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
+            g_hub_hp = hub_maxhp();
+            sv_commit();
+            g_hub_lit = true;
+            play_jingle(0);
+            hub_msg(2);
+            return;
+        }
+        if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
+            sfx_hit();
+            ui_sfx_deny();
+            hub_msg(1);
+            return;
+        }
+    }
+}
+
+// the lantern number of a room (0 when it has none)
+fn hub_lantern_of(r: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (HUB_LANT_ROOM[i] == r) { return i; }
+    }
+    return 0;
+}
+// --- end import: hub_entities.ember ---
+// --- begin import: hub_core.ember ---
+// ROMI'S CASTLE - the hub's lifecycle: waking, room entry and flips, the play tick, death, the pause menu and the map (plan 9.4).
+// hub_tick dispatches to one function per state (play, pause, map); nothing here changes mode except the pause menu's exits and a death.
+
+global g_hub_menu: i64 = 0;
+
+// where Romi wakes: at the first save lantern once its room has been visited, otherwise in G0 where the game starts
+fn hub_wake_room() -> i64 {
+    let lant: i64 = sv_field(SAV_POS, 0, 7);
+    let room: i64 = HUB_LANT_ROOM[lant];
+    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv[SAV_ROOMS] >> room) & 1) == 1) { return room; }
+    return HUB_START_ROOM;
+}
+
+// put Romi on the floor at tile column tx of a room whose floor is `floor_row` (the row the feet rest on)
+fn hub_place(tx: i64, feet: i64) {
+    g_hub_x = tx * 8 * FP;
+    g_hub_y = (feet - HB_H) * FP;
+    g_hub_vx = 0;
+    g_hub_vy = 0;
+}
+
+// the room's feet row for a floor-standing wake: the first support found scanning down from the top
+fn hub_floor_feet(tx: i64) -> i64 {
+    for (let mut row: i64 = 1; row < 16; row += 1) {
+        if (hub_floor_row(tx * 8, row * 8, HB_W) != 0) { return row * 8; }
+    }
+    return 120;
+}
+
+global g_hub_tune: bool = false;    // the castle tune is playing (music calls wait for it)
+
+fn hub_has_lantern(r: i64) -> bool {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (HUB_LANT_ROOM[i] == r) { return true; }
+    }
+    return false;
+}
+
+// the zone's music section, and a softer arpeggio in the lantern rooms
+fn hub_music_room() {
+    audio_zone_section(g_hub_zone);
+    if (hub_has_lantern(g_hub_room)) { music_lane(2, 8); } else { music_lane(2, 15); }
+}
+
+fn hub_set_zone(r: i64) {
+    let z: i64 = HUB_ZONE[r];
+    let changed: bool = z != g_hub_zone;
+    g_hub_zone = z;
+    if (changed && g_hub_tune) { hub_music_room(); }
+}
+
+// enter a room: tiles, entities, the visited bit, the safe point, the name card and the zone's music section
+fn hub_room_enter(r: i64) {
+    g_hub_room = r;
+    hub_load_room(r);
+    hub_spawn_entities(r);
+    g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
+    hub_set_zone(r);
+    g_hub_name_t = NAME_T;
+    g_hub_safe_x = g_hub_x >> 8;
+    if (g_hub_safe_x < 16) { g_hub_safe_x = 16; }
+    if (g_hub_safe_x > 136) { g_hub_safe_x = 136; }
+    g_hub_safe_y = g_hub_y >> 8;
+    g_hub_buf = 0;
+    g_hub_lit = false;
+    if (g_hub_tune) {
+        if (hub_has_lantern(r)) { music_lane(2, 8); } else { music_lane(2, 15); }
+    }
+}
+
+// called on the dark frame by mode_apply: Romi wakes with full hearts at the lantern (or at the start)
+fn hub_enter() {
+    g_hub_state = HS_PLAY;
+    g_hub_dead = false;
+    g_hub_hp = hub_maxhp();
+    g_hub_inv = 0;
+    g_hub_kb_t = 0;
+    g_hub_dash_t = 0;
+    g_hub_grace = 0;
+    g_hub_cd = 0;
+    g_hub_cast_t = 0;
+    g_hub_msg_t = 0;
+    g_hub_face = 1;
+    g_hub_coyote = 0;
+    g_hub_flut = 0;
+    g_hub_dashed = 0;
+    g_hub_pips = HOVER_T;
+    g_hub_zone = -1;
+    g_seq_i = -1;
+    let r: i64 = hub_wake_room();
+    hub_load_room(r);
+    if (r == HUB_START_ROOM) {
+        hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
+    } else {
+        let lant: i64 = hub_lantern_of(r);
+        hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
+    }
+    hub_room_enter(r);
+}
+
+// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in
+fn hub_flip(d: i64) {
+    let to: i64 = hub_exit(g_hub_room, d);
+    if (to < 0) {
+        if (d == 0) { g_hub_x = -3 * FP; g_hub_vx = 0; }
+        else if (d == 1) { g_hub_x = 156 * FP; g_hub_vx = 0; }
+        else if (d == 2) { g_hub_y = -5 * FP; g_hub_vy = 0; }
+        else { g_hub_y = 123 * FP; g_hub_vy = 0; g_hub_ground = true; }
+        return;
+    }
+    if (d == 0) { g_hub_x += 160 * FP; }
+    else if (d == 1) { g_hub_x -= 160 * FP; }
+    else if (d == 2) { g_hub_y += 128 * FP; }
+    else { g_hub_y -= 128 * FP; }
+    hub_room_enter(to);
+}
+
+fn hub_edge_tick() {
+    let cx: i64 = hub_px() + 3;
+    let cy: i64 = hub_py() + 5;
+    if (cx < 0) { hub_flip(0); }
+    else if (cx >= 160) { hub_flip(1); }
+    else if (cy < 0) { hub_flip(2); }
+    else if (cy >= 128) { hub_flip(3); }
+}
+
+// death: nothing collected is lost; Romi wakes at the last lantern with full hearts
+fn hub_die() {
+    let deaths: i64 = sv_field(SAV_POS, 6, 1023);
+    if (deaths < 1023) { sv_set_field(SAV_POS, 6, 1023, deaths + 1); }
+    sv_commit();
+    mode_enter(M_HUB, 1);
+}
+
+fn hub_play_tick() {
+    g_hub_anim += 1;
+    if (in_press(START)) {
+        g_hub_state = HS_PAUSE;
+        g_hub_menu = 0;
+        ui_sfx_ok();
+        return;
+    }
+    if (in_press(SELECT)) {
+        g_hub_state = HS_MAP;
+        ui_sfx_ok();
+        return;
+    }
+    hub_romi_step();
+    hub_cast_tick();
+    hub_bolts_tick();
+    hub_enemies_tick();
+    hub_hazard_tick();
+    hub_interact_tick();
+    hub_edge_tick();
+    tick_jingle();
+    if (g_hub_dead) {
+        g_hub_dead = false;
+        hub_die();
+    }
+}
+
+const PAUSE_ROWS: i64 = 4;
+
+fn hub_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_hub_menu = (g_hub_menu + PAUSE_ROWS + dy) % PAUSE_ROWS;
+        ui_sfx_move();
+    }
+    if (in_cancel() || in_press(START)) {
+        ui_sfx_back();
+        g_hub_state = HS_PLAY;
+        return;
+    }
+    if (!in_ok()) { return; }
+    ui_sfx_ok();
+    if (g_hub_menu == 0) {
+        g_hub_state = HS_PLAY;
+    } else if (g_hub_menu == 1) {
+        g_hub_state = HS_MAP;
+    } else if (g_hub_menu == 2) {
+        mode_enter(M_TITLE, 1);
+    } else {
+        mode_enter(M_TITLE, 0);
+    }
+}
+
+fn hub_map_tick() {
+    if (in_cancel() || in_press(SELECT) || in_press(START)) {
+        ui_sfx_back();
+        g_hub_state = HS_PLAY;
+    }
+}
+
+fn hub_tick() {
+    if (g_fade_t > 0) { return; }
+    if (g_hub_state == HS_PLAY) {
+        hub_play_tick();
+    } else if (g_hub_state == HS_PAUSE) {
+        hub_pause_tick();
+    } else {
+        hub_map_tick();
+    }
+}
+// --- end import: hub_core.ember ---
+// --- begin import: hub_render.ember ---
+// ROMI'S CASTLE - drawing the hub: the room (with the zone's palette), the entities, the sparkle, Romi, the HUD, the pause menu and the map.
+// The 16 px HUD is the top of the screen; a room is drawn under it at y = 16.
+
+fn hub_zone_pal() {
+    palreset();
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    pal(3, HUB_ZPAL[z * 6 + 1]);
+    pal(2, HUB_ZPAL[z * 6 + 2]);
+    pal(4, HUB_ZPAL[z * 6 + 3]);
+    pal(6, HUB_ZPAL[z * 6 + 4]);
+}
+
+fn hub_draw_tiles() {
+    let dl: i64[] = g_hub_dl[..];
+    for (let mut i: i64 = 0; i < g_hub_dn; i += 1) {
+        let v: i64 = dl[i];
+        spr(15 + (v >> 16), ((v >> 8) & 255) * 8, 16 + (v & 255) * 8, 0);
+    }
+}
+
+fn hub_draw_ents() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ev: i64[] = g_hub_ev[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let x: i64 = ex[i] >> 8;
+        let y: i64 = 16 + ey[i];
+        if (ek[i] == EK_DUST) {
+            spr(40 + ((g_hub_anim / 12) % 2), x, y, ev[i] < 0 ? 1 : 0);
+        } else if (ek[i] == EK_LANTERN) {
+            if (!g_hub_lit && sv_field(SAV_POS, 0, 7) != hub_lantern_of(g_hub_room)) { pal(13, 5); pal(12, 4); pal(14, 5); }
+            spr(54, x, y, 0);
+            palreset();
+            if (g_hub_lit || sv_field(SAV_POS, 0, 7) == hub_lantern_of(g_hub_room)) {
+                color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
+                rect(x + 3, y + 5, 2, 2);
+            }
+        } else if (ek[i] == EK_ARCH) {
+            spr(55, x, y, 0);
+        }
+    }
+}
+
+fn hub_draw_bolts() {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (g_hub_bl[i] == 0) { continue; }
+        color(GLOW);
+        rect(g_hub_bx[i] - 1, 16 + g_hub_by[i] - 1, 3, 3);
+        color(SPARK);
+        pset(g_hub_bx[i], 16 + g_hub_by[i], SPARK);
+    }
+}
+
+// which of Romi's frames to draw (plan 1, "Wing animation")
+fn hub_romi_frame() -> i64 {
+    if (g_hub_kb_t > 0) { return 11; }
+    if (g_hub_cast_t > 0) { return 12; }
+    if (g_hub_dash_t > 0) { return 10; }
+    if (!g_hub_ground) {
+        if (g_hub_hovering) { return 9; }
+        if (g_hub_gliding) { return 7; }
+        if (g_hub_flut_t > 0) { return 8; }
+        return g_hub_vy < 0 ? 5 : 6;
+    }
+    if (g_hub_vx != 0) { return 3 + ((g_hub_anim / 8) % 2); }
+    let c: i64 = (g_hub_anim / 12) % 4;
+    if (c == 0) { return 0; }
+    if (c == 2) { return 1; }
+    return 2;
+}
+
+fn hub_draw_romi() {
+    if (g_hub_inv > 0 && g_hub_kb_t == 0 && (g_hub_inv / 3) % 2 == 1) { return; }
+    let f: i64 = hub_romi_frame();
+    let flip: i64 = g_hub_face;
+    let x: i64 = hub_px();
+    let y: i64 = 16 + hub_py();
+    if (f == 10) {
+        spr(10, flip == 0 ? x - 9 : x - 1, y + 1, flip);
+        return;
+    }
+    let bob: i64 = (g_hub_ground && g_hub_vx == 0 && (g_hub_anim / 24) % 2 == 1) ? 1 : 0;
+    spr(f, flip == 0 ? x - 5 : x - 1, y - 2 + bob, flip);
+}
+
+fn hub_draw_hud() {
+    palreset();
+    color(VOID);
+    rect(0, 0, 160, 16);
+    color(DUSK);
+    rect(0, 15, 160, 1);
+    let max: i64 = hub_maxhp();
+    for (let mut i: i64 = 0; i < max; i += 1) {
+        if (i >= g_hub_hp) { pal(10, 3); pal(14, 4); }
+        spr(S_HEART, 3 + i * 8, 4, 0);
+        palreset();
+    }
+    ui_crests(160 - 4 * 11 - 1, 3);
+}
+
+// the room's name in the bottom strip of the room for a moment after entering, then any message
+fn hub_draw_toast() {
+    if (g_hub_msg_t > 0) {
+        ui_toast(g_hub_msg);
+    } else if (g_hub_name_t > 0) {
+        color(VOID);
+        rect(40, 135, 80, 9);
+        hub_name_c(g_hub_room, 137, g_hub_name_t > 14 ? FROST : FOG);
+    }
+}
+
+fn hub_draw_menu() {
+    ui_panel(40, 40, 80, 56, STEEL);
+    ui_text_c("PAUSED", 46, GLOW);
+    ui_menu_row("RESUME", 58, g_hub_menu == 0);
+    ui_menu_row("MAP", 67, g_hub_menu == 1);
+    ui_menu_row("WING SELECT", 76, g_hub_menu == 2);
+    ui_menu_row("QUIT TO TITLE", 85, g_hub_menu == 3);
+}
+
+// the map (plan 2.7): the 7x5 grid at 12x8 px; visited rooms filled, the room Romi is in blinking, the lanterns and the crest sockets
+fn hub_draw_map() {
+    ui_panel(30, 24, 100, 94, STEEL);
+    ui_text_c("CASTLE MAP", 28, GLOW);
+    let scroll: bool = sv_field(SAV_PROGRESS, 8, 1) == 1;
+    for (let mut r: i64 = 0; r < HUB_NROOMS; r += 1) {
+        let x: i64 = 38 + HUB_MAPX[r] * 12;
+        let y: i64 = 42 + HUB_MAPY[r] * 11;
+        let seen: bool = ((g_sv[SAV_ROOMS] >> r) & 1) == 1;
+        if (seen) {
+            color(DUSK);
+            rect(x, y, 11, 9);
+            color(SLATE);
+            rectb(x, y, 11, 9);
+        } else if (scroll) {
+            color(DUSK);
+            rectb(x, y, 11, 9);
+        }
+        if (seen && hub_has_lantern(r)) {
+            color(GLOW);
+            rect(x + 4, y + 3, 3, 3);
+        }
+        if (r == g_hub_room && (g_hub_anim / 12) % 2 == 0) {
+            color(FLAME);
+            rect(x + 2, y + 2, 7, 5);
+        }
+    }
+    ui_text_c("B: BACK", 108, STEEL);
+}
+
+fn hub_draw() {
+    palreset();
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    backlight(HUB_ZPAL[z * 6 + 5]);
+    cls(HUB_ZPAL[z * 6]);
+    hub_zone_pal();
+    hub_draw_tiles();
+    palreset();
+    hub_draw_ents();
+    hub_draw_bolts();
+    hub_draw_romi();
+    hub_draw_hud();
+    hub_draw_toast();
+    if (g_hub_state == HS_PAUSE) {
+        backlight(100);
+        hub_draw_menu();
+    } else if (g_hub_state == HS_MAP) {
+        backlight(100);
+        hub_draw_map();
+    }
+}
+// --- end import: hub_render.ember ---
 // mode dispatch, the curtain fade, the boot and the tick
 // --- begin import: modes.ember ---
 // ROMI'S CASTLE - the mode dispatch, the curtain fade, the boot and the one tick (plan 9.4).
 //
 // mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, and on
-// the dark frame sets the new mode up; the curtain then opens over 12 more ticks. Step 1b adds music_stop() on the dark
-// frame (it clears every dynamic music setting) together with the first tunes; this step has no music, and a cart that
-// calls a music native but holds no tune block is not "a cart with no music" to the Music Kit's insert (music_kit_test). The top-level tick only dispatches: every branch body is one call (a wing's body
-// inlined in the tick would be charged its whole size every tick, plan 9.4).
+// the dark frame sets the new mode up (sprite bank, state, and music: music_stop() clears every dynamic music setting, then
+// the mode's tune starts); the curtain then opens over 12 more ticks. The hub does not tick while the curtain is down.
+// The top-level tick only dispatches: every branch body is one call (a wing's body inlined in the tick would be charged
+// its whole size every tick, plan 9.4).
 
 fn mode_enter(m: i64, arg: i64) {
     if (g_fade_t > 0) { return; }
@@ -1312,20 +3113,29 @@ fn mode_enter(m: i64, arg: i64) {
     g_fade_t = 1;
 }
 
-// runs on the dark frame
+// runs on the dark frame: the new mode's bank, its state and its music (music_stop() clears every dynamic music setting)
 fn mode_apply() {
     g_mode = g_next_mode;
     g_scene_t = 0;
     g_intro_skip = false;
     g_msg_t = 0;
-    if (g_mode == M_SCENE) {
-        g_scene = g_next_arg;
-    } else if (g_mode == M_TITLE) {
-        g_scr = SC_MENU;
-        g_title_row = sv_has_progress() ? 1 : 0;
+    music_stop();
+    g_hub_tune = false;
+    if (g_mode == M_HUB) {
+        hub_art();
+        hub_enter();
     } else {
-        g_scene = SCENE_TBC;
+        title_art();
+        if (g_mode == M_SCENE) {
+            g_scene = g_next_arg;
+        } else if (g_mode == M_TITLE) {
+            g_scr = g_next_arg == 1 ? SC_SELECT : SC_MENU;
+            g_title_row = sv_has_progress() ? 1 : 0;
+        } else {
+            g_scene = SCENE_TBC;
+        }
     }
+    audio_start_mode_tune();
 }
 
 fn fade_step() {
@@ -1333,33 +3143,45 @@ fn fade_step() {
     if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
     if (g_fade_t > 2 * FADE_LEN) {
         g_fade_t = 0;
+        // a button let go and pressed again during the curtain is still down: it counts as pressed on the first open tick
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
         in_axes();
     }
 }
 
 fn draw_current() {
-    if (g_mode == M_TITLE) {
-        title_draw();
+    if (g_mode == M_HUB) {
+        hub_draw();
     } else {
-        ui_scene_draw();
+        backlight(100);
+        if (g_mode == M_TITLE) {
+            title_draw();
+        } else {
+            ui_scene_draw();
+        }
     }
 }
 
 @entry
 fn boot() -> i64 {
     sv_load();
+    romi_art();
     title_art();
     g_mode = M_TITLE;
     g_scr = SC_MENU;
     g_title_row = sv_has_progress() ? 1 : 0;
     g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
     return 1;
 }
 
 @on_reload
 fn reloaded() {
-    title_art();
-    // the shared Romi bank and the current wing's bank are redefined here from step 1b on
+    romi_art();
+    if (g_mode == M_HUB) { hub_art(); } else { title_art(); }
+    music_volume(sv_volume());
+    audio_start_mode_tune();
 }
 
 @on_tick
@@ -1374,8 +3196,8 @@ fn tick() {
         return;
     }
     if (g_fade_t > 0) { fade_step(); }
-    // step 1b adds hub_tick() here; until then every mode but the title is a scene (the intro or "TO BE CONTINUED")
     if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_HUB) { hub_tick(); }
     else { ui_scene_tick(); }
     camera(0, 0);
     draw_current();

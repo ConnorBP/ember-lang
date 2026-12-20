@@ -1,0 +1,129 @@
+// ROMI'S CASTLE - the Castle's rooms and tables (plan 2.2). Step 1b builds G0, G1 and H0; HUB_BUILT lists them.
+//
+// Room index = the order of the room table: 0 G0 Moat Garden, 1 G1 Garden Gate, 2 G2 Courtyard, 3 H0 Foyer, 4 H1 Great Hall,
+// 5 H2 Gallery, 6 H3 Banner Hall, 7 B2 Bell Crown, 8 L1 Library Door, 9 L3 Map Room, 10 L4 Reading Nook, 11 U2 Wine Cellar,
+// 12 U1 Cellar Stair, 13 U3 Cistern, 14 U6 Root Tunnel, 15 U5 Cobweb Hall, 16 R3 Belfry, 17 R2 Spire Stair, 18 R1 Gutter Walk,
+// 19 D2 Broken Bridge, 20 F1 Crown Gate, 21 F2 Throne. The rooms of a later step have no literal yet and no exit leads to them.
+// Zones: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown.
+
+const HUB_NROOMS: i64 = 22;
+const HUB_BUILT: i64 = 11;        // a bit per built room: 0 G0, 1 G1, 3 H0
+const HUB_START_ROOM: i64 = 0;
+const HUB_START_X: i64 = 136;      // px, the hitbox's left edge; Romi wakes standing on the floor
+const HUB_ZONE: i64[22] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7];
+const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2, 1, 5, 4, 5];
+const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
+// the five save lanterns: the room and the tile column of each (the lantern is two tiles high and stands on the floor)
+const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
+const HUB_LANT_TX: i64[5] = [5, 0, 0, 0, 0];
+
+// per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
+const HUB_ZPAL: i64[48] = [
+    1, 3, 2, 4, 6, 100,     // Garden
+    2, 4, 3, 5, 7, 95,      // Halls
+    8, 3, 2, 5, 13, 90,     // Bells
+    1, 9, 8, 10, 12, 85,    // Library
+    1, 2, 1, 3, 5, 60,      // Undercroft
+    1, 3, 2, 4, 6, 70,      // Roof
+    2, 4, 3, 6, 7, 100,     // Ramparts
+    8, 10, 9, 11, 13, 100   // Crown
+];
+
+// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits)
+const HUB_NENTS: i64 = 6;
+const HUB_ENTS: i64[30] = [
+    0, EK_DUST, 4, 13, 0,
+    1, EK_DUST, 8, 10, 0,
+    1, EK_DUST, 4, 10, 0,
+    3, EK_LANTERN, 5, 13, 0,
+    3, EK_ARCH, 16, 12, 0,
+    3, EK_CHALK, 1, 13, 0
+];
+
+// the neighbour through an edge (d: 0 west, 1 east, 2 up, 3 down), -1 for a wall
+fn hub_exit(r: i64, d: i64) -> i64 {
+    if (r == 0 && d == 0) { return 1; }
+    if (r == 1 && d == 1) { return 0; }
+    if (r == 1 && d == 2) { return 3; }
+    if (r == 3 && d == 3) { return 1; }
+    return -1;
+}
+
+// the room's name, centred on a line
+fn hub_name_c(r: i64, y: i64, col: i64) {
+    if (r == 0) { ui_text_c("MOAT GARDEN", y, col); }
+    else if (r == 1) { ui_text_c("GARDEN GATE", y, col); }
+    else { ui_text_c("FOYER", y, col); }
+}
+
+// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling.
+fn hub_room_g0() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #...B..........B...#
+        #..................#
+        #.......w..w.......#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        ...................#
+        ........^..........#
+        ........^..........#
+        ........^..........#
+        ====================
+        ####################
+    """);
+}
+
+// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time to the ceiling gap.
+fn hub_room_g1() {
+    hub_load(r"""
+        ##########..########
+        #..................#
+        #.......------.....#
+        #..B............B..#
+        #..................#
+        #..---------.......#
+        #.............w....#
+        #..................#
+        #.........---------#
+        #....w.............#
+        #...................
+        #.------------......
+        #...................
+        #...................
+        ====================
+        ####################
+    """);
+}
+
+// H0 Foyer: save lantern 1 and the way up (a sealed arch). The floor is one tile thick so a climb out of G1 lands on it; chalk bricks in the west wall.
+fn hub_room_h0() {
+    hub_load(r"""
+        ####################
+        #..................#
+        #.......B...B......#
+        #..................#
+        #...ww........ww...#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        #..................#
+        .xx................#
+        .xx................#
+        ==========..========
+    """);
+}
+
+fn hub_load_room(r: i64) {
+    if (r == 0) { hub_room_g0(); }
+    else if (r == 1) { hub_room_g1(); }
+    else { hub_room_h0(); }
+}

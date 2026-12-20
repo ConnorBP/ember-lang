@@ -199,3 +199,26 @@ fn ui_backdrop() {
     color(GLOW);
     rect(78, 56, 3, 2);
 }
+
+// ---- Romi's HUD helpers (the TIDE colour is Romi's: nothing here names it) ----
+// the four crest sockets (Castle, Key, Wall, Flight): a lit socket takes its crest's colour, an empty one is dull
+fn ui_crests(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (sv_field(SAV_PROGRESS, 4 + i, 1) == 1) {
+            pal(6, i == 0 ? FLAME : (i == 1 ? GLOW : (i == 2 ? FROST : SPARK)));
+        } else {
+            pal(6, SLATE);
+        }
+        spr(15, x + i * 11, y, 0);
+        palreset();
+    }
+}
+
+// a one-line message over the lower part of the room
+fn ui_toast(m: i64) {
+    color(VOID);
+    rect(32, 135, 96, 9);
+    if (m == 1) { ui_text_c("SEALED FOR NOW", 137, AMBER); }
+    else if (m == 2) { ui_text_c("LANTERN LIT", 137, GLOW); }
+    else { ui_text_c("", 137, FROST); }
+}

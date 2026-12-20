@@ -1,0 +1,262 @@
+// ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
+// Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); step 1b grants none.
+// Positions are sub-pixels (FP = 256); (g_hub_x, g_hub_y) is the hitbox's top-left corner, the hitbox is 6x10 px.
+
+global g_hub_state: i64 = 0;
+global g_hub_room: i64 = 0;
+global g_hub_zone: i64 = 0;
+global g_hub_x: i64 = 0;
+global g_hub_y: i64 = 0;
+global g_hub_vx: i64 = 0;
+global g_hub_vy: i64 = 0;
+global g_hub_face: i64 = 0;       // 0 right, 1 left
+global g_hub_ground: bool = false;
+global g_hub_coyote: i64 = 0;
+global g_hub_buf: i64 = 0;
+global g_hub_drop: i64 = 0;       // ticks planks are ignored after DOWN+A
+global g_hub_flut: i64 = 0;       // 1 once the flutter of this airtime is spent
+global g_hub_dashed: i64 = 0;     // 1 once the dash of this airtime is spent
+global g_hub_dash_t: i64 = 0;
+global g_hub_grace: i64 = 0;      // afterglow ticks, harmless in a veil
+global g_hub_pips: i64 = 90;      // hover ticks left
+global g_hub_hovering: bool = false;
+global g_hub_gliding: bool = false;
+global g_hub_flut_t: i64 = 0;     // ticks of the flutter-burst frame
+global g_hub_kb_t: i64 = 0;
+global g_hub_kb_dir: i64 = 0;
+global g_hub_inv: i64 = 0;
+global g_hub_cd: i64 = 0;
+global g_hub_cast_t: i64 = 0;
+global g_hub_hp: i64 = 3;
+global g_hub_safe_x: i64 = 0;     // the room's safe point, px
+global g_hub_safe_y: i64 = 0;
+global g_hub_anim: i64 = 0;
+global g_hub_dead: bool = false;
+global g_hub_b_used: bool = false;   // this tick's B press became a dash, so it casts nothing
+
+fn hub_ability(a: i64) -> bool {
+    return ((g_sv[SAV_PROGRESS] >> a) & 1) == 1;
+}
+
+fn hub_maxhp() -> i64 {
+    return HP_START + sv_field(SAV_POS, 3, 7);
+}
+
+// the pixel position of the hitbox's left edge and top edge
+fn hub_px() -> i64 {
+    return g_hub_x >> 8;
+}
+
+fn hub_py() -> i64 {
+    return g_hub_y >> 8;
+}
+
+// 0 nothing under the feet, 1 solid ground, 2 a plank only (a plank counts only when Romi is not dropping through it)
+fn hub_support() -> i64 {
+    if ((g_hub_y & 255) != 0) { return 0; }
+    let f: i64 = hub_floor_row(hub_px(), hub_py() + HB_H, HB_W);
+    if (f == 2 && g_hub_drop > 0) { return 0; }
+    return f;
+}
+
+fn hub_approach(v: i64, target: i64, step: i64) -> i64 {
+    if (v < target) {
+        let n: i64 = v + step;
+        return n > target ? target : n;
+    }
+    if (v > target) {
+        let n: i64 = v - step;
+        return n < target ? target : n;
+    }
+    return v;
+}
+
+// horizontal velocity: the walk, the knock-back, the dash
+fn hub_vx_step(sup: bool) {
+    let dx: i64 = g_in_dx;
+    if (g_hub_kb_t > 0) {
+        g_hub_vx = g_hub_kb_dir * KB_V;
+        g_hub_kb_t -= 1;
+        return;
+    }
+    if (g_hub_dash_t > 0) {
+        g_hub_vx = (g_hub_face == 0 ? 1 : -1) * DASH_V;
+        return;
+    }
+    if (dx != 0) { g_hub_face = dx > 0 ? 0 : 1; }
+    let cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
+    if (dx != 0) {
+        g_hub_vx = hub_approach(g_hub_vx, dx * cap, sup ? ACC_G : ACC_A);
+    } else {
+        g_hub_vx = hub_approach(g_hub_vx, 0, sup ? FRIC_G : FRIC_A);
+    }
+}
+
+// vertical velocity: gravity (the variable jump), the glide cap, hover and the dash
+fn hub_vy_step(sup: bool) {
+    if (g_hub_dash_t > 0) {
+        g_hub_vy = 0;
+        g_hub_dash_t -= 1;
+        if (g_hub_dash_t == 0) { g_hub_grace = DASH_GRACE; }
+        return;
+    }
+    if (g_hub_hovering) {
+        g_hub_vy = 0;
+        g_hub_pips -= 1;
+        if (g_hub_pips % 30 == 0) { sfx_pip(); }
+        return;
+    }
+    if (sup && g_hub_vy >= 0) {
+        g_hub_vy = 0;
+        return;
+    }
+    let mut g: i64 = G_FALL;
+    if (g_hub_vy < 0) { g = in_held(BTN_A) ? G_RISE : G_CUT; }
+    g_hub_vy += g;
+    if (g_hub_vy > VY_MAX) { g_hub_vy = VY_MAX; }
+    g_hub_gliding = false;
+    if (g_hub_vy > GLIDE_VY && in_held(BTN_A) && hub_ability(AB_GLIDE)) {
+        g_hub_vy = GLIDE_VY;
+        g_hub_gliding = true;
+    }
+}
+
+// the jump, the buffered press, the flutter, the plank drop and the dash start; returns true if B was spent on a dash
+fn hub_actions(sup: bool) -> bool {
+    if (in_press(BTN_A)) { g_hub_buf = BUFFER_T; } else if (g_hub_buf > 0) { g_hub_buf -= 1; }
+    let mut dashed: bool = false;
+    if (sup) {
+        g_hub_coyote = COYOTE_T;
+        g_hub_flut = 0;
+        g_hub_dashed = 0;
+        g_hub_pips = HOVER_T;
+    }
+    // DOWN+A on a plank drops through it
+    if (hub_support() == 2 && in_held(DOWN) && in_press(BTN_A)) {
+        g_hub_drop = 8;
+        g_hub_buf = 0;
+        g_hub_coyote = 0;
+        g_hub_ground = false;
+        return false;
+    }
+    if (g_hub_buf > 0 && (sup || g_hub_coyote > 0)) {
+        g_hub_vy = -JUMP_V;
+        g_hub_buf = 0;
+        g_hub_coyote = 0;
+        g_hub_ground = false;
+        sfx_jump();
+    } else if (in_press(BTN_A) && !sup && g_hub_coyote == 0 && g_hub_flut == 0 && hub_ability(AB_FLUTTER)) {
+        g_hub_vy = -FLUTTER_V;
+        g_hub_flut = 1;
+        g_hub_buf = 0;
+        g_hub_flut_t = 6;
+        sfx_flutter();
+    }
+    if (!sup && g_hub_coyote > 0 && g_hub_vy >= 0) { g_hub_coyote -= 1; }
+    if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) {
+        g_hub_dash_t = DASH_T;
+        g_hub_dashed = 1;
+        sfx_dash();
+        dashed = true;
+    }
+    return dashed;
+}
+
+// move along x with the room's solid tiles; a hit stops the walk
+fn hub_move_x() {
+    if (g_hub_vx == 0) { return; }
+    let nx: i64 = g_hub_x + g_hub_vx;
+    let left: i64 = nx >> 8;
+    let top: i64 = hub_py();
+    if (!hub_hit_solid(left, top, HB_W, HB_H)) {
+        g_hub_x = nx;
+        return;
+    }
+    if (g_hub_vx > 0) {
+        let col: i64 = (left + HB_W - 1) >> 3;
+        g_hub_x = (col * 8 - HB_W) * FP;
+    } else {
+        let col: i64 = left >> 3;
+        g_hub_x = (col + 1) * 8 * FP;
+    }
+    g_hub_vx = 0;
+}
+
+// slide around a ceiling corner: try 1..NUDGE_PX px either way
+fn hub_nudge(top: i64) -> bool {
+    let left: i64 = hub_px();
+    for (let mut d: i64 = 1; d <= NUDGE_PX; d += 1) {
+        if (!hub_hit_solid(left - d, top, HB_W, HB_H)) { g_hub_x = (left - d) * FP; return true; }
+        if (!hub_hit_solid(left + d, top, HB_W, HB_H)) { g_hub_x = (left + d) * FP; return true; }
+    }
+    return false;
+}
+
+// a plank under the new feet that the old feet were above
+fn hub_plank_land(old_feet: i64, new_top: i64) -> i64 {
+    if (g_hub_drop > 0) { return -1; }
+    let feet: i64 = new_top + HB_H;
+    let row: i64 = (feet - 1) >> 3;
+    let line: i64 = row * 8;
+    if (old_feet > line || feet <= line) { return -1; }
+    let t: u8[] = g_hub_tm[..];
+    if (row < 0 || row > 15) { return -1; }
+    let left: i64 = hub_px();
+    for (let mut tx: i64 = left >> 3; tx <= (left + HB_W - 1) >> 3; tx += 1) {
+        if (tx >= 0 && tx <= 19 && (t[row * 20 + tx] as i64) == T_PLANK) { return line - HB_H; }
+    }
+    return -1;
+}
+
+fn hub_move_y() {
+    if (g_hub_vy == 0) { return; }
+    let ny: i64 = g_hub_y + g_hub_vy;
+    let top: i64 = ny >> 8;
+    let left: i64 = hub_px();
+    if (g_hub_vy > 0) {
+        if (hub_hit_solid(left, top, HB_W, HB_H)) {
+            let row: i64 = (top + HB_H - 1) >> 3;
+            g_hub_y = (row * 8 - HB_H) * FP;
+            g_hub_vy = 0;
+            return;
+        }
+        let pl: i64 = hub_plank_land(hub_py() + HB_H, top);
+        if (pl >= 0) {
+            g_hub_y = pl * FP;
+            g_hub_vy = 0;
+            return;
+        }
+        g_hub_y = ny;
+        return;
+    }
+    if (hub_hit_solid(left, top, HB_W, HB_H)) {
+        if (hub_nudge(top)) {
+            g_hub_y = ny;
+            return;
+        }
+        g_hub_y = ((top >> 3) + 1) * 8 * FP;
+        g_hub_vy = 0;
+        return;
+    }
+    g_hub_y = ny;
+}
+
+// the whole of Romi's motion for one tick
+fn hub_romi_step() {
+    if (g_hub_drop > 0) { g_hub_drop -= 1; }
+    let sup0: i64 = hub_support();
+    let sup: bool = sup0 != 0;
+    g_hub_ground = sup;
+    if (g_hub_flut_t > 0) { g_hub_flut_t -= 1; }
+    let dashed: bool = hub_actions(sup);
+    g_hub_hovering = false;
+    if (!sup && g_hub_dash_t == 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
+    let air: bool = sup && g_hub_vy >= 0;
+    hub_vx_step(air);
+    hub_vy_step(air);
+    hub_move_x();
+    hub_move_y();
+    if (g_hub_grace > 0 && g_hub_dash_t == 0) { g_hub_grace -= 1; }
+    g_hub_ground = hub_support() != 0;
+    g_hub_b_used = dashed;
+}

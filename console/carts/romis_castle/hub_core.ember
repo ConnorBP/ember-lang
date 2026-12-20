@@ -1,0 +1,204 @@
+// ROMI'S CASTLE - the hub's lifecycle: waking, room entry and flips, the play tick, death, the pause menu and the map (plan 9.4).
+// hub_tick dispatches to one function per state (play, pause, map); nothing here changes mode except the pause menu's exits and a death.
+
+global g_hub_menu: i64 = 0;
+
+// where Romi wakes: at the first save lantern once its room has been visited, otherwise in G0 where the game starts
+fn hub_wake_room() -> i64 {
+    let lant: i64 = sv_field(SAV_POS, 0, 7);
+    let room: i64 = HUB_LANT_ROOM[lant];
+    if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv[SAV_ROOMS] >> room) & 1) == 1) { return room; }
+    return HUB_START_ROOM;
+}
+
+// put Romi on the floor at tile column tx of a room whose floor is `floor_row` (the row the feet rest on)
+fn hub_place(tx: i64, feet: i64) {
+    g_hub_x = tx * 8 * FP;
+    g_hub_y = (feet - HB_H) * FP;
+    g_hub_vx = 0;
+    g_hub_vy = 0;
+}
+
+// the room's feet row for a floor-standing wake: the first support found scanning down from the top
+fn hub_floor_feet(tx: i64) -> i64 {
+    for (let mut row: i64 = 1; row < 16; row += 1) {
+        if (hub_floor_row(tx * 8, row * 8, HB_W) != 0) { return row * 8; }
+    }
+    return 120;
+}
+
+global g_hub_tune: bool = false;    // the castle tune is playing (music calls wait for it)
+
+fn hub_has_lantern(r: i64) -> bool {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (HUB_LANT_ROOM[i] == r) { return true; }
+    }
+    return false;
+}
+
+// the zone's music section, and a softer arpeggio in the lantern rooms
+fn hub_music_room() {
+    audio_zone_section(g_hub_zone);
+    if (hub_has_lantern(g_hub_room)) { music_lane(2, 8); } else { music_lane(2, 15); }
+}
+
+fn hub_set_zone(r: i64) {
+    let z: i64 = HUB_ZONE[r];
+    let changed: bool = z != g_hub_zone;
+    g_hub_zone = z;
+    if (changed && g_hub_tune) { hub_music_room(); }
+}
+
+// enter a room: tiles, entities, the visited bit, the safe point, the name card and the zone's music section
+fn hub_room_enter(r: i64) {
+    g_hub_room = r;
+    hub_load_room(r);
+    hub_spawn_entities(r);
+    g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
+    hub_set_zone(r);
+    g_hub_name_t = NAME_T;
+    g_hub_safe_x = g_hub_x >> 8;
+    if (g_hub_safe_x < 16) { g_hub_safe_x = 16; }
+    if (g_hub_safe_x > 136) { g_hub_safe_x = 136; }
+    g_hub_safe_y = g_hub_y >> 8;
+    g_hub_buf = 0;
+    g_hub_lit = false;
+    if (g_hub_tune) {
+        if (hub_has_lantern(r)) { music_lane(2, 8); } else { music_lane(2, 15); }
+    }
+}
+
+// called on the dark frame by mode_apply: Romi wakes with full hearts at the lantern (or at the start)
+fn hub_enter() {
+    g_hub_state = HS_PLAY;
+    g_hub_dead = false;
+    g_hub_hp = hub_maxhp();
+    g_hub_inv = 0;
+    g_hub_kb_t = 0;
+    g_hub_dash_t = 0;
+    g_hub_grace = 0;
+    g_hub_cd = 0;
+    g_hub_cast_t = 0;
+    g_hub_msg_t = 0;
+    g_hub_face = 1;
+    g_hub_coyote = 0;
+    g_hub_flut = 0;
+    g_hub_dashed = 0;
+    g_hub_pips = HOVER_T;
+    g_hub_zone = -1;
+    g_seq_i = -1;
+    let r: i64 = hub_wake_room();
+    hub_load_room(r);
+    if (r == HUB_START_ROOM) {
+        hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
+    } else {
+        let lant: i64 = hub_lantern_of(r);
+        hub_place(HUB_LANT_TX[lant] + 2, hub_floor_feet(HUB_LANT_TX[lant] + 2));
+    }
+    hub_room_enter(r);
+}
+
+// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in
+fn hub_flip(d: i64) {
+    let to: i64 = hub_exit(g_hub_room, d);
+    if (to < 0) {
+        if (d == 0) { g_hub_x = -3 * FP; g_hub_vx = 0; }
+        else if (d == 1) { g_hub_x = 156 * FP; g_hub_vx = 0; }
+        else if (d == 2) { g_hub_y = -5 * FP; g_hub_vy = 0; }
+        else { g_hub_y = 123 * FP; g_hub_vy = 0; g_hub_ground = true; }
+        return;
+    }
+    if (d == 0) { g_hub_x += 160 * FP; }
+    else if (d == 1) { g_hub_x -= 160 * FP; }
+    else if (d == 2) { g_hub_y += 128 * FP; }
+    else { g_hub_y -= 128 * FP; }
+    hub_room_enter(to);
+}
+
+fn hub_edge_tick() {
+    let cx: i64 = hub_px() + 3;
+    let cy: i64 = hub_py() + 5;
+    if (cx < 0) { hub_flip(0); }
+    else if (cx >= 160) { hub_flip(1); }
+    else if (cy < 0) { hub_flip(2); }
+    else if (cy >= 128) { hub_flip(3); }
+}
+
+// death: nothing collected is lost; Romi wakes at the last lantern with full hearts
+fn hub_die() {
+    let deaths: i64 = sv_field(SAV_POS, 6, 1023);
+    if (deaths < 1023) { sv_set_field(SAV_POS, 6, 1023, deaths + 1); }
+    sv_commit();
+    mode_enter(M_HUB, 1);
+}
+
+fn hub_play_tick() {
+    g_hub_anim += 1;
+    if (in_press(START)) {
+        g_hub_state = HS_PAUSE;
+        g_hub_menu = 0;
+        ui_sfx_ok();
+        return;
+    }
+    if (in_press(SELECT)) {
+        g_hub_state = HS_MAP;
+        ui_sfx_ok();
+        return;
+    }
+    hub_romi_step();
+    hub_cast_tick();
+    hub_bolts_tick();
+    hub_enemies_tick();
+    hub_hazard_tick();
+    hub_interact_tick();
+    hub_edge_tick();
+    tick_jingle();
+    if (g_hub_dead) {
+        g_hub_dead = false;
+        hub_die();
+    }
+}
+
+const PAUSE_ROWS: i64 = 4;
+
+fn hub_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_hub_menu = (g_hub_menu + PAUSE_ROWS + dy) % PAUSE_ROWS;
+        ui_sfx_move();
+    }
+    if (in_cancel() || in_press(START)) {
+        ui_sfx_back();
+        g_hub_state = HS_PLAY;
+        return;
+    }
+    if (!in_ok()) { return; }
+    ui_sfx_ok();
+    if (g_hub_menu == 0) {
+        g_hub_state = HS_PLAY;
+    } else if (g_hub_menu == 1) {
+        g_hub_state = HS_MAP;
+    } else if (g_hub_menu == 2) {
+        mode_enter(M_TITLE, 1);
+    } else {
+        mode_enter(M_TITLE, 0);
+    }
+}
+
+fn hub_map_tick() {
+    if (in_cancel() || in_press(SELECT) || in_press(START)) {
+        ui_sfx_back();
+        g_hub_state = HS_PLAY;
+    }
+}
+
+fn hub_tick() {
+    if (g_fade_t > 0) { return; }
+    if (g_hub_state == HS_PLAY) {
+        hub_play_tick();
+    } else if (g_hub_state == HS_PAUSE) {
+        hub_pause_tick();
+    } else {
+        hub_map_tick();
+    }
+}

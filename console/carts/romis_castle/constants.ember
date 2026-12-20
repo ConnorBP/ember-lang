@@ -52,12 +52,73 @@ const SC_ERASE: i64 = 3;
 const SCENE_INTRO: i64 = 0;
 const SCENE_TBC: i64 = 1;
 
+// ---- the hub's states (g_hub_state) ----
+const HS_PLAY: i64 = 0;
+const HS_PAUSE: i64 = 1;
+const HS_MAP: i64 = 2;
+
 // ---- title menu rows ----
 const ROW_NEW: i64 = 0;
 const ROW_CONT: i64 = 1;
 const ROW_WING: i64 = 2;
 const ROW_OPT: i64 = 3;
 const ROW_SCORE: i64 = 4;
+
+// ---- the hub's physics (plan 2.3): FP = 256 sub-pixels a pixel, 60 ticks a second, y down; all const, so a hot swap applies them ----
+const FP: i64 = 256;
+const VX_MAX: i64 = 320;         // 1.25 px/t
+const ACC_G: i64 = 40;           // ground acceleration
+const FRIC_G: i64 = 48;
+const ACC_A: i64 = 28;           // air acceleration
+const FRIC_A: i64 = 12;
+const JUMP_V: i64 = 672;
+const G_RISE: i64 = 28;          // gravity rising with A held
+const G_CUT: i64 = 64;           // gravity rising after A is released (variable jump height)
+const G_FALL: i64 = 40;
+const VY_MAX: i64 = 768;         // terminal fall, 3 px/t
+const COYOTE_T: i64 = 6;
+const BUFFER_T: i64 = 6;
+const NUDGE_PX: i64 = 2;         // a head bump within 2 px of a ceiling corner slides around it
+const FLUTTER_V: i64 = 512;
+const GLIDE_VY: i64 = 128;       // fall speed cap while gliding, 0.5 px/t
+const DASH_V: i64 = 768;
+const DASH_T: i64 = 12;
+const DASH_GRACE: i64 = 4;       // afterglow ticks harmless in a veil
+const HOVER_T: i64 = 90;         // three 30-tick pips
+const HOVER_VX: i64 = 192;
+const KB_V: i64 = 384;           // knock-back 1.5 px/t for KB_T ticks
+const KB_T: i64 = 8;
+const INV_T: i64 = 60;           // i-frames after a hit
+const BOLT_SPEED: i64 = 2;       // sparkle bolt, px/t
+const BOLT_LIFE: i64 = 24;       // 48 px of range
+const CAST_CD: i64 = 18;
+const HB_W: i64 = 6;             // Romi's hitbox, px
+const HB_H: i64 = 10;
+const DUST_V: i64 = 128;         // a Dustling walks 0.5 px/t
+const CHALK_HITS: i64 = 2;
+const MSG_T: i64 = 70;
+const NAME_T: i64 = 90;
+const HP_START: i64 = 3;
+
+// ---- the abilities (SAV_PROGRESS bits 0..3), tile kinds and entity kinds of the hub ----
+const AB_FLUTTER: i64 = 0;
+const AB_GLIDE: i64 = 1;
+const AB_DASH: i64 = 2;
+const AB_HOVER: i64 = 3;
+const T_AIR: i64 = 0;
+const T_STONE: i64 = 1;
+const T_LIP: i64 = 2;
+const T_BRICK: i64 = 3;
+const T_BANNER: i64 = 4;
+const T_WINDOW: i64 = 5;
+const T_PLANK: i64 = 6;
+const T_SPIKE: i64 = 7;
+const T_CHALK: i64 = 8;
+const EK_NONE: i64 = 0;
+const EK_DUST: i64 = 1;
+const EK_LANTERN: i64 = 2;
+const EK_ARCH: i64 = 3;
+const EK_CHALK: i64 = 4;
 
 // ---- timing ----
 const FADE_LEN: i64 = 12;        // ticks to close, and again to open

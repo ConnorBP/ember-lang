@@ -4,14 +4,15 @@
 // sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
 // own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
 //
-// This is step 1a of that plan: the title only (NEW GAME shows "TO BE CONTINUED"), the save, the input layer and the
-// scoreboard; the hub and the wings arrive in later steps.
+// This is step 1b of that plan: the shared core (the title, the intro, options, wing select, Romi's art, the tunes and sound
+// effects, the save and the input layer), the Castle's physics and its first three rooms (G0, G1, H0); the way on from H0 is
+// a sealed arch, and the wings arrive in later steps.
 //
-//   UP / DOWN      move in menus
-//   LEFT / RIGHT   change a setting
-//   A or START     confirm
-//   B              back
-//   SELECT         the global scoreboard (title and wing select)
+//   In menus:  UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//   In the Castle:
+//     LEFT / RIGHT   run          A   jump (hold for a higher jump; DOWN+A drops through a plank)
+//     B              cast a sparkle (UP+B casts it straight up)
+//     UP             light a save lantern     START   pause     SELECT   the map
 //
 // Remix notes: WINGS_ON and FINALE_ON in constants.ember are the switches that open the wings and the finale; every
 // tuning number is a const, so a hot swap applies it at once.
@@ -33,7 +34,18 @@ import "save.ember";
 import "ui.ember";
 // the shared global-scoreboard screen (UPDRAFT's module with the cart's four boards)
 import "scoreboard.ember";
+// Romi's shared sprite bank (ids 0..15)
+import "romi_art.ember";
+// the tunes and the sound effects
+import "audio.ember";
 // the title, wing select, options, the intro and the placeholder scene
 import "title.ember";
+// the Castle: tiles, rooms, physics, entities, drawing, the pause menu and the map
+import "hub_tiles.ember";
+import "hub_rooms.ember";
+import "hub_physics.ember";
+import "hub_entities.ember";
+import "hub_core.ember";
+import "hub_render.ember";
 // mode dispatch, the curtain fade, the boot and the tick
 import "modes.ember";
