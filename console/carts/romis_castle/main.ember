@@ -4,9 +4,11 @@
 // sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
 // own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
 //
-// This is step 1b of that plan: the shared core (the title, the intro, options, wing select, Romi's art, the tunes and sound
-// effects, the save and the input layer), the Castle's physics and its first three rooms (G0, G1, H0); the way on from H0 is
-// a sealed arch, and the wings arrive in later steps.
+// This is step 2a of that plan: the shared core (the title, the intro, options, wing select, Romi's art, the tunes and sound
+// effects, the save and the input layer), the Castle's physics with all four abilities (Flutter and Glide are granted at their
+// shrines; Dash and Hover exist but have no shrine yet), the seven enemies, and eleven rooms (G0, G1, G2, H0, H1, H2, H3, B2,
+// L1, L3, L4) through the Glide shrine; the chalk way down from H0 and H3's east door are sealed until step 2b, and the
+// wings arrive in later steps.
 //
 //   In menus:  UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
 //   In the Castle:

@@ -1,5 +1,5 @@
 // ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
-// Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); step 1b grants none.
+// Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); shrines grant Flutter and Glide in step 2a (Dash and Hover have none yet).
 // Positions are sub-pixels (FP = 256); (g_hub_x, g_hub_y) is the hitbox's top-left corner, the hitbox is 6x10 px.
 
 global g_hub_state: i64 = 0;

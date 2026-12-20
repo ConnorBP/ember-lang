@@ -31,7 +31,7 @@ fn hub_room_g1() {
         #........-------...#
         #..B............B..#
         #..................#
-        #.-----............#
+        #...-----..........#
         #.............w....#
         #..................#
         #.........---------#
@@ -70,9 +70,9 @@ fn hub_room_g2() {
 // H0 Foyer: save lantern 1. A stair of blocks and planks climbs the east side: the east block is the way on to G2, the top plank under the ceiling gap the way up to H1. Chalk bricks in the west wall hide a sealed arch (the way down to U2).
 fn hub_room_h0() {
     hub_load(r"""
-        ##############....##
+        ############......##
         #..................#
-        #.......B...B.----.#
+        #.......B...------.#
         #..................#
         #..ww..-----.......#
         #..................#
@@ -107,7 +107,7 @@ fn hub_room_h1() {
         #..................#
         ..........----......
         ....................
-        ==============....==
+        ============......==
     """);
 }
 

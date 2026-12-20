@@ -32,64 +32,72 @@ fn hub_is_foe(k: i64) -> bool {
 }
 
 // load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles; what is already taken is not there
+// one room's entity table is scanned with a tiny loop body (a function is charged its whole body at every entry, and a loop body at every pass), the
+// few rows of the room go to hub_spawn_one
 fn hub_spawn_entities(r: i64) {
     let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
-    let ehp: i64[] = g_hub_ehp[..];
-    let ep: i64[] = g_hub_ep[..];
-    let et: i64[] = g_hub_et[..];
-    let ez: i64[] = g_hub_ez[..];
-    let eyf: i64[] = g_hub_eyf[..];
-    let ew: i64[] = HUB_EW[..];
-    let eh: i64[] = HUB_EH[..];
-    let hp0: i64[] = HUB_EHP[..];
+    let tbl: i64[] = HUB_ENTS[..];
     for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
     let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < HUB_NENTS; i += 1) {
-        if (HUB_ENTS[i * 5] != r || n >= 6) { continue; }
-        let kind: i64 = HUB_ENTS[i * 5 + 1];
-        let tx: i64 = HUB_ENTS[i * 5 + 2];
-        let ty: i64 = HUB_ENTS[i * 5 + 3];
-        let par: i64 = HUB_ENTS[i * 5 + 4];
-        ek[n] = kind;
-        ex[n] = tx * 8 * FP;
-        ey[n] = ty * 8 + (hub_is_foe(kind) ? 8 - eh[kind] : 0);
-        eyf[n] = ey[n] * FP;
-        ev[n] = 1;
-        ehp[n] = hp0[kind];
-        ep[n] = par;
-        et[n] = 0;
-        ez[n] = 0;
-        if (kind == EK_CHALK) {
-            ev[n] = 0;
-            if (((g_sv[SAV_SECRETS] >> (16 + par)) & 1) == 1) {
-                hub_clear_tiles(tx, ty, 2, 2);
-                ek[n] = EK_NONE;
-            }
-        } else if (kind == EK_HIDE) {
-            if (((g_sv[SAV_SECRETS] >> (16 + par - 100)) & 1) == 1) { ek[n] = EK_ARCH; }
-        } else if (kind == EK_KITE) {
-            ev[n] = par >= 128 ? -1 : 1;
-            et[n] = par & 127;
-            ez[n] = ey[n];
-        } else if (kind == EK_KEY) {
-            et[n] = KEY_HOP_T;
-        } else if (kind == EK_SPOUT) {
-            ez[n] = -1;
-            et[n] = par;
-        } else if (kind == EK_MOTE) {
-            if (((g_sv[SAV_SECRETS] >> (4 + par)) & 1) == 1) { ek[n] = EK_NONE; }
-        } else if (kind == EK_HEART) {
-            if (((g_sv[SAV_SECRETS] >> par) & 1) == 1) { ek[n] = EK_NONE; }
-        } else if (kind == EK_SCROLL) {
-            if (((g_sv[SAV_PROGRESS] >> 8) & 1) == 1) { ek[n] = EK_NONE; }
-        }
+    let first: i64[] = HUB_ENT0[..];
+    for (let mut i: i64 = first[r]; i < first[r + 1] && n < 6; i += 1) {
+        hub_spawn_one(tbl, i, n);
         n += 1;
     }
     let bl: i64[] = g_hub_bl[..];
     for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
+}
+
+fn hub_spawn_one(tbl: i64[], i: i64, n: i64) {
+    let kind: i64 = tbl[i * 5 + 1];
+    let tx: i64 = tbl[i * 5 + 2];
+    let ty: i64 = tbl[i * 5 + 3];
+    g_hub_ek[n] = kind;
+    g_hub_ex[n] = tx * 8 * FP;
+    g_hub_ey[n] = ty * 8 + (hub_is_foe(kind) ? 8 - HUB_EH[kind] : 0);
+    g_hub_eyf[n] = g_hub_ey[n] * FP;
+    g_hub_ev[n] = 1;
+    g_hub_ehp[n] = HUB_EHP[kind];
+    g_hub_ep[n] = tbl[i * 5 + 4];
+    g_hub_et[n] = 0;
+    g_hub_ez[n] = 0;
+    if (kind == EK_DUST || kind == EK_SNAIL || kind == EK_GUARD) { return; }
+    hub_spawn_extra(n, kind, tx, ty, tbl[i * 5 + 4]);
+}
+
+// what a kind needs beyond the common fields: a chalk wall already broken is cleared, taken pickups are gone, a Kite takes its phase and heading.
+// Each branch is its own small function: the cost of a function is its whole body at every entry, so a dispatch chain of one-line calls is cheap
+fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
+    if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
+    else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
+    else if (kind == EK_KITE) { hub_sp_kite(n, par); }
+    else if (kind == EK_KEY) { g_hub_et[n] = KEY_HOP_T; }
+    else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
+    else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
+    else if (kind == EK_HEART) { hub_sp_taken(n, par); }
+    else if (kind == EK_SCROLL) { if (((g_sv[SAV_PROGRESS] >> 8) & 1) == 1) { g_hub_ek[n] = EK_NONE; } }
+}
+
+fn hub_sp_chalk(n: i64, tx: i64, ty: i64, par: i64) {
+    g_hub_ev[n] = 0;
+    if (((g_sv[SAV_SECRETS] >> (16 + par)) & 1) == 1) {
+        hub_clear_tiles(tx, ty, 2, 2);
+        g_hub_ek[n] = EK_NONE;
+    }
+}
+
+fn hub_sp_hide(n: i64, par: i64) {
+    if (((g_sv[SAV_SECRETS] >> (16 + par - 100)) & 1) == 1) { g_hub_ek[n] = EK_ARCH; }
+}
+
+fn hub_sp_kite(n: i64, par: i64) {
+    g_hub_ev[n] = par >= 128 ? -1 : 1;
+    g_hub_et[n] = par & 127;
+    g_hub_ez[n] = g_hub_ey[n];
+}
+
+fn hub_sp_taken(n: i64, bit: i64) {
+    if (((g_sv[SAV_SECRETS] >> bit) & 1) == 1) { g_hub_ek[n] = EK_NONE; }
 }
 
 // the sparkle: B on the ground (UP+B straight up), 2 px/t, 48 px of range, an 18-tick cooldown
@@ -149,7 +157,7 @@ fn hub_bolt_tile(bx: i64, by: i64, k: i64) {
     if (k == T_WEB) {
         let t: u8[] = g_hub_tm[..];
         t[(by >> 3) * 20 + (bx >> 3)] = 0 as u8;
-        hub_build_list();
+        hub_prune_list();
         sfx_chalk();
     }
 }
