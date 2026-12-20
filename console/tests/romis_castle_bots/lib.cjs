@@ -20,9 +20,11 @@ const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, ST = 64, SE = 128;
 const COMMON_FIELDS = ['mode', 'scr', 'scene', 'fade', 'row', 'selw', 'optrow', 'erase', 'lbopen', 'svstatus', 'notice', 'dx', 'dy', 'scenet', 'skip', 'msgt', 'vol', 'arm', 't', 'nextmode', 'ehold'];
 const HUB_FIELDS = ['room', 'x', 'y', 'vx', 'vy', 'face', 'ground', 'coyote', 'buf', 'hp', 'maxhp', 'inv', 'kb', 'dash', 'pips', 'flut', 'cd', 'hstate', 'hmenu', 'hmsg', 'namet', 'lit', 'drop', 'grace', 'cast', 'zone',
   'e0k', 'e0x', 'e0y', 'e0v', 'e1k', 'e1x', 'e1y', 'e1v', 'e2k', 'e2x', 'e2y', 'e2v', 'e3k', 'e3x', 'e3y', 'e3v', 'e4k', 'e4x', 'e4y', 'e4v', 'e5k', 'e5x', 'e5y', 'e5v',
-  'b0l', 'b0x', 'b0y', 'b1l', 'b1x', 'b1y', 'b2l', 'b2x', 'b2y'];
+  'b0l', 'b0x', 'b0y', 'b1l', 'b1x', 'b1y', 'b2l', 'b2x', 'b2y', 'web', 'scroll',
+  'e0t', 'e0z', 'e1t', 'e1z', 'e2t', 'e2z', 'e3t', 'e3z', 'e4t', 'e4z', 'e5t', 'e5z'];
 // bytes of log a tick's dump may reach (the log holds 8,192 per tick); asserted on every tick, never truncated silently
 const DUMP_BOUND = { 0: 512, 1: 512, 6: 512 };
+
 
 const OPS = `
 fn rc_dump() {
@@ -39,6 +41,14 @@ fn rc_dump_hub() {
     tracen(g_hub_lit ? 1 : 0); tracen(g_hub_drop); tracen(g_hub_grace); tracen(g_hub_cast_t); tracen(g_hub_zone);
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ek[i]); tracen(g_hub_ex[i] >> 8); tracen(g_hub_ey[i]); tracen(g_hub_ev[i]); }
     for (let mut i: i64 = 0; i < 3; i += 1) { tracen(g_hub_bl[i]); tracen(g_hub_bx[i]); tracen(g_hub_by[i]); }
+    tracen(g_hub_web ? 1 : 0); tracen(g_hub_scroll);
+    for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_et[i]); tracen(g_hub_ez[i]); }
+}
+fn rc_tp(r: i64, x: i64, feet: i64) {
+    hub_load_whole(r);
+    g_hub_x = x * FP; g_hub_y = (feet - HB_H) * FP; g_hub_vx = 0; g_hub_vy = 0;
+    hub_room_ready(r);
+    g_hub_inv = 0; g_hub_state = HS_PLAY; g_hub_pend = -1; g_hub_kb_t = 0; g_hub_dash_t = 0;
 }
 @on_tick
 fn tick() {
@@ -49,6 +59,12 @@ fn tick() {
         tracen(sv_checksum());
     } else if (op == 3) {
         lb_ui_open(load(55), true, load(56));
+    } else if (op == 5) {
+        rc_tp(load(55), load(56), load(57));
+    } else if (op == 8) {
+        for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
+    } else if (op == 6) {
+        tracen(hub_exit(load(55), load(56)));
     } else if (op == 4) {
         textscale(2); tracen(textw("ROMI'S CASTLE")); textscale(1); tracen(textw("ROMI'S CASTLE"));
     } else {
@@ -146,6 +162,10 @@ class Sess {
   idle(k) { let s = null; for (let i = 0; i < k; i++) s = this.st(0); return s; }
   // the g_sv mirror through op 1, and the cart's own checksum through op 2
   mirror() { this.setSlot(54, 1); const n = this.tick(0); this.setSlot(54, 0); return n; }
+  // teleport Romi (harness op 5): room, x px (the hitbox's left edge), feet y px; the next dump is the new state
+  tp(room, x, feet) { this.setSlot(54, 5); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); return this.st(0); }
+  // clear the room's entities (harness op 8), for the physics lab
+  clearEnts() { this.setSlot(54, 8); this.tick(0); this.setSlot(54, 0); }
   cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
   fbHash() { return this.M._ec_stat(3); }
