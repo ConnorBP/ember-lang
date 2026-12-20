@@ -1,9 +1,20 @@
 // hub_walk.cjs - scripted walking for the Castle tests: small helpers over a Sess (lib.cjs) that read the state dump and press masks.
 // Positions in the dump are sub-pixels (256 per px); the helpers speak px. Nothing here reads the platform's random.
 'use strict';
+const path = require('path');
 const { L, R, U, D, A, B } = require('./lib.cjs');
+const HM = require('./hub_model.cjs');
+const RT = require('./hub_route.cjs');
+const REPO_DEFAULT = path.resolve(__dirname, '..', '..', '..');
+let WORLD = null;   // the route graph (hub_route.cjs) is built once per process: its leaps are searched on the model, which hub_test proves equal to the cart
 
-function makeWalk(S) {
+function makeWalk(S, repo) {
+  if (!WORLD) {
+    const cart = HM.loadCart(repo || REPO_DEFAULT);
+    const src = require('fs').readFileSync(path.join(repo || REPO_DEFAULT, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
+    const ex = src.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
+    WORLD = new RT.World(cart, ex);
+  }
   const W = { s: null, masks: [] };
   const step = (m) => { W.masks.push(m); W.s = S.st(m); return W.s; };
   const px = () => W.s.x / 256, py = () => W.s.y / 256;
@@ -60,33 +71,20 @@ function makeWalk(S) {
     until((s) => s.x / 256 <= HEDGE_TAKEOFF, L, 100);
     until((s) => s.ground && s.x / 256 < 78, L | A, 120);
   };
-  const crossG0 = () => {
-    hedgeJump();
-    wait(2);
-    killDust(12, 900);
-    until((s) => s.room !== 0, L, 400);
+  // the route bot (hub_route.cjs) drives this walker's own step, so the masks land in W.masks like every other press
+  const runner = () => {
+    if (!W._rn) { W._rn = new RT.Runner(S, WORLD); W._rn.step = function (m) { const s = step(m); this.s = s; return s; }; }
+    W._rn.s = W.s;
+    return W._rn;
   };
-  // G1: from the floor onto rung 11 (the walkway; wait until no Dustling is overhead), then 8, 5 and 2; each is a straight jump up under the next rung
-  const FROM_X = [100, 96, 86, 84, 89];
+  const gotoNode = (room, feet, legs) => runner().goto((n) => n.room === room && (feet === undefined || n.feet === feet), legs || 40);
+  // G0 -> G1 by the route bot: the hedge jumped, the Dustling sparkled
+  const crossG0 = () => { gotoNode(1, undefined, 20); };
+  // G1: the rungs, by feet row (88 the walkway, 64, 40, 16 the top plank under the ceiling gap); `to` counts rungs from the floor
   const FEET = [88, 64, 40, 16];
-  const climb = (to, from) => {
-    for (let r = from || 0; r < to; r++) {
-      walkTo(FROM_X[r]);
-      if (r === 0) until(() => !dustNear(FROM_X[0] - 24, FROM_X[0] + 18), 0, 800);
-      for (let k = 0; k < 6; k++) {
-        jumpUp(0, 0);
-        if (W.s.ground && py() + 10 <= FEET[r] + 1) break;
-        walkTo(FROM_X[r]);
-      }
-    }
-  };
-  // from rung 2 through the ceiling gap into H0, steering east on arrival so Romi lands on the floor beside the gap (the gap is 16 px wide)
-  const upToH0 = () => {
-    walkTo(FROM_X[4]);
-    step(A);
-    for (let i = 0; i < 70 && W.s.room === 1; i++) step(A);
-    until((s) => s.ground && s.vy === 0, (s) => (s.vy < 0 ? A | R : R), 80);
-  };
+  const climb = (to) => { gotoNode(1, FEET[to - 1], 30); };
+  // from G1 up through the ceiling gap onto the Foyer floor
+  const upToH0 = () => { runner().goto((n) => n.room === 3 && n.feet === 120 && n.x1 >= 36 && n.x0 <= 50, 40); };
   // H0's floor has a 16 px gap at x 80..96: hop it from one side to the other with a full jump (dir L or R)
   const hopGap = (dir) => {
     walkTo(dir === L ? 102 : 74);
@@ -95,7 +93,7 @@ function makeWalk(S) {
     until((s) => s.ground === 1 || s.room !== 3, (s) => (s.vy < 0 ? A | dir : dir), 80);
     until((s) => s.vx === 0, 0, 20);
   };
-  return Object.assign(W, { hopGap, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, dustNear });
+  return Object.assign(W, { hopGap, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, gotoNode, dustNear });
 }
 
 module.exports = { makeWalk };

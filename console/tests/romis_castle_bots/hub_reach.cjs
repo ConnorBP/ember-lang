@@ -24,12 +24,13 @@ function runOne(cart, tiles, ab, F, g, cand, mdl) {
   const east = F.b0 >= F.a1 - 1 || (F.b1 > F.a1 && F.b0 > F.a0);
   const startX = cand.startX;
   m.place(startX, F.af);
+  m.step(0);                       // the cart replay's teleport consumes one idle tick, so the model does too
   const masks = [];
   let vClear = -1e9, hDepth = -1e9, maxDepth = -1e9, crossed = false, above = false, landedOn = false;
   const dir = cand.dir;
   const maxT = cand.jt + 140;
   for (let t = 0; t < maxT; t++) {
-    let mask = dir;
+    let mask = (t >= cand.jt + cand.dd || t < cand.jt) ? dir : 0;       // the direction is released for dd ticks after the jump press (a vertical rise first, then the steer)
     if (t === cand.jt) mask |= A;
     else if (t > cand.jt) {
       const s = t - cand.jt;
@@ -42,6 +43,7 @@ function runOne(cart, tiles, ab, F, g, cand, mdl) {
     masks.push(mask);
     if (cand.kt >= 0 && t === cand.kt) m.hurt(cand.kd);
     m.step(mask);
+    if (m.hitKind(m.px, m.py, C.HB_W, C.HB_H, C.T_SPIKE) || (m.dash_t === 0 && m.grace === 0 && m.hitKind(m.px, m.py, C.HB_W, C.HB_H, C.T_VEIL))) return { vClear: -1e9, hDepth: -1e9, landedOn: false, masks };   // a spike or a veil ends the try
     const feet = m.py + C.HB_H;
     // overlap depth into B: how far the hitbox reaches over B's near edge (toward B), in px; B east of A: right edge minus b0; B west: b1 minus left edge
     const depth = (F.bDir > 0) ? (m.px + C.HB_W) - F.b0 : F.b1 - m.px;
@@ -80,6 +82,7 @@ function searchGate(cart, tiles, g, ab, opts) {
     const edgeX = dir === R ? a1 - 6 : a0;
     if (Math.abs(edgeX - startX) > 64) startX = dir === R ? edgeX - 64 : edgeX + 64;
     startX = Math.max(0, Math.min(154, startX));
+    { const pm = new Model(cart, tiles, ab); while (startX < 154 && (pm.hitKind(startX, F.af - C.HB_H, C.HB_W, C.HB_H, C.T_SPIKE) || pm.hitSolid(startX, F.af - C.HB_H, C.HB_W, C.HB_H))) startX++; }
     // the tick at which a full-speed walk leaves the ledge (or reaches a wall)
     const probe = new Model(cart, tiles, ab);
     probe.place(startX, F.af);
@@ -93,14 +96,15 @@ function searchGate(cart, tiles, g, ab, opts) {
     const jtLo = Math.max(0, tEdge - 14), jtHi = tEdge + 9;
     const holds = [0, 3, 6, 10, 14, 20, 30, 999];
     const kbList = [{ kt: -1, kd: 0 }];
-    if (o.foes) for (let kt = 0; kt <= 70; kt += 2) { kbList.push({ kt, kd: -1 }); kbList.push({ kt, kd: 1 }); }
-    for (let jt = jtLo; jt <= jtHi; jt++) {
+    if (o.foes) for (let kt = 0; kt <= 70; kt += (o.fine ? 2 : 4)) { kbList.push({ kt, kd: -1 }); kbList.push({ kt, kd: 1 }); }
+    const jts = new Set([1, 3, 6, 9]); for (let j = jtLo; j <= jtHi; j++) jts.add(j);
+    for (const jt of jts) {
       for (const h of holds) {
-        const fs = ((ab & 1) ? [0].concat(Array.from({ length: 64 }, (_, i) => i + 1)) : [0]);
+        const fs = ((ab & 1) ? [0].concat(Array.from({ length: 22 }, (_, i) => 3 * i + 1)) : [0]);
         for (const f of fs) {
-          for (const kb of kbList) {
+          for (const dd of [0, 8, 16]) for (const kb of kbList) {
             if (kb.kt >= 0 && (jt % 3 !== 0 || (f !== 0 && f % 2 !== 0))) continue;   // the knock-back search is coarser (it multiplies the cost)
-            const cand = { dir, startX, jt, h, f, kt: kb.kt, kd: kb.kd };
+            const cand = { dir, startX, jt, h, f, dd, kt: kb.kt, kd: kb.kd };
             const r = runOne(cart, tiles, ab, F, g, cand, mdl);
             const margin = rise ? r.vClear : r.hDepth;
             results.push({ margin, cand, landedOn: r.landedOn, masks: r.masks, vClear: r.vClear, hDepth: r.hDepth });
@@ -110,7 +114,8 @@ function searchGate(cart, tiles, g, ab, opts) {
     }
   }
   results.sort((x, y) => y.margin - x.margin);
-  return { best: results[0], top: results.slice(0, 3), n: results.length };
+  const pure = results.filter((r) => r.cand.kt < 0);       // no knock-back: the ones a lab replay on the cart can repeat
+  return { best: results[0], top: results.slice(0, 3), topPure: pure.slice(0, 3), n: results.length };
 }
 
 module.exports = { searchGate, runOne, foot };
