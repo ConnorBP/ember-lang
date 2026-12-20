@@ -2151,4 +2151,8 @@ is a fairy (user, 2026-12-19).
    - Step 1b third fixes (2026-12-20): every room edge gives 30 ticks of i-frames and G0's Dustling keeps clear of the west door; the hedge moved two
      tiles east so the landing strip is 19 px deep (LEFT let go up to 12 ticks late is safe); the flip and per-tick budget controls read the flips from the
      room changes; a mash-walker margin report; G1's top rung is queued for 2a. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
-   - Next: step 2a (the ability kit and the Castle through Glide).
+   - Step 2a done (2026-12-20): the four abilities (Flutter and Glide granted at shrines, Dash and Hover in code), the seven enemies, rooms G2, H1, H2, H3, B2, L1, L3, L4 with the Flutter and Glide shrines,
+     the map scroll, lantern 2 and a sealed Glasskey door; `romis_castle_hub_test.cjs` (a JS replica of the physics equal to the cart over 9,366 ticks, an enumerated reach search with cart replays, a
+     search-based route bot from TITLE through Glide with a save and resume, controls with margins, a lag and offset sweep); the fuzz re-measured (about 470 CPU-s projected at 435 KB); bundle
+     141,495 bytes. Numbers, deviations and the open lag-4 item are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Next: the 2a room review, then step 2b (the Castle complete and the scope decision point).

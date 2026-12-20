@@ -1730,7 +1730,7 @@ ticks so they do not depend on machine load; each test prints its tick count and
   |---|---|---|---|
   | `ci.yml` `console-web-modules` | the gate without the fuzz | 13 min 51 s on master run 50539799134 (2026-12-19; the gate step 13 min 38 s) | `timeout-minutes: 30` |
   | `ci.yml` `console-docs-insert-fuzz` | the fuzz alone | 17 min 13 s on the same run (the fuzz step 17 min 2 s) | `timeout-minutes: 45` |
-  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here (this machine: about 8 min 28 s, step 1b after the first review's fixes) | **20 minutes**, Cloudflare's documented Pages build timeout (step 1a, A10); the script runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` |
+  | Cloudflare Pages (`tools/build_pages_site.sh:36`) | the gate without the fuzz, then staging | not measured from here (this machine: 10 min 7 s, step 2a; 8 min 28 s at step 1b) | **20 minutes**, Cloudflare's documented Pages build timeout (step 1a, A10); the script runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1` |
   | `.github/workflows/pages.yml:45` | the gate **with** the fuzz | never run (workflow_dispatch only; no runs listed); 23 min 8 s on this machine (step 1a) | no `timeout-minutes`, so GitHub's default job limit |
 
   The Cloudflare build runs the same gate on unknown hardware against an unknown limit, so the headroom there cannot be
@@ -2792,7 +2792,61 @@ is the only way on from H0 until 2a. "Flutter is never obtained" mash assertions
 
 
 ### Step 2a
-(not started)
+Done 2026-12-20 on `feat/romis-castle` (not pushed). Bundle **141,495 bytes in 20 files** (the 2a checkpoint is 180 KB: 38.5 KB of room).
+
+- **Built.** All four abilities in code (Flutter and Glide granted at their shrines; Dash and Hover exist, with kit checks and no
+  shrine), the 7 enemies (Dustling, Candlesnail, Paper Kite, Thimble Guard, Rattlekey, Mothling, Inkspout), the rooms G2, H1, H2, H3, B2, L1, L3, L4 with the
+  existing G0, G1, H0 (11 rooms, 33 entities), the Flutter shrine in B2 and the Glide shrine in L4, the map scroll, lantern 2, a
+  sealed Glasskey door, hearts and motes. H0's chalk way down and H3's east door are sealed arches (UP at one toasts SEALED).
+- **Reach search (plan 8.4), margins in px, with / without the ability.** Flutter gates G2 8 / -26, H2 8 / -26 and 8 / unreachable, H3 8 / -9,
+  B2 6 / -26, L1 8 / unreachable, L4 8 / unreachable; L4's Glide gap 43 / -16; the Glide gate's return crossing is its own case (13 px with
+  Flutter and Glide, -31 with Flutter only). Every "with" margin is a pure candidate (no knock-back) and its best three are replayed on the cart.
+- **Model equality.** 50 scripts x 200 ticks in two lab rooms (9,366 ticks compared, 0 diverged) and `hub_sim_step` against the full tick (1,185
+  ticks). The model inserts the two frozen flip ticks the cart has, and its leaps are searched across room edges.
+- **Route.** A search-based bot (`hub_route.cjs`: a graph of standing places per ability set, a leap search on the model from Romi's exact
+  sub-pixel state, fights by sparkle, one save and one resume) plays TITLE to the Flutter shrine to the Glide shrine with real masks:
+  **10,996 ticks (183 s of play), 66 legs, 2 deaths**, arriving with 2 hearts. Graph per ability set: 0 gives 35 places in 8 rooms, 1 and 3 give
+  58 places in 11 rooms, and every place has a way back to a lantern. Action signatures per room differ (hop lengths, walk-offs, drops, flutters).
+- **Controls (each prints its margin).** The legal mash family from three starts (G0, G1, the B2 shrine tunnel): 120 runs, 360,000 ticks, no ability
+  ever obtained, G1's highest standing feet y 88 against the restored bound of 40 (margin 48 px; the top rung is offset from the third rung), farthest
+  room index 5, closest approach to the Flutter shrine 25 px. The toward-the-route walker (9 runs) and the wall-bounce walker (6 runs) obtain nothing.
+  The spike strip tanked: furthest standing x 74.4, 3 hearts lost. The veil tanked from the ledge: furthest x 138.6 against 144, hurts. Dash and Hover kit checks pass.
+- **Robustness.** The route still reaches Glide at lag 2 offset 1 in default mode (8,447 ticks); full mode adds lag 0 offset 1 (10,997) and lag 2 offset 0 (8,446).
+  **Lag 4 is not covered** (see deviations).
+- **Cost (instrumented tick; wasm2js is about 0.28 ms per 1,000 units, so the 8 ms cutoff is about 28k units).** Play ticks over the route: max 28,980
+  (8.1 ms), p99 28,072, p50 25,912. Flip ticks (57): max 30,122 (8.4 ms), p50 27,291. Hub-entry and respawn ticks (a room change after a fade, behind the curtain): max 58,373
+  (16.3 ms; 1b: 55.7k). The chalk-break tick fell from 37.8k to 29.0k (the draw list is pruned, not rebuilt). **Real ms per tick, no instrumentation,
+  6,000 random-walk ticks across the Castle: wasm mean 0.36 ms, p99 0.50, max 1.11; wasm2js mean 4.44 ms, p99 7.01, max 14.90.**
+  The 1b baselines were hub p99 about 17k units; the 2a play p50 is 25.9k because every room now draws its entities and tiles on the hub tick.
+  The flip tick's cost was cut by splitting `hub_spawn_entities` (a room-start index table `HUB_ENT0`, one small function per kind of extra work).
+- **Docs Insert fuzz (three-point scratch method, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers, bash `time`, user + sys).**
+
+  | bundle | CPU-s | wall |
+  |---|---|---|
+  | 141,214 bytes (k = 1; the bundle before its header edit) | 48.7 | 8 s |
+  | 282,428 (k = 2) | 232.7 | 38 s |
+  | 564,856 (k = 4) | 794.4 | 115 s |
+
+  The exponent is 2.0 between k = 1 and k = 4 (2.26, then 1.77). The projection at the default scope is **about 470 CPU-s at 435 KB and 505 at 450 KB**
+  against the 4,300 stop rule: no cut is needed. The real 141,495-byte bundle measures 49.3 CPU-s. Pins re-set to `call` 6,317 and `decl` 87,263 (1b: 4,845 and 67,037).
+- **Tests.** `romis_castle_test.cjs` 719 checks, 164 s (its walker now drives the route bot; checkpoint 180,000; the flip checks read flips from adjacent room changes after a
+  cheap fade tick is excluded as a respawn). `romis_castle_hub_test.cjs` 61 checks, 274 s in default mode (63 checks, 486 s in full mode
+  `ROMI_SWEEP=full` under load). Native: `ctest -R console` 3 of 3 (console_headless 154 s, linux_console_headless 27 s, console_bootloader), built with
+  `-DEMBER_BUILD_POCKET_NATIVE=ON`. QEMU: the hub spec (`10:8,...,330:0`, 400 ticks, own copy of the carts) gives `fb_fnv=55af7d09` on the host and on aarch64
+  (`-cpu cortex-a35`), identical at 200, 300 and 400 ticks; `console/linux/test_qemu_aarch64.sh` now carries it as `romis_castle_hub` (a spec may end in `|ticks`).
+  `build/ember_cli test tests/lang --trust-test-flags`: 1081 of 1081 passed. (One earlier host run of the same spec printed `1b77cacf` and 8 later runs, host and aarch64, `55af7d09`; the first run's cause was not found.)
+- **Gate (scratch copy of the script, the fuzz skipped as Cloudflare does).** **10 min 7 s** wall (21 min 15 s CPU) for the whole gate without the fuzz, zero `::error` lines, `romis_castle_test` 158 s of it (1b: 8 min 28 s; the hub test is not in the gate, it runs in the `console-romis-castle` CI job). Against Cloudflare's 20-minute limit that is half of the limit on this machine's hardware; the limit is still not shown on their hardware. The fuzz of every cart and fixture alone: 122 s wall, 885 CPU-s, PASS.
+- **Deviations.**
+  1. Rooms moved from the plan's first sketch to make the gates hold their margins: G1's top rung offset (r5 plank cols 4-8), H0's ceiling gap and plank E widened to cols 12-17 and H1's
+     floor gap to cols 12-17 (the stair was too hard), B2's spike strip cols 10-13 and its ledge cols 17-18 with the veil at cols 18-19 (the `HUB_GATES` B2 rows were edited to match), L4's
+     west and east walls opened so the Glide return crossing exists.
+  2. The HUD toast reads "SEALED" (was "SEALED FOR NOW", 56 px) and is centred in the band, so the seventh heart never meets it.
+  3. The route bot is a search on the model, not a hand-written route (the plan's 8.4 allows a bot; the old hand walker `hub_walk.cjs` calls the route bot for G0 to H0).
+  4. L1's web puzzle can be bypassed by jumping above the web row; accepted for a tutorial room.
+  5. **Lag 4 (67 ms) is not in the sweep.** The bot's jump-cast of a snail on a plank above lands late at four ticks and it loops in H1 (lag 2 and lag 0 pass; lag 3 and 4 do not). Default mode checks lag 2 offset 1; full mode lags 0 and 2 with offsets. Queued in TODO.
+  6. `hub_spawn_entities` scans a room-start index (`HUB_ENT0`) and `hub_build_list` became `hub_prune_list` to bring the flip and chalk ticks down; these are cost fixes, not design changes.
+  7. The per-tick flip bound is 28,500 units in the old test (8.0 ms) and 31,000 in the hub test (route flips measured at 30.1k), the flip tick being the larger of the two frozen ticks.
+- **The A10 note (Cloudflare Pages).** The documented build timeout is 20 minutes and `tools/build_pages_site.sh` runs the gate with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`; the non-fuzz gate with step 2a is measured above and must stay well under it.
 
 ### Step 2b
 (not started; record the scope decision here)
