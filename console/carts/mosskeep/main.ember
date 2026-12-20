@@ -10,7 +10,7 @@
 //   A       Lantern Dash, Stun Pulse & Solar Lance Bolt (when unlocked)
 //   B       Read Lore Stele / Guide Wisp / Hold B to reset chamber blocks
 //   START   Start / Pause / Skip Prologue
-//   SELECT  Toggle tilemap debug overlay
+//   SELECT  Toggle tilemap debug overlay (title / game over / sanctum: Global Scoreboard, online only)
 // ============================================================================
 
 import "tilemap.ember";
@@ -27,6 +27,7 @@ import "lighting.ember";
 import "entities.ember";
 import "retry.ember";
 import "entities_draw.ember";
+import "scoreboard.ember";
 
 const M_TITLE: i64 = 0;
 const M_INTRO: i64 = 1;
@@ -78,6 +79,7 @@ fn music_for_mode() {
 }
 
 fn enter_play_from_intro() {
+    lb_ui_run_begin();
     tm_set_view_y_off(HUD_H);
     entities_reset_game();
     g_mode = M_PLAY;
@@ -89,6 +91,7 @@ fn enter_play_from_intro() {
 }
 
 fn retry_current_chamber() {
+    lb_ui_run_begin();
     tm_set_view_y_off(HUD_H);
     entities_retry_chamber();
     g_mode = M_PLAY;
@@ -112,6 +115,38 @@ fn commit_best_score() {
         save(0, g_best);
     }
     g_cleared = load(2);
+}
+
+// The Global Scoreboard score is built from state that can be earned once, never from g_score: entering a chamber
+// respawns its enemies (kills and heart drops would farm), but every term here is a done flag or a bounded count.
+// Gates, braziers, cracks, key, door, upgrade, switch, relics and steles are worth what they pay in play, the
+// Warden 1500, and a sanctum clear adds 1000, 150 per heart and 5 per play-second under MK_PAR_SECS. A retry
+// restores the chamber's flags but not g_play_ticks, so it costs time.
+fn mk_bits4(m: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 4; i += 1) { if (((m >> i) & 1) != 0) { n += 1; } }
+    return n;
+}
+
+fn mk_board_score(won: bool) -> i64 {
+    let mut s: i64 = 0;
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        if (rm_sw_done[r] != 0) { s += 150; }
+        if (rm_plate_done[r] != 0) { s += 250; }
+        if (rm_braz_done[r] != 0) { s += 250; }
+        s += mk_bits4(rm_braz_mask[r]) * 100;
+        s += mk_bits4(rm_crack_done[r] & 3) * 200;
+        if (rm_key_taken[r] != 0) { s += 250; }
+        if (rm_door_open[r] != 0) { s += 200; }
+        if (rm_upg_taken[r] != 0) { s += 400; }
+    }
+    s += maps_count_relics() * 200 + maps_count_steles() * 75;
+    if (g_boss_defeated != 0) { s += 1500; }
+    if (won) {
+        let under: i64 = MK_PAR_SECS - g_play_ticks / 60;
+        s += 1000 + g_hp * 150 + 5 * (under > 0 ? under : 0);
+    }
+    return s;
 }
 
 // ---- HUD & overlays ----
@@ -292,7 +327,7 @@ fn draw_transition_curtain() {
 }
 
 // ---- Title, Intro, Victory, Game Over screens ----
-fn tick_title() {
+fn draw_title_scene() {
     let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
     let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
     backlight(62);
@@ -366,7 +401,11 @@ fn tick_title() {
         center_text("DPAD MOVE   A DASH/BOLT", 110, FOG, -1);
     }
     center_text("B LORE/WISP  START PAUSE", 119, FOG, -1);
+    lb_ui_draw_hint(125);
+}
 
+fn tick_title() {
+    draw_title_scene();
     if (btnp(BTN_A) || btnp(START)) {
         start_prologue_or_play();
     }
@@ -442,6 +481,19 @@ fn draw_end_panel(victory: bool) {
             }
             center_text("PRESS B: NEW RUN", 111, MIST, -1);
         }
+        lb_ui_draw_hint(124);
+    }
+}
+
+// What is behind the Global Scoreboard while it is open: the title, or the end screen, drawn without stepping
+// anything (no shake, no sparks).
+fn draw_frozen_scene() {
+    if (g_mode == M_TITLE) {
+        draw_title_scene();
+    } else {
+        backlight(g_lit_amb);
+        lightmap_sync();
+        draw_play_frame(0, 0);
     }
 }
 
@@ -472,9 +524,29 @@ fn reloaded() {
 @on_tick
 fn tick() {
     sfx_tick();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        draw_frozen_scene();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
     g_mode_t += 1;
 
-    if (btnp(SELECT)) { g_debug = !g_debug; }
+    if (btnp(SELECT)) {
+        if (lb_available() != 0 && g_mode == M_TITLE) {
+            lb_ui_open_browse(0);
+            draw_frozen_scene();
+            lb_ui_draw();
+            return;
+        }
+        if (lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {
+            lb_ui_open_run();
+            draw_frozen_scene();
+            lb_ui_draw();
+            return;
+        }
+        g_debug = !g_debug;
+    }
 
     if (g_mode == M_TITLE) {
         tick_title();
@@ -500,10 +572,12 @@ fn tick() {
             entities_update();
             if (g_won) {
                 commit_best_score();
+                lb_ui_run_end(mk_board_score(true), 0);
                 g_mode = M_VICTORY;
                 g_mode_t = 0;
             } else if (g_dead) {
                 commit_best_score();
+                lb_ui_run_end(mk_board_score(false), 0);
                 g_mode = M_OVER;
                 g_mode_t = 0;
             }
@@ -535,6 +609,10 @@ fn tick() {
     lightmap_sync();
     let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    draw_play_frame(sx, sy);
+}
+
+fn draw_play_frame(sx: i64, sy: i64) {
     tm_set_view_y_off(HUD_H);
     light(g_lit_amb);
     cls(VOID);
