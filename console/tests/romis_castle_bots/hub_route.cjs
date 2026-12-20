@@ -11,9 +11,11 @@ const ROOM_NAMES = ['G0', 'G1', 'G2', 'H0', 'H1', 'H2', 'H3', 'B2', 'L1', 'L3', 
 
 class World {
   // cart: loadCart result; exits: HUB_EXITS parsed (room*4+d -> room or -1)
-  constructor(cart, exits) {
+  // opts.webs: keep the cobwebs as tiles (the graph of a player who never casts); by default they count as burnt, and the Runner burns them on entering a room
+  constructor(cart, exits, opts) {
     this.cart = cart; this.C = cart.C; this.exits = exits; this.nodeCache = new Map(); this.edgeCache = new Map();
     this.tiles = ROOM_NAMES.map((n) => cart.rooms[n].kinds);
+    if (!(opts && opts.webs)) this.tiles = this.tiles.map((t) => Array.from(t, (k) => (k === cart.C.T_WEB ? 0 : k)));
     this.mdl = new Model(cart, this.tiles[0], 0);
   }
   // the standing runs of a room: [{id, room, feet, x0, x1}] (hitbox-left positions x0..x1 inclusive)
@@ -191,7 +193,7 @@ class Runner {
       if (!H[k]) continue;
       const bottom = this.s['e' + i + 'y'] + H[k];
       const dx = this.s['e' + i + 'x'] + Wd[k] / 2 - (this.px() + 3);
-      if (Math.abs(bottom - this.feet()) <= 6 && Math.abs(dx) <= range) out.push({ i, k, dx, z: this.s['e' + i + 'z'], v: this.s['e' + i + 'v'] });
+      if (Math.abs(bottom - this.feet()) <= 6 && Math.abs(dx) <= range) out.push({ i, k, dx, z: this.s['e' + i + 'z'], t: this.s['e' + i + 't'], v: this.s['e' + i + 'v'] });
     }
     return out;
   }
@@ -235,11 +237,16 @@ class Runner {
       const t = th[0], d = Math.abs(t.dx);
       const face = t.dx < 0 ? L : R;
       const facing = (this.s.face === 1) === (t.dx < 0);
-      if (t.k === 7) {                                  // the Thimble Guard: hold at 36..44 px, cast in its open window
-        if (d < 34) { this.step(t.dx < 0 ? R : L); used++; continue; }
-        if (!facing) { this.step(face); this.step(0); used += 2; continue; }
-        if (t.z === 3 && this.s.cd === 0) { this.step(B); used++; this.idle(1); continue; }
-        if (d > 46) { this.step(face); used++; continue; }
+      if (t.k === 7) {                                  // the Thimble Guard: bait the tell from 33 px once its rest is over, keep 40 px from the lunge, cast in the open window
+        if (t.z === 3) {
+          if (!facing) { this.step(face); this.step(0); used += 2; continue; }
+          const reachD = 46 - 4 * (this.lag || 0);       // a bolt from here must land inside the window even with the input lag
+          if (this.s.cd === 0 && d <= reachD) { this.step(B); used++; this.idle(1); continue; }
+          if (d > reachD) { this.step(face); used++; continue; }
+          this.step(0); used++; continue;
+        }
+        if (t.z === 0 && t.t === 0 && d >= 33 && d < 60) { this.step(face); used++; continue; }
+        if (d < 40 && !((t.dx < 0 && this.px() > 138) || (t.dx > 0 && this.px() < 14))) { this.step(t.dx < 0 ? R : L); used++; continue; }   // never retreat through a room edge
         this.step(0); used++; continue;
       }
       if (d > 40) { if (d > 62) return used; this.step(face); used++; continue; }
@@ -274,8 +281,9 @@ class Runner {
       try {
         const here = this.locate();
         if (!here || here.id !== best.node.id) { if (!this.goto((n) => n.room === best.node.room && n.id === best.node.id, 12)) continue; }
-        const tx = Math.max(best.node.x0, Math.min(best.node.x1, Math.round(best.cx - 3 + (this.px() < best.cx - 3 ? -44 : 44))));
-        this.walkTo(tx);
+        const tx = Math.max(best.node.x0, Math.min(best.node.x1, Math.round(best.cx - 3 + (this.px() < best.cx - 3 ? -1 : 1) * (best.k === 7 ? 60 : 44))));
+        if (best.k === 7) { for (let n2 = 0; n2 < 200 && Math.abs(this.px() - tx) > 12; n2++) { this.step(this.px() < tx ? R : L); if (!this.playing()) break; } this.idle(1 + (this.lag || 0)); }   // a Guard is approached loosely: exact taps would walk into its tell
+        else this.walkTo(tx);
         this.fight(500);
       } finally { this.noHunt = false; }
       if (!this.playing()) return;
@@ -351,20 +359,29 @@ class Runner {
     this.step(0);
     for (const m of r2.masks) { this.step(m); if (!this.playing()) break; }
     this.settle(160);
-    (this.usedLegs = this.usedLegs || []).push({ room: n.room, cand: c.cand, to: e.to });
+    (this.usedLegs = this.usedLegs || []).push({ room: n.room, cand: c.cand, to: e.to, x: c.x });
     return true;
+  }
+  // the cobwebs of a room are burnt on the first leg after entering it (the graph counts them as burnt): face west and cast four times
+  burnWebs() {
+    if (this.s.room !== 8) { this.burnedVisit = false; return; }
+    if (this.burnedVisit || this.noBurn || !this.playing()) return;
+    this.burnedVisit = true;
+    this.step(L); this.idle((this.lag || 0) + 1); this.settle(60);
+    for (let k = 0; k < 4; k++) { this.step(B); this.idle(19); }
   }
   // go to the first node satisfying goal(node); returns true on arrival (within maxLegs legs)
   goto(goal, maxLegs) {
     for (let leg = 0; leg < (maxLegs || 60); leg++) {
       if (!this.playing()) { this.idle(1); continue; }
       if (!this.settle(200)) { this.fails++; }
+      this.burnWebs();
       this.fight(600);
       this.hunt();
       if (!this.playing()) continue;
       if (!this.settle(60)) continue;
       const n = this.locate();
-      if (!n) { this.idle(2); this.fails++; if (this.fails > 40) return false; continue; }
+      if (!n) { if (this.s.ground && (this.px() > 154 || this.px() < 0)) { for (let k2 = 0; k2 < 4; k2++) this.step(this.px() > 80 ? L : R); } this.idle(2); this.fails++; if (this.fails > 40) return false; continue; }
       if (goal(n)) return true;
       const ab = this.ab();
       this.banned = this.banned || new Map();

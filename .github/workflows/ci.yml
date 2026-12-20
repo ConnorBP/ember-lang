@@ -286,8 +286,8 @@ jobs:
         run: node console/tests/docs_insert_fuzz_test.cjs . web/console/ember_console.js
 
   # ---- Ember Pocket: the ROMI'S CASTLE wing tests ----
-  # romis_castle_test.cjs (the shared core) is in tools/check_console_web.sh; the five wing tests (hub, keys, wall,
-  # flight, finale) run here, in parallel and in default mode, so the gate's wall time does not grow with them
+  # romis_castle_test.cjs (the shared core) runs in tools/check_console_web.sh with ROMI_GATE=1 (its long controls left out) and whole here; the five wing tests
+  # (hub in three parts, keys, wall, flight, finale) run here, in parallel and in default mode, so the gate's wall time does not grow with them
   # (plan_ROMIS_CASTLE 8.9). Node only: the committed web/console/ember_console.js is the module. Each step that
   # adds a wing test file adds it to the list below.
   console-romis-castle:
@@ -298,22 +298,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Run the wing tests in parallel
+      - name: Run the Castle tests in parallel
         run: |
           mkdir -p "$RUNNER_TEMP/romis"
           pids=""
-          for t in hub keys wall flight finale; do
-            f="console/tests/romis_castle_${t}_test.cjs"
+          # core = the whole shared core test (the gate runs it with ROMI_GATE=1, which leaves out three long controls); hub:a, hub:b and hub:c are the three parts
+          # of the hub test (plan 8.9 splits a default run over 90 s)
+          for t in core hub:a hub:b hub:c keys wall flight finale; do
+            n="${t%%:*}"; part="${t#*:}"
+            if [ "$n" = core ]; then f="console/tests/romis_castle_test.cjs"; else f="console/tests/romis_castle_${n}_test.cjs"; fi
             if [ -f "$f" ]; then
-              node "$f" . web/console/ember_console.js > "$RUNNER_TEMP/romis/$t.log" 2>&1 &
-              pids="$pids $!:$t"
+              ROMI_HUB_PART="$part" node "$f" . web/console/ember_console.js > "$RUNNER_TEMP/romis/${t/:/_}.log" 2>&1 &
+              pids="$pids $!:${t/:/_}"
             fi
           done
           rc=0
           for p in $pids; do
-            wait "${p%%:*}" || { echo "::error::romis_castle_${p##*:}_test failed"; rc=1; }
-            cat "$RUNNER_TEMP/romis/${p##*:}.log"
-            grep -q "^romis_castle_${p##*:}_test: PASS" "$RUNNER_TEMP/romis/${p##*:}.log" || { echo "::error::romis_castle_${p##*:}_test printed no PASS line"; rc=1; }
+            id="${p##*:}"; n="${id%%_*}"
+            wait "${p%%:*}" || { echo "::error::romis_castle ${id} failed"; rc=1; }
+            cat "$RUNNER_TEMP/romis/${id}.log"
+            if [ "$n" = core ]; then pat="^romis_castle_test: PASS"; else pat="^romis_castle_${n}_test: PASS"; fi
+            grep -q "$pat" "$RUNNER_TEMP/romis/${id}.log" || { echo "::error::romis_castle ${id} printed no PASS line"; rc=1; }
           done
           exit $rc
 

@@ -21,6 +21,9 @@ const cp = require('child_process');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const FULL = process.env.ROMI_SWEEP === 'full';
+// ROMI_GATE=1 (set by tools/check_console_web.sh) skips the three long controls of 8b (the walker margin, the Dustling landing matrix and the release-lag matrix, about 90 s):
+// the gate stays near a minute (plan 8.9 shrink-first rule); the console-romis-castle CI job runs this file without it
+const GATE = process.env.ROMI_GATE === '1';
 const Words = require('./romis_castle_bots/lint_words.cjs');
 const CartMarket = require(path.join(REPO, 'web', 'console', 'cart_market.js'));
 const LB = require(path.join(REPO, 'tools', 'market', 'leaderboards.cjs'));
@@ -824,7 +827,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // MASH-WALKER-MARGIN: a random walker from the open hub (CONTINUE, then the family's LCG every N ticks) must not wander out of the Castle's
   // opening by luck. The test reports the margin over a wider sample: how many runs reach G1, how many stand on G1's top rung (feet y 16, one jump
   // under the ceiling gap) and how many enter H0. Default mode samples N 10 and 15; full mode N 8, 10, 12, 15 and 20 over more seeds and ticks.
-  {
+  if (!GATE) {
     const Ns = FULL ? [8, 10, 12, 15, 20] : [10, 15], SEEDS = FULL ? 40 : 6, LEN = FULL ? 5000 : 2500;
     let runs = 0, g1 = 0, top = 0, h0 = 0, minFeet = 1e9; const tops = [], h0s = [];
     for (const N of Ns) for (let seed = 1; seed <= SEEDS; seed++) {
@@ -875,10 +878,24 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
 
   // the route G0 -> G1 -> H0 by masks, the sparkle, the plank rungs, the ceiling-gap corner nudge, the lantern, the sealed arch and the chalk wall
   {
+    {   // the hand-walked hedge crossing (a full jump in the middle of the takeoff window): the hedge is jumped with all three hearts
+      const H = hubStart(); H.hedgeJump(); H.wait(30);
+      check(H.s.room === 0 && H.s.hp === 3 && px(H) < 78, 'G0 is crossed unhurt by a hand-walked full jump (the hedge jumped; hp ' + H.s.hp + ', x ' + px(H).toFixed(1) + ')');
+    }
+    // the corner nudge (plan 2.3), in a lab: H2's block (cols 11-16, rows 10-11) hangs 24 px over the floor. A jump from under its east corner with 4 px of the
+    // hitbox overlapping it is a bump (the jump is stopped); with 2 px it slides round into the gap and goes on up
+    hubStart();
+    for (const [x, nudged] of [[132, false], [134, true]]) {
+      S.tpClear(5, x, 120); let sn = S.st(0), top = 999;
+      sn = S.st(A); for (let i = 0; i < 60; i++) { sn = S.st(A); top = Math.min(top, Math.floor(sn.y / 256) + 10); if (sn.ground && i > 3) break; }
+      const nxp = sn.x / 256;
+      check(nudged ? (top < 100 && nxp >= 135.5) : (top > 104 && nxp < 134), 'a head bump ' + (nudged ? '2 px under the corner is slid round: the jump goes on up into the gap (apex feet ' + top + ', now x ' + nxp.toFixed(1) + ')' : '4 px under the corner stops the jump (apex feet ' + top + ', x ' + nxp.toFixed(1) + ')'));
+    }
     const W = hubStart();
     const startMasks = W.masks.length;
     W.crossG0();
-    check(W.s.room === 1 && W.s.hp >= 2, 'G0 is crossed with at most one heart lost (the route bot jumps the hedge and sparkles the Dustling; hp ' + W.s.hp + ')');
+    check(W.s.room === 1 && W.s.hp >= 2, 'G0 is crossed by the route bot with at most one heart lost (hp ' + W.s.hp + ')');
+
     // the sparkle: 18-tick cooldown, 24 ticks of life (48 px), bolts die on stone
     W.until((s) => s.x / 256 <= 120, L, 100);
     W.step(B); const b1 = W.s.b0l; W.step(0); W.step(B);
@@ -887,8 +904,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(W.s.b0l === 0, 'the bolt is gone after 24 ticks');
     W.climb(1);
     check(W.s.ground === 1 && py(W) === 78, 'G1: a jump up under the walkway plank lands on it (rise 24 px, 3 tiles)');
-    const casts = W.killDust(12);
-    check(!W.dustNear(-100, 1000) && casts <= 8 && W.s.hp >= 1, 'the walkway Dustlings are sparkled (' + casts + ' casts, hp ' + W.s.hp + ')');
+    W.killDust(12);
+    let casts = 0; for (let i = startMasks + 1; i < W.masks.length; i++) if ((W.masks[i] & B) && !(W.masks[i - 1] & B)) casts++;   // the bot's own casts count too
+    check(!W.dustNear(-100, 1000) && casts >= 2 && casts <= 12 && W.s.hp >= 2, 'the walkway Dustlings are sparkled (' + casts + ' casts since the start, hp ' + W.s.hp + ')');
     // DOWN+A on a plank drops through it
     const y0 = py(W);
     W.step(D | A); W.wait(2);
@@ -962,7 +980,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.walkTo(40);
     const hpBefore = W.s.hp;
     W.step(U); W.step(0);
-    check(hpBefore >= 1 && W.s.hp === 3 && W.s.lit === 1, 'UP at the lantern refills the hearts (hp ' + hpBefore + ' before, ' + W.s.hp + ' after)');
+    check(hpBefore >= 1 && hpBefore < 3 && W.s.hp === 3 && W.s.lit === 1, 'UP at the lantern refills the hearts (hp ' + hpBefore + ' before, ' + W.s.hp + ' after)');
   }
 
   // death with a lantern lit: the Foyer is visited (slot 3), so Romi wakes beside its lantern, not in G0; one death is counted
@@ -1042,7 +1060,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // G0-LANDING-IN-DUSTLING-LANE: the Dustling is alive and its patrol never reaches the landing strip, so the correct jump is never punished by where the
   // Dustling happens to be. For every takeoff in the window and every phase of its 80-tick patrol (a wait of d ticks at the spawn, d step 4),
   // LEFT+A held to the landing ends with all three hearts, and Romi is west of the hedge 30 ticks later.
-  {
+  if (!GATE) {
     let n = 0, bad = 0, landMin = 1e9, dustMax = -1e9, worst = '';
     for (let xt = hedgeLo; xt <= hedgeHi; xt++) {
       for (let d = 0; d <= 76; d += 4) {
@@ -1062,7 +1080,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // G0-LANDING-STRIP-DEPTH: the strip between the landings and the Dustling's lane must be deep enough that letting go of LEFT late is still safe.
   // For every release lag r = 0..12 ticks after touchdown (LEFT held r more ticks, then 60 ticks of no input) the hearts stay 3, over the takeoff
   // window and the patrol phases (the end points and the bot's takeoff, step 8 in default mode; every takeoff and step 4 in full mode)
-  {
+  if (!GATE) {
     const lagRun = (xt, d, r) => {
       const { W } = hedgeRun(xt, d, r);
       return W;
@@ -1083,7 +1101,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // room the travel direction held 30 more ticks, and then 60 ticks of no input, end with the hearts unchanged (the entry's i-frames are the grace
   // and the lanes keep clear of the doors). The entries: G1 -> G0 (east), G0 -> G1 (west), G1 -> H0 (up), H0 -> G1 (down).
   {
-    const probe = (name, W, dir, enter, minInv) => {
+    const probe = (name, W, dir, enter) => {
       enter(W);
       const hp0 = W.s.hp, room = W.s.room;
       const inv0 = W.s.inv;
@@ -1091,18 +1109,18 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const hpHeld = W.s.hp;
       W.wait(60);
       check(hp0 > 0 && hpHeld === hp0 && W.s.hp === hp0 && W.s.mode === 1, 'edge entry ' + name + ': the travel direction held 30 ticks, then 60 ticks of no input, lose no heart (hp ' + hp0 + ' -> ' + hpHeld + ' -> ' + W.s.hp + ', i-frames on arrival ' + inv0 + ', room ' + room + ' -> ' + W.s.room + ')');
-      check(inv0 >= (minInv || 25), 'edge entry ' + name + ' starts with i-frames (' + inv0 + ')');
+      check(inv0 >= 25, 'edge entry ' + name + ' starts with i-frames (' + inv0 + ')');
     };
     {
       const W = hubStart();
       W.crossG0();
-      probe('G0 -> G1', W, L, (X) => { X.until((s) => s.room === 0, R, 400); X.gotoNode(1, undefined, 1); }, 1);
+      probe('G0 -> G1', W, L, (X) => { S.tp(0, 3, 112); X.step(0); X.until((s) => s.room === 1, L, 80); });   // read on the tick the room changes: the entry's i-frames are 30
       const V = hubStart();
       V.crossG0();
       probe('G1 -> G0', V, R, (X) => { X.until((s) => s.room === 0, R, 400); });
       const U2 = hubStart();
       U2.crossG0(); U2.climb(1); U2.killDust(12); U2.climb(4);
-      probe('G1 -> H0', U2, A, (X) => { X.gotoNode(3, undefined, 1); }, 1);
+      probe('G1 -> H0', U2, A, (X) => { S.tp(1, 84, 16); X.step(0); X.until((s) => s.room === 3, A, 80); });
     }
     {
       const W = hubStart(validBlock({ 1: 1 << 10, 2: 0, 3: 11 }));

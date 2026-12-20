@@ -171,11 +171,11 @@ class Sess {
   // the g_sv mirror through op 1, and the cart's own checksum through op 2
   mirror() { this.setSlot(54, 1); const n = this.tick(0); this.setSlot(54, 0); return n; }
   // teleport Romi (harness op 5): room, x px (the hitbox's left edge), feet y px; the next dump is the new state
-  tp(room, x, feet) { this.setSlot(54, 5); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); return this.st(0); }
+  tp(room, x, feet) { this.setSlot(54, 5); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); this.setSlot(55, 0); this.setSlot(56, 0); this.setSlot(57, 0); return this.st(0); }
   // clear the room's entities (harness op 8), for the physics lab
   // one physics-only step (harness op 7: the input layer, then hub_romi_step alone, on the tick's own mask); returns the dump
   simStep(mask) { this.setSlot(54, 7); const r = this.st(mask); this.setSlot(54, 0); return r; }
-  tpClear(room, x, feet) { this.setSlot(54, 9); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); return this.st(0); }   // a teleport that empties the room before the first physics tick
+  tpClear(room, x, feet) { this.setSlot(54, 9); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); this.setSlot(54, 0); this.setSlot(55, 0); this.setSlot(56, 0); this.setSlot(57, 0); return this.st(0); }   // a teleport that empties the room before the first physics tick
   clearEnts() { this.setSlot(54, 8); this.tick(0); this.setSlot(54, 0); }
   cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }

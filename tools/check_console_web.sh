@@ -242,8 +242,9 @@ wave3_romis_castle() {
   # romis_castle_test: the shared core of ROMI'S CASTLE (bundle and files, the construct, pronoun and forbidden-word lints, the save
   # layout and its checksum, the input layer, the title, menus and wing select by button masks, the SELECT scoreboard path from a cold
   # boot, the legal mash family, seed invariance and the budget replay); the wing tests run in their own CI job (console-romis-castle).
-  # A third wave, so it adds to no earlier wave's CPU contention (plan_ROMIS_CASTLE 8.9)
-  node "$ROOT/console/tests/romis_castle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_castle.log" 2>&1 || { tail -40 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test failed"; sub_rc=1; }
+  # ROMI_GATE=1 leaves out the three long controls of the Castle section (about 90 s: the walker margin and the two G0 landing matrices); the console-romis-castle
+  # CI job runs the whole file. A third wave, so it adds to no earlier wave's CPU contention (plan_ROMIS_CASTLE 8.9)
+  ROMI_GATE=1 node "$ROOT/console/tests/romis_castle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_castle.log" 2>&1 || { tail -40 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test failed"; sub_rc=1; }
   grep -q '^romis_castle_test: PASS' "$LOGDIR/romis_castle.log" || { tail -20 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test printed no PASS line"; sub_rc=1; }
   echo "== romis_castle_test: $((SECONDS - t_rc)) s (time is information only)"
   return "$sub_rc"
