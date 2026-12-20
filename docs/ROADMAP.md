@@ -2076,3 +2076,24 @@ x86) remain documented above rather than queued here.
 - [x] **VST3 Ember Audio Plugin Wrapper — Later Phases (MIDI, Sidechain, Presets & Example Plugins)** (`docs/planning/plan_VST3_EMBER_WRAPPER.md`): complete MIDI/instrument event I/O, auxiliary stereo/mono Sidechain bus routing (`@sidechain` + `audio_get_num_sidechain_channels`/`audio_load_sidechain`/`audio_load_sidechain_f64`), f64 processing, latency/tail reporting, factory preset management (`@preset(...)`, `EMBER_VST3_PRESET`, v3 backward-compatible state serialization), and 13 example Ember plugins (gain, delay, filter, synth, sidechain compressor, chorus, reverb, limiter, etc.) verified by `vst_dsp_harness`, `vst3_abi_validator`, `vst3_stress`, and `realtime_sema`.
 - [x] **Remove Deprecated `auto x = expr;` Syntax** (`src/parser.cpp`, `src/sema.cpp`, `self_hosted/parse.ember`): removed the deprecated `auto` type-inference alias (keeping explicit negative parser errors and `invalid_parse_auto_removed.ember` / `invalid_parse_for_auto_removed.ember` coverage) so `let x = expr;` is the sole inference form.
 - [x] **Glacier Slide 1.1: 40 Stages, Gusts/Portals/Ice Blocks & Stage Select** (`market/carts/glacier_slide/`, `console/tests/glacier_slide_test.cjs`; user-requested 2026-12-18): grew the community cart from 8 to 40 hand-designed stages in five worlds (stages 1-8 byte-identical to 1.0.0). New tiles: start marker, gust (L/R/U/D), ice block (kick it, it fills the first hole) and portal pairs, each introduced by a trap-free 2-3 move tutorial stage; every stage has a name. Added a stage select (continue on the latest unlocked stage; SEL resumes the stage in progress) with saves: slot 0 best score unchanged, slot 1 open-stage count, slots 2-3 par-star bits; old 1.0 saves keep working and open the 8 old stages. Every par is the BFS optimum over the full state (gems, cracked ice, holes and blocks); `glacier_slide_test.cjs` reads LV/PAR from the committed cart, re-solves all 40 stages, plays each solution through the committed WASM module, fuzzes against a JS model and checks the saves; registered in `tools/check_console_web.sh`. Version 1.1.0 (110); no web module rebuild. Open: STORM EYE (24) is softer than stages 21-23 and PATCHWORK (35) has a first move whose only exits are a hole or B; both need a hand redesign.
+
+## Steamworks Overhaul: Challenge and Performance (user-requested 2026-12-19)
+
+1. **Why.** The user's verdict after the 30 chambers and their follow-ups: Steamworks "still has performance issues
+   sometimes", and "It's just not fun. It is not challenging. Half of the puzzles are just clicking on two valves in any
+   order to fill a hole." Every chamber passes its bot tests and mash controls, so those tests do not measure challenge.
+2. **Audit.** Classify all 30 chambers by the decision each asks for (an order that matters, timing, a scarce resource,
+   a trap, routing, a chain of reactions) and list every chamber that is order-free or only two valves.
+3. **Redesign.** Rebuild around mechanics that force decisions: a scarce clay and dig budget with trade-offs, reactions
+   whose order matters (water and lava make steam or stone), timed gates, chains, and traps that punish the obvious
+   move. Give it a real difficulty curve, with breathers marked as such. Fewer, harder chambers beat 30 easy ones.
+4. **Tests.** Every chamber that is not a breather gets order-swap controls (its solution with the valve or dig order
+   swapped must lose) and obvious-play controls, alongside the mash controls. A challenge review, playing like a
+   person, comes before the bot sweep.
+5. **Performance.**
+   - Reproduce the slowdowns on the user's device and browser, and check whether it ran wasm or the wasm2js
+     fallback.
+   - Cut the dig-tick peak; `render.ember` rebuild_terrain_spans is about 350k of the 712k units.
+   - Cut the cost of settled pools that keep shimmering.
+   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
+6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
