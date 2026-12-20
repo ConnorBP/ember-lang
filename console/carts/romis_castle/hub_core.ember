@@ -145,6 +145,8 @@ fn hub_flip_step() {
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
     hub_room_ready(to);
+    // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
+    if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
 }
 
 fn hub_edge_tick() {

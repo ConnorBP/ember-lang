@@ -89,6 +89,7 @@ const HOVER_VX: i64 = 192;
 const KB_V: i64 = 384;           // knock-back 1.5 px/t for KB_T ticks
 const KB_T: i64 = 8;
 const INV_T: i64 = 60;           // i-frames after a hit
+const ENTRY_T: i64 = 30;         // i-frames on coming through a room edge
 const BOLT_SPEED: i64 = 2;       // sparkle bolt, px/t
 const BOLT_LIFE: i64 = 24;       // 48 px of range
 const CAST_CD: i64 = 18;

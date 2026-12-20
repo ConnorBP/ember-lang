@@ -117,6 +117,7 @@ const HOVER_VX: i64 = 192;
 const KB_V: i64 = 384;           // knock-back 1.5 px/t for KB_T ticks
 const KB_T: i64 = 8;
 const INV_T: i64 = 60;           // i-frames after a hit
+const ENTRY_T: i64 = 30;         // i-frames on coming through a room edge
 const BOLT_SPEED: i64 = 2;       // sparkle bolt, px/t
 const BOLT_LIFE: i64 = 24;       // 48 px of range
 const CAST_CD: i64 = 18;
@@ -2156,11 +2157,11 @@ const HUB_ZPAL: i64[48] = [
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
-// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol limit, the
-// left edge in px it turns back at, 0 for none)
+// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol: the right limit in px it turns back at
+// (0 for none) plus 256 times the left limit (0 for the wall))
 const HUB_NENTS: i64 = 6;
 const HUB_ENTS: i64[30] = [
-    0, EK_DUST, 1, 13, 20,
+    0, EK_DUST, 1, 13, 2070,
     1, EK_DUST, 8, 10, 0,
     1, EK_DUST, 4, 10, 0,
     3, EK_LANTERN, 5, 13, 0,
@@ -2198,9 +2199,9 @@ fn hub_room_g0() {
         #..................#
         #..................#
         ...................#
-        ........^..........#
-        ........^..........#
-        ........^..........#
+        ..........^........#
+        ..........^........#
+        ..........^........#
         ====================
         ####################
     """);
@@ -2659,7 +2660,7 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limit (views from the caller, plan 9.7)
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits (views from the caller, plan 9.7)
 fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * DUST_V;
@@ -2669,7 +2670,8 @@ fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
     let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    if (wall || edge || px < 0 || px > 152 || (ep[i] > 0 && px >= ep[i])) {
+    let hi: i64 = ep[i] & 255;
+    if (wall || edge || px < (ep[i] >> 8) || px > 152 || (hi > 0 && px >= hi)) {
         ev[i] = -dir;
         return;
     }
@@ -2924,6 +2926,8 @@ fn hub_flip_step() {
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
     hub_room_ready(to);
+    // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
+    if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
 }
 
 fn hub_edge_tick() {

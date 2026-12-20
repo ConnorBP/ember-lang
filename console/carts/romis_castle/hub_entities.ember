@@ -133,7 +133,7 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limit (views from the caller, plan 9.7)
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits (views from the caller, plan 9.7)
 fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * DUST_V;
@@ -143,7 +143,8 @@ fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
     let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    if (wall || edge || px < 0 || px > 152 || (ep[i] > 0 && px >= ep[i])) {
+    let hi: i64 = ep[i] & 255;
+    if (wall || edge || px < (ep[i] >> 8) || px > 152 || (hi > 0 && px >= hi)) {
         ev[i] = -dir;
         return;
     }
