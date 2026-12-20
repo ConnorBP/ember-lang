@@ -168,6 +168,33 @@ module.exports = async function run(ctx) {
     say(s.mt === mt + 2, 'and on the next');
   }
 
+  // (e) a rematch starts its own clock: the second match's speed bonus counts only its own play ticks
+  function chkRematch(s0, say) {
+    const cap = 'if (g_score0 > 3) { g_score0 = 3; } if (g_score1 > 3) { g_score1 = 3; }';
+    const inject = `if (frame() < 4000 || (frame() > 4100 && frame() < 4400)) { ${cap} }
+if (frame() == 4000) { g_score0 = 6; g_score1 = 1; score_goal(0, 70, false); }
+if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
+    const c = load(s0, true, inject);
+    c.tick(0);
+    let s = c.tick(A);
+    let first = null;
+    for (let i = 0; i < 6000; i++) { s = c.tick(0); if (s.mode === M_END && s.t > 25) { first = s; break; } }
+    say(first !== null && first.mt > 3900, 'the first match ran past 3,900 ticks (' + (first && first.mt) + ')');
+    say(first.lb.runScore === points(0, 1, first.mt), 'the long first match scores by the formula (' + first.lb.runScore + ')');
+    s = c.tick(A);
+    say(s.mode === M_PLAY && s.mt <= 1, 'A on the end screen starts a rematch with its own clock (' + s.mt + ' ticks)');
+    const startFrame = s.frame - s.mt;
+    let second = null;
+    for (let i = 0; i < 3000; i++) { s = c.tick(0); if (s.mode === M_END && s.t > 25) { second = s; break; } }
+    if (!second) throw new Error('the rematch never ended');
+    const ticksIn = (second.frame - second.t) - startFrame;
+    say(second.mt === ticksIn && second.mt < 500, 'the rematch counted only its own play ticks (' + second.mt + ' vs ' + ticksIn + ' from outside)');
+    say(second.lb.runScore === points(0, 0, second.mt) && second.lb.runScore > points(0, 0, second.mt + first.mt), 'and its points use only its own ticks, not the first match\'s (' + second.lb.runScore + ')');
+  }
+
+  H.verify(check, 'a rematch resets the match clock', chkRematch, src, [
+    { name: 'not resetting g_match_ticks in start_match', patches: ['    g_match_ticks = 0;\n    lb_ui_run_begin();', '    lb_ui_run_begin();'] },
+  ]);
   H.verify(check, 'offline: SELECT opens no board; the title still cycles the mode', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT)) {\n            lb_ui_open_browse(0);'] },
     { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT)) {\n            lb_ui_open_run();'] },
