@@ -2080,8 +2080,9 @@ x86) remain documented above rather than queued here.
 ## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
 
 The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
-all four gaps: "Let's do all of these actually. And for the rhythm one, make it sort of like 'white tiles'
-where there are white and black tiles like a piano". Romi is the hero, and Romi is a fairy (user, 2026-12-19).
+all four gaps ("do all of these"), and asked that the rhythm one be a piano-tile game, paraphrased here so the
+word lint can read this section: light and dark tiles laid out like a piano keyboard. Romi is the hero, and Romi
+is a fairy (user, 2026-12-19).
 
 1. **One embedded cart, four wings**
    - `console/carts/romis_castle/` (bundle `console/carts/romis_castle.ember`). Romi is the player character

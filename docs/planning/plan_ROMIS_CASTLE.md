@@ -1742,7 +1742,11 @@ ticks so they do not depend on machine load; each test prints its tick count and
   CI-to-local ratio (96 s against about 40 s, 2.4x) that is about 16 minutes in series, so the job runs them in
   parallel, about 6 minutes on CI's 4 cores.
   `pages.yml` gains the same 20 s plus the fuzz growth (9.2). Step 1a records the wall times of all four rows on the gate
-  copy and in 16; past 24 minutes on any limited row, the default modes shrink first.
+  copy and in 16. The shrink-first rule is per row, under each row's own limit: **the default modes shrink first when the
+  non-fuzz gate passes 15 minutes on `ci.yml` `console-web-modules`** (limit 30; 13 min 51 s today), **or passes 10 minutes
+  on this machine** (the nearest proxy for Cloudflare Pages' 20-minute limit, since Cloudflare's builders are slower and
+  unmeasured; 8 min 2 s after the step 1a review fixes), **or the fuzz row passes 35 minutes on CI** (limit 45;
+  17 min 13 s today). A single 24-minute line cannot protect a 20-minute row, so there is none.
 - Full-mode results (every margin, every sweep cell) are recorded in 16 at each review.
 
 ### 8.10 Reviews
@@ -2406,7 +2410,7 @@ after it go on.
 `save`, `ui`, `scoreboard`, `title`, `modes`), `icon.bmp`, checklist items 1-19 and 16b, the fuzz worker table
 (HOMEFIRE 4, `romis_castle` 8), the `arcadeCarts` entry, the third gate wave, the `console-romis-castle` CI job (it runs
 whichever of the five wing test files exist; each step adds nothing to the job but its file), and `romis_castle_test.cjs`
-(298 checks, about 41,700 ticks, 10-16 s on this machine in default mode).
+(after the review fixes: 404 checks, about 68,400 ticks, 18 s in default mode; 660 checks, 899,449 ticks, 154 s in full mode).
 
 **A6, the go/no-go** (scratch bundles, never committed; scripts and logs in the scratchpad `romi.pad`, `romi.arm`):
 
@@ -2418,7 +2422,7 @@ whichever of the five wing test files exist; each step adds nothing to the job b
 | tick | max 8,896 units, `tick rc 0` over 200 ticks |
 | embeds in both web modules | yes: a scratch rebuild of both (not copied to `web/console`) holds all 450,022 bytes as embedded cart 15 of 17; both load and tick it |
 | QEMU aarch64, `-cpu cortex-a35`, bare | `ember_pocket_native` (cross build) boots it, 85 ticks in 1.4 s wall including start; `fb_fnv=0e59bca3`, identical from `--scripts-dir` and from the embedded copy |
-| fuzz CPU-s, bundle A, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers | user 1,442.1 + sys 16.0 = **1,458 CPU-s**, 323 s wall (the machine was shared with another worktree's fuzz) |
+| fuzz CPU-s, bundle A, `DOCS_FUZZ_ONLY=romis_castle`, 8 workers | user 1,442.1 + sys 16.0 = **1,458 CPU-s**, 323 s wall (the machine was shared with another worktree's fuzz); a later run gave **1,718 CPU-s**, so the figure is a **range of 1,458 to 1,718 CPU-s**, depending on machine load |
 | bundle B | 492,665 bytes of renamed code only (WARMLINGS, SUNWARD, TIDEWATCH copies + the stub), no filler |
 | fuzz CPU-s, bundle B | user 2,505.4 + sys 28.7 = **2,534 CPU-s**, 611 s wall |
 
@@ -2441,16 +2445,37 @@ under the stop rule (4,300). **Go.** The real 450 KB bundle is re-measured at ea
 - **Narrowed fuzz on the real stub:** call 2,428, decl 25,595 refused, only the "not inside a function body" and
   "outside every function" kinds, no `callRefusal` (pinned); 59-92 CPU-s, 10-17 s wall.
 - **Checks run:** `bundle_carts --check`; `romis_castle_test` default mode; `console_headless`, `console_abi` and
-  `console_warmlings` ctests on the wasm build (all passed, before the last cart edit; the gate re-runs `console_abi`
-  and the module checks on both modules); the idx/input loop of `test_live_run.sh` section 2 on both an x64 and an
+  `console_warmlings` ctests on the wasm build (all passed; `console_warmlings` also passes on the final cart, as `warmlings_test` inside the
+  gate copy, 97 s; the gate re-runs `console_abi` and the module checks on both modules); the idx/input loop of `test_live_run.sh` section 2 on both an x64 and an
   aarch64 (QEMU) `ember_pocket_native`: all 16 carts launch at the shifted indices, `romis_castle` is idx 10;
-  `test_headless.sh` passes; the QEMU compare spec for `romis_castle` gives `fb_fnv=5a02580a` on both host and aarch64.
+  `test_headless.sh` passes; the QEMU compare spec for `romis_castle` gives `fb_fnv=e5f4905e` on both host and aarch64 (the number first recorded here, `5a02580a`, predated the last sprite edit; after the review fixes the host gives `e5f4905e` again, the aarch64 build was not repeated).
   (The full `test_qemu_aarch64.sh` and `test_live_run.sh` carry recursive-delete traps and were run as the pieces above.)
 - **Gate times (this machine, shared with another worktree's fuzz while measuring):** the scratch copy of `tools/check_console_web.sh` (all of it, fuzz included, 0 lines with `::error`, rc 0): **1,388 s wall (23 min 8 s)**, user 4,892 s + sys 80 s; the fuzz inside it **872 s**, so the gate without the fuzz is about **516 s (8 min 36 s)**. The `romis_castle_test` wave is 10 s. The `ci.yml` rows' wall times are the table in 8.9 (CI's own); the fuzz row here is a 16-core machine against CI's 4 cores
 
+**Step 1a review fixes (2026-12-19).** The review's 10 defects are fixed; the notes that matter later:
+- Full mode had never run (the sample spread overflowed the stack); it now runs: 660 checks, 899,449 ticks, 154 s, p99 and
+  max 12,578 units over 888,000 ticks (cart ticks at the real limit of 1,000,000 units), PASS.
+- **Save layout, version 1, unchanged, but stricter:** a negative slot (bit 31 set) in 0..31 is a bad save, because the checksum
+  hashes bits 0..30 only; a one-bit flip of any bit of any slot 0..31 now boots NEW SAVE (tested over all 32 bits of three slots
+  and five bits of every slot).
+- The lints: the word boundary is letters and digits only (contractions, quotes and snake_case no longer hide a word); the
+  forbidden-word lint also reads the TODO entry, the ROADMAP section and the guide section. **No exemption:** the ROADMAP
+  section's quote of the user's request, which held a listed phrase, is paraphrased there; the plan keeps the quote (8.3: the
+  one text the forbidden lint skips).
+- **Mash margin from a save with progress** (the whole hardware-legal family again, from a prefilled save): 4,000 ticks, 101
+  runs, progress kept in 92, lost in 9 (earliest at tick 457, a random walker reaching NEW GAME, YES and A). Not a defect of
+  1a; queued in TODO for a decision (is YES deliberate?). Default mode (500 ticks) loses none.
+- Gate, non-fuzz, scratch copy, this machine: **8 min 2 s**, 0 lines with `::error`, rc 0 (`warmlings_test` 97 s,
+  `romis_castle_test` 18 s). Narrowed fuzz pins re-pinned: call 2,497, decl 26,260.
+- **0.2 comparison (step 1a):** the title, wing cards, options, intro and "TO BE CONTINUED" were laid out and written for this
+  cart: a night backdrop with a small castle on a hill, panels with a one-pixel border, a lantern and a twinkle as the only
+  sprites; the title is "ROMI'S CASTLE" with the subtitle "A FAIRY ADVENTURE" and the intro story is original text about a
+  lantern-keeper fairy and a grey hush. No name, character, art, music or level comes from an existing game, and the word lint
+  (`lint_words.cjs`) is clean over the cart, tests, market entry, TODO entry and ROADMAP section.
+
 **Cloudflare Pages (A10).** Cloudflare documents a **20-minute build timeout** for Pages. `tools/build_pages_site.sh` runs
 the gate there with `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`, so the fuzz is not part of it. The non-fuzz gate on this machine
-(faster than Cloudflare's builders) takes about 8 min 36 s (516 s); the 24-minute shrink-first line of 8.9 stands. Cloudflare's own
+(faster than Cloudflare's builders) takes about 8 min 36 s (516 s); the per-row shrink-first rule of 8.9 (10 minutes here for this row) stands. Cloudflare's own
 wall time stays unmeasured from here (a preview build's log would show it).
 
 **Deviations from the plan (all small).**
