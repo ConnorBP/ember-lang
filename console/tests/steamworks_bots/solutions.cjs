@@ -147,7 +147,7 @@ module.exports = {
   },
   24: (p) => {
     p.valve(14, 18);                   // Gate A: fill the water cup
-    p.until((s) => s.goals[0].cur >= 25, 900);
+    p.until((s) => s.goals[0].cur >= 18, 900);
     p.valve(14, 18);                   // shut A before the water floods the crucible cup
     p.valve(26, 19);                   // Gate B: the lava curtain falls between the cups
   },
@@ -232,7 +232,7 @@ module.exports.bad = {
        (p) => { p.valve(13, 18); p.valve(45, 24); p.dig([[33, 32]]); p.wait(1500); },                              // the mash: no bridge, the lava drops into the cave
        (p) => { p.valve(13, 18); p.valve(45, 24); p.wait(1500); }],                                                // no bridge, no drain
   27: [(p) => { p.dig([[17, 10], [24, 10]]); p.valve(16, 6); p.wait(1500); }],                  // dug the gutter's roof instead of the channel
-  28: [{ starve: [0], max: 75, wide: true, play: (p) => { p.dig([[32, 27], [32, 30]]); p.clay([[42, 14], [44, 14]], 2); p.dig([[10, 25], [10, 26]]); p.dig([[14, 25], [14, 26]]); p.valve(5, 20); p.wait(1500); } },   // drained first: the oil lands on a dry floor, turbine stays under 75% of 40
+  28: [{ starve: [0], max: 75, wide: true, play: (p) => { p.dig([[32, 27], [32, 30]]); p.clay([[42, 14], [44, 14]], 2); p.dig([[10, 25], [10, 26]]); p.dig([[14, 25], [14, 26]]); p.valve(5, 20); p.wait(1500); } },   // drained first: the oil lands on a dry floor, turbine stays under 75% of the 48 target
        { starve: [0], max: 75, wide: true, play: (p) => { p.clay([[42, 14], [44, 14]], 2); p.dig([[10, 25], [10, 26]]); p.dig([[14, 25], [14, 26]]); p.dig([[32, 27], [32, 30]]); p.valve(5, 20); p.wait(1500); } },   // prep, then drain, then spark at once: the boiler is empty when the fire arrives
        { starve: [0], max: 75, wide: true, play: (p) => { p.clay([[42, 14], [44, 14]], 2); p.dig([[10, 25], [10, 26]]); p.dig([[14, 25], [14, 26]]); p.dig([[32, 27], [32, 30]]); p.wait(90); p.valve(5, 20); p.wait(1500); } },   // drain, wait a moment, spark: same
        (p) => { p.clay([[42, 14], [44, 14]], 2); p.valve(5, 20); p.wait(1500); p.dig([[32, 27], [32, 30]]); p.wait(600); },   // spark with the fuse plugs in place: the fire dies at the first plug
@@ -246,7 +246,8 @@ module.exports.bad = {
        (p) => forge(p, { noReclaim: 1 }),                                                     // both bridges stay: only 8 clay, the second gap swallows the lava
        (p) => forge(p, { half: 1 }),                                                          // half bridge: the pit still swallows the water
        (p) => forge(p, { pit: 1 }),                                                           // clay on the pit floor: the water runs over it
-       (p) => forge(p, { late: 480 })],                                                       // Gate B too late: the stream has passed
+       (p) => forge(p, { late: 480 }),
+       (p) => forge(p, { skip: 1 })],                                                         // the shortcut: bridge kept, no plug, Gate B once the crucible reads 20                                                       // Gate B too late: the stream has passed
 };
 
 // chamber 30 (MASTER FORGE): the aqueduct bridge takes all 8 clay, so it must be dug back out before the lava gap is plugged.
@@ -257,16 +258,16 @@ function forge(p, o) {
   else if (!o.noBridge) p.clay([[14, 35], [16, 35]], 2);
   p.dig([[11, 33]]);                   // the aqueduct's plug: water runs to the basin
   if (o.earlyB) p.valve(26, 19);       // (control) Gate B open before the stream starts
-  if (!o.noBridge && !o.noReclaim && !o.half && !o.pit) {
+  if (!o.noBridge && !o.noReclaim && !o.half && !o.pit && !o.skip) {
     p.until((s) => s.goals[2].pct >= 100, 1500);
     p.dig([[15, 35], [17, 35]]);       // dig the bridge back out: the budget is refunded
   }
-  if (!o.noPlug) p.clay([[17, 20]], 2); // plug the lava channel's floor gap (4 clay)
+  if (!o.noPlug && !o.skip) p.clay([[17, 20]], 2); // plug the lava channel's floor gap (4 clay)
   p.dig([[31, 28]]);                   // the fuse plug
   p.dig([[27, 15]]);                   // the chute plug: the lava stream runs left to the crucible
   if (o.neverB) { p.wait(1500); return; }
   if (!o.earlyB) {
-    p.until((s) => s.goals[1].cur >= +(process.env.SW_L30 || 28), 1500);
+    p.until((s) => s.goals[1].cur >= (o.skip || o.noPlug || o.noReclaim ? 20 : +(process.env.SW_L30 || 28)), 1500);
     if (o.late) p.wait(o.late);
     p.valve(26, 19);                   // Gate B: what is left of the stream drops on the fuse
   }
@@ -291,5 +292,5 @@ module.exports.starve = {
   27: [[0]],
   28: [[0], [0], [0], [0], [2], [0]],
   29: [[2]],
-  30: [[2], [0], [1], [0], [0], [2], [2], [0]],
+  30: [[2], [1], [1], [0], [1], [2], [2], [0], [1]],
 };

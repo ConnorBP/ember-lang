@@ -2479,7 +2479,7 @@ fn build_lv30() {
     lv_basin(GOAL_LAVA, 8, 22, 6, 5, 28);
     lv_fill(8, 20, 6, 2, M_EMPTY);
     lv_fill(17, 20, 2, 2, M_EMPTY);
-    lv_fill(16, 22, 5, 6, M_EMPTY);
+    lv_fill(16, 22, 5, 9, M_EMPTY);
     lv_fill(2, 20, 4, 6, M_EMPTY);
     // the water line: a 48-cell tank behind a dirt plug, a road over a 40-cell cave (far more than the margin), and the basin
     lv_fill(3, 29, 8, 6, M_WATER);
