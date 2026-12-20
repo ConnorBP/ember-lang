@@ -2610,7 +2610,11 @@ referred to with a gendered pronoun anywhere (the pronoun lint covers the tests,
 the 1a figure of 8 min 36 s (the Castle added 3 s of test and the module builds are as before). Cloudflare Pages has a
 **20-minute build timeout** (A10) and runs the gate without the fuzz, so the fuzz is not part of that wall; Cloudflare's own wall
 time still stays unmeasured from here (a preview build's log would show it; queued in TODO). The full gate with the fuzz is
-recorded in "Final gate" below.
+recorded next.
+
+**Final gate (with the fuzz).** The scratch copy of the gate, fuzz included, on the final step 1b tree: **1,216 s wall (20 min 16 s)**,
+user 4,691 s + sys 43 s, 0 lines with `::error`, rc 0; the fuzz inside it ran 721 s (the machine was shared with another worktree's
+gate). `romis_castle_test` took 38 s inside it.
 
 **Deviations from the plan (all small).**
 1. **The tap hop measures 13.9 px, not 12.5** (2.3): the press tick applies the rising gravity with A still down, one tick
