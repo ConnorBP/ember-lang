@@ -19,82 +19,95 @@ fn hub_draw_tiles() {
 }
 
 // one foe, drawn by its kind: frames alternate on the room-local animation count, and a sprite that faces right is flipped to face left
-fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64, ev: i64, et: i64, ez: i64) {
-    let flip: i64 = ev < 0 ? 1 : 0;
-    if (k == EK_DUST) {
-        spr(40 + ((g_hub_anim / 12) % 2), x, y, flip);
-    } else if (k == EK_SNAIL) {
-        spr(42 + ((g_hub_anim / 16) % 2), x, y, flip);
-    } else if (k == EK_KITE) {
-        spr(44 + ((g_hub_anim / 10) % 2), x, y, flip);
-    } else if (k == EK_GUARD) {
-        // the shield glows during the tell and goes dull while the guard stands open
-        if (ez == 1) { pal(12, 13); }
-        if (ez == 3) { pal(12, 4); }
-        spr(46 + ((g_hub_anim / 14) % 2), x, y, flip);
-        palreset();
-        if (ez == 2) {
-            color(FROST);
-            rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2);
-        }
-    } else if (k == EK_KEY) {
-        spr(48 + (ez == 0 ? 0 : 1), x, y, 0);
-    } else if (k == EK_MOTH) {
-        spr(50 + ((g_hub_anim / 6) % 2), x, y, 0);
+fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64) {
+    let ev: i64[] = g_hub_ev[..];
+    let flip: i64 = ev[i] < 0 ? 1 : 0;
+    if (k == EK_GUARD) { hub_draw_guard(i, x, y, flip); }
+    else if (k == EK_DUST) { spr(40 + ((g_hub_anim / 12) % 2), x, y, flip); }
+    else if (k == EK_SNAIL) { spr(42 + ((g_hub_anim / 16) % 2), x, y, flip); }
+    else if (k == EK_KITE) { spr(44 + ((g_hub_anim / 10) % 2), x, y, flip); }
+    else if (k == EK_KEY) { let ez: i64[] = g_hub_ez[..]; spr(48 + (ez[i] == 0 ? 0 : 1), x, y, 0); }
+    else if (k == EK_MOTH) { spr(50 + ((g_hub_anim / 6) % 2), x, y, 0); }
+}
+
+// the shield glows during the tell and goes dull while the guard stands open
+fn hub_draw_guard(i: i64, x: i64, y: i64, flip: i64) {
+    let ez: i64[] = g_hub_ez[..];
+    let z: i64 = ez[i];
+    if (z == 1) { pal(12, g_hub_eyf[i] == 0 ? 13 : FLAME); }      // a wary or spent guard's shield burns red: no opening is coming
+    if (z == 3) { pal(12, 4); }
+    spr(46 + ((g_hub_anim / 14) % 2), x, y, flip);
+    palreset();
+    if (z == 2) {
+        color(FROST);
+        rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2);
     }
 }
 
 fn hub_draw_ents() {
     let ek: i64[] = g_hub_ek[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_NONE) { hub_draw_ent(i, ek[i]); }
+    }
+}
+
+// one entity; each kind's drawing is its own function, so this frame stays small (a call pays for every slot of its callee's frame)
+fn hub_draw_ent(i: i64, k: i64) {
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
+    if (hub_is_foe(k)) { hub_draw_foe(i, k, ex[i] >> 8, 16 + ey[i]); }
+    else { hub_draw_thing(i, k, ex[i] >> 8, 16 + ey[i]); }
+}
+
+fn hub_draw_thing(i: i64, k: i64, x: i64, y: i64) {
+    if (k == EK_LANTERN) { hub_draw_lantern(x, y); }
+    else if (k == EK_ARCH) { hub_draw_arch(i, x, y); }
+    else if (k == EK_SPOUT) { hub_draw_spout(i, x, y); }
+    else if (k == EK_MOTE) { spr(57, x, y + ((g_hub_anim / 12) % 2), 0); }
+    else if (k == EK_HEART) { spr(S_HEART, x, y + ((g_hub_anim / 12) % 2), 0); }
+    else if (k == EK_SCROLL) { spr(56, x, y + ((g_hub_anim / 14) % 2), 0); }
+    else if (k == EK_SHRINE) { hub_draw_shrine(i, x, y); }
+}
+
+fn hub_draw_lantern(x: i64, y: i64) {
+    let lit: bool = hub_lantern_lit(g_hub_room);
+    if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
+    spr(54, x, y, 0);
+    palreset();
+    if (lit) {
+        color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
+        rect(x + 3, y + 5, 2, 2);
+    }
+}
+
+fn hub_draw_arch(i: i64, x: i64, y: i64) {
     let ep: i64[] = g_hub_ep[..];
+    if (ep[i] == 2) { pal(12, 13); }
+    spr(55, x, y, 0);
+    palreset();
+}
+
+fn hub_draw_spout(i: i64, x: i64, y: i64) {
     let et: i64[] = g_hub_et[..];
     let ez: i64[] = g_hub_ez[..];
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        let k: i64 = ek[i];
-        let x: i64 = ex[i] >> 8;
-        let y: i64 = 16 + ey[i];
-        if (hub_is_foe(k)) {
-            hub_draw_foe(i, k, x, y, ev[i], et[i], ez[i]);
-        } else if (k == EK_LANTERN) {
-            let lit: bool = hub_lantern_lit(g_hub_room);
-            if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
-            spr(54, x, y, 0);
-            palreset();
-            if (lit) {
-                color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
-                rect(x + 3, y + 5, 2, 2);
-            }
-        } else if (k == EK_ARCH) {
-            if (ep[i] == 2) { pal(12, 13); }
-            spr(55, x, y, 0);
-            palreset();
-        } else if (k == EK_SPOUT) {
-            spr(52, x, y, 0);
-            if (et[i] >= SPOUT_T - 20) {
-                color(MIST);
-                rect(x + 3, y + 8, 2, 1 + (et[i] - (SPOUT_T - 20)) / 7);
-            }
-            if (ez[i] >= 0) {
-                color(MIST);
-                rect(x + 3, 16 + (ez[i] >> 8), 2, 4);
-                color(FOG);
-                rect(x + 3, 16 + (ez[i] >> 8) + 2, 2, 2);
-            }
-        } else if (k == EK_MOTE) {
-            spr(57, x, y + ((g_hub_anim / 12) % 2), 0);
-        } else if (k == EK_HEART) {
-            spr(S_HEART, x, y + ((g_hub_anim / 12) % 2), 0);
-        } else if (k == EK_SCROLL) {
-            spr(56, x, y + ((g_hub_anim / 14) % 2), 0);
-        } else if (k == EK_SHRINE) {
-            if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
-            spr(59, x, y, 0);
-            palreset();
-        }
+    spr(52, x, y, 0);
+    if (et[i] >= SPOUT_T - 20) {
+        color(MIST);
+        rect(x + 3, y + 8, 2, 1 + (et[i] - (SPOUT_T - 20)) / 7);
     }
+    if (ez[i] >= 0) {
+        color(MIST);
+        rect(x + 3, 16 + (ez[i] >> 8), 2, 4);
+        color(FOG);
+        rect(x + 3, 16 + (ez[i] >> 8) + 2, 2, 2);
+    }
+}
+
+fn hub_draw_shrine(i: i64, x: i64, y: i64) {
+    let ep: i64[] = g_hub_ep[..];
+    if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
+    spr(59, x, y, 0);
+    palreset();
 }
 
 fn hub_draw_bolts() {

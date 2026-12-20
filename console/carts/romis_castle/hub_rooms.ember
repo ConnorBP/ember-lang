@@ -69,8 +69,8 @@ const HUB_ENTS: i64[165] = [
     9, EK_SPOUT, 13, 1, 0,
     9, EK_SPOUT, 8, 1, 45,
     10, EK_GUARD, 3, 10, 4134,
-    10, EK_GUARD, 9, 14, 16488,
-    10, EK_SHRINE, 0, 4, 1,
+    10, EK_GUARD, 9, 14, 13392,
+    10, EK_SHRINE, 1, 4, 1,
     10, EK_MOTE, 18, 7, 5
 ];
 

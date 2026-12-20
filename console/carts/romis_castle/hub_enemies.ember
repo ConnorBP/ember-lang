@@ -14,8 +14,8 @@ fn hub_foe_damage(i: i64) {
     sfx_hit();
 }
 
-// does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks a bolt that arrives at its front (any time but
-// the 18 ticks after its thrust). A hit foe takes 1 damage and the bolt is spent; a blocked bolt is spent with a clink.
+// does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks every bolt (from any side, at any height) except in the
+// GUARD_OPEN ticks after its thrust. A hit foe takes 1 damage and the bolt is spent; a blocked bolt is spent with a clink.
 fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
@@ -28,20 +28,26 @@ fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
         let k: i64 = ek[j];
         if (!hub_is_foe(k)) { continue; }
         let enx: i64 = ex[j] >> 8;
-        if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) {
-            if (k == EK_GUARD && ez[j] != 3 && bdx == -ev[j]) {
-                sfx_clink();
-                return true;
-            }
-            if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
-                sfx_clink();
-                return true;
-            }
-            hub_foe_damage(j);
-            return true;
-        }
+        if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) { hub_bolt_hit(j, k); return true; }
     }
     return false;
+}
+
+// a bolt meets foe j: a Guard takes it only while open (I1), a Rattlekey in the air glances it off, anything else takes 1 damage
+fn hub_bolt_hit(j: i64, k: i64) {
+    let ez: i64[] = g_hub_ez[..];
+    let ex: i64[] = g_hub_ex[..];
+    let enx: i64 = ex[j] >> 8;
+    if (k == EK_GUARD && ez[j] != 3) {      // a Thimble Guard takes damage only while it stands open (I1): any other bolt clinks off
+        sfx_clink();
+        return;
+    }
+    if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
+        sfx_clink();
+        return;
+    }
+    hub_foe_damage(j);
+    if (k == EK_GUARD) { let adx: i64 = hub_px() + 3 - (enx + 5); hub_guard_again(j, adx < 0 ? -adx : adx, g_hub_et[..], ez, g_hub_eyf[..], true); }      // one hit an approach: it guards, spent
 }
 
 // a walker (Dustling, Candlesnail, Thimble Guard on patrol) steps v sub-pixels and turns at a wall, a thorn hedge, the end of its ledge or its patrol limits;
@@ -56,48 +62,114 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     let k: i64 = hub_tile(front, y + h);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
     let hi: i64 = ep[i] & 255;
-    if (wall || edge || px < (ep[i] >> 8) || px + w > 160 || (hi > 0 && px >= hi)) {
+    if (wall || edge || (dir < 0 && px < (ep[i] >> 8)) || px + w > 160 || (dir > 0 && hi > 0 && px >= hi)) {      // a limit turns a walker only when it heads out of its range (one carried past it walks home)
         ev[i] = -dir;
         return;
     }
     ex[i] = nx;
 }
 
-// the Thimble Guard: it patrols; when Romi is on its row within 32 px it turns to face Romi, raises its shield for 20 ticks (the tell), thrusts a 16 px spear
-// (stepping forward as it stabs) for 8 ticks, then stands open for 18 ticks (the shield is down: the window to strike it from the front), then rests 30 ticks before it can look again.
-// ez: 0 patrol, 1 tell, 2 thrust, 3 open; et: the ticks left of the state (in the patrol state, the rest)
-fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[]) {
+// the Thimble Guard (plan 2.5). ez: 0 patrol, 1 guard (the tell: shield raised and glowing), 2 thrust, 3 open; et: the ticks left of the state.
+// Patrol: it faces Romi within GUARD_LOOK px at any height (keeping that facing to GUARD_LOOK + 8 px and while Romi is over it), steps toward Romi on its row
+// within GUARD_FACE px (never past its limits), backs up to its post when a lunge has carried it out, and otherwise walks its patrol (ew is its heading).
+// On its row within GUARD_SEE px it raises its shield for GUARD_TELL ticks, then lunges GUARD_LUNGE sub-px a tick for GUARD_THRUST ticks with its spear out, then
+// stands open for GUARD_OPEN ticks: the only time a bolt hurts it (one hit an opening). After an opening, a hit or a skipped opening it guards again for
+// GUARD_TELL + GUARD_REST ticks (stepping back its lunge first) and thrusts again, or patrols if Romi is out of sight.
+// It sees every sparkle cast within GUARD_SIGHT px of it (any height) except while it thrusts: it is then wary, and its next opening is skipped (its shield stays up).
+// A skipped opening ends the wariness. eyf: 0 ready, 1 wary (the next opening is skipped), 2 spent (hit this approach)
+fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], eyf: i64[], ew: i64[]) {
+    // every branch is its own small function: a call pays for every slot of its callee's frame, and this runs for each guard every tick
     let st: i64 = ez[i];
-    if (st == 0) {
-        if (et[i] > 0) { et[i] -= 1; }
-        let enx: i64 = ex[i] >> 8;
-        let dx: i64 = hub_px() + 3 - (enx + 5);
-        let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
-        if (et[i] == 0 && dx >= -GUARD_SEE && dx <= GUARD_SEE && dy >= -6 && dy <= 6) {
-            ev[i] = dx < 0 ? -1 : 1;
-            ez[i] = 1;
-            et[i] = GUARD_TELL;
-            return;
-        }
-        let near: bool = dx >= -GUARD_FACE && dx <= GUARD_FACE && dy >= -6 && dy <= 6;
-        if (near) { ev[i] = dx < 0 ? -1 : 1; }
-        hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
-        if (near) { ev[i] = dx < 0 ? -1 : 1; }
+    let dx: i64 = hub_px() + 3 - ((ex[i] >> 8) + 5);
+    let adx: i64 = dx < 0 ? -dx : dx;
+    if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends
+    let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
+    let row: bool = dy >= -6 && dy <= 6;
+    if (eyf[i] == 2 && (adx > GUARD_SEE + 4 || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
+    if (st == 0) { hub_guard_patrol(i, dx, adx, row, ex, ey, ev, ep, et, ez, ew); return; }
+    if (st == 1 && et[i] > GUARD_TELL + GUARD_REST - GUARD_LUNGE * GUARD_THRUST / GUARD_V) { hub_guard_back(i, ex, ey, ev, ep); }      // a long guard starts by stepping back its lunge
+    if (st == 2) { hub_guard_lunge(i, ex, ey, ev, ep); }
+    et[i] -= 1;
+    if (et[i] <= 0) { hub_guard_next(i, st, adx, row, et, ez, eyf); }
+}
+
+// patrol: raise the shield at Romi on its row within GUARD_SEE, else walk (home, toward Romi, or its patrol), facing Romi within GUARD_LOOK
+fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], ew: i64[]) {
+    if (row && adx <= GUARD_SEE) {
+        if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
+        ez[i] = 1;
+        et[i] = GUARD_TELL;
         return;
     }
-    if (st == 2) {      // the thrust is a lunge: the Guard steps toward its facing as it stabs (a caster who stands and waits is reached)
-        let d: i64 = ev[i];
-        let lim: i64 = ep[i];
-        ep[i] = 0;                                  // the lunge ignores the patrol limits (walls and ledge ends still stop it)
-        hub_walk_step(i, GUARD_LUNGE, 10, 12, ex, ey, ev, ep);
-        ep[i] = lim;
-        ev[i] = d;
+    let enx: i64 = ex[i] >> 8;
+    let lo: i64 = ep[i] >> 8;
+    let hi: i64 = ep[i] & 255;
+    if (enx < lo || (hi > 0 && enx >= hi)) {
+        ex[i] += enx < lo ? GUARD_V : -GUARD_V;
+    } else if (row && adx <= GUARD_FACE) {
+        if (adx >= 6) {
+            ev[i] = dx < 0 ? -1 : 1;
+            hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+            ew[i] = dx < 0 ? -1 : 1;
+        }
+    } else {
+        ev[i] = ew[i];
+        hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+        ew[i] = ev[i];
     }
-    et[i] -= 1;
-    if (et[i] > 0) { return; }
-    if (st == 1) { ez[i] = 2; et[i] = GUARD_THRUST; }
-    else if (st == 2) { ez[i] = 3; et[i] = GUARD_OPEN; }
-    else { ez[i] = 0; et[i] = GUARD_REST; }
+    if (adx <= GUARD_LOOK) { if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; } }
+    else if (adx > GUARD_LOOK + 8) { ev[i] = ew[i]; }
+}
+
+// a step backward, still facing Romi
+fn hub_guard_back(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
+    let d: i64 = ev[i];
+    ev[i] = -d;
+    hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
+    ev[i] = d;
+}
+
+// the lunge passes the patrol limits by GUARD_REACH_OUT px at most (walls and ledge ends still stop it)
+fn hub_guard_lunge(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
+    let d: i64 = ev[i];
+    let lim: i64 = ep[i];
+    let lo: i64 = lim >> 8;
+    let hi: i64 = lim & 255;
+    let lo2: i64 = lo > GUARD_REACH_OUT ? lo - GUARD_REACH_OUT : 0;
+    let hi2: i64 = hi > 0 ? (hi + GUARD_REACH_OUT > 255 ? 255 : hi + GUARD_REACH_OUT) : 0;
+    ep[i] = lo2 * 256 + hi2;
+    hub_walk_step(i, GUARD_LUNGE, 10, 12, ex, ey, ev, ep);
+    ep[i] = lim;
+    ev[i] = d;
+}
+
+// the end of a state: guard -> thrust (or, spent, keep guarding until Romi steps back out of its tell range or off its row), thrust -> open unless wary, else guard again
+fn hub_guard_next(i: i64, st: i64, adx: i64, row: bool, et: i64[], ez: i64[], eyf: i64[]) {
+    if (st == 1 && eyf[i] == 2) {
+        et[i] = GUARD_TELL;
+    } else if (st == 1) {
+        ez[i] = 2;
+        et[i] = GUARD_THRUST;
+    } else if (st == 2 && eyf[i] == 0) {
+        ez[i] = 3;
+        et[i] = GUARD_OPEN;
+    } else {
+        hub_guard_again(i, adx, et, ez, eyf, false);
+    }
+}
+
+// after an opening, a hit or a skipped opening: guard again (and thrust) while Romi is in sight, else patrol. After a hit it is spent (eyf 2): it guards
+// without thrusting until Romi steps back out of its tell range or stands on another floor, so each approach earns one opening
+fn hub_guard_again(i: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[], hit: bool) {
+    if (adx <= GUARD_LOOK) {
+        ez[i] = 1;
+        et[i] = GUARD_TELL + GUARD_REST;
+        eyf[i] = hit ? 2 : 0;
+    } else {
+        ez[i] = 0;
+        et[i] = 0;
+        eyf[i] = 0;
+    }
 }
 
 // the Paper Kite: a fixed sine across the room (0.5 px/t, amplitude 12 px, period 120 ticks), wrapping at the edges; et is its phase
@@ -128,7 +200,7 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
-// the Rattlekey: every 60 ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+// the Rattlekey: after KEY_HOP_T ticks on the ground it hops toward Romi (3 tiles up, 4 across); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
 fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
@@ -199,13 +271,18 @@ fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
+    hub_foe_contact(i, k, enx, eny, rx, ry, ew[k]);
+}
+
+// Romi overlaps a foe: a dash hurts the foe, anything else hurts Romi
+fn hub_foe_contact(i: i64, k: i64, enx: i64, eny: i64, rx: i64, ry: i64, w: i64) {
     if (g_hub_dash_t > 0 || g_hub_grace > 0) {
         if (k == EK_SNAIL && ry + HB_H <= eny + 4) { hub_hurt(rx + 3 < enx + 6 ? -1 : 1); return; }
         hub_foe_damage(i);
         return;
     }
     if (k == EK_MOTH && g_hub_pips > 30) { g_hub_pips -= 30; } else if (k == EK_MOTH) { g_hub_pips = 0; }
-    hub_hurt(rx + 3 < enx + ew[k] / 2 ? -1 : 1);
+    hub_hurt(rx + 3 < enx + w / 2 ? -1 : 1);
 }
 
 // the Guard's spear while it thrusts, and an Inkspout's drop: both only hurt
@@ -232,17 +309,18 @@ fn hub_enemies_tick() {
     let et: i64[] = g_hub_et[..];
     let ez: i64[] = g_hub_ez[..];
     let eyf: i64[] = g_hub_eyf[..];
+    let ew: i64[] = g_hub_ew[..];
     for (let mut i: i64 = 0; i < 6; i += 1) {
         let k: i64 = ek[i];
         if (k == EK_NONE) { continue; }
         if (k == EK_DUST) { hub_walk_step(i, DUST_V, 8, 8, ex, ey, ev, ep); }
         else if (k == EK_SNAIL) { hub_walk_step(i, SNAIL_V, 12, 10, ex, ey, ev, ep); }
-        else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez); }
+        else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez, eyf, ew); }
         else if (k == EK_KITE) { hub_kite_step(i, ex, ey, ev, et, ez); }
         else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
         if (hub_is_foe(k)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
-        if (k == EK_GUARD || k == EK_SPOUT) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
+        if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }

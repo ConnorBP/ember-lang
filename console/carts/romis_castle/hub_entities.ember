@@ -10,7 +10,8 @@ global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
 global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
 global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlekey's hop timer, an Inkspout's drip timer)
 global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlekey's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
-global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings); a Thimble Guard: 0 ready, 1 wary (it saw a cast: its next opening is skipped), 2 spent (hit this approach)
+global g_hub_ew: i64[6] = [0, 0, 0, 0, 0, 0];     // a Thimble Guard's patrol heading (its facing ev follows Romi)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
@@ -61,6 +62,8 @@ fn hub_spawn_one(tbl: i64[], i: i64, n: i64) {
     g_hub_ep[n] = tbl[i * 5 + 4];
     g_hub_et[n] = 0;
     g_hub_ez[n] = 0;
+    g_hub_ew[n] = 1;
+    if (kind == EK_GUARD) { g_hub_eyf[n] = 0; }
     if (kind == EK_DUST || kind == EK_SNAIL || kind == EK_GUARD) { return; }
     hub_spawn_extra(n, kind, tx, ty, tbl[i * 5 + 4]);
 }
@@ -105,6 +108,11 @@ fn hub_cast_tick() {
     if (g_hub_cd > 0) { g_hub_cd -= 1; }
     if (g_hub_cast_t > 0) { g_hub_cast_t -= 1; }
     if (!in_press(BTN_B) || g_hub_b_used || g_hub_cd > 0) { return; }
+    hub_cast_fire();
+}
+
+// a cast: the first free bolt slot takes it (its own function, so the every-tick check above keeps a small frame)
+fn hub_cast_fire() {
     let bl: i64[] = g_hub_bl[..];
     let bx: i64[] = g_hub_bx[..];
     let by: i64[] = g_hub_by[..];
@@ -169,7 +177,13 @@ fn hub_bolts_tick() {
     let bdx: i64[] = g_hub_bdx[..];
     let bdy: i64[] = g_hub_bdy[..];
     for (let mut i: i64 = 0; i < 3; i += 1) {
-        if (bl[i] == 0) { continue; }
+        if (bl[i] != 0) { hub_bolt_step(i, bl, bx, by, bdx, bdy); }
+    }
+}
+
+// one live bolt: it moves, then a wall, a web, the room edge or a foe may spend it
+fn hub_bolt_step(i: i64, bl: i64[], bx: i64[], by: i64[], bdx: i64[], bdy: i64[]) {
+    {
         bx[i] += bdx[i] * BOLT_SPEED;
         by[i] += bdy[i] * BOLT_SPEED;
         bl[i] -= 1;
@@ -177,9 +191,9 @@ fn hub_bolts_tick() {
         if (hub_is_solid(k) || k == T_WEB) {
             hub_bolt_tile(bx[i], by[i], k);
             bl[i] = 0;
-            continue;
+            return;
         }
-        if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; continue; }
+        if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; return; }
         if (hub_bolt_foes(bx[i], by[i], bdx[i])) { bl[i] = 0; }
     }
 }
@@ -210,7 +224,31 @@ fn hub_hazard_tick() {
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
     if (!bad && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
     if (!bad) { return; }
+    hub_hazard_hit();
+}
+
+// the safe point of a vertical entry is still the mid-air entry spot (Romi has not touched a floor yet): snap it to the nearest floor of the room's bottom row beside it
+// that is clear of thorns, so a hazard hit before the first landing never bounces Romi back out through the entry gap
+fn hub_safe_snap() {
+    let x0: i64 = hub_px();
+    for (let mut k: i64 = 0; k < 20; k += 1) {
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            let x: i64 = s == 0 ? x0 + k * 4 : x0 - k * 4;
+            if (x < 16 || x > 136) { continue; }
+            if (hub_is_solid(hub_tile(x + 3, 120)) && !hub_hit_solid(x, 110, HB_W, HB_H) && !hub_hit_kind(x, 110, HB_W, HB_H, T_SPIKE)) {
+                g_hub_safe_x = x;
+                g_hub_safe_y = 110;
+                g_hub_safe_pend = false;
+                return;
+            }
+        }
+    }
+}
+
+// a spike or a veil: hurt (unless invulnerable) and back to the last safe footing
+fn hub_hazard_hit() {
     if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
+    if (g_hub_safe_pend) { hub_safe_snap(); }
     g_hub_x = g_hub_safe_x * FP;
     g_hub_y = g_hub_safe_y * FP;
     g_hub_vx = 0;
@@ -228,6 +266,11 @@ fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
     if (!in_press(UP)) { return; }
+    hub_interact_up();
+}
+
+// UP was pressed: a lantern, a shrine or a sealed arch under Romi answers
+fn hub_interact_up() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
@@ -299,6 +342,15 @@ fn hub_pickup_tick() {
         if (k != EK_MOTE && k != EK_HEART && k != EK_SCROLL) { continue; }
         let enx: i64 = ex[i] >> 8;
         if (rx + HB_W <= enx || rx >= enx + 8 || ry + HB_H <= ey[i] || ry >= ey[i] + 8) { continue; }
+        hub_pickup(i, k, ep[i]);
+    }
+}
+
+// Romi touches a pickup: it is taken and saved
+fn hub_pickup(i: i64, k: i64, p: i64) {
+    let ek: i64[] = g_hub_ek[..];
+    let ep: i64[] = g_hub_ep[..];
+    {
         ek[i] = EK_NONE;
         if (k == EK_MOTE) {
             g_sv[SAV_SECRETS] = g_sv[SAV_SECRETS] | (1 << (4 + ep[i]));

@@ -96,19 +96,20 @@ fn hub_vx_step(sup: bool) {
 }
 
 // vertical velocity: gravity (the variable jump), the glide cap, hover and the dash
-fn hub_vy_step(sup: bool) {
+// a dash or a hover holds Romi level (its own function: the every-tick frame of hub_vy_step stays small)
+fn hub_vy_hold() {
+    g_hub_vy = 0;
     if (g_hub_dash_t > 0) {
-        g_hub_vy = 0;
         g_hub_dash_t -= 1;
         if (g_hub_dash_t == 0) { g_hub_grace = DASH_GRACE; }
         return;
     }
-    if (g_hub_hovering) {
-        g_hub_vy = 0;
-        g_hub_pips -= 1;
-        if (g_hub_pips % 30 == 0) { sfx_pip(); }
-        return;
-    }
+    g_hub_pips -= 1;
+    if (g_hub_pips % 30 == 0) { sfx_pip(); }
+}
+
+fn hub_vy_step(sup: bool) {
+    if (g_hub_dash_t > 0 || g_hub_hovering) { hub_vy_hold(); return; }
     if (sup && g_hub_vy >= 0) {
         g_hub_vy = 0;
         return;
@@ -129,44 +130,50 @@ fn hub_vy_step(sup: bool) {
 fn hub_actions(sup: bool) -> bool {
     let pressed: bool = in_press(BTN_A);
     if (pressed) { g_hub_buf = BUFFER_T; }
-    let mut dashed: bool = false;
     if (sup) {
         g_hub_coyote = COYOTE_T;
         g_hub_flut = 0;
         g_hub_dashed = 0;
         g_hub_pips = HOVER_T;
     }
-    // DOWN+A on a plank drops through it
-    if (hub_support() == 2 && in_held(DOWN) && in_press(BTN_A)) {
-        g_hub_drop = 8;
-        g_hub_buf = 0;
-        g_hub_coyote = 0;
-        g_hub_ground = false;
-        return false;
-    }
-    if (g_hub_buf > 0 && (sup || g_hub_coyote > 0)) {
-        g_hub_vy = -JUMP_V;
-        g_hub_buf = 0;
-        g_hub_coyote = 0;
-        g_hub_ground = false;
-        sfx_jump();
-    } else if (in_press(BTN_A) && !sup && g_hub_coyote == 0 && g_hub_flut == 0 && hub_ability(AB_FLUTTER)) {
-        g_hub_vy = -FLUTTER_V;
-        g_hub_flut = 1;
-        g_hub_buf = 0;
-        g_hub_flut_t = 6;
-        sfx_flutter();
-    }
+    if (pressed && in_held(DOWN) && hub_support() == 2) { hub_drop_through(); return false; }
+    if (g_hub_buf > 0 && (sup || g_hub_coyote > 0)) { hub_jump(); }
+    else if (pressed && !sup && g_hub_coyote == 0 && g_hub_flut == 0 && hub_ability(AB_FLUTTER)) { hub_flutter(); }
     // the press is checked before it ages, so it lasts BUFFER_T ticks after the press tick
     if (!pressed && g_hub_buf > 0) { g_hub_buf -= 1; }
     if (!sup && g_hub_coyote > 0 && g_hub_vy >= 0) { g_hub_coyote -= 1; }
-    if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) {
-        g_hub_dash_t = DASH_T;
-        g_hub_dashed = 1;
-        sfx_dash();
-        dashed = true;
-    }
-    return dashed;
+    if (in_press(BTN_B) && !sup && g_hub_dashed == 0 && hub_ability(AB_DASH)) { hub_dash(); return true; }
+    return false;
+}
+
+// DOWN+A on a plank drops through it
+fn hub_drop_through() {
+    g_hub_drop = 8;
+    g_hub_buf = 0;
+    g_hub_coyote = 0;
+    g_hub_ground = false;
+}
+
+fn hub_jump() {
+    g_hub_vy = -JUMP_V;
+    g_hub_buf = 0;
+    g_hub_coyote = 0;
+    g_hub_ground = false;
+    sfx_jump();
+}
+
+fn hub_flutter() {
+    g_hub_vy = -FLUTTER_V;
+    g_hub_flut = 1;
+    g_hub_buf = 0;
+    g_hub_flut_t = 6;
+    sfx_flutter();
+}
+
+fn hub_dash() {
+    g_hub_dash_t = DASH_T;
+    g_hub_dashed = 1;
+    sfx_dash();
 }
 
 // move along x with the room's solid tiles; a hit stops the walk
