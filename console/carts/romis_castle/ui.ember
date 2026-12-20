@@ -1,5 +1,5 @@
 // ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the sealed card, the typed story box, the night
-// backdrop, the cosmetic LCG and the menu sound effects. the hearts and the crest sockets of the HUD.
+// backdrop, the cosmetic LCG and the menu sound effects, the hearts and the crest sockets of the HUD.
 
 fn ui_cx(w: i64) -> i64 {
     return (160 - w) / 2;

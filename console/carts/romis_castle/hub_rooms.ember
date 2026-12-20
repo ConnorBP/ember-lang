@@ -29,10 +29,11 @@ const HUB_ZPAL: i64[48] = [
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
-// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits)
+// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol limit, the
+// left edge in px it turns back at, 0 for none)
 const HUB_NENTS: i64 = 6;
 const HUB_ENTS: i64[30] = [
-    0, EK_DUST, 4, 13, 0,
+    0, EK_DUST, 1, 13, 20,
     1, EK_DUST, 8, 10, 0,
     1, EK_DUST, 4, 10, 0,
     3, EK_LANTERN, 5, 13, 0,

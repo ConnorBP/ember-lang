@@ -108,8 +108,8 @@ fn hub_load_whole(r: i64) {
 }
 
 // Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a two-tick flip
-// (hub_flip_step): the tiles of the next room are decoded half a tick at a time, the sim and the drawing wait, and Romi
-// is moved across when the room is ready.
+// (hub_flip_step): the tiles of the next room are decoded over two ticks (11 rows, then the other 5 with the entities and the first
+// drawing, so the two ticks cost about the same), the sim waits, and Romi is moved across when the room is ready.
 global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
 global g_hub_pend_d: i64 = 0;
 global g_hub_pend_t: i64 = 0;     // 0 nothing decoded yet, 1 the first half is in
@@ -167,6 +167,8 @@ fn hub_die() {
 fn hub_play_tick() {
     if (g_hub_pend >= 0) {
         hub_flip_step();
+        // a press made on a frozen tick is not dropped: its button reads as up for the next tick, so it is an edge again if it is still held
+        g_in_now = g_in_now & ~(g_in_arm & g_in_now & ~g_in_prev);
         return;
     }
     g_hub_anim += 1;

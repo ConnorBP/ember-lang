@@ -12,7 +12,7 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 LANTERN LIT, 3 STAND ON THE FLOOR
+global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 SAVED
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
@@ -133,8 +133,8 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge or the end of its ledge (views from the caller, plan 9.7)
-fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limit (views from the caller, plan 9.7)
+fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * DUST_V;
     let px: i64 = nx >> 8;
@@ -143,7 +143,7 @@ fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
     let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
     let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    if (wall || edge || px < 0 || px > 152) {
+    if (wall || edge || px < 0 || px > 152 || (ep[i] > 0 && px >= ep[i])) {
         ev[i] = -dir;
         return;
     }
@@ -167,11 +167,12 @@ fn hub_enemies_tick() {
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
     let ev: i64[] = g_hub_ev[..];
+    let ep: i64[] = g_hub_ep[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i, ex, ey, ev);
+        hub_dust_step(i, ex, ey, ev, ep);
         let enx: i64 = ex[i] >> 8;
         if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
             if (g_hub_dash_t > 0 || g_hub_grace > 0) {

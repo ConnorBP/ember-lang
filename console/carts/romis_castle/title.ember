@@ -341,9 +341,10 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing
+// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing, or when A finishes the typing
 fn intro_lantern() {
-    let awake: bool = g_scene_t / INTRO_SPEED >= INTRO_CHARS - 32;
+    let typed: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
+    let awake: bool = typed >= INTRO_CHARS - 32;
     spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
     spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {

@@ -38,7 +38,7 @@ import "scoreboard.ember";
 import "romi_art.ember";
 // the tunes and the sound effects
 import "audio.ember";
-// the title, wing select, options, the intro and the placeholder scene
+// the title, wing select, options and the intro
 import "title.ember";
 // the Castle: tiles, rooms, physics, entities, drawing, the pause menu and the map
 import "hub_tiles.ember";

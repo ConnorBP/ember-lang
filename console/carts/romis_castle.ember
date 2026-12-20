@@ -456,7 +456,7 @@ fn sv_volume() -> i64 {
 // shared UI helpers
 // --- begin import: ui.ember ---
 // ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the sealed card, the typed story box, the night
-// backdrop, the cosmetic LCG and the menu sound effects. the hearts and the crest sockets of the HUD.
+// backdrop, the cosmetic LCG and the menu sound effects, the hearts and the crest sockets of the HUD.
 
 fn ui_cx(w: i64) -> i64 {
     return (160 - w) / 2;
@@ -1389,7 +1389,7 @@ fn audio_start_mode_tune() {
     }
 }
 // --- end import: audio.ember ---
-// the title, wing select, options, the intro and the placeholder scene
+// the title, wing select, options and the intro
 // --- begin import: title.ember ---
 // ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
 // select, options, the intro story and the "TO BE CONTINUED" scene (the sealed-wing card of the wing select).
@@ -1734,9 +1734,10 @@ fn intro_draw(n: i64) -> i64 {
     return r;
 }
 
-// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing
+// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing, or when A finishes the typing
 fn intro_lantern() {
-    let awake: bool = g_scene_t / INTRO_SPEED >= INTRO_CHARS - 32;
+    let typed: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
+    let awake: bool = typed >= INTRO_CHARS - 32;
     spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
     spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {
@@ -2017,9 +2018,10 @@ fn hub_build_list() {
     g_hub_dn = n;
 }
 
-// A room is decoded in two halves (rows 0..7, then rows 8..15) so that a room flip spreads the work over two ticks (the wasm2js module
-// converts about 0.22 ms per 1,000 units, so a tick over 36,000 units drops a frame). g_hub_part says which half the next hub_load call decodes;
-// the cursor (character, tile, draw-list count) is kept between the halves.
+// A room is decoded in two parts (rows 0..10, then rows 11..15) so that a room flip spreads the work over two ticks. The second tick also spawns
+// the entities and draws a frame, so the first part takes the larger share: each tick stays under about 28,000 units, the 8 ms cutoff of the
+// wasm2js module at its measured 0.28 ms per 1,000 units on these ticks. g_hub_part says which part the next hub_load call decodes; the
+// cursor (character, tile, draw-list count) is kept between the parts.
 global g_hub_part: i64 = 0;
 global g_hub_ci: i64 = 0;
 global g_hub_ck: i64 = 0;
@@ -2031,7 +2033,7 @@ fn hub_load(s: u8[]) {
     let dl: i64[] = g_hub_dl[..];
     let kt: u8[] = g_hub_kt[..];
     let n: i64 = len(s);
-    let limit: i64 = g_hub_part == 0 ? 160 : 320;
+    let limit: i64 = g_hub_part == 0 ? 220 : 320;
     let mut k: i64 = 0;
     let mut m: i64 = 0;
     let mut i0: i64 = 0;
@@ -2154,10 +2156,11 @@ const HUB_ZPAL: i64[48] = [
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
-// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits)
+// the entities: room, kind, tile column, tile row, parameter (a chalk wall's index into the save's chalk bits; a Dustling's patrol limit, the
+// left edge in px it turns back at, 0 for none)
 const HUB_NENTS: i64 = 6;
 const HUB_ENTS: i64[30] = [
-    0, EK_DUST, 4, 13, 0,
+    0, EK_DUST, 1, 13, 20,
     1, EK_DUST, 8, 10, 0,
     1, EK_DUST, 4, 10, 0,
     3, EK_LANTERN, 5, 13, 0,
@@ -2535,7 +2538,7 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 LANTERN LIT, 3 STAND ON THE FLOOR
+global g_hub_msg: i64 = 0;                        // 1 SEALED FOR NOW, 2 SAVED
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
@@ -2656,8 +2659,8 @@ fn hub_bolts_tick() {
     }
 }
 
-// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge or the end of its ledge (views from the caller, plan 9.7)
-fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
+// a Dustling walks 0.5 px/t and turns at a wall, a thorn hedge, the end of its ledge or its patrol limit (views from the caller, plan 9.7)
+fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * DUST_V;
     let px: i64 = nx >> 8;
@@ -2666,7 +2669,7 @@ fn hub_dust_step(i: i64, ex: i64[], ey: i64[], ev: i64[]) {
     let wall: bool = hub_hit_solid(front, y, 1, 8) || hub_hit_kind(front, y, 1, 8, T_SPIKE);
     let k: i64 = hub_tile(front, y + 8);
     let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
-    if (wall || edge || px < 0 || px > 152) {
+    if (wall || edge || px < 0 || px > 152 || (ep[i] > 0 && px >= ep[i])) {
         ev[i] = -dir;
         return;
     }
@@ -2690,11 +2693,12 @@ fn hub_enemies_tick() {
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
     let ev: i64[] = g_hub_ev[..];
+    let ep: i64[] = g_hub_ep[..];
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_DUST) { continue; }
-        hub_dust_step(i, ex, ey, ev);
+        hub_dust_step(i, ex, ey, ev, ep);
         let enx: i64 = ex[i] >> 8;
         if (rx < enx + 8 && rx + HB_W > enx && ry < ey[i] + 8 && ry + HB_H > ey[i]) {
             if (g_hub_dash_t > 0 || g_hub_grace > 0) {
@@ -2883,8 +2887,8 @@ fn hub_load_whole(r: i64) {
 }
 
 // Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a two-tick flip
-// (hub_flip_step): the tiles of the next room are decoded half a tick at a time, the sim and the drawing wait, and Romi
-// is moved across when the room is ready.
+// (hub_flip_step): the tiles of the next room are decoded over two ticks (11 rows, then the other 5 with the entities and the first
+// drawing, so the two ticks cost about the same), the sim waits, and Romi is moved across when the room is ready.
 global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
 global g_hub_pend_d: i64 = 0;
 global g_hub_pend_t: i64 = 0;     // 0 nothing decoded yet, 1 the first half is in
@@ -2942,6 +2946,8 @@ fn hub_die() {
 fn hub_play_tick() {
     if (g_hub_pend >= 0) {
         hub_flip_step();
+        // a press made on a frozen tick is not dropped: its button reads as up for the next tick, so it is an edge again if it is still held
+        g_in_now = g_in_now & ~(g_in_arm & g_in_now & ~g_in_prev);
         return;
     }
     g_hub_anim += 1;

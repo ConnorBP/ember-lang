@@ -198,9 +198,10 @@ fn hub_build_list() {
     g_hub_dn = n;
 }
 
-// A room is decoded in two halves (rows 0..7, then rows 8..15) so that a room flip spreads the work over two ticks (the wasm2js module
-// converts about 0.22 ms per 1,000 units, so a tick over 36,000 units drops a frame). g_hub_part says which half the next hub_load call decodes;
-// the cursor (character, tile, draw-list count) is kept between the halves.
+// A room is decoded in two parts (rows 0..10, then rows 11..15) so that a room flip spreads the work over two ticks. The second tick also spawns
+// the entities and draws a frame, so the first part takes the larger share: each tick stays under about 28,000 units, the 8 ms cutoff of the
+// wasm2js module at its measured 0.28 ms per 1,000 units on these ticks. g_hub_part says which part the next hub_load call decodes; the
+// cursor (character, tile, draw-list count) is kept between the parts.
 global g_hub_part: i64 = 0;
 global g_hub_ci: i64 = 0;
 global g_hub_ck: i64 = 0;
@@ -212,7 +213,7 @@ fn hub_load(s: u8[]) {
     let dl: i64[] = g_hub_dl[..];
     let kt: u8[] = g_hub_kt[..];
     let n: i64 = len(s);
-    let limit: i64 = g_hub_part == 0 ? 160 : 320;
+    let limit: i64 = g_hub_part == 0 ? 220 : 320;
     let mut k: i64 = 0;
     let mut m: i64 = 0;
     let mut i0: i64 = 0;
