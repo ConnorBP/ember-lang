@@ -430,6 +430,30 @@ module.exports = async function run(ctx) {
     { name: 'submitting the best score instead of the campaign total', patches: ['lb_ui_run_end(bm_total(),0);return;', 'lb_ui_run_end(hi+1,0);return;'] },
     { name: 'removing the new-stage latch reset', patches: ['lb_ui_run_begin();lv=n;', 'lv=n;'] },
   ]);
+  // (e) the clear message's hint names the board score (the efficiency total, not the stage points the message
+  // shows): the same stage-1 clear with and without two other stages already on the board draws different hint
+  // strips (y = 110..118)
+  function chkEndHint(s0, say) {
+    // the module is shared by every loaded cart, so a strip is read right after its screen
+    const strip = (online, others) => {
+      const saves = [0, 0, 0, 0, others ? ((PAR[1] << 6) | (PAR[2] << 12)) : 0];
+      const c = booted(s0, online, saves);
+      toStage(c, 0);
+      playPath(c, 0, pathOf(0, PAR[0]));
+      const s = settle(c);
+      return { m: s.m, score: s.lb.runScore, h: H.rectHash(c.fb(), 24, 110, 112, 9) };
+    };
+    const a = strip(true, false), b = strip(true, true), a2 = strip(true, false);
+    say(a.m === M_CLEARED && b.m === M_CLEARED, 'both reach the clear message');
+    say(a.score === 100 && b.score === 300, 'the board scores are 100 and 300 (' + a.score + ', ' + b.score + ')');
+    say(a.h === a2.h, 'the same clear draws the same hint strip');
+    say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two clears)');
+    say(strip(false, false).h !== a.h, 'offline the clear message draws no hint');
+  }
+
+  H.verify(check, 'the clear message\'s hint names the board score', chkEndHint, src, [
+    { name: 'the plain hint on the clear message', patches: ['{lb_end_hint(110);', '{lb_ui_draw_hint(110);'] },
+  ]);
   H.verify(check, 'the metric: efficiency per stage, no gem or reset farming, best only', chkMetric, src, [
     { name: 'using sc as the metric', patches: ['lb_ui_run_end(bm_total(),0);return;', 'lb_ui_run_end(sc,0);return;'] },
     { name: 'letting a worse replay overwrite the best', patches: ['if(bm[lv]==0||mv<bm[lv]){', 'if(true){'] },
