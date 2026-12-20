@@ -46,6 +46,8 @@ if(NOT EXISTS "${EMBER_AARCH64_SYSROOT}/usr/include/stdio.h" OR NOT EXISTS "${EM
                         "Build the glibc 2.28 sysroot first; see the header of this file.")
 endif()
 set(EMBER_AARCH64_SYSROOT "${EMBER_AARCH64_SYSROOT}" CACHE PATH "arm64 sysroot with the OLDEST glibc the port must run on" FORCE)
+# try_compile (compiler checks) re-reads this file in a nested project: hand it the sysroot too.
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES EMBER_AARCH64_SYSROOT)
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)

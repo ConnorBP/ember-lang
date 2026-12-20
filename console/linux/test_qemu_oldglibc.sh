@@ -10,7 +10,7 @@
 #   --sysroot DIR     default ~/sysroots/debian-buster-arm64
 #   --host-bin BIN    x64 ember_pocket_native of the SAME checkout: its headless frame hashes must equal the aarch64 ones
 #   --zip FILE        the packaged port (tools/package_ans13.sh): unpacked and run headless
-#   --skip-headless-test   skip the 20+ minute console_headless_test golden run
+#   --skip-headless-test   skip the long console_headless_test golden run (see the runtime printed by a full run)
 #
 # This script creates scratch under mktemp -d and never deletes anything (no recursive removal); scratch is /tmp, the path is printed.
 set -euo pipefail
@@ -138,8 +138,10 @@ echo "== [2b] oldglibc_selftest (exceptions via the gcc 8 unwinder, threads, tim
 [ -x "$BUILD_DIR/oldglibc_selftest" ] || cmake --build "$BUILD_DIR" --target oldglibc_selftest
 qemu_q "$BUILD_DIR/oldglibc_selftest"
 echo "== [3/6] ember_pocket_native headless: cart launch parity vs the host build"
-# A PRIVATE copy of the carts: the binary quarantines (renames to .bad) a bootloader override it thinks is bad, and two processes sharing a
-# scripts dir race on its boot-watchdog file. Never point a test run at the checkout.
+# A PRIVATE copy of the carts. The binary arms a boot-watchdog marker (launcher.booting) in the scripts dir while it loads the launcher
+# override and clears it after the first good tick; a run that dies in between (here: SDL_Init failing after "BOOT launcher") leaves the
+# marker, and the NEXT start renames launcher.ember (and launcher/main.ember) to *.bad as a "bad override" and falls back to the
+# embedded launcher. Pointing a test at the checkout therefore renamed tracked files once. Never point a test run at the checkout.
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 specs=(
  "homefire|10:8,11:0,14:2,15:0,20:16,21:0"
