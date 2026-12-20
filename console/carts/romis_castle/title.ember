@@ -112,7 +112,11 @@ fn title_menu_draw() {
     textscale(2);
     ui_text_shadow_c("ROMI'S CASTLE", 14, GLOW, EMBER);
     textscale(1);
-    ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+    } else {
+        ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    }
     spr(S_TWINKLE, 14, 14, 0);
     spr(S_TWINKLE, 138, 14, 0);
     let n: i64 = title_rows();
@@ -133,10 +137,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    if (g_sv_notice > 0) {
-        ui_text_c("NEW SAVE", 28, AMBER);
-    }
-    ui_text_c("SEL: SCORES", 137, STEEL);
+    // with five rows the panel reaches y=143: the hint would sit inside it as a sixth row (SCORES is a row anyway)
+    if (n < 5) { ui_text_c("SEL: SCORES", 137, STEEL); }
 }
 
 // ---- wing select: three cards, each sealed until its wing is built and open ----
@@ -239,10 +241,7 @@ fn title_erase_tick() {
         g_scr = SC_MENU;
         return;
     }
-    if (in_menu_dy() != 0 || in_menu_dx() != 0) {
-        g_erase_yes = !g_erase_yes;
-        ui_sfx_move();
-    }
+    // the toggle and the confirm are exclusive in a tick: the player confirms the answer the last frame showed
     if (in_ok()) {
         if (g_erase_yes) {
             title_begin_new_game();
@@ -250,6 +249,9 @@ fn title_erase_tick() {
             ui_sfx_back();
             g_scr = SC_MENU;
         }
+    } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+        g_erase_yes = !g_erase_yes;
+        ui_sfx_move();
     }
 }
 
@@ -342,7 +344,7 @@ fn intro_tick() {
 
 fn scene_draw_intro() {
     cls(NIGHT);
-    ui_stars();
+    ui_stars_box(8, 10, 150, 84);   // no star shows between the glyphs
     let n: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
     intro_draw(n);
     intro_lantern();
@@ -365,7 +367,7 @@ fn tbc_tick() {
 fn scene_draw_tbc() {
     ui_backdrop();
     ui_text_shadow_c("TO BE CONTINUED", 52, GLOW, EMBER);
-    ui_text_c("THE CASTLE STILL SLEEPS", 68, FROST);
+    ui_text_c("THE CASTLE STILL SLEEPS", 104, FROST);   // below the horizon, clear of the lit windows
     ui_text_c("A: TITLE", 134, STEEL);
 }
 

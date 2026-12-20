@@ -2,8 +2,9 @@
 // the block in g_sv, loads and validates it at boot, and writes it only on events (never every tick, never at boot).
 // Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
 
-// checksum of g_sv[0..30]: an FNV-1a style hash of whole slots, kept to 31 bits. Every step is a bijection on 31
-// bits, so changing any one slot (one bit included) always changes the result.
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits. Every step is a
+// bijection on 31 bits, so changing any one of bits 0..30 of a slot always changes the result. Bit 31 is not hashed:
+// sv_load rejects any negative slot in 0..31 instead (the cart only ever writes 0..2^31-1), so a flip of bit 31 is bad too.
 fn sv_checksum() -> i64 {
     let v: i64[] = g_sv[..];
     let mut h: i64 = 18652613;
@@ -66,11 +67,13 @@ fn sv_clamp() {
 fn sv_load() {
     let v: i64[] = g_sv[..];
     let mut any: i64 = 0;
+    let mut neg: bool = false;
     for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
         v[i] = load(SAV_BASE + i);
         any |= v[i];
+        if (v[i] < 0) { neg = true; }
     }
-    let good: bool = v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
     if (good) {
         g_sv_status = SV_VALID;
         sv_clamp();

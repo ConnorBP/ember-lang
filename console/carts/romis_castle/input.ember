@@ -30,6 +30,11 @@ fn in_begin() {
     g_in_prev = g_in_now;
     g_in_now = now;
     g_in_arm |= (~now) & 255;
+    in_axes();
+}
+
+// the two axes from the held buttons (a pair held together cancels); recomputed when a fade ends
+fn in_axes() {
     let r: i64 = in_held(RIGHT) ? 1 : 0;
     let l: i64 = in_held(LEFT) ? 1 : 0;
     let d: i64 = in_held(DOWN) ? 1 : 0;
@@ -38,7 +43,8 @@ fn in_begin() {
     g_in_dy = d - u;
 }
 
-// every arm is cleared: nothing fires until the player has let go of it
+// every arm is cleared: nothing fires until the player has let go of it. A curtain fade does not clear arms again:
+// buttons let go during the fade are armed as they are seen up, and in_press/in_held are silent until the fade ends.
 fn in_disarm() {
     g_in_arm = 0;
     g_in_dx = 0;
@@ -46,6 +52,7 @@ fn in_disarm() {
 }
 
 fn in_armed(b: i64) -> bool {
+    if (g_fade_t > 0) { return false; }
     return (g_in_arm & (1 << b)) != 0;
 }
 

@@ -145,9 +145,15 @@ fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64) -> i64 {
 
 // ---- the night backdrop of the title and the scenes: stars, a hill and the castle on it, a few lit windows ----
 fn ui_stars() {
+    ui_stars_box(0, 0, 0, 0);
+}
+
+// the stars, except those inside the box (x, y, w, h): a screen of text keeps its background clean under the glyphs
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
     for (let mut i: i64 = 0; i < 26; i += 1) {
         let x: i64 = (i * 53 + 17) % 160;
         let y: i64 = (i * 29 + 5) % 62;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
         color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
         rect(x, y, 1, 1);
     }

@@ -186,6 +186,11 @@ fn in_begin() {
     g_in_prev = g_in_now;
     g_in_now = now;
     g_in_arm |= (~now) & 255;
+    in_axes();
+}
+
+// the two axes from the held buttons (a pair held together cancels); recomputed when a fade ends
+fn in_axes() {
     let r: i64 = in_held(RIGHT) ? 1 : 0;
     let l: i64 = in_held(LEFT) ? 1 : 0;
     let d: i64 = in_held(DOWN) ? 1 : 0;
@@ -194,7 +199,8 @@ fn in_begin() {
     g_in_dy = d - u;
 }
 
-// every arm is cleared: nothing fires until the player has let go of it
+// every arm is cleared: nothing fires until the player has let go of it. A curtain fade does not clear arms again:
+// buttons let go during the fade are armed as they are seen up, and in_press/in_held are silent until the fade ends.
 fn in_disarm() {
     g_in_arm = 0;
     g_in_dx = 0;
@@ -202,6 +208,7 @@ fn in_disarm() {
 }
 
 fn in_armed(b: i64) -> bool {
+    if (g_fade_t > 0) { return false; }
     return (g_in_arm & (1 << b)) != 0;
 }
 
@@ -252,8 +259,9 @@ fn in_menu_dx() -> i64 {
 // the block in g_sv, loads and validates it at boot, and writes it only on events (never every tick, never at boot).
 // Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
 
-// checksum of g_sv[0..30]: an FNV-1a style hash of whole slots, kept to 31 bits. Every step is a bijection on 31
-// bits, so changing any one slot (one bit included) always changes the result.
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits. Every step is a
+// bijection on 31 bits, so changing any one of bits 0..30 of a slot always changes the result. Bit 31 is not hashed:
+// sv_load rejects any negative slot in 0..31 instead (the cart only ever writes 0..2^31-1), so a flip of bit 31 is bad too.
 fn sv_checksum() -> i64 {
     let v: i64[] = g_sv[..];
     let mut h: i64 = 18652613;
@@ -316,11 +324,13 @@ fn sv_clamp() {
 fn sv_load() {
     let v: i64[] = g_sv[..];
     let mut any: i64 = 0;
+    let mut neg: bool = false;
     for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
         v[i] = load(SAV_BASE + i);
         any |= v[i];
+        if (v[i] < 0) { neg = true; }
     }
-    let good: bool = v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
     if (good) {
         g_sv_status = SV_VALID;
         sv_clamp();
@@ -524,9 +534,15 @@ fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64) -> i64 {
 
 // ---- the night backdrop of the title and the scenes: stars, a hill and the castle on it, a few lit windows ----
 fn ui_stars() {
+    ui_stars_box(0, 0, 0, 0);
+}
+
+// the stars, except those inside the box (x, y, w, h): a screen of text keeps its background clean under the glyphs
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
     for (let mut i: i64 = 0; i < 26; i += 1) {
         let x: i64 = (i * 53 + 17) % 160;
         let y: i64 = (i * 29 + 5) % 62;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
         color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
         rect(x, y, 1, 1);
     }
@@ -1003,7 +1019,11 @@ fn title_menu_draw() {
     textscale(2);
     ui_text_shadow_c("ROMI'S CASTLE", 14, GLOW, EMBER);
     textscale(1);
-    ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+    } else {
+        ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    }
     spr(S_TWINKLE, 14, 14, 0);
     spr(S_TWINKLE, 138, 14, 0);
     let n: i64 = title_rows();
@@ -1024,10 +1044,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    if (g_sv_notice > 0) {
-        ui_text_c("NEW SAVE", 28, AMBER);
-    }
-    ui_text_c("SEL: SCORES", 137, STEEL);
+    // with five rows the panel reaches y=143: the hint would sit inside it as a sixth row (SCORES is a row anyway)
+    if (n < 5) { ui_text_c("SEL: SCORES", 137, STEEL); }
 }
 
 // ---- wing select: three cards, each sealed until its wing is built and open ----
@@ -1130,10 +1148,7 @@ fn title_erase_tick() {
         g_scr = SC_MENU;
         return;
     }
-    if (in_menu_dy() != 0 || in_menu_dx() != 0) {
-        g_erase_yes = !g_erase_yes;
-        ui_sfx_move();
-    }
+    // the toggle and the confirm are exclusive in a tick: the player confirms the answer the last frame showed
     if (in_ok()) {
         if (g_erase_yes) {
             title_begin_new_game();
@@ -1141,6 +1156,9 @@ fn title_erase_tick() {
             ui_sfx_back();
             g_scr = SC_MENU;
         }
+    } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+        g_erase_yes = !g_erase_yes;
+        ui_sfx_move();
     }
 }
 
@@ -1233,7 +1251,7 @@ fn intro_tick() {
 
 fn scene_draw_intro() {
     cls(NIGHT);
-    ui_stars();
+    ui_stars_box(8, 10, 150, 84);   // no star shows between the glyphs
     let n: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
     intro_draw(n);
     intro_lantern();
@@ -1256,7 +1274,7 @@ fn tbc_tick() {
 fn scene_draw_tbc() {
     ui_backdrop();
     ui_text_shadow_c("TO BE CONTINUED", 52, GLOW, EMBER);
-    ui_text_c("THE CASTLE STILL SLEEPS", 68, FROST);
+    ui_text_c("THE CASTLE STILL SLEEPS", 104, FROST);   // below the horizon, clear of the lit windows
     ui_text_c("A: TITLE", 134, STEEL);
 }
 
@@ -1312,9 +1330,11 @@ fn mode_apply() {
 
 fn fade_step() {
     g_fade_t += 1;
-    in_disarm();
     if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
-    if (g_fade_t > 2 * FADE_LEN) { g_fade_t = 0; }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        in_axes();
+    }
 }
 
 fn draw_current() {
