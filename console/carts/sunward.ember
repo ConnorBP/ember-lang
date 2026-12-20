@@ -4017,7 +4017,8 @@ fn lb_ui_draw() {
     let mut list_y: i64 = 27;
     let mut max_rows: i64 = 9;
     let entry: bool = lb_ui_entry();
-    let posted: bool = g_lb_run_mode && g_lb_sent && !entry;
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
 
     if (entry) {
         color(2); rect(11, 24, 138, 28);
@@ -4077,7 +4078,7 @@ fn lb_ui_draw() {
         for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
             let ry: i64 = list_y + i * 10;
             let rk: i64 = lb_rank(i);
-            let is_me: bool = posted && g_lb_board == g_lb_run_board && my_r > 0 && rk == my_r;
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
             if (is_me) {
                 color(2); rect(11, ry - 1, 138, 9);
             }
