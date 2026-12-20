@@ -332,6 +332,27 @@ module.exports = async function run(ctx) {
     { name: 'removing the retry latch reset', patches: ['fn retry_current_chamber() {\n    lb_ui_run_begin();\n', 'fn retry_current_chamber() {\n'] },
     { name: 'removing the new-run latch reset', patches: ['fn enter_play_from_intro() {\n    lb_ui_run_begin();\n', 'fn enter_play_from_intro() {\n'] },
   ]);
+  // (e) the end screen's hint names the board score (not g_score, which the panel shows): two clears with different
+  // points draw different hint strips (y = 124..132); the screens differ only in hearts and the play clock
+  function chkEndHint(s0, say) {
+    // the module is shared by every loaded cart, so a strip is read right after its screen
+    const strip = (online, hp, ticks) => {
+      const d = load(s0, online);
+      startRun(d);
+      cmd(d, 3);
+      const t = toVictory(d, hp, ticks);
+      return { score: t.lb.runScore, h: H.rectHash(d.fb(), 24, 124, 112, 9) };
+    };
+    const a = strip(true, 5, 60 * 600), b = strip(true, 1, 60 * 1800), a2 = strip(true, 5, 60 * 600);
+    say(a.score !== b.score && a.score > 0 && b.score > 0, 'two clears with different board scores (' + a.score + ', ' + b.score + ')');
+    say(a.h === a2.h, 'the same clear draws the same hint strip');
+    say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two clears)');
+    say(strip(false, 5, 60 * 600).h !== a.h, 'offline the end screen draws no hint');
+  }
+
+  H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
+    { name: 'the plain hint on the end panel', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+  ]);
   H.verify(check, 'the metric: built from state, so farming kills and re-entering chambers changes nothing', chkMetric, src, [
     { name: 'building the score from g_score (the sanctum and the flame going out)', patches: [['lb_ui_run_end(mk_board_score(true), 0);', 'lb_ui_run_end(g_score + g_hp * 150, 0);'], ['lb_ui_run_end(mk_board_score(false), 0);', 'lb_ui_run_end(g_score, 0);']] },
     { name: 'a play clock that runs while paused', patches: ['        if (!g_paused) {\n            entities_update();', '        g_play_ticks += 1;\n        if (!g_paused) {\n            entities_update();'] },

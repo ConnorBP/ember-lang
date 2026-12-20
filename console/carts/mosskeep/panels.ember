@@ -78,7 +78,7 @@ fn draw_end_panel(victory: bool) {
             }
             center_text("PRESS B: NEW RUN", 111, MIST, -1);
         }
-        lb_ui_draw_hint(124);
+        lb_end_hint(124);
     }
 }
 
