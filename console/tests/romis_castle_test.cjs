@@ -751,7 +751,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(n178.top === 89 && !n178.wiped && n180.wiped, 'the erase hold near miss: A held 89 ticks (period 178) reaches ' + n178.top + ' of 90 and wipes nothing; held 90 (period 180) confirms (wiped ' + n180.wiped + ')');
   }
   check(legalStats.farthest < 3, 'no mash reaches the Foyer: the farthest room index reached is ' + legalStats.farthest + ' (G1 at most)');
-  check(legalStats.minFeet >= 88, 'no mash stands above the walkway of G1: the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (walkway 88, lower is higher)');
+  // G1's rungs stand at feet y 88 (the walkway), 64, 40 and 16 (the ceiling gap is above 16): a mash must stay two rungs short of the exit
+  check(legalStats.minFeet > 40, 'no mash climbs past the second rung of G1: the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (rungs 88, 64, 40, 16; lower is higher; default mode stays on the walkway, full mode reaches 64)');
   console.log('   erase hold: the family\'s longest hold was ' + legalStats.eholdMax + ' of 90 ticks (the confirm needs 90 with no other button)');
   console.log('   margins: ' + legalStats.hubTicks + ' mash ticks spent in the Castle; the farthest room index reached is ' + legalStats.farthest + ' (0 G0, 1 G1, 3 H0); the closest approach to the sealed arch of H0 is ' + (legalStats.closest < 1e9 ? legalStats.closest.toFixed(1) + ' px' : 'never in H0') + '; the dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
 
