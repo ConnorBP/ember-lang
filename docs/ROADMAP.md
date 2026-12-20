@@ -2097,3 +2097,51 @@ x86) remain documented above rather than queued here.
    - Cut the cost of settled pools that keep shimmering.
    - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
 6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
+
+## Procedural Music: Modern Generation Techniques for `vary` (user-requested 2026-12-20)
+
+1. **Why.** The user asked for more advanced, more modern ways to generate the piano rolls that `vary` produces
+   ("when we do the scramble"), with research into recent music-generation techniques, while keeping the music API
+   the same. They want to apply the techniques to Last Ember, the endless runner.
+2. **Today.** `vary_generate_bar_sec` in `console/core/console_music.inc` rewrites one written 16-step bar at a time
+   with fixed rules. `scramble` shuffles the bar's pitches or swaps its 4-step cells and snaps strong beats to the
+   chord; `motif`, `ornament`, `fill` and `drift` are similar per-bar edits. Nothing remembers earlier bars, there is
+   no phrase structure or tension arc, and nothing is learned from a style.
+3. **Research.** Survey recent symbolic-music generation (2023-2026) and game procedural music, keep only what fits
+   the console, and rank it by gain per cost. Findings go to `docs/planning/research_MUSIC_GENERATION.md`.
+4. **Constraints.**
+   - The API stays the same: `vary LANE every X [for Y] [mode M] [seed S]`, `music_vary()`, and the tune, `section`
+     and `order` syntax. Better output behind the same modes is the goal; any new mode number is an addition, never a
+     change.
+   - Output stays deterministic across x64, ARM64, wasm and wasm2js: integer math and the seeded RNG only.
+   - Each generated bar has a fixed cost bound inside the audio tick, and any tables or weights have a byte budget.
+   - A varied bar stays recognisable as its written bar.
+   - `console/tests/music_kit_test.cjs` pins are changed on purpose, after a listening review, never just re-pinned.
+5. **Last Ember.** Apply the chosen techniques to its `title`, `play` and `storm` tunes so the music grows with
+   distance and speed and does not loop audibly, keeping its `< 20,000` golden hash parity.
+6. **Tests.** Property checks in `music_kit_test.cjs`: determinism per seed, scale and chord membership on strong
+   beats, a similarity band to the written bar, no exact repeat within N bars, and the per-bar cost bound.
+
+## Global Scoreboards for Every Game (user-requested 2026-12-20)
+
+1. **Why.** The user asked to add the global scoreboard to the endless runner, Last Ember, and to every other game
+   that lacks one.
+2. **Have one.** `ember_pinball`, `cinder_run`, `blaze_maze`, `ridge_run` and `updraft`.
+3. **Missing.**
+   - Console carts: `last_ember` (first), `ember_pong`, `iron_crater`, `tidewatch`, `sunward`, `steamworks`,
+     `mosskeep`, `homefire` and `warmlings`.
+   - Market carts: `glacier_slide`, `star_hopper` and `ember_spark`.
+   - Romi's Castle gets its board in its own branch (`feat/romis-castle`, PR #57) or right after it merges.
+4. **Metric.** Each game needs a score that rewards skill and cannot be farmed: distance for runners, a points or
+   time score for arcade and puzzle games, and a run or completion score for the explorers and the life sim. Record the
+   chosen metric per cart in this section.
+5. **Constraints.**
+   - Reuse the shared overlay and initials entry from `console/carts/cinder_run/scoreboard.ember`, with its offline
+     fallback.
+   - The tag uses save slots 58..63; check each cart's own save slots for clashes first.
+   - Call `lb_submit()` only on a run's end, never unconditionally in `@on_tick`.
+   - Keep Last Ember's `< 20,000` golden hash parity.
+   - The Steamworks board must survive the Steamworks overhaul, for example chambers cleared plus par stars.
+   - Re-bundle the carts, rebuild both web modules and re-stamp, and keep the docs fuzz pins.
+6. **Tests.** Each cart's tests cover the metric, a submit at game over only, the overlay opening and closing, and
+   offline play.
