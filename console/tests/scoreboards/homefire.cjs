@@ -286,7 +286,7 @@ module.exports = async function run(ctx) {
     { name: 'posting the best instead of the round', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p > 0 ? dr_best + 9 : 0, dr_game);'] },
   ]);
   H.verify(check, 'the hint shows online on the title and the result card, never offline', chkHint, src, [
-    { name: 'no hint on the result card', patches: ['  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(98); }\n', ''] },
+    { name: 'no hint on the result card', patches: ['  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }\n', ''] },
     { name: 'no hint on the title', patches: ['  lb_ui_draw_hint(106);\n', ''] },
   ]);
 };

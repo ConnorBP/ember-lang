@@ -5522,7 +5522,7 @@ fn dream_card_out() {
   if (dr_new != 0 && dr_pts > 0) { color((g_tick / 15) % 2 == 0 ? GLOW : AMBER); cursor(34, 72); text("NEW BEST!"); }
   else { color(FOG); cursor(34, 72); text("BEST "); num(dr_bst()); }
   color(dr_t > 30 ? FROST : STEEL); cursor(34, 83); text("A: SLEEP TILL MORNING");
-  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(98); }
+  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }
 }
 
 // Dream game 3, the pillow pile. A drops the sliding pillow on the pile Wick sleeps on: within 3 px of the top one it
