@@ -61,10 +61,18 @@ if [ -z "${ESUDO+x}" ]; then
 fi
 
 # ---- 4. controller mappings (never required: the frontend has a raw-joystick fallback) ---------------------------------------
+# SDL 2.0.9 (the old firmwares) has NO SDL_GAMECONTROLLERCONFIG_FILE (absent from the 2.0.9 library and headers) and only reads the SDL_GAMECONTROLLERCONFIG
+# variable: so the shipped db's lines go into that variable (newline separated). PortMaster's own mapping, when it has one, goes last
+# (a later line for the same GUID wins).
+SDLMAP=""
 if [ -f "$GAMEDIR/gamecontrollerdb.txt" ]; then
-  export SDL_GAMECONTROLLERCONFIG_FILE="$GAMEDIR/gamecontrollerdb.txt"
+  SDLMAP="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$GAMEDIR/gamecontrollerdb.txt" 2>/dev/null)"
 fi
-[ -n "${sdl_controllerconfig:-}" ] && export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+if [ -n "${sdl_controllerconfig:-}" ]; then
+  SDLMAP="${SDLMAP}${SDLMAP:+
+}${sdl_controllerconfig}"
+fi
+[ -n "$SDLMAP" ] && export SDL_GAMECONTROLLERCONFIG="$SDLMAP"
 
 # ---- 5. the binary: make it executable; a noexec SD-card mount (FAT/exFAT) gets a copy in RAM ------------------------------
 BIN="$GAMEDIR/ember_pocket_native"

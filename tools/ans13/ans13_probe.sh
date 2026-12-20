@@ -17,10 +17,19 @@ run() { printf '$ %s\n' "$*"; "$@" 2>&1; }          # print the command, then it
 tmo() { if have timeout; then timeout 5 "$@"; else "$@"; fi; }
 
 # SDL 2.0.x builds the joystick GUID of an evdev pad from bus/vendor/product/version, each 16 bit little endian, zero-padded.
+# (From memory of SDL's linux joystick code, not verified for 2.0.9 on the device: when vendor or product is 0, SDL instead puts the
+# first 12 bytes of the device NAME after the bus. Both forms are printed then, so the right one can be told from the log of an
+# SDL program; treat the GUID lines as approximate.)
 sdl_guid() { # bus vendor product version (hex, as in /proc/bus/input/devices)
   local b=$((16#$1)) v=$((16#$2)) p=$((16#$3)) r=$((16#$4))
   printf '%02x%02x0000%02x%02x0000%02x%02x0000%02x%02x0000' \
     $((b & 255)) $((b >> 8)) $((v & 255)) $((v >> 8)) $((p & 255)) $((p >> 8)) $((r & 255)) $((r >> 8))
+}
+sdl_name_guid() { # bus name
+  local b=$((16#$1)) hx
+  hx="$(printf '%s' "$2" | head -c 12 | od -An -tx1 | tr -d ' \n')"
+  while [ "${#hx}" -lt 24 ]; do hx="${hx}00"; done
+  printf '%02x%02x0000%s' $((b & 255)) $((b >> 8)) "$hx"
 }
 
 {
@@ -102,7 +111,11 @@ if [ -r /proc/bus/input/devices ]; then
                known="no"
                [ -f "$DIR/gamecontrollerdb.txt" ] && grep -qi "^$g," "$DIR/gamecontrollerdb.txt" && known="YES (in gamecontrollerdb.txt)"
                echo "device: $name | handlers:$handlers | Bus=$bus Vendor=$ven Product=$pro Version=$ver"
-               echo "SDL GUID: $g | in shipped db: $known"
+               echo "SDL GUID (vendor/product form, approximate): $g | in shipped db: $known"
+               if [ $((16#${ven:-0})) -eq 0 ] || [ $((16#${pro:-0})) -eq 0 ]; then
+                 gn="$(sdl_name_guid "$bus" "${name//\"/}" 2>/dev/null)"
+                 echo "SDL GUID (name form, used by SDL when vendor or product is 0, approximate): $gn"
+               fi
              fi
            fi
            name=""; handlers="" ;;
