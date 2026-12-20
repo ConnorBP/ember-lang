@@ -170,6 +170,13 @@ function fnv1a(bytes) {
   return h >>> 0;
 }
 
+// the fnv1a of a rectangle of a 160 x 144 frame (the run-end hint strip, for example)
+function rectHash(fb, x, y, w, h) {
+  const rows = [];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) rows.push(fb[(y + j) * 160 + x + i]);
+  return fnv1a(rows);
+}
+
 // A negative control: patch a cart source (the text must be found exactly once, or the control is stale), run the
 // check function on the patched cart, and report whether it failed (it must).
 //   negativeControl(src, [from, to] | [[from, to], ...], (patchedSrc) => boolean /* true = the check passed */)
@@ -219,4 +226,4 @@ function verify(check, name, fn, src, controls) {
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a };
+module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash };
