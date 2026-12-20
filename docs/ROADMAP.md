@@ -2148,4 +2148,7 @@ is a fairy (user, 2026-12-19).
      correct jump is never hit and the fight is a separate decision after landing; a press made on a frozen flip tick fires on the first
      live tick; the two flip ticks are even (about 25-26k units, 7.4 ms or less on wasm2js); Romi wakes in the intro when A finishes the
      typing; stale text corrected. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 1b third fixes (2026-12-20): every room edge gives 30 ticks of i-frames and G0's Dustling keeps clear of the west door; the hedge moved two
+     tiles east so the landing strip is 19 px deep (LEFT let go up to 12 ticks late is safe); the flip and per-tick budget controls read the flips from the
+     room changes; a mash-walker margin report; G1's top rung is queued for 2a. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
    - Next: step 2a (the ability kit and the Castle through Glide).
