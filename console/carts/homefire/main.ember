@@ -7,6 +7,8 @@
 // SELECT switches to DESIGN mode. Keys: arrows, Z (A), X (B), Enter (START), Shift (SELECT). While Wick sleeps
 // at night he dreams: the dream opens by itself if you are playing, or A on him (or his bed) opens it.
 // The four dreams (DR_ORDER picks one per night): catch the stars, count the sheep, catch the lit fireflies in a jar, pile the pillows.
+// Online, SELECT on the title opens the Global Scoreboard (LEFT and RIGHT pick the board, one per dream) and SELECT on
+// a dream's result card posts that dream's points to its board.
 // Controls (DESIGN, the clock is paused): A picks up the item under the cursor or places the held one, B opens the
 // catalogue (or puts the held item back), SELECT turns the held item (or goes back to LIVE), START opens the HOUSE
 // menu (or sells the held item). Hold UP or LEFT at the room's edge to reach the back walls.
@@ -54,5 +56,7 @@ import "work_garden.ember";
 import "dream.ember";
 // the neighbours GLIM, TAPER and STUB (family waves F1, F2)
 import "neighbours.ember";
+// the Global Scoreboard overlay (lb_*): the board screen and the initials entry
+import "scoreboard.ember";
 // the HELP panel, a new home, the tunes and the entry points (boot and tick)
 import "help_start.ember";
