@@ -445,10 +445,14 @@ async function main() {
         const logStr = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
         check(logStr.includes('WASM_LB_OK'), 'WASM cart verified rank=1 and score=18000');
 
-        // 3e. Verify all 4 shipped arcade carts open, fetch, render, and close Global Scoreboard cleanly
-        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft'];
+        // 3e. Verify every shipped cart with a Global Scoreboard opens, fetches board "main", renders, and closes it cleanly
+        // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
+        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
+          'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
+          'glacier_slide', 'star_hopper', 'ember_spark'];
         for (const slug of arcadeCarts) {
-          const raw = fs.readFileSync(path.join(ROOT, 'console', 'carts', slug + '.ember'));
+          const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
+          const raw = fs.readFileSync(fs.existsSync(marketPath) ? marketPath : path.join(ROOT, 'console', 'carts', slug + '.ember'));
           const bufPtr = M._ec_src_buffer(raw.length);
           M.HEAPU8.set(raw, bufPtr);
           check(M._ec_load(raw.length, 1) === 0, slug + ' compiles with Global Scoreboard module');
@@ -457,6 +461,7 @@ async function main() {
           check(M._ec_tick(128) === 0, slug + ' tick 2 (SELECT opens Global Scoreboard) clean');
           const req = M._ec_lb_take_request();
           check(req === 1, slug + ' SELECT queues lb_fetch("main")');
+          check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', slug + ' the fetch is for board main');
           M._ec_lb_clear_entries();
           const tp = M._ec_market_buffer(16);
           M.HEAPU8.set(Buffer.from('ACE\0'), tp);

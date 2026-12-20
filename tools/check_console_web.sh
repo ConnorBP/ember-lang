@@ -237,6 +237,16 @@ wave2_updraft() {
   return "$sub_rc"
 }
 
+wave2_scoreboards() {
+  local sub_rc=0 t_sb=$SECONDS
+  # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
+  # (the overlay is byte-identical in all 11 carts) and one spec per cart with negative controls, on the committed wasm module
+  node "$ROOT/console/tests/scoreboards_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/scoreboards.log" 2>&1 || { tail -40 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test failed"; sub_rc=1; }
+  grep -q '^scoreboards_test: PASS' "$LOGDIR/scoreboards.log" || { tail -20 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test printed no PASS line"; sub_rc=1; }
+  echo "== scoreboards_test: $((SECONDS - t_sb)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_cart_bundle_and_files() {
   local sub_rc=0 t_cb=$SECONDS t_cf
   # cart_bundle_test: the cart bundler (imports resolved on the page), its line map through both modules; node only, the
@@ -315,7 +325,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
