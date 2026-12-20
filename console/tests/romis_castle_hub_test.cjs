@@ -345,6 +345,7 @@ async function main() {
     S.start(INSTR, { seed: seed || 1, saves: lib.validBlock(saves) }); S.idle(0);
     const Rn = new RT.Runner(S, world);
     Rn.lag = lag || 0; Rn.lagQ = new Array(Rn.lag).fill(0);
+    if (process.env.ROMI_V) Rn.log = (m) => console.log('   ' + m);
     for (let i = 0; i < (offset || 0); i++) Rn.step(0);
     Rn.s = null;
     for (let i = 0; i < 4; i++) Rn.step(0);
@@ -529,6 +530,7 @@ async function main() {
         if (s.mode === 1 && s.room === 7) wClosest = Math.min(wClosest, Math.abs(s.x / 256 - 120));
       }
       wRuns++; if (sname === 'B2 entry') { b2Runs++; if (S.slot(1) & 15) b2Wins++; }
+      if (S.slot(1) & 15) console.log('   the toward-the-route walker from ' + sname + ' (seed ' + seed + ') obtained an ability');
       wAb = Math.max(wAb, S.slot(1) & 15);
     }
     check(wAb === 0, 'the toward-the-route walker never obtains an ability, from all five starts including B2 (abilities ' + wAb + ')');
