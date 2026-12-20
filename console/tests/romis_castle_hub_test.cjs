@@ -25,12 +25,12 @@ const SHARD = (process.env.ROMI_SHARD || '0/1').split('/').map(Number);
 if (!(SHARD[1] >= 1 && SHARD[0] >= 0 && SHARD[0] < SHARD[1])) { console.log('FAIL bad ROMI_SHARD ' + process.env.ROMI_SHARD); process.exit(1); }
 const inShard = (_, i) => i % SHARD[1] === SHARD[0];
 // ROMI_HUB_PART splits the file for CI (plan 8.9: no part over 90 s): a = sections 1-3 (model, tables, reach search), b = the graph for ability sets 0 and 1, i = ability set 3, c = the gate leaks, j = L1 (the web controls), d = the route at lag 0, e = the mash and walker controls,
-// f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2, h = the Thimble Guard on L4's floor and the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
+// k = the toward-the-route and wall-bounce walkers (the B2 walker control), f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2, h = the Thimble Guard on L4's floor and the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
 const PART = process.env.ROMI_HUB_PART || 'all';
 // the sweep cells: default lags {0, 2, 4} x offsets {0, 1} (parts s0..s5, one cell each); full lags 0..4 x offsets 0..15 (parts s0..s79, the seeds {1, 7, 1234, 99991} rotating over the cells)
 const SWEEP = []; for (const lag of FULL ? [0, 1, 2, 3, 4] : [0, 2, 4]) for (let off = 0; off < (FULL ? 16 : 2); off++) SWEEP.push([lag, off, [1, 7, 1234, 99991][SWEEP.length % 4]]);
-const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].concat(SWEEP.map((_, i) => 's' + i));
-if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..j or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
+const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].concat(SWEEP.map((_, i) => 's' + i));
+if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..k or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
 const want = (p) => PART === 'all' || PART === p;
 const wantSweep = PART === 'all' ? SWEEP.map((_, i) => i) : /^s\d+$/.test(PART) ? [+PART.slice(1)] : [];
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
@@ -272,8 +272,8 @@ async function main() {
       check(world.reach([g0node], 0).has('7:' + shrineNode[1].id), 'the Flutter shrine is reachable without any ability');
       const noL = world.reach([g0node], 0);
       check(![...noL.keys()].some((k) => +k.split(':')[0] >= 8), 'L1, L3 and L4 stay closed without Flutter');
-    } else {
       check(world.reach([g0node], 1).has('10:' + shrineNode[3].id), 'the Glide shrine is reachable with Flutter alone');
+    } else {
       for (let gi = 0; gi < NGATES; gi++) {
         const g = gateOf(gi); if (g.kind !== 2) continue;
         const onB = (n) => n.room === g.room && n.feet === g.by * 8 && n.x1 + 5 >= g.b0 * 8 && n.x0 <= g.b1 * 8 + 7;
@@ -506,6 +506,8 @@ async function main() {
     check(farthest <= 5, 'the mash family stays out of H1 and beyond except by the B2 start (farthest ' + farthest + ')');
     console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 5 starts; no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
 
+  }
+  if (want('k')) {
     // the toward-the-route walker: always presses toward the next route leg's landing, jumps and casts on its own clock. Each room's last leg is the one that leaves it:
     // the walker steers at that leg's takeoff x. The legs come from the first two segments of the route, run here (G0, G1, H0, H1, B2 are the rooms it starts in).
     const r1 = segRun(0, 0, 0), r2 = segRun(1, 0, 0);
