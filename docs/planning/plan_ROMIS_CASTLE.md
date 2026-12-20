@@ -2687,6 +2687,16 @@ in `romis_castle_test` (default 649 checks, full 1,033):
 - **Stale text (DOCS-STALE-AFTER-1B):** the TODO progress line, the two 8.9 sentences, the part headers, and 1x renders
   (`*_x1.png` beside the 4x files, by nearest-neighbour reduction of the same screens).
 
+**Gate after the review fixes (2026-12-20, this machine, scratch copy of the gate, 0 lines with `::error`, rc 0, worktree clean after).**
+Without the fuzz (`CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1`, as `tools/build_pages_site.sh` runs it): **8 min 28 s** (user 19 min 28 s +
+sys 12 s), well under the 10-minute shrink-first trigger and the 20-minute Cloudflare Pages timeout (Cloudflare's builders are
+slower and unmeasured). With the fuzz: **10 min 17 s** (user 33 min 21 s + sys 43 s), the fuzz inside it 111 s (it was 721 s at the
+close of the step); `romis_castle_test` 50 s inside the gate. Also run on the final tree: `ctest -R console` on the Linux console
+build (`console_headless` 151 s, `console_bootloader`, `linux_console_headless`: pass), `build/ember_cli test tests/lang
+--trust-test-flags` (1,081 of 1,081), the narrowed fuzz and the full fuzz (878 CPU-s all carts, romis 28 CPU-s), the title spec
+`fb_fnv=e5f4905e` and the hub spec `fb_fnv=069797d7` on host and aarch64 (`qemu-aarch64 -cpu cortex-a35`), both web modules rebuilt
+and both stamps equal to `console_inputs_hash.sh`.
+
 **Deviations from the plan (all small).**
 1. **The tap hop measures 13.9 px, not 12.5** (2.3): the press tick applies the rising gravity with A still down, one tick
    more than the plan's arithmetic. The test asserts 11 to 15 px and the full jump (30.19 px) is as planned; neither passes
