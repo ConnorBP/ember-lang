@@ -9,11 +9,13 @@
 #         -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_ans13 && cmake --build build_ans13 --target ember_pocket_native
 #
 # Usage:
-#   tools/package_ans13.sh --bin build_ans13/ember_pocket_native [--stage DIR] [--out dist-ans13/ember-pocket-ans13.zip]
+#   tools/package_ans13.sh --bin build_ans13/ember_pocket_native [--stage DIR] [--out dist-ans13/ember-pocket-ans13.zip] [--layout flat|emuelec]
 #
-# The zip holds exactly what to copy into the SD card's ports folder:
+# --layout flat (default): the zip holds exactly what to copy into the SD card's ports folder (ArkOS / PortMaster style):
 #   Ember Pocket.sh, Ember Pocket Probe.sh, emberpocket/{ember_pocket_native, scripts/, saves/, gamecontrollerdb.txt,
-#   emberpocket.gptk, ans13_probe.sh, README.txt, port.json}
+#   emberpocket.gptk, ans13_probe.sh, pad_lib.sh, es_restore.sh, README.txt, port.json}
+# --layout emuelec (the real ANS13, EmuELEC 4.7): the same files, laid out for the roms partition (/storage/roms), unzip there:
+#   ports_scripts/Ember Pocket.sh, ports_scripts/Ember Pocket Probe.sh, ports/emberpocket/...
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,26 +24,29 @@ BIN_PATH=""
 STAGE_DIR=""
 OUT_PATH="$REPO_ROOT/dist-ans13/ember-pocket-ans13.zip"
 MARKET_URL="https://ember.segfault.site/api/v1"
+LAYOUT="flat"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --bin) BIN_PATH="${2:-}"; shift 2 ;;
         --stage) STAGE_DIR="${2:-}"; shift 2 ;;
         --out) OUT_PATH="${2:-}"; shift 2 ;;
+        --layout) LAYOUT="${2:-}"; shift 2 ;;
         --market-url) MARKET_URL="${2:-}"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
         *) echo "error: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
     esac
 done
 
+case "$LAYOUT" in flat|emuelec) ;; *) echo "error: --layout must be flat or emuelec" >&2; exit 2 ;; esac
 if [ -z "$BIN_PATH" ] || [ ! -f "$BIN_PATH" ]; then
     echo "error: --bin must point to an existing ember_pocket_native binary" >&2
     exit 2
 fi
 command -v zip >/dev/null 2>&1 || { echo "error: 'zip' not found" >&2; exit 1; }
-for f in "Ember Pocket.sh" "Ember Pocket Probe.sh" ans13_probe.sh gamecontrollerdb.txt emberpocket.gptk README.txt; do
+for f in "Ember Pocket.sh" "Ember Pocket Probe.sh" ans13_probe.sh pad_lib.sh es_restore.sh gamecontrollerdb.txt emberpocket.gptk README.txt; do
     [ -f "$SRC/$f" ] || { echo "error: missing $SRC/$f" >&2; exit 1; }
 done
 
@@ -63,7 +68,12 @@ elif [ -e "$STAGE_DIR" ] && [ -n "$(ls -A "$STAGE_DIR" 2>/dev/null)" ]; then
     exit 1
 fi
 mkdir -p "$STAGE_DIR"
-PORT_DIR="$STAGE_DIR/emberpocket"
+if [ "$LAYOUT" = emuelec ]; then
+    SCRIPT_DIR="$STAGE_DIR/ports_scripts"; PORT_DIR="$STAGE_DIR/ports/emberpocket"
+    mkdir -p "$SCRIPT_DIR"
+else
+    SCRIPT_DIR="$STAGE_DIR"; PORT_DIR="$STAGE_DIR/emberpocket"
+fi
 mkdir -p "$PORT_DIR/scripts" "$PORT_DIR/saves"
 
 cp "$BIN_PATH" "$PORT_DIR/ember_pocket_native"
@@ -80,13 +90,15 @@ for d in "$CARTS_SRC"/*/; do
 done
 
 # Launcher (market URL baked in), probe launcher, helper files.
-sed "s|__DEFAULT_MARKET_URL__|${MARKET_URL}|g" "$SRC/Ember Pocket.sh" > "$STAGE_DIR/Ember Pocket.sh"
-cp "$SRC/Ember Pocket Probe.sh" "$STAGE_DIR/Ember Pocket Probe.sh"
-cp "$SRC/ans13_probe.sh" "$SRC/gamecontrollerdb.txt" "$SRC/emberpocket.gptk" "$SRC/README.txt" "$PORT_DIR/"
-chmod 755 "$STAGE_DIR/Ember Pocket.sh" "$STAGE_DIR/Ember Pocket Probe.sh" "$PORT_DIR/ans13_probe.sh"
-bash -n "$STAGE_DIR/Ember Pocket.sh"
-bash -n "$STAGE_DIR/Ember Pocket Probe.sh"
+sed "s|__DEFAULT_MARKET_URL__|${MARKET_URL}|g" "$SRC/Ember Pocket.sh" > "$SCRIPT_DIR/Ember Pocket.sh"
+cp "$SRC/Ember Pocket Probe.sh" "$SCRIPT_DIR/Ember Pocket Probe.sh"
+cp "$SRC/ans13_probe.sh" "$SRC/pad_lib.sh" "$SRC/es_restore.sh" "$SRC/gamecontrollerdb.txt" "$SRC/emberpocket.gptk" "$SRC/README.txt" "$PORT_DIR/"
+chmod 755 "$SCRIPT_DIR/Ember Pocket.sh" "$SCRIPT_DIR/Ember Pocket Probe.sh" "$PORT_DIR/ans13_probe.sh" "$PORT_DIR/pad_lib.sh" "$PORT_DIR/es_restore.sh"
+bash -n "$SCRIPT_DIR/Ember Pocket.sh"
+bash -n "$SCRIPT_DIR/Ember Pocket Probe.sh"
 bash -n "$PORT_DIR/ans13_probe.sh"
+bash -n "$PORT_DIR/pad_lib.sh"
+bash -n "$PORT_DIR/es_restore.sh"
 
 cat > "$PORT_DIR/port.json" << 'JSON'
 {
@@ -104,7 +116,7 @@ cat > "$PORT_DIR/port.json" << 'JSON'
       "Ember Language Project"
     ],
     "desc": "Ember Pocket retro fantasy console with built-in Ember bootloader and drop-in scripts/ games (Gaminja ANS13 build: glibc 2.28, 720x720).",
-    "inst": "Copy Ember Pocket.sh, Ember Pocket Probe.sh and emberpocket/ into your ports folder (roms/ports or /storage/roms/ports), then refresh the game list.",
+    "inst": "Copy Ember Pocket.sh and Ember Pocket Probe.sh into ports_scripts (EmuELEC) or the ports folder, and emberpocket/ into the ports folder (roms/ports or /storage/roms/ports), then refresh the game list.",
     "genres": ["action", "adventure", "puzzle", "arcade"],
     "image": null,
     "rtr": true,
@@ -120,7 +132,11 @@ python3 -m json.tool "$PORT_DIR/port.json" >/dev/null
 mkdir -p "$(dirname "$OUT_PATH")"
 OUT_ABS="$(cd "$(dirname "$OUT_PATH")" && pwd)/$(basename "$OUT_PATH")"
 rm -f "$OUT_ABS"
-(cd "$STAGE_DIR" && zip -qr "$OUT_ABS" "Ember Pocket.sh" "Ember Pocket Probe.sh" emberpocket)
+if [ "$LAYOUT" = emuelec ]; then
+    (cd "$STAGE_DIR" && zip -qr "$OUT_ABS" ports_scripts ports)
+else
+    (cd "$STAGE_DIR" && zip -qr "$OUT_ABS" "Ember Pocket.sh" "Ember Pocket Probe.sh" emberpocket)
+fi
 unzip -tq "$OUT_ABS" >/dev/null
 echo "staged: $STAGE_DIR"
 echo "zip:    $OUT_ABS"

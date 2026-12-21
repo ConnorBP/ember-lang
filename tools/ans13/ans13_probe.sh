@@ -22,22 +22,11 @@ have() { command -v "$1" >/dev/null 2>&1; }
 run() { printf '$ %s\n' "$*"; "$@" 2>&1; }          # print the command, then its output (stderr included)
 tmo() { if have timeout; then timeout 5 "$@"; else "$@"; fi; }
 
-# SDL 2.0.x builds the joystick GUID of an evdev pad from bus/vendor/product/version, each 16 bit little endian, zero-padded.
-# (From memory of SDL's linux joystick code, not verified for 2.0.9 on the device: when vendor or product is 0, SDL instead puts the
-# first 11 bytes of the device NAME (SDL copies 11 characters and a NUL into the 12 bytes after the bus) instead. Both forms are
-# printed then, so the right one can be told from the log of an SDL program. Newer SDL versions also store a CRC of the name in
-# bytes 2-3, which is NOT computed here. Treat the GUID lines as approximate.)
-sdl_guid() { # bus vendor product version (hex, as in /proc/bus/input/devices)
-  local b=$((16#$1)) v=$((16#$2)) p=$((16#$3)) r=$((16#$4))
-  printf '%02x%02x0000%02x%02x0000%02x%02x0000%02x%02x0000' \
-    $((b & 255)) $((b >> 8)) $((v & 255)) $((v >> 8)) $((p & 255)) $((p >> 8)) $((r & 255)) $((r >> 8))
-}
-sdl_name_guid() { # bus name
-  local b=$((16#$1)) hx
-  hx="$(printf '%s' "$2" | head -c 11 | od -An -tx1 | tr -d ' \n')"
-  while [ "${#hx}" -lt 24 ]; do hx="${hx}00"; done
-  printf '%02x%02x0000%s' $((b & 255)) $((b >> 8)) "$hx"
-}
+# GUID helpers shared with the launcher (the GUID form, the CRC-ignoring comparison and the "which devices are joysticks" rule live there).
+HAVE_LIB=0
+if [ -f "$DIR/pad_lib.sh" ]; then . "$DIR/pad_lib.sh" && HAVE_LIB=1; fi
+sdl_guid() { ep_sdl_guid "$@"; }
+sdl_name_guid() { ep_sdl_name_guid "$@"; }
 
 {
 echo "Ember Pocket ANS13 probe  $(date 2>/dev/null)"
@@ -123,13 +112,13 @@ if [ -r /proc/bus/input/devices ]; then
              if [ "$show" = 1 ]; then
                g="$(sdl_guid "$bus" "$ven" "$pro" "$ver" 2>/dev/null)"
                known="no"
-               [ -f "$DIR/gamecontrollerdb.txt" ] && grep -qi "^$g," "$DIR/gamecontrollerdb.txt" && known="YES (in gamecontrollerdb.txt)"
+               [ "$HAVE_LIB" = 1 ] && [ -f "$DIR/gamecontrollerdb.txt" ] && ep_guid_covered "$g" < "$DIR/gamecontrollerdb.txt" >/dev/null && known="YES (in gamecontrollerdb.txt)"
                echo "device: $name | handlers:$handlers | Bus=$bus Vendor=$ven Product=$pro Version=$ver"
-               echo "SDL GUID (vendor/product form, approximate): $g | in shipped db: $known"
+               echo "SDL GUID (vendor/product form): $g | in shipped db: $known"
                GUIDS+=("$g")
                if [ $((16#${ven:-0})) -eq 0 ] || [ $((16#${pro:-0})) -eq 0 ]; then
                  gn="$(sdl_name_guid "$bus" "${name//\"/}" 2>/dev/null)"
-                 echo "SDL GUID (name form, used by SDL when vendor or product is 0, approximate): $gn"
+                 echo "SDL GUID (name form, used by SDL when vendor or product is 0): $gn"
                  GUIDS+=("$gn")
                fi
              fi
@@ -182,7 +171,7 @@ done
 
 sect "firmware gamecontrollerdb.txt files and whether the GUIDs above are in them"
 dbs=()
-for f in /opt/inttools/gamecontrollerdb.txt /storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt /usr/share/sdl2-gamecontrollerdb/gamecontrollerdb.txt \
+for f in /opt/inttools/gamecontrollerdb.txt /storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt ${EMBER_POCKET_FWDB:+"$EMBER_POCKET_FWDB"} /usr/share/sdl2-gamecontrollerdb/gamecontrollerdb.txt \
          /usr/share/SDL_GameControllerDB/gamecontrollerdb.txt /roms/tools/PortMaster/gamecontrollerdb.txt /roms2/tools/PortMaster/gamecontrollerdb.txt \
          /storage/roms/tools/PortMaster/gamecontrollerdb.txt /opt/system/Tools/PortMaster/gamecontrollerdb.txt /opt/tools/PortMaster/gamecontrollerdb.txt \
          "${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster/gamecontrollerdb.txt" "$DIR/../tools/PortMaster/gamecontrollerdb.txt" \
@@ -193,11 +182,50 @@ if [ "${#dbs[@]}" = 0 ]; then echo "no gamecontrollerdb.txt found at the usual p
 for f in "${dbs[@]}"; do
   echo "-- $f: $(wc -l < "$f" 2>/dev/null) lines, $(grep -c 'platform:Linux' "$f" 2>/dev/null) Linux lines, $(grep -c '^19' "$f" 2>/dev/null) bus-0x19 (handheld) lines"
   for g in "${GUIDS[@]}"; do
-    m="$(grep -i "^$g" "$f" 2>/dev/null | head -2)"
+    # the name CRC (characters 5-8) is ignored, like the launcher does
+    m="$(ep_guid_covered "$g" < "$f" 2>/dev/null)"
     echo "   $g: ${m:-not in this file}"
   done
 done
 [ "${#GUIDS[@]}" = 0 ] && echo "(no joystick GUIDs were computed above)"
+
+sect "pad coverage: would the launcher's safety timer arm? (same rule as Ember Pocket.sh section 4/6)"
+if [ "$HAVE_LIB" = 1 ]; then
+  echo "joysticks = input devices with a jsN handler (keyboards, adc-keys, power keys are not):"
+  ep_joystick_guids | sed 's/^/   /'
+  JOYS="$(ep_joystick_guids)"
+  if [ -z "$JOYS" ]; then
+    echo "no joystick found: the timer WOULD arm (90 s)"
+  else
+    covered_any=""
+    while IFS= read -r jl; do
+      g="${jl%% *}"
+      where=""
+      for f in "$DIR/gamecontrollerdb.txt" "${dbs[@]}" ${SDL_GAMECONTROLLERCONFIG_FILE:+"$SDL_GAMECONTROLLERCONFIG_FILE"}; do
+        [ -r "$f" ] || continue
+        tr -d '\r' < "$f" | ep_guid_covered "$g" >/dev/null && { where="$f"; break; }
+      done
+      echo "   $jl -> ${where:+covered by $where}${where:-NOT covered}"
+      [ -n "$where" ] && covered_any=1
+    done <<< "$JOYS"
+    if [ -n "$covered_any" ]; then
+      echo "verdict: the safety timer would be OFF (a connected joystick is mapped; the launcher exports Linux lines of these files, capped at 120000 bytes, bus-0x19 first)"
+    else
+      echo "verdict: the safety timer WOULD ARM (90 s) until emberpocket/pad_ok exists"
+    fi
+  fi
+else
+  echo "pad_lib.sh missing next to the probe: no verdict"
+fi
+echo "pad_ok: $([ -f "$DIR/pad_ok" ] && echo exists || echo "does not exist")   EMBER_POCKET_TRIAL_SECS=${EMBER_POCKET_TRIAL_SECS:-(unset)}   SDL_GAMECONTROLLERCONFIG_FILE=${SDL_GAMECONTROLLERCONFIG_FILE:-(unset)}"
+
+sect "EmuELEC / EmulationStation service (how the launcher hands over; read-only)"
+echo "systemctl: $(command -v systemctl || echo none)   systemd-run: $(command -v systemd-run || echo none)   timeout: $(command -v timeout || echo none)   unzip: $(command -v unzip || echo none)"
+have systemctl && { echo "$(systemctl --version 2>&1 | head -1)"; echo "emustation is-active: $(systemctl is-active emustation 2>&1)"; echo "-- systemctl cat emustation.service"; systemctl cat emustation.service 2>&1 | head -30; echo "emberpocket-game unit: $(systemctl is-active emberpocket-game 2>&1)"; }
+ls -l /var/lock/start.games 2>&1
+[ -d /storage/.config/emulationstation ] && echo "/storage/.config/emulationstation: present (the launcher treats this as EmuELEC)" || echo "/storage/.config/emulationstation: absent (the launcher runs the game directly, no systemctl)"
+have gptokeyb && echo "gptokeyb on PATH: $(command -v gptokeyb)"
+have journalctl && { echo "-- last journal lines of the launcher unit (if it ran)"; journalctl -u emberpocket-game -n 25 --no-pager 2>&1 | tail -25; }
 
 sect "display (framebuffer / DRM)"
 for fb in /sys/class/graphics/fb*; do

@@ -4,23 +4,34 @@
 # Runs on:
 #   1. modern PortMaster      (control.txt exists):  uses it as the stock Ember Pocket launcher does;
 #   2. old ArkOS clone        (PortMaster 2.8, NO control.txt, user "ark", sudo): finds itself, no pm_* helpers;
-#   3. EmuELEC-style firmware (runs as root, /storage/roms/ports, no sudo):       the same, with ESUDO empty.
+#   3. EmuELEC firmware (the real ANS13: EmuELEC 4.7, root, no sudo, glibc 2.36, SDL 2.28, /storage/roms): the script sits in
+#      /storage/roms/ports_scripts/ and the data in /storage/roms/ports/emberpocket/; ESUDO is empty; the firmware's own
+#      gamecontrollerdb.txt (which maps the ANS13's "play_joystick") is read; and the game runs in a transient systemd unit that stops
+#      EmulationStation while it plays and starts it again afterwards (section 0 below says why).
 # Nothing here depends on gptokeyb: the frontend reads the pad itself (SDL game controller, else raw joystick).
-# Optional tweaks live in emberpocket/ember.conf (plain shell, sourced; CRLF line endings are fine); see emberpocket/README.txt.
+# Optional tweaks live in emberpocket/ember.conf (plain shell, sourced; CRLF line endings and a BOM are fine); see emberpocket/README.txt.
 #
-# SAFETY TIMER: until the game has been left once by the player (that creates emberpocket/pad_ok), the program runs under a timer
-# (EMBER_POCKET_TRIAL_SECS, default 90 s) and is stopped with SIGTERM when it runs out. Reason: a pad that SDL does not know has no
-# working Select+Start exit in the frontend (the raw-joystick fallback assumes buttons that this pad family does not have), and the
-# console has no keyboard: without the timer the player could be locked inside the game. See README.txt, "The safety timer".
+# SAFETY TIMER: when SDL has NO mapping for any connected joystick (the GUIDs are computed from /proc/bus/input/devices and looked up in the
+# mapping text this script exports and in SDL_GAMECONTROLLERCONFIG_FILE), the program runs under a timer (EMBER_POCKET_TRIAL_SECS, default
+# 90 s) and is stopped with SIGTERM when it runs out. Reason: a pad that SDL does not know has no working Select+Start exit in the frontend
+# (the raw-joystick fallback assumes buttons that this pad family does not have), and the console has no keyboard: without the timer the
+# player could be locked inside the game. A pad that IS mapped (the ANS13's play_joystick is, by the firmware's gamecontrollerdb.txt) never
+# arms it. The file emberpocket/pad_ok (created when the game was left by the player after the timer had been armed) switches it off for
+# good; EMBER_POCKET_TRIAL_SECS=0 does too. See README.txt, "The safety timer".
 
 # ---- 1. where am I? (the script's own folder; never assume /roms or /storage/roms) ------------------------------------------
 SELF="${BASH_SOURCE[0]:-$0}"
 HERE="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
 GAMEDIR="$HERE/emberpocket"
+GAMEDIR_HOW="next to the script"
 if [ ! -f "$GAMEDIR/ember_pocket_native" ]; then
-  # Ports_scripts layout (EmuELEC style): the .sh sits in <roms>/ports_scripts and emberpocket/ in the sibling <roms>/ports.
-  for d in "$HERE/../ports" /roms/ports /roms2/ports /storage/roms/ports /userdata/roms/ports /mnt/sdcard/ports; do
-    if [ -f "$d/emberpocket/ember_pocket_native" ]; then GAMEDIR="$(cd "$d/emberpocket" 2>/dev/null && pwd)"; break; fi
+  # Ports_scripts layout (EmuELEC style, the real ANS13): the .sh sits in <roms>/ports_scripts and emberpocket/ in the sibling <roms>/ports.
+  for d in "$HERE/../ports" /storage/roms/ports /roms/ports /roms2/ports /userdata/roms/ports /mnt/sdcard/ports; do
+    if [ -f "$d/emberpocket/ember_pocket_native" ]; then
+      GAMEDIR="$(cd "$d/emberpocket" 2>/dev/null && pwd)"
+      GAMEDIR_HOW="found in $d (the script is in $HERE)"
+      break
+    fi
   done
 fi
 if [ ! -f "$GAMEDIR/ember_pocket_native" ]; then
@@ -31,21 +42,26 @@ fi
 cd "$GAMEDIR" || exit 1
 
 # ---- 2. log (also what the probe reads); fall back to /tmp when the port folder is read-only ----------------------------------
+# The second stage of an EmuELEC start (inside the transient unit, section 0) APPENDS to the log the first stage wrote.
 LOG="$GAMEDIR/log.txt"
-if ! : > "$LOG" 2>/dev/null; then LOG="/tmp/emberpocket-log.txt"; : > "$LOG" 2>/dev/null || LOG=/dev/null; fi
+APPEND=0; [ "${EMBER_POCKET_IN_UNIT:-}" = "1" ] && APPEND=1
+open_log() { if [ "$APPEND" = 1 ]; then : >> "$LOG"; else : > "$LOG"; fi; }
+if ! open_log 2>/dev/null; then LOG="/tmp/emberpocket-log.txt"; open_log 2>/dev/null || LOG=/dev/null; fi
 if command -v tee >/dev/null 2>&1; then
-  exec > >(tee "$LOG") 2>&1
+  if [ "$APPEND" = 1 ]; then exec > >(tee -a "$LOG") 2>&1; else exec > >(tee "$LOG") 2>&1; fi
 else
-  exec >"$LOG" 2>&1
+  if [ "$APPEND" = 1 ]; then exec >>"$LOG" 2>&1; else exec >"$LOG" 2>&1; fi
 fi
-echo "Ember Pocket launcher $(date 2>/dev/null)"
-echo "  script=$SELF gamedir=$GAMEDIR user=$(id -un 2>/dev/null) uid=$(id -u 2>/dev/null) arch=$(uname -m 2>/dev/null)"
+echo "Ember Pocket launcher $(date 2>/dev/null)${EMBER_POCKET_IN_UNIT:+ (stage 2, inside the transient unit)}"
+echo "  script=$SELF user=$(id -un 2>/dev/null) uid=$(id -u 2>/dev/null) arch=$(uname -m 2>/dev/null)"
+echo "  game folder: $GAMEDIR ($GAMEDIR_HOW)"
 
 # Optional user settings (EMBER_POCKET_DISPLAY=off, EMBER_POCKET_BORDER=full, ...). Plain shell. The file is often written on a PC:
 # carriage returns are stripped before it is read (a trailing CR would turn "off" into "off\r" and the setting would be ignored).
 if [ -f "$GAMEDIR/ember.conf" ]; then
   echo "  settings: $GAMEDIR/ember.conf"
   CONF_CLEAN="$(tr -d '\r' < "$GAMEDIR/ember.conf" 2>/dev/null)"
+  CONF_CLEAN="${CONF_CLEAN#$'\xef\xbb\xbf'}"      # a UTF-8 byte order mark (Notepad) would glue itself to the first variable name
   if [ -n "$CONF_CLEAN" ]; then eval "$CONF_CLEAN"; else . "$GAMEDIR/ember.conf"; fi
   unset CONF_CLEAN
 fi
@@ -54,7 +70,77 @@ EMBER_POCKET_DISPLAY="${EMBER_POCKET_DISPLAY%$'\r'}"
 EMBER_POCKET_BORDER="${EMBER_POCKET_BORDER%$'\r'}"
 EMBER_POCKET_TRIAL_SECS="${EMBER_POCKET_TRIAL_SECS%$'\r'}"
 EMBER_POCKET_GPTOKEYB="${EMBER_POCKET_GPTOKEYB%$'\r'}"
+EMBER_POCKET_STOP_ES="${EMBER_POCKET_STOP_ES%$'\r'}"
 EMBER_MARKET_URL="${EMBER_MARKET_URL%$'\r'}"
+
+# ---- 2b. EmuELEC: stop EmulationStation while the game runs (two stages) --------------------------------------------------------
+# DECISION (written reason). On EmuELEC the game must not run as a child of EmulationStation (ES), for two reasons:
+#   - the display: ES owns the screen (DRM/KMS on the Mali-G31). Whether SDL's KMSDRM can open the same display while ES is alive is NOT
+#     verified (and cannot be tried without taking the screen from a user who may be playing). The way that WAS verified on this device
+#     (2026-12-20, started over SSH): `systemctl stop emustation`, run the game, `systemctl start emustation`: GLES2 on the Mali, pad,
+#     Select+Start quit and "plays pretty smooth" all worked;
+#   - a launcher started by ES lives inside emustation.service's cgroup, so stopping that service from the launcher would end the launcher
+#     itself (the unit has KillMode=process, but it is stopped and restarted by name, and nothing here may depend on what survives).
+# So on EmuELEC (detected: /storage/.config/emulationstation exists, systemctl and systemd-run exist, emustation.service is a known unit
+# and is running) this script (stage 1) starts ITSELF as a transient unit "emberpocket-game" with systemd-run and ends at once; stage 2, in
+# that unit, stops emustation, plays, and starts emustation again. The unit has ExecStopPost=es_restore.sh, which systemd runs after the
+# unit ends however it ended (normal exit, a crash, the safety timer, a kill, SIGKILL): the menu always comes back. If systemd-run itself
+# fails, emustation is NOT stopped and the game is run directly (which may or may not get the display; it is logged).
+# Everywhere else (ArkOS, PortMaster, a PC) none of this is done: no systemctl call at all. EMBER_POCKET_STOP_ES in ember.conf:
+# auto (default: as detected), 1 (force on EmuELEC-like systems that lack the config folder), 0 (never; run the game as a child of ES).
+ES_CFG_DIR="${EMBER_POCKET_ES_CFG_DIR:-/storage/.config/emulationstation}"
+ES_UNIT="emustation"
+GAME_UNIT="emberpocket-game"
+STOP_ES=0                       # becomes 1 in stage 2 when this run has to stop and restart emustation
+es_detect() {
+  # The config folder is checked FIRST: on ArkOS and PC systems no systemctl call is made at all.
+  case "${EMBER_POCKET_STOP_ES:-auto}" in 1|on|yes|always) ;; *) [ -d "$ES_CFG_DIR" ] || return 1 ;; esac
+  command -v systemctl >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 || return 1
+  systemctl cat "$ES_UNIT.service" >/dev/null 2>&1
+}
+case "${EMBER_POCKET_STOP_ES:-auto}" in 0|off|no|never) echo "  EmulationStation: left running (EMBER_POCKET_STOP_ES=${EMBER_POCKET_STOP_ES})" ;;
+  *)
+  if [ "${EMBER_POCKET_IN_UNIT:-}" = "1" ]; then
+    STOP_ES=1
+  elif es_detect; then
+    if ! systemctl is-active --quiet "$ES_UNIT" 2>/dev/null; then
+      echo "  EmuELEC detected, but $ES_UNIT is not running: running the game directly, nothing is stopped or started"
+    elif systemctl is-active --quiet "$GAME_UNIT" 2>/dev/null; then
+      echo "  the unit $GAME_UNIT is already running (a second start while the game plays): nothing to do"
+      exit 0
+    else
+      SELF_ABS="$HERE/$(basename "$SELF")"
+      SETENV=()
+      for n in $(compgen -e); do
+        case "$n" in
+          HOME|PATH|LANG|XDG_RUNTIME_DIR|EMBER_*|SDL_*|LC_*) ;;
+          *) continue ;;
+        esac
+        [ "$n" = "SDL_GAMECONTROLLERCONFIG" ] && continue        # may be 100 KB: stage 2 rebuilds it itself
+        v="${!n}"
+        [ "${#v}" -le 4000 ] || { echo "  (not passing $n to the unit: ${#v} bytes)"; continue; }
+        SETENV+=("--setenv=$n=$v")
+      done
+      SETENV+=("--setenv=EMBER_POCKET_IN_UNIT=1" "--setenv=EMBER_POCKET_STAGE1_PID=$$")
+      [ -n "${HOME:-}" ] || SETENV+=("--setenv=HOME=/storage")
+      if [ -f "$GAMEDIR/es_restore.sh" ]; then
+        RESTORE_CMD="/bin/bash \"$GAMEDIR/es_restore.sh\""
+      else
+        RESTORE_CMD="/usr/bin/systemctl --no-block start $ES_UNIT"
+      fi
+      echo "  EmuELEC: starting the game as unit $GAME_UNIT (it stops $ES_UNIT while it plays and starts it again); this script ends now"
+      systemctl reset-failed "$GAME_UNIT" 2>/dev/null
+      if systemd-run --unit="$GAME_UNIT" --collect --description="Ember Pocket (stops EmulationStation while it plays)" \
+           -p "ExecStopPost=$RESTORE_CMD" -p "WorkingDirectory=$GAMEDIR" \
+           "${SETENV[@]}" /bin/bash "$SELF_ABS" "$@" >/dev/null 2>&1; then
+        exit 0
+      fi
+      echo "  systemd-run FAILED: $ES_UNIT is NOT stopped; running the game directly (it may not get the display)"
+    fi
+  else
+    echo "  EmulationStation: not EmuELEC-style (no $ES_UNIT unit / $ES_CFG_DIR), running the game directly"
+  fi ;;
+esac
 
 # ---- 3. modern PortMaster (control.txt), if present: same folder search order as the stock launcher -------------------------
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -93,54 +179,110 @@ done
 # SDL 2.0.9 (the old firmwares) has NO SDL_GAMECONTROLLERCONFIG_FILE (absent from the 2.0.9 library and headers) and only reads the SDL_GAMECONTROLLERCONFIG
 # variable: so every mapping goes into that variable (newline separated). SDL lets a LATER line for the same GUID win, so the order is
 #   1. the shipped gamecontrollerdb.txt          (weakest)
-#   2. the firmware's own gamecontrollerdb.txt files (Linux lines only; the handheld bus-0x19 lines first)
+#   2. the firmware's own gamecontrollerdb.txt files (the real ANS13: /storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt, 257 KB)
 #   3. an SDL_GAMECONTROLLERCONFIG the firmware already exported
 #   4. PortMaster's sdl_controllerconfig         (strongest)
-# One environment string is limited to 128 KB (exec fails with "Argument list too long" above it): the firmware dbs are cut to fit.
-SDL_MAP_BUDGET=100000
+# One environment string is limited to 128 KB (131072 bytes including "SDL_GAMECONTROLLERCONFIG="; exec fails with "Argument list too long"
+# above it), and PortMaster's control.txt may export a whole 470 KB gamecontrollerdb.txt. So EVERY part is filtered and the sum is capped:
+# only lines for platform:Linux (or without a platform field, which SDL also accepts) are kept, bus-0x19 (handheld) lines first, and the
+# total stays under SDL_MAP_BUDGET bytes. When it does not all fit the strongest parts get the room first (shipped, PortMaster, inherited,
+# firmware); what does not fit is dropped line by line and the log says how much.
+SDL_MAP_BUDGET=120000
 map_clean() { tr -d '\r' < "$1" 2>/dev/null | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$'; }
-MAP_SHIPPED=""
-[ -f "$GAMEDIR/gamecontrollerdb.txt" ] && MAP_SHIPPED="$(map_clean "$GAMEDIR/gamecontrollerdb.txt")"
-MAP_ENV="${SDL_GAMECONTROLLERCONFIG:-}"
-MAP_PM="${sdl_controllerconfig:-}"
-MAP_FW=""
-fw_room=$(( SDL_MAP_BUDGET - ${#MAP_SHIPPED} - ${#MAP_ENV} - ${#MAP_PM} - 8 ))
-MAP_FW_FILES=""
-fw_add() { # fw_add <line>: append to MAP_FW while it fits
-  [ -n "$1" ] || return 0
-  [ $(( ${#MAP_FW} + ${#1} + 1 )) -le "$fw_room" ] || { MAP_FW_CUT=1; return 0; }
-  MAP_FW="${MAP_FW}${MAP_FW:+
-}${1}"
+# map_take <bytes>: stdin -> stdout, the Linux lines (handheld bus 0x19 first) that fit in <bytes> (each line counts its newline).
+map_take() {
+  LC_ALL=C awk -v budget="$1" '
+    { sub(/\r$/, "") }
+    /^[[:space:]]*(#|$)/ { next }
+    /platform:/ && !/platform:Linux/ { next }
+    /^19/ { a[++na] = $0; next }
+    { b[++nb] = $0 }
+    END {
+      used = 0
+      for (i = 1; i <= na; i++) if (used + length(a[i]) + 1 <= budget) { print a[i]; used += length(a[i]) + 1 }
+      for (i = 1; i <= nb; i++) if (used + length(b[i]) + 1 <= budget) { print b[i]; used += length(b[i]) + 1 }
+    }'
 }
-MAP_FW_CUT=0
-for f in /opt/inttools/gamecontrollerdb.txt /storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt \
+nlines() { if [ -n "$1" ]; then printf '%s\n' "$1" | grep -c .; else echo 0; fi; }
+MAP_SHIPPED_RAW=""
+[ -f "$GAMEDIR/gamecontrollerdb.txt" ] && MAP_SHIPPED_RAW="$(map_clean "$GAMEDIR/gamecontrollerdb.txt")"
+MAP_ENV_RAW="${SDL_GAMECONTROLLERCONFIG:-}"
+MAP_PM_RAW="${sdl_controllerconfig:-}"
+MAP_FW_RAW=""
+MAP_FW_FILES=""
+# firmware db files: the ANS13's EmuELEC path first, then PortMaster dirs (a later file wins over an earlier one for the same GUID)
+for f in /opt/inttools/gamecontrollerdb.txt "${EMBER_POCKET_FWDB:-/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt}" \
          "${PMDIRS[@]/%//gamecontrollerdb.txt}"; do
   [ -r "$f" ] || continue
   case " $MAP_FW_FILES " in *" $f "*) continue ;; esac
   MAP_FW_FILES="$MAP_FW_FILES $f"
-  linux_lines="$(map_clean "$f" | grep 'platform:Linux')"
-  while IFS= read -r l; do case "$l" in 19*) fw_add "$l" ;; esac; done <<< "$linux_lines"
-  while IFS= read -r l; do case "$l" in 19*) ;; *) fw_add "$l" ;; esac; done <<< "$linux_lines"
+  MAP_FW_RAW="${MAP_FW_RAW}${MAP_FW_RAW:+
+}$(map_clean "$f")"
 done
-SDLMAP="$MAP_SHIPPED"
-for part in "$MAP_FW" "$MAP_ENV" "$MAP_PM"; do
+MAP_REMAIN="$SDL_MAP_BUDGET"
+MAP_SHIPPED="$(printf '%s\n' "$MAP_SHIPPED_RAW" | map_take "$MAP_REMAIN")"; MAP_REMAIN=$((MAP_REMAIN - ${#MAP_SHIPPED} - 1))
+MAP_PM="$(printf '%s\n' "$MAP_PM_RAW" | map_take "$MAP_REMAIN")";           MAP_REMAIN=$((MAP_REMAIN - ${#MAP_PM} - 1))
+MAP_ENV="$(printf '%s\n' "$MAP_ENV_RAW" | map_take "$MAP_REMAIN")";         MAP_REMAIN=$((MAP_REMAIN - ${#MAP_ENV} - 1))
+MAP_FW="$(printf '%s\n' "$MAP_FW_RAW" | map_take "$MAP_REMAIN")"
+SDLMAP=""
+for part in "$MAP_SHIPPED" "$MAP_FW" "$MAP_ENV" "$MAP_PM"; do
   [ -n "$part" ] && SDLMAP="${SDLMAP}${SDLMAP:+
 }${part}"
 done
 if [ -n "$SDLMAP" ]; then
   export SDL_GAMECONTROLLERCONFIG="$SDLMAP"
 fi
-echo "  pad mappings: $(printf '%s\n' "$MAP_SHIPPED" | grep -c .) shipped, $(printf '%s\n' "$MAP_FW" | grep -c .) from firmware db files${MAP_FW_FILES:+ ($MAP_FW_FILES)}$([ "$MAP_FW_CUT" = 1 ] && echo ", cut to fit 100 KB"), $([ -n "$MAP_ENV" ] && echo "an inherited SDL_GAMECONTROLLERCONFIG kept" || echo "no inherited SDL_GAMECONTROLLERCONFIG"), $([ -n "$MAP_PM" ] && echo "PortMaster's sdl_controllerconfig added" || echo "no PortMaster mapping")"
+echo "  pad mappings: $(nlines "$SDLMAP") lines, ${#SDLMAP} bytes exported (cap $SDL_MAP_BUDGET); kept/offered: shipped $(nlines "$MAP_SHIPPED")/$(nlines "$MAP_SHIPPED_RAW"), firmware $(nlines "$MAP_FW")/$(nlines "$MAP_FW_RAW")${MAP_FW_FILES:+ ($MAP_FW_FILES )}, inherited SDL_GAMECONTROLLERCONFIG $(nlines "$MAP_ENV")/$(nlines "$MAP_ENV_RAW"), PortMaster sdl_controllerconfig $(nlines "$MAP_PM")/$(nlines "$MAP_PM_RAW")"
+[ -n "$SDLMAP" ] && [ "$(nlines "$SDLMAP")" -lt $(( $(nlines "$MAP_SHIPPED_RAW") + $(nlines "$MAP_FW_RAW") + $(nlines "$MAP_ENV_RAW") + $(nlines "$MAP_PM_RAW") )) ] && \
+  echo "  (lines dropped: other platforms than Linux, and whatever did not fit under the cap)"
+unset MAP_SHIPPED_RAW MAP_ENV_RAW MAP_PM_RAW MAP_FW_RAW
+
+# Is any connected joystick covered by a mapping? Decides the safety timer (section 6). GUIDs from /proc/bus/input/devices (only devices with a
+# jsN handler), compared without the name CRC (characters 5-8), against the exported text and any file named by SDL_GAMECONTROLLERCONFIG_FILE.
+PAD_COVERED=""; PAD_WHY=""
+if [ -f "$GAMEDIR/pad_lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$GAMEDIR/pad_lib.sh"
+  JOY="$(ep_joystick_guids 2>/dev/null)"
+  if [ -z "$JOY" ]; then
+    PAD_WHY="no joystick found in ${EP_PROC_INPUT_DEVICES:-/proc/bus/input/devices}"
+  else
+    while IFS= read -r jl; do
+      [ -n "$jl" ] || continue
+      g="${jl%% *}"; jn="${jl#* }"
+      hit="$(printf '%s\n' "$SDLMAP" | ep_guid_covered "$g")" && { PAD_COVERED=1; PAD_WHY="joystick '$jn' ($g) has a mapping in the exported text: $hit"; break; }
+      if [ -n "${SDL_GAMECONTROLLERCONFIG_FILE:-}" ] && [ -r "$SDL_GAMECONTROLLERCONFIG_FILE" ]; then
+        hit="$(tr -d '\r' < "$SDL_GAMECONTROLLERCONFIG_FILE" | ep_guid_covered "$g")" && { PAD_COVERED=1; PAD_WHY="joystick '$jn' ($g) has a mapping in $SDL_GAMECONTROLLERCONFIG_FILE: $hit"; break; }
+      fi
+      PAD_WHY="joystick '$jn' ($g) has no mapping"
+    done <<< "$JOY"
+  fi
+else
+  PAD_WHY="pad_lib.sh is missing from $GAMEDIR"
+fi
+echo "  pad check: ${PAD_COVERED:+COVERED, }${PAD_WHY}"
 
 # ---- 5. the binary: make it executable; a noexec SD-card mount (FAT/exFAT) gets a copy in RAM ------------------------------
 BIN="$GAMEDIR/ember_pocket_native"
 RAMDIR=""
+ES_WAS_STOPPED=0
+es_restore() {
+  # Idempotent. Also run by systemd (ExecStopPost) when this script is killed; here it is the quick path that also logs.
+  [ "$ES_WAS_STOPPED" = 1 ] || return 0
+  ES_WAS_STOPPED=0
+  [ -w /dev/tty0 ] && printf "\033c" > /dev/tty0 2>/dev/null
+  echo "  starting $ES_UNIT again"
+  if [ -f "$GAMEDIR/es_restore.sh" ]; then bash "$GAMEDIR/es_restore.sh"; else systemctl --no-block start "$ES_UNIT"; fi
+}
 cleanup() {
   [ -n "$GPTK_PID" ] && { $ESUDO_N kill "$GPTK_PID" 2>/dev/null; GPTK_PID=""; }
   if [ -n "$RAMDIR" ]; then rm -f "$RAMDIR/ember_pocket_native"; rmdir "$RAMDIR" 2>/dev/null; RAMDIR=""; fi   # only our own copy: a file and an (empty) folder
 }
 GPTK_PID=""
-trap cleanup EXIT
+trap 'cleanup; es_restore' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 [ -x "$BIN" ] || chmod 755 "$BIN" 2>/dev/null || { [ -n "$ESUDO_N" ] && $ESUDO_N chmod 755 "$BIN" 2>/dev/null; }
 "$BIN" --help >/dev/null 2>&1
 if [ "$?" = "126" ]; then
@@ -175,39 +317,52 @@ LOOK="${EMBER_POCKET_DISPLAY:-soft}"
 case "$BORDER" in handheld|full) ;; *) echo "warning: ignoring EMBER_POCKET_BORDER='$BORDER' (expected handheld or full)" >&2; BORDER=handheld ;; esac
 case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
 
-# Safety timer (see the top of this file). 0 switches it off.
+# Safety timer (see the top of this file). Armed only when no connected joystick has a mapping (section 4) and pad_ok does not exist.
+# 0 switches it off. EMBER_POCKET_TRIAL_SECS=<n> with a pad that is not mapped sets the length; pad_ok always wins.
 TRIAL="${EMBER_POCKET_TRIAL_SECS:-90}"
 case "$TRIAL" in ''|*[!0-9]*) echo "warning: ignoring EMBER_POCKET_TRIAL_SECS='$TRIAL' (expected a number of seconds)" >&2; TRIAL=90 ;; esac
 PAD_OK="$GAMEDIR/pad_ok"
-if [ "$TRIAL" -gt 0 ] && [ ! -f "$PAD_OK" ]; then
-  echo "  safety timer: ON (${TRIAL}s) until the game has been left once; the pad is not proven yet"
+if [ -f "$PAD_OK" ]; then
+  TRIAL=0; echo "  safety timer: off (pad_ok exists)"
+elif [ "$TRIAL" = 0 ]; then
+  echo "  safety timer: off (EMBER_POCKET_TRIAL_SECS=0)"
+elif [ -n "$PAD_COVERED" ]; then
+  TRIAL=0; echo "  safety timer: off (the pad is mapped, so Select+Start works)"
 else
-  TRIAL=0
-  echo "  safety timer: off ($([ -f "$PAD_OK" ] && echo "pad_ok exists" || echo "EMBER_POCKET_TRIAL_SECS=0"))"
+  echo "  safety timer: ON (${TRIAL}s): $PAD_WHY; it stops the game after ${TRIAL}s unless the player has left it by then"
 fi
 
 # ---- 7. optional input helper (OFF by default; only if the pad is not recognised): touch emberpocket/use_gptokeyb ---------------
-# gptokeyb (modern PortMaster) or oga_controls (PortMaster 2.8 on ArkOS) turn the pad into keyboard keys. UNVERIFIED on the ANS13.
+# gptokeyb (modern PortMaster; EmuELEC has /usr/bin/gptokeyb) or oga_controls (PortMaster 2.8 on ArkOS) turn the pad into keyboard keys.
+# UNVERIFIED on the ANS13.
 if [ -f "$GAMEDIR/use_gptokeyb" ] || [ "${EMBER_POCKET_GPTOKEYB:-0}" = "1" ]; then
-  GPTK="${GPTOKEYB:-}"
-  if [ -z "$GPTK" ]; then
+  GPTK_CMD=(); SUDO_PFX=()
+  [ -n "$ESUDO_N" ] && read -r -a SUDO_PFX <<< "$ESUDO_N"        # empty when root (EmuELEC); "sudo -n" otherwise
+  if [ -n "${GPTOKEYB:-}" ]; then
+    # control.txt sets GPTOKEYB to a COMMAND LINE, often several words ("sudo /opt/.../gptokeyb"): split it, do not quote it as one word.
+    read -r -a GPTK_CMD <<< "$GPTOKEYB"
+  else
     for p in "${PMDIRS[@]}"; do
-      [ -x "$p/gptokeyb" ] && { GPTK="$p/gptokeyb"; break; }
+      [ -x "$p/gptokeyb" ] && { GPTK_CMD=("${SUDO_PFX[@]}" "$p/gptokeyb"); break; }
     done
+    # EmuELEC ships it as /usr/bin/gptokeyb
+    if [ "${#GPTK_CMD[@]}" = 0 ] && command -v gptokeyb >/dev/null 2>&1; then GPTK_CMD=("${SUDO_PFX[@]}" "$(command -v gptokeyb)"); fi
   fi
   OGAC=""
   for p in "${PMDIRS[@]}"; do
     [ -x "$p/oga_controls" ] && { OGAC="$p/oga_controls"; break; }
   done
-  if [ -n "$GPTK" ] && [ -f "$GAMEDIR/emberpocket.gptk" ]; then
-    echo "  gptokeyb: $GPTK (opt-in)"
+  if [ "${#GPTK_CMD[@]}" -gt 0 ] && command -v "${GPTK_CMD[0]}" >/dev/null 2>&1 && [ -f "$GAMEDIR/emberpocket.gptk" ]; then
+    echo "  gptokeyb: ${GPTK_CMD[*]} (opt-in)"
     [ -e /dev/uinput ] && $ESUDO_N chmod 666 /dev/uinput 2>/dev/null
-    $ESUDO_N "$GPTK" "ember_pocket_native" -c "$GAMEDIR/emberpocket.gptk" &
+    "${GPTK_CMD[@]}" "ember_pocket_native" -c "$GAMEDIR/emberpocket.gptk" &
     GPTK_PID=$!
   elif [ -n "$OGAC" ]; then
-    # Same device names as PortMaster 2.8's own PortMaster.sh picks from /dev/input/by-path.
+    # Same device names as PortMaster 2.8's own PortMaster.sh (from the ANS13 SD backup): by-path of the pad, then es_input.cfg for the
+    # ODROID Go 2 ("oga" when es_input.cfg knows the GUID 190000004b4800000010000001010000, else "rk2020").
     if [ -e "/dev/input/by-path/platform-ff300000.usb-usb-0:1.2:1.0-event-joystick" ]; then OGAPAR="anbernic"
-    elif [ -e "/dev/input/by-path/platform-odroidgo2-joypad-event-joystick" ]; then OGAPAR="oga"
+    elif [ -e "/dev/input/by-path/platform-odroidgo2-joypad-event-joystick" ]; then
+      if grep -qs "190000004b4800000010000001010000" /etc/emulationstation/es_input.cfg; then OGAPAR="oga"; else OGAPAR="rk2020"; fi
     elif [ -e "/dev/input/by-path/platform-odroidgo3-joypad-event-joystick" ]; then OGAPAR="ogs"
     else OGAPAR="chi"; fi
     echo "  oga_controls: $OGAC ember_pocket_native $OGAPAR (opt-in, no gptokeyb found; key map unverified)"
@@ -220,6 +375,15 @@ fi
 
 # ---- 8. go ---------------------------------------------------------------------------------------------------------------------
 type pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
+
+if [ "$STOP_ES" = 1 ]; then
+  # Stage 2 of an EmuELEC start (section 2b): the menu goes away now, the EXIT trap and the unit's ExecStopPost bring it back.
+  ES_WAS_STOPPED=1
+  echo "  stopping $ES_UNIT"
+  if command -v timeout >/dev/null 2>&1; then timeout 20 systemctl stop "$ES_UNIT"; else systemctl stop "$ES_UNIT"; fi
+  echo "  $ES_UNIT stopped (rc $?): is-active=$(systemctl is-active "$ES_UNIT" 2>&1)"
+  sleep 1
+fi
 
 RC=0; ELAPSED=0; FIRED=0
 # run_game <label> <display look> [more program options]: one start of the program. While the safety timer is on, the program runs in
@@ -295,4 +459,5 @@ fi
 cleanup
 type pm_finish >/dev/null 2>&1 && pm_finish
 [ -w /dev/tty0 ] && printf "\033c" > /dev/tty0 2>/dev/null
+es_restore
 exit 0
