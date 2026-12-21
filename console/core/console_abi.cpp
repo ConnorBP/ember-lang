@@ -76,6 +76,8 @@ EC_API int ec_save_count(void) { return ember::console::kSaveSlots; }
 EC_API const uint8_t* ec_display(void) { return ember::console::device().disp; }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::device().lp; }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
+EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
+EC_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
 
 EC_API int ec_cart_count(void) { return ember::console::kEmbeddedCartCount; }
 EC_API const char* ec_cart_name_ptr(int i) {

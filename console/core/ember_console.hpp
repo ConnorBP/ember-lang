@@ -61,6 +61,13 @@ std::vector<std::string> registered_native_names();
 std::vector<std::string> console_native_names();
 // Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the core's own size check).
 int load_source(const char* src, size_t len, int flags);
+// "ADDR_HEX SIZE NAME" per JIT function of the current module (empty on the interpreter): the symbol map of
+// console_run --prof.
+std::string jit_code_map();
+// JIT code ranges registered process-wide (the trap-location registry) and JIT functions of the current module:
+// equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
+int jit_live_ranges();
+int jit_module_functions();
 }  // namespace debug
 
 }  // namespace ember::console
@@ -90,6 +97,13 @@ EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);
 EC_API int ec_save_count(void);   // number of int32 slots at ec_saves(): kSaveSlots (64)
 EC_API int ec_stat(int which);
+// Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8). ec_set_backend picks the backend of the NEXT load: 0 = auto
+// (the native JIT; the whole module falls back to the interpreter on any refusal), 1 = interpreter (the core's
+// default). ec_stat(16) is the backend of the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64);
+// ec_backend_reason() is why it is on the interpreter ("" on the JIT). Native only: not in the web export list,
+// where every module runs on the interpreter (ec_stat(16) is always 0).
+EC_API void ec_set_backend(int backend);
+EC_API const char* ec_backend_reason(void);
 EC_API int ec_cart_count(void);
 EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);
