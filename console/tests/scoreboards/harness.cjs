@@ -177,6 +177,13 @@ function rectHash(fb, x, y, w, h) {
   return fnv1a(rows);
 }
 
+// The reference of a run-end hint check: the cart with the number of its `SEL: BOARD n` hint replaced by a literal.
+// The same calls draw at the same cursor, so a cart whose hint prints the right number draws the same strip as the
+// reference and a cart that prints another number does not. Build it from the pristine source, never from a patched one.
+function hintRef(src, n) {
+  return patchSource(src, ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(' + n + ');']);
+}
+
 // A negative control: patch a cart source (the text must be found exactly once, or the control is stale), run the
 // check function on the patched cart, and report whether it failed (it must).
 //   negativeControl(src, [from, to] | [[from, to], ...], (patchedSrc) => boolean /* true = the check passed */)
@@ -226,4 +233,4 @@ function verify(check, name, fn, src, controls) {
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash };
+module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };

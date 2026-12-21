@@ -49,6 +49,7 @@ fn boss_take_hit() {
         g_dive_pearls += 250;
         g_dive_score += 1500;
         commit_score_live();
+        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it
         unlock_zone_gates();
         sfx_boss_die();
         sfx_victory();

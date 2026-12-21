@@ -169,7 +169,8 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
-    lb_end_hint(38);
+    // the score hint only while SELECT would post a saved Warden score; otherwise the plain hint
+    if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }
 }
 
 fn tick_title() {

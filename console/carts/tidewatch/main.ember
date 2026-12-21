@@ -72,7 +72,15 @@ fn save_progress() {
     save(SAV_BEST_DEPTH, g_best_depth);
     save(SAV_DIVES, g_dives);
     save(SAV_GATE_MASK, g_gate_mask);
-    save(SAV_CAMP_TICKS, g_camp_timed ? g_camp_ticks + 1 : 0);
+    save(SAV_CAMP_TICKS, tw_clock_val());
+}
+
+// The saved campaign clock (slot 9, ticks + 1; 0 = never timed). While a dive runs it is charged TW_CLOCK_SAVE_TICKS
+// ahead of the live clock, and the dive saves it again every TW_CLOCK_SAVE_TICKS ticks, so the saved clock is never
+// behind the live one: a reload in the middle of a dive can cost the player up to 20 s of par, and can never refund
+// time. A save that is not in a dive (the dive's end, the harbour) writes the exact clock.
+fn tw_clock_val() -> i64 {
+    return g_camp_timed ? g_camp_ticks + 1 + g_clock_pad : 0;
 }
 
 // The Global Scoreboard ranks the campaign time to the Warden: 1000, plus 10 per dive-second under par, plus 250 per
@@ -86,6 +94,14 @@ fn tw_board_score() -> i64 {
     return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(g_relic_mask & 65535);
 }
 
+// Save the Warden's board score (slot 10) and offer it from the title; a score of 0 (a save with no campaign time)
+// saves nothing.
+fn tw_wd_keep(score: i64) {
+    if (score <= 0) { return; }
+    g_wd_post = score;
+    save(SAV_WARDEN_POST, score);
+}
+
 fn commit_score_live() {
     if (g_dive_score > g_best_score) {
         g_best_score = g_dive_score;
@@ -96,6 +112,7 @@ fn commit_score_live() {
 // ---- Dive Transitions ----
 fn start_dive(zone_id: i64) {
     lb_ui_run_begin();
+    g_clock_pad = TW_CLOCK_SAVE_TICKS;
     g_dive_warden = false;
     g_dives += 1;
     player_init_dive();
@@ -111,6 +128,7 @@ fn start_dive(zone_id: i64) {
 }
 
 fn dive_finish(extracted: bool) {
+    g_clock_pad = 0;
     g_dive_extracted = extracted;
     if (extracted) {
         g_dive_score += g_dive_max_m + g_dive_pearls * 2;
@@ -123,13 +141,11 @@ fn dive_finish(extracted: bool) {
     commit_score_live();
     save_progress();
     // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
-    // or being offline then does not lose it, and the title offers it again on the next boot.
+    // or being offline then does not lose it, and the title offers it again on the next boot. The kill saved a first
+    // value (boss_take_hit); the relics picked up since then make this one final.
     let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
     lb_ui_run_end(wd_score, 0);
-    if (wd_score > 0) {
-        g_wd_post = wd_score;
-        save(SAV_WARDEN_POST, wd_score);
-    }
+    tw_wd_keep(wd_score);
     g_paused = false;
     g_minimap = false;
     g_mode_t = 0;
@@ -200,15 +216,25 @@ fn reloaded() {
 // tw_arm_wd opens the run latch for it, at boot and whenever the title is entered; tw_wd_sync settles a post that
 // was queued (also when the board was closed before the answer came) and clears the slot once it was accepted.
 fn tw_arm_wd() {
-    if (g_wd_post > 0 && !g_lb_sub_wait) { lb_ui_run_end(g_wd_post, 0); }
+    if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }
 }
 
+// A queued post is followed by the cart's own flag, g_wd_wait: lb_ui_run_begin and lb_ui_run_end (a new dive, a dive's
+// end, the title) clear the overlay's wait, and the answer may come after that. The board is the only thing that
+// queues a request, so while g_wd_wait is set the status is the post's own answer: ready clears slot 10, an error
+// keeps it (and the title offers it again).
 fn tw_wd_sync() {
     if (g_wd_post <= 0) { return; }
+    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }
     lb_ui_poll_sub();
-    if (g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post) {
+    if (!g_wd_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_wd_wait = false;
         g_wd_post = 0;
         save(SAV_WARDEN_POST, 0);
+    } else if (st == 3) {
+        g_wd_wait = false;
     }
 }
 
