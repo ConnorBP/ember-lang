@@ -72,7 +72,7 @@
   },
   "date": "2026-12-21",
   "module": "web/console/ember_console.js",
-  "moduleSha": "0f91280efc08a18e22077a5406309ae03cd5f8afcf8bf7d376726ef5d4741886",
+  "moduleShaInformational": "0f91280efc08a18e22077a5406309ae03cd5f8afcf8bf7d376726ef5d4741886",
   "stats": [
    {
     "tier": 0,

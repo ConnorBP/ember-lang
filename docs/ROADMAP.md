@@ -2165,7 +2165,14 @@ x86) remain documented above rather than queued here.
      earns 985 speed points). The measurement lives in `console/tests/scoreboards/pars/` (`calibrate.cjs`,
      `human.cjs`, `pong_bot.cjs`) and `console/tests/scoreboards/pars.json`; the Ember Pong spec pins the par to its
      rows and replays the shortest practiced win of each tier exactly. Changing a par after the boards are live
-     rescales the scores already posted.
+     rescales the scores already posted. **The board ships dark until the user chooses the rule** (A plain P75
+     `[100, 500, 530]`, B the clamp `[100, 390, 420]`, or C a capped speed term in `lb_match_points`, the only option
+     that enforces the under-1000 bound for real players): `EP_PAR_MEASURED` is 0, a won match scores 0 and posts
+     nothing (`chkUnmeasured` in the spec, with a control; every other check runs with the gate switched on). The
+     measurement is also not yet checked against real players: the practiced model wins SPARK slower than the first-time
+     one (P50 83 s against 49 s, flat shots make long rallies), so players who angle their shots may win FLAME and
+     INFERNO faster than the sample; the plan's handheld check (3 matches per tier) and an off-centre practiced variant
+     are still to do (TODO). Rule B's FLAME and INFERNO pars come from one fastest seed each (without it 400 and 445).
    - `iron_crater`: the 1P campaign `g_score`, final at game over or the stage 5 victory. 2P never scores. Crates cannot
      respawn, so it cannot be farmed.
    - `tidewatch`: campaign time to the Warden plus relics: 1000 + 10 per second under `TW_PAR_SECS` (3600, not
@@ -2175,7 +2182,10 @@ x86) remain documented above rather than queued here.
      the dive's start, at every `save_progress` in it and every 1,200 ticks, and the dive's end saves the exact value, so
      the saved clock is never behind the live one: a reload in the middle of a dive can cost up to 20 s of par (at most
      200 points) and can never refund time. That is one file write per 20 s of a dive on the handheld, not one a second.
-     A legacy save (progress, slot 9 empty) is untimed and posts nothing. The Warden's score is also saved in slot 10
+     A legacy save (progress, slot 9 empty) is untimed and posts nothing. While the board is dark (`TW_PAR_MEASURED` 0)
+     the kill saves nothing in slot 10 but still sets the zone unlock bit, so `boss_init` never runs again for that save:
+     a campaign finished before the par is measured can never post that Warden (decision open, TODO). Both dark carts
+     keep the `SEL: GLOBAL SCORES` hint and the browse screen, which can show other posts but receives none from them. The Warden's score is also saved in slot 10
      where the Warden falls (`boss_take_hit`, so a reload before the dive ends still has it) and again, final, when the
      dive ends, until the board accepts a post of it, and the title offers it again (after a reload or on the way back;
      SELECT opens initials entry, the hint reads `SEL: BOARD <score>` and is the plain hint once nothing is waiting), so
@@ -2211,9 +2221,12 @@ x86) remain documented above rather than queued here.
      before the branch, 2 seeds, 6,000 ticks of random input including SELECT), but not everything: Sunward writes its
      stage bests to slots 9..16 and caps the stage 7 per-turn +50 at `MAX_TURNS`, so a long boss fight scores less than
      it did; Glacier Slide writes best moves to slots 4..11 (and migrates a 1.1.0 save once at boot); Tidewatch writes
-     the clock to slot 9 (at the start of a dive, at its saves, every 20 s of a dive and at its end) and the Warden score
-     to slot 10; Ember Pong counts a match clock that is never drawn; and Warmlings' Cuddle Time beat now draws `SCORE`
-     where it drew `MOVES LEFT` (2026-12-21, online and offline). The identity check above predates that last change.
+     the clock to slot 9 (at the start of a dive, at its saves, every 20 s of a dive and at its end) and, once its par is
+     measured (`TW_PAR_MEASURED` 1), the Warden score to slot 10; Ember Pong counts a match clock that is never drawn; and Warmlings' Cuddle Time beat now draws `SCORE`
+     where it drew `MOVES LEFT` (2026-12-21, online and offline). The identity check above was re-run on 2026-12-21 for
+     Warmlings, Ember Pong, Tidewatch and Mosskeep (6,000 ticks, seeds 1 and 2): the first three are identical and
+     Tidewatch differs only in its slot 9 clock; random input never reaches Warmlings' results, so Cuddle Time is
+     covered by `chkEndHint` only.
    - Follow-ups: migrate the five v1 carts (`ember_pinball`, `cinder_run`, `blaze_maze`, `ridge_run`, `updraft`) to overlay
      v2 for its per-run latch; measure `TW_PAR_SECS` and `MK_PAR_SECS` (Ember Pong is done above; Tidewatch and Mosskeep
      need campaign bots that were not built: Tidewatch navigation, the drydock economy and the Warden fight, Mosskeep six
@@ -2226,7 +2239,9 @@ x86) remain documented above rather than queued here.
      `WAVE_BUDGET` in `console/tests/warmlings_test.cjs` is 29,000 ops and 15,000 literal bytes and the final cap is
      30,400 ops and 24,000 literal bytes, so wave 4 keeps its planned 1,400 ops (decision 9.9 of
      `docs/planning/plan_CART3_WARMLINGS.md`, which also records the compile times measured on node 22: 107 ms on wasm EH
-     and 269 ms on wasm2js, against the 100 ms and 350 ms gates of a cart under 30,000 ops). The earlier trims (a
+     (over the 100 ms gate, at machine load 5.8) and 269 ms on wasm2js (about 9.5 ms per 1,000 ops, not the estimated 7),
+     against the 100 ms and 350 ms gates of a cart under 30,000 ops; re-measure on a quiet machine with node 26 before
+     wave 4 and switch to the 130 / 450 ms class past 30,000 ops: TODO). The earlier trims (a
      single-buffer `lb_submit`, folding the constant `LB_BOARDS > 1` branches; about 315 ops) were not applied.
 5. **Constraints.**
    - Reuse the shared overlay and initials entry from `console/carts/cinder_run/scoreboard.ember`, with its offline

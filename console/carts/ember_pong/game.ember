@@ -390,7 +390,7 @@ fn apply_paddle_hit(bi: i64, side: i64, silent: bool) {
 // sample can: the bound is not enforced here).
 // Only a 1P win is ever scored; a loss and a 2P match end with no points, so nothing is submitted.
 fn lb_match_points() -> i64 {
-    if (g_opt == OPT_2P || g_winner != 0) { return 0; }
+    if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }
     let secs: i64 = g_match_ticks / 60;
     let par: i64 = LB_TIME_PAR_SECS[g_opt];
     let speed: i64 = (secs < par) ? (par - secs) * 5 : 0;

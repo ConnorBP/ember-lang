@@ -36,6 +36,7 @@ const root = path.resolve(args[0]);
 const modulePath = path.resolve(args[1]);
 const cart = args[2] || 'ember_pong';
 if (!BOTS[cart]) { console.error('unknown cart ' + cart); process.exit(2); }
+if (cart === 'mosskeep' || cart === 'tidewatch') { console.error('bot not built yet for ' + cart + ' (only the shared helpers in human.cjs exist; see TODO.md)'); process.exit(2); }
 const OUT = path.join(root, 'console/tests/scoreboards/pars.json');
 
 // a pool that runs tasks (in any order) and calls back with the results
@@ -126,7 +127,7 @@ async function pongMain() {
     rule: 'practiced wins only: par_t = min(ceilTo(P75_t, 5), floorTo(fastest_t + 199, 5)); P75 is nearest rank over the win times in whole seconds (g_match_ticks / 60)',
     ruleId: 'B', alternatives: { A: parA },
     PARAMS: bot.PARAMS, MODELS: Hm.MODELS, date: new Date().toISOString().slice(0, 10),
-    module: path.relative(root, modulePath), moduleSha: require('crypto').createHash('sha256').update(fs.readFileSync(modulePath)).digest('hex'),
+    module: path.relative(root, modulePath), moduleShaInformational: require('crypto').createHash('sha256').update(fs.readFileSync(modulePath)).digest('hex'),
     stats: out.tiers, medianWinScore: medScore, replay, par: parB,
     rowsFormat: '[tier, seed, lat, win, ticks, s0, s1]', rows: rows.practiced, firstRows: rows.first,
   };

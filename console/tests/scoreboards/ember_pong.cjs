@@ -10,7 +10,11 @@ const FIELDS = { mode: 'g_mode', t: 'g_t', opt: 'g_opt', s0: 'g_score0', s1: 'g_
 
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
-  const src = H.readCart(root, 'ember_pong');
+  const pristine = H.readCart(root, 'ember_pong');
+  // the cart ships with the speed-bonus rule undecided (EP_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other
+  // check runs the scoring with the gate switched on, so the formula and the measured pars stay pinned for the day it is chosen
+  const GATE = ['const EP_PAR_MEASURED: i64 = 0;', 'const EP_PAR_MEASURED: i64 = 1;'];
+  const src = H.patchSource(pristine, GATE);
   const load = (s, online, inject) => H.loadCart(M, { src: s, online, seed: 7, fields: FIELDS, inject: inject || '' });
   const noReq = (c) => c.takeRequest().type === 0;
   const PARS = /^const LB_TIME_PAR_SECS: i64\[3\] = \[(\d+), (\d+), (\d+)\];/m.exec(src).slice(1).map(Number);
@@ -240,10 +244,28 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
   ]);
   H.verify(check, 'the metric: the formula, unpaused ticks only, no loss, no 2P', chkMetric, src, [
     { name: 'counting paused ticks in g_match_ticks', patches: ['        if (g_paused) {\n            if (btnp(BTN_B)) {', '        if (g_paused) {\n            g_match_ticks += 1;\n            if (btnp(BTN_B)) {'] },
-    { name: 'letting 2P submit', patches: [['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_winner != 0) { return 0; }'], ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[g_opt > 2 ? 2 : g_opt];']] },
-    { name: 'letting a loss submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
+    { name: 'letting 2P submit', patches: [['if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (EP_PAR_MEASURED == 0 || g_winner != 0) { return 0; }'], ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[g_opt > 2 ? 2 : g_opt];']] },
+    { name: 'letting a loss submit', patches: ['if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
     { name: 'dropping the margin term', patches: ['(WIN_SCORE - g_score1) * 150', '150'] },
     { name: 'one par for every tier (LB_TIME_PAR_SECS[0])', patches: ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[0];'] },
+  ]);
+  // (z) the shipped cart: the rule is not chosen, so a won match scores 0, opens no latch and posts nothing
+  function chkUnmeasured(s0, say) {
+    const m = match(s0, { at: 120, opt: 1, other: 0 });
+    const s = m.s;
+    say(s.mode === M_END && s.winner === 0, 'a 1P FLAME win ends the match');
+    say(s.lb.runScore === 0 && !s.lb.runOpen, 'its board score is 0 and the latch stays closed (got ' + s.lb.runScore + ')');
+    let posted = 0;
+    for (let i = 0; i < 400; i++) {
+      m.c.tick([0, SELECT, A, 0, B, A][i % 6]);
+      const r = m.c.takeRequest();
+      if (r.type === 2) posted++;
+      if (r.type === 1) m.c.setStatus(2);
+    }
+    say(posted === 0, 'SELECT and A for 400 ticks after the win post nothing (' + posted + ' posts)');
+  }
+  H.verify(check, 'the speed-bonus rule is not chosen: no score is posted', chkUnmeasured, pristine, [
+    { name: 'the gate switched on', patches: GATE },
   ]);
   require('./pars/pin.cjs').pong({ root, M, H, check, src });
 };
