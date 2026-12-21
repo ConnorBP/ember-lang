@@ -658,7 +658,7 @@ ANS13 (the TODO item's done-criterion).
 
 ## 6. Out of scope this round (with the measured reason)
 
-- **48 kHz device rate (TODO point 5).**
+- **48 kHz device rate (TODO point 5): excluded this round, done afterwards in section 10.**
   - Timbre is the same at either rate: web at 48 kHz against web at 44.1 kHz is within the web's own seed spread
     (2.6).
   - The rate changes the scheduler's 735 samples per tick, its lead and its anchoring, which is PR #64's code and
@@ -699,7 +699,8 @@ Each stage ends with `pocket_audio_test` green and `tools/console_inputs_hash.sh
 
 1. **ALSA `plug` resampling** (44.1 to 48 kHz) on the ANS13: how much does it colour or band-limit the output? Find
    out by recording the device's output, or by comparing `dmix` at 48 kHz with a native 48 kHz render. This decides
-   whether TODO point 5 is worth its scheduler change.
+   whether TODO point 5 is worth its scheduler change. *Answered 2026-12-21 (section 10): the device's `plug` resamples
+   by linear interpolation (no rate plugin, no `rate_converter` set), so the change was made and now bypasses it.*
 2. **On-device CPU and cache behaviour** of the table oscillators (section 4 caveat), and whether underruns appear
    in the storm.
 3. **Which browser, and at which sample rate, does the user hear the web version?** Chromium is the reference here.
@@ -812,3 +813,151 @@ builds, with a maximum GLIBC symbol version of 2.27, and `console/linux/test_qem
 **Still open.** The listening check on the ANS13, the thread CPU and underruns over a storm run (`top -H`, `SDLAudioP2`), the 48 kHz
 and render-thread items (6), and the questions in section 8. The TODO item and ROADMAP section named in the header live on
 `docs/ans13-device-results`; they should record this section's decisions and numbers there.
+
+## 10. Device rate (48 kHz): rendering at the audio device's own rate (branch `feat/native-audio-48k`)
+
+**Why.** Measured on the ANS13 (RK3326, EmuELEC, SDL 2.28.5) on 2026-12-21 with the section 9 synth:
+- the game opened 44,100 Hz, and ALSA's hardware stream ran at 48,000 Hz, S16_LE, 2 channels, period 1,024, buffer 4,096
+  (`/proc/asound/card0/pcm0p/sub0/hw_params` during play);
+- the ALSA chain is default -> asym -> plug -> softvol -> dmix (48 kHz) -> hw:0,0. `defaults.pcm.rate_converter` is commented
+  out in `/storage/.config/asound.conf`, `alsa.conf` does not set it and `/usr/lib/alsa-lib` has no rate plugins, so `plug`
+  resamples 44.1 to 48 kHz by **linear interpolation**: it loses high frequencies and adds images the web path does not have;
+- the SDL audio thread used 5.0% of one core over 60 s of Last Ember;
+- the user said the new synth is "so much smoother" than the old one; the remaining device gap is this resampling.
+
+**Decisions.**
+1. **Which rate to open** (`pocket_sdl.cpp`, `pick_audio_rate`), in this order:
+   - `EMBER_POCKET_AUDIO_RATE` (22,050 to 96,000, or `auto`), opened without `SDL_AUDIO_ALLOW_FREQUENCY_CHANGE`;
+   - else `SDL_GetDefaultAudioInfo` (SDL 2.24 or later, checked at compile time against the headers and at run time against
+     the library), opened with the allow flag;
+   - else **48,000**.
+
+   The synth renders at the rate SDL returns (`have.freq`). If that is outside 22,050 to 96,000 Hz, the device is reopened at
+   48,000 without the flag and SDL converts. The WASAPI and CoreAudio behaviour is not verified (no such host here); the
+   design does not depend on it.
+   - Measured on the build host (SDL 2.26.5, planner): pulseaudio and pipewire report 48,000 from `SDL_GetDefaultAudioInfo`;
+     ALSA's `default` returns -1 ("not supported"), and every backend echoes the requested rate under the allow flag. So on
+     ALSA nothing in SDL reveals the device rate, and the ANS13 build links the sysroot's **SDL 2.0.9** headers, where the
+     function does not exist (`objdump -T` shows 0 references). The ANS13 gets 48 kHz from the plain default, which matches
+     dmix, so `plug` inserts no rate converter.
+   - Why 48,000: alsa-lib's dmix default, the ANS13's dmix (measured), PulseAudio and PipeWire defaults, and most WASAPI and
+     CoreAudio devices. A wrong guess costs one resampling step, today's situation reversed; the env var fixes it per device.
+   - Linking rule: a build against SDL 2.24 or later headers that is linked bind-now needs SDL 2.24 or later at run time.
+     This project's Linux builds bind lazily and the old-glibc builds never reference the symbol.
+2. **A new stdout line** `AUDIO driver=... rate=... requested=... source=env|sdl-default|default|fallback buffer=...`, printed
+   once after the device opens (not with `--quiet`). `hw_params` reads 48,000 before and after this change (dmix), so it
+   cannot show that `plug` stopped resampling; this line can. No test script compares the SDL run's whole stdout.
+3. **The scheduler at any rate.** The rate is a constructor argument (default 44,100, so 44.1 kHz behaviour is bit-identical):
+   - a note k ticks after the anchor starts `ceil(k * rate / 60)` samples later, in exact integer arithmetic: 735 per tick at
+     44.1 kHz, 800 at 48 kHz, and 534/533/533 at 32 kHz with no drift (every 60 ticks add exactly `rate`);
+   - lead, burst cap and re-anchor window scale with the rate: 529 / 1500 / 4410 at 44.1 kHz, 576 / 1632 / 4800 at 48 kHz,
+     384 / 1088 / 3200 at 32 kHz (the invariant `lead + 2 * burst < re-anchor window` holds at every rate);
+   - wavetables and noise are built once per rate (`detail::shared_for`) in the constructor, on the main thread, and the
+     scheduler caches the pointer. The scheduler is built after the device opens, so the tables exist only when audio is on.
+4. **The DSP needed no change** beyond the rate plumbing: `make_noise_buffer`, `WaveTables::build`, `lowpass_coeffs`,
+   `Envelope::init` and `Compressor::init` already took the rate. At 48 kHz the web uses the same table size (4096 x 36), a
+   288-frame compressor delay and a 48,000-sample noise buffer.
+5. **P3 limit 1.6 dB at 48 kHz** (1.0 at 44.1 kHz). Cause, measured: at 48 kHz Chromium plays each note's first 64 frames at the
+   oscillator's default 440 Hz (18 frames at 44.1 kHz; none at 32 or 96 kHz). The 13 ms `arp_pulse784` is 624 frames, so the
+   quirk is a visible share of it. The measurement prototype with the quirk copied reads 0.0 against the web, and without it 1.4;
+   native reads 1.38. Chromium's quirks stay unreplicated (3.7).
+
+**The web at 48 kHz** (`audio.js` unmodified in headless Chromium, fresh renders): first-quantum start offset per note 64 frames
+(344 of 524 stream plays) or 65 (180), against 18 at 44.1 kHz; the oscillator then runs its first 64 frames at 440 Hz.
+`compare.cjs ref` guards that every probe's logged web start sits on the model's start frame (`play + 0.012 sr`, 0.01 frame
+tolerance).
+
+**A/B results.** `audio_parity_ref.inc` now holds both rates; the 44.1 kHz data lines are byte-identical to the previous file
+(regenerated from fresh renders, probes and stream records equal). Native against Chromium at the same rate:
+
+| Check | Limit | 44.1 kHz | 48 kHz |
+|---|---|---|---|
+| P1 tonal \|RMS - web\| | 0.3 | 0.08 (kick_tri) | 0.16 (arp_pulse784) |
+| P2 noise \|RMS - web\| | 2.0 | 1.56 (hat) | 0.59 (noise_step) |
+| P3 tonal band distance | 1.0 (48 kHz: 1.6) | 0.67 | 1.38 (arp_pulse784) |
+| P4 noise band distance | 3.5 | 2.77 | 1.32 |
+| P5 sub-30 Hz excess | +10 | 6.78 | 5.35 |
+| P6 tail share | 1.5 | 0.69 | 0.38 |
+| P7 above-cutoff share | 3.0 | 2.23 | 0.81 |
+| P8 aliasing (master stage off) | -70 | -89.67 | -81.87 (saw110: the web reads -82 there too) |
+| S1 stream level | +-0.3 | +0.07 | -0.02 |
+| S2 stream shape | 0.6 | 0.40 | 0.38 |
+| S3 windows over 3 dB | 2 % | 0 % | 0 % |
+
+At 32 and 96 kHz Chromium's quirks vanish and the planner's earlier runs of the port read within 0.0 to 0.56 dB of the web at
+every check (the unmodified synth at 32 kHz with the old drifting grid slid 37 ms over 60 s; `tick_offset` removes that). These
+two rates are not in the committed reference.
+
+Single-element regressions at 48 kHz (port ablations, planner's measurement, not re-run in this change): `--osc naive`,
+`--osc blep`, `--env native`, `--level native`, `--master clip` and `--noise lfsr` each still fail at least one check with P3 at
+1.6. `--no-krate` passes at 48 kHz (the k-rate grid counts frames, independent of the rate) and still fails P4 and P5 at 44.1 kHz,
+which keeps covering it.
+
+**Checks the A/B cannot make.** A noise filter or a compressor running at the wrong rate passes the 48 kHz A/B (measured: no
+check beyond the baseline P3 moves). Direct checks in `audio_dsp_test.hpp`, run at both rates:
+- the noise voice (1760 Hz, 2 s, rate clamped at 4, so it wraps the buffer about 8 times) equals a reference built from the
+  dsp pieces at that rate **bit for bit** (0 samples differ);
+- the first nonzero output sample with the master stage on is at the compressor's pre-delay + 1: **265** at 44.1 kHz, **289** at
+  48 kHz (literals, so a formula mutation fails);
+- the wavetable geometry (4096 x 36, `lowest` = 0.5 sr / 2048, `rate_scale` = 4096 / sr), the pre-delay (264 / 288), the noise
+  buffer length, and every existing DSP check now at both rates.
+
+**Timing tests** (`pocket_audio_test`) run at 44,100, 48,000 and 32,000 Hz, with literal anchors for `tick_offset(1)`,
+`base_lead`, `max_burst` and `reanchor_ahead`, a spacing check that allows the 32 kHz grid (floor or ceil of `n * rate / 60`, no
+drift), a known-anchor exact-grid test (the expected value computed in the test, not with `tick_offset`, which an early version
+compared against itself), and a `tick_offset` unit test against `num / 60 + (num % 60 > 0)`. Two setups were tied to 44.1 kHz and
+now scale with the rate: the stall test (200 blocks at 44.1 kHz) and the stealing test (its pre-roll).
+
+**Compressor idle skip** (TODO e). On silence the compressor's detector and gain converge to a fixed point that is not gain 1, so
+the "gain == 1 skips the sine" shortcut never fires at idle. `Compressor::idle()` is true after at least 1,024 bitwise `+0.0f`
+inputs with the five carried state floats bit-identical at two consecutive 32-frame division starts; `skip(n)` then only moves the
+counters. The scheduler skips a block with no active voice. It is bit-exact: the probe stream rendered with and without it is
+bitwise equal at both rates, and 86.5 % (44.1 kHz) and 86.6 % (48 kHz) of its samples are skipped. In real play only about 2.8 %
+(planner, measured), because the music is continuous: this is an idle and menu saving, not an in-game one.
+
+**Other TODO (e) items done:** the tables pointer is cached (the per-sample static-guard check is gone); the tables are built
+only when audio is on (`--no-audio`, a failed `SDL_INIT_AUDIO` or a failed open never construct a scheduler); `pocket_audio_render`
+`--verify-comp` and `--verify-tap` run the shipped `dsp::Compressor` (comp44 -153.0 dB, comp48 -152.4 dB, tap normal44 -155.8 dB,
+tap normal48 -154.5 dB residual), and its native engine now takes `--rate`.
+
+**Mutations, all run in this change** (each against the full `pocket_audio_test`; "fails" lists what failed):
+
+| Mutation | Result |
+|---|---|
+| `tick_offset` floors instead of ceil | fails: unit test at 32,000 and 22,050, the constants at 32 kHz, exact grid at 32 kHz |
+| `tick_offset` = `k * (sr / 60)` | fails: 39 checks (every 32 kHz spacing, the unit test, the constants, the grid) |
+| `tick_offset` = `k * 735` | fails: 131 checks (every 48 and 32 kHz spacing, the catch-up runs) |
+| `base_lead_(529)` | fails: the constants at 48 and 32 kHz only (test (3)'s `now + lead` is self-consistent, hence the literals) |
+| `max_burst_(1500)` | fails: the constants, and "lead leaves room" at 32 kHz |
+| `reanchor_ahead_(4410)` | fails: the constants at 48 and 32 kHz |
+| wavetables built for 44,100 | fails: P3 37.92, P8, S1 +0.40, S2 2.98, S3 43 %, and every dsp aliasing check |
+| `env.init(..., 44100)` | fails: P1 0.51, P3 1.89, P6 14.26, S1 -0.37, timing checks, and the bit-exact noise voice |
+| noise biquad at 44,100 | fails: the bit-exact noise voice only (95,999 of 96,000 samples differ); the A/B passes |
+| `comp_.init(44100)` | fails: the onset check only (265 at 48 kHz); the A/B passes |
+| `make_noise_buffer(44100)` | fails: the bit-exact noise voice only (84,975 samples differ) |
+| idle skip with a zero run of 1, not 1,024 | fails: bit-exactness at both rates |
+| `skip()` does not advance `frame_` | fails: bit-exactness at 44.1 kHz only (the division phase happens to survive at 48 kHz) |
+| the idle skip never engages | fails: "more than 50 % skipped" at both rates |
+| `voice_sample` clamps the pitch at `0.5 * 44100` | **not detected**: the clamp is `min(f, 0.5 sr)` and no tonal note above 22,050 Hz exists at the tested rates, so it is equivalent at 44.1 and 48 kHz and would only matter below 44.1 kHz (an untested rate in the oscillators) |
+
+**CPU on the host** (`pocket_audio_render --bench`, 60 s of Last Ember): 39.6 ns per frame at 44.1 kHz and 39.2 at 48 kHz, i.e.
+0.173 % and 0.188 % of one core. The idle skip does not change these (the music plays continuously). On the device the planner's
+estimate is 5.0 % of one core growing by 48 / 44.1 to about 5.4 %. That is far below the plan's 25 % threshold for a render thread,
+so **item 6 (the render thread) and open item (d) stay open and unneeded**; the +4 dB excess in the 11 to 22 Hz octave is unrelated
+to the rate and stays open.
+
+**Old-glibc / ANS13 build.** The aarch64 old-glibc `ember_pocket_native` builds with a maximum GLIBC symbol version of 2.27 and
+0 references to `SDL_GetDefaultAudioInfo` (the SDL 2.0.9 headers compile that path out), and `console/linux/test_qemu_oldglibc.sh`
+passes steps 1 to 5 (see the hand-off for the log). `pocket_audio_test` does not link in that CMake build (plan section 9: no
+`glibc_compat.c` in its target) and is not run under it. The web-module stamp is unchanged
+(`tools/console_inputs_hash.sh . wasm` 8c07874a..., `wasm2js` be0c9d5f...): no stamped input changed.
+
+**Device checklist (the maintainer runs it; agents do not connect to the ANS13).**
+1. Build with `tools/package_ans13.sh` from the old-glibc build.
+2. Start the game from a terminal. Expect `AUDIO driver=alsa rate=48000 requested=48000 source=default buffer=512`.
+3. Check `top -H` over 60 s of Last Ember, storm included: `SDLAudioP2` at about 5 to 6 % of one core, and no underruns (no `XRUN`
+   or dropout logs).
+4. Listen A/B: `EMBER_POCKET_AUDIO_RATE=44100` (the old path through the linear `plug`) against the default 48 kHz; thunder and
+   the hat first.
+5. Optional: with `SDL_AUDIODRIVER=alsa`, `/proc/asound/card0/pcm0p/sub0/hw_params` should read 48000 in both cases (dmix); only the
+   `AUDIO` line and the ear tell the paths apart.
