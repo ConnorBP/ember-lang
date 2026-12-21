@@ -60,7 +60,11 @@ const INJECT = `let sbx_c: i64 = load(${S_OP});
 
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
-  const src = H.readCart(root, 'tidewatch');
+  const pristine = H.readCart(root, 'tidewatch');
+  // the cart ships with its par unmeasured (TW_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other check
+  // runs the scoring with the gate switched on, so the formula stays pinned for the day the par is measured
+  const GATE = ['const TW_PAR_MEASURED: i64 = 0;', 'const TW_PAR_MEASURED: i64 = 1;'];
+  const src = H.patchSource(pristine, GATE);
   const load = (s, online, seed) => H.loadCart(M, { src: s, online, seed: seed || 42, fields: FIELDS, inject: INJECT });
   const noReq = (c) => c.takeRequest().type === 0;
   const cmd = (c, op, a, b) => { c.setSave(S_OP, op); c.setSave(S_A, a || 0); c.setSave(S_B, b || 0); return c.tick(0); };
@@ -671,6 +675,26 @@ module.exports = async function run(ctx) {
     say(s.lb.open && !s.lb.runMode, 'and its SELECT is browse only');
   }
 
+  // (z) the shipped cart: the par is not measured, so the Warden's dive scores 0, opens no latch and posts nothing
+  function chkUnmeasured(s0, say) {
+    const c = load(s0, true);
+    toDive(c);
+    let s = toVictory(c, 60 * 1234 + 17, 0x1f0f);
+    say(s.mode === M_VICTORY && s.warden === 1, 'the Warden\'s dive ends');
+    say(s.lb.runScore === 0 && !s.lb.runOpen && s.board === 0, 'its board score is 0 and the latch stays closed (got ' + s.lb.runScore + ')');
+    let posted = 0;
+    for (let i = 0; i < 400; i++) {
+      s = c.tick([0, SELECT, A, 0, B, A][i % 6]);
+      const r = c.takeRequest();
+      if (r.type === 2) posted++;
+      if (r.type === 1) c.setStatus(2);
+    }
+    say(posted === 0, 'SELECT and A for 400 ticks post nothing (' + posted + ' posts)');
+    say(c.saves()[10] === 0, 'no Warden post is saved in slot 10');
+  }
+  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
+    { name: 'the par gate switched on', patches: GATE },
+  ]);
   H.verify(check, 'offline: SELECT never opens the board; the dive minimap key is kept', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        // initials entry', 'if (btnp(SELECT)) {\n        // initials entry'] },
     { name: 'dropping the lb_available() guard on the victory SELECT', patches: ['g_dive_warden && btnp(SELECT) && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT)) {'] },

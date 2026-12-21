@@ -38,7 +38,13 @@ function pong(ctx) {
       say(st.n >= 24, 'tier ' + t + ' has at least 24 recorded wins (' + st.n + ')');
       say(5 * (rec.par[t] - st.fastest) < 1000, 'the fastest recorded win of tier ' + t + ' (' + st.fastest + ' s) earns under 1000 speed points against the par ' + rec.par[t]);
     }
-    const med = rec.medianWinScore;
+    // the median win score per tier, recomputed from the rows and the par (not read from the recorded medians)
+    const med = [0, 1, 2].map((t) => {
+      const ws = rec.rows.filter((x) => x[0] === t && x[3] === 1)
+        .map((x) => (t + 1) * 1000 + (7 - x[6]) * 150 + 5 * Math.max(0, rec.par[t] - Math.floor(x[4] / 60))).sort((a, b) => a - b);
+      return Hm.nearestRank(ws, 0.5);
+    });
+    say(same(med, rec.medianWinScore), 'the recorded median win scores are the ones recomputed from the rows and the par (' + med.join(', ') + ')');
     say(med[0] < med[1] && med[1] < med[2], 'the median recorded win score rises strictly with the tier (' + med.join(', ') + ')');
   }
   H.verify(check, 'the Ember Pong pars are the measured ones (per tier, from the committed runs)', chkRows, src, [

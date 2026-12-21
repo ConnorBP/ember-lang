@@ -2,7 +2,7 @@
   "kind": "game",
   "slug": "star_hopper",
   "title": "Star Hopper",
-  "author": "Community",
+  "author": "Ember Team",
   "tag": "ACTION",
   "summary": "Leap across drifting starfields in low gravity with bounce pads, star-hop jets, and comet hazards.",
   "changelog": "Global scoreboard (SELECT on the title or the over screen, online): your run score is posted when the run ends.",
@@ -14,9 +14,9 @@
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "7eb07ed46f22e23a43a74300705a0b05661ea920ab15cd2e53b24315d3c9ab51",
-  "official": false,
-  "pubkey": "",
-  "signature": "",
+  "official": true,
+  "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
+  "signature": "7652955c19e40e4bf3fbcfef44bcff687232f0f37dcbd83ca7cca9bb567ad8dbc19bdc6e6234f6bdd48a2432dfbe6d5aeafe25c3d19bfc90a0d4e14040570509",
   "cart_url": "carts/star_hopper/cart.ember",
   "icon_url": "carts/star_hopper/icon.bmp"
 }

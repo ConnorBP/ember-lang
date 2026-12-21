@@ -55,7 +55,11 @@ const won = (base, hp, ticks) => base + 1000 + hp * 150 + 5 * Math.max(0, MK_PAR
 
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
-  const src = H.readCart(root, 'mosskeep');
+  const pristine = H.readCart(root, 'mosskeep');
+  // the cart ships with its par unmeasured (MK_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other check
+  // runs the scoring with the gate switched on, so the formula stays pinned for the day the par is measured
+  const GATE = ['const MK_PAR_MEASURED: i64 = 0;', 'const MK_PAR_MEASURED: i64 = 1;'];
+  const src = H.patchSource(pristine, GATE);
   const load = (s, online, seed) => H.loadCart(M, { src: s, online, seed: seed || 42, fields: FIELDS, inject: INJECT });
   const noReq = (c) => c.takeRequest().type === 0;
   const cmd = (c, op, a, b) => { c.setSave(S_OP, op); c.setSave(S_A, a || 0); c.setSave(S_B, b || 0); return c.tick(0); };
@@ -316,6 +320,31 @@ module.exports = async function run(ctx) {
     say(later.ticks === after.ticks + 60, 'play time keeps rising after a retry (+' + (later.ticks - after.ticks) + ' in 60 ticks)');
   }
 
+  // (z) the shipped cart: the par is not measured, so a finished run scores 0, opens no latch and posts nothing
+  function chkUnmeasured(s0, say) {
+    const c = load(s0, true);
+    startRun(c);
+    cmd(c, 3);
+    let s = toVictory(c, 5, 60 * 600);
+    say(s.mode === M_VICTORY, 'the sanctum screen is reached');
+    say(s.lb.runScore === 0 && !s.lb.runOpen && s.board1 === 0, 'its board score is 0 and the latch stays closed (got ' + s.lb.runScore + ')');
+    let posted = 0;
+    for (let i = 0; i < 400; i++) {
+      s = c.tick([0, SELECT, A, 0, B, A][i % 6]);
+      const r = c.takeRequest();
+      if (r.type === 2) posted++;
+      if (r.type === 1) c.setStatus(2);
+    }
+    say(posted === 0, 'SELECT and A for 400 ticks post nothing (' + posted + ' posts)');
+    const d = load(s0, true);
+    startRun(d);
+    cmd(d, 3);
+    s = toOver(d);
+    say(s.mode === M_OVER && s.lb.runScore === 0 && !s.lb.runOpen, 'a lost run scores 0 and opens no latch either');
+  }
+  H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
+    { name: 'the par gate switched on', patches: GATE },
+  ]);
   H.verify(check, 'offline: SELECT never opens the board; it stays the debug key everywhere', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (lb_available() != 0 && g_mode == M_TITLE) {', 'if (g_mode == M_TITLE) {'] },
     { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {', 'if ((g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {'] },

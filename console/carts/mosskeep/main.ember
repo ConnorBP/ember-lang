@@ -129,6 +129,7 @@ fn mk_bits4(m: i64) -> i64 {
 }
 
 fn mk_board_score(won: bool) -> i64 {
+    if (MK_PAR_MEASURED == 0) { return 0; }
     let mut s: i64 = 0;
     for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
         if (rm_sw_done[r] != 0) { s += 150; }

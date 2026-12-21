@@ -240,7 +240,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
   ]);
   H.verify(check, 'the metric: the formula, unpaused ticks only, no loss, no 2P', chkMetric, src, [
     { name: 'counting paused ticks in g_match_ticks', patches: ['        if (g_paused) {\n            if (btnp(BTN_B)) {', '        if (g_paused) {\n            g_match_ticks += 1;\n            if (btnp(BTN_B)) {'] },
-    { name: 'letting 2P submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_winner != 0) { return 0; }'] },
+    { name: 'letting 2P submit', patches: [['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_winner != 0) { return 0; }'], ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[g_opt > 2 ? 2 : g_opt];']] },
     { name: 'letting a loss submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
     { name: 'dropping the margin term', patches: ['(WIN_SCORE - g_score1) * 150', '150'] },
     { name: 'one par for every tier (LB_TIME_PAR_SECS[0])', patches: ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[0];'] },

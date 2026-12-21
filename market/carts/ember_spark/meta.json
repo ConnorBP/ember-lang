@@ -2,7 +2,7 @@
   "kind": "game",
   "slug": "ember_spark",
   "title": "Ember Spark",
-  "author": "Community",
+  "author": "Ember Team",
   "tag": "ARCADE",
   "summary": "Catch falling embers and gold sparks, dodge ash, and chain combos to keep the forge alive.",
   "changelog": "Global scoreboard (SELECT on the title or the over screen, online): your run score is posted when the forge goes out.",
@@ -14,9 +14,9 @@
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "d705a415bdf2bead28b744884304f2d79c003dce28b5691ae7b00f1e2dec9a22",
-  "official": false,
-  "pubkey": "",
-  "signature": "",
+  "official": true,
+  "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
+  "signature": "24f7ca6210c5bbe157ebbca5109ada67c1485751ba062bf7f9e1a596ff6613b5c094b82591d385a21f82034dd0739c7db3f8ae628b87902280a01a81d6d20806",
   "cart_url": "carts/ember_spark/cart.ember",
   "icon_url": "carts/ember_spark/icon.bmp"
 }

@@ -88,7 +88,7 @@ fn tw_clock_val() -> i64 {
 // ticks where the bathysphere is steered, so pause and the minimap cost nothing. A save made before the clock
 // existed has no campaign time, so it posts nothing.
 fn tw_board_score() -> i64 {
-    if (!g_camp_timed) { return 0; }
+    if (!g_camp_timed || TW_PAR_MEASURED == 0) { return 0; }
     let secs: i64 = g_camp_ticks / 60;
     let under: i64 = TW_PAR_SECS - secs;
     return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(g_relic_mask & 65535);

@@ -33,6 +33,9 @@ const SELECT: i64 = 7;
 // ---- Global Scoreboard (board "main": the run's one-time progress, see mk_board_score) ----
 const LB_SAV_TAG0: i64 = 58;   // save slots 58..63 hold the player's tag
 const LB_BOARDS: i64 = 1;
+// Set to 1 only once MK_PAR_SECS comes from simulated play ("Measure first", user 2026-12-21): until then the board
+// scores 0, so no run is posted (the latch never opens). A par changed after boards are live rescales every score.
+const MK_PAR_MEASURED: i64 = 0;
 const MK_PAR_SECS: i64 = 1800; // play-seconds of par for the victory time bonus (5 points per second under par)
 fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
 fn lb_cart_board_label(i: i64) { text("MAIN"); }
