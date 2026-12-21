@@ -2420,3 +2420,29 @@ x86) remain documented above rather than queued here.
      - Pass the URL in the preview.
      - Check on the device, over Wi-Fi, that `curl` and a CA bundle exist and that the index, a download and a leaderboard post work. Offline behaviour stays unchanged.
      - Then ship the JIT build as the packaged port (Stage 5 of `docs/planning/plan_CONSOLE_JIT.md`). Its trust rule (D1) decides which installed Market carts run on the JIT.
+
+## New Game: 3D First-Person Block-Building Survival Sandbox (user-requested 2026-12-21)
+
+The user, 2026-12-21: "Let's add another game to our to-do list. Let's make Minecraft". Asked which view, the user chose **3D first person** over the recommended 2D side view and over top-down/isometric.
+
+**An original game in the genre, not a copy.** It is our own game: mine blocks, gather, craft tools, build, and survive the nights. It gets its own name, its own block set and art, its own creatures, its own music and its own world. It must not use Minecraft's name, characters or mobs, block textures, sounds, UI or look. The working title is chosen with the user later.
+
+**The constraint that decides the design:** Ember Pocket draws a 160 x 144 screen in 16 fixed colours at 60 Hz. Native builds run carts on the JIT (PR #70; the default flips in Stages 2 and 5 of plan_CONSOLE_JIT.md). The web stays on the ThinIR interpreter, where the wasm2js fallback cuts off at 8 ms a tick (about 28,000 instrumented units). A per-pixel voxel raycaster at full resolution is far over that budget on the web. The existing pseudo-3D carts (Cinder Run, Blaze Maze) show what fits today.
+
+**Step 0, a feasibility spike, before any game design.** Prototype a voxel renderer on the console and measure it on the web interpreter (wasm and wasm2js) and on the JIT (x64, and the ANS13 under QEMU and on the device). Options to compare:
+1. A cart-side DDA voxel raycaster at a reduced internal resolution (for example 80 x 72, or a column renderer that casts one ray per column and walks the vertical span), with a short view distance and a chunked world.
+2. A new console draw primitive (in console/core, so both the web and native get it) that rasterises or raycasts a small voxel volume in native code: this moves the heavy loop out of the cart's tick budget, but it is a console API change with its own review.
+3. Fallbacks if neither fits: a lower frame rate for the 3D view, or the 2D side view the user was offered.
+The spike reports ticks and units per frame at each resolution and view distance, on each platform, with renders, and the user picks the approach before the game is planned.
+
+**Then, the usual cart plan:** world generation (terrain, caves, ores, water), the block and item set, mining and placing with a readable 16-colour block palette and a crosshair, crafting, a day and night cycle with creatures at night, health and hunger or a lighter survival layer, saves (chunk deltas within the console's save size), music and sound, a 24x24 icon, the bootloader, catalog and Market link, a global `lb_*` scoreboard if a scored mode fits, and full web, native and QEMU verification. The user's bar applies: every system must give real decisions, not filler (see the Steamworks feedback).
+
+**Controls: use the device's analog sticks (user, 2026-12-21: "Utilize the additional joysticks on our device for this one.")** The left stick moves and strafes, the right stick looks (turns and pitches the camera), and the face and shoulder buttons mine, place, jump, and open the inventory and crafting. Today a cart cannot read any of this: the console API has 8 digital buttons (`btn`/`btnp`, 0..7), and the native frontend (`console/native/pocket_sdl.cpp` `buttons()`) folds the left stick into the D-pad bits past a 12,000 deadzone and never reads the right stick, the triggers, X/Y or the shoulders (L1+R1 together is the frontend's screen-look chord). So the game needs a console input extension first, its own reviewed step in console/core (a stamped web input):
+1. Analog axes, for example `stick(n: i64, axis: i64) -> i64` returning -127..127 after a deadzone, for stick 0 (left) and stick 1 (right). The left stick still also drives the D-pad bits, so existing carts are unchanged.
+2. More buttons beyond 0..7: X, Y, L1, R1, and L2/R2 (digital, or analog triggers through `stick`). `btn` and `btnp` keep returning false for numbers a frontend lacks, so carts must offer a fallback layout.
+3. Every frontend: native SDL (GameController axes and buttons, and the raw-joystick fallback); the web (the Gamepad API's axes and buttons, plus a keyboard and mouse fallback: WASD-style movement and arrow-key or pointer-lock look); `console_run` and the headless harness (scripted axis input, so bots and tests can drive the camera); and the replay and input formats.
+4. A device check on the ANS13: which axes, triggers and buttons SDL reports through its controller mapping (EmuELEC's gamecontrollerdb), with the deadzone and the centre drift measured, before the layout is fixed.
+5. The L1+R1 screen-look chord must keep working without stealing single shoulder presses from carts.
+Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
+
+**Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
