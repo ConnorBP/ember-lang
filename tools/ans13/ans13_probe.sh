@@ -10,6 +10,12 @@ SELF="${BASH_SOURCE[0]:-$0}"
 DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
 OUT="$DIR/probe.txt"
 BIN="$DIR/ember_pocket_native"
+# A read-only card must not make the probe print "written" for a file that is not there: try the card, then /tmp.
+if ! : > "$OUT" 2>/dev/null; then
+  echo "Ember Pocket Probe: cannot write $OUT, trying /tmp/ember_probe.txt"
+  OUT="/tmp/ember_probe.txt"
+fi
+GUIDS=()          # every SDL GUID printed below, looked up in the firmware's gamecontrollerdb.txt files afterwards
 
 sect() { printf '\n===== %s =====\n' "$1"; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -18,8 +24,9 @@ tmo() { if have timeout; then timeout 5 "$@"; else "$@"; fi; }
 
 # SDL 2.0.x builds the joystick GUID of an evdev pad from bus/vendor/product/version, each 16 bit little endian, zero-padded.
 # (From memory of SDL's linux joystick code, not verified for 2.0.9 on the device: when vendor or product is 0, SDL instead puts the
-# first 12 bytes of the device NAME after the bus. Both forms are printed then, so the right one can be told from the log of an
-# SDL program; treat the GUID lines as approximate.)
+# first 11 bytes of the device NAME (SDL copies 11 characters and a NUL into the 12 bytes after the bus) instead. Both forms are
+# printed then, so the right one can be told from the log of an SDL program. Newer SDL versions also store a CRC of the name in
+# bytes 2-3, which is NOT computed here. Treat the GUID lines as approximate.)
 sdl_guid() { # bus vendor product version (hex, as in /proc/bus/input/devices)
   local b=$((16#$1)) v=$((16#$2)) p=$((16#$3)) r=$((16#$4))
   printf '%02x%02x0000%02x%02x0000%02x%02x0000%02x%02x0000' \
@@ -27,7 +34,7 @@ sdl_guid() { # bus vendor product version (hex, as in /proc/bus/input/devices)
 }
 sdl_name_guid() { # bus name
   local b=$((16#$1)) hx
-  hx="$(printf '%s' "$2" | head -c 12 | od -An -tx1 | tr -d ' \n')"
+  hx="$(printf '%s' "$2" | head -c 11 | od -An -tx1 | tr -d ' \n')"
   while [ "${#hx}" -lt 24 ]; do hx="${hx}00"; done
   printf '%02x%02x0000%s' $((b & 255)) $((b >> 8)) "$hx"
 }
@@ -46,6 +53,13 @@ uname -a 2>&1
 [ -r /proc/device-tree/compatible ] && { printf 'device-tree compatible: '; tr '\0' ' ' < /proc/device-tree/compatible; echo; }
 grep -m6 -E '^(model name|Features|CPU implementer|CPU part|Hardware)' /proc/cpuinfo 2>&1
 have nproc && echo "cores: $(nproc)"
+
+sect "userland bitness (uname -m shows only the kernel)"
+printf '/bin/sh first bytes: '; od -An -tx1 -N5 /bin/sh 2>&1
+bc="$(od -An -tx1 -j4 -N1 /bin/sh 2>/dev/null | tr -d ' ')"
+case "$bc" in 02) echo "ELF class 02 = 64-bit userland (the aarch64 port binary can run)" ;; 01) echo "ELF class 01 = 32-bit userland (the aarch64 port binary will NOT run)" ;; *) echo "ELF class: unknown ('$bc')" ;; esac
+have file && file -L /bin/sh 2>&1
+echo "ld.so: $(ls /lib/ld-linux-aarch64.so.1 /lib64/ld-linux-aarch64.so.1 /lib/ld-linux-armhf.so.3 2>/dev/null | tr '\n' ' ')"
 
 sect "glibc (ldd --version)"
 if have ldd; then ldd --version 2>&1 | head -2; else echo "no ldd"; fi
@@ -112,9 +126,11 @@ if [ -r /proc/bus/input/devices ]; then
                [ -f "$DIR/gamecontrollerdb.txt" ] && grep -qi "^$g," "$DIR/gamecontrollerdb.txt" && known="YES (in gamecontrollerdb.txt)"
                echo "device: $name | handlers:$handlers | Bus=$bus Vendor=$ven Product=$pro Version=$ver"
                echo "SDL GUID (vendor/product form, approximate): $g | in shipped db: $known"
+               GUIDS+=("$g")
                if [ $((16#${ven:-0})) -eq 0 ] || [ $((16#${pro:-0})) -eq 0 ]; then
                  gn="$(sdl_name_guid "$bus" "${name//\"/}" 2>/dev/null)"
                  echo "SDL GUID (name form, used by SDL when vendor or product is 0, approximate): $gn"
+                 GUIDS+=("$gn")
                fi
              fi
            fi
@@ -124,6 +140,64 @@ if [ -r /proc/bus/input/devices ]; then
   echo "-- full /proc/bus/input/devices"
   cat /proc/bus/input/devices 2>&1
 fi
+
+sect "EmulationStation input config (es_input.cfg): the real SDL deviceName / deviceGUID and the button, hat or axis ids"
+ESDIRS=(/etc/emulationstation "$HOME/.emulationstation" /storage/.emulationstation /storage/.config/emulationstation /home/ark/.emulationstation)
+esfound=0
+for d in "${ESDIRS[@]}"; do
+  f="$d/es_input.cfg"
+  if [ -r "$f" ]; then
+    esfound=1
+    echo "-- $f ($(wc -c < "$f" 2>/dev/null) bytes)"
+    head -n 400 "$f" 2>&1
+  fi
+done
+[ "$esfound" = 0 ] && echo "no es_input.cfg in: ${ESDIRS[*]}"
+
+sect "EmulationStation systems (es_systems.cfg): the ports stanza (path and command) = where the Ports menu looks"
+esfound=0
+for d in "${ESDIRS[@]}"; do
+  f="$d/es_systems.cfg"
+  if [ -r "$f" ]; then
+    esfound=1
+    echo "-- $f"
+    awk '/<system>/ {buf=""; on=1} on {buf=buf $0 "\n"} /<\/system>/ {if (on && buf ~ /<name>ports<\/name>/) printf "%s", buf; on=0; buf=""}' "$f" 2>&1
+    echo "(lines mentioning ports in this file: $(grep -c -i 'ports' "$f" 2>/dev/null))"
+  fi
+done
+[ "$esfound" = 0 ] && echo "no es_systems.cfg in: ${ESDIRS[*]}"
+
+sect "ports folder layout (is there a ports_scripts folder next to ports?)"
+for r in "$DIR/../.." /roms /storage/roms /roms2 /userdata/roms; do
+  [ -d "$r" ] || continue
+  echo "-- $(cd "$r" 2>/dev/null && pwd): ports=$([ -d "$r/ports" ] && echo yes || echo no) ports_scripts=$([ -d "$r/ports_scripts" ] && echo yes || echo no)"
+  for sub in ports ports_scripts; do
+    if [ -d "$r/$sub" ]; then
+      printf '   %s: %s entries; .sh files: ' "$sub" "$(ls "$r/$sub" 2>/dev/null | wc -l)"
+      for x in "$r/$sub"/*.sh; do [ -f "$x" ] && printf '[%s] ' "${x##*/}"; done
+      echo
+    fi
+  done
+done
+
+sect "firmware gamecontrollerdb.txt files and whether the GUIDs above are in them"
+dbs=()
+for f in /opt/inttools/gamecontrollerdb.txt /storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt /usr/share/sdl2-gamecontrollerdb/gamecontrollerdb.txt \
+         /usr/share/SDL_GameControllerDB/gamecontrollerdb.txt /roms/tools/PortMaster/gamecontrollerdb.txt /roms2/tools/PortMaster/gamecontrollerdb.txt \
+         /storage/roms/tools/PortMaster/gamecontrollerdb.txt /opt/system/Tools/PortMaster/gamecontrollerdb.txt /opt/tools/PortMaster/gamecontrollerdb.txt \
+         "${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster/gamecontrollerdb.txt" "$DIR/../tools/PortMaster/gamecontrollerdb.txt" \
+         "$DIR/../../tools/PortMaster/gamecontrollerdb.txt" /roms/ports/PortMaster/gamecontrollerdb.txt /storage/roms/ports/PortMaster/gamecontrollerdb.txt; do
+  [ -r "$f" ] && dbs+=("$f")
+done
+if [ "${#dbs[@]}" = 0 ]; then echo "no gamecontrollerdb.txt found at the usual places"; fi
+for f in "${dbs[@]}"; do
+  echo "-- $f: $(wc -l < "$f" 2>/dev/null) lines, $(grep -c 'platform:Linux' "$f" 2>/dev/null) Linux lines, $(grep -c '^19' "$f" 2>/dev/null) bus-0x19 (handheld) lines"
+  for g in "${GUIDS[@]}"; do
+    m="$(grep -i "^$g" "$f" 2>/dev/null | head -2)"
+    echo "   $g: ${m:-not in this file}"
+  done
+done
+[ "${#GUIDS[@]}" = 0 ] && echo "(no joystick GUIDs were computed above)"
 
 sect "display (framebuffer / DRM)"
 for fb in /sys/class/graphics/fb*; do
@@ -150,7 +224,10 @@ for c in /opt/system/Tools/PortMaster /opt/tools/PortMaster "${XDG_DATA_HOME:-$H
   fi
 done
 echo "control.txt found anywhere: $([ "$found" = 1 ] && echo YES || echo NO)"
-for g in /opt/inttools/gptokeyb /opt/system/Tools/PortMaster/gptokeyb /opt/tools/PortMaster/gptokeyb; do [ -e "$g" ] && echo "gptokeyb: $g"; done
+for pd in /opt/inttools /opt/system/Tools/PortMaster /opt/tools/PortMaster /roms/tools/PortMaster /roms2/tools/PortMaster /storage/roms/tools/PortMaster \
+          /roms/ports/PortMaster /storage/roms/ports/PortMaster "${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster" "$DIR/../tools/PortMaster" "$DIR/../../tools/PortMaster" "$DIR/../PortMaster"; do
+  for h in gptokeyb oga_controls; do [ -e "$pd/$h" ] && echo "$h: $pd/$h $([ -x "$pd/$h" ] && echo '(executable)' || echo '(NOT executable)')"; done
+done
 [ -e /dev/uinput ] && ls -l /dev/uinput
 
 sect "environment (display/audio drivers)"
@@ -164,6 +241,10 @@ echo
 echo "end of probe"
 } > "$OUT" 2>&1
 
-echo "Probe written: $OUT"
+if [ -s "$OUT" ]; then
+  echo "Probe written: $OUT"
+else
+  echo "Probe FAILED: $OUT was not written (is the card read-only?)"
+fi
 sleep 3
 exit 0
