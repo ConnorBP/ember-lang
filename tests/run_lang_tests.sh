@@ -284,6 +284,9 @@ for spec in "runtime_audit_semantics.ember:77" "runtime_cast_regressions.ember:4
             "runtime_struct_reassign_single.ember:42" \
             "runtime_struct_reassign_loop.ember:50" \
             "runtime_struct_reassign_multi.ember:3" \
+            "runtime_many_params_i64.ember:21" \
+            "runtime_many_params_mixed.ember:14" \
+            "runtime_many_params_struct_throw.ember:12" \
             "sema_valid_basics.ember:6" "sema_valid_defer_local_ref.ember:94" \
             "sema_valid_priv_fn_intra_module.ember:42" \
             "valid_constexpr.ember:49" "valid_constexpr_recursive.ember:55" \

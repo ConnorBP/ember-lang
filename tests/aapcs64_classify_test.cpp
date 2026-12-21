@@ -350,6 +350,158 @@ int main() {
               "(control) PairF[1] (by-value elements) is a 2 x f64 HFA");
     }
 
+    // === GA-PLAT-01: stack arguments (the Aapcs64State overload, AAPCS64 stage C) ===
+    {
+        Type* sl = new Type(); sl->prim = Prim::I64; sl->is_slice = true; sl->elem = std::make_shared<Type>(*i64t);
+        Type* pairt = make_struct_type("Pair");
+        Type* vec3t = make_struct_type("Vec3");
+        Type* bigt = make_struct_type("Big");
+        Type* i32t = make_scalar(Prim::I32);
+        Type* boolt = make_scalar(Prim::Bool);
+        Type* f64t = make_scalar(Prim::F64);
+
+        // 1. i64 x 12: the first 8 in x0-x7, then 8-byte slots at 0, 8, 16, 24
+        {
+            Aapcs64State st; bool ok = true;
+            for (int i = 0; i < 12; ++i) {
+                auto c = classify_aapcs64_arg(i64t, &structs, st);
+                if (i < 8) ok = ok && !c.on_stack && c.slots.size() == 1 && c.slots[0].reg_index == i;
+                else ok = ok && c.on_stack && c.slots.empty() && c.stack_off == (i - 8) * 8 && c.stack_size == 8;
+            }
+            check(ok && st.gp == 8 && st.stack == 32, "12 x i64 -> x0-x7 then stack offsets 0,8,16,24");
+        }
+        // 2. slice at gp=7 straddles: the WHOLE slice goes to the stack, NGRN=8
+        //    (C.13), so the following scalar is also stacked right after it.
+        {
+            Aapcs64State st; st.gp = 7;
+            auto c = classify_aapcs64_arg(sl, &structs, st);
+            check(c.on_stack && c.stack_off == 0 && c.stack_size == 16 && c.slots.empty() && st.gp == 8 && st.stack == 16,
+                  "slice at gp=7 -> entirely on the stack (16 B), NGRN set to 8");
+            auto d = classify_aapcs64_arg(i64t, &structs, st);
+            check(d.on_stack && d.stack_off == 16 && st.stack == 24, "scalar after a straddling slice is stacked (NGRN stays 8)");
+        }
+        // 3. slice at gp=6 fits x6,x7
+        {
+            Aapcs64State st; st.gp = 6;
+            auto c = classify_aapcs64_arg(sl, &structs, st);
+            check(!c.on_stack && c.slots.size() == 2 && c.slots[1].reg_index == 7 && st.gp == 8 && st.stack == 0,
+                  "slice at gp=6 -> x6,x7 (no stack)");
+        }
+        // 4. 16-byte Pair at gp=7 straddles -> stack; at gp=6 fits
+        {
+            Aapcs64State st; st.gp = 7;
+            auto c = classify_aapcs64_arg(pairt, &structs, st);
+            check(c.on_stack && c.stack_size == 16 && st.gp == 8, "Pair (2 words) at gp=7 -> whole struct on the stack");
+            Aapcs64State s2; s2.gp = 6;
+            auto d = classify_aapcs64_arg(pairt, &structs, s2);
+            check(!d.on_stack && d.slots.size() == 2 && s2.gp == 8, "Pair at gp=6 -> x6,x7");
+        }
+        // 5. a 1-word struct at gp=7 still fits x7 (only 2-word composites straddle)
+        {
+            Type* s8 = make_struct_type("S8");
+            StructLayout l; l.size = 8; l.alignment = 1; l.field_names = {"a"}; l.fields["a"] = {i64t, 0};
+            structs["S8"] = l;
+            Aapcs64State st; st.gp = 7;
+            auto c = classify_aapcs64_arg(s8, &structs, st);
+            check(!c.on_stack && c.slots.size() == 1 && c.slots[0].reg_index == 7 && st.gp == 8, "8-byte struct at gp=7 -> x7");
+        }
+        // 6. >16B Big: a pointer word, in a register or an 8-byte stack slot
+        {
+            Aapcs64State st; st.gp = 8;
+            auto c = classify_aapcs64_arg(bigt, &structs, st);
+            check(c.indirect && c.on_stack && c.stack_size == 8 && c.stack_off == 0 && c.byte_size == 24 && st.stack == 8,
+                  "Big (24 B) with x0-x7 full -> pointer in an 8-byte stack slot");
+        }
+        // 7. floats: 9th/10th f64 stacked; the FP stream is independent of GP
+        {
+            Aapcs64State st; bool ok = true;
+            for (int i = 0; i < 10; ++i) {
+                auto c = classify_aapcs64_arg(f64t, &structs, st);
+                if (i < 8) ok = ok && !c.on_stack && c.slots[0].kind == Aapcs64Slot::Kind::FpReg && c.slots[0].reg_index == i;
+                else ok = ok && c.on_stack && c.stack_off == (i - 8) * 8;
+            }
+            auto g = classify_aapcs64_arg(i64t, &structs, st);   // a GP arg is still in x0
+            check(ok && st.fp == 8 && !g.on_stack && g.slots[0].reg_index == 0, "10 x f64: v0-v7 then stack; the GP stream is independent");
+        }
+        // 8. f32 on the stack takes a full 8-byte slot (C.5)
+        {
+            Aapcs64State st; st.fp = 8;
+            auto c = classify_aapcs64_arg(f32t, &structs, st);
+            check(c.on_stack && c.stack_size == 8 && c.byte_size == 4 && st.stack == 8, "stacked f32 -> 8-byte slot (value in the low 4 bytes)");
+        }
+        // 9. an HFA that does not fit the remaining v regs -> stack, NSRN = 8
+        {
+            Aapcs64State st; st.fp = 6;
+            auto c = classify_aapcs64_arg(vec3t, &structs, st);   // Vec3 = 3 x f32 (12 B)
+            check(c.on_stack && c.hfa_count == 3 && c.stack_size == 16 && c.byte_size == 12 && st.fp == 8 && c.slots.empty(),
+                  "Vec3 HFA at fp=6 -> stack (size 12 rounded to 16), NSRN set to 8");
+            Aapcs64State s2; s2.fp = 5;
+            auto d = classify_aapcs64_arg(vec3t, &structs, s2);
+            check(!d.on_stack && d.slots.size() == 3 && s2.fp == 8, "Vec3 HFA at fp=5 -> v5,v6,v7");
+        }
+        // 10. narrow scalars stacked: 8-byte slots (AAPCS64)
+        {
+            Aapcs64State st; st.gp = 8;
+            auto a = classify_aapcs64_arg(i32t, &structs, st);
+            auto b = classify_aapcs64_arg(boolt, &structs, st);
+            check(a.on_stack && a.stack_off == 0 && a.stack_size == 8 && b.on_stack && b.stack_off == 8 && st.stack == 16,
+                  "stacked i32 and bool -> one 8-byte slot each (AAPCS64)");
+        }
+        // 11. natives: a C callee takes {ptr,len} as two integer parameters, so a slice
+        //     at x7 is SPLIT (ptr in x7, len = first stacked word); at x8 both words are
+        //     stacked; at x6 it is x6,x7. (A script callee gets the composite rule: whole.)
+        {
+            Aapcs64State st; st.gp = 7;
+            auto c = classify_aapcs64_arg(sl, &structs, st, kAapcs64Native);
+            check(!c.on_stack && c.split_tail && c.slots.size() == 1 && c.slots[0].reg_index == 7 &&
+                      c.stack_off == 0 && c.stack_size == 8 && st.gp == 8 && st.stack == 8,
+                  "native + slice at gp=7 -> ptr in x7, len = first stack word");
+            auto d = classify_aapcs64_arg(i64t, &structs, st, kAapcs64Native);
+            check(d.on_stack && d.stack_off == 8, "native: the integer after a split slice is the next stack word");
+            Aapcs64State s2; s2.gp = 8;
+            auto e2 = classify_aapcs64_arg(sl, &structs, s2, kAapcs64Native);
+            check(e2.on_stack && !e2.split_tail && e2.stack_size == 16 && s2.stack == 16,
+                  "native + slice at gp=8 -> both words stacked (no refusal)");
+            Aapcs64State s3; s3.gp = 6;
+            auto f2 = classify_aapcs64_arg(sl, &structs, s3, kAapcs64Native);
+            check(!f2.on_stack && !f2.split_tail && f2.slots.size() == 2 && s3.gp == 8, "native + slice at gp=6 -> x6,x7");
+            Aapcs64State s4; s4.gp = 7;
+            auto g2 = classify_aapcs64_arg(sl, &structs, s4);
+            check(g2.on_stack && !g2.split_tail && g2.stack_size == 16, "script callee + slice at gp=7 -> whole composite stacked");
+        }
+        // 12. Apple arm64 packs narrow stack args: refused for natives only
+        {
+            Aapcs64State st; st.gp = 8; bool threw = false;
+            try { (void)classify_aapcs64_arg(i32t, &structs, st, kAapcs64Native | kAapcs64Apple); } catch (const std::runtime_error&) { threw = true; }
+            check(threw, "Apple + native + stacked i32 -> refused (Apple packs at natural size)");
+            Aapcs64State s2; s2.fp = 8; bool threw2 = false;
+            try { (void)classify_aapcs64_arg(f32t, &structs, s2, kAapcs64Native | kAapcs64Apple); } catch (const std::runtime_error&) { threw2 = true; }
+            check(threw2, "Apple + native + stacked f32 -> refused");
+            Aapcs64State s3; s3.gp = 8; s3.fp = 8; bool ok3 = true;
+            try {
+                auto c = classify_aapcs64_arg(i64t, &structs, s3, kAapcs64Native | kAapcs64Apple);
+                auto d = classify_aapcs64_arg(f64t, &structs, s3, kAapcs64Native | kAapcs64Apple);
+                ok3 = c.on_stack && d.on_stack && d.stack_off == 8;
+            } catch (...) { ok3 = false; }
+            check(ok3, "Apple + native + stacked i64/f64 -> fine (identical to AAPCS64)");
+            Aapcs64State s4; s4.gp = 8; bool ok4 = true;
+            try { auto c = classify_aapcs64_arg(i32t, &structs, s4, kAapcs64Apple); ok4 = c.on_stack && c.stack_size == 8; } catch (...) { ok4 = false; }
+            check(ok4, "Apple, script callee (not native) + stacked i32 -> 8-byte slot (ember<->ember convention)");
+        }
+        // 13. the register-only API still refuses a stacked argument
+        {
+            bool threw = false;
+            try { (void)classify_aapcs64_arg(sl, &structs, 7, 0); } catch (const std::runtime_error&) { threw = true; }
+            check(threw, "register-only classify_aapcs64_arg still throws for a straddling slice");
+        }
+        // 14. the area a call reserves: 9 i64 words -> NSAA 8 -> a 16-byte outgoing area
+        {
+            Aapcs64State st;
+            for (int i = 0; i < 9; ++i) (void)classify_aapcs64_arg(i64t, &structs, st);
+            check(st.stack == 8 && ((st.stack + 15) & ~15) == 16, "9 i64 words -> 8 stacked bytes, a 16-byte outgoing area");
+        }
+    }
+
     if (g_fail) { std::printf("\nFAILURE(S)\n"); return 1; }
     std::printf("\nALL PASS\n");
     return 0;
