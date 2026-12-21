@@ -2221,14 +2221,21 @@ x86) remain documented above rather than queued here.
 
 1. **Why and the device.** The user has a Gaminja ANS13 and asked for a build and a port file for it.
    - Hardware: Rockchip RK3326, quad Cortex-A35 (aarch64), Mali-G31 MP2, 1 GB RAM, 8 GB storage, a 4-inch 720x720 square screen.
-   - Firmware: an R36S-clone image. The user's SD-card backup (`~/ANS13_BACKUP`, ROMs partition only) shows an ArkOS-style layout:
-     PortMaster 2.8 from 2021 in `tools/PortMaster` (`PortMaster.sh`, `oga_controls`, `version`), no `control.txt`, empty `ports/<name>/`
-     folders (no `.sh` anywhere in `ports/`) next to an EMPTY `ports_scripts/` folder (the EmuELEC layout, where, from memory of
-     PortMaster's EmuELEC convention and not verifiable here, the Ports menu lists `ports_scripts/` and `ports/` holds the data), EmuELEC bezels.
-     `PortMaster.sh` itself shows ArkOS facts: it calls `sudo`, runs from `/opt/system/Tools` (or `/opt/tools` on TheRA), reads
-     `/etc/emulationstation/es_input.cfg` and picks `oga_controls`'s device name from `/dev/input/by-path` (`anbernic`, `oga`, `rk2020`, `ogs`, else `chi`). The system partition (glibc, SDL2, input device names) is not in the backup, so the firmware is
-     unknown: an old ArkOS clone (Ubuntu 19.10, glibc 2.30), an EmuELEC-style clone (root, `/storage/roms`) or something newer.
-   - The release workflow's arm64 binary (Ubuntu 24.04, glibc 2.39, dynamic libstdc++) would very likely not start there.
+   - Firmware, measured over SSH on 2026-12-20 (it was unknown before; the SD-card backup `~/ANS13_BACKUP` only has the ROMs partition): a Gaminja ANS13,
+     hostname `RuiSuo`, **EmuELEC 4.7** (Nexus nightly 20251010, `LIBREELEC_ARCH=OdroidGoAdvance.aarch64`), kernel 5.10.160, **glibc 2.36**, **SDL 2.28.5**
+     (`/usr/lib/libSDL2-2.0.so.0.2800.5`), libmali (Mali-G31, GLES 3.2 through SDL), user root (no sudo, `HOME=/storage`), `/bin/sh`. EmulationStation is the
+     systemd unit `emustation.service` (`KillMode=process`, `Restart=always`, `ConditionPathExists=/var/lock/start.games`). The Ports menu lists
+     `/storage/roms/ports_scripts/*.sh` (run as `/usr/bin/bash %ROM% -P%SYSTEM% --core=... --emulator=... --controllers="..."`); port data conventionally lives in
+     `/storage/roms/ports/<name>`. The ROMs card is vfat at `/storage/roms` and exec works there. `/usr/bin/gptokeyb` and `/usr/bin/text_viewer` exist; there is
+     no PortMaster and no `control.txt`. The pad is `play_joystick` (Bus 0x19, vendor and product 0, handlers `js0`), SDL GUID `19000f6a706c61795f6a6f7973746900`
+     (the name form: `play_joysti` plus NUL; the CRC field `0f6a` is what SDL 2.28 writes), and the firmware's own
+     `/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt` (257 KB) already maps it (`a:b0,b:b1,back:b8,start:b9,dpup:b14,...`). Other input devices:
+     `rk805 pwrkey`, `adc-keys`, `zed_keyboard`, headset keys. Display: DSI 720x720, `/dev/fb0` 32 bpp, `/dev/dri/card0` + `renderD128`.
+   - The user already played the build there (started over SSH with emustation stopped and `SDL_GAMECONTROLLERCONFIG` set from that firmware db line): GLES2 on
+     the Mali-G31, the pad worked, Select+Start quit worked, "plays pretty smooth". Audio "slightly chunky" and carts slow on the interpreter are separate work
+     (the "Carts on the JIT and Tick-Timed Audio" section above).
+   - The release workflow's arm64 binary (Ubuntu 24.04, glibc 2.39, dynamic libstdc++) would not start on the ArkOS-class firmwares (glibc 2.28-2.30) that
+     the old-glibc build also targets; the EmuELEC glibc 2.36 would run it, but one binary for both is the point of the 2.28 build.
 2. **Old-glibc build.** `console/linux/toolchain-aarch64-rk3326-oldglibc.cmake` builds against a Debian 10 (glibc 2.28) arm64 sysroot.
    - Sysroot: `~/sysroots/debian-buster-arm64` (its `README.txt` has the package versions and SHA256s). Fetched from
      archive.debian.org; the `Release.gpg` signature checked with the host's Debian buster keyring, then `Packages.xz`, then each `.deb`;
@@ -2258,9 +2265,9 @@ x86) remain documented above rather than queued here.
    binary that needs glibc above 2.28). Not changed now. The sysroot needs a reproducible recipe in CI (the pinned package list and
    SHA256s are in its README).
 4. **Launcher and probe (`tools/ans13/`, staged by `tools/package_ans13.sh`).**
-   - `Ember Pocket.sh` finds its own folder from the script path (no `/roms` assumption). Fallbacks, in order: `<script dir>/../ports/emberpocket`
-     (the `ports_scripts/` layout: the `.sh` files in `ports_scripts/`, `emberpocket/` in `ports/`), then `/roms/ports`, `/roms2/ports`,
-     `/storage/roms/ports`, `/userdata/roms/ports`, `/mnt/sdcard/ports`. The probe launcher does the same. It sources a modern PortMaster `control.txt` when one exists, in the stock launcher's search order. Without one
+   - `Ember Pocket.sh` finds its own folder from the script path (no `/roms` assumption). Order: `<script dir>/emberpocket`, then `<script dir>/../ports/emberpocket`
+     (the EmuELEC `ports_scripts/` layout of the real ANS13: the `.sh` files in `/storage/roms/ports_scripts/`, `emberpocket/` in `/storage/roms/ports/`), then
+     `/storage/roms/ports`, `/roms/ports`, `/roms2/ports`, `/userdata/roms/ports`, `/mnt/sdcard/ports`; `log.txt` says which one matched. The probe launcher does the same. It sources a modern PortMaster `control.txt` when one exists, in the stock launcher's search order. Without one
      (PortMaster 2.8, EmuELEC) it runs without `pm_*`: every `pm_platform_helper`, `get_controls`, `pm_finish` call is guarded.
      `ESUDO` is `sudo` only when not root and `sudo` exists, else empty. Logs to `emberpocket/log.txt`.
    - Pad without gptokeyb: the frontend reads the SDL game controller, else the raw joystick. Mappings for the ODROID-GO driver family
@@ -2268,19 +2275,40 @@ x86) remain documented above rather than queued here.
      lines from PortMaster-GUI (the ODROID Go 2 variant `19000000010000000100000001010000` and `zed_joystick`, the latter twice: PortMaster's GUID carries a name CRC in
      bytes 2-3, which SDL 2.0.9 does not write (checked in its `SDL_sysjoystick.c`), so a CRC-less twin is the line that can match on the old firmware) are in `gamecontrollerdb.txt`.
      SDL 2.0.9 has no `SDL_GAMECONTROLLERCONFIG_FILE`, so the launcher puts the lines into `SDL_GAMECONTROLLERCONFIG`, in this order (later wins):
-     shipped db, the firmware's own db files (`/opt/inttools`, `/storage/.config/SDL-GameControllerDB`, every PortMaster dir; Linux lines only,
-     bus-0x19 lines first, cut to 100 KB because one environment string is limited to 128 KB), an `SDL_GAMECONTROLLERCONFIG` the firmware
-     already exported, PortMaster's `sdl_controllerconfig`. gptokeyb is opt-in (an empty `emberpocket/use_gptokeyb` file; the search covers every
-     PortMaster dir including `/roms/tools/PortMaster`); with no gptokeyb it falls back to PortMaster 2.8's `oga_controls <program> <device>`.
-     Both key maps are untested on the ANS13.
-   - **Safety timer (the launcher-only guarantee of an exit).** Until `emberpocket/pad_ok` exists the program runs in the background next to a counter
-     (`EMBER_POCKET_TRIAL_SECS`, default 90, 0 = off) that sends SIGTERM (SIGKILL 5 s later) when it runs out, and logs `PAD NOT RECOGNISED`. A run that ends
-     before that with status 0 after at least 2 s (the player left with Select+Start) creates `pad_ok`, and the timer never runs again. Cost: a
-     player with a working pad is cut off once after 90 s unless they leave on their own first (README explains it). Proven under QEMU on glibc 2.28:
-     SIGTERM exits with status 0 and the real chord run creates `pad_ok`. Limits: `pad_ok` only proves that the process exited with status 0 (on a GO-Super
-     layout the raw fallback's b6+b7 are L2+R2, so the file can appear with a dead D-pad); and the opt-in helper's PID is that of `sudo`, so `oga_controls` may
-     outlive the launcher (PortMaster.sh kills it by `pidof`).
-   - Robustness: `ember.conf` is read through `tr -d '\r'` (a file written on a PC has CRLF line endings), `BORDER` is validated like `LOOK`; sudo is
+     shipped db, the firmware's own db files (`/opt/inttools`, `/storage/.config/SDL-GameControllerDB` (the ANS13's), every PortMaster dir),
+     an `SDL_GAMECONTROLLERCONFIG` the firmware already exported, PortMaster's `sdl_controllerconfig`.
+     **The whole exported string is capped** (fix round 3, R2-M2): every part is reduced to `platform:Linux` lines (and lines with no platform field, which SDL
+     also accepts: a deliberate reading of "Linux lines only", so a hand-set inherited line is not lost), bus-0x19 lines first, and the sum is held under
+     120000 bytes (one environment string is limited to 131072 bytes including the `SDL_GAMECONTROLLERCONFIG=` prefix; above it `exec` fails with "Argument
+     list too long"). When it does not fit, the strongest parts get the room first (shipped, PortMaster, inherited, firmware) and the output is emitted weakest
+     first; `log.txt` prints kept/offered lines per part. Tested with a stub `control.txt` whose `sdl_controllerconfig` is a 470 KB db.
+     gptokeyb is opt-in (an empty `emberpocket/use_gptokeyb` file; the search covers `GPTOKEYB` from `control.txt` (a multi-word command line is split, not quoted
+     as one word), every PortMaster dir and `/usr/bin/gptokeyb` of EmuELEC); with no gptokeyb it falls back to PortMaster 2.8's `oga_controls <program> <device>`,
+     where the device is chosen like its `PortMaster.sh` does (`anbernic`, `oga` or `rk2020` by `es_input.cfg`, `ogs`, else `chi`). Both key maps are untested on the ANS13.
+   - **Safety timer (the launcher-only guarantee of an exit).** The first version armed it on every start until `pad_ok` existed, which would have killed the
+     game after 90 s on the real ANS13, whose pad IS mapped (review R2-M1). Now it arms only when no connected joystick is covered by a mapping: the launcher
+     computes the SDL GUID of every input device with a `jsN` handler from `/proc/bus/input/devices` (`tools/ans13/pad_lib.sh`: vendor/product form, or the
+     name form when vendor or product is 0, like `play_joystick`) and looks it up with characters 5-8 (the name CRC) ignored, in the exported (capped)
+     mapping text and in any file named by `SDL_GAMECONTROLLERCONFIG_FILE`, honouring only `platform:Linux` lines. No joystick at all, or an unreadable
+     `/proc` file, arms it (the safe side). If armed, the program runs next to a counter (`EMBER_POCKET_TRIAL_SECS`, default 90, 0 = off) that sends SIGTERM
+     (SIGKILL 5 s later) and logs `PAD NOT RECOGNISED`; a run that ends before that with status 0 after at least 2 s (the player left with Select+Start) creates
+     `pad_ok`, which switches it off for good (also an override). Cost on an unmapped pad: the game is cut off within the first 90 seconds of a start, until
+     the player has left once (README says so). Replayed with the device's real `/proc/bus/input/devices` and its real firmware db: covered, timer off
+     (`tools/ans13/test_launcher.sh`). The probe prints the same verdict. Proven under QEMU on glibc 2.28 earlier: SIGTERM exits with status 0 and the real
+     chord run creates `pad_ok`. Limits: `pad_ok` only proves that the process exited with status 0 (on a GO-Super layout the raw fallback's b6+b7 are L2+R2, so the
+     file can appear with a dead D-pad); "covered" proves SDL has a mapping, not that it is the right one; and the opt-in helper's PID can be that of `sudo`.
+   - **EmulationStation hand-over (decision, with the reason).** On EmuELEC the launcher does NOT run the game as a child of EmulationStation: it detects EmuELEC
+     (`/storage/.config/emulationstation` exists, `systemctl` and `systemd-run` exist, `emustation.service` is known and active), starts itself as the transient
+     unit `emberpocket-game` with `systemd-run` and ends at once (stage 1); stage 2 in the unit stops `emustation`, plays, and starts it again. The unit has
+     `ExecStopPost=` `emberpocket/es_restore.sh` (touches `/var/lock/start.games`, which the unit's `ConditionPathExists` needs, then `systemctl --no-block start
+     emustation`), so the menu returns after a normal exit, a crash, the safety timer, SIGTERM or a kill of the launcher (the EXIT trap also does it, quickly).
+     Why not directly under ES: whether SDL can get the DRM display while ES holds it is NOT verified (it cannot be tried without taking the screen from a user who
+     may be playing), the stop/run/start path IS (the user's SSH run on 2026-12-20), and a script that stops its own parent service would end itself. If
+     `systemd-run` fails, emustation is not stopped and the game runs directly (logged). Elsewhere (ArkOS, PortMaster, PC) no `systemctl` call is made at all.
+     `EMBER_POCKET_STOP_ES=0|1|auto` in `ember.conf` overrides. The environment is passed with `--setenv` (HOME, PATH, `EMBER_*`, `SDL_*` except the big mapping,
+     which stage 2 rebuilds). Host-tested with stubs: argv of `systemd-run`, stop before the game and start after it, crash, SIGTERM, a failing `systemd-run`, ES not
+     running, a second start while the unit runs.
+   - Robustness: `ember.conf` is read through `tr -d '\r'` (a file written on a PC has CRLF line endings) with a leading UTF-8 BOM removed, `BORDER` is validated like `LOOK`; sudo is
      only ever `sudo -n`; a RAM copy is accepted only if it does not return 126/127, lives in its own `emberpocket-bin.<pid>` folder and is removed
      (file and `rmdir`) on exit; a start that fails within 8 s is retried once with `--no-audio` and once more with `--display off`.
    - A `noexec` SD mount (FAT/exFAT): the launcher copies the binary to `/dev/shm` and runs it from there.
@@ -2329,10 +2357,17 @@ x86) remain documented above rather than queued here.
    - `console/linux/test_qemu_oldglibc.sh` now pins the eight expected frame hashes (above) and fails on a mismatch with or without `--host-bin`; step 6 (the
      47 minute run) is opt-in as `--full-headless`, prints progress, and accepts a FAIL line only if it is one of the two named wall-clock checks (either may
      pass on a quiet host) and the `N checks, M failed` summary agrees with the number of FAIL lines. The default run (steps 1-5) ends `PASS (steps 1-5; step 6 skipped)`.
+   - Fix round 3 (host, stubs): `tools/ans13/test_launcher.sh` (48 checks): EmuELEC layout stage 1 and 2, crash/SIGTERM/failing `systemd-run`/ES not running/second
+     start, ArkOS layout with zero `systemctl` calls, modern PortMaster stub with multi-word `GPTOKEYB` and a 470 KB mapping (exec succeeds, only Linux lines, handheld
+     first, under 120000 bytes), the timer (mapped pad off, unmapped on and fires, `adc-keys` only on, unreadable `/proc` on, `pad_ok`, `SDL_GAMECONTROLLERCONFIG_FILE`
+     with a different CRC, a Windows-only line, SIGKILL after SIGTERM is ignored), simulated `noexec`, a BOM+CRLF `ember.conf`, the probe's verdict. The real device's
+     `/proc/bus/input/devices` (`tools/ans13/testdata/`) and firmware db were replayed.
    - The modern-`control.txt` shape was re-run after the rewrite with a stub (`ESUDO`, `get_controls` setting `sdl_controllerconfig`, `pm_platform_helper`, `pm_finish`): the
      hooks fire and PortMaster's mapping is the last line of `SDL_GAMECONTROLLERCONFIG`; root without sudo (`ESUDO=""`) starts the same way.
-9. **Not verified, only the device can tell.** That the firmware's loader and SDL2 accept the binary (`ldd` in the probe); whether the
-   firmware's SDL2 gives a GLES2 context on the Mali-G31 (else the flat renderer; set `EMBER_POCKET_DISPLAY=off` if the picture is black)
-   and its speed; the pad's name and GUID and whether it is recognised; A/B orientation; audio; whether the ports menu shows the
-   script and runs it with this working directory and user; FAT/exFAT behaviour (`noexec`, case); the gptokeyb route; the real SDL GUID form
-   for pads with vendor/product 0. Hand the user `ember-pocket-ans13.zip`; the first device run should be the probe.
+9. **Not verified, only the device can tell (updated 2026-12-20).** Known now (item 1): the firmware, its loader/glibc 2.36 and SDL 2.28, GLES2 on the Mali-G31, the pad
+   and its mapping, the playability (the user's SSH run). Still unverified: launching from the EmulationStation Ports menu while ES is running (the transient-unit
+   hand-over of item 4 is designed on the verified SSH path but has itself only run against stubs; the device was unreachable ("No route to host" on 192.168.1.37 for
+   the whole of fix round 3), so nothing of this round has run on it yet: still to do there are `systemd-run`'s `ExecStopPost` with throwaway units (exit 1, SIGKILL,
+   `RuntimeMaxSec`), installing the zip, the probe and `--headless --ticks 120`); this branch's launcher and probe on the device through the menu; A/B orientation; FAT behaviour of `scripts/`
+   and `saves/`; the gptokeyb route; whether SDL's KMSDRM can open the display while ES is alive (why the hand-over exists). The first device run should be the probe,
+   then the launcher from the menu.
