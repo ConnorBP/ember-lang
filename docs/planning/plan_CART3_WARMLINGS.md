@@ -1990,10 +1990,13 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
    3 gate (`WAVE_BUDGET` in `console/tests/warmlings_test.cjs`) is now **29,000 ops and 15,000 literal bytes** (the cart
    with the results fix measures 28,351 and 13,887, so 649 ops and 1,113 bytes of room), and the final cap is
    **30,400 ops and 24,000 literal bytes**, which is that gate plus wave 4's planned 1,400 ops and 9,000 bytes, so wave
-   4 keeps its whole plan. Compile time stays inside the gates by the 7 ms per 1,000 ops estimate: 30,400 ops is about
-   215 ms on wasm2js against 350 ms (a cart over 30,000 ops is gated at 130 ms and 450 ms, see decision 9.17).
-   Measured 2026-12-21 on node 22 at machine load 5.8 (node 26 is not installed on this machine): the 28,351-op cart
-   loads in 107 ms on wasm EH and 269 ms on wasm2js, warm minimum of 5. Thick frost stays the inset box (option A of the
+   4 keeps its whole plan. Compile time is a risk to watch, not a settled fact. The plan's quiet-machine stand-in (a
+   28,088-op cart: about 70 ms on wasm EH and 240 ms on wasm2js, node 26) is the basis for 30,400 ops, and a cart over
+   30,000 ops is gated at 130 ms and 450 ms (decision 9.17). Measured 2026-12-21 on node 22.16 (the only node on this
+   machine; node 26 is not installed) at machine load 5.8, warm minimum of 5, for the 28,351-op cart: **107 ms on wasm
+   EH (over the 100 ms gate of a cart under 30,000 ops) and 269 ms on wasm2js (about 9.5 ms per 1,000 ops, not the 7
+   estimated)**. Wave 4 re-measures on a quiet machine with node 26 before it starts, and the gate it must meet
+   follows its final op count. Thick frost stays the inset box (option A of the
    wave 2 frost renders).
 10. **What wave-1 players see** (wave 2 design). Default: **a tip counts as seen when its house has Glints**, so
     a player who cleared street 1 sees no street-1 tips (they stay readable in the TIPS book). Alternative: everyone
