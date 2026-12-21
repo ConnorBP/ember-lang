@@ -302,9 +302,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/romis"
           pids=""
-          # core = the whole shared core test (the gate runs it with ROMI_GATE=1, which leaves out three long controls); hub:a..hub:k and hub:s0..hub:s5 are the parts
+          # core = the whole shared core test (the gate runs it with ROMI_GATE=1, which leaves out three long controls); hub:a..hub:l and hub:s0..hub:s5 are the parts
           # of the hub test (plan 8.9 splits a default run over 90 s): a..k are the model, graph, route, control, guard and walker parts, s0..s5 the first six lag/offset sweep cells (full mode has 80)
-          for t in core hub:a hub:b hub:c hub:d hub:e hub:f hub:g hub:h hub:i hub:j hub:k hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys wall flight finale; do
+          for t in core hub:a hub:b hub:c hub:d hub:e hub:f hub:g hub:h hub:i hub:j hub:k hub:l hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys wall flight finale; do
             n="${t%%:*}"; part="${t#*:}"
             if [ "$n" = core ]; then f="console/tests/romis_castle_test.cjs"; else f="console/tests/romis_castle_${n}_test.cjs"; fi
             if [ -f "$f" ]; then
