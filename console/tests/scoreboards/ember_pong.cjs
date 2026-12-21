@@ -1,7 +1,8 @@
 'use strict';
 // Global Scoreboard on EMBER PONG (board "main": the score of a won 1P match).
 //   points = tier (1000 SPARK, 2000 FLAME, 3000 INFERNO) + 150 for each point the AI did not score
-//            + 5 for each second under 180 (counted in unpaused play ticks only)
+//            + 5 for each second under the tier's par LB_TIME_PAR_SECS[g_opt] (counted in unpaused play ticks only); the
+//            pars are measured: see the pin checks at the end and console/tests/scoreboards/pars.json
 // A loss and a 2P match end with no points, so their latch stays closed. See console/tests/scoreboards_test.cjs.
 const A = 16, B = 32, START = 64, SELECT = 128, RIGHT = 2;
 const M_TITLE = 0, M_PLAY = 1, M_END = 2;
@@ -12,7 +13,8 @@ module.exports = async function run(ctx) {
   const src = H.readCart(root, 'ember_pong');
   const load = (s, online, inject) => H.loadCart(M, { src: s, online, seed: 7, fields: FIELDS, inject: inject || '' });
   const noReq = (c) => c.takeRequest().type === 0;
-  const points = (opt, oppScore, ticks) => (opt + 1) * 1000 + (7 - oppScore) * 150 + Math.max(0, 180 - Math.floor(ticks / 60)) * 5;
+  const PARS = /^const LB_TIME_PAR_SECS: i64\[3\] = \[(\d+), (\d+), (\d+)\];/m.exec(src).slice(1).map(Number);
+  const points = (opt, oppScore, ticks) => (opt + 1) * 1000 + (7 - oppScore) * 150 + Math.max(0, PARS[opt] - Math.floor(ticks / 60)) * 5;
 
   // pick the match choice on the title (RIGHT cycles SPARK, FLAME, INFERNO, 2P), then start the match with A.
   // The inject code ends the match at tick `at`: side 0 scores its 7th point (P1 wins) or side 1 does (P1 loses),
@@ -28,7 +30,7 @@ module.exports = async function run(ctx) {
     if (s.mode !== M_PLAY) throw new Error('A did not start the match');
     const startTick = s.frame;
     let ticksIn = 0;
-    for (let i = 0; i < 6000; i++) {
+    for (let i = 0; i < Math.max(6000, o.at + 600); i++) {
       s = c.tick(0);
       if (s.mode === M_END && s.t > 25) { ticksIn = (s.frame - s.t) - startTick; break; }
     }
@@ -132,14 +134,18 @@ module.exports = async function run(ctx) {
         say(m.s.lb.runScore === points(opt, other, m.s.mt), 'tier ' + opt + ', AI on ' + other + ': ' + m.s.lb.runScore + ' == ' + points(opt, other, m.s.mt));
       }
     }
-    // the tick count is the number of unpaused play ticks: injected at 4000 ticks the speed bonus is gone
-    const slow = match(s0, { at: 4000, opt: 1, other: 3 });
-    say(slow.s.mt > 3900, 'the long match ran past its injected end (' + slow.s.mt + ' ticks)');
-    say(slow.s.lb.runScore === 2000 + 4 * 150 + Math.max(0, 180 - Math.floor(slow.s.mt / 60)) * 5, 'a long match scores by the formula (' + slow.s.lb.runScore + ')');
+    // the pars are per tier: a match that ends 10 s after the SPARK par has no speed bonus on SPARK, and the same
+    // length still earns one on FLAME (its par is longer)
+    const at = PARS[0] * 60 + 600;
+    const slowS = match(s0, { at, opt: 0, other: 3 });
+    say(slowS.s.mt > at - 100, 'the long SPARK match ran past its injected end (' + slowS.s.mt + ' ticks)');
+    say(slowS.s.lb.runScore === 1000 + 4 * 150, 'a SPARK match slower than its par earns no speed bonus (' + slowS.s.lb.runScore + ')');
+    const slowF = match(s0, { at, opt: 1, other: 3 });
+    say(slowF.s.lb.runScore === 2000 + 4 * 150 + (PARS[1] - Math.floor(slowF.s.mt / 60)) * 5 && slowF.s.lb.runScore > 2000 + 4 * 150, 'the same length on FLAME still earns its speed bonus (' + slowF.s.lb.runScore + ')');
     // exact tick count: the cart's counter equals the ticks counted from outside, from the A press to the end screen
     const fast = match(s0, { at: 100, opt: 0, other: 0 });
     say(fast.s.mt === fast.ticksIn, 'g_match_ticks is the number of play ticks from the start to the end (' + fast.s.mt + ' vs ' + fast.ticksIn + ')');
-    say(fast.s.lb.runScore === 1000 + 1050 + (180 - Math.floor(fast.ticksIn / 60)) * 5, 'a fast shutout earns the speed bonus (' + fast.s.lb.runScore + ')');
+    say(fast.s.lb.runScore === 1000 + 1050 + (PARS[0] - Math.floor(fast.ticksIn / 60)) * 5, 'a fast shutout earns the speed bonus (' + fast.s.lb.runScore + ')');
     // a loss
     const lost = match(s0, { at: 110, opt: 1, other: 4, lose: true });
     say(lost.s.winner === 1 && !lost.s.lb.runOpen && lost.s.lb.runScore === 0, 'a loss leaves the latch closed');
@@ -237,5 +243,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     { name: 'letting 2P submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_winner != 0) { return 0; }'] },
     { name: 'letting a loss submit', patches: ['if (g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
     { name: 'dropping the margin term', patches: ['(WIN_SCORE - g_score1) * 150', '150'] },
+    { name: 'one par for every tier (LB_TIME_PAR_SECS[0])', patches: ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[0];'] },
   ]);
+  require('./pars/pin.cjs').pong({ root, M, H, check, src });
 };
