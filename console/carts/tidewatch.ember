@@ -2727,7 +2727,7 @@ fn tick_harbour() {
                 set_toast(10, 60);
             }
         }
-        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); tw_arm_wd(); }
     } else if (g_harb_tab == TAB_DRYDOCK) {
         if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
         else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
@@ -4003,7 +4003,7 @@ fn tick_pause() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
-    lb_ui_run_end(g_wd_post, 0);   // a Warden score that was never posted is offered again from the title
+    tw_arm_wd();
     g_mode = MODE_TITLE;
     g_mode_t = 0;
     g_paused = false;
@@ -4024,16 +4024,28 @@ fn reloaded() {
     }
 }
 
+// The Warden's saved board score (slot 10) is offered from the title until the board accepts a post of it.
+// tw_arm_wd opens the run latch for it, at boot and whenever the title is entered; tw_wd_sync settles a post that
+// was queued (also when the board was closed before the answer came) and clears the slot once it was accepted.
+fn tw_arm_wd() {
+    if (g_wd_post > 0 && !g_lb_sub_wait) { lb_ui_run_end(g_wd_post, 0); }
+}
+
+fn tw_wd_sync() {
+    if (g_wd_post <= 0) { return; }
+    lb_ui_poll_sub();
+    if (g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post) {
+        g_wd_post = 0;
+        save(SAV_WARDEN_POST, 0);
+    }
+}
+
 @on_tick
 fn tick() {
+    tw_wd_sync();
     if (g_lb_open) {
         sfx_tick();
         let open_now: bool = lb_ui_tick();
-        // the board took the saved Warden score: nothing is waiting any more
-        if (g_wd_post > 0 && g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post) {
-            g_wd_post = 0;
-            save(SAV_WARDEN_POST, 0);
-        }
         if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
         if (open_now) { lb_ui_draw(); }
         return;

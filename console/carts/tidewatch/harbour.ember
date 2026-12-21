@@ -254,7 +254,7 @@ fn tick_harbour() {
                 set_toast(10, 60);
             }
         }
-        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); tw_arm_wd(); }
     } else if (g_harb_tab == TAB_DRYDOCK) {
         if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
         else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }

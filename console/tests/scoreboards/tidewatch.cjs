@@ -11,7 +11,7 @@ const FIELDS = {
   mode: 'g_mode', mt: 'g_mode_t', tick: 'g_tick', camp: 'g_camp_ticks', timed: 'sbx_b(g_camp_timed)',
   warden: 'sbx_b(g_dive_warden)', zone: 'g_zone', paused: 'sbx_b(g_paused)', minimap: 'sbx_b(g_minimap)',
   relics: 'g_relic_mask', board: 'tw_board_score()', dscore: 'g_dive_score', dpearls: 'g_dive_pearls',
-  boss: 'g_boss_state', unlock: 'g_zone_unlock',
+  boss: 'g_boss_state', unlock: 'g_zone_unlock', tab: 'g_harb_tab',
 };
 // a command channel through save slots 40..42 (the cart uses 0..9 and the tag 58..63): the injected code runs
 //   (the Warden is fought once per save, so 1 and 3 clear its "fallen" bit first, as a fresh save would have it)
@@ -383,6 +383,39 @@ module.exports = async function run(ctx) {
     s = reboot(g, afterFail);
     s = g.tick(SELECT);
     say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'a reload after the failed post offers initials entry again');
+
+    // the board is closed (B) before the answer comes: the post settles in the background and still clears slot 10
+    const q = load(s0, true);
+    q.tick(0);
+    reboot(q, sv);
+    q.tick(SELECT); q.takeRequest(); q.setStatus(2); q.run(9, 0);
+    q.tick(A);
+    r = q.takeRequest();
+    say(r.type === 2 && r.score === want, 'the closed-board run posts the saved score');
+    q.setStatus(1);
+    s = q.tick(B);
+    say(!s.lb.open && s.lb.subWait && q.saves()[10] === want, 'B while the post is loading closes the board with the post still waiting');
+    q.setMyRank(2); q.setStatus(2);
+    s = q.run(5, 0);
+    say(!s.lb.subWait && q.saves()[10] === 0, 'the post settles with the board closed and clears slot 10 (' + q.saves()[10] + ')');
+
+    // the title is reachable without a reload (B on the harbour's dive tab): after a dive the saved score is offered again
+    const w = load(s0, true);
+    toDive(w);
+    s = toVictory(w, T, MASK);
+    w.tick(A); w.tick(0);
+    s = w.tick(START);
+    say(s.mode === M_DIVE && !s.lb.runOpen, 'a new dive closes the latch');
+    cmd(w, 2, 600, 0xf);
+    w.run(26, 0);
+    w.tick(A); s = w.tick(0);
+    say(s.mode === M_HARBOUR, 'back in the harbour');
+    for (let i = 0; i < 3 && s.tab !== 0; i++) { w.tick(L); s = w.tick(0); }
+    say(s.tab === 0, 'on the dive tab');
+    s = w.tick(B);
+    say(s.mode === M_TITLE && s.lb.runOpen && s.lb.runScore === want, 'B to the title re-opens the latch for the saved score (' + s.lb.runScore + ')');
+    s = w.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'title SELECT offers initials entry for it without a reload');
   }
 
   // (f) the campaign clock is saved once a second of a dive, so a reload cannot refund the dive's time
@@ -453,9 +486,11 @@ module.exports = async function run(ctx) {
   ]);
   H.verify(check, 'the Warden\'s post is saved until the board accepts it, and the title offers it again', chkPending, src, [
     { name: 'not saving the Warden score in slot 10', patches: ['        save(SAV_WARDEN_POST, wd_score);\n', ''] },
-    { name: 'never clearing slot 10 after an accepted post', patches: ['            g_wd_post = 0;\n            save(SAV_WARDEN_POST, 0);\n', ''] },
+    { name: 'never clearing slot 10 after an accepted post', patches: ['        g_wd_post = 0;\n        save(SAV_WARDEN_POST, 0);\n', ''] },
     { name: 'clearing slot 10 as soon as the post is queued', patches: ['g_lb_sent && !g_lb_sub_wait && g_lb_run_score == g_wd_post', 'g_lb_sent && g_lb_run_score == g_wd_post'] },
-    { name: 'a boot that does not offer the saved score', patches: ['    lb_ui_run_end(g_wd_post, 0);   // a Warden score that was never posted is offered again from the title\n', ''] },
+    { name: 'a boot that does not offer the saved score', patches: ['    tw_arm_wd();\n    g_mode = MODE_TITLE;', '    g_mode = MODE_TITLE;'] },
+    { name: 'settling a queued post only while the board is open', patches: ['fn tick() {\n    tw_wd_sync();', 'fn tick() {\n    if (g_lb_open) { tw_wd_sync(); }'] },
+    { name: 'no re-arm when the title is entered from the harbour', patches: ['sfx_cursor(); tw_arm_wd(); }', 'sfx_cursor(); }'] },
     { name: 'a title SELECT that is always browse only', patches: ['if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }', 'lb_ui_open_browse(0);'] },
     { name: 'not loading the saved score at boot', patches: ['        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);\n', ''] },
   ]);
