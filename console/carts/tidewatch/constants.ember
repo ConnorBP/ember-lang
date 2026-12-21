@@ -82,6 +82,7 @@ const SAV_DIVES: i64 = 7;
 const SAV_GATE_MASK: i64 = 8;
 const SAV_CAMP_TICKS: i64 = 9;   // campaign dive ticks + 1 (0 = a save from before the Scoreboard, never timed)
 const SAV_WARDEN_POST: i64 = 10; // the Warden's board score while it is not posted yet (0 = nothing waiting)
+const SAV_WARDEN_TICKS: i64 = 11; // the campaign ticks + 1 at the Warden's kill, saved whatever TW_PAR_MEASURED says (0 = none; cleared when its post is accepted)
 const SAVE_MAGIC_VAL: i64 = 1414095921;
 
 // ---- Global Scoreboard (board "main": campaign time to the Warden, see tw_board_score) ----
@@ -197,6 +198,7 @@ global g_best_depth: i64 = 0;
 global g_camp_ticks: i64 = 0;       // dive ticks of the whole campaign (counted where player_update runs)
 global g_camp_timed: bool = true;   // false on a save made before the Scoreboard: its campaign time is unknown
 global g_wd_post: i64 = 0;          // the Warden's board score that is saved (slot 10) until a post of it is accepted
+global g_wd_ticks: i64 = 0;         // the kill marker (slot 11): campaign ticks + 1 when the Warden fell, so the score can be made once the par is measured
 global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its answer is not read yet (kept across dives)
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)

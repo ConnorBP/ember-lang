@@ -692,15 +692,101 @@ module.exports = async function run(ctx) {
     say(posted === 0, 'SELECT and A for 400 ticks post nothing (' + posted + ' posts)');
     say(c.saves()[10] === 0, 'no Warden post is saved in slot 10');
   }
+  // (z2) while the par is unmeasured the Warden's kill still saves its clock (slot 11), nothing is posted or offered, and
+  // a build with the flag on makes the score from that marker, with the relics saved by then, and posts it
+  function chkMarker(s0, say) {
+    const T = 60 * 1700 + 11, MASK = 0x00f3;
+    const c = load(s0, true);
+    toDive(c);
+    let s = cmd(c, 6, T, MASK);
+    say(s.boss === 2 && s.warden === 1, 'the Warden has fallen');
+    say(c.saves()[11] === T + 1, 'a dark kill saves the kill-time clock in slot 11 (' + c.saves()[11] + ', want ' + (T + 1) + ')');
+    say(s.wdpost === 0 && c.saves()[10] === 0, 'and no score in slot 10');
+    s = c.run(240, 0);
+    cmd(c, 7, 0, MASK);
+    s = c.run(26, 0);
+    say(s.mode === M_VICTORY && !s.lb.runOpen && s.lb.runScore === 0 && c.saves()[11] === T + 1, 'the dive ends with nothing offered and the marker kept (it is the kill-time clock, not the later one)');
+    const sv = c.saves();
+    // a dark boot with a stale score in slot 10 (a dev build's, at the guessed par) offers and posts nothing
+    const d = load(s0, true);
+    d.tick(0);
+    const sd = sv.slice(); sd[10] = 5555;
+    s = reboot(d, sd);
+    say(s.mode === M_TITLE && !s.lb.runOpen && s.wdpost === 0, 'a dark boot arms no latch and offers no saved score (' + s.wdpost + ')');
+    let posted = 0;
+    for (let i = 0; i < 300; i++) {
+      d.tick([0, SELECT, A, 0, B, A][i % 6]);
+      const r = d.takeRequest();
+      if (r.type === 2) posted++;
+      if (r.type === 1) d.setStatus(2);
+    }
+    say(posted === 0, 'a dark title posts nothing in 300 ticks (' + posted + ' posts)');
+    // the flag flipped: the same save posts the score the kill-time clock and the saved relics make
+    const f = load(H.patchSource(s0, GATE), true);
+    f.tick(0);
+    s = reboot(f, sv);
+    const want = expected(T, MASK);
+    say(s.mode === M_TITLE && s.lb.runOpen && s.lb.runScore === want && s.wdpost === want && f.saves()[10] === want, 'a measured-par boot makes the score from the marker (' + s.lb.runScore + ', want ' + want + ')');
+    s = f.tick(SELECT);
+    say(s.lb.open && s.lb.runMode, 'title SELECT opens initials entry for it');
+    f.takeRequest(); f.setStatus(2); f.run(9, 0);
+    f.tick(A);
+    const r = f.takeRequest();
+    say(r.type === 2 && r.score === want && r.board === 'main', 'A posts it');
+    f.setMyRank(2); f.setStatus(2);
+    f.run(3, 0);
+    say(f.saves()[10] === 0 && f.saves()[11] === 0, 'an accepted post clears the score and the marker (' + f.saves()[10] + ', ' + f.saves()[11] + ')');
+    const g = load(H.patchSource(s0, GATE), true);
+    g.tick(0);
+    s = reboot(g, f.saves());
+    say(s.mode === M_TITLE && !s.lb.runOpen && s.wdpost === 0, 'and the next boot offers nothing');
+    // an untimed save has no clock to keep
+    const o = load(s0, true);
+    o.tick(0);
+    o.setSave(1, SAVE_MAGIC_VAL); o.setSave(0, 500); o.setSave(7, 12);
+    cmd(o, 5);
+    toDive(o);
+    cmd(o, 6, T, MASK);
+    say(o.saves()[11] === 0, 'an untimed save keeps no kill marker');
+  }
+  H.verify(check, 'the Warden\'s kill saves its clock while the par is unmeasured, and a measured par posts it', chkMarker, pristine, [
+    { name: 'no kill marker', patches: ['        tw_wd_mark();                   // the kill-time clock, saved even while the par is unmeasured\n', ''] },
+    { name: 'the marker saved only when the par is measured', patches: ['fn tw_wd_mark() {\n    if (!g_camp_timed) { return; }', 'fn tw_wd_mark() {\n    if (!g_camp_timed || TW_PAR_MEASURED == 0) { return; }'] },
+    { name: 'a dark boot that loads a stale slot 10', patches: ['g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;', 'g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);'] },
+    { name: 'a measured boot that does not make the score from the marker', patches: ['        tw_wd_resolve();\n', ''] },
+    { name: 'the marker kept after an accepted post', patches: ['        g_wd_ticks = 0;\n        save(SAV_WARDEN_TICKS, 0);\n', ''] },
+    { name: 'a marker made from the later clock', patches: ['    g_wd_ticks = g_camp_ticks + 1;', '    g_wd_ticks = g_camp_ticks + 1 + 240;'] },
+  ]);
   H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
     { name: 'the par gate switched on', patches: GATE },
   ]);
+  // (z3) dark: the title shows no board hint and SELECT opens no board; with the flag on both work
+  function chkTitleDark(s0, say) {
+    const hint = (cs) => { const c = load(cs, true); c.run(3, 0); return H.rectHash(c.fb(), 24, 38, 112, 9); };
+    const lit = H.patchSource(s0, GATE);
+    const dark = s0;
+    const off = (() => { const c = load(dark, false); c.run(3, 0); return H.rectHash(c.fb(), 24, 38, 112, 9); })();
+    say(hint(dark) === off, 'dark and online: the title draws no board hint (the offline strip)');
+    say(hint(lit) !== off, 'flag on and online: the title draws the hint');
+    const c = load(dark, true);
+    c.tick(0);
+    let s = c.tick(SELECT);
+    say(!s.lb.open && s.mode === M_TITLE && noReq(c), 'dark: title SELECT opens no board and queues nothing');
+    const l = load(lit, true);
+    l.tick(0);
+    s = l.tick(SELECT);
+    say(s.lb.open && l.takeRequest().type === 1, 'flag on: title SELECT opens the board');
+  }
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+    { name: 'the title SELECT ignoring the flag', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'if (btnp(SELECT) && lb_available() != 0) {'] },
+    { name: 'the title hint ignoring the flag', patches: ['    if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint\n', ''] },
+  ]);
   H.verify(check, 'offline: SELECT never opens the board; the dive minimap key is kept', chkOffline, src, [
-    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        // initials entry', 'if (btnp(SELECT)) {\n        // initials entry'] },
+    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {\n        // initials entry', 'if (btnp(SELECT) && TW_PAR_MEASURED != 0) {\n        // initials entry'] },
     { name: 'dropping the lb_available() guard on the victory SELECT', patches: ['g_dive_warden && btnp(SELECT) && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT)) {'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
-    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n        // initials entry', 'if (false) {\n        // initials entry'] },
+    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {\n        // initials entry', 'if (false) {\n        // initials entry'] },
     { name: 'letting the game step under the board', patches: ['        if (open_now) { lb_ui_draw(); }\n        return;\n    }\n    g_tick += 1;', '        if (open_now) { lb_ui_draw(); }\n    }\n    g_tick += 1;'] },
   ]);
   H.verify(check, 'one submit per Warden dive, at the run end only, with the retry', chkSubmit, src, [
@@ -727,7 +813,7 @@ module.exports = async function run(ctx) {
     { name: 'settling a queued post only while the board is open', patches: ['fn tick() {\n    tw_wd_sync();', 'fn tick() {\n    if (g_lb_open) { tw_wd_sync(); }'] },
     { name: 'no re-arm when the title is entered from the harbour', patches: ['sfx_cursor(); tw_arm_wd(); }', 'sfx_cursor(); }'] },
     { name: 'a title SELECT that is always browse only', patches: ['if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }', 'lb_ui_open_browse(0);'] },
-    { name: 'not loading the saved score at boot', patches: ['        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);\n', ''] },
+    { name: 'not loading the saved score at boot', patches: [['        g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;\n', ''], ['        tw_wd_resolve();\n', '']] },
   ]);
   H.verify(check, 'the Warden\'s post is followed by the cart while a new dive starts, ends or fails', chkInFlight, src, [
     { name: 'the cart not noticing a queued post (no wait flag)', patches: ['    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }\n', ''] },

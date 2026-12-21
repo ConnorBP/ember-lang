@@ -23,7 +23,7 @@ import "harbour.ember";
 import "render.ember";
 import "scoreboard.ember";
 
-// ---- Save / Load Persistence (slots 0..10) ----
+// ---- Save / Load Persistence (slots 0..11) ----
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
         g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
@@ -42,7 +42,10 @@ fn load_progress() {
         let ct: i64 = load(SAV_CAMP_TICKS);
         g_camp_timed = ct > 0;
         g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
-        g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);
+        g_wd_ticks = iclamp(load(SAV_WARDEN_TICKS), 0, 2000000000);
+        // while the par is unmeasured nothing is offered (a score saved by a dev build used the guessed par)
+        g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;
+        tw_wd_resolve();
     } else {
         g_best_score = 0;
         g_pearls = 0;
@@ -58,6 +61,7 @@ fn load_progress() {
         g_camp_timed = true;
         g_camp_ticks = 0;
         g_wd_post = 0;
+        g_wd_ticks = 0;
     }
 }
 
@@ -87,11 +91,29 @@ fn tw_clock_val() -> i64 {
 // relic. Pearls, creatures and dive scores are not in it (zone entry respawns them), and the clock counts only
 // ticks where the bathysphere is steered, so pause and the minimap cost nothing. A save made before the clock
 // existed has no campaign time, so it posts nothing.
+fn tw_score_at(ticks: i64, mask: i64) -> i64 {
+    let secs: i64 = ticks / 60;
+    let under: i64 = TW_PAR_SECS - secs;
+    return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(mask & 65535);
+}
+
 fn tw_board_score() -> i64 {
     if (!g_camp_timed || TW_PAR_MEASURED == 0) { return 0; }
-    let secs: i64 = g_camp_ticks / 60;
-    let under: i64 = TW_PAR_SECS - secs;
-    return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(g_relic_mask & 65535);
+    return tw_score_at(g_camp_ticks, g_relic_mask);
+}
+
+// The Warden falls once per save and unlocks a zone bit, so its fight never runs again: the kill saves the campaign
+// clock (slot 11) whatever TW_PAR_MEASURED says, and a build that has a measured par makes the score from it at load
+// (with the relics saved by then). A save with no campaign time has no marker.
+fn tw_wd_mark() {
+    if (!g_camp_timed) { return; }
+    g_wd_ticks = g_camp_ticks + 1;
+    save(SAV_WARDEN_TICKS, g_wd_ticks);
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_post > 0 || g_wd_ticks <= 0) { return; }
+    tw_wd_keep(tw_score_at(g_wd_ticks - 1, g_relic_mask));
 }
 
 // Save the Warden's board score (slot 10) and offer it from the title; a score of 0 (a save with no campaign time)
@@ -218,6 +240,7 @@ fn reloaded() {
 // tw_arm_wd opens the run latch for it, at boot and whenever the title is entered; tw_wd_sync settles a post that
 // was queued (also when the board was closed before the answer came) and clears the slot once it was accepted.
 fn tw_arm_wd() {
+    if (TW_PAR_MEASURED == 0) { return; }
     if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }
 }
 
@@ -235,6 +258,8 @@ fn tw_wd_sync() {
         g_wd_wait = false;
         g_wd_post = 0;
         save(SAV_WARDEN_POST, 0);
+        g_wd_ticks = 0;
+        save(SAV_WARDEN_TICKS, 0);
     } else if (st == 3) {
         // an error keeps the score; on the title with the latch closed (a new dive or the title cleared it) offer it again
         g_wd_wait = false;
