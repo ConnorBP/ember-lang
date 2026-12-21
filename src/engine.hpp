@@ -64,6 +64,16 @@ struct CompiledFn {
     // registers it in the trap-location registry (trap_locs.hpp), and
     // free_executable() unregisters it.
     std::shared_ptr<const FnDebugLocs> debug_locs;
+    // Native stack one call of this function holds, set by emit_x64 / emit_arm64
+    // (0 when the producer does not report it, e.g. the tree-walker): the final
+    // frame (lowered frame + the emitter's private homes + the outgoing
+    // call-argument area) + the saved-register / return-address bytes above it
+    // (16: saved rbp + return address on x64, x29/x30 on ARM64) + the largest
+    // below-frame area the body drops rsp by (x64 argument stash, stack
+    // arguments; ARM64 keeps SP fixed, its outgoing area is inside the frame).
+    // An embedder that runs JIT code on the thread stack multiplies the module's
+    // largest value by the call depth limit (console/core/console_runtime.cpp).
+    uint32_t stack_bytes = 0;
 };
 
 // v0.1: build the compiled form of `fn add(a: i64, b: i64) -> i64 { return a + b; }`

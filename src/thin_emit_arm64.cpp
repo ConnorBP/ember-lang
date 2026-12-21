@@ -2547,6 +2547,9 @@ struct EmitCtx {
         out.gc_frame_map = std::move(gc_map);  // precise GC frame map (null when off)
         out.bytes = std::move(e.code);
         out.debug_locs = std::move(dbg);       // GA-DIAG-04 (null unless --debug)
+        // CompiledFn::stack_bytes: SP is fixed after the prologue (the outgoing call area is inside
+        // frame_total), so one call holds frame_total + the x29/x30 pair.
+        out.stack_bytes = uint32_t(int64_t(frame_total) + 16);
         return out;
     }
 

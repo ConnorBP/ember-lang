@@ -1,0 +1,11 @@
+global n: i64 = 0;
+@on_tick
+fn tick() {
+    n = n + 1;
+    let mut i: i64 = 0;
+    while (i < 1000) {
+        cls(i);
+        pset(1, 2, 3);
+        i = i + 1;
+    }
+}

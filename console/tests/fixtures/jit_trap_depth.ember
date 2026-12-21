@@ -1,0 +1,7 @@
+global n: i64 = 0;
+fn rec(k: i64) -> i64 { return rec(k + 1) + 1; }
+@on_tick
+fn tick() {
+    n = n + 1;
+    if (n == 2) { let r: i64 = rec(0); }
+}

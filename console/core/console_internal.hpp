@@ -167,5 +167,7 @@ int runtime_reset();
 void runtime_set_limits(int tick_budget, int setup_budget, int max_depth);
 const std::string& runtime_diag();
 int runtime_stat(int which);
+void runtime_set_backend(int backend);
+const char* runtime_backend_reason();
 
 }  // namespace ember::console
