@@ -280,7 +280,12 @@ struct Options {
     bool tail = true;           // the 20 ms tail at 1e-4 after each note (web stop = t + dur + 0.02)
     bool krate = true;          // noise playbackRate read once per 128-frame quantum (Chromium k-rate)
     bool quirks = true;         // Chromium's first-quantum behaviour (see Synth::sample): oscillators read the
-                                // frequency param from the quantum's frame 0, noise starts at a sub-sample offset
+                                // frequency param from the quantum's frame 0; noise reads playbackRate 1.0 until the
+                                // first quantum boundary after ts, ramps from there, and starts at a sub-sample offset.
+                                // false: plan section 3.2 literally: the k-rate grid counts 128 frames from the
+                                // voice's first frame, rate(f0) from that frame, the ramp runs over [first, first + d)
+    bool noise_subsample = false;   // quirks off only: noise read index starts at (first - ts) * rate(f0) (Chromium's
+                                    // sub-sample start) instead of 0
     double volume = 0.7;        // web default: master gain = volume * 0.6
     uint32_t seed = 0x45424d52u;
 };
@@ -395,6 +400,8 @@ public:
             const double tq = double(v.first - v.qoff) - ts;
             const double r0 = tq < 0 ? 1.0 : std::min(4.0, std::max(0.05, f0 / 440.0));
             v.vri = (double(v.first) - ts) * r0;
+        } else if (wave == 4 && o.noise_web && o.noise_subsample) {
+            v.vri = (double(v.first) - ts) * std::min(4.0, std::max(0.05, f0 / 440.0));
         }
         order_.push_back(slot);
         while (int(order_.size()) > kMaxVoices) {
@@ -501,8 +508,18 @@ private:
         const double env = envelope(v, t);
         double x = 0;
         if (v.wave == 4) {
+            if (o.noise_web && o.krate && !o.quirks) {
+                // plan section 3.2: k-rate on a grid of 128 frames from the voice's first frame
+                const int64_t off = frame_ - v.first;
+                if ((off & 127) == 0) {
+                    auto rate_of = [](double f) { return std::min(4.0, std::max(0.05, f / 440.0)); };
+                    if (v.f1 == v.f0) v.rate = rate_of(v.f0);
+                    else if (double(off) >= v.d) v.rate = rate_of(v.f1);
+                    else v.rate = rate_of(v.f0) * std::pow(rate_of(v.f1) / rate_of(v.f0), double(off) / v.d);
+                }
+            }
             if (o.noise_web) {
-                if (!o.krate || (frame_ & 127) == 0 || frame_ == v.first) {
+                if (!(o.krate && !o.quirks) && (!o.krate || (frame_ & 127) == 0 || frame_ == v.first)) {
                     // k-rate (Chromium, measured against the offline render to -100 dB): one value per 128-frame
                     // quantum, taken at the quantum's first frame q. Before ts the param holds its default 1.0; the
                     // setValueAtTime(rate(f0), ts) takes effect at the first quantum starting at or after ts (q1),

@@ -13,7 +13,8 @@
 //   --engine port    the measurement prototype of the web port (audio_parity/web_port.hpp), with audio.js's default
 //                    timing (each tick's records start at ceil128(T * sr) + 12 ms, as the offline web render) and
 //                    switches back to native behaviour per element: --osc table|blep|naive, --noise web|lfsr,
-//                    --env web|native, --level web|native, --master comp|clip|none, --no-tail, --no-krate.
+//                    --env web|native, --level web|native, --master comp|clip|none, --no-tail, --no-krate,
+//                    --no-quirks (plan section 3.7; noise then follows section 3.2), --noise-subsample.
 // Modes:
 //   render:        --stream S.json --out O.wav [--from T] [--to T] [--rate 44100] [--pad 0.1] [--tail 2.0]
 //                  writes 32-bit float, 2 channels: 0 = output, 1 = pre-master-stage tap (port; native: = output)
@@ -231,6 +232,7 @@ int main(int argc, char** argv) {
         else if (s == "--no-tail") a.po.tail = false;
         else if (s == "--no-krate") a.po.krate = false;
         else if (s == "--no-quirks") a.po.quirks = false;
+        else if (s == "--noise-subsample") a.po.noise_subsample = true;
         else if (s == "--volume") a.po.volume = std::atof(need().c_str());
         else { std::fprintf(stderr, "unknown argument %s\n", s.c_str()); return 2; }
     }
