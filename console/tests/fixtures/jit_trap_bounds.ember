@@ -1,0 +1,9 @@
+global n: i64 = 0;
+@on_tick
+fn tick() {
+    n = n + 1;
+    let a: i64[4] = [1, 2, 3, 4];
+    let i: i64 = n;
+    trace("x");
+    let v: i64 = a[i];
+}
