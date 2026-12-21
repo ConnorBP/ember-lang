@@ -630,6 +630,7 @@ static void sec_migration() {
         const auto t0 = std::chrono::steady_clock::now();
         const int r1 = load(b, 0);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("    6000-global type-change swap with comments: %.1f ms\n", ms);
         check(r0 == 0 && r1 == 1 && ms < 1500.0, "6000-global type-change swap with comments is fast (" + std::to_string(ms) + " ms)");
     }
     {   // const

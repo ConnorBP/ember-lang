@@ -78,10 +78,11 @@ bool parse_input(const std::string& s, std::map<int, int>* out) {
         const size_t c = item.find(':');
         if (c == std::string::npos) return false;
         char* end = nullptr;
-        const long t = std::strtol(item.substr(0, c).c_str(), &end, 10);
-        if (!end || *end) return false;
-        const long mk = std::strtol(item.substr(c + 1).c_str(), &end, 10);
-        if (!end || *end) return false;
+        const std::string ts = item.substr(0, c), ms = item.substr(c + 1);   // named: `end` points into them
+        const long t = std::strtol(ts.c_str(), &end, 10);
+        if (!end || end == ts.c_str() || *end) return false;
+        const long mk = std::strtol(ms.c_str(), &end, 10);
+        if (!end || end == ms.c_str() || *end) return false;
         (*out)[int(t)] = int(mk);
         i = e + 1;
     }
