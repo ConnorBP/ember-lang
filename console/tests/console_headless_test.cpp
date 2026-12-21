@@ -118,6 +118,14 @@ static int count_kind(const std::vector<Rec>& d, const char* k) {
 }
 static bool contains(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
 
+// Wall-clock limits are for real hardware (x64, Apple silicon, the ANS13). Under an emulator (qemu-user in CI is about
+// 13x slower) CMake sets EMBER_WALLCLOCK_SCALE on the test; a manual emulated run sets it by hand.
+static double wallclock_scale() {
+    const char* v = std::getenv("EMBER_WALLCLOCK_SCALE");
+    const double s = v ? std::atof(v) : 1.0;
+    return s >= 1.0 ? s : 1.0;
+}
+
 static bool read_file(const std::string& path, std::string* out) {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
@@ -631,12 +639,8 @@ static void sec_migration() {
         const int r1 = load(b, 0);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         std::printf("    6000-global type-change swap with comments: %.1f ms\n", ms);
-        // AArch64 runs under qemu-user in CI (about 13x slower than the host: 2.3 s measured); a quadratic swap would still take minutes.
-#if defined(__aarch64__)
-        const double swap_limit_ms = 15000.0;
-#else
-        const double swap_limit_ms = 1500.0;
-#endif
+        // qemu-user in CI measured 2.3 s against 0.17 s on the host; a quadratic swap would still take minutes.
+        const double swap_limit_ms = 1500.0 * wallclock_scale();
         check(r0 == 0 && r1 == 1 && ms < swap_limit_ms, "6000-global type-change swap with comments is fast (" + std::to_string(ms) + " ms)");
     }
     {   // const
@@ -1000,7 +1004,7 @@ static void sec_traps() {
 #ifdef __EMSCRIPTEN__
         check(ms < 1500.0, "the budget trap takes under 1.5 s under WASM (took " + std::to_string(ms) + " ms)");
 #else
-        check(ms < 200.0, "the budget trap takes under 200 ms (took " + std::to_string(ms) + " ms)");
+        check(ms < 200.0 * wallclock_scale(), "the budget trap takes under 200 ms, scaled under emulation (took " + std::to_string(ms) + " ms)");
 #endif
         check(ec_stat(5) == 1000000 && ec_stat(1) >= 999000, "the whole 1,000,000-unit budget was used");
         check(ec_tick(0) == 1 && count_kind(diag(), "trap") == 1, "ticking stops after the trap");
