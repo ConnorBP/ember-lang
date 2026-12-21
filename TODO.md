@@ -283,6 +283,8 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Steamworks Playtest Follow-ups** (water sheets unstuck, chambers 11/15/16/26/28/30 re-laid, negative controls with the sweep's lag and a starved-goal check, the Steamworks overhaul queued): merged 2026-12-19 (PR #58, `b632ad4`); items (2), (5), (12)-(14) stay open and fold into the overhaul.
 - [x] **Queue Modern Music Generation for `vary` and Global Scoreboards for Every Game** (docs): merged 2026-12-20 (PR #59, `d167b0a`).
 - [x] **Music Generation Research Report for `vary`** (`docs/planning/research_MUSIC_GENERATION.md`, with the user's decisions and the Sunward fanfare finding): merged 2026-12-20 (PR #60, `4df8ecc`).
+- [x] **Queue Console Carts on the JIT (user decision) and Tick-Timed Native Audio** (docs, from the ANS13 playtest): merged 2026-12-20 (PR #61, `34d806c`).
+- [x] **Ember Pocket Port for the Gaminja ANS13 (RK3326)** (old-glibc aarch64 toolchain, EmuELEC launcher with a transient unit that always restarts EmulationStation, probe, `package_ans13.sh`, QEMU test): merged 2026-12-21 (PR #62, `d05fddd`); the on-device launcher and probe checks stay open in its TODO item.
 
 ## Manual Production Ops (User-Gated)
 
