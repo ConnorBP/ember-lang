@@ -5,8 +5,7 @@
 // --backend (native only; the default is interp, the core's own default): jit and auto select the native JIT for
 // every load (docs/planning/plan_CONSOLE_JIT.md). With jit, EVERY load must also end on the JIT (ec_stat(16) != 0)
 // unless the case is on the explicit fallback list (AllowFallback below); a case that falls back unlisted fails.
-// auto does the same selection without that assertion. The one RC58 check the JIT cannot pass yet is an expected
-// failure (xcheck) until plan Stage 2.
+// auto does the same selection without that assertion.
 //
 // Calls only the `ec_*` ABI plus ember::console::debug. The same source runs natively (ctest
 // `console_headless`) and under node in the WASM trees (NODERAWFS), which proves the natives' C
@@ -49,7 +48,6 @@ static std::set<int> g_failed_sections;
 static int g_checks = 0;
 static int g_backend_mode = 1;       // --backend: 0 auto, 1 interp, 2 jit (auto + every load must end on the JIT)
 static bool g_allow_fallback = false;   // inside an AllowFallback scope
-static int g_xfail = 0, g_xpass = 0;
 
 static void check(bool ok, const std::string& what) {
     ++g_checks;
@@ -61,14 +59,6 @@ static void check(bool ok, const std::string& what) {
     std::printf("FAIL [section %d] %s\n", g_section, what.c_str());
     ++g_fail;
     g_failed_sections.insert(g_section);
-}
-// An expected failure: under the JIT (until plan Stage 2) a failing `ok` is reported and not counted; elsewhere it is a
-// normal check. A pass is always fine.
-static void xcheck(bool ok, const std::string& what, bool expected_to_fail) {
-    if (!expected_to_fail) return check(ok, what);
-    ++g_checks;
-    if (ok) { ++g_xpass; std::printf("XPASS %s (remove the expected-fail)\n", what.c_str()); }
-    else { ++g_xfail; std::printf("XFAIL %s (expected until Stage 2)\n", what.c_str()); }
 }
 static void section(int n, const char* title) {
     g_section = n;
@@ -1034,7 +1024,7 @@ static void sec_traps() {
         check(ec_tick(0) == 1, "an unbounded rect(0,0,160,144) loop traps");
         bool found = false;
         for (const Rec& r : diag()) found = found || (r.kind == "trap" && contains(r.msg, "work charged by native 'rect'"));
-        xcheck(found, "trap message names native 'rect'", g_backend_mode != 1);
+        check(found, "trap message names native 'rect'");
         check(fb_all_valid(), "the framebuffer is still valid after the trap");
     }
     {   // trap in @entry
@@ -6226,7 +6216,7 @@ static void sec_compiled_size(const std::string& ember_src) {
 // JIT (x86-64 and AArch64) and the web modules must all print exactly these lines. console_abi_test.cjs pins the
 // same file under node.
 static void sec_float_pin() {
-    section(31, "float parity pin");
+    section(47, "float parity pin");
     cold_start_defaults();
     std::string want;
     if (!read_file(g_repo + "/console/tests/fixtures/float_parity.golden", &want)) {
@@ -6284,7 +6274,7 @@ static JitRun run_signature(const std::string& src, int backend, int ticks, bool
 }
 
 static void sec_jit() {
-    section(32, "the native JIT");
+    section(48, "the native JIT");
     cold_start_defaults();
     // --- the backend switch ---
     ec_set_backend(1);
@@ -6311,24 +6301,63 @@ static void sec_jit() {
     }
 
     // --- interpreter vs JIT on the trap and edge carts ---
-    struct Case { const char* fixture; int ticks; bool xfail_native_budget; };
-    const Case cases[] = {{"jit_trap_bounds.ember", 6, false},  {"jit_trap_budget.ember", 8, false},
-                          {"jit_trap_div.ember", 6, false},     {"jit_trap_depth.ember", 4, false},
-                          {"jit_int_edges.ember", 3, false},    {"float_parity.ember", 3, false},
-                          {"jit_trap_native_budget.ember", 3, true}};
+    // tick_budget / setup_budget: 0 = the defaults (cold_start_defaults).
+    struct Case { const char* fixture; int ticks; int64_t tick_budget, setup_budget; };
+    const Case cases[] = {{"jit_trap_bounds.ember", 6, 0, 0},  {"jit_trap_budget.ember", 8, 0, 0},
+                          {"jit_trap_div.ember", 6, 0, 0},     {"jit_trap_depth.ember", 4, 0, 0},
+                          {"jit_int_edges.ember", 3, 0, 0},    {"float_parity.ember", 3, 0, 0},
+                          {"jit_trap_native_budget.ember", 3, 0, 0},
+                          // RC58 tail position: the native that exhausts the budget is the last operation before a return.
+                          {"jit_rc58_tail_tick.ember", 3, 1000, 0}, {"jit_rc58_tail_entry.ember", 3, 0, 1000},
+                          {"jit_rc58_callee.ember", 3, 1000, 0}};
     for (const Case& c : cases) {
         cold_start_defaults();
+        if (c.tick_budget || c.setup_budget) ec_set_limits(int(c.tick_budget ? c.tick_budget : 1000000), int(c.setup_budget ? c.setup_budget : 10000000), 256);
         const std::string src = fixture(c.fixture);
         const JitRun a = run_signature(src, 1, c.ticks);
         const JitRun b = run_signature(src, 0, c.ticks);
         check(a.backend == 0, std::string(c.fixture) + ": the reference run is on the interpreter");
         check(b.backend != 0, std::string(c.fixture) + ": the cart is on the JIT (not a silent fallback: '" + b.reason + "')");
-        // RC58: a drawing native that exhausts the budget traps right after it returns on the interpreter; the JIT
-        // traps at its next budget check, and never when the native is the last operation before a return (tail
-        // position, e.g. a loop then rect(...);). Plan Stage 2 closes both; add tail fixtures in @on_tick and @entry then.
-        xcheck(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends",
-               c.xfail_native_budget);
-        if (a.sig != b.sig && !c.xfail_native_budget) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+        // RC58: a native that exhausts the budget traps right after it returns, on both backends (the JIT's
+        // native_budget_recheck), including as the last operation before a return.
+        check(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends");
+        if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+    }
+
+    // --- RC58 fixtures: the trap names the native at the native's own line, and the check is what delivers it ---
+    {
+        struct Rc { const char* fixture; const char* native; int64_t tick_budget, setup_budget; };
+        const Rc rcs[] = {{"jit_rc58_tail_tick.ember", "cls(", 1000, 0}, {"jit_rc58_tail_entry.ember", "cls(", 0, 1000},
+                          {"jit_rc58_callee.ember", "rect(", 1000, 0}};
+        for (const Rc& rc : rcs) {
+            const std::string src = fixture(rc.fixture);
+            const int want_line = line_of(src, rc.native);
+            std::string native_name = rc.native;
+            native_name.pop_back();
+            JitRun ref, jit_on, jit_off;
+            int64_t units_ref = -1, units_jit = -1;
+            auto go = [&](int backend, int ticks, int64_t* units) {
+                cold_start_defaults();
+                ec_set_limits(int(rc.tick_budget ? rc.tick_budget : 1000000), int(rc.setup_budget ? rc.setup_budget : 10000000), 256);
+                JitRun r = run_signature(src, backend, ticks);
+                *units = ec_stat(1);
+                return r;
+            };
+            ref = go(1, 2, &units_ref);
+            jit_on = go(0, 2, &units_jit);
+            const std::string name = rc.fixture;
+            check(jit_on.backend != 0, name + ": on the JIT");
+            check(jit_on.sig.find("work charged by native '" + native_name + "'") != std::string::npos,
+                  name + ": the JIT trap message names native '" + native_name + "'");
+            check(jit_on.sig.find("trap\t" + std::to_string(want_line) + "\t") != std::string::npos,
+                  name + ": the JIT trap is at the native's own line " + std::to_string(want_line));
+            check(units_ref == units_jit, name + ": ec_stat(1) is equal on both backends (" + std::to_string(units_ref) + " vs " + std::to_string(units_jit) + ")");
+            // Sensitivity: without the recheck the JIT differs (so the fixture exercises it).
+            dbg::set_jit_native_recheck(false);
+            jit_off = go(0, 2, &units_jit);
+            dbg::set_jit_native_recheck(true);
+            check(jit_off.sig != ref.sig, name + ": with the recheck off the JIT signature differs from the interpreter's");
+        }
     }
 
     // --- trap locations come from the JIT too ---
@@ -6575,7 +6604,6 @@ int main(int argc, char** argv) {
     std::printf("homefire (%s): @600=%08x @1800=%08x @3600=%08x entry_units=%d peak_units=%d us_per_tick=%.1f\n",
                 g_home_gates ? "gated" : "information only", home.fnv[0], home.fnv[1], home.fnv[2], home.entry_units, home.peak_units,
                 home.us_per_tick);
-    if (g_xfail || g_xpass) std::printf("expected failures: %d failed as expected, %d unexpectedly passed\n", g_xfail, g_xpass);
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     std::printf("console_headless_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

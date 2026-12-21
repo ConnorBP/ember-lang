@@ -584,6 +584,13 @@ std::string trap_message(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+// Units charged by a call. A pending trap saturates the budget to 0 when it is raised, so its units are what was
+// left at that moment (context_t::pending_budget_left): equal on the interpreter, the JIT and the web.
+int64_t units_used(const context_t& ectx, int64_t budget) {
+    const int64_t left = ectx.pending_trap != TrapReason::None ? ectx.pending_budget_left : ectx.budget_remaining;
+    return std::max<int64_t>(0, budget - std::max<int64_t>(left, 0));
+}
+
 // One call (a lifecycle hook) with a fresh context (2.12), on the module's backend.
 CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     CallOutcome out;
@@ -602,10 +609,17 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
             ActiveCtxScope scope(&ectx);
             StoreContextScope store_scope(&ectx);
             trapped = jit_call(m.jit->table[slot], ectx, &out.value);
-            out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+            out.used = units_used(ectx, budget);
             if (trapped) {
                 out.trapped = true;
                 out.loc = Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col};
+                out.message = trap_message(ectx, phase);
+            } else if (ectx.pending_trap != TrapReason::None) {
+                // Backstop: a native raised a pending trap and the call returned normally. Unreachable while the
+                // modules are emitted with CodeGenCtx::native_budget_recheck (the check traps right after the
+                // native); it keeps the contract when the recheck is off (tests) or a path escapes it.
+                out.trapped = true;
+                out.loc = ectx.last_trap_loc.known ? Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col} : Loc{0, 0};
                 out.message = trap_message(ectx, phase);
             }
             return out;
@@ -627,7 +641,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
         ectx.last_trap = TrapReason::BudgetExceeded;
         ectx.last_error = std::string("host exception: ") + e.what();
     }
-    out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+    out.used = units_used(ectx, budget);
     if (trapped) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
@@ -922,6 +936,13 @@ int mutable_global_count() {
     return n;
 }
 int load_source(const char* src, size_t len, int flags) { return runtime_load(src, len, flags); }
+void set_jit_native_recheck(bool on) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    set_native_recheck(on);
+#else
+    (void)on;
+#endif
+}
 }  // namespace debug
 
 }  // namespace ember::console

@@ -26,6 +26,10 @@ namespace ember::console {
 int jit_backend_id();
 
 #if defined(EMBER_CONSOLE_HAS_JIT)
+// CodeGenCtx::native_budget_recheck for the modules jit_build emits (default true). Tests only: see
+// debug::set_jit_native_recheck.
+void set_native_recheck(bool on);
+
 // The executable pages of one module, owned by the Module and freed with it (after the hot-swap migration, when
 // no JIT frame is live). Constructed only by jit_build.
 struct JitModule {

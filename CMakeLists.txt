@@ -3131,8 +3131,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         endif()
         if(EMBER_CONSOLE_JIT_HOST)
             # The same suite with every load on the JIT: each load must also END on the JIT unless the case is listed
-            # (the 1,023-struct ladder, the stack-rule cases); the RC58 native-budget trap is an expected failure
-            # until plan Stage 2.
+            # (the 1,023-struct ladder, the stack-rule cases).
             add_test(NAME console_headless_jit COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR} --backend jit)
             set_tests_properties(console_headless_jit PROPERTIES TIMEOUT 1500)
             if(CMAKE_CROSSCOMPILING_EMULATOR)

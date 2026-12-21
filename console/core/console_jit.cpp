@@ -40,7 +40,11 @@ extern "C" void console_jit_trap(context_t* ctx, int reason, const char* detail)
     std::abort();
 }
 
+bool g_native_recheck = true;
+
 }  // namespace
+
+void set_native_recheck(bool on) { g_native_recheck = on; }
 
 JitModule::~JitModule() {
     for (CompiledFn& f : fns)
@@ -54,6 +58,7 @@ std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeG
     CodeGenCtx j = base;
     j.dispatch_base = int64_t(reinterpret_cast<intptr_t>(jm->table.data()));
     j.trap_stub = reinterpret_cast<void*>(&console_jit_trap);
+    j.native_budget_recheck = g_native_recheck;   // RC58 + pending traps: trap right after the native (Stage 2)
     j.debug_trap_locs = true;   // trap line/column, as the interpreter reports them (cold paths only)
     for (size_t slot = 0; slot < dispatch.size(); ++slot) {
         if (!dispatch[slot]) continue;

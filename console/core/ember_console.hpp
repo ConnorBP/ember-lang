@@ -72,6 +72,9 @@ std::string jit_code_map();
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();
 int jit_module_functions();
+// Tests only: turn CodeGenCtx::native_budget_recheck off (true = on, the default) for the NEXT JIT compile, to prove the
+// RC58 fixtures exercise the check and that run_slot's pending-trap backstop still traps without it. No-op on the web.
+void set_jit_native_recheck(bool on);
 }  // namespace debug
 
 }  // namespace ember::console
