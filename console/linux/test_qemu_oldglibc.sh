@@ -11,8 +11,8 @@
 #   --host-bin BIN    x64 ember_pocket_native of the SAME checkout: its headless frame hashes must equal the aarch64 ones (optional: the
 #                     eight expected hashes are pinned in this script and are always checked)
 #   --zip FILE        the packaged port (tools/package_ans13.sh): unpacked and run headless
-#   --full-headless   also run the console_headless_test golden run under QEMU (about 47 minutes; progress every 5 minutes). It must
-#                     end with exactly the two known wall-clock misses (see PIN_WALLCLOCK below) and nothing else failing.
+#   --full-headless   also run the console_headless_test golden run under QEMU (about 47 minutes; progress every 5 minutes). Every failing
+#                     check must be one of the two known wall-clock limits (see PIN_WALLCLOCK below), and the summary must agree.
 #                     Without it step 6 is skipped and the script says so.
 # The default run (steps 1-5) takes a few minutes and ends with "test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)".
 #
@@ -202,9 +202,26 @@ else
     echo "== [5/6] (no --zip)"
 fi
 
-# The two wall-clock checks of console_headless_test that emulation always misses (not behaviour: the same source passes 3361/3361 on the
-# x64 host). Matched by their text; a different FAIL line, or a missing one, fails the run.
+# The two wall-clock checks of console_headless_test that emulation tends to miss (not behaviour: the same source passes 3361/3361 on the
+# x64 host). Matched by their text: any other FAIL line fails the run; missing one of these two is fine.
 PIN_WALLCLOCK=("6000-global type-change swap with comments is fast" "the budget trap takes under 200 ms")
+# headless_verdict FILE: every "FAIL" line of the saved console_headless_test output must be one of the PIN_WALLCLOCK checks (a quieter host may
+# pass either, so neither is required to fail), and the summary "N checks, M failed" must agree with the number of FAIL lines (M = that count).
+headless_verdict() {
+    local f="$1" fails nfail l w known summary
+    fails="$(grep '^FAIL' "$f" || true)"
+    nfail="$(printf '%s' "$fails" | grep -c . || true)"
+    while IFS= read -r l; do
+        [ -n "$l" ] || continue
+        known=0
+        for w in "${PIN_WALLCLOCK[@]}"; do case "$l" in *"$w"*) known=1 ;; esac; done
+        [ "$known" = 1 ] || { echo "FAIL: unexpected failing check: $l" >&2; return 1; }
+    done <<< "$fails"
+    summary="$(grep -E '^[0-9]+ checks, [0-9]+ failed$' "$f" | tail -1)"
+    [ -n "$summary" ] || { echo "FAIL: no '<N> checks, <M> failed' summary line (the run did not finish?)" >&2; return 1; }
+    [ "${summary#* checks, }" = "$nfail failed" ] || { echo "FAIL: summary '$summary' disagrees with $nfail FAIL line(s)" >&2; return 1; }
+    echo "  [ok] $summary; every failing check is a known wall-clock miss ($nfail of ${#PIN_WALLCLOCK[@]}): emulation can exceed those limits, the x64 host passes 3361/3361"
+}
 if [ "$FULL_HT" -ne 1 ]; then
     echo "== [6/6] console_headless_test SKIPPED (opt in with --full-headless; about 47 minutes under QEMU)"
     echo "test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)"
@@ -225,16 +242,5 @@ wait "$ht_pid"; ht_rc=$?
 set -e
 tail -5 "$HT_OUT"
 echo "  finished in $(( (SECONDS - ht_t0) / 60 )) min, exit status $ht_rc"
-fails="$(grep '^FAIL' "$HT_OUT" || true)"
-nfail="$(printf '%s' "$fails" | grep -c . || true)"
-for w in "${PIN_WALLCLOCK[@]}"; do
-    printf '%s\n' "$fails" | grep -qF "$w" || { echo "FAIL: the expected wall-clock miss '$w' did not occur (the pin is stale, or the run is not under emulation)" >&2; exit 1; }
-done
-if [ "$nfail" -ne "${#PIN_WALLCLOCK[@]}" ]; then
-    echo "FAIL: $nfail FAIL line(s), only the ${#PIN_WALLCLOCK[@]} known wall-clock misses are accepted:" >&2
-    printf '%s\n' "$fails" >&2
-    exit 1
-fi
-grep -q ' checks, '"${#PIN_WALLCLOCK[@]}"' failed$' "$HT_OUT" || { echo "FAIL: the summary line does not say '${#PIN_WALLCLOCK[@]} failed'" >&2; exit 1; }
-echo "  [ok] exactly the ${#PIN_WALLCLOCK[@]} known wall-clock misses failed: $(grep ' checks, ' "$HT_OUT")"
-echo "test_qemu_oldglibc: PASS (steps 1-6, step 6 with the 2 known wall-clock misses accepted)"
+headless_verdict "$HT_OUT" || exit 1
+echo "test_qemu_oldglibc: PASS (steps 1-6; step 6: only known wall-clock misses, if any)"

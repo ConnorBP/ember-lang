@@ -2201,8 +2201,9 @@ x86) remain documented above rather than queued here.
      (PortMaster 2.8, EmuELEC) it runs without `pm_*`: every `pm_platform_helper`, `get_controls`, `pm_finish` call is guarded.
      `ESUDO` is `sudo` only when not root and `sudo` exists, else empty. Logs to `emberpocket/log.txt`.
    - Pad without gptokeyb: the frontend reads the SDL game controller, else the raw joystick. Mappings for the ODROID-GO driver family
-     (GO-Advance, GO-Super, ODROID Go 2, RetroGame Joypad, GameForce) from SDL_GameControllerDB (commit `3fcd764`, 2026-12-17) plus two bus-0x19
-     lines from PortMaster-GUI (the ODROID Go 2 variant `19000000010000000100000001010000` and `zed_joystick`) are in `gamecontrollerdb.txt`.
+     (GO-Advance, GO-Super, ODROID Go 2, RetroGame Joypad, GameForce) from SDL_GameControllerDB (commit `3fcd764`, 2026-12-17) plus bus-0x19
+     lines from PortMaster-GUI (the ODROID Go 2 variant `19000000010000000100000001010000` and `zed_joystick`, the latter twice: PortMaster's GUID carries a name CRC in
+     bytes 2-3, which SDL 2.0.9 does not write (checked in its `SDL_sysjoystick.c`), so a CRC-less twin is the line that can match on the old firmware) are in `gamecontrollerdb.txt`.
      SDL 2.0.9 has no `SDL_GAMECONTROLLERCONFIG_FILE`, so the launcher puts the lines into `SDL_GAMECONTROLLERCONFIG`, in this order (later wins):
      shipped db, the firmware's own db files (`/opt/inttools`, `/storage/.config/SDL-GameControllerDB`, every PortMaster dir; Linux lines only,
      bus-0x19 lines first, cut to 100 KB because one environment string is limited to 128 KB), an `SDL_GAMECONTROLLERCONFIG` the firmware
@@ -2213,7 +2214,9 @@ x86) remain documented above rather than queued here.
      (`EMBER_POCKET_TRIAL_SECS`, default 90, 0 = off) that sends SIGTERM (SIGKILL 5 s later) when it runs out, and logs `PAD NOT RECOGNISED`. A run that ends
      before that with status 0 after at least 2 s (the player left with Select+Start) creates `pad_ok`, and the timer never runs again. Cost: a
      player with a working pad is cut off once after 90 s unless they leave on their own first (README explains it). Proven under QEMU on glibc 2.28:
-     SIGTERM exits with status 0 and the real chord run creates `pad_ok`.
+     SIGTERM exits with status 0 and the real chord run creates `pad_ok`. Limits: `pad_ok` only proves that the process exited with status 0 (on a GO-Super
+     layout the raw fallback's b6+b7 are L2+R2, so the file can appear with a dead D-pad); and the opt-in helper's PID is that of `sudo`, so `oga_controls` may
+     outlive the launcher (PortMaster.sh kills it by `pidof`).
    - Robustness: `ember.conf` is read through `tr -d '\r'` (a file written on a PC has CRLF line endings), `BORDER` is validated like `LOOK`; sudo is
      only ever `sudo -n`; a RAM copy is accepted only if it does not return 126/127, lives in its own `emberpocket-bin.<pid>` folder and is removed
      (file and `rmdir`) on exit; a start that fails within 8 s is retried once with `--no-audio` and once more with `--display off`.
@@ -2261,7 +2264,10 @@ x86) remain documented above rather than queued here.
      firmware db, the retry ladder, SIGTERM and SIGKILL paths of the timer, a simulated `noexec`, and the real glibc 2.28 binary under QEMU launched through
      `Ember Pocket.sh`: timer on an idle pad (status 0 after SIGTERM), chord run (`pad_ok` created, second start without timer).
    - `console/linux/test_qemu_oldglibc.sh` now pins the eight expected frame hashes (above) and fails on a mismatch with or without `--host-bin`; step 6 (the
-     47 minute run) is opt-in as `--full-headless`, prints progress, and passes only when exactly the two named wall-clock checks fail.
+     47 minute run) is opt-in as `--full-headless`, prints progress, and accepts a FAIL line only if it is one of the two named wall-clock checks (either may
+     pass on a quiet host) and the `N checks, M failed` summary agrees with the number of FAIL lines. The default run (steps 1-5) ends `PASS (steps 1-5; step 6 skipped)`.
+   - The modern-`control.txt` shape was re-run after the rewrite with a stub (`ESUDO`, `get_controls` setting `sdl_controllerconfig`, `pm_platform_helper`, `pm_finish`): the
+     hooks fire and PortMaster's mapping is the last line of `SDL_GAMECONTROLLERCONFIG`; root without sudo (`ESUDO=""`) starts the same way.
 9. **Not verified, only the device can tell.** That the firmware's loader and SDL2 accept the binary (`ldd` in the probe); whether the
    firmware's SDL2 gives a GLES2 context on the Mali-G31 (else the flat renderer; set `EMBER_POCKET_DISPLAY=off` if the picture is black)
    and its speed; the pad's name and GUID and whether it is recognised; A/B orientation; audio; whether the ports menu shows the
