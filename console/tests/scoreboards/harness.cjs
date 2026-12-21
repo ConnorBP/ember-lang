@@ -181,7 +181,10 @@ function rectHash(fb, x, y, w, h) {
 // The same calls draw at the same cursor, so a cart whose hint prints the right number draws the same strip as the
 // reference and a cart that prints another number does not. Build it from the pristine source, never from a patched one.
 function hintRef(src, n) {
-  return patchSource(src, ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(' + n + ');']);
+  const re = /(text\("SEL: BOARD "\); num\()[^;]*(\);)/g;
+  const hits = src.match(re) || [];
+  if (hits.length !== 1) throw new Error('hintRef: the source must hold exactly one SEL: BOARD hint (' + hits.length + ')');
+  return src.replace(re, (m, a, b) => a + n + b);
 }
 
 // A negative control: patch a cart source (the text must be found exactly once, or the control is stale), run the

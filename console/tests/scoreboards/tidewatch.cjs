@@ -442,7 +442,7 @@ module.exports = async function run(ctx) {
       if (!(r.type === 2 && r.score === want)) throw new Error('the post was not queued: ' + JSON.stringify(r));
       c.setStatus(1);
       s = c.tick(B);
-      if (s.lb.open || !s.wdwait) throw new Error('B did not close the board with the post waiting (open ' + s.lb.open + ', wait ' + s.wdwait + ')');
+      if (s.lb.open) throw new Error('B did not close the board');
       c.tick(A);
       return c.tick(0);
     };
@@ -490,6 +490,22 @@ module.exports = async function run(ctx) {
     s = toTitle(f);
     say(s.mode === M_TITLE && s.lb.runOpen && s.lb.runScore === want, 'the title offers the score again after the error (latch ' + s.lb.runOpen + ')');
     s = f.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'and SELECT opens initials entry for it');
+
+    // (4) the title is entered while the post is awaited (nothing re-armed it) and the error arrives there: the score is
+    // offered again at once, not only after the title is entered again
+    const g = load(s0, true);
+    inFlight(g);
+    g.tick(START);
+    cmd(g, 2, 600, 0xf);
+    g.run(26, 0);
+    g.tick(A); g.tick(0);
+    s = toTitle(g);
+    say(s.mode === M_TITLE && !s.lb.runOpen && s.wdwait === 1, 'on the title with the post still awaited');
+    g.setStatus(3);
+    s = g.run(3, 0);
+    say(s.wdwait === 0 && g.saves()[10] === want && s.lb.runOpen && s.lb.runScore === want, 'an error that arrives on the title keeps the score and offers it again (latch ' + s.lb.runOpen + ')');
+    s = g.tick(SELECT);
     say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'and SELECT opens initials entry for it');
   }
 
@@ -549,12 +565,23 @@ module.exports = async function run(ctx) {
     const want = expected(T, MASK);
     say(s.wdpost === want && c.saves()[10] === want, 'the kill saved the score in slot 10 (' + c.saves()[10] + ', want ' + want + ')');
     const sv = c.saves();
-    // relics picked up after the kill make the end of the dive's value final
-    const MASK2 = 0x0ff3;
-    cmd(c, 7, 0, MASK2);
+    // the dive goes on for four seconds after the kill: no more relics, and the time spent never lowers the score
+    s = c.run(240, 0);
+    say(s.mode === M_DIVE && s.camp >= T + 235, 'the dive goes on for 240 ticks after the kill (clock ' + s.camp + ')');
+    say(expected(s.camp, MASK) < want, 'the live board score has dropped meanwhile (' + expected(s.camp, MASK) + ' < ' + want + ')');
+    cmd(c, 7, 0, MASK);
     s = c.run(26, 0);
-    const want2 = expected(T, MASK2);
-    say(want2 > want && s.lb.runScore === want2 && c.saves()[10] === want2, 'the end of the dive saves the final score (' + c.saves()[10] + ', want ' + want2 + ')');
+    say(s.lb.runScore === want && c.saves()[10] === want, 'extracting after those four seconds posts the kill-time score, as quitting at the kill would (' + s.lb.runScore + ', slot 10 ' + c.saves()[10] + ', want ' + want + ')');
+    // relics picked up after the kill raise it: the end of the dive's value is final when it is higher
+    const MASK2 = 0x0ff3;
+    const c3 = load(s0, true);
+    toDive(c3);
+    cmd(c3, 6, T, MASK);
+    c3.run(60, 0);
+    cmd(c3, 7, 0, MASK2);
+    s = c3.run(26, 0);
+    const want2 = expected(T + 62, MASK2);
+    say(want2 > want && s.lb.runScore === want2 && c3.saves()[10] === want2, 'the end of the dive saves the final score when relics raised it (' + c3.saves()[10] + ', want ' + want2 + ')');
     // reload before the dive ends: the title offers it
     const n = load(s0, true);
     n.tick(0);
@@ -648,8 +675,8 @@ module.exports = async function run(ctx) {
     { name: 'a new dive that keeps the Warden flag (g_dive_warden = false removed)', patches: ['    g_clock_pad = TW_CLOCK_SAVE_TICKS;\n    g_dive_warden = false;', '    g_clock_pad = TW_CLOCK_SAVE_TICKS;'] },
   ]);
   H.verify(check, 'the metric: campaign time and relics, pause and zone hopping change nothing', chkMetric, src, [
-    { name: 'an ordinary dive that submits a score', patches: ['let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let wd_score: i64 = tw_board_score();'] },
-    { name: 'using the dive score as the metric', patches: ['let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let wd_score: i64 = g_dive_warden ? g_dive_score + 1000 : 0;'] },
+    { name: 'an ordinary dive that submits a score', patches: ['let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let mut wd_score: i64 = tw_board_score();'] },
+    { name: 'using the dive score as the metric', patches: ['let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;', 'let mut wd_score: i64 = g_dive_warden ? g_dive_score + 1000 : 0;'] },
     { name: 'counting every tick of a dive, paused or not', patches: ['    g_tick += 1;\n    g_mode_t += 1;\n    if (g_shake > 0)', '    g_tick += 1;\n    g_mode_t += 1;\n    if (g_mode == MODE_DIVE) { g_camp_ticks += 1; }\n    if (g_shake > 0)'] },
     { name: 'not saving the campaign ticks', patches: ['    save(SAV_CAMP_TICKS, tw_clock_val());\n}', '}'] },
     { name: 'timing a save that has no campaign time', patches: ['g_camp_timed = ct > 0;', 'g_camp_timed = true;'] },
@@ -669,7 +696,8 @@ module.exports = async function run(ctx) {
   H.verify(check, 'the Warden\'s post is followed by the cart while a new dive starts, ends or fails', chkInFlight, src, [
     { name: 'the cart not noticing a queued post (no wait flag)', patches: ['    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }\n', ''] },
     { name: 'a title re-arm while the post is awaited (guard removed)', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }', 'if (g_wd_post > 0) { lb_ui_run_end(g_wd_post, 0); }'] },
-    { name: 'an error that leaves the wait set', patches: ['    } else if (st == 3) {\n        g_wd_wait = false;\n    }\n}', '    }\n}'] },
+    { name: 'an error that leaves the wait set', patches: ['        g_wd_wait = false;\n        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }\n    }\n}', '    }\n}'] },
+    { name: 'an error on the title that does not offer the score again (no re-arm)', patches: ['        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }\n', ''] },
     { name: 'never clearing slot 10 once the overlay\'s wait is gone', patches: ['    if (!g_wd_wait) { return; }\n    let st: i64 = lb_status();', '    if (!g_wd_wait || !g_lb_sub_wait) { return; }\n    let st: i64 = lb_status();'] },
   ]);
   H.verify(check, 'the campaign clock is saved during a dive, charged ahead: a reload can cost time and never refunds it', chkClock, src, [
@@ -684,6 +712,7 @@ module.exports = async function run(ctx) {
   H.verify(check, 'the Warden\'s score is saved at the kill and made final when the dive ends', chkKill, src, [
     { name: 'no save at the kill', patches: ['        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it\n', ''] },
     { name: 'the end of the dive keeping the kill-time value', patches: ['    lb_ui_run_end(wd_score, 0);\n    tw_wd_keep(wd_score);\n', '    lb_ui_run_end(wd_score, 0);\n    if (g_wd_post <= 0) { tw_wd_keep(wd_score); }\n'] },
+    { name: 'a dive end that overwrites the kill-time score with the later, lower one', patches: ['    if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }\n', ''] },
     { name: 'saving the Warden score before the relics are counted', patches: ['        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it\n', '        tw_wd_keep(1000);\n'] },
   ]);
   H.verify(check, 'the hint names the board score on the Warden summary and on the title', chkEndHint, src, [

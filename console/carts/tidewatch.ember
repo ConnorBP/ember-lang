@@ -3975,8 +3975,10 @@ fn dive_finish(extracted: bool) {
     save_progress();
     // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
     // or being offline then does not lose it, and the title offers it again on the next boot. The kill saved a first
-    // value (boss_take_hit); the relics picked up since then make this one final.
-    let wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    // value (boss_take_hit); relics picked up since then raise it, and the time spent after the kill never lowers it
+    // (quitting at the kill and finishing the dive post the same score, at least).
+    let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }
     lb_ui_run_end(wd_score, 0);
     tw_wd_keep(wd_score);
     g_paused = false;
@@ -4067,7 +4069,9 @@ fn tw_wd_sync() {
         g_wd_post = 0;
         save(SAV_WARDEN_POST, 0);
     } else if (st == 3) {
+        // an error keeps the score; on the title with the latch closed (a new dive or the title cleared it) offer it again
         g_wd_wait = false;
+        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }
     }
 }
 
