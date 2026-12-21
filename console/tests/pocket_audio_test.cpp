@@ -2,6 +2,8 @@
 // A simulated 60 Hz main loop (jitter, occasional catch-up ticks) queues short notes while
 // simulated devices pull blocks; onsets in the output must be exactly 735*N samples apart.
 #include "pocket_audio.hpp"
+#include "audio_dsp_test.hpp"      // unit tests of the web-parity DSP (biquad, noise, band-limiting, envelope, compressor)
+#include "audio_parity_test.hpp"   // native-vs-web A/B against Chromium-derived reference numbers
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +38,8 @@ struct Event { double t_us; int kind; int64_t frame; };   // kind 0 = render blo
 
 struct Sim {
     AudioScheduler sch;
+    // the timing tests locate onsets in the raw voices: no compressor, so no 6 ms pre-delay and no gain smoothing
+    Sim() { sch.set_master_stage(false); }
     std::vector<float> out;
     std::vector<int64_t> onsets;   // sample index of the first nonzero sample after silence
     int64_t last_nonzero = -100000;
@@ -381,6 +385,10 @@ int main() {
             }
         }
     }
+
+    // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
+    g_fail += audiodsp::run_dsp_tests();
+    g_fail += audioparity::run_parity_tests();
 
     std::printf(g_fail ? "pocket_audio_test: %d FAILED\n" : "pocket_audio_test: ok\n", g_fail);
     return g_fail ? 1 : 0;
