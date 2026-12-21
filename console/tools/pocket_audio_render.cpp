@@ -5,9 +5,9 @@
 //       console/tools/pocket_audio_render.cpp -o pocket_audio_render -lpthread   (one command line)
 //
 // Engines:
-//   --engine native  today's synth: console/native/pocket_audio.hpp AudioScheduler, fed exactly as pocket_sdl.cpp
+//   --engine native  today's synth: console/native/pocket_audio.hpp AudioScheduler(--rate), fed exactly as pocket_sdl.cpp
 //                    AudioSynth does it: queue(records, count, music_from, tick, 0) once per tick at wall time
-//                    pad + (tick - from)/60 s, render() in 512-frame callbacks every 512/44100 s with
+//                    pad + (tick - from)/60 s, render() in 512-frame callbacks every 512/rate s with
 //                    note_callback(512, simulated ns). The output is shifted so its anchor (the first record's start
 //                    frame: position + lead at the first queue) lands on the web render's start frame for that tick.
 //   --engine port    the measurement prototype of the web port (audio_parity/web_port.hpp), with audio.js's default
@@ -19,9 +19,9 @@
 //   render:        --stream S.json --out O.wav [--from T] [--to T] [--rate 44100] [--pad 0.1] [--tail 2.0]
 //                  writes 32-bit float, 2 channels: 0 = output, 1 = pre-master-stage tap (port; native: = output)
 //   --verify-comp IN.wav   IN = a web_render.cjs "comp" render (ch0 Chromium's compressor output, ch1 its input):
-//                  runs ch1 through the port's compressor and prints the residual against ch0
+//                  runs ch1 through the shipped dsp::Compressor and prints the residual against ch0
 //   --verify-tap IN.wav    IN = a web stream render: runs its ch1 (audio.js's master, pre-compressor) through the
-//                  port's compressor and prints the residual against ch0 (the compressor on real game audio)
+//                  shipped dsp::Compressor and prints the residual against ch0 (the compressor on real game audio)
 //   --bench S.json [--engine native|port] [--seconds N]   CPU time per output frame, no output file
 #include "pocket_audio.hpp"
 #include "json_lite.hpp"
@@ -136,7 +136,7 @@ void render_port(const Args& a, const std::vector<Tick>& ticks, size_t len, std:
 }
 
 void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, std::vector<float>& out, int64_t* anchor_out) {
-    ember::pocket::AudioScheduler sch;
+    ember::pocket::AudioScheduler sch(a.rate);   // the synth at the rendered rate, as the SDL frontend opens it
     sch.set_buffer_samples(512);
     std::vector<float> raw;
     raw.reserve(len + 4096);
@@ -183,7 +183,7 @@ int verify(const std::string& path, bool tap_mode) {
     std::vector<float> c0, c1;
     int sr = 0;
     if (!read_wav2(path, c0, c1, sr)) { std::fprintf(stderr, "cannot read %s (2-channel float WAV)\n", path.c_str()); return 2; }
-    webport::Compressor c;
+    ember::pocket::dsp::Compressor c;   // the shipped compressor, not the web port's copy
     c.init(float(sr));
     double e2 = 0, s2 = 0, emax = 0;
     size_t imax = 0;
@@ -197,7 +197,7 @@ int verify(const std::string& path, bool tap_mode) {
     double peak = 0;
     for (float v : c0) peak = std::max(peak, double(std::fabs(v)));
     std::printf("%s: %s, %zu frames at %d Hz, makeup %.6f (%.3f dB), predelay %u frames\n", path.c_str(),
-                tap_mode ? "master tap -> port compressor vs Chromium output" : "input -> port compressor vs Chromium",
+                tap_mode ? "master tap -> shipped dsp::Compressor vs Chromium output" : "input -> shipped dsp::Compressor vs Chromium",
                 c1.size(), sr, c.makeup(), 20 * std::log10(c.makeup()), c.predelay());
     std::printf("  residual %.1f dB re signal (rms err %.3g, rms sig %.3g), max |err| %.3g at frame %zu (%.1f dB re peak %.3g)\n",
                 10 * std::log10(e2 / std::max(1e-30, s2)), std::sqrt(e2 / c1.size()), std::sqrt(s2 / c1.size()), emax, imax,
