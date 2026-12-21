@@ -2692,6 +2692,49 @@ int main() {
            "[42c] control: an i64 LoadFrame home moved as an f64 emits");
     }
 
+
+    // ── 43. CompiledFn::stack_bytes (docs/planning/plan_CONSOLE_JIT.md 4.6.3): SP is fixed after the prologue
+    //        (`stp x29,x30,[sp,#-16]!; mov x29,sp; sub sp,sp,#FRAME`), the outgoing stack-argument area is inside
+    //        FRAME, so one call holds exactly 16 + FRAME. ──
+    {
+        const char* src =
+            "fn leaf(a: i64) -> i64 { return a + 1; }\n"
+            "fn wide(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {\n"
+            "    return a + b + c + d + e + f + g + h + i + j; }\n"
+            "fn caller(x: i64) -> i64 { return wide(x, 2, 3, 4, 5, 6, 7, 8, 9, 10); }\n"
+            "fn slices(k: i64) -> i64 {\n"
+            "    let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8];\n"
+            "    let s: i64[] = a[1..]; let t: i64[] = a[2..]; let u: i64[] = s[1..]; let v: i64[] = t[1..];\n"
+            "    return s.len + t.len + u.len + v.len + k; }\n"
+            "fn main() -> i64 { return caller(1) + leaf(2) + slices(3); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[43] stack_bytes: compiles");
+        if (m) {
+            // The prologue's `sub sp, sp, #imm12{, lsl #12}` (within the first words, after an optional bti).
+            auto prologue_frame = [](const CompiledFn& f) -> int64_t {
+                for (size_t i = 0; i + 4 <= f.bytes.size() && i < 8 * 4; i += 4) {
+                    uint32_t w;
+                    std::memcpy(&w, &f.bytes[i], 4);
+                    if ((w & 0xFF8003FFu) == 0xD10003FFu) return int64_t((w >> 10) & 0xFFF) << ((w >> 22) & 1 ? 12 : 0);
+                }
+                return -1;
+            };
+            auto fn = [&](const char* name) -> const CompiledFn& { return m->fns[size_t(m->slots[name])]; };
+            for (const char* name : {"leaf", "wide", "caller", "slices", "main"}) {
+                const CompiledFn& f = fn(name);
+                const int64_t fr = prologue_frame(f);
+                char b[200];
+                std::snprintf(b, sizeof b, "[43] stack_bytes of '%s' == 16 + the prologue frame %lld (got %u)", name, (long long)fr, f.stack_bytes);
+                ck(fr >= 0 && int64_t(f.stack_bytes) == 16 + fr, b);
+            }
+            ck(int64_t(fn("caller").stack_bytes) >= 16 + 16 + 16, "[43] the wide caller's frame holds its 16-byte outgoing stack-argument area");
+            ThinFunction thf;
+            for (auto& d : m->prog.funcs) if (d.name == "slices") { CodeGenCtx cg; thf = lower_function(d, cg); }
+            ck(int64_t(fn("slices").stack_bytes) >= 16 + int64_t(thf.frame.frame_size),
+               "[43] a function with slice temporaries: stack_bytes covers the lowered frame + 16");
+        }
+    }
+
     std::printf("\nemit_arm64_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

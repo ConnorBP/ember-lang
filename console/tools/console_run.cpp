@@ -4,13 +4,21 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE]
+//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE]
+//
+// --backend: interp (the default; the ThinIR interpreter), auto (the native JIT, the whole cart falls back to the
+// interpreter on any refusal and says why on stderr) or jit (auto, but exit 3 with the reason if it fell back: the
+// gates use it). EMBER_CONSOLE_BACKEND supplies the default. --timing prints a TIMING line with the per-tick wall
+// time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
+// --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
 // Exit code: 0 ok, 70 trap, 2 compile error or bad usage.
 #include "ember_console.hpp"
 #include "lit.hpp"
+#include "prof_sampler.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -70,10 +78,11 @@ bool parse_input(const std::string& s, std::map<int, int>* out) {
         const size_t c = item.find(':');
         if (c == std::string::npos) return false;
         char* end = nullptr;
-        const long t = std::strtol(item.substr(0, c).c_str(), &end, 10);
-        if (!end || *end) return false;
-        const long mk = std::strtol(item.substr(c + 1).c_str(), &end, 10);
-        if (!end || *end) return false;
+        const std::string ts = item.substr(0, c), ms = item.substr(c + 1);   // named: `end` points into them
+        const long t = std::strtol(ts.c_str(), &end, 10);
+        if (end == ts.c_str() || end != ts.c_str() + ts.size()) return false;   // digits only, no trailing text
+        const long mk = std::strtol(ms.c_str(), &end, 10);
+        if (end == ms.c_str() || end != ms.c_str() + ms.size()) return false;
         (*out)[int(t)] = int(mk);
         i = e + 1;
     }
@@ -170,7 +179,8 @@ void usage() {
                  "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
-                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n");
+                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
+                 "                   [--backend interp|auto|jit] [--timing] [--prof FILE]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
@@ -257,7 +267,9 @@ int main(int argc, char** argv) {
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
-    std::string audio_out;
+    std::string audio_out, backend_arg, prof_out;
+    bool timing = false;
+    if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* what) -> const char* {
@@ -275,6 +287,9 @@ int main(int argc, char** argv) {
         else if (a == "--audio") { const char* v = need("--audio"); if (!v) return 2; audio_out = v; }
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
+        else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
+        else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
+        else if (a == "--timing") timing = true;
         else if (a == "--dump-lit") dump_lit = true;
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
@@ -284,6 +299,13 @@ int main(int argc, char** argv) {
     if (cart.empty() || ticks < 0 || ticks > 100000000) { usage(); return 2; }
     if (!dumps.empty() && out_dir.empty()) { std::fprintf(stderr, "console_run: --dump needs --out DIR\n"); return 2; }
     if (dump_lit && dumps.empty()) { std::fprintf(stderr, "console_run: --dump-lit needs --dump\n"); return 2; }
+    int backend = 1;   // 0 auto, 1 interpreter (the core's default)
+    bool require_jit = false;
+    if (backend_arg.empty() || backend_arg == "interp") backend = 1;
+    else if (backend_arg == "auto") backend = 0;
+    else if (backend_arg == "jit") { backend = 0; require_jit = true; }
+    else { std::fprintf(stderr, "console_run: --backend wants interp, auto or jit (got %s)\n", backend_arg.c_str()); return 2; }
+    if (!prof_out.empty() && !prof::supported()) { std::fprintf(stderr, "console_run: --prof needs Linux\n"); return 2; }
     std::map<int, int> script;
     if (!parse_input(input, &script)) { std::fprintf(stderr, "console_run: bad --input\n"); return 2; }
     std::string src, swap_src;
@@ -302,12 +324,26 @@ int main(int argc, char** argv) {
         return 2;
     }
     ec_set_seed(int(uint32_t(seed)));
+    ec_set_backend(backend);
+    // --backend jit: a module that is not on the JIT is a failure (exit 3, with the reason). With auto the
+    // backend is reported on stderr only, so stdout is the same on every backend.
+    auto check_backend = [&](const char* what) -> bool {
+        if (backend != 0) return true;
+        if (ec_stat(16) != 0) { std::fprintf(stderr, "backend: jit-%s\n", ec_stat(16) == 2 ? "arm64" : "x64"); return true; }
+        std::fprintf(stderr, "backend: interpreter (%s)\n", ec_backend_reason());
+        if (require_jit) {
+            std::fprintf(stderr, "console_run: --backend jit: %s fell back to the interpreter\n", what);
+            return false;
+        }
+        return true;
+    };
     int rc = 0;
     if (!load_source(src, 0, &rc)) { std::fprintf(stderr, "console_run: source too large\n"); return 2; }
     std::printf("load rc=%d build=%d entry_units=%d\n", rc, ec_stat(10), ec_stat(13));
     std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
     print_log(0, quiet);
     if (rc == -1) return 2;
+    if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
     // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n".
@@ -360,6 +396,9 @@ int main(int argc, char** argv) {
     size_t next_dump = 0;
     int last_tick = 0, last_watch = -1;
     std::sort(dumps.begin(), dumps.end());
+    std::vector<double> tick_ms;
+    if (timing) tick_ms.reserve(size_t(ticks));
+    if (!prof_out.empty()) prof::start();
     for (int t = 1; t <= ticks; ++t) {
         auto it = script.find(t);
         if (it != script.end()) mask = it->second;
@@ -369,6 +408,7 @@ int main(int argc, char** argv) {
             std::printf("SWAP t%d rc=%d kept=%d added=%d reset=%d\n", t, src_rc, ec_stat(7), ec_stat(8), ec_stat(9));
             std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
             print_log(t, quiet);
+            if (src_rc != -1 && !check_backend("the swapped cart")) { exit_code = 3; break; }
             if (!audio_out.empty()) audio_window(-t);
             if (src_rc == -2 && ec_stat(12) != 0) {
                 std::printf("TRAP t%d %s\n", t, last_trap_record().c_str());
@@ -376,7 +416,9 @@ int main(int argc, char** argv) {
                 break;
             }
         }
+        const auto pt0 = std::chrono::steady_clock::now();
         const int trc = ec_tick(mask);
+        if (timing) tick_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pt0).count());
         ++ran;
         last_tick = t;
         const int u = ec_stat(1);
@@ -417,6 +459,19 @@ int main(int argc, char** argv) {
     if (!watch_names.empty() && last_tick > 0 && last_watch != last_tick) print_watch(last_tick, watch_names);
     write_saves_out(saves_out);
     if (!audio_out.empty()) write_audio();
+    if (!prof_out.empty() && !prof::stop_and_write(prof_out, ember::console::debug::jit_code_map()))
+        std::fprintf(stderr, "console_run: cannot write --prof %s\n", prof_out.c_str());
+    if (timing) {
+        std::vector<double> v = tick_ms;
+        std::sort(v.begin(), v.end());
+        double sum = 0;
+        int over4 = 0, over16 = 0;
+        for (double x : v) { sum += x; over4 += x > 4.0; over16 += x > 16.7; }
+        auto pct = [&](double q) { return v.empty() ? 0.0 : v[std::min(v.size() - 1, size_t(q * double(v.size())))]; };
+        std::printf("TIMING ticks=%d mean_ms=%.4f p50_ms=%.4f p99_ms=%.4f max_ms=%.4f over16_7=%d\n", ran,
+                    v.empty() ? 0.0 : sum / double(v.size()), pct(0.5), pct(0.99), v.empty() ? 0.0 : v.back(), over16);
+        std::printf("TIMING2 p999_ms=%.4f over4=%d\n", pct(0.999), over4);
+    }
     std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
                 ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
                 fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));

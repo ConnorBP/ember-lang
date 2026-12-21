@@ -38,12 +38,13 @@ void free_executable(void* /*ptr*/) { /* no-op (never allocated) */ }
 // the same map — the earlier "distinct entries are safe" claim was wrong).
 namespace {
 std::unordered_map<void*, size_t>& page_sizes() {
-    static std::unordered_map<void*, size_t> m;
-    return m;
+    // Immortal: g_rt-style globals free JIT pages during static destruction.
+    static auto* m = new std::unordered_map<void*, size_t>;
+    return *m;
 }
 std::mutex& page_sizes_mutex() {
-    static std::mutex mu;
-    return mu;
+    static auto* mu = new std::mutex;
+    return *mu;
 }
 // Overflow-checked page rounding delegates to platform::round_up_to_page
 // (shared helper: rejects 0 + guards against `n + page_sz - 1` overflow for

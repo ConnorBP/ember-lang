@@ -1,0 +1,6 @@
+# Carts that may legitimately fall back from the native JIT to the interpreter, one "<arch> <cart>" per line
+# (arch: x86_64 or aarch64; cart: the file name without .ember). tools/perf/cart_cmp.sh fails on any fallback that
+# is not listed here (plan_CONSOLE_JIT.md gate 0).
+#
+# EMPTY on purpose: since the AAPCS64 stack-argument work (PR #63) every shipped cart JITs on x86_64 and on
+# aarch64. x86_64 never gets an entry. Do not add a line to make a red run green: fix the emitter or the cart.

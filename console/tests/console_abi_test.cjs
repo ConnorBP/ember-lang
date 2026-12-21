@@ -406,7 +406,25 @@ async function main() {
   check(M._ec_src_buffer(0) !== 0 && M._ec_src_buffer(SOURCE_CAP) !== 0, 'ec_src_buffer is never null from 0 to the cap');
   M._ec_src_buffer(8);
   check(M._ec_load(9, 0) === -1 && /bad source length/.test(diagNow()[0].msg), 'ec_load with len > buffer gives -1 and "bad source length"');
-  check(M._ec_stat(-1) === 0 && M._ec_stat(999) === 0 && M._ec_stat(16) === 0, 'ec_stat of an unknown selector is 0');
+  check(M._ec_stat(-1) === 0 && M._ec_stat(999) === 0 && M._ec_stat(17) === 0, 'ec_stat of an unknown selector is 0');
+  // ec_stat(16) is the backend (docs/planning/plan_CONSOLE_JIT.md 4.8): the web has no JIT, so every module is on the interpreter.
+  check(M._ec_stat(16) === 0, 'ec_stat(16) === 0: the web module runs every cart on the interpreter');
+
+  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 84 traced values as the native interpreter and JIT ----
+  {
+    const fixDir = path.join(repo, 'console', 'tests', 'fixtures');
+    const want = fs.readFileSync(path.join(fixDir, 'float_parity.golden'), 'utf8');
+    const lr = load(fs.readFileSync(path.join(fixDir, 'float_parity.ember'), 'utf8'), 1);
+    check(lr.rc === 0, 'float_parity loads');
+    let got = '';
+    for (let t = 1; t <= 3; t++) {
+      check(M._ec_tick(0) === 0, 'float_parity tick ' + t + ' runs');
+      const text = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+      for (const row of text.split('\n')) if (row.length) got += 't' + t + ' ' + row + '\n';
+      M._ec_log_clear();
+    }
+    check(got === want, 'float_parity: the 84 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
+  }
 
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----
   function homeRun(src, label, withChecks) {

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# test_cart_cmp.sh - cart_cmp.sh against a fake console_run: it must exit non-zero on a DIFF and on a fallback that is
+# not in the allowlist, and zero on a MATCH or an allowlisted fallback. No console build needed.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T="$(mktemp -d "${TMPDIR:-/tmp}/cart_cmp_test.XXXXXX")"
+mkdir "$T/carts"
+echo "fn main() {}" > "$T/carts/fakecart.ember"
+cat > "$T/fake_run" <<'FAKE'
+#!/usr/bin/env bash
+# FAKE_MODE: match | fallback | diff
+backend=interp
+while [ $# -gt 0 ]; do [ "$1" = --backend ] && backend="$2"; shift; done
+fnv=0000abcd
+if [ "$backend" = jit ]; then
+  case "${FAKE_MODE:-match}" in
+    fallback) echo "backend: interpreter (fake refusal)" >&2; exit 3 ;;
+    diff) fnv=0000dead ;;
+  esac
+fi
+echo "TIMING ticks=3 mean_ms=1.0000 p50_ms=1.0 p99_ms=1.0 max_ms=1.0 over16_7=0"
+echo "ticks=3 max_units=10 avg_units=9 audio=0 saves0=0 fnv=$fnv"
+FAKE
+chmod +x "$T/fake_run"
+: > "$T/empty_allow.txt"
+printf '# a comment\nx86_64 fakecart\n' > "$T/allow.txt"
+
+fail=0
+expect() {   # expect WANT_RC DESCRIPTION ... (runs cart_cmp with FAKE_MODE from the env)
+  local want="$1" what="$2"; shift 2
+  "$HERE/cart_cmp.sh" -n 3 -a x86_64 "$@" "$T/fake_run" "$T/carts" > "$T/out.txt" 2>&1
+  local rc=$?
+  if [ "$rc" != "$want" ]; then echo "FAIL: $what: exit $rc, wanted $want"; cat "$T/out.txt"; fail=1; else echo "ok:   $what"; fi
+}
+FAKE_MODE=match    expect 0 "equal backends exit 0"             -l "$T/empty_allow.txt"
+FAKE_MODE=diff     expect 1 "a DIFF exits non-zero"             -l "$T/empty_allow.txt"
+FAKE_MODE=fallback expect 1 "an unlisted fallback exits non-zero" -l "$T/empty_allow.txt"
+FAKE_MODE=fallback expect 0 "an allowlisted fallback exits 0"   -l "$T/allow.txt"
+FAKE_MODE=fallback expect 1 "the allowlist is per architecture" -l "$T/allow.txt" -a aarch64
+FAKE_MODE=diff     expect 1 "a DIFF is not excused by the allowlist" -l "$T/allow.txt"
+# The shipped allowlist is empty: only comments and blank lines.
+if grep -Ev '^[[:space:]]*(#.*)?$' "$HERE/jit_fallback_allowlist.txt" | grep -q .; then
+  echo "FAIL: tools/perf/jit_fallback_allowlist.txt must be empty (every cart JITs on x86_64 and aarch64)"; fail=1
+else echo "ok:   the shipped allowlist is empty"; fi
+rm -f "$T/carts/fakecart.ember" "$T/fake_run" "$T/empty_allow.txt" "$T/allow.txt" "$T/out.txt"
+rmdir "$T/carts" "$T"
+exit "$fail"

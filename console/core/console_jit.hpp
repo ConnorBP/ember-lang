@@ -1,0 +1,56 @@
+// console_jit.hpp - the console's native-JIT backend (docs/planning/plan_CONSOLE_JIT.md 4.1, 4.2, 4.6.3).
+//
+// The core always lowers every function to ThinIR and keeps the interpreter's dispatch table. When the JIT is
+// selected, the ALREADY LOWERED functions (no second lowering) are verified and emitted by the engine's own
+// emitter (emit_x64 / emit_arm64); any refusal makes the whole module fall back to the interpreter with a reason.
+// The web build (EMBER_WASM_INTERP) has no executable memory: there jit_supported() is false and nothing here
+// links against the emitters.
+#pragma once
+#include "codegen.hpp"
+#include "context.hpp"
+#include "thin_interp.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#if !defined(EMBER_WASM_INTERP) && (defined(__aarch64__) || (defined(__linux__) && defined(__x86_64__)))
+#define EMBER_CONSOLE_HAS_JIT 1
+#endif
+
+namespace ember::console {
+
+// 0 when this build cannot JIT (the web, an unsupported host), else the ec_stat(16) value: 1 = x86-64, 2 = AArch64.
+int jit_backend_id();
+
+#if defined(EMBER_CONSOLE_HAS_JIT)
+// The executable pages of one module, owned by the Module and freed with it (after the hot-swap migration, when
+// no JIT frame is live). Constructed only by jit_build.
+struct JitModule {
+    std::vector<void*> table;          // entry address per script slot (nullptr = no function): the JIT dispatch table
+    std::vector<CompiledFn> fns;       // keeps `exec` for the destructor
+    uint32_t max_stack_bytes = 0;      // the largest CompiledFn::stack_bytes of the module
+    JitModule() = default;
+    JitModule(const JitModule&) = delete;
+    JitModule& operator=(const JitModule&) = delete;
+    ~JitModule();
+};
+
+// Emits every function of `dispatch` (indexed by script slot) from its lowered ThinIR with `base` (the module's
+// lowering context) plus the JIT additions (trap stub, JIT dispatch table, trap locations). Returns nullptr and
+// sets `reason` on the first refusal (verify, emitter, exception, executable memory); nothing stays allocated then.
+std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeGenCtx& base, std::string& reason);
+
+// Calls `entry` (a no-argument host entry) on `ctx` under a trap checkpoint. Returns true when the call trapped
+// (ctx.last_trap / last_error / last_trap_loc are set); otherwise stores the return value in *value.
+bool jit_call(void* entry, context_t& ctx, int64_t* value);
+
+// The native-stack rule of 4.6.3: one call tree of `depth` calls of at most `max_stack_bytes` each, plus the host
+// native reserve, must fit the loading thread's remaining stack. Returns true when it fits; otherwise `reason`
+// is "stack: need N KiB, headroom M KiB" or "stack: headroom unknown" (unknown bounds fail closed).
+bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason);
+#endif
+
+}  // namespace ember::console
