@@ -22,16 +22,16 @@ const ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 
 
 // the two guard rooms, each entered by walking in at its door
 const SPECS = [
-  { name: 'H2', prog: 1, from: 4, fx: 6, room: 5, pick: () => true },
-  { name: 'L4floor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.y >= 100 },
-  { name: 'H2west', prog: 1, start: [5, 8, 80], room: 5, pick: () => true },                         // the same guard from the west door: Romi arrives on the shelf (the way out of L1)
+  { name: 'H2', prog: 1, from: 4, fx: 6, room: 5, pick: () => true, win: 8 },
+  { name: 'L4floor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.y >= 100, glide: true },
+  { name: 'H2west', prog: 1, from: 8, fx: 140, fy: 80, dir: R, room: 5, pick: () => true, win: 4 },        // the same guard from the west door: walked in from L1's east door, onto the shelf, then down the shaft
   { name: 'L4stack', prog: 1, start: [10, 36, 80], room: 10, pick: (e) => e.y < 100, leave: true },      // the stack's guard: Romi lands on the stack top; the play is to leave inside its tell
 ];
 // walk LEFT from (from, fx) until the room is `room`
 function enter(X, spec) {
   if (spec.start) { X.begin(spec.prog); return X.S.tp(spec.start[0], spec.start[1], spec.start[2]); }
-  let s = X.begin(spec.prog); s = X.S.tp(spec.from, spec.fx, 120); let k = 0;
-  while (s.room !== spec.room && k++ < 200) s = X.S.st(L);
+  let s = X.begin(spec.prog); s = X.S.tp(spec.from, spec.fx, spec.fy || 120); let k = 0;
+  while (s.room !== spec.room && k++ < 200) s = X.S.st(spec.dir || L);
   return s;
 }
 
@@ -41,6 +41,8 @@ function family(full) {
   for (const [dn, dm] of Object.entries(DIRS)) for (const P of [2, 4, 8, 16]) out.push({ name: 'tog AB P' + P + ' ' + dn, f: (t) => dm | ((Math.floor(t / (P / 2)) % 2 === 0) ? A | B : 0) });
   for (const [dn, dm] of Object.entries(DIRS)) for (const [pa, pb] of [[2, 8], [4, 16], [8, 2], [16, 4], [8, 38], [14, 19], [40, 19]]) out.push({ name: 'A' + pa + ' B' + pb + ' ' + dn, f: (t) => dm | ((Math.floor(t / Math.max(1, pa / 2)) % 2 === 0) ? A : 0) | ((Math.floor(t / Math.max(1, pb / 2)) % 2 === 0) ? B : 0) });
   for (const [dn, dm] of Object.entries(DIRS)) for (const extra of [0, A, B, A | B]) out.push({ name: 'held ' + dn + '+' + extra, f: () => dm | extra });
+  // the tank: the walk-toward direction held, A in a rhythm (a bunny hop), B on a period or never: it tanks the thrusts and hops on, and must never get past the guard
+  for (const P of [16, 20, 24, 30, 40]) for (const h of [8, 12, 16]) for (const BP of [0, 19, 30]) if (h < P) out.push({ name: 'tank A' + h + '/' + P + ' B' + BP, f: (t, s, c) => (c.dir || L) | (t % P < h ? A : 0) | (BP && t % BP === 0 ? B : 0) });
   out.push({ name: 'rv2 t%8<4 AB', f: (t) => (t % 8 < 4 ? A | B : 0) });      // review 2's no-direction mash
   for (const pre of [0, 4, 8, 12]) out.push({ name: 'rv2 A40/14 B19 pre' + pre, pre, f: (t) => (t % 40 < 14 ? A : 0) | (t % 19 === 0 ? B : 0) });
   out.push({ name: 'rv2 B@0 A2..15 per 40', f: (t) => ((t % 40) === 0 ? B : 0) | ((t % 40) >= 2 && (t % 40) <= 15 ? A : 0) });
@@ -73,6 +75,7 @@ function stateful(xs) {
 const DEFAULT_NAMES = new Set([
   'tog AB P4 none', 'tog AB P8 none', 'tog AB P4 L', 'tog AB P8 L', 'tog AB P4 R', 'tog AB P8 R', 'tog AB P2 LU', 'tog AB P16 RU',
   'A8 B38 none', 'A14 B19 none', 'A14 B19 L', 'A40 B19 L', 'held none+48', 'held none+16', 'held L+48', 'held L+32',
+  'tank A12/16 B0', 'tank A12/20 B0', 'tank A16/20 B0', 'tank A12/20 B30', 'tank A8/16 B19', 'tank A12/30 B19',
   'rv2 t%8<4 AB', 'rv2 A40/14 B19 pre0', 'rv2 A40/14 B19 pre8', 'rv2 B@0 A2..15 per 40', 'rv2 ratchet loop',
   'hopcast per40 c6', 'hopcast per40 c10', 'hopcast per24 c10', 'hopcast per20 c14',
   'walker N4 s1', 'walker N4 s2', 'walker N4 s3', 'walker N4 s4', 'walker N15 s1', 'walker N15 s2', 'walker N60 s1', 'walker N60 s2',
@@ -81,7 +84,7 @@ const DEFAULT_NAMES = new Set([
   'walk to 150 then hop/40 B/78', 'walk to 138 then hop/40 B/74', 'walk to 138 then hop/40 B/78', 'walk to 138 then hop/24 B/78', 'walk to 126 then hop/40 B/74', 'walk to 126 then hop/40 B/78', 'walk to 114 then hop/40 B/82',
 ]);
 // the members that only press buttons (no walking about, no seeded randomness): each must earn no hit at all (the wariness control)
-const isMash = (name) => /^(tog|A\d|held|rv2 t|rv2 A|rv2 B|hopcast)/.test(name);
+const isMash = (name) => /^(tog|A\d|held|rv2 t|rv2 A|rv2 B|hopcast|tank)/.test(name);
 const allMembers = (full) => { const xs = []; for (let x = 150; x >= 40; x -= 6) xs.push(x); const all = family(full).concat(stateful(xs)); return full ? all : all.filter((g) => DEFAULT_NAMES.has(g.name)); };
 const everyMember = () => { const xs = []; for (let x = 150; x >= 40; x -= 6) xs.push(x); return family(false).concat(stateful(xs)); };
 
@@ -89,16 +92,19 @@ const everyMember = () => { const xs = []; for (let x = 150; x >= 40; x -= 6) xs
 function runOne(X, spec, gen, ticks) {
   const S = X.S;
   let s = enter(X, spec);
-  for (let i = 0; i < (gen.pre || 0); i++) s = S.st(L);
+  for (let i = 0; i < (gen.pre || 0); i++) s = S.st(spec.dir || L);
   const gi = ents(s).filter((e) => e.k === 7 && spec.pick(e))[0].i;
   const lo = s['e' + gi + 'p'] >> 8, hi = s['e' + gi + 'p'] & 255;
-  const ctx = { gi, lo, hi, room: spec.room };
+  const ctx = { gi, lo, hi, room: spec.room, dir: spec.dir || L };
+  const ab0 = S.slot(1) & 15; let won = false;
   let prev = s, flips = [], minFlip = 999, i1bad = 0, hits = 0, dead = -1, outRun = 0, outMax = 0, windows = 0, hurt = 0, t = 0;
   const sec0 = S.slot(4), u0 = S.units.length;      // the secrets saved (hearts, motes, chalk) and the units of this run
   let secretUnhurt = 0, away = 0, thrusts = 0; const hpAt = [];
   for (; t < ticks; t++) {
     s = S.st(gen.f(t, s, ctx));
     hpAt.push(s.mode === 1 ? s.hp : 0);
+    if (s.mode === 1 && s.room === spec.win) won = true;
+    if (spec.glide && (S.slot(1) & 15) !== ab0) won = true;
     if (s.mode !== 1 || s.room !== spec.room) break;
     if (s.hp < prev.hp) hurt++;
     if (S.slot(4) !== sec0 && hurt === 0 && !secretUnhurt) secretUnhurt = 1;      // the room's secret taken with no heart lost
@@ -118,31 +124,57 @@ function runOne(X, spec, gen, ticks) {
     prev = s;
   }
   let maxUnits = 0; for (let i = u0 + 8; i < S.units.length; i++) if (S.units[i] > maxUnits && hpAt[i - u0] > 0 && hpAt[i - u0 - 1] > 0) maxUnits = S.units[i];      // play ticks only: the first ticks after the walk-in and the wake after a death load a whole room (a hub entry, bounded separately)
-  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t, secretUnhurt, away, thrusts, maxUnits };
+  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t, secretUnhurt, away, thrusts, maxUnits, won };
 }
 
-// the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late.
-// patrol: walk toward the guard; blue shield (the tell): step back `bk` ticks, then stand facing it; spear out: stand; shield down: one cast (turning first);
-// red shield (wary or spent): back off out of its tell range, or (against a wall) jump and flutter up to another floor
+// the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late. It plays the row of the plan: walk toward the guard and
+// hold a standing spot 28..48 px away (the bolt flies 48 px, the lunge and spear reach 30), read the blue shield, and throw so that the sparkle leaves while the spear is
+// out (the tell is 20 ticks, so a player who has seen the shield go up throws at about 22 ticks after it, however slow the eyes and the thumbs: the throw is timed from the
+// shield, not from the spear). A red shield (wary, or spent by a hit) means back off: out of its tell range, or (against a wall) up to another floor with a jump and a Flutter.
+// A player stops early by what the latency will cost (about 1.3 px a tick of walking): `lead`. bk > 0 is the careless player: when the shield goes up inside the lunge
+// (closer than 36 px) it first steps back bk ticks (a player who arrives inside the reach, as from H2's west door); bk 0 backs off only to the standing spot.
 function human(X, s, gi, room, react, lag, bk, maxT) {
   const S = X.S;
   const q = new Array(lag).fill(0), seen = [];
-  let stuck = 0, lastX = 0, lastTap = -999, hurts = 0, dead = -1, lastHp = s.hp, castWin = -1, backLeft = 0, prevZ = -1, t, hits = 0, lastGhp = s['e' + gi + 'hp'];
+  const lat = react + lag, lead = Math.round(1.3 * lat);
+  let lastHp = s.hp, hurts = 0, dead = -1, t, hits = 0, lastGhp = s['e' + gi + 'hp'];
+  let myDir = s.face === 0 ? R : L, lastTurn = -99, stepped = 0, tellAt = -1, castDone = false, prevZ = -1, climb = -1, backLeft = 0, prevW = 0;
   for (t = 0; t < (maxT || 1500); t++) {
-    seen.push({ off: Math.abs(s.y / 256 + 10 - (s['e' + gi + 'y'] + 12)) > 8, w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'] });
+    seen.push({ off: Math.abs(s.y / 256 + 10 - (s['e' + gi + 'y'] + 12)) > 8, w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'], gnd: s.ground, ry: s.y / 256 });
     if (s['e' + gi + 'k'] !== 7) { dead = t; break; }
-    const p = seen[Math.max(0, seen.length - 1 - react)];
-    const toward = (p.rx + 3) < p.gx + 5 ? R : L, away = toward === L ? R : L;
-    const facingToward = (toward === R) === (p.face === 0);
-    const tap = (dir) => { if (t - lastTap > lag + react) { lastTap = t; return dir; } return 0; };
+    const idx = Math.max(0, seen.length - 1 - react), p = seen[idx];
+    const dx = (p.rx + 3) - (p.gx + 5), dist = Math.abs(dx);
+    const toward = dx < 0 ? R : L, away = toward === L ? R : L;
+    const facingToward = myDir === toward;      // what it knows it pressed last, not what the late picture shows
+    const pinned = (away === R && p.rx > 146) || (away === L && p.rx < 34);
     let m = 0;
-    if (p.z !== prevZ) { if (p.z === 1) backLeft = bk; prevZ = p.z; }
-    const dist = Math.abs(p.rx + 3 - (p.gx + 5));
-    if (p.z === 0) m = (p.off || dist > 48) ? toward : 0;      // walk up to casting range (the bolt flies 48 px; the lunge reaches 38) and stand
-    else if (p.z === 1 && p.w === 0 && bk === 0) { m = dist > 50 ? toward : (dist < 36 ? away : 0); if (m === 0 && !facingToward) m = tap(toward); }      // blue shield: hold the sweet spot, 36..50 px
-    else if (p.z === 1 && p.w !== 0) { const pinned = (away === R && s.x / 256 > 148) || (away === L && s.x / 256 < 10); stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256; m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 78 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0); }
-    else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
-    else if (p.z === 2 || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or the shield down): one cast, so the bolt lands as the shield drops
+    if (p.z !== prevZ) { if (p.z === 1 && prevZ !== 1) { tellAt = idx; castDone = false; stepped = 0; if (bk > 0 && dist < 36) backLeft = bk; } if (p.z === 0) { castDone = false; tellAt = -1; } prevZ = p.z; }
+    if (p.w !== 0 && prevW === 0) climb = -1;
+    prevW = p.w;
+    if (p.w !== 0 && p.z !== 2) {
+      // red shield: back off out of its tell range (stopping early by the lead), or against a wall climb to another floor
+      if (p.off && p.gnd) m = 0;      // standing on another floor: the guard calms (spent ends), then the drop again
+      else if (away === R && p.rx > 146) m = 0;      // at the door: wait for the guard to step back to its post (it does, and the spent state ends past its tell range)
+      else if (!pinned) m = dist + lead < 76 ? away : 0;
+      else { climb = climb < 0 ? 0 : climb + 1; const c = climb % 64; m = (c < 30 ? away : 0) | ((c < 16 || (c >= 17 && c < 42)) ? A : 0); }      // an open-loop jump and Flutter up to the shelf: it does not depend on how late the eyes are
+    } else if (p.z === 2) { m = 0; }
+    else if (p.off && p.z === 0 && (p.rx < 34 || (!p.gnd && p.rx < 60))) {
+      // on a shelf above the guard's floor (H2's west door): it sees nothing yet; walk to the edge, step off, and hold back toward the wall while falling
+      m = p.gnd ? (p.rx < 29 || stepped < 2 ? toward : 0) : away;
+      if (p.gnd && p.rx >= 29) stepped++;
+    } else {
+      if (backLeft > 0 && dist < 40) { m = away; backLeft--; }
+      else if (dist - lead > 42 || (p.off && p.z === 0)) m = toward;
+      else if (dist < 28) m = away;
+      else if (!facingToward) { if (t - lastTurn > lat + 4) { m = toward; lastTurn = t; } }      // a turn is a one-tick tap (a held press would walk into the spear)
+      // the throw: timed from the shield. It must leave while the spear is out or the shield is down (a cast earlier makes the guard wary)
+      if (p.z === 1 && tellAt >= 0 && !castDone) {
+        const due = tellAt + Math.max(22, lat + 2) - lag;      // the tick this input is made (it reaches the cart `lag` ticks later)
+        if (t >= due && facingToward) { m = B; castDone = true; }
+      }
+    }
+    if (p.z === 3 && !castDone && facingToward) { m = B; castDone = true; }
+    if (m & R) myDir = R; else if (m & L) myDir = L;
     q.push(m); s = S.st(q.shift());
     if (s.mode !== 1 || s.room !== room) break;
     if (s.hp < lastHp) hurts++; lastHp = s.hp;

@@ -882,14 +882,14 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const H = hubStart(); H.hedgeJump(); H.wait(30);
       check(H.s.room === 0 && H.s.hp === 3 && px(H) < 78, 'G0 is crossed unhurt by a hand-walked full jump (the hedge jumped; hp ' + H.s.hp + ', x ' + px(H).toFixed(1) + ')');
     }
-    // the corner nudge (plan 2.3), in a lab: H2's block (cols 11-16, rows 10-11) hangs 24 px over the floor. A jump from under its east corner with 4 px of the
+    // the corner nudge (plan 2.3), in a lab: H2's block (cols 13-18, rows 10-11) hangs 24 px over the floor. A jump from under its west corner with 4 px of the
     // hitbox overlapping it is a bump (the jump is stopped); with 2 px it slides round into the gap and goes on up
     hubStart();
-    for (const [x, nudged] of [[132, false], [134, true]]) {
+    for (const [x, nudged] of [[102, false], [100, true]]) {
       S.tpClear(5, x, 120); let sn = S.st(0), top = 999;
       sn = S.st(A); for (let i = 0; i < 60; i++) { sn = S.st(A); top = Math.min(top, Math.floor(sn.y / 256) + 10); if (sn.ground && i > 3) break; }
       const nxp = sn.x / 256;
-      check(nudged ? (top < 100 && nxp >= 135.5) : (top > 104 && nxp < 134), 'a head bump ' + (nudged ? '2 px under the corner is slid round: the jump goes on up into the gap (apex feet ' + top + ', now x ' + nxp.toFixed(1) + ')' : '4 px under the corner stops the jump (apex feet ' + top + ', x ' + nxp.toFixed(1) + ')'));
+      check(nudged ? (top < 100 && nxp <= 98.5) : (top > 104 && nxp > 100.5), 'a head bump ' + (nudged ? '2 px under the corner is slid round: the jump goes on up into the gap (apex feet ' + top + ', now x ' + nxp.toFixed(1) + ')' : '4 px under the corner stops the jump (apex feet ' + top + ', x ' + nxp.toFixed(1) + ')'));
     }
     const W = hubStart();
     const startMasks = W.masks.length;
