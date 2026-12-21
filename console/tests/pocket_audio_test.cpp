@@ -1,6 +1,7 @@
 // SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
 // A simulated 60 Hz main loop (jitter, occasional catch-up ticks) queues short notes while
 // simulated devices pull blocks; onsets in the output must be exactly 735*N samples apart.
+#include "alsa_hw.hpp"
 #include "pocket_audio.hpp"
 #include "audio_dsp_test.hpp"      // unit tests of the web-parity DSP (biquad, noise, band-limiting, envelope, compressor)
 #include "audio_parity_test.hpp"   // native-vs-web A/B against Chromium-derived reference numbers
@@ -139,6 +140,7 @@ static const Device kDevices[] = {
 
 #define CHECKR(c, fmt, ...) CHECK(c, "[%d] " fmt, sr, ##__VA_ARGS__)
 static void timing_tests(int sr) {
+    const double pair_us = 1024.0 * 1e6 / sr;   // two 512-sample callbacks back to back, as dmix pairs them
     // 1) Exact spacing for every device, several note rates, with jitter and catch-up frames.
     for (const Device& d : kDevices) {
         for (int n : {1, 2, 3, 6}) {
@@ -191,7 +193,7 @@ static void timing_tests(int sr) {
         Sim s(sr);
         s.sch.set_buffer_samples(512);
         double t = 0;
-        auto pair = [&]() { s.render_block(512, t); s.render_block(512, t + 100); t += 23219.0; };
+        auto pair = [&]() { s.render_block(512, t); s.render_block(512, t + 100); t += pair_us; };
         for (int i = 0; i < 40; ++i) pair();
         const int lead_normal = s.sch.lead_samples();
         for (int i = 0; i < 20; ++i) s.render_block(512, t + i * 10.0);      // 10240 samples back to back
@@ -207,7 +209,7 @@ static void timing_tests(int sr) {
         Sim s(sr);
         s.sch.set_buffer_samples(512);
         double t = 0;
-        for (int i = 0; i < 20; ++i) { s.render_block(512, t); s.render_block(512, t + 100); t += 23219.0; }
+        for (int i = 0; i < 20; ++i) { s.render_block(512, t); s.render_block(512, t + 100); t += pair_us; }
         for (int i = 0; i < 12; ++i) s.render_block(512, t + i);   // 6144 samples at once
         run(s, kDevices[1], 300, 1, false, 0);
         CHECKR(!s.onsets.empty() && spacing_ok(s.onsets, 1, sr, s.onsets.size() > 30 ? 20 : 0, "after huge burst"), "exact after a huge burst");
@@ -230,7 +232,7 @@ static void timing_tests(int sr) {
         const Device& d = kDevices[0];
         s.sch.set_buffer_samples(d.block);
         // warm up and measure bursts
-        for (int i = 0; i < 40; ++i) { s.render_block(512, i * 23219.0); s.render_block(512, i * 23219.0 + 100); }
+        for (int i = 0; i < 40; ++i) { s.render_block(512, i * pair_us); s.render_block(512, i * pair_us + 100); }
         const int64_t now0 = s.sch.position();
         const int lead0 = s.sch.lead_samples();
         s.queue_note(1000);
@@ -429,13 +431,49 @@ static void timing_tests(int sr) {
 }
 #undef CHECKR
 
+// The ALSA hardware-stream lookup: in-memory snapshots (no /proc, nothing to clean up).
+static void alsa_hw_tests() {
+    using namespace ember::alsa_hw;
+    CHECK(parse_rate("access: MMAP_INTERLEAVED\nformat: S32_LE\nrate: 44100 (44100/1)\nperiod_size: 512\n") == 44100, "hw_params rate parsed");
+    CHECK(parse_rate("closed\n") == 0 && parse_rate("") == 0, "closed hw_params has no rate");
+    CHECK(parse_owner_pid("state: RUNNING\nowner_pid   : 1475\ntrigger_time: 1\n") == 1475 && parse_owner_pid("closed\n") == 0, "status owner_pid parsed");
+    const int me = 4242;
+    // PipeWire holds card0 at 44100 before and after; the game's null-device stream never shows: not ours
+    {
+        const std::vector<Stream> before = {{"card0/pcm0p/sub0", 44100, 1475}, {"card1/pcm0p/sub0", 0, 0}};
+        const Pick p = pick(before, before, me);
+        CHECK(p.rate == 44100 && !p.own, "another process's running stream is only a fallback (rate %d own %d)", p.rate, int(p.own));
+    }
+    // a stream that went from closed to open is the game's even when another stream is open and sorts first
+    {
+        const std::vector<Stream> before = {{"card0/pcm0p/sub0", 44100, 1475}, {"card1/pcm0p/sub0", 0, 0}};
+        const std::vector<Stream> after = {{"card0/pcm0p/sub0", 44100, 1475}, {"card1/pcm0p/sub0", 48000, 999}};
+        const Pick p = pick(before, after, me);
+        CHECK(p.rate == 48000 && p.own, "closed -> open wins (rate %d own %d)", p.rate, int(p.own));
+    }
+    // two streams opened at once: the one owned by this process
+    {
+        const std::vector<Stream> before = {{"card0/pcm0p/sub0", 0, 0}, {"card1/pcm0p/sub0", 0, 0}};
+        const std::vector<Stream> after = {{"card0/pcm0p/sub0", 44100, 1475}, {"card1/pcm0p/sub0", 48000, me}};
+        const Pick p = pick(before, after, me);
+        CHECK(p.rate == 48000 && p.own, "owner_pid breaks a tie (rate %d own %d)", p.rate, int(p.own));
+    }
+    // a dmix another client already holds: open before and after, owned by this process by pid only
+    {
+        const std::vector<Stream> held = {{"card0/pcm0p/sub0", 48000, me}};
+        const Pick p = pick(held, held, me);
+        CHECK(p.rate == 48000 && p.own, "owner_pid alone identifies it (rate %d own %d)", p.rate, int(p.own));
+        CHECK(pick({}, {}, me).rate == 0, "nothing open: unknown");
+    }
+}
+
 int main() {
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
         AudioScheduler a(L[0]);
         CHECK(a.tick_offset(1) == L[1] && a.base_lead() == L[2] && a.max_burst() == L[3] && a.reanchor_ahead() == L[4] && a.tick_offset(60) == L[0], "constants at %d: %lld %d %d %d", L[0], (long long)a.tick_offset(1), a.base_lead(), a.max_burst(), a.reanchor_ahead());
     }
-    for (int sr : {22050, 32000, 44100, 48000, 96000}) {
+    for (int sr : {32000, 44100, 48000, 96000}) {
         bool ok = true;
         for (int64_t k = -1000; k <= 200000 && ok; ++k) {
             const int64_t num = k * sr; int64_t want = num / 60; if (num % 60 > 0) ++want;
@@ -443,6 +481,7 @@ int main() {
         }
         CHECK(ok, "tick_offset exact at %d", sr);
     }
+    alsa_hw_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);

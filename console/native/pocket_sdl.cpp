@@ -4,6 +4,7 @@
 #include "pocket_sdl.hpp"
 
 #include "display_core.hpp"
+#include "alsa_hw.hpp"
 #include "pocket_audio.hpp"
 #include "pocket_sdl_gl.hpp"
 
@@ -33,6 +34,9 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include <SDL.h>
 
 namespace fs = std::filesystem;
@@ -76,7 +80,7 @@ static int sdl_default_device_rate() {   // 0 = unknown
 #endif
 }
 
-// EMBER_POCKET_AUDIO_RATE (22050..96000, or auto), else the default device's rate when SDL can tell, else 48000 (ALSA's
+// EMBER_POCKET_AUDIO_RATE (32000..96000, or auto), else the default device's rate when SDL can tell, else 48000 (ALSA's
 // dmix default, PulseAudio, PipeWire, and most WASAPI and CoreAudio devices).
 static RatePick pick_audio_rate(bool quiet) {
     if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
@@ -93,51 +97,30 @@ static RatePick pick_audio_rate(bool quiet) {
     return {48000, false, "default"};
 }
 
-// On ALSA, SDL echoes the requested rate (the "plug" layer converts silently), so the rate that matters is the one of the
-// running hardware stream: /proc/asound/card*/pcm*p/sub*/hw_params ("rate: 48000 (48000/1)"). 0 = unknown (other drivers,
-// no /proc, nothing running). With several open playback streams the first one found wins.
-static int alsa_hw_rate() {
-#ifdef __linux__
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    std::vector<std::string> paths;
-    for (fs::directory_iterator c("/proc/asound", ec), end; !ec && c != end; c.increment(ec)) {
-        const std::string cn = c->path().filename().string();
-        if (cn.rfind("card", 0) != 0) continue;
-        std::error_code e2;
-        for (fs::directory_iterator p(c->path(), e2), pend; !e2 && p != pend; p.increment(e2)) {
-            const std::string pn = p->path().filename().string();
-            if (pn.rfind("pcm", 0) != 0 || pn.back() != 'p') continue;
-            std::error_code e3;
-            for (fs::directory_iterator sd(p->path(), e3), send; !e3 && sd != send; sd.increment(e3)) {
-                if (sd->path().filename().string().rfind("sub", 0) == 0) paths.push_back((sd->path() / "hw_params").string());
-            }
-        }
-    }
-    std::sort(paths.begin(), paths.end());
-    for (const std::string& hp : paths) {
-        std::ifstream f(hp);
-        std::string line;
-        while (std::getline(f, line)) {
-            if (line.rfind("rate:", 0) == 0) {
-                const int r = std::atoi(line.c_str() + 5);
-                if (r > 0) return r;
-            }
-        }
-    }
-#endif
-    return 0;
-}
-
 struct AudioSynth {
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
     int requested = 0;
     const char* rate_source = "";            // env | sdl-default | default | fallback
     SDL_AudioSpec have{};
-    int hw_rate = 0;                         // ALSA: the running hardware stream's rate (0 = unknown)
+    int hw_rate = 0;                         // ALSA: the hardware stream's rate (0 = unknown)
+    bool hw_own = false;                     // hw_rate is this process's stream (false: a hardware stream, maybe another process's)
 
     int scheduler_rate() const { return sched ? sched->sample_rate() : 0; }
+
+    // ALSA only: the hardware stream's rate right after an open (the device is still paused), identified against a snapshot
+    // taken before it (see alsa_hw.hpp). SDL cannot see it: plug converts silently.
+    void read_hw_rate(const std::vector<alsa_hw::Stream>& before) {
+        hw_rate = 0;
+        hw_own = false;
+#ifdef __linux__
+        const alsa_hw::Pick pk = alsa_hw::pick(before, alsa_hw::snapshot(), int(getpid()));
+        hw_rate = pk.rate;
+        hw_own = pk.own;
+#else
+        (void)before;
+#endif
+    }
 
     bool init(bool quiet) {
         const RatePick pick = pick_audio_rate(quiet);
@@ -150,6 +133,10 @@ struct AudioSynth {
         want.userdata = this;
         requested = pick.rate;
         rate_source = pick.source;
+        std::vector<alsa_hw::Stream> before;
+#ifdef __linux__
+        before = alsa_hw::snapshot();   // the driver name is only known once a device is open: snapshot unconditionally (cheap)
+#endif
         dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
         if (dev != 0 && (have.freq < AudioScheduler::kMinRate || have.freq > AudioScheduler::kMaxRate)) {
             SDL_CloseAudioDevice(dev);   // e.g. a 192 kHz mix format: let SDL convert from 48 kHz instead
@@ -159,13 +146,42 @@ struct AudioSynth {
             dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
         }
         if (dev == 0) return false;
+        const char* drv = SDL_GetCurrentAudioDriver();
+        const bool alsa = drv && std::strcmp(drv, "alsa") == 0;
+        // Read before unpausing: the hardware rate is known once the device is open, through plug -> dmix -> hw. ALSA's plug
+        // resamples linearly when the synth's rate differs from it, so a guess of 48000 on a dmix at 44100 would turn "no
+        // resampling" into a resampling one. The device is closed and opened once at the hardware rate (EMBER_POCKET_AUDIO_RATE
+        // is the user's word and is kept). Only the game's own stream counts: a stream another process holds says nothing.
+        if (alsa) {
+            read_hw_rate(before);
+            if (!pick.forced && hw_own && hw_rate != have.freq && hw_rate >= AudioScheduler::kMinRate && hw_rate <= AudioScheduler::kMaxRate) {
+                const SDL_AudioSpec first = have;
+                const int first_hw = hw_rate;
+                SDL_CloseAudioDevice(dev);
+                std::vector<alsa_hw::Stream> before2;
+#ifdef __linux__
+                before2 = alsa_hw::snapshot();
+#endif
+                want.freq = first_hw;
+                dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+                if (dev != 0) {
+                    requested = first_hw;
+                    rate_source = "alsa-hw";
+                    read_hw_rate(before2);
+                    if (!hw_own) hw_rate = first_hw;   // the reopened stream is not identifiable (a held dmix): same device, same rate
+                } else {   // the hardware rate was refused: keep the first open
+                    want.freq = requested;
+                    dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+                    if (dev == 0) { have = first; return false; }
+                    hw_rate = first_hw;
+                }
+            }
+        }
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
         sched->set_buffer_samples(have.samples);
         SDL_PauseAudioDevice(dev, 0);
-        const char* drv = SDL_GetCurrentAudioDriver();
-        if (drv && std::strcmp(drv, "alsa") == 0) hw_rate = alsa_hw_rate();
         return true;
     }
 
@@ -454,9 +470,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                             int(synth.have.samples));
                 std::fflush(stdout);
                 if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
-                    std::fprintf(stderr,
-                                 "warning: the ALSA hardware stream runs at %d Hz but the synth renders at %d Hz: ALSA's plug layer "
-                                 "resamples. Set EMBER_POCKET_AUDIO_RATE=%d.\n", synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                    if (synth.hw_own) {   // the game's own stream (a forced EMBER_POCKET_AUDIO_RATE, or a hardware rate outside the synth's range)
+                        std::fprintf(stderr,
+                                     "warning: the ALSA hardware stream runs at %d Hz but the synth renders at %d Hz: "
+                                     "ALSA's plug layer resamples. Set EMBER_POCKET_AUDIO_RATE=%d or auto.\n",
+                                     synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                    } else {
+                        std::fprintf(stderr,
+                                     "warning: a hardware stream runs at %d Hz (it may be another program's) and the synth renders at %d Hz: "
+                                     "if it is this game's, ALSA's plug layer resamples. Set EMBER_POCKET_AUDIO_RATE=%d to match.\n",
+                                     synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                    }
                 }
             }
         } else if (!opt.quiet) {

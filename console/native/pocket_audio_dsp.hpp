@@ -35,6 +35,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace ember::pocket::dsp {

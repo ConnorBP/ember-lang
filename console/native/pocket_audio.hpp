@@ -74,7 +74,7 @@ struct Voice {
 
 class AudioScheduler {
 public:
-    static constexpr int kDefaultRate = 44100, kMinRate = 22050, kMaxRate = 96000;
+    static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
     static constexpr int kFields = 5;               // int32 per record: wave, f0, f1, ms, vol (= console kAudioFields)
     static constexpr int kMaxPending = 256;         // pending starts; a tick queues at most 40

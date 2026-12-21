@@ -248,6 +248,45 @@ inline int run_dsp_tests(int sr) {
         F.check(std::isfinite(pk), "compressor output finite");
     }
 
+    // ---- the compressor's time constants are in seconds: step responses at fixed times agree across rates ----
+    // The pre-delay literal above pins only one constant. The attack (3 ms), the release (0.25 s) and the saturation release
+    // (2.5 ms) are each separate rate-scaled terms in Compressor::init; one left at 44100 passes every other check at 48 and
+    // 32 kHz. Gain in dB (output over the delayed input, including the makeup) at fixed times after an input step, against
+    // the same response at 44.1 kHz. The attack is sampled from 4 ms on: before that the 32-frame divisions (1 ms at 32 kHz)
+    // move it by up to 0.9 dB between rates. Tolerances sit at about 3 times the worst honest difference (0.16 dB attack,
+    // 0.02 dB the others); a time constant left at 44100 moves a response by 0.16 to 0.64 dB (or more) at 32 or 48 kHz.
+    {
+        auto response = [](int rate, float lo, float hi, double hold, const std::vector<double>& ts) {
+            dsp::Compressor c;
+            c.init(float(rate));
+            std::vector<float> y;
+            const int n0 = int(hold * rate);
+            for (int i = 0; i < n0; ++i) y.push_back(c.process(lo));
+            for (int i = 0; i < int(0.5 * rate); ++i) y.push_back(c.process(hi));
+            for (int i = 0; i < int(0.6 * rate); ++i) y.push_back(c.process(lo));
+            std::vector<double> g;
+            for (double t : ts) {
+                const size_t i = size_t(n0) + size_t(std::lround(t * rate));
+                g.push_back(20 * std::log10(double(y[i]) / double(t < 0.006 ? lo : hi)));   // 6 ms pre-delay: old level first
+            }
+            return g;
+        };
+        struct Step { const char* name; float lo, hi; double hold; std::vector<double> ts; double tol; };
+        const Step steps[] = {
+            {"attack (3 ms)", 0.01f, 1.0f, 0.1, {0.004, 0.005, 0.006, 0.007, 0.009}, 0.3},
+            {"saturation release (2.5 ms)", 1.0f, 0.1f, 0.3, {0.015, 0.03, 0.06, 0.12}, 0.08},
+            {"release (0.25 s)", 1.0f, 0.01f, 0.3, {0.02, 0.05, 0.1, 0.2, 0.3}, 0.08},
+        };
+        for (const Step& st : steps) {
+            const std::vector<double> a = response(sr, st.lo, st.hi, st.hold, st.ts), r = response(44100, st.lo, st.hi, st.hold, st.ts);
+            double worst = 0;
+            for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::fabs(a[i] - r[i]));
+            char what[128];
+            std::snprintf(what, sizeof what, "compressor %s step response matches 44.1 kHz at fixed times (max dB difference)", st.name);
+            F.check(worst < st.tol, what, worst, 0.0);
+        }
+    }
+
     // ---- the rate follows the scheduler: checks the A/B cannot make (a wrong rate in these two passes the 48 kHz A/B) ----
     {
         // The noise voice equals a reference built from the dsp pieces at sr, bit for bit (same expressions as voice_sample):
