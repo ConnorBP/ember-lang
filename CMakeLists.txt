@@ -3111,6 +3111,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     endif()
     set_tests_properties(console_headless PROPERTIES TIMEOUT 1500)
 
+    # No source writes context_t::pending_trap directly (the flag JIT code reads must stay in step).
+    add_test(NAME pending_trap_writers
+        COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/lint/pending_trap_writers.cmake)
+
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
         add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
