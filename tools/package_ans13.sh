@@ -93,6 +93,7 @@ done
 sed "s|__DEFAULT_MARKET_URL__|${MARKET_URL}|g" "$SRC/Ember Pocket.sh" > "$SCRIPT_DIR/Ember Pocket.sh"
 cp "$SRC/Ember Pocket Probe.sh" "$SCRIPT_DIR/Ember Pocket Probe.sh"
 cp "$SRC/ans13_probe.sh" "$SRC/pad_lib.sh" "$SRC/es_restore.sh" "$SRC/gamecontrollerdb.txt" "$SRC/emberpocket.gptk" "$SRC/README.txt" "$PORT_DIR/"
+cp "$REPO_ROOT/THIRD_PARTY_NOTICES.txt" "$PORT_DIR/"
 chmod 755 "$SCRIPT_DIR/Ember Pocket.sh" "$SCRIPT_DIR/Ember Pocket Probe.sh" "$PORT_DIR/ans13_probe.sh" "$PORT_DIR/pad_lib.sh" "$PORT_DIR/es_restore.sh"
 bash -n "$SCRIPT_DIR/Ember Pocket.sh"
 bash -n "$SCRIPT_DIR/Ember Pocket Probe.sh"

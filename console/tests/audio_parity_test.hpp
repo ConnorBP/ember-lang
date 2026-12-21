@@ -172,7 +172,7 @@ inline int run_parity_tests(bool verbose = true) {
         TickEv t;
         t.tick = q[0]; t.frame = q[1]; t.music_from = q[2];
         const int n = q[3];
-        t.recs.assign(q + 4, q + 4 + n * 5);
+        if (n > 0) t.recs.assign(q + 4, q + 4 + n * 5);
         q += 4 + n * 5;
         st.push_back(std::move(t));
     }

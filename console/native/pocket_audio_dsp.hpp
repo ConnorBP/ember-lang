@@ -9,8 +9,12 @@
 //   Compressor       Chromium's DynamicsCompressor with the WebAudio default parameters
 //
 // The Compressor and WaveTables are derived from Chromium (third_party/blink/renderer/platform/audio/
-// dynamics_compressor.cc and modules/webaudio/periodic_wave.cc), which carry this notice:
+// dynamics_compressor.cc and modules/webaudio/periodic_wave.cc), which carry this notice (also in THIRD_PARTY_NOTICES.txt):
 //
+//   Copyright (C) 2011, 2012 Google Inc. All rights reserved.
+//
+//   Redistribution and use in source and binary forms, with or without modification, are permitted provided that
+//   the following conditions are met:
 //   1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
 //      following disclaimer.
 //   2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the

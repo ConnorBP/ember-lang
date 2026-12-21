@@ -78,6 +78,7 @@ mkdir -p "$PORT_DIR/scripts" "$PORT_DIR/saves"
 # 1. Copy the native binary.
 cp "$BIN_PATH" "$PORT_DIR/ember_pocket_native"
 chmod 755 "$PORT_DIR/ember_pocket_native"
+cp "$REPO_ROOT/THIRD_PARTY_NOTICES.txt" "$PORT_DIR/"
 
 # 2. Populate scripts/ with shipped Ember carts and BMP icons.
 CARTS_SRC="$REPO_ROOT/console/carts"
