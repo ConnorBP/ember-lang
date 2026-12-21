@@ -450,6 +450,7 @@ async function main() {
         const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
           'glacier_slide', 'star_hopper', 'ember_spark'];
+        const darkBoards = ['ember_pong', 'tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
         for (const slug of arcadeCarts) {
           const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
           const raw = fs.readFileSync(fs.existsSync(marketPath) ? marketPath : path.join(ROOT, 'console', 'carts', slug + '.ember'));
@@ -460,8 +461,13 @@ async function main() {
           check(M._ec_tick(0) === 0, slug + ' tick 1 (title) clean');
           check(M._ec_tick(128) === 0, slug + ' tick 2 (SELECT opens Global Scoreboard) clean');
           const req = M._ec_lb_take_request();
-          check(req === 1, slug + ' SELECT queues lb_fetch("main")');
-          check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', slug + ' the fetch is for board main');
+          if (darkBoards.includes(slug)) {
+            // the shipped board is dark (its *_PAR_MEASURED is 0): the title SELECT opens nothing and queues nothing
+            check(req === 0, slug + ' is dark: SELECT queues nothing');
+          } else {
+            check(req === 1, slug + ' SELECT queues lb_fetch("main")');
+            check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', slug + ' the fetch is for board main');
+          }
           M._ec_lb_clear_entries();
           const tp = M._ec_market_buffer(16);
           M.HEAPU8.set(Buffer.from('ACE\0'), tp);
