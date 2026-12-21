@@ -39,6 +39,7 @@ const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const RS = require(path.join(BOTS, 'hub_reach.cjs'));
 const RT = require(path.join(BOTS, 'hub_route.cjs'));
 const { L, R, U, D, A, B, ST, SE } = lib;
+const GF_ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 'k']) o.push({ i, k: s['e' + i + 'k'], x: s['e' + i + 'x'], y: s['e' + i + 'y'] }); return o; };
 const ROOMS = RT.ROOM_NAMES;
 
 let failures = 0, checks = 0;
@@ -586,6 +587,42 @@ async function main() {
     check(wAb === 0, 'the toward-the-route walker never obtains an ability, from all five starts including B2 (abilities ' + wAb + ')');
     console.log('   toward-the-route walker from B2: ' + riders + ' runs reached the dais and knelt, ' + b2Wins + ' of ' + b2Runs + ' runs obtain Flutter (the control must stay at 0)');
     console.log('   toward-the-route walker: ' + wRuns + ' runs from G0, G1, B2, the H0 lantern and H1, no ability, farthest room index ' + wFar + ', closest approach to the Flutter shrine ' + wClosest.toFixed(1) + ' px');
+
+    // the positive leg of B2 (round 5): a player who plays the room reaches the shrine and learns Flutter with no heart lost. From the entry stand at x 64: hop west onto the step plank, east onto the
+    // shelf, wait until the gap Kite (the first Kite row, flying west) has been seen west of Romi (it has passed overhead), run east and jump the five-tile spike gap with a full jump onto the dais, walk to
+    // the shrine and kneel (UP held). The player sees the Kite `react` ticks late and every input arrives `lag` ticks late; the Kite's phase is the idle wait at the entry.
+    {
+      let cells = 0, okc = 0, worst = 0; const fails = [];
+      for (const react of FULL ? [0, 5, 10, 15, 20] : [0, 10, 20]) for (let lag = 0; lag <= 4; lag += FULL ? 1 : 2) for (let W = 0; W < 340; W += FULL ? 17 : 85) {
+        start(0); toHub(); let s = S.tp(7, 58, 120); for (let i = 0; i < W; i++) s = S.st(0);
+        const hp0 = s.hp, q = new Array(lag).fill(0), seen = [];
+        let ok = false, hurt = false, phase = 'go64', pt = 0, t;
+        for (t = 0; t < 1600; t++) {
+          const kite = GF_ents(s).filter((e) => e.k === 6).sort((a, b) => a.i - b.i)[0] || null;
+          seen.push(kite ? { x: kite.x } : null);
+          const p = seen[Math.max(0, seen.length - 1 - react)];
+          const x = s.x / 256; let m = 0;
+          if (phase === 'go64') { if (Math.abs(x - 62) <= 1.5 && s.ground) { phase = 'settle'; pt = 0; } else m = x < 62 ? R : L; }
+          else if (phase === 'settle') { if (++pt > 12) { phase = 'hopW'; pt = 0; } }
+          else if (phase === 'hopW') { m = L | A; if (++pt > 6 && s.ground) { phase = s.y / 256 + 10 > 100 ? 'upN' : 'upE'; pt = 0; } }
+          else if (phase === 'upN') { m = pt < 6 ? 0 : A; if (++pt > 12 && s.ground) { phase = 'upE'; pt = 0; } }
+          else if (phase === 'upE') { m = pt < 8 ? 0 : R | A; if (++pt > 14 && s.ground) phase = 'go62'; }
+          else if (phase === 'go62') { if (Math.abs(x - 62) <= 0.7 && s.ground) phase = 'wait'; else m = x < 62 ? R : L; }
+          else if (phase === 'wait') { if (p && p.x + 8 < x - 2 && p.x > x - 70) phase = 'run'; }
+          else if (phase === 'run') { m = R | (x >= 62.5 ? A : 0); if (!s.ground) phase = 'air'; }
+          else if (phase === 'air') { m = R | A; if (s.ground) phase = 'walk'; }
+          else if (phase === 'walk') { if (Math.abs(x - 132) <= 0.7) phase = 'kneel'; else m = x < 132 ? R : L; }
+          else if (phase === 'kneel') m = U;
+          q.push(m); s = S.st(q.shift());
+          if (s.hp < hp0) hurt = true;
+          if (s.mode !== 1 || s.room !== 7) break;
+          if (S.slot(1) & 1) { ok = true; break; }
+        }
+        cells++; if (ok && !hurt) { okc++; worst = Math.max(worst, t); } else if (fails.length < 6) fails.push(react + '+' + lag + '@' + W + ':' + phase + (hurt ? ' hurt' : ''));
+      }
+      check(okc === cells, 'B2 positive leg: hop, step, shelf, wait for the gap Kite to pass, a full jump over the five-tile spike gap, kneel: Flutter learned with no heart lost in every cell of reaction x lag x Kite phase (' + okc + ' of ' + cells + '; ' + fails.join(' | ') + ')');
+      console.log('   B2 positive leg: ' + okc + ' of ' + cells + ' learn Flutter unhurt (slowest ' + worst + ' ticks)');
+    }
 
     // the wall-bounce walker: runs until a wall, turns, hops now and then, presses UP now and then
     let bFar = 0, bAb = 0, bn = 0, bRuns = 0;
