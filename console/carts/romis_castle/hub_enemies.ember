@@ -114,6 +114,7 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
         et[i] = GUARD_TELL;
         return;
     }
+    let face0: i64 = ev[i];      // its facing before this tick: kept while Romi is within 6 px sideways (a Romi passing under or over it no longer flips it every tick, I4)
     let enx: i64 = ex[i] >> 8;
     let lo: i64 = ep[i] >> 8;
     let hi: i64 = ep[i] & 255;
@@ -132,7 +133,7 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
     }
     let looking: bool = adx <= GUARD_LOOK || (et[i] == 1 && adx <= GUARD_LOOK + 8);      // et is 1 while it looks at Romi: it keeps looking out to LOOK + 8 px (no flicker at the edge)
     et[i] = looking ? 1 : 0;
-    if (looking && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
+    if (looking) { ev[i] = adx >= 6 ? (dx < 0 ? -1 : 1) : face0; }
 }
 
 // a step backward, still facing Romi: away from its facing, or toward home when a lunge (or a turn to Romi) left it outside its patrol
@@ -189,7 +190,7 @@ fn hub_guard_again(i: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[], hit: bool
 }
 
 // a Thimble Guard is a body Romi cannot walk through: when Romi's box overlaps its box (a hop over it clears it only where the room is tall enough), Romi is put flush against the side Romi is on
-// (unless that spot is solid). In H2 and L4 the guard stands in a tunnel two tiles high, so the way on is the fight.
+// (unless that spot is solid). In H2 the guard stands in a tunnel two tiles high, so the way on is the fight. In L4 the guards stand in open air on the stack tops; the route climbs past the safe stack's guard and need not fight it.
 fn hub_guard_block(enx: i64, eny: i64) {      // called only when the centres are under 8 px apart: the boxes already overlap sideways
     let ry: i64 = g_hub_y >> 8;
     if (ry + HB_H <= eny || ry >= eny + 12) { return; }
