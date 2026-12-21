@@ -209,7 +209,9 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 
 ## Audio timing
 
-Notes are started sample-exactly at their tick time: the main loop's tick counter is anchored to the audio device's sample counter (the native twin of `web/console/audio.js` `startTime`, "option A"), so a note queued on tick N starts 735 samples after the one from tick N-1 whatever the SDL callback size or rhythm. This matters on handhelds whose ALSA dmix delivers callbacks in back-to-back pairs (the ANS13: one pair every ~21 ms), where starting every note at the next callback snapped notes to that grid. The cost is a fixed delay of 12 ms plus the largest callback burst observed (about 33 ms on the ANS13). `EMBER_POCKET_EVEN_AUDIO=0` restores the old behaviour (start at the next callback). The scheduler is `console/native/pocket_audio.hpp`, tested SDL-free by `pocket_audio_test`.
+While the main loop holds 60 Hz, notes are started sample-exactly at their tick time: the main loop's tick counter is anchored to the audio device's sample counter (the native twin of `web/console/audio.js` `startTime`, "option A"), so a note queued on tick N starts 735 samples after the one from tick N-1 whatever the SDL callback size or rhythm. This matters on handhelds whose ALSA dmix delivers callbacks in back-to-back pairs (the ANS13: one pair every ~21 ms), where starting every note at the next callback snapped notes to that grid. The cost is a fixed delay of 12 ms plus the largest recent callback burst (about 33 ms on the ANS13; the burst is clamped to 1500 samples and forgotten after 5-10 s, and the delay only changes when the anchor is re-set).
+
+A cart that runs over its tick budget (the frame counter advances 735 samples per tick, the audio clock more) cannot be anchored: two re-anchors less than 120 ticks apart switch the scheduler to the old behaviour (start at the next callback) until the anchor has held for 240 ticks. `EMBER_POCKET_EVEN_AUDIO=0` forces the old behaviour always. The scheduler is `console/native/pocket_audio.hpp`, tested SDL-free by `pocket_audio_test`.
 
 ## `scripts/` Folder Layout and BMP Icons
 

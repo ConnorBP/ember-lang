@@ -80,7 +80,8 @@ void print_usage(const char* argv0) {
         "                       Needs --border full. MENU has no effect in --headless (headless has no chord).\n"
         "  --dump-window-ppm PATH  Write the composed window (border + screen) as a P6 PPM and print a WINDOW line\n"
         "  --fit                Use full aspect-preserving letterbox scaling instead of integer scaling\n"
-        "  --no-audio           Disable audio output (env EMBER_POCKET_EVEN_AUDIO=0 starts notes at the next audio callback instead of at their tick time)\n"
+        "  --no-audio           Disable audio output\n"
+        "  (env)                EMBER_POCKET_EVEN_AUDIO=0 starts notes at the next audio callback instead of at their tick time\n"
         "  --quiet              Suppress non-error log output\n"
         "  --help               Show this help\n",
         argv0);
