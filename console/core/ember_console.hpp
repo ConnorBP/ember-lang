@@ -63,6 +63,13 @@ bool validate_native_shapes(std::string* why);
 // Every native name of the sandbox table (console natives plus ext_math) / the console natives only.
 std::vector<std::string> registered_native_names();
 std::vector<std::string> console_native_names();
+// Natives of the table whose entry point is not a NativeShim (must be exactly the ext_math names: pure C-linkage
+// <cmath> and integer wrappers that cannot throw or allocate).
+std::vector<std::string> unshimmed_native_names();
+// Tests only: also register `debug_throw(mode: i64) -> i64` in the native table of the NEXT compile. Mode 0 throws
+// std::runtime_error("test throw"), 1 throws an int, 2 throws std::bad_alloc, 3 charges 5000 units and raises an
+// OutOfMemory pending trap "test pending" without throwing. Off by default; carts cannot reach it while it is off.
+void set_test_natives(bool on);
 // Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the core's own size check).
 int load_source(const char* src, size_t len, int flags);
 // "ADDR_HEX SIZE NAME" per JIT function of the current module (empty on the interpreter): the symbol map of

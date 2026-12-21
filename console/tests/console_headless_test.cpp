@@ -6242,6 +6242,73 @@ static void sec_float_pin() {
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
 }
 
+// ------------------------------------------------------------------ native shims and host exceptions (all builds)
+// Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
+// delivered at the call site (line, column) on every backend, the web included.
+static std::vector<std::string> set_minus(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    std::vector<std::string> out;
+    std::set_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out));
+    return out;
+}
+static void sec_shims() {
+    section(49, "native shims and host exceptions");
+    const std::vector<std::string> unshimmed = dbg::unshimmed_native_names();
+    const std::vector<std::string> console_names = dbg::console_native_names();
+    const std::vector<std::string> math_names = set_minus(dbg::registered_native_names(), console_names);
+    check(!unshimmed.empty() && std::find(unshimmed.begin(), unshimmed.end(), "lerp_f64") != unshimmed.end(),
+          "the unshimmed natives are the ext_math names (non-empty, contains lerp_f64)");
+    check(unshimmed == math_names, "unshimmed_native_names() is exactly the ext_math names (every console native has its shim)");
+    check(set_minus(console_names, set_minus(console_names, unshimmed)).empty(), "no console native is unshimmed");
+
+    dbg::set_test_natives(true);
+    const std::string tmpl = fixture("native_throw.ember");
+    const char* want_what[3] = {"test throw", "unknown exception", nullptr};
+    int64_t units[3] = {-1, -1, -1};
+    for (int mode = 0; mode < 3; ++mode) {
+        const std::string tag = "debug_throw(" + std::to_string(mode) + "): ";
+        std::string src = tmpl;
+        src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+        cold_start_defaults();
+        check(load(src, 1) == 0, tag + "loads");
+        check(ec_tick(0) == 1, tag + "the tick traps");
+        const int line = line_of(src, "debug_throw(");
+        const size_t ls = src.rfind('\n', src.find("debug_throw(")) + 1;
+        const int col = int(src.find("debug_throw(") - ls) + 1;
+        std::string want_msg = "@on_tick: budget exceeded: host exception: ";
+        want_msg += want_what[mode] ? std::string(want_what[mode]) : std::string(std::bad_alloc().what());
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == want_msg, tag + "the trap message is '" + want_msg + "' (got '" + r.msg + "')");
+                check(r.line == line && r.col == col, tag + "the trap is at the call's line " + std::to_string(line) + " column " + std::to_string(col) +
+                                                         " (got " + std::to_string(r.line) + ":" + std::to_string(r.col) + ")");
+            }
+        check(found, tag + "a trap record exists");
+        units[mode] = ec_stat(1);
+        check(units[mode] > 0, tag + "ec_stat(1) is the units spent before the call (" + std::to_string(units[mode]) + ")");
+        check(ec_stat(4) == 2 || ec_stat(11) == line, tag + "the trap line is the call's line (ec_stat(11))");
+    }
+    check(units[0] == units[1] && units[1] == units[2], "the three exceptions charge the same units before the call");
+    {   // mode 3: the pending trap with its own reason; no exception involved
+        const std::string src = fixture("jit_native_pending.ember");
+        cold_start_defaults();
+        check(load(src, 1) == 0 && ec_tick(0) == 1, "debug_throw(3): the tick traps");
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == "@on_tick: out of memory: test pending", "debug_throw(3): the pending reason is reported, not the budget (got '" + r.msg + "')");
+                check(r.line == line_of(src, "debug_throw("), "debug_throw(3): the trap is at the call's line");
+            }
+        check(found, "debug_throw(3): a trap record exists");
+        check(ec_stat(1) >= 5000, "debug_throw(3): the 5000 units charged before the raise are counted (" + std::to_string(ec_stat(1)) + ")");
+    }
+    dbg::set_test_natives(false);
+    cold_start_defaults();
+    check(load_raw(tmpl, 1) == -1, "with the test natives off, a cart naming debug_throw does not compile");
+}
+
 #ifndef __EMSCRIPTEN__
 // ------------------------------------------------------------------ the native JIT (plan_CONSOLE_JIT.md 4.1 to 4.3, 4.6.3, 4.7)
 // What one cart run looks like from outside: per tick the return code, the units, the framebuffer hash and the
@@ -6358,6 +6425,44 @@ static void sec_jit() {
             dbg::set_jit_native_recheck(true);
             check(jit_off.sig != ref.sig, name + ": with the recheck off the JIT signature differs from the interpreter's");
         }
+    }
+
+    // --- host exceptions and pending traps: the same record on both backends; the backstop with the recheck off ---
+    {
+        dbg::set_test_natives(true);
+        const std::string tmpl = fixture("native_throw.ember");
+        std::vector<std::pair<std::string, std::string>> srcs;
+        for (int mode = 0; mode < 3; ++mode) {
+            std::string src = tmpl;
+            src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+            srcs.push_back({"debug_throw(" + std::to_string(mode) + ")", src});
+        }
+        srcs.push_back({"jit_native_pending", fixture("jit_native_pending.ember")});
+        for (const auto& c : srcs) {
+            cold_start_defaults();
+            const JitRun a = run_signature(c.second, 1, 2);
+            const int64_t ua = ec_stat(1);
+            const JitRun b = run_signature(c.second, 0, 2);
+            const int64_t ub = ec_stat(1);
+            check(b.backend != 0, c.first + ": on the JIT (got '" + b.reason + "')");
+            check(a.sig == b.sig, c.first + ": the same trap record, units and log on both backends");
+            if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+            check(ua == ub, c.first + ": ec_stat(1) is equal on both backends");
+        }
+        {   // the run_slot backstop: with the recheck off, the pending trap still traps (it would tick on without it)
+            cold_start_defaults();
+            dbg::set_jit_native_recheck(false);
+            ec_set_backend(0);
+            check(load_raw(srcs.back().second, 1) == 0 && ec_stat(16) != 0, "backstop: jit_native_pending loads on the JIT with the recheck off");
+            check(ec_tick(0) == 1, "backstop: the pending trap still traps with the recheck off");
+            std::string msg;
+            for (const Rec& r : diag()) if (r.kind == "trap") msg = r.msg;
+            check(msg == "@on_tick: out of memory: test pending", "backstop: the message is the pending reason (got '" + msg + "')");
+            dbg::set_jit_native_recheck(true);
+        }
+        dbg::set_test_natives(false);
+        cold_start_defaults();
+        ec_set_backend(0);
     }
 
     // --- trap locations come from the JIT too ---
@@ -6543,6 +6648,7 @@ int main(int argc, char** argv) {
     sec_music(live_ember, live_home, live_warm);
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();
 #endif
