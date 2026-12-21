@@ -80,9 +80,9 @@ bool parse_input(const std::string& s, std::map<int, int>* out) {
         char* end = nullptr;
         const std::string ts = item.substr(0, c), ms = item.substr(c + 1);   // named: `end` points into them
         const long t = std::strtol(ts.c_str(), &end, 10);
-        if (!end || end == ts.c_str() || *end) return false;
+        if (end == ts.c_str() || end != ts.c_str() + ts.size()) return false;   // digits only, no trailing text
         const long mk = std::strtol(ms.c_str(), &end, 10);
-        if (!end || end == ms.c_str() || *end) return false;
+        if (end == ms.c_str() || end != ms.c_str() + ms.size()) return false;
         (*out)[int(t)] = int(mk);
         i = e + 1;
     }
