@@ -167,8 +167,10 @@ callee), `tests/lang/runtime_many_params_{i64,mixed,struct_throw}.ember` (9-20 w
 recursion, fn handles, lambdas, straddling slices/structs, floats past `v7`,
 HFAs, struct results, a throwing wide callee, ~4 KB frames), a 12-word
 cross-module call in `cross_module_handles_test`, and `thin_ir_struct_abi_test`'s
-`many` (7 ints + a struct straddling x7), run under QEMU and on the
-ANS13.
+`many` (7 ints + a struct straddling x7). The final design (the in-frame outgoing
+area and the native slice split) passes all of these under QEMU cortex-a35. The
+ANS13 ran the language suite (1,722/0/0) and the cart comparison only on the first
+design (a per-call `sub sp` outgoing area), so a re-run there is still open (TODO.md).
 
 ---
 
@@ -647,8 +649,9 @@ x86 setcc+movzx).
 - **`arm64e` (PAC) — not targeted.** Apple's pointer-authenticated variant adds
   signing/signing-key concerns; a later target, not this effort.
 - **Variadics — not supported.** Stack arguments are supported (GA-PLAT-01,
-  §2); only a native slice straddling `x7` and, on Apple, a stacked sub-8-byte
-  argument to a native are refused.
+  §2). A native slice at NGRN 7 is split (pointer in `x7`, length in the first
+  stack word); the only refusal is on Apple, for a stacked argument to a native
+  that is smaller than 8 bytes or not a multiple of 8 in size.
 - **Register allocator — not yet on ARM64.** The emit is frame-only (every
   VReg spills to its frame slot). A target-configured linear-scan over ARM64
   callee-saved registers (`x19–x28`, avoiding `x18`) is additive — the emit

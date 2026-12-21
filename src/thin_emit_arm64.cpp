@@ -1863,9 +1863,10 @@ struct EmitCtx {
     // GA-PLAT-01: arguments that do not fit x0-x7 / v0-v7 travel on the stack
     // (AAPCS64 §6.4.2 stage C; see aapcs64_classify.hpp and
     // docs/spec/CODEGEN_SPEC_ARM64.md "Stack arguments"). The only remaining
-    // refusals are the documented native-callee ones the classifier throws
-    // (a slice straddling x7 for a C native; Apple narrow stacked arguments to
-    // a native), reported with the function name.
+    // refusal is the documented native-callee one the classifier throws (Apple:
+    // a stacked argument to a native that is narrower than 8 bytes or not a
+    // multiple of 8), reported with the function name. A slice at NGRN 7 is
+    // split (pointer in x7, length in the first stack word).
     [[noreturn]] void fail_stack_args(const char* where, const std::string& what) const {
         throw std::runtime_error("emit_arm64: fn '" + thf.name + "': " + where + ": " + what);
     }
