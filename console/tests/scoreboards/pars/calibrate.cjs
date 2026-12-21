@@ -137,5 +137,4 @@ async function pongMain() {
 
 (async () => {
   if (cart === 'ember_pong') await pongMain();
-  else if (cart === 'mosskeep' || cart === 'tidewatch') await require('./' + cart + '_main.cjs')({ root, modulePath, pool, WORKERS, OUT, Hm });
 })();
