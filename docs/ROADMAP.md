@@ -2160,7 +2160,10 @@ x86) remain documented above rather than queued here.
    - Hardware: Rockchip RK3326, quad Cortex-A35 (aarch64), Mali-G31 MP2, 1 GB RAM, 8 GB storage, a 4-inch 720x720 square screen.
    - Firmware: an R36S-clone image. The user's SD-card backup (`~/ANS13_BACKUP`, ROMs partition only) shows an ArkOS-style layout:
      PortMaster 2.8 from 2021 in `tools/PortMaster` (`PortMaster.sh`, `oga_controls`, `version`), no `control.txt`, empty `ports/<name>/`
-     folders, EmuELEC bezels. The system partition (glibc, SDL2, input device names) is not in the backup, so the firmware is
+     folders (no `.sh` anywhere in `ports/`) next to an EMPTY `ports_scripts/` folder (the EmuELEC layout, where, from memory of
+     PortMaster's EmuELEC convention and not verifiable here, the Ports menu lists `ports_scripts/` and `ports/` holds the data), EmuELEC bezels.
+     `PortMaster.sh` itself shows ArkOS facts: it calls `sudo`, runs from `/opt/system/Tools` (or `/opt/tools` on TheRA), reads
+     `/etc/emulationstation/es_input.cfg` and picks `oga_controls`'s device name from `/dev/input/by-path` (`anbernic`, `oga`, `rk2020`, `ogs`, else `chi`). The system partition (glibc, SDL2, input device names) is not in the backup, so the firmware is
      unknown: an old ArkOS clone (Ubuntu 19.10, glibc 2.30), an EmuELEC-style clone (root, `/storage/roms`) or something newer.
    - The release workflow's arm64 binary (Ubuntu 24.04, glibc 2.39, dynamic libstdc++) would very likely not start there.
 2. **Old-glibc build.** `console/linux/toolchain-aarch64-rk3326-oldglibc.cmake` builds against a Debian 10 (glibc 2.28) arm64 sysroot.
@@ -2192,20 +2195,37 @@ x86) remain documented above rather than queued here.
    binary that needs glibc above 2.28). Not changed now. The sysroot needs a reproducible recipe in CI (the pinned package list and
    SHA256s are in its README).
 4. **Launcher and probe (`tools/ans13/`, staged by `tools/package_ans13.sh`).**
-   - `Ember Pocket.sh` finds its own folder from the script path (no `/roms` assumption; it also checks `/roms/ports`, `/roms2/ports`,
-     `/storage/roms/ports`). It sources a modern PortMaster `control.txt` when one exists, in the stock launcher's search order. Without one
+   - `Ember Pocket.sh` finds its own folder from the script path (no `/roms` assumption). Fallbacks, in order: `<script dir>/../ports/emberpocket`
+     (the `ports_scripts/` layout: the `.sh` files in `ports_scripts/`, `emberpocket/` in `ports/`), then `/roms/ports`, `/roms2/ports`,
+     `/storage/roms/ports`, `/userdata/roms/ports`, `/mnt/sdcard/ports`. The probe launcher does the same. It sources a modern PortMaster `control.txt` when one exists, in the stock launcher's search order. Without one
      (PortMaster 2.8, EmuELEC) it runs without `pm_*`: every `pm_platform_helper`, `get_controls`, `pm_finish` call is guarded.
      `ESUDO` is `sudo` only when not root and `sudo` exists, else empty. Logs to `emberpocket/log.txt`.
    - Pad without gptokeyb: the frontend reads the SDL game controller, else the raw joystick. Mappings for the ODROID-GO driver family
-     (GO-Advance, GO-Super, ODROID Go 2, RetroGame Joypad, GameForce) from SDL_GameControllerDB (commit `3fcd764`, 2026-12-17) are in
-     `gamecontrollerdb.txt`. SDL 2.0.9 has no `SDL_GAMECONTROLLERCONFIG_FILE`, so the launcher puts the lines into
-     `SDL_GAMECONTROLLERCONFIG`. gptokeyb is opt-in (an empty `emberpocket/use_gptokeyb` file); its `.gptk` key names are untested.
+     (GO-Advance, GO-Super, ODROID Go 2, RetroGame Joypad, GameForce) from SDL_GameControllerDB (commit `3fcd764`, 2026-12-17) plus two bus-0x19
+     lines from PortMaster-GUI (the ODROID Go 2 variant `19000000010000000100000001010000` and `zed_joystick`) are in `gamecontrollerdb.txt`.
+     SDL 2.0.9 has no `SDL_GAMECONTROLLERCONFIG_FILE`, so the launcher puts the lines into `SDL_GAMECONTROLLERCONFIG`, in this order (later wins):
+     shipped db, the firmware's own db files (`/opt/inttools`, `/storage/.config/SDL-GameControllerDB`, every PortMaster dir; Linux lines only,
+     bus-0x19 lines first, cut to 100 KB because one environment string is limited to 128 KB), an `SDL_GAMECONTROLLERCONFIG` the firmware
+     already exported, PortMaster's `sdl_controllerconfig`. gptokeyb is opt-in (an empty `emberpocket/use_gptokeyb` file; the search covers every
+     PortMaster dir including `/roms/tools/PortMaster`); with no gptokeyb it falls back to PortMaster 2.8's `oga_controls <program> <device>`.
+     Both key maps are untested on the ANS13.
+   - **Safety timer (the launcher-only guarantee of an exit).** Until `emberpocket/pad_ok` exists the program runs in the background next to a counter
+     (`EMBER_POCKET_TRIAL_SECS`, default 90, 0 = off) that sends SIGTERM (SIGKILL 5 s later) when it runs out, and logs `PAD NOT RECOGNISED`. A run that ends
+     before that with status 0 after at least 2 s (the player left with Select+Start) creates `pad_ok`, and the timer never runs again. Cost: a
+     player with a working pad is cut off once after 90 s unless they leave on their own first (README explains it). Proven under QEMU on glibc 2.28:
+     SIGTERM exits with status 0 and the real chord run creates `pad_ok`.
+   - Robustness: `ember.conf` is read through `tr -d '\r'` (a file written on a PC has CRLF line endings), `BORDER` is validated like `LOOK`; sudo is
+     only ever `sudo -n`; a RAM copy is accepted only if it does not return 126/127, lives in its own `emberpocket-bin.<pid>` folder and is removed
+     (file and `rmdir`) on exit; a start that fails within 8 s is retried once with `--no-audio` and once more with `--display off`.
    - A `noexec` SD mount (FAT/exFAT): the launcher copies the binary to `/dev/shm` and runs it from there.
    - `ember.conf` (shell) sets `EMBER_POCKET_DISPLAY`, `EMBER_POCKET_BORDER`, `EMBER_MARKET_URL`.
    - `emberpocket/ans13_probe.sh` (also the ports-menu entry `Ember Pocket Probe.sh`) only reads and writes `emberpocket/probe.txt`:
      os-release, `uname -a`, `ldd --version`, libSDL2 files and versions, `ldd` and `--help` of the port binary, `/dev/input` and
-     `/proc/bus/input/devices` with computed (approximate) SDL GUIDs, framebuffer and DRM sizes, mounts (noexec), PortMaster and
-     `control.txt` locations, `whoami`, memory, and the last 50 lines of `log.txt`.
+     `/proc/bus/input/devices` with computed (approximate) SDL GUIDs (name form: 11 name bytes and a NUL), framebuffer and DRM sizes, mounts (noexec),
+     PortMaster and `control.txt` locations, `gptokeyb`/`oga_controls` in every PortMaster dir, `whoami`, memory, the last 50 lines of `log.txt`, and since
+     the review: userland bitness (`od` of `/bin/sh`), `es_input.cfg` (the real SDL name/GUID and button ids), the `ports` stanza of `es_systems.cfg`
+     (four EmulationStation dirs), the `ports`/`ports_scripts` layout, every firmware `gamecontrollerdb.txt` with a grep of each printed GUID, and
+     "Probe written" only when the file is not empty (else it falls back to `/tmp/ember_probe.txt`).
 5. **What the ANS13 will show.** `--border handheld` at 720x720 (`compute_viewport`, checked by `test_headless.sh` and by the QEMU run): the
    160x144 screen at 4x integer = 640x576, at offset (40, 72); the bezel art is clipped top and bottom (`shell=-45,-34,810`).
    Margins are 40 px left and right, 72 px top and bottom. On a 640x480 R36S the same code gives 3x = 480x432.
@@ -2216,7 +2236,7 @@ x86) remain documented above rather than queued here.
    quit chord is on the wrong buttons. Needed frontend change (not made here; core and frontend are out of this task): when SDL gives no
    mapping, build one from a built-in table or from `SDL_JoystickGetGUIDString` and the button count, and let `EMBER_POCKET_PADMAP` (or a
    `--pad-map` option) override the raw indices (`dpup,dpdown,dpleft,dpright,a,b,select,start`); log the pad name, GUID and which path it took
-   on every start so `log.txt` answers the question.
+   on every start so `log.txt` answers the question. Until that lands the launcher's safety timer (item 4) is what keeps the player from being locked in.
 7. **Frontend finding: the boot watchdog.** The binary writes `launcher.booting` into the scripts dir while it loads a `launcher.ember` there and
    clears it after the first good tick. A start that dies in between (found by accident: `SDL_Init` failing after `BOOT launcher`) leaves it, and the
    next start renames `launcher.ember` and `launcher/main.ember` to `*.bad` as a bad override and boots the embedded launcher. The package ships
@@ -2236,7 +2256,12 @@ x86) remain documented above rather than queued here.
      passes; 2 fail, both wall-clock limits that emulation exceeds, not behaviour: "6000-global type-change swap with comments is fast" (3.46 s
      against 1.5 s) and "the budget trap takes under 200 ms" (231 ms). The same binary source passes 3361/3361 on the x64 host in 4 min 36 s; under QEMU
      the run takes 47 min 35 s. Run it as `qemu-aarch64 -cpu cortex-a35 -L <sysroot> build_ans13/console_headless_test --repo .`, with a timeout above 50 minutes.
-   - The launcher in four shapes (no `control.txt`; modern `control.txt`; root without sudo; `noexec`) and the probe, with stubs on the host.
+   - The launcher in four shapes (no `control.txt`; modern `control.txt`; root without sudo; `noexec`) and the probe, with stubs on the host. After the review
+     fixes, also: the `ports_scripts` layout (script in `ports_scripts/`, data in `ports/`), CRLF `ember.conf`, an inherited `SDL_GAMECONTROLLERCONFIG`, a 142 KB
+     firmware db, the retry ladder, SIGTERM and SIGKILL paths of the timer, a simulated `noexec`, and the real glibc 2.28 binary under QEMU launched through
+     `Ember Pocket.sh`: timer on an idle pad (status 0 after SIGTERM), chord run (`pad_ok` created, second start without timer).
+   - `console/linux/test_qemu_oldglibc.sh` now pins the eight expected frame hashes (above) and fails on a mismatch with or without `--host-bin`; step 6 (the
+     47 minute run) is opt-in as `--full-headless`, prints progress, and passes only when exactly the two named wall-clock checks fail.
 9. **Not verified, only the device can tell.** That the firmware's loader and SDL2 accept the binary (`ldd` in the probe); whether the
    firmware's SDL2 gives a GLES2 context on the Mali-G31 (else the flat renderer; set `EMBER_POCKET_DISPLAY=off` if the picture is black)
    and its speed; the pad's name and GUID and whether it is recognised; A/B orientation; audio; whether the ports menu shows the
