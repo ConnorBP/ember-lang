@@ -207,6 +207,10 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 | Cycle the screen look (off, crisp, soft, glow) | Hold **L1 + R1** together (one step per press of the pair) | `F3` |
 | Click / touch the drawn controls | -- | `full` border only (see above) |
 
+## Audio timing
+
+Notes are started sample-exactly at their tick time: the main loop's tick counter is anchored to the audio device's sample counter (the native twin of `web/console/audio.js` `startTime`, "option A"), so a note queued on tick N starts 735 samples after the one from tick N-1 whatever the SDL callback size or rhythm. This matters on handhelds whose ALSA dmix delivers callbacks in back-to-back pairs (the ANS13: one pair every ~21 ms), where starting every note at the next callback snapped notes to that grid. The cost is a fixed delay of 12 ms plus the largest callback burst observed (about 33 ms on the ANS13). `EMBER_POCKET_EVEN_AUDIO=0` restores the old behaviour (start at the next callback). The scheduler is `console/native/pocket_audio.hpp`, tested SDL-free by `pocket_audio_test`.
+
 ## `scripts/` Folder Layout and BMP Icons
 
 On startup, `ember_pocket_native` checks `--scripts-dir` (or auto-detects `./scripts` next to the binary or in the current directory, falling back to the embedded catalog if an auto-detected folder contains no `.ember` carts) and registers it via `ec_set_scripts_dir()`. The Ember bootloader (`launcher`) dynamically enumerates all games in that folder with zero hardcoded game lists.
