@@ -17,10 +17,11 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_chan: i64 = 0;                       // the ticks Romi has knelt at a shrine (UP held, standing still)
 global g_hub_scroll_save: bool = false;                 // a shrine's ability waits to be committed on the first tick of its scroll (the shrine tick itself is a whole play tick)
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
@@ -208,6 +209,7 @@ fn hub_bolt_step(i: i64, bl: i64[], bx: i64[], by: i64[], bdx: i64[], bdy: i64[]
 fn hub_hurt(dir: i64) {
     if (g_hub_inv > 0) { return; }
     g_hub_hp -= 1;
+    g_hub_chan = 0;
     g_hub_inv = INV_T;
     g_hub_kb_t = KB_T;
     g_hub_kb_dir = dir;
@@ -272,8 +274,29 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
+}
+
+// UP is held at a shrine: Romi kneels. SHRINE_HOLD ticks of it, standing still on the ground, teach the ability; letting go, moving or being hurt starts the count again
+fn hub_kneel_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_SHRINE) { continue; }
+        let enx: i64 = ex[i] >> 8;
+        if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18 && !hub_ability(ep[i])) {
+            g_hub_chan += 1;
+            if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
+            return;
+        }
+    }
+    g_hub_chan = 0;
 }
 
 // UP was pressed: a lantern, a shrine or a sealed arch under Romi answers
@@ -301,7 +324,7 @@ fn hub_interact_up() {
             return;
         }
         if (k == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
-            hub_shrine(ep[i]);
+            if (!hub_ability(ep[i])) { hub_msg(6); }      // a tap of UP only says how: the shrine teaches whoever kneels at it
             return;
         }
         if (k == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {

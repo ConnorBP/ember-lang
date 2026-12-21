@@ -99,6 +99,7 @@ const HB_H: i64 = 10;
 const DUST_V: i64 = 128;         // a Dustling walks 0.5 px/t
 const CHALK_HITS: i64 = 2;
 const MSG_T: i64 = 70;
+const SHRINE_HOLD: i64 = 40;     // a shrine teaches only after Romi kneels at it: UP held, standing still, for this many ticks (a hurt breaks it); a tap of UP does nothing there
 const NAME_T: i64 = 90;
 const HP_START: i64 = 3;
 const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t

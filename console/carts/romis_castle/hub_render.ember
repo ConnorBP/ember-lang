@@ -108,6 +108,10 @@ fn hub_draw_shrine(i: i64, x: i64, y: i64) {
     if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
     spr(59, x, y, 0);
     palreset();
+    if (g_hub_chan > 0) {
+        color(GLOW);
+        rect(x, y - 4, g_hub_chan * 16 / SHRINE_HOLD, 2);
+    }
 }
 
 fn hub_draw_bolts() {

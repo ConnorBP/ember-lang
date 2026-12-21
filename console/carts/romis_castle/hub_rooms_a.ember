@@ -101,23 +101,23 @@ fn hub_room_h1() {
 ============......==""");
 }
 
-// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter) and its only takeoff is the two tiles beside the wall, in the guard's patrol (a pillar hangs between the balcony and the shelf, so the balcony is no way round); the balcony holds the Glasskey door (sealed).
+// H2 Gallery: a Thimble Guard stands in a two-tile tunnel under a pillar (cols 7-10), the only way between the shaft in the west and the hall in the east: it cannot be walked past or jumped over, so the way on is the fight; chalk in the shaft's foot hides the mote; the shelf over the shaft is the way on to L1 (Flutter); the balcony east of the pillar holds the Glasskey door (sealed, Flutter).
 fn hub_room_h2() {
     hub_load(r"""####################
-#......##..........#
-#...B..##B....B....#
-#......##..........#
-#...ww..##.ww......#
-#......##..........#
-#......##..........#
-#......##..........#
-.......##..........#
-.......##..........#
-=====..##..======..#
-#####..##..######..#
-#####..............#
-#..xx...............
-#..xx...............
+#......####........#
+#...B..####B....B..#
+#......####........#
+#..ww..####..ww....#
+#......####........#
+#......####........#
+#......####........#
+.......####........#
+.......####........#
+====...####..======#
+####...####..#######
+####...####........#
+#.xx................
+#.xx................
 ====================""");
 }
 

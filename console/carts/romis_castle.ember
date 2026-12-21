@@ -129,6 +129,7 @@ const HB_H: i64 = 10;
 const DUST_V: i64 = 128;         // a Dustling walks 0.5 px/t
 const CHALK_HITS: i64 = 2;
 const MSG_T: i64 = 70;
+const SHRINE_HOLD: i64 = 40;     // a shrine teaches only after Romi kneels at it: UP held, standing still, for this many ticks (a hurt breaks it); a tap of UP does nothing there
 const NAME_T: i64 = 90;
 const HP_START: i64 = 3;
 const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t
@@ -719,6 +720,7 @@ fn ui_toast(m: i64) {
     else if (m == 3) { ui_text_band("STARMOTE", 5, GLOW); }
     else if (m == 4) { ui_text_band("DEW HEART", 5, FLAME); }
     else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
+    else if (m == 6) { ui_text_band("HOLD UP", 5, GLOW); }
     else { ui_text_band("", 5, FROST); }
 }
 
@@ -2474,10 +2476,10 @@ const HUB_ENTS: i64[165] = [
     3, EK_HIDE, 1, 12, 100,
     4, EK_SNAIL, 10, 12, 20580,
     4, EK_SNAIL, 4, 6, 8244,
-    5, EK_GUARD, 6, 14, 10304,
+    5, EK_GUARD, 9, 14, 16970,
     5, EK_MOTE, 1, 14, 2,
-    5, EK_CHALK, 3, 13, 1,
-    5, EK_ARCH, 13, 7, 2,
+    5, EK_CHALK, 2, 13, 1,
+    5, EK_ARCH, 15, 7, 2,
     6, EK_KEY, 5, 14, 0,
     6, EK_KEY, 14, 14, 24,
     6, EK_ARCH, 16, 12, 0,
@@ -2522,8 +2524,8 @@ const HUB_EXITS: i64[88] = [
 const HUB_NGATES: i64 = 10;
 const HUB_GATES: i64[90] = [
     2, 1, 0, 13, 15, 9, 14, 17, 4,
-    5, 1, 0, 5, 6, 15, 0, 4, 10,
-    5, 1, 0, 8, 10, 15, 11, 16, 10,
+    5, 1, 0, 4, 6, 15, 0, 3, 10,
+    5, 1, 0, 11, 12, 15, 13, 18, 10,
     6, 1, 0, 6, 12, 9, 2, 7, 4,
     7, 1, 0, 14, 19, 15, 17, 17, 10,
     8, 1, 0, 6, 15, 15, 16, 19, 10,
@@ -2670,23 +2672,23 @@ fn hub_room_h1() {
 ============......==""");
 }
 
-// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter) and its only takeoff is the two tiles beside the wall, in the guard's patrol (a pillar hangs between the balcony and the shelf, so the balcony is no way round); the balcony holds the Glasskey door (sealed).
+// H2 Gallery: a Thimble Guard stands in a two-tile tunnel under a pillar (cols 7-10), the only way between the shaft in the west and the hall in the east: it cannot be walked past or jumped over, so the way on is the fight; chalk in the shaft's foot hides the mote; the shelf over the shaft is the way on to L1 (Flutter); the balcony east of the pillar holds the Glasskey door (sealed, Flutter).
 fn hub_room_h2() {
     hub_load(r"""####################
-#......##..........#
-#...B..##B....B....#
-#......##..........#
-#...ww..##.ww......#
-#......##..........#
-#......##..........#
-#......##..........#
-.......##..........#
-.......##..........#
-=====..##..======..#
-#####..##..######..#
-#####..............#
-#..xx...............
-#..xx...............
+#......####........#
+#...B..####B....B..#
+#......####........#
+#..ww..####..ww....#
+#......####........#
+#......####........#
+#......####........#
+.......####........#
+.......####........#
+====...####..======#
+####...####..#######
+####...####........#
+#.xx................
+#.xx................
 ====================""");
 }
 
@@ -3093,10 +3095,11 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_chan: i64 = 0;                       // the ticks Romi has knelt at a shrine (UP held, standing still)
 global g_hub_scroll_save: bool = false;                 // a shrine's ability waits to be committed on the first tick of its scroll (the shrine tick itself is a whole play tick)
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
@@ -3284,6 +3287,7 @@ fn hub_bolt_step(i: i64, bl: i64[], bx: i64[], by: i64[], bdx: i64[], bdy: i64[]
 fn hub_hurt(dir: i64) {
     if (g_hub_inv > 0) { return; }
     g_hub_hp -= 1;
+    g_hub_chan = 0;
     g_hub_inv = INV_T;
     g_hub_kb_t = KB_T;
     g_hub_kb_dir = dir;
@@ -3348,8 +3352,29 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
+}
+
+// UP is held at a shrine: Romi kneels. SHRINE_HOLD ticks of it, standing still on the ground, teach the ability; letting go, moving or being hurt starts the count again
+fn hub_kneel_tick() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let ep: i64[] = g_hub_ep[..];
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_SHRINE) { continue; }
+        let enx: i64 = ex[i] >> 8;
+        if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18 && !hub_ability(ep[i])) {
+            g_hub_chan += 1;
+            if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
+            return;
+        }
+    }
+    g_hub_chan = 0;
 }
 
 // UP was pressed: a lantern, a shrine or a sealed arch under Romi answers
@@ -3377,7 +3402,7 @@ fn hub_interact_up() {
             return;
         }
         if (k == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
-            hub_shrine(ep[i]);
+            if (!hub_ability(ep[i])) { hub_msg(6); }      // a tap of UP only says how: the shrine teaches whoever kneels at it
             return;
         }
         if (k == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
@@ -3514,9 +3539,21 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     if (px == (ex[i] >> 8)) { ex[i] = nx; return; }      // a step inside the same pixel meets no new tile and no new limit: only a new pixel is tested (the walkers move half a pixel a tick or less)
     let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + w - 1 : px;
-    let wall: bool = hub_hit_solid(front, y, 1, h) || hub_hit_kind(front, y, 1, h, T_SPIKE) || hub_hit_kind(front, y, 1, h, T_VEIL);
-    let k: i64 = hub_tile(front, y + h);
-    let edge: bool = !(hub_is_solid(k) || k == T_PLANK);
+    // one pass down the tile column in front: a solid tile, a spike or a veil is a wall; the tile under the feet row is the ledge test (a call pays for its callee's frame, so the three box tests are one loop)
+    let t: u8[] = g_hub_tm[..];
+    let tx: i64 = front >> 3;
+    let mut wall: bool = false;
+    let mut edge: bool = true;
+    if (tx >= 0 && tx <= 19) {
+        let ty1: i64 = (y + h) >> 3;
+        for (let mut ty: i64 = y >> 3; ty <= ty1; ty += 1) {
+            if (ty < 0 || ty > 15) { continue; }
+            let k: i64 = t[ty * 20 + tx] as i64;
+            let hard: bool = k == T_STONE || k == T_LIP || k == T_BRICK || k == T_CHALK;
+            if (ty << 3 < y + h && (hard || k == T_SPIKE || k == T_VEIL)) { wall = true; }
+            if (ty == ty1 && (hard || k == T_PLANK)) { edge = false; }
+        }
+    }
     let hi: i64 = ep[i] & 255;
     if (wall || edge || (dir < 0 && px < (ep[i] >> 8)) || px + w > 160 || (dir > 0 && hi > 0 && px >= hi)) {      // a limit turns a walker only when it heads out of its range (one carried past it walks home)
         ev[i] = -dir;
@@ -3538,13 +3575,14 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
     let st: i64 = ez[i];
     let dx: i64 = (g_hub_x >> 8) + 3 - ((ex[i] >> 8) + 5);
     let adx: i64 = dx < 0 ? -dx : dx;
+    if (adx < 8) { hub_guard_block(ex[i] >> 8, ey[i]); }      // overlapping Romi's box: a guard is a body Romi cannot walk through
     if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends (a cast made while it stands open costs nothing: a late cast is not punished)
     let dy: i64 = (g_hub_y >> 8) + HB_H - (ey[i] + 12);
     let row: bool = dy >= -6 && dy <= 6;
     if (eyf[i] == 2 && (adx > GUARD_SEE || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
     if (st == 0) { hub_guard_patrol(i, dx, adx, row, ex, ey, ev, ep, et, ez, ew); return; }
     if ((st == 1 || st == 3) && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }      // the tell and the opening face Romi wherever Romi stands: a hop over it is met by a turn, the thrust is aimed at Romi
-    if (st == 1 && et[i] > GUARD_TELL + GUARD_REST - GUARD_LUNGE * GUARD_THRUST / GUARD_V) { hub_guard_back(i, ex, ey, ev, ep); }      // a long guard starts by stepping back its lunge
+    if (st == 1 && et[i] > 34) { hub_guard_back(i, ex, ey, ev, ep); }      // a long guard starts by stepping back its lunge
     if (st == 2) { hub_guard_lunge(i, ex, ey, ev, ep); }
     et[i] -= 1;
     if (et[i] <= 0) { hub_guard_next(i, st, adx, row, et, ez, eyf); }
@@ -3630,6 +3668,23 @@ fn hub_guard_again(i: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[], hit: bool
         et[i] = 0;
         eyf[i] = 0;
     }
+}
+
+// a Thimble Guard is a body Romi cannot walk through: when Romi's box overlaps its box (a hop over it clears it only where the room is tall enough), Romi is put flush against the side Romi is on
+// (unless that spot is solid). In H2 and L4 the guard stands in a tunnel two tiles high, so the way on is the fight.
+fn hub_guard_block(enx: i64, eny: i64) {      // called only when the centres are under 8 px apart: the boxes already overlap sideways
+    let ry: i64 = g_hub_y >> 8;
+    if (ry + HB_H <= eny || ry >= eny + 12) { return; }
+    let toLeft: bool = (g_hub_x >> 8) + 3 < enx + 5;
+    let nx: i64 = toLeft ? enx - HB_W : enx + 10;
+    let t: u8[] = g_hub_tm[..];
+    let tx: i64 = (toLeft ? nx : nx + HB_W - 1) >> 3;
+    if (tx < 0 || tx > 19) { return; }
+    let r0: i64 = ry >> 3;
+    let r1: i64 = (ry + HB_H - 1) >> 3;
+    if (hub_is_solid(t[r0 * 20 + tx] as i64) || hub_is_solid(t[r1 * 20 + tx] as i64)) { return; }      // pinned against a wall: the guard walks over Romi's box as before
+    g_hub_x = nx * FP;
+    g_hub_vx = 0;
 }
 
 // the Paper Kite: a fixed sine across the room (0.5 px/t, amplitude 12 px, period 120 ticks), wrapping at the edges; et is its phase
@@ -4163,6 +4218,10 @@ fn hub_draw_shrine(i: i64, x: i64, y: i64) {
     if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
     spr(59, x, y, 0);
     palreset();
+    if (g_hub_chan > 0) {
+        color(GLOW);
+        rect(x, y - 4, g_hub_chan * 16 / SHRINE_HOLD, 2);
+    }
 }
 
 fn hub_draw_bolts() {
