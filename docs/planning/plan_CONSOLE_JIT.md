@@ -64,7 +64,7 @@ What this means:
    in the interpreter's order: pending trap first, then budget `<= 0`.
 4. **The ARM64 JIT passes the full language suite on the real device:** 1,718 passed, 0 failed, 0 skipped in
    155 s on the ANS13 (QEMU: the same, 291 s). See section 6.
-5. **Floats:** no shipped cart uses floats, so a dedicated float cart was run: 84 traced values identical for the
+5. **Floats:** no shipped cart uses floats, so a dedicated float cart was run: 180 traced values (84 plus lerp_f64/lerp_f32) identical for the
    interpreter and the JIT on x64, QEMU AArch64 and the ANS13 (4.4).
 6. **A gate proves the carts are really on the JIT.** Fallback is whole-module and quiet apart from one log line, so
    equal hashes between "backends" prove nothing when the JIT run fell back. Gate 0 (section 9) requires every
