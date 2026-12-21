@@ -78,6 +78,8 @@ Each wing awards a crest, and the finale needs all four.
 
 ### 0.1 What ships
 
+> **Superseded in part on 2026-12-21:** the four wings are now four separate games in one series, released one at a time; see section 16, "Series decision (2026-12-21)". The table below describes the original single-cart design.
+
 **ROMI'S CASTLE** (`console/carts/romis_castle.ember`, generated from the parts in `console/carts/romis_castle/`; cart
 id, page key, save key and leaderboard cart `romis_castle`). Romi, the castle's lantern-keeper fairy, wakes on the
 night a grey hush called the Gloam has put the castle to sleep. Romi explores the castle room by room, regains the
@@ -2996,4 +2998,8 @@ Two reviews rejected round 3. This round keeps the five binding room rows in 2.2
 
 - **L4 / L3 (user: "Glide shelf into L3").** No single-room L4 layout meets its binding row under 2.3 (measured: every second row-10 stack lets a Flutter-only player reach the shelf; a spike-capped roof stops the leak but makes the second stack a dead end). L4 keeps "2 Thimble Guards on book-stack climbs | choose the stack whose guard's thrust does not cover the landing"; the "far shelf, glide only (taught at once)" moves into L3, which every player crosses right after the Glide shrine. L3 is to be measured against the same leak table before it is built.
 - **Shrines (user: "Kneel + redesign B2").** The kneel stays at every shrine (UP held while standing still for SHRINE_HOLD = 40 ticks, a bar over the shrine, a tap of UP shows HOLD UP). B2 is still redesigned so that reaching the Flutter shrine is a real decision, and the walker control kneels at the shrine so the kneel cannot mask a blind crossing.
+
+### Series decision (2026-12-21)
+
+**Series decision (user, 2026-12-21: "yes you should be doing them one at a time. Release them as four seperate games in one \"series\"").** Romi's Castle stops being one cart with four wings. It becomes a series of four separate games, built and released one at a time: (1) **Romi's Castle**, the Castle platformer (the hub's 22 rooms, 4 abilities, 2 bosses), released as a complete game with its own ending; (2) Glasskey Hall, the rhythm game; (3) the Lantern Wall, castle defence; (4) Spire Flight, the shooter. Each later game is its own cart, cart id, save and leaderboard, and starts only after the one before it ships. Step 2a is unchanged. Step 2b becomes "the Castle complete and released": it needs an ending that needs no wing crest (the Gloam finale as planned needs all four), a decision on the wing doors (sealed doors that name the coming series games, or no doors), the Castle-only leaderboard (`main`), and a size budget re-derived for one game rather than four. Steps 3-6 become the plans of the three later games. The launcher and the Market get a way to show the four games as one series.
 
