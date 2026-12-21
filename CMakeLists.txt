@@ -3138,6 +3138,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 set_tests_properties(console_headless_jit PROPERTIES ENVIRONMENT "EMBER_WALLCLOCK_SCALE=15")
             endif()
         endif()
+        find_program(EMBER_PYTHON3 python3)
+        if(EMBER_PYTHON3)
+            # tools/perf/prof_symbolize.py keeps names that contain "(" (anonymous namespace, operator()).
+            add_test(NAME prof_symbolize_names
+                COMMAND ${EMBER_PYTHON3} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
+        endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
             # cart_cmp.sh against a fake runner (a DIFF or an unlisted fallback must exit non-zero; the allowlist is empty).
