@@ -2158,7 +2158,8 @@ x86) remain documented above rather than queued here.
    - `iron_crater`: the 1P campaign `g_score`, final at game over or the stage 5 victory. 2P never scores. Crates cannot
      respawn, so it cannot be farmed.
    - `tidewatch`: campaign time to the Warden plus relics: 1000 + 10 per second under `TW_PAR_SECS` (3600, not
-     calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (final in `dive_finish`). The
+     calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (final in `dive_finish`, and
+     never lower than the value saved at the kill, so time spent after the kill does not cost points). The
      clock is saved in slot 9 as ticks + 1. While a dive runs it is saved 1,200 ticks (20 s) ahead of the live clock, at
      the dive's start, at every `save_progress` in it and every 1,200 ticks, and the dive's end saves the exact value, so
      the saved clock is never behind the live one: a reload in the middle of a dive can cost up to 20 s of par (at most
@@ -2169,8 +2170,8 @@ x86) remain documented above rather than queued here.
      SELECT opens initials entry, the hint reads `SEL: BOARD <score>` and is the plain hint once nothing is waiting), so
      leaving the victory screen, being offline there or a failed post does not lose it. A post that is still in flight
      when a new dive starts is followed by the cart's own flag (`g_wd_wait`), because a new dive clears the overlay's
-     wait: an accepted answer clears slot 10, an error keeps it. The dive score is not ranked, because zone hopping
-     farms it.
+     wait: an accepted answer clears slot 10, an error keeps it (and on the title offers it again at once). The dive
+     score is not ranked, because zone hopping farms it.
    - `sunward`: the campaign total of the best victory score of each stage, kept in new slots 9..16. A victory raises that
      stage's best and posts the new total; a defeat posts nothing. The stage 7 per-turn +50 is capped at `MAX_TURNS`, which
      lowers local scores on long boss fights. Existing players start at 0 until they replay stages.
