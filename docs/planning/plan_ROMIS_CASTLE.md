@@ -2991,3 +2991,9 @@ Two reviews rejected round 3. This round keeps the five binding room rows in 2.2
 | shrine kneel (part f) | SHRINE_HOLD 40 to 1 | FAIL "a tap of UP ... teach nothing (7, 0, 0 of 8 taught)" |
 | stack guard patrol widened, lunge 0 | I3 and I4 / I5 | FAIL (other controls), the landing control is not the one that fires there |
 | B2 toward-the-shrine walker (part k, full) | SHRINE_HOLD 40 to 1 | **passes (not pinned)**: the walker holds LEFT or RIGHT while it taps UP, and a kneel needs no direction held, so the walker cannot learn even with a one-tick kneel; the tap/hold control in part f is the one that fails. The walker control does not by itself prove the B2 pit is closed: the pit is unchanged and a player who stands still on the shrine and holds UP learns Flutter, as intended |
+
+### Step 2a user decisions (2026-12-21, after the fix round 4 review)
+
+- **L4 / L3 (user: "Glide shelf into L3").** No single-room L4 layout meets its binding row under 2.3 (measured: every second row-10 stack lets a Flutter-only player reach the shelf; a spike-capped roof stops the leak but makes the second stack a dead end). L4 keeps "2 Thimble Guards on book-stack climbs | choose the stack whose guard's thrust does not cover the landing"; the "far shelf, glide only (taught at once)" moves into L3, which every player crosses right after the Glide shrine. L3 is to be measured against the same leak table before it is built.
+- **Shrines (user: "Kneel + redesign B2").** The kneel stays at every shrine (UP held while standing still for SHRINE_HOLD = 40 ticks, a bar over the shrine, a tap of UP shows HOLD UP). B2 is still redesigned so that reaching the Flutter shrine is a real decision, and the walker control kneels at the shrine so the kneel cannot mask a blind crossing.
+
