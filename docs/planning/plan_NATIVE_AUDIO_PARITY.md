@@ -805,8 +805,9 @@ builds, with a maximum GLIBC symbol version of 2.27, and `console/linux/test_qem
 
 **Deviations from the task text and the plan, deliberate.**
 - No 20 ms tail (plan 3.5): the thresholds were calibrated without it and it is measured inaudible; only the 1 to 2 ms notes keep it.
-- `muted` keeps the old behaviour (the clock advances, voices and pending starts are dropped, the compressor is not run), not
-  "master 0 with the compressor running" (3.1): on unmute the compressor's delay line holds up to 6 ms of stale audio.
+- `muted` keeps the old behaviour (the clock advances, the compressor is not run, and `mix()` is skipped, so voices are left
+  untouched and resume on unmute; review correction 2026-12-21), not "master 0 with the compressor running" (3.1): on unmute
+  the compressor's delay line holds up to 6 ms of stale audio. The web instead keeps voices running into a 0 master gain.
 
 **Still open.** The listening check on the ANS13, the thread CPU and underruns over a storm run (`top -H`, `SDLAudioP2`), the 48 kHz
 and render-thread items (6), and the questions in section 8. The TODO item and ROADMAP section named in the header live on

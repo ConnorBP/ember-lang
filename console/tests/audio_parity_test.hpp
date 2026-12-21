@@ -172,7 +172,8 @@ inline int run_parity_tests(bool verbose = true) {
         TickEv t;
         t.tick = q[0]; t.frame = q[1]; t.music_from = q[2];
         const int n = q[3];
-        if (n > 0) t.recs.assign(q + 4, q + 4 + n * 5);
+        t.recs.reserve(size_t(n) * 5);  // a loop, not assign(): GCC 12 -Wnonnull false positive on an empty range
+        for (int k = 0; k < n * 5; ++k) t.recs.push_back(q[4 + k]);
         q += 4 + n * 5;
         st.push_back(std::move(t));
     }
