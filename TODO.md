@@ -320,3 +320,5 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 - *Ghost Replays & Daily Challenge Seed* (`day_seed()` / `"daily"` boards / compact input-log replay sharing): saved as a future option only — do not plan or add new cart-wide APIs unless explicitly requested.
 - *Hardware-gated platform ports* (`docs/ROADMAP.md#L1503-L1512`): Windows ARM64 (`arm64-windows`), Intel macOS (`x86_64-apple-darwin`), `arm64e` PAC, 32-bit x86.
+
+- [ ] Console JIT follow-ups from review 1: add lerp_f64/lerp_f32 to float_parity.ember + golden (ext_math now built -ffp-contract=off); count per-call interpreter fallbacks so `console_run --backend jit` exits 3 and cart_cmp reports FALLBACK, plus load-time stack slack (~64 KiB); scale wall-clock test limits by an emulation flag (CMAKE_CROSSCOMPILING_EMULATOR) not `__aarch64__`; gate-2 `--units-trace` and a second `std` input for cart_cmp (Stage 6); require macos-arm64 green for console_headless_jit/console_run_backend/console_cart_cmp_script before merge.

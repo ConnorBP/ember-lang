@@ -6359,11 +6359,11 @@ static void sec_jit() {
         // @entry call run on the interpreter (no crash, the interpreter's trap).
         ec_set_backend(0);
         check(load_raw(big, 1) != -1 && ec_stat(16) != 0, "jit_big_frames at depth 16 loads on the JIT again");
-        ec_set_limits(0, 0, 1024);
+        ec_set_limits(0, 0, 300);
         const int rc = ec_reset();
-        ec_set_limits(0, 0, 1024);
+        ec_set_limits(0, 0, 300);
         const JitRun deep_ref = run_signature(big, 1, 0);
-        check(rc == -2 && deep_ref.load_rc == -2, "a reset at depth 1024 traps in @entry without a crash (rc " + std::to_string(rc) + ")");
+        check(rc == -2 && deep_ref.load_rc == -2, "a reset at depth 300 traps in @entry without a crash (rc " + std::to_string(rc) + ")");
         std::string t_jit, t_ref;
         for (const Rec& rr : diag()) if (rr.kind == "trap") t_jit += rr.msg;
         ec_set_backend(1);

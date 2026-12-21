@@ -5,7 +5,7 @@ set -u
 BIN="${1:?usage: $0 CONSOLE_RUN REPO}"; REPO="${2:?usage: $0 CONSOLE_RUN REPO}"
 RUNNER_ARGS=()
 [ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
-run() { "${RUNNER_ARGS[@]}" "$BIN" "$@"; }
+run() { ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$@"; }
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -32,11 +32,11 @@ case "$c" in *"backend: jit-"*) ok "EMBER_CONSOLE_BACKEND=auto selects the JIT" 
 
 # the stack rule: 32 KiB frames at depth 256 do not fit 1 MiB (or 8 MiB): the cart falls back and traps like the interpreter
 ref="$(run "$BIG" --ticks 2 --backend interp 2>/dev/null | grep '^TRAP')"
-sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$BIG" --ticks 2 --backend auto > "${TMPDIR:-/tmp}/crb.$$.out" 2> "${TMPDIR:-/tmp}/crb.$$.err"; rc=$?
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$BIG" --ticks 2 --backend auto > "${TMPDIR:-/tmp}/crb.$$.out" 2> "${TMPDIR:-/tmp}/crb.$$.err"; rc=$?
 if [ "$rc" = 70 ] && [ "$(grep '^TRAP' "${TMPDIR:-/tmp}/crb.$$.out")" = "$ref" ] && grep -q 'backend: interpreter (stack: need' "${TMPDIR:-/tmp}/crb.$$.err"; then
   ok "1 MiB stack, 32 KiB frames: falls back (stack rule) and traps exactly like the interpreter"
 else bad "1 MiB stack run: rc $rc"; cat "${TMPDIR:-/tmp}/crb.$$.err"; fi
-sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$BIG" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 3 ] && ok "--backend jit exits 3 when the stack rule forces a fallback" || bad "--backend jit did not exit 3 on the stack fallback"
-sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$HELLO" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 0 ] && ok "a small cart still JITs on a 1 MiB stack" || bad "hello did not JIT on a 1 MiB stack"
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$BIG" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 3 ] && ok "--backend jit exits 3 when the stack rule forces a fallback" || bad "--backend jit did not exit 3 on the stack fallback"
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$HELLO" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 0 ] && ok "a small cart still JITs on a 1 MiB stack" || bad "hello did not JIT on a 1 MiB stack"
 rm -f "${TMPDIR:-/tmp}/crb.$$.out" "${TMPDIR:-/tmp}/crb.$$.err"
 exit "$fail"

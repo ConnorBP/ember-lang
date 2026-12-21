@@ -39,7 +39,7 @@ FAKE_MODE=fallback expect 0 "an allowlisted fallback exits 0"   -l "$T/allow.txt
 FAKE_MODE=fallback expect 1 "the allowlist is per architecture" -l "$T/allow.txt" -a aarch64
 FAKE_MODE=diff     expect 1 "a DIFF is not excused by the allowlist" -l "$T/allow.txt"
 # The shipped allowlist is empty: only comments and blank lines.
-if grep -v '^[[:space:]]*\(#.*\)\?$' "$HERE/jit_fallback_allowlist.txt" | grep -q .; then
+if grep -Ev '^[[:space:]]*(#.*)?$' "$HERE/jit_fallback_allowlist.txt" | grep -q .; then
   echo "FAIL: tools/perf/jit_fallback_allowlist.txt must be empty (every cart JITs on x86_64 and aarch64)"; fail=1
 else echo "ok:   the shipped allowlist is empty"; fi
 rm -f "$T/carts/fakecart.ember" "$T/fake_run" "$T/empty_allow.txt" "$T/allow.txt" "$T/out.txt"

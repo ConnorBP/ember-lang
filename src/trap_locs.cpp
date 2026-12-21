@@ -36,7 +36,7 @@ bool FnDebugLocs::lookup(uint32_t off, uint32_t& line, uint32_t& col) const {
 // ---------------------------------------------------------------- registry
 namespace {
 struct Range { size_t size; std::shared_ptr<const FnDebugLocs> t; };
-std::mutex g_mu;
+std::mutex& mu_ref() { static auto* m = new std::mutex; return *m; }  // immortal
 // Immortal: a Module (and its executable pages) can outlive static destruction order, e.g. a runtime held in a
 // function-local static or a global created after this registry. Unregistering into a destroyed map was a double
 // free / SIGSEGV at exit.
@@ -46,7 +46,7 @@ std::atomic<size_t> g_count{0};
 
 void debug_locs_register(const void* code, size_t size, std::shared_ptr<const FnDebugLocs> t) {
     if (!code || !t) return;
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::lock_guard<std::mutex> lk(mu_ref());
     ranges()[reinterpret_cast<uintptr_t>(code)] = Range{size, std::move(t)};
     g_count.store(ranges().size(), std::memory_order_relaxed);
 }
@@ -55,7 +55,7 @@ size_t debug_locs_count() { return g_count.load(std::memory_order_relaxed); }
 
 void debug_locs_unregister(const void* code) {
     if (g_count.load(std::memory_order_relaxed) == 0) return;
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::lock_guard<std::mutex> lk(mu_ref());
     ranges().erase(reinterpret_cast<uintptr_t>(code));
     g_count.store(ranges().size(), std::memory_order_relaxed);
 }
@@ -63,7 +63,7 @@ void debug_locs_unregister(const void* code) {
 std::shared_ptr<const FnDebugLocs> debug_locs_find(const void* pc, uint32_t* off) {
     if (g_count.load(std::memory_order_relaxed) == 0) return nullptr;
     const uintptr_t p = reinterpret_cast<uintptr_t>(pc);
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::lock_guard<std::mutex> lk(mu_ref());
     auto& m = ranges();
     auto it = m.upper_bound(p);
     if (it == m.begin()) return nullptr;
