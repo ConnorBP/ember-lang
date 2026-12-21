@@ -217,7 +217,7 @@ function clip() {
 // windows would not be on the web's own starts. Read from the render's meta file (web_render's <name>.json).
 function checkStarts(wavPath, P, sr, pad) {
   const metaPath = wavPath.replace(/\.wav$/, '') + '.json';
-  if (!fs.existsSync(metaPath)) { console.error('warning: ' + metaPath + ' missing, start-frame guard skipped'); return; }
+  if (!fs.existsSync(metaPath)) { console.error('error: ' + metaPath + ' missing (the web render writes it next to the wav): the start-frame guard cannot run'); process.exit(1); }
   const M = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   for (const p of P.probes) {
     const row = M.plays.find((r) => r[0] === p.tick);

@@ -49,9 +49,9 @@ struct Rendered {
 
 constexpr double kPad = 0.1;
 
-// The limits of the A/B. Only P3 differs by rate.
+// The limits of the A/B. Only P3 differs by rate, and only for the one probe with Chromium's start quirk (p3_quirk).
 struct Limits {
-    double p1 = 0.3, p2 = 2.0, p3 = 1.0, p4 = 3.5, p5 = 10.0, p6 = 1.5, p7 = 3.0, p8 = -70.0, s1 = 0.3, s2 = 0.6, s3 = 2.0;
+    double p1 = 0.3, p2 = 2.0, p3 = 1.0, p3_quirk = 1.0, p4 = 3.5, p5 = 10.0, p6 = 1.5, p7 = 3.0, p8 = -70.0, s1 = 0.3, s2 = 0.6, s3 = 2.0;
 };
 inline Limits limits_for(int rate) {
     Limits L;
@@ -59,7 +59,8 @@ inline Limits limits_for(int rate) {
     // default 440 Hz (18 frames at 44.1 kHz); not replicated (plan 3.7). Measured: the 13 ms arp_pulse784 reads 1.38 dB
     // (the port with Chromium's quirks: 0.0; without them: 1.4). Every single-element regression still fails another
     // check at 48 kHz (plan section 10).
-    if (rate == 48000) L.p3 = 1.6;
+    // Only arp_pulse784 needs it; the next worst 48 kHz probe (coin_pulse) reads 0.57, so every other probe keeps 1.0.
+    if (rate == 48000) L.p3_quirk = 1.6;
     return L;
 }
 
@@ -153,7 +154,7 @@ inline int run_parity_tests(const ParityRate& PR, bool verbose = true) {
     const Rendered off = render_events(pt, last, false, kSr);   // the aliasing check sees the voices alone
 
     struct Worst { double v = 0; const char* name = ""; };
-    Worst p1, p2, p3, p4, p5, p6, p7, p8;
+    Worst p1, p2, p3, p3q, p4, p5, p6, p7, p8;
     p5.v = -1e9; p8.v = -1e9;
     auto upd = [](Worst& w, double v, const char* name) { if (v > w.v) { w.v = v; w.name = name; } };
     for (int i = 0; i < nprobes; ++i) {
@@ -163,7 +164,7 @@ inline int run_parity_tests(const ParityRate& PR, bool verbose = true) {
         const double drms = std::fabs(m.rms - p.rms);
         const double dband = am::band_distance(p.bands, m.bands.v);
         upd(noise ? p2 : p1, drms, p.name);
-        upd(noise ? p4 : p3, dband, p.name);
+        upd(noise ? p4 : (std::strcmp(p.name, "arp_pulse784") == 0 ? p3q : p3), dband, p.name);
         upd(p5, m.lf - std::max<double>(p.lf, -60.0), p.name);
         upd(p6, std::fabs(m.tail - p.tail), p.name);
         if (noise) upd(p7, std::fabs(m.above - p.above), p.name);
@@ -186,6 +187,7 @@ inline int run_parity_tests(const ParityRate& PR, bool verbose = true) {
     rep("P1", p1, L.p1, "tonal probes |RMS - web| (dB)");
     rep("P2", p2, L.p2, "noise probes |RMS - web| (dB)");
     rep("P3", p3, L.p3, "tonal probes 1/3-octave distance (dB)");
+    rep("P3q", p3q, L.p3_quirk, "arp_pulse784 (13 ms: Chromium's 64-frame start quirk) 1/3-octave distance (dB)");
     rep("P4", p4, L.p4, "noise probes 1/3-octave distance (dB)");
     rep("P5", p5, L.p5, "sub-30 Hz share excess over web (dB)");
     rep("P6", p6, L.p6, "|energy share after 0.7 of the note - web| (dB)");

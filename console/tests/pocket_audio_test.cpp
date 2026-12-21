@@ -445,7 +445,7 @@ int main() {
     }
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
-    for (int sr : {44100, 48000}) g_fail += audiodsp::run_dsp_tests(sr);
+    for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);
     g_fail += audioparity::run_parity_tests_all();
 
     std::printf(g_fail ? "pocket_audio_test: %d FAILED\n" : "pocket_audio_test: ok\n", g_fail);
