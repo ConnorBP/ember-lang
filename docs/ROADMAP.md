@@ -1159,7 +1159,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **BTI enforcement** — Build against a BTI-marked sysroot; the Debian 12 cross sysroot is unmarked. Then make the `linux-arm64-bti` job meaningful. **Dependency:** branch merge. **Status:** TODO.
 - **macOS CI for the dual-format `darwin_arm64_*.S`** — The thunks and context switch now assemble as both Mach-O and ELF. Get `macos-arm64` green on the branch before merging. **Dependency:** none. **Status:** TODO.
 - **Required ARM64 QEMU CI** — Drop `continue-on-error` from `linux-arm64-qemu` / `linux-arm64-bti` after N consecutive green runs. **Dependency:** branch merge. **Status:** TODO.
-- **AAPCS64 stack arguments** (GA-PLAT-01, P1) — A function with 9 i64 params or 5 slice params compiles on x64 but fails on every ARM64 target: macOS, Linux and future iOS (`thin_emit_arm64.cpp:1861`, `aapcs64_classify.cpp:118`). Add outgoing and incoming stack-argument areas for script and native calls. Until that lands, warn on x64 when a signature exceeds the AAPCS64 registers. **Dependency:** none. **Status:** TODO.
+- **AAPCS64 stack arguments** (GA-PLAT-01, P1) — A function with 9 i64 params or 5 slice params used to compile on x64 but fail on every ARM64 target. **Status:** DONE (2026-12, `feat/arm64-stack-args`): `emit_arm64` passes and receives AAPCS64 stack arguments for script, indirect, cross-module and native calls (integer words, slices/lambdas, structs and HFAs that do not fit the remaining registers go whole to the stack, floats past `v7`, `>16`-byte aggregates by pointer); the outgoing area is reserved at the bottom of the frame by `plan_frame`. Layout in `CODEGEN_SPEC_ARM64.md` §2 "Stack arguments". Validated on QEMU cortex-a35 on the final commits (lang suite 1,724/0/0, ctest 481/481, all 16 carts match the interpreter on the console JIT prototype); the ANS13 ran the first design only (lang suite 1,722/0/0, the four carts match), and a re-run of the final commits on the device is open in TODO.md. One documented refusal, for natives only on Apple arm64: a stacked argument smaller than 8 bytes or of non-multiple-of-8 size (Apple packs stack arguments; macOS itself is not validated on hardware here); script-to-script calls use 8-byte slots on every OS.
 - **Feature × platform matrix** (GA-PLAT-03, P1 for the matrix; P2 for the ports) — Add a matrix to "Platform support" covering JIT, tree-walker, regalloc, coroutines, threads, keyed, `@obf_keyed`, polymorphic, `.em` v5, bundler, VST3 and console, per target. Keyed execution and `@obf_keyed` are Win64-only today (`engine.cpp:1353-1417`). Porting them to SysV and AArch64 is the P2 follow-up. **Dependency:** none. **Status:** TODO.
 
 ### B. Correctness and safety (P0 first)
@@ -1364,7 +1364,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 9 | `ssa` VReg range and `sccp` guard pass failures | GA-COMP-01/02 | queued |
 | 10 | Budget metering charges real copies only | GA-PERF-07 | queued |
 | 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
-| 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | queued |
+| 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
 
@@ -1476,7 +1476,7 @@ the ThinIR backend serves all three targets (`emit_x64` Win64/SysV and `emit_arm
   coroutines via a hand-written AAPCS64 context switch
   (`darwin_arm64_ctx_switch.S`, no `ucontext`). Self-hosted codegen emits
   AArch64 via `cg_target`/`CG_TARGET_ARM64`. **56/56 CTest, 471/471 lang_suite**
-  — language parity except AAPCS64 stack arguments (GA-PLAT-01) and Win64-only keyed/`@obf_keyed`/polymorphic (GA-PLAT-03) + self-hosted ARM64 codegen + coroutines.
+  — language parity (AAPCS64 stack arguments landed, GA-PLAT-01) except Win64-only keyed/`@obf_keyed`/polymorphic (GA-PLAT-03) + self-hosted ARM64 codegen + coroutines.
   Implementation record: `docs/planning/MACOS_ARM64_PROGRESS.md`; plan:
   `docs/planning/plan_MACOS_ARM64.md`.
 - **Linux x86-64 (SysV AMD64) — ✓ SHIPPED** — ThinIR-only (`emit_x64` SysV mode),

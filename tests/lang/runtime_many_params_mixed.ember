@@ -1,0 +1,92 @@
+// expect: 14
+// runtime_many_params_mixed - GA-PLAT-01: stack-passed arguments of every class.
+// AAPCS64 stage C: a slice / <=16-byte struct that does not fit the REMAINING
+// x registers goes whole to the stack (NGRN = 8, never split across x7 and the
+// stack); a >16-byte struct is a pointer word; floats past v7 and an HFA that
+// does not fit the remaining v registers go to the stack (NSRN = 8); the GP and
+// FP register streams are independent. Each check compares against a literal
+// computed independently of the compiler. main returns the passed-check count.
+struct Pair { a: i64; b: i64; }
+struct Tri { a: i32; b: i32; c: i32; }
+struct Big { a: i64; b: i64; c: i64; }
+struct V3 { x: f32; y: f32; z: f32; }
+struct V2d { x: f64; y: f64; }
+fn ok(a: i64, b: i64) -> i64 { if (a == b) { return 1; } return 0; }
+fn okf(a: f64, b: f64) -> i64 { if (a == b) { return 1; } return 0; }
+fn ssum(s: i64[]) -> i64 { let mut t: i64 = 0; let mut i: i64 = 0; while (i < len(s)) { t = t * 5 + s[i]; i = i + 1; } return t; }
+fn sl7(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, s: i64[], b: i64, c: i64) -> i64 {
+    return (((a1 * 3 + a2) * 3 + a3) * 3 + a4) * 3 + a5 + a6 * 11 + a7 * 13 + ssum(s) * 17 + b * 19 + c * 23;
+}
+fn sl6(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, s: i64[], b: i64, c: i64, d: i64) -> i64 {
+    return a1 + a2 * 2 + a3 * 3 + a4 * 4 + a5 * 5 + a6 * 6 + ssum(s) * 7 + b * 8 + c * 9 + d * 10;
+}
+fn two_sl(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, s: i64[], t: i64[], z: i64) -> i64 {
+    return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 * 2 + ssum(s) * 3 + ssum(t) * 5 + z * 7;
+}
+fn pr7(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, p: Pair, q: Pair, z: i64) -> i64 {
+    return a1 + a2 * 2 + a3 * 3 + a4 * 4 + a5 * 5 + a6 * 6 + a7 * 7 + p.a * 100 + p.b * 1000 + q.a * 10000 + q.b * 100000 + z * 7;
+}
+fn tri7(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, t: Tri, u: Tri, z: i64) -> i64 {
+    return a1 + a2 + a3 + a4 + a5 + a6 + a7 * 3 + (t.a as i64) * 10 + (t.b as i64) * 100 + (t.c as i64) * 1000 + (u.a as i64) * 10000 + (u.b as i64) * 100000 + (u.c as i64) * 1000000 + z * 11;
+}
+fn big9(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, g: Big, h: Big, z: i64) -> i64 {
+    return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + g.a * 3 + g.b * 5 + g.c * 7 + h.a * 11 + h.b * 13 + h.c * 17 + z;
+}
+fn bigmut(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, g: Big) -> i64 {
+    let mut m: Big = g;
+    m.a = 1000;
+    return m.a + g.a + a1;
+}
+fn f10(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> f64 {
+    return a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + j * 10.0;
+}
+fn fmix(n1: i64, a: f64, n2: i64, b: f64, c: f64, n3: i64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, n4: i64, j: f32, k: f32, n5: i64) -> f64 {
+    return (n1 + n2 * 2 + n3 * 3 + n4 * 4 + n5 * 5) as f64 + a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + (j as f64) * 10.0 + (k as f64) * 11.0;
+}
+fn hfa(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, v: V3, w: V2d, x: f64, n: i64) -> f64 {
+    return a + b + c + d + e + f + (v.x as f64) * 10.0 + (v.y as f64) * 100.0 + (v.z as f64) * 1000.0 + w.x * 10000.0 + w.y * 100000.0 + x * 1000000.0 + (n as f64);
+}
+fn hfa_fit(a: f64, b: f64, c: f64, d: f64, e: f64, v: V3, n: i64) -> f64 {
+    return a + b + c + d + e + (v.x as f64) * 10.0 + (v.y as f64) * 100.0 + (v.z as f64) * 1000.0 + (n as f64);
+}
+fn call_sl(f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64[], i64) -> i64, s: i64[]) -> i64 {
+    return f(1, 2, 3, 4, 5, 6, 7, 8, s, 9);
+}
+fn call_pr(f: lambda fn(i64, i64, i64, i64, i64, i64, i64, Pair, i64) -> i64) -> i64 {
+    return f(1, 2, 3, 4, 5, 6, 7, Pair { a: 10, b: 20 }, 30);
+}
+fn sl8(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, s: i64[], b: i64) -> i64 {
+    return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 * 2 + ssum(s) * 3 + b * 5;
+}
+fn main() -> i64 {
+    let mut c: i64 = 0;
+    let arr: i64[4] = [4, 8, 15, 16];
+    c = c + ok(sl7(1, 2, 3, 4, 5, 6, 7, arr[..], 100, 200), 20283);
+    c = c + ok(sl6(1, 2, 3, 4, 5, 6, arr[..], 7, 8, 9), 5846);
+    let arr2: i64[3] = [9, 8, 7];
+    c = c + ok(two_sl(1, 2, 3, 4, 5, 6, 7, 8, arr[..], arr2[..], 1000), 10777);
+    let p: Pair = Pair { a: 3, b: 4 };
+    let q: Pair = Pair { a: 5, b: 6 };
+    c = c + ok(pr7(1, 2, 3, 4, 5, 6, 7, p, q, 9), 654503);
+    let t1: Tri = Tri { a: 1, b: 2, c: 3 };
+    let t2: Tri = Tri { a: 4, b: 5, c: 6 };
+    c = c + ok(tri7(1, 2, 3, 4, 5, 6, 7, t1, t2, 8), 6543340);
+    let g1: Big = Big { a: 2, b: 3, c: 4 };
+    let g2: Big = Big { a: 6, b: 7, c: 8 };
+    c = c + ok(big9(1, 2, 3, 4, 5, 6, 7, 8, g1, g2, 1000), 1378);
+    c = c + ok(bigmut(1, 2, 3, 4, 5, 6, 7, 8, g1), 1003);
+    c = c + ok(g1.a + g1.b + g1.c, 9);
+    c = c + okf(f10(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0), 192.5);
+    c = c + okf(fmix(1, 1.25, 2, 2.5, 3.75, 3, 5.0, 6.25, 7.5, 8.75, 10.0, 11.25, 4, 0.5, 0.25, 5), 419.0);
+    let v: V3 = V3 { x: 1.5, y: 2.5, z: 3.5 };
+    let w: V2d = V2d { x: 0.5, y: 0.25 };
+    c = c + okf(hfa(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, v, w, 0.125, 77), 158863.0);
+    c = c + okf(hfa_fit(1.0, 2.0, 3.0, 4.0, 5.0, v, 9), 3789.0);
+    c = c + ok(call_sl(&sl8, arr[..]), 2462);
+    let off: i64 = 1000;
+    let lp = fn(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, p: Pair, z: i64) -> i64 {
+        return off + a1 + a2 + a3 + a4 + a5 + a6 + a7 * 2 + p.a * 3 + p.b * 5 + z * 7;
+    };
+    c = c + ok(call_pr(lp), 1375);
+    return c;
+}

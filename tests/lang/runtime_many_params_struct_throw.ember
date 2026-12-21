@@ -1,0 +1,63 @@
+// expect: 12
+// runtime_many_params_struct_throw - GA-PLAT-01: wide signatures combined with the
+// hidden struct-result pointer (x8 + stacked words, both sides), a >16-byte struct
+// returned from a function with stacked parameters, and a wide callee that throws:
+// the catch must resume with the stack pointer intact, and later wide calls must
+// still see their stacked words. main returns the number of checks that passed.
+struct P { a: i64; b: i64; }
+struct Big { a: i64; b: i64; c: i64; }
+fn ok(a: i64, b: i64) -> i64 { if (a == b) { return 1; } return 0; }
+
+fn mk(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> Big {
+    return Big { a: a + j, b: b * i, c: c + d + e + f + g + h };
+}
+fn mkp(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) -> P {
+    return P { a: a + i, b: h * 2 };
+}
+fn takes_big(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, x: Big, y: P, z: i64) -> Big {
+    return Big { a: x.a + y.a + z, b: x.b + y.b + a, c: x.c + h };
+}
+fn thrower(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {
+    if (j > 5) { throw i + j; }
+    return a + j;
+}
+fn wide_sum(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64, k: i64) -> i64 {
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10 + k * 11;
+}
+
+// A frame of about 4 KB (just under / over the prologue's no-probe threshold) that
+// also stacks arguments: the outgoing area is part of the frame, so the prologue's
+// page probing covers it.
+fn frame4k(n: i64) -> i64 {
+    let mut buf: i64[500];
+    let mut i: i64 = 0;
+    while (i < 500) { buf[i] = i + n; i = i + 1; }
+    return wide_sum(buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[499]);
+}
+fn frame4k_b(n: i64) -> i64 {
+    let mut buf: i64[505];
+    let mut i: i64 = 0;
+    while (i < 505) { buf[i] = i * 2 + n; i = i + 1; }
+    return wide_sum(buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[504]);
+}
+
+fn main() -> i64 {
+    let mut c: i64 = 0;
+    let r: Big = mk(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    c = c + ok(r.a, 11) + ok(r.b, 18) + ok(r.c, 33);
+    let p: P = mkp(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    c = c + ok(p.a, 10) + ok(p.b, 16);
+    let t: Big = takes_big(1, 2, 3, 4, 5, 6, 7, 8, r, p, 100);
+    c = c + ok(t.a, 121) + ok(t.b, 35) + ok(t.c, 41);
+    let mut caught: i64 = 0;
+    try {
+        thrower(1, 2, 3, 4, 5, 6, 7, 8, 40, 9);
+    } catch (v) {
+        caught = v;
+    }
+    c = c + ok(caught, 49);
+    c = c + ok(wide_sum(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), 506);
+    c = c + ok(frame4k(1), 5885);
+    c = c + ok(frame4k_b(1), 11924);
+    return c;
+}

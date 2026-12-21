@@ -112,8 +112,8 @@ static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
 
 // AAPCS64 argument registers. GP args -> x0-x7 and FP args -> v0-v7 are
 // INDEPENDENT streams (a float arg does NOT consume a GP slot). Slice = 2 GP
-// words (consecutive x regs). Struct-by-value is unsupported this phase
-// (throw). Float args beyond v0-v7 (stack args) throw.
+// words (consecutive x regs). Arguments past x7 / v7 go on the stack
+// (GA-PLAT-01, classify_aapcs64_arg with an Aapcs64State).
 static const XReg kGpArgRegs[8] = {
     XReg::x0, XReg::x1, XReg::x2, XReg::x3,
     XReg::x4, XReg::x5, XReg::x6, XReg::x7,
@@ -166,6 +166,7 @@ struct EmitCtx {
     // overwritten while they are live — see plan_frame().
     std::unordered_map<VReg, int32_t> private_home;
     int32_t frame_total = 0;   // thf.frame.frame_size + emitter extension (round16)
+    int32_t out_area_bytes = 0; // GA-PLAT-01: outgoing call area at the frame bottom (in frame_total)
 
     std::vector<Label> block_labels;
 
@@ -1810,6 +1811,42 @@ struct EmitCtx {
         // SP must stay 16-byte aligned (AAPCS64 faults on a misaligned SP
         // access): the 8-byte private homes can leave `next` at 8 mod 16.
         next = (next + 15) & ~int64_t(15);
+        // GA-PLAT-01: the outgoing call-argument area lives at the bottom of the
+        // frame, [sp, sp + out_area_bytes): the max over every call of its
+        // stacked arguments (+ the native >16B aggregate copies). Reserving it
+        // here keeps SP fixed for the whole body (16-byte aligned at every
+        // call), puts it under the prologue's page probing, and counts it in
+        // THIN_MAX_FRAME_BYTES and the script-stack sizing.
+        {
+            std::unordered_map<VReg, const Type*> st_types;   // same rule as the pre-seed in emit()
+            for (const auto& blk : thf.blocks)
+                for (const auto& in : blk.instrs) {
+                    if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+                    const bool call = in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                                      in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+                    const Type* ty = call ? in.ret_type : in.meta.type;
+                    auto& slot = st_types[in.dst];
+                    if (!slot && ty) slot = ty;
+                }
+            int64_t out_area = 0;
+            for (const auto& blk : thf.blocks)
+                for (const auto& in : blk.instrs) {
+                    if (in.op != ThinOp::CallNative && in.op != ThinOp::CallScript &&
+                        in.op != ThinOp::CallIndirect && in.op != ThinOp::CallCrossModule) continue;
+                    const bool ret_struct = is_registered_struct(in.ret_type, structs()) ||
+                                            (in.ret_type && in.ret_type->array_len > 0);
+                    const size_t arg_start = ret_struct ? 1 : 0;
+                    const bool logical = (in.op == ThinOp::CallNative && !ret_struct &&
+                                          in.arg_types.size() != in.args.size());
+                    CallPlan cp = plan_call(in, arg_start, logical, [&](VReg v) -> const Type* {
+                        auto it = st_types.find(v);
+                        return it != st_types.end() ? it->second : nullptr;
+                    });
+                    out_area = std::max<int64_t>(out_area, cp.area_bytes);
+                }
+            out_area_bytes = int32_t(out_area);
+            next += out_area;
+        }
         if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
         frame_total = int32_t(next);
     }
@@ -1823,29 +1860,50 @@ struct EmitCtx {
         return block_labels[block_id];
     }
 
-    // ARM64 passes everything in registers (x0-x7 / v0-v7); AAPCS64 stack-
-    // passed arguments are not implemented. Such a signature fails to
-    // compile (closed), with a message naming the function and the limit —
-    // the x86 backends and the WASM interpreter accept it (K1-ARM64-9WORD /
-    // F22 boundary; tracked as a backend gap).
+    // GA-PLAT-01: arguments that do not fit x0-x7 / v0-v7 travel on the stack
+    // (AAPCS64 §6.4.2 stage C; see aapcs64_classify.hpp and
+    // docs/spec/CODEGEN_SPEC_ARM64.md "Stack arguments"). The only remaining
+    // refusal is the documented native-callee one the classifier throws (Apple:
+    // a stacked argument to a native that is narrower than 8 bytes or not a
+    // multiple of 8), reported with the function name. A slice at NGRN 7 is
+    // split (pointer in x7, length in the first stack word).
     [[noreturn]] void fail_stack_args(const char* where, const std::string& what) const {
-        throw std::runtime_error(
-            "emit_arm64: fn '" + thf.name + "': " + where + " need AAPCS64 stack slots (" +
-            what + "), which the ARM64 backend does not support: at most 8 integer/"
-            "pointer words (a slice/lambda takes 2, a <=16-byte struct 1-2) and 8 float "
-            "values per call");
+        throw std::runtime_error("emit_arm64: fn '" + thf.name + "': " + where + ": " + what);
     }
-    // classify_aapcs64_arg, with the function named in its diagnostic (the
-    // classifier's own messages name neither the function nor the limit).
+    // classify_aapcs64_arg (register-only), with the function named in its
+    // diagnostic. Only used where the caller already knows the argument is
+    // register-passed (the stack-state overload below decides that first).
     Aapcs64ArgClass classify_arg_or_fail(const Type* ty, int gp_idx, int fp_idx,
                                          const char* where) const {
-        if (gp_idx > 8 || fp_idx > 8) fail_stack_args(where, "argument registers exhausted");
         try {
             return classify_aapcs64_arg(ty, structs(), uint8_t(gp_idx), uint8_t(fp_idx));
         } catch (const std::runtime_error& ex) {
             throw std::runtime_error("emit_arm64: fn '" + thf.name + "': " + where +
                                      ": " + ex.what());
         }
+    }
+    // The stack-aware classification: advances the NGRN/NSRN/NSAA state.
+    Aapcs64ArgClass classify_state_or_fail(const Type* ty, Aapcs64State& st, unsigned flags,
+                                           const char* where) const {
+        static const Type kI64 = [] { Type t; t.prim = Prim::I64; return t; }();
+        try {
+            return classify_aapcs64_arg(ty ? ty : &kI64, structs(), st, flags);
+        } catch (const std::runtime_error& ex) {
+            throw std::runtime_error("emit_arm64: fn '" + thf.name + "': " + where +
+                                     ": " + ex.what());
+        }
+    }
+    // The classifier flags for a call: Apple packing only matters to a C
+    // native callee (ember callees use 8-byte slots on every OS).
+    static unsigned call_flags(const ThinInstr& in) {
+        unsigned f = 0;
+        if (in.op == ThinOp::CallNative) {
+            f |= kAapcs64Native;
+#if defined(__APPLE__)
+            f |= kAapcs64Apple;
+#endif
+        }
+        return f;
     }
 
     // ─── param spills (AAPCS64, NOT Win64) ───
@@ -1872,9 +1930,6 @@ struct EmitCtx {
     // {ptr, len} pair forged from two scalar parameters) instead of failing
     // closed (F21/F23/F26, R1). Such a use now reaches fail_unhomed.
     void emit_param_spills() {
-        int gp_idx = 0;   // next GP arg reg (x0-x7)
-        int fp_idx = 0;   // next FP arg reg (v0-v7) — independent stream
-
         // If this function returns a struct by ptr, the hidden dest ptr
         // arrives in x8 (AAPCS64). Spill it to struct_ret_ptr_offset. The
         // lowerer's first param entry is the null sentinel for it; skip that
@@ -1883,9 +1938,25 @@ struct EmitCtx {
             frame_store64(XReg::x8, thf.frame.struct_ret_ptr_offset);
         }
 
+        // Incoming stack arguments (GA-PLAT-01): the prologue is
+        // `stp x29,x30,[sp,#-16]!; mov x29,sp`, so the caller's SP at entry is
+        // x29+16 and stacked argument byte k is at [x29 + 16 + k]. x13 = x29+16
+        // is the base (x29-based accesses are frame-span checked, which only
+        // admits the local frame, below x29). x13 is free here: the register
+        // arguments live in x0-x8.
+        Aapcs64State st;
+        bool have_in_base = false;
         for (const auto& p : thf.frame.params) {
             const Type* pt = p.ty;
             if (pt == nullptr) continue;  // skip the __struct_ret_ptr sentinel
+            const int gp_idx0 = st.gp, fp_idx0 = st.fp;   // registers before this param
+            Aapcs64ArgClass sc = classify_state_or_fail(pt, st, 0u, "parameters");
+            if (sc.on_stack) {
+                if (!have_in_base) { e.add_reg_imm(XReg::x13, XReg::x29, 16); have_in_base = true; }
+                spill_stack_param(pt, sc, p.off);
+                continue;
+            }
+            int gp_idx = gp_idx0, fp_idx = fp_idx0;
             if (is_registered_struct(pt, structs()) || pt->array_len > 0) {
                 // struct / fixed-array by value: classify via AAPCS64.
                 spill_struct_param(pt, p.off, gp_idx, fp_idx);
@@ -1894,20 +1965,11 @@ struct EmitCtx {
                 continue;
             }
             if (pt->is_slice || pt->is_lambda) {
-                // slice: 2 consecutive GP words (ptr, len). Needs gp_idx AND
-                // gp_idx+1 < 8 (x0-x7); a +1>8 guard let gp_idx==7 slip through
-                // and access kGpArgRegs[8] out of bounds.
-                if (gp_idx + 2 > 8) {
-                    fail_stack_args("parameters", "a slice/lambda parameter does not fit in x0-x7");
-                }
-                // spill ptr (xN) and len (xN+1)
+                // slice: 2 consecutive GP words (ptr, len), both in x0-x7
+                // (the classifier put a straddling slice on the stack).
                 spill_gp_reg(kGpArgRegs[gp_idx], p.off);
                 spill_gp_reg(kGpArgRegs[gp_idx + 1], p.off + 8);
-                gp_idx += 2;
             } else if (pt->is_float()) {
-                if (fp_idx > 7) {
-                    fail_stack_args("parameters", "more than 8 float parameters (v0-v7)");
-                }
                 // Spill the incoming FP arg reg (v0-v7, INDEPENDENT stream
                 // from GP) to the param's frame slot. f64 -> stur_f64 (8 bytes);
                 // f32 -> stur_f32 (4 bytes, upper 4 bytes of the slot are
@@ -1915,14 +1977,9 @@ struct EmitCtx {
                 // garbage is ignored — mirrors emit_x64's movss spill).
                 if (pt->prim == Prim::F32) spill_fp_reg_f32(kFpArgRegs[fp_idx], p.off);
                 else                       spill_fp_reg_f64(kFpArgRegs[fp_idx], p.off);
-                fp_idx += 1;
             } else {
                 // scalar int/bool: 1 GP word
-                if (gp_idx > 7) {
-                    fail_stack_args("parameters", "more than 8 integer/pointer parameter words (x0-x7)");
-                }
                 spill_gp_reg(kGpArgRegs[gp_idx], p.off);
-                gp_idx += 1;
             }
         }
 
@@ -1936,6 +1993,30 @@ struct EmitCtx {
             }
             x9_vreg = 0;
         }
+    }
+    // Copy a STACK-passed parameter (classified on_stack) from the caller's
+    // outgoing area into its frame home `off`. x13 = x29+16 (the caller's SP at
+    // entry). Scalars/floats/slices/<=16-byte composites/HFAs are copied as
+    // their memory image (an f32 stays a 4-byte copy: its home may be 4 bytes);
+    // a >16-byte aggregate arrives as a POINTER in the stack word, which is
+    // dereferenced into the home like the register-passed indirect case.
+    void spill_stack_param(const Type* pt, const Aapcs64ArgClass& c, int32_t off) {
+        if (c.indirect) {
+            load_elem_x9(XReg::x13, c.stack_off, 8, false);
+            e.mov_reg(XReg::x14, XReg::x9);
+            copy_bytes(XReg::x29, off, XReg::x14, 0, c.byte_size);
+            return;
+        }
+        const bool scalar = !(is_registered_struct(pt, structs()) || pt->array_len > 0 ||
+                              pt->is_slice || pt->is_lambda);
+        if (scalar) {
+            const int32_t w = (pt->prim == Prim::F32) ? 4 : 8;
+            load_elem_x9(XReg::x13, c.stack_off, w, false);
+            store_x9_elem(XReg::x29, off, w);
+            return;
+        }
+        // composite (<=16 bytes): exact-size memory image copy, 8/4/2/1 chunks
+        copy_bytes(XReg::x29, off, XReg::x13, c.stack_off, c.byte_size);
     }
     // Spill an incoming struct/fixed-array-by-value param to its frame slot
     // `off`, using the AAPCS64 classification. Advances gp_idx/fp_idx by the
@@ -2048,9 +2129,10 @@ struct EmitCtx {
 
     // ─── call arg marshaling (AAPCS64) ───
     // Marshal a call's args from their frame slots into x0-x7 (GP) and v0-v7
-    // (FP). AAPCS64: GP and FP are INDEPENDENT streams — a float arg does NOT
-    // consume a GP slot. ≤8 GP + ≤8 FP args -> all in registers, no stack
-    // args, sp stays 16-aligned.
+    // (FP) and, past those, into the outgoing stack area at [sp + off].
+    // AAPCS64: GP and FP are INDEPENDENT streams — a float arg does NOT
+    // consume a GP slot. The area is reserved in the frame by plan_frame, so
+    // sp stays fixed and 16-aligned.
     //
     // Arg kinds:
     //  • scalar int/bool -> 1 GP reg
@@ -2068,28 +2150,66 @@ struct EmitCtx {
     //    x8 (AAPCS64 indirect-result reg), NOT a GP arg slot; the real args
     //    still start at x0.
     //
-    // Adjust SP down/up by a 16-byte-aligned non-negative byte count (used for
-    // caller-owned >16B indirect struct argument copies on CallNative per
-    // AAPCS64 B.4). Uses immediate add/sub only (never register-form on SP).
-    void adjust_sp_down(int32_t bytes) {
-        if (bytes <= 0) return;
-        uint32_t pages = uint32_t(bytes) >> 12;
-        uint32_t rem = uint32_t(bytes) & 0xFFFu;
-        for (uint32_t i = 0; i < pages; ++i) {
-            e.sub_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
-            e.str64(XReg::xzr, XReg::sp, 0);
+    // One argument of a call, placed by the AAPCS64 state machine.
+    struct ArgPlan {
+        size_t i = 0;                 // args[] index of the (first) word
+        const Type* ty = nullptr;
+        int32_t afo = -1;             // struct frame offset (is_struct)
+        bool is_struct = false;       // v==0 sentinel + frame offset
+        bool is_pair = false;         // slice/lambda
+        bool is_float = false;
+        int gp = 0, fp = 0;           // registers before this argument
+        Aapcs64ArgClass c;
+        int32_t native_copy = -1;     // [sp + native_copy]: caller-owned copy of a >16B aggregate
+    };
+    struct CallPlan {
+        std::vector<ArgPlan> args;
+        Aapcs64State st;              // final NGRN/NSRN/NSAA
+        int32_t area_bytes = 0;       // outgoing area: round16(NSAA) + round16(native copies)
+    };
+    // Place every argument of call `in` (args[arg_start..]). Used by plan_frame
+    // (to reserve the outgoing area in the frame) and by marshal_call_args, so
+    // both see identical placements. `vtype` resolves a VReg's type when the
+    // call carries no arg_types.
+    template <class F>
+    CallPlan plan_call(const ThinInstr& in, size_t arg_start, bool logical_types, F vtype) const {
+        CallPlan cp;
+        const unsigned flags = call_flags(in);
+        size_t ti = 0;
+        for (size_t i = arg_start; i < in.args.size(); ++i) {
+            VReg v = in.args[i];
+            const Type* ty = logical_types
+                ? (ti < in.arg_types.size() ? in.arg_types[ti] : vtype(v))
+                : (i < in.arg_types.size() ? in.arg_types[i] : vtype(v));
+            ++ti;
+            ArgPlan ap;
+            ap.i = i; ap.ty = ty;
+            ap.afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
+            ap.gp = cp.st.gp; ap.fp = cp.st.fp;
+            if (v == 0 && ap.afo != -1) {
+                ap.is_struct = true;
+            } else if (ty && (ty->is_slice || ty->is_lambda)) {
+                ap.is_pair = true;
+            } else if (ty && ty->is_float()) {
+                ap.is_float = true;
+            }
+            ap.c = classify_state_or_fail(ty, cp.st, flags, "call arguments");
+            if (ap.is_pair) ++i;   // the len VReg is the NEXT args[] entry
+            cp.args.push_back(std::move(ap));
         }
-        if (rem > 0) e.sub_reg_imm(XReg::sp, XReg::sp, rem);
+        const int32_t stack_bytes = (cp.st.stack + 15) & ~15;
+        int32_t copy_cursor = 0;
+        if (in.op == ThinOp::CallNative) {
+            for (ArgPlan& ap : cp.args) {
+                if (ap.is_struct && ap.c.indirect) {
+                    ap.native_copy = stack_bytes + copy_cursor;
+                    copy_cursor += (ap.c.byte_size + 7) & ~7;
+                }
+            }
+        }
+        cp.area_bytes = stack_bytes + ((copy_cursor + 15) & ~15);
+        return cp;
     }
-    void adjust_sp_up(int32_t bytes) {
-        if (bytes <= 0) return;
-        uint32_t pages = uint32_t(bytes) >> 12;
-        uint32_t rem = uint32_t(bytes) & 0xFFFu;
-        if (rem > 0) e.add_reg_imm(XReg::sp, XReg::sp, rem);
-        for (uint32_t i = 0; i < pages; ++i)
-            e.add_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
-    }
-
     // `ret_struct` is true when args[0] carries the return destination slot/vreg.
     // `pass_x8_hidden` is true when the callee expects that destination in x8
     // (always for script calls; only for >16B indirect returns on CallNative).
@@ -2124,92 +2244,117 @@ struct EmitCtx {
         const bool logical_types = (in.op == ThinOp::CallNative && !ret_struct &&
                                     in.arg_types.size() != in.args.size());
 
-        // AAPCS64 B.4: for CallNative, a >16B indirect struct arg must point to
-        // a caller-owned copy so a C callee mutating its by-value parameter
-        // cannot corrupt the caller's local. Pre-allocate one contiguous
-        // 16-byte-aligned stack region for all indirect native struct args.
-        std::vector<int32_t> native_copy_offs(in.args.size(), -1);
-        if (in.op == ThinOp::CallNative) {
-            int probe_gp = 0, probe_fp = 0;
-            int32_t copy_cursor = 0;
-            size_t ti = 0;
-            for (size_t i = arg_start; i < in.args.size(); ++i) {
-                VReg v = in.args[i];
-                const Type* ty = logical_types
-                    ? (ti < in.arg_types.size() ? in.arg_types[ti] : vreg_type(v))
-                    : (i < in.arg_types.size() ? in.arg_types[i] : vreg_type(v));
-                ++ti;
-                int32_t afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
-                if (v == 0 && afo != -1) {
-                    Aapcs64ArgClass c = classify_arg_or_fail(ty, probe_gp, probe_fp, "call arguments");
-                    if (c.indirect) {
-                        native_copy_offs[i] = copy_cursor;
-                        copy_cursor += (c.byte_size + 7) & ~7;
-                        probe_gp += 1;
-                    } else if (c.hfa_count > 0) {
-                        probe_fp += int(c.hfa_count);
+        // PASS 1 - placement (shared with plan_frame, which reserves the area).
+        CallPlan cp = plan_call(in, arg_start, logical_types, [this](VReg v) { return vreg_type(v); });
+        const std::vector<ArgPlan>& plan = cp.args;
+        const Aapcs64State& st = cp.st;
+
+        // The outgoing area [sp, sp + S + C) is part of the FRAME (plan_frame
+        // reserved max over all calls at the bottom, so SP is already 16-byte
+        // aligned and below it): S = NSAA rounded up to 16 holds the stacked
+        // arguments, and above it, for a native call, the caller-owned copies of
+        // >16B aggregates (AAPCS64 B.4: a C callee mutating its by-value
+        // parameter must not corrupt the caller's local). Nothing moves SP.
+        const int32_t total_bytes = cp.area_bytes;
+        if (total_bytes > out_area_bytes)
+            throw std::runtime_error("emit_arm64: internal: call to need " + std::to_string(total_bytes) +
+                                     " outgoing bytes in fn '" + thf.name + "', frame reserved " +
+                                     std::to_string(out_area_bytes));
+        out_sp_bytes = 0;
+        if (total_bytes > 0) {
+            // x13 = sp: a plain (non-SP-aware) base for the stores below.
+            e.add_reg_imm(XReg::x13, XReg::sp, 0);
+        }
+
+        // PASS 2a - stacked arguments first (they use x9/x10/x12 and v16 as
+        // scratch; the register arguments are loaded after, so nothing of
+        // theirs can be clobbered, and v0_vreg is still intact for floats).
+        for (const ArgPlan& ap : plan) {
+            if (!ap.c.on_stack && !ap.c.split_tail) continue;
+            const Aapcs64ArgClass& c = ap.c;
+            if (ap.is_struct) {
+                if (c.indirect) {
+                    // a pointer to the aggregate in an 8-byte stack slot
+                    check_frame_span(ap.afo, c.byte_size, "indirect aggregate argument");
+                    if (ap.native_copy >= 0) {
+                        copy_bytes(XReg::x13, ap.native_copy, XReg::x29, ap.afo, c.byte_size);
+                        materialize_off(XReg::x9, XReg::x13, ap.native_copy);
                     } else {
-                        probe_gp += int(c.slots.size());
+                        materialize_frame_addr(XReg::x9, ap.afo);
                     }
-                } else if (ty && (ty->is_slice || ty->is_lambda)) {
-                    probe_gp += 2;
-                    ++i;
-                } else if (ty && ty->is_float()) {
-                    probe_fp += 1;
+                    store_x9_elem(XReg::x13, c.stack_off, 8);
                 } else {
-                    probe_gp += 1;
+                    // <=16B composite / HFA that does not fit the registers:
+                    // its memory image, whole, at the NSAA (never split)
+                    copy_bytes(XReg::x13, c.stack_off, XReg::x29, ap.afo, c.byte_size);
                 }
-            }
-            if (copy_cursor > 0) {
-                out_sp_bytes = (copy_cursor + 15) & ~15;
-                adjust_sp_down(out_sp_bytes);
+            } else if (ap.is_pair) {
+                const size_t i = ap.i;
+                VReg v = in.args[i];
+                VReg len_v = (i + 1 < in.args.size() && in.args[i + 1] != 0)
+                                 ? in.args[i + 1] : VReg(v + 1);
+                if (c.split_tail) {
+                    // C native, slice at NGRN == 7: ptr goes in x7 (pass 2b),
+                    // len is the first stacked word.
+                    load_pair_word_into(XReg::x9, len_v, "pair second-word");
+                    store_x9_elem(XReg::x13, c.stack_off, 8);
+                } else {
+                    load_pair_word_into(XReg::x9, v, "pair first-word");
+                    store_x9_elem(XReg::x13, c.stack_off, 8);
+                    load_pair_word_into(XReg::x9, len_v, "pair second-word");
+                    store_x9_elem(XReg::x13, c.stack_off + 8, 8);
+                }
+            } else if (ap.is_float) {
+                load_float_vreg_into(ArmVReg::v16, in.args[ap.i]);
+                const bool f32 = ap.ty && ap.ty->prim == Prim::F32;
+                const int32_t so = c.stack_off;
+                if (so <= 255) {
+                    if (f32) e.stur_f32(ArmVReg::v16, XReg::x13, so);
+                    else     e.stur_f64(ArmVReg::v16, XReg::x13, so);
+                } else {
+                    materialize_off(XReg::x10, XReg::x13, so);
+                    if (f32) e.str_f32(ArmVReg::v16, XReg::x10, 0);
+                    else     e.str_f64(ArmVReg::v16, XReg::x10, 0);
+                }
+            } else {
+                load_int_vreg(in.args[ap.i]);       // -> x9
+                store_x9_elem(XReg::x13, c.stack_off, 8);
             }
         }
 
-        size_t ti = 0;
-        for (size_t i = arg_start; i < in.args.size(); ++i) {
+        // PASS 2b - register arguments.
+        for (const ArgPlan& ap : plan) {
+            if (ap.c.on_stack) continue;
+            const size_t i = ap.i;
             VReg v = in.args[i];
-            const Type* ty = logical_types
-                ? (ti < in.arg_types.size() ? in.arg_types[ti] : vreg_type(v))
-                : (i < in.arg_types.size() ? in.arg_types[i] : vreg_type(v));
-            ++ti;
-            int32_t afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
+            gp_idx = ap.gp; fp_idx = ap.fp;
             // struct-by-value arg: vreg sentinel (v==0) + arg_frame_offs[i] =
             // the struct's frame-slot offset.
-            if (v == 0 && afo != -1) {
-                marshal_struct_arg(ty, afo, gp_idx, fp_idx, native_copy_offs[i]);
+            if (ap.is_struct) {
+                int32_t nco = -1;
+                if (ap.native_copy >= 0) nco = ap.native_copy;
+                marshal_struct_arg(ap.ty, ap.afo, gp_idx, fp_idx, nco);
                 continue;
             }
-            if (ty && (ty->is_slice || ty->is_lambda)) {
+            if (ap.is_pair) {
                 // slice: 2 consecutive GP regs (ptr, len). The len VReg is the
-                // NEXT args[] entry — consume it here.
-                // slice/lambda needs two consecutive GP regs (x0-x7); a
-                // +1>8 check let gp_idx==7 slip through and access
-                // kGpArgRegs[8] out of bounds.
-                if (gp_idx + 2 > 8)
-                    fail_stack_args("call arguments", "a slice/lambda argument does not fit in x0-x7");
+                // NEXT args[] entry.
                 VReg len_v = (i + 1 < in.args.size() && in.args[i + 1] != 0)
                                  ? in.args[i + 1] : VReg(v + 1);
-                load_pair_word_into(kGpArgRegs[gp_idx],     v,     "pair first-word");
-                load_pair_word_into(kGpArgRegs[gp_idx + 1], len_v, "pair second-word");
-                gp_idx += 2;
-                ++i;  // consume the len VReg
+                load_pair_word_into(kGpArgRegs[gp_idx], v, "pair first-word");
+                if (!ap.c.split_tail)
+                    load_pair_word_into(kGpArgRegs[gp_idx + 1], len_v, "pair second-word");
                 continue;
             }
-            if (ty && ty->is_float()) {
-                if (fp_idx > 7) fail_stack_args("call arguments", "more than 8 float arguments (v0-v7)");
+            if (ap.is_float) {
                 load_float_vreg_into(kFpArgRegs[fp_idx], v);
-                ++fp_idx;
                 continue;
             }
             // scalar int/bool arg
-            if (gp_idx > 7)
-                fail_stack_args("call arguments", "more than 8 integer/pointer argument words (x0-x7)");
             load_int_vreg(v);                // -> x9
             e.mov_reg(kGpArgRegs[gp_idx], XReg::x9);
-            ++gp_idx;
         }
-        return gp_idx;
+        return st.gp;
     }
     // Marshal a struct/fixed-array-by-value arg from its frame slot `off` into
     // the AAPCS64-classified registers. Advances gp_idx/fp_idx. For an indirect
@@ -2228,12 +2373,12 @@ struct EmitCtx {
             // >16B: pass a pointer to the struct (caller-owned stack copy for
             // CallNative per AAPCS64 B.4; frame slot for script callees which
             // copy on entry).
-            if (gp_idx > 7) fail_stack_args("call arguments", "a >16-byte struct argument's pointer does not fit in x0-x7");
             check_frame_span(off, c.byte_size, "indirect aggregate argument");
             if (native_sp_copy_off >= 0) {
-                e.add_reg_imm(XReg::x11, XReg::sp, 0);
-                copy_bytes(XReg::x11, native_sp_copy_off, XReg::x29, off, c.byte_size);
-                materialize_off(kGpArgRegs[gp_idx], XReg::x11, native_sp_copy_off);
+                // x13 = sp (set once by marshal_call_args); native_sp_copy_off is
+                // relative to sp, above the stacked-argument area.
+                copy_bytes(XReg::x13, native_sp_copy_off, XReg::x29, off, c.byte_size);
+                materialize_off(kGpArgRegs[gp_idx], XReg::x13, native_sp_copy_off);
             } else {
                 materialize_frame_addr(kGpArgRegs[gp_idx], off);
             }
@@ -3922,7 +4067,7 @@ struct EmitCtx {
             pass_x8_hidden = native_ret_cls.indirect;
         }
         // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if pass_x8_hidden).
-        int32_t sp_copy_bytes = 0;
+        int32_t sp_copy_bytes = 0;   // 
         marshal_call_args(in, ret_struct, pass_x8_hidden, sp_copy_bytes);
         // A callee the caller cannot see (indirect / cross-module) that
         // nevertheless returns a struct by pointer must not inherit a stale x8
@@ -3941,8 +4086,6 @@ struct EmitCtx {
         } else {  // CallScript
             emit_script_call(in);
         }
-
-        if (sp_copy_bytes > 0) adjust_sp_up(sp_copy_bytes);
 
         // Any call clobbers x0-x18 (caller-saved) + v0-v7; reset tracking.
         x9_vreg = 0;
