@@ -421,10 +421,23 @@ get the JIT on day one is Decision D1.
 - **Web exports.** The web export list is pinned in `CMakeLists.txt:3195` (`EC_EXPORTS`). `ec_set_backend` and
   `ec_backend_reason` are **not** added to it (the web has nothing to select); `ec_stat` is already exported, and
   `console/tests/console_abi_test.cjs` adds one check that `ec_stat(16) === 0` under node.
-- **Trust-based choice (Stage 5, D1).** The native host picks the backend per load from `CartSource`: embedded carts,
-  officially signed Market carts, local files given on the command line and the bootloader override get auto;
-  community Market carts get the interpreter until Stage 4 has landed and the user has chosen D1(a). A cart in the
-  JIT quarantine list (4.7) gets the interpreter.
+- **Trust-based choice (Stage 5, D1).** The native host picks the backend per load from `CartSource`, with one named
+  predicate, `is_community_market_cart(src)`: true only when the Market client installed the cart, that is, a
+  `.market_meta.json` record for it exists in the install dir and says `official: false`. **Only those carts get the
+  interpreter** until Stage 4 has landed and the user has chosen D1(a). Every other cart gets auto:
+  - embedded carts;
+  - officially signed Market carts (`official: true`);
+  - local files given on the command line;
+  - the bootloader override;
+  - **every disk cart with no Market record**, which covers the carts `tools/package_ans13.sh` copies into
+    `emberpocket/scripts/` and anything the user copies there (`resolve_cart_request` tries that folder before the
+    embedded copy, `console/native/pocket_host.cpp:429-432`). These are the user's own local files, trusted like a
+    file on the command line.
+
+  A cart in the JIT quarantine list (4.7) gets the interpreter. Stage 5's tests run the packaged ANS13 layout
+  through `choose_backend`. `ridge_run`, `cinder_run` and `last_ember` loaded from `scripts/` must log
+  `backend: jit-*`, and a cart installed with a community `.market_meta.json` must log `backend: interpreter
+  (community market cart)` (review round 2, major).
 - Native frontends: `--interp` and `EMBER_POCKET_INTERP=1` force the interpreter for every cart. One line per load to
   stderr when not quiet: `backend: jit-arm64` or `backend: interpreter (<reason>)`.
 - `console_run --backend interp|auto|jit` and `EMBER_CONSOLE_BACKEND`: `interp` and `auto` as above; **`jit` = auto,
@@ -921,6 +934,50 @@ Run in this round: the host timing table (3 runs per cart and backend), the devi
 QEMU, the full ARM64 refusal listing under QEMU, and t7b under a 1 MiB stack on the host and the ANS13. Not re-run:
 the QEMU parity runs, the language suite on the device, the headless suite, hot swap and load times. The web gate
 was not run: this branch changes documentation and `TODO.md` only.
+
+## 13. Review round 2
+
+Fable, round 2: approve with changes, with one major and seven minor findings.
+
+- **Major, the trust rule.** It did not cover the shipped carts as the ANS13 loads them, from `scripts/`. Resolved in
+  4.8: a named `is_community_market_cart` predicate decides, disk carts without a Market record default to the JIT,
+  and Stage 5 tests the packaged layout.
+- **Post-native check, Stage 2.** Emitted code cannot read `pending_trap` or `pending_detail`, which sit after a
+  `std::string` outside the POD prefix of `src/context.hpp`.
+  - Stage 2 adds a POD `int32_t pending_trap_flag` inside the prefix. The emitters test it after every `CallNative`,
+    together with `budget <= 0`; the detail text stays host-side.
+  - `raise_pending_trap` records the units spent before it zeroes the budget, so a host-exception trap reports the
+    same units on both backends and on the web.
+- **`NativeShim` and `bad_alloc`.** The catch path must not allocate. The context reserves `pending_detail`'s
+  capacity once, at creation, and the shim copies at most that many bytes of a static message. A `bad_alloc` inside
+  the handler can then no longer reach `std::terminate`.
+- **Stage ordering.**
+  - Stage 0 and Stage 1 are one branch and one PR, because Stage 0's done-when uses Stage 1's `--backend`.
+  - Stage 3a landed as PR #63 (`feat/arm64-stack-args`). It covers script, indirect, cross-module and native calls,
+    including slices and floats past `v7`, so 3b shrinks to the follow-ups in TODO.md (the GA-PLAT-01 follow-ups
+    item).
+  - **Web modules:** after every merge that touches a stamped input, the orchestrator rebuilds the modules and
+    re-stamps them on master or on the next branch. Implementers rebuild only on their own branch.
+- **Stage 5 PERF threshold.** "p99 under 4 ms" sits on top of device noise. It becomes: the p99 tick time of each
+  goal cart is under 8 ms (half the 16.7 ms budget) with EmulationStation running, over three runs.
+- **Watchdog and JIT quarantine.**
+  - Order: on a crash while an override launcher boots, the JIT marker is handled first. The cart is retried on the
+    interpreter before `resolve_bootloader_cart` may rename a good override to `.bad`.
+  - What counts as a strike: only a fault the crash handler records (SIGSEGV, SIGBUS, SIGILL, SIGFPE, written with
+    async-signal-safe `open`/`write`). A SIGKILL or a power cut is not a strike.
+  - Expiry: the quarantine list is cleared when the binary's build id changes, so an update retries every cart on
+    the JIT.
+- **Float parity with the web.** The reviewer ran `tf.ember` (84 values) under node on both shipped modules, and it
+  equals the host interpreter and JIT. Stage 1 pins it: `tf.ember` becomes a console test with its outputs in the
+  goldens, run on both backends and in `console_abi_test.cjs`.
+- **Nit.** The ARM64 emitter has no separate straddle message: one message covers both a slice pair at k = 7/8 and
+  one at k >= 8. With PR #63 merged, neither is refused any more.
+
+**Decisions taken (2026-12-21).**
+- D2: the user's decision ("They NEED TO USE JIT").
+- D3 to D9: the technical recommendations in section 11 are adopted for v1; the user can still override them.
+- **D1 stays with the user.** Until they answer, Stage 5 implements D1(b): community Market carts stay on the
+  interpreter until Stage 4.
 
 ## Appendix A. Prototype
 
