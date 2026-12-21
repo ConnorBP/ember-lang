@@ -631,6 +631,35 @@ int main() {
         for(auto&fn:main.fns)if(fn.exec)free_executable(fn.exec);
     }
 
+    // ---- F. GA-PLAT-01: more than 8 integer words across modules (AAPCS64 stack
+    //         arguments on ARM64; native on x64). A wide cross-module HANDLE call is not
+    //         expressible (a bare `fn` handle carries at most 4 scalars; a typed one cannot
+    //         name another module's function), so the direct CallCrossModule path is covered. ----
+    {
+        ModuleRegistry reg(16);
+        ModuleExportTable exports;
+        const std::string wide_src =
+            "fn wide10(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {\n"
+            "    return ((((((((a * 3 + b) * 3 + c) * 3 + d) * 3 + e) * 3 + f) * 3 + g) * 3 + h) * 3 + i) * 3 + j; }\n"
+            "fn wide12(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64, k: i64, l: i64) -> i64 {\n"
+            "    return ((((((((((a * 3 + b) * 3 + c) * 3 + d) * 3 + e) * 3 + f) * 3 + g) * 3 + h) * 3 + i) * 3 + j) * 3 + k) * 3 + l; }\n";
+        JITModule lib;
+        bool ok = compile_module(wide_src, "lib", lib, nullptr, &reg, true);
+        check(ok, "F: compile + register 'lib' with a 12-word function");
+        if (ok) {
+            add_module_exports(exports, wide_src, "lib", lib.module_id);
+            JITModule main;
+            ok = compile_module(
+                "fn main() -> i64 { return lib::wide12(2, 7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5); }\n",
+                "main", main, &exports, &reg, /*with_handles*/false);
+            check(ok, "F: compile importer calling lib::wide12(...) directly");
+            if (ok) { bool t=false; int64_t r=run_main(main,&t);
+                check(!t && r==851048, "F: 12 i64 words through a direct cross-module call (CallCrossModule)"); }
+            for(auto&fn:main.fns)if(fn.exec)free_executable(fn.exec);
+        }
+        for(auto&fn:lib.fns)if(fn.exec)free_executable(fn.exec);
+    }
+
     std::printf("\nv1.0 Tier 2 cross-module handles test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;
 }
