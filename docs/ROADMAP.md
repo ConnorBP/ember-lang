@@ -2489,6 +2489,11 @@ x86) remain documented above rather than queued here.
      - Compare spectra and envelopes per event, with the thunder first.
      - `console_run --wav` writes a cart's audio for listening on a PC.
    - On the device, measure the render thread's CPU use and its underruns.
+   - **Status 2026-12-21 (branch `feat/native-audio-parity`):** the voice graph is ported and measured against headless Chromium (`docs/planning/plan_NATIVE_AUDIO_PARITY.md`).
+     - The A/B test inside `pocket_audio_test` (8 probe and 3 stream checks) passes on the new synth and fails all 11 on the old one.
+     - Thunder: within ±0.4 dB of the web per octave from 16 Hz to 16 kHz, against +19 dB at 16 Hz before.
+     - Decisions: wavetables rather than polyBLEP; no 20 ms tail except on 1-2 ms notes; Chromium's first-quantum quirks not replicated; master gain 0.42 plus Chromium's compressor.
+     - Still 44.1 kHz on SDL's own audio thread this round. The review names ALSA `plug` resampling 44.1 to 48 kHz as the most likely remaining clarity gap on the device.
 5. **The Market on the device.**
    - The native frontend already has a Market and leaderboard client (`console/native/market_client.hpp`):
      - HTTP for loopback addresses and HTTPS through the system `curl`;

@@ -70,6 +70,7 @@ If something does not work
   The Ports menu does not show the game: see step 2 of "Install" (ports_scripts), and send probe.txt: it prints the ports line of
   EmulationStation's es_systems.cfg.
 
+Licenses         THIRD_PARTY_NOTICES.txt (the synth's compressor and wavetables derive from Chromium; BSD licence).
 Adding games     copy <game>.ember (and an optional <game>.bmp icon up to 32x32) into emberpocket/scripts/.
 Saves            emberpocket/saves/<cart_id>.sav (compatible with the web version).
 Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|soft|glow), EMBER_POCKET_BORDER (handheld|full),
