@@ -3032,6 +3032,16 @@ option(EMBER_BUILD_POCKET_NATIVE "Build the native Ember Pocket runtime (ember_p
 option(EMBER_POCKET_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
 option(EMBER_BUILD_LINUX_CONSOLE "Deprecated alias of EMBER_BUILD_POCKET_NATIVE" OFF)
 option(EMBER_LINUX_HEADLESS_ONLY "Deprecated alias of EMBER_POCKET_HEADLESS_ONLY" OFF)
+# Old-firmware aarch64 handhelds (glibc 2.28): console/linux/toolchain-aarch64-rk3326-oldglibc.cmake sets this ON. It compiles
+# console/linux/glibc_compat.c (__libc_single_threaded, arc4random*) as plain OBJECT sources of the Pocket executables so the
+# static libstdc++.a's references resolve inside the executable. OFF everywhere else: no target changes.
+option(EMBER_GLIBC_COMPAT "Link console/linux/glibc_compat.c into the Pocket executables (old-glibc aarch64 builds)" OFF)
+set(EMBER_GLIBC_COMPAT_SRC "")
+if(EMBER_GLIBC_COMPAT)
+    set(EMBER_GLIBC_COMPAT_SRC ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    # Run on the old glibc (QEMU + the buster sysroot, or the device): exceptions through the gcc 8 unwinder, threads, timed waits, the shims.
+    add_executable(oldglibc_selftest console/linux/oldglibc_selftest.cpp ${EMBER_GLIBC_COMPAT_SRC})
+endif()
 set(EMBER_POCKET_NATIVE_ON OFF)
 if(EMBER_BUILD_POCKET_NATIVE OR EMBER_BUILD_LINUX_CONSOLE)
     set(EMBER_POCKET_NATIVE_ON ON)
@@ -3083,7 +3093,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     target_include_directories(ember_console_carts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
 
     add_executable(console_headless_test
-        console/tests/console_headless_test.cpp console/core/console_abi.cpp)
+        console/tests/console_headless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
     target_link_libraries(console_headless_test PRIVATE ember_console_core ember_console_carts)
     target_include_directories(console_headless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
     add_test(NAME console_headless COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3091,19 +3101,25 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
-        add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp)
+        add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
         add_executable(console_bootloader_test
-            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp)
+            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME console_bootloader COMMAND console_bootloader_test)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
+        # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
+        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
+        target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        add_test(NAME pocket_audio COMMAND pocket_audio_test)
+        set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
+
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
-                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp)
+                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
