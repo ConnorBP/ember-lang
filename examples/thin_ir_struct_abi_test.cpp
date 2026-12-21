@@ -271,7 +271,7 @@ bool run_v5_roundtrip(const std::string& src, int64_t& out_val,
 struct ShapeSpec {
     const char* name;
     std::vector<const char*> field_tys;
-    bool include_many; // >8 GP args test (x86-64 supports stack args; ARM64 caps at 8 GP regs)
+    bool include_many; // >8 GP words test: 7 ints + a struct straddling the register/stack boundary (x86-64 and, since GA-PLAT-01, ARM64)
 };
 
 std::string build_shape_program(const ShapeSpec& sp) {
@@ -445,12 +445,8 @@ int main() {
     // ─── Part 2: Cross-size & mixed-type ABI matrix ───
     std::printf("\n--- Part 2: Struct ABI matrix (0B..64B, int/float/mixed/odd/nested) ---\n");
     {
-        const bool x86_stack_args =
-#if defined(__aarch64__) || defined(_M_ARM64)
-            false;
-#else
-            true;
-#endif
+        // GA-PLAT-01: ARM64 passes stack arguments too, so every target runs `many`.
+        const bool x86_stack_args = true;
         std::vector<ShapeSpec> shapes = {
             {"1B_u8",         {"u8"}, x86_stack_args},
             {"3B_u8x3",       {"u8", "u8", "u8"}, x86_stack_args},

@@ -18,9 +18,12 @@
 //         they occupy ceil(size/8) GP words)
 //   • composites > 16 bytes: INDIRECT (passed/returned by pointer — x8 for the
 //     RETURN dest; the caller allocates + passes the pointer for an arg)
-//   • NOT yet (deferred, throw): mixed-float+int HFAs that aren't pure HFA,
-//     >4-member HFAs, stack args (>8 GP or >8 FP args in one call), variadics.
-//     These are rare in ember scripts; expand later if a real script needs them.
+//   • STACK ARGUMENTS (GA-PLAT-01, AAPCS64 §6.4.2 stage C, see the stack-state
+//     overload of classify_aapcs64_arg below): an argument that does not fit
+//     the remaining registers is placed in the outgoing stack area at the
+//     NSAA (next stacked argument address), 8-byte slots.
+//   • NOT supported (throws): variadics. (Mixed float+int composites are plain
+//     GP composites; >4-member float aggregates are not HFAs.)
 //
 // AAPCS64 register streams are INDEPENDENT: a GP arg consumes an x reg and an
 // FP arg consumes a v reg, in parallel (unlike Win64's slot-parallel). The
@@ -40,6 +43,8 @@ struct Aapcs64Slot {
         GpReg,      // in an x register (x0-x7)
         FpReg,      // in a v register (v0-v7) — an HFA member or a scalar float
         Indirect,   // passed/returned by pointer (>16B composite)
+        Stack,      // (reserved; a stack-passed argument is described on the
+                    // Aapcs64ArgClass instead: on_stack / stack_off / stack_size)
     };
     Kind kind = Kind::GpReg;
     // For GpReg/FpReg: the register INDEX within its stream (0 = x0/v0). For
@@ -63,6 +68,47 @@ struct Aapcs64ArgClass {
     bool is_f32_hfa = false;     // HFA member width (true=f32, false=f64)
     int32_t byte_size = 0;       // the arg's true byte size (for indirect copy)
     const Type* type = nullptr;
+    // GA-PLAT-01: the whole argument lives in the outgoing stack area (in the
+    // caller: [sp + stack_off]; in the callee: [x29 + 16 + stack_off], because
+    // the callee's prologue is `stp x29,x30,[sp,#-16]!; mov x29,sp`).
+    // When on_stack, `slots` is EMPTY (nothing is in a register); `indirect`
+    // still tells whether the stacked word is a POINTER to the >16B aggregate
+    // (stack_size == 8) or the aggregate / scalar's own bytes (byte_size bytes
+    // at stack_off, the slot rounded up to stack_size = a multiple of 8).
+    bool on_stack = false;
+    int32_t stack_off = 0;
+    int32_t stack_size = 0;
+    // A slice passed to a C NATIVE at NGRN == 7: the callee declares {ptr,len}
+    // as two separate integer parameters, so ptr goes in x7 (slots[0]) and len
+    // is the first stacked word at stack_off (stack_size == 8). on_stack stays
+    // false (part of the argument is in a register).
+    bool split_tail = false;
+};
+
+// The running AAPCS64 allocation state of one call's argument list:
+// NGRN (next general-purpose register number), NSRN (next SIMD/FP register
+// number), NSAA (next stacked argument address, as a byte offset from the SP
+// at the call / the first stack argument).
+struct Aapcs64State {
+    uint8_t gp = 0;
+    uint8_t fp = 0;
+    int32_t stack = 0;
+};
+
+// Flags for the stack-state classify overload.
+enum : unsigned {
+    // The callee is a C native compiled by the host's C compiler (not ember
+    // code): a slice's {ptr,len} is then two separate integer C parameters, not
+    // one composite, so a slice at NGRN == 7 is split (ptr in x7, len stacked;
+    // Aapcs64ArgClass::split_tail) instead of going whole to the stack.
+    kAapcs64Native = 1u,
+    // Apple arm64 (Darwin) variant of the stack rules: stacked arguments are
+    // packed at natural size/alignment, NOT in 8-byte slots. Combined with
+    // kAapcs64Native, a stacked sub-8-byte scalar (i32/bool/f32...) or a
+    // composite whose size is not a multiple of 8 cannot be placed by this
+    // classifier, so it throws (documented refusal; see CODEGEN_SPEC_ARM64.md).
+    // Script-to-script calls are unaffected (both sides are ember and agree).
+    kAapcs64Apple = 2u,
 };
 
 // Classify a single argument type given the running GP + FP register counts
@@ -73,6 +119,30 @@ struct Aapcs64ArgClass {
 // whether to reject the whole call or fall back).
 Aapcs64ArgClass classify_aapcs64_arg(const Type* ty, const StructLayoutTable* structs,
                                      uint8_t gp_used, uint8_t fp_used);
+
+// Full AAPCS64 stage-C classification including stack arguments. Advances `st`
+// (NGRN/NSRN/NSAA). Rules implemented (AAPCS64 §6.4.2.3-6.4.2.4):
+//  * float scalar: v[NSRN++] if NSRN < 8, else stacked (an f32 is widened to an
+//    8-byte slot, value in the low bits - C.5).
+//  * HFA (1..4 same-type floats): v[NSRN..] if NSRN+n <= 8; else NSRN = 8 and
+//    the whole HFA is copied to the stack, size rounded up to 8 (C.3, C.4).
+//  * slice/lambda ({ptr,len}, 16 B composite) and <=16 B non-HFA composite:
+//    ceil(size/8) consecutive x registers if they all fit; otherwise NGRN = 8
+//    and the WHOLE composite goes to the stack, size rounded up to 8
+//    (C.10-C.13): a composite is never split between x7 and the stack.
+//    Exception (kAapcs64Native only): a slice at NGRN == 7 is two separate C
+//    integer parameters, so ptr takes x7 and len the first stack word.
+//  * >16 B composite: a pointer to a caller copy is passed as a one-word
+//    integer (x[NGRN++] or an 8-byte stack slot).
+//  * integer/bool/pointer/handle: x[NGRN++] if NGRN < 8, else an 8-byte stack
+//    slot (narrow values are widened to 8 bytes - C.15/C.16).
+// Stacked arguments are laid out contiguously at the NSAA, which stays a
+// multiple of 8 (every stacked item is rounded up to 8 and aligned to 8, the
+// larger of 8 and the natural alignment since ember aggregates are
+// alignment-1 packed). The caller reserves round_up(st.stack, 16) bytes.
+// Throws only for the documented refusals (flags above, size overflow).
+Aapcs64ArgClass classify_aapcs64_arg(const Type* ty, const StructLayoutTable* structs,
+                                     Aapcs64State& st, unsigned flags = 0);
 
 // Classify a RETURN type. AAPCS64 return: scalar/ptr → x0; float → v0; HFA →
 // v0..v(N-1); ≤16B composite → x0/x1 (or v0/v1 for a 2-float non-HFA? rare);
