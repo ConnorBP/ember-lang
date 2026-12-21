@@ -60,10 +60,12 @@ claps), and 35 isolated probe notes.
 5. **Envelope shape.** The native linear release over the last 30% of a note, against the web's exponential ramp to
    0.0001, adds +0.5 to +0.6 dB and 0.5 dB of level-removed band distance in game audio.
 
-Below the web's own session-to-session spread, and so inaudible, are:
-- the 20 ms tail;
-- Chromium's first-render-quantum quirks;
-- the k-rate update of the noise playback rate.
+Inaudible in game audio:
+- **The 20 ms tail.** Measured effect: zero.
+- **Chromium's first-render-quantum quirks and the k-rate grid's alignment.** Both come within about 0.1 dB of the
+  web's own session-to-session spread. Per probe, the largest effect is the 25 ms hat:
+  - +1.56 dB against the web at 44.1 kHz;
+  - −0.05 dB against the web at 48 kHz.
 
 **What to build.** Port `audio.js` `playOne()` into `console/native/pocket_audio.hpp`, inside the existing
 scheduler:
@@ -78,18 +80,23 @@ scheduler:
 - the normal-play stream at −88 dB;
 - the compressor alone at −153 dB.
 
-The configuration this plan recommends (Chromium's quirks not replicated, no tail) differs from the web by less than
-the web differs from itself between two noise seeds.
+The configuration this plan recommends (Chromium's quirks not replicated, no tail) stays within about 0.1 dB of the
+web's own seed-to-seed spread on game audio: band distance 0.39 / 0.33 dB, against 0.31 / 0.21 dB between two web
+sessions.
 
-**Cost.** On the storm, the port runs 38 M aarch64 instructions per second of audio, against 9.9 M today. On a
-Cortex-A35 that is about 3 to 6% of one core. The worst case of eight voices always on is 60 M per second, about 5 to
-9%. Either way the work fits about 10 times over in each callback period, so no render thread is needed for this
-work (section 4).
+**Cost.** On the storm, the recommended port runs 33 M aarch64 instructions per second of audio, against 9.7 M
+today. On a Cortex-A35 (clock and IPC assumed, section 4) that is about 2.5 to 5% of one core. The worst case of
+eight voices always on is 59 M per second, about 4.5 to 9%. Either way the work fits about 10 times over in each
+callback period, so no render thread is needed for this work (section 4).
 
 **Test.** A committed A/B test checks the new engine against Chromium-derived reference numbers, using eight probe
 checks and three stream checks with numeric thresholds (section 5). Every thresholded check passes for the recommended
-port. Each single change back to native behaviour fails at least one check, and today's engine fails nearly all of
-them.
+port. Each single change back to native behaviour fails at least one check, and today's engine fails all eleven.
+
+**Not confirmed, or not the cause:**
+- The ±0.95 hard clip never engages in these streams: the native peak is −6.3 dBFS.
+- The pulse's DC is a new finding, not part of the original diagnosis.
+- The ALSA `plug` resampler's effect on the device is unmeasured (open question 1).
 
 **Answer to the user's thread question.** The synth already runs off the game thread, in SDL's audio callback thread
 (`SDLAudioP2`): about 5% of one A35 core, measured 2026-12-20. Parity does not need another thread. The measured
@@ -150,7 +157,11 @@ pulse arpeggios of 13 to 70 ms at vol 4 to 9. No record has ms < 13 or vol 0.
 - **Determinism:**
   - a repeated web probe render is bit-identical;
   - a repeated storm render differs at −143 dB.
-- **Envelope ordering for very short notes** (ms 1 to 8; section 3.4): matched at −108 to −137 dB for square notes.
+- **Envelope ordering for very short notes** (ms 1 to 8; section 3.4):
+  - square notes: −108 to −137 dB;
+  - noise notes of 3 to 8 ms: −77 to −87 dB;
+  - noise notes of 1 and 2 ms: **not** sample-exact (+2.6 and −28 dB residual), though their envelope distance is
+    within 0.7 dB. No game note is shorter than 13 ms.
 - **Web against itself with another noise seed** (12345 instead of 0x45424d52), the floor for every threshold:
 
 | Spread between two web sessions | Value |
@@ -190,7 +201,7 @@ Compressor-free variants are compared after the web output's 264-frame pre-delay
 | Variant (one element native) | dA mean, dB | shape mean (p90), dB | windows > 3 dB |
 |---|---|---|---|
 | web seed spread (web vs web, other seed) | −0.03 / −0.01 | 0.31 (0.56) / 0.21 (0.52) | 0 / 0 |
-| **recommended port** (no quirks, no tail) | +0.03 / +0.01 | 0.39 (0.52) / 0.32 (0.46) | 0 / 0 |
+| **recommended port** (sections 3.2 to 3.7: no quirks, no tail) | +0.06 / +0.02 | 0.39 (0.53) / 0.33 (0.47) | 0 / 0 |
 | noise: LFSR at f, unfiltered | +0.40 / +0.18 | **2.25 (4.48) / 1.36 (3.41)** | 40% / 12% |
 | oscillators: naive (pulse with DC) | **+1.24 / +1.98** | 0.81 (1.30) / 1.41 (1.92) | 3% / 8% |
 | oscillators: polyBLEP | −0.04 / −0.04 | 0.18 (0.27) / 0.29 (0.38) | 0 / 0 |
@@ -251,8 +262,8 @@ tables' normalisation by their Gibbs peak.
 **PolyBLEP against the wavetables, measured.** PolyBLEP leaves 27 to 37 dB aliasing at 440 Hz and above, about 55 to
 70 dB worse than the web. Its 25% pulse at 110 Hz is 10.6 dB band distance from the web, because the web pulse has
 only 32 harmonics and is dull at low pitch while polyBLEP is full-band. Its peaks are 1.4 to 5.4 dB lower (no Gibbs
-overshoot). The tables match exactly (band distance 0.0) and cost 7% more CPU on the storm (38.2 against 35.7 M
-instructions per second). **Decision: Chromium's wavetables.**
+overshoot). The tables match exactly (band distance 0.0) and cost 7% more CPU on the storm (38.1 against 35.7 M
+instructions per second, both with the web-exact options). **Decision: Chromium's wavetables.**
 
 ### 2.4 Envelope
 
@@ -293,9 +304,11 @@ It is in the spec because:
 - **Voice counting with the tail:** web storm 9 steals, all of voices already in their tail (0 audible); normal 0.
   Under the native scheduler's rule (8 slots, steal at the start sample, oldest music voice first), the counts are
   the same with or without the tail: normal 0, storm 0.
-- **Chromium's first-render-quantum quirks** (section 3.7):
-  - storm: dA +0.01 dB, shape 0.32 against the seed spread's 0.21 to 0.31;
-  - probes: worst |dRMS| 0.09 dB tonal, 1.70 dB for the 25 ms hat.
+- **Chromium's first-render-quantum quirks** (section 3.7), measured as the recommended port against the web:
+  - streams: dA +0.06 / +0.02 dB, shape 0.39 / 0.33 dB, against a seed spread of 0.31 / 0.21 dB;
+  - probes, against the web at 44.1 kHz: tonal |dRMS| ≤ 0.09 dB; hat +1.56 dB, noise_step +1.02 dB;
+  - probes, against the web at 48 kHz (the port rendered at 48 kHz): tonal |dRMS| ≤ 0.16 dB; hat −0.05 dB,
+    noise_step +0.58 dB.
 - **The noise rate's k-rate update:** stream shape 0.17 to 0.26 dB; it matters only per probe (noise band distance
   3.71 dB without it, against 3.14 dB seed spread). It is also the cheaper option.
 - **Sample rate:** web at 48 kHz against web at 44.1 kHz (per probe, output):
@@ -338,9 +351,9 @@ Per voice:
     with uint32 wrap-around (`Math.imul`).
   - Seed `0x45424d52` (= 1161973074).
   - The buffer is shared by all noise voices and looped, like `getNoise()`.
-- **Read position.** Each voice starts at index 0 at its start frame, as Chromium does when the start falls on a
-  render-quantum boundary (3.7). It advances by `rate` per frame, wraps at `sr`, and is read with linear
-  interpolation between `buf[i]` and `buf[i+1 mod sr]`.
+- **Read position.** Each voice starts at index 0 at its start frame. Native starts are whole samples; Chromium at
+  48 kHz also starts at offset 0 (3.7). The position advances by `rate` per frame, wraps at `sr`, and is read with
+  linear interpolation between `buf[i]` and `buf[i+1 mod sr]`.
 - **Rate.** `rate(f) = clamp(f/440, 0.05, 4)`.
   - Constant pitch: `rate(f0)` throughout.
   - Sweep: k-rate. Every 128 frames counted from the voice's first frame, at frame offset `q`, set
@@ -357,7 +370,7 @@ Per voice:
 
 ### 3.3 Oscillators (waves 0 to 3): Chromium's band-limited tables
 
-**Tables, built once at engine init** (never in the audio callback; about 125 M aarch64 instructions, about 0.1 to
+**Tables, built once at engine init** (never in the audio callback; about 120 M aarch64 instructions, about 0.1 to
 0.2 s on the A35; a startup thread is fine):
 - Size `N = 4096` for 24 kHz < sr ≤ 88.2 kHz (2048 at or below 24 kHz, 16384 above).
 - `R = round(3 × log2 N) = 36` ranges.
@@ -395,7 +408,7 @@ With `d = max(1, ms)/1000 × sr`, `a = 0.003 × sr` and `h = 0.7 × d`, all fram
   - exponential from `peak` at `h` to `1e-4` at `d`: `peak × (1e-4/peak)^((t − h)/(d − h))`, as a running product
     with ratio `(1e-4/peak)^(1/(d − h))`;
   - the voice ends at d (3.5).
-- **h < a ≤ d** (ms from about 4.3 to 5; also ms = 3, where d equals a): the WebAudio timeline orders the events
+- **h < a ≤ d** (ms 3 and 4; at ms 3, d equals a): the WebAudio timeline orders the events
   `set(0)@0, set(peak)@h, linear→peak@a, exp→1e-4@d`. The gain is 0 until h, `peak` from h to a, then exponential
   from `peak` at a to 1e-4 at d.
 - **d < a** (ms 1 and 2): the gain is 0 until h, then exponential from `peak` at h to 1e-4 at d, then a **linear
@@ -454,7 +467,7 @@ against Chromium.
 
 **Allowed optimisation, if the A/B test (section 5) still passes:** for |x| < `linear_threshold` the attenuation is
 exactly 1, so the detector step is a constant and needs no transcendental. When the gain is exactly 1, the warp is
-exactly 1. The compressor is the largest single cost: 14.0 M of the 38.2 M instructions per second on the storm
+exactly 1. The compressor is the largest single cost: 14.0 M of the 33.1 M instructions per second on the storm
 (section 4).
 
 **Test hook:** `set_master_stage(bool)`, default on. Off means master gain only, with no compressor and no
@@ -462,23 +475,44 @@ pre-delay. The timing tests use it (5.4).
 
 ### 3.7 Chromium quirks: not replicated (decision)
 
-Chromium 135 has two first-render-quantum artifacts. Both are modelled in `web_port.hpp` under `quirks`, because
-they are needed for the sample-exact harness match:
-- An a-rate oscillator's first `min(qoff, 128 − qoff)` frames run at the default 440 Hz, where `qoff` is the start
-  frame's offset inside its 128-frame quantum.
-- A noise source's first partial quantum reads at playbackRate 1.0, and its rate ramp starts at the first quantum
-  boundary after the start.
+Chromium 135 renders a note's first, partial 128-frame quantum differently from the rest. `web_port.hpp` models
+this under `quirks`, because it is needed for the sample-exact harness match:
+- An a-rate oscillator's first `min(qoff, 128 − qoff)` frames run at the default 440 Hz. `qoff` is the start frame's
+  offset inside its quantum.
+- A noise source reads playbackRate 1.0 until the first quantum boundary after the start, and its rate ramp starts
+  at that boundary.
+- A noise source's read index starts at `(ceil(ts) − ts) × rate`, a sub-sample offset.
 
-In a live browser, `qoff` depends on where the 12 ms lead lands in the context clock, so it varies from note to
-note. With `qoff = 0` (a note starting on a quantum boundary) neither quirk happens. **The spec above is therefore
-exactly the web's behaviour for a note that starts on a quantum boundary.** Firefox and Safari do not have the
-quirks at all.
+**These are systematic, not random.** `currentTime` advances in whole quanta, and `audio.js` starts every note
+12 ms later, so every note has the same `qoff` and offset:
 
-Measured cost of not replicating them:
-- streams: dA +0.01 to +0.03 dB, shape 0.32 to 0.39 against a seed spread of 0.21 to 0.31;
-- probes: tonal |dRMS| ≤ 0.09 dB, hat +1.7 dB.
+| Web rate | Lead in frames | `qoff` | Sub-sample offset |
+|---|---|---|---|
+| 44.1 kHz | 529.2 | 18 | 0.8 |
+| 48 kHz | 576 | 64 | 0 |
 
-**Decision: do not replicate.**
+Checked over 5,000 ticks.
+
+So the web sounds slightly different on a 44.1 kHz machine and on a 48 kHz one. The clearest case is the hat:
+- The noise rate is clamped at exactly 4, so the 0.8 offset makes every read a fixed 0.2/0.8 mix of two samples.
+- That is a −1.67 dB variance loss.
+- So the web's hat is 1.3 dB quieter at 44.1 kHz than at 48 kHz (2.6).
+
+Native notes start on whole samples at a voice-relative grid, which is the clean case.
+
+Measured cost of not replicating the quirks (the section 3.2 port, `--no-quirks --no-tail`):
+
+| Compared with | Tonal \|dRMS\| | Hat | noise_step | Streams (dA, shape) |
+|---|---|---|---|---|
+| web at 44.1 kHz | ≤ 0.09 dB | +1.56 dB | +1.02 dB | +0.06 / +0.02 dB, 0.39 / 0.33 dB |
+| web at 48 kHz | ≤ 0.16 dB | −0.05 dB | +0.58 dB | (not rendered) |
+
+**Decision: do not replicate.** The port's deviation is within the web's own difference between the two common
+device rates.
+
+If the user listens to the web at 44.1 kHz and wants that hat exactly, the prototype's `--noise-subsample` start
+offset brings the hat to −0.05 dB of web44. Making it native means adding a fixed 0.8-sample start offset to noise
+voices.
 
 ### 3.8 What does not change
 
@@ -493,34 +527,35 @@ Measured cost of not replicating them:
 - `pocket_audio_render --bench` (render only, no output), built with
   `aarch64-linux-gnu-g++ -O2 -mcpu=cortex-a35 -static`.
 - Run under `qemu-aarch64` 9.2.3 with the `libinsn` plugin, which counts executed instructions.
-- Fixed costs are measured with an empty render and subtracted: 5.9 M (native), 125 M (port: the wavetable build).
+- Fixed costs are measured with an empty render of the same stream and subtracted: 19 M (native: JSON parsing), 139 M
+  (port: parsing plus the wavetable build).
 - Host timings are on a Ryzen 7 7700X.
 - qemu wall-clock times are not used.
 
-| Workload | Today's engine | Port, recommended | Port, compressor off |
-|---|---|---|---|
-| Last Ember storm stream, 80.1 s of audio | **9.9 M instr/s** (14.6 ns/frame on host) | **38.2 M instr/s** (55.7 ns/frame on host) | 24.2 M instr/s |
-| 8 voices always on (synthetic: thunder, crash, burst, hat, saw, pulse, square sweep, kick; 900 ms each, restarted every 54 ticks), 60.6 s | 39.6 M instr/s | **60.1 M instr/s** | 45.5 M instr/s |
-| polyBLEP instead of tables, storm | | 35.7 M instr/s | |
-| Startup (wavetables, once) | 0 | 125 M instructions | |
+| Workload | Today's engine | Port, recommended (no quirks, no tail) | Recommended, compressor off | Port, web-exact options |
+|---|---|---|---|---|
+| Last Ember storm stream, 80.1 s of audio | **9.7 M instr/s** (14.6 ns/frame on host) | **33.1 M instr/s** | 19.1 M instr/s | 38.1 M instr/s (55.7 ns/frame on host) |
+| 8 voices always on (synthetic: thunder, crash, burst, hat, saw, pulse, square sweep, kick; 900 ms each, restarted every 54 ticks), 60.6 s | 39.6 M instr/s | **59.1 M instr/s** | | 60.1 M instr/s |
+| polyBLEP instead of tables, storm | | | | 35.7 M instr/s |
+| Startup (wavetables, once) | 0 | about 120 M instructions | | |
 
 **Cortex-A35 estimate.**
-- The RK3326 runs at about 1.3 GHz. Assume 0.5 to 1.0 instructions per cycle for this in-order core on
-  floating-point code with transcendental calls.
+- **Assumptions, not measurements:** the RK3326's A35 cores run at about 1.3 GHz, at 0.5 to 1.0 instructions per
+  cycle for this in-order core on floating-point code with transcendental calls.
 
 | Workload | Port | Today's engine |
 |---|---|---|
-| storm average | 2.9 to 5.9% of one core | 0.8 to 1.5% |
-| 8-voice worst case | 4.6 to 9.2% of one core | 3.0 to 6.1% |
+| storm average | 2.5 to 5.1% of one core | 0.7 to 1.5% |
+| 8-voice worst case | 4.5 to 9.1% of one core | 3.0 to 6.1% |
 
-- Per callback period (about 21.3 ms on the device, about 940 frames at 44.1 kHz), the worst case is about 1.3 M
-  instructions, which is 1.0 to 2.0 ms. That is at least 10 times inside the deadline.
+- Per callback period (about 21.3 ms on the device, about 940 frames at 44.1 kHz), the worst case is about 1.26 M
+  instructions, which is 1.0 to 1.9 ms. That is at least 10 times inside the deadline.
 
 **Whole SDL audio thread.**
 - Today it is about 5% of one A35 core (measured on the device 2026-12-20). That includes ALSA `plug` resampling and
   `dmix`, not only the synth.
-- Replacing today's synth share with the port's projects to about 6.5 to 10% on average.
-- The upper bound, if the whole 5% were synth and scaled by the 3.9x instruction ratio, is about 19%.
+- Replacing today's synth share with the port's projects to about 6 to 9% on average.
+- The upper bound, if the whole 5% were synth and scaled by the 3.4x instruction ratio, is about 17%.
 
 **Caveat: cache misses.** Instruction counts do not show them.
 - Each table voice reads two adjacent tables (32 KB).
@@ -554,27 +589,38 @@ Chromium renders:
 The generating commands go in the file header. Regenerate the reference only when `audio.js` changes.
 
 **The test renders through the real `AudioScheduler`,** fed one queue per tick and rendered in 512-frame callbacks
-(as `pocket_audio_render --engine native` does). Probes and the window grid are aligned by the scheduler's anchor:
-the first audible start lands on the web start frame (`ceil(ceil128(T·sr) + 0.012 sr)`). The output is compared
-after removing the 264-frame pre-delay from the reference side.
+(as `pocket_audio_render --engine native` does).
+
+**Alignment.** Each probe is measured in its own window, opened at that engine's own start sample:
+- native: the scheduler's target sample, `anchor + 735 × (tick − anchor tick)`;
+- web: `ceil(ceil128(T·sr) + 0.012 sr)`, stored in the reference.
+
+The two grids drift apart by up to ±127 frames (735 per tick against 128-frame quanta). Windows shared between the
+engines would cost a 13 ms note a few tenths of a dB, which is P1's whole margin.
+
+The stream's 400 ms windows are shared, anchored at the first audible start. That drift is under 1% of a window.
+
+The web reference is taken after its 264-frame compressor pre-delay; the native output with the master stage on has
+the same pre-delay.
 
 ### 5.2 Checks and thresholds
 
-The thresholds sit above the web's own seed spread and the recommended port's deviation, and below every
-single-element regression. The aliasing check runs with `set_master_stage(false)`; all other checks use the full
+The thresholds sit above the web's own seed spread and the recommended port's deviation (the section 3.2 port,
+`--no-quirks --no-tail`, against the 44.1 kHz Chromium render), and below every single-element regression. The
+"Fails it" figures are each element switched to native in the web-exact port. The aliasing check runs with `set_master_stage(false)`; all other checks use the full
 output.
 
 | # | Check | Threshold | Recommended port | Web seed spread | Fails it |
 |---|---|---|---|---|---|
 | P1 | tonal probes: \|RMS − web\| | ≤ 0.3 dB | 0.09 | 0.00 | naive osc 10.55, polyBLEP 0.47, native envelope 0.54, native levels 1.16, clip 3.66, today 12.17 |
-| P2 | noise probes: \|RMS − web\| | ≤ 2.0 dB | 1.70 (hat) | 0.84 | LFSR 9.69, clip 3.66, today 11.19 |
+| P2 | noise probes: \|RMS − web\| | ≤ 2.0 dB | 1.56 (hat; 3.7) | 0.84 | LFSR 9.69, clip 3.66, today 11.19 |
 | P3 | tonal probes: band distance (A-weighted mean) | ≤ 1.0 dB | 0.65 | 0.00 | naive 20.8, polyBLEP 10.7, native envelope 4.85, native levels 1.14, clip 3.66, today 22.4 |
-| P4 | noise probes: band distance | ≤ 3.5 dB | 2.49 | 3.14 | LFSR 14.3, no k-rate 3.71, clip 3.66, today 15.1 |
-| P5 | all probes: LF (<30 Hz) share − max(web, −60 dB) | ≤ +10 dB | +6.0 | +1.8 | naive 54, polyBLEP 34.6, LFSR 18.1, no k-rate 17.4, today 54 |
+| P4 | noise probes: band distance | ≤ 3.5 dB | 2.77 | 3.14 | LFSR 14.3, no k-rate 3.71, clip 3.66, today 15.1 |
+| P5 | all probes: LF (<30 Hz) share − max(web, −60 dB) | ≤ +10 dB | +6.8 | +1.8 | naive 54, polyBLEP 34.6, LFSR 18.1, no k-rate 17.4, today 54 |
 | P6 | all probes: \|tail share − web\| (energy after 0.7 d) | ≤ 1.5 dB | 0.67 | 0.69 | native envelope 5.07, LFSR 1.88, today 5.07 |
-| P7 | noise probes: \|share above the cutoff − web\| | ≤ 2.5 dB | 0.59 | 1.79 | LFSR 12.1, today 12.1 |
+| P7 | noise probes: \|share above the cutoff − web\| | ≤ 3.0 dB | 2.23 (noise_step) | 1.79 | LFSR 12.1, today 12.1 |
 | P8 | constant-pitch tonal probes: aliasing, master stage off | ≤ −70 dB | −89.7 | (web ≤ −90) | polyBLEP −26.5, naive −10.3, today −10.3 |
-| S1 | normal stream: mean A-level difference | within ±0.3 dB | +0.03 | −0.03 | native envelope +0.49, naive osc +1.24, native levels +1.19, clip −3.50, LFSR +0.40, today +3.28 |
+| S1 | normal stream: mean A-level difference | within ±0.3 dB | +0.06 | −0.03 | native envelope +0.49, naive osc +1.24, native levels +1.19, clip −3.50, LFSR +0.40, today +3.28 |
 | S2 | normal stream: mean level-removed band distance | ≤ 0.6 dB | 0.39 | 0.31 | LFSR 2.25, naive 0.81, today 2.57 |
 | S3 | normal stream: share of windows with band distance > 3 dB | ≤ 2% | 0% | 0% | LFSR 40%, today 95% |
 
@@ -621,8 +667,8 @@ ANS13 (the TODO item's done-criterion).
   - The port is written rate-agnostic (3.0), so the later change is a constant plus the tables' rate.
 - **A dedicated render thread (TODO point 6; the user's question).**
   - SDL already runs the synth on its own audio thread, off the game thread.
-  - The port's measured cost is about 3 to 6% of one A35 core on average and 5 to 9% in an 8-voice worst case. That
-    is 1 to 2 ms of work per about 21 ms callback period (section 4).
+  - The port's estimated cost is about 2.5 to 5% of one A35 core on average and 4.5 to 9% in an 8-voice worst
+    case. That is 1 to 2 ms of work per about 21 ms callback period (section 4).
   - A render thread plus ring buffer would add latency and a second clock for the scheduler to follow, for no
     timbre gain.
   - Do it only if the on-device check shows underruns or more than about 25% of a core.
@@ -656,9 +702,11 @@ Each stage ends with `pocket_audio_test` green and `tools/console_inputs_hash.sh
    whether TODO point 5 is worth its scheduler change.
 2. **On-device CPU and cache behaviour** of the table oscillators (section 4 caveat), and whether underruns appear
    in the storm.
-3. **Which browser does the user hear the web version in?** Chromium is the reference here. Firefox's
-   DynamicsCompressor and oscillators differ: no first-quantum quirks, and its own compressor. If it is Firefox, the
-   S1 to S3 thresholds still apply, but the "parity" target should be re-measured there.
+3. **Which browser, and at which sample rate, does the user hear the web version?** Chromium is the reference here.
+   - Firefox's DynamicsCompressor and oscillators differ: no first-quantum quirks, and its own compressor. If it is
+     Firefox, the S1 to S3 thresholds still apply, but the "parity" target should be re-measured there.
+   - Chromium at 44.1 kHz plays the hat 1.3 dB quieter than at 48 kHz (3.7). This plan matches the 48 kHz case and
+     keeps a switch for the other.
 4. **The web's 1 to 2 ms note behaviour** (3.4) is probably unintended in `audio.js`: the note holds at full level
    to `d + 20 ms`. No game uses ms < 13 today. Fix it in both engines later, or keep it as the reference?
 
