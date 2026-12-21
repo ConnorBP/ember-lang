@@ -71,9 +71,9 @@ struct AudioSynth {
 
     void clear_voices() { sched.clear_voices(); }
 
-    void queue_events(const int32_t* aq, int count, int music_from, int64_t frame) {
+    void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
         if (dev == 0) return;
-        sched.queue(aq, count, music_from, frame);
+        sched.queue(aq, count, music_from, frame, backlog);
     }
 
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
@@ -498,7 +498,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     };
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
-    auto cart_loaded = [&]() { model.forgive("cart"); };
+    // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
+    auto cart_loaded = [&]() {
+        model.forgive("cart");
+        prev_counter = SDL_GetPerformanceCounter();
+        accum = 0.0;
+    };
     // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
     auto handle_event = [&](const SDL_Event& ev) {
         // Window pixels -> renderer output pixels (HiDPI-safe).
@@ -740,7 +745,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int trc = ec_tick(cart_buttons);
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
-                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks);
+                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
+                                   int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
             if (ec_saves_dirty()) {
                 save_cart_saves(opt.saves_dir, current);

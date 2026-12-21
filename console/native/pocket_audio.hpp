@@ -8,7 +8,7 @@
 // callback, and on the ANS13 (dmix, callbacks in back-to-back pairs every ~21.3 ms) notes from
 // ticks 16.7 ms apart snapped to a 21.3 ms grid ("chunky").
 //
-// Over-budget loops (two re-anchors < 120 ticks apart) fall back to next-callback starts.
+// Over-budget loops (two re-anchors < 120 ticks apart, the first anchor after a reset not counted) fall back to next-callback starts.
 // Threads: queue()/clear_voices() run on the main thread, render()/note_callback() on the audio
 // thread. One short mutex guards the voices, the pending queue and the anchor; nothing allocates.
 #pragma once
@@ -60,7 +60,8 @@ public:
     std::atomic<bool> muted{false};
     bool even = true;   // false: the old behaviour, a note starts at the next callback
 
-    void set_buffer_samples(int n) { initial_burst_ = std::clamp(n, 0, kMaxBurst); }
+    // Until a burst has been measured the lead assumes two buffers back to back (dmix pairs).
+    void set_buffer_samples(int n) { initial_burst_ = std::clamp(2 * n, 0, kMaxBurst); }
 
     // Samples rendered so far (the audio clock).
     int64_t position() { std::lock_guard<std::mutex> lk(mtx_); return pos_; }
@@ -75,12 +76,19 @@ public:
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
         pend_n_ = 0;
         anchored_ = false;
+        anchor_first_ = false;
         unstable_ = false;
     }
 
     // Main thread. aq = records of kFields int32; records at index >= music_from are music.
     // frame = the main loop's monotonic tick counter.
-    void queue(const int32_t* aq, int count, int music_from, int64_t frame) {
+    // backlog = ticks the main loop still owes after this one (catch-up after a stall or a cart
+    // load). While it is > 0 the loop runs ticks back to back with almost no audio time passing,
+    // so anchoring on one of them would pin the anchor to the oldest backlog tick and push every
+    // later tick's start ahead of the audio clock. Such a tick that cannot use the current
+    // anchor starts at the next callback and drops the anchor; the first tick without backlog
+    // anchors afresh (and a deferred anchor never counts towards the over-budget detection).
+    void queue(const int32_t* aq, int count, int music_from, int64_t frame, int backlog = 0) {
         if (!aq || count <= 0 || muted.load(std::memory_order_relaxed)) return;
         std::lock_guard<std::mutex> lk(mtx_);
         int64_t t = 0;
@@ -88,11 +96,19 @@ public:
             const int64_t now = pos_;
             t = anchored_ ? anchorS_ + (frame - anchorF_) * kTickSamples : -1;
             if (!anchored_ || frame < lastF_ || t < now || t > now + kReanchorAhead) {
-                if (anchored_ && frame >= lastF_ && frame - anchorF_ < kUnstableFrames) unstable_ = true;
-                anchorS_ = now + lead_samples();
-                anchorF_ = frame;
-                anchored_ = true;
-                t = anchorS_;
+                if (backlog > 0) {
+                    anchored_ = false;       // catch-up tick: no anchor now, next callback start
+                    t = -1;
+                } else {
+                    if (anchored_ && !anchor_first_ && frame >= lastF_ && frame - anchorF_ < kUnstableFrames) {
+                        unstable_ = true;
+                    }
+                    anchor_first_ = !anchored_;
+                    anchorS_ = now + lead_samples();
+                    anchorF_ = frame;
+                    anchored_ = true;
+                    t = anchorS_;
+                }
             } else if (unstable_ && frame - anchorF_ >= kStableFrames) {
                 unstable_ = false;
             }
@@ -273,12 +289,13 @@ private:
     uint64_t seq_ = 0;
     int64_t pos_ = 0;                // samples rendered (the audio clock)
     bool anchored_ = false;
+    bool anchor_first_ = false;      // the current anchor is the first since clear_voices / a deferral
     int64_t anchorS_ = 0, anchorF_ = 0, lastF_ = 0;
     // Re-anchor lead = 12 ms + the largest burst. The rendered counter does not advance smoothly:
     // callbacks arriving back to back (dmix on the ANS13) each render a block at once, so right
     // after a re-anchor the counter can jump by one whole burst before the next tick arrives; a
     // lead of only 12 ms would then put that tick's start in the past and re-anchor again.
-    int initial_burst_ = 512;        // until measured: the obtained buffer size
+    int initial_burst_ = 1024;       // until measured: two obtained buffers
     std::atomic<int> observed_burst_{0};
     int64_t first_ns_ = -1, last_ns_ = -1, win_ns_ = 0;
     int cur_burst_ = 0, prev_burst_ = 0;

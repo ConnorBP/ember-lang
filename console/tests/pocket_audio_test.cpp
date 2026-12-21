@@ -258,7 +258,7 @@ int main() {
         }
     }
 
-    // 5) clear_voices and mute drop pending notes (and the anchor).
+    // 5) clear_voices and mute drop pending notes (clear_voices also drops the anchor).
     {
         Sim s;
         s.sch.set_buffer_samples(512);
@@ -307,9 +307,7 @@ int main() {
         r.sch.queue(rec, 8, 4, 0);
         for (int i = 0; i < 4; ++i) r.render_block(512, i);
         for (int i = 0; i < 12; ++i) r.render_block(512, 10 + i);
-        const int64_t start9 = 529 + 512 + 735 - 512 + 0;   // anchor (pos 0 + lead 529 + initial burst 512) + 735
-        const int64_t s9 = 529 + 512 + 735;
-        (void)start9;
+        const int64_t s9 = int64_t(r.sch.lead_samples()) + 735;   // anchor (pos 0 + lead) + 735
         // Before the 9th start, both outputs are identical (stealing did not happen at queue time).
         bool same_before = true;
         for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { same_before = false; break; }
@@ -317,6 +315,71 @@ int main() {
         bool differs_after = false;
         for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { differs_after = true; break; }
         CHECK(differs_after, "the 9th note changes the mix from its start sample");
+    }
+
+    // 8) Catch-up after a stall or a cart load: the main loop (accumulator, dt cap 0.1 s, at most 4
+    // ticks per iteration, 4 ms of work per tick) runs the backlog back to back. The ticks that
+    // cannot use the anchor start at the next callback without anchoring; the first tick without
+    // backlog anchors. Afterwards the spacing is exact, the over-budget fallback never trips and
+    // the delay is the normal lead, not the backlog.
+    for (const Device& d : kDevices) {
+        for (int every : {1, 8}) {
+            for (double stall_ms : {60.0, 300.0}) {
+                Sim s;
+                s.sch.set_buffer_samples(d.block);
+                // device callbacks for the whole run
+                std::vector<Event> ev;
+                const double us_per_sample = 1e6 / AudioScheduler::kSampleRate;
+                const double total_us = 12e6;
+                double deficit = 0;
+                for (double g = 0; g < total_us; g += d.group_period * us_per_sample) {
+                    int n_cb = d.per_group;
+                    if (d.dmix) { deficit += d.group_period; n_cb = int(deficit / d.block); deficit -= n_cb * d.block; }
+                    for (int k = 0; k < n_cb; ++k) ev.push_back({g + k * 100.0, 0, 0});
+                }
+                // main loop: wall-clock iterations every 1 ms; stall once at 3 s
+                const double tick_us = 1e6 / 60.0;
+                double accum = 0, prev = 0, wall = 0;
+                int64_t frame = 0;
+                bool stalled = false;
+                std::vector<double> q_us;      // queue time per tick
+                std::vector<int> q_backlog;
+                std::vector<int64_t> q_frame;
+                while (wall < 10e6) {
+                    wall += 1000.0;
+                    if (!stalled && wall >= 3e6) { wall += stall_ms * 1000.0; stalled = true; }
+                    double dt = std::min((wall - prev) / 1e6, 0.1);
+                    prev = wall;
+                    accum += dt;
+                    int steps = 0;
+                    while (accum >= tick_us / 1e6 && steps < 4) {
+                        accum -= tick_us / 1e6;
+                        ++steps;
+                        ev.push_back({wall + steps * 4000.0, 1, frame});
+                        q_backlog.push_back(int(std::min(accum / (tick_us / 1e6), 8.0)));
+                        ++frame;
+                    }
+                }
+                std::stable_sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t_us < b.t_us; });
+                for (const Event& e : ev) {
+                    if (e.kind == 0) { s.render_block(d.block, e.t_us); continue; }
+                    // find the backlog of this tick: queue events are in frame order
+                    const int bl = q_backlog[size_t(e.frame)];
+                    if (e.frame % every == 0) {
+                        const int32_t rec[5] = {0, 1000, 1000, 8, 15};
+                        s.sch.queue(rec, 1, 99, e.frame, bl);
+                    }
+                }
+                // Onsets after the stall settles (last 5 s) must be exactly spaced.
+                std::vector<int64_t> tail;
+                const int64_t from = int64_t(6.0 * AudioScheduler::kSampleRate);
+                for (int64_t o : s.onsets) if (o >= from) tail.push_back(o);
+                char what[128];
+                std::snprintf(what, sizeof what, "catch-up %s every %d stall %.0f ms", d.name, every, stall_ms);
+                CHECK(!s.sch.unstable(), "%s: fallback tripped", what);
+                CHECK(exact_spacing(tail, 735LL * every, 0, what), "%s: spacing", what);
+            }
+        }
     }
 
     std::printf(g_fail ? "pocket_audio_test: %d FAILED\n" : "pocket_audio_test: ok\n", g_fail);
