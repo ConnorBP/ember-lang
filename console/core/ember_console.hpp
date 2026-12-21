@@ -9,8 +9,12 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 #define EC_API extern "C" EMSCRIPTEN_KEEPALIVE
+// Native-only entry points: on the web they are plain C functions, NOT kept alive, so the module does not export
+// them (the export list is pinned in CMakeLists.txt EC_EXPORTS and the page has nothing to select).
+#define EC_NATIVE_API extern "C"
 #else
 #define EC_API extern "C"
+#define EC_NATIVE_API extern "C"
 #endif
 
 #define EMBER_POCKET_VERSION_MAJOR 1
@@ -102,8 +106,8 @@ EC_API int ec_stat(int which);
 // default). ec_stat(16) is the backend of the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64);
 // ec_backend_reason() is why it is on the interpreter ("" on the JIT). Native only: not in the web export list,
 // where every module runs on the interpreter (ec_stat(16) is always 0).
-EC_API void ec_set_backend(int backend);
-EC_API const char* ec_backend_reason(void);
+EC_NATIVE_API void ec_set_backend(int backend);
+EC_NATIVE_API const char* ec_backend_reason(void);
 EC_API int ec_cart_count(void);
 EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);
