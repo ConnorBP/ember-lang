@@ -2192,6 +2192,10 @@ x86) remain documented above rather than queued here.
    - **Done when:**
      - all three carts above fit the 16.7 ms budget on the ANS13;
      - every console test passes with both the JIT and the interpreter.
+   - **Open after Stage 0+1 review (2026-12-21):** macos-arm64 CI green for `console_headless_jit`,
+     `console_run_backend` and `console_cart_cmp_script` before merge; Stage 2 tail-position RC58 fixtures and a
+     `pending_trap` check in `run_slot`; count per-call interpreter fallbacks (`console_run --backend jit` exits 3)
+     plus ~64 KiB load-time stack slack; scale wall-clock test limits by an emulation flag, not `__aarch64__`.
 4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
    maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
    whether the 4-ticks-per-frame catch-up rule should change.

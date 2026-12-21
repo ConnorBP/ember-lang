@@ -34,7 +34,7 @@ namespace {
 // to the checkpoint jit_call set. It never returns; jit_call always sets the checkpoint, so the abort below is
 // unreachable (a JIT entry is only ever called through jit_call).
 extern "C" void console_jit_trap(context_t* ctx, int reason, const char* detail) {
-    ctx->last_trap = static_cast<TrapReason>(reason);
+    ctx->last_trap = static_cast<TrapReason>(reason & 0xFF);
     ctx->last_error = detail ? detail : "";
     if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
     std::abort();

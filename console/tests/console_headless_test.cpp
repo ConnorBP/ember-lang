@@ -6320,7 +6320,8 @@ static void sec_jit() {
         check(a.backend == 0, std::string(c.fixture) + ": the reference run is on the interpreter");
         check(b.backend != 0, std::string(c.fixture) + ": the cart is on the JIT (not a silent fallback: '" + b.reason + "')");
         // RC58: a drawing native that exhausts the budget traps right after it returns on the interpreter; the JIT
-        // traps at its next budget check (plan Stage 2 closes this).
+        // traps at its next budget check, and never when the native is the last operation before a return (tail
+        // position, e.g. a loop then rect(...);). Plan Stage 2 closes both; add tail fixtures in @on_tick and @entry then.
         xcheck(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends",
                c.xfail_native_budget);
         if (a.sig != b.sig && !c.xfail_native_budget) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());

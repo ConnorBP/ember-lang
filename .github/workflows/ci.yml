@@ -650,11 +650,11 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test
+            --target ember_pocket_native console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio)$' --output-on-failure
+          ctest -R '^(console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
