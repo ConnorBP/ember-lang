@@ -3,6 +3,41 @@
 **Status:** plan, 2026-12-20, revised the same day after review round 1 (section 12). Branch `plan/console-jit`
 (from `origin/master` 4df8ecc). Line references are to that commit.
 
+**Implementation status (2026-12-21):** Stages 0 and 1 are merged (PR #70). Stage 2, the review follow-ups and Stage 5
+are done on `feat/console-jit-default` (from `origin/master` f0bb387): the native frontends and `console_run` run carts on
+the JIT by default; the web stays on the interpreter. Open: the ANS13 device run (p99 under 8 ms with
+`EMBER_POCKET_PERF=1`), macos-arm64 CI, D1, Stage 4 and Stage 6 (TODO.md, "Console Carts on the JIT"). Deviations
+from this plan, each with the reason:
+
+1. **Section 13's flag placement.** `_catch_pad` is saved and restored by coroutines, so a pending trap would be swapped
+   on a switch, and an int32 elsewhere in the prefix moves baked offsets. `pending_trap_flag` is the padding byte at
+   offset 17 of `context_t` (static-asserted).
+2. **No `pending_detail` reserve.** It would allocate per hook call. The shim formats into a static buffer and
+   `raise_pending_trap` assigns the detail after recording reason, flag and budget.
+3. **The web is rebuilt** (Stage 5 edits `CMakeLists.txt`, a stamped input), so "Stage 5 needs no web rebuild" was wrong.
+4. **The community predicate** is a per-directory Market record read in `find_scripts_dir_file`, fail-closed on an
+   unreadable record; embedded and direct-file carts are decided first. The prototype keyed on `market_slug`, which is
+   set for every embedded cart, and needed an initialised `MarketHost`. The Market install writes a provisional
+   community record, then the cart, then the real flag, which is safe at every crash point.
+5. **Strikes (4.7 vs 13):** a stale marker always costs one interpreter load; a strike needs a crash record written by
+   the handler (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT on an alternate stack); "build id" is the executable's size and
+   mtime. A deterministic JIT hang leaves no record, so it alternates hang, interpreter, hang (open, TODO.md).
+6. **Stage 5's "p99 under 4 ms"** is stale; section 13's 8 ms (half the budget, three runs) stands.
+7. **Duplicate section numbers 31/32** were in `console_headless_test.cpp`, not this plan: renumbered 47/48. Sections 49
+   (native shims) and 50 (stack rule, fallback counters) are new; the duplicate section 5 is left.
+8. **Backend choice per load (4.8):** `ec_set_backend` is sticky, so the choice is made in `load_cart_into_core`, the one
+   choke point of every first boot, launch, menu return, bootloader reload and trap fallback.
+9. **An unwritable saves dir** cannot hold the marker; the JIT is still used with a warning.
+10. **The test-only throwing native** (`debug_throw`, switched by `debug::set_test_natives`) lives in the core, inert
+    unless a test enables it, so the node runs of the web modules can use it.
+11. **Backlog clamp:** `clamp_backlog(accum, tick_sec)` after each frame's tick loop drops catch-up beyond one tick,
+    which also closes the audio item (5) of the ROADMAP.
+12. **Coverage of the forbidden scripts:** `console/linux/test_headless.sh`, `test_live_run.sh` and `test_qemu_aarch64.sh`
+    cannot run on the dev machine; `pocket_backends_e2e` covers launch, save and frame parity on both backends, the trust
+    rule, the quarantine marker and PERF. All six `console/linux/test_*.sh` scripts were read: none compares stderr
+    exactly or lists the saves dir, so the new `backend:` line and the marker files need no edits. `test_live_run.sh`
+    has no replacement.
+
 **User decision, verbatim:** "They NEED TO USE JIT". Console carts must run on the native JIT, not the ThinIR
 interpreter (ROADMAP, "Ember Pocket on the ANS13: Carts on the JIT and Tick-Timed Audio", PR #61).
 
