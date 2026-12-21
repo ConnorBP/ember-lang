@@ -4,6 +4,7 @@
 #include "pocket_sdl.hpp"
 
 #include "display_core.hpp"
+#include "pocket_audio.hpp"
 #include "pocket_sdl_gl.hpp"
 
 #include "ember_console.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -36,41 +38,26 @@ namespace fs = std::filesystem;
 
 namespace ember::pocket {
 
-// ---- Polyphonic chiptune audio synth (8 voices, matches web/console/audio.js) ----
-struct Voice {
-    bool active = false;
-    bool is_music = false;
-    int wave = 0;           // 0=square, 1=pulse(25%), 2=triangle, 3=saw, 4=noise
-    double f0 = 440.0;
-    double f1 = 440.0;
-    double phase = 0.0;
-    double elapsed = 0.0;
-    double duration = 0.1;
-    double peak = 0.15;
-    uint32_t lfsr = 0xACE1u;
-    uint64_t born = 0;
-};
+// ---- Polyphonic chiptune audio (synth + tick-timed scheduler: pocket_audio.hpp) ----
+static_assert(AudioScheduler::kFields == ember::console::kAudioFields, "audio record layout");
 
 struct AudioSynth {
-    static constexpr int kSampleRate = 44100;
-    static constexpr int kMaxVoices = 8;
-
-    std::mutex mtx;
-    Voice voices[kMaxVoices];
-    uint64_t seq = 0;
+    AudioScheduler sched;
     SDL_AudioDeviceID dev = 0;
-    std::atomic<bool> muted{false};
 
     bool init() {
-        SDL_AudioSpec want{};
-        want.freq = kSampleRate;
+        const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
+        if (ev && std::strcmp(ev, "0") == 0) sched.even = false;
+        SDL_AudioSpec want{}, have{};
+        want.freq = AudioScheduler::kSampleRate;
         want.format = AUDIO_F32SYS;
         want.channels = 1;
         want.samples = 512;
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
-        dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+        dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
         if (dev == 0) return false;
+        sched.set_buffer_samples(have.samples);
         SDL_PauseAudioDevice(dev, 0);
         return true;
     }
@@ -82,123 +69,22 @@ struct AudioSynth {
         }
     }
 
-    void clear_voices() {
-        std::lock_guard<std::mutex> lock(mtx);
-        for (int i = 0; i < kMaxVoices; ++i) voices[i].active = false;
-    }
+    void clear_voices() { sched.clear_voices(); }
 
-    void queue_events(const int32_t* aq, int count, int music_from) {
-        if (!aq || count <= 0 || dev == 0 || muted.load(std::memory_order_relaxed)) return;
-        std::lock_guard<std::mutex> lock(mtx);
-        for (int i = 0; i < count; ++i) {
-            const int32_t* e = aq + i * ember::console::kAudioFields;
-            const int wave = e[0];
-            const double f0 = double(std::clamp(int(e[1]), 20, 20000));
-            const double f1 = double(std::clamp(int(e[2]), 20, 20000));
-            const double dur = double(std::clamp(int(e[3]), 1, 2000)) / 1000.0;
-            const int vol = std::clamp(int(e[4]), 0, 15);
-            const bool is_music = (i >= music_from);
-            if (vol <= 0) continue;
-
-            // Find free slot; otherwise steal oldest music voice, else oldest voice.
-            int slot = -1;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                if (!voices[v].active) { slot = v; break; }
-            }
-            if (slot < 0) {
-                int oldest_music = -1, oldest_any = 0;
-                for (int v = 0; v < kMaxVoices; ++v) {
-                    if (voices[v].born < voices[oldest_any].born) oldest_any = v;
-                    if (voices[v].is_music) {
-                        if (oldest_music < 0 || voices[v].born < voices[oldest_music].born) {
-                            oldest_music = v;
-                        }
-                    }
-                }
-                slot = (oldest_music >= 0) ? oldest_music : oldest_any;
-            }
-
-            Voice& dst = voices[slot];
-            dst.active = true;
-            dst.is_music = is_music;
-            dst.wave = wave;
-            dst.f0 = f0;
-            dst.f1 = f1;
-            dst.phase = 0.0;
-            dst.elapsed = 0.0;
-            dst.duration = dur;
-            dst.peak = (double(vol) / 15.0) * 0.18;
-            dst.lfsr = 0xACE1u ^ uint32_t(++seq * 2654435761u);
-            if (dst.lfsr == 0) dst.lfsr = 0xACE1u;
-            dst.born = seq;
-        }
+    void queue_events(const int32_t* aq, int count, int music_from, int64_t frame) {
+        if (dev == 0) return;
+        sched.queue(aq, count, music_from, frame);
     }
 
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
         if (!userdata || !stream || len <= 0) return;
         auto* self = static_cast<AudioSynth*>(userdata);
-        auto* out = reinterpret_cast<float*>(stream);
-        const int nsamples = len / int(sizeof(float));
-        std::memset(out, 0, size_t(len));
-        if (self->muted.load(std::memory_order_relaxed)) return;
-
-        std::lock_guard<std::mutex> lock(self->mtx);
-        const double dt = 1.0 / double(kSampleRate);
-        for (int i = 0; i < nsamples; ++i) {
-            double mix = 0.0;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                Voice& vc = self->voices[v];
-                if (!vc.active) continue;
-                if (vc.elapsed >= vc.duration) {
-                    vc.active = false;
-                    continue;
-                }
-                const double u = vc.elapsed / vc.duration;
-                const double freq = (vc.f0 == vc.f1)
-                    ? vc.f0
-                    : vc.f0 * std::pow(vc.f1 / vc.f0, u);
-                vc.phase += freq * dt;
-                if (vc.phase >= 1.0) vc.phase -= std::floor(vc.phase);
-
-                double sample = 0.0;
-                switch (vc.wave) {
-                    case 1:  // 25% pulse
-                        sample = (vc.phase < 0.25) ? 1.0 : -1.0;
-                        break;
-                    case 2:  // triangle
-                        sample = 1.0 - 4.0 * std::fabs(vc.phase - 0.5);
-                        break;
-                    case 3:  // sawtooth
-                        sample = 2.0 * vc.phase - 1.0;
-                        break;
-                    case 4:  // white noise (LFSR stepped with freq)
-                        if (vc.phase < freq * dt * 2.0) {
-                            uint32_t bit = ((vc.lfsr >> 0) ^ (vc.lfsr >> 2) ^
-                                            (vc.lfsr >> 3) ^ (vc.lfsr >> 5)) & 1u;
-                            vc.lfsr = (vc.lfsr >> 1) | (bit << 15);
-                        }
-                        sample = (vc.lfsr & 1u) ? 0.8 : -0.8;
-                        break;
-                    default: // 0: 50% square
-                        sample = (vc.phase < 0.5) ? 1.0 : -1.0;
-                        break;
-                }
-
-                // Envelope: 3ms attack, sustain to 70%, release to 100%.
-                double env = 1.0;
-                if (vc.elapsed < 0.003) {
-                    env = vc.elapsed / 0.003;
-                } else if (u > 0.7) {
-                    env = (1.0 - u) / 0.3;
-                }
-                mix += sample * vc.peak * env;
-                vc.elapsed += dt;
-            }
-            // Soft clip.
-            if (mix > 0.95) mix = 0.95;
-            if (mix < -0.95) mix = -0.95;
-            out[i] = float(mix);
-        }
+        const int n = len / int(sizeof(float));
+        const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        self->sched.note_callback(n, ns);
+        self->sched.render(reinterpret_cast<float*>(stream), n);
+        if (n * int(sizeof(float)) < len) std::memset(stream + n * sizeof(float), 0, size_t(len) - size_t(n) * sizeof(float));
     }
 };
 
@@ -673,8 +559,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F3) {
                         cycle_look();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
-                        synth.muted.store(!synth.muted.load(std::memory_order_relaxed),
-                                          std::memory_order_relaxed);
+                        synth.sched.muted.store(!synth.sched.muted.load(std::memory_order_relaxed),
+                                                std::memory_order_relaxed);
                     } else {
                         input.handle_key(ev.key.keysym.scancode, true);
                     }
@@ -854,7 +740,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int trc = ec_tick(cart_buttons);
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
-                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music());
+                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks);
             }
             if (ec_saves_dirty()) {
                 save_cart_saves(opt.saves_dir, current);
@@ -1072,6 +958,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     input.close_pad();
     synth.shutdown();
+    if (!opt.quiet && synth.sched.dropped() > 0) {
+        std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched.dropped());
+    }
     if (use_gl) {
         glp.close();   // DisplayGl::destroy, the context, the window: before SDL_Quit (radeonsi crashed at exit without it)
     } else {
