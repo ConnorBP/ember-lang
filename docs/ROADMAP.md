@@ -2153,3 +2153,66 @@ x86) remain documented above rather than queued here.
    offline play.
 7. **Schedule.** Starts now (2026-12-20) on its own branch, Last Ember first; the next master-to-Romi merge rebuilds
    the web modules as usual. The Steamworks board lands with the Steamworks overhaul, not before.
+
+## Ember Pocket on the ANS13: Carts on the JIT and Tick-Timed Audio (user-reported 2026-12-20)
+
+1. **Why.** The user played the ANS13 build (`feat/ans13-port`) on the device on 2026-12-20. Overall it plays
+   smoothly, but:
+   - the audio is "slightly chunky";
+   - Last Ember ("Ember Run") and Ridge Run (the hill climb) are "quite slow".
+
+   **User decision, verbatim: "They NEED TO USE JIT".** Console carts must run on the native JIT, not the ThinIR
+   interpreter.
+2. **Speed findings (measured on the device).**
+   - **Timings.** Headless, 1,800 ticks with scripted play, against a 16.7 ms budget:
+
+     | Cart | ANS13 | Desktop x64 |
+     |---|---|---|
+     | `last_ember` (game state not checked) | 4.0 ms/tick | 0.15 |
+     | `cinder_run` | 31.8 ms/tick | 1.15 |
+     | `ridge_run` (a frame dump confirms gameplay) | 59.8 ms/tick | 2.14 |
+   - **Hardware.** A plain C loop is only 4.9x slower on the device, but the carts are about 27x slower.
+   - **The cause.** Every cart runs in the ThinIR interpreter on every platform (`interpret_thin_i64_safe`,
+     `console/core/console_runtime.cpp`). No executable anonymous mapping exists on the host or the device.
+   - **Not the GPU.** The live quality ladder tried a lower display level in both slow carts and went back.
+   - **Slow motion.** The frontend runs at most 4 ticks per frame, with `dt` capped at 0.1 s, so an over-budget cart
+     plays in slow motion.
+3. **Carts on the JIT (plan first).**
+   - **Goal.** Native frontends and `console_run` run carts through the engine's JIT: x64 everywhere, and ARM64 on
+     Linux (ANS13), macOS and the ARM64 QEMU CI. The web keeps the interpreter, because WASM cannot allocate
+     executable memory.
+   - **Contract the plan must keep:**
+     - the per-tick step budget and its traps, with the same trap reasons and locations;
+     - the native allowlist and memory sandboxing for untrusted Market carts: JIT code must be no less safe than the
+       interpreter;
+     - frame-hash parity with the interpreter and the web on every pinned golden (`fb_fnv`, the `< 20,000` Last Ember
+       hashes, the audio pins);
+     - hot swap (`--swap`), saves, the boot watchdog and the market's trust rules.
+   - **Fallback.** The interpreter stays as a fallback where the JIT is unavailable, logged once.
+   - **Done when:**
+     - all three carts above fit the 16.7 ms budget on the ANS13;
+     - every console test passes with both the JIT and the interpreter.
+4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
+   maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
+   whether the 4-ticks-per-frame catch-up rule should change.
+5. **Audio findings.**
+   - **Threading is fine.** SDL already mixes on its own thread (`SDLAudioP2`: about 5% of one core, almost no
+     preemption), so a new thread would not help.
+   - **The cause.** On the device, SDL calls the callback in pairs every ~21.3 ms. That is the dmix period, 1024
+     frames at 48 kHz in `/storage/.config/asound.conf`, measured with a probe opened at the game's own spec.
+     `AudioSynth::queue_events` (`console/native/pocket_sdl.cpp`) starts each voice at the next callback, so notes
+     from ticks 16.7 ms apart land on a 21.3 ms grid.
+6. **Audio fix.** Build the native twin of the web's option A: `web/console/audio.js` `startTime(frame)`,
+   `plan_MUSIC_KIT.md` 2.7.
+   - **Timing.** Stamp each tick's records with its frame and start every voice on its exact sample: 735 samples per
+     tick at 44.1 kHz.
+   - **Re-anchoring.** Re-anchor when the frame goes backward, when a start is already late, or when it is more than
+     100 ms ahead. The lead must cover one device period; the web's fixed 12 ms is too short here.
+   - **Voice stealing.** Steal at the start sample by the web's rule: count the voices still sounding, and take the
+     oldest music voice first.
+   - **Default.** On by default natively, with an env switch to turn it off.
+   - **Tests.** An SDL-free scheduler test with irregular bursts (512, and 940/1024 in pairs) where onsets land exactly
+     735 samples apart, plus a host run through SDL's disk audio driver. The user judges it by ear on the device.
+7. **Schedule.** Both start now (2026-12-20): the audio fix on its own branch from `master`, the JIT work as a plan
+   first. The EmuELEC launcher fix-up (`ports_scripts/` plus `ports/emberpocket/`, root, SDL 2.28.5, glibc 2.36)
+   follows the port workflow.
