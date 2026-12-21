@@ -631,7 +631,13 @@ static void sec_migration() {
         const int r1 = load(b, 0);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         std::printf("    6000-global type-change swap with comments: %.1f ms\n", ms);
-        check(r0 == 0 && r1 == 1 && ms < 1500.0, "6000-global type-change swap with comments is fast (" + std::to_string(ms) + " ms)");
+        // AArch64 runs under qemu-user in CI (about 13x slower than the host: 2.3 s measured); a quadratic swap would still take minutes.
+#if defined(__aarch64__)
+        const double swap_limit_ms = 15000.0;
+#else
+        const double swap_limit_ms = 1500.0;
+#endif
+        check(r0 == 0 && r1 == 1 && ms < swap_limit_ms, "6000-global type-change swap with comments is fast (" + std::to_string(ms) + " ms)");
     }
     {   // const
         start_base();
