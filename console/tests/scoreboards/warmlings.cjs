@@ -263,6 +263,37 @@ module.exports = async function run(ctx) {
     say(on[2] === off[2] && on[1] !== off[1], 'online the results show the hint (their frame differs from the offline one)');
   }
 
+  // (f) the results name the posted total, not the score before the hug bonus: the hint strip (y = 121..129) prints
+  // g_lb_run_score, and the Cuddle Time beat's SCORE line counts up to the same total
+  function chkEndHint(s0, say) {
+    const SCORE_NUM = 'num(g_score - g_r_pts + min_i64(g_r_pts, g_r_t * 200))';
+    const shot = (online, moves, score, cs) => {
+      const c = load(cs || s0, online, winAt(150, moves, score));
+      c.tick(0);
+      let s = toResults(c);
+      const total = s.score, posted = s.lb.runScore;
+      const strip = H.rectHash(c.fb(), 24, 121, 112, 9);
+      const beat0 = H.rectHash(c.fb(), 30, 36, 100, 8);
+      c.run(40, 0);
+      s = c.tick(A);
+      c.run(60, 0);
+      s = c.tick(0);
+      return { total, posted, strip, beat0, beat: s.beat, cuddle: H.rectHash(c.fb(), 30, 52, 100, 8), pts: s.rpts };
+    };
+    const a = shot(true, 5, 300), b = shot(true, 9, 800), a2 = shot(true, 5, 300);
+    say(a.posted === a.total && b.posted === b.total && a.total !== b.total && a.total === 300 + 5 * PTS_HUG, 'two won houses with different totals (' + a.total + ', ' + b.total + ')');
+    say(a.strip === a2.strip && a.strip !== b.strip, 'the hint strip carries the number (same house same strip, another total another strip)');
+    say(shot(false, 5, 300).strip !== a.strip, 'offline the results draw no hint');
+    const ra = shot(true, 5, 300, H.hintRef(src, a.total)), rb = shot(true, 9, 800, H.hintRef(src, b.total));
+    say(a.strip === ra.strip && b.strip === rb.strip, 'the hint prints the posted total, hug bonus included (' + a.total + ' and ' + b.total + ')');
+    say(a.beat === 1 && b.beat === 1, 'the next beat is Cuddle Time');
+    const fix = (n) => src.replace(SCORE_NUM, 'num(' + n + ')');
+    const ca = shot(true, 5, 300, fix(a.total)), cb = shot(true, 9, 800, fix(b.total));
+    say(a.cuddle === ca.cuddle && b.cuddle === cb.cuddle, 'Cuddle Time\'s SCORE line reaches the posted total (' + a.total + ' and ' + b.total + ')');
+    const before = shot(true, 5, 300, fix(a.total - a.pts));
+    say(before.cuddle !== a.cuddle, 'and that is not the score before the bonus (' + (a.total - a.pts) + ')');
+  }
+
   H.verify(check, 'offline: SELECT never opens the board; the lane keeps the basket', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }', 'if (btnp(SELECT)) { lb_ui_open_browse(0); return; }'] },
     { name: 'dropping the lb_available() guard on the results SELECT', patches: ['if (btnp(SELECT) && g_r_t >= RESULTS_A_GUARD && lb_available() != 0) { lb_ui_open_run(); return; }', 'if (btnp(SELECT) && g_r_t >= RESULTS_A_GUARD) { lb_ui_open_run(); return; }'] },
@@ -284,8 +315,14 @@ module.exports = async function run(ctx) {
     { name: 'a lost house that posts its score', patches: ['lb_ui_run_end(g_r_won ? g_score : 0, 0);', 'lb_ui_run_end(g_score + 1, 0);'] },
     { name: 'the resume path opening the latch too', patches: ['        g_end = goals_met() ? 1 : 2;\n        begin_results();\n        return;', '        g_end = goals_met() ? 1 : 2;\n        begin_results();\n        lb_ui_run_end(g_r_won ? g_score : 0, 0);\n        return;'] },
   ]);
+  H.verify(check, 'the results hint names the posted total and Cuddle Time shows it', chkEndHint, src, [
+    { name: 'the plain hint on the results', patches: ['{ lb_end_hint(121); }', '{ lb_ui_draw_hint(121); }'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'the hint naming the score before the hug bonus', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_score - g_r_pts);'] },
+    { name: 'Cuddle Time showing the score without the bonus', patches: ['num(g_score - g_r_pts + min_i64(g_r_pts, g_r_t * 200))', 'num(g_score - g_r_pts)'] },
+  ]);
   H.verify(check, 'the hint shows online on the title and the results, never offline', chkHint, src, [
-    { name: 'no hint on the results', patches: ['    if (g_r_t >= RESULTS_A_GUARD) { lb_ui_draw_hint(121); }\n', ''] },
+    { name: 'no hint on the results', patches: ['    if (g_r_t >= RESULTS_A_GUARD) { lb_end_hint(121); }\n', ''] },
     { name: 'no hint on the title', patches: ['    lb_ui_draw_hint(56);\n', ''] },
   ]);
 };

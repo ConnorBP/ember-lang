@@ -106,7 +106,7 @@ fn draw_results() {
     else if (b == 3) { draw_beat_star(); }
     else if (b == 4) { draw_beat_parcel(); }
     else { draw_beat_hearts(); }
-    if (g_r_t >= RESULTS_A_GUARD) { lb_ui_draw_hint(121); }
+    if (g_r_t >= RESULTS_A_GUARD) { lb_end_hint(121); }
     if (beat_done() && (frame() / 20) % 2 == 0) { center_text("A: NEXT", 133, FROST, -1); }
 }
 
@@ -124,7 +124,7 @@ fn draw_beat_summary() {
 
 fn draw_beat_cuddle() {
     center_text("CUDDLE TIME", 34, GLOW, EMBER);
-    at(30, 52, FROST); text("MOVES LEFT "); num(g_r_hugs);
+    at(30, 52, FROST); text("SCORE "); num(g_score - g_r_pts + min_i64(g_r_pts, g_r_t * 200));
     at(30, 64, AMBER); text("+"); num(min_i64(g_r_pts, g_r_t * 200)); text(" POINTS");
     for (let mut i: i64 = 0; i < min_i64(g_r_hugs, g_r_t / 4); i += 1) {
         spr(S_ICON_HEART, 20 + (i % 15) * 8, 86 - (i / 15) * 10 - ((g_r_t + i * 3) % 12 < 6 ? 2 : 0), 0);
