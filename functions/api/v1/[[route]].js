@@ -4,7 +4,7 @@
 // Merges static env.ASSETS catalog with optional env.EMBER_MARKET_KV dynamic uploads and falls back
 // cleanly to static read-only mode when KV is unbound. Pure 7-bit ASCII.
 
-const OFFICIAL_PUBKEY_HEX = 'a6a67077476a058332ad81d2e7d6e40ca5b1b6a225df6d4fb330c9b052d62acf';
+const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
 const MAX_SOURCE_BYTES = 1048576;
 const MAX_ICON_BYTES = 262144;
 const MAX_BODY_BYTES = 1572864;
