@@ -1,0 +1,13 @@
+# emberpocket.gptk - OPTIONAL gptokeyb mapping for Ember Pocket (used only when emberpocket/use_gptokeyb exists or
+# EMBER_POCKET_GPTOKEYB=1). Turns the pad into the keys the Ember Pocket frontend already understands
+# (arrows, Z = A, X = B, Enter = Start, Shift = Select). Not needed when the pad is recognised as an SDL game controller.
+# UNVERIFIED on the ANS13: the key names below follow gptokeyb's usual config syntax; if a button does nothing, the
+# gamecontrollerdb.txt route (see README.txt, "Buttons do nothing") is the supported fix.
+up = up
+down = down
+left = left
+right = right
+a = z
+b = x
+start = enter
+back = shift
