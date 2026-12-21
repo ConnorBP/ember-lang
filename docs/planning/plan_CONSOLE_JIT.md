@@ -334,8 +334,10 @@ every line):
 ARM64 (QEMU cortex-a35 and the ANS13, 600 ticks): 12 carts MATCH; `homefire`, `ridge_run`, `steamworks`, `updraft`
 FALLBACK (GA-PLAT-01). ANS13 600-tick means, interpreter -> JIT: blaze_maze 10.7 -> 0.88, cinder_run 34.5 -> 1.03,
 ember_pinball 14.8 -> 0.70, ember_pong 6.2 -> 0.31, hello 0.17 -> 0.05, iron_crater 13.4 -> 0.65, last_ember 3.8 ->
-0.22, launcher 3.2 -> 0.31, mosskeep **45.8** -> 1.65 (mosskeep is also over budget today), remaining rows in
-Appendix B.
+0.22, launcher 3.2 -> 0.31, mosskeep **45.8** -> 1.65, sunward 9.6 -> 1.03, tidewatch 16.7 -> 0.73, warmlings 10.0
+-> 0.45 (Appendix B). Three more carts are over budget on the device today and not only the two in the ROADMAP:
+mosskeep (45.8 ms), ridge_run (71.2 ms at 600 ticks) and steamworks (33.5 ms, falls back until Stage 3), with
+tidewatch at the edge (16.7 ms).
 
 The full console headless suite (`console_headless_test`, 3,361 checks: goldens for last_ember @600/1800/3600,
 hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT on the host: all pass except one,
@@ -351,7 +353,7 @@ hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT on t
 | t4 division by zero | `8:32 @on_tick: divide by zero: integer division by zero` | same |
 | t5 unbounded recursion | `2:32 @on_tick: stack overflow: call depth exceeded` | same |
 | t6 casts, shifts, `MIN / -1` | 7 identical `tracen` values, `18:12 division overflow` | same |
-| t7b 32 KiB frames, recursion in `@entry` | `6:12 @entry: stack overflow` at units 3,068,681 | same (8 MiB stack) |
+| t7b 32 KiB frames, recursion in `@entry` | `6:12 @entry: stack overflow` at units 3,068,681 | same (8 MiB stack; host and device) |
 
 ### 5.4 Is the JIT alone enough on the device? Yes
 
@@ -571,4 +573,25 @@ ridge_run on the device; the shipped cart is not changed.
 
 ## Appendix B. ANS13 600-tick comparison, all carts
 
-(filled from `/tmp/cjit/cmp_device.txt`)
+Device ANS13, 600 ticks of the 5.1 input, the prototype binary (`console_run2`), interpreter vs JIT with trap
+locations. "jit" for a fallback row is the interpreter again (the whole cart fell back). Hash, units, audio count and
+saves0 were equal for every row.
+
+| Cart | interp ms/tick | jit ms/tick | speed-up | status | max / avg units | fnv @600 |
+|---|---|---|---|---|---|---|
+| blaze_maze | 10.73 | 0.88 | 12x | MATCH | 219225 / 89214 | `74e9a500` |
+| cinder_run | 34.47 | 1.03 | 33x | MATCH | 129226 / 113614 | `3e7b3b18` |
+| ember_pinball | 14.77 | 0.70 | 21x | MATCH | 275425 / 229310 | `597b903c` |
+| ember_pong | 6.17 | 0.31 | 20x | MATCH | 56548 / 43537 | `09ee6360` |
+| hello | 0.17 | 0.05 | 3x | MATCH | 1881 / 1879 | `f7a174af` |
+| homefire | 6.99 | 7.04 | - | interpreter fallback (`rebuild`, GA-PLAT-01) | 56859 / 19167 | `e34a2a30` |
+| iron_crater | 13.45 | 0.65 | 21x | MATCH | 235193 / 88985 | `f737c468` |
+| last_ember | 3.78 | 0.22 | 17x | MATCH | 93540 / 68106 | `44249489` |
+| launcher | 3.19 | 0.31 | 10x | MATCH | 14086 / 13969 | `60c6ec6c` |
+| mosskeep | 45.78 | 1.65 | 28x | MATCH | 491712 / 295597 | `6b01d563` |
+| ridge_run | 71.19 | 64.37 | - | interpreter fallback (`h_line`, GA-PLAT-01) | 377199 / 338943 | `b586e7fd` |
+| steamworks | 33.48 | 35.98 | - | interpreter fallback (`react_water_lava`, GA-PLAT-01) | 446000 / 79741 | `c4262427` |
+| sunward | 9.61 | 1.03 | 9x | MATCH | 125530 / 51326 | `342c1b65` |
+| tidewatch | 16.67 | 0.73 | 23x | MATCH | 235592 / 75664 | `ed9daf2c` |
+| updraft | 7.84 | 7.97 | - | interpreter fallback (`em_ledge`, GA-PLAT-01) | 122308 / 48579 | `f7d266df` |
+| warmlings | 9.96 | 0.45 | 22x | MATCH | 87987 / 31672 | `28e0d523` |
