@@ -23,9 +23,11 @@ const ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 
 // the two guard rooms, each entered by walking in at its door
 const SPECS = [
   { name: 'H2', prog: 1, from: 4, fx: 6, room: 5, pick: () => true, win: 8 },
-  { name: 'L4floor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.y >= 100, glide: true },
+  { name: 'L4safeDoor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.x > 80, glide: true, doorOnly: true },      // layout g: walked in at L4's door (east), the safe stack's guard at the far east end of the stack; the way on is under the stacks and a Flutter climb past it
   { name: 'H2west', prog: 1, from: 8, fx: 140, fy: 80, dir: R, room: 5, pick: () => true, win: 4 },        // the same guard from the west door: walked in from L1's east door, onto the shelf, then down the shaft
-  { name: 'L4stack', prog: 1, start: [10, 36, 80], room: 10, pick: (e) => e.y < 100, leave: true },      // the stack's guard: Romi lands on the stack top; the play is to leave inside its tell
+  { name: 'L4unsafeDoor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.x < 60, glide: true, doorOnly: true },      // the same walk-in, the unsafe (west) stack's guard
+  { name: 'L4safe', prog: 1, start: [10, 84, 80], room: 10, pick: (e) => e.x > 80 },      // Romi on the safe stack's top at the landing band (x 68..92)
+  { name: 'L4unsafe', prog: 1, start: [10, 34, 80], room: 10, pick: (e) => e.x < 60, leave: true },      // the unsafe stack: Romi on its top at the landing band (x 27..39), 8..15 px from its guard
 ];
 // walk LEFT from (from, fx) until the room is `room`
 function enter(X, spec) {
@@ -55,6 +57,9 @@ function family(full) {
 }
 // stateful plays: review 2's ratchet loop; walk to x then a B metronome of period P (a fixed period meets an opening if nothing stops it: the spent rule does);
 // walk to x then a hop every H and B every P
+// the x of Romi measured from the door the walk starts at (WEST-FAMILY-VACUOUS): the east-door members walk LEFT and compare px; the west-door members walk RIGHT and compare the mirrored px (154 - px), so the same
+// 'walk to x, then B / hop' plays run from the west door instead of standing on the shelf
+const mx = (s, c) => (c.dir === R ? 154 - s.x / 256 : s.x / 256);
 function stateful(xs) {
   const out = [];
   out.push({ name: 'rv2 ratchet loop', f: (t, s, c) => {
@@ -63,10 +68,10 @@ function stateful(xs) {
     if (c.ph === 0) { if (z === 1) { c.ph = 1; c.n = 0; return 0; } return x > gx + 12 ? L : 0; }
     c.n++; if (c.n >= 90) c.ph = 0; return x < 146 ? R : 0; } });
   for (const x of xs) for (const P of [19, 23, 27, 31, 37, 45, 52, 60, 68, 74, 78, 82, 86, 92, 100, 110, 120]) out.push({ name: 'walk to ' + x + ' then B/' + P, f: (t, s, c) => {
-    if (!c.at) { if (s.x / 256 > x) return L; c.at = t; return L; }
+    if (!c.at) { if (mx(s, c) > x) return c.dir; c.at = t; return c.dir; }
     return ((t - c.at) % P === 0) ? B : 0; } });
   for (const x of xs.filter((v, i) => i % 2 === 0)) for (const H of [24, 40]) for (const P of [60, 68, 74, 78, 82, 86, 92, 110]) out.push({ name: 'walk to ' + x + ' then hop/' + H + ' B/' + P, f: (t, s, c) => {
-    if (!c.at) { if (s.x / 256 > x) return L; c.at = t; return L; }
+    if (!c.at) { if (mx(s, c) > x) return c.dir; c.at = t; return c.dir; }
     const u = t - c.at; return ((u % H === 0) ? A : 0) | ((u % P === 0) ? B : 0); } });
   return out;
 }
@@ -183,4 +188,5 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
   return { dead, hurts, hits, t, s };
 }
 
-module.exports = { mk, ents, SPECS, enter, family, stateful, allMembers, everyMember, isMash, DEFAULT_NAMES, runOne, human, DIRS };
+const spec = (name) => { const r = SPECS.find((x) => x.name === name); if (!r) throw new Error('no guard spec ' + name); return r; };
+module.exports = { spec, mk, ents, SPECS, enter, family, stateful, allMembers, everyMember, isMash, DEFAULT_NAMES, runOne, human, DIRS };

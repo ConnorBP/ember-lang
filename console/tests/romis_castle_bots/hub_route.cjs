@@ -280,7 +280,7 @@ class Runner {
   // before a leap onto a short floor with a guard on it (a stack): wait, standing off its row, until the guard walks to the far end of its patrol (its post, away from the
   // landing), so the landing is as far from its spear as the stack allows; the decision is made on the view `react` ticks old
   waitGuardEnd(node) {
-    if (!(node.x1 - node.x0 < 40 && node.feet < 120)) return;
+    if (!this.stackNode(node)) return;
     const gi = [0, 1, 2, 3, 4, 5].find((i) => this.s['e' + i + 'k'] === 7 && Math.abs(this.s['e' + i + 'y'] + 12 - node.feet) <= 6);
     if (gi === undefined) return;
     const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0;
@@ -292,7 +292,9 @@ class Runner {
     }
   }
   // Romi stands on a short floor (a book stack, under 40 px): a guard here is passed, not fought: land, then leave inside its tell
-  onStack() { const n = this.locate(); return !!n && n.x1 - n.x0 < 40 && n.feet < 120; }
+  // a stack: a floor line above the room's floor that a Thimble Guard stands on (round 5: the safe stack of L4 is 80 px long, so the old 'under 40 px' test no longer found it and the bot fought the guard at the stack's west edge and stepped back off it)
+  stackNode(n) { return !!n && n.feet < 120 && [0, 1, 2, 3, 4, 5].some((i) => this.s['e' + i + 'k'] === 7 && Math.abs(this.s['e' + i + 'y'] + 12 - n.feet) <= 6); }
+  onStack() { return this.stackNode(this.locate()); }
   hurry() { for (const t of this.threats(66)) if (t.k === 7) return true; return false; }
   // the Thimble Guard as a player plays it (plan 2.5, I5): every decision is made on the screen `react` ticks ago, and every input lands `lag` ticks late.
   //   patrol: walk toward it; blue shield (the tell): back away `bk` ticks, then stand facing it; spear out: stand; shield down (open): turn if needed, then one cast;
