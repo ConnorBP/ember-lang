@@ -2161,7 +2161,7 @@ x86) remain documented above rather than queued here.
      calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (`dive_finish`). The clock is
      saved in slot 9 as ticks + 1, once a second of a dive and at every `save_progress`, so a reload loses at most a
      second of it; a legacy save (progress, slot 9 empty) is untimed and posts nothing. The Warden's score is also saved
-     in slot 10 until the board accepts a post of it, and the title offers it again after any reload (SELECT opens
+     in slot 10 until the board accepts a post of it, and the title offers it again (after a reload or on the way back; SELECT opens
      initials entry, the hint reads `SEL: BOARD <score>`), so leaving the victory screen, being offline there or a failed
      post does not lose it. The dive score is not ranked, because zone hopping farms it.
    - `sunward`: the campaign total of the best victory score of each stage, kept in new slots 9..16. A victory raises that
