@@ -507,6 +507,18 @@ module.exports = async function run(ctx) {
     say(s.wdwait === 0 && g.saves()[10] === want && s.lb.runOpen && s.lb.runScore === want, 'an error that arrives on the title keeps the score and offers it again (latch ' + s.lb.runOpen + ')');
     s = g.tick(SELECT);
     say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'and SELECT opens initials entry for it');
+    // the title's hint is the plain one while the post is awaited, even though the run's score is still the posted one:
+    // the title is entered straight from the harbour with the post in flight (a reference fresh boot is loaded last,
+    // because the module is shared by every loaded cart)
+    const h = load(s0, true);
+    inFlight(h);
+    s = toTitle(h);
+    s = h.run(3, 0);
+    const awaited = H.rectHash(h.fb(), 24, 38, 112, 9), awaitedScore = s.lb.runScore, awaitedWait = s.wdwait, awaitedSaved = s.wdpost;
+    const fresh = load(s0, true);
+    fresh.tick(0); fresh.run(3, 0);
+    say(s.mode === M_TITLE && awaitedSaved === want && awaitedScore === want && awaitedWait === 1 && awaited === H.rectHash(fresh.fb(), 24, 38, 112, 9),
+      'with the post awaited the title shows the plain hint, not the score (wait ' + awaitedWait + ', saved ' + awaitedSaved + ', run score ' + awaitedScore + ')');
   }
 
   // (f) the campaign clock is saved during a dive, charged ahead, so a reload can cost time and never refunds it:
@@ -695,6 +707,7 @@ module.exports = async function run(ctx) {
   ]);
   H.verify(check, 'the Warden\'s post is followed by the cart while a new dive starts, ends or fails', chkInFlight, src, [
     { name: 'the cart not noticing a queued post (no wait flag)', patches: ['    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }\n', ''] },
+    { name: 'the score hint on the title while the post is awaited (the !g_wd_wait half of the condition removed)', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }', 'if (g_wd_post > 0) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }'] },
     { name: 'a title re-arm while the post is awaited (guard removed)', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }', 'if (g_wd_post > 0) { lb_ui_run_end(g_wd_post, 0); }'] },
     { name: 'an error that leaves the wait set', patches: ['        g_wd_wait = false;\n        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }\n    }\n}', '    }\n}'] },
     { name: 'an error on the title that does not offer the score again (no re-arm)', patches: ['        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }\n', ''] },
