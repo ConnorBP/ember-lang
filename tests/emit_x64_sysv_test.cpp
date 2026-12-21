@@ -9,6 +9,7 @@
 #include "thin_lower.hpp"
 #include "thin_emit.hpp"
 #include "regalloc.hpp"
+#include "trap_detail_intern.hpp"
 
 #include <csetjmp>
 #include <cmath>
@@ -92,6 +93,19 @@ static int64_t n_slice_split(int64_t a, int64_t b, int64_t c, int64_t d, int64_t
     return s;
 }
 
+// Natives for the native_budget_recheck cases: they reach the context through a file-static pointer.
+static context_t* g_tctx = nullptr;
+static int64_t n_burn(int64_t k) {                      // charges k units (saturating at 0), returns 7
+    g_tctx->budget_remaining = g_tctx->budget_remaining > k ? g_tctx->budget_remaining - k : 0;
+    return 7;
+}
+static int64_t n_pend() {                               // raises a pending trap, returns 9
+    raise_pending_trap(g_tctx, TrapReason::OutOfMemory, "test pending");
+    return 9;
+}
+static int64_t n_ret42() { return 42; }
+static double  n_retf() { return 2.5; }
+
 // Trap stub verifying 16B stack alignment with movaps!
 static void aligned_trap_stub(context_t* ctx, TrapReason reason, const char* detail) {
     alignas(16) volatile double aligned_buf[2] = {0.0, 0.0};
@@ -112,6 +126,7 @@ struct Module {
     context_t ctx_rt;
     CodeGenCtx cg;
 
+    bool build_recheck = false;   // CodeGenCtx::native_budget_recheck for the next build()
     bool build(const std::string& src, bool regalloc = false, bool with_trap = false) {
         auto lr = tokenize(src, "<emit_x64_sysv_test>");
         if (!lr.ok) { std::printf("LEX: %s\n", lr.error.c_str()); return false; }
@@ -146,6 +161,7 @@ struct Module {
             cg.trap_stub = reinterpret_cast<void*>(&aligned_trap_stub);
             cg.emit_budget_checks = true;
             cg.emit_depth_checks = true;
+            cg.native_budget_recheck = build_recheck;
         }
         fns.clear();
         fns.reserve(prog.funcs.size());
@@ -495,6 +511,127 @@ int main() {
             const CompiledFn& lc = find("caller_leaf");
             ck(int64_t(lc.stack_bytes) >= 16 + prologue_frame(lc),
                "stack_bytes of a plain caller is at least frame + 16");
+        }
+    }
+
+
+    // 13. CodeGenCtx::native_budget_recheck (plan_CONSOLE_JIT.md Stage 2) and the pending-trap flag.
+    {
+        // 13a. context_t: the flag lives in the padding byte at offset 17 and the writers keep it in step.
+        {
+            context_t c;
+            c.budget_remaining = 1234;
+            ck(context_offsets::pending_trap_flag() == 17, "[13a] pending_trap_flag is at offset 17");
+            raise_pending_trap(&c, TrapReason::OutOfMemory, "first");
+            ck(c.pending_trap_flag == uint8_t(TrapReason::OutOfMemory) && c.pending_trap == TrapReason::OutOfMemory,
+               "[13a] raise_pending_trap sets the flag to the reason ordinal");
+            ck(c.pending_budget_left == 1234 && c.budget_remaining == 0,
+               "[13a] raise_pending_trap records the budget BEFORE saturating it");
+            raise_pending_trap(&c, TrapReason::BudgetExceeded, "second");
+            ck(c.pending_trap_flag == uint8_t(TrapReason::OutOfMemory) && c.pending_detail == "first" && c.pending_budget_left == 1234,
+               "[13a] a second raise changes nothing (first one wins)");
+            c.reset_for_call();
+            ck(c.pending_trap_flag == 0 && c.pending_trap == TrapReason::None && c.pending_budget_left == 0 && c.pending_detail.empty(),
+               "[13a] reset_for_call clears the flag, reason, budget record and detail");
+            raise_pending_trap(&c, TrapReason::OutOfMemory, "again");
+            clear_pending_trap(&c);
+            ck(c.pending_trap_flag == 0 && c.pending_trap == TrapReason::None, "[13a] clear_pending_trap zeroes the flag");
+            set_pending_trap_carried(&c, TrapReason::OutOfMemory, "carried", 77);
+            ck(c.pending_trap_flag == uint8_t(TrapReason::OutOfMemory) && c.pending_budget_left == 77 && c.pending_detail == "carried",
+               "[13a] set_pending_trap_carried installs reason, flag, detail and budget");
+        }
+        auto reg_recheck_natives = [](std::unordered_map<std::string, NativeSig>& natives) {
+            auto add = [&](const char* name, Type ret, std::vector<Type> params, void* fn) {
+                NativeSig sig; sig.ret = std::move(ret); sig.params = std::move(params); sig.fn_ptr = fn;
+                natives[name] = std::move(sig);
+            };
+            auto I64 = make_prim(Prim::I64);
+            add("n_burn", I64, {I64}, (void*)&n_burn);
+            add("n_pend", I64, {}, (void*)&n_pend);
+            add("n_ret42", I64, {}, (void*)&n_ret42);
+            add("n_retf", make_prim(Prim::F64), {}, (void*)&n_retf);
+            add("n_make_pair8", [] { Type t; t.prim = Prim::Void; t.struct_name = "Pair8"; return t; }(),
+                {make_prim(Prim::I32), make_prim(Prim::I32)}, (void*)&n_make_pair8);
+        };
+        const std::string src = R"(
+            struct Pair8 { a: i32; b: i32; }
+            fn tail_burn() -> i64 { n_burn(1000); return 5; }
+            fn two_burn() -> i64 { n_burn(1000); n_ret42(); return 5; }
+            fn pend() -> i64 { n_pend(); return 5; }
+            fn ret42() -> i64 { return n_ret42(); }
+            fn retf() -> i64 { return (n_retf() * 4.0) as i64; }
+            fn pair() -> i64 { let p: Pair8 = n_make_pair8(12, 34); return p.a * 100 + p.b; }
+        )";
+        // Runs `name` on a fresh budget; reports whether it trapped, and fills the result / reason / detail.
+        struct Out { bool trapped = false; int64_t r = 0; double f = 0; TrapReason reason = TrapReason::None; std::string detail; };
+        auto go = [&](Module& m, const char* name, int64_t budget) {
+            Out o;
+            m.ctx_rt.reset_for_call();
+            m.ctx_rt.budget_remaining = budget;
+            g_tctx = &m.ctx_rt;
+            if (EMBER_SETJMP(m.ctx_rt.checkpoint) == 0) {
+                o.r = ember_call_void(m.table[m.slots[name]], &m.ctx_rt);
+            } else {
+                o.trapped = true;
+            }
+            o.reason = effective_trap(m.ctx_rt);
+            o.detail = effective_trap_detail(m.ctx_rt);
+            return o;
+        };
+        // 13b. recheck on: the tail-position native that exhausts the budget traps AT the native.
+        {
+            Module m;
+            reg_recheck_natives(m.natives);
+            m.build_recheck = true;
+            ck(m.build(src, true, true), "[13b] recheck module compiles");
+            Out o = go(m, "tail_burn", 100);
+            ck(o.trapped && o.reason == TrapReason::BudgetExceeded && o.detail == "budget exceeded (work charged by native 'n_burn')",
+               ("[13b] tail-position native exhausting the budget traps with the native's name (detail: " + o.detail + ")").c_str());
+            o = go(m, "two_burn", 100);
+            ck(o.trapped && o.detail == "budget exceeded (work charged by native 'n_burn')",
+               "[13b] the FIRST native that exhausted the budget is named (not the later one)");
+            o = go(m, "tail_burn", 100000);
+            ck(!o.trapped && o.r == 5, "[13b] a native that leaves the budget positive does not trap");
+            o = go(m, "pend", 100000);
+            ck(o.trapped && o.reason == TrapReason::OutOfMemory && m.ctx_rt.last_trap == TrapReason::OutOfMemory
+               && o.detail == "test pending",
+               "[13b] a pending trap is delivered right after the native, with the flag's reason (not BudgetExceeded)");
+            o = go(m, "ret42", 100000);
+            ck(!o.trapped && o.r == 42, "[13b] the check preserves a native's rax result");
+            o = go(m, "retf", 100000);
+            ck(!o.trapped && o.r == 10, "[13b] the check preserves a native's xmm0 result (2.5 * 4 == 10)");
+            o = go(m, "pair", 100000);
+            ck(!o.trapped && o.r == 1234, "[13b] the check preserves a small struct return (rax, rdx)");
+            // The interned detail is stable, and survives the module's code being freed.
+            const char* d1 = intern_native_budget_detail("n_burn");
+            const char* d2 = intern_native_budget_detail("n_burn");
+            ck(d1 == d2 && std::string(d1) == "budget exceeded (work charged by native 'n_burn')",
+               "[13b] intern_native_budget_detail returns one stable pointer");
+        }
+        // 13c. the second module traps after the first module's code was freed.
+        {
+            {
+                Module first;
+                reg_recheck_natives(first.natives);
+                first.build_recheck = true;
+                (void)first.build(src, true, true);
+            }
+            Module second;
+            reg_recheck_natives(second.natives);
+            second.build_recheck = true;
+            ck(second.build(src, true, true), "[13c] second module compiles");
+            Out o = go(second, "tail_burn", 100);
+            ck(o.trapped && o.detail == "budget exceeded (work charged by native 'n_burn')",
+               "[13c] last_error reads correctly after another module's code was freed");
+        }
+        // 13d. recheck off: the old behaviour (the trap waits for the next budget check; none follows here).
+        {
+            Module m;
+            reg_recheck_natives(m.natives);
+            m.build_recheck = false;
+            ck(m.build(src, true, true), "[13d] recheck-off module compiles");
+            Out o = go(m, "tail_burn", 100);
+            ck(!o.trapped && o.r == 5, "[13d] native_budget_recheck = false keeps the old behaviour (returns 5)");
         }
     }
 
