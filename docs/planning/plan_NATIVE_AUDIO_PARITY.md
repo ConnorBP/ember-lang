@@ -652,7 +652,7 @@ With the port:
 
 ### 5.5 Listening clips (not committed)
 
-Thunder and normal play, web against native against port, written by `compare.cjs clip` (paths in the hand-off).
+Thunder and normal play, web against native against port, written by `compare.cjs clip` (written under a scratch directory, not committed).
 After the engine change, the same clips come from the new engine for the user's A/B, then the user listens on the
 ANS13 (the TODO item's done-criterion).
 
@@ -835,19 +835,29 @@ and render-thread items (6), and the questions in section 8. The TODO item and R
    The synth renders at the rate SDL returns (`have.freq`). If that is outside 22,050 to 96,000 Hz, the device is reopened at
    48,000 without the flag and SDL converts. The WASAPI and CoreAudio behaviour is not verified (no such host here); the
    design does not depend on it.
-   - Measured on the build host (SDL 2.26.5, planner): pulseaudio and pipewire report 48,000 from `SDL_GetDefaultAudioInfo`;
-     ALSA's `default` returns -1 ("not supported"), and every backend echoes the requested rate under the allow flag. So on
-     ALSA nothing in SDL reveals the device rate, and the ANS13 build links the sysroot's **SDL 2.0.9** headers, where the
-     function does not exist (`objdump -T` shows 0 references). The ANS13 gets 48 kHz from the plain default, which matches
-     dmix, so `plug` inserts no rate converter.
+   - Measured on the build host (SDL 2.26.5, review): on pulseaudio `SDL_GetDefaultAudioInfo` returns the default sink's real
+     rate (44,100 here, whatever `pactl list sinks short` shows); on pipewire it returns success with a frequency of 0, which
+     falls through to the plain 48,000; ALSA's `default` returns -1 ("not supported"), and on ALSA through `plug` SDL echoes
+     whatever rate is requested, with or without the allow flag (even 192,000). So on ALSA nothing in SDL reveals the device
+     rate. The ANS13 build links the sysroot's **SDL 2.0.9** headers, where the function does not exist (`objdump -T` shows 0
+     references), so it takes the 48,000 default. That equals the ANS13's dmix rate (measured), so `plug` should insert no rate
+     converter; this is **expected, not yet confirmed on the device**.
    - Why 48,000: alsa-lib's dmix default, the ANS13's dmix (measured), PulseAudio and PipeWire defaults, and most WASAPI and
      CoreAudio devices. A wrong guess costs one resampling step, today's situation reversed; the env var fixes it per device.
-   - Linking rule: a build against SDL 2.24 or later headers that is linked bind-now needs SDL 2.24 or later at run time.
-     This project's Linux builds bind lazily and the old-glibc builds never reference the symbol.
-2. **A new stdout line** `AUDIO driver=... rate=... requested=... source=env|sdl-default|default|fallback buffer=...`, printed
-   once after the device opens (not with `--quiet`). `hw_params` reads 48,000 before and after this change (dmix), so it
-   cannot show that `plug` stopped resampling; this line can. No test script compares the SDL run's whole stdout.
-3. **The scheduler at any rate.** The rate is a constructor argument (default 44,100, so 44.1 kHz behaviour is bit-identical):
+   - Linking rule: on Linux with GCC or Clang, `SDL_GetDefaultAudioInfo` is declared weak, so a build against SDL 2.24 or later
+     headers still runs on an older libSDL2 even when bound eagerly (`-z now`, `LD_BIND_NOW=1`): the reference resolves to null
+     and the default of 48,000 is used. (A plain reference made the binary need SDL 2.24 at load time under eager binding; the
+     PortMaster zip is built on `ubuntu-latest` against the distribution's SDL headers, which are newer than 2.0.9.)
+     `release.yml` checks that the aarch64 binary's reference is `WEAK`. Other platforms keep the version check at run time.
+2. **A new stdout line** `AUDIO driver=... rate=... requested=... have=... hw=... source=env|sdl-default|default|fallback buffer=...`,
+   printed once after the device opens (not with `--quiet`). `rate=` is the scheduler's own rate (what the synth renders at),
+   `have=` what SDL reports (on ALSA this only echoes the request), `hw=` the running ALSA hardware stream's rate read from
+   `/proc/asound/card*/pcm*p/sub*/hw_params` after the device is unpaused (0 = unknown, other drivers), and `buffer=` the
+   requested callback size (SDL keeps it without `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`; it is not the device period). `rate=` equal
+   to `hw=` means nothing resamples; if they differ the host prints a warning naming `EMBER_POCKET_AUDIO_RATE=<hw>`. An ALSA
+   handheld whose dmix runs at 44,100 needs that variable. `test_qemu_oldglibc.sh` step 4 asserts `rate=48000` by default and
+   `rate=32000` with `EMBER_POCKET_AUDIO_RATE=32000`.
+3. **The scheduler at any rate.** The rate is a required constructor argument (no default, so a caller cannot silently get 44,100; 44.1 kHz behaviour is bit-identical):
    - a note k ticks after the anchor starts `ceil(k * rate / 60)` samples later, in exact integer arithmetic: 735 per tick at
      44.1 kHz, 800 at 48 kHz, and 534/533/533 at 32 kHz with no drift (every 60 ticks add exactly `rate`);
    - lead, burst cap and re-anchor window scale with the rate: 529 / 1500 / 4410 at 44.1 kHz, 576 / 1632 / 4800 at 48 kHz,
@@ -917,8 +927,8 @@ bitwise equal at both rates, and 86.5 % (44.1 kHz) and 86.6 % (48 kHz) of its sa
 
 **Other TODO (e) items done:** the tables pointer is cached (the per-sample static-guard check is gone); the tables are built
 only when audio is on (`--no-audio`, a failed `SDL_INIT_AUDIO` or a failed open never construct a scheduler); `pocket_audio_render`
-`--verify-comp` and `--verify-tap` run the shipped `dsp::Compressor` (comp44 -153.0 dB, comp48 -152.4 dB, tap normal44 -155.8 dB,
-tap normal48 -154.5 dB residual), and its native engine now takes `--rate`.
+`--verify-comp` and `--verify-tap` run the shipped `dsp::Compressor` (comp44 -153.0 dB, comp48 -152.4 dB, tap normal44 -146.3 dB,
+tap normal48 -154.2 dB residual), and its native engine now takes `--rate`.
 
 **Mutations, all run in this change** (each against the full `pocket_audio_test`; "fails" lists what failed):
 
@@ -940,24 +950,28 @@ tap normal48 -154.5 dB residual), and its native engine now takes `--rate`.
 | the idle skip never engages | fails: "more than 50 % skipped" at both rates |
 | `voice_sample` clamps the pitch at `0.5 * 44100` | **not detected**: the clamp is `min(f, 0.5 sr)` and no tonal note above 22,050 Hz exists at the tested rates, so it is equivalent at 44.1 and 48 kHz and would only matter below 44.1 kHz (an untested rate in the oscillators) |
 
-**CPU on the host** (`pocket_audio_render --bench`, 60 s of Last Ember): 39.6 ns per frame at 44.1 kHz and 39.2 at 48 kHz, i.e.
+**CPU on the host** (`pocket_audio_render --bench`, 60 s of Last Ember): 39.2 ns per frame at 44.1 kHz and 39.2 at 48 kHz, i.e.
 0.173 % and 0.188 % of one core. The idle skip does not change these (the music plays continuously). On the device the planner's
 estimate is 5.0 % of one core growing by 48 / 44.1 to about 5.4 %. That is far below the plan's 25 % threshold for a render thread,
 so **item 6 (the render thread) and open item (d) stay open and unneeded**; the +4 dB excess in the 11 to 22 Hz octave is unrelated
 to the rate and stays open.
 
 **Old-glibc / ANS13 build.** The aarch64 old-glibc `ember_pocket_native` builds with a maximum GLIBC symbol version of 2.27 and
-0 references to `SDL_GetDefaultAudioInfo` (the SDL 2.0.9 headers compile that path out), and `console/linux/test_qemu_oldglibc.sh`
-passes steps 1 to 5 (see the hand-off for the log). `pocket_audio_test` does not link in that CMake build (plan section 9: no
+0 references to `SDL_GetDefaultAudioInfo` (the SDL 2.0.9 headers compile that path out). Configure line: `cmake -S . -B <dir> -G Ninja
+-DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326-oldglibc.cmake
+-DEMBER_AARCH64_SYSROOT=~/sysroots/debian-buster-arm64 -DEMBER_BUILD_LINUX_CONSOLE=ON -DEMBER_GLIBC_COMPAT=ON
+-DSDL2_DIR=console/linux/sdl2-sysroot -DEMBER_BUILD_VST3=OFF`, then `bash console/linux/test_qemu_oldglibc.sh --build-dir <dir>
+--host-bin <host>/ember_pocket_native` ends `test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)`, including the AUDIO-line check. `pocket_audio_test` does not link in that CMake build (plan section 9: no
 `glibc_compat.c` in its target) and is not run under it. The web-module stamp is unchanged
 (`tools/console_inputs_hash.sh . wasm` 8c07874a..., `wasm2js` be0c9d5f...): no stamped input changed.
 
 **Device checklist (the maintainer runs it; agents do not connect to the ANS13).**
 1. Build with `tools/package_ans13.sh` from the old-glibc build.
-2. Start the game from a terminal. Expect `AUDIO driver=alsa rate=48000 requested=48000 source=default buffer=512`.
+2. Start the game from a terminal. Expect `AUDIO driver=alsa rate=48000 requested=48000 have=48000 hw=48000 source=default buffer=512` (`hw=` is the ALSA hardware stream's
+   own rate; a `hw=` other than `rate=` also prints a warning).
 3. Check `top -H` over 60 s of Last Ember, storm included: `SDLAudioP2` at about 5 to 6 % of one core, and no underruns (no `XRUN`
    or dropout logs).
 4. Listen A/B: `EMBER_POCKET_AUDIO_RATE=44100` (the old path through the linear `plug`) against the default 48 kHz; thunder and
    the hat first.
-5. Optional: with `SDL_AUDIODRIVER=alsa`, `/proc/asound/card0/pcm0p/sub0/hw_params` should read 48000 in both cases (dmix); only the
-   `AUDIO` line and the ear tell the paths apart.
+5. Optional: `/proc/asound/card0/pcm0p/sub0/hw_params` reads 48000 in both cases (dmix). With `EMBER_POCKET_AUDIO_RATE=44100` the `AUDIO` line
+   shows `rate=44100 hw=48000` and the warning (the linear `plug` path); with the default it shows `rate=48000 hw=48000`.
