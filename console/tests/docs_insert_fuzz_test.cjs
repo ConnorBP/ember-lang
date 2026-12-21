@@ -28,7 +28,7 @@ const SHIPPED_REFUSALS = {
   'ember_pinball.ember': { call: 5053, decl: 85360, callRefusal: 'put the caret inside a function to insert code' },
   'blaze_maze.ember': { call: 2428, decl: 67648 },
   'steamworks.ember': { call: 6424, decl: 113245 },
-  'tidewatch.ember': { call: 3387, decl: 103192 },
+  'tidewatch.ember': { call: 3422, decl: 103154 },
   'sunward.ember': { call: 4220, decl: 115742 },
   'updraft.ember': { call: 3349, decl: 60690 },
 };
