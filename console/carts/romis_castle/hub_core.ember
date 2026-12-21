@@ -242,6 +242,7 @@ fn hub_map_tick() {
 
 // the ability scroll after a shrine: A, B or START closes it
 fn hub_scroll_tick() {
+    if (g_hub_scroll_save) { g_hub_scroll_save = false; sv_commit(); }
     if (in_ok() || in_cancel() || in_press(START)) {
         ui_sfx_back();
         g_hub_scroll = 0;

@@ -20,13 +20,11 @@ fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
-    let ez: i64[] = g_hub_ez[..];
     let ew: i64[] = HUB_EW[..];
     let eh: i64[] = HUB_EH[..];
     for (let mut j: i64 = 0; j < 6; j += 1) {
         let k: i64 = ek[j];
-        if (!hub_is_foe(k)) { continue; }
+        if (k != EK_DUST && (k < EK_SNAIL || k > EK_MOTH)) { continue; }
         let enx: i64 = ex[j] >> 8;
         if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) { hub_bolt_hit(j, k); return true; }
     }
@@ -56,6 +54,7 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * v;
     let px: i64 = nx >> 8;
+    if (px == (ex[i] >> 8)) { ex[i] = nx; return; }      // a step inside the same pixel meets no new tile and no new limit: only a new pixel is tested (the walkers move half a pixel a tick or less)
     let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + w - 1 : px;
     let wall: bool = hub_hit_solid(front, y, 1, h) || hub_hit_kind(front, y, 1, h, T_SPIKE) || hub_hit_kind(front, y, 1, h, T_VEIL);
@@ -80,13 +79,14 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
 fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], eyf: i64[], ew: i64[]) {
     // every branch is its own small function: a call pays for every slot of its callee's frame, and this runs for each guard every tick
     let st: i64 = ez[i];
-    let dx: i64 = hub_px() + 3 - ((ex[i] >> 8) + 5);
+    let dx: i64 = (g_hub_x >> 8) + 3 - ((ex[i] >> 8) + 5);
     let adx: i64 = dx < 0 ? -dx : dx;
-    if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends
-    let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
+    if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends (a cast made while it stands open costs nothing: a late cast is not punished)
+    let dy: i64 = (g_hub_y >> 8) + HB_H - (ey[i] + 12);
     let row: bool = dy >= -6 && dy <= 6;
-    if (eyf[i] == 2 && (adx > GUARD_SEE + 4 || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
+    if (eyf[i] == 2 && (adx > GUARD_SEE || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
     if (st == 0) { hub_guard_patrol(i, dx, adx, row, ex, ey, ev, ep, et, ez, ew); return; }
+    if ((st == 1 || st == 3) && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }      // the tell and the opening face Romi wherever Romi stands: a hop over it is met by a turn, the thrust is aimed at Romi
     if (st == 1 && et[i] > GUARD_TELL + GUARD_REST - GUARD_LUNGE * GUARD_THRUST / GUARD_V) { hub_guard_back(i, ex, ey, ev, ep); }      // a long guard starts by stepping back its lunge
     if (st == 2) { hub_guard_lunge(i, ex, ey, ev, ep); }
     et[i] -= 1;
@@ -95,7 +95,7 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
 
 // patrol: raise the shield at Romi on its row within GUARD_SEE, else walk (home, toward Romi, or its patrol), facing Romi within GUARD_LOOK
 fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], ew: i64[]) {
-    if (row && adx <= GUARD_SEE) {
+    if (row && adx <= GUARD_SEE && g_hub_ground) {      // the tell starts only while Romi stands on its floor: a hop in its reach starts nothing
         if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
         ez[i] = 1;
         et[i] = GUARD_TELL;
@@ -122,10 +122,12 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
     if (looking && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
 }
 
-// a step backward, still facing Romi
+// a step backward, still facing Romi: away from its facing, or toward home when a lunge (or a turn to Romi) left it outside its patrol
 fn hub_guard_back(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let d: i64 = ev[i];
-    ev[i] = -d;
+    let enx: i64 = ex[i] >> 8;
+    let hi: i64 = ep[i] & 255;
+    ev[i] = (hi > 0 && enx >= hi) ? -1 : (enx < (ep[i] >> 8) ? 1 : -d);
     hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
     ev[i] = d;
 }
@@ -270,8 +272,8 @@ fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
 fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
     let ew: i64[] = HUB_EW[..];
     let eh: i64[] = HUB_EH[..];
-    let rx: i64 = hub_px();
-    let ry: i64 = hub_py();
+    let rx: i64 = g_hub_x >> 8;
+    let ry: i64 = g_hub_y >> 8;
     if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
     hub_foe_contact(i, k, enx, eny, rx, ry, ew[k]);
 }
@@ -322,7 +324,7 @@ fn hub_enemies_tick() {
         else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if (hub_is_foe(k)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }

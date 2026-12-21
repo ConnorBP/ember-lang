@@ -234,7 +234,10 @@ fn hub_prune_list() {
 }
 
 fn hub_prune_step() {
-    if (!g_hub_pact) { return; }
+    if (g_hub_pact) { hub_prune_run(); }
+}
+
+fn hub_prune_run() {
     let t: u8[] = g_hub_tm[..];
     let dl: i64[] = g_hub_dl[..];
     let mut m: i64 = g_hub_pm;

@@ -133,10 +133,10 @@ const NAME_T: i64 = 90;
 const HP_START: i64 = 3;
 const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t
 const GUARD_V: i64 = 128;        // a Thimble Guard patrols at 0.5 px/t
-const GUARD_SEE: i64 = 56;       // it raises its shield when Romi is on its row within this many px
-const GUARD_LOOK: i64 = 64;      // it faces Romi within this many px, at any height (and keeps facing Romi out to 8 px more)
-const GUARD_SIGHT: i64 = 72;     // it sees a sparkle cast within this many px, at any height
-const GUARD_FACE: i64 = 60;      // on patrol it turns to face Romi when Romi is on its row within this many px (a frontal bolt is blocked)
+const GUARD_SEE: i64 = 72;       // it raises its shield when Romi stands on its floor on its row within this many px (a walking Romi covers 25 px in a 20-tick latency; the lunge reaches 38)
+const GUARD_LOOK: i64 = 80;      // it faces Romi within this many px, at any height (and keeps facing Romi out to 8 px more)
+const GUARD_SIGHT: i64 = 80;     // it sees a sparkle cast within this many px, at any height
+const GUARD_FACE: i64 = 72;      // on patrol it turns to face Romi when Romi is on its row within this many px (a frontal bolt is blocked)
 const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
 const GUARD_LUNGE: i64 = 256;    // the Guard steps 1 px/t toward its facing during the thrust
 const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks
@@ -2111,7 +2111,10 @@ fn hub_prune_list() {
 }
 
 fn hub_prune_step() {
-    if (!g_hub_pact) { return; }
+    if (g_hub_pact) { hub_prune_run(); }
+}
+
+fn hub_prune_run() {
     let t: u8[] = g_hub_tm[..];
     let dl: i64[] = g_hub_dl[..];
     let mut m: i64 = g_hub_pm;
@@ -2471,14 +2474,14 @@ const HUB_ENTS: i64[165] = [
     3, EK_HIDE, 1, 12, 100,
     4, EK_SNAIL, 10, 12, 20580,
     4, EK_SNAIL, 4, 6, 8244,
-    5, EK_GUARD, 8, 14, 12384,
+    5, EK_GUARD, 6, 14, 10304,
     5, EK_MOTE, 1, 14, 2,
     5, EK_CHALK, 3, 13, 1,
     5, EK_ARCH, 13, 7, 2,
     6, EK_KEY, 5, 14, 0,
-    6, EK_KEY, 14, 14, 0,
+    6, EK_KEY, 14, 14, 24,
     6, EK_ARCH, 16, 12, 0,
-    6, EK_MOTE, 3, 3, 3,
+    6, EK_MOTE, 3, 2, 3,
     7, EK_KITE, 0, 8, 0,
     7, EK_KITE, 19, 10, 188,
     7, EK_SHRINE, 15, 13, 0,
@@ -2487,12 +2490,12 @@ const HUB_ENTS: i64[165] = [
     8, EK_HEART, 2, 14, 1,
     9, EK_LANTERN, 14, 13, 0,
     9, EK_SCROLL, 7, 3, 0,
-    9, EK_SPOUT, 13, 1, 0,
+    9, EK_SPOUT, 11, 1, 0,
     9, EK_SPOUT, 8, 1, 45,
-    10, EK_GUARD, 3, 10, 4134,
-    10, EK_GUARD, 9, 14, 13392,
-    10, EK_SHRINE, 1, 4, 1,
-    10, EK_MOTE, 18, 7, 5
+    10, EK_GUARD, 2, 9, 4118,
+    10, EK_GUARD, 6, 14, 11328,
+    10, EK_SHRINE, 1, 3, 1,
+    10, EK_MOTE, 18, 6, 5
 ];
 
 // the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
@@ -2516,16 +2519,17 @@ const HUB_EXITS: i64[88] = [
 
 // the gates of the Castle (plan 2.3, 8.4), for the tests: room, kind (1 rise, 2 gap, 3 veil), the ability that opens it (0 Flutter, 1 Glide, 2 Dash), then the foothold to cross from
 // (tile columns a0..a1 on tile row ay: the feet stand on the top of that row) and the foothold to cross to (b0..b1 on row by); a veil is a0..a1 by ay..by
-const HUB_NGATES: i64 = 9;
-const HUB_GATES: i64[81] = [
+const HUB_NGATES: i64 = 10;
+const HUB_GATES: i64[90] = [
     2, 1, 0, 13, 15, 9, 14, 17, 4,
-    5, 1, 0, 5, 10, 15, 0, 4, 10,
+    5, 1, 0, 5, 6, 15, 0, 4, 10,
     5, 1, 0, 8, 10, 15, 11, 16, 10,
     6, 1, 0, 6, 12, 9, 2, 7, 4,
     7, 1, 0, 14, 19, 15, 17, 17, 10,
     8, 1, 0, 6, 15, 15, 16, 19, 10,
-    10, 1, 0, 2, 5, 11, 0, 1, 6,
-    10, 2, 1, 0, 1, 6, 18, 19, 8,
+    10, 1, 0, 6, 9, 15, 2, 4, 10,
+    10, 1, 0, 2, 4, 10, 0, 3, 5,
+    10, 2, 1, 0, 1, 5, 18, 19, 7,
     7, 3, 2, 18, 19, 8, 0, 0, 9
 ];
 
@@ -2666,20 +2670,20 @@ fn hub_room_h1() {
 ============......==""");
 }
 
-// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter); the balcony holds the Glasskey door (sealed).
+// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter) and its only takeoff is the two tiles beside the wall, in the guard's patrol (a pillar hangs between the balcony and the shelf, so the balcony is no way round); the balcony holds the Glasskey door (sealed).
 fn hub_room_h2() {
     hub_load(r"""####################
-#..................#
-#...B....B....B....#
-#..................#
-#.....ww....ww.....#
-#..................#
-#..................#
-#..................#
-...................#
-...................#
-=====......======..#
-#####......######..#
+#......##..........#
+#...B..##B....B....#
+#......##..........#
+#...ww..##.ww......#
+#......##..........#
+#......##..........#
+#......##..........#
+.......##..........#
+.......##..........#
+=====..##..======..#
+#####..##..######..#
 #####..............#
 #..xx...............
 #..xx...............
@@ -2770,26 +2774,25 @@ fn hub_room_l3() {
 ====....============""");
 }
 
-// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses (its top is seven tiles above the floor, out of reach of a flutter from the floor; its east wall is solid above the doorway so the room edge never flips into a wall).
+// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the stack), a Flutter climb (the stack is five tiles up, the ledge five more) to the Glide shrine, and a far shelf with a mote that only a glide crosses (its top is eight tiles above the floor, out of reach of a flutter from the floor, the stack or the ledge; its east wall is solid above the doorway so the room edge never flips into a wall).
 fn hub_room_l4() {
     hub_load(r"""####################
 #..................#
 #..................#
 #...........ss.....#
 #..................#
-#..................#
-==.................#
+==--...............#
 ##.................#
 ##................==
 ##................##
 ##................##
-##====.............#
-######.............#
-######..............
-######..............
+##===..............#
+#####..............#
+#####..............#
+#####...............
+#####...............
 ====================""");
 }
-
 // --- end import: hub_rooms_b.ember ---
 // --- begin import: hub_physics.ember ---
 // ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
@@ -3094,6 +3097,7 @@ global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMO
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_scroll_save: bool = false;                 // a shrine's ability waits to be committed on the first tick of its scroll (the shrine tick itself is a whole play tick)
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
 // the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
@@ -3147,7 +3151,7 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_KEY) { g_hub_et[n] = 14; }      // a Rattlekey rests 14 ticks on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
+    else if (kind == EK_KEY) { g_hub_et[n] = 14 + par; }      // a Rattlekey rests 14 ticks (plus its parameter, so two keys do not hop as one) on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
     else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_taken(n, par); }
@@ -3236,11 +3240,17 @@ fn hub_chalk_hit(bx: i64, by: i64) {
 fn hub_bolt_tile(bx: i64, by: i64, k: i64) {
     if (k == T_CHALK) { hub_chalk_hit(bx, by); return; }
     if (k == T_WEB) {
-        let t: u8[] = g_hub_tm[..];
-        t[(by >> 3) * 20 + (bx >> 3)] = 0 as u8;
+        hub_web_burn(bx, by);
         hub_prune_list();
         sfx_chalk();
     }
+}
+
+// one web tile at pixel (x, y): gone if it is a web
+fn hub_web_burn(x: i64, y: i64) {
+    if (x < 0 || x >= 160 || hub_tile(x, y) != T_WEB) { return; }
+    let t: u8[] = g_hub_tm[..];
+    t[(y >> 3) * 20 + (x >> 3)] = 0 as u8;
 }
 
 fn hub_bolts_tick() {
@@ -3351,9 +3361,11 @@ fn hub_interact_up() {
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k != EK_LANTERN && k != EK_SHRINE && k != EK_ARCH) { continue; }
         let enx: i64 = ex[i] >> 8;
         let eny: i64 = ey[i];
-        if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
+        if (k == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
             if (!g_hub_ground) { return; }
             sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
             sv_set_field(SAV_PROGRESS, 15, 1, 1);
@@ -3364,11 +3376,11 @@ fn hub_interact_up() {
             hub_msg(2);
             return;
         }
-        if (ek[i] == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
+        if (k == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
             hub_shrine(ep[i]);
             return;
         }
-        if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
+        if (k == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
             sfx_hit();
             ui_sfx_deny();
             hub_msg(1);
@@ -3396,7 +3408,7 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    sv_commit();
+    g_hub_scroll_save = true;
     g_hub_scroll = a + 1;
     g_hub_state = HS_SCROLL;
     play_jingle(0);
@@ -3465,13 +3477,11 @@ fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
-    let ev: i64[] = g_hub_ev[..];
-    let ez: i64[] = g_hub_ez[..];
     let ew: i64[] = HUB_EW[..];
     let eh: i64[] = HUB_EH[..];
     for (let mut j: i64 = 0; j < 6; j += 1) {
         let k: i64 = ek[j];
-        if (!hub_is_foe(k)) { continue; }
+        if (k != EK_DUST && (k < EK_SNAIL || k > EK_MOTH)) { continue; }
         let enx: i64 = ex[j] >> 8;
         if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) { hub_bolt_hit(j, k); return true; }
     }
@@ -3501,6 +3511,7 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * v;
     let px: i64 = nx >> 8;
+    if (px == (ex[i] >> 8)) { ex[i] = nx; return; }      // a step inside the same pixel meets no new tile and no new limit: only a new pixel is tested (the walkers move half a pixel a tick or less)
     let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + w - 1 : px;
     let wall: bool = hub_hit_solid(front, y, 1, h) || hub_hit_kind(front, y, 1, h, T_SPIKE) || hub_hit_kind(front, y, 1, h, T_VEIL);
@@ -3525,13 +3536,14 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
 fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], eyf: i64[], ew: i64[]) {
     // every branch is its own small function: a call pays for every slot of its callee's frame, and this runs for each guard every tick
     let st: i64 = ez[i];
-    let dx: i64 = hub_px() + 3 - ((ex[i] >> 8) + 5);
+    let dx: i64 = (g_hub_x >> 8) + 3 - ((ex[i] >> 8) + 5);
     let adx: i64 = dx < 0 ? -dx : dx;
-    if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends
-    let dy: i64 = hub_py() + HB_H - (ey[i] + 12);
+    if (eyf[i] == 0 && st != 2 && g_hub_cast_t == 8 && adx <= GUARD_SIGHT) { eyf[i] = 1; }      // it saw a sparkle: wary until its next thrust ends (a cast made while it stands open costs nothing: a late cast is not punished)
+    let dy: i64 = (g_hub_y >> 8) + HB_H - (ey[i] + 12);
     let row: bool = dy >= -6 && dy <= 6;
-    if (eyf[i] == 2 && (adx > GUARD_SEE + 4 || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
+    if (eyf[i] == 2 && (adx > GUARD_SEE || (!row && g_hub_ground))) { ez[i] = 0; et[i] = 0; eyf[i] = 0; return; }      // spent until Romi steps back out of its tell range or stands on another floor
     if (st == 0) { hub_guard_patrol(i, dx, adx, row, ex, ey, ev, ep, et, ez, ew); return; }
+    if ((st == 1 || st == 3) && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }      // the tell and the opening face Romi wherever Romi stands: a hop over it is met by a turn, the thrust is aimed at Romi
     if (st == 1 && et[i] > GUARD_TELL + GUARD_REST - GUARD_LUNGE * GUARD_THRUST / GUARD_V) { hub_guard_back(i, ex, ey, ev, ep); }      // a long guard starts by stepping back its lunge
     if (st == 2) { hub_guard_lunge(i, ex, ey, ev, ep); }
     et[i] -= 1;
@@ -3540,7 +3552,7 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
 
 // patrol: raise the shield at Romi on its row within GUARD_SEE, else walk (home, toward Romi, or its patrol), facing Romi within GUARD_LOOK
 fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], ew: i64[]) {
-    if (row && adx <= GUARD_SEE) {
+    if (row && adx <= GUARD_SEE && g_hub_ground) {      // the tell starts only while Romi stands on its floor: a hop in its reach starts nothing
         if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
         ez[i] = 1;
         et[i] = GUARD_TELL;
@@ -3567,10 +3579,12 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
     if (looking && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
 }
 
-// a step backward, still facing Romi
+// a step backward, still facing Romi: away from its facing, or toward home when a lunge (or a turn to Romi) left it outside its patrol
 fn hub_guard_back(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[]) {
     let d: i64 = ev[i];
-    ev[i] = -d;
+    let enx: i64 = ex[i] >> 8;
+    let hi: i64 = ep[i] & 255;
+    ev[i] = (hi > 0 && enx >= hi) ? -1 : (enx < (ep[i] >> 8) ? 1 : -d);
     hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
     ev[i] = d;
 }
@@ -3715,8 +3729,8 @@ fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
 fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
     let ew: i64[] = HUB_EW[..];
     let eh: i64[] = HUB_EH[..];
-    let rx: i64 = hub_px();
-    let ry: i64 = hub_py();
+    let rx: i64 = g_hub_x >> 8;
+    let ry: i64 = g_hub_y >> 8;
     if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
     hub_foe_contact(i, k, enx, eny, rx, ry, ew[k]);
 }
@@ -3767,7 +3781,7 @@ fn hub_enemies_tick() {
         else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if (hub_is_foe(k)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }
@@ -4017,6 +4031,7 @@ fn hub_map_tick() {
 
 // the ability scroll after a shrine: A, B or START closes it
 fn hub_scroll_tick() {
+    if (g_hub_scroll_save) { g_hub_scroll_save = false; sv_commit(); }
     if (in_ok() || in_cancel() || in_press(START)) {
         ui_sfx_back();
         g_hub_scroll = 0;

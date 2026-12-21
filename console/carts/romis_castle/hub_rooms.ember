@@ -50,14 +50,14 @@ const HUB_ENTS: i64[165] = [
     3, EK_HIDE, 1, 12, 100,
     4, EK_SNAIL, 10, 12, 20580,
     4, EK_SNAIL, 4, 6, 8244,
-    5, EK_GUARD, 8, 14, 12384,
+    5, EK_GUARD, 6, 14, 10304,
     5, EK_MOTE, 1, 14, 2,
     5, EK_CHALK, 3, 13, 1,
     5, EK_ARCH, 13, 7, 2,
     6, EK_KEY, 5, 14, 0,
-    6, EK_KEY, 14, 14, 0,
+    6, EK_KEY, 14, 14, 24,
     6, EK_ARCH, 16, 12, 0,
-    6, EK_MOTE, 3, 3, 3,
+    6, EK_MOTE, 3, 2, 3,
     7, EK_KITE, 0, 8, 0,
     7, EK_KITE, 19, 10, 188,
     7, EK_SHRINE, 15, 13, 0,
@@ -66,12 +66,12 @@ const HUB_ENTS: i64[165] = [
     8, EK_HEART, 2, 14, 1,
     9, EK_LANTERN, 14, 13, 0,
     9, EK_SCROLL, 7, 3, 0,
-    9, EK_SPOUT, 13, 1, 0,
+    9, EK_SPOUT, 11, 1, 0,
     9, EK_SPOUT, 8, 1, 45,
-    10, EK_GUARD, 3, 10, 4134,
-    10, EK_GUARD, 9, 14, 13392,
-    10, EK_SHRINE, 1, 4, 1,
-    10, EK_MOTE, 18, 7, 5
+    10, EK_GUARD, 2, 9, 4118,
+    10, EK_GUARD, 6, 14, 11328,
+    10, EK_SHRINE, 1, 3, 1,
+    10, EK_MOTE, 18, 6, 5
 ];
 
 // the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
@@ -95,16 +95,17 @@ const HUB_EXITS: i64[88] = [
 
 // the gates of the Castle (plan 2.3, 8.4), for the tests: room, kind (1 rise, 2 gap, 3 veil), the ability that opens it (0 Flutter, 1 Glide, 2 Dash), then the foothold to cross from
 // (tile columns a0..a1 on tile row ay: the feet stand on the top of that row) and the foothold to cross to (b0..b1 on row by); a veil is a0..a1 by ay..by
-const HUB_NGATES: i64 = 9;
-const HUB_GATES: i64[81] = [
+const HUB_NGATES: i64 = 10;
+const HUB_GATES: i64[90] = [
     2, 1, 0, 13, 15, 9, 14, 17, 4,
-    5, 1, 0, 5, 10, 15, 0, 4, 10,
+    5, 1, 0, 5, 6, 15, 0, 4, 10,
     5, 1, 0, 8, 10, 15, 11, 16, 10,
     6, 1, 0, 6, 12, 9, 2, 7, 4,
     7, 1, 0, 14, 19, 15, 17, 17, 10,
     8, 1, 0, 6, 15, 15, 16, 19, 10,
-    10, 1, 0, 2, 5, 11, 0, 1, 6,
-    10, 2, 1, 0, 1, 6, 18, 19, 8,
+    10, 1, 0, 6, 9, 15, 2, 4, 10,
+    10, 1, 0, 2, 4, 10, 0, 3, 5,
+    10, 2, 1, 0, 1, 5, 18, 19, 7,
     7, 3, 2, 18, 19, 8, 0, 0, 9
 ];
 

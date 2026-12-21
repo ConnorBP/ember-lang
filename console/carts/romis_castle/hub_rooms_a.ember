@@ -101,20 +101,20 @@ fn hub_room_h1() {
 ============......==""");
 }
 
-// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter); the balcony holds the Glasskey door (sealed).
+// H2 Gallery: a Thimble Guard patrols the floor; chalk at the foot of the west shelf hides the mote; the shelf is the way on to L1 (Flutter) and its only takeoff is the two tiles beside the wall, in the guard's patrol (a pillar hangs between the balcony and the shelf, so the balcony is no way round); the balcony holds the Glasskey door (sealed).
 fn hub_room_h2() {
     hub_load(r"""####################
-#..................#
-#...B....B....B....#
-#..................#
-#.....ww....ww.....#
-#..................#
-#..................#
-#..................#
-...................#
-...................#
-=====......======..#
-#####......######..#
+#......##..........#
+#...B..##B....B....#
+#......##..........#
+#...ww..##.ww......#
+#......##..........#
+#......##..........#
+#......##..........#
+.......##..........#
+.......##..........#
+=====..##..======..#
+#####..##..######..#
 #####..............#
 #..xx...............
 #..xx...............

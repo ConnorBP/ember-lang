@@ -60,23 +60,22 @@ fn hub_room_l3() {
 ====....============""");
 }
 
-// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the first stack), a Flutter climb to the Glide shrine, and a far shelf with a mote that only a glide crosses (its top is seven tiles above the floor, out of reach of a flutter from the floor; its east wall is solid above the doorway so the room edge never flips into a wall).
+// L4 Reading Nook: two Thimble Guards (one on the floor, one atop the stack), a Flutter climb (the stack is five tiles up, the ledge five more) to the Glide shrine, and a far shelf with a mote that only a glide crosses (its top is eight tiles above the floor, out of reach of a flutter from the floor, the stack or the ledge; its east wall is solid above the doorway so the room edge never flips into a wall).
 fn hub_room_l4() {
     hub_load(r"""####################
 #..................#
 #..................#
 #...........ss.....#
 #..................#
-#..................#
-==.................#
+==--...............#
 ##.................#
 ##................==
 ##................##
 ##................##
-##====.............#
-######.............#
-######..............
-######..............
+##===..............#
+#####..............#
+#####..............#
+#####...............
+#####...............
 ====================""");
 }
-

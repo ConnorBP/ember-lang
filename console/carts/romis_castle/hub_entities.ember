@@ -21,6 +21,7 @@ global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMO
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
+global g_hub_scroll_save: bool = false;                 // a shrine's ability waits to be committed on the first tick of its scroll (the shrine tick itself is a whole play tick)
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
 // the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
@@ -74,7 +75,7 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_KEY) { g_hub_et[n] = 14; }      // a Rattlekey rests 14 ticks on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
+    else if (kind == EK_KEY) { g_hub_et[n] = 14 + par; }      // a Rattlekey rests 14 ticks (plus its parameter, so two keys do not hop as one) on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
     else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_taken(n, par); }
@@ -163,11 +164,17 @@ fn hub_chalk_hit(bx: i64, by: i64) {
 fn hub_bolt_tile(bx: i64, by: i64, k: i64) {
     if (k == T_CHALK) { hub_chalk_hit(bx, by); return; }
     if (k == T_WEB) {
-        let t: u8[] = g_hub_tm[..];
-        t[(by >> 3) * 20 + (bx >> 3)] = 0 as u8;
+        hub_web_burn(bx, by);
         hub_prune_list();
         sfx_chalk();
     }
+}
+
+// one web tile at pixel (x, y): gone if it is a web
+fn hub_web_burn(x: i64, y: i64) {
+    if (x < 0 || x >= 160 || hub_tile(x, y) != T_WEB) { return; }
+    let t: u8[] = g_hub_tm[..];
+    t[(y >> 3) * 20 + (x >> 3)] = 0 as u8;
 }
 
 fn hub_bolts_tick() {
@@ -278,9 +285,11 @@ fn hub_interact_up() {
     let rx: i64 = hub_px();
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
+        let k: i64 = ek[i];
+        if (k != EK_LANTERN && k != EK_SHRINE && k != EK_ARCH) { continue; }
         let enx: i64 = ex[i] >> 8;
         let eny: i64 = ey[i];
-        if (ek[i] == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
+        if (k == EK_LANTERN && rx + HB_W > enx - 4 && rx < enx + 12 && ry + HB_H > eny && ry < eny + 16 + 2) {
             if (!g_hub_ground) { return; }
             sv_set_field(SAV_POS, 0, 7, hub_lantern_of(g_hub_room));
             sv_set_field(SAV_PROGRESS, 15, 1, 1);
@@ -291,11 +300,11 @@ fn hub_interact_up() {
             hub_msg(2);
             return;
         }
-        if (ek[i] == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
+        if (k == EK_SHRINE && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 18) {
             hub_shrine(ep[i]);
             return;
         }
-        if (ek[i] == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
+        if (k == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
             sfx_hit();
             ui_sfx_deny();
             hub_msg(1);
@@ -323,7 +332,7 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    sv_commit();
+    g_hub_scroll_save = true;
     g_hub_scroll = a + 1;
     g_hub_state = HS_SCROLL;
     play_jingle(0);
