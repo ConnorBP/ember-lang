@@ -3101,6 +3101,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME console_bootloader COMMAND console_bootloader_test)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
+        # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
+        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
+        target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        add_test(NAME pocket_audio COMMAND pocket_audio_test)
+        set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
+
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp)
