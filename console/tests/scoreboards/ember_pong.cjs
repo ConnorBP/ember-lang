@@ -229,11 +229,11 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     { name: 'not resetting g_match_ticks in start_match', patches: ['    g_match_ticks = 0;\n    lb_ui_run_begin();', '    lb_ui_run_begin();'] },
   ]);
   H.verify(check, 'offline: SELECT opens no board; the title still cycles the mode', chkOffline, src, [
-    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT)) {\n            lb_ui_open_browse(0);'] },
+    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT) && EP_PAR_MEASURED != 0) {\n            lb_ui_open_browse(0);'] },
     { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT)) {\n            lb_ui_open_run();'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main', chkBrowse, src, [
-    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (false) {\n            lb_ui_open_browse(0);'] },
+    { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (false) {\n            lb_ui_open_browse(0);'] },
     { name: 'letting the game step under the board', patches: ['if (lb_ui_tick()) { lb_ui_draw(); }\n        return;\n    }', 'if (lb_ui_tick()) { lb_ui_draw(); }\n    }'] },
   ]);
   H.verify(check, 'one submit per won match, at the match end only, with the retry', chkSubmit, src, [
@@ -264,6 +264,27 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     }
     say(posted === 0, 'SELECT and A for 400 ticks after the win post nothing (' + posted + ' posts)');
   }
+  // (z2) dark: the title shows no board hint and SELECT opens no board (it cycles the match choice, as offline); with the
+  // gate on both work
+  function chkTitleDark(s0, say) {
+    const strip = (cs, online) => { const c = load(cs, online); c.run(3, 0); return H.rectHash(c.fb(), 24, 112, 112, 9); };
+    const lit = H.patchSource(s0, GATE);
+    const off = strip(s0, false);
+    say(strip(s0, true) === off, 'dark and online: the title draws no board hint (the offline strip)');
+    say(strip(lit, true) !== off, 'gate on and online: the title draws the hint');
+    const c = load(s0, true);
+    c.tick(0);
+    const s = c.tick(SELECT);
+    say(!s.lb.open && s.mode === M_TITLE && noReq(c), 'dark: title SELECT opens no board and queues nothing');
+    const l = load(lit, true);
+    l.tick(0);
+    const t = l.tick(SELECT);
+    say(t.lb.open && l.takeRequest().type === 1, 'gate on: title SELECT opens the board');
+  }
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+    { name: 'the title SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {', 'if (btnp(SELECT) && lb_available() != 0) {'] },
+    { name: 'the title hint ignoring the gate', patches: ['if (EP_PAR_MEASURED != 0) { lb_ui_draw_hint(112); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(112);'] },
+  ]);
   H.verify(check, 'the speed-bonus rule is not chosen: no score is posted', chkUnmeasured, pristine, [
     { name: 'the gate switched on', patches: GATE },
   ]);

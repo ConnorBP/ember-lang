@@ -5772,7 +5772,7 @@ fn draw_title_scene() {
         center_text("DPAD MOVE   A DASH/BOLT", 110, FOG, -1);
     }
     center_text("B LORE/WISP  START PAUSE", 119, FOG, -1);
-    lb_ui_draw_hint(125);
+    if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint
 }
 
 // --- begin import: panels.ember ---
@@ -5909,7 +5909,7 @@ fn tick() {
     g_mode_t += 1;
 
     if (btnp(SELECT)) {
-        if (lb_available() != 0 && g_mode == M_TITLE) {
+        if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {
             lb_ui_open_browse(0);
             draw_frozen_scene();
             lb_ui_draw();

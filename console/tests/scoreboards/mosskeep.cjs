@@ -342,15 +342,36 @@ module.exports = async function run(ctx) {
     s = toOver(d);
     say(s.mode === M_OVER && s.lb.runScore === 0 && !s.lb.runOpen, 'a lost run scores 0 and opens no latch either');
   }
+  // (z2) dark: the title shows no board hint and SELECT opens no board (it is the debug key, as offline); with the gate on
+  // both work
+  function chkTitleDark(s0, say) {
+    const strip = (cs, online) => { const c = load(cs, online); c.run(3, 0); return H.rectHash(c.fb(), 24, 125, 112, 9); };
+    const lit = H.patchSource(s0, GATE);
+    const off = strip(s0, false);
+    say(strip(s0, true) === off, 'dark and online: the title draws no board hint (the offline strip)');
+    say(strip(lit, true) !== off, 'gate on and online: the title draws the hint');
+    const c = load(s0, true);
+    c.tick(0);
+    const s = c.tick(SELECT);
+    say(!s.lb.open && s.mode === M_TITLE && noReq(c), 'dark: title SELECT opens no board and queues nothing');
+    const l = load(lit, true);
+    l.tick(0);
+    const t = l.tick(SELECT);
+    say(t.lb.open && l.takeRequest().type === 1, 'gate on: title SELECT opens the board');
+  }
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+    { name: 'the title SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (lb_available() != 0 && g_mode == M_TITLE) {'] },
+    { name: 'the title hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(125);'] },
+  ]);
   H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
     { name: 'the par gate switched on', patches: GATE },
   ]);
   H.verify(check, 'offline: SELECT never opens the board; it stays the debug key everywhere', chkOffline, src, [
-    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (lb_available() != 0 && g_mode == M_TITLE) {', 'if (g_mode == M_TITLE) {'] },
+    { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (MK_PAR_MEASURED != 0 && g_mode == M_TITLE) {'] },
     { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {', 'if ((g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
-    { name: 'removing the title SELECT branch', patches: ['if (lb_available() != 0 && g_mode == M_TITLE) {', 'if (false) {'] },
+    { name: 'removing the title SELECT branch', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (false) {'] },
     { name: 'opening the end-screen board before it takes input', patches: ['(g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {', '(g_mode == M_OVER || g_mode == M_VICTORY)) {'] },
     { name: 'letting the game step under the board', patches: ['        if (open_now) { lb_ui_draw(); }\n        return;\n    }\n    g_mode_t += 1;', '        if (open_now) { lb_ui_draw(); }\n    }\n    g_mode_t += 1;'] },
   ]);

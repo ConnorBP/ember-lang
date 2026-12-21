@@ -45,7 +45,7 @@ fn tick() {
     g_t += 1;
 
     if (g_mode == M_TITLE) {
-        if (btnp(SELECT) && lb_available() != 0) {
+        if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {
             lb_ui_open_browse(0);
             lb_ui_draw();
             return;
@@ -60,7 +60,7 @@ fn tick() {
         update_attract_tick();
         camera(0, 0);
         draw_title_screen();
-        lb_ui_draw_hint(112);
+        if (EP_PAR_MEASURED != 0) { lb_ui_draw_hint(112); }   // dark: no board to open, so no hint
         if (btnp(BTN_A) || btnp(START)) {
             start_match();
         }
