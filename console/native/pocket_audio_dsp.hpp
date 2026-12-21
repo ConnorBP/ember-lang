@@ -235,13 +235,11 @@ public:
     // On silence they converge to a point that is not gain 1 (the average sticks where (1 - avg) * rate falls below half
     // an ulp), so the "gain == 1" shortcut above never fires at idle and every idle sample would pay a sin.
     bool idle() const { return idle_; }
-    // Equivalent to process(+0.0f) n times while idle(): all 1024 delay slots hold +0.0f, so every output is +0.0f; the
-    // detector and gain are at a verified fixed point (their per-sample updates are monotone, and they were
-    // bit-identical one division apart), so only the counters move.
+    // Equivalent to process(+0.0f) n times while idle(): all 1024 delay slots hold +0.0f, so every output is +0.0f and the
+    // ring positions are interchangeable; the detector and gain are at a verified fixed point (their per-sample updates
+    // are monotone, and they were bit-identical one division apart), so only the counters move.
     void skip(int n) {
         frame_ += uint64_t(n);
-        read_ = (read_ + n) & 1023;
-        write_ = (write_ + n) & 1023;
         skipped_ += n;
     }
     int64_t skipped() const { return skipped_; }

@@ -91,7 +91,7 @@ public:
     // (+ jitter) stays well below reanchor_ahead (0.012 + 0.068 < 0.1 s): a larger lead would make every start look
     // "too far ahead" and re-anchor on every tick (an underrun or a suspend/resume must never wedge the scheduler).
     // The shared wavetables and noise buffer of this rate are built here, never on the audio thread.
-    explicit AudioScheduler(int sample_rate = kDefaultRate)
+    explicit AudioScheduler(int sample_rate)
         : sr_(std::clamp(sample_rate, kMinRate, kMaxRate)), reanchor_ahead_(sr_ / 10),
           base_lead_(int(std::lround(0.012 * sr_))), max_burst_(int(int64_t(1500) * sr_ / 44100)),
           sh_(&detail::shared_for(sr_)) { comp_.init(float(sr_)); }
@@ -194,7 +194,7 @@ public:
     }
 
     // Audio thread. Optional burst measurement: callbacks arriving within ~2 ms of the previous
-    // one form a burst; the largest recent burst (in samples, clamped to kMaxBurst) grows the
+    // one form a burst; the largest recent burst (in samples, clamped to max_burst_) grows the
     // re-anchor lead. The maximum is windowed (current + previous 5 s window) so one hiccup does
     // not inflate the lead for the whole session. The first 300 ms are ignored (the device
     // prefills its buffer at open). Only the audio thread calls this.
@@ -249,7 +249,6 @@ private:
         bool music = false;
     };
 
-    // Built on first use (the constructor forces it, so never on the audio thread); immutable afterwards.
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).

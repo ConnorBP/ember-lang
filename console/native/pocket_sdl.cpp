@@ -50,18 +50,29 @@ struct RatePick {
     const char* source;
 };
 
+#if SDL_VERSION_ATLEAST(2, 24, 0) && defined(__linux__) && defined(__GNUC__)
+// SDL_GetDefaultAudioInfo is SDL 2.24+. A plain reference would be an undefined dynamic symbol: the binary then needs SDL
+// 2.24 wherever it is bound eagerly (-z now / LD_BIND_NOW), even though the call is guarded at run time. A weak
+// reference resolves to null on an older libSDL2 and is never an error, so the same build runs on SDL 2.0.9 and later.
+extern "C" __attribute__((weak)) int SDL_GetDefaultAudioInfo(char** name, SDL_AudioSpec* spec, int iscapture);
+#endif
+
 static int sdl_default_device_rate() {   // 0 = unknown
 #if SDL_VERSION_ATLEAST(2, 24, 0)
+#if defined(__linux__) && defined(__GNUC__)
+    if (SDL_GetDefaultAudioInfo == nullptr) return 0;   // libSDL2 older than 2.24
+#else
     SDL_version v;
     SDL_GetVersion(&v);   // a newer header than the runtime library: do not call it
     if (SDL_VERSIONNUM(v.major, v.minor, v.patch) < SDL_VERSIONNUM(2, 24, 0)) return 0;
+#endif
     SDL_AudioSpec s{};
     char* name = nullptr;
     if (SDL_GetDefaultAudioInfo(&name, &s, 0) != 0) return 0;   // ALSA: "not supported"
     SDL_free(name);
     return s.freq;
 #else
-    return 0;   // SDL 2.0.9 headers (the ANS13 and PortMaster builds): the symbol is never referenced
+    return 0;   // SDL older than 2.24 headers: the symbol is never referenced
 #endif
 }
 
@@ -82,12 +93,51 @@ static RatePick pick_audio_rate(bool quiet) {
     return {48000, false, "default"};
 }
 
+// On ALSA, SDL echoes the requested rate (the "plug" layer converts silently), so the rate that matters is the one of the
+// running hardware stream: /proc/asound/card*/pcm*p/sub*/hw_params ("rate: 48000 (48000/1)"). 0 = unknown (other drivers,
+// no /proc, nothing running). With several open playback streams the first one found wins.
+static int alsa_hw_rate() {
+#ifdef __linux__
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::vector<std::string> paths;
+    for (fs::directory_iterator c("/proc/asound", ec), end; !ec && c != end; c.increment(ec)) {
+        const std::string cn = c->path().filename().string();
+        if (cn.rfind("card", 0) != 0) continue;
+        std::error_code e2;
+        for (fs::directory_iterator p(c->path(), e2), pend; !e2 && p != pend; p.increment(e2)) {
+            const std::string pn = p->path().filename().string();
+            if (pn.rfind("pcm", 0) != 0 || pn.back() != 'p') continue;
+            std::error_code e3;
+            for (fs::directory_iterator sd(p->path(), e3), send; !e3 && sd != send; sd.increment(e3)) {
+                if (sd->path().filename().string().rfind("sub", 0) == 0) paths.push_back((sd->path() / "hw_params").string());
+            }
+        }
+    }
+    std::sort(paths.begin(), paths.end());
+    for (const std::string& hp : paths) {
+        std::ifstream f(hp);
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind("rate:", 0) == 0) {
+                const int r = std::atoi(line.c_str() + 5);
+                if (r > 0) return r;
+            }
+        }
+    }
+#endif
+    return 0;
+}
+
 struct AudioSynth {
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
     int requested = 0;
     const char* rate_source = "";            // env | sdl-default | default | fallback
     SDL_AudioSpec have{};
+    int hw_rate = 0;                         // ALSA: the running hardware stream's rate (0 = unknown)
+
+    int scheduler_rate() const { return sched ? sched->sample_rate() : 0; }
 
     bool init(bool quiet) {
         const RatePick pick = pick_audio_rate(quiet);
@@ -114,6 +164,8 @@ struct AudioSynth {
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
         sched->set_buffer_samples(have.samples);
         SDL_PauseAudioDevice(dev, 0);
+        const char* drv = SDL_GetCurrentAudioDriver();
+        if (drv && std::strcmp(drv, "alsa") == 0) hw_rate = alsa_hw_rate();
         return true;
     }
 
@@ -395,9 +447,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
             if (!opt.quiet) {
-                std::printf("AUDIO driver=%s rate=%d requested=%d source=%s buffer=%d\n", SDL_GetCurrentAudioDriver(),
-                            synth.have.freq, synth.requested, synth.rate_source, int(synth.have.samples));
+                // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
+                // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
+                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d\n", SDL_GetCurrentAudioDriver(),
+                            synth.scheduler_rate(), synth.requested, synth.have.freq, synth.hw_rate, synth.rate_source,
+                            int(synth.have.samples));
                 std::fflush(stdout);
+                if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
+                    std::fprintf(stderr,
+                                 "warning: the ALSA hardware stream runs at %d Hz but the synth renders at %d Hz: ALSA's plug layer "
+                                 "resamples. Set EMBER_POCKET_AUDIO_RATE=%d.\n", synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                }
             }
         } else if (!opt.quiet) {
             std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n", SDL_GetError());
