@@ -20,10 +20,10 @@ interpreter is the noisier of the two (it allocates per call; 5.4).
 | Cart | ANS13 interpreter | ANS13 JIT, mean (p99) | Speed-up | Host x64 interp -> JIT (loaded host) |
 |---|---|---|---|---|
 | `last_ember` | 3.8 to 4.8 ms/tick | **0.20 to 0.28 ms** (p99 0.37 to 0.48) | 17x to 23x | 0.242 -> 0.0128 ms |
-| `cinder_run` | 32.1 to 41.3 ms | **0.96 to 1.25 ms** (p99 1.46 to 2.33) | 33x to 37x | 2.60 -> 0.053 ms |
+| `cinder_run` | 32.1 to 42.1 ms | **0.96 to 1.25 ms** (p99 1.46 to 2.33) | 33x to 38x | 2.60 -> 0.053 ms |
 | `ridge_run`, as shipped | 64.3 to 86.2 ms | **falls back** until Stage 3a | - | 4.07 -> 0.061 ms |
 | `ridge_run`, measurement variant (A.3) | 66.9 ms | **1.19 to 1.55 ms** (p99 1.76 to 2.28) | about 56x | - |
-| `mosskeep` (slowest on the JIT) | 45.8 ms (600 ticks) | **1.65 to 2.11 ms** (p99 2.61 to 3.45) | about 25x | 2.70 -> 0.108 ms |
+| `mosskeep` (slowest on the JIT) | 45.8 ms (600 ticks) | **1.73 to 2.11 ms** (p99 2.61 to 3.45; 1.65 over 600 ticks) | about 25x | 2.70 -> 0.108 ms |
 
 Budget is 16.7 ms. The host column is this round's re-run (medians of 3, made at load 13 to 24 on 16 threads), so
 its absolute values are about 1.6x to 2x a quiet host's: the orchestrator measured the interpreter at 0.15 / 1.15 /
@@ -42,20 +42,21 @@ What this means:
    1.55 ms. That is about 8x headroom on the mean of the slowest cart. The cost per unit (step) varies with the mix
    of script work and native-charged drawing: 2.7 to 3.8 ns (last_ember), 3.4 to 4.4 ns (ridge_run), 5.6 to 7.2 ns
    (mosskeep) and 8.7 to 11.3 ns (cinder_run). Even a cart that used the whole 1,000,000-unit tick budget at the
-   worst of these rates would take about 11 ms, still under 16.7 ms. No codegen-quality work (passes, regalloc, hot
-   natives) is needed for the goal.
+   worst of these rates would take about 11 ms on average, still under 16.7 ms (its slowest ticks could pass
+   16.7 ms at cinder_run's p99-to-mean ratio of 1.5 to 1.9, but such a cart is at its step limit on every backend).
+   No codegen-quality work (passes, regalloc, hot natives) is needed for the goal.
 2. **One real ARM64 blocker:** the ARM64 emitter cannot pass more than 8 integer argument words (AAPCS64 stack
    arguments, GA-PLAT-01, `docs/ROADMAP.md:1162`; message at `src/thin_emit_arm64.cpp:1826-1838`; refused at `1901`
    and `2190` (slice parameters and arguments), `1922` (scalar parameters) and `2207` (scalar call arguments)).
    Listing **every** refusal with the prototype (5.6) gives 25 wide callees and 14 callers in four carts: `homefire`
-   (`place_item`, whose ninth word is `turned: bool`), `ridge_run` (`h_line`, `b_line`, and `draw_buggy_pose`, whose
-   ninth and tenth words are `fspin: i64` and `show_fx: bool`), `updraft` (`em_ledge`) and `steamworks` (20 functions:
-   seven put a whole `u8[]` slice pair on the stack, `spread_water`'s ninth word is `nv: u8`). So the words that must
-   go on the stack are `i64`, `bool`, `u8` and whole slices; **no** shipped cart has a float past v7, a struct on the
-   stack, a slice pair straddling x7, or a native over 8 words. With whole-cart fallback these four carts stay on the
-   interpreter on ARM64 (ridge_run 64 to 86 ms, steamworks about 33 ms). **Stage 3a (script-to-script calls with any
-   argument made of 8-byte integer-class words, including narrow ints, `bool` and whole slice pairs) is therefore
-   required for the ANS13 goal**, and covers all four carts. x86-64 has no such limit.
+   (`place_item`, whose ninth word, k = 8, is `turned: bool`), `ridge_run` (`h_line`, `b_line`, and `draw_buggy_pose`,
+   whose ninth and tenth words, k = 8 and 9, are `fspin: i64` and `show_fx: bool`), `updraft` (`em_ledge`) and
+   `steamworks` (20 functions: seven put a whole `u8[]` slice pair on the stack, `spread_water`'s ninth word, k = 8,
+   is `nv: u8`). So the words that must go on the stack are `i64`, `bool`, `u8` and whole slices; **no** shipped cart
+   has a float past v7, a struct on the stack, a slice pair straddling x7, or a native over 8 words. With whole-cart
+   fallback these four carts stay on the interpreter on ARM64 (ridge_run 64 to 86 ms, steamworks about 33 ms). **Stage
+   3a (script-to-script calls with any argument made of 8-byte integer-class words, including narrow ints, `bool` and
+   whole slice pairs) is therefore required for the ANS13 goal**, and covers all four carts. x86-64 has no such limit.
 3. **One trap-parity gap:** when a drawing native exhausts the budget, the interpreter traps right after the native
    returns (`budget exceeded (work charged by native 'cls')`, `src/thin_interp.cpp:1657-1670`); the JIT traps later
    at the next budget check with a different line and message, and keeps drawing until then. The headless suite
@@ -205,7 +206,8 @@ All in `console/core/console_runtime.cpp` unless noted.
   second lowering from the measured JIT load time, and any possibility of drift.)
 - Before emission run `verify_thin_function_for_codegen` (fail closed). Any per-function failure (verify, emitter
   refusal such as GA-PLAT-01, exception, finalize) makes the **whole module** fall back to the interpreter, logged
-  once with the reason (4.8). Mixing backends inside one module is not supported (fn handles index one table).
+  once with the reason (4.8). Mixing backends inside one call tree is not supported (fn handles index one table);
+  the only per-call switch is the stack re-check of 4.6.3, at the `run_slot` boundary.
 - No passes and no regalloc in v1 (Decision D3). Measured: regalloc gives **no measurable gain**. On the device,
   five runs each: ridge_run (variant) 1.17 to 1.46 ms with regalloc against 1.28 to 1.55 ms without, cinder_run
   0.89 to 1.45 against 0.99 to 1.25 ms; the run-to-run spread is larger than the difference. On x64 it slowed
@@ -237,11 +239,11 @@ the trap all run on the same stack (4.6.3), so glibc's `__longjmp_chk` is satisf
   with detail `budget exceeded (work charged by native 'NAME')`. The order matters because `raise_pending_trap` also
   saturates the budget to 0 (`src/context.hpp:374-379`), so both conditions hold after a native raised a pending trap,
   and the interpreter reports the pending one, at the call site. `emit_trap` bakes the detail as a raw host
-  `const char*` (`src/thin_emit.cpp:396-430`), so the per-native string must live as long as the code: either append it to
-  the function's rodata and address it through a `FunctionRodataBase` fixup (as `ConstStringRef` does; `finalize`
-  patches it, `src/engine.cpp:170-190`), or intern it in a module-owned string table whose address is baked. Never a
-  temporary. Measured gap today (t3, host and device): interpreter `7:9 budget exceeded (work charged by native
-  'cls')`, JIT `6:5 budget exceeded`.
+  `const char*` (`src/thin_emit.cpp:396-430`), so the per-native string must live as long as the code: either append
+  it to the function's rodata and address it through a `FunctionRodataBase` fixup (as `ConstStringRef` does;
+  `finalize` patches it, `src/engine.cpp:170-190`), or intern it in a module-owned string table whose address is
+  baked. Never a temporary. Measured gap today (t3, host and device): interpreter
+  `7:9 budget exceeded (work charged by native 'cls')`, JIT `6:5 budget exceeded`.
 - **Trap reasons and locations.** With `debug_trap_locs` the JIT matched the interpreter's reason, line and column
   for bounds, budget (loop), division by zero, signed division overflow and call depth, on x64 and on the device
   (5.3). Without it the location is 0:0 (the prototype's 5 section-10 failures). Cost of locations: 0.215 vs
@@ -297,8 +299,8 @@ the same guard ops. What differs, and what the plan does about it:
    is therefore 256 x (128 KiB + call overhead), about 33 MiB, not the whole of an 8 MiB main stack. What one call
    really holds on the native stack is the emitted frame, plus the 16-byte x29/x30 pair (ARM64) or saved rbp and
    return address (x64), plus the largest per-call outgoing area: x64 drops RSP per call for the argument stash and
-   stack arguments (`sub_rsp_stash`, `src/thin_emit.cpp:1822`, used at 2198, 2314 and 2453), ARM64 for native
-   struct copies (`adjust_sp_down`, `src/thin_emit_arm64.cpp:2076`) and, after Stage 3a, for script stack
+   stack arguments (`sub_rsp_stash`, `src/thin_emit.cpp:1822`, used at 2199, 2315 and 2453), ARM64 for native
+   struct copies (`adjust_sp_down`, `src/thin_emit_arm64.cpp:2074`) and, after Stage 3a, for script stack
    arguments. `CompiledFn` (`src/engine.hpp:43`) exposes none of this today. Measured with the prototype (5.5):
    on shipped carts the largest per-call total is 12,544 bytes on x64 and 12,160 bytes on ARM64 (`homefire`
    `load_sprites_items`; call areas at most 160 bytes), so depth 256 needs about 3.1 MiB; the t7b cart needs
@@ -313,9 +315,19 @@ the same guard ops. What differs, and what the plan does about it:
      `CompiledFn::stack_bytes` = the final frame + the saved-register/return-address bytes above it + the largest
      outgoing call area of the function (stash, stack arguments, struct copies). At load, need = depth x (the
      module's largest `stack_bytes`) + `kHostNativeReserveBytes` (256 KiB, `src/lifecycle.hpp:417`). If need is
-     larger than `safety::stack_headroom_bytes()` on the loading thread (the frontends load and tick on the same
-     thread), the module runs on the interpreter with reason `stack: need N KiB, headroom M KiB`. With an 8 MiB main stack every
-     shipped cart fits; t7b (about 8.1 MiB with the reserve) falls back, which is the safe answer.
+     larger than `safety::stack_headroom_bytes()` (`src/safety.cpp:222-229`) on the loading thread, the module runs
+     on the interpreter with reason `stack: need N KiB, headroom M KiB`. **Unknown headroom fails closed:** the
+     function returns `SIZE_MAX` when the thread's bounds are unknown or SP is outside them (a private stack), and
+     that also chooses the interpreter (reason `stack: headroom unknown`). The bounds come from
+     `pthread_getattr_np` on Linux and `pthread_get_stackaddr_np` / `pthread_get_stacksize_np` on macOS
+     (`src/safety.cpp:161-186`), which cover a main thread; a Stage 1 test asserts they are known for the thread
+     that runs carts on Linux x64, under QEMU AArch64 and on macOS, so this cannot silently trip gate 0. The Pocket
+     frontend loads and ticks from the same main loop (`console/native/pocket_sdl.cpp:837-916`; its other threads
+     only do network I/O, `console/native/market_client.hpp:928-1124`). `run_slot` repeats the check (one compare
+     against the precomputed need); if it fails there (a host calling from another thread or a much deeper frame),
+     that one call runs on the interpreter and the event is logged once. That is safe because both backends index
+     the same slots and the same globals store, and a call tree never mixes backends. With an 8 MiB main stack
+     every shipped cart fits; t7b (about 8.1 MiB with the reserve) falls back, which is the safe answer.
    - Clamping the depth is not acceptable (it moves the StackOverflow trap away from the web's). Decision D4.
 4. **Host exceptions.** C++ exceptions cannot unwind through JIT frames (`SAFETY_AND_SANDBOX.md:126-142`). Stage 2
    wraps every console native in a `noexcept` shim:
@@ -373,15 +385,20 @@ get the JIT on day one is Decision D1.
   - **Write** `<saves_dir>/jit.booting` (content: the cart key, `sha256(source)` plus the cart id) **before JIT
     emission of a cart starts**, so a crash in the emitter itself is covered as well as a crash in the first calls;
     flush it to disk.
-  - **Clear** it after 300 clean ticks (5 s), or on a clean exit or a clean switch to another cart.
-  - **At start and at every load,** if `jit.booting` exists, move its key into `<saves_dir>/jit_quarantine.txt` (one
-    key per line) and delete the marker. A cart whose key is listed loads with the interpreter, launcher included,
-    and the backend line says why: `backend: interpreter (quarantined after a crash with the JIT; remove the line
-    from jit_quarantine.txt or pass --jit-retry)`. A changed source has a new key, so an updated cart gets the JIT
-    again.
+  - **Clear** it after 300 clean ticks (5 s), on a clean switch to another cart, or on exit, where SIGTERM and SIGINT
+    count as clean: the handler only sets a flag, and the main loop
+    clears the marker on its way out.
+  - **At start and at every load,** if `jit.booting` exists, that cart (launcher included) loads **once** with the
+    interpreter and the backend line says why: `backend: interpreter (crash with the JIT last time; retrying the
+    JIT next time)`. The key is recorded in `<saves_dir>/jit_quarantine.txt` with a strike count. A clean JIT
+    session resets the count. **Two consecutive strikes** make the entry persistent: the cart then stays on the
+    interpreter with `backend: interpreter (quarantined after 2 crashes with the JIT; remove the line from
+    jit_quarantine.txt or pass --jit-retry)`. One power-off in the first five seconds therefore costs one
+    interpreter session, not the JIT for good, and a deterministic crash at boot costs one crash and then at most
+    one more. A changed source has a new key, so an updated cart gets the JIT again.
   - Tests (headless, Stage 5): a stale `jit.booting` for the launcher and for a normal cart puts that cart, and only
-    that cart, on the interpreter with the logged reason; a clean run clears the marker; `--jit-retry` ignores the
-    list.
+    that cart, on the interpreter for one load with the logged reason; a second strike makes it persistent; a clean
+    JIT run resets the count; SIGTERM during the first 300 ticks leaves no marker; `--jit-retry` ignores the list.
 - **Market trust** (`console/core/console_market.cpp:211-226`, 407-501): signatures decide what may be installed
   and what may replace the bootloader; today they do not change how code runs. At load the native host knows where
   a cart came from: `CartSource` has `from_embedded`, `is_official_market`, `from_direct_file` and
@@ -471,12 +488,14 @@ FALLBACK (GA-PLAT-01). ANS13 600-tick means, interpreter -> JIT: blaze_maze 10.7
 ember_pinball 14.8 -> 0.70, ember_pong 6.2 -> 0.31, hello 0.17 -> 0.05, iron_crater 13.4 -> 0.65, last_ember 3.8 ->
 0.22, launcher 3.2 -> 0.31, mosskeep **45.8** -> 1.65, sunward 9.6 -> 1.03, tidewatch 16.7 -> 0.73, warmlings 10.0
 -> 0.45 (Appendix B, single runs). Besides the ROADMAP's two slow carts (ridge_run, 71.2 ms at 600 ticks, and
-cinder_run), two more are over budget on the device today: mosskeep (45.8 ms; 1.65 to 2.11 ms on the JIT) and
+cinder_run), two more are over budget on the device today: mosskeep (45.8 ms; 1.65 to 2.11 ms on the JIT, 600 and
+1,800 ticks) and
 steamworks (33.5 ms; falls back until Stage 3a), with tidewatch at the edge (16.7 ms; 0.73 ms on the JIT).
 
 The full console headless suite (`console_headless_test`, 3,361 checks: goldens for last_ember @600/1800/3600,
 hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT and trap locations on the host, on the
-final prototype commit `6237205` (with the page freeing and the registry fix): all pass except one, "trap message
+prototype commit `6237205` (with the page freeing and the registry fix; the later prototype commits add only
+measuring output and were not re-run through the suite): all pass except one, "trap message
 names native 'rect'" (RC58, Stage 2), and the process exits cleanly. Without trap locations, 4 more location checks
 fail. The 1,023-struct migration cart falls back to the interpreter (`IR_MAX_STRUCT_LAYOUTS`,
 `src/thin_ir_ser.hpp:147`, in the pre-emit verifier) and passes.
@@ -496,7 +515,8 @@ fail. The 1,023-struct migration cart falls back to the interpreter (`IR_MAX_STR
 
 ### 5.4 Is the JIT alone enough on the device? Yes
 
-- **Slowest cart on the JIT: `mosskeep`**, 1.65 to 2.11 ms mean and 2.61 to 3.45 ms p99 over six runs, about 13% /
+- **Slowest cart on the JIT: `mosskeep`**, 1.73 to 2.11 ms mean and 2.61 to 3.45 ms p99 over five 1,800-tick runs
+  (1.65 ms in the first round's 600-tick run), about 13% /
   21% of 16.7 ms. Then `ridge_run` (variant) 1.19 to 1.55 ms mean (p99 1.76 to 2.28), `cinder_run` 0.96 to 1.25 ms
   (p99 1.46 to 2.33), `last_ember` 0.20 to 0.28 ms (p99 0.37 to 0.48). All with trap locations except the first
   round's single runs.
@@ -523,12 +543,13 @@ fail. The 1,023-struct migration cart falls back to the interpreter (`IR_MAX_STR
 
 ### 5.5 Native stack per call (emitted), for the interim stack rule
 
-Measured with the prototype's `EMBER_CONSOLE_JIT_VERBOSE=1` (commit `cba9bc0` and its follow-up): "frame" is the
+Measured with the prototype's `EMBER_CONSOLE_JIT_VERBOSE=1` (commits `cba9bc0` and `33aaa3b`): "frame" is the
 lowered `frame_size`; "emitted" is the emitter's final frame (x64 `frame_size_eff()`, ARM64 `frame_total`);
 "per call" adds 16 bytes (saved rbp and return address, or x29/x30) and the largest per-call area of the function
 (x64 argument stash and stack arguments, at most 160 bytes in any cart; 0 on ARM64 for these carts). ARM64 figures
-are from QEMU; for the four carts that fall back on ARM64 the module stops at the first refusal, so their ARM64
-column uses `ridge_run_a64` or is omitted.
+are from QEMU with `EMBER_CONSOLE_JIT_LISTALL=1`; for the four carts that fall back on ARM64 they exclude the
+refused functions, so the table uses `ridge_run_a64` for ridge_run and the x64 column is the reference for the
+others (homefire's largest function, `load_sprites_items`, is not refused and is measured on both).
 
 | Cart (largest function) | frame | emitted x64 | per call x64 | per call ARM64 | depth 256 x per call |
 |---|---|---|---|---|---|
@@ -560,11 +581,11 @@ lambda does not fit in x0-x7" (no float, struct or straddle message):
   `rebuild_terrain_spans`, `render_world`; `updraft` `gen_begin`, `try_extra`, `gen_next`. (The emitter stops at a
   function's first refusal, so callers that are themselves wide callees are listed once.)
 - **What lands on the stack** (from the signatures of the 25 callees): `i64` words in all four carts; `bool` in
-  `homefire` `place_item` (word 9, `turned`) and `ridge_run` `draw_buggy_pose` (word 10, `show_fx`); `u8` in
-  `steamworks` `spread_water` (word 9, `nv`); whole `u8[]` slice pairs in seven `steamworks` functions
-  (`run_liq_row`, `run_gas_row`, `spouts_update`, `apply_gate_cells`, `try_merge_span` (two), `scan_static_span`
-  (three), `draw_fluid_row`), each starting at word 9 or later, so none straddles x7. The widest call is
-  `scan_static_span`, 20 words (12 on the stack).
+  `homefire` `place_item` (k = 8, `turned`) and `ridge_run` `draw_buggy_pose` (k = 9, `show_fx`); `u8` in `steamworks`
+  `spread_water` (k = 8, `nv`); whole `u8[]` slice pairs in seven `steamworks` functions (`run_liq_row`,
+  `run_gas_row`, `spouts_update`, `apply_gate_cells`, `try_merge_span` (two), `scan_static_span` (three),
+  `draw_fluid_row`), each starting at k = 8 or later, so none straddles x7 (word numbers k count from 0, as in Stage
+  3a's rule). The widest call is `scan_static_span`, 20 words (12 on the stack).
 
 ## 6. ARM64 JIT on real hardware (ANS13)
 
@@ -727,7 +748,7 @@ slices).
   every argument is an integer-class word: `i64`/`u64`; narrow ints (`i8` to `u32`) and `bool`, each in a full
   8-byte slot holding the same normalised 64-bit value the emitter would put in a register; a slice `{ptr, len}` or
   lambda `{fn, env}` pair. Float arguments keep their own v0-v7 stream as today.
-- **The rule (exact).** Number the GP words of the call 0, 1, 2, ... in declaration order (a pair takes two
+- **The rule (exact).** Number the GP words of the call k = 0, 1, 2, ... in declaration order (a pair takes two
   consecutive numbers). Word k < 8 goes in x_k; word k >= 8 goes in stack slot k - 8, at `[caller SP + 8 * (k - 8)]`
   at the `blr`. A pair on words 7 and 8 (straddling x7) is **refused** in 3a. This is the emitter's **own internal
   convention** for calls from JIT code to JIT code, identical on Linux and Darwin (both sides are emitted by
@@ -744,23 +765,26 @@ slices).
   before loading x0-x7. Where the area lives (Decision D9): **(a, recommended)** reserve one 16-byte-aligned
   outgoing area at the bottom of the frame in `plan_frame`, sized by the function's widest call; it is then part
   of `frame_total`, so `THIN_MAX_FRAME_BYTES` and `CompiledFn::stack_bytes` cover it with no extra code; or (b) drop
-  SP around each wide call with `adjust_sp_down` / `adjust_sp_up` (`src/thin_emit_arm64.cpp:2076`), as native
+  SP around each wide call with `adjust_sp_down` / `adjust_sp_up` (`src/thin_emit_arm64.cpp:2074-2093`), as native
   struct copies already do, and add the largest such area to `stack_bytes`. The callee never pops the area.
 - **Still refused in 3a, each with an emitter unit test** (`tests/emit_arm64_test.cpp`) that checks the error
-  names the function and the limit: a slice or lambda pair straddling x7; a float argument past v7; a struct passed
-  by value that would go on the stack (including a >16-byte struct's pointer past x7,
-  `src/thin_emit_arm64.cpp:1957`, `2231`); a native call with more than 8 GP words. Remove the matching
-  `fail_stack_args` sites for what 3a accepts (`1901`, `1922`, `2190`, `2207`) and update the classifier
-  (`src/aapcs64_classify.cpp`) only if it is reached for those words.
+  names the function and the limit: a slice or lambda pair on k = 7 and 8 (straddling x7); a float argument past
+  v7; a struct passed by value that would go on the stack (including a >16-byte struct's pointer past x7,
+  `src/thin_emit_arm64.cpp:1957`, `2231`); **a call with stack words that also passes a struct by value needing a
+  caller-owned copy** (`marshal_call_args` already drops SP for those copies, `adjust_sp_down(out_sp_bytes)` at
+  `src/thin_emit_arm64.cpp:2165`, which would move `[sp + 8j]` off the reserved area of option (a)); a native call
+  with more than 8 GP words. Remove the matching `fail_stack_args` sites for what 3a accepts (`1901`, `1922`,
+  `2190`, `2207`) and update the classifier (`src/aapcs64_classify.cpp`) only if it is reached for those words.
 - Files: `src/thin_emit_arm64.cpp`, `src/aapcs64_classify.cpp` (if needed), `docs/spec/CODEGEN_SPEC_ARM64.md` (the
   rule above), `tools/perf/jit_fallback_allowlist.txt` (emptied).
 - Tests: `tests/emit_arm64_test.cpp` (the refusals above, the callee offset, the area size), new
-  `tests/lang/runtime_many_params_*.ember`, run on every backend by the language suite: 9 to 20 `i64` words; a
-  `bool` at word 9 and at word 10 (true and false); a `u8` at word 9 with 0, 1, 127, 128 and 255; negative `i8` and
-  `i32` at stack positions (sign extension); a whole `u8[]` slice at words 9-10 and two slices at 9-12, with `len`
-  and an out-of-range index that must trap `BoundsCheck` inside the callee; recursion through a wide function
-  (the area is reused per frame); a fn handle and a lambda with a wide signature (`CallIndirect`); a wide call
-  inside a loop with budget checks (units equal across backends). All of it under QEMU and on the device.
+  `tests/lang/runtime_many_params_*.ember`, run on every backend by the language suite (word numbers k as in the
+  rule, so k = 8 is the first stack slot): 9 to 20 `i64` words; a `bool` at k = 8 and at k = 9 (true and false); a
+  `u8` at k = 8 with 0, 1, 127, 128 and 255; negative `i8` and `i32` at k = 8 and k = 10 (sign extension); a whole
+  `u8[]` slice at k = 8-9 and two slices at k = 8-11, with `len` and an out-of-range index that must trap
+  `BoundsCheck` inside the callee; recursion through a wide function (the area is reused per frame); a fn handle
+  and a lambda with a wide signature (`CallIndirect`); a wide call inside a loop with budget checks (units equal
+  across backends). All of it under QEMU and on the device.
 - Done when: the four carts JIT on ARM64 (`ec_stat(16) == 2`) and MATCH the interpreter under QEMU and on the
   ANS13; `jit_fallback_allowlist.txt` is empty and `cart_cmp.sh` exits 0 on AArch64; the language suite is still
   1,718/0/0 (plus the new tests) on the device.
@@ -799,12 +823,13 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
     embedded, officially signed Market (`is_official_market`), direct-file and bootloader-override carts get auto;
     community Market carts get the interpreter (until Stage 4 and D1(a)); quarantined carts get the interpreter.
   - **The JIT quarantine marker is required** (4.7): `jit.booting` written before JIT emission, cleared after 300
-    clean ticks or a clean exit/switch, moved into `jit_quarantine.txt` when found at start or load; `--jit-retry`.
+    clean ticks, a clean switch or exit (SIGTERM/SIGINT included); a found marker gives one interpreter load and a
+    strike in `jit_quarantine.txt`; two consecutive strikes make it persistent; `--jit-retry`.
   - The PERF and PERF_SUMMARY lines (section 7), the backlog clamp (D7).
 - Tests: `console/linux/test_headless.sh` on both backends; `test_live_run.sh`; PERF and PERF_SUMMARY format test;
   `choose_backend` for each `CartSource` kind (a community cart gets the interpreter, an official one the JIT); the
-  quarantine cases of 4.7 (launcher and a normal cart; only the crashed cart is affected; a clean run clears the
-  marker; `--jit-retry`).
+  quarantine cases of 4.7 (launcher and a normal cart; only the crashed cart is affected; one strike is one
+  interpreter load, two are persistent; a clean run resets; SIGTERM leaves no marker; `--jit-retry`).
 - Done when:
   - **Headless on the ANS13** (`console_run --backend jit --timing`, 1,800 ticks of the 5.1 input, three runs per
     cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 4 ms
@@ -867,7 +892,7 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | Market carts on the JIT | (a) all carts; (b) embedded and officially signed carts first, community carts on the interpreter until Stage 4 lands | **(a) after Stage 4**, (b) until then (Stage 5 implements (b) from `CartSource`; "official" is the install-time flag in `.market_meta.json`, 4.7). Community carts are compiled from source by our frontend like every other cart; the JIT is as safe once 4.6 is done |
-| D2 | Default backend natively | JIT by default with `--interp` / `EMBER_POCKET_INTERP=1`; or opt-in | **JIT by default** (the user's decision), with the **required** per-cart quarantine marker (4.7) |
+| D2 | Default backend natively | JIT by default with `--interp` / `EMBER_POCKET_INTERP=1`; or opt-in | **JIT by default** (the user's decision), with the **required** per-cart quarantine marker (4.7: one interpreter load after a crash, persistent after two in a row) |
 | D3 | Passes and regalloc | none; regalloc; passes + regalloc | **none in v1** (about 8x headroom on the slowest cart's mean; regalloc showed no measurable gain; fewer risks, faster load) |
 | D4 | Native stack | dedicated reserved script stack; static check + fallback only | **dedicated stack** (keeps depth 256 parity for every cart) |
 | D5 | RC58 | make the JIT trap after the native (Stage 2); or change the spec to "next check" | **match the interpreter** (the web and the docs already say "right after the native returns") |
@@ -882,17 +907,20 @@ The review approved with changes (three major findings, four minor, one nit). Ea
 
 | # | Finding | Resolution |
 |---|---|---|
-| M1 | Stage 3a's scope rested on a false claim: `steamworks` passes `u8[]` slices and a `u8` past x7, `homefire` and `ridge_run` a `bool`; 3a as scoped could not move all four carts | **Confirmed and fixed.** Re-derived from the emitter, not from source text: the prototype's new `EMBER_CONSOLE_JIT_LISTALL=1` lists all 39 ARM64 refusals (25 wide callees, 14 callers; 5.6). On the stack: `i64`, `bool` (`place_item`, `draw_buggy_pose`), `u8` (`spread_water`) and whole `u8[]` pairs (seven `steamworks` functions, none straddling x7); no float, struct or straddle refusal. 3a is redefined as script-to-script calls with 8-byte integer-class words (narrow ints and `bool` normalised as in registers, pairs wholly in registers or wholly on the stack), with the exact rule (word k < 8 in x_k, k >= 8 in slot k - 8, a 7/8 pair refused), stated as the emitter's internal convention identical on Linux and Darwin; the Darwin packing question stays in 3b (natives and host entries only). Refusals kept with a unit test each; new language tests put `bool`, `u8`, negative narrow ints and whole slices in stack positions. Sections 0, 4.9 and 8 corrected |
-| M2 | The interim stack rule undercounts (emitter homes, saved pair, outgoing area) and cites 32 KiB / 8.2 MiB instead of the enforced 128 KiB cap | **Fixed.** 4.6.3 now cites `THIN_MAX_FRAME_BYTES` (128 KiB, about 33 MiB at depth 256) and defines `CompiledFn::stack_bytes` = final frame + saved bytes + largest per-call area, filled by both emitters in Stage 1. The x64 emitter already drops RSP per call for its argument stash (`sub_rsp_stash`), so this matters on x64 from Stage 1, not only after 3a. Measured with the prototype (5.5): shipped carts at most 12,544 bytes per call (x64) / 12,160 (ARM64), 3.1 MiB at depth 256; t7b 32,160 bytes, so t7b falls back under the rule on an 8 MiB stack. Stage 1 adds unit tests for `stack_bytes`, including a function whose emitter homes dominate |
+| M1 | Stage 3a's scope rested on a false claim: `steamworks` passes `u8[]` slices and a `u8` past x7, `homefire` and `ridge_run` a `bool`; 3a as scoped could not move all four carts | **Confirmed and fixed.** Re-derived from the emitter, not from source text: the prototype's new `EMBER_CONSOLE_JIT_LISTALL=1` lists all 39 ARM64 refusals (25 wide callees, 14 callers; 5.6). On the stack: `i64`, `bool` (`place_item`, `draw_buggy_pose`), `u8` (`spread_water`) and whole `u8[]` pairs (seven `steamworks` functions, none straddling x7); no float, struct or straddle refusal. 3a is redefined as script-to-script calls with 8-byte integer-class words (narrow ints and `bool` normalised as in registers, pairs wholly in registers or wholly on the stack), with the exact rule (word k < 8 in x_k, k >= 8 in slot k - 8, a 7/8 pair refused), stated as the emitter's internal convention identical on Linux and Darwin; the Darwin packing question stays in 3b (natives and host entries only). Refusals kept with a unit test each, plus one found while revising: a wide call that also passes a struct by value needing a caller-owned copy (that path already moves SP). New language tests put `bool`, `u8`, negative narrow ints and whole slices at k = 8 and later. Sections 0, 4.9 and 8 corrected |
+| M2 | The interim stack rule undercounts (emitter homes, saved pair, outgoing area) and cites 32 KiB / 8.2 MiB instead of the enforced 128 KiB cap | **Fixed.** 4.6.3 now cites `THIN_MAX_FRAME_BYTES` (128 KiB, about 33 MiB at depth 256) and defines `CompiledFn::stack_bytes` = final frame + saved bytes + largest per-call area, filled by both emitters in Stage 1. The x64 emitter already drops RSP per call for its argument stash (`sub_rsp_stash`), so this matters on x64 from Stage 1, not only after 3a. Measured with the prototype (5.5): shipped carts at most 12,544 bytes per call (x64) / 12,160 (ARM64), 3.1 MiB at depth 256; t7b 32,160 bytes, so t7b falls back under the rule on an 8 MiB stack. Unknown headroom (`SIZE_MAX`) fails closed, `run_slot` re-checks per call, and the Pocket frontend's single loading/ticking thread is cited. Stage 1 adds unit tests for `stack_bytes`, including a function whose emitter homes dominate |
 | M3 | No gate asserts that carts really run on the JIT; a silent fallback passes the parity gates | **Fixed.** Gate 0 (section 9): `ec_stat(16) != 0` for every shipped cart, x64 from Stage 1, AArch64 (QEMU and device) from 3a; `console_headless_jit` asserts the backend per case with an explicit list of expected fallbacks; `cart_cmp.sh` runs `--backend jit` (exit 3 on fallback) and fails on any fallback outside `tools/perf/jit_fallback_allowlist.txt` (four AArch64 entries until 3a, then empty, never x64); `ans13_jit_check.sh` fails on any fallback; CI runs it on linux-x64 and linux-arm64-qemu. Risk row added |
-| m1 | The per-cart JIT quarantine marker was optional; an emitter crash at boot would brick the handheld without ssh | **Fixed.** Required in Stage 5 and specified in 4.7: written before JIT emission (covers the emitter itself), cleared after 300 clean ticks or a clean exit/switch, moved into a persistent per-cart list keyed by source hash; the launcher is included; `--jit-retry`; headless tests |
+| m1 | The per-cart JIT quarantine marker was optional; an emitter crash at boot would brick the handheld without ssh | **Fixed.** Required in Stage 5 and specified in 4.7: written before JIT emission (covers the emitter itself), cleared after 300 clean ticks, a clean switch or exit (SIGTERM/SIGINT count as clean); a found marker puts that cart, launcher included, on the interpreter for one load and records a strike; two consecutive strikes make it persistent (so one power-off does not disable the JIT for good), keyed by source hash; `--jit-retry`; headless tests |
 | m2 | Stage 2 underspecified: check order, shim mechanism, `ext_math`, web behaviour change | **Fixed.** Order is pending trap, then budget `<= 0`, as `src/thin_interp.cpp:1650-1670` (it matters because `raise_pending_trap` saturates the budget to 0). Shim: `template <auto Fn> reg` with `NativeShim<Fn>` (89 mechanical call-site changes). `ext_math` exempt (C-linkage `<cmath>` wrappers that cannot throw or allocate), checked by a test. The web change (call-site location instead of a stale one for host exceptions) is stated and pinned on the interpreter, the JIT and node |
-| m3 | Timing caveats: device maxima not reproducible, host table measured under load, "regalloc gained 8%" inside the noise, Stage 5's "max < 4 ms" flaky | **Re-measured and fixed.** Device: five JIT runs and two interpreter runs per key cart with p50/p99/p99.9 and over-budget counts (Appendix C). Maxima ranged 0.44 to 15.8 ms for identical work; p99 is stable. Host: three runs per cart (at load 13 to 24, stated; ratios only). Section 0 and 5 give ranges; regalloc reworded to "no measurable gain" with the data; the PERF line gets `slow` and a `PERF_SUMMARY` with percentiles; Stage 5's done-when uses the median p99 (< 4 ms) and a count of ticks over 16.7 ms, and reports the maximum without judging it. Two figures in the review were corrected on the way: the slowest JIT cart is `mosskeep` (mean up to 2.11 ms), not `ridge_run`, so the headroom is about 8x, not 14x; and the cost per unit ranges from 2.7 to 11.3 ns (cinder_run highest), so a full 1,000,000-unit tick would take up to about 11 ms, not 3.5 to 6 ms (still under budget) |
+| m3 | Timing caveats: device maxima not reproducible, host table measured under load, "regalloc gained 8%" inside the noise, Stage 5's "max < 4 ms" flaky | **Re-measured and fixed.** Device: five JIT runs and two interpreter runs per key cart with p50/p99/p99.9 and over-budget counts (Appendix C). Maxima ranged 0.44 to 15.8 ms for identical work; p99 is stable. Host: three runs per cart (at load 13 to 24, stated; ratios only). Section 0 and 5 give ranges; regalloc reworded to "no measurable gain" with the data; the PERF line gets `slow` and a `PERF_SUMMARY` with percentiles; Stage 5's done-when uses the median p99 (< 4 ms) and a count of ticks over 16.7 ms, and reports the maximum without judging it. Two figures in the review were corrected on the way: the slowest JIT cart is `mosskeep` (mean up to 2.11 ms), not `ridge_run`, so the headroom is about 8x, not 14x; and the cost per unit ranges from 2.7 to 11.3 ns (cinder_run highest), so a full 1,000,000-unit tick would take up to about 11 ms on average, not 3.5 to 6 ms (still under budget on the mean) |
 | m4 | Stage dependencies and defaults implicit; nobody owns D1(b); "auto" undefined; web exports | **Fixed.** Dependency table in section 8 (5 needs 1, 2, 3a; community carts on the JIT need 4). "auto" = JIT with logged whole-module fallback; the core's own default stays interpreter at every stage, and Stage 5 makes every native frontend select auto at startup (so Stage 5 stays out of `console/core/` and needs no web rebuild). Stage 5 owns `choose_backend(CartSource)` with tests; 4.7 notes that "official" is the install-time flag in `.market_meta.json`, not a signature re-checked at load. `EC_EXPORTS` (`CMakeLists.txt:3195`) is not changed; `console_abi_test.cjs` checks `ec_stat(16) === 0` under node (Stage 1 files) |
 | n1 | Small inaccuracies: tf commit, t7 vs t7b, refusal sites, per-call SP alternative, TODO/ROADMAP | **Fixed.** A.1 names all four prototype commits; Stage 1 and 4 tests name t7b; the refusal sites are cited (`src/thin_emit_arm64.cpp:1901`, `1922`, `2190`, `2207`, struct pointers `1957`, `2231`); the per-call `adjust_sp_down` alternative is Decision D9; `TODO.md` has the work item with one sub-item per stage. The ROADMAP section belongs to PR #61 (`docs/ans13-audio-perf`) and is left to that branch |
 
-Not re-run in this round: the QEMU parity runs (only the frame and refusal listing ran under QEMU), the language
-suite on the device, hot swap and load times. The web gate was not run: this branch changes documentation only.
+Run in this round: the host timing table (3 runs per cart and backend), the device JIT (5 runs) and interpreter
+(2 runs) for the key carts with per-tick percentiles, the emitted frame and per-call stack report on x64 and under
+QEMU, the full ARM64 refusal listing under QEMU, and t7b under a 1 MiB stack on the host and the ANS13. Not re-run:
+the QEMU parity runs, the language suite on the device, the headless suite, hot swap and load times. The web gate
+was not run: this branch changes documentation and `TODO.md` only.
 
 ## Appendix A. Prototype
 
