@@ -221,7 +221,9 @@ inline int run_dsp_tests() {
         dsp::Compressor c;
         c.init(float(sr));
         F.check(c.predelay() == 264, "compressor pre-delay 6 ms = 264 frames", c.predelay(), 264);
-        F.check(std::fabs(c.makeup() - 1.524144) < 1e-4, "compressor makeup gain 1.524 (+3.66 dB)", c.makeup(), 1.524144);
+        // k_at_slope() takes a finite-difference slope (x vs 1.001x) of float log/exp, so last-bit libm differences move
+        // the makeup gain by about 1e-4 across platforms (GCC 12/glibc 1.524144, GCC 15 CI and macOS 1.52427). 1e-3 = 0.006 dB.
+        F.check(std::fabs(c.makeup() - 1.524144) < 1e-3, "compressor makeup gain 1.524 (+3.66 dB)", c.makeup(), 1.524144);
         for (int i = 0; i < 264; ++i) F.check(c.process(i == 0 ? 0.01f : 0.0f) == 0.0f, "compressor delays by 264 frames");
         dsp::Compressor q;
         q.init(float(sr));
