@@ -2183,9 +2183,12 @@ x86) remain documented above rather than queued here.
      the saved clock is never behind the live one: a reload in the middle of a dive can cost up to 20 s of par (at most
      200 points) and can never refund time. That is one file write per 20 s of a dive on the handheld, not one a second.
      A legacy save (progress, slot 9 empty) is untimed and posts nothing. While the board is dark (`TW_PAR_MEASURED` 0)
-     the kill saves nothing in slot 10 but still sets the zone unlock bit, so `boss_init` never runs again for that save:
-     a campaign finished before the par is measured can never post that Warden (decision open, TODO). Both dark carts
-     keep the `SEL: GLOBAL SCORES` hint and the browse screen, which can show other posts but receives none from them. The Warden's score is also saved in slot 10
+     the kill saves nothing in slot 10 but still sets the zone unlock bit, so `boss_init` never runs again for that save;
+     so the kill always saves a marker (slot 11, `SAV_WARDEN_TICKS`: the campaign ticks + 1 at the kill, none for an untimed
+     save), and a boot with `TW_PAR_MEASURED` 1 makes the score from it and the saved relics and offers it once (an
+     accepted post clears slots 10 and 11); while the flag is 0 nothing is offered or re-armed. The three dark carts
+     (Ember Pong: the speed-bonus rule is not chosen; Tidewatch and Mosskeep: pars not measured) hide the
+     `SEL: GLOBAL SCORES` title hint and their title SELECT opens no board (it does what it does offline). The Warden's score is also saved in slot 10
      where the Warden falls (`boss_take_hit`, so a reload before the dive ends still has it) and again, final, when the
      dive ends, until the board accepts a post of it, and the title offers it again (after a reload or on the way back;
      SELECT opens initials entry, the hint reads `SEL: BOARD <score>` and is the plain hint once nothing is waiting), so
@@ -2230,7 +2233,7 @@ x86) remain documented above rather than queued here.
    - Follow-ups: migrate the five v1 carts (`ember_pinball`, `cinder_run`, `blaze_maze`, `ridge_run`, `updraft`) to overlay
      v2 for its per-run latch; measure `TW_PAR_SECS` and `MK_PAR_SECS` (Ember Pong is done above; Tidewatch and Mosskeep
      need campaign bots that were not built: Tidewatch navigation, the drydock economy and the Warden fight, Mosskeep six
-     chambers of puzzles, combat and Vael; until then those two boards post nothing (`TW_PAR_MEASURED` and `MK_PAR_MEASURED` are 0, pinned by `chkUnmeasured` in both specs with a control), and the rule for each par is the
+     chambers of puzzles, combat and Vael; until then those two boards, and Ember Pong's (its rule is the user's decision; the reviewer recommends option C: cap the speed term in the formula, with plain-P75 pars `[100, 500, 530]` and more wins per tier), post nothing (`TW_PAR_MEASURED` and `MK_PAR_MEASURED` are 0, pinned by `chkUnmeasured` in both specs with a control), and the rule for each par is the
      first-time model's P90 completion time rounded up to 60 s, in `pars/human.cjs`; only the shared helpers exist (`human.cjs`, `completionPar`): the bots, the `*_main.cjs` entry points and the pins are still to write, and a measured par flips the constant to 1 and changes the spec's gate patch); a Tidewatch NEW GAME option on the
      title behind a confirm, so a second campaign can post (a first one is now kept until it posts); and fix Sunward's
      victory fanfare, whose second drum bar holds an invalid `----` (the cue is rejected and never plays).
