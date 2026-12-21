@@ -545,8 +545,12 @@ gate.
 
 ### A.1 Where
 
-- Worktree `/home/connor/ember-lang-consolejit-proto`, branch `proto/console-jit-ans13` (from `4918824`). Not for
-  merge. Builds: `build_host` (x64, `EMBER_BUILD_POCKET_NATIVE=ON`, headless) and `build_ans13` (old-glibc AArch64).
+- Worktree `/home/connor/ember-lang-consolejit-proto`, branch `proto/console-jit-ans13` (from `4918824`), commit
+  `6237205` (local, not pushed). Not for merge. Builds: `build_host` (x64, `EMBER_BUILD_POCKET_NATIVE=ON`, headless)
+  and `build_ans13` (old-glibc AArch64). The trap test carts (t1 to t7b), the ridge_run variant, the input string,
+  `cmp_carts.sh` (both backends over a cart directory, optional runner prefix such as `qemu-aarch64 -cpu cortex-a35
+  -L <sysroot>`) and `symbolize.py` (SIGPROF samples -> JIT functions and host symbols) are in
+  `tools/console_jit_proto/` on that branch: Stage 0 starts from them.
 - Changes: `console/core/console_runtime.cpp` (JIT branch in `compile_inner` and `run_slot`, env switches),
   `console/tools/console_run.cpp` + `console/tools/proto_prof.hpp` (TIMING, SIGPROF sampler), `CMakeLists.txt` (link
   `ember_ext_opt` for the pass variant; glibc shim for the CLI tools), `src/trap_locs.cpp` (immortal registry).
