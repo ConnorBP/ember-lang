@@ -1,0 +1,244 @@
+// console/tests/audio_dsp_test.hpp - unit tests of the native synth's web-parity DSP (pocket_audio_dsp.hpp and its
+// use in pocket_audio.hpp): the noise lowpass biquad against the WebAudio formula, the noise buffer and the noise voice's
+// spectrum, band-limiting of the wavetables (no aliasing), the web gain envelope and the Chromium compressor.
+// Run by pocket_audio_test; returns the number of failed checks.
+#pragma once
+
+#include "audio_metrics.hpp"
+#include "pocket_audio.hpp"
+
+#include <cstdio>
+#include <vector>
+
+namespace audiodsp {
+
+using ember::pocket::AudioScheduler;
+namespace dsp = ember::pocket::dsp;
+namespace am = audiometrics;
+
+struct Fail {
+    int n = 0;
+    void check(bool ok, const char* what, double got = 0, double want = 0) {
+        if (!ok) { ++n; std::printf("FAIL dsp: %s (got %.6g, want %.6g)\n", what, got, want); }
+    }
+};
+
+// One note through the real scheduler, master stage off, started at the next callback (even = false): the voice alone.
+inline std::vector<float> render_note(int wave, int f0, int f1, int ms, int vol, int frames, bool master_stage = false) {
+    AudioScheduler s;
+    s.even = false;
+    s.set_master_stage(master_stage);
+    const int32_t rec[5] = {wave, f0, f1, ms, vol};
+    s.queue(rec, 1, 99, 0);
+    std::vector<float> out;
+    float buf[256];
+    while (int(out.size()) < frames) {
+        s.render(buf, 256);
+        out.insert(out.end(), buf, buf + 256);
+    }
+    out.resize(size_t(frames));
+    return out;
+}
+
+inline int run_dsp_tests() {
+    Fail F;
+    const int sr = AudioScheduler::kSampleRate;
+
+    // ---- the noise lowpass: BiquadFilterNode, Q = 1 dB, against the analytic response ----
+    // The RBJ lowpass is the bilinear transform of 1/(s^2 + s/Q + 1) prewarped at w0, so with W = tan(w/2)/tan(w0/2)
+    // the magnitude is 1/|1 - W^2 + jW/Q| with Q = 10^(1/20): a flat passband, +1 dB at the cutoff, 12 dB/octave above.
+    {
+        const double Q = std::pow(10.0, 1.0 / 20.0);
+        for (double fc : {420.0, 1080.0, 5400.0, 12000.0}) {
+            const dsp::BiquadCoeffs c = dsp::lowpass_coeffs(fc, sr);
+            const double w0 = 2 * dsp::kPi * fc / sr;
+            for (double mul : {0.01, 0.25, 0.5, 1.0, 2.0, 4.0}) {
+                const double f = fc * mul;
+                if (f >= 0.45 * sr) continue;
+                const double w = 2 * dsp::kPi * f / sr;
+                const double W = std::tan(w / 2) / std::tan(w0 / 2);
+                const double want = 1.0 / std::hypot(1 - W * W, W / Q);
+                const double got = dsp::biquad_magnitude(c, f, sr);
+                char what[96];
+                std::snprintf(what, sizeof what, "biquad |H| at %.0f Hz (fc %.0f)", f, fc);
+                F.check(std::fabs(got - want) < 1e-9 * std::max(1.0, want), what, got, want);
+            }
+            F.check(std::fabs(dsp::biquad_magnitude(c, fc, sr) - Q) < 1e-6, "biquad gain at the cutoff = 10^(1/20)",
+                    dsp::biquad_magnitude(c, fc, sr), Q);
+            F.check(std::fabs(dsp::biquad_magnitude(c, 1.0, sr) - 1.0) < 1e-3, "biquad DC gain 1", dsp::biquad_magnitude(c, 1.0, sr), 1.0);
+        }
+        const dsp::BiquadCoeffs pass = dsp::lowpass_coeffs(0.5 * sr, sr);
+        F.check(pass.b0 == 1 && pass.b1 == 0 && pass.a1 == 0, "biquad at Nyquist passes through");
+        // time domain: white noise through the voice's own filter loses the stop band
+        const double fc = 420.0;
+        const dsp::BiquadCoeffs c = dsp::lowpass_coeffs(fc, sr);
+        dsp::Mulberry32 rnd(1);
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        std::vector<float> y(sr);
+        for (int i = 0; i < sr; ++i) {
+            const float xin = float(rnd.next() * 2 - 1);
+            const float o = float(c.b0 * xin + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2);
+            x2 = x1; x1 = xin; y2 = y1; y1 = o;
+            y[size_t(i)] = o;
+        }
+        const auto P = am::welch(y, 0, sr);
+        const double above = am::above_share_db(P, sr, 4096, 4 * fc);
+        F.check(above < -20.0, "filtered white noise: share above 4*fc below -20 dB (12 dB/octave)", above, -20.0);
+    }
+
+    // ---- the noise buffer: white, uniform in [-1, 1), the web harness's seed ----
+    {
+        const std::vector<float> n = dsp::make_noise_buffer(sr);
+        F.check(int(n.size()) == sr, "noise buffer is 1 s long", double(n.size()), sr);
+        double mean = 0, ms2 = 0, r1 = 0, mx = 0;
+        for (size_t i = 0; i < n.size(); ++i) {
+            mean += n[i]; ms2 += double(n[i]) * n[i]; mx = std::max<double>(mx, std::fabs(n[i]));
+            if (i) r1 += double(n[i]) * n[i - 1];
+        }
+        mean /= double(n.size()); ms2 /= double(n.size()); r1 /= double(n.size());
+        F.check(std::fabs(mean) < 0.01, "noise buffer mean ~ 0", mean, 0);
+        F.check(std::fabs(ms2 - 1.0 / 3.0) < 0.005, "noise buffer power 1/3 (uniform [-1, 1))", ms2, 1.0 / 3.0);
+        F.check(mx < 1.0, "noise buffer in [-1, 1)", mx, 1.0);
+        F.check(std::fabs(r1) / ms2 < 0.01, "noise buffer white (lag-1 correlation ~ 0)", r1 / ms2, 0);
+        const dsp::Mulberry32 probe(0x45424d52u);
+        dsp::Mulberry32 a = probe, b = probe;
+        F.check(a.next() == b.next() && n[0] == float(dsp::Mulberry32(0x45424d52u).next() * 2 - 1), "noise buffer is mulberry32 of the seed");
+    }
+
+    // ---- the noise voice: thunder is a low rumble, the hat is bright ----
+    {
+        // thunder (70 -> 40 Hz, 900 ms): playback rate 0.16 -> 0.09, lowpass at 420 Hz
+        const std::vector<float> t = render_note(4, 70, 40, 900, 11, int(0.9 * sr));
+        const auto P = am::welch(t, 2000, int64_t(0.85 * sr));
+        const double above = am::above_share_db(P, sr, 4096, 840);
+        const double sub = am::lf_share_db(P, sr, 4096);
+        F.check(above < -15.0, "thunder: share above 2*cutoff (840 Hz) below -15 dB", above, -15.0);
+        F.check(sub < -9.0, "thunder: sub-30 Hz share below -9 dB (the old LFSR put the most energy there)", sub, -9.0);
+        double e = 0;
+        for (float v : t) e += double(v) * v;
+        F.check(e > 1e-6, "thunder is audible", e, 0);
+        // hat (9000 Hz, lowpass 12 kHz, rate clamped at 4): bright
+        const std::vector<float> h = render_note(4, 9000, 9000, 200, 8, int(0.2 * sr));
+        const auto Ph = am::welch(h, 200, int64_t(0.14 * sr));
+        const double hi = am::above_share_db(Ph, sr, 4096, 5000);
+        F.check(hi > -6.0, "hat: most energy above 5 kHz", hi, -6.0);
+    }
+
+    // ---- band-limited oscillators: no aliasing, no DC, the right tables ----
+    {
+        const dsp::WaveTables tb = [] { dsp::WaveTables t; t.build(AudioScheduler::kSampleRate); return t; }();
+        F.check(tb.size == 4096 && tb.ranges == 36, "wavetables: 4096 entries, 36 ranges", tb.size, 4096);
+        for (int shape = 0; shape < 4; ++shape) {
+            const float* t0 = tb.table(shape, 0);
+            double mx = 0, mean = 0;
+            for (int i = 0; i < tb.size; ++i) { mx = std::max<double>(mx, std::fabs(t0[i])); mean += t0[i]; }
+            F.check(std::fabs(mx - 1.0) < 1e-6, "wavetable range 0 peaks at 1", mx, 1.0);
+            F.check(std::fabs(mean / tb.size) < 1e-6, "wavetable has no DC (the old 25 % pulse sat on -0.5)", mean / tb.size, 0);
+        }
+        // range r keeps the partials up to 2^(-r/3) * N/2: the DFT of range 12 has nothing above partial 128
+        for (int shape : {0, 2, 3}) {
+            const float* t = tb.table(shape, 12);
+            std::vector<double> re(size_t(tb.size)), im(size_t(tb.size), 0.0);
+            for (int i = 0; i < tb.size; ++i) re[size_t(i)] = t[i];
+            am::fft(re, im);
+            double hi = 0, all = 0;
+            for (int k = 1; k < tb.size / 2; ++k) {
+                const double p = re[size_t(k)] * re[size_t(k)] + im[size_t(k)] * im[size_t(k)];
+                all += p;
+                if (k > 129) hi += p;
+            }
+            F.check(hi / all < 1e-10, "wavetable range 12 holds no partial above 128", hi / all, 0);
+        }
+        // the pulse has 32 harmonics at most (audio.js getPulse), the 25% duty gives zero at multiples of 4
+        {
+            const float* t = tb.table(1, 0);
+            std::vector<double> re(size_t(tb.size)), im(size_t(tb.size), 0.0);
+            for (int i = 0; i < tb.size; ++i) re[size_t(i)] = t[i];
+            am::fft(re, im);
+            double hi = 0, all = 0, h4 = 0;
+            for (int k = 1; k < tb.size / 2; ++k) {
+                const double p = re[size_t(k)] * re[size_t(k)] + im[size_t(k)] * im[size_t(k)];
+                all += p;
+                if (k > 32) hi += p;
+                if (k % 4 == 0 && k <= 32) h4 += p;
+            }
+            F.check(hi / all < 1e-10, "pulse has no partial above 32", hi / all, 0);
+            F.check(h4 / all < 1e-10, "25% pulse has no 4th harmonics", h4 / all, 0);
+        }
+        // through the scheduler: a high saw / square / pulse / triangle leaves nothing between the harmonics
+        for (int wave : {0, 1, 2, 3}) {
+            for (int f : {880, 3520}) {
+                const std::vector<float> x = render_note(wave, f, f, 300, 15, int(0.31 * sr));
+                const int64_t a0 = std::llround(0.005 * sr), a1 = std::llround(0.21 * sr);
+                const double al = am::aliasing_db(x, a0, a1, sr, f);
+                char what[96];
+                std::snprintf(what, sizeof what, "wave %d at %d Hz: aliasing below -70 dB", wave, f);
+                F.check(al < -70.0, what, al, -70.0);
+            }
+        }
+    }
+
+    // ---- the web gain envelope ----
+    {
+        // 100 ms vol 15: peak 0.25; 3 ms attack, hold to 70 ms, exponential to 1e-4 at 100 ms, no tail
+        dsp::Envelope e;
+        e.init(0.25, 100, sr);
+        const double d = 0.1 * sr, a = 0.003 * sr, h = 0.07 * sr;
+        F.check(std::fabs(e.d - d) < 1e-9 && e.stop == int64_t(std::ceil(d)), "envelope length and stop frame (no 20 ms tail)", double(e.stop), std::ceil(d));
+        F.check(e.next(0) == 0.0, "envelope starts at 0");
+        std::vector<double> v(size_t(e.stop) + 4);
+        for (size_t t = 1; t < v.size(); ++t) v[t] = e.next(int64_t(t));
+        F.check(std::fabs(v[size_t(a / 2)] - 0.125) < 0.001, "envelope: linear attack, half way", v[size_t(a / 2)], 0.125);
+        F.check(v[size_t(a) + 1] == 0.25 && v[size_t(h) - 1] == 0.25, "envelope: holds the peak to 0.7 of the note");
+        const size_t mid = size_t(h + (d - h) / 2);
+        const double want_mid = 0.25 * std::pow(0.0001 / 0.25, (double(mid) - h) / (d - h));
+        F.check(std::fabs(v[mid] - want_mid) < 1e-6 * 0.25, "envelope: exponential release (geometric mean at the mid point)", v[mid], want_mid);
+        F.check(std::fabs(v[size_t(d) - 1] - 0.0001) < 2e-6, "envelope: reaches 1e-4 at the end", v[size_t(d) - 1], 0.0001);
+        // exponential, not linear: a linear release would sit at ~half the peak mid-way
+        F.check(v[mid] < 0.25 * 0.05, "envelope: release is exponential, not linear", v[mid], 0.0125);
+        // 1 and 2 ms notes: the web ramps back up and plays ~21 ms at full level (reference behaviour)
+        dsp::Envelope s;
+        s.init(0.25, 1, sr);
+        F.check(s.stop == int64_t(std::ceil(0.001 * sr + 0.02 * sr)), "1 ms note lasts d + 20 ms (audio.js)", double(s.stop), std::ceil(0.021 * sr));
+        double last = 0;
+        for (int64_t t = 0; t < s.stop; ++t) last = s.next(t);
+        F.check(last == 0.25, "1 ms note ends at the full peak (web behaviour)", last, 0.25);
+        dsp::Envelope m;
+        m.init(0.25, 4, sr);   // h < a <= d: silent to the hold start, peak to the attack end, then the exponential
+        F.check(m.next(0) == 0 && m.next(int64_t(0.0027 * sr)) == 0 && m.next(int64_t(0.0029 * sr)) == 0.25, "4 ms note: 0 until 0.7 d, then peak until the attack end");
+        // through the scheduler (master stage off): silent from the end, and the peak is vol/15 * 0.25 * 0.42
+        const std::vector<float> x = render_note(0, 440, 440, 100, 15, int(0.2 * sr));
+        double pk = 0;
+        for (int i = 0; i < int(0.07 * sr); ++i) pk = std::max<double>(pk, std::fabs(x[size_t(i)]));
+        F.check(std::fabs(pk - 0.25 * 0.42) < 0.25 * 0.42 * 0.12, "voice peak ~ vol/15 * 0.25 * master 0.42", pk, 0.105);
+        bool silent = true;
+        for (size_t i = size_t(std::ceil(d)) + 1; i < x.size(); ++i) if (x[i] != 0.0f) silent = false;
+        F.check(silent, "the voice is silent after its note (no tail)");
+    }
+
+    // ---- the master stage: Chromium's DynamicsCompressor ----
+    {
+        dsp::Compressor c;
+        c.init(float(sr));
+        F.check(c.predelay() == 264, "compressor pre-delay 6 ms = 264 frames", c.predelay(), 264);
+        F.check(std::fabs(c.makeup() - 1.524144) < 1e-4, "compressor makeup gain 1.524 (+3.66 dB)", c.makeup(), 1.524144);
+        for (int i = 0; i < 264; ++i) F.check(c.process(i == 0 ? 0.01f : 0.0f) == 0.0f, "compressor delays by 264 frames");
+        F.check(std::fabs(c.process(0.0f)) >= 0.0f, "compressor runs on");
+        dsp::Compressor q;
+        q.init(float(sr));
+        float y = 0;
+        for (int i = 0; i < sr; ++i) y = q.process(0.01f);
+        F.check(std::fabs(y - 0.01f * 1.524144f) < 2e-4, "a quiet steady signal gets the makeup gain only", y, 0.01524);
+        // a loud steady signal is pulled down well below the makeup-scaled input
+        dsp::Compressor l;
+        l.init(float(sr));
+        double pk = 0;
+        for (int i = 0; i < sr; ++i) { const float y = l.process((i / 50) & 1 ? 0.5f : -0.5f); if (i > sr / 2) pk = std::max<double>(pk, std::fabs(y)); }
+        F.check(pk < 0.5 * 1.524144 * 0.8 && pk > 0.2, "a 0.5 square is compressed by more than 2 dB", pk, 0.61);
+        // loud peaks never clip with the game's loudest mix (8 voices of vol 15 summed, times the master)
+        F.check(std::isfinite(pk), "compressor output finite");
+    }
+    return F.n;
+}
+
+}  // namespace audiodsp

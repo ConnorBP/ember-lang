@@ -9,6 +9,9 @@
 //   node compare.cjs stream --web W.wav --other O.wav [--ch 0|1] [--from S --to S] [--json out.json]
 //       400 ms windows: A-weighted level difference and 1/3-octave band distance (bands within 50 dB of the
 //       window's loudest web band), overall level, peak and the share of windows over 1/3/6 dB of distance
+//   node compare.cjs ref --web PROBES_W.wav --probes P.json --stream-web NORMAL_W.wav --stream NORMAL.json --out REF.inc
+//       the committed A/B test's reference numbers (console/tests/audio_parity_ref.inc): per probe and per 400 ms
+//       stream window, the web render's levels and 1/3-octave bands, plus the records to feed the native engine
 //   node compare.cjs clip --in X.wav --from S --to S --out Y.wav [--ch 0]       16-bit excerpt for listening
 //
 // Start frames follow the web render: tick k plays at ceil128((pad + k/60) * sr) and its records start 12 ms later
@@ -210,7 +213,66 @@ function clip() {
   console.log('wrote ' + opt('--out') + ' (' + ((b - a) / sr).toFixed(2) + ' s)');
 }
 
+function ref() {
+  const W = D.readWav(opt('--web')), SW = D.readWav(opt('--stream-web'));
+  const P = JSON.parse(fs.readFileSync(opt('--probes'), 'utf8'));
+  const S = JSON.parse(fs.readFileSync(opt('--stream'), 'utf8'));
+  const pad = +opt('--pad', '0.1'), nfft = 4096;
+  const sr = W.sr, w = W.ch[0];
+  const f2 = (v) => (Math.round(v * 100) / 100).toFixed(2);
+  const out = [];
+  out.push('// console/tests/audio_parity_ref.inc - GENERATED, do not edit. Reference numbers of the web engine\'s output for the');
+  out.push('// native-vs-web A/B test in pocket_audio_test.cpp (docs/planning/plan_NATIVE_AUDIO_PARITY.md section 5).');
+  out.push('// Regenerate only when web/console/audio.js changes:');
+  out.push('//   node console/tools/audio_parity/probe_stream.cjs --out probes.json');
+  out.push('//   node console/tools/audio_parity/record_stream.cjs --cart last_ember --seed 1 --ticks 3600 --out stream_normal.json');
+  out.push('//   node console/tools/audio_parity/web_render.cjs --job job.json --out web      (probes_web44, normal_web44 at 44100 Hz)');
+  out.push('//   node console/tools/audio_parity/compare.cjs ref --web web/probes_web44.wav --probes probes.json');
+  out.push('//        --stream-web web/normal_web44.wav --stream stream_normal.json --out console/tests/audio_parity_ref.inc   (one command)');
+  out.push('// Levels are dB re full scale (RMS), A-weighted dB, and 1/3-octave band energies in dB (30 bands from 25 Hz).');
+  out.push('// Probes: web render at 44100 Hz of Chromium ' + 'headless, noise seed 0x45424d52, audio.js defaults.');
+  out.push('struct ParityProbe { const char* name; int wave, f0, f1, ms, vol, tick, music_from; float rms, alevel, lf, tail, above, cutoff; double bands[30]; };');
+  out.push('static const ParityProbe kParityProbes[] = {');
+  for (const p of P.probes) {
+    const ev = P.events.find((e) => e[0] === p.tick);
+    const st = startFrame(p.tick, sr, pad), dur = p.ms / 1000, span = dur + 0.02 + 0.03;
+    const from = st, to = st + Math.round(span * sr);
+    const pw = D.welch(w, from, to, nfft), bw = D.bands(pw, sr, nfft);
+    const tot = D.energyAbove(pw, sr, nfft, 0).total;
+    let lf = 0;
+    for (let k = 0; k * sr / nfft < 30; k++) lf += pw[k];
+    let above = 0, cutoff = 0;
+    if (p.wave === 4) { cutoff = Math.min(6 * p.f0, 12000); const a = D.energyAbove(pw, sr, nfft, cutoff); above = D.dbp(a.above / a.total); }
+    const h = st + Math.round(0.7 * dur * sr), e = st + Math.round((dur + 0.02) * sr);
+    const sq = (x, a, b) => { let s = 0; for (let i = a; i < b; i++) s += x[i] * x[i]; return s; };
+    const tail = D.dbp(sq(w, h, e) / Math.max(1e-30, sq(w, st, e)));
+    out.push(`  {"${p.name}", ${p.wave}, ${p.f0}, ${p.f1}, ${p.ms}, ${p.vol}, ${p.tick}, ${ev[2]}, ${f2(D.db(D.rms(w, from, to)))}f, ${f2(aLevel(bw))}f, ${f2(D.dbp(lf / tot))}f, ${f2(tail)}f, ${f2(above)}f, ${cutoff}.0f,`);
+    out.push('   {' + Array.from(bw).map((v) => f2(D.dbp(v)) + 'f').join(', ') + '}},');
+  }
+  out.push('};');
+  // the normal-play stream's records: tick, frame, music_from, count, then count * (wave, f0, f1, ms, vol)
+  out.push('static const int kParityStreamTicks = ' + S.ticks + ';');
+  out.push('static const int32_t kParityStream[] = {');
+  for (const e of S.events) out.push('  ' + [e[0], e[1], e[2], (e.length - 3) / 5].concat(e.slice(3)).join(', ') + ',');
+  out.push('  -1};');
+  // 400 ms windows of the web render (loud ones only; a silent window has bands[0] = -999)
+  const win = Math.round(0.4 * sr), sw = SW.ch[0];
+  const nwin = Math.floor(sw.length / win);
+  out.push('static const int kParityWindowCount = ' + nwin + ';');
+  out.push('static const float kParityWindows[][30] = {');
+  for (let i = 0; i < nwin; i++) {
+    const s0 = i * win;
+    if (D.rms(sw, s0, s0 + win) < 1e-4) { out.push('  {-999.0f},'); continue; }
+    const bw = D.bands(D.welch(sw, s0, s0 + win, nfft), sr, nfft);
+    out.push('  {' + Array.from(bw).map((v) => f2(D.dbp(v)) + 'f').join(', ') + '},');
+  }
+  out.push('};');
+  fs.writeFileSync(opt('--out'), out.join('\n') + '\n');
+  console.log('wrote ' + opt('--out') + ': ' + P.probes.length + ' probes, ' + S.events.length + ' stream ticks, ' + nwin + ' windows');
+}
+
 if (mode === 'probes') probes();
+else if (mode === 'ref') ref();
 else if (mode === 'stream') stream();
 else if (mode === 'clip') clip();
-else { console.error('usage: compare.cjs probes|stream|clip ...'); process.exit(2); }
+else { console.error('usage: compare.cjs probes|stream|ref|clip ...'); process.exit(2); }
