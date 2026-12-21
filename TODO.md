@@ -14,8 +14,8 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - [ ] Stage 0: `console_run --timing` (mean/p50/p99/max, counts over 16.7 ms), `tools/perf/cart_cmp.sh` with the fallback allowlist (non-zero exit on any unlisted fallback), `prof_symbolize.py`.
   - [ ] Stage 1: console JIT core behind `ec_set_backend` (default interpreter), emit from the shared IR, whole-module fallback with reason, `CompiledFn::stack_bytes` and the interim stack rule, immortal trap-locs registry, `console_headless_jit` asserting the backend per case (gate 0 on x64).
   - [ ] Stage 2: post-native checks (pending trap, then budget `<= 0`) in both emitters; `template <auto Fn> reg` noexcept shims (web: host exceptions now trap at the call site).
-  - [ ] Stage 3a (start in parallel with Stage 1): ARM64 stack arguments for script-to-script calls with 8-byte integer-class words (i64, narrow ints, bool, whole slice pairs); unblocks homefire, ridge_run, steamworks, updraft; empties the allowlist.
-  - [ ] Stage 3b: rest of GA-PLAT-01 (pair straddling x7, structs and floats on the stack, natives and host entries over 8 words, Darwin narrow packing).
+  - [x] Stage 3a: ARM64 stack arguments (GA-PLAT-01) for script, indirect, cross-module and native calls, including slice pairs, structs, HFAs and floats past `v7` (PR #63, `feat/arm64-stack-args`); the four carts JIT and match under QEMU.
+  - [x] Stage 3b: folded into PR #63; the remaining checks (an ANS13 re-run on the final commits, wider native tests, macOS hardware, darwin thunk arity) are in the "ARM64 Stack Arguments (GA-PLAT-01) Follow-ups" item.
   - [ ] Stage 4: dedicated reserved script stack, K1 signature check on JIT indirect calls, differential fuzz.
   - [ ] Stage 5 (needs 1, 2, 3a): JIT on by default natively, trust-based backend choice (community Market carts on the interpreter until Stage 4 and D1), required per-cart JIT quarantine marker, PERF/PERF_SUMMARY lines, backlog clamp.
   - [ ] Stage 6: CI (`cart_cmp.sh` on linux-x64 and linux-arm64-qemu, BTI job, glibc shim for CLI tools), `tools/ans13_jit_check.sh` (fails on any fallback) and `tools/ans13_lang_suite.sh`.
