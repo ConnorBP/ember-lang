@@ -294,6 +294,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Music Generation Research Report for `vary`** (`docs/planning/research_MUSIC_GENERATION.md`, with the user's decisions and the Sunward fanfare finding): merged 2026-12-20 (PR #60, `4df8ecc`).
 - [x] **Queue Console Carts on the JIT (user decision) and Tick-Timed Native Audio** (docs, from the ANS13 playtest): merged 2026-12-20 (PR #61, `34d806c`).
 - [x] **Ember Pocket Port for the Gaminja ANS13 (RK3326)** (old-glibc aarch64 toolchain, EmuELEC launcher with a transient unit that always restarts EmulationStation, probe, `package_ans13.sh`, QEMU test): merged 2026-12-21 (PR #62, `d05fddd`); the on-device launcher and probe checks stay open in its TODO item.
+- [x] **ARM64 JIT: AAPCS64 Stack Arguments (GA-PLAT-01)** (script, indirect, cross-module and native calls; unblocks homefire, ridge_run, steamworks and updraft on the console JIT): merged 2026-12-21 (PR #63, `54e3d2f`); its follow-ups stay open above.
 
 ## Manual Production Ops (User-Gated)
 
