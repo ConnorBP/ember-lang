@@ -178,6 +178,11 @@ public:
         compressor_gain_ = 1;
         max_attack_diff_db_ = -1;
         frame_ = 0;
+        last_div_ = State{};
+        have_last_ = false;
+        idle_ = false;
+        zero_run_ = 0;
+        skipped_ = 0;
     }
     // state is live: copying a Compressor copies its delay line; reset by init()
     float makeup() const { return post_gain_; }
@@ -185,7 +190,16 @@ public:
 
     // one sample; division parameters (32 frames, aligned to frame 0) are refreshed on each division start
     float process(float x) {
-        if ((frame_ & 31) == 0) begin_division();
+        const bool pz = (x == 0.0f) && !std::signbit(x);   // bitwise +0.0f
+        if (!pz) { zero_run_ = 0; idle_ = false; have_last_ = false; }
+        if ((frame_ & 31) == 0) {
+            const State s{detector_average_, compressor_gain_, envelope_rate_, scaled_desired_gain_, max_attack_diff_db_};
+            // the state is bit-identical one division apart after >= 1024 +0.0f inputs: a verified fixed point
+            if (pz && have_last_ && zero_run_ >= 1024 && std::memcmp(&s, &last_div_, sizeof s) == 0) idle_ = true;
+            last_div_ = s;
+            have_last_ = true;
+            begin_division();
+        }
         ++frame_;
         delay_[write_] = x;
         const float abs_input = std::fabs(x);
@@ -213,8 +227,24 @@ public:
         const float y = delay_[read_] * (post_gain_ * warp);
         read_ = (read_ + 1) & 1023;
         write_ = (write_ + 1) & 1023;
+        if (pz && zero_run_ < (1 << 30)) ++zero_run_;
         return y;
     }
+
+    // Idle skip (silence): true when the last >= 1024 inputs were +0.0f and the detector and gain sit at a fixed point.
+    // On silence they converge to a point that is not gain 1 (the average sticks where (1 - avg) * rate falls below half
+    // an ulp), so the "gain == 1" shortcut above never fires at idle and every idle sample would pay a sin.
+    bool idle() const { return idle_; }
+    // Equivalent to process(+0.0f) n times while idle(): all 1024 delay slots hold +0.0f, so every output is +0.0f; the
+    // detector and gain are at a verified fixed point (their per-sample updates are monotone, and they were
+    // bit-identical one division apart), so only the counters move.
+    void skip(int n) {
+        frame_ += uint64_t(n);
+        read_ = (read_ + n) & 1023;
+        write_ = (write_ + n) & 1023;
+        skipped_ += n;
+    }
+    int64_t skipped() const { return skipped_; }
 
 private:
     static float db2lin(float db) { return std::pow(10.0f, 0.05f * db); }
@@ -280,6 +310,11 @@ private:
     float detector_average_ = 0, compressor_gain_ = 1, max_attack_diff_db_ = -1;
     float scaled_desired_gain_ = 1, envelope_rate_ = 1;
     uint64_t frame_ = 0;
+    struct State { float avg, gain, env_rate, desired, max_diff; };   // the five floats that carry between divisions
+    State last_div_{};
+    bool have_last_ = false, idle_ = false;
+    int zero_run_ = 0;       // consecutive inputs that were bitwise +0.0f (saturates at 1 << 30)
+    int64_t skipped_ = 0;    // samples skipped (test hook)
 };
 
 // ---- BiquadFilterNode lowpass (Chromium platform/audio/biquad.cc): Q is in dB, the default is 1 ----

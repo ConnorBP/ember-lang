@@ -1,13 +1,15 @@
 // console/tests/audio_dsp_test.hpp - unit tests of the native synth's web-parity DSP (pocket_audio_dsp.hpp and its
 // use in pocket_audio.hpp): the noise lowpass biquad against the WebAudio formula, the noise buffer and the noise voice's
 // spectrum, band-limiting of the wavetables (no aliasing), the web gain envelope and the Chromium compressor.
-// Run by pocket_audio_test; returns the number of failed checks.
+// Run by pocket_audio_test at 44.1 and 48 kHz (the rates of the A/B); returns the number of failed checks. The A/B alone does
+// not catch a noise biquad or a compressor running at the wrong rate (plan section 10), so the rate checks here are direct.
 #pragma once
 
 #include "audio_metrics.hpp"
 #include "pocket_audio.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace audiodsp {
@@ -24,8 +26,8 @@ struct Fail {
 };
 
 // One note through the real scheduler, master stage off, started at the next callback (even = false): the voice alone.
-inline std::vector<float> render_note(int wave, int f0, int f1, int ms, int vol, int frames, bool master_stage = false) {
-    AudioScheduler s;
+inline std::vector<float> render_note(int sr, int wave, int f0, int f1, int ms, int vol, int frames, bool master_stage = false) {
+    AudioScheduler s(sr);
     s.even = false;
     s.set_master_stage(master_stage);
     const int32_t rec[5] = {wave, f0, f1, ms, vol};
@@ -40,9 +42,8 @@ inline std::vector<float> render_note(int wave, int f0, int f1, int ms, int vol,
     return out;
 }
 
-inline int run_dsp_tests() {
+inline int run_dsp_tests(int sr) {
     Fail F;
-    const int sr = AudioScheduler::kSampleRate;
 
     // ---- the noise lowpass: BiquadFilterNode, Q = 1 dB, against the analytic response ----
     // The RBJ lowpass is the bilinear transform of 1/(s^2 + s/Q + 1) prewarped at w0, so with W = tan(w/2)/tan(w0/2)
@@ -108,7 +109,7 @@ inline int run_dsp_tests() {
     // ---- the noise voice: thunder is a low rumble, the hat is bright ----
     {
         // thunder (70 -> 40 Hz, 900 ms): playback rate 0.16 -> 0.09, lowpass at 420 Hz
-        const std::vector<float> t = render_note(4, 70, 40, 900, 11, int(0.9 * sr));
+        const std::vector<float> t = render_note(sr, 4, 70, 40, 900, 11, int(0.9 * sr));
         const auto P = am::welch(t, 2000, int64_t(0.85 * sr));
         const double above = am::above_share_db(P, sr, 4096, 840);
         const double sub = am::lf_share_db(P, sr, 4096);
@@ -118,7 +119,7 @@ inline int run_dsp_tests() {
         for (float v : t) e += double(v) * v;
         F.check(e > 1e-6, "thunder is audible", e, 0);
         // hat (9000 Hz, lowpass 12 kHz, rate clamped at 4): bright
-        const std::vector<float> h = render_note(4, 9000, 9000, 200, 8, int(0.2 * sr));
+        const std::vector<float> h = render_note(sr, 4, 9000, 9000, 200, 8, int(0.2 * sr));
         const auto Ph = am::welch(h, 200, int64_t(0.14 * sr));
         const double hi = am::above_share_db(Ph, sr, 4096, 5000);
         F.check(hi > -6.0, "hat: most energy above 5 kHz", hi, -6.0);
@@ -126,8 +127,12 @@ inline int run_dsp_tests() {
 
     // ---- band-limited oscillators: no aliasing, no DC, the right tables ----
     {
-        const dsp::WaveTables tb = [] { dsp::WaveTables t; t.build(AudioScheduler::kSampleRate); return t; }();
+        const dsp::WaveTables tb = [sr] { dsp::WaveTables t; t.build(sr); return t; }();
         F.check(tb.size == 4096 && tb.ranges == 36, "wavetables: 4096 entries, 36 ranges", tb.size, 4096);
+        // Chromium: the lowest pitch is half the sample rate over half the table (10.77 Hz at 44.1 kHz, 11.72 at 48), and a
+        // table step is size / rate frames
+        F.check(std::fabs(tb.lowest - 0.5 * sr / 2048) < 1e-9, "wavetables: lowest fundamental 0.5 * sr / 2048", tb.lowest, 0.5 * sr / 2048);
+        F.check(std::fabs(tb.rate_scale - 4096.0 / sr) < 1e-12, "wavetables: rate_scale 4096 / sr", tb.rate_scale, 4096.0 / sr);
         for (int shape = 0; shape < 4; ++shape) {
             const float* t0 = tb.table(shape, 0);
             double mx = 0, mean = 0;
@@ -168,7 +173,7 @@ inline int run_dsp_tests() {
         // through the scheduler: a high saw / square / pulse / triangle leaves nothing between the harmonics
         for (int wave : {0, 1, 2, 3}) {
             for (int f : {880, 3520}) {
-                const std::vector<float> x = render_note(wave, f, f, 300, 15, int(0.31 * sr));
+                const std::vector<float> x = render_note(sr, wave, f, f, 300, 15, int(0.31 * sr));
                 const int64_t a0 = std::llround(0.005 * sr), a1 = std::llround(0.21 * sr);
                 const double al = am::aliasing_db(x, a0, a1, sr, f);
                 char what[96];
@@ -207,7 +212,7 @@ inline int run_dsp_tests() {
         m.init(0.25, 4, sr);   // h < a <= d: silent to the hold start, peak to the attack end, then the exponential
         F.check(m.next(0) == 0 && m.next(int64_t(0.0027 * sr)) == 0 && m.next(int64_t(0.0029 * sr)) == 0.25, "4 ms note: 0 until 0.7 d, then peak until the attack end");
         // through the scheduler (master stage off): silent from the end, and the peak is vol/15 * 0.25 * 0.42
-        const std::vector<float> x = render_note(0, 440, 440, 100, 15, int(0.2 * sr));
+        const std::vector<float> x = render_note(sr, 0, 440, 440, 100, 15, int(0.2 * sr));
         double pk = 0;
         for (int i = 0; i < int(0.07 * sr); ++i) pk = std::max<double>(pk, std::fabs(x[size_t(i)]));
         F.check(std::fabs(pk - 0.25 * 0.42) < 0.25 * 0.42 * 0.12, "voice peak ~ vol/15 * 0.25 * master 0.42", pk, 0.105);
@@ -220,11 +225,13 @@ inline int run_dsp_tests() {
     {
         dsp::Compressor c;
         c.init(float(sr));
-        F.check(c.predelay() == 264, "compressor pre-delay 6 ms = 264 frames", c.predelay(), 264);
+        // literals, not 0.006 * sr: a formula mutation must fail (Chromium: 264 at 44.1 kHz, 288 at 48 kHz)
+        const unsigned pre = sr == 44100 ? 264 : sr == 48000 ? 288 : 0;
+        F.check(c.predelay() == pre, "compressor pre-delay 6 ms (264 frames at 44.1 kHz, 288 at 48 kHz)", c.predelay(), pre);
         // k_at_slope() takes a finite-difference slope (x vs 1.001x) of float log/exp, so last-bit libm differences move
         // the makeup gain by about 1e-4 across platforms (GCC 12/glibc 1.524144, GCC 15 CI and macOS 1.52427). 1e-3 = 0.006 dB.
         F.check(std::fabs(c.makeup() - 1.524144) < 1e-3, "compressor makeup gain 1.524 (+3.66 dB)", c.makeup(), 1.524144);
-        for (int i = 0; i < 264; ++i) F.check(c.process(i == 0 ? 0.01f : 0.0f) == 0.0f, "compressor delays by 264 frames");
+        for (unsigned i = 0; i < pre; ++i) F.check(c.process(i == 0 ? 0.01f : 0.0f) == 0.0f, "compressor delays by its pre-delay");
         dsp::Compressor q;
         q.init(float(sr));
         float y = 0;
@@ -238,6 +245,55 @@ inline int run_dsp_tests() {
         F.check(pk < 0.5 * 1.524144 * 0.8 && pk > 0.2, "a 0.5 square is compressed by more than 2 dB", pk, 0.61);
         // loud peaks never clip with the game's loudest mix (8 voices of vol 15 summed, times the master)
         F.check(std::isfinite(pk), "compressor output finite");
+    }
+
+    // ---- the rate follows the scheduler: checks the A/B cannot make (a wrong rate in these two passes the 48 kHz A/B) ----
+    {
+        // The noise voice equals a reference built from the dsp pieces at sr, bit for bit (same expressions as voice_sample):
+        // 1760 Hz noise plays at rate 4 and wraps the 1 s buffer about 8 times, the lowpass sits at min(6 f, 12000) Hz and
+        // the envelope is in seconds. A biquad, a buffer or an envelope at another rate changes the samples.
+        const int frames = 2 * sr;
+        const std::vector<float> x = render_note(sr, 4, 1760, 1760, 2000, 9, frames, false);
+        const std::vector<float> nb = dsp::make_noise_buffer(sr);
+        const dsp::BiquadCoeffs c = dsp::lowpass_coeffs(std::min(1760 * 6.0, 12000.0), sr);
+        dsp::Envelope env;
+        env.init(std::max(0.0002, (9.0 / 15.0) * 0.25), 2000, sr);
+        double vri = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        const double rate = std::min(4.0, std::max(0.05, 1760.0 / 440.0));
+        long ndiff = 0;
+        for (int n = 0; n < frames; ++n) {
+            float ref = 0.0f;
+            if (n < env.stop) {
+                const double e = env.next(n);
+                const size_t len = nb.size(), i0 = size_t(vri);
+                const double fr = vri - double(i0);
+                const size_t i1 = i0 + 1 >= len ? i0 + 1 - len : i0 + 1;
+                const float xin = float((1.0 - fr) * nb[i0] + fr * nb[i1]);
+                vri += rate;
+                if (vri >= double(len)) vri -= double(len);
+                const float yy = float(c.b0 * xin + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2);
+                x2 = x1; x1 = xin; y2 = y1; y1 = yy;
+                float sum = 0.0f;
+                sum += float(double(yy) * e);
+                ref = std::clamp(sum * (0.7f * 0.6f), -1.0f, 1.0f);
+            }
+            if (ref != x[size_t(n)]) ++ndiff;
+        }
+        F.check(ndiff == 0, "noise voice is bit-exact against its dsp-piece reference at this rate (samples differing)", double(ndiff), 0);
+
+        // The compressor runs at the scheduler's rate: a note queued at sample 0 is 0 at its frame 0 and audible from frame
+        // 1, which the compressor delays by its pre-delay. Literal 265 / 289.
+        AudioScheduler s(sr);
+        s.even = false;
+        const int32_t rec[5] = {0, 1000, 1000, 50, 15};
+        s.queue(rec, 1, 99, 0);
+        std::vector<float> y;
+        float buf[256];
+        while (y.size() < 1024) { s.render(buf, 256); y.insert(y.end(), buf, buf + 256); }
+        int first = -1;
+        for (int i = 0; i < int(y.size()); ++i) if (y[size_t(i)] != 0.0f) { first = i; break; }
+        const int want = sr == 44100 ? 265 : sr == 48000 ? 289 : -1;
+        F.check(first == want, "master stage: first nonzero sample at pre-delay + 1 (265 at 44.1 kHz, 289 at 48 kHz)", first, want);
     }
     return F.n;
 }
