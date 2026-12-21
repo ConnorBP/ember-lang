@@ -204,7 +204,7 @@ the trap all run on the same stack (4.6.3), so glibc's `__longjmp_chk` is satisf
   None)` deliver it. `emit_trap` bakes the detail as a raw host `const char*`
   (`src/thin_emit.cpp:396-430`), so the per-native string must live as long as the code: either append it to the
   function's rodata and address it through a `FunctionRodataBase` fixup (as `ConstStringRef` does; `finalize`
-  patches it, `src/engine.cpp:171-190`), or intern it in a module-owned string table whose address is baked. Never a
+  patches it, `src/engine.cpp:170-190`), or intern it in a module-owned string table whose address is baked. Never a
   temporary. Measured gap today (t3, host and device): interpreter `7:9 budget exceeded (work charged by
   native 'cls')`, JIT `6:5 budget exceeded`.
 - **Trap reasons and locations.** With `debug_trap_locs` the JIT matched the interpreter's reason, line and column
@@ -516,7 +516,7 @@ wide function there takes only `i64`/`bool` words).
 float arguments past v7, natives with more than 8 words (no console native needs it: the widest take 4 `int64_t`,
 `console/core/console_device.cpp:1023-1075`; `ext_math` takes 1 or 2), narrow stack arguments. Before 3b, verify how
 Apple's arm64 ABI lays out narrow stack arguments (Darwin packs them at natural size, AAPCS64 uses 8-byte slots):
-`src/dispatch_abi.hpp:225-233` treats Linux and Darwin AArch64 as one convention, which holds only while every
+`src/dispatch_abi.hpp:227-236` treats Linux and Darwin AArch64 as one convention, which holds only while every
 argument is in a register. Done when ROADMAP GA-PLAT-01 is ticked.
 
 ### Stage 4 - sandbox hardening
