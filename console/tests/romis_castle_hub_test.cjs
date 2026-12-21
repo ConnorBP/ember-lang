@@ -245,11 +245,41 @@ async function main() {
     console.log('   margins with / without (px): ' + lines.join('; '));
   }
 
+  // L4 leak scan (plan 2.3: a Flutter-only Romi misses the glide shelf by at least 6 px from EVERY place that can be stood on, not only from the gate's foothold). For each standing
+  // node of L4 above the floor, every takeoff x, run-up, hold, flutter tick and a knock-back at any tick (from either side) is run in the model with Flutter only (ability set 1):
+  // the farthest right edge of the hitbox while its feet are at or above the shelf's surface must stay under the shelf's west edge minus 6 px.
+  if (want('a')) {
+    const C = cart.C, tiles = world.tiles[10];
+    const shelf = { x: 18 * 8, feet: 7 * 8 };
+    const T0leak = Date.now();
+    const mdl = new HM.Model(cart, tiles, 1);
+    const res = [];
+    for (const nd of world.nodes(10).filter((n) => n.feet < 120 && n.x1 < shelf.x - 4)) {
+      let best = -999;
+      for (let x = nd.x0; x <= nd.x1; x += 2) for (let jt = 0; jt <= 30; jt += 3) for (const h of [6, 30, 999]) for (const f of [0, 8, 16, 26, 40]) for (const kb of [-1, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60]) for (const kd of (kb < 0 ? [0] : [-1, 1])) {
+        Object.assign(mdl, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
+        mdl.t = tiles; mdl.ab = 1; mdl.place(x, nd.feet); mdl.step(0);
+        for (let t = 0; t < 160; t++) {
+          let mask = R;
+          if (t === jt) mask |= A; else if (t > jt) { const u = t - jt; let held = u <= h; if (f > 0 && u >= f) held = true; if (f > 0 && u === f - 1) held = false; if (held) mask |= A; }
+          if (kb >= 0 && t === kb) mdl.hurt(kd);
+          mdl.step(mask);
+          const feet = mdl.py + C.HB_H;
+          if (feet <= shelf.feet && mdl.px + C.HB_W > best) best = mdl.px + C.HB_W;
+          if (mdl.px > 150 || feet > 135 || (t > jt + 2 && mdl.ground)) break;
+        }
+      }
+      res.push('feet ' + nd.feet + ' x ' + nd.x0 + '..' + nd.x1 + ': short by ' + (shelf.x - best).toFixed(1));
+      check(shelf.x - best >= 6, 'L4 leak: a Flutter-only Romi on the node at feet ' + nd.feet + ' (x ' + nd.x0 + '..' + nd.x1 + ') misses the glide shelf by at least 6 px, knock-back and coyote counted (short by ' + (shelf.x - best).toFixed(1) + ')');
+    }
+    console.log('   L4 Flutter-only reach to the glide shelf: ' + res.join('; ') + ' (' + ((Date.now() - T0leak) / 1000).toFixed(0) + ' s)');
+  }
+
   // =================================================================================================================================
   section('4. the room graph per ability set, and a way back to a lantern');
   const g0node = world.nodeAt(0, 136, 112);
   const lantNodes = [world.nodeAt(3, LANT_TX[0] * 8 + 2, (LANT_TY[0] + 2) * 8), world.nodeAt(9, LANT_TX[1] * 8 + 2, (LANT_TY[1] + 2) * 8)];
-  const shrineNode = { 1: world.nodeAt(7, 120, 120), 3: world.nodeAt(10, 10, 48) };
+  const shrineNode = { 1: world.nodeAt(7, 120, 120), 3: world.nodeAt(10, 10, 40) };
   // the graph per ability set: set 0 and 1 in part b, set 3 in part i (the way-back search is a reach per place: split to stay under 90 s)
   for (const [part, sets] of [['b', [0, 1]], ['i', [3]]]) if (want(part)) {
     const expect = { 0: 'G0,G1,G2,H0,H1,H2,H3,B2', 1: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4', 3: 'G0,G1,G2,H0,H1,H2,H3,B2,L1,L3,L4' };
@@ -330,7 +360,7 @@ async function main() {
   const goalLantern1 = (n) => n.room === 3 && n.feet === 120 && n.x1 >= 36 && n.x0 <= 50;
   const goalFlutter = (n) => n.room === 7 && n.feet === 120 && n.x1 >= 115 && n.x0 <= 135;
   const goalLantern2 = (n) => n.room === 9 && n.feet === 120 && n.x1 >= 106 && n.x0 <= 122;
-  const goalGlide = (n) => n.room === 10 && n.feet === 48 && n.x0 <= 10;
+  const goalGlide = (n) => n.room === 10 && n.feet === 40 && n.x0 <= 10;
   const lightLantern = (Rn, x) => { Rn.settle(100); Rn.walkTo(x); Rn.step(U); Rn.step(0); Rn.idle(4 + (Rn.lag || 0)); return Rn.s.lit === 1; };
   const useShrine = (Rn, goal, exp) => {
     if (!Rn.goto(goal, 160)) return false;
@@ -345,7 +375,7 @@ async function main() {
     S.start(INSTR, { seed: seed || 1, saves: lib.validBlock(saves) }); S.idle(0);
     const Rn = new RT.Runner(S, world);
     Rn.lag = lag || 0; Rn.lagQ = new Array(Rn.lag).fill(0);
-    if (process.env.ROMI_V) Rn.log = (m) => console.log('   ' + m);
+    if (process.env.ROMI_V) { Rn.log = (m) => console.log('   ' + m); Rn.dbg = (...a) => console.log('   dbg', ...a, 't', Rn.masks.length); }
     for (let i = 0; i < (offset || 0); i++) Rn.step(0);
     Rn.s = null;
     for (let i = 0; i < 4; i++) Rn.step(0);
@@ -631,12 +661,14 @@ async function main() {
   const GF = require(path.join(BOTS, 'guard_family.cjs'));
   const guardPart = (spec) => {
     const X = GF.mk(S, INSTR);
-    let runs = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0;
-    const killers = [];
+    let runs = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0, secrets = 0, away = 0, thrusts = 0, maxUnits = 0;
+    const killers = [], takers = [];
     for (const g of GF.allMembers(FULL).filter(inShard)) {
       const r = GF.runOne(X, spec, g, FULL ? 3000 : 1500); runs++;
       if (r.dead >= 0) { kills++; killers.push(g.name + '@' + r.dead + ' hurt ' + r.hurt); }
       i1 += r.i1bad; outMax = Math.max(outMax, r.outMax); minFlip = Math.min(minFlip, r.minFlip); windows += r.windows; hits += r.hits;
+      secrets += r.secretUnhurt; away += r.away; thrusts += r.thrusts; maxUnits = Math.max(maxUnits, r.maxUnits);
+      if (r.secretUnhurt) takers.push(g.name);
       if (GF.isMash(g.name)) mashHits += r.hits;
     }
     const nm = spec.name;
@@ -645,8 +677,11 @@ async function main() {
     check(outMax <= 60, nm + ' I3: after any lunge the guard is back inside its patrol within 60 ticks (longest run outside ' + outMax + ' ticks)');
     check(minFlip >= 12, nm + ' I4: its facing never flickers: never three facing changes inside 12 ticks (the shortest span of three changes ' + (minFlip === 999 ? 'none' : minFlip + ' ticks') + ', bound 12; two changes from two separate causes, a patrol turn and a look at Romi, may be close)');
     check(mashHits === 0, nm + ': a button-pressing member (toggled, held, hop-cast) never lands a hit, a guard that heard the cast keeps its shield up (' + mashHits + ' hits)');
+    check(secrets === 0, nm + ': no member of the family takes the room\'s secret with no heart lost (' + secrets + ' do: ' + takers.slice(0, 4).join('; ') + ')');
+    check(away === 0, nm + ': every thrust is aimed at Romi, none at empty air (' + away + ' of ' + thrusts + ' thrusts are aimed away)');
+    check(maxUnits <= 28000, nm + ': no tick of any family run costs more than 28,000 instrumented units, the wasm2js 8 ms cutoff (' + maxUnits + ')');
     check(windows > 0, nm + ': the guard really opens in these runs (' + windows + ' openings, ' + hits + ' hits) so the controls are not vacuous');
-    console.log('   ' + nm + ' (' + (FULL ? 'full' : 'default') + '): ' + runs + ' runs, ' + kills + ' kills, I1 violations ' + i1 + ', ' + windows + ' openings, ' + hits + ' hits (' + mashHits + ' by the button-pressing members), shortest facing gap ' + (minFlip === 999 ? 'none' : minFlip) + ', longest outside patrol ' + outMax + ' ticks');
+    console.log('   ' + nm + ' (' + (FULL ? 'full' : 'default') + '): ' + runs + ' runs, ' + kills + ' kills, I1 violations ' + i1 + ', ' + windows + ' openings, ' + hits + ' hits (' + mashHits + ' by the button-pressing members), shortest facing gap ' + (minFlip === 999 ? 'none' : minFlip) + ', longest outside patrol ' + outMax + ' ticks, ' + thrusts + ' thrusts, ' + away + ' aimed away, ' + secrets + ' secrets taken unhurt, most expensive tick ' + maxUnits + ' units');
   };
   // I2: the tell fires farther out than the lunge plus spear can reach. Romi stands still at distance d on the guard's row; the tell's first tick, and any hurt in the next 60 ticks, are recorded.
   const tellAgainstReach = (spec) => {
@@ -678,21 +713,50 @@ async function main() {
     for (const [react, lag] of cells) {
       const s = GF.enter(X, spec);
       const g = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0];
-      const r = GF.human(X, s, g.i, spec.room, react, lag, 8, 1500);
+      const r = GF.human(X, s, g.i, spec.room, react, lag, 0, 1500);
       out.push(react + '+' + lag + ': ' + (r.dead >= 0 ? 'kill@' + r.dead : 'no kill (' + r.hits + ' hits)') + ' hurt ' + r.hurts);
       check(r.dead >= 0 && r.hurts === 0, spec.name + ' I5: the intended play kills the guard with no hurt at a reaction of ' + react + ' ticks and an input lag of ' + lag + ' (' + out[out.length - 1] + ')');
     }
     console.log('   ' + spec.name + ' intended play (reaction + lag: result): ' + out.join('; '));
   };
+  // the stack's guard (L4): Romi stands on the stack top and leaves for the ledge inside the tell. Some stand, left and jump line that leaves unhurt must exist for a total latency (a
+  // reaction plus an input lag, spent standing) up to 16 ticks; the tell is 20 (a jump clears the spear in about 7)
+  const leaveStack = () => {
+    const X = GF.mk(S, INSTR);
+    const res = [];
+    for (const w of [0, 8, 12, 16]) {
+      let ok = 0, tot = 0;
+      for (const lt of [0, 2, 4, 6]) for (const f of [10, 14, 18, 24]) for (const h of [8, 16]) for (const sx of [34, 37]) {
+        X.begin(1); let s = S.tp(10, sx, 80); const hp0 = s.hp; tot++;
+        for (let t = 0; t < w; t++) s = S.st(0);
+        let landed = false;
+        for (let t = 0; t < 120; t++) {
+          let m = L;
+          if (t === lt) m |= A; else if (t > lt) { const u = t - lt; let held = u <= h; if (u >= f) held = true; if (u === f - 1) held = false; if (held) m |= A; }
+          s = S.st(m);
+          if (s.hp < hp0) break;
+          if (s.ground && s.y / 256 + 10 === 40 && s.x / 256 < 30) { landed = true; break; }
+        }
+        if (landed && s.hp === hp0) ok++;
+      }
+      res.push(w + ': ' + ok + '/' + tot);
+      check(ok > 0, 'L4stack: standing ' + w + ' ticks after the landing, some left-and-jump line leaves the stack for the ledge unhurt (' + ok + ' of ' + tot + ')');
+    }
+    console.log('   L4 stack, leaving inside the tell (ticks stood still: lines that land on the ledge unhurt): ' + res.join('; '));
+  };
+  const I5_CELLS = [[4, 0], [2, 4], [8, 4], [11, 4], [15, 0], [20, 0]];      // reaction + input lag; a total latency of 15 and 20 ticks included
   if (want('g')) {
     guardPart(GF.SPECS[0]);
     tellAgainstReach(GF.SPECS[0]);
-    intendedPlay(GF.SPECS[0], [[4, 0], [2, 4], [8, 4]]);
+    intendedPlay(GF.SPECS[0], I5_CELLS);
+    guardPart(GF.SPECS[2]);      // the same guard met from the west door
   }
   if (want('h')) {
     guardPart(GF.SPECS[1]);
     tellAgainstReach(GF.SPECS[1]);
-    intendedPlay(GF.SPECS[1], [[4, 0], [2, 4]]);
+    intendedPlay(GF.SPECS[1], I5_CELLS);
+    guardPart(GF.SPECS[3]);
+    leaveStack();
     // L1 against the mash family: from H2's west ledge through the door, no member reaches L3 (the webs and the casts are the decision), and none that is not a seeded walker stands on the first plank
     {
       const X = GF.mk(S, INSTR);
@@ -717,7 +781,10 @@ async function main() {
     const res = [];
     for (let k = 0; k < 4; k++) {
       const r = segRun(k, lag, off, seed);
+      const dth = (r.Rn.S.slot(2) >> 6) & 1023;
       res.push(r.ok ? r.Rn.masks.length : 'FAILED');
+      // a lagged or offset Romi may not die, and may not take more than twice the slowest lag-0 segment (the segments run 603..1673 ticks at lag 0): a bot that idles for 14,000 ticks or dies to its way through has not shown a playable room
+      check(dth === 0 && r.Rn.masks.length <= 3600, 'segment "' + SEG_NAMES[k] + '" at lag ' + lag + ', offset ' + off + ': no death and at most 3,600 ticks (' + dth + ' deaths, ' + r.Rn.masks.length + ' ticks)');
       check(r.ok, 'segment "' + SEG_NAMES[k] + '" succeeds at lag ' + lag + ', offset ' + off + ', seed ' + seed + ' (' + (r.ok ? r.Rn.masks.length + ' ticks, hearts ' + r.Rn.s.hp : 'failed after ' + r.Rn.masks.length + ' ticks') + ')');
     }
     console.log('   lag ' + lag + ' offset ' + off + ' seed ' + seed + ': segments ' + res.join(' / ') + ' ticks');

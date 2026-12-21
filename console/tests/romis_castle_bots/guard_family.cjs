@@ -24,9 +24,12 @@ const ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 
 const SPECS = [
   { name: 'H2', prog: 1, from: 4, fx: 6, room: 5, pick: () => true },
   { name: 'L4floor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.y >= 100 },
+  { name: 'H2west', prog: 1, start: [5, 8, 80], room: 5, pick: () => true },                         // the same guard from the west door: Romi arrives on the shelf (the way out of L1)
+  { name: 'L4stack', prog: 1, start: [10, 36, 80], room: 10, pick: (e) => e.y < 100, leave: true },      // the stack's guard: Romi lands on the stack top; the play is to leave inside its tell
 ];
 // walk LEFT from (from, fx) until the room is `room`
 function enter(X, spec) {
+  if (spec.start) { X.begin(spec.prog); return X.S.tp(spec.start[0], spec.start[1], spec.start[2]); }
   let s = X.begin(spec.prog); s = X.S.tp(spec.from, spec.fx, 120); let k = 0;
   while (s.room !== spec.room && k++ < 200) s = X.S.st(L);
   return s;
@@ -91,10 +94,19 @@ function runOne(X, spec, gen, ticks) {
   const lo = s['e' + gi + 'p'] >> 8, hi = s['e' + gi + 'p'] & 255;
   const ctx = { gi, lo, hi, room: spec.room };
   let prev = s, flips = [], minFlip = 999, i1bad = 0, hits = 0, dead = -1, outRun = 0, outMax = 0, windows = 0, hurt = 0, t = 0;
+  const sec0 = S.slot(4), u0 = S.units.length;      // the secrets saved (hearts, motes, chalk) and the units of this run
+  let secretUnhurt = 0, away = 0, thrusts = 0; const hpAt = [];
   for (; t < ticks; t++) {
     s = S.st(gen.f(t, s, ctx));
+    hpAt.push(s.mode === 1 ? s.hp : 0);
     if (s.mode !== 1 || s.room !== spec.room) break;
     if (s.hp < prev.hp) hurt++;
+    if (S.slot(4) !== sec0 && hurt === 0 && !secretUnhurt) secretUnhurt = 1;      // the room's secret taken with no heart lost
+    if (s['e' + gi + 'k'] === 7 && s['e' + gi + 'z'] === 2 && prev['e' + gi + 'z'] !== 2) {      // a thrust starts: it must be aimed at Romi (a hop over it is met by a turn)
+      thrusts++;
+      const dxr = (s.x / 256 + 3) - (s['e' + gi + 'x'] + 5);
+      if (Math.abs(dxr) >= 6 && (dxr < 0 ? -1 : 1) !== s['e' + gi + 'v']) away++;
+    }
     const k = s['e' + gi + 'k'];
     const phpv = prev['e' + gi + 'hp'], hpv = k === 7 ? s['e' + gi + 'hp'] : 0;
     if (hpv < phpv) { hits++; if (prev['e' + gi + 'z'] !== 3) i1bad++; }
@@ -105,7 +117,8 @@ function runOne(X, spec, gen, ticks) {
     if (x < lo || (hi > 0 && x >= hi)) { outRun++; outMax = Math.max(outMax, outRun); } else outRun = 0;
     prev = s;
   }
-  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t };
+  let maxUnits = 0; for (let i = u0 + 8; i < S.units.length; i++) if (S.units[i] > maxUnits && hpAt[i - u0] > 0 && hpAt[i - u0 - 1] > 0) maxUnits = S.units[i];      // play ticks only: the first ticks after the walk-in and the wake after a death load a whole room (a hub entry, bounded separately)
+  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t, secretUnhurt, away, thrusts, maxUnits };
 }
 
 // the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late.
@@ -116,7 +129,7 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
   const q = new Array(lag).fill(0), seen = [];
   let stuck = 0, lastX = 0, lastTap = -999, hurts = 0, dead = -1, lastHp = s.hp, castWin = -1, backLeft = 0, prevZ = -1, t, hits = 0, lastGhp = s['e' + gi + 'hp'];
   for (t = 0; t < (maxT || 1500); t++) {
-    seen.push({ w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'] });
+    seen.push({ off: Math.abs(s.y / 256 + 10 - (s['e' + gi + 'y'] + 12)) > 8, w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'] });
     if (s['e' + gi + 'k'] !== 7) { dead = t; break; }
     const p = seen[Math.max(0, seen.length - 1 - react)];
     const toward = (p.rx + 3) < p.gx + 5 ? R : L, away = toward === L ? R : L;
@@ -124,10 +137,12 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
     const tap = (dir) => { if (t - lastTap > lag + react) { lastTap = t; return dir; } return 0; };
     let m = 0;
     if (p.z !== prevZ) { if (p.z === 1) backLeft = bk; prevZ = p.z; }
-    if (p.z === 0) m = toward;
-    else if (p.z === 1 && p.w !== 0) { stuck = Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256; m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 66 ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0); }
+    const dist = Math.abs(p.rx + 3 - (p.gx + 5));
+    if (p.z === 0) m = (p.off || dist > 48) ? toward : 0;      // walk up to casting range (the bolt flies 48 px; the lunge reaches 38) and stand
+    else if (p.z === 1 && p.w === 0 && bk === 0) { m = dist > 50 ? toward : (dist < 36 ? away : 0); if (m === 0 && !facingToward) m = tap(toward); }      // blue shield: hold the sweet spot, 36..50 px
+    else if (p.z === 1 && p.w !== 0) { const pinned = (away === R && s.x / 256 > 148) || (away === L && s.x / 256 < 10); stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256; m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 78 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0); }
     else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
-    else if (p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }
+    else if (p.z === 2 || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or the shield down): one cast, so the bolt lands as the shield drops
     q.push(m); s = S.st(q.shift());
     if (s.mode !== 1 || s.room !== room) break;
     if (s.hp < lastHp) hurts++; lastHp = s.hp;

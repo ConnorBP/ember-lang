@@ -298,7 +298,7 @@ class Runner {
   //   patrol: walk toward it; blue shield (the tell): back away `bk` ticks, then stand facing it; spear out: stand; shield down (open): turn if needed, then one cast;
   //   red shield (wary or spent: no opening is coming): back off out of its tell range, or (pinned against a wall) jump and flutter up to another floor and come back.
   guardFight(gi, maxT) {
-    const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0, bk = this.back === undefined ? 8 : this.back;
+    const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0, bk = this.back === undefined ? 0 : this.back;
     const room = this.s.room;
     let stuck = 0, lastX = 0, lastTap = -999, castWin = -1, backLeft = 0, prevZ = -1, t = 0;
     for (; t < Math.max(60, maxT || 900); t++) {
@@ -310,13 +310,15 @@ class Runner {
       const tap = (dir) => { if (t - lastTap > lag + react) { lastTap = t; return dir; } return 0; };
       let m = 0;
       if (p.z !== prevZ) { if (p.z === 1) backLeft = bk; prevZ = p.z; }
-      if (p.z === 0) m = toward;
+      const dist = Math.abs(p.rx + 3 - (p.gx + 5));
+      if (p.z === 0) m = dist > 48 ? toward : 0;      // walk up to casting range (the bolt flies 48 px; the lunge reaches 38) and stand
+      else if (p.z === 1 && p.w === 0 && bk === 0) { m = dist > 50 ? toward : (dist < 36 ? away : 0); if (m === 0 && !facingToward) m = tap(toward); }      // blue shield: hold the sweet spot, 36..50 px
       else if (p.z === 1 && p.w !== 0) {
-        const pinned = (away === R && s.x / 256 > 141) || (away === L && s.x / 256 < 12);      // never back out through a doorway: a player pinned at the edge hops up and flutters to another floor
+        const pinned = (away === R && s.x / 256 > 148) || (away === L && s.x / 256 < 10);      // never back out through a doorway: a player pinned at the edge hops up and flutters to another floor
         stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256;
-        m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 66 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0);
+        m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 78 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0);
       } else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
-      else if (p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }
+      else if (p.z === 2 || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or the shield down): one cast, so the bolt lands as the shield drops
       this.step(m);
     }
     return t;
@@ -355,7 +357,7 @@ class Runner {
         const cx = this.s['e' + i + 'x'] + Wd[k] / 2, bottom = this.s['e' + i + 'y'] + H[k];
         const node = this.W.nodeAt(this.s.room, Math.floor(cx - 3), bottom) || this.W.nodes(this.s.room).find((n) => n.feet === bottom && cx - 3 >= n.x0 - 8 && cx - 3 <= n.x1 + 8);
         if (!node) continue;
-        if (k === 7) { const here = this.locate(); if (!here || here.id !== node.id) continue; }      // a Thimble Guard is fought from its own floor; one on a stack above is passed (land, leave inside its tell)
+        if (k === 7) { const here = this.locate(); if (!here || here.id !== node.id || this.onStack()) continue; }      // a Thimble Guard is fought from its own floor; one on a stack above is passed (land, leave inside its tell)
         if (this.feet() - bottom >= 6 && this.feet() - bottom <= 44 && Math.abs(cx - (this.px() + 3)) < 70) { this.tries.set(key, (this.tries.get(key) || 0) + 1); this.aboveTries = 0; this.fight(300); continue; }
         const d = Math.abs(cx - (this.px() + 3)) + Math.abs(bottom - this.feet());
         if (!best || d < best.d) best = { i, k, cx, node, d, key };
@@ -421,11 +423,18 @@ class Runner {
     for (let k = 0; k < 4 && !r; k++) {
       r = this.exact(n, e, ab, c, this.foes) || (this.s.hp >= 2 ? this.exact(n, e, ab, c, []) : null);
       if (r) break;
-      this.step(k % 2 === 0 ? R : L); this.idle((this.lag || 0) + 1);
-      while (this.s.vx !== 0) this.step(0);
-      if (Math.floor(this.px()) !== Math.floor(c.x)) this.walkTo(c.x);
+      this.walkTo(c.x + [1, 2, -1, -2][k]); this.idle((this.lag || 0) + 1);      // a window a pixel or two wide is tried at the pixels beside it (one tap moves a fraction of a pixel, so the sub-pixel is a matter of the pixel)
     }
-    if (!r) { if (this.dbg) this.dbg('no exact leap', c.x, this.px()); return false; }
+    if (!r) {      // the grid candidate was a pixel that only works at some sub-pixels: look along the whole floor (every third pixel, nearest first) for a pixel that has a leap, and walk there
+      const xs = []; for (let x = n.x0; x <= n.x1; x += 3) xs.push(x);
+      xs.sort((a, b) => Math.abs(a - this.px()) - Math.abs(b - this.px()));
+      for (const x of xs) {
+        let ok = false;
+        for (const dir of [L, R]) { for (const h of [-2, -1, 0, 3, 6, 9, 12, 16, 22, 30, 999]) { for (const f of ((ab & 1) ? [0, 8, 16, 26, 40] : [0])) { for (const jt of [1, 3, 8, 17, 30]) { const rr = this.W.leap(n, x, ab, { dir, h, f, jt }, x * 256 + 40, this.foes); if (rr && rr.node === e.to) { ok = true; break; } } if (ok) break; } if (ok) break; } if (ok) break; }
+        if (ok && this.walkTo(x)) { this.idle((this.lag || 0) + 1); r = this.exact(n, e, ab, c, this.foes) || this.exact(n, e, ab, c, []); if (r) { c = { x, cand: r.cand }; break; } }
+      }
+    }
+    if (!r) { if (this.dbg) this.dbg('no exact leap', c.x, this.px(), JSON.stringify(this.foes), 'ents', [0,1,2,3].map((i) => this.s['e' + i + 'k'] + '@' + this.s['e' + i + 'x'] + ',' + this.s['e' + i + 'y']).join(' ')); return false; }
     c = { x: c.x, cand: r.cand };
     const rp = this.W.leap(n, c.x, ab, c.cand, this.s.x);
     if (!rp) return false;
