@@ -5,6 +5,9 @@
 
 #include "display_core.hpp"
 #include "pocket_audio.hpp"
+#include "pocket_backend.hpp"
+#include "pocket_jit_guard.hpp"
+#include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
 
 #include "ember_console.hpp"
@@ -639,6 +642,25 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     int shown_ladder_level = 0;
+    // EMBER_POCKET_PERF=1: PERF per wall second and PERF_SUMMARY per minute and at exit, on stderr.
+    const char* perf_env = std::getenv("EMBER_POCKET_PERF");
+    const bool perf_on = perf_env && std::strcmp(perf_env, "1") == 0;
+    PerfStats perf;
+    int perf_sec = 0;
+    auto perf_now_ms = []() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    double perf_last_ms = perf_on ? perf_now_ms() : 0.0, f_draw_ms = 0.0, f_present_ms = 0.0;
+    auto perf_frame = [&](int steps) {
+        if (!perf_on) return;
+        perf.add_frame(steps, f_draw_ms, f_present_ms);
+        const double t = perf_now_ms();
+        if (t - perf_last_ms < 1000.0) return;
+        perf_last_ms = t;
+        ++perf_sec;
+        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, accum * 1000.0, perf_backend_name(ec_stat(16))).c_str());
+        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
 
@@ -742,7 +764,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 ? (buttons & ~kBtnMenuChord)
                 : buttons;
 
+            const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
             const int trc = ec_tick(cart_buttons);
+            if (perf_on) perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1));
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
@@ -773,8 +797,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     running = false;
                     break;
                 }
-            } else if (watchdog_armed) {
-                clear_bootloader_watchdog(current, watchdog_armed);
+            } else {
+                jit_guard().tick_clean();   // only a tick that returned 0 counts toward the 300 clean ticks
+                if (watchdog_armed) clear_bootloader_watchdog(current, watchdog_armed);
             }
 
             market.poll();
@@ -814,6 +839,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
             ++total_ticks;
         }
+        // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
+        // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
+        clamp_backlog(accum, tick_sec);
+        const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
+        f_draw_ms = f_present_ms = 0.0;
 
         int out_w = init_w, out_h = init_h;
         output_size(out_w, out_h);
@@ -852,7 +882,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
         }
         if (!use_gl) {
+            const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
+            f_draw_ms = perf_on ? perf_p0 - perf_draw0 : 0.0;
             render_frame(true);
+            if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+            perf_frame(steps);
             if (steps == 0) SDL_Delay(1);
             continue;
         }
@@ -868,7 +902,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         if (steps > 0) model.frame(t_top_ms, present_now);
         present_now = present_now || msink.drew;   // a ladder step redraws the composite
-        if (present_now) present_gl(true);
+        if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
+        if (present_now) {
+            const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
+            present_gl(true);
+            if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+        }
+        perf_frame(steps);
         {
             const int lv = model.ladder_level();
             if (lv != shown_ladder_level) {
@@ -886,6 +926,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
     if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());

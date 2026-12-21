@@ -1,0 +1,81 @@
+// console/native/pocket_backend.cpp - see pocket_backend.hpp.
+#include "pocket_backend.hpp"
+
+#include "market_client.hpp"
+#include "pocket_jit_guard.hpp"
+
+#include <fstream>
+#include <iterator>
+
+namespace fs = std::filesystem;
+
+namespace ember::pocket {
+
+MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
+    if (dir.empty() || slug.empty()) return MarketRecord::None;
+    const fs::path meta_path = dir / ".market_meta.json";
+    std::ifstream in(meta_path, std::ios::binary);
+    if (!in) return MarketRecord::None;
+    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ember::linux_market::JsonVal root;
+    if (!ember::linux_market::JsonParser(raw).parse(root) || root.type != ember::linux_market::JsonVal::Obj)
+        return MarketRecord::Unreadable;
+    const ember::linux_market::JsonVal* rec = root.get(slug);
+    if (!rec) return MarketRecord::None;
+    if (rec->type != ember::linux_market::JsonVal::Obj) return MarketRecord::Unreadable;
+    return rec->bool_or("official", false) ? MarketRecord::Official : MarketRecord::Community;
+}
+
+BackendPolicy& backend_policy() {
+    static BackendPolicy g_policy;
+    return g_policy;
+}
+
+JitGuard& jit_guard() {
+    static JitGuard g_guard;
+    return g_guard;
+}
+
+namespace {
+
+// The record that applies to `cart`: its own, or (a catalog cart has none) the one under its id in the cart directories.
+MarketRecord effective_record(const CartSource& cart, const BackendPolicy& p) {
+    if (cart.market_record != MarketRecord::None) return cart.market_record;
+    if (cart.from_embedded || cart.from_direct_file || cart.id.empty()) return MarketRecord::None;
+    MarketRecord worst = MarketRecord::None;
+    for (const std::string* dir : {&p.scripts_dir, &p.market_install_dir}) {
+        if (dir->empty()) continue;
+        const MarketRecord r = market_record_for(fs::path(*dir), cart.id);
+        if (r == MarketRecord::Unreadable) return r;
+        if (r == MarketRecord::Community) worst = r;
+        else if (r == MarketRecord::Official && worst == MarketRecord::None) worst = r;
+    }
+    return worst;
+}
+
+}  // namespace
+
+bool is_community_market_cart(const CartSource& cart, const BackendPolicy& p) {
+    const MarketRecord r = effective_record(cart, p);
+    return r == MarketRecord::Community || r == MarketRecord::Unreadable;
+}
+
+BackendChoice choose_backend(const CartSource& cart, const BackendPolicy& p) {
+    BackendChoice c;
+    if (p.force_interp) { c.reason = p.force_reason.empty() ? "--interp" : p.force_reason; return c; }
+    if (cart.from_embedded) { c.jit = true; return c; }            // our own binary: checked before any record
+    if (cart.from_direct_file) { c.jit = true; return c; }         // a file the user named on the command line
+    const MarketRecord r = effective_record(cart, p);
+    if (r == MarketRecord::Community) { c.reason = "community market cart"; return c; }
+    if (r == MarketRecord::Unreadable) { c.reason = "market record unreadable"; return c; }
+    if (p.guard && !p.jit_retry) {
+        std::string why;
+        if (p.guard->quarantined(jit_key(cart.id, cart.src), &why)) { c.reason = why; return c; }
+    }
+    c.jit = true;
+    return c;
+}
+
+BackendChoice choose_backend(const CartSource& cart) { return choose_backend(cart, backend_policy()); }
+
+}  // namespace ember::pocket

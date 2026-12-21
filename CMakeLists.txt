@@ -3170,7 +3170,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
-                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
+                console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
@@ -3199,6 +3200,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME linux_save_format COMMAND linux_save_format_test)
             set_tests_properties(linux_save_format PROPERTIES TIMEOUT 30)
 
+
             add_test(NAME linux_market_live
                 COMMAND /bin/bash
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
@@ -3217,6 +3219,25 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
             target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
+
+            # The backend choice (D1(b)), the JIT quarantine marker and the PERF lines: SDL-free C++ tests that also run under QEMU.
+            foreach(_pt pocket_backend pocket_jit_guard)
+                add_executable(${_pt}_test console/tests/${_pt}_test.cpp
+                    console/native/pocket_host.cpp console/native/pocket_backend.cpp console/native/pocket_jit_guard.cpp
+                    console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                target_link_libraries(${_pt}_test PRIVATE ember_console_core ember_console_carts ember_pocket_display Threads::Threads)
+                target_include_directories(${_pt}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
+                    ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
+                add_test(NAME ${_pt} COMMAND ${_pt}_test)
+                set_tests_properties(${_pt} PROPERTIES TIMEOUT 120)
+                if(CMAKE_CROSSCOMPILING_EMULATOR)
+                    set_tests_properties(${_pt} PROPERTIES TIMEOUT 600)
+                endif()
+            endforeach()
+            add_executable(pocket_perf_test console/tests/pocket_perf_test.cpp)
+            target_include_directories(pocket_perf_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_perf COMMAND pocket_perf_test)
+            set_tests_properties(pocket_perf PROPERTIES TIMEOUT 60)
             add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
             target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
@@ -3240,6 +3261,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
+            if(NOT CMAKE_CROSSCOMPILING)
+                # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and
+                # the PERF lines (the coverage console/linux/test_headless.sh had, which cannot run on the dev machine).
+                add_test(NAME pocket_backends_e2e COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/pocket_backends_e2e.sh
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_backends_e2e PROPERTIES TIMEOUT 300 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
             endif()
             find_program(EMBER_NODE_EXE node)
             if(EMBER_NODE_EXE)

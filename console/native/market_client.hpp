@@ -773,6 +773,28 @@ inline void update_market_meta_json(const fs::path& dir, const std::string& slug
     atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
 }
 
+// Installs a cart's files in three steps so every crash point is safe for the JIT trust rule (pocket_backend.hpp: only a
+// cart whose record says official runs on the JIT):
+//   1. a provisional record with official=false (a crash from here on leaves the interpreter in charge of whatever
+//      source is on disk, old or new),
+//   2. the cart (and its icon) atomically,
+//   3. the real flag, only after the new source is in place.
+// A "record before cart" order with the real flag would leave an old community source under official=true after a
+// community-to-official upgrade that dies between the two writes. `fail_after` (tests): stop after that many completed
+// steps (0 = run all three); the stop reports false like a storage error. Returns false when the cart write fails (the
+// provisional record stays).
+inline bool install_cart_files(const fs::path& dir, const std::string& slug, const std::vector<uint8_t>& src,
+                               const std::vector<uint8_t>& icon, const std::string& version, int version_code,
+                               bool official, int fail_after = 0) {
+    update_market_meta_json(dir, slug, version, version_code, /*official=*/false);
+    if (fail_after == 1) return false;
+    if (!atomic_write_bytes(dir / (slug + ".ember"), src.data(), src.size())) return false;
+    if (!icon.empty()) atomic_write_bytes(dir / (slug + ".bmp"), icon.data(), icon.size());
+    if (fail_after == 2) return false;
+    update_market_meta_json(dir, slug, version, version_code, official);
+    return true;
+}
+
 // ------------------------------------------------------------------ MarketHost
 struct FetchedEntry {
     int kind = 0;
@@ -1270,16 +1292,13 @@ private:
         const std::string ver = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].version : "1.0.0";
 
         const fs::path dest_dir(install_dir_);
-        const fs::path cart_dest = dest_dir / (slug + ".ember");
-        if (!atomic_write_bytes(cart_dest, r.src_bytes.data(), r.src_bytes.size())) {
+        // Record, cart, real flag (install_cart_files): the JIT trust rule reads the record, so it must never say official
+        // while the new source is absent, nor stay official over community bytes.
+        const std::vector<uint8_t> no_icon;
+        if (!install_cart_files(dest_dir, slug, r.src_bytes, kind == 0 ? r.icon_bytes : no_icon, ver, vc, is_official)) {
             ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
             return;
         }
-        if (kind == 0 && !r.icon_bytes.empty()) {
-            const fs::path icon_dest = dest_dir / (slug + ".bmp");
-            atomic_write_bytes(icon_dest, r.icon_bytes.data(), r.icon_bytes.size());
-        }
-        update_market_meta_json(dest_dir, slug, ver, vc, is_official);
 
         if (kind == 1) {
             ec_set_bootloader_version_code(vc);

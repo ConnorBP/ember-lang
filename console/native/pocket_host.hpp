@@ -50,6 +50,8 @@ struct Options {
     bool quiet = false;
     bool fullscreen = false;
     bool no_audio = false;
+    bool interp = false;        // --interp: every cart on the interpreter
+    bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);
@@ -67,12 +69,16 @@ struct Options {
 };
 
 // ---- Cart lookup & loading ----
+// What a disk directory's .market_meta.json says about a cart (the JIT trust rule, pocket_backend.hpp).
+enum class MarketRecord { None, Official, Community, Unreadable };
+
 struct CartSource {
     std::string id;
     std::string src;
     bool is_bootloader = false;
     bool from_disk_override = false;
     bool is_official_market = false;
+    MarketRecord market_record = MarketRecord::None;   // set by find_scripts_dir_file (offline: no MarketHost needed)
     bool from_embedded = false;
     bool from_direct_file = false;
     std::string market_slug;
