@@ -6,9 +6,9 @@
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
 //               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--test-private-stack]
 //
-// --backend: interp (the default; the ThinIR interpreter), auto (the native JIT, the whole cart falls back to the
-// interpreter on any refusal and says why on stderr) or jit (auto, but exit 3 with the reason if it fell back: the
-// gates use it). EMBER_CONSOLE_BACKEND supplies the default. --timing prints a TIMING line with the per-tick wall
+// --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
+// on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
+// fell back: the gates use it). EMBER_CONSOLE_BACKEND supplies the default. stdout is the same on every backend. --timing prints a TIMING line with the per-tick wall
 // time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
 // --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
@@ -340,10 +340,10 @@ int main(int argc, char** argv) {
     if (cart.empty() || ticks < 0 || ticks > 100000000) { usage(); return 2; }
     if (!dumps.empty() && out_dir.empty()) { std::fprintf(stderr, "console_run: --dump needs --out DIR\n"); return 2; }
     if (dump_lit && dumps.empty()) { std::fprintf(stderr, "console_run: --dump-lit needs --dump\n"); return 2; }
-    int backend = 1;   // 0 auto, 1 interpreter (the core's default)
+    int backend = 0;   // 0 auto (the default, like the native frontends), 1 interpreter
     bool require_jit = false;
-    if (backend_arg.empty() || backend_arg == "interp") backend = 1;
-    else if (backend_arg == "auto") backend = 0;
+    if (backend_arg == "interp") backend = 1;
+    else if (backend_arg.empty() || backend_arg == "auto") backend = 0;
     else if (backend_arg == "jit") { backend = 0; require_jit = true; }
     else { std::fprintf(stderr, "console_run: --backend wants interp, auto or jit (got %s)\n", backend_arg.c_str()); return 2; }
     if (!prof_out.empty() && !prof::supported()) { std::fprintf(stderr, "console_run: --prof needs Linux\n"); return 2; }
