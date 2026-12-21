@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# test_console_run_backend.sh CONSOLE_RUN REPO - console_run's --timing and --backend options
+# (docs/planning/plan_CONSOLE_JIT.md 4.8, Stage 0 and 1), including the stack rule under a 1 MiB stack.
+set -u
+BIN="${1:?usage: $0 CONSOLE_RUN REPO}"; REPO="${2:?usage: $0 CONSOLE_RUN REPO}"
+RUNNER_ARGS=()
+[ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
+run() { "${RUNNER_ARGS[@]}" "$BIN" "$@"; }
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+HELLO="$REPO/console/carts/hello.ember"
+BIG="$REPO/console/tests/fixtures/jit_big_frames.ember"
+
+# --timing: both lines, the documented fields, and nothing else changes on stdout
+out="$(run "$HELLO" --ticks 50 --quiet --timing 2>/dev/null)"
+for key in 'TIMING ticks=50 mean_ms=' 'p50_ms=' 'p99_ms=' 'max_ms=' 'over16_7=' 'TIMING2 p999_ms=' 'over4='; do
+  case "$out" in *"$key"*) ok "--timing prints '$key'" ;; *) bad "--timing is missing '$key'"; echo "$out" ;; esac
+done
+plain="$(run "$HELLO" --ticks 50 --quiet 2>/dev/null)"
+[ "$plain" = "$(printf '%s\n' "$out" | grep -v '^TIMING')" ] && ok "--timing only adds the TIMING lines" || bad "--timing changed other output"
+
+# --backend
+run "$HELLO" --ticks 3 --backend bogus >/dev/null 2>&1; [ $? = 2 ] && ok "--backend bogus is a usage error (exit 2)" || bad "--backend bogus did not exit 2"
+a="$(run "$HELLO" --ticks 50 --quiet --backend interp 2>/dev/null)"
+b="$(run "$HELLO" --ticks 50 --quiet --backend jit 2>/dev/null)"; jrc=$?
+[ "$jrc" = 0 ] && [ "$a" = "$b" ] && ok "--backend jit: exit 0 and the same stdout as the interpreter" || bad "--backend jit differs from interp (rc $jrc)"
+err="$(run "$HELLO" --ticks 3 --backend jit 2>&1 >/dev/null)"
+case "$err" in *"backend: jit-x64"*|*"backend: jit-arm64"*) ok "--backend jit reports the JIT backend on stderr" ;; *) bad "no 'backend: jit-*' line: $err" ;; esac
+c="$(EMBER_CONSOLE_BACKEND=auto run "$HELLO" --ticks 3 --quiet 2>&1 >/dev/null)"
+case "$c" in *"backend: jit-"*) ok "EMBER_CONSOLE_BACKEND=auto selects the JIT" ;; *) bad "EMBER_CONSOLE_BACKEND did not select the JIT: $c" ;; esac
+
+# the stack rule: 32 KiB frames at depth 256 do not fit 1 MiB (or 8 MiB): the cart falls back and traps like the interpreter
+ref="$(run "$BIG" --ticks 2 --backend interp 2>/dev/null | grep '^TRAP')"
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$BIG" --ticks 2 --backend auto > "${TMPDIR:-/tmp}/crb.$$.out" 2> "${TMPDIR:-/tmp}/crb.$$.err"; rc=$?
+if [ "$rc" = 70 ] && [ "$(grep '^TRAP' "${TMPDIR:-/tmp}/crb.$$.out")" = "$ref" ] && grep -q 'backend: interpreter (stack: need' "${TMPDIR:-/tmp}/crb.$$.err"; then
+  ok "1 MiB stack, 32 KiB frames: falls back (stack rule) and traps exactly like the interpreter"
+else bad "1 MiB stack run: rc $rc"; cat "${TMPDIR:-/tmp}/crb.$$.err"; fi
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$BIG" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 3 ] && ok "--backend jit exits 3 when the stack rule forces a fallback" || bad "--backend jit did not exit 3 on the stack fallback"
+sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh "${RUNNER_ARGS[@]}" "$BIN" "$HELLO" --ticks 2 --backend jit > /dev/null 2>&1; [ $? = 0 ] && ok "a small cart still JITs on a 1 MiB stack" || bad "hello did not JIT on a 1 MiB stack"
+rm -f "${TMPDIR:-/tmp}/crb.$$.out" "${TMPDIR:-/tmp}/crb.$$.err"
+exit "$fail"
