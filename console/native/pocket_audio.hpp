@@ -31,6 +31,16 @@
 
 namespace ember::pocket {
 
+namespace detail {
+// Wavetables and the noise buffer, shared by every scheduler: built once, immutable afterwards.
+struct Shared {
+    dsp::WaveTables tables;
+    std::vector<float> noise;
+};
+inline std::atomic<const Shared*> g_shared{nullptr};
+inline std::mutex g_shared_mtx;
+}  // namespace detail
+
 struct Voice {
     bool active = false;
     bool is_music = false;
@@ -212,19 +222,22 @@ private:
         bool music = false;
     };
 
-    // Wavetables and the noise buffer, shared by every scheduler and built once (immutable afterwards).
-    struct Shared {
-        dsp::WaveTables tables;
-        std::vector<float> noise;
-    };
-    static const Shared& shared() {
-        static const Shared s = [] {
-            Shared x;
-            x.tables.build(kSampleRate);
-            x.noise = dsp::make_noise_buffer(kSampleRate);
-            return x;
-        }();
-        return s;
+    // Built on first use (the constructor forces it), by hand rather than a function-local static: no __cxa_guard, so a
+    // test linked against the old-glibc sysroot without glibc_compat.c still links.
+    static const detail::Shared& shared() {
+        static_assert(std::atomic<const detail::Shared*>::is_always_lock_free, "shared tables pointer");
+        const detail::Shared* p = detail::g_shared.load(std::memory_order_acquire);
+        if (p) return *p;
+        std::lock_guard<std::mutex> lk(detail::g_shared_mtx);
+        p = detail::g_shared.load(std::memory_order_acquire);
+        if (!p) {
+            detail::Shared* x = new detail::Shared;   // lives for the process
+            x->tables.build(kSampleRate);
+            x->noise = dsp::make_noise_buffer(kSampleRate);
+            p = x;
+            detail::g_shared.store(p, std::memory_order_release);
+        }
+        return *p;
     }
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
@@ -269,7 +282,7 @@ private:
 
     // One frame of one voice, before the master gain.
     double voice_sample(Voice& vc) {
-        const Shared& sh = shared();
+        const detail::Shared& sh = shared();
         const double env = vc.env.next(vc.n);
         double x;
         if (vc.wave == 4) {

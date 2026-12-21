@@ -24,13 +24,15 @@ inline double a_weight_db(double f) {
                       ((f2 + 20.6 * 20.6) * std::sqrt((f2 + 107.7 * 107.7) * (f2 + 737.9 * 737.9)) * (f2 + std::pow(12194.0, 2)));
     return 20 * std::log10(ra) + 2.0;
 }
+// No function-local static (a thread-safe guard needs __cxa_guard, which the old-glibc build links only with glibc_compat.c)
+inline double g_aw[kBands];
+inline bool g_aw_ready = false;
 inline const double* aw() {
-    static const std::vector<double> v = [] {
-        std::vector<double> x(kBands);
-        for (int b = 0; b < kBands; ++b) x[size_t(b)] = a_weight_db(band_centre(b));
-        return x;
-    }();
-    return v.data();
+    if (!g_aw_ready) {
+        for (int b = 0; b < kBands; ++b) g_aw[b] = a_weight_db(band_centre(b));
+        g_aw_ready = true;
+    }
+    return g_aw;
 }
 
 // in-place radix-2 complex FFT
