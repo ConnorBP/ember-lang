@@ -8,6 +8,7 @@
 // callback, and on the ANS13 (dmix, callbacks in back-to-back pairs every ~21.3 ms) notes from
 // ticks 16.7 ms apart snapped to a 21.3 ms grid ("chunky").
 //
+// Over-budget loops (two re-anchors < 120 ticks apart) fall back to next-callback starts.
 // Threads: queue()/clear_voices() run on the main thread, render()/note_callback() on the audio
 // thread. One short mutex guards the voices, the pending queue and the anchor; nothing allocates.
 #pragma once
@@ -44,7 +45,17 @@ public:
     static constexpr int kTickSamples = kSampleRate / 60;   // 735, exact
     static constexpr int kReanchorAhead = kSampleRate / 10; // a start > 100 ms ahead re-anchors (audio.js: 0.1 s)
     static constexpr int kBaseLead = 529;           // 12 ms (audio.js re-anchors to now + 12 ms)
-    static constexpr int kMaxBurst = 4410;          // never trust a measured burst above 100 ms
+    // A burst is clamped so that kBaseLead + 2 * kMaxBurst (+ jitter) stays well below
+    // kReanchorAhead: a larger lead would make every start look "too far ahead" and re-anchor
+    // on every tick (an underrun or a suspend/resume must never wedge the scheduler).
+    static constexpr int kMaxBurst = 1500;
+    static constexpr int64_t kBurstWindowNs = 5000000000LL;  // the burst maximum forgets after 5-10 s
+    // Over-budget detection: two re-anchors less than kUnstableFrames ticks apart mean the main
+    // loop is not holding 60 Hz (the frame counter advances 735 samples per tick, the audio clock
+    // more), so frame anchoring would clump notes. Notes then start at the next callback (the old
+    // behaviour) until the anchor has held for kStableFrames ticks.
+    static constexpr int kUnstableFrames = 120;
+    static constexpr int kStableFrames = 240;
 
     std::atomic<bool> muted{false};
     bool even = true;   // false: the old behaviour, a note starts at the next callback
@@ -57,12 +68,14 @@ public:
         return kBaseLead + std::max(initial_burst_, observed_burst_.load(std::memory_order_relaxed));
     }
     int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
+    bool unstable() { std::lock_guard<std::mutex> lk(mtx_); return unstable_; }
 
     void clear_voices() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
         pend_n_ = 0;
         anchored_ = false;
+        unstable_ = false;
     }
 
     // Main thread. aq = records of kFields int32; records at index >= music_from are music.
@@ -75,12 +88,16 @@ public:
             const int64_t now = pos_;
             t = anchored_ ? anchorS_ + (frame - anchorF_) * kTickSamples : -1;
             if (!anchored_ || frame < lastF_ || t < now || t > now + kReanchorAhead) {
+                if (anchored_ && frame >= lastF_ && frame - anchorF_ < kUnstableFrames) unstable_ = true;
                 anchorS_ = now + lead_samples();
                 anchorF_ = frame;
                 anchored_ = true;
                 t = anchorS_;
+            } else if (unstable_ && frame - anchorF_ >= kStableFrames) {
+                unstable_ = false;
             }
             lastF_ = frame;
+            if (unstable_) t = -1;   // over budget: start at the next callback (the anchor is still tracked)
         }
         for (int i = 0; i < count; ++i) {
             const int32_t* e = aq + i * kFields;
@@ -103,16 +120,21 @@ public:
     }
 
     // Audio thread. Optional burst measurement: callbacks arriving within ~2 ms of the previous
-    // one form a burst; the largest burst (in samples) grows the re-anchor lead. The first 300 ms
-    // are ignored (the device prefills its buffer at open). Only the audio thread calls this.
+    // one form a burst; the largest recent burst (in samples, clamped to kMaxBurst) grows the
+    // re-anchor lead. The maximum is windowed (current + previous 5 s window) so one hiccup does
+    // not inflate the lead for the whole session. The first 300 ms are ignored (the device
+    // prefills its buffer at open). Only the audio thread calls this.
     void note_callback(int nsamples, int64_t now_ns) {
-        if (first_ns_ < 0) first_ns_ = now_ns;
+        if (first_ns_ < 0) { first_ns_ = now_ns; win_ns_ = now_ns; }
         if (last_ns_ >= 0 && now_ns - last_ns_ < 2000000) run_ += nsamples; else run_ = nsamples;
         last_ns_ = now_ns;
-        if (now_ns - first_ns_ >= 300000000 &&
-            run_ > observed_burst_.load(std::memory_order_relaxed)) {
-            observed_burst_.store(std::min(run_, kMaxBurst), std::memory_order_relaxed);
+        if (now_ns - win_ns_ >= kBurstWindowNs) {
+            prev_burst_ = (now_ns - win_ns_ >= 2 * kBurstWindowNs) ? 0 : cur_burst_;
+            cur_burst_ = 0;
+            win_ns_ = now_ns;
         }
+        if (now_ns - first_ns_ >= 300000000) cur_burst_ = std::max(cur_burst_, std::min(run_, kMaxBurst));
+        observed_burst_.store(std::max(cur_burst_, prev_burst_), std::memory_order_relaxed);
     }
 
     // Audio thread (SDL callback), or a test. Always advances the clock, also when muted.
@@ -155,8 +177,8 @@ private:
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
     void start_voice(const Pending& p) {
         int slot = -1;
-        for (int v = 0; v < kMaxVoices; ++v) {
-            if (!voices_[v].active) { slot = v; break; }
+        for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose duration has elapsed is free too
+            if (!voices_[v].active || voices_[v].elapsed >= voices_[v].duration) { slot = v; break; }
         }
         if (slot < 0) {
             int oldest_music = -1, oldest_any = 0;
@@ -258,7 +280,9 @@ private:
     // lead of only 12 ms would then put that tick's start in the past and re-anchor again.
     int initial_burst_ = 512;        // until measured: the obtained buffer size
     std::atomic<int> observed_burst_{0};
-    int64_t first_ns_ = -1, last_ns_ = -1;
+    int64_t first_ns_ = -1, last_ns_ = -1, win_ns_ = 0;
+    int cur_burst_ = 0, prev_burst_ = 0;
+    bool unstable_ = false;
     int run_ = 0;
 };
 
