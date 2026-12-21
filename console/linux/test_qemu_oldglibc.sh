@@ -4,27 +4,32 @@
 # Debian buster sysroot as the guest filesystem (no host arm64 libs can leak in).
 #
 # Usage:
-#   bash console/linux/test_qemu_oldglibc.sh --build-dir build_ans13 [--sysroot DIR] [--host-bin x64/ember_pocket_native] [--zip dist.zip]
+#   bash console/linux/test_qemu_oldglibc.sh --build-dir build_ans13 [--sysroot DIR] [--host-bin x64/ember_pocket_native] [--zip dist.zip] [--full-headless]
 #
 #   --build-dir DIR   configured with toolchain-aarch64-rk3326-oldglibc.cmake (built here if the binaries are missing)
 #   --sysroot DIR     default ~/sysroots/debian-buster-arm64
-#   --host-bin BIN    x64 ember_pocket_native of the SAME checkout: its headless frame hashes must equal the aarch64 ones
+#   --host-bin BIN    x64 ember_pocket_native of the SAME checkout: its headless frame hashes must equal the aarch64 ones (optional: the
+#                     eight expected hashes are pinned in this script and are always checked)
 #   --zip FILE        the packaged port (tools/package_ans13.sh): unpacked and run headless
-#   --skip-headless-test   skip the long console_headless_test golden run (see the runtime printed by a full run)
+#   --full-headless   also run the console_headless_test golden run under QEMU (about 47 minutes; progress every 5 minutes). It must
+#                     end with exactly the two known wall-clock misses (see PIN_WALLCLOCK below) and nothing else failing.
+#                     Without it step 6 is skipped and the script says so.
+# The default run (steps 1-5) takes a few minutes and ends with "test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)".
 #
 # This script creates scratch under mktemp -d and never deletes anything (no recursive removal); scratch is /tmp, the path is printed.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BUILD_DIR=""; SYSROOT="$HOME/sysroots/debian-buster-arm64"; HOST_BIN=""; ZIP=""; SKIP_HT=0
+BUILD_DIR=""; SYSROOT="$HOME/sysroots/debian-buster-arm64"; HOST_BIN=""; ZIP=""; FULL_HT=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) BUILD_DIR="${2:-}"; shift 2 ;;
         --sysroot) SYSROOT="${2:-}"; shift 2 ;;
         --host-bin) HOST_BIN="${2:-}"; shift 2 ;;
         --zip) ZIP="${2:-}"; shift 2 ;;
-        --skip-headless-test) SKIP_HT=1; shift ;;
-        --help|-h) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --full-headless) FULL_HT=1; shift ;;
+        --skip-headless-test) shift ;;   # old spelling: step 6 is skipped by default now
+        --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
@@ -137,12 +142,16 @@ qemu_q "$BOOT" | tail -2
 echo "== [2b] oldglibc_selftest (exceptions via the gcc 8 unwinder, threads, timed waits, arc4random / __libc_single_threaded shims)"
 [ -x "$BUILD_DIR/oldglibc_selftest" ] || cmake --build "$BUILD_DIR" --target oldglibc_selftest
 qemu_q "$BUILD_DIR/oldglibc_selftest"
-echo "== [3/6] ember_pocket_native headless: cart launch parity vs the host build"
+echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 8 pinned host values$([ -n "$HOST_BIN" ] && echo " and the live host build")"
 # A PRIVATE copy of the carts. The binary arms a boot-watchdog marker (launcher.booting) in the scripts dir while it loads the launcher
 # override and clears it after the first good tick; a run that dies in between (here: SDL_Init failing after "BOOT launcher") leaves the
 # marker, and the NEXT start renames launcher.ember (and launcher/main.ember) to *.bad as a "bad override" and falls back to the
 # embedded launcher. Pointing a test at the checkout therefore renamed tracked files once. Never point a test run at the checkout.
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
+# Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
+# under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
+declare -A PIN_FNV=([homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=817a2bda [updraft]=7682fdf2 [warmlings]=a27e12f0
+                    [cinder_run]=7ed1396b [ember_pinball]=4a2f580c [steamworks]=0801de42)
 specs=(
  "homefire|10:8,11:0,14:2,15:0,20:16,21:0"
  "sunward|10:8,11:0,14:8,15:0,18:2,19:0,22:2,23:0,26:2,27:0,32:16,33:0"
@@ -157,13 +166,14 @@ for sp in "${specs[@]}"; do
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
     arm_fnv="$(echo "$arm" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     [ -n "$arm_fnv" ] || { echo "FAIL: no fb_fnv for $cart" >&2; echo "$arm" >&2; exit 1; }
+    [ "$arm_fnv" = "${PIN_FNV[$cart]}" ] || { echo "FAIL: $cart aarch64 fb_fnv=$arm_fnv, pinned ${PIN_FNV[$cart]}" >&2; exit 1; }
     if [ -n "$HOST_BIN" ]; then
         host="$("$HOST_BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/host_$cart" --seed 42 --ticks 55 --input "$inp")"
         host_fnv="$(echo "$host" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         [ "$host_fnv" = "$arm_fnv" ] || { echo "FAIL: $cart host=$host_fnv aarch64=$arm_fnv" >&2; exit 1; }
         echo "  [parity ok] launcher -> $cart: x64 host=$host_fnv == aarch64/glibc2.28=$arm_fnv"
     else
-        echo "  $cart: aarch64 fb_fnv=$arm_fnv (no --host-bin)"
+        echo "  [pinned ok] launcher -> $cart: aarch64/glibc2.28 fb_fnv=$arm_fnv == the pinned host value (no --host-bin)"
     fi
 done
 
@@ -192,10 +202,39 @@ else
     echo "== [5/6] (no --zip)"
 fi
 
-if [ "$SKIP_HT" -eq 1 ]; then
-    echo "== [6/6] console_headless_test skipped"
-else
-    echo "== [6/6] console_headless_test --repo (all carts, bots and the committed golden.txt hashes produced on the host)"
-    qemu_q "$HEADLESS" --repo "$REPO_ROOT" | tail -15
+# The two wall-clock checks of console_headless_test that emulation always misses (not behaviour: the same source passes 3361/3361 on the
+# x64 host). Matched by their text; a different FAIL line, or a missing one, fails the run.
+PIN_WALLCLOCK=("6000-global type-change swap with comments is fast" "the budget trap takes under 200 ms")
+if [ "$FULL_HT" -ne 1 ]; then
+    echo "== [6/6] console_headless_test SKIPPED (opt in with --full-headless; about 47 minutes under QEMU)"
+    echo "test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)"
+    exit 0
 fi
-echo "test_qemu_oldglibc: PASS"
+echo "== [6/6] console_headless_test --repo (all carts, bots and the committed golden.txt hashes produced on the host)"
+HT_OUT="$TMP/headless_test.txt"
+echo "  output: $HT_OUT (kept); progress every 5 minutes"
+set +e
+"${Q[@]}" "$HEADLESS" --repo "$REPO_ROOT" > "$HT_OUT" 2>"$TMP/headless_test.err" &
+ht_pid=$!
+ht_t0=$SECONDS
+while kill -0 "$ht_pid" 2>/dev/null; do
+    sleep 10
+    if [ $(( (SECONDS - ht_t0) % 300 )) -lt 10 ]; then echo "  ... running for $(( (SECONDS - ht_t0) / 60 )) min, $(grep -c . "$HT_OUT" 2>/dev/null) lines of output"; fi
+done
+wait "$ht_pid"; ht_rc=$?
+set -e
+tail -5 "$HT_OUT"
+echo "  finished in $(( (SECONDS - ht_t0) / 60 )) min, exit status $ht_rc"
+fails="$(grep '^FAIL' "$HT_OUT" || true)"
+nfail="$(printf '%s' "$fails" | grep -c . || true)"
+for w in "${PIN_WALLCLOCK[@]}"; do
+    printf '%s\n' "$fails" | grep -qF "$w" || { echo "FAIL: the expected wall-clock miss '$w' did not occur (the pin is stale, or the run is not under emulation)" >&2; exit 1; }
+done
+if [ "$nfail" -ne "${#PIN_WALLCLOCK[@]}" ]; then
+    echo "FAIL: $nfail FAIL line(s), only the ${#PIN_WALLCLOCK[@]} known wall-clock misses are accepted:" >&2
+    printf '%s\n' "$fails" >&2
+    exit 1
+fi
+grep -q ' checks, '"${#PIN_WALLCLOCK[@]}"' failed$' "$HT_OUT" || { echo "FAIL: the summary line does not say '${#PIN_WALLCLOCK[@]} failed'" >&2; exit 1; }
+echo "  [ok] exactly the ${#PIN_WALLCLOCK[@]} known wall-clock misses failed: $(grep ' checks, ' "$HT_OUT")"
+echo "test_qemu_oldglibc: PASS (steps 1-6, step 6 with the 2 known wall-clock misses accepted)"
