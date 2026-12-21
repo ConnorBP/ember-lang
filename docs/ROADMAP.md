@@ -2158,12 +2158,19 @@ x86) remain documented above rather than queued here.
    - `iron_crater`: the 1P campaign `g_score`, final at game over or the stage 5 victory. 2P never scores. Crates cannot
      respawn, so it cannot be farmed.
    - `tidewatch`: campaign time to the Warden plus relics: 1000 + 10 per second under `TW_PAR_SECS` (3600, not
-     calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (`dive_finish`). The clock is
-     saved in slot 9 as ticks + 1, once a second of a dive and at every `save_progress`, so a reload loses at most a
-     second of it; a legacy save (progress, slot 9 empty) is untimed and posts nothing. The Warden's score is also saved
-     in slot 10 until the board accepts a post of it, and the title offers it again (after a reload or on the way back; SELECT opens
-     initials entry, the hint reads `SEL: BOARD <score>`), so leaving the victory screen, being offline there or a failed
-     post does not lose it. The dive score is not ranked, because zone hopping farms it.
+     calibrated) of dive time + 250 per relic, posted once per save when the Warden falls (final in `dive_finish`). The
+     clock is saved in slot 9 as ticks + 1. While a dive runs it is saved 1,200 ticks (20 s) ahead of the live clock, at
+     the dive's start, at every `save_progress` in it and every 1,200 ticks, and the dive's end saves the exact value, so
+     the saved clock is never behind the live one: a reload in the middle of a dive can cost up to 20 s of par (at most
+     200 points) and can never refund time. That is one file write per 20 s of a dive on the handheld, not one a second.
+     A legacy save (progress, slot 9 empty) is untimed and posts nothing. The Warden's score is also saved in slot 10
+     where the Warden falls (`boss_take_hit`, so a reload before the dive ends still has it) and again, final, when the
+     dive ends, until the board accepts a post of it, and the title offers it again (after a reload or on the way back;
+     SELECT opens initials entry, the hint reads `SEL: BOARD <score>` and is the plain hint once nothing is waiting), so
+     leaving the victory screen, being offline there or a failed post does not lose it. A post that is still in flight
+     when a new dive starts is followed by the cart's own flag (`g_wd_wait`), because a new dive clears the overlay's
+     wait: an accepted answer clears slot 10, an error keeps it. The dive score is not ranked, because zone hopping
+     farms it.
    - `sunward`: the campaign total of the best victory score of each stage, kept in new slots 9..16. A victory raises that
      stage's best and posts the new total; a defeat posts nothing. The stage 7 per-turn +50 is capped at `MAX_TURNS`, which
      lowers local scores on long boss fights. Existing players start at 0 until they replay stages.
@@ -2185,8 +2192,14 @@ x86) remain documented above rather than queued here.
    - Where the run-end screen shows a different number from the one the board takes (`ember_pong`, `mosskeep`,
      `tidewatch`, `sunward`, `glacier_slide`), the hint there reads `SEL: BOARD <score>` online (`lb_end_hint` in each
      cart). After a post the `POSTED! RANK` banner shows only on the board the score went to.
-   - Offline, nothing changes in any cart (the one new saved value is Tidewatch's slot 10, with slot 9 kept as before): the overlay shows only when `lb_available() != 0`, so SELECT keeps its old
-     job, and frames, audio and saves are identical to before (checked cart by cart).
+   - Offline, what the player sees, hears and has saved does not change: the overlay shows only when `lb_available() != 0`,
+     so SELECT keeps its old job, and frames, audio events and every save slot the cart used before are identical to
+     before (checked on all 11 carts against the commit before the branch, 2 seeds, 6,000 ticks of random input including
+     SELECT). What is new offline is saved values and one rule: Sunward writes its stage bests to slots 9..16 and caps
+     the stage 7 per-turn +50 at `MAX_TURNS` (a local score change on long boss fights), Glacier Slide writes best moves
+     to slots 4..11 (and migrates a 1.1.0 save once at boot), Tidewatch writes the clock to slot 9 (at the start of a
+     dive, at its saves, every 20 s of a dive and at its end) and the Warden score to slot 10, and Ember Pong counts a
+     match clock that is never drawn.
    - Follow-ups: migrate the five v1 carts (`ember_pinball`, `cinder_run`, `blaze_maze`, `ridge_run`, `updraft`) to overlay
      v2 for its per-run latch; calibrate `LB_TIME_PAR_SECS`, `TW_PAR_SECS` and `MK_PAR_SECS` against measured human play
      (only the Ember Pong tracking-bot measurement above exists; there is no campaign bot for Tidewatch or Mosskeep); a
@@ -2198,9 +2211,15 @@ x86) remain documented above rather than queued here.
      `console/tests/warmlings_test.cjs` (26,600 ops), which the gate enforces. The overlay itself is 2,000 ops. Measured
      on a scratch copy: a single-buffer `lb_submit` plus a loop for the saved tag save about 205 ops in every cart (it
      needs its own tag-length tests), and folding the constant `LB_BOARDS > 1` branches would save about 110 more, so
-     even both leave about 27,970 ops, under the 28,000 cap and 1,370 over the gate. The gate's number is the user's
-     call: raise `WAVE_BUDGET` to the approved final cap (the scoreboard then spends the wave 4 headroom), or trim
-     Warmlings itself by about 1,700 ops.
+     even both leave about 27,970 ops, under the 28,000 cap and 1,370 over the gate. A per-function measurement
+     (review round 2: each function stubbed in turn) shows the overlay is the big part (`lb_ui_draw` 833 ops, `lb_ui_tick`
+     389, `lb_ui_submit_now` 198, `lb_ui_load_tag` 176) and that Warmlings' own functions cost 100 to 600 ops each, so
+     no single function holds 1,700 ops to trim; a trim of that size means rewriting many of them. The gate's number is
+     the user's call: raise `WAVE_BUDGET` to the approved final cap (the scoreboard then spends the wave 4 headroom,
+     and about 290 ops of trim are still needed to be under that cap), or trim Warmlings itself by about 1,700 ops.
+     Related and also open: Warmlings' results show `SCORE` (without the hug bonus) and `+n POINTS`, and neither is the
+     posted total, so its hint (plain `SEL: GLOBAL SCORES`) should read `SEL: BOARD n` as on the other five carts; it
+     costs ops on a cart that is over its budget, so it is decided together with the size.
 5. **Constraints.**
    - Reuse the shared overlay and initials entry from `console/carts/cinder_run/scoreboard.ember`, with its offline
      fallback.
