@@ -39,6 +39,8 @@ What this means:
    emitters.
 4. **The ARM64 JIT passes the full language suite on the real device:** 1,718 passed, 0 failed, 0 skipped in
    155 s on the ANS13 (QEMU: the same, 291 s). See section 6.
+5. **Floats:** no shipped cart uses floats, so a dedicated float cart was run: 84 traced values identical for the
+   interpreter and the JIT on x64, QEMU AArch64 and the ANS13 (4.4).
 
 The rest of the contract (trap reasons and locations, hot swap, saves, units) already holds in the prototype. The
 sandbox needs four additions to be "no weaker than the interpreter" (4.6): the post-native check, a script stack
@@ -162,8 +164,10 @@ All in `console/core/console_runtime.cpp` unless noted.
 ### 4.1 Shape
 
 - The JIT path lives in `console/core/console_runtime.cpp` (plus a small `console_jit.{hpp,cpp}` if it grows),
-  compiled only when `EMBER_WASM_INTERP` is not defined. The web build is byte-for-byte unchanged and stays on the
-  interpreter.
+  compiled only when `EMBER_WASM_INTERP` is not defined. The web keeps the interpreter and its behaviour (goldens)
+  must not change. Its **build inputs do change**: `tools/console_inputs_hash.sh` hashes every `src/*.cpp`, every
+  header in `src/` and `extensions/`, all of `console/core/` and `CMakeLists.txt`, so any stage touching them must
+  rebuild both web modules and re-stamp `console/web_module_inputs.txt` (section 8).
 - **One lowering, two consumers.** Keep lowering exactly as today (`compile_inner` 248-275), so the interpreter
   table always exists. Then, when the JIT is enabled, emit each already-lowered `ThinFunction` (a copy) with a JIT
   `CodeGenCtx` = the module `ctx` plus `trap_stub`, `dispatch_base` = the module's JIT entry table,
@@ -197,8 +201,11 @@ the trap all run on the same stack (4.6.3), so glibc's `__longjmp_chk` is satisf
   suite, so exactness matters. The one exception is native-charged exhaustion (RC58): **Stage 2** adds, after every
   `CallNative` (both emitters, gated by a new `CodeGenCtx::native_budget_recheck`): `if (budget_remaining <= 0)`
   trap `BudgetExceeded` with detail `budget exceeded (work charged by native 'NAME')`, and `if (pending_trap !=
-  None)` deliver it. The detail string is a per-site literal in the function's rodata (as `emit_trap` already does
-  for its detail pointer). Measured gap today (t3, host and device): interpreter `7:9 budget exceeded (work charged by
+  None)` deliver it. `emit_trap` bakes the detail as a raw host `const char*`
+  (`src/thin_emit.cpp:396-430`), so the per-native string must live as long as the code: either append it to the
+  function's rodata and address it through a `FunctionRodataBase` fixup (as `ConstStringRef` does; `finalize`
+  patches it, `src/engine.cpp:171-190`), or intern it in a module-owned string table whose address is baked. Never a
+  temporary. Measured gap today (t3, host and device): interpreter `7:9 budget exceeded (work charged by
   native 'cls')`, JIT `6:5 budget exceeded`.
 - **Trap reasons and locations.** With `debug_trap_locs` the JIT matched the interpreter's reason, line and column
   for bounds, budget (loop), division by zero, signed division overflow and call depth, on x64 and on the device
@@ -212,7 +219,13 @@ the trap all run on the same stack (4.6.3), so glibc's `__longjmp_chk` is satisf
 ### 4.4 Integer and float semantics
 
 Both emitters and the interpreter implement the same ThinOps, and the interpreter's header promises bit-identical
-results to `emit_arm64` (`src/thin_interp.hpp:5-8`). Measured identical on every cart, plus a targeted cart (t6):
+results to `emit_arm64` (`src/thin_interp.hpp:5-8`). **No shipped cart uses `f32` or `f64`** (all fixed-point), so
+the 16-cart match proves integer semantics only. Floats were measured with a dedicated cart (tf, 28 values per tick,
+3 ticks): `f64` and `f32` multiply-add chains over 60 iterations, `(a*1e10)*(b*1e-10)+c`, `0.1+0.2-0.3`, the f32
+`sqrt`/`sin`/`cos` natives, `%` with negative operands, NaN and infinity compares, NaN/inf/huge/negative casts to
+`i64`, `i64 -> f64/f32` rounding at 2^53, all traced as scaled integers. **All 84 values are identical across the
+interpreter and the JIT on the host (x64), under QEMU (AArch64) and on the ANS13: six configurations.** Integers,
+from every cart plus a targeted cart (t6):
 NaN -> i64 cast is 0, 1e30 -> i64 saturates to `INT64_MAX`, `-7 / 2 = -3`, `-7 % 2 = -1`, `-8 >> 1 = -4`,
 `1 << 63 = INT64_MIN`, `n << 70` masks the count (64), `INT64_MIN / -1` traps `DivOverflow`, division by zero traps
 `DivByZero`. Neither emitter contains a fused multiply-add (no `fmadd`/`vfmadd` in `src/thin_emit*.cpp`,
@@ -335,13 +348,16 @@ ARM64 (QEMU cortex-a35 and the ANS13, 600 ticks): 12 carts MATCH; `homefire`, `r
 FALLBACK (GA-PLAT-01). ANS13 600-tick means, interpreter -> JIT: blaze_maze 10.7 -> 0.88, cinder_run 34.5 -> 1.03,
 ember_pinball 14.8 -> 0.70, ember_pong 6.2 -> 0.31, hello 0.17 -> 0.05, iron_crater 13.4 -> 0.65, last_ember 3.8 ->
 0.22, launcher 3.2 -> 0.31, mosskeep **45.8** -> 1.65, sunward 9.6 -> 1.03, tidewatch 16.7 -> 0.73, warmlings 10.0
--> 0.45 (Appendix B). Three more carts are over budget on the device today and not only the two in the ROADMAP:
-mosskeep (45.8 ms), ridge_run (71.2 ms at 600 ticks) and steamworks (33.5 ms, falls back until Stage 3), with
-tidewatch at the edge (16.7 ms).
+-> 0.45 (Appendix B). Besides the ROADMAP's two slow carts (ridge_run, 71.2 ms at 600 ticks, and cinder_run), two
+more are over budget on the device today: mosskeep (45.8 ms; 1.65 ms on the JIT) and steamworks (33.5 ms; falls
+back until Stage 3), with tidewatch at the edge (16.7 ms; 0.73 ms on the JIT).
 
 The full console headless suite (`console_headless_test`, 3,361 checks: goldens for last_ember @600/1800/3600,
-hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT on the host: all pass except one,
-"trap message names native 'rect'" (RC58, Stage 2). Without trap locations, 4 more location checks fail.
+hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT and trap locations on the host, on the
+final prototype commit `6237205` (with the page freeing and the registry fix): all pass except one, "trap message
+names native 'rect'" (RC58, Stage 2), and the process exits cleanly. Without trap locations, 4 more location checks
+fail. The 1,023-struct migration cart falls back to the interpreter (`IR_MAX_STRUCT_LAYOUTS`,
+`src/thin_ir_ser.hpp:147`, in the pre-emit verifier) and passes.
 
 ### 5.3 Traps (host x64 and ANS13, interpreter vs JIT with locations)
 
@@ -354,6 +370,7 @@ hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT on t
 | t5 unbounded recursion | `2:32 @on_tick: stack overflow: call depth exceeded` | same |
 | t6 casts, shifts, `MIN / -1` | 7 identical `tracen` values, `18:12 division overflow` | same |
 | t7b 32 KiB frames, recursion in `@entry` | `6:12 @entry: stack overflow` at units 3,068,681 | same (8 MiB stack; host and device) |
+| tf floats (4.4), 84 traced values | host x64, QEMU and ANS13 interpreter | identical on all three JITs |
 
 ### 5.4 Is the JIT alone enough on the device? Yes
 
@@ -367,7 +384,8 @@ hello, homefire, hot swap, migration, traps, music, sizes) run with the JIT on t
   needs it.
 - **Where interpreter time goes** (same cart, 11,615 samples): 35% libc (allocation and copies per call), at least
   12% `unordered_map` lookups (vreg tables), 4% `Type` queries, under 1% natives. The interpreter's overhead is
-  structural; that is why the device was 27x slower than a C loop.
+  structural (allocation and hashing, which suffer most on the A35's small caches); that is why carts were about
+  27x slower on the device than on the desktop while a plain C loop is only 4.9x slower.
 - **Load time** (process start to first tick, `--ticks 0`, device): last_ember 355 -> 577 ms, cinder_run 727 ->
   1,207 ms, ridge_run 919 -> 1,530 ms. In-process JIT compile (with the prototype's double lowering): 214 / 458 /
   605 ms for 62 / 96 / 181 functions (not split further; emitting from the shared IR, 4.1, removes the second
@@ -423,11 +441,17 @@ each second. `console_run` gets the same numbers as `--timing` (the prototype's 
 
 ## 8. Staged implementation plan (for Sonnet implementers)
 
-Each stage is one branch from master, one PR. Rules for every stage: no recursive deletes; the console gate
-(`tools/check_console_web.sh`, run from a scratch copy as the workflow describes) must stay green; web modules
-are not rebuilt by these stages (no `console/core` change reaches the WASM build except under `#if
-!EMBER_WASM_INTERP`); if a stage touches `console/core` the web modules must still be rebuilt and re-stamped per the
-gate.
+Each stage is one branch from master, one PR. Rules for every stage:
+
+- No recursive deletes. Run the console gate (`tools/check_console_web.sh`) only from a scratch copy, as the
+  workflow describes; it must end rc 0 with no `::error` line.
+- **Web modules:** every stage that touches `src/`, `extensions/`, `console/core/` or `CMakeLists.txt` (Stages 1 to
+  4, and Stage 6's CMake change) changes the web build-input hash. Such a stage rebuilds both modules
+  (`tools/build_console_web.sh` and `--fallback`), commits `web/console/ember_console.js`,
+  `web/console/ember_console_js.js` and the re-stamped `console/web_module_inputs.txt`, and shows the node goldens
+  unchanged. JIT-only code sits under `#if !defined(EMBER_WASM_INTERP)`; shared code (the `reg` noexcept shims, the
+  new `ec_*` exports, which report "interpreter" on the web) is compiled into the modules on purpose. Stages 0 and 5
+  touch only `console/tools/`, `console/native/`, `console/linux/` and `tools/` and need no rebuild.
 
 ### Stage 0 - measuring tools (small)
 
@@ -444,11 +468,13 @@ gate.
   (`-ffp-contract=off` on `ember_console_core`; link nothing new: no `ember_ext_opt`), `src/trap_locs.cpp` (immortal
   registry), `console/tools/console_run.cpp` (`--backend`).
 - Work: 4.1 and 4.2 (emit from the shared IR, verify, whole-module fallback with reason, trap stub + checkpoint +
-  `debug_trap_locs`, pages owned by `Module`), `console_headless_test --backend jit|interp|auto`, a second ctest
-  `console_headless_jit`.
+  `debug_trap_locs`, pages owned by `Module`), the interim stack rule of 4.6.3 (max lowered frame x depth + 256 KiB
+  must fit `safety::stack_headroom_bytes()`, else the interpreter with reason "stack"), `console_headless_test
+  --backend jit|interp|auto`, a second ctest `console_headless_jit`.
 - Tests: `console_headless` (interp) unchanged; `console_headless_jit` passes everything except the RC58 check,
   which is marked expected-fail until Stage 2; a fallback test (the 1,023-struct ladder cart reports
-  `ec_stat(16) == 0` and a reason); hot swap with page freeing under ASan on the host.
+  `ec_stat(16) == 0` and a reason); hot swap with page freeing under ASan on the host; the t7 cart (32 KiB frames)
+  under `ulimit -s 1024` falls back and traps like the interpreter instead of crashing.
 - Done when: `cart_cmp.sh` shows MATCH for all 16 carts on x64 and for the 12 non-GA-PLAT-01 carts under QEMU, both
   ctests green on Linux x64, Linux AArch64 QEMU and macOS.
 
@@ -457,23 +483,41 @@ gate.
 - Files: `src/codegen.hpp` (`native_budget_recheck`), `src/thin_emit.cpp`, `src/thin_emit_arm64.cpp` (after every
   `CallNative`: budget `<= 0` -> trap with the native-named detail; pending trap -> deliver), `src/thin_interp.cpp`
   unchanged, `console/core/console_device.cpp` (`reg` wraps natives in noexcept shims that raise a pending trap).
+  The detail string is owned by the emitted function (rodata + `FunctionRodataBase` fixup) or by the module (4.3),
+  never a pointer into a temporary.
 - Tests: emitter unit tests in `tests/emit_x64_sysv_test.cpp` and `tests/emit_arm64_test.cpp`; headless cases: t3
   (loop of `cls`), a `rect` budget case, a native that throws (test-only native) -> same trap record both backends.
 - Done when: `console_headless_jit` is fully green (no expected-fail) on x64, QEMU and macOS; the framebuffer at an
   RC58 trap is equal between backends.
 
-### Stage 3 - AAPCS64 stack arguments (GA-PLAT-01)
+### Stage 3 - AAPCS64 stack arguments (GA-PLAT-01), the critical path
 
-- Files: `src/thin_emit_arm64.cpp` (incoming stack params read from `[fp + 16 + 8k]` into their frame homes;
-  outgoing area reserved in the frame, args stored at `[sp + 8k]` for `CallScript`, `CallIndirect`,
-  `CallCrossModule`, `CallNative`; float args past v7), `src/aapcs64_classify.cpp` (assign stack slots instead of
-  throwing), `docs/spec/CODEGEN_SPEC_ARM64.md`.
+Independent of Stages 0 to 2: **start it in parallel with Stage 1.** It is the only thing between the four affected
+carts and the JIT on the ANS13. Split in two:
+
+**3a - script-to-script, 8-byte integer words** (unblocks `homefire`, `ridge_run`, `steamworks`, `updraft`; every
+wide function there takes only `i64`/`bool` words).
+
+- Files: `src/thin_emit_arm64.cpp`, `src/aapcs64_classify.cpp` (assign stack slots past x7 instead of throwing),
+  `docs/spec/CODEGEN_SPEC_ARM64.md`.
+- Callee: the prologue is `stp x29, x30, [sp, #-16]!; mov x29, sp` (`src/thin_emit_arm64.cpp:1279-1294`), so the
+  caller's SP at entry is `x29 + 16` and incoming stack word k is at `[x29 + 16 + 8k]`; copy each into its frame home
+  in the prologue, as register params are. Re-check this if anything that moves SP is ever emitted before the `stp`
+  (a BTI landing pad does not).
+- Caller: `CallScript`, `CallIndirect`, `CallCrossModule`: reserve a 16-byte-aligned outgoing area at the bottom of
+  the frame (`plan_frame`) and store words 8.. at `[sp + 8k]` before the `blr`. The callee never pops it.
 - Tests: `tests/aapcs64_classify_test.cpp`, `tests/emit_arm64_test.cpp`, new `tests/lang/runtime_many_params_*.ember`
-  (9 to 20 i64 words, mixed slices and floats, natives with 9+ words via a test native, recursion and fn handles with
-  wide signatures), run under QEMU and on the device; the darwin thunks if the host entry shape changes (it does not:
-  entries take no args).
-- Done when: `homefire`, `ridge_run`, `steamworks`, `updraft` JIT on ARM64 and MATCH the interpreter (QEMU and the
-  ANS13); ROADMAP GA-PLAT-01 ticked; the language suite is still 1,718/0/0 on the device.
+  (9 to 20 i64 words, recursion, fn handles and lambdas with wide signatures, a wide call inside a loop with budget
+  checks), run under QEMU and on the device.
+- Done when: the four carts JIT on ARM64 and MATCH the interpreter (QEMU and the ANS13); the language suite is still
+  1,718/0/0 on the device.
+
+**3b - the rest of GA-PLAT-01** (no shipped cart needs it): slices and small structs straddling x7 and the stack,
+float arguments past v7, natives with more than 8 words (no console native needs it: the widest take 4 `int64_t`,
+`console/core/console_device.cpp:1023-1075`; `ext_math` takes 1 or 2), narrow stack arguments. Before 3b, verify how
+Apple's arm64 ABI lays out narrow stack arguments (Darwin packs them at natural size, AAPCS64 uses 8-byte slots):
+`src/dispatch_abi.hpp:225-233` treats Linux and Darwin AArch64 as one convention, which holds only while every
+argument is in a register. Done when ROADMAP GA-PLAT-01 is ticked.
 
 ### Stage 4 - sandbox hardening
 
@@ -509,7 +553,8 @@ gate.
 2. `cart_cmp.sh`: for every shipped cart, per-run framebuffer hash, max and mean units, audio record count and save
    slot 0 equal between backends (1,800 ticks, the 5.1 input and `std`), host and QEMU. Add a per-tick units trace
    compare (`--units-trace`) for one long run per cart.
-3. Trap parity cases t1 to t7 (and Stage 2/4 additions) give identical trap records on both backends.
+3. Trap parity cases t1 to t7 (and Stage 2/4 additions) give identical trap records on both backends, and the float
+   cart (tf) gives identical traces on both backends and on every architecture.
 4. The web goldens (node runs of `console_headless_test`, `console_abi_test.cjs`) are unchanged: the web never runs
    JIT code.
 5. On the device: `tools/ans13_jit_check.sh` all MATCH, the language suite 1,718/0/0, and PERF in real play.
