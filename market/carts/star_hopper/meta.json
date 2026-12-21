@@ -2,7 +2,7 @@
   "kind": "game",
   "slug": "star_hopper",
   "title": "Star Hopper",
-  "author": "Community",
+  "author": "Ember Team",
   "tag": "ACTION",
   "summary": "Leap across drifting starfields in low gravity with bounce pads, star-hop jets, and comet hazards.",
   "changelog": "Full action overhaul: low-grav physics, mid-air jet hop, bounce and fragile platforms, star chains, meteors, and warp music.",
@@ -14,9 +14,9 @@
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "7eb07ed46f22e23a43a74300705a0b05661ea920ab15cd2e53b24315d3c9ab51",
-  "official": false,
-  "pubkey": "",
-  "signature": "",
+  "official": true,
+  "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
+  "signature": "66b50633c7a64abd4672b765b31f3e48a6fad315707743f9787a9947099d5fec7a8d637c7652e3e75b01cb352e34a7381aa6719f6ae79fad8464eed3bf469a0c",
   "cart_url": "carts/star_hopper/cart.ember",
   "icon_url": "carts/star_hopper/icon.bmp"
 }

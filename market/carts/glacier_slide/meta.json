@@ -2,7 +2,7 @@
   "kind": "game",
   "slug": "glacier_slide",
   "title": "Glacier Slide",
-  "author": "Community",
+  "author": "Ember Team",
   "tag": "PUZZLE",
   "summary": "Slide across 40 frozen glacier puzzles: grab frost gems, ride gusts and portals, kick ice blocks, and reach the beacon under par.",
   "changelog": "32 new stages (40 total) with gusts, portals, ice blocks; stage select with saved progress and par stars; stage names.",
@@ -14,9 +14,9 @@
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "c8ff8ee41d710e694a8fe546ad7246199ac2c9f7faa7e2b9c9df560ecc5f85f8",
-  "official": false,
-  "pubkey": "",
-  "signature": "",
+  "official": true,
+  "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
+  "signature": "319a941e3a1faa1110a502b276262ed7618ab0246139425f1fe14c33a2ebb41ce89208131ee57a1d90c05fb02b764dd7fb525782954e31c1a45dbf604f702c0b",
   "cart_url": "carts/glacier_slide/cart.ember",
   "icon_url": "carts/glacier_slide/icon.bmp"
 }

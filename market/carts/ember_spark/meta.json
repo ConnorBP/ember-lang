@@ -2,7 +2,7 @@
   "kind": "game",
   "slug": "ember_spark",
   "title": "Ember Spark",
-  "author": "Community",
+  "author": "Ember Team",
   "tag": "ARCADE",
   "summary": "Catch falling embers and gold sparks, dodge ash, and chain combos to keep the forge alive.",
   "changelog": "Full arcade overhaul: dash pan, gold sparks, ash hazards, combo multipliers, sprites, and dynamic forge music.",
@@ -14,9 +14,9 @@
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "d705a415bdf2bead28b744884304f2d79c003dce28b5691ae7b00f1e2dec9a22",
-  "official": false,
-  "pubkey": "",
-  "signature": "",
+  "official": true,
+  "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
+  "signature": "b3d21d65dfa2b31ca5f952e0bc174438c6c2e1b01b7648fe5bc323840d43f55f63fb2a85b5540c49b89b77f5fee204271cdf7312add798ed43c41807a4e83e02",
   "cart_url": "carts/ember_spark/cart.ember",
   "icon_url": "carts/ember_spark/icon.bmp"
 }
