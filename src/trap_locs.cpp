@@ -37,7 +37,10 @@ bool FnDebugLocs::lookup(uint32_t off, uint32_t& line, uint32_t& col) const {
 namespace {
 struct Range { size_t size; std::shared_ptr<const FnDebugLocs> t; };
 std::mutex g_mu;
-std::map<uintptr_t, Range>& ranges() { static std::map<uintptr_t, Range> m; return m; }
+// Immortal: a Module (and its executable pages) can outlive static destruction order, e.g. a runtime held in a
+// function-local static or a global created after this registry. Unregistering into a destroyed map was a double
+// free / SIGSEGV at exit.
+std::map<uintptr_t, Range>& ranges() { static auto* m = new std::map<uintptr_t, Range>(); return *m; }
 std::atomic<size_t> g_count{0};
 }
 
@@ -47,6 +50,8 @@ void debug_locs_register(const void* code, size_t size, std::shared_ptr<const Fn
     ranges()[reinterpret_cast<uintptr_t>(code)] = Range{size, std::move(t)};
     g_count.store(ranges().size(), std::memory_order_relaxed);
 }
+
+size_t debug_locs_count() { return g_count.load(std::memory_order_relaxed); }
 
 void debug_locs_unregister(const void* code) {
     if (g_count.load(std::memory_order_relaxed) == 0) return;
