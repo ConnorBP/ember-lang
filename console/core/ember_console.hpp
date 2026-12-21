@@ -82,6 +82,17 @@ int jit_module_functions();
 // Tests only: turn CodeGenCtx::native_budget_recheck off (true = on, the default) for the NEXT JIT compile, to prove the
 // RC58 fixtures exercise the check and that run_slot's pending-trap backstop still traps without it. No-op on the web.
 void set_jit_native_recheck(bool on);
+// Per-call interpreter fallbacks: how many calls of a JIT module ran on the interpreter because the per-call stack check
+// failed (a host calling from a private or much deeper stack), and the first reason. Not an ec_stat selector (17 is
+// pinned as unknown). 0 and "" on the web.
+uint64_t jit_call_fallbacks();
+const char* jit_call_fallback_reason();
+void reset_jit_call_fallbacks();
+// The native-stack rule of the JIT (plan 4.6.3), pure: a call tree of `depth` calls of at most `max_stack_bytes`
+// each, the host native reserve and (at load only) a 64 KiB slack must fit `headroom` bytes. false with `reason` =
+// "stack: headroom unknown" for SIZE_MAX, else "stack: need N KiB, headroom M KiB". false with "built without a JIT"
+// on builds with no JIT.
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason);
 }  // namespace debug
 
 }  // namespace ember::console

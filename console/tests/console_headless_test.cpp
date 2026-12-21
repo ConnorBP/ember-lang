@@ -22,6 +22,22 @@
 #include "../core/console_internal.hpp"
 #include "lit.hpp"
 
+// The private-stack cases (a fiber on a 1 MiB malloc'ed stack, where the stack headroom is unknown) need ucontext. ASan does not
+// follow a plain swapcontext fiber switch, so they are compiled out under it.
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#if defined(__SANITIZE_ADDRESS__)
+#define HEADLESS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HEADLESS_ASAN 1
+#endif
+#endif
+#if !defined(HEADLESS_ASAN)
+#define HEADLESS_PRIVATE_STACK 1
+#include <ucontext.h>
+#endif
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -6211,7 +6227,7 @@ static void sec_compiled_size(const std::string& ember_src) {
 
 
 // ------------------------------------------------------------------ float parity pin (plan_CONSOLE_JIT.md 4.4, 13)
-// float_parity.ember traces 28 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values,
+// float_parity.ember traces 60 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values, lerp_f64/lerp_f32 against the script's unfused expression,
 // % with negative operands, sqrt/sin/cos). Its three ticks are pinned in float_parity.golden: the interpreter, the
 // JIT (x86-64 and AArch64) and the web modules must all print exactly these lines. console_abi_test.cjs pins the
 // same file under node.
@@ -6237,7 +6253,7 @@ static void sec_float_pin() {
         }
         ec_log_clear();
     }
-    check(got == want, "float_parity: the 84 traced values equal float_parity.golden" +
+    check(got == want, "float_parity: the 180 traced values equal float_parity.golden" +
                            (got == want ? std::string() : " (first difference near byte " + std::to_string(
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
 }
@@ -6338,6 +6354,103 @@ static JitRun run_signature(const std::string& src, int backend, int ticks, bool
         if (rc == 1 && resume_traps) ec_resume();
     }
     return r;
+}
+
+
+#if defined(HEADLESS_PRIVATE_STACK)
+static ucontext_t g_uc_main, g_uc_fiber;
+static const std::function<void()>* g_uc_fn = nullptr;
+static void uc_fiber_entry() { (*g_uc_fn)(); }
+// Runs `fn` on a private 1 MiB stack: safety::stack_headroom_bytes() is unknown (SIZE_MAX) there.
+static void on_private_stack(const std::function<void()>& fn) {
+    const size_t bytes = size_t(1) << 20;
+    void* stk = std::malloc(bytes);
+    if (!stk || getcontext(&g_uc_fiber) != 0) { check(false, "private stack: cannot set up the fiber"); std::free(stk); return; }
+    g_uc_fiber.uc_stack.ss_sp = stk;
+    g_uc_fiber.uc_stack.ss_size = bytes;
+    g_uc_fiber.uc_link = &g_uc_main;
+    g_uc_fn = &fn;
+    makecontext(&g_uc_fiber, uc_fiber_entry, 0);
+    swapcontext(&g_uc_main, &g_uc_fiber);
+    std::free(stk);
+}
+#endif
+
+// The native-stack rule (plan 4.6.3) as a pure function, the 64 KiB load-time slack, the "headroom unknown" branch and the
+// per-call interpreter-fallback counter. Called from sec_jit once the build is known to have a JIT.
+static void sec_stack_rule() {
+    section(50, "JIT stack rule and per-call fallbacks");
+    // --- the pure rule: need = depth x max + the 256 KiB host-native reserve (+ 64 KiB slack at load only) ---
+    {
+        const int depth = 64;
+        const uint32_t max_stack = 4096;
+        const size_t need0 = size_t(depth) * max_stack + (size_t(256) << 10);
+        const size_t slack = size_t(64) << 10;
+        std::string why;
+        check(dbg::jit_stack_rule(need0 + slack, max_stack, depth, true, &why), "stack rule: at load, exactly need + 64 KiB slack fits");
+        check(!dbg::jit_stack_rule(need0 + slack - 1, max_stack, depth, true, &why) && why.compare(0, 12, "stack: need ") == 0,
+              "stack rule: at load, one byte less than need + 64 KiB slack does not fit (reason '" + why + "')");
+        check(dbg::jit_stack_rule(need0, max_stack, depth, false, &why), "stack rule: per call there is no slack (exactly need fits)");
+        check(!dbg::jit_stack_rule(need0 - 1, max_stack, depth, false, &why), "stack rule: per call, one byte less than need does not fit");
+        check(!dbg::jit_stack_rule(need0, max_stack, depth, true, &why), "stack rule: a headroom that fits per call but not at load is refused at load");
+        why.clear();
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, true, &why) && why == "stack: headroom unknown",
+              "stack rule: unknown headroom (SIZE_MAX) fails closed with exactly 'stack: headroom unknown' (got '" + why + "')");
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, false, &why), "stack rule: unknown headroom fails closed per call too");
+    }
+#if defined(HEADLESS_PRIVATE_STACK)
+    // --- a load on a private stack stays on the interpreter, says why, and ticks fine from the main stack ---
+    {
+        std::string hello;
+        for (int i = 0; i < ec_cart_count(); ++i)
+            if (std::string(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i))) == "hello") hello.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+        check(!hello.empty(), "private stack: the hello cart is embedded");
+        cold_start_defaults();
+        int rc = -99, backend = -1;
+        std::string reason;
+        on_private_stack([&] {
+            ec_set_backend(0);
+            rc = load_raw(hello, 1);
+            backend = ec_stat(16);
+            reason = ec_backend_reason();
+        });
+        check(rc == 0 && backend == 0 && reason == "stack: headroom unknown",
+              "load on a private stack: on the interpreter with 'stack: headroom unknown' (rc " + std::to_string(rc) + ", backend " +
+                  std::to_string(backend) + ", reason '" + reason + "')");
+        bool ticked = true;
+        for (int t = 0; t < 5; ++t) ticked = ticked && ec_tick(0) == 0;
+        check(ticked, "the interpreter-loaded cart ticks from the main stack");
+    }
+    // --- per-call fallbacks: a JIT module called from a private stack runs those calls on the interpreter ---
+    {
+        const std::string src(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));   // last_ember
+        auto run3 = [&](int backend, bool private_ticks, uint32_t* fb) {
+            cold_start_defaults();
+            ec_set_backend(backend);
+            check(load_raw(src, 1) == 0, "per-call fallback: last_ember loads");
+            const int loaded_on = ec_stat(16);
+            dbg::reset_jit_call_fallbacks();
+            const auto ticks = [&] { for (int t = 0; t < 3; ++t) check(ec_tick(0) == 0, "per-call fallback: tick returns 0"); };
+            if (private_ticks) on_private_stack(ticks); else ticks();
+            *fb = fnv_fb();
+            return loaded_on;
+        };
+        uint32_t fb_ref = 0, fb_priv = 0;
+        const int ref_on = run3(1, false, &fb_ref);
+        const int jit_on = run3(0, true, &fb_priv);
+        check(ref_on == 0 && jit_on != 0, "per-call fallback: the reference is on the interpreter, the other load on the JIT");
+        check(dbg::jit_call_fallbacks() == 3, "per-call fallback: 3 ticks from a private stack count 3 fallbacks (got " + std::to_string(dbg::jit_call_fallbacks()) + ")");
+        check(std::string(dbg::jit_call_fallback_reason()) == "stack: headroom unknown", "per-call fallback: the reason is 'stack: headroom unknown'");
+        check(fb_priv == fb_ref, "per-call fallback: the framebuffer after 3 interpreter-run ticks equals the interpreter-only run");
+        check(ec_tick(0) == 0 && dbg::jit_call_fallbacks() == 3, "per-call fallback: a tick from the main stack runs on the JIT (the counter stays 3)");
+        dbg::reset_jit_call_fallbacks();
+        check(dbg::jit_call_fallbacks() == 0 && dbg::jit_call_fallback_reason()[0] == 0, "per-call fallback: reset_jit_call_fallbacks zeroes the counter and the reason");
+    }
+#else
+    std::printf("    private-stack cases skipped (not Linux, or built under ASan, which does not follow a swapcontext fiber switch)\n");
+#endif
+    cold_start_defaults();
+    ec_set_backend(0);
 }
 
 static void sec_jit() {
@@ -6512,6 +6625,9 @@ static void sec_jit() {
         cold_start_defaults();
         ec_set_backend(0);
     }
+
+    sec_stack_rule();
+    section(48, "the native JIT");
 
     // --- pages are freed on hot swap, reload, reset and when a module is replaced by an interpreter one ---
     {
