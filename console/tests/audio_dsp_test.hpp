@@ -223,7 +223,6 @@ inline int run_dsp_tests() {
         F.check(c.predelay() == 264, "compressor pre-delay 6 ms = 264 frames", c.predelay(), 264);
         F.check(std::fabs(c.makeup() - 1.524144) < 1e-4, "compressor makeup gain 1.524 (+3.66 dB)", c.makeup(), 1.524144);
         for (int i = 0; i < 264; ++i) F.check(c.process(i == 0 ? 0.01f : 0.0f) == 0.0f, "compressor delays by 264 frames");
-        F.check(std::fabs(c.process(0.0f)) >= 0.0f, "compressor runs on");
         dsp::Compressor q;
         q.init(float(sr));
         float y = 0;
