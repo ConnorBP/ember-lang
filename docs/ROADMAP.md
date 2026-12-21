@@ -2109,8 +2109,8 @@ x86) remain documented above rather than queued here.
    no phrase structure or tension arc, and nothing is learned from a style. The web Music tool holds a byte-for-byte
    JS twin of this code (`varyBar` in `web/console/music_kit.js`, pinned by `console/tests/music_kit_test.cjs`) and its
    own generator for new piano rolls (`generate`, `reroll`); both are in scope.
-3. **Research.** Survey recent symbolic-music generation (2023-2026) and game procedural music, keep only what fits
-   the console, and rank it by gain per cost. Findings go to `docs/planning/research_MUSIC_GENERATION.md`.
+3. **Research (done 2026-12-20).** `docs/planning/research_MUSIC_GENERATION.md`: six ranked changes, designs,
+   stages S0-S8 and 8 questions for the user (its section 10). Sound is judged by ear: a listening review comes next.
 4. **Constraints.**
    - The API stays the same: `vary LANE every X [for Y] [mode M] [seed S]`, `music_vary()`, and the tune, `section`
      and `order` syntax. Better output behind the same modes is the goal; any new mode number is an addition, never a
@@ -2124,8 +2124,8 @@ x86) remain documented above rather than queued here.
    distance and speed and does not loop audibly, keeping its `< 20,000` golden hash parity.
 6. **Tests.** Property checks in `music_kit_test.cjs`: determinism per seed, scale and chord membership on strong
    beats, a similarity band to the written bar, no exact repeat within N bars, and the per-bar cost bound.
-7. **Schedule.** The research starts now (2026-12-20). The code change waits until Romi's Castle merges, because it
-   rebuilds the web modules that PR #57 also rewrites.
+7. **Schedule.** The code waits until Romi's Castle merges (it rebuilds the web modules PR #57 rewrites). Side
+   findings in TODO.md: Sunward's victory fanfare never plays; Last Ember's tier-3 key stays +1 (question 7).
 
 ## Global Scoreboards for Every Game (user-requested 2026-12-20)
 
