@@ -8,6 +8,12 @@
 // callback, and on the ANS13 (dmix, callbacks in back-to-back pairs every ~21.3 ms) notes from
 // ticks 16.7 ms apart snapped to a 21.3 ms grid ("chunky").
 //
+// Voice rendering follows the web engine (web/console/audio.js playOne() as Web Audio renders it; see
+// pocket_audio_dsp.hpp and docs/planning/plan_NATIVE_AUDIO_PARITY.md): noise is a looped 1 s white-noise buffer read at
+// playbackRate f/440 through a lowpass biquad, square/pulse/triangle/saw are band-limited wavetables, the gain
+// envelope is the web's (3 ms attack, hold to 70%, exponential release), and the sum goes through the master gain
+// and Chromium's DynamicsCompressor.
+//
 // Over-budget loops (two re-anchors < 120 ticks apart, the first anchor after a reset not counted) fall back to next-callback starts.
 // Threads: queue()/clear_voices() run on the main thread, render()/note_callback() on the audio
 // thread. One short mutex guards the voices, the pending queue and the anchor; nothing allocates.
@@ -19,6 +25,9 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <vector>
+
+#include "pocket_audio_dsp.hpp"
 
 namespace ember::pocket {
 
@@ -28,11 +37,16 @@ struct Voice {
     int wave = 0;           // 0=square, 1=pulse(25%), 2=triangle, 3=saw, 4=noise
     double f0 = 440.0;
     double f1 = 440.0;
-    double phase = 0.0;
-    double elapsed = 0.0;
-    double duration = 0.1;
-    double peak = 0.15;
-    uint32_t lfsr = 0xACE1u;
+    int64_t n = 0;          // frames rendered since the start
+    double d = 0.0;         // note length in frames
+    dsp::Envelope env;      // env.stop = the frame at which the voice is gone
+    double vri = 0.0;       // read index: table entries (tonal) or noise buffer samples
+    double f = 440.0;       // current frequency (tonal, running product for a sweep)
+    double fmul = 1.0;      // per-frame frequency ratio of a sweep (1 = constant)
+    float pitch = 0.0f, pstep = 0.0f;   // table pick (pitch ranges) and its per-frame step
+    double rate = 1.0;      // noise playback rate, updated every 128 frames
+    dsp::BiquadCoeffs bq;   // noise lowpass
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     uint64_t born = 0;
 };
 
@@ -57,8 +71,15 @@ public:
     static constexpr int kUnstableFrames = 120;
     static constexpr int kStableFrames = 240;
 
+    // The shared wavetables and noise buffer are built here, never on the audio thread (about 0.1 s on the device).
+    AudioScheduler() { (void)shared(); comp_.init(float(kSampleRate)); }
+
     std::atomic<bool> muted{false};
     bool even = true;   // false: the old behaviour, a note starts at the next callback
+
+    // The web's master gain (volume 0.7 * 0.6) and the DynamicsCompressor behind it. Off: the master gain only, with
+    // no compressor and so no 6 ms pre-delay (tests that locate onsets or measure raw voices).
+    void set_master_stage(bool on) { std::lock_guard<std::mutex> lk(mtx_); master_stage_ = on; }
 
     // Until a burst has been measured the lead assumes two buffers back to back (dmix pairs).
     void set_buffer_samples(int n) { initial_burst_ = std::clamp(2 * n, 0, kMaxBurst); }
@@ -124,8 +145,8 @@ public:
             p.wave = e[0];
             p.f0 = double(std::clamp(int(e[1]), 20, 20000));
             p.f1 = double(std::clamp(int(e[2]), 20, 20000));
-            p.dur = double(std::clamp(int(e[3]), 1, 2000)) / 1000.0;
-            p.peak = (double(vol) / 15.0) * 0.18;
+            p.ms = std::clamp(int(e[3]), 1, 2000);
+            p.peak = std::max(0.0002, (double(vol) / 15.0) * 0.25);   // audio.js play(): the master gain follows
             p.music = (i >= music_from);
             if (!even) { start_voice(p); continue; }
             if (pend_n_ >= kMaxPending) { ++dropped_; continue; }
@@ -186,15 +207,32 @@ private:
     struct Pending {
         int64_t target = 0;
         int wave = 0;
-        double f0 = 440.0, f1 = 440.0, dur = 0.1, peak = 0.15;
+        double f0 = 440.0, f1 = 440.0, peak = 0.25;
+        int ms = 100;
         bool music = false;
     };
+
+    // Wavetables and the noise buffer, shared by every scheduler and built once (immutable afterwards).
+    struct Shared {
+        dsp::WaveTables tables;
+        std::vector<float> noise;
+    };
+    static const Shared& shared() {
+        static const Shared s = [] {
+            Shared x;
+            x.tables.build(kSampleRate);
+            x.noise = dsp::make_noise_buffer(kSampleRate);
+            return x;
+        }();
+        return s;
+    }
+    static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
     void start_voice(const Pending& p) {
         int slot = -1;
-        for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose duration has elapsed is free too
-            if (!voices_[v].active || voices_[v].elapsed >= voices_[v].duration) { slot = v; break; }
+        for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose note has ended is free too
+            if (!voices_[v].active || voices_[v].n >= voices_[v].env.stop) { slot = v; break; }
         }
         if (slot < 0) {
             int oldest_music = -1, oldest_any = 0;
@@ -208,80 +246,99 @@ private:
             slot = (oldest_music >= 0) ? oldest_music : oldest_any;
         }
         Voice& dst = voices_[slot];
+        dst = Voice();
         dst.active = true;
         dst.is_music = p.music;
         dst.wave = p.wave;
         dst.f0 = p.f0;
         dst.f1 = p.f1;
-        dst.phase = 0.0;
-        dst.elapsed = 0.0;
-        dst.duration = p.dur;
-        dst.peak = p.peak;
-        dst.lfsr = 0xACE1u ^ uint32_t(++seq_ * 2654435761u);
-        if (dst.lfsr == 0) dst.lfsr = 0xACE1u;
-        dst.born = seq_;
-    }
-
-    void mix(float* out, int from, int to) {
-        const double dt = 1.0 / double(kSampleRate);
-        for (int i = from; i < to; ++i) {
-            double mix = 0.0;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                Voice& vc = voices_[v];
-                if (!vc.active) continue;
-                if (vc.elapsed >= vc.duration) {
-                    vc.active = false;
-                    continue;
-                }
-                const double u = vc.elapsed / vc.duration;
-                const double freq = (vc.f0 == vc.f1)
-                    ? vc.f0
-                    : vc.f0 * std::pow(vc.f1 / vc.f0, u);
-                vc.phase += freq * dt;
-                if (vc.phase >= 1.0) vc.phase -= std::floor(vc.phase);
-
-                double sample = 0.0;
-                switch (vc.wave) {
-                    case 1:  // 25% pulse
-                        sample = (vc.phase < 0.25) ? 1.0 : -1.0;
-                        break;
-                    case 2:  // triangle
-                        sample = 1.0 - 4.0 * std::fabs(vc.phase - 0.5);
-                        break;
-                    case 3:  // sawtooth
-                        sample = 2.0 * vc.phase - 1.0;
-                        break;
-                    case 4:  // white noise (LFSR stepped with freq)
-                        if (vc.phase < freq * dt * 2.0) {
-                            uint32_t bit = ((vc.lfsr >> 0) ^ (vc.lfsr >> 2) ^
-                                            (vc.lfsr >> 3) ^ (vc.lfsr >> 5)) & 1u;
-                            vc.lfsr = (vc.lfsr >> 1) | (bit << 15);
-                        }
-                        sample = (vc.lfsr & 1u) ? 0.8 : -0.8;
-                        break;
-                    default: // 0: 50% square
-                        sample = (vc.phase < 0.5) ? 1.0 : -1.0;
-                        break;
-                }
-
-                // Envelope: 3ms attack, sustain to 70%, release to 100%.
-                double env = 1.0;
-                if (vc.elapsed < 0.003) {
-                    env = vc.elapsed / 0.003;
-                } else if (u > 0.7) {
-                    env = (1.0 - u) / 0.3;
-                }
-                mix += sample * vc.peak * env;
-                vc.elapsed += dt;
-            }
-            // Soft clip.
-            if (mix > 0.95) mix = 0.95;
-            if (mix < -0.95) mix = -0.95;
-            out[i] = float(mix);
+        dst.env.init(p.peak, p.ms, kSampleRate);
+        dst.d = dst.env.d;
+        dst.born = ++seq_;
+        if (p.wave == 4) {
+            dst.bq = dsp::lowpass_coeffs(std::min(p.f0 * 6.0, 12000.0), kSampleRate);
+            dst.rate = noise_rate(p.f0);
+        } else {
+            const auto& tb = shared().tables;
+            dst.fmul = (p.f1 == p.f0) ? 1.0 : std::pow(p.f1 / p.f0, 1.0 / dst.d);
+            dst.f = p.f0;
+            dst.pitch = tb.pitch(float(dst.f));
+            dst.pstep = (p.f1 == p.f0) ? 0.0f : float(3.0 * std::log2(dst.fmul));
         }
     }
 
+    // One frame of one voice, before the master gain.
+    double voice_sample(Voice& vc) {
+        const Shared& sh = shared();
+        const double env = vc.env.next(vc.n);
+        double x;
+        if (vc.wave == 4) {
+            if ((vc.n & 127) == 0) {   // k-rate playbackRate, on a grid of 128 frames from the voice's first frame
+                if (vc.f1 == vc.f0) vc.rate = noise_rate(vc.f0);
+                else if (double(vc.n) >= vc.d) vc.rate = noise_rate(vc.f1);
+                else vc.rate = noise_rate(vc.f0) * std::pow(noise_rate(vc.f1) / noise_rate(vc.f0), double(vc.n) / vc.d);
+            }
+            const size_t len = sh.noise.size();
+            const size_t i0 = size_t(vc.vri);
+            const double fr = vc.vri - double(i0);
+            const size_t i1 = i0 + 1 >= len ? i0 + 1 - len : i0 + 1;
+            const float xin = float((1.0 - fr) * sh.noise[i0] + fr * sh.noise[i1]);
+            vc.vri += vc.rate;
+            if (vc.vri >= double(len)) vc.vri -= double(len);
+            const dsp::BiquadCoeffs& c = vc.bq;
+            const float y = float(c.b0 * xin + c.b1 * vc.x1 + c.b2 * vc.x2 - c.a1 * vc.y1 - c.a2 * vc.y2);
+            vc.x2 = vc.x1; vc.x1 = xin; vc.y2 = vc.y1; vc.y1 = y;
+            x = y;
+        } else {
+            const dsp::WaveTables& tb = sh.tables;
+            const int shape = (vc.wave >= 1 && vc.wave <= 3) ? vc.wave : 0;
+            const float p = std::clamp(vc.pitch, 0.0f, float(tb.ranges - 1));
+            const int r1 = int(p);
+            const int r2 = r1 < tb.ranges - 1 ? r1 + 1 : r1;
+            const float tf = p - float(r1);
+            const float* hi = tb.table(shape, r1);
+            const float* lo = tb.table(shape, r2);
+            const unsigned mask = unsigned(tb.size - 1);
+            unsigned i0 = unsigned(vc.vri);
+            const double fr = double(float(vc.vri)) - double(i0);   // Chromium: static_cast<float>(vri) - index
+            const unsigned i1 = (i0 + 1) & mask;
+            i0 &= mask;
+            const double sh_ = (1 - fr) * hi[i0] + fr * hi[i1];
+            const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
+            x = double(float((1 - tf) * sh_ + tf * sl));
+            vc.vri += std::min(vc.f, 0.5 * kSampleRate) * tb.rate_scale;
+            vc.vri -= std::floor(vc.vri / tb.size) * tb.size;
+            if (vc.fmul != 1.0) {   // sweep: running product, no per-sample pow
+                if (double(vc.n) + 1 >= vc.d) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
+                else { vc.f *= vc.fmul; vc.pitch += vc.pstep; }
+            }
+        }
+        ++vc.n;
+        return x * env;
+    }
+
+    void mix(float* out, int from, int to) {
+        for (int i = from; i < to; ++i) {
+            float sum = 0.0f;
+            for (int v = 0; v < kMaxVoices; ++v) {
+                Voice& vc = voices_[v];
+                if (!vc.active) continue;
+                if (vc.n >= vc.env.stop) {
+                    vc.active = false;
+                    continue;
+                }
+                sum += float(voice_sample(vc));
+            }
+            float y = sum * kMaster;
+            if (master_stage_) y = comp_.process(y);
+            out[i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
+        }
+    }
+
+    static constexpr float kMaster = 0.7f * 0.6f;   // audio.js: the volume preference (default 0.7) * 0.6
     std::mutex mtx_;
+    bool master_stage_ = true;
+    dsp::Compressor comp_;
     Voice voices_[kMaxVoices];
     Pending pend_[kMaxPending];
     int pend_n_ = 0;
