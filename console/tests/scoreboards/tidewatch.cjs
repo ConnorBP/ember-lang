@@ -13,7 +13,7 @@ const FIELDS = {
   relics: 'g_relic_mask', board: 'tw_board_score()', dscore: 'g_dive_score', dpearls: 'g_dive_pearls',
   boss: 'g_boss_state', unlock: 'g_zone_unlock', tab: 'g_harb_tab', wdpost: 'g_wd_post', wdwait: 'sbx_b(g_wd_wait)',
 };
-// a command channel through save slots 40..42 (the cart uses 0..9 and the tag 58..63): the injected code runs
+// a command channel through save slots 40..42 (the cart uses 0..14 and the tag 58..63): the injected code runs
 //   (the Warden is fought once per save, so 1 and 3 clear its "fallen" bit first, as a fresh save would have it)
 //   1 = the Warden's dive ends: camp ticks = slot 41, relic mask = slot 42; the Warden falls in zone 3, then the dive is
 //       extracted (MODE_VICTORY)
@@ -692,21 +692,37 @@ module.exports = async function run(ctx) {
     say(posted === 0, 'SELECT and A for 400 ticks post nothing (' + posted + ' posts)');
     say(c.saves()[10] === 0, 'no Warden post is saved in slot 10');
   }
-  // (z2) while the par is unmeasured the Warden's kill still saves its clock (slot 11), nothing is posted or offered, and
-  // a build with the flag on makes the score from that marker, with the relics saved by then, and posts it
+  // (z2) while the par is unmeasured the Warden's kill still saves its clock (slot 11) and its relics (slot 12), the end of
+  // its dive the clock and relics then (13, 14); nothing is posted or offered, and a build with the flag on makes the score
+  // from those, never from the relics held later, and posts it as a flag-on build would have
   function chkMarker(s0, say) {
-    const T = 60 * 1700 + 11, MASK = 0x00f3;
+    const T = 60 * 1700 + 11, MASK = 0x00f3, MASK2 = 0x0ff3;
     const c = load(s0, true);
     toDive(c);
     let s = cmd(c, 6, T, MASK);
     say(s.boss === 2 && s.warden === 1, 'the Warden has fallen');
     say(c.saves()[11] === T + 1, 'a dark kill saves the kill-time clock in slot 11 (' + c.saves()[11] + ', want ' + (T + 1) + ')');
+    say(c.saves()[12] === MASK + 1, 'and the relics held at the kill in slot 12 (' + c.saves()[12] + ', want ' + (MASK + 1) + ')');
     say(s.wdpost === 0 && c.saves()[10] === 0, 'and no score in slot 10');
     s = c.run(240, 0);
-    cmd(c, 7, 0, MASK);
+    cmd(c, 7, 0, MASK2);
     s = c.run(26, 0);
-    say(s.mode === M_VICTORY && !s.lb.runOpen && s.lb.runScore === 0 && c.saves()[11] === T + 1, 'the dive ends with nothing offered and the marker kept (it is the kill-time clock, not the later one)');
+    say(s.mode === M_VICTORY && !s.lb.runOpen && s.lb.runScore === 0 && c.saves()[11] === T + 1 && c.saves()[12] === MASK + 1, 'the dive ends with nothing offered and the kill marker kept (the kill-time clock and relics, not the later ones)');
+    const eT = c.saves()[13] - 1;
+    say(eT >= T && c.saves()[14] === MASK2 + 1, 'the dive end saves its own clock and relics in slots 13, 14 (' + eT + ', ' + (c.saves()[14] - 1).toString(16) + ')');
     const sv = c.saves();
+    // what a flag-on build keeps for the same kill and dive end: the larger of the kill's score and the dive end's
+    const want = Math.max(expected(T, MASK), expected(eT, MASK2));
+    say(want === expected(eT, MASK2) && want > expected(T, MASK), 'the dive end scores higher than the kill here (' + want + ' > ' + expected(T, MASK) + ')');
+    {
+      const lit = load(H.patchSource(s0, GATE), true);
+      toDive(lit);
+      cmd(lit, 6, T, MASK);
+      lit.run(240, 0);
+      cmd(lit, 7, 0, MASK2);
+      lit.run(26, 0);
+      say(lit.saves()[10] === want, 'a flag-on build with the same kill and dive end keeps ' + want + ' (' + lit.saves()[10] + ')');
+    }
     // a dark boot with a stale score in slot 10 (a dev build's, at the guessed par) offers and posts nothing
     const d = load(s0, true);
     d.tick(0);
@@ -722,10 +738,26 @@ module.exports = async function run(ctx) {
     }
     say(posted === 0, 'a dark title posts nothing in 300 ticks (' + posted + ' posts)');
     // the flag flipped: the same save posts the score the kill-time clock and the saved relics make
+    // later dives collect every relic and run the clock on: the score does not follow them
+    const later = load(s0, true);
+    later.tick(0);
+    reboot(later, sv);
+    toDive(later);
+    cmd(later, 2, 300000, 0xffff);
+    later.run(26, 0);
+    say(later.saves()[11] === T + 1 && later.saves()[12] === MASK + 1 && later.saves()[13] === eT + 1 && later.saves()[14] === MASK2 + 1, 'a later dark dive leaves the four marker slots alone');
+    const svLater = later.saves();
+    const flip = (sv2) => { const x = load(H.patchSource(s0, GATE), true); x.tick(0); const st = reboot(x, sv2); return { x, st }; };
+    {
+      const r2 = flip(svLater);
+      say(r2.st.lb.runScore === want && r2.x.saves()[10] === want, 'the flag flipped after a later dive that held every relic: the score is still ' + want + ' (' + r2.st.lb.runScore + ')');
+      const sd2 = sv.slice(); sd2[10] = 5555;
+      const r3 = flip(sd2);
+      say(r3.st.lb.runScore === want && r3.x.saves()[10] === want, 'a stale slot 10 never wins over the marker once the flag is on (' + r3.st.lb.runScore + ')');
+    }
     const f = load(H.patchSource(s0, GATE), true);
     f.tick(0);
     s = reboot(f, sv);
-    const want = expected(T, MASK);
     say(s.mode === M_TITLE && s.lb.runOpen && s.lb.runScore === want && s.wdpost === want && f.saves()[10] === want, 'a measured-par boot makes the score from the marker (' + s.lb.runScore + ', want ' + want + ')');
     s = f.tick(SELECT);
     say(s.lb.open && s.lb.runMode, 'title SELECT opens initials entry for it');
@@ -735,7 +767,7 @@ module.exports = async function run(ctx) {
     say(r.type === 2 && r.score === want && r.board === 'main', 'A posts it');
     f.setMyRank(2); f.setStatus(2);
     f.run(3, 0);
-    say(f.saves()[10] === 0 && f.saves()[11] === 0, 'an accepted post clears the score and the marker (' + f.saves()[10] + ', ' + f.saves()[11] + ')');
+    say(f.saves()[10] === 0 && f.saves().slice(11, 15).every((v) => v === 0), 'an accepted post clears the score and the marker slots (' + f.saves().slice(10, 15).join(',') + ')');
     const g = load(H.patchSource(s0, GATE), true);
     g.tick(0);
     s = reboot(g, f.saves());
@@ -755,6 +787,12 @@ module.exports = async function run(ctx) {
     { name: 'a dark boot that loads a stale slot 10', patches: ['g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;', 'g_wd_post = iclamp(load(SAV_WARDEN_POST), 0, 2000000000);'] },
     { name: 'a measured boot that does not make the score from the marker', patches: ['        tw_wd_resolve();\n', ''] },
     { name: 'the marker kept after an accepted post', patches: ['        g_wd_ticks = 0;\n        save(SAV_WARDEN_TICKS, 0);\n', ''] },
+    { name: 'a score made from the relics held at the flag-on boot', patches: ['tw_score_at(g_wd_ticks - 1, g_wd_mask - 1)', 'tw_score_at(g_wd_ticks - 1, g_relic_mask)'] },
+    { name: 'a score that ignores the dive end\'s pair', patches: ['if (g_wd_eticks > 0 && g_wd_emask > 0) {', 'if (false) {'] },
+    { name: 'a stale slot 10 that wins over the marker', patches: ['    g_wd_post = 0;\n    tw_wd_keep(sc);', '    if (g_wd_post > 0) { return; }\n    tw_wd_keep(sc);'] },
+    { name: 'no dive-end pair saved', patches: ['    if (g_dive_warden) { tw_wd_mark_end(); }\n', ''] },
+    { name: 'the kill\'s relics not saved', patches: ['    save(SAV_WARDEN_MASK, g_wd_mask);\n', ''] },
+    { name: 'the dive-end relics kept after an accepted post', patches: ['        g_wd_emask = 0;\n        save(SAV_WARDEN_EMASK, 0);\n', ''] },
     { name: 'a marker made from the later clock', patches: ['    g_wd_ticks = g_camp_ticks + 1;', '    g_wd_ticks = g_camp_ticks + 1 + 240;'] },
   ]);
   H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
@@ -781,9 +819,31 @@ module.exports = async function run(ctx) {
     { name: 'the title SELECT ignoring the flag', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'if (btnp(SELECT) && lb_available() != 0) {'] },
     { name: 'the title hint ignoring the flag', patches: ['    if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint\n', ''] },
   ]);
+  // (z4) dark: the Warden's victory screen draws no board hint and SELECT opens no board; with the flag on both work
+  function chkEndDark(s0, say) {
+    const strip = (c) => H.rectHash(c.fb(), 0, 99, 160, 12);
+    const run = (cs, online) => { const c = load(cs, online); toDive(c); toVictory(c, 60 * 100, 7); return c; };
+    // one cart is live at a time (they share the module), so each is read before the next loads
+    const off = strip(run(s0, false));
+    const dark = run(s0, true);
+    const darkStrip = strip(dark);
+    const s = dark.tick(SELECT);
+    const darkOk = !s.lb.open && s.mode === M_VICTORY && noReq(dark);
+    const on = run(H.patchSource(s0, GATE), true);
+    const onStrip = strip(on);
+    const t = on.tick(SELECT);
+    say(darkStrip === off, 'dark and online: the victory screen draws no board hint (the offline strip)');
+    say(onStrip !== off, 'flag on and online: the victory screen draws the hint');
+    say(darkOk, 'dark: victory SELECT opens no board and queues nothing');
+    say(t.lb.open && t.lb.runMode, 'flag on: victory SELECT opens initials entry');
+  }
+  H.verify(check, 'dark: no victory-screen hint and no victory-screen board', chkEndDark, pristine, [
+    { name: 'the victory SELECT ignoring the flag', patches: ['g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT) && lb_available() != 0) {'] },
+    { name: 'the victory hint ignoring the flag', patches: ['g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }', 'g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }'] },
+  ]);
   H.verify(check, 'offline: SELECT never opens the board; the dive minimap key is kept', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {\n        // initials entry', 'if (btnp(SELECT) && TW_PAR_MEASURED != 0) {\n        // initials entry'] },
-    { name: 'dropping the lb_available() guard on the victory SELECT', patches: ['g_dive_warden && btnp(SELECT) && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT)) {'] },
+    { name: 'dropping the lb_available() guard on the victory SELECT', patches: ['g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {', 'g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0) {'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
     { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {\n        // initials entry', 'if (false) {\n        // initials entry'] },

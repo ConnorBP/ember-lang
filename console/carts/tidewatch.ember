@@ -99,6 +99,9 @@ const SAV_GATE_MASK: i64 = 8;
 const SAV_CAMP_TICKS: i64 = 9;   // campaign dive ticks + 1 (0 = a save from before the Scoreboard, never timed)
 const SAV_WARDEN_POST: i64 = 10; // the Warden's board score while it is not posted yet (0 = nothing waiting)
 const SAV_WARDEN_TICKS: i64 = 11; // the campaign ticks + 1 at the Warden's kill, saved whatever TW_PAR_MEASURED says (0 = none; cleared when its post is accepted)
+const SAV_WARDEN_MASK: i64 = 12;  // the relic mask + 1 at the Warden's kill (the score the kill earns on a measured par)
+const SAV_WARDEN_ETICKS: i64 = 13; // the campaign ticks + 1 when the Warden's dive ended (0 = it has not ended yet)
+const SAV_WARDEN_EMASK: i64 = 14;  // the relic mask + 1 when the Warden's dive ended; slots 11..14 are cleared together
 const SAVE_MAGIC_VAL: i64 = 1414095921;
 
 // ---- Global Scoreboard (board "main": campaign time to the Warden, see tw_board_score) ----
@@ -215,6 +218,9 @@ global g_camp_ticks: i64 = 0;       // dive ticks of the whole campaign (counted
 global g_camp_timed: bool = true;   // false on a save made before the Scoreboard: its campaign time is unknown
 global g_wd_post: i64 = 0;          // the Warden's board score that is saved (slot 10) until a post of it is accepted
 global g_wd_ticks: i64 = 0;         // the kill marker (slot 11): campaign ticks + 1 when the Warden fell, so the score can be made once the par is measured
+global g_wd_mask: i64 = 0;          // the relic mask + 1 at the kill (slot 12)
+global g_wd_eticks: i64 = 0;        // the campaign ticks + 1 at the end of the Warden's dive (slot 13)
+global g_wd_emask: i64 = 0;         // the relic mask + 1 at the end of the Warden's dive (slot 14)
 global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its answer is not read yet (kept across dives)
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
@@ -2955,7 +2961,7 @@ fn draw_harbour() {
 
 // ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
 fn tick_summary() {
-    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && lb_available() != 0) {
+    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
         lb_ui_open_run();
         return;
     }
@@ -3026,7 +3032,7 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
-    if (g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }
+    if (g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }   // dark: no board to open, so no hint
 }
 // --- end import: harbour.ember ---
 // --- begin import: render.ember ---
@@ -3884,7 +3890,11 @@ fn load_progress() {
         g_camp_timed = ct > 0;
         g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
         g_wd_ticks = iclamp(load(SAV_WARDEN_TICKS), 0, 2000000000);
-        // while the par is unmeasured nothing is offered (a score saved by a dev build used the guessed par)
+        g_wd_mask = iclamp(load(SAV_WARDEN_MASK), 0, 65536);
+        g_wd_eticks = iclamp(load(SAV_WARDEN_ETICKS), 0, 2000000000);
+        g_wd_emask = iclamp(load(SAV_WARDEN_EMASK), 0, 65536);
+        // while the par is unmeasured nothing is offered (a score saved by a dev build used the guessed par); with a
+        // marker the score is made from it again (tw_wd_resolve), so a stale slot 10 never wins over the marker
         g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;
         tw_wd_resolve();
     } else {
@@ -3903,6 +3913,9 @@ fn load_progress() {
         g_camp_ticks = 0;
         g_wd_post = 0;
         g_wd_ticks = 0;
+        g_wd_mask = 0;
+        g_wd_eticks = 0;
+        g_wd_emask = 0;
     }
 }
 
@@ -3944,17 +3957,40 @@ fn tw_board_score() -> i64 {
 }
 
 // The Warden falls once per save and unlocks a zone bit, so its fight never runs again: the kill saves the campaign
-// clock (slot 11) whatever TW_PAR_MEASURED says, and a build that has a measured par makes the score from it at load
-// (with the relics saved by then). A save with no campaign time has no marker.
+// clock (slot 11) and the relics held (slot 12) whatever TW_PAR_MEASURED says, and the end of its dive saves the clock
+// and the relics then (slots 13, 14). A build that has a measured par makes the score from those two pairs at load, as a
+// build that always had it: the larger of the kill's score and the dive end's, never from the relics held later. A save
+// with no campaign time has no marker.
 fn tw_wd_mark() {
     if (!g_camp_timed) { return; }
     g_wd_ticks = g_camp_ticks + 1;
+    g_wd_mask = (g_relic_mask & 65535) + 1;
+    g_wd_eticks = 0;
+    g_wd_emask = 0;
     save(SAV_WARDEN_TICKS, g_wd_ticks);
+    save(SAV_WARDEN_MASK, g_wd_mask);
+    save(SAV_WARDEN_ETICKS, 0);
+    save(SAV_WARDEN_EMASK, 0);
+}
+
+// the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
+fn tw_wd_mark_end() {
+    if (g_wd_ticks <= 0) { return; }
+    g_wd_eticks = g_camp_ticks + 1;
+    g_wd_emask = (g_relic_mask & 65535) + 1;
+    save(SAV_WARDEN_ETICKS, g_wd_eticks);
+    save(SAV_WARDEN_EMASK, g_wd_emask);
 }
 
 fn tw_wd_resolve() {
-    if (TW_PAR_MEASURED == 0 || g_wd_post > 0 || g_wd_ticks <= 0) { return; }
-    tw_wd_keep(tw_score_at(g_wd_ticks - 1, g_relic_mask));
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
+    if (g_wd_eticks > 0 && g_wd_emask > 0) {
+        let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
+        if (e > sc) { sc = e; }
+    }
+    g_wd_post = 0;
+    tw_wd_keep(sc);
 }
 
 // Save the Warden's board score (slot 10) and offer it from the title; a score of 0 (a save with no campaign time)
@@ -4003,6 +4039,7 @@ fn dive_finish(extracted: bool) {
     }
     commit_score_live();
     save_progress();
+    if (g_dive_warden) { tw_wd_mark_end(); }
     // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
     // or being offline then does not lose it, and the title offers it again on the next boot. The kill saved a first
     // value (boss_take_hit); relics picked up since then raise it, and the time spent after the kill never lowers it
@@ -4101,6 +4138,12 @@ fn tw_wd_sync() {
         save(SAV_WARDEN_POST, 0);
         g_wd_ticks = 0;
         save(SAV_WARDEN_TICKS, 0);
+        g_wd_mask = 0;
+        save(SAV_WARDEN_MASK, 0);
+        g_wd_eticks = 0;
+        save(SAV_WARDEN_ETICKS, 0);
+        g_wd_emask = 0;
+        save(SAV_WARDEN_EMASK, 0);
     } else if (st == 3) {
         // an error keeps the score; on the title with the latch closed (a new dive or the title cleared it) offer it again
         g_wd_wait = false;

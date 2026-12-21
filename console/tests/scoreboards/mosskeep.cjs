@@ -363,12 +363,36 @@ module.exports = async function run(ctx) {
     { name: 'the title SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (lb_available() != 0 && g_mode == M_TITLE) {'] },
     { name: 'the title hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(125);'] },
   ]);
+  // (z3) dark: the over and sanctum screens draw no board hint and SELECT opens no board (it is the debug key, as offline);
+  // with the gate on both work
+  function chkEndDark(s0, say) {
+    const strip = (c) => H.rectHash(c.fb(), 0, 122, 160, 12);
+    const lit = H.patchSource(s0, GATE);
+    const run = (cs, online) => { const c = load(cs, online); startRun(c); cmd(c, 3); const s = toOver(c); if (s.mode !== M_OVER) throw new Error('no over screen'); return c; };
+    // one cart is live at a time (they share the module), so each is read before the next loads
+    const off = strip(run(s0, false));
+    const dark = run(s0, true);
+    const darkStrip = strip(dark);
+    const s = dark.tick(SELECT);
+    const darkOk = !s.lb.open && noReq(dark);
+    const on = run(lit, true);
+    const onStrip = strip(on);
+    const t = on.tick(SELECT);
+    say(darkStrip === off, 'dark and online: the over screen draws no board hint (the offline strip)');
+    say(onStrip !== off, 'gate on and online: the over screen draws the hint');
+    say(darkOk, 'dark: over-screen SELECT opens no board and queues nothing');
+    say(t.lb.open, 'gate on: over-screen SELECT opens the board');
+  }
+  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, pristine, [
+    { name: 'the end-screen SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && (g_mode == M_OVER', 'if (lb_available() != 0 && (g_mode == M_OVER'] },
+    { name: 'the end-screen hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint', 'lb_end_hint(124);'] },
+  ]);
   H.verify(check, 'the par is not measured: no score is posted', chkUnmeasured, pristine, [
     { name: 'the par gate switched on', patches: GATE },
   ]);
   H.verify(check, 'offline: SELECT never opens the board; it stays the debug key everywhere', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (MK_PAR_MEASURED != 0 && g_mode == M_TITLE) {'] },
-    { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {', 'if ((g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {'] },
+    { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {', 'if (MK_PAR_MEASURED != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
     { name: 'removing the title SELECT branch', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (false) {'] },
@@ -405,7 +429,7 @@ module.exports = async function run(ctx) {
   }
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
-    { name: 'the plain hint on the end panel', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+    { name: 'the plain hint on the end panel', patches: ['{ lb_end_hint(124); }', '{ lb_ui_draw_hint(124); }'] },
     { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: built from state, so farming kills and re-entering chambers changes nothing', chkMetric, src, [

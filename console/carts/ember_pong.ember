@@ -2316,8 +2316,8 @@ fn tick() {
     draw_hud();
     draw_end_overlay();
     if (g_t > 24) {
-        lb_end_hint(124);
-        if (btnp(SELECT) && lb_available() != 0) {
+        if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint
+        if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {
             lb_ui_open_run();
             lb_ui_draw();
             return;

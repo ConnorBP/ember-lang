@@ -2185,10 +2185,13 @@ x86) remain documented above rather than queued here.
      A legacy save (progress, slot 9 empty) is untimed and posts nothing. While the board is dark (`TW_PAR_MEASURED` 0)
      the kill saves nothing in slot 10 but still sets the zone unlock bit, so `boss_init` never runs again for that save;
      so the kill always saves a marker (slot 11, `SAV_WARDEN_TICKS`: the campaign ticks + 1 at the kill, none for an untimed
-     save), and a boot with `TW_PAR_MEASURED` 1 makes the score from it and the saved relics and offers it once (an
-     accepted post clears slots 10 and 11); while the flag is 0 nothing is offered or re-armed. The three dark carts
+     save; slot 12, `SAV_WARDEN_MASK`: the relic mask + 1 then) and the end of the Warden's dive saves its clock and relics
+     (slots 13, 14), and every boot with `TW_PAR_MEASURED` 1 makes the score from those pairs (the larger of the kill's and
+     the dive end's, as a flag-on build keeps it, never from relics collected in later dives; it overwrites a stale slot 10)
+     and offers it on every boot and title entry until a post is accepted, which clears slots 10 to 14; while the flag is 0 nothing is offered or re-armed. The three dark carts
      (Ember Pong: the speed-bonus rule is not chosen; Tidewatch and Mosskeep: pars not measured) hide the
-     `SEL: GLOBAL SCORES` title hint and their title SELECT opens no board (it does what it does offline). The Warden's score is also saved in slot 10
+     `SEL: GLOBAL SCORES` title hint and their title SELECT opens no board (it does what it does offline); the run-end
+     screens (Tidewatch's victory, Mosskeep's over and sanctum, Ember Pong's end) do the same. The Warden's score is also saved in slot 10
      where the Warden falls (`boss_take_hit`, so a reload before the dive ends still has it) and again, final, when the
      dive ends, until the board accepts a post of it, and the title offers it again (after a reload or on the way back;
      SELECT opens initials entry, the hint reads `SEL: BOARD <score>` and is the plain hint once nothing is waiting), so

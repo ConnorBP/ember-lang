@@ -468,6 +468,12 @@ async function main() {
             check(req === 1, slug + ' SELECT queues lb_fetch("main")');
             check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', slug + ' the fetch is for board main');
           }
+          if (darkBoards.includes(slug)) {
+            // no board is open on a dark title, so there is nothing to render or close (the gated specs in
+            // console/tests/scoreboards/ cover the render with the flag on)
+            check(M._ec_tick(0) === 0, slug + ' tick 3 (dark title) clean');
+            continue;
+          }
           M._ec_lb_clear_entries();
           const tp = M._ec_market_buffer(16);
           M.HEAPU8.set(Buffer.from('ACE\0'), tp);

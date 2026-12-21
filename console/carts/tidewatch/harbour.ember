@@ -471,7 +471,7 @@ fn draw_harbour() {
 
 // ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
 fn tick_summary() {
-    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && lb_available() != 0) {
+    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
         lb_ui_open_run();
         return;
     }
@@ -542,5 +542,5 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
-    if (g_dive_warden && g_mode_t > 24) { lb_end_hint(101); }
+    if (g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }   // dark: no board to open, so no hint
 }

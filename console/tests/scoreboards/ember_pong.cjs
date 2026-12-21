@@ -222,7 +222,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
   }
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
-    { name: 'the plain hint on the end screen', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+    { name: 'the plain hint on the end screen', patches: ['{ lb_end_hint(124); }', '{ lb_ui_draw_hint(124); }'] },
     { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'a rematch resets the match clock', chkRematch, src, [
@@ -230,7 +230,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
   ]);
   H.verify(check, 'offline: SELECT opens no board; the title still cycles the mode', chkOffline, src, [
     { name: 'dropping the lb_available() guard on the title SELECT', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT) && EP_PAR_MEASURED != 0) {\n            lb_ui_open_browse(0);'] },
-    { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT)) {\n            lb_ui_open_run();'] },
+    { name: 'dropping the lb_available() guard on the end-screen SELECT', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT) && EP_PAR_MEASURED != 0) {\n            lb_ui_open_run();'] },
   ]);
   H.verify(check, 'online: SELECT on the title opens the board and fetches main', chkBrowse, src, [
     { name: 'removing the title SELECT branch', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (false) {\n            lb_ui_open_browse(0);'] },
@@ -282,8 +282,30 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     say(t.lb.open && l.takeRequest().type === 1, 'gate on: title SELECT opens the board');
   }
   H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
-    { name: 'the title SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {', 'if (btnp(SELECT) && lb_available() != 0) {'] },
+    { name: 'the title SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);'] },
     { name: 'the title hint ignoring the gate', patches: ['if (EP_PAR_MEASURED != 0) { lb_ui_draw_hint(112); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(112);'] },
+  ]);
+  // (z3) dark: the end screen draws no board hint and SELECT opens no board; with the gate on both work
+  function chkEndDark(s0, say) {
+    const strip = (c) => H.rectHash(c.fb(), 0, 122, 160, 12);
+    const lit = H.patchSource(s0, GATE);
+    // one cart is live at a time (they share the module), so each is read before the next loads
+    const off = strip(match(s0, { at: 120, opt: 1, other: 0, online: false }).c);
+    const dark = match(s0, { at: 120, opt: 1, other: 0 });
+    const darkStrip = strip(dark.c);
+    const s = dark.c.tick(SELECT);
+    const darkOk = !s.lb.open && s.mode === M_END && noReq(dark.c);
+    const on = match(lit, { at: 120, opt: 1, other: 0 });
+    const onStrip = strip(on.c);
+    const t = on.c.tick(SELECT);
+    say(darkStrip === off, 'dark and online: the end screen draws no board hint (the offline strip)');
+    say(onStrip !== off, 'gate on and online: the end screen draws the hint');
+    say(darkOk, 'dark: end-screen SELECT opens no board and queues nothing');
+    say(t.lb.open, 'gate on: end-screen SELECT opens the board');
+  }
+  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, pristine, [
+    { name: 'the end-screen SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();'] },
+    { name: 'the end-screen hint ignoring the gate', patches: ['if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint', 'lb_end_hint(124);'] },
   ]);
   H.verify(check, 'the speed-bonus rule is not chosen: no score is posted', chkUnmeasured, pristine, [
     { name: 'the gate switched on', patches: GATE },

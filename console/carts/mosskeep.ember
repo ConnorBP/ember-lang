@@ -5856,7 +5856,7 @@ fn draw_end_panel(victory: bool) {
             }
             center_text("PRESS B: NEW RUN", 111, MIST, -1);
         }
-        lb_end_hint(124);
+        if (MK_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint
     }
 }
 
@@ -5915,7 +5915,7 @@ fn tick() {
             lb_ui_draw();
             return;
         }
-        if (lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {
+        if (MK_PAR_MEASURED != 0 && lb_available() != 0 && (g_mode == M_OVER || g_mode == M_VICTORY) && g_mode_t > 30) {
             lb_ui_open_run();
             draw_frozen_scene();
             lb_ui_draw();
