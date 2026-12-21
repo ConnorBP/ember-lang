@@ -86,7 +86,7 @@ static RatePick pick_audio_rate(bool quiet) {
     if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
         char* end = nullptr;
         const long v = std::strtol(e, &end, 10);
-        if (end && *end == '\0' && v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) return {int(v), true, "env"};
+        if (end != e && end == e + std::strlen(e) && v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) return {int(v), true, "env"};
         if (!quiet) {
             std::fprintf(stderr, "warning: ignoring EMBER_POCKET_AUDIO_RATE='%s' (expected auto or %d to %d)\n", e,
                          AudioScheduler::kMinRate, AudioScheduler::kMaxRate);
