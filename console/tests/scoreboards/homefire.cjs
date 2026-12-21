@@ -7,7 +7,7 @@ const A = 16, B = 32, START = 64, SELECT = 128, L = 1, R = 2;
 const BOARDS = ['main', 'sheep', 'fireflies', 'pillows'];
 const FIELDS = {
   mode: 'g_mode', panel: 'g_panel', ph: 'dr_ph', pts: 'dr_pts', game: 'dr_game', drT: 'dr_t', left: 'dr_left',
-  hasSave: 'g_has_save', tick: 'g_tick', slip: 'dr_last',
+  hasSave: 'g_has_save', tick: 'g_tick', slip: 'dr_last', xp: 'dr_xp', ev: 'g_ev',
 };
 
 module.exports = async function run(ctx) {
@@ -322,10 +322,33 @@ module.exports = async function run(ctx) {
     { name: 'a slip that counts as a run (points + 1)', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p + 1, dr_game);'] },
     { name: 'posting the best instead of the round', patches: ['lb_ui_run_end(p, dr_game);', 'lb_ui_run_end(p > 0 ? dr_best + 9 : 0, dr_game);'] },
   ]);
+  // (d2) a double-reward night (STARFALL, g_ev & 2) doubles the beads and the XP of a dream and nothing on the board: the
+  // round's points are posted as counted
+  function chkDoubleNight(s0, say) {
+    const run = (ev) => {
+      const c = load(s0, true, dreamAt(1, 100) + '\n' + endAt(23, 200) + '\nif (frame() == 150) { g_ev = ' + ev + '; }');
+      const s = toCard(c);
+      return { c, s };
+    };
+    const plain = run(0);
+    const star = run(2);
+    say(plain.s.ev === 0 && star.s.ev === 2, 'the two nights differ only in the event (events ' + plain.s.ev + ' and ' + star.s.ev + ')');
+    say(star.s.xp > plain.s.xp, 'the double-reward night pays more XP (' + plain.s.xp + ' -> ' + star.s.xp + ')');
+    say(plain.s.lb.runScore === 23 && star.s.lb.runScore === 23 && star.s.pts === 23, 'both end the round with 23 points and the latch holds 23 (' + star.s.lb.runScore + ')');
+    const c = star.c;
+    c.tick(SELECT); c.takeRequest(); c.setStatus(2); c.run(9, 0);
+    c.tick(A);
+    const r = c.takeRequest();
+    say(r.type === 2 && r.score === 23 && r.board === 'sheep', 'A posts the points as counted, not doubled (' + JSON.stringify(r) + ')');
+  }
+
   H.verify(check, 'the result card waits for SELECT while a score can be posted (online only)', chkCardHold, src, [
     { name: 'the old 300-tick card for everyone', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', '300'] },
     { name: 'holding the card for everyone, offline too', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', '1200'] },
     { name: 'holding it even after the post', patches: ['(g_lb_run_open && lb_available() != 0) ? 1200 : 300', 'lb_available() != 0 ? 1200 : 300'] },
+  ]);
+  H.verify(check, 'a double-reward night posts the dream\'s points as counted', chkDoubleNight, src, [
+    { name: 'posting the points doubled on a double-reward night', patches: ['  lb_ui_run_end(p, dr_game);\n  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;', '  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;\n  lb_ui_run_end(p * x2, dr_game);'] },
   ]);
   H.verify(check, 'the hint shows online on the title and the result card, never offline', chkHint, src, [
     { name: 'no hint on the result card', patches: ['  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }\n', ''] },

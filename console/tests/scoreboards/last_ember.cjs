@@ -75,6 +75,26 @@ module.exports = async function run(ctx) {
     say(!s.lb.open && s.debug === 1 && noReq(c), 'play: online SELECT is still the hitbox key');
   }
 
+  // (b2) online, the snuffed-out screen before it takes input (g_t <= 40, the A: RELIGHT prompt is not up yet):
+  // SELECT is still the hitbox key and opens nothing; once it takes input SELECT opens initials entry
+  function chkEarlyOver(s0, say) {
+    const c = load(s0, true);
+    startRun(c);
+    let s = null;
+    for (let i = 0; i < 4000; i++) { s = c.tick(0); if (s.mode === M_OVER) break; }
+    say(s.mode === M_OVER && s.t <= 2 && s.lb.runOpen, 'the flame is out and the screen has just come up (g_t ' + s.t + ')');
+    const before = s.debug;
+    s = c.tick(SELECT);
+    say(!s.lb.open && s.debug !== before && noReq(c), 'SELECT before the screen takes input toggles hitboxes and opens no board');
+    s = c.run(20, 0);
+    s = c.tick(SELECT);
+    say(!s.lb.open && s.t <= 40 && noReq(c), 'and still at g_t ' + s.t + ' (before 41)');
+    s = c.run(25, 0);
+    say(s.mode === M_OVER && s.t > 41, 'the screen takes input');
+    s = c.tick(SELECT);
+    say(s.lb.open && s.lb.runMode && s.lb.runOpen, 'SELECT then opens initials entry');
+  }
+
   // (c) a play segment queues no submit; one submit at the run end, on the right board, with the run's score;
   // reopening queues none; a failed post can be sent again once; a new run clears the latch
   function chkSubmit(s0, say) {
@@ -188,6 +208,9 @@ module.exports = async function run(ctx) {
   H.verify(check, 'online: SELECT on the title opens the board and fetches main; B closes it', chkBrowse, src, [
     { name: 'removing the title SELECT branch', patches: ['if (lb_available() != 0 && g_mode == M_TITLE) { lb_ui_open_browse(0); lb_opened = true; }', 'if (false) { lb_ui_open_browse(0); lb_opened = true; }'] },
     { name: 'letting the game step under the board', patches: ['if (lb_ui_tick()) { tick_seq(); lb_ui_draw(); return; }', 'if (lb_ui_tick()) { lb_ui_draw(); }'] },
+  ]);
+  H.verify(check, 'online: SELECT on the snuffed-out screen opens the board only once it takes input', chkEarlyOver, src, [
+    { name: 'opening the end-screen board before it takes input (the g_t > 40 guard removed)', patches: ['else if (lb_available() != 0 && g_mode == M_OVER && g_t > 40) {', 'else if (lb_available() != 0 && g_mode == M_OVER) {'] },
   ]);
   H.verify(check, 'one submit per finished run, at the run end only, with the retry', chkSubmit, src, [
     { name: 'not closing the latch when the post is queued', patches: ['g_lb_run_open = false;\n                    g_lb_sub_wait = true;', 'g_lb_sub_wait = true;'] },

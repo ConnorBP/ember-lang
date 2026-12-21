@@ -336,8 +336,8 @@ module.exports = async function run(ctx) {
   // points draw different hint strips (y = 124..132); the screens differ only in hearts and the play clock
   function chkEndHint(s0, say) {
     // the module is shared by every loaded cart, so a strip is read right after its screen
-    const strip = (online, hp, ticks) => {
-      const d = load(s0, online);
+    const strip = (online, hp, ticks, cs) => {
+      const d = load(cs || s0, online);
       startRun(d);
       cmd(d, 3);
       const t = toVictory(d, hp, ticks);
@@ -348,10 +348,15 @@ module.exports = async function run(ctx) {
     say(a.h === a2.h, 'the same clear draws the same hint strip');
     say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two clears)');
     say(strip(false, 5, 60 * 600).h !== a.h, 'offline the end screen draws no hint');
+    // the number is the formula's (the known state plus the clear bonus; the clear's own tick counts one play tick)
+    const wa = won(KNOWN, 5, 60 * 600 + 1), wb = won(KNOWN, 1, 60 * 1800 + 1);
+    const ra = strip(true, 5, 60 * 600, H.hintRef(src, wa)), rb = strip(true, 1, 60 * 1800, H.hintRef(src, wb));
+    say(a.h === ra.h && b.h === rb.h, 'the hint prints the formula\'s number (' + wa + ' and ' + wb + ')');
   }
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the end panel', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: built from state, so farming kills and re-entering chambers changes nothing', chkMetric, src, [
     { name: 'building the score from g_score (the sanctum and the flame going out)', patches: [['lb_ui_run_end(mk_board_score(true), 0);', 'lb_ui_run_end(g_score + g_hp * 150, 0);'], ['lb_ui_run_end(mk_board_score(false), 0);', 'lb_ui_run_end(g_score, 0);']] },

@@ -255,21 +255,25 @@ module.exports = async function run(ctx) {
   // victories with different totals draw different hint strips (y = 108..116)
   function chkEndHint(s0, say) {
     // the module is shared by every loaded cart, so a strip is read right after its screen
-    const strip = (online, stage, base) => {
-      const c = load(s0, online);
+    const strip = (online, stage, base, cs) => {
+      const c = load(cs || s0, online);
       c.tick(0);
       const s = toVictory(c, stage, base);
-      return { score: s.lb.runScore, h: H.rectHash(c.fb(), 24, 108, 112, 9) };
+      return { score: s.lb.runScore, want: sum(slots(c)), h: H.rectHash(c.fb(), 24, 108, 112, 9) };
     };
     const a = strip(true, 2, 600), b = strip(true, 2, 1500), a2 = strip(true, 2, 600);
     say(a.score !== b.score && a.score > 0 && b.score > 0, 'two victories with different totals (' + a.score + ', ' + b.score + ')');
     say(a.h === a2.h, 'the same victory draws the same hint strip');
     say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two victories)');
     say(strip(false, 2, 600).h !== a.h, 'offline the victory screen draws no hint');
+    // the number is the campaign total, the sum of the saved stage bests: a reference cart prints it at the same cursor
+    const ra = strip(true, 2, 600, H.hintRef(src, a.want)), rb = strip(true, 2, 1500, H.hintRef(src, b.want));
+    say(a.want > 0 && b.want > a.want && a.h === ra.h && b.h === rb.h, 'the hint prints the campaign total (' + a.want + ' and ' + b.want + ')');
   }
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the victory screen', patches: ['{ lb_end_hint(108); }', '{ lb_ui_draw_hint(108); }'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: the stage-7 stall is capped, the total is the sum of the stage bests', chkMetric, src, [
     { name: 'removing the g_turn <= MAX_TURNS cap on the +50 a turn', patches: ['if (g_turn <= MAX_TURNS) { g_stage_score += 50; }', 'g_stage_score += 50;'] },

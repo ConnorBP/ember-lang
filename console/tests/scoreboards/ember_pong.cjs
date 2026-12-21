@@ -172,13 +172,17 @@ module.exports = async function run(ctx) {
   // (the strip is y = 124..132; the screens differ only in the AI's points, so only the hint text can differ there)
   function chkEndHint(s0, say) {
     // the module is shared by every loaded cart, so a strip is read right after its match
-    const strip = (o) => { const m = match(s0, o); return { score: m.s.lb.runScore, h: H.rectHash(m.c.fb(), 24, 124, 112, 9) }; };
+    const strip = (o, cs) => { const m = match(cs || s0, o); return { score: m.s.lb.runScore, h: H.rectHash(m.c.fb(), 24, 124, 112, 9), mt: m.s.mt }; };
     const a = strip({ at: 120, opt: 1, other: 0 });
     const b = strip({ at: 120, opt: 1, other: 5 });
     const a2 = strip({ at: 120, opt: 1, other: 0 });
     say(a.score !== b.score && a.score > 0 && b.score > 0, 'two wins with different board scores (' + a.score + ', ' + b.score + ')');
     say(a.h === a2.h, 'the same win draws the same hint strip');
     say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two wins)');
+    // the number is the formula's: a reference cart (the pristine source) prints the expected number at the same cursor
+    const wa = points(1, 0, a.mt), wb = points(1, 5, b.mt);
+    const ra = strip({ at: 120, opt: 1, other: 0 }, H.hintRef(src, wa)), rb = strip({ at: 120, opt: 1, other: 5 }, H.hintRef(src, wb));
+    say(a.h === ra.h && b.h === rb.h, 'the hint prints the formula\'s number (' + wa + ' and ' + wb + ')');
     const off = strip({ at: 120, opt: 1, other: 0, online: false });
     say(off.h !== a.h, 'offline the end screen draws no hint');
   }
@@ -209,6 +213,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the end screen', patches: ['        lb_end_hint(124);', '        lb_ui_draw_hint(124);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'a rematch resets the match clock', chkRematch, src, [
     { name: 'not resetting g_match_ticks in start_match', patches: ['    g_match_ticks = 0;\n    lb_ui_run_begin();', '    lb_ui_run_begin();'] },

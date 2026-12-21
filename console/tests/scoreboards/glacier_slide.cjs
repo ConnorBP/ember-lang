@@ -435,9 +435,9 @@ module.exports = async function run(ctx) {
   // strips (y = 110..118)
   function chkEndHint(s0, say) {
     // the module is shared by every loaded cart, so a strip is read right after its screen
-    const strip = (online, others) => {
+    const strip = (online, others, cs) => {
       const saves = [0, 0, 0, 0, others ? ((PAR[1] << 6) | (PAR[2] << 12)) : 0];
-      const c = booted(s0, online, saves);
+      const c = booted(cs || s0, online, saves);
       toStage(c, 0);
       playPath(c, 0, pathOf(0, PAR[0]));
       const s = settle(c);
@@ -449,10 +449,14 @@ module.exports = async function run(ctx) {
     say(a.h === a2.h, 'the same clear draws the same hint strip');
     say(a.h !== b.h, 'the hint strip carries the board score (it differs between those two clears)');
     say(strip(false, false).h !== a.h, 'offline the clear message draws no hint');
+    // the number is the efficiency total (100 and 300): a reference cart prints it at the same cursor
+    const ra = strip(true, false, H.hintRef(src, 100)), rb = strip(true, true, H.hintRef(src, 300));
+    say(a.h === ra.h && b.h === rb.h, 'the hint prints the efficiency total (100 and 300)');
   }
 
   H.verify(check, 'the clear message\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the clear message', patches: ['{lb_end_hint(110);', '{lb_ui_draw_hint(110);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: efficiency per stage, no gem or reset farming, best only', chkMetric, src, [
     { name: 'using sc as the metric', patches: ['lb_ui_run_end(bm_total(),0);return;', 'lb_ui_run_end(sc,0);return;'] },
