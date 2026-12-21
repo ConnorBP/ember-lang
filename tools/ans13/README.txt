@@ -39,7 +39,9 @@ First start (please do it in this order)
   1. Run "Ember Pocket Probe.sh" from the Ports list once. It writes emberpocket/probe.txt (it only reads the system and writes
      that one file). Take the card to a PC and send probe.txt back: it shows the glibc, SDL2, joypad name and GUID, whether the safety
      timer would arm, the EmulationStation input and Ports-menu settings, and the display facts needed to fix a port.
-  2. Then run "Ember Pocket.sh". See "The safety timer (why the game may close by itself in the first 90 seconds, but only on a pad SDL does not know)
+  2. Then run "Ember Pocket.sh". If the game closes by itself within 90 seconds, see "The safety timer" below.
+
+The safety timer (why the game may close by itself in the first 90 seconds, but only on a pad SDL does not know)
   The game can only be left with Select+Start (the console has no keyboard). If the pad is not known to SDL, that chord does not work
   and you could be locked inside. So the launcher looks at the connected joysticks (from /proc/bus/input/devices) and checks whether the
   mappings the game gets (the firmware's gamecontrollerdb.txt, the shipped one, PortMaster's) name them. The ANS13's pad is mapped, so on
