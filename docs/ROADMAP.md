@@ -2375,3 +2375,48 @@ x86) remain documented above rather than queued here.
    `RuntimeMaxSec`), installing the zip, the probe and `--headless --ticks 120`); this branch's launcher and probe on the device through the menu; A/B orientation; FAT behaviour of `scripts/`
    and `saves/`; the gptokeyb route; whether SDL's KMSDRM can open the display while ES is alive (why the hand-over exists). The first device run should be the probe,
    then the launcher from the menu.
+
+## Ember Pocket on the ANS13: Web-Parity Audio and the Market (user-reported 2026-12-21)
+
+1. **What the user reported.** After playing the JIT preview with tick-timed audio (PR #64) on 2026-12-21:
+   - "Audio is pretty good, but it still is not as clear as on the webasm version. Especially on the thunder sounds in our endless runner game."
+   - "Did you move the audio processing onto its own thread yet? we have four cores on this device and should use it."
+   - "some of our games are missing on the device, along with the game market. When wifi is available we should be able to use the game market same as always."
+2. **Why the native audio differs from the web** (read from the code on 2026-12-21). `mix()` in `console/native/pocket_audio.hpp` is a simplified copy of `playOne()` in `web/console/audio.js`:
+   - **Noise (wave 4, the thunder).**
+     - The web plays a one-second buffer of uniform white noise at playback rate `f/440` (clamped to 0.05-4, ramped exponentially to `f1`), through a `BiquadFilter` lowpass at `min(6*f0, 12000)` Hz.
+     - The native synth steps a 16-bit LFSR at `f` Hz and outputs +/-0.8 with no filter. A low thunder note therefore becomes a hard-edged sample-and-hold buzz instead of a filtered rumble.
+   - **Oscillators.** The web's `OscillatorNode` and `PeriodicWave` are band-limited (the 25% pulse is 32 harmonics). The native square, pulse and saw are naive and alias at high pitch.
+   - **Envelope.**
+     - Web: a linear 3 ms attack, a hold to 70% of the note, then an exponential ramp to 0.0001 at the end, plus a 20 ms tail.
+     - Native: a linear release.
+   - **Output stage.**
+     - The web goes through a master gain and a `DynamicsCompressor` (WebAudio defaults) at the context's sample rate.
+     - The native synth hard-clips at +/-0.95 and renders at 44.1 kHz. The ANS13's ALSA `plug` then resamples to dmix's 48 kHz.
+3. **Threading.**
+   - SDL already mixes on its own audio thread (`SDLAudioP2`), at about 5% of one A35 core (measured 2026-12-20). The "chunky" timing came from the callback cadence, fixed by PR #64.
+   - A faithful port costs more signal processing (biquads, band-limited oscillators, a compressor). So the synth moves to a dedicated render thread that fills a lock-free single-producer ring buffer.
+   - The SDL callback then only copies samples, and the scheduler's clock follows consumed samples. This also uses one of the device's four cores, as the user asked.
+4. **Work: native audio at parity with the web** (TODO "Native Audio: Web Parity and a Dedicated Render Thread").
+   - Port the web voice graph: noise, band-limited waves, envelope, master gain and compressor.
+   - Render at the device's own rate (48 kHz on the ANS13; 800 samples per tick, still exact).
+   - Add the dedicated render thread.
+   - **Test oracle:**
+     - Feed the same audio record stream to `audio.js` in headless Chromium (`OfflineAudioContext`; `/usr/bin/chromium` exists on the build machine) and to the native synth.
+     - Compare spectra and envelopes per event, with the thunder first.
+     - `console_run --wav` writes a cart's audio for listening on a PC.
+   - On the device, measure the render thread's CPU use and its underruns.
+   - **Status 2026-12-21 (branch `feat/native-audio-parity`):** the voice graph is ported and measured against headless Chromium (`docs/planning/plan_NATIVE_AUDIO_PARITY.md`).
+     - The A/B test inside `pocket_audio_test` (8 probe and 3 stream checks) passes on the new synth and fails all 11 on the old one.
+     - Thunder: within ±0.4 dB of the web per octave from 16 Hz to 16 kHz, against +19 dB at 16 Hz before.
+     - Decisions: wavetables rather than polyBLEP; no 20 ms tail except on 1-2 ms notes; Chromium's first-quantum quirks not replicated; master gain 0.42 plus Chromium's compressor.
+     - Still 44.1 kHz on SDL's own audio thread this round. The review names ALSA `plug` resampling 44.1 to 48 kHz as the most likely remaining clarity gap on the device.
+5. **The Market on the device.**
+   - The native frontend already has a Market and leaderboard client (`console/native/market_client.hpp`):
+     - HTTP for loopback addresses and HTTPS through the system `curl`;
+     - ed25519-verified downloads into `--scripts-dir`, with a `.market_meta.json` record.
+   - The packaged ANS13 launcher bakes in `--market-url https://ember.segfault.site/api/v1`. The JIT preview launcher (`jit_preview.sh`, written by hand on 2026-12-20) does not pass it. So the user saw no Market and none of the three Market carts: `ember_spark`, `glacier_slide` and `star_hopper`.
+   - **Work** (TODO "The Market and Market Carts on the ANS13"):
+     - Pass the URL in the preview.
+     - Check on the device, over Wi-Fi, that `curl` and a CA bundle exist and that the index, a download and a leaderboard post work. Offline behaviour stays unchanged.
+     - Then ship the JIT build as the packaged port (Stage 5 of `docs/planning/plan_CONSOLE_JIT.md`). Its trust rule (D1) decides which installed Market carts run on the JIT.

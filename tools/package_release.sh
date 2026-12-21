@@ -112,7 +112,7 @@ if [ -d "$REPO_ROOT/self_hosted" ]; then
 fi
 
 # Copy top-level documentation & license.
-for doc in LICENSE README.md; do
+for doc in LICENSE README.md THIRD_PARTY_NOTICES.txt; do
     [ -f "$REPO_ROOT/$doc" ] && cp "$REPO_ROOT/$doc" "$PKG_DIR/"
 done
 

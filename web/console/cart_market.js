@@ -5,7 +5,7 @@
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
 
-  var OFFICIAL_PUBKEY_HEX = 'a6a67077476a058332ad81d2e7d6e40ca5b1b6a225df6d4fb330c9b052d62acf';
+  var OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
   var MAX_SOURCE_BYTES = 1048576;
   var MAX_ICON_BYTES = 262144;
   var MAX_INDEX_BYTES = 524288;
