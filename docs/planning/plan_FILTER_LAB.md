@@ -1,0 +1,1143 @@
+# plan_FILTER_LAB: a filter lab on the VST harness path, four classic-circuit filters in Ember, and how they could reach the console's music
+
+**Status:** plan, 2026-12-21. Branch `feat/filter-lab` (from `origin/master` 2c27980). Line references are to that
+commit. Nothing in this plan is built yet; the measurements in section 1.4 were made with throwaway probes (Appendix A).
+
+**The user, 2026-12-21, verbatim:** "You know what else we need, I think, is filter emulation like the famous Korg
+filter. And if it's not too crazy, maybe we should use our live audio VST system as the basis for designing our
+filters. Set up a test harness where you can enter in spectrums and analyze the results to see if your filters are
+behaving correctly and create the code in an Ember script for each filter. Then you can just drop them in place for
+use in our music system."
+
+**Tracking:** ROADMAP section "Filter Lab and Classic Filter Models (user-requested 2026-12-21)" (`docs/ROADMAP.md#L2558-L2567`) and the TODO item
+"Filter Lab and Classic-Circuit Filters in Ember".
+
+## 0. Summary
+
+**What gets built (sections 2 to 5):**
+
+1. **`filter_lab`**, a command-line lab. It compiles a filter script with the same code the VST wrapper uses
+   (`EmberVst3::ProcessPlan::compileSingleScript`: same JIT, same `@realtime` sema, same `audio_*` and math natives).
+   It then runs test signals through the script and checks the results. A script that passes the lab runs unchanged
+   in the VST wrapper, with hot reload.
+   - **Test signals are entered as spectra:** white, pink or brown, a tilt in dB per octave, or breakpoints
+     (`points:30/-24,300/-12,3000/-12,15000/-36`). They can be played as periodic multisines or as noise. There are
+     also log sweeps, sines, harmonic combs, band-limited saw, square and pulse waves at a pitch, and impulses.
+   - **It measures:** magnitude and phase response, the -3 dB point, slope, resonance peak and Q, self-oscillation
+     onset and pitch tracking, THD and the harmonic profile against level and drive, aliasing, DC, stability under
+     torture, denormal hygiene, zipper and click behaviour, block-size invariance, channel independence, hot-reload
+     continuity, sample-rate changes and CPU cost.
+   - **It compares** against built-in reference models: each circuit's linear analog prototype, its exact
+     trapezoidal (TPT) twin, and per-filter targets for the nonlinear behaviour.
+   - **It reports** PASS or FAIL per check, a Markdown report with SVG plots and a PNG spectrogram, CSV data, and WAV
+     renders for listening.
+2. **Four filters, each a single self-contained Ember VST script** in `examples/filters/`, named our own way:
+
+   | Script | Our name | Models (named in comments and docs only) |
+   |---|---|---|
+   | `howl_vst.ember` | **Howl** | the MS-20 filters: the Korg35 Sallen-Key (early) and the LM13600 OTA version (late), low-pass and the real 6 dB/oct high-pass, in series as on the MS-20 panel |
+   | `cascade_vst.ember` | **Cascade** | the four-pole transistor ladder (Moog), with pole-mixing modes |
+   | `prism_vst.ember` | **Prism** | the two-pole state-variable filter of the Oberheim SEM: an LP-notch-HP morph and band-pass |
+   | `squelch_vst.ember` | **Squelch** | the diode ladder in its TB-303 configuration (one top diode, bottom capacitor halved) |
+
+   - Every filter is zero-delay-feedback (trapezoidal, prewarped) and has the circuit's nonlinearities where the
+     circuit has them. Oversampling is 1x, 2x or 4x, selectable.
+   - Each filter's per-sample core is written in a **DSP subset**: f64 arithmetic only, no natives, no libm. So it
+     can run unchanged in Ember, and if the user chooses, it can be translated mechanically to C++ and JavaScript
+     with bit-identical output.
+3. **Tests in CTest:**
+   - `filter_lab_selftest`: the analysis checks itself against analytic answers.
+   - `filter_lab_controls`: a textbook biquad must measure exactly right, and 14 deliberately broken scripts must
+     each fail exactly the checks they should.
+   - `filter_lab_howl`, `_cascade`, `_prism` and `_squelch`: each filter's spec at the quick tier.
+   - CTest gates only exact outcomes. Time is printed and gated only on request (`--gate-time`), as the repo does
+     elsewhere.
+
+**Music-system integration (section 6, plan only, not built in this job).** The console's music today is a
+fire-and-forget voice per record: in `audio.js` a WebAudio node graph, and natively the `pocket_audio.hpp` voice
+loop. Neither has per-sample filter code. Measured on this machine (section 1.4), a 4-pole ladder probe compiled by
+the VST path costs:
+
+| Implementation | Cost per sample | Ratio |
+|---|---|---|
+| Ember ARM64 JIT, ladder body | about 815 aarch64 instructions | |
+| Ember ARM64 JIT, per-sample `audio_load_sample`/`audio_store_sample` glue | about 350 instructions more | |
+| The same maths in C++ (`-O2 -mcpu=cortex-a35`) | about 67 instructions | 12x fewer than the JIT body |
+| x64, Ember JIT (tree-walker) | 190 ns | |
+| x64, C++ | 19.5 ns | |
+
+The options:
+
+| Option | Native CPU for the shipped filters (projected, 3 lanes, 48 kHz) | Web | Verdict |
+|---|---|---|---|
+| (a) run the Ember scripts in the audio path: native JIT, and the ThinIR interpreter in an AudioWorklet | 40 to 115% of one A35 core | far slower still | does not fit today |
+| (b) a generator that translates the validated Ember cores mechanically into C++ for `pocket_audio.hpp` and JavaScript for an AudioWorklet, with bit-exact parity tests | 3 to 9% of one A35 core | fast | **recommended** |
+| (c) a hand port into both languages | the same as (b) | the same as (b) | drifts with every change to the Ember script |
+
+**The user decides** the option, the per-lane bus or per-voice filter, and which filters reach the console first
+(section 6.6).
+
+## 1. Ground truth (read from the code at 2c27980, and measured)
+
+### 1.1 The VST compile and run path
+
+- **`EmberModule::compileSource`** (`examples/vst3_wrapper/audio_pipeline.cpp` 201-388):
+  - registers `ext_audio` and `ext_math` natives only;
+  - runs sema with `PERM_FFI`;
+  - requires `process_f32(ctx, frames)` with `@realtime`, and optional `process_f64`, `save_state() -> i64`,
+    `load_state(ptr, len)`, `get_latency()` and `get_tail()`;
+  - reads `@plugin`, `@param(id, title, min, max, default, units)`, `@preset` and `@sidechain` (`extractMetadata`,
+    81-119);
+  - compiles every function with `compile_func` and `safe_defaults()`, so budget and depth checks are on, with a trap
+    stub and checkpoint. On x86-64 `compile_func` uses the tree-walker unless `enable_ir_backend` is set (it is not
+    set here). On ARM64 it uses the IR backend (`src/codegen.hpp` 311-319, 478).
+- **`guardedCall`** (`audio_pipeline.cpp` 390-412): a budget of 10,000,000,000 units per call, more than enough for a
+  4096-frame block of any filter here.
+- **No imports.** Nothing in the VST path resolves `import`; `watched_files` holds just the script
+  (`audio_pipeline.cpp` 481). So each filter script is self-contained (section 3.1).
+- **Math natives** (`extensions/math/ext_math.cpp`): `sin cos tan exp log pow sqrt` in f32 and `_f64` forms, plus
+  `atan2`, `floor`, `clamp`, `min`, `max`, `lerp`, `fmod`, and so on. **There is no `tanh`.** Saturators are written in
+  the script (section 3.3); that is also what makes the generator option bit-exact.
+- **The wrapper, not `ProcessPlan`, does two things** (`examples/vst3_wrapper/vst3_ember_processor.cpp`):
+  - flushes denormals (`ScopedDenormalDisabler`, 43-71: MXCSR FTZ+DAZ on x86-64, FPCR.FZ on ARM64);
+  - scrubs the output, turning NaN into 0 and clamping to +/-16 (`sanitizeBufferF32/F64`, 123-141, used at 839-843).
+
+  A filter whose state went NaN would therefore go silent for good in a DAW, with no error. The lab sees the raw
+  output. It sets FTZ/DAZ itself to match the wrapper, and also runs with it off: the console's native audio thread
+  sets no FTZ (nothing under `console/native/` touches MXCSR or FPCR), and JavaScript never flushes.
+- **`vst_dsp_harness`'s `run_plan`** (`examples/vst_dsp_harness.cpp` 353-422) hard-codes 48 kHz, 1024 frames and 2
+  channels. It splits sample-accurate parameter changes and MIDI events per block, and applies each block's last
+  change to the parameter array afterwards. The lab needs any rate, length and channel count, so this function is
+  generalised into a shared header (2.2) with the same splitting rule. Otherwise block invariance would mean
+  something different in the lab and in the harness.
+- **Hot reload** migrates state with `ProcessPlan::migrateStateFrom` (`audio_pipeline.cpp` 949): `save_state` on the
+  old plan, then `load_state` on the new one, on the audio thread, allocation-free. If the new plan's `load_state`
+  traps, the swap is abandoned.
+- **`filter_vst.ember`**, the existing biquad, smooths cutoff and Q per sample with a fixed coefficient of 0.005.
+  Its smoothing time therefore depends on the sample rate (about 4.2 ms at 48 kHz, 2.1 ms at 96 kHz). The new
+  filters derive the coefficient from the rate (3.2). The lab has a check for this (`glide`).
+
+### 1.2 What the language gives a filter script (compile probe)
+
+A probe script built with this branch's `vst_dsp_harness` (Appendix A.1) compiles through the VST path with all of
+these:
+- a global array of structs holding a nested `f64[8]` (`global st: Ch[8] = [Ch {...}; 8]`);
+- `f64[64]` globals and repeat literals;
+- a `const f64[4]` table;
+- `@realtime` helpers taking 10 f64 arguments and returning f64;
+- inner `while` loops;
+- `tan_f64` and `exp_f64`;
+- `@sidechain`.
+
+### 1.3 The console's music
+
+- **The record.** A record is five int32 (`kAudioFields`): wave, f0, f1, ms, vol.
+  - The core sequencer (`console/core/console_music.inc`) emits each tick's lane notes after the cart's records.
+    The lanes are lead, bass, arp and drums (`kLaneNames`, 847).
+  - There are dynamic natives already: `music_lane`, `music_tempo`, `music_transpose`, `music_section`, `music_vary`,
+    `music_cue`, `music_queue`, `music_duck`, `music_volume`, `music_pause`, `music_stop` and `music_pos`.
+- **The web** (`web/console/audio.js` `playOne`, 87-136) builds an oscillator or noise buffer source, a gain envelope
+  and (for noise) a `BiquadFilterNode` per record, then lets it go. There is no per-sample script code. `BiquadFilter`
+  and `IIRFilter` nodes are linear and cannot model these filters, so a filter on the web needs an
+  `AudioWorkletNode`.
+- **Native** (`console/native/pocket_audio.hpp` 255-357): `start_voice` and `voice_sample` render up to 8 voices per
+  sample. They are summed, then go through the master gain 0.42 and the Chromium-matched compressor. Parity with the
+  web is measured by `console/tools/audio_parity/` and the A/B test in `pocket_audio_test`
+  (`docs/planning/plan_NATIVE_AUDIO_PARITY.md`).
+- **Another job is changing this engine** on `feat/music-slide-lead` (`docs/planning/plan_MUSIC_SLIDE.md` there):
+  - it keeps the record at 5 ints;
+  - it packs HOLD, SLIDE, vibrato depth and glide time into **bits 3-21 of field 0**, leaving bits 22-30 free;
+  - it adds a held, legato lead voice to both synths.
+
+  Anything in section 6 is sequenced after that branch lands and must not reuse its bits. This job does not touch
+  the console synths.
+
+### 1.4 Cost measurements (this plan; Appendix A.2 reproduces them)
+
+**The probe.** `ladder_probe.ember` is a 4-pole TPT ladder with one rational saturator on the feedback sum, 1x, mono.
+- `bench2` compiles it with `ProcessPlan::compileSingleScript` and runs 512-frame blocks at 48 kHz.
+- Its `C++` mode runs the same maths in a non-inlined C++ function.
+- Instructions were counted with `qemu-aarch64` 9.2.3 and the `libinsn` plugin, on a static `-O2 -mcpu=cortex-a35`
+  build (g++ 12.2.0) against this branch's aarch64 libraries. A run of 100 blocks was subtracted from a run of 300
+  blocks, so fixed costs cancel.
+
+| Per sample | aarch64 instructions | Host x86-64 (16 threads, load average 22 to 23) |
+|---|---|---|
+| Input generation (subtracted below) | 9 | |
+| Ember, `audio_load_sample`/`audio_store_sample` per sample, no filter (glue) | about 352 | 25.5 ns including glue |
+| Ember, ladder body (total minus glue) | about 815 | about 190 ns |
+| C++ `-O2`, same maths | about 67 | 19.5 ns |
+
+Two consequences:
+1. The JIT'd Ember is about 12x the C++ instruction count for the same filter body. Two native calls per sample cost
+   about 350 instructions on top. So the filter scripts read and write samples once per frame per channel, and do
+   everything else in script code.
+2. For the console, the generator option (b) is about an order of magnitude cheaper than running the scripts (a).
+   Section 6 projects these figures onto the shipped filters.
+
+The host timings were taken on a loaded machine and are indicative only. The instruction counts do not depend on
+load.
+
+## 2. The lab (`filter_lab`)
+
+### 2.1 Files and build
+
+| Path | What |
+|---|---|
+| `examples/vst3_wrapper/plan_runner.hpp` | Shared, header-only. `run_blocks()` streams any number of frames through a `ProcessPlan` at any rate, block size and channel count, with optional sidechain input, splitting sample-accurate parameter changes and events per block exactly as `run_plan` does today. `vst_dsp_harness.cpp`'s `run_plan` becomes a thin wrapper over it; its output must stay bit-identical (its gate is `max_diff=0` on every line). |
+| `examples/vst3_wrapper/denormal_guard.hpp` | `ScopedDenormalDisabler` moved out of `vst3_ember_processor.cpp` unchanged, so the processor and the lab share one definition. |
+| `tools/filter_lab/main.cpp` | The CLI (2.3). |
+| `tools/filter_lab/spec.{hpp,cpp}` | Spec parser (2.4). |
+| `tools/filter_lab/fft.hpp` | Radix-2 complex FFT (iterative, f64), real-FFT wrapper, windows (Hann, 4-term Blackman-Harris). Written from the textbook algorithm. |
+| `tools/filter_lab/signals.{hpp,cpp}` | Signal generators (2.5). |
+| `tools/filter_lab/estimators.{hpp,cpp}` | Multisine, swept-sine, Welch H1 and spectrum analysis (2.6). |
+| `tools/filter_lab/models.{hpp,cpp}` | Reference models (2.7). |
+| `tools/filter_lab/checks.{hpp,cpp}` | Every check (2.8). |
+| `tools/filter_lab/report.{hpp,cpp}`, `svg.hpp`, `png.hpp`, `wav.hpp` | Markdown, SVG plots, a minimal PNG writer (stored deflate blocks, CRC32, Adler32), and a WAV writer (2.9). |
+| `examples/filters/*.ember`, `*.flab`, `scores/*.score` | The filters, their specs and their listening scores (sections 4, 2.10). |
+| `tests/filter_lab/controls/*.ember`, `*.flab` | Controls and mutants (section 5). |
+| `docs/FILTER_LAB.md` | User guide: how to enter spectra and read a report. |
+
+**CMake.** A `filter_lab` target next to `vst_dsp_harness` (`CMakeLists.txt` 808-827), linked the same way:
+`ember_vst3_processor` if that target exists, otherwise `audio_pipeline.cpp` with the same include directories and
+the `ember`, `ember_frontend`, `ember_ext_audio` and `ember_ext_math` libraries. It sits behind `option(EMBER_FILTER_LAB
+... ON)`. No new third-party code; no numpy or matplotlib (none on this machine): all analysis is C++.
+
+### 2.2 How the lab runs a script
+
+- **Compile.** `ProcessPlan::compileSingleScript(source, path, maxBlock = 8192, maxChannels = 2, err)`; a compile error
+  exits 3 with the error text.
+- **Context.** Each run builds `ember::ext_audio::AudioContext` as the harness does (`vst_dsp_harness.cpp` 389-402):
+  - the rate, block size and channels come from the spec;
+  - `sample_precision` is 32, or 64 for the `precision` check, which calls `processF64`;
+  - parameters are passed by value array, plus per-block change lists;
+  - the sidechain carries an optional CV signal.
+- **FTZ.** On by default (`ScopedDenormalDisabler`, as in the wrapper). Off in the `denormal` check and under
+  `--no-ftz`.
+- **Fresh plans.** Every measurement starts from a fresh plan, so global state from a previous measurement never
+  leaks. A measurement that needs a settled filter pre-rolls it (the `settle` argument).
+- **Raw output.** The lab never sanitises. It records the first non-finite sample (time, channel) and stops that run.
+- **Traps.** A trap (`last_trap != None`) fails the check, reporting the trap reason.
+
+### 2.3 Command line
+
+```
+filter_lab run <spec.flab> [--tier quick|full] [--out DIR] [--only CHECK[,CHECK...]] [--renders DIR]
+               [--no-ftz] [--gate-time] [--seed N] [--no-plots]
+filter_lab measure <script.ember> [--param NAME=VALUE]... [--signal "<signal spec>"] [--rate HZ]
+               [--model NAME] [--out DIR]
+filter_lab render <script.ember> --score <file.score> --out <file.wav> [--rate HZ] [--param NAME=VALUE]...
+filter_lab lint <script.ember>...
+filter_lab design-halfband --taps N --pass FRACTION [--beta B]     (prints Ember const lines, 3.5)
+filter_lab selftest
+```
+
+- **Exit codes:**
+  - 0: every check passed, and every `expect FAIL` failed;
+  - 1: a check failed, or an expected failure passed;
+  - 2: a usage or spec error;
+  - 3: a compile error or trap outside a check.
+- **`measure`** is the direct answer to "enter in spectrums and analyze the results".
+  - Give it any signal, including a breakpoint spectrum. It writes the measured magnitude and phase, the
+    output spectrum, THD and DC to `DIR/report.md` and plots.
+  - With `--model`, it overlays the reference and prints the deviations.
+
+  Example:
+
+  ```
+  filter_lab measure examples/filters/howl_vst.ember --param Cutoff=800 --param Resonance=0.7 \
+      --signal "multisine spectrum=points:30/-24,300/-12,3000/-12,15000/-36 level=-20 period=65536" \
+      --model howl --out /tmp/howl800
+  ```
+
+### 2.4 The spec format (`.flab`)
+
+- **Syntax.**
+  - One directive per line; `#` starts a comment.
+  - Arguments are `key=value` words.
+  - A line may start with `[quick]` or `[full]` to restrict it to one tier; unprefixed lines apply to both.
+  - Paths are relative to the spec file.
+- **Values.**
+  - A number, or a list `a,b,c`.
+  - Or a range `a..b/n` (n points; spaced logarithmically for keys named `f`, `fc`, `Cutoff`, or any parameter
+    whose units are `Hz`, and linearly otherwise; a `lin:` or `log:` prefix overrides this).
+  - A key that is a pass rule rather than a sweep (`onset`, and `level` in `selfosc`) reads `a..b` without `/n` as a
+    closed interval.
+  - Parameters are named by their `@param` title with spaces removed, case-insensitive (`Cutoff`, `HPCutoff`), or by
+    id (`#9`).
+
+| Directive | Meaning |
+|---|---|
+| `filter <path>` | Script under test. |
+| `rates <hz>...` | Default 48000. Every check runs at every rate unless it gives `rates=`. |
+| `blocks <n>...` | Block sizes for the `blocks` check. Default `1 3 64 128 333 512 4096`. Other checks use 512. |
+| `channels <n>` | Default 2. Checks that need one channel say `channels=1`. |
+| `set <Param>=<v>...` | Defaults for every check in the spec. |
+| `model <name>` | Binds a built-in reference model (2.7). The model reads the plugin parameters it needs by title. |
+| `signal <id> <kind> <key=value>...` | Names a signal (2.5). |
+| `check <name> <key=value>...` | A check (2.8). Any `Param=value` or range key in a check sweeps or sets that parameter. |
+| `expect <check-name>[#n] PASS\|FAIL` | For controls: the expected outcome of the nth `check` of that name (default every one). |
+| `render <name> <score>` | A listening render (2.10). |
+
+**An excerpt of `examples/filters/howl.flab`:**
+
+```
+filter  howl_vst.ember
+rates   44100 48000 96000
+set     Drive=0 Quality=0 Output=0 CVDepth=0 Bypass=0
+model   howl
+signal  ms   multisine spectrum=pink level=-40 period=65536 periods=3 settle=2 lines=48
+signal  tone sine f=250 level=-24 seconds=1
+
+check response   signal=ms Mode=0,1 Character=0,1 Cutoff=50,200,1000,5000,15000 Resonance=0,0.5,0.9 against=tpt tol_db=0.05 tol_deg=0.5
+[full] check response signal=ms Quality=1,2 deembed=Bypass=1 Cutoff=200..12000/6 Resonance=0,0.9 against=tpt tol_db=0.05 f_hi=0.4fs
+check cutoff     signal=ms Mode=0 Resonance=0 Cutoff=50..15000/8 against=tpt tol_cents=5
+check slope      signal=ms Mode=0 Cutoff=150 band=4fc..16fc tol=0.3
+check slope      signal=ms Mode=1 Cutoff=8000 band=fc/16..fc/4 tol=0.3
+check resonance  signal=ms Mode=0 Cutoff=1000 Resonance=0..0.95/8 tol_db=0.3 tol_cents=5 tol_q=0.03
+check selfosc    Mode=0 Quality=1 Resonance=1.05 Cutoff=50..5000/9 tol_cents=25 level=-12..-1 onset=0.97..1.03
+check contrast   metric=thd signal=tone Mode=0 Cutoff=4000 Resonance=0.5 Drive=0.5 level=-24..-6/4 a=Character=0 b=Character=1 rule=classic_rises_late_clean
+check alias      Quality=1,2 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-50,-70
+check dc         max_dbfs=-80
+check stability  scenario=torture seconds=10
+check denormal   Cutoff=20 silence=10
+check zipper     param=Cutoff
+check blocks
+check channels
+check precision
+check reload
+check rate_change
+check glide      param=Cutoff tau_ms=5 tol=0.10
+check cpu
+render howl_riff scores/saw_riff.score
+```
+
+### 2.5 Signals ("entering spectra")
+
+**Spectrum** (the `spectrum=` key):
+
+| Form | Meaning |
+|---|---|
+| `white` | Flat. |
+| `pink` | -3.01 dB/oct. |
+| `brown` | -6.02 dB/oct. |
+| `tilt:<dB/oct>` | Any slope. |
+| `points:<f>/<dB>,<f>/<dB>,...` | Breakpoints in Hz and dB. Linear in dB over log frequency; flat beyond the ends. |
+| `band:<f1>-<f2>` | Flat inside the band, nothing outside. |
+
+**Kinds:**
+
+| Kind | Keys | Notes |
+|---|---|---|
+| `multisine` | `spectrum level period periods settle lines phase odd seed` | **Periodic**, so the transfer estimate is leakage-free. `period` is a power of two in samples. One line per excited FFT bin, with log spacing of `lines` per octave (default 48) or `lines=all`, and amplitudes from the spectrum. `phase=random` (seeded) or `schroeder` (low crest factor). With `odd=on`, only odd bins are excited and one in four of them is left out at random as a detection line (Pintelon and Schoukens): energy on even bins shows even-order distortion, and energy on the left-out odd bins shows odd-order distortion. `level` is the RMS in dBFS. `settle` periods are discarded. |
+| `noise` | `spectrum level seconds seed` | Gaussian noise (Box-Muller from a seeded xorshift), shaped by one FFT of the whole length (rounded up to a power of two), then cut. Not periodic; analysed with Welch. |
+| `sweep` | `f1 f2 seconds level fade` | Synchronized exponential sine sweep (Novak et al.), with a 5 ms raised-cosine fade. |
+| `sine` | `f level seconds` | `f` snapped to the nearest bin centre of the analysis length (coherent sampling). |
+| `comb` | `f0 n tilt level seconds` | Harmonics 1..n of f0 at a slope of `tilt` dB/oct. |
+| `tones` | `list=<f>/<dB>,... level seconds` | Arbitrary tones. |
+| `osc` | `wave=saw\|square\|pulse25\|triangle f level seconds` | Additive and band-limited: harmonics stop below 0.45 fs, so the input never aliases. |
+| `impulse` | `amp` | One sample. |
+| `silence` | `seconds` | |
+
+A check can also take `cv=<signal>` for the sidechain CV input (3.2), for example `cv=sine:f=3,level=0`.
+
+### 2.6 Estimators
+
+1. **Multisine transfer.** Average Y_k over the kept periods, then H_k = mean(Y_k)/X_k on the excited bins.
+   - The spread of Y_k across periods gives a noise estimate.
+   - Energy on bins that were not excited gives the nonlinear distortion level.
+   - Exact for a linear time-invariant system, with no windowing.
+   - The default estimator for `response`, `cutoff`, `slope` and `resonance`.
+2. **Swept sine (Farina; Novak's synchronized form).** Deconvolve by the analytic inverse filter, window the linear
+   impulse response, and FFT it to get H.
+   - The harmonic impulse responses h2..h5 sit at known negative times, which gives the harmonic responses against
+     frequency.
+   - Used by `thd` with `method=sweep`, and as a cross-check in the self-test.
+3. **Welch H1.** H = Sxy/Sxx with coherence, using a Hann window, 50% overlap and `nfft` (default 16384). Used when
+   the signal is `noise`.
+4. **Spectrum and harmonics.**
+   - A 4-term Blackman-Harris window over a coherent segment, zero-padded 4x.
+   - Harmonic amplitudes are the peak bins with parabolic interpolation.
+   - THD = sqrt(sum over n = 2..10 of H_n^2) / H_1.
+   - **The alias metric** is the one in `plan_NATIVE_AUDIO_PARITY.md` 1.1: the energy farther than max(5 bins, 1.5%
+     of f0) from every harmonic, relative to the total. Its floor on a synthetic band-limited saw is about -90 dB;
+     the self-test checks this.
+5. **Frequency of an oscillation.** The Blackman-Harris peak with parabolic interpolation on log magnitude, over
+   2^16 samples after a settle time. That resolves well under 1 cent above 50 Hz at 48 kHz.
+
+### 2.7 Reference models
+
+Every model is a continuous-time linear state-space system in normalized units, x' = A x + b u, y = c x + d u.
+- **The parameters.** A, b, c and d depend on the plugin parameters through the mappings pinned in section 4. Each
+  model also records its calibration frequency, omega_cal: the normalized frequency that the plugin's `Cutoff`
+  places at `Cutoff` Hz (3.2).
+- **What the lab evaluates from it:**
+  - `analog`: H(j w) with w = omega_cal * f / Cutoff.
+  - `tpt`: the exact response of a trapezoidal (bilinear) discretisation prewarped at the calibration frequency:
+    H(j omega_cal * tan(pi f / fs_int) / tan(pi Cutoff / fs_int)), with fs_int the internal (oversampled) rate. For a
+    linear system, trapezoidal integration of the state equations is the bilinear transform. So a TPT filter that
+    is coded correctly matches this to rounding error, at every frequency up to Nyquist.
+  - `digital`: an explicit H(z), used only by the biquad controls.
+  - `threshold`: the smallest feedback gain K at which a pole pair reaches the j omega axis, and the frequency there.
+    Found by bisection on K, with the eigenvalues of A(K) from a small QR iteration (n <= 5), and checked against
+    the closed forms in section 4.
+  - The -3 dB point, peak and Q: computed with the same routines that analyse measurements, on the same bins, so
+    the two are compared like for like.
+- **Models:**
+  - `onepole_lp`, `onepole_hp`;
+  - `rbj_lp`, `rbj_hp`, `rbj_bp` (digital, from the cookbook formulas, in f64);
+  - `howl` (selects the LP or HP model, Classic or Late, or the series chain, from `Mode` and `Character`);
+  - `cascade`;
+  - `prism`;
+  - `squelch`;
+  - `shaper_cubic` (memoryless, with analytic harmonics);
+  - `delay`;
+  - `thru`.
+
+### 2.8 Checks
+
+Every check prints one line per evaluated point, in the form `[PASS|FAIL] <check> <params> measured=<..>
+target=<..>`, then a summary line. Default rules are given here; a spec may tighten or loosen them, and the tolerance
+used is printed. Linear checks on a nonlinear filter run at a low level (default -40 dBFS, `level=`), where the
+saturators are within 0.01 dB of linear.
+
+| Check | What it measures | Method | Default pass rule |
+|---|---|---|---|
+| `response` | Magnitude and phase against a reference | Multisine (or `method=sweep\|welch`) | Against `tpt`: within 0.05 dB and 0.5 degrees wherever the reference is above -80 dB and f <= `f_hi` (default 0.45 fs). Against `analog`: within 1 dB up to min(4 fc, 0.1 fs). `deembed=<params>` divides by the response measured at those parameters (the oversampler's own response through `Bypass=1`). |
+| `cutoff` | The -3 dB frequency (relative to the low-frequency level for LP, high-frequency for HP) | Interpolated crossing on a dense grid | Within 5 cents of the reference's -3 dB point. With `vs=set`, within 5 cents of the set value. |
+| `slope` | dB/oct over `band` | Least squares on log2(f) | Within 0.3 dB/oct of the reference's fit over the same band. The nominal slope is printed. |
+| `resonance` | Peak gain over the passband, peak frequency, Q (the -3 dB bandwidth below the peak) | Multisine | Within 0.3 dB, 5 cents and 3% of the reference. |
+| `selfosc` | Onset, pitch tracking, level and steadiness | Impulse kick of 1e-3 (`kick=none` tests self-start), settle 1 s, then 2^16 samples. Onset found by bisection on `Resonance`. | Onset within `onset=lo..hi`. Pitch within `tol_cents` of `Cutoff`. RMS within `level=lo..hi` dBFS. Level stays within 0.5 dB over 5 s. |
+| `nonosc` | The filter must not self-oscillate | Impulse at maximum resonance | Decays 60 dB within twice the model's T60, and the envelope never grows over 100 ms. |
+| `thd` | THD and H2..H10 over a grid of level, drive and frequency | Sine and spectrum (or `method=sweep`) | Rules: `max=`, `min=` at grid points; `monotonic=level\|drive` (non-decreasing within 1 dB); `odd_over_even=<dB>`. |
+| `contrast` | The same metric for two parameter sets `a=` and `b=` | As the metric | Named rules pinned in section 4, for example `classic_rises_late_clean`. |
+| `compress` | Resonance peak gain at a high level against a low level | Multisine at the two levels | The peak gain falls by at least `min_db`. |
+| `alias` | Aliasing of a driven sine | Spectrum, alias metric | At most `max_db`, given per `Quality` value. |
+| `dc` | Mean output | After excitation: with zero input, and with a zero-mean multisine | `max_dbfs` (default -80) in both cases. |
+| `stability` | The torture test (below) | Raw output | Every sample finite; peak at most +12 dBFS (4.0); every f64 in the `save_state` blob finite; after the input stops (at a non-oscillating resonance) the output is below -100 dBFS within 2 s. |
+| `denormal` | Denormal hygiene with FTZ **off** | Loud noise for 1 s, then `silence` seconds of zeros at a low cutoff | No subnormal output sample and no subnormal f64 in the `save_state` blob from 1 s after the input stops. The time per block in silence against loud input is printed, and gated at 2x only with `--gate-time`. |
+| `zipper` | Parameter-change artefacts, three parts | (a) A host-style ramp: one change per 512-frame block, moving `param` across +/-2 octaves over 1 s, with a -12 dBFS sine at 300 Hz. Sideband energy at multiples of fs/512 (+/-2 bins) relative to the output. (b) A 4-octave jump. (c) A switch of every discrete parameter (`Mode`, `Character`, `Quality`) mid-note. | (a) At most -70 dB. (b) The output envelope overshoots the settled level by at most 1 dB. (c) The largest sample-to-sample step during the switch is at most 2x the largest step over the second before it. |
+| `glide` | Smoothing time | 63% rise time of the effective cutoff after a step: the measured pitch of a self-oscillation, or the response of a probe tone | `tau_ms` within `tol` (10%) at every rate. |
+| `blocks` | Block-size invariance | The same input and sample-accurate change list at every block size in `blocks` | Bit-identical outputs, on the f32 and f64 paths separately. |
+| `precision` | The f32 path against the f64 path | Same input values | Largest difference at most 2^-23 of the peak. |
+| `channels` | Channel independence | Different signals on L and R, against mono runs | Bit-identical to the mono runs. |
+| `reload` | Hot-reload continuity | Run N frames; compile a fresh plan from the same source; `migrateStateFrom`; continue | Bit-identical to an uninterrupted run. A truncated or foreign state blob (`load_state` with a wrong length, or another filter's blob) must leave the filter at its defaults, with no trap and finite output. |
+| `rate_change` | The host changes the rate mid-stream (48k to 96k to 44.1k) | `ctx.sample_rate` changed between blocks | Finite output. A sine at fc/4 settles within 50 ms to within 0.1 dB of a fresh instance at the new rate. |
+| `latency` | `get_latency()` against the measured delay | The impulse-response peak with `Bypass=1` | They agree to within 1 sample. |
+| `cpu` | Time per sample per channel | Median of 5 runs of 1 s at 48 kHz, stereo | Printed. With `--gate-time`, at most `max_ns`. |
+
+**The torture scenario** (`scenario=torture`) runs at 96 kHz with `Quality=0` and again with the top quality.
+- **Input:** full-scale white noise plus a 0 dBFS square wave at 55 Hz.
+- **Parameters:** `Resonance` and `Drive` at their maxima. The cutoff jumps to a random value every 32 samples. A
+  sidechain CV at 1 kHz modulates the cutoff by +/-5 octaves (`CVDepth=5`), and pushes the effective cutoff past the
+  internal clamp both ways. Every 4,096 samples, one block has `frames=1`.
+
+**`lint`** checks that:
+- the shared helper blocks (3.3) are byte-identical across the filter scripts;
+- the core (between `// @filter-core begin` and `end`) uses only the DSP subset (3.1);
+- the file is ASCII;
+- `process_f32` and `process_f64` exist, with `@realtime`;
+- `save_state` and `load_state` exist, and the state blob has the magic and version layout of 3.6.
+
+**`selftest`** needs no script. It checks:
+- an FFT round trip within 1e-12;
+- multisine line levels within 0.01 dB of the spectrum given;
+- the Welch slope of pink noise: -3.01 +/- 0.1 dB/oct;
+- a swept-sine deconvolution of the identity: a single tap, with sidelobes below -90 dB;
+- the harmonics of an analytic cubic shaper, measured with both estimators, within 0.1 dB of the formula;
+- the alias metric's floor on a band-limited saw: at most -90 dB;
+- the THD of a pure f64 sine: below -140 dB;
+- the closed-form numbers of section 4 for each model: thresholds, oscillation frequencies and -3 dB points.
+
+### 2.9 Report
+
+`--out DIR` (default `filter_lab_out/<spec name>` under the current directory) receives the following.
+
+- **`report.md`:**
+  - a summary table of each check, its parameters, measured value, target and PASS or FAIL;
+  - the git revision and the script's SHA-256;
+  - the rates and the FTZ mode;
+  - links to the plots.
+- **`plots/*.svg`.** Hand-written SVG: 900 x 520, a log-frequency axis from 10 Hz to fs/2 with grid lines per
+  octave, a dB axis, measured curves solid, references dashed, one colour per sweep point from a fixed palette, and a
+  legend. ASCII only.
+  - magnitude and phase over the cutoff sweep;
+  - the resonance family;
+  - harmonic bars (H1..H10 in dBc per level and drive);
+  - THD against level;
+  - self-oscillation pitch error in cents against frequency, one line per rate;
+  - the zipper sidebands.
+- **`plots/*.png`.** An 8-bit palette spectrogram of a sweep through the driven filter, which shows aliasing as
+  falling lines. Written by `png.hpp` with uncompressed deflate blocks; viewable anywhere.
+- **`data/*.csv`.** Every measured curve, for diffing between commits.
+- **`results.tsv`.** One line per check point, machine-readable.
+
+### 2.10 Listening renders
+
+`render` and `--renders DIR` drive the filter with a score.
+- **The score** (`.score`, a small text format) gives a tempo, note lines (`time dur pitch wave vel`, rendered by
+  the lab's band-limited oscillator with a simple amplitude envelope) and automation lines (`time param value
+  ramp_ms`), including the CV input.
+- **Output:** 48 kHz float WAV. The stage worker converts each render to OGG with
+  `ffmpeg -i x.wav -c:a libvorbis -q:a 6 x.ogg` and puts it in `/home/connor/music_work/filters/`, outside the repo.
+- **The set:**
+  - a saw bass riff at 55-110 Hz with cutoff sweeps at resonance 0.3, 0.7 and 0.95, through every filter, plus the
+    same riff through `filter_vst.ember` as a baseline;
+  - a self-oscillation whistle sweep;
+  - a drive ramp on a chord;
+  - Howl Classic against Late on the same riff;
+  - a 16-step acid pattern through Squelch, with CV envelopes, accents and slides;
+  - a Prism morph sweep on pink noise and on a pad;
+  - wind: noise through Howl's HP-to-LP series mode.
+
+### 2.11 Determinism
+
+- Every generator is seeded (default seed 1, `--seed`).
+- Every analysis is f64.
+- A check's verdict never depends on wall time. Only `cpu` measures time, and it gates only with `--gate-time`.
+- Results are reproducible bit for bit on one machine. Between x86-64 and aarch64 they may differ in the last bits:
+  the ARM64 JIT's use of fused multiply-add is unverified. The tolerances cover that, and section 6.4 measures it.
+
+## 3. Filter script conventions (all four filters)
+
+### 3.1 Layout and the DSP subset
+
+Each filter is one self-contained file (the VST path has no imports). Its sections, in order:
+1. A header comment: what it models, the sources (section 9), and the parameter table.
+2. Shared helper blocks between `// @shared <name> begin` and `// @shared <name> end`, byte-identical in every
+   filter (checked by `lint`).
+3. **The core**, between `// @filter-core begin` and `// @filter-core end`: a state struct, a `<name>_coeffs(...)`
+   function that maps smoothed parameters to coefficients, and a `<name>_tick(...)` function that processes one
+   sample of one channel. **The DSP subset:**
+   - f64 values only: no f32 inside the core, no i64 except loop counters and array indices below 2^31;
+   - + - * /, comparisons, `if` and `while`;
+   - struct fields and fixed arrays;
+   - calls to other core or shared functions;
+   - **no natives and no libm**.
+
+   So the core means the same thing on the x64 JIT, the ARM64 JIT, the ThinIR interpreter, C++ with
+   `-ffp-contract=off`, and JavaScript doubles. That is the precondition for option (b) in section 6.
+4. **The glue.** `@plugin`, `@param`s, `process_f32` and `process_f64`: read parameters and changes, smooth,
+   oversample, loop over channels and frames, read and write samples. Also `save_state`, `load_state`,
+   `get_latency` and `get_tail`. The glue may use natives. It calls `audio_load_sample` and `audio_store_sample`
+   exactly once per frame per channel (1.4).
+5. All files are ASCII. Names follow the house style of `examples/vst3_wrapper/*.ember`.
+
+### 3.2 Parameters and their behaviour
+
+**Fixed ids across all four filters**, so presets, the integration and the lab's models line up:
+
+| Id | Title | Range | Default | Meaning |
+|---|---|---|---|---|
+| 0 | `Cutoff` | 20 to 20000 Hz | 1000 | **Calibration rule:** the frequency at which the linear model self-oscillates at threshold, or for Prism the pole frequency. Cutoff and key tracking therefore follow pitch. The -3 dB point is wherever that model puts it (section 4 gives each one). |
+| 1 | `Resonance` | 0 to 1.1 (Prism: 0 to 1) | 0.2 | 1.0 is the linear model's oscillation threshold: K = Resonance x K_crit. Above 1, the nonlinearity limits the oscillation. |
+| 2 | `Drive` | 0 to 1 | 0 | Input gain 10^(24 x Drive / 20) into the core, and output makeup 10^(-12 x Drive / 20), which is half compensation. |
+| 3 | `Mode` | per filter (integers) | 0 | Rounded to the nearest integer. |
+| 4 | per filter | | | Howl `Character`; Cascade and Squelch `Comp`; Prism `Morph`. |
+| 5 | `Quality` | 0 to 2 | 1 | 0 is Eco (1x), 1 is Good (2x), 2 is Best (4x) oversampling. |
+| 6 | `CVDepth` | -8 to 8 oct | 0 | Sidechain channel 0 times CVDepth, in octaves, added to log2(Cutoff) per sample: audio-rate exponential FM. With no sidechain, 0. |
+| 7 | `Output` | -24 to 12 dB | 0 | |
+| 8 | `Bypass` | 0 or 1 | 0 | Bypasses the core but keeps the oversampler and the output gain. The lab de-embeds with it; it also works as an ordinary bypass. |
+| 9 and up | per filter | | | |
+
+- **Smoothing.** A one-pole smoother with tau = 5 ms, coefficient a = exp(-1 / (tau x fs)), recomputed in the glue
+  when the rate changes (`exp_f64`; glue may call natives).
+  - Applied per sample to log2(Cutoff), Resonance, Drive, Output and the continuous per-filter parameter. Never per
+    block, or `blocks` fails.
+  - On the first block after a reset, the smoothers start at their targets.
+- **Discrete changes** (`Mode`, `Character`, `Quality`) crossfade over 10 ms: equal-gain linear, running both
+  paths during the fade. `Quality` changes the oversampler, so the old and new paths each keep their state.
+- **Cutoff range.** The effective cutoff after CV is clamped to 5 Hz .. 0.45 x fs_int (the internal rate), so the
+  prewarp tangent stays finite.
+
+### 3.3 Shared helpers (the `@shared` blocks)
+
+| Helper | Definition | Accuracy target (checked by `selftest`, which runs a tiny script through the lab) |
+|---|---|---|
+| `fl_tan(x)` | sin and cos by Horner-form Taylor series to x^15 and x^16 respectively, then their ratio, for 0 <= x <= 1.45 (0.45 pi rounded up) | Relative error at most 1e-11 against libm `tan` |
+| `fl_exp2(x)` | Split x into an integer part (via `as i64`, toward zero) and a fraction in (-1, 1), a degree-13 Taylor polynomial in (frac x ln 2) for 2^frac, and the integer power by repeated squaring of 2.0 or 0.5. Used by the glue for smoothed log2 cutoff, and by the core under CV. | Relative error at most 1e-12 for -20 <= x <= 20 |
+| `fl_tanh(x)` | x(27 + x^2) / (27 + 9x^2) for abs(x) < 3, else +/-1. This [3/2] Pade form meets +/-1 with zero slope at abs(x) = 3, so the clamp is C1. | Odd, monotonic and bounded. Not meant to equal tanh: the filters are specified by measured behaviour. |
+| `fl_tanh_d(x)` | The derivative of `fl_tanh`, for Newton steps (3.4) | |
+| `fl_limiter(x, g, c)` | x + c * fl_tanh((g - 1) x / c): gain g for small signals, unity slope plus an offset of c once limiting. This is the shape of the diode-limited gain stages measured by Stinchcombe (MS-20 study, section 5, figure 17). | |
+| `fl_flush(x)` | 0 if abs(x) < 1e-30, else x. Applied to every state variable once per block (cheap and deterministic), so states never decay into subnormals. | |
+
+Only `+ - * /`, comparisons and the `as i64` truncation are used. JavaScript gets `Math.trunc` in the generator's
+output for the one cast.
+
+### 3.4 Discretisation and the nonlinear solve
+
+- **Linear part.** Each filter's integrators use trapezoidal integration prewarped at the calibration frequency: the
+  integrator gain is g = tan(pi x Cutoff_eff / fs_int) / omega_cal. This is the topology-preserving transform. The
+  zero-delay feedback loop is solved exactly per sample: closed form for the cascades, and a tridiagonal solve with a
+  rank-1 feedback correction (Sherman-Morrison) for the coupled diode ladder.
+- **Nonlinear part, default:** linearise each nonlinearity f at the previous sample's operating point (the secant
+  gain sigma = f(v_prev)/v_prev, and f'(0) near zero), solve the now-linear ZDF system exactly, and update the
+  states from that solution. This is the "cheap" zero-delay nonlinear method that Zavalishin describes. It costs
+  one rational per nonlinearity, needs no iteration, and is stable whenever the linear system is.
+- **Contingency (pre-decided):** if a filter misses its `selfosc` pitch or `thd` targets with the default, it gains
+  `Quality=2` Newton steps on the true f and f'. Two iterations, starting from the default solution. The lab measures
+  both, and the choice is recorded in section 10.
+
+### 3.5 Oversampling
+
+- **The filter.** A linear-phase FIR half-band filter from a Kaiser-windowed sinc, odd length 4m+3, so the combined
+  up and down delay is an integer number of base-rate samples.
+- **The design** comes from the lab's own `design-halfband` command, which prints Ember `const` lines. It is not
+  taken from any library. Defaults:
+  - 2x: 47 taps, passband 0.42 fs, Kaiser beta 8;
+  - 4x: a second, shorter stage on top.
+- **Latency.** `get_latency()` reports the delay at the current `Quality` (0 at Eco).
+- **The lab measures the half-band itself** with `Bypass=1`:
+  - passband ripple at most 0.05 dB up to 0.42 fs;
+  - image and alias rejection at least 80 dB;
+  - latency matching `get_latency()`.
+- **Contingency.** If CPU on the console (section 6) needs it, a polyphase IIR all-pass half-band can replace the
+  FIR later, with zero latency and a phase that `deembed` removes. That is a separate, reviewed change.
+
+### 3.6 State, channels, hot reload and rates
+
+- **Per-channel state.** `global st: <Name>State[8]`, one per channel, up to `kMaxPipelineChannels` = 8. The
+  oversampler's delay lines live in the same struct.
+- **The `save_state` blob:**
+  - f64 slots: the magic 0x454D4246 ('EMBF') as a number, a layout version, a per-filter id, the sample rate, the
+    smoother states, then every channel's state;
+  - written with `store_f64` into `audio_state_buffer(n)`.
+- **`load_state`** accepts only a blob with the same magic, filter id and version, and the exact length. Otherwise
+  it leaves the defaults. A script edit that changes the layout bumps the version, so hot reload resets that filter
+  instead of misreading its state.
+- **Rate changes.** The glue keeps the last sample rate. On a change it recomputes the smoothing coefficient and the
+  coefficients and keeps the states, so the filter re-tunes.
+- **Denormals.** `fl_flush` on every state once per block (3.3). The `denormal` check enforces it with FTZ off.
+
+## 4. The filters
+
+Notation: s is normalized so that the model's integrator scale is 1. K is the loop gain. "Classic" and "Late" are
+Howl's two characters. All targets below are at 48 kHz unless the check sweeps rates. Linear checks run at -40 dBFS
+with Drive 0. A target missed in the build is a finding for review, never a silent change of tolerance; a deliberate
+change is recorded in section 10 with its reason.
+
+### 4.1 Howl (the MS-20 filters)
+
+**What the source says** (Stinchcombe, "A Study of the Korg MS10 & MS20 Filters", 2006, sections 2, 5 and 7):
+- The early MS-20 (and the MS-10) used the Korg35 IC: a Sallen-Key low-pass whose resistors are transistors.
+- The later MS-20 used LM13600 OTAs: two buffered first-order sections with feedback through the first capacitor.
+  This is not a Sallen-Key.
+- The two differ in **where the limiting diodes sit**. The Korg35 version has one back-to-back pair in the
+  forward-path gain stage (gain about 58, then unity plus a diode drop). The OTA version has strings of three diodes
+  in the feedback gain stage (gain about 4). So the early filter distorts every frequency as the level rises, and the
+  late one distorts only around the corner.
+- Both high-pass variants feed the input into the second capacitor, which gives **6 dB/oct, not 12**.
+
+This difference is measurable, so Howl keeps both characters (the `contrast` check below), as the task asked
+("the OTA-era variant if it differs meaningfully").
+
+**Linear models**, with omega_cal = 1 for all four:
+
+| Character | LP | HP | K_crit |
+|---|---|---|---|
+| Late (OTA) | 1 / (s^2 + (2 - K) s + 1) (Stinchcombe eq. 5) | (s^2 + s) / (s^2 + (2 - K) s + 1) (derived here by his section 7 method for the buffered structure) | 2 |
+| Classic (Korg35) | 1 / (s^2 + (7/3 - K) s + 1) (eq. 8, with his C1 = 3 C2, R2 = 3 R1 reading of the IC) | (s^2 + (4/3) s) / (s^2 + (7/3 - K) s + 1) (derived here by his section 7 method with those values; his equal-component result is (s^2 + 2s)/(s^2 + (3 - K)s + 1)) | 7/3 |
+
+- Section 7's nodal derivation of the Classic HP and the Late HP is redone in the build step and written into the
+  script's header comment. `selftest` checks the models' coefficients against these closed forms.
+- At K = 0, the -3 dB points are at 0.5189 x Cutoff (Classic LP) and 0.6436 x Cutoff (Late LP).
+- At 0.9 K_crit, the LP peaks 12.7 dB (Classic) and 14.0 dB (Late) above the passband, with no passband loss.
+- The HP slope below cutoff is 5.7 to 5.9 dB/oct over [fc/16, fc/4], against the textbook's 12.
+
+**State-space.** States are the two capacitor voltages. For Classic, the first capacitor's voltage is
+V2 - K Vo, so the first stage is loaded by the second, as in the Sallen-Key. For Late, the first stage is buffered.
+The LP input enters through R1; the HP input enters at the foot of C2. Both are written out in the script's header,
+so the model and the script come from the same equations.
+
+**Nonlinearity** (`fl_limiter`, 3.3):
+- **Classic:** the forward gain stage Vo = fl_limiter(V3, g_c, c_c) / g_c inside the loop. The output itself is
+  limited.
+- **Late:** the feedback stage only, feedback = K x fl_limiter(Vo, g_l, c_l) / g_l. The output is the clean second
+  state.
+- **The constants** g_c, c_c, g_l and c_l are design choices, chosen so that the THD targets below are met at the
+  levels given. Starting points from the study's gains are g = 58 and g = 4, with c at one diode drop and three
+  diode drops in normalized units.
+- **Optional detail, kept only if it measures and the user likes it:** the Korg35's asymmetric resonance (study
+  section 4: the cutoff moves with the signal's sign). Modelled as Cutoff_eff = Cutoff x (1 - alpha x Vo) with a
+  small alpha, giving even harmonics. If kept, it brings a DC blocker (a one-pole HP at 5 Hz).
+
+**Modes and parameters:**
+
+| Id | Title | Range | Notes |
+|---|---|---|---|
+| 3 | `Mode` | 0 LP, 1 HP, 2 HP into LP | Series is the MS-20 panel routing: the HP section, then the LP section, each with its own cutoff and peak. |
+| 4 | `Character` | 0 Classic, 1 Late | |
+| 9 | `HPCutoff` | 20 to 20000 Hz, default 80 | Used in series mode. |
+| 10 | `HPPeak` | 0 to 1.1, default 0 | Used in series mode. |
+
+Resonance (id 1) is the LP peak in series mode.
+
+**Targets:**
+
+| Check | Target |
+|---|---|
+| `response` vs `tpt` | 0.05 dB, 0.5 degrees; Mode LP and HP, both characters; Cutoff 50, 200, 1000, 5000 and 15000; Resonance 0, 0.5, 0.9; Quality 0. Quality 1 and 2: the same after `deembed=Bypass=1`, up to 0.4 fs. |
+| `response` vs `analog` | 1 dB up to min(4 fc, 0.1 fs) at Quality 0, and to min(4 fc, 0.2 fs) at Quality 1 |
+| `cutoff` | 5 cents of the model's -3 dB point (0.5189 or 0.6436 x Cutoff at Resonance 0) |
+| `slope` | LP: -12 dB/oct (model fit) +/- 0.3 over [4 fc, 16 fc] for fc <= fs/128. **HP: about +6 dB/oct (model fit) +/- 0.3 over [fc/16, fc/4].** A 12 dB/oct HP fails: that is the textbook filter, not this circuit. |
+| `resonance` | 0.3 dB, 5 cents, 3% for Resonance 0 to 0.95 |
+| `selfosc` | Onset between Resonance 0.97 and 1.03. Pitch at Resonance 1.05 within 25 cents of Cutoff from 50 Hz to 5 kHz at 44.1, 48 and 96 kHz (Quality 1), and within 50 cents up to 10 kHz. RMS between -12 and -1 dBFS, steady within 0.5 dB. |
+| `contrast` `classic_rises_late_clean` | A tone at Cutoff/16 (Cutoff 4 kHz, tone 250 Hz), Resonance 0.5, Drive 0.5, input -24 to -6 dBFS. Classic: THD rises by at least 20 dB over that range and is at least -30 dB at -6 dBFS. Late: THD at most -60 dB at every level. This is the study's figure 20 as a test. |
+| `compress` | Both characters: at Resonance 0.9, the peak gain falls at least 3 dB from -40 to -6 dBFS input |
+| `thd` | Drive 0, tone at fc/8, Resonance 0: Late at most -60 dB at every level; Classic at most -40 dB at -24 dBFS. Drive 1, 0 dBFS: between -30 and -8 dB for both, and `monotonic=level,drive`. Late (symmetric): `odd_over_even=30`. |
+| `alias` | Tone 2.5 kHz at 0 dBFS, Cutoff 6 kHz, Resonance 0.7, Drive 1: Quality 1 at most -50 dB, Quality 2 at most -70 dB; Quality 0 printed only |
+| Common | `dc` -80 dBFS; `stability`; `denormal`; `zipper`; `glide` 5 ms +/- 10%; `blocks`; `precision`; `channels`; `reload`; `rate_change`; `latency` |
+
+### 4.2 Cascade (the transistor ladder)
+
+**Model** (Moog patent US 3,475,623; Stilson and Smith 1996; Huovilainen 2004; Stinchcombe 2008 section 2):
+- Four buffered one-pole sections L = 1/(1 + s), with u = x - K y4. So H_LP24 = 1/((1 + s)^4 + K), with K_crit = 4
+  and omega_cal = 1.
+- The four stage outputs mix into the modes (Zavalishin's pole mixing), with the feedback always from y4:
+  - LP24: y4, H = 1/((1+s)^4 + K);
+  - LP12: y2, H = (1+s)^2/((1+s)^4 + K);
+  - BP12: 4 (y2 - 2 y3 + y4), H = 4 s^2/((1+s)^4 + K), 0 dB at the peak when K = 0;
+  - HP24: u - 4 y1 + 6 y2 - 4 y3 + y4, H = s^4/((1+s)^4 + K).
+- At K = 0 the LP24 -3 dB point is 0.4350 x Cutoff. The passband (DC) gain is 1/(1 + K): -13.3 dB at 0.9 K_crit,
+  where the peak is 24.4 dB above it.
+- The fitted slope over [4 fc, 16 fc] is -23.6 dB/oct.
+
+**Nonlinearity** (Huovilainen): each stage yn' = omega (T(y(n-1)) - T(yn)), where T is `fl_tanh` of the scaled
+input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant gains per sample.
+
+**Parameters:**
+
+| Id | Title | Range |
+|---|---|---|
+| 3 | `Mode` | 0 LP24, 1 LP12, 2 BP12, 3 HP24 |
+| 4 | `Comp` | 0 to 1, default 0. Input gain (1 + Comp x K) restores the passband that resonance takes away. 0 is the circuit as built. |
+
+**Targets:**
+
+| Check | Target |
+|---|---|
+| `response` vs `tpt` | 0.05 dB and 0.5 degrees for all four modes, at the grid of 4.1 |
+| `cutoff` | 5 cents of the model (0.4350 x Cutoff for LP24 at K = 0) |
+| `slope` | Each mode's model fit +/- 0.3 (LP24 about -24, LP12 -12, HP24 +24 below cutoff, BP12 +/-12) |
+| `resonance` | 0.3 dB, 5 cents, 3%. The passband loss 1/(1 + K) is within 0.3 dB at Comp 0. |
+| `selfosc` | Onset 0.97 to 1.03. Pitch within 20 cents from 50 Hz to 5 kHz (Quality 1, all rates), 50 cents to 10 kHz. RMS -15 to -3 dBFS. |
+| `compress` | 3 dB at Resonance 0.9, from -40 to -6 dBFS |
+| `thd` | Drive 0, -24 dBFS, fc/8, Resonance 0: at most -60 dB. Drive 1, 0 dBFS: -30 to -10 dB, monotonic. `odd_over_even=30`. |
+| `alias` | As in 4.1 |
+| Common | As in 4.1 |
+
+### 4.3 Prism (the SEM-style state-variable filter)
+
+**Model** (Zavalishin, the SVF chapter; Simper 2013). A two-integrator loop with damping R:
+
+| Output | H(s) |
+|---|---|
+| LP | 1 / (s^2 + 2Rs + 1) |
+| BP | 2Rs / (s^2 + 2Rs + 1), 0 dB at the peak |
+| HP | s^2 / (s^2 + 2Rs + 1) |
+| Notch | (s^2 + 1) / (s^2 + 2Rs + 1) |
+
+- **The SEM's mode knob is a crossfade:** out = (1 - m) LP + m HP. At m = 0.5 this is half the notch.
+- **The SEM does not self-oscillate,** so R has a floor.
+- **TPT form** (Zavalishin): hp = (x - (2R + g) s1 - s2) / (1 + 2Rg + g^2); bp = g hp + s1; lp = g bp + s2; then
+  s1 = g hp + bp and s2 = g bp + lp.
+- **Nonlinearity:** the OTA integrators. Each integrator input passes through `fl_tanh`, linearised per 3.4. At high
+  levels this compresses the resonance; at low levels it stays clean.
+
+**Parameters:**
+
+| Id | Title | Range |
+|---|---|---|
+| 1 | `Resonance` | 0 to 1, Q = 0.5 x 50^Resonance (0.5 to 25), R = 1/(2Q) |
+| 3 | `Mode` | 0 Morph, 1 BP |
+| 4 | `Morph` | 0 to 1 (LP, then notch, then HP) |
+
+**Targets:**
+
+| Check | Target |
+|---|---|
+| `response` vs `tpt` | LP, BP, HP and Morph at 0.25, 0.5 and 0.75; 0.05 dB and 0.5 degrees |
+| `cutoff` | Resonance 0.0886 (Q = 0.7071, Butterworth): -3 dB at Cutoff within 5 cents, `vs=set` |
+| `slope` | LP -12, HP +12, BP +/-6 (model fits) +/- 0.3 |
+| Notch | Depth at Cutoff at least 60 dB (Quality 0, linear level) |
+| `resonance` | Q within 3% of 0.5 x 50^Resonance |
+| `nonosc` | At Resonance 1 (Q 25) an impulse decays 60 dB within twice the model's T60 (T60 = 6.91 x 2Q / (2 pi Cutoff)) |
+| `compress` | At Q 25, the peak falls at least 3 dB from -40 to -6 dBFS |
+| `thd` | Drive 0, -24 dBFS: at most -60 dB |
+| `zipper` (c) | Includes a 10 ms Morph sweep from 0 to 1: no click under the (c) rule |
+| `alias` | As in 4.1, at Quality 1 |
+| Common | As in 4.1 |
+
+### 4.4 Squelch (the diode ladder, TB-303 configuration)
+
+**Model.** Stinchcombe, "Analysis of the Moog Transistor Ladder and Derivative Filters", 2008, section 3.2:
+- diode-pair currents proportional to the differences of adjacent capacitor voltages;
+- the input pair proportional to the input;
+- one diode at the top (d = 1);
+- the bottom capacitor half the others, as in the TB-303.
+
+His relations (23)-(29), written as state equations in the capacitor voltages, with the sign flipped so the output
+is not inverted (omega0 = 1/(2aC), a = 2 V_T / I_f):
+
+```
+y1' = 2 omega0 ( u - (y1 - y2) )                  bottom capacitor C/2
+y2' =   omega0 ( (y1 - y2) - (y2 - y3) )
+y3' =   omega0 ( (y2 - y3) - (y3 - y4) )
+y4' =   omega0 ( (y3 - y4) - y4 / d )             d = 1
+u = x - K y4,   output y4
+```
+
+- **The transfer function** is H(s) = 2 / (s^4 + 8 s^3 + 20 s^2 + 16 s + 2(1 + K)) in omega0 units. This planner
+  derived it from the state equations above. Rescaling s by 2^(1/4) gives Stinchcombe's
+  H_tb(s) = 1/(s^4 + 6.727 s^3 + 14.142 s^2 + 9.514 s + 1 + k) (his eq. 34). The equal-capacitor case gives his
+  s^4 + 7 s^3 + 15 s^2 + 10 s + 1 exactly.
+- **Threshold.** Setting s = j omega: omega^2 = 16/8 = 2, so K_crit = 17 at omega = sqrt(2) omega0. So
+  omega_cal = sqrt(2): `Cutoff` sets omega0 = 2 pi Cutoff / sqrt(2).
+- **Consequences, from the model:**
+  - At K = 0 the -3 dB point is 0.1056 x Cutoff. The coupled stages spread the poles, so with little resonance this
+    filter is much darker than its knob suggests. That is a property of the circuit; the docs say so.
+  - The fitted slope from Cutoff to 4 x Cutoff is about -16 dB/oct, the gentle near-cutoff "18 dB" character often
+    described. From 8 x Cutoff upwards it is -23.8 dB/oct.
+  - At 0.9 K_crit the passband is down 24.2 dB and the peak is 24.7 dB above it, hence `Comp`.
+- **Nonlinearity** (Stinchcombe's large-signal forms, of which the above is the small-signal limit; Fontana and
+  Civolani 2010 for the same structure): every coupling term (y(n) - y(n+1)), the input term u and the output term
+  y4/d pass through `fl_tanh` in units of 2 V_T. The ZDF solve is per 3.4: secant gains per coupling, then a
+  tridiagonal 4 x 4 solve with the rank-1 feedback by Sherman-Morrison, about 50 flops.
+- **`Thin`** (id 9, 0 to 1, default 0) is our design choice, not a claim about the original circuit: a one-pole
+  high-pass in the feedback path at Thin x Cutoff / 4, which thins the bass at high resonance. Its effect is part of
+  the `squelch` model (one more state), so the linear checks cover it.
+
+**Parameters:**
+
+| Id | Title | Range |
+|---|---|---|
+| 3 | `Mode` | 0 LP4 (one mode) |
+| 4 | `Comp` | As in Cascade, default 0.5 |
+| 9 | `Thin` | 0 to 1, default 0 |
+
+**Targets:**
+
+| Check | Target |
+|---|---|
+| `response` vs `tpt` | 0.05 dB and 0.5 degrees, at the grid of 4.1, Thin 0 and 0.5 |
+| `cutoff` | 5 cents of the model (0.1056 x Cutoff at K = 0) |
+| `slope` | Model fit +/- 0.5 over [Cutoff, 4 Cutoff], and +/- 0.3 over [8 Cutoff, 32 Cutoff] (for Cutoff <= fs/512) |
+| `resonance` | 0.3 dB, 5 cents and 3% for Resonance 0 to 0.95 |
+| `selfosc` | Onset 0.97 to 1.03 (K = 17 x Resonance). Pitch within 25 cents of Cutoff from 50 Hz to 5 kHz (Quality 1, all rates). RMS -15 to -3 dBFS. |
+| Acid retrigger (a `stability` scenario `scenario=acid`) | A saw at 55-110 Hz, -6 dBFS, Resonance 0.9. The CV jumps up 3 octaves at each 16th note and decays with tau = 150 ms. The output stays finite, peaks at most +6 dBFS, and the `zipper` (c) rule holds at every retrigger. |
+| `thd`, `compress`, `alias`, common | As in 4.2 |
+
+## 5. Tests
+
+### 5.1 CTest targets
+
+| Test | Command | Tier, time on this machine (target) |
+|---|---|---|
+| `filter_lab_selftest` | `filter_lab selftest` | under 20 s |
+| `filter_lab_controls` | `filter_lab run tests/filter_lab/controls.flab` (one spec that includes every control and mutant spec) | quick, under 90 s |
+| `filter_lab_howl`, `filter_lab_cascade`, `filter_lab_prism`, `filter_lab_squelch` | `filter_lab run examples/filters/<name>.flab --tier quick --out <build>/filter_lab_out/<name>` | quick, under 60 s each |
+
+- **Timeouts.** `TIMEOUT 300`, or 900 under `CMAKE_CROSSCOMPILING_EMULATOR` (the linux-arm64-qemu job).
+- **The quick tier** cuts sweeps to 3 points and two rates (48 and 96 kHz), and runs `selfosc` at 4 cutoffs. Every
+  check still runs.
+- **The full tier** is run by hand. Its reports go with stage R (section 7).
+- **`--gate-time` is never passed in CTest.**
+- `vst_dsp_harness` stays as it is. It gains one line, compile-checking the four filters through `EmberModule`, as
+  it does the 13 plugins (`vst_dsp_harness.cpp` 677-700).
+
+### 5.2 Controls (must pass)
+
+| Control | What it proves | Rule |
+|---|---|---|
+| `rbj_lp_f64.ember` (new: cookbook low-pass with f64 coefficients, otherwise `filter_vst`'s structure) | The analysis is exact | `response` against `digital` `rbj_lp` within 0.001 dB and 0.01 degrees at Q 0.707, 2 and 10 and fc 50, 1000 and 15000. `cutoff vs=set` at Q 0.7071 within 0.5 cents. All three estimators (`method=multisine\|sweep\|welch`) agree within 0.01 dB where coherence > 0.99. |
+| `examples/vst3_wrapper/filter_vst.ember` (the shipped biquad, unchanged) | A shipped script with f32 coefficients | `response` against `digital` within 0.02 dB above -60 dB. The difference from the f64 control is the f32 coefficient rounding, printed for the record. |
+| `onepole_tpt.ember` | The TPT reference mapping | `response` vs `tpt` within 1e-4 dB at all f; `slope` -6.02 +/- 0.05 over [16 fc, 64 fc] for fc <= fs/2048 |
+| `shaper_cubic.ember` (y = x - a x^3/3, memoryless) | Harmonic analysis | H3 within 0.05 dB of the formula (the x^3 term of a sine of amplitude A gives a third harmonic of a A^3/12) at three levels |
+| `dc_offset.ember` (adds 1e-3) | The DC check | `dc` reports -60.0 +/- 0.01 dBFS and fails at `max_dbfs=-80` (`expect dc FAIL`) |
+| `delay8.ember` (an 8-sample delay, `get_latency` 8) | Phase and latency | `latency` passes; the phase equals -2 pi f 8 / fs within 0.01 degrees |
+
+### 5.3 Mutants (each must fail exactly the listed checks)
+
+Each mutant is a small edit of a correct filter or control, kept in `tests/filter_lab/controls/`. Its spec lists
+`expect <check> FAIL` for every **F** below and `expect <check> PASS` for every **P**; a "-" is not run. A mutant
+that fails an unexpected check, or passes an expected failure, fails `filter_lab_controls`.
+
+| Mutant (based on) | Edit | response | cutoff | slope | resonance | selfosc | stability | denormal | dc | zipper | glide | blocks | channels | reload | latency | alias |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `m_noprewarp` (Howl Late, Eco) | g = pi fc / fs, no tangent | F | F | P | - | F | P | P | P | - | - | P | - | P | - | - |
+| `m_3pole` (Cascade) | Three stages | F | F | F | F | F | - | P | P | - | - | P | - | P | - | - |
+| `m_kscale` (Cascade) | K = 0.9 x Resonance x K_crit | F | P | P | F | F | - | P | P | - | - | P | - | P | - | - |
+| `m_nosat` (Cascade) | Saturators removed (linear) | P | P | P | P | F | F | - | P | - | - | P | - | P | - | - |
+| `m_noflush` (one-pole) | No `fl_flush` | P | P | P | - | - | P | F | P | - | - | P | P | P | - | - |
+| `m_dc` (Howl Classic) | Asymmetry kept, no DC blocker | - | - | - | - | - | P | P | F | - | - | P | - | P | - | - |
+| `m_blocksmooth` (Prism) | Smoothing once per block | P | P | P | P | - | P | P | P | F | - | F | P | P | - | - |
+| `m_nosmooth` (a DF1 biquad) | Coefficients step at each change | P | P | P | - | - | P | P | P | F | F | P | P | P | - | - |
+| `m_fixedsmooth` (Cascade) | Smoothing coefficient 0.005 per sample, whatever the rate | P | P | P | - | - | P | P | P | - | F | P | P | P | - | - |
+| `m_savepartial` (Squelch) | `save_state` omits y3 | P | P | P | - | - | P | P | P | - | - | P | P | F | - | - |
+| `m_sharedstate` (Prism) | One state for all channels | P (mono) | P | P | - | - | P | P | P | - | - | P | F | P | - | - |
+| `m_noclamp` (Howl Late) | Effective cutoff not clamped under CV | P | P | P | P | - | F | - | P | - | - | P | - | P | - | - |
+| `m_latency0` (delay8) | Reports 0 | - | - | - | - | - | - | - | - | - | - | P | - | P | F | - |
+| `m_no_os` (Howl, Quality 1) | Oversampler skipped (runs at 1x) | - | - | - | - | - | P | - | P | - | - | P | - | P | - | F |
+
+A mutant must fail **exactly** its listed F checks and pass its P checks. The P columns are part of the contract: a check that cannot
+tell a broken filter from a good one on an unrelated property is suspect. If a P turns out to be impossible for a
+sound reason (an F that cascades), the reason goes in the spec as a comment, and the column changes to "-".
+
+## 6. Integration with the console's music (plan only; the user chooses)
+
+### 6.1 The surface any option needs
+
+The user asked for a per-lane filter with cutoff, resonance and an envelope.
+- **Tune text.** A new lane line, 16 words at most (the 2.2 limit):
+
+  ```
+  filter lead howl cut 900 res 9 env 6 dec 250 drive 3 key 8
+  ```
+
+  - Types: `howl`, `howl_hp`, `howl_late`, `cascade`, `cascade12`, `prism`, `prism_bp` and `squelch`.
+  - `res`, `env`, `drive` and `key` are 0..15, in the console's volume style.
+  - `env` is the envelope depth, 0..15 mapping to 0..6 octaves above `cut`.
+  - `dec` is the envelope decay in ms; the envelope retriggers at every lane note onset.
+  - `key` is key tracking, 0..15 mapping to 0..100%.
+
+  Sections inherit a lane's filter line, and may override it. Drums take no filter. A text with a bad filter line
+  is rejected with one log line, as every tune-text error is today (plan_MUSIC_KIT 2.3).
+- **A native for game-driven changes:** `music_filter(lane, cut, res)` (and `music_filter(lane, 0, 0)` for off),
+  next to `music_lane` and `music_tempo`.
+- **Which records belong to a lane.** The slide-lead branch uses bits 3-21 of field 0. Bits 22-23 could carry
+  lane + 1 on music records (0 for cart records). The filter settings would travel per tick through a new export,
+  `ec_audio_filters()`: a small fixed table per lane of type, cut, res, env, dec, drive and key.
+- **The cost of that surface, whichever option:** a console ABI change.
+  - Golden records and hashes are re-stamped; both web modules are rebuilt and `console/web_module_inputs.txt`
+    re-stamped.
+  - The JavaScript twin (`music_kit.js`) and its hash pin are updated, and so is the Music panel (a Filter row per
+    lane).
+  - `audio.js`, `pocket_audio.hpp` and the parity tooling all change.
+  - Everything is gated by the existing tests (plan_MUSIC_KIT 5, plan_NATIVE_AUDIO_PARITY 5).
+- **Per-lane bus or per-voice** (decision 2):
+  - **Bus:** the lane's voices sum into one filter whose state persists across notes. The envelope retriggers per
+    onset. This is how a mono synth behaves, it suits the slide lead's held voice, and it needs at most 3 filter
+    instances.
+  - **Per-voice:** each note gets a fresh filter. Simpler, but up to 8 instances, and no legato behaviour.
+  - Recommended: the bus.
+- **Web wiring for a bus.**
+  - One `AudioWorkletNode` hosts the lane filters. Lane voices connect to their lane's input instead of the master.
+  - The envelope trigger is an a-rate `AudioParam` set to a new counter value at each onset with
+    `setValueAtTime(n, t)`, which is sample-accurate. Cut and res are k-rate params.
+  - AudioWorklet needs a secure context (https or localhost). Stage I checks every place the console page is
+    served from; where there is no worklet (for example `file://`), the lane plays dry and logs that once.
+  - `OfflineAudioContext` supports AudioWorklet, so `web_render.cjs` and the parity A/B extend to filtered lanes.
+- **Native wiring.** `AudioScheduler` keeps per-lane accumulators and filter state. Filtered lanes and unfiltered
+  voices are summed before the master gain and compressor.
+
+### 6.2 Option (a): run the Ember filter scripts in the audio path
+
+- **Native.** At startup, compile the filter scripts (embedded source) with the JIT (`compile_func`; the ARM64 IR
+  backend on the ANS13), and call each lane's process per callback from the SDL audio thread. The
+  `@realtime`-checked code is safe there. It needs W^X pages, as the console JIT already has (PR #70).
+- **Web.** Run the ThinIR interpreter inside the AudioWorklet: load a second wasm instance (the console module,
+  several MB, or a new slim DSP runtime module) in the `AudioWorkletGlobalScope` and pass the filter's IR to it.
+- **CPU, native.** Measured 1.4: about 1,170 aarch64 instructions per sample for the 1x one-saturator probe. The
+  shipped filters (per-stage saturators, 2x) are estimated at 4 to 6 times the probe's body: about 3,600 to 5,200
+  instructions per sample, or 175 to 250 M instructions per second per lane at 48 kHz. Three lanes take **40 to 115%
+  of one A35 core**, at the parity plan's assumptions of 1.3 GHz and 0.5 to 1.0 IPC. That does not fit beside the
+  synth, which takes 24.4 to 46.4 M instructions per second (plan_NATIVE_AUDIO_PARITY section 10). Eco (1x) on
+  one lane would fit.
+- **CPU, web.** On the host, the console's interpreter is 19 to 67 times slower than its JIT
+  (plan_CONSOLE_JIT, the summary table; 17 to 56 times on the ANS13). Applied to the probe's 190 ns per sample,
+  that gives about 4 to 13 us per sample: 17 to 60% of a desktop core per lane for the probe alone. The shipped
+  filters cost 4 to 6 times the probe, so more than one core per lane. That is before the wasm penalty, and it is
+  several times worse on the wasm2js fallback and on phones. These are estimates from ratios. If (a) is chosen,
+  the first step measures them.
+- **Parity risk.** Low in principle: the same IR runs on both, and the DSP subset avoids libm. But the web would run
+  a different backend (the interpreter) from native (the JIT).
+- **Cost.** Large: a DSP runtime in a worklet, IR shipping, worklet messaging, and audio-thread JIT integration
+  natively. It only becomes viable with faster Ember code: passes and register allocation on the audio path (console
+  JIT decision D3 keeps them off in v1), and on the web an Ember-to-wasm backend, which is a new compiler backend
+  ("(a+)").
+
+### 6.3 Option (b): a generator, from Ember core to C++ and JavaScript
+
+- **The generator.** A host tool, `tools/filter_lab/gen_core.cpp` (or a `filter_lab gen` command), parses a filter
+  script with the Ember frontend, extracts the `@filter-core` and `@shared` blocks, and prints:
+  - **C++:** `console/native/filters_gen.hpp`, one struct and tick function per filter. Built with
+    `-ffp-contract=off` and without fast-math, as `ember_console_core` and the pocket display already are
+    (`CMakeLists.txt` 3063-3068, 3208).
+  - **JavaScript:** `web/console/filters_gen.js`, an `AudioWorkletProcessor` body. Doubles; no `Math.fround`; no
+    `Math` transcendentals (the core has none); `Math.trunc` for the single `as i64`.
+
+  The generated files are committed. A CTest regenerates them and diffs, so they cannot drift from the scripts.
+- **Parity tests (exact):**
+  - the lab's signals through the Ember script (JIT), the generated C++ (a CTest binary) and the generated
+    JavaScript (node) give **bit-identical** f64 core outputs on x86-64;
+  - Ember on aarch64 under QEMU against the C++, which settles the fused multiply-add question (2.11);
+  - the console-level A/B (web in Chromium against native) then uses the parity plan's metrics.
+
+  Evaluation order and parentheses are kept exactly as written. The subset has nothing order-ambiguous.
+- **CPU, native.** C++ at about 67 instructions per sample for the probe. The shipped filters are estimated at 270
+  to 400 instructions per sample: 13 to 19 M instructions per second per lane at 48 kHz, so three lanes take
+  **3 to 9% of one A35 core**. That is comparable to the synth itself (24.4 to 46.4 M per second, parity plan
+  section 10).
+  Measured in the integration stage with the same qemu and `libinsn` recipe; Eco (1x) roughly halves it.
+- **CPU, web.** JavaScript doubles in V8 and JavaScriptCore run scalar loops within a small factor of C++. Three
+  lanes are a small fraction of a desktop core, and fine on phones. To be measured in `web_render.cjs`.
+- **Cost.** Medium: the generator (about 600 to 1,000 lines plus tests), the worklet and bus wiring, the native lane
+  buses, plus the surface of 6.1.
+- **Risk:**
+  - the subset must stay small, and a filter that strays outside it fails generation loudly, which is the intent;
+  - the worklet adds a module file and a secure-context requirement on the web.
+- **What "drop it in place" means here:** edit or add a filter script, run the lab, run `filter_lab gen`, commit.
+  No hand translation.
+
+### 6.4 Option (c): a hand port
+
+- Write each filter once in C++ (`pocket_audio.hpp`) and once in JavaScript (a worklet), using the Ember script as
+  the oracle, with the same parity tests as (b).
+- **Cost:** low for one filter, the highest for four, and repeated on every change.
+- **CPU:** the same as (b).
+- **Risk:** drift between the three versions; the parity tests catch it, but each fix is manual work in three
+  places.
+
+### 6.5 Recommendation
+
+**(b).**
+- It keeps the Ember scripts as the single source the user asked for: the scripts are what the lab validates and
+  what the VST plays.
+- It puts native code on the 4-core A35, an order of magnitude cheaper than the JIT today, and a fast worklet on the
+  web.
+- Its parity can be exact instead of statistical.
+
+(a) is the long-term shape if Ember gains a wasm backend and audio-path optimization. (c) only makes sense if one
+filter is wanted quickly and no more will follow.
+
+### 6.6 Decisions for the user
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| D1 | How the filters reach the console | (a), (b), (c) | (b) |
+| D2 | Filter per lane or per voice | bus, per-voice | bus |
+| D3 | Which filters ship to the console first | any of the four | Howl (the filter the user named) and Squelch (bass) |
+| D4 | Quality on the console | Eco 1x, Good 2x | decided after the integration stage measures CPU on the device |
+| D5 | Howl keeps both characters | both, Classic only, Late only | both, if the `contrast` check and the user's ear agree |
+| D6 | Howl's asymmetry detail (4.1) | keep, drop | by ear, after the renders |
+
+## 7. Stages (each a commit or a few; each reviewed before the next)
+
+| Stage | Work | Done when |
+|---|---|---|
+| L0 | `plan_runner.hpp` and `denormal_guard.hpp`. `vst_dsp_harness` and `vst3_ember_processor.cpp` switch to them. | `vst_dsp_harness` prints the same lines (every `max_diff=0`). The VST stress tests that build on this machine pass. |
+| L1 | The lab: spec, signals, FFT, estimators, models, checks, report, CLI, `selftest`; controls and mutants (5.2, 5.3); CTest `filter_lab_selftest` and `filter_lab_controls`. | Both tests pass. The biquad control is within 0.001 dB. Every mutant fails exactly its F columns. `docs/FILTER_LAB.md` written. |
+| F1 | Howl: Late first (the textbook OTA form), then Classic, then the HP and series modes. `howl.flab`; renders. | `filter_lab_howl` passes at the quick tier. The full tier report is reviewed. D5 and D6 go to the user with the renders. |
+| F2 | Cascade. | `filter_lab_cascade` |
+| F3 | Prism. | `filter_lab_prism` |
+| F4 | Squelch. | `filter_lab_squelch` |
+| R | Full-tier reports for all four, at all three rates. The aarch64 instruction counts of each filter (Appendix A.2 recipe, run directly with `qemu-aarch64`, never through `test_qemu_aarch64.sh`). OGG renders in `/home/connor/music_work/filters/`. `docs/VST3_PLUGIN_GUIDE.md` example table rows. Results written into section 10. | Reviewed, and the renders sent to the user. |
+| I | Integration, after the user's D1-D4. | Its own plan (`plan_MUSIC_FILTERS.md`), sequenced after `feat/music-slide-lead` merges. |
+
+## 8. Risks and contingencies
+
+| Risk | Contingency |
+|---|---|
+| The JIT on x86-64 (tree-walker) is slow, and the lab's full tier takes minutes | The quick tier keeps CTest under its budgets. The full tier is run by hand. If the quick tier is too slow, cut its sweep points, never its checks. |
+| A filter cannot meet a target with the linearised solve | Newton steps at `Quality=2` (3.4). If still missed, the finding goes to review with measurements; a tolerance changes only by a recorded decision. |
+| The MS-20 limiter constants are guesses in normalized units | They are design choices, tuned against the `contrast` and `thd` targets, and judged by ear with the renders (D5, D6) |
+| The bit-exact parity of (b) fails on ARM64 because of fused multiply-add | Compile the generated C++ with `-ffp-contract=off` (as `ember_console_core` is). If the ARM64 JIT itself fuses, parity is asserted on x86-64 only, and the device A/B uses the parity plan's metrics. Recorded in section 10. |
+| A filter's FIR half-band latency matters to a DAW user | It is reported through `get_latency`, so the DAW compensates. An IIR half-band is the later option (3.5). |
+| The diode ladder's darkness at low resonance surprises users | Documented in the guide, with the -3 dB figure. `Comp` and the calibration rule are explained. |
+| Names or code too close to the products | Our names only. Products appear only in comments and docs as "models the ..." with sources. No third-party code: the maths comes from the published analyses in section 9, and the half-band from our own design command. |
+
+## 9. Sources
+
+Circuit analyses and models (the maths, not code):
+1. T. E. Stinchcombe, "A Study of the Korg MS10 & MS20 Filters", 30 Aug 2006 (corrections 13 Dec 2009),
+   timstinchcombe.co.uk/synth/MS20_study.pdf. Sections 2 (both structures and transfer functions, eqs. 5-8), 4
+   (Korg35 asymmetry), 5 (the limiting diodes: forward path against feedback path, figures 16-20) and 7 (the
+   high-pass variants are 6 dB/oct).
+2. T. E. Stinchcombe, "Analysis of the Moog Transistor Ladder and Derivative Filters", 25 Oct 2008,
+   timstinchcombe.co.uk/synth/Moog_ladder_tf.pdf. Section 2 (the transistor ladder) and section 3 (diode ladders:
+   the TB-303, EMS and A-102 configurations; eqs. 23-34).
+3. V. Zavalishin, "The Art of VA Filter Design", rev. 2.1.2, Native Instruments, 2020. Covers trapezoidal
+   (topology-preserving) integration, zero-delay feedback, the SVF, ladder pole mixing, the diode ladder, the
+   Sallen-Key filters, and the linearised ("cheap") and Newton nonlinear solutions.
+4. A. Huovilainen, "Non-linear digital implementation of the Moog ladder filter", Proc. DAFx-04, Naples, 2004.
+5. T. Stilson and J. O. Smith, "Analyzing the Moog VCF with considerations for digital implementation", Proc. ICMC
+   1996.
+6. R. A. Moog, "Electronic high-pass and low-pass filters employing the base to emitter diode resistance of bipolar
+   transistors", US Patent 3,475,623, 1969.
+7. F. Fontana and M. Civolani, "Modeling of the EMS VCS3 voltage-controlled filter as a nonlinear filter network",
+   IEEE Trans. Audio, Speech and Language Processing 18(4), 2010.
+8. S. D'Angelo and V. Valimaki, "Generalized Moog ladder filter: Part II - explicit nonlinear model through a novel
+   delay-free loop implementation method", IEEE/ACM TASLP 22(12), 2014.
+9. A. Simper, "Linear trapezoidal integrated state variable filter" and related technical papers, Cytomic, 2013.
+10. W. Pirkle, "Designing Software Synthesizer Plug-Ins in C++", Focal Press (Korg35, ladder, diode ladder and SEM
+    chapters), and his application notes on VA filters. Read for the circuits' behaviour only. **None of the book's
+    code is used.**
+11. V. Valimaki and A. Huovilainen, "Oscillator and filter algorithms for virtual analog synthesis", Computer Music
+    Journal 30(2), 2006.
+
+Measurement methods:
+
+12. A. Farina, "Simultaneous measurement of impulse response and distortion with a swept-sine technique", AES 108th
+    Convention, 2000, preprint 5093.
+13. A. Novak, P. Lotton and L. Simon, "Synchronized swept-sine: theory, application, and implementation", J. Audio
+    Eng. Soc. 63(10), 2015.
+14. R. Pintelon and J. Schoukens, "System Identification: A Frequency Domain Approach", 2nd ed., Wiley-IEEE Press,
+    2012 (multisines, odd random-phase multisines with detection lines, best linear approximation).
+15. M. R. Schroeder, "Synthesis of low-peak-factor signals and binary sequences with low autocorrelation", IEEE
+    Trans. Information Theory 16(1), 1970.
+16. P. D. Welch, "The use of fast Fourier transform for the estimation of power spectra", IEEE Trans. Audio
+    Electroacoustics 15(2), 1967.
+17. F. J. Harris, "On the use of windows for harmonic analysis with the discrete Fourier transform", Proc. IEEE
+    66(1), 1978.
+18. J. F. Kaiser, "Nonrecursive digital filter design using the I0-sinh window function", Proc. IEEE ISCAS, 1974
+    (the half-band design).
+19. R. Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter coefficients" (the controls, as in
+    `filter_vst.ember`).
+
+Product names (MS-20, Korg35, TB-303, SEM and Moog) are trademarks of their owners. They appear only in comments and
+docs, to say which circuit a filter models.
+
+## 10. Results (filled in at stage R)
+
+To be written by the stages: measured values against targets per filter, any recorded tolerance changes and why, the
+Newton decision, the aarch64 instruction counts, and the user's D1-D6.
+
+## Appendix A. Reproducing section 1's measurements
+
+### A.1 The compile probe
+
+1. Copy `examples/vst3_wrapper/*.ember` and `*.audiopipe` into a fresh `mktemp -d` directory.
+2. Replace `tremolo_vst.ember` there with the probe script. The probe holds a `struct Ch { s1..s4: f64; os: f64[8]; }`
+   global array with a repeat literal, an `f64[64]` global, a `const f64[4]`, an `@realtime` rational saturator, a
+   Taylor tangent, a 10-argument f64 helper, an inner `while` loop, `tan_f64`, `exp_f64` and `@sidechain`.
+3. Run this branch's `vst_dsp_harness <gain_plugin> <delay_plugin> <that dir>`.
+
+Result: `[PASS] compile-check all 13/13 *_vst.ember plugins`.
+
+### A.2 The cost probe
+
+- **The script.** `ladder_probe.ember`: a 4-pole TPT ladder with one [3/2] Pade saturator on the feedback sum, `g`
+  from `tan_f64` once per block, per-sample `audio_load_sample` and `audio_store_sample`.
+- **The baseline.** `pass_probe.ember`: the same script storing x unchanged.
+- **The driver.** `bench2.cpp` compiles a script with `ProcessPlan::compileSingleScript` and runs N 512-frame blocks
+  at 48 kHz. Mode `e` runs the script, mode `c` a C++ copy of the ladder maths (`noinline`), and mode `n` only the
+  input generator.
+- **Build for aarch64.**
+  1. Configure a fresh `mktemp -d` build with `-DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake`.
+  2. Build the target `ember_vst3_processor`.
+  3. Link: `aarch64-linux-gnu-g++ -O2 -mcpu=cortex-a35 -static bench2.cpp -Wl,--start-group
+     libember_vst3_processor.a libember_frontend.a libember_ext_audio.a libember_ext_math.a libember.a
+     libember_ed25519.a -Wl,--end-group -lpthread`.
+- **Count.** `qemu-aarch64 -plugin <qemu-9.2.3 build>/tests/tcg/plugins/libinsn.so -d plugin ./bench2_a64 <script> <mode>
+  <blocks>`, at 100 and 300 blocks. Instructions per sample = (count(300) - count(100)) / (200 x 512).
+- **Raw counts:**
+
+  | Run | 100 blocks | 300 blocks |
+  |---|---|---|
+  | `e` ladder | 73,572,812 | 193,991,568 |
+  | `e` pass | 31,489,224 | 68,451,159 |
+  | `c` | 17,256,388 | 25,042,288 |
+  | `n` | 13,825,523 | 14,749,611 |
+
+- **Host.** The same driver built natively (g++ 12.2.0 `-O2`) gave 241.6 ns per sample (ladder) and 25.5 ns
+  (pass) for Ember, and 19.5 ns for C++, at a load average of 22 to 23.
