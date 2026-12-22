@@ -1,0 +1,685 @@
+# plan_WASM_BACKEND: Ember to WebAssembly, and the Ember filters in the audio path on every platform
+
+**Status:** plan, 2026-12-22. Branch `feat/wasm-backend` (from `feat/filter-lab` 5171658), worktree
+`/home/connor/ember-lang-wasm`. Line references are to that commit. Nothing here is built. The measurements were made
+with throwaway probes (Appendix A).
+
+**The user's decision, 2026-12-22, verbatim, final:** "for the filter usage, I want you to use the filters directly in
+ember form. On platforms with JIT, that will be perfectly fine, and for Wassam. you were gonna need to extend our
+compiler tooling to allow us to pre compile straight to WASM assembly or finish Wasmjit".
+
+This chooses option (a) of `plan_FILTER_LAB.md` section 6. The C++/JavaScript generator (b) and the hand port (c) are
+declined. When a measurement below shows a problem, the answer is to make the Ember path faster and report the number.
+
+**Tracking:** ROADMAP section "Ember to WebAssembly and the Filters in Ember Form (user decision 2026-12-22)" and the
+TODO item of the same name.
+
+## 0. Summary
+
+1. **One emitter, two routes.** `src/thin_emit_wasm.{hpp,cpp}` turns the lowered ThinIR of a whole script into the
+   bytes of one WebAssembly module.
+   - **Ahead of time (first):** `ember_cli emit-wasm script.ember out.wasm`. The filters ship this way.
+   - **At load time in the browser (later):** the same emitter, linked into our web module, hands its bytes to
+     `WebAssembly.compile`. This is the "wasm JIT", and the console's carts use it.
+2. **The filters on the web** run as those modules inside an `AudioWorklet`, one instance per lane.
+3. **The filters on native** run on the JIT, called from the audio thread. **Today they are far too slow for the
+   ANS13, and by more than the filter plan projected** (1.2). Existing passes recover only 9 to 12% (1.3). The JIT
+   needs an audio tier (section 5), and the scripts need three changes, each checked by the filter lab (5.6). **Even
+   then, three lanes at Quality 1 probably do not fit; at Quality 0 they should** (5.1).
+4. **The target:** three filtered lanes under 25% of one Cortex-A35 core, measured on the device. At 1.3 GHz and
+   48 kHz that is **2,257 cycles per sample per lane**.
+5. **Bit for bit:** the same script gives the same bits on the x64 JIT, the ARM64 JIT and wasm. `tan`, `exp` and `log`
+   are the only filter operations that break this, and they become Ember code (4.4).
+6. **A conformance suite comes first** (section 8), with emitter mutants that must fail it.
+7. **Order:** W0 conformance, W1 emitter, W2 filters compiled, S1 script changes, W3 worklet; N0 to N5 in parallel;
+   then the music integration (M), then the carts (J). Section 9 has the "done when" of each.
+
+**Decisions taken here:**
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Ahead of time first, load time second, one emitter | The filters are fixed files, so they need no browser-side compiler. The load-time route reuses every byte of the emitter |
+| D2 | Emit whole modules, not single functions | Wasm calls name function indices, and direct calls are what engines inline. The native emitters stay per function |
+| D3 | 32-bit memory; IR addresses stay i64 and are wrapped at the access | Not every browser has 64-bit memory. The interpreter in our web module already works this way |
+| D4 | Traps record a site id and execute `unreachable` | No cost on the hot path. JavaScript catches it; wasm cannot |
+| D5 | Refuse, never approximate | A script with an unsupported operation gets no module and a full list of reasons |
+| D6 | Math natives that are one instruction everywhere become intrinsics, marked on `NativeSig` by the extension that registers them | A host may bind its own function to the same name, so the name alone is not proof |
+| D7 | `tan`, `exp` and `log` for the filters are written in Ember | One source for every backend. Libraries differ by 1 ulp even between two x64 machines (1.4) |
+| D8 | One filter instance per lane (a bus), each with its own globals | A mono synth works this way, and it needs at most three instances |
+| D9 | The envelope and the idle rule live in the Ember script | Otherwise they would be written once in C++ and once in JavaScript, which is what the user declined |
+| D10 | The compiled filters ship as a generated, committed JavaScript file of base64 | The site's cache stamping covers scripts, not `.wasm` files (4.1) |
+
+## 1. Ground truth
+
+### 1.1 Earlier Ember-to-wasm work
+
+**No Ember-to-wasm code generator exists, on any branch.** What exists:
+
+| Work | State |
+|---|---|
+| `src/thin_interp.cpp`, the ThinIR interpreter (`plan_WASM.md`, `WASM_PROGRESS.md` W0 to W2) | Shipped. The web runs every script on it, compiled to wasm by Emscripten |
+| `EMBER_WASM_INTERP` build, `ember_wasm` CLI, `ember_console_web`, the wasm2js fallback | Shipped |
+| "JIT-in-WASM via runtime module generation" | Named and put out of scope (`plan_WASM.md` section 8): "the interpreter makes it unnecessary" |
+| "Ember-to-wasm backend (a+)" | One sentence in `plan_FILTER_LAB.md` 6.2 |
+
+So the user's "finish Wasmjit" has nothing half-built to finish. It starts here. All history was searched for "wasm"
+in commit messages, and the tree for a wasm emitter.
+
+**What helps:** ThinIR already feeds two emitters and the interpreter, and `num_convert.hpp`, `checked_arith.hpp` and
+the interpreter define the semantics in portable C++.
+
+**A gap found:** the interpreter **cannot run any filter script today**. `audio_store_sample` has the shape
+`(i64, i64, i64, f32) -> void`, which its native dispatcher does not support, and it traps with "unsupported native
+signature". W0 fixes that, because the conformance suite needs the interpreter.
+
+### 1.2 What the shipped filters cost
+
+Mono, 48 kHz, 512-frame blocks, Resonance 0.7, other parameters at their defaults. "JIT" is today's path (no passes).
+"C++" is a mechanical translation of the same script at `-O2 -ffp-contract=off`; its output hash equals the JIT's in
+all 16 configurations compared (four filters, two qualities, bypass on and off), so it is a fair floor.
+
+| Filter | Quality | JIT, aarch64 instructions per sample | C++ floor | Ratio | ThinIR ops per sample | Divides per sample |
+|---|---|---|---|---|---|---|
+| Howl | 0 | 5,896 | 581 | 10x | 998 | 16 |
+| Howl | 1 | 17,996 | 1,367 | 13x | 3,652 | 30 |
+| Cascade | 0 | 8,081 | 684 | 12x | 1,475 | 40 |
+| Cascade | 1 | 22,334 | 1,646 | 14x | 4,605 | 78 |
+| Prism | 0 | 6,915 | 584 | 12x | 1,276 | 22 |
+| Prism | 1 | 18,836 | 1,357 | 14x | 3,910 | 28 |
+| Squelch | 0 | 10,512 | 929 | 11x | 2,079 | 55 |
+| Squelch | 1 | 27,147 | 2,134 | 13x | 5,803 | 107 |
+
+What this means:
+
+1. **`plan_FILTER_LAB.md` 6.2 was too low.** It projected 3,600 to 5,200 instructions a sample from a one-saturator
+   probe. The shipped filters at Quality 1 take 18,000 to 27,000. At 1.3 GHz and 0.5 to 1.0 instructions per cycle
+   (assumed), **one lane of Squelch would take 100 to 200% of an A35 core**, and one lane of Howl 66 to 133%.
+2. **Even C++ would miss the target at Quality 1 with today's scripts:** three Squelch lanes at the floor are
+   307 M instructions a second, 24 to 47% of a core. So the JIT work alone cannot reach it; the scripts must also
+   do less work (5.6).
+3. **Divides need their own budget.** Double-precision divides are slow and not pipelined on small in-order cores.
+   Squelch does 107 a sample. At an assumed 20 to 30 cycles each they alone would use the whole 2,257-cycle budget.
+   N0 measures the real figure.
+4. **On the interpreter** (with the missing shape added in a scratch copy, and with counting code in it) Howl took
+   about 100 us a sample and Squelch about 340 us on this host. A sample lasts 20.8 us. The interpreter is not an
+   option for audio.
+
+**Where Quality 1 spends it** (Squelch, per sample): 58 script calls, 44 native calls, 102 depth checks, 136 budget
+checks, 195 bounds checks, 2,336 `LoadFrame` and `StoreFrame` operations (array reads included), 763 constants, and 912
+floating-point operations.
+
+### 1.3 What the existing optimiser recovers
+
+aarch64 instructions per sample at Quality 1; every output hash was unchanged on both architectures.
+
+| Configuration | Howl | Squelch |
+|---|---|---|
+| Today | 17,996 | 27,147 |
+| Register allocation only | 17,345 | 26,382 |
+| The standard passes and register allocation | 16,591 | 24,391 |
+| Those plus `inline`, `ssa`, `lsr`, `bounds-elim`, static module | 16,454 (-9%) | 23,958 (-12%) |
+
+The reasons are in the code:
+- `run_regalloc` never allocates floats: `is_reg_candidate` returns false for them (`src/regalloc.cpp`).
+- The ARM64 emitter computes everything through x9 and v0, and every float has a frame home.
+- `inline` accepts only leaf functions with integer parameters and no float operations (`opt_inline.cpp`).
+- `ssa` does promote float slots, but the emitter then stores them to frame homes again.
+
+### 1.4 `tan`, `exp` and `log` differ between platforms
+
+One million inputs per function over the filters' ranges, compared bit for bit with glibc 2.36 on this x64 host (which
+uses its FMA code paths). Every difference is exactly 1 ulp.
+
+| Compared with x64 glibc (FMA) | `tan` differs | `exp` differs | `log` differs |
+|---|---|---|---|
+| The same glibc with FMA turned off | 12 | 667 | 5 |
+| glibc on aarch64 | 0 | 0 | 0 |
+| Emscripten's libm (musl) | 39,938 | 667 | 5 |
+| V8 `Math.*` (node 22) | 39,938 | 96,830 | 9,668 |
+
+So the libraries do not even agree between two x64 machines. Everything else in the filters does agree: the C++
+translation compiled for x64, aarch64 and wasm gave equal output hashes for all four filters at both qualities over
+204,800 samples. Those runs held every parameter still, so they made only a handful of distinct library calls. They
+are evidence for the arithmetic, not for a moving cutoff.
+
+**A related defect.** On aarch64, `lerp_f64` and `lerp_f32` compile to a fused `fmadd`, because `ember_ext_math` is
+built without `-ffp-contract=off` (`ember_console_core` has it). On x64 they do not. The same script can therefore
+differ in the last bit. W0 fixes the flag.
+
+### 1.5 Browser facts, measured
+
+Headless Chromium 135 and Firefox 128. Safari was not available and is untested.
+
+| Question | Chromium 135 | Firefox 128 |
+|---|---|---|
+| Sign-extension, saturating conversion, bulk memory, tail calls | yes | yes |
+| Exceptions: legacy form / new `exnref` form | yes / no | yes / no |
+| Compile a module synchronously inside a worklet | yes | yes |
+| Pass a compiled `WebAssembly.Module` in `processorOptions` | yes | yes |
+| Post one through the worklet's port | **no** (`messageerror`) | yes |
+| Synchronous compile on the main thread | up to 8 MB | 9 MB worked |
+| **Subnormals inside a worklet** | **flushed to zero** | **flushed to zero** |
+| Subnormals on the main thread | kept | kept |
+| `addModule` from `file://`: file / blob URL / `data:` URL | no / no / yes | no / yes / yes |
+| `fetch`, `TextDecoder`, `performance` inside a worklet | absent | absent |
+
+**This corrects `plan_FILTER_LAB.md` 1.1**, which says JavaScript never flushes subnormals. Inside a worklet both
+browsers treat them as zero, for JavaScript and wasm alike, in the constructor as well as in `process`.
+
+### 1.6 The IR's shape
+
+`lower_function` was wrapped and its output analysed for every script in `tests/lang/valid_*` and `runtime_*` (606 files)
+and all 16 carts, before passes.
+
+| | Language suite | Carts |
+|---|---|---|
+| Functions | 3,543 | 2,297 |
+| Blocks / instructions | 38,216 / 344,710 | 38,856 / 231,245 |
+| Functions with loops | 252 | 625 |
+| **Irreducible control flow** | **0** | **0** |
+| VRegs defined with two value classes (int, f32, f64) | 0 | 0 |
+| Largest function, in blocks | 1,804 | 268 |
+
+The detector reports a hand-made irreducible graph correctly. The carts use no float operations, indirect calls,
+try/catch, lambdas or GC operations at all.
+
+## 2. The emitter
+
+### 2.1 Files and interface
+
+- `src/wasm_writer.hpp`: LEB128, sections, type interning, code buffers. No ThinIR knowledge.
+- `src/thin_emit_wasm.{hpp,cpp}`: ThinIR to a module.
+- `src/wasm_build.{hpp,cpp}`: script source to a module (lex, parse, sema, globals, lowering, passes, emit, metadata).
+  The CLI, the tests and the browser route all call it.
+
+```cpp
+struct WasmEmitOptions {
+    enum class Memory { Own, Imported } memory;    // Own: ahead of time. Imported: load time, shares the host's memory
+    enum class Profile { Script, Audio } profile;  // Audio: @realtime entry points only, no imports allowed (2.8)
+    uint32_t globals_base, stack_bytes;            // Own: chosen by the tool. Imported: given by the host
+};
+struct WasmTrapSite { uint8_t reason; std::string detail, fn; uint32_t line, col; };
+struct WasmEmitResult {
+    std::vector<uint8_t> bytes;                    // empty on refusal
+    std::vector<std::string> refusals;             // every reason, not just the first
+    std::vector<WasmTrapSite> sites;
+    std::vector<std::string> imports;
+};
+WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>&, const CodeGenCtx&, const WasmEmitOptions&);
+```
+
+The output must be **deterministic**: the same script gives the same bytes from an x64 host, an aarch64 host and the
+emitter running inside wasm. So no iteration over unordered containers reaches the output. A test compares all three.
+
+### 2.2 Control flow
+
+- **Method:** structure the graph from its dominator tree (Ramsey, "Beyond Relooper", ICFP 2022). A loop header opens
+  a `loop`; a block with two or more forward predecessors ends a `block`; branches become `br` and `br_if`.
+- **Irreducible graphs are refused** with the function's name. None was found (1.6), but a pass could make one, so
+  the check runs after passes.
+- **No recursion in the emitter** over blocks: one language test has 1,804.
+- The entry block may itself be a loop header.
+- `Trap` terminators call the trap helper (2.7) and end in `unreachable`.
+
+### 2.3 Values and the frame
+
+- **Each VReg becomes one wasm local** of its class (i64, f32 or f64). A slice pair becomes two i64 locals. A VReg
+  defined with two classes is refused.
+- **Frame slots that only scalars touch become locals too.** `find_promotable_slots` in `opt_ssa.cpp` already decides
+  this. It moves to a shared `src/frame_slots.{hpp,cpp}`, so the SSA pass, the native tier and this emitter use one rule.
+- **Everything else** (arrays, structs, address-taken slots, string buffers, GC roots) lives in a shadow stack in
+  linear memory, addressed from a mutable `$sp` global. Functions without such slots never touch it. No filter
+  function needs it.
+- **Spill homes:** a producer with `meta.frame_off != 0` also writes its slot. The write is dropped only when nothing
+  loads that slot.
+- **Address values** stay i64 in the IR. When every use of an `IndexAddr` or `FieldAddr` result is a memory access, the
+  emitter keeps the i32 index and puts the constant part in the access's `offset`. The offset is added without
+  wrapping, so an access can fault but never wrap round.
+
+### 2.4 Memory layout
+
+**Ahead of time** (own memory, exported, fixed size, no growth):
+
+| Region | Content |
+|---|---|
+| 0 to 1,023 | Reserved: a null address reads zeros or faults, and never hits data. The trap record is at 16 |
+| Read-only data | String literals (later) |
+| Globals | The typed layout of `compute_host_globals_layout`, initial values as a data segment |
+| Host block | Audio profile: the `AudioContext`, parameters, parameter changes, events, sample buffers, state scratch |
+| Shadow stack | Grows down. Its size is the worst path of the call graph, or a fixed 1 MiB when the script recurses |
+
+The four filters have about 9 KB of globals each, so a module needs two or three 64 KiB pages.
+
+**Load time:** the module imports the web module's memory and function table. `ctx.globals_base` and the `context_t`
+are already addresses in that memory, so nothing is copied.
+
+### 2.5 Calls and natives
+
+- `CallScript` is a direct `call`. Hot reload replaces the whole module.
+- Each script function is exported by name only if it is an entry point.
+- **Natives, in order:**
+  1. **An intrinsic** (`NativeSig::intrinsic`, 5.2) becomes instructions.
+  2. **Otherwise an import** `ember.<name>` with the signature's types.
+  3. In the Audio profile an import is a refusal: `native 'tan_f64' has no wasm form in the audio profile (line 41)`.
+- At load time, `NativeSig::fn_ptr` is an index into the web module's function table. The page passes
+  `table.get(index)` as the import, so a wrong signature fails when the module is instantiated.
+- **A pitfall in native signatures:** a slice's pointer is `uint8_t*` in C++, which is i32 in wasm, not i64.
+  The interpreter already handles this (`NArgK::P`), and the import signature uses the same rule.
+
+### 2.6 Semantics that must match the native backends
+
+| Operation | Rule | Wasm |
+|---|---|---|
+| Integer arithmetic | 64-bit operation, then normalise to the type's width | `i64.*`, then `extend8/16/32_s` or a mask. `bool` masks to 8 bits |
+| `<<`, `>>` | The count is taken mod 64 at every width, then normalise | `i64.shl`, `shr_s`, `shr_u` do this |
+| `/`, `%` | Zero traps `DivByZero`; MIN with -1 traps `DivOverflow` at the operand width, for `%` too | Explicit checks first. Wasm's own traps carry no reason, and its `rem_s` returns 0 for MIN % -1 |
+| Float to integer | Truncate, saturate at the target width, NaN is 0 | `i64.trunc_sat_*`, then clamp for narrow targets |
+| Integer to float | One rounding to nearest even | `f64/f32.convert_i64_s/u` |
+| f32 arithmetic | Rounded to f32 at each step | `f32.*` |
+| Float compare | False with NaN, except `!=`; an f32 constant is rounded to f32 first; mixed widths widen | `f64.lt` and so on |
+| Float `%` | C `fmod` | Exact by definition, so a helper function in the module gives the same bits. Not needed by the filters |
+| Fused multiply-add | Never | Core wasm has none. Relaxed SIMD is not used |
+| NaN results | The sign and payload are **not** part of the contract: x64 and ARM64 already produce different default NaNs | Conformance compares any NaN as equal to any NaN |
+| Subnormals | Native keeps them, worklets flush them (1.5) | The scripts flush their own state (`fl_flush`). The native audio thread sets flush-to-zero to match (5.7) |
+
+**Look-alike instructions that are wrong:**
+- `min_f64` is `a < b ? a : b`. Wasm's `f64.min` differs for NaN and for -0. It becomes a compare and `select`.
+- `round_f64` rounds halves away from zero. Wasm's `f64.nearest` rounds them to even. It becomes a short sequence.
+- `abs`, `sqrt`, `floor`, `ceil` and `trunc` are exact matches.
+
+### 2.7 Checks, traps and budgets
+
+- **Bounds:** one unsigned compare, as native. The wasm engine's own memory check is a second fence, not a substitute:
+  it would let an index reach a neighbouring array.
+- **Traps:** a failing check calls `$trap(site, a, b)`. That writes the site id and operands to the trap record and
+  executes `unreachable`. The site table gives reason, detail, function, line and column, equal to the native
+  `debug_trap_locs` report. JavaScript catches the error and reads the record.
+- **At load time** the C++ core calls the script through a small JavaScript trampoline with `try/catch`, because C++
+  cannot catch a wasm trap. The trampoline restores the C++ stack pointer. No console native calls back into a
+  script, so no C++ frame lies between the trampoline and the trap.
+- **Budget:** the same costs at the same `BudgetCheck` operations. Ahead of time the counter is a wasm global. At load
+  time it is `context_t::budget_remaining`, because drawing natives charge it.
+- **Depth:** `DepthCheck` as native. When the call graph has no cycles and its depth fits the limit, no check can fire
+  and all of them are dropped. `@realtime` graphs never have cycles; sema enforces that.
+- **The audio budget** is per block: 200,000 units a frame, about four times the 50,000 the
+  heaviest filter (Cascade) uses. A runaway edit
+  then ends in a trap, not a hung audio thread.
+
+### 2.8 Unsupported at first
+
+**W1 supports the 23 operations that all 78 functions of the four filters lower to:** `ConstInt ConstFloat LoadFrame
+StoreFrame LoadGlobal StoreGlobal Add Sub Mul Not FAdd FSub FMul FDiv Cmp Cast CallNative CallScript IndexAddr
+BoundsCheck DepthCheck BudgetCheck StoreAddr`. Plus `Move` and `ConstBool`, which passes create.
+
+Refused until a later stage: the other integer operations (cheap; they come in W1b with the conformance matrix),
+slices, strings, structs by value, `FMod`, indirect and cross-module calls, try/catch, GC and lambdas. Refused with no
+plan: coroutines, threads, `call_raw`, keyed dispatch.
+
+**A refusal is loud.** The tool prints every reason with its line and exits 3 with no output file. At load time the
+whole module falls back to the interpreter and `ec_backend_reason()` says why, as the console JIT does.
+
+### 2.9 Validation
+
+- `verify_thin_function_for_codegen` runs before emission, as for native.
+- Tests validate every module with two independent engines: node, and Binaryen's `wasm-opt` from the emsdk.
+- The tool does not run an optimiser. The browser's own compiler does that work.
+- A `ember.meta` custom section carries the profile, the ABI version, the source hash, the parameter table and the
+  trap sites.
+
+### 2.10 Browser support
+
+The baseline is WebAssembly with sign-extension, saturating conversion and mutable globals. No SIMD, threads, 64-bit
+memory, tail calls or exceptions. Try/catch, when it comes, uses the legacy exception form, which both tested browsers
+have and the console module already relies on. Without WebAssembly the page uses the wasm2js fallback, which keeps the
+interpreter and plays lanes unfiltered.
+
+## 3. The tool
+
+```
+ember_cli emit-wasm <script.ember> <out.wasm> [--profile script|audio] [--passes default|none|LIST] [--print-sites]
+```
+
+- It sits beside the existing `emit-em`.
+- `--profile audio` requires `@realtime process_f32(ctx, frames)`, registers only the `audio_*` and math natives (as
+  `EmberModule::compileSource` does), and adds the exports of 4.2.
+- Exit codes: 0 written, 2 usage, 3 compile error or refusal.
+
+## 4. The filters on the web
+
+### 4.1 Packaging
+
+- `tools/build_filter_modules.sh` compiles `examples/filters/*_vst.ember` and writes
+  `web/console/filter_modules.js`: base64 modules plus their metadata, ASCII only.
+- It is committed. A CTest regenerates it and fails on any difference.
+- **A script rather than `.wasm` files,** because the staging step stamps script URLs with the content hash and the
+  service worker follows them. The page loads it only when a tune has a filter line.
+
+### 4.2 The module's interface
+
+| Export | Meaning |
+|---|---|
+| `memory` | The module's memory |
+| `ember_block(frames: i32) -> i32` | Fills the `AudioContext`, runs `process_f32`, returns 0. Takes i32 so the audio thread allocates no BigInt |
+| `ember_in`, `ember_out`, `ember_params`, `ember_changes`, `ember_events` | i32 globals: addresses of the host block |
+| `ember_max_frames` | 512 |
+| `ember_save`, `ember_load` | The script's `save_state` and `load_state` |
+
+The scripts still see the VST `AudioContext`: parameters, sample-accurate parameter changes and events. The same file
+runs in the VST wrapper, on the console and in the browser.
+
+### 4.3 The worklet
+
+- **One `AudioWorkletNode` per filtered lane:** one mono input and one mono output. Lane voices connect to it instead
+  of the master gain, and it connects to the master.
+- The node receives the module's **bytes** in `processorOptions` and compiles them in its constructor. Posting a
+  compiled module through the port fails in Chromium (1.5).
+- Nodes are created when a tune loads, not when a note plays.
+- **Control:** an a-rate `trig` parameter steps up by one at each onset, scheduled with `setValueAtTime`. It shares the
+  timeline of the gain ramps, so it is sample-accurate and needs no messages. `note`, `cut`, `res`, `env`, `dec`,
+  `drive` and `key` are k-rate. The processor turns changes into the `AudioContext`'s change and event lists.
+- **A trap** is caught in `process`. The lane then passes its input through, and the page logs the reason and line once.
+- **Cost:** the C++ translation took 170 to 620 ns a sample in wasm under node on this loaded host, or 1 to 3% of a
+  desktop core per lane. W3 measures the compiled Ember filters, on a phone as well if one is available.
+
+**Fallbacks.** Each logs one line and plays the lane unfiltered:
+
+| Case | Why |
+|---|---|
+| No `audioWorklet` (old browser, or not https or localhost) | The platform forbids it |
+| `addModule` fails | From `file://`, a `data:` URL is tried first; it worked in both browsers |
+| The module does not compile | Reported with the engine's message |
+| The wasm2js page | No WebAssembly |
+
+### 4.4 Bit-exactness
+
+- **`tan`, `exp` and `log` move into Ember**, in the filters' shared block: `fl_tan`, `fl_exp` and `fl_log`, in f64
+  arithmetic only. Accuracy target: relative error at most 1e-12 over the ranges used. They run at control rate (5.6),
+  so their cost is small. The compiled filters then import nothing.
+- **What is compared:** the f32 output and every bit of `save_state`, for the same input and parameter automation.
+- **Before that lands (W2)** the node harness replays a table of the library results recorded from the x64 run. So
+  every other operation is checked bit for bit from the first day, and the library question stays separate.
+- **What will not be bit-exact:** the whole mix. The web's oscillators are the browser's and native's are ours, so
+  the console's A/B test keeps its tolerances. Given the same lane input, the filter's output is exact.
+
+## 5. The filters on native
+
+### 5.1 Target and method
+
+- **Target:** three filtered lanes under **25% of one A35 core**, at the device's audio rate. The figure is the
+  increase in the audio thread's CPU time with filters on, over the same tune with filters off.
+- **2,257 cycles per sample per lane** at 1.3 GHz and 48 kHz. The clock is assumed; N0 reads the real one.
+- **Instruction counts guide the work, cycles decide it.** Divides make the two disagree (1.2).
+- The main session runs the device benchmarks. `filter_bench` prints one table: filter, quality, lanes, cycles per
+  sample, and the output hash.
+
+The steps, with instruction counts for Howl / Squelch at Quality 1:
+
+| Step | Effect |
+|---|---|
+| Today | 17,996 / 27,147 |
+| The scripts do less (5.6): the C++ floor falls | from 1,367 / 2,134 to about 700 / 1,300 |
+| The JIT gets within 1.6x of its floor (5.2 to 5.5) | **1,120 / 2,080** |
+
+**What to expect, as an estimate** (1.6x the reduced floor, 0.7 instructions per cycle, 25 cycles per divide, all
+three assumed; divide counts after 5.6):
+
+| Filter | Quality | Cycles per sample | Against 2,257 |
+|---|---|---|---|
+| Howl | 0 | about 900 | fits |
+| Howl | 1 | about 2,300 | at the limit |
+| Squelch | 0 | about 1,600 | fits |
+| Squelch | 1 | about 3,700 | **misses** |
+
+So the target looks reachable for three lanes at Quality 0, and **not for three lanes at Quality 1**. A mix may fit:
+the target is a total, and one Quality 1 lane beside two at Quality 0 is possible. N0 replaces the assumptions with
+measurements before the large N3 work starts. If a tune's lanes do not fit, the answers in order are: fewer divides,
+Quality 0 for a lane, then a user decision with the numbers. Never C++.
+
+### 5.2 Intrinsics
+
+- `NativeSig` gains `NativeIntrinsic intrinsic = None`. `ext_math` and `ext_audio` set it when they register.
+- **Pure:** `abs`, `sqrt`, `floor`, `ceil`, `trunc`, `min`, `max`, `clamp`, `lerp` (unfused), f32 and f64.
+- **Audio:** `audio_load_sample`, `audio_store_sample` (f32 and f64), `audio_get_sample_rate`, `_block_size`,
+  `_num_*_channels`, `_get_parameter`, the change and event getters, and `load_*`/`store_*`.
+- **The audio ones expand in the IR**, into ordinary loads, compares and branches with the C++ versions' exact checks
+  (null, precision, channel, index). One expansion then serves x64, ARM64 and wasm.
+- `thin_effects`, the inliner and the register allocator treat an intrinsic as what it is, not as a call.
+- **Effect:** 44 native calls a sample (Squelch) become 5, the `exp` and `tan` calls, which S1 then removes.
+
+### 5.3 Inlining
+
+- Extend `inline` to float parameters, results and operations, and to callees that themselves call.
+- For `@realtime` entry points, inline the whole call graph, callees first. It has no cycles, and a script module
+  reloads as a whole, so `inline_assume_static_module` is sound.
+- Keep each callee's `BudgetCheck`. Drop the depth checks by the proof in 2.7. Keep each instruction's source line, so
+  trap reports still name the right place.
+- A size cap applies (final function at most 4,000 instructions), with a logged reason when it stops.
+- **Effect:** removes 58 calls and 102 depth checks a sample. It also makes the hot loop a leaf, which frees the
+  caller-saved registers.
+
+### 5.4 The ARM64 audio tier
+
+A second emission path, `emit_arm64` with `CodeGenCtx::enable_opt_tier`, for functions without try/catch or GC roots:
+
+- **Registers for floats:** v8 to v15 across calls, plus v16 to v31 in leaf code. Integers as today, plus the
+  caller-saved registers in leaf code.
+- **Operands in place:** `fadd d3, d8, d9`, not three moves through v0 and v1.
+- **Compare and branch as one pair;** immediates in the instruction; `[base, index, lsl #3]` addressing.
+- **Constants** in registers when a loop uses them, otherwise from the literal pool. Today each one is built from up
+  to four moves.
+- **Bounds checks** as `cmp` and `b.hs` to a cold block. Trap code moves out of the hot path.
+- **The budget** stays in a register through a leaf loop, and is written back at exits and traps.
+
+The existing path stays the default for everything else. The tier must pass the whole language suite before any audio
+uses it, and a refusal falls back to the existing path with a logged reason.
+
+**x64** gets 5.2, 5.3 and 5.5 through the IR. It keeps its emitter: desktops have the headroom.
+
+### 5.5 Loops
+
+- **Unroll** constant loops up to 40 iterations when the body is small. The half-band is 18 after 5.6.
+- **Merge bounds checks:** checks of `base + constant` against one length keep only the smallest and largest.
+- **Batch the budget** (audio profile only): a loop with a constant count charges its total once, before it starts.
+  Units stay equal. A trap would fire at the loop's start, not inside it, so carts do not get this.
+
+### 5.6 Changes to the scripts (S1)
+
+These help every backend. **They wait for the Prism fix on `feat/filter-lab` to merge**, and each is re-checked by the
+filter lab. The floors below come from the C++ translation with the same change.
+
+| Change | Howl Q1 | Squelch Q1 | Can it be heard? |
+|---|---|---|---|
+| Today's scripts | 1,367 | 2,134 | |
+| Control rate: parameters, `exp`, `tan` and coefficients every 16 samples | 1,044 | 1,877 | The coefficients ramp linearly between points. `zipper`, `glide` and `nlref` decide |
+| Half-band with a mirrored ring and folded taps | 1,031 | 1,796 | No: the same filter, rounded in a different order |
+| Both | 698 | 1,525 | |
+| Squelch: factor once for its two solves | | 1,305 | No: the same algebra |
+
+(The control-rate figures were measured without the ramp, which adds a few instructions.)
+
+- **The 16-sample grid counts samples in the filter's state, never from the start of a block.** Otherwise `blocks`
+  fails, and the web (128-frame blocks) would differ from native (512).
+- **Fewer divides in Squelch,** counted from the source: 107 a sample today.
+  - The shared factorisation removes 40.
+  - Dividing by the constant `SQ_S` is another 20. They become multiplications.
+  - The 20 saturator divides come five at a time, and each group can share one divide (invert the product, then
+    multiply back). That saves 16.
+  - About 30 remain. Every filter's `.flab` spec must still pass.
+- **An idle rule in Ember:** after 100 ms of silent input and output below 1e-6, the script writes zeros until the
+  input or a note returns. It is counted in samples, so it is the same everywhere.
+
+### 5.7 The audio thread
+
+- **Compile on the main thread** when a tune with filters loads, one copy per lane, because globals are baked as
+  absolute addresses. (Compiling a filter takes about 3 ms on this host.) Pages are sealed before the audio thread
+  sees the pointer, and freed only after it has let go.
+- Each lane has its own `context_t`, checkpoint and globals.
+- `ScopedDenormalDisabler` (`examples/vst3_wrapper/denormal_guard.hpp`) wraps the filter calls, to match the
+  worklets (1.5).
+- **A trap** marks the lane dead. It plays unfiltered, and the main thread logs the reason and line once.
+- **No JIT** (an unsupported host): the lane plays unfiltered and says so.
+
+## 6. The console's carts on the wasm backend (plan only)
+
+**What it gains.** On the host, carts run 19 to 67 times slower on the interpreter than on the JIT
+(`plan_CONSOLE_JIT.md`), before any wasm overhead. The web pays that today. The filters' C++ translation ran in wasm
+at 0.9 to 2 times its x64 time (loaded host), so most of the gap should close. J0 measures it on three carts first.
+
+**What it needs:**
+
+1. **Operations.** Carts use 33 of the 54 ThinIR operations and none of the hard ones (1.6). Beyond W1 that is the
+   rest of the integer set, `CopyBytes`, `MakeSlice` and `StringDecrypt`, and slices as arguments.
+2. **Tier-up.** `ec_load` is synchronous. The cart starts on the interpreter at once, `WebAssembly.compile` runs in the
+   background, and the console switches at a tick boundary. Both backends share the globals, the slots and the budget,
+   and a call tree never mixes them.
+3. **Exact parity:** the same units, trap records, frame hashes and saves as the interpreter, on every cart.
+   `cart_cmp.sh` gains a wasm backend.
+4. **Budget after natives:** a drawing native that exhausts the budget must trap right after it returns, as in the
+   interpreter (RC58).
+5. **Hot swap** builds a new module. The old one is dropped with its table entries.
+6. **Safety.** A cart's module shares the console's memory. An emitter bug could therefore corrupt the console, though
+   not the page. Community carts stay on the interpreter until the differential fuzzer has run clean, the same rule as
+   the native JIT.
+7. **The wasm2js page** keeps the interpreter for good.
+
+## 7. The music integration (after `feat/music-slide-lead` merges)
+
+The surface is `plan_FILTER_LAB.md` 6.1, with these points settled:
+
+- **Tune text:** `filter <lane> <type> cut .. res .. env .. dec .. drive .. key ..`. Sections inherit it and may
+  override it. Drums take no filter.
+- **Game API:** `music_filter(lane, cut, res)`; `(lane, 0, 0)` turns it off.
+- **Records:** bits 22 and 23 of field 0 carry lane + 1, only on a lane that has a filter. Every existing stream stays
+  byte-identical. `plan_MUSIC_SLIDE.md` 5.1 says those bits are always 0, and its ABI test asserts it, so that mask
+  and that test change here.
+- **Settings** travel per tick in a new export, `ec_audio_filters()`: one fixed row per lane.
+- **Envelope, key tracking and idle** are Ember code in the shared glue (D9), driven by note events. They need new
+  parameter ids after the ones in use.
+- **Native lanes:** `mix()` sums each filtered lane into its own buffer, runs the filter over the segment, and adds
+  the result before the master gain and the compressor. Unfiltered voices take today's path exactly.
+- **The Music panel** gets a filter row per lane.
+- **First use: Cinder Run's bass,** which the user has invited ("feel free to use some filters too if you want for some
+  baselines or something"). Squelch and Howl versions are rendered beside the current bass, and the user's ear picks.
+- The filter's quality on the console (`plan_FILTER_LAB.md` D4) is set from the measured table.
+
+This stage gets its own plan, `plan_MUSIC_FILTERS.md`, when the slide lead has merged.
+
+## 8. Tests and controls
+
+### 8.1 The conformance suite (`tests/backend_conf/`)
+
+**It runs the same script on four backends and compares bits:** the interpreter, the x64 JIT, the ARM64 JIT under
+`qemu-aarch64`, and wasm under node.
+
+- **Each run prints:** the result's raw bits, or the trap's reason, detail, line, column and operands; the units used;
+  and a hash of the globals block. NaNs are made equal first.
+- **Corpus:**
+  - `tests/lang/valid_*` and `runtime_*`, 606 files;
+  - a semantics matrix: every operation at every width with edge values (MIN, -1, 0, shift counts from 0 to 127, NaN,
+    both zeros, subnormals, infinities, 2^53 +/- 1, 2^63), each trap in a call, a loop and an inlined function;
+  - the four filters (8.2);
+  - later, the carts.
+- **Skips are explicit.** `allowlist.txt` names each unsupported script and its refusal reason. A refusal that is not
+  listed fails, a listed script that starts working fails, and the number of scripts compared has a floor.
+- **The emitter's bytes** must be equal from the x64 build, the aarch64 build and the emitter inside wasm.
+- **Known gaps to expect in W0:** the interpreter's missing native shape (1.1), the fused `lerp` (1.4), and possibly a
+  float compare against an f32 immediate, which ARM64 rounds and the interpreter does not (read from the code, not
+  reproduced).
+
+### 8.2 The filters
+
+- All four, both qualities, at 44.1, 48 and 96 kHz. Input: noise, a saw bass and silence. Parameters: still, a cutoff
+  sweep, resonance steps, and torture jumps. Output and `save_state` are compared bit for bit on x64, ARM64 and wasm.
+- Blocks of 1, 128, 333 and 512 must give the same bits.
+- **In the real worklet:** `OfflineAudioContext` in Chromium renders a lane from a fixed input buffer. It must equal
+  the native output with flush-to-zero on. node cannot flush, so it is compared with native flush-to-zero off.
+- The filter lab stays the judge of whether a filter is *right*. This suite only proves that the backends agree.
+
+### 8.3 Emitter mutants
+
+A test-only build of the emitter with one deliberate fault at a time. **Each must fail the suite, in the named place:**
+
+| Mutant | Must be caught by |
+|---|---|
+| `%` without the MIN / -1 check | matrix: MIN % -1 must trap |
+| `shr_u` for a signed shift | matrix: negative shift |
+| no normalise after a 32-bit add | matrix: i32 wrap |
+| `i64.trunc_f64_s` (trapping) for the saturating form | matrix: NaN and 1e30 casts |
+| `f64.min` for `min_f64` | matrix: NaN and -0 |
+| `f64.nearest` for `round_f64` | matrix: 0.5, 2.5 |
+| `gt_u` for `ge_u` in the bounds check | matrix: index equal to length |
+| a `br` one level too shallow | language corpus: nested `break` |
+| a budget cost one too small | units comparison |
+| the trap site of the previous instruction | trap line comparison |
+| a dropped spill-home write | language corpus, after passes |
+| f64 arithmetic kept unrounded for f32 | matrix: f32 chains |
+
+The suite's own controls: a script with a deliberate per-backend difference must be reported, and an empty corpus must
+fail.
+
+### 8.4 Speed
+
+Time is printed and never gates CTest, as elsewhere in the repo. Instruction counts under QEMU are exact, so they do
+gate: each filter has a ceiling, lowered as the N stages land.
+
+## 9. Stages
+
+Each stage is one or more commits and is reviewed before the next. W and N can run side by side after W0.
+
+| Stage | Work | Done when |
+|---|---|---|
+| **W0** | Conformance runner and corpus for the interpreter, x64 and ARM64. Fix the interpreter's native shape and the fused `lerp` | The three backends agree on every script not on the allowlist. The runner's controls fail as they should |
+| **W1** | `wasm_writer`, `thin_emit_wasm` for 2.8's set, `emit-wasm`, node in the suite, the mutants | Every supported script agrees. Every mutant fails in its place. Bytes are equal from x64 and aarch64 |
+| **W1b** | The remaining integer operations | The whole integer matrix runs on wasm |
+| **W2** | The filters compiled, library calls replayed (4.4) | 8.2 passes under node |
+| **N0** | `filter_bench`; the device's clock, divide cost and a baseline | The first measured table is in section 10 |
+| **N1** | Intrinsics, for all backends | At most 5 native calls a sample. Hashes unchanged |
+| **N2** | Inlining for `@realtime` | No script calls in the hot loop. Trap lines unchanged. Hashes unchanged |
+| **S1** | The script changes of 5.6 and `fl_tan`, `fl_exp`, `fl_log`, after the Prism fix merges | All `.flab` specs pass. The compiled filters import nothing. New renders go to the user if a check moved |
+| **N3** | The ARM64 audio tier | The language suite passes on it under QEMU and on the device. Within 1.6x of the C++ floor |
+| **N4** | Loop work (5.5) | As N3, with lower ceilings |
+| **N5** | Device measurement | **Three lanes under 25% of one A35 core**, or the shortfall and the next step reported |
+| **W3** | Packaging, worklet, fallbacks, a dev page | 8.2's worklet test passes in Chromium and Firefox. Each fallback is tested |
+| **M** | Music integration (section 7), after the slide lead merges and N5 | Its own plan. Old streams byte-identical |
+| **J0** | Three carts through the load-time route, by hand | A measured speed-up, and a decision on J1 |
+| **J1** | Carts on wasm (section 6) | All carts equal to the interpreter; tier-up; fuzzer clean |
+
+- **First:** W0. Then W1 and W2, which answer the user's "pre compile straight to WASM".
+- **Any stage that changes `src/`, `extensions/` headers or `CMakeLists.txt`** rebuilds both web modules and re-stamps
+  `console/web_module_inputs.txt` once, at its end.
+
+## 10. Results
+
+To be filled in by the stages.
+
+## 11. Risks
+
+| Risk | Answer |
+|---|---|
+| Three lanes at Quality 1 miss the target | Expected (5.1). Quality is chosen per lane from the measured table |
+| The ARM64 tier has a register bug that sounds almost right | Bit-exact comparison against three other backends, and the whole language suite on the tier |
+| Control-rate smoothing is audible | The lab's `zipper` and `glide` gate it. The grid drops from 16 to 8 samples if needed |
+| Safari behaves differently | Untested here. A check on a real Safari is part of W3's "done when" if one is available; otherwise it is reported as untested |
+| The 8 MB synchronous compile limit | Filters are far below it. Carts compile asynchronously |
+| Another branch changes the filters while this one compiles them | The generated-file test fails until it is regenerated |
+| Audio and video share the ANS13's cores | N5 measures with a cart running, not in isolation |
+
+## Appendix A. How the measurements were made
+
+Scratch only; nothing was committed. Host: 16 threads, load average 6 to 11, so host times are indicative. Instruction
+counts do not depend on load.
+
+- **Builds:** Release, native and with `console/linux/toolchain-aarch64-rk3326.cmake`, each in a fresh directory.
+- **JIT cost (1.2, 1.3):** a probe follows `EmberModule::compileSource`, with options for passes, inlining and register
+  allocation. Instructions were counted with `qemu-aarch64` 9.2.3 and its `libinsn` plugin at 10 and 30 blocks of 512,
+  and subtracted. The input generator and hash cost 21 of the instructions a sample and are not removed.
+- **Pipelines:** "standard" is `constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole,cse,gvn`.
+  The last row is `inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,dce,dse,simplifycfg,spill_elim,peephole`.
+- **C++ floor:** a script rewrote each `.ember` file as C++ line by line, with the natives inlined. FNV hashes of the f32
+  output were compared.
+- **ThinIR operations:** a copy of `thin_interp.cpp` with counters and the missing native shape.
+- **Script changes (5.6):** edits to the C++ translation. They measure cost only. Their output hashes were equal to the
+  originals, but with still parameters, so that says nothing about how a sweep sounds.
+- **Library comparison (1.4):** the same generator built for each target; `GLIBC_TUNABLES` turned FMA off.
+- **IR shape (1.6):** `--wrap` on `lower_function` in `ember_cli` and `console_run`.
+- **Browsers (1.5):** a page served from localhost and opened from `file://`, results posted to a local server.

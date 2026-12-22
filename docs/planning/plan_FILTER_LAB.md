@@ -83,8 +83,10 @@ The options:
 | (b) a generator that translates the validated Ember cores mechanically into C++ for `pocket_audio.hpp` and JavaScript for an AudioWorklet, with bit-exact parity tests on the cores and tolerance tests on the glue | 3 to 9% of one A35 core | fast | **recommended** |
 | (c) a hand port into both languages | the same as (b) | the same as (b) | drifts with every change to the Ember script |
 
-**The user decides** the option, the per-lane bus or per-voice filter, and which filters reach the console first
-(section 6.6).
+**The user decided on 2026-12-22: option (a).** The filters run in Ember form everywhere: on the JIT natively, compiled
+to WebAssembly on the web. (b) and (c) are declined. The table's cost figures for (a) are superseded: the shipped
+filters cost several times more than projected, and `plan_WASM_BACKEND.md` 1.2 has the measurements and section 5 the
+way to make them fit.
 
 ## 1. Ground truth (read from the code at 2c27980, and measured)
 
@@ -113,7 +115,9 @@ The options:
 
   A filter whose state went NaN would therefore go silent for good in a DAW, with no error. The lab sees the raw
   output. It sets FTZ/DAZ itself to match the wrapper, and also runs with it off: the console's native audio thread
-  sets no FTZ (nothing under `console/native/` touches MXCSR or FPCR), and JavaScript never flushes.
+  sets no FTZ (nothing under `console/native/` touches MXCSR or FPCR). (Corrected 2026-12-22: JavaScript and wasm keep
+  subnormals on the main thread, but inside an AudioWorklet Chromium 135 and Firefox 128 flush them to zero;
+  `plan_WASM_BACKEND.md` 1.5.)
 - **`vst_dsp_harness`'s `run_plan`** (`examples/vst_dsp_harness.cpp` 353-422) hard-codes 48 kHz, 1024 frames and 2
   channels. It splits sample-accurate parameter changes and MIDI events per block, and applies each block's last
   change to the parameter array afterwards. The lab needs any rate, length and channel count, so this function is
@@ -928,7 +932,18 @@ The "Must pass" lists are part of the contract: a check that cannot tell a broke
 unrelated property is suspect. If a listed pass turns out to be impossible for a sound reason (a failure that
 cascades), the reason goes in the spec as a comment and the check leaves the list.
 
-## 6. Integration with the console's music (plan only; the user chooses)
+## 6. Integration with the console's music (option (a) chosen by the user, 2026-12-22)
+
+**Decision, verbatim, final:** "for the filter usage, I want you to use the filters directly in ember form. On
+platforms with JIT, that will be perfectly fine, and for Wassam. you were gonna need to extend our compiler tooling to
+allow us to pre compile straight to WASM assembly or finish Wasmjit".
+
+- **Option (a) (6.2) is chosen.** The generator (b, 6.3) and the hand port (c, 6.4) are **declined**. They stay below
+  as the record of what was compared, together with the recommendation the user overruled (6.5).
+- **The plan for it is `plan_WASM_BACKEND.md`:** the wasm emitter, the filters in an AudioWorklet, and the native audio
+  tier. The surface in 6.1 still stands, with the points settled in that plan's section 7.
+- **The CPU figures in 6.2 are wrong.** Measured on 2026-12-22: 17,996 to 27,147 aarch64 instructions a sample at
+  Quality 1, not 3,600 to 5,200, and the interpreter cannot run these scripts at all today.
 
 ### 6.1 The surface any option needs
 
@@ -1077,8 +1092,8 @@ filter is wanted quickly and no more will follow.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D1 | How the filters reach the console | (a), (b), (c) | (b) |
-| D2 | Filter per lane or per voice | bus, per-voice | bus |
+| D1 | How the filters reach the console | (a), (b), (c) | (b) recommended; **decided 2026-12-22: (a)** |
+| D2 | Filter per lane or per voice | bus, per-voice | bus (`plan_WASM_BACKEND.md` D8 plans for it) |
 | D3 | Which filters ship to the console first | any of the four | Howl (the filter the user named) and Squelch (bass) |
 | D4 | Quality on the console | Eco 1x, Good 2x | decided after the integration stage measures CPU on the device |
 | D5 | Howl keeps both characters | both, Classic only, Late only | both, if the `contrast` check and the user's ear agree |
@@ -1095,7 +1110,7 @@ filter is wanted quickly and no more will follow.
 | F3 | Prism. | `filter_lab_prism` |
 | F4 | Squelch. | `filter_lab_squelch` |
 | R | Full-tier reports for all four, at all three rates. The aarch64 instruction counts of each filter (Appendix A.2 recipe, run directly with `qemu-aarch64`, never through `test_qemu_aarch64.sh`). OGG renders in `/home/connor/music_work/filters/`. `docs/VST3_PLUGIN_GUIDE.md` example table rows. Results written into section 10. | Reviewed, and the renders sent to the user. |
-| I | Integration, after the user's D1-D4. | Its own plan (`plan_MUSIC_FILTERS.md`), sequenced after `feat/music-slide-lead` merges. |
+| I | Integration. D1 is decided: (a). The backend and the native audio tier come first (`plan_WASM_BACKEND.md`, stages W, N and S1). | Its own plan (`plan_MUSIC_FILTERS.md`, stage M there), sequenced after `feat/music-slide-lead` merges. |
 
 ## 8. Risks and contingencies
 
