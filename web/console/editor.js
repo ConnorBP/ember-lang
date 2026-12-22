@@ -93,7 +93,25 @@
     ['vox_pick', 'vox_pick(reach: i64) -> i64', 'what the crosshair points at within reach (1/256 block): cell + (face << 24), or -1'],
     ['vox_at', 'vox_at(x: i64, y: i64, z: i64)', 'where the next vox_spr stands (the middle of its feet)'],
     ['vox_spr', 'vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64', 'an upright picture in the world (id 0..63 sprite, 64..159 texture), hidden by blocks; returns pixels drawn'],
-    ['vox_icon', 'vox_icon(id: i64, x: i64, y: i64, flags: i64)', 'block id as an 8x8 icon at screen x, y (flag 1: 16x16)']
+    ['vox_icon', 'vox_icon(id: i64, x: i64, y: i64, flags: i64)', 'block id as an 8x8 icon at screen x, y (flag 1: 16x16)'],
+    ['body_set', 'body_set(i: i64, x: i64, y: i64, z: i64)', 'put body i (0..47) at a place in 1/256 block, feet at y, at rest'],
+    ['body_size', 'body_size(i: i64, w: i64, h: i64, flags: i64)', 'size in 1/256 block; flags 1 steps up, 2 careful, 4 floats, 8 no weight, 16 curtain'],
+    ['body_vel', 'body_vel(i: i64, vx: i64, vy: i64, vz: i64)', 'speed in 1/4096 block a tick'],
+    ['body_step', 'body_step(i: i64) -> i64', 'one tick of weight and collision; bits 1 ground, 2 hit x, 4 hit z, 8 head, 16 wet, 32 eyes wet, 64 stepped up, fallen quarter blocks from bit 8'],
+    ['body_get', 'body_get(i: i64, what: i64) -> i64', '0..2 place, 3..5 speed (1/4096), 6 block underfoot, 7 on ground'],
+    ['vox_light', 'vox_light(x: i64, y: i64, z: i64) -> i64', 'light of an air cell: lamp bits 0..3, sky bits 4..6; 0 for a block, -1 outside'],
+    ['vox_relight', 'vox_relight() -> i64', 'work off owed light (100,000 units at most); 1 when all lit'],
+    ['vox_base', 'vox_base()', 'start recording changes to the world, for vox_pack'],
+    ['vox_tidy', 'vox_tidy() -> i64', 'pack one changed chunk; returns chunks left'],
+    ['vox_pack', 'vox_pack(dst: u8[], at: i64) -> i64', 'write the changes from byte at; the end, minus the end needed, or -(2^40) when untidy'],
+    ['vox_unpack', 'vox_unpack(src: u8[], at: i64) -> i64', 'read what vox_pack wrote, checked first; the end, or -1'],
+    ['vox_path', 'vox_path(cell: i64, r: i64) -> i64', 'walk field toward a cell within r (1..24) blocks; places reached'],
+    ['vox_toward', 'vox_toward(x: i64, y: i64, z: i64) -> i64', 'next cell to step to, or -1'],
+    ['blob_save', 'blob_save(data: u8[], arg: i64) -> i64', 'hand bytes to the host: arg = slot 0..3 + 16 * length (at most 131072); save number or 0'],
+    ['blob_load', 'blob_load(dst: u8[], slot: i64) -> i64', 'stored length, 0 none, minus the length if dst is too small'],
+    ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none 1 writing 2 stored 3 failed 4 damaged), 1 length, 2 save number'],
+    ['pad_caps', 'pad_caps() -> i64', 'what the player holds: 1 left stick, 2 right stick, 4 X Y, 8 shoulders, 16 triggers, 32 D-pad, 64 clicks, 128 keyboard, 256 mouse, 512 touch'],
+    ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

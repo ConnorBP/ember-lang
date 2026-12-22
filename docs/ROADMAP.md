@@ -2651,7 +2651,7 @@ The full plan is `docs/planning/plan_BLOCK_GAME_FULL.md` (branch `spec/block-gam
 
 5. **Not known:** what showing the picture costs on the ANS13. It is the first job of Stage A.
 
-### CAIRNLIGHT Stage A: It Stays, and It Feels Solid (next)
+### CAIRNLIGHT Stage A: It Stays, and It Feels Solid (built 2026-12-22 on `spec/block-game-full`; see the TODO entry for what was left out)
 
 Plan section 6.
 

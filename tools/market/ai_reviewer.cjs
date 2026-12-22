@@ -49,6 +49,8 @@ const EMBER_NATIVES = new Set([
   'market_available', 'market_count', 'market_refresh', 'market_install',
   'vox_new', 'vox_get', 'vox_set', 'vox_box', 'vox_ball', 'vox_tex', 'vox_block', 'vox_cam',
   'vox_look', 'vox_sky', 'vox_mark', 'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon',
+  'body_set', 'body_size', 'body_vel', 'body_step', 'body_get', 'vox_light', 'vox_relight', 'vox_base', 'vox_tidy',
+  'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving',
 ]);
 
 const INJECTION_PATTERNS = [

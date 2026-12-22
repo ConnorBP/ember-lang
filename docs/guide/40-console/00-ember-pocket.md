@@ -372,26 +372,26 @@ A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays,
 
 | Signature | What it does |
 |---|---|
-| `vox_new(sx: i64, sy: i64, sz: i64) -> i64` | make an empty world and drop the old one: `sx` and `sz` 16..256, `sy` 16..64, at most 1,048,576 cells. Returns the cell count, or 0 (one log line) when the size is refused and the old world stays |
+| `vox_new(sx: i64, sy: i64, sz: i64) -> i64` | make an empty world and drop the old one: `sx` and `sz` 16..256, `sy` 16..64, at most 4,194,304 cells (256 x 64 x 256, kept whole in memory). Returns the cell count, or 0 (one log line) when the size is refused and the old world stays |
 | `vox_get(x: i64, y: i64, z: i64) -> i64` | the block at a cell: 0 for air, 0 above the world, and -1 beside or below it, so a cart can treat the edge as solid |
-| `vox_set(x: i64, y: i64, z: i64, id: i64) -> i64` | put block `id` (0 to 63) there; returns the old block, or -1 when nothing was written |
-| `vox_box(a: i64, b: i64, id: i64, over: i64) -> i64` | fill the box between cells `a` and `b`, both included. `over` -1 fills everything, 0..63 replaces only that block. Returns the cells changed |
+| `vox_set(x: i64, y: i64, z: i64, id: i64) -> i64` | put block `id` (0 to 127) there; returns the old block, or -1 when nothing was written |
+| `vox_box(a: i64, b: i64, id: i64, over: i64) -> i64` | fill the box between cells `a` and `b`, both included. `over` -1 fills everything, 0..127 replaces only that block. Returns the cells changed |
 | `vox_ball(c: i64, r: i64, id: i64, over: i64) -> i64` | the same for a ball around cell `c` with radius `r` in quarter blocks (0 to 64), clipped to the world |
-| `vox_tex(art: u8[], t: i64) -> i64` | texture `t` (0 to 95): exactly 8 x 8, in the `sprite()` text format; `.` is a hole. Returns 1, or 0 with one log line |
-| `vox_block(id: i64, side: i64, top: i64, flags: i64)` | how block `id` (1 to 63) looks: the texture of its four sides, of its top (the bottom uses the side texture), and flags |
+| `vox_tex(art: u8[], t: i64) -> i64` | texture `t` (0 to 159): exactly 8 x 8, in the `sprite()` text format; `.` is a hole. Returns 1, or 0 with one log line |
+| `vox_block(id: i64, side: i64, top: i64, flags: i64)` | how block `id` (1 to 127) looks: the texture of its four sides, of its top (the bottom uses the side texture), and flags |
 | `vox_cam(x: i64, y: i64, z: i64)` | the eye, kept inside the world |
-| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks; flag 1 turns on the far hills |
-| `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | the sky colour overhead, the colour at the horizon (also the fog), the darkness 0..3, and the radius of the light you carry |
+| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks; flag 1 turns on the far hills; flags 16 and 32 together are the field of view: 0 normal (70 degrees), 16 narrow (55), 32 wide (85) |
+| `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | the sky colour overhead, the colour at the horizon (also the fog), the night, 0 (day) to 15 (deepest), and the radius of the light you carry |
 | `vox_mark(cell: i64, crack: i64, c: i64)` | outline one cell in colour `c` and draw cracks at stage 0 to 8 on it; cell -1 clears the mark |
 | `vox_draw() -> i64` | draw the view over the whole screen. Returns 1, or 0 when there is no world |
 | `vox_pick(reach: i64) -> i64` | what the crosshair points at within `reach`: `cell + (face << 24)`, or -1. Faces: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z |
 | `vox_at(x: i64, y: i64, z: i64)` | where the next `vox_spr` stands (the middle of its feet) |
-| `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | an upright picture in the world, hidden by nearer blocks. `id` 0..63 is a sprite you made with `sprite()`, 64..159 is texture `id - 64`. Returns the screen pixels drawn, 0 when hidden |
+| `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | an upright picture in the world, hidden by nearer blocks. `id` 0..63 is a sprite you made with `sprite()`, 64..223 is texture `id - 64`. Returns the screen pixels drawn, 0 when hidden |
 | `vox_icon(id: i64, x: i64, y: i64, flags: i64)` | block `id` as an 8 x 8 icon at screen `x`, `y` (flag 1 draws it 16 x 16): for a hotbar |
 
-**Block flags** (`vox_block`, add them up): 1 liquid (opaque from outside, invisible while the eye is inside it, and `vox_pick` passes through it); 2 glowing (never shaded, and lit at level 100 when the cart uses `light()`); 4 holes (a ray passes through `.` pixels: leaves, glass, grates; without it a `.` draws as the texture's main colour); 8 not a target (`vox_pick` passes through it); 16 to 128 how far the block lights its surroundings, 0 to 15 (stored now, it takes effect in a later version).
+**Block flags** (`vox_block`, add them up): 1 liquid (opaque from outside, invisible while the eye is inside it, and `vox_pick` passes through it); 2 glowing (never shaded, and lit at level 100 when the cart uses `light()`); 4 holes (a ray passes through `.` pixels: leaves, glass, grates; without it a `.` draws as the texture's main colour); 8 not a target (`vox_pick` passes through it); 16 to 128 how far the block lights its surroundings, 0 to 15 (add `emit * 16`: a lamp, a fire; the light spreads one step less each block and every block stops it); 256 to 8,192 the shape (reserved: every block is a cube for now).
 
-**How it is shaded.** Nothing to set: a top face and the x sides are as drawn, the z sides are one step darker and a bottom face two. A face is one step darker when a block stands above the air in front of it (caves, shade under roofs and trees). `night` darkens everything by up to three steps, except within `lamp` of the eye, and one step less up to one and a half times that. A colour darkens along its own ramp: the greys down to VOID, the fires through CINDER to VOID, TIDE to STEEL. A texture whose main colour is VOID or NIGHT turns black in shade, so use colours 2 to 7 or 10 to 15 for the main colour. The last quarter of the view distance fades into the horizon colour in a dither. Textures show within 8 blocks; past that a block draws in its texture's most common colour, which stops far texture from shimmering. A block with no texture draws in MIST, so a mistake is visible. With flag 1 of `vox_look` the hills beyond the view distance (out to 56 blocks) show as a silhouette in the `high` sky colour.
+**How it is shaded.** The console lights the world itself and repairs the light round each change. Every air cell has a sky light (0 to 7: it falls straight down without loss and loses one step sideways, so caves and roofs are dark) and a lamp light (0 to 15, from blocks with an emit number, losing one a step). A face is shaded by the light of the air in front of it, blended with its neighbours so corners are soft, and by its direction (tops lightest, undersides darkest). `night` scales the sky's share down by `(15 - night) / 15`; lamps do not change. The light you carry (`lamp` of `vox_sky`) lights a face less the farther it is from the eye, up to 1.5 times that radius. Only fire, lamps and emberstone should glow. A colour darkens along its own ramp: the greys down to VOID, the fires through CINDER to VOID, TIDE to STEEL. A texture whose main colour is VOID or NIGHT turns black in shade, so use colours 2 to 7 or 10 to 15 for the main colour. The last quarter of the view distance fades into the horizon colour in a dither. Textures show within 8 blocks; past that a block draws in its texture's most common colour, which stops far texture from shimmering. A block with no texture draws in MIST, so a mistake is visible. With flag 1 of `vox_look` the hills beyond the view distance (out to 56 blocks) show as a silhouette in the `high` sky colour.
 
 A frame, in the order a cart calls it:
 
@@ -433,9 +433,38 @@ fn boot() -> i64 {
 
 **What `vox_draw` follows and ignores.** It follows `pal()` and the light plane, and ignores `camera()` and `zmode()` and does not write the depth buffer. It fills all 160 x 144 pixels; draw the HUD afterwards with `rect`, `text`, `spr` and `vox_icon`. `vox_spr` and `vox_pick` work from the camera as it is, and `vox_spr` draws nothing before `vox_draw` in the same tick. Sprites do not hide each other: draw far ones first. Flag 4 of `vox_spr` draws only where the view shows sky (the sun, the moon, smoke above a tower: it works beyond the view distance); flag 1 mirrors; flag 2 draws at full brightness.
 
-**Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1)` units: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one per 16 pixels and one per column. Every machine draws the same pixels.
+**Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1) + (hits >> 3)` units plus the light work still owed: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one plus one per column and one per 2 pixels (it was one per 16), and a change to the liquid flag of a block one plus one per 8 cells scanned. A `vox_set` that changes the light charges one plus two per cell the light visited. Every machine draws the same pixels.
 
 **Bad arguments never trap.** Numbers clamp where the table says so; a bad id, cell or texture does nothing and returns the "nothing" value, and the first misuse of each native writes one log line. The world, textures, block looks and camera survive a hot swap (so edited art shows at once: register textures and blocks in `@on_reload` too), but `vox_new` belongs in `@entry` only, because calling it on reload would erase the world. A reset, a cold start or switching cart frees the world.
+
+#### Bodies, light, saving and pads
+
+These natives (107 to 124) make a game that moves like a game and stays when you leave. All use the world of the blocks above.
+
+| Signature | What it does |
+|---|---|
+| `body_set(i: i64, x: i64, y: i64, z: i64)` | put body `i` (0..47) at a place in 1/256 block, `y` its feet, `x` and `z` its middle; at rest |
+| `body_size(i: i64, w: i64, h: i64, flags: i64)` | its width and height in 1/256 block (1 to 1,024 and 1 to 2,048); flags 1 steps up one block, 2 careful (never walks off an edge it stands on), 4 floats (rises to the surface), 8 no weight, 16 curtain (walks through leaves) |
+| `body_vel(i: i64, vx: i64, vy: i64, vz: i64)` | its speed in 1/4,096 block a tick (clamped to 4,095) |
+| `body_step(i: i64) -> i64` | one tick: weight (64 a tick, at most 2,032; in water 16 and 224), then x, z and y one axis at a time against the cells; it never ends inside a block or outside the world. Returns bits: 1 on ground, 2 hit x, 4 hit z, 8 hit head, 16 feet in water, 32 eyes in water, 64 stepped up, and from bit 8 the quarter blocks fallen when it landed (0 landing in water). A jump speed of 848 rises 1.27 blocks. Charges 24 |
+| `body_get(i: i64, what: i64) -> i64` | 0..2 place (1/256), 3..5 speed, 6 the block underfoot, 7 on ground |
+| `vox_light(x: i64, y: i64, z: i64) -> i64` | the light of an air cell: lamp in bits 0..3, sky in bits 4..6; 0 for a block, -1 outside the world |
+| `vox_relight() -> i64` | work off light owed after `vox_new`, `vox_box` or `vox_ball` (at most 100,000 units a call); 1 when everything is lit. `vox_draw` does it too, a slice at a time: loop this on a loading screen |
+| `vox_base()` | start recording what changes in the world from now (one bit a cell, a dirty flag a 16 x 16 chunk); call it once the world is built |
+| `vox_tidy() -> i64` | pack one changed chunk (5,000 units); returns how many are left. Call it every few ticks so a save is quick |
+| `vox_pack(dst: u8[], at: i64) -> i64` | write every change since `vox_base` into `dst` from byte `at`; returns the end, or minus the end that would be needed if `dst` is too small, or -(2^40) if more than 24 chunks are still untidy (call `vox_tidy`, then again) |
+| `vox_unpack(src: u8[], at: i64) -> i64` | read what `vox_pack` wrote; everything is checked first, so a bad buffer changes nothing and returns -1; returns the end |
+| `vox_path(cell: i64, r: i64) -> i64` | build a walk field toward a cell: breadth first over places a body can stand, up 1 and down 3, out to `r` (1..24) blocks; bits 8..11 of `r` make cells lit above that lamp light count as walls (creatures that shun light). Returns the places reached. Charges nodes * 4 + probes |
+| `vox_toward(x: i64, y: i64, z: i64) -> i64` | the next cell (`x \| y << 8 \| z << 16`) to step to from a cell, or -1 |
+| `blob_save(data: u8[], arg: i64) -> i64` | hand bytes to the host to keep: `arg` is the slot (0..3) plus 16 times the length (at most 131,072). Returns the save number, 0 if refused. Charges one per 8 bytes |
+| `blob_load(dst: u8[], slot: i64) -> i64` | the stored bytes: the length, 0 for none, minus the length if `dst` is too small |
+| `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
+| `pad_caps() -> i64` | what the player holds, from the first frame: bit 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 a D-pad of its own, 6 stick clicks, 7 keyboard, 8 mouse, 9 touch |
+| `leaving() -> i64` | 1 while the console waits for the cart to save before closing it (the menu chord, a closed window or a hidden tab): save at once. The host runs up to 30 more ticks and stops when a save has gone through; only carts that used `blob_save` are asked |
+
+`btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
+
+**Saving.** A cart gets 128 KB in each of four slots, kept by the host as two copies written one after the other (the older one is overwritten, so a power cut loses at most the last save), checked by a CRC, on the web in IndexedDB. Other carts' saves are never touched. A damaged slot (both copies bad) reads as state 4 and is never written over. The host hands the stored bytes over after the cart is loaded, not inside `@entry`: look for them in the first ticks. **Cost warning:** a function that names a 128 KB global array is charged 16,384 units each time it runs, and each store into it 24,576; take one slice (`let a: u8[] = buf[..];`) once per save and pass it on.
 
 ### Other
 
