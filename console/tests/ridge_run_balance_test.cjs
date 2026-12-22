@@ -105,7 +105,10 @@ async function main() {
         if (kind === 3 && m <= 100) mile100 += amt;
       }
     }
-    check(firstCoin >= 32, 'stage ' + stage + ': no coin before about 40 m, the coin magnet reaches a few metres (first at ' + firstCoin + ' m)');
+    check(firstCoin >= 32, 'stage ' + stage + ': no coin before about 40 m, the coin pull of a maxed gyro reaches a few metres (first at ' + firstCoin + ' m)');
+    let first1 = 1e9;
+    for (let seed = 1; seed <= 12; seed++) for (const [, m, , kind] of S.run({ stage, lv: [8, 8, 8, 8, 8, 1], driver: 2, seed }).line) if (kind === 2) first1 = Math.min(first1, m);
+    check(first1 >= 36, 'stage ' + stage + ': with a stock gyro (no coin pull) the first coin is at about 40 m (36 or later; the car is 3 m long) (' + first1 + ' m)');
     check(mile100 === 0, 'stage ' + stage + ': the 50 m and 100 m milestones pay nothing');
     check(early / n < 30, 'stage ' + stage + ': the first 80 m pays a skilled maxed car under 30 coins (' + (early / n).toFixed(1) + ')');
   }
@@ -121,7 +124,7 @@ async function main() {
   }
   // quick restarts with the gas held and a maxed car: the old Basalt number was 2,519 coins a minute
   // (at upgrade level 5 the gas-only car happens to get through the Crater: a known oddity of the plan, section 5, so a looser limit there)
-  for (const [stage, lim, lim5] of [[ALPINE, 250, 250], [CRATER, 150, 300], [BASALT, 150, 300]]) for (const lv of [5, 8]) {
+  for (const [stage, lim, lim5] of [[ALPINE, 250, 250], [CRATER, 150, 300], [BASALT, 150, 150]]) for (const lv of [5, 8]) {
     let coins = 0, frames = 0;
     for (let seed = 1; seed <= 12; seed++) { const r = S.run({ stage, lv: Array(6).fill(lv), driver: 0, seed }); coins += r.coins; frames += r.frames + 60; }
     const rate = coins * 3600 / frames;
@@ -172,6 +175,16 @@ fn tick() {
         tracen(load(23)); tracen(load(24)); tracen(load(8));
         return;
     }
+    if (load(44) == 2) {
+        g_lv_mag = 3; g_stage = 0; g_mode = M_PLAY;
+        g_mag_on = false; let w0: i64 = cur_gyro_wind(); let m0: i64 = mag_level();
+        g_mag_on = true;  let w1: i64 = cur_gyro_wind(); let m1: i64 = mag_level();
+        g_mode = M_GARAGE; let m2: i64 = mag_level();
+        tracen(w0); tracen(w1); tracen(m0); tracen(m1); tracen(m2);
+        return;
+    }
+    if (load(44) == 3) { g_lv_mag = 2; g_mag_on = true; g_mode = M_GARAGE; g_garage_tab = TAB_TUNE; g_garage_sel = 6; g_bank = 5; return; }
+    if (load(44) == 4) { tick_garage(); tracen(g_lv_mag); tracen(g_mag_on ? 1 : 0); tracen(g_bank); return; }
     ridge_tick();
 }
 `;
@@ -179,6 +192,13 @@ fn tick() {
   if (cart.split(head).length !== 2) throw new Error('cannot find the cart tick');
   const src = cart.replace(head, 'fn ridge_tick() {') + tail;
   const b = new TextEncoder().encode(src);
+  // the probe, one tick at a time with real button masks
+  const probe = (op, mask, slots) => {
+    const sp = M._ec_saves() >> 2;
+    M.HEAP32[sp + 44] = op; M._ec_log_clear();
+    if (M._ec_tick(mask) !== 0) throw new Error('tick: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+    return M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()).split('\n').filter((x) => x).map(Number);
+  };
   const run = (slots) => {
     M._ec_set_limits(2000000000, 2000000000, 256);
     const sp = M._ec_saves() >> 2;
@@ -203,6 +223,18 @@ fn tick() {
   check(out[13] === 1 && out[14] === 1 && out[15] === 90000, 'buying MAGWHEELS switches them on and takes 10,000: ' + out.slice(13, 16));
   check(out[16] === 8 && out[17] === 100000 - 18000, 'buying the last gyro step takes 18,000: ' + out.slice(16, 18));
   check(out[18] === 1 && out[19] === 0 && out[20] === 7, 'saving writes the MAGWHEELS level and the switch and the gyro slot: ' + out.slice(18, 21));
+  // what MAGWHEELS cost while on: the gyro winds up slower (level 3: 66%), and only in a run
+  { const o = probe(2, 0); const ratio = o[1] / o[0];
+    check(o[0] > 0 && ratio > 0.6 && ratio < 0.72, 'MAGWHEELS level 3 slow the gyro wind-up to 66%: ' + o.slice(0, 2) + ' (' + ratio.toFixed(2) + ')');
+    check(o[2] === 0 && o[3] === 3 && o[4] === 0, 'MAGWHEELS act only while driving and only when on: ' + o.slice(2, 5));
+    check(/MAG_FUEL: i64 = 5;/.test(cart) && /\(mag > 0\) \? MAG_FUEL : 0/.test(cart), 'MAGWHEELS burn 5 extra fuel a frame under gas'); }
+  // SELECT on the row switches them off and on; they cost nothing to switch; with none bought it only buzzes
+  { probe(3, 0); probe(4, 0);
+    let o = probe(4, 1 << 7);
+    check(o[0] === 2 && o[1] === 0 && o[2] === 5, 'SELECT on the MAGWHEELS row switches them off and keeps the level and coins: ' + o);
+    probe(4, 0); o = probe(4, 1 << 7);
+    check(o[0] === 2 && o[1] === 1, 'SELECT again switches them back on: ' + o);
+    probe(4, 0); probe(3, 0); M.HEAP32[(M._ec_saves() >> 2) + 44] = 0; }
   // garbage in the new slots is clamped
   ({ out } = run({ [SAVE.MAG]: 99, [SAVE.MAG_ON]: 5 }));
   check(out[6] === 4 && out[7] === 1, 'a MAGWHEELS slot out of range is clamped to level 4: ' + out.slice(6, 8));
