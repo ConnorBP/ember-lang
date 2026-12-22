@@ -73,7 +73,7 @@ jobs:
         run: |
           SDKARGS="-DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF"
           cmake -S thirdparty/vst3sdk -B build_sdk_a $SDKARGS -A x64 || cmake -S thirdparty/vst3sdk -B build_sdk_b $SDKARGS -G "Visual Studio 17 2022" -A x64 || { echo "no Visual Studio generator found"; exit 1; }
-          D=$(ls -d build_sdk_a build_sdk_b 2>/dev/null | head -1)
+          D=build_sdk_a; [ -d build_sdk_b ] && D=build_sdk_b
           cmake --build $D --config Release --target validator -j 4
           V=$(find $D -name validator.exe | head -1)
           echo "validator: $V"
@@ -228,7 +228,7 @@ jobs:
         with:
           submodules: recursive
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build libgtk-3-dev
       - name: Configure and build
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
