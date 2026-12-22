@@ -2441,6 +2441,7 @@ The spike reports ticks and units per frame at each resolution and view distance
   - One unit costs about 22 ns on wasm, 273 ns on wasm2js and 0.29 ns on the host x64 JIT.
   - A cart-side renderer that holds 60 Hz on the web must stay near 180k units a tick.
   - The frame hash matched on wasm, wasm2js, the x64 interpreter and JIT, and the aarch64 JIT under QEMU.
+  - Taking `g_vox[..]` of the 131,072-byte world costs 16,384 units (size / 8) every time, though nothing is copied. That charge is an engine follow-up in TODO.md.
 - **Candidates:**
   - A: the cart-side DDA, amortised over several ticks a frame.
   - B: a cart-side per-column renderer with span runs and y-shear pitch.

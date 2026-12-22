@@ -43,6 +43,8 @@ extension or the world format.
     a tick** (4 ms).
   - **The unit cap applies everywhere.** Every backend counts the same units and traps at the same count, so the
     budget binds on the JIT too. The device's speed does not lift it.
+  - **A fixed floor.** Taking the world slice `g_vox[..]` costs 16,384 units every time, though nothing is copied
+    (section 1).
   - **What follows.** Units are the deciding gate for A and B, and time is the deciding gate for C.
 - **Pass bar** (section 8):
   - **PASS-60** means a full frame every tick.
@@ -55,7 +57,7 @@ extension or the world format.
   - Spike carts and tools: `console/spike/blocks/`, `tools/blockspike/`.
   - The results doc `docs/planning/BLOCK_GAME_SPIKE_RESULTS.md`, with tables and renders (section 9).
   - A recommendation for the user to decide on.
-  - First renders go to the user as soon as Stage A has them (section 10).
+  - First renders go to the user as soon as Round 1 has them (section 10).
 
 ## 1. Facts that decide the result
 
@@ -76,6 +78,12 @@ Language notes from the probe, for the implementer:
 - Stores into a `u8` need `as u8` and loads need `as i64`.
 - A big world is a zero-default global, `global g_vox: u8[131072];`.
 - Pass the world as a `u8[]` parameter, taken once per tick.
+- **Taking the slice is not free: `g_vox[..]` on a 131,072-byte global costs 16,384 units (size / 8) every time.**
+  Measured with an empty tick: 3 units without it, 16,397 with it. Writes through the slice reach the global (checked
+  on the interpreter and the JIT), so nothing is copied. The charge is a metering over-charge.
+  - Taking it once a tick already uses 9% of the 180k web bar (section 2).
+  - The charge grows with the world: a 512 KB world would cost 65,536 units a tick before any work.
+  - A 1-unit charge for a view of a global array is a possible engine follow-up, outside this spike (TODO).
 - Keep hot functions at 8 argument words or fewer: a slice is 2 words. ARM64 stack arguments work since PR #63, but
   they are slower.
 
@@ -103,7 +111,19 @@ modules are the ones committed at `3a12698`. The JIT and interpreter runs used
 
 `@entry` world generation cost 2,066,302 units, out of a 10M setup budget. After 144 ticks of `dda_row` the
 framebuffer hash is `9f0ec7b2` on wasm, wasm2js, the x64 interpreter, the x64 JIT and the aarch64 JIT under QEMU.
-The same hash also came from `ember_pocket_native --headless` on x64, so the device command form works (7.5).
+
+**The device command was dry-run under QEMU with the device's own binary.** The binary was
+`/home/connor/ember-lang-ans13listen/build_ans13/ember_pocket_native`, md5 `cc53cc2b`, the same as the card's
+`ember_pocket_native_jit`. It ran as `qemu-aarch64 -cpu cortex-a35` with the buster sysroot and the stub libraries of
+`console/linux/test_qemu_oldglibc.sh`'s `make_stubs`, using
+`--headless --scripts-dir scripts --saves-dir <mktemp -d> --cart bsprobe --ticks 144`:
+
+| Run | rc | Output | Time |
+|---|---|---|---|
+| `EMBER_CONSOLE_JIT=1` | 0 | `DONE cart=bsprobe ticks=144 ... fb_fnv=9f0ec7b2`, plus `backend: jit (bsprobe)` on stderr | 0.19 s |
+| `EMBER_CONSOLE_JIT=0` | 0 | the same hash | 9.2 s |
+
+QEMU time is not device speed, but the 48x ratio with an equal hash is the kind of JIT proof 7.5 asks for.
 
 What this means:
 1. **A naive cart-side per-pixel raycaster needs 24x the budget.** Even a 10x optimisation leaves 80x72 over
@@ -171,7 +191,7 @@ flythrough as A, with integer math only. Its API fits the pinned native shapes:
 | `vox_dims(sx: i64, sy: i64, sz: i64)` | 3 ints, void | world size; index `(x * sz + z) * sy + y` |
 | `vox_mat(id: i64, top: i64, side_x: i64, side_z: i64)` | 4 ints, void | colours of material `id` 1..255 (bottom = the darker side); 0 is air |
 | `vox_cam(x: i64, y: i64, z: i64, yaw: i64)` | 4 ints, void | position in 1/256 block, yaw 0..1023 |
-| `vox_look(pitch: i64, dist: i64, mode: i64, flags: i64)` | 4 ints, void | pitch -256..256, view distance 1..64 blocks, mode 0 160x144 / 1 80x72 as 2x2 / 2 160x72 as 1x2, flags bit 0 block edges and bit 1 fog dither |
+| `vox_look(pitch: i64, dist: i64, mode: i64, flags: i64)` | 4 ints, void | pitch -256..256, view distance 1..64 blocks, mode 0 160x144 / 1 80x72 as 2x2 / 2 160x72 as 1x2. Flags: bit 0 block edges, bit 1 fog dither, bit 2 half frame (draw only one column half, so `SLICES` = 2 works as in A and B), bit 3 which half (0 even columns, 1 odd) |
 | `vox_draw(world: u8[]) -> i64` | slice, int | render into the framebuffer (the camera offset and `palmap` apply as for every draw); return the screen-centre pick `x \| y << 8 \| z << 16 \| face << 24`, or -1 for sky. If `len != sx * sy * sz`, draw nothing, return -2 and log one line |
 
 - **Where it goes:**
@@ -356,30 +376,50 @@ bottom darkest. Colours are indices of the pinned palette.
 
 ### 7.4 aarch64 under QEMU (parity, never speed)
 
-- **Stage A** uses the preview build that is on the device:
+- **Round 1** uses the preview build that is on the device:
   `EMBER_CONSOLE_JIT=1 qemu-aarch64 -cpu cortex-a35 -L ~/sysroots/debian-buster-arm64 -E LD_LIBRARY_PATH=$HOME/sysroots/debian-buster-arm64/usr/lib/aarch64-linux-gnu:$HOME/sysroots/debian-buster-arm64/lib/aarch64-linux-gnu /home/connor/ember-lang-ans13listen/build_ans13/console_run <cart> --ticks 144`.
-  This was dry-run in section 2: it prints `TIMING mean_ms max_ms` and the `fnv`.
-- **Stage B** uses the spike's device build `build_ans13_spike` (7.6), with the same command, `--backend jit`. First
+  It prints `TIMING mean_ms max_ms` and the `fnv`.
+- **The device command itself** (7.5) runs `ember_pocket_native` (SDL2). Under QEMU it also needs the stub libraries
+  that `make_stubs` builds in `console/linux/test_qemu_oldglibc.sh` (lines 65-129); prepend their directory to
+  `LD_LIBRARY_PATH`. Section 2 ran it this way. Dry-run every new device command like this before handing it to the
+  main session.
+- **Round 2** uses the spike's device build `build_ans13_spike` (7.6), with the same command, `--backend jit`. First
   run `bash console/linux/test_qemu_oldglibc.sh --build-dir build_ans13_spike`; that script is safe to run.
 - **Pass condition:** units and hashes equal the host's.
 
 ### 7.5 ANS13 (the main session runs this; do not SSH from an implementer agent)
 
 **Binaries:**
-- **Stage A (A and B carts), with no rebuild:**
+- **Round 1 (A and B carts), with no rebuild:**
   - the preview binary already on the card, `ember_pocket_native_jit` (md5 `cc53cc2b`, prototype JIT);
   - the preview `console_run` from `/home/connor/ember-lang-ans13listen/build_ans13/console_run`. With
     `EMBER_CONSOLE_JIT=1` it prints `TIMING mean_ms max_ms`, with no p99.
-- **Stage B (all candidates):** the spike build, copied as `ember_pocket_native_spike` and `console_run_spike`, so it
+- **Round 2 (all candidates):** the spike build, copied as `ember_pocket_native_spike` and `console_run_spike`, so it
   can never replace the user's playable binary.
   - Its `pocket_host.cpp` has a spike-only switch: `EMBER_CONSOLE_JIT=1` calls `ec_set_backend(0)` before the first
     load, and a `backend: jit-arm64` or `backend: interpreter (<reason>)` line goes to stderr (`ec_stat(16)`,
     `ec_backend_reason`).
   - Its `console_run` has `--backend jit --timing` (p50, p99, over 16.7).
-  - Stage B re-runs the A and B carts too, so every candidate is compared on one binary.
+  - Round 2 re-runs the A and B carts too, so every candidate is compared on one binary.
 
 **Layout:** a new folder `/storage/roms/ports/blockspike/` holding the binaries, `scripts/` (the `bs_*.ember` carts)
 and the logs. `/storage/roms/ports/emberpocket/` is not touched. Nothing is deleted on the device.
+
+**Copy manifest** (host to device, all into `/storage/roms/ports/blockspike/`):
+
+| Host file | Device name | Round |
+|---|---|---|
+| `/home/connor/ember-lang-ans13listen/build_ans13/ember_pocket_native` (md5 `cc53cc2b`) | `ember_pocket_native_jit` | 1 |
+| `/home/connor/ember-lang-ans13listen/build_ans13/console_run` | `console_run` | 1 |
+| `/home/connor/ember-lang-blocks/build_ans13_spike/ember_pocket_native` | `ember_pocket_native_spike` | 2 |
+| `/home/connor/ember-lang-blocks/build_ans13_spike/console_run` | `console_run_spike` | 2 |
+| `console/spike/blocks/carts/bs_*.ember` (the round's carts) | `scripts/` | 1, 2 |
+| `carts.txt`, `ticks.txt`, `expected.txt` (`<id> <N> <fb_fnv>`, from the host runs) | same | 1, 2 |
+
+The card already holds `emberpocket_test/cjit_r1/console_run3` (plan_CONSOLE_JIT A.4). It prints `TIMING2` with a
+p99, but it predates stack arguments: a cart with a function over 8 argument words falls back to the interpreter
+there. Use it in Round 1 only for carts whose functions all fit 8 words, and only when its run is much faster than the
+`EMBER_CONSOLE_JIT=0` run.
 
 **Commands** (POSIX sh; `time` is the shell's). Export the variable instead of prefixing it, so busybox `time` works
 too:
@@ -400,21 +440,28 @@ for C in $(cat carts.txt); do                    # carts.txt: one cart id a line
     ./console_run "scripts/$C.ember" --ticks "$N";                                                          echo "rc=$?"
   done > "run_$C.log" 2>&1
 done
-export EMBER_CONSOLE_JIT=0                       # JIT proof: the same cart on the interpreter must be much slower
-for C in $(cat carts.txt); do
-  time ./ember_pocket_native_jit --headless --scripts-dir scripts --saves-dir "$S" --cart "$C" --ticks 144; echo "rc=$?"
-done > interp_proof.log 2>&1
+for C in $(cat carts.txt); do                    # JIT proof: 144 ticks on the JIT, then on the interpreter
+  for J in 1 0; do
+    export EMBER_CONSOLE_JIT=$J
+    time ./ember_pocket_native_jit --headless --scripts-dir scripts --saves-dir "$S" --cart "$C" --ticks 144; echo "jit=$J rc=$?"
+  done
+done > jit_proof.log 2>&1
 ```
 
 **Rules:**
 - **Do not pass `--quiet`:** the `DONE ... fb_fnv=` line is the hash.
 - **Exit codes:** every `rc` must be 0. 70 is a trap: record it with the tick.
-- **JIT evidence:** a `backend: jit (<id>)` line on stderr in the JIT runs. Stage B uses `console_run_spike` with
-  `--backend jit --timing` and `ember_pocket_native_spike` in place of the two preview binaries.
-- **ms per tick** is `(real(N) - real(0)) / N`, using the median of the 3 repeats. Stage B's `console_run_spike`
+- **JIT proof.** The preview binary prints `backend: jit (<id>)` from the environment variable before `ec_load`, so
+  that line shows intent, not the result. The proof is the paired `EMBER_CONSOLE_JIT=0` run of the same cart. Its
+  per-tick time must be at least 5x the JIT run's, and its `fb_fnv` after the same tick count must be equal; run the
+  JIT side for 144 ticks as well if needed. In Round 2, `console_run_spike --backend jit` exits 3 on any fallback,
+  and `ember_pocket_native_spike` prints `backend: jit-arm64` from `ec_stat(16)` after the load. Round 2 uses
+  `console_run_spike` with `--backend jit --timing` and `ember_pocket_native_spike` in place of the two preview
+  binaries.
+- **ms per tick** is `(real(N) - real(0)) / N`, using the median of the 3 repeats. Round 2's `console_run_spike`
   gives the p99.
-- **Hashes:** `fb_fnv` after N ticks must equal the host's value for the same cart and N. The results doc lists the
-  expected values next to `carts.txt`.
+- **Hashes:** `fb_fnv` after N ticks (and after 144 in the proof runs) must equal the host's value in `expected.txt`
+  for the same cart and tick count.
 - **Optional, for the user:** a windowed run in manual mode through a ports script, with the same command but no
   `--headless`, for a look on the real screen.
 
@@ -457,8 +504,8 @@ A candidate passes on a platform when both gates hold over the whole flythrough.
 | Web wasm2js | **recorded, not a gate**. It "should" stay under the 8 ms page limit. A fail is reported for the user's decision, for example declining the game on the fallback module | - |
 | Host x64 JIT | recorded (a sanity check; expected far under) | - |
 
-- **Stage A provisional pass.** Stage A on the device has means only. A candidate passes there provisionally when its
-  mean is at most 4.4 ms, which is 8.3 / 1.9, the worst p99-to-mean ratio in plan_CONSOLE_JIT 5.4. Stage B confirms it
+- **Round 1 provisional pass.** Round 1 on the device has means only. A candidate passes there provisionally when its
+  mean is at most 4.4 ms, which is 8.3 / 1.9, the worst p99-to-mean ratio in plan_CONSOLE_JIT 5.4. Round 2 confirms it
   with the p99.
 - **Verdict per candidate:** PASS-60, PASS-30 or FAIL, separately for the device and the web (wasm). Readability is
   the user's judgement from the renders; the spike cannot settle it.
@@ -480,7 +527,7 @@ A candidate passes on a platform when both gates hold over the whole flythrough.
    - the md5 of every binary on the device.
 2. **Units table:** for each variant, units a tick (mean, p50, p99, max), `SLICES`, units a frame, `entry_units`, fits
    1M, and at most 500k at p99.
-3. **Time tables**, one per platform (wasm, wasm2js, x64 JIT, x64 interpreter, ANS13 Stage A, ANS13 Stage B): ms a
+3. **Time tables**, one per platform (wasm, wasm2js, x64 JIT, x64 interpreter, ANS13 Round 1, ANS13 Round 2): ms a
    tick (mean, p50, p99, max, over 8.3, over 16.7), ms a frame, fps, load ms.
 4. **Parity table:** world FNV, pose hashes and units on every platform, marked MATCH or DIFF.
 5. **Verdict table:** PASS-60, PASS-30 or FAIL per candidate, for the device and the web, plus the wasm2js note.
@@ -508,9 +555,9 @@ A candidate passes on a platform when both gates hold over the whole flythrough.
 | S1 | `src/` world, camera, table, path, manual mode, crosshair and target; a trivial flat-colour renderer to prove the harness end to end | world FNV equal on wasm, wasm2js, x64 and QEMU |
 | S2 | A (3.A) | the half-day time box |
 | S3 | B (3.B) | cave and overhang drawn correctly, or the artifacts recorded with renders |
-| S4 | **Stage A measurement:** host, node and QEMU for A and B; the device command list for the preview binary; first results commit with renders. **Send the pose sheets to the user right away (visible progress).** | - |
+| S4 | **Round 1 measurement:** host, node and QEMU for A and B; the device command list for the preview binary; first results commit with renders. **Send the pose sheets to the user right away (visible progress).** | - |
 | S5 | C (3.C), `SPIKE ONLY` commits: the native, the web module rebuild and stamp, the pocket_host switch, the aarch64 build and the QEMU check | if `c160` is over 8.3 ms p99 on QEMU-derived estimates, still measure on the device |
-| S6 | **Stage B measurement:** all candidates on the spike build (host, node, QEMU, device commands) | - |
+| S6 | **Round 2 measurement:** all candidates on the spike build (host, node, QEMU, device commands) | - |
 | S7 | final results doc, recommendation, TODO.md and ROADMAP updates | - |
 
 - **Merging.** Merge-ready content goes on a docs branch: the plan, the results and renders, `console/spike/` and
@@ -523,7 +570,7 @@ A candidate passes on a platform when both gates hold over the whole flythrough.
 - **The units model is static.** It charges untaken branches and whole callee bodies, so cart code can look expensive
   without running slowly, and cheap without running fast. The ns-per-unit column shows how units turn into time for
   each candidate. Do not trust units alone.
-- **The two device JITs differ.** Stage A's prototype JIT is not master's Stage 1 JIT. Stage B re-runs A and B on the
+- **The two device JITs differ.** Round 1's prototype JIT is not master's Stage 1 JIT. Round 2 re-runs A and B on the
   spike build, so the final comparison is on one binary.
 - **The device is loaded.** EmulationStation was using about 70% of one core in plan_CONSOLE_JIT 5.1. Record the load
   average, quote medians and the p99, never the max.
