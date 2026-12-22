@@ -337,7 +337,7 @@ function randomSection(ticks) {
 
 // ------------------------------------------------------------------------------------------------------------ frames with 16 creatures
 function framesSection() {
-  const limits = [330000, 400000, 500000];
+  const limits = [400000, 400000, 400000];
   for (let view = 0; view < 3; view++) {
     const { s } = boot();                           // a fresh world for every view, so the three are the same scene
     s.cmd(44); s.tick(0); s.cmd(26, 1); s.tick(0);

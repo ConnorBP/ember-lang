@@ -589,7 +589,9 @@ function lostCheck(src) {
   const bal = (q) => q.made + q.found - (q.inv + q.used + q.crated + q.bundled + q.flying);
   const d0 = bal(st);      // the satchel was filled by the test itself: the balance starts there
   for (let i = 0; i < 400; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); if (bal(st) !== d0) ok = false; }
-  return ok && st.mined >= 1;
+  // then walk over what lies there: with no room in the satchel every item must stay on the ground
+  for (let i = 0; i < 160; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); if (bal(st) !== d0) ok = false; }
+  return ok && st.mined >= 1 && st.flying >= 1;
 }
 function lineCheck(src) {
   const { s } = boot(src);
