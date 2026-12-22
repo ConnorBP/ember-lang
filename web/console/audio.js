@@ -14,6 +14,7 @@
     let muted = false, volume = 0.7;
     let pulseWave = null, noiseBuf = null;
     const voices = [];            // oldest first
+    let tie = null;               // the held lead voice a SLIDE record continues (plan_MUSIC_SLIDE 6)
     const MAX_VOICES = 8;
 
     function state() { return ctx ? ctx.state : 'none'; }
@@ -43,6 +44,7 @@
     function drop() {
       while (voices.length) killVoice(voices[0]);
       const c = ctx;
+      tie = null;
       ctx = master = comp = pulseWave = noiseBuf = null;
       anchored = false; lastF = 0;                              // a new context's clock starts near 0
       if (c && c.state !== 'closed') { try { const p = c.close(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } }
@@ -78,13 +80,18 @@
     }
 
     function killVoice(v) {
+      if (v === tie) tie = null;
       try { v.src.stop(); } catch (e) { /* already stopped */ }
       try { v.src.disconnect(); v.gain.disconnect(); if (v.filter) v.filter.disconnect(); } catch (e) { /* ignore */ }
       const i = voices.indexOf(v);
       if (i >= 0) voices.splice(i, 1);
     }
 
-    function playOne(wave, f0, f1, ms, vol, t, isMusic) {
+    // Field 0 of a record: bits 0-2 the wave, then the lead's slide flags (plan_MUSIC_SLIDE 5.1). Plain records (0..4) take the
+    // original path below with no extra node calls.
+    function playOne(w, f0, f1, ms, vol, t, isMusic) {
+      const wave = w & 7;
+      if (w > 7 && wave <= 3) { playLead(w, wave, f0, f1, ms, vol, t, isMusic); return; }
       const dur = Math.max(0.001, ms / 1000);
       const gain = ctx.createGain();
       let src, filter = null;
@@ -118,6 +125,11 @@
       src.onended = function () { killVoice(v); };
       src.start(t);
       src.stop(t + dur + 0.02);
+      limitVoices(t);
+    }
+
+    // the voice limit: the oldest voice goes first (or, with options A and B, as below)
+    function limitVoices(t) {
       if (!evenTicks && !musicFirst) { while (voices.length > MAX_VOICES) killVoice(voices[0]); return; }
       // options A and B: the voices that count are those still sounding at the new start (A); the victim is the oldest
       // music voice when there is one (B), else the oldest
@@ -133,6 +145,72 @@
         if (n <= MAX_VOICES) break;
         killVoice(firstMusic || first);
       }
+    }
+
+    // cancel-and-hold where the browser has it (it keeps the unrendered part of a running ramp); Firefox lacks it, and the
+    // sequencer's glide clamp (a glide ends before the next onset) makes the plain cancel safe in nominal timing
+    function holdParam(param, t) {
+      if (typeof param.cancelAndHoldAtTime === 'function') param.cancelAndHoldAtTime(t);
+      else param.cancelScheduledValues(t);
+    }
+    // the lead's slide records: HOLD (slurred onward), SLIDE (legato from the held voice, gliding f0 -> f1 over G s)
+    function playLead(w, wave, f0, f1, ms, vol, t, isMusic) {
+      const hold = (w & 8) !== 0, slide = (w & 16) !== 0, G = ((w >> 12) & 1023) / 1000;
+      const dur = Math.max(0.001, ms / 1000);
+      const P = Math.max(0.0002, (vol / 15) * 0.25);
+      const holdEnd = t + dur + 0.060, R = 0.030;
+      if (slide && tie && tie.wave === wave && tie.holdEnd !== null && t < tie.holdEnd) {
+        const v = tie, fr = v.src.frequency, g = v.gain.gain;
+        holdParam(fr, t);
+        fr.setValueAtTime(f0, t);
+        if (G > 0 && f1 !== f0) fr.exponentialRampToValueAtTime(f1, t + G); else fr.setValueAtTime(f1, t);
+        holdParam(g, t);
+        g.setValueAtTime(v.peak, t);
+        if (P !== v.peak) g.linearRampToValueAtTime(P, t + 0.005);
+        let end;
+        if (hold) {
+          g.setValueAtTime(P, holdEnd);
+          g.exponentialRampToValueAtTime(0.0001, holdEnd + R);
+          end = holdEnd + R;
+        } else {
+          g.setValueAtTime(P, t + 0.7 * dur);
+          g.exponentialRampToValueAtTime(0.0001, t + dur);
+          end = t + dur;
+        }
+        v.src.stop(end + 0.02);                                 // the later stop wins
+        v.peak = P; v.end = end + 0.02; v.holdEnd = hold ? holdEnd : null;
+        const i = voices.indexOf(v);                            // a continued voice is the newest, so it is the last victim
+        if (i >= 0) { voices.splice(i, 1); voices.push(v); }
+        tie = hold ? v : null;
+        return;
+      }
+      const gain = ctx.createGain();
+      const src = ctx.createOscillator();
+      if (wave === 1) src.setPeriodicWave(getPulse());
+      else src.type = wave === 2 ? 'triangle' : wave === 3 ? 'sawtooth' : 'square';
+      src.frequency.setValueAtTime(f0, t);
+      if (slide && f1 !== f0) { if (G > 0) src.frequency.exponentialRampToValueAtTime(f1, t + G); else src.frequency.setValueAtTime(f1, t); }
+      src.connect(gain);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(P, t + 0.003);
+      let end;
+      if (hold) {
+        gain.gain.setValueAtTime(P, holdEnd);
+        gain.gain.exponentialRampToValueAtTime(0.0001, holdEnd + R);
+        end = holdEnd + R;
+      } else {
+        gain.gain.setValueAtTime(P, t + 0.7 * dur);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        end = t + dur;
+      }
+      gain.connect(master);
+      const v = { src: src, gain: gain, filter: null, start: t, end: end + 0.02, music: !!isMusic, wave: wave, peak: P, holdEnd: hold ? holdEnd : null };
+      voices.push(v);
+      src.onended = function () { killVoice(v); };
+      src.start(t);
+      src.stop(end + 0.02);
+      tie = hold ? v : null;
+      limitVoices(t);                                           // (killVoice clears tie when the held voice itself is the victim)
     }
 
     // play(events, frame, musicFrom): frame (the console's frame counter, option A) and musicFrom (the index of the first

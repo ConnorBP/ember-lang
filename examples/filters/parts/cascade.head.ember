@@ -1,0 +1,25 @@
+// cascade_vst.ember -- "Cascade": a model of the Moog transistor ladder filter (four buffered one-pole stages in a
+// feedback loop, 24 dB/oct, resonance that sweeps up to self-oscillation, and the loss of passband gain as the
+// resonance rises). A VST3 script for the Ember VST wrapper and the filter lab (docs/FILTER_LAB.md,
+// docs/planning/plan_FILTER_LAB.md section 4.2).
+//
+// Sources (maths only; no third-party code): R. A. Moog, US patent 3,475,623 (1969); T. Stilson and J. O. Smith,
+// "Analyzing the Moog VCF with considerations for digital implementation", ICMC 1996; A. Huovilainen, "Non-linear
+// digital implementation of the Moog ladder filter", DAFx-04; T. Stinchcombe, "Analysis of the Moog Transistor
+// Ladder and Derivative Filters", 2008; V. Zavalishin, "The Art of VA Filter Design" (trapezoidal integration,
+// zero-delay feedback, pole mixing).
+//
+// Model: four buffered one-pole sections 1/(1+s) with u = x - K y4, so LP24 = 1/((1+s)^4 + K), K_crit = 4 and the
+// loop self-oscillates at the cutoff. Each stage runs the saturator fl_tanh on its input difference (Huovilainen's
+// form), solved per sample by linearising each saturator at the previous sample's operating point (secant gain)
+// and solving the resulting linear zero-delay system exactly.
+//
+// Parameters (ids are fixed across the four filters):
+//   0 Cutoff 20..20000 Hz   Calibration: the frequency at which the linear model self-oscillates at threshold.
+//   1 Resonance 0..1.1      1.0 = threshold (K = 4); above it the saturators bound the oscillation.
+//   2 Drive 0..1            Input gain 10^(24 Drive/20), output makeup 10^(-12 Drive/20).
+//   3 Mode 0..3             0 LP24, 1 LP12, 2 BP12, 3 HP24 (the stage outputs mixed, feedback from the fourth stage).
+//   4 Comp 0..1             Input gain 1 + Comp K: restores the passband that resonance takes away (0 = as built).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   6 CVDepth               Reserved for the CV input; no effect in this build.
+//   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)

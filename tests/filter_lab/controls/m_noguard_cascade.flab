@@ -1,0 +1,11 @@
+# m_noguard_cascade: Cascade without the non-finite guards in the glue. One infinite or NaN input sample poisons the state for good.
+# nonfinite must fail; the rest of the filter is unchanged.
+filter m_noguard_cascade.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Comp=0 Mode=0
+model cascade
+signal ms multisine spectrum=pink level=-60 period=65536 periods=4 settle=2 lines=48
+expect nonfinite FAIL
+check nonfinite Quality=0,1
+check response  signal=ms Cutoff=1000 Resonance=0,0.5 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
+check blocks

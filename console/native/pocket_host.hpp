@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ember_console.hpp"
+#include "input_script.hpp"
 #include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
@@ -50,6 +51,8 @@ struct Options {
     bool quiet = false;
     bool fullscreen = false;
     bool no_audio = false;
+    bool interp = false;        // --interp: every cart on the interpreter
+    bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);
@@ -64,16 +67,22 @@ struct Options {
     bool look_explicit = false;    // --display was given
     bool calm = false;             // --calm / EMBER_POCKET_CALM=1: the Calm flash gain (never changes headless pixels)
     bool calm_explicit = false;    // --calm was given
+    bool status = true;            // --status on|off / EMBER_POCKET_STATUS: the handheld status bar (only with --border handheld); default on
+    bool status_explicit = false;  // --status was given
     std::string dump_screen_state; // --dump-screen-state PATH: the final screen state (see write_screen_state)
 };
 
 // ---- Cart lookup & loading ----
+// What a disk directory's .market_meta.json says about a cart (the JIT trust rule, pocket_backend.hpp).
+enum class MarketRecord { None, Official, Community, Unreadable };
+
 struct CartSource {
     std::string id;
     std::string src;
     bool is_bootloader = false;
     bool from_disk_override = false;
     bool is_official_market = false;
+    MarketRecord market_record = MarketRecord::None;   // set by find_scripts_dir_file (offline: no MarketHost needed)
     bool from_embedded = false;
     bool from_direct_file = false;
     std::string market_slug;
@@ -83,7 +92,7 @@ struct CartSource {
     std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
 };
 
-bool parse_input_spec(const std::string& spec, std::map<int, int>& out);
+bool parse_input_spec(const std::string& spec, std::map<int, ember::console::ScriptFrame>& out);
 
 // --pointer-script: "t:x,y,s;..." with s = d (down), m (move) or u (up); window pixels; entries of one tick keep their order.
 struct PointerEvent { int tick = 0; int x = 0; int y = 0; char kind = 'd'; };
@@ -102,6 +111,10 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
 void quarantine_bootloader_override(const std::string& override_dir, const std::string& override_path, bool quiet);
 void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed);
 bool save_cart_saves(const std::string& saves_dir, const CartSource& cart);
+// The name the status bar shows for a running cart: its catalog title, else its id; empty for the launcher (the bar shows the wordmark).
+std::string cart_display_title(const CartSource& cart);
+// EMBER_POCKET_STATUS_ROOT (tests): the directory that replaces every status source; empty when unset.
+std::string status_root_from_env();
 void flush_console_log(bool quiet);
 bool write_lit_ppm_3x(const std::string& path);
 uint32_t fnv1a_32(const uint8_t* data, size_t len);

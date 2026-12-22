@@ -180,7 +180,7 @@ done
 echo "== [4/6] real SDL2 2.0.9 (dummy video/audio) on the 720x720 ANS13 window"
 win="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sdl_sv" --width 720 --height 720 --border handheld --seed 42 --ticks 5 --dump-window-ppm "$TMP/sdl720.ppm" 2>&1)" || { echo "$win" >&2; echo "FAIL: SDL run" >&2; exit 1; }
 echo "$win" | grep -E 'WINDOW|warning' || true
-echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,72,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
+echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,104,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
 hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0")"
 sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0")"
 hf="$(echo "$hl" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"; sf="$(echo "$sd" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"

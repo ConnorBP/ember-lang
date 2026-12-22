@@ -68,6 +68,8 @@ fi
 # ... and again from the variables themselves, in case tr is missing or the value came from the environment.
 EMBER_POCKET_DISPLAY="${EMBER_POCKET_DISPLAY%$'\r'}"
 EMBER_POCKET_BORDER="${EMBER_POCKET_BORDER%$'\r'}"
+EMBER_POCKET_STATUS="${EMBER_POCKET_STATUS%$'\r'}"
+EMBER_POCKET_CLOCK="${EMBER_POCKET_CLOCK%$'\r'}"
 EMBER_POCKET_TRIAL_SECS="${EMBER_POCKET_TRIAL_SECS%$'\r'}"
 EMBER_POCKET_GPTOKEYB="${EMBER_POCKET_GPTOKEYB%$'\r'}"
 EMBER_POCKET_STOP_ES="${EMBER_POCKET_STOP_ES%$'\r'}"
@@ -313,8 +315,19 @@ fi
 # 640x480 (R36S): 3x = 480x432. Both are chosen by the binary from the real window size.
 BORDER="${EMBER_POCKET_BORDER:-handheld}"
 LOOK="${EMBER_POCKET_DISPLAY:-soft}"
-# A typo must not stop the port from starting (the binary exits 2 on a bad --display or --border): fall back to the defaults.
+# The status bar above the picture (time, Wi-Fi, battery; docs/planning/plan_STATUS_BAR.md). on by default; EMBER_POCKET_STATUS=off in ember.conf turns it off.
+STATUS="${EMBER_POCKET_STATUS:-on}"
+# A typo must not stop the port from starting (the binary exits 2 on a bad --display, --border or --status): fall back to the defaults.
+case "$STATUS" in on|off) ;; *) echo "warning: ignoring EMBER_POCKET_STATUS='$STATUS' (expected on or off)" >&2; STATUS=on ;; esac
 case "$BORDER" in handheld|full) ;; *) echo "warning: ignoring EMBER_POCKET_BORDER='$BORDER' (expected handheld or full)" >&2; BORDER=handheld ;; esac
+# The bar's clock is 24-hour unless EMBER_POCKET_CLOCK=12 (ember.conf), or EmulationStation's own "12-hour clock" setting is on.
+# ASSUMPTION, to be confirmed on the device: the key is ClockMode12 in es_settings.cfg, written as <bool name="ClockMode12" value="true" />.
+if [ -z "$EMBER_POCKET_CLOCK" ]; then
+  for ES_CFG in /storage/.emulationstation/es_settings.cfg /storage/.config/emulationstation/es_settings.cfg "$HOME/.emulationstation/es_settings.cfg"; do
+    if [ -f "$ES_CFG" ] && grep -q 'name="ClockMode12" value="true"' "$ES_CFG" 2>/dev/null; then EMBER_POCKET_CLOCK=12; break; fi
+  done
+fi
+case "$EMBER_POCKET_CLOCK" in 12|24) export EMBER_POCKET_CLOCK ;; *) unset EMBER_POCKET_CLOCK ;; esac
 case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
 
 # Safety timer (see the top of this file). Armed only when no connected joystick has a mapping (section 4) and pad_ok does not exist.
@@ -391,12 +404,13 @@ RC=0; ELAPSED=0; FIRED=0
 run_game() {
   local label="$1" look="$2" t0 pid wd=""
   shift 2
-  echo "  start ($label): $BIN --fullscreen --border $BORDER --display $look $*"
+  echo "  start ($label): $BIN --fullscreen --border $BORDER --display $look --status $STATUS $*"
   t0=$SECONDS
   "$BIN" \
     --fullscreen \
     --border "$BORDER" \
     --display "$look" \
+    --status "$STATUS" \
     --scripts-dir "$GAMEDIR/scripts" \
     --saves-dir "$GAMEDIR/saves" \
     "${MARKET_ARGS[@]}" "$@" &
@@ -428,6 +442,14 @@ run_game() {
 run_game "normal" "$LOOK"
 # A start that dies at once (for example SDL_Init failing because the audio device cannot be opened) is retried: first without audio,
 # then, if the look was not already "off", with the flat picture. Each attempt is logged.
+if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then
+  # A fatal signal (status above 128) or a crash record from the JIT guard is not an audio problem: retry once with the same options,
+  # audio kept. The guard grants exactly one interpreter load after a JIT boot crash, and that load should not also be silent.
+  if [ "$RC" -gt 128 ] || [ -e "$GAMEDIR/saves/jit.crashed" ]; then
+    echo "  the start crashed (status $RC): retrying once with the same options"
+    run_game "retry, same options" "$LOOK"
+  fi
+fi
 if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then
   echo "  the start failed at once: retrying without audio"
   run_game "no audio" "$LOOK" --no-audio

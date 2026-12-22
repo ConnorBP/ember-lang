@@ -1591,3 +1591,5 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-mkt-rank-2 td { color: #e2e8f0; font-weight: 700; }
 .ep-mkt-rank-3 td { color: #fdba74; font-weight: 700; }
 .mono { font-family: var(--mono); }
+.keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
+.keymap .km-mouse[hidden] { display: none; }

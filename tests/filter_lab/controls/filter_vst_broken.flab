@@ -1,0 +1,18 @@
+# The broken copy of filter_vst (alpha 12% too large) must FAIL the response checks and still pass the
+# checks that do not depend on the response curve.
+filter filter_vst_broken.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+
+expect response FAIL
+expect resonance FAIL
+check response   signal=ms Cutoff=50,1000,15000 Q=0.7071,2,10 tol_db=0.05 tol_deg=0.5
+check resonance  signal=ms Cutoff=1000 Q=2,5,10 tol_db=0.05 tol_cents=1 tol_q=0.01
+check dc         max_dbfs=-80
+check stability  seconds=2
+check blocks
+check precision
+check channels
+check reload

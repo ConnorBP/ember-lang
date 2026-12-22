@@ -788,8 +788,7 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
     g_current_keyed_runtime = &inst;
     ctx.last_trap = TrapReason::None;   // F150: no stale reason from a prior call
     ctx.last_error.clear();
-    ctx.pending_trap = TrapReason::None;   // GA-SAFE-03: nor a stale pending trap
-    ctx.pending_detail.clear();
+    clear_pending_trap(&ctx);   // GA-SAFE-03: nor a stale pending trap
     // GA-SAFE-03: extension stores charge this context's quota for the call.
     // Restored on both exits below (manual: the trap path longjmps back here).
     context_t* const prev_store_ctx = tls_store_context;
@@ -1121,8 +1120,7 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     g_current_keyed_runtime = &inst;
     ctx.last_trap = TrapReason::None;
     ctx.last_error.clear();
-    ctx.pending_trap = TrapReason::None;            // GA-SAFE-03
-    ctx.pending_detail.clear();
+    clear_pending_trap(&ctx);                       // GA-SAFE-03
     context_t* const prev_store_ctx = tls_store_context;   // restored on both exits
     tls_store_context = &ctx;
     ctx.has_checkpoint = true;                      // F181: always

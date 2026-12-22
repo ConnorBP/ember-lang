@@ -1,0 +1,14 @@
+# m_noos_howl: Quality 1 runs the 1x path while still using the 2x coefficients and reporting 35 samples of latency.
+# The linear response at Quality 1 (which the model computes at 2 fs), the alias rule and the latency check must fail.
+filter m_noos_howl.ember
+rates 48000
+set Drive=0 Quality=1 Output=0 Bypass=0 Mode=0
+model howl
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect response FAIL
+expect alias FAIL
+expect latency FAIL
+check response  signal=ms Character=1 Cutoff=2000 Resonance=0.5 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
+check alias     Character=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-24
+check latency   Bypass=1
+check blocks

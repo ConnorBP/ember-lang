@@ -1,0 +1,53 @@
+// delay8 -- filter_lab control: an exact 8-sample delay per channel, get_latency() = 8.
+// Proves the phase estimate (-2 pi f 8 / fs) and the latency check.
+global d8_buf: f64[128] = [0.0; 128];
+global d8_pos: i64 = 0;
+
+@realtime
+fn d8_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            let slot: i64 = ch * 16 + (d8_pos & 15);
+            let y: f64 = d8_buf[slot];
+            d8_buf[slot] = x;
+            // slot holds the sample written 16 calls ago; read 8 back instead
+            let back: i64 = ch * 16 + ((d8_pos + 8) & 15);
+            let yy: f64 = d8_buf[back];
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, yy); } else { audio_store_sample(ctx, ch, i, yy as f32); }
+            ch = ch + 1;
+        }
+        d8_pos = d8_pos + 1;
+        i = i + 1;
+    }
+}
+
+@plugin("delay8", "Ember", "1.0.0", "Fx")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { d8_run(ctx, frames, 0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { d8_run(ctx, frames, 1); }
+
+fn get_latency() -> i64 { return 8; }
+fn get_tail() -> i64 { return 8; }
+
+fn save_state() -> i64 {
+    let buf: i64 = audio_state_buffer(129 * 8);
+    if (buf == 0) { return 0; }
+    let mut k: i64 = 0;
+    while (k < 128) { store_f64(buf, k, d8_buf[k]); k = k + 1; }
+    store_f64(buf, 128, d8_pos as f64);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 129 * 8) { return; }
+    let mut k: i64 = 0;
+    while (k < 128) { d8_buf[k] = load_f64(ptr, k); k = k + 1; }
+    d8_pos = load_f64(ptr, 128) as i64;
+}

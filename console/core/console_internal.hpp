@@ -34,6 +34,7 @@ struct TuneSection {
     char name[16] = {};
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    int glide = 60;   // ms a "~" slide takes (plan_MUSIC_SLIDE 3.2)
     uint8_t row[4][kTuneRow] = {};
     int len[4] = {0, 0, 0, 0};
     uint8_t chords[kMaxTuneBars] = {};
@@ -48,6 +49,7 @@ struct Tune {
     char name[24];
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    int glide = 60;
     uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
     int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
     uint8_t chords[kMaxTuneBars];
@@ -62,6 +64,9 @@ struct Music {
     bool on = false, paused = false;
     Tune t;
     int s = 0, k = 0, q = 0, mv = 15, ar = 0, a0 = 0, a1 = 0, a2 = 0, last = -1;   // q: ticks the arpeggio and drums rest
+    int ls_f = 0;                         // the last lead frequency sequenced (plan_MUSIC_SLIDE 4.1)
+    bool ls_tie = false;                  // the last lead onset carried HOLD
+    bool ls_slur = false;                 // the lead step just played was "~"
     uint32_t bar_count = 0;               // 0-based bar index incremented on bar boundaries (reset on new tune)
     uint32_t vary_bar = ~0u;              // bar_count for which vary_buf was generated (~0u = needs refresh)
     int vary_b = -1;                      // bar-in-loop index (0..7) for which vary_buf was generated
@@ -98,6 +103,7 @@ struct Device {
     uint8_t palmap[kPaletteSize];
     Sprite bank[kMaxSprites];
     uint32_t btn_now = 0, btn_prev = 0;
+    int8_t axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127, latched per tick (ec_tick_ex)
     int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields];
     int aq_n = 0;
     int aq_music = kMaxAudioEvents + kMusicEvents;   // index of the first sequencer record in this window (past the end: none)
@@ -130,13 +136,13 @@ struct Device {
 
 Device& device();
 // Cold-start reset (2.13): fb 0, pen 7, camera 0, cursor 0, text scale 1, identity palette map, all sprites
-// empty, input 0, voice (0, 8), frame 0, rng = seed (or 0x12345678), depth state cleared (zm 0, pen depth 0,
+// empty, input 0 (buttons and stick axes), voice (0, 8), frame 0, rng = seed (or 0x12345678), depth state cleared (zm 0, pen depth 0,
 // buffer 0, counter 0, every depth map gone), display block {1, 100, 0, ...}, light plane off
 // (lp all 255, draw light 255). Saves, log and audio are untouched.
 void device_reset(uint32_t seed);
 void device_clear_audio();
 // Latch one tick of input and advance the frame counter (2.4, 2.12).
-void device_begin_tick(uint32_t buttons);
+void device_begin_tick(uint32_t buttons, const int axes[4]);
 // One sequencer run, after a tick's @on_tick returned without a trap: appends 0..6 records after the cart's.
 void device_music_tick();
 // Hot swap, after migrate and before @on_reload: empties the bad-text ring and stops music whose tune the new
@@ -150,7 +156,7 @@ void device_log_clear();
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
 extern const uint8_t kPaletteRGBA[64];
 
-// Registers the 89 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 90 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);
@@ -161,7 +167,7 @@ int runtime_load(const char* src, size_t len, int flags);
 // Non-destructive dry-run compile validation (used by market download verification).
 bool runtime_validate_source(const char* src, size_t len);
 int runtime_load_bad_length();
-int runtime_tick(int buttons);
+int runtime_tick(int buttons, const int axes[4]);
 int runtime_resume();
 int runtime_reset();
 void runtime_set_limits(int tick_budget, int setup_budget, int max_depth);

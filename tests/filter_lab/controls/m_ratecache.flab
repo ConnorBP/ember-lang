@@ -1,0 +1,13 @@
+# MUTANT: the sample rate is read on the first block only. Must fail rate_change (each other check starts
+# a fresh plan at one rate, so they cannot tell).
+filter m_ratecache.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+expect rate_change FAIL
+check response signal=ms Cutoff=50,1000 Q=0.7071,2 tol_db=0.001 tol_deg=0.01
+check cutoff signal=ms vs=set Cutoff=1000 Q=0.7071 tol_cents=0.5
+check blocks
+check reload
+check rate_change
