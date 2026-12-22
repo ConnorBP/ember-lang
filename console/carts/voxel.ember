@@ -888,9 +888,9 @@ global g_nwb: i64 = 18;
 global ready: bool = false;
 
 global rows: i64 = 144;                  // 144 rows, or 72 (START): the shader only works on these
-global px: f32 = 60.5;                   // where you are, in blocks
-global py: f32 = 26.0;
-global pz: f32 = 66.0;
+global px: f32 = 60.5;                   // where you are, in blocks (the start is Cairnlight's spawn, facing the cairn)
+global py: f32 = 18.7;
+global pz: f32 = 68.5;
 global turn: f32 = 0.0;                  // radians; 0 looks along +z
 global tilt: f32 = 0.0;
 global hour: f32 = 10.0;
@@ -1032,7 +1032,7 @@ fn hud() {
 
 @entry
 fn start() {
-    tilt = neg(0.25);
+    tilt = 0.0;
     emit_init();
     gen_init_noise();
 }

@@ -1,0 +1,60 @@
+// VOXEL (small) - a little block world, a ray walk through it, on the GPU. This is the short version of console/carts/voxel:
+// the world is a 16 x 8 x 16 grid, `walk` steps the ray from block to block and the shader colours the block it hits.
+// The camera turns by itself; press A to put a block in front of you.
+@grid(16, 8, 16) global world: u8[2048];
+global t: f32 = 0.0;
+global eye: vec3;                  // where you are
+global at: vec3;                   // what you look at (a point)
+
+// the first block on the way from `from` along `dir`: its id (0 for none) and how far it was
+struct Hit { id: i64; far: f32; side: i64; }
+
+fn walk(w: u8[], from: vec3, dir: vec3) -> Hit {
+    let mut x: i64 = floor(from.x) as i64;
+    let mut y: i64 = floor(from.y) as i64;
+    let mut z: i64 = floor(from.z) as i64;
+    let ix: f32 = 1.0 / max(abs(dir.x), 0.0001);        // distance along the ray for one whole block in each direction
+    let iy: f32 = 1.0 / max(abs(dir.y), 0.0001);
+    let iz: f32 = 1.0 / max(abs(dir.z), 0.0001);
+    let mut tx: f32 = (dir.x > 0.0 ? 1.0 - fract(from.x) : fract(from.x)) * ix;   // to the next block edge
+    let mut ty: f32 = (dir.y > 0.0 ? 1.0 - fract(from.y) : fract(from.y)) * iy;
+    let mut tz: f32 = (dir.z > 0.0 ? 1.0 - fract(from.z) : fract(from.z)) * iz;
+    let mut far: f32 = 0.0;
+    let mut side: i64 = 0;
+    for (let mut i: i64 = 0; i < 40; i += 1) {
+        if (tx < ty && tx < tz) { far = tx; tx += ix; x += dir.x > 0.0 ? 1 : -1; side = 1; }
+        else if (ty < tz) { far = ty; ty += iy; y += dir.y > 0.0 ? 1 : -1; side = 0; }
+        else { far = tz; tz += iz; z += dir.z > 0.0 ? 1 : -1; side = 2; }
+        let id: i64 = w[x, y, z] as i64;
+        if (id != 0) { return Hit { id: id, far: far, side: side }; }
+    }
+    return Hit { id: 0, far: far, side: 0 };
+}
+
+@shader
+fn blocks(x: f32, y: f32) -> i64 {
+    let fwd: vec3 = normalize(at - eye);
+    let right: vec3 = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
+    let up: vec3 = cross(right, fwd);
+    let dir: vec3 = normalize(fwd + right * ((x - 80.0) / 100.0) + up * ((72.0 - y) / 100.0));
+    let h: Hit = walk(world, eye, dir);
+    if (h.id == 0) { return lit(6, 100); }                                   // sky
+    let shade: i64 = h.side == 0 ? 100 : (h.side == 1 ? 75 : 55);           // tops bright, sides darker
+    return lit(h.id + 8, shade - (h.far * 3.0) as i64);
+}
+
+@on_tick
+fn tick() {
+    if (frame() == 0) {
+        for (let mut z: i64 = 0; z < 16; z += 1) { for (let mut x: i64 = 0; x < 16; x += 1) {
+            world[x, 0, z] = 3 as u8;                                          // a floor
+            if ((x * 7 + z * 5) % 9 == 0) { world[x, 1, z] = 1 as u8; world[x, 2, z] = 2 as u8; }   // pillars
+        } }
+    }
+    t += 0.02;
+    eye = vec3(8.0 + cos(t) * 6.0, 3.5, 8.0 + sin(t) * 6.0);
+    at = vec3(8.0, 1.5, 8.0);
+    if (btnp(4)) { world[8, 1, 8] = 4 as u8; }
+    shade(blocks);
+    color(7); cursor(4, 4); text("VOXEL");
+}
