@@ -1,99 +1,112 @@
 // ROMI'S CASTLE - the Undercroft's rooms (wing C): U2 Wine Cellar, U1 Cellar Stair, U3 Cistern, U6 Root Tunnel, U5 Cobweb Hall (room indexes 11..15, zone 4).
-// THE UNDERCROFT BUILDER OWNS THIS FILE (and the Undercroft's tests). Every room below is a plain walkable STAND-IN: a floor, the doorways the map needs, one mote or
-// a shrine, so the whole castle can be walked end to end today. Replace a literal, keep its doorways (see the list), keep or move its entities (HUB_ENTS_C).
+// THE UNDERCROFT BUILDER OWNS THIS FILE (and the Undercroft's tests). The rooms below are built (the kit's stand-ins are gone); the kit's rules still hold: the doorways below are fixed by the neighbours,
+// the entities are rows of HUB_ENTS_C, the wing's own code is in the hooks at the end of the file.
 //
-// What this wing is for (plan 2.2): U2 the way down (a 3-tile ink pool, a Rattlepot, the mote under a plank), U1 save lantern 3 and the hatch shortcut to the Garden Gate
-// (the arch below is that door: id 21), U3 the Glide gate (the 16-tile ink pool, an Inkspout, a hole in the floor west of the pool to U6), U6 the veil shortcut back to U1 and two Dustlings,
-// U5 the Cobwarden, who gives DASH (the stand-in holds the Dash shrine; keep it as the reward when the boss is built: EK_SHRINE with parameter 2, or call hub_shrine(AB_DASH)).
+// The Undercroft is the DOWN wing: dark, wet, rooty. Its zone art (hub_art_under, called from hub_zone_art in hub_style.ember) gives the decor characters:
+//   1 wine rack (2x2 tiles)   2 barrel (2x2)   3 hanging lamp (1x2, a light)   4 web corner (2x2)   5 wall candle (a light)   6 hanging roots (1x2)   7 bones
+//   i  INK: a tile of kind 12 that hurts like a thorn and bounces Romi to the room's safe point (the model reads it as a thorn: see the "model:" comment in hub_c_kinds)
+//   the other characters are the castle's (# stone, = lip, - plank, ^ thorn roots, c cobweb, v veil, x chalk)
+//
+// What each room is for (every one has its own idea; the plan's section 2.2 gave the skeleton):
+//  U2 Wine Cellar    the way down. A 3-tile ink pool, a drop to the Cellar Stair, and a Rattlepot that hops at Romi: stand west of the pool and it jumps in and sinks. Above the aisle a rack of
+//                    planks (24 px a step) climbs to a shelf with a starmote under an Inkspout's drip: the high road also skips the pool and the pot.
+//  U1 Cellar Stair   save lantern 3 and the cellar hatch. A tall well with two stairs that meet under the ceiling gap: the west one is walked by two Candlesnails (fight or step round), the east one is
+//                    hung with cobweb (burn it, or it halves every jump). The hatch door to the Garden Gate is behind a chalk wall: two sparkles open it (a shortcut home, one way).
+//  U3 Cistern        the Glide gate: a 13-tile pool of ink between the east ledge and the hole in the floor that drops to the Root Tunnel. Two Inkspouts drip across the glide; a starmote hangs high
+//                    over the middle (the east wall's two steps give the high launch, and the mote is on that arc).
+//  U6 Root Tunnel    a 3-tile roof: tap hops only. Two Dustlings, cobweb roots under the roof, and a starmote on a floor pocket between two thorn patches. At the east end the Hush veil: seen now,
+//                    crossed with Dash (a shortcut back to the Cellar Stair). A shaft in the west climbs to the Cistern.
+//  U5 Cobweb Hall    the Cobwarden's hall; the Dash shrine is its reward.
 //
 // Doorways, fixed by the neighbours (do not move): U2 west rows 13-14 (to U3 east), U2 floor gap columns 9-10 (to U1 ceiling), U1 ceiling gap columns 9-10, U1 west rows 13-14 (to U6 east),
 // U3 east rows 13-14, U3 floor gap columns 2-3 (to U6 ceiling), U6 ceiling gap columns 2-3, U6 west rows 13-14 (to U5 east), U6 east rows 13-14 behind a veil (to U1 west), U5 east rows 13-14.
-// The way into U2 from the Foyer is the arch at column 16 (door 20) and U2 can always be left that way: nothing here may need Dash or Hover to reach the Dash shrine.
-// Reserved here: tile kinds 12..15 (characters i o t u), toast and note ids 20..29, SAV_PROGRESS bits 24-25, SAV_WING_C, chalk indexes 3 and 4, mote indexes 7 8 9, boss bit 17 (Cobwarden).
+// The way into U2 from the Foyer is the arch at column 16 (door 20) and U2 can always be left that way: nothing here needs Dash or Hover to reach the Dash shrine.
+// Reserved here: tile kinds 12..15 (characters i o t u; only i is used), toast and note ids 20..29, SAV_PROGRESS bits 24-25, SAV_WING_C, chalk indexes 3 and 4 (3 is the U1 hatch), mote indexes 7 8 9, boss bit 17.
 
-// U2 Wine Cellar (stand-in): the arch at column 16 is the Foyer's cellar door (back up); the west doorway leads to the Cistern, the gap in the floor drops to the Cellar Stair; the mote is on the plank.
+// U2 Wine Cellar: the arch at column 16 is the Foyer's cellar door (back up); the west doorway leads to the Cistern, the gap in the floor (columns 9-10) drops to the Cellar Stair. The floor road: a 3-tile ink pool, the Rattlepot, the gap. The high road: the cask stack by the arch (feet 96), then racks at feet 72, 48 and 24, to the mote shelf under an Inkspout. A Rattlepot that lands in the ink sinks.
 fn hub_room_u2() {
     hub_load(r"""####################
+#4....6..3...6...4.#
+#..................#
+#.-------..........#
 #..................#
 #..................#
+#.......----......5#
 #..................#
+#5.................#
+#............----..#
+#.....5............#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..----............#
-...................#
-...................#
-=========..=========""");
+#.................##
+.1..........1.2...##
+...........7......##
+===iii===..=========""");
 }
 
-// U1 Cellar Stair (stand-in): a zigzag of planks (3 tiles a step, the last plank at feet 16 under the ceiling gap) climbs to U2; save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
+// U1 Cellar Stair: save lantern 3 (column 14); the arch (column 16) is the hatch door to the Garden Gate (door 103), behind a chalk wall; west to the Root Tunnel (the veil is on its other side); the ceiling gap (columns 9-10) is U2's floor gap. Two stairs of 24 px steps meet at the plank under the gap (feet 16): the west one (Candlesnails), the east one (cobweb over its third step).
 fn hub_room_u1() {
     hub_load(r"""#########..#########
-#..................#
+#43..6.......6..34.#
 #.......----.......#
-#...........----...#
+#...----....----...#
 #..................#
+#5.................#
+#----..........----#
+#..............ccc.#
+#........5.........#
+#..----......----..#
+#.................5#
 #..................#
-#..........----....#
-#..................#
-#..................#
-#......----........#
-#..................#
-#..................#
-#..----............#
-...................#
-...................#
+#.....--------.....#
+..1.....2.......xx.#
+....7.......7...xx.#
 ====================""");
 }
 
-// U3 Cistern (stand-in): east to the Wine Cellar; the gap in the floor (columns 2-3) drops to the Root Tunnel; the mote is on the plank.
+// U3 Cistern: east to the Wine Cellar. A 13-tile pool of ink (columns 4-16) lies between the east ledge and the hole in the floor (columns 2-3) that drops to the Root Tunnel: it takes Glide. The east wall has two steps up (feet 96, 72) for a high launch; mote 8 hangs on that arc. Two Inkspouts drip across the glide.
 fn hub_room_u3() {
     hub_load(r"""####################
+#4.63.6...63...6.4.#
 #..................#
 #..................#
 #..................#
+#.................5#
 #..................#
 #..................#
 #..................#
+#5.................#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#...........----...#
-#...................
-#...................
-==..================""");
+#.................5#
+...................#
+.................2..
+.7..................
+==..iiiiiiiiiiiii===""");
 }
 
-// U6 Root Tunnel (stand-in): the ceiling gap (columns 2-3) is the Cistern's floor gap; west to the Cobweb Hall; the east doorway (rows 13-14, columns 17-18) is the Hush veil shortcut to the Cellar Stair, crossed only with Dash.
+// U6 Root Tunnel: the ceiling gap (columns 2-3) is the Cistern's hole; a root ladder in the west shaft climbs to it. East of column 8 the roof is three tiles up (rows 12-14): thorn roots at columns 10-11 and 14-15 hold a pocket (mote 9) between them, cobweb roots hang under the roof, two Dustlings walk the floor. The Hush veil (columns 17-18) is the shortcut to the Cellar Stair, crossed with Dash.
 fn hub_room_u6() {
     hub_load(r"""##..################
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..............#####
+#4....6.############
+#----...############
+#.......############
+#---....############
+#.......############
+#6..---.############
+#.......############
+#.......############
+#.---...############
+#.......############
+#.....6.############
+#....--5.cc6.6.#####
 .................vv.
-.................vv.
-====================""");
+.........7.......vv.
+==========^^==^^====""");
 }
 
-// U5 Cobweb Hall (stand-in): the Dash shrine where the Cobwarden will stand; east to the Root Tunnel.
+// U5 Cobweb Hall: the Cobwarden's hall; east to the Root Tunnel. The Dash shrine (UP held, still) is the reward.
 fn hub_room_u5() {
     hub_load(r"""####################
+#4...3...6.6..3..4.#
 #..................#
 #..................#
 #..................#
@@ -101,35 +114,193 @@ fn hub_room_u5() {
 #..................#
 #..................#
 #..................#
+#.......----.......#
+#5................5#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
+#.----........----.#
 #...................
-#...................
+#.....7......7......
 ====================""");
 }
 
-// the entities of rooms 11..15 (the row format of HUB_ENTS: room, kind, tile column, tile row, parameter); HUB_ENT0_C is the first row of each room, then the row count
-const HUB_ENT0_C: i64[6] = [0, 2, 4, 5, 6, 7];
-const HUB_ENTS_C: i64[35] = [
-    11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
-    11, EK_MOTE, 4, 11, 7,              // mote 7 on the plank (the plain stand-in)
-    12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)
-    12, EK_ARCH, 16, 12, 21,            // the hatch door to the Garden Gate (door 21)
-    13, EK_MOTE, 13, 11, 8,             // mote 8 on the plank
-    14, EK_MOTE, 9, 14, 9,              // mote 9 on the floor
-    15, EK_SHRINE, 9, 13, 2             // the DASH shrine (the Cobwarden's reward when it exists)
-];
-
-// ---- the wing's hooks (called only in rooms 11..15; see hub_rooms.ember). Empty here: the stand-ins need none. ----
-fn hub_c_enter(r: i64) {
-    // a room was entered: reset the wing's globals for it
+// ---- the Undercroft's zone art (the decor characters 1..8 are the sprites 32..39 here; the ink tile is sprite 39 too, character i) ----
+fn hub_art_under() {
+    sprite(r"""
+8888888888888888
+89999c.9999c..98
+89aaac.9aaac..98
+8888888888888888
+89999c.9999c..98
+89aaac.9aaac..98
+8888888888888888
+89999c.9999c..98
+89aaac.9aaac..98
+8888888888888888
+89999c.9999c..98
+89aaac.9aaac..98
+8888888888888888
+89999c.9999c..98
+89aaac.9aaac..98
+8888888888888888
+""", 32);
+    sprite(r"""
+..888888888888..
+.89a99a99a99a98.
+.89a99a99a99a98.
+.44444444444444.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.89a99a99a99a98.
+.44444444444444.
+.89a99a99a99a98.
+.89a99a99a99a98.
+..888888888888..
+................
+""", 33);
+    sprite(r"""
+...5....
+...4....
+...5....
+...4....
+..4444..
+.4cddc4.
+.4dedd4.
+.4dedd4.
+.4cddc4.
+..4444..
+...44...
+........
+........
+........
+........
+........
+""", 34);
+    sprite(r"""
+5555455545554555
+55554...4...4...
+555445..4...4...
+5544..54........
+444.5..455.4....
+5.5..54...54....
+5..5.45...4.....
+5..44..5..4.....
+444.5...54......
+5...5...45......
+5....544..5.....
+5...44.....5....
+444.........5...
+5............5..
+5.............5.
+5..............5
+""", 35);
+    sprite(r"""
+....d...
+...dcd..
+...dcd..
+....7...
+....7...
+..44744.
+...444..
+....4...
+""", 36);
+    sprite(r"""
+.8..8...
+.8.89...
+.89.8.8.
+..8.89..
+..98.8..
+..8.8...
+...89...
+...8....
+...8....
+....9...
+....8...
+........
+........
+........
+........
+........
+""", 37);
+    sprite(r"""
+........
+........
+..7777..
+.770077.
+.777777.
+..7557..
+5.5555.5
+.5.55.5.
+""", 38);
+    sprite(r"""
+.6..6.6.
+55555555
+00000000
+01000010
+00000000
+00010000
+00000000
+00000000
+""", 39);
+    let kl: u8[] = g_hub_kl[..];
+    kl[49] = 1 as u8;       // 1 wine rack: far
+    kl[50] = 1 as u8;       // 2 barrel: far
+    kl[51] = 2 as u8;       // 3 hanging lamp: lit (a light source, at full brightness)
+    kl[52] = 1 as u8;       // 4 web corner: far (flipped by position)
+    kl[53] = 2 as u8;       // 5 wall candle: lit
+    kl[54] = 1 as u8;       // 6 hanging roots: far
+    kl[55] = 3 as u8;       // 7 bones: main
+    kl[56] = 2 as u8;       // 8 (unused: the ink is character i)
 }
 
+
+// the entities of rooms 11..15 (the row format of HUB_ENTS: room, kind, tile column, tile row, parameter); HUB_ENT0_C is the first row of each room, then the row count
+const HUB_ENT0_C: i64[6] = [0, 4, 10, 14, 17, 18];
+const HUB_ENTS_C: i64[90] = [
+    11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
+    11, EK_POT, 7, 14, 0,               // the Rattlepot between the pool and the gap (awake from the start: from the west it jumps at Romi and sinks)
+    11, EK_SPOUT, 4, 1, 0,              // an Inkspout over the mote's shelf (the drop falls through the planks and into the pool)
+    11, EK_MOTE, 2, 2, 7,               // mote 7 on the top shelf, under the drip
+    12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)
+    12, EK_CHALK, 16, 13, 3,            // the chalk wall over the hatch (chalk index 3)
+    12, EK_HIDE, 16, 12, 103,           // the hatch door behind it (door 103: 100 + the chalk index)
+    12, EK_SNAIL, 4, 8, 0,              // a Candlesnail on the west stair's second plank
+    12, EK_SNAIL, 5, 2, 0,              // and one on its top plank
+    12, EK_DUST, 4, 14, 0,              // a Dustling on the floor
+    13, EK_SPOUT, 8, 1, 0,              // the two Inkspouts over the pool, a half period apart
+    13, EK_SPOUT, 13, 1, 45,
+    13, EK_KITE, 3, 7, 128,             // a Paper Kite sweeps the vault west (it crosses the glide: shoot it, or time the leap)
+    13, EK_MOTE, 11, 8, 8,              // mote 8 high over the pool: on the arc of a jump with a late flutter, then the glide on to the hole
+    14, EK_DUST, 9, 14, 0,              // two Dustlings in the tunnel
+    14, EK_DUST, 17, 14, 0,
+    14, EK_MOTE, 12, 14, 9,             // mote 9 on the pocket between the thorn roots
+    15, EK_SHRINE, 9, 13, 2             // the DASH shrine (the Cobwarden's reward)
+];
+
+// ---- the wing's hooks (called only in rooms 11..15; see hub_rooms.ember) ----
+fn hub_c_enter(r: i64) {
+    g_hub_midy = 0;         // the masonry wall behind every Undercroft room (the zone's own decor sits on it)
+}
+
+// ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
-    // every play tick in an Undercroft room
+    if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
+    if (g_hub_room == 11) { hub_c_pots(); }
+}
+
+fn hub_c_pots() {
+    let ek: i64[] = g_hub_ek[..];
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    for (let mut i: i64 = 0; i < g_hub_nent; i += 1) {
+        if (ek[i] == EK_POT && (hub_hit_kind(ex[i] >> 8, ey[i], 10, 10, 12) || ey[i] > 118)) {
+            ek[i] = EK_NONE;
+            sfx_thunk();
+        }
+    }
 }
 
 fn hub_c_draw() {
@@ -153,7 +324,12 @@ fn hub_c_note(m: i64) {
 }
 
 fn hub_c_kinds() {
-    // character -> tile kind: g_hub_kt[105] = 12 (the character i), and its sprite and layer in g_hub_ks and g_hub_kl
+    let kt: u8[] = g_hub_kt[..];
+    let ks: u8[] = g_hub_ks[..];
+    let kl: u8[] = g_hub_kl[..];
+    kt[105] = 12 as u8;     // model: spike     the character i, ink
+    ks[105] = 39 as u8;
+    kl[105] = 2 as u8;      // a hazard is drawn lit
 }
 
 fn hub_c_solid() -> i64 {

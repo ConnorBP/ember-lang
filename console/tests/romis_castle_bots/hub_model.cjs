@@ -20,6 +20,10 @@ function loadCart(repo) {
   const tiles = read('hub_tiles.ember');
   const kindOf = {};
   for (const m of tiles.matchAll(/kt\[(\d+)\]\s*=\s*(T_[A-Z]+)\s+as u8;/g)) kindOf[String.fromCharCode(+m[1])] = C[m[2]];
+  // a wing's own tile characters: `kt[105] = 12 as u8;     // model: spike` in a hub_c_kinds-style hook says the model reads that character as a thorn (or a wall)
+  for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {
+    for (const m of read(n).matchAll(/kt\[(\d+)\]\s*=\s*\d+ as u8;\s*\/\/\s*model:\s*([a-z]+)/g)) kindOf[String.fromCharCode(+m[1])] = C['T_' + m[2].toUpperCase()];
+  }
   // the room literals, by function name
   const rooms = {};
   for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {      // every wing file: a, b (finished), c, d, e (the Undercroft, the Roof, the Crown)
