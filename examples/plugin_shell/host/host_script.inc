@@ -441,8 +441,8 @@ static void testScriptRates(Ctx& c) {
                     stopped = t->engineTraps() > trapsBefore;
                 }
                 check(stopped && t->scriptState(0) == kStopped && lowerHas(msgOf(t, 0), "too slow"), label + ": it is stopped, and the page says too slow", "state " + std::to_string(t->scriptState(0)) + " " + msgOf(t, 0));
-                // the overrun in the blocks after it turned dear: at most kSlowBlocksToStop windows of 2 ms each, with a margin for the budget per call
-                check(slowSeconds < 0.5, label + ": the time spent over the length of the sound before the stop stays small", std::to_string(slowSeconds) + " s over " + std::to_string(blocksAfterDear) + " blocks");
+                // the overrun in the blocks after it turned dear: the bucket allows 20 ms (or 4 blocks) of it, with a margin for the last call
+                check(slowSeconds < 0.25, label + ": the time spent over the length of the sound before the stop stays small", std::to_string(slowSeconds) + " s over " + std::to_string(blocksAfterDear) + " blocks");
                 f.close();
             }
         }

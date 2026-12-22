@@ -39,15 +39,16 @@ namespace fp {
 //     the rate is). It refuses a script that is plainly too dear on any machine.
 //  2. TIME against the real length of the sound. A unit says nothing about a call into the math library, so the trial and the audio
 //     thread both measure the clock: the time a block took divided by the time the block lasts (its LOAD; 1.0 = exactly real time).
-//     The trial refuses a script whose best run takes more than kTrialMaxLoad of a block. The audio thread stops a script that,
-//     over a window of kLoadWindowSeconds of sound, takes more than kLiveMaxLoad of it, kSlowBlocksToStop windows in a row.
-//     This holds at every rate and every block size: the host never overruns for more than a few blocks.
+//     The trial refuses a script whose best block takes more than kTrialMaxLoad of a block. The audio thread keeps a leaky bucket of the
+//     time the script ran beyond the length of its sound; when it holds more than kMaxOverrunSeconds (or kOverrunBlocks blocks) the
+//     script is stopped. This holds at every rate and every block size: the host never overruns for more than a few blocks.
 inline constexpr std::int64_t kBudgetPerSample = 300000;
 inline constexpr std::int64_t kBudgetBase = 200000;
 inline constexpr double kMaxUnitsPerSample = 150000.0;
 inline constexpr double kTrialMaxLoad = 0.9;                // best time of a block in the trial / the time the block lasts
-inline constexpr double kLiveMaxLoad = 1.0;                 // a window of live sound that takes longer than it lasts is an overrun
-inline constexpr double kLoadWindowSeconds = 0.010;         // short blocks are added up until they last this long before they are judged (long enough that a busy moment on the machine averages out)
+inline constexpr double kMaxOverrunSeconds = 0.020;         // the overrun the audio thread allows before it stops a script (at least this, or kOverrunBlocks blocks)
+inline constexpr double kOverrunBlocks = 4.0;
+inline constexpr double kLoadWindowSeconds = 0.010;         // the units of short blocks are added up until they last this long before they are judged
 inline constexpr int kSlowBlocksToStop = 4;                 // windows in a row over the limit before the audio thread stops a script
 inline constexpr std::size_t kMaxScriptBytes_() { return 256 * 1024; }
 inline constexpr int kMaxScriptLatency = 35;                // a slot has 35 samples of latency to give
