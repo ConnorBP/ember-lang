@@ -191,14 +191,15 @@
     const calls = [];
     for (let i = 0; i < n; i++) {
       const k = M._ec_shade_info(i, 0);
-      if (state.prog[k] === undefined) {
+      const hash = (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16);
+      if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
+        state.hash[k] = hash;
         const nu = M._ec_shader_info(k, 0), names = [], kinds = [];
         for (let u = 0; u < nu; u++) {
           names.push(M.UTF8ToString(M._ec_shader_uniform_name(k, u)));
           kinds.push(M._ec_shader_uniform_kind(k, u) === 0 ? 0 : 1);
         }
         const glsl = M.UTF8ToString(M._ec_shader_glsl(k), M._ec_shader_glsl_len(k));
-        const hash = (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16);
         state.prog[k] = pipe.addProgram(hash, glsl, names, kinds);
         if (state.prog[k] < 0) state.error = 'shader ' + k + ': ' + (pipe.addProgram.error || 'did not compile');
       }
@@ -213,5 +214,5 @@
     }
     return calls;
   };
-  EPS.newState = function () { return { prog: [], error: '' }; };
+  EPS.newState = function () { return { prog: [], hash: [], error: '' }; };
 })();

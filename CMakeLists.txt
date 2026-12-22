@@ -3333,6 +3333,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(shader_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             target_link_libraries(shader_gl_test PRIVATE ember_console_core ember_console_carts ember_pocket_display ${CMAKE_DL_LIBS})
             target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
+            add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(web_shader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
             add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")

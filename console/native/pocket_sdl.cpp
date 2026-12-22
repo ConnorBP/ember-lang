@@ -695,6 +695,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // Once a shader fails the core is told to draw it itself again (ec_shade_host(0)) for the rest of the run.
     bool shade_off = false, shade_active = false, shade_on_logged = false;
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
+    std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
@@ -705,7 +706,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             return false;
         }
         const int ns = ec_shader_count();
-        if (int(shade_prog.size()) != ns) shade_prog.assign(size_t(ns), -1);
+        if (int(shade_prog.size()) != ns) { shade_prog.assign(size_t(ns), -1); shade_hash.assign(size_t(ns), 0); }
+        for (int k = 0; k < ns; ++k) {
+            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+            if (shade_hash[size_t(k)] != h) { shade_hash[size_t(k)] = h; shade_prog[size_t(k)] = -1; }
+        }
         std::vector<ember::display::ShaderGl::CallDesc> calls(static_cast<size_t>(n));
         std::string err;
         for (int i = 0; i < n; ++i) {
