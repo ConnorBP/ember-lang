@@ -28,9 +28,10 @@
 
 namespace EmberVst3 {
 
-// The recipe the plugin ships with: the passes that never change a float result (no reassociation, no fusing).
+// The recipe the plugin ships with: passes that never change a float result (no reassociation, no fusing, no reordering of
+// float operations). The audio ABI is one module compiled at once, so `inline` may take any function of it.
 static const char* kAudioPassRecipe =
-    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole,cse,gvn";
+    "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole";
 
 bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
 
