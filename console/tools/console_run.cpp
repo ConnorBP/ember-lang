@@ -1,7 +1,7 @@
 // console_run - run an ember cart headlessly through the console's C ABI (native only).
 // Contract: docs/planning/plan_RETRO_CONSOLE.md 2.19 and 2.20; docs/planning/plan_CART2_LIFESIM.md 2.5 and 2.6.
 //
-//   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
+//   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
 //               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--test-private-stack]
@@ -28,6 +28,7 @@
 #endif
 
 #include "ember_console.hpp"
+#include "input_script.hpp"
 #include "lit.hpp"
 #include "prof_sampler.hpp"
 
@@ -55,17 +56,19 @@ namespace {
 // tests use for the fallback counter and the "headroom unknown" branch (not for production use).
 ucontext_t g_main_uc, g_fiber_uc;
 int g_fiber_mask = 0, g_fiber_rc = 0;
+int g_fiber_axes[4] = {0, 0, 0, 0};
 void* g_fiber_stack = nullptr;
 constexpr size_t kFiberStackBytes = size_t(1) << 20;
-void fiber_tick() { g_fiber_rc = ec_tick(g_fiber_mask); }
-int tick_on_private_stack(int mask) {
+void fiber_tick() { g_fiber_rc = ec_tick_ex(g_fiber_mask, g_fiber_axes[0], g_fiber_axes[1], g_fiber_axes[2], g_fiber_axes[3]); }
+int tick_on_private_stack(int mask, const int* axes) {
     if (!g_fiber_stack) g_fiber_stack = std::malloc(kFiberStackBytes);
-    if (!g_fiber_stack || getcontext(&g_fiber_uc) != 0) return ec_tick(mask);
+    if (!g_fiber_stack || getcontext(&g_fiber_uc) != 0) return ec_tick_ex(mask, axes[0], axes[1], axes[2], axes[3]);
     g_fiber_uc.uc_stack.ss_sp = g_fiber_stack;
     g_fiber_uc.uc_stack.ss_size = kFiberStackBytes;
     g_fiber_uc.uc_link = &g_main_uc;
     makecontext(&g_fiber_uc, fiber_tick, 0);
     g_fiber_mask = mask;
+    for (int i = 0; i < 4; ++i) g_fiber_axes[i] = axes[i];
     swapcontext(&g_main_uc, &g_fiber_uc);
     return g_fiber_rc;
 }
@@ -105,29 +108,20 @@ std::map<int, int> home_input() {
     for (const auto& t : taps) { m[t[0]] = t[1]; m[t[0] + 1] = 0; }
     return m;
 }
-bool parse_input(const std::string& s, std::map<int, int>* out) {
+bool parse_input(const std::string& s, std::map<int, ember::console::ScriptFrame>* out) {
     out->clear();
+    std::map<int, int> preset;
+    bool is_preset = true;
     if (s == "none") return true;
-    if (s == "std") { *out = std_input(); return true; }
-    if (s == "hello") { *out = hello_input(); return true; }
-    if (s == "home") { *out = home_input(); return true; }
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t e = s.find(',', i);
-        if (e == std::string::npos) e = s.size();
-        const std::string item = s.substr(i, e - i);
-        const size_t c = item.find(':');
-        if (c == std::string::npos) return false;
-        char* end = nullptr;
-        const std::string ts = item.substr(0, c), ms = item.substr(c + 1);   // named: `end` points into them
-        const long t = std::strtol(ts.c_str(), &end, 10);
-        if (end == ts.c_str() || end != ts.c_str() + ts.size()) return false;   // digits only, no trailing text
-        const long mk = std::strtol(ms.c_str(), &end, 10);
-        if (end == ms.c_str() || end != ms.c_str() + ms.size()) return false;
-        (*out)[int(t)] = int(mk);
-        i = e + 1;
+    else if (s == "std") preset = std_input();
+    else if (s == "hello") preset = hello_input();
+    else if (s == "home") preset = home_input();
+    else is_preset = false;
+    if (is_preset) {
+        for (const auto& kv : preset) { ember::console::ScriptFrame f; f.mask = kv.second; (*out)[kv.first] = f; }
+        return true;
     }
-    return true;
+    return ember::console::parse_input_list(s, out);
 }
 bool parse_int_list(const std::string& s, std::vector<int>* out) {
     size_t i = 0;
@@ -217,7 +211,7 @@ std::string last_trap_record() {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
+                 "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask[:lx:ly:rx:ry],...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
@@ -355,7 +349,7 @@ int main(int argc, char** argv) {
     else if (backend_arg == "jit") { backend = 0; require_jit = true; }
     else { std::fprintf(stderr, "console_run: --backend wants interp, auto or jit (got %s)\n", backend_arg.c_str()); return 2; }
     if (!prof_out.empty() && !prof::supported()) { std::fprintf(stderr, "console_run: --prof needs Linux\n"); return 2; }
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input(input, &script)) { std::fprintf(stderr, "console_run: bad --input\n"); return 2; }
     std::string src, swap_src;
     int swap_tick = -1;
@@ -451,7 +445,7 @@ int main(int argc, char** argv) {
         return fallback_exit(70);
     }
     if (!audio_out.empty()) audio_window(0);
-    int mask = 0;
+    ember::console::ScriptFrame cur;
     long long sum_units = 0, max_units = 0, audio_total = 0;
     int ran = 0, exit_code = 0;
     size_t next_dump = 0;
@@ -462,7 +456,7 @@ int main(int argc, char** argv) {
     if (!prof_out.empty()) prof::start();
     for (int t = 1; t <= ticks; ++t) {
         auto it = script.find(t);
-        if (it != script.end()) mask = it->second;
+        if (it != script.end()) cur = it->second;
         if (t == swap_tick) {
             int src_rc = 0;
             if (!load_source(swap_src, 0, &src_rc)) { std::fprintf(stderr, "console_run: swap source too large\n"); return 2; }
@@ -479,9 +473,10 @@ int main(int argc, char** argv) {
         }
         const auto pt0 = std::chrono::steady_clock::now();
 #if defined(CONSOLE_RUN_HAS_UCONTEXT)
-        const int trc = private_stack ? tick_on_private_stack(mask) : ec_tick(mask);
+        const int trc = private_stack ? tick_on_private_stack(cur.mask, cur.axes)
+                                      : ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
 #else
-        const int trc = ec_tick(mask);
+        const int trc = ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
 #endif
         if (timing) tick_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pt0).count());
         ++ran;

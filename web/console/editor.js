@@ -32,6 +32,7 @@
     ['camera', 'camera(x: i64, y: i64)', 'subtract (x, y) from later draw positions'],
     ['btn', 'btn(b: i64) -> bool', 'is button b held this tick'],
     ['btnp', 'btnp(b: i64) -> bool', 'was button b pressed this tick'],
+    ['stick', 'stick(n: i64, axis: i64) -> i64', 'analog stick n (0 left, 1 right), axis 0 X or 1 Y: -127..127, 0 inside the deadzone'],
     ['voice', 'voice(wave: i64, vol: i64)', 'voice for later tones: wave 0..4, volume 0..15'],
     ['tone', 'tone(f0: i64, f1: i64, ms: i64)', 'queue a note sliding from f0 to f1 Hz'],
     ['beep', 'beep(f: i64, ms: i64)', 'a steady note'],

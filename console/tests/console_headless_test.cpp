@@ -449,7 +449,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[89] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[90] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -462,16 +462,16 @@ static void sec_shapes() {
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
-        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank"};
-    std::set<std::string> want(kConsole, kConsole + 89);
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick"};
+    std::set<std::string> want(kConsole, kConsole + 90);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 89 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 89 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
+    check(cn.size() == 90 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 90 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 89 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 90 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1819,6 +1819,91 @@ static int64_t ga(const char* name, int i) {
 }
 static std::string hx(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08x", v); return b; }
 static std::string num(int64_t v) { return std::to_string((long long)v); }
+
+// Stick input (plan_CONSOLE_STICKS 9.1): stick(n, axis), buttons 8..13, ec_tick_ex. The probe cart records every read.
+static int64_t pax(int n, int a) { return ga("g_ax", n * 3 + a); }
+static void sec_sticks() {
+    section(47, "sticks");
+    cold_start_defaults();
+    check(load(fixture("stick_probe.ember"), 1) == 0, "stick_probe loads");
+    // (a) exact values
+    check(ec_tick_ex(0, 100, -50, 127, -127) == 0, "ec_tick_ex runs");
+    check(pax(0, 0) == 100 && pax(0, 1) == -50 && pax(1, 0) == 127 && pax(1, 1) == -127,
+          "(a) stick values are exact (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + "," + num(pax(1, 1)) + ")");
+    // (b) clamp
+    ec_tick_ex(0, -128, 500, -500, 127);
+    check(pax(0, 0) == -127 && pax(0, 1) == 127 && pax(1, 0) == -127 && pax(1, 1) == 127,
+          "(b) -128, 500 and -500 clamp to -127, 127 and -127 (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + ")");
+    // (c) out-of-range stick and axis numbers read 0
+    ec_tick_ex(0, 9, 9, 9, 9);
+    check(pax(2, 0) == 0 && pax(2, 1) == 0 && pax(0, 2) == 0 && pax(1, 2) == 0 && pax(2, 2) == 0, "(c) stick(2, a) and stick(n, 2) are 0");
+    {
+        cold_start_defaults();
+        const std::string src =
+            "global r: i64[3] = [7, 7, 7];\n@on_tick\nfn tick() { r[0] = stick(0 - 1, 0); r[1] = stick(0, 0 - 1); r[2] = stick(100, 100); }\n";
+        check(load(src, 1) == 0, "(c) negative-index probe loads");
+        ec_tick_ex(0, 50, 50, 50, 50);
+        check(ga("r", 0) == 0 && ga("r", 1) == 0 && ga("r", 2) == 0, "(c) stick(-1, 0), stick(0, -1) and stick(100, 100) are 0");
+    }
+    // (d) buttons 8..13 held and pressed, per bit, the same edges as sec_input's A sequence (16, 16, 0, 16)
+    for (int bit = 8; bit <= 13; ++bit) {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        const int v = 1 << bit;
+        const int seq[4] = {v, v, 0, v};
+        const int64_t want_press[4] = {v, 0, 0, v}, want_held[4] = {v, v, 0, v};
+        bool ok = true;
+        for (int t = 0; t < 4; ++t) {
+            ec_tick_ex(seq[t], 0, 0, 0, 0);
+            ok = ok && gi("g_press") == want_press[t] && gi("g_held") == want_held[t];
+        }
+        check(ok, "(d) bit " + num(bit) + " btn and btnp edges (16, 16, 0, 16 pattern)");
+    }
+    // (e) bits 14 and up are not latched
+    cold_start_defaults();
+    load(fixture("stick_probe.ember"), 1);
+    ec_tick_ex(0x4000 | 0x8000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bit 14 and 15 give btn false (held " + num(gi("g_held")) + ")");
+    // (f) ec_tick latches buttons & 0xFF and zeroes the axes
+    ec_tick_ex(0, 60, 60, 60, 60);
+    check(pax(0, 0) == 60, "(f) axes set by ec_tick_ex");
+    ec_tick(0x100 | 16);
+    check(gi("g_held") == 16 && pax(0, 0) == 0 && pax(0, 1) == 0 && pax(1, 0) == 0 && pax(1, 1) == 0,
+          "(f) ec_tick latches buttons & 0xFF and zeroes the axes (held " + num(gi("g_held")) + ")");
+    // (g) cold start zeroes the axes, a hot swap keeps them
+    ec_tick_ex(0, 11, 22, 33, 44);
+    {
+        const int8_t* ax = ember::console::device().axes;
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) the device holds the latched axes");
+        check(load(fixture("stick_probe.ember"), 0) == 1, "(g) the same source hot swaps (PRESERVED)");
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) a hot swap keeps the axes");
+        check(ec_reset() == 0, "(g) ec_reset");
+        check(ax[0] == 0 && ax[1] == 0 && ax[2] == 0 && ax[3] == 0, "(g) a cold start zeroes the axes");
+    }
+    // (h) validate_native_shapes and the exact native list (with "stick") are pinned in section 1
+    // (i) determinism: one 60-tick axis script gives the same frame on two runs (and the pinned FNV on both backends)
+    {
+        uint32_t f[2] = {0, 0};
+        for (int run = 0; run < 2; ++run) {
+            cold_start_defaults();
+            load(fixture("stick_probe.ember"), 1);
+            for (int t = 0; t < 60; ++t) ec_tick_ex((t * 37) & 0x3FFF, (t * 7) % 255 - 127, (t * 13) % 255 - 127, 127 - t * 3, t * 4 - 120);
+            f[run] = fnv_fb();
+        }
+        check(f[0] == f[1], "(i) the same 60-tick axis script gives the same frame twice");
+        check(f[0] == 0x1ab4e0feu, "(i) the 60-tick axis script frame FNV is the pinned value (got " + hx(f[0]) + ")");
+    }
+    // (j) input never touches saves
+    {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        (void)ec_saves_dirty();
+        int32_t before[ember::console::kSaveSlots];
+        std::memcpy(before, ec_saves(), sizeof before);
+        for (int t = 0; t < 60; ++t) ec_tick_ex(0x3FFF & (t * 977), 127 - t * 4, t * 4 - 127, -127 + t, 127 - t);
+        check(ec_saves_dirty() == 0 && std::memcmp(before, ec_saves(), sizeof before) == 0, "(j) full-range input leaves the saves untouched and clean");
+    }
+}
 
 static std::vector<int64_t> save_words() {
     const size_t n_slots = size_t(ember::console::kSaveSlots);
@@ -6748,6 +6833,7 @@ int main(int argc, char** argv) {
     sec_depth();
     sec_display();
     sec_input();
+    sec_sticks();
     sec_lambda();
     sec_math();
     sec_abi();

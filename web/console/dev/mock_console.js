@@ -202,11 +202,12 @@
         }
         lastRc = 1; return 1;
       },
+      _ec_tick_ex(buttons) { return this._ec_tick(buttons & 0x3FFF); },
       _ec_tick(buttons) {
         audioCount = 0;
         if (!mod || status === 2) return 2;
         if (status === 1) return 1;
-        btnPrev = btnNow; btnNow = buttons & 255;
+        btnPrev = btnNow; btnNow = buttons & 0x3FFF;
         frame++;
         if (sweepBl) { const t = (frame % 240) / 120; HEAPU8[DISP + 1] = Math.round(100 - 70 * (t < 1 ? t : 2 - t)); }
         if (mod.crash && frame >= 30) throw new WebAssembly.RuntimeError('mock: unreachable executed');

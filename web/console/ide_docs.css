@@ -151,6 +151,8 @@ html.ph .dx-resd { flex: 1 1 100%; text-align: left; white-space: normal; }
 .dx[data-look=handbook] .dx-pad { gap: 6px; }
 .dx[data-look=handbook] .dx-pb b { grid-row: 1 / span 2; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--dpad); color: #fff; font: 700 13px var(--mono); }
 .dx[data-look=handbook] .dx-pb-a b, .dx[data-look=handbook] .dx-pb-b b { background: var(--ab); }
+.dx[data-look=handbook] .dx-pb-x b, .dx[data-look=handbook] .dx-pb-y b { background: var(--ab); }
+.dx[data-look=handbook] .dx-pb-l1 b, .dx[data-look=handbook] .dx-pb-r1 b, .dx[data-look=handbook] .dx-pb-l2 b, .dx[data-look=handbook] .dx-pb-r2 b { background: var(--pill); border-radius: 8px; }
 .dx[data-look=handbook] .dx-pb-start b, .dx[data-look=handbook] .dx-pb-select b { background: var(--pill); border-radius: 8px; }
 .dx[data-look=handbook] .dx-pb span { font: 800 12px var(--sans); letter-spacing: .06em; }
 .dx[data-look=handbook] .dx-pb small { color: var(--muted); font: 500 11px var(--mono); }
