@@ -535,13 +535,23 @@
     function forgive(reason) { lad.forgive(reason); }
     if (typeof document !== 'undefined') watchVisibility(document, forgive);
 
+    // The programs and textures of a lost context are dead: drop them (a new context makes its own on the next shader frame) and
+    // tell the core to draw the shader pixels itself while there is no GL.
+    function resetShade() {
+      eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
+      if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
+      hostOn = false;
+    }
+
     // ---- boot ------------------------------------------------------------------------------------
     glCanvas.addEventListener('webglcontextlost', function (ev) {
       ev.preventDefault();
+      resetShade();
       ctxGen++; syncLadder();                                // a lost or restored context starts the ladder over
       use2d();
     });
     glCanvas.addEventListener('webglcontextrestored', function () {
+      resetShade();
       ctxGen++; syncLadder();
       try {
         if (tryGL()) {

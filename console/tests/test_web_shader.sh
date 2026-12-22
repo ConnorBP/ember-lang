@@ -15,12 +15,14 @@ cleanup() { kill "$SRV" 2>/dev/null || true; rm -f "$T/http.log" "$T/out.html"; 
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
-timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
-    --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/web_shader_page.html" >"$T/out.html" 2>"$T/err.log" || true
-rm -f "$T/err.log"
-sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g; s/^web_shader_page//' > "$T/log.txt"
-cat "$T/log.txt"
-rm -f "$T/log.txt"
-if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | grep -q '^NO WEBGL2'; then echo "SKIP: this Chromium has no WebGL2"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
-grep -q '^PASS web_shader_page' <(sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g') || { echo "FAIL: web_shader_page did not pass"; exit 1; }
+for PAGE in web_shader_page web_shader_loss_page; do   # the second loses and restores the WebGL context (a phone switching tabs)
+    timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
+        --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
+    rm -f "$T/err.log"
+    sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g; s/^web_shader_page//' > "$T/log.txt"
+    cat "$T/log.txt"
+    rm -f "$T/log.txt"
+    if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | grep -q '^NO WEBGL2'; then echo "SKIP: this Chromium has no WebGL2"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
+    grep -q "^PASS $PAGE" <(sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g') || { echo "FAIL: $PAGE did not pass"; exit 1; }
+done
 echo "test_web_shader: PASS"
