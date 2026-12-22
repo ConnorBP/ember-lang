@@ -265,6 +265,18 @@ int main(int argc, char** argv) {
         }
         std::fclose(f);
       }
+      {   // the light plane the GPU made, as a grey picture (0..100 scaled to 0..255) and its mean
+        std::FILE* f = std::fopen((outdir + "/" + path.substr(path.find_last_of('/') + 1) + ".gpu.light.pgm").c_str(), "wb");
+        double sum = 0;
+        if (f) std::fprintf(f, "P5\n160 144\n255\n");
+        for (int i = 0; i < 23040; ++i) {
+          const int l = std::min(100, int(r.gpu_lvl[size_t(i)]));
+          sum += l;
+          if (f) std::fputc(l * 255 / 100, f);
+        }
+        if (f) std::fclose(f);
+        std::printf("SHADER_GL light plane mean %.1f of 100\n", sum / 23040.0);
+      }
     }
     if (bench > 0) {
       ec_shade_host(1);
