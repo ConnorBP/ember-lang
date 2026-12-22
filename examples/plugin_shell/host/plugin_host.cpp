@@ -581,6 +581,7 @@ static void testSwitching(Ctx& c) {
             processBlock(p, in, out, pos, n, pc.getParameterCount() ? &pc : nullptr);
             pos += n;
         }
+        p.destroy();
         // the steady steps on either side of the change set the scale; at the change and within 100 ms after, no step may exceed 2x that
         const double before = maxStep(out, 0, 12000, at - 100);
         double after = 0;
@@ -874,7 +875,7 @@ static void testView(Ctx& c) {
     hostp::mouseButton(parent, kx, ky, 1, true, 2); hostp::pump(20); hostp::mouseButton(parent, kx, ky, 1, false, 2); hostp::pump(60);
     check(true, "view: double click sent");
     // keys: used only while the pointer is over the window; the space bar always goes back to the host
-    hostp::mouseMove(parent, 100, 100); hostp::pump(40);
+    hostp::mouseMove(parent, 100, 100);       // no pump after it: the real pointer is elsewhere, so the system would send a leave
     const double selBefore = p.getN(c.id("A Filter"));
     const tresult kr = v->onKeyDown(0, VirtualKey::KEY_RIGHT, 0);
     check(kr == kResultTrue && p.getN(c.id("A Filter")) != selBefore, "view: the right arrow key changes the chosen filter while the pointer is over the window");
@@ -932,11 +933,18 @@ static void testView(Ctx& c) {
             if (k % 7 == 0) { hostp::mouseButton(par, 300, 340, 1, true, 1); hostp::pump(4); }
             w->removed(); w->release(); hostp::destroyParent(par);
         };
+        // the host's own window costs memory on some systems; measure that alone first, so it can be taken off
+        auto bare = [&]() { void* par = hostp::createParent(640, 576); hostp::pump(4); hostp::destroyParent(par); };
+        for (int k = 0; k < 20; ++k) bare();
+        const std::size_t b0 = hostp::heapBytes();
+        for (int k = 0; k < cycles; ++k) bare();
+        const long bareGrow = long(hostp::heapBytes()) - long(b0);
         for (int k = 0; k < 20; ++k) cycle(k);            // warm-up
         const std::size_t heap0 = hostp::heapBytes(); const unsigned gui0 = hostp::guiObjects(); const int th0 = threadCount();
         for (int k = 0; k < cycles; ++k) cycle(k);
         const std::size_t heap1 = hostp::heapBytes(); const unsigned gui1 = hostp::guiObjects(); const int th1 = threadCount();
-        const long grow = long(heap1) - long(heap0);
+        const long grow = long(heap1) - long(heap0) - std::max(0L, bareGrow);
+        std::printf("  host windows alone over the same cycles: %+ld bytes (taken off below)\n", bareGrow);
         std::printf("  %d open/close cycles: heap %+ld bytes, window-system objects %u -> %u, threads %d -> %d\n", cycles, grow, gui0, gui1, th0, th1);
         check(grow < long(hostp::heapSlack(cycles)) || heap0 == 0, "view: memory does not grow over the open/close cycles", std::to_string(grow) + " bytes");
         check(gui1 <= gui0, "view: no window-system objects (GDI/USER handles) left behind", std::to_string(gui0) + " -> " + std::to_string(gui1));
@@ -1045,6 +1053,8 @@ int main(int argc, char** argv) {
         testView(c);
     }
     writeHashes(c);
+    if (c.factory) { c.factory->release(); c.factory = nullptr; }
+    c.mod.unload();
     std::printf("plugin_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip);
     return g_fail ? 1 : 0;
 }
