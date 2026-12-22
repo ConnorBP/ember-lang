@@ -355,6 +355,10 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 
 
+- [ ] **Spire Flight polish pass** (`docs/ROADMAP.md`, "Spire Flight: a Romi Tale"): the cart is complete from title to ending and registered; go back for detail. Human playtest and difficulty (the planner bot loses 2 lives in the whole game and a stationary Romi survives past tick 1800 on stages 2 and 3); stage 2 sky banding and bullet contrast on the red sky; the Kitebinder and Lamplighter hit flash reads as a white box; stage-select "NEXT" line placement; more enemy and hazard variety per stage; boss 3 is slow for the bot (4895 of 5400 timeout ticks); `gen_stages.cjs` has a leftover placeholder in `s3()`; final art and music pass.
+
+- [ ] **Re-pin the aarch64 frame hashes after the Spire Flight registration** (`console/linux/test_qemu_oldglibc.sh` `PIN_FNV`, and the copy in `docs/ROADMAP.md` near the ANS13 item 8): spire_flight joined the launcher grid, so the launch inputs of sunward, tidewatch, updraft, warmlings and steamworks moved by one slot in `test_qemu_aarch64.sh`/`test_qemu_oldglibc.sh`/`test_live_run.sh`; their 55-tick frame hashes (and a new spire_flight pin) were not re-taken because no host console binary was built from this checkout. Also never compiled: the `"spire_flight"` name added to `console_headless_test.cpp` and `pocket_backend_test.cpp` was not touched there. Also: an idle, non-firing Romi on stages 1 and 2 is never hit before the boss (the boss times out at st_t 9121): check the stage 1 and 2 pressure.
+
 ## In review (awaiting merge, not tracked by the Stop hook)
 
 - [x] **Lang Ergonomics Batch 3: Import-Aware Diagnostics, Namespaced Types, Slice len & Sub-Slicing** (GA-DIAG-01, GA-LANG-03, GA-LANG-04): merged 2026-12-17 (PR #37, `d56ec53`; x64 JIT, interpreter, tree-walker emit + Linux leaf-exec; ARM64 QEMU in review). Its follow-ups are queued above; the Ease-of-Use Quick Wins item stays open for the batch-2 parts.

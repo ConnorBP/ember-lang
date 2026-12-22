@@ -26,6 +26,7 @@ const SHIPPED_CART_META = {
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
   glasskey_hall: { title: 'Glasskey Hall', tag: 'MUSIC', summary: 'A Romi tale: strike the ink keys and spare the glass to play the great organ awake.' },
   lantern_wall: { title: 'Lantern Wall', tag: 'STRATEGY', summary: 'Build and light the castle by day; hold the Great Lantern against the Gloam by night, with Romi flying among the creatures. A Romi tale.' },
+  spire_flight: { title: 'Spire Flight', tag: 'ACTION', summary: 'A Romi tale: fly the fairy through three storm-lit stages and three bosses to light the last spire.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

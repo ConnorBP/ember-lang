@@ -1,0 +1,176 @@
+// SPIRE FLIGHT - the stage lifecycle: begin, the warning, the script spawner, the play tick, pause, lost and clear.
+
+fn fl_clear_all() {
+    fl_bullets_clear();
+    for (let mut i: i64 = 0; i < NE; i += 1) { g_ek[i] = 0; }
+    for (let mut i: i64 = 0; i < NR; i += 1) { g_rl[i] = 0; }
+    for (let mut i: i64 = 0; i < NK; i += 1) { g_kt[i] = 0; }
+    for (let mut i: i64 = 0; i < NH; i += 1) { g_hk[i] = 0; }
+    for (let mut i: i64 = 0; i < NQ; i += 1) { g_ql[i] = 0; }
+}
+
+// ---- a stage run ----
+// the loadout at a checkpoint (plan 5.1): the start and the middle give Thistle 1, a boss door Thistle 2; 3 blooms, no firefly
+fn fl_begin(stage: i64, cp: i64) {
+    g_stage = stage;
+    g_cp = cp;
+    fl_clear_all();
+    g_st_t = cp == 0 ? 0 : (cp == 1 ? STAGE_MID : STAGE_LEN);
+    g_sp = fl_script_from(stage, g_st_t);
+    g_scroll = g_st_t;
+    g_px = 30 * FP;
+    g_py = 77 * FP;
+    g_pinv = 90;
+    g_plives = LIVES0;
+    g_pbloom = 3;
+    g_pwep = 0;
+    g_plvl = cp == 2 ? 2 : 1;
+    g_pfly = 0;
+    g_pcd = 0;
+    g_pbt = 0;
+    g_wind = 0;
+    g_score = 0;
+    g_dew_got = false;
+    g_bo_on = false;
+    g_bo_st = 0;
+    g_note_t = 0;
+    g_flash = 0;
+    g_shake = 0;
+    g_graze_t = 0;
+    for (let mut i: i64 = 0; i < 32; i += 1) { g_trx[i] = g_px; g_try[i] = g_py; }
+    g_bl = 100;
+    g_bl_t = 100;
+    if (cp == 0) {
+        if (g_boon == 1) { g_plives = 4; }
+        if (g_boon == 2) { g_pbloom = 5; }
+        if (g_boon == 3) { g_plvl = 2; }
+    }
+    if (cp == 0) { g_lost_life = 0; g_conts = 0; }
+    g_fs = FS_CARD;
+    g_fs_t = 0;
+    if (cp == 2) { g_fs = FS_WARN; g_fs_t = 0; }
+}
+
+fn fl_warn_begin() {
+    g_fs = FS_WARN;
+    g_fs_t = 0;
+    g_cp = 2;
+    sfx_warn();
+}
+
+fn fl_spawn_script() {
+    let n: i64 = fl_script_n(g_stage);
+    let st: i64 = g_stage;
+    while (g_sp < n && fl_sc(st, g_sp * 5) <= g_st_t) {
+        let o: i64 = g_sp * 5;
+        let op: i64 = fl_sc(st, o + 1);
+        let a: i64 = fl_sc(st, o + 2);
+        let b: i64 = fl_sc(st, o + 3);
+        let c: i64 = fl_sc(st, o + 4);
+        if (op >= 1 && op <= 10) { fl_spawn(op, a, b, c); }
+        else if (op == 20) { fl_hz(HZ_WALL, 164 * FP, AREA_BOT - a, b, a, -256, 0); }
+        else if (op == 21) { fl_hz(HZ_WALL, 164 * FP, AREA_TOP, b, a, -256, 0); }
+        else if (op == 22) { fl_hz(HZ_BEAM, a * FP, AREA_TOP, 12, AREA_BOT - AREA_TOP, 0, 0); }
+        else if (op == 23) { fl_hz(HZ_WIND, 0, a, 160, b, c, 0); }
+        g_sp += 1;
+    }
+}
+
+fn fl_tick_play() {
+    fl_move();
+    fl_fire();
+    fl_bloom();
+    if (g_pinv > 0) { g_pinv -= 1; }
+    if (g_graze_t > 0) { g_graze_t -= 1; }
+    if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    g_scroll += 1;
+    if (g_st_t < STAGE_LEN - 120) { fl_spawn_script(); }
+    g_st_t += 1;
+    if (g_st_t == STAGE_MID && g_cp < 1) { g_cp = 1; g_note = 1; g_note_t = 100; sfx_check(); }
+    fl_hazards_step();
+    fl_enemies_step();
+    if (g_bo_on) { fl_boss_step(); }
+    fl_bullets_step();
+    fl_bolts_step();
+    fl_pickups_step();
+    fl_parts_step();
+    let hz: i64 = fl_hazard_hit();
+    if (hz >= 0 && g_pinv == 0) {
+        let was: i64 = g_plives;
+        fl_hurt(3);
+        if (g_plives < was) { fl_hazard_throw(hz); }
+    }
+    fl_contact();
+    if (g_st_t == STAGE_LEN && !g_bo_on && g_fs == FS_PLAY) { fl_warn_begin(); }
+    fl_music_dyn();
+}
+
+fn fl_tick() {
+    g_fs_t += 1;
+    if (g_fs == FS_CARD) {
+        fl_parts_step();
+        g_scroll += 1;
+        if (g_fs_t > 90 || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
+    } else if (g_fs == FS_PLAY) {
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+    } else if (g_fs == FS_WARN) {
+        // the stage keeps flying while the warning shows; no spawns
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+        if (g_fs == FS_WARN && g_fs_t >= WARN_T) {
+            g_fs = FS_PLAY;
+            g_fs_t = 0;
+            fl_boss_begin(g_stage);
+        }
+    } else if (g_fs == FS_PAUSE) {
+        fl_pause_tick();
+    } else if (g_fs == FS_LOST) {
+        fl_lost_tick();
+    } else {
+        fl_clear_tick();
+    }
+}
+
+fn fl_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_row = (g_row + dy + 3) % 3; ui_sfx_move(); }
+    if (in_press(START) || in_cancel()) { g_fs = FS_PLAY; music_pause(0); ui_sfx_back(); return; }
+    if (in_press(BTN_A)) {
+        if (g_row == 0) { g_fs = FS_PLAY; music_pause(0); ui_sfx_ok(); }
+        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }
+        else { music_pause(0); mode_enter(M_SELECT, 0); }
+    }
+}
+
+// out of lives, or the boss left: A continues from the checkpoint (the score for the stage restarts), B gives up
+fn fl_lost_tick() {
+    fl_parts_step();
+    if (g_fs_t < 50) { return; }
+    if (in_press(BTN_A) || in_press(START)) {
+        g_conts += 1;
+        g_run_cont += 1;
+        let cp: i64 = g_cp;
+        let lost: i64 = g_lost_life;
+        let conts: i64 = g_conts;
+        fl_begin(g_stage, cp);
+        g_lost_life = lost;
+        g_conts = conts;
+        fl_music_stage();
+        ui_sfx_ok();
+        return;
+    }
+    if (in_cancel()) { mode_enter(M_SELECT, 0); }
+}
+
+// the boss is down: bonuses, then the result screen
+fn fl_clear_tick() {
+    fl_parts_step();
+    fl_bolts_step();
+    g_shake = 0;
+    if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
+    if (g_fs_t == 8) { sfx_clear(); }
+    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+}

@@ -16,4 +16,5 @@ sunward 494 3d80b603 17 d4397da2
 updraft 925 b0354ff5 63 a50fdc99
 glasskey_hall 448 66a97deb 23 b4cdf0cc
 lantern_wall 673 2c0590c6 57 8472f58a
+spire_flight 847 e698a8ae 91 6fb883b5
 launcher 0 811c9dc5 29 cf882804
