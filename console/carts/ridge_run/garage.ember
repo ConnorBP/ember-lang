@@ -13,6 +13,8 @@ fn load_progress() {
     g_lv_boost = clamp_i64(load(SAV_LV_BOOST), 0, MAX_UPG_LV - 1) + 1;
     g_lv_susp = clamp_i64(load(SAV_LV_SUSP), 0, MAX_UPG_LV - 1) + 1;
     g_lv_gyro = clamp_i64(load(SAV_LV_GYRO), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_mag = clamp_i64(load(SAV_LV_MAG), 0, MAG_MAX_LV);
+    g_mag_on = g_lv_mag > 0 && load(SAV_MAG_ON) != 0;
 
     g_paint_own = (load(SAV_PAINT_OWN) & 255) | 1;
     g_paint_eq = clamp_i64(load(SAV_PAINT_EQ), 0, NUM_PAINTS - 1);
@@ -51,6 +53,8 @@ fn save_progress() {
     save(SAV_LV_BOOST, g_lv_boost - 1);
     save(SAV_LV_SUSP, g_lv_susp - 1);
     save(SAV_LV_GYRO, g_lv_gyro - 1);
+    save(SAV_LV_MAG, g_lv_mag);
+    save(SAV_MAG_ON, g_mag_on ? 1 : 0);
     save(SAV_PAINT_OWN, g_paint_own);
     save(SAV_PAINT_EQ, g_paint_eq);
     save(SAV_HAT_OWN, g_hat_own);
@@ -65,6 +69,15 @@ fn save_progress() {
     save(SAV_BEST_M_S0, g_stage_best[0]);
     save(SAV_BEST_M_S1, g_stage_best[1]);
     save(SAV_BEST_M_S2, g_stage_best[2]);
+}
+
+// Pays n coins times the stage's multiplier; the tenths left over wait for the next payment.
+fn pay_coins(n: i64) -> i64 {
+    g_pay_tenths += n * cur_mult10();
+    let c: i64 = g_pay_tenths / 10;
+    g_pay_tenths -= c * 10;
+    add_bank_coins(c);
+    return c;
 }
 
 fn add_bank_coins(n: i64) {
@@ -92,26 +105,27 @@ fn cur_fuel_low() -> i64    { return (cur_fuel_cap() * FUEL_LOW_PCT) / 100; }
 fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
 fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_air_torque() -> i64  { return GYRO_TORQ_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_gyro_wind() -> i64   { return (GYRO_WIND_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] * STAGE_WIND_PCT[view_stage()] * MAG_WIND_TBL[mag_level()]) / 10000; }
+fn cur_gyro_steady() -> i64 { return GYRO_STEADY_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn mag_level() -> i64       { return (g_mag_on && g_mode == M_PLAY) ? g_lv_mag : 0; }
 fn cur_flip_coins() -> i64 {
     let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
-    let bonus: i64 = (g_stage == STG_CRATER) ? 2 : 0;
-    return (base + bonus) * cur_stage_mult();
+    return base;
 }
 fn cur_air_coins() -> i64 {
     let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
-    let bonus: i64 = (g_stage == STG_CRATER) ? 1 : 0;
-    return (base + bonus) * cur_stage_mult();
+    return base;
 }
 fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
 
 // Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
 fn cur_mile_coins(meters: i64) -> i64 {
+    if (g_stage != STG_ALPINE && meters <= 100) { return 0; }
     let mut base: i64 = 5;
-    if (meters >= 1000) { base = 30; }
-    else if (meters >= 500) { base = 18; }
-    else if (meters >= 200) { base = 10; }
-    return base * cur_stage_mult();
+    if (meters >= 1000) { base = 16; }
+    else if (meters >= 500) { base = 12; }
+    else if (meters >= 200) { base = 8; }
+    return base;
 }
 
 // ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
@@ -121,12 +135,17 @@ fn upg_level(idx: i64) -> i64 {
     if (idx == 2) { return g_lv_susp; }
     if (idx == 3) { return g_lv_fuel; }
     if (idx == 4) { return g_lv_boost; }
-    return g_lv_gyro;
+    if (idx == 5) { return g_lv_gyro; }
+    return g_lv_mag;
 }
+
+// Top level of a TUNE row: the six go to 8, MAGWHEELS to 4.
+fn upg_max(idx: i64) -> i64 { return (idx >= NUM_STD) ? MAG_MAX_LV : MAX_UPG_LV; }
 
 fn upg_cost(idx: i64) -> i64 {
     let lv: i64 = upg_level(idx);
-    if (lv >= MAX_UPG_LV) { return 0; }
+    if (lv >= upg_max(idx)) { return 0; }
+    if (idx >= NUM_STD) { return UPG_COST_MAG[lv]; }
     return (idx == 4) ? UPG_COST_BST[lv - 1] : UPG_COST_STD[lv - 1];
 }
 
@@ -200,14 +219,15 @@ fn activate_garage_item() {
     if (g_garage_tab == TAB_TUNE) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
-        if (lv >= MAX_UPG_LV || g_bank < cost) { garage_deny_fx(); return; }
+        if (lv >= upg_max(idx) || g_bank < cost) { garage_deny_fx(); return; }
         g_bank -= cost;
         if (idx == 0) { g_lv_eng += 1; }
         else if (idx == 1) { g_lv_tire += 1; }
         else if (idx == 2) { g_lv_susp += 1; }
         else if (idx == 3) { g_lv_fuel += 1; }
         else if (idx == 4) { g_lv_boost += 1; }
-        else { g_lv_gyro += 1; }
+        else if (idx == 5) { g_lv_gyro += 1; }
+        else { g_lv_mag += 1; g_mag_on = true; }
         garage_confirm_fx(true);
         return;
     }
@@ -279,6 +299,9 @@ fn tick_garage() {
     } else if (btnp(DOWN)) {
         g_garage_sel = (g_garage_sel + 1) % cnt;
         sync_garage_scroll(); g_bob_vx -= 240; sfx_ui_move();
+    } else if (btnp(SELECT) && g_garage_tab == TAB_TUNE && g_garage_sel == NUM_STD) {
+        if (g_lv_mag > 0) { g_mag_on = !g_mag_on; garage_confirm_fx(false); }
+        else { garage_deny_fx(); }
     } else if (btnp(BTN_A)) {
         activate_garage_item();
     } else if (btnp(START)) {
@@ -334,7 +357,13 @@ fn draw_tune_label(idx: i64) {
     else if (idx == 2) { text("SUSP"); }
     else if (idx == 3) { text("FUEL"); }
     else if (idx == 4) { text("NITRO"); }
-    else { text("GYRO"); }
+    else if (idx == 5) { text("GYRO"); }
+    else { text("MAGWHEELS"); }
+}
+
+// A multiplier given in tenths: 14 -> 1.4X
+fn text_mult10(m10: i64) {
+    num(m10 / 10); text("."); num(m10 % 10); text("X");
 }
 
 fn draw_shop_row(idx: i64, y: i64) {
@@ -357,17 +386,22 @@ fn draw_shop_row(idx: i64, y: i64) {
         let lv: i64 = upg_level(idx);
         let cost: i64 = upg_cost(idx);
         color(sel ? FROST : MIST); cursor(13, y + 4); draw_tune_label(idx);
-        for (let mut p: i64 = 0; p < MAX_UPG_LV; p += 1) {
-            let px: i64 = 47 + p * 8;
+        let maxl: i64 = upg_max(idx);
+        let is_mag: bool = idx >= NUM_STD;
+        for (let mut p: i64 = 0; p < maxl; p += 1) {
+            let px: i64 = is_mag ? 63 + p * 7 : 47 + p * 8;
             if (p < lv) {
-                color((lv >= MAX_UPG_LV) ? TIDE : (sel ? BLAZE : AMBER)); rect(px, y + 4, 6, 6);
+                color((lv >= maxl) ? TIDE : (sel ? BLAZE : AMBER)); rect(px, y + 4, 6, 6);
                 color(GLOW); rect(px, y + 4, 6, 1);
             } else {
                 color(VOID); rect(px, y + 4, 6, 6);
                 color(STEEL); rectb(px, y + 4, 6, 6);
             }
         }
-        if (lv >= MAX_UPG_LV) { color(TIDE); cursor(129, y + 4); text("MAX"); }
+        if (is_mag && lv > 0) {
+            color(g_mag_on ? TIDE : FOG); cursor(95, y + 4); text(g_mag_on ? "ON" : "OFF");
+        }
+        if (lv >= maxl) { color(TIDE); cursor(129, y + 4); text("MAX"); }
         else { draw_price_right(145, y + 4, cost, g_bank >= cost, sel); }
         return;
     }
@@ -432,14 +466,15 @@ fn draw_bay_details() {
     }
     if (g_garage_tab == TAB_TUNE) {
         color(FROST); cursor(73, 29);
-        draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(MAX_UPG_LV);
+        draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(upg_max(idx));
         color(MIST); cursor(73, 38);
         if (idx == 0) { text("TORQUE & TOP SPD"); }
         else if (idx == 1) { text("HILL GRIP & BRAKE"); }
         else if (idx == 2) { text("SPRINGS & SOAK"); }
         else if (idx == 3) { text("TANK & EFFICIENCY"); }
         else if (idx == 4) { text("UP: NITRO THRUST"); }
-        else { text("AIR FLIP & PULL"); }
+        else if (idx == 5) { text("SLOW WIND-UP FLIP"); }
+        else { text("PULLS TO TERRAIN"); }
 
         color(TIDE); cursor(73, 47);
         if (idx == 0) { text("PWR "); num(cur_drive_rear() + cur_drive_front()); text(" TOP "); num(cur_max_speed() / 16); }
@@ -447,7 +482,9 @@ fn draw_bay_details() {
         else if (idx == 2) { text("DMP "); num(cur_damp()); text(" TRV "); num(cur_susp_max() / 100); }
         else if (idx == 3) { text("CAP "); num(cur_fuel_cap() / 100); text("% BRN "); num(cur_fuel_gas()); }
         else if (idx == 4) { text("JET+"); num(cur_boost_force()); text(" CAP "); num(cur_boost_cap() / 10); }
-        else { text("FLP+"); num(cur_flip_coins()); text("C PUL "); num(cur_gyro_pull()); }
+        else if (idx == 5) { text("FLIP "); num(GYRO_FLIP_S10[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] / 10); text("."); num(GYRO_FLIP_S10[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] % 10); text("S +"); num(cur_flip_coins()); text("C"); }
+        else if (g_lv_mag == 0) { text("A:BUY  PULL "); num(MAG_PULL_TBL[1]); text("%"); }
+        else { text("PULL "); num(MAG_PULL_TBL[g_lv_mag]); text("% "); text(g_mag_on ? "ON" : "OFF"); text(" SEL"); }
         return;
     }
     if (g_garage_tab == TAB_PAINT) {
