@@ -2319,150 +2319,6 @@ fn load_textures_d() {
     """, B_SIGN);
 }
 
-fn load_textures_e() {
-    // items: pictures only
-    tx(r"""
-        ..7777..
-        .766667.
-        76666667
-        76766767
-        76666667
-        .766667.
-        ..7777..
-        ........
-    """, I_DOWN);
-    tx(r"""
-        ........
-        ...bb...
-        ..bccb..
-        ..bccb..
-        ..bccb..
-        ...bb...
-        ........
-        ........
-    """, I_RESIN);
-    tx(r"""
-        ....a...
-        ..a.a.a.
-        ...aca..
-        .a.cac..
-        ..acaa.a
-        .a.a.c..
-        ....a...
-        ........
-    """, I_KINDLING);
-    tx(r"""
-        ....f...
-        ...f7f..
-        ..f77ff.
-        ..f7f7f.
-        ...f7f..
-        ...ff...
-        ....f...
-        ........
-    """, I_SHARD);
-    tx(r"""
-        ..9999..
-        .9a99a9.
-        9a9999a9
-        9999a999
-        9a9999a9
-        .9a99a9.
-        ..9999..
-        ........
-    """, I_ROAST);
-    tx(r"""
-        ........
-        .bbbbbb.
-        .bcbbcb.
-        44444444
-        .444444.
-        ..4444..
-        ........
-        ........
-    """, I_BROTH);
-    tx(r"""
-        ........
-        ..bbbb..
-        .baaaab.
-        baaaaaab
-        bbbbbbbb
-        ........
-        ........
-        ........
-    """, I_BRONZE);
-    tx(r"""
-        ........
-        ..f6f...
-        .f66ff..
-        ..ff6f..
-        ...f6...
-        ........
-        ........
-        ........
-    """, I_TIN);
-    tx(r"""
-        ........
-        ..a9a...
-        .a99aa..
-        ..aa9a..
-        ...a9...
-        ........
-        ........
-        ........
-    """, I_COPPER);
-    tx(r"""
-        7.6.7.6.
-        .6.7.6.7
-        6.7.6.7.
-        .7.6.7.6
-        7.6.7.6.
-        .6.7.6.7
-        6.7.6.7.
-        .7.6.7.6
-    """, I_SILK);
-    tx(r"""
-        ..4444..
-        .455554.
-        45544554
-        45444454
-        45544554
-        .455554.
-        ..4444..
-        ........
-    """, I_CHITIN);
-    tx(r"""
-        ........
-        ..5666..
-        .566665.
-        .566665.
-        ..5555..
-        ........
-        ........
-        ........
-    """, I_WHET);
-    tx(r"""
-        ..4444..
-        .4....4.
-        .4....4.
-        44444444
-        46666664
-        .466664.
-        .444444.
-        ........
-    """, I_BUCKET);
-    tx(r"""
-        ........
-        .899998.
-        89999998
-        89a99998
-        8999a998
-        .899998.
-        ........
-        ........
-    """, I_CLAY);
-}
-
 // how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
@@ -2828,6 +2684,153 @@ fn load_blocks_c() {
     blk(B_SLUICE, false, 0);
 }
 // --- end import: looks3.ember ---
+// --- begin import: looks4.ember ---
+// CAIRNLIGHT - the pictures, part four: the textures of ids 12 to 39 that are not in the first three parts (the survival layer's items and blocks).
+
+fn load_textures_e() {
+    // items: pictures only
+    tx(r"""
+        ..7777..
+        .766667.
+        76666667
+        76766767
+        76666667
+        .766667.
+        ..7777..
+        ........
+    """, I_DOWN);
+    tx(r"""
+        ........
+        ...bb...
+        ..bccb..
+        ..bccb..
+        ..bccb..
+        ...bb...
+        ........
+        ........
+    """, I_RESIN);
+    tx(r"""
+        ....a...
+        ..a.a.a.
+        ...aca..
+        .a.cac..
+        ..acaa.a
+        .a.a.c..
+        ....a...
+        ........
+    """, I_KINDLING);
+    tx(r"""
+        ....f...
+        ...f7f..
+        ..f77ff.
+        ..f7f7f.
+        ...f7f..
+        ...ff...
+        ....f...
+        ........
+    """, I_SHARD);
+    tx(r"""
+        ..9999..
+        .9a99a9.
+        9a9999a9
+        9999a999
+        9a9999a9
+        .9a99a9.
+        ..9999..
+        ........
+    """, I_ROAST);
+    tx(r"""
+        ........
+        .bbbbbb.
+        .bcbbcb.
+        44444444
+        .444444.
+        ..4444..
+        ........
+        ........
+    """, I_BROTH);
+    tx(r"""
+        ........
+        ..bbbb..
+        .baaaab.
+        baaaaaab
+        bbbbbbbb
+        ........
+        ........
+        ........
+    """, I_BRONZE);
+    tx(r"""
+        ........
+        ..f6f...
+        .f66ff..
+        ..ff6f..
+        ...f6...
+        ........
+        ........
+        ........
+    """, I_TIN);
+    tx(r"""
+        ........
+        ..a9a...
+        .a99aa..
+        ..aa9a..
+        ...a9...
+        ........
+        ........
+        ........
+    """, I_COPPER);
+    tx(r"""
+        7.6.7.6.
+        .6.7.6.7
+        6.7.6.7.
+        .7.6.7.6
+        7.6.7.6.
+        .6.7.6.7
+        6.7.6.7.
+        .7.6.7.6
+    """, I_SILK);
+    tx(r"""
+        ..4444..
+        .455554.
+        45544554
+        45444454
+        45544554
+        .455554.
+        ..4444..
+        ........
+    """, I_CHITIN);
+    tx(r"""
+        ........
+        ..5666..
+        .566665.
+        .566665.
+        ..5555..
+        ........
+        ........
+        ........
+    """, I_WHET);
+    tx(r"""
+        ..4444..
+        .4....4.
+        .4....4.
+        44444444
+        46666664
+        .466664.
+        .444444.
+        ........
+    """, I_BUCKET);
+    tx(r"""
+        ........
+        .899998.
+        89999998
+        89a99998
+        8999a998
+        .899998.
+        ........
+        ........
+    """, I_CLAY);
+}
+// --- end import: looks4.ember ---
 // --- begin import: things.ember ---
 // CAIRNLIGHT - things: the names, how long each block takes to break and with which tool, what it leaves, the satchel of 24 slots, the belt
 // of four tools, and the list of everything you can make. A "thing" is an id: blocks (1..47) can be placed, items (48..) cannot. Nothing you own
@@ -5167,6 +5170,9 @@ fn creatures_tick() {
         if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
     }
 }
+// --- end import: creatures.ember ---
+// --- begin import: creatures2.ember ---
+// CAIRNLIGHT - the creatures, part two: aiming at them, striking, using, and drawing them.
 
 // ---- you and them: aiming, striking, using ----
 // the creature under the crosshair within reach, or -1. Never one behind a block: a pick is made at its distance and any block hit is nearer
@@ -5307,7 +5313,7 @@ fn draw_danger() {
         else { rect(156, y, 4, 5); rect(154, y + 1, 2, 3); color(C_TEXT); rect(158, y + 1, 1, 2); rect(158, y + 4, 1, 1); }
     }
 }
-// --- end import: creatures.ember ---
+// --- end import: creatures2.ember ---
 // --- begin import: hints.ember ---
 // CAIRNLIGHT - teaching. Nothing is explained before it is needed: each hint is shown once, at the moment it first matters, in two short lines
 // under the goal line. The ledger keeps every hint that has been shown, so they can be read again.

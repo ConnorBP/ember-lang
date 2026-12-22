@@ -351,7 +351,7 @@ async function main() {
     check(sv[0] === -127 && sv[1] === 127 && sv[2] === -127 && sv[3] === 127, 'ec_tick_ex clamps -128, 500 and -500 to -127, 127 and -127 (' + sv.slice(0, 4) + ')');
     M._ec_tick_ex(0x3F00 | 0x4000 | 0x8000, 0, 0, 0, 0);
     sv = saves();
-    check(sv[4] === 0x3F00 && sv[5] === 0, 'buttons 8..13 latch, bit 14 does not (' + sv[4] + ',' + sv[5] + ')');
+    check(sv[4] === 0x3F00 && sv[5] === 1, 'buttons 8..13 latch, and bit 14 (a stick click) latches too since Stage A (' + sv[4] + ',' + sv[5] + ')');
     M._ec_tick_ex(0, 60, 60, 60, 60);
     M._ec_tick(0x100 | 16);
     sv = saves();
