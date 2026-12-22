@@ -136,6 +136,12 @@ bool tuneInfo(const TuneBox& b, TuneInfo& o) {
     for (int i = 0; i < t.alt_n && i < 4; ++i) o.bars[1 + i] = t.alt[i].bars;
     o.orderLen = t.order_n;
     o.vary = t.has_vary ? 1 : 0;
+    o.key2[0] = t.key;
+    for (int i = 0; i < t.alt_n && i < 4; ++i) o.key2[1 + i] = t.alt[i].key;
+    int pass = 0;
+    if (t.order_n > 0) for (int k = 0; k < t.order_n; ++k) pass += t.order[k].bars ? t.order[k].bars : sec_view(t, t.order[k].sec).bars;
+    else pass = t.bars;
+    o.passBars = pass > 0 ? pass : 1;
     return true;
 }
 

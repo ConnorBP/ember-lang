@@ -62,6 +62,7 @@ public:
     void deactivate();
     bool active() const noexcept { return active_; }
     int latency() const noexcept { return latency_; }
+    static int latencyFor(double rate) noexcept { unsigned pre = unsigned(0.006f * float(rate)); if (pre > 1023) pre = 1023; return int(pre) + kFilterLat + kLimiterLat; }
     double sampleRate() const noexcept { return sr_; }
 
     // The host's 0..1 value of a parameter (control thread while inactive; the audio thread otherwise)
@@ -81,6 +82,7 @@ public:
     double reductionDb() const noexcept;
     bool safetyTripped() const noexcept;
     void safetyReset() noexcept;
+    std::int64_t globalPos() const noexcept;          // samples since play started (audio thread): the 32-sample lines count from it
     std::int64_t step() const noexcept { return stepNow_.load(std::memory_order_relaxed); }
     int section() const noexcept { return sectionNow_.load(std::memory_order_relaxed); }
     bool exactPath() const noexcept { return exactNow_.load(std::memory_order_relaxed); }

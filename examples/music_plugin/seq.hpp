@@ -39,7 +39,9 @@ struct TuneInfo {
     int sections {1};       // main and the named ones
     int bars[5] {};         // bars of each section
     int orderLen {0};
-    int vary {0};           // lines of vary rules in the main section (any)
+    int vary {0};           // 1 when the main section has vary rules
+    int passBars {1};       // bars in one pass of the order (or of the main section when there is no order)
+    int key2[5] {};         // key of each section
 };
 
 // Parse the console's tune text (the Music tool's own parser). On a reject: false and `err` holds the console's message.

@@ -22,7 +22,7 @@ add_custom_command(OUTPUT ${HB_GEN_CPP}
     COMMENT "ember_aot music_gen.ember" VERBATIM)
 
 # ---- the parts every build of the plugin and its tests share ----
-add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
+add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp hb_state.cpp hb_project.cpp midi_file.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
 set_target_properties(hb_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hb_core PUBLIC ${HB_INCLUDES})
 target_compile_features(hb_core PUBLIC cxx_std_17)
@@ -43,3 +43,46 @@ add_executable(hb_engine tests/hb_engine_test.cpp)
 target_link_libraries(hb_engine PRIVATE hb_core)
 add_test(NAME hb_engine COMMAND hb_engine ${HB_ROOT})
 set_tests_properties(hb_engine PROPERTIES TIMEOUT 900)
+
+# ---- the shell, as the filter plugin has it (its variables are local to its directory) ----
+find_package(Threads REQUIRED)
+set(HB_SHELL_DIR ${CMAKE_SOURCE_DIR}/examples/plugin_shell)
+set(HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_canvas.cpp ${HB_SHELL_DIR}/shell_view.cpp)
+if(WIN32)
+    list(APPEND HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_view_win32.cpp)
+elseif(APPLE)
+    list(APPEND HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_view_cocoa.mm)
+else()
+    list(APPEND HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_view_x11.cpp)
+endif()
+
+# ---- the plugin: Hearthbox.vst3 ----
+add_library(hearthbox MODULE hb_plugin.cpp hb_screen.cpp ${HB_SHELL_SOURCES})
+target_include_directories(hearthbox PRIVATE ${HB_INCLUDES})
+target_compile_features(hearthbox PRIVATE cxx_std_17)
+target_link_libraries(hearthbox PRIVATE hb_core Threads::Threads)
+set_target_properties(hearthbox PROPERTIES PREFIX "" OUTPUT_NAME "Hearthbox" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+set(HB_VST3_ROOT ${CMAKE_BINARY_DIR}/VST3)
+if(WIN32)
+    set_target_properties(hearthbox PROPERTIES SUFFIX ".vst3"
+        LIBRARY_OUTPUT_DIRECTORY ${HB_VST3_ROOT}/Hearthbox.vst3/Contents/x86_64-win RUNTIME_OUTPUT_DIRECTORY ${HB_VST3_ROOT}/Hearthbox.vst3/Contents/x86_64-win)
+    target_link_options(hearthbox PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_libraries(hearthbox PRIVATE user32 gdi32)
+    set(HB_PLUGIN_FILE ${HB_VST3_ROOT}/Hearthbox.vst3)
+elseif(APPLE)
+    enable_language(OBJCXX)
+    set_target_properties(hearthbox PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION vst3
+        MACOSX_BUNDLE_INFO_PLIST ${HB_DIR}/Info.plist.in
+        LIBRARY_OUTPUT_DIRECTORY ${HB_VST3_ROOT})
+    target_link_libraries(hearthbox PRIVATE "-framework Cocoa" "-framework CoreGraphics")
+    target_link_options(hearthbox PRIVATE -Wl,-exported_symbol,_GetPluginFactory -Wl,-exported_symbol,_bundleEntry -Wl,-exported_symbol,_bundleExit)
+    set(HB_PLUGIN_FILE ${HB_VST3_ROOT}/Hearthbox.vst3)
+else()
+    find_package(X11 REQUIRED)
+    target_include_directories(hearthbox PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(hearthbox PRIVATE ${X11_LIBRARIES})
+    target_link_options(hearthbox PRIVATE -Wl,--exclude-libs,ALL)
+    set_target_properties(hearthbox PROPERTIES SUFFIX ".so"
+        LIBRARY_OUTPUT_DIRECTORY ${HB_VST3_ROOT}/Hearthbox.vst3/Contents/x86_64-linux)
+    set(HB_PLUGIN_FILE ${HB_VST3_ROOT}/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so)
+endif()

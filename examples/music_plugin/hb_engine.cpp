@@ -286,6 +286,8 @@ void Engine::setTune(const TuneBox& t, bool now) noexcept {
     m.incomingNow = now;
 }
 
+std::int64_t Engine::globalPos() const noexcept { return d_->gpos; }
+
 double Engine::reductionDb() const noexcept {
     double r = 0;
     for (int b = 0; b < kBuses; ++b) r = std::max(r, d_->safety[b].gainReductionDb());
@@ -582,12 +584,7 @@ void applyToSeq(Engine::Impl& m) {
     for (int l = 0; l < 4; ++l) m.seq.setVaryOff(l, !m.part[l == 3 ? kDrums : l].varyOn);
 }
 
-std::int64_t passSteps(const TuneInfo& ti) {
-    std::int64_t s = 0;
-    if (ti.orderLen > 0) return 0;      // the order is not in TuneInfo: callers fall back to the main section
-    s = std::int64_t(ti.bars[0]) * 16;
-    return s > 0 ? s : 16;
-}
+std::int64_t passSteps(const TuneInfo& ti) { return std::int64_t(ti.passBars) * 16; }
 
 } // namespace
 
@@ -714,7 +711,7 @@ void Engine::process(const Block& b) noexcept {
                     bool take = m.incomingNow || m.changeMode == kChangeAtOnce;
                     if (!take) {
                         if (m.changeMode == kChangeNextBar) take = (e.step % 16) == 0;
-                        else take = passSteps(m.info) == 0 ? (e.step % 16) == 0 : (e.step % passSteps(m.info)) == 0;
+                        else take = (e.step % passSteps(m.info)) == 0;
                     }
                     if (take) {
                         m.tune = m.incoming; m.haveIncoming = false; m.incomingNow = false; m.haveTune = m.tune.valid;
@@ -769,7 +766,7 @@ void Engine::process(const Block& b) noexcept {
                 PartState& P = m.part[p];
                 P.port.render(m.pb[p], n);
                 filterPart(m, p, m.pb[p], m.pf[p], n, sr_, traps_);
-                const int bus = m.separate ? 1 + p : 0;
+                const int bus = (m.separate && b.out[1 + p][0]) ? 1 + p : 0;
                 float* L = m.busL[bus]; float* R = m.busR[bus];
                 for (int i = 0; i < n; ++i) {
                     const double gl = P.gL.step(m.smoothA), gr = P.gR.step(m.smoothA);
@@ -778,7 +775,7 @@ void Engine::process(const Block& b) noexcept {
                 }
             }
             for (int bus = 0; bus < kBuses; ++bus) {
-                if (!(bus == 0 || m.separate)) continue;
+                if (!(bus == 0 || (m.separate && b.out[bus][0]))) continue;
                 for (int ch = 0; ch < 2; ++ch) {
                     float* x = ch == 0 ? m.busL[bus] : m.busR[bus];
                     if (!m.studio) for (int i = 0; i < n; ++i) x[i] = m.comp[bus][ch].process(x[i]);
