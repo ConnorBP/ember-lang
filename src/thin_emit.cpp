@@ -1819,7 +1819,9 @@ struct EmitCtx {
     }
     // `sub rsp, bytes` for an argument stash inside the body; probed when
     // large. (The probes only read memory and set flags: rax/rcx survive.)
+    int32_t max_stash_bytes = 0;   // CompiledFn::stack_bytes: the largest below-frame drop of one call
     void sub_rsp_stash(int32_t bytes) {
+        if (bytes > max_stash_bytes) max_stash_bytes = bytes;
         if (bytes <= kStashProbeMin) { e.sub_reg_imm32(Reg::rsp, bytes); return; }
         stack_probe_rsp();            // bridge: the frame's lowest word
         sub_rsp_probed(bytes);
@@ -2848,6 +2850,15 @@ struct EmitCtx {
         out.non_serializable_reason = std::move(non_serializable_reason);
         out.gc_frame_map = std::move(gc_map);  // precise GC frame map (null when off)
         out.debug_locs = std::move(dbg);       // GA-DIAG-04 (null unless --debug)
+        {
+            // CompiledFn::stack_bytes: frame + saved rbp + return address + the largest area below the frame.
+            // The linear rsp tracker (push rbp = 8, then the frame, then every stash / trap call frame) is
+            // the cross-check: it can only raise the figure.
+            const int64_t frame = frame_size_eff();
+            const int64_t tracked = e.rsp_depth_max() - 8 - frame;
+            const int64_t area = std::max<int64_t>({int64_t(max_stash_bytes), tracked, 0});
+            out.stack_bytes = uint32_t(16 + frame + area);
+        }
         out.bytes = std::move(e.code);
         return out;
     }

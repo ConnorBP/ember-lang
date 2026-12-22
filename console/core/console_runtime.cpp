@@ -7,6 +7,10 @@
 // ext_math and nothing else; coroutines rejected; string globals cannot allocate (string_alloc_fn = nullptr).
 #include <cstring>
 #include "console_internal.hpp"
+#include "console_jit.hpp"
+#if defined(EMBER_CONSOLE_HAS_JIT)
+#include "trap_locs.hpp"
+#endif
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -58,6 +62,13 @@ struct Module {
     Loc entry_loc{0, 0};
     int64_t code_ops = 0;       // instructions plus one terminator per block
     int64_t literal_bytes = 0;
+    // Which engine runs this module's functions: the JIT (jit != null) or the interpreter. The interpreter's
+    // table (`dispatch`) always exists. backend_reason says why a module is on the interpreter ("" on the JIT).
+    std::string backend_reason = "interpreter selected";
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    std::unique_ptr<JitModule> jit;       // the executable pages live and die with the Module
+    bool stack_event_logged = false;
+#endif
 };
 
 // ------------------------------------------------------------------ diagnostics (2.14)
@@ -142,7 +153,33 @@ bool struct_tree_too_big(const StructLayoutTable& L) {
     return false;
 }
 
-std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d) {
+// Backend preference for the NEXT load (ec_set_backend): 0 auto (the JIT, whole-module fallback to the
+// interpreter with a logged reason), 1 interpreter. The core's own default is the interpreter.
+int g_backend_pref = 1;
+int current_depth_limit();   // g_rt.depth (the runtime state is defined below)
+
+// Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
+// Never throws and never leaves a half-emitted module: any refusal frees what was emitted.
+void select_jit_backend(Module& m) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    if (g_backend_pref != 0) return;   // m.backend_reason keeps "interpreter selected"
+    std::string why;
+    std::unique_ptr<JitModule> jm = jit_build(m.dispatch, m.ctx, why);
+    if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why)) jm.reset();
+    if (jm) {
+        m.jit = std::move(jm);
+        m.backend_reason.clear();
+        return;
+    }
+    m.backend_reason = why;
+    std::fprintf(stderr, "console: native JIT not used, running on the interpreter: %s\n", why.c_str());
+#else
+    m.backend_reason = "built without a JIT";
+    (void)m;
+#endif
+}
+
+std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool want_jit) {
     auto m = std::make_unique<Module>();
     m->src = src;
 
@@ -274,6 +311,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d) {
         m->dispatch[fn.slot] = &m->thfs[idx];
     }
     if (d.failed()) return nullptr;
+    if (want_jit) select_jit_backend(*m);
     for (const ThinFunction& f : m->thfs) {
         m->literal_bytes += int64_t(f.rodata.size());
         m->code_ops += int64_t(f.blocks.size());
@@ -291,9 +329,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d) {
     return m;
 }
 
-std::unique_ptr<Module> compile(const std::string& src, DiagSink& d) {
+std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
-        auto m = compile_inner(src, d);
+        auto m = compile_inner(src, d, want_jit);
         if (m) {
             // everything recorded so far is non-blocking
             m->warn_text = d.text;
@@ -520,6 +558,7 @@ struct Runtime {
     bool entry_failed = false;
 };
 Runtime g_rt;
+int current_depth_limit() { return g_rt.depth; }
 
 struct CallOutcome {
     bool trapped = false;
@@ -534,7 +573,18 @@ struct ActiveCtxScope {
     ~ActiveCtxScope() { device_set_active_ctx(nullptr); }
 };
 
-// One interpreter call with a fresh context (2.12).
+// "<phase>: <reason>[: <detail>]" of a trapped call. last_error often restates the reason ("budget exceeded"):
+// print it once.
+std::string trap_message(const context_t& ectx, const char* phase) {
+    const std::string reason = trap_reason_str(effective_trap(ectx));
+    const std::string& last_err = effective_trap_detail(ectx);
+    std::string detail = reason;
+    if (!last_err.empty())
+        detail = last_err.compare(0, reason.size(), reason) == 0 ? last_err : reason + ": " + last_err;
+    return std::string(phase) + ": " + detail;
+}
+
+// One call (a lifecycle hook) with a fresh context (2.12), on the module's backend.
 CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     CallOutcome out;
     if (slot < 0 || size_t(slot) >= m.dispatch.size() || !m.dispatch[slot]) return out;
@@ -545,6 +595,29 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     ectx.catch_depth = 0;
     ectx.has_checkpoint = false;
     bool trapped = false;
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    if (m.jit && m.jit->table[slot]) {
+        std::string why;
+        if (jit_stack_fits(m.jit->max_stack_bytes, g_rt.depth, &why)) {
+            ActiveCtxScope scope(&ectx);
+            StoreContextScope store_scope(&ectx);
+            trapped = jit_call(m.jit->table[slot], ectx, &out.value);
+            out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+            if (trapped) {
+                out.trapped = true;
+                out.loc = Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col};
+                out.message = trap_message(ectx, phase);
+            }
+            return out;
+        }
+        // A host calling from another thread or from much deeper in the stack: this one call runs on the
+        // interpreter (same slots, same globals; a call tree never mixes backends).
+        if (!m.stack_event_logged) {
+            m.stack_event_logged = true;
+            std::fprintf(stderr, "console: this call runs on the interpreter: %s\n", why.c_str());
+        }
+    }
+#endif
     try {
         ActiveCtxScope scope(&ectx);
         StoreContextScope store_scope(&ectx);   // GA-SAFE-03: stores charge this call's quota
@@ -558,14 +631,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     if (trapped) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
-        // last_error often restates the reason ("budget exceeded"); print it once.
-        const std::string reason = trap_reason_str(effective_trap(ectx));
-        const std::string& last_err = effective_trap_detail(ectx);
-        std::string detail = reason;
-        if (!last_err.empty())
-            detail = last_err.compare(0, reason.size(), reason) == 0 ? last_err
-                                                                    : reason + ": " + last_err;
-        out.message = std::string(phase) + ": " + detail;
+        out.message = trap_message(ectx, phase);
     }
     return out;
 }
@@ -645,7 +711,7 @@ int runtime_load(const char* src, size_t len, int flags) {
         sink.add("load", 0, 0,
                  "source too large (" + std::to_string(len) + " bytes, max " + std::to_string(kMaxSourceBytes) + ")");
     } else {
-        nm = compile(std::string(src ? src : "", src ? len : 0), sink);
+        nm = compile(std::string(src ? src : "", src ? len : 0), sink, /*want_jit=*/true);
     }
     sink.finish();
     R.diag = sink.text;
@@ -670,7 +736,7 @@ int runtime_load(const char* src, size_t len, int flags) {
 bool runtime_validate_source(const char* src, size_t len) {
     if (!src || len == 0 || len > size_t(kMaxSourceBytes)) return false;
     DiagSink sink;
-    std::unique_ptr<Module> nm = compile(std::string(src, len), sink);
+    std::unique_ptr<Module> nm = compile(std::string(src, len), sink, /*want_jit=*/false);   // never emits code
     sink.finish();
     return nm && !sink.failed();
 }
@@ -740,6 +806,13 @@ void runtime_set_limits(int tick_budget, int setup_budget, int max_depth) {
 
 const std::string& runtime_diag() { return g_rt.diag; }
 
+void runtime_set_backend(int backend) {
+    // 0 auto (JIT with whole-module fallback), 1 interpreter; anything else is ignored. The web has no JIT: its
+    // modules are built without one and every module there is on the interpreter.
+    if (backend == 0 || backend == 1) g_backend_pref = backend;
+}
+const char* runtime_backend_reason() { return g_rt.mod ? g_rt.mod->backend_reason.c_str() : ""; }
+
 int runtime_stat(int which) {
     const Runtime& R = g_rt;
     auto sat = [](int64_t v) { return int(v > INT_MAX ? INT_MAX : (v < INT_MIN ? INT_MIN : v)); };
@@ -764,12 +837,47 @@ int runtime_stat(int which) {
         case 13: return sat(R.last_setup_units);
         case 14: return R.mod ? sat(R.mod->code_ops) : 0;
         case 15: return R.mod ? sat(R.mod->literal_bytes) : 0;
+        case 16:   // the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64
+#if defined(EMBER_CONSOLE_HAS_JIT)
+            return R.mod && R.mod->jit ? jit_backend_id() : 0;
+#else
+            return 0;
+#endif
         default: return 0;
     }
 }
 
 // ------------------------------------------------------------------ test helpers
 namespace debug {
+std::string jit_code_map() {
+    std::string out;
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    if (g_rt.mod && g_rt.mod->jit)
+        for (const CompiledFn& f : g_rt.mod->jit->fns) {
+            char line[64];
+            std::snprintf(line, sizeof line, "%llx %zu ", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(f.exec)),
+                          f.bytes.size() + f.rodata.size());
+            out += line;
+            out += f.name;
+            out += '\n';
+        }
+#endif
+    return out;
+}
+int jit_live_ranges() {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return int(debug_locs_count());
+#else
+    return 0;
+#endif
+}
+int jit_module_functions() {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return g_rt.mod && g_rt.mod->jit ? int(g_rt.mod->jit->fns.size()) : 0;
+#else
+    return 0;
+#endif
+}
 bool read_global_i64(const char* qualified_name, int64_t* out) {
     const Runtime& R = g_rt;
     if (!R.mod || !qualified_name || !out) return false;

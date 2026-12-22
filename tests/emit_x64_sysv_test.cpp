@@ -414,6 +414,90 @@ int main() {
         ck(cc.ret != 0, "callee-saved test returned expected nonzero value");
     }
 
+
+    // 12. CompiledFn::stack_bytes (docs/planning/plan_CONSOLE_JIT.md 4.6.3): the final frame + the saved rbp and return
+    //     address + the largest area the body drops rsp by (the argument stash and stack arguments of a call). The
+    //     prologue is `[endbr64] push rbp; mov rbp, rsp; sub rsp, FRAME`, so a function with no calls must report
+    //     exactly 16 + FRAME, with FRAME the emitter's frame (the lowered frame plus its private homes), and a
+    //     function with a wide call strictly more.
+    {
+        const std::string src = R"(
+            fn leaf(a: i64) -> i64 { return a + 1; }
+            fn locals(a: i64) -> i64 {
+                let mut buf: i64[64];
+                let mut i: i64 = 0;
+                while (i < 64) { buf[i] = a + i; i = i + 1; }
+                return buf[a % 64];
+            }
+            fn slices(k: i64) -> i64 {
+                let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+                let s: i64[] = a[1..];
+                let t: i64[] = a[2..];
+                let u: i64[] = s[1..];
+                let v: i64[] = t[1..];
+                return s.len + t.len + u.len + v.len + k;
+            }
+            fn wide(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {
+                return a + b + c + d + e + f + g + h + i + j;
+            }
+            fn caller(x: i64) -> i64 { return wide(x, 2, 3, 4, 5, 6, 7, 8, 9, 10); }
+            fn caller_leaf(x: i64) -> i64 { return leaf(x) + leaf(x + 1); }
+        )";
+        Module m;
+        const bool built = m.build(src);
+        ck(built, "stack_bytes: the module builds");
+        if (built) {
+            // The prologue's `sub rsp, FRAME` (imm8 or imm32 form), after an optional endbr64.
+            auto prologue_frame = [](const CompiledFn& f) -> int64_t {
+                const std::vector<uint8_t>& b = f.bytes;
+                size_t i = 0;
+                if (b.size() > 4 && b[0] == 0xF3 && b[1] == 0x0F && b[2] == 0x1E && b[3] == 0xFA) i = 4;
+                if (b.size() < i + 8 || b[i] != 0x55 || b[i + 1] != 0x48 || b[i + 2] != 0x89 || b[i + 3] != 0xE5) return -1;
+                i += 4;
+                if (b[i] == 0x48 && b[i + 1] == 0x81 && b[i + 2] == 0xEC && b.size() >= i + 7)
+                    return int64_t(b[i + 3]) | (int64_t(b[i + 4]) << 8) | (int64_t(b[i + 5]) << 16) | (int64_t(b[i + 6]) << 24);
+                if (b[i] == 0x48 && b[i + 1] == 0x83 && b[i + 2] == 0xEC) return int64_t(b[i + 3]);
+                return -1;
+            };
+            auto find = [&](const char* name) -> const CompiledFn& {
+                for (size_t k = 0; k < m.prog.funcs.size(); ++k)
+                    if (m.prog.funcs[k].name == name) return m.fns[k];
+                return m.fns[0];
+            };
+            {
+                const CompiledFn& f = find("leaf");
+                const int64_t fr = prologue_frame(f);
+                ck(fr > 0 && int64_t(f.stack_bytes) == 16 + fr,
+                   ("stack_bytes of 'leaf' (no call, no temporaries) is exactly 16 + the prologue frame " + std::to_string(fr) +
+                    ", got " + std::to_string(f.stack_bytes)).c_str());
+            }
+            // Bodies with temporaries may `push` a value below the frame (a few bytes, counted by the rsp tracker).
+            for (const char* name : {"locals", "slices", "wide"}) {
+                const CompiledFn& f = find(name);
+                const int64_t fr = prologue_frame(f);
+                ck(fr > 0 && int64_t(f.stack_bytes) >= 16 + fr && int64_t(f.stack_bytes) <= 16 + fr + 32,
+                   (std::string("stack_bytes of '") + name + "' (no call) is 16 + the prologue frame " + std::to_string(fr) +
+                    " plus at most a few pushed words, got " + std::to_string(f.stack_bytes)).c_str());
+            }
+            // The emitter's private homes can make the final frame larger than the lowered one: never smaller.
+            {
+                const CompiledFn& f = find("slices");
+                ThinFunction thf;
+                for (const auto& fn : m.prog.funcs) if (fn.name == "slices") thf = lower_function(fn, m.cg);
+                ck(!thf.blocks.empty() && int64_t(f.stack_bytes) >= 16 + int64_t(thf.frame.frame_size),
+                   "stack_bytes of a function with slice temporaries covers the lowered frame + 16");
+            }
+            const CompiledFn& wide_caller = find("caller");
+            const int64_t fr = prologue_frame(wide_caller);
+            ck(fr > 0 && int64_t(wide_caller.stack_bytes) > 16 + fr + 32,
+               ("stack_bytes of a caller with 4 stack arguments exceeds frame + 16 by the stash (got " +
+                std::to_string(wide_caller.stack_bytes) + " vs frame " + std::to_string(fr) + ")").c_str());
+            const CompiledFn& lc = find("caller_leaf");
+            ck(int64_t(lc.stack_bytes) >= 16 + prologue_frame(lc),
+               "stack_bytes of a plain caller is at least frame + 16");
+        }
+    }
+
     std::printf("emit_x64_sysv_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

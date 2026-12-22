@@ -191,6 +191,12 @@ chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-
 ft="$(echo "$chord" | sed -n 's/.*ticks=\([0-9]*\).*/\1/p' | tail -1)"
 [ -n "$ft" ] && [ "$ft" -lt 140 ] || { echo "FAIL: Select+Start did not quit (ticks=$ft)" >&2; exit 1; }
 echo "  [ok] Select+Start chord: launcher -> homefire -> menu -> quit at tick $ft"
+# the synth's rate: the AUDIO line prints the scheduler's own rate, so a scheduler left at its default would show here
+aud="$(echo "$win" | grep '^AUDIO ' || true)"
+echo "$aud" | grep -q '^AUDIO driver=dummy rate=48000 requested=48000 have=48000 hw=0 source=default ' || { echo "$win" >&2; echo "FAIL: AUDIO line without EMBER_POCKET_AUDIO_RATE (want rate=48000 source=default): $aud" >&2; exit 1; }
+aud="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy EMBER_POCKET_AUDIO_RATE=32000 qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/au_sv" --width 720 --height 720 --seed 42 --ticks 5 2>&1 | grep '^AUDIO ' || true)"
+echo "$aud" | grep -q '^AUDIO driver=dummy rate=32000 requested=32000 have=32000 hw=0 source=env ' || { echo "FAIL: AUDIO line with EMBER_POCKET_AUDIO_RATE=32000: $aud" >&2; exit 1; }
+echo "  [ok] AUDIO line: rate=48000 by default, rate=32000 with EMBER_POCKET_AUDIO_RATE=32000"
 
 if [ -n "$ZIP" ]; then
     echo "== [5/6] packaged zip: unpack and run headless"

@@ -1,0 +1,56 @@
+global n: i64 = 0;
+global fa: f64 = 1.1;
+global fb: f64 = 3.3;
+global fc: f64 = -0.7;
+global ga: f32 = 1.1f;
+global gb: f32 = 3.3f;
+global gc: f32 = -0.7f;
+fn bits(v: f64) -> i64 { return (v * 1000000000.0) as i64; }
+fn bits32(v: f32) -> i64 { return ((v as f64) * 1000000000.0) as i64; }
+@on_tick
+fn tick() {
+    n = n + 1;
+    let k: f64 = n as f64;
+    let mut acc: f64 = 0.1;
+    let mut acc32: f32 = 0.1f;
+    let mut i: i64 = 0;
+    while (i < 60) {
+        acc = acc * fa + fc / k;
+        acc = acc - (acc / 7.0) * 3.0;
+        acc32 = acc32 * ga + gc / (k as f32);
+        acc32 = acc32 - (acc32 / 7.0f) * 3.0f;
+        i = i + 1;
+    }
+    tracen(bits(acc));
+    tracen(bits32(acc32));
+    tracen(bits(fb * fa + fc));
+    tracen(bits32(gb * ga + gc));
+    tracen(bits((fb * 10000000000.0) * (fa * 0.0000000001) + fc));
+    tracen(bits(0.1 + 0.2 - 0.3));
+    tracen(bits(sqrt(2.0) * sqrt(2.0) - 2.0 + 1.0));
+    tracen(bits32(sin(k as f32) * cos(k as f32) + 0.5f));
+    tracen(bits((-7.5) % 2.0));
+    tracen(bits(7.5 % (-2.0)));
+    let z: f64 = 0.0;
+    let nan: f64 = z / z;
+    let inf: f64 = 1.0 / z;
+    tracen(nan == nan ? 1 : 0);
+    tracen(nan != nan ? 1 : 0);
+    tracen(nan < 1.0 ? 1 : 0);
+    tracen(nan > 1.0 ? 1 : 0);
+    tracen(inf > 1.0 ? 1 : 0);
+    tracen((inf - inf) == (inf - inf) ? 1 : 0);
+    tracen(nan as i64);
+    tracen(inf as i64);
+    tracen((-inf) as i64);
+    tracen((10000000000000000000.0 * k) as i64);
+    tracen((-10000000000000000000.0 * k) as i64);
+    tracen((-2.9) as i64);
+    tracen((2.9) as i64);
+    tracen(((n * 1234567) as f64 / 3.0) as i64);
+    let big: i64 = 9007199254740993;
+    tracen(((big + n) as f64) as i64);
+    tracen(((big + n) as f32) as i64);
+    tracen(bits32((1.0f / 3.0f) * 3.0f));
+    tracen(bits(((1.0f / 3.0f) as f64) * 3.0));
+}

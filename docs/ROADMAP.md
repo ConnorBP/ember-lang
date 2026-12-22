@@ -2300,6 +2300,10 @@ x86) remain documented above rather than queued here.
    - **Done when:**
      - all three carts above fit the 16.7 ms budget on the ANS13;
      - every console test passes with both the JIT and the interpreter.
+   - **Open after Stage 0+1 review (2026-12-21):** macos-arm64 CI green for `console_headless_jit`,
+     `console_run_backend` and `console_cart_cmp_script` before merge; Stage 2 tail-position RC58 fixtures and a
+     `pending_trap` check in `run_slot`; count per-call interpreter fallbacks (`console_run --backend jit` exits 3)
+     plus ~64 KiB load-time stack slack; scale wall-clock test limits by an emulation flag, not `__aarch64__`.
 4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
    maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
    whether the 4-ticks-per-frame catch-up rule should change.
@@ -2514,7 +2518,7 @@ x86) remain documented above rather than queued here.
      - The A/B test inside `pocket_audio_test` (8 probe and 3 stream checks) passes on the new synth and fails all 11 on the old one.
      - Thunder: within ±0.4 dB of the web per octave from 16 Hz to 16 kHz, against +19 dB at 16 Hz before.
      - Decisions: wavetables rather than polyBLEP; no 20 ms tail except on 1-2 ms notes; Chromium's first-quantum quirks not replicated; master gain 0.42 plus Chromium's compressor.
-     - Still 44.1 kHz on SDL's own audio thread this round. The review names ALSA `plug` resampling 44.1 to 48 kHz as the most likely remaining clarity gap on the device.
+     - Device rate (branch `feat/native-audio-48k`, plan section 10): the synth now renders at the audio device's own rate (48 kHz on the ANS13, which should take ALSA `plug`'s linear resampler out of the path; pending the device run, whose `AUDIO` line shows `rate=` and the hardware stream's `hw=`); `EMBER_POCKET_AUDIO_RATE` (32,000 to 96,000) overrides it, on ALSA the host reopens once at the game's own hardware rate (`source=alsa-hw`, so a 44.1 kHz dmix needs no setting) and the `AUDIO driver=... rate=... hw=...` line records the choice; parity measured at 44.1 and 48 kHz against Chromium at the same rate. Open (plan section 10): the `hw=` rule is a heuristic and the reopen is untested against a real 44.1 kHz dmix; the `release.yml` weak-symbol check has not run in CI; no workflow runs `test_qemu_oldglibc.sh`; the 88,200 Hz hat reads +2.7 dB against Chromium; the `0.5 * 44100` clamp mutant is undetected. The render thread is still not needed (about 5.4% of one core estimated).
 5. **The Market on the device.**
    - The native frontend already has a Market and leaderboard client (`console/native/market_client.hpp`):
      - HTTP for loopback addresses and HTTPS through the system `curl`;
@@ -2524,3 +2528,29 @@ x86) remain documented above rather than queued here.
      - Pass the URL in the preview.
      - Check on the device, over Wi-Fi, that `curl` and a CA bundle exist and that the index, a download and a leaderboard post work. Offline behaviour stays unchanged.
      - Then ship the JIT build as the packaged port (Stage 5 of `docs/planning/plan_CONSOLE_JIT.md`). Its trust rule (D1) decides which installed Market carts run on the JIT.
+
+## New Game: 3D First-Person Block-Building Survival Sandbox (user-requested 2026-12-21)
+
+The user, 2026-12-21: "Let's add another game to our to-do list. Let's make Minecraft". Asked which view, the user chose **3D first person** over the recommended 2D side view and over top-down/isometric.
+
+**An original game in the genre, not a copy.** It is our own game: mine blocks, gather, craft tools, build, and survive the nights. It gets its own name, its own block set and art, its own creatures, its own music and its own world. It must not use Minecraft's name, characters or mobs, block textures, sounds, UI or look. The working title is chosen with the user later.
+
+**The constraint that decides the design:** Ember Pocket draws a 160 x 144 screen in 16 fixed colours at 60 Hz. Native builds run carts on the JIT (PR #70; the default flips in Stages 2 and 5 of plan_CONSOLE_JIT.md). The web stays on the ThinIR interpreter, where the wasm2js fallback cuts off at 8 ms a tick (about 28,000 instrumented units). A per-pixel voxel raycaster at full resolution is far over that budget on the web. The existing pseudo-3D carts (Cinder Run, Blaze Maze) show what fits today.
+
+**Step 0, a feasibility spike, before any game design.** Prototype a voxel renderer on the console and measure it on the web interpreter (wasm and wasm2js) and on the JIT (x64, and the ANS13 under QEMU and on the device). Options to compare:
+1. A cart-side DDA voxel raycaster at a reduced internal resolution (for example 80 x 72, or a column renderer that casts one ray per column and walks the vertical span), with a short view distance and a chunked world.
+2. A new console draw primitive (in console/core, so both the web and native get it) that rasterises or raycasts a small voxel volume in native code: this moves the heavy loop out of the cart's tick budget, but it is a console API change with its own review.
+3. Fallbacks if neither fits: a lower frame rate for the 3D view, or the 2D side view the user was offered.
+The spike reports ticks and units per frame at each resolution and view distance, on each platform, with renders, and the user picks the approach before the game is planned.
+
+**Then, the usual cart plan:** world generation (terrain, caves, ores, water), the block and item set, mining and placing with a readable 16-colour block palette and a crosshair, crafting, a day and night cycle with creatures at night, health and hunger or a lighter survival layer, saves (chunk deltas within the console's save size), music and sound, a 24x24 icon, the bootloader, catalog and Market link, a global `lb_*` scoreboard if a scored mode fits, and full web, native and QEMU verification. The user's bar applies: every system must give real decisions, not filler (see the Steamworks feedback).
+
+**Controls: use the device's analog sticks (user, 2026-12-21: "Utilize the additional joysticks on our device for this one.")** The left stick moves and strafes, the right stick looks (turns and pitches the camera), and the face and shoulder buttons mine, place, jump, and open the inventory and crafting. Today a cart cannot read any of this: the console API has 8 digital buttons (`btn`/`btnp`, 0..7), and the native frontend (`console/native/pocket_sdl.cpp` `buttons()`) folds the left stick into the D-pad bits past a 12,000 deadzone and never reads the right stick, the triggers, X/Y or the shoulders (L1+R1 together is the frontend's screen-look chord). So the game needs a console input extension first, its own reviewed step in console/core (a stamped web input):
+1. Analog axes, for example `stick(n: i64, axis: i64) -> i64` returning -127..127 after a deadzone, for stick 0 (left) and stick 1 (right). The left stick still also drives the D-pad bits, so existing carts are unchanged.
+2. More buttons beyond 0..7: X, Y, L1, R1, and L2/R2 (digital, or analog triggers through `stick`). `btn` and `btnp` keep returning false for numbers a frontend lacks, so carts must offer a fallback layout.
+3. Every frontend: native SDL (GameController axes and buttons, and the raw-joystick fallback); the web (the Gamepad API's axes and buttons, plus a keyboard and mouse fallback: WASD-style movement and arrow-key or pointer-lock look); `console_run` and the headless harness (scripted axis input, so bots and tests can drive the camera); and the replay and input formats.
+4. A device check on the ANS13. Read on 2026-12-21: one input device, `play_joystick` (js0/event0). It has two analog sticks on four absolute axes (ABS_X, ABS_Y, ABS_RX, ABS_RY), mapped by EmuELEC's gamecontrollerdb as `leftx:a0, lefty:a3, rightx:a2, righty:a1` (note the crossed Y axes; SDL's GameController layer hides that). It also has digital triggers (`lefttrigger:b6`, `righttrigger:b7`, buttons, not axes), shoulders `b4`/`b5`, A/B/X/Y `b0`/`b1`/`b3`/`b2`, Select `b8`, Start `b9`, and no guide button. Still to measure before the layout is fixed: the deadzone and centre drift of each stick.
+5. The L1+R1 screen-look chord must keep working without stealing single shoulder presses from carts.
+Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
+
+**Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.

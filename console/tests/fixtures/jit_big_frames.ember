@@ -1,0 +1,13 @@
+global n: i64 = 0;
+fn deep(k: i64) -> i64 {
+    let mut a: i64[4000];
+    a[k % 4000] = k;
+    if (k > 100000) { return 0; }
+    return deep(k + 1) + a[k % 4000];
+}
+@entry
+fn boot() {
+    tracen(deep(0));
+}
+@on_tick
+fn tick() { n = n + 1; }
