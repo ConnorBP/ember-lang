@@ -2480,7 +2480,7 @@ x86) remain documented above rather than queued here.
    - `console_bootloader_test`: 220 passed, 0 failed. `oldglibc_selftest`: C++ exceptions through the gcc 8 unwinder (also across a
      `std::thread`), timed waits, `std::random_device`, the shims: ok.
    - `ember_pocket_native --headless` frame hashes of 8 launcher-to-cart runs equal the x64 host build's (same checkout): homefire `8450cd5a`,
-     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c` (at that date; the pin is now `e122175c`, see the 2026-12-22 pinball section),
+     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c` (at that date; the pin is now `e122175c`, see the 2026-12-22 pinball section; tidewatch is `ddb88c6c` since the 18-cart launcher grid moved its launch tick to 36),
      steamworks `0801de42`.
    - The real binary with the sysroot's SDL2 2.0.9 (dummy video/audio): 720x720 window layout as in item 5 and the window hash
      `1195d2ef` equal to the host's headless window dump; SDL run == headless frame hash; the Select+Start chord goes launcher -> homefire ->
@@ -2774,7 +2774,7 @@ The user asked for the Romi games to start in parallel and for the whole game fi
 - **Save** is its own 32-slot block with a checksum (slots 54..57 stay the test harness's). No global scoreboard (local bests only).
 - **Test** `console/tests/glasskey_hall_test.cjs` (wave 3 of `tools/check_console_web.sh`): lints, exact-timing proof, a scripted NEW GAME to ending run (18,718 ticks, 5.2 minutes, 3 stars each), controls, 108,000 random ticks, save across restart, budget replay at the real limits.
 - **Polish later:** song 1 is sparse (82 keys); more drum keys and pattern variety per song; hand-tuned charts instead of the draft policy; a longer story and a nicer ending picture; Romi poses and a boss-like backdrop per song; more hint wording; the handheld listening check of the OFFSET default.
-- **Unrun here:** `console/linux/test_headless.sh`, `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` were edited for the 16-cart catalog (glasskey_hall is index 4 in the sorted list, so launcher inputs after it moved by one) but not run; the six moved `PIN_FNV` values in `test_qemu_oldglibc.sh` were taken on the x64 host binary only (aarch64 parity unchecked), and the native `console_headless_test` audio pin for glasskey_hall came from a JS replica of its scripted run.
+- **Unrun here:** `console/linux/test_headless.sh`, `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` were edited for the 16-cart catalog (glasskey_hall is index 4 in the sorted list, so launcher inputs after it moved by one) but not run; the six moved `PIN_FNV` values in `test_qemu_oldglibc.sh` were taken on the x64 host binary only (aarch64 parity unchecked), and the native `console_headless_test` audio pin for glasskey_hall came from a JS replica of its scripted run. (Settled on `feat/romi-tales`: the native run gave the same audio pin, and the QEMU script passed with all eight pins.)
 
 ## Romi Tale 2: LANTERN WALL, a Castle Defence Game (user-requested 2026-12-22)
 
@@ -2796,3 +2796,11 @@ The user, 2026-12-22: "I want you to work breadth wise first and make the full g
 - **Test.** `console/tests/spire_flight_test.cjs` (in `tools/check_console_web.sh`): a planner plays NEW GAME to the ending (about 20,300 ticks), random input 2 x 60,000 ticks, save restart, stick, a sit-still control and an un-instrumented budget replay (worst tick about 154K of 1M units).
 - **Registered** everywhere updraft is: CMake, ABI, headless, cart files, bundle, market, docs, fuzz pin, audio pin, live and QEMU scripts.
 - **Polish still to do** is the open item in `TODO.md`.
+
+## Romi Tales: GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT on One Branch (2026-12-22)
+
+The three finished Romi games (a rhythm game, a castle defence with a scoreboard, a shoot-'em-up) were built on three branches and are joined on `feat/romi-tales` for one pull request. Each game is as its own branch left it (bundles equal: glasskey_hall `c7ed563f`, lantern_wall `d3c7084e`, spire_flight `5845ce27`); nothing about how they play changed.
+- **Counts.** 18 pre-loaded carts (15 on master plus the three), 19 embedded with the launcher. The sorted launcher grid is blaze_maze, cinder_run, ember_pinball, ember_pong, glasskey_hall, hello, homefire, iron_crater, lantern_wall, last_ember, mosskeep, ridge_run, spire_flight, steamworks, sunward, tidewatch, updraft, warmlings; every launch input in `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` was regenerated from the grid index (the stale homefire and last_ember launches in those scripts, left over from earlier registrations, were fixed too).
+- **Pins taken again, from real runs.** The audio pins by `console_headless_test --write-music-pins` (the three games' lines came out equal; only the launcher's cart record hash moved because its menu now has 18 entries); the eight `PIN_FNV` frame hashes by x64 `ember_pocket_native` (only tidewatch moved, to `ddb88c6c`, because it launches later; run to the same cart age it gives the old hash); then `test_qemu_oldglibc.sh` under QEMU matched all eight. The docs-insert fuzz pins of the three games are checked by the gate.
+- **Gate.** `tools/check_console_web.sh` runs the three games' tests (`wave2_lantern_wall`, `wave2_spire_flight`, `wave3_glasskey_hall`).
+- **Polish lists** stay with each game's section above and its open `TODO.md` item.
