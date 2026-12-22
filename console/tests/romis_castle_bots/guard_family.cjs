@@ -79,6 +79,7 @@ function stateful(xs) {
 // the spent rule (walk-in then B on a fixed period), the hop reset (walk-in then hops and B), the facing/damage gate (the legal walkers N4), the wariness (hits of the mash members)
 const DEFAULT_NAMES = new Set([
   'tog AB P4 none', 'tog AB P8 none', 'tog AB P4 L', 'tog AB P8 L', 'tog AB P4 R', 'tog AB P8 R', 'tog AB P2 LU', 'tog AB P16 RU',
+  'tog AB P2 none', 'tog AB P2 L', 'tog AB P2 R', 'tog AB P8 LU', 'tog AB P16 none', 'tog AB P16 L',      // round 6 (CARRIED-MINOR): the P2 and P8 variants plan 8.1 names
   'A8 B38 none', 'A14 B19 none', 'A14 B19 L', 'A40 B19 L', 'held none+48', 'held none+16', 'held L+48', 'held L+32',
   'tank A12/16 B0', 'tank A12/20 B0', 'tank A16/20 B0', 'tank A12/20 B30', 'tank A8/16 B19', 'tank A12/30 B19',
   'rv2 t%8<4 AB', 'rv2 A40/14 B19 pre0', 'rv2 A40/14 B19 pre8', 'rv2 B@0 A2..15 per 40', 'rv2 ratchet loop',
@@ -104,9 +105,16 @@ function runOne(X, spec, gen, ticks) {
   const ab0 = S.slot(1) & 15; let won = false;
   let prev = s, flips = [], minFlip = 999, i1bad = 0, hits = 0, dead = -1, outRun = 0, outMax = 0, windows = 0, hurt = 0, t = 0;
   const sec0 = S.slot(4), u0 = S.units.length;      // the secrets saved (hearts, motes, chalk) and the units of this run
-  let secretUnhurt = 0, away = 0, thrusts = 0; const hpAt = [];
+  let secretUnhurt = 0, away = 0, thrusts = 0, rode = 0, stackTop = 0; const hpAt = [];
   for (; t < ticks; t++) {
-    s = S.st(gen.f(t, s, ctx));
+    let m = gen.f(t, s, ctx);
+    if (spec.glide && s.ground) {      // the Glide shrine specs: a member that stands on a stack top is counted, and one that stands at the shrine kneels (walk to its centre, stop, hold UP), so the pass check can fire
+      const feet = s.y / 256 + 10, cx = s.x / 256 + 3;
+      if (Math.abs(feet - 80) < 1) stackTop++;
+      const sh = ents(s).find((e) => e.k === 13);
+      if (sh && Math.abs(feet - (sh.y + 16)) <= 2 && Math.abs(cx - (sh.x + 8)) < 9) { rode++; m = cx < sh.x + 7 ? R : (cx > sh.x + 9 ? L : U); }
+    }
+    s = S.st(m);
     hpAt.push(s.mode === 1 ? s.hp : 0);
     if (s.mode === 1 && s.room === spec.win) won = true;
     if (spec.glide && (S.slot(1) & 15) !== ab0) won = true;
@@ -129,7 +137,7 @@ function runOne(X, spec, gen, ticks) {
     prev = s;
   }
   let maxUnits = 0; for (let i = u0 + 8; i < S.units.length; i++) if (S.units[i] > maxUnits && hpAt[i - u0] > 0 && hpAt[i - u0 - 1] > 0) maxUnits = S.units[i];      // play ticks only: the first ticks after the walk-in and the wake after a death load a whole room (a hub entry, bounded separately)
-  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t, secretUnhurt, away, thrusts, maxUnits, won };
+  return { dead, hits, i1bad, windows, minFlip, outMax, hurt, ticks: t, secretUnhurt, away, thrusts, maxUnits, won, rode, stackTop };
 }
 
 // the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late. It plays the row of the plan: walk toward the guard and
@@ -158,11 +166,9 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
     if (p.w !== 0 && prevW === 0) climb = -1;
     prevW = p.w;
     if (p.w !== 0 && p.z !== 2) {
-      // red shield: back off out of its tell range (stopping early by the lead), or against a wall climb to another floor
-      if (p.off && p.gnd) m = 0;      // standing on another floor: the guard calms (spent ends), then the drop again
-      else if (away === R && p.rx > 146) m = 0;      // at the door: wait for the guard to step back to its post (it does, and the spent state ends past its tell range)
-      else if (!pinned) m = dist + lead < 76 ? away : 0;
-      else { climb = climb < 0 ? 0 : climb + 1; const c = climb % 64; m = (c < 30 ? away : 0) | ((c < 16 || (c >= 17 && c < 42)) ? A : 0); }      // an open-loop jump and Flutter up to the shelf: it does not depend on how late the eyes are
+      // red shield (alarmed: it saw a cast or was hit; the alarm wears off by itself and nothing depends on where Romi stands, so retreating farther buys nothing): hold the standing spot and throw nothing,
+      // stepping away only from inside the reach. (Before the stuck-spear rule a red shield meant 'spent' and this branch backed off to 76 px or climbed to another floor: that exit is gone with the rule.)
+      m = dist < 36 ? away : 0;
     } else if (p.z === 2) { m = 0; }
     else if (p.off && (p.z === 0 || p.z === 4) && (p.rx < 34 || (!p.gnd && p.rx < 60))) {      // patrol, or recovering (state 4): it is not attacking
       // on a shelf above the guard's floor (H2's west door): it sees nothing yet; walk to the edge, step off, and hold back toward the wall while falling
@@ -189,5 +195,50 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
   return { dead, hurts, hits, t, s };
 }
 
+// the I5 players that read the guard's cue rather than count from the shield (plan 8.1, review 5: the intended play must work for a player who throws on what they SEE):
+// cue 'spear' throws when it sees the spear come out (an unalarmed thrust), cue 'open' when it sees the spear stuck; both wait out a red shield without throwing. Same positioning, latency and
+// step-back (bk) as human().
+function humanCue(X, s, gi, room, react, lag, bk, cue, maxT) {
+  const S = X.S;
+  const q = new Array(lag).fill(0), seen = [];
+  const lat = react + lag, lead = Math.round(1.3 * lat);
+  let lastHp = s.hp, hurts = 0, dead = -1, t, hits = 0, lastGhp = s['e' + gi + 'hp'];
+  let myDir = s.face === 0 ? R : L, lastTurn = -99, stepped = 0, tellAt = -1, castDone = false, prevZ = -1, climb = -1, backLeft = 0, prevW = 0;
+  for (t = 0; t < (maxT || 1500); t++) {
+    seen.push({ off: Math.abs(s.y / 256 + 10 - (s['e' + gi + 'y'] + 12)) > 8, w: s['e' + gi + 'yf'], z: s['e' + gi + 'k'] === 7 ? s['e' + gi + 'z'] : -1, gx: s['e' + gi + 'x'], rx: s.x / 256, face: s.face, k: s['e' + gi + 'k'], gnd: s.ground, ry: s.y / 256 });
+    if (s['e' + gi + 'k'] !== 7) { dead = t; break; }
+    const idx = Math.max(0, seen.length - 1 - react), p = seen[idx];
+    const dx = (p.rx + 3) - (p.gx + 5), dist = Math.abs(dx);
+    const toward = dx < 0 ? R : L, away = toward === L ? R : L;
+    const facingToward = myDir === toward;      // what it knows it pressed last, not what the late picture shows
+    const pinned = (away === R && p.rx > 146) || (away === L && p.rx < 34);
+    let m = 0;
+    if (p.z !== prevZ) { if (p.z === 1 && prevZ !== 1) { tellAt = idx; castDone = false; stepped = 0; if (bk > 0 && dist < 36) backLeft = bk; } if (p.z === 0 || p.z === 4) { castDone = false; tellAt = -1; } prevZ = p.z; }
+    if (p.w !== 0 && prevW === 0) climb = -1;
+    prevW = p.w;
+    if (p.w !== 0) {
+      // a red shield: the guard is alarmed and wears it off by itself (nothing depends on where Romi stands). Hold the standing spot, throw nothing; only a step away from inside the reach
+      m = dist < 36 ? away : 0;
+    } else if (p.z === 2) { m = 0; if (cue === 'spear' && !castDone && facingToward) { m = B; castDone = true; } }
+    else if (p.off && (p.z === 0 || p.z === 4) && (p.rx < 34 || (!p.gnd && p.rx < 60))) {      // patrol, or recovering (state 4): it is not attacking
+      // on a shelf above the guard's floor (H2's west door): it sees nothing yet; walk to the edge, step off, and hold back toward the wall while falling
+      m = p.gnd ? (p.rx < 29 || stepped < 2 ? toward : 0) : away;
+      if (p.gnd && p.rx >= 29) stepped++;
+    } else {
+      if (backLeft > 0 && dist < 40) { m = away; backLeft--; }
+      else if (dist - lead > 42 || (p.off && (p.z === 0 || p.z === 4))) m = toward;
+      else if (dist < 28) m = away;
+      else if (!facingToward) { if (t - lastTurn > lat + 4) { m = toward; lastTurn = t; } }      // a turn is a one-tick tap (a held press would walk into the spear)
+    }
+    if (p.z === 3 && cue !== 'none' && !castDone && facingToward) { m = B; castDone = true; }
+    if (m & R) myDir = R; else if (m & L) myDir = L;
+    q.push(m); s = S.st(q.shift());
+    if (s.mode !== 1 || s.room !== room) break;
+    if (s.hp < lastHp) hurts++; lastHp = s.hp;
+    if (s['e' + gi + 'k'] === 7 && s['e' + gi + 'hp'] < lastGhp) { hits++; lastGhp = s['e' + gi + 'hp']; }
+  }
+  return { dead, hurts, hits, t, s };
+}
+
 const spec = (name) => { const r = SPECS.find((x) => x.name === name); if (!r) throw new Error('no guard spec ' + name); return r; };
-module.exports = { spec, mk, ents, SPECS, enter, family, stateful, allMembers, everyMember, isMash, DEFAULT_NAMES, runOne, human, DIRS };
+module.exports = { spec, mk, ents, SPECS, enter, family, stateful, allMembers, everyMember, isMash, DEFAULT_NAMES, runOne, human, humanCue, DIRS };

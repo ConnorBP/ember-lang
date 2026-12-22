@@ -81,7 +81,7 @@ class World {
       if (foes && !via.length) {
         for (const f of foes) {
           if (f.bottom === n.feet) continue;           // a foe on the takeoff line is fought, not leapt through
-          const reach = f.w / 2 + 3 + Math.min(6, f.v * (t + 1));
+          const reach = f.w / 2 + 3 + Math.min(12, f.v * (t + 1));      // a walker may be up to 12 px farther along its patrol by the landing (round 6: with 6 the bot landed 1 px into a snail it had predicted past)
           if (Math.abs(m.px + 3 - f.cx) < reach && m.py < f.bottom + 2 && m.py + C.HB_H > f.top - 2 && !f.near) return null;
         }
       }

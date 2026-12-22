@@ -25,12 +25,12 @@ const SHARD = (process.env.ROMI_SHARD || '0/1').split('/').map(Number);
 if (!(SHARD[1] >= 1 && SHARD[0] >= 0 && SHARD[0] < SHARD[1])) { console.log('FAIL bad ROMI_SHARD ' + process.env.ROMI_SHARD); process.exit(1); }
 const inShard = (_, i) => i % SHARD[1] === SHARD[0];
 // ROMI_HUB_PART splits the file for CI (plan 8.9: no part over 90 s): a = sections 1-3 (model, tables, reach search), b = the graph for ability sets 0 and 1, i = ability set 3, c = the gate leaks, j = L1 (the web controls), d = the route at lag 0, e = the mash and walker controls,
-// k = the toward-the-route and wall-bounce walkers (the B2 walker control), f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2 from the east door, l = the same guard from the west door, h = the Thimble Guard on L4's floor and the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
+// k = the toward-the-route and wall-bounce walkers (the B2 walker control), f = the hazard, kit and stand-and-cast controls, g = the Thimble Guard in H2 from the east door, l = the same guard from the west door, h = the Thimble Guard on L4's two stack tops (the mash family, I2), m = the same guards from L3's door (the Glide shrine must stay out of reach), n = L4's I5 players, the stack landings, leaving the unsafe stack and the intended play, o = the L1 mash family, s0.. = the lag/offset sweep, one cell a part; default all. An unknown part fails, and so does a run with no check.
 const PART = process.env.ROMI_HUB_PART || 'all';
 // the sweep cells: default lags {0, 2, 4} x offsets {0, 1} (parts s0..s5, one cell each); full lags 0..4 x offsets 0..15 (parts s0..s79, the seeds {1, 7, 1234, 99991} rotating over the cells)
 const SWEEP = []; for (const lag of FULL ? [0, 1, 2, 3, 4] : [0, 2, 4]) for (let off = 0; off < (FULL ? 16 : 2); off++) SWEEP.push([lag, off, [1, 7, 1234, 99991][SWEEP.length % 4]]);
-const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'].concat(SWEEP.map((_, i) => 's' + i));
-if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..l or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
+const PARTS = ['all', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'].concat(SWEEP.map((_, i) => 's' + i));
+if (!PARTS.includes(PART)) { console.log('FAIL unknown ROMI_HUB_PART \'' + PART + '\' (all, a..o or s0..s' + (SWEEP.length - 1) + ')'); process.exit(1); }
 const want = (p) => PART === 'all' || PART === p;
 const wantSweep = PART === 'all' ? SWEEP.map((_, i) => i) : /^s\d+$/.test(PART) ? [+PART.slice(1)] : [];
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
@@ -38,6 +38,7 @@ const lib = require(path.join(BOTS, 'lib.cjs'));
 const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const RS = require(path.join(BOTS, 'hub_reach.cjs'));
 const RT = require(path.join(BOTS, 'hub_route.cjs'));
+const GF = require(path.join(BOTS, 'guard_family.cjs'));
 const { L, R, U, D, A, B, ST, SE } = lib;
 const GF_ents = (s) => { const o = []; for (let i = 0; i < 6; i++) if (s['e' + i + 'k']) o.push({ i, k: s['e' + i + 'k'], x: s['e' + i + 'x'], y: s['e' + i + 'y'] }); return o; };
 const ROOMS = RT.ROOM_NAMES;
@@ -421,8 +422,15 @@ async function main() {
     check(base.lit2, 'the route lights the second lantern in L3');
     check(base.glide, 'the route obtains Glide at the L4 shrine');
     const Rn = base.Rn;
+    if (process.env.ROMI_MASKS) fs.writeFileSync(process.env.ROMI_MASKS, JSON.stringify(Rn.masks));      // a debugging aid: the route's masks, for replays
     const deaths = (Rn.S.slot(2) >> 6) & 1023;
-    check(deaths <= 1, 'the intended route dies at most once in the whole route (' + deaths + ' deaths)');
+    {   // the hearts the intended play loses, by room (review 5 ROUTE-DIES-IN-H1: the route bot was hurt five times in H1 and the old check tolerated a death)
+      const lost = {}; let total = 0;
+      for (let i = 1; i < Rn.hpAt.length; i++) if (Rn.hpAt[i] >= 0 && Rn.hpAt[i - 1] > Rn.hpAt[i] && Rn.roomAt[i] === Rn.roomAt[i - 1]) { lost[ROOMS[Rn.roomAt[i]]] = (lost[ROOMS[Rn.roomAt[i]]] || 0) + (Rn.hpAt[i - 1] - Rn.hpAt[i]); total += Rn.hpAt[i - 1] - Rn.hpAt[i]; }
+      const worst = Math.max(0, ...Object.values(lost));
+      check(deaths === 0, 'the intended route never dies (' + deaths + ' deaths)');
+      check(worst <= 1, 'the intended route loses at most one heart in any room (hearts lost by room: ' + (Object.keys(lost).map((k) => k + ' ' + lost[k]).join(', ') || 'none') + '; ' + total + ' in all)');
+    }
     check(Rn.S.slot(1) % 16 === 3, 'the save holds Flutter and Glide (SAV_PROGRESS bits ' + (Rn.S.slot(1) & 15) + ')');
     const legs = base.log.length;
     console.log('   route: ' + Rn.masks.length + ' ticks (' + (Rn.masks.length / 60).toFixed(0) + ' s of play; segments ' + base.seg.slice(4).join(' / ') + '), ' + legs + ' legs, ' + Rn.fails + ' failed attempts, ' + deaths + ' deaths, hearts ' + Rn.s.hp + ' on arrival');
@@ -479,7 +487,8 @@ async function main() {
       const q = (arr, f) => arr[Math.floor(arr.length * f)];
       console.log('   real bundle, real limits, ' + Rn.masks.length + ' route ticks: units p50 ' + q(un, 0.5) + ' p99 ' + q(un, 0.99) + ' max ' + un[un.length - 1] + '; wasm ms per tick mean ' + (ms.reduce((a, b) => a + b, 0) / ms.length).toFixed(2) + ' p99 ' + q(ms2, 0.99).toFixed(2) + ' max ' + ms2[ms2.length - 1].toFixed(2));
       check(trapped === null && q(un, 0.99) <= 150000 && un[un.length - 1] <= 300000, 'the route replays on the real bundle at the real limits without a trap, p99 <= 150,000 and max <= 300,000 units (' + (trapped || 'p99 ' + q(un, 0.99) + ', max ' + un[un.length - 1]) + ')');
-      check(q(ms2, 0.99) < 8, 'the wasm module spends under 8 ms a tick at p99 on the route (' + q(ms2, 0.99).toFixed(2) + ' ms)');
+      // wall-clock time is load-dependent (review 5 TEST-HYGIENE-R5: p99 8.95 ms at load 49 and 12.78 ms at load 39, 0.78 ms at load 9, with no change to the cart): the budget is the deterministic unit bounds of part d, and the wall time is only reported (p99) or asserted at the median, which a load spike does not move
+      check(q(ms2, 0.5) < 4, 'the wasm module spends under 4 ms a tick at the median on the route (' + q(ms2, 0.5).toFixed(2) + ' ms; p99 ' + q(ms2, 0.99).toFixed(2) + ' ms is reported, not asserted: it depends on the machine\'s load)');
     }
     // seed invariance of the whole route: the same masks under seed 7 give the same room, position and hearts on every tick as seed 1
     {
@@ -500,6 +509,14 @@ async function main() {
   const STARTS = [['G0 start', null], ['G1 floor', [1, 150, 112]], ['B2 entry', [7, 58, 120]], ['H0 lantern', [3, 60, 120]], ['H1 floor', [4, 100, 120]]];
   const begin = (st) => { start(0); toHub(); if (st) { S.tp(st[0], st[1], st[2]); } return S.st(0); };   // S.tp keeps the room's entities: the Flutter shrine and the Kites are really there
   const shrineDist = (sx) => Math.hypot(sx.x / 256 - 133, sx.y / 256 + 10 - 72);      // from Romi's feet to the Flutter shrine on B2's dais (the shrine box is x 128..144, so Romi stands at x 133 to be centred; feet 72)
+  // the kneel rider (review 5 B2-KNEEL-MASKS-CONTROL; B2-KNEEL for part e and the wall-bounce walker): a member that stands grounded on the Flutter dais within 9 px of the shrine walks to its centre, lets go and
+  // holds UP for SHRINE_HOLD + 22 ticks, so a member that REACHES the shrine learns Flutter and the control can fail on a B2 regression (a rider is a state object { k, n }: k the ticks left, n the kneels begun)
+  const rideNew = () => ({ k: 0, n: 0 });
+  const ride = (s, m, rs) => {
+    if (rs.k > 0) { const dx = 133 - s.x / 256; if (!s.ground) { rs.k = 0; return m; } if (Math.abs(dx) > 1.5 && rs.k > 60) return dx > 0 ? R : L; const u = rs.k > 60 ? 0 : U; rs.k--; return u; }
+    if (s.room === 7 && s.ground && s.y / 256 + 10 === 72 && Math.abs(s.x / 256 - 133) < 9) { rs.k = 72; rs.n++; return 0; }
+    return m;
+  };
   const order = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 5, 7: 5, 8: 6, 9: 7, 10: 7 };
   if (want('e')) {
     // the hardware-legal mash family (plan 8.1): a held direction or diagonal with A and B toggled together at periods P
@@ -507,33 +524,33 @@ async function main() {
     const periods = FULL ? [2, 4, 8, 16] : [2, 8];
     const ticks = FULL ? 3000 : 900;
     { const sb = begin(STARTS[2][1]); const kinds = []; for (let i = 0; i < 6; i++) kinds.push(sb['e' + i + 'k']); check(kinds.includes(13) && kinds.includes(6), 'the B2 control start keeps the Flutter shrine and the Kites in the room (entity kinds ' + kinds.join(',') + ')'); }
-    let abilityMax = 0, farthest = 0, g1Best = 999, runs = 0, spent = 0;
+    let abilityMax = 0, farthest = 0, g1Best = 999, runs = 0, spent = 0, ridersE = 0;
     const closest = {};
     const note = (sname, sx) => { if (sx.mode === 1 && order[sx.room] > farthest) farthest = order[sx.room]; if (sx.mode === 1 && sx.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], shrineDist(sx)); };
     for (const [sname, st] of STARTS.slice(0, 3)) {
       for (const d of dirs) for (const p of periods) for (const phase of (st && sname !== 'G1 floor' ? [0] : [0, 1])) {
-        let s = begin(st);
+        let s = begin(st); const rs = rideNew();
         for (let t = 0; t < ticks; t++) {
           // A and B pressed together for p/2 ticks and released for p/2
           const both = (Math.floor((t + phase * p) / (p / 2)) % 2 === 0) ? (A | B) : 0;
-          s = S.st(d | both);
+          s = S.st(ride(s, d | both, rs));
           if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
           note(sname, s);
         }
-        runs++; spent += ticks;
+        runs++; spent += ticks; ridersE += rs.n;
         abilityMax = Math.max(abilityMax, S.slot(1) & 15);
       }
     }
     // A and B on different periods (the older family: kept)
     for (const [sname, st] of STARTS.slice(0, 3)) for (const d of [R, L]) for (const p of [4, 8, 16]) for (const phase of (sname !== 'G1 floor' ? [0] : [0, 1])) {
-      let s = begin(st);
+      let s = begin(st); const rs = rideNew();
       for (let t = 0; t < ticks; t++) {
         const a = (Math.floor((t + phase * p) / p) % 2 === 0) ? A : 0, b = (Math.floor((t + phase * 3) / (p * 2)) % 2 === 0) ? B : 0;
-        s = S.st(d | a | b);
+        s = S.st(ride(s, d | a | b, rs));
         if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
         note(sname, s);
       }
-      runs++; spent += ticks; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
+      runs++; spent += ticks; ridersE += rs.n; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     // held alone: every single button, and the pairs of A and B, held for the whole run
     for (const [sname, st] of STARTS.slice(0, 3)) for (const m of [A, B, A | B, L, R, U, D, L | A, R | A, U | A, U | B, ST, SE]) {
@@ -552,7 +569,7 @@ async function main() {
     check(abilityMax === 0, 'the mash family never obtains Flutter or any ability (abilities held: ' + abilityMax + ')');
     check(g1Best > 40, 'the mash family never stands above the third rung of G1 (highest standing feet y ' + g1Best + ', need > 40)');
     check(farthest <= 5, 'the mash family stays out of H1 and beyond except by the B2 start (farthest ' + farthest + ')');
-    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 5 starts; no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
+    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 5 starts (the kneel rider began ' + ridersE + ' kneels); no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
 
   }
   if (want('k')) {
@@ -625,22 +642,22 @@ async function main() {
     }
 
     // the wall-bounce walker: runs until a wall, turns, hops now and then, presses UP now and then
-    let bFar = 0, bAb = 0, bn = 0, bRuns = 0;
+    let bFar = 0, bAb = 0, bn = 0, bRuns = 0, bRiders = 0;
     for (const [sname, st] of STARTS) for (let seed = 1; seed <= (FULL ? 8 : 2); seed++) {
-      let s = begin(st);
+      let s = begin(st); const rs = rideNew();
       const rnd = HM.lcg(seed * 31337 + bn++);
       let dir = R, still = 0;
       for (let t = 0; t < (FULL ? 3000 : 1200); t++) {
         if (Math.abs(s.vx) < 8) still++; else still = 0;
         if (still >= 3) { dir = dir === R ? L : R; still = 0; }
-        s = S.st(dir | ((rnd() % 40 === 0) ? A : 0) | ((rnd() % 90 === 0) ? B : 0) | ((rnd() % 70 === 0) ? U : 0));
+        s = S.st(ride(s, dir | ((rnd() % 40 === 0) ? A : 0) | ((rnd() % 90 === 0) ? B : 0) | ((rnd() % 70 === 0) ? U : 0), rs));
         if (s.mode === 1 && order[s.room] > bFar) bFar = order[s.room];
       }
-      bRuns++;
+      bRuns++; bRiders += rs.n;
       bAb = Math.max(bAb, S.slot(1) & 15);
     }
     check(bAb === 0, 'the wall-bounce walker never obtains an ability, from all five starts (abilities ' + bAb + ')');
-    console.log('   wall-bounce walker: ' + bRuns + ' runs from the five starts, no ability, farthest room index ' + bFar);
+    console.log('   wall-bounce walker: ' + bRuns + ' runs from the five starts, no ability (' + bRiders + ' kneels begun by the rider), farthest room index ' + bFar);
   }
 
   if (want('f')) {
@@ -653,7 +670,7 @@ async function main() {
     check(entered, 'the walked-in B2 entry reaches B2 from H1');
     check(maxX < 76 && hits >= 1, 'the spike strip tanked: it never gets across and each touch costs a heart (furthest standing x ' + maxX.toFixed(1) + ', ' + hits + ' hearts lost)');
     check(leftRoom === 0, 'a thorn touch in B2 sets Romi back inside B2, never through the entry gap into H1 (' + leftRoom + ' ticks out of the room)');
-    console.log('   spikes tanked from a walked-in entry: 700 ticks pushing east, ' + hits + ' hearts lost, furthest standing x ' + maxX.toFixed(1) + ' (the strip starts at x 80: margin ' + (80 - 6 - maxX).toFixed(1) + ' px)');
+    console.log('   spikes tanked from a walked-in entry: 700 ticks pushing east, ' + hits + ' hearts lost, furthest standing x ' + maxX.toFixed(1) + ' (the strip starts at x 80 and a 6 px hitbox standing at x 74 or more already overlaps it; the check bound is x 76: margin ' + (76 - maxX).toFixed(1) + ' px)');
     // B2-SAFE-POINT-AIR: a Flutter holder who re-enters B2 from below and flutters into the strip before first touching the floor is bounced to a floor of B2, never back into H1
     {
       let bad = 0, runsA = 0;
@@ -732,6 +749,50 @@ async function main() {
       for (let t = 0; t < 200 && lost < 0; t++) { sl = S.st(0); if (sl.hp < hp0) lost = t; }
       check(lost >= 0, 'L3: standing on the glide launch plank is hit by the Inkspout\'s drop within 200 ticks (first heart lost at tick ' + lost + ')');
     }
+    // the guard's toasts (plan 2.5, playtest 2): a bolt that clinks off a RED (alarmed) guard says WAIT OUT RED (8), one that clinks off a guard that is not red (a cast made while its spear is stuck, landing after the
+    // opening has closed) says LET IT STRIKE (7)
+    {
+      const X4 = GF.mk(S, INSTR);
+      const run = (late) => {
+        X4.begin(1); let s = S.tp(5, 112, 120); s = S.st(L); const seen = new Set(); let cast = -99;
+        for (let t = 0; t < 260; t++) {
+          const g = GF.ents(s).find((e) => e.k === 7);
+          let m = 0;
+          if (!late && t === 6) m = B;      // an early cast: the guard sees it, turns red, and the bolt clinks
+          if (late && g && g.z === 3 && g.t <= 3 && cast < t - 40) { m = B; cast = t; }
+          s = S.st(m); if (s.hmsg > 0) seen.add(s.msgid);
+        }
+        return seen;
+      };
+      const early = run(false), lateSeen = run(true);
+      check(early.has(8) && !early.has(7), 'the guard toasts: a bolt cast early (seen, so the guard is red) that clinks off it says WAIT OUT RED, not LET IT STRIKE (toasts seen ' + [...early].join(',') + ')');
+      check(lateSeen.has(7), 'the guard toasts: a bolt cast at the very end of the opening, landing on a guard that is not red, says LET IT STRIKE (toasts seen ' + [...lateSeen].join(',') + ')');
+    }
+    // L3's positive leg (the row's play: "time the glide launch between drips", review 5 L3-NO-POSITIVE-LEG): stand on the plank below the launch (feet 72), wait until the drop has been seen to vanish (a screen
+    // `react` ticks old, inputs `lag` late), climb onto the launch and launch at once (A held: jump, then glide) to the far shelf's mote. At total latency 0..20 it must take the mote with no heart lost
+    // at every drip phase; the same climb at an arbitrary drip phase (no wait) must be hurt in a quarter of the phases or more (the drip is the timing decision)
+    {
+      const X3 = GF.mk(S, INSTR);
+      const play = (react, lag, W, wait) => {
+        X3.begin(3); let s = S.tp(9, 132, 72); const hp0 = s.hp, sec0 = S.slot(4); for (let i = 0; i < W + 90; i++) s = S.st(0);
+        const q = new Array(lag).fill(0), seen = []; let st = 0, t = 0; const step = (m) => { q.push(m); s = S.st(q.shift()); t++; };
+        for (; wait && t < 300;) { const sp = GF.ents(s).find((e) => e.k === 10); seen.push(sp.z); const z = seen[Math.max(0, seen.length - 1 - react)]; if (st === 0 && z >= 0) st = 1; else if (st === 1 && z < 0) break; step(0); }
+        for (let c = 0; c < 60; c++) { step((c < 26 ? A : 0) | (c >= 10 ? R : 0)); if (c > 8 + lag && s.ground) break; }
+        for (let i = 0; i < 4; i++) step(0);
+        for (let c = 0; c < 320; c++) { step(L | A); if (c > 4 + lag && s.ground) break; }
+        for (let i = 0; i < 6; i++) step(0);
+        return { taken: S.slot(4) !== sec0, hurt: s.hp < hp0 };
+      };
+      let n = 0, clean = 0; const badL3 = [];
+      for (const [react, lag] of [[0, 0], [0, 2], [0, 4], [10, 0], [10, 2], [10, 4], [20, 0]]) for (let W = 0; W < 90; W += FULL ? 5 : 10) {
+        const r = play(react, lag, W, true); n++; if (r.taken && !r.hurt) clean++; else if (badL3.length < 3) badL3.push(react + '+' + lag + ' W' + W);
+      }
+      check(clean === n, 'L3 positive leg: wait for the drop to vanish, climb, launch: the mote is taken with no heart lost in every cell of reaction + lag up to 20 and every drip phase (' + clean + ' of ' + n + '; ' + badL3.join(' | ') + ')');
+      let m = 0, hurtNo = 0;
+      for (let W = 0; W < 90; W += FULL ? 3 : 6) { const r = play(0, 0, W, false); m++; if (r.hurt) hurtNo++; }
+      check(hurtNo * 4 >= m, 'L3 control: the same climb with no wait for the drip is hurt in at least a quarter of the drip phases (' + hurtNo + ' of ' + m + ')');
+      console.log('   L3 leg: waiting for the drop ' + clean + ' of ' + n + ' clean; with no wait ' + hurtNo + ' of ' + m + ' hurt');
+    }
     // a Thimble Guard: the stand-and-cast from each doorway never kills it (the guard families of parts g and h are the full control)
     let guardsAlive = 0, guardRuns = 0;
     for (const [room, x] of [[5, 126], [5, 134], [5, 140], [5, 150], [10, 142], [10, 150]]) {
@@ -744,8 +805,7 @@ async function main() {
 
   // =================================================================================================================================
   section('7. the Thimble Guard (plan 2.5): invariants over the mash family, the tell against the reach, and the intended play');
-  const GF = require(path.join(BOTS, 'guard_family.cjs'));
-  const guardPart = (spec, extraOpenings) => {
+  const guardPart = (spec) => {
     {   // the guard's numbers that the plan's play depends on, pinned (each has a mutation: GUARD_OPEN 26 to 18 is short of a bolt cast from the edge of the tell)
       const C = cart.C;
       check(C.GUARD_OPEN >= C.BOLT_LIFE, 'the opening (' + C.GUARD_OPEN + ' ticks) is at least a bolt\'s whole flight (' + C.BOLT_LIFE + '): a bolt cast from the edge of its range lands inside it');
@@ -753,14 +813,14 @@ async function main() {
     }
     const X = GF.mk(S, INSTR);
     let runs = 0, passes = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0, secrets = 0, away = 0, thrusts = 0, maxUnits = 0;
-    let walkRuns = 0, walkWindows = 0, walkThrusts = 0, walkIdle = 0;
+    let walkRuns = 0, walkWindows = 0, walkThrusts = 0, walkIdle = 0, stackTops = 0, rides = 0;
     const killers = [], takers = [], awayBy = [];
     for (const g of GF.allMembers(FULL).filter(inShard)) {
       const r = GF.runOne(X, spec, g, FULL ? 3000 : 1500); runs++;
       if (r.won) { passes++; killers.push('PASSED ' + g.name); }
       if (r.dead >= 0) { kills++; killers.push(g.name + '@' + r.dead + ' hurt ' + r.hurt); }
       i1 += r.i1bad; outMax = Math.max(outMax, r.outMax); minFlip = Math.min(minFlip, r.minFlip); windows += r.windows; hits += r.hits;
-      secrets += r.secretUnhurt; away += r.away; thrusts += r.thrusts; maxUnits = Math.max(maxUnits, r.maxUnits);
+      stackTops += r.stackTop; rides += r.rode; secrets += r.secretUnhurt; away += r.away; thrusts += r.thrusts; maxUnits = Math.max(maxUnits, r.maxUnits);
       if (r.secretUnhurt) takers.push(g.name);
       if (r.away) awayBy.push(g.name);
       if (GF.isMash(g.name)) mashHits += r.hits;
@@ -778,7 +838,8 @@ async function main() {
     check(maxUnits <= 28000, nm + ': no tick of any family run costs more than 28,000 instrumented units, the wasm2js 8 ms cutoff (' + maxUnits + ')');
     // counted in thrusts (a jab or one that sticks), not openings: a cast the guard sees keeps its spear from sticking (plan 2.5, the alarm), so a member that meets the guard and casts sees jabs, not openings
     if (walkRuns > 0 && !spec.doorOnly) check(walkThrusts * 2 >= walkRuns, nm + ': the walk-to-x members (B metronomes and hops after a walk) really meet the guard from this door: at least one thrust at Romi for every two runs (' + walkThrusts + ' thrusts and ' + walkWindows + ' openings in ' + walkRuns + ' runs, ' + walkIdle + ' runs see no thrust)');
-    check(windows + (extraOpenings || 0) > 0, nm + ': the guard really opens in these runs or in the intended play of the same spec (' + windows + ' openings in the family, ' + (extraOpenings || 0) + ' hits by the intended play) so the controls are not vacuous');
+    if (spec.doorOnly) check(stackTops > 0, nm + ': the family really climbs from the door: some member stands on a stack top (' + stackTops + ' ticks on a stack top, ' + rides + ' ticks of the kneel rider on the alcove plank) so the shrine pass check is not vacuous');
+    else check(windows > 0, nm + ': the guard really opens in these runs (' + windows + ' openings in the family) so the controls are not vacuous');
     guardPart.last = { windows, hits };
     console.log('   ' + nm + ' (' + (FULL ? 'full' : 'default') + '): ' + runs + ' runs, ' + kills + ' kills, I1 violations ' + i1 + ', ' + windows + ' openings, ' + hits + ' hits (' + mashHits + ' by the button-pressing members), shortest facing gap ' + (minFlip === 999 ? 'none' : minFlip) + ', longest outside patrol ' + outMax + ' ticks, ' + thrusts + ' thrusts, ' + away + ' aimed away, ' + secrets + ' secrets taken unhurt, most expensive tick ' + maxUnits + ' units');
   };
@@ -787,10 +848,11 @@ async function main() {
     const X = GF.mk(S, INSTR);
     let tellFar = 0, reach = 0;
     for (let d = 20; d <= 64; d += 2) {
-      let s = X.begin(spec.prog); s = S.tp(spec.room, 0, 120);
+      const fy = spec.start ? spec.start[2] : 120, side = spec.start ? -1 : 1;      // a stack-top spec: Romi stands on the stack top, west of its guard
+      let s = X.begin(spec.prog); s = S.tp(spec.room, spec.start ? spec.start[1] : 0, fy);
       const g = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0]; const gcx = g.x + 5;
-      s = S.tp(spec.room, Math.max(8, Math.min(148, gcx + d - 3)), 120);
-      if (spec.room === 10 && gcx + d - 3 > 148) continue;
+      s = S.tp(spec.room, Math.max(8, Math.min(148, gcx + side * d - 3)), fy);
+      if (spec.room === 10 && (gcx + side * d - 3 > 148 || gcx + side * d - 3 < 72)) continue;
       const hp0 = s.hp; let tellAt = -1, dist = 0, hurt = false;
       for (let t = 0; t < 70; t++) {
         s = S.st(0);
@@ -808,24 +870,27 @@ async function main() {
   // I5: the intended play (read the tell, hold the standing spot, throw timed from the shield, back off from a red one) kills with no hurt for a player with a reaction and an input
   // lag. Every cell: total latency (reaction + lag) in {0, 4, 8, 12, 16, 20} at every lag 0..4, with the step-back player (bk 8: inside the lunge when the shield goes up, it steps back first)
   // and the standing player (bk 0). Returns the openings the plays met (the controls of a spec that the family cannot open count them)
-  const intendedPlay = (spec, cells, bks) => {
+  const intendedPlay = (spec, cells, bks, note) => {
     const X = GF.mk(S, INSTR);
-    const out = []; let bad = 0, openings = 0;
-    for (const bk of bks || [0]) for (const [react, lag] of cells) {
+    // the players: the predictive human (timed from the shield; bk 0 stands, bk 8 steps back first), and the two players that throw on what they SEE: the spear coming out ('spear') and the spear stuck
+    // ('open'), each waiting out a red shield without throwing (review 5: a player who plays the row literally must win, not only the timed one)
+    const players = []; for (const bk of bks || [0]) players.push(['human', bk]); for (const bk of bks || [0]) players.push(['spear', bk]); players.push(['open', 0]);
+    const out = []; let bad = 0, openings = 0, n = 0;
+    for (const [kind, bk] of players) for (const [react, lag] of cells) {
       const s = GF.enter(X, spec);
       const g = GF.ents(s).filter((e) => e.k === 7 && spec.pick(e))[0];
-      const r = GF.human(X, s, g.i, spec.room, react, lag, bk, 1500);
-      const ok = r.dead >= 0 && r.hurts === 0;
-      if (!ok) { bad++; out.push('bk' + bk + ' ' + react + '+' + lag + ': ' + (r.dead >= 0 ? 'kill@' + r.dead : 'no kill (' + r.hits + ' hits)') + ' hurt ' + r.hurts); }
+      const r = kind === 'human' ? GF.human(X, s, g.i, spec.room, react, lag, bk, 1500) : GF.humanCue(X, s, g.i, spec.room, react, lag, bk, kind, 1500);
+      const ok = r.dead >= 0 && r.hurts === 0; n++;
+      if (!ok) { bad++; out.push(kind + ' bk' + bk + ' ' + react + '+' + lag + ': ' + (r.dead >= 0 ? 'kill@' + r.dead : 'no kill (' + r.hits + ' hits)') + ' hurt ' + r.hurts); }
       openings += r.hits;
     }
-    check(bad === 0, spec.name + ' I5: the intended play kills the guard with no hurt at every one of ' + cells.length * (bks || [0]).length + ' cells of reaction + input lag (total latency 0..20 at lags 0..4; failing: ' + out.slice(0, 4).join('; ') + ')');
-    console.log('   ' + spec.name + ' intended play: ' + cells.length * (bks || [0]).length + ' cells, ' + bad + ' failing');
+    check(bad === 0, spec.name + ' I5: the intended play kills the guard with no hurt at every one of ' + n + ' cells (' + players.length + ' players x reaction + input lag, total latency 0..20 at lags 0..4; failing: ' + out.slice(0, 4).join('; ') + ')' + (note ? ' ' + note : ''));
+    console.log('   ' + spec.name + ' intended play: ' + n + ' cells, ' + bad + ' failing');
     return openings;
   };
   // L4 (layout g, user decision 1: plan 2.2's row "2 Thimble Guards on book-stack climbs | choose the stack whose guard's thrust does not cover the landing").
   // Two stacks, both climbed from the gap floor with a Flutter jump (5 tiles): the west stack U (its guard stands on the landing edge) and the east stack S (its guard
-  // stands at the far east end, 52+ px from every landing). A grid of climbs (takeoff x, A hold, Flutter re-press, direction release), then Romi stands 150 ticks.
+  // stands at the far east end, 44 to 48 px from every landing). A grid of climbs (takeoff x, A hold, Flutter re-press, direction release), then Romi stands 150 ticks.
   const l4Climb = (dir, onIt, gsel) => {
     const X = GF.mk(S, INSTR);
     const xs = FULL ? [42, 48, 54, 60, 66] : [42, 54, 66], hs = FULL ? [6, 12, 18, 24] : [6, 18, 24], fs = FULL ? [0, 14, 20, 26, 32, 40] : [0, 20, 40], rs = FULL ? [999, 20, 30, 45] : [999, 30];
@@ -877,6 +942,31 @@ async function main() {
     check(ok === n, 'L4 intended play: walk west under the stacks, Flutter onto the safe stack, Flutter up through the alcove plank, kneel: Glide learned with no heart lost at every lag 0..4 and 20 idle phases (' + ok + ' of ' + n + '; ' + bad.join(' | ') + ')');
     console.log('   L4 intended play: ' + ok + ' of ' + n + ' learn Glide unhurt');
   };
+  // leaving the unsafe stack (the plan's row: choose the stack whose guard's thrust does not cover the landing; a player who chose wrong must be able to get out): Romi stands still w ticks on the
+  // west stack's top, inside its guard's reach, then a RIGHT-and-jump line takes the edge to the gap floor; for each w some line must leave with no heart lost
+  const leaveStack = () => {
+    const X = GF.mk(S, INSTR);
+    const res = [];
+    for (const w of [0, 8, 12, 16]) {
+      let ok = 0, tot = 0;
+      for (const lt of [0, 2, 4, 6]) for (const f of [10, 14, 18, 24]) for (const h of [8, 16]) for (const sx of [30, 34, 37]) {
+        X.begin(1); let s = S.tp(10, sx, 80); const hp0 = s.hp; tot++;
+        for (let t = 0; t < w; t++) s = S.st(0);
+        let left = false;
+        for (let t = 0; t < 140; t++) {
+          let m = R;
+          if (t === lt) m |= A; else if (t > lt) { const u = t - lt; let held = u <= h; if (u >= f) held = true; if (u === f - 1) held = false; if (held) m |= A; }
+          s = S.st(m);
+          if (s.hp < hp0 || s.mode !== 1) break;
+          if (s.ground && Math.abs(s.y / 256 + 10 - 120) < 1) { left = true; break; }
+        }
+        if (left && s.hp === hp0) ok++;
+      }
+      res.push(w + ': ' + ok + '/' + tot);
+      check(ok > 0, 'L4 unsafe stack: standing ' + w + ' ticks after the landing, some right-and-jump line leaves the stack for the gap floor unhurt (' + ok + ' of ' + tot + ')');
+    }
+    console.log('   L4 unsafe stack, leaving inside the tell (ticks stood still: lines that reach the gap floor unhurt): ' + res.join('; '));
+  };
   const I5_CELLS = []; for (const lag of [0, 1, 2, 3, 4]) for (const tot of [0, 4, 8, 12, 16, 20]) if (tot >= lag) I5_CELLS.push([tot - lag, lag]);      // reaction + input lag: total latency 0..20 at lags 0..4
   if (want('g')) {
     guardPart(GF.spec('H2'));
@@ -884,17 +974,42 @@ async function main() {
     intendedPlay(GF.spec('H2'), I5_CELLS, [0, 8]);
   }
   if (want('l')) {
+    {   // the west landing (review 5 H2-WEST-INSIDE-REACH): a Romi who walks off the L1 shelf lands in the shaft 17..23 px from the guard, inside its 30 px reach. The guard raises its shield only once Romi has stood on its floor
+      // GUARD_LAND ticks, so a Romi who steps away (west) within 30 ticks of landing is never hurt; one who stands still is hurt (the guard is a real threat, not scenery)
+      const X = GF.mk(S, INSTR); const hurtAt = [];
+      for (const react of [0, 8, 16, 24, 30, 999]) {
+        X.begin(1); let s = S.tp(8, 140, 80); let k = 0; while (s.room !== 5 && k++ < 200) s = S.st(R);
+        const hp0 = s.hp; let landed = -1;
+        for (let t = 0; t < 600 && !(landed >= 0 && t > landed + 140); t++) { const dt = t - landed; s = S.st(landed < 0 ? R : (dt >= react && dt < react + 40 ? L : 0)); if (landed < 0 && s.ground && Math.round(s.y / 256 + 10) === 120) landed = t; }
+        hurtAt.push(react + ':' + (s.hp < hp0 ? 'hurt' : 'ok'));
+        if (react === 999) check(s.hp < hp0, 'H2 west landing: a Romi who lands and stands still is hurt by the guard (' + hurtAt.join(' ') + ')');
+        else check(s.hp === hp0, 'H2 west landing: a Romi who steps away ' + react + ' ticks after landing in the shaft is not hurt (' + hurtAt.join(' ') + ')');
+      }
+      console.log('   H2 west landing (ticks after landing until the step west: result): ' + hurtAt.join(' '));
+    }
     const westOpen = intendedPlay(GF.spec('H2west'), I5_CELLS, [0, 8]);      // the same guard met from the west door, walked in from L1: drop from the shelf, step to the standing spot
     guardPart(GF.spec('H2west'), westOpen);
   }
   if (want('h')) {
-    // L4: the mash family from the stack tops (the guard is fought there) and from L3's door (the walk under the stacks; the Glide shrine must stay out of reach)
-    guardPart(GF.spec('L4safe')); const openSafe = guardPart.last.windows + guardPart.last.hits;
-    guardPart(GF.spec('L4unsafe')); const openUnsafe = guardPart.last.windows + guardPart.last.hits;
-    guardPart(GF.spec('L4safeDoor'), openSafe);
-    guardPart(GF.spec('L4unsafeDoor'), openUnsafe);
+    // L4: the mash family from the two stack tops (the guard is fought there), and I2 on the safe stack
+    guardPart(GF.spec('L4safe'));
+    tellAgainstReach(GF.spec('L4safe'));
+    guardPart(GF.spec('L4unsafe'));
+  }
+  if (want('m')) {
+    // from L3's door (the walk under the stacks; the Glide shrine must stay out of reach of every member, with the kneel rider on the alcove plank)
+    guardPart(GF.spec('L4safeDoor'));
+    guardPart(GF.spec('L4unsafeDoor'));
+  }
+  if (want('n')) {
+    // I5 on both L4 guards (round 4 ran it; round 5 deleted it: restored, review 5 L4-CONTROLS-REMOVED), leaving the unsafe stack, the stack landings and the intended play
+    intendedPlay(GF.spec('L4safe'), I5_CELLS, [0, 8]);
+    intendedPlay(GF.spec('L4unsafe'), I5_CELLS, [0, 8], '[NOT MET and not waivable by this test: the unsafe stack\'s guard stands 8 to 15 px from every landing against a wall, so no standing spot of 28 px or more exists; the user must waive it or redesign the stack (TODO: Romi\'s Castle round 6, L4)]');
+    leaveStack();
     l4Stacks();
     l4Intended();
+  }
+  if (want('o')) {
     // L1 against the mash family: from H2's west ledge through the door, no member reaches L3 (the webs and the casts are the decision), and none that is not a seeded walker stands on the first plank
     {
       const X = GF.mk(S, INSTR);

@@ -22,7 +22,7 @@ const HUB_FIELDS = ['room', 'x', 'y', 'vx', 'vy', 'face', 'ground', 'coyote', 'b
   'e0k', 'e0x', 'e0y', 'e0v', 'e1k', 'e1x', 'e1y', 'e1v', 'e2k', 'e2x', 'e2y', 'e2v', 'e3k', 'e3x', 'e3y', 'e3v', 'e4k', 'e4x', 'e4y', 'e4v', 'e5k', 'e5x', 'e5y', 'e5v',
   'b0l', 'b0x', 'b0y', 'b1l', 'b1x', 'b1y', 'b2l', 'b2x', 'b2y', 'web', 'scroll',
   'e0t', 'e0z', 'e1t', 'e1z', 'e2t', 'e2z', 'e3t', 'e3z', 'e4t', 'e4z', 'e5t', 'e5z',
-  'pend', 'e0yf', 'e1yf', 'e2yf', 'e3yf', 'e4yf', 'e5yf', 'e0hp', 'e1hp', 'e2hp', 'e3hp', 'e4hp', 'e5hp', 'e0p', 'e1p', 'e2p', 'e3p', 'e4p', 'e5p'];
+  'pend', 'e0yf', 'e1yf', 'e2yf', 'e3yf', 'e4yf', 'e5yf', 'e0hp', 'e1hp', 'e2hp', 'e3hp', 'e4hp', 'e5hp', 'e0p', 'e1p', 'e2p', 'e3p', 'e4p', 'e5p', 'msgid'];
 // bytes of log a tick's dump may reach (the log holds 8,192 per tick); asserted on every tick, never truncated silently
 const DUMP_BOUND = { 0: 512, 1: 512, 6: 512 };
 
@@ -48,6 +48,7 @@ fn rc_dump_hub() {
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_eyf[i]); }
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ehp[i]); }
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ep[i]); }
+    tracen(g_hub_msg);
 }
 fn rc_tp(r: i64, x: i64, feet: i64) {
     hub_load_whole(r);
