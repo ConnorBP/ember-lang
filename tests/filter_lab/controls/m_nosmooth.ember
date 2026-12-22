@@ -1,0 +1,115 @@
+// m_nosmooth -- filter_lab control: MUTANT: coefficients step at each change (no smoothing).
+// Structure of examples/vst3_wrapper/filter_vst.ember (TDF2 biquad low-pass, Cutoff and Q, per-sample
+// smoothed) with f64 coefficients and state, and a smoothing time derived from the sample rate.
+// MUTANT: no smoothing.
+global bq_z1: f64[8] = [0.0; 8];
+global bq_z2: f64[8] = [0.0; 8];
+global bq_fc: f64 = 1000.0;
+global bq_q: f64 = 0.7071;
+global bq_init: i64 = 0;
+global bq_rate: f64 = 0.0;
+global bq_rate_set: i64 = 0;
+
+@realtime
+fn bq_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@realtime
+fn bq_run(ctx: i64, frames: i64, wide: i64, k: f64) -> void {
+    let mut target_fc: f64 = audio_get_parameter(ctx, 0) as f64;
+    let mut target_q: f64 = audio_get_parameter(ctx, 1) as f64;
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 1000.0) { fs = 48000.0; }
+    let max_fc: f64 = fs * 0.45;
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+    // one-pole smoothing coefficient from the time constant (seconds)
+    let a: f64 = 1.0 - exp_f64(-1.0 / (0.004 * fs));
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, ci);
+            if (pid == 0) { target_fc = audio_get_param_change_value(ctx, ci) as f64; }
+            else if (pid == 1) { target_q = audio_get_param_change_value(ctx, ci) as f64; }
+            ci = ci + 1;
+        }
+        let tfc: f64 = bq_clamp(target_fc, 20.0, max_fc);
+        let tq: f64 = bq_clamp(target_q, 0.1, 10.0);
+        bq_fc = tfc;
+        bq_q = tq;
+        bq_init = 1;
+        let fcs: f64 = bq_fc;
+        let qs: f64 = bq_q;
+        let w0: f64 = 6.283185307179586 * fcs * k / fs;
+        let cw: f64 = cos_f64(w0);
+        let sw: f64 = sin_f64(w0);
+        let alpha: f64 = sw / (2.0 * qs);
+        let inv: f64 = 1.0 / (1.0 + alpha);
+        let b0: f64 = (1.0 - cw) * 0.5 * inv;
+        let b1: f64 = (1.0 - cw) * inv;
+        let a1: f64 = -2.0 * cw * inv;
+        let a2: f64 = (1.0 - alpha) * inv;
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            let cs: i64 = ch;
+            x = x + 0.0;
+            let y: f64 = b0 * x + bq_z1[cs];
+            bq_z1[cs] = b1 * x - a1 * y + bq_z2[cs];
+            bq_z2[cs] = b0 * x - a2 * y;
+            // denormal hygiene: flush tiny state (the console's native audio thread does not set FTZ)
+            if (abs_f64(bq_z1[cs]) < 0.000000000000000000000000000001) { bq_z1[cs] = 0.0; }
+            if (abs_f64(bq_z2[cs]) < 0.000000000000000000000000000001) { bq_z2[cs] = 0.0; }
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+@plugin("m_nosmooth", "Ember", "1.0.0", "Fx")
+@param(0, "Cutoff", 20.0, 20000.0, 1000.0, "Hz")
+@param(1, "Q", 0.1, 10.0, 0.7071, "")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { bq_run(ctx, frames, 0, 1.0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { bq_run(ctx, frames, 1, 1.0); }
+
+fn get_latency() -> i64 { return 0; }
+fn get_tail() -> i64 { return 0; }
+
+fn save_state() -> i64 {
+    // 8 z1 + 8 z2 + fc + q + init, all f64
+    let buf: i64 = audio_state_buffer(176);
+    if (buf == 0) { return 0; }
+    let mut ch: i64 = 0;
+    while (ch < 8) {
+        store_f64(buf, ch, bq_z1[ch]);
+        store_f64(buf, 8 + ch, bq_z2[ch]);
+        ch = ch + 1;
+    }
+    store_f64(buf, 16, bq_fc);
+    store_f64(buf, 17, bq_q);
+    store_f64(buf, 18, bq_init as f64);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 176) { return; }
+    let mut ch: i64 = 0;
+    while (ch < 8) {
+        bq_z1[ch] = load_f64(ptr, ch);
+        bq_z2[ch] = load_f64(ptr, 8 + ch);
+        ch = ch + 1;
+    }
+    bq_fc = load_f64(ptr, 16);
+    bq_q = load_f64(ptr, 17);
+    bq_init = load_f64(ptr, 18) as i64;
+}

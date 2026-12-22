@@ -1,0 +1,12 @@
+# MUTANT: one filter state for every channel. Must fail channels; the mono checks cannot tell.
+filter m_sharedstate.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+expect channels FAIL
+check response signal=ms Cutoff=50,1000 Q=0.7071,2 tol_db=0.001 tol_deg=0.01
+check cutoff signal=ms vs=set Cutoff=1000 Q=0.7071 tol_cents=0.5
+check dc max_dbfs=-100
+check reload
+check channels

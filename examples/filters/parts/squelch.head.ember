@@ -1,0 +1,32 @@
+// squelch_vst.ember -- "Squelch": a model of the diode ladder filter in its TB-303 configuration (a four-pole ladder
+// whose capacitors are coupled through diode pairs, a half-size bottom capacitor, one diode at the top, and a feedback
+// path to the input; about 18 dB/oct near the corner, dark at low resonance, with the squelchy resonance that
+// self-oscillates). A VST3 script for the Ember VST wrapper and the filter lab (docs/FILTER_LAB.md,
+// docs/planning/plan_FILTER_LAB.md section 4.4).
+//
+// Sources (maths only; no third-party code): T. Stinchcombe, "Analysis of the Moog Transistor Ladder and Derivative
+// Filters", 2008, section 3.2 (diode ladders: the state equations and the TB-303 transfer function); F. Fontana and
+// M. Civolani, "Modeling of the EMS VCS3 voltage-controlled filter as a nonlinear filter network", IEEE TASLP 2010
+// (the nonlinear network); V. Zavalishin, "The Art of VA Filter Design" (trapezoidal integration, zero-delay
+// feedback, the diode ladder).
+//
+// Model (omega0 units, d = 1; u = x - K y4; output y4):
+//   y1' = 2 (u - (y1 - y2))   y2' = (y1 - y2) - (y2 - y3)   y3' = (y2 - y3) - (y3 - y4)   y4' = (y3 - y4) - y4
+//   H(s) = 2 / (s^4 + 8 s^3 + 20 s^2 + 16 s + 2 (1 + K)), K_crit = 17 at s = j sqrt(2), so the calibration frequency
+//   is sqrt(2) omega0. At K = 0 the -3 dB point is 0.1056 x Cutoff: the filter is much darker than its knob suggests,
+//   which is a property of the circuit. Every coupling term and the input and output terms pass through fl_tanh
+//   (the diode pairs), linearised per sample; the four-by-four linear system is tridiagonal, with the feedback as a
+//   rank-one correction (Sherman-Morrison).
+// Thin is our design choice, not a claim about the original: a one-pole high-pass in the feedback path at
+// Thin x Cutoff / 4 that thins the bass at high resonance.
+//
+// Parameters (ids are fixed across the four filters):
+//   0 Cutoff 20..20000 Hz   Calibration: the frequency at which the linear model self-oscillates at threshold.
+//   1 Resonance 0..1.1      1.0 = threshold (K = 17); above it the diodes bound the oscillation.
+//   2 Drive 0..1            Input gain 10^(24 Drive/20), output makeup 10^(-12 Drive/20).
+//   3 Mode 0..0             Reserved (one mode: low-pass, four poles).
+//   4 Comp 0..1             Input gain 1 + Comp K: restores the passband that resonance takes away (default 0.5).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   6 CVDepth               Reserved for the CV input; no effect in this build.
+//   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)
+//   9 Thin 0..1             The feedback high-pass amount (default 0).

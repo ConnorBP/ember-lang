@@ -1,0 +1,72 @@
+// onepole_tpt -- filter_lab control: trapezoidal (TPT) one-pole low-pass, prewarped, f32 state,
+// denormal-flushed, smoothing time derived from the rate (4 ms). Model: onepole_lp.
+global op_s: f32[8] = [0.0; 8];
+global op_fc: f64 = 1000.0;
+global op_init: i64 = 0;
+@realtime
+fn op_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let mut target: f64 = audio_get_parameter(ctx, 0) as f64;
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 1000.0) { fs = 48000.0; }
+    let max_fc: f64 = fs * 0.45;
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+    let a: f64 = 1.0 - exp_f64(-1.0 / (0.004 * fs));
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            if (audio_get_param_change_id(ctx, ci) == 0) { target = audio_get_param_change_value(ctx, ci) as f64; }
+            ci = ci + 1;
+        }
+        let mut t: f64 = target;
+        if (t < 20.0) { t = 20.0; }
+        if (t > max_fc) { t = max_fc; }
+        if (op_init == 0) { op_fc = t; op_init = 1; } else { op_fc = op_fc + (t - op_fc) * a; }
+        let g: f64 = tan_f64(3.141592653589793 * op_fc / fs);
+        let gg: f64 = g / (1.0 + g);
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            let s: f64 = op_s[ch] as f64;
+            let v: f64 = (x - s) * gg;
+            let y: f64 = v + s;
+            let sn: f64 = s + 2.0 * v;
+            op_s[ch] = sn as f32;
+            if (abs_f64(op_s[ch] as f64) < 0.000000000000000000000000000001) { op_s[ch] = 0.0; }
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+@plugin("onepole_tpt", "Ember", "1.0.0", "Fx")
+@param(0, "Cutoff", 20.0, 20000.0, 1000.0, "Hz")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { op_run(ctx, frames, 0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { op_run(ctx, frames, 1); }
+
+fn get_latency() -> i64 { return 0; }
+fn get_tail() -> i64 { return 0; }
+
+fn save_state() -> i64 {
+    let buf: i64 = audio_state_buffer(8 * 4 + 8 + 8);
+    if (buf == 0) { return 0; }
+    let mut ch: i64 = 0;
+    while (ch < 8) { store_f32(buf, ch, op_s[ch]); ch = ch + 1; }
+    store_f64(buf, 4, op_fc);
+    store_f64(buf, 5, op_init as f64);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 48) { return; }
+    let mut ch: i64 = 0;
+    while (ch < 8) { op_s[ch] = load_f32(ptr, ch); ch = ch + 1; }
+    op_fc = load_f64(ptr, 4);
+    op_init = load_f64(ptr, 5) as i64;
+}

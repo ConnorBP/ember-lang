@@ -8,6 +8,7 @@
 //   4. Block-partition invariance across {1, 16, 64, 128, 256, 512, 1024}
 //   5. Full compile + @realtime sema + signature verification of all 13 *_vst.ember plugins
 #include "audio_pipeline.hpp"
+#include "plan_runner.hpp"
 
 #include "binding_builder.hpp"
 #include "codegen.hpp"
@@ -349,7 +350,7 @@ std::vector<float> ref_synth(const std::vector<ember::ext_audio::AudioEvent>& ev
     return output;
 }
 
-// Run a compiled ProcessPlan across kFrames in chunks of blockSize.
+// Run a compiled ProcessPlan across kFrames in chunks of blockSize (shared runner, plan_runner.hpp).
 std::vector<float> run_plan(
     EmberVst3::ProcessPlan& plan,
     const std::vector<float>& input,
@@ -357,66 +358,17 @@ std::vector<float> run_plan(
     int64_t blockSize,
     const std::vector<ember::ext_audio::ParameterChange>& changes = {},
     const std::vector<ember::ext_audio::AudioEvent>& events = {}) {
-    std::vector<float> output(size_t(kFrames * kChannels), 0.0f);
-    std::array<float*, 2> inPtrs {}, outPtrs {};
-    size_t nextChange = 0;
-    size_t nextEvent = 0;
-
-    for (int64_t offset = 0; offset < kFrames; offset += blockSize) {
-        const int64_t frames = std::min(blockSize, kFrames - offset);
-        for (int64_t ch = 0; ch < kChannels; ++ch) {
-            inPtrs[size_t(ch)] = const_cast<float*>(input.data()) + ch * kFrames + offset;
-            outPtrs[size_t(ch)] = output.data() + ch * kFrames + offset;
-        }
-
-        std::vector<ember::ext_audio::ParameterChange> blockChanges;
-        while (nextChange < changes.size() && changes[nextChange].sample_offset < offset + frames) {
-            auto c = changes[nextChange++];
-            if (c.sample_offset >= offset) {
-                c.sample_offset -= offset;
-                blockChanges.push_back(c);
-            }
-        }
-        std::vector<ember::ext_audio::AudioEvent> blockEvents;
-        while (nextEvent < events.size() && events[nextEvent].sample_offset < offset + frames) {
-            auto e = events[nextEvent++];
-            if (e.sample_offset >= offset) {
-                e.sample_offset -= offset;
-                blockEvents.push_back(e);
-            }
-        }
-
-        ember::ext_audio::AudioContext ctx;
-        ctx.sample_rate = kSampleRate;
-        ctx.block_size = frames;
-        ctx.num_input_channels = kChannels;
-        ctx.num_output_channels = kChannels;
-        ctx.input_buffer_ptr = reinterpret_cast<int64_t>(inPtrs.data());
-        ctx.output_buffer_ptr = reinterpret_cast<int64_t>(outPtrs.data());
-        ctx.sample_precision = 32;
-        ctx.parameter_count = static_cast<int64_t>(params.size());
-        ctx.parameter_values_ptr = reinterpret_cast<int64_t>(params.data());
-        ctx.parameter_change_count = static_cast<int64_t>(blockChanges.size());
-        ctx.parameter_changes_ptr = blockChanges.empty() ? 0 : reinterpret_cast<int64_t>(blockChanges.data());
-        ctx.event_count = static_cast<int64_t>(blockEvents.size());
-        ctx.events_ptr = blockEvents.empty() ? 0 : reinterpret_cast<int64_t>(blockEvents.data());
-
-        if (!plan.processF32(ctx, frames, params.data(), params.size())) {
-            for (const auto& n : plan.nodes) {
-                if (n.module && n.module->process_context.last_trap != ember::TrapReason::None) {
-                    std::fprintf(stderr, "DSP harness: node '%s' trapped: %s (budget=%lld)\n",
-                                 n.name.c_str(),
-                                 ember::trap_reason_str(n.module->process_context.last_trap),
-                                 static_cast<long long>(n.module->process_context.budget_remaining));
-                }
-            }
-            std::fprintf(stderr, "DSP harness: ProcessPlan::processF32 failed!\n");
-            return {};
-        }
-        for (const auto& c : blockChanges) {
-            if (c.param_id >= 0 && size_t(c.param_id) < params.size())
-                params[size_t(c.param_id)] = c.value;
-        }
+    EmberVst3::RunConfig cfg;
+    cfg.rate = kSampleRate;
+    cfg.channels = kChannels;
+    cfg.block = blockSize;
+    std::vector<float> output;
+    std::string err;
+    if (!EmberVst3::run_blocks<float>(plan, input, kFrames, cfg, std::move(params), changes, events,
+                                      output, &err)) {
+        std::fprintf(stderr, "DSP harness: %s\n", err.c_str());
+        std::fprintf(stderr, "DSP harness: ProcessPlan::processF32 failed!\n");
+        return {};
     }
     return output;
 }
@@ -697,6 +649,30 @@ int main(int argc, char** argv) {
         }
         std::printf("[%s] compile-check all %d/%zu *_vst.ember plugins\n",
                     allCompiled ? "PASS" : "FAIL", compiledCount, allPlugins.size());
+        if (!allCompiled) ++failures;
+    }
+
+    // ---- 4b. Compile-check the four classic-circuit filters (examples/filters, next to examples/vst3_wrapper) ----
+    {
+        const std::vector<std::string> filters = {"howl_vst.ember", "cascade_vst.ember", "prism_vst.ember",
+                                                  "squelch_vst.ember"};
+        fs::path wrapperDir = vstDir;
+        if (!wrapperDir.has_filename()) wrapperDir = wrapperDir.parent_path();   // a trailing slash
+        const fs::path filterDir = wrapperDir.parent_path() / "filters";
+        int compiledCount = 0;
+        bool allCompiled = true;
+        for (const auto& name : filters) {
+            EmberVst3::EmberModule mod;
+            std::string err;
+            if (!mod.compileFile((filterDir / name).string(), err)) {
+                std::fprintf(stderr, "[FAIL] compile-check %s: %s\n", name.c_str(), err.c_str());
+                allCompiled = false;
+            } else {
+                ++compiledCount;
+            }
+        }
+        std::printf("[%s] compile-check %d/%zu classic-circuit filters (examples/filters)\n",
+                    allCompiled ? "PASS" : "FAIL", compiledCount, filters.size());
         if (!allCompiled) ++failures;
     }
 
