@@ -241,7 +241,7 @@
     { name: 'btnp', scope: 'stmt', desc: 'when a button was just pressed', body: 'if (btnp(${1:4})) {\n    $0\n}' },
     { name: 'sfx', scope: 'stmt', desc: 'a sound effect', body: 'voice(${1:0}, ${2:8});\nbeep(${3:440}, ${4:80});\n$0' },
     { name: 'hiscore', scope: 'stmt', desc: 'read a saved number',
-      body: '// load(slot) and save(slot, v): LAST EMBER keeps its best score in slot 0;\n// HOMEFIRE keeps its save header in slot 0 and leaves 48..62 free.\nlet hi: i64 = load(${1:0});\n$0' },
+      body: '// load(slot) and save(slot, v): LAST EMBER keeps its best score in slot 0;\n// HOMEFIRE keeps its save header in slot 0 and leaves 48..56 free (57..62 hold its scoreboard tag).\nlet hi: i64 = load(${1:0});\n$0' },
     { name: 'center', scope: 'stmt', desc: 'centred text', body: 'let msg: u8[] = "${1:HELLO}";\ncursor((160 - textw(msg)) / 2, ${2:60});\ntext(msg);\n$0' },
     { name: 'blink', scope: 'stmt', desc: 'something that blinks', body: 'if ((frame() / ${1:30}) % 2 == 0) {\n    $0\n}' },
     { name: 'sprite', scope: 'stmt', desc: 'define a sprite from hex art',

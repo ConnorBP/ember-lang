@@ -230,3 +230,22 @@ const SIGHT_EVENT: i64[6] = [2, 3, 4, 5, 6, 16];
 const SIGHT_CAPTION: i64[6] = [5, 14, 21, 25, 29, 45];
 const SIGHT_TIP: i64[6] = [1, 3, 5, 6, 7, 11];
 
+// ---- the Global Scoreboard (scoreboard.ember reads these; they stay here, so that file is the same in every cart) ----
+// One board, "main": the score of a won house. The tag takes slots 57..62, because slot 63 is the save's checksum
+// (SLOT_SUM) and slots 0..53 are the save; 54..56 stay free.
+const LB_SAV_TAG0: i64 = 57;
+const LB_BOARDS: i64 = 1;
+
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// The results' hint. Online, once the won house has its board score it names the number SELECT will post: the score
+// with the hug bonus, which is not the SCORE of the first beat. Offline it draws nothing, like lb_ui_draw_hint.
+fn lb_end_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+}

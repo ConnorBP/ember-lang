@@ -76,6 +76,7 @@ fn start_game() {
 
 fn tick_title() {
   if (g_panel == 7) { confirm_input(); return; }
+  if (btnp(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }
   if (btnp(BTN_A) || btnp(START)) {
     if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } ev_news(); music_phase(); } else { start_game(); }
     snd_ok();
@@ -190,6 +191,13 @@ fn run_tick() {
   seq_tick();
   if (lm_dirty != 0) { light_map(); }
   if (btnp(0) || btnp(1) || btnp(2) || btnp(3) || btnp(4) || btnp(5) || btnp(6) || btnp(7)) { g_lastbtn = g_tick; }
+  if (g_lb_open) {
+    // the Global Scoreboard is up: the game is frozen (no clock, no timer), only the scene behind it is redrawn
+    let open_now: bool = lb_ui_tick();
+    if (g_mode == 0) { draw_title(); } else { draw_dream(); }
+    if (open_now) { lb_ui_draw(); }
+    return;
+  }
   if (g_mode == 0) { tick_title(); draw_title(); return; }
   if (g_mode == 2) { tick_design(); draw_design(); return; }
   tick_live();

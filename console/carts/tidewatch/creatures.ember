@@ -44,10 +44,13 @@ fn boss_take_hit() {
     }
     if (g_boss_hp <= 0) {
         g_boss_state = 2;
+        g_dive_warden = true;
         g_zone_unlock = g_zone_unlock | 16;
         g_dive_pearls += 250;
         g_dive_score += 1500;
         commit_score_live();
+        tw_wd_mark();                   // the kill-time clock, saved even while the par is unmeasured
+        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it
         unlock_zone_gates();
         sfx_boss_die();
         sfx_victory();

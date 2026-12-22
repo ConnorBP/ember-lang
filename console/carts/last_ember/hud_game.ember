@@ -99,6 +99,7 @@ fn reset_run() {
     g_storm_sec = 0; g_storm_tr = 0; g_shield = 0; g_surge = 0;
     g_flares_left = 0; g_magnet = 0; g_pulse_fx = 0;
     g_pu_pop = 0; g_pu_pop_kind = 0;
+    lb_ui_run_begin();
 }
 
 fn sync_storm_audio() {
@@ -275,8 +276,19 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
-    if (btnp(SELECT)) { g_debug = !g_debug; }
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { tick_seq(); lb_ui_draw(); return; }
+    }
+    let mut lb_opened: bool = false;
+    if (btnp(SELECT)) {
+        // online, SELECT opens the board on the title and on the snuffed-out screen; otherwise it is the hitbox key
+        if (lb_available() != 0 && g_mode == M_TITLE) { lb_ui_open_browse(0); lb_opened = true; }
+        else if (lb_available() != 0 && g_mode == M_OVER && g_t > 40) { lb_ui_open_run(); lb_opened = true; }
+        else { g_debug = !g_debug; }
+    }
     tick_seq();
+    if (lb_opened) { lb_ui_draw(); return; }
     if (!(g_mode == M_PLAY && g_paused)) { update_sky(); }
     g_t += 1;
 
@@ -296,6 +308,7 @@ fn tick() {
         textscale(1);
         if ((g_t / 20) % 2 == 0) { center_text("PRESS A", 92, FROST, -1); }
         center_num("BEST ", g_hi, 102, FOG);
+        lb_ui_draw_hint(112);
         center_text("A/B/UP JUMP, AGAIN TO FLARE", 127, MIST, -1);
         center_text("DOWN DROP   START PAUSE", 135, MIST, -1);
         if (btnp(BTN_A) || btnp(START)) {
@@ -356,6 +369,7 @@ fn tick() {
         if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW BEST!", 76, GLOW, -1); }
         if (g_t > 40) {
             if ((g_t / 20) % 2 == 0) { center_text("A: RELIGHT", 87, FROST, -1); }
+            lb_ui_draw_hint(104);
             if (btnp(BTN_A) || btnp(START)) {
                 reset_run();
                 g_mode = M_PLAY; g_t = 0;
