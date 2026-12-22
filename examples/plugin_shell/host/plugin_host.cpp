@@ -43,8 +43,13 @@
 #else
 #include <dlfcn.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <dirent.h>
+#if defined(__APPLE__)
+#include <libkern/OSCacheControl.h>
+#include <pthread.h>
+#endif
 #endif
 
 using namespace Steinberg;
@@ -1160,8 +1165,29 @@ static void writeHashes(Ctx& c) {
 // hardened-runtime probe: does this process get executable memory? (the plugin itself needs none)
 static int probeJit() {
 #if defined(__APPLE__)
-    void* m = mmap(nullptr, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
-    std::printf("mmap(PROT_EXEC, MAP_JIT): %s%s\n", m == MAP_FAILED ? "refused, errno " : "granted", m == MAP_FAILED ? std::to_string(errno).c_str() : "");
+    // In a child process, so that a kill by the system is reported and not fatal: map a page for code (MAP_JIT), write a
+    // return instruction, and call it. A hardened process without the JIT entitlement is refused at one of these steps.
+    pid_t pid = fork();
+    if (pid == 0) {
+        void* m = mmap(nullptr, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+        if (m == MAP_FAILED) _exit(10 + (errno & 0x3f));
+#if defined(__aarch64__)
+        const std::uint32_t ret = 0xD65F03C0u;
+        pthread_jit_write_protect_np(0);
+        std::memcpy(m, &ret, 4);
+        pthread_jit_write_protect_np(1);
+        sys_icache_invalidate(m, 4);
+#else
+        const unsigned char ret = 0xC3;
+        std::memcpy(m, &ret, 1);
+#endif
+        reinterpret_cast<void (*)()>(m)();
+        _exit(0);
+    }
+    int st = 0; waitpid(pid, &st, 0);
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) std::printf("MAP_JIT page: mapped, written and executed\n");
+    else if (WIFEXITED(st)) std::printf("MAP_JIT page: refused at mmap, errno %d\n", WEXITSTATUS(st) - 10);
+    else std::printf("MAP_JIT page: the process was killed by signal %d\n", WTERMSIG(st));
     return 0;
 #elif defined(_WIN32)
     void* m = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);

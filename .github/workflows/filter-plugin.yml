@@ -136,8 +136,9 @@ jobs:
           cp build/examples/filter_plugin/plugin_host host_hardened
           codesign --force -s - -o runtime host_hardened
           codesign -d --entitlements - --verbose=2 host_hardened 2>&1 | tail -6 || true
-          echo "--- the machine-code probe in the hardened host"
-          ./host_hardened --probe-jit | tee hardened_probe.log
+          echo "--- the machine-code probe, unhardened and hardened"
+          ./build/examples/filter_plugin/plugin_host --probe-jit | tee hardened_probe.log
+          ./host_hardened --probe-jit | tee -a hardened_probe.log
           echo "--- the plugin in the hardened host (library validation on)"
           ./host_hardened build/VST3/Cinderbox.vst3 --out pics --no-ref --quick --map 2>&1 | tee hardened_run.log | tail -40 || true
           echo "--- again with only disable-library-validation"
