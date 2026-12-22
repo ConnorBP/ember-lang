@@ -8,7 +8,7 @@ mosskeep 462 29497ac2 46 2a501166
 iron_crater 277 2ad66f71 170 f4cd3387
 ember_pong 995 aba245f5 79 79b0ba88
 cinder_run 864 cfe8c413 143 71f443be
-ember_pinball 1165 5c6a2bdf 80 3d62ab9d
+ember_pinball 1165 5c6a2bdf 85 540755ae
 blaze_maze 515 2cb53825 32 6eb81a13
 steamworks 529 3ab27b6d 29 736776d5
 tidewatch 434 951de9d7 18 b8647533

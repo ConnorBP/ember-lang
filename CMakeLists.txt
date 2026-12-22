@@ -3215,6 +3215,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
+        # The fresh-seed policy of the windowed native host (console/native/cart_seed.hpp).
+        add_executable(cart_seed_test console/tests/cart_seed_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(cart_seed_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        add_test(NAME cart_seed COMMAND cart_seed_test)
+        set_tests_properties(cart_seed PROPERTIES TIMEOUT 30)
+
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp

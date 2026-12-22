@@ -1279,7 +1279,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
 - **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
 - **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
-- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget. Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
+- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget (the budget is 2M since 2026-12-22, so 27%). Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
 - **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
 - **Code density** (GA-PERF-09, P2) — Use short immediate encodings at emit time; `movabs` everywhere is about 190 B of x64 per source line. Add a `ZeroFill` op (`rep stosq` / `stp xzr` loop) in place of unrolled zero-init, which turns a 32 KB local array into 57 KB of code. **Dependency:** overlaps GA-PERF-02. **Status:** TODO.
 - **JIT code arena** (GA-PERF-10, P2) — Bump-allocate per module or hot-reload generation with one seal per arena, in place of one `mmap` per function, which uses 4.0x the memory on 16K pages (Apple Silicon and iOS dev builds). **Dependency:** none. **Status:** TODO.
@@ -2096,7 +2096,7 @@ x86) remain documented above rather than queued here.
      fallback.
    - Cut the dig-tick peak; `render.ember` rebuild_terrain_spans is about 350k of the 712k units.
    - Cut the cost of settled pools that keep shimmering.
-   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
+   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 2,000,000-unit ceiling.
 6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
 7. **Global Scoreboard.** The Steamworks board lands with this overhaul, so its metric survives the redesign: board `main` =
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
@@ -2480,7 +2480,7 @@ x86) remain documented above rather than queued here.
    - `console_bootloader_test`: 220 passed, 0 failed. `oldglibc_selftest`: C++ exceptions through the gcc 8 unwinder (also across a
      `std::thread`), timed waits, `std::random_device`, the shims: ok.
    - `ember_pocket_native --headless` frame hashes of 8 launcher-to-cart runs equal the x64 host build's (same checkout): homefire `8450cd5a`,
-     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c`,
+     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c` (at that date; the pin is now `e122175c`, see the 2026-12-22 pinball section),
      steamworks `0801de42`.
    - The real binary with the sysroot's SDL2 2.0.9 (dummy video/audio): 720x720 window layout as in item 5 and the window hash
      `1195d2ef` equal to the host's headless window dump; SDL run == headless frame hash; the Select+Start chord goes launcher -> homefire ->
@@ -2584,6 +2584,36 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
 
+## Ember Pinball: Real Table Physics and No More Loops (user-requested 2026-12-22)
+
+The user: the ball gets stuck in a loop at the two slingshots, "up into the left" and down again; the kicks should vary a little with
+the hit, the path should differ a hair from run to run "just like if the table had shifted a little", and the table needs real
+forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan_PINBALL_PHYSICS.md`.
+
+**Found (measured with simulated players, 2026-12-22):**
+1. The loop is real: 29 % of a casual player's balls and 37 % of a practiced player's fly the same lap at least twice (right slingshot, left, right,
+   rune targets, back), up to 18 rounds in 28 s. The cause is a kick that always ends at the same speed together with flight that loses nothing.
+2. Two traps the user did not report: an endless bounce on the end of the first rune target that scores for ever, and dead balls in a
+   notch where the feed rails meet the flippers. 19 to 46 % of simulated games never ended because of them (cut at 500 s).
+3. Native builds start every cart from the same random seed.
+
+**Work:**
+1. A fresh seed for every cart load in windowed native play; `--seed`, headless, scripted runs and golden hashes stay repeatable.
+2. The table model in the cart: rolling resistance, drag, rubber that returns less of a fast hit, friction with spin, slingshots
+   and bumpers that add to the ball's speed according to where and how hard it hits, flippers that speed up, a table that leans a
+   hair differently each game, and the geometry fixes. Prototyped: 0.9 % and 1.0 % of balls repeat a lap, no dead spot, a third fewer units a tick.
+3. `console/tests/pinball_test.cjs` in the web gate, with a control for each check (harness in `console/tests/pinball_bots/`).
+4. **User decision: the scoreboard.** Typical scores fall by 35 to 70 %, and scores posted from the old table may come from the
+   endless lane. Recommended: a fresh board; the alternative is to clear the old one. Until then the board stays as it is.
+5. The user plays it on the web and on the handheld and judges the feel.
+
+**Status 2026-12-22:** items 1 to 3 are built on `feat/pinball-physics` (seed fix and physics as two commits, not pushed). With 600 games for each of four
+simulated players the share of balls that fly the same lap twice fell from 28.6 % (casual) and 37.4 % (practiced) to 0.9 % and 1.0 %, hung games from 19 to 46 % to 0 to 0.5 %, and a tick costs 183,000
+units on the module (was 285,000; worst 286,000, was 454,000). `pinball_test.cjs` runs in wave 2 of the web gate. The scoreboard decision (4) is made and built (2026-12-22): the cart posts to a fresh board `table2`, the old `main` board stays unused, the local records start again with the old best kept as OLD TABLE BEST (save slots 5 and 6), no server change and no manual step. Open: the feel check (5); the aarch64/QEMU
+frame-hash run was not done here (the pin `e122175c` comes from the x64 build).
+
+**Review fix 2026-12-22 (a ball resting on a wall tip):** a ball laid at rest on the top of ten wall ends (the lane dividers, the slingshot tops, the inlane wall tops, two arch ends) could stay for up to 370 ticks (6 s): `bounce` rounds its impulse to whole units, and a settling contact within about 14.5 degrees of vertical lost the sideways part of gravity entirely. `bounce` now puts what the rounding drops into the ball's carried fractions (`fx`, `fy`), so the lean of the normal always moves the ball. Result: 1,336 tip starts (seeds 1 to 8), none held 2 s (was 90), slowest 93 ticks (was 370); slowest grid start 257 ticks (was 531); balls still for 3 s or more 0.0 % for all four simulated players (240 games each), longest still 0.7 s; the lap figures stay at 0.0 to 0.1 %. `pinball_test.cjs` now limits the slowest start (400 ticks) and the tip starts (none held 2 s, slowest under 150 ticks), with the control `noCarry` (the old rounding) that must fail both; the `noPosts` control now needs seeds 1 and 2 at a step of 3 to show its trap. The frame-hash pin `e122175c` is unchanged (55 ticks, before any contact). Also: the unused `Options.fresh_seed` was removed; the single ball-search timer is still shared by all balls (a cradled ball keeps it quiet), harmless now that nothing rests.
+
 ## Filter Lab and Classic Filter Models (user-requested 2026-12-21)
 
 The user, 2026-12-21: "You know what else we need, I think, is filter emulation like the famous Korg filter. And if it's not too crazy, maybe we should use our live audio VST system as the basis for designing our filters. Set up a test harness where you can enter in spectrums and analyze the results to see if your filters are behaving correctly and create the code in an Ember script for each filter. Then you can just drop them in place for use in our music system." Plan: `docs/planning/plan_FILTER_LAB.md`.
@@ -2677,6 +2707,63 @@ The user asked for "a splash screen for the ember cart like the other games have
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
 
+## Ember Pocket: a Cheaper Screen Look on the Handheld (user-requested 2026-12-22)
+
+The soft look took 11 of the 16.7 ms a frame has on the ANS13, more than any game, and the shader worlds (`feat/gpu-shaders`) need that time for view distance and light. The picture must stay the same.
+
+**Done 2026-12-22 (branch `feat/cheaper-look`, design and numbers in `docs/planning/plan_DISPLAY.md` section 17):**
+
+- **7.0 ms instead of 11.0** for a frame waited for (median, ANS13), 4.3 to 4.8 instead of 8.1 to 8.4 back to back. The aim of under 4 ms is not reached: what is left is mostly the driver's processor time, about 0.35 ms for every pass.
+- **The same picture**: at most 4 of 255 apart and 0.11 on average over 102 scenes, four looks and four window sizes; Off is identical, Crisp within 1. Web and native run the same shaders.
+- **How:** colours and halo are worked out once a cell in small passes, the window is drawn once, in 16-bit arithmetic, and the frame only where the picture is not.
+- **A shader's picture comes in without an upload** (`DisplayGl::draw_gpu`, `st.tex`), tested to give the same bytes as an uploaded one.
+- **`tools/look_proof`** compares and times the looks, on the PC and on the handheld.
+
+**Costs a little:** the game's own thread spends 4.8 ms a frame in the display instead of 4.2 (on the screen, ANS13), because there is one pass more.
+
+**Later (TODO.md):**
+
+1. The halo on the processor for pictures the processor made: 2.5 to 3 ms less processor time a frame, 0.2 to 0.9 ms less in all.
+2. The cells and the emission in one target, and index and light plane in one upload: the same bytes with one pass and one upload less. By the pass times about 0.35 ms, and about 0.4 more with a light plane; not measured as a frame.
+
+## Faster Web Runtime: Compiled Carts, GPU Drawing, a Worker, Loading and SIMD (user-requested 2026-12-22)
+
+The user, 2026-12-22: "What can we do to optimize our web runtime?", then, to the five steps below: "Hell yes. Add all of those to our todo".
+
+**Measured** (2026-12-22, `tools/perf/web_perf.cjs` under node 22 on the development PC at load average 24, so the absolute times are high; the native column is `console_run --backend jit --timing` on the same PC, mean):
+
+| Cart | Web tick, p50 | Web tick, p99 | Native JIT tick, mean | Load |
+|---|---|---|---|---|
+| Ridge Run | 7.14 ms | 14.51 ms | 0.16 ms | 483 ms |
+| Mosskeep | 2.78 ms | 6.87 ms | 0.34 ms | 376 ms |
+| Cinder Run | 2.58 ms | 4.46 ms | 0.11 ms | 118 ms |
+| Steamworks | 2.45 ms | 10.60 ms | 0.09 ms | 183 ms |
+
+The web runs carts on the ThinIR interpreter. The module is 4.4 MB (1.35 MB gzipped) and starts in 60 ms. A phone is slower than this PC and has not been measured.
+
+1. **W-RUN-1, compiled carts.** Carts on the Ember-to-WebAssembly backend (`docs/planning/plan_WASM_BACKEND.md` section 6, on `feat/wasm-backend` until it merges). A cart starts on the interpreter, compiles in the background, and switches at a tick boundary. Needs the operations carts use beyond the filters' set: the remaining integer operations, `CopyBytes`, `MakeSlice`, `StringDecrypt`, and slices as arguments. Units, traps, frame hashes and saves must equal the interpreter's on every cart (`cart_cmp.sh` gains a wasm backend). Community carts stay on the interpreter until the differential fuzzer has run clean; the wasm2js page keeps the interpreter. Done when: every bundled cart matches, and the table above is re-measured. Starts when `feat/wasm-backend` merges.
+2. **W-RUN-2, drawing on the GPU.** The `@shader` system (WebGL2, `feat/gpu-shaders`) and the cheaper screen look (`feat/cheaper-look`), both shared with the handheld and already in progress. Done when: both are merged and measured in a desktop browser and on a phone.
+3. **W-RUN-3, the console off the main thread.** Run the module in a Web Worker and draw through an `OffscreenCanvas`, so that the IDE and the page cannot make a game hitch. Input, saves, audio records and the IDE's debugger views cross by message. Where `OffscreenCanvas` or WebGL in a worker is missing, today's path stays. Settle first: input latency, and what the audio scheduler needs. Done when: a busy page no longer drops game frames, with no added input lag that a player notices.
+4. **W-RUN-4, faster loading.** Keep compiled carts between visits (keyed by source hash and module version), load the IDE, docs and Music tool only when they are opened, and shrink the module (what the player never uses, compression, streaming compilation, which the single-file build prevents today). Done when: a returning player's cart load and the first visit's download are both measured and clearly smaller.
+5. **W-RUN-5, SIMD drawing.** `cls`, `rect`, `spr`, `text` and the light plane with WebAssembly SIMD, with a scalar build for browsers without it. The frames and unit counts stay identical. Measure first: with W-RUN-1 and W-RUN-2 done, this may matter only to carts that draw a lot.
+
+**Order:** 1 first, because it speeds up every cart. 2 runs alongside. Then 3, 4 and 5, each after a fresh measurement.
+
+## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
+
+The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
+
+**Measured on the device** (`units_ans13.log`, `cairn_perf.log`; ns per unit on the JIT): a per-pixel raycaster written in Ember 5.4, a column renderer 4.2, Ridge Run 3.7, Mosskeep 4.0, Last Ember 3.1. Games that mostly draw through natives cost more per unit: Iron Crater 6.9, Cinder Run and Blaze Maze 9.4, Steamworks 10.0 and Romi's Castle 77, because its time goes into drawing natives whose charge (pixels >> 4) is far below their real cost. A frame is 16.7 ms. In 172 s of real play showing the picture took 2.6 ms and drawing it 0.4 ms on average. Keeping 2.7 ms free for sound, the system and slow moments leaves 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units.
+
+**Done.**
+1. `kDefaultTickBudget` is 2,000,000 on every backend and platform (it was 1,000,000), with the formula beside it. The setup budget (10,000,000) and the call depth (256) are unchanged. The guide, `plan_RETRO_CONSOLE.md`, the plans that quote the limit, the trap hint in `web/console/editor.js`, the dev mock and every test that restores the default or pins a trap at the limit use the new number. A cart's own stricter checks (for example "under 28,000 units") are design choices and stay.
+2. The limit is a safety net, not a target. The web still runs carts on an interpreter at about 22 ns a unit, so 2,000,000 units there is about 44 ms, well over a frame. The IDE's meter and `console_run`'s `COST` line show the p99 tick in milliseconds on the handheld (5.4 ns) and in the browser (22 ns) and warn when either is over a frame. The two rates are `kHandheldNsPerUnit` and `kBrowserNsPerUnit` beside the budget, mirrored in `editor.js`, and a test keeps them in step.
+3. `tools/perf/calibrate_units.sh` re-measures the rate on any machine (bash and BusyBox tools, so on the handheld too) and suggests a budget with the formula. Run it again when the JIT gets faster (float registers, better code): the limit can then rise further. See `docs/LINUX_HANDHELD.md`, "Re-measuring the tick budget".
+
+**To do.**
+- Run `tools/perf/calibrate_units.sh` on the ANS13 itself and compare its raycast cart's rate with the 5.4 ns of the original raycaster; adjust `kHandheldNsPerUnit` if the reference cart is the better stand-in.
+- Correct the charges of the drawing natives that are far below their real cost (measured on a PC, TODO.md lists them). That would change the unit counts and the golden values of every cart, so it is a separate change that regenerates them all.
+
 ## Ember Pocket: Real GPU Shaders Written in Ember (user-requested 2026-12-22)
 
 1. **The request (verbatim).** "What kind of simplified user friendly shader type api can we expose to our retro game engine to make this voxel renderer possible in native ember?" and "To be clear I want ACTUAL gpu shaders, not
@@ -2709,25 +2796,6 @@ The user asked for "a splash screen for the ember cart like the other games have
 4. **Hosts.** Native: `ShaderGl` on an OpenGL ES 3.0 context (the request is 3.0 first, 2.0 as before; `EMBER_GL_ES2=1` keeps the CPU path). Web: WebGL2 first (`web/console/shader.js`, `display.js`, `render.js`), WebGL1 and the 2D path as before. Any failure (ES 2.0, a shader that does not compile) hands the frame back to the core's CPU picture.
 5. **Tests.** `shader_core` (every rule broken once with its message and line, the CPU pictures on both backends, the game seeing nothing, globals at the call), `shader_gl` (GPU against CPU on Mesa), `pocket_shader_e2e` (the real binary, window against window), `web_shader` (headless Chromium, WebGL2 against the core), and every existing cart's frames, units and diagnostics equal to the build before.
 6. **Not built yet** (plan stages 2 to 7): `vec2` and `vec3`, `sget`, `noise`, `@grid` and arrays on the GPU, `view`, `ray`, `walk`, `soft`, `deep`, `away`, `vox`, the work limit per frame and bands, the loading bar and a saved-program cache, context-loss handling beyond the fallback, Calm mode without a read-back, Cairnlight on the GPU, the Market quarantine, the guide page and editor help.
-
-## Ember Pocket: a Cheaper Screen Look on the Handheld (user-requested 2026-12-22)
-
-The soft look took 11 of the 16.7 ms a frame has on the ANS13, more than any game, and the shader worlds (`feat/gpu-shaders`) need that time for view distance and light. The picture must stay the same.
-
-**Done 2026-12-22 (branch `feat/cheaper-look`, design and numbers in `docs/planning/plan_DISPLAY.md` section 17):**
-
-- **7.0 ms instead of 11.0** for a frame waited for (median, ANS13), 4.3 to 4.8 instead of 8.1 to 8.4 back to back. The aim of under 4 ms is not reached: what is left is mostly the driver's processor time, about 0.35 ms for every pass.
-- **The same picture**: at most 4 of 255 apart and 0.11 on average over 102 scenes, four looks and four window sizes; Off is identical, Crisp within 1. Web and native run the same shaders.
-- **How:** colours and halo are worked out once a cell in small passes, the window is drawn once, in 16-bit arithmetic, and the frame only where the picture is not.
-- **A shader's picture comes in without an upload** (`DisplayGl::draw_gpu`, `st.tex`), tested to give the same bytes as an uploaded one.
-- **`tools/look_proof`** compares and times the looks, on the PC and on the handheld.
-
-**Costs a little:** the game's own thread spends 4.8 ms a frame in the display instead of 4.2 (on the screen, ANS13), because there is one pass more.
-
-**Later (TODO.md):**
-
-1. The halo on the processor for pictures the processor made: 2.5 to 3 ms less processor time a frame, 0.2 to 0.9 ms less in all.
-2. The cells and the emission in one target, and index and light plane in one upload: the same bytes with one pass and one upload less. By the pass times about 0.35 ms, and about 0.4 more with a light plane; not measured as a frame.
 
 ## Ember Pocket: GPU Shaders, the Voxel World and Shader Language (2026-12-22, second build)
 
