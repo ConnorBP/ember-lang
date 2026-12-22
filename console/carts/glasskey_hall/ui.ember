@@ -168,30 +168,39 @@ fn ui_pipe(x: i64, top: i64, w: i64, lit: bool) {
     rect(x, top, w, 1);
 }
 
-// ---- the hall's night backdrop (title, cards, song list): moon arch, a row of pipes along the floor ----
+// ---- the hall's night backdrop (title, cards, song list): a moon window, a row of pipes along the floor, the first `lit` of them aglow ----
 fn ui_hall_backdrop(lit: i64) {
     cls(NIGHT);
     ui_stars_box(0, 0, 0, 0);
     // the tall window with the moon
     color(DUSK);
-    rect(58, 6, 44, 70);
+    rect(58, 34, 44, 62);
     color(SLATE);
-    rect(60, 8, 40, 66);
+    rect(60, 36, 40, 58);
     color(NIGHT);
-    rect(62, 10, 36, 62);
+    rect(62, 38, 36, 54);
     color(MIST);
-    circ(80, 30, 9);
+    circ(80, 54, 9);
     color(NIGHT);
-    circ(84, 27, 8);
+    circ(84, 51, 8);
     color(SLATE);
-    rect(79, 10, 2, 62);
-    rect(62, 40, 36, 2);
-    // pipes along the floor, tall to short, the first `lit` of them aglow
+    rect(79, 38, 2, 54);
+    rect(62, 62, 36, 2);
+    // pipes along the floor, tall to short
     color(DUSK);
     rect(0, 112, 160, 32);
     for (let mut i: i64 = 0; i < 12; i += 1) {
         let h: i64 = 112 - ((i * 7) % 5) * 5 - (i % 3) * 3;
         ui_pipe(i * 13 + 2, h, 11, i < lit);
+    }
+}
+
+// a few keys drifting down the four lanes: the title's picture of what the game is (ink to strike, glass to spare)
+fn ui_drift_keys() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let lane: i64 = (i * 5 + 1) % 4;
+        let y: i64 = 40 + ((g_t / 2 + i * 21) % 48);
+        kd_key(lane, y, (i % 3 == 2) ? 2 : 1);
     }
 }
 

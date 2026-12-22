@@ -548,30 +548,39 @@ fn ui_pipe(x: i64, top: i64, w: i64, lit: bool) {
     rect(x, top, w, 1);
 }
 
-// ---- the hall's night backdrop (title, cards, song list): moon arch, a row of pipes along the floor ----
+// ---- the hall's night backdrop (title, cards, song list): a moon window, a row of pipes along the floor, the first `lit` of them aglow ----
 fn ui_hall_backdrop(lit: i64) {
     cls(NIGHT);
     ui_stars_box(0, 0, 0, 0);
     // the tall window with the moon
     color(DUSK);
-    rect(58, 6, 44, 70);
+    rect(58, 34, 44, 62);
     color(SLATE);
-    rect(60, 8, 40, 66);
+    rect(60, 36, 40, 58);
     color(NIGHT);
-    rect(62, 10, 36, 62);
+    rect(62, 38, 36, 54);
     color(MIST);
-    circ(80, 30, 9);
+    circ(80, 54, 9);
     color(NIGHT);
-    circ(84, 27, 8);
+    circ(84, 51, 8);
     color(SLATE);
-    rect(79, 10, 2, 62);
-    rect(62, 40, 36, 2);
-    // pipes along the floor, tall to short, the first `lit` of them aglow
+    rect(79, 38, 2, 54);
+    rect(62, 62, 36, 2);
+    // pipes along the floor, tall to short
     color(DUSK);
     rect(0, 112, 160, 32);
     for (let mut i: i64 = 0; i < 12; i += 1) {
         let h: i64 = 112 - ((i * 7) % 5) * 5 - (i % 3) * 3;
         ui_pipe(i * 13 + 2, h, 11, i < lit);
+    }
+}
+
+// a few keys drifting down the four lanes: the title's picture of what the game is (ink to strike, glass to spare)
+fn ui_drift_keys() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let lane: i64 = (i * 5 + 1) % 4;
+        let y: i64 = 40 + ((g_t / 2 + i * 21) % 48);
+        kd_key(lane, y, (i % 3 == 2) ? 2 : 1);
     }
 }
 
@@ -2314,6 +2323,8 @@ fn title_menu_draw() {
     }
     spr(17, 14, 12, 0);
     spr(17, 138, 12, 0);
+    ui_drift_keys();
+    spr((g_t / 14) % 2, 14, 56 + (g_t / 30) % 2 * 2, 0);
     let n: i64 = title_rows();
     ui_panel(40, 80, 80, 9 * n + 9, STEEL);
     for (let mut k: i64 = 0; k < n; k += 1) {
@@ -2626,24 +2637,24 @@ fn list_tick() {
 }
 
 fn list_row(i: i64) {
-    let y: i64 = 38 + i * 21;
+    let y: i64 = 34 + i * 19;
     let sel: bool = g_song == i;
     let open: bool = sv_unlocked(i);
-    ui_panel(8, y, 144, 19, sel ? GLOW : (open ? STEEL : SLATE));
+    ui_panel(8, y, 144, 17, sel ? GLOW : (open ? STEEL : SLATE));
     color(open ? (sel ? GLOW : FROST) : FOG);
-    cursor(14, y + 3);
+    cursor(14, y + 2);
     num(i + 1);
     text(" ");
     kd_song_name(i);
     if (!open) {
         color(FOG);
-        cursor(14, y + 11);
+        cursor(14, y + 9);
         text("LOCKED: CLEAR THE SONG BEFORE");
         return;
     }
-    ui_stars_row(112, y + 3, sv_stars(i));
+    ui_stars_row(112, y + 2, sv_stars(i));
     color(FOG);
-    cursor(14, y + 11);
+    cursor(14, y + 9);
     if (sv_cleared(i)) {
         text("BEST ");
         num(g_sv[SAV_BEST + i]);
@@ -2673,15 +2684,30 @@ fn list_draw() {
     ui_text_c("STRIKE THE INK. SPARE THE GLASS.", 24, AMBER);
     for (let mut i: i64 = 0; i < NSONGS; i += 1) { list_row(i); }
     color(NIGHT);
-    rect(0, 120, 160, 24);
+    rect(0, 110, 160, 34);
+    color(DUSK);
+    rect(0, 110, 160, 1);
     color(FOG);
-    cursor(8, 122);
+    cursor(8, 113);
     num(SONG_BPM[g_song]);
     text(" BPM");
     color(STEEL);
-    cursor(60, 122);
+    cursor(60, 113);
     text(g_swap ? "KEYS: < v A B" : "KEYS: < v B A");
-    if (g_msg_t > 0) { ui_text_c("CLEAR THE SONG BEFORE IT FIRST", 131, FLAME); }
+    ui_star(8, 121, true);
+    color(FOG);
+    cursor(18, 122);
+    text("CLEAR");
+    ui_star(46, 121, true);
+    ui_star(55, 121, true);
+    cursor(66, 122);
+    text("80% ACC");
+    ui_star(100, 121, true);
+    ui_star(109, 121, true);
+    ui_star(118, 121, true);
+    cursor(128, 122);
+    text("95%");
+    if (g_msg_t > 0) { ui_text_c("CLEAR THE SONG BEFORE IT FIRST", 133, FLAME); }
     else { ui_text_c("A: PLAY  SELECT: SWAP  B: BACK", 134, STEEL); }
 }
 
