@@ -337,17 +337,17 @@ function randomSection(ticks) {
 
 // ------------------------------------------------------------------------------------------------------------ frames with 16 creatures
 function framesSection() {
-  const { s } = boot();
-  s.cmd(44); s.tick(0); s.cmd(26, 1); s.tick(0);
-  run(s, 140);                                    // let the sowing finish: it is part of the frame cost
-  setTime(s, 30500);
-  put(s, 60.5, 17, 66.5, 0, 0);
-  s.cmd(33); s.tick(0);
-  for (let i = 0; i < 16; i++) { s.cmd(22, i < 8 ? 2 : 1, 52 + (i % 8) * 2, 17, 70 + ((i >> 3) * 4)); s.tick(0); }
-  run(s, 30);
   const limits = [330000, 400000, 500000];
   for (let view = 0; view < 3; view++) {
+    const { s } = boot();                           // a fresh world for every view, so the three are the same scene
+    s.cmd(44); s.tick(0); s.cmd(26, 1); s.tick(0);
     s.cmd(47, view); s.tick(0);
+    run(s, 140);                                    // let the sowing finish: it is part of the frame cost
+    setTime(s, 30500);
+    put(s, 60.5, 17, 66.5, 0, 0);
+    s.cmd(33); s.tick(0);
+    for (let i = 0; i < 16; i++) { s.cmd(22, i < 8 ? 2 : 1, 52 + (i % 8) * 2, 17, 70 + ((i >> 3) * 4)); s.tick(0); }
+    run(s, 30);
     const u = []; let st;
     for (let i = 0; i < 300; i++) { s.cmd(21, 600, 300); s.tick(0); st = s.tick(0); u.push(s.units); }
     check(st.hostile + st.peace === 16, '16 creatures at view ' + [16, 20, 24][view] + ': sixteen are about on the last measured tick (' + st.hostile + ' hostile, ' + st.peace + ' peaceful)');
@@ -355,6 +355,21 @@ function framesSection() {
     console.log('  view ' + [16, 20, 24][view] + ', 16 creatures in view at night: median ' + u[150] + ', p99 ' + u[297] + ', worst ' + u[299]);
     check(u[297] <= limits[view] && u[299] < 1000000, 'view ' + [16, 20, 24][view] + ': p99 ' + u[297] + ' is within ' + limits[view] + ' and the worst frame ' + u[299] + ' is within the budget');
   }
+}
+
+// QUIET: a night, and a walk in the hall, with not one hostile creature
+function quietSection() {
+  const { s } = boot();
+  s.cmd(44); s.tick(0); s.cmd(26, 0); s.tick(0);
+  s.cmd(21, 600, 300); s.tick(0);
+  put(s, 60.5, 17, 68.5, 0, 0);
+  setTime(s, 28800 + 100);
+  let st, maxHost = 0, maxPeace = 0;
+  for (let i = 0; i < 4000; i++) { s.cmd(21, 600, 300); s.tick(0); st = s.tick(0); maxHost = Math.max(maxHost, st.hostile); maxPeace = Math.max(maxPeace, st.peace); }
+  put(s, 106.5, 17, 84.5, 0, 0);
+  for (let i = 0; i < 1500; i++) { s.cmd(21, 600, 300); s.tick(0); st = s.tick(0); maxHost = Math.max(maxHost, st.hostile); }
+  check(maxHost === 0 && st.mode === 2, 'quiet: a QUIET night and the hall have no hostile creature (most ' + maxHost + ')');
+  check(maxPeace >= 1, 'quiet: the peaceful ones are still about (' + maxPeace + ')');
 }
 
 // the sowing after the world is made: plants and ores appear, and the first 300 ticks stay in the budget
@@ -386,6 +401,7 @@ function sowSection() {
   run1('night', nightSection);
   run1('light', lightSection);
   run1('sow', sowSection);
+  run1('quiet', quietSection);
   run1('saves', saveSection);
   run1('v1', v1Section);
   run1('bot', botSection);

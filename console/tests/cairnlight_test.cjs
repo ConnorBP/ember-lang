@@ -13,7 +13,7 @@
 //            input (to the cairn, eight loam, a pillar up to the bowl, the cave by the walk-round way, a vein, back across the lake, a second
 //            pillar, the emberstone in the bowl) and every step ticks off, the bowl turns into cairnfire
 //   safety   a long run of random input (all 14 buttons and both sticks): the body is never in a solid cell or outside the world, blocks are
-//            conserved (mined = picked up + in the air), nothing traps; the world's edge holds
+//            conserved (made + found = carried + used + stored + bundled + lying), nothing traps; the world's edge holds
 //   budget   units a tick over the bot run, with and without the view
 // Then CONTROLS: the cart source is broken in memory in a known way and the named check must fail (so the checks can fail).
 // ASCII only. Prints "cairnlight_test: PASS". --hashes: only the quick part and the hash lines the gate compares across modules.
@@ -454,7 +454,7 @@ function goalRun(src, routes, log) {
   settle(s, 40);
   st = s.tick(0);
   check((st.done & 2) === 2, 'goal 2: taking eight loam ticks off');
-  check(st.mined === st.picked + st.flying, 'blocks: mined ' + st.mined + ' = picked ' + st.picked + ' + flying ' + st.flying);
+  check(st.made + st.found === st.inv + st.used + st.crated + st.bundled + st.flying, 'things: made ' + st.made + ' + found ' + st.found + ' = carried ' + st.inv + ' + used ' + st.used + ' + stored ' + st.crated + ' + bundled ' + st.bundled + ' + lying ' + st.flying);
   // 3: a pillar up beside the bowl: stand at (60, 76), look down, jump and place under the feet
   const pillar = (cx0, cz0) => {
     st = put(s, cx0 + 0.5, 17, cz0 + 0.5, 0, -88);
@@ -471,8 +471,7 @@ function goalRun(src, routes, log) {
   settle(s, 3);
   st = s.tick(0);
   check(st.py >= 22 * 256, 'goal 3: a pillar of loam carries the player up to the bowl\'s rim (y ' + (st.py / 256).toFixed(2) + ', ' + n1 + ' ticks)');
-  check((st.done & 4) === 4, 'goal 3: standing as high as the rim ticks off');
-  check(st.step === 3, 'goal 3: the line asks to follow the smoke (step ' + st.step + ')');
+  check(st.step === 2, 'goal 3: the line now asks for cinderwood (step ' + st.step + ')');
   // 4: the cave, the long way round
   st = s.tick(0, 0, 0, 0, 0);
   r = follow(s, routes.out);
@@ -480,16 +479,14 @@ function goalRun(src, routes, log) {
   check(r.ok, 'goal 4: the bot walked round the lake to the cave (' + r.ticks + ' ticks)');
   settle(s, 2);
   st = s.tick(0);
-  check((st.done & 8) === 8, 'goal 4: reaching the cave mouth ticks off');
-  check(st.step === 4, 'goal 4: the line asks for an emberstone (step ' + st.step + ')');
+  check(st.px > 96 * 256, 'goal 4: the player is at the cave mouth');
   // 5: dig out an emberstone from the near vein: stand at (103,17,82) and face north
   r = follow(s, [[103, 17, 83], [103, 17, 82]]);
   st = put(s, 103.5, 17, 82.5, 180, 0);
   settle(s, 3);
-  const res = holdUntil(s, bit(BTN.R2), (q) => q.done & 16, 400, () => s.cmd(9, Math.round(180 / 360 * 65536) & 65535, 0));
+  const res = holdUntil(s, bit(BTN.R2), (q) => q.done & 128, 900, () => s.cmd(9, Math.round(180 / 360 * 65536) & 65535, 0));
   st = res.st;
-  check((st.done & 16) === 16, 'goal 5: an emberstone was dug out of the near vein (' + res.n + ' ticks)');
-  check(st.step === 5, 'goal 5: the line asks to set it in the bowl (step ' + st.step + ')');
+  check((st.done & 128) === 128, 'goal 5: an emberstone was dug out of the near vein by hand (' + res.n + ' ticks)');
   // 6: back across the lake
   r = follow(s, routes.back, { tol: 0.6 });
   st = r.st;
@@ -519,12 +516,12 @@ function goalRun(src, routes, log) {
   st = s.tick(bit(BTN.L2), 0, 0, 0, 0);
   st = settle(s, 3);
   check(st.lit === 1, 'goal 7: setting the emberstone in the bowl lights the cairn');
-  check(st.done === 63, 'goal 7: every step is ticked off (done=' + st.done + ')');
+  check(st.done === 511, 'goal 7: every step is ticked off (done=' + st.done + ')');
   s.cmd(14, 60, 21, 78, 8); st = s.tick(0);
   check(st.extra[0] === 10, 'goal 7: the bowl holds cairnfire (cell is ' + st.extra[0] + ')');
-  check(st.step === 6, 'goal 7: the line reads that the first cairn burns');
+  check(st.step === 9, 'goal 7: the line reads that the first cairn burns');
   check(st.viol === 0, 'bot: the body was never inside a block (' + st.viol + ' ticks)');
-  check(st.mined === st.picked + st.flying, 'blocks: conserved at the end');
+  check(st.made + st.found === st.inv + st.used + st.crated + st.bundled + st.flying, 'things: conserved at the end');
   return { s, units, ok: failures === 0 };
 }
 const pct = (a, p) => { const b = a.slice().sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(b.length * p))]; };
@@ -585,11 +582,13 @@ function edgeCheck(src) {
 function lostCheck(src) {
   const { s } = boot(src);
   startPlay(s);
-  for (let k = 0; k < 8; k++) { s.cmd(4, k, 3, 50); s.tick(0); }
+  for (let k = 0; k < 24; k++) { s.cmd(4, k, 3, 50); s.tick(0); }
   put(s, 62.5, 17, 70.5, 0, -45);
   settle(s, 8);
-  let ok = true, st;
-  for (let i = 0; i < 400; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); if (st.mined !== st.picked + st.flying) ok = false; }
+  let ok = true, st = s.tick(0);
+  const bal = (q) => q.made + q.found - (q.inv + q.used + q.crated + q.bundled + q.flying);
+  const d0 = bal(st);      // the satchel was filled by the test itself: the balance starts there
+  for (let i = 0; i < 400; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); if (bal(st) !== d0) ok = false; }
   return ok && st.mined >= 1;
 }
 function lineCheck(src) {
@@ -648,7 +647,7 @@ function randomRun(src, ticks, seed0) {
     units.push(s.units);
     modes.add(st.mode);
     if (st.mode === 3) pauses++;
-    if (st.mined !== st.picked + st.flying) lost++;
+    if (st.made + st.found !== st.inv + st.used + st.crated + st.bundled + st.flying) lost++;
     maxViol = Math.max(maxViol, st.viol);
     if (st.mode === 3 && rnd(30) === 0) { mask |= bit(BTN.START); }
   }
@@ -816,7 +815,7 @@ function textFitCheck(src) {
   check(lineCheck(CART), 'goal line: every one of the ten states has a line on screen');
   check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 7 and 8)');
   check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
-  check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');
+  check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (made + found = carried + used + stored + bundled + lying)');
   {
     const f = feelCheck(CART);
     check(f.accel, 'feel: full speed in about 6 ticks, not at once (speeds ' + f.speeds.slice(0, 9).join(',') + ')');
@@ -869,7 +868,7 @@ function textFitCheck(src) {
     section('a long run of random input (' + RANDOM_TICKS + ' ticks)');
     const rr = randomRun(CART, RANDOM_TICKS, 4242);
     check(rr.viol === 0, 'random: the body was never inside a solid cell or outside the world (' + rr.viol + ')');
-    check(rr.lost === 0, 'random: blocks conserved (' + rr.lost + ' ticks out of balance)');
+    check(rr.lost === 0, 'random: things conserved (' + rr.lost + ' ticks out of balance)');
     check(rr.modes.has(1) || rr.modes.has(2), 'random: the run played');
     const u = rr.units;
     console.log('ok random run: ' + rr.ticks + ' ticks, no trap, pauses ' + rr.pauses + ', units a tick p50 ' + pct(u, 0.5) + ' p99 ' + pct(u, 0.99) + ' max ' + Math.max(...u));
@@ -901,30 +900,30 @@ function textFitCheck(src) {
   // the console's collision is replaced by plain movement (the body is put where the stick says, through anything)
   const NOCOLL = [['g_px = body_get(PB, 0);', 'g_px = g_px + vx / 16;'], ['g_pz = body_get(PB, 2);', 'g_pz = g_pz + vz / 16;']];
   ctl('the body is moved without the console\'s collision', NOCOLL, null, (c) => { const r = randomRun(c, 2500, 31); return r.viol === 0; });
-  ctl('an item is thrown away when the satchel is full', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); } else { g_it_id[i] = 0; }', lostCheck);
-  ctl('the goal line is empty at step 4', 'if (step == 4) { return text("DIG OUT AN EMBERSTONE"); }', 'if (step == 4) { return 3; }', lineCheck);
-  ctl('the marker points at the cairn for the cave', 'if (step == 3) { return MX * 256 + 128; }', 'if (step == 3) { return CX * 256 + 128; }', markerCheck);
+  ctl('an item is thrown away when the satchel is full', '                g_it_n[i] = left;\n                if (left == 0) { g_it_id[i] = 0; }', '                g_it_n[i] = 0;\n                if (true) { g_it_id[i] = 0; }', lostCheck);
+  ctl('the goal line is empty at step 4', 'if (step == 4) { return text("MAKE A SLATE PICK"); }', 'if (step == 4) { return 3; }', lineCheck);
+  ctl('the marker points at the cairn for the cave', '    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }', '    if (step == 7) { return CX * 256 + 128; }', markerCheck);
   ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
   ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);
   ctl('the jump is too low', 'const JUMP_V: i64 = 848;', 'const JUMP_V: i64 = 700;', (c) => feelCheck(c).jump);
   ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);
-  ctl('the click does not sprint', 'else if (btnp(18)) {', 'else if (btnp(17)) {', (c) => sprintCheck(c).starts);
+  ctl('the click does not sprint', 'else if (bp(18)) {', 'else if (bp(17)) {', (c) => sprintCheck(c).starts);
   ctl('the sprint never ends', 'if (g_sprint_idle >= 3 || g_wet > 0 ||', 'if (g_sprint_idle >= 3000 || g_wet > 0 ||', (c) => sprintCheck(c).letGo);
   ctl('the world is not saved', 'if (blob_save(a, 0 + 16 * r) == 0) {', 'if (r == r + 1) {', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the saved world is not read back', 'if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }', 'if (n > 0) { return 0; }', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the cart traps (a loop with no end)', 'fn check_under() {\n', 'fn check_under() {\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { g_under += 0; }\n', trapCheck);
-  ctl('the D-pad does not walk', '            if (btn(2)) { fwd = 127; }', '            if (false) { fwd = 127; }', dpadWalkCheck);
-  ctl('the D-pad does not turn right', '            if (btn(1)) { g_yaw16 += 600; }', '            if (btn(1)) { g_yaw16 += 0; }', dpadTurnCheck);
-  ctl('SELECT + UP does not tilt', '            if (btn(2)) { g_pitch16 += 400; }', '            if (btn(2)) { g_pitch16 += 0; }', dpadTiltCheck);
+  ctl('the D-pad does not walk', '            if (bt(2)) { fwd = 127; }', '            if (false) { fwd = 127; }', dpadWalkCheck);
+  ctl('the D-pad does not turn right', '            if (bt(1)) { g_yaw16 += 600; }', '            if (bt(1)) { g_yaw16 += 0; }', dpadTurnCheck);
+  ctl('SELECT + UP does not tilt', '            if (bt(2)) { g_pitch16 += 400; }', '            if (bt(2)) { g_pitch16 += 0; }', dpadTiltCheck);
   ctl('A does not mine on the D-pad', '(btn(4) && !btn(7) && g_wet < 2)', 'false', dpadMineCheck);
-  ctl('B does not place on the D-pad', ': btn(5);\n    let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);', ': false;\n    let place_press: bool = g_stk != 0 ? btnp(12) : false;', dpadPlaceCheck);
-  ctl('SELECT + A does not jump', '            jump_press = btnp(4);\n        } else {', '            jump_press = false; jump_held = false;\n        } else {', dpadJumpCheck);
-  ctl('SELECT + RIGHT does not choose a slot', '    } else if (btn(7)) {\n        if (btnp(0)) { select_slot(0 - 1); }\n        if (btnp(1)) { select_slot(1); }', '    } else if (btn(7)) {\n        if (btnp(0)) { select_slot(0 - 1); }', dpadSlotCheck);
-  ctl('A does not swim up on the D-pad', '            if (g_wet > 0) { jump_held = btn(4); }', '            0;', dpadSwimCheck);
+  ctl('B does not place on the D-pad', 'let place_held: bool = g_stk != 0 ? btn(12) : btn(5);\n        let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);', 'let place_held: bool = g_stk != 0 ? btn(12) : false;\n        let place_press: bool = g_stk != 0 ? btnp(12) : false;', dpadPlaceCheck);
+  ctl('SELECT + A does not jump', '            jump_press = bp(4);\n        } else {', '            jump_press = false; jump_held = false;\n        } else {', dpadJumpCheck);
+  ctl('SELECT + RIGHT does not choose a slot', '        } else if (btn(7)) {\n            if (btnp(0)) { select_slot(0 - 1); }\n            if (btnp(1)) { select_slot(1); }', '        } else if (btn(7)) {\n            if (btnp(0)) { select_slot(0 - 1); }', dpadSlotCheck);
+  ctl('A does not swim up on the D-pad', '            if (g_wet > 0) { jump_held = bt(4); }', '            0;', dpadSwimCheck);
   ctl('the right stick does not turn', '(shape(rx) * 5 * g_set_look) / 3', '(shape(0) * 5 * g_set_look) / 3', stickLookCheck);
   ctl('the right stick does not tilt', '(shape(g_set_inv != 0 ? ry : 0 - ry) * 3 * g_set_look) / 3', '(shape(0) * 3 * g_set_look) / 3', stickLookCheck);
-  ctl('R1 does not choose the next slot', '        if (btnp(11)) { select_slot(1); }\n        if (stick(0, 0)', '        if (stick(0, 0)', shoulderCheck);
-  ctl('L1 does not choose the last slot', '        if (btnp(10)) { select_slot(0 - 1); }', '        0;', shoulderCheck);
+  ctl('R1 does not choose the next slot', '            if (btnp(11)) { select_slot(1); }\n            if (sk(0, 0)', '            if (sk(0, 0)', shoulderCheck);
+  ctl('L1 does not choose the last slot', '            if (btnp(10)) { select_slot(0 - 1); }', '            0;', shoulderCheck);
   ctl('the title is cut off at the panel edge', 'text("SELECT+LEFT RIGHT CHOOSE BLOCK");', 'text("SELECT+LEFT RIGHT CHOOSE BLOCK AND MORE");', textFitCheck);
   ctl('the D-pad hint for the dig step drops the tilt chord', 'text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN")', 'text("HOLD A TO DIG")', textFitCheck);
   }

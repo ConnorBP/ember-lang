@@ -97,9 +97,6 @@ global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
 global g_set_view: i64 = 1;     // 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks
-global g_view_slow: i64 = 0;    // steps taken off the view because the ticks run slow (reset at the start of each run)
-global g_view_f: i64 = 0;       // the host's frame count at the last tick
-global g_view_n: i64 = 0;       // slow ticks seen lately
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;

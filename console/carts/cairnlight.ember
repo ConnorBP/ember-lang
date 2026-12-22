@@ -116,9 +116,6 @@ global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
 global g_set_view: i64 = 1;     // 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks
-global g_view_slow: i64 = 0;    // steps taken off the view because the ticks run slow (reset at the start of each run)
-global g_view_f: i64 = 0;       // the host's frame count at the last tick
-global g_view_n: i64 = 0;       // slow ticks seen lately
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;
@@ -5084,7 +5081,7 @@ fn settings_tick() {
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
-        else { g_set_view = (g_set_view + d + 3) % 3; g_view_slow = 0; }
+        else { g_set_view = (g_set_view + d + 3) % 3; }
         store_settings();
         sfx_tick();
     }
@@ -5252,16 +5249,8 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
-// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting), one step nearer for a while when the host cannot keep up
-fn view_dist() -> i64 { return 16 + 4 * max_i64(0, g_set_view - g_view_slow); }
-// ticks that run slow (the host's frame count jumps by more than one) take the view in a step; the view comes back with the next run
-fn view_watch() {
-    let f: i64 = frame();
-    if (g_view_f != 0 && f - g_view_f > 1) { g_view_n += 1; }
-    g_view_f = f;
-    if ((g_play_t % 600) == 0) { g_view_n = 0; }
-    if (g_view_n >= 12 && g_set_view - g_view_slow > 0) { g_view_slow += 1; g_view_n = 0; }
-}
+// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
+fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
@@ -5849,7 +5838,6 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
     g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;
     g_sow = 0; g_sow_t = 0; g_lp_id = 0;
     g_toll_stuffed = 0; g_toll_gone = 0; g_slag_gone = 0; g_ms_fed = 0; g_ms_day = 0 - 9; g_ms_tame = 0; g_alert_until = 0;
-    g_view_slow = 0; g_view_n = 0; g_view_f = 0;
     g_cr_next = 0; g_cr_next2 = 0; g_rim_day = 0 - 1; g_rim_used = 0; g_field_t = 0; g_field_n = 0;
     g_stat_made = 0; g_stat_found = 0; g_stat_used = 0;
     g_bag = 0; g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
@@ -5953,7 +5941,6 @@ fn world_tick(control: bool) {
     items_tick();
     goal_update();
     hint_tick();
-    view_watch();
     if ((g_play_t % 30) == 3) { hint_watch(); }
     sow_tick();
     regrow_tick();

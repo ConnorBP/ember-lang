@@ -113,7 +113,7 @@ fn tick() {
     if (op == 42) { g_done = load(51); g_hit = 0 - 1; }
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 46) { g_set_hints = load(51); }
-    if (op == 47) { g_set_view = load(51); g_view_slow = 0; }
+    if (op == 47) { g_set_view = load(51); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     if (op == 12) { cl_dump(); return; }

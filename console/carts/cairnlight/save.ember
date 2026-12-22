@@ -305,7 +305,7 @@ fn settings_tick() {
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
-        else { g_set_view = (g_set_view + d + 3) % 3; g_view_slow = 0; }
+        else { g_set_view = (g_set_view + d + 3) % 3; }
         store_settings();
         sfx_tick();
     }

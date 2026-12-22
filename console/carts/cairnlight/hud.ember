@@ -65,16 +65,8 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
-// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting), one step nearer for a while when the host cannot keep up
-fn view_dist() -> i64 { return 16 + 4 * max_i64(0, g_set_view - g_view_slow); }
-// ticks that run slow (the host's frame count jumps by more than one) take the view in a step; the view comes back with the next run
-fn view_watch() {
-    let f: i64 = frame();
-    if (g_view_f != 0 && f - g_view_f > 1) { g_view_n += 1; }
-    g_view_f = f;
-    if ((g_play_t % 600) == 0) { g_view_n = 0; }
-    if (g_view_n >= 12 && g_set_view - g_view_slow > 0) { g_view_slow += 1; g_view_n = 0; }
-}
+// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
+fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
