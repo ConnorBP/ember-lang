@@ -28,7 +28,7 @@ shell::ParamList buildList() {
         b.bypass = true;
         l.add(b);
     }
-    l.add(mk(kOutput, "Output", "dB", Curve::Linear, -24, 12, 0));
+    l.add(mk(kOutputGain, "Output", "dB", Curve::Linear, -24, 12, 0));
     l.add(list(kQuality, "Quality", {"Auto", "Eco", "Good"}, 0));
     l.add(toggle(kLimOn, "Limiter", true));
     l.add(mk(kCeiling, "Ceiling", "dB", Curve::Linear, -12, 0, -1));

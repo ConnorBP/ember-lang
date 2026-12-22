@@ -1,11 +1,12 @@
-# The filter plugin (examples/filter_plugin, docs/planning/plan_FILTER_PLUGIN.md): builds the VST3 plugin, runs
-# the test host against the built file on each system, and uploads the packages. Own workflow: it runs on pushes
-# to feat/filter-plugin and by hand, and does not touch the other workflows.
+# The filter plugin (examples/filter_plugin, docs/planning/plan_FILTER_PLUGIN.md) and the music plugin Hearthbox
+# (examples/music_plugin, docs/planning/plan_MUSIC_PLUGIN.md): builds both VST3 plugins, runs each one's test host against
+# the built file on each system, and uploads the packages. Own workflow: it runs on pushes to feat/filter-plugin and
+# feat/music-plugin and by hand, and does not touch the other workflows.
 name: filter-plugin
 
 on:
   push:
-    branches: [feat/filter-plugin]
+    branches: [feat/filter-plugin, feat/music-plugin]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FP_TARGETS: ember_aot fp_aot_equal fp_unit cinderbox plugin_host
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine
 
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64
@@ -49,7 +50,7 @@ jobs:
         shell: msys2 {0}
         run: |
           cd build
-          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_windows.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#" 
+          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_windows.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#" 
       - name: The test host with the window shown, pictures saved
         shell: msys2 {0}
         run: |
@@ -66,6 +67,11 @@ jobs:
           if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
           ls -l build/VST3/Cinderbox.vst3/Contents/x86_64-win/
+          objdump -p build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep "DLL Name" | sort | uniq | tee imports_hearthbox.txt
+          bad=$(grep -viE "^\s*DLL Name: (KERNEL32|USER32|GDI32|msvcrt|ADVAPI32|SHELL32|api-ms-win-[a-z0-9-]+)\.dll" imports_hearthbox.txt || true)
+          if [ -n "$bad" ]; then echo "::error::non-system DLL imports in Hearthbox:"; echo "$bad"; exit 1; fi
+          if strings -a build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Steinberg's validator (built from the SDK submodule with the runner's own Visual Studio; it only tests our file)
         continue-on-error: true
         timeout-minutes: 25
@@ -93,14 +99,25 @@ jobs:
           cp -r build/VST3/Cinderbox.vst3 pkg/
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
           cp "examples/filter_plugin/package/READ ME.txt" pkg/
-          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
+          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null && cd ..
+          mkdir -p pkg_hb testtools
+          cp -r build/VST3/Hearthbox.vst3 pkg_hb/
+          cp build/examples/music_plugin/music_host.exe testtools/
+          cp "examples/music_plugin/package/READ ME.txt" pkg_hb/
+          cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt
+          cp THIRD_PARTY_NOTICES.txt pkg_hb/
+          cd pkg_hb && 7z a ../Hearthbox-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cinderbox-windows-x64
           path: |
             Cinderbox-windows-x64.zip
+            Hearthbox-windows-x64.zip
             testtools/plugin_host.exe
+            testtools/music_host.exe
+            build/hb_out/
+            imports_hearthbox.txt
             pics/
             ctest_windows.log
             validator_windows.log
@@ -120,11 +137,13 @@ jobs:
       - name: Tests (ctest, with output)
         run: |
           cd build
-          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
       - name: Sign the bundle ad hoc, as Apple Silicon needs to load it at all
         if: always()
         run: |
           codesign --force --deep -s - build/VST3/Cinderbox.vst3
+          codesign --force --deep -s - build/VST3/Hearthbox.vst3
+          file build/VST3/Hearthbox.vst3/Contents/MacOS/Hearthbox
           codesign -dv --verbose=2 build/VST3/Cinderbox.vst3 2>&1 | tail -8
           file build/VST3/Cinderbox.vst3/Contents/MacOS/Cinderbox
       - name: The test host with the window shown, pictures saved
@@ -134,6 +153,12 @@ jobs:
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
             --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
+      - name: Hearthbox in its own test host (the music program), signed bundle
+        if: always()
+        run: |
+          mkdir -p hb_pics
+          ./build/examples/music_plugin/music_host build/VST3/Hearthbox.vst3 --root . --out hb_pics 2>&1 | tee hb_pics/host.log
+          grep -E "^music_host:" hb_pics/host.log
       - name: Hardened runtime, no JIT entitlement (what a music program that did not ask for it gives us)
         if: always()
         run: |
@@ -183,12 +208,21 @@ jobs:
         if: always()
         run: |
           ditto -c -k --keepParent build/VST3/Cinderbox.vst3 Cinderbox-macos-arm64.zip
+          mkdir -p pkg_hb
+          cp -R build/VST3/Hearthbox.vst3 pkg_hb/
+          cp "examples/music_plugin/package/READ ME.txt" pkg_hb/
+          cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt
+          cp THIRD_PARTY_NOTICES.txt pkg_hb/
+          ditto -c -k pkg_hb Hearthbox-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cinderbox-macos-arm64
           path: |
             Cinderbox-macos-arm64.zip
+            Hearthbox-macos-arm64.zip
+            hb_pics/
+            build/hb_out/
             pics/
             ctest_macos_arm64.log
             hardened_probe.log
@@ -212,7 +246,7 @@ jobs:
       - name: Tests
         run: |
           cd build
-          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
+          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -236,13 +270,23 @@ jobs:
       - name: Tests (ctest, with output)
         run: |
           cd build
-          xvfb-run -a ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_linux.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+          xvfb-run -a ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_linux.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
       - name: The test host on a virtual display with the window mapped
         run: |
           mkdir -p pics
           xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
             --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
+      - name: Hearthbox's generator against the live JavaScript (node on the runner; 3 x 20000 random cases)
+        run: |
+          node examples/music_plugin/tests/gen_sets.cjs web/console/music_kit.js 20000 gen_js.txt | tee gen_js_hash.txt
+          ./build/examples/music_plugin/hb_gen . --expect gen_js.txt 2>&1 | tee hb_gen_live.log | grep -E "PASS|FAIL"
+          ! grep -q "^FAIL" hb_gen_live.log
+      - name: Hearthbox in its own test host (the music program)
+        run: |
+          mkdir -p hb_pics
+          xvfb-run -a ./build/examples/music_plugin/music_host build/VST3/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so --root . --out hb_pics 2>&1 | tee hb_pics/host.log
+          grep -E "^music_host:" hb_pics/host.log
       - name: Steinberg's validator (built from the SDK submodule; it only tests our file)
         continue-on-error: true
         timeout-minutes: 25
@@ -253,22 +297,34 @@ jobs:
           V=$(find build_sdk -name validator -type f | head -1)
           echo "validator: $V"
           xvfb-run -a "$V" build/VST3/Cinderbox.vst3 2>&1 | tee validator_linux.log
+          xvfb-run -a "$V" build/VST3/Hearthbox.vst3 2>&1 | tee validator_hearthbox_linux.log
       - name: Names
         run: |
           so=build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so
           if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
+          so=build/VST3/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so
+          if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Package
-        run: tar -C build/VST3 -czf Cinderbox-linux-x64.tar.gz Cinderbox.vst3
+        run: |
+          tar -C build/VST3 -czf Cinderbox-linux-x64.tar.gz Cinderbox.vst3
+          mkdir -p pkg_hb && cp -r build/VST3/Hearthbox.vst3 pkg_hb/ && cp "examples/music_plugin/package/READ ME.txt" pkg_hb/ && cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt && cp THIRD_PARTY_NOTICES.txt pkg_hb/
+          tar -C pkg_hb -czf Hearthbox-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cinderbox-linux-x64
           path: |
             Cinderbox-linux-x64.tar.gz
+            Hearthbox-linux-x64.tar.gz
             pics/
+            hb_pics/
+            build/hb_out/
+            hb_gen_live.log
             ctest_linux.log
             validator_linux.log
+            validator_hearthbox_linux.log
 
   # ------------------------------------------------------------------------------------------------ Linux with sanitizers
   linux-sanitizers:
@@ -287,7 +343,7 @@ jobs:
           if [ "${{ matrix.san }}" = "thread" ]; then F="-fsanitize=thread -g -O1"; else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"; fi
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON \
             -DCMAKE_CXX_FLAGS="$F" -DCMAKE_C_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_EXE_LINKER_FLAGS="$F" -B build
-          cmake --build build -j 4 --target cinderbox plugin_host fp_unit
+          cmake --build build -j 4 --target cinderbox plugin_host fp_unit hearthbox music_host hb_engine hb_seq
       - name: The test host under the sanitizer, JIT reference left out because it runs unsanitised machine code
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
@@ -300,6 +356,17 @@ jobs:
           ! grep -E "ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/host_${{ matrix.san }}.log
       - name: fp_unit under the sanitizer
         run: ./build/examples/filter_plugin/fp_unit
+      - name: Hearthbox's test host and engine tests under the sanitizer
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
+          TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
+        run: |
+          mkdir -p pics
+          xvfb-run -a ./build/examples/music_plugin/music_host build/VST3/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so --root . --out pics --quick --san 2>&1 | tee pics/music_host_${{ matrix.san }}.log
+          grep -E "^music_host:" pics/music_host_${{ matrix.san }}.log
+          ! grep -E "ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/music_host_${{ matrix.san }}.log
+          ./build/examples/music_plugin/hb_engine . params clock render 2>&1 | tee pics/hb_engine_${{ matrix.san }}.log
+          ! grep -E "^FAIL|ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/hb_engine_${{ matrix.san }}.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

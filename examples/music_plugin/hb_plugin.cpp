@@ -3,6 +3,7 @@
 #include "vst3_view_abi.hpp"
 
 #include "hb_control.hpp"
+#include "hb_handler2.hpp"
 #include "hb_engine.hpp"
 #include "hb_params.hpp"
 #include "hb_project.hpp"
@@ -23,18 +24,6 @@
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
-
-namespace Steinberg {
-// IComponentHandler2: the one extra method set a host needs to know the project changed (the ABI header stops at IComponentHandler)
-class IComponentHandler2 : public FUnknown {
-public:
-    virtual tresult PLUGIN_API setDirty(TBool state) = 0;
-    virtual tresult PLUGIN_API requestOpenEditor(FIDString name) = 0;
-    virtual tresult PLUGIN_API startGroupEdit() = 0;
-    virtual tresult PLUGIN_API finishGroupEdit() = 0;
-    static inline constexpr FUID iid {0xF040B4B3, 0xA36045EC, 0xABCDC045, 0xB4D5A2CC};
-};
-}
 
 namespace hb {
 
@@ -309,6 +298,16 @@ private:
         for (int l = 0; l < 4; ++l) o.varyOff[l] = plain(partId(l == 3 ? kDrums : l, pVary)) < 0.5;
         TuneInfo ti; tuneInfo(box, ti);
         o.title = ti.name;
+        o.partMask = 0;
+        {   // the parts that sound: not muted, not left out by a solo, and the chords unless they are at their floor
+            bool anySolo = false;
+            for (int q = 0; q < kParts; ++q) anySolo = anySolo || plain(partId(q, pSolo)) >= 0.5;
+            for (int q = 0; q < kParts; ++q) {
+                bool on = plain(partId(q, pMute)) < 0.5 && (!anySolo || plain(partId(q, pSolo)) >= 0.5);
+                if (q == kChords && plain(partId(q, pLevel)) <= -60.0) on = false;
+                if (on) o.partMask |= 1 << q;
+            }
+        }
         return makeMidiFile(box, o);
     }
     void setHandler(IComponentHandler* h) {
@@ -419,11 +418,11 @@ tresult Plugin::process(ProcessData& d) {
     if (const ProcessContext* c = d.processContext) {
         tr.valid = true;
         tr.playing = (c->state & ProcessContext::kPlaying) != 0;
-        tr.positionValid = (c->state & ProcessContext::kProjectTimeMusicValid) != 0 && std::isfinite(c->projectTimeMusic);
+        tr.positionValid = (c->state & ProcessContext::kProjectTimeMusicValid) != 0 && std::isfinite(c->projectTimeMusic) && std::fabs(c->projectTimeMusic) < 1.0e9;
         tr.tempoValid = (c->state & ProcessContext::kTempoValid) != 0 && std::isfinite(c->tempo) && c->tempo > 0.0;
         tr.tempo = tr.tempoValid ? c->tempo : 120.0;
         tr.ppq = tr.positionValid ? c->projectTimeMusic : 0.0;
-        tr.cycle = (c->state & ProcessContext::kCycleActive) && (c->state & ProcessContext::kCycleValid) && c->cycleEndMusic > c->cycleStartMusic;
+        tr.cycle = (c->state & ProcessContext::kCycleActive) && (c->state & ProcessContext::kCycleValid) && std::isfinite(c->cycleStartMusic) && std::isfinite(c->cycleEndMusic) && std::fabs(c->cycleStartMusic) < 1.0e9 && std::fabs(c->cycleEndMusic) < 1.0e9 && c->cycleEndMusic > c->cycleStartMusic;
         tr.cycleStart = c->cycleStartMusic; tr.cycleEnd = c->cycleEndMusic;
         tempo = tr.tempo;
     }

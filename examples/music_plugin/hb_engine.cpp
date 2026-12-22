@@ -373,7 +373,7 @@ void refresh(Engine::Impl& m, double sr) {
     for (int b = 0; b < kBuses; ++b) {
         m.safety[b].set(g(kLimOn) >= 0.5 && !m.bypass, g(kCeiling), g(kRelease));
     }
-    m.gOut.tgt = dbToLin(g(kOutput) <= -24 ? -60 : g(kOutput));
+    m.gOut.tgt = dbToLin(g(kOutputGain) <= -24 ? -60 : g(kOutputGain));
     m.dirty = false;
 }
 

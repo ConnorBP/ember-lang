@@ -8,7 +8,7 @@
 namespace hb {
 
 enum : std::uint32_t {
-    kBypass = 1, kOutput = 3, kQuality = 5, kLimOn = 6, kCeiling = 7, kRelease = 8,
+    kBypass = 1, kOutputGain = 3, kQuality = 5, kLimOn = 6, kCeiling = 7, kRelease = 8,
     kChangeCounter = 9,                          // hidden: counts changes of the tune, so a host that ignores setDirty still saves
     kRun = 20, kSpeed = 21, kStart = 22, kChange = 23, kSection = 24, kKeys = 25, kTranspose = 26, kMode = 27, kSound = 28,
     kOutputs = 29, kMidiOut = 30, kArpGrid = 31,
