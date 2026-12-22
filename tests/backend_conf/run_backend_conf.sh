@@ -39,7 +39,10 @@ controls)
   if CONF_PERTURB=jit "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the JIT is reported"; else echo "FAIL: a deliberate difference was not reported"; fail=1; fi
   if CONF_PERTURB=interp "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
-    echo "ok: a deliberate difference on the interpreter is reported"; else echo "FAIL: a deliberate difference on the interpreter was not reported"; fail=1; fi ;;
+    echo "ok: a deliberate difference on the interpreter is reported"; else echo "FAIL: a deliberate difference on the interpreter was not reported"; fail=1; fi
+  # ember_block must refuse frames > ember_max_frames (the sample helpers would write past the channel buffers)
+  if "$build/ember_cli" emit-wasm "$here/audio/clamp_vst.ember" "$tmp/clamp.wasm" --profile audio >/dev/null 2>&1 && "$NODE" "$here/audio/clamp_check.cjs" "$tmp/clamp.wasm"; then
+    echo "ok: ember_block refuses frames above ember_max_frames"; else echo "FAIL: ember_block accepted frames above ember_max_frames"; fail=1; fi ;;
 mutants)
   [ -x "$build/backend_conf_runner_mut" ] || { echo "no backend_conf_runner_mut"; exit 77; }
   m=1

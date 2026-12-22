@@ -117,7 +117,7 @@ struct Module {
     std::vector<const ThinFunction*> fns;
     std::unordered_map<int32_t, uint32_t> slot_to_fn;    // dispatch slot -> position in fns
     uint32_t n_imports = 0;
-    uint32_t globals_base = 0, globals_size = 0, stack_limit = 0, stack_top = 0;
+    uint32_t globals_base = 0, globals_size = 0, stack_limit = 0, stack_top = 0, max_frame_R = 0, pages = 0;
     bool audio = false;
     bool elide_depth = false;
     // wasm globals: 0 budget (i64), 1 depth (i32), 2 sp (i32)
@@ -675,6 +675,7 @@ struct FnEmit {
             int64_t fs = f.frame.frame_size;
             if (fs < 0 || fs > THIN_MAX_FRAME_BYTES) { refuse(0, "frame_size", "frame size out of range"); return false; }
             frame_R = uint32_t((fs + 15) & ~int64_t(15));
+            if (frame_R > M.max_frame_R) M.max_frame_R = frame_R;
         }
         for (auto& kv : use_cls) {
             Slot s; s.off = kv.first; s.cls = VC(*kv.second.begin()); s.local = 0; s.size = s.cls == C_F32 ? 4 : 8;
@@ -979,11 +980,12 @@ struct FnEmit {
         elide_depth = M.elide_depth;
         // prologue
         if (mem_mode) {
-            code.global_get(Module::G_SP); code.i32c(int32_t(frame_R)); code.op(op::i32_sub); code.op(op::i64_extend_i32_u); code.local_tee(fp_local);
-            code.i64c(M.stack_limit); code.op(op::i64_lt_u);
+            // compare before subtracting: sp - frame_R must not wrap past zero (sp >= stack_limit always holds)
+            code.global_get(Module::G_SP); code.i32c(int32_t(M.stack_limit)); code.op(op::i32_sub); code.i32c(int32_t(frame_R)); code.op(op::i32_lt_u);
             code.if_void();
             { uint32_t site = M.add_site(uint8_t(TrapReason::StackOverflow), "stack overflow: call depth exceeded", name, Loc{0, 0}, false); trap_plain(site); }
             code.end();
+            code.global_get(Module::G_SP); code.i32c(int32_t(frame_R)); code.op(op::i32_sub); code.op(op::i64_extend_i32_u); code.local_set(fp_local);
             code.local_get(fp_local); code.op(op::i32_wrap_i64); code.global_set(Module::G_SP);
             code.local_get(fp_local); code.op(op::i32_wrap_i64); code.i32c(0); code.i32c(int32_t(frame_R)); code.fc(kMemFill); code.u8(0);
         }
@@ -1541,11 +1543,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     M.globals_base = M.audio ? kHostEnd : wasm_layout::kReserved;
     M.globals_base = (M.globals_base + 15u) & ~15u;
     M.stack_limit = (M.globals_base + gsize + 15u) & ~15u;
-    const uint32_t total = M.stack_limit + ((opt.stack_bytes + 15u) & ~15u);
-    const uint32_t pages = (total + 65535u) / 65536u;
-    M.stack_top = pages * 65536u;
     M.res.globals_base = M.globals_base;
-    M.res.memory_pages = pages;
 
     // $trap is helper 0
     {
@@ -1588,6 +1586,18 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         if (!fe.emit(body, locals)) { fn_ok[i] = false; continue; }
         bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
     }
+    // shadow stack size: the configured size, or enough for max_call_depth frames of the largest function when that is more
+    // (so a program the native backends run within the call-depth limit does not fail here), capped at 256 MiB; the prologue
+    // check turns anything beyond that into a StackOverflow trap.
+    {
+        uint64_t need = uint64_t(M.max_frame_R) * uint64_t(ctx.max_call_depth > 0 ? ctx.max_call_depth : 0);
+        if (need > (256ull << 20)) need = 256ull << 20;
+        const uint64_t sb = need > opt.stack_bytes ? need : opt.stack_bytes;
+        const uint32_t total = M.stack_limit + ((uint32_t(sb) + 15u) & ~15u);
+        M.pages = (total + 65535u) / 65536u;
+        M.stack_top = M.pages * 65536u;
+        M.res.memory_pages = M.pages;
+    }
     // the audio entry points (exported wrappers) need the process functions' types
     auto find_fn = [&](const std::string& n) -> int {
         for (uint32_t i = 0; i < fns.size(); ++i) if (fns[i]->name == n) return int(i);
@@ -1606,6 +1616,8 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
             Helper h; h.name = nm; h.ft = FuncType{{I32}, {I32}};
             const uint32_t idx = M.script_index(uint32_t(target));
             h.body = [&M, idx](Code& c) {
+                // frames above ember_max_frames would run the sample helpers past the channel buffers: refuse (nonzero return)
+                c.local_get(0); c.i32c(int32_t(kMaxFrames)); c.op(op::i32_gt_u); c.if_void(); c.i32c(1); c.op(op::return_); c.end();
                 // budget = frames * 200000; depth = 0; sp = top; ctx.block_size = frames; process(ctx, frames)
                 c.local_get(0); c.op(op::i64_extend_i32_u); c.i64c(200000); c.op(op::i64_mul); c.global_set(Module::G_BUDGET);
                 c.i32c(0); c.global_set(Module::G_DEPTH);
@@ -1677,7 +1689,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         put_section(out, 3, s);
     }
     {   // memory: one, fixed size
-        Bytes s; put_uleb(s, 1); put_u8(s, 0x01); put_uleb(s, pages); put_uleb(s, pages);
+        Bytes s; put_uleb(s, 1); put_u8(s, 0x01); put_uleb(s, M.pages); put_uleb(s, M.pages);
         put_section(out, 5, s);
     }
     {   // globals: budget i64, depth i32, sp i32, then the audio addresses

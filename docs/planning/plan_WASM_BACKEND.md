@@ -246,7 +246,7 @@ emitter running inside wasm. So no iteration over unordered containers reaches t
 | Read-only data | String literals (later) |
 | Globals | The typed layout of `compute_host_globals_layout`, initial values as a data segment |
 | Host block | Audio profile: the `AudioContext`, parameters, parameter changes, events, sample buffers, state scratch |
-| Shadow stack | Grows down. Its size is the worst path of the call graph, or a fixed 1 MiB when the script recurses |
+| Shadow stack | Grows down. Its size is the worst path of the call graph, or a fixed 1 MiB when the script recurses; since the review fix, at least `max_call_depth` times the largest frame (cap 256 MiB) |
 
 The four filters have about 9 KB of globals each, so a module needs two or three 64 KiB pages.
 
