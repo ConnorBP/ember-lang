@@ -11,7 +11,8 @@ namespace hbtest {
 
 struct NamedTune { std::string name, text; };
 
-inline std::string readFile(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+// text files read as one text: a checkout that turned the line ends into CR LF (Windows) must not change what is compared
+inline std::string readFile(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); std::string t = s.str(); t.erase(std::remove(t.begin(), t.end(), '\r'), t.end()); return t; }
 
 inline std::vector<std::string> listDir(const std::string& d, const std::string& ext) {
     std::vector<std::string> r;

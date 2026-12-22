@@ -100,7 +100,9 @@ static void testParams() {
     // a pinned digest of the list: an id changing its meaning must change it (the golden is printed when it moves)
     std::uint64_t h = 1469598103934665603ULL;
     auto mix = [&](const std::string& s) { for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; } };
-    for (std::size_t i = 0; i < l.size(); ++i) { const auto& d = l[i]; mix(std::to_string(d.id) + "|" + d.name + "|" + std::to_string(int(d.curve)) + "|" + std::to_string(d.lo) + "|" + std::to_string(d.hi) + "|" + std::to_string(d.def) + "|" + std::to_string(d.steps)); for (auto& n : d.names) mix(n); }
+    // numbers print with five significant digits: the last bits of a value computed with the system's maths library may differ between systems
+    auto num = [](double v) { char t[48]; std::snprintf(t, sizeof t, "%.5g", v); return std::string(t); };
+    for (std::size_t i = 0; i < l.size(); ++i) { const auto& d = l[i]; mix(std::to_string(d.id) + "|" + d.name + "|" + std::to_string(int(d.curve)) + "|" + num(d.lo) + "|" + num(d.hi) + "|" + num(d.def) + "|" + std::to_string(d.steps)); for (auto& n : d.names) mix(n); }
     char b[64]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
     const std::string want = hbtest::readFile(g_root + "/examples/music_plugin/params.golden");
     std::string w = want; while (!w.empty() && (w.back() == '\n' || w.back() == ' ')) w.pop_back();

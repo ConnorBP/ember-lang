@@ -369,7 +369,7 @@ static void testParams(Ctx& c) {
 
 // ---- the console's sound, bit for bit, through the whole plugin
 static void testConsoleSound(Ctx& c) {
-    int ok = 0, tried = 0; long cmp = 0;
+    int ok = 0, tried = 0; long cmp = 0; std::string detail;
     const std::vector<std::string> names = g_san ? std::vector<std::string>{"preset_2"} : g_quick ? std::vector<std::string>{"preset_2", "g05"} : std::vector<std::string>{"preset_1", "preset_3", "preset_5", "g02", "g05", "g09", "g13"};
     for (int rate : (g_san ? std::vector<int>{48000} : std::vector<int>{44100, 48000, 96000})) for (const auto& name : names) {
         const std::string text = pinned(name);
@@ -383,12 +383,13 @@ static void testConsoleSound(Ctx& c) {
         const ConsoleRef ref = consoleRender(tb, rate, total);
         const int extra = int(s->proc->getLatencySamples()) - int(0.006f * float(rate));
         const int lim = std::min(total - extra - 1000, (ref.ticks - 1) * (rate / 60));
-        bool same = o.finite; double pk = 0;
-        for (int x = 0; x < lim; ++x) { if (std::memcmp(&ref.out[std::size_t(x + ref.D)], &o.L[0][std::size_t(x + extra)], 4) != 0) { same = false; break; } pk = std::max(pk, double(std::fabs(o.L[0][std::size_t(x + extra)]))); }
+        bool same = o.finite; double pk = 0; int firstDiff = -1; float fdRef = 0, fdOut = 0;
+        for (int x = 0; x < lim; ++x) { if (std::memcmp(&ref.out[std::size_t(x + ref.D)], &o.L[0][std::size_t(x + extra)], 4) != 0) { same = false; firstDiff = x; fdRef = ref.out[std::size_t(x + ref.D)]; fdOut = o.L[0][std::size_t(x + extra)]; break; } pk = std::max(pk, double(std::fabs(o.L[0][std::size_t(x + extra)]))); }
         ++tried; cmp += lim;
-        if (same && pk > 0.05 && sameBits(o.L[0], o.R[0])) ++ok; else std::printf("  %s at %d: %s (peak %.3f)\n", name.c_str(), rate, same ? "silent" : "differs", pk);
+        if (same && pk > 0.05 && sameBits(o.L[0], o.R[0])) ++ok;
+        else { char t[200]; std::snprintf(t, sizeof t, " [%s at %d: %s, peak %.3f, first diff at %d, ref %g plugin %g, finite %d]", name.c_str(), rate, same ? "silent" : "differs", pk, firstDiff, double(fdRef), double(fdOut), int(o.finite)); detail += t; }
     }
-    check(ok == tried && tried > 0, "console: Hearthbox plays a tune bit for bit as the console's own renderer does, at 900 / tps BPM", std::to_string(ok) + " of " + std::to_string(tried) + " (tune x rate), " + std::to_string(cmp) + " samples");
+    check(ok == tried && tried > 0, "console: Hearthbox plays a tune bit for bit as the console's own renderer does, at 900 / tps BPM", std::to_string(ok) + " of " + std::to_string(tried) + " (tune x rate), " + std::to_string(cmp) + " samples" + detail.substr(0, 1500));
     // control: a tempo that is not the console's must not be bit for bit
     {
         const std::string text = pinned("preset_2"); const TuneBox tb = parse(text); TuneInfo ti; tuneInfo(tb, ti);
@@ -732,9 +733,9 @@ static void testOutputs(Ctx& c) {
 }
 
 // ---- state
-static std::vector<std::uint8_t> saveOf(Session& s) { auto* ms = new MemoryStream; ms->addRef(); s.comp->getState(ms); std::vector<std::uint8_t> b(ms->data().begin(), ms->data().end()); ms->release(); return b; }
+static std::vector<std::uint8_t> saveOf(Session& s) { auto* ms = new MemoryStream; s.comp->getState(ms); std::vector<std::uint8_t> b(ms->data().begin(), ms->data().end()); ms->release(); return b; }
 static tresult loadInto(Session& s, const std::vector<std::uint8_t>& b, bool controller = false) {
-    auto* ms = new MemoryStream; ms->addRef(); int32 w = 0; if (!b.empty()) ms->write(const_cast<std::uint8_t*>(b.data()), int32(b.size()), &w); int64 r = 0; ms->seek(0, IBStream::kIBSeekSet, &r);
+    auto* ms = new MemoryStream; int32 w = 0; if (!b.empty()) ms->write(const_cast<std::uint8_t*>(b.data()), int32(b.size()), &w); int64 r = 0; ms->seek(0, IBStream::kIBSeekSet, &r);
     const tresult t = controller ? s.ctrl->setComponentState(ms) : s.comp->setState(ms); ms->release(); return t;
 }
 
