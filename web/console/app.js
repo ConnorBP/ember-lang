@@ -261,6 +261,7 @@
   }
   // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
   // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
+  // Field 0 of a record is the wave in bits 0-2 and, on the music lead, slide flags above it (plan_MUSIC_SLIDE 5.1); the records pass through raw.
   function drainAudio(tick) {
     const p = M._ec_audio_ptr() >> 2;
     let n = M._ec_audio_count();

@@ -710,6 +710,7 @@ settings in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
 | `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
 | `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+| `glide G` | milliseconds a slide takes, 0 to 1000 | 60 |
 
 Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
 (the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
@@ -717,7 +718,7 @@ required. A lane you leave out is silent. Every row is 17 characters per bar, mi
 
 | Lane | Characters |
 |---|---|
-| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `-` is a rest |
+| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `~` holds it and slides into the next note without a new attack (the last step of a note, a note right after; the Slide tool places it); `-` is a rest |
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
 | `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
 | `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |

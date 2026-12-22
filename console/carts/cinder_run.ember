@@ -430,15 +430,15 @@ fn sfx_pause() {
 }
 
 // @tune title begin  gen=1 mood=tense seed=1 rolls=0.0.0.0.0
-// Ancient volcanic sanctuary title theme (D phrygian, 100 bpm, pulse lead) with organic variation.
+// Ancient volcanic sanctuary title theme (D phrygian, 100 bpm, pulse lead): the chase hook stated slowly, long tones
+// joined by slides (~), a breath in every two bars, the climb to a high C in bar 7 and the phrygian Eb-D sigh home.
 fn tune_title() {
-    music(r"""tune title tps 9 key D mode phrygian lead pulse 6
-lead   0...1.3.4...3.1.|0...4.3.1...----|4...5.7.8...7.5.|4...3.1.0...----|7...8.7.5...4.3.|4...3.1.3...----|5...4.3.1.0.1.3.|4...1.0.0...----
+    music(r"""tune title tps 9 key D mode phrygian lead pulse 6 glide 140
+lead   0......~4.....7.|8......~5...----|9......~7...4...|3.......6...--0~|3......~7.....a.|c......~a..--6..|d.......a...8..~|7...4..~0.....--
 bass   r...r.f.r...o.--|r...r.t.r...----|r...r.f.o...f.--|r...f.t.r...----|r...o.f.r...t.--|r...f.r.t...----|r...f.o.r...f.--|r...t.f.r...----
 arp    --------3...----|--------3...----|3...----3...----|----4...--------|3...----3...----|--------3...----|3...----4...----|----3...--------
 drums  1...4...2...4.1.|1...4...2.4.1...|1...4...2...4.1.|1...4.1.2.4.62..|1.4.4...2...4.1.|1...4.1.2.4.1...|1.4.4...2...4.1.|1...4.1.2.2.624.
 chords 01063160
-vary lead every 4 for 2 mode ornament seed 7103
 vary drums every 4 for 1 mode fill seed 7117
 vary arp every 8 for 2 mode drift seed 7129
     """);
@@ -446,24 +446,24 @@ vary arp every 8 for 2 mode drift seed 7129
 // @tune title end
 
 // @tune chase begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
-// Driving percussive temple-chase theme (E phrygian, 150 bpm) with bar-quantized Magma/Vault section.
+// Driving percussive temple-chase theme (E phrygian, 150 bpm) with bar-quantized Magma/Vault section. The lead is a
+// hook (E held, a slide up a fifth to B, then E-F), call and response, the hook again over Am, the octave climb to a
+// high C over F and a slid F-E cadence; slides (~) only where a singer would glide, and a breath in every two bars.
 fn tune_chase() {
-    music(r"""tune chase tps 6 key E mode phrygian lead square 6
-lead   0.0.1.3.4.3.1.0.|1.3.4.7.4...3.1.|4.4.5.7.8.7.5.4.|7.5.4.3.1.0.1.3.|7.7.8.a.8.7.5.4.|5.7.8.7.4...3.1.|3.4.5.4.3.1.0.1.|4.3.1.0.0...----
+    music(r"""tune chase tps 6 key E mode phrygian lead square 6 glide 90
+lead   0....~4.....7.8.|......5.3...----|9..7..4.6....~3.|....1.....----0~|3....~7.....a.b.|..--8.-6..4...5.|c....~a...8....~|7...4..~0...----
 bass   r.r.o.r.f.r.o.r.|r.r.t.r.f.r.t.r.|r.r.o.r.f.r.o.f.|r.f.r.t.r.f.t.r.|r.o.r.f.r.o.f.r.|r.t.r.f.o.f.t.r.|r.r.o.r.f.r.t.r.|r.f.o.f.t.f.r.--
 arp    2.......2.......|2.......2.......|3.......2.......|2.......3.......|2.......2.......|3.......2.......|2.......3.......|2.......--------
 drums  5.4.2.4.5.1.2.4.|5.4.2.1.5.4.2.4.|5.4.2.4.5.1.2.6.|5.1.2.4.5.2.624.|5.4.2.4.5.1.2.4.|5.4.2.1.5.4.2.6.|5.4.2.4.5.1.2.4.|5.1.2.4.3.2.626.
 chords 01063410
-vary lead every 4 for 2 mode motif seed 7207
 vary drums every 4 for 1 mode fill seed 7219
 vary arp every 8 for 2 mode drift seed 7237
-section vault tps 5 key A mode phrygian lead saw 6
-lead   0.1.3.4.7.4.3.1.|0.3.4.7.8.7.4.3.|4.5.7.8.a.8.7.5.|7.8.a.b.a.8.7.4.|a.8.7.5.7.5.4.3.|4.5.7.4.3.1.0.1.|3.4.7.8.7.4.3.1.|4.3.1.0.4...----
+section vault tps 5 key A mode phrygian lead saw 6 glide 70
+lead   7....~b.....e.c.|....a.8...--3..~|a...7.a.5....~4.|....6.8.b...--0~|7....~b.....e.d.|..--a.-8..6...5.|c....~a...8....~|7...4..~0.....--
 bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.f.o.r.f.o.f.|r.t.f.t.r.f.o.r.|r.o.r.f.r.o.f.t.|r.t.r.f.r.o.f.r.|r.o.r.f.r.t.f.r.|r.f.o.f.r.t.r.--
 arp    2...............|2...............|2...............|2.......3.......|2...............|2...............|2.......3.......|2.......--------
 drums  5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.4.5.1.2.4.|5.1.2.6.5.2.624.|5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.1.5.4.2.4.|5.2.6.2.3.2.626.
 chords 01340610
-vary lead every 4 for 2 mode motif seed 7307
 vary drums every 4 for 1 mode fill seed 7321
 vary arp every 8 for 2 mode drift seed 7333
 vary bass every 8 for 2 mode fill seed 7349
