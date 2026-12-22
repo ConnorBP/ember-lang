@@ -18,6 +18,8 @@
 // bit of some taps. Measured on llvmpipe (x86-64 and arm64 under qemu): pixels without bloom (alpha 255 in the PNG) differ by at
 // most 1 with a mean <= 0.017; pixels the bloom touches (alpha 254) by at most 3 with a mean <= 0.558 (arm64 is the worst; the
 // worst case is home_night_raw, glow, backlight level 30 + light plane, s = 3; home_night glow s = 6 gives 0.508).
+// Since the window pass of 2026-12-22 (plan_DISPLAY.md 17; ref.py still works the picture out the old way): without bloom at most 2 with a
+// mean <= 0.024, with bloom at most 3 with a mean <= 0.376 on x86-64. The limits below did not have to move.
 // The limits sit just above that (non-bloom max 2 / mean 0.08, bloom max 4 / mean 0.75: 1.34x headroom on the bloom mean). They are
 // wider than the web's documented 2/255 (SwiftShader, one run): this test must hold on llvmpipe on x86-64 and arm64, whose bloom
 // taps reach 3, and tools/display/gl/compare.py asserts no threshold, so the limits rest on measurement only (a newer CI Mesa is
