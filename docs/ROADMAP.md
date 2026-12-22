@@ -2673,6 +2673,33 @@ Plan section 7.
 4. **Shapes,** first part: posts, plants, low half blocks.
 5. **Done when** three bots survive in three different ways, one that ignores the warning dies, and the user has played three nights.
 
+### CAIRNLIGHT Survival Built: Stage B and the First Half of C (built 2026-12-22 on `spec/block-game-full`)
+
+Built breadth first, as the user asked ("work breadth wise first and make the full game and then go back to hone in detail afterwards"). Every item below is in the game and has a test; the polish list says what is rough. The cart is `console/carts/cairnlight/` (20 files; new: `looks2`, `things`, `use`, `survive`, `creatures`, `hints`, `menu`, `hud2`), the tests are `console/tests/cairnlight_survive_test.cjs` and the older `cairnlight_test.cjs`.
+
+1. **The clock:** a day is 43,200 ticks (12 minutes): day 0 to 25,200, dusk to 28,800, night 28,800 to 39,600 (3 minutes), dawn to 43,200. A world starts at tick 1,500. A gale blows on some days from day 1 (14,400 to 19,200, warned from 13,200).
+2. **WARMTH:** 600 points (ten embers of 60), a bank of up to 300 from food. Per second: day 0; night in the open -2; night walled in -1; in water -4 by day and -8 at night; wet for 30 seconds -1; a roof and a lamp of 6 or more +3; a lit hearth within 4 blocks +12. While a bank lasts the loss is halved and comes from the bank first. QUIET counts the cold every other second; HARSH adds 1 on alternate seconds and 30 per blow. Falls: nothing up to 4 blocks, then one ember per block. Breath lasts 600 ticks, then half an ember a second.
+3. **Dying:** at 0 warmth, in a blow, a fall or the water. Everything you carried is in a bundle where you fell (four bundles of 48 stacks; a full bundle leaves the stack with you: nothing is deleted); tools stay on the belt. You wake at the next morning (`(day+1) * 43,200`) at the last hearth or the spawn with 480 of 600. Walk into the bundle and it empties into the satchel.
+4. **Sleeping:** a bedroll, night 8 or more, a lit hearth within 4, a roof, no hostile within 24: about 190 ticks of fast clock to the morning, then full warmth. Something coming within 8 wakes you.
+5. **Nine creatures,** each with its own thinking, spawning, fight and drops: Tuft (shy, peaceful, down), Rimer (night, avoids lamp light of 8 or more, steams away in light, crumbles at dawn, rime shards), Gutterwing (snuffs unglazed lamps and rushlights), Gnawl (eats loam, sand, turf and boards, chitin), Toll (rings an alarm that wakes everything for 900 ticks; stuffing it with down silences it), Drift (gale only, smothers rushlights and unroofed hearths), Slagling (lives in the hall, turns to an emberstone crust when wet), Stilt (digs clay on shore sand), Mossback (tame after being fed ashroot or roast on three days; follows you and carries a pannier). Blows: Rimer 2 embers with a wind-up of at least 24 ticks, Gnawl 1 (20), Drift 1 (24), Slagling 2 (28); recover 60. Limits 8 hostile and 8 peaceful. Rimer: speed 232 (3.4 blocks a second), 5 hp, blade damage 1, 2 or 3 (hands, slate, bronze); spawns 20 to 40 blocks away where the sky is 7 or more and the lamp under 4, never within 12 of a lit hearth or 24 of the lit cairn; at once 1 plus the night number (at most 6), 5 + 2 per day in all (at most 15).
+6. **Things:** a 24-slot satchel (8 on the belt), stacks of 50, an item for every block (ids 1 to 47 place, 48 to 61 are not blocks), crates of 16 slots, a tool belt (pick, spade, hatchet, blade at hands, slate or bronze, edge 120 or 360, dull tools work at half speed; a whetstone sharpens), the hardness of every block, 34 recipes at four stations (hands, workstone, hearth, kiln), a kiln that takes 1,800 ticks and finishes while you are away, fires and lights that burn on the clock (hearth fuel, rushlights until dawn, lamps), food (roast 60, broth 300), doors, curtains, ladders, shutters, stairs, half blocks, signs.
+7. **The goal line:** nine steps: cairn, eight loam, four cinderwood, a workstone, a pick, the first night sheltered, alive at dawn, an emberstone, the bowl. Hints teach each thing when it first matters (27 of them, the ledger rereads them).
+8. **Saving:** version 2 (an 8 KB header: the player, the satchel, warmth, the belt, fires, crates and their contents, bundles, doors, hints, tame and stuffed creatures; then the changed blocks). A version 1 save from the first slice still loads (fixture `console/tests/fixtures/cairnlight_v1_save.bin`) and is written back as version 2.
+
+**Polish list (left rough on purpose, in order of what the user will feel):**
+
+1. Creature art is 16 to 32 pixel sprites with one pose each: walking and windup frames, shadows, hurt flashes.
+2. Creature sounds are generic tones; a Toll bell, a Rimer creak and the wind need real mixing and distance.
+3. Stairs, half blocks, shutters and signs are whole cubes (shapes are not in the engine yet, flag bits 8 to 13 are reserved). Doors, curtains and ladders are cart-side tricks and cost a few units each.
+4. The walk field is one `vox_path` every 16 ticks for all creatures: crowds bunch at a door; no climbing.
+5. The make page lists all 34 recipes in one scroll; it wants groups, icons for ingredients and a count of what you could make.
+6. Balance: the numbers above are first guesses; nobody has played three nights on the ANS13 yet.
+7. Hints are text only; a few teach by showing (pointing at the thing).
+8. Spawn rules for peaceful creatures are by region only; the wide island (Stage D) decides the real map.
+9. Sleep skips creatures and weather instead of simulating them quickly.
+10. The kiln and hearth fuel use fixed times; fuel types should burn at their own rate in the UI (a bar).
+11. Frame cost: 187,000 units typical with the view (108,000 of it the renderer), p99 291,000 with 16 creatures in view; the Rimer thinking and the `fires_tick` loop could be spread over more ticks, and big global arrays are only touched through slices (GA-PERF-07 is still open in the compiler).
+
 ### CAIRNLIGHT Stages C to I
 
 1. **C. The workshop:** kiln, tinstone, copperstone and bronze, glass, lamps; doors, shutters, stairs, half blocks, ladders; flowing water and buckets (`vox_flow`); seeds; the Builder world.
