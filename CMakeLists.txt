@@ -826,6 +826,38 @@ add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
 set_tests_properties(vst_dsp_harness PROPERTIES TIMEOUT 60)
 
+# Filter lab: compiles an @realtime VST filter script with the wrapper's own ProcessPlan, feeds it
+# spectra, and checks the result against reference models (docs/FILTER_LAB.md).
+option(EMBER_FILTER_LAB "Build the filter lab (tools/filter_lab) and its tests" ON)
+if(EMBER_FILTER_LAB)
+    add_executable(filter_lab
+        tools/filter_lab/main.cpp tools/filter_lab/dsp.cpp tools/filter_lab/checks.cpp
+        tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp)
+    target_include_directories(filter_lab PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/filter_lab
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    if(TARGET ember_vst3_processor)
+        target_link_libraries(filter_lab PRIVATE ember_vst3_processor)
+    else()
+        target_sources(filter_lab PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+        target_include_directories(filter_lab PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+        target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+    endif()
+    set(FILTER_LAB_TIMEOUT 300)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        set(FILTER_LAB_TIMEOUT 900)
+    endif()
+    add_test(NAME filter_lab_selftest COMMAND filter_lab selftest)
+    set_tests_properties(filter_lab_selftest PROPERTIES TIMEOUT ${FILTER_LAB_TIMEOUT})
+    add_test(NAME filter_lab_controls COMMAND filter_lab run
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/filter_lab/controls.flab --tier quick
+        --out ${CMAKE_CURRENT_BINARY_DIR}/filter_lab_out/controls)
+    set_tests_properties(filter_lab_controls PROPERTIES TIMEOUT ${FILTER_LAB_TIMEOUT})
+endif()
+
 if(TARGET ember_gain)
     # Dynamically loads the built .vst3 shared module via dlopen/LoadLibrary and
     # validates VST3 COM factory/component/processor/controller ABI end-to-end.

@@ -1127,6 +1127,26 @@ docs, to say which circuit a filter models.
 To be written by the stages: measured values against targets per filter, any recorded tolerance changes and why, the
 Newton decision, the aarch64 instruction counts, and the user's D1-D6.
 
+**Stage L0/L1 (2026-12-21), as built; deviations from sections 2 and 5:**
+- Built: `plan_runner.hpp`, `denormal_guard.hpp`, `filter_lab run|measure|selftest`, 17 checks (`response cutoff slope
+  resonance thd dc stability denormal zipper glide blocks precision channels reload rate_change latency cpu`), the
+  multisine estimator, reference models `thru delay:N rbj_lp/hp/bp onepole_lp/hp`, Markdown/SVG/CSV/TSV reports,
+  `docs/FILTER_LAB.md`. Not built yet: `selfosc nonosc compress contrast alias`, swept-sine and Welch estimators, noise
+  and oscillator signals, PNG spectrogram, renders, `lint`, `design-halfband`, the filter models.
+- The spec's `against=digital` is written `model rbj_lp` (or `against=rbj_lp`).
+- Controls: the biquad control measures within 0.0001 dB and 0.001 degrees (tolerance 0.001 dB and 0.01 degrees).
+  The shipped `filter_vst.ember` does NOT meet the plan's 0.02 dB at Cutoff 50 Hz, Q 10: it measures 0.034 dB and 0.34
+  degrees, which an independent f32 coefficient calculation reproduces (0.033 dB). That is a property of the script,
+  so its spec uses 0.05 dB and 0.5 degrees and records why.
+- Mutants: 11 stand-ins on the controls (section 5.3's 19 are edits of the filters and wait for F1 to F4), plus the broken
+  `filter_vst` copy and the `dc_offset` control. `m_nosmooth` also fails `stability` (the DF2T state blows up when
+  coefficients jump), a sound reason to list it as an expected failure.
+- `zipper` measures the sidebands at carrier +/- m fs/512 (a block-rate modulation produces sidebands around the
+  carrier, not at multiples of fs/512 from DC), with the carrier at the swept parameter's base value so the response
+  is steep there. The controls use -46 dB: the 4 ms-smoothed control measures -50 dB, the unsmoothed mutants -41 dB.
+- `rate_change` probes at the cutoff (`probe=1`), not fc/4: at fc/4 a filter that misreads the rate moved the level by less than 0.1 dB.
+- `cutoff vs=set` corrects the lowest-line reference level by the bound model's droop between DC and those lines.
+
 ## Appendix A. Reproducing section 1's measurements
 
 ### A.1 The compile probe

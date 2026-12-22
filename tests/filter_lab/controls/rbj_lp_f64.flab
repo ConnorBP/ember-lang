@@ -1,0 +1,24 @@
+# Control: a textbook RBJ low-pass in f64. The analysis must be exact: within 0.001 dB and 0.01 deg.
+filter rbj_lp_f64.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+
+check response   signal=ms Cutoff=50,1000,15000 Q=0.7071,2,10 tol_db=0.001 tol_deg=0.01
+check cutoff     signal=ms vs=set Cutoff=100,1000,8000 Q=0.7071 tol_cents=0.5
+check cutoff     signal=ms Cutoff=100,1000,8000 Q=2 tol_cents=0.5
+check slope      signal=ms Cutoff=200 Q=0.7071 band=8fc..16fc tol=0.05
+check resonance  signal=ms Cutoff=1000 Q=2,5,10 tol_db=0.01 tol_cents=0.5 tol_q=0.003
+check thd        f=1000 level=-6 Cutoff=4000 max=-100
+check dc         max_dbfs=-100
+check stability  seconds=2
+check denormal   Cutoff=20 silence=3
+check zipper     param=Cutoff max_db=-46
+check glide      param=Cutoff tau_ms=4 tol=0.08 rates=48000,96000
+check blocks
+check precision
+check channels
+check reload
+check rate_change
+check cpu

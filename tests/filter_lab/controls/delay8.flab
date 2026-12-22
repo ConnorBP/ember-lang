@@ -1,0 +1,9 @@
+# Control: an exact 8-sample delay: phase -2 pi f 8/fs, latency 8.
+filter delay8.ember
+rates 48000
+model delay:8
+signal ms multisine spectrum=white level=-30 period=65536 periods=4 settle=2 lines=48
+check response signal=ms tol_db=0.0005 tol_deg=0.005
+check latency
+check blocks
+check reload

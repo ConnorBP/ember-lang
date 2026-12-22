@@ -1,0 +1,6 @@
+# Control: memoryless y = x - x^3/3. H3 and H1 must match the closed form within 0.05 dB.
+filter shaper_cubic.ember
+rates 48000
+check thd f=500,2000 level=-20,-10,-4 ref_cubic=1 tol_db=0.05
+check blocks
+check precision

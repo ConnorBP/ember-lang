@@ -1,0 +1,14 @@
+# Control: TPT one-pole against its exact digital twin, and the slope.
+filter onepole_tpt.ember
+rates 48000
+set Cutoff=1000
+model onepole_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+check response signal=ms Cutoff=50,1000,15000 tol_db=0.0005 tol_deg=0.005
+check cutoff   signal=ms vs=set Cutoff=100,1000,8000 tol_cents=0.5
+check slope    signal=ms Cutoff=100 band=16fc..64fc tol=0.1
+check denormal Cutoff=20 silence=4
+check dc       max_dbfs=-100
+check blocks
+check channels
+check reload

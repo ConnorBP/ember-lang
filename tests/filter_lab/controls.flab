@@ -1,0 +1,20 @@
+# filter_lab controls and mutants (docs/FILTER_LAB.md section "Controls"). Every control must pass its
+# checks; every mutant must fail exactly the checks it lists and pass the rest.
+include controls/rbj_lp_f64.flab
+include controls/filter_vst.flab
+include controls/filter_vst_broken.flab
+include controls/onepole_tpt.flab
+include controls/shaper_cubic.flab
+include controls/dc_offset.flab
+include controls/delay8.flab
+include controls/m_nosmooth.flab
+include controls/m_fixedsmooth.flab
+include controls/m_blocksmooth.flab
+include controls/m_ratecache.flab
+include controls/m_savepartial.flab
+include controls/m_sharedstate.flab
+include controls/m_pathsplit.flab
+include controls/m_dc.flab
+include controls/m_noprewarp.flab
+include controls/m_noflush.flab
+include controls/m_latency0.flab
