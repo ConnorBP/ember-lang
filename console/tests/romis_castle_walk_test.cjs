@@ -184,6 +184,9 @@ const NAMES = RT.ALL_ROOMS;
       Rn.step(L | A); Rn.step(L | B); T.walkUntil(L, () => Rn.s.ground && Rn.px() <= 112, 80);
       ok = T.stage('the Bell Crown veil is crossed again with a dash west', Rn.px() <= 112 && Rn.s.hp === hp0 && T.room() === 7);
     }
+    Rn.noHunt = true;      // two hearts or fewer: no hunting on the way to the Foyer lantern
+    ok = ok && T.go(node(3, 120, 36, 50), 200) && T.lanternAt(42);
+    Rn.noHunt = false;      // the long way home from the roof costs hearts: the Foyer lantern fills them before the Banner Hall
     ok = ok && T.go(node(20, 120, 20, 130), 300);
     ok = T.stage('the Banner Hall, up through the ceiling gap to the Crown Gate', ok && T.room() === 20);
     ok = ok && T.go(node(21, 120, 40, 120), 60);
