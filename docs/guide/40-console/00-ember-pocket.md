@@ -329,7 +329,12 @@ console palette.
 - **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
   every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest
   colour, slots 1 and 2 to the colour nearest the console's that has 7:1 contrast with the lightest, and every other slot
-  to the nearest colour that has 5:1 contrast on all three, or else to the lightest colour.
+  to the nearest colour that has 5:1 contrast on all three, or else to the lightest colour. A palette needs one dark and
+  one light colour with 7:1 contrast between them for the shared screens to read: a palette of pale colours only (every
+  colour within about 1.5:1 of the others) has no readable pair, and the shared scoreboard is then faint.
+- **The editor shows your colours.** While a game shows colours of its own, the sprite and tilemap editors, the Docs'
+  Palette widget and the colour chips show those colours, and label them with the names from your palette text
+  (`34503a:MOSS`) or the hex when it has none. The Publish page shows an icon as the launcher draws it, in console colours.
 - **Old carts.** A cart that has its own `fn palette`, `fn palette_fade`, `fn palette_set`, `fn palette_ui` or `fn stick`
   (written before these natives existed) still compiles and calls its own function: the console drops those five
   natives for such a cart. Natives from the first release (`light`, `text`, ...) are not replaced that way; a function with
@@ -448,7 +453,7 @@ if (lb_available() != 0 && lb_status() == 2) {
 }
 ```
 
-**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
 ### Other
 

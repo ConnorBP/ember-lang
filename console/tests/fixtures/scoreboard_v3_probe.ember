@@ -1,0 +1,86 @@
+// SCOREBOARD V3 PROBE - a cart that sets its own 16 colours and carries the v3 shared overlay, for scoreboards/palette_v3.cjs and
+// the pictures of the console's own screens in other palettes (plan_CART_PALETTES 2.2). It is the cart text only: the test (or the
+// picture tool) appends console/shared/scoreboard_v3.ember (or the v2 overlay, for the control).
+// Save slot 10 picks the palette at tick 1: 0 console, 1 CAIRNLIGHT, 2 HEATHLAND, 3 PAPER (slot 0 is the lightest colour),
+// 4 PASTEL (every colour light and close together: the documented limit, no 7:1 pair exists), 5 SMOKE (dark, narrow range).
+// Buttons: SELECT opens the board (title: browse, run-end: initials entry), START ends a run with 1234 points, B on the title
+// goes back to a fresh title. The art behind the board is the 16 colours as bars with a lit lamp, so a board drawn in the wrong slots shows.
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+global g_mode: i64 = 0;   // 0 title, 1 run-end
+global g_t: i64 = 0;
+
+fn pick(n: i64) -> i64 {
+    if (n == 1) { return palette(r"""
+        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE 34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST
+        3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE
+    """); }
+    if (n == 2) { return palette(r"""
+        18112b 33204f 5b3b8c 9168c4 123f38 2a7f55 83c45a f6f0dd
+        4c2433 b23a72 da7a4e f3cd66*4 474a68 9391b5 d6bcf2 4fb5a5
+    """); }
+    if (n == 3) { return palette(r"""
+        f4efe2:PAPER e6dfcc:CREAM d2c9b0:LINEN b8ad92:TAN 9a8f78:CLAY 7a7260:BARK 585243:UMBER 2b2a22:SOOT
+        e8b4a0:ROSE c4553a:BRICK 9c2f1f:RUST d98e2b:OCHRE f2c14e*3:GOLD 6e8f4a:FERN 3d7f9a:SLATE 5a3f8c:IRIS
+    """); }
+    if (n == 4) { return palette(r"""
+        c9d6dd c4d3d4 cddad0 d3dcc9 dcdcc3 e3d6c3 e6cec6 e3c6cf
+        dcc6d9 d0c8e0 c6cde3 c3d7e3 c8e1de c6e3d0 d4e6c6 e8e4cd
+    """); }
+    if (n == 5) { return palette(r"""
+        0a0a0a 141414 1b1b1b 242424 2d2d2d 363636 404040 4a4a4a
+        1b1410 2e1f17 3a2a1c 463628 303a30 3a463a 3a3a4a 4a4a5c*2
+    """); }
+    return palette("default");
+}
+
+fn load_sprites() {
+    sprite(r"""
+        ..4444..
+        .455554.
+        45a55c54
+        45555554
+        4d555ee4
+        4d55ee54
+        .4dddd4.
+        ..4444..
+    """, 0);
+}
+
+@entry
+fn boot() -> i64 { load_sprites(); return 1; }
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 1) { pick(load(10)); }
+    if (g_lb_open) {
+        lb_ui_tick();
+    } else {
+        if (btnp(7)) {
+            if (g_mode == 0) { lb_ui_open_browse(0); } else { lb_ui_open_run(); }
+        } else if (btnp(6) && g_mode == 0) {
+            g_mode = 1;
+            lb_ui_run_end(1234, 0);
+        } else if (btnp(5)) {
+            g_mode = 0;
+            lb_ui_run_begin();
+        }
+    }
+    cls(0);
+    let mut i: i64 = 0;
+    while (i < 16) {
+        color(i);
+        rect(i * 10, 0, 10, 144);
+        color(15 - i);
+        rect(i * 10 + 3, 40 + (i % 4) * 18, 4, 14);
+        i += 1;
+    }
+    spr(0, 144, 4, 0);
+    color(7); cursor(8, 118); text("SCORE 1234");
+    if (g_mode == 0) { lb_ui_draw_hint(130); } else { color(7); cursor(8, 130); text("RUN OVER  SEL: ENTER TAG"); }
+    if (g_lb_open) { lb_ui_draw(); }
+}

@@ -20,6 +20,7 @@
 
 #include "../../extensions/math/ext_math.hpp"
 #include "../core/console_internal.hpp"
+#include "../core/console_catalog.hpp"
 #include "lit.hpp"
 #include "json_lite.hpp"
 
@@ -1961,8 +1962,40 @@ static std::string pal_entry_cart(const char* call, const std::string& text) {
     return std::string("global r: i64 = 7;\n@entry fn boot() -> i64 { r = ") + call + "(r\"\"\"" + text + "\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
 }
 
+// The launcher decodes an icon to the nearest console colour (console_catalog.cpp), whatever palette a game shows: the publish
+// page's preview does the same in JS. console/tests/icon_quant_vectors.json lists colour -> index; the real decoder must agree.
+static void icon_quant_vectors() {
+    std::string text;
+    jl::Value v;
+    check(read_file(g_repo + "/console/tests/icon_quant_vectors.json", &text) && jl::parse(text, v), "icon_quant_vectors.json loads");
+    if (v.kind != jl::Value::Obj) return;
+    const jl::Value& cols = v.at("colours");
+    const int n = int(cols.size());
+    // one 24-bit bottom-up BMP, 48 wide (the decoder's limit), the colours in reading order
+    const int W = 48, H = (n + W - 1) / W, row = W * 3;
+    std::vector<uint8_t> bmp(size_t(54 + row * H), 0);
+    auto put32 = [&](size_t at, uint32_t x) { for (int k = 0; k < 4; ++k) bmp[at + size_t(k)] = uint8_t(x >> (8 * k)); };
+    bmp[0] = 'B'; bmp[1] = 'M';
+    put32(2, uint32_t(bmp.size())); put32(10, 54); put32(14, 40); put32(18, uint32_t(W)); put32(22, uint32_t(H));
+    bmp[26] = 1; bmp[28] = 24;
+    for (int i = 0; i < n; ++i) {
+        const size_t at = size_t(54 + (H - 1 - i / W) * row + (i % W) * 3);
+        bmp[at + 0] = uint8_t(cols.at(size_t(i)).at(size_t(2)).i());
+        bmp[at + 1] = uint8_t(cols.at(size_t(i)).at(size_t(1)).i());
+        bmp[at + 2] = uint8_t(cols.at(size_t(i)).at(size_t(0)).i());
+    }
+    ember::console::DecodedIcon icon;
+    const bool ok = ember::console::decode_bmp_to_palette(bmp.data(), bmp.size(), icon, 48);
+    check(ok && icon.w == W && icon.h == H, "icon quantisation vectors: the decoder reads the " + std::to_string(n) + "-colour strip");
+    if (!ok || icon.w != W) return;
+    int bad = 0;
+    for (int i = 0; i < n; ++i) if (int(icon.px[size_t(i)]) != cols.at(size_t(i)).at(size_t(3)).i()) ++bad;
+    check(bad == 0, "icon quantisation vectors: the real decoder gives the listed console colour for every one (" + std::to_string(bad) + " differ)");
+}
+
 static void sec_palette() {
     section(48, "per-game palettes");
+    icon_quant_vectors();
     check(pal_vectors(), "palette_vectors.json loads");
     if (!pal_vectors()) return;
     const jl::Value& con = g_palvec.at("console");

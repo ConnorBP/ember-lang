@@ -1256,6 +1256,7 @@
       show: show,
       hide: hide,
       selectAtCaret: selectAtCaret,
+      refreshPalette: function () { if (visible && !destroyed) { loadPalette(); schedule(); } },   // the game set other colours: show them
       onCartSwitch: onCartSwitch,
       destroy: destroy
     };

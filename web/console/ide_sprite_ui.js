@@ -1196,6 +1196,7 @@
     open: open,
     close: close,
     isOpen: function () { return !!(st && st.open); },
+    refreshPalette: function () { if (st && st.open) { loadPalette(); schedule(); } },   // the game set other colours: show them (names and swatches)
     stats: function () { var o = {}, k; if (st) for (k in st.stats) o[k] = st.stats[k]; return o; },
     _state: function () { return st; }                  // test hook: the panel state (not part of the pinned API)
   };

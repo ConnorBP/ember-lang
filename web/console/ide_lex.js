@@ -353,8 +353,16 @@
     return out;
   }
 
+  // The names a cart gives its own colours in palette text ("34503a:MOSS ..."): { hex -> NAME } from every `[#]RRGGBB[*n]:NAME` token in
+  // the cart's text (the first name wins). The editors label a swatch with it while the cart shows colours of its own.
+  function paletteNames(src) {
+    var out = {}, re = /(?:^|[\s"'`])#?([0-9a-fA-F]{6})(?:\*[0-6])?:([A-Za-z0-9_]{1,12})(?![A-Za-z0-9_])/g, m;
+    while ((m = re.exec(String(src || '')))) { var k = m[1].toLowerCase(); if (!(k in out)) out[k] = m[2].toUpperCase(); }
+    return out;
+  }
+
   EP.Lex = {
-    lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
+    paletteNames: paletteNames, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
     KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES)
   };
