@@ -208,7 +208,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
     for (const FuncDecl& fn : m->prog.funcs)
-        if (native_is_overridable(fn.name)) m->natives.erase(fn.name);
+        if (fn.ns.empty() && native_is_overridable(fn.name)) m->natives.erase(fn.name);   // a namespaced Foo::stick is not the bare name
     m->layouts = build_struct_layouts(m->prog);
     if (struct_tree_too_big(m->layouts)) {
         d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");

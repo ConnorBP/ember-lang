@@ -307,8 +307,7 @@ console palette.
 - **Bad text changes nothing.** It returns 0 and writes one line to the Log, for example `palette: 15 colours, want 16`,
   `palette: colour 5 'ffb53': want 6 hex digits` (slots count from 0), `palette: colour 13 'ffb53d*9': glow is *0 to *6`,
   `palette: colour 13: name is up to 10 of A-Z 0-9 _` or `palette: text too large (max 1024 bytes)`. The colours on
-  screen stay as they were. The console does not judge taste: the IDE's palette panel warns about colours that cannot
-  be read.
+  screen stay as they were. The console does not judge taste: check by eye that every colour can be read on the others.
 - **While the game runs.** `palette_fade(text, t)` shows a mix: `t` 0 is the colours of your last `palette` call, 256
   is `text`, and anything between is mixed per channel (`(base * (256 - t) + target * t + 128) >> 8`, glow too). The
   base never moves, so a fade does not drift: call it every tick with the new `t`. `palette_set(i, rgb)` shows one

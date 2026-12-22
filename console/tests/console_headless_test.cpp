@@ -2334,6 +2334,18 @@ static void sec_palette() {
         check(rc == -1, "(h) control: with the rule off the clashing cart fails to compile");
         // a native that was already in runtime 1.2.0 is NOT replaced: the cart still fails to compile, as before
         check(load_raw("fn light(a: i64, b: i64) { }\n@on_tick fn tick() { light(1, 2); }\n", 1) == -1, "(h) a function named like a released native (light) still fails to compile, as on the starting commit");
+        // a function inside a namespace is not the bare name: the native stays, and both are callable
+        {
+            const std::string ns_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 77; }\n fn palette(a: i64) -> i64 { return 5; }\n}\n"
+                "global g: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::stick(0, 0) * 1000 + Foo::palette(1) + stick(0, 0) + palette(\"default\"); }\n";
+            cold_start_defaults();
+            check(load_raw(ns_src, 1) >= 0, "(h) namespaced Foo::stick and Foo::palette next to the native stick and palette compile");
+            ec_tick(0);
+            check(gi("g") == 77006, "(h) ... and Foo::stick, Foo::palette and the natives are all called (g = " + num(gi("g")) + ")");
+            cold_start_defaults();
+        }
         // identifiers of other kinds are untouched
         cold_start_defaults();
         check(load(fixture("palette_idents.ember"), 1) == 0, "(h) globals, parameters, locals and struct fields named stick, palette, palette_set, palette_ui and light compile");
