@@ -303,3 +303,244 @@ static void testScripts(Ctx& c) {
     // the watcher thread ends with the plugin
     check(threadCount() <= threadsBefore, "scripts: no thread outlives the plugin (the watcher is joined)", std::to_string(threadCount()) + " vs " + std::to_string(threadsBefore));
 }
+
+// ---- hostile input: what a host or a saved project or a script may hand over that the plugin must survive -------------------------
+// Each of these killed the host process before (exit 139); a crash here ends the run, so the check that follows is the proof.
+
+// an input bus with fewer channels than the output, no buffers at all, a null channel pointer, or no input bus: silence
+static void testShortInputBus(Ctx& c) {
+    using namespace scripttest;
+    Rig r;
+    if (!r.create(c)) { fail("buses: create", "could not create"); r.destroy(); return; }
+    Plugin& p = r.p;
+    r.setPlain(c, "A Filter", 1);
+    const int n = 256;
+    Buf in(2, n, false), out(2, n, false);
+    for (int i = 0; i < n; ++i) { setSample(in, 0, i, 0.3 * std::sin(i * 0.1)); setSample(in, 1, i, 0.3 * std::sin(i * 0.1)); }
+    auto call = [&](AudioBusBuffers* bi, int numInputs, std::vector<float*>& po) {
+        AudioBusBuffers bo; bo.numChannels = int32(po.size()); bo.channelBuffers32 = po.data(); bo.silenceFlags = 0;
+        ProcessData d; d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = n; d.numInputs = numInputs; d.numOutputs = 1;
+        d.inputs = bi; d.outputs = &bo;
+        return p.proc->process(d);
+    };
+    std::vector<float*> po {out.pf[0], out.pf[1]};
+    std::vector<float*> pi {in.pf[0], in.pf[1]}, pone {in.pf[0]}, pnull {in.pf[0], nullptr};
+    // the control: a whole input bus is read, and the plugin makes sound from it
+    AudioBusBuffers whole; whole.numChannels = 2; whole.channelBuffers32 = pi.data();
+    double pk = 0;
+    for (int k = 0; k < 40; ++k) { call(&whole, 1, po); pk = std::max(pk, double(std::fabs(out.pf[0][n - 1]))); for (int i = 0; i < n; ++i) pk = std::max(pk, double(std::fabs(out.pf[0][i]))); }
+    check(pk > 0.05, "buses: control, a whole input bus makes sound", std::to_string(pk));
+    struct Case { const char* name; int numChannels; float** buffers; int numInputs; bool noBus; };
+    const Case cases[] = {
+        {"no input channels and a null buffer pointer", 0, nullptr, 1, false},
+        {"one input channel for a stereo output", 1, pone.data(), 1, false},
+        {"two input channels, the second pointer null", 2, pnull.data(), 1, false},
+        {"two input channels and a null pointer array", 2, nullptr, 1, false},
+        {"no input bus at all", 0, nullptr, 0, true},
+    };
+    for (const Case& k : cases) {
+        AudioBusBuffers bi; bi.numChannels = k.numChannels; bi.channelBuffers32 = k.buffers; bi.silenceFlags = 0;
+        bool ok = true;
+        for (int b = 0; b < 400; ++b) {          // long enough for the ring of the filter to hold nothing from the loud calls before
+            for (int i = 0; i < n; ++i) { out.pf[0][i] = 7.0f; out.pf[1][i] = 7.0f; }     // a marker: the plugin must write every sample
+            ok = call(k.noBus ? nullptr : &bi, k.numInputs, po) == kResultOk && ok;
+        }
+        double last = 0; bool fin = true;
+        for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) { const double v = out.pf[ch][i]; last = std::max(last, std::fabs(v)); fin = fin && std::isfinite(v); }
+        check(ok, std::string("buses: ") + k.name + ": the call returns ok");
+        check(fin && last < 0.01, std::string("buses: ") + k.name + ": the output is silence, not garbage", std::to_string(last));
+    }
+    // a short OUTPUT bus is left alone (nothing to write into), still no crash
+    {
+        std::vector<float*> pone2 {out.pf[0]};
+        AudioBusBuffers bo; bo.numChannels = 1; bo.channelBuffers32 = pone2.data();
+        ProcessData d; d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = n; d.numInputs = 1; d.numOutputs = 1; d.inputs = &whole; d.outputs = &bo;
+        check(p.proc->process(d) == kResultOk, "buses: a one-channel output bus does not crash the plugin");
+    }
+    r.destroy();
+}
+
+static std::string readAll(const std::string& path) { std::ifstream in(path, std::ios::binary); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); }
+
+// scripts that pass a wrong first argument to an audio native, saved paths that are not scripts, a script that gets dear later,
+// and the script version that plays after switching the slot away and back or changing the quality
+static void testScriptSafety(Ctx& c) {
+    using namespace scripttest;
+    namespace fs = std::filesystem;
+    const std::string dir = tempDir("safety");
+    Fixture f;
+    if (!f.open(c, dir)) { fail("safety: the plugin has the test interface", "no ICinderTest"); f.close(); return; }
+    ICinderTest* t = f.t;
+    g_watched = t;
+    Plugin& p = f.r.p;
+    f.r.setPlain(c, "Limiter", 0);
+    f.r.setPlain(c, "B Filter", 0);
+    const std::string A = pathIn(dir, "a.ember");
+    auto live = [&](Stream& s, std::int64_t ver) { for (int k = 0; k < 4000 && t->scriptVersion(0) < ver; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); } s.run(0.4); };
+
+    // ---- wrong first argument to the audio natives (a pointer made up by the script): refused, not a crash
+    put(A, gainScript("1.0"));
+    t->attachScript(0, A.c_str());
+    p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), 63));
+    check(waitFor(t, 0, kLive), "safety: control, a good script goes live", msgOf(t, 0));
+    Stream s(p);
+    s.run(0.4);
+    check(std::fabs(s.gain() - 1.0) < 0.02, "safety: control, it passes the sound through", std::to_string(s.gain()));
+    const char* bad[] = {
+        "            let x: f32 = audio_load_sample(i + 1, ch, ctx);\n            let mut y: f32 = x;\n            audio_store_sample(ctx, ch, i, y);",
+        "            let x: f32 = audio_load_sample(ctx, ch, i);\n            audio_store_sample(i + 1, ch, ctx, x);\n            audio_store_sample(0 - 8, ch, i, x);",
+        "            let x: f32 = audio_load_sample(ctx, ch, i);\n            let q: f32 = audio_get_parameter(12345, 0);\n            let b: i64 = audio_get_num_output_channels(99999) + audio_get_event_count(7);\n            audio_store_sample(ctx, ch, i, x);",
+        "            let x: f32 = audio_load_sample(ctx, ch, i);\n            store_f32(305419896, 0, x);\n            let z: f32 = load_f32(305419896, 3);\n            audio_store_sample(ctx, ch, i, x);",
+    };
+    int version = 1;
+    for (const char* body : bad) {
+        const std::string scr = "// a script that hands a made-up pointer to a native\n@realtime\nfn process_f32(ctx: i64, frames: i64) -> void {\n    let mut i: i64 = 0;\n    while (i < frames) {\n        let mut ch: i64 = 0;\n        while (ch < 2) {\n" + std::string(body) + "\n            ch = ch + 1;\n        }\n        i = i + 1;\n    }\n}\n";
+        put(A, scr);
+        t->waitScripts(2000);
+        for (int k = 0; k < 400; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); if (t->scriptRejected() > g_rejBefore || t->scriptVersion(0) > version) break; }
+        s.run(0.3);
+        check(s.finite(), "safety: a made-up pointer given to a native does not take the host down, the output stays finite", std::string(body).substr(0, 60));
+        version = int(t->scriptVersion(0));
+    }
+    // and the plugin carries on: a good script after the bad ones still goes live and is heard
+    put(A, gainScript("0.5"));
+    live(s, version + 1);
+    check(t->scriptState(0) == kLive && std::fabs(s.gain(3000) - 0.5) < 0.02, "safety: after the made-up pointers a good script still plays", std::to_string(s.gain(3000)) + " " + msgOf(t, 0));
+    const std::int64_t vGood = t->scriptVersion(0);
+
+    // ---- the version that plays after the slot is switched away and back, and after a change of quality
+    put(A, gainScript("0.25"));
+    live(s, vGood + 1);
+    check(std::fabs(s.gain(3000) - 0.25) < 0.02, "safety: control, the edited script plays (gain 0.25)", std::to_string(s.gain(3000)));
+    // which bank holds the newest version depends on how many versions went before, so two edits are tried: one of the two lands
+    // in the bank that the slot does not return to first
+    const char* away[] = {"Empty", "Howl"};
+    for (int round = 0; round < 2; ++round) {
+        const double want = round == 0 ? 0.25 : 0.125;
+        if (round == 1) { put(A, gainScript("0.125")); live(s, t->scriptVersion(0) + 1); check(std::fabs(s.gain(3000) - want) < 0.02, "safety: control, the second edit plays (gain 0.125)", std::to_string(s.gain(3000))); }
+        for (int a = 0; a < 2; ++a) {
+            f.r.setPlain(c, "A Filter", a == 0 ? 0 : 1);
+            s.run(0.5);
+            check(a == 0 ? std::fabs(s.gain(3000) - 1.0) < 0.05 : true, "safety: control, the slot really left the script (an empty slot passes the sound)", std::to_string(s.gain(3000)));
+            f.r.setPlain(c, "A Filter", 63);
+            s.run(0.6);
+            check(std::fabs(s.gain(3000) - want) < 0.02, std::string("safety: back from ") + away[a] + " the NEW version plays (gain " + std::to_string(want) + "), not an old one", std::to_string(s.gain(3000)));
+        }
+    }
+    const int qs[] = {2 /* Good */, 1 /* Eco */, 0 /* Auto */};
+    const char* qn[] = {"Good", "Eco", "Auto"};
+    for (int q = 0; q < 3; ++q) {
+        f.r.setPlain(c, "Quality", qs[q]);
+        s.run(0.5);
+        check(std::fabs(s.gain(3000) - 0.125) < 0.02, std::string("safety: Quality ") + qn[q] + " leaves the live script playing (gain 0.125), not the dry sound", std::to_string(s.gain(3000)));
+    }
+    check(t->scriptState(0) == kLive, "safety: and the page still shows it live", msgOf(t, 0));
+
+    // ---- a script that is cheap in the trial and dear later is stopped by the engine, which says why
+    {
+        const std::string D = pathIn(dir, "dear.ember");
+        put(D, src("            count = count + 1.0;\n            y = x * 0.5;\n            if (count > 150000.0) { let mut j: i64 = 0; while (j < 7500) { j = j + 1; } }", "global count: f32 = 0.0;\n"));
+        t->attachScript(0, D.c_str());
+        check(waitFor(t, 0, kLive), "safety: a script that is cheap in the trial is accepted (control)", msgOf(t, 0));
+        const int64 trapsBefore = t->engineTraps();
+        Stream d(p);
+        d.run(1.0);
+        check(t->scriptState(0) == kLive && t->scriptCost(0) < 5000, "safety: control, it is cheap at first", std::to_string(t->scriptCost(0)));
+        d.run(3.0);
+        check(t->engineTraps() > trapsBefore && t->scriptState(0) == kStopped, "safety: a script that stays over the cost limit is stopped", "state " + std::to_string(t->scriptState(0)) + " " + msgOf(t, 0));
+        check(lowerHas(msgOf(t, 0), "too slow"), "safety: and the message says too slow", msgOf(t, 0));
+        d.run(0.5);
+        check(d.finite() && std::fabs(d.gain(3000) - 1.0) < 0.05, "safety: the sound goes on dry after the stop", std::to_string(d.gain(3000)));
+    }
+
+    // ---- saved paths: only a plain .ember file is read, nothing is written to a path the player did not choose
+    {
+        const std::string sub = pathIn(dir, "planted_dir");
+        fs::create_directory(sub);
+        const std::string P = pathIn(sub, "planted.ember");
+        put(P, gainScript("0.5"));
+        Fixture g;
+        if (g.open(c, pathIn(dir, "mine"))) {
+            g.r.setPlain(c, "Limiter", 0);
+            g.t->attachScript(0, P.c_str());
+            check(waitFor(g.t, 0, kLive), "safety: control, the project's script goes live", msgOf(g.t, 0));
+            MemoryStream* st = new MemoryStream;
+            check(g.r.p.comp->getState(st) == kResultOk, "safety: the project is saved");
+            g.close();
+            std::remove(P.c_str());
+            std::remove(sub.c_str());                                      // an empty folder: a plain remove
+            check(!fs::exists(sub), "safety: control, the saved path and its folder are gone");
+            Fixture h;
+            if (h.open(c, pathIn(dir, "mine2"))) {
+                st->rewind();
+                check(h.r.p.comp->setState(st) == kResultOk, "safety: the project loads");
+                h.r.p.setup(2, 48000, 512);
+                check(waitFor(h.t, 0, kMissing), "safety: loaded, the file is missing", std::to_string(h.t->scriptState(0)));
+                h.t->doAction(0 /* EditCopy */, 0);
+                check(!fs::exists(P) && !fs::exists(sub), "safety: EDIT A COPY writes nothing to, and makes no folder at, the path the saved project named", P);
+                std::string logged = readAll(pathIn(dir, "mine2/launch.log"));
+                check(logged.find("planted") == std::string::npos, "safety: and the editor is not opened on that path", logged);
+                check(fs::exists(pathIn(dir, "mine2")), "safety: the copy went to the player's own folder instead");
+                h.close();
+            }
+            st->release();
+        }
+    }
+    {
+        // refused paths: each must read as an error, never be compiled, and OPEN IN MY EDITOR must not launch them
+        struct Hostile { const char* name; std::string path; bool make; };
+        const std::string big = pathIn(dir, "big.ember");
+        { std::ofstream o(big, std::ios::binary); std::string line(1000, '/'); for (int k = 0; k < 3000; ++k) o << line << "\n"; }
+        const std::string bat = pathIn(dir, "evil.bat");
+        { std::ofstream o(bat); o << "echo hi\n"; }
+        const std::string exe = pathIn(dir, "evil.exe");
+        { std::ofstream o(exe); o << "MZ"; }
+        std::vector<Hostile> hs = {
+            {"a .bat file", bat, false}, {"an .exe file", exe, false}, {"a folder named like a script", pathIn(dir, "folder.ember"), true},
+            {"a network name", "//server/share/x.ember", false}, {"a device", "/dev/zero", false}, {"no extension", pathIn(dir, "a"), false},
+        };
+#if !defined(_WIN32)
+        const std::string link = pathIn(dir, "zero.ember");
+        std::error_code ec; fs::create_symlink("/dev/zero", link, ec);
+        if (!ec) hs.push_back({"a .ember name that points at /dev/zero", link, false});
+#endif
+        fs::create_directory(pathIn(dir, "folder.ember"));
+        fs::create_directory(pathIn(dir, "hostile"));
+        for (const Hostile& h : hs) {
+            Fixture g;
+            if (!g.open(c, pathIn(dir, "hostile"))) { fail("safety: hostile fixture", "could not create"); continue; }
+            g.r.setPlain(c, "Limiter", 0);
+            const auto t0 = std::chrono::steady_clock::now();
+            g.t->attachScript(0, h.path.c_str());
+            g.t->waitScripts(3000);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            check(g.t->scriptState(0) == kError && g.t->scriptCompiles() == 0, std::string("safety: ") + h.name + " is refused and never compiled", "state " + std::to_string(g.t->scriptState(0)) + " " + msgOf(g.t, 0));
+            check(ms < 5000, std::string("safety: ") + h.name + " is refused at once, nothing is read to the end", std::to_string(ms));
+            std::remove(pathIn(pathIn(dir, "hostile"), "launch.log").c_str());
+            g.t->doAction(1 /* OpenInEditor */, 0);
+            check(readAll(pathIn(pathIn(dir, "hostile"), "launch.log")).empty(), std::string("safety: OPEN IN MY EDITOR does not launch ") + h.name);
+            g.close();
+        }
+        // control: the same call on a plain .ember file does launch (so the checks above could have failed)
+        {
+            Fixture g;
+            if (g.open(c, pathIn(dir, "hostile"))) {
+                std::remove(pathIn(pathIn(dir, "hostile"), "launch.log").c_str());
+                g.t->attachScript(0, A.c_str());
+                g.t->doAction(1 /* OpenInEditor */, 0);
+                check(readAll(pathIn(pathIn(dir, "hostile"), "launch.log")).find("a.ember") != std::string::npos, "safety: control, OPEN IN MY EDITOR launches a plain .ember file");
+                g.close();
+            }
+        }
+        // a script file over the size limit is refused as too big, read only up to the limit (control: a normal file is not)
+        Fixture g;
+        if (g.open(c, pathIn(dir, "hostile"))) {
+            g.r.setPlain(c, "Limiter", 0);
+            g.t->attachScript(0, big.c_str());
+            g.t->waitScripts(3000);
+            check(g.t->scriptState(0) == kError && lowerHas(msgOf(g.t, 0), "too big"), "safety: a file over the size limit is refused as too big", msgOf(g.t, 0));
+            g.close();
+        }
+    }
+    f.close();
+}

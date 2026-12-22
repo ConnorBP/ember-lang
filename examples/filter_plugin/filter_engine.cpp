@@ -51,6 +51,7 @@ struct Engine::Impl {
         int type {0};
         bool eco {false};
         bool broken {false};
+        int slow {0};                        // script calls in a row that cost more than a slot may spend
         std::uint64_t runnerVer {0};
         int pad {kSlotLatency};
         Ring<float> ring32;
@@ -290,22 +291,36 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
             if (sl.phase == Impl::Phase::Steady) {
                 const int nt = m.desiredType[s];
                 const bool scriptNow = nt == 5 && host_ && host_->ready(s);
+                // A script has one runner, so a change of quality cannot fade between two copies of it: the new quality is
+                // handed to the running script in place (it sees the Quality parameter change at once).
+                if (nt == 5 && sl.curType == 5 && m.desiredEco[s] != sl.curEco) { sl.banks[5][sl.curBank].eco = m.desiredEco[s]; sl.curEco = m.desiredEco[s]; }
                 const bool newScript = scriptNow && (sl.curType != 5 || host_->version(s) != sl.banks[5][sl.curBank].runnerVer);
-                if (nt != sl.curType || (sl.curType != 0 && m.desiredEco[s] != sl.curEco) || newScript) {
+                if (nt != sl.curType || (sl.curType != 0 && sl.curType != 5 && m.desiredEco[s] != sl.curEco) || newScript) {
                     int nb = 0;
                     if (nt == sl.curType) nb = 1 - sl.curBank;
+                    else if (nt == 5 && host_) {
+                        // coming back to a script: the bank that still holds the version the page shows (if any)
+                        for (int b = 0; b < 2; ++b) { const Impl::Bank& cand = sl.banks[5][b]; if (cand.runner && cand.runnerVer == host_->version(s)) nb = b; }
+                    }
                     Impl::Bank& bk = sl.banks[nt][nb];
                     bool go = true;
                     if (nt == 5) {
                         if (ScriptRunner* r = scriptNow ? host_->take(s) : nullptr) {
                             if (bk.runner) host_->giveBack(s, bk.runner);
                             bk.runner = r; bk.runnerVer = r->ver;
-                            bk.pad = std::max(0, kSlotLatency - std::min(r->lat, kMaxScriptLatency));
-                            scriptLat_[s].store(std::min(r->lat, kMaxScriptLatency), std::memory_order_relaxed);
-                        } else if (nt == sl.curType && !(m.desiredEco[s] != sl.curEco)) go = false;   // nothing new to swap in
+                        } else if (nt == sl.curType) go = false;     // nothing new to swap in
+                        else if (bk.runner && (!host_ || bk.runnerVer != host_->version(s))) {
+                            // an old version: never play it. Hand it back and ask the worker to publish the current one again.
+                            if (host_) { host_->giveBack(s, bk.runner); host_->republish(s); }
+                            bk.runner = nullptr; bk.runnerVer = 0;
+                        }
+                        if (go && bk.runner) {
+                            bk.pad = std::max(0, kSlotLatency - std::min(bk.runner->lat, kMaxScriptLatency));
+                            scriptLat_[s].store(std::min(bk.runner->lat, kMaxScriptLatency), std::memory_order_relaxed);
+                        }
                     }
                     if (go) {
-                        bk.broken = false; bk.clearRings(); bk.eco = m.desiredEco[s];
+                        bk.broken = false; bk.slow = 0; bk.clearRings(); bk.eco = m.desiredEco[s];
                         if (nt != 5) bk.pad = nt == 0 ? kSlotLatency : (bk.eco ? kSlotLatency : 0);
                         else if (!bk.runner) bk.pad = kSlotLatency;
                         if (bk.inst) bk.inst->reset();
@@ -332,6 +347,16 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
                         if (host_) host_->reportStopped(s, r.lastTrapText());
                         delayThrough<T>(bankRing<T>(bk), kPadRing, kSlotLatency, nch, ip, op, len);
                         return;
+                    }
+                    // What the script really cost, against the trial's limit (scaled to this sample rate). A script that was cheap
+                    // in the trial and is dear now (its cost depends on the input or on a setting) is stopped after a few calls.
+                    if (len >= 16) {
+                        if (double(r.lastUnits()) / double(len) > maxUnitsPerSample(sr_)) {
+                            if (++bk.slow >= kSlowBlocksToStop) {
+                                bk.broken = true; traps_.fetch_add(1, std::memory_order_relaxed);
+                                if (host_) host_->reportStopped(s, "TOO SLOW: IT COSTS MORE THAN A SLOT MAY SPEND");
+                            }
+                        } else bk.slow = 0;
                     }
                     const T* fo2[2] = {fo[0], fo[1]};
                     delayThrough<T>(bankRing<T>(bk), kPadRing, bk.pad, nch, fo2, op, len);

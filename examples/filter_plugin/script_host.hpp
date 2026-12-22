@@ -37,6 +37,10 @@ namespace fp {
 inline constexpr std::int64_t kBudgetPerSample = 300000;
 inline constexpr std::int64_t kBudgetBase = 200000;
 inline constexpr double kMaxUnitsPerSample = 150000.0;       // the trial refuses anything dearer
+// The same limit at another sample rate: the time a sample may take shrinks as the rate grows. Used by the trial and by the
+// audio thread, which stops a script that stays over it (see Engine).
+inline double maxUnitsPerSample(double rate) { return kMaxUnitsPerSample * 48000.0 / (rate < 32000.0 ? 32000.0 : rate > 192000.0 ? 192000.0 : rate); }
+inline constexpr int kSlowBlocksToStop = 4;                 // calls in a row over the limit before the audio thread stops a script
 inline constexpr std::size_t kMaxScriptBytes_() { return 256 * 1024; }
 inline constexpr int kMaxScriptLatency = 35;                // a slot has 35 samples of latency to give
 
@@ -45,7 +49,8 @@ class ScriptRunner {
 public:
     struct Param { std::string name, units; double lo {0}, hi {1}, def {0}; int knob {-1}; int named {0}; };   // named: see script_host.cpp
     ~ScriptRunner();
-    static std::unique_ptr<ScriptRunner> compile(const std::string& source, const std::string& path, std::string& error, int& errorLine);
+    // `blocked` (if given) is set when the system refused executable memory: a refusal by the host, not a mistake in the script.
+    static std::unique_ptr<ScriptRunner> compile(const std::string& source, const std::string& path, std::string& error, int& errorLine, bool* blocked = nullptr);
 
     bool process32(ember::ext_audio::AudioContext& c, std::int64_t frames) noexcept;
     bool process64(ember::ext_audio::AudioContext& c, std::int64_t frames) noexcept;
@@ -89,7 +94,9 @@ public:
     void setLauncherLog(const std::string& file) { std::lock_guard<std::mutex> g(mu_); launcherLog_ = file; }
     void setRate(double r) { rate_.store(r); }
     // Start watching `path` for a slot. `projectSource` is the copy saved in the project (may be empty).
-    void attach(int slot, const std::string& path, const std::string& projectSource);
+    // `chosenByPlayer`: the path was made or picked by the player in this session. A path that comes out of a saved project
+    // (false) is read if it is a .ember file, but never written to and never opened with anything but the text editor.
+    void attach(int slot, const std::string& path, const std::string& projectSource, bool chosenByPlayer = false);
     void detach(int slot);
     std::string path(int slot) const;
     std::string projectSource(int slot) const;      // what plays now (the last good source); for saving into the project
@@ -127,7 +134,7 @@ private:
         long savedAt {0};
         double compileMs {0}, cost {0};
         std::uint64_t verSeq {0};
-        bool awaitingChoice {false}, attached {false}, fileSeen {false}, projectLoaded {false}, freshAttach {false}, defaultsDue {false};
+        bool pathChosen {false}, awaitingChoice {false}, attached {false}, fileSeen {false}, projectLoaded {false}, freshAttach {false}, defaultsDue {false};
         std::vector<ScriptParamInfo> params;
         std::unique_ptr<ScriptRunner> probe;
         std::atomic<ScriptRunner*> pending {nullptr};

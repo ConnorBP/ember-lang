@@ -6,6 +6,7 @@
 #include "ext_audio.hpp"
 #include "filter_curve.hpp"
 #include "filter_params.hpp"
+#include "jit_memory.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -92,12 +93,51 @@ std::string plainMessage(const std::string& e) {
     return m.size() > 90 ? m.substr(0, 90) : m;
 }
 
-std::string slurp(const std::string& path, bool& ok) {
+// Reads at most `limit` + 1 bytes: a file that is longer reads as longer than the limit, however long it really is.
+std::string slurp(const std::string& path, bool& ok, std::size_t limit = 256 * 1024) {
     std::ifstream f(path, std::ios::binary);
     ok = bool(f);
     if (!ok) return {};
-    std::ostringstream ss; ss << f.rdbuf();
-    return ss.str();
+    std::string out;
+    char buf[8192];
+    while (out.size() <= limit && f) {
+        const std::size_t want = std::min(sizeof buf, limit + 1 - out.size());
+        f.read(buf, std::streamsize(want));
+        const std::streamsize got = f.gcount();
+        if (got <= 0) break;
+        out.append(buf, std::size_t(got));
+    }
+    return out;
+}
+
+// What a path from a saved project may be: a plain file called *.ember on a local disk. No network (UNC) names, no devices,
+// no streams, no folders, no program files.
+enum class PathKind { Ok, Missing, Refused };
+
+bool nameAllowed(const std::string& path) {
+    if (path.empty() || path.find('\0') != std::string::npos) return false;
+    auto sep = [](char c) { return c == '/' || c == '\\'; };
+    if (path.size() >= 2 && sep(path[0]) && sep(path[1])) return false;           // a network (UNC) or device name
+    const std::size_t dot = path.rfind('.');
+    const std::size_t slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash) || lowerOf(path.substr(dot)) != ".ember") return false;
+    std::string stem = lowerOf(path.substr(slash == std::string::npos ? 0 : slash + 1));
+    stem = stem.substr(0, stem.size() - 6);
+    for (const char* r : {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+                          "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"})
+        if (stem == r) return false;
+#if defined(_WIN32)
+    if (path.find(':', 2) != std::string::npos || path.find('"') != std::string::npos) return false;    // alternate data streams
+#endif
+    return true;
+}
+
+PathKind checkPath(const std::string& path) {
+    if (!nameAllowed(path)) return PathKind::Refused;
+    std::error_code ec;
+    const auto st = std::filesystem::status(path, ec);
+    if (ec || st.type() == std::filesystem::file_type::not_found) return PathKind::Missing;
+    return st.type() == std::filesystem::file_type::regular ? PathKind::Ok : PathKind::Refused;
 }
 
 } // namespace
@@ -110,6 +150,9 @@ struct ScriptRunner::Impl {
     int trap {0};
     bool call(ember::context_t& ctx, void* entry, bool two, std::int64_t a, std::int64_t b, std::int64_t budget, std::int64_t* result, std::int64_t& used) noexcept {
         if (!entry) return false;
+        // natives that take the audio context refuse any pointer but the one passed in for this call (a script that passes
+        // `i + 1` must stop with a plain error, not take the host down)
+        ember::ext_audio::ScopedContextGuard guard(two ? reinterpret_cast<const ember::ext_audio::AudioContext*>(a) : nullptr);
         ctx.budget_remaining = budget;
         ctx.call_depth = 0;
         ctx.catch_depth = 0;
@@ -138,11 +181,19 @@ ScriptRunner::~ScriptRunner() = default;
 // compiled code needs none of it.)
 static std::mutex& compileLock() { static std::mutex m; return m; }
 
-std::unique_ptr<ScriptRunner> ScriptRunner::compile(const std::string& source, const std::string& path, std::string& error, int& errorLine) {
+std::unique_ptr<ScriptRunner> ScriptRunner::compile(const std::string& source, const std::string& path, std::string& error, int& errorLine, bool* blocked) {
     std::lock_guard<std::mutex> compileGuard(compileLock());
     errorLine = 0;
+    if (blocked) *blocked = false;
     if (source.empty()) { error = "THE FILE IS EMPTY"; return nullptr; }
     if (source.size() > kMaxScriptBytes_()) { error = "THE FILE IS TOO BIG"; return nullptr; }
+    // Does this host give out executable memory at all? Asked of the memory call itself (one small page, freed at once), so a
+    // refusal is told apart from a script whose error text happens to contain a word.
+    {
+        void* page = ember::alloc_executable(std::vector<std::uint8_t>(16, 0));
+        if (!page) { if (blocked) *blocked = true; error = "THIS HOST DOES NOT ALLOW NEW CODE"; return nullptr; }
+        ember::free_executable(page);
+    }
     std::unique_ptr<ScriptRunner> r(new ScriptRunner);
     std::string e;
     bool ok = false;
@@ -268,7 +319,8 @@ bool ScriptRunner::trial(double rate, std::string& why, double& unitsPerSample) 
     for (std::size_t i = 0; i < params_.size() && i < std::size_t(kMaxIds); ++i) pv[i] = params_[i].hi;
     if (!runBlocks(2, 3, "a loud square at full settings")) return false;
     unitsPerSample = worst;
-    if (worst > kMaxUnitsPerSample) { why = "TOO SLOW: " + std::to_string(int(worst)) + " UNITS A SAMPLE, THE LIMIT IS " + std::to_string(int(kMaxUnitsPerSample)); return false; }
+    const double limit = maxUnitsPerSample(rate);
+    if (worst > limit) { why = "TOO SLOW: " + std::to_string(int(worst)) + " UNITS A SAMPLE, THE LIMIT IS " + std::to_string(int(limit)); return false; }
     reset();
     return true;
 }
@@ -361,7 +413,8 @@ bool ScriptHost::compileAndPublish(int slot, const std::string& source, bool fro
     { std::lock_guard<std::mutex> g(mu_); path = s.path; }
     const auto t0 = std::chrono::steady_clock::now();
     std::string err; int line = 0;
-    auto r1 = ScriptRunner::compile(source, path, err, line);
+    bool blocked = false;
+    auto r1 = ScriptRunner::compile(source, path, err, line, &blocked);
     { std::lock_guard<std::mutex> g(mu_); ++counters_.compiles; }
     auto reject = [&](const std::string& msg, int ln) {
             std::lock_guard<std::mutex> g(mu_);
@@ -371,8 +424,7 @@ bool ScriptHost::compileAndPublish(int slot, const std::string& source, bool fro
         setState(s, ScriptInfo::Error, msg, ln);
     };
     if (!r1) {
-        // a refusal by the system to give executable memory reads as such
-        const bool blocked = err.find("executable") != std::string::npos || err.find("mmap") != std::string::npos || err.find("alloc") != std::string::npos;
+        // a refusal by the system to give executable memory reads as such (told by the memory call, not by the error text)
         if (blocked) { std::lock_guard<std::mutex> g(mu_); s.rejected = source; setState(s, ScriptInfo::Blocked, "THIS HOST DOES NOT ALLOW NEW CODE"); return false; }
         reject(err, line);
         return false;
@@ -435,8 +487,15 @@ void ScriptHost::passSlot(int slot) {
         if (!live.empty()) compileAndPublish(slot, live, false);
     }
     if (path.empty()) return;
-    bool ok = false;
-    std::string content = slurp(path, ok);
+    const PathKind pk = checkPath(path);
+    if (pk == PathKind::Refused) {
+        std::lock_guard<std::mutex> g(mu_);
+        const char* msg = "ONLY A .EMBER FILE CAN BE A SCRIPT";
+        if (s.state != ScriptInfo::Error || s.message != msg || s.errorLine != 0) setState(s, ScriptInfo::Error, msg);
+        return;
+    }
+    bool ok = pk == PathKind::Ok;
+    std::string content = ok ? slurp(path, ok, kMaxScriptBytes_()) : std::string();
     if (!ok) {
         std::lock_guard<std::mutex> g(mu_);
         if (!s.live.empty() && s.state != ScriptInfo::Missing && s.state != ScriptInfo::Blocked) setState(s, ScriptInfo::Missing, "FILE NOT FOUND: THE PROJECT'S COPY IS PLAYING");
@@ -477,12 +536,12 @@ void ScriptHost::passSlot(int slot) {
     compileAndPublish(slot, content, true);
 }
 
-void ScriptHost::attach(int slot, const std::string& path, const std::string& projectSource) {
+void ScriptHost::attach(int slot, const std::string& path, const std::string& projectSource, bool chosenByPlayer) {
     if (slot < 0 || slot >= kSlots) return;
     {
         std::lock_guard<std::mutex> g(mu_);
         Slot& s = slots_[std::size_t(slot)];
-        s.path = path; s.attached = true;
+        s.path = path; s.attached = true; s.pathChosen = chosenByPlayer;
         s.lastRead.clear(); s.rejected.clear(); s.errorSource.clear(); s.awaitingChoice = false; s.fileSeen = false; s.projectLoaded = false;
         s.projectPending = projectSource;
         s.freshAttach = projectSource.empty(); s.defaultsDue = false;
@@ -643,11 +702,12 @@ std::string uniquePath(const std::string& folder, const std::string& stem) {
 }
 
 void ScriptHost::launch(const std::string& path, const std::string& logFile) {
+    // Only a plain *.ember file is ever handed to an editor, and always to a text editor: never "open" on a path, which on
+    // Windows would run an .exe or .bat that a saved project had named.
+    if (checkPath(path) != PathKind::Ok) return;
     if (!logFile.empty()) { std::ofstream f(logFile, std::ios::app); f << path << "\n"; return; }
 #if defined(_WIN32)
-    // ".ember" has no program of its own on a fresh Windows: when "open" finds none, Notepad takes the file
-    const auto r = reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-    if (r <= 32) ShellExecuteA(nullptr, "open", "notepad.exe", ("\"" + path + "\"").c_str(), nullptr, SW_SHOWNORMAL);
+    ShellExecuteA(nullptr, "open", "notepad.exe", ("\"" + path + "\"").c_str(), nullptr, SW_SHOWNORMAL);
 #else
     std::string q = "'";
     for (char c : path) { if (c == '\'') q += "'\\''"; else q += c; }
@@ -668,9 +728,10 @@ std::string ScriptHost::editCopy(int slot, const std::string& folder, const std:
     std::error_code ec;
     // a script whose file went missing: put its project copy back where it was
     {
-        std::string p, live; ScriptInfo::State st;
-        { std::lock_guard<std::mutex> g(mu_); p = slots_[std::size_t(slot)].path; live = slots_[std::size_t(slot)].live; st = slots_[std::size_t(slot)].state; }
-        if (st == ScriptInfo::Missing && !p.empty() && !live.empty()) {
+        std::string p, live; ScriptInfo::State st; bool chosen;
+        { std::lock_guard<std::mutex> g(mu_); p = slots_[std::size_t(slot)].path; live = slots_[std::size_t(slot)].live; st = slots_[std::size_t(slot)].state; chosen = slots_[std::size_t(slot)].pathChosen; }
+        // only a path the player made or picked in this session is written to; one that came out of a saved project is not
+        if (st == ScriptInfo::Missing && chosen && nameAllowed(p) && !live.empty()) {
             std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
             std::ofstream(p, std::ios::binary | std::ios::trunc) << live;
             launch(p, log);
@@ -684,7 +745,7 @@ std::string ScriptHost::editCopy(int slot, const std::string& folder, const std:
     const std::string p = uniquePath(folder, "my_" + lowerOf(baseName));
     if (p.empty()) return {};
     { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << source; if (!f) return {}; }
-    attach(slot, p, "");
+    attach(slot, p, "", true);
     launch(p, log);
     return p;
 }
@@ -699,7 +760,7 @@ std::string ScriptHost::newFromTemplate(int slot, const std::string& folder) {
     const std::string p = uniquePath(folder, "my_script");
     if (p.empty()) return {};
     { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << templateSource(); if (!f) return {}; }
-    attach(slot, p, "");
+    attach(slot, p, "", true);
     launch(p, log);
     return p;
 }
@@ -714,8 +775,8 @@ void ScriptHost::keepThis(int slot) {
     if (slot < 0 || slot >= kSlots) return;
     std::string p;
     { std::lock_guard<std::mutex> g(mu_); p = slots_[std::size_t(slot)].path; }
-    bool ok = false;
-    const std::string content = slurp(p, ok);
+    bool ok = checkPath(p) == PathKind::Ok;
+    const std::string content = ok ? slurp(p, ok, kMaxScriptBytes_()) : std::string();
     std::lock_guard<std::mutex> g(mu_);
     Slot& s = slots_[std::size_t(slot)];
     s.awaitingChoice = false; s.rejected = ok ? content : std::string();
