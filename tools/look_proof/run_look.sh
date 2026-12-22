@@ -1,10 +1,10 @@
 #!/bin/bash
 # Ember screen look test for the Gaminja ANS13. Run it with no arguments:   bash run_look.sh
-# It takes under two minutes. It stops the menu (EmulationStation), times today's soft look and the cheaper one on the Mali GPU (the
-# screen stays dark, then shows both looks for some seconds), and starts the menu again if it was running, also after an error, a
-# timeout or a dropped connection. The result is look.log beside this script; pictures/ holds both looks of eight scenes.
+# It takes under two minutes. It stops the menu (EmulationStation), times the soft look made in four ways on the Mali GPU (the
+# screen stays dark, then shows them for some seconds each), and starts the menu again if it was running, also after an error, a
+# timeout or a dropped connection. The result is look_round2.log beside this script; pictures2/ holds the looks of eight scenes.
 cd "$(dirname "$0")" || exit 1
-LOG="$PWD/look.log"
+LOG="$PWD/look_round2.log"
 LIMIT=112      # seconds; the program itself stops measuring at 95
 for p in /proc/[0-9]*; do            # by the program a process runs, not by words in its command line
   n=$(readlink "$p/exe" 2>/dev/null); n=${n##*/}
@@ -26,9 +26,9 @@ trap 'exit 129' HUP INT TERM
   for d in /sys/class/devfreq/*; do [ -f "$d/cur_freq" ] && echo "devfreq $d governor=$(cat "$d/governor") cur=$(cat "$d/cur_freq")"; done
 } > "$LOG" 2>&1
 [ "$MENU" = 1 ] && { systemctl stop emustation; sleep 1; }
-mkdir -p pictures
+mkdir -p pictures2
 chmod +x ./look_proof 2>/dev/null
-./look_proof --window --budget 95 --scenes scenes.bin --ppm pictures >> "$LOG" 2>&1 &
+./look_proof --window --budget 95 --scenes scenes.bin --ppm pictures2 >> "$LOG" 2>&1 &
 CHILD=$!
 i=0
 while kill -0 "$CHILD" 2>/dev/null; do

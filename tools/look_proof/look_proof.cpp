@@ -1,6 +1,6 @@
 // look_proof - today's screen look against cheaper ones: the cost of every pass and the difference of every picture.
 //   look_proof --scenes FILE [--window] [--budget SECONDS] [--frames N] [--size WxH] [--ppm DIR] [--only a,b,...]
-//   look_proof --scenes FILE --compare WxH[,WxH...] [--looks soft,glow,...] [--ppm DIR] [--variant full|early|...]     (a PC job)
+//   look_proof --scenes FILE --compare WxH[,WxH...] [--looks soft,glow,...] [--ppm DIR] [--variant step1|five|cpu] [--against today]     (a PC job)
 // tools/look_proof/today is the display as it was before this work, kept so the two can always be compared.
 #include <SDL.h>
 
@@ -9,36 +9,38 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <string>
 #include <vector>
 
 #define private public
+#include "display_gl.hpp"
 #include "today/today_gl.hpp"
 #undef private
+#include "halo_cpu.hpp"
 
 using namespace ember::display;
 typedef gl::GLuint GLuint;
 typedef gl::GLint GLint;
 typedef gl::GLsizei GLsizei;
 typedef gl::GLenum GLenum;
-#include "variants.inc"
+#include "merged.inc"
 
 static gl::Gles2 g;
 struct Extra {
   void(EMBER_GLAPI* Finish)(void) = nullptr;
   void(EMBER_GLAPI* Flush)(void) = nullptr;
-  void(EMBER_GLAPI* BufferSubData)(GLenum, ptrdiff_t, ptrdiff_t, const void*) = nullptr;
-  void(EMBER_GLAPI* GenQueries)(GLsizei, GLuint*) = nullptr;
-  void(EMBER_GLAPI* BeginQuery)(GLenum, GLuint) = nullptr;
-  void(EMBER_GLAPI* EndQuery)(GLenum) = nullptr;
-  void(EMBER_GLAPI* GetQueryObjectuiv)(GLuint, GLenum, GLuint*) = nullptr;
+  void(EMBER_GLAPI* Enable)(GLenum) = nullptr;
+  void(EMBER_GLAPI* Uniform1fv)(GLint, GLsizei, const float*) = nullptr;
+  void(EMBER_GLAPI* Discard)(GLenum, GLsizei, const GLenum*) = nullptr;
 } x;
 
 static double now_ms() {
   static const double f = 1000.0 / (double)SDL_GetPerformanceFrequency();
   return (double)SDL_GetPerformanceCounter() * f;
 }
+static double cpu_ms(clockid_t c) { timespec t; clock_gettime(c, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static std::string read_line(const std::string& path) {
   FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return "";
@@ -95,141 +97,157 @@ static std::vector<Scene> load_scenes(const std::string& path) {
   return out;
 }
 
-// ------------------------------------------------------------------ the trial look
+// ------------------------------------------------------------------ targets
 struct Rect { int x, y, w, h; };
 struct Fbo { GLuint fbo = 0, tex = 0; int w = 0, h = 0; };
-static Fbo make_fbo(int w, int h, GLenum filter) {
+static GLuint make_tex(int w, int h, GLenum filter, GLenum fmt = gl::RGBA, GLenum type = gl::UNSIGNED_BYTE) {
+  GLuint t = 0;
+  g.GenTextures(1, &t); g.BindTexture(gl::TEXTURE_2D, t);
+  g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, (GLint)filter); g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, (GLint)filter);
+  g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, (GLint)gl::CLAMP_TO_EDGE); g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, (GLint)gl::CLAMP_TO_EDGE);
+  g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+  g.TexImage2D(gl::TEXTURE_2D, 0, (GLint)fmt, w, h, 0, fmt, type, nullptr);
+  return t;
+}
+static Fbo make_fbo(int w, int h, GLenum filter, bool rgb565 = false) {
   Fbo f;
   f.w = w; f.h = h;
   g.ActiveTexture(gl::TEXTURE0);
-  g.GenTextures(1, &f.tex); g.BindTexture(gl::TEXTURE_2D, f.tex);
-  g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, (GLint)filter); g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, (GLint)filter);
-  g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, (GLint)gl::CLAMP_TO_EDGE); g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, (GLint)gl::CLAMP_TO_EDGE);
-  g.TexImage2D(gl::TEXTURE_2D, 0, (GLint)gl::RGBA, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
+  f.tex = rgb565 ? make_tex(w, h, filter, 0x1907, 0x8363) : make_tex(w, h, filter);   // RGB, UNSIGNED_SHORT_5_6_5
   g.GenFramebuffers(1, &f.fbo); g.BindFramebuffer(gl::FRAMEBUFFER, f.fbo);
   g.FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, f.tex, 0);
   if (g.CheckFramebufferStatus(gl::FRAMEBUFFER) != gl::FRAMEBUFFER_COMPLETE) std::printf("FAIL framebuffer %dx%d\n", w, h);
   return f;
 }
-static void into(const Fbo& f) { g.BindFramebuffer(gl::FRAMEBUFFER, f.fbo); g.Viewport(0, 0, f.w, f.h); g.ClearColor(0, 0, 0, 1); g.Clear(gl::COLOR_BUFFER_BIT); }
+static void bare(const Fbo& to) {
+  g.BindFramebuffer(gl::FRAMEBUFFER, to.fbo); g.Viewport(0, 0, to.w, to.h);
+  g.ClearColor(11.0f / 255.0f, 14.0f / 255.0f, 20.0f / 255.0f, 1.0f); g.Clear(gl::COLOR_BUFFER_BIT);
+}
+static GLuint make_prog(const std::string& vs, const std::string& fs) {
+  const double t0 = now_ms();
+  GLuint s[2] = {0, 0};
+  for (int i = 0; i < 2; ++i) {
+    s[i] = g.CreateShader(i ? gl::FRAGMENT_SHADER : gl::VERTEX_SHADER);
+    const char* p = i ? fs.c_str() : vs.c_str();
+    g.ShaderSource(s[i], 1, &p, nullptr); g.CompileShader(s[i]);
+    GLint ok = 0; g.GetShaderiv(s[i], gl::COMPILE_STATUS, &ok);
+    if (!ok) { char log[4096] = {}; g.GetShaderInfoLog(s[i], sizeof log - 1, nullptr, log); std::printf("FAIL compile\n%s\n%s\n", p, log); std::exit(3); }
+  }
+  const GLuint id = g.CreateProgram();
+  g.AttachShader(id, s[0]); g.AttachShader(id, s[1]); g.BindAttribLocation(id, 0, "a_pos"); g.BindAttribLocation(id, 1, "a_loc"); g.LinkProgram(id);
+  GLint ok = 0; g.GetProgramiv(id, gl::LINK_STATUS, &ok);
+  if (!ok) { char log[4096] = {}; g.GetProgramInfoLog(id, sizeof log - 1, nullptr, log); std::printf("FAIL link %s\n", log); std::exit(3); }
+  std::printf("COMPILE %.1f ms\n", now_ms() - t0);
+  return id;
+}
+static std::string swap_all(std::string s, const std::string& a, const std::string& b) {
+  for (size_t i = 0; (i = s.find(a, i)) != std::string::npos; i += b.size()) s.replace(i, a.size(), b);
+  return s;
+}
 
-struct Trial {
-  today::DisplayGl* d = nullptr;   // its uploads, bloom passes and border texture are used as they are
-  GLuint cells_p = 0, halo_p = 0, full = 0, early = 0, plain = 0, full_hp = 0, plain_hp = 0, copy = 0, lit = 0, blur_mp = 0;
-  Fbo cells, halo, lit_t;
-  GLuint mesh = 0, strips = 0;
-  int n_mesh = 0;
-  static GLuint prog(const std::string& vs, const std::string& fs) {
-    const double t0 = now_ms();
-    GLuint s[2] = {0, 0};
-    for (int i = 0; i < 2; ++i) {
-      s[i] = g.CreateShader(i ? gl::FRAGMENT_SHADER : gl::VERTEX_SHADER);
-      const char* p = i ? fs.c_str() : vs.c_str();
-      g.ShaderSource(s[i], 1, &p, nullptr); g.CompileShader(s[i]);
-      GLint ok = 0; g.GetShaderiv(s[i], gl::COMPILE_STATUS, &ok);
-      if (!ok) { char log[4096] = {}; g.GetShaderInfoLog(s[i], sizeof log - 1, nullptr, log); std::printf("FAIL compile\n%s\n%s\n", p, log); std::exit(3); }
-    }
-    const GLuint id = g.CreateProgram();
-    g.AttachShader(id, s[0]); g.AttachShader(id, s[1]); g.BindAttribLocation(id, 0, "a_pos"); g.BindAttribLocation(id, 1, "a_loc"); g.LinkProgram(id);
-    GLint ok = 0; g.GetProgramiv(id, gl::LINK_STATUS, &ok);
-    if (!ok) { char log[4096] = {}; g.GetProgramInfoLog(id, sizeof log - 1, nullptr, log); std::printf("FAIL link %s\n", log); std::exit(3); }
-    std::printf("COMPILE %.1f ms\n", now_ms() - t0);
-    return id;
-  }
-  void init(today::DisplayGl& dg) {
-    d = &dg;
-    const std::string cell_head = std::string(today::glsl::kFS_EMIT).substr(0, std::string(today::glsl::kFS_EMIT).find("vec3 em("));   // HEAD + CELL
-    cells_p = prog(today::glsl::kVS, cell_head + kFSCells);
-    halo_p = prog(today::glsl::kVS, std::string(today::glsl::kHEAD) + kFSHalo);
-    full = prog(kVSMesh, kFSFull); early = prog(kVSMesh, kFSEarly); plain = prog(kVSMesh, kFSPlain); copy = prog(kVSMesh, kFSCopy); lit = prog(today::glsl::kVS, std::string(today::glsl::kHEAD) + kFSLit);
-    blur_mp = prog(today::glsl::kVS, kFSBlurMp);
-    full_hp = prog(kVSMeshHp, std::string(today::glsl::kHEAD) + kFSFullHp); plain_hp = prog(kVSMeshHp, std::string(today::glsl::kHEAD) + kFSPlainHp);
-    cells = make_fbo(160, 144, gl::NEAREST); halo = make_fbo(80, 72, gl::LINEAR); lit_t = make_fbo(160, 144, gl::NEAREST);
-    std::vector<float> v;
-    const int T = 8;
-    for (int y = 0; y < 144; y += T) for (int xx = 0; xx < 160; xx += T) {
-      const float q[6][2] = {{0, 0}, {1, 0}, {0, 1}, {0, 1}, {1, 0}, {1, 1}};
-      for (auto& c : q) { v.push_back(xx + c[0] * T); v.push_back(y + c[1] * T); v.push_back(c[0] * T); v.push_back(c[1] * T); }
-    }
-    n_mesh = (int)v.size() / 4;
-    g.GenBuffers(1, &mesh); g.BindBuffer(gl::ARRAY_BUFFER, mesh); g.BufferData(gl::ARRAY_BUFFER, (gl::GLsizeiptr)(v.size() * 4), v.data(), gl::STATIC_DRAW);
-    gl_check("trial init");
-  }
+// ------------------------------------------------------------------ round 2's looks: few passes, nothing set twice
+// Units: 0 picture (index, level), 1 look-up table, 2 light plane, 3 T1 or the CPU's cells, 4 T2, 5 T3, 6 the halo.
+struct Merged {
+  DisplayGl* d = nullptr;           // the product's look: its table, its frame texture and its frame strips are used as they are
+  GLuint p_cells = 0, p_emit = 0, p_one = 0, p_wide = 0, p_halo = 0, p_win = 0, p_flat = 0, c_win = 0, c_flat = 0;
+  GLint at_one[2], at_k = -1, at_level[2], at_plane[2], at_ch[2], at_v[4], at_gap[4];
+  GLuint t_in = 0, ring_cells[3] = {0, 0, 0}, ring_halo[3] = {0, 0, 0};
+  Fbo t1, t2, t3, t4;
+  HaloCpu cpu;
+  std::vector<uint8_t> in = std::vector<uint8_t>(23040 * 2), hal = std::vector<uint8_t>(80 * 72 * 4);
+  std::vector<uint32_t> cel = std::vector<uint32_t>(23040);
+  int turn = 0, copies = 1;
+  double cpu_ms = 0;
   GLint U(GLuint p, const char* n) { return g.GetUniformLocation(p, n); }
-  void quad() { d->bind_quad(); g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4); }
-  void cells_pass(const PassPlan& pl, const Fbo& to) {
-    into(to); g.UseProgram(cells_p);
-    d->bind(0, d->t_idx_); d->bind(1, d->t_lut_); d->bind(2, d->t_lvl_);
-    g.Uniform1i(U(cells_p, "u_idx"), 0); g.Uniform1i(U(cells_p, "u_lut"), 1); g.Uniform1i(U(cells_p, "u_lvl"), 2);
-    g.Uniform1f(U(cells_p, "u_level"), (float)pl.u_level); g.Uniform1f(U(cells_p, "u_plane"), (float)pl.u_plane);
-    g.Uniform1f(U(cells_p, "u_vig"), pl.u_fx > 0 ? (float)pl.u_vig : 0.f); g.Uniform1f(U(cells_p, "u_gain"), (float)pl.u_gain);
-    quad();
-  }
-  void bloom(const PassPlan& pl) {
-    d->bind_quad();
-    d->bind(0, d->t_idx_); d->bind(1, d->t_lut_); d->bind(2, d->t_lvl_);
-    d->into(d->A_.fbo, 80, 72); g.UseProgram(d->emit_.id); d->cell_uniforms(d->emit_, pl.u_level, pl.u_plane); g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4);
-    d->blur(d->A_, d->B_, pl.blur[0]); d->blur(d->B_, d->A_, pl.blur[1]);
-    if (pl.wide) { d->blur(d->A_, d->C_, pl.blur[2]); d->blur(d->C_, d->D_, pl.blur[3]); }
-  }
-  double halo_scale = 1;           // the halo texture holds light / halo_scale
-  void halo_pass(const PassPlan& pl, const Fbo& to) {
-    into(to); g.UseProgram(halo_p);
-    d->bind(3, d->A_.tex); d->bind(4, pl.wide ? d->D_.tex : d->t_black_);
-    g.Uniform1i(U(halo_p, "u_b1"), 3); g.Uniform1i(U(halo_p, "u_b2"), 4);
-    g.Uniform1f(U(halo_p, "u_k1"), (float)(pl.u_k1 / halo_scale)); g.Uniform1f(U(halo_p, "u_k2"), (float)(pl.u_k2 / halo_scale));
-    quad();
-  }
-  // the picture into the framebuffer and viewport in force
-  void window(GLuint p, const PassPlan& pl, GLuint cells_tex, bool as_quad = false) {
-    g.UseProgram(p);
-    d->bind(0, cells_tex); d->bind(3, halo.tex);
-    g.Uniform1i(U(p, "u_cells"), 0); g.Uniform1i(U(p, "u_halo"), 3);
-    const double gap = pl.u_fx > 0 ? pl.u_gap : 0;
-    g.Uniform4f(U(p, "u_gap"), (float)(1.0 / pl.u_s), (float)(1 - gap), (float)std::sqrt(1 - gap), (float)halo_scale);
-    g.Uniform4f(U(p, "u_look"), pl.u_fx > 0 ? (float)pl.u_vig : 0.f, (float)pl.u_gain, 0, 0);
-    if (as_quad) { quad(); return; }
-    g.BindBuffer(gl::ARRAY_BUFFER, mesh);
-    g.EnableVertexAttribArray(0); g.EnableVertexAttribArray(1);
-    g.VertexAttribPointer(0, 2, gl::FLOAT, 0, 16, nullptr); g.VertexAttribPointer(1, 2, gl::FLOAT, 0, 16, (const void*)8);
-    g.DrawArrays(4 /* TRIANGLES */, 0, n_mesh);
-    d->bind_quad();
-  }
-  void border(int W, int H, const Rect& r) {   // the frame, only where the picture is not
-    if (!d->has_border_) return;
-    g.UseProgram(d->blit_.id);
-    d->bind_quad();
-    const Rect s[4] = {{0, 0, W, r.y}, {0, r.y + r.h, W, H - r.y - r.h}, {0, r.y, r.x, r.h}, {r.x + r.w, r.y, W - r.x - r.w, r.h}};
-    for (const Rect& q : s) {
-      if (q.w <= 0 || q.h <= 0) continue;
-      g.Viewport(q.x, H - q.y - q.h, q.w, q.h);
-      const float xf[4] = {(float)q.w / W, -(float)q.h / H, (float)q.x / W, (float)(q.y + q.h) / H};
-      d->blit(d->border_tex_, xf);
+  void bind(int u, GLuint t) { g.ActiveTexture(gl::TEXTURE0 + (GLenum)u); g.BindTexture(gl::TEXTURE_2D, t); }
+  void init(DisplayGl& dg) {
+    d = &dg;
+    std::string cell = std::string(glsl::kFS_EMIT);
+    cell = cell.substr(0, cell.find("vec3 em("));         // HEAD + CELL
+    cell = swap_all(cell, "uniform float u_level, u_plane;", "uniform float u_level, u_plane; uniform vec4 u_ch;");
+    cell = swap_all(cell, "floor(texture2D(u_lvl, (cell + 0.5) / R).r * 255.0 + 0.5)", "floor(dot(texture2D(u_lvl, (cell + 0.5) / R), u_ch) * 255.0 + 0.5)");
+    p_cells = make_prog(glsl::kVS, cell + kMCells); p_emit = make_prog(glsl::kVS, cell + kMEmit);
+    p_one = make_prog(glsl::kVS, kMOne); p_wide = make_prog(glsl::kVS, kMWide); p_halo = make_prog(glsl::kVS, kMHalo);
+    auto atlas = [](const char* fs) { return swap_all(swap_all(fs, "texture2D(u_cells, v_uv)", "texture2D(u_cells, v_cell)"), "vec2 v_uv;", "vec2 v_cell, v_uv;"); };
+    p_win = make_prog(kMVs, atlas(glsl::kFS_WIN)); p_flat = make_prog(kMVs, atlas(glsl::kFS_FLAT));
+    c_win = make_prog(glsl::kVS_WIN, glsl::kFS_WIN); c_flat = make_prog(glsl::kVS_WIN, glsl::kFS_FLAT);
+    const GLuint cp[2] = {p_cells, p_emit}, wp[4] = {p_win, p_flat, c_win, c_flat};
+    for (int i = 0; i < 2; ++i) {
+      g.UseProgram(cp[i]); g.Uniform1i(U(cp[i], "u_idx"), 0); g.Uniform1i(U(cp[i], "u_lut"), 1); g.Uniform1i(U(cp[i], "u_lvl"), 2);
+      at_level[i] = U(cp[i], "u_level"); at_plane[i] = U(cp[i], "u_plane"); at_ch[i] = U(cp[i], "u_ch");
     }
+    for (int i = 0; i < 4; ++i) { g.UseProgram(wp[i]); g.Uniform1i(U(wp[i], "u_cells"), 3); if (!(i & 1)) g.Uniform1i(U(wp[i], "u_halo"), 6); at_v[i] = U(wp[i], "u_v"); at_gap[i] = U(wp[i], "u_gap"); }
+    g.UseProgram(p_one); g.Uniform1i(U(p_one, "u_src"), 3); at_one[0] = U(p_one, "u_dir"); at_one[1] = U(p_one, "u_at");
+    g.UseProgram(p_wide); g.Uniform1i(U(p_wide, "u_src"), 4);
+    g.UseProgram(p_halo); g.Uniform1i(U(p_halo, "u_src"), 4); g.Uniform1i(U(p_halo, "u_c"), 5); at_k = U(p_halo, "u_k");
+    t1 = make_fbo(240, 144, gl::NEAREST); t2 = make_fbo(160, 72, gl::NEAREST); t3 = make_fbo(40, 36, gl::LINEAR); t4 = make_fbo(80, 72, gl::LINEAR);
+    t_in = make_tex(160, 144, gl::NEAREST, 0x190A);         // LUMINANCE_ALPHA
+    for (int i = 0; i < 3; ++i) { ring_cells[i] = make_tex(160, 144, gl::NEAREST); ring_halo[i] = make_tex(80, 72, gl::LINEAR); }
+    gl_check("merged init");
   }
-  static void bare(const Fbo& to) {
-    g.BindFramebuffer(gl::FRAMEBUFFER, to.fbo); g.Viewport(0, 0, to.w, to.h);
-    g.ClearColor(11.0f / 255.0f, 14.0f / 255.0f, 20.0f / 255.0f, 1.0f); g.Clear(gl::COLOR_BUFFER_BIT);
+  void look(const PresetDef& P) {                           // once a look
+    double w1[5], w2[5];
+    gauss9(P.sig1, w1); gauss9(P.sig2, w2);
+    float a[5], b[5];
+    for (int i = 0; i < 5; ++i) { a[i] = (float)w1[i]; b[i] = (float)w2[i]; }
+    for (GLuint p : {p_one, p_wide, p_halo}) { g.UseProgram(p); x.Uniform1fv(U(p, "u_w[0]"), 5, a); if (p != p_one) x.Uniform1fv(U(p, "u_v[0]"), 5, b); }
   }
-  void present(GLuint p, const PassPlan& pl, const Fbo& to, const Rect& r, GLuint cells_tex) {
+  void take() {                                             // the context after someone else used it
+    d->bind_vertices();
+    bind(0, t_in); bind(1, d->t_lut_); bind(2, t_in); bind(3, t1.tex); bind(4, t2.tex); bind(5, t3.tex); bind(6, t4.tex);
+    g.ClearColor(0, 0, 0, 1);
+  }
+  static void into(const Fbo& f) { g.BindFramebuffer(gl::FRAMEBUFFER, f.fbo); g.Clear(gl::COLOR_BUFFER_BIT); }
+  static void part(GLuint p, int px, int py, int w, int h) { g.UseProgram(p); g.Viewport(px, py, w, h); g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4); }
+  void window(int i, const PassPlan& pl, const Fbo& to, const Rect& r) {
     bare(to);
-    border(to.w, to.h, r);
+    if (d->has_border_) d->draw_border(to.w, to.h, r.x, r.y, r.w, r.h);
+    const GLuint wp[4] = {p_win, p_flat, c_win, c_flat};
+    const bool fx = pl.u_fx > 0;
+    const double lit = 1 - (fx ? pl.u_gap : 0.0);
+    g.UseProgram(wp[i]);
+    g.Uniform2f(at_v[i], fx ? (float)pl.u_vig : 0.f, (float)pl.u_gain);
+    g.Uniform4f(at_gap[i], (float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2));
     g.Viewport(r.x, to.h - r.y - r.h, r.w, r.h);
-    window(p, pl, cells_tex);
+    g.DrawArrays(gl::TRIANGLES, 4, d->n_verts_ - 4);
+    g.ClearColor(0, 0, 0, 1);
+  }
+  void frame_gpu(const DrawState& st, const PresetDef& P, const uint8_t* fb, const uint8_t* plane, const Fbo& to, const Rect& r, bool uploaded = false) {
+    const PassPlan pl = plan_passes(st, P, 0, st.fx && glows(d->lut_.data(), fb, st.level, plane));
+    take();
+    if (!uploaded) {
+      if (plane) for (int i = 0; i < 23040; ++i) { in[2 * (size_t)i] = fb[i]; in[2 * (size_t)i + 1] = plane[i]; }
+      else for (int i = 0; i < 23040; ++i) { in[2 * (size_t)i] = fb[i]; in[2 * (size_t)i + 1] = 255; }
+      g.ActiveTexture(gl::TEXTURE0);
+      g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 160, 144, 0x190A, gl::UNSIGNED_BYTE, in.data());
+    }
+    into(t1);
+    for (int i = 0; i < (pl.bloom ? 2 : 1); ++i) {
+      g.UseProgram(i ? p_emit : p_cells);
+      g.Uniform1f(at_level[i], (float)pl.u_level); g.Uniform1f(at_plane[i], plane ? 1.f : 0.f); g.Uniform4f(at_ch[i], 0, 0, 0, 1);
+      if (i) part(p_emit, 160, 0, 80, 72); else part(p_cells, 0, 0, 160, 144);
+    }
+    if (pl.bloom) {
+      into(t2);
+      g.UseProgram(p_one); g.Uniform2f(at_one[0], 1, 0); g.Uniform2f(at_one[1], 0, 0); part(p_one, 0, 0, 80, 72);
+      if (pl.wide) { g.Uniform2f(at_one[0], 0, 1); g.Uniform2f(at_one[1], 80, 0); part(p_one, 80, 0, 80, 72); into(t3); part(p_wide, 0, 0, 40, 36); }
+      into(t4); g.UseProgram(p_halo); g.Uniform2f(at_k, (float)(pl.u_k1 / (pl.u_k1 + pl.u_k2)), (float)(pl.u_k2 / (pl.u_k1 + pl.u_k2))); part(p_halo, 0, 0, 80, 72);
+    }
+    window(pl.bloom ? 0 : 1, pl, to, r);
+  }
+  void frame_cpu(const DrawState& st, const PresetDef& P, const uint8_t* fb, const uint8_t* plane, const Fbo& to, const Rect& r) {
+    const double t0 = now_ms();
+    const bool lit = cpu.cells(d->lut_.data(), fb, st.level, plane, cel.data(), st.fx && (P.k1 > 0 || P.k2 > 0));
+    const PassPlan pl = plan_passes(st, P, 0, lit);
+    if (pl.bloom) cpu.halo(P, pl.u_k1, pl.u_k2, hal.data());
+    cpu_ms = now_ms() - t0;
+    d->bind_vertices();
+    turn = (turn + 1) % copies;
+    bind(3, ring_cells[turn]); g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 160, 144, gl::RGBA, gl::UNSIGNED_BYTE, cel.data());
+    if (pl.bloom) { bind(6, ring_halo[turn]); g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 80, 72, gl::RGBA, gl::UNSIGNED_BYTE, hal.data()); }
+    window(pl.bloom ? 2 : 3, pl, to, r);
   }
 };
-static void upload(today::DisplayGl& d, const Scene& s) {
-  d.bind(0, d.t_idx_); g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 160, 144, gl::LUMINANCE, gl::UNSIGNED_BYTE, s.fb.data());
-  if (s.plane) { d.bind(2, d.t_lvl_); g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 160, 144, gl::LUMINANCE, gl::UNSIGNED_BYTE, s.lp.data()); }
-}
-static bool glows(const today::DisplayGl& d, const Scene& s) {
-  for (int i = 0; i < 23040; ++i) {
-    const int l = s.plane && s.lp[i] <= 100 ? s.lp[i] : s.level;
-    const uint8_t* e = &d.lut_[((128 + (size_t)l) * 16 + (s.fb[i] & 15)) * 4];
-    if (e[0] | e[1] | e[2]) return true;
-  }
-  return false;
-}
 // the frame a shell of this window size draws round the picture: here only its place matters
 static Rect screen_rect(int W, int H) {
   const int s = std::max(1, std::min(W / 160, H / 144));
@@ -271,7 +289,7 @@ static bool in_list(const std::string& l, const std::string& s) { return l.empty
 int main(int argc, char** argv) {
   bool window = false;
   double budget = 0;
-  std::string scenes_f, ppm, only, compare, looks = "off,crisp,soft,glow", variant = "early";
+  std::string scenes_f, ppm, only, compare, looks = "off,crisp,soft,glow", variant = "step1", against = "today";
   int win_w = 720, win_h = 720;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -283,6 +301,7 @@ int main(int argc, char** argv) {
     else if (a == "--compare") compare = next();
     else if (a == "--looks") looks = next();
     else if (a == "--variant") variant = next();
+    else if (a == "--against") against = next();
     else if (a == "--frames") g_frames = std::max(6, std::atoi(next().c_str()));
     else if (a == "--budget") budget = std::atof(next().c_str());
     else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &win_w, &win_h);
@@ -312,39 +331,34 @@ int main(int argc, char** argv) {
   std::string missing;
   if (!g.load(get, nullptr, missing)) { std::printf("FAIL missing GLES2: %s\n", missing.c_str()); return 1; }
 #define LX(name, sym) x.name = reinterpret_cast<decltype(x.name)>(SDL_GL_GetProcAddress(sym))
-  LX(Finish, "glFinish"); LX(Flush, "glFlush"); LX(BufferSubData, "glBufferSubData");
+  LX(Finish, "glFinish"); LX(Flush, "glFlush"); LX(Enable, "glEnable"); LX(Uniform1fv, "glUniform1fv"); LX(Discard, "glDiscardFramebufferEXT");
   auto S = [](GLenum e) { const uint8_t* p = g.GetString(e); return std::string(p ? (const char*)p : "?"); };
-  const bool has_tq = S(0x1F03).find("GL_EXT_disjoint_timer_query") != std::string::npos;
-  if (has_tq) { LX(GenQueries, "glGenQueriesEXT"); LX(BeginQuery, "glBeginQueryEXT"); LX(EndQuery, "glEndQueryEXT"); LX(GetQueryObjectuiv, "glGetQueryObjectuivEXT"); }
   for (const char* p : {"/sys/class/devfreq/ff400000.gpu", "/sys/class/devfreq/gpu"})
     if (g_devfreq.empty() && !read_line(std::string(p) + "/cur_freq").empty()) g_devfreq = p;
   GLint db[3] = {0, 0, 0};
   g.BindFramebuffer(gl::FRAMEBUFFER, 0);
   g.GetIntegerv(0x0D56, &db[0]); g.GetIntegerv(0x0D57, &db[1]); g.GetIntegerv(0x80A9, &db[2]);   // depth bits, stencil bits, samples
-  std::printf("INFO renderer=%s\nINFO version=%s\nINFO drawable=%dx%d window_depth=%d stencil=%d samples=%d timer_query=%d%s\n", S(gl::RENDERER).c_str(), S(gl::VERSION).c_str(), win_w, win_h, db[0], db[1], db[2], has_tq ? 1 : 0, mhz().c_str());
+  std::printf("INFO renderer=%s\nINFO version=%s\nINFO drawable=%dx%d window_depth=%d stencil=%d samples=%d discard=%d%s\n", S(gl::RENDERER).c_str(), S(gl::VERSION).c_str(), win_w, win_h, db[0], db[1], db[2], x.Discard ? 1 : 0, mhz().c_str());
 
-  today::DisplayGl dg;
+  today::DisplayGl old;
+  DisplayGl dg;
   std::string err;
-  if (!dg.init(g, err)) { std::printf("FAIL DisplayGl: %s\n", err.c_str()); return 1; }
-  dg.set_palette(scenes[0].pal);
-  dg.set_look(kPresets[kDefaultPreset], 0);
-  Trial tr;
-  tr.init(dg);
-  auto vprog = [&](const std::string& v) { return v == "full" ? tr.full : v == "early" ? tr.early : v == "fullhp" ? tr.full_hp : v == "plain" ? tr.plain : tr.early; };
+  if (!old.init(g, err) || !dg.init(g, err)) { std::printf("FAIL DisplayGl: %s\n", err.c_str()); return 1; }
+  static Merged mg;
+  mg.init(dg);
+  auto set_look = [&](const uint8_t* pal, const PresetDef& P) { old.set_palette(pal); old.set_look(P, 0); dg.set_palette(pal); dg.set_look(P, 0); mg.look(P); };
+  set_look(scenes[0].pal, kPresets[kDefaultPreset]);
+  // one frame of a scene, the way `v` draws it: today, step1 (the product), five (five passes), cpu (the halo on the CPU)
+  auto frame = [&](const std::string& v, const Scene& s, const DrawState& st, const PresetDef& P, const Fbo& to, const Rect& r) {
+    const uint8_t* lp = st.plane ? s.lp.data() : nullptr;
+    if (v == "today") { old.draw(st, s.fb.data(), lp); old.present(to.fbo, to.w, to.h, r.x, r.y, r.w, r.h, true); }
+    else if (v == "five") mg.frame_gpu(st, P, s.fb.data(), lp, to, r);
+    else if (v == "fed") mg.frame_gpu(st, P, s.fb.data(), lp, to, r, true);
+    else if (v == "cpu") mg.frame_cpu(st, P, s.fb.data(), lp, to, r);
+    else { dg.draw(st, s.fb.data(), lp); dg.present(to.fbo, to.w, to.h, r.x, r.y, r.w, r.h, true); }
+  };
 
   // ================================================================ pictures
-  auto draw_new = [&](const Scene& s, const DrawState& st, const PresetDef& P, const Fbo& to, const Rect& r, const std::string& v) {
-    const PassPlan pl = plan_passes(st, P, 0, true);
-    upload(dg, s);
-    tr.cells_pass(pl, tr.cells);
-    const bool halo = pl.bloom && glows(dg, s);
-    tr.halo_scale = pl.u_k1 + pl.u_k2;
-    if (halo) { tr.bloom(pl); tr.halo_pass(pl, tr.halo); }
-    if (v == "lit") {
-      if (halo) { into(tr.lit_t); tr.window(tr.lit, pl, tr.cells.tex, true); }
-      tr.present(tr.plain, pl, to, r, halo ? tr.lit_t.tex : tr.cells.tex);
-    } else tr.present(halo ? vprog(v) : tr.plain, pl, to, r, tr.cells.tex);
-  };
   if (!compare.empty()) {
     size_t i = 0;
     while (i < compare.size()) {
@@ -353,8 +367,8 @@ int main(int argc, char** argv) {
       i += (size_t)used + 1;
       const Fbo a = make_fbo(W, H, gl::NEAREST), b = make_fbo(W, H, gl::NEAREST);
       const Rect r = screen_rect(W, H);
-      std::vector<uint32_t> frame((size_t)W * H, 0xff302820u);
-      dg.set_border(frame.data(), W, H);
+      std::vector<uint32_t> px((size_t)W * H, 0xff302820u);
+      old.set_border(px.data(), W, H); dg.set_border(px.data(), W, H);
       for (const char* ln : {"off", "crisp", "soft", "glow"}) {
         if (!in_list(looks, ln)) continue;
         int look = 0;
@@ -363,28 +377,24 @@ int main(int argc, char** argv) {
           Diff all;
           std::string worst;
           for (const Scene& s : scenes) {
-            dg.set_palette(s.pal);
-            dg.set_look(preset_for_look(look), 0);
+            set_look(s.pal, preset_for_look(look));
             DrawState st;
             st.level = mode == 2 ? s.level * 35 / 100 : s.level; st.plane = s.plane; st.s = r.w / 160; st.fx = look != kLookOff;
             st.glow = mode == 1 ? 0.5 : 1; st.gain = mode == 1 ? 0.62 : 1;
-            Scene t = s;
-            t.level = st.level;
-            dg.draw(st, s.fb.data(), s.plane ? s.lp.data() : nullptr);
-            dg.present(a.fbo, W, H, r.x, r.y, r.w, r.h, true);
+            frame(against, s, st, preset_for_look(look), a, r);
             const std::vector<uint8_t> pa = read_px(a);
-            draw_new(t, st, preset_for_look(look), b, r, variant);
+            frame(variant, s, st, preset_for_look(look), b, r);
             const std::vector<uint8_t> pb = read_px(b);
             Diff one;
             add_diff(one, pa, pb, W, H, r);
             if (one.worst > all.worst) { all.worst = one.worst; all.at_x = one.at_x; all.at_y = one.at_y; worst = s.name; }
             for (int c = 0; c < 3; ++c) { all.sum[c] += one.sum[c]; all.mx[c] = std::max(all.mx[c], one.mx[c]); }
             all.over1 += one.over1; all.over2 += one.over2; all.over4 += one.over4; all.n += one.n;
-            if (in_list(only, "scenes") && !only.empty())
+            if (only == "scenes")
               std::printf("  %-24s %-5s max %d mean %.3f over1 %.3f%% over2 %.3f%% at %d,%d\n", s.name.c_str(), ln, one.worst, (one.sum[0] + one.sum[1] + one.sum[2]) / (3.0 * one.n), one.over1 * 100.0 / one.n, one.over2 * 100.0 / one.n, one.at_x, one.at_y);
             if (!ppm.empty() && mode == 0) {
               const std::string base = ppm + "/" + s.name + "_" + ln + "_" + std::to_string(W) + "x" + std::to_string(H);
-              write_ppm(base + "_today.ppm", pa, W, H); write_ppm(base + "_new.ppm", pb, W, H);
+              write_ppm(base + "_" + against + ".ppm", pa, W, H); write_ppm(base + "_" + variant + ".ppm", pb, W, H);
             }
           }
           std::printf("DIFF %4dx%-4d s=%d %-5s %-5s largest R %d G %d B %d  mean R %.3f G %.3f B %.3f  pixels off by >1 %.3f%% >2 %.4f%% >4 %.4f%%  worst %s at %d,%d\n", W, H, r.w / 160, ln,
@@ -400,82 +410,88 @@ int main(int argc, char** argv) {
   // ================================================================ times
   if (compare.empty()) {
     const Fbo out[2] = {make_fbo(win_w, win_h, gl::NEAREST), make_fbo(win_w, win_h, gl::NEAREST)};   // RGBA8 stand-ins for the window's two buffers
+    const Fbo out16[2] = {make_fbo(win_w, win_h, gl::NEAREST, true), make_fbo(win_w, win_h, gl::NEAREST, true)};
     const Rect r = screen_rect(win_w, win_h);
-    std::vector<uint32_t> frame((size_t)win_w * win_h, 0xff302820u);
-    dg.set_border(frame.data(), win_w, win_h);
-    dg.ensure_composite(r.w / 160);
+    std::vector<uint32_t> px((size_t)win_w * win_h, 0xff302820u);
+    old.set_border(px.data(), win_w, win_h); dg.set_border(px.data(), win_w, win_h);
     DrawState st;
     st.s = r.w / 160;
     std::printf("INFO picture=%dx%d scale=%d\n", r.w, r.h, st.s);
+    const PresetDef& soft = kPresets[kDefaultPreset];
     auto find = [&](const char* n) -> const Scene& { for (const Scene& s : scenes) if (s.name == n) return s; return scenes[0]; };
-    auto plan = [&](const Scene& s) { st.level = s.level; st.plane = s.plane; return plan_passes(st, kPresets[kDefaultPreset], 0, true); };
-    // One pass alone: K of them in turn into two targets, then one wait. `each` leaves out what a frame waits for once.
+    auto show = [&](const std::string& v, const Scene& s, const Fbo& to) { st.level = s.level; st.plane = s.plane; frame(v, s, st, soft, to, r); };
+    // K times f and one wait. each = what one more costs; thread and process = the processor time of one, here and in the driver's threads too
     auto pass = [&](const std::string& name, int K, const std::function<void(int)>& f) {
       if (!in_list(only, "passes") || late(name)) return;
-      auto run = [&](int k) { const double a = now_ms(); for (int i = 0; i < k; ++i) f(i); const double c = now_ms(); x.Finish(); return std::make_pair(now_ms() - a, c - a); };
-      run(3);
-      std::vector<double> one, many, cpu;
-      for (int i = 0; i < 9; ++i) { one.push_back(run(1).first); const auto t = run(K); many.push_back(t.first); cpu.push_back(t.second / K); }
+      f(0); f(1); x.Finish();
+      std::vector<double> one, many, th, pr;
+      for (int i = 0; i < 7; ++i) {
+        double a = now_ms(); f(0); x.Finish(); one.push_back(now_ms() - a);
+        a = now_ms(); const double t = cpu_ms(CLOCK_THREAD_CPUTIME_ID), p = cpu_ms(CLOCK_PROCESS_CPUTIME_ID);
+        for (int k = 0; k < K; ++k) f(k);
+        th.push_back((cpu_ms(CLOCK_THREAD_CPUTIME_ID) - t) / K); x.Finish(); many.push_back(now_ms() - a); pr.push_back((cpu_ms(CLOCK_PROCESS_CPUTIME_ID) - p) / K);
+      }
       const double a = stat_of(one).p50, b = stat_of(many).p50;
-      std::printf("PASS %-44s each=%6.3f ms  alone+wait=%6.3f ms  cpu calls=%.3f ms%s\n", name.c_str(), (b - a) / (K - 1), a, stat_of(cpu).p50, mhz().c_str());
+      std::printf("PASS %-46s each=%6.3f ms  alone+wait=%6.3f  cpu thread=%.3f process=%.3f ms\n", name.c_str(), (b - a) / (K - 1), a, stat_of(th).p50, stat_of(pr).p50);
       std::fflush(stdout);
       gl_check(name);
     };
-    const Scene& busy = find("blaze_maze_t1500");       // halo nearly everywhere
-    const Scene& lights = find("mosskeep_t1500");       // the light plane is on
-    dg.set_palette(busy.pal);
-    dg.set_look(kPresets[kDefaultPreset], 0);
-    PassPlan pl = plan(busy);
-    const int L = 5;                                     // GL_TRIANGLE_STRIP
-    dg.draw(st, busy.fb.data(), nullptr);
-    tr.halo_scale = pl.u_k1 + pl.u_k2;
-    tr.cells_pass(pl, tr.cells); tr.bloom(pl); tr.halo_pass(pl, tr.halo);
-    const Fbo small[2] = {make_fbo(160, 144, gl::NEAREST), make_fbo(160, 144, gl::NEAREST)}, half[2] = {make_fbo(80, 72, gl::LINEAR), make_fbo(80, 72, gl::LINEAR)},
-              quarter[2] = {make_fbo(40, 36, gl::LINEAR), make_fbo(40, 36, gl::LINEAR)}, comp[2] = {make_fbo(r.w, r.h, gl::NEAREST), make_fbo(r.w, r.h, gl::NEAREST)};
-    auto t_of = [](const Fbo& f) { today::DisplayGl::Target t; t.fbo = f.fbo; t.tex = f.tex; t.w = f.w; t.h = f.h; t.ok = true; return t; };
-    pass("wait only", 8, [&](int) {});
-    pass("empty 80x72", 16, [&](int i) { into(half[i & 1]); });
-    pass("empty 160x144", 16, [&](int i) { into(small[i & 1]); });
-    pass("empty 720x720 (the clear)", 12, [&](int i) { Trial::bare(out[i & 1]); });
-    pass("today: upload picture", 8, [&](int i) { upload(dg, i & 1 ? busy : find("last_ember_t700")); into(small[i & 1]); });
-    pass("today: P1 emit 80x72", 16, [&](int i) {
-      dg.bind_quad(); dg.bind(0, dg.t_idx_); dg.bind(1, dg.t_lut_); dg.bind(2, dg.t_lvl_);
-      into(half[i & 1]); g.UseProgram(dg.emit_.id); dg.cell_uniforms(dg.emit_, 100, 0); g.DrawArrays(L, 0, 4);
-    });
-    pass("today: P2 blur 80x72", 16, [&](int i) { dg.bind_quad(); dg.blur(dg.A_, t_of(half[i & 1]), pl.blur[0]); });
-    pass("today: P4 blur 40x36", 16, [&](int i) { dg.bind_quad(); dg.blur(dg.A_, t_of(quarter[i & 1]), pl.blur[2]); });
-    auto comp_today = [&](bool plane) {
-      g.UseProgram(dg.comp_.id); dg.bind_quad();
-      dg.bind(0, dg.t_idx_); dg.bind(1, dg.t_lut_); dg.bind(2, dg.t_lvl_); dg.bind(3, dg.A_.tex); dg.bind(4, dg.D_.tex);
-      dg.cell_uniforms(dg.comp_, pl.u_level, plane ? 1 : 0); g.Uniform1i(dg.comp_.u_b1, 3); g.Uniform1i(dg.comp_.u_b2, 4);
-      g.DrawArrays(L, 0, 4);
-    };
-    pass("today: P6 composite 640x576", 5, [&](int i) { into(comp[i & 1]); comp_today(false); });
-    pass("today: P6 composite, light plane", 5, [&](int i) { into(comp[i & 1]); comp_today(true); });
-    pass("today: present (frame, then picture)", 6, [&](int i) { dg.present(out[i & 1].fbo, win_w, win_h, r.x, r.y, r.w, r.h, true); });
-    pass("today: present, frame only", 6, [&](int i) { dg.present(out[i & 1].fbo, win_w, win_h, 0, 0, 0, 0, true); });
-    pass("new: cells 160x144", 16, [&](int i) { tr.cells_pass(pl, small[i & 1]); });
-    pass("new: halo 80x72", 16, [&](int i) { tr.halo_pass(pl, half[i & 1]); });
-    pass("new: P2 blur, 16-bit", 16, [&](int i) {
-      const Fbo& t = half[i & 1];
-      into(t); g.UseProgram(tr.blur_mp); dg.bind_quad(); dg.bind(0, dg.A_.tex);
-      g.Uniform1i(tr.U(tr.blur_mp, "u_tex"), 0); g.Uniform2f(tr.U(tr.blur_mp, "u_dst"), 80, 72); g.Uniform2f(tr.U(tr.blur_mp, "u_off"), 1.f / 80, 0);
-      g.Uniform1f(tr.U(tr.blur_mp, "u_w0"), (float)pl.blur[0].w0); g.Uniform4f(tr.U(tr.blur_mp, "u_w"), (float)pl.blur[0].w[0], (float)pl.blur[0].w[1], (float)pl.blur[0].w[2], (float)pl.blur[0].w[3]);
-      g.DrawArrays(L, 0, 4);
-    });
-    pass("new: frame only, 4 strips", 8, [&](int i) { Trial::bare(out[i & 1]); tr.border(win_w, win_h, r); });
-    auto only_pic = [&](GLuint p, int i, bool quad = false) { const Fbo& o = out[i & 1]; Trial::bare(o); g.Viewport(r.x, o.h - r.y - r.h, r.w, r.h); tr.window(p, pl, tr.cells.tex, quad); };
-    pass("window: one read a pixel (the floor)", 8, [&](int i) { only_pic(tr.copy, i); });
-    pass("window: no halo", 8, [&](int i) { only_pic(tr.plain, i); });
-    pass("window: no halo, 32-bit", 8, [&](int i) { only_pic(tr.plain_hp, i); });
-    pass("window: halo", 6, [&](int i) { only_pic(tr.full, i); });
-    pass("window: halo, early out", 6, [&](int i) { only_pic(tr.early, i); });
-    pass("window: halo, 32-bit", 6, [&](int i) { only_pic(tr.full_hp, i); });
-    { into(tr.halo); }
-    pass("window: halo, early out, none there", 6, [&](int i) { only_pic(tr.early, i); });
-    tr.halo_pass(pl, tr.halo);
+    const Scene& busy = find("blaze_maze_t1500");
+    set_look(busy.pal, soft);
+    show("step1", busy, out[0]); show("five", busy, out[0]); show("cpu", busy, out[0]);
 
-    // Whole frames. finish = one frame alone, waited for; frame = many in a row, two in flight (what limits the frame rate); cpu = time in GL calls.
+    // ---- what makes a pass dear for the processor: one thing more at a time
+    const Fbo half[2] = {make_fbo(80, 72, gl::LINEAR), make_fbo(80, 72, gl::LINEAR)}, small[2] = {make_fbo(160, 144, gl::NEAREST), make_fbo(160, 144, gl::NEAREST)};
+    const std::string kv = glsl::kVS;
+    const GLuint a1 = make_prog(kv, "precision mediump float; uniform vec4 u_c; void main() { gl_FragColor = u_c; }");
+    const GLuint a2 = make_prog(kv, "precision mediump float; uniform vec4 u_c; void main() { gl_FragColor = u_c.bgra; }");
+    const GLuint rd = make_prog(kv, "precision mediump float; uniform sampler2D u_t; void main() { gl_FragColor = texture2D(u_t, gl_FragCoord.xy * 0.01); }");
+    const GLint ac = g.GetUniformLocation(a1, "u_c"), bc = g.GetUniformLocation(a2, "u_c");
+    dg.bind_vertices(); g.UseProgram(a1); g.Uniform4f(ac, 0.2f, 0.4f, 0.6f, 1); g.UseProgram(a2); g.Uniform4f(bc, 0.2f, 0.4f, 0.6f, 1); g.UseProgram(a1);
+    auto go = [&](const Fbo& f) { g.BindFramebuffer(gl::FRAMEBUFFER, f.fbo); g.Clear(gl::COLOR_BUFFER_BIT); };
+    auto tri = [&]() { g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4); };
+    g.Viewport(0, 0, 80, 72);
+    pass("target + clear", 16, [&](int i) { go(half[i & 1]); });
+    pass("target + clear + draw", 16, [&](int i) { go(half[i & 1]); tri(); });
+    pass("target + draw, no clear", 16, [&](int i) { g.BindFramebuffer(gl::FRAMEBUFFER, half[i & 1].fbo); tri(); });
+    if (x.Discard) pass("target + discard + draw, no clear", 16, [&](int i) { const GLenum at = gl::COLOR_ATTACHMENT0; g.BindFramebuffer(gl::FRAMEBUFFER, half[i & 1].fbo); x.Discard(gl::FRAMEBUFFER, 1, &at); tri(); });
+    pass("target + clear + 2 draws", 16, [&](int i) { go(half[i & 1]); tri(); tri(); });
+    pass("target + clear + 4 draws", 16, [&](int i) { go(half[i & 1]); for (int k = 0; k < 4; ++k) tri(); });
+    pass(" .. and a uniform before each of 4", 16, [&](int i) { go(half[i & 1]); for (int k = 0; k < 4; ++k) { g.Uniform4f(ac, (float)k, 0, 0, 1); tri(); } });
+    pass(" .. and a viewport before each of 4", 16, [&](int i) { go(half[i & 1]); for (int k = 0; k < 4; ++k) { g.Viewport(k, 0, 70, 72); tri(); } });
+    pass(" .. and another program before each of 4", 16, [&](int i) { go(half[i & 1]); for (int k = 0; k < 4; ++k) { g.UseProgram(k & 1 ? a2 : a1); tri(); } });
+    pass("target + clear + vertex pointers + draw", 16, [&](int i) { go(half[i & 1]); dg.bind_vertices(); tri(); });
+    g.UseProgram(rd); g.Uniform1i(g.GetUniformLocation(rd, "u_t"), 0); g.ActiveTexture(gl::TEXTURE0);
+    pass("reads the target drawn before it", 16, [&](int i) { g.BindTexture(gl::TEXTURE_2D, half[(i + 1) & 1].tex); go(half[i & 1]); tri(); });
+    pass("one target 16 times, a flush after each", 16, [&](int) { g.BindTexture(gl::TEXTURE_2D, small[0].tex); go(half[0]); tri(); x.Flush(); });
+    // ---- uploads: into a texture the pass before has just read, and into the oldest of three
+    struct Up { const char* n; int w, h; GLenum f; };
+    std::vector<uint8_t> bytes(160 * 144 * 4, 77);
+    for (const Up& u : {Up{"L 160x144", 160, 144, gl::LUMINANCE}, Up{"LA 160x144", 160, 144, 0x190A}, Up{"RGBA 160x144", 160, 144, gl::RGBA}, Up{"RGBA 80x72", 80, 72, gl::RGBA}}) {
+      GLuint t[3];
+      for (GLuint& q : t) q = make_tex(u.w, u.h, gl::NEAREST, u.f);
+      for (int n : {1, 3}) {
+        pass(std::string("upload ") + u.n + (n == 1 ? ", one texture" : ", three in turn") + ", drawn from", 16, [&](int i) {
+          g.BindTexture(gl::TEXTURE_2D, t[i % n]); g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, u.w, u.h, u.f, gl::UNSIGNED_BYTE, bytes.data()); go(half[i & 1]); tri();
+        });
+      }
+    }
+    // ---- the five passes' shaders alone
+    PassPlan pl;
+    { st.level = busy.level; st.plane = busy.plane; pl = plan_passes(st, soft, 0, true); show("five", busy, out[0]); mg.take(); }
+    auto alone = [&](const char* n, GLuint p, int w, int h) { const Fbo t[2] = {make_fbo(w, h, gl::NEAREST), make_fbo(w, h, gl::NEAREST)}; mg.take(); g.UseProgram(p); g.Viewport(0, 0, w, h); pass(n, 12, [&](int i) { go(t[i & 1]); tri(); }); };
+    alone("five: cells 160x144", mg.p_cells, 160, 144);
+    alone("five: one blur 80x72", mg.p_one, 80, 72);
+    alone("five: level 2 sideways 40x36", mg.p_wide, 40, 36);
+    alone("five: halo 80x72", mg.p_halo, 80, 72);
+    mg.take();
+    pass("window with halo", 6, [&](int i) { mg.window(0, pl, out[i & 1], r); });
+    pass("window with halo, 16-bit window (565)", 6, [&](int i) { mg.window(0, pl, out16[i & 1], r); });
+    pass("window without halo", 6, [&](int i) { mg.window(1, pl, out[i & 1], r); });
+    pass("window without halo, 16-bit window (565)", 6, [&](int i) { mg.window(1, pl, out16[i & 1], r); });
+    { const bool b = dg.has_border_; dg.has_border_ = false; pass("window with halo, no frame round it", 6, [&](int i) { mg.window(0, pl, out[i & 1], r); }); dg.has_border_ = b; }
+
+    // Whole frames. finish = one frame alone, waited for; frame = many in a row, two in flight; calls = time inside them; thread, process = processor time.
     void*(EMBER_GLAPI * Fence)(GLenum, GLuint) = nullptr; GLenum(EMBER_GLAPI * Wait)(void*, GLuint, uint64_t) = nullptr; void(EMBER_GLAPI * Del)(void*) = nullptr;
     if (S(gl::VERSION).find("ES 3") != std::string::npos) {
       Fence = reinterpret_cast<decltype(Fence)>(SDL_GL_GetProcAddress("glFenceSync")); Wait = reinterpret_cast<decltype(Wait)>(SDL_GL_GetProcAddress("glClientWaitSync")); Del = reinterpret_cast<decltype(Del)>(SDL_GL_GetProcAddress("glDeleteSync"));
@@ -485,87 +501,91 @@ int main(int argc, char** argv) {
       if (!in_list(only, "frames") || late(name)) return;
       for (int i = 0; i < 4; ++i) f(i);
       x.Finish();
-      std::vector<double> fin, cpu;
+      std::vector<double> fin, call;
       for (int i = 0; i < g_frames / 2; ++i) { const double a = now_ms(); f(i); x.Finish(); fin.push_back(now_ms() - a); }
       void* fence[2] = {nullptr, nullptr};
-      double t0 = 0;
+      double t0 = 0, th = 0, pr = 0;
       for (int i = 0; i < g_frames + 6; ++i) {
         void*& fe = fence[i & 1];
         if (fe) { Wait(fe, 1, 1000000000ull); Del(fe); fe = nullptr; }
         const double a = now_ms();
-        if (i == 6) t0 = a;
+        if (i == 6) { t0 = a; th = cpu_ms(CLOCK_THREAD_CPUTIME_ID); pr = cpu_ms(CLOCK_PROCESS_CPUTIME_ID); }
         f(i);
         if (fences) fe = Fence(0x9117, 0);
         x.Flush();
-        if (i >= 6) cpu.push_back(now_ms() - a);
+        if (i >= 6) call.push_back(now_ms() - a);
       }
       x.Finish();
       const double all = (now_ms() - t0) / g_frames;
+      th = (cpu_ms(CLOCK_THREAD_CPUTIME_ID) - th) / g_frames; pr = (cpu_ms(CLOCK_PROCESS_CPUTIME_ID) - pr) / g_frames;
       for (void*& fe : fence) if (fe) { Del(fe); fe = nullptr; }
-      double tq = -1;
-      if (has_tq) {
-        GLuint q = 0; x.GenQueries(1, &q);
-        x.BeginQuery(0x88BF, q); for (int i = 0; i < 20; ++i) f(i); x.EndQuery(0x88BF); x.Finish();
-        GLuint ns = 0; x.GetQueryObjectuiv(q, 0x8866, &ns); tq = ns / 20.0 / 1e6;
-      }
-      const Stat a = stat_of(fin), c = stat_of(cpu);
-      std::printf("FRAME %-40s finish p50=%5.2f p95=%5.2f max=%5.2f  frame=%5.2f  cpu mean=%.2f p95=%.2f  timer=%.2f ms%s\n", name.c_str(), a.p50, a.p95, a.max, all, c.mean, c.p95, tq, mhz().c_str());
+      const Stat a = stat_of(fin), c = stat_of(call);
+      std::printf("FRAME %-34s finish p50=%5.2f p95=%5.2f max=%5.2f  frame=%5.2f  calls mean=%.2f p95=%.2f  cpu thread=%.2f process=%.2f ms%s\n", name.c_str(), a.p50, a.p95, a.max, all, c.mean, c.p95, th, pr, mhz().c_str());
       std::fflush(stdout);
       gl_check(name);
     };
-    auto frame_today = [&](const Scene& s, const Fbo& o) { plan(s); dg.draw(st, s.fb.data(), s.plane ? s.lp.data() : nullptr); dg.present(o.fbo, win_w, win_h, r.x, r.y, r.w, r.h, true); };
-    auto frame_new = [&](const Scene& s, const Fbo& o, const std::string& v) { plan(s); draw_new(s, st, kPresets[kDefaultPreset], o, r, v); };
     const char* pick[] = {"blaze_maze_t1500", "mosskeep_t1500", "last_ember_t700", "sunward_title", "updraft_t3000", "ember_pinball_t700", "warmlings_t1500", "glacier_slide_title"};
-    for (const char* n : pick) {
-      const Scene& s = find(n);
-      dg.set_palette(s.pal); dg.set_look(kPresets[kDefaultPreset], 0);
-      int zero = 0;
-      { plan(s); draw_new(s, st, kPresets[kDefaultPreset], out[0], r, "early"); const std::vector<uint8_t> h = glows(dg, s) ? read_px(tr.halo) : std::vector<uint8_t>(80 * 72 * 4, 0); for (int i = 0; i < 5760; ++i) if (!(h[i * 4] | h[i * 4 + 1] | h[i * 4 + 2])) ++zero; }
-      std::printf("SCENE %s plane=%d glows=%d no halo on %.0f%% of the picture\n", n, s.plane ? 1 : 0, glows(dg, s) ? 1 : 0, zero * 100.0 / 5760);
-      whole(std::string(n) + " today", [&](int i) { frame_today(s, out[i & 1]); });
-      whole(std::string(n) + " new", [&](int i) { frame_new(s, out[i & 1], "early"); });
-      whole(std::string(n) + " new, no early out", [&](int i) { frame_new(s, out[i & 1], "full"); });
+    for (int n = 0; n < 4; ++n) {
+      const Scene& s = find(pick[n]);
+      set_look(s.pal, soft);
+      whole(std::string(pick[n]) + " today", [&](int i) { show("today", s, out[i & 1]); });
+      whole(std::string(pick[n]) + " step 1", [&](int i) { show("step1", s, out[i & 1]); });
+      whole(std::string(pick[n]) + " five passes", [&](int i) { show("five", s, out[i & 1]); });
+      whole(std::string(pick[n]) + " five, no upload", [&](int i) { show("fed", s, out[i & 1]); });
+      double c = 0; int k = 0;
+      for (int cp : {1, 3}) { mg.copies = cp; whole(std::string(pick[n]) + " cpu halo, copies=" + std::to_string(cp), [&](int i) { show("cpu", s, out[i & 1]); c += mg.cpu_ms; ++k; }); }
+      if (k) std::printf("HALO %-22s worked out on the CPU in %.3f ms\n", pick[n], c / k);
     }
-    whole("small changes: halo once a cell", [&](int i) { frame_new(lights, out[i & 1], "lit"); });
 
-    // the pictures of both, and how far apart they are on this GPU
+    // the pictures, and how far apart they are on this GPU
     if (in_list(only, "pictures"))
       for (const char* n : pick) {
         const Scene& s = find(n);
-        dg.set_palette(s.pal); dg.set_look(kPresets[kDefaultPreset], 0);
-        frame_today(s, out[0]); const std::vector<uint8_t> a = read_px(out[0]);
-        frame_new(s, out[1], "early"); const std::vector<uint8_t> b = read_px(out[1]);
-        Diff D;
-        add_diff(D, a, b, win_w, win_h, r);
-        std::printf("PICTURE %-22s new against today: largest %d, mean %.3f, pixels off by >1 %.3f%% >2 %.4f%% >4 %.4f%%\n", n, D.worst, (D.sum[0] + D.sum[1] + D.sum[2]) / (3.0 * D.n), D.over1 * 100.0 / D.n, D.over2 * 100.0 / D.n, D.over4 * 100.0 / D.n);
-        if (!ppm.empty()) { write_ppm(ppm + "/" + n + "_today.ppm", a, win_w, win_h); write_ppm(ppm + "/" + n + "_new.ppm", b, win_w, win_h); }
+        set_look(s.pal, soft);
+        show("today", s, out[0]); const std::vector<uint8_t> a = read_px(out[0]);
+        if (!ppm.empty()) write_ppm(ppm + "/" + n + "_today.ppm", a, win_w, win_h);
+        for (const char* v : {"step1", "five", "cpu"}) {
+          show(v, s, out[1]); const std::vector<uint8_t> b = read_px(out[1]);
+          Diff D;
+          add_diff(D, a, b, win_w, win_h, r);
+          std::printf("PICTURE %-22s %-5s against today: largest %d, mean %.3f, pixels off by >1 %.3f%% >2 %.4f%% >4 %.4f%%\n", n, v, D.worst, (D.sum[0] + D.sum[1] + D.sum[2]) / (3.0 * D.n), D.over1 * 100.0 / D.n, D.over2 * 100.0 / D.n, D.over4 * 100.0 / D.n);
+          if (!ppm.empty() && std::string(v) == "five") write_ppm(ppm + "/" + n + "_five.ppm", b, win_w, win_h);
+        }
+        for (int dith = 0; dith < 2; ++dith) {               // the same picture in a 16-bit window, without and with the GPU's dither
+          if (dith) x.Enable(gl::DITHER);
+          show("five", s, out16[0]); const std::vector<uint8_t> b = read_px(out16[0]);
+          g.Disable(gl::DITHER);
+          if (!ppm.empty() && (std::string(n) == "mosskeep_t1500" || std::string(n) == "last_ember_t700")) write_ppm(ppm + "/" + n + (dith ? "_565_dither.ppm" : "_565.ppm"), b, win_w, win_h);
+        }
       }
 
     // on the screen itself, with its vsync
     if (window && in_list(only, "screen"))
-      for (int k = 0; k < 2; ++k) {
-        const char* nm = k ? "new" : "today";
-        if (late(std::string("screen ") + nm)) continue;
+      for (const char* v : {"today", "step1", "five", "cpu"}) {
+        if (late(std::string("screen ") + v)) continue;
         SDL_GL_SetSwapInterval(1);
         const Fbo screen = {0, 0, win_w, win_h};
-        std::vector<double> iv, cpu, sw;
-        double prev = 0;
-        for (int i = 0; i < 200; ++i) {
-          const Scene& s = find(pick[(i / 25) % 8]);
-          if (i % 25 == 0) { dg.set_palette(s.pal); dg.set_look(kPresets[kDefaultPreset], 0); }
+        std::vector<double> iv, call, sw;
+        double prev = 0, th = 0, pr = 0;
+        for (int i = 0; i < 180; ++i) {
+          const Scene& s = find(pick[(i / 23) % 8]);
+          if (i % 23 == 0) set_look(s.pal, soft);
+          if (i == 21) { th = cpu_ms(CLOCK_THREAD_CPUTIME_ID); pr = cpu_ms(CLOCK_PROCESS_CPUTIME_ID); }
           const double a = now_ms();
-          if (k) frame_new(s, screen, "early"); else frame_today(s, screen);
+          show(v, s, screen);
           const double c = now_ms();
           SDL_GL_SwapWindow(win);
           const double e = now_ms();
-          if (i > 20) { iv.push_back(e - prev); cpu.push_back(c - a); sw.push_back(e - c); }
+          if (i > 20) { iv.push_back(e - prev); call.push_back(c - a); sw.push_back(e - c); }
           prev = e;
         }
-        const Stat a = stat_of(iv), c = stat_of(cpu), w = stat_of(sw);
-        std::printf("SCREEN %-6s fps=%.1f interval p50=%.2f p95=%.2f max=%.2f  cpu calls mean=%.2f p95=%.2f  swap mean=%.2f ms%s\n", nm, 1000 / a.mean, a.p50, a.p95, a.max, c.mean, c.p95, w.mean, mhz().c_str());
+        th = (cpu_ms(CLOCK_THREAD_CPUTIME_ID) - th) / 159; pr = (cpu_ms(CLOCK_PROCESS_CPUTIME_ID) - pr) / 159;
+        const Stat a = stat_of(iv), c = stat_of(call), w = stat_of(sw);
+        std::printf("SCREEN %-6s fps=%.1f interval p50=%.2f p95=%.2f max=%.2f  calls mean=%.2f p95=%.2f  swap mean=%.2f  cpu thread=%.2f process=%.2f ms%s\n", v, 1000 / a.mean, a.p50, a.p95, a.max, c.mean, c.p95, w.mean, th, pr, mhz().c_str());
         std::fflush(stdout);
       }
   }
+  old.destroy();
   dg.destroy();
   SDL_GL_DeleteContext(ctx);
   SDL_DestroyWindow(win);
