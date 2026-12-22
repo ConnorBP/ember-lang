@@ -126,7 +126,7 @@ EC_API int ec_audio_music(void);   // cart records at the front of the current w
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);
 EC_API int ec_save_count(void);   // number of int32 slots at ec_saves(): kSaveSlots (64)
-EC_API int ec_stat(int which);
+EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp
 // Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8). ec_set_backend picks the backend of the NEXT load: 0 = auto
 // (the native JIT; the whole module falls back to the interpreter on any refusal), 1 = interpreter (the core's
 // default). ec_stat(16) is the backend of the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64);

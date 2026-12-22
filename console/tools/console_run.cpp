@@ -447,6 +447,7 @@ int main(int argc, char** argv) {
     if (!audio_out.empty()) audio_window(0);
     ember::console::ScriptFrame cur;
     long long sum_units = 0, max_units = 0, audio_total = 0;
+    uint32_t units_fnv = 2166136261u;   // FNV-1a over every tick's units (4 bytes each), printed with a block world's hash
     int ran = 0, exit_code = 0;
     size_t next_dump = 0;
     int last_tick = 0, last_watch = -1;
@@ -481,6 +482,7 @@ int main(int argc, char** argv) {
         ++ran;
         last_tick = t;
         const int u = ec_stat(1);
+        for (int b = 0; b < 4; ++b) { units_fnv ^= uint32_t(u >> (8 * b)) & 255u; units_fnv *= 16777619u; }
         sum_units += u;
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
@@ -495,6 +497,7 @@ int main(int argc, char** argv) {
         while (next_dump < dumps.size() && dumps[next_dump] < t) ++next_dump;
         if (next_dump < dumps.size() && dumps[next_dump] == t) {
             std::printf("dump t=%d fnv=%08x\n", t, fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
+            if (ec_stat(17) != 0) std::printf("dumpvox t=%d world=%08x units=%d\n", t, ec_stat(17), ec_stat(1));   // only with a block world, so other carts print what they always did
             if (!write_ppm(out_dir + "/frame_" + std::to_string(t) + ".ppm"))
                 std::fprintf(stderr, "console_run: cannot write the frame to %s\n", out_dir.c_str());
             // The display block (ec_display): printed only when it is not the default, so every existing dump is unchanged.
@@ -534,5 +537,6 @@ int main(int argc, char** argv) {
     std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
                 ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
                 fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
+    if (ec_stat(17) != 0) std::printf("vox world=%08x units_fnv=%08x\n", ec_stat(17), units_fnv);
     return fallback_exit(exit_code);
 }

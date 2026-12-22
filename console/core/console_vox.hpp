@@ -1,0 +1,124 @@
+// console_vox.hpp - the vox_* block renderer of the Ember Pocket console (docs/planning/plan_BLOCK_GAME.md section 1).
+//
+// The core holds a voxel world (one byte a block, ids 0..63, 0 = air), 96 textures of 8x8 pixels, the look of 63 block
+// kinds, a camera, a sky and one marked cell. vox_draw casts one ray a pixel over 160x72 (each ray fills two rows of the
+// 160x144 screen) with integer arithmetic only, so every platform draws the same pixels. This header is the pure part:
+// no framebuffer, no budget, no log. console_device.cpp registers the 16 natives (91 to 106) and calls these functions.
+//
+// Units: positions and sizes are 1/256 block, angles 4,096 to a turn (yaw 0 looks along +z, 1,024 along +x, positive
+// pitch looks up), y is up. A cell is x | y << 8 | z << 16.
+#pragma once
+#include <cstdint>
+
+namespace ember::console::vox {
+
+constexpr int kViewW = 160;                 // rays across
+constexpr int kViewRows = 72;               // rays down (each is two screen rows)
+constexpr int kRays = kViewW * kViewRows;   // 11,520
+constexpr int kTextures = 96;
+constexpr int kBlocks = 64;
+constexpr int kNoTex = 255;
+constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
+constexpr int64_t kMaxCells = 1048576;
+constexpr int64_t kSky = 65535;             // depth16 of a pixel that shows sky or the far layer
+constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160
+constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
+
+// Which native misused its arguments first (one log line each, reset with the device).
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMCount };
+
+struct Block {
+    uint8_t side = kNoTex, top = kNoTex, flags = 0;
+    bool set = false;
+};
+
+struct State {
+    // the world
+    int sx = 0, sy = 0, sz = 0;
+    uint8_t* cells = nullptr;   // (x * sz + z) * sy + y
+    uint8_t* top = nullptr;     // per column x * sz + z: 1 + the y of its highest block that is not liquid, 0 for none
+    // textures and block looks
+    uint8_t tex[kTextures][64];
+    uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
+    bool texset[kTextures];
+    Block blk[kBlocks];
+    // camera, sky, mark
+    int64_t cx = 0, cy = 0, cz = 0;
+    int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;
+    int sky_high = 6, sky_low = 7, night = 0;
+    int64_t lamp = 0;
+    int64_t mark_cell = -1;
+    int mark_crack = 0, mark_col = 7;
+    // the last vox_draw (vox_spr and vox_pick read it)
+    bool drawn = false;                 // a vox_draw ran this tick
+    int64_t f_ex = 0, f_ey = 0, f_ez = 0, f_dist256 = 0;
+    int64_t f_fx = 0, f_fy = 0, f_fz = 0, f_rx = 0, f_rz = 0, f_ux = 0, f_uy = 0, f_uz = 0;   // Q14 axes
+    int f_night = 0, f_high = 6, f_low = 7;
+    int64_t f_lamp = 0;
+    uint16_t depth[kRays];              // view depth (1/256 block) of what each ray hit, kSky for none
+    // the sprite anchor
+    int64_t at_x = 0, at_y = 0, at_z = 0;
+    bool misused[kMCount];
+};
+
+const State& state();   // read only, for the tests
+
+void reset();           // frees the world, forgets textures, looks, camera, mark (device_reset)
+void begin_tick();      // clears `drawn` (device_begin_tick)
+bool has_world();
+int64_t world_hash();   // FNV-1a over the size and every cell, masked to 31 bits (ec_stat 17); 0 without a world
+bool take_misuse(Misuse m);   // true the first time native m reports misuse since reset
+
+// ---- world ----
+// Returns the cell count, or 0 when the size is refused (and the old world stays).
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units);
+int64_t get(int64_t x, int64_t y, int64_t z);                    // block; 0 above the world; -1 beside or below it
+int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad);   // old block, or -1 if nothing was written
+int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad);
+int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, bool* bad);
+
+// ---- looks ----
+// art8x8: 64 values, 0..15 or 255 for '.'.
+bool set_texture(int64_t t, const uint8_t* art8x8);
+bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* units);
+void set_cam(int64_t x, int64_t y, int64_t z);
+void set_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags);
+void set_sky(int64_t high, int64_t low, int64_t night, int64_t lamp);
+bool set_mark(int64_t cell, int64_t crack, int64_t c);   // false: a bad cell (nothing changed)
+void set_at(int64_t x, int64_t y, int64_t z);
+
+// ---- drawing ----
+struct DrawResult {
+    int64_t steps = 0, lookups = 0, units = 0;
+    bool ok = false;
+};
+// Fills the 72 x 160 colour buffer `cb` (palette indices) and `glow` (1 where the pixel is lit at full light).
+void draw(uint8_t* cb, uint8_t* glow, DrawResult* r);
+// The block the centre of the view points at within `reach` (1/256 block): cell | face << 24, or -1.
+int64_t pick(int64_t reach, int64_t* units);
+
+struct Sprite {
+    const uint8_t* px = nullptr;   // sw * sh palette indices, 255 = clear
+    int sw = 0, sh = 0, stride = 0;
+};
+// One call per sprite. `put(x, y, colour)` receives screen pixels (palette index 0..15, `lit` for full light).
+struct SpriteSink {
+    void* ctx;
+    void (*put)(void* ctx, int x, int y, int colour, bool lit);
+};
+// Returns the screen pixels drawn (0 when hidden or when no vox_draw ran this tick).
+int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units);
+
+// The colour of pixel (x, y) of the icon of block `id`, `big` for 16x16; -1 for none (no such block).
+int icon_pixel(int64_t id, int x, int y, bool big);
+
+// Test hooks: helpers that must behave the same everywhere.
+int64_t fl_shr(int64_t v, int n);       // floor(v / 2^n), no shift of a negative value
+int64_t isqrt(uint64_t v);              // floor(sqrt(v))
+int16_t sinq(int64_t a);                // sin, 4,096 to a turn, Q14
+int16_t cosq(int64_t a);
+extern const uint8_t kShade[5][16];     // [level][colour]
+extern const uint8_t kCrackRank[64];    // crack stage s breaks the texels with rank < 4 * s
+extern const uint8_t kBayer[16];        // fog dither thresholds
+
+}  // namespace ember::console::vox

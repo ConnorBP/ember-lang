@@ -3057,6 +3057,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_leaderboard.cpp
         console/core/console_market.cpp
         console/core/console_device.cpp
+        console/core/console_vox.cpp
         console/core/console_jit.cpp
         console/core/console_runtime.cpp)
     # Console JIT (docs/planning/plan_CONSOLE_JIT.md 4.4): the interpreter and the emitters must agree bit for bit on

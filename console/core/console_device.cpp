@@ -11,6 +11,7 @@
 #include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
+#include "console_vox.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -77,6 +78,7 @@ void device_reset(uint32_t seed) {
     std::memset(d.lp, 255, sizeof d.lp);
     d.dl = 255;
     catalog_clear_pending_launch();
+    vox::reset();
 }
 
 void device_clear_audio() {
@@ -91,6 +93,7 @@ void device_begin_tick(uint32_t buttons, const int axes[4]) {
     g_dev.aq_n = 0;
     g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // no sequencer record yet
     ++g_dev.frame_no;
+    vox::begin_tick();
 }
 
 void device_set_active_ctx(context_t* ctx) { g_active_ctx = ctx; }
@@ -975,6 +978,180 @@ int64_t n_lb_my_rank() {
 
 }  // namespace
 
+
+// ---- the block renderer (plan_BLOCK_GAME.md section 1): natives 91 to 106, the work is in console_vox.cpp ----
+namespace {
+
+void vox_misuse(vox::Misuse m, const char* msg) {
+    if (vox::take_misuse(m)) log_line(msg, std::strlen(msg));
+}
+
+int64_t n_vox_new(int64_t sx, int64_t sy, int64_t sz) {
+    Work wk;
+    const int64_t n = vox::new_world(sx, sy, sz, &wk.extra);
+    if (n == 0) vox_misuse(vox::kMNew, "vox_new: size refused (sx and sz 16..256, sy 16..64, at most 1048576 cells)");
+    return n;
+}
+int64_t n_vox_get(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    return vox::get(x, y, z);
+}
+int64_t n_vox_set(int64_t x, int64_t y, int64_t z, int64_t id) {
+    Work wk;
+    bool bad = false;
+    const int64_t old = vox::set(x, y, z, id, &wk.extra, &bad);
+    if (bad) vox_misuse(vox::kMSet, "vox_set: block id 0..63 and a cell inside the world");
+    return old;
+}
+int64_t n_vox_box(int64_t a, int64_t b, int64_t id, int64_t over) {
+    Work wk;
+    bool bad = false;
+    const int64_t n = vox::box(a, b, id, over, &wk.extra, &bad);
+    if (bad) vox_misuse(vox::kMBox, "vox_box: block id 0..63, over -1 or 0..63, cells x | y << 8 | z << 16");
+    return n;
+}
+int64_t n_vox_ball(int64_t c, int64_t r, int64_t id, int64_t over) {
+    Work wk;
+    bool bad = false;
+    const int64_t n = vox::ball(c, r, id, over, &wk.extra, &bad);
+    if (bad) vox_misuse(vox::kMBall, "vox_ball: block id 0..63, over -1 or 0..63, a cell x | y << 8 | z << 16, radius 0..64");
+    return n;
+}
+int64_t n_vox_tex(uint8_t* p, int64_t len, int64_t t) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    if (t < 0 || t >= vox::kTextures) {
+        vox_misuse(vox::kMTex, "vox_tex: texture 0..95");
+        return 0;
+    }
+    // Every failure is one log line the first time and silent after, like the other vox natives: parse_art logs
+    // unconditionally, so its line is taken back when this native has already complained.
+    const size_t keep = g_dev.log.size();
+    const bool was_full = g_dev.log_full;
+    auto quiet_after_first = [&]() {
+        if (!vox::take_misuse(vox::kMTex)) {
+            g_dev.log.resize(keep);
+            g_dev.log_full = was_full;
+        }
+    };
+    Sprite s;
+    if (!parse_art(p, len, int(t), "vox_tex", s)) {
+        quiet_after_first();
+        return 0;
+    }
+    if (s.w != 8 || s.h != 8) {
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "vox_tex %d: art is %dx%d, a texture is 8x8", int(t), s.w, s.h);
+        log_str(msg);
+        quiet_after_first();
+        return 0;
+    }
+    uint8_t art[64];
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) art[y * 8 + x] = s.px[y * kMaxSpriteDim + x];
+    return vox::set_texture(t, art) ? 1 : 0;
+}
+void n_vox_block(int64_t id, int64_t side, int64_t top, int64_t flags) {
+    Work wk;
+    if (!vox::set_block(id, side, top, flags, &wk.extra))
+        vox_misuse(vox::kMBlock, "vox_block: block 1..63, textures 0..95");
+}
+void n_vox_cam(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    vox::set_cam(x, y, z);
+}
+void n_vox_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags) {
+    Work wk;
+    wk.extra = 1;
+    vox::set_look(yaw, pitch, dist, flags);
+}
+void n_vox_sky(int64_t high, int64_t low, int64_t night, int64_t lamp) {
+    Work wk;
+    wk.extra = 1;
+    vox::set_sky(high, low, night, lamp);
+}
+void n_vox_mark(int64_t cell, int64_t crack, int64_t c) {
+    Work wk;
+    wk.extra = 1;
+    if (!vox::set_mark(cell, crack, c)) vox_misuse(vox::kMMark, "vox_mark: a cell x | y << 8 | z << 16, or -1 to clear");
+}
+int64_t n_vox_draw() {
+    Work wk;
+    static uint8_t cb[vox::kRays], gl[vox::kRays];
+    vox::DrawResult r;
+    vox::draw(cb, gl, &r);
+    if (!r.ok) return 0;
+    const bool lit = g_dev.disp[2] != 0;
+    for (int py = 0; py < vox::kViewRows; ++py) {
+        uint8_t* f0 = g_dev.fb + (2 * py) * kScreenW;
+        uint8_t* f1 = f0 + kScreenW;
+        uint8_t* l0 = g_dev.lp + (2 * py) * kScreenW;
+        uint8_t* l1 = l0 + kScreenW;
+        const uint8_t* c = cb + py * vox::kViewW;
+        const uint8_t* gr = gl + py * vox::kViewW;
+        for (int px = 0; px < vox::kViewW; ++px) {
+            const uint8_t v = g_dev.palmap[c[px] & 15];
+            f0[px] = f1[px] = v;
+            if (lit) l0[px] = l1[px] = gr[px] ? 100 : g_dev.dl;
+        }
+    }
+    wk.extra = r.units;
+    return 1;
+}
+int64_t n_vox_pick(int64_t reach) {
+    Work wk;
+    return vox::pick(reach, &wk.extra);
+}
+void n_vox_at(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    vox::set_at(x, y, z);
+}
+void vox_sprite_put(void*, int x, int y, int colour, bool lit) {
+    const int i = y * kScreenW + x;
+    g_dev.fb[i] = g_dev.palmap[colour & 15];
+    if (g_dev.disp[2]) g_dev.lp[i] = lit ? 100 : g_dev.dl;
+}
+int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
+    Work wk;
+    wk.extra = 1;
+    vox::Sprite s;
+    if (id >= 0 && id < kMaxSprites && g_dev.bank[id].w > 0) {
+        s.px = g_dev.bank[id].px;
+        s.sw = g_dev.bank[id].w;
+        s.sh = g_dev.bank[id].h;
+        s.stride = kMaxSpriteDim;
+    } else if (id >= kMaxSprites && id < kMaxSprites + vox::kTextures && vox::state().texset[id - kMaxSprites]) {
+        s.px = vox::state().tex[id - kMaxSprites];
+        s.sw = s.sh = s.stride = 8;
+    } else {
+        vox_misuse(vox::kMSpr, "vox_spr: id 0..63 is a sprite you made, 64..159 a texture you made");
+        return 0;
+    }
+    const vox::SpriteSink sink{nullptr, &vox_sprite_put};
+    return vox::draw_sprite(s, w, h, flags, sink, &wk.extra);
+}
+void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
+    Work wk;
+    const bool big = (flags & 1) != 0;
+    x = clampi(x, -4096, 4096);
+    y = clampi(y, -4096, 4096);
+    const int n = big ? 16 : 8;
+    if (id < 1 || id >= vox::kBlocks || !vox::state().blk[id].set) {
+        vox_misuse(vox::kMIcon, "vox_icon: a block 1..63 that vox_block has described");
+        return;
+    }
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const int c = vox::icon_pixel(id, i, j, big);
+            if (c >= 0) plot_cam(x + i, y + j, c);
+        }
+}
+
+}  // namespace
+
 #include "console_music.inc"
 
 // ------------------------------------------------------------------ registration (2.5)
@@ -1151,6 +1328,22 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_lb_name_char>(m, "lb_name_char", I, {I, I});          // 88
     reg<&n_lb_my_rank>(m, "lb_my_rank", I, {});                  // 89
     reg<&n_stick>(m, "stick", I, {I, I});                        // 90
+    reg<&n_vox_new>(m, "vox_new", I, {I, I, I});                 // 91
+    reg<&n_vox_get>(m, "vox_get", I, {I, I, I});                 // 92
+    reg<&n_vox_set>(m, "vox_set", I, {I, I, I, I});              // 93
+    reg<&n_vox_box>(m, "vox_box", I, {I, I, I, I});              // 94
+    reg<&n_vox_ball>(m, "vox_ball", I, {I, I, I, I});            // 95
+    reg<&n_vox_tex>(m, "vox_tex", I, {U8S, I});                  // 96
+    reg<&n_vox_block>(m, "vox_block", V, {I, I, I, I});          // 97
+    reg<&n_vox_cam>(m, "vox_cam", V, {I, I, I});                 // 98
+    reg<&n_vox_look>(m, "vox_look", V, {I, I, I, I});            // 99
+    reg<&n_vox_sky>(m, "vox_sky", V, {I, I, I, I});              // 100
+    reg<&n_vox_mark>(m, "vox_mark", V, {I, I, I});               // 101
+    reg<&n_vox_draw>(m, "vox_draw", I, {});                      // 102
+    reg<&n_vox_pick>(m, "vox_pick", I, {I});                     // 103
+    reg<&n_vox_at>(m, "vox_at", V, {I, I, I});                   // 104
+    reg<&n_vox_spr>(m, "vox_spr", I, {I, I, I, I});              // 105
+    reg<&n_vox_icon>(m, "vox_icon", V, {I, I, I, I});            // 106
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

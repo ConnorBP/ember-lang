@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_vox.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
 #endif
@@ -858,6 +859,7 @@ int runtime_stat(int which) {
         case 13: return sat(R.last_setup_units);
         case 14: return R.mod ? sat(R.mod->code_ops) : 0;
         case 15: return R.mod ? sat(R.mod->literal_bytes) : 0;
+        case 17: return int(vox::world_hash());   // the block world: FNV-1a over its size and cells, 0 without one
         case 16:   // the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64
 #if defined(EMBER_CONSOLE_HAS_JIT)
             return R.mod && R.mod->jit ? jit_backend_id() : 0;

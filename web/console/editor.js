@@ -77,7 +77,23 @@
     ['lb_score', 'lb_score(idx: i64) -> i64', 'integer score of entry idx (0 if out of range)'],
     ['lb_draw_name', 'lb_draw_name(idx: i64, x: i64, y: i64) -> i64', 'draw the player tag for entry idx at (x, y); returns new cursor x'],
     ['lb_name_char', 'lb_name_char(idx: i64, pos: i64) -> i64', 'ASCII code of character pos in entry idx player tag (0 out of range)'],
-    ['lb_my_rank', 'lb_my_rank() -> i64', '1-based rank returned by your last lb_submit() (0 if none)']
+    ['lb_my_rank', 'lb_my_rank() -> i64', '1-based rank returned by your last lb_submit() (0 if none)'],
+    ['vox_new', 'vox_new(sx: i64, sy: i64, sz: i64) -> i64', 'make an empty block world (sx, sz 16..256, sy 16..64, at most 1,048,576 cells); returns the cell count, 0 if refused'],
+    ['vox_get', 'vox_get(x: i64, y: i64, z: i64) -> i64', 'the block at a cell: 0 air, 0 above the world, -1 beside or below it'],
+    ['vox_set', 'vox_set(x: i64, y: i64, z: i64, id: i64) -> i64', 'put block id (0..63); returns the old block, -1 if nothing was written'],
+    ['vox_box', 'vox_box(a: i64, b: i64, id: i64, over: i64) -> i64', 'fill the box between cells a and b (x | y << 8 | z << 16); over -1 fills all, 0..63 replaces only that block; returns cells changed'],
+    ['vox_ball', 'vox_ball(c: i64, r: i64, id: i64, over: i64) -> i64', 'fill a ball of radius r (quarter blocks, 0..64) around cell c; returns cells changed'],
+    ['vox_tex', 'vox_tex(art: u8[], t: i64) -> i64', 'texture t (0..95) from 8x8 hex art, a dot is a hole; 1 ok, 0 rejected'],
+    ['vox_block', 'vox_block(id: i64, side: i64, top: i64, flags: i64)', 'how block id (1..63) looks: side texture, top texture, flags 1 liquid, 2 glow, 4 holes, 8 not a target'],
+    ['vox_cam', 'vox_cam(x: i64, y: i64, z: i64)', 'the eye in 1/256 block, kept inside the world'],
+    ['vox_look', 'vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)', 'yaw 4096 to a turn, pitch -1000..1000 (up positive), view distance 4..32 blocks, flag 1 far hills'],
+    ['vox_sky', 'vox_sky(high: i64, low: i64, night: i64, lamp: i64)', 'sky colours (overhead, horizon and fog), night 0..3, lantern radius in 1/256 block'],
+    ['vox_mark', 'vox_mark(cell: i64, crack: i64, c: i64)', 'outline one cell in colour c with cracks 0..8; cell -1 clears it'],
+    ['vox_draw', 'vox_draw() -> i64', 'draw the view over the whole screen (160x72 rays); 1, or 0 with no world'],
+    ['vox_pick', 'vox_pick(reach: i64) -> i64', 'what the crosshair points at within reach (1/256 block): cell + (face << 24), or -1'],
+    ['vox_at', 'vox_at(x: i64, y: i64, z: i64)', 'where the next vox_spr stands (the middle of its feet)'],
+    ['vox_spr', 'vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64', 'an upright picture in the world (id 0..63 sprite, 64..159 texture), hidden by blocks; returns pixels drawn'],
+    ['vox_icon', 'vox_icon(id: i64, x: i64, y: i64, flags: i64)', 'block id as an 8x8 icon at screen x, y (flag 1: 16x16)']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

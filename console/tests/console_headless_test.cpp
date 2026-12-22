@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -449,7 +450,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[90] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[106] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -462,10 +463,12 @@ static void sec_shapes() {
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
-        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick"};
-    std::set<std::string> want(kConsole, kConsole + 90);
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick",
+        "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
+        "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon"};
+    std::set<std::string> want(kConsole, kConsole + 106);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 90 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 90 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
+    check(cn.size() == 106 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 106 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks and the block renderer");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
@@ -6774,14 +6777,20 @@ static void sec_jit() {
 }
 #endif
 
+#include "console_vox_checks.inc"
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
+    bool write_vox_golden = false;
+    bool vox_only = false;   // only the block renderer's section (a quick loop while working on it)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--repo" && i + 1 < argc) g_repo = argv[++i];
         else if (a == "--golden" && i + 1 < argc) golden_path = argv[++i];
         else if (a == "--write-golden") write_golden = true;
+        else if (a == "--write-vox-golden") write_vox_golden = true;
+        else if (a == "--vox-only") vox_only = true;
         else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "interp") g_backend_mode = 1;
@@ -6789,7 +6798,7 @@ int main(int argc, char** argv) {
             else if (b == "jit") g_backend_mode = 2;
             else { std::fprintf(stderr, "console_headless_test: --backend wants jit, interp or auto\n"); return 2; }
         }
-        else { std::fprintf(stderr, "usage: console_headless_test --repo <REPO> [--golden PATH] [--write-golden] [--backend jit|interp|auto]\n"); return 2; }
+        else { std::fprintf(stderr, "usage: console_headless_test --repo <REPO> [--golden PATH] [--write-golden] [--write-vox-golden] [--backend jit|interp|auto]\n"); return 2; }
     }
     if (g_repo.empty()) { std::fprintf(stderr, "console_headless_test: --repo is required\n"); return 2; }
 #ifdef __EMSCRIPTEN__
@@ -6798,6 +6807,12 @@ int main(int argc, char** argv) {
     ec_set_backend(g_backend_mode == 1 ? 1 : 0);
     std::printf("backend: %s\n", g_backend_mode == 1 ? "interp" : (g_backend_mode == 2 ? "jit (every load must end on the JIT)" : "auto"));
     if (golden_path.empty()) golden_path = g_repo + "/console/tests/golden.txt";
+    if (vox_only) {
+        voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
+        std::printf("%d checks, %d failed\n", g_checks, g_fail);
+        std::printf("console_headless_test (vox only): %s\n", g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
 
     std::vector<GoldenEntry> golden;
     bool golden_exists = false;
@@ -6834,6 +6849,7 @@ int main(int argc, char** argv) {
     sec_display();
     sec_input();
     sec_sticks();
+    voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
     sec_lambda();
     sec_math();
     sec_abi();

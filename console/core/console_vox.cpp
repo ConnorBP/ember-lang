@@ -1,0 +1,719 @@
+// console_vox.cpp - the vox_* block renderer (docs/planning/plan_BLOCK_GAME.md section 1). Integer arithmetic only: the
+// picture, the depth row and the unit counts are the same on every platform and backend. The natives that call this are
+// in console_device.cpp. See console_vox.hpp for the units and the definition of a cell.
+//
+// How a ray works (the model the tests' plain reference follows):
+//   * Pixel (px, py) of 160x72 has the direction d = F * 228 + R * u2 + U * v2 in Q14 integers, u2 = 2 px - 159,
+//     v2 = 142 - 4 py, with F, R, U the view axes from the sine table.
+//   * The ray's parameter t is in units where the point after t is E + d * t / 2^40 (blocks). The crossing of the next
+//     cell boundary on an axis comes at t = fraction * 2^40 / |d_axis| (|d_axis| is at least 1).
+//   * A crossing's key is t * 4 + (2 for x, 1 for y, 0 for z). The ray visits crossings in order of key, so ties go z, y, x.
+//   * The ray stops before the first crossing whose t is past the view limit, or that would leave the world.
+//   * The view limit is the euclid distance: t <= (dist * 256 * 2^42 / lenq) >> 16, lenq = 256 * sqrt(228^2 + u2^2 + v2^2).
+#include "console_vox.hpp"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace ember::console::vox {
+
+namespace {
+
+const int16_t kQuarter[1025] = {
+#include "console_vox_sin.inc"
+};
+
+State g;
+
+constexpr int64_t kBig = int64_t(1) << 40;
+constexpr int kElevHigh = 5200, kElevMid = 3600;   // sin of the elevation, Q14: about 18.5 and 12.7 degrees
+constexpr int kEdge = 14;                          // outline width in 1/256 block
+
+bool liquid(int id) { return (g.blk[id].flags & kFlagLiquid) != 0; }
+inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// ---- ray tables (built once, from integers only) ----
+uint32_t g_lenq[kRays];   // 256 * sqrt(228^2 + u2^2 + v2^2)
+uint32_t g_inv[kRays];    // 2^42 / lenq
+bool g_tables = false;
+void build_tables() {
+    if (g_tables) return;
+    for (int py = 0; py < kViewRows; ++py)
+        for (int px = 0; px < kViewW; ++px) {
+            const int64_t u2 = 2 * px - 159, v2 = 142 - 4 * py;
+            const uint64_t s = uint64_t(int64_t(kFocal) * kFocal + u2 * u2 + v2 * v2);
+            const uint32_t l = uint32_t(isqrt(s << 16));
+            g_lenq[py * kViewW + px] = l;
+            g_inv[py * kViewW + px] = uint32_t((uint64_t(1) << 42) / l);
+        }
+    g_tables = true;
+}
+
+void free_world() {
+    std::free(g.cells);
+    std::free(g.top);
+    g.cells = g.top = nullptr;
+    g.sx = g.sy = g.sz = 0;
+}
+
+// Highest non-liquid block at or below `from` in column `col`, as y + 1 (0 for none). Counts the cells it reads.
+int rescan(int64_t col, int from, int64_t* scanned) {
+    const uint8_t* c = g.cells + col * g.sy;
+    for (int y = from; y >= 0; --y) {
+        ++*scanned;
+        const int m = c[y];
+        if (m != 0 && !liquid(m)) return y + 1;
+    }
+    return 0;
+}
+
+void rescan_all(int64_t* scanned) {
+    if (!g.cells) return;
+    for (int64_t col = 0; col < int64_t(g.sx) * g.sz; ++col) g.top[col] = uint8_t(rescan(col, g.sy - 1, scanned));
+}
+
+// Fills the box, keeping the column heights. `inside(x, y, z)` is the shape test (always true for a box).
+template <class Inside>
+int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int over, Inside inside, int64_t* units) {
+    int64_t changed = 0, visited = 0, columns = 0, scanned = 0;
+    const bool solid_new = id != 0 && !liquid(id);
+    for (int x = x0; x <= x1; ++x)
+        for (int z = z0; z <= z1; ++z) {
+            const int64_t col = int64_t(x) * g.sz + z;
+            uint8_t* c = g.cells + col * g.sy;
+            int hi_changed = -1;
+            for (int y = y0; y <= y1; ++y) {
+                if (!inside(x, y, z)) continue;
+                ++visited;
+                if (over >= 0 && c[y] != over) continue;
+                if (c[y] != id) {
+                    c[y] = uint8_t(id);
+                    ++changed;
+                    hi_changed = y;
+                }
+            }
+            ++columns;
+            if (hi_changed < 0) continue;
+            const int h = g.top[col];
+            if (solid_new) {
+                if (hi_changed + 1 > h) g.top[col] = uint8_t(hi_changed + 1);
+            } else if (h - 1 >= y0 && h - 1 <= y1) {
+                g.top[col] = uint8_t(rescan(col, h - 1 < y1 ? h - 1 : y1, &scanned));
+            }
+        }
+    *units = 1 + columns + (visited >> 4) + (scanned >> 3);
+    return changed;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ helpers
+int64_t fl_shr(int64_t v, int n) {
+    constexpr uint64_t kBias = uint64_t(1) << 62;
+    return int64_t((uint64_t(v) + kBias) >> n) - int64_t(kBias >> n);
+}
+
+int64_t isqrt(uint64_t n) {
+    uint64_t res = 0, bit = uint64_t(1) << 62;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return int64_t(res);
+}
+
+int16_t sinq(int64_t a) {
+    const int64_t q = (a >> 10) & 3, r = a & 1023;
+    switch (q) {
+        case 0: return kQuarter[r];
+        case 1: return kQuarter[1024 - r];
+        case 2: return int16_t(-kQuarter[r]);
+        default: return int16_t(-kQuarter[1024 - r]);
+    }
+}
+int16_t cosq(int64_t a) { return sinq(a + 1024); }
+
+// The shade of a colour one step darker, along its own ramp: the greys 7 to 0, the fires 14 to 8 to 0, TIDE to STEEL.
+const uint8_t kShade[5][16] = {
+    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
+    {0, 0, 1, 2, 3, 4, 5, 6, 0, 8, 9, 10, 11, 12, 13, 4},
+    {0, 0, 0, 1, 2, 3, 4, 5, 0, 0, 8, 9, 10, 11, 12, 3},
+    {0, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0, 8, 9, 10, 11, 2},
+    {0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0, 0, 8, 9, 10, 1},
+};
+// A fixed order of the 64 texels for the cracks: a stage s breaks the texels with rank < 4 * s.
+const uint8_t kCrackRank[64] = {
+    34, 9, 57, 20, 1, 44, 28, 62, 15, 50, 3, 38, 23, 59, 11, 47,
+    30, 6, 53, 18, 41, 26, 63, 13, 36, 0, 48, 21, 55, 8, 32, 17,
+    60, 25, 4, 43, 14, 52, 29, 37, 10, 46, 22, 58, 2, 40, 19, 51,
+    27, 35, 12, 61, 5, 45, 31, 16, 54, 24, 7, 39, 49, 33, 56, 42,
+};
+const uint8_t kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+
+// ------------------------------------------------------------------ state
+const State& state() { return g; }
+
+void reset() {
+    free_world();
+    g = State();
+    for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
+}
+void begin_tick() { g.drawn = false; }
+bool has_world() { return g.cells != nullptr; }
+bool take_misuse(Misuse m) {
+    if (g.misused[m]) return false;
+    g.misused[m] = true;
+    return true;
+}
+
+int64_t world_hash() {
+    if (!g.cells) return 0;
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint8_t b) { h ^= b; h *= 16777619u; };
+    mix(uint8_t(g.sx - 1));
+    mix(uint8_t(g.sy));
+    mix(uint8_t(g.sz - 1));
+    const int64_t n = int64_t(g.sx) * g.sy * g.sz;
+    for (int64_t i = 0; i < n; ++i) mix(g.cells[i]);
+    return int64_t(h & 0x7fffffffu);
+}
+
+// ------------------------------------------------------------------ world
+int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
+    *units = 1;
+    if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
+    const int64_t n = sx * sy * sz;
+    uint8_t* cells = static_cast<uint8_t*>(std::calloc(size_t(n), 1));
+    uint8_t* top = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
+    if (!cells || !top) {
+        std::free(cells);
+        std::free(top);
+        return 0;
+    }
+    free_world();
+    g.cells = cells;
+    g.top = top;
+    g.sx = int(sx);
+    g.sy = int(sy);
+    g.sz = int(sz);
+    g.mark_cell = -1;
+    g.drawn = false;
+    *units = 1 + (n >> 6);
+    return n;
+}
+
+int64_t get(int64_t x, int64_t y, int64_t z) {
+    if (!g.cells) return -1;
+    if (x < 0 || x >= g.sx || z < 0 || z >= g.sz || y < 0) return -1;
+    if (y >= g.sy) return 0;
+    return g.cells[(x * g.sz + z) * g.sy + y];
+}
+
+int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad) {
+    *units = 1;
+    *bad = false;
+    if (!g.cells) return -1;
+    if (id < 0 || id >= kBlocks || x < 0 || x >= g.sx || y < 0 || y >= g.sy || z < 0 || z >= g.sz) {
+        *bad = true;
+        return -1;
+    }
+    const int64_t col = x * g.sz + z;
+    uint8_t* cell = g.cells + col * g.sy + y;
+    const int old = *cell;
+    *cell = uint8_t(id);
+    const int h = g.top[col];
+    if (id != 0 && !liquid(int(id))) {
+        if (y + 1 > h) g.top[col] = uint8_t(y + 1);
+    } else if (y + 1 == h) {
+        int64_t scanned = 0;
+        g.top[col] = uint8_t(rescan(col, int(y) - 1, &scanned));
+        *units = 1 + (scanned >> 3);
+    }
+    return old;
+}
+
+int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad) {
+    *units = 1;
+    *bad = false;
+    if (!g.cells) return 0;
+    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || a < 0 || b < 0 || a >= (int64_t(1) << 24) || b >= (int64_t(1) << 24)) {
+        *bad = true;
+        return 0;
+    }
+    int64_t lo[3], hi[3];
+    const int64_t lim[3] = {g.sx, g.sy, g.sz};
+    for (int i = 0; i < 3; ++i) {
+        const int64_t p = (a >> (8 * i)) & 255, q = (b >> (8 * i)) & 255;
+        lo[i] = p < q ? p : q;
+        hi[i] = p < q ? q : p;
+        if (hi[i] >= lim[i]) hi[i] = lim[i] - 1;
+        if (lo[i] > hi[i]) return 0;
+    }
+    return fill_region(int(lo[0]), int(hi[0]), int(lo[1]), int(hi[1]), int(lo[2]), int(hi[2]), int(id), int(over),
+                       [](int, int, int) { return true; }, units);
+}
+
+int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, bool* bad) {
+    *units = 1;
+    *bad = false;
+    if (!g.cells) return 0;
+    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || c < 0 || c >= (int64_t(1) << 24) || r < 0) {
+        *bad = true;
+        return 0;
+    }
+    if (r > 64) r = 64;
+    const int64_t cx = c & 255, cy = (c >> 8) & 255, cz = (c >> 16) & 255;
+    const int64_t rb = (r + 3) >> 2;   // the radius in whole blocks, rounded up
+    const int64_t x0 = cx - rb < 0 ? 0 : cx - rb, x1 = cx + rb >= g.sx ? g.sx - 1 : cx + rb;
+    const int64_t y0 = cy - rb < 0 ? 0 : cy - rb, y1 = cy + rb >= g.sy ? g.sy - 1 : cy + rb;
+    const int64_t z0 = cz - rb < 0 ? 0 : cz - rb, z1 = cz + rb >= g.sz ? g.sz - 1 : cz + rb;
+    if (x0 > x1 || y0 > y1 || z0 > z1) return 0;
+    return fill_region(int(x0), int(x1), int(y0), int(y1), int(z0), int(z1), int(id), int(over),
+                       [&](int x, int y, int z) {
+                           const int64_t dx = x - cx, dy = y - cy, dz = z - cz;
+                           return 16 * (dx * dx + dy * dy + dz * dz) <= r * r;
+                       },
+                       units);
+}
+
+// ------------------------------------------------------------------ looks
+bool set_texture(int64_t t, const uint8_t* art) {
+    if (t < 0 || t >= kTextures || !art) return false;
+    std::memcpy(g.tex[t], art, 64);
+    int hist[16] = {};
+    for (int i = 0; i < 64; ++i)
+        if (art[i] < 16) ++hist[art[i]];
+    int best = -1, bn = 0;
+    for (int c = 0; c < 16; ++c)
+        if (hist[c] > bn) { bn = hist[c]; best = c; }
+    g.texmain[t] = uint8_t(best < 0 ? 6 : best);
+    g.texset[t] = true;
+    return true;
+}
+
+bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* units) {
+    *units = 1;
+    if (id < 1 || id >= kBlocks || side < 0 || side >= kTextures || top < 0 || top >= kTextures) return false;
+    Block& b = g.blk[id];
+    const bool was_liquid = b.set && (b.flags & kFlagLiquid) != 0;
+    b.side = uint8_t(side);
+    b.top = uint8_t(top);
+    b.flags = uint8_t(flags & 255);
+    b.set = true;
+    const bool is_liquid = (b.flags & kFlagLiquid) != 0;
+    if (g.cells && was_liquid != is_liquid) {
+        int64_t scanned = 0;
+        rescan_all(&scanned);
+        *units = 1 + (scanned >> 6);
+    }
+    return true;
+}
+
+void set_cam(int64_t x, int64_t y, int64_t z) {
+    g.cx = clampi(x, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.cy = clampi(y, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.cz = clampi(z, -(int64_t(1) << 22), int64_t(1) << 22);
+}
+void set_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags) {
+    g.yaw = yaw & 4095;
+    g.pitch = clampi(pitch, -1000, 1000);
+    g.dist = clampi(dist, 4, 32);
+    g.look_flags = flags & 1;
+}
+void set_sky(int64_t high, int64_t low, int64_t night, int64_t lamp) {
+    g.sky_high = int(high & 15);
+    g.sky_low = int(low & 15);
+    g.night = int(clampi(night, 0, 3));
+    g.lamp = clampi(lamp, 0, 32 * 256);
+}
+bool set_mark(int64_t cell, int64_t crack, int64_t c) {
+    if (cell == -1) {
+        g.mark_cell = -1;
+        return true;
+    }
+    if (cell < 0 || cell >= (int64_t(1) << 24)) return false;
+    g.mark_cell = cell;
+    g.mark_crack = int(clampi(crack, 0, 8));
+    g.mark_col = int(c & 15);
+    return true;
+}
+void set_at(int64_t x, int64_t y, int64_t z) {
+    g.at_x = clampi(x, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.at_y = clampi(y, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.at_z = clampi(z, -(int64_t(1) << 22), int64_t(1) << 22);
+}
+
+// ------------------------------------------------------------------ drawing
+namespace {
+
+// The night shade of a hit `dist256` away: the lamp cancels it inside its radius and lessens it by one up to 1.5 times.
+inline int night_level(int night, int64_t lamp, int64_t dist256) {
+    if (night == 0) return 0;
+    if (lamp > 0) {
+        if (dist256 < lamp) return 0;
+        if (dist256 < lamp + (lamp >> 1)) return night - 1;
+    }
+    return night;
+}
+inline int fog_level(int64_t dist256, int64_t d256) {
+    if (dist256 >= d256 - (d256 >> 4)) return 3;   // 15/16
+    if (dist256 >= d256 - (d256 >> 3)) return 2;    // 7/8
+    if (dist256 >= d256 - (d256 >> 2)) return 1;    // 3/4
+    return 0;
+}
+
+// The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56
+// blocks, painted as `high` onto the sky pixels below that line.
+void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups) {
+    const State& S = g;
+    int hy[kViewW];
+    for (int i = 0; i < kViewW; ++i) hy[i] = 1000;
+    bool have = false;
+    int64_t lpx = 0, lpy = 0;
+    for (int a = -84; a <= 84; ++a) {
+        const int64_t az = (S.yaw + a * 6) & 4095;
+        const int64_t dx = sinq(az), dz = cosq(az);
+        int64_t best = 0;
+        bool any = false;
+        for (int64_t d = S.dist - 1; d <= 56; d += 2) {
+            const int64_t x = fl_shr(ex + fl_shr(dx * d, 6), 8), z = fl_shr(ez + fl_shr(dz * d, 6), 8);
+            if (x < 0 || x >= S.sx || z < 0 || z >= S.sz) break;
+            ++*lookups;
+            const int64_t h = S.top[x * S.sz + z];
+            const int64_t e = ((h * 256 - ey) * 256) / d;
+            if (!any || e > best) { best = e; any = true; }
+        }
+        if (!any) { have = false; continue; }
+        const int64_t hv = fl_shr(best, 2);
+        const int64_t fw = fl_shr(S.f_fx * dx + S.f_fy * hv + S.f_fz * dz, 14);
+        if (fw <= 512) { have = false; continue; }
+        const int64_t rt = fl_shr(S.f_rx * dx + S.f_rz * dz, 14);
+        const int64_t up = fl_shr(S.f_ux * dx + S.f_uy * hv + S.f_uz * dz, 14);
+        const int64_t px = fl_shr((rt * kFocal) / fw + 159, 1);
+        const int64_t py = fl_shr(142 - (up * kFocal) / fw, 2);
+        if (have && px > lpx) {
+            for (int64_t q = lpx < 0 ? 0 : lpx; q <= (px > 159 ? 159 : px); ++q) {
+                const int64_t yy = lpy + (py - lpy) * (q - lpx) / (px - lpx);
+                if (yy < hy[q]) hy[q] = int(yy);
+            }
+        }
+        have = true;
+        lpx = px;
+        lpy = py;
+    }
+    for (int px = 0; px < kViewW; ++px) {
+        if (hy[px] >= 1000) continue;
+        for (int py = hy[px] < 0 ? 0 : hy[px]; py < kViewRows; ++py)
+            if (S.depth[py * kViewW + px] == kSky) cb[py * kViewW + px] = uint8_t(S.f_high);
+    }
+}
+
+}  // namespace
+
+void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
+    State& S = g;
+    r->ok = false;
+    r->steps = r->lookups = r->units = 0;
+    if (!S.cells) return;
+    build_tables();
+    const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
+    const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    const int64_t Fx = fl_shr(sn_y * cs_p, 14), Fy = sn_p, Fz = fl_shr(cs_y * cs_p, 14);
+    const int64_t Rx = cs_y, Rz = -sn_y;
+    const int64_t Ux = -fl_shr(sn_y * sn_p, 14), Uy = cs_p, Uz = -fl_shr(cs_y * sn_p, 14);
+    const int64_t D256 = S.dist * 256;
+    S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = D256;
+    S.f_fx = Fx; S.f_fy = Fy; S.f_fz = Fz; S.f_rx = Rx; S.f_rz = Rz; S.f_ux = Ux; S.f_uy = Uy; S.f_uz = Uz;
+    S.f_night = S.night; S.f_high = S.sky_high; S.f_low = S.sky_low; S.f_lamp = S.lamp;
+    const int high = S.sky_high, low = S.sky_low, night = S.night;
+    const int64_t lamp = S.lamp;
+
+    const int64_t x0 = ex >> 8, y0 = ey >> 8, z0 = ez >> 8;
+    const int64_t fx8 = ex & 255, fy8 = ey & 255, fz8 = ez & 255;
+    const int64_t strideX = szm * sym, strideZ = sym;
+    const int64_t idx0 = x0 * strideX + z0 * strideZ + y0;
+    const uint8_t* cells = S.cells;
+    const uint8_t* topmap = S.top;
+    const int m0 = cells[idx0];
+    const bool eye_wet = m0 != 0 && liquid(m0);
+    int64_t mark_idx = -1;
+    if (S.mark_cell >= 0) {
+        const int64_t mx = S.mark_cell & 255, my = (S.mark_cell >> 8) & 255, mz = (S.mark_cell >> 16) & 255;
+        if (mx < sxm && my < sym && mz < szm) mark_idx = mx * strideX + mz * strideZ + my;
+    }
+    const int64_t crack = S.mark_crack;
+    const int mark_col = S.mark_col;
+    int64_t steps = 0;
+
+    for (int py = 0; py < kViewRows; ++py) {
+        const int64_t v2 = 142 - 4 * py;
+        const int64_t rx0 = Fx * kFocal + Ux * v2, ry = Fy * kFocal + Uy * v2, rz0 = Fz * kFocal + Uz * v2;
+        const int64_t sgny = ry >= 0 ? 1 : -1;
+        const int64_t ady = ry >= 0 ? (ry == 0 ? 1 : ry) : -ry;
+        const int64_t tdy = kBig / ady;
+        const int64_t ty0 = (((sgny > 0 ? 256 - fy8 : fy8)) * tdy) >> 8;
+        const int64_t ky0 = (ty0 << 2) | 1;
+        const int64_t ky_exit = ((ty0 + (sgny > 0 ? sym - 1 - y0 : y0) * tdy) << 2) | 1;
+        const int64_t sty = tdy << 2;
+        const int64_t idy = sgny > 0 ? 1 : -1;
+        for (int px = 0; px < kViewW; ++px) {
+            const int p = py * kViewW + px;
+            const int64_t u2 = 2 * px - 159;
+            const int64_t dx = rx0 + Rx * u2, dz = rz0 + Rz * u2;
+            const int64_t sgnx = dx >= 0 ? 1 : -1, sgnz = dz >= 0 ? 1 : -1;
+            const int64_t adx = dx >= 0 ? (dx == 0 ? 1 : dx) : -dx, adz = dz >= 0 ? (dz == 0 ? 1 : dz) : -dz;
+            const int64_t tdx = kBig / adx, tdz = kBig / adz;
+            const int64_t tx0 = (((sgnx > 0 ? 256 - fx8 : fx8)) * tdx) >> 8;
+            const int64_t tz0 = (((sgnz > 0 ? 256 - fz8 : fz8)) * tdz) >> 8;
+            int64_t kx = (tx0 << 2) | 2, ky = ky0, kz = (tz0 << 2);
+            const int64_t kx_exit = ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
+            const int64_t kz_exit = ((tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2);
+            const int64_t tlim = (D256 * int64_t(g_inv[p])) >> 16;
+            int64_t LK = (tlim + 1) << 2;
+            if (kx_exit < LK) LK = kx_exit;
+            if (ky_exit < LK) LK = ky_exit;
+            if (kz_exit < LK) LK = kz_exit;
+            const int64_t stx = tdx << 2, stz = tdz << 2;
+            const int64_t idxx = sgnx * strideX, idxz = sgnz * strideZ;
+            int64_t idx = idx0, xx = x0, yy = y0, zz = z0;
+            int c = -1, gl = 0;
+            int64_t depth = kSky;
+            for (;;) {
+                int64_t kk;
+                int face;
+                int64_t pxc, pyc, pzc;   // the cell we came from
+                if (kx < ky && kx < kz) {
+                    kk = kx;
+                    if (kk >= LK) break;
+                    kx += stx;
+                    pxc = xx; pyc = yy; pzc = zz;
+                    xx += sgnx; idx += idxx;
+                    face = sgnx > 0 ? 0 : 1;
+                } else if (ky < kz) {
+                    kk = ky;
+                    if (kk >= LK) break;
+                    ky += sty;
+                    pxc = xx; pyc = yy; pzc = zz;
+                    yy += idy; idx += idy;
+                    face = sgny > 0 ? 2 : 3;
+                } else {
+                    kk = kz;
+                    if (kk >= LK) break;
+                    kz += stz;
+                    pxc = xx; pyc = yy; pzc = zz;
+                    zz += sgnz; idx += idxz;
+                    face = sgnz > 0 ? 4 : 5;
+                }
+                ++steps;
+                const int m = cells[idx];
+                if (m == 0) continue;
+                const Block& B = S.blk[m];
+                if (eye_wet && (B.flags & kFlagLiquid)) continue;
+                const int64_t t = kk >> 2;
+                const int64_t dist256 = (t * int64_t(g_lenq[p])) >> 26;
+                const int ti = face == 3 ? B.top : B.side;
+                const bool textured = B.set && ti != kNoTex && S.texset[ti];
+                const bool near = dist256 < kTexRange;
+                const bool marked = idx == mark_idx;
+                int tc = 6;
+                int64_t fa = 0, fb = 0;   // the hit's place on the face, 0..255 on its two axes
+                int u = 0, v = 0;
+                if (textured && (near || marked)) {
+                    auto coord = [&](int64_t e, int64_t d) {
+                        const int64_t mag = ((d >= 0 ? d : -d) * t) >> 32;
+                        return d >= 0 ? e + mag : e - mag;
+                    };
+                    if (face < 2) { fa = coord(ez, dz) & 255; fb = coord(ey, ry) & 255; }
+                    else if (face < 4) { fa = coord(ex, dx) & 255; fb = coord(ez, dz) & 255; }
+                    else { fa = coord(ex, dx) & 255; fb = coord(ey, ry) & 255; }
+                    u = int(fa >> 5);
+                    v = (face == 2 || face == 3) ? int(fb >> 5) : 7 - int(fb >> 5);
+                    if (near) {
+                        tc = S.tex[ti][v * 8 + u];
+                        if (tc == 255) {
+                            if (B.flags & kFlagHoles) continue;
+                            tc = S.texmain[ti];
+                        }
+                    } else {
+                        tc = S.texmain[ti];
+                    }
+                } else if (textured) {
+                    tc = S.texmain[ti];
+                }
+                if (B.flags & kFlagGlow) {
+                    c = tc;
+                    gl = 1;
+                } else {
+                    int lv = (face == 4 || face == 5) ? 1 : (face == 2 ? 2 : 0);
+                    if (pyc < topmap[pxc * szm + pzc]) ++lv;
+                    lv += night_level(night, lamp, dist256);
+                    if (lv > 4) lv = 4;
+                    c = kShade[lv][tc];
+                }
+                if (marked && textured) {
+                    if (fa < kEdge || fa > 255 - kEdge || fb < kEdge || fb > 255 - kEdge) { c = mark_col; gl = 0; }
+                    else if (crack > 0 && kCrackRank[v * 8 + u] < crack * 4) { c = 0; gl = 0; }
+                }
+                const int fl = fog_level(dist256, D256);
+                if (fl != 0 && kBayer[((py & 3) << 2) | (px & 3)] < fl * 4) { c = low; gl = 0; }
+                depth = (t * kFocal) >> 18;
+                if (depth > 65534) depth = 65534;
+                break;
+            }
+            if (c < 0) {
+                const int64_t e = ry * 256;
+                const int64_t l = g_lenq[p];
+                c = e >= kElevHigh * l ? high : (e >= kElevMid * l ? (((px + py) & 1) ? high : low) : low);
+            }
+            cb[p] = uint8_t(c);
+            glow[p] = uint8_t(gl);
+            S.depth[p] = uint16_t(depth);
+        }
+    }
+    int64_t lookups = 0;
+    if ((S.look_flags & 1) != 0 && S.pitch <= 600 && S.pitch >= -600) far_layer(cb, ex, ey, ez, &lookups);
+    S.drawn = true;
+    r->steps = steps;
+    r->lookups = lookups;
+    r->units = ((160 * 144) >> 4) + kRays + (steps >> 1) + (lookups >> 1);
+    r->ok = true;
+}
+
+// ------------------------------------------------------------------ pick
+int64_t pick(int64_t reach, int64_t* units) {
+    *units = 1;
+    State& S = g;
+    if (!S.cells) return -1;
+    const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
+    const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    const int64_t dx = fl_shr(sn_y * cs_p, 14) * kFocal, dy = sn_p * kFocal, dz = fl_shr(cs_y * cs_p, 14) * kFocal;
+    reach = clampi(reach, 0, 32 * 256);
+    const int64_t lenq = int64_t(kFocal) * 256;
+    const int64_t tlim = (reach * ((int64_t(1) << 42) / lenq)) >> 16;
+    const int64_t x0 = ex >> 8, y0 = ey >> 8, z0 = ez >> 8;
+    const int64_t fx8 = ex & 255, fy8 = ey & 255, fz8 = ez & 255;
+    const int64_t sgnx = dx >= 0 ? 1 : -1, sgny = dy >= 0 ? 1 : -1, sgnz = dz >= 0 ? 1 : -1;
+    const int64_t adx = dx >= 0 ? (dx == 0 ? 1 : dx) : -dx, ady = dy >= 0 ? (dy == 0 ? 1 : dy) : -dy, adz = dz >= 0 ? (dz == 0 ? 1 : dz) : -dz;
+    const int64_t tdx = kBig / adx, tdy = kBig / ady, tdz = kBig / adz;
+    const int64_t tx0 = ((sgnx > 0 ? 256 - fx8 : fx8) * tdx) >> 8;
+    const int64_t ty0 = ((sgny > 0 ? 256 - fy8 : fy8) * tdy) >> 8;
+    const int64_t tz0 = ((sgnz > 0 ? 256 - fz8 : fz8) * tdz) >> 8;
+    int64_t kx = (tx0 << 2) | 2, ky = (ty0 << 2) | 1, kz = tz0 << 2;
+    int64_t LK = (tlim + 1) << 2;
+    const int64_t ex_k = ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
+    const int64_t ey_k = ((ty0 + (sgny > 0 ? sym - 1 - y0 : y0) * tdy) << 2) | 1;
+    const int64_t ez_k = (tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2;
+    if (ex_k < LK) LK = ex_k;
+    if (ey_k < LK) LK = ey_k;
+    if (ez_k < LK) LK = ez_k;
+    int64_t x = x0, y = y0, z = z0, steps = 0;
+    for (;;) {
+        int face;
+        if (kx < ky && kx < kz) {
+            if (kx >= LK) break;
+            kx += tdx << 2; x += sgnx; face = sgnx > 0 ? 0 : 1;
+        } else if (ky < kz) {
+            if (ky >= LK) break;
+            ky += tdy << 2; y += sgny; face = sgny > 0 ? 2 : 3;
+        } else {
+            if (kz >= LK) break;
+            kz += tdz << 2; z += sgnz; face = sgnz > 0 ? 4 : 5;
+        }
+        ++steps;
+        const int m = S.cells[(x * szm + z) * sym + y];
+        if (m == 0) continue;
+        if (S.blk[m].flags & (kFlagLiquid | kFlagNoTarget)) continue;
+        *units = 1 + steps;
+        return x | (y << 8) | (z << 16) | (int64_t(face) << 24);
+    }
+    *units = 1 + steps;
+    return -1;
+}
+
+// ------------------------------------------------------------------ sprites
+int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units) {
+    *units = 1;
+    const State& S = g;
+    if (!S.drawn || !S.cells || s.sw <= 0 || s.sh <= 0) return 0;
+    w = clampi(w, 0, 8192);
+    h = clampi(h, 0, 8192);
+    if (w == 0 || h == 0) return 0;
+    const int64_t rx = S.at_x - S.f_ex, ry = S.at_y - S.f_ey, rz = S.at_z - S.f_ez;
+    const int64_t z = fl_shr(rx * S.f_fx + ry * S.f_fy + rz * S.f_fz, 14);
+    if (z < 16) return 0;
+    const bool sky_only = (flags & 4) != 0, bright = (flags & 2) != 0, mirror = (flags & 1) != 0;
+    const int64_t de = isqrt(uint64_t(rx * rx + ry * ry + rz * rz));
+    if (!sky_only && de > S.f_dist256) return 0;
+    const int64_t rr = fl_shr(rx * S.f_rx + rz * S.f_rz, 14);
+    const int64_t ru = fl_shr(rx * S.f_ux + ry * S.f_uy + rz * S.f_uz, 14);
+    const int64_t xc = (rr * kFocal) / z, hw = (w * kFocal) / (2 * z);
+    const int64_t xl = xc - hw, xr = xc + hw;
+    const int64_t yf = (ru * kFocal) / z, yh = ((ru + fl_shr(h * S.f_uy, 14)) * kFocal) / z;
+    if (xr <= xl || yh <= yf) return 0;
+    int64_t xa = fl_shr(xl + 160, 1), xb = fl_shr(xr + 158, 1);
+    int64_t ya = fl_shr(143 - yh, 1) + 1, yb = fl_shr(143 - yf, 1);
+    if (xa < 0) xa = 0;
+    if (xb > 159) xb = 159;
+    if (ya < 0) ya = 0;
+    if (yb > 143) yb = 143;
+    if (xa > xb || ya > yb) return 0;
+    *units = 1 + (xb - xa + 1) + (((xb - xa + 1) * (yb - ya + 1)) >> 4);
+    // light on the sprite, like a block standing where it stands
+    int lvl_base = 0;
+    int fog = 0;
+    if (!bright && !sky_only) {
+        const int64_t ax = fl_shr(S.at_x, 8), ay = fl_shr(S.at_y, 8), az = fl_shr(S.at_z, 8);
+        if (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz && ay < S.top[ax * S.sz + az]) lvl_base = 1;
+        lvl_base += night_level(S.f_night, S.f_lamp, de);
+        if (lvl_base > 4) lvl_base = 4;
+    }
+    if (!sky_only) fog = fog_level(de, S.f_dist256);
+    int64_t drawn = 0;
+    for (int64_t Y = ya; Y <= yb; ++Y) {
+        const int64_t yhalf = 143 - 2 * Y;
+        int64_t ty = ((yh - yhalf) * s.sh) / (yh - yf);
+        if (ty > s.sh - 1) ty = s.sh - 1;
+        for (int64_t x = xa; x <= xb; ++x) {
+            const int64_t xhalf = 2 * x - 159;
+            int64_t tx = ((xhalf - xl) * s.sw) / (xr - xl);
+            if (tx > s.sw - 1) tx = s.sw - 1;
+            if (mirror) tx = s.sw - 1 - tx;
+            int col = s.px[ty * s.stride + tx];
+            if (col > 15) continue;
+            const int dpx = S.depth[(Y >> 1) * kViewW + x];
+            if (sky_only ? dpx != kSky : z >= dpx) continue;
+            if (lvl_base) col = kShade[lvl_base][col];
+            bool lit = bright || sky_only;
+            if (fog && kBayer[((Y & 3) << 2) | (x & 3)] < fog * 4) { col = S.f_low; lit = false; }
+            sink.put(sink.ctx, int(x), int(Y), col, lit);
+            ++drawn;
+        }
+    }
+    return drawn;
+}
+
+// ------------------------------------------------------------------ icons
+int icon_pixel(int64_t id, int x, int y, bool big) {
+    if (id < 1 || id >= kBlocks) return -1;
+    const Block& B = g.blk[id];
+    if (!B.set) return -1;
+    if (big) { x >>= 1; y >>= 1; }
+    if (x < 0 || x > 7 || y < 0 || y > 7) return -1;
+    const bool top_part = y < 3;
+    const int ti = top_part ? B.top : B.side;
+    if (ti == kNoTex || !g.texset[ti]) return 6;
+    int c = g.tex[ti][(top_part ? y + 2 : y) * 8 + x];
+    if (c == 255) c = g.texmain[ti];
+    if (!top_part && !(B.flags & kFlagGlow)) c = kShade[1][c];
+    return c;
+}
+
+}  // namespace ember::console::vox

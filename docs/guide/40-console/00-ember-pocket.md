@@ -366,6 +366,77 @@ if (lb_available() != 0 && lb_status() == 2) {
 
 **One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
+### Blocks
+
+A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays, each two screen rows). The console holds the world, so a cart never copies it: you build it with `vox_set`, `vox_box` and `vox_ball`, describe how each kind of block looks, point the camera, and call `vox_draw` once a tick. Positions and sizes are in 1/256 block, angles are 4,096 to a full turn, and `y` is up. A **cell** is one number, `x | y << 8 | z << 16`, each part 0 to 255.
+
+| Signature | What it does |
+|---|---|
+| `vox_new(sx: i64, sy: i64, sz: i64) -> i64` | make an empty world and drop the old one: `sx` and `sz` 16..256, `sy` 16..64, at most 1,048,576 cells. Returns the cell count, or 0 (one log line) when the size is refused and the old world stays |
+| `vox_get(x: i64, y: i64, z: i64) -> i64` | the block at a cell: 0 for air, 0 above the world, and -1 beside or below it, so a cart can treat the edge as solid |
+| `vox_set(x: i64, y: i64, z: i64, id: i64) -> i64` | put block `id` (0 to 63) there; returns the old block, or -1 when nothing was written |
+| `vox_box(a: i64, b: i64, id: i64, over: i64) -> i64` | fill the box between cells `a` and `b`, both included. `over` -1 fills everything, 0..63 replaces only that block. Returns the cells changed |
+| `vox_ball(c: i64, r: i64, id: i64, over: i64) -> i64` | the same for a ball around cell `c` with radius `r` in quarter blocks (0 to 64), clipped to the world |
+| `vox_tex(art: u8[], t: i64) -> i64` | texture `t` (0 to 95): exactly 8 x 8, in the `sprite()` text format; `.` is a hole. Returns 1, or 0 with one log line |
+| `vox_block(id: i64, side: i64, top: i64, flags: i64)` | how block `id` (1 to 63) looks: the texture of its four sides, of its top (the bottom uses the side texture), and flags |
+| `vox_cam(x: i64, y: i64, z: i64)` | the eye, kept inside the world |
+| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks; flag 1 turns on the far hills |
+| `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | the sky colour overhead, the colour at the horizon (also the fog), the darkness 0..3, and the radius of the light you carry |
+| `vox_mark(cell: i64, crack: i64, c: i64)` | outline one cell in colour `c` and draw cracks at stage 0 to 8 on it; cell -1 clears the mark |
+| `vox_draw() -> i64` | draw the view over the whole screen. Returns 1, or 0 when there is no world |
+| `vox_pick(reach: i64) -> i64` | what the crosshair points at within `reach`: `cell + (face << 24)`, or -1. Faces: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z |
+| `vox_at(x: i64, y: i64, z: i64)` | where the next `vox_spr` stands (the middle of its feet) |
+| `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | an upright picture in the world, hidden by nearer blocks. `id` 0..63 is a sprite you made with `sprite()`, 64..159 is texture `id - 64`. Returns the screen pixels drawn, 0 when hidden |
+| `vox_icon(id: i64, x: i64, y: i64, flags: i64)` | block `id` as an 8 x 8 icon at screen `x`, `y` (flag 1 draws it 16 x 16): for a hotbar |
+
+**Block flags** (`vox_block`, add them up): 1 liquid (opaque from outside, invisible while the eye is inside it, and `vox_pick` passes through it); 2 glowing (never shaded, and lit at level 100 when the cart uses `light()`); 4 holes (a ray passes through `.` pixels: leaves, glass, grates; without it a `.` draws as the texture's main colour); 8 not a target (`vox_pick` passes through it); 16 to 128 how far the block lights its surroundings, 0 to 15 (stored now, it takes effect in a later version).
+
+**How it is shaded.** Nothing to set: a top face and the x sides are as drawn, the z sides are one step darker and a bottom face two. A face is one step darker when a block stands above the air in front of it (caves, shade under roofs and trees). `night` darkens everything by up to three steps, except within `lamp` of the eye, and one step less up to one and a half times that. A colour darkens along its own ramp: the greys down to VOID, the fires through CINDER to VOID, TIDE to STEEL. A texture whose main colour is VOID or NIGHT turns black in shade, so use colours 2 to 7 or 10 to 15 for the main colour. The last quarter of the view distance fades into the horizon colour in a dither. Textures show within 8 blocks; past that a block draws in its texture's most common colour, which stops far texture from shimmering. A block with no texture draws in MIST, so a mistake is visible. With flag 1 of `vox_look` the hills beyond the view distance (out to 56 blocks) show as a silhouette in the `high` sky colour.
+
+A frame, in the order a cart calls it:
+
+```ember
+let eye_x: i64 = 40 * 256 + 128;
+let eye_z: i64 = 44 * 256 + 128;
+vox_cam(eye_x, 12 * 256, eye_z);
+vox_look(1024, 0, 16, 1);
+let hit: i64 = vox_pick(5 * 256);        // this frame's camera, so the outline never lags
+if (hit >= 0) { vox_mark(hit & 0xffffff, 0, 7); } else { vox_mark(0 - 1, 0, 7); }
+vox_sky(6, 7, 0, 6 * 256);
+vox_draw();
+vox_at(41 * 256, 8 * 256, 44 * 256);
+vox_spr(3, 128, 128, 0);                 // a creature: hidden by blocks in front of it
+vox_icon(1, 4, 132, 0);
+```
+
+Build the world once in `@entry` (or over several ticks, a few rows each: the first call may use 10,000,000 units, a tick 1,000,000):
+
+```ember
+@entry
+fn boot() -> i64 {
+    vox_new(64, 32, 64);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 0);
+    vox_block(1, 0, 0, 0);               // block 1: texture 0 on the sides and on top
+    vox_box(0, 63 | (3 << 8) | (63 << 16), 1, 0 - 1);   // a floor four blocks thick
+    return 1;
+}
+```
+
+**What `vox_draw` follows and ignores.** It follows `pal()` and the light plane, and ignores `camera()` and `zmode()` and does not write the depth buffer. It fills all 160 x 144 pixels; draw the HUD afterwards with `rect`, `text`, `spr` and `vox_icon`. `vox_spr` and `vox_pick` work from the camera as it is, and `vox_spr` draws nothing before `vox_draw` in the same tick. Sprites do not hide each other: draw far ones first. Flag 4 of `vox_spr` draws only where the view shows sky (the sun, the moon, smoke above a tower: it works beyond the view distance); flag 1 mirrors; flag 2 draws at full brightness.
+
+**Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1)` units: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one per 16 pixels and one per column. Every machine draws the same pixels.
+
+**Bad arguments never trap.** Numbers clamp where the table says so; a bad id, cell or texture does nothing and returns the "nothing" value, and the first misuse of each native writes one log line. The world, textures, block looks and camera survive a hot swap (so edited art shows at once: register textures and blocks in `@on_reload` too), but `vox_new` belongs in `@entry` only, because calling it on reload would erase the world. A reset, a cold start or switching cart frees the world.
+
 ### Other
 
 | Signature | What it does |

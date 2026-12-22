@@ -151,7 +151,7 @@ void device_log_clear();
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
 extern const uint8_t kPaletteRGBA[64];
 
-// Registers the 90 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 106 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);
