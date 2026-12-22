@@ -34,6 +34,7 @@ struct TuneSection {
     char name[16] = {};
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    int glide = 60;   // ms a "~" slide takes (plan_MUSIC_SLIDE 3.2)
     uint8_t row[4][kTuneRow] = {};
     int len[4] = {0, 0, 0, 0};
     uint8_t chords[kMaxTuneBars] = {};
@@ -48,6 +49,7 @@ struct Tune {
     char name[24];
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    int glide = 60;
     uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
     int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
     uint8_t chords[kMaxTuneBars];
@@ -62,6 +64,9 @@ struct Music {
     bool on = false, paused = false;
     Tune t;
     int s = 0, k = 0, q = 0, mv = 15, ar = 0, a0 = 0, a1 = 0, a2 = 0, last = -1;   // q: ticks the arpeggio and drums rest
+    int ls_f = 0;                         // the last lead frequency sequenced (plan_MUSIC_SLIDE 4.1)
+    bool ls_tie = false;                  // the last lead onset carried HOLD
+    bool ls_slur = false;                 // the lead step just played was "~"
     uint32_t bar_count = 0;               // 0-based bar index incremented on bar boundaries (reset on new tune)
     uint32_t vary_bar = ~0u;              // bar_count for which vary_buf was generated (~0u = needs refresh)
     int vary_b = -1;                      // bar-in-loop index (0..7) for which vary_buf was generated

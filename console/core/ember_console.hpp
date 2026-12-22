@@ -39,6 +39,14 @@ constexpr int kMaxSpriteDim = 32;
 constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call window
 constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
 constexpr int kAudioFields = 5;
+// Audio record field 0 (plan_MUSIC_SLIDE 5.1): bits 0-2 the wave (0..4); the music sequencer's lead records may add
+// slide flags above it. Cart tone/beep records never carry flags. Every reader masks the wave with kAudioWaveMask.
+constexpr int kAudioWaveMask = 7;
+constexpr int kAudioHold = 8;                       // slurred onward: hold the peak past ms until continued, else release at ms + 60 ms
+constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
+constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
+constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
+constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;

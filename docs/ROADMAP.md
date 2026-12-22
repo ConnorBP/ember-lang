@@ -2583,3 +2583,29 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 **Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Ember Pocket Music: a Smooth Slide Lead and New Cinder Run Melodies (user-requested 2026-12-21)
+
+1. **The request (verbatim).** "I want our music engine to have a smooth slide type of synth. I believe our cinder run lead could benefit from that because it just sounds like an amateur playing up and down the scale constantly at the moment."
+2. **Plan:** `docs/planning/plan_MUSIC_SLIDE.md` (branch `feat/music-slide-lead`, worktree `/home/connor/ember-lang-music`).
+   - **Status 2026-12-21:** stages S0 to S6 are built on the branch (sequencer, twin, both synths, Music tool, docs; plan 17 has the numbers). Not done: S5's C++ parity checks and reference file, and S7 (vibrato).
+   - **Status 2026-12-22:** S8 is composed: Cinder Run's new title, chase and vault leads (plan 17 has the leads, the 12.1 numbers and the render paths). It waits for the user's listening (decisions U1-U5); the before and after renders are in `/home/connor/music_work/`.
+3. **Diagnosis** (plan 1, measured 2026-12-21):
+   - Every lead note is a fresh pluck. It ends 20 ms before the next step and decays from 70% of its length, so nothing can be legato or slide.
+   - Cinder Run's chase lead is 56 of 59 notes as eighths, with a chain of 30 back-to-back short notes and one fifth and no octave in 8 bars. The vault section is 60 of 61 eighths, all back to back. The title is milder but just as scalar.
+4. **The engine feature** (plan 0, 2-7):
+   - **The slur mark `~`** replaces a `.` hold in the lead row (`4..~7...`). The next note plays legato with portamento: an even glide in log frequency, a continuous oscillator phase and no envelope retrigger, over `glide <ms>` (a new header word, default 60; sections inherit it).
+   - **Records.** The departing note carries a HOLD flag and the arriving one a SLIDE flag, in spare bits of the audio record's field 0. The record stays 5 ints.
+   - **Fallbacks.** A held voice that is never continued releases by itself at `ms + 60 ms`. A SLIDE with no live voice starts an attacked note.
+   - **Both synths** behave identically: the web (`audio.js`) and the native (`pocket_audio.hpp`).
+   - **Old music** without `~` or the new words gives byte-identical record streams and takes today's synth paths.
+5. **Parity and tests** (plan 9, 11):
+   - NAP's tooling gains slide probes and a pitch-track metric (native against Chromium, ±15 cents).
+   - Every check has a control that fails when the feature is removed. Every existing cart's record stream is pinned on master before the change.
+6. **The Music tool** (plan 10): a Slide tool on the piano roll, a Glide field, the round-trip and print rules, and the docs (the pocket guide and the dynamic-audio guide). The generator is unchanged.
+7. **Vibrato** (plan 8, stage S7): `vibrato <cents>`, a delayed 5.5 Hz vibrato on held lead notes (300 ms or longer). It is isolated and kept only if the user likes it in the renders.
+8. **Cinder Run** (plan 12, 13):
+   - New title, chase and vault leads with breaths, held notes, slides into targets, leaps, call and response and a recurring hook, measured by the plan's 12.1 guard rails.
+   - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
+   - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
+9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.

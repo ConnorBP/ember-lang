@@ -20,7 +20,7 @@ int mhz(int m) {
 int mdeg(int mode, int d) { return kSC[mode * 7 + d % 7] + 12 * (d / 7); }
 
 struct SecView {
-    int tps, key, mode, lw, lv, bars;
+    int tps, key, mode, lw, lv, bars, glide;
     const uint8_t* row[4];
     const int* len;
     const uint8_t* chords;
@@ -31,25 +31,27 @@ struct SecView {
 SecView sec_view(const Tune& t, int idx) {
     if (idx > 0 && idx <= t.alt_n) {
         const TuneSection& sc = t.alt[idx - 1];
-        return SecView{sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.bars,
+        return SecView{sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.bars, sc.glide,
                        {sc.row[0], sc.row[1], sc.row[2], sc.row[3]},
                        sc.len, sc.chords, sc.vary, sc.has_vary};
     }
-    return SecView{t.tps, t.key, t.mode, t.lw, t.lv, t.bars,
+    return SecView{t.tps, t.key, t.mode, t.lw, t.lv, t.bars, t.glide,
                    {t.row[0], t.row[1], t.row[2], t.row[3]},
                    t.len, t.chords, t.vary, t.has_vary};
 }
 
 int sv_at(const SecView& sv, int lane, int i) { return (i >= 0 && i < sv.len[lane]) ? sv.row[lane][i] : '-'; }
-// Steps a note lasts: 1 plus the '.' that follow, '|' skipped, at most 16.
-int sv_run(const SecView& sv, int lane, int i) {
-    int r = 1, j = i + 1;
+// Steps a note lasts: 1 plus the holds that follow ('.', and '~' in the lead row), '|' skipped, at most 16. `last` (when
+// given) is the byte of the note's final step: '~' means the note is slurred into the next (plan_MUSIC_SLIDE 3.1).
+int sv_run(const SecView& sv, int lane, int i, int* last = nullptr) {
+    int r = 1, j = i + 1, lb = lane >= 0 && i >= 0 && i < sv.len[lane] ? sv.row[lane][i] : '-';
     while (r < 16 && j < sv.len[lane]) {
         const int c = sv.row[lane][j];
-        if (c == '.') ++r;
+        if (c == '.' || c == '~') { ++r; lb = c; }
         else if (c != '|') break;
         ++j;
     }
+    if (last) *last = lb;
     return r;
 }
 
@@ -166,6 +168,13 @@ bool vary_bar_has_events(int lane, const uint8_t orig[16]) {
         if (lane == 3 && vary_drum_bits(orig[i]) > 0) return true;
     }
     return false;
+}
+
+// plan_MUSIC_SLIDE 3.4: after the lead of a varied bar is made, a '~' whose next step in the bar is not a degree becomes a
+// plain hold. A '~' at step 15 stays: the runtime rule resolves it against the next bar's first step.
+void vary_fix_slurs(uint8_t out[16]) {
+    for (int i = 0; i < 15; ++i)
+        if (out[i] == '~' && vary_lead_deg(out[i + 1]) < 0) out[i] = '.';
 }
 
 void vary_generate_bar_sec(const SecView& sv, int mode_eff, const VaryRule& vr, int lane, int bar, uint32_t gen,
@@ -562,6 +571,12 @@ bool eff_has_vary(const Music& m, const SecView& sv) {
     return false;
 }
 
+void mu_reset_lead(Music& m) {   // plan_MUSIC_SLIDE 4.3: a new tune, a stop, a queued swap and the edges of a cue
+    m.ls_f = 0;
+    m.ls_tie = false;
+    m.ls_slur = false;
+}
+
 void mu_reset_dyn(Music& m) {
     for (int l = 0; l < 4; ++l) {
         m.lane_vol[l] = 15;
@@ -584,6 +599,7 @@ void mu_reset_dyn(Music& m) {
     m.cue_s = 0;
     m.cue_k = 0;
     m.cue_ar = 0;
+    mu_reset_lead(m);
 }
 
 void mu_refresh_vary(Music& m, const SecView& sv, int b, uint32_t bar_idx) {
@@ -596,6 +612,7 @@ void mu_refresh_vary(Music& m, const SecView& sv, int b, uint32_t bar_idx) {
         const uint32_t gen = vary_gen(vr, bar_idx);
         if (gen > 0 && sv.len[lane] > 0) {
             vary_generate_bar_sec(sv, md, vr, lane, b, gen, m.vary_buf[lane]);
+            if (lane == 0) vary_fix_slurs(m.vary_buf[0]);
             m.vary_active[lane] = true;
         } else {
             m.vary_active[lane] = false;
@@ -619,21 +636,23 @@ int active_at(const Music& m, const SecView& sv, int lane, int i, int st, bool h
     if (hv && m.vary_active[lane]) return m.vary_buf[lane][st];
     return sv_at(sv, lane, i);
 }
-int active_run(const Music& m, const SecView& sv, int lane, int i, int st, bool hv) {
+int active_run(const Music& m, const SecView& sv, int lane, int i, int st, bool hv, int* last = nullptr) {
     if (hv && m.vary_active[lane]) {
-        int r = 1;
+        int r = 1, lb = m.vary_buf[lane][st];
         for (int j = st + 1; j < 16; ++j) {
-            if (m.vary_buf[lane][j] == '.') ++r;
+            const int c = m.vary_buf[lane][j];
+            if (c == '.' || c == '~') { ++r; lb = c; }
             else break;
         }
+        if (last) *last = lb;
         return r;
     }
-    return sv_run(sv, lane, i);
+    return sv_run(sv, lane, i, last);
 }
 
 bool sec_same_content(const SecView& a, const SecView& b) {
     if (a.bars != b.bars || a.tps != b.tps || a.key != b.key || a.mode != b.mode || a.lw != b.lw ||
-        a.lv != b.lv || a.has_vary != b.has_vary) return false;
+        a.lv != b.lv || a.glide != b.glide || a.has_vary != b.has_vary) return false;
     if (std::memcmp(a.chords, b.chords, size_t(a.bars)) != 0) return false;
     for (int l = 0; l < 4; ++l) {
         if (a.len[l] != b.len[l]) return false;
@@ -666,7 +685,7 @@ void mu_emit_lane(int lane, int w, int v, int f0, int f1, int ms) {
     const int vv = v_lane * d.mu.mv / 15;
     if (vv <= 0 || d.aq_n >= kMusicQueue) return;
     int32_t* e = d.aq + d.aq_n * kAudioFields;
-    e[0] = int32_t(clampi(w, 0, 4));
+    e[0] = int32_t(clampi(w & kAudioWaveMask, 0, 4) | (w & kAudioFlagMask));
     e[1] = int32_t(clampi(f0, 20, 20000));
     e[2] = int32_t(clampi(f1, 20, 20000));
     e[3] = int32_t(clampi(ms, 1, 2000));
@@ -674,6 +693,31 @@ void mu_emit_lane(int lane, int w, int v, int f0, int f1, int ms) {
     ++d.aq_n;
 }
 int mu_ms(int r) { return int(clampi(int64_t(r) * eff_tps(g_dev.mu) * 50 / 3 - 20, 30, 2000)); }
+// The one lead emitter of every path (plan_MUSIC_SLIDE 4.2). `ch` is this step's lead byte; the run of the note that
+// starts here is `run_r` steps ending in `run_last`. A '~' as the last step of a note slurs it into the next degree: the
+// departing record carries HOLD, the arriving one SLIDE with f0 = the previous pitch and the glide in ms.
+void mu_lead(const SecView& sv, int ch, int run_r, int run_last) {
+    Music& m = g_dev.mu;
+    int dg = -1;
+    if (ch >= '0' && ch <= '9') dg = ch - '0';
+    if (ch >= 'a' && ch <= 'e') dg = ch - 'a' + 10;
+    if (dg >= 0) {
+        const int md = eff_mode(m, sv.mode);
+        const int tm = (sv.key >= 6 ? 48 + sv.key : 60 + sv.key) + m.key_shift;
+        const int f = mhz(tm + mdeg(md, dg));
+        const int ms = mu_ms(run_r);
+        const bool hold = run_r >= 2 && run_last == '~' && int64_t(run_r) * eff_tps(m) * 50 / 3 - 20 <= 2000;
+        const bool sl = m.ls_slur && m.ls_tie && m.ls_f > 0;
+        const int g = sl ? int(std::min(sv.glide, ms)) : 0;
+        const int w = sv.lw | (hold ? kAudioHold : 0) | (sl ? kAudioSlide : 0) | (g << kAudioGlideShift);
+        mu_emit_lane(0, w, sv.lv, sl ? m.ls_f : f, f, ms);
+        m.ls_f = f;
+        m.ls_tie = hold;
+    } else if (ch == '-') {
+        m.ls_tie = false;
+    }
+    m.ls_slur = (ch == '~');
+}
 void mu_arp(int j) {
     Music& m = g_dev.mu;
     const int f = (j % 3 == 1) ? m.a1 : (j % 3 == 2) ? m.a2 : m.a0;
@@ -704,13 +748,11 @@ void mu_cue_step() {
     const int md = eff_mode(m, sv.mode);
     const int tm = (sv.key >= 6 ? 48 + sv.key : 60 + sv.key) + m.key_shift;
     const int bm = 36 + sv.key + m.key_shift;
-    const int ch = sv_at(sv, 0, i);
-    int dg = -1;
-    if (ch >= '0' && ch <= '9') dg = ch - '0';
-    if (ch >= 'a' && ch <= 'e') dg = ch - 'a' + 10;
-    if (dg >= 0) {
-        const int f = mhz(tm + mdeg(md, dg));
-        mu_emit_lane(0, sv.lw, sv.lv, f, f, mu_ms(sv_run(sv, 0, i)));
+    {
+        const int ch = sv_at(sv, 0, i);
+        int rl = ch;
+        const int rr = sv_run(sv, 0, i, &rl);
+        mu_lead(sv, ch, rr, rl);
     }
     const int bs = sv_at(sv, 1, i);
     const int off = bs == 'r' ? 0 : bs == 't' ? 2 : bs == 'f' ? 4 : bs == 'o' ? 7 : -1;
@@ -746,6 +788,7 @@ void mu_step() {
             m.cue_done = false;
             m.cue_s = 0;
             m.cue_ar = 0;
+            mu_reset_lead(m);
             m.cue_k = 1 % m.cue_tune.tps;
             mu_cue_step();
             return;
@@ -753,6 +796,7 @@ void mu_step() {
         if (m.has_queued) {
             m.t = m.queued_tune;
             m.has_queued = false;
+            mu_reset_lead(m);
             m.cur_sec = (m.t.order_n > 0) ? int(m.t.order[0].sec) : 0;
             m.pending_sec = -1;
             m.manual_sec = false;
@@ -806,13 +850,11 @@ void mu_step() {
     const int md = eff_mode(m, sv.mode);
     const int tm = (sv.key >= 6 ? 48 + sv.key : 60 + sv.key) + m.key_shift;
     const int bm = 36 + sv.key + m.key_shift;
-    const int ch = active_at(m, sv, 0, i, st, hv);
-    int dg = -1;
-    if (ch >= '0' && ch <= '9') dg = ch - '0';
-    if (ch >= 'a' && ch <= 'e') dg = ch - 'a' + 10;
-    if (dg >= 0) {
-        const int f = mhz(tm + mdeg(md, dg));
-        mu_emit_lane(0, sv.lw, sv.lv, f, f, mu_ms(active_run(m, sv, 0, i, st, hv)));
+    {
+        const int ch = active_at(m, sv, 0, i, st, hv);
+        int rl = ch;
+        const int rr = active_run(m, sv, 0, i, st, hv, &rl);
+        mu_lead(sv, ch, rr, rl);
     }
     const int bs = active_at(m, sv, 1, i, st, hv);
     const int off = bs == 'r' ? 0 : bs == 't' ? 2 : bs == 'f' ? 4 : bs == 'o' ? 7 : -1;
@@ -884,7 +926,7 @@ bool is_lower_name(const Tok& t, int max_len) {
 }
 
 bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& tps, int& key, int& mode, int& lw,
-                     int& lv, std::string& err_out) {
+                     int& lv, int& glide, std::string& err_out) {
     for (int k = from; k < nt;) {
         if (k + 1 >= nt) {
             err_out = std::string("a ") + kind + " word needs a value";
@@ -925,8 +967,16 @@ bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& 
             lw = v;
             lv = vol;
             k += 3;
+        } else if (tok_is(tk[k], "glide")) {
+            const int v = tok_num(tk[k + 1]);
+            if (v < 0 || v > 1000) {
+                err_out = "glide must be 0..1000 (milliseconds a slide takes)";
+                return false;
+            }
+            glide = v;
+            k += 2;
         } else {
-            err_out = std::string("unknown ") + kind + " word (use tps, key, mode, lead)";
+            err_out = std::string("unknown ") + kind + " word (use tps, key, mode, lead, glide)";
             return false;
         }
     }
@@ -935,8 +985,8 @@ bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& 
 
 bool validate_sec_rows(const char* prefix, int bars, const uint8_t row[4][kTuneRow], const int len[4],
                        const bool seen[4], std::string& err_out) {
-    static const char* const kSet[4] = {"0123456789abcde.-", "rtfo.-", "234.-", "01234567."};
-    static const char* const kHelp[4] = {"is not a degree (use 0-9, a-e, . or -)",
+    static const char* const kSet[4] = {"0123456789abcde.~-", "rtfo.-", "234.-", "01234567."};
+    static const char* const kHelp[4] = {"is not a degree (use 0-9, a-e, ., ~ or -)",
                                          "is not a bass note (use r, t, f, o, . or -)",
                                          "is not an arpeggio code (use 2, 3, 4, . or -)",
                                          "is not a drum code (use 1-7, . or 0)"};
@@ -962,6 +1012,33 @@ bool validate_sec_rows(const char* prefix, int bars, const uint8_t row[4][kTuneR
             err_out = lname + ", bar " + std::to_string(k / 17 + 1) + " step " + std::to_string(k % 17 + 1) + ": " +
                       byte_echo(c) + " " + kHelp[lane];
             return false;
+        }
+        if (lane != 0) continue;
+        // plan_MUSIC_SLIDE 3.1: V1 a '~' follows a note and at most 14 holds of it, V2 it comes right before a note
+        auto is_deg = [](int c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'e'); };
+        for (int k = 0; k < len[lane]; ++k) {
+            if (row[lane][k] != '~') continue;
+            const std::string at = lname + ", bar " + std::to_string(k / 17 + 1) + " step " + std::to_string(k % 17 + 1) + ": ";
+            bool v1 = false;
+            int dist = 1;
+            for (int j = k - 1; j >= 0 && dist <= 15; --j) {
+                const int c = row[lane][j];
+                if (c == '|') continue;
+                if (is_deg(c)) { v1 = true; break; }
+                if (c != '.') break;
+                ++dist;
+            }
+            if (!v1) {
+                err_out = at + "'~' must follow a note or its holds (it slurs that note into the next)";
+                return false;
+            }
+            int j = k + 1;
+            while (j < len[lane] && row[lane][j] == '|') ++j;
+            if (j >= len[lane]) j = 0;
+            if (!is_deg(row[lane][j])) {
+                err_out = at + "'~' must come right before a note (the note it slides into)";
+                return false;
+            }
         }
     }
     return true;
@@ -1018,7 +1095,7 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
             if (nt < 2 || !is_lower_name(tk[1], 24)) return fail(line, kNameMsg);
             std::memcpy(t.name, tk[1].p, size_t(tk[1].n));
             t.name_len = tk[1].n;
-            if (!parse_head_opts(tk, nt, 2, "header", t.tps, t.key, t.mode, t.lw, t.lv, w)) return fail(line, w.c_str());
+            if (!parse_head_opts(tk, nt, 2, "header", t.tps, t.key, t.mode, t.lw, t.lv, t.glide, w)) return fail(line, w.c_str());
             head = true;
             continue;
         }
@@ -1043,7 +1120,8 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
             sc.mode = t.mode;
             sc.lw = t.lw;
             sc.lv = t.lv;
-            if (!parse_head_opts(tk, nt, 2, "section", sc.tps, sc.key, sc.mode, sc.lw, sc.lv, w))
+            sc.glide = t.glide;
+            if (!parse_head_opts(tk, nt, 2, "section", sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.glide, w))
                 return fail(line, w.c_str());
             cur_sec_idx = t.alt_n;
             ++t.alt_n;
@@ -1397,6 +1475,7 @@ int64_t n_music_cue(uint8_t* p, int64_t len, int64_t quantized) {
         m.cue_s = 0;
         m.cue_k = 0;
         m.cue_ar = 0;
+        mu_reset_lead(m);
         m.on = true;
         m.paused = false;
     } else {
@@ -1439,6 +1518,7 @@ void device_music_tick() {
         }
         m.k = 0;
         m.ar = 0;
+        mu_reset_lead(m);
     }
     if (m.cue_active) {
         const int ctps = m.cue_tune.tps;

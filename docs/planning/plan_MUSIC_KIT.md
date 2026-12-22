@@ -316,6 +316,9 @@ rejected because the generator, the voice pass and the roll all work on fixed pe
 
 ### 2.2 The tune text and the tune block [rewritten]
 
+> **Amended by `plan_MUSIC_SLIDE.md` (2026-12-21):** a lead row may also hold `~` (a hold that slurs into the next note; 3.1 there), the header takes
+> `glide 0..1000` (default 60), and the reject texts changed: the lead row help is "is not a degree (use 0-9, a-e, ., ~ or -)", the header word list is "(use tps, key, mode, lead, glide)", and T24/T26/T27 are new (3.3 there).
+
 **The tune text** is what `music()` takes:
 
 ```
@@ -397,6 +400,8 @@ ending in LF); `print(t)` wraps it as above. The text `music()` receives therefo
 spaces, which the parser skips.
 
 ### 2.3 The core sequencer [rewritten; replaces v1's pinned player]
+
+> **Amended by `plan_MUSIC_SLIDE.md`:** the lead lane has one emitter (`mu_lead`) for the main, section, queued and cue paths; the audio record's field 0 may carry HOLD, SLIDE and the glide time above the wave (bits 3 to 21, plan_MUSIC_SLIDE 5.1). Tunes without `~` emit the same records as before (pinned per cart in `console/tests/music/cart_audio_pins.txt`).
 
 **State** (`Device::mu`, in `console/core/console_internal.hpp`; about 650 bytes):
 
@@ -524,7 +529,7 @@ arp drums chords`, `<help>` the lane's help text below):
 | 22 | `music: <lane>, bar B step S: 'x' <help>` (a printable byte) |
 | 23 | `music: <lane>, bar B step S: byte 0xHH <help>` (any other byte) |
 
-Help texts: lead `is not a degree (use 0-9, a-e, . or -)`; bass `is not a bass note (use r, t, f, o, . or -)`; arp
+Help texts (lead amended by plan_MUSIC_SLIDE: now `use 0-9, a-e, ., ~ or -`): lead `is not a degree (use 0-9, a-e, . or -)`; bass `is not a bass note (use r, t, f, o, . or -)`; arp
 `is not an arpeggio code (use 2, 3, 4, . or -)`; drums `is not a drum code (use 1-7, . or 0)`. `0xHH` is two
 lowercase hex digits. No template ever echoes a byte outside 0x20..0x7e, so the log stays ASCII. (The design
 draft said "21 error lines"; the prototype has 22 templates and v2 adds number 17.)
@@ -1582,7 +1587,7 @@ A cart edit that moves a scene fails the V gate until its line in `scenes.txt` i
 | `key 15`; a 12-digit key | `line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)` |
 | `mode 9` | `line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)` |
 | bass `x` | `bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)` |
-| a UTF-8 letter in the lead row | `lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)` |
+| a UTF-8 letter in the lead row | `lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, ., ~ or -)` (amended by plan_MUSIC_SLIDE) |
 | chords `0x` | `line 2: chords: bar 2: 'x' is not a chord (use 0-6)` |
 | a UTF-8 letter in chords | `line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)` (v2; the prototype echoed the raw byte) |
 | a 240-character row | `line 2: lead: the row is longer than 8 bars` |
@@ -1596,7 +1601,7 @@ A cart edit that moves a scene fails the V gate until its line in `scenes.txt` i
 | a bar separator replaced | `lead, bar 1: expected '\|' between bars` |
 | 18 words on the header | `line 1: too many words on the line` |
 | 4,097 bytes | `tune too large (max 4096 bytes)` |
-| drums `8`; arp `5`; lead `f` | `drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)`; `arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)`; `lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)` |
+| drums `8`; arp `5`; lead `f` | `drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)`; `arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)`; `lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, ., ~ or -)` (lead text amended by plan_MUSIC_SLIDE) |
 
 **`console_run --audio FILE`** (in M1): writes one line per record, `t,wave,f0,f1,ms,vol,M` or `...,C` (music or
 cart, from `ec_audio_music`), with `t = 0` for the `@entry` window, `t = -T` for a `--swap` load at tick `T`, and
@@ -1838,7 +1843,7 @@ adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (b
   in the source no longer keeps the music alive.
 - **Music state in saves**.
 - **Swing, 3/4 time, tempo or key changes inside a song; song form beyond 8 bars; a counter-melody lane; slides
-  and vibrato.**
+  and vibrato.** (Slides and vibrato: planned in `docs/planning/plan_MUSIC_SLIDE.md`, 2026-12-21.)
 - **An SFX maker** in the same panel family, writing `tone` calls with a `music_duck` (1.5).
 - **More moods and presets** (v1 decision 4).
 - **An editor lint part** that marks a broken tune text while typing (it can call `parseText`).
