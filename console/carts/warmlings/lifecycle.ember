@@ -8,7 +8,12 @@ fn update_screen() {
         else {
             update_board();
             update_sparks();
-            if (g_phase == P_END && g_t >= END_HOLD) { begin_results(); }
+            if (g_phase == P_END && g_t >= END_HOLD) {
+                begin_results();
+                // the live end of a house only: resume_house() also calls begin_results(), and a result that is shown
+                // again after a restart must not be posted (its score was rebuilt from the save, rounded to tens)
+                lb_ui_run_end(g_r_won ? g_score : 0, 0);
+            }
         }
     }
     else if (g_mode == M_RESULTS) { update_results(); }

@@ -1,0 +1,37 @@
+// pocket_backends_e2e fixture: a minimal bootloader. A launches the e2e game, B launches the cart named "comm" (the script
+// installs it as a community Market cart). The icon is drawn so the catalog natives run on both backends.
+global g_n: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    g_n = 0;
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_n = g_n + 1;
+    cls(0);
+    let n: i64 = cart_count();
+    color(12);
+    cursor(8, 24);
+    cart_draw_name(0);
+    if (cart_has_icon(0)) {
+        let ok: i64 = cart_draw_icon(0, 8, 8);
+        if (ok == 1 && g_n == 1) {
+            trace("ICON_OK");
+        }
+    }
+    if (g_n == 1 && n > 0) {
+        trace("CATALOG_OK");
+    }
+    if (btnp(4)) {
+        let rc: i64 = cart_launch_name("pocket_e2e_game");
+        if (rc == 1) {
+            trace("LAUNCH_REQ");
+        }
+    }
+    if (btnp(5)) {
+        cart_launch_name("comm");
+    }
+}

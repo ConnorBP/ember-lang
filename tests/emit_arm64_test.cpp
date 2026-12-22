@@ -22,6 +22,7 @@
 #include "../src/globals.hpp"         // GlobalsBlock
 #include "../src/jit_memory.hpp"      // alloc_executable
 #include "../src/context.hpp"        // context_t, TrapReason, EMBER_SETJMP/LONGJMP
+#include "../src/trap_detail_intern.hpp"  // intern_native_budget_detail
 #include "../src/ast.hpp"
 #include "../extensions/array/ext_array.hpp"
 #include "../extensions/string/ext_string.hpp"
@@ -473,11 +474,44 @@ extern "C" void arm64_test_trap(ember::context_t* ctx, int reason, const char* d
     std::abort();
 }
 
+// Natives for [44] (native_budget_recheck): they reach the context through a file-static pointer.
+static context_t* g_tctx = nullptr;
+static int64_t n_burn(int64_t k) {                      // charges k units (saturating at 0), returns 7
+    g_tctx->budget_remaining = g_tctx->budget_remaining > k ? g_tctx->budget_remaining - k : 0;
+    return 7;
+}
+static int64_t n_pend() {                               // raises a pending trap, returns 9
+    raise_pending_trap(g_tctx, TrapReason::OutOfMemory, "test pending");
+    return 9;
+}
+static int64_t n_ret42() { return 42; }
+static double  n_retf() { return 2.5; }
+struct Pair8 { int32_t a; int32_t b; };
+struct Pair16 { int64_t a; int64_t b; };
+static Pair8  n_make_pair8(int32_t a, int32_t b) { return {a, b}; }
+static Pair16 n_make_pair16(int64_t a, int64_t b) { return {a, b}; }
+static void reg_recheck_natives(std::unordered_map<std::string, NativeSig>& natives) {
+    auto add = [&](const char* name, Type ret, std::vector<Type> params, void* fn) {
+        NativeSig sig; sig.ret = std::move(ret); sig.params = std::move(params); sig.fn_ptr = fn;
+        natives[name] = std::move(sig);
+    };
+    auto S = [](const char* n) { Type t; t.prim = Prim::Void; t.struct_name = n; return t; };
+    auto I64 = make_prim(Prim::I64);
+    add("n_burn", I64, {I64}, (void*)&n_burn);
+    add("n_pend", I64, {}, (void*)&n_pend);
+    add("n_ret42", I64, {}, (void*)&n_ret42);
+    add("n_retf", make_prim(Prim::F64), {}, (void*)&n_retf);
+    add("n_make_pair8", S("Pair8"), {make_prim(Prim::I32), make_prim(Prim::I32)}, (void*)&n_make_pair8);
+    add("n_make_pair16", S("Pair16"), {I64, I64}, (void*)&n_make_pair16);
+}
+
 // Compile `src` with safety ON (use_context_reg + trap stub + budget/depth
 // checks). max_depth controls the per-call depth budget baked into the JIT'd
 // code's depth guard.
 // allowlist_mode: 0 = no fn allowlist; 1 = allowlist with every script slot
 // registered; 2 = like 1 but with `disallow_fn`'s slot bit CLEARED.
+static bool g_cs_recheck = false;   // CodeGenCtx::native_budget_recheck for compile_safe
+static void (*g_cs_extra_natives)(std::unordered_map<std::string, NativeSig>&) = nullptr;   // extra natives for compile_safe
 static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth = 8,
                                        int allowlist_mode = 0,
                                        const char* disallow_fn = nullptr) {
@@ -492,6 +526,7 @@ static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth
     std::unordered_map<std::string, NativeSig> natives;
     ext_string::register_natives(natives);
     ext_array::register_natives(natives);
+    if (g_cs_extra_natives) g_cs_extra_natives(natives);
     OpOverloadTable overloads;
     ext_string::register_overloads(overloads);
     m->layouts = build_struct_layouts(m->prog);
@@ -511,6 +546,7 @@ static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth
     ctx.natives = &natives;
     ctx.script_slots = &m->slots;
     ctx.structs = &m->layouts;
+    ctx.native_budget_recheck = g_cs_recheck;
     // Safety ON: context reg + trap stub + budget/depth checks.
     ctx.use_context_reg = true;
     ctx.trap_stub = (void*)&arm64_test_trap;
@@ -2733,6 +2769,98 @@ int main() {
             ck(int64_t(fn("slices").stack_bytes) >= 16 + int64_t(thf.frame.frame_size),
                "[43] a function with slice temporaries: stack_bytes covers the lowered frame + 16");
         }
+    }
+
+
+    // ── [44] CodeGenCtx::native_budget_recheck (plan_CONSOLE_JIT.md Stage 2) and the pending-trap flag ──
+    {
+        {
+            context_t c;
+            c.budget_remaining = 1234;
+            ck(context_offsets::pending_trap_flag() == 17, "[44] pending_trap_flag is at offset 17");
+            raise_pending_trap(&c, TrapReason::OutOfMemory, "first");
+            ck(c.pending_trap_flag == uint8_t(TrapReason::OutOfMemory) && c.pending_trap == TrapReason::OutOfMemory,
+               "[44] raise_pending_trap sets the flag to the reason ordinal");
+            ck(c.pending_budget_left == 1234 && c.budget_remaining == 0,
+               "[44] raise_pending_trap records the budget BEFORE saturating it");
+            raise_pending_trap(&c, TrapReason::BudgetExceeded, "second");
+            ck(c.pending_trap_flag == uint8_t(TrapReason::OutOfMemory) && c.pending_detail == "first" && c.pending_budget_left == 1234,
+               "[44] a second raise changes nothing (first one wins)");
+            c.reset_for_call();
+            ck(c.pending_trap_flag == 0 && c.pending_trap == TrapReason::None && c.pending_budget_left == 0,
+               "[44] reset_for_call clears the flag, the reason and the budget record");
+            raise_pending_trap(&c, TrapReason::OutOfMemory, "again");
+            clear_pending_trap(&c);
+            ck(c.pending_trap_flag == 0 && c.pending_trap == TrapReason::None, "[44] clear_pending_trap zeroes the flag");
+        }
+        const char* src =
+            "struct Pair8 { a: i32; b: i32; }\n"
+            "struct Pair16 { a: i64; b: i64; }\n"
+            "fn tail_burn() -> i64 { n_burn(1000); return 5; }\n"
+            "fn two_burn() -> i64 { n_burn(1000); n_ret42(); return 5; }\n"
+            "fn pend() -> i64 { n_pend(); return 5; }\n"
+            "fn ret42() -> i64 { return n_ret42(); }\n"
+            "fn retf() -> i64 { return (n_retf() * 4.0) as i64; }\n"
+            "fn pair8() -> i64 { let p: Pair8 = n_make_pair8(12, 34); return p.a * 100 + p.b; }\n"
+            "fn pair16() -> i64 { let p: Pair16 = n_make_pair16(12, 34); return p.a * 100 + p.b; }\n";
+        g_cs_extra_natives = &reg_recheck_natives;
+        auto run = [&](M& m, const char* fn, int64_t budget, context_t& c, bool& trapped) {
+            c.reset_for_call();
+            c.budget_remaining = budget; c.max_call_depth = 64;
+            g_tctx = &c;
+            return call0_safe(m, fn, &c, &trapped);
+        };
+        g_cs_recheck = true;
+        auto m = compile_safe(src, 64);
+        ck(m.get() != nullptr, "[44] recheck module compiles");
+        if (m) {
+            context_t c; bool tr = false;
+            (void)run(*m, "tail_burn", 100, c, tr);
+            ck(tr && c.last_trap == TrapReason::BudgetExceeded && c.last_error == "budget exceeded (work charged by native 'n_burn')",
+               ("[44] tail-position native exhausting the budget traps with the native's name (got " + c.last_error + ")").c_str());
+            (void)run(*m, "two_burn", 100, c, tr);
+            ck(tr && c.last_error == "budget exceeded (work charged by native 'n_burn')", "[44] the FIRST native that exhausted the budget is named");
+            int64_t r = run(*m, "tail_burn", 100000, c, tr);
+            ck(!tr && r == 5, "[44] a native that leaves the budget positive does not trap");
+            (void)run(*m, "pend", 100000, c, tr);
+            ck(tr && c.last_trap == TrapReason::OutOfMemory && effective_trap(c) == TrapReason::OutOfMemory
+               && effective_trap_detail(c) == "test pending",
+               "[44] a pending trap is delivered right after the native with the flag's reason (not BudgetExceeded)");
+            r = run(*m, "ret42", 100000, c, tr);
+            ck(!tr && r == 42, "[44] the check preserves a native's x0 result");
+            r = run(*m, "retf", 100000, c, tr);
+            ck(!tr && r == 10, "[44] the check preserves a native's v0 result (2.5 * 4 == 10)");
+            r = run(*m, "pair8", 100000, c, tr);
+            ck(!tr && r == 1234, "[44] the check preserves a small struct return (x0)");
+            r = run(*m, "pair16", 100000, c, tr);
+            ck(!tr && r == 1234, "[44] the check preserves a two-register struct return (x0, x1)");
+            const char* d1 = intern_native_budget_detail("n_burn");
+            const char* d2 = intern_native_budget_detail("n_burn");
+            ck(d1 == d2 && std::string(d1) == "budget exceeded (work charged by native 'n_burn')",
+               "[44] intern_native_budget_detail returns one stable pointer");
+        }
+        m.reset();   // free the first module's code
+        {
+            auto m2 = compile_safe(src, 64);
+            ck(m2.get() != nullptr, "[44] second module compiles after the first was freed");
+            if (m2) {
+                context_t c; bool tr = false;
+                (void)run(*m2, "tail_burn", 100, c, tr);
+                ck(tr && c.last_error == "budget exceeded (work charged by native 'n_burn')",
+                   "[44] last_error reads correctly after another module's code was freed");
+            }
+        }
+        g_cs_recheck = false;
+        {
+            auto m3 = compile_safe(src, 64);
+            ck(m3.get() != nullptr, "[44] recheck-off module compiles");
+            if (m3) {
+                context_t c; bool tr = false;
+                int64_t r = run(*m3, "tail_burn", 100, c, tr);
+                ck(!tr && r == 5, "[44] native_budget_recheck = false keeps the old behaviour (returns 5)");
+            }
+        }
+        g_cs_extra_natives = nullptr;
     }
 
     std::printf("\nemit_arm64_test: %s\n", g_fail ? "FAIL" : "PASS");

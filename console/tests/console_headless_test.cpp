@@ -5,8 +5,7 @@
 // --backend (native only; the default is interp, the core's own default): jit and auto select the native JIT for
 // every load (docs/planning/plan_CONSOLE_JIT.md). With jit, EVERY load must also end on the JIT (ec_stat(16) != 0)
 // unless the case is on the explicit fallback list (AllowFallback below); a case that falls back unlisted fails.
-// auto does the same selection without that assertion. The one RC58 check the JIT cannot pass yet is an expected
-// failure (xcheck) until plan Stage 2.
+// auto does the same selection without that assertion.
 //
 // Calls only the `ec_*` ABI plus ember::console::debug. The same source runs natively (ctest
 // `console_headless`) and under node in the WASM trees (NODERAWFS), which proves the natives' C
@@ -22,6 +21,22 @@
 #include "../../extensions/math/ext_math.hpp"
 #include "../core/console_internal.hpp"
 #include "lit.hpp"
+
+// The private-stack cases (a fiber on a 1 MiB malloc'ed stack, where the stack headroom is unknown) need ucontext. ASan does not
+// follow a plain swapcontext fiber switch, so they are compiled out under it.
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#if defined(__SANITIZE_ADDRESS__)
+#define HEADLESS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HEADLESS_ASAN 1
+#endif
+#endif
+#if !defined(HEADLESS_ASAN)
+#define HEADLESS_PRIVATE_STACK 1
+#include <ucontext.h>
+#endif
+#endif
 
 #include <algorithm>
 #include <array>
@@ -49,7 +64,6 @@ static std::set<int> g_failed_sections;
 static int g_checks = 0;
 static int g_backend_mode = 1;       // --backend: 0 auto, 1 interp, 2 jit (auto + every load must end on the JIT)
 static bool g_allow_fallback = false;   // inside an AllowFallback scope
-static int g_xfail = 0, g_xpass = 0;
 
 static void check(bool ok, const std::string& what) {
     ++g_checks;
@@ -61,14 +75,6 @@ static void check(bool ok, const std::string& what) {
     std::printf("FAIL [section %d] %s\n", g_section, what.c_str());
     ++g_fail;
     g_failed_sections.insert(g_section);
-}
-// An expected failure: under the JIT (until plan Stage 2) a failing `ok` is reported and not counted; elsewhere it is a
-// normal check. A pass is always fine.
-static void xcheck(bool ok, const std::string& what, bool expected_to_fail) {
-    if (!expected_to_fail) return check(ok, what);
-    ++g_checks;
-    if (ok) { ++g_xpass; std::printf("XPASS %s (remove the expected-fail)\n", what.c_str()); }
-    else { ++g_xfail; std::printf("XFAIL %s (expected until Stage 2)\n", what.c_str()); }
 }
 static void section(int n, const char* title) {
     g_section = n;
@@ -443,7 +449,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[89] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[90] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -456,16 +462,16 @@ static void sec_shapes() {
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
-        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank"};
-    std::set<std::string> want(kConsole, kConsole + 89);
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick"};
+    std::set<std::string> want(kConsole, kConsole + 90);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 89 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 89 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
+    check(cn.size() == 90 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 90 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 89 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 90 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1034,7 +1040,7 @@ static void sec_traps() {
         check(ec_tick(0) == 1, "an unbounded rect(0,0,160,144) loop traps");
         bool found = false;
         for (const Rec& r : diag()) found = found || (r.kind == "trap" && contains(r.msg, "work charged by native 'rect'"));
-        xcheck(found, "trap message names native 'rect'", g_backend_mode != 1);
+        check(found, "trap message names native 'rect'");
         check(fb_all_valid(), "the framebuffer is still valid after the trap");
     }
     {   // trap in @entry
@@ -1813,6 +1819,91 @@ static int64_t ga(const char* name, int i) {
 }
 static std::string hx(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08x", v); return b; }
 static std::string num(int64_t v) { return std::to_string((long long)v); }
+
+// Stick input (plan_CONSOLE_STICKS 9.1): stick(n, axis), buttons 8..13, ec_tick_ex. The probe cart records every read.
+static int64_t pax(int n, int a) { return ga("g_ax", n * 3 + a); }
+static void sec_sticks() {
+    section(47, "sticks");
+    cold_start_defaults();
+    check(load(fixture("stick_probe.ember"), 1) == 0, "stick_probe loads");
+    // (a) exact values
+    check(ec_tick_ex(0, 100, -50, 127, -127) == 0, "ec_tick_ex runs");
+    check(pax(0, 0) == 100 && pax(0, 1) == -50 && pax(1, 0) == 127 && pax(1, 1) == -127,
+          "(a) stick values are exact (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + "," + num(pax(1, 1)) + ")");
+    // (b) clamp
+    ec_tick_ex(0, -128, 500, -500, 127);
+    check(pax(0, 0) == -127 && pax(0, 1) == 127 && pax(1, 0) == -127 && pax(1, 1) == 127,
+          "(b) -128, 500 and -500 clamp to -127, 127 and -127 (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + ")");
+    // (c) out-of-range stick and axis numbers read 0
+    ec_tick_ex(0, 9, 9, 9, 9);
+    check(pax(2, 0) == 0 && pax(2, 1) == 0 && pax(0, 2) == 0 && pax(1, 2) == 0 && pax(2, 2) == 0, "(c) stick(2, a) and stick(n, 2) are 0");
+    {
+        cold_start_defaults();
+        const std::string src =
+            "global r: i64[3] = [7, 7, 7];\n@on_tick\nfn tick() { r[0] = stick(0 - 1, 0); r[1] = stick(0, 0 - 1); r[2] = stick(100, 100); }\n";
+        check(load(src, 1) == 0, "(c) negative-index probe loads");
+        ec_tick_ex(0, 50, 50, 50, 50);
+        check(ga("r", 0) == 0 && ga("r", 1) == 0 && ga("r", 2) == 0, "(c) stick(-1, 0), stick(0, -1) and stick(100, 100) are 0");
+    }
+    // (d) buttons 8..13 held and pressed, per bit, the same edges as sec_input's A sequence (16, 16, 0, 16)
+    for (int bit = 8; bit <= 13; ++bit) {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        const int v = 1 << bit;
+        const int seq[4] = {v, v, 0, v};
+        const int64_t want_press[4] = {v, 0, 0, v}, want_held[4] = {v, v, 0, v};
+        bool ok = true;
+        for (int t = 0; t < 4; ++t) {
+            ec_tick_ex(seq[t], 0, 0, 0, 0);
+            ok = ok && gi("g_press") == want_press[t] && gi("g_held") == want_held[t];
+        }
+        check(ok, "(d) bit " + num(bit) + " btn and btnp edges (16, 16, 0, 16 pattern)");
+    }
+    // (e) bits 14 and up are not latched
+    cold_start_defaults();
+    load(fixture("stick_probe.ember"), 1);
+    ec_tick_ex(0x4000 | 0x8000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bit 14 and 15 give btn false (held " + num(gi("g_held")) + ")");
+    // (f) ec_tick latches buttons & 0xFF and zeroes the axes
+    ec_tick_ex(0, 60, 60, 60, 60);
+    check(pax(0, 0) == 60, "(f) axes set by ec_tick_ex");
+    ec_tick(0x100 | 16);
+    check(gi("g_held") == 16 && pax(0, 0) == 0 && pax(0, 1) == 0 && pax(1, 0) == 0 && pax(1, 1) == 0,
+          "(f) ec_tick latches buttons & 0xFF and zeroes the axes (held " + num(gi("g_held")) + ")");
+    // (g) cold start zeroes the axes, a hot swap keeps them
+    ec_tick_ex(0, 11, 22, 33, 44);
+    {
+        const int8_t* ax = ember::console::device().axes;
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) the device holds the latched axes");
+        check(load(fixture("stick_probe.ember"), 0) == 1, "(g) the same source hot swaps (PRESERVED)");
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) a hot swap keeps the axes");
+        check(ec_reset() == 0, "(g) ec_reset");
+        check(ax[0] == 0 && ax[1] == 0 && ax[2] == 0 && ax[3] == 0, "(g) a cold start zeroes the axes");
+    }
+    // (h) validate_native_shapes and the exact native list (with "stick") are pinned in section 1
+    // (i) determinism: one 60-tick axis script gives the same frame on two runs (and the pinned FNV on both backends)
+    {
+        uint32_t f[2] = {0, 0};
+        for (int run = 0; run < 2; ++run) {
+            cold_start_defaults();
+            load(fixture("stick_probe.ember"), 1);
+            for (int t = 0; t < 60; ++t) ec_tick_ex((t * 37) & 0x3FFF, (t * 7) % 255 - 127, (t * 13) % 255 - 127, 127 - t * 3, t * 4 - 120);
+            f[run] = fnv_fb();
+        }
+        check(f[0] == f[1], "(i) the same 60-tick axis script gives the same frame twice");
+        check(f[0] == 0x1ab4e0feu, "(i) the 60-tick axis script frame FNV is the pinned value (got " + hx(f[0]) + ")");
+    }
+    // (j) input never touches saves
+    {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        (void)ec_saves_dirty();
+        int32_t before[ember::console::kSaveSlots];
+        std::memcpy(before, ec_saves(), sizeof before);
+        for (int t = 0; t < 60; ++t) ec_tick_ex(0x3FFF & (t * 977), 127 - t * 4, t * 4 - 127, -127 + t, 127 - t);
+        check(ec_saves_dirty() == 0 && std::memcmp(before, ec_saves(), sizeof before) == 0, "(j) full-range input leaves the saves untouched and clean");
+    }
+}
 
 static std::vector<int64_t> save_words() {
     const size_t n_slots = size_t(ember::console::kSaveSlots);
@@ -3504,7 +3595,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 186 && ec_stat(8) == 65 && ec_stat(9) == 3, "swap: kept 186, added 65 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 10 of F2: fm_who, fm_pick, fm_heart_until, fm_wick_goal, fm_visitor_tile, fm_seat, fm_sweet, fm_famday, fm_dearday, letter_stars_lack), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 186 && ec_stat(8) == 78 && ec_stat(9) == 3, "swap: kept 186, added 78 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 10 of F2: fm_who, fm_pick, fm_heart_until, fm_wick_goal, fm_visitor_tile, fm_seat, fm_sweet, fm_famday, fm_dearday, letter_stars_lack, plus the 13 Global Scoreboard overlay globals g_lb_open, g_lb_inited, g_lb_run_open, g_lb_run_score, g_lb_run_board, g_lb_run_mode, g_lb_board, g_lb_sub_wait, g_lb_sent, g_lb_failed, g_lb_cur, g_lb_t, g_lb_ch), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -6392,12 +6483,12 @@ static void sec_compiled_size(const std::string& ember_src) {
 
 
 // ------------------------------------------------------------------ float parity pin (plan_CONSOLE_JIT.md 4.4, 13)
-// float_parity.ember traces 28 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values,
+// float_parity.ember traces 60 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values, lerp_f64/lerp_f32 against the script's unfused expression,
 // % with negative operands, sqrt/sin/cos). Its three ticks are pinned in float_parity.golden: the interpreter, the
 // JIT (x86-64 and AArch64) and the web modules must all print exactly these lines. console_abi_test.cjs pins the
 // same file under node.
 static void sec_float_pin() {
-    section(31, "float parity pin");
+    section(47, "float parity pin");
     cold_start_defaults();
     std::string want;
     if (!read_file(g_repo + "/console/tests/fixtures/float_parity.golden", &want)) {
@@ -6418,9 +6509,76 @@ static void sec_float_pin() {
         }
         ec_log_clear();
     }
-    check(got == want, "float_parity: the 84 traced values equal float_parity.golden" +
+    check(got == want, "float_parity: the 180 traced values equal float_parity.golden" +
                            (got == want ? std::string() : " (first difference near byte " + std::to_string(
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
+}
+
+// ------------------------------------------------------------------ native shims and host exceptions (all builds)
+// Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
+// delivered at the call site (line, column) on every backend, the web included.
+static std::vector<std::string> set_minus(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    std::vector<std::string> out;
+    std::set_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out));
+    return out;
+}
+static void sec_shims() {
+    section(49, "native shims and host exceptions");
+    const std::vector<std::string> unshimmed = dbg::unshimmed_native_names();
+    const std::vector<std::string> console_names = dbg::console_native_names();
+    const std::vector<std::string> math_names = set_minus(dbg::registered_native_names(), console_names);
+    check(!unshimmed.empty() && std::find(unshimmed.begin(), unshimmed.end(), "lerp_f64") != unshimmed.end(),
+          "the unshimmed natives are the ext_math names (non-empty, contains lerp_f64)");
+    check(unshimmed == math_names, "unshimmed_native_names() is exactly the ext_math names (every console native has its shim)");
+    check(set_minus(console_names, set_minus(console_names, unshimmed)).empty(), "no console native is unshimmed");
+
+    dbg::set_test_natives(true);
+    const std::string tmpl = fixture("native_throw.ember");
+    const char* want_what[3] = {"test throw", "unknown exception", nullptr};
+    int64_t units[3] = {-1, -1, -1};
+    for (int mode = 0; mode < 3; ++mode) {
+        const std::string tag = "debug_throw(" + std::to_string(mode) + "): ";
+        std::string src = tmpl;
+        src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+        cold_start_defaults();
+        check(load(src, 1) == 0, tag + "loads");
+        check(ec_tick(0) == 1, tag + "the tick traps");
+        const int line = line_of(src, "debug_throw(");
+        const size_t ls = src.rfind('\n', src.find("debug_throw(")) + 1;
+        const int col = int(src.find("debug_throw(") - ls) + 1;
+        std::string want_msg = "@on_tick: budget exceeded: host exception: ";
+        want_msg += want_what[mode] ? std::string(want_what[mode]) : std::string(std::bad_alloc().what());
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == want_msg, tag + "the trap message is '" + want_msg + "' (got '" + r.msg + "')");
+                check(r.line == line && r.col == col, tag + "the trap is at the call's line " + std::to_string(line) + " column " + std::to_string(col) +
+                                                         " (got " + std::to_string(r.line) + ":" + std::to_string(r.col) + ")");
+            }
+        check(found, tag + "a trap record exists");
+        units[mode] = ec_stat(1);
+        check(units[mode] > 0, tag + "ec_stat(1) is the units spent before the call (" + std::to_string(units[mode]) + ")");
+        check(ec_stat(4) == 2 || ec_stat(11) == line, tag + "the trap line is the call's line (ec_stat(11))");
+    }
+    check(units[0] == units[1] && units[1] == units[2], "the three exceptions charge the same units before the call");
+    {   // mode 3: the pending trap with its own reason; no exception involved
+        const std::string src = fixture("jit_native_pending.ember");
+        cold_start_defaults();
+        check(load(src, 1) == 0 && ec_tick(0) == 1, "debug_throw(3): the tick traps");
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == "@on_tick: out of memory: test pending", "debug_throw(3): the pending reason is reported, not the budget (got '" + r.msg + "')");
+                check(r.line == line_of(src, "debug_throw("), "debug_throw(3): the trap is at the call's line");
+            }
+        check(found, "debug_throw(3): a trap record exists");
+        check(ec_stat(1) >= 5000, "debug_throw(3): the 5000 units charged before the raise are counted (" + std::to_string(ec_stat(1)) + ")");
+    }
+    dbg::set_test_natives(false);
+    cold_start_defaults();
+    check(load_raw(tmpl, 1) == -1, "with the test natives off, a cart naming debug_throw does not compile");
 }
 
 #ifndef __EMSCRIPTEN__
@@ -6454,8 +6612,114 @@ static JitRun run_signature(const std::string& src, int backend, int ticks, bool
     return r;
 }
 
+
+#if defined(HEADLESS_PRIVATE_STACK)
+static ucontext_t g_uc_main, g_uc_fiber;
+static const std::function<void()>* g_uc_fn = nullptr;
+static void uc_fiber_entry() { (*g_uc_fn)(); }
+// Runs `fn` on a private 1 MiB stack: safety::stack_headroom_bytes() is unknown (SIZE_MAX) there.
+static void on_private_stack(const std::function<void()>& fn) {
+    const size_t bytes = size_t(1) << 20;
+    void* stk = std::malloc(bytes);
+    if (!stk || getcontext(&g_uc_fiber) != 0) { check(false, "private stack: cannot set up the fiber"); std::free(stk); return; }
+    g_uc_fiber.uc_stack.ss_sp = stk;
+    g_uc_fiber.uc_stack.ss_size = bytes;
+    g_uc_fiber.uc_link = &g_uc_main;
+    g_uc_fn = &fn;
+    makecontext(&g_uc_fiber, uc_fiber_entry, 0);
+    swapcontext(&g_uc_main, &g_uc_fiber);
+    std::free(stk);
+}
+#endif
+
+// The native-stack rule (plan 4.6.3) as a pure function, the 64 KiB load-time slack, the "headroom unknown" branch and the
+// per-call interpreter-fallback counter. Called from sec_jit once the build is known to have a JIT.
+static void sec_stack_rule() {
+    section(50, "JIT stack rule and per-call fallbacks");
+    // --- the pure rule: need = depth x max + the 256 KiB host-native reserve (+ 64 KiB slack at load only) ---
+    {
+        const int depth = 64;
+        const uint32_t max_stack = 4096;
+        const size_t need0 = size_t(depth) * max_stack + (size_t(256) << 10);
+        const size_t slack = size_t(64) << 10;
+        std::string why;
+        check(dbg::jit_stack_rule(need0 + slack, max_stack, depth, true, &why), "stack rule: at load, exactly need + 64 KiB slack fits");
+        check(!dbg::jit_stack_rule(need0 + slack - 1, max_stack, depth, true, &why) && why.compare(0, 12, "stack: need ") == 0,
+              "stack rule: at load, one byte less than need + 64 KiB slack does not fit (reason '" + why + "')");
+        check(dbg::jit_stack_rule(need0, max_stack, depth, false, &why), "stack rule: per call there is no slack (exactly need fits)");
+        check(!dbg::jit_stack_rule(need0 - 1, max_stack, depth, false, &why), "stack rule: per call, one byte less than need does not fit");
+        check(!dbg::jit_stack_rule(need0, max_stack, depth, true, &why), "stack rule: a headroom that fits per call but not at load is refused at load");
+        why.clear();
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, true, &why) && why == "stack: headroom unknown",
+              "stack rule: unknown headroom (SIZE_MAX) fails closed with exactly 'stack: headroom unknown' (got '" + why + "')");
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, false, &why), "stack rule: unknown headroom fails closed per call too");
+    }
+    // --- the real load path passes the 64 KiB slack (not just the pure rule) ---
+    {
+        cold_start_defaults();
+        ec_set_backend(0);
+        check(load_raw(fixture("float_parity.ember"), 1) == 0, "load-path slack: float_parity loads");
+        if (ec_stat(16) != 0)
+            check(dbg::jit_last_stack_slack() == (size_t(64) << 10),
+                  "load-path slack: the stack check at load used 64 KiB of slack (got " + std::to_string(dbg::jit_last_stack_slack()) + ")");
+    }
+#if defined(HEADLESS_PRIVATE_STACK)
+    // --- a load on a private stack stays on the interpreter, says why, and ticks fine from the main stack ---
+    {
+        std::string hello;
+        for (int i = 0; i < ec_cart_count(); ++i)
+            if (std::string(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i))) == "hello") hello.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+        check(!hello.empty(), "private stack: the hello cart is embedded");
+        cold_start_defaults();
+        int rc = -99, backend = -1;
+        std::string reason;
+        on_private_stack([&] {
+            ec_set_backend(0);
+            rc = load_raw(hello, 1);
+            backend = ec_stat(16);
+            reason = ec_backend_reason();
+        });
+        check(rc == 0 && backend == 0 && reason == "stack: headroom unknown",
+              "load on a private stack: on the interpreter with 'stack: headroom unknown' (rc " + std::to_string(rc) + ", backend " +
+                  std::to_string(backend) + ", reason '" + reason + "')");
+        bool ticked = true;
+        for (int t = 0; t < 5; ++t) ticked = ticked && ec_tick(0) == 0;
+        check(ticked, "the interpreter-loaded cart ticks from the main stack");
+    }
+    // --- per-call fallbacks: a JIT module called from a private stack runs those calls on the interpreter ---
+    {
+        const std::string src(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));   // last_ember
+        auto run3 = [&](int backend, bool private_ticks, uint32_t* fb) {
+            cold_start_defaults();
+            ec_set_backend(backend);
+            check(load_raw(src, 1) == 0, "per-call fallback: last_ember loads");
+            const int loaded_on = ec_stat(16);
+            dbg::reset_jit_call_fallbacks();
+            const auto ticks = [&] { for (int t = 0; t < 3; ++t) check(ec_tick(0) == 0, "per-call fallback: tick returns 0"); };
+            if (private_ticks) on_private_stack(ticks); else ticks();
+            *fb = fnv_fb();
+            return loaded_on;
+        };
+        uint32_t fb_ref = 0, fb_priv = 0;
+        const int ref_on = run3(1, false, &fb_ref);
+        const int jit_on = run3(0, true, &fb_priv);
+        check(ref_on == 0 && jit_on != 0, "per-call fallback: the reference is on the interpreter, the other load on the JIT");
+        check(dbg::jit_call_fallbacks() == 3, "per-call fallback: 3 ticks from a private stack count 3 fallbacks (got " + std::to_string(dbg::jit_call_fallbacks()) + ")");
+        check(std::string(dbg::jit_call_fallback_reason()) == "stack: headroom unknown", "per-call fallback: the reason is 'stack: headroom unknown'");
+        check(fb_priv == fb_ref, "per-call fallback: the framebuffer after 3 interpreter-run ticks equals the interpreter-only run");
+        check(ec_tick(0) == 0 && dbg::jit_call_fallbacks() == 3, "per-call fallback: a tick from the main stack runs on the JIT (the counter stays 3)");
+        dbg::reset_jit_call_fallbacks();
+        check(dbg::jit_call_fallbacks() == 0 && dbg::jit_call_fallback_reason()[0] == 0, "per-call fallback: reset_jit_call_fallbacks zeroes the counter and the reason");
+    }
+#else
+    std::printf("    private-stack cases skipped (not Linux, or built under ASan, which does not follow a swapcontext fiber switch)\n");
+#endif
+    cold_start_defaults();
+    ec_set_backend(0);
+}
+
 static void sec_jit() {
-    section(32, "the native JIT");
+    section(48, "the native JIT");
     cold_start_defaults();
     // --- the backend switch ---
     ec_set_backend(1);
@@ -6482,24 +6746,101 @@ static void sec_jit() {
     }
 
     // --- interpreter vs JIT on the trap and edge carts ---
-    struct Case { const char* fixture; int ticks; bool xfail_native_budget; };
-    const Case cases[] = {{"jit_trap_bounds.ember", 6, false},  {"jit_trap_budget.ember", 8, false},
-                          {"jit_trap_div.ember", 6, false},     {"jit_trap_depth.ember", 4, false},
-                          {"jit_int_edges.ember", 3, false},    {"float_parity.ember", 3, false},
-                          {"jit_trap_native_budget.ember", 3, true}};
+    // tick_budget / setup_budget: 0 = the defaults (cold_start_defaults).
+    struct Case { const char* fixture; int ticks; int64_t tick_budget, setup_budget; };
+    const Case cases[] = {{"jit_trap_bounds.ember", 6, 0, 0},  {"jit_trap_budget.ember", 8, 0, 0},
+                          {"jit_trap_div.ember", 6, 0, 0},     {"jit_trap_depth.ember", 4, 0, 0},
+                          {"jit_int_edges.ember", 3, 0, 0},    {"float_parity.ember", 3, 0, 0},
+                          {"jit_trap_native_budget.ember", 3, 0, 0},
+                          // RC58 tail position: the native that exhausts the budget is the last operation before a return.
+                          {"jit_rc58_tail_tick.ember", 3, 1000, 0}, {"jit_rc58_tail_entry.ember", 3, 0, 1000},
+                          {"jit_rc58_callee.ember", 3, 1000, 0}};
     for (const Case& c : cases) {
         cold_start_defaults();
+        if (c.tick_budget || c.setup_budget) ec_set_limits(int(c.tick_budget ? c.tick_budget : 1000000), int(c.setup_budget ? c.setup_budget : 10000000), 256);
         const std::string src = fixture(c.fixture);
         const JitRun a = run_signature(src, 1, c.ticks);
         const JitRun b = run_signature(src, 0, c.ticks);
         check(a.backend == 0, std::string(c.fixture) + ": the reference run is on the interpreter");
         check(b.backend != 0, std::string(c.fixture) + ": the cart is on the JIT (not a silent fallback: '" + b.reason + "')");
-        // RC58: a drawing native that exhausts the budget traps right after it returns on the interpreter; the JIT
-        // traps at its next budget check, and never when the native is the last operation before a return (tail
-        // position, e.g. a loop then rect(...);). Plan Stage 2 closes both; add tail fixtures in @on_tick and @entry then.
-        xcheck(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends",
-               c.xfail_native_budget);
-        if (a.sig != b.sig && !c.xfail_native_budget) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+        // RC58: a native that exhausts the budget traps right after it returns, on both backends (the JIT's
+        // native_budget_recheck), including as the last operation before a return.
+        check(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends");
+        if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+    }
+
+    // --- RC58 fixtures: the trap names the native at the native's own line, and the check is what delivers it ---
+    {
+        struct Rc { const char* fixture; const char* native; int64_t tick_budget, setup_budget; };
+        const Rc rcs[] = {{"jit_rc58_tail_tick.ember", "cls(", 1000, 0}, {"jit_rc58_tail_entry.ember", "cls(", 0, 1000},
+                          {"jit_rc58_callee.ember", "rect(", 1000, 0}};
+        for (const Rc& rc : rcs) {
+            const std::string src = fixture(rc.fixture);
+            const int want_line = line_of(src, rc.native);
+            std::string native_name = rc.native;
+            native_name.pop_back();
+            JitRun ref, jit_on, jit_off;
+            int64_t units_ref = -1, units_jit = -1;
+            auto go = [&](int backend, int ticks, int64_t* units) {
+                cold_start_defaults();
+                ec_set_limits(int(rc.tick_budget ? rc.tick_budget : 1000000), int(rc.setup_budget ? rc.setup_budget : 10000000), 256);
+                JitRun r = run_signature(src, backend, ticks);
+                *units = ec_stat(1);
+                return r;
+            };
+            ref = go(1, 2, &units_ref);
+            jit_on = go(0, 2, &units_jit);
+            const std::string name = rc.fixture;
+            check(jit_on.backend != 0, name + ": on the JIT");
+            check(jit_on.sig.find("work charged by native '" + native_name + "'") != std::string::npos,
+                  name + ": the JIT trap message names native '" + native_name + "'");
+            check(jit_on.sig.find("trap\t" + std::to_string(want_line) + "\t") != std::string::npos,
+                  name + ": the JIT trap is at the native's own line " + std::to_string(want_line));
+            check(units_ref == units_jit, name + ": ec_stat(1) is equal on both backends (" + std::to_string(units_ref) + " vs " + std::to_string(units_jit) + ")");
+            // Sensitivity: without the recheck the JIT differs (so the fixture exercises it).
+            dbg::set_jit_native_recheck(false);
+            jit_off = go(0, 2, &units_jit);
+            dbg::set_jit_native_recheck(true);
+            check(jit_off.sig != ref.sig, name + ": with the recheck off the JIT signature differs from the interpreter's");
+        }
+    }
+
+    // --- host exceptions and pending traps: the same record on both backends; the backstop with the recheck off ---
+    {
+        dbg::set_test_natives(true);
+        const std::string tmpl = fixture("native_throw.ember");
+        std::vector<std::pair<std::string, std::string>> srcs;
+        for (int mode = 0; mode < 3; ++mode) {
+            std::string src = tmpl;
+            src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+            srcs.push_back({"debug_throw(" + std::to_string(mode) + ")", src});
+        }
+        srcs.push_back({"jit_native_pending", fixture("jit_native_pending.ember")});
+        for (const auto& c : srcs) {
+            cold_start_defaults();
+            const JitRun a = run_signature(c.second, 1, 2);
+            const int64_t ua = ec_stat(1);
+            const JitRun b = run_signature(c.second, 0, 2);
+            const int64_t ub = ec_stat(1);
+            check(b.backend != 0, c.first + ": on the JIT (got '" + b.reason + "')");
+            check(a.sig == b.sig, c.first + ": the same trap record, units and log on both backends");
+            if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+            check(ua == ub, c.first + ": ec_stat(1) is equal on both backends");
+        }
+        {   // the run_slot backstop: with the recheck off, the pending trap still traps (it would tick on without it)
+            cold_start_defaults();
+            dbg::set_jit_native_recheck(false);
+            ec_set_backend(0);
+            check(load_raw(srcs.back().second, 1) == 0 && ec_stat(16) != 0, "backstop: jit_native_pending loads on the JIT with the recheck off");
+            check(ec_tick(0) == 1, "backstop: the pending trap still traps with the recheck off");
+            std::string msg;
+            for (const Rec& r : diag()) if (r.kind == "trap") msg = r.msg;
+            check(msg == "@on_tick: out of memory: test pending", "backstop: the message is the pending reason (got '" + msg + "')");
+            dbg::set_jit_native_recheck(true);
+        }
+        dbg::set_test_natives(false);
+        cold_start_defaults();
+        ec_set_backend(0);
     }
 
     // --- trap locations come from the JIT too ---
@@ -6549,6 +6890,9 @@ static void sec_jit() {
         cold_start_defaults();
         ec_set_backend(0);
     }
+
+    sec_stack_rule();
+    section(48, "the native JIT");
 
     // --- pages are freed on hot swap, reload, reset and when a module is replaced by an interpreter one ---
     {
@@ -6670,6 +7014,7 @@ int main(int argc, char** argv) {
     sec_depth();
     sec_display();
     sec_input();
+    sec_sticks();
     sec_lambda();
     sec_math();
     sec_abi();
@@ -6697,6 +7042,7 @@ int main(int argc, char** argv) {
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();
 #endif
@@ -6758,7 +7104,6 @@ int main(int argc, char** argv) {
     std::printf("homefire (%s): @600=%08x @1800=%08x @3600=%08x entry_units=%d peak_units=%d us_per_tick=%.1f\n",
                 g_home_gates ? "gated" : "information only", home.fnv[0], home.fnv[1], home.fnv[2], home.entry_units, home.peak_units,
                 home.us_per_tick);
-    if (g_xfail || g_xpass) std::printf("expected failures: %d failed as expected, %d unexpectedly passed\n", g_xfail, g_xpass);
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     std::printf("console_headless_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

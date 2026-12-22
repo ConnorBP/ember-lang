@@ -115,7 +115,7 @@ the same in every look. **Off is the exact palette above**, with nothing added. 
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
-shaders: it starts in Soft LCD, **F3** (or **L1 + R1** held together on a gamepad) cycles them, and `--display
+shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
@@ -299,8 +299,20 @@ fn draw_tile_lit(state: i64) {
 |---|---|
 | `btn(b: i64) -> bool` | is button `b` held this tick? |
 | `btnp(b: i64) -> bool` | was button `b` pressed this tick (and not held on the previous tick)? |
+| `stick(n: i64, axis: i64) -> i64` | analog stick `n` (0 left, 1 right), axis 0 X (right is positive) or 1 Y (down is positive): -127..127, 0 inside the deadzone |
 
-A button number outside 0..7 is simply false.
+A button number outside 0..13 is simply false, and so is any button the device does not have. `stick` returns 0
+for any other `n` or `axis`, and on a device without that stick. Buttons and sticks are latched at the start of the tick.
+
+```ember
+global px: i64 = 80;
+@on_tick
+fn tick() {
+    px = px + stick(0, 0) / 32;     // left stick X: up to 3 pixels a tick
+    if (btn(8)) { px = 80; }        // X recentres
+    cls(1); color(7); rect(px, 70, 4, 4);
+}
+```
 
 ### Sound
 
@@ -351,6 +363,8 @@ if (lb_available() != 0 && lb_status() == 2) {
     }
 }
 ```
+
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
 ### Other
 
@@ -515,9 +529,9 @@ To centre text: `cursor((160 - textw("PAUSED")) / 2, 60); text("PAUSED");`.
 
 ## 6. Buttons and keys
 
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|
-| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT | X | Y | L1 | R1 | L2 | R2 |
 
 Pass the bit number to `btn` and `btnp`; for example `btn(4)` is A. Declare `const BTN_A: i64 = 4;` for
 readability.
@@ -529,6 +543,24 @@ readability.
 | B | X or K | the B button |
 | START | Enter | START |
 | SELECT | Shift | SELECT |
+| X / Y | C / V | a gamepad's X / Y |
+| L1 / R1 | Q / E | a gamepad's shoulders |
+| L2 / R2 | R / F | a gamepad's triggers (digital: down past half travel) |
+| left stick | W A S D (full deflection) | a gamepad's left stick |
+| right stick | arrow keys (full deflection) | a gamepad's right stick |
+
+Any standard gamepad works in the browser. The sticks and buttons 8..13 exist only where the device has them: the
+touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13.
+
+**Rules for carts that read the sticks.**
+
+1. The left stick also drives the D-pad bits (past about 37% of travel), and on a keyboard W A S D and the arrow keys
+   drive both the D-pad and a stick. A stick-aware cart therefore treats the D-pad as movement only while both sticks
+   read 0 on that tick. Otherwise one push counts twice.
+2. Keep every action reachable with buttons 0..7. Treat 8..13 and the sticks as shortcuts.
+3. On the native app, L1 and R1 pressed together (both down within 6 ticks of each other) cycle the screen look and
+   neither shoulder reaches the cart until both are released. A cart can see the first shoulder for up to 6 ticks
+   before the chord is recognised, so do not bind something that cannot be undone to a single shoulder tap.
 
 Keys work when the console has focus (click the screen, or press Esc in the editor). A very short tap is
 held for at least one tick, so `btnp` never misses it.
@@ -717,7 +749,7 @@ For a complete walkthrough with runnable recipes for `vary`, multi-section tunes
   `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
   Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
   the house in slots 1..37 and a checksum of slots 0..37 in slot 63, keeps its extras (job rank, dream best) in
-  slots 38..47 with their own checksum and leaves slots 48..62 free for remixes (see section 13). Without browser
+  slots 38..47 with their own checksum, keeps its Global Scoreboard tag in slots 57..62 and leaves slots 48..56 free for remixes (see section 13). Without browser
   storage the saves last for the session, and the Saves panel says so.
 - **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
   localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
@@ -974,7 +1006,8 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 8..13 | wall items, two per slot (bits 0-8 and bits 9-17) |
 | 14..37 | floor items |
 | 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night, the stars best and the game dreamt last, 41 an XP check, 42 the other dream games' best scores, 43..46 zero, 47 their checksum |
-| 48..62 | free for you |
+| 48..56 | free for you |
+| 57..62 | the Global Scoreboard tag (the player's initials, six slots) |
 | 63 | checksum of slots 0..37 |
 
 On load the cart checks the magic and version in slot 0 and the checksum in slot 63; if either differs it
@@ -988,10 +1021,10 @@ shift ends, when a dream pays out, when a goal from the daily letter is done and
 reload resumes (`RESUMES DAY d HH:00`: saves keep the hour, not the minute).
 
 **Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
-best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
+best score, a counter) uses slots 48..56. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
 overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
-new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there. A save file carries all 64 slots, so your
-slots 48..62 travel with the house.
+new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there, and leave 57..62 alone: they hold the
+Global Scoreboard tag. A save file carries all 64 slots, so your slots 48..56 travel with the house.
 
 **Save files.** The saves live in this browser at this page address (section 8). Play since the last save is not
 in the slots, so it is not in an exported file, and an import that restarts the cart loses it: press **SAVE NOW**

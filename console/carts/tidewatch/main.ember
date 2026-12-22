@@ -10,7 +10,7 @@
 //   A       Fire Retractable Grapple & Cutting Lance / confirm upgrade
 //   B       Emit 360-deg Acoustic Sonar Ping / hold at Dive Bell to extract
 //   START   Start / Pause Dive (Resume or Surface to Harbour)
-//   SELECT  Toggle Tactical Bathymetry Minimap
+//   SELECT  Toggle Tactical Bathymetry Minimap (title / Warden summary: Global Scoreboard, online only)
 // ============================================================================
 
 import "constants.ember";
@@ -21,8 +21,9 @@ import "creatures.ember";
 import "player.ember";
 import "harbour.ember";
 import "render.ember";
+import "scoreboard.ember";
 
-// ---- Save / Load Persistence (slots 0..8) ----
+// ---- Save / Load Persistence (slots 0..11) ----
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
         g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
@@ -37,6 +38,18 @@ fn load_progress() {
         g_best_depth = iclamp(load(SAV_BEST_DEPTH), 0, 1000);
         g_dives = iclamp(load(SAV_DIVES), 0, 99999);
         g_gate_mask = load(SAV_GATE_MASK);
+        // slot 9 holds the campaign ticks + 1; 0 is a save that was never timed, so it cannot post a time
+        let ct: i64 = load(SAV_CAMP_TICKS);
+        g_camp_timed = ct > 0;
+        g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
+        g_wd_ticks = iclamp(load(SAV_WARDEN_TICKS), 0, 2000000000);
+        g_wd_mask = iclamp(load(SAV_WARDEN_MASK), 0, 65536);
+        g_wd_eticks = iclamp(load(SAV_WARDEN_ETICKS), 0, 2000000000);
+        g_wd_emask = iclamp(load(SAV_WARDEN_EMASK), 0, 65536);
+        // while the par is unmeasured nothing is offered (a score saved by a dev build used the guessed par); with a
+        // marker the score is made from it again (tw_wd_resolve), so a stale slot 10 never wins over the marker
+        g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;
+        tw_wd_resolve();
     } else {
         g_best_score = 0;
         g_pearls = 0;
@@ -49,6 +62,13 @@ fn load_progress() {
         g_best_depth = 0;
         g_dives = 0;
         g_gate_mask = 0;
+        g_camp_timed = true;
+        g_camp_ticks = 0;
+        g_wd_post = 0;
+        g_wd_ticks = 0;
+        g_wd_mask = 0;
+        g_wd_eticks = 0;
+        g_wd_emask = 0;
     }
 }
 
@@ -63,6 +83,75 @@ fn save_progress() {
     save(SAV_BEST_DEPTH, g_best_depth);
     save(SAV_DIVES, g_dives);
     save(SAV_GATE_MASK, g_gate_mask);
+    save(SAV_CAMP_TICKS, tw_clock_val());
+}
+
+// The saved campaign clock (slot 9, ticks + 1; 0 = never timed). While a dive runs it is charged TW_CLOCK_SAVE_TICKS
+// ahead of the live clock, and the dive saves it again every TW_CLOCK_SAVE_TICKS ticks, so the saved clock is never
+// behind the live one: a reload in the middle of a dive can cost the player up to 20 s of par, and can never refund
+// time. A save that is not in a dive (the dive's end, the harbour) writes the exact clock.
+fn tw_clock_val() -> i64 {
+    return g_camp_timed ? g_camp_ticks + 1 + g_clock_pad : 0;
+}
+
+// The Global Scoreboard ranks the campaign time to the Warden: 1000, plus 10 per dive-second under par, plus 250 per
+// relic. Pearls, creatures and dive scores are not in it (zone entry respawns them), and the clock counts only
+// ticks where the bathysphere is steered, so pause and the minimap cost nothing. A save made before the clock
+// existed has no campaign time, so it posts nothing.
+fn tw_score_at(ticks: i64, mask: i64) -> i64 {
+    let secs: i64 = ticks / 60;
+    let under: i64 = TW_PAR_SECS - secs;
+    return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(mask & 65535);
+}
+
+fn tw_board_score() -> i64 {
+    if (!g_camp_timed || TW_PAR_MEASURED == 0) { return 0; }
+    return tw_score_at(g_camp_ticks, g_relic_mask);
+}
+
+// The Warden falls once per save and unlocks a zone bit, so its fight never runs again: the kill saves the campaign
+// clock (slot 11) and the relics held (slot 12) whatever TW_PAR_MEASURED says, and the end of its dive saves the clock
+// and the relics then (slots 13, 14). A build that has a measured par makes the score from those two pairs at load, as a
+// build that always had it: the larger of the kill's score and the dive end's, never from the relics held later. A save
+// with no campaign time has no marker.
+fn tw_wd_mark() {
+    if (!g_camp_timed) { return; }
+    g_wd_ticks = g_camp_ticks + 1;
+    g_wd_mask = (g_relic_mask & 65535) + 1;
+    g_wd_eticks = 0;
+    g_wd_emask = 0;
+    save(SAV_WARDEN_TICKS, g_wd_ticks);
+    save(SAV_WARDEN_MASK, g_wd_mask);
+    save(SAV_WARDEN_ETICKS, 0);
+    save(SAV_WARDEN_EMASK, 0);
+}
+
+// the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
+fn tw_wd_mark_end() {
+    if (g_wd_ticks <= 0) { return; }
+    g_wd_eticks = g_camp_ticks + 1;
+    g_wd_emask = (g_relic_mask & 65535) + 1;
+    save(SAV_WARDEN_ETICKS, g_wd_eticks);
+    save(SAV_WARDEN_EMASK, g_wd_emask);
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
+    if (g_wd_eticks > 0 && g_wd_emask > 0) {
+        let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
+        if (e > sc) { sc = e; }
+    }
+    g_wd_post = 0;
+    tw_wd_keep(sc);
+}
+
+// Save the Warden's board score (slot 10) and offer it from the title; a score of 0 (a save with no campaign time)
+// saves nothing.
+fn tw_wd_keep(score: i64) {
+    if (score <= 0) { return; }
+    g_wd_post = score;
+    save(SAV_WARDEN_POST, score);
 }
 
 fn commit_score_live() {
@@ -74,6 +163,9 @@ fn commit_score_live() {
 
 // ---- Dive Transitions ----
 fn start_dive(zone_id: i64) {
+    lb_ui_run_begin();
+    g_clock_pad = TW_CLOCK_SAVE_TICKS;
+    g_dive_warden = false;
     g_dives += 1;
     player_init_dive();
     zone_enter(zone_id, false);
@@ -88,6 +180,7 @@ fn start_dive(zone_id: i64) {
 }
 
 fn dive_finish(extracted: bool) {
+    g_clock_pad = 0;
     g_dive_extracted = extracted;
     if (extracted) {
         g_dive_score += g_dive_max_m + g_dive_pearls * 2;
@@ -99,6 +192,15 @@ fn dive_finish(extracted: bool) {
     }
     commit_score_live();
     save_progress();
+    if (g_dive_warden) { tw_wd_mark_end(); }
+    // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
+    // or being offline then does not lose it, and the title offers it again on the next boot. The kill saved a first
+    // value (boss_take_hit); relics picked up since then raise it, and the time spent after the kill never lowers it
+    // (quitting at the kill and finishing the dive post the same score, at least).
+    let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }
+    lb_ui_run_end(wd_score, 0);
+    tw_wd_keep(wd_score);
     g_paused = false;
     g_minimap = false;
     g_mode_t = 0;
@@ -144,6 +246,7 @@ fn tick_pause() {
 fn boot() -> i64 {
     load_sprites();
     load_progress();
+    tw_arm_wd();
     g_mode = MODE_TITLE;
     g_mode_t = 0;
     g_paused = false;
@@ -164,8 +267,53 @@ fn reloaded() {
     }
 }
 
+// The Warden's saved board score (slot 10) is offered from the title until the board accepts a post of it.
+// tw_arm_wd opens the run latch for it, at boot and whenever the title is entered; tw_wd_sync settles a post that
+// was queued (also when the board was closed before the answer came) and clears the slot once it was accepted.
+fn tw_arm_wd() {
+    if (TW_PAR_MEASURED == 0) { return; }
+    if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }
+}
+
+// A queued post is followed by the cart's own flag, g_wd_wait: lb_ui_run_begin and lb_ui_run_end (a new dive, a dive's
+// end, the title) clear the overlay's wait, and the answer may come after that. The board is the only thing that
+// queues a request, so while g_wd_wait is set the status is the post's own answer: ready clears slot 10, an error
+// keeps it (and the title offers it again).
+fn tw_wd_sync() {
+    if (g_wd_post <= 0) { return; }
+    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }
+    lb_ui_poll_sub();
+    if (!g_wd_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_wd_wait = false;
+        g_wd_post = 0;
+        save(SAV_WARDEN_POST, 0);
+        g_wd_ticks = 0;
+        save(SAV_WARDEN_TICKS, 0);
+        g_wd_mask = 0;
+        save(SAV_WARDEN_MASK, 0);
+        g_wd_eticks = 0;
+        save(SAV_WARDEN_ETICKS, 0);
+        g_wd_emask = 0;
+        save(SAV_WARDEN_EMASK, 0);
+    } else if (st == 3) {
+        // an error keeps the score; on the title with the latch closed (a new dive or the title cleared it) offer it again
+        g_wd_wait = false;
+        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }
+    }
+}
+
 @on_tick
 fn tick() {
+    tw_wd_sync();
+    if (g_lb_open) {
+        sfx_tick();
+        let open_now: bool = lb_ui_tick();
+        if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
     g_tick += 1;
     g_mode_t += 1;
     if (g_shake > 0) { g_shake -= 1; }

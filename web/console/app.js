@@ -573,11 +573,16 @@
   // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
   // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
   // and page visibility. Returns the ticks run.
-  function stepTicks(bits, n) {
+  function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
+  function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
+    const ax = axes || [0, 0, 0, 0];
+    return hasTickEx() ? M._ec_tick_ex(bits & 0x3FFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
+  }
+  function stepTicks(bits, n, axes) {
     const want = Math.max(1, Math.min(100000, (n | 0) || 1));
     let k = 0;
     while (k < want && M && loaded && !trapped && !idle && !crashed) {
-      const rc = safe(function () { return M._ec_tick(bits & 255); });
+      const rc = safe(function () { return tickCore(bits, axes); });
       if (rc === ABORT) break;
       k++;
       afterCall(true);
@@ -1690,10 +1695,12 @@
   // ---- input (spec 4.B.6) ---------------------------------------------------------------------------------
   const KEYMAP = {
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
-    KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7
+    KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
+    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
+  let latchedKeys = [];   // key codes pressed since the last tick (a tap shorter than a tick still moves a key stick once)
   const padBtns = document.querySelectorAll('[data-bit]');
   let padInput = null;
   function held() { return keyBits | (padInput ? padInput.ptrBits() : 0); }
@@ -1720,6 +1727,7 @@
     if (!keysDown.has(e.code)) {
       keysDown.add(e.code);
       latched |= (1 << KEYMAP[e.code]);
+      latchedKeys.push(e.code);
       recomputeKeys(); updateDown();
     }
   });
@@ -1727,6 +1735,83 @@
     if (!(e.code in KEYMAP)) return;
     if (keysDown.delete(e.code)) { recomputeKeys(); updateDown(); }
   });
+
+  // ---- stick input: begin ----
+  // The analog sticks, the six extra buttons and the optional mouse look (docs/planning/plan_CONSOLE_STICKS.md 4, 6).
+  // Pure: it reads the world through `env` ({ getGamepads(), keysHeld(), takeLatchedKeys(), pointerLocked(), log(msg) }),
+  // which the stick_input test fakes. poll() returns { bits, axes: [lx, ly, rx, ry] } and consumes the mouse accumulator.
+  const STICK_DEADZONE = 4096;       // raw units of 32767, as the native default
+  const STICK_FOLD = 12000;          // the left stick sets the D-pad bits past this raw value
+  const TRIGGER_RAW = 16384;         // an analog trigger is down above this (value > 0.5 also counts)
+  const MOUSE_LOOK_GAIN = 4;         // stick units per CSS pixel of mouse movement
+  function stickAxisValue(r, dz) {   // the pinned integer formula (4.1): -127..127, 127 exactly at full travel
+    let a = Math.abs(r);
+    if (a > 32767) a = 32767;
+    if (a <= dz) return 0;
+    const v = Math.floor(((a - dz) * 127 + Math.floor((32767 - dz) / 2)) / (32767 - dz));
+    return r < 0 ? -v : v;
+  }
+  function makeStickInput(env) {
+    const warned = Object.create(null);
+    let mouseX = 0, mouseY = 0, mouseBits = 0;
+    function clamp127(v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
+    function rawOf(f) { return Math.round(Math.max(-1, Math.min(1, +f || 0)) * 32767); }
+    function pickPad() {
+      const list = env.getGamepads ? env.getGamepads() : null;
+      if (!list) return null;
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (!g || !g.connected) continue;
+        if (g.mapping === 'standard') return g;
+        if (!warned[g.id]) { warned[g.id] = true; env.log('gamepad ignored (not a standard mapping): ' + g.id); }
+      }
+      return null;
+    }
+    function down(g, i) { const b = g.buttons[i]; return !!b && (b.pressed || b.value > 0.5); }
+    function padFrame() {
+      const f = { bits: 0, axes: [0, 0, 0, 0] };
+      const g = pickPad();
+      if (!g) return f;
+      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [12, 4], [13, 8], [14, 1], [15, 2]];
+      for (let i = 0; i < map.length; i++) if (down(g, map[i][0])) f.bits |= map[i][1];
+      const ax = g.axes || [];
+      const raw = [rawOf(ax[0]), rawOf(ax[1]), rawOf(ax[2]), rawOf(ax[3])];
+      if (raw[0] < -STICK_FOLD) f.bits |= 1;
+      if (raw[0] > STICK_FOLD) f.bits |= 2;
+      if (raw[1] < -STICK_FOLD) f.bits |= 4;
+      if (raw[1] > STICK_FOLD) f.bits |= 8;
+      for (let i = 0; i < 4; i++) f.axes[i] = stickAxisValue(raw[i], STICK_DEADZONE);
+      return f;
+    }
+    function keyAxes(codes) {   // WASD is the left stick, the arrows the right (4.4); opposite keys cancel
+      const has = function (c) { return codes.indexOf(c) >= 0 ? 127 : 0; };
+      return [has('KeyD') - has('KeyA'), has('KeyS') - has('KeyW'), has('ArrowRight') - has('ArrowLeft'), has('ArrowDown') - has('ArrowUp')];
+    }
+    return {
+      poll: function () {
+        const f = padFrame();
+        const held = Array.from(env.keysHeld ? env.keysHeld() : []);
+        const latched = env.takeLatchedKeys ? env.takeLatchedKeys() : [];
+        const ka = keyAxes(held.concat(latched));   // a tap shorter than a tick still reaches one tick
+        const locked = !!(env.pointerLocked && env.pointerLocked());
+        let mx = 0, my = 0;
+        if (locked) { mx = Math.round(mouseX * MOUSE_LOOK_GAIN); my = Math.round(mouseY * MOUSE_LOOK_GAIN); }
+        mouseX = 0; mouseY = 0;
+        const ex = [0, 0, mx, my];
+        for (let i = 0; i < 4; i++) f.axes[i] = clamp127(f.axes[i] + ka[i] + ex[i]);
+        if (locked) f.bits |= mouseBits;
+        return f;
+      },
+      mouseMove: function (dx, dy) { if (env.pointerLocked && env.pointerLocked()) { mouseX += dx; mouseY += dy; } },
+      mouseButton: function (button, isDown) {   // left is R2, right is L2 (6.4), only while locked
+        const bit = button === 0 ? 8192 : (button === 2 ? 4096 : 0);
+        if (!bit) return;
+        if (isDown && env.pointerLocked && env.pointerLocked()) mouseBits |= bit; else mouseBits &= ~bit;
+      },
+      clear: function () { mouseX = 0; mouseY = 0; mouseBits = 0; }
+    };
+  }
+  // ---- stick input: end ----
 
   // ---- virtual pad input: begin ----
   function makePadInput(env) {
@@ -1843,7 +1928,40 @@
     onLatch: function (bits) { latched |= bits; },
     onUpdate: updateDown
   });
+  const stickInput = makeStickInput({
+    getGamepads: function () { return navigator.getGamepads ? navigator.getGamepads() : []; },
+    keysHeld: function () { return keysDown; },
+    takeLatchedKeys: function () { const a = latchedKeys; latchedKeys = []; return a; },
+    pointerLocked: function () { return mouseLookOn() && document.pointerLockElement === el.screen; },
+    log: function (m) { try { console.log('[pad] ' + m); } catch (e) { /* no console */ } }
+  });
+  // ---- mouse look (an option, off by default; 6.4): pointer lock on the screen, movement is the right stick ----
+  const K_MOUSELOOK = NS + 'mouseLook';
+  const mouseCapable = !EMBED && !!(window.matchMedia && window.matchMedia('(any-pointer: fine)').matches) && !!el.screen.requestPointerLock;
+  let mouseLookPref = store.get(K_MOUSELOOK) === '1';
+  function mouseLookOn() { return mouseCapable && mouseLookPref; }
+  const mlBox = $('chkMouseLook');
+  if (mlBox) {
+    mlBox.checked = mouseLookPref;
+    mlBox.closest('.km-mouse').hidden = !mouseCapable;
+    mlBox.addEventListener('change', function () {
+      mouseLookPref = mlBox.checked;
+      store.set(K_MOUSELOOK, mouseLookPref ? '1' : '0');
+      if (!mouseLookPref && document.exitPointerLock && document.pointerLockElement === el.screen) document.exitPointerLock();
+    });
+  }
+  el.screen.addEventListener('click', function () {
+    if (mouseLookOn() && loaded && document.pointerLockElement !== el.screen) { try { el.screen.requestPointerLock(); } catch (e) { /* refused */ } }
+  });
+  document.addEventListener('mousemove', function (e) { stickInput.mouseMove(e.movementX || 0, e.movementY || 0); });
+  document.addEventListener('mousedown', function (e) { if (document.pointerLockElement === el.screen) { e.preventDefault(); stickInput.mouseButton(e.button, true); } });
+  document.addEventListener('mouseup', function (e) { stickInput.mouseButton(e.button, false); });
+  document.addEventListener('contextmenu', function (e) { if (document.pointerLockElement === el.screen) e.preventDefault(); });
+  document.addEventListener('pointerlockchange', function () { if (document.pointerLockElement !== el.screen) stickInput.clear(); });
+
   function clearAllInput() {
+    stickInput.clear();
+    latchedKeys = [];
     keysDown.clear();
     recomputeKeys();
     padInput.clear();
@@ -1924,7 +2042,8 @@
     let steps = 0;
     while (acc >= TICK_MS && steps < 4) {
       if (canTick()) {
-        const rawB = held() | latched;
+        const sf = stickInput.poll();
+        const rawB = held() | latched | sf.bits;
         const chordHeld = (rawB & MENU_CHORD) === MENU_CHORD;
         if (waitChordRelease) {
           if ((rawB & MENU_CHORD) === 0) waitChordRelease = false;
@@ -1946,7 +2065,7 @@
         }
         const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
-        const rc = safe(function () { return M._ec_tick(b); });
+        const rc = safe(function () { return tickCore(b, sf.axes); });
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;

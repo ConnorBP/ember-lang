@@ -335,6 +335,29 @@ async function main() {
   check(!!trapRec && trapRec.line === 3 && /budget exceeded/.test(trapRec.msg), 'the trap record carries the source line (3) and "budget exceeded"');
   check(M._ec_stat(11) === 3 && M._ec_stat(12) === 3, 'ec_stat(11) == 3 and ec_stat(12) == 3');
   console.log('  runaway loop trapped in ' + trapMs.toFixed(1) + ' ms');
+
+  // ---- ec_tick_ex (plan_CONSOLE_STICKS 3, 9.2): the five int arguments, negatives included ----
+  {
+    check(typeof M._ec_tick_ex === 'function', 'ec_tick_ex is exported');
+    const probe = '@on_tick\nfn tick() {\n    save(0, stick(0, 0)); save(1, stick(0, 1)); save(2, stick(1, 0)); save(3, stick(1, 1));\n' +
+      '    let mut m: i64 = 0; let mut i: i64 = 8;\n    while (i < 14) { if (btn(i)) { m = m | (1 << i); } i += 1; }\n    save(4, m);\n    if (btn(14)) { save(5, 1); }\n}\n';
+    check(load(probe, 1).rc === 0, 'the stick probe loads');
+    clearSaves();
+    check(M._ec_tick_ex(0, 100, -50, 127, -127) === 0, 'ec_tick_ex ticks');
+    let sv = saves();
+    check(sv[0] === 100 && sv[1] === -50 && sv[2] === 127 && sv[3] === -127, 'ec_tick_ex axes are exact, negatives included (' + sv.slice(0, 4) + ')');
+    M._ec_tick_ex(0, -128, 500, -500, 127);
+    sv = saves();
+    check(sv[0] === -127 && sv[1] === 127 && sv[2] === -127 && sv[3] === 127, 'ec_tick_ex clamps -128, 500 and -500 to -127, 127 and -127 (' + sv.slice(0, 4) + ')');
+    M._ec_tick_ex(0x3F00 | 0x4000 | 0x8000, 0, 0, 0, 0);
+    sv = saves();
+    check(sv[4] === 0x3F00 && sv[5] === 0, 'buttons 8..13 latch, bit 14 does not (' + sv[4] + ',' + sv[5] + ')');
+    M._ec_tick_ex(0, 60, 60, 60, 60);
+    M._ec_tick(0x100 | 16);
+    sv = saves();
+    check(sv[0] === 0 && sv[1] === 0 && sv[2] === 0 && sv[3] === 0 && sv[4] === 0, 'ec_tick latches buttons & 0xFF and zeroes the axes (' + sv.slice(0, 5) + ')');
+    check(M._ec_abi_version() === 1, 'ec_abi_version stays 1');
+  }
   check(trapMs < 3000, 'the runaway loop trap is bounded (' + trapMs.toFixed(0) + ' ms)');
 
   // ---- 64 save slots (2.1): slot 63 is readable and writable, load(64) reads 0 ----
@@ -413,7 +436,7 @@ async function main() {
   // ec_stat(16) is the backend (docs/planning/plan_CONSOLE_JIT.md 4.8): the web has no JIT, so every module is on the interpreter.
   check(M._ec_stat(16) === 0, 'ec_stat(16) === 0: the web module runs every cart on the interpreter');
 
-  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 84 traced values as the native interpreter and JIT ----
+  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 180 traced values (60 per tick, lerp included) as the native interpreter and JIT ----
   {
     const fixDir = path.join(repo, 'console', 'tests', 'fixtures');
     const want = fs.readFileSync(path.join(fixDir, 'float_parity.golden'), 'utf8');
@@ -426,7 +449,7 @@ async function main() {
       for (const row of text.split('\n')) if (row.length) got += 't' + t + ' ' + row + '\n';
       M._ec_log_clear();
     }
-    check(got === want, 'float_parity: the 84 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
+    check(got === want, 'float_parity: the 180 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
   }
 
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----

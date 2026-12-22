@@ -336,10 +336,10 @@ static void legacy_worker_body(void* p) {
     // belongs to the host's call, not to the worker: reset_for_call() would
     // erase it, so carry it across (and the saturated budget stays as-is).
     const TrapReason carried_trap = ctx->pending_trap;
+    const int64_t carried_left = ctx->pending_budget_left;
     std::string carried_detail = std::move(ctx->pending_detail);
     ctx->reset_for_call();   // worker starts with depth 0, no try, empty GC chain
-    ctx->pending_trap = carried_trap;
-    ctx->pending_detail = std::move(carried_detail);
+    set_pending_trap_carried(ctx, carried_trap, std::move(carried_detail), carried_left);
     // F95: never allow more script frames than this stack can hold.
     if (depth_budget < ctx->max_call_depth) ctx->max_call_depth = depth_budget;
     ctx->has_checkpoint = true;

@@ -478,7 +478,10 @@ delivery):
 - **interpreter** (`thin_interp`, WASM console, Pocket): immediately, at the
   native call that was refused;
 - **JIT** (x64, ARM64, the Win64 tree-walker): at the **next budget check** (a
-  function entry or a loop back-edge) as `BudgetExceeded`. Code between the
+  function entry or a loop back-edge) as `BudgetExceeded`, except code compiled
+  with `CodeGenCtx::native_budget_recheck` (the console), which traps right
+  after the native with the recorded reason (`context_t::pending_trap_flag` is
+  the byte it reads). Code between the
   refused native and that check sees the null handle (`0`) and keeps running, so
   it must treat `0` as "no object", as it must for any failed allocation;
 - hosts report it with `effective_trap(ctx)` / `effective_trap_detail(ctx)`

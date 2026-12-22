@@ -182,6 +182,12 @@ struct context_t {
     int32_t call_depth = 0;
     int32_t max_call_depth = DEFAULT_MAX_CALL_DEPTH;  // §4
     TrapReason last_trap = TrapReason::None;          // set by the trap stub
+    // == uint8_t(pending_trap). JIT-read after every CallNative by code compiled with
+    // CodeGenCtx::native_budget_recheck. It lives in the implicit padding byte at offset 17
+    // (last_trap is a uint8_t at 16, catch_depth an int32 at 20) so no baked offset moves, and
+    // NOT in _catch_pad (coroutines save and restore that). Written only through
+    // raise_pending_trap / clear_pending_trap / set_pending_trap_carried below.
+    uint8_t pending_trap_flag = 0;
 
     // Tier 4: in-language try/catch/throw catch stack (JIT-read/written).
     // catch_depth = number of active try/catch handlers on the catch stack.
@@ -282,8 +288,14 @@ struct context_t {
     // next JIT budget check traps; hosts report it with effective_trap() and
     // also look at it after a normal return. Survives coroutine/thread switches
     // (not part of any saved state); cleared by reset_for_call().
+    // The interpreter, and JIT code compiled with CodeGenCtx::native_budget_recheck, trap right
+    // after the native; other JIT code at its next budget check.
     TrapReason pending_trap = TrapReason::None;
     std::string pending_detail;
+    // budget_remaining when the pending trap was raised (raise_pending_trap saturates the
+    // budget to 0 afterwards). Hosts charge work done from this, so the units reported for a
+    // pending trap are equal on every backend.
+    int64_t pending_budget_left = 0;
 
     // GA-DIAG-04: the location of the last trap (debug builds only). Appended
     // AFTER every field JIT code reads at a baked offset; keep it last.
@@ -292,7 +304,9 @@ struct context_t {
     void reset_for_call() {
         if (last_trap_loc.known) last_trap_loc = TrapLocation{};   // guarded: release stays free
         pending_trap = TrapReason::None;
+        pending_trap_flag = 0;
         pending_detail.clear();
+        pending_budget_left = 0;
         // Required after longjmp recovery: balanced leave instructions on the
         // abandoned JIT/native stack cannot execute, so discard their depth.
         call_depth = 0;
@@ -328,6 +342,7 @@ struct context_offsets {
     static int32_t depth()     { return int32_t(offsetof(context_t, call_depth)); }
     static int32_t max_depth() { return int32_t(offsetof(context_t, max_call_depth)); }
     // Tier 4: try/catch catch stack (POD-prefix fields)
+    static int32_t pending_trap_flag() { return int32_t(offsetof(context_t, pending_trap_flag)); }
     static int32_t catch_depth()     { return int32_t(offsetof(context_t, catch_depth)); }
     static int32_t thrown_value()    { return int32_t(offsetof(context_t, thrown_value)); }
     static int32_t catch_bufs()      { return int32_t(offsetof(context_t, catch_bufs)); }
@@ -338,6 +353,12 @@ struct context_offsets {
     static int32_t gc_frame_head()    { return int32_t(offsetof(context_t, gc_frame_head)); }
     static int32_t gc_global_roots()  { return int32_t(offsetof(context_t, gc_global_roots)); }
 };
+
+// Nothing moved: the flag took padding (see context_t).
+static_assert(offsetof(context_t, last_trap) == 16, "context_t::last_trap offset (hand-written stubs store here)");
+static_assert(offsetof(context_t, pending_trap_flag) == 17, "pending_trap_flag is the padding byte after last_trap");
+static_assert(offsetof(context_t, catch_depth) == 20, "catch_depth offset moved");
+static_assert(offsetof(context_t, thrown_value) == 32, "thrown_value offset moved");
 
 // The trap-stub function signature: a host-provided C function the JIT'd
 // code calls (never returns) when a trap fires. It must longjmp to the
@@ -370,12 +391,31 @@ inline const char* trap_reason_str(TrapReason r) {
 
 // Raise a trap from a native that cannot longjmp: record it (first one wins),
 // saturate the budget so the next JIT budget check traps, and return. Never
-// call this while holding a store table lock.
+// call this while holding a store table lock. This is the ONLY writer of
+// pending_trap (with clear_pending_trap / set_pending_trap_carried; a lint test
+// enforces it): the flag and the budget-left record must stay in step.
 inline void raise_pending_trap(context_t* ctx, TrapReason r, const char* detail) {
     if (!ctx || ctx->pending_trap != TrapReason::None) return;
     ctx->pending_trap = r;
-    ctx->pending_detail = detail ? detail : "";
+    ctx->pending_trap_flag = uint8_t(r);
+    ctx->pending_budget_left = ctx->budget_remaining;   // BEFORE the saturation below
     ctx->budget_remaining = 0;
+    // A bad_alloc must never escape a noexcept native shim: reason, flag and budget are recorded.
+    try { ctx->pending_detail = detail ? detail : ""; } catch (...) {}
+}
+// Drop any pending trap (a host-level recovery that starts a fresh call).
+inline void clear_pending_trap(context_t* ctx) {
+    ctx->pending_trap = TrapReason::None;
+    ctx->pending_trap_flag = 0;
+    ctx->pending_detail.clear();
+    ctx->pending_budget_left = 0;
+}
+// Install a pending trap carried over from another context (thread join).
+inline void set_pending_trap_carried(context_t* ctx, TrapReason r, std::string detail, int64_t left) {
+    ctx->pending_trap = r;
+    ctx->pending_trap_flag = uint8_t(r);
+    ctx->pending_detail = std::move(detail);
+    ctx->pending_budget_left = left;
 }
 
 // The trap a host should report: the pending trap when one was raised, else the
