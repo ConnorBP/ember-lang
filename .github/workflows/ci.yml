@@ -114,7 +114,8 @@ jobs:
           # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
           # are skipped. The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak --timeout 60 --output-on-failure
+          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 and linux-arm64-qemu run them.
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
         run: |
