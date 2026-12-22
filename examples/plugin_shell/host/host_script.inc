@@ -474,8 +474,8 @@ static void hostBreach(size_t, size_t, size_t, size_t) { ++g_hostHits; }
 static void testHostMemory(Ctx& c) {
     using namespace scripttest;
     if (ember::safety::process_rss_kb() == 0) { skip("host memory: the host grows by more than 2 GiB", "the engine cannot measure this process's memory on this system, so its failsafe cannot fire"); return; }
-    const size_t growMb = 2400;                       // 2.34 GiB: more than the 2 GiB of the failsafe
-    if (availableMemoryKb() < (growMb + 1400) * 1024) { skip("host memory: the host grows by more than 2 GiB", "less than " + std::to_string(growMb + 1400) + " MiB of memory free on this machine"); return; }
+    const size_t growMb = 2816;                       // at most 2.75 GiB: more than the 2 GiB of the failsafe
+    if (availableMemoryKb() < (growMb + 1000) * 1024) { skip("host memory: the host grows by more than 2 GiB", "less than " + std::to_string(growMb + 1000) + " MiB of memory free on this machine"); return; }
     const std::string dir = tempDir("hostmem");
     Fixture f;
     if (!f.open(c, dir)) { fail("host memory: the plugin has the test interface", "no ICinderTest"); f.close(); return; }
@@ -493,13 +493,25 @@ static void testHostMemory(Ctx& c) {
     ember::safety::set_memory_failsafe_handler(hostBreach);
     ember::safety::set_memory_limit_kb(2ull * 1024 * 1024);
     ember::safety::check_memory_limit();
-    std::vector<char> big;
-    try { big.resize(growMb << 20); } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); f.close(); return; }
-    for (size_t i = 0; i < big.size(); i += 4096) { big[i] = char(i >> 12); big[i + 1] = char(i * 2654435761u >> 24); }      // touch every page, with values that change
-    static char* volatile keep; keep = big.data();                                 // and keep the compiler from dropping the allocation
+    // grow in chunks of 128 MiB until this process is 2.15 GiB above its size now (the host is already large after the earlier tests, and a system may keep
+    // a page or two out of the count), but never by more than growMb
+    const size_t rss0 = ember::safety::process_rss_kb();
+    std::vector<std::unique_ptr<char[]>> chunks;
+    size_t grownMb = 0;
+    static char* volatile keep;
+    try {
+        while (grownMb < growMb && (grownMb < 2300 || ember::safety::process_rss_kb() < rss0 + size_t(2250) * 1024)) {
+            const size_t n = size_t(128) << 20;
+            chunks.emplace_back(new char[n]);
+            char* q = chunks.back().get();
+            for (size_t i = 0; i < n; i += 4096) { q[i] = char(i >> 12); q[i + 1] = char(i * 2654435761u >> 24); }   // touch every page, with values that change
+            keep = q;                                                                                           // keep the compiler from dropping the allocation
+            grownMb += 128;
+        }
+    } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); f.close(); return; }
     const size_t grownKb = ember::safety::process_rss_kb();
     ember::safety::check_memory_limit();
-    check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB");
+    check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before");
     ember::safety::disable_memory_failsafe();         // the host's own copy of the library: it is not under test
     ember::safety::set_memory_failsafe_handler(nullptr);
     // now the plugin: save the script again (a compile and a trial, which check the failsafe), switch, and run sound
@@ -510,7 +522,7 @@ static void testHostMemory(Ctx& c) {
     s.run(0.4);
     check(t->scriptVersion(0) == 4 && t->scriptState(0) == kLive, "host memory: three more saves compile while the host is 2.3 GiB larger, and the script plays the newest", "version " + std::to_string(t->scriptVersion(0)) + " " + msgOf(t, 0));
     check(std::fabs(s.gain(3000) - 0.5) < 0.02 && s.finite(), "host memory: and the sound is right (gain 0.5)", std::to_string(s.gain(3000)));
-    big.clear(); big.shrink_to_fit();
+    chunks.clear();
     f.close();
 }
 

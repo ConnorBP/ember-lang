@@ -31,6 +31,7 @@
 #include "safety.hpp"
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <set>
