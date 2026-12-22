@@ -842,7 +842,7 @@ void FilterScreen::drawSound(Canvas& c) {
         c.text7c(160, 140, "THE SOUND PASSES THROUGH", kMist);
     }
     // a line about the filter where its own controls leave room
-    if (fpos == kFilterSquelch) { c.text7(8, 210, kBlurb[3][0], kSteel); c.text7(8, 218, kBlurb[3][1], kSteel); }
+    if (fpos == kFilterSquelch) { c.text7(8, 207, kBlurb[3][0], kSteel); c.text7(8, 215, kBlurb[3][1], kSteel); }
     else if (fpos == kFilterMyScript && info_.params.size() <= 4) c.text7(8, 214, "THE CODE TAB SHOWS YOUR FILE. SAVE IT TO HEAR IT.", kSteel);
     // the divider between the filter's and the master controls
     c.hline(8, 225, 304, kDeep);

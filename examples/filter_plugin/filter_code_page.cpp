@@ -120,7 +120,7 @@ void FilterScreen::codeLayoutRefresh() {
     scroll_ = 0; hscroll_ = 0;
     if (hotLine_ > 0) {                      // show the mistake: the line in the middle, scrolled so its end is in view
         scroll_ = std::clamp(hotLine_ - 8, 0, codeMaxScroll());
-        if (hotLine_ <= int(srcLines_.size())) hscroll_ = std::clamp(int(srcLines_[std::size_t(hotLine_ - 1)].size()) - 40, 0, codeMaxHScroll());
+        (void)0;   // the view stays at the start of the lines: a sideways jump hid the start of every line
     } else if (pos >= kFilterHowl && pos <= kFilterSquelch) jumpTo("@plugin");     // a built-in opens at its knobs, not its helpers
     codeInit_ = true;
 }
