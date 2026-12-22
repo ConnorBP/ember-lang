@@ -2554,3 +2554,33 @@ The spike reports ticks and units per frame at each resolution and view distance
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Music Generator Plugin: Ember Pocket's Music System as a VST3 Instrument (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I also want to bundle our music generation system into a VST plugin. Do you think we should make that a tab on our Ember filter plugin, or should we make that its own plugin?" Recommended: its own plugin, as a sibling of the filter plugin. The user: "Okay, perfect. I like that. Queue that up".
+
+**Why its own plugin.** The filter plugin is an effect on an existing track. The generator makes sound, so it is an instrument on a track of its own, and music programs list the two separately.
+
+**What it is.**
+1. An instrument with the console's sequencer, variation engine and synth, slides included, following the music program's tempo, play position, start and stop.
+2. Generation from a mood, a key and a seed: reroll one part or all of them, and lock the parts to keep.
+3. The Ember filters built in, one for each part (lead, bass, arp, drums), run as Ember scripts like everywhere else (user, 2026-12-22: "use the filters directly in ember form").
+4. The notes out as MIDI, so the tunes can play other instruments and be edited: live event output where the program takes it, and a MIDI file to drag or save where it does not. The console's own Music tool keeps its "no MIDI export" rule (plan_MUSIC_KIT); this is the plugin only.
+5. The tune text on a code screen, editable with sound running.
+6. The filter plugin's look, window, controls, preset browser, code screen, test host and packaging, shared and not copied.
+
+**What exists and what is new.** Native already: the sequencer and `vary` (`console/core/console_music.inc`) and the synth (`console/native/pocket_audio.hpp`). JavaScript only: the generator that writes a tune from a mood and a seed (`web/console/music_kit.js`). It is to be rewritten in Ember and pinned to the JavaScript's golden checksums, so the same seed gives the same tune in both. New: tempo and position sync, MIDI out, several outputs (one a part) if the hosts handle them well.
+
+**Hosts and systems.** Windows x64 and macOS, VST3, for Cakewalk, Cubase and FL Studio, shipped in the same download as the filter plugin.
+
+**Order.** Starts when the filter plugin's window works (branch `feat/filter-plugin`); that plan carries a binding note to build the shell for two plugins. Needs `feat/music-slide-lead` for the slides.
+
+## ANS13 Menu Art, Video and Music as a Repository Tool (user-requested 2026-12-21)
+
+The user asked for "a splash screen for the ember cart like the other games have", then a game-list picture, "some of its tunes" and "the video previews". All of it is on the user's device, made by hand-run scripts outside the repository:
+- a 720x720 loading splash and a game-list picture, drawn from real console frames;
+- a 29-second preview video of six games with their own sound;
+- six title themes, 60 seconds each, for the menu music;
+- the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
+
+**To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
