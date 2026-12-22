@@ -1051,6 +1051,11 @@ void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type r
     reg_checked(m, name, Fn, std::move(ret), std::move(params));
     void* const shim = reinterpret_cast<void*>(&NativeShim<Fn>::call);
     m[name].fn_ptr = shim;
+    // Every console native only READS its u8[] argument (a name, a text or the pixels of a sprite): none writes through it, so the
+    // WebAssembly emitter may pass a string literal where it lies instead of copying it (plan_WASM_BACKEND.md 12.4). A native that
+    // writes through a slice (the voxel natives of other branches) must clear this flag where it is registered.
+    for (const Type& t : m[name].params)
+        if (t.is_slice) m[name].slice_readonly = true;
     shim_registry().insert(shim);
 }
 

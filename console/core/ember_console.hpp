@@ -62,6 +62,10 @@ constexpr int64_t kDefaultTickBudget = 2000000;
 // the ANS13's JIT; the browser figure is the interpreter the web builds still run (about 22 ns a unit).
 constexpr double kHandheldNsPerUnit = 5.4;
 constexpr double kBrowserNsPerUnit = 22.0;
+// The same in the browser when the cart runs as WebAssembly (plan_WASM_BACKEND.md 12, J1e): 0.2 to 0.9 ns a unit on the bundled
+// carts (tools: web_perf.cjs), 1.3 on Cairnlight, because drawing is undercharged. This is the worst of them, so the meter's
+// p99 stays a safe estimate; a cart still on the interpreter keeps kBrowserNsPerUnit.
+constexpr double kBrowserCompiledNsPerUnit = 1.3;
 constexpr double kFrameMs = 1000.0 / 60.0;
 constexpr int64_t kDefaultSetupBudget = 10000000;
 constexpr int kDefaultMaxDepth = 256;

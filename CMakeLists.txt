@@ -3461,6 +3461,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             if(EMBER_CONSOLE_WASM2JS)
                 set(EC_WARMLINGS_ARGS --hashes)
             endif()
+            if(NOT EMBER_CONSOLE_WASM2JS)
+                add_test(NAME console_cart_wasm
+                    COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                            ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/cart_wasm_test.cjs
+                            ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:ember_console_web>)
+                set_tests_properties(console_cart_wasm PROPERTIES TIMEOUT 1800)
+            endif()
             add_test(NAME console_warmlings
                 COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/warmlings_test.cjs

@@ -2154,13 +2154,13 @@
     const ms = tickN ? tickMsSum / tickN : 0;
     let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms ' + MID + ' ' + backendName(), over = '';
     if (unitRing.length >= UNIT_RING_MIN && EP.Editor && EP.Editor.tickCost) {   // the p99 tick on the handheld and in the browser
-      const pt = EP.Editor.tickCost.perfText(unitRing);
+      const pt = EP.Editor.tickCost.perfText(unitRing, stat(16) === 3);
       txt += ' ' + MID + ' ' + pt.text; over = pt.over;
     }
     el.perf.textContent = txt;
     el.perf.classList.toggle('perf-warn', over !== '');
     el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
-      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about 22 ns in the browser).'
+      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about ' + (stat(16) === 3 ? '1.3 ns in the browser, compiled to WebAssembly' : '22 ns in the browser, on the interpreter') + ').'
       : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
   }
