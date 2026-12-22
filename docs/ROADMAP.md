@@ -2689,12 +2689,14 @@ The user asked for "a splash screen for the ember cart like the other games have
    - on the ANS13 4.2 ms at 160x144 and distance 24 (p95 5.7), and 60 frames a second on the screen with the soft look, also at distance 48;
    - today's soft look with present takes 11.4 ms there, more than the shader; changing one cell of a world in use costs 5.5 ms; a shader compiles in 250 to 390 ms and loads from a saved program in 0.7 ms.
 5. **Stages** (plan 7):
-   - **0** the proof: done. Round 2 of the device test (two cheaper soft looks, a world kept in three copies) waits in `/home/connor/romi_work/gpu/device/`.
-   - **1** a cheaper soft look with the same picture, OpenGL ES 3.0 and WebGL2 contexts first, the merge step. Every game gains from it.
+   - **0** the proof, in two rounds on the ANS13: the voxel world, then a better light and a world kept in three copies.
+   - **1** OpenGL ES 3.0 and WebGL2 contexts first, and the merge step. The cheaper soft look it relies on is made on `feat/cheaper-look`.
    - **2** the language: four gaps found with the examples (plan 3.2), `vec2` and `vec3`, `@shader` with its checks and messages, the GLSL writer, the same function on the CPU.
    - **3** the hosts: `shade` on native and web, work limit, Calm mode on the GPU, program cache, loading bar, context loss.
-   - **4** worlds: `@grid`, three copies of each array, `view`, `ray`, `walk`.
-   - **5** for strangers' carts: frame-time controller, quarantine, hostile tests. Until then the Market refuses `@shader` carts.
-   - **6** the guide page, editor help and example carts.
+   - **4** worlds: `@grid`, three copies of each array, `view`, `ray`, `walk`, `soft`, and distances (`deep`, `away`) so that sprites hide behind a shader's walls.
+   - **5** Cairnlight on the GPU, the first customer (user, 2026-12-22, after playing it: "looking pretty decent. I think it needs a bit more view distance though and better lighting"): 160x144 at distance 32 or more, sun with
+     shadows, soft lamps, water that catches the light, a sky by the hour. The game keeps its world in the console's core and changes only `vox_draw`.
+   - **6** for strangers' carts: frame-time controller, quarantine, hostile tests. Until then the Market refuses `@shader` carts.
+   - **7** the guide page, editor help and example carts.
 6. **Rules.** The game never sees what a shader drew, so saves, scores and hashes are equal with a GPU and without one. A cart never supplies GLSL. Every loop has a fixed limit, and the compiler refuses a shader whose worst case is too long.
-7. **Left out at first:** sprites behind a shader's walls (the next thing after the first version; until then Cairnlight keeps its C++ renderer), pictures finer than 160x144, vertex and compute shaders.
+7. **Left out at first:** pictures finer than 160x144, vertex and compute shaders, shaders that write a picture for the next shader.

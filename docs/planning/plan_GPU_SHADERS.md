@@ -21,6 +21,10 @@ fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 
 fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 ```
 
+**The first customer is Cairnlight.** After playing it on the CPU renderer the user said (2026-12-22): "looking pretty decent. I think it needs a bit more view distance though and better
+lighting". So the plan is shaped by that game: the whole 160x144 at a view distance of 32 or more, with a sun that casts shadows, soft lamps, water that catches the light and a sky that follows
+the hour (1.1, 2.6, stage 5).
+
 Contents: 1 the proof, 2 the API, 3 the compiler, 4 the hosts, 5 without a GPU, 6 safety, 7 stages and tests, 8 left out, 9 calls made and risks.
 
 ---
@@ -79,6 +83,37 @@ share is smaller; round 2 of the test separates them (4.4). And one extra pass o
 **Other measurements the plan uses:** a floating-point step costs 1.1 ns a pixel, a sine 2.2, a texture read near the last one 1.6 to 1.9, one far away 20. Jumping over
 empty 4x4x4 blocks makes the typical frame a little slower and the slow ones faster (p95 at distance 48: 8.2 against 10.1 ms).
 
+### 1.1 Cairnlight: further and better lit
+
+Today the game draws 160x72 on the CPU at a view distance of 16, 20 or 24, with one brightness for each cell corner, a flat sky and nothing that casts a shadow. Round 2 of the proof
+(`tools/gpu_proof/light_frag.inc`) adds each part of a better light behind its own switch. For three places: today's light at distance 16, then all parts at distance 32 at noon, in the evening and at night.
+
+![the light by the hour](gpu_shaders/lights.png)
+
+| Part | How | Price on the ANS13 at 160x144, distance 32 |
+|---|---|---|
+| Smooth light everywhere | the blend of neighbouring cells, today only near the eye | not measured yet |
+| Sun with real shadows | a second ray from the point to the sun, at most 32 cells; the edges follow the texels | not measured yet |
+| 8 lamps, soft falloff | the distance to each lamp, worked out for every pixel; the light of the cells says whether it reaches there | not measured yet |
+| One lamp casts shadows | one more ray, to the nearest lamp | not measured yet |
+| Water | ripples from sines, glints of the sun, the sky's colour at flat angles | not measured yet |
+| Water that mirrors the land | one more ray, from the water | not measured yet |
+| Sky by the hour | colours by height, the sun, clouds, stars | not measured yet |
+| All, without the two extra rays | | not measured yet |
+
+**The prices are not measured yet.** Round 2 waits in the device folder with one script. On this PC's AMD graphics all parts together take about 0.15 ms where the plain world takes 0.12. The plain world took 4.4 ms on the ANS13 at this size and
+distance (p95 7.4), and held 60 frames a second on the screen with today's look even at distance 48, so there is room for some of it; how much, round 2 says.
+
+**What it takes to get there:**
+
+1. **The screen look has to get cheaper.** That is under way on `feat/cheaper-look` (4.4).
+2. **Rays end at the world's highest block.** The console knows it, so every ray towards the sky stops there. No work for the author.
+3. **The world stays as it is.** 128 x 48 x 128 cells are 786 KB, inside the limits of 4.3, and the three copies carry the changes.
+4. **Creatures behind hills.** The game's sprites must vanish behind the shader's blocks. That needs `deep` and `away` (2.1), so they move into the first version.
+5. **The console's block world must be readable in a shader**, as the ready-made grid `vox` (2.6). Then the game keeps its world, its light engine, its creatures and its saves, and only `vox_draw()` changes.
+
+The CPU gains too: `vox_draw` is most of the game's 6.6 ms a tick on the ANS13.
+
 ---
 
 ## 2. The API
@@ -94,7 +129,9 @@ empty 4x4x4 blocks makes the typical frame a little slower and the slow ones fas
 | `shade(x, y, w, h, name)` | draw it in a rectangle. The camera moves it like any `rect` |
 | `return 9;` | the pixel's palette colour, 0 to 15 |
 | `return lit(9, 40);` | the colour with a brightness from 0 to 100, as `light(40)` would give it |
+| `return deep(9, 40, far);` | the same with a distance, so that sprites can be hidden behind it |
 | `return -1;` | leave the pixel as it was |
+| `away(12.5);` in the game | what is drawn next stands 12.5 away: a shader's nearer pixels cover it. `away(-1.0)` ends that |
 
 **What a shader can read**
 
@@ -128,7 +165,9 @@ empty 4x4x4 blocks makes the typical frame a little slower and the slow ones fas
 |---|---|
 | `eye = view(pos, turn, tilt, 70.0);` | a `View`: where you stand, where you look (in radians), how wide you see (in degrees) |
 | `ray(eye, x, y)` | the direction this pixel looks in, one long |
-| `walk(world, from, dir, reach)` | the first cell that is not 0, as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 and 2 sides, 3 underside), `u v` (0 to 1 on the face) |
+| `walk(world, from, dir, reach)` | the first cell that is not 0, as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 and 2 sides, 3 underside), `u v` (0 to 1 on the face), `at` (the point, just outside the face), `out` (where the face looks) |
+| `soft(glow, p)` | a grid's value at a point, blended with the cells around it: smooth light from a grid of light |
+| `vox` | the console's own block world (`vox_new`, `vox_set`) as a grid, with `vox_paint(h)` (the block's drawing at a hit) and `vox_glow(h)` (its light there, 0 to 1, with soft corners) |
 
 `view`, `ray` and `walk` are ordinary functions: the game uses the same `walk` to find the block the player points at.
 
@@ -257,17 +296,49 @@ fn tick() {
 new names, worked out on the CPU a few pixels a tick; the pictures above came from it. Three of them (plasma, water, warp) were also translated by hand with
 the rules of section 3 and run in WebGL2: of 21,440 pixels compared, plasma differed in 1 on one GPU and in 0 on the other, water and warp in none.
 
-### 2.6 How it fits the drawing model
+### 2.6 Cairnlight's land
+
+The same world with a sun, shadows and lamps. A shadow is one more `walk`, from the point towards the sun.
+
+```ember
+global eye: View;
+global sun: vec3;                                                       // where it stands, one long
+global day: f32;                                                        // 0 at night, 1 at noon
+global lamps: vec3[8];                                                  // the nearest ones, picked in tick
+const REACH: f32 = 32.0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = ray(eye, x, y);
+    let h: Hit = walk(vox, eye.pos, d, REACH);
+    if (h.id == 0 || h.far > REACH * (0.75 + dither(x, y) * 0.25)) { return sky(d, x, y); }
+    let mut b: f32 = vox_glow(h) * (0.25 + 0.3 * day);                  // light from everywhere
+    let facing: f32 = dot(h.out, sun);
+    if (day > 0.0 && facing > 0.0 && walk(vox, h.at, sun, 32.0).id == 0) { b += (0.3 + 0.5 * facing) * day; }   // the sun, unless a block is in the way
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let to: vec3 = lamps[i] - h.at;
+        let near: f32 = max(1.0 - dot(to, to) / 100.0, 0.0);            // soft, and gone 10 blocks away
+        b += near * near * max(dot(h.out, normalize(to)), 0.3);
+    }
+    return deep(vox_paint(h), (b * 100.0) as i64, h.far);
+}
+
+// in tick, in place of vox_draw():   shade(land);      vox_spr and vox_at then work as before, hidden behind the land by their distance
+```
+
+`sky(d, x, y)` is a helper of the game's own: colours by height and hour, the sun's disc, clouds from `noise`, stars. The pictures of 1.1 come from a hand-written version of this shader, not from this text.
+
+### 2.7 How it fits the drawing model
 
 - **Order.** `shade` draws at the moment it is called. Sprites and text before it lie under it, those after it on top.
 - **Colours** are masked with `& 15`, as everywhere. `lit` keeps its brightness above that, in bits 8 to 14 of the number.
 - **`pal`** applies to a shader's colours, and **`light`** to pixels returned without `lit`, as for every drawing.
-- **Depth** (`zmode`) is not touched by `shade` in the first version (8).
+- **Depth.** `deep` and `away` have their own distances. The older `zmode` buffer is not touched by `shade`.
 - **Price.** `shade` costs the tick `(w * h) / 16 + 64` units, about as much as a filled rectangle, on every machine. What the GPU does is limited separately (6.2).
 - **At most 8 `shade` calls a frame.** Later ones draw nothing and say so once in the log.
 - **Coarser pixels.** `@shader(1, 2)` works out one value for every pixel two rows high, half the work: the 160x72 the user chose for the block game. `@shader(2, 2)` is a quarter.
 
-### 2.7 The names
+### 2.8 The names
 
 A console native always wins over a cart function of the same name, and existing carts already have functions called `shade` (Homefire) and `noise` (Cairnlight), and
 variables called `lit` and `walk`. So **the names of this section exist only in a cart that has a `@shader` function or a `@grid` global.** In such a cart a function of its own with one of
@@ -381,8 +452,8 @@ and it keeps the framebuffer the same on every machine.
 | Step | What happens |
 |---|---|
 | 1. Changes | array changes go to textures (4.3) |
-| 2. Shaders | each `shade` draws its rectangle into one 160x144 picture `P` (two bytes: colour, brightness). If it reads the picture or can return -1, the cart's drawing so far is first merged over `P` into a second texture; `pget` reads that, and -1 copies it |
-| 3. Merge | the cart's drawing goes over `P`: where it holds a 16, `P` shows. The output is two one-byte textures, colour and brightness |
+| 2. Shaders | each `shade` draws its rectangle into one 160x144 picture `P` (colour and brightness, and two bytes of distance for shaders that use `deep`). If it reads the picture or can return -1, the cart's drawing so far is first merged over `P` into a second texture; `pget` reads that, and -1 copies it |
+| 3. Merge | the cart's drawing goes over `P`: where it holds a 16, `P` shows. Where a pixel was drawn under `away` and the shader's pixel is nearer, `P` shows too. The output is two one-byte textures, colour and brightness |
 | 4. Look | the display shaders run on those two textures. They are exactly the two they read now (`u_idx`, `u_lvl`), so the looks need no change for shaders |
 
 Nothing is read back. The merge and the two uploads it needs took 1.6 ms on the ANS13 when waited for. A frame without `shade` takes today's path, call for call.
@@ -407,6 +478,8 @@ sent as itself.
 Round 2 of the device test measures this. If one cell then stays under 0.5 ms at p95 without a spike over 3 ms, this is the way. If not, the fallback is to paint the changes with the GPU (0.3 ms in
 round 1, but one frame of 30 ms in 40), with one painting pass during loading, in case the spike belongs to the first use.
 
+**The console's block world** (`vox`) needs no comparison: the core makes every change itself and knows where. Its cells already hold the light of the air, so one texture serves `walk` and `vox_glow`.
+
 **Big changes.** More than 256 KB in one frame, such as a new world, are sent at once and make one long frame (about 10 ms per MiB) rather than a torn picture. At start this happens behind the loading bar.
 
 ### 4.4 A cheaper look
@@ -420,8 +493,10 @@ The soft look works out 368,640 pixels with five texture reads each, keeps them 
 
 ![today's look and C, twice](gpu_shaders/look_today_and_cheap.png)
 
-Left of each pair is today's look, right is C. **Round 2 waits in the device folder**; its times decide. B replaces today's look in any case, because the picture is the same and every game gains. C becomes the
-handheld's default if it saves 2 ms or more over B; otherwise it is a step of the quality ladder.
+Left of each pair is today's look, right is C. **The look itself is now a job of its own**, on `feat/cheaper-look` (`/home/connor/ember-lang-look`), which starts from these two. This plan only needs its result, and
+one thing from it: the look must be able to start from two textures (colour, brightness) that are already on the GPU.
+
+Their times on the ANS13 are part of round 2, for that branch to use.
 
 ### 4.5 Compiling and caching
 
@@ -516,7 +591,7 @@ The three limits are first values; stage 3 sets them from the writer's own count
 
 ### 6.3 Bands
 
-A `shade` whose worst case is over 30 million is drawn in bands with a flush between them, so the driver can show other work in time. Three bands made the 160x144 voxel picture 2.1 ms slower on the ANS13 and
+A `shade` whose worst case is over 60 million is drawn in bands with a flush between them, so the driver can show other work in time. Three bands made the 160x144 voxel picture 2.1 ms slower on the ANS13 and
 nine 8.5 ms, so ordinary shaders are drawn whole.
 
 ### 6.4 Quarantine
@@ -530,13 +605,14 @@ a cart's shader runs twice in one session, that cart's shaders run on the CPU, a
 
 | Stage | What it brings | Done when |
 |---|---|---|
-| **0. Proof** | `tools/gpu_proof`, the ANS13 numbers, this plan | done; round 2 (the cheaper looks, three copies) waits for its run |
-| **1. Look and contexts** | look B, C if round 2 supports it; ES 3.0 and WebGL2 first; the merge step | every game's picture is equal to today's, and the ANS13's frame is measurably shorter |
+| **0. Proof** | `tools/gpu_proof`, the ANS13 numbers, this plan | round 1 done; round 2 (a better light, three copies) waits for its run |
+| **1. Contexts and merge** | ES 3.0 and WebGL2 asked for first; the merge step; the look started from textures. The cheaper look itself comes from `feat/cheaper-look` | every game's picture is equal to what that branch draws |
 | **2. Language** | the gaps of 3.2, `vec2` and `vec3`, `min max clamp mix`, the console's own maths, `@shader` with all checks and messages, the GLSL writer, the CPU version | the five examples draw on the CPU, equal on x64, ARM64 (QEMU), wasm and wasm2js |
 | **3. Hosts** | `shade`, `lit`, `pget`, `sget`, globals and arrays on native and web; work limit and bands; Calm; program cache and loading bar; context loss | plasma, water, cave and warp on the ANS13 and in the browser, within 5.4 of the CPU picture |
-| **4. Worlds** | `@grid`, three copies, `view`, `ray`, `walk` | the voxel example at 160x144 and distance 32 holds 60 frames a second on the ANS13 while a block changes every tick |
-| **5. For strangers** | the controller (4.7), the CPU's pace on old devices, quarantine, hostile test shaders; the Market accepts shader carts and sets their minimum console version | until then the Market refuses `@shader` |
-| **6. Teaching** | the guide page (2.1 fits on one), editor help and completion, the five examples as carts to remix | |
+| **4. Worlds** | `@grid`, three copies, `view`, `ray`, `walk`, `soft`, `deep` and `away` | the voxel example at 160x144 and distance 32 holds 60 frames a second on the ANS13 while a block changes every tick |
+| **5. Cairnlight on the GPU** | `vox`, `vox_paint`, `vox_glow`; the game's `land` and `sky` shaders; a setting for the parts of the light; the CPU renderer stays for machines without a GPU | at 160x144 and distance 32 with sun, lamps, water and sky it holds 60 frames a second on the ANS13 while playing, creatures hide behind hills, and its saves and bots give the same results as before. The user judges the look |
+| **6. For strangers** | the controller (4.7), the CPU's pace on old devices, quarantine, hostile test shaders; the Market accepts shader carts and sets their minimum console version | until then the Market refuses `@shader` |
+| **7. Teaching** | the guide page (2.1 fits on one), editor help and completion, the five examples as carts to remix | |
 
 **Tests, each with a control that must fail.**
 
@@ -549,6 +625,7 @@ a cart's shader runs twice in one session, that cart's shaders run on the CPU, a
 | CPU pictures: one hash on x64, ARM64, wasm, wasm2js | use the system's `sin` |
 | Layering: sprite, shade, sprite, shade that reads the picture, text; also outside the screen, with camera and `pal` | write 0 instead of 16 |
 | The game sees nothing: a cart that hashes `pget`, units and `zhidden` gives one value with GPU, on the CPU and headless | let `pget` read the merged picture |
+| Distances: sprites under `away` before, inside and behind a hill, and `vox_spr` against today's CPU picture | compare the wrong way round |
 | Array changes: random writes through slices and functions, then GPU texture against the array | skip one 64-byte block in the comparison; skip one of the three copies |
 | Look B: equal to today's at scales 2 to 6 | shift the gap by one pixel |
 | Calm: a shader that alternates black and white brightens no faster than `cls` doing the same | apply gain 1 |
@@ -562,13 +639,10 @@ Continuous integration uses Mesa's software renderer (`EMBER_REQUIRE_GL=1`, as t
 
 ## 8. What the first version leaves out
 
-- **Sprites behind a shader's walls.** The next thing to add, because a block game's creatures need it: a third return, `deep(c, light, far)`, and the merge step compares it with the pen depth of the sprite. Until then a game can `walk` from the
-  eye to a creature and leave it out when something is in the way.
-- **So Cairnlight keeps its C++ renderer for now.** The shader world of 2.5 lacks its creatures, its flowing light and its far layer. Light can already be a second `@grid` that the cart fills.
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.
 - **Vertex shaders, triangles, compute, shaders that write a picture for the next shader.** `pget` and arrays cover the console's needs.
-- **Jumping over empty blocks in `walk`.** Useful from distance 48 on; it needs a second texture kept in step.
-- **Arrays of structs** in a shader. Use one array for each field.
+- **Jumping over empty blocks in `walk`.** It needs a second texture kept in step, and in round 1 it helped only the slowest frames, from distance 48 on.
+- **Arrays of structs** in a shader, except `vec2` and `vec3`. Use one array for each field.
 - **`while`**, `f64`, 64-bit whole numbers, and extra arguments to `shade` (globals do that).
 
 ---
@@ -582,12 +656,13 @@ Continuous integration uses Mesa's software renderer (`EMBER_REQUIRE_GL=1`, as t
 3. Only an array's sides need a mark (`@grid`). Which arrays go to the GPU is worked out by the compiler.
 4. Outside a grid is 0, not an error, in the game as well. Otherwise every ray walk needs six tests.
 5. The first cell of a grid runs along x, then y, then z, like a tile map.
-6. The look changes first (stage 1), before any shader feature, because it helps every game.
+6. Cairnlight keeps its world in the console's core and gets a shader for the picture only (`vox`), instead of moving its world into an array. That is the shortest way to what the user asked for.
+7. Light on the GPU is worked out in the game's own shader, not by a hidden renderer, so every part can be changed or left out in Ember.
 
 | Risk | Answer |
 |---|---|
 | Three copies do not avoid the driver's copying | painting (4.3); round 2 tells before stage 4 begins |
-| The GPU has little room on the ANS13: 13.2 ms of 16.7 with today's look | stage 1 first; then the controller (4.7) |
+| The GPU has little room on the ANS13: 13.2 ms of 16.7 with today's look, before any better light | `feat/cheaper-look`; the parts of 1.1 can be left out one by one; then the controller (4.7) |
 | Only one Mali was measured, with one old driver (r13p0) | the program refuses nothing it does not need; the quarantine; `run_gpu.sh` for any other device |
 | Two versions of each built-in (C++ and GLSL) drift apart | the random comparison test covers every built-in |
 | The compiler changes in 3.2 touch all of Ember | they land alone, with the whole language suite, before any shader code |
