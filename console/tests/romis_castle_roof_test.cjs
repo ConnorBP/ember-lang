@@ -44,7 +44,8 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
     Rn.lag = 0; Rn.lagQ = []; Rn.s = null;
     const raw = Rn.step.bind(Rn);
     Rn.skip = [];
-    Rn.step = (m) => { const r = raw(m); Rn.skip.push(r.fade > 0 || r.mode !== 1); return r; };
+    let lastHp = -1;
+    Rn.step = (m) => { const r = raw(m); Rn.skip.push(r.fade > 0 || r.mode !== 1); if (process.env.ROMI_V && r.mode === 1 && r.hp < lastHp) { const near = [0, 1, 2, 3, 4, 5].filter((i) => r['e' + i + 'k'] !== 0).map((i) => 'k' + r['e' + i + 'k'] + '@' + r['e' + i + 'x'] + ',' + r['e' + i + 'y']).join(' '); console.log('   hit t=' + Rn.masks.length + ' room ' + r.room + ' x ' + (r.x / 256).toFixed(0) + ' feet ' + (Math.floor(r.y / 256) + 10) + ' hp ' + lastHp + '->' + r.hp + ' | ' + near); } if (r.mode === 1) lastHp = r.hp; return r; };
     for (let i = 0; i < 4; i++) Rn.step(0);
     Rn.step(A); for (let i = 0; i < 70; i++) Rn.step(0);
     return Rn;
@@ -61,7 +62,7 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
   // ---------------- route: the Roof end to end and back ----------------
   if (want('route') || want('boss')) {
     const save = lib.validBlock({ 1: GIFTS, 2: POS_R2, 3: 1 << 17 });
-    const Rn = newPart(save);
+    let Rn = newPart(save);
     check(Rn.s.room === 17, 'route: CONTINUE wakes at the Spire Stair lantern (room ' + Rn.s.room + ')');
     // up the west stair, over the spire, down and west along the gutters: the Hover shrine (the high run, feet 48, west end)
     let ok = Rn.goto(node(18, 48, 16, 26), 140);
@@ -86,6 +87,9 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
 
     // ---------------- boss: Bellmaw ----------------
     if (want('boss') && ok) {
+      // the fight from a fresh save at full hearts (the route above leaves Romi tired): the Belfry floor, all four gifts but the crest
+      const bsave = lib.validBlock({ 1: 15 | (1 << 10) | (1 << 21), 2: 4 << 3 });
+      Rn = newPart(bsave); Rn.s = S.tp(16, 100, 120); Rn.idle(3);
       const px = () => Rn.s.x / 256, feet = () => Math.floor(Rn.s.y / 256) + 10;
       const until = (c, m, max) => { let n = 0; while (!c() && n < max) { Rn.step(typeof m === 'function' ? m() : m); n++; } return n < max; };
       // asleep: UP under the rope with Hover but ... first without: the tests's save has Hover now, so check the sleeping state first
@@ -93,16 +97,18 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
       Rn.settle(60); Rn.walkTo(105); Rn.step(U); Rn.idle(2);
       check(bs().st === 1, 'boss: UP under the rope wakes Bellmaw with Hover owned');
       let cycles = 0;
-      while (bs().st !== 3 && cycles++ < 8 && Rn.s.mode === 1) {
+      const steer = (tx) => (px() + 3 < tx - 1 ? R : px() + 3 > tx + 1 ? L : 0);
+      while (bs().st !== 3 && cycles++ < 10 && Rn.s.mode === 1) {
         const b0 = bs();
         if (Rn.s.hstate !== 0) { Rn.step(A); continue; }
-        // from wherever Romi is: to the floor under the west ledge, up to the ledge (feet 96, x 16..39), then jump holding A and UP: the hover zone S1
+        if (b0.st === 0) { Rn.settle(120); Rn.walkTo(105); Rn.step(U); Rn.idle(2); continue; }
         if (b0.st === 1) {
-          Rn.settle(120);
-          if (feet() === 120) { until(() => px() <= 28 && px() >= 24, () => (px() > 28 ? L : R), 200); Rn.idle(2); Rn.step(A); until(() => feet() === 96, A, 40); until(() => Rn.s.ground, 0, 40); }
+          // to the floor under the west ledge, up to the ledge (feet 96, x 16..39), then a jump holding A and UP, steered over socket S1 (x 28): the hover zone
+          Rn.settle(150);
+          if (feet() === 120) { until(() => Math.abs(px() + 3 - 24) <= 2, () => (px() + 3 > 24 ? L : R), 200); Rn.idle(2); Rn.step(A); until(() => feet() === 96, A, 40); until(() => Rn.s.ground, 0, 40); }
           if (feet() === 96 && px() < 40) {
-            Rn.step(A | U); for (let i = 0; i < 24; i++) Rn.step(A | U);
-            for (let i = 0; i < 70 && bs().st === 1; i++) Rn.step(U);
+            Rn.step(A | U); for (let i = 0; i < 24; i++) Rn.step(A | U | steer(28));
+            for (let i = 0; i < 70 && bs().st === 1; i++) Rn.step(U | steer(28));
           }
         }
         if (bs().st === 2) {
@@ -112,6 +118,7 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
           Rn.idle(2);
           for (let k = 0; k < 2; k++) { for (let i = 0; i < 3; i++) Rn.step(U); Rn.step(U | B); for (let i = 0; i < 19; i++) Rn.step(U); }
         }
+        if (process.env.ROMI_V) console.log('   boss cycle ' + cycles + ' ' + JSON.stringify(bs()) + ' hp ' + Rn.s.hp + ' at ' + px().toFixed(0) + ',' + feet());
       }
       const b = bs();
       check(b.st === 3, 'boss: three stuns crack Bellmaw (state ' + b.st + ', cracks ' + b.cr + ', hearts ' + Rn.s.hp + ')');
@@ -120,7 +127,6 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
       let k = 0; while (Rn.s.hstate !== 0 && k++ < 200) Rn.step(k % 20 === 15 ? A : 0);
       check(((S.slot(1) >> 4) & 1) === 1 && ((S.slot(1) >> 18) & 1) === 1, 'boss: the Castle Crest (bit 4) and the Bellmaw bit (18) are saved');
       Rn.idle(10);
-      runs[0] = { saves: save, masks: Rn.masks.slice(), skip: Rn.skip.slice(), name: 'route+boss' };
       // a restart: the bell stays cracked and silent
       const slots = S.slots();
       S.start(INSTR, { seed: 1, saves: slots.map((v, i) => [i, v]) });
@@ -179,7 +185,7 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
     const seen = world.reach([nFl], 1, null, null, new Set([19]));
     check(![...seen.values()].some((v) => v.node.room === 19 && v.node.feet === 64 && v.node.x0 >= 139), 'bridge: with Flutter alone the far tower cannot be reached');
     // the vent: jump into the column holding A: it lifts
-    s = S.tp(19, 76, 120); S.idle(2);
+    s = S.tpClear(19, 76, 120); S.idle(2);
     let top = 120;
     s = S.st(A | U * 0); for (let i = 0; i < 12; i++) s = S.st(A);
     for (let i = 0; i < 100; i++) { s = S.st(A); top = Math.min(top, Math.floor(s.y / 256) + 10); }

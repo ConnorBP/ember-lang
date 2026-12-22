@@ -225,7 +225,7 @@ class Runner {
   }
   // the ground foes on Romi's floor line within `range` px: [{i, k, dx (foe centre minus Romi centre), z}]
   threats(range) {
-    const out = [], H = { 1: 8, 5: 10, 7: 12, 8: 10 }, Wd = { 1: 8, 5: 12, 7: 10, 8: 10 };
+    const out = [], H = { 1: 8, 5: 10, 7: 12, 8: 10, 9: 8 }, Wd = { 1: 8, 5: 12, 7: 10, 8: 10, 9: 8 };
     for (let i = 0; i < 6; i++) {
       const k = this.s['e' + i + 'k'];
       if (!H[k]) continue;

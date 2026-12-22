@@ -1,15 +1,21 @@
-// ROMI'S CASTLE - the Roof's and the Ramparts' rooms (wing D): R3 Belfry, R2 Spire Stair, R1 Gutter Walk (zone 5) and D2 Broken Bridge (zone 6): room indexes 16..19.
-// THE ROOF BUILDER OWNS THIS FILE (and the Roof's tests). Every room below is a plain walkable STAND-IN: a floor, the doorways the map needs, one mote or a shrine, so the whole castle
-// can be walked end to end today. Replace a literal, keep its doorways (see the list), keep or move its entities (HUB_ENTS_D).
+// ROMI'S CASTLE - the Roof's and the Ramparts' rooms (wing D): R3 Belfry, R2 Spire Stair, R1 Gutter Walk (zone 5, the Roof) and D2 Broken Bridge (zone 6, the Ramparts): room indexes 16..19.
+// THE ROOF BUILDER OWNS THIS FILE (and the Roof's tests: console/tests/romis_castle_roof_test.cjs). It holds the four literals, their entity table, the two art banks (hub_art_roof, hub_art_ramparts:
+// the tile sprites and the decor characters 1..8 of each zone) and the wing's hooks (Bellmaw, the wind vent).
 //
-// What this wing is for (plan 2.2, 2.6): R3 Bellmaw, the bell boss, built on three hover sockets (it sleeps until Romi owns Hover; winning gives the Castle Crest, SAV_PROGRESS bit 4, and boss
-// bit 18); R2 save lantern 4, two Mothlings, the mote on the top spire reached by a dash; R1 the HOVER shrine (the stand-in holds it: keep EK_SHRINE with parameter 3) past a gutter walk of
-// planks and thorns; D2 the 16-tile broken bridge that lands 2 tiles lower (Glide), two Paper Kites crossing it, a wind vent under it, and the mote below the bridge.
+// The rooms and their ideas:
+//  R3 Belfry     Bellmaw, the bell boss, on three hover sockets. It sleeps until Romi owns Hover and pulls the rope (UP under it, x 108); winning gives the Castle Crest (SAV_PROGRESS bit 4) and bit 18.
+//  R2 Spire Stair a spire fills the middle; the way over it is the stair. Save lantern 4 (column 15). Two Mothlings. A bell turret above the summit holds mote 10 behind a Hush veil: a dash.
+//  R1 Gutter Walk three gutter runs west over a trough of thorns (planks, spouts that drip, a Mothling); the Hover shrine on the high run's west end.
+//  D2 Broken Bridge the bridge is gone: a 16-tile gap from the bridgehead (row 6) to the far tower (row 8), glide only; two Paper Kites cross it; a wind vent under it lifts a gliding Romi; mote 11 on the far tower.
 //
 // Doorways, fixed by the neighbours: R3 floor gap columns 17-18 (planks; B2's ceiling gap is the same columns, behind the Hush veil), R3 west rows 13-14 (to R2 east), R2 east rows 13-14,
 // R2 west rows 13-14 (to R1 east), R1 east rows 13-14, D2 west rows 13-14 (to H3, whose east doorway is rows 13-14 and whose floor is row 15).
 // Dash is needed to enter this wing (B2's veil) and Hover is won in R1: nothing before R1's shrine may need Hover. The way back down to B2 is the same alcove and veil (dash west).
-// Reserved here: tile kinds 16..19 (characters g h j k), toast and note ids 30..39, SAV_PROGRESS bits 26-27, SAV_WING_D, chalk index 5, mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw), the four hover sockets SAV_SECRETS bits 24-27.
+// Reserved here: tile kinds 16..19 (characters g h j k: none used), toast and note ids 30..39 (30 31 33 35 36 and the panel 30 are used), SAV_PROGRESS bits 26-27 and SAV_WING_D (unused), chalk index 5
+// (unused), mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw). The three sockets of Bellmaw are not saved (they live in the fight).
+//
+// Decor characters (the Roof / the Ramparts): 1 far spires / far towers, 2 moon / sun, 3 cloud / cloud bands, 4 (Bellmaw's bell, drawn by the hook) / a broken arch, 5 gargoyle / pennant,
+// 6 pennant / chain, 7 pinnacle / rubble, 8 chain / crow. A room's draw list holds FAR <= 40, LIT <= 56 and FG <= 32 characters (no bounds check): keep the decor sparse.
 
 // R3 Belfry: Bellmaw's hall (zone 5). West door to the Spire Stair; the planks in the floor (columns 17-18) are the way up from Bell Crown. Three plank ledges climb the west side (rows 12, 9, 6) and one holds the east (row 12): they are the take-off spots for the three hover sockets.
 fn hub_room_r3() {
@@ -36,7 +42,7 @@ fn hub_room_r2() {
     hub_load(r"""#*......#########.*#
 #..2....#...vv..#..#
 #.......#...vv..#6.#
-#...3...#...vv..#6.#
+#...3...#...vv..#..#
 #.......------===..#
 #.....5............#
 #......======......#
@@ -547,7 +553,8 @@ global g_hd_rr: i64[2] = [0, 0];     // a ring's radius (0: none), its centre an
 global g_hd_rx: i64[2] = [0, 0];
 global g_hd_ry: i64[2] = [0, 0];
 global g_hd_rg: i64[2] = [0, 0];
-global g_hd_vent: i64 = 0;       // D2: ticks Romi has ridden the vent (the hint)
+global g_hd_vent: i64 = 0;       // D2: 1 riding the vent, 2 the vent's hint was shown
+global g_hd_hint: i64 = 0;       // the room's hint was shown (a rope hint in the Belfry, the glide hint on the bridgehead)
 
 fn hd_abs(v: i64) -> i64 { return v < 0 ? -v : v; }
 
@@ -574,7 +581,7 @@ fn hd_bell_x() -> i64 {
 }
 
 fn hub_d_enter(r: i64) {
-    g_hd_t = 0; g_hd_stun = 0; g_hd_hits = 0; g_hd_cracks = 0; g_hd_dh = 0; g_hd_flash = 0; g_hd_vent = 0;
+    g_hd_t = 0; g_hd_stun = 0; g_hd_hits = 0; g_hd_cracks = 0; g_hd_dh = 0; g_hd_flash = 0; g_hd_vent = 0; g_hd_hint = 0;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
     g_hd_st = 0;
@@ -597,6 +604,7 @@ fn hd_spire_tick() {
 // ---- D2: the wind vent under the bridge (columns 9-10): A held while falling in it lifts Romi at 0.75 px/t, as long as Glide is owned ----
 fn hd_vent_tick() {
     let cx: i64 = hub_px() + 3;
+    if (g_hd_hint == 0 && g_hub_ground && hub_px() < 14 && hub_py() == 38 && g_hub_msg_t == 0 && hub_ability(AB_GLIDE)) { g_hd_hint = 1; hub_msg(37); }
     if (cx < 72 || cx >= 88 || g_hub_ground || hub_py() < 20 || !hub_ability(AB_GLIDE)) { g_hd_vent = 0; return; }
     if (in_held(BTN_A)) {
         if (g_hub_vy > -192) { g_hub_vy = -192; }
@@ -610,6 +618,7 @@ fn hd_vent_tick() {
 // ---- R3: Bellmaw ----
 fn hd_belfry_tick() {
     g_hd_t += 1;
+    if (g_hd_st == 0 && g_hd_hint == 0 && g_hub_ground && g_hub_msg_t == 0 && hub_ability(AB_HOVER) && hd_abs(hub_px() + 3 - BM_ROPE) <= 12) { g_hd_hint = 1; hub_msg(32); }
     if (g_hd_flash > 0) { g_hd_flash -= 1; }
     if (g_hd_st == 1) { hd_awake_tick(); }
     else if (g_hd_st == 2) { hd_stun_tick(); }
@@ -775,7 +784,9 @@ fn hub_d_toast(m: i64) {
     if (m == 30) { ui_text_band("BELL SLEEPS", 5, FROST); }
     else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
     else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
-    else if (m == 35) { ui_text_band("HIT THE CLAPPER", 5, GLOW); }
+    else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
+    else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
+    else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
     else if (m == 36) { ui_text_band("HOLD A: RIDE", 5, GLOW); }
 }
 
