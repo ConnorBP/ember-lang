@@ -619,13 +619,14 @@
         var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
         inBoard.type = 'text';
         inBoard.maxLength = 16;
-        inBoard.value = 'main';
-        inBoard.placeholder = 'board (default: main)';
+        var defBoard = (CM() && CM().defaultBoardFor) ? CM().defaultBoardFor(slug) : 'main';
+        inBoard.value = defBoard;
+        inBoard.placeholder = 'board (default: ' + defBoard + ')';
         topRow.appendChild(inBoard);
         var host = h('div', 'ep-mkt-lb-host');
 
         async function loadBoard() {
-          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'main';
+          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
           inBoard.value = b;
           host.textContent = '';
           host.appendChild(h('p', 'ep-modal-text', 'Loading "' + b + '" scores...'));

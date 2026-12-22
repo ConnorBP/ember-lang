@@ -56,6 +56,7 @@ struct Options {
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);
+    bool seed_explicit = false;    // --seed was given
     int win_w = 640;
     int win_h = 480;
     int scale = 0;              // if > 0, overrides win_w/win_h to 160*scale x 144*scale

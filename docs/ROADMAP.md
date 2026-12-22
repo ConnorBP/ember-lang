@@ -2480,7 +2480,7 @@ x86) remain documented above rather than queued here.
    - `console_bootloader_test`: 220 passed, 0 failed. `oldglibc_selftest`: C++ exceptions through the gcc 8 unwinder (also across a
      `std::thread`), timed waits, `std::random_device`, the shims: ok.
    - `ember_pocket_native --headless` frame hashes of 8 launcher-to-cart runs equal the x64 host build's (same checkout): homefire `8450cd5a`,
-     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c`,
+     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c` (at that date; the pin is now `e122175c`, see the 2026-12-22 pinball section),
      steamworks `0801de42`.
    - The real binary with the sysroot's SDL2 2.0.9 (dummy video/audio): 720x720 window layout as in item 5 and the window hash
      `1195d2ef` equal to the host's headless window dump; SDL run == headless frame hash; the Select+Start chord goes launcher -> homefire ->
@@ -2583,6 +2583,36 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 **Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Ember Pinball: Real Table Physics and No More Loops (user-requested 2026-12-22)
+
+The user: the ball gets stuck in a loop at the two slingshots, "up into the left" and down again; the kicks should vary a little with
+the hit, the path should differ a hair from run to run "just like if the table had shifted a little", and the table needs real
+forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan_PINBALL_PHYSICS.md`.
+
+**Found (measured with simulated players, 2026-12-22):**
+1. The loop is real: 29 % of a casual player's balls and 37 % of a practiced player's fly the same lap at least twice (right slingshot, left, right,
+   rune targets, back), up to 18 rounds in 28 s. The cause is a kick that always ends at the same speed together with flight that loses nothing.
+2. Two traps the user did not report: an endless bounce on the end of the first rune target that scores for ever, and dead balls in a
+   notch where the feed rails meet the flippers. 19 to 46 % of simulated games never ended because of them (cut at 500 s).
+3. Native builds start every cart from the same random seed.
+
+**Work:**
+1. A fresh seed for every cart load in windowed native play; `--seed`, headless, scripted runs and golden hashes stay repeatable.
+2. The table model in the cart: rolling resistance, drag, rubber that returns less of a fast hit, friction with spin, slingshots
+   and bumpers that add to the ball's speed according to where and how hard it hits, flippers that speed up, a table that leans a
+   hair differently each game, and the geometry fixes. Prototyped: 0.9 % and 1.0 % of balls repeat a lap, no dead spot, a third fewer units a tick.
+3. `console/tests/pinball_test.cjs` in the web gate, with a control for each check (harness in `console/tests/pinball_bots/`).
+4. **User decision: the scoreboard.** Typical scores fall by 35 to 70 %, and scores posted from the old table may come from the
+   endless lane. Recommended: a fresh board; the alternative is to clear the old one. Until then the board stays as it is.
+5. The user plays it on the web and on the handheld and judges the feel.
+
+**Status 2026-12-22:** items 1 to 3 are built on `feat/pinball-physics` (seed fix and physics as two commits, not pushed). With 600 games for each of four
+simulated players the share of balls that fly the same lap twice fell from 28.6 % (casual) and 37.4 % (practiced) to 0.9 % and 1.0 %, hung games from 19 to 46 % to 0 to 0.5 %, and a tick costs 183,000
+units on the module (was 285,000; worst 286,000, was 454,000). `pinball_test.cjs` runs in wave 2 of the web gate. The scoreboard decision (4) is made and built (2026-12-22): the cart posts to a fresh board `table2`, the old `main` board stays unused, the local records start again with the old best kept as OLD TABLE BEST (save slots 5 and 6), no server change and no manual step. Open: the feel check (5); the aarch64/QEMU
+frame-hash run was not done here (the pin `e122175c` comes from the x64 build).
+
+**Review fix 2026-12-22 (a ball resting on a wall tip):** a ball laid at rest on the top of ten wall ends (the lane dividers, the slingshot tops, the inlane wall tops, two arch ends) could stay for up to 370 ticks (6 s): `bounce` rounds its impulse to whole units, and a settling contact within about 14.5 degrees of vertical lost the sideways part of gravity entirely. `bounce` now puts what the rounding drops into the ball's carried fractions (`fx`, `fy`), so the lean of the normal always moves the ball. Result: 1,336 tip starts (seeds 1 to 8), none held 2 s (was 90), slowest 93 ticks (was 370); slowest grid start 257 ticks (was 531); balls still for 3 s or more 0.0 % for all four simulated players (240 games each), longest still 0.7 s; the lap figures stay at 0.0 to 0.1 %. `pinball_test.cjs` now limits the slowest start (400 ticks) and the tip starts (none held 2 s, slowest under 150 ticks), with the control `noCarry` (the old rounding) that must fail both; the `noPosts` control now needs seeds 1 and 2 at a step of 3 to show its trap. The frame-hash pin `e122175c` is unchanged (55 ticks, before any contact). Also: the unused `Options.fresh_seed` was removed; the single ball-search timer is still shared by all balls (a cradled ball keeps it quiet), harmless now that nothing rests.
 
 ## Filter Lab and Classic Filter Models (user-requested 2026-12-21)
 

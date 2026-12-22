@@ -246,6 +246,17 @@ wave2_updraft() {
   return "$sub_rc"
 }
 
+wave2_pinball() {
+  local sub_rc=0 t_pb=$SECONDS
+  # pinball_test: EMBER PINBALL's table model (drag, friction, varied kicks, a leaning table): the cart translated to JavaScript proven
+  # exact against both modules, then laps, idle drains, energy, dead spots, shots, launch spread and ball search, each with a
+  # control that puts the old fault back and must fail; about 100 s (the exact-match part runs the wasm2js fallback)
+  node "$ROOT/console/tests/pinball_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/pinball.log" 2>&1 || { tail -40 "$LOGDIR/pinball.log"; echo "::error::pinball_test failed"; sub_rc=1; }
+  grep -q '^pinball_test: PASS' "$LOGDIR/pinball.log" || { tail -20 "$LOGDIR/pinball.log"; echo "::error::pinball_test printed no PASS line"; sub_rc=1; }
+  echo "== pinball_test: $((SECONDS - t_pb)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -334,7 +345,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_scoreboards wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
