@@ -64,7 +64,7 @@ struct PerfStats {
         ticks = slow = frames = steps_max = units_max = 0;
         tick_sum = tick_max = draw_sum = draw_max = present_sum = present_max = 0;
         units_sum = steps_sum = 0;
-        return buf;
+        return std::string(buf);
     }
     // Formats the summary of every tick since the last summary and resets that window.
     std::string take_summary(int t_sec, const char* backend) {
@@ -77,7 +77,7 @@ struct PerfStats {
                       t_sec, int(v.size()), pct(0.5), pct(0.99), pct(0.999), v.empty() ? 0.0 : v.back(), window_slow, backend);
         window_ms.clear();
         window_slow = 0;
-        return buf;
+        return std::string(buf);
     }
 };
 
