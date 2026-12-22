@@ -92,6 +92,7 @@ void print_usage(const char* argv0) {
         "  --jit-retry          Ignore the JIT quarantine\n"
         "  (env)                EMBER_POCKET_PERF=1 prints PERF (per second) and PERF_SUMMARY (per minute and at exit) lines on stderr\n"
         "  (env)                EMBER_POCKET_EVEN_AUDIO=0 starts notes at the next audio callback instead of at their tick time\n"
+        "  (env)                EMBER_POCKET_AUDIO_RATE=auto|32000..96000 sets the synth rate (default: the audio device's own rate, else 48000)\n"
         "  --quiet              Suppress non-error log output\n"
         "  --help               Show this help\n",
         argv0);
