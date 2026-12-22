@@ -45,6 +45,9 @@ namespace ember::pocket {
 
 // ---- Polyphonic chiptune audio (synth + tick-timed scheduler: pocket_audio.hpp) ----
 static_assert(AudioScheduler::kFields == ember::console::kAudioFields, "audio record layout");
+static_assert(AudioScheduler::kWaveMask == ember::console::kAudioWaveMask && AudioScheduler::kHold == ember::console::kAudioHold &&
+                  AudioScheduler::kSlide == ember::console::kAudioSlide && AudioScheduler::kGlideShift == ember::console::kAudioGlideShift,
+              "audio record field 0 flags (plan_MUSIC_SLIDE 5.1)");
 
 // The device's own rate: opening at it means the host's mixer (ALSA plug, PulseAudio, CoreAudio, WASAPI) has nothing to
 // resample. The synth renders at whatever rate SDL actually returns (docs/planning/plan_NATIVE_AUDIO_PARITY.md section 10).
