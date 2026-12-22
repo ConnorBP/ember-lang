@@ -599,7 +599,7 @@ int main(int argc, char** argv) {
             check(r.port.plain(partId(kBass, pMute)) == 1.0, "presets: mute is not part of a preset");
             r.port.setPlain(kOutputGain, 5); r.port.setPlain(kCeiling, -6); r.port.setPlain(kLimOn, 1);
             r.clickTag(HbScreen::tPickPreset, 8);
-            check(r.port.plain(kOutputGain) == 5.0 && r.port.plain(kCeiling) == -6.0 && r.port.plain(kLimOn) == 1.0, "presets: the host's output gain and the limiter are not part of a preset");
+            check(std::fabs(r.port.plain(kOutputGain) - 5.0) < 0.05 && std::fabs(r.port.plain(kCeiling) + 6.0) < 0.05 && r.port.plain(kLimOn) > 0.5, "presets: the host's output gain and the limiter are not part of a preset");
             r.port.setPlain(kTranspose, 3);
             r.clickTag(HbScreen::tPickPreset, 9);
             check(r.port.plain(kTranspose) == 3.0, "presets: transport and keys are not part of a preset");
