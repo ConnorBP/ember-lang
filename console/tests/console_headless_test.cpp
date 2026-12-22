@@ -2285,6 +2285,9 @@ static void sec_palette() {
         const auto ov = dbg::overridable_native_names();
         check(std::set<std::string>(ov.begin(), ov.end()) == std::set<std::string>({"stick", "palette", "palette_fade", "palette_set", "palette_ui"}),
               "(h) the overridable natives are exactly stick and the four palette natives");
+        // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
+        // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
+        check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
         cold_start_defaults();
         check(load(fixture("palette_clash.ember"), 1) >= 0, "(h) a cart with its own palette, palette_fade, palette_set, palette_ui and stick compiles");
         ec_tick(0);

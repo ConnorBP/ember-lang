@@ -682,6 +682,31 @@ ok(R.gapEff(0.24, 2) === 0 && R.gapEff(0.24, 6) > 0.06, 'gapEff is off below 3x'
     while (frames < 80 && r.draw(fb, { level: 100, plane: null })) { frames++; const y = lumOf() * r.gain; worst = Math.max(worst, y - prevY); prevY = y; }
     ok(worst <= 0.015 + 1e-9, 'Calm: the shown light rises at most 0.015 per frame through a palette flash (worst ' + worst.toFixed(4) + ')');
   }
+  {  // the Canvas2D fallback (no WebGL): a palette change reaches the pixels, with and without the light plane, with Calm off and on
+    const realCreate = window.EPD.create;
+    window.EPD.create = function () { return null; };
+    let shot = null;
+    const canvas = () => Object.assign(fakeEl(), { getContext: () => ({
+      createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (im) => { shot = new Uint32Array(im.data.buffer.slice(0)); } }) });
+    global.document = { createElement: () => canvas() };       // render.js feature-tests `typeof document`: removed again below
+    const px = (c) => (255 << 24 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
+    for (const withPlane of [false, true]) for (const calmOn of [false, true]) {
+      const r = R.create(canvas(), fakeEl());
+      const pl = new Uint8Array(160 * 144).fill(100);
+      const disp = () => ({ level: 100, plane: withPlane ? pl : null });
+      ok(r.isGL === false, '2D fallback is live');
+      r.setPalette(dark); if (calmOn) r.setCalm(true);
+      r.draw(fb, disp());
+      ok(shot && shot[0] === px([10, 10, 20]), '2D ' + (withPlane ? 'plane ' : '') + (calmOn ? 'calm ' : '') + 'start colours reach the pixels');
+      r.syncPalette(white, R.DEFAULT_GLOW, false);
+      let n = 0;
+      while (n < 400 && r.draw(fb, disp())) n++;                 // until the colours and the flash limiter settle
+      ok(shot[0] === px([250, 250, 240]) && n < 400 && (calmOn ? n >= 15 : n === 1), '2D ' + (withPlane ? 'plane ' : '') + (calmOn ? 'calm ' : '') + 'a palette change reaches the pixels (' + n + ' frames)');
+    }
+    window.EPD.create = realCreate;
+    delete global.document;
+  }
   window.EPD.buildLut = realBuild;
 }
 

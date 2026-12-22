@@ -194,6 +194,12 @@ static void check_screen_vectors(const jl::Value& V) {
       sink.calls.clear();
       bool have_ret = false, ret = false;
       if (k == "palette") m.set_palette(pals.at(op.at("pal").s).data());
+      else if (k == "sync") {
+        const std::vector<uint8_t> p = unhex(op.at("hex").s), g = unhex(op.at("glow").s);
+        ok(p.size() == 64 && g.size() == 32, cx + ": sync bytes");
+        ret = m.sync_palette(p.data(), g.data(), op.at("snap").b);
+        have_ret = true;
+      }
       else if (k == "screen") { int l = 99; if (!parse_look(op.at("name").s, l)) l = 99; m.set_screen(l); }
       else if (k == "floor") m.set_floor(op.at("n").i());
       else if (k == "calm") m.set_calm(op.at("on").b);
@@ -208,7 +214,7 @@ static void check_screen_vectors(const jl::Value& V) {
       } else if (k == "frame") m.frame(op.at("now").n, op.at("drew").b);
       else if (k == "forgive") m.forgive(op.at("why").s.c_str());
       else { ok(false, cx + ": unknown op"); continue; }
-      if (have_ret) ok(ret == op.at("ret").b, cx + ": draw() returned " + (ret ? "true" : "false"));
+      if (have_ret) ok(ret == op.at("ret").b, cx + ": " + k + "() returned " + (ret ? "true" : "false"));
       check_calls(sink.calls, op.at("calls"), cx);
       const jl::Value& a = op.at("after");
       ok(m.shown() == a.at(0).i() && rel(m.gain(), a.at(1).n) && m.ladder_level() == a.at(2).i() && (int)m.plane() == a.at(3).i() && std::string(look_name(m.look())) == a.at(4).s,
