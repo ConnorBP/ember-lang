@@ -205,6 +205,10 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
+    // own: without this the native wins, and the cart either stops compiling or never has its function called.
+    for (const FuncDecl& fn : m->prog.funcs)
+        if (native_is_overridable(fn.name)) m->natives.erase(fn.name);
     m->layouts = build_struct_layouts(m->prog);
     if (struct_tree_too_big(m->layouts)) {
         d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");
@@ -749,6 +753,7 @@ int runtime_load(const char* src, size_t len, int flags) {
     }
     R.mod = std::move(nm);   // the old module is destroyed after migration
     if (!cold) device_music_hot_swap(src, len);   // the ring and the ghost rule, before @on_reload
+    if (!cold) device_palette_hot_swap(src, len); // the console palette returns when the source no longer sets colours
     const int rc = start_module(cold);
     R.last_rc = rc;
     return rc;

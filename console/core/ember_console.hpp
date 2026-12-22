@@ -60,6 +60,14 @@ constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
 
 // ---- test / tool helpers (ember::console::debug) ----
 namespace debug {
+// True while the 16 colours shown and their glow are the console palette's.
+bool palette_is_console();
+// Test hooks. The name rule (a cart's own function replaces a native added after runtime 1.2.0) is on; a test turns it off to
+// show what it prevents. palette_ui runs the native on the colours the device shows now, with no cart.
+void set_name_rule(bool on);
+int palette_ui(int slot);
+// The natives a cart's own function of the same name replaces (the ones added after the published runtime 1.2.0).
+std::vector<std::string> overridable_native_names();
 // Reads an integer/bool scalar global of the current module (qualified name). false if absent or not scalar.
 bool read_global_i64(const char* qualified_name, int64_t* out);
 // Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
@@ -112,7 +120,11 @@ size_t jit_last_stack_slack();
 EC_API int ec_abi_version(void);
 EC_API int ec_width(void);
 EC_API int ec_height(void);
+// The 16 colours the screen shows now (RGBA, 64 bytes): the console palette until the cart sets its own (palette(),
+// palette_fade(), palette_set()); read it every frame.
 EC_API const uint8_t* ec_palette_rgba(void);
+// 32 bytes: 16 glow values (0 none .. 96, sixteen per mark *1..*6) then 16 warmth values (0..255) of the shown colours.
+EC_API const uint8_t* ec_palette_glow(void);
 EC_API const uint8_t* ec_framebuffer(void);
 EC_API char* ec_src_buffer(int len);
 EC_API int ec_load(int len, int flags);
