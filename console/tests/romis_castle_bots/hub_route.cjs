@@ -215,7 +215,10 @@ class Runner {
     while (Math.abs(this.px() - x) > 10 + 2 * lg && n++ < (max || 400)) { this.step(this.px() < x ? R : L); if (this.s.room !== room) return false; }
     { let k = 0; this.idle(lg + 1); while (this.s.vx !== 0 && k++ < 40) this.step(0); }
     const off = () => tol ? Math.abs(this.px() - x) > tol : Math.floor(this.px()) !== Math.floor(x);
-    while (off() && n++ < (max || 400)) { this.step(this.px() < x ? R : L); this.idle(lg + 1); }
+    // with lag, the last px are covered by presses of h ticks (h = 8..1, the longest whose run and slide, in px, do not pass x), not by one-tick taps of 0.16 px each
+    const SLIDE = [0, 0.16, 0.59, 1.31, 2.34, 3.59, 5.16, 7.03, 9.19];
+    const hold = (d) => { let h = 1; while (h < 8 && SLIDE[h + 1] <= d) h++; return h; };
+    while (off() && n++ < (max || 400)) { const m = this.px() < x ? R : L; for (let h = lg > 0 ? hold(Math.abs(this.px() - x)) : 1; h > 0; h--) this.step(m); this.idle(lg + 1); if (lg > 0) { let k = 0; while (this.s.vx !== 0 && k++ < 30) this.step(0); } }
     let k = 0; while (this.s.vx !== 0 && k++ < 30) this.step(0);
     return !off();
   }
