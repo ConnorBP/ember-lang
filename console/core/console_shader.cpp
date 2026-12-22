@@ -543,22 +543,30 @@ void shade_clear() {
 void shade_compact() {
     if (g_calls.empty()) return;
     Device& d = device();
-    int remap[256];
-    for (int& r : remap) r = -1;
+    // a call is alive when a pixel shows it, or when a living call's snapshot of the picture has its pixels in it
+    std::vector<char> live(g_calls.size(), 0);
     for (int i = 0; i < kFbBytes; ++i)
-        if (d.fb[i] >= kHoleBase) remap[d.fb[i]] = 0;
+        if (d.fb[i] >= kHoleBase && size_t(d.fb[i] - kHoleBase) < live.size()) live[size_t(d.fb[i] - kHoleBase)] = 1;
+    for (size_t j = g_calls.size(); j-- > 0;)
+        if (live[j] && !g_calls[j].snap_fb.empty())
+            for (int i = 0; i < kFbBytes; ++i) {
+                const int f = g_calls[j].snap_fb[size_t(i)];
+                if (f >= kHoleBase && size_t(f - kHoleBase) < j) live[size_t(f - kHoleBase)] = 1;
+            }
+    int remap[256];
+    for (int& r : remap) r = 0;
     std::vector<ShadeCall> keep;
-    for (size_t j = 0; j < g_calls.size(); ++j) {
-        if (remap[kHoleBase + int(j)] == 0) {
+    for (size_t j = 0; j < g_calls.size(); ++j)
+        if (live[j]) {
             remap[kHoleBase + int(j)] = kHoleBase + int(keep.size());
             keep.push_back(std::move(g_calls[j]));
-        } else {
-            remap[kHoleBase + int(j)] = -1;
         }
-    }
     if (keep.size() != g_calls.size()) {
         for (int i = 0; i < kFbBytes; ++i)
-            if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]] < 0 ? 0 : remap[d.fb[i]]);
+            if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]]);
+        for (ShadeCall& c : keep)
+            for (uint8_t& f : c.snap_fb)
+                if (f >= kHoleBase) f = uint8_t(remap[f]);
         g_calls = std::move(keep);
         invalidate();
     }

@@ -49,6 +49,10 @@ class DisplayGl : public Sink {
   void set_look(const PresetDef& P_eff, int floor) override;
   void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) override;
 
+  // The cart's picture already on the GPU (ShaderGl::render): draw() reads these two textures (the colour index and the light in
+  // the red channel, both 160x144 RGBA8) instead of uploading fb and plane. 0, 0 goes back to the uploads.
+  void set_override(unsigned idx_tex, unsigned lvl_tex) { ov_idx_ = idx_tex; ov_lvl_ = lvl_tex; }
+
   // Size the composite to 160s x 144s. False when it cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the
   // framebuffer is incomplete); draw() then draws nothing.
   bool ensure_composite(int s);
@@ -99,6 +103,7 @@ class DisplayGl : public Sink {
   Info info_;
   Prog emit_, blur_, comp_, blit_;
   unsigned quad_ = 0, t_idx_ = 0, t_lvl_ = 0, t_lut_ = 0, t_black_ = 0;
+  unsigned ov_idx_ = 0, ov_lvl_ = 0;
   Target A_, B_, C_, D_, comp_t_;
   int comp_s_ = 0;
   bool comp_ok_ = false;

@@ -1,0 +1,93 @@
+// ShaderGl: draws the cart's @shader functions on the GPU (docs/planning/plan_GPU_SHADERS.md 4.2). No SDL, EGL or GL header: every
+// call goes through the Gles2 table, so the native frontend, the offscreen tests and the recorder all use it the same way.
+//
+// It needs an OpenGL ES 3.0 context (GLSL ES 3.00 for the generated shaders); init() reports false on an ES 2.0 one and the
+// caller keeps the core's CPU version. The result of render() is two textures with the colour index and the light of every
+// pixel (RGBA8, the value in the red channel), exactly what DisplayGl reads for the cart's own picture (DisplayGl::set_override).
+#pragma once
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "gles2_lite.hpp"
+
+namespace ember::display {
+
+class ShaderGl {
+ public:
+  static constexpr int kW = 160, kH = 144, kMaxCalls = 8;
+
+  struct CallDesc {
+    int prog = -1;                          // from add_program
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;     // the rectangle, screen pixels, y down
+    int cam_x = 0, cam_y = 0;
+    int frame = 0;
+    int dl = 255;                           // draw light for a pixel without `lit`
+    int pal0 = 0, pal1 = 0;                 // the `pal` table, 8 entries of 4 bits each
+    const uint32_t* uniforms = nullptr;     // one value per uniform of the program (float bits or int)
+    int n_uniforms = 0;
+    const uint8_t* snap_fb = nullptr;       // the picture at the call, when the shader reads it
+    const uint8_t* snap_lp = nullptr;
+    bool plane = false;
+  };
+
+  ShaderGl() = default;
+  ShaderGl(const ShaderGl&) = delete;
+  ShaderGl& operator=(const ShaderGl&) = delete;
+
+  // Compile the fixed programs and make the targets. False (with err) when the context is not ES 3.0 or lacks something.
+  bool init(const gl::Gles2& gl, std::string& err);
+  void destroy();
+  bool ready() const { return ready_; }
+  const std::string& version() const { return version_; }
+
+  // Compile a generated fragment shader. Returns its number, -1 with err on failure (the driver's log, with the cart's lines).
+  // The same hash is never compiled twice. `uniform_names` and `kinds` (0 float, 1 int/bool) are the shader's own uniforms.
+  int add_program(uint64_t hash, const std::string& glsl, const std::vector<std::string>& uniform_names, const std::vector<int>& kinds,
+                  std::string& err);
+  // Forget every program (a new cart); the textures stay.
+  void clear_programs();
+
+  // Draw the calls and merge them into the cart's picture. fb is the core's framebuffer with 16 + n in the pixels shader n draws;
+  // lp its light plane (only read when `plane`). False when something failed: the caller then asks the core for the CPU picture.
+  bool render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err);
+  unsigned idx_tex() const { return o_idx_.tex; }
+  unsigned lvl_tex() const { return o_lvl_.tex; }
+  // The merged picture, 160x144 each, for the Calm model and tests (a synchronous read of the GPU's result).
+  bool read_back(uint8_t* idx, uint8_t* lvl);
+
+ private:
+  struct Target { unsigned tex = 0, fbo = 0; };
+  struct Prog {
+    unsigned id = 0;
+    int u_view = -1, u_pal0 = -1, u_pal1 = -1, u_pic = -1;
+    std::vector<int> locs;
+    std::vector<int> kinds;
+  };
+  struct Fixed {
+    unsigned id = 0;
+    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1;
+  };
+  bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
+  bool link(const std::string& fs, unsigned& id, std::string& err);
+  unsigned make_tex(int w, int h, unsigned fmt, const void* data);
+  bool make_target(Target& t);
+  void bind(int unit, unsigned tex);
+  void into(const Target& t, int x, int y, int w, int h);
+  void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst);
+  void free_all();
+
+  gl::Gles2 g_;
+  bool ready_ = false;
+  std::string version_;
+  unsigned quad_ = 0, vs_ = 0;
+  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0;
+  Fixed resolve_, fixup_;
+  Target e_[kMaxCalls], p_tmp_, s_, o_idx_, o_lvl_;
+  std::vector<Prog> progs_;
+  std::unordered_map<uint64_t, int> by_hash_;
+  std::vector<uint8_t> rb_;
+};
+
+}  // namespace ember::display

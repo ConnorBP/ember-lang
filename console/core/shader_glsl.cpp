@@ -114,11 +114,12 @@ public:
         g += "void main() {\n";
         g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
         g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+        g += "  if (v < 0) { o_col = vec4(0.0, 1.0, 1.0, 1.0); return; }\n";   // leave the pixel (blue = 1)
         g += "  int c = v & 15;\n";
         g += "  int idx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n";
         g += "  int lb = (v >> 8) & 127;\n";
         g += "  float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
-        g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, v < 0 ? 1.0 : 0.0, 1.0);\n";
+        g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, 0.0, 1.0);\n";
         g += "}\n";
         out_.glsl = std::move(g);
         return true;

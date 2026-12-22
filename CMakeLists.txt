@@ -3283,7 +3283,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
             # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
             # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
-            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp)
+            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp console/display/shader_gl.cpp)
             target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
             target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
@@ -3321,6 +3321,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(pocket_display_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+            # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
+            add_executable(shader_gl_test console/tests/shader_gl_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(shader_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_link_libraries(shader_gl_test PRIVATE ember_console_core ember_console_carts ember_pocket_display ${CMAKE_DL_LIBS})
+            target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
             if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the

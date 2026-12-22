@@ -1,0 +1,43 @@
+// sprite, shade, shade that reads the picture, text; a camera, a pal table, a helper function with a loop and a leave-as-it-was
+global t: f32 = 0.0;
+global gain: i64 = 60;
+global flag: bool = true;
+
+fn ring(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
+    let mut s: f32 = 0.0;
+    for (let mut i: i64 = 1; i < 5; i += 1) {
+        let d: f32 = sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+        s += abs(sin(d * 0.2 * (i as f32) - t));
+    }
+    return s * 0.25;
+}
+
+@shader
+fn stripes(x: f32, y: f32) -> i64 {
+    let k: i64 = (floor(x * 0.125) + floor(y * 0.125)) as i64;
+    if (k % 2 == 0) { return lit(3 + (k & 3), gain); }
+    return lit(10, min(100, gain + 30));
+}
+
+@shader
+fn holes(x: f32, y: f32) -> i64 {
+    if (ring(x, y, 80.0, 72.0) > 0.55 && flag) { return -1; }     // leave the pixel as it was
+    return lit(pget(x as i64, y as i64) + 1, 50);
+}
+
+@on_tick
+fn tick() {
+    t += 0.1;
+    cls(2);
+    color(12); circ(40, 40, 20);
+    pal(12, 15);
+    color(12); rect(100, 100, 30, 30);
+    pal(12, 12);
+    camera(8, 4);
+    shade(10, 10, 100, 80, stripes);
+    camera(0, 0);
+    color(13); circ(80, 72, 30);
+    shade(30, 20, 100, 100, holes);
+    color(7); cursor(4, 4); text("LAYERS");
+    gain = 20 + (frame() * 3) % 70;
+}

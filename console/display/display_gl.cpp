@@ -267,24 +267,27 @@ void DisplayGl::blur(const Target& src, const Target& dst, const BlurPass& b) {
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
-  if (!ready_ || !fb) return;
+  if (!ready_ || (!fb && !ov_idx_)) return;
   DrawState st = st_in;
   if (!ensure_composite(st.s)) return;
-  st.plane = st.plane && plane != nullptr;
+  st.plane = st.plane && (plane != nullptr || ov_lvl_ != 0);
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok);
+  const unsigned tidx = ov_idx_ ? ov_idx_ : t_idx_, tlvl = ov_lvl_ ? ov_lvl_ : t_lvl_;
 
   bind_quad();
   g_.ClearColor(0, 0, 0, 1);
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  bind(kTexUnitIdx, t_idx_);
-  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
-  if (st.plane) {
-    bind(kTexUnitLvl, t_lvl_);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
+  if (!ov_idx_) {
+    bind(kTexUnitIdx, t_idx_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+    if (st.plane) {
+      bind(kTexUnitLvl, t_lvl_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
+    }
   }
-  bind(kTexUnitIdx, t_idx_);
+  bind(kTexUnitIdx, tidx);
   bind(kTexUnitLut, t_lut_);
-  bind(kTexUnitLvl, t_lvl_);
+  bind(kTexUnitLvl, tlvl);
   if (pl.bloom) {
     into(A_.fbo, A_.w, A_.h);                                               // P1
     g_.UseProgram(emit_.id);
@@ -299,9 +302,9 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   }
   into(comp_t_.fbo, comp_t_.w, comp_t_.h);                                  // P6
   g_.UseProgram(comp_.id);
-  bind(kTexUnitIdx, t_idx_);
+  bind(kTexUnitIdx, tidx);
   bind(kTexUnitLut, t_lut_);
-  bind(kTexUnitLvl, t_lvl_);
+  bind(kTexUnitLvl, tlvl);
   bind(kTexUnitB1, pl.bloom ? A_.tex : t_black_);
   bind(kTexUnitB2, pl.wide ? D_.tex : t_black_);
   cell_uniforms(comp_, pl.u_level, pl.u_plane);
