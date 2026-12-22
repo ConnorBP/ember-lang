@@ -4038,7 +4038,7 @@ fn list_draw() {
             color(sel ? GLOW : FOG);
             cursor(14, y); text("WALL PERKS");
             color(FOG);
-            cursor(104, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS TO SPEND");
+            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS");
             continue;
         }
         let open: bool = i <= sv_cleared();
@@ -4101,8 +4101,8 @@ fn perks_draw() {
     cursor(14, 36); text("STARS TO SPEND "); color(GLOW); num(sv_stars_total() - sv_stars_spent());
     for (let mut p: i64 = 0; p < 4; p += 1) { perk_row(p, 50 + p * 14, p == g_list_row); }
     color(FOG);
-    cursor(9, 112); text("PERKS ARE NEVER NEEDED TO CLEAR A NIGHT:");
-    cursor(9, 120); text("THEY ONLY MAKE ROOM FOR A MISTAKE.");
+    cursor(9, 112); text("NO NIGHT NEEDS A PERK.");
+    cursor(9, 120); text("THEY MAKE ROOM FOR A MISTAKE.");
     if (g_list_msg_t > 0) {
         color(AMBER);
         cursor(9, 100);
