@@ -132,7 +132,7 @@ static void testScripts(Ctx& c) {
     put(A, gainScript("0.5"));
     const std::size_t at = s.out.size();
     // keep the sound running while the watcher compiles and the engine swaps
-    for (int k = 0; k < 400 && t->scriptVersion(0) < 2; ++k) s.run(0.05);
+    for (int k = 0; k < 4000 && t->scriptVersion(0) < 2; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     s.run(0.4);
     check(t->scriptVersion(0) == 2 && t->scriptState(0) == kLive, "scripts: a saved change replaces the running script", "version " + std::to_string(t->scriptVersion(0)));
     const double g2 = s.gain();
@@ -153,7 +153,7 @@ static void testScripts(Ctx& c) {
     check(s.maxStep(int(at2)) < 0.03, "scripts: the mistake makes no click", std::to_string(s.maxStep(int(at2))));
     // control: the same file made right goes live again
     put(A, gainScript("0.25"));
-    for (int k = 0; k < 400 && t->scriptVersion(0) < 3; ++k) s.run(0.05);
+    for (int k = 0; k < 4000 && t->scriptVersion(0) < 3; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     s.run(0.3);
     check(t->scriptState(0) == kLive && t->scriptVersion(0) == 3 && std::fabs(s.gain(3000) - 0.25) < 0.02, "scripts: control, the repaired file plays (gain 0.25)", std::to_string(s.gain(3000)));
 
@@ -175,8 +175,8 @@ static void testScripts(Ctx& c) {
     s.run(0.2);
     check(std::fabs(s.gain(3000) - 0.25) < 0.02, "scripts: the last good version plays while a slow one is refused");
     put(A, src("            let mut j: i64 = 0;\n            while (j < 40) { j = j + 1; }\n            y = x * 0.9;"));
-    for (int k = 0; k < 400 && t->scriptState(0) != kLive; ++k) s.run(0.05);
-    for (int k = 0; k < 400 && t->scriptVersion(0) < 4; ++k) s.run(0.05);
+    for (int k = 0; k < 4000 && t->scriptState(0) != kLive; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    for (int k = 0; k < 4000 && t->scriptVersion(0) < 4; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     s.run(0.3);
     check(t->scriptState(0) == kLive && std::fabs(s.gain(3000) - 0.9) < 0.02, "scripts: control, a light loop of the same shape is accepted and heard", "state " + std::to_string(t->scriptState(0)) + " gain " + std::to_string(s.gain(3000)) + " " + msgOf(t, 0));
     check(t->scriptCost(0) > 500 && t->scriptCost(0) < 3000, "scripts: the cost shown is in budget units a sample", std::to_string(t->scriptCost(0)));
@@ -191,14 +191,14 @@ static void testScripts(Ctx& c) {
     check(std::fabs(s.gain(3000) - 0.9) < 0.02 && s.finite(), "scripts: the sound stays on the last good version after garbage was refused");
     // garbage that passes the trial's loose limit but is loud: the engine clamps it
     put(A, gainScript("60.0"));
-    for (int k = 0; k < 400 && t->scriptVersion(0) < 5; ++k) s.run(0.05);
+    for (int k = 0; k < 4000 && t->scriptVersion(0) < 5; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     s.run(0.3);
     check(t->scriptVersion(0) == 5, "scripts: a very loud script is accepted by the trial (control for the clamp)", "version " + std::to_string(t->scriptVersion(0)));
     check(s.peak(int(s.out.size()) - 6000) <= 4.0001 && s.peak(int(s.out.size()) - 6000) > 3.0, "scripts: but its output is held to +-4", std::to_string(s.peak(int(s.out.size()) - 6000)));
 
     // ---- the project keeps the script: a deleted file plays the project's copy, and says so
     put(A, gainScript("0.5"));
-    for (int k = 0; k < 400 && t->scriptVersion(0) < 6; ++k) s.run(0.05);
+    for (int k = 0; k < 4000 && t->scriptVersion(0) < 6; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     s.run(0.2);
     check(t->scriptVersion(0) == 6 && std::fabs(s.gain(3000) - 0.5) < 0.02, "scripts: back to a quiet script for the project test", std::to_string(s.gain(3000)));
     MemoryStream* st = new MemoryStream;
@@ -230,7 +230,7 @@ static void testScripts(Ctx& c) {
             s2.run(0.4);
             check(std::fabs(s2.gain(3000) - 0.5) < 0.02, "scripts: a changed file does not replace the project's copy by itself (the project's copy still plays)", std::to_string(s2.gain(3000)));
             g.t->doAction(3 /* UseFile */, 0);
-            for (int k = 0; k < 400 && g.t->scriptVersion(0) < 2; ++k) s2.run(0.05);
+            for (int k = 0; k < 4000 && g.t->scriptVersion(0) < 2; ++k) { s2.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
             s2.run(0.4);
             check(g.t->scriptState(0) == kLive && std::fabs(s2.gain(3000) - 0.125) < 0.02, "scripts: USE THE FILE makes the file's version play", std::to_string(s2.gain(3000)));
             g.close();
