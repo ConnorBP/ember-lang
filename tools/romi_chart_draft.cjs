@@ -282,8 +282,12 @@ if (WRITE) {
     '// h ink hold head (the = steps continue it), o glass (never strike), . empty. chart_pos() returns the steps it parsed.\n';
   all.forEach((d, i) => {
     const blocks = textFor(d);
-    src += '\nfn chart_s' + (i + 1) + '(pos: i64, base: i64) -> i64 {\n';
-    blocks.forEach((b, p) => { src += '    if (pos == ' + p + ') { return chart_pos(base, r"""' + b + '"""); }\n'; });
+    src += '\nfn chart_s' + (i + 1) + '(pos: i64, lane: i64, base: i64) -> i64 {\n';
+    blocks.forEach((b, p) => {
+      const ls = b.split('\n');
+      src += '    // ' + ls[0] + '\n';
+      for (let l = 0; l < 4; l++) src += '    if (pos == ' + p + ' && lane == ' + l + ') { return chart_row(' + l + ', base, "' + ls[l + 1].slice(4) + '"); }\n';
+    });
     src += '    return 0;\n}\n';
   });
   fs.writeFileSync(path.join(REPO, 'console/carts/glasskey_hall/charts_data.ember'), src);

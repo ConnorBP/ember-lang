@@ -74,7 +74,6 @@ fn kp_enter(song: i64) {
     g_k_R = SONG_R[song];
     g_k_steps = SONG_STEPS[song];
     kp_reset_run();
-    chart_reset();
 }
 
 // the per-attempt state (a retry keeps the chart)
@@ -113,6 +112,10 @@ fn kp_reset_run() {
     }
     let bu: i64[] = g_k_burst[..];
     for (let mut i: i64 = 0; i < 8; i += 1) { bu[i] = 0; }
+}
+
+// every key judged afresh (a retry keeps the chart)
+fn kp_clear_dn() {
     let dn: u8[] = g_k_dn[..];
     for (let mut i: i64 = 0; i < 768; i += 1) { dn[i] = 0; }
 }
@@ -133,6 +136,7 @@ fn kp_start_music() {
 
 fn kp_retry() {
     kp_reset_run();
+    kp_clear_dn();
     kp_start_music();
 }
 
@@ -365,11 +369,13 @@ fn kp_tick() {
     kp_anim_tick();
 }
 
-// one order entry a tick, then the finish
+// one lane row of an order entry a tick, then the finish
 fn kp_load_tick() {
     let n: i64 = SONG_NPOS[g_song];
-    if (g_k_ld < n) {
-        chart_load_pos(g_song, g_k_ld);
+    if (g_k_ld == 0) {
+        chart_reset();
+    } else if (g_k_ld <= 4 * n) {
+        chart_load_row(g_song, (g_k_ld - 1) / 4, (g_k_ld - 1) % 4);
     } else {
         chart_finish();
         g_k_ph = KP_READY;

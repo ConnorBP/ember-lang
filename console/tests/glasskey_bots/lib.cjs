@@ -98,13 +98,15 @@ function parseTunes(audioSrc) {
 // the chart blocks: { song: [ { pos, sec, rows: [4 strings of steps without bars] } ] }
 function parseCharts(dataSrc) {
   const songs = [];
-  for (const fm of dataSrc.matchAll(/fn chart_s(\d)\(pos: i64, base: i64\) -> i64 \{([\s\S]*?)\n\}/g)) {
+  for (const fm of dataSrc.matchAll(/fn chart_s(\d)\(pos: i64, lane: i64, base: i64\) -> i64 \{([\s\S]*?)\n\}/g)) {
     const blocks = [];
-    for (const bm of fm[2].matchAll(/if \(pos == (\d+)\) \{ return chart_pos\(base, r"""([\s\S]*?)"""\); \}/g)) {
-      const lines = bm[2].split('\n');
-      const hm = lines[0].match(/^chart (\d+) (\w+)$/);
-      const rows = lines.slice(1, 5).map((l) => { if (!/^k\d  /.test(l)) throw new Error('bad chart row ' + l); return l.slice(4).replace(/\|/g, ''); });
-      blocks.push({ pos: +bm[1], hpos: +hm[1], sec: hm[2], rows });
+    const body = fm[2];
+    for (const hm of body.matchAll(/\/\/ chart (\d+) (\w+)\n((?:    if \(pos == \d+ && lane == \d\) \{ return chart_row\(\d, base, "[^"]*"\); \}\n?){4})/g)) {
+      const rows = [...hm[3].matchAll(/pos == (\d+) && lane == (\d)\) \{ return chart_row\((\d), base, "([^"]*)"/g)].map((r) => {
+        if (+r[1] !== +hm[1] || +r[2] !== +r[3]) throw new Error('chart row mismatch in block ' + hm[1]);
+        return r[4].replace(/\|/g, '');
+      });
+      blocks.push({ pos: blocks.length, hpos: +hm[1], sec: hm[2], rows });
     }
     songs[+fm[1] - 1] = blocks;
   }
