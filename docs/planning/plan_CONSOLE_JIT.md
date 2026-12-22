@@ -18,7 +18,10 @@ from this plan, each with the reason:
 4. **The community predicate** is a per-directory Market record read in `find_scripts_dir_file`, fail-closed on an
    unreadable record; embedded and direct-file carts are decided first. The prototype keyed on `market_slug`, which is
    set for every embedded cart, and needed an initialised `MarketHost`. The Market install writes a provisional
-   community record, then the cart, then the real flag, which is safe at every crash point.
+   community record, then the cart, then the real flag. Every write is a temp file, fsync, rename, directory fsync;
+   a failing provisional write aborts the install before the cart is touched; the record writer escapes its strings and
+   the install refuses a version outside `[0-9A-Za-z.+-]{1,16}`; a record file that does not parse is never rebuilt
+   from nothing (the install is refused and the directory stays fail-closed until the user deletes the file).
 5. **Strikes (4.7 vs 13):** a stale marker always costs one interpreter load; a strike needs a crash record written by
    the handler (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT on an alternate stack); "build id" is the executable's size and
    mtime. A deterministic JIT hang leaves no record, so it alternates hang, interpreter, hang (open, TODO.md).
@@ -27,7 +30,8 @@ from this plan, each with the reason:
    (native shims) and 50 (stack rule, fallback counters) are new; the duplicate section 5 is left.
 8. **Backend choice per load (4.8):** `ec_set_backend` is sticky, so the choice is made in `load_cart_into_core`, the one
    choke point of every first boot, launch, menu return, bootloader reload and trap fallback.
-9. **An unwritable saves dir** cannot hold the marker; the JIT is still used with a warning.
+9. **An unwritable saves dir** (or one that cannot be created) cannot hold the marker; the JIT is still used and
+   `jit guard: ... crash quarantine is off` is printed once.
 10. **The test-only throwing native** (`debug_throw`, switched by `debug::set_test_natives`) lives in the core, inert
     unless a test enables it, so the node runs of the web modules can use it.
 11. **Backlog clamp:** `clamp_backlog(accum, tick_sec)` after each frame's tick loop drops catch-up beyond one tick,
@@ -440,8 +444,11 @@ get the JIT on day one is Decision D1.
   `from_disk_override` (`console/native/pocket_host.hpp:70-83`). `is_official_market` is **not** a signature
   re-checked at load: it is the `"official": true` flag that the install step wrote to `.market_meta.json` after
   verifying the signature (`console/native/market_client.hpp:728-738`, read at `pocket_host.cpp:337`). That is
-  enough to keep network-supplied community carts off the JIT (D1(b)), not to resist someone who can already write
-  files on the device (who can run code there anyway). Stage 5 owns the trust-based backend choice (4.8).
+  enough to keep network-supplied community carts off the JIT (D1(b)) provided the installer is the only writer: the
+  record writer escapes catalog strings, the install validates the version, and a damaged record file fails closed
+  and is never rebuilt. It is not a signature check at load, so it does not resist someone who can already write
+  files on the device (who can run code there anyway); re-verifying the signature over the on-disk bytes at load is
+  queued (TODO.md, "Market record integrity"). Stage 5 owns the trust-based backend choice (4.8).
 
 ### 4.8 Fallback, switches, logging
 

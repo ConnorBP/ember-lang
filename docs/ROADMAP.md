@@ -2205,6 +2205,10 @@ x86) remain documented above rather than queued here.
        `jit_quarantine.txt` marker (two strikes quarantine a cart+source until the build changes, `--jit-retry`);
        `EMBER_POCKET_PERF=1` PERF and PERF_SUMMARY lines; the frame loop drops the catch-up backlog beyond one tick,
        which closes the audio item (5) below.
+     - Review 2: the Market record file is escaped and validated (version `[0-9A-Za-z.+-]{1,16}`), never rebuilt from an
+       unparsable file, fsynced, and its provisional write is checked; the shim registry is filled from the shim itself;
+       the 64 KiB slack is pinned through the load path. Still open: a signature re-check at load instead of the
+       installer-written `official` flag (TODO.md, "Market record integrity").
      - **Open:** the device run on the ANS13 (p99 under 8 ms with `EMBER_POCKET_PERF=1`; the user plays); macos-arm64 CI
        green before merge, and the macOS `ucontext` use in `console_run --test-private-stack` is unverified; D1 (the user
        decides when community Market carts may use the JIT) and Stage 4 (reserved script stack, K1 check, fuzz); Stage 6
