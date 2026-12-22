@@ -233,9 +233,9 @@ inline void draw_bar_base(const ShellLayout& L, const spec::Palette& pal, Canvas
     uint32_t* row = cv.px + (size_t)y * cv.w;
     for (int x = cv.cx0; x < cv.cx1; ++x) row[x] = bz;
   }
-  if (L.cells <= 0 || L.frame <= 0) return;
+  if (L.cells <= 0) return;
   const Rect& s = L.screen;
-  const int64_t e = std::min<int64_t>(std::min(L.frame, 2), std::max(1, L.cells / 2));
+  const int64_t e = L.frame <= 0 ? 0 : std::min<int64_t>(std::min(L.frame, 2), std::max(1, L.cells / 2));   // a picture on the window's edge has no outline there
   fill_rrect(cv, (s.x - e) * 8, (s.y - (L.corner ? 0 : 2)) * 8, (s.x + s.w + e) * 8, (s.y + s.h + (L.under > 0 ? e : 0)) * 8, (e + 1) * 8,
              Paint::flat(spec::kFixedWell), 255);
 }

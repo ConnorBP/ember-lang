@@ -5,15 +5,23 @@
 //              bounds; goldens for the states of mock_states_2x.png in both palettes
 //   sampler    fake roots under a temp dir: charging, full, low, no battery, gamepad battery, no capacity, empty and garbage files, a vanishing
 //              and renamed wlan, a hot zone, an unset clock, 12 hours
-//   worker     one publish per change, none when nothing changed, a full row after configure
+//   worker     (check_worker, run from pocket_backend_test: that target links the old-glibc shims std::shared_ptr needs, pocket_shell_test does
+//              not) one publish per change, none when nothing changed, a full row after configure, one pass at a time with no thread
+// The includer defines report(), g_checks, check_int() and check_true().
 #pragma once
 
 #if defined(__unix__)
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <chrono>
-#include <thread>
+#include <time.h>
+
+#include <climits>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include "../native/pocket_status.hpp"
 
@@ -21,6 +29,8 @@ namespace status_tests {
 
 using namespace ember::shell;
 using ember::shell::bar::Readings;
+
+inline uint32_t pk(uint32_t rgb) { return ((rgb >> 16) & 0xFFu) | (rgb & 0xFF00u) | ((rgb & 0xFFu) << 16) | 0xFF000000u; }
 
 inline Readings rd(int bat, bool pow, int wifi, int hh, int mm, bool h12 = false, bool hot = false, bool busy = false, int pulse = 255) {
   Readings r;
@@ -465,13 +475,12 @@ inline void check_privacy(const std::string& repo) {
   }
 }
 
-// ---- the worker ----
-inline bool wait_gen(const ember::pocket::StatusBar& b, uint64_t above, int ms) {
-  for (int i = 0; i < ms / 5; ++i) {
-    if (b.generation() > above) return true;
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  return b.generation() > above;
+// ---- the worker (one pass at a time on this thread: no std::thread, so this target stays linkable in the old-glibc cross build;
+//      the real thread is exercised end to end by test_headless.sh and test_display_gl.sh) ----
+inline void sleep_ms(int ms) {
+  struct timespec ts;
+  ts.tv_sec = ms / 1000; ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  nanosleep(&ts, nullptr);
 }
 
 inline void check_worker() {
@@ -485,55 +494,59 @@ inline void check_worker() {
   ember::pocket::StatusBar bar(fs.root, false, false);
   bar.configure(L, pal, 720, 720);
   bar.set_title("MOSSKEEP");
-  bar.start();
-  check_true("worker publishes the first row", wait_gen(bar, 0, 3000));
+  const uint64_t g_start = bar.generation();
+  check_true("worker pass 1 runs", bar.pump_for_test(true));
+  check_true("worker publishes the first row", bar.generation() > g_start);
   std::vector<uint32_t> win((size_t)720 * 720, pk(pal.bezel));
-  // the first take returns the row rect or part of it; once everything is taken it equals a render of the same state
   IRect d;
-  for (int i = 0; i < 20 && bar.take(win.data(), 720, 720, d); ++i) {}
+  check_true("take returns the whole row first", bar.take(win.data(), 720, 720, d) && d.x0 == L.row.x0 && d.x1 == L.row.x1 && d.y0 == L.row.y0 && d.y1 == L.row.y1);
   const Readings r1 = rd(100, true, 3, 14, 32);
   {
     std::vector<uint32_t> ref = canvas_for(L, pal, &r1, "MOSSKEEP");
+    check_true("the worker's copy equals a render of the same state", row_fnv(L, win) == row_fnv(L, ref));
     std::vector<uint32_t> got = canvas_for(L, pal, nullptr, nullptr);
     Canvas cv = make_canvas(got.data(), 720, 720);
     bar.render_into(cv);
     check_true("render_into after the worker = a render of the same state", row_fnv(L, got) == row_fnv(L, ref));
-    check_true("the worker's copy has the row", row_fnv(L, win) == row_fnv(L, ref));
   }
   // nothing changed: no new generation, nothing to take
   const uint64_t g0 = bar.generation();
-  std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+  for (int i = 0; i < 5; ++i) bar.pump_for_test(false);
   check_int("no redraw when nothing changed", (long long)(bar.generation() - g0), 0);
   check_true("no take when nothing changed", !bar.take(win.data(), 720, 720, d));
-  // a new minute: the worker wakes (a save), sees the clock, and publishes only the time (a small rect), plus the amber LED
+  // a new minute and a save: the time and the LED change, and only they are copied
   fs.put("clock", "14:33\n");
   bar.note_save();
-  check_true("worker publishes the new minute", wait_gen(bar, g0, 2000));
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  IRect all{L.row.x1, L.row.y1, L.row.x0, L.row.y0};
-  while (bar.take(win.data(), 720, 720, d)) {
-    all.x0 = std::min(all.x0, d.x0); all.y0 = std::min(all.y0, d.y0); all.x1 = std::max(all.x1, d.x1); all.y1 = std::max(all.y1, d.y1);
-  }
-  check_true("the changed rect is inside the row", all.x0 >= L.row.x0 && all.x1 <= L.row.x1 && all.y0 >= L.row.y0 && all.y1 <= L.row.y1);
+  bar.pump_for_test(false);
+  check_true("worker publishes the new minute", bar.generation() > g0);
+  check_true("the copied rect stops before the Wi-Fi and the battery", bar.take(win.data(), 720, 720, d) && d.x0 >= L.row.x0 && d.x1 < L.row.x1 - 60);
   const Readings r2 = rd(100, true, 3, 14, 33, false, false, true);
-  std::vector<uint32_t> ref2 = canvas_for(L, pal, &r2, "MOSSKEEP");
-  check_true("the copied rect equals a render of the new state", row_fnv(L, win) == row_fnv(L, ref2));
+  check_true("the copied rect equals a render of the new state", row_fnv(L, win) == row_fnv(L, canvas_for(L, pal, &r2, "MOSSKEEP")));
   // the LED goes back after its second
+  sleep_ms(1100);
   const uint64_t g1 = bar.generation();
-  check_true("the LED returns to ember orange", wait_gen(bar, g1, 2500));
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  bar.pump_for_test(false);
+  check_true("the LED returns to ember orange", bar.generation() > g1);
   while (bar.take(win.data(), 720, 720, d)) {}
   const Readings r3 = rd(100, true, 3, 14, 33);
   check_true("the row after the LED returns", row_fnv(L, win) == row_fnv(L, canvas_for(L, pal, &r3, "MOSSKEEP")));
   // a title change
   const uint64_t g2 = bar.generation();
   bar.set_title("PONG");
-  check_true("title change publishes", wait_gen(bar, g2, 2000));
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  bar.pump_for_test(false);
+  check_true("title change publishes", bar.generation() > g2);
   while (bar.take(win.data(), 720, 720, d)) {}
   check_true("title change redraws the row", row_fnv(L, win) == row_fnv(L, canvas_for(L, pal, &r3, "PONG")));
-  bar.stop();
-  // a second stop and a late call are harmless
+  // a frozen LED (the window dump)
+  bar.freeze_busy();
+  const uint64_t g3 = bar.generation();
+  bar.note_save();
+  bar.pump_for_test(false);
+  check_int("a frozen LED ignores a save", (long long)(bar.generation() - g3), 0);
+  // sync copies the whole row
+  std::vector<uint32_t> win2((size_t)720 * 720, 0u);
+  check_true("sync copies the row rect", bar.sync(win2.data(), 720, 720, d) && row_fnv(L, win2) == row_fnv(L, win));
+  // a stopped bar is harmless
   bar.stop();
   bar.note_save();
 }
@@ -546,7 +559,6 @@ inline void run_all(const std::string& repo, bool print_goldens) {
   check_row_goldens(false);
   check_sampler();
   check_privacy(repo);
-  check_worker();
 }
 
 }  // namespace status_tests

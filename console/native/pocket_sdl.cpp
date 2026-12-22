@@ -528,7 +528,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     const bool status_trace = trace_env && std::strcmp(trace_env, "1") == 0;
     if (opt.status && opt.border == sh::Border::Handheld) {
         status.reset(new ember::pocket::StatusBar(ember::pocket::status_root_from_env(), market.enabled(), opt.calm));
-        status->set_busy_source([&market]() { return market.busy(); });
+        if (market.enabled()) status->set_busy_source([&market]() { return market.busy(); });   // else the worker never needs to look at the Market
         status->set_title(ember::pocket::cart_display_title(current));
         if (!opt.dump_window_ppm.empty()) status->freeze_busy();
         status->start();

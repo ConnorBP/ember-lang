@@ -543,7 +543,16 @@ for sb in on off; do
     [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080" ] || { echo "error: --status $sb changed the full border pixels" >&2; exit 1; }
     out="$(win_run headless handheld 1080 1920 "" 5 "$TMP_DIR/win_st_b.ppm" --fit --status "$sb")"
     [ "$(win_field "$out" mode)" = "bare" ] && [ -z "$(win_field "$out" bar)" ] || { echo "error: the bare screen must have no bar (--status $sb)" >&2; exit 1; }
+    eval "BARE_FNV_$sb=\"$(win_field "$out" win_fnv)\""
 done
+[ "$BARE_FNV_on" = "$BARE_FNV_off" ] || { echo "error: --status changed the bare screen's pixels ($BARE_FNV_on vs $BARE_FNV_off)" >&2; exit 1; }
+# A full request that falls back to the handheld layout (640x480) is not a handheld request: no bar either, same pixels with the flag on or off.
+for sb in on off; do
+    out="$(win_run headless full 640 480 "" 5 "$TMP_DIR/win_st_fb.ppm" --status "$sb")"
+    [ -z "$(win_field "$out" bar)" ] || { echo "error: a full request that falls back to handheld must not get the bar (--status $sb)" >&2; exit 1; }
+    eval "FB_FNV_$sb=\"$(win_field "$out" win_fnv)\""
+done
+[ "$FB_FNV_on" = "$FB_FNV_off" ] || { echo "error: --status changed the full-to-handheld fallback pixels" >&2; exit 1; }
 # A bar with a fake root changes the pixels: the clock, the battery and Wi-Fi come from the root, and a new minute is a new picture.
 out="$(WIN_STATUS_ROOT="$SB_ROOT" win_run headless handheld 720 720 "" 5 "$TMP_DIR/win_st_c.ppm")"
 a="$(win_field "$out" win_fnv)"

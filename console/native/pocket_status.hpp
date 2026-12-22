@@ -395,7 +395,8 @@ class StatusBar {
     sh_->cv.notify_all();
   }
 
-  // --dump-window-ppm: the LED never turns amber, so the dump does not depend on when a save or a download happened.
+  // --dump-window-ppm: the LED never turns amber and the low-battery pulse stays at full strength, so the dump does not depend on when a
+  // save or a download happened or on the time of day.
   void freeze_busy() { sh_->no_busy.store(true); }
 
   // A save happened: the LED turns amber for 1 s, at most once every 10 s.
@@ -457,7 +458,7 @@ class StatusBar {
     for (int i = 0; i < 200; ++i) {
       {
         std::lock_guard<std::mutex> lk(sh_->m);
-        if (sh_->have_shown && !sh_->need_full && sh_->bw == W && sh_->bh == H && sh_->buf.size() == (size_t)W * (size_t)H) {
+        if (sh_->have_shown && !sh_->need_full && sh_->shown_title == sh_->title && sh_->bw == W && sh_->bh == H && sh_->buf.size() == (size_t)W * (size_t)H) {
           const shell::IRect d = sh_->L.row;
           for (int y = d.y0; y < d.y1; ++y)
             std::memcpy(dst + (size_t)y * W + d.x0, sh_->buf.data() + (size_t)y * W + d.x0, sizeof(uint32_t) * (size_t)(d.x1 - d.x0));
@@ -501,63 +502,79 @@ class StatusBar {
     Readings shown_or_cur() const { return have_cur ? cur : Readings(); }
   };
 
+  // One pass of the worker: sample what is due, redraw and publish what changed. Returns false when the bar is stopping; `wait_ms` is how
+  // long the worker may sleep before the next pass (until a reading is due, the minute turns, a pulse step, the LED's end).
+  static bool pass(Shared& sh, bool first, int64_t& wait_ms) {
+    Shared* s = &sh;
+    const int64_t now = status_mono_ms();
+    Readings r = s->sampler.poll(now, std::time(nullptr), first);
+    std::function<bool()> mb;
+    {
+      std::lock_guard<std::mutex> lk(s->m);
+      if (s->stop) return false;   // after a stuck read: never touch what the owner may have freed
+      mb = s->market_busy;
+    }
+    r.busy = !s->no_busy.load() && (now < s->busy_until.load() || (mb && mb()));
+    r.pulse = s->no_busy.load() ? 255 : status_pulse_alpha(r, now, s->calm);   // a frozen bar (window dump) neither blinks nor pulses
+    std::lock_guard<std::mutex> lk(s->m);
+    if (s->stop) return false;
+    s->cur = r; s->have_cur = true;
+    if (s->L.bar && s->bw > 0 && s->buf.size() == (size_t)s->bw * (size_t)s->bh) {
+      shell::Canvas cv = shell::make_canvas(s->buf.data(), s->bw, s->bh);
+      bool published = false;
+      if (s->need_full || !s->have_shown) {
+        shell::bar::render_row(s->L, s->pal, r, s->title.c_str(), cv, s->calm);
+        s->dirty = s->L.row;
+        published = true;
+      } else {
+        const shell::IRect d = shell::bar::row_dirty(s->L, s->shown, s->shown_title.c_str(), r, s->title.c_str(), s->calm);
+        if (d.x0 < d.x1) {
+          shell::bar::redraw_rect(s->L, s->pal, r, s->title.c_str(), cv, d, s->calm);
+          const shell::IRect& o = s->dirty;
+          if (o.x0 >= o.x1) s->dirty = d;
+          else s->dirty = shell::IRect{std::min(o.x0, d.x0), std::min(o.y0, d.y0), std::max(o.x1, d.x1), std::max(o.y1, d.y1)};
+          published = true;
+        }
+      }
+      if (published) {
+        s->shown = r; s->shown_title = s->title; s->have_shown = true; s->need_full = false;
+        s->gen.fetch_add(1, std::memory_order_release);
+      }
+    }
+    // Sleep until something can change.
+    int64_t wait = std::min<int64_t>(s->sampler.due_in(now), 60000);
+    if (!s->sampler.fake()) {
+      const time_t w = std::time(nullptr);
+      wait = std::min<int64_t>(wait, (int64_t)(60 - w % 60) * 1000 + 20);
+    }
+    if (mb) wait = std::min<int64_t>(wait, 1000);   // the Market may start a download at any time: look once a second
+    if (r.pulse != 255 || (!s->calm && !r.power && r.battery >= 0 && r.battery <= 10)) wait = std::min<int64_t>(wait, 125);
+    const int64_t bu = s->busy_until.load();
+    if (bu > now) wait = std::min<int64_t>(wait, bu - now + 5);
+    else if (r.busy) wait = std::min<int64_t>(wait, 250);
+    wait_ms = std::max<int64_t>(wait, 20);
+    return true;
+  }
+
   static void run(std::shared_ptr<Shared> s) {
     bool first = true;
     for (;;) {
-      const int64_t now = status_mono_ms();
-      Readings r = s->sampler.poll(now, std::time(nullptr), first);
+      int64_t wait = 1000;
+      if (!pass(*s, first, wait)) break;
       first = false;
-      std::function<bool()> mb;
-      {
-        std::lock_guard<std::mutex> lk(s->m);
-        if (s->stop) break;   // after a stuck read: never touch what the owner may have freed
-        mb = s->market_busy;
-      }
-      r.busy = !s->no_busy.load() && (now < s->busy_until.load() || (mb && mb()));
-      r.pulse = status_pulse_alpha(r, now, s->calm);
       std::unique_lock<std::mutex> lk(s->m);
       if (s->stop) break;
-      s->cur = r; s->have_cur = true;
-      if (s->L.bar && s->bw > 0 && s->buf.size() == (size_t)s->bw * (size_t)s->bh) {
-        shell::Canvas cv = shell::make_canvas(s->buf.data(), s->bw, s->bh);
-        bool published = false;
-        if (s->need_full || !s->have_shown) {
-          shell::bar::render_row(s->L, s->pal, r, s->title.c_str(), cv, s->calm);
-          s->dirty = s->L.row;
-          published = true;
-        } else {
-          const shell::IRect d = shell::bar::row_dirty(s->L, s->shown, s->shown_title.c_str(), r, s->title.c_str(), s->calm);
-          if (d.x0 < d.x1) {
-            shell::bar::redraw_rect(s->L, s->pal, r, s->title.c_str(), cv, d, s->calm);
-            const shell::IRect& o = s->dirty;
-            if (o.x0 >= o.x1) s->dirty = d;
-            else s->dirty = shell::IRect{std::min(o.x0, d.x0), std::min(o.y0, d.y0), std::max(o.x1, d.x1), std::max(o.y1, d.y1)};
-            published = true;
-          }
-        }
-        if (published) {
-          s->shown = r; s->shown_title = s->title; s->have_shown = true; s->need_full = false;
-          s->gen.fetch_add(1, std::memory_order_release);
-        }
-      }
-      // Sleep until something can change: a reading is due, the minute turns, a pulse step, the LED's end, or a wake-up.
-      int64_t wait = std::min<int64_t>(s->sampler.due_in(now), 60000);
-      if (!s->sampler.fake()) {
-        const time_t w = std::time(nullptr);
-        wait = std::min<int64_t>(wait, (int64_t)(60 - w % 60) * 1000 + 20);
-      }
-      if (mb) wait = std::min<int64_t>(wait, 1000);   // the Market may start a download at any time: look once a second
-      if (r.pulse != 255 || (!s->calm && !r.power && r.battery >= 0 && r.battery <= 10)) wait = std::min<int64_t>(wait, 125);
-      const int64_t bu = s->busy_until.load();
-      if (bu > now) wait = std::min<int64_t>(wait, bu - now + 5);
-      else if (r.busy) wait = std::min<int64_t>(wait, 250);   // the market worker: look again soon
-      wait = std::max<int64_t>(wait, 20);
       s->cv.wait_for(lk, std::chrono::milliseconds(wait));
       if (s->stop) break;
     }
     s->finished.store(true);
   }
 
+ public:
+  // Test hook: one pass of the worker on the calling thread (no thread is started).
+  bool pump_for_test(bool first) { int64_t w = 0; return pass(*sh_, first, w); }
+
+ private:
   std::shared_ptr<Shared> sh_;
   bool started_ = false;
   uint64_t seen_ = 0;
