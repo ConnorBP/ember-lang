@@ -101,8 +101,14 @@ async function main() {
   const dr = C.drainTimes(src, 5, [1, 2], 1500);
   console.log('   ' + dr.n + ' starts, slowest ' + dr.worst.ticks + ' ticks, stuck ' + dr.stuck.length);
   check(dr.stuck.length === 0 && !dr.worst.error, 'balls lie still: ' + JSON.stringify(dr.stuck.slice(0, 4)) + (dr.worst.error || ''));
+  check(dr.worst.ticks < 400, 'a ball took ' + dr.worst.ticks + ' ticks to drain from rest (limit 400, about 6.7 s)');
+  const tips = C.tipStarts(src, [1, 2, 3, 4, 5, 6, 7, 8], 1500);
+  console.log('   ' + tips.n + ' starts on wall tips, slowest ' + tips.worst + ' ticks, held 2 s or more ' + tips.held);
+  check(tips.held === 0 && tips.worst < 150, 'a ball rested on a wall tip: ' + tips.held + ' starts held 2 s, slowest ' + tips.worst + ' ticks at ' + JSON.stringify(tips.at) + ' (limit 150)');
+  const tc = C.tipStarts(ctl('noCarry'), [1, 2, 3], 1500), dc = C.drainTimes(ctl('noCarry'), 5, [1, 2], 1500);
+  check(tc.worst >= 150 && dc.worst.ticks >= 400, 'control noCarry: tips slowest ' + tc.worst + ', drain slowest ' + dc.worst.ticks);
   for (const name of ['oldRails', 'noPosts']) {
-    const e = C.drainTimes(ctl(name), name === 'noPosts' ? 3 : 5, [1], 1500);
+    const e = C.drainTimes(ctl(name), name === 'noPosts' ? 3 : 5, name === 'noPosts' ? [1, 2] : [1], 1500);
     check(e.stuck.length > 0, 'control ' + name + ': nothing stuck');
   }
   const bank = C.bankReset(src, 1500), cr = C.cradle(src, 1500);

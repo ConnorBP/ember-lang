@@ -164,6 +164,25 @@ function bankReset(src, cap) {
   return worst;
 }
 
+// Balls laid at rest on the top of every wall end (within 1.4 px either side of the tip, the ball touching it): ticks until the
+// ball has moved 3 px, the worst of them, and how many starts held 2 s or more. A ball may balance a moment, never rest.
+function tipStarts(src, seeds, cap) {
+  let n = 0, held = 0, worst = 0, at = null;
+  for (const seed of seeds) {
+    const c = table(src, seed, true), cnt = c.get('g_wall_n'), x1 = c.get('w_x1'), y1 = c.get('w_y1'), x2 = c.get('w_x2'), y2 = c.get('w_y2');
+    const pts = new Map(); for (let i = 0; i < cnt; i++) { pts.set(x1[i] + ',' + y1[i], [x1[i] / FP, y1[i] / FP]); pts.set(x2[i] + ',' + y2[i], [x2[i] / FP, y2[i] / FP]); }
+    for (const [px, py] of pts.values()) for (let k = -7; k <= 7; k++) {
+      const x = px + k * 0.2, y = py - Math.sqrt(16 - (k * 0.2) ** 2) - 0.02;
+      if (x < 8 || x > 134 || y < 12 || y > 250 || clearance(c, x * FP, y * FP) < -0.05) continue;
+      const b = put(c, x, y, 0, 0); let t = 0; n++;
+      while (t < cap && b.active === 1 && Math.hypot(b.x / FP - x, b.y / FP - y) <= 3) { c.tick(0); t++; }
+      if (t >= 120) held++;
+      if (t > worst) { worst = t; at = [seed, px, py, +(k * 0.2).toFixed(1)]; }
+    }
+  }
+  return { n, held, worst, at };
+}
+
 // A flipper is held up, the ball comes to rest against it, the flipper is let go: ticks until the ball is gone.
 function cradle(src, cap) {
   let worst = 0, held = 0;
@@ -193,7 +212,8 @@ const CONTROLS = {
   oldRails: (s) => swap(s, [['add_wall(20, 214, 46, 230,', 'add_wall(20, 218, 46, 234,'], ['add_wall(125, 214, 99, 230,', 'add_wall(125, 218, 99, 234,']]),   // drain
   noPosts: (s) => swap(s, [['    add_wall(6, 117, 10, 124, 150, W_SOLID);', ''], ['    add_wall(139, 113, 137, 120, 150, W_SOLID);', '']]),   // drain
   noBackWall: (s) => swap(s, [['    add_wall(137, 120, 129, 165, 150, W_SOLID);', '']]),                 // bankReset
+  noCarry: (s) => swap(s, [['    balls[b].fx += (ix - dvx * 256) * 256;\n    balls[b].fy += (iy - dvy * 256) * 256;\n', '']]),   // tipStarts: the dropped rounding
   sameTable: (s) => swap(s, [['    g_lean = 4 + rnd(LEAN_MAX - 3);', '    g_lean = 6;'], ['    if (rnd(2) == 0) { g_lean = -g_lean; }', ''], ['    g_rub = rnd(5) - 2;', '    g_rub = 0;'], ['g_trim[i] = rnd(7) - 3;', 'g_trim[i] = 0;']]),   // launch spread
 };
 
-module.exports = { launchSpread, bankReset, cradle, CONTROLS, parity, shotMap,  onTable, table, put, clearance, drainTimes, energyAndWalls, NORENDER };
+module.exports = { launchSpread, bankReset, cradle, CONTROLS, parity, shotMap,  onTable, table, put, clearance, drainTimes, tipStarts, energyAndWalls, NORENDER };

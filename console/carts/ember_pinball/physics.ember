@@ -35,8 +35,16 @@ fn bounce(b: i64, nx: i64, ny: i64, rest: i64, mu: i64, sx: i64, sy: i64) -> i64
     let cap: i64 = (jn * mu) >> 8;
     let jt: i64 = clamp_i64(-(slip * 2) / 7, -cap, cap);
     balls[b].spin -= (jt * 5) / 2;
-    balls[b].vx += (nx * jn - ny * jt + 128) >> 8;
-    balls[b].vy += (ny * jn + nx * jt + 128) >> 8;
+    // The impulse is rounded to whole units, and what the rounding drops goes into the ball's carried fractions: a ball
+    // resting on a rounded tip is pushed sideways by the lean of the normal, however small, and rolls off.
+    let ix: i64 = nx * jn - ny * jt;
+    let iy: i64 = ny * jn + nx * jt;
+    let dvx: i64 = (ix + 128) >> 8;
+    let dvy: i64 = (iy + 128) >> 8;
+    balls[b].vx += dvx;
+    balls[b].vy += dvy;
+    balls[b].fx += (ix - dvx * 256) * 256;
+    balls[b].fy += (iy - dvy * 256) * 256;
     return hit;
 }
 

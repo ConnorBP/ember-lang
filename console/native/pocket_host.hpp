@@ -54,7 +54,6 @@ struct Options {
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);
     bool seed_explicit = false;    // --seed was given
-    bool fresh_seed = false;       // resolved in pocket_main: every cart load draws a new seed (cart_seed.hpp)
     int win_w = 640;
     int win_h = 480;
     int scale = 0;              // if > 0, overrides win_w/win_h to 160*scale x 144*scale
