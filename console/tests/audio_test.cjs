@@ -319,7 +319,7 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
   }
   const src = M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex));
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
-  M._ec_set_limits(1000000, 10000000, 256);
+  M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);
   const rc = load(src, 1);
   if (rc !== 0) throw new Error('cart ' + cartIndex + ' did not load (rc ' + rc + ')');
@@ -341,7 +341,7 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
   const M = await require(modulePath)();
   const bytes = enc.encode(M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex)));
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
-  M._ec_set_limits(1000000, 10000000, 256);
+  M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);
   const sp = M._ec_src_buffer(bytes.length);
   M.HEAPU8.set(bytes, sp);

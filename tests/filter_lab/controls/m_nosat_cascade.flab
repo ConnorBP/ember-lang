@@ -1,0 +1,13 @@
+# m_nosat_cascade: Cascade with the saturators removed (every secant gain 1). A linear ladder above threshold grows
+# without bound, so the self-oscillation level is far outside its window, and the peak no longer compresses.
+filter m_nosat_cascade.ember
+rates 48000
+set Drive=0 Quality=1 Output=0 Bypass=0 Comp=0 Mode=0
+model cascade
+signal ms multisine spectrum=pink level=-60 period=65536 periods=4 settle=2 lines=48
+expect selfosc FAIL
+expect compress FAIL
+check selfosc   Cutoff=500 tol_cents=20 level=-15..-3 onset_test=off
+check compress  spectrum=pink Cutoff=1000 Resonance=0.9 min_db=3
+check response  signal=ms Cutoff=1000 Resonance=0,0.5 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
+check blocks

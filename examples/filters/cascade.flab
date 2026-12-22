@@ -1,0 +1,54 @@
+# Cascade (transistor ladder): lab spec. See docs/planning/plan_FILTER_LAB.md section 4.2.
+# Linear checks run at -60 dBFS (the saturators are within 0.01 dB of linear there, even at the resonance peak).
+filter cascade_vst.ember
+rates 48000 96000
+set Drive=0 Quality=0 Output=0 Bypass=0 Comp=0
+model cascade
+signal ms multisine spectrum=pink level=-60 period=65536 periods=4 settle=2 lines=48
+
+check response  signal=ms Mode=0,1,2,3 Cutoff=50,1000,5000,15000 Resonance=0,0.5,0.9 tol_db=0.05 tol_deg=0.5
+check response  signal=ms Mode=0,3 Comp=0.5,1 Cutoff=500 Resonance=0.7 tol_db=0.05 tol_deg=0.5
+check response  signal=ms Quality=1 Mode=0,1,2,3 Cutoff=200,2000,9000 Resonance=0,0.8 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
+check response  signal=ms Mode=0,1 Cutoff=100,1000 Resonance=0,0.5 against=cascade:analog f_hi=4fc tol_db=1.0 tol_deg=1e9
+check cutoff    signal=ms Mode=0,1 Resonance=0 Cutoff=50,1000,8000 tol_cents=5
+check slope     signal=ms Mode=0 Resonance=0 Cutoff=100 band=4fc..16fc tol=0.3
+check slope     signal=ms Mode=1 Resonance=0 Cutoff=100 band=4fc..16fc tol=0.3
+check slope     signal=ms Mode=3 Resonance=0 Cutoff=8000 band=fc/16..fc/4 tol=0.3
+check slope     signal=ms Mode=2 Resonance=0 Cutoff=4000 band=fc/16..fc/4 tol=0.3
+check resonance signal=ms Mode=0 Cutoff=1000 Resonance=0.6,0.9,0.97 tol_db=0.3 tol_cents=5 tol_q=0.03
+check selfosc   Quality=1 Cutoff=50,500,5000 tol_cents=20 level=-15..-3
+check selfosc   Quality=1 Cutoff=10000 tol_cents=50 level=-15..-3 onset_test=off
+check compress  spectrum=pink Mode=0 Cutoff=1000 Resonance=0.9 min_db=3
+check thd       Quality=1 Resonance=0 Cutoff=1000 f=125 level=-24 max=-60
+check thd       Quality=1 Drive=1 Resonance=0 Cutoff=1000 f=125 level=-24,-12,0 monotonic=level odd_over_even=30
+check thd       Quality=1 Drive=1 Resonance=0 Cutoff=1000 f=125 level=0 min=-30 max=-10
+check alias     Quality=0,1 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-50
+# large-signal ground truth: the circuit's equations integrated by RK4 (tools/filter_lab/ref_ode.cpp), Drive 1.
+check nlref     Quality=1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+# Quality 0 at Cutoff 6000 (fs/8): -46.8 dB non-harmonic against -80 for the circuit and 6% on the peak (warping), so its floor is -40 here
+check nlref     Quality=0 nh_floor=-40 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check nlref     Quality=1 Mode=0 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
+check nlref     Quality=1 Mode=0 Cutoff=2000 Resonance=0.9 Comp=1 Drive=1 f=300 level=-6
+check nlref     Quality=1 Mode=1,2,3 Cutoff=2000 Resonance=0.5 Drive=1 f=2000 level=0
+check nonfinite Quality=0,1
+check dc        max_dbfs=-80
+check stability seconds=2 peak_max=48
+check denormal  Cutoff=20 Resonance=0.5 silence=4
+check zipper    param=Cutoff max_db=-46
+check blocks
+check precision
+check channels
+check reload
+check rate_change
+check glide     param=Cutoff tau_ms=5 domain=log tol=0.10
+check latency   Quality=1 Bypass=1
+
+# the shipped default is Quality 1 (2x oversampling): repeat the invariance, DC, denormal and precision checks through the oversampler
+check dc        Quality=1 max_dbfs=-80
+check denormal  Quality=1 Cutoff=20 Resonance=0.5 silence=4
+check blocks    Quality=1 rates=48000
+check precision Quality=1
+check channels  Quality=1 rates=48000
+check reload    Quality=1 rates=48000
+# torture at the settings that matter: top resonance and full drive held, everything else jumping every 32 samples
+check stability Resonance=1.1 Drive=1 Quality=0,1 Comp=1 skip=resonance,drive,bypass,quality seconds=2 peak_max=48

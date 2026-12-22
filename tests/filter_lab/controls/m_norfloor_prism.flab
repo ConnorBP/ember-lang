@@ -1,0 +1,11 @@
+# m_norfloor_prism: Prism whose damping falls to zero above Resonance 0.9, so it becomes an oscillator at Resonance 1.
+# nonosc must fail; the response up to Resonance 0.8 is unchanged.
+filter m_norfloor_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect nonosc FAIL
+check nonosc    Resonance=1 Cutoff=500
+check response  signal=ms Cutoff=1000 Resonance=0,0.5,0.8 floor_db=-40 tol_db=0.05 tol_deg=0.5
+check blocks

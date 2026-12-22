@@ -95,7 +95,7 @@
     let units = 0, maxUnits = 0, setupUnits = 0;
     let diag = '', diagLen = 0, logText = '', logLen = 0, audioCount = 0, dirty = 0;
     let sqx = 76, sqy = 100;
-    let nextLimits = [1000000, 10000000, 256];
+    let nextLimits = [2000000, 10000000, 256];
 
     function setDiag(s) { diag = s; diagLen = putText(DIAG, DIAG_MAX, s); }
     function setLog(s) { logText = s; logLen = putText(LOG, LOG_MAX, s); }

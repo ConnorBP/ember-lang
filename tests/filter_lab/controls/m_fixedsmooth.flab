@@ -1,0 +1,15 @@
+# MUTANT: smoothing coefficient fixed at 0.005 per sample. Right at 48 kHz (4.16 ms) and wrong at 96 kHz:
+# must fail glide only.
+filter m_fixedsmooth.ember
+rates 48000 96000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+expect glide FAIL
+check response signal=ms Cutoff=50,1000 Q=0.7071,2 tol_db=0.001 tol_deg=0.01
+check dc max_dbfs=-100
+check stability seconds=1
+check blocks
+check channels
+check reload
+check glide param=Cutoff tau_ms=4.156 tol=0.08

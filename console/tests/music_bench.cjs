@@ -102,7 +102,7 @@ async function bench(modulePath) {
     M.HEAPU8.set(bytes, p);
     return M._ec_load(bytes.length, flags);
   }
-  function fresh() { M._ec_set_limits(1000000, 10000000, 256); M._ec_set_seed(0xC0FFEE); }
+  function fresh() { M._ec_set_limits(2000000, 10000000, 256); M._ec_set_seed(0xC0FFEE); }
   // mean ms per tick over `n` ticks of a loaded cart, plus the worst tick
   function ticks(mask, n) {
     let sum = 0, worst = 0;
