@@ -18,9 +18,38 @@ fn clamp_ball_speed(b: i64) {
     }
 }
 
+// The one contact law of the table. (nx, ny) points from the surface to the ball, (sx, sy) is the speed of the surface.
+// Rubber gives back less of a fast hit than of a slow one; friction acts on the slip between the ball's skin and the surface
+// and can at most stop it (2/7 of the slip for a solid ball), so what the ball loses along the wall it gains as spin and
+// nothing here ever adds energy. Returns the speed of the hit into the surface, 0 when the ball was already leaving.
+fn bounce(b: i64, nx: i64, ny: i64, rest: i64, mu: i64, sx: i64, sy: i64) -> i64 {
+    let rx: i64 = balls[b].vx - sx;
+    let ry: i64 = balls[b].vy - sy;
+    let vn: i64 = (rx * nx + ry * ny) >> 8;
+    if (vn >= 0) { return 0; }
+    let hit: i64 = -vn;
+    let mut e: i64 = 0;
+    if (hit >= REST_MIN) { e = max_i64(rest + g_rub - ((hit * REST_FADE) >> 8), 40); }
+    let jn: i64 = hit + ((hit * e) >> 8);
+    let slip: i64 = ((ry * nx - rx * ny) >> 8) - balls[b].spin;
+    let cap: i64 = (jn * mu) >> 8;
+    let jt: i64 = clamp_i64(-(slip * 2) / 7, -cap, cap);
+    balls[b].spin -= (jt * 5) / 2;
+    balls[b].vx += (nx * jn - ny * jt + 128) >> 8;
+    balls[b].vy += (ny * jn + nx * jt + 128) >> 8;
+    return hit;
+}
+
+// A coil fires: push the ball along the normal, thrown sideways by `fan` (of 256).
+fn coil_push(b: i64, nx: i64, ny: i64, power: i64, fan: i64) {
+    let side: i64 = (power * fan) >> 8;
+    balls[b].vx += (nx * power - ny * side + 128) >> 8;
+    balls[b].vy += (ny * power + nx * side + 128) >> 8;
+}
+
 // Collide ball `b` against line segment (x1,y1)-(x2,y2) with radius `seg_r` (0 for thin walls).
-// Returns 1 if collision resolved, 0 otherwise.
-fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, kick: i64) -> i64 {
+// Returns 1 on contact; g_hit_vn, g_hit_t, g_hit_nx and g_hit_ny then describe it.
+fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, mu: i64) -> i64 {
     let bx: i64 = balls[b].x;
     let by: i64 = balls[b].y;
     let hit_r: i64 = BALL_R + seg_r;
@@ -28,22 +57,18 @@ fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest:
     let abx: i64 = x2 - x1;
     let aby: i64 = y2 - y1;
     let ab2: i64 = abx * abx + aby * aby;
+    let dot: i64 = (bx - x1) * abx + (by - y1) * aby;
+    let mut t: i64 = 0;
     let mut cx: i64 = x1;
     let mut cy: i64 = y1;
-    if (ab2 > 0) {
-        let apx: i64 = bx - x1;
-        let apy: i64 = by - y1;
-        let dot: i64 = apx * abx + apy * aby;
-        if (dot <= 0) {
-            cx = x1; cy = y1;
-        } else if (dot >= ab2) {
-            cx = x2; cy = y2;
-        } else {
-            // Parameter t in [0..FP]
-            let t_fp: i64 = (dot * FP) / ab2;
-            cx = x1 + (abx * t_fp) / FP;
-            cy = y1 + (aby * t_fp) / FP;
-        }
+    if (dot >= ab2) {
+        t = FP;
+        cx = x2;
+        cy = y2;
+    } else if (dot > 0) {
+        t = (dot * FP) / ab2;
+        cx = x1 + ((abx * t) >> 8);
+        cy = y1 + ((aby * t) >> 8);
     }
 
     let dx: i64 = bx - cx;
@@ -64,22 +89,21 @@ fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest:
     balls[b].x += (nx * pen) / FP;
     balls[b].y += (ny * pen) / FP;
 
-    let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-    if (vn < 0) {
-        let imp: i64 = -((FP + rest) * vn) / FP;
-        balls[b].vx += (nx * imp) / FP;
-        balls[b].vy += (ny * imp) / FP;
-    }
-    if (kick > 0) {
-        // Active kicker (slingshot / target kick)
-        let new_vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-        if (new_vn < kick) {
-            let add: i64 = kick - new_vn;
-            balls[b].vx += (nx * add) / FP;
-            balls[b].vy += (ny * add) / FP;
-        }
-    }
+    g_hit_t = t;
+    g_hit_nx = nx;
+    g_hit_ny = ny;
+    g_hit_vn = bounce(b, nx, ny, rest, mu, 0, 0);
     return 1;
+}
+
+// A slingshot was struck hard enough: its coil pushes the rubber out. The middle of the rubber moves most, the ends hardly,
+// and off the middle the rubber stands at a slant, so the ball is thrown towards the nearer post.
+fn fire_sling(b: i64, side: i64) {
+    let u: i64 = g_hit_t - 128;
+    let mut power: i64 = (SLING_KICK * (256 - ((u * u * SLING_ENDS) >> 14))) >> 8;
+    power = ((power * (256 + g_trim[side])) >> 8) + rnd(17) - 8;
+    let fan: i64 = ((side == 0 ? u : -u) * SLING_FAN) / 128 + rnd(13) - 6;
+    coil_push(b, g_hit_nx, g_hit_ny, power, fan);
 }
 
 // Collide ball `b` against left (side=0) or right (side=1) tapered rotating flipper.
@@ -139,37 +163,21 @@ fn collide_flipper(b: i64, side: i64) {
     balls[b].y += (ny * pen) / FP;
 
     // Surface velocity of flipper contact point Q due to angular sweep w (ANG_FULL / substep)
-    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; 1.25x snap boost when swinging up!
+    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; a rising bat hits 1.25x as hard as its speed says
     let r_fp: i64 = (len_fp * u_fp) / FP;
     let mut vsx: i64 = 0;
     let mut vsy: i64 = 0;
     if (w != 0) {
-        let boost: i64 = (w < 0) ? 165 : 96;
+        let boost: i64 = (w < 0) ? 125 : 96;
         // Left:  r = (+r*ca, +r*sa) -> dr/da = (-r*sa, +r*ca)
         // Right: r = (-r*ca, +r*sa) -> dr/da = (+r*sa, +r*ca)
         vsx = (-dir * sa * r_fp * w * boost) / (FP * 163 * 100);
         vsy = (ca * r_fp * w * boost) / (FP * 163 * 100);
     }
 
-    let rvx: i64 = balls[b].vx - vsx;
-    let rvy: i64 = balls[b].vy - vsy;
-    let rvn: i64 = (rvx * nx + rvy * ny) / FP;
-    if (rvn < 0) {
-        // Soft restitution when cradling (w==0), crisp lively transfer when swinging up (w<0)
-        let rest: i64 = (w < 0) ? 140 : 72;
-        let imp: i64 = -((FP + rest) * rvn) / FP;
-        balls[b].vx += (nx * imp) / FP;
-        balls[b].vy += (ny * imp) / FP;
-
-        // Slight spin/carry along blade tangent when striking hard
-        if (w < 0 && u_fp > 40) {
-            balls[b].vx += vsx / 5;
-            balls[b].vy += vsy / 5;
-            if (g_mode == M_PLAY && abs_i64(rvn) > 85) {
-                burst_sparks(qx, qy, 4, SPARK, AMBER, 160);
-            }
-        }
-    }
+    // Soft rubber when cradling (w == 0), crisp lively transfer when swinging up (w < 0)
+    let struck: i64 = bounce(b, nx, ny, (w < 0) ? 172 : 96, MU_RUBBER, vsx, vsy);
+    if (struck > 85 && w < 0 && u_fp > 40 && g_mode == M_PLAY) { burst_sparks(qx, qy, 4, SPARK, AMBER, 160); }
 }
 
 // Collide ball `b` against the 3 Forge Pop Bumpers.
@@ -198,18 +206,10 @@ fn collide_bumpers(b: i64) {
         balls[b].x += (nx * pen) / FP;
         balls[b].y += (ny * pen) / FP;
 
-        if (g_tilted) {
-            let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-            if (vn < 0) {
-                let imp: i64 = -((FP + 140) * vn) / FP;
-                balls[b].vx += (nx * imp) / FP;
-                balls[b].vy += (ny * imp) / FP;
-            }
-        } else {
-            // Energetic radial pop + tiny jitter so balls never loop infinitely
-            let jit: i64 = rnd(25) - 12;
-            balls[b].vx = (nx * BUMPER_KICK) / FP + jit;
-            balls[b].vy = (ny * BUMPER_KICK) / FP;
+        bounce(b, nx, ny, 170, MU_RUBBER, 0, 0);
+        if (!g_tilted) {
+            // The ring snaps down on the ball: a push straight out, a little different every time
+            coil_push(b, nx, ny, ((BUMPER_KICK * (256 + g_trim[2 + i])) >> 8) + rnd(21) - 10, rnd(17) - 8);
             bumpers[i].flash = 14;
             bumpers[i].ring = 1;
             bumpers[i].hits += 1;
@@ -234,8 +234,8 @@ fn collide_targets(b: i64) {
     if (bx > 118 * FP) {
         for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
             if (drops[i].state == 0) { continue; }
-            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
-            if (hit == 1 && !g_tilted) {
+            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 180, MU_RUBBER);
+            if (hit == 1 && g_hit_vn >= TARGET_MIN && !g_tilted) {
                 drops[i].state = 0;
                 drops[i].flash = 16;
                 let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
@@ -263,8 +263,8 @@ fn collide_targets(b: i64) {
     // 2. Left Forge Rune Targets -> lighting all 3 activates Left Outlane Kickback!
     if (bx < 24 * FP) {
         for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
-            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
-            if (hit == 1 && !g_tilted) {
+            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 190, MU_RUBBER);
+            if (hit == 1 && g_hit_vn >= TARGET_MIN && ltgts[j].flash <= 10 && !g_tilted) {
                 let was: i64 = ltgts[j].state;
                 ltgts[j].state = 1;
                 ltgts[j].flash = 16;
@@ -355,6 +355,7 @@ fn check_sensors(b: i64) {
             balls[b].y = 114 * FP;
             balls[b].vx = 0;
             balls[b].vy = 0;
+            balls[b].spin = 0;
             balls[b].locked_t = 26;
             g_crucible_cd = 55;
             g_crucible_flash = 26;

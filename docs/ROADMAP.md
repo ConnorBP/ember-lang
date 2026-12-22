@@ -2577,3 +2577,8 @@ forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan
 4. **User decision: the scoreboard.** Typical scores fall by 35 to 70 %, and scores posted from the old table may come from the
    endless lane. Recommended: a fresh board; the alternative is to clear the old one. Until then the board stays as it is.
 5. The user plays it on the web and on the handheld and judges the feel.
+
+**Status 2026-12-22:** items 1 to 3 are built on `feat/pinball-physics` (seed fix and physics as two commits, not pushed). With 600 games for each of four
+simulated players the share of balls that fly the same lap twice fell from 28.6 % (casual) and 37.4 % (practiced) to 0.9 % and 1.0 %, hung games from 19 to 46 % to 0 to 0.5 %, and a tick costs 183,000
+units on the module (was 285,000; worst 286,000, was 454,000). `pinball_test.cjs` runs in wave 2 of the web gate. Open: the scoreboard decision (4) and the feel check (5); the aarch64/QEMU
+frame-hash run was not done here (the pin `e122175c` comes from the x64 build).

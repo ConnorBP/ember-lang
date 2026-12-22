@@ -76,15 +76,37 @@ const FLIP_R_BASE: i64 = 3 * FP;
 const FLIP_R_TIP: i64 = 2 * FP;
 const FLIP_ANG_DOWN: i64 = 80;     // +28.1 deg below horizontal
 const FLIP_ANG_UP: i64 = -86;      // -30.2 deg above horizontal
-const FLIP_UP_STEP: i64 = 42;      // angular speed per frame raising (~4 frames full sweep)
+// Raising: the coil speeds the bat up from rest, so a ball lying on the blade is carried and leaves in mid-stroke. In angle
+// units a substep: 5, 7, 9 ... 16, a full sweep in 13 substeps (54 ms).
+const FLIP_START: i64 = 5;
+const FLIP_GAIN: i64 = 2;
+const FLIP_TOP: i64 = 16;
 const FLIP_DN_STEP: i64 = 28;      // angular speed per frame lowering (~6 frames return)
 
 // ---- sub-stepped physics tuning ----
 const SUBSTEPS: i64 = 4;           // 240 Hz collision solver -> zero tunneling
 const GRAV_SUB: i64 = 2;           // downward accel per substep (~1.0s full-table drop)
 const MAX_SPD_SUB: i64 = 560;      // ~2.19 px/substep (< half ball radius -> zero tunneling)
-const BUMPER_KICK: i64 = 310;      // strong radial pop kick (FP/substep)
-const SLING_KICK: i64 = 285;       // snappy angled slingshot kick (FP/substep)
+const BUMPER_KICK: i64 = 215;      // coil push of a pop bumper, on top of the rubber's own bounce
+const SLING_KICK: i64 = 225;       // coil push of a slingshot struck in the middle of its rubber
+const SLING_MIN: i64 = 34;         // a slingshot fires only when struck at least this hard (FP/substep into the rubber)
+const SLING_POST: i64 = 112;       // no coil within 1/16 of either end: that is the post (g_hit_t - 128)
+const SLING_ENDS: i64 = 100;       // push lost at the very end of the rubber, of 256 (parabola, 0 in the middle)
+const SLING_FAN: i64 = 30;         // sideways throw at the end of the rubber, of 256 (about 6.7 degrees)
+const TARGET_MIN: i64 = 22;        // a target's switch closes only when struck at least this hard
+
+// ---- rolling, rubber and friction ----
+const DRAG_LIN: i64 = 170;         // speed-proportional loss a tick, of 65536 (0.26 %, about 14 % a second)
+const DRAG_ROLL: i64 = 23000;      // rolling resistance a tick: 0.35 FP/substep, 4.4 % of gravity
+const REST_MIN: i64 = 10;          // slower contacts than this do not bounce: the ball settles and rolls
+const REST_FADE: i64 = 46;         // bounce (of 256) lost for every 256 FP/substep of impact speed: 0.74 slow, 0.53 at 300
+const MU_STEEL: i64 = 18;          // friction 0.07
+const MU_RUBBER: i64 = 64;         // friction 0.25
+const SPIN_FADE: i64 = 24;         // the playfield eats 1/24 of the spin a tick
+
+// ---- this table, tonight: set when a game starts (table_setup) ----
+const LEAN_MAX: i64 = 16;          // sideways gravity a tick, of 256: 16 = 0.8 % of the slope, about 0.1 degree
+const SEARCH_TICKS: i64 = 420;     // 7 s without a switch: the machine looks for its ball
 const KICKBACK_VY: i64 = -440;     // left outlane kickback rescue velocity
 
 // ---- gameplay & scoring rules ----
@@ -109,7 +131,7 @@ const SAV_BEST_MB: i64 = 3;
 const SAV_BEST_MULT: i64 = 4;
 
 // ---- table element limits ----
-const MAX_WALLS: i64 = 40;
+const MAX_WALLS: i64 = 48;
 const MAX_BUMPERS: i64 = 3;
 const MAX_DROPS: i64 = 4;
 const MAX_LTGTS: i64 = 3;
@@ -134,6 +156,9 @@ struct Ball {
     trail_x: i64;
     trail_y: i64;
     hot: i64;             // 1 for golden multiball ember orb
+    spin: i64;            // surface speed of the spin about the upright axis (FP/substep)
+    fx: i64;              // carried fractions of the velocity (1/65536 FP/substep)
+    fy: i64;
 }
 
 struct Bumper {
@@ -243,27 +268,41 @@ global g_mu_tps: i64 = -1;
 global g_mu_arp: i64 = -1;
 global g_mu_drm: i64 = -1;
 
+// The contact found last by collide_segment / bounce
+global g_hit_vn: i64 = 0;          // speed into the surface (0 when the ball was already leaving)
+global g_hit_t: i64 = 0;           // where along the segment, 0..FP
+global g_hit_nx: i64 = 0;
+global g_hit_ny: i64 = 0;
+
+// This table, tonight
+global g_lean: i64 = 6;
+global g_rub: i64 = 0;
+global g_trim: i64[5] = [0, 0, 0, 0, 0];   // left and right slingshot, bumpers 0..2
+global g_search_t: i64 = 0;
+
 // Entity pools
 global g_wall_n: i64 = 0;
 global g_pt_i: i64 = 0;
 global g_pop_i: i64 = 0;
 
 global balls: Ball[2] = [
-    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 },
-    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 }
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0, spin: 0, fx: 0, fy: 0 },
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0, spin: 0, fx: 0, fy: 0 }
 ];
 
-// Structure-of-Arrays wall pool (avoids copying a 40-element struct array per field read)
-global w_x1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_y1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_x2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_y2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_minx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_maxx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_miny: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_maxy: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_rest: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_kind: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+// Structure-of-Arrays wall pool (avoids copying a 48-element struct array per field read)
+global w_x1: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y1: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_x2: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y2: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_minx: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxx: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_miny: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxy: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_rest: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_near_n: i64[2] = [0, 0];          // the walls a ball can reach this tick (built once a tick)
+global g_near: i64[96] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_kind: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
 
 global bumpers: Bumper[3] = [
     Bumper { x: 50, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },
@@ -587,17 +626,17 @@ fn init_table_geometry() {
 
     // 5. Left & Right Inlane/Outlane Dividers + Flipper Feed Guides
     add_wall(20, 188, 20, 218, 140, W_SOLID);        // Left inlane vertical wall
-    add_wall(20, 218, 46, 234, 110, W_SOLID);        // Left flipper feed rail
+    add_wall(20, 214, 46, 230, 110, W_SOLID);        // Left flipper feed rail (flush with the blade's top edge)
     add_wall(125, 188, 125, 218, 140, W_SOLID);      // Right inlane vertical wall
-    add_wall(125, 218, 99, 234, 110, W_SOLID);       // Right flipper feed rail
+    add_wall(125, 214, 99, 230, 110, W_SOLID);       // Right flipper feed rail
 
     // 6. Left Slingshot triangle: active rubber (32,182)-(48,216), passive back/bottom
-    add_wall(32, 182, 48, 216, 180, W_SLING_L);      // Active kicker face
+    add_wall(32, 182, 48, 216, 190, W_SLING_L);      // Active kicker face
     add_wall(32, 182, 32, 208, 130, W_SOLID);        // Left side facing inlane
     add_wall(32, 208, 48, 216, 130, W_SOLID);        // Bottom facing flipper guide
 
     // 7. Right Slingshot triangle: active rubber (113,182)-(97,216), passive back/bottom
-    add_wall(113, 182, 97, 216, 180, W_SLING_R);     // Active kicker face
+    add_wall(113, 182, 97, 216, 190, W_SLING_R);     // Active kicker face
     add_wall(113, 182, 113, 208, 130, W_SOLID);      // Right side facing inlane
     add_wall(113, 208, 97, 216, 130, W_SOLID);       // Bottom facing flipper guide
 
@@ -618,6 +657,13 @@ fn init_table_geometry() {
     // 11. Subtle mid-wall angled cheeks to keep balls active & prevent dead stalls
     add_wall(6, 166, 12, 178, 160, W_SOLID);         // Left lower cheek
     add_wall(139, 172, 132, 182, 160, W_SOLID);      // Right lower cheek
+
+    // 11b. Deflector posts: no ball can balance between the cabinet and the top edge of a target bank
+    add_wall(6, 117, 10, 124, 150, W_SOLID);         // over the rune targets
+    add_wall(16, 157, 6, 166, 150, W_SOLID);         // and under them
+    add_wall(139, 113, 137, 120, 150, W_SOLID);      // over the drop targets,
+    add_wall(137, 120, 129, 165, 150, W_SOLID);      // a back wall 3 px behind them (a fallen target leaves no pocket)
+    add_wall(129, 165, 139, 172, 150, W_SOLID);      // and under them
 
     // 12. 3 Forge Pop Bumpers
     bumpers[0].x = 50;  bumpers[0].y = 86;  bumpers[0].r = 10;
@@ -663,6 +709,9 @@ fn spawn_ball_in_shooter(slot: i64) {
     balls[slot].trail_x = balls[slot].x;
     balls[slot].trail_y = balls[slot].y;
     balls[slot].hot = 0;
+    balls[slot].spin = 0;
+    balls[slot].fx = 0;
+    balls[slot].fy = 0;
 }
 
 fn active_ball_count() -> i64 {
@@ -707,7 +756,18 @@ fn serve_next_ball() {
     }
 }
 
+// No two tables stand quite alike: a hair of sideways lean (never none, so nothing can balance), rubber a touch fresher
+// or older, coils a touch stronger or weaker. Drawn once a game, symmetric about the nominal table.
+fn table_setup() {
+    g_lean = 4 + rnd(LEAN_MAX - 3);
+    if (rnd(2) == 0) { g_lean = -g_lean; }
+    g_rub = rnd(5) - 2;
+    for (let mut i: i64 = 0; i < 5; i += 1) { g_trim[i] = rnd(7) - 3; }
+    g_search_t = 0;
+}
+
 fn reset_new_game() {
+    table_setup();
     g_score = 0;
     g_ball_num = 1;
     g_balls_left = BALLS_PER_GAME;
@@ -726,6 +786,7 @@ fn reset_new_game() {
 
 // Award score (respects TILT and updates Extra Ball & live High Score persistence).
 fn award_score(pts: i64, bonus_add: i64, wx: i64, wy: i64, show_pop: bool) {
+    g_search_t = 0;
     if (g_tilted || g_mode != M_PLAY) { return; }
     g_score += pts;
     g_bonus += bonus_add;
@@ -776,6 +837,7 @@ fn trigger_multiball() {
     balls[slot].trail_x = balls[slot].x;
     balls[slot].trail_y = balls[slot].y;
     balls[slot].hot = 1;
+    balls[slot].spin = 0;
     g_multiball = true;
     g_mb_count += 1;
     if (g_mb_count > g_best_mb) {
@@ -1144,9 +1206,38 @@ fn clamp_ball_speed(b: i64) {
     }
 }
 
+// The one contact law of the table. (nx, ny) points from the surface to the ball, (sx, sy) is the speed of the surface.
+// Rubber gives back less of a fast hit than of a slow one; friction acts on the slip between the ball's skin and the surface
+// and can at most stop it (2/7 of the slip for a solid ball), so what the ball loses along the wall it gains as spin and
+// nothing here ever adds energy. Returns the speed of the hit into the surface, 0 when the ball was already leaving.
+fn bounce(b: i64, nx: i64, ny: i64, rest: i64, mu: i64, sx: i64, sy: i64) -> i64 {
+    let rx: i64 = balls[b].vx - sx;
+    let ry: i64 = balls[b].vy - sy;
+    let vn: i64 = (rx * nx + ry * ny) >> 8;
+    if (vn >= 0) { return 0; }
+    let hit: i64 = -vn;
+    let mut e: i64 = 0;
+    if (hit >= REST_MIN) { e = max_i64(rest + g_rub - ((hit * REST_FADE) >> 8), 40); }
+    let jn: i64 = hit + ((hit * e) >> 8);
+    let slip: i64 = ((ry * nx - rx * ny) >> 8) - balls[b].spin;
+    let cap: i64 = (jn * mu) >> 8;
+    let jt: i64 = clamp_i64(-(slip * 2) / 7, -cap, cap);
+    balls[b].spin -= (jt * 5) / 2;
+    balls[b].vx += (nx * jn - ny * jt + 128) >> 8;
+    balls[b].vy += (ny * jn + nx * jt + 128) >> 8;
+    return hit;
+}
+
+// A coil fires: push the ball along the normal, thrown sideways by `fan` (of 256).
+fn coil_push(b: i64, nx: i64, ny: i64, power: i64, fan: i64) {
+    let side: i64 = (power * fan) >> 8;
+    balls[b].vx += (nx * power - ny * side + 128) >> 8;
+    balls[b].vy += (ny * power + nx * side + 128) >> 8;
+}
+
 // Collide ball `b` against line segment (x1,y1)-(x2,y2) with radius `seg_r` (0 for thin walls).
-// Returns 1 if collision resolved, 0 otherwise.
-fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, kick: i64) -> i64 {
+// Returns 1 on contact; g_hit_vn, g_hit_t, g_hit_nx and g_hit_ny then describe it.
+fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest: i64, mu: i64) -> i64 {
     let bx: i64 = balls[b].x;
     let by: i64 = balls[b].y;
     let hit_r: i64 = BALL_R + seg_r;
@@ -1154,22 +1245,18 @@ fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest:
     let abx: i64 = x2 - x1;
     let aby: i64 = y2 - y1;
     let ab2: i64 = abx * abx + aby * aby;
+    let dot: i64 = (bx - x1) * abx + (by - y1) * aby;
+    let mut t: i64 = 0;
     let mut cx: i64 = x1;
     let mut cy: i64 = y1;
-    if (ab2 > 0) {
-        let apx: i64 = bx - x1;
-        let apy: i64 = by - y1;
-        let dot: i64 = apx * abx + apy * aby;
-        if (dot <= 0) {
-            cx = x1; cy = y1;
-        } else if (dot >= ab2) {
-            cx = x2; cy = y2;
-        } else {
-            // Parameter t in [0..FP]
-            let t_fp: i64 = (dot * FP) / ab2;
-            cx = x1 + (abx * t_fp) / FP;
-            cy = y1 + (aby * t_fp) / FP;
-        }
+    if (dot >= ab2) {
+        t = FP;
+        cx = x2;
+        cy = y2;
+    } else if (dot > 0) {
+        t = (dot * FP) / ab2;
+        cx = x1 + ((abx * t) >> 8);
+        cy = y1 + ((aby * t) >> 8);
     }
 
     let dx: i64 = bx - cx;
@@ -1190,22 +1277,21 @@ fn collide_segment(b: i64, x1: i64, y1: i64, x2: i64, y2: i64, seg_r: i64, rest:
     balls[b].x += (nx * pen) / FP;
     balls[b].y += (ny * pen) / FP;
 
-    let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-    if (vn < 0) {
-        let imp: i64 = -((FP + rest) * vn) / FP;
-        balls[b].vx += (nx * imp) / FP;
-        balls[b].vy += (ny * imp) / FP;
-    }
-    if (kick > 0) {
-        // Active kicker (slingshot / target kick)
-        let new_vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-        if (new_vn < kick) {
-            let add: i64 = kick - new_vn;
-            balls[b].vx += (nx * add) / FP;
-            balls[b].vy += (ny * add) / FP;
-        }
-    }
+    g_hit_t = t;
+    g_hit_nx = nx;
+    g_hit_ny = ny;
+    g_hit_vn = bounce(b, nx, ny, rest, mu, 0, 0);
     return 1;
+}
+
+// A slingshot was struck hard enough: its coil pushes the rubber out. The middle of the rubber moves most, the ends hardly,
+// and off the middle the rubber stands at a slant, so the ball is thrown towards the nearer post.
+fn fire_sling(b: i64, side: i64) {
+    let u: i64 = g_hit_t - 128;
+    let mut power: i64 = (SLING_KICK * (256 - ((u * u * SLING_ENDS) >> 14))) >> 8;
+    power = ((power * (256 + g_trim[side])) >> 8) + rnd(17) - 8;
+    let fan: i64 = ((side == 0 ? u : -u) * SLING_FAN) / 128 + rnd(13) - 6;
+    coil_push(b, g_hit_nx, g_hit_ny, power, fan);
 }
 
 // Collide ball `b` against left (side=0) or right (side=1) tapered rotating flipper.
@@ -1265,37 +1351,21 @@ fn collide_flipper(b: i64, side: i64) {
     balls[b].y += (ny * pen) / FP;
 
     // Surface velocity of flipper contact point Q due to angular sweep w (ANG_FULL / substep)
-    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; 1.25x snap boost when swinging up!
+    // Radius arm r_fp = u_fp * FLIP_LEN; 2*pi/1024 ~= 1/163; a rising bat hits 1.25x as hard as its speed says
     let r_fp: i64 = (len_fp * u_fp) / FP;
     let mut vsx: i64 = 0;
     let mut vsy: i64 = 0;
     if (w != 0) {
-        let boost: i64 = (w < 0) ? 165 : 96;
+        let boost: i64 = (w < 0) ? 125 : 96;
         // Left:  r = (+r*ca, +r*sa) -> dr/da = (-r*sa, +r*ca)
         // Right: r = (-r*ca, +r*sa) -> dr/da = (+r*sa, +r*ca)
         vsx = (-dir * sa * r_fp * w * boost) / (FP * 163 * 100);
         vsy = (ca * r_fp * w * boost) / (FP * 163 * 100);
     }
 
-    let rvx: i64 = balls[b].vx - vsx;
-    let rvy: i64 = balls[b].vy - vsy;
-    let rvn: i64 = (rvx * nx + rvy * ny) / FP;
-    if (rvn < 0) {
-        // Soft restitution when cradling (w==0), crisp lively transfer when swinging up (w<0)
-        let rest: i64 = (w < 0) ? 140 : 72;
-        let imp: i64 = -((FP + rest) * rvn) / FP;
-        balls[b].vx += (nx * imp) / FP;
-        balls[b].vy += (ny * imp) / FP;
-
-        // Slight spin/carry along blade tangent when striking hard
-        if (w < 0 && u_fp > 40) {
-            balls[b].vx += vsx / 5;
-            balls[b].vy += vsy / 5;
-            if (g_mode == M_PLAY && abs_i64(rvn) > 85) {
-                burst_sparks(qx, qy, 4, SPARK, AMBER, 160);
-            }
-        }
-    }
+    // Soft rubber when cradling (w == 0), crisp lively transfer when swinging up (w < 0)
+    let struck: i64 = bounce(b, nx, ny, (w < 0) ? 172 : 96, MU_RUBBER, vsx, vsy);
+    if (struck > 85 && w < 0 && u_fp > 40 && g_mode == M_PLAY) { burst_sparks(qx, qy, 4, SPARK, AMBER, 160); }
 }
 
 // Collide ball `b` against the 3 Forge Pop Bumpers.
@@ -1324,18 +1394,10 @@ fn collide_bumpers(b: i64) {
         balls[b].x += (nx * pen) / FP;
         balls[b].y += (ny * pen) / FP;
 
-        if (g_tilted) {
-            let vn: i64 = (balls[b].vx * nx + balls[b].vy * ny) / FP;
-            if (vn < 0) {
-                let imp: i64 = -((FP + 140) * vn) / FP;
-                balls[b].vx += (nx * imp) / FP;
-                balls[b].vy += (ny * imp) / FP;
-            }
-        } else {
-            // Energetic radial pop + tiny jitter so balls never loop infinitely
-            let jit: i64 = rnd(25) - 12;
-            balls[b].vx = (nx * BUMPER_KICK) / FP + jit;
-            balls[b].vy = (ny * BUMPER_KICK) / FP;
+        bounce(b, nx, ny, 170, MU_RUBBER, 0, 0);
+        if (!g_tilted) {
+            // The ring snaps down on the ball: a push straight out, a little different every time
+            coil_push(b, nx, ny, ((BUMPER_KICK * (256 + g_trim[2 + i])) >> 8) + rnd(21) - 10, rnd(17) - 8);
             bumpers[i].flash = 14;
             bumpers[i].ring = 1;
             bumpers[i].hits += 1;
@@ -1360,8 +1422,8 @@ fn collide_targets(b: i64) {
     if (bx > 118 * FP) {
         for (let mut i: i64 = 0; i < MAX_DROPS; i += 1) {
             if (drops[i].state == 0) { continue; }
-            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 175, g_tilted ? 0 : 150);
-            if (hit == 1 && !g_tilted) {
+            let hit: i64 = collide_segment(b, drops[i].x1, drops[i].y1, drops[i].x2, drops[i].y2, FP, 180, MU_RUBBER);
+            if (hit == 1 && g_hit_vn >= TARGET_MIN && !g_tilted) {
                 drops[i].state = 0;
                 drops[i].flash = 16;
                 let mx: i64 = (drops[i].x1 + drops[i].x2) / 2;
@@ -1389,8 +1451,8 @@ fn collide_targets(b: i64) {
     // 2. Left Forge Rune Targets -> lighting all 3 activates Left Outlane Kickback!
     if (bx < 24 * FP) {
         for (let mut j: i64 = 0; j < MAX_LTGTS; j += 1) {
-            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 170, g_tilted ? 0 : 140);
-            if (hit == 1 && !g_tilted) {
+            let hit: i64 = collide_segment(b, ltgts[j].x1, ltgts[j].y1, ltgts[j].x2, ltgts[j].y2, FP, 190, MU_RUBBER);
+            if (hit == 1 && g_hit_vn >= TARGET_MIN && ltgts[j].flash <= 10 && !g_tilted) {
                 let was: i64 = ltgts[j].state;
                 ltgts[j].state = 1;
                 ltgts[j].flash = 16;
@@ -1481,6 +1543,7 @@ fn check_sensors(b: i64) {
             balls[b].y = 114 * FP;
             balls[b].vx = 0;
             balls[b].vy = 0;
+            balls[b].spin = 0;
             balls[b].locked_t = 26;
             g_crucible_cd = 55;
             g_crucible_flash = 26;
@@ -1675,6 +1738,62 @@ fn handle_drain(b: i64) {
     }
 }
 
+// The slow forces, once a tick: rolling resistance and drag against the motion, the lean of the table sideways, spin dying away.
+// They are far smaller than one velocity unit, so each ball carries the fractions over to the next tick.
+fn roll_ball(b: i64) {
+    let vx: i64 = balls[b].vx;
+    let vy: i64 = balls[b].vy;
+    let sp: i64 = isqrt(vx * vx + vy * vy);
+    let k: i64 = DRAG_LIN + DRAG_ROLL / max_i64(sp, 24);
+    let fx: i64 = balls[b].fx - vx * k + g_lean * 256;
+    let fy: i64 = balls[b].fy - vy * k;
+    let dx: i64 = fx >> 16;
+    let dy: i64 = fy >> 16;
+    balls[b].vx = vx + dx;
+    balls[b].vy = vy + dy;
+    balls[b].fx = fx - dx * 65536;
+    balls[b].fy = fy - dy * 65536;
+    balls[b].spin -= balls[b].spin / SPIN_FADE;
+}
+
+// The walls ball `b` can touch in the substeps of this tick: its box grown by a tick of travel at top speed.
+fn near_walls(b: i64) {
+    let pad: i64 = BALL_R + 128 + SUBSTEPS * MAX_SPD_SUB + 4 * FP;
+    let x0: i64 = balls[b].x - pad;
+    let x1: i64 = balls[b].x + pad;
+    let y0: i64 = balls[b].y - pad;
+    let y1: i64 = balls[b].y + pad;
+    let mut n: i64 = b * MAX_WALLS;
+    for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+        if (y1 < w_miny[w] || y0 > w_maxy[w] || x1 < w_minx[w] || x0 > w_maxx[w]) { continue; }
+        g_near[n] = w;
+        n += 1;
+    }
+    g_near_n[b] = n - b * MAX_WALLS;
+}
+
+// Every real machine does this: no switch has closed for a while, so it fires its coils to find the ball. It never happens
+// while the player holds a flipper up (a cradled ball is not lost) or while a ball waits on the plunger or in the crucible.
+fn ball_search(holding: bool) {
+    g_search_t += 1;
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 0) { continue; }
+        if (balls[b].in_shooter == 1 || balls[b].locked_t > 0 || (holding && balls[b].y > 200 * FP)) { g_search_t = 0; }
+    }
+    if (g_search_t < SEARCH_TICKS) { return; }
+    g_search_t = SEARCH_TICKS - 90;
+    g_sling_l_flash = 8;
+    g_sling_r_flash = 8;
+    g_shake = max_i64(g_shake, 4);
+    for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
+        if (balls[b].active == 1) {
+            balls[b].vx += rnd(161) - 80;
+            balls[b].vy -= 110 + rnd(60);
+        }
+    }
+    if (g_mode == M_PLAY) { sfx_slingshot(); }
+}
+
 // Main per-frame physics update: timers, flippers, plunger, 5 substeps, spinner, drain.
 fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bool) {
     // Cooldowns & animations
@@ -1740,16 +1859,15 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
     }
 
     update_plunger(plunge_btn);
+    ball_search(lf || rf);
 
-    // Save trail positions & apply gentle per-frame rolling drag once per frame
+    // Save trail positions, apply the slow forces and list the walls in reach, once a tick
     for (let mut b: i64 = 0; b < MAX_BALLS; b += 1) {
         if (balls[b].active == 1) {
             balls[b].trail_x = balls[b].x;
             balls[b].trail_y = balls[b].y;
-            if (balls[b].in_shooter == 0 && balls[b].locked_t == 0) {
-                balls[b].vx -= balls[b].vx / 256;
-                balls[b].vy -= balls[b].vy / 256;
-            }
+            if (balls[b].locked_t == 0 && balls[b].in_shooter == 0) { roll_ball(b); }
+            near_walls(b);
         }
     }
 
@@ -1768,14 +1886,13 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
     }
 
     // ---- 5-SUBSTEP COLLISION & KINEMATICS LOOP ----
-    let l_sub_step: i64 = FLIP_UP_STEP / SUBSTEPS + 1;
     let dn_sub_step: i64 = FLIP_DN_STEP / SUBSTEPS + 1;
 
     for (let mut sub: i64 = 0; sub < SUBSTEPS; sub += 1) {
         // Advance flipper angles smoothly per substep so blades never sweep through a ball
         let old_la: i64 = g_lflip_ang;
         if (lf) {
-            g_lflip_ang = max_i64(FLIP_ANG_UP, g_lflip_ang - l_sub_step);
+            g_lflip_ang = max_i64(FLIP_ANG_UP, g_lflip_ang - clamp_i64(FLIP_GAIN - g_lflip_w, FLIP_START, FLIP_TOP));
         } else {
             g_lflip_ang = min_i64(FLIP_ANG_DOWN, g_lflip_ang + dn_sub_step);
         }
@@ -1783,7 +1900,7 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
 
         let old_ra: i64 = g_rflip_ang;
         if (rf) {
-            g_rflip_ang = max_i64(FLIP_ANG_UP, g_rflip_ang - l_sub_step);
+            g_rflip_ang = max_i64(FLIP_ANG_UP, g_rflip_ang - clamp_i64(FLIP_GAIN - g_rflip_w, FLIP_START, FLIP_TOP));
         } else {
             g_rflip_ang = min_i64(FLIP_ANG_DOWN, g_rflip_ang + dn_sub_step);
         }
@@ -1813,6 +1930,9 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
                 if (balls[b].x < 134 * FP) {
                     balls[b].in_shooter = 0;
                 }
+            } else if (balls[b].x > (SHOOT_DIV_X + 2) * FP && balls[b].y > 70 * FP) {
+                // A ball found in the lane is a lane ball, however it got there: the plunger can always serve it again
+                balls[b].in_shooter = 1;
             }
 
             // Static walls & slingshots (SoA + Y-first AABB broadphase reject)
@@ -1823,15 +1943,16 @@ fn step_physics(left_btn: bool, right_btn: bool, plunge_btn: bool, nudge_tap: bo
             let by_lo: i64 = by - r_pad;
             let bx_hi: i64 = bx + r_pad;
             let bx_lo: i64 = bx - r_pad;
-            for (let mut w: i64 = 0; w < g_wall_n; w += 1) {
+            for (let mut q: i64 = 0; q < g_near_n[b]; q += 1) {
+                let w: i64 = g_near[b * MAX_WALLS + q];
                 if (by_hi < w_miny[w] || by_lo > w_maxy[w]) { continue; }
                 if (bx_hi < w_minx[w] || bx_lo > w_maxx[w]) { continue; }
                 let wk: i64 = w_kind[w];
                 if (wk == W_ONEWAY && balls[b].in_shooter == 1) { continue; }
 
-                let kick: i64 = ((wk == W_SLING_L || wk == W_SLING_R) && !g_tilted) ? SLING_KICK : 0;
-                let hit: i64 = collide_segment(b, w_x1[w], w_y1[w], w_x2[w], w_y2[w], 0, w_rest[w], kick);
-                if (hit == 1 && kick > 0) {
+                let hit: i64 = collide_segment(b, w_x1[w], w_y1[w], w_x2[w], w_y2[w], 0, w_rest[w], (wk == W_SLING_L || wk == W_SLING_R) ? MU_RUBBER : MU_STEEL);
+                if (hit == 1 && (wk == W_SLING_L || wk == W_SLING_R) && !g_tilted && g_hit_vn >= SLING_MIN && abs_i64(g_hit_t - 128) <= SLING_POST) {
+                    fire_sling(b, (wk == W_SLING_L) ? 0 : 1);
                     if (wk == W_SLING_L) { g_sling_l_flash = 12; }
                     else { g_sling_r_flash = 12; }
                     g_shake = max_i64(g_shake, 3);
@@ -2948,6 +3069,7 @@ fn setup_title_demo() {
     g_multiball = false;
     g_mult = 2;
     g_save_t = 0;
+    table_setup();
     clear_fx();
     reset_targets_and_lanes();
     balls[0].active = 1;

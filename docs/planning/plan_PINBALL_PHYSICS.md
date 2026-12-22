@@ -1,7 +1,8 @@
 # plan_PINBALL_PHYSICS: a real table under Ember Pinball
 
-Status: design, 2026-12-22, branch `feat/pinball-physics`. The model below is prototyped and measured; it is not yet in the
-cart. The prototype is a patch on the cart's part files, `/home/connor/music_work/pinball/prototype.patch` (it applies to
+Status: built, 2026-12-22, branch `feat/pinball-physics` (the seed fix and the physics are two commits; the board is not
+decided, the feel not yet judged). The cart holds the prototype below unchanged (its 600-game runs reproduce exactly on the committed cart:
+`/home/connor/music_work/pinball/after_final.txt`; the tests of section 8 are in `console/tests/pinball_test.cjs`). The prototype is a patch on the cart's part files, `/home/connor/music_work/pinball/prototype.patch` (it applies to
 2c27980a with `git apply`), and every number here comes from it or from today's cart. The measuring harness is committed:
 `console/tests/pinball_bots/`.
 
@@ -198,7 +199,7 @@ restarts from it. So every cart plays the same numbers at every start.
 
 ## 8. Tests: `console/tests/pinball_test.cjs`
 
-The harness holds the checks and the controls; the test only states limits. It is about 30 s, on the translated cart
+The harness holds the checks and the controls; the test only states limits. It is about 100 s, on the translated cart
 (`ember_js.cjs`, an Ember to JavaScript translator for this subset, 30 to 150 times faster than the module), and it proves
 that translation first. Each control puts one old fault back into the new cart and must fail its check.
 
@@ -219,7 +220,7 @@ that translation first. Each control puts one old fault back into the new cart a
 
 It goes into a wave of `tools/check_console_web.sh` next to `updraft_test`, with its `PASS` line checked.
 
-## 9. Order of work
+## 9. Order of work (items 1 to 3 done 2026-12-22; the gate line is `wave2_pinball`)
 
 1. Native seed (section 7), its own commit.
 2. The cart: apply the prototype patch (measured, but not yet reviewed by anyone), bundle, `pinball_test.cjs` and
