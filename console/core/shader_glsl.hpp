@@ -52,7 +52,7 @@ struct GlslOut {
 };
 
 // The worst-case limits of plan 6.2 (first values).
-constexpr int64_t kShaderPixelCostLimit = 5000;
+constexpr int64_t kShaderPixelCostLimit = 8000;   // raised from 5000 for the voxel cart (a ray walk, a sun march and four lamps is about 5,300)
 constexpr int64_t kShaderPixelCostHint = 600;
 constexpr int64_t kShaderFrameCostLimit = 120000000;
 

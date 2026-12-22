@@ -112,7 +112,7 @@ const Bad kBad[] = {
      "    return n as i64;\n"
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
-     4, "steps for one pixel; the limit is 5,000. The loops in lines 4 and 5 multiply: lower one of them"},
+     4, "steps for one pixel; the limit is 8,000. The loops in lines 4 and 5 multiply: lower one of them"},
     {"shade of a number",
      "global speed: i64 = 3;\n"
      "@shader\n"

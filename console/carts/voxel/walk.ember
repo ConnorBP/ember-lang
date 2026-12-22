@@ -1,0 +1,70 @@
+// WALK - a camera and a ray walk through a grid of blocks, in plain Ember. Nothing here is built into the console: it is written with vec3,
+// structs and @grid, runs in a shader on every pixel, and the game calls the same functions to find the block you point at.
+//
+//     let eye: View = view(position, turn, tilt, 70.0, 160.0, 144.0);      // where you stand, where you look (radians), how wide you see
+//     let d: vec3 = ray(eye, x, y);                                       // the direction pixel (x, y) looks in, one long
+//     let h: Hit = walk(world, eye.pos, d, 32.0);                         // the first block that is not 0 on the way, up to 32 blocks
+//
+// A grid is `@grid(w, h, d) global world: u8[w * h * d];` and `world[x, y, z]` is the block in cell (x, y, z): 0 is air. Cell (x, y, z) fills
+// the space from (x, y, z) to (x + 1, y + 1, z + 1). Outside the grid a read gives 0.
+
+// Two small helpers: Ember reads a bare negative number or a `?:` of bare numbers as f64, so write neg(0.5) and sel(c, a, b) for f32.
+fn neg(a: f32) -> f32 { return 0.0 - a; }
+fn sel(c: bool, a: f32, b: f32) -> f32 { if (c) { return a; } return b; }
+
+struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }
+
+// What walk found. id is 0 when nothing was hit (and then nothing else is meant). side says which face the ray came through:
+// 0 the top, 1 a face towards x, 2 a face towards z, 3 the underside. u and v run 0 to 1 across that face (v is 0 at the top of a side).
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; }
+
+// turn is the direction you look in, in radians: 0 looks along +z, a quarter turn along +x. tilt looks up (positive) or down. wide is the field of view
+// across the screen in degrees, and w and h are the size of the picture, in pixels, that the rays go through.
+fn view(pos: vec3, turn: f32, tilt: f32, wide: f32, w: f32, h: f32) -> View {
+    let s: f32 = sin(turn);
+    let c: f32 = cos(turn);
+    let p: f32 = sin(tilt);
+    let q: f32 = cos(tilt);
+    let f: vec3 = vec3(s * q, p, c * q);
+    let r: vec3 = vec3(c, 0.0, 0.0 - s);
+    let u: vec3 = vec3(0.0 - s * p, q, 0.0 - c * p);
+    return View { pos: pos, front: f, right: r, up: u, zoom: tan(wide * 0.00872665) / (w * 0.5), mid_x: w * 0.5, mid_y: h * 0.5 };
+}
+
+// the direction pixel (x, y) looks in (of length 1)
+fn ray(e: View, x: f32, y: f32) -> vec3 {
+    let d: vec3 = e.front + e.right * ((x + 0.5 - e.mid_x) * e.zoom) + e.up * ((e.mid_y - y - 0.5) * e.zoom);
+    return normalize(d);
+}
+
+// Walks from `from` along `dir` (one long) through the grid and stops at the first block that is not 0, or after `reach` blocks.
+// The walk steps from cell to cell: at each step it crosses the nearest of the next x, y or z plane, which is the one with the smallest t.
+fn walk(w: u8[], from: vec3, dir: vec3, reach: f32) -> Hit {
+    let mut x: i64 = floor(from.x) as i64;
+    let mut y: i64 = floor(from.y) as i64;
+    let mut z: i64 = floor(from.z) as i64;
+    let ix: f32 = 1.0 / max(abs(dir.x), 0.000001);                      // how far along the ray one whole cell in x is, in y and in z
+    let iy: f32 = 1.0 / max(abs(dir.y), 0.000001);
+    let iz: f32 = 1.0 / max(abs(dir.z), 0.000001);
+    let mut tx: f32 = (dir.x >= 0.0 ? 1.0 - fract(from.x) : fract(from.x)) * ix;    // how far to the next plane in each direction
+    let mut ty: f32 = (dir.y >= 0.0 ? 1.0 - fract(from.y) : fract(from.y)) * iy;
+    let mut tz: f32 = (dir.z >= 0.0 ? 1.0 - fract(from.z) : fract(from.z)) * iz;
+    let mut far: f32 = 0.0;
+    let mut side: i64 = 0;
+    let mut id: i64 = 0;
+    for (let mut i: i64 = 0; i < 64; i += 1) {
+        if (tx < ty && tx < tz) { far = tx; tx += ix; x += dir.x >= 0.0 ? 1 : -1; side = 1; }
+        else if (ty < tz) { far = ty; ty += iy; y += dir.y >= 0.0 ? 1 : -1; side = dir.y >= 0.0 ? 3 : 0; }
+        else { far = tz; tz += iz; z += dir.z >= 0.0 ? 1 : -1; side = 2; }
+        if (far > reach) { break; }
+        id = w[x, y, z] as i64;
+        if (id != 0) { break; }
+    }
+    if (far > reach || id == 0) { return Hit { id: 0, x: x, y: y, z: z, far: reach, side: side, u: 0.0, v: 0.0 }; }
+    let hx: f32 = from.x + dir.x * far - x as f32;                      // where the ray met the cell, inside it
+    let hy: f32 = from.y + dir.y * far - y as f32;
+    let hz: f32 = from.z + dir.z * far - z as f32;
+    let u: f32 = clamp((side == 1) ? hz : hx, 0.0, 0.999);
+    let v: f32 = clamp((side == 1 || side == 2) ? 0.999 - hy : hz, 0.0, 0.999);
+    return Hit { id: id, x: x, y: y, z: z, far: far, side: side, u: u, v: v };
+}

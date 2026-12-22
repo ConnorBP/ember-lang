@@ -1,0 +1,188 @@
+// VOXEL - a block world drawn by the GPU, in Ember. Fly over Cairnlight's island: dig with A, place with B, X and Y pick the block.
+//   left stick   fly            right stick   look            L1 / R1   down / up       SELECT + L1 / R1   time of day
+//   A dig   B place   X / Y block to place   START   a shorter, faster picture (72 rows) and back
+// With no sticks, the D-pad flies and A+D-pad looks. The picture is made by `blocks` in look.ember, which uses walk.ember.
+import "mathx.ember";
+import "art.ember";
+import "places.ember";
+import "world.ember";
+import "island.ember";
+import "walk.ember";
+import "look.ember";
+
+global g_gen: i64 = 0;
+global g_na: i64[100];
+global g_nb: i64[400];
+global g_nwa: i64 = 10;
+global g_nwb: i64 = 18;
+global ready: bool = false;
+
+global rows: i64 = 144;                  // 144 rows, or 72 (START): the shader only works on these
+global px: f32 = 60.5;                   // where you are, in blocks
+global py: f32 = 26.0;
+global pz: f32 = 66.0;
+global turn: f32 = 0.0;                  // radians; 0 looks along +z
+global tilt: f32 = 0.0;
+global hour: f32 = 10.0;
+global pick: i64 = 1;                    // the block B places
+global dig_wait: i64 = 0;
+global tgt_ok: bool = false;             // the block you point at, and the cell in front of its face
+global tgt: i64 = 0;
+global tgt_x: i64 = 0;
+global tgt_y: i64 = 0;
+global tgt_z: i64 = 0;
+global new_x: i64 = 0;
+global new_y: i64 = 0;
+global new_z: i64 = 0;
+
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+const BTN_X: i64 = 8;
+const BTN_Y: i64 = 9;
+const BTN_L1: i64 = 10;
+const BTN_R1: i64 = 11;
+
+fn sgn(v: f32) -> i64 { return v >= 0.0 ? 1 : -1; }
+
+fn sun_and_sky() {
+    let a: f32 = (hour - 6.0) * 0.261799;
+    sun = normalize(vec3(cos(a) * 0.8, sin(a), 0.3 + cos(a) * 0.3));
+    day = clamp(sun.y * 2.4 + 0.25, 0.0, 1.0);
+    let mut ph: i64 = 4;
+    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > neg(0.05)) { ph = 2; } else if (sun.y > neg(0.2)) { ph = 3; }
+    sky_hi = SKY_HIGH[ph];
+    sky_lo = SKY_LOW[ph];
+}
+
+// the four lamps that light you: your own lantern when it is dark, then the nearest glowing blocks
+fn pick_lamps() {
+    lamp0 = Lamp { at: vec3(px, py, pz), power: (1.0 - day) * 1.4 };
+    let mut b1: f32 = 100000.0;  let mut b2: f32 = 100000.0;  let mut b3: f32 = 100000.0;
+    let mut i1: i64 = -1;  let mut i2: i64 = -1;  let mut i3: i64 = -1;
+    for (let mut i: i64 = 0; i < lamp_n; i += 1) {
+        let dx: f32 = lamp_at[i * 3] as f32 + 0.5 - px;
+        let dy: f32 = lamp_at[i * 3 + 1] as f32 + 0.5 - py;
+        let dz: f32 = lamp_at[i * 3 + 2] as f32 + 0.5 - pz;
+        let d: f32 = dx * dx + dy * dy + dz * dz;
+        if (d < b1) { b3 = b2; i3 = i2; b2 = b1; i2 = i1; b1 = d; i1 = i; }
+        else if (d < b2) { b3 = b2; i3 = i2; b2 = d; i2 = i; }
+        else if (d < b3) { b3 = d; i3 = i; }
+    }
+    lamp1 = lamp_at_index(i1);
+    lamp2 = lamp_at_index(i2);
+    lamp3 = lamp_at_index(i3);
+}
+fn lamp_at_index(i: i64) -> Lamp {
+    if (i < 0) { return Lamp { at: vec3(0.0, 0.0, 0.0), power: 0.0 }; }
+    return Lamp { at: vec3(lamp_at[i * 3] as f32 + 0.5, lamp_at[i * 3 + 1] as f32 + 0.5, lamp_at[i * 3 + 2] as f32 + 0.5), power: lamp_p[i] as f32 / 8.0 };
+}
+
+fn controls() {
+    let mut mx: f32 = stick(0, 0) as f32 / 127.0;
+    let mut mz: f32 = 0.0 - stick(0, 1) as f32 / 127.0;
+    let mut lx: f32 = stick(1, 0) as f32 / 127.0;
+    let mut ly: f32 = 0.0 - stick(1, 1) as f32 / 127.0;
+    let mut up: f32 = 0.0;
+    if (btn(BTN_R1)) { up += 1.0; }
+    if (btn(BTN_L1)) { up -= 1.0; }
+    if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {     // no sticks: the D-pad
+        let sx: f32 = sel(btn(1), 1.0, 0.0) - sel(btn(0), 1.0, 0.0);
+        let sy: f32 = sel(btn(2), 1.0, 0.0) - sel(btn(3), 1.0, 0.0);
+        if (btn(BTN_A)) { lx = sx * 0.6; ly = sy * 0.6; } else { mx = sx; mz = sy; }
+    }
+    if (btn(BTN_SELECT)) { hour += (up) * 0.05; up = 0.0; }
+    turn += lx * 0.045;
+    tilt = clamp(tilt + ly * 0.03, neg(1.4), 1.4);
+    let s: f32 = sin(turn);  let c: f32 = cos(turn);
+    let sp: f32 = 0.1;
+    px += (s * mz + c * mx) * sp;
+    pz += (c * mz - s * mx) * sp;
+    py += up * sp;
+    px = clamp(px, 1.0, 126.0);  py = clamp(py, 2.0, 46.0);  pz = clamp(pz, 1.0, 126.0);
+    if (btnp(BTN_START)) { rows = rows == 144 ? 72 : 144; }
+    if (btnp(BTN_X)) { pick = pick <= 1 ? B_KEEL : pick - 1; }
+    if (btnp(BTN_Y)) { pick = pick >= B_KEEL ? 1 : pick + 1; }
+}
+
+// the block you point at: the same walk the shader does, from the same camera, through the middle of the picture
+fn aim() {
+    let e: View = view(vec3(px, py, pz), turn, tilt, 70.0, 160.0, 144.0);
+    let d: vec3 = ray(e, 80.0, 72.0);
+    let wd: u8[] = world[..];                 // one slice, then every cell the walk looks at costs little (a global index costs the whole array's size)
+    let h: Hit = walk(wd, e.pos, d, 7.0);
+    tgt_ok = h.id != 0;
+    tgt = h.id;
+    tgt_x = h.x;  tgt_y = h.y;  tgt_z = h.z;
+    new_x = h.x;  new_y = h.y;  new_z = h.z;
+    if (h.side == 1) { new_x -= sgn(d.x); }
+    else if (h.side == 2) { new_z -= sgn(d.z); }
+    else if (h.side == 0) { new_y += 1; }
+    else { new_y -= 1; }
+    mark = vec3(h.x as f32, h.y as f32, h.z as f32);
+    mark_on = tgt_ok;
+}
+
+fn edit() {
+    if (dig_wait > 0) { dig_wait -= 1; }
+    if (!tgt_ok) { return; }
+    if (btn(BTN_A) && !btn(0) && !btn(1) && !btn(2) && !btn(3) && dig_wait == 0 && tgt != B_KEEL) { { let wd: u8[] = world[..]; let tp: u8[] = tops[..]; wset(wd, tp, tgt_x, tgt_y, tgt_z, 0); } dig_wait = 8; }
+    if (btnp(BTN_B) || (btn(BTN_B) && dig_wait == 0)) {
+        let wd: u8[] = world[..];
+        let tp: u8[] = tops[..];
+        let at: i64 = wget(wd, tp, new_x, new_y, new_z);
+        let inside: bool = floor(px) as i64 == new_x && floor(pz) as i64 == new_z && (floor(py) as i64 == new_y || floor(py) as i64 - 1 == new_y);
+        if (!inside && (at == 0 || at == B_WATER) && new_y >= 0 && new_y < WY) { wset(wd, tp, new_x, new_y, new_z, pick); dig_wait = 8; }
+    }
+}
+
+fn hud() {
+    light(100);
+    let top: i64 = rows == 144 ? 0 : 36;
+    // cross hair
+    color(7);  rect(79, 72 - 0, 2, 1);  rect(79, 71, 2, 1);  rect(78, 72, 1, 1);  rect(81, 72, 1, 1);  rect(80, 70, 1, 1);  rect(80, 73, 1, 1);
+    // the block you would place, a small picture of it
+    let x0: i64 = 3;  let y0: i64 = top + rows - 14;
+    color(0);  rect(x0 - 1, y0 - 1, 10, 10);
+    for (let mut j: i64 = 0; j < 8; j += 1) { for (let mut i: i64 = 0; i < 8; i += 1) {
+        let t: i64 = art[1024 + pick * 4] as i64;
+        pset(x0 + i, y0 + j, art[t * 64 + j * 8 + i] as i64);
+    } }
+    color(7);  cursor(x0 + 12, y0 + 1);  text("A dig  B put");
+    // time of day, as a bar
+    color(5);  rect(3, top + 3, 40, 2);
+    color(14);  rect(3 + (hour * 40.0 / 24.0) as i64, top + 2, 1, 4);
+    if (!ready) {
+        color(0);  rect(30, 66, 100, 12);
+        color(12); rect(32, 70, (96 * g_gen) / gen_total(), 4);
+        color(7);  cursor(52, 58);  text("building the island");
+    }
+}
+
+@entry
+fn start() {
+    tilt = neg(0.25);
+    emit_init();
+    gen_init_noise();
+}
+
+@on_tick
+fn tick() {
+    if (!ready) {
+        if (gen_step() == 1) { ready = true; }
+        sun_and_sky();
+    } else {
+        controls();
+        hour += 0.0012;
+        if (hour >= 24.0) { hour -= 24.0; }
+        sun_and_sky();
+        aim();
+        edit();
+        pick_lamps();
+    }
+    eye = view(vec3(px, py, pz), turn, tilt, 70.0, 160.0, 144.0);
+    clock += 0.0166;
+    if (rows == 144) { shade(blocks); } else { shade(0, 36, 160, 72, blocks); }
+    hud();
+}

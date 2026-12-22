@@ -245,11 +245,22 @@ struct Prep {
     }
 
     // ---- the rewrite of one function ----
+    std::map<std::string, std::string> aliases;   // local slice name -> grid global, within the function being rewritten
+
     void rewrite_function(FuncDecl& fn) {
+        aliases.clear();
+        { auto sp = seed.find(fn.name); if (sp != seed.end()) aliases[sp->second.first] = sp->second.second; }
         walk_block(fn.body,
             [&](Stmt& s) {
-                // a `let` is known to the expressions after it; its initialiser is typed from what the rewrite below has made of it
-                (void)s;
+                // `let w: u8[] = world[..];` makes w another name for the grid: `w[x, y, z]` works on the slice. (Every index of a big global
+                // array is charged its whole size, a slice is charged once, so game code that touches many cells takes the slice first.)
+                if (auto* l = dynamic_cast<LetStmt*>(&s))
+                    if (auto* v = dynamic_cast<ViewExpr*>(l->init.get()))
+                        if (!v->lo && !v->hi)
+                            if (auto* b = dynamic_cast<Ident*>(v->base.get())) {
+                                auto g = globals.find(b->name);
+                                if (g != globals.end() && !g->second->grid.empty()) aliases[l->name] = b->name;
+                            }
             },
             [&](ExprPtr& slot) { rewrite_expr(slot); });
         // lets: types by walking again in order (the init expressions are rewritten now, so their tags are right)
@@ -303,7 +314,8 @@ struct Prep {
     const GlobalDecl* grid_of(const Expr& base) {
         auto* id = dynamic_cast<const Ident*>(&base);
         if (!id) return nullptr;
-        auto g = globals.find(id->name);
+        auto al = aliases.find(id->name);
+        auto g = globals.find(al != aliases.end() ? al->second : id->name);
         return g != globals.end() ? g->second : nullptr;
     }
 
@@ -322,10 +334,12 @@ struct Prep {
             return nullptr;
         }
         std::vector<ExprPtr> a;
+        const bool via_slice = aliases.count(static_cast<const Ident&>(*ix.base).name) != 0;
+        if (via_slice) a.push_back(std::move(ix.base));
         a.push_back(std::move(ix.index));
         for (auto& m : ix.more) a.push_back(std::move(m));
         ix.more.clear();
-        return call(grid_name(g->name, false), std::move(a), ix.loc);
+        return call(via_slice ? "ember_grid_gets_" + g->name : grid_name(g->name, false), std::move(a), ix.loc);
     }
 
     void rewrite_expr(ExprPtr& slot) {
@@ -338,8 +352,9 @@ struct Prep {
         if (auto* as = dynamic_cast<AssignExpr*>(&e)) {
             // grid[x, y] = v  and  grid[x, y] += v
             if (auto* c = dynamic_cast<CallExpr*>(as->target.get())) {
-                if (c->name.rfind("ember_grid_get_", 0) == 0) {
-                    const std::string nm = c->name.substr(15);
+                const bool sl = c->name.rfind("ember_grid_gets_", 0) == 0;
+                if (sl || c->name.rfind("ember_grid_get_", 0) == 0) {
+                    const std::string nm = c->name.substr(sl ? 16 : 15);
                     std::vector<ExprPtr> args;
                     ExprPtr value = std::move(as->value);
                     if (as->compound) {
@@ -357,7 +372,7 @@ struct Prep {
                     }
                     for (auto& a : c->args) args.push_back(std::move(a));
                     args.push_back(std::move(value));
-                    slot = call(grid_name(nm, true), std::move(args), as->loc);
+                    slot = call(sl ? "ember_grid_sets_" + nm : grid_name(nm, true), std::move(args), as->loc);
                     return;
                 }
             }
@@ -473,29 +488,70 @@ struct Prep {
 
     // ---- grid-typed parameters: a copy of the function for each grid it is called with ----
     ExprPtr unused;
+    std::map<std::string, std::pair<std::string, std::string>> seed;   // a copy made for a slice: its function name -> (parameter, grid)
+
+    // every call in a function, with the slice aliases (`let w: u8[] = grid[..];`) known at that point
+    template <class F> void scan_calls(FuncDecl& f, F fn) {
+        std::map<std::string, std::string> al;
+        auto sp = seed.find(f.name);
+        if (sp != seed.end()) al[sp->second.first] = sp->second.second;
+        walk_block(f.body,
+            [&](Stmt& st) {
+                if (auto* l = dynamic_cast<LetStmt*>(&st))
+                    if (auto* v = dynamic_cast<ViewExpr*>(l->init.get()))
+                        if (!v->lo && !v->hi)
+                            if (auto* b = dynamic_cast<Ident*>(v->base.get())) {
+                                auto g = globals.find(b->name);
+                                if (g != globals.end() && !g->second->grid.empty()) al[l->name] = b->name;
+                            }
+            },
+            [&](ExprPtr& slot) {
+                auto* c = dynamic_cast<CallExpr*>(slot.get());
+                if (!c || c->receiver || !c->module_alias.empty()) return;
+                fn(c, al);
+            });
+    }
+
+    // does the function index this parameter with commas, `p[x, y, z]`? Only those parameters are grids
+    bool grid_param(const FuncDecl& f, const std::string& pname) {
+        bool yes = false;
+        walk_block(const_cast<FuncDecl&>(f).body, [](Stmt&) {}, [&](ExprPtr& sl) {
+            if (auto* ix = dynamic_cast<IndexExpr*>(sl.get()))
+                if (!ix->more.empty())
+                    if (auto* b = dynamic_cast<Ident*>(ix->base.get())) if (b->name == pname) yes = true;
+        });
+        return yes;
+    }
+
     bool specialise() {
         // a function with a `u8[]` parameter is a candidate: find call sites with a grid global in that place
         for (int round = 0; round < 64; ++round) {
             reindex();
-            struct Need { std::string fn; size_t pi; std::string grid; };
+            struct Need { std::string fn; size_t pi; std::string grid; bool slice; };
             std::vector<Need> needs;
             std::set<std::string> seen;
             for (FuncDecl& f : prog.funcs) {
-                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
-                    auto* c = dynamic_cast<CallExpr*>(slot.get());
-                    if (!c || c->receiver || !c->module_alias.empty()) return;
+                scan_calls(f, [&](CallExpr* c, const std::map<std::string, std::string>& al) {
                     auto fi = funcs.find(c->name);
                     if (fi == funcs.end()) return;
                     const FuncDecl& callee = *fi->second;
+                    if (seed.count(callee.name)) return;   // already a copy for a slice
                     for (size_t i = 0; i < c->args.size() && i < callee.params.size(); ++i) {
                         const Type* pt = callee.params[i].ty.get();
-                        if (!pt || !pt->is_slice) continue;
+                        if (!pt || !pt->is_slice || !grid_param(callee, callee.params[i].name)) continue;
                         auto* id = dynamic_cast<Ident*>(c->args[i].get());
                         if (!id) continue;
-                        auto gi = globals.find(id->name);
-                        if (gi == globals.end() || gi->second->grid.empty()) continue;
-                        const std::string key = c->name + "/" + std::to_string(i) + "/" + id->name;
-                        if (seen.insert(key).second) needs.push_back({c->name, i, id->name});
+                        std::string grid;
+                        bool slice = false;
+                        auto a = al.find(id->name);
+                        if (a != al.end()) { grid = a->second; slice = true; }
+                        else {
+                            auto gi = globals.find(id->name);
+                            if (gi == globals.end() || gi->second->grid.empty()) continue;
+                            grid = id->name;
+                        }
+                        const std::string key = c->name + "/" + std::to_string(i) + "/" + grid + (slice ? "s" : "");
+                        if (seen.insert(key).second) needs.push_back({c->name, i, grid, slice});
                     }
                 });
             }
@@ -526,7 +582,7 @@ struct Prep {
                 return true;
             }
             for (const Need& n : needs) {
-                const std::string nn = n.fn + "__" + n.grid;
+                const std::string nn = n.fn + "__" + n.grid + (n.slice ? "_s" : "");
                 if (funcs.count(nn)) continue;
                 // the pristine copy comes from a second parse of the cart's own text
                 LexResult lr = tokenize(src, "<cart>");
@@ -542,28 +598,37 @@ struct Prep {
                 FuncDecl copy = std::move(*src_fn);
                 copy.name = nn;
                 const std::string pname = copy.params[n.pi].name;
-                copy.params.erase(copy.params.begin() + long(n.pi));
-                walk_block(copy.body, [](Stmt&) {}, [&](ExprPtr& sl) {
-                    if (auto* id = dynamic_cast<Ident*>(sl.get()))
-                        if (id->name == pname) id->name = n.grid;
-                });
+                if (n.slice) seed[nn] = {pname, n.grid};      // the copy keeps its slice parameter; `p[x, y, z]` in it works on that slice
+                else {
+                    copy.params.erase(copy.params.begin() + long(n.pi));
+                    walk_block(copy.body, [](Stmt&) {}, [&](ExprPtr& sl) {
+                        if (auto* id = dynamic_cast<Ident*>(sl.get()))
+                            if (id->name == pname) id->name = n.grid;
+                    });
+                }
                 prog.funcs.push_back(std::move(copy));
                 reindex();
             }
-            // the call sites now name the copies and drop the grid argument
+            // the call sites now name the copies (and drop the grid argument, for a global)
             reindex();
             for (FuncDecl& f : prog.funcs) {
-                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
-                    auto* c = dynamic_cast<CallExpr*>(slot.get());
-                    if (!c || c->receiver) return;
+                scan_calls(f, [&](CallExpr* c, const std::map<std::string, std::string>& al) {
                     auto fi = funcs.find(c->name);
                     if (fi == funcs.end()) return;
                     const FuncDecl& callee = *fi->second;
+                    if (seed.count(callee.name)) return;   // already a copy for a slice
                     for (size_t i = 0; i < c->args.size() && i < callee.params.size(); ++i) {
                         const Type* pt = callee.params[i].ty.get();
-                        if (!pt || !pt->is_slice) continue;
+                        if (!pt || !pt->is_slice || !grid_param(callee, callee.params[i].name)) continue;
                         auto* id = dynamic_cast<Ident*>(c->args[i].get());
                         if (!id) continue;
+                        auto a = al.find(id->name);
+                        if (a != al.end()) {
+                            const std::string nn = c->name + "__" + a->second + "_s";
+                            if (!funcs.count(nn)) continue;
+                            c->name = nn;
+                            return;
+                        }
                         auto gi = globals.find(id->name);
                         if (gi == globals.end() || gi->second->grid.empty()) continue;
                         if (!funcs.count(c->name + "__" + id->name)) continue;
@@ -627,6 +692,8 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         if (g.grid.size() >= 2) idx = "y * " + std::to_string(g.grid[0]) + " + x";
         if (g.grid.size() == 3) idx = "(z * " + std::to_string(g.grid[1]) + " + y) * " + std::to_string(g.grid[0]) + " + x";
         gen += "fn ember_grid_get_" + g.name + "(" + params + ") -> " + el + " { if (" + test + ") { return 0 as " + el + "; } return " + g.name + "[" + idx + "]; }\n";
+        gen += "fn ember_grid_gets_" + g.name + "(s: " + el + "[], " + params + ") -> " + el + " { if (" + test + ") { return 0 as " + el + "; } return s[" + idx + "]; }\n";
+        gen += "fn ember_grid_sets_" + g.name + "(s: " + el + "[], " + params + ", v: " + el + ") { if (" + test + ") { return; } s[" + idx + "] = v; }\n";
         gen += "fn ember_grid_set_" + g.name + "(" + params + ", v: " + el + ") { if (" + test + ") { return; } " + g.name + "[" + idx + "] = v; }\n";
     }
     if (!errs.empty()) return false;
