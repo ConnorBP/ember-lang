@@ -1,0 +1,34 @@
+// LANTERN WALL (cart id lantern_wall), a Romi tale: castle defence. Plan: docs/planning/plan_ROMIS_CASTLE.md, section 4.
+// Romi, the castle's lantern-keeper fairy, builds and lights by dusk; by night the Gloam's creatures climb the walls to snuff the
+// Great Lantern, and Romi flies among them to help. Hold the lantern through eight nights on three maps.
+//
+//   Menus:   UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//   Board:   D-PAD fly Romi cell by cell; A open the build wheel (it opens on CANCEL: LEFT / RIGHT choose, A builds) or a
+//            building's card; B held: Romi sparks the nearest foe; START begin the night (Dusk) or pause (Night);
+//            SELECT 1x / 2x speed (Night) or rebuild last night's board (Dusk)
+//
+// Save slots (64 int32): 0..30 the cart's block (magic "LWA" v1, progress, nights cleared, stars, best scores, options, time),
+// 31 its checksum (a bad magic or checksum starts a new save), 32..53 free for remixes, 54..57 the test harness's op channel
+// (never touched by the cart), 58..63 the scoreboard player tag.
+
+import "constants.ember";
+import "w_globals.ember";
+import "input.ember";
+import "save.ember";
+import "ui.ember";
+import "scoreboard.ember";
+import "romi_art.ember";
+import "audio.ember";
+import "w_art_tiles.ember";
+import "w_art_builds.ember";
+import "w_art_foes.ember";
+import "w_core.ember";
+import "w_nights.ember";
+import "w_units.ember";
+import "w_draw.ember";
+import "w_ui.ember";
+import "w_play.ember";
+import "title.ember";
+import "scenes.ember";
+import "list.ember";
+import "modes.ember";

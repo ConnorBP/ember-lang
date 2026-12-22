@@ -25,6 +25,7 @@ const SHIPPED_CART_META = {
   sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
   glasskey_hall: { title: 'Glasskey Hall', tag: 'MUSIC', summary: 'A Romi tale: strike the ink keys and spare the glass to play the great organ awake.' },
+  lantern_wall: { title: 'Lantern Wall', tag: 'STRATEGY', summary: 'Build and light the castle by day; hold the Great Lantern against the Gloam by night, with Romi flying among the creatures. A Romi tale.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

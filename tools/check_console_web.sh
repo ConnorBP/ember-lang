@@ -228,6 +228,17 @@ wave2_warmlings() {
   return "$sub_rc"
 }
 
+wave2_lantern_wall() {
+  local sub_rc=0 t_lw=$SECONDS
+  # lantern_wall_test: the lint (forbidden words, pronouns, the TIDE colour), a scripted run from NEW GAME through all eight nights to the ending
+  # and the scoreboard with real presses for the menus and the cart's own build code for the nights, the save across a restart, and a long
+  # random-input run on the real limits (no trap, every tick inside the per-tick budget); about 2 minutes on the committed wasm module
+  node "$ROOT/console/tests/lantern_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/lantern_wall.log" 2>&1 || { tail -40 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test failed"; sub_rc=1; }
+  grep -q '^lantern_wall_test: PASS' "$LOGDIR/lantern_wall.log" || { tail -20 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test printed no PASS line"; sub_rc=1; }
+  echo "== lantern_wall_test: $((SECONDS - t_lw)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_updraft() {
   local sub_rc=0 t_ud=$SECONDS
   # updraft_test: UPDRAFT's generator fairness over 64 seeds (a reachable successor from every landing position at all 97 sideways
@@ -351,7 +362,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_scoreboards wave2_cart_bundle_and_files
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 

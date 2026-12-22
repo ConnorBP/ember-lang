@@ -1,0 +1,112 @@
+// LANTERN WALL - the mode dispatch, the curtain fade, the boot and the one tick.
+//
+// mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, and on the dark
+// frame sets the new mode up; the curtain then opens over 12 more ticks. A mode does not tick while the curtain is down.
+
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+// runs on the dark frame: the new mode's state and tune
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_intro_skip = false;
+    g_msg_t = 0;
+    if (g_mode == M_WALL) {
+        w_enter(g_next_arg);
+    } else if (g_mode == M_LIST) {
+        list_enter();
+        audio_tune(TU_DUSK);
+    } else if (g_mode == M_SCENE) {
+        g_scene = g_next_arg;
+        g_end_page = 0;
+        audio_tune(g_scene == SCENE_END ? TU_DUSK : TU_TITLE);
+        if (g_scene == SCENE_END) { play_jingle(2); }
+    } else {
+        g_scr = SC_MENU;
+        g_title_row = 0;
+        audio_tune(TU_TITLE);
+    }
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        // a button let go and pressed again during the curtain is still down: it counts as pressed on the first open tick
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
+        in_axes();
+    }
+}
+
+fn draw_current() {
+    if (g_mode == M_WALL) {
+        w_draw();
+        w_draw_overlay();
+    } else if (g_mode == M_LIST) {
+        list_draw();
+    } else if (g_mode == M_SCENE) {
+        scene_draw();
+    } else {
+        title_draw();
+    }
+}
+
+fn load_sprites() {
+    romi_art();
+    w_art_tiles();
+    w_art_builds();
+    w_art_foes();
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    load_sprites();
+    g_mode = M_TITLE;
+    g_scr = SC_MENU;
+    g_title_row = sv_has_progress() ? 0 : 0;
+    g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+}
+
+fn mode_tick() {
+    if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_WALL) { w_tick(); }
+    else if (g_mode == M_LIST) { list_tick(); }
+    else { scene_tick(); }
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    tick_jingle();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_current();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    if (g_fade_t > 0) { fade_step(); }
+    mode_tick();
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}
