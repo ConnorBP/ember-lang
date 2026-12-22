@@ -202,6 +202,15 @@ int main() {
   std::printf("plasma CPU picture after 5 ticks: %08x\n", p_interp);
   ok(p_interp == 0x5e99f2bau || std::getenv("SHADER_CORE_PRINT"), "plasma: the CPU picture is the pinned one (the console's own maths)");
 
+  // ---- reading the picture every tick (a host does) gives the same pictures as reading it once, on both backends ----
+  for (int be = 0; be < 2; ++be) {
+    ok(load(kPlasma, be) >= 0, "plasma loads");
+    std::vector<uint32_t> each;
+    for (int i = 0; i < 6; ++i) { ec_tick(0); each.push_back(fnv(ec_framebuffer(), 23040)); }
+    ok(each[0] != each[1] && each[1] != each[2], "plasma moves from tick to tick");
+    ok(each[5] == run_ticks(kPlasma, 6, be), "reading the picture after every tick changes nothing (backend " + std::to_string(be) + ")");
+  }
+
   // ---- the game sees nothing of a shader ----
   const std::string base =
       "global seen: i64 = 0;\n"

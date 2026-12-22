@@ -561,15 +561,16 @@ void shade_compact() {
             remap[kHoleBase + int(j)] = kHoleBase + int(keep.size());
             keep.push_back(std::move(g_calls[j]));
         }
-    if (keep.size() != g_calls.size()) {
+    const bool changed = keep.size() != g_calls.size();   // the calls were moved into `keep` above: they go back either way
+    if (changed) {
         for (int i = 0; i < kFbBytes; ++i)
             if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]]);
         for (ShadeCall& c : keep)
             for (uint8_t& f : c.snap_fb)
                 if (f >= kHoleBase) f = uint8_t(remap[f]);
-        g_calls = std::move(keep);
-        invalidate();
     }
+    g_calls = std::move(keep);
+    if (changed) invalidate();
     g_over_logged = false;
 }
 

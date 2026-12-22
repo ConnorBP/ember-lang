@@ -1,13 +1,15 @@
 // console/native/pocket_sdl_gl.cpp - see pocket_sdl_gl.hpp.
 #include "pocket_sdl_gl.hpp"
 
+#include <cstdlib>
+
 namespace ember::pocket {
 
-bool GlPresenter::attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, std::string& stage,
-                          std::string& reason) {
+bool GlPresenter::attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major,
+                          std::string& stage, std::string& reason) {
   SDL_GL_ResetAttributes();
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
   if (full_attrs) {
     // 8-bit RGB matters: SDL picks the config closest to its 3/3/2 defaults and could take RGB565 where that is offered.
@@ -46,9 +48,17 @@ bool GlPresenter::attempt(const char* title, int x, int y, int w, int h, Uint32 
 }
 
 bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 flags, std::string& stage, std::string& reason) {
-  if (!attempt(title, x, y, w, h, flags, true, stage, reason) && !attempt(title, x, y, w, h, flags, false, stage, reason)) {
-    SDL_GL_ResetAttributes();
-    return false;
+  // ES 3.0 first: the cart's @shader functions need it, and an ES 3.0 context runs the display's GLSL ES 1.00 programs unchanged.
+  // EMBER_GL_ES2=1 asks for 2.0 only. Either way a context that does not come up falls back to the old request.
+  const bool es2_only = std::getenv("EMBER_GL_ES2") != nullptr;
+  es_major = 3;
+  bool up = !es2_only && (attempt(title, x, y, w, h, flags, true, 3, stage, reason) || attempt(title, x, y, w, h, flags, false, 3, stage, reason));
+  if (!up) {
+    es_major = 2;
+    if (!attempt(title, x, y, w, h, flags, true, 2, stage, reason) && !attempt(title, x, y, w, h, flags, false, 2, stage, reason)) {
+      SDL_GL_ResetAttributes();
+      return false;
+    }
   }
   int r = 0, g = 0, b = 0;
   SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
@@ -69,6 +79,12 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     close();
     return false;
   }
+  if (es_major >= 3) {
+    std::string e2;
+    if (!sg.init(gl, e2)) sg_note = e2;
+  } else {
+    sg_note = "the context is OpenGL ES 2.0";
+  }
   return true;
 }
 
@@ -83,6 +99,7 @@ bool GlPresenter::finish(int s, std::string& stage, std::string& reason) {
 }
 
 void GlPresenter::close() {
+  sg.destroy();
   dg.destroy();
   if (ctx) SDL_GL_DeleteContext(ctx);
   if (win) SDL_DestroyWindow(win);

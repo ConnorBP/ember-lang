@@ -7,6 +7,7 @@
 #include <SDL.h>
 
 #include "display_gl.hpp"
+#include "shader_gl.hpp"
 
 namespace ember::pocket {
 
@@ -17,6 +18,9 @@ class GlPresenter {
   ember::display::gl::Gles2 gl;
   ember::display::DisplayGl dg;
   int rgb[3] = {0, 0, 0};   // the channel sizes the context really has (SDL_GL_GetAttribute)
+  ember::display::ShaderGl sg;   // the cart's @shader functions on this context (needs ES 3.0); sg.ready() says whether it came up
+  int es_major = 2;          // the context's ES version (3 when the first request worked)
+  std::string sg_note;       // why sg is not ready, for the log
   bool vsync = false;       // SDL_GL_SetSwapInterval(1) worked
 
   // Create the window (flags | SDL_WINDOW_OPENGL) and an OpenGL ES 2.0 context, make it current, load the entry points and
@@ -30,7 +34,7 @@ class GlPresenter {
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
  private:
-  bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, std::string& stage, std::string& reason);
+  bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major, std::string& stage, std::string& reason);
 };
 
 }  // namespace ember::pocket
