@@ -1,0 +1,50 @@
+// CAIRNLIGHT - small integer helpers: a quarter-wave sine table, sin and cos of a 4096-step turn (Q14), an integer square root,
+// and the cell packing the vox_* natives use. Integers only, so every backend agrees.
+
+const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423, 8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384];
+
+fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+// sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
+fn sin_quarter(f: i64) -> i64 {
+    let i: i64 = f >> 4;
+    let r: i64 = f & 15;
+    if (i >= 64) { return 16384; }
+    return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
+}
+// yaw 0..4095 (4096 to a turn), Q14
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let q: i64 = m >> 10;
+    let f: i64 = m & 1023;
+    if (q == 0) { return sin_quarter(f); }
+    if (q == 1) { return sin_quarter(1024 - f); }
+    if (q == 2) { return 0 - sin_quarter(f); }
+    return 0 - sin_quarter(1024 - f);
+}
+fn icos(a: i64) -> i64 { return isin(a + 1024); }
+
+// floor of the square root
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 4194304) { x = 4194304; }
+    let mut g: i64 = 1;
+    while (g * g <= n && g < 4194304) { g = g << 1; }
+    // g is a power of two above the root: Newton from there, which only decreases
+    let mut r: i64 = g;
+    let mut k: i64 = 0;
+    while (k < 24) {
+        let nr: i64 = (r + n / r) >> 1;
+        if (nr >= r) { return r; }
+        r = nr;
+        k += 1;
+    }
+    return r;
+}
+
+// floor division and modulo for a positive divisor (the language's / and % round toward zero)
+fn fdiv(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    return 0 - ((0 - a + b - 1) / b);
+}

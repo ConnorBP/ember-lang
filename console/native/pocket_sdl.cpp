@@ -756,10 +756,18 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
         glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
         shade_active = true;
-        // The model sees the merged picture (Calm's limiter and slew read its bytes); a shader frame always draws.
-        glp.sg.read_back(shade_idx.data(), shade_lvl.data());
-        model.invalidate();
-        model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
+        // A shader frame always draws. Only Calm reads the picture's bytes (its limiter and slew), so only then is the merged picture
+        // read back: a synchronous glReadPixels makes the CPU wait for the GPU to finish the shaders, which on the Mali cost
+        // a third of the frame (plasma 39 fps with it, 2026-12-22). Without Calm the model gets the core's raw picture, which it only
+        // compares to see that something changed; the display draws the shader textures set above.
+        if (opt.calm) {
+            glp.sg.read_back(shade_idx.data(), shade_lvl.data());
+            model.invalidate();
+            model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
+        } else {
+            model.invalidate();
+            model.draw(ec_framebuffer(), d ? int(d[1]) : 100, plane ? ec_light_plane() : nullptr);
+        }
         return true;
     };
     // The flat presenter's pixels. Calm off: today's bytes. Calm on: the model's shown level and flash gain through its LUT
