@@ -224,10 +224,27 @@ inline int text_k(int64_t shw, int cap) { return (int)std::max<int64_t>(1, px(sh
 
 }  // namespace detail
 
+// The bezel art of a layout with the status bar: one flat bezel to every window edge, and the dark well as a thin outline around the picture
+// (none where the picture touches the window edge). No body, no rounded corners, no page strip, nothing to crop. The row itself is drawn by status_bar.hpp.
+inline void draw_bar_base(const ShellLayout& L, const spec::Palette& pal, Canvas& cv) {
+  using namespace detail;
+  const uint32_t bz = pack(pal.bezel);
+  for (int y = cv.cy0; y < cv.cy1; ++y) {
+    uint32_t* row = cv.px + (size_t)y * cv.w;
+    for (int x = cv.cx0; x < cv.cx1; ++x) row[x] = bz;
+  }
+  if (L.cells <= 0) return;
+  const Rect& s = L.screen;
+  const int64_t e = L.frame <= 0 ? 0 : std::min<int64_t>(std::min(L.frame, 2), std::max(1, L.cells / 2));   // a picture on the window's edge has no outline there
+  fill_rrect(cv, (s.x - e) * 8, (s.y - (L.corner ? 0 : 2)) * 8, (s.x + s.w + e) * 8, (s.y + s.h + (L.under > 0 ? e : 0)) * 8, (e + 1) * 8,
+             Paint::flat(spec::kFixedWell), 255);
+}
+
 // Paint the whole border into `canvas` (clipped to canvas.clip). A Bare layout is just the `bare` colour.
 inline void draw_border(const ShellLayout& L, const spec::Palette& pal, const State& st, Canvas& cv) {
   using namespace detail;
   using spec::Col;
+  if (L.bar) { draw_bar_base(L, pal, cv); return; }
   const uint32_t page = L.mode == Mode::Bare ? spec::kFixedBare : pal.page;
   {
     uint32_t pg = pack(page);

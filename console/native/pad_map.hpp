@@ -33,7 +33,7 @@ inline int parse_deadzone(const char* s, int def, bool* bad) {
     if (!s || !*s) return def;
     char* end = nullptr;
     const long v = std::strtol(s, &end, 10);
-    if (end == s || *end || v < 0 || v > 32766) {
+    if (end == s || end != s + std::strlen(s) || v < 0 || v > 32766) {
         if (bad) *bad = true;
         return def;
     }

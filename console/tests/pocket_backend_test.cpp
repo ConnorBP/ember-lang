@@ -25,6 +25,14 @@ static void check(bool ok, const std::string& what) {
     if (!ok) { ++g_fail; std::printf("FAIL %s\n", what.c_str()); }
 }
 
+// The status bar's worker test (console/tests/pocket_status_tests.hpp, which expects these four names from its includer).
+static void report(const std::string& what, const std::string& got, const std::string& want) { check(false, what + ": got " + got + ", expected " + want); }
+static void check_true(const std::string& what, bool ok) { check(ok, what); }
+static void check_int(const std::string& what, long long got, long long want) { check(got == want, what + ": got " + std::to_string(got) + ", expected " + std::to_string(want)); }
+#if defined(__unix__)
+#include "pocket_status_tests.hpp"
+#endif
+
 // A temp dir whose files are removed one by one (no recursive delete), then the directories deepest first.
 struct Tmp {
     std::string root;
@@ -68,6 +76,9 @@ static CartSource disk_cart(const std::string& dir, const std::string& name) {
 }
 
 int main() {
+#if defined(__unix__)
+    status_tests::check_worker();   // the handheld status bar's worker, one pass at a time
+#endif
     // ---- each kind of cart ----
     {
         Tmp t;

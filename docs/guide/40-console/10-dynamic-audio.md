@@ -59,6 +59,7 @@ or `_`). Remaining settings can appear in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B` or `0..11` | `C` | root note of the scale |
 | `mode M` | `major` (`0`), `dorian` (`1`), `phrygian` (`2`), `lydian` (`3`), `mixolydian` (`4`), `minor` (`5`), `pentatonic` (`6`), `minor_pentatonic` (`7`) | `major` | scale intervals for `lead`, `bass` and `arp` |
 | `lead W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` | `square 8` | timbre and loudness of the `lead` lane |
+| `glide G` | `0..1000` | `60` | milliseconds a slide (`~`, below) takes to reach the next pitch; a section inherits it and may set its own |
 
 ### Lane notation
 
@@ -67,11 +68,48 @@ Omitting a lane leaves it silent.
 
 | Lane | Characters |
 |---|---|
-| `lead` | `0`-`9`, `a`-`e` trigger a note on that scale degree (`0` = root, `7` = octave up); `.` sustains; `-` rests |
+| `lead` | `0`-`9`, `a`-`e` trigger a note on that scale degree (`0` = root, `7` = octave up); `.` sustains; `~` is a sustain that slides into the next note (below); `-` rests |
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the current bar's chord; `.` sustains; `-` rests |
 | `arp` | `2`, `3`, or `4` cycles the bar's chord notes every 2, 3, or 4 ticks until `-`; `.` continues |
 | `drums` | bitmask `1` kick + `2` snare + `4` hi-hat (`3` = kick+snare, `5` = kick+hat, `6` = snare+hat, `7` = all); `.` rests |
 | `chords` | one scale-degree digit `0..6` per bar (required; sets bar count) |
+
+### Slides (`~`)
+
+A `~` in the `lead` lane takes the place of one `.` and means "this note does not stop here: slide into the next one".
+Write it as the **last step** of the note: a note, optionally some `.` holds, then `~`, and a note on the very next step.
+
+```text
+lead   0..~4...5..~7...
+```
+
+Here the `0` sounds for three steps and then glides up to the `4` without a new attack; the `5` slides into the `7`
+the same way. The slide takes the `glide` time (default 60 ms, `glide 0` jumps straight to the new pitch, still without
+re-attacking) and is smooth in pitch, so it sounds like one player bending the note. Rules:
+
+- A `~` must follow a note and at most 14 of its holds (`music: lead: '~' must follow a note or its holds`), and a note
+  must come right after it (`music: lead: '~' must come right before a note`). A note after `~` can itself end in `~`,
+  which chains slides. At the end of a row the next note is the row's first step (the tune loops).
+- A slide only continues the voice while it is still sounding (a note longer than 2 seconds is not slid out of); if it has
+  ended, the slide starts a fresh note that glides in. The lead wave must stay the same.
+- Only the `lead` lane slides; `bass`, `arp` and `drums` do not accept `~`.
+- A varied lead bar (`vary`) keeps a `~` only where a note still follows it; elsewhere it becomes a plain hold.
+- Records the cart sees are unchanged for tunes without `~`; a tune with `~` sends the lead's records with a few extra
+  bits in the wave field (bits 3 to 21), which the Pocket's synths read and `console_run --audio` prints as they are.
+
+```ember
+// @tune slides begin  gen=0
+fn tune_slides() {
+    music(r"""tune slides tps 8 key D mode dorian lead triangle 9 glide 90
+lead   0..~4...5..~7...|7..~5...4..~2...
+bass   r.......f.......|r.......t.......
+arp    ----------------|----------------
+drums  ................|................
+chords 04
+    """);
+}
+// @tune slides end
+```
 
 **Rules to remember:**
 - Call `tune_NAME()` when a scene starts and in `@on_reload`, **never** every tick inside `@on_tick`.
@@ -217,3 +255,7 @@ chords 0
   beat locked when moving between calm exploration, stormy zones, and boss arenas.
 - **Use the Web IDE Music panel** to audition piano rolls, test `vary` and section switches live, re-roll
   individual unlocked lanes, transpose/re-target mood onto existing rolls, and insert clean `@tune` blocks.
+- **Slide the lead instead of stepping it.** In the Music panel pick the **Slide** tool (key `4`), click the note you
+  want to arrive at, and the step before it becomes a `~`; click again to take it off. The roll draws a line from a
+  slid note to the next, and the **Glide ms** field sets how long the glide takes. Use it for a few phrase ends or
+  leaps, not every note: a lead that slides everywhere sounds smeared.

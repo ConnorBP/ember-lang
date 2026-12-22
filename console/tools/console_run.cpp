@@ -60,7 +60,7 @@ int g_fiber_axes[4] = {0, 0, 0, 0};
 void* g_fiber_stack = nullptr;
 constexpr size_t kFiberStackBytes = size_t(1) << 20;
 void fiber_tick() { g_fiber_rc = ec_tick_ex(g_fiber_mask, g_fiber_axes[0], g_fiber_axes[1], g_fiber_axes[2], g_fiber_axes[3]); }
-int tick_on_private_stack(int mask, const int axes[4]) {
+int tick_on_private_stack(int mask, const int* axes) {
     if (!g_fiber_stack) g_fiber_stack = std::malloc(kFiberStackBytes);
     if (!g_fiber_stack || getcontext(&g_fiber_uc) != 0) return ec_tick_ex(mask, axes[0], axes[1], axes[2], axes[3]);
     g_fiber_uc.uc_stack.ss_sp = g_fiber_stack;
@@ -401,7 +401,8 @@ int main(int argc, char** argv) {
     if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
-    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n".
+    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
+    // queued: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5).
     std::string a_file, a_music, a_cart;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
     long a_nm = 0, a_nc = 0;
@@ -474,7 +475,8 @@ int main(int argc, char** argv) {
         }
         const auto pt0 = std::chrono::steady_clock::now();
 #if defined(CONSOLE_RUN_HAS_UCONTEXT)
-        const int trc = private_stack ? tick_on_private_stack(cur.mask, cur.axes) : ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
+        const int trc = private_stack ? tick_on_private_stack(cur.mask, cur.axes)
+                                      : ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
 #else
         const int trc = ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
 #endif
