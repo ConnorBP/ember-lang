@@ -1,127 +1,156 @@
-// ROMI'S CASTLE - the Crown's rooms (wing E): F1 Crown Gate and F2 Throne (zone 7), and the ending: room indexes 20 and 21.
-// THE CROWN BUILDER OWNS THIS FILE (and the finale's tests). F1 and F2 below are plain walkable STAND-INS and the ending is a MINIMAL one: UP at the throne in F2 ends the game
-// (hub_ending: the end card, SAV_PROGRESS bit 9, then back to the title). Replace them with the crest gate and the Gloam.
+// ROMI'S CASTLE - the Crown (wing E): F1 Crown Gate and F2 Throne (zone 7), the Gloam, and the ending: room indexes 20 and 21.
+// THE CROWN BUILDER OWNS THIS FILE (and the finale's tests).
 //
-// What this wing is for (plan 2.2, 6.2): F1 save lantern 5 and the crest gate (the series' game 1 has one crest, the Castle Crest, SAV_PROGRESS bit 4, from Bellmaw: the gate to F2 stays shut
-// until it is held, with a plain sign saying what is missing), F2 the Gloam, the last fight, then the ending (the user chose "The Throne").
+// F1 Crown Gate: the Castle Crest gate (SAV_PROGRESS bit 4, the Castle Crest Bellmaw gives; until it is held the gate is a wall, tile kind 20, and UP at it reads a sign), the save lantern 5 right
+//  in front of it, and two ways to it: the floor (spikes and a Dustling) or the planks over it (a Candlesnail and a Paper Kite).
+// F2 Throne: the Gloam, a great grey owl. Three Hush Lamps stand dark in the room, each at the end of a different climb: the west ledge (a step too high for a jump: Flutter), the high middle
+//  island (a long jump, a Glide or a Hover) and the east alcove behind a Hush veil (Dash). The Gloam is shielded while it flies (sparkles clink off it) and harries Romi with falling dust, floor
+//  swoops and rings of dust. UP at a lamp lights it: the light drops the Gloam to the floor, stunned. Three strikes (a sparkle or a dash) end that stun and keep the lamp lit (saved in SAV_WING_E
+//  bits 0-2, so a death only costs the stun in progress); the more lamps are lit the harder it flies. The third stun ends the fight and the game (hub_ending). The order of the lamps is Romi's choice.
+//  Entering F2 lights F1's lantern (the checkpoint), so a death wakes in front of the gate. Once the Gloam is beaten (bit 9) it stays gone: UP at the throne plays the ending again.
 //
 // Doorways, fixed by the neighbours: F1 floor gap columns 3-4 (planks; H3's ceiling gap is the same columns), F1 east rows 13-14 (to F2 west), F2 west rows 13-14.
-// Reserved here: tile kinds 20..23 (characters q r y z), toast and note ids 40..49, SAV_PROGRESS bits 28-29, SAV_WING_E, chalk index 6, the finale bit 9.
+// Reserved here: tile kinds 20..23 (characters q r y z; 20 'q' is the gate), toast and note ids 40..49, SAV_PROGRESS bits 28-29 (unused), SAV_WING_E (bits 0-2 the lit lamps), chalk index 6, the finale bit 9.
+// Toasts: 40 NEEDS A CREST, 41 LIGHT A LAMP, 42 STRIKE NOW, 43 LAMP FADED, 44 UP: TAKE SEAT. Notes: 41 the gate's sign. The ending is a scene (SCENE_END) after the fade.
 
-// F1 Crown Gate (stand-in): save lantern 5 (column 8); the planks in the floor (columns 3-4) are the way up from the Banner Hall; east to the Throne. The crest gate goes here.
+// F1 Crown Gate: the lantern (column 13), the gate (columns 17-18, rows 11-14), the planks in the floor (columns 3-4) are the way up from the Banner Hall.
 fn hub_room_f1() {
     hub_load(r"""####################
+#.....3.....3......#
+#.1.............1..#
+#........4.........#
 #..................#
+#.7................#
+#..........-----...#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#...................
-#...................
+#................6.#
+#.....-----........#
+#.............7....#
+#................qq#
+#-----...........qq#
+#................qq.
+#.....^^^5...5...qq.
 ===--===============""");
 }
 
-// F2 Throne (stand-in): the throne stands at columns 9-10; UP at it ends the game. The Gloam goes here.
+// F2 Throne: the west doorway, three lamps (W on the ledge at row 5, M on the island at row 4, E in the alcove at row 9 behind the veil at column 14), the dais at the east (the throne)
 fn hub_room_f2() {
     hub_load(r"""####################
+#...3..1...1..v.3..#
+#.............v....#
+#.............v....#
+#........----.v....#
+#---..........v....#
+#.............v....#
+#.2...........v....#
+#.............v....#
+#...---...---------#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-...................#
-...................#
+#....7.......7.....#
+#......----........#
+...............====#
+.........5.5...#####
 ====================""");
 }
 
 // the entities of rooms 20 and 21; HUB_ENT0_E is the first row of each room, then the row count
-const HUB_ENT0_E: i64[3] = [0, 1, 1];
-const HUB_ENTS_E: i64[5] = [
-    20, EK_LANTERN, 8, 13, 0            // save lantern 5 (HUB_LANT_TX/TY say where Romi wakes)
+const HUB_ENT0_E: i64[3] = [0, 5, 5];
+const HUB_ENTS_E: i64[25] = [
+    20, EK_LANTERN, 13, 13, 0,          // save lantern 5, in front of the gate (HUB_LANT_TX/TY say where Romi wakes)
+    20, EK_DUST, 10, 14, 18528,         // patrols the floor between the spikes and the lantern: x 72..96
+    20, EK_SNAIL, 7, 8, 0,              // crawls the middle planks
+    20, EK_KITE, 8, 7, 0,               // crosses over the planks
+    20, EK_KITE, 4, 3, 188              // and a second one high, going west
 ];
 
-// the ending (the stand-in): a note card, then the title. The finale bit is set and saved first.
-const SCR_END: i64 = 40;
 
-fn hub_ending() {
-    sv_set_field(SAV_PROGRESS, 9, 1, 1);
-    sv_commit();
-    play_jingle(0);
-    g_hub_scroll = SCR_END;
-    g_hub_state = HS_SCROLL;
-    g_hub_note_t = 0;
-}
-
-// ---- the wing's hooks (called only in rooms 20 and 21; see hub_rooms.ember). Empty here: the stand-ins need none. ----
+// ---- the wing's hooks (called only in rooms 20 and 21; see hub_rooms.ember) ----
 fn hub_e_enter(r: i64) {
-    // a room was entered: reset the wing's globals for it
+    g_hub_midy = 0;
+    if (r == 21) { gl_enter(); }
 }
 
 fn hub_e_tick() {
-    // every play tick in the wing's rooms
+    if (g_hub_room == 21) { gl_tick(); } else { hub_gate_tick(); }
+}
+
+// the gate: walking up to it shut says what it wants
+fn hub_gate_tick() {
+    if (gl_crest() || g_hub_msg_t > 0) { return; }
+    if (hub_px() >= 124 && hub_py() >= 80) { hub_msg(40); }
 }
 
 fn hub_e_draw() {
-    if (g_hub_room == 21) { hub_draw_throne(); }
+    if (g_hub_room == 21) { gl_draw(); } else { gate_draw(); }
 }
 
 fn hub_e_up() -> bool {
-    if (g_hub_room == 21 && hub_px() + HB_W > 68 && hub_px() < 92 && g_hub_ground) { hub_ending(); return true; }
-    return false;
+    if (g_hub_room == 20) {
+        if (hub_px() >= 120 && g_hub_ground && !gl_crest()) { ui_sfx_deny(); hub_note_open(41); return true; }
+        return false;
+    }
+    if (g_gl_st == GS_DONE) {
+        if (hub_px() + HB_W > 120 && hub_px() < 152 && g_hub_ground && hub_py() >= 104 - HB_H - 4) { hub_ending(); return true; }
+        return false;
+    }
+    return gl_lamp_up();
 }
 
 fn hub_e_bolt(bx: i64, by: i64) -> bool {
-    return false;
+    if (g_hub_room != 21) { return false; }
+    return gl_bolt(bx, by);
 }
 
 fn hub_e_toast(m: i64) {
-    // toast ids 40..49, in the HUD band: ui_text_band("...", 5, FROST)
+    if (m == 40) { ui_text_band("NEEDS A CREST", 5, AMBER); }
+    else if (m == 41) { ui_text_band("LIGHT A LAMP", 5, GLOW); }
+    else if (m == 42) { ui_text_band("STRIKE NOW", 5, FLAME); }
+    else if (m == 43) { ui_text_band("LAMP FADED", 5, AMBER); }
+    else if (m == 44) { ui_text_band("UP: TAKE SEAT", 5, GLOW); }
 }
 
 fn hub_e_note(m: i64) {
-    ui_panel(10, 22, 140, 100, STEEL);
-    ui_text_shadow_c("THE END", 28, GLOW, EMBER);
-    ui_text_c("THE GLOOM LIFTS FROM", 46, FROST);
-    ui_text_c("ROMI'S CASTLE", 55, FROST);
-    hub_draw_counts(-1, 70, FROST);
-    cursor(24, 82);
-    color(FROST);
-    text("TIME ");
-    ui_hms(g_sv[SAV_TIME]);
-    cursor(100, 82);
-    text("DEATHS ");
-    num(sv_field(SAV_POS, 6, 1023));
-    ui_text_c("A: BACK TO THE TITLE", 108, STEEL);
-}
-
-// the stand-in throne: a seat and a back of rects in the middle of the room
-fn hub_draw_throne() {
-    color(EMBER);
-    rect(72, 16 + 88, 16, 24);
-    color(FLAME);
-    rect(74, 16 + 90, 12, 22);
-    color(GLOW);
-    rect(76, 16 + 84, 8, 4);
+    ui_panel(10, 28, 140, 74, STEEL);
+    ui_text_c("THE CROWN GATE", 34, GLOW);
+    ui_text_c("IT STAYS SHUT UNTIL ROMI", 48, FROST);
+    ui_text_c("HOLDS THE CASTLE CREST", 57, FROST);
+    ui_text_c("THE BELL IN THE BELFRY", 70, FOG);
+    ui_text_c("KEEPS IT, ABOVE BELL CROWN", 79, FOG);
+    ui_text_c("A: OK", 92, STEEL);
 }
 
 fn hub_e_kinds() {
-    // character -> tile kind: g_hub_kt[CHAR] = KIND as u8, and its sprite and layer in g_hub_ks and g_hub_kl
+    let kt: u8[] = g_hub_kt[..];
+    kt[113] = 20 as u8;      // q: the Crown Gate (no sprite: hub_e_draw draws it)
 }
 
 fn hub_e_solid() -> i64 {
-    return 0;      // e.g. 1 << 12 when the wing's kind 12 blocks like stone
+    return gl_crest() ? 0 : (1 << 20);      // the gate is a wall until the Castle Crest is held
 }
+
+// ---- drawing: F1's gate ----
+fn gate_draw() {
+    let open: bool = gl_crest();
+    color(DUSK);
+    rect(134, 102, 20, 34);
+    color(open ? CINDER : SLATE);
+    rect(136, 104, 16, 32);
+    if (open) {
+        color(AMBER);
+        rect(138, 108, 12, 28);
+        color(GLOW);
+        rect(141, 112, 6, 24);
+        color(SPARK);
+        rect(143, 118, 2, 18);
+    } else {
+        color(STEEL);
+        for (let mut i: i64 = 0; i < 4; i += 1) { rect(138 + i * 4, 106, 2, 30); }
+        color(AMBER);
+        rect(136, 110, 16, 2);
+        rect(136, 128, 16, 2);
+    }
+    color(MIST);
+    rect(134, 102, 20, 2);
+    ui_gift_socket(139, 114, open);      // the crest's socket: dull until the Castle Crest is held, then lit
+}
+

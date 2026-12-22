@@ -1,0 +1,91 @@
+// ROMI'S CASTLE - the ending scenes (SCENE_END, entered through mode_enter(M_SCENE, SCENE_END) by hub_ending): the light returns, the finished card, the teaser of the next tale.
+
+// ---- the ending: SCENE_END (the light returns, the finished card, the teaser), pages of A ----
+fn end_scene_tick() {
+    g_scene_t += 1;
+    if (g_scene_t > 40 && in_ok()) {
+        ui_sfx_ok();
+        if (g_end_page >= 2) { mode_enter(M_TITLE, 0); return; }
+        g_end_page += 1;
+        g_scene_t = 0;
+    }
+}
+
+fn end_scene_draw() {
+    if (g_end_page == 0) { end_draw_castle(); }
+    else if (g_end_page == 1) { end_draw_card(); }
+    else { end_draw_teaser(); }
+}
+
+// the castle at night with its windows lighting one by one, the lantern lit, the small owl on its roof
+fn end_draw_castle() {
+    ui_backdrop();
+    let t: i64 = g_scene_t;
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        color(t > 30 + i * 22 ? GLOW : VOID);
+        rect(50 + i * 14 + (i > 2 ? 14 : 0), 70, 3, 4);
+    }
+    // the great lantern on the tall tower: it lights at 20 ticks
+    if (t > 20) {
+        color(AMBER);
+        rect(76, 51, 7, 8);
+        color(GLOW);
+        rect(77, 52, 5, 6);
+        color(SPARK);
+        rect(79, 54, 1, 2);
+        color(AMBER);
+        for (let mut k: i64 = 0; k < 4; k += 1) { rect(66 - k * 5 - (t / 6) % 2, 44 + k * 6, 3, 1); rect(88 + k * 5 + (t / 6) % 2, 44 + k * 6, 3, 1); }
+    }
+    gl_small_owl(86, 38);
+    spr(0 + (t / 12) % 2, 56, 40 + (t / 24) % 2, 0);
+    if (t > 60) {
+        ui_text_c("THE GLOAM, OUT OF HUNGER", 96, FROST);
+        ui_text_c("AT LAST, SHRINKS TO A SMALL", 105, FROST);
+    }
+    if (t > 110) {
+        ui_text_c("GREY OWL. IT SETTLES ON THE", 114, FROST);
+        ui_text_c("LANTERN TO KEEP THE DARK COMPANY", 123, FROST);
+    }
+    if (t > 150 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 134, GLOW); }
+}
+
+// the finished card: what Romi found, how long it took and how many times Romi fell asleep
+fn end_draw_card() {
+    ui_backdrop();
+    ui_panel(10, 14, 140, 112, STEEL);
+    ui_text_shadow_c("THE CASTLE IS LIT", 20, GLOW, EMBER);
+    ui_text_c("ROMI'S CASTLE", 34, FROST);
+    spr(57, 34, 50, 0);
+    ui_count_at("", hub_motes_got(), HUB_NMOTES, 46, 51, FROST);
+    spr(S_HEART, 84, 50, 0);
+    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 94, 51, FROST);
+    cursor(24, 68);
+    color(FROST);
+    text("TIME ");
+    ui_hms(g_sv[SAV_TIME]);
+    cursor(100, 68);
+    text("DEATHS ");
+    num(sv_field(SAV_POS, 6, 1023));
+    if (hub_motes_got() >= HUB_NMOTES) {
+        ui_text_c("EVERY STAR IN THE CASTLE IS LIT.", 84, GLOW);
+    } else {
+        ui_text_c("SOME STARS ARE STILL HIDDEN.", 84, FOG);
+    }
+    if (hub_hearts_got() >= HUB_NHEARTS) { ui_text_c("EVERY DEW HEART IS FOUND.", 94, GLOW); }
+    ui_text_c("THANK YOU FOR PLAYING", 108, FROST);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 116, GLOW); }
+}
+
+// the teaser of the next tale of the series
+fn end_draw_teaser() {
+    ui_backdrop();
+    ui_panel(10, 18, 140, 100, STEEL);
+    ui_text_shadow_c("ANOTHER TALE", 24, GLOW, EMBER);
+    ui_text_c("A DOOR IN THE GALLERY", 42, FROST);
+    ui_text_c("HUMS A FAINT TUNE.", 51, FROST);
+    ui_text_c("SOMEONE HID THE SONG", 64, FROST);
+    ui_text_c("IN THE GLASS KEYS.", 73, FROST);
+    ui_text_c("ROMI'S GLASSKEY HALL", 92, GLOW);
+    ui_text_c("COMES NEXT", 101, FOG);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 110, STEEL); }
+}

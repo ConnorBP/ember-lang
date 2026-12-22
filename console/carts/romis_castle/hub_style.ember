@@ -157,6 +157,8 @@ fn hub_zone_art(z: i64) {
     } else if (z == 6) {
         g_hub_icol = 0;
         hub_art_ramparts();
+    } else if (z == 7) {
+        hub_art_crown();
     } else {
         g_hub_icol = 0;
         hub_art_old();
