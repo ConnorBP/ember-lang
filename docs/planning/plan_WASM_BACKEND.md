@@ -796,6 +796,15 @@ The largest sample difference against the x64 JIT is 0 for every filter (also wi
 
 The interpreter column is the mean over 3,584 frames after the first block. The wasm is 2.8 to 4.2 times faster than the x64 JIT (V8 keeps the floats in registers, which the ThinIR emitters do not), and the interpreter is 57 to 122 times slower than the JIT, which is why filters on the interpreter are not an option. In a worklet at 48 kHz a lane costs about 2.5 to 3.5 percent of one core at Quality 1 on this host, against the 25 percent target on the device; the device is the A35 and is still not measured here.
 
+**Measured on the ANS13 (Cortex-A35, 1.296 GHz, performance governor, 2026-12-22; `/home/connor/music_work/filter_bench/ANS13_RESULTS.md`).** Percent of one core at 48 kHz, `filter_bench --dir scripts`, before the audio-path speed-ups and after. The audio path is 1.8 times faster at Quality 0 and 2.0 to 2.2 times at Quality 1. The C++ biquad baseline is 0.11 percent. The target of three lanes under 25 percent of a core is not reached: three lanes at Quality 1 are still 165 to 270 percent (the plan's 40 to 115 percent estimate was too low by 3 to 5 times).
+
+| Filter | Q0 1 lane before / after | Q0 3 lanes before / after | Q1 1 lane before / after | Q1 3 lanes before / after |
+|---|---|---|---|---|
+| Howl | 43 / 23 | 132 / 71 | 120 / 54 | 360 / 165 |
+| Prism (after column: the version before the baf7f18e rewrite) | 46 / 25 | 141 / 78 | 116 / 55 | 357 / 166 |
+| Cascade | 56 / 32 | 171 / 97 | 146 / 70 | 439 / 216 |
+| Squelch | 75 / 42 | 226 / 128 | 184 / 90 | 550 / 270 |
+
 **What the numbers do not cover (plain list).** The conformance run is on one host and one node (22.16); the aarch64 side runs under QEMU, not on the device. The 27 GC-heap and the 58 front-end scripts are never executed on any backend here. The a64 run covers both pass settings, the mutants the default one. The mutants 5, 6, 11 and 12 each die to one purpose-written case (11 without the JIT, since the case is hand-built IR); mutant 12 was redefined (above). The interpreter column of the speed table is one run per filter over 7 blocks of a compressed scene, on a host at load 20 or more; read it as about 60 to 150 times slower than the JIT, not as a ratio to quote. The audio profile imports `tan`, `exp` and `log`; the plan's final form (4.4) refuses them once S1 gives the filters their own versions. A host-wide `pkill -f qemu-aarch64` was run once while a run of my own was cancelled; it may have killed another session's QEMU job.
 
 **Still open from this stage.** Load-time emission in the web module (D1's second route; J0 and J1). The wasm scripts in the suite do not yet cover the aggregates, slices, strings and try/catch (listed above), and the module has no `memory.grow` or bulk growth. The worklet is a test page, not the packaged console worklet (W3). Firefox is untested. The emitter is recursive in the structured-control-flow builder (1,804 blocks is the deepest case in the suite); a 5,000-block function should be checked before carts use it.

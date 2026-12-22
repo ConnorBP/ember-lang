@@ -32,6 +32,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 using namespace ember;
 
@@ -120,7 +123,7 @@ uint64_t globals_hash(WasmBuildOutput& bo) { return fnv(bo.state->store.data(), 
 
 }  // namespace
 
-int main(int argc, char** argv) {
+static int runner_main(int argc, char** argv) {
     Opts o;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -298,3 +301,24 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+
+// The scripts run on a thread with its own 256 MiB stack, so a deep case (stack_frames.ember: frames of 16 KB to the depth limit of
+// 512, about 8 MiB; the front end allows frames up to 32 KB, 16 MiB) does not depend on the process's stack limit (8 MiB on Linux and
+// macOS main threads, 1 MiB on Windows). The mapping is lazy; only the pages a script touches are committed.
+#ifndef _WIN32
+namespace {
+struct MainArgs { int argc; char** argv; int rc; };
+void* runner_thread(void* p) { auto* a = static_cast<MainArgs*>(p); a->rc = runner_main(a->argc, a->argv); return nullptr; }
+}  // namespace
+int main(int argc, char** argv) {
+    MainArgs a{argc, argv, 2};
+    pthread_attr_t at;
+    pthread_t th;
+    if (pthread_attr_init(&at) != 0 || pthread_attr_setstacksize(&at, size_t(256) << 20) != 0 || pthread_create(&th, &at, runner_thread, &a) != 0)
+        return runner_main(argc, argv);  // no thread: run on the main stack
+    pthread_join(th, nullptr);
+    return a.rc;
+}
+#else
+int main(int argc, char** argv) { return runner_main(argc, argv); }
+#endif
