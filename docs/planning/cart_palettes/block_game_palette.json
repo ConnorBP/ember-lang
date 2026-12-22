@@ -1,7 +1,7 @@
 {
  "name": "CAIRNLIGHT",
  "for_game": "the block game only (feat/block-game); the console palette and every other game stay as they are",
- "status": "recommended 2026-12-22; the user has not picked between this and the alternative yet. The alternative differs in slots 4, 14 and 15 only",
+ "status": "chosen by the user 2026-12-22: \"yes use Cairnlight\"",
  "notes": [
   "shade[level][index]: the colour one to four steps darker, 16 hex digits a level, level 0 first. It replaces the fixed table kShade in console_vox.cpp, which assumes the console palette",
   "textures: 8 rows of 8 hex digits, row 0 first, as used by the renders. They are planning art: the colour roles matter, the pixels may change",

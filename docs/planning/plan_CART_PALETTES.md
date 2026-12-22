@@ -448,3 +448,10 @@ to be visible in these views. In the game it will be placed by hand and by the r
 
 **Not checked:** any of this in a built feature, anything on the ANS13, the published community carts, and the known palettes'
 values against their sources.
+
+## The user's decisions (2026-12-22)
+
+"Mosskeep is fine as is, and yes use Cairnlight".
+- The block game uses CAIRNLIGHT (`cart_palettes/block_game_palette.json`). DEEP WATER is dropped.
+- Mosskeep keeps the console palette. No existing game is recoloured without asking.
+- Defaults that stand, told to the user and not objected to: a game may change its colours while running; no console-wide palette setting; icons stay in the console palette; no colour-vision filter for now.
