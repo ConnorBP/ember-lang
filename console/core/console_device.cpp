@@ -517,6 +517,26 @@ void glyph(int ch, int64_t x, int64_t y) {
         for (int c = 0; c < 3; ++c)
             if ((g >> (3 * (4 - r) + (2 - c))) & 1) fill_cam(x + c * s, y + r * s, s, s, g_dev.pen);
 }
+}  // namespace
+void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y) {
+    const int n = int(std::strlen(text));
+    for (int yy = y - 1; yy < y + 6; ++yy)
+        for (int xx = x - 1; xx < x + 4 * n; ++xx)
+            if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[0]; lvl[yy * kScreenW + xx] = 255; }
+    for (int i = 0; i < n; ++i) {
+        int ch = uint8_t(text[i]);
+        if (ch >= 'a' && ch <= 'z') ch -= 32;
+        if (ch < 32 || ch > 126) ch = '?';
+        const uint16_t g = kFont3x5[ch - 32];
+        for (int r = 0; r < 5; ++r)
+            for (int c = 0; c < 3; ++c)
+                if ((g >> (3 * (4 - r) + (2 - c))) & 1) {
+                    const int xx = x + 4 * i + c, yy = y + r;
+                    if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[7]; lvl[yy * kScreenW + xx] = 255; }
+                }
+    }
+}
+namespace {
 constexpr int64_t kTextMax = 4096;        // glyphs drawn per text call (the cursor still advances for every byte)
 constexpr int64_t kCursorLimit = int64_t(1) << 30;
 inline void keep_cursor() {

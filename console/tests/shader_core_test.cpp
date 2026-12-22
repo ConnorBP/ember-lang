@@ -344,6 +344,21 @@ int main() {
     } else ok(false, "sin cart loads");
   }
 
+  // ---- a shader the CPU cannot finish says so on the screen (the voxel cart was a black picture with only the HUD) ----
+  {
+    const std::string heavy =
+        "@grid(64, 64, 64) global w: u8[262144];\n"
+        "@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 70; i += 1) { n += w[i, 2, 3] as i64; } return 5 + n; }\n"
+        "@on_tick fn tick() { cls(2); shade(s); }\n";
+    ok(load(heavy) >= 0, "a shader too heavy for the CPU still loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int white = 0, dark = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) { white += fb[yy * 160 + xx] == 7; dark += fb[yy * 160 + xx] == 0; }
+    ok(white > 10 && dark > 10, "a shader that stops on the CPU puts a line on the screen (" + std::to_string(white) + " text pixels, " + std::to_string(dark) + " strip pixels)");
+    ok(fb[100 * 160 + 80] == 0, "and the rest of its pixels stay colour 0");
+  }
+
   // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----
   const uint32_t p_interp = run_ticks(kPlasma, 5, 1), p_jit = run_ticks(kPlasma, 5, 0);
   ok(p_interp != 0 && p_interp == p_jit, "plasma: the interpreter and the JIT draw the same picture");

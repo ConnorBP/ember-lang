@@ -1,6 +1,6 @@
 # GPU Shaders: a function for every pixel
 
-A **shader** is a function that works out one pixel. You write it in Ember, mark it `@shader`, and call `shade(name)`. The console runs it for every pixel of the screen (or of a rectangle) **on the graphics card**, in WebGL2 in the browser and in OpenGL ES 3 on the handheld. You do not write GLSL and you do not touch a graphics API: the console turns the function into a shader for you. Where there is no GPU it runs the same function on the CPU, pixel by pixel, and the picture is the same.
+A **shader** is a function that works out one pixel. You write it in Ember, mark it `@shader`, and call `shade(name)`. The console runs it for every pixel of the screen (or of a rectangle) **on the graphics card**, in WebGL2 in the browser and in OpenGL ES 3 on the handheld. You do not write GLSL and you do not touch a graphics API: the console turns the function into a shader for you. Where there is no GPU it runs the same function on the CPU, pixel by pixel; for an ordinary shader the picture is the same (see the end of section 2), but a heavy one (the block world) cannot run there and the screen says so.
 
 ![plasma, water, warp, cave](img/plasma.png)
 
@@ -25,6 +25,10 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 ## 2. What a shader may use
 
 `f32`, `i64` and `bool`; `+ - * /` and comparisons; `if`, `for` with fixed bounds (no `while`), `break`; `sin cos tan atan2 sqrt exp log pow abs min max clamp floor fract mix`; `pget`; your own functions (not recursive). It may also use `vec2` and `vec3` with `+ - *` and `/`, `.x .y .z`, `dot cross length normalize dist`, and **structs** (also as results, and global structs read as uniforms).
+
+Numbers in a shader are `f32`: write `-1.0`, `x * 0.5`, `2.0 * 3.0` or `c ? 1.0 : 0.0` as they are (`-1.0f` means the same). Whole numbers are 32 bits, as on the graphics chip: a sum, product, shift or negation that passes 2,147,483,647 wraps round (a hash does what you expect), a shift count is taken from its low 5 bits, and a float too big for an int becomes the biggest int. The CPU does the same, so both pictures agree.
+
+Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
 
 Each pixel may cost about 8,000 steps. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns.
 
@@ -58,6 +62,6 @@ A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The o
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
-- A cart with a very heavy shader (the block world) needs the GPU: the CPU fallback stops after the first pixel that is over its budget and leaves the screen as it was.
+- A cart with a very heavy shader (the block world) needs the GPU. Without one (a browser with no WebGL2, a lost context, a chip that cannot build the shader) the CPU gives up after the first few pixels that run over their budget, draws those pixels in colour 0 and writes `THIS CART NEEDS A GRAPHICS CHIP` at the top left of the screen.
 
 The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).

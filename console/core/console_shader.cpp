@@ -327,6 +327,7 @@ bool g_ready = false;   // g_calls is constructed (device_reset also runs during
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
 bool g_over_logged = false;
+bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
 
 // the CPU version's results, valid until the next call or compaction
 struct Resolved {
@@ -406,15 +407,18 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     g_pic_cam_y = c.cam_y;
     g_frame = c.frame;
     bool reported = false;
-    for (int y = c.y0; y < c.y1; ++y)
-        for (int x = c.x0; x < c.x1; ++x) {
+    int fails_in_a_row = 0;
+    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
+        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8; ++x) {
             g_px_x = float(x + c.cam_x);
             g_px_y = float(y + c.cam_y);
             int64_t v = 0;
             const bool ok = g_runner && g_runner(se.drv_slot, &v);
             const size_t k = size_t(y - c.y0) * size_t(w) + size_t(x - c.x0);
+            fails_in_a_row = ok ? 0 : fails_in_a_row + 1;
             if (!ok) {
                 v = 0;
+                g_cpu_stopped = true;
                 if (!reported) {
                     reported = true;
                     std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d: its pixel is colour 0\n", se.name.c_str(), x, y);
@@ -445,6 +449,7 @@ void resolve_cpu() {
     if (g_res.valid) return;
     Device& d = device();
     g_eff.assign(g_calls.size(), Effective{});
+    g_cpu_stopped = false;
     std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
     for (size_t j = 0; j < g_calls.size(); ++j) {
         const ShadeCall& c = g_calls[j];
@@ -460,6 +465,8 @@ void resolve_cpu() {
     resolve_pixels(d.fb, d.lp, d.disp[2] != 0, g_calls.size(), idx.data(), lvl.data());
     std::memcpy(g_res.fb, idx.data(), kFbBytes);
     std::memcpy(g_res.lp, lvl.data(), kFbBytes);
+    // a shader too heavy for the CPU leaves colour 0 where it should be: say why, on the screen
+    if (g_cpu_stopped) device_label(g_res.fb, g_res.lp, "THIS CART NEEDS A GRAPHICS CHIP", 4, 4);
     g_res.valid = true;
 }
 
