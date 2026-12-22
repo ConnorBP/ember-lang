@@ -4,7 +4,7 @@ Ember Pocket (model EP-16) is a tiny pretend handheld that runs ember carts in y
 `.ember` file. You edit it in the page and the console recompiles about 450 ms after you stop typing, then
 hot-swaps the new code into the running game without a page reload.
 
-- **Screen:** 160 x 144 pixels, 16 colours (a fixed palette), drawn at a fixed 60 Hz.
+- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
 - **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
   network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
 - **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
@@ -106,7 +106,10 @@ corner and y grows downward. Anything off screen is clipped, never an error.
 | 14 | SPARK | `#fff8e7` | yellow-white hottest core |
 | 15 | TIDE | `#4b9bc9` | water: drops, puddles |
 
-Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent.
+Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent. That is the **console
+palette**: every cart starts in it, and a cart that never calls `palette` looks as it always did. A game that wants
+greens, purples or a cold night can register its own 16 colours at start-up (see Palette in section 3); the numbers
+0 to 15 stay what the drawing calls use, only the colour shown for each changes.
 
 **The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
 glow. Crisp is clean pixels with a tight halo on SPARK and GLOW; Soft LCD adds a faint cell grid, a vignette and soft
@@ -155,6 +158,10 @@ plain function call; none is a method.
 | `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
 | `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every ambient pixel on the screen (pixels drawn under `light` keep their own level); see Backlight below |
 | `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
+| `palette(data: u8[]) -> i64` | set all 16 colours and their glow from a text of 16 `RRGGBB[*0-6][:NAME]`; 1 ok, 0 bad text (one Log line, nothing changes); see Palette below |
+| `palette_fade(data: u8[], t: i64) -> i64` | show the mix of the `palette` colours (t 0) and `data` (t 256), t clamped; the base never moves; 1 ok, 0 bad text |
+| `palette_set(i: i64, rgb: i64)` | show `0xRRGGBB` in slot `i & 15` until the next `palette` or `palette_fade` |
+| `palette_ui(slot: i64) -> i64` | the slot of your palette to use where a console screen uses `slot` (a readable colour in any palette) |
 
 > **TIP:** Draw the whole frame in `@on_tick`, starting with `cls(c)`.
 
@@ -281,6 +288,82 @@ fn draw_tile_lit(state: i64) {
 // in tick(): backlight(30); light(-1); cls(0);  ...draw tiles with draw_tile_lit...
 //            light(100); draw_wick(); draw_hud();   // always lit, even at night
 ```
+
+### Palette
+
+A game can choose its own 16 colours. `palette(text)` is called once at start-up, next to the `sprite` calls, and
+every pixel the game has drawn or will draw is shown in them. The pixels themselves are still the numbers 0 to 15:
+`pget`, `pal`, the frame hash and the saves are the same with any palette.
+
+The text is 16 colours separated by spaces, tabs or new lines. Each is `RRGGBB` (a `#` in front is allowed), then
+optionally `*0` to `*6` for **glow**, then optionally `:NAME`. At most 1,024 bytes. `palette("default")` is the
+console palette.
+
+- **Glow.** The look's halo (bloom) used to belong to slots 9 to 14, whatever colour they held. Now the game says
+  which of its colours are lights: `ffb53d*5` marks a lamp. `*1` glows as EMBER used to, `*4` as AMBER and `*6` as
+  SPARK; no mark means no glow. A green lamp glows green. In the console palette those six slots carry `*1` to
+  `*6`, so existing games look exactly as before.
+- **Names** (a capital letter, then up to 9 capitals, digits or `_`) are for you and the tools; the console skips them.
+- **Bad text changes nothing.** It returns 0 and writes one line to the Log, for example `palette: 15 colours, want 16`,
+  `palette: colour 5 'ffb53': want 6 hex digits` (slots count from 0), `palette: colour 13 'ffb53d*9': glow is *0 to *6`,
+  `palette: colour 13: name is up to 10 of A-Z 0-9 _` or `palette: text too large (max 1024 bytes)`. The colours on
+  screen stay as they were. The console does not judge taste: the IDE's palette panel warns about colours that cannot
+  be read.
+- **While the game runs.** `palette_fade(text, t)` shows a mix: `t` 0 is the colours of your last `palette` call, 256
+  is `text`, and anything between is mixed per channel (`(base * (256 - t) + target * t + 128) >> 8`, glow too). The
+  base never moves, so a fade does not drift: call it every tick with the new `t`. `palette_set(i, rgb)` shows one
+  colour in one slot until the next `palette` or `palette_fade`, for a pulse or a shimmer. None of the three draws a
+  pixel. They cost `len / 8` work units, like `sprite`.
+- **One set of colours per shown frame.** The last call in a tick wins. The change moves every pixel of a slot, HUD
+  text included, so a game that draws its sky and its text in one slot cannot darken one of them. `backlight` stays
+  the plain dimmer and `light` the tool for a lit area in a dark room.
+- **When the colours reset.** A launch, Reset, a cart switch, a return to the launcher and a recovery after a crash
+  all start in the console palette, then `@entry` sets the game's own. A hot swap keeps the colours and then runs
+  `@on_reload` (call your `palette` there too); if the new source no longer calls `palette`, `palette_fade` or
+  `palette_set`, the console palette comes back. A trap freezes the colours with the picture. Saves are never touched:
+  a game that offers a choice of colour schemes saves its own number.
+- **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
+  16-frame fade and cannot flash. With Calm off a game may cut hard, as it can with `cls`.
+- **The launcher, the icons and the Market stay in the console palette.** An `icon.bmp` is drawn in it.
+- **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
+  every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest
+  colour, slots 1 and 2 to the colour nearest the console's that has 7:1 contrast with the lightest, and every other slot
+  to the nearest colour that has 5:1 contrast on all three, or else to the lightest colour.
+- **Old carts.** A cart that has its own `fn palette`, `fn palette_fade`, `fn palette_set`, `fn palette_ui` or `fn stick`
+  (written before these natives existed) still compiles and calls its own function: the console drops those five
+  natives for such a cart. Natives from the first release (`light`, `text`, ...) are not replaced that way; a function with
+  one of their names fails to compile, as before. A cart that calls `palette` needs a console with it, so a Market cart
+  that does sets `min_runtime_version` to 1.3.0.
+
+A worked example: the block game's palette, CAIRNLIGHT. It keeps the console's greys, trades STEEL for a dark moss
+and SPARK for a light lichen, turns BLAZE into timber brown and GLOW into sand, and marks AMBER (slot 12) as the only
+light. Put it in a function so `@entry` and `@on_reload` both call it.
+
+```ember
+fn load_colours() {
+    palette(r"""
+        0b0e14:VOID    151b27:NIGHT   212a3a:DUSK    35425a:SLATE
+        34503a:MOSS    687891:FOG     a5b2c4:MIST    dde5ee:FROST
+        3e1316:CINDER  8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND    83995e:LICHEN  4b9bc9:TIDE
+    """);
+}
+// @entry fn boot() -> i64 { load_colours(); return 1; }     @on_reload fn reloaded() { load_colours(); }
+```
+
+Day and night is one call per tick, `t` from 0 (the colours above) to 256 (the colours below):
+
+```ember
+fn dusk_colours(t: i64) {
+    palette_fade(r"""
+        04060d 0a1020 121a30 1c2640 2a3550 485a78 8090b0 b8c4dc
+        1a0b10 4a1210 8a2a14 b05010 e09020*4 f0d080*5 fff0d0*6 1f4a80
+    """, t);
+}
+```
+
+`console/tests/fixtures/palette_probe.ember` is a small cart that sets CAIRNLIGHT, fades to a second palette over 256
+ticks, pulses one slot with `palette_set` and goes back to the console palette with `palette("default")`.
 
 ### Text
 

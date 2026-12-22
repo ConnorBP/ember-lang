@@ -42,7 +42,7 @@ const EMBER_NATIVES = new Set([
   'music_queue', 'music_cue', 'music_duck',
   'save_get', 'save_set', 'save_flush', 'save_clear',
   'lb_submit', 'lb_fetch', 'lb_count', 'lb_name', 'lb_score',
-  'backlight', 'light', 'glow', 'shake', 'rumble',
+  'backlight', 'light', 'palette', 'palette_fade', 'palette_set', 'palette_ui', 'glow', 'shake', 'rumble',
   'runtime_version', 'runtime_draw_version', 'ticks', 'rnd', 'srand',
   'abs', 'min', 'max', 'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil',
   'len', 'print', 'println', 'print_i64', 'string_length', 'string_substr',
