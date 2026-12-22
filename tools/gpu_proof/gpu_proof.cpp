@@ -1,7 +1,7 @@
 // gpu_proof - the proof for docs/planning/plan_GPU_SHADERS.md: the block spike's voxel world as one hand-written fragment shader
 // (GLSL ES 3.00), timed. It uses SDL for the context and the console's own DisplayGl for the screen look; nothing in the product uses it.
 //
-//   gpu_proof [--window] [--ref DIR] [--write-ref DIR] [--ppm DIR] [--frames N] [--only a,b,...] [--size WxH] [--budget SECONDS]
+//   gpu_proof [--window] [--ref DIR] [--write-ref DIR] [--ppm DIR] [--frames N] [--only a,b,...] [--size WxH] [--budget SECONDS] [--dump-data DIR]
 //
 // Sections (all by default): compile, voxel, probe, pipe, update, bands, pictures, screen (screen needs --window).
 // Every "finish" time is one frame drawn alone and waited for with glFinish; "flow" is many frames in a row, waited for at the end.
@@ -253,7 +253,7 @@ static std::vector<uint8_t> read_px(const Fbo& f) {
 int main(int argc, char** argv) {
   bool window = false;
   double budget = 0;
-  std::string ref, wref, ppm, only;
+  std::string ref, wref, ppm, only, data;
   int win_w = 720, win_h = 720;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -264,6 +264,7 @@ int main(int argc, char** argv) {
     else if (a == "--ppm") ppm = next();
     else if (a == "--frames") g_frames = std::max(4, std::atoi(next().c_str()));
     else if (a == "--only") only = next();
+    else if (a == "--dump-data") data = next();
     else if (a == "--budget") budget = std::atof(next().c_str());
     else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &win_w, &win_h);
     else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
@@ -324,6 +325,21 @@ int main(int argc, char** argv) {
   g_brick = bricks(g_world);
   std::printf("INFO world=256x64x256 made_ms=%.0f\n", now_ms() - t0);
   const Tables T = tables();
+  if (!data.empty()) {                           // for web_proof.cjs: the same bytes in a browser
+    auto put = [&](const char* n, const void* p, size_t len) { if (FILE* f = std::fopen((data + "/" + n).c_str(), "wb")) { std::fwrite(p, 1, len, f); std::fclose(f); } };
+    put("world.bin", g_world.c.data(), g_world.c.size()); put("brick.bin", g_brick.data(), g_brick.size());
+    put("tex.bin", T.tex, sizeof T.tex); put("blk.bin", T.blk, sizeof T.blk); put("lut.bin", T.lut, sizeof T.lut);
+    std::string j = "[";
+    for (int v = 0; v < 12 + 48; ++v) {
+      const Cam c = v < 6 ? view_at(g_tile, v) : (v < 12 ? cam_path(g_tile, (v - 6) * 128 + 60) : path_cam(v - 12));
+      char b[200];
+      std::snprintf(b, sizeof b, "%s[%.9g,%.9g,%.9g,%.9g,%.9g]", v ? "," : "", c.x + 128, c.y, c.z + 128, c.yaw, c.pitch);
+      j += b;
+    }
+    j += "]";
+    put("cams.json", j.data(), j.size());
+    put("voxel.frag", kVoxel, sizeof kVoxel - 1);
+  }
   t_world = tex3(64, 256, 256, g_world.c.data());
   t_brick = tex3(16, 64, 64, g_brick.data());
   t_atlas = tex2(R8UI, 4096, 1024, RED_INTEGER, g_world.c.data());
