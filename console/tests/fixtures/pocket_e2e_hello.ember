@@ -1,0 +1,10 @@
+// pocket_backends_e2e fixture: a tiny cart for the quarantine and PERF runs.
+global g_frame: i64 = 0;
+
+@on_tick
+fn tick() {
+    g_frame = g_frame + 1;
+    cls(1);
+    color(11);
+    rect(g_frame % 100, 20, 8, 8);
+}

@@ -34,7 +34,7 @@ bool parse_double(const std::string& s, double& out) {
     if (s.empty()) return false;
     char* e = nullptr;
     out = std::strtod(s.c_str(), &e);
-    return e && *e == 0;
+    return e != s.c_str() && e == s.c_str() + s.size();
 }
 std::string fmt(const char* f, ...) {
     char buf[1024];
@@ -42,7 +42,7 @@ std::string fmt(const char* f, ...) {
     va_start(ap, f);
     std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    return buf;
+    return std::string(buf);
 }
 double clampd(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 

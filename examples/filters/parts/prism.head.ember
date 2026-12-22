@@ -3,21 +3,24 @@
 // from low-pass through a notch to high-pass; it does not self-oscillate). A VST3 script for the Ember VST wrapper
 // and the filter lab (docs/FILTER_LAB.md, docs/planning/plan_FILTER_LAB.md section 4.3).
 //
-// Sources (maths only; no third-party code): V. Zavalishin, "The Art of VA Filter Design" (the trapezoidal SVF and
-// the linearised nonlinear solve); A. Simper, "Linear trapezoidal integrated state variable filter" (Cytomic, 2013).
+// Sources (maths only; no third-party code): V. Zavalishin, "The Art of VA Filter Design" (the trapezoidal SVF); A. Simper, "Linear trapezoidal integrated state variable filter" (Cytomic, 2013).
 //
 // Model: with damping R (Q = 1/(2R)): LP = 1/(s^2 + 2Rs + 1), BP = 2Rs/(s^2 + 2Rs + 1) (0 dB at the peak),
 // HP = s^2/(s^2 + 2Rs + 1). The SEM's mode knob is a crossfade, out = (1 - m) LP + m HP (half a notch at m = 0.5).
-// The integrator inputs pass through fl_tanh (the OTA stages), linearised per sample. Resonance maps Q = 0.5 x
+// The integrator inputs pass through fl_tanh (the OTA stages); the step is the discrete-gradient form of the trapezoid, solved exactly (see the core). Resonance maps Q = 0.5 x
 // 50^Resonance (0.5 to 25), which never reaches self-oscillation.
 //
 // Parameters (ids are fixed across the four filters):
 //   0 Cutoff 20..20000 Hz   The pole frequency (the model's -3 dB point at Q = 0.7071).
 //   1 Resonance 0..1        Q = 0.5 x 50^Resonance.
-//   2 Drive 0..1            Input gain 10^(4 Drive/20), output makeup 10^(-2 Drive/20): bounded to +4 dB because the trapezoidal step cannot
-//                           follow the flat-topped integrator saturators when loud content crosses their knee within one sample.
+//   2 Drive 0..1            Input gain 10^(4 Drive/20), output makeup 10^(-2 Drive/20): +4 dB into the loop at most. This is the level the
+//                           circuit reference (filter_lab nlref) is gated at; the step (see the core) stays clean at higher drives and at input above
+//                           0 dBFS, but Quality 0 does not follow its circuit at a high Cutoff with a strong signal (see Quality).
 //   3 Mode 0..1             0 Morph (low-pass / notch / high-pass crossfade), 1 band-pass.
 //   4 Morph 0..1            The crossfade position (0 low-pass, 0.5 half notch, 1 high-pass); Mode 0 only.
-//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency). Quality 0 is exact for small signals at any Cutoff,
+//                           but at a Cutoff above about fs/4 (12000 Hz at 48 kHz) with Resonance up and a strong or high tone it makes junk
+//                           its circuit does not (Cutoff 15000, Resonance 1, Drive 1: a 5 kHz tone at +12 dBFS reads non-harmonic -0.1 dB, the
+//                           circuit -35 dB; a 15 kHz tone at -3 dBFS the same). Use Quality 1 there (plan sections 4.3 and 10).
 //   6 CVDepth               Reserved for the CV input; no effect in this build.
 //   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)

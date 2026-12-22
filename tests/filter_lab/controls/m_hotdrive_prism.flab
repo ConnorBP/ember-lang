@@ -1,6 +1,7 @@
-# m_hotdrive_prism: Prism with the former +24 dB drive into the loop (FX_DRIVE_DB 24, FX_MAKEUP_DB 12). The trapezoidal step crosses the
-# integrator-input saturators within one sample, so the output carries non-harmonic junk the circuit does not make: -3.5 dB (Quality 0)
-# and -18 dB (Quality 1) against the circuit's -85 dB and -151 dB. The `nlref` large-signal reference and the alias pin must both fail.
+# m_hotdrive_prism: Prism with the former +24 dB drive into the loop (FX_DRIVE_DB 24, FX_MAKEUP_DB 12). The reference circuit is fixed at the shipped
+# +4 dB, so this mutant fails `nlref` on the level it delivers (peak 68 percent low) and `alias` at Quality 0 (-36 dB), as a drive change that
+# nobody re-gated must. With the discrete-gradient step it no longer makes the -3.5 dB / -18 dB junk the plain trapezoid made at this drive
+# (that script is m_trapezoid_prism); the Drive bound is now a level choice and the reference's, not a stability limit.
 filter m_hotdrive_prism.ember
 rates 48000
 set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0

@@ -115,7 +115,7 @@ the same in every look. **Off is the exact palette above**, with nothing added. 
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
-shaders: it starts in Soft LCD, **F3** (or **L1 + R1** held together on a gamepad) cycles them, and `--display
+shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
@@ -299,8 +299,20 @@ fn draw_tile_lit(state: i64) {
 |---|---|
 | `btn(b: i64) -> bool` | is button `b` held this tick? |
 | `btnp(b: i64) -> bool` | was button `b` pressed this tick (and not held on the previous tick)? |
+| `stick(n: i64, axis: i64) -> i64` | analog stick `n` (0 left, 1 right), axis 0 X (right is positive) or 1 Y (down is positive): -127..127, 0 inside the deadzone |
 
-A button number outside 0..7 is simply false.
+A button number outside 0..13 is simply false, and so is any button the device does not have. `stick` returns 0
+for any other `n` or `axis`, and on a device without that stick. Buttons and sticks are latched at the start of the tick.
+
+```ember
+global px: i64 = 80;
+@on_tick
+fn tick() {
+    px = px + stick(0, 0) / 32;     // left stick X: up to 3 pixels a tick
+    if (btn(8)) { px = 80; }        // X recentres
+    cls(1); color(7); rect(px, 70, 4, 4);
+}
+```
 
 ### Sound
 
@@ -517,9 +529,9 @@ To centre text: `cursor((160 - textw("PAUSED")) / 2, 60); text("PAUSED");`.
 
 ## 6. Buttons and keys
 
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|
-| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT | X | Y | L1 | R1 | L2 | R2 |
 
 Pass the bit number to `btn` and `btnp`; for example `btn(4)` is A. Declare `const BTN_A: i64 = 4;` for
 readability.
@@ -531,6 +543,24 @@ readability.
 | B | X or K | the B button |
 | START | Enter | START |
 | SELECT | Shift | SELECT |
+| X / Y | C / V | a gamepad's X / Y |
+| L1 / R1 | Q / E | a gamepad's shoulders |
+| L2 / R2 | R / F | a gamepad's triggers (digital: down past half travel) |
+| left stick | W A S D (full deflection) | a gamepad's left stick |
+| right stick | arrow keys (full deflection) | a gamepad's right stick |
+
+Any standard gamepad works in the browser. The sticks and buttons 8..13 exist only where the device has them: the
+touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13.
+
+**Rules for carts that read the sticks.**
+
+1. The left stick also drives the D-pad bits (past about 37% of travel), and on a keyboard W A S D and the arrow keys
+   drive both the D-pad and a stick. A stick-aware cart therefore treats the D-pad as movement only while both sticks
+   read 0 on that tick. Otherwise one push counts twice.
+2. Keep every action reachable with buttons 0..7. Treat 8..13 and the sticks as shortcuts.
+3. On the native app, L1 and R1 pressed together (both down within 6 ticks of each other) cycle the screen look and
+   neither shoulder reaches the cart until both are released. A cart can see the first shoulder for up to 6 ticks
+   before the chord is recognised, so do not bind something that cannot be undone to a single shoulder tap.
 
 Keys work when the console has focus (click the screen, or press Esc in the editor). A very short tap is
 held for at least one tick, so `btnp` never misses it.
@@ -680,6 +710,7 @@ settings in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
 | `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
 | `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+| `glide G` | milliseconds a slide takes, 0 to 1000 | 60 |
 
 Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
 (the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
@@ -687,7 +718,7 @@ required. A lane you leave out is silent. Every row is 17 characters per bar, mi
 
 | Lane | Characters |
 |---|---|
-| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `-` is a rest |
+| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `~` holds it and slides into the next note without a new attack (the last step of a note, a note right after; the Slide tool places it); `-` is a rest |
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
 | `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
 | `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |

@@ -1,11 +1,34 @@
 // @filter-core begin
-// Prism core. State slots per channel: base+0, base+1 the two integrator states, base+2, base+3 the secant gains
-// (minus 1) of the two integrator-input saturators.
-// Drive is bounded to +4 dB here (the other filters take 24): the trapezoidal step samples the integrator-input
-// saturators once per sample, and a flat-topped saturator driven well past its knee (above about +6 dB into the loop
-// at 2.5 kHz and 48 kHz) crosses the knee within one sample, so the step no longer follows the circuit. Measured against
-// the RK4 reference of the same circuit (filter_lab `nlref`): -123 / -94 dB of non-harmonic energy at Quality 0 / 1 at the
-// gated point, against -3.5 dB with the former +24 dB drive. The makeup is -2 dB at Drive 1.
+// Prism core. State slots per channel: base+0 the band-pass integrator state (bp), base+1 the low-pass state (lp),
+// base+2 the previous high-pass signal (hp).
+//
+// The step is an energy-conserving (discrete-gradient) form of the trapezoidal rule, not the plain trapezoid. The
+// circuit's two integrator inputs pass through flat-topped saturators f (fl_tanh: zero slope beyond |x| = 3). With zero
+// input, V = F(bp) + F(hp), F' = f, falls at the rate r2 f(hp)^2 >= 0, so the circuit can only lose energy. The plain
+// trapezoid (and every secant-gain variant of it) feeds each integrator f sampled at the two ends of the step; once the
+// signal crosses the flat part within one sample that no longer follows the circuit: a single click left Quality 0
+// oscillating at full level for ever at Cutoff 12000 and up (the circuit's RK4 reference, and Quality 1, decay), and a
+// loud input made large non-harmonic junk. Here each f is replaced by D(a, b) = (F(b) - F(a)) / (b - a), the mean of f
+// over the step: for small signals D is (f(a) + f(b)) / 2, which is the trapezoid, so every small-signal response is
+// unchanged, and V(new) - V(old) = -2 g r2 D(hp)^2 for any g, any input history and any level, so a zero-input Prism
+// decays for every Cutoff the glue can ask for. The new step is solved exactly (a bracketed Newton iteration; the
+// residual in hp is monotone with slope >= 1), with no secant gains and no corrector.
+//
+// Level: nothing limits the signal into the loop. The step stays clean (no latch, non-harmonic energy -27 dB or lower at
+// Quality 0, -47 dB or lower at Quality 1) with input up to +12 dBFS at Drive 1, so a float host can deliver more than
+// 0 dBFS. Drive is +4 dB at most (FX_DRIVE_DB), the level the circuit reference is gated at.
+//
+// What this does not do: at Quality 0 the step is one per sample and the exact small-signal cutoff comes from the prewarped
+// gain, so in the saturated part of the cycle the integrators slew faster than the circuit's by about tan(t)/t, t = pi Cutoff / fs.
+// At a high Cutoff with a strong or high signal Quality 0 then makes junk its circuit does not make: Cutoff 15000, Resonance 1, Drive 1,
+// a 5 kHz tone at +12 dBFS reads non-harmonic -0.1 dB (the circuit -35 dB) and a peak of 13.5 against 3.2, and a 15 kHz tone at -3 dBFS
+// reads -0.1 dB (the circuit -39 dB); a hot signal's peak reads 34 to 70 percent high at Cutoff 12000 to 15000. Running the core twice
+// per sample above a cutoff limit was tried: it cures the 5 kHz point (-33 dB, peak +11%) but not the 15 kHz one, and it moves the
+// small-signal response by 1 to 2 dB near the cutoff, so it is not done. Quality 1 (two steps per sample behind the half-band) is
+// within 11 percent in peak there, with one exception: at 15 kHz it reads -38 dB at -3 dBFS against the circuit's -78 dB.
+// At 0 dBFS and Cutoff fs/8 to fs/4 (and above, up to the clamp) the circuit has two stable responses (a jump resonance, which
+// belongs to the circuit at any cutoff); the script reaches both: the low one by an abrupt start or a level ramping up, the high one
+// by a level ramping down (an abrupt start lands on the low one at Quality 0 and on the high one at Quality 1; plan sections 4.3 and 10).
 const FX_DRIVE_DB: f64 = 4.0;
 const FX_MAKEUP_DB: f64 = 2.0;
 const FX_ID: f64 = 3.0;
@@ -30,38 +53,112 @@ fn fx_coeffs() -> void {
     fx_c[2] = fx_clamp(fx_p[4], 0.0, 1.0);
 }
 
+// F(x) up to a constant: x^2 / 18 + (4/3) ln(1 + x^2 / 3) for |x| <= 3, then slope 1 (f = fl_tanh).
+// ln(r) for r in [0.25, 4]: fold r < 1 to 1 / r, two halvings put r in (0.7, 1.4], then 2 atanh((r - 1) / (r + 1)) as a
+// series (error < 1e-12).
+@realtime
+fn fx_lnr(r0: f64) -> f64 {
+    let mut r: f64 = r0;
+    let mut sg: f64 = 1.0;
+    if (r < 1.0) { r = 1.0 / r; sg = -1.0; }
+    let mut k: f64 = 0.0;
+    if (r > 1.4) { r = r * 0.5; k = k + 1.0; }
+    if (r > 1.4) { r = r * 0.5; k = k + 1.0; }
+    let z: f64 = (r - 1.0) / (r + 1.0);
+    let z2: f64 = z * z;
+    let ser: f64 = z * (1.0 + z2 * (0.3333333333333333 + z2 * (0.2 + z2 * (0.14285714285714285 + z2 * (0.1111111111111111 + z2 * (0.09090909090909091 + z2 * 0.07692307692307693))))));
+    return sg * (2.0 * ser + k * 0.6931471805599453);
+}
+
+// The slope of fl_tanh, for the Newton step.
+@realtime
+fn fx_dtanh(x: f64) -> f64 {
+    let ax: f64 = abs_f64(x);
+    if (ax >= 3.0) { return 0.0; }
+    let x2: f64 = x * x;
+    let d: f64 = 27.0 + 9.0 * x2;
+    return (27.0 + 3.0 * x2 - x2 * (27.0 + x2) * 18.0 / d) / d;
+}
+
+// D(a, b): the mean of fl_tanh over [a, b], (F(b) - F(a)) / (b - a), with F written as a part on the clamp of x to [-3, 3] (one
+// logarithm of a ratio) plus the excess of |x| past 3. Near a == b the mean is fl_tanh at the midpoint.
+@realtime
+fn fx_mean(a: f64, b: f64) -> f64 {
+    let d: f64 = b - a;
+    if (abs_f64(d) < 0.00001) { return fl_tanh(0.5 * (a + b)); }
+    let mut ca: f64 = a;
+    let mut cb: f64 = b;
+    if (ca > 3.0) { ca = 3.0; }
+    if (ca < -3.0) { ca = -3.0; }
+    if (cb > 3.0) { cb = 3.0; }
+    if (cb < -3.0) { cb = -3.0; }
+    let ca2: f64 = ca * ca;
+    let cb2: f64 = cb * cb;
+    let num: f64 = (cb2 - ca2) / 18.0 + 1.3333333333333333 * fx_lnr((3.0 + cb2) / (3.0 + ca2)) + (abs_f64(b) - abs_f64(cb)) - (abs_f64(a) - abs_f64(ca));
+    return num / d;
+}
+
+// dD/db
+@realtime
+fn fx_dmean(a: f64, b: f64, dm: f64) -> f64 {
+    let d: f64 = b - a;
+    if (abs_f64(d) < 0.00001) { return 0.5 * fx_dtanh(0.5 * (a + b)); }
+    return (fl_tanh(b) - dm) / d;
+}
+
 @realtime
 fn fx_tick(ch: i64, x: f64) -> f64 {
     let b: i64 = ch * 32;
-    let g: f64 = fx_g;
+    let g2: f64 = 2.0 * fx_g;
     let r2: f64 = fx_c[0];                     // 2R = 1/Q
-    // th: saturator on the band-pass integrator's input (the high-pass signal); tb: on the low-pass integrator's input
-    // (the band-pass signal). Both start from the previous sample's secant gains; a second pass re-solves with the
-    // gains taken from the first solution (a fixed corrector).
-    let mut th: f64 = 1.0 + fx_st[b + 2];
-    let mut tb: f64 = 1.0 + fx_st[b + 3];
-    let s1: f64 = fx_st[b];
-    let s2: f64 = fx_st[b + 1];
-    let mut hp: f64 = 0.0;
-    let mut bp: f64 = 0.0;
-    let mut lp: f64 = 0.0;
-    let mut pass: i64 = 0;
-    while (pass < 2) {
-        hp = (x - (r2 + g * tb) * s1 - s2) / (1.0 + r2 * g * th + g * g * tb * th);
-        bp = s1 + g * th * hp;
-        lp = s2 + g * tb * bp;
-        if (pass == 0) {
-            th = fl_tau(hp);
-            tb = fl_tau(bp);
+    let bp0: f64 = fx_st[b];
+    let lp0: f64 = fx_st[b + 1];
+    let h0: f64 = fx_st[b + 2];
+    // unknown: hp (the high-pass signal at the new instant). |D| <= 1, so hp lies within 2 g (1 + r2) of c.
+    let c: f64 = x - r2 * bp0 - lp0;
+    let w: f64 = g2 * (1.0 + r2);
+    let mut lo: f64 = c - w;
+    let mut hi: f64 = c + w;
+    // start from the solution of the small-signal (plain trapezoid) step: exact for small signals, close otherwise
+    let g1: f64 = fx_g;
+    let mut h: f64 = (c - g1 * (r2 * h0 + 2.0 * bp0 + g1 * h0)) / (1.0 + r2 * g1 + g1 * g1);
+    if (h < lo) { h = lo; }
+    if (h > hi) { h = hi; }
+    let mut bp: f64 = bp0;
+    let mut lp: f64 = lp0;
+    let mut it: i64 = 0;
+    let mut go: i64 = 1;
+    while (go == 1) {
+        let d1: f64 = fx_mean(h0, h);
+        bp = bp0 + g2 * d1;
+        let d2: f64 = fx_mean(bp0, bp);
+        lp = lp0 + g2 * d2;
+        let f: f64 = h + r2 * bp + lp - x;     // the residual of hp = x - r2 bp - lp
+        if (f > 0.0) { hi = h; } else { lo = h; }
+        let db: f64 = g2 * fx_dmean(h0, h, d1);
+        let dl: f64 = g2 * fx_dmean(bp0, bp, d2) * db;
+        let df: f64 = 1.0 + r2 * db + dl;
+        let mut hn: f64 = h - f / df;
+        // Converged first: a step that rounds to nothing leaves hn == h, which is the bracket end just set above, and the
+        // clamps below would throw it away and bisect from the middle for 18 to 40 iterations. Newton is quadratic: a step
+        // under 1e-10 (relative) leaves an error near 1e-20.
+        if (abs_f64(hn - h) < 0.0000000001 * (1.0 + abs_f64(h))) { go = 0; }
+        else {
+            if (hn <= lo) { hn = 0.5 * (lo + hi); }
+            if (hn >= hi) { hn = 0.5 * (lo + hi); }
         }
-        pass = pass + 1;
+        h = hn;
+        it = it + 1;
+        if (it >= 40) { go = 0; }
     }
-    fx_st[b] = fl_flush(2.0 * bp - s1);
-    fx_st[b + 1] = fl_flush(2.0 * lp - s2);
-    fx_st[b + 2] = fl_tau(hp) - 1.0;
-    fx_st[b + 3] = fl_tau(bp) - 1.0;
+    // the states from the converged hp
+    bp = bp0 + g2 * fx_mean(h0, h);
+    lp = lp0 + g2 * fx_mean(bp0, bp);
+    fx_st[b] = fl_flush(bp);
+    fx_st[b + 1] = fl_flush(lp);
+    fx_st[b + 2] = fl_flush(h);
     if (fx_c[1] > 0.5) { return r2 * bp; }
     let m: f64 = fx_c[2];
-    return (1.0 - m) * lp + m * hp;
+    return (1.0 - m) * lp + m * h;
 }
 // @filter-core end

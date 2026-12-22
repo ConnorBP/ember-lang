@@ -21,6 +21,7 @@
 #include "sysv_x64_classify.hpp"
 #include "thin_ir.hpp"
 #include "checked_arith.hpp"
+#include "trap_detail_intern.hpp"  // intern_native_budget_detail
 #include "trap_locs.hpp"  // GA-DIAG-04: FnDebugLocs, debug_trap_capture_fn
 #include "regalloc.hpp"   // RegAllocResult (Stage 3 regalloc map)
 #include "ast.hpp"
@@ -394,7 +395,9 @@ struct EmitCtx {
             e.call_reg(Reg::rax);
         }
     }
-    void emit_trap(int reason_ord, const char* detail, const TrapOps* ops = nullptr) {
+    // reason_from_ctx: the reason is read from context_t::pending_trap_flag AFTER the debug-location capture
+    // (the capture call clobbers r10/r11 and the argument registers); reason_ord is then ignored.
+    void emit_trap(int reason_ord, const char* detail, const TrapOps* ops = nullptr, bool reason_from_ctx = false) {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
@@ -404,7 +407,8 @@ struct EmitCtx {
                 emit_debug_capture(true, ops);
                 if (ctx.use_context_reg) e.mov_reg_reg(Reg::rdi, Reg::r14);
                 else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
-                mov_imm64(Reg::rsi, int64_t(reason_ord));
+                if (reason_from_ctx) e.load_reg_mem8_zx(Reg::rsi, Reg::r14, context_offsets::pending_trap_flag());
+                else                 mov_imm64(Reg::rsi, int64_t(reason_ord));
                 mov_imm64(Reg::rdx, int64_t(reinterpret_cast<uintptr_t>(detail)));
                 mov_imm64(Reg::r11, int64_t(ctx.trap_stub));
                 e.xor_eax_eax();
@@ -418,7 +422,8 @@ struct EmitCtx {
                 emit_debug_capture(false, ops);
                 if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
                 else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
-                mov_imm64(Reg::rdx, int64_t(reason_ord));
+                if (reason_from_ctx) e.load_reg_mem8_zx(Reg::rdx, Reg::r14, context_offsets::pending_trap_flag());
+                else                 mov_imm64(Reg::rdx, int64_t(reason_ord));
                 mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
                 mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
                 e.require_win64_call_alignment();
@@ -456,6 +461,25 @@ struct EmitCtx {
         e.jmp(cont);
         e.bind(trap);
         emit_trap(int(TrapReason::BudgetExceeded), detail);
+        e.bind(cont);
+    }
+    // CodeGenCtx::native_budget_recheck: right after a CallNative returns (rsp back at frame alignment),
+    // deliver a pending trap, else trap BudgetExceeded when the native left the budget at or below 0.
+    // The fast path touches only r10 and the flags: rax, rdx, xmm0 and xmm1 (the native's result) survive.
+    void emit_native_budget_recheck(const ThinInstr& in) {
+        if (!ctx.native_budget_recheck || !ctx.emit_budget_checks || !ctx.trap_stub || !ctx.use_context_reg) return;
+        Label pending = e.alloc_label(), budget = e.alloc_label(), cont = e.alloc_label();
+        e.load_reg_mem8_zx(Reg::r10, Reg::r14, context_offsets::pending_trap_flag());
+        e.test_reg32(Reg::r10, Reg::r10);
+        e.jcc(Cond::ne, pending);
+        e.load_reg_mem(Reg::r10, Reg::r14, context_offsets::budget());
+        e.cmp_reg_imm32(Reg::r10, 0);
+        e.jcc(Cond::le, budget);
+        e.jmp(cont);
+        e.bind(pending);
+        emit_trap(int(TrapReason::BudgetExceeded), "pending trap", nullptr, /*reason_from_ctx=*/true);
+        e.bind(budget);
+        emit_trap(int(TrapReason::BudgetExceeded), intern_native_budget_detail(in.meta.native_name));
         e.bind(cont);
     }
     void emit_depth_check() {
@@ -4427,6 +4451,10 @@ struct EmitCtx {
 
         // add rsp, total (balance the sub rsp from the stash)
         if (last_call_total > 0) e.add_reg_imm32(Reg::rsp, last_call_total);
+
+        // A native may have raised a pending trap or exhausted the budget: trap here, at the call site
+        // (before the result is recorded), not at the next budget check. rax/rdx/xmm0/xmm1 survive.
+        if (in.op == ThinOp::CallNative) emit_native_budget_recheck(in);
 
         // Any call clobbers rax / xmm0; reset the register tracking
         // so a subsequent load_int_vreg does not take the stale-rax shortcut.

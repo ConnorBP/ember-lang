@@ -118,8 +118,12 @@ std::vector<double> halfband_taps(int taps, double beta, double pass);
 // Large-signal reference (ref_ode.cpp): the named circuit's equations (howl, cascade, prism, squelch) integrated by RK4 with
 // `sub` steps per internal-rate sample, driven by amp x sin(2 pi k0 rate t / N) at the parameters `eff` (effective values, keyed
 // by norm_key). Writes N base-rate output samples after `settle` base-rate samples (Quality 1 goes through the half-band).
+// ramp > 0: the drive level starts lv0 dB away from amp and moves to it linearly in dB over `ramp` seconds (lv0 < 0 ramps up,
+// lv0 > 0 ramps down), then holds; env_gain gives the same envelope for the input fed to the script.
+double env_gain(double lv0, double ramp, double t);
 bool ode_reference_sine(const std::string& circuit, const ParamMap& eff, std::int64_t rate, int k0, std::int64_t N,
-                        std::int64_t settle, double amp, int sub, std::vector<double>& out, std::string& err);
+                        std::int64_t settle, double amp, int sub, std::vector<double>& out, std::string& err,
+                        double lv0 = 0.0, double ramp = 0.0);
 
 // ---------------------------------------------------------------- estimators
 struct Curve {

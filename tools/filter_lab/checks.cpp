@@ -589,6 +589,45 @@ void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
     }
 }
 
+// ---------------------------------------------------------------- decay
+// A single-sample impulse of `kick` into a filter that then gets silence must decay: the last `tail` seconds of a
+// `seconds` run stay below `max_db` dBFS (a filter that latches into a full-level oscillation fails by 100 dB or more),
+// and every output sample is finite. Unlike `nonosc` it does not time the ring, so it holds at the cutoffs where the
+// bilinear step stretches the decay (and, for Drive 1, at kicks that reach the integrators' saturators).
+void check_decay(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    std::vector<double> kicks;
+    for (auto& w : split(d.get("kick", "1"), ',')) { double v; if (!parse_double(w, v)) { fail(r, "setup", "bad kick="); return; } kicks.push_back(v); }
+    const double secs = num(d, "seconds", 1.5), tail = num(d, "tail", 0.25), max_db = num(d, "max_db", -100);
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) for (double kick : kicks) {
+            ParamMap pm = merged(c, cb.p);
+            const std::string label = fmt("fs=%lld kick=%g ", (long long)rate, kick) + cb.label;
+            const std::int64_t frames = std::int64_t(secs * fs), t0 = frames - std::int64_t(tail * fs);
+            std::vector<double> in(std::size_t(frames), 0.0);
+            in[0] = double(float(kick));
+            RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, frames, pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            double pk = 0, all = 0;
+            bool finite = true;
+            for (std::int64_t i = 0; i < frames; ++i) {
+                const double v = rr.out[std::size_t(i)];
+                if (!std::isfinite(v)) { finite = false; continue; }
+                all = std::max(all, std::abs(v));
+                if (i >= t0) pk = std::max(pk, std::abs(v));
+            }
+            const double db = 20.0 * std::log10(std::max(pk, 1e-300));
+            add(r, finite && db <= max_db, label,
+                fmt("last %.2f s peak %.1f dBFS (run peak %.3f)%s", tail, db, all, finite ? "" : ", non-finite output"),
+                fmt("<= %g dBFS after %g s of silence", max_db, secs));
+        }
+    }
+}
+
 // ---------------------------------------------------------------- compress
 // The resonance peak must lose gain as the level rises (the saturators compress it).
 void check_compress(SpecCtx& c, const Directive& d, CheckResult& r) {
@@ -738,6 +777,9 @@ void check_alias(SpecCtx& c, const Directive& d, CheckResult& r) {
 // not zero: Howl's output clip aliases when sampled, and the reference is sampled the same way); (2) match the
 // reference's peak within `peak_tol` (a fraction); (3) match the level of the fundamental within `h1_tol` dB.
 // Quality 1 compares through the half-band decimator on both sides.
+// `ramp` (seconds, with `lv0` dB, default -40) drives both sides with a level that moves linearly in dB from lv0 away to `level` over
+// `ramp` and then holds, so a circuit with two stable responses (a jump resonance) is compared on the branch the ramp reaches
+// (lv0 < 0 ramps up, lv0 > 0 ramps down); `settle_s` (default 1.5) must exceed `ramp`. `gate=0` prints the row without gating it.
 void check_nlref(SpecCtx& c, const Directive& d, CheckResult& r) {
     std::string err;
     auto combos = expand_params(c, d, {}, err);
@@ -747,6 +789,9 @@ void check_nlref(SpecCtx& c, const Directive& d, CheckResult& r) {
     const double nh_excess = num(d, "nh_excess", 12), nh_floor = num(d, "nh_floor", -50);
     const double peak_tol = num(d, "peak_tol", 0.15), h1_tol = num(d, "h1_tol", 1.0);
     const int sub = int(num(d, "sub", 32));
+    const double ramp = num(d, "ramp", 0.0), lv0 = num(d, "lv0", -40.0), settle_s = num(d, "settle_s", 1.5);
+    const bool gate = num(d, "gate", 1) != 0;
+    if (ramp > 0 && settle_s <= ramp) { fail(r, "setup", "settle_s must exceed ramp"); return; }
     const std::int64_t N = 32768;
     for (auto rate : rates_for(c, d)) {
         const double fs = double(rate);
@@ -755,14 +800,15 @@ void check_nlref(SpecCtx& c, const Directive& d, CheckResult& r) {
             const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
             const int k0 = std::max(1, int(std::lround(f * double(N) / fs)));
             const double A = std::pow(10.0, lv / 20.0);
-            const std::int64_t settle = std::max<std::int64_t>(2 * N, std::int64_t(std::ceil(1.5 * fs)));
+            const std::int64_t settle = std::max<std::int64_t>(2 * N, std::int64_t(std::ceil(settle_s * fs)));
             std::vector<double> in(std::size_t(settle + N), 0.0);
-            for (std::size_t i = 0; i < in.size(); ++i) in[i] = double(float(A * std::sin(2 * kPi * double(k0) * double(i % std::size_t(N)) / double(N))));
+            for (std::size_t i = 0; i < in.size(); ++i)
+                in[i] = double(float(env_gain(lv0, ramp, double(i) / fs) * A * std::sin(2 * kPi * double(k0) * double(i % std::size_t(N)) / double(N))));
             RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
             RunResult rr = run_filter(c.filter, in, std::int64_t(in.size()), pm, o);
             if (!rr.ok) { fail(r, label, rr.err); continue; }
             std::vector<double> sc(rr.out.begin() + settle, rr.out.begin() + settle + N), ref;
-            if (!ode_reference_sine(circuit, c.filter.effective(pm), rate, k0, N, settle, A, sub, ref, err)) { fail(r, label, err); continue; }
+            if (!ode_reference_sine(circuit, c.filter.effective(pm), rate, k0, N, settle, A, sub, ref, err, lv0, ramp)) { fail(r, label, err); continue; }
             const double nh_s = nonharm_db(sc, k0), nh_r = nonharm_db(ref, k0);
             double pk_s = 0, pk_r = 0;
             for (double v : sc) pk_s = std::max(pk_s, std::abs(v));
@@ -770,11 +816,12 @@ void check_nlref(SpecCtx& c, const Directive& d, CheckResult& r) {
             const double h_s = 20 * std::log10(std::max(fundamental_amp(sc, k0), 1e-300)), h_r = 20 * std::log10(std::max(fundamental_amp(ref, k0), 1e-300));
             const double nh_lim = std::max(nh_r + nh_excess, nh_floor);
             const double pk_err = pk_r > 1e-12 ? std::abs(pk_s / pk_r - 1.0) : (pk_s > 1e-9 ? 1e9 : 0.0);
-            const bool ok = nh_s <= nh_lim && pk_err <= peak_tol && std::abs(h_s - h_r) <= h1_tol;
+            const bool ok = !gate || (nh_s <= nh_lim && pk_err <= peak_tol && std::abs(h_s - h_r) <= h1_tol);
             add(r, ok, label,
                 fmt("non-harmonic %.1f dB (reference %.1f); peak %.3f (reference %.3f, %+.1f%%); fundamental %.2f dB (reference %.2f)", nh_s, nh_r, pk_s, pk_r,
                     100.0 * (pk_s / std::max(pk_r, 1e-300) - 1.0), h_s, h_r),
-                fmt("non-harmonic <= %.1f dB (max of reference + %g and %g), peak within %g%%, fundamental within %g dB", nh_lim, nh_excess, nh_floor, 100 * peak_tol, h1_tol));
+                gate ? fmt("non-harmonic <= %.1f dB (max of reference + %g and %g), peak within %g%%, fundamental within %g dB", nh_lim, nh_excess, nh_floor, 100 * peak_tol, h1_tol)
+                     : std::string("printed only (gate=0)"));
         }
     }
 }
@@ -873,6 +920,38 @@ void check_denormal(SpecCtx& c, const Directive& d, CheckResult& r) {
             }
             add(r, sub == 0, label, fmt("%lld subnormal output samples in the last %.1f s%s", (long long)sub, sil - 1.0,
                 first >= 0 ? fmt(" (first at %.2f s)", double(first) / double(rate)).c_str() : ""), "0 (FTZ off)");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- silence (exact zero out for zero in)
+// A loud burst of noise, then `silence` seconds of exact zeros: after `settle` seconds of the silence every output sample must be exactly
+// 0.0. A solver that never settles (Prism's Newton step threw away a converged step and bisected on, which left a noise floor of
+// rounding-sized steps in the state for ever) fails it; it is also the cheap signature of that loop's cost, since the floor exists
+// only while the iteration runs to its cap.
+void check_silence(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    const double sil = num(d, "silence", 4.0), settle = num(d, "settle", 2.0), amp = num(d, "amp", 0.25);
+    for (auto rate : rates_for(c, d)) {
+        for (auto& cb : combos) {
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            const std::int64_t loud = rate, frames = loud + std::int64_t(sil * double(rate));
+            std::vector<double> in(std::size_t(frames), 0.0);
+            auto nz = noise(loud, c.seed, amp);
+            std::copy(nz.begin(), nz.end(), in.begin());
+            RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, frames, merged(c, cb.p), o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            std::int64_t bad = 0, first = -1;
+            double mx = 0;
+            for (std::int64_t i = loud + std::int64_t(settle * double(rate)); i < frames; ++i) {
+                const double v = rr.out[std::size_t(i)];
+                if (v != 0.0) { if (first < 0) first = i; ++bad; mx = std::max(mx, std::abs(v)); }
+            }
+            add(r, bad == 0, label, fmt("%lld nonzero output samples after %.1f s of silence%s", (long long)bad, settle,
+                bad ? fmt(" (first at %.2f s, largest %.3g)", double(first - loud) / double(rate), mx).c_str() : ""), "0 (exact silence)");
         }
     }
 }
@@ -1283,7 +1362,7 @@ const std::map<std::string, CheckFn>& check_table() {
         {"glide", check_glide}, {"blocks", check_blocks}, {"precision", check_precision},
         {"channels", check_channels}, {"reload", check_reload}, {"rate_change", check_rate_change},
         {"latency", check_latency}, {"cpu", check_cpu},
-        {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"compress", check_compress}, {"contrast", check_contrast},
+        {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"decay", check_decay}, {"silence", check_silence}, {"compress", check_compress}, {"contrast", check_contrast},
         {"alias", check_alias}, {"nlref", check_nlref}, {"nonfinite", check_nonfinite},
     };
     return t;

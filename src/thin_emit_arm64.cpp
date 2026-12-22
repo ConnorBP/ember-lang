@@ -57,6 +57,7 @@
 #include <unordered_map>
 #include <stdexcept>
 #include <memory>
+#include "trap_detail_intern.hpp"  // intern_native_budget_detail
 #include "trap_locs.hpp"  // GA-DIAG-04: FnDebugLocs, debug_trap_capture_fn
 #include <string>
 #include <cstdio>     // tmp debug dump
@@ -1017,7 +1018,9 @@ struct EmitCtx {
         e.mov_reg_imm64(XReg::x11, int64_t(reinterpret_cast<uintptr_t>(cap)));
         e.blr(XReg::x11);
     }
-    void emit_trap(int reason_ord, const char* detail, const TrapOpsA64* ops = nullptr) {
+    // reason_from_ctx: the reason is loaded from context_t::pending_trap_flag AFTER the debug-location
+    // capture (the capture call clobbers x0-x3 and x11); reason_ord is then ignored.
+    void emit_trap(int reason_ord, const char* detail, const TrapOpsA64* ops = nullptr, bool reason_from_ctx = false) {
         if (ctx.trap_stub) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "trap stub/context/detail pointers require a host runtime binding";
@@ -1029,7 +1032,8 @@ struct EmitCtx {
                 e.mov_reg_imm64(XReg::x0, int64_t(ctx.trap_ctx));
             }
             // x1 = reason ordinal
-            e.mov_reg_imm64(XReg::x1, int64_t(reason_ord));
+            if (reason_from_ctx) e.ldrb(XReg::x1, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
+            else                 e.mov_reg_imm64(XReg::x1, int64_t(reason_ord));
             // x2 = detail string literal address
             e.mov_reg_imm64(XReg::x2, int64_t(reinterpret_cast<uintptr_t>(detail)));
             // x11 = trap_stub fn ptr (relocatable-by-name not needed; bake the ptr)
@@ -1040,6 +1044,27 @@ struct EmitCtx {
         } else {
             e.udf(uint16_t(reason_ord & 0xFFFF));
         }
+    }
+
+    // CodeGenCtx::native_budget_recheck: right after a CallNative returns, deliver a pending trap, else
+    // trap BudgetExceeded when the native left the budget at or below 0. Scratch x9 only: x0, x1, x8
+    // and v0-v3 (the native's result) survive.
+    void emit_native_budget_recheck(const ThinInstr& in) {
+        if (!ctx.native_budget_recheck || !ctx.emit_budget_checks || !ctx.trap_stub || !ctx.use_context_reg) return;
+        Label pending = e.alloc_label(), budget = e.alloc_label(), cont = e.alloc_label();
+        e.ldrb(XReg::x9, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
+        e.cbnz32(XReg::x9, pending);
+        const int32_t boff = context_offsets::budget();
+        if (boff >= -256 && boff <= 255) e.ldur64(XReg::x9, XReg::x19, boff);
+        else { materialize_ctx_addr(XReg::x9, boff); e.ldr64(XReg::x9, XReg::x9, 0); }
+        e.cmp_reg_imm(XReg::x9, 0);
+        e.b_cond(ArmCond::le, budget);
+        e.b(cont);
+        e.bind(pending);
+        emit_trap(int(TrapReason::BudgetExceeded), "pending trap", nullptr, /*reason_from_ctx=*/true);
+        e.bind(budget);
+        emit_trap(int(TrapReason::BudgetExceeded), intern_native_budget_detail(in.meta.native_name));
+        e.bind(cont);
     }
 
     // Budget check (mirrors emit_x64's emit_budget_check, ARM64 + [x19+off]).
@@ -4441,6 +4466,9 @@ struct EmitCtx {
 
         if (in.op == ThinOp::CallNative) {
             emit_native_call(in);
+            // SP is fixed after the prologue (the outgoing area is inside the frame), so no adjust_sp_up
+            // is pending here. x0, x1, x8 and v0-v3 survive the check.
+            emit_native_budget_recheck(in);
         } else if (in.op == ThinOp::CallIndirect) {
             emit_indirect_call(in);
         } else if (in.op == ThinOp::CallCrossModule) {

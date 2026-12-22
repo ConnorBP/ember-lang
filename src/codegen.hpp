@@ -202,6 +202,14 @@ struct CodeGenCtx {
     // body serve N per-thread context_t's (no per-context recompile). Default
     // false = baked-ptr behavior unchanged (backward compat).
     bool use_context_reg = false;
+    // After every CallNative, deliver a pending trap (context_t::pending_trap_flag != 0) at the
+    // call site; else, when budget_remaining <= 0, trap BudgetExceeded with detail
+    // "budget exceeded (work charged by native 'NAME')". The interpreter's order
+    // (src/thin_interp.cpp, after call_native_typed). Needs emit_budget_checks, a trap_stub and
+    // use_context_reg; ignored otherwise. Only the console sets it. Costs one byte load, a
+    // test and one qword load + compare per native call; touches no register an emitted call
+    // result lives in (x64: r10 only; ARM64: x9-x11).
+    bool native_budget_recheck = false;
     // Red 5 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md §9.3, §6.4): when
     // non-null, keyed mode is selected for this compile. The descriptor is a
     // BORROWED immutable pointer (the host owns it for the compile's lifetime);

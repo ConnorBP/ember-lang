@@ -41,6 +41,12 @@ First start (please do it in this order)
      timer would arm, the EmulationStation input and Ports-menu settings, and the display facts needed to fix a port.
   2. Then run "Ember Pocket.sh". If the game closes by itself within 90 seconds, see "The safety timer" below.
 
+Controls (carts with sticks, plan_CONSOLE_STICKS)
+  Both analog sticks and the buttons X, Y, L1, R1, L2, R2 reach the carts (stick(n, axis), buttons 8..13). The left stick also still drives
+  the D-pad. L1 + R1 pressed together (within 6 ticks) cycle the screen look and neither shoulder reaches the cart until both are released.
+  The game prints a line "PAD name=... path=controller|raw-ans13|raw-generic dz=..." at start (log.txt). Set EMBER_POCKET_PAD_LOG=1 to
+  print the raw axes once a second, and EMBER_POCKET_STICK_DEADZONE=N (raw, 0..32766, default 4096) to change the deadzone.
+
 The safety timer (why the game may close by itself in the first 90 seconds, but only on a pad SDL does not know)
   The game can only be left with Select+Start (the console has no keyboard). If the pad is not known to SDL, that chord does not work
   and you could be locked inside. So the launcher looks at the connected joysticks (from /proc/bus/input/devices) and checks whether the
@@ -74,5 +80,7 @@ Licenses         THIRD_PARTY_NOTICES.txt (the synth's compressor and wavetables 
 Adding games     copy <game>.ember (and an optional <game>.bmp icon up to 32x32) into emberpocket/scripts/.
 Saves            emberpocket/saves/<cart_id>.sav (compatible with the web version).
 Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|soft|glow), EMBER_POCKET_BORDER (handheld|full),
+                 EMBER_POCKET_STATUS (on|off: the status bar above the picture with the time, Wi-Fi and battery; default on),
+                 EMBER_POCKET_CLOCK (12|24: the bar's clock; default 24, or 12 when EmulationStation's 12-hour setting is on),
                  EMBER_MARKET_URL (cart market), EMBER_POCKET_TRIAL_SECS (safety timer, 0 = off),
                  EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).
