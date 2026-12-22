@@ -966,6 +966,7 @@ int64_t n_lb_my_rank() {
 }  // namespace
 
 #include "console_music.inc"
+#include "console_vox.inc"   // SPIKE ONLY (not for merge): the vox_* prototype natives
 
 // ------------------------------------------------------------------ registration (2.5)
 namespace {
@@ -1034,6 +1035,11 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "pal", &n_pal, V, {I, I});
     reg(m, "palreset", &n_palreset, V, {});
     reg(m, "camera", &n_camera, V, {I, I});
+    reg(m, "vox_dims", &n_vox_dims, V, {I, I, I});   // SPIKE ONLY (not for merge)
+    reg(m, "vox_mat", &n_vox_mat, V, {I, I, I, I});
+    reg(m, "vox_cam", &n_vox_cam, V, {I, I, I, I});
+    reg(m, "vox_look", &n_vox_look, V, {I, I, I, I});
+    reg(m, "vox_draw", &n_vox_draw, I, {U8S});
     reg(m, "btn", &n_btn, B, {I});
     reg(m, "btnp", &n_btnp, B, {I});
     reg(m, "voice", &n_voice, V, {I, I});

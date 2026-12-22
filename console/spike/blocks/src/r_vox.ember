@@ -1,0 +1,14 @@
+// SPIKE ONLY (needs the spike branch's vox_* natives; does not run on master), candidate C: the renderer is the native
+// vox_draw (console/core/console_vox.inc). The cart only sets the camera and the look and passes the world slice.
+const MODE: i64 = (RW == 80) ? 1 : ((RH == 72) ? 2 : 0);
+
+fn setup_renderer() {
+    vox_dims(64, 32, 64);
+    for (let mut m: i64 = 1; m < 10; m += 1) { vox_mat(m, COL[m * 4 + 1], COL[m * 4], COL[m * 4 + 2]); }
+}
+
+fn draw_frame(w: u8[], slice: i64) {
+    vox_cam(g_cx, g_cy, g_cz, g_yaw);
+    vox_look(g_pitch, DIST, MODE, EDGES | ((SLICES == 2) ? (4 | (slice << 3)) : 0));
+    vox_draw(w);
+}

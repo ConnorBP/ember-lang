@@ -491,6 +491,11 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     }
     load_cart_saves(saves_dir, cart);
     const int rc = ec_load(len, 1);  // FORCE_COLD
+    if (rc == 0 && std::getenv("EMBER_CONSOLE_JIT")) {   // SPIKE ONLY (not for merge): which backend did the load get?
+        const int be = ec_stat(16);
+        std::fprintf(stderr, "backend: %s (%s)\n", be == 2 ? "jit-arm64" : (be == 1 ? "jit-x64" : "interpreter"),
+                     be != 0 ? cart.id.c_str() : ec_backend_reason());
+    }
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
                      cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
@@ -959,6 +964,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
 
     ec_set_seed(opt.seed);
+    // SPIKE ONLY (not for merge): EMBER_CONSOLE_JIT=1 puts every load on the native JIT (docs/planning/plan_BLOCK_GAME_SPIKE.md 7.5).
+    if (const char* jit = std::getenv("EMBER_CONSOLE_JIT")) ec_set_backend(jit[0] == '1' ? 0 : 1);
 
     if (explicit_scripts_dir) {
         if (!opt.scripts_dir.empty()) {
