@@ -107,7 +107,7 @@ global g_fl_n: i64 = 0;         // blocks that have fallen and settled
 
 // ---- the save (plan_BLOCK_GAME_FULL 4.2): one slot, written every 30 seconds, at pause and when the console asks us to leave ----
 global g_sv: u8[131072];
-global g_ld: i64[96];           // the state read from a save, applied at the start of play
+global g_ld: i64[104];           // the state read from a save, applied at the start of play
 global g_ld_ok: i64 = 0;
 global g_have_save: i64 = 0;    // a save was found at start
 global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save
@@ -1226,7 +1226,10 @@ fn items_tick() {
             let ez: i64 = tz - g_it_z[i];
             let d2: i64 = ex * ex + ey * ey + ez * ez;
             if (g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536) {
-                body_vel(bi, pull(ex), body_get(bi, 4) + (ey > 0 ? 60 : 0), pull(ez));
+                body_size(bi, 100, 100, 8);        // pulled: it flies (no weight), but still cannot pass through blocks
+                body_vel(bi, pull(ex), pull(ey), pull(ez));
+            } else {
+                body_size(bi, 100, 100, 0);
             }
             if (g_it_t[i] >= 400) {
                 body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
@@ -1236,7 +1239,7 @@ fn items_tick() {
             g_it_x[i] = body_get(bi, 0);
             g_it_y[i] = body_get(bi, 1);
             g_it_z[i] = body_get(bi, 2);
-            if (d2 < 150 * 150 && g_it_t[i] >= 12) {
+            if (ex * ex + ez * ez < 170 * 170 && ey > 0 - 60 && ey < 340 && g_it_t[i] >= 12) {
                 if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
             }
         }
@@ -1446,55 +1449,58 @@ const SAVE_MAGIC: i64 = 0x31474C43;     // "CLG1"
 const PACK_BUSY: i64 = 0 - 1099511627776;
 const SAVE_EVERY: i64 = 1800;
 
-fn put32(i: i64, v: i64) {
+// NOTE the buffer is only ever touched through a slice taken once per save or load: a function that names the 128 KB array itself
+// is charged for its size every time it runs.
+fn put32(a: u8[], i: i64, v: i64) {
     let p: i64 = i * 4;
-    g_sv[p] = (v & 255) as u8;
-    g_sv[p + 1] = ((v >> 8) & 255) as u8;
-    g_sv[p + 2] = ((v >> 16) & 255) as u8;
-    g_sv[p + 3] = ((v >> 24) & 255) as u8;
+    a[p] = (v & 255) as u8;
+    a[p + 1] = ((v >> 8) & 255) as u8;
+    a[p + 2] = ((v >> 16) & 255) as u8;
+    a[p + 3] = ((v >> 24) & 255) as u8;
 }
-fn get32(i: i64) -> i64 {
+fn get32(a: u8[], i: i64) -> i64 {
     let p: i64 = i * 4;
-    let v: i64 = (g_sv[p] as i64) | ((g_sv[p + 1] as i64) << 8) | ((g_sv[p + 2] as i64) << 16) | ((g_sv[p + 3] as i64) << 24);
+    let v: i64 = (a[p] as i64) | ((a[p + 1] as i64) << 8) | ((a[p + 2] as i64) << 16) | ((a[p + 3] as i64) << 24);
     if (v >= 2147483648) { return v - 4294967296; }
     return v;
 }
 
-fn write_header() {
-    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { put32(i, 0); }
-    put32(0, SAVE_MAGIC);
-    put32(1, 1);
-    put32(2, g_time);
-    put32(3, g_px); put32(4, g_py); put32(5, g_pz);
-    put32(6, g_yaw16); put32(7, g_pitch16);
-    put32(8, g_sel); put32(9, g_done); put32(10, g_lit);
-    put32(11, g_loam_taken); put32(12, g_stone_taken);
-    put32(13, g_n_mined); put32(14, g_n_placed); put32(15, g_n_picked);
-    put32(16, g_mine_acts); put32(17, g_place_acts);
-    put32(18, g_play_t); put32(19, g_jumps); put32(20, g_dist_walked); put32(21, g_fl_n);
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) { put32(22 + 2 * i, g_inv_id[i]); put32(23 + 2 * i, g_inv_n[i]); }
+fn write_header(a: u8[]) {
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { put32(a, i, 0); }
+    put32(a, 0, SAVE_MAGIC);
+    put32(a, 1, 1);
+    put32(a, 2, g_time);
+    put32(a, 3, g_px); put32(a, 4, g_py); put32(a, 5, g_pz);
+    put32(a, 6, g_yaw16); put32(a, 7, g_pitch16);
+    put32(a, 8, g_sel); put32(a, 9, g_done); put32(a, 10, g_lit);
+    put32(a, 11, g_loam_taken); put32(a, 12, g_stone_taken);
+    put32(a, 13, g_n_mined); put32(a, 14, g_n_placed); put32(a, 15, g_n_picked);
+    put32(a, 16, g_mine_acts); put32(a, 17, g_place_acts);
+    put32(a, 18, g_play_t); put32(a, 19, g_jumps); put32(a, 20, g_dist_walked); put32(a, 21, g_fl_n);
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { put32(a, 22 + 2 * i, g_inv_id[i]); put32(a, 23 + 2 * i, g_inv_n[i]); }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        put32(38 + 4 * i, g_it_id[i]); put32(39 + 4 * i, g_it_x[i]); put32(40 + 4 * i, g_it_y[i]); put32(41 + 4 * i, g_it_z[i]);
+        put32(a, 38 + 4 * i, g_it_id[i]); put32(a, 39 + 4 * i, g_it_x[i]); put32(a, 40 + 4 * i, g_it_y[i]); put32(a, 41 + 4 * i, g_it_z[i]);
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
-        put32(70 + 4 * f, g_fl_id[f]);
-        put32(71 + 4 * f, body_get(8 + f, 0)); put32(72 + 4 * f, body_get(8 + f, 1)); put32(73 + 4 * f, body_get(8 + f, 2));
+        put32(a, 70 + 4 * f, g_fl_id[f]);
+        put32(a, 71 + 4 * f, body_get(8 + f, 0)); put32(a, 72 + 4 * f, body_get(8 + f, 1)); put32(a, 73 + 4 * f, body_get(8 + f, 2));
     }
 }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
     if (blob_info(0, 0) == 1) { return; }
+    let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     for (let mut k: i64 = 0; k < 40; k += 1) {
-        r = vox_pack(g_sv[..], HDR_BYTES);
+        r = vox_pack(a, HDR_BYTES);
         if (r != PACK_BUSY) { break; }
         vox_tidy();
     }
     g_sv_t = 0;
     if (r < 0) { g_sv_state = 3; return; }
-    write_header();
-    if (blob_save(g_sv[..], 0 + 16 * r) == 0) { g_sv_state = 3; return; }
+    write_header(a);
+    if (blob_save(a, 0 + 16 * r) == 0) { g_sv_state = 3; return; }
     g_sv_state = 1;
     g_sv_n += 1;
 }
@@ -1511,19 +1517,21 @@ fn sv_poll() {
 
 // read a save into the world and g_ld; 1 if it was whole. The world is untouched when it is not.
 fn try_load() -> i64 {
-    let n: i64 = blob_load(g_sv[..], 0);
+    let a: u8[] = g_sv[..];
+    let n: i64 = blob_load(a, 0);
     if (n <= HDR_BYTES) { return 0; }
-    if (get32(0) != SAVE_MAGIC || get32(1) != 1) { return 0; }
-    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(i); }
-    if (vox_unpack(g_sv[..], HDR_BYTES) < 0) { return 0; }
+    if (get32(a, 0) != SAVE_MAGIC || get32(a, 1) != 1) { return 0; }
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(a, i); }
+    if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
     g_ld_ok = 1;
     return 1;
 }
 
 // keep the run as it is, so that going back to the title and pressing A carries on from here
 fn snapshot_run() {
-    write_header();
-    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(i); }
+    let a: u8[] = g_sv[..];
+    write_header(a);
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(a, i); }
     g_ld_ok = 1;
 }
 
@@ -2096,7 +2104,6 @@ fn boot() -> i64 {
     load_looks();
     gen_init_noise();
     load_settings();
-    g_have_save = (blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
     g_new = 0;
     g_lt = 0;
     reset_run();
@@ -2199,9 +2206,9 @@ fn tick() {
             if (vox_relight() != 0) {
                 vox_base();
                 g_lt = 2;
-                if (g_new == 0 && g_have_save != 0) {
-                    if (try_load() == 0) { g_have_save = 0; }
-                } else { g_have_save = 0; }
+                // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
+                g_have_save = (g_new == 0 && blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
+                if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
             if (vox_relight() != 0) {

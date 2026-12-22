@@ -16,17 +16,18 @@ fn cl_set_player() {
     g_vy = 0; g_lag = 0; g_ground = 0;
 }
 global g_cl_viol: i64 = 0;
-// an independent check of the body (it does not use the cart's own collision functions): never inside a solid cell, never outside the world
+// an independent check of the body (it does not use the console's body natives): never inside a solid cell (touching one is allowed: the
+// body stops flush against it), never outside the world
 fn cl_check() {
     if (g_mode == M_LOAD || g_mode == M_TITLE) { return; }
     let mut bad: i64 = 0;
     if (g_px - 77 < 0 || g_px + 77 >= 128 * 256 || g_pz - 77 < 0 || g_pz + 77 >= 128 * 256 || g_py < 256 || g_py + 434 >= 46 * 256) { bad = 1; }
     let x0: i64 = (g_px - 77 + 4096) / 256 - 16;
-    let x1: i64 = (g_px + 77 + 4096) / 256 - 16;
+    let x1: i64 = (g_px + 76 + 4096) / 256 - 16;
     let y0: i64 = (g_py + 4096) / 256 - 16;
-    let y1: i64 = (g_py + 434 + 4096) / 256 - 16;
+    let y1: i64 = (g_py + 433 + 4096) / 256 - 16;
     let z0: i64 = (g_pz - 77 + 4096) / 256 - 16;
-    let z1: i64 = (g_pz + 77 + 4096) / 256 - 16;
+    let z1: i64 = (g_pz + 76 + 4096) / 256 - 16;
     for (let mut a: i64 = x0; a <= x1; a += 1) {
         for (let mut b: i64 = y0; b <= y1; b += 1) {
             for (let mut c: i64 = z0; c <= z1; c += 1) {
@@ -59,13 +60,14 @@ fn cl_dump() {
     tracen(g_n_mined); tracen(g_n_placed); tracen(g_n_picked); tracen(items_flying()); tracen(inv_total());
     tracen(g_sel); tracen(g_wet); tracen(g_gen); tracen(goal_step()); tracen(g_dist_walked); tracen(g_jumps);
     tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time);
+    tracen(g_sv_state); tracen(g_have_save); tracen(g_sv_ok); tracen(g_fl_n); tracen(g_lag); tracen(g_fall); tracen(g_vx); tracen(g_vz);
 }
 @on_tick
 fn tick() {
     let op: i64 = load(50);
     if (op != 0) { save(50, 0); }
     if (op == 1) { cl_set_player(); }
-    if (op == 2) { g_mode = M_PLAY; reset_run(); }
+    if (op == 2) { start_play(); }
     if (op == 3) { g_time = load(51); }
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
     if (op == 5) { g_mode = load(51); }
@@ -77,6 +79,10 @@ fn tick() {
     if (op == 12) { cl_row(load(51)); }
     if (op == 15) { tracen(g_hit); tracen(place_target()); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }
     if (op == 13) { g_cl_viol = 0; }
+    if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
+    if (op == 17) { save_world(); }
+    if (op == 18) { fall_check(load(51), load(52), load(53)); }
+    if (op == 19) { g_fall = 0; }
     if (op == 14) { tracen(vox_get(load(51), load(52), load(53))); tracen(inv_count(load(54))); tracen(items_flying()); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     cl_inner();
@@ -89,18 +95,69 @@ function instrument(src) {
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
   return src.replace(HEAD, 'fn cl_inner() {') + DRIVER;
 }
-const NDUMP = 28;
-const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time'];
+const NDUMP = 36;
+const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time', 'svstate', 'havesave', 'svok', 'fln', 'lag', 'fall', 'vx', 'vz'];
+
+// What the host keeps between runs of a cart: the two copies of each big-save slot (the files of the native host, the records of the
+// web one). `torn` marks a copy that a kill left half written: it fails its check, as the host's CRC would show.
+class BlobStore {
+  constructor() { this.slots = [0, 1, 2, 3].map(() => ({ a: null, b: null })); this.damaged = [false, false, false, false]; }
+  best(slot) {
+    const { a, b } = this.slots[slot];
+    const ok = (c) => c && !c.torn;
+    if (ok(a) && (!ok(b) || a.counter >= b.counter)) return a;
+    if (ok(b)) return b;
+    return null;
+  }
+  // the host's write: the older copy (a torn or missing one first)
+  write(slot, counter, bytes, torn) {
+    const sl = this.slots[slot];
+    const ok = (c) => c && !c.torn;
+    const target = !ok(sl.a) ? 'a' : (!ok(sl.b) ? 'b' : (sl.a.counter < sl.b.counter ? 'a' : 'b'));
+    sl[target] = { counter, bytes: Uint8Array.from(bytes), torn: !!torn };
+  }
+}
 
 class Sess {
-  constructor(M) { this.M = M; this.other = []; this.units = 0; }
+  constructor(M) { this.M = M; this.other = []; this.units = 0; this.store = null; this.queue = []; this.delay = 1; this.rejected = false; }
+  // the host's side of the big saves: hand the stored world over (after the cart is loaded), and after each tick take what the cart saved
+  attach(store, delay) {
+    this.store = store; this.delay = delay === undefined ? 1 : delay;
+    for (let slot = 0; slot < 4; slot++) {
+      const best = store.damaged[slot] ? null : store.best(slot);
+      if (best) { this.M.HEAPU8.set(best.bytes, this.M._ec_blob_buffer(slot)); this.M._ec_blob_provide(slot, best.bytes.length, 2, best.counter); }
+      else this.M._ec_blob_provide(slot, 0, store.damaged[slot] ? 4 : 0, 0);
+    }
+  }
+  blobPoll() {
+    const M = this.M;
+    for (let slot = 0; slot < 4; slot++) {
+      if (!M._ec_blob_pending(slot)) continue;
+      const n = M._ec_blob_len(slot), ctr = M._ec_blob_counter(slot), p = M._ec_blob_data(slot);
+      this.queue.push({ slot, ctr, bytes: M.HEAPU8.slice(p, p + n), left: this.delay });
+      M._ec_blob_taken(slot);
+    }
+    for (const q of this.queue.slice()) {
+      if (--q.left > 0) continue;
+      this.queue.splice(this.queue.indexOf(q), 1);
+      if (this.store.damaged[q.slot] && q.bytes.length > 0) { M._ec_blob_done(q.slot, q.ctr, 0); continue; }   // a damaged world is never written over
+      this.store.write(q.slot, q.ctr, q.bytes, false);
+      M._ec_blob_done(q.slot, q.ctr, 1);
+    }
+  }
+  // the process is killed: writes that had begun are torn (a copy half written), the rest never happened
+  kill(tearOne) {
+    if (!this.store) return;
+    for (const q of this.queue) if (tearOne) this.store.write(q.slot, q.ctr, q.bytes.slice(0, q.bytes.length >> 1), true);
+    this.queue = [];
+  }
   load(src, cold) {
     const b = enc.encode(src), p = this.M._ec_src_buffer(b.length);
     this.M.HEAPU8.set(b, p);
     const rc = this.M._ec_load(b.length, cold === undefined ? 1 : cold);
     return { rc, diag: this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()) };
   }
-  start(src, seed) {
+  start(src, seed, store) {
     this.M._ec_set_limits(1000000, 10000000, 256);
     this.M._ec_set_seed(seed === undefined ? 42 : seed);
     this.M._ec_log_clear();
@@ -108,6 +165,7 @@ class Sess {
     if (r.rc !== 0) throw new Error('load rc ' + r.rc + ' ' + r.diag);
     const errs = r.diag.split('\n').filter((x) => x && !x.startsWith('warn'));
     if (errs.length) throw new Error('diag records: ' + errs.join(' | '));
+    if (store) this.attach(store);
     this.M._ec_log_clear();
   }
   setSlot(i, v) { this.M.HEAP32[(this.M._ec_saves() >> 2) + i] = v; }
@@ -117,6 +175,7 @@ class Sess {
     const rc = this.M._ec_tick_ex(mask | 0, lx | 0, ly | 0, rx | 0, ry | 0);
     if (rc !== 0) throw new Error('tick rc ' + rc + ' ' + this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()));
     this.units = this.M._ec_stat(1);
+    if (this.store) this.blobPoll();
     const text = this.M.UTF8ToString(this.M._ec_log_ptr(), this.M._ec_log_len());
     this.M._ec_log_clear();
     const nums = [];
@@ -167,4 +226,4 @@ async function openModule(modPath) {
 }
 function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
 
-module.exports = { Sess, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
+module.exports = { Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };

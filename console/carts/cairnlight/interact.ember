@@ -98,7 +98,10 @@ fn items_tick() {
             let ez: i64 = tz - g_it_z[i];
             let d2: i64 = ex * ex + ey * ey + ez * ez;
             if (g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536) {
-                body_vel(bi, pull(ex), body_get(bi, 4) + (ey > 0 ? 60 : 0), pull(ez));
+                body_size(bi, 100, 100, 8);        // pulled: it flies (no weight), but still cannot pass through blocks
+                body_vel(bi, pull(ex), pull(ey), pull(ez));
+            } else {
+                body_size(bi, 100, 100, 0);
             }
             if (g_it_t[i] >= 400) {
                 body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
@@ -108,7 +111,7 @@ fn items_tick() {
             g_it_x[i] = body_get(bi, 0);
             g_it_y[i] = body_get(bi, 1);
             g_it_z[i] = body_get(bi, 2);
-            if (d2 < 150 * 150 && g_it_t[i] >= 12) {
+            if (ex * ex + ez * ez < 170 * 170 && ey > 0 - 60 && ey < 340 && g_it_t[i] >= 12) {
                 if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
             }
         }

@@ -30,7 +30,8 @@ const IS_JS = /_js\.js$/.test(MODULE);
 const RANDOM_TICKS = ri > 0 ? +process.argv[ri + 1] : (IS_JS ? 3000 : 30000);
 const t0 = Date.now();
 let failures = 0;
-const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
+let muted = false;   // while a control runs, its checks may fail without counting
+const check = (c, msg) => { if (!c && !muted) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 const CART = L.cartSource(REPO);
 
@@ -44,9 +45,9 @@ let M = null;
 const fnv = (a) => { let h = 2166136261 >>> 0; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; };
 
 // a fresh run of a cart source: the world built and the title showing; returns the session and the last state
-function boot(src) {
+function boot(src, store) {
   const s = new L.Sess(M);
-  s.start(L.instrument(src));
+  s.start(L.instrument(src), undefined, store);
   let st = s.tick(0), n = 0, worst = 0;
   while (st.mode === 0) { st = s.tick(0); worst = Math.max(worst, s.units); if (++n > 200) throw new Error('the island never finished'); }
   s.buildTicks = n; s.buildWorst = worst;
@@ -149,6 +150,169 @@ function islandSection() {
   check(!!cairnToCave && !!caveToCairn, 'island: the bot can go from the cairn to the cave and back');
   ROUTES = { first, out: cairnToCave && cairnToCave.concat([[103, 17, 83]]), back: caveToCairn };
   return { w };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------- feel
+// the body has weight and momentum: full speed in about 6 ticks and a stop in 5, a run, a jump of 1.27 blocks, a jump allowed just after
+// leaving an edge (and not long after), a landing that is remembered
+function feelCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  put(s, 62.5, 17, 70.5, 0, 0);
+  settle(s, 10);
+  const speeds = [];
+  let st = s.tick(0, 0, -127, 0, 0), z0 = st.pz;
+  for (let i = 0; i < 14; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); speeds.push(st.pz - z0); z0 = st.pz; }
+  const full = speeds[speeds.length - 1];
+  const t1 = speeds.findIndex((v) => v >= full - 1) + 1;
+  const accel = full >= 17 && full <= 19 && speeds[0] < full / 2 && t1 >= 5 && t1 <= 8;
+  const stops = [];
+  for (let i = 0; i < 9; i++) { st = s.tick(0, 0, 0, 0, 0); stops.push(st.pz - z0); z0 = st.pz; }
+  const stopT = stops.findIndex((v) => v === 0) + 1;
+  const stop = stops[0] > 0 && stopT >= 4 && stopT <= 7;
+  // a run (X)
+  put(s, 62.5, 17, 70.5, 0, 0); settle(s, 10);
+  z0 = s.tick(0).pz;
+  for (let i = 0; i < 14; i++) { s.cmd(9, 0, 0); st = s.tick(bit(BTN.X), 0, -127, 0, 0); }
+  const run = st.pz - z0 >= 0 && (() => { const a = st.pz; st = s.tick(bit(BTN.X), 0, -127, 0, 0); return st.pz - a >= 25; })();
+  // a jump: 1.27 blocks
+  put(s, 62.5, 17, 70.5, 0, 0); settle(s, 10);
+  const y0 = s.tick(0).py;
+  let top = y0;
+  st = s.tick(bit(BTN.A), 0, 0, 0, 0);
+  for (let i = 0; i < 60; i++) { st = s.tick(0, 0, 0, 0, 0); top = Math.max(top, st.py); }
+  const jump = top - y0 >= 316 && top - y0 <= 334 && st.ground === 1 && st.py === y0;
+  // a long fall is remembered (the console reports the height fallen)
+  s.cmd(19); s.tick(0);
+  put(s, 62.5, 22, 70.5, 0, 0);
+  for (let i = 0; i < 60; i++) st = s.tick(0);
+  const fall = st.fall >= 16 && st.ground === 1;
+  return { accel, stop, run, jump, fall, speeds, stops, t1, stopT, full };
+}
+// the ledge: a stone block to stand on, walked off the end; a jump 3 ticks later works, one 12 ticks later does not
+function coyoteCheck(src) {
+  const out = {};
+  for (const late of [3, 12]) {
+    const { s } = boot(src);
+    startPlay(s);
+    for (let y = 17; y <= 20; y++) { s.cmd(16, 62, y, 70, 8); s.tick(0); s.cmd(16, 62, y, 69, 8); s.tick(0); }   // a tower: the fall is long
+    put(s, 62.5, 21, 69.2, 0, 0);
+    settle(s, 8);
+    let st = s.tick(0), n = -1, jumped = false;
+    for (let i = 0; i < 80 && n < 40; i++) {
+      s.cmd(9, 0, 0);
+      const holdA = n === late;
+      const before = st;
+      st = s.tick(holdA ? bit(BTN.A) : 0, 0, -127, 0, 0);
+      if (n >= 0) n++;
+      else if (st.ground === 0 && before.ground === 1) n = 0;
+      if (n > late && st.vy > 0) jumped = true;
+    }
+    out[late] = jumped;
+  }
+  return out[3] === true && out[12] === false;
+}
+// sand falls: one set in the air drops to the ground; taking the block from under another sets it falling too
+function sandCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  put(s, 50.5, 17, 50.5, 0, 0);
+  s.cmd(16, 65, 21, 65, 4); s.tick(0);
+  s.cmd(18, 65, 21, 65); s.tick(0);
+  for (let i = 0; i < 80; i++) s.tick(0);
+  s.cmd(14, 65, 17, 65, 4); let a = s.tick(0).extra[0];
+  s.cmd(14, 65, 21, 65, 4); let b = s.tick(0).extra[0];
+  const dropped = a === 4 && b === 0;
+  // a column of two on a stone, the stone taken away
+  s.cmd(16, 70, 17, 65, 8); s.tick(0);
+  s.cmd(16, 70, 18, 65, 4); s.tick(0);
+  s.cmd(16, 70, 17, 65, 0); s.tick(0);
+  s.cmd(18, 70, 18, 65); s.tick(0);
+  for (let i = 0; i < 80; i++) s.tick(0);
+  s.cmd(14, 70, 17, 65, 4); a = s.tick(0).extra[0];
+  s.cmd(14, 70, 18, 65, 4); b = s.tick(0).extra[0];
+  const chain = a === 4 && b === 0;
+  s.cmd(14, 70, 16, 65, 4); const under = s.tick(0).extra[0];
+  return dropped && chain && under > 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- saves
+// the host's side is the BlobStore of the lib (two copies a slot, the older overwritten, a kill tears a write). A world is saved, the
+// process "killed", and the next run must start from a whole save: the last one finished, or the one before it. Never from nothing,
+// never from a half.
+function playTo(s, n) { let st; for (let i = 0; i < n; i++) st = s.tick(0); return st; }
+function saveCheck(src, rounds) {
+  const res = { roundTrip: false, kills: 0, bad: 0, damaged: false, stateAfterLoad: false };
+  const store = new L.BlobStore();
+  // 1. a round trip: change the world, save, a new run finds it, the state is the same
+  {
+    const { s } = boot(src, store);
+    let st = startPlay(s);
+    put(s, 61.5, 17, 66.5, 90, 10);
+    s.cmd(4, 2, 2, 17); s.tick(0);
+    s.cmd(16, 64, 17, 64, 8); s.tick(0);
+    s.cmd(16, 64, 18, 64, 4); s.tick(0);
+    const h = s.worldHash();
+    s.cmd(17); st = s.tick(0);
+    check(st.svstate === 1, 'save: a save began (SAVING)');
+    st = playTo(s, 4);
+    check(st.svstate === 2 && st.svok === 1, 'save: the host\'s answer makes it SAVED');
+    const want = { px: st.px, py: st.py, pz: st.pz, yaw16: st.yaw16, inv: st.inv, done: st.done };
+    s.kill(false);
+    const b = boot(src, store);
+    check(b.st.havesave === 1 || b.s.tick(0).havesave === 1, 'save: the next run finds the save');
+    const st2 = startPlay(b.s);
+    res.roundTrip = b.s.worldHash() === h;
+    res.stateAfterLoad = st2.px === want.px && st2.py === want.py && st2.pz === want.pz && st2.yaw16 === want.yaw16 && st2.inv === want.inv;
+    check(res.roundTrip, 'save: the world after a kill and a new run is the world that was saved');
+    check(res.stateAfterLoad, 'save: the player and the satchel are as they were');
+    // a save of a loaded world saves again (the changes made before are not lost)
+    b.s.cmd(16, 66, 17, 64, 8); b.s.tick(0);
+    const h2 = b.s.worldHash();
+    b.s.cmd(17); b.s.tick(0); playTo(b.s, 4);
+    b.s.kill(false);
+    const c = boot(src, store);
+    startPlay(c.s);
+    check(c.s.worldHash() === h2, 'save: a world that was loaded and changed saves again');
+  }
+  // 2. kills: a run of changes, saves and kills at random moments (a write still in flight is torn)
+  {
+    let seed = 99;
+    const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    let cur = boot(src, store).s;
+    startPlay(cur);
+    let lastGood = cur.worldHash();       // the world the last finished save holds
+    for (let r = 0; r < rounds; r++) {
+      cur.delay = 1 + rnd(4);              // how many ticks the host takes to write
+      const x = 40 + rnd(40), z = 40 + rnd(40);
+      cur.cmd(16, x, 17, z, 1 + rnd(11)); cur.tick(0);
+      const h = cur.worldHash();
+      cur.cmd(17); cur.tick(0);
+      for (let i = 0, w = rnd(6); i < w; i++) cur.tick(0);
+      const inflight = cur.queue.length > 0;
+      // a save that finished (or was still being written when the process died, which tears it) decides what the next run sees
+      cur.kill(true);
+      const expect = inflight ? lastGood : h;
+      cur = boot(src, store).s;
+      const st = startPlay(cur);
+      res.kills++;
+      if (st.mode !== 2 || cur.worldHash() !== expect) { res.bad++; console.log('  kill round ' + r + ': expected ' + expect.toString(16) + ' got ' + cur.worldHash().toString(16) + ' (in flight ' + inflight + ')'); }
+      lastGood = cur.worldHash();
+    }
+  }
+  // 3. both copies bad: a new world, and the cart says it cannot save (the host will not write over it)
+  {
+    const dmg = new L.BlobStore();
+    dmg.damaged[0] = true;
+    const b = boot(src, dmg);
+    let st = startPlay(b.s);
+    b.s.cmd(17); st = b.s.tick(0);
+    st = playTo(b.s, 4);
+    res.damaged = st.havesave === 0 && st.svstate === 3;
+    check(res.damaged, 'save: a damaged save is not read, not written over, and the corner says NOT SAVED (state ' + st.svstate + ')');
+  }
+  return res;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- bot
@@ -312,7 +476,7 @@ function mineCheck(src) {
   const h0 = s.worldHash();
   let st;
   for (let i = 0; i < 110; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); }
-  st = settle(s, 30);
+  st = settle(s, 150);   // the broken block falls to the ground and then flies to the player
   s.cmd(14, 0, 0, 0, 2); st = s.tick(0);
   return s.worldHash() !== h0 && st.mined >= 1 && st.picked >= 1 && st.extra[1] >= 1;
 }
@@ -438,6 +602,22 @@ function trapCheck(src) {
   check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 3 and 5)');
   check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
   check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');
+  {
+    const f = feelCheck(CART);
+    check(f.accel, 'feel: full speed in about 6 ticks, not at once (speeds ' + f.speeds.slice(0, 9).join(',') + ')');
+    check(f.stop, 'feel: a stop takes about 5 ticks (' + f.stops.join(',') + ')');
+    check(f.run, 'feel: X runs faster than walking');
+    check(f.jump, 'feel: a jump rises 1.27 blocks and lands where it began');
+    check(f.fall, 'feel: a fall of four blocks is reported to the cart');
+    check(coyoteCheck(CART), 'feel: a jump just after leaving an edge works, one long after does not');
+    check(sandCheck(CART), 'sand: sand falls, a column of it follows a block taken from under it');
+  }
+  section('saves: a world that saves itself');
+  {
+    const r = saveCheck(CART, IS_JS ? 6 : 14);
+    console.log('ok saves: ' + r.kills + ' kills, ' + r.bad + ' bad starts');
+    check(r.bad === 0, 'save: after every kill the world loaded is a whole save');
+  }
 
   if (HASHES) {
     // the frame hashes the gate compares across the two modules: the title, and a scripted walk
@@ -475,24 +655,33 @@ function trapCheck(src) {
   if (!HASHES) section('controls: break the cart in a known way, the named check must fail');
   const ctl = (name, from, to, fn) => {
     let broken;
-    try { broken = mutate(CART, from, to); } catch (e) { check(false, 'control ' + name + ': ' + e.message); return; }
+    try { broken = Array.isArray(from) ? from.reduce((acc, [a, b]) => mutate(acc, a, b), CART) : mutate(CART, from, to); } catch (e) { check(false, 'control ' + name + ': ' + e.message); return; }
     let r;
+    muted = true;
     try { r = fn(broken); } catch (e) { r = false; }
+    muted = false;
     check(r === false, 'control "' + name + '" was NOT caught (the check still passed)');
     console.log('ok control: ' + name + ' fails its check');
   };
   const CONTROLS = !HASHES;
   if (CONTROLS) {
-  ctl('player cannot move (WALK = 0)', 'const WALK: i64 = 18;', 'const WALK: i64 = 0;', walkCheck);
+  ctl('player cannot move (full speed = 0)', 'const WALK16: i64 = 288;', 'const WALK16: i64 = 0;', walkCheck);
   ctl('turf cannot be mined', 'if (id == B_TURF) { return 36; }', 'if (id == B_TURF) { return 0; }', (c) => { const ok = mineCheck(c); return ok; });
   ctl('placing changes nothing in the world', '    vox_set(x, y, z, id);\n    g_inv_n[g_sel] -= 1;', '    g_inv_n[g_sel] -= 1;', placeCheck);
   ctl('the goal never ticks off the loam step', 'g_loam_taken >= NEED_LOAM) { g_done = g_done | 2;', 'g_loam_taken >= 1000) { g_done = g_done | 2;', goalTickCheck);
-  ctl('z collision is skipped (two axes at once)', 'if (ne != oe && slab_z(ne, g_px, g_py)) {', 'if (false) {', (c) => { const r = randomRun(c, 2500, 31); return r.viol === 0; });
-  ctl('the world wall is not solid', '    if (b < 0) { return true; }\n    return b != B_AIR', '    if (b < 0) { return false; }\n    return b > 0 && b != B_WATER;//', edgeCheck);
+  // the console's collision is replaced by plain movement (the body is put where the stick says, through anything)
+  const NOCOLL = [['g_px = body_get(PB, 0);', 'g_px = g_px + vx / 16;'], ['g_pz = body_get(PB, 2);', 'g_pz = g_pz + vz / 16;']];
+  ctl('the body is moved without the console\'s collision', NOCOLL, null, (c) => { const r = randomRun(c, 2500, 31); return r.viol === 0; });
   ctl('an item is thrown away when the satchel is full', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); } else { g_it_id[i] = 0; }', lostCheck);
   ctl('the goal line is empty at step 4', 'if (step == 4) { return text("DIG OUT AN EMBERSTONE"); }', 'if (step == 4) { return 3; }', lineCheck);
   ctl('the marker points at the cairn for the cave', 'if (step == 3) { return MX * 256 + 128; }', 'if (step == 3) { return CX * 256 + 128; }', markerCheck);
-  ctl('the cart traps (a loop with no end)', '    let mut under: i64 = 0;\n', '    let mut under: i64 = 0;\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { under += 0; }\n', trapCheck);
+  ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
+  ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);
+  ctl('the jump is too low', 'const JUMP_V: i64 = 848;', 'const JUMP_V: i64 = 700;', (c) => feelCheck(c).jump);
+  ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);
+  ctl('the world is not saved', 'if (blob_save(a, 0 + 16 * r) == 0) {', 'if (r == r + 1) {', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
+  ctl('the saved world is not read back', 'if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }', 'if (n > 0) { return 0; }', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
+  ctl('the cart traps (a loop with no end)', 'fn check_under() {\n', 'fn check_under() {\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { g_under += 0; }\n', trapCheck);
   }
 
   console.log(failures === 0 ? 'cairnlight_test: PASS' : 'cairnlight_test: FAIL (' + failures + ' failures)');

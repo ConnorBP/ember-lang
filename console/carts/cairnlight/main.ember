@@ -77,7 +77,6 @@ fn boot() -> i64 {
     load_looks();
     gen_init_noise();
     load_settings();
-    g_have_save = (blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
     g_new = 0;
     g_lt = 0;
     reset_run();
@@ -180,9 +179,9 @@ fn tick() {
             if (vox_relight() != 0) {
                 vox_base();
                 g_lt = 2;
-                if (g_new == 0 && g_have_save != 0) {
-                    if (try_load() == 0) { g_have_save = 0; }
-                } else { g_have_save = 0; }
+                // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
+                g_have_save = (g_new == 0 && blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
+                if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
             if (vox_relight() != 0) {

@@ -91,7 +91,7 @@ global g_fl_n: i64 = 0;         // blocks that have fallen and settled
 
 // ---- the save (plan_BLOCK_GAME_FULL 4.2): one slot, written every 30 seconds, at pause and when the console asks us to leave ----
 global g_sv: u8[131072];
-global g_ld: i64[96];           // the state read from a save, applied at the start of play
+global g_ld: i64[104];           // the state read from a save, applied at the start of play
 global g_ld_ok: i64 = 0;
 global g_have_save: i64 = 0;    // a save was found at start
 global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save

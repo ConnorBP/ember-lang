@@ -519,7 +519,6 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ec_lb_clear_cart();
     }
     load_cart_saves(saves_dir, cart);
-    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir));
     // The one choke point where the backend is chosen (ec_set_backend is sticky, so a community cart's interpreter choice must
     // not leak into the next load): every first boot, launch, menu return, bootloader reload and trap fallback comes through here.
     BackendPolicy& policy = backend_policy();
@@ -541,6 +540,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
                      cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
         return false;
     }
+    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir));   // after ec_load: loading a cart clears the console's big-save slots
     if (!quiet) {
         std::printf("BOOT %s (%d bytes, catalog=%d)\n",
                     cart.id.c_str(), len, ec_catalog_count());

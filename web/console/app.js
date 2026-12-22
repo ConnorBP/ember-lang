@@ -214,6 +214,7 @@
     markCompiling(cartId, bytes);
     try {
       const rc = M._ec_load(bytes.length, flags);
+      if (rc === 0 && (flags & 1)) blobBind(cartId);   // a cold load clears the console's big-save slots: hand them over again
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
   }
@@ -1512,7 +1513,6 @@
     refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     safe(function () { writeSaves(cartId); });
-    safe(function () { blobBind(cartId); });
     savesOnCartLoad();
     const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
     if (musicHook) musicHook.onCartSwitch();
