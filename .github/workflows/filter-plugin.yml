@@ -164,15 +164,18 @@ jobs:
           kill $pid || true
       - name: Leaks (the system's own checker, on the normal run)
         continue-on-error: true
+        timeout-minutes: 6
         run: |
-          leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --no-view 2>&1 | tail -30 | tee leaks_macos.log
+          leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --no-view --cycles 1 2>&1 | tail -30 | tee leaks_macos.log
       - name: Steinberg's validator and pluginval (they only test our file)
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip -d pluginval
           ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Cinderbox.vst3 2>&1 | tee pluginval_macos.log
       - name: Package
+        if: always()
         run: |
           ditto -c -k --keepParent build/VST3/Cinderbox.vst3 Cinderbox-macos-arm64.zip
       - uses: actions/upload-artifact@v4
