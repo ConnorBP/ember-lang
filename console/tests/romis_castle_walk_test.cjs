@@ -114,17 +114,22 @@ const NAMES = RT.ALL_ROOMS;
     ok = ok && T.go(node(15, 120, 120, 154), 120);
     if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls to three sparkles on its back lantern (' + fr.ticks + ' ticks, ' + fr.casts + ' casts, hearts ' + fr.hp + (fr.why ? ', ' + fr.why : '') + ')', fr.ok); Rn.idle(60); }
     ok = ok && T.go(node(15, 120, 60, 90), 120);
-    Rn.noHunt = false;
     if (ok) T.kneel(77);
     ok = T.stage('Dash at the Cobweb Hall shrine', ok && (T.ab() & 4) === 4);
     // home through the Hush veil in the Root Tunnel: walk in, hop, dash east and on through the doorway
-    ok = ok && T.go(node(14, 120, 118, 126), 60);
+    ok = ok && T.go(node(14, 120, 0, 40), 60);
     if (ok) {
-      Rn.settle(60); Rn.walkTo(122);
+      // the Root Tunnel's roof is 32 px up: two tap hops over the thorn roots (the route bot's flutter leaps hit the roof and drop in the roots), then the dash
+      const hopAt = (tx) => { Rn.settle(30); Rn.step(R); Rn.step(B); Rn.idle(26); for (let i = 0; i < 200 && Rn.px() < tx; i++) Rn.step(R); Rn.step(R | A); for (let i = 0; i < 40 && !(i > 3 && Rn.s.ground); i++) Rn.step(R); };
+      Rn.walkTo(6); Rn.step(R); Rn.step(B); Rn.idle(26);      // the first Dustling on the way
+      hopAt(74); hopAt(106);
+      Rn.settle(60); Rn.walkTo(125);
       Rn.step(R | A); Rn.step(R | B); T.walkUntil(R, () => T.room() !== 14, 60);
     }
     ok = T.stage('the Root Tunnel veil is crossed with a dash (to the Cellar Stair)', ok && T.room() === 12 && Rn.s.hp > 0);
-    // up the plank stair to the Wine Cellar, back out the Foyer's door, up to the Bell Crown veil
+    // the Cellar Stair's lantern (hearts back), then up the plank stair to the Wine Cellar, back out the Foyer's door, up to the Bell Crown veil
+    ok = ok && T.go(node(12, 120, 100, 122), 60) && T.lanternAt(114);
+    ok = T.stage('the Cellar Stair lantern is lit', ok && Rn.s.lit === 1);
     ok = ok && T.go(node(11, 120, 100, 135), 120);
     ok = T.stage('the Cellar Stair climbs back up to the Wine Cellar', ok);
     if (ok) { Rn.settle(60); Rn.walkTo(133); Rn.step(U); Rn.idle(30); }

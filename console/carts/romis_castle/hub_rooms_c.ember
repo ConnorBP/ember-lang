@@ -83,7 +83,7 @@ fn hub_room_u3() {
 ==..iiiiiiiiiiiii===""");
 }
 
-// U6 Root Tunnel: the ceiling gap (columns 2-3) is the Cistern's hole; a root ladder in the west shaft climbs to it. East of column 8 the roof is three tiles up (rows 12-14): thorn roots at columns 10-11 and 14-15 hold a pocket (mote 9) between them, cobweb roots hang under the roof, two Dustlings walk the floor. The Hush veil (columns 17-18) is the shortcut to the Cellar Stair, crossed with Dash.
+// U6 Root Tunnel: the ceiling gap (columns 2-3) is the Cistern's hole; a root ladder in the west shaft climbs to it. East of column 8 the roof is three tiles up (rows 12-14): thorn roots (columns 10-11 and 14) hold a pocket (mote 9) between them, cobweb roots hang under the roof, two Dustlings walk the floor. The Hush veil (columns 17-18) is the shortcut to the Cellar Stair, crossed with Dash.
 fn hub_room_u6() {
     hub_load(r"""##..################
 #4....6.############
@@ -100,7 +100,7 @@ fn hub_room_u6() {
 #....--5.cc6.6.#####
 .................vv.
 .................vv.
-==========^^==^^====""");
+==========^^==^=====""");
 }
 
 // U5 Cobweb Hall: the Cobwarden's hall; east to the Root Tunnel. Planks at the sides (feet 96, columns 1-4 and 15-18) and above its head (feet 72, columns 7-12) are the way round it. The Dash shrine (UP held, still) is the reward, and only appears once the Cobwarden has fallen.
