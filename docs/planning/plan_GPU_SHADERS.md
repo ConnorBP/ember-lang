@@ -1,7 +1,7 @@
 # plan_GPU_SHADERS: real GPU shaders, written in Ember
 
 **Status:** plan, 2026-12-22. Branch `feat/gpu-shaders` (worktree `/home/connor/ember-lang-gpu`, from `origin/master` `4fdf13db`).
-Stage 0, the proof, is done and measured. Nothing below section 1 is built yet.
+Stage 0, the proof, is done and measured. A first build of stages 1 to 3 is on the branch (2026-12-22): `@shader`, `shade`, `lit`, `pget`, the maths names, the plan's messages, the GLSL writer, the CPU version, the native and web hosts; see `docs/ROADMAP.md` ("GPU Shaders, First Build") for what it covers and what is left (`vec2`/`vec3`, `@grid`, `view`/`ray`/`walk`, `soft`, `deep`/`away`, `vox`, `sget`, `noise`, bands, caches).
 
 **What the user asked for** (2026-12-22): "What kind of simplified user friendly shader type api can we expose to our retro game engine to
 make this voxel renderer possible in native ember?" and "To be clear I want ACTUAL gpu shaders, not multi core cpu calculation of visuals. How can
