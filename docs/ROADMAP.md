@@ -2554,3 +2554,26 @@ The spike reports ticks and units per frame at each resolution and view distance
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Ember Pinball: Real Table Physics and No More Loops (user-requested 2026-12-22)
+
+The user: the ball gets stuck in a loop at the two slingshots, "up into the left" and down again; the kicks should vary a little with
+the hit, the path should differ a hair from run to run "just like if the table had shifted a little", and the table needs real
+forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan_PINBALL_PHYSICS.md`.
+
+**Found (measured with simulated players, 2026-12-22):**
+1. The loop is real: 29 % of a casual player's balls and 37 % of a practiced player's fly the same lap at least twice (right slingshot, left, right,
+   rune targets, back), up to 10 laps. The cause is a kick that always ends at the same speed together with flight that loses nothing.
+2. Two traps the user did not report: an endless bounce on the end of the first rune target that scores for ever, and dead balls in a
+   notch where the feed rails meet the flippers. 19 to 46 % of simulated games never ended because of them (cut at 500 s).
+3. Native builds start every cart from the same random seed.
+
+**Work:**
+1. A fresh seed for every cart load in windowed native play; `--seed`, headless, scripted runs and golden hashes stay repeatable.
+2. The table model in the cart: rolling resistance, drag, rubber that returns less of a fast hit, friction with spin, slingshots
+   and bumpers that add to the ball's speed according to where and how hard it hits, flippers that speed up, a table that leans a
+   hair differently each game, and the geometry fixes. Prototyped: 0.9 % and 1.0 % of balls repeat a lap, no dead spot, a third fewer units a tick.
+3. `console/tests/pinball_test.cjs` in the web gate, with a control for each check (harness in `console/tests/pinball_bots/`).
+4. **User decision: the scoreboard.** Typical scores fall by 35 to 70 %, and scores posted from the old table may come from the
+   endless lane. Recommended: a fresh board; the alternative is to clear the old one. Until then the board stays as it is.
+5. The user plays it on the web and on the handheld and judges the feel.
