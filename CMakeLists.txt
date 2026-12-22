@@ -3343,6 +3343,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+                add_test(NAME pocket_shader_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             endif()
             if(NOT CMAKE_CROSSCOMPILING)
                 # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and
