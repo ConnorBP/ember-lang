@@ -286,13 +286,6 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;
   st.level = std::max(0, std::min(100, st.level));
-  const bool lit = st.fx && glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr);
-  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && lit);
-  last_ = pl;
-  drawn_ = true;
-
-  bind_vertices();
-  g_.ClearColor(0, 0, 0, 1);
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   bind(kTexUnitIdx, t_idx_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
@@ -300,9 +293,26 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     bind(kTexUnitLvl, t_lvl_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
   }
-  bind(kTexUnitIdx, t_idx_);
+  passes(st, t_idx_, t_lvl_, st.fx && glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr));
+}
+
+void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {
+  if (!ready_ || !idx || st_in.s < 1) return;
+  DrawState st = st_in;
+  st.plane = lvl != 0;
+  passes(st, idx, lvl ? lvl : idx, glows);
+}
+
+// P0..P6 from the index and level textures; present() draws P7 from what they leave
+void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows) {
+  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
+  last_ = pl;
+  drawn_ = true;
+  bind_vertices();
+  g_.ClearColor(0, 0, 0, 1);
+  bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
-  bind(kTexUnitLvl, t_lvl_);
+  bind(kTexUnitLvl, lvl);
   into(cells_.fbo, cells_.w, cells_.h);                                     // P0
   g_.UseProgram(cells_p_.id);
   cell_uniforms(cells_p_, pl.u_level, pl.u_plane);

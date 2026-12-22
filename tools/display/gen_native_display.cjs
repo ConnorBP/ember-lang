@@ -448,6 +448,10 @@ function buildPasses(bufArr, pals, pj) {
     look('crisp', 2, 0), draw('fire', 80, null, 4, true, 1, 1)]);
   add('nothing_glows', [], [pal('page'), look('soft', 0, 0), draw('fill1', 100, null, 3, true, 1, 1), draw('one_spark', 100, null, 3, true, 1, 1), draw('fill1', 60, 'plane_a', 4, true, 0.5, 0.7),
     draw('one_spark', 0, null, 3, true, 1, 1), draw('one_spark', 0, 'plane_corner', 3, true, 1, 1)]);
+  // the picture as two textures of the caller's: no upload, the same passes; glows: false leaves the halo out
+  const gpu = (idx, lvl, glows, level, s, fx, glow, gain) => ({ op: 'gpu', idx, lvl, glows, level, s, fx, glow, gain });
+  add('gpu_picture', [], [pal('page'), look('soft', 0, 0), draw('fill1', 100, 'plane_a', 4, true, 1, 1), gpu(true, true, true, 80, 4, true, 1, 1), gpu(true, false, true, 70, 4, true, 0.5, 0.8),
+    gpu(true, true, false, 80, 4, true, 1, 1), gpu(true, true, true, 80, 3, false, 1, 1), draw('fire', 100, 'plane_a', 4, true, 1, 1)]);
   add('incomplete_halo', [4], [pal('page'), look('soft', 0, 0), draw('fire', 100, null, 3, true, 1, 1)]);
 
   const out = [];
@@ -463,7 +467,8 @@ function buildPasses(bufArr, pals, pj) {
       else if (o.op === 'look') pipe.setLook(effective(o.preset, o.level), o.floor);
       else {
         canvas.width = 160 * o.s; canvas.height = 144 * o.s;
-        pipe.draw({ fb: bufArr[o.fb], level: o.level, plane: o.plane ? bufArr[o.plane] : null, s: o.s, fx: o.fx, glow: o.glow, gain: o.gain });
+        if (o.op === 'gpu') pipe.draw({ tex: { idx: { role: 'their_idx' }, lvl: o.lvl ? { role: 'their_lvl' } : null, glows: o.glows }, level: o.level, s: o.s, fx: o.fx, glow: o.glow, gain: o.gain });
+        else pipe.draw({ fb: bufArr[o.fb], level: o.level, plane: o.plane ? bufArr[o.plane] : null, s: o.s, fx: o.fx, glow: o.glow, gain: o.gain });
         for (let k = from; k < m.st.draws.length; k++) m.st.draws[k].step = step;
         from = m.st.draws.length;
       }

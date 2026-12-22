@@ -329,7 +329,7 @@ static void check_gl_passes(const jl::Value& N) {
   for (const auto& b : N.at("buffers").o) bufs[b.first] = decode_rle(b.second);
   for (const auto& p : N.at("palettes").o) pals[p.first] = unhex(p.second.s);
   const jl::Value& list = N.at("passes");
-  ok(list.size() >= 11, "pass vectors: scenarios");
+  ok(list.size() >= 12, "pass vectors: scenarios");
   {
     const std::vector<float> v = vertices();
     ok((int)v.size() == N.at("vertices").at("n").i() && fnv1a32((const uint8_t*)v.data(), v.size() * 4) == (uint32_t)N.at("vertices").at("fnv").n, "vertices() equals EPD.vertices");
@@ -344,6 +344,15 @@ static void check_gl_passes(const jl::Value& N) {
     std::string err;
     ok(dg.init(rec::table(), err), name + " init: " + err);
     ok(dg.info().bloom_ok == (sc.at("fail").size() == 0), name + " bloom_ok follows the targets' completeness");
+    gl::GLuint their[2] = {0, 0};
+    const gl::Gles2 raw = rec::table();
+    for (int i = 0; i < 2; ++i) {
+      raw.GenTextures(1, &their[i]);
+      R.theirs[their[i]] = i ? "their_lvl" : "their_idx";
+      rec::Tex& t = R.tex[their[i]];
+      t.wrap_s = t.wrap_t = (int)gl::CLAMP_TO_EDGE;
+      t.min = t.mag = (int)gl::NEAREST;
+    }
     int step = 0;
     for (const jl::Value& op : sc.at("steps").a) {
       R.step = step++;
@@ -353,9 +362,13 @@ static void check_gl_passes(const jl::Value& N) {
       else {
         DrawState st;
         st.level = op.at("level").i(); st.s = op.at("s").i(); st.fx = op.at("fx").b; st.glow = op.at("glow").n; st.gain = op.at("gain").n;
-        const bool pl = op.at("plane").kind != jl::Value::Null;
-        st.plane = pl;
-        dg.draw(st, bufs[op.at("fb").s].data(), pl ? bufs[op.at("plane").s].data() : nullptr);
+        if (k == "gpu") {
+          dg.draw_gpu(st, their[0], op.at("lvl").b ? their[1] : 0, op.at("glows").b);
+        } else {
+          const bool pl = op.at("plane").kind != jl::Value::Null;
+          st.plane = pl;
+          dg.draw(st, bufs[op.at("fb").s].data(), pl ? bufs[op.at("plane").s].data() : nullptr);
+        }
         dg.present(0, 160 * st.s, 144 * st.s, 0, 0, 160 * st.s, 144 * st.s, true);   // display.js draws into its canvas: a bare window of that size
       }
     }
@@ -395,6 +408,7 @@ static void check_gl_passes(const jl::Value& N) {
     ok(R.counts["Disable"] == 5 && R.disabled == std::set<unsigned>({gl::DITHER, gl::BLEND, gl::DEPTH_TEST, gl::SCISSOR_TEST, gl::CULL_FACE}),
        name + ": init disables DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST and CULL_FACE");
     dg.destroy();
+    raw.DeleteTextures(2, their);
     check_no_leaks(R, name);
   }
   ok(compared > 100, "pass vectors compare many draws (" + std::to_string(compared) + ")");

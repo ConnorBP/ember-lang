@@ -35,6 +35,19 @@ try {
     }
     lines.push('WEB s=' + s + ' ' + look + ' ' + mode + ' largest ' + mx + ' mean ' + (sum / n).toFixed(3) + ' channels off by >2 ' + (over2 * 100 / n).toFixed(4) + '% ' + at);
   }
+  {                                                          // a picture that is on the GPU already (st.tex) against the same one uploaded
+    const gl = B.p.gl, mkt = () => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+    const ti = mkt(), tl = mkt(); let same = 0, n = 0;
+    for (let i = 0; i < S.length; i += EVERY) {
+      const q = S[i], st = { pal: q.pal, fb: q.fb, plane: q.on ? q.lp : null, level: q.level, glow: 1, gain: 1 }, a = shot(B, st, 4, 'soft');
+      gl.activeTexture(gl.TEXTURE0);
+      for (const [t, d] of [[ti, q.fb], [tl, q.lp]]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 160, 144, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, d); }
+      const b = shot(B, { pal: q.pal, fb: null, plane: null, tex: { idx: ti, lvl: q.on ? tl : null }, level: q.level, glow: 1, gain: 1 }, 4, 'soft');
+      n++; if (a.every((v, k) => v === b[k])) same++;
+    }
+    lines.push('WEB picture already on the GPU: ' + same + ' of ' + n + ' the same byte for byte as uploaded');
+  }
   lines.push('GLERROR old ' + A.p.gl.getError() + ' new ' + B.p.gl.getError(), 'DONE');
 } catch (e) { lines.push('FAIL ' + (e && e.stack || e)); }
 document.getElementById('o').textContent = lines.join('\\n');

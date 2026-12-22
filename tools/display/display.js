@@ -227,6 +227,11 @@
   // ------------------------------------------------------------------ the pipeline
   // create(canvas, {preserve}) -> { draw(st), setPalette(pal64), setLook(P, floor), status(), gl }
   //   st = { fb: Uint8Array(23040), level: 0..100, plane: Uint8Array(23040) | null, s, fx, glow (0..1), gain (0..1, default 1), today }
+  //   A picture that is already on this GPU (a shader of the cart drew it) comes in without an upload: st.tex = { idx, lvl, glows } in
+  //   place of fb and plane. idx and lvl are 160x144 textures of this context, NEAREST and CLAMP_TO_EDGE, row 0 the top row, a byte
+  //   in red: the palette index 0..15, and the light plane 0..100 (255 = ambient; lvl null: no plane). glows: false when the caller
+  //   knows that nothing on it gives off light (the halo passes are left out); the display cannot look by itself. BLEND, SCISSOR_TEST,
+  //   DEPTH_TEST, CULL_FACE must be off, and in WebGL2 no vertex array, sampler or pixel buffer object bound.
   EPD.create = function (canvas, opts) {
     opts = opts || {};
     const gl = canvas.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false,
@@ -271,8 +276,11 @@
     const buf = gl.createBuffer(), verts = vertices();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+    function bindVertices() {                               // before every draw: a cart's shader may have used the context
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+    }
     const tIdx = tex(W, H, gl.LUMINANCE, gl.NEAREST), tLvl = tex(W, H, gl.LUMINANCE, gl.NEAREST);
     const tLut = tex(16, 256, gl.RGBA, gl.NEAREST), tPal = tex(16, 1, gl.RGBA, gl.NEAREST);
     const A = target(80, 72), B = target(80, 72), C = target(40, 36), D = target(40, 36);
@@ -313,24 +321,27 @@
     }
     function draw(st) {
       const s = st.s | 0, level = Math.max(0, Math.min(100, st.level | 0));
-      bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb);
+      bindVertices();
+      const own = !st.tex, inIdx = own ? tIdx : st.tex.idx, inLvl = own ? tLvl : st.tex.lvl || st.tex.idx, plane = own ? !!st.plane : !!st.tex.lvl;
+      if (own) { bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb); }
       if (st.today) {                                         // today's shader: palette only, no backlight
         into(null); gl.useProgram(pT.p);
-        bind(0, tIdx); bind(1, tPal);
+        bind(0, inIdx); bind(1, tPal);
         gl.uniform1i(pT.u.u_idx, 0); gl.uniform1i(pT.u.u_pal, 1);
         gl.uniform1f(pT.u.u_s, s); gl.uniform1f(pT.u.u_h, H * s); gl.uniform1f(pT.u.u_fx, st.fx ? 1 : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         return;
       }
-      if (st.plane) { bind(2, tLvl); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.plane); }
+      if (own && plane) { bind(2, tLvl); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.plane); }
       const P = look.P, glow = st.glow === undefined ? 1 : st.glow, gain = st.gain === undefined ? 1 : st.gain;
       const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
-      const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) && glows(lutBytes, st.fb, level, st.plane), wide = bloom && k2 > 0;
-      bind(0, tIdx); bind(1, tLut); bind(2, tLvl);
-      into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, st.plane);      // P0
+      const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) &&
+            (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false), wide = bloom && k2 > 0;
+      bind(0, inIdx); bind(1, tLut); bind(2, inLvl);
+      into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, plane);      // P0
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (bloom) {
-        into(A); gl.useProgram(pE.p); cellUniforms(pE, level, st.plane);       // P1
+        into(A); gl.useProgram(pE.p); cellUniforms(pE, level, plane);       // P1
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         blur(A, B, 1 / 80, 0, w1);                                              // P2
         blur(B, A, 0, 1 / 72, w1);                                              // P3: level 1 in A

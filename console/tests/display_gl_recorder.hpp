@@ -70,6 +70,7 @@ struct Rec {
   unsigned next_tex = 0, next_fbo = 0, next_prog = 0, next_shader = 0, next_buf = 0;
   std::set<unsigned> live_tex, live_fbo, live_prog, live_shader, live_buf;
   std::map<unsigned, Tex> tex;
+  std::map<unsigned, std::string> theirs;           // textures the test made itself -> their role
   std::map<unsigned, ProgSt> prog;
   std::map<unsigned, std::string> shader_src;
   std::map<std::string, int> loc_of;
@@ -91,6 +92,8 @@ inline std::string role_of(unsigned t) {
   static const char* fixed[10] = {"idx", "lvl", "lut", "A", "B", "C", "D", "halo", "cells", "black"};
   if (t == 0) return "none";
   if (t <= 10) return fixed[t - 1];  // init creates the first ten textures in this order
+  const auto named = g->theirs.find(t);
+  if (named != g->theirs.end()) return named->second;
   return g->tex[t].fbo ? "canvas" : "border";
 }
 inline std::string fbo_role(unsigned f) {

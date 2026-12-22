@@ -4,7 +4,8 @@
 // preamble, macOS and iOS later) supplies a context and a loader, and a test supplies a recording table.
 //
 // What it owns:
-//   draw()     the small passes: P0 the cells (160x144) and, when something glows, P1..P6 the halo (80x72 / 40x36). They keep their
+//   draw(), draw_gpu()
+//              the small passes, from a picture in memory or one already on the GPU: P0 the cells (160x144) and, when something glows, P1..P6 the halo (80x72 / 40x36). They keep their
 //              contents, so present() may be called again without a draw().
 //   present()  clears a target framebuffer to the bare colour, draws the border texture (if any) where the picture is not, and P7,
 //              the picture, straight into the screen rect. Only a rect that is not 160s x 144s (--fit) goes through a composite FBO
@@ -49,6 +50,20 @@ class DisplayGl : public Sink {
   void set_palette(const uint8_t pal64[64]) override;
   void set_look(const PresetDef& P_eff, int floor) override;
   void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) override;
+
+  // The same for a picture that is already on this GPU, because a shader drew it (display.js st.tex; feat/gpu-shaders). Nothing is
+  // uploaded and nothing is read back. How to use it:
+  //   - idx and lvl are 160x144 textures of this context (R8, LUMINANCE or any format whose red channel is a byte), NEAREST and
+  //     CLAMP_TO_EDGE, row 0 = the top row (a pass that draws them with gl_FragCoord.y = 0 as the top row gives that).
+  //   - idx: the palette index 0..15 in red, as a byte (index / 255). lvl: the light plane in red, 0..100, 255 = follow the
+  //     backlight st.level; 0 for lvl = there is no light plane (st.plane is not looked at).
+  //   - glows = false when the caller knows that nothing on the picture gives off light: the halo passes (P1..P6) are left out. The
+  //     display cannot look by itself; true is always right, only dearer.
+  //   - then present() as usual. The textures may be drawn into again after draw_gpu(); present() does not read them.
+  //   - BLEND, SCISSOR_TEST, DEPTH_TEST, CULL_FACE and DITHER must be off again, and in an ES 3 context no vertex array, sampler or
+  //     pixel buffer object bound. Everything else draw() and present() set themselves.
+  // ScreenModel does not know such a picture: whoever feeds one also decides when a frame is new, and works out the Calm gain.
+  void draw_gpu(const DrawState& st, unsigned idx, unsigned lvl, bool glows);
 
   // Size the composite to 160s x 144s: only a present() that has to resample the picture needs it, and makes it itself. False when it
   // cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the framebuffer is incomplete); such a present() then leaves the
@@ -96,6 +111,7 @@ class DisplayGl : public Sink {
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
+  void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows);
   void draw_window();
   void draw_border(int W, int H, int x, int y, int w, int h);
   void free_all();

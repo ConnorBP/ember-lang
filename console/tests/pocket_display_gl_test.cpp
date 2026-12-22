@@ -9,6 +9,7 @@
 //   (d) the window through present(): FX off equals shell::compose_window(draw_border(...)) byte for byte at the handheld 640x480,
 //       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
+//   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
 //
@@ -563,6 +564,78 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       ok(!part.empty() && part == full, std::string(wc.name) + ": update_border_rect == a full border upload");
     }
     win.destroy();
+  }
+
+  // ---- (e) a picture that a shader drew: draw_gpu() ----
+  std::printf("-- (e) draw_gpu(): the picture drawn by a shader into two textures equals the same picture uploaded\n");
+  {
+    gl::Gles2& g = rig.g;
+    // index = (x + 2y) mod 16, level = (3x + y) mod 128, or 255 (ambient) above 100; FBO row 0 is the picture's top row
+    std::vector<uint8_t> fb(size_t(kW) * kH), lp(fb.size());
+    for (int y = 0; y < kH; ++y)
+      for (int x = 0; x < kW; ++x) {
+        const int l = (3 * x + y) % 128;
+        fb[size_t(y) * kW + x] = uint8_t((x + 2 * y) % 16);
+        lp[size_t(y) * kW + x] = uint8_t(l > 100 ? 255 : l);
+      }
+    const std::string src = std::string(glsl::kHEAD) + "uniform float u_which; void main() { vec2 p = floor(gl_FragCoord.xy); float l = mod(3.0 * p.x + p.y, 128.0);"
+                            " gl_FragColor = vec4((u_which < 0.5 ? mod(p.x + 2.0 * p.y, 16.0) : l > 100.5 ? 255.0 : l) / 255.0, 0.0, 0.0, 1.0); }";
+    const unsigned prog = g.CreateProgram();
+    for (int i = 0; i < 2; ++i) {
+      const unsigned sh = g.CreateShader(i ? gl::FRAGMENT_SHADER : gl::VERTEX_SHADER);
+      const char* p = i ? src.c_str() : glsl::kVS;
+      g.ShaderSource(sh, 1, &p, nullptr);
+      g.CompileShader(sh);
+      g.AttachShader(prog, sh);
+      g.DeleteShader(sh);
+    }
+    g.BindAttribLocation(prog, 0, "a_pos");
+    g.LinkProgram(prog);
+    gl::GLint linked = 0;
+    g.GetProgramiv(prog, gl::LINK_STATUS, &linked);
+    ok(linked != 0, "the test's shader links");
+    Win idx, lvl, win;
+    ok(idx.make(g, kW, kH) && lvl.make(g, kW, kH) && win.make(g, 640, 576), "the picture's two textures and a window");
+    unsigned vb = 0;
+    const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    g.GenBuffers(1, &vb);
+    auto make_picture = [&]() {
+      g.BindBuffer(gl::ARRAY_BUFFER, vb);
+      g.BufferData(gl::ARRAY_BUFFER, sizeof quad, quad, gl::STATIC_DRAW);
+      g.EnableVertexAttribArray(0);
+      g.VertexAttribPointer(0, 2, gl::FLOAT, 0, 0, nullptr);
+      g.UseProgram(prog);
+      for (Win* w : {&idx, &lvl}) {
+        g.Uniform1f(g.GetUniformLocation(prog, "u_which"), w == &lvl ? 1.0f : 0.0f);
+        g.BindFramebuffer(gl::FRAMEBUFFER, w->fbo);
+        g.Viewport(0, 0, kW, kH);
+        g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4);
+      }
+    };
+    rig.dg.clear_border();
+    for (int look : {soft, 2, kLookOff})
+      for (int plane = 0; plane < 2; ++plane) {
+        rig.set_look(look);
+        DrawState st;
+        st.level = 85; st.s = 4; st.fx = look != kLookOff; st.plane = plane != 0;
+        std::vector<uint8_t> want, got, dark;
+        rig.dg.draw(st, fb.data(), plane ? lp.data() : nullptr);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, want), "readback (uploaded)");
+        make_picture();                                       // straight before draw_gpu(), as a cart's shader would
+        rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, true);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, got), "readback (from the GPU)");
+        const std::string what = std::string("draw_gpu ") + look_name(look) + (plane ? " + light plane" : "");
+        ok(!want.empty() && want == got, what + " equals draw() of the same picture, byte for byte");
+        rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, false);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, dark) && (dark == want) == !st.fx, what + ": glows = false leaves the halo out");
+      }
+    std::printf("6 pictures compared\n");
+    for (Win* w : {&idx, &lvl, &win}) w->destroy();
+    g.DeleteProgram(prog);
+    g.DeleteBuffers(1, &vb);
   }
 
   ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");
