@@ -90,7 +90,7 @@ int main() {
         JitGuard g;
         g.init(s.dir);
         g.arm(K1);
-        check(g.armed() && s.has("jit.booting") && s.read("jit.booting") == K1, "arm writes jit.booting with the key");
+        check(g.armed() && s.has("jit.booting") && s.read("jit.booting").substr(0, K1.size()) == K1 && s.read("jit.booting").find("\n" + std::to_string(long(::getpid())) + " ") == K1.size(), "arm writes jit.booting with the key and the pid");
         g.disarm();
         check(!g.armed() && !s.has("jit.booting"), "disarm removes the marker");
         g.arm(K1);
@@ -225,6 +225,48 @@ int main() {
         g5.init(s.dir);
         check(g5.strikes(K1) == 0, "clean ticks reset the key's strikes (persisted)");
         ::unsetenv("EMBER_POCKET_JIT_CLEAN_TICKS");
+    }
+
+    // ---- a marker whose process is still running is not a crash (a second instance on the same saves dir) ----
+    {
+        Saves s;
+        int up[2], down[2];
+        check(::pipe(up) == 0 && ::pipe(down) == 0, "pipes");
+        const pid_t kid = fork();
+        if (kid == 0) {
+            JitGuard g;
+            g.init(s.dir);
+            g.arm(K1);
+            char c = 'r';
+            if (::write(up[1], &c, 1) != 1) std::_Exit(3);
+            if (::read(down[0], &c, 1) < 0) std::_Exit(4);
+            std::_Exit(0);   // no disarm: this is the "still running" marker; SIGKILL below stands in for the crash
+        }
+        char c = 0;
+        check(::read(up[0], &c, 1) == 1, "the first instance armed");
+        {
+            JitGuard g2;
+            g2.init(s.dir);
+            std::string why;
+            check(s.has("jit.booting"), "a running owner's marker is not deleted by a second instance");
+            check(!g2.quarantined(K1, &why) && g2.interp_once_key().empty(), "a running owner's marker costs no interpreter load");
+        }
+        ::kill(kid, SIGKILL);
+        int st = 0;
+        waitpid(kid, &st, 0);
+        {
+            JitGuard g3;
+            g3.init(s.dir);
+            std::string why;
+            check(g3.quarantined(K1, &why) && !s.has("jit.booting"), "control: once the owner is dead the same marker is stale (one interpreter load, removed)");
+        }
+        // a marker with a pid that is not running (or an old marker with no pid line) is stale too
+        s.write("jit.booting", K1 + "\n2147483646 0\n");
+        JitGuard g4;
+        g4.init(s.dir);
+        std::string why;
+        check(g4.quarantined(K1, &why), "a marker naming a dead pid is stale");
+        ::close(up[0]); ::close(up[1]); ::close(down[0]); ::close(down[1]);
     }
 
     // ---- power cut / SIGKILL: a marker with no crash record costs one interpreter load and no strike ----

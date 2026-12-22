@@ -421,7 +421,7 @@ get the JIT on day one is Decision D1.
   will run on the JIT, and on the handheld the only other kill switch is an environment variable, so an emitter
   crash at boot would leave the device unusable without ssh. **Stage 5 therefore adds a required per-cart JIT
   quarantine marker:**
-  - **Write** `<saves_dir>/jit.booting` (content: the cart key, `sha256(source)` plus the cart id) **before JIT
+  - **Write** `<saves_dir>/jit.booting` (content: the cart key, `sha256(source)` plus the cart id, then a second line `<pid> <start time>` of the writing process; a marker whose process is still running is another instance's, not a crash **before JIT
     emission of a cart starts**, so a crash in the emitter itself is covered as well as a crash in the first calls;
     flush it to disk.
   - **Clear** it after 300 clean ticks (5 s), on a clean switch to another cart, or on exit, where SIGTERM and SIGINT
@@ -871,10 +871,10 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
 - Needs Stages 1, 2 and 3a (section 8 table).
 - Files: `console/native/pocket_sdl.cpp`, `console/native/pocket_host.cpp`, `console/native/pocket_host.hpp`,
   `console/linux/main.cpp` (each selects auto at startup, 4.8), `console/tools/console_run.cpp` (default
-  `--backend auto`). Nothing in `console/core/`, so no web rebuild.
+  `--backend auto`). Nothing in `console/core/`, so no web rebuild (see deviations 3 and 4).
 - Work:
   - Select auto in every native frontend (4.8); `--interp` / `EMBER_POCKET_INTERP=1`; the backend line per load.
-  - **Trust-based backend choice (D1):** a function `choose_backend(const CartSource&)` in `pocket_host.cpp`:
+  - **Trust-based backend choice (D1):** a function `choose_backend(const CartSource&)` in `pocket_host.cpp` (see deviations 3 and 4):
     embedded, officially signed Market (`is_official_market`), direct-file and bootloader-override carts get auto;
     community Market carts get the interpreter (until Stage 4 and D1(a)); quarantined carts get the interpreter.
   - **The JIT quarantine marker is required** (4.7): `jit.booting` written before JIT emission, cleared after 300
@@ -890,7 +890,7 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
     cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 8 ms
     (deviation 6; the plan first said 4 ms; measured today: 0.37 to 3.45 ms), and no run has more than 2 ticks over 16.7 ms (measured: 0 in 20 runs).
   - **In play**, the user plays Last Ember, Ridge Run and Cinder Run on the ANS13 for a few minutes each with
-    `EMBER_POCKET_PERF=1`: `backend=jit-arm64` on every line, every PERF_SUMMARY has `tick_ms_p99` under 4 ms and
+    `EMBER_POCKET_PERF=1`: `backend=jit-arm64` on every line, every PERF_SUMMARY has `tick_ms_p99` under 8 ms and
     `slow` at most 0.1% of its ticks, and the user confirms full speed. The maximum is reported, not judged.
 
 ### Stage 6 - CI and device gates

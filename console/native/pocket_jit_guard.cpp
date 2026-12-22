@@ -94,7 +94,58 @@ std::string read_first_line(const std::string& path, bool* exists) {
     return line;
 }
 
+// The marker's second line is "<pid> <start time>" of the process that armed it. A marker whose owner is still running is not a
+// crash: another instance on the same saves dir must leave it alone. The start time (Linux, clock ticks since boot) guards against a
+// pid reused after a reboot or a power cut. EPERM from kill(pid, 0) means the process exists.
+unsigned long long process_start_time(long pid) {
+#if defined(__linux__)
+    std::ifstream f("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (!f || !std::getline(f, line)) return 0;
+    const size_t rp = line.rfind(')');
+    if (rp == std::string::npos) return 0;
+    std::istringstream in(line.substr(rp + 1));
+    std::string tok;
+    for (int i = 0; i < 20; ++i)   // state is field 3; starttime is field 22
+        if (!(in >> tok)) return 0;
+    return std::strtoull(tok.c_str(), nullptr, 10);
+#else
+    (void)pid;
+    return 0;
+#endif
+}
+
+bool marker_owner_alive(const std::string& path) {
+#if defined(__unix__) || defined(__APPLE__)
+    std::ifstream f(path, std::ios::binary);
+    std::string key, own;
+    if (!f || !std::getline(f, key) || !std::getline(f, own)) return false;
+    long pid = 0;
+    unsigned long long start = 0;
+    if (std::sscanf(own.c_str(), "%ld %llu", &pid, &start) < 1 || pid <= 0) return false;
+    if (pid == long(::getpid())) return false;   // our own earlier marker (a re-init in this process) is stale
+    if (::kill(pid_t(pid), 0) != 0 && errno != EPERM) return false;
+    if (start != 0) {
+        const unsigned long long now = process_start_time(pid);
+        if (now != 0 && now != start) return false;
+    }
+    return true;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
 }  // namespace
+
+static std::string own_stamp() {
+#if defined(__unix__) || defined(__APPLE__)
+    const long pid = long(::getpid());
+    return std::to_string(pid) + " " + std::to_string(process_start_time(pid)) + "\n";
+#else
+    return "0 0\n";
+#endif
+}
 
 std::string jit_key(const std::string& id, const std::string& src) {
     return ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size()) + " " + id;
@@ -170,6 +221,13 @@ void JitGuard::save_list() {
     fsync_dir(dir_);
 }
 
+void JitGuard::read_clean_ticks() {
+    if (const char* e = std::getenv("EMBER_POCKET_JIT_CLEAN_TICKS")) {
+        const long v = std::strtol(e, nullptr, 10);
+        if (v >= 1) clean_ticks_ = int(std::min<long>(v, 2000000000L));
+    }
+}
+
 void JitGuard::init(const std::string& saves_dir) {
     dir_ = saves_dir;
     interp_once_.clear();
@@ -191,6 +249,11 @@ void JitGuard::init(const std::string& saves_dir) {
     const std::string stale_key = read_first_line(booting_path(), &had_marker);
     bool had_record = false;
     const std::string crash_key = read_first_line(crashed_path(), &had_record);
+    if (had_marker && marker_owner_alive(booting_path())) {
+        // Another running instance owns this marker: not a crash. Leave its marker and any crash record alone.
+        read_clean_ticks();
+        return;
+    }
     if (had_marker) {
         interp_once_ = stale_key;   // a stale marker costs one interpreter load, a strike only with a matching crash record
         if (had_record && !stale_key.empty() && crash_key == stale_key) {
@@ -201,10 +264,7 @@ void JitGuard::init(const std::string& saves_dir) {
     std::error_code rec;
     fs::remove(booting_path(), rec);
     fs::remove(crashed_path(), rec);   // an orphan record (no marker, or another key) is discarded
-    if (const char* e = std::getenv("EMBER_POCKET_JIT_CLEAN_TICKS")) {
-        const long v = std::strtol(e, nullptr, 10);
-        if (v >= 1) clean_ticks_ = int(std::min<long>(v, 2000000000L));
-    }
+    read_clean_ticks();
 }
 
 bool JitGuard::quarantined(const std::string& key, std::string* reason) {
@@ -230,7 +290,7 @@ void JitGuard::arm(const std::string& key) {
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
     g_armed = 1;
     armed_ = true;
-    if (!write_file_sync(booting_path(), key + "\n")) {
+    if (!write_file_sync(booting_path(), key + "\n" + own_stamp())) {
         if (!warned_) {
             warned_ = true;
             std::fprintf(stderr, "jit guard: cannot write %s: crash quarantine is off\n", booting_path().c_str());

@@ -30,7 +30,8 @@ class JitGuard {
 public:
     ~JitGuard() = default;
     // Once at start: load and expire the list, then settle a stale marker left by the previous process. Creates the
-    // saves dir when it is missing so a fresh install is protected from its first boot.
+    // saves dir when it is missing so a fresh install is protected from its first boot. A marker whose owner (the pid on its
+    // second line) is still running belongs to another instance: it is left alone and is not a crash.
     void init(const std::string& saves_dir);
     // True when `key` must run on the interpreter; `reason` says why. Two strikes: persistent. A key that crashed last time
     // (or left a stale marker): once. Consumes the "once".
@@ -62,6 +63,7 @@ public:
 private:
     void load_list();
     void save_list();
+    void read_clean_ticks();
     std::string dir_;
     bool usable_ = false;
     bool warned_ = false;
