@@ -2435,6 +2435,20 @@ The user, 2026-12-21: "Let's add another game to our to-do list. Let's make Mine
 3. Fallbacks if neither fits: a lower frame rate for the 3D view, or the 2D side view the user was offered.
 The spike reports ticks and units per frame at each resolution and view distance, on each platform, with renders, and the user picks the approach before the game is planned.
 
+**Step 0 plan (2026-12-21):** `docs/planning/plan_BLOCK_GAME_SPIKE.md`, branch `feat/block-game-spike`.
+- **Calibration probe** (`console/spike/blocks/probe/`): a naive cart-side per-pixel DDA at 80 x 72 costs 24.1M units a frame, 24 times the 1,000,000-unit tick budget.
+  - The budget traps at the same count on the interpreter and the JIT, so it binds on every platform.
+  - One unit costs about 22 ns on wasm, 273 ns on wasm2js and 0.29 ns on the host x64 JIT.
+  - A cart-side renderer that holds 60 Hz on the web must stay near 180k units a tick.
+  - The frame hash matched on wasm, wasm2js, the x64 interpreter and JIT, and the aarch64 JIT under QEMU.
+- **Candidates:**
+  - A: the cart-side DDA, amortised over several ticks a frame.
+  - B: a cart-side per-column renderer with span runs and y-shear pitch.
+  - C: a `vox_*` native in console/core, built only on the spike branch to measure it, never merged.
+- **Test world:** 64 x 32 x 64 blocks, with a cave, an overhang, an original 16-colour block palette, a crosshair and a scripted flythrough.
+- **Pass bar:** units at most 1M a tick (p99 at most 500k), p99 at most 8.3 ms a tick on the ANS13 JIT, and p99 at most 4 ms on wasm. 60 fps, or 30 fps with the frame split over two ticks.
+- **Results:** `docs/planning/BLOCK_GAME_SPIKE_RESULTS.md`, with tables and renders.
+
 **Then, the usual cart plan:** world generation (terrain, caves, ores, water), the block and item set, mining and placing with a readable 16-colour block palette and a crosshair, crafting, a day and night cycle with creatures at night, health and hunger or a lighter survival layer, saves (chunk deltas within the console's save size), music and sound, a 24x24 icon, the bootloader, catalog and Market link, a global `lb_*` scoreboard if a scored mode fits, and full web, native and QEMU verification. The user's bar applies: every system must give real decisions, not filler (see the Steamworks feedback).
 
 **Controls: use the device's analog sticks (user, 2026-12-21: "Utilize the additional joysticks on our device for this one.")** The left stick moves and strafes, the right stick looks (turns and pitches the camera), and the face and shoulder buttons mine, place, jump, and open the inventory and crafting. Today a cart cannot read any of this: the console API has 8 digital buttons (`btn`/`btnp`, 0..7), and the native frontend (`console/native/pocket_sdl.cpp` `buttons()`) folds the left stick into the D-pad bits past a 12,000 deadzone and never reads the right stick, the triggers, X/Y or the shoulders (L1+R1 together is the frontend's screen-look chord). So the game needs a console input extension first, its own reviewed step in console/core (a stamped web input):

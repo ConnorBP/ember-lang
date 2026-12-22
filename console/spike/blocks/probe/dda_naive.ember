@@ -1,0 +1,86 @@
+// Block game spike, planner's calibration probe (docs/planning/plan_BLOCK_GAME_SPIKE.md section 2).
+// A deliberately naive per-pixel DDA voxel raycaster: 80 x 72 rays drawn as 2 x 2 blocks, at most 48 steps a ray,
+// one function call per ray, a 64 x 32 x 64 world (index (x * 64 + z) * 32 + y). It is NOT a candidate: it only
+// measures what a plain cart-side raycaster costs in units and time. It needs about 24M units a tick, so it traps at
+// the console's 1,000,000-unit tick budget; run it with a raised budget (node_probe.cjs does). dda_row.ember is the
+// same renderer drawing one row a tick, which fits the budget.
+const W: i64 = 80;
+const H: i64 = 72;
+const SX: i64 = 64;
+const SY: i64 = 32;
+const SZ: i64 = 64;
+const FP: i64 = 65536;
+const MAXS: i64 = 48;
+const NVOX: i64 = 131072;
+global g_vox: u8[NVOX];
+global g_cx: i64 = 0;
+
+fn gen(w: u8[]) {
+    for (let mut x: i64 = 0; x < SX; x += 1) {
+        for (let mut z: i64 = 0; z < SZ; z += 1) {
+            let h: i64 = 8 + ((x * 7 + z * 13) % 11) + (x / 8);
+            for (let mut y: i64 = 0; y < h; y += 1) {
+                w[(x * SZ + z) * SY + y] = (1 + (y % 3)) as u8;
+            }
+        }
+    }
+}
+
+fn cast(w: u8[], ox: i64, oy: i64, oz: i64, dx: i64, dy: i64, dz: i64) -> i64 {
+    let mut x: i64 = ox >> 16;
+    let mut y: i64 = oy >> 16;
+    let mut z: i64 = oz >> 16;
+    let sx: i64 = (dx > 0) ? 1 : -1;
+    let sy: i64 = (dy > 0) ? 1 : -1;
+    let sz: i64 = (dz > 0) ? 1 : -1;
+    let adx: i64 = abs_i64(dx) + 1;
+    let ady: i64 = abs_i64(dy) + 1;
+    let adz: i64 = abs_i64(dz) + 1;
+    let tdx: i64 = (FP * FP) / adx;
+    let tdy: i64 = (FP * FP) / ady;
+    let tdz: i64 = (FP * FP) / adz;
+    let mut tmx: i64 = ((dx > 0) ? ((x + 1) * FP - ox) : (ox - x * FP)) * tdx / FP;
+    let mut tmy: i64 = ((dy > 0) ? ((y + 1) * FP - oy) : (oy - y * FP)) * tdy / FP;
+    let mut tmz: i64 = ((dz > 0) ? ((z + 1) * FP - oz) : (oz - z * FP)) * tdz / FP;
+    let mut face: i64 = 0;
+    let mut n: i64 = 0;
+    while (n < MAXS) {
+        if (tmx < tmy && tmx < tmz) { x += sx; tmx += tdx; face = 0; }
+        else if (tmy < tmz) { y += sy; tmy += tdy; face = 1; }
+        else { z += sz; tmz += tdz; face = 2; }
+        if (x < 0 || x >= SX || y < 0 || y >= SY || z < 0 || z >= SZ) { return 6; }
+        let v: i64 = w[(x * SZ + z) * SY + y] as i64;
+        if (v != 0) { return 3 + v + face; }
+        n += 1;
+    }
+    return 6;
+}
+
+fn render(w: u8[]) {
+    let ox: i64 = g_cx;
+    let oy: i64 = 24 * FP;
+    let oz: i64 = 32 * FP;
+    for (let mut py: i64 = 0; py < H; py += 1) {
+        let dy: i64 = ((H / 2 - py) * FP) / 60 - FP / 3;
+        for (let mut px: i64 = 0; px < W; px += 1) {
+            let dz: i64 = ((px - W / 2) * FP) / 60;
+            let c: i64 = cast(w, ox, oy, oz, FP, dy, dz);
+            color(c);
+            rect(px * 2, py * 2, 2, 2);
+        }
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    gen(g_vox[..]);
+    g_cx = 2 * FP;
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_cx = 2 * FP + (frame() % 600) * FP / 40;
+    render(g_vox[..]);
+    color(7); rect(79, 70, 3, 1); rect(80, 69, 1, 3);
+}
