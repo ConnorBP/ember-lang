@@ -11,6 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
+#   backend-conf — the wasm backend's conformance suite (ctest -L backend_conf), the only job that runs it
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
@@ -189,7 +190,8 @@ jobs:
       - name: ctest
         run: |
           cd build
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak \
+          # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
 
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
@@ -245,6 +247,31 @@ jobs:
           # Advisory only (never fails the job): a byte difference is expected across emsdk versions.
           cd ..
           cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
+
+  # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
+  # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md
+  # section 8). The whole corpus runs here and in no other job (the Windows job does not build it; macos-arm64 and linux-arm64-qemu
+  # exclude the backend_conf label). Chromium is not installed, so the AudioWorklet part of the filters test is skipped.
+  backend-conf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+      - name: Configure + build the runners
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
+      - name: ctest -L backend_conf
+        run: |
+          cd build_conf
+          ctest -L backend_conf --output-on-failure
 
   # ---- Ember Pocket: the committed web modules (no Emscripten needed) ----
   # web/console/ember_console.js and ember_console_js.js are generated and committed. This runs the node ABI
@@ -609,7 +636,7 @@ jobs:
       - name: ctest under qemu-aarch64
         run: |
           ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
-            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf'
 
   # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
   # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the

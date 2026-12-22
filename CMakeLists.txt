@@ -1354,21 +1354,22 @@ target_link_libraries(ember_wasm_build PUBLIC ember_frontend ember_import ember_
 
 # The backend conformance suite (tests/backend_conf, docs/planning/plan_WASM_BACKEND.md section 8): one runner that executes a
 # script on the interpreter and the host's JIT and writes the wasm module for the same IR; a node driver compares everything.
-add_executable(backend_conf_runner tests/backend_conf/backend_conf_runner.cpp)
-target_link_libraries(backend_conf_runner PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
-    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
-
-# The same runner built against a copy of the emitter with deliberate faults (the 12 mutants of the plan, section 8.3).
-# The mutated objects come first on the link line, so they replace the emitter archived in ember_frontend.
-add_library(ember_wasm_mutant_objs OBJECT src/thin_emit_wasm.cpp src/wasm_build.cpp)
-target_compile_definitions(ember_wasm_mutant_objs PRIVATE EMBER_WASM_MUTANTS=1)
-target_include_directories(ember_wasm_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
-    ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math ${CMAKE_CURRENT_SOURCE_DIR}/extensions/opt)
-add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
-target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
-    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
-
+# The runners and their tests are POSIX only (the suite is a shell script over node), so the Windows job does not build them.
 if(UNIX)
+    add_executable(backend_conf_runner tests/backend_conf/backend_conf_runner.cpp)
+    target_link_libraries(backend_conf_runner PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+    # The same runner built against a copy of the emitter with deliberate faults (the 12 mutants of the plan, section 8.3).
+    # The mutated objects come first on the link line, so they replace the emitter archived in ember_frontend.
+    add_library(ember_wasm_mutant_objs OBJECT src/thin_emit_wasm.cpp src/wasm_build.cpp)
+    target_compile_definitions(ember_wasm_mutant_objs PRIVATE EMBER_WASM_MUTANTS=1)
+    target_include_directories(ember_wasm_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math ${CMAKE_CURRENT_SOURCE_DIR}/extensions/opt)
+    add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
+    target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
