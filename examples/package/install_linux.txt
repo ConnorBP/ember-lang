@@ -1,0 +1,2 @@
+INSTALL (a development build, 64-bit Linux with X11)
+  Copy the folders  Cinderbox.vst3  and  Hearthbox.vst3  to  ~/.vst3  and let your host rescan.

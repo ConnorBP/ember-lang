@@ -95,18 +95,15 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          mkdir -p pkg
-          cp -r build/VST3/Cinderbox.vst3 pkg/
-          mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_windows.txt | sed 's/$/\r/' > pkg/README.txt
-          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
+          bash examples/package/assemble.sh windows pkg
+          mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe build/examples/music_plugin/music_host.exe testtools/
+          cd pkg && 7z a ../Ember-Plugins-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cinderbox-windows-x64
+          name: ember-plugins-windows-x64
           path: |
-            Cinderbox-windows-x64.zip
-            Hearthbox-windows-x64.zip
+            Ember-Plugins-windows-x64.zip
             testtools/plugin_host.exe
             testtools/music_host.exe
             build/hb_out/
@@ -200,17 +197,14 @@ jobs:
       - name: Package
         if: always()
         run: |
-          mkdir -p pkgmac
-          cp -R build/VST3/Cinderbox.vst3 pkgmac/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_macos.txt > pkgmac/README.txt
-          (cd pkgmac && ditto -c -k . ../Cinderbox-macos-arm64.zip)
+          bash examples/package/assemble.sh macos pkgmac
+          (cd pkgmac && ditto -c -k . ../Ember-Plugins-macos-arm64.zip)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cinderbox-macos-arm64
+          name: ember-plugins-macos-arm64
           path: |
-            Cinderbox-macos-arm64.zip
-            Hearthbox-macos-arm64.zip
+            Ember-Plugins-macos-arm64.zip
             hb_pics/
             build/hb_out/
             pics/
@@ -298,17 +292,14 @@ jobs:
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Package
         run: |
-          mkdir -p pkglin
-          cp -r build/VST3/Cinderbox.vst3 pkglin/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_linux.txt > pkglin/README.txt
-          tar -C pkglin -czf Cinderbox-linux-x64.tar.gz .
+          bash examples/package/assemble.sh linux pkglin
+          tar -C pkglin -czf Ember-Plugins-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cinderbox-linux-x64
+          name: ember-plugins-linux-x64
           path: |
-            Cinderbox-linux-x64.tar.gz
-            Hearthbox-linux-x64.tar.gz
+            Ember-Plugins-linux-x64.tar.gz
             pics/
             hb_pics/
             build/hb_out/
