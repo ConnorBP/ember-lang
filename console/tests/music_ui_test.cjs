@@ -1267,6 +1267,45 @@ section('palette_and_theme', () => {
     return '(transpose+bake, tempo, laneVol, quantized section, duck, cue, Copy Snippet, reset)';
   });
 
+  // plan_MUSIC_SLIDE 6: the Slide tool (key 4 and the radio), the Glide field, the connector readout, fixSlides after an erase
+  section('slide_tool_and_glide', () => {
+    const P = page(), M = P.M;
+    P.mount().show();
+    const cv = canvas(P);
+    const pt = (step, r) => ({ clientX: 56 + step * 14 + 3, clientY: 22 + r * 12 + 3, pointerType: 'mouse' });
+    const k = (key) => P.dom.fire(cv, 'keydown', { key: key });
+    const live = P.dom.byClass(P.root, 'mk-live')[0];
+    // a lead of two notes: degree 4 at step 0 held three steps, degree 6 at step 4
+    const t0 = M.setRow(HEARTH(M, 3), 0, '4...6...--------|----------------|----------------|----------------');
+    const ld = lane(P, 0); ld.value = t0.lead; P.dom.fire(ld, 'input', {});
+    eq(lane(P, 0).value, t0.lead, 'the lead row loaded');
+    const slideR = P.dom.findAll(P.root, (e) => e.tagName === 'INPUT' && e.type === 'radio' && e.value === 'slide')[0];
+    assert(slideR, 'a Slide radio exists');
+    k('4'); eq(slideR.checked, true, 'key 4 selects the Slide tool');
+    // the Slide tool on the second note (step 4, degree 6 = row 8) turns the step before it into ~
+    P.dom.fire(cv, 'pointerdown', pt(4, 8)); P.dom.fire(cv, 'pointerup', pt(4, 8));
+    eq(lane(P, 0).value.slice(0, 8), '4..~6...', 'Slide tool sets the ~');
+    eq(lane(P, 0).value, M.editCell(t0, { row: 'lead', step: 4, deg: 6 }, 'slide').lead, 'the pure edit gives the same row');
+    // clicking again toggles it off
+    P.dom.fire(cv, 'pointerdown', pt(4, 8)); P.dom.fire(cv, 'pointerup', pt(4, 8));
+    eq(lane(P, 0).value.slice(0, 8), '4...6...', 'a second click removes the ~');
+    // a one-step note has nothing to turn: unchanged
+    const t1 = M.setRow(t0, 0, '46..' + t0.lead.slice(4));
+    eq(M.editCell(t1, { row: 'lead', step: 1, deg: 6 }, 'slide').lead, t1.lead, 'no hold before the note: no-op');
+    // erasing the note a ~ points at fixes the ~ to a hold
+    const t2 = M.editCell(t0, { row: 'lead', step: 4, deg: 6 }, 'slide');
+    eq(t2.lead.slice(0, 8), '4..~6...', 'edit');
+    eq(M.editCell(t2, { row: 'lead', step: 4, deg: 6 }, 'erase').lead.slice(0, 8), '4...-...', 'erase fixes the dangling ~ (V2)');
+    eq(M.validate(M.editCell(t2, { row: 'lead', step: 4, deg: 6 }, 'erase')).length, 0, 'and it validates');
+    // the Glide field
+    const g = sel(P, 'Glide ms');
+    eq(g.value, '60', 'glide shows the default');
+    g.value = '120'; P.dom.fire(g, 'change', {});
+    assert(M.printText(M.revoice(t0, { glide: 120 })).indexOf('glide 120') >= 0, 'printText writes the glide word');
+    eq(M.revoice(t0, { glide: 5000 }).glide, 1000, 'glide clamps');
+    return '(Slide tool key 4 and click, toggle, no-op, fix after erase, Glide field)';
+  });
+
   // the hook block of app.js, the fenced Music panel rules of console.css, the panel file, the fake DOM and this file: ASCII, no forbidden API
   section('source_hygiene', () => {
     const js = path.join(WEB, 'ide_music.js');

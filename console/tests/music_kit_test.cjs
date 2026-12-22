@@ -1501,7 +1501,7 @@ async function moduleSections(modPath) {
       tick(M2, R);
       const a = R.audio().music.join('|'), want = mod.tick(t).map((e) => e.join(',')).join('|');
       assert(a === want, 'tick ' + t + ': core ' + a + ' != model ' + want);
-      for (const e of R.audio().music) { if (e[0] & 16) slides++; if (e[0] & 8) holds++; }
+      for (const e of R.audio().music) { const w0 = +String(e).split(',')[0]; if (w0 & 16) slides++; if (w0 & 8) holds++; }
     }
     assert(slides > 20 && holds > 20, 'the run plays slides (' + slides + ') and holds (' + holds + ')');
     return '(760 ticks equal through lane, transpose, pause, tempo, vary, section, cue, queue, stop; ' + slides + ' SLIDE and ' + holds + ' HOLD records)';

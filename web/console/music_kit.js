@@ -1076,6 +1076,22 @@
     }
     return null;
   }
+  // plan_MUSIC_SLIDE 6.2: makes every '~' that breaks V1/V2 a plain hold (an edit that erased a note must not leave a dangling slur)
+  function fixSlurRow(row) {
+    if (typeof row !== 'string' || row.indexOf('~') < 0) return row;
+    for (var guard = 0; guard < 256; guard++) {
+      var f = slurFault(row);
+      if (!f) break;
+      row = row.slice(0, f.k) + '.' + row.slice(f.k + 1);
+    }
+    return row;
+  }
+  function fixSlides(tune) {
+    var t = clone(tune);
+    t.lead = fixSlurRow(t.lead);
+    if (t.sections) for (var i = 0; i < t.sections.length; i++) t.sections[i].lead = fixSlurRow(t.sections[i].lead);
+    return t;
+  }
   function showCh(c) { return (c === '\n') ? '\\n' : c; }
   // validate(tune) -> [{lane, col, msg}]; empty when valid. A tune that validates is accepted by the core parser.
   function validate(tune) {
@@ -2126,6 +2142,7 @@
   function revoice(tune, o) {
     var t = clone(tune);
     if (o) for (var k in o) if (k === 'key' || k === 'mode' || k === 'tps' || k === 'lw' || k === 'lv') t[k] = o[k];
+      else if (k === 'glide') t.glide = clamp(Math.trunc(o[k]), 0, 1000);
     return t;
   }
 
@@ -2218,6 +2235,7 @@
           var view = { name: t.name, id: t.id, gen: t.gen, mood: t.mood, seed: t.seed, rolls: t.rolls.slice(),
             tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv,
             lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
+          if (s.glide !== undefined) view.glide = s.glide;
           if (s.vary && s.vary.length) view.vary = cloneVaryList(s.vary);
           return view;
         }
@@ -2231,6 +2249,7 @@
     if (!name || name === 'main') {
       t.tps = secTune.tps; t.key = secTune.key; t.mode = secTune.mode; t.lw = secTune.lw; t.lv = secTune.lv;
       t.lead = secTune.lead; t.bass = secTune.bass; t.arp = secTune.arp; t.drums = secTune.drums; t.chords = secTune.chords;
+      if (secTune.glide !== undefined) t.glide = secTune.glide;
       if (secTune.vary && secTune.vary.length) t.vary = cloneVaryList(secTune.vary); else delete t.vary;
       return t;
     }
@@ -2240,6 +2259,7 @@
     if (idx < 0) return t;
     var entry = { name: name, tps: secTune.tps, key: secTune.key, mode: secTune.mode, lw: secTune.lw, lv: secTune.lv,
       lead: secTune.lead, bass: secTune.bass, arp: secTune.arp, drums: secTune.drums, chords: secTune.chords };
+    if (secTune.glide !== undefined) entry.glide = secTune.glide;
     if (secTune.vary && secTune.vary.length) entry.vary = cloneVaryList(secTune.vary);
     t.sections[idx] = entry;
     return t;
@@ -2525,6 +2545,19 @@
     var row = t[LANES[lane]], c = idx < row.length ? row.charAt(idx) : '.';
     if (c === '|') return t;
     var out;
+    if (tool === 'slide') {
+      // the Slide tool toggles the slur INTO the note at this cell: the step before it (its departing note's last step) becomes '~'
+      // or, when it already is one, '.'; it needs a '.' or '~' there (a one-step note has no hold to turn), so anything else is a no-op
+      if (lane !== 0) return t;
+      var pstep = step - 1;
+      if (pstep < 0) { var nb0 = Math.max(1, Math.floor((row.length + 1) / 17)); pstep = nb0 * 16 - 1; }
+      var pidx = pstep + idiv(pstep, 16), pc = pidx < row.length ? row.charAt(pidx) : '.';
+      var here = idx < row.length ? row.charAt(idx) : '.';
+      if (!((here >= '0' && here <= '9') || (here >= 'a' && here <= 'e'))) return t;
+      if (pc !== '.' && pc !== '~') return t;
+      t[LANES[0]] = fixSlurRow(replaceAt(row, pidx, pc === '~' ? '.' : '~'));
+      return t;
+    }
     if (lane === 0) out = tool === 'note' ? degChar(cell.deg) : (tool === 'hold' ? '.' : '-');
     else if (lane === 1 || lane === 2) {
       if (tool === 'hold') out = '.';
@@ -2545,7 +2578,7 @@
       if (tool === 'erase') v &= ~bit; else v ^= bit;
       out = v ? String(v) : '.';
     }
-    t[LANES[lane]] = replaceAt(row, idx, out);
+    t[LANES[lane]] = lane === 0 ? fixSlurRow(replaceAt(row, idx, out)) : replaceAt(row, idx, out);
     return t;
   }
   function paintSpan(tune, span, mode) {
@@ -2617,7 +2650,7 @@
         }
       }
     }
-    t[LANES[lane]] = row;
+    t[LANES[lane]] = lane === 0 ? fixSlurRow(row) : row;
     return t;
   }
   function setChord(tune, bar, d) {
@@ -2657,7 +2690,7 @@
     formatOrder: formatOrder, parseOrderSpec: parseOrderSpec,
     printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
     createPlayer: createPlayer, createVaryPlayer: createVaryPlayer, varyGen: varyGen, varyBar: varyBar,
-    simulate: simulate, voices: voices, editCell: editCell, paintSpan: paintSpan, setChord: setChord, setRow: setRow,
+    simulate: simulate, voices: voices, editCell: editCell, fixSlides: fixSlides, slurFault: slurFault, paintSpan: paintSpan, setChord: setChord, setRow: setRow,
     makeUndo: makeUndo, hz: hz, deg: deg, bpm: bpm, presetParams: presetParams
   };
 })();
