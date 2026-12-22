@@ -182,7 +182,7 @@ void FilterScreen::drawCode(Canvas& c) {
     }
     for (std::size_t i = 0; i < ctls_.size(); ++i) if (ctls_[i].tag == kSlotA || ctls_[i].tag == kSlotB) drawControl(c, i);
     std::string fname = builtin ? upper(std::string(filterInfo(pos)->name)) + ".EMBER" : mine ? (info_.name.empty() ? "NO SCRIPT YET" : upper(info_.name)) : "EMPTY";
-    c.text7(62, 31, fit(fname, 17), builtin ? kAmber : kCream);
+    c.text7(62, 31, fit(fname, 16), builtin ? kAmber : kCream);
     // the state tag at the right
     std::string tag; std::uint8_t tc = kMist;
     if (builtin) { tag = "BUILT IN"; tc = kSteel; }

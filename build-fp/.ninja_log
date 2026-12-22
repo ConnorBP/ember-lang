@@ -378,3 +378,9 @@
 9	703	1797968561157421552	build.ninja	2e23c29bea0b6a0f
 14	6719	1797968567909403402	examples/filter_plugin/CMakeFiles/cinderbox.dir/filter_screen.cpp.o	e58fa6ad453991c0
 6719	7062	1797968568249402488	VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so	3875eeb4b64c2413
+21	3246	1797968714957001420	examples/filter_plugin/CMakeFiles/cinderbox.dir/filter_code_page.cpp.o	2451321e9512aa87
+25	4391	1797968716112998214	examples/filter_plugin/CMakeFiles/fp_ui_test.dir/filter_code_page.cpp.o	5ee89b67b92e474b
+24	4463	1797968716184998015	examples/filter_plugin/CMakeFiles/fp_ui_test.dir/filter_screen.cpp.o	7c2abbf38cc49ffd
+4463	4711	1797968716428997337	examples/filter_plugin/fp_ui_test	d5b92e0eeffc3c52
+16	6290	1797968718004992966	examples/filter_plugin/CMakeFiles/cinderbox.dir/filter_screen.cpp.o	e58fa6ad453991c0
+6290	6520	1797968718236992322	VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so	3875eeb4b64c2413

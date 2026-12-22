@@ -182,8 +182,8 @@ void FilterScreen::buildLayout() {
         return;
     }
     if (page_ == kCode) {
-        add(Kind::Link, {170, 28, 40, 13}, -1, kJumpKnobs, "KNOBS", "JUMP TO THE @PARAM LINES: THE KNOBS");
-        add(Kind::Link, {214, 28, 52, 13}, -1, kJumpProcess, "PROCESS", "JUMP TO THE FUNCTION THAT FILTERS AUDIO");
+        add(Kind::Link, {162, 28, 40, 13}, -1, kJumpKnobs, "KNOBS", "JUMP TO THE @PARAM LINES: THE KNOBS");
+        add(Kind::Link, {205, 28, 52, 13}, -1, kJumpProcess, "PROCESS", "JUMP TO THE FUNCTION THAT FILTERS AUDIO");
         const bool mine = fp_ == kFilterMyScript;
         if (mine && info_.state == ScriptInfo::Changed) {
             add(Kind::Button, {8, 244, 120, 12}, -1, kUseFile, "USE THE FILE", "PLAY THE FILE ON DISK INSTEAD");
