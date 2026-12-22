@@ -967,6 +967,7 @@ int64_t n_lb_my_rank() {
 
 #include "console_music.inc"
 #include "console_vox.inc"   // SPIKE ONLY (not for merge): the vox_* prototype natives
+#include "console_vox_tl.inc"   // SPIKE ONLY (not for merge): vt_*, textures and light
 
 // ------------------------------------------------------------------ registration (2.5)
 namespace {
@@ -1040,6 +1041,16 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "vox_cam", &n_vox_cam, V, {I, I, I, I});
     reg(m, "vox_look", &n_vox_look, V, {I, I, I, I});
     reg(m, "vox_draw", &n_vox_draw, I, {U8S});
+    reg(m, "vt_tex", &n_vt_tex, I, {U8S, I});   // SPIKE ONLY (not for merge)
+    reg(m, "vt_block", &n_vt_block, V, {I, I, I, I});
+    reg(m, "vt_ramp", &n_vt_ramp, V, {I, I});
+    reg(m, "vt_env", &n_vt_env, V, {I, I, I, I});
+    reg(m, "vt_opts", &n_vt_opts, V, {I, I, I, I});
+    reg(m, "vt_load", &n_vt_load, I, {U8S, I});
+    reg(m, "vt_set", &n_vt_set, I, {I, I});
+    reg(m, "vt_draw", &n_vt_draw, I, {});
+    reg(m, "vt_pal", &n_vt_pal, V, {U8S});
+    reg(m, "vt_stat", &n_vt_stat, I, {I});
     reg(m, "btn", &n_btn, B, {I});
     reg(m, "btnp", &n_btnp, B, {I});
     reg(m, "voice", &n_voice, V, {I, I});

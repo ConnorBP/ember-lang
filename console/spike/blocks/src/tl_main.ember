@@ -1,0 +1,158 @@
+// SPIKE ONLY. Main part of the textures-and-light carts (bt_*); tools/blockspike/make_tl_variants.cjs writes the knobs above it.
+// The world, flythrough and HUD are the ones of the renderer spike, plus five cage lights. Knobs:
+//   OLD 1 draws with the old flat vox_draw; else FLAGS, LOD, AO, DISTK go to vt_opts and RANGE, DAY to vt_env
+//   VIEWS 1 shows the fixed views below, one a tick, instead of the flythrough; v + 2 walks forward from view v (4.2 blocks a
+//        second), for the shimmer measurement
+//   EDIT 0 none; 1 play: every 6 ticks a block or a lamp comes or goes near the eye while flying;
+//        6 checks the light updates against a full relight; 7 finds the most expensive single change;
+//        8 calls vt_stat(EDITS): 1 hashes the world, 2 hashes it twice and lights it from nothing; 2..5 no drawing, EDITS changes a tick at one place (the cost of a light update alone)
+// the fixed views: the shore, the cave mouth, the hillside, the hut, deep in the cave, under the ledge (y 0 = two blocks over the ground)
+const NVIEW: i64 = 6;
+const VX: i64[6] = [5120, 7680, 2560, 4736, 9216, 1664];
+const VY: i64[6] = [0, 2918, 0, 3379, 2918, 2253];
+const VZ: i64[6] = [7680, 5120, 7680, 11776, 4915, 10368];
+const VYAW: i64[6] = [420, 256, 100, 256, 240, 100];
+const VPIT: i64[6] = [-60, -10, -20, -30, -50, 20];
+
+fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+fn lamps(w: u8[]) {
+    put(w, 34, 11, 17, 10);
+    put(w, 42, 9, 21, 10);
+    put(w, 26, 12, 46, 10);
+    put(w, 12, 8, 44, 10);
+    put(w, 21, height_at(21, 45), 45, 10);
+}
+
+// a few patches of low turf near the water are mossy (block 11): the palette's greens, kept rare
+fn moss(w: u8[]) {
+    for (let mut x: i64 = 0; x < 64; x += 1) {
+        for (let mut z: i64 = 0; z < 64; z += 1) {
+            for (let mut y: i64 = 9; y < 12; y += 1) {
+                let i: i64 = (x << 11) | (z << 5) | y;
+                if (w[i] == 1 && (hash2(x >> 2, z >> 2) & 3) == 0 && (hash2(x, z) & 7) != 0) { w[i] = 11 as u8; }
+            }
+        }
+    }
+}
+
+fn set_time(t: i64) {
+    set_pal((PALNIGHT == 1) ? t : 0);
+    vt_env(DAYLV[t], RANGE, SKY_HI[t], SKY_LO[t]);
+}
+const DAYLV: i64[3] = [15, (LVNIGHT == 1) ? 10 : 15, (LVNIGHT == 1) ? 4 : 15];
+
+@entry
+fn boot() -> i64 {
+    gen_world(g_vox[..]);
+    lamps(g_vox[..]);
+    moss(g_vox[..]);
+    for (let mut i: i64 = 0; i < 80; i += 1) { g_pal[i] = COL[i] as u8; }
+    vox_dims(64, 32, 64);
+    load_art();
+    vt_opts(FLAGS, LOD, AO, DISTK);
+    set_time(TIME);
+    tracen(vt_load(g_vox[..], BIG));
+    tracen(world_fnv(g_vox[..]));
+    return 1;
+}
+
+global g_side: i64 = 0;
+global g_keep: i64 = 0;
+fn play_edit(f: i64) {     // mines or places near the eye: a block goes, a lamp comes, both are put back
+    if (f % 6 != 0) { return; }
+    let k: i64 = (f / 6) & 3;
+    if (k == 0) {
+        let x: i64 = clamp_i64((g_cx + ((g_fx * 700) >> 14)) >> 8, 1, 62);
+        let z: i64 = clamp_i64((g_cz + ((g_fz * 700) >> 14)) >> 8, 1, 62);
+        let y: i64 = clamp_i64(g_cy >> 8, 2, 30);
+        g_side = cell(x, y, z);
+        g_keep = g_vox[(x << 11) | (z << 5) | y] as i64;
+        vt_set(g_side, 0);
+    } else if (k == 1) { vt_set(g_side, 10); }
+    else if (k == 2) { vt_set(g_side, 3); }
+    else { vt_set(g_side, g_keep); }
+}
+
+global g_scan: i64 = 0;
+global g_wm: i64[4];       // the most cells one change visited: mine, place a block, place a lamp, take the lamp away
+global g_ws: i64[4];
+global g_wn: i64[4];
+global g_wc: i64[4];
+fn note(k: i64, n: i64, c: i64) -> i64 {
+    g_ws[k] += n; g_wn[k] += 1;
+    if (n > g_wm[k]) { g_wm[k] = n; g_wc[k] = c; }
+    return n;
+}
+fn scan(w: u8[]) {         // every change a player could make: each block beside air mined, each air cell beside a block filled
+    let mut spent: i64 = 0;
+    while (g_scan < NVOX && spent < 400000) {
+        let i: i64 = g_scan;
+        g_scan += 1;
+        spent += 400;
+        let x: i64 = i >> 11; let z: i64 = (i >> 5) & 63; let y: i64 = i & 31;
+        if (x > 0 && x < 63 && z > 0 && z < 63 && y > 0 && y < 31) {
+            let me: i64 = w[i] as i64;
+            let c: i64 = cell(x, y, z);
+            let mut other: bool = false;
+            for (let mut k: i64 = 0; k < 6; k += 1) {
+                let d: i64 = (k == 0) ? 1 : ((k == 1) ? -1 : ((k == 2) ? 32 : ((k == 3) ? -32 : ((k == 4) ? 2048 : -2048))));
+                if ((w[i + d] == 0) != (me == 0)) { other = true; }
+            }
+            if (other && me != 0) { spent += note(0, vt_set(c, 0), c); spent += vt_set(c, me); }
+            if (other && me == 0) {
+                spent += note(1, vt_set(c, 3), c); spent += vt_set(c, 0);
+                spent += note(2, vt_set(c, 10), c); spent += note(3, vt_set(c, 0), c);
+            }
+        }
+    }
+    if (g_scan == NVOX) {
+        for (let mut k: i64 = 0; k < 4; k += 1) { tracen(g_wn[k]); tracen(g_ws[k] / g_wn[k]); tracen(g_wm[k]); tracen(g_wc[k]); }
+        g_scan += 1;
+    }
+}
+
+@on_tick
+fn tick() {
+    let t: i64 = frame() - 1;
+    let w: u8[] = g_vox[..];
+    g_f = t;
+    if (EDIT == 7) { scan(w); cls(1); return; }
+    if (EDIT == 8) { vt_stat(EDITS); cls(1); return; }
+    if (EDIT == 6) {      // the light check: random changes, then the whole light is made again and compared (0 = equal)
+        for (let mut i: i64 = 0; i < 40; i += 1) {
+            let h: i64 = hash2(t * 40 + i, 77) | (hash2(i, t) << 16);
+            let k: i64 = (h >> 20) % 5;
+            vt_set(cell(24 + (h & 31), 6 + ((h >> 5) % 20), 6 + ((h >> 10) & 31)), (k < 2) ? 0 : ((k == 2) ? 10 : 3));
+        }
+        if (t % 16 == 15) { tracen(vt_stat(2)); }
+        cls(1);
+        return;
+    }
+    if (EDIT >= 2) {
+        let c: i64 = (EDIT == 2) ? cell(40, 24, 20)      // a lamp high above the land: the widest spread of torch light
+            : ((EDIT == 3) ? cell(37, 11, 20)            // a lamp in the cave
+            : ((EDIT == 4) ? cell(20, height_at(20, 30), 30)      // a plain block on open ground
+            : cell(40, 23, 20)));                        // one half of the lid on the cave's skylight
+        let id: i64 = (EDIT == 2 || EDIT == 3) ? 10 : 3;
+        for (let mut i: i64 = 0; i < EDITS; i += 1) { vt_set(c, id); vt_set(c, 0); }
+        cls(1);
+        return;
+    }
+    if (VIEWS >= 1) {
+        let v: i64 = (VIEWS == 1) ? t % NVIEW : VIEWS - 2;
+        g_cx = VX[v]; g_cz = VZ[v]; g_yaw = VYAW[v]; g_pitch = VPIT[v];
+        g_cy = (VY[v] == 0) ? (surface(w, g_cx >> 8, g_cz >> 8) + 2) * 256 : VY[v];
+        if (VIEWS >= 2) {
+            g_cx += (SIN[g_yaw] * t * 18) >> 14;
+            g_cz += (SIN[(g_yaw + 256) & 1023] * t * 18) >> 14;
+        }
+        cam_basis();
+    } else { cam_update(w); }
+    if (EDIT == 1) { play_edit(t); }
+    vox_cam(g_cx, g_cy, g_cz, g_yaw);
+    vox_look(g_pitch, DIST, 2, 0);
+    if (OLD == 1) { vox_draw(w); } else { vt_draw(); }
+    crosshair();
+    outline(w);
+}

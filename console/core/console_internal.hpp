@@ -149,6 +149,7 @@ void device_log_clear();
 
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
 extern const uint8_t kPaletteRGBA[64];
+const uint8_t* vt_palette();   // SPIKE ONLY (not for merge): the vt_pal colours, or null
 
 // Registers the 89 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
