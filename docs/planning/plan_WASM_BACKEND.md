@@ -726,6 +726,73 @@ Percent of one core at 48 kHz is ns a sample times 0.048 (Howl Quality 1: 9.6% b
 - **x64 operands.** The VReg form of an x64 binary operation still pushes and pops.
 - **Device cycles**, and a check with the clock locked.
 
+### 10.4 W0, W1, W1b and W2: the emitter, the suite and the filters as wasm (2026-12-22, branch `feat/wasm-backend`)
+
+**What is built.** `src/wasm_writer.hpp` (LEB128, opcodes, sections), `src/thin_emit_wasm.{hpp,cpp}` (the emitter: ThinIR functions to one module), `src/wasm_build.{hpp,cpp}` (source to module: lex, parse, sema, globals, lowering, the audio pass recipe with the inliner, the emitter, the `ember.meta` metadata), `ember_cli emit-wasm`, and `tests/backend_conf/` (the conformance suite, the filter comparison, the AudioWorklet page).
+
+**The tool.** `ember_cli emit-wasm <script.ember> <out.wasm> [--profile script|audio] [--passes default|none|LIST] [--export NAME]... [--print-sites] [--print-imports] [--no-depth-elision] [--max-call-depth N]`. Exit 0 written, 2 usage, 3 a compile error or a refusal (every reason is printed, with the line; no file is written). `audio` is the filter profile: the host block, `ember_block(frames)`, `ember_save`, `ember_load` and the exported addresses of 4.2. `script` exports every function and the budget, depth and stack globals. The default pass list is the wrapper's audio recipe. The module carries a custom section `ember.meta` (profile, the trap record address, the trap sites with reason, function, line, column and whether operands are recorded, the imports, the globals base and size, the `@param` list, a hash of the source).
+
+**What the emitter refuses (IR coverage).** It never approximates: a construct without a wasm form is a refusal naming the op and the line. Supported: every scalar integer and float operation and cast (the saturating float to int forms included), compare, branch and loop (structured control flow from the CFG; an irreducible graph is refused), script calls, the depth and budget checks, bounds checks with their trap sites, global and frame scalars, global arrays, `StoreAddr`, the math and audio natives as inline code or module helpers with the C++ guards copied, and `tan`, `exp` and `log` as imports. Refused, from the 609 scripts of `tests/lang` valid and runtime plus the matrix (default passes; the count is scripts that hit it): by-value aggregates in slots, parameters, arguments and returns (`aggregate_slot` 97, `aggregate_param` 69, `struct_arg` 32, `struct_return` 25, `aggregate_return` 9), try/catch/throw (`TryCatch` 56, `CatchCleanup` 50, `Throw` 25), `CopyBytes` 30, slices (`MakeSlice` 7), strings (`ConstStringRef` 9, `StringDecrypt` 6, and every `string_*` native), `CallIndirect` and `CallTargetGuard` 10, `FMod` 2, the heap natives (`array_*`, `map_*`, `fmt*`), the libm natives other than tan, exp and log (`pow`, `atan`, `asin`, `acos`, `atan2`, `hypot`, `fmod`, `log2`, `log10`, one script each), and scripts that use the tracing GC heap (27, not run at all). 58 scripts are rejected by the runner's front end (they use the coroutine, thread, sync, io and gc natives, or vector overloads, that the runner does not register). Every listed script is in `tests/backend_conf/allowlist_{none,default}.txt` with its reasons; an unlisted refusal fails the suite.
+
+**W0 (the existing backends).** Fixed in `src/thin_interp.cpp`: the missing native shapes (`audio_store_sample`, `audio_store_sample_f64`, `store_f64`, six-integer `audio_add_event`). Fixed in `CMakeLists.txt`: `ext_math.cpp` and `thin_interp.cpp` are built with `-ffp-contract=off`, so `lerp` is not fused on aarch64. The interpreter now runs the four filters (Quality 0 and 1, 4,096 frames, block 512, moving cutoff) with the same output bits as the x64 JIT: 0 of 4,096 samples differ in all 8 cases.
+
+**The conformance suite** (`ctest -R backend_conf`; `tests/backend_conf/run_backend_conf.sh corpus|controls|mutants|filters`). `backend_conf_runner` runs a script's entry points on the ThinIR interpreter and the host JIT and writes the wasm module of the same IR; `run_wasm.cjs` runs the module's cases under node and prints the same line (result bits, or trap reason, line, column and operands, plus the budget units used and a hash of the globals); `run_conf.cjs` compares all of them. The corpus is every `valid_*` and `runtime_*` script of `tests/lang` (606), the semantics matrix (`matrix/float_edges.ember`: min, max, round on NaN, signed zero and ties, f32 division and chains; `matrix/int_edges.ember`: every width of add, sub, mul, neg, shifts, signed and unsigned divide and modulo, casts, saturating float to int, and the traps divide by zero, MIN / -1 at 32 and 64 bits for both `/` and `%`, and bounds) and `synthetic/home_alias.ember` (hand-built IR where a vreg's frame home is also a variable slot).
+
+| Run | Scripts | Compared on every backend | Refused (listed) | Front end (listed) | GC heap (not run) | Mismatches |
+|---|---|---|---|---|---|---|
+| x64, passes none | 609 | 266 | 258 | 58 | 27 | 0 |
+| x64, passes default | 609 | 266 | 258 | 58 | 27 | 0 |
+| aarch64 interpreter and JIT under QEMU (cortex-a35), passes default, against the x64 interpreter | 609 | 266 | 258 | 58 | 27 | 0 |
+
+Every compared script gives the same lines on the x64 interpreter, the x64 JIT, the ARM64 interpreter, the ARM64 JIT and the wasm module under node. On the scripts the emitter refuses, the interpreter and the JIT disagree in 8 (the memory-quota traps raise `out of memory` on the interpreter and `budget exceeded` on the JIT, one 3 against 6, `valid_fmt` is an interpreter native shape, and one hashes a pointer in a global); they are printed as notes and are not wasm matters (7 of 8 predate this work; they are the next W0 items).
+
+**Controls.** An empty corpus fails. A deliberate one-bit difference put into the JIT's lines, and then into the interpreter's, is reported. A mutant run is expected to fail.
+
+**The 12 mutants** (a second build of the emitter with `-DEMBER_WASM_MUTANTS`, `backend_conf_runner_mut`; each must fail the suite, passes default). Killed by the lang corpus alone at first: 1, 2, 3, 4, 7, 8, 9, 10. Survivors of the corpus, which is why the matrix and the hand-built case exist: 5, 6, 11, 12 (and 2 and 3 had one script each). After adding them every mutant fails:
+
+| # | Fault | Scripts that fail |
+|---|---|---|
+| 1 | `%` without the MIN / -1 check | 7 |
+| 2 | arithmetic shift emitted as logical | 2 |
+| 3 | no normalisation after a 32-bit add | 2 |
+| 4 | trapping float to int instead of saturating | 8 |
+| 5 | `f64.min` for `min_f64` | 1 (`float_edges`) |
+| 6 | `f64.nearest` for `round_f64` | 1 (`float_edges`) |
+| 7 | `gt_u` for `ge_u` in `BoundsCheck` | 25 |
+| 8 | a branch one level too shallow | 24 |
+| 9 | budget cost one too small | 265 |
+| 10 | trap site takes the previous instruction's line | 36 |
+| 11 | a dropped frame-home write-through | 1 (`home_alias`) |
+| 12 | f32 division as a multiplication by the reciprocal | 1 (`float_edges`) |
+
+(Mutant 12 was first an f32 operation done in f64 and demoted at the end, which is exactly the f32 result for + - * /; it was an equivalent mutant, so it was replaced by the reciprocal division.)
+
+**W2: the filters as wasm, bit for bit.** `filter_ref` (`tests/backend_conf/filter_ref.cpp`) runs a filter on the native JIT through the wrapper's compile path over a moving-cutoff scene (scene 1: the cutoff changes every block; resonance, drive, mode, character and output move too; Quality flips for a tenth of the run), 96,000 frames, blocks of 128 (what Chromium renders), and records the input, the parameters per block, the output and every call of `tan`, `exp` and `log` (by interposing the three symbols). `filter_wasm.cjs` feeds the same input and parameters to the module under node. First the library calls are replayed from the native record, with a check that every argument is the same bits (proves that everything but the three functions is exact); then `Math.*` is used; then one import at a time.
+
+| Filter, Quality | replayed libm | `Math.*` | only `tan` from `Math` | only `exp` | only `log` | replay divergences |
+|---|---|---|---|---|---|---|
+| Howl 0 and 1 | 0 of 96,000 differ | 0 | 0 | 0 | 0 | 0 |
+| Cascade 0 and 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Prism 0 and 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Squelch 0 and 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+The largest sample difference against the x64 JIT is 0 for every filter (also with flush-to-zero on and off in the native run, and with the three functions taken from `Math`). No function causes a difference in the output. The libm functions themselves do differ on the arguments the filters use: out of 192,000 `tan` calls `Math.tan` differs from glibc on 407 to 463 (at most 1 ulp), out of 288,750 `exp` calls on 26,025 to 27,209 (at most 1 ulp), out of 750 `log` calls on 0. With `exp` from `Math` the arguments of later `tan` calls differ (6,555 of them), and the f32 output is still identical on this scene: the 1 ulp differences are far below the f32 rounding. They are not a guarantee, so S1 still replaces the three with Ember code. A control (a different filter's output as the reference) differs in every sample.
+
+**The AudioWorklet test.** `tests/backend_conf/worklet/` (`ember_worklet.js`, the processor; `worklet_test.html`, the page; `worklet_render.cjs`, the driver): headless Chromium 135 renders the module in an `OfflineAudioContext` through an `AudioWorkletNode` (the module compiled inside the worklet, `Math` for the three imports, one 128-frame quantum a call) and the driver compares the f32 output with the native reference. All four filters, Quality 0 and 1, native flush on and off: 96,000 of 96,000 samples identical, 16 of 16. Chromium here is not Firefox: Firefox is untested.
+
+**Speed (ns a sample, one lane, scene 1, blocks of 512, pinned to one core of a host with load average 20 to 25, best of three; Quality 0 / Quality 1).**
+
+| Filter | wasm under node 22 (V8) | x64 JIT, default options | ThinIR interpreter |
+|---|---|---|---|
+| Howl | 218 / 527 | 784 / 1,606 | 95,800 / 110,500 |
+| Cascade | 263 / 644 | 900 / 1,952 | 75,900 / 151,400 |
+| Prism | 251 / 551 | 789 / 1,542 | 62,800 / 114,200 |
+| Squelch | 311 / 731 | 1,315 / 2,646 | 108,800 / 150,000 |
+
+The interpreter column is the mean over 3,584 frames after the first block. The wasm is 2.8 to 4.2 times faster than the x64 JIT (V8 keeps the floats in registers, which the ThinIR emitters do not), and the interpreter is 57 to 122 times slower than the JIT, which is why filters on the interpreter are not an option. In a worklet at 48 kHz a lane costs about 2.5 to 3.5 percent of one core at Quality 1 on this host, against the 25 percent target on the device; the device is the A35 and is still not measured here.
+
+**Still open from this stage.** Load-time emission in the web module (D1's second route; J0 and J1). The wasm scripts in the suite do not yet cover the aggregates, slices, strings and try/catch (listed above), and the module has no `memory.grow` or bulk growth. The worklet is a test page, not the packaged console worklet (W3). Firefox is untested. The emitter is recursive in the structured-control-flow builder (1,804 blocks is the deepest case in the suite); a 5,000-block function should be checked before carts use it.
+
 ## 11. Risks
 
 | Risk | Answer |
