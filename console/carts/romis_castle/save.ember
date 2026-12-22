@@ -33,13 +33,14 @@ fn sv_cap(v: i64[], i: i64, cap: i64) {
 fn sv_clamp() {
     let v: i64[] = g_sv[..];
     v[SAV_MAGIC] = SAV_MAGIC_VALUE;
-    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFFF;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFFFFF;
     if (((v[SAV_PROGRESS] >> 20) & 1) == 1) { v[SAV_PROGRESS] = v[SAV_PROGRESS] | (1 << 19); }     // an open door implies the key was taken
     if ((v[SAV_POS] & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~7; }
     if (((v[SAV_POS] >> 3) & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~56; }
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;
     v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
     v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
+    for (let mut i: i64 = SAV_WING_C; i <= SAV_WING_E; i += 1) { v[i] = v[i] & 0x7FFFFFFF; }
     sv_cap(v, SAV_TIME, TIME_CAP);
     sv_cap(v, SAV_FIN_BEST, TIME_CAP);
     for (let mut i: i64 = 0; i < 4; i += 1) {
@@ -61,7 +62,7 @@ fn sv_clamp() {
     v[SAV_FLIGHT_SPARE] = 0;
     if (((v[SAV_OPTIONS] >> 4) & 7) > 4) { v[SAV_OPTIONS] = v[SAV_OPTIONS] & 15; }
     v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x7F;
-    for (let mut i: i64 = SAV_OPTIONS + 1; i < SAV_SUM; i += 1) {
+    for (let mut i: i64 = SAV_WING_E + 1; i < SAV_SUM; i += 1) {
         v[i] = 0;
     }
 }

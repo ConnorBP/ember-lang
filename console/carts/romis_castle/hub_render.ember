@@ -111,7 +111,7 @@ fn hub_draw_lantern(x: i64, y: i64) {
 
 fn hub_draw_arch(i: i64, x: i64, y: i64) {
     let p: i64 = g_hub_ep[i];
-    if (p == 3) { pal(1, CINDER); }      // the opened Banner Hall door: warm light inside
+    if (p == 3 || p >= 20) { pal(1, CINDER); }      // the opened Banner Hall door, and a door (id 20 up): warm light inside
     spr(55, x, y, 0);
     palreset();
     if (p < 3) { spr(97 - 34 * p, x + 4, y + 15 - 3 * p, 0); }      // 1: the padlock (63) on the one door a key opens; 2: the Glasskey door's note (29), no lock
@@ -178,6 +178,25 @@ fn hub_romi_frame() -> i64 {
     return 2;
 }
 
+// the dash's streak behind Romi
+fn hub_draw_trail(x: i64, y: i64, flip: i64) {
+    color(MIST);
+    let n: i64 = DASH_T - g_hub_dash_t;
+    let len: i64 = n > 8 ? 16 : 4 + n * 2;
+    let x0: i64 = flip == 0 ? x - len : x + HB_W;
+    rect(x0, y + 2, len, 1);
+    rect(x0 + (flip == 0 ? 0 : 2), y + 5, len - 2, 1);
+    rect(x0, y + 8, len - 4 > 0 ? len - 4 : 1, 1);
+}
+
+// Hover's three wing-dust pips over Romi's head: a lit pip is 30 ticks of float
+fn hub_draw_pips(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(g_hub_pips > i * 30 ? GLOW : DUSK);
+        rect(x - 1 + i * 3, y - 5, 2, 2);
+    }
+}
+
 fn hub_draw_romi() {
     if (g_hub_inv > 0 && g_hub_kb_t == 0 && (g_hub_inv / 3) % 2 == 1) { return; }
     let f: i64 = hub_romi_frame();
@@ -185,9 +204,11 @@ fn hub_draw_romi() {
     let x: i64 = hub_px();
     let y: i64 = 16 + hub_py();
     if (f == 10) {
+        hub_draw_trail(x, y, flip);
         spr(10, flip == 0 ? x - 9 : x - 1, y + 1, flip);
         return;
     }
+    if (g_hub_pips < HOVER_T && hub_ability(AB_HOVER)) { hub_draw_pips(x, y); }
     let bob: i64 = (g_hub_ground && g_hub_vx == 0 && (g_hub_anim / 24) % 2 == 1) ? 1 : 0;
     spr(f, flip == 0 ? x - 5 : x - 1, y - 2 + bob, flip);
 }
@@ -235,8 +256,16 @@ fn hub_draw_scroll() {
         ui_text_c("GLIDE", 44, GLOW);
         ui_text_c("HOLD A WHILE FALLING", 58, FROST);
         ui_text_c("TO DRIFT DOWN SLOWLY", 67, FROST);
+    } else if (a == AB_DASH) {
+        ui_text_c("DASH", 44, GLOW);
+        ui_text_c("ON THE GROUND B CASTS", 54, FROST);
+        ui_text_c("IN THE AIR B DASHES", 63, FROST);
+        ui_text_c("THROUGH HUSH VEILS", 72, FROST);
     } else {
-        ui_text_c("A NEW GIFT", 44, GLOW);
+        ui_text_c("HOVER", 44, GLOW);
+        ui_text_c("HOLD UP IN THE AIR", 54, FROST);
+        ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
+        ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
     }
     ui_text_c("A: OK", 84, STEEL);
 }

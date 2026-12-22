@@ -199,6 +199,7 @@ fn hub_draw_world() {
     palreset();
     light(100);
     hub_draw_ents();
+    if (g_hub_room >= 11) { hub_wing_draw(); }
     hub_draw_bolts();
     hub_draw_romi();
     light(-1);

@@ -120,7 +120,7 @@ function validBlock(over) {
   const b = new Array(32).fill(0); b[0] = 0x524D4301; b[23] = 12; b[11] = 12 << 12;
   Object.keys(over || {}).forEach((k) => { if (/^\d+$/.test(k)) b[+k] = over[k]; });
   // both gift bits set: the one-time notices are marked shown (bits 21, 22) unless the test wants them (notices: false)
-  if ((b[1] & 3) === 3 && (over || {}).notices !== false) b[1] |= (1 << 21) | (1 << 22);
+  if ((b[1] & 15) === 15 && (over || {}).notices !== false) b[1] |= (1 << 21);
   b[31] = jsChecksum(b);
   return b.map((v, i) => [i, v | 0]);
 }

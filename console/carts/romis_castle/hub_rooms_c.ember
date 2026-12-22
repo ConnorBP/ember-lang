@@ -1,0 +1,161 @@
+// ROMI'S CASTLE - the Undercroft's rooms (wing C): U2 Wine Cellar, U1 Cellar Stair, U3 Cistern, U6 Root Tunnel, U5 Cobweb Hall (room indexes 11..15, zone 4).
+// THE UNDERCROFT BUILDER OWNS THIS FILE (and the Undercroft's tests). Every room below is a plain walkable STAND-IN: a floor, the doorways the map needs, one mote or
+// a shrine, so the whole castle can be walked end to end today. Replace a literal, keep its doorways (see the list), keep or move its entities (HUB_ENTS_C).
+//
+// What this wing is for (plan 2.2): U2 the way down (a 3-tile ink pool, a Rattlepot, the mote under a plank), U1 save lantern 3 and the hatch shortcut to the Garden Gate
+// (the arch below is that door: id 21), U3 the Glide gate (the 16-tile ink pool, an Inkspout, a hole in the floor west of the pool to U6), U6 the veil shortcut back to U1 and two Dustlings,
+// U5 the Cobwarden, who gives DASH (the stand-in holds the Dash shrine; keep it as the reward when the boss is built: EK_SHRINE with parameter 2, or call hub_shrine(AB_DASH)).
+//
+// Doorways, fixed by the neighbours (do not move): U2 west rows 13-14 (to U3 east), U2 floor gap columns 9-10 (to U1 ceiling), U1 ceiling gap columns 9-10, U1 west rows 13-14 (to U6 east),
+// U3 east rows 13-14, U3 floor gap columns 2-3 (to U6 ceiling), U6 ceiling gap columns 2-3, U6 west rows 13-14 (to U5 east), U6 east rows 13-14 behind a veil (to U1 west), U5 east rows 13-14.
+// The way into U2 from the Foyer is the arch at column 16 (door 20) and U2 can always be left that way: nothing here may need Dash or Hover to reach the Dash shrine.
+// Reserved here: tile kinds 12..15 (characters i o t u), toast and note ids 20..29, SAV_PROGRESS bits 24-25, SAV_WING_C, chalk indexes 3 and 4, mote indexes 7 8 9, boss bit 17 (Cobwarden).
+
+// U2 Wine Cellar (stand-in): the arch at column 16 is the Foyer's cellar door (back up); the west doorway leads to the Cistern, the gap in the floor drops to the Cellar Stair; the mote is on the plank.
+fn hub_room_u2() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..----............#
+...................#
+...................#
+=========..=========""");
+}
+
+// U1 Cellar Stair (stand-in): save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
+fn hub_room_u1() {
+    hub_load(r"""#########..#########
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+...................#
+...................#
+====================""");
+}
+
+// U3 Cistern (stand-in): east to the Wine Cellar; the gap in the floor (columns 2-3) drops to the Root Tunnel; the mote is on the plank.
+fn hub_room_u3() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#...........----...#
+#...................
+#...................
+==..================""");
+}
+
+// U6 Root Tunnel (stand-in): the ceiling gap (columns 2-3) is the Cistern's floor gap; west to the Cobweb Hall; the east doorway (rows 13-14, columns 17-18) is the Hush veil shortcut to the Cellar Stair, crossed only with Dash.
+fn hub_room_u6() {
+    hub_load(r"""##..################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..............#####
+.................vv.
+.................vv.
+====================""");
+}
+
+// U5 Cobweb Hall (stand-in): the Dash shrine where the Cobwarden will stand; east to the Root Tunnel.
+fn hub_room_u5() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#...................
+#...................
+====================""");
+}
+
+// the entities of rooms 11..15 (the row format of HUB_ENTS: room, kind, tile column, tile row, parameter); HUB_ENT0_C is the first row of each room, then the row count
+const HUB_ENT0_C: i64[6] = [0, 2, 4, 5, 6, 7];
+const HUB_ENTS_C: i64[35] = [
+    11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
+    11, EK_MOTE, 4, 11, 7,              // mote 7 on the plank (the plain stand-in)
+    12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)
+    12, EK_ARCH, 16, 12, 21,            // the hatch door to the Garden Gate (door 21)
+    13, EK_MOTE, 13, 11, 8,             // mote 8 on the plank
+    14, EK_MOTE, 9, 14, 9,              // mote 9 on the floor
+    15, EK_SHRINE, 9, 13, 2             // the DASH shrine (the Cobwarden's reward when it exists)
+];
+
+// ---- the wing's hooks (called only in rooms 11..15; see hub_rooms.ember). Empty here: the stand-ins need none. ----
+fn hub_c_enter(r: i64) {
+    // a room was entered: reset the wing's globals for it
+}
+
+fn hub_c_tick() {
+    // every play tick in an Undercroft room
+}
+
+fn hub_c_draw() {
+    // after the entities, before Romi
+}
+
+fn hub_c_up() -> bool {
+    return false;
+}
+
+fn hub_c_bolt(bx: i64, by: i64) -> bool {
+    return false;
+}
+
+fn hub_c_toast(m: i64) {
+    // toast ids 20..29, in the HUD band: ui_text_band("...", 5, FROST)
+}
+
+fn hub_c_note(m: i64) {
+    // panel ids 20..29 (g_hub_scroll), drawn over the room: ui_panel and ui_text_c
+}
+
+fn hub_c_kinds() {
+    // character -> tile kind: g_hub_kt[105] = 12 (the character i), and its sprite and layer in g_hub_ks and g_hub_kl
+}
+
+fn hub_c_solid() -> i64 {
+    return 0;      // e.g. 1 << 12 when kind 12 blocks like stone
+}

@@ -18,6 +18,7 @@ global g_hub_drop: i64 = 0;       // ticks planks are ignored after DOWN+A
 global g_hub_flut: i64 = 0;       // 1 once the flutter of this airtime is spent
 global g_hub_dashed: i64 = 0;     // 1 once the dash of this airtime is spent
 global g_hub_dash_t: i64 = 0;
+global g_hub_dash_end: bool = false;   // the dash ended last tick: the next free tick is capped at running speed
 global g_hub_grace: i64 = 0;      // afterglow ticks, harmless in a veil
 global g_hub_pips: i64 = 90;      // hover ticks left
 global g_hub_hovering: bool = false;
@@ -76,6 +77,13 @@ fn hub_approach(v: i64, target: i64, step: i64) -> i64 {
     return v;
 }
 
+// the first free tick after a dash starts at running speed (a dash leaves no slide)
+fn hub_dash_carry() {
+    g_hub_dash_end = false;
+    if (g_hub_vx > VX_MAX) { g_hub_vx = VX_MAX; }
+    if (g_hub_vx < -VX_MAX) { g_hub_vx = -VX_MAX; }
+}
+
 // horizontal velocity: the walk, the knock-back, the dash
 fn hub_vx_step(sup: bool) {
     let dx: i64 = g_in_dx;
@@ -88,6 +96,7 @@ fn hub_vx_step(sup: bool) {
         g_hub_vx = (g_hub_face == 0 ? 1 : -1) * DASH_V;
         return;
     }
+    if (g_hub_dash_end) { hub_dash_carry(); }
     if (dx != 0) { g_hub_face = dx > 0 ? 0 : 1; }
     let mut cap: i64 = g_hub_hovering ? HOVER_VX : VX_MAX;
     if (g_hub_web) { cap = cap / 2; }
@@ -104,7 +113,7 @@ fn hub_vy_hold() {
     g_hub_vy = 0;
     if (g_hub_dash_t > 0) {
         g_hub_dash_t -= 1;
-        if (g_hub_dash_t == 0) { g_hub_grace = DASH_GRACE; }
+        if (g_hub_dash_t == 0) { g_hub_grace = DASH_GRACE; g_hub_dash_end = true; }
         return;
     }
     g_hub_pips -= 1;
@@ -174,6 +183,7 @@ fn hub_flutter() {
 }
 
 fn hub_dash() {
+    if (g_in_dx != 0) { g_hub_face = g_in_dx > 0 ? 0 : 1; }      // the dash goes where the D-pad points on the press tick
     g_hub_dash_t = DASH_T;
     g_hub_dashed = 1;
     sfx_dash();
@@ -197,6 +207,7 @@ fn hub_move_x() {
         g_hub_x = (col + 1) * 8 * FP;
     }
     g_hub_vx = 0;
+    if (g_hub_dash_t > 1) { g_hub_dash_t = 1; }      // a dash that meets a wall ends there
 }
 
 // slide around a ceiling corner: try 1..NUDGE_PX px either way
@@ -268,7 +279,7 @@ fn hub_romi_step() {
     let dashed: bool = hub_actions(sup);
     g_hub_web = hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, T_WEB);
     g_hub_hovering = false;
-    if (!sup && g_hub_dash_t == 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
+    if (!sup && g_hub_dash_t == 0 && g_hub_vy >= 0 && in_held(UP) && hub_ability(AB_HOVER) && g_hub_pips > 0) { g_hub_hovering = true; }
     let air: bool = sup && g_hub_vy >= 0;
     hub_vx_step(air);
     hub_vy_step(air);

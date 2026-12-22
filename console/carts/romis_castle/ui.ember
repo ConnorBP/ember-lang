@@ -233,6 +233,7 @@ fn ui_toast(m: i64) {
     else if (m == 7) { ui_text_band("LET IT STRIKE", 5, AMBER); }
     else if (m == 8) { ui_text_band("WAIT OUT RED", 5, FLAME); }
     else if (m == 9) { ui_text_band("UNLOCKED", 5, GLOW); }
+    else if (m >= 20) { hub_wing_toast(m); }
     else if (m >= 10) { ui_toast2(m, g_hub_msg_t > MSG_T); }
     else { ui_text_band("", 5, FROST); }
 }

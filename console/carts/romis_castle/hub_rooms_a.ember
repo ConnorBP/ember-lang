@@ -121,9 +121,9 @@ fn hub_room_h2() {
 ====================""");
 }
 
-// H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter); a sealed arch in the east.
+// H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter), and the gap in the ceiling over it (columns 3-4) climbs to the Crown Gate; the east doorway (rows 13-14) leads to the Broken Bridge.
 fn hub_room_h3() {
-    hub_load(r"""####################
+    hub_load(r"""###..###############
 #..................#
 #.........B...B....#
 #..................#
@@ -136,8 +136,8 @@ fn hub_room_h3() {
 #..................#
 #..................#
 #.------..------...#
-...................#
-...................#
+....................
+....................
 ====================""");
 }
 

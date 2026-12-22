@@ -1,0 +1,127 @@
+// ROMI'S CASTLE - the Crown's rooms (wing E): F1 Crown Gate and F2 Throne (zone 7), and the ending: room indexes 20 and 21.
+// THE CROWN BUILDER OWNS THIS FILE (and the finale's tests). F1 and F2 below are plain walkable STAND-INS and the ending is a MINIMAL one: UP at the throne in F2 ends the game
+// (hub_ending: the end card, SAV_PROGRESS bit 9, then back to the title). Replace them with the crest gate and the Gloam.
+//
+// What this wing is for (plan 2.2, 6.2): F1 save lantern 5 and the crest gate (the series' game 1 has one crest, the Castle Crest, SAV_PROGRESS bit 4, from Bellmaw: the gate to F2 stays shut
+// until it is held, with a plain sign saying what is missing), F2 the Gloam, the last fight, then the ending (the user chose "The Throne").
+//
+// Doorways, fixed by the neighbours: F1 floor gap columns 3-4 (planks; H3's ceiling gap is the same columns), F1 east rows 13-14 (to F2 west), F2 west rows 13-14.
+// Reserved here: tile kinds 20..23 (characters q r y z), toast and note ids 40..49, SAV_PROGRESS bits 28-29, SAV_WING_E, chalk index 6, the finale bit 9.
+
+// F1 Crown Gate (stand-in): save lantern 5 (column 8); the planks in the floor (columns 3-4) are the way up from the Banner Hall; east to the Throne. The crest gate goes here.
+fn hub_room_f1() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#...................
+#...................
+===--===============""");
+}
+
+// F2 Throne (stand-in): the throne stands at columns 9-10; UP at it ends the game. The Gloam goes here.
+fn hub_room_f2() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+...................#
+...................#
+====================""");
+}
+
+// the entities of rooms 20 and 21; HUB_ENT0_E is the first row of each room, then the row count
+const HUB_ENT0_E: i64[3] = [0, 1, 1];
+const HUB_ENTS_E: i64[5] = [
+    20, EK_LANTERN, 8, 13, 0            // save lantern 5 (HUB_LANT_TX/TY say where Romi wakes)
+];
+
+// the ending (the stand-in): a note card, then the title. The finale bit is set and saved first.
+const SCR_END: i64 = 40;
+
+fn hub_ending() {
+    sv_set_field(SAV_PROGRESS, 9, 1, 1);
+    sv_commit();
+    play_jingle(0);
+    g_hub_scroll = SCR_END;
+    g_hub_state = HS_SCROLL;
+    g_hub_note_t = 0;
+}
+
+// ---- the wing's hooks (called only in rooms 20 and 21; see hub_rooms.ember). Empty here: the stand-ins need none. ----
+fn hub_e_enter(r: i64) {
+    // a room was entered: reset the wing's globals for it
+}
+
+fn hub_e_tick() {
+    // every play tick in the wing's rooms
+}
+
+fn hub_e_draw() {
+    if (g_hub_room == 21) { hub_draw_throne(); }
+}
+
+fn hub_e_up() -> bool {
+    if (g_hub_room == 21 && hub_px() + HB_W > 68 && hub_px() < 92 && g_hub_ground) { hub_ending(); return true; }
+    return false;
+}
+
+fn hub_e_bolt(bx: i64, by: i64) -> bool {
+    return false;
+}
+
+fn hub_e_toast(m: i64) {
+    // toast ids 40..49, in the HUD band: ui_text_band("...", 5, FROST)
+}
+
+fn hub_e_note(m: i64) {
+    ui_panel(10, 22, 140, 100, STEEL);
+    ui_text_shadow_c("THE END", 28, GLOW, EMBER);
+    ui_text_c("THE GLOOM LIFTS FROM", 46, FROST);
+    ui_text_c("ROMI'S CASTLE", 55, FROST);
+    hub_draw_counts(-1, 70, FROST);
+    cursor(24, 82);
+    color(FROST);
+    text("TIME ");
+    ui_hms(g_sv[SAV_TIME]);
+    cursor(100, 82);
+    text("DEATHS ");
+    num(sv_field(SAV_POS, 6, 1023));
+    ui_text_c("A: BACK TO THE TITLE", 108, STEEL);
+}
+
+// the stand-in throne: a seat and a back of rects in the middle of the room
+fn hub_draw_throne() {
+    color(EMBER);
+    rect(72, 16 + 88, 16, 24);
+    color(FLAME);
+    rect(74, 16 + 90, 12, 22);
+    color(GLOW);
+    rect(76, 16 + 84, 8, 4);
+}
+
+fn hub_e_kinds() {
+    // character -> tile kind: g_hub_kt[CHAR] = KIND as u8, and its sprite and layer in g_hub_ks and g_hub_kl
+}
+
+fn hub_e_solid() -> i64 {
+    return 0;      // e.g. 1 << 12 when the wing's kind 12 blocks like stone
+}

@@ -10,8 +10,14 @@ fn hub_foe_damage(i: i64) {
     let ek: i64[] = g_hub_ek[..];
     let ehp: i64[] = g_hub_ehp[..];
     ehp[i] -= 1;
-    if (ehp[i] <= 0) { ek[i] = EK_NONE; }
+    if (ehp[i] <= 0) { hub_foe_gone(i, ek); }
     sfx_hit();
+}
+
+// a foe is beaten: the Gallery's guard is saved as beaten
+fn hub_foe_gone(i: i64, ek: i64[]) {
+    if (ek[i] == EK_GUARD && g_hub_room == 5) { sv_set_field(SAV_PROGRESS, 23, 1, 1); sv_commit(); }
+    ek[i] = EK_NONE;
 }
 
 // does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks every bolt (from any side, at any height) except in the

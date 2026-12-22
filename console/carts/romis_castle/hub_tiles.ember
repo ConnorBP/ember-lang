@@ -232,6 +232,7 @@ fn hub_kind_init() {
     kt[37] = T_STONE as u8;     // % solid interior (a dark rect run)
     kt[109] = T_SPIKE as u8;    // m hanging thorns
     hub_style_init();
+    hub_wing_kinds();
 }
 
 // after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone, PRUNE_N entries a tick, compacting in place.

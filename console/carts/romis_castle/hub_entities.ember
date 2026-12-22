@@ -38,18 +38,29 @@ fn hub_is_foe(k: i64) -> bool {
 // the table is scanned with a tiny loop body (a function is charged its whole body at every entry), the room's few rows go to hub_spawn_one
 fn hub_spawn_entities(r: i64) {
     let ek: i64[] = g_hub_ek[..];
-    let tbl: i64[] = HUB_ENTS[..];
     for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
-    let mut n: i64 = 0;
     g_hub_wait = -1;
-    let first: i64[] = HUB_ENT0[..];
-    for (let mut i: i64 = first[r]; i < first[r + 1] && n < 6; i += 1) {
-        hub_spawn_one(tbl, i, n);
-        n += 1;
-    }
+    let n: i64 = hub_spawn_rows(r);
     g_hub_nent = n;
     let bl: i64[] = g_hub_bl[..];
     for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
+}
+
+// the room's rows of its wing's table: the Garden to the Library in HUB_ENTS, then HUB_ENTS_C, _D and _E (the first row of each room is in HUB_ENT0, _C, _D, _E)
+fn hub_spawn_rows(r: i64) -> i64 {
+    if (r < 11) { return hub_spawn_from(HUB_ENTS[..], HUB_ENT0[..], r); }
+    if (r < 16) { return hub_spawn_from(HUB_ENTS_C[..], HUB_ENT0_C[..], r - 11); }
+    if (r < 20) { return hub_spawn_from(HUB_ENTS_D[..], HUB_ENT0_D[..], r - 16); }
+    return hub_spawn_from(HUB_ENTS_E[..], HUB_ENT0_E[..], r - 20);
+}
+
+fn hub_spawn_from(tbl: i64[], first: i64[], k: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = first[k]; i < first[k + 1] && n < 6; i += 1) {
+        hub_spawn_one(tbl, i, n);
+        n += 1;
+    }
+    return n;
 }
 
 fn hub_spawn_one(tbl: i64[], i: i64, n: i64) {
@@ -66,7 +77,7 @@ fn hub_spawn_one(tbl: i64[], i: i64, n: i64) {
     g_hub_et[n] = 0;
     g_hub_ez[n] = 0;
     g_hub_ew[n] = 1;
-    if (kind == EK_GUARD) { g_hub_eyf[n] = 0; }
+    if (kind == EK_GUARD) { hub_sp_guard(n); }
     if (kind == EK_DUST || kind == EK_SNAIL || kind == EK_GUARD) { return; }
     hub_spawn_extra(n, kind, tx, ty, tbl[i * 5 + 4]);
 }
@@ -207,6 +218,7 @@ fn hub_bolt_step(i: i64, bl: i64[], bx: i64[], by: i64[], bdx: i64[], bdy: i64[]
         }
         if (bx[i] < 0 || bx[i] >= 160 || by[i] < 0 || by[i] >= 128) { bl[i] = 0; return; }
         if (hub_bolt_foes(bx[i], by[i], bdx[i])) { bl[i] = 0; }
+        else if (g_hub_room >= 11 && hub_wing_bolt(bx[i], by[i])) { bl[i] = 0; }
     }
 }
 
@@ -219,6 +231,7 @@ fn hub_hurt(dir: i64) {
     g_hub_kb_dir = dir;
     if (g_hub_vy < 0) { g_hub_vy = 0; }
     g_hub_dash_t = 0;
+    g_hub_dash_end = false;
     sfx_hurt();
     if (g_hub_hp <= 0) { g_hub_dead = true; }
 }
@@ -344,6 +357,7 @@ fn hub_kneel_tick() {
 
 // UP was pressed: a lantern, a shrine or a sealed arch under Romi answers
 fn hub_interact_up() {
+    if (g_hub_room >= 11 && hub_wing_up()) { return; }
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];

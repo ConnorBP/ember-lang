@@ -64,6 +64,7 @@ fn hub_room_ready(r: i64) {
     g_hub_pact = false;
     g_hub_buf = 0;
     g_hub_lit = false;
+    if (r >= 11) { hub_wing_enter(r); }
     if (g_hub_tune) {
         if (hub_has_lantern(r)) { music_lane(2, 8); } else { music_lane(2, 15); }
     }
@@ -132,6 +133,23 @@ fn hub_flip(d: i64) {
     g_hub_pend_t = 0;
 }
 
+// a door: Romi goes through to room `to` and appears at (x, feet) there (the same frozen ticks as an edge, direction 4)
+global g_hub_wx: i64 = 0;
+global g_hub_wf: i64 = 0;
+
+fn hub_door_go(id: i64) {
+    for (let mut i: i64 = 0; i < HUB_NDOORS; i += 1) {
+        if (HUB_DOORS[i * 4] == id) {
+            g_hub_pend = HUB_DOORS[i * 4 + 1];
+            g_hub_pend_d = 4;
+            g_hub_pend_t = 0;
+            g_hub_wx = HUB_DOORS[i * 4 + 2];
+            g_hub_wf = HUB_DOORS[i * 4 + 3];
+            return;
+        }
+    }
+}
+
 fn hub_flip_step() {
     let to: i64 = g_hub_pend;
     if (g_hub_pend_t < HUB_PARTS) {
@@ -146,8 +164,9 @@ fn hub_flip_step() {
     if (d == 0) { g_hub_x += 160 * FP; }
     else if (d == 1) { g_hub_x -= 160 * FP; }
     else if (d == 2) { g_hub_y += 128 * FP; }
-    else { g_hub_y -= 128 * FP; }
-    hub_arrive_fix(d);
+    else if (d == 3) { g_hub_y -= 128 * FP; }
+    else { g_hub_x = g_hub_wx * FP; g_hub_y = (g_hub_wf - HB_H) * FP; g_hub_vx = 0; g_hub_vy = 0; g_hub_kb_t = 0; }
+    if (d < 4) { hub_arrive_fix(d); }
     hub_room_ready(to);
     g_hub_safe_pend = d >= 2 && !g_hub_ground;
     // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
@@ -217,6 +236,7 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
+    if (g_hub_room >= 11) { hub_wing_tick(); }
     hub_pickup_tick();
     hub_prune_step();
     hub_interact_tick();
@@ -266,8 +286,10 @@ fn hub_scroll_tick() {
     if (g_hub_note_t < NOTE_HOLD) { g_hub_note_t += 1; if (g_hub_scroll >= SCR_KEY) { return; } }
     if (in_ok() || in_cancel() || in_press(START)) {
         ui_sfx_back();
+        let end: bool = g_hub_scroll == SCR_END;
         g_hub_scroll = 0;
         g_hub_state = HS_PLAY;
+        if (end) { mode_enter(M_TITLE, 0); }
     }
 }
 

@@ -1,17 +1,31 @@
-// ROMI'S CASTLE - the Castle's tables (plan 2.2): the room indexes, zones, map cells, lanterns, entities, exits, gates, names and the room loader. The rooms themselves are
-// the literals in hub_rooms_a.ember and hub_rooms_b.ember. Step 2a builds G0, G1, G2, H0, H1, H2, H3, B2, L1, L3 and L4 (HUB_BUILT).
+// ROMI'S CASTLE - the Castle's tables (plan 2.2): the room indexes, zones, map cells, lanterns, exits, gates, doors, names, the wing hooks and the room loader. THE KIT FILE:
+// the builders of the wings do not edit it except where a "BUILDER" comment says so (a lantern's position, a door row, a gate row). The rooms are the literals in the part files
+// by wing: hub_rooms_a.ember and hub_rooms_b.ember (Garden, Halls, Bells, Library: finished), hub_rooms_c.ember (the Undercroft U2 U1 U3 U6 U5), hub_rooms_d.ember (the Roof
+// R3 R2 R1 and the Ramparts D2), hub_rooms_e.ember (the Crown F1 F2 and the ending). Each wing file holds its rooms' literals, its own entity table and its hooks.
 //
 // Room index = the order of the room table: 0 G0 Moat Garden, 1 G1 Garden Gate, 2 G2 Courtyard, 3 H0 Foyer, 4 H1 Great Hall,
 // 5 H2 Gallery, 6 H3 Banner Hall, 7 B2 Bell Crown, 8 L1 Library Door, 9 L3 Map Room, 10 L4 Reading Nook, 11 U2 Wine Cellar,
 // 12 U1 Cellar Stair, 13 U3 Cistern, 14 U6 Root Tunnel, 15 U5 Cobweb Hall, 16 R3 Belfry, 17 R2 Spire Stair, 18 R1 Gutter Walk,
 // 19 D2 Broken Bridge, 20 F1 Crown Gate, 21 F2 Throne. The rooms of a later step have no literal yet and no exit leads to them.
 // Zones: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown.
+//
+// HOW A BUILDER ADDS THINGS (the kit; node console/tests/romis_castle_bots/kit_lint.cjs . checks all of it):
+//  a room: replace the literal in your wing file (16 rows of 20 tiles, hub_load), keep the doorways where HUB_EXITS has an exit (rows 13-14 of an east or west edge; the columns of a
+//   floor or ceiling gap must match the room on the other side: the lint says which), keep the lantern where HUB_LANT_* says (or move both).
+//  an entity (a foe, a mote, a heart, a lantern, a shrine, a door): a row [room, kind, tile column, tile row, parameter] in your wing's table (HUB_ENTS_C, _D, _E), rows sorted by room, at most 6 per room.
+//   The seven foe kinds (Dustling, Candlesnail, Paper Kite, Thimble Guard, Rattlepot, Mothling, Inkspout) work in every room. A boss or a new hazard is code in your wing file (its hooks
+//   below) with its state in wing globals; it hurts Romi with hub_hurt(dir), reads Romi from hub_px() and hub_py(), and is hit through hub_wing_bolt.
+//  a door: an arch entity (EK_ARCH) whose parameter is a door id (20 up) and a row in HUB_DOORS: [id, the room it leads to, Romi's x there, Romi's feet row]; UP at the arch goes.
+//  a message: ids 20..29 are the Undercroft's, 30..39 the Roof's and the Ramparts', 40..49 the Crown's (hub_c_toast, hub_d_toast, hub_e_toast); a note or panel (HS_SCROLL) the same ids.
+//  a tile kind: 12..15 the Undercroft's, 16..19 the Roof's, 20..23 the Crown's, with the characters i o t u, g h j k, q r y z (hub_X_kinds fills the tables at boot; hub_X_solid says which blocks).
+//  save: SAV_PROGRESS bits 24-25 (C), 26-27 (D), 28-29 (E); a whole word each, SAV_WING_C, SAV_WING_D, SAV_WING_E; SAV_SECRETS chalk bits 3-4 (C), 5 (D), 6 (E), 7 spare.
+//  motes and hearts: every index is placed already (a stand-in holds each); move the entity, keep the index. Motes 7 U2, 8 U3, 9 U6, 10 R2, 11 D2; hearts 3 is L4's.
 
 const HUB_NROOMS: i64 = 22;
-const HUB_BUILT: i64 = 2047;       // a bit per built room: G0, G1, G2, H0, H1, H2, H3, B2, L1, L3, L4
-const HUB_GIFTS: i64 = 2;          // the wing gifts this build can teach (Flutter and Glide in step 2a; 4 once Dash and Hover are built): the HUD and the map count only these
-const HUB_NMOTES: i64 = 7;         // the starmotes placed in HUB_ENTS (12 once the Castle is complete, so 5 are left for 2b; a test checks the table): the map and the toast count out of this
-const HUB_NHEARTS: i64 = 3;        // the dew hearts placed in HUB_ENTS (4 once the Castle is complete, so 1 is left for 2b; a test checks the table)
+const HUB_BUILT: i64 = 4194303;    // a bit per room that can be woken in: all 22 (a stand-in is a room)
+const HUB_GIFTS: i64 = 4;          // the wing gifts: Flutter, Glide, Dash and Hover (the HUD and the map count them)
+const HUB_NMOTES: i64 = 12;        // the starmotes placed in the entity tables (a test checks them): the map and the toast count out of this
+const HUB_NHEARTS: i64 = 4;        // the dew hearts placed in the entity tables (G2, L1, the Banner Hall door, the L4 west stack)
 const HUB_START_ROOM: i64 = 0;
 const HUB_START_X: i64 = 144;      // px, the hitbox's left edge; Romi wakes standing on the floor
 const HUB_ZONE: i64[22] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7];
@@ -19,8 +33,8 @@ const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2,
 const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
 // the five save lanterns: the room, the tile column and the top tile row of each (the lantern is two tiles high and stands on the floor)
 const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
-const HUB_LANT_TX: i64[5] = [5, 14, 0, 0, 0];
-const HUB_LANT_TY: i64[5] = [13, 13, 0, 0, 0];
+const HUB_LANT_TX: i64[5] = [5, 14, 14, 9, 8];      // BUILDER: the Undercroft's lantern (room 12, U1), the Roof's (17, R2) and the Crown's (20, F1) move with their EK_LANTERN rows
+const HUB_LANT_TY: i64[5] = [13, 13, 13, 13, 13];
 
 // per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
 const HUB_ZPAL: i64[48] = [
@@ -38,10 +52,10 @@ const HUB_ZPAL: i64[48] = [
 //  Dustling: the right limit in px it turns back at (0 for none) plus 256 times the left limit (0 for the wall); Candlesnail and Thimble Guard the same;
 //  Rattlepot: extra rest ticks plus 256 times the px column it sleeps west of; Paper Kite: the phase in ticks, plus 128 to fly west; Inkspout: the phase of its drip; chalk: its index in the save's chalk bits; the arch hidden behind it: 100 plus that index;
 //  an arch: 1 for the Banner Hall door (a key opens it), 2 for the Glasskey door (a series link: it never opens in game 1); a mote or a heart: its index (plan 2.2); a shrine: its ability; dew heart 2 is the Banner Hall door's reward.
-const HUB_NENTS: i64 = 37;
+const HUB_NENTS: i64 = 38;         // the rows of HUB_ENTS (rooms 0..10; the wings have their own tables)
 // the first row of each room in HUB_ENTS (rows are sorted by room; the last entry is the row count)
-const HUB_ENT0: i64[12] = [0, 2, 4, 7, 11, 14, 19, 24, 28, 30, 34, 37];
-const HUB_ENTS: i64[185] = [
+const HUB_ENT0: i64[12] = [0, 2, 4, 7, 11, 14, 19, 24, 28, 30, 34, 38];
+const HUB_ENTS: i64[190] = [
     0, EK_KITE, 10, 1, 0,
     0, EK_MOTE, 9, 13, 0,
     1, EK_DUST, 6, 7, 0,
@@ -69,14 +83,15 @@ const HUB_ENTS: i64[185] = [
     7, EK_KITE, 19, 4, 128,
     7, EK_KITE, 0, 1, 60,
     7, EK_SHRINE, 16, 7, 0,
-    7, EK_MOTE, 15, 3, 4,
+    7, EK_MOTE, 12, 3, 4,
     8, EK_CHALK, 4, 13, 2,
     8, EK_HEART, 2, 14, 1,
     9, EK_LANTERN, 14, 13, 0,
     9, EK_SCROLL, 18, 5, 0,
     9, EK_SPOUT, 18, 1, 0,
     9, EK_MOTE, 1, 7, 5,
-    10, EK_GUARD, 2, 9, 4118,
+    10, EK_GUARD, 2, 9, 4114,           // the west stack's guard: it stays at x 16..18, so its thrust reaches x 52 at most and the stack's east end (x 52..59) is a safe spot to cast from
+    10, EK_HEART, 4, 9, 3,              // dew heart 3, the west stack's prize (past the guard)
     10, EK_GUARD, 17, 9, 34958,
     10, EK_SHRINE, 10, 3, 1
 ];
@@ -84,20 +99,27 @@ const HUB_ENTS: i64[185] = [
 // the neighbour through an edge: room * 4 + d, d 0 west, 1 east, 2 up, 3 down; -1 for a wall (a later step opens the sealed ones)
 const HUB_EXITS: i64[88] = [
     1, -1, 2, -1,       // G0
-    -1, 0, 3, -1,       // G1
+    -1, 0, 3, -1,       // G1 (the hatch from U1 is a door, not an edge)
     3, -1, -1, 0,       // G2
-    -1, 2, 4, 1,        // H0
+    -1, 2, 4, 1,        // H0 (the cellar door is a door, not an edge)
     5, 6, 7, 3,         // H1
     8, 4, -1, -1,       // H2
-    4, -1, -1, -1,      // H3
-    -1, -1, -1, 4,      // B2
+    4, 19, 20, -1,      // H3: east to D2, up to F1 (a gap in the ceiling over the top banner)
+    -1, -1, 16, 4,      // B2: up to R3 through the alcove behind the Hush veil
     -1, 5, 9, -1,       // L1
     10, -1, -1, 8,      // L3
     -1, 9, -1, -1,      // L4
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-    -1, -1, -1, -1, -1, -1, -1, -1
+    13, -1, -1, 12,     // U2 Wine Cellar: west U3, down U1 (a gap in the floor); the east way is a door to H0
+    14, -1, 11, -1,     // U1 Cellar Stair: west U6 (the veil), up U2; the east way is a door to G1
+    -1, 11, -1, 14,     // U3 Cistern: east U2, down U6 (a gap in the floor)
+    15, 12, 13, -1,     // U6 Root Tunnel: west U5, east U1 (the veil), up U3
+    -1, 14, -1, -1,     // U5 Cobweb Hall
+    17, -1, -1, 7,      // R3 Belfry: west R2, down B2 (a gap in the floor)
+    18, 16, -1, -1,     // R2 Spire Stair: west R1, east R3
+    -1, 17, -1, -1,     // R1 Gutter Walk
+    6, -1, -1, -1,      // D2 Broken Bridge
+    -1, 21, -1, 6,      // F1 Crown Gate: east F2, down H3
+    20, -1, -1, -1      // F2 Throne
 ];
 
 // the gates of the Castle (plan 2.3, 8.4), for the tests: room, kind (1 rise, 2 gap, 3 veil), the ability that opens it (0 Flutter, 1 Glide, 2 Dash), then the foothold to cross from
@@ -113,7 +135,7 @@ const HUB_GATES: i64[90] = [
     10, 1, 0, 5, 8, 15, 9, 11, 10,
     10, 1, 0, 9, 11, 10, 9, 11, 5,
     9, 2, 1, 18, 18, 6, 0, 1, 8,
-    7, 3, 2, 18, 19, 2, 0, 0, 3
+    7, 3, 2, 15, 16, 1, 0, 0, 3
 ];
 
 fn hub_exit(r: i64, d: i64) -> i64 {
@@ -132,7 +154,23 @@ fn hub_name_c(r: i64, y: i64, col: i64) {
     else if (r == 7) { ui_text_band("BELL CROWN", y, col); }
     else if (r == 8) { ui_text_band("LIBRARY DOOR", y, col); }
     else if (r == 9) { ui_text_band("MAP ROOM", y, col); }
-    else { ui_text_band("READING NOOK", y, col); }
+    else if (r == 10) { ui_text_band("READING NOOK", y, col); }
+    else { hub_name_w(r, y, col); }
+}
+
+// the names of the wings' rooms
+fn hub_name_w(r: i64, y: i64, col: i64) {
+    if (r == 11) { ui_text_band("WINE CELLAR", y, col); }
+    else if (r == 12) { ui_text_band("CELLAR STAIR", y, col); }
+    else if (r == 13) { ui_text_band("CISTERN", y, col); }
+    else if (r == 14) { ui_text_band("ROOT TUNNEL", y, col); }
+    else if (r == 15) { ui_text_band("COBWEB HALL", y, col); }
+    else if (r == 16) { ui_text_band("BELFRY", y, col); }
+    else if (r == 17) { ui_text_band("SPIRE STAIR", y, col); }
+    else if (r == 18) { ui_text_band("GUTTER WALK", y, col); }
+    else if (r == 19) { ui_text_band("BROKEN BRIDGE", y, col); }
+    else if (r == 20) { ui_text_band("CROWN GATE", y, col); }
+    else { ui_text_band("THE THRONE", y, col); }
 }
 
 fn hub_load_room(r: i64) {
@@ -146,5 +184,76 @@ fn hub_load_room(r: i64) {
     else if (r == 7) { hub_room_b2(); }
     else if (r == 8) { hub_room_l1(); }
     else if (r == 9) { hub_room_l3(); }
-    else { hub_room_l4(); }
+    else if (r == 10) { hub_room_l4(); }
+    else { hub_load_wing(r); }
+}
+
+// the wings' rooms: each literal is its own function in its wing file
+fn hub_load_wing(r: i64) {
+    if (r == 11) { hub_room_u2(); }
+    else if (r == 12) { hub_room_u1(); }
+    else if (r == 13) { hub_room_u3(); }
+    else if (r == 14) { hub_room_u6(); }
+    else if (r == 15) { hub_room_u5(); }
+    else if (r == 16) { hub_room_r3(); }
+    else if (r == 17) { hub_room_r2(); }
+    else if (r == 18) { hub_room_r1(); }
+    else if (r == 19) { hub_room_d2(); }
+    else if (r == 20) { hub_room_f1(); }
+    else { hub_room_f2(); }
+}
+
+// ---- doors (an arch entity whose parameter is the id): [id, the room it leads to, Romi's left edge in px there, Romi's feet row in px there] ----
+// 100 is the Foyer's cellar door (the arch behind the chalk, parameter 100 + the chalk's index 0); BUILDERS add rows with ids 22..39
+const HUB_NDOORS: i64 = 3;
+const HUB_DOORS: i64[12] = [
+    100, 11, 133, 120,   // H0's cellar door: into the Wine Cellar at its arch
+    20, 3, 13, 120,      // the Wine Cellar's arch back to the Foyer's
+    21, 1, 64, 120       // the Cellar Stair's hatch door: out into the Garden Gate (one way)
+];
+
+// the wing hooks (each wing file defines its own: hub_c_* for rooms 11..15, hub_d_* for 16..19, hub_e_* for 20 and 21). They are called only in those rooms (one compare for the rest).
+// enter: a room was entered (entities spawned); tick: every play tick after Romi, foes and hazards moved; draw: after the entities, before Romi; up: UP was pressed (true = used);
+// bolt: a sparkle at a pixel (true = it hit something and is spent); toast and note draw a message or a panel with the ids of the wing's range.
+fn hub_wing_enter(r: i64) {
+    if (r >= 20) { hub_e_enter(r); } else if (r >= 16) { hub_d_enter(r); } else if (r >= 11) { hub_c_enter(r); }
+}
+
+fn hub_wing_tick() {
+    if (g_hub_room >= 20) { hub_e_tick(); } else if (g_hub_room >= 16) { hub_d_tick(); } else { hub_c_tick(); }
+}
+
+fn hub_wing_draw() {
+    if (g_hub_room >= 20) { hub_e_draw(); } else if (g_hub_room >= 16) { hub_d_draw(); } else { hub_c_draw(); }
+}
+
+fn hub_wing_up() -> bool {
+    if (g_hub_room >= 20) { return hub_e_up(); }
+    if (g_hub_room >= 16) { return hub_d_up(); }
+    return hub_c_up();
+}
+
+fn hub_wing_bolt(bx: i64, by: i64) -> bool {
+    if (g_hub_room >= 20) { return hub_e_bolt(bx, by); }
+    if (g_hub_room >= 16) { return hub_d_bolt(bx, by); }
+    return hub_c_bolt(bx, by);
+}
+
+fn hub_wing_toast(m: i64) {
+    if (m >= 40) { hub_e_toast(m); } else if (m >= 30) { hub_d_toast(m); } else { hub_c_toast(m); }
+}
+
+fn hub_wing_note(m: i64) {
+    if (m >= 40) { hub_e_note(m); } else if (m >= 30) { hub_d_note(m); } else { hub_c_note(m); }
+}
+
+fn hub_wing_kinds() {
+    hub_c_kinds();
+    hub_d_kinds();
+    hub_e_kinds();
+}
+
+// the wing's tile kinds that block like stone (a bit per kind, 12..23): its own hub_X_solid
+fn hub_wing_solid() -> i64 {
+    return hub_c_solid() | hub_d_solid() | hub_e_solid();
 }

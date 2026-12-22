@@ -1,0 +1,138 @@
+// ROMI'S CASTLE - the Roof's and the Ramparts' rooms (wing D): R3 Belfry, R2 Spire Stair, R1 Gutter Walk (zone 5) and D2 Broken Bridge (zone 6): room indexes 16..19.
+// THE ROOF BUILDER OWNS THIS FILE (and the Roof's tests). Every room below is a plain walkable STAND-IN: a floor, the doorways the map needs, one mote or a shrine, so the whole castle
+// can be walked end to end today. Replace a literal, keep its doorways (see the list), keep or move its entities (HUB_ENTS_D).
+//
+// What this wing is for (plan 2.2, 2.6): R3 Bellmaw, the bell boss, built on three hover sockets (it sleeps until Romi owns Hover; winning gives the Castle Crest, SAV_PROGRESS bit 4, and boss
+// bit 18); R2 save lantern 4, two Mothlings, the mote on the top spire reached by a dash; R1 the HOVER shrine (the stand-in holds it: keep EK_SHRINE with parameter 3) past a gutter walk of
+// planks and thorns; D2 the 16-tile broken bridge that lands 2 tiles lower (Glide), two Paper Kites crossing it, a wind vent under it, and the mote below the bridge.
+//
+// Doorways, fixed by the neighbours: R3 floor gap columns 17-18 (planks; B2's ceiling gap is the same columns, behind the Hush veil), R3 west rows 13-14 (to R2 east), R2 east rows 13-14,
+// R2 west rows 13-14 (to R1 east), R1 east rows 13-14, D2 west rows 13-14 (to H3, whose east doorway is rows 13-14 and whose floor is row 15).
+// Dash is needed to enter this wing (B2's veil) and Hover is won in R1: nothing before R1's shrine may need Hover. The way back down to B2 is the same alcove and veil (dash west).
+// Reserved here: tile kinds 16..19 (characters g h j k), toast and note ids 30..39, SAV_PROGRESS bits 26-27, SAV_WING_D, chalk index 5, mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw), the four hover sockets SAV_SECRETS bits 24-27.
+
+// R3 Belfry (stand-in): the planks in the floor (columns 17-18) are the way up from Bell Crown; west to the Spire Stair. Bellmaw's belfry goes here.
+fn hub_room_r3() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+...................#
+...................#
+=================--=""");
+}
+
+// R2 Spire Stair (stand-in): save lantern 4 (column 9); east to the Belfry, west to the Gutter Walk; the mote is on the plank.
+fn hub_room_r2() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#...........-----..#
+#..................#
+....................
+....................
+====================""");
+}
+
+// R1 Gutter Walk (stand-in): the Hover shrine; east to the Spire Stair.
+fn hub_room_r1() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#...................
+#...................
+====================""");
+}
+
+// D2 Broken Bridge (stand-in): a plain floor from the Banner Hall's east doorway; the mote is on the floor. The 16-tile gap goes here.
+fn hub_room_d2() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+#..................#
+...................#
+...................#
+====================""");
+}
+
+// the entities of rooms 16..19; HUB_ENT0_D is the first row of each room, then the row count
+const HUB_ENT0_D: i64[5] = [0, 0, 2, 3, 4];
+const HUB_ENTS_D: i64[20] = [
+    17, EK_LANTERN, 9, 13, 0,           // save lantern 4 (HUB_LANT_TX/TY say where Romi wakes)
+    17, EK_MOTE, 14, 10, 10,            // mote 10 on the plank
+    18, EK_SHRINE, 9, 13, 3,            // the HOVER shrine
+    19, EK_MOTE, 12, 14, 11             // mote 11 on the floor
+];
+
+// ---- the wing's hooks (called only in rooms 16..19; see hub_rooms.ember). Empty here: the stand-ins need none. ----
+fn hub_d_enter(r: i64) {
+    // a room was entered: reset the wing's globals for it
+}
+
+fn hub_d_tick() {
+    // every play tick in the wing's rooms
+}
+
+fn hub_d_draw() {
+    // after the entities, before Romi
+}
+
+fn hub_d_up() -> bool {
+    return false;
+}
+
+fn hub_d_bolt(bx: i64, by: i64) -> bool {
+    return false;
+}
+
+fn hub_d_toast(m: i64) {
+    // toast ids 30..39, in the HUD band: ui_text_band("...", 5, FROST)
+}
+
+fn hub_d_note(m: i64) {
+    // panel ids 30..39 (g_hub_scroll), drawn over the room: ui_panel and ui_text_c
+}
+
+fn hub_d_kinds() {
+    // character -> tile kind: g_hub_kt[CHAR] = KIND as u8, and its sprite and layer in g_hub_ks and g_hub_kl
+}
+
+fn hub_d_solid() -> i64 {
+    return 0;      // e.g. 1 << 12 when the wing's kind 12 blocks like stone
+}
