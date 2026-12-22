@@ -1,6 +1,7 @@
 // ext_audio.cpp - allocation-free access to host-owned DSP buffers.
 #include "ext_audio.hpp"
 #include "ast.hpp"
+#include "audio_abi.hpp"
 #include "binding_builder.hpp"
 
 #include <cstddef>
@@ -9,6 +10,14 @@
 
 namespace ember::ext_audio {
 namespace {
+
+// The JIT emitters read these offsets (src/audio_abi.hpp) when they inline the sample load/store natives.
+static_assert(offsetof(AudioContext, block_size) == audio_abi::kBlockSize, "audio_abi: block_size");
+static_assert(offsetof(AudioContext, num_input_channels) == audio_abi::kNumInputChannels, "audio_abi: num_input_channels");
+static_assert(offsetof(AudioContext, num_output_channels) == audio_abi::kNumOutputChannels, "audio_abi: num_output_channels");
+static_assert(offsetof(AudioContext, input_buffer_ptr) == audio_abi::kInputBufferPtr, "audio_abi: input_buffer_ptr");
+static_assert(offsetof(AudioContext, output_buffer_ptr) == audio_abi::kOutputBufferPtr, "audio_abi: output_buffer_ptr");
+static_assert(offsetof(AudioContext, sample_precision) == audio_abi::kSamplePrecision, "audio_abi: sample_precision");
 
 thread_local void* g_state_scratch_ptr = nullptr;
 thread_local std::size_t g_state_scratch_cap = 0;
@@ -360,6 +369,12 @@ void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
     for (auto& item : table.natives) {
         natives[item.first] = std::move(item.second);
     }
+    // The four sample accessors may be inlined by the JIT (CodeGenCtx::audio.inline_samples). The inline code in
+    // thin_emit*.cpp repeats these functions' guards exactly (precision, channel and index range, null channel).
+    natives["audio_load_sample"].intrinsic = NativeIntrinsic::AudioLoadF32;
+    natives["audio_store_sample"].intrinsic = NativeIntrinsic::AudioStoreF32;
+    natives["audio_load_sample_f64"].intrinsic = NativeIntrinsic::AudioLoadF64;
+    natives["audio_store_sample_f64"].intrinsic = NativeIntrinsic::AudioStoreF64;
 }
 
 } // namespace ember::ext_audio

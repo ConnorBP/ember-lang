@@ -10,6 +10,8 @@
 #include "ember_pass_registry.hpp"
 #include "ext_math.hpp"
 #include "ext_opt.hpp"
+#include "thin_ir.hpp"
+#include "thin_lower.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 
@@ -30,8 +32,18 @@ namespace EmberVst3 {
 static const char* kAudioPassRecipe =
     "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole,cse,gvn";
 
+bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
+
 AudioJitOptions& audio_jit_options() {
-    static AudioJitOptions o;   // all off until the speed-ups are proven bit-identical and switched on (see parse "default")
+    // The environment variable EMBER_AUDIO_JIT (same words as filter_bench --opts) overrides the built-in default, so any
+    // tool built on the wrapper (filter_lab, the VST plugin) can be run with or without the audio-path work.
+    static AudioJitOptions o = [] {
+        AudioJitOptions v;
+        std::string err;
+        const char* env = std::getenv("EMBER_AUDIO_JIT");
+        if (!parse_audio_jit_options(env && *env ? env : "none", v, err)) v = AudioJitOptions{};
+        return v;
+    }();
     return o;
 }
 
@@ -39,16 +51,23 @@ bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std:
     out = AudioJitOptions{};
     if (spec == "none" || spec.empty()) return true;
     std::string rest = spec;
-    if (spec == "default") rest = "passes,regalloc,inline,samples";
+    if (spec == "default") rest = "passes,regalloc,inline,samples,forward,operands,cmpbr,index,layout,framesp";
     std::size_t pos = 0;
     while (pos <= rest.size()) {
         std::size_t c = rest.find(',', pos);
         if (c == std::string::npos) c = rest.size();
         const std::string w = rest.substr(pos, c - pos);
         if (w == "passes") out.passes = kAudioPassRecipe;
+        else if (w.rfind("p:", 0) == 0) out.passes += (out.passes.empty() ? "" : ",") + w.substr(2);   // an explicit pass, in order
         else if (w == "regalloc") out.regalloc = true;
         else if (w == "inline") out.inline_static = true;
-        else if (w == "samples") out.audio_samples = true;
+        else if (w == "samples") out.codegen.inline_samples = true;
+        else if (w == "forward") out.codegen.forward = true;
+        else if (w == "operands") out.codegen.operands = true;
+        else if (w == "cmpbr") out.codegen.cmp_branch = true;
+        else if (w == "index") out.codegen.index = true;
+        else if (w == "layout") out.codegen.layout = true;
+        else if (w == "framesp") out.codegen.frame_sp = true;
         else if (!w.empty()) { err = "unknown audio JIT option '" + w + "'"; return false; }
         pos = c + 1;
     }
@@ -409,6 +428,20 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
         }
     }
     context.enable_regalloc = jit.regalloc;
+    context.audio = jit.codegen;
+
+    if (!jit.dump_ir_dir.empty()) {
+        for (auto& fn : program.funcs) {
+            ember::ThinFunction thf = ember::lower_function(fn, context);
+            ember::EmberAnalysisManager am;
+            if (context.pass_manager) context.pass_manager->run(thf, am);
+            if (std::FILE* fh = std::fopen((jit.dump_ir_dir + "/" + fn.name + ".ir").c_str(), "w")) {
+                const std::string text = ember::dump(thf);
+                std::fwrite(text.data(), 1, text.size(), fh);
+                std::fclose(fh);
+            }
+        }
+    }
 
     functions.reserve(program.funcs.size());
     for (auto& fn : program.funcs) {

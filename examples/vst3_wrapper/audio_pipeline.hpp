@@ -35,11 +35,12 @@ struct AudioJitOptions {
     std::string passes;                 // IR pass recipe ("" = none); needs the pass manager, register allocation is separate
     bool regalloc {false};              // CodeGenCtx::enable_regalloc
     bool inline_static {false};         // the `inline` pass may inline any module function (one compile = one module)
-    bool audio_samples {false};         // CodeGenCtx::audio_inline_samples
+    ember::CodeGenCtx::AudioCodegen codegen;   // CodeGenCtx::audio: samples, forward, operands, cmpbr, index, layout, framesp
+    std::string dump_ir_dir;            // debugging: write the ThinIR of every function (after the passes) to <dir>/<fn>.ir
 };
 // The process-wide options used by EmberModule::compileSource. Set before compiling; not thread-safe to change while compiling.
 AudioJitOptions& audio_jit_options();
-// "none" | "default" | a comma list of: passes, regalloc, inline, samples. Returns false and fills `err` on a bad word.
+// "none" | "default" | a comma list of: passes, regalloc, inline, samples, forward, operands, cmpbr, index, layout, framesp (and p:<pass>). Returns false and fills `err` on a bad word.
 bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
 
 inline constexpr std::size_t kMaxPipelineNodes = 16;

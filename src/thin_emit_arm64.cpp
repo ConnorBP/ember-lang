@@ -44,6 +44,7 @@
 #include "arm64_emitter.hpp"
 #include "thin_ir.hpp"
 #include "checked_arith.hpp"
+#include "audio_abi.hpp"
 #include "ast.hpp"
 #include "aapcs64_classify.hpp"   // classify_aapcs64_arg / classify_aapcs64_return
 
@@ -305,10 +306,22 @@ struct EmitCtx {
                 std::to_string(off) + ", +" + std::to_string(span) + ") in fn '" + thf.name +
                 "' is outside the allocated frame [-" + std::to_string(frame_total) + ", 0)");
     }
+    // CodeGenCtx::audio.frame_sp: SP is fixed after the prologue and x29 == SP + frame_total, so a home further than
+    // ldur reaches is one scaled access off SP (imm12 * size) instead of an address computation and an access.
+    bool sp_slot(int32_t off, int32_t size, uint32_t& imm12) const {
+        if (!ctx.audio.frame_sp || off >= -256) return false;
+        const int64_t d = int64_t(frame_total) + int64_t(off);
+        if (d < 0 || d % size != 0 || d / size > 0xFFF) return false;
+        imm12 = uint32_t(d / size);
+        return true;
+    }
     void frame_load64(XReg t, int32_t off) {
         check_frame_span(off, 8, "load");
+        uint32_t i12;
         if (off >= -256 && off <= 255) {
             e.ldur64(t, XReg::x29, off);
+        } else if (sp_slot(off, 8, i12)) {
+            e.ldr64(t, XReg::sp, i12);
         } else {
             materialize_frame_addr(XReg::x10, off);
             e.ldr64(t, XReg::x10, 0);
@@ -316,8 +329,11 @@ struct EmitCtx {
     }
     void frame_store64(XReg t, int32_t off) {
         check_frame_span(off, 8, "store");
+        uint32_t i12;
         if (off >= -256 && off <= 255) {
             e.stur64(t, XReg::x29, off);
+        } else if (sp_slot(off, 8, i12)) {
+            e.str64(t, XReg::sp, i12);
         } else {
             materialize_frame_addr(XReg::x10, off);
             e.str64(t, XReg::x10, 0);
@@ -331,22 +347,30 @@ struct EmitCtx {
     // ArmVReg, untouched by the address materialization).
     void frame_load_f32(ArmVReg t, int32_t off) {
         check_frame_span(off, 4, "f32 load");
+        uint32_t i12;
         if (off >= -256 && off <= 255) e.ldur_f32(t, XReg::x29, off);
+        else if (sp_slot(off, 4, i12)) e.ldr_f32(t, XReg::sp, i12);
         else { materialize_frame_addr(XReg::x10, off); e.ldr_f32(t, XReg::x10, 0); }
     }
     void frame_load_f64(ArmVReg t, int32_t off) {
         check_frame_span(off, 8, "f64 load");
+        uint32_t i12;
         if (off >= -256 && off <= 255) e.ldur_f64(t, XReg::x29, off);
+        else if (sp_slot(off, 8, i12)) e.ldr_f64(t, XReg::sp, i12);
         else { materialize_frame_addr(XReg::x10, off); e.ldr_f64(t, XReg::x10, 0); }
     }
     void frame_store_f32(ArmVReg t, int32_t off) {
         check_frame_span(off, 4, "f32 store");
+        uint32_t i12;
         if (off >= -256 && off <= 255) e.stur_f32(t, XReg::x29, off);
+        else if (sp_slot(off, 4, i12)) e.str_f32(t, XReg::sp, i12);
         else { materialize_frame_addr(XReg::x10, off); e.str_f32(t, XReg::x10, 0); }
     }
     void frame_store_f64(ArmVReg t, int32_t off) {
         check_frame_span(off, 8, "f64 store");
+        uint32_t i12;
         if (off >= -256 && off <= 255) e.stur_f64(t, XReg::x29, off);
+        else if (sp_slot(off, 8, i12)) e.str_f64(t, XReg::sp, i12);
         else { materialize_frame_addr(XReg::x10, off); e.str_f64(t, XReg::x10, 0); }
     }
     void materialize_frame_addr(XReg dst, int32_t off) {
@@ -609,19 +633,26 @@ struct EmitCtx {
         return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
                t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
     }
-    void normalize_x9(const Type* t) {
+    void normalize_reg(XReg d, const Type* t) {
         if (is_plain_bool(t)) {
-            e.lsl_imm(XReg::x9, XReg::x9, 56);
-            e.lsr_imm(XReg::x9, XReg::x9, 56);
+            e.lsl_imm(d, d, 56);
+            e.lsr_imm(d, d, 56);
             return;
         }
         if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return;
         int bits = int_bits(t);
         if (bits >= 64) return;
         uint8_t sh = uint8_t(64 - bits);
-        e.lsl_imm(XReg::x9, XReg::x9, sh);
-        if (t->is_uint()) e.lsr_imm(XReg::x9, XReg::x9, sh);
-        else              e.asr_imm(XReg::x9, XReg::x9, sh);
+        e.lsl_imm(d, d, sh);
+        if (t->is_uint()) e.lsr_imm(d, d, sh);
+        else              e.asr_imm(d, d, sh);
+    }
+    void normalize_x9(const Type* t) { normalize_reg(XReg::x9, t); }
+    // true when normalize_reg would emit nothing for `t`
+    static bool normalize_is_noop(const Type* t) {
+        if (is_plain_bool(t)) return false;
+        if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return true;
+        return int_bits(t) >= 64;
     }
 
     // ─── VReg materialization (frame-only) ───
@@ -695,6 +726,59 @@ struct EmitCtx {
             fail_unhomed("int", v);
         }
     }
+    // load_int_vreg for a destination other than x9 (audio.operands). Same sources and the same normalization; the
+    // x9/x9_vreg bookkeeping is untouched because x9 is not written.
+    void load_int_vreg_into(XReg dst, VReg v) {
+        if (dst == XReg::x9) { load_int_vreg(v); return; }
+        if (ra_in_reg(v)) {
+            e.mov_reg(dst, ra_reg(v));
+            normalize_reg(dst, vreg_type(v));
+            return;
+        }
+        auto it = vregs.find(v);
+        int32_t off = (it != vregs.end()) ? it->second.frame_off : 0;
+        if (!is_emitter_slot(off) && ra && ra->enabled) {
+            int32_t ro = ra_frame_off(v);
+            if (ro != 0) off = ro;
+        }
+        if (off != 0) {
+            if (ra_promoted_frame(off)) e.mov_reg(dst, ra_frame_reg(off));
+            else                        frame_load64(dst, off);
+            normalize_reg(dst, it != vregs.end() ? it->second.type : vreg_type(v));
+        } else if (v != 0 && v == x9_vreg) {
+            e.mov_reg(dst, XReg::x9);
+        } else {
+            fail_unhomed("int", v);
+        }
+    }
+    // The register to read int VReg `v` from. A register-allocated 64-bit value is used where it lives; anything else is
+    // loaded (and normalized) into `scratch`. With audio.forward, a value the previous instruction left in x9 is not
+    // reloaded, but only when `first` says this is the instruction's first use of x9 (so x9 still holds it).
+    XReg int_operand(VReg v, XReg scratch, bool first) {
+        if (ra_in_reg(v) && normalize_is_noop(vreg_type(v))) return ra_reg(v);
+        if (scratch == XReg::x9) {
+            load_int_vreg_first(v, first);
+            return XReg::x9;
+        }
+        load_int_vreg_into(scratch, v);
+        return scratch;
+    }
+    // load_int_vreg(v), skipping the load when audio.forward is on, this is the instruction's first access to x9, and the
+    // previous instruction left v there (x9_vreg is only kept across an instruction that defined its dst in x9).
+    void load_int_vreg_first(VReg v, bool first) {
+        if (first && ctx.audio.forward && v != 0 && v == x9_vreg) {
+            auto it = vregs.find(v);
+            normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
+            return;
+        }
+        load_int_vreg(v);
+    }
+    // Same for the float scratch v0.
+    void load_float_vreg_first(VReg v, bool first) {
+        if (first && ctx.audio.forward && v != 0 && v == v0_vreg) return;
+        load_float_vreg(v);
+    }
+
     // Load a float VReg's value into v0 (the primary FP scratch, the
     // "xmm0" role). f32 slots load via ldur_f32; f64 via ldur_f64. If the
     // VReg is already in v0 (v0_vreg == v), no-op. Best-effort trust v0 if
@@ -2428,6 +2512,7 @@ struct EmitCtx {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
+        if (ctx.audio.cmp_branch || ctx.audio.index) compute_use_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
@@ -2496,11 +2581,45 @@ struct EmitCtx {
             // claim would be wrong for every other incoming edge).
             x9_vreg = 0;
             v0_vreg = 0;
-            for (const ThinInstr& in : blk.instrs) {
+            const uint32_t next_id = bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u;
+            const size_t n_ins = blk.instrs.size();
+            bool term_done = false;
+            for (size_t ii = 0; ii < n_ins; ++ii) {
+                const ThinInstr& in = blk.instrs[ii];
                 if (dbg) dbg->note(uint32_t(e.code.size()), in.loc.line, in.loc.col);
+                // audio.inline_samples: the DepthCheck of an inlined native has nothing to guard (no call is made)
+                if (in.op == ThinOp::DepthCheck && ii + 1 < n_ins && inlines_native(blk.instrs[ii + 1])) {
+                    x9_def_this_instr = v0_def_this_instr = false;
+                    continue;
+                }
+                // audio.cmp_branch: an integer compare that only feeds this block's branch
+                if (ctx.audio.cmp_branch && ii + 1 == n_ins && blk.term.kind == TermKind::Branch &&
+                    in.op == ThinOp::Cmp && in.dst != 0 && in.dst == blk.term.cond && use_count(in.dst) == 1 &&
+                    !(in.meta.is_f32 != 0 || (in.meta.type && in.meta.type->is_float()))) {
+                    x9_def_this_instr = v0_def_this_instr = false;
+                    const ArmCond cc = emit_int_cmp_flags(in);
+                    const ArmCond inv = ArmCond(uint8_t(cc) ^ 1);
+                    if (ctx.audio.layout && blk.term.false_target == next_id) {
+                        e.b_cond(cc, label_for(blk.term.target));
+                    } else if (ctx.audio.layout && blk.term.target == next_id) {
+                        e.b_cond(inv, label_for(blk.term.false_target));
+                    } else {
+                        e.b_cond(cc, label_for(blk.term.target));
+                        e.b(label_for(blk.term.false_target));
+                    }
+                    x9_vreg = 0; v0_vreg = 0;
+                    term_done = true;
+                    break;
+                }
+                // audio.index: IndexAddr + the load/store through it
+                if (ctx.audio.index && ii + 1 < n_ins && in.op == ThinOp::IndexAddr &&
+                    emit_fused_index_access(in, blk.instrs[ii + 1])) {
+                    ++ii;
+                    continue;
+                }
                 emit_instr(in);
             }
-            emit_term(blk.term);
+            if (!term_done) emit_term(blk.term, next_id);
         }
 
         // resolve label fixups + append literal pool + backpatch + veneers
@@ -2553,17 +2672,161 @@ struct EmitCtx {
         return out;
     }
 
+    // ─── audio.* helpers ───
+    // How many times each VReg is read anywhere in the function (operands, call arguments, terminators). A VReg whose
+    // only reader is the instruction right after its definition never needs its home written.
+    std::unordered_map<VReg, int> uses_;
+    void compute_use_counts() {
+        auto add = [&](VReg v) { if (v != 0) ++uses_[v]; };
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                add(in.src1); add(in.src2);
+                for (VReg a : in.args) add(a);
+                if (in.op == ThinOp::CopyBytes) add(in.dst);          // dst is an address operand there
+            }
+            add(blk.term.cond); add(blk.term.ret);
+        }
+    }
+    int use_count(VReg v) const { auto it = uses_.find(v); return it == uses_.end() ? 0 : it->second; }
+
+    // true when `in` is a CallNative this compile replaces with inline code
+    NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
+        if (!ctx.audio.inline_samples || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
+            return NativeIntrinsic::None;
+        auto it = ctx.natives->find(in.meta.native_name);
+        if (it == ctx.natives->end()) return NativeIntrinsic::None;
+        const NativeIntrinsic k = it->second.intrinsic;
+        const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
+        const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
+        if (k == NativeIntrinsic::None) return k;
+        // the exact signature the native was registered with: (i64, i64, i64[, float]) -> float | void
+        if (in.args.size() != (store ? 4u : 3u) || in.arg_types.size() != in.args.size()) return NativeIntrinsic::None;
+        for (size_t i = 0; i < 3; ++i)
+            if (!in.arg_types[i] || in.arg_types[i]->prim != Prim::I64 || !in.arg_types[i]->struct_name.empty()) return NativeIntrinsic::None;
+        if (store) {
+            const Type* vt = in.arg_types[3];
+            if (!vt || vt->prim != (f32 ? Prim::F32 : Prim::F64)) return NativeIntrinsic::None;
+        } else {
+            if (!in.ret_type || in.ret_type->prim != (f32 ? Prim::F32 : Prim::F64)) return NativeIntrinsic::None;
+        }
+        return k;
+    }
+    bool inlines_native(const ThinInstr& in) const { return intrinsic_of(in) != NativeIntrinsic::None; }
+
+    // audio_load_sample / audio_store_sample (+_f64) as inline code. Same guards as extensions/audio/ext_audio.cpp: a null
+    // context, the wrong sample precision, a channel or index out of range, a missing buffer table or channel pointer
+    // give 0 (load) or no store. Counts and the block size are never negative (the host fills them), so the unsigned
+    // compare covers both ends of each range.
+    void emit_inline_sample(const ThinInstr& in, NativeIntrinsic k) {
+        const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
+        const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
+        // a frame home out of ldur's reach is read through x10 (see frame_load64), so x10 is loaded last
+        if (store) load_float_vreg(in.args[3]);      // v0 = value (its own width)
+        load_int_vreg(in.args[0]);                   // x9 = context pointer
+        load_int_vreg_into(XReg::x11, in.args[2]);   // index
+        load_int_vreg_into(XReg::x10, in.args[1]);   // channel
+        Label skip = e.alloc_label(), done = e.alloc_label();
+        e.cbz64(XReg::x9, skip);
+        e.ldr64(XReg::x12, XReg::x9, uint32_t(audio_abi::kSamplePrecision / 8));
+        e.cmp_reg_imm(XReg::x12, f32 ? 32 : 64);
+        e.b_cond(ArmCond::ne, skip);
+        e.ldr64(XReg::x12, XReg::x9, uint32_t((store ? audio_abi::kNumOutputChannels : audio_abi::kNumInputChannels) / 8));
+        e.cmp_reg(XReg::x10, XReg::x12);
+        e.b_cond(ArmCond::cs, skip);
+        e.ldr64(XReg::x12, XReg::x9, uint32_t(audio_abi::kBlockSize / 8));
+        e.cmp_reg(XReg::x11, XReg::x12);
+        e.b_cond(ArmCond::cs, skip);
+        e.ldr64(XReg::x12, XReg::x9, uint32_t((store ? audio_abi::kOutputBufferPtr : audio_abi::kInputBufferPtr) / 8));
+        e.cbz64(XReg::x12, skip);
+        e.ldr64_idx8(XReg::x12, XReg::x12, XReg::x10);   // x12 = channels[channel]
+        e.cbz64(XReg::x12, skip);
+        if (store) {
+            if (f32) e.str_f32_idx4(ArmVReg::v0, XReg::x12, XReg::x11);
+            else     e.str_f64_idx8(ArmVReg::v0, XReg::x12, XReg::x11);
+            e.bind(skip);
+        } else {
+            if (f32) e.ldr_f32_idx4(ArmVReg::v0, XReg::x12, XReg::x11);
+            else     e.ldr_f64_idx8(ArmVReg::v0, XReg::x12, XReg::x11);
+            e.b(done);
+            e.bind(skip);
+            e.mov_reg_imm64(XReg::x9, 0);
+            if (f32) e.fmov_int_to_fp_f32(ArmVReg::v0, XReg::x9);
+            else     e.fmov_int_to_fp_f64(ArmVReg::v0, XReg::x9);
+            e.bind(done);
+        }
+        x9_vreg = 0;
+        v0_vreg = 0;
+        if (!store && in.dst != 0) {
+            record_dst_v0(in.dst, in.ret_type);
+            pin_float_dst(in.dst, in.meta, in.ret_type);
+        }
+    }
+
+    // audio.index: `IndexAddr` of a global fixed array followed by the one instruction that uses the address: an f64/f32 load
+    // or store (ldr/str with a scaled register index). The address VReg has no other reader. Returns false (nothing
+    // emitted) when the pair is not of that shape.
+    bool emit_fused_index_access(const ThinInstr& ia, const ThinInstr& use) {
+        if (ia.src1 != 0 || ia.src2 == 0 || ia.meta.base_kind != AbsFixup::GlobalsBase || ia.dst == 0) return false;
+        if (use_count(ia.dst) != 1) return false;
+        const bool is_load = use.op == ThinOp::LoadFrame && use.src1 == ia.dst && use.src2 != ia.dst &&
+                             use.meta.field_off == 0;
+        const bool is_store = use.op == ThinOp::StoreAddr && use.src2 == ia.dst && use.src1 != ia.dst &&
+                              use.meta.frame_off == 0;
+        if (!is_load && !is_store) return false;
+        const Type* ty = use.meta.type ? use.meta.type : (is_store ? vreg_type(use.src1) : nullptr);
+        if (!ty || !ty->is_float() || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty()) return false;
+        const bool f32 = ty->prim == Prim::F32;
+        if (ia.meta.width != (f32 ? 4 : 8)) return false;
+        x9_def_this_instr = false;
+        v0_def_this_instr = false;
+        // a frame home out of ldur's reach is read through x10 (see frame_load64): the value, then the index, then the base
+        if (is_store) load_float_vreg(use.src1);       // v0 = value
+        if (ctx.audio.forward && ia.src2 == x9_vreg) {
+            normalize_x9(vreg_type(ia.src2));   // x9 still holds the index (the value load above does not touch it)
+            e.mov_reg(XReg::x12, XReg::x9);
+        } else {
+            load_int_vreg_into(XReg::x12, ia.src2);
+        }
+        e.ldr_literal_ptr(XReg::x10, AbsFixup::GlobalsBase);
+        if (ia.meta.addend != 0) {
+            e.mov_reg_imm64(XReg::x11, int64_t(int32_t(ia.meta.addend)));
+            e.add_reg(XReg::x10, XReg::x10, XReg::x11);
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        if (is_load) {
+            if (f32) e.ldr_f32_idx4(ArmVReg::v0, XReg::x10, XReg::x12);
+            else     e.ldr_f64_idx8(ArmVReg::v0, XReg::x10, XReg::x12);
+            record_dst_v0(use.dst, ty);
+            pin_float_dst(use.dst, use.meta, ty);
+        } else {
+            if (f32) e.str_f32_idx4(ArmVReg::v0, XReg::x10, XReg::x12);
+            else     e.str_f64_idx8(ArmVReg::v0, XReg::x10, XReg::x12);
+        }
+        if (!x9_def_this_instr) x9_vreg = 0;
+        if (!v0_def_this_instr) v0_vreg = 0;
+        return true;
+    }
+
     // ─── term emission ───
-    void emit_term(const ThinTerm& term) {
+    // `next_id`: the id of the block emitted right after this one (audio.layout: no jump to it), or ~0u.
+    void emit_term(const ThinTerm& term, uint32_t next_id = ~0u) {
+        const bool layout = ctx.audio.layout;
         switch (term.kind) {
         case TermKind::Jmp:
+            if (layout && term.target == next_id) break;
             e.b(label_for(term.target));
             break;
         case TermKind::Branch: {
             // cond is a bool: nonzero = true. cbnz x9, true_target; b false_target.
-            load_int_vreg(term.cond);
-            e.cbnz64(XReg::x9, label_for(term.target));
-            e.b(label_for(term.false_target));
+            load_int_vreg_first(term.cond, /*first=*/true);
+            if (layout && term.false_target == next_id) {
+                e.cbnz64(XReg::x9, label_for(term.target));
+            } else if (layout && term.target == next_id) {
+                e.cbz64(XReg::x9, label_for(term.false_target));
+            } else {
+                e.cbnz64(XReg::x9, label_for(term.target));
+                e.b(label_for(term.false_target));
+            }
             break;
         }
         case TermKind::Return:
@@ -2888,7 +3151,7 @@ struct EmitCtx {
             }
             if (ty && ty->is_float()) {
                 // float frame store: v0 = src1; stur_f32/f64 to [x29 + off]
-                load_float_vreg(in.src1);   // -> v0
+                load_float_vreg_first(in.src1, true);   // -> v0
                 bool is_f32 = ty->prim == Prim::F32;
                 if (is_f32) frame_store_f32(ArmVReg::v0, in.meta.frame_off);
                 else        frame_store_f64(ArmVReg::v0, in.meta.frame_off);
@@ -2903,7 +3166,7 @@ struct EmitCtx {
                 adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty, true);
                 break;
             }
-            load_int_vreg(in.src1);
+            load_int_vreg_first(in.src1, true);
             normalize_x9(ty);
             // Aggregate fields (field_off != 0) are packed — honor exact width.
             // For StoreFrame, field_off is a FLAG (==1) meaning "exact width";
@@ -2926,10 +3189,10 @@ struct EmitCtx {
             // [src2 + meta.frame_off] = src1 (indirect store through a
             // computed address). src2 holds an address from FieldAddr/IndexAddr.
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
-            load_int_vreg(in.src2);             // x9 = base ptr (the address)
+            load_int_vreg_first(in.src2, true); // x9 = base ptr (the address)
             e.mov_reg(XReg::x11, XReg::x9);     // x11 = base ptr
             if (ty && ty->is_float()) {
-                load_float_vreg(in.src1);       // v0 = value
+                load_float_vreg_first(in.src1, true);   // v0 = value
                 bool is_f32 = ty->prim == Prim::F32;
                 if (in.meta.frame_off >= -256 && in.meta.frame_off <= 255) {
                     if (is_f32) e.stur_f32(ArmVReg::v0, XReg::x11, in.meta.frame_off);
@@ -3212,7 +3475,7 @@ struct EmitCtx {
             if (in.src2 == 0) {
                 e.mov_reg_imm64(XReg::x12, in.imm.i);
             } else {
-                load_int_vreg(in.src2);             // x9 = index
+                load_int_vreg_first(in.src2, true);  // x9 = index
                 e.mov_reg(XReg::x12, XReg::x9);
             }
             // scale by width
@@ -3261,6 +3524,11 @@ struct EmitCtx {
             // idx (src1) into x9, len (src2 vreg or imm) into x10.
             emit_bounds_check_instr(in);
             x9_vreg = 0;
+            if (ctx.audio.forward && in.src1 != 0) {
+                // on the path that continues, x9 holds the index again (emit_bounds_check_instr restores it)
+                x9_vreg = in.src1;
+                x9_def_this_instr = true;
+            }
             break;
         }
         case ThinOp::DivOverflowCheck: {
@@ -3572,7 +3840,7 @@ struct EmitCtx {
 
     // BoundsCheck: idx (src1) into x9, len (src2 vreg or imm) into x10.
     void emit_bounds_check_instr(const ThinInstr& in) {
-        if (in.src1 != 0) load_int_vreg(in.src1);   // x9 = idx
+        if (in.src1 != 0) load_int_vreg_first(in.src1, true);   // x9 = idx
         if (in.src2 != 0) {
             // load len into x10 (without disturbing x9). load_int_vreg writes
             // x9, so save idx to x11 first.
@@ -3637,7 +3905,75 @@ struct EmitCtx {
     }
 
     // ─── integer binary op ───
+    // audio.operands: the operation reads its operands where they are (a register-allocated value, or x10 loaded straight
+    // from its home) and writes x9, with an immediate folded into the instruction where the encoding has room. Same result,
+    // fewer instructions than the generic path below.
+    bool emit_int_binop_fast(const ThinInstr& in) {
+        const Type* ty = in.meta.type;
+        const bool is_unsigned = in.meta.is_unsigned != 0;
+        const ThinOp op = in.op;
+        if (op != ThinOp::Add && op != ThinOp::Sub && op != ThinOp::Mul && op != ThinOp::And && op != ThinOp::Or &&
+            op != ThinOp::Xor && op != ThinOp::Shl && op != ThinOp::Shr) return false;
+        const XReg a = int_operand(in.src1, XReg::x9, /*first=*/true);
+        if (in.src2 == 0) {
+            const int64_t k = in.imm.i;
+            if ((op == ThinOp::Add || op == ThinOp::Sub) && k >= 0 && k <= 0xFFF) {
+                if (op == ThinOp::Add) e.add_reg_imm(XReg::x9, a, uint32_t(k));
+                else                   e.sub_reg_imm(XReg::x9, a, uint32_t(k));
+                goto done;
+            }
+            if ((op == ThinOp::Shl || op == ThinOp::Shr) && k >= 0 && k <= 63) {
+                // the register forms take the count modulo 64; for 0..63 the immediate forms are identical
+                if (op == ThinOp::Shl)  e.lsl_imm(XReg::x9, a, uint8_t(k));
+                else if (is_unsigned)   e.lsr_imm(XReg::x9, a, uint8_t(k));
+                else                    e.asr_imm(XReg::x9, a, uint8_t(k));
+                goto done;
+            }
+            e.mov_reg_imm64(XReg::x10, k);
+            goto reg_form_x10;
+        }
+        {
+            const XReg b = int_operand(in.src2, XReg::x10, false);
+            switch (op) {
+            case ThinOp::Add: e.add_reg(XReg::x9, a, b); break;
+            case ThinOp::Sub: e.sub_reg(XReg::x9, a, b); break;
+            case ThinOp::Mul: e.mul_reg(XReg::x9, a, b); break;
+            case ThinOp::And: e.and_reg(XReg::x9, a, b); break;
+            case ThinOp::Or:  e.orr_reg(XReg::x9, a, b); break;
+            case ThinOp::Xor: e.eor_reg(XReg::x9, a, b); break;
+            case ThinOp::Shl: e.lsl_reg(XReg::x9, a, b); break;
+            case ThinOp::Shr:
+                if (is_unsigned) e.lsr_reg(XReg::x9, a, b);
+                else             e.asr_reg(XReg::x9, a, b);
+                break;
+            default: break;
+            }
+            goto done;
+        }
+    reg_form_x10:
+        switch (op) {
+        case ThinOp::Add: e.add_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Sub: e.sub_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Mul: e.mul_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::And: e.and_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Or:  e.orr_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Xor: e.eor_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Shl: e.lsl_reg(XReg::x9, a, XReg::x10); break;
+        case ThinOp::Shr:
+            if (is_unsigned) e.lsr_reg(XReg::x9, a, XReg::x10);
+            else             e.asr_reg(XReg::x9, a, XReg::x10);
+            break;
+        default: break;
+        }
+    done:
+        normalize_x9(ty);
+        record_dst_x9(in.dst, ty);
+        pin_int_dst(in.dst, in.meta, ty);
+        return true;
+    }
+
     void emit_int_binop(const ThinInstr& in) {
+        if (ctx.audio.operands && emit_int_binop_fast(in)) return;
         const Type* ty = in.meta.type;
         bool is_unsigned = in.meta.is_unsigned != 0;
         load_int_vreg(in.src1);                 // x9 = lhs
@@ -3758,7 +4094,7 @@ struct EmitCtx {
         } else {
             load_float_vreg_into(ArmVReg::v1, in.src2);          // v1 = rhs
         }
-        load_float_vreg(in.src1);                       // v0 = lhs
+        load_float_vreg_first(in.src1, true);           // v0 = lhs (audio.forward: already there)
         switch (in.op) {
         case ThinOp::FAdd:
             if (is_f32) e.fadd_f32(ArmVReg::v0, ArmVReg::v0, ArmVReg::v1);
@@ -3874,17 +4210,39 @@ struct EmitCtx {
             pin_int_dst(in.dst, in.meta, resty);
             return;
         }
-        bool is_unsigned = in.meta.is_unsigned != 0;
-        load_int_vreg(in.src1);                 // x9 = lhs
-        if (in.src2 == 0) {
-            e.mov_reg_imm64(XReg::x10, in.imm.i);
+        const ArmCond cc = emit_int_cmp_flags(in);
+        e.cset(XReg::x9, cc);   // x9 = (cond) ? 1 : 0
+        const Type* resty = in.meta.type ? in.meta.type : &type_bool();
+        record_dst_x9(in.dst, resty);
+        pin_int_dst(in.dst, in.meta, resty);
+    }
+    // Integer compare: loads the operands, emits the cmp, returns the condition that is true when the predicate holds.
+    ArmCond emit_int_cmp_flags(const ThinInstr& in) {
+        const uint8_t cmp_pred = in.meta.cmp;
+        const bool is_unsigned = in.meta.is_unsigned != 0;
+        if (ctx.audio.operands) {
+            const XReg a = int_operand(in.src1, XReg::x9, /*first=*/true);
+            if (in.src2 == 0 && in.imm.i >= 0 && in.imm.i <= 0xFFF) {
+                e.cmp_reg_imm(a, uint32_t(in.imm.i));
+            } else if (in.src2 == 0) {
+                e.mov_reg_imm64(XReg::x10, in.imm.i);
+                e.cmp_reg(a, XReg::x10);
+            } else {
+                const XReg b = int_operand(in.src2, XReg::x10, false);
+                e.cmp_reg(a, b);
+            }
         } else {
-            e.mov_reg(XReg::x11, XReg::x9);      // x11 = lhs
-            load_int_vreg(in.src2);               // x9 = rhs
-            e.mov_reg(XReg::x10, XReg::x9);       // x10 = rhs
-            e.mov_reg(XReg::x9, XReg::x11);       // x9 = lhs
+            load_int_vreg(in.src1);                 // x9 = lhs
+            if (in.src2 == 0) {
+                e.mov_reg_imm64(XReg::x10, in.imm.i);
+            } else {
+                e.mov_reg(XReg::x11, XReg::x9);      // x11 = lhs
+                load_int_vreg(in.src2);               // x9 = rhs
+                e.mov_reg(XReg::x10, XReg::x9);       // x10 = rhs
+                e.mov_reg(XReg::x9, XReg::x11);       // x9 = lhs
+            }
+            e.cmp_reg(XReg::x9, XReg::x10);
         }
-        e.cmp_reg(XReg::x9, XReg::x10);
         ArmCond cc;
         switch (cmp_pred) {
         case 0: cc = ArmCond::eq; break;                       // Eq
@@ -3895,10 +4253,7 @@ struct EmitCtx {
         case 5: cc = is_unsigned ? ArmCond::cs : ArmCond::ge; break;  // Ge
         default: cc = ArmCond::eq; break;
         }
-        e.cset(XReg::x9, cc);   // x9 = (cond) ? 1 : 0
-        const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-        record_dst_x9(in.dst, resty);
-        pin_int_dst(in.dst, in.meta, resty);
+        return cc;
     }
 
     // ─── short-circuit logical (LAnd / LOr) ───
@@ -4068,6 +4423,10 @@ struct EmitCtx {
         if (ret_struct && in.op == ThinOp::CallNative) {
             native_ret_cls = classify_aapcs64_return(in.ret_type, structs());
             pass_x8_hidden = native_ret_cls.indirect;
+        }
+        if (const NativeIntrinsic k = intrinsic_of(in); k != NativeIntrinsic::None) {
+            emit_inline_sample(in, k);
+            return;
         }
         // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if pass_x8_hidden).
         int32_t sp_copy_bytes = 0;   // 

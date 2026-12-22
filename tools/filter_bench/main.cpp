@@ -43,7 +43,8 @@ struct Opt {
     bool no_baseline = false;
     int scene = 0;             // 0: fixed working point; 1: parameters automated every block (Cutoff, Mode, the 5th parameter, Quality)
     bool f64 = false;          // run process_f64 on double buffers
-    std::string opts = "none";   // the audio JIT options under test (parse_audio_jit_options): none | default | passes,regalloc,inline,...
+    std::string opts;            // the audio JIT options under test (parse_audio_jit_options): none | default | passes,regalloc,...; empty = EMBER_AUDIO_JIT or none
+    std::string ir;            // directory: write the ThinIR of every function there (after the passes of --opts)
     std::string dump;          // directory: write each compiled function's bytes there and print a name/address/size map
 };
 
@@ -320,16 +321,18 @@ int main(int argc, char** argv) {
         else if (a == "--rate") o.rate = std::atoll(next());
         else if (a == "--dump") o.dump = next();
         else if (a == "--opts") o.opts = next();
+        else if (a == "--ir") o.ir = next();
         else if (a == "--scene") o.scene = std::atoi(next());
         else if (a == "--f64") o.f64 = true;
         else if (a == "--baseline") o.baseline_only = true;
         else if (a == "--no-baseline") o.no_baseline = true;
         else { std::fprintf(stderr, "filter_bench: unknown argument %s\n", a.c_str()); return 2; }
     }
-    {
+    if (!o.opts.empty()) {
         std::string err;
         if (!EmberVst3::parse_audio_jit_options(o.opts, EmberVst3::audio_jit_options(), err)) { std::fprintf(stderr, "filter_bench: %s\n", err.c_str()); return 2; }
     }
+    EmberVst3::audio_jit_options().dump_ir_dir = o.ir;
     if (o.scripts.empty() && !o.baseline_only) {
         if (o.dir.empty()) {
             std::string self = argv[0];
