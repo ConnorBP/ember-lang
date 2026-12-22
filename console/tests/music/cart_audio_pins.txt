@@ -3,7 +3,7 @@ last_ember 386 1fd38232 80 363d8931
 hello 0 811c9dc5 18 38cde741
 homefire 619 9d8b49cc 54 51928ed6
 warmlings 1145 cbc8d94f 22 20ebbe77
-ridge_run 1180 87582c47 230 94f3441b
+ridge_run 751 aad9bc7a 230 94f3441b
 mosskeep 462 29497ac2 46 2a501166
 iron_crater 277 2ad66f71 170 f4cd3387
 ember_pong 995 aba245f5 79 79b0ba88
