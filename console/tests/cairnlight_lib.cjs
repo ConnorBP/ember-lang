@@ -119,6 +119,8 @@ fn tick() {
     if (op == 63) { g_cairns = load(51); if ((g_cairns & 1) != 0) { g_lit = 1; g_done = GOAL_ALL; } }
     if (op == 64) { g_world = load(51); }
     if (op == 65) { tracen(season()); tracen(g_sleet); tracen(g_ashfall); tracen(g_lake); tracen(g_crops_ripe); tracen(g_cp_k[0]); tracen(g_cp_t[0]); tracen(night_level()); tracen(g_msg); tracen(g_sow); }
+    if (op == 67) { g_won = 1; g_won_t = 1; g_cairns = 31; }
+    if (op == 68) { g_led_page = load(51); }
     if (op == 66) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }

@@ -89,6 +89,7 @@ function follow(s, p, tol) {
   }
   return { st, ticks, ok: true };
 }
+const lampRingAll = (s) => { for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; lamp(s, Math.round(128 + 10 * Math.cos(a)), 45, Math.round(128 + 10 * Math.sin(a))); } for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6 + Math.PI / 12; lamp(s, Math.round(128 + 14 * Math.cos(a)), 45, Math.round(128 + 14 * Math.sin(a))); } };
 const near = (a, b, r) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= r;
 const CAIRNS = [[60, 78], [196, 64], [70, 196], [192, 198], [128, 128]];
 
@@ -132,7 +133,7 @@ function islandSection() {
 function sowSection() {
   section('sowing: ore by depth, crops in their places');
   const { s } = boot(CART);
-  s.cmd(44); s.tick(0);
+  play(s); s.cmd(44); s.tick(0);
   let worst = 0, n = 0;
   while (g65(s).sow < W * W && n < 3000) { const st = s.tick(0); worst = Math.max(worst, s.units); n++; }
   check(g65(s).sow >= W * W, 'sow: the whole island is sown (' + n + ' ticks, worst ' + worst + ')');
@@ -175,7 +176,7 @@ function rulesSection() {
   check((g.cairns & 1) === 1, 'rules: the first cairn burns');
   // Fen: wet hands
   set(s, ...bowl(1), 8);
-  s.cmd(1, Math.round(196.5 * 256), Math.round(14 * 256), Math.round(60.5 * 256), 0, 0); s.tick(0);
+  s.cmd(1, Math.round(190.5 * 256), Math.round(14 * 256), Math.round(64.5 * 256), 0, 0); s.tick(0);
   let st = run(s, 100);
   g = g62(s);
   check(st.wet > 0 || g.wetu > 0, 'rules: standing in the Fen pool makes you wet');
@@ -214,7 +215,7 @@ function orderControl() {
 function wetControl() {
   const src = mutate(CART, "    if (k == 1) { if (g_wet != 0 || g_time < g_wet_until) { return M_CAIRN_WET; } return 0; }", "    if (k == 1) { return 0; }");
   const { s } = boot(src); play(s); s.cmd(63, 1); s.tick(0);
-  s.cmd(1, Math.round(196.5 * 256), Math.round(14 * 256), Math.round(60.5 * 256), 0, 0); s.tick(0); run(s, 60);
+  s.cmd(1, Math.round(190.5 * 256), Math.round(14 * 256), Math.round(64.5 * 256), 0, 0); s.tick(0); run(s, 60);
   set(s, 196, 21, 64, 8); run(s, 45);
   return (g62(s).cairns & 2) !== 0;
 }
@@ -334,7 +335,7 @@ function answersSection() {
 // ---------------------------------------------------------------------------------------------------------------- the long night and the ending
 function lastSection() {
   section('the long night and the ending');
-  const lampRing = (s) => { for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; lamp(s, Math.round(128 + 10 * Math.cos(a)), 45, Math.round(128 + 10 * Math.sin(a))); lamp(s, Math.round(128 + 14 * Math.cos(a + Math.PI / 8)), 45, Math.round(128 + 14 * Math.sin(a + Math.PI / 8))); } };
+  const lampRing = lampRingAll;
   const out = {};
   for (const prepared of [false, true]) {
     const { s } = boot(CART); play(s); s.cmd(63, 15); s.tick(0);
@@ -403,7 +404,7 @@ function yearSection() {
   let sown = false, tried = 0, sn = null;
   for (let i = 0; i < W * W && !sown && tried < 12; i += 7) if (MAP.B[i] === 41 && MAP.H[i] >= 17) {
     sn = [i % W, MAP.H[i], (i / W) | 0]; tried++;
-    put(s, sn[0] + 0.5, sn[1] + 1, sn[2] + 0.5, 0, 0); s.cmd(4, 2, 64, 3); s.tick(0); s.cmd(6, 2); s.tick(0);
+    put(s, sn[0] + 2.5, MAP.H[(sn[2]) * W + sn[0] + 2] + 1, sn[2] + 0.5, 0, 0); s.cmd(4, 2, 64, 3); s.tick(0); s.cmd(6, 2); s.tick(0);
     s.cmd(66, sn[0], sn[1], sn[2]); s.tick(0);
     sown = get(s, sn[0], sn[1] + 1, sn[2]) === 44;
   }
@@ -525,13 +526,13 @@ function endToEnd() {
   st = s.tick(0);
   leg('the Peak plaza', 128, 119, 3, false);
   check(st.py / 256 > 40, 'run: the bot stands high on the Peak (y ' + (st.py / 256).toFixed(1) + ')');
-  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; lamp(s, Math.round(128 + 10 * Math.cos(a)), 45, Math.round(128 + 10 * Math.sin(a))); lamp(s, Math.round(128 + 14 * Math.cos(a + Math.PI / 8)), 45, Math.round(128 + 14 * Math.sin(a + Math.PI / 8))); }
+  lampRingAll(s);
   s.cmd(21, 600, 0); s.tick(0);
   set(s, 128, 49, 128, 8); run(s, 25);
   check(g62(s).last === 1, 'run: the Great cairn burns and the long night begins');
-  let i = 0; while (i < 16000 && !g62(s).won) { st = run(s, 60); i += 60; if (g62(s).fails) break; }
+  let i = 0; while (i < 16000 && !g62(s).won) { st = run(s, 60); i += 60; if (process.env.CL_DEBUG && i % 600 === 0) { const q = g62(s); console.log('  night ' + i + ' flame ' + q.flame + ' hostile ' + st.hostile + ' pos ' + (st.px / 256).toFixed(1) + ',' + (st.pz / 256).toFixed(1) + ' warm ' + q.warm); } if (g62(s).fails) break; }
   const g = g62(s);
-  check(g.won === 1 && g.fails === 0 && st.mode === 2, 'run: the flame held to dawn: the ending (' + (walked + i) + ' ticks in all, walked ' + walked + ', deaths ' + st.deaths + ')');
+  check(g.won === 1 && g.fails === 0 && st.mode === 2, 'run: the flame held to dawn: the ending (' + (walked + i) + ' ticks in all, walked ' + walked + ', deaths ' + st.deaths + ', flame ' + g.flame + ', fails ' + g.fails + ', last ' + g.last + ', won ' + g.won + ', mode ' + st.mode + ', hostile ' + st.hostile + ')');
   check(st.step === 12, 'run: the goal line reads THE SUN HOLDS');
 }
 

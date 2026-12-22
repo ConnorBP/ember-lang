@@ -43,6 +43,7 @@ const SCENES = require('./cairnlight_wide_scenes.cjs');
       if (sc.time !== undefined) { s.cmd(3, sc.time); s.tick(0); }
       (sc.crit || []).forEach((c) => { s.cmd(22, c[0], c[1], c[2], c[3]); s.tick(0); });
       (sc.give || []).forEach((g) => { s.cmd(4, g[0], g[1], g[2]); s.tick(0); });
+      (sc.cmds || []).forEach((c) => { s.cmd(...c); s.tick(0); });
       if (sc.done !== undefined) { s.cmd(7, sc.done, 0); s.tick(0); }
       if (sc.lit) { s.cmd(7, 63, 1); s.tick(0); }
       for (let i = 0; i < 12; i++) st = s.tick(0);       // settle onto the ground
