@@ -94,7 +94,7 @@ void fft(std::vector<std::complex<double>>& x) {
     const std::size_t n = x.size();
     for (std::size_t i = 1, j = 0; i < n; ++i) { std::size_t bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) std::swap(x[i], x[j]); }
     for (std::size_t len = 2; len <= n; len <<= 1) {
-        const double ang = -2.0 * M_PI / double(len);
+        const double ang = -2.0 * 3.14159265358979323846 / double(len);
         const std::complex<double> wl(std::cos(ang), std::sin(ang));
         for (std::size_t i = 0; i < n; i += len) {
             std::complex<double> w(1);
@@ -108,7 +108,7 @@ Fingerprint fingerprint(const std::vector<float>& y, int from, int to) {
     int segs = 0;
     for (int s = from; s + N <= to; s += N / 2) {
         std::vector<std::complex<double>> x(N);
-        for (int i = 0; i < N; ++i) x[std::size_t(i)] = double(y[std::size_t(s + i)]) * (0.5 - 0.5 * std::cos(2 * M_PI * i / N));
+        for (int i = 0; i < N; ++i) x[std::size_t(i)] = double(y[std::size_t(s + i)]) * (0.5 - 0.5 * std::cos(2 * 3.14159265358979323846 * i / N));
         fft(x);
         for (int k = 0; k < N / 2; ++k) power[std::size_t(k)] += std::norm(x[std::size_t(k)]);
         ++segs;

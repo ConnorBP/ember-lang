@@ -384,3 +384,8 @@
 4463	4711	1797968716428997337	examples/filter_plugin/fp_ui_test	d5b92e0eeffc3c52
 16	6290	1797968718004992966	examples/filter_plugin/CMakeFiles/cinderbox.dir/filter_screen.cpp.o	e58fa6ad453991c0
 6290	6520	1797968718236992322	VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so	3875eeb4b64c2413
+18	1624	1797969112643868603	examples/filter_plugin/CMakeFiles/fp_preset_test.dir/tests/preset_test.cpp.o	157b889718e081d8
+15	6978	1797969117995853042	examples/filter_plugin/CMakeFiles/cinderbox.dir/script_host.cpp.o	97f49112c4bc7b3c
+6978	7366	1797969118383851914	VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so	3875eeb4b64c2413
+23	8708	1797969119723848017	examples/filter_plugin/CMakeFiles/fp_preset_test.dir/script_host.cpp.o	706851a6a6319d7f
+8708	8935	1797969119943847377	examples/filter_plugin/fp_preset_test	e083c67dc4536241

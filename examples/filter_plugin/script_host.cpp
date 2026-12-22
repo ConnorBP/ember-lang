@@ -133,7 +133,13 @@ struct ScriptRunner::Impl {
 ScriptRunner::ScriptRunner() : m_(new Impl) {}
 ScriptRunner::~ScriptRunner() = default;
 
+// The compiler keeps a few lazily made global tables (src/types.cpp) that are not safe to start from two threads at once. Two
+// plugin instances in one music program each have a worker, so every compile in this module goes through one lock. (Running
+// compiled code needs none of it.)
+static std::mutex& compileLock() { static std::mutex m; return m; }
+
 std::unique_ptr<ScriptRunner> ScriptRunner::compile(const std::string& source, const std::string& path, std::string& error, int& errorLine) {
+    std::lock_guard<std::mutex> compileGuard(compileLock());
     errorLine = 0;
     if (source.empty()) { error = "THE FILE IS EMPTY"; return nullptr; }
     if (source.size() > kMaxScriptBytes_()) { error = "THE FILE IS TOO BIG"; return nullptr; }

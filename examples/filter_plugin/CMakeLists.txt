@@ -75,7 +75,7 @@ if(WIN32)
         LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win RUNTIME_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win)
     # one binary, no DLLs beyond what Windows itself has
     target_link_options(cinderbox PRIVATE -static -static-libgcc -static-libstdc++)
-    target_link_libraries(cinderbox PRIVATE user32 gdi32)
+    target_link_libraries(cinderbox PRIVATE user32 gdi32 shell32)
     set(FP_PLUGIN_FILE ${FP_VST3_ROOT}/Cinderbox.vst3)
 elseif(APPLE)
     enable_language(OBJCXX)
