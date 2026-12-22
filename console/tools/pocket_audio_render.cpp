@@ -10,7 +10,7 @@
 //                    pad + (tick - from)/60 s, render() in 512-frame callbacks every 512/rate s with
 //                    note_callback(512, simulated ns). The output is shifted so its anchor (the first record's start
 //                    frame: position + lead at the first queue) lands on the web render's start frame for that tick.
-//   --engine port    the measurement prototype of the web port (audio_parity/web_port.hpp), with audio.js's default
+//   --engine port    (plain notes only: the web_port prototype masks field 0 to the wave and does not model HOLD/SLIDE, plan_MUSIC_SLIDE 9) the measurement prototype of the web port (audio_parity/web_port.hpp), with audio.js's default
 //                    timing (each tick's records start at ceil128(T * sr) + 12 ms, as the offline web render) and
 //                    switches back to native behaviour per element: --osc table|blep|naive, --noise web|lfsr,
 //                    --env web|native, --level web|native, --master comp|clip|none, --no-tail, --no-krate,
@@ -130,7 +130,7 @@ void render_port(const Args& a, const std::vector<Tick>& ticks, size_t len, std:
         if (play > int64_t(len)) break;
         syn.render(&out[pos], &tap[pos], int(play - int64_t(pos)));
         pos = size_t(play);
-        for (size_t r = 0; r + 4 < t.recs.size(); r += 5) syn.note(t.recs[r], t.recs[r + 1], t.recs[r + 2], t.recs[r + 3], t.recs[r + 4], ts);
+        for (size_t r = 0; r + 4 < t.recs.size(); r += 5) syn.note(t.recs[r] & 7, t.recs[r + 1], t.recs[r + 2], t.recs[r + 3], t.recs[r + 4], ts);
     }
     if (pos < len) syn.render(&out[pos], &tap[pos], int(len - pos));
     if (steals) *steals = syn.steals;

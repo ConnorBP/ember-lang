@@ -1481,7 +1481,7 @@
       for (var s = 0; s < 16; s++) {
         var ch = s < row16.length ? row16.charAt(s) : '.', v = isNote(ch);
         if (v !== null) { cur = v; run = 1; out.push({ v: v, onset: true }); }
-        else if (ch === '.' && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false }); }
+        else if ((ch === '.' || ch === '~') && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false, slur: ch === '~' }); }
         else { cur = null; run = 0; out.push(null); }
       }
       return out;

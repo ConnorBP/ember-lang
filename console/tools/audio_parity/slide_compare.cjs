@@ -5,7 +5,8 @@
 // (pocket_audio_render --engine native). Every window is opened at that record's own start sample in each engine: the web's is
 // (play time + 12 ms) * rate, the native's is the first record's web start plus the exact tick offset (the native render is
 // shifted so its first record lands there). Both engines' outputs carry the compressor's 264-frame pre-delay, so --shift defaults to 0 (the web's pre-compressor tap is not used).
-//   node slide_compare.cjs --web W.wav --web-json W.json --native N.wav --probes slides.json [--shift 264] [--json out.json]
+//   node slide_compare.cjs --web W.wav --web-json W.json --native N.wav --native-starts N_starts.json --probes slides.json [--shift 0] [--json out.json]
+// (--native-starts is pocket_audio_render --starts: the native's own start sample per tick; without it the exact tick offset is used)
 // L1 pitch track within 15 cents at every 2 ms point after the first 2 ms of a probe; L2 RMS per probe within 0.5 dB;
 // L3 5 ms envelope distance over each continuation's joint window (-20 ms to +40 ms) at most 1.5 dB; L4 the joint level (minimum
 // 1 ms RMS across the joint over the 30 ms RMS before it) within 0.1 of the web's. Exit 1 if any check fails.
@@ -23,7 +24,8 @@ const webX = W.ch[0].subarray(shift), natX = N.ch[0];
 const playT = new Map(wj.plays.map((p) => [p[0], p[1]]));
 const webStart = (tick) => (playT.get(tick) + 0.012) * sr;
 const firstTick = P.probes[0].records[0].tick;
-const natStart = (tick) => webStart(firstTick) + (tick - firstTick) * sr / 60;
+const nst = opt('--native-starts', null) ? new Map(JSON.parse(fs.readFileSync(opt('--native-starts'), 'utf8'))) : null;
+const natStart = (tick) => (nst && nst.has(tick) ? nst.get(tick) : webStart(firstTick) + (tick - firstTick) * sr / 60);
 
 // rising zero crossings (linearly interpolated) of x - mean over the window, a period estimate per crossing: [{pos, hz}]
 function crossings(x0, a, b, fmax, smooth) {

@@ -1301,6 +1301,11 @@ section('palette_and_theme', () => {
     const g = sel(P, 'Glide ms');
     eq(g.value, '60', 'glide shows the default');
     g.value = '120'; P.dom.fire(g, 'change', {});
+    eq(sel(P, 'Glide ms').value, '120', 'the field keeps 120');
+    P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true });
+    eq(sel(P, 'Glide ms').value, '60', 'undo returns the Glide field to 60');
+    P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true, shiftKey: true });
+    eq(sel(P, 'Glide ms').value, '120', 'redo puts it back to 120');
     assert(M.printText(M.revoice(t0, { glide: 120 })).indexOf('glide 120') >= 0, 'printText writes the glide word');
     eq(M.revoice(t0, { glide: 5000 }).glide, 1000, 'glide clamps');
     return '(Slide tool key 4 and click, toggle, no-op, fix after erase, Glide field)';
