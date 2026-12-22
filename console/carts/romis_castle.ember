@@ -4057,6 +4057,102 @@ const HUB_ENTS_E: i64[25] = [
     20, EK_KITE, 4, 3, 188              // and a second one high, going west
 ];
 
+
+// ---- the wing's hooks (called only in rooms 20 and 21; see hub_rooms.ember) ----
+fn hub_e_enter(r: i64) {
+    g_hub_midy = 0;
+    if (r == 21) { gl_enter(); }
+}
+
+fn hub_e_tick() {
+    if (g_hub_room == 21) { gl_tick(); } else { hub_gate_tick(); }
+}
+
+// the gate: walking up to it shut says what it wants
+fn hub_gate_tick() {
+    if (gl_crest() || g_hub_msg_t > 0) { return; }
+    if (hub_px() >= 124 && hub_py() >= 80) { hub_msg(40); }
+}
+
+fn hub_e_draw() {
+    if (g_hub_room == 21) { gl_draw(); } else { gate_draw(); }
+}
+
+fn hub_e_up() -> bool {
+    if (g_hub_room == 20) {
+        if (hub_px() >= 120 && g_hub_ground && !gl_crest()) { ui_sfx_deny(); hub_note_open(41); return true; }
+        return false;
+    }
+    if (g_gl_st == GS_DONE) {
+        if (hub_px() + HB_W > 120 && hub_px() < 152 && g_hub_ground && hub_py() >= 104 - HB_H - 4) { hub_ending(); return true; }
+        return false;
+    }
+    return gl_lamp_up();
+}
+
+fn hub_e_bolt(bx: i64, by: i64) -> bool {
+    if (g_hub_room != 21) { return false; }
+    return gl_bolt(bx, by);
+}
+
+fn hub_e_toast(m: i64) {
+    if (m == 40) { ui_text_band("NEEDS A CREST", 5, AMBER); }
+    else if (m == 41) { ui_text_band("LIGHT A LAMP", 5, GLOW); }
+    else if (m == 42) { ui_text_band("STRIKE NOW", 5, FLAME); }
+    else if (m == 43) { ui_text_band("LAMP FADED", 5, AMBER); }
+    else if (m == 44) { ui_text_band("UP: TAKE SEAT", 5, GLOW); }
+}
+
+fn hub_e_note(m: i64) {
+    ui_panel(10, 28, 140, 74, STEEL);
+    ui_text_c("THE CROWN GATE", 34, GLOW);
+    ui_text_c("IT STAYS SHUT UNTIL ROMI", 48, FROST);
+    ui_text_c("HOLDS THE CASTLE CREST", 57, FROST);
+    ui_text_c("THE BELL IN THE BELFRY", 70, FOG);
+    ui_text_c("KEEPS IT, ABOVE BELL CROWN", 79, FOG);
+    ui_text_c("A: OK", 92, STEEL);
+}
+
+fn hub_e_kinds() {
+    let kt: u8[] = g_hub_kt[..];
+    kt[113] = 20 as u8;      // q: the Crown Gate (no sprite: hub_e_draw draws it)
+}
+
+fn hub_e_solid() -> i64 {
+    return gl_crest() ? 0 : (1 << 20);      // the gate is a wall until the Castle Crest is held
+}
+
+// ---- drawing: F1's gate ----
+fn gate_draw() {
+    let open: bool = gl_crest();
+    color(DUSK);
+    rect(134, 102, 20, 34);
+    color(open ? CINDER : SLATE);
+    rect(136, 104, 16, 32);
+    if (open) {
+        color(AMBER);
+        rect(138, 108, 12, 28);
+        color(GLOW);
+        rect(141, 112, 6, 24);
+        color(SPARK);
+        rect(143, 118, 2, 18);
+    } else {
+        color(STEEL);
+        for (let mut i: i64 = 0; i < 4; i += 1) { rect(138 + i * 4, 106, 2, 30); }
+        color(AMBER);
+        rect(136, 110, 16, 2);
+        rect(136, 128, 16, 2);
+    }
+    color(MIST);
+    rect(134, 102, 20, 2);
+    ui_gift_socket(139, 114, open);      // the crest's socket: dull until the Castle Crest is held, then lit
+}
+
+// --- end import: hub_rooms_e.ember ---
+// --- begin import: hub_gloam.ember ---
+// ROMI'S CASTLE - the Gloam (the Crown's boss, F2 Throne): the state machine, the dust, the lamps and the stun, the last strike. Part of wing E (hub_rooms_e.ember has the rooms and the hooks).
+// Rules in the header of hub_rooms_e.ember. States GS_*; the Gloam's body is a centre (g_gl_x, g_gl_y) in room px; its dust is a pool of 8 motes.
+
 // ---- the Gloam ----
 const SCENE_END: i64 = 2;           // the ending scene (g_scene): the light returns, the finished card, the teaser
 const SCR_END: i64 = 40;            // (kept: hub_core names it; the ending is a scene now)
@@ -4443,98 +4539,9 @@ fn hub_ending() {
     mode_enter(M_SCENE, SCENE_END);
 }
 
-// ---- the wing's hooks (called only in rooms 20 and 21; see hub_rooms.ember) ----
-fn hub_e_enter(r: i64) {
-    g_hub_midy = 0;
-    if (r == 21) { gl_enter(); }
-}
-
-fn hub_e_tick() {
-    if (g_hub_room == 21) { gl_tick(); } else { hub_gate_tick(); }
-}
-
-// the gate: walking up to it shut says what it wants
-fn hub_gate_tick() {
-    if (gl_crest() || g_hub_msg_t > 0) { return; }
-    if (hub_px() >= 124 && hub_py() >= 80) { hub_msg(40); }
-}
-
-fn hub_e_draw() {
-    if (g_hub_room == 21) { gl_draw(); } else { gate_draw(); }
-}
-
-fn hub_e_up() -> bool {
-    if (g_hub_room == 20) {
-        if (hub_px() >= 112 && g_hub_ground && !gl_crest()) { ui_sfx_deny(); hub_note_open(41); return true; }
-        return false;
-    }
-    if (g_gl_st == GS_DONE) {
-        if (hub_px() + HB_W > 120 && hub_px() < 152 && g_hub_ground && hub_py() >= 104 - HB_H - 4) { hub_ending(); return true; }
-        return false;
-    }
-    return gl_lamp_up();
-}
-
-fn hub_e_bolt(bx: i64, by: i64) -> bool {
-    if (g_hub_room != 21) { return false; }
-    return gl_bolt(bx, by);
-}
-
-fn hub_e_toast(m: i64) {
-    if (m == 40) { ui_text_band("NEEDS A CREST", 5, AMBER); }
-    else if (m == 41) { ui_text_band("LIGHT A LAMP", 5, GLOW); }
-    else if (m == 42) { ui_text_band("STRIKE NOW", 5, FLAME); }
-    else if (m == 43) { ui_text_band("LAMP FADED", 5, AMBER); }
-    else if (m == 44) { ui_text_band("UP: TAKE SEAT", 5, GLOW); }
-}
-
-fn hub_e_note(m: i64) {
-    ui_panel(10, 28, 140, 74, STEEL);
-    ui_text_c("THE CROWN GATE", 34, GLOW);
-    ui_text_c("IT STAYS SHUT UNTIL ROMI", 48, FROST);
-    ui_text_c("HOLDS THE CASTLE CREST", 57, FROST);
-    ui_text_c("THE BELL IN THE BELFRY", 70, FOG);
-    ui_text_c("KEEPS IT, ABOVE BELL CROWN", 79, FOG);
-    ui_text_c("A: OK", 92, STEEL);
-}
-
-fn hub_e_kinds() {
-    let kt: u8[] = g_hub_kt[..];
-    kt[113] = 20 as u8;      // q: the Crown Gate (no sprite: hub_e_draw draws it)
-}
-
-fn hub_e_solid() -> i64 {
-    return gl_crest() ? 0 : (1 << 20);      // the gate is a wall until the Castle Crest is held
-}
-
-// ---- drawing: F1's gate ----
-fn gate_draw() {
-    let open: bool = gl_crest();
-    color(DUSK);
-    rect(134, 102, 20, 34);
-    color(open ? CINDER : SLATE);
-    rect(136, 104, 16, 32);
-    if (open) {
-        color(AMBER);
-        rect(138, 108, 12, 28);
-        color(GLOW);
-        rect(141, 112, 6, 24);
-        color(SPARK);
-        rect(143, 118, 2, 18);
-    } else {
-        color(STEEL);
-        for (let mut i: i64 = 0; i < 4; i += 1) { rect(138 + i * 4, 106, 2, 30); }
-        color(AMBER);
-        rect(136, 110, 16, 2);
-        rect(136, 128, 16, 2);
-    }
-    color(MIST);
-    rect(134, 102, 20, 2);
-    pal(6, open ? TIDE : SLATE);
-    spr(15, 139, 114, 0);
-    palreset();
-    if (open) { color(SPARK); rect(142, 117, 3, 3); }
-}
+// --- end import: hub_gloam.ember ---
+// --- begin import: hub_gloam_draw.ember ---
+// ROMI'S CASTLE - drawing the Throne room's actors: the throne, the lamps and their beam, the dust, the great grey owl and the small one it becomes (rects only: the sprite slots are full).
 
 // ---- drawing: F2 ----
 fn gl_draw() {
@@ -4748,6 +4755,10 @@ fn gl_small_owl(cx: i64, cy: i64) {
     color(FLAME);
     rect(cx - 1, cy - 2, 2, 1);
 }
+
+// --- end import: hub_gloam_draw.ember ---
+// --- begin import: hub_crown_art.ember ---
+// ROMI'S CASTLE - the Crown's art: the zone's stone and the decor of the sprite slots 32..39 (plain sprite text).
 
 // ---- the Crown's art: the stone, and the decor of slots 32..39 for the chars 1..8 ----
 fn hub_art_crown() {
@@ -4997,6 +5008,10 @@ aaacaaaaaaacaaaaaaacaaaaaaacaaaa
     kl[56] = 1 as u8;       // 8 a slit window
 }
 
+// --- end import: hub_crown_art.ember ---
+// --- begin import: hub_ending.ember ---
+// ROMI'S CASTLE - the ending scenes (SCENE_END, entered through mode_enter(M_SCENE, SCENE_END) by hub_ending): the light returns, the finished card, the teaser of the next tale.
+
 // ---- the ending: SCENE_END (the light returns, the finished card, the teaser), pages of A ----
 fn end_scene_tick() {
     g_scene_t += 1;
@@ -5086,7 +5101,7 @@ fn end_draw_teaser() {
     ui_text_c("COMES NEXT", 101, FOG);
     if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 110, STEEL); }
 }
-// --- end import: hub_rooms_e.ember ---
+// --- end import: hub_ending.ember ---
 // --- begin import: hub_physics.ember ---
 // ROMI'S CASTLE - the hub's physics: Romi's run, jump, coyote time, jump buffer, corner nudge, and the four abilities (plan 2.3).
 // Abilities exist in code and are granted by the save bits (SAV_PROGRESS bits 0..3); shrines grant Flutter and Glide in step 2a (Dash and Hover have none yet).
