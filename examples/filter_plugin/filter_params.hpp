@@ -10,7 +10,8 @@
 
 namespace fp {
 
-enum : std::uint32_t { kBypass = 1, kInput = 2, kOutput = 3, kMix = 4, kQuality = 5 };
+enum : std::uint32_t { kBypass = 1, kInput = 2, kOutput = 3, kMix = 4, kQuality = 5,
+       kLimOn = 6, kCeiling = 7, kRelease = 8 };   // the output safety stage (plan, addendum 2)
 enum : std::uint32_t {
     kFilter = 0, kCutoff = 1, kReso = 2, kDrive = 3, kLevel = 4,
     kHowlMode = 100, kHowlCharacter = 101, kHowlHpCutoff = 102, kHowlHpPeak = 103,
@@ -26,7 +27,7 @@ constexpr int kSlots = 2;
 enum : int { kFilterEmpty = 0, kFilterHowl = 1, kFilterCascade = 2, kFilterPrism = 3, kFilterSquelch = 4, kFilterMyScript = 63, kFilterPositions = 64 };
 enum : int { kQualityAuto = 0, kQualityEco = 1, kQualityGood = 2 };
 
-const shell::ParamList& params();                 // the 51 parameters, in the order the host lists them
+const shell::ParamList& params();                 // the 54 parameters, in the order the host lists them
 std::size_t paramIndex(std::uint32_t id);         // params().size() when unknown
 
 // One link from a slot parameter to a script parameter, by the script's name.

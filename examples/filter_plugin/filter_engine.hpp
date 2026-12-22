@@ -1,7 +1,7 @@
 // filter_engine.hpp - the audio engine of the filter plugin: two filter slots in series, click-free switching,
 // constant latency, silence handling. No allocation, lock or wait in process(); everything is made in activate().
 //
-//   in -> input gain -> [slot A] -> [slot B] -> output gain -> mix with the dry signal -> bypass -> out
+//   in -> input gain -> [slot A] -> [slot B] -> output gain -> mix with the dry signal -> bypass -> safety stage -> out
 //
 // Rules the tests pin:
 //  * Output depends only on the input samples and the parameter values, never on how the host cut the blocks.
@@ -15,6 +15,7 @@
 
 #include "aot_info.hpp"
 #include "filter_params.hpp"
+#include "safety_limiter.hpp"
 
 #include <array>
 #include <atomic>
@@ -25,7 +26,8 @@
 namespace fp {
 
 inline constexpr int kSlotLatency = 35;
-inline constexpr int kTotalLatency = kSlots * kSlotLatency;
+inline constexpr int kFilterLatency = kSlots * kSlotLatency;                      // the two filter slots, and the dry path
+inline constexpr int kTotalLatency = kFilterLatency + shell::SafetyLimiter::kLatency;   // what the host is told
 inline constexpr int kChunk = 512;      // internal chunk: bigger host blocks are cut into pieces
 
 class Engine {
@@ -53,6 +55,11 @@ public:
     // diagnostics, readable from any thread
     std::uint64_t trapCount() const noexcept { return traps_.load(std::memory_order_relaxed); }
     bool asleep() const noexcept { return asleep_.load(std::memory_order_relaxed); }
+    // the safety stage (shell/safety_limiter.hpp)
+    double gainReductionDb() const noexcept { return safety_.gainReductionDb(); }
+    bool safetyTripped() const noexcept { return safety_.tripped(); }
+    std::uint64_t nonFiniteCount() const noexcept { return safety_.nonFiniteCount(); }
+    void safetyReset() noexcept { safety_.requestReset(); }
     int activeFilter(int slot) const noexcept { return shownType_[slot].load(std::memory_order_relaxed); }
 
     struct Impl;
@@ -61,6 +68,7 @@ private:
     template <class T> void runChunk(const T* const* in, T* const* out, int n) noexcept;
 
     std::unique_ptr<Impl> impl_;
+    shell::SafetyLimiter safety_;
     bool active_ {false};
     int channels_ {2};
     double sr_ {48000.0};

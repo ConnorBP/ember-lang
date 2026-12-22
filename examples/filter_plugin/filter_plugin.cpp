@@ -178,7 +178,9 @@ public:
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override { handler_ = h; return kResultOk; }
     IPlugView* PLUGIN_API createView(FIDString name) override {
         if (!name || std::strcmp(name, "editor") != 0) return nullptr;
-        return new shell::ShellView(makeFilterScreen(*this));       // starts with one reference, which is the host's
+        auto* v = new shell::ShellView(makeFilterScreen(*this));     // starts with one reference, which is the host's
+        v->hold(static_cast<IComponent*>(this));                      // the view keeps the plugin alive: a host may release the plugin first
+        return v;
     }
 
     // ---- ParamPort (the editor's way to edit parameters)
@@ -192,6 +194,9 @@ public:
     }
     void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); }
     double meter() override { return level_.load(std::memory_order_relaxed); }
+    double reductionDb() override { return engine_.gainReductionDb(); }
+    bool safetyTripped() override { return engine_.safetyTripped(); }
+    void safetyReset() override { engine_.safetyReset(); }
 
 private:
     tresult loadFrom(IBStream* s) {

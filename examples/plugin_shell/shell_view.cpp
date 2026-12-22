@@ -15,6 +15,8 @@ ShellView::ShellView(std::unique_ptr<Screen> screen) : screen_(std::move(screen)
 
 ShellView::~ShellView() {
     if (attached_) removed();
+    screen_.reset();                       // the screen uses what is held, so it goes first
+    if (held_) held_->release();
     --g_liveViews;
 }
 

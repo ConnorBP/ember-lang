@@ -80,6 +80,8 @@ public:
     tresult PLUGIN_API renderNow() override;
     int32 PLUGIN_API frames() override { return frames_; }
     int32 PLUGIN_API pixelSize() override { return pixel_; }
+    // keep an object (the plugin whose parameters the screen edits) alive as long as this view lives
+    void hold(FUnknown* u) { if (u) u->addRef(); held_ = u; }
     int32 PLUGIN_API liveViews() override;
     int32 PLUGIN_API liveBackends() override;
 
@@ -99,6 +101,7 @@ private:
     void render();
 
     std::atomic<uint32> refs_ {1};
+    FUnknown* held_ {nullptr};
     std::unique_ptr<Screen> screen_;
     std::unique_ptr<Backend> backend_;
     IPlugFrame* frame_ {nullptr};

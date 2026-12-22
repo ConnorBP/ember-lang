@@ -786,3 +786,59 @@ The user: "make sure we have a safety limiter on the output in case of glitches.
 - **Tests, with controls:** NaN, infinity, 1e30, a full-scale square burst, sudden +40 dB, a runaway filter and a user script that returns garbage, at every block size,
   mono and stereo: the output never exceeds the ceiling and never clicks. A quiet mix passes unchanged. The tests fail when the limiter is bypassed.
 - **It belongs to the shared shell,** so the music generator plugin gets the same one.
+
+## Build status (2026-12-22, branch `feat/filter-plugin`): P0 and P1 done, P2 as a test screen
+
+**Built and in CI.** The plugin is `Cinderbox` (decision D1 default; vendor "Ember", class id fixed in `filter_plugin.cpp`). Files:
+
+| Place | What |
+|---|---|
+| `examples/filter_plugin/aot/` | the generator `ember_aot`, the instance runner, the four generated tables (3.4) |
+| `examples/filter_plugin/` | `filter_params`, `filter_engine`, `filter_state`, `filter_screen`, `filter_plugin` (component and factory) |
+| `examples/plugin_shell/` | the shared shell: `shell_params.hpp` (parameter list, curves, text), `shell_canvas` (320x288 8-bit canvas, console palette and font), `shell_view` plus one backend per system (`_win32`, `_cocoa`, `_x11`), `safety_limiter.hpp`, `vst3_view_abi.hpp` (IPlugView and friends) |
+| `examples/plugin_shell/host/` | the test host `plugin_host` (shared core, one platform file per system) |
+| `.github/workflows/filter-plugin.yml` | Windows x64, macOS arm64, macOS Intel (advisory), Linux, and Linux under ASan+UBSan and TSan |
+
+The filter plugin is one user of the shell; the second plugin (instrument) will bring its own screen, parameter list and engine. The shell knows no
+filter. What the instrument still needs and the shell does not yet have: an event bus in `Plugin` (no audio input, `IEventList`), and the music
+program's tempo and play position from `ProcessContext` (the header carries the fields since W8).
+
+**One package, two plugins: two `.vst3` bundles, not one bundle with two entries.** Reason: an enabled or blocked plugin is a per-file switch in the
+three hosts' plugin managers (Cakewalk's scan results and Cubase's blocklist list files; FL Studio lists files), a crash while loading one file then
+cannot take the other with it, and each plugin has its own state and its own window code. This is a judgement from how the three programs present
+plugins, not something tested: neither host is installed here, and the hand test in 8.4 must confirm that both files show up. On Windows each is a
+single file, `Cinderbox.vst3`; on macOS each is a bundle.
+
+**Header fixes (W1, W2, W8) are in `vst3_abi.hpp`** and nothing else changed: `kIsBypass` is `1 << 16`, `kIsProgramChange` `1 << 15`, `kIsHidden` `1 << 4`; the
+Windows `tresult` values are the HRESULTs; `ProcessContext` has the chord, SMPTE sub-frame offset and frame-rate fields. The values were written from memory
+of the public interface description, no file of Steinberg's SDK or of VSTGUI was copied; the outside checks (Steinberg's validator, pluginval) run in CI
+and their logs are uploaded.
+
+**Parameter list: 54, ids fixed.** Global 1 Bypass, 2 Input, 3 Output, 4 Mix, 5 Quality, 6 Limiter, 7 Ceiling, 8 Release; slot A 1000 + n, slot B 2000 + n
+with n = 0 Filter, 1 Cutoff, 2 Resonance, 3 Drive, 4 Level, 100 to 103 Howl (Mode, Character, HP Cutoff, HP Peak), 200 and 201 Cascade (Mode, Comp), 300 and
+301 Prism (Mode, Morph), 401 and 402 Squelch (Comp, Thin), 900 to 907 Knob 1 to 8. The committed golden list is `examples/filter_plugin/params.golden`; the host fails
+when a line of it is changed or missing.
+
+**Safety stage (addendum 2), built.** `shell/safety_limiter.hpp`, the last thing in the chain. A guard that turns non-finite samples into silence (always on);
+a look-ahead peak limiter (65-sample window, 64 samples of latency, stereo-linked, linear release, sample peak: a -1 dBFS ceiling leaves the room an
+inter-sample peak needs and oversampled detection would cost more than it gives); a DC servo that takes out a constant offset after 0.3 s; a runaway guard
+(more than 12 dB over the ceiling for 0.4 s fades the output to silence over 50 ms, and it returns after 1 s of sane input or when the user clicks the SAFETY
+mark). Parameters 6 to 8. **Latency is constant at 134 samples** (70 of the filters, 64 of the stage) with the limiter on or off: a latency that changes at run
+time needs a restart request that the three hosts handle in different ways, so it is kept fixed. In bypass the limiter and the servo rest (bypass stays
+transparent) and the guard stays on. Not built: a user script that returns garbage (own scripts are P3); the same stage follows them.
+
+**What the host tests pin** (`plugin_host`, 118 checks on Linux): scan, parameter validity, golden list, mono and stereo, 32 and 64 bit, 22.05 to 192 kHz, block
+sizes 1 to 4096, split invariance (any cut gives the same bytes), switching without a step (with a control that must fire), constant latency and exact delay
+at Mix 0 and bypass, silence rules, state round trip, unknown chunks, damaged states, bit-identity of each filter through the plugin against the script on the JIT
+(shifted by the latency), concurrency, leaks, the view (size, scale, resize, mouse, keys, drag closed mid-edit, reopen 200 times, two windows, a view that
+outlives its plugin, live-object counts) and the safety stage with controls.
+
+**Findings.**
+1. Windows (MSYS2 MinGW) and macOS arm64 run the generated code bit-identical to the JIT (`fp_aot_equal`); code sizes differ by system, so the hashes differ by
+   processor type and compiler path and are printed per run, not compared across.
+2. Intel macOS cannot link `libember` on this branch: the engine's x86-64 entry thunks exist only for Linux and Windows ("symbol(s) not found for architecture
+   x86_64", `ember_keyed_*_thunk`). The job is advisory. A plugin-own thunk would not help while `engine.cpp` still wants those symbols; this needs a `src/` change.
+3. macOS Cocoa: `NSTrackingArea` retains its owner, so the first version of the view leaked every closed editor; fixed by removing the areas on detach.
+   macOS frees closed window objects late, so the byte-count check is informational there and the exact object counts (live views and native windows) decide.
+4. Windows: `WM_MOUSELEAVE` arrives at once when a test sends a move without the real pointer there; the key-over-the-window rule is correct, the test sends the move
+   last.

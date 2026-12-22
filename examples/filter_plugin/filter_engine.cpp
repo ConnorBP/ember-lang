@@ -13,7 +13,7 @@ namespace fp {
 namespace {
 
 constexpr int kPadRing = 64;       // >= kSlotLatency
-constexpr int kDryRing = 128;      // >= kTotalLatency
+constexpr int kDryRing = 128;      // >= kFilterLatency
 constexpr std::int64_t kBudget = 1LL << 44;   // built-in filters are trusted: the budget only stops a bug
 
 template <class T> struct Ring {
@@ -97,6 +97,7 @@ bool Engine::activate(double sampleRate, int channels) {
     m.warmN = std::max(1, int(0.005 * sr_));
     m.fadeN = std::max(1, int(0.020 * sr_));
     m.quiet = 0; m.lastPeak = 0;
+    safety_.prepare(sr_, channels_);
     for (int s = 0; s < kSlots; ++s) {
         Impl::Slot& sl = m.slot[s];
         sl.phase = Impl::Phase::Steady;
@@ -143,6 +144,7 @@ void Engine::setNormalized(std::size_t index, double norm) noexcept {
     case kInput: m.gIn.set(dbToLin(p)); return;
     case kOutput: m.gOut.set(dbToLin(p)); return;
     case kMix: m.mix.set(p * 0.01); return;
+    case kLimOn: case kCeiling: case kRelease: return;       // read by the safety stage each chunk
     default: break;
     }
     // quality or a slot parameter
@@ -150,7 +152,7 @@ void Engine::setNormalized(std::size_t index, double norm) noexcept {
     const int q = int(plain_[paramIndex(kQuality)]);
     const bool eco = q == kQualityEco || (q == kQualityAuto && !autoGood);
     for (int s = 0; s < kSlots; ++s) {
-        const std::size_t base = 5 + std::size_t(s) * kSlotParamCount;
+        const std::size_t base = paramIndex(slotId(s, 0));
         for (std::size_t k = 0; k < kSlotParamCount; ++k) m.slot[s].plain[k] = plain_[base + k];
         int t = int(m.slot[s].plain[0]);
         if (t < 0 || t > kFilterSquelch) t = 0;           // "My script" and the reserved positions: nothing yet
@@ -209,7 +211,7 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
     {
         Ring<T>& dr = dryRing<T>(m);
         const T* ip[2] = {in[0], nch > 1 ? in[1] : in[0]};
-        delayThrough<T>(dr, kDryRing, kTotalLatency, nch, ip, d70, n);
+        delayThrough<T>(dr, kDryRing, kFilterLatency, nch, ip, d70, n);
     }
     // input gain (smoothed per sample; exactly 1.0 stays exact)
     bool silentIn = true;
@@ -310,20 +312,27 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
         }
     }
 
-    // output gain, mix, bypass
+    // output gain, mix, bypass, then the safety stage (its settings come from the parameters; in bypass the limiter and
+    // the DC servo rest so the plugin is transparent, the non-finite guard stays on)
+    safety_.set(plain_[paramIndex(kLimOn)] >= 0.5 && m.byp.tgt < 0.5, plain_[paramIndex(kCeiling)], plain_[paramIndex(kRelease)]);
     double peak = 0;
     for (int i = 0; i < n; ++i) {
         const double go = m.gOut.step(m.smoothA), mx = m.mix.step(m.smoothA), by = m.byp.step(m.smoothA);
         const bool exact = go == 1.0 && mx == 1.0 && by == 0.0;
+        T fr[2] = {T(0), T(0)}, fo[2] = {T(0), T(0)};
         for (int c = 0; c < nch; ++c) {
             T wet = sleeping ? T(0) : cur[c][i];
-            if (exact) { out[c][i] = wet; }
+            if (exact) { fr[c] = wet; }
             else {
                 const double w = double(wet) * go;
                 const double mixed = w * mx + double(d70[c][i]) * (1.0 - mx);
-                out[c][i] = T(mixed * (1.0 - by) + double(d70[c][i]) * by);
+                fr[c] = T(mixed * (1.0 - by) + double(d70[c][i]) * by);
             }
-            peak = std::max(peak, std::fabs(double(out[c][i])));
+        }
+        safety_.frame<T>(fr, fo);
+        for (int c = 0; c < nch; ++c) {
+            out[c][i] = fo[c];
+            peak = std::max(peak, std::fabs(double(fo[c])));
         }
     }
     m.lastPeak = peak;

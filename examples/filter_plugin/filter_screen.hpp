@@ -15,6 +15,9 @@ public:
     virtual void set(std::size_t index, double norm) = 0;
     virtual void end(std::size_t index) = 0;
     virtual double meter() { return 0.0; }       // output level 0..1, for the flame
+    virtual double reductionDb() { return 0.0; } // gain the safety limiter takes off now (>= 0)
+    virtual bool safetyTripped() { return false; }  // the runaway guard has faded the output
+    virtual void safetyReset() {}                // the user clicked the SAFETY mark
 };
 
 std::unique_ptr<shell::Screen> makeFilterScreen(ParamPort& port);

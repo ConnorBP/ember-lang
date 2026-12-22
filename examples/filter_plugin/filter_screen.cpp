@@ -27,6 +27,7 @@ public:
         for (int i = 0; i < 4; ++i) { knobIdx_[i] = paramIndex(slotId(0, ids[i])); knobRect_[i] = {16 + i * 76 + 6, 150, 56, 70}; }
         filterIdx_ = paramIndex(slotId(0, kFilter));
         mixIdx_ = paramIndex(kMix); qualIdx_ = paramIndex(kQuality); bypIdx_ = paramIndex(kBypass);
+        limIdx_ = paramIndex(kLimOn); limRect_ = {236, 6, 76, 16}; grRect_ = {236, 26, 76, 8}; safeRect_ = {160, 6, 68, 28};
         mixRect_ = {16, 236, 92, 22}; qualRect_ = {116, 236, 92, 22}; bypRect_ = {216, 236, 88, 22};
     }
 
@@ -51,6 +52,20 @@ public:
             c.text(r.x + (r.w - Canvas::textWidth(n, 2)) / 2, r.y + 58, n, on ? kCream : kSilver, 2);
         }
         for (int i = 0; i < 4; ++i) knob(c, i);
+        {   // the safety stage: on/off, the gain it takes off now, and the SAFETY mark when the runaway guard has acted
+            const bool on = port_.get(limIdx_) >= 0.5;
+            button(c, limRect_, on ? "LIMIT ON" : "LIMIT OFF", hover_ == 23, false);
+            c.rect(grRect_.x, grRect_.y, grRect_.w, grRect_.h, kNight);
+            c.frame(grRect_.x, grRect_.y, grRect_.w, grRect_.h, kSlate, 1);
+            const int w = int(std::lround(std::min(1.0, port_.reductionDb() / 12.0) * (grRect_.w - 2)));
+            if (w > 0) c.rect(grRect_.x + 1, grRect_.y + 1, w, grRect_.h - 2, kAmber);
+            if (port_.safetyTripped() && std::fmod(t, 0.8) < 0.5) {
+                c.rect(safeRect_.x, safeRect_.y, safeRect_.w, safeRect_.h, kBlood);
+                c.frame(safeRect_.x, safeRect_.y, safeRect_.w, safeRect_.h, kRed, 1);
+                c.text(safeRect_.x + 6, safeRect_.y + 4, "SAFETY", kCream, 2);
+                c.text(safeRect_.x + 6, safeRect_.y + 16, "CLICK", kCream, 1);
+            }
+        }
         button(c, mixRect_, "MIX " + shortValue(mixIdx_), hover_ == 20);
         button(c, qualRect_, "QUAL " + shortValue(qualIdx_), hover_ == 21);
         button(c, bypRect_, port_.get(bypIdx_) >= 0.5 ? "BYPASS ON" : "BYPASS", hover_ == 22, port_.get(bypIdx_) >= 0.5);
@@ -75,6 +90,8 @@ public:
         for (int i = 0; i < 4; ++i) if (knobRect_[i].has(x, y)) { hover_ = 10 + i; help_ = helps[i]; }
         if (mixRect_.has(x, y)) { hover_ = 20; help_ = "MIX: DRY AND FILTERED TOGETHER"; }
         if (qualRect_.has(x, y)) { hover_ = 21; help_ = "QUALITY: CLICK TO CHANGE"; }
+        if (limRect_.has(x, y)) { hover_ = 23; help_ = "LIMIT: CEILING FOR THE OUTPUT"; }
+        if (safeRect_.has(x, y) && port_.safetyTripped()) { hover_ = 24; help_ = "RUNAWAY MUTED. CLICK TO RESUME"; }
         if (bypRect_.has(x, y)) { hover_ = 22; help_ = "BYPASS: HEAR THE SOUND UNFILTERED"; }
     }
 
@@ -95,6 +112,8 @@ public:
                 port_.begin(knobIdx_[i]);
                 return;
             }
+        if (limRect_.has(x, y)) { port_.begin(limIdx_); port_.set(limIdx_, port_.get(limIdx_) >= 0.5 ? 0.0 : 1.0); port_.end(limIdx_); return; }
+        if (safeRect_.has(x, y) && port_.safetyTripped()) { port_.safetyReset(); return; }
         if (qualRect_.has(x, y)) { setList(qualIdx_, (int(std::lround(port_.get(qualIdx_) * 2)) + 1) % 3, 3); return; }
         if (bypRect_.has(x, y)) { port_.begin(bypIdx_); port_.set(bypIdx_, port_.get(bypIdx_) >= 0.5 ? 0.0 : 1.0); port_.end(bypIdx_); return; }
         if (mixRect_.has(x, y)) {
@@ -198,7 +217,8 @@ private:
 
     ParamPort& port_;
     Rect carts_[4], knobRect_[4], mixRect_, qualRect_, bypRect_;
-    std::size_t knobIdx_[4], filterIdx_, mixIdx_, qualIdx_, bypIdx_;
+    std::size_t knobIdx_[4], filterIdx_, mixIdx_, qualIdx_, bypIdx_, limIdx_;
+    Rect limRect_, grRect_, safeRect_;
     int hover_ {-1}, drag_ {-1}, dragY_ {0};
     bool mixDrag_ {false};
     double dragStart_ {0};

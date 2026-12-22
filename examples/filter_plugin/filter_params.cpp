@@ -58,6 +58,9 @@ shell::ParamList buildList() {
     l.add(mk(kOutput, "Output", "dB", Curve::Linear, -24, 12, 0));
     l.add(mk(kMix, "Mix", "%", Curve::Linear, 0, 100, 100));
     l.add(mk(kQuality, "Quality", "", Curve::List, 0, 2, 0, 2, {"Auto", "Eco", "Good"}));
+    l.add(mk(kLimOn, "Limiter", "", Curve::Toggle, 0, 1, 1, 1, {"Off", "On"}));
+    l.add(mk(kCeiling, "Ceiling", "dB", Curve::Linear, -12, 0, -1));
+    l.add(mk(kRelease, "Release", "ms", Curve::Log, 10, 1000, 100));
     for (int slot = 0; slot < kSlots; ++slot) {
         const char* tag = slot == 0 ? "A" : "B";
         for (const auto& sp : slotSpecs()) {

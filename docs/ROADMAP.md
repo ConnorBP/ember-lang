@@ -2584,3 +2584,7 @@ The user, 2026-12-22: "I want you to bundle all of our cool filters we made into
 6. **Largest open risk: speed.** Stereo at 48 kHz costs 18 to 36% of one core of a Ryzen 7700X at full quality. Release gate: at most 8%, or Eco as the default. This depends on the JIT work on `feat/wasm-backend`.
 
 **Order:** P0 (header fixes, generator, CI on three systems), P1 (engine), P2 (window and menu), P3 (code side), P4 (Windows package, version 1.0), P5 (macOS), P6 (second slot's page, installer, signing), P7 (editor in the window). Decisions D1 to D7 for the user are in plan section 11.
+
+## Filter plugin build status: Cinderbox P0 to P2 (2026-12-22)
+
+Branch `feat/filter-plugin`; details in `docs/planning/plan_FILTER_PLUGIN.md` ("Build status"). Done: the ahead-of-time generator `ember_aot` (bit-identical to the JIT on Linux x64, Windows x64 and macOS arm64, CI), the combined plugin `Cinderbox` (four filters, two slots in series, 54 parameters with fixed ids, state, click-free switching, constant latency 134), the shared window shell with Win32, Cocoa and X11 backends and a test screen, the output safety stage (guard, limiter, DC servo, runaway guard), the test host `plugin_host` and its own CI workflow (Windows, macOS arm64, Linux, sanitizers). Open: Intel macOS needs x86-64 entry thunks in `src/` (advisory job); the menu as an Ember script and presets (P2 remainder), the code side (P3), the speed gate (P4), real-host hand tests in Cakewalk, Cubase and FL Studio, the macOS hardened-runtime result, the second plugin (instrument) on the same shell.

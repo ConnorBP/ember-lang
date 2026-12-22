@@ -51,6 +51,7 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 // ---------------------------------------------------------------------------------------------------- reporting
+static constexpr int kFilterLat = 70, kLimLat = 64, kLat = kFilterLat + kLimLat;
 static const double kPi = 3.14159265358979323846;
 static int g_pass = 0, g_fail = 0, g_skip = 0;
 static std::string g_out = ".";
@@ -480,7 +481,7 @@ static void testAudio(Ctx& c) {
         if (!p.setup(ch, sr, 4096, f64)) { ++bad; why = "setup " + std::to_string(ch) + "ch " + std::to_string(sr); p.destroy(); continue; }
         Buf out(1, 1, false);
         if (!runNoise(p, c.quick ? 0.15 : 0.4, 5, all, out)) { ++bad; why = "non-finite or failed: " + std::to_string(ch) + "ch " + (f64 ? "f64 " : "f32 ") + std::to_string(sr); }
-        check(p.proc->getLatencySamples() == 70, "audio: latency is the constant 70", std::to_string(p.proc->getLatencySamples()));
+        check(p.proc->getLatencySamples() == std::uint32_t(kLat), "audio: latency is the constant " + std::to_string(kLat) + " (two filter slots of 35 and the safety stage's 64)", std::to_string(p.proc->getLatencySamples()));
         p.destroy();
     }
     check(bad == 0, "audio: " + std::to_string(cells) + " combinations of mono/stereo, 32/64 bit, sample rate 22.05..192 kHz, blocks 1..4096 give finite output", why);
@@ -621,7 +622,7 @@ static void testSwitching(Ctx& c) {
 }
 
 static void testLatencyAndSilence(Ctx& c) {
-    // dry at Mix 0 and bypass: the input comes back 70 samples later, bit for bit
+    // dry at Mix 0 and bypass: the input comes back kLat samples later, bit for bit
     for (const char* mode : {"mix 0", "bypass"}) {
         Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
         if (std::strcmp(mode, "mix 0") == 0) p.setN(c.id("Mix"), 0.0); else p.setN(c.id("Bypass"), 1.0);
@@ -629,7 +630,7 @@ static void testLatencyAndSilence(Ctx& c) {
         const int total = 48000;
         Buf in(2, total, false), out(2, total, false); fillNoise(in, 11, 0.3);
         for (int pos = 0; pos < total; pos += 480) processBlock(p, in, out, pos, std::min(480, total - pos), nullptr);
-        bool eq = true; for (int c2 = 0; c2 < 2; ++c2) for (int i = 70; i < total; ++i) if (sampleAt(out, c2, i) != sampleAt(in, c2, i - 70)) { eq = false; break; }
+        bool eq = true; for (int c2 = 0; c2 < 2; ++c2) for (int i = kLat; i < total; ++i) if (sampleAt(out, c2, i) != sampleAt(in, c2, i - kLat)) { eq = false; break; }
         check(eq, std::string("latency: with ") + mode + " the output is the input delayed by exactly 70 samples (the reported latency)");
         p.destroy();
     }
@@ -776,6 +777,7 @@ static void testAgainstReference(Ctx& c) {
         p.setN(c.id("A Drive"), p.plainToN(c.id("A Drive"), drive));
         p.setN(c.id("A Level"), p.plainToN(c.id("A Level"), level));
         p.setN(c.id("Quality"), q == 0 ? 0.5 : 1.0);           // Eco / Good
+        p.setN(c.id("Limiter"), 0.0);                          // off: then the stage only delays, and the output is the script's, bit for bit
         p.setup(2, 48000, 512);
         // read back the plain values the plugin really holds (rounding of the normalised value included)
         auto plain = [&](const char* n) { return p.nToPlain(c.id(n), p.getN(c.id(n))); };
@@ -788,7 +790,7 @@ static void testAgainstReference(Ctx& c) {
         for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < N; ++i) bi.f[std::size_t(ch) * N + std::size_t(i)] = in[std::size_t(ch) * N + std::size_t(i)];
         for (int pos = 0; pos < N;) { const int n = std::min(pos % 3 ? 480 : 512, N - pos); processBlock(p, bi, bo, pos, n, nullptr); pos += n; }
         const int lat = q == 1 ? 35 : 0;
-        const int shift = 70 - lat;                              // the plugin delays the script's own output by 70 - latency
+        const int shift = kLat - lat;                           // the plugin delays the script's own output by the rest of the latency
         bool eq = true; int firstBad = -1;
         for (int ch = 0; ch < 2 && eq; ++ch) for (int i = 0; i + shift < N; ++i)
             if (std::memcmp(&bo.f[std::size_t(ch) * N + std::size_t(i + shift)], &ref.out[std::size_t(ch) * N + std::size_t(i)], 4) != 0) { eq = false; firstBad = i; break; }
@@ -810,6 +812,128 @@ static void testAgainstReference(Ctx& c) {
         check(std::memcmp(a.f.data(), b.f.data(), a.f.size() * 4) != 0, "identity: control - a cutoff 0.1 percent higher gives a different output");
         p.destroy(); q.destroy();
     }
+}
+
+
+// ---- the safety stage (plan, addendum 2): the output never passes the ceiling, bad numbers never pass, nothing clicks
+static void testSafety(Ctx& c) {
+    const double ceilDb = -1.0, ceilLin = std::pow(10.0, ceilDb / 20.0);
+    enum Kind { Nan, Inf, Huge, Square, Plus40, Runaway };
+    const char* kindName[] = {"NaN and infinity bursts", "1e30 bursts", "1e30 and -1e30 bursts", "a full-scale square burst", "a sudden +40 dB", "a runaway filter"};
+    (void)kindName;
+    struct Case { const char* name; int kind; };
+    const Case cases[] = {{"NaN bursts", 0}, {"infinity bursts", 1}, {"1e30 bursts", 2}, {"full-scale square burst", 3}, {"sudden +40 dB", 4}, {"runaway filter at 110 percent resonance, drive 100, +12 dB", 5}};
+    auto makeInput = [&](int kind, int total, std::uint32_t seed) {
+        Buf b(2, total, false); std::mt19937 g(seed); std::uniform_real_distribution<double> u(-1, 1);
+        for (int i = 0; i < total; ++i) for (int ch = 0; ch < 2; ++ch) {
+            double v = 0.3 * std::sin(2 * kPi * 330.0 * i / 48000.0) + 0.05 * u(g);
+            const bool burst = (i / 4800) % 4 == 2;                 // every fourth tenth of a second
+            switch (kind) {
+            case 0: if (burst && (i % 7) == 0) v = std::nan(""); break;
+            case 1: if (burst && (i % 5) == 0) v = (i % 2) ? INFINITY : -INFINITY; break;
+            case 2: if (burst) v = (i % 2) ? 1e30 : -1e30; break;
+            case 3: if (burst) v = ((i / 50) % 2) ? 1.0 : -1.0; break;
+            case 4: if (i > total / 2) v *= 100.0; break;
+            case 5: v = 0.9 * u(g); break;
+            }
+            setSample(b, ch, i, v);
+        }
+        return b;
+    };
+    int bad = 0; std::string why;
+    for (int ch : {1, 2}) for (const auto& cs : cases) for (int blockKind = 0; blockKind < 3; ++blockKind) {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), cs.kind == 5 ? 1.0 / 63 : 0.0);          // empty slot: the input comes straight to the stage
+        if (cs.kind == 5) { p.setN(c.id("A Resonance"), 1.0); p.setN(c.id("A Drive"), 1.0); p.setN(c.id("A Level"), 1.0); p.setN(c.id("A Cutoff"), p.plainToN(c.id("A Cutoff"), 900.0)); }
+        p.setN(c.id("Ceiling"), p.plainToN(c.id("Ceiling"), ceilDb));
+        p.setup(ch, 48000, 4096);
+        const int total = 48000;
+        Buf in = makeInput(cs.kind, total, 3), out(2, total, false);
+        if (ch == 1) { for (int i = 0; i < total; ++i) setSample(in, 1, i, 0); }
+        // mono: the plugin reads and writes one channel; a one-channel Buf of the same data
+        Buf in1(ch, total, false), out1(ch, total, false);
+        for (int k = 0; k < ch; ++k) for (int i = 0; i < total; ++i) setSample(in1, k, i, sampleAt(in, k, i));
+        std::mt19937 g(blockKind + 1);
+        for (int pos = 0; pos < total;) {
+            const int n = std::min(blockKind == 0 ? 1 : blockKind == 1 ? 480 : int(1 + g() % 700), total - pos);
+            processBlock(p, in1, out1, pos, n, nullptr); pos += n;
+        }
+        double pk = 0, step = 0; bool finite = true;
+        for (int k = 0; k < ch; ++k) { for (int i = 0; i < total; ++i) { const double v = sampleAt(out1, k, i); if (!std::isfinite(v)) finite = false; pk = std::max(pk, std::fabs(v)); } }
+        if (!finite || pk > ceilLin * (1 + 1e-5)) { ++bad; why += std::string(cs.name) + " (" + std::to_string(ch) + "ch, " + std::to_string(pk) + "); "; }
+        (void)step;
+        p.destroy();
+    }
+    check(bad == 0, "safety: NaN, infinity, 1e30 bursts, a full-scale square burst, +40 dB and a runaway filter, mono and stereo, block sizes 1, 480 and random: the output is finite and never above the ceiling", why);
+
+    // the control: the same signal with the limiter off must break the ceiling, or the test above proves nothing
+    {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), 0.0); p.setN(c.id("Limiter"), 0.0); p.setup(2, 48000, 4096);
+        Buf in = makeInput(4, 48000, 3), out(2, 48000, false);
+        for (int pos = 0; pos < 48000; pos += 480) processBlock(p, in, out, pos, 480, nullptr);
+        double pk = 0; bool finite = true;
+        for (int k = 0; k < 2; ++k) for (int i = 0; i < 48000; ++i) { const double v = sampleAt(out, k, i); finite = finite && std::isfinite(v); pk = std::max(pk, std::fabs(v)); }
+        check(pk > 5.0 && finite, "safety: control - with the limiter off the +40 dB signal goes far over the ceiling", std::to_string(pk));
+        // and the non-finite guard stays on with the limiter off
+        Buf nan = makeInput(0, 48000, 3), o2(2, 48000, false);
+        for (int pos = 0; pos < 48000; pos += 480) processBlock(p, nan, o2, pos, 480, nullptr);
+        bool fin = true; for (int k = 0; k < 2; ++k) for (int i = 0; i < 48000; ++i) fin = fin && std::isfinite(sampleAt(o2, k, i));
+        check(fin, "safety: with the limiter off, NaN and infinity still never reach the output");
+        p.destroy();
+    }
+    // a quiet mix passes bit for bit, only delayed; and limiter on or off gives the same latency
+    for (bool on : {true, false}) {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), 0.0); p.setN(c.id("Limiter"), on ? 1.0 : 0.0); p.setup(2, 44100, 512);
+        const int total = 44100; Buf in(2, total, false), out(2, total, false); fillNoise(in, 21, 0.5);
+        for (int pos = 0; pos < total; pos += 333) processBlock(p, in, out, pos, std::min(333, total - pos), nullptr);
+        bool eq = true; for (int k = 0; k < 2; ++k) for (int i = kLat; i < total; ++i) if (sampleAt(out, k, i) != sampleAt(in, k, i - kLat)) { eq = false; break; }
+        check(eq && p.proc->getLatencySamples() == std::uint32_t(kLat), std::string("safety: a quiet signal passes unchanged, only delayed by the fixed latency, with the limiter ") + (on ? "on" : "off"));
+        p.destroy();
+    }
+    // no click: a sine 15 dB over the ceiling is limited without a step above 1.6 times the steepest step of a clean sine at the ceiling
+    {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), 0.0); p.setup(2, 48000, 480);
+        const int total = 48000; Buf in(2, total, false), out(2, total, false);
+        for (int i = 0; i < total; ++i) for (int k = 0; k < 2; ++k) setSample(in, k, i, (i < 9600 ? 0.3 : 5.0) * std::sin(2 * kPi * 440.0 * i / 48000.0));
+        for (int pos = 0; pos < total; pos += 480) processBlock(p, in, out, pos, 480, nullptr);
+        const double limit = 1.6 * ceilLin * 2 * kPi * 440.0 / 48000.0;
+        const double st = maxStep(out, 0, 0, total);
+        Buf clip(1, total, false); for (int i = 0; i < total; ++i) setSample(clip, 0, i, std::clamp(sampleAt(in, 0, i), -ceilLin, ceilLin));
+        check(st <= std::max(limit, 0.3 * 2 * kPi * 440.0 / 48000.0 * 1.6), "safety: no click when the limiter takes hold of a loud signal", "largest step " + std::to_string(st) + " against " + std::to_string(limit));
+        check(maxStep(clip, 0, 0, total) > 2.0 * limit, "safety: control - a hard clip of the same signal has steps the measure catches", std::to_string(maxStep(clip, 0, 0, total)));
+        p.destroy();
+    }
+    // a runaway is faded to silence, and the sound comes back by itself once the signal is sane
+    {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), 0.0); p.setup(2, 48000, 480);
+        const int total = 48000 * 4; Buf in(2, total, false), out(2, total, false);
+        std::mt19937 g(2); std::uniform_real_distribution<double> u(-1, 1);
+        for (int i = 0; i < total; ++i) for (int k = 0; k < 2; ++k) setSample(in, k, i, i < 48000 ? 40.0 * u(g) : 0.2 * std::sin(2 * kPi * 220.0 * i / 48000.0));
+        for (int pos = 0; pos < total; pos += 480) processBlock(p, in, out, pos, 480, nullptr);
+        double early = 0, mid = 0; for (int i = 0; i < 4800; ++i) early = std::max(early, std::fabs(sampleAt(out, 0, i)));
+        for (int i = 48000 * 7 / 10; i < 48000 * 9 / 10; ++i) mid = std::max(mid, std::fabs(sampleAt(out, 0, i)));
+        check(early > 0.1 && early <= ceilLin * (1 + 1e-5), "safety: a runaway is limited at first", std::to_string(early));
+        check(mid == 0.0, "safety: a signal 30 dB over the ceiling for 0.4 s is faded to exact silence", std::to_string(mid));
+        bool back = true; for (int k = 0; k < 2; ++k) for (int i = 48000 * 3; i < total; ++i) if (sampleAt(out, k, i) != sampleAt(in, k, i - kLat)) { back = false; break; }
+        check(back, "safety: after a second of sane signal the sound is back, bit for bit");
+        p.destroy();
+    }
+    // constant DC is taken out
+    {
+        Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);
+        p.setN(c.id("A Filter"), 0.0); p.setup(2, 48000, 480);
+        const int total = 48000 * 4; Buf in(2, total, false), out(2, total, false);
+        for (int i = 0; i < total; ++i) for (int k = 0; k < 2; ++k) setSample(in, k, i, 0.5 + 0.1 * std::sin(2 * kPi * 220.0 * i / 48000.0));
+        for (int pos = 0; pos < total; pos += 480) processBlock(p, in, out, pos, 480, nullptr);
+        double mean = 0; for (int i = total - 9600; i < total; ++i) mean += sampleAt(out, 0, i); mean /= 9600;
+        check(std::fabs(mean) < 0.03, "safety: a constant offset of 0.5 is gone after four seconds", "mean " + std::to_string(mean));
+        p.destroy();
+    }
+    skip("safety: a user script that returns garbage", "own scripts are not built yet (stage P3); the stage is plain C++ after the scripts, so the cases above cover it");
 }
 
 // ---- the editor view
@@ -929,6 +1053,20 @@ static void testView(Ctx& c) {
         ok = ok && a->removed() == kResultOk; hostp::pump(40); ok = ok && b->removed() == kResultOk;
         a->release(); b->release(); hostp::destroyParent(pa); hostp::destroyParent(pb);
         check(ok, "view: two editor windows open at once, closed in either order");
+    }
+    // the view outlives the plugin: a host may release the plugin first (the view keeps it alive)
+    {
+        Plugin q; std::string e2; q.create(c.factory, c.cls.cid, e2);
+        IPlugView* w = q.ctrl->createView("editor");
+        void* par = hostp::createParent(640, 576);
+        bool ok = w->attached(par, type) == kResultOk;
+        hostp::pump(60);
+        q.destroy();                                   // every reference the host held
+        hostp::pump(60);
+        hostp::mouseButton(par, 150, 150, 1, true, 1); hostp::mouseButton(par, 150, 150, 1, false, 1); hostp::pump(40);   // still drawing and answering
+        ok = ok && w->removed() == kResultOk;
+        w->release(); hostp::destroyParent(par);
+        check(ok, "view: a view released after its plugin does not touch freed memory");
     }
     // open and close many times: no growth in memory or window-system objects
     {
@@ -1065,6 +1203,7 @@ int main(int argc, char** argv) {
         testBlocksInvariance(c);
         testSwitching(c);
         testLatencyAndSilence(c);
+        testSafety(c);
         testState(c);
         testAgainstReference(c);
         testThreads(c);

@@ -3,6 +3,9 @@
 3|Output|0|666667|1
 4|Mix|0|1000000|1
 5|Quality|2|0|9
+6|Limiter|1|1000000|1
+7|Ceiling|0|916667|1
+8|Release|0|500000|1
 1000|A Filter|63|15873|9
 1001|A Cutoff|0|566323|1
 1002|A Resonance|0|181818|1
